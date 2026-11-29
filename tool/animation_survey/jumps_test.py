@@ -52,9 +52,17 @@ class FindJumpsTest(unittest.TestCase):
     def test_one_frame_flash(self):
         m = series(ease_out())
         i = 5 + 12
-        # 第 i 格和前後都不同，前一格和後一格卻一樣。
+        # 第 i 格和前後都不同，前一格和後一格卻一樣：這一格突然多一大塊、下一格收回。
+        m['step'][i] = m['step'][i + 1] = 2.0
         m['skip'][i] = 0.0
         self.assertEqual(kinds(jumps.find_jumps(m)), [('過程跳變', '閃一格')])
+
+    def test_scrolling_repeating_rows_is_not_a_flash(self):
+        # 一排排長得一樣的清單捲動：隔一格幾乎一樣，但畫面一直在動。
+        m = series([9.8] * 12)
+        for i in range(5, 5 + 11):
+            m['skip'][i] = 0.5
+        self.assertEqual(jumps.find_jumps(m), [])
 
     def test_jump_at_start(self):
         s = [6.0] + [0.5] * 20

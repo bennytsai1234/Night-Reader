@@ -10,7 +10,7 @@
   一步和相鄰的一步差不多大，減速時一路變小、加速時一路變大。
 - **收尾跳變**：一段變化的最後一步比前幾步大很多，結束那一下突然切過去。
 - **過程跳變**：一段變化中間某一步比前後兩步都大很多（中途修正、跳了一格），
-  或某一格和前後都不同、前後兩格卻幾乎一樣（閃一格），或一段的第一步比
+  或只有某一格和前後都不同、前後兩格卻幾乎一樣（閃一格），或一段的第一步比
   第二步大很多（開頭跳上去），或只有一格在變（瞬間切換，沒有淡入）。
 
 只算夠大的：那一步變了的像素佔整個畫面 [MIN_AREA] 以上，平均色差 [MIN_STEP]
@@ -63,27 +63,21 @@ def _edges(gray):
     return out
 
 
-def _nudge(cur, prev):
+def _nudge(changed, edges_cur, edges_prev):
     """這一格是不是上一格的東西挪了不到一兩個像素（動畫快停下時照整數實體像素
     走的一步）：變了的像素幾乎都在上一格和這一格都有邊的地方。
 
     錄影縮成邏輯尺寸，挪一個實體像素在錄影裡是邊上的深淺變了，不是整數平移。
     東西突然出現時，它在上一格的位置沒有邊，不算。
     """
-    import numpy as np
-    changed = (cur != prev).any(axis=2)
-    ys, xs = np.nonzero(changed)
-    y0, y1 = max(ys.min() - 2, 0), ys.max() + 3
-    x0, x1 = max(xs.min() - 2, 0), xs.max() + 3
-    gray = lambda f: f[y0:y1, x0:x1] @ np.array([0.299, 0.587, 0.114])
-    both = _edges(gray(cur)) & _edges(gray(prev))
-    inside = changed[y0:y1, x0:x1]
-    return float((inside & ~both).sum()) <= NUDGE_MISS * float(inside.sum())
+    total = int(changed.sum())
+    miss = int((changed & ~(edges_cur & edges_prev)).sum())
+    return miss <= NUDGE_MISS * total
 
 
 def metrics(frames):
     """每格：和上一格的平均色差、變了的像素比例、前一格和後一格的平均色差，
-    以及是不是整塊挪 1、2 個像素。
+    以及是不是只有邊上的深淺變了（[_nudge]）。
 
     [frames] 是 (n, h, w, 4) 的 uint8 陣列（numpy memmap 也行）。第 0 格沒有
     上一格，數值都是 0；最後一格沒有後一格，`skip` 是 0。
@@ -91,18 +85,24 @@ def metrics(frames):
     import numpy as np
     n = len(frames)
     step, area, skip, nudge = [0.0] * n, [0.0] * n, [0.0] * n, [False] * n
-    prev2 = prev = None
+    weights = np.array([0.299, 0.587, 0.114], np.float32)
+    prev2 = prev = prev_edges = None
     for i in range(n):
         rgb = frames[i][:, :, :3].astype(np.int16)
+        edges = None
         if prev is not None:
             d = np.abs(rgb - prev)
             step[i] = float(d.mean())
-            area[i] = float((d.max(axis=2) > AREA_LEVEL).mean())
-            if area[i] >= MIN_AREA:
-                nudge[i] = _nudge(rgb, prev)
+            big = d.max(axis=2) > AREA_LEVEL
+            area[i] = float(big.mean())
+            if area[i] >= MIN_AREA and step[i] >= MIN_STEP:
+                edges = _edges(rgb @ weights)
+                if prev_edges is None:
+                    prev_edges = _edges(prev @ weights)
+                nudge[i] = _nudge(d.max(axis=2) > 0, edges, prev_edges)
         if prev2 is not None:
             skip[i - 1] = float(np.abs(rgb - prev2).mean())
-        prev2, prev = prev, rgb
+        prev2, prev, prev_edges = prev, rgb, edges
     return {'step': step, 'area': area, 'skip': skip, 'nudge': nudge}
 
 
@@ -142,6 +142,12 @@ def find_jumps(m, last_frame=None):
     last = len(step) - 1 if last_frame is None else last_frame
     found = []
 
+    def back(i):
+        """第 i 格的前一格和後一格幾乎一樣（第 i 格變了又變回去）。"""
+        if i < 1 or i + 1 >= len(step):
+            return False
+        return step[i] > 0 and skip[i] <= FLASH * min(step[i], step[i + 1])
+
     def add(kind, what, i, ref):
         found.append({'kind': kind, 'what': what, 'frame': i,
                       'step': round(step[i], 3), 'ref': round(ref, 3),
@@ -162,7 +168,10 @@ def find_jumps(m, last_frame=None):
             ref = max(step[seg[k - 1]], step[seg[k + 1]])
             if step[i] >= RATIO * ref:
                 add('過程跳變', '中途跳一格', i, ref)
-            elif seg[k + 1] == i + 1 and skip[i] <= FLASH * min(step[i], step[i + 1]):
+            elif (seg[k + 1] == i + 1 and back(i)
+                  and not back(i - 1) and not back(i + 1)):
+                # 只有這一格回得去：捲動一排排長得一樣的清單時，每一格都和
+                # 隔一格幾乎一樣，那是畫面一直在動，不是閃。
                 add('過程跳變', '閃一格', i, skip[i])
         end = seg[-1]
         if end < last:
