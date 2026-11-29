@@ -23,10 +23,15 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/app_providers.dart';
 import 'package:night_reader/core/download/download_service.dart';
+import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
+import 'package:night_reader/main.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
+import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
+import 'package:provider/provider.dart';
 
 import '../support/app_harness.dart';
 import '../support/frame_budget.dart';
@@ -306,6 +311,32 @@ Future<void> surveyStep(
   }
   await rest(tester);
 }
+
+/// 開 App 這一步：整個 App 從無到有，錄到書架建出來、進場播完（骨架換成
+/// 內容、收尾也做完）。和 [pumpApp] 同一套建置，差別只在這一步是錄下來的。
+/// 當 [runSurvey] 的 `launch` 用。
+Future<void> surveyLaunchStep(
+  WidgetTester tester,
+  String area,
+  String key,
+  String label,
+) => surveyStep(
+  tester,
+  area: area,
+  key: key,
+  label: label,
+  action: () => tester.pumpWidget(
+    MultiProvider(
+      providers: AppProviders.providers,
+      child: const NightReaderApp(),
+    ),
+  ),
+  until: () {
+    final shelf = find.byType(BookshelfPage).evaluate();
+    if (shelf.isEmpty) return false;
+    return LaunchEntrance.maybeOf(shelf.first)?.isFinished ?? false;
+  },
+);
 
 /// 拖動手勢：從 [from] 開始，在 [frames] 格內等速移動 [delta] 後放開，一格
 /// 送一步，交給 [surveyStep] 的 `onFrame`。動作本身（`action`）傳空函式，

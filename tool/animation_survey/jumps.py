@@ -1,0 +1,229 @@
+"""從逐幀錄影找出收尾跳變與過程跳變（GLOSSARY.md）。
+
+    python jumps.py <錄影資料夾> [<錄影資料夾> ...]     印出每段的跳變
+
+錄影是 `test/support/frame_recording.dart` 寫的 `frames.rgba` 加 `meta.json`。
+每格固定推進 8.3ms、像素沒有壓縮，畫面一樣就逐像素一樣，所以「畫面在變」
+就是和上一格有任何一個像素不同。看的是每一格變了多少：
+
+- **一步**：這一格和上一格的平均色差（0–255，整個畫面平均）。動畫照曲線走，
+  一步和相鄰的一步差不多大，減速時一路變小、加速時一路變大。
+- **收尾跳變**：一段變化的最後一步比前幾步大很多，結束那一下突然切過去。
+- **過程跳變**：一段變化中間某一步比前後兩步都大很多（中途修正、跳了一格），
+  或某一格和前後都不同、前後兩格卻幾乎一樣（閃一格），或一段的第一步比
+  第二步大很多（開頭跳上去），或只有一格在變（瞬間切換，沒有淡入）。
+
+只算夠大的：那一步變了的像素佔整個畫面 [MIN_AREA] 以上，平均色差 [MIN_STEP]
+以上；按下去的水波、開關這類小範圍的變化不算。只有邊上的深淺變了的一步
+（動畫快停下時照整數實體像素走，好幾格才挪一個像素，見 [_nudge]）也不算，
+它和前後的步不比。規格說好的例外寫在
+`jump_exempt.json`（步驟鍵 → 種類 → 理由）。
+"""
+import json
+import os
+import sys
+
+# 一步要比用來比的那幾步大幾倍才算跳。
+RATIO = 3.0
+# 變了的像素至少佔整個畫面多少；差超過 [AREA_LEVEL] 階的像素才算變了（骨架呼吸
+# 這類每格只差一兩階的不算）。
+MIN_AREA = 0.002
+AREA_LEVEL = 2
+# 平均色差至少多少（0–255，整個畫面平均）。
+MIN_STEP = 0.05
+# 閃一格：前一格和後一格的差，不到這一格變化的這個比例。
+FLASH = 0.25
+# 收尾跳變比的是最後一步之前有變的幾步。
+TAIL = 3
+# 慢慢停下的一步：變了的像素不在「前後兩格都有邊」的地方的，不超過這個比例。
+NUDGE_MISS = 0.25
+# 相鄰像素亮度差超過這個值算邊。
+EDGE = 8
+# 中間停不到這麼多格的算同一段動作（12 格約 0.1 秒）。
+GAP = 12
+
+KINDS = ('收尾跳變', '過程跳變')
+
+
+def _edges(gray):
+    """每個像素周圍 1 像素內有沒有邊（相鄰像素亮度差超過 [EDGE]）。"""
+    import numpy as np
+    g = np.zeros(gray.shape, bool)
+    dx = np.abs(np.diff(gray, axis=1)) > EDGE
+    dy = np.abs(np.diff(gray, axis=0)) > EDGE
+    g[:, 1:] |= dx
+    g[:, :-1] |= dx
+    g[1:, :] |= dy
+    g[:-1, :] |= dy
+    out = g.copy()
+    out[1:, :] |= g[:-1, :]
+    out[:-1, :] |= g[1:, :]
+    out[:, 1:] |= out[:, :-1].copy()
+    out[:, :-1] |= out[:, 1:].copy()
+    return out
+
+
+def _nudge(cur, prev):
+    """這一格是不是上一格的東西挪了不到一兩個像素（動畫快停下時照整數實體像素
+    走的一步）：變了的像素幾乎都在上一格和這一格都有邊的地方。
+
+    錄影縮成邏輯尺寸，挪一個實體像素在錄影裡是邊上的深淺變了，不是整數平移。
+    東西突然出現時，它在上一格的位置沒有邊，不算。
+    """
+    import numpy as np
+    changed = (cur != prev).any(axis=2)
+    ys, xs = np.nonzero(changed)
+    y0, y1 = max(ys.min() - 2, 0), ys.max() + 3
+    x0, x1 = max(xs.min() - 2, 0), xs.max() + 3
+    gray = lambda f: f[y0:y1, x0:x1] @ np.array([0.299, 0.587, 0.114])
+    both = _edges(gray(cur)) & _edges(gray(prev))
+    inside = changed[y0:y1, x0:x1]
+    return float((inside & ~both).sum()) <= NUDGE_MISS * float(inside.sum())
+
+
+def metrics(frames):
+    """每格：和上一格的平均色差、變了的像素比例、前一格和後一格的平均色差，
+    以及是不是整塊挪 1、2 個像素。
+
+    [frames] 是 (n, h, w, 4) 的 uint8 陣列（numpy memmap 也行）。第 0 格沒有
+    上一格，數值都是 0；最後一格沒有後一格，`skip` 是 0。
+    """
+    import numpy as np
+    n = len(frames)
+    step, area, skip, nudge = [0.0] * n, [0.0] * n, [0.0] * n, [False] * n
+    prev2 = prev = None
+    for i in range(n):
+        rgb = frames[i][:, :, :3].astype(np.int16)
+        if prev is not None:
+            d = np.abs(rgb - prev)
+            step[i] = float(d.mean())
+            area[i] = float((d.max(axis=2) > AREA_LEVEL).mean())
+            if area[i] >= MIN_AREA:
+                nudge[i] = _nudge(rgb, prev)
+        if prev2 is not None:
+            skip[i - 1] = float(np.abs(rgb - prev2).mean())
+        prev2, prev = prev, rgb
+    return {'step': step, 'area': area, 'skip': skip, 'nudge': nudge}
+
+
+def motions(step, gap=None):
+    """畫面在變的格（step > 0）分成一段段動作，每段是那些格的序號。
+
+    中間停不到 [GAP] 格的算同一段：動畫快停下時照整數像素走，常常好幾格才
+    挪一個像素，中間夾著沒變的格。
+    """
+    gap = GAP if gap is None else gap
+    out, cur, last = [], [], None
+    for i, s in enumerate(step):
+        if s <= 0:
+            continue
+        if last is not None and i - last > gap:
+            out.append(cur)
+            cur = []
+        cur.append(i)
+        last = i
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _big(m, i):
+    return (m['area'][i] >= MIN_AREA and m['step'][i] >= MIN_STEP
+            and not m.get('nudge', [False] * (i + 1))[i])
+
+
+def find_jumps(m, last_frame=None):
+    """回傳跳變清單，每筆 {kind, what, frame, step, ref, area}。
+
+    每一步只和同一段動作裡前後有變的那幾步比，沒變的格不算。[last_frame] 是
+    錄影最後一格的序號；一段動作一路變到錄影結束（還沒停下來）時不算收尾。
+    """
+    step, skip = m['step'], m['skip']
+    last = len(step) - 1 if last_frame is None else last_frame
+    found = []
+
+    def add(kind, what, i, ref):
+        found.append({'kind': kind, 'what': what, 'frame': i,
+                      'step': round(step[i], 3), 'ref': round(ref, 3),
+                      'area': round(m['area'][i], 4)})
+
+    # 只看夠大的步：同時還有小範圍的變化（分頁列的膠囊、按下去的回饋）時，
+    # 它們夾在大的步中間，不拿來比。
+    big = [step[i] if _big(m, i) else 0.0 for i in range(len(step))]
+    for seg in motions(big):
+        if len(seg) == 1:
+            add('過程跳變', '瞬間切換', seg[0], 0.0)
+            continue
+        first, second = seg[0], seg[1]
+        if step[first] >= RATIO * step[second]:
+            add('過程跳變', '開頭跳上去', first, step[second])
+        for k in range(1, len(seg) - 1):
+            i = seg[k]
+            ref = max(step[seg[k - 1]], step[seg[k + 1]])
+            if step[i] >= RATIO * ref:
+                add('過程跳變', '中途跳一格', i, ref)
+            elif seg[k + 1] == i + 1 and skip[i] <= FLASH * min(step[i], step[i + 1]):
+                add('過程跳變', '閃一格', i, skip[i])
+        end = seg[-1]
+        if end < last:
+            ref = max(step[j] for j in seg[-1 - TAIL:-1])
+            if step[end] >= RATIO * ref:
+                add('收尾跳變', '最後一步突然切過去', end, ref)
+    return found
+
+
+def load_exempt(path=None):
+    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'jump_exempt.json')
+    if not os.path.isfile(path):
+        return {}
+    with open(path, encoding='utf-8') as f:
+        return json.load(f)
+
+
+def apply_exempt(found, key, exempt, mode=None):
+    """規格說好的例外標上理由（`exempt` 欄），照樣留在清單裡。
+
+    `jump_exempt.json` 的鍵是步驟鍵（淺色深色都算）或「<步驟鍵>-<light|dark>」，
+    值是「種類或細項 → 理由」，例如 {"tabs01": {"瞬間切換": "…"}}。
+    """
+    rules = dict(exempt.get(key, {}))
+    if mode:
+        rules.update(exempt.get(f'{key}-{mode}', {}))
+    for j in found:
+        why = rules.get(j['what']) or rules.get(j['kind'])
+        if why:
+            j['exempt'] = why
+    return found
+
+
+def analyze(rec_dir):
+    """一段錄影的跳變；錄影資料夾名稱是「<步驟鍵>-<light|dark>」。"""
+    import numpy as np
+    with open(os.path.join(rec_dir, 'meta.json'), encoding='utf-8') as f:
+        meta = json.load(f)
+    w, h = meta['width'], meta['height']
+    frames = np.memmap(os.path.join(rec_dir, 'frames.rgba'), np.uint8, 'r').reshape(-1, h, w, 4)
+    m = metrics(frames)
+    found = find_jumps(m)
+    for j in found:
+        j['phase'] = meta['phases'][j['frame']] if j['frame'] < len(meta['phases']) else ''
+    return found
+
+
+def describe(name, j):
+    note = f"（例外：{j['exempt']}）" if 'exempt' in j else ''
+    return (f"JUMP {name} {j['kind']} {j['what']} 第 {j['frame']} 格（{j['phase']}）"
+            f"一步 {j['step']}、對照 {j['ref']}、面積 {j['area'] * 100:.1f}%{note}")
+
+
+def main():
+    exempt = load_exempt()
+    for rec in sys.argv[1:]:
+        name = os.path.basename(os.path.normpath(rec))
+        key, mode = name.rsplit('-', 1)
+        for j in apply_exempt(analyze(rec), key, exempt, mode):
+            print(describe(name, j))
+
+
+if __name__ == '__main__':
+    main()
