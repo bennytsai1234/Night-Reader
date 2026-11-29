@@ -151,6 +151,7 @@ Future<void> _menu(WidgetTester tester, {required bool shown}) async {
 }
 
 void main() {
+  surveyTimeout();
   setUpAll(loadScreenshotFonts);
 
   testWidgets('survey: reader', (tester) async {

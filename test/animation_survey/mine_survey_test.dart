@@ -53,6 +53,7 @@ Future<void> _tapTop(WidgetTester tester, String text) =>
     tester.tap(find.text(text).last);
 
 void main() {
+  surveyTimeout();
   setUpAll(loadScreenshotFonts);
 
   testWidgets('survey: mine (appearance)', (tester) async {

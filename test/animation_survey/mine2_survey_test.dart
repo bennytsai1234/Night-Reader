@@ -89,6 +89,7 @@ Future<void> _tapPlus(WidgetTester tester, String label) =>
     _tap(tester, _plus(label));
 
 void main() {
+  surveyTimeout();
   setUpAll(loadScreenshotFonts);
 
   testWidgets('survey: mine (reading, tts, stats, about)', (tester) async {

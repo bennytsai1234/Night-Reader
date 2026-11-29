@@ -11,6 +11,7 @@ import 'survey_support.dart';
 const _area = 'tabs';
 
 void main() {
+  surveyTimeout();
   setUpAll(loadScreenshotFonts);
 
   testWidgets('survey: tabs', (tester) async {

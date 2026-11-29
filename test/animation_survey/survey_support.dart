@@ -23,10 +23,15 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/app_providers.dart';
 import 'package:night_reader/core/download/download_service.dart';
+import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
+import 'package:night_reader/main.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
+import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
+import 'package:provider/provider.dart';
 
 import '../support/app_harness.dart';
 import '../support/frame_budget.dart';
@@ -35,6 +40,15 @@ import '../support/navigation_budget.dart';
 
 final String surveyMode = Platform.environment['SURVEY_MODE'] ?? 'light';
 final bool surveyDry = Platform.environment['SURVEY_DRY'] == '1';
+
+/// 每一區的 `main` 一開始呼叫：一區整個是一個測試，慢的電腦（例如 Linux
+/// 筆電）錄書架這種幾十步的區要超過測試預設的 10 分鐘上限，放寬到 1 小時。
+void surveyTimeout() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  if (binding is AutomatedTestWidgetsFlutterBinding) {
+    binding.defaultTestTimeout = const Timeout(Duration(hours: 1));
+  }
+}
 
 /// 一步最多錄幾格才算「停不下來」：300 格約 4.8 秒，再加尾段。
 const int surveyMaxFrames = 300;
@@ -50,12 +64,13 @@ bool _warming = false;
 /// 手機上沒有），拆掉 App、偏好設定還原後重開，再跑一次正式錄。
 /// [steps] 要能從剛開好 App 的書架開始重跑：改過的設定照常，資料庫裡的書與
 /// 書源不要刪。`SURVEY_DRY=1` 時不暖身。[launch] 換掉開 App 的方式（錄開
-/// App 進場用），預設 [pumpApp]。
+/// App 進場用），預設 [pumpApp]。[seed] 在開 App 前多放的資料（例如書架多幾本）。
 Future<void> runSurvey(
   WidgetTester tester, {
   Map<String, Object> prefs = const {},
   required Future<void> Function() steps,
   Future<void> Function()? launch,
+  Future<void> Function()? seed,
 }) async {
   final open = launch ?? () => pumpApp(tester);
   setUpPhone(tester);
@@ -67,6 +82,7 @@ Future<void> runSurvey(
     await seedLibrary();
     await seedSiteSource();
     await installFakeSite();
+    await seed?.call();
   });
   // SURVEY_WARM=1：乾跑也先暖身（只量時間、不錄影時，要和錄影一樣先暖身）。
   if (!surveyDry || Platform.environment['SURVEY_WARM'] == '1') {
@@ -306,6 +322,32 @@ Future<void> surveyStep(
   }
   await rest(tester);
 }
+
+/// 開 App 這一步：整個 App 從無到有，錄到書架建出來、進場播完（骨架換成
+/// 內容、收尾也做完）。和 [pumpApp] 同一套建置，差別只在這一步是錄下來的。
+/// 當 [runSurvey] 的 `launch` 用。
+Future<void> surveyLaunchStep(
+  WidgetTester tester,
+  String area,
+  String key,
+  String label,
+) => surveyStep(
+  tester,
+  area: area,
+  key: key,
+  label: label,
+  action: () => tester.pumpWidget(
+    MultiProvider(
+      providers: AppProviders.providers,
+      child: const NightReaderApp(),
+    ),
+  ),
+  until: () {
+    final shelf = find.byType(BookshelfPage).evaluate();
+    if (shelf.isEmpty) return false;
+    return LaunchEntrance.maybeOf(shelf.first)?.isFinished ?? false;
+  },
+);
 
 /// 拖動手勢：從 [from] 開始，在 [frames] 格內等速移動 [delta] 後放開，一格
 /// 送一步，交給 [surveyStep] 的 `onFrame`。動作本身（`action`）傳空函式，
