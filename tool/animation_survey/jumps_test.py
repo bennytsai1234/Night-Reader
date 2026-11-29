@@ -49,6 +49,11 @@ class FindJumpsTest(unittest.TestCase):
         s[15] = s[15] * 5
         self.assertEqual(kinds(jumps.find_jumps(series(s))), [('過程跳變', '中途跳一格')])
 
+    def test_quick_cross_fade_inside_slow_morph_is_not_a_jump(self):
+        # 玻璃選單慢慢變形，裡面的字在三格內快速交叉淡換。
+        s = [0.3] * 5 + [1.0, 1.1, 1.0] + [0.3] * 15
+        self.assertEqual(jumps.find_jumps(series(s)), [])
+
     def test_one_frame_flash(self):
         m = series(ease_out())
         i = 5 + 12
@@ -73,6 +78,8 @@ class FindJumpsTest(unittest.TestCase):
 
     def test_small_changes_ignored(self):
         self.assertEqual(jumps.find_jumps(series([1.0], area=0.001)), [])
+        # 只有一格在變、範圍小（數字更新、游標）不算瞬間切換。
+        self.assertEqual(jumps.find_jumps(series([1.0], area=0.005)), [])
         self.assertEqual(jumps.find_jumps(series([0.01])), [])
 
     def test_sparse_tail_is_one_motion(self):
