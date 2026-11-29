@@ -196,6 +196,7 @@ Future<void> _steps(WidgetTester tester) async {
 }
 
 void main() {
+  surveyTimeout();
   setUpAll(loadScreenshotFonts);
 
   testWidgets('survey: shelf', (tester) async {

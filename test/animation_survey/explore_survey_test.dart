@@ -46,6 +46,7 @@ Future<void> _seedExtraSources() => getIt<BookSourceDao>().upsertAll([
 ]);
 
 void main() {
+  surveyTimeout();
   setUpAll(loadScreenshotFonts);
 
   testWidgets('survey: explore', (tester) async {

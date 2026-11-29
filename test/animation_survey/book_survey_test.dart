@@ -78,6 +78,7 @@ bool _readerReady(WidgetTester tester) {
 }
 
 void main() {
+  surveyTimeout();
   setUpAll(loadScreenshotFonts);
 
   testWidgets('survey: book', (tester) async {

@@ -68,6 +68,7 @@ Future<void> _openMore(WidgetTester tester) =>
     tester.tap(find.byTooltip('更多操作').last);
 
 void main() {
+  surveyTimeout();
   setUpAll(loadScreenshotFonts);
 
   testWidgets('survey: sources', (tester) async {

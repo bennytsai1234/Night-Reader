@@ -12,6 +12,7 @@ import 'survey_support.dart';
 const _area = 'launch2';
 
 void main() {
+  surveyTimeout();
   setUpAll(loadScreenshotFonts);
 
   testWidgets('survey: launch with 20 more books', (tester) async {

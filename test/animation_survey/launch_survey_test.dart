@@ -13,6 +13,7 @@ import 'survey_support.dart';
 const _area = 'launch';
 
 void main() {
+  surveyTimeout();
   setUpAll(loadScreenshotFonts);
 
   testWidgets('survey: launch', (tester) async {

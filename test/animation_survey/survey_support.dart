@@ -41,6 +41,15 @@ import '../support/navigation_budget.dart';
 final String surveyMode = Platform.environment['SURVEY_MODE'] ?? 'light';
 final bool surveyDry = Platform.environment['SURVEY_DRY'] == '1';
 
+/// 每一區的 `main` 一開始呼叫：一區整個是一個測試，慢的電腦（例如 Linux
+/// 筆電）錄書架這種幾十步的區要超過測試預設的 10 分鐘上限，放寬到 1 小時。
+void surveyTimeout() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  if (binding is AutomatedTestWidgetsFlutterBinding) {
+    binding.defaultTestTimeout = const Timeout(Duration(hours: 1));
+  }
+}
+
 /// 一步最多錄幾格才算「停不下來」：300 格約 4.8 秒，再加尾段。
 const int surveyMaxFrames = 300;
 
