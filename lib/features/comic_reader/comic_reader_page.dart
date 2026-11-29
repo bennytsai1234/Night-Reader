@@ -330,6 +330,10 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       // 接著上次讀的地方開：先抓這本的雲端進度一下，比這台新就照它開。
       final resume = await _sync.openLocation();
       if (!mounted) return;
+      // 等目錄或雲端進度時骨架可能已經開始呼吸：建條漫那一幀很重，先等這
+      // 一口呼完、停在最深（ADR 0037「掀紙前建好正文畫面不在呼吸途中停」）。
+      await _veil.settleBreath();
+      if (!mounted) return;
       final start = widget.startChapter;
       final chapterIndex = (start ?? resume?.chapterIndex ?? _book.chapterIndex)
           .clamp(0, chapters.length - 1);
@@ -371,6 +375,9 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       _refreshProgress(model.anchorChapter, model.anchorPage);
       model.start();
       _sync.bookOpened();
+      // 條漫建好、畫出來之後，圖還沒讀完就照常停一下再呼吸。
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted && _screenWaiter != null) _veil.resumeBreath();
     } catch (error) {
       if (!mounted) return;
       setState(() => _loadError = error);

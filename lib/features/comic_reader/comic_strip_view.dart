@@ -272,7 +272,10 @@ class _ComicStripViewState extends State<ComicStripView>
   @override
   void dispose() {
     _lifecycle.dispose();
-    widget.controller?._state = null;
+    // 換一份內容時新的條漫先建好、舊的才拆：控制器已經交給新的就不放掉。
+    if (identical(widget.controller?._state, this)) {
+      widget.controller?._state = null;
+    }
     widget.model.removeListener(_onModel);
     _zoomAnimation?.dispose();
     _panAnimation?.dispose();
