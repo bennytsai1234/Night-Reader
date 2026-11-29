@@ -26,6 +26,7 @@ class ComicPageView extends StatefulWidget {
     this.onOpenWeb,
     this.remedyFor,
     this.tint,
+    this.fades = true,
   });
 
   final ComicPageImages images;
@@ -48,6 +49,10 @@ class ComicPageView extends StatefulWidget {
   /// 深色時的紙色：圖的每個點乘上它，白底變成它、黑線條照樣黑；透明的
   /// 地方維持透明。null 照原色。
   final Color? tint;
+
+  /// 圖到的時候在畫面上就淡入。開書、跳章時紙蓋著（[fades] 為 false），
+  /// 圖直接畫在紙底下，由掀紙露出來。
+  final bool fades;
 
   @override
   State<ComicPageView> createState() => _ComicPageViewState();
@@ -102,7 +107,7 @@ class _ComicPageViewState extends State<ComicPageView> {
       setState(() {
         _image = image;
         _error = null;
-        _fadeIn = images.isVisible(key);
+        _fadeIn = widget.fades && images.isVisible(key);
       });
     } else if (error != null && _error == null) {
       setState(() => _error = error);

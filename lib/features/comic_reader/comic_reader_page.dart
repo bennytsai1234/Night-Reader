@@ -48,6 +48,7 @@ import 'package:night_reader/features/reader/screen/reader_device_channel.dart';
 import 'package:night_reader/features/reader/screen/reader_side_panel.dart';
 import 'package:night_reader/features/reader/screen/reader_volume_keys.dart';
 import 'package:night_reader/features/reader/screen/reader_window_settings.dart';
+import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/settings/settings_page.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
@@ -59,7 +60,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_section.dart';
-import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:night_reader/shared/theme/theme_reveal_scope.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/core/storage/moved_chapters.dart';
@@ -106,7 +107,22 @@ enum _MoreAction {
   globalSettings,
 }
 
+/// 紙在哪一段（`docs/design/comics.md`「開書與跳章」）。
+enum _Paper {
+  /// 紙蓋著或正在淡入，等內容：條漫畫在紙底下（圖不淡入、骨架不呼吸），
+  /// 點一下只叫出或收起選單，捲動、縮放、音量鍵與自動捲動都不動條漫。
+  waiting,
+
+  /// 內容好了、呼吸收住：條漫照常畫，停 [AppMotion.stillGap] 就掀紙；觸控
+  /// 照樣攔著。
+  settled,
+
+  /// 紙掀開中或已經掀掉：條漫接觸控。
+  open,
+}
+
 class _ComicReaderPageState extends State<ComicReaderPage>
+    with TickerProviderStateMixin
     implements ReaderExitFlowDelegate {
   static const Duration _saveDelay = Duration(milliseconds: 400);
 
@@ -124,6 +140,35 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   ));
   final ReaderSidePanelController _chapterPanel = ReaderSidePanelController();
   final ComicStripController _strip = ComicStripController();
+
+  /// 開書、跳章與換內容時蓋在條漫上的紙，和文字閱讀器同一套（ADR 0037
+  /// 策略一、二；`docs/design/comics.md`「開書與跳章」）：骨架長完停在最深，
+  /// 畫面上的圖讀完才收住呼吸、照骨架換場掀開。
+  late final LoadingVeilController _veil = LoadingVeilController(
+    vsync: this,
+    onHidden: () => _paperShown.value = false,
+  );
+
+  _Paper _paper = _Paper.waiting;
+
+  /// 紙攔著觸控（[_Paper.open] 以外）：音量鍵照它停用。紙那一層只照它與
+  /// [_paperShown] 重建，掀紙開始與紙拿掉的那一幀不重建條漫與選單。
+  final ValueNotifier<bool> _paperHolds = ValueNotifier(true);
+
+  /// 紙在畫面上（蓋著、淡入或掀開中）。
+  final ValueNotifier<bool> _paperShown = ValueNotifier(true);
+
+  void _setPaper(_Paper paper) {
+    _paper = paper;
+    _paperHolds.value = paper != _Paper.open;
+  }
+
+  /// 這一次蓋紙（開書、跳章、換內容）；又蓋一次就換一個，等著掀的舊的
+  /// 那次作廢。
+  Object _paperRun = Object();
+
+  /// 等畫面上的圖讀完的那一次（[ComicStripView.onScreenReady]）。
+  Completer<void>? _screenWaiter;
 
   List<BookChapter> _chapters = const [];
   BookSource? _source;
@@ -217,7 +262,17 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     unawaited(_settings.loadSettings());
     // 點書當下就開始抓雲端進度，換頁動畫播完時不用再等一次。
     _sync.prefetch();
+    // 紙上的骨架隨換頁動畫長出（同文字閱讀器開書）。
+    _veil.cover();
     unawaited(_open());
+    unawaited(_revealWhenReady(_paperRun));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _veil.reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _veil.skeletonReveal = SkeletonReveal.of(context);
   }
 
   @override
@@ -236,6 +291,9 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     _progress.dispose();
     _scrub.dispose();
     _chapterPanel.dispose();
+    _veil.dispose();
+    _paperHolds.dispose();
+    _paperShown.dispose();
     super.dispose();
   }
 
@@ -264,6 +322,9 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       // 換頁動畫播完才建條漫：建整條條漫與選單很重，放在動畫途中會掉幀
       // （ADR 0037 等靜止再放）；動畫期間畫和條漫同比例的骨架。
       await _routeSettled();
+      if (!mounted) return;
+      // 骨架長完才建條漫：建條漫那一幀很重，不落在骨架長出途中。
+      await _veil.grown;
       if (!mounted) return;
       _sync.start();
       // 接著上次讀的地方開：先抓這本的雲端進度一下，比這台新就照它開。
@@ -311,14 +372,86 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       model.start();
       _sync.bookOpened();
     } catch (error) {
-      if (mounted) setState(() => _loadError = error);
+      if (!mounted) return;
+      setState(() => _loadError = error);
+      _onScreenReady();
     }
   }
 
+  /// 重開：紙淡入蓋過失敗畫面，蓋滿才重開。
   void _retryOpen() {
-    setState(() => _loadError = null);
-    unawaited(_open());
+    unawaited(
+      _replaceContent(() {
+        setState(() => _loadError = null);
+        unawaited(_open());
+      }),
+    );
   }
+
+  // ─── 紙 ─────────────────────────────────────────────────────────────
+
+  /// 換掉條漫的內容（跳章、重抓這一話、換目錄、重開）：紙以淡入蓋過現在
+  /// 的圖，蓋滿才 [change]，接著長出骨架、等畫面上的圖讀完再掀（同文字
+  /// 閱讀器跳章，ADR 0018、0037）。紙蓋著時又換一次，前一次作廢、只做
+  /// 最後一次。傳回這次有沒有做到 [change]。
+  Future<bool> _replaceContent(VoidCallback change) async {
+    final run = _paperRun = Object();
+    _stopAutoScroll();
+    _screenWaiter = null;
+    // 淡入的每一幀只畫紙，不重建條漫：紙蓋滿才換內容、重建。
+    _setPaper(_Paper.waiting);
+    _paperShown.value = true;
+    _veil.cover(skeleton: false, fade: true);
+    final covered = await _veil.covered;
+    if (!mounted || !identical(run, _paperRun) || !covered) return false;
+    change();
+    setState(() {});
+    unawaited(_growThenReveal(run));
+    return true;
+  }
+
+  /// 換好內容的那一幀（很重，整張紙蓋著、畫面不動）畫完才長出骨架。
+  Future<void> _growThenReveal(Object run) async {
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || !identical(run, _paperRun)) return;
+    _veil.showSkeleton();
+    await _revealWhenReady(run);
+  }
+
+  /// 畫面上的圖讀完（或開書、這一話失敗）後掀紙：先收住呼吸、停在最深，
+  /// 條漫照常畫好，再停 [AppMotion.stillGap] 才照骨架換場掀開（同文字閱讀
+  /// 器的 `_revealWhenStill`，ADR 0035、0037）。
+  Future<void> _revealWhenReady(Object run) async {
+    bool current() => mounted && identical(run, _paperRun);
+    if (_loadError == null) {
+      final waiter = _screenWaiter = Completer<void>();
+      _strip.checkScreenReady();
+      await waiter.future;
+      if (!current()) return;
+    }
+    await _veil.settleBreath();
+    if (!current()) return;
+    setState(() => _setPaper(_Paper.settled));
+    // 條漫換回照常畫（建好、畫出）的那一幀之後才算停頓。
+    await WidgetsBinding.instance.endOfFrame;
+    if (!current()) return;
+    await WidgetsBinding.instance.endOfFrame;
+    if (!current()) return;
+    await Future<void>.delayed(AppMotion.stillGap);
+    if (!mounted || !identical(run, _paperRun)) return;
+    _setPaper(_Paper.open);
+    _veil.reveal(SkeletonReveal.of(context));
+  }
+
+  void _onScreenReady() {
+    final waiter = _screenWaiter;
+    if (waiter == null || waiter.isCompleted) return;
+    _screenWaiter = null;
+    waiter.complete();
+  }
+
+  /// 紙蓋著時點一下：只叫出或收起選單。
+  void _onPaperTap() => _menuVisible.value = !_menuVisible.value;
 
   /// 登入或驗證回來：登入資料有變才重開。
   Future<void> _runOpenRemedy(SourceFailureRemedy remedy) async {
@@ -481,22 +614,43 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     _chapterPanel.open();
   }
 
-  void _jumpTo(int chapterIndex, {int pageIndex = 0}) {
-    final model = _model;
-    if (model == null) return;
-    _stopAutoScroll();
+  void _jumpTo(int chapterIndex, {int pageIndex = 0}) =>
+      unawaited(_jumpToLanding(chapterIndex, pageIndex));
+
+  /// 紙蓋滿後跳到第 [chapterIndex] 話第 [pageIndex] 張，傳回錨點有沒有落在
+  /// 那一話那一張；紙蓋著時又跳了別處、或那一話載不下來是 false。
+  Future<bool> _jumpToLanding(int chapterIndex, int pageIndex) async {
+    if (_model == null) return false;
+    Future<bool>? lands;
+    final done = await _replaceContent(
+      () => lands = _jumpModel(chapterIndex, pageIndex),
+    );
+    if (!done) return false;
+    return lands!;
+  }
+
+  /// 條漫換到第 [chapterIndex] 話第 [pageIndex] 張（紙已經蓋滿），傳回
+  /// [ComicStripModel.landsAt]。
+  Future<bool> _jumpModel(int chapterIndex, int pageIndex) {
+    final model = _model!;
     model.jumpTo(chapterIndex, pageIndex: pageIndex);
+    final lands = model.landsAt(chapterIndex, pageIndex);
     // 那一話不能讀時錨點換到別話：記錨點落在的地方，不是要的那一話。
     _onLocation(ComicLocation(model.anchorChapter, model.anchorPage));
+    return lands;
+  }
+
+  /// 拖進度條換到本話第 [page] 張：同文字閱讀器在本章內換位置，不蓋紙；
+  /// 紙蓋著時不動。
+  void _seekPage(int page) {
+    if (_model == null || _paper != _Paper.open) return;
+    _stopAutoScroll();
+    unawaited(_jumpModel(_currentChapter.value, page));
   }
 
   /// 跳到另一台的位置，傳回錨點有沒有落在那一話那一張。
-  Future<bool> _jumpToSynced(int chapterIndex, int pageIndex) {
-    final model = _model;
-    if (model == null) return Future.value(false);
-    _jumpTo(chapterIndex, pageIndex: pageIndex);
-    return model.landsAt(chapterIndex, pageIndex);
-  }
+  Future<bool> _jumpToSynced(int chapterIndex, int pageIndex) =>
+      _jumpToLanding(chapterIndex, pageIndex);
 
   /// 上一話、下一話：跳過分卷標題與付費章節（[BookChapter.isSkippedWhenReading]）。
   /// 這一側沒有能讀的話時，還有付費章節就是都要付費（ADR 0057），不然就是
@@ -592,6 +746,8 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       _stopAutoScroll();
       return;
     }
+    // 紙蓋著時不開始：底下的條漫還沒露出來。
+    if (_paper != _Paper.open) return;
     _autoScrolling.value = true;
     _menuVisible.value = false;
     _strip.setAutoScroll(_settings.autoPageSpeed);
@@ -766,7 +922,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     }
     await _flush();
     if (!mounted) return;
-    _reloadChapters(_chapters);
+    unawaited(_replaceContent(() => _reloadChapters(_chapters)));
   }
 
   /// 刪掉這一話下載好的與抓到一半的圖，照書源重抓。
@@ -779,10 +935,14 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     if (await partial.exists()) await partial.delete(recursive: true);
     if (!mounted) return;
     await _flush();
-    if (!mounted) return;
+    if (!mounted || _model == null) return;
+    await _replaceContent(_restartChapter);
+  }
+
+  /// 重抓的那一話照書源重建條漫，停在原本那一張（紙已經蓋滿）。
+  void _restartChapter() {
     final here = _readingLocation;
-    final model = _model;
-    if (model == null) return;
+    final model = _model!;
     final source =
         widget.pageSource ??
         NetworkComicPageSource(
@@ -831,11 +991,19 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     if (changed) {
       await _flush();
       if (!mounted) return;
-      _reloadChapters(latest);
     }
-    if (targetUrl == null) return;
-    final index = _chapters.indexWhere((chapter) => chapter.url == targetUrl);
-    if (index >= 0) _jumpTo(index);
+    final chapters = changed ? latest : _chapters;
+    final index = targetUrl == null
+        ? -1
+        : chapters.indexWhere((chapter) => chapter.url == targetUrl);
+    if (!changed && index < 0) return;
+    // 換目錄與跳到點的那一話在同一次蓋紙裡做完。
+    unawaited(
+      _replaceContent(() {
+        if (changed) _reloadChapters(latest);
+        if (index >= 0) unawaited(_jumpModel(index, 0));
+      }),
+    );
   }
 
   /// 換成新的目錄 [chapters]，條漫照網址留在原本那一話那一張。
@@ -1000,7 +1168,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
                     _settings.volumeKeyPage &&
                     ReaderDeviceChannel.supportsVolumeKeys &&
                     _model != null,
-                blockers: [_menuVisible, _chapterPanel.shown],
+                blockers: [_menuVisible, _chapterPanel.shown, _paperHolds],
                 onKey: (volumeDown) => _strip.scrollByScreen(
                   forward: volumeDown != _settings.volumeKeyReversed,
                 ),
@@ -1040,27 +1208,79 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     );
   }
 
+  Widget _buildOpenFailure(Object loadError, StylePalette palette) => Center(
+    child: Padding(
+      padding: const EdgeInsets.all(32),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          UiText(
+            '打不開這本漫畫：$loadError',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: palette.readerText),
+          ),
+          const SizedBox(height: 16),
+          _openFailureActions(loadError),
+        ],
+      ),
+    ),
+  );
+
+  /// 紙上骨架的方塊：和條漫還不知道寬高時的骨架同大小（寬滿、高是寬的
+  /// [ComicStripModel.defaultAspectRatio] 倍），由上往下排滿畫面。
+  List<Rect> _paperLines = const [];
+  Size _paperSize = Size.zero;
+
+  List<Rect> _paperLinesFor(Size size) {
+    if (size == _paperSize) return _paperLines;
+    _paperSize = size;
+    final height = size.width * ComicStripModel.defaultAspectRatio;
+    return _paperLines = [
+      if (height > 0)
+        for (var top = 0.0; top < size.height; top += height)
+          Rect.fromLTWH(0, top, size.width, height),
+    ];
+  }
+
+  /// 紙（[_veil]）：蓋著時點一下只叫出或收起選單，其他觸控不給條漫；掀開
+  /// 中不攔觸控。
+  Widget _buildPaper(StylePalette palette) => Positioned.fill(
+    child: ValueListenableBuilder<bool>(
+      valueListenable: _paperShown,
+      builder: (context, shown, _) {
+        if (!shown) return const SizedBox.shrink();
+        return ValueListenableBuilder<bool>(
+          valueListenable: _paperHolds,
+          builder: (context, holds, veil) =>
+              IgnorePointer(ignoring: !holds, child: veil),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _onPaperTap,
+            child: LayoutBuilder(
+              builder: (context, constraints) => LoadingVeil(
+                controller: _veil,
+                backgroundColor: palette.readerBackground,
+                textColor: palette.readerText,
+                lines: _paperLinesFor(constraints.biggest),
+                blockRadius: Radius.zero,
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
+
   Widget _buildBody(BuildContext context, StylePalette palette, bool dark) {
     final model = _model;
     if (model == null) {
       final loadError = _loadError;
-      if (loadError == null) return const _OpeningSkeleton();
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              UiText(
-                '打不開這本漫畫：$loadError',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: palette.readerText),
-              ),
-              const SizedBox(height: 16),
-              _openFailureActions(loadError),
-            ],
-          ),
-        ),
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          if (loadError != null) _buildOpenFailure(loadError, palette),
+          _buildPaper(palette),
+        ],
       );
     }
     final navigation = ReaderChapterNavigationState(
@@ -1104,8 +1324,11 @@ class _ComicReaderPageState extends State<ComicReaderPage>
               remedyFor: (error) =>
                   SourceFailureRemedy.of(error.toString(), _source),
               pageTint: dark ? _stripLook.tint.color : null,
+              covered: _paper == _Paper.waiting,
+              onScreenReady: _onScreenReady,
             ),
           ),
+          _buildPaper(palette),
           Positioned.fill(
             child: ReaderMenuLayout(
               controlsVisible: _menuVisible,
@@ -1135,8 +1358,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
                 onToggleDayNight: _toggleDayNight,
                 onPrevChapter: () => _jumpRelative(forward: false),
                 onNextChapter: () => _jumpRelative(forward: true),
-                onSeekPage: (page) =>
-                    _jumpTo(_currentChapter.value, pageIndex: page),
+                onSeekPage: _seekPage,
                 onOpenChapters: _openChapters,
                 onPreferences: _openPreferences,
               ),
@@ -1159,39 +1381,6 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       ),
     );
   }
-}
-
-/// 開書時（換頁動畫期間、第一話還沒載好）畫的骨架：和條漫還不知道寬高時
-/// 的骨架同比例，條漫接手時看不出換了一層。
-class _OpeningSkeleton extends StatelessWidget {
-  const _OpeningSkeleton();
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final width = constraints.maxWidth;
-      final height = width * ComicStripModel.defaultAspectRatio;
-      return ClipRect(
-        child: OverflowBox(
-          alignment: Alignment.topCenter,
-          maxHeight: double.infinity,
-          child: Skeleton(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var i = 0; i < ComicStripModel.placeholderPages; i++)
-                  SkeletonBox(
-                    width: width,
-                    height: height,
-                    borderRadius: BorderRadius.zero,
-                  ),
-              ],
-            ),
-          ),
-        ),
-      );
-    },
-  );
 }
 
 /// 漫畫偏好面板：自動捲動速度、深色時的紙色，和閱讀偏好同一張點擊區域
