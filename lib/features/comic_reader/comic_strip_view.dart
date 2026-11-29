@@ -53,6 +53,10 @@ class ComicStripController {
       _state?._setAutoScroll(screensPerSecond);
 
   VoidCallback? onAutoScrollStopped;
+
+  /// 下一幀畫完後再看一次畫面上的圖是不是都讀完了，讀完就呼叫
+  /// [ComicStripView.onScreenReady]（開書、跳章等著掀紙時用）。
+  void checkScreenReady() => _state?._scheduleReadyCheck();
 }
 
 /// 漫畫閱讀器的條漫（ADR 0052、`docs/design/comics.md`）：一話的圖由上往下
@@ -80,6 +84,8 @@ class ComicStripView extends StatefulWidget {
     this.webUrlOpener,
     this.remedyFor,
     this.pageTint,
+    this.covered = false,
+    this.onScreenReady,
   });
 
   final ComicStripModel model;
@@ -111,6 +117,15 @@ class ComicStripView extends StatefulWidget {
 
   /// 每張圖乘上的紙色（[ComicPageView.tint]）；null 照原色。
   final Color? pageTint;
+
+  /// 閱讀器的紙整張蓋在條漫上（開書、跳章等圖）：到的圖不淡入、直接畫，
+  /// 骨架不呼吸，紙底下看不到的東西不每幀重畫。
+  final bool covered;
+
+  /// 畫面上的圖都讀完了（解碼好或載不到），或錨點那一話整話載不下來：
+  /// 閱讀器照它掀紙。內容變了、圖到了、高度變了之後的那一幀畫完時檢查，
+  /// 讀完時可能呼叫不只一次。
+  final VoidCallback? onScreenReady;
 
   static const double minScale = 0.5;
   static const double maxScale = 3;
@@ -189,8 +204,51 @@ class _ComicStripViewState extends State<ComicStripView>
     _resetScroll(widget.initialFraction);
   }
 
-  ComicPageImages _createImages() =>
-      ComicPageImages(source: widget.model.source, onSize: _onImageSize);
+  ComicPageImages _createImages() => ComicPageImages(
+    source: widget.model.source,
+    onSize: _onImageSize,
+    onSettled: (_) => _scheduleReadyCheck(),
+  );
+
+  bool _readyCheckScheduled = false;
+
+  /// 這一幀畫完後檢查畫面上的圖讀完了沒（[ComicStripView.onScreenReady]）。
+  void _scheduleReadyCheck() {
+    if (widget.onScreenReady == null || _readyCheckScheduled) return;
+    _readyCheckScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _readyCheckScheduled = false;
+      if (mounted && _screenReady()) widget.onScreenReady?.call();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  /// 畫面上的每張圖都讀完了；錨點那一話還沒放上條漫時，只有整話載不下來
+  /// 才算（畫面上是原因與「重試」）。
+  bool _screenReady() {
+    final after = _model.after;
+    if (after.isEmpty) return false;
+    if (after.first case final ComicChapterPlaceholderItem placeholder) {
+      return _model.stateOf(placeholder.chapterIndex) is ComicChapterFailed;
+    }
+    if (_pendingFraction != null ||
+        !_measured ||
+        _screen.isEmpty ||
+        !_scroll.hasClients) {
+      return false;
+    }
+    final pixels = _scroll.position.pixels;
+    final (first, _) = _itemAt(pixels);
+    // 剛好從畫面下緣開始的那一塊不在畫面上。
+    final (last, _) = _itemAt(pixels + _viewportHeight - 0.5);
+    for (var g = first; g <= last; g++) {
+      if (_itemOf(g) case final ComicPageItem item) {
+        if (_failedPages[item] == true) continue;
+        if (!_images.isSettled(_imageKeyOf(item))) return false;
+      }
+    }
+    return true;
+  }
 
   @override
   void didUpdateWidget(ComicStripView oldWidget) {
@@ -214,7 +272,10 @@ class _ComicStripViewState extends State<ComicStripView>
   @override
   void dispose() {
     _lifecycle.dispose();
-    widget.controller?._state = null;
+    // 換一份內容時新的條漫先建好、舊的才拆：控制器已經交給新的就不放掉。
+    if (identical(widget.controller?._state, this)) {
+      widget.controller?._state = null;
+    }
     widget.model.removeListener(_onModel);
     _zoomAnimation?.dispose();
     _panAnimation?.dispose();
@@ -252,6 +313,7 @@ class _ComicStripViewState extends State<ComicStripView>
       _applyPendingFraction();
       _onScroll();
     });
+    _scheduleReadyCheck();
   }
 
   // ─── 高度 ───────────────────────────────────────────────────────────
@@ -583,6 +645,7 @@ class _ComicStripViewState extends State<ComicStripView>
   void _onPageFailed(ComicPageItem item, bool failed) {
     if ((_failedPages[item] == true) == failed) return;
     _resize(item, () => _failedPages[item] = failed);
+    _scheduleReadyCheck();
   }
 
   // ─── 手勢 ───────────────────────────────────────────────────────────
@@ -843,6 +906,7 @@ class _ComicStripViewState extends State<ComicStripView>
             _applyPendingFraction();
             _onScroll();
           });
+          _scheduleReadyCheck();
         }
         _measure();
         if (keep != null) _keepAnchor(keep);
@@ -856,7 +920,11 @@ class _ComicStripViewState extends State<ComicStripView>
             onScaleStart: _onScaleStart,
             onScaleUpdate: _onScaleUpdate,
             onScaleEnd: _onScaleEnd,
-            child: ClipRect(child: _buildTransformed()),
+            // 紙蓋著時骨架不呼吸：看不到的東西不每幀重畫。
+            child: TickerMode(
+              enabled: !widget.covered,
+              child: ClipRect(child: _buildTransformed()),
+            ),
           ),
         );
       },
@@ -955,6 +1023,7 @@ class _ComicStripViewState extends State<ComicStripView>
           onOpenWeb: url == null || opener == null ? null : () => opener(url),
           remedyFor: widget.remedyFor,
           tint: widget.pageTint,
+          fades: !widget.covered,
         );
       case ComicTransitionItem():
         final pending = _model.pendingChapterOf(item);

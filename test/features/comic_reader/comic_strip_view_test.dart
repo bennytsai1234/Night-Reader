@@ -105,6 +105,55 @@ void main() {
     expect(second.last.fraction, closeTo(0.5, 0.001));
   });
 
+  testWidgets('換一份內容（新的模型）後同一個控制器照樣捲得動', (tester) async {
+    tester.view.physicalSize = _screen;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final controller = ComicStripController();
+    Future<void> show(ComicStripModel model) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ComicStripView(
+              // 閱讀器重抓這一話、換目錄時照模型換一個新的條漫。
+              key: ObjectKey(model),
+              model: model,
+              controller: controller,
+              foreground: Colors.black,
+              accent: Colors.orange,
+              onLocation: (_) {},
+              onTap: (_) {},
+              titleOf: (i) => '第${i + 1}話',
+              gapBetween: (a, b) => 0,
+            ),
+          ),
+        ),
+      );
+      model.start();
+      for (var i = 0; i < 4; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+    }
+
+    ComicStripModel modelOf() => ComicStripModel(
+      source: FakeComicSource(pagesPerChapter: 6),
+      chapterCount: 3,
+      chapterIndex: 0,
+      pageIndex: 0,
+    );
+    await show(modelOf());
+    await show(modelOf());
+    final before = _scrollPixels(tester);
+    controller.scrollByScreen(forward: true);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(_scrollPixels(tester), greaterThan(before));
+  });
+
   testWidgets('自動捲動遇到停很久的一幀不一口氣補上', (tester) async {
     final harness = _Harness(FakeComicSource(pagesPerChapter: 3));
     await harness.pump(tester);

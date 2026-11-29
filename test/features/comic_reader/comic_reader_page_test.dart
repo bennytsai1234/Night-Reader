@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -24,6 +25,7 @@ import 'package:night_reader/features/reader/features/brightness/reader_brightne
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
 import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
 import 'package:night_reader/features/reader/features/settings/comic_paper_tint.dart';
+import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -79,6 +81,8 @@ void main() {
     WidgetTester tester, {
     Brightness brightness = Brightness.light,
     List<BookChapter>? toc,
+    FakeComicSource? source,
+    bool untilPaperOpens = true,
   }) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
@@ -89,12 +93,119 @@ void main() {
         home: ComicReaderPage(
           book: book.copyWith(),
           initialChapters: toc ?? chapters,
-          pageSource: FakeComicSource(),
+          pageSource: source ?? FakeComicSource(),
         ),
       ),
     );
     await settle(tester);
+    // 紙等呼吸收住才掀（最多再一輪半），測試的假時間一步比較大。
+    for (var i = 0; untilPaperOpens && i < 4; i++) {
+      if (find.byType(LoadingVeil).evaluate().isEmpty) break;
+      await settle(tester);
+    }
   }
+
+  double scrollPixels(WidgetTester tester) => tester
+      .state<ScrollableState>(find.byType(Scrollable).first)
+      .position
+      .pixels;
+
+  Finder fadingInStrip() => find.descendant(
+    of: find.byType(ComicStripView),
+    matching: find.byType(FadeTransition),
+  );
+
+  group('紙', () {
+    testWidgets('開書時紙蓋到畫面上的圖都讀完才掀；蓋著時拖不動，圖不淡入', (tester) async {
+      final source = FakeComicSource();
+      final gates = {for (var i = 0; i < 4; i++) (1, i): Completer<void>()};
+      source.pageGates.addAll(gates);
+      await open(tester, source: source, untilPaperOpens: false);
+      expect(find.byType(LoadingVeil), findsOneWidget, reason: '圖還沒到');
+      final before = scrollPixels(tester);
+      await tester.dragFrom(const Offset(200, 600), const Offset(0, -300));
+      await settle(tester);
+      expect(scrollPixels(tester), before, reason: '紙蓋著時拖動不給條漫');
+      expect(find.byType(LoadingVeil), findsOneWidget);
+
+      for (final gate in gates.values) {
+        gate.complete();
+      }
+      for (var i = 0; i < 6; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+        expect(fadingInStrip(), findsNothing, reason: '紙底下的圖直接畫');
+      }
+      await settle(tester);
+      await settle(tester);
+      expect(find.byType(LoadingVeil), findsNothing, reason: '圖都到了就掀紙');
+      expect(scrollPixels(tester), before);
+    });
+
+    testWidgets('紙蓋著時音量鍵照常調音量、點一下叫出選單', (tester) async {
+      const channel = MethodChannel('night_reader/reader_device');
+      final paging = <bool>[];
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'setVolumeKeyPaging') {
+          paging.add(call.arguments as bool);
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final source = FakeComicSource();
+      final gate = Completer<void>();
+      source.pageGates[(1, 2)] = gate;
+      await open(tester, source: source, untilPaperOpens: false);
+      expect(find.byType(LoadingVeil), findsOneWidget);
+      expect(paging.lastOrNull, isNot(isTrue), reason: '紙蓋著不攔音量鍵');
+
+      await tester.tapAt(const Offset(200, 400));
+      await settle(tester);
+      expect(find.text('上一話').hitTestable(), findsOneWidget);
+      await tester.tapAt(const Offset(200, 400));
+      await settle(tester);
+
+      gate.complete();
+      await settle(tester);
+      await settle(tester);
+      expect(find.byType(LoadingVeil), findsNothing);
+      expect(paging.last, isTrue, reason: '紙掀開後音量鍵翻頁');
+    });
+
+    testWidgets('跳章時紙先淡入蓋滿才換到那一話', (tester) async {
+      await open(tester);
+      expect(find.byType(LoadingVeil), findsNothing);
+      await tester.tapAt(const Offset(200, 400));
+      await settle(tester);
+      expect(find.text('第2話').hitTestable(), findsWidgets);
+
+      await tester.tap(find.text('下一話').hitTestable());
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(LoadingVeil), findsOneWidget);
+      expect(
+        find.text('第3話').hitTestable(),
+        findsNothing,
+        reason: '紙還在淡入，條漫還是原本那一話',
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+      await settle(tester);
+      await settle(tester);
+      expect(find.text('第3話').hitTestable(), findsWidgets);
+      expect(find.byType(LoadingVeil), findsNothing);
+    });
+
+    testWidgets('開書失敗：紙掀開露出原因與「重試」', (tester) async {
+      await open(tester, toc: const []);
+      await settle(tester);
+      expect(find.byType(LoadingVeil), findsNothing);
+      expect(find.textContaining('打不開這本漫畫').hitTestable(), findsOneWidget);
+      expect(find.text('重試').hitTestable(), findsOneWidget);
+    });
+  });
 
   testWidgets('開在上次讀到的那一話那一張，點中間叫出選單', (tester) async {
     await open(tester);
@@ -337,11 +448,6 @@ void main() {
   });
 
   // ─── 點擊區域、音量鍵、亮度條 ──────────────────────────────────────
-
-  double scrollPixels(WidgetTester tester) => tester
-      .state<ScrollableState>(find.byType(Scrollable).first)
-      .position
-      .pixels;
 
   /// 上下選單與亮度條（每一塊滑進滑出的玻璃）都停在 [shown]。
   bool menuAt(WidgetTester tester, double shown) {
