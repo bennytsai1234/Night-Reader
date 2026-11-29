@@ -64,12 +64,13 @@ bool _warming = false;
 /// 手機上沒有），拆掉 App、偏好設定還原後重開，再跑一次正式錄。
 /// [steps] 要能從剛開好 App 的書架開始重跑：改過的設定照常，資料庫裡的書與
 /// 書源不要刪。`SURVEY_DRY=1` 時不暖身。[launch] 換掉開 App 的方式（錄開
-/// App 進場用），預設 [pumpApp]。
+/// App 進場用），預設 [pumpApp]。[seed] 在開 App 前多放的資料（例如書架多幾本）。
 Future<void> runSurvey(
   WidgetTester tester, {
   Map<String, Object> prefs = const {},
   required Future<void> Function() steps,
   Future<void> Function()? launch,
+  Future<void> Function()? seed,
 }) async {
   final open = launch ?? () => pumpApp(tester);
   setUpPhone(tester);
@@ -81,6 +82,7 @@ Future<void> runSurvey(
     await seedLibrary();
     await seedSiteSource();
     await installFakeSite();
+    await seed?.call();
   });
   // SURVEY_WARM=1：乾跑也先暖身（只量時間、不錄影時，要和錄影一樣先暖身）。
   if (!surveyDry || Platform.environment['SURVEY_WARM'] == '1') {
