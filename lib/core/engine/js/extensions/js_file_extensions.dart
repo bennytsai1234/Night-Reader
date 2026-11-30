@@ -13,27 +13,27 @@ import '../js_encode_utils.dart';
 import '../js_extensions_base.dart';
 import 'js_blocking_tasks.dart';
 
-/// 規則 JS 的檔案函式，照 Legado：路徑都相對 App 的快取資料夾（Legado 是
-/// `externalCache`），`downloadFile`、`unzipFile` 傳回的也是相對路徑；出了
-/// 快取資料夾所在的 App 資料夾就丟「非法路徑」。
+/// 規則 JS 的檔案函式，照 Legado：路徑都相對書源的檔案資料夾
+/// （[AppStoragePaths.sourceFilesDir]；Legado 是 `externalCache`），
+/// `downloadFile`、`unzipFile` 傳回的也是相對路徑。出了這個資料夾就丟
+/// 「非法路徑」：Legado 放行到上一層，夜讀的上一層是 App 的暫存資料夾
+/// （更新的安裝檔、備份），再上一層就是設定與資料庫（ADR 0088）。
 ///
-/// 快取資料夾在哪要問平台，第一次交給網路 isolate 問（[BlockingCall]，
+/// 資料夾在哪要問平台，第一次交給網路 isolate 問（[BlockingCall]，
 /// ADR 0034），之後記住；讀寫檔案在這裡直接做，下載交給網路 isolate。
 extension JsFileExtensions on JsExtensionsBase {
   void injectFileExtensions() {
-    // java.getFile(path)：快取資料夾裡的完整路徑，JS 包成 java.io.File。
+    // java.getFile(path)：書源檔案資料夾裡的完整路徑，JS 包成 java.io.File。
     onBlocking('getFile', (path) => _cacheFile('$path').path);
 
     // java.io.File 的方法：[動作, 路徑]，照 Java File 各自的做法（delete
-    // 不刪有東西的資料夾、mkdir 與 createNewFile 不建上層資料夾）。只能碰
-    // App 自己的資料夾。
-    runtime.onMessage('_fileOp', (args) {
+    // 不刪有東西的資料夾、mkdir 與 createNewFile 不建上層資料夾）。路徑是
+    // `java.getFile` 給的完整路徑，只能在書源的檔案資料夾裡。
+    onBlocking('_fileOp', (args) {
       final list = args as List;
-      final path = _canonical(p.normalize('${list[1]}'));
-      final appRoot = p.dirname(_cacheRoot());
-      if (!p.isWithin(appRoot, path) && path != appRoot) {
-        throw const FileSystemException('非法路徑');
-      }
+      final raw = '${list[1]}';
+      if (!p.isAbsolute(raw)) throw const FileSystemException('非法路徑');
+      final path = _inside(_cacheRoot(), raw);
       final type = FileSystemEntity.typeSync(path);
       final exists = type != FileSystemEntityType.notFound;
       bool attempt(void Function() action) {
@@ -94,7 +94,7 @@ extension JsFileExtensions on JsExtensionsBase {
     });
 
     // java.downloadFile(url)：照書源的請求（網址選項 type 當副檔名）下載到
-    // 快取資料夾，傳回相對路徑。downloadFile(十六進位, url) 是舊寫法：內容
+    // 書源的檔案資料夾，傳回相對路徑。downloadFile(十六進位, url) 是舊寫法：內容
     // 已經在手上，只寫檔。
     onBlocking('downloadFile', (payload) {
       final args = payload as List;
@@ -103,8 +103,13 @@ extension JsFileExtensions on JsExtensionsBase {
       final request = AnalyzeUrl(url, source: source);
       final type = request.type ?? (hex == null ? _suffix(url) : null);
       if (type == null) return '';
+      // type 只當副檔名：帶路徑的不下載。
+      if (type.contains(RegExp(r'[/\\\x00]'))) {
+        throw const FileSystemException('非法路徑');
+      }
       final name = '${JsEncodeUtils.md5Encode16(url)}.$type';
-      final file = File(p.join(_cacheRoot(), name));
+      final root = _cacheRoot();
+      final file = File(_inside(root, p.join(root, name)));
       final bytes = hex == null
           ? BlockingCall.run(responseBytes(request)) as Uint8List
           : _hexDecode(hex);
@@ -114,7 +119,7 @@ extension JsFileExtensions on JsExtensionsBase {
       return '${p.separator}$name';
     });
 
-    // unzipFile、unArchiveFile：解到快取資料夾的 ArchiveTemp/<檔名的 md5>，
+    // unzipFile、unArchiveFile：解到書源檔案資料夾的 ArchiveTemp/<檔名的 md5>，
     // 傳回這個相對路徑。夜讀只解 zip。
     for (final channel in ['unzipFile', 'unArchiveFile']) {
       onBlocking(channel, (zipPath) {
@@ -127,10 +132,12 @@ extension JsFileExtensions on JsExtensionsBase {
         final out = Directory(p.join(_cacheRoot(), folder));
         if (out.existsSync()) out.deleteSync(recursive: true);
         out.createSync(recursive: true);
-        final outRoot = p.normalize(out.absolute.path);
+        final outRoot = _canonical(out.path);
         for (final entry in ZipDecoder().decodeBytes(zip.readAsBytesSync())) {
-          if (!entry.isFile) continue;
-          final target = p.normalize(p.join(outRoot, entry.name));
+          if (!entry.isFile || entry.isSymbolicLink) continue;
+          final target = _canonical(
+            p.normalize(p.join(outRoot, entry.name.replaceAll(r'\', '/'))),
+          );
           if (!p.isWithin(outRoot, target)) {
             AppLog.w('java.unzipFile 略過跑出資料夾的項目: ${entry.name}');
             continue;
@@ -207,19 +214,23 @@ extension JsFileExtensions on JsExtensionsBase {
       ? EncodingDetect.decode(Uint8List.fromList(bytes))
       : Charsets.decode(bytes, charset.toString());
 
-  /// 快取資料夾裡的 [path]（Legado `getFile`）：開頭有沒有 `/` 都接在快取
-  /// 資料夾後面；跑出快取資料夾所在的 App 資料夾就丟出。
+  /// 書源檔案資料夾裡的 [path]（Legado `getFile`）：開頭有沒有 `/` 都接在
+  /// 資料夾後面（同 Legado 的 `cachePath + path`）；跑出資料夾就丟出。
   File _cacheFile(String path) {
     final root = _cacheRoot();
-    final relative = path.startsWith('/') || path.startsWith(r'\')
-        ? path.substring(1)
-        : path;
-    final file = File(_canonical(p.normalize(p.join(root, relative))));
-    final safe = p.dirname(root);
-    if (!p.isWithin(safe, file.path) && file.path != safe) {
+    final relative = path.replaceFirst(RegExp(r'^[/\\]+'), '');
+    return File(_inside(root, p.join(root, relative)));
+  }
+
+  /// [path] 解開捷徑後的實際位置；不在 [root]（解開捷徑後的）裡就丟出，
+  /// [root] 本身算在裡面。
+  static String _inside(String root, String path) {
+    if (path.contains('\x00')) throw const FileSystemException('非法路徑');
+    final resolved = _canonical(p.normalize(path));
+    if (resolved != root && !p.isWithin(root, resolved)) {
       throw const FileSystemException('非法路徑');
     }
-    return file;
+    return resolved;
   }
 
   /// [path] 解開捷徑（符號連結）後的實際位置，同 Java 的 canonicalPath：
@@ -237,16 +248,16 @@ extension JsFileExtensions on JsExtensionsBase {
     return p.joinAll([File(existing).resolveSymbolicLinksSync(), ...rest]);
   }
 
-  static String? _root;
-
-  /// App 的快取資料夾（解開捷徑後的）：書源 isolate 啟動時就拿到了；不知道
-  /// 時交給網路 isolate 問平台，之後記住。
-  String _cacheRoot() => _canonical(
-    p.normalize(
-      AppStoragePaths.knownTemporaryPath ??
-          (_root ??= BlockingCall.run(cacheDirPath()) as String),
-    ),
-  );
+  /// 書源的檔案資料夾（建好、解開捷徑後的）：書源 isolate 啟動時就知道在
+  /// 哪；不知道時交給網路 isolate 問平台。
+  String _cacheRoot() {
+    final dir = p.normalize(
+      AppStoragePaths.knownSourceFilesPath ??
+          BlockingCall.run(sourceFilesDirPath()) as String,
+    );
+    Directory(dir).createSync(recursive: true);
+    return _canonical(dir);
+  }
 
   /// 網址最後一段的副檔名（Legado `UrlUtil.getSuffix`）：不是 1 到 5 個
   /// 英數字時用 `ext`。
@@ -266,7 +277,7 @@ extension JsFileExtensions on JsExtensionsBase {
     ]);
   }
 
-  /// `java.importScript` 的本機路徑（相對快取資料夾）。
+  /// `java.importScript` 的本機路徑（相對書源的檔案資料夾）。
   String readCacheText(String path) {
     final file = _cacheFile(path);
     return file.existsSync() ? _decode(file.readAsBytesSync(), null) : '';

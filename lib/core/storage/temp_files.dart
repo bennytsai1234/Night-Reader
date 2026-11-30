@@ -10,9 +10,9 @@ import 'package:path/path.dart' as p;
 /// 只動下面 [_sweepDirs] 這幾個資料夾，資料夾本身留著。暫存根目錄的其他
 /// 東西各有用途或由別人管：`libCachedImageData` 是封面快取（照上限自己
 /// 淘汰）、`updates` 是下載好的安裝檔、`explore`、`now_playing_art` 與
-/// WebView 的資料夾由各自的功能在用；根目錄的零散檔案是書源規則
-/// `java.downloadFile` 寫的（Legado 開 App 時也不清），其他套件自己的
-/// 資料夾交給套件。
+/// WebView 的資料夾由各自的功能在用；`source_files` 裡的零散檔案是書源
+/// 規則 `java.downloadFile` 寫的（Legado 開 App 時也不清），其他套件自己
+/// 的資料夾交給套件。
 class TempFiles {
   TempFiles._();
 
@@ -24,7 +24,7 @@ class TempFiles {
   /// - `repair-export`：AI 修復紀錄匯出的壓縮檔。
   /// - `comic_import`：匯入本地漫畫時先複製進來的原檔。
   /// - `comic_sync`：同步本地漫畫時下載下來、等著併進書裡的檔案。
-  /// - `ArchiveTemp`：書源規則 `java.unzipFile` 解開的資料。
+  /// - `source_files/ArchiveTemp`：書源規則 `java.unzipFile` 解開的資料。
   static const List<String> _sweepDirs = [
     'file_picker',
     'share_plus',
@@ -33,7 +33,7 @@ class TempFiles {
     'repair-export',
     'comic_import',
     'comic_sync',
-    'ArchiveTemp',
+    'source_files/ArchiveTemp',
   ];
 
   /// 刪掉 [root] 底下 [_sweepDirs] 裡，修改時間比 `now - maxAge` 舊的項目。
@@ -64,7 +64,7 @@ class TempFiles {
     var removed = 0;
     var bytes = 0;
     for (final name in _sweepDirs) {
-      final dir = Directory(p.join(rootPath, name));
+      final dir = Directory(p.joinAll([rootPath, ...name.split('/')]));
       if (!dir.existsSync()) continue;
       List<FileSystemEntity> children;
       try {
