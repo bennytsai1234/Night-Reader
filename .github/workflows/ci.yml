@@ -56,7 +56,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: '3.47.2'
           channel: stable
@@ -86,7 +86,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: '3.47.2'
           channel: stable
@@ -169,7 +169,7 @@ jobs:
           sudo mkdir -p $fonts
           sudo cp ~/cjk-fonts/NotoSansCJK-*.ttc $fonts/
           fc-cache -f >/dev/null || true
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: '3.47.2'
           channel: stable
@@ -231,7 +231,7 @@ jobs:
       - name: Check ADR index lists every ADR
         # 推送前的 hook 也跑（只改文件的推送這裡不跑）。
         run: sh tool/adr_index.sh
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: '3.47.2'
           channel: stable

@@ -20,8 +20,9 @@ on:
           - test
         default: beta
 
+# 預設只讀；打 tag、建 Release 的兩個工作各自要寫入。
 permissions:
-  contents: write
+  contents: read
 
 # 發版一次跑一個、不取消：後到的那次等前一次打完 tag 才判斷，看得到前一次已經發出去的
 # 改動，不會連發兩個內容相同的測試版。beta 與 main 共用一組：測試版的編號從正式版的 tag
@@ -302,6 +303,8 @@ jobs:
 
   build-release-apk:
     name: Build signed arm64-v8a release APK
+    permissions:
+      contents: write
     needs: [plan-release, verify]
     if: needs.plan-release.outputs.should_build == 'true'
     runs-on: ubuntu-latest
@@ -320,7 +323,7 @@ jobs:
           java-version: "17"
 
       - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: "3.47.2"
           channel: stable
@@ -458,7 +461,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: "3.47.2"
           channel: stable
@@ -541,6 +544,8 @@ jobs:
   # 或上面的模擬器檢查沒過，都不影響已發出的 Android 版，那一版只是沒有 IPA。
   build-ios-ipa:
     name: Build unsigned iOS IPA
+    permissions:
+      contents: write
     needs: [plan-release, build-release-apk, ios-smoke]
     if: needs.plan-release.outputs.should_build == 'true'
     runs-on: macos-latest
@@ -552,7 +557,7 @@ jobs:
           ref: ${{ needs.plan-release.outputs.target_sha }}
 
       - name: Set up Flutter
-        uses: subosito/flutter-action@v2
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: "3.47.2"
           channel: stable
