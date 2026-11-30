@@ -280,6 +280,20 @@ void main() {
   });
 
   group('plan', () {
+    final mine = '1' * 64;
+    final both = '2' * 64;
+    final theirs = '3' * 64;
+    final removedHere = '4' * 64;
+    final keptHere = '5' * 64;
+    final updated = '6' * 64;
+    final old = '7' * 64;
+    final again = '8' * 64;
+    final lost = '9' * 64;
+    final orphan = 'a' * 64;
+    final addedLater = 'b' * 64;
+    final addedEarlier = 'c' * 64;
+    final gone = 'd' * 64;
+    final pdf = 'e' * 64;
     const shelfBook = LocalShelfBook(
       name: '夜航',
       author: '本地',
@@ -293,7 +307,7 @@ void main() {
       time: time,
       data: const {'name': '霧', 'author': '某人', 'ext': 'epub', 'size': 4096},
     );
-    SyncRecord gone(int time) =>
+    SyncRecord goneAt(int time) =>
         SyncRecord(time: time, data: const {}, deleted: true);
     SyncBaseEntry synced(int time) =>
         SyncBaseEntry(local: 'txt', remote: 'txt', time: time);
@@ -304,32 +318,32 @@ void main() {
     test('a book only on this phone is uploaded; one only in the cloud is '
         'downloaded; one on both needs nothing', () {
       final plan = planLocalBookSync(
-        local: {'mine': shelfBook, 'both': shelfBook},
-        remote: {'theirs': alive(50), 'both': alive(60)},
+        local: {mine: shelfBook, both: shelfBook},
+        remote: {theirs: alive(50), both: alive(60)},
         base: const {},
       );
 
       expect(tasksOf(plan), [
-        (LocalBookAction.upload, 'mine'),
-        (LocalBookAction.download, 'theirs'),
+        (LocalBookAction.upload, mine),
+        (LocalBookAction.download, theirs),
       ]);
       expect(plan.bytesOf(LocalBookAction.upload), 2048);
       expect(plan.bytesOf(LocalBookAction.download), 4096);
-      expect(plan.settled.keys, ['both']);
+      expect(plan.settled.keys, [both]);
     });
 
     test('a synced book removed here is deleted from the cloud; removed on '
         'the other phone it leaves this shelf', () {
       // 這台加進書架的時間是 100，另一台 120 移出。
       final plan = planLocalBookSync(
-        local: {'kept-here': shelfBook},
-        remote: {'removed-here': alive(50), 'kept-here': gone(120)},
-        base: {'removed-here': synced(50), 'kept-here': synced(60)},
+        local: {keptHere: shelfBook},
+        remote: {removedHere: alive(50), keptHere: goneAt(120)},
+        base: {removedHere: synced(50), keptHere: synced(60)},
       );
 
       expect(tasksOf(plan), [
-        (LocalBookAction.removeHere, 'kept-here'),
-        (LocalBookAction.deleteRemote, 'removed-here'),
+        (LocalBookAction.removeHere, keptHere),
+        (LocalBookAction.deleteRemote, removedHere),
       ]);
     });
 
@@ -337,41 +351,41 @@ void main() {
     test('a book updated to a new file here sends the new file and deletes '
         'the old one; the other phone swaps its copy for the new one', () {
       final here = planLocalBookSync(
-        local: {'new': shelfBook},
-        remote: {'old': alive(50)},
-        base: {'old': synced(50)},
+        local: {updated: shelfBook},
+        remote: {old: alive(50)},
+        base: {old: synced(50)},
       );
       expect(tasksOf(here), [
-        (LocalBookAction.upload, 'new'),
-        (LocalBookAction.deleteRemote, 'old'),
+        (LocalBookAction.upload, updated),
+        (LocalBookAction.deleteRemote, old),
       ]);
 
       // 另一台：舊檔 100 加入書架，這台 120 同步時刪掉雲端的舊檔、傳了新檔。
       final there = planLocalBookSync(
-        local: {'old': shelfBook},
-        remote: {'old': gone(120), 'new': alive(120)},
-        base: {'old': synced(50)},
+        local: {old: shelfBook},
+        remote: {old: goneAt(120), updated: alive(120)},
+        base: {old: synced(50)},
       );
       expect(tasksOf(there), [
-        (LocalBookAction.download, 'new'),
-        (LocalBookAction.removeHere, 'old'),
+        (LocalBookAction.download, updated),
+        (LocalBookAction.removeHere, old),
       ]);
     });
 
     test('a book added again here after this phone deleted it from the cloud '
         'goes up again', () {
       final plan = planLocalBookSync(
-        local: {'again': shelfBook},
-        remote: {'again': gone(80)},
-        base: {'again': synced(50)},
+        local: {again: shelfBook},
+        remote: {again: goneAt(80)},
+        base: {again: synced(50)},
       );
-      expect(tasksOf(plan), [(LocalBookAction.upload, 'again')]);
+      expect(tasksOf(plan), [(LocalBookAction.upload, again)]);
     });
 
     test('a book whose file is missing here is downloaded back', () {
       final plan = planLocalBookSync(
         local: {
-          'lost': const LocalShelfBook(
+          lost: const LocalShelfBook(
             name: '夜航',
             author: '本地',
             extension: 'txt',
@@ -382,10 +396,10 @@ void main() {
             bookUrls: ['local:///books/夜航.txt'],
           ),
         },
-        remote: {'lost': alive(50)},
-        base: {'lost': synced(50)},
+        remote: {lost: alive(50)},
+        base: {lost: synced(50)},
       );
-      expect(tasksOf(plan), [(LocalBookAction.download, 'lost')]);
+      expect(tasksOf(plan), [(LocalBookAction.download, lost)]);
       expect(plan.settled, isEmpty);
     });
 
@@ -394,32 +408,32 @@ void main() {
       final plan = planLocalBookSync(
         local: const {},
         remote: const {},
-        base: {'orphan': synced(0)},
+        base: {orphan: synced(0)},
       );
-      expect(tasksOf(plan), [(LocalBookAction.deleteRemote, 'orphan')]);
+      expect(tasksOf(plan), [(LocalBookAction.deleteRemote, orphan)]);
       expect(plan.tasks.single.extension, 'txt');
     });
 
     test('a book re-uploaded after this phone removed it comes back', () {
       final plan = planLocalBookSync(
         local: const {},
-        remote: {'again': alive(90)},
-        base: {'again': synced(50)},
+        remote: {again: alive(90)},
+        base: {again: synced(50)},
       );
-      expect(tasksOf(plan), [(LocalBookAction.download, 'again')]);
+      expect(tasksOf(plan), [(LocalBookAction.download, again)]);
     });
 
     test('a book never synced here and removed elsewhere: whichever came '
         'later wins', () {
       final plan = planLocalBookSync(
-        local: {'added-later': shelfBook, 'added-earlier': shelfBook},
+        local: {addedLater: shelfBook, addedEarlier: shelfBook},
         // 加進書架的時間是 100。
-        remote: {'added-later': gone(80), 'added-earlier': gone(120)},
+        remote: {addedLater: goneAt(80), addedEarlier: goneAt(120)},
         base: const {},
       );
       expect(tasksOf(plan), [
-        (LocalBookAction.upload, 'added-later'),
-        (LocalBookAction.removeHere, 'added-earlier'),
+        (LocalBookAction.upload, addedLater),
+        (LocalBookAction.removeHere, addedEarlier),
       ]);
     });
 
@@ -428,11 +442,58 @@ void main() {
       final plan = planLocalBookSync(
         local: const {},
         remote: {
-          'gone': gone(50),
-          'pdf': const SyncRecord(time: 1, data: {'ext': 'pdf', 'name': 'x'}),
+          gone: goneAt(50),
+          pdf: const SyncRecord(time: 1, data: {'ext': 'pdf', 'name': 'x'}),
         },
         base: const {},
       );
+      expect(plan.isEmpty, isTrue);
+    });
+  });
+
+  group('外來的紀錄', () {
+    test('書的指紋或任何一話的指紋格式不對時，雲端那筆整筆丟掉', () async {
+      final valid = 'a' * 64;
+      store.files[LocalBookSync.fileName] = (
+        SyncDocument({
+          '../../escape': const SyncRecord(
+            time: 1,
+            data: {'name': '壞', 'author': '', 'ext': 'txt', 'size': 1},
+          ),
+          valid: const SyncRecord(
+            time: 1,
+            data: {
+              'name': '漫畫',
+              'author': '',
+              'ext': 'comic',
+              'size': 1,
+              'chapters': [
+                ['../../../壞', '第一話'],
+              ],
+            },
+          ),
+        }).encode(),
+        1,
+      );
+
+      final plan = await a.localBooks().plan();
+
+      expect(plan.isEmpty, isTrue);
+    });
+
+    test('還原備份帶回指紋格式不對的本地書：不排同步、也不拿它拼檔名', () async {
+      await a.books.upsert(
+        Book(
+          bookUrl: 'local://${p.join(a.root.path, 'docs', '壞.txt')}',
+          origin: 'local',
+          name: '壞',
+          isInBookshelf: true,
+          fileFingerprint: '../../壞',
+        ),
+      );
+
+      final plan = await a.localBooks().plan();
+
       expect(plan.isEmpty, isTrue);
     });
   });
@@ -775,7 +836,7 @@ void main() {
         await sync(b);
         final mine = (await b.shelf()).single;
         final second = (await b.chapters.getByBook(mine.bookUrl)).last;
-        final file = File(LocalComicService.chapterPathOf(mine, second));
+        final file = File(LocalComicService.chapterPathOf(mine, second)!);
         file.deleteSync();
 
         final plan = await b.localBooks().plan();

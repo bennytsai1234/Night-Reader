@@ -30,13 +30,14 @@ import 'package:night_reader/core/sync/sync_settings.dart';
 class BackupService {
   /// 只屬於這台手機的設定：不寫進備份，還原時也不套用（舊的備份可能帶著）。
   /// 這台在同步裡的名字與從別台還原進來的閱讀時間、下載佇列的「暫停全部」、
-  /// 找過沒有書源的書，與「離開時」（另一台不一定有指紋，
-  /// ADR 0083）。
+  /// 找過沒有書源的書、「離開時」（另一台不一定有指紋，ADR 0083），與同步
+  /// 空間的種類、帳密（別人分享的備份一還原就送到對方的伺服器）。
   static final Set<String> deviceOnlyKeys = {
     SyncSettings.deviceIdKey,
     RestoredStats.prefKey,
     SyncSettings.lastSyncKey,
     SyncSettings.lastSyncSpaceKey,
+    ...SyncSettings.spaceKeys,
     PreferKey.downloadsPausedAll,
     PreferKey.orphanedBooksSwitched,
     PreferKey.appCoverOnLeave,

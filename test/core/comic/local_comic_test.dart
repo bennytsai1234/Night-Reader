@@ -144,10 +144,29 @@ void main() {
       final chapters = await ChapterDao(db).getByBook(book.bookUrl);
       expect(chapters.map((c) => c.title), ['第1話', '第2話']);
       expect(book.fileFingerprint, chapters.first.url);
-      final first = LocalComicService.chapterPathOf(book, chapters.first);
+      final first = LocalComicService.chapterPathOf(book, chapters.first)!;
       expect(
         (await ComicChapterFiles.open(first)).pages.map((page) => page.height),
         [5, 6],
+      );
+    });
+
+    test('章指紋格式不對時當成讀不到，不拼出書的資料夾外的路徑', () async {
+      imageFolder('第1話', [5]);
+      final book = await service.importPath(picked.path);
+      final chapter = (await ChapterDao(db).getByBook(book!.bookUrl)).single;
+
+      expect(
+        LocalComicService.chapterPathOf(book, chapter.copyWith(url: '../../壞')),
+        isNull,
+      );
+      expect(
+        LocalComicService.chapterPathOf(book, chapter.copyWith(url: 'a' * 63)),
+        isNull,
+      );
+      expect(
+        LocalComicService.chapterPathOf(book, chapter.copyWith(url: 'A' * 64)),
+        isNull,
       );
     });
 
@@ -208,7 +227,7 @@ void main() {
         hasLength(2),
       );
       final pages = await ComicChapterFiles.open(
-        LocalComicService.chapterPathOf(first, chapters.first),
+        LocalComicService.chapterPathOf(first, chapters.first)!,
       );
       expect(pages.pages.map((page) => page.height), [5, 6]);
     });

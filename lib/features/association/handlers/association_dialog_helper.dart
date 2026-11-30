@@ -92,6 +92,24 @@ mixin AssociationDialogHelper on AssociationBase {
 
   @override
   Future<void> importUntypedLink(BuildContext context, String url) async {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      final message = failureMessage('讀取匯入內容', FormatException('無效的匯入網址', url));
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: UiText(message)));
+      return;
+    }
+    // 沒標類型的連結從 App 外面來：先問一次，按了才下載。
+    final confirmed = await showAppConfirm(
+      context: context,
+      title: '從這個網址匯入？',
+      message: '$url\n下載後照內容匯入。',
+      confirmLabel: '匯入',
+    );
+    if (!confirmed || !context.mounted) return;
     final String text;
     try {
       text = await SourceImportService().fetchImportTextFromUrl(url);
@@ -103,7 +121,26 @@ mixin AssociationDialogHelper on AssociationBase {
       return;
     }
     if (!context.mounted) return;
-    await importContent(context, url, text);
+    final detected = await detectImportContent(text);
+    if (!context.mounted) return;
+    if (detected == null) {
+      _showUnrecognized(context, url);
+      return;
+    }
+    // 書源、替換規則下載後直接進匯入預覽；書架照舊問一次，其他顯示不能匯入。
+    final direct =
+        detected.kind == ImportContentKind.bookSource ||
+        detected.kind == ImportContentKind.replaceRule;
+    unawaited(
+      _runImportDialog(
+        context,
+        detected.kind,
+        url,
+        text: text,
+        bookshelf: detected.bookshelf,
+        ask: !direct,
+      ),
+    );
   }
 
   @override
@@ -115,16 +152,7 @@ mixin AssociationDialogHelper on AssociationBase {
     final detected = await detectImportContent(text);
     if (!context.mounted) return;
     if (detected == null) {
-      unawaited(
-        showAppAlert<void>(
-          context: context,
-          title: '無法辨識',
-          message: '「$label」不是夜讀能匯入的格式。',
-          actions: const [
-            AppAlertAction(label: '關閉', value: null, isDefault: true),
-          ],
-        ),
-      );
+      _showUnrecognized(context, label);
       return;
     }
     unawaited(
@@ -138,8 +166,23 @@ mixin AssociationDialogHelper on AssociationBase {
     );
   }
 
+  /// 內容不是夜讀能匯入的格式。
+  void _showUnrecognized(BuildContext context, String label) {
+    unawaited(
+      showAppAlert<void>(
+        context: context,
+        title: '無法辨識',
+        message: '「$label」不是夜讀能匯入的格式。',
+        actions: const [
+          AppAlertAction(label: '關閉', value: null, isDefault: true),
+        ],
+      ),
+    );
+  }
+
   /// 問要不要匯入，按下後才匯入。[text] 是已經拿到的內容；沒有時（類型寫在
   /// 連結上）按下才從 [url] 下載。[bookshelf] 是判斷類型時已經解析好的書架檔。
+  /// [ask] 是 false 時不再問（從外面來的連結已經問過），直接匯入。
   Future<void> _runImportDialog(
     BuildContext context,
     ImportContentKind kind,
@@ -147,6 +190,7 @@ mixin AssociationDialogHelper on AssociationBase {
     String? url,
     String? text,
     BookshelfFile? bookshelf,
+    bool ask = true,
   }) async {
     final action = switch (kind) {
       ImportContentKind.bookSource => '匯入書源',
@@ -154,21 +198,25 @@ mixin AssociationDialogHelper on AssociationBase {
       ImportContentKind.bookshelf => '匯入書架',
       ImportContentKind.rssSource || ImportContentKind.theme => null,
     };
-    final confirmed = await showAppAlert<bool>(
-      context: context,
-      title: kind.title,
-      message: '$label\n${kind.consequence}',
-      actions: [
-        if (action != null)
-          AppAlertAction(label: action, value: true, isDefault: true),
-        AppAlertAction(
-          label: action == null ? '關閉' : '取消',
-          value: false,
-          isDefault: action == null,
-        ),
-      ],
-    );
-    if (confirmed != true || action == null || !context.mounted) return;
+    if (ask) {
+      final confirmed = await showAppAlert<bool>(
+        context: context,
+        title: kind.title,
+        message: '$label\n${kind.consequence}',
+        actions: [
+          if (action != null)
+            AppAlertAction(label: action, value: true, isDefault: true),
+          AppAlertAction(
+            label: action == null ? '關閉' : '取消',
+            value: false,
+            isDefault: action == null,
+          ),
+        ],
+      );
+      if (confirmed != true || action == null || !context.mounted) return;
+    } else if (action == null || !context.mounted) {
+      return;
+    }
 
     try {
       // 逐步呼叫會丟出原因的方法（網址、HTTP、JSON 錯誤），交給外層顯示

@@ -277,7 +277,8 @@ class RestoreService {
   };
 
   /// 設定：備份那台偏好設定裡的每一項（[BackupService.deviceOnlyKeys] 以外），
-  /// 含外觀、閱讀、朗讀、書架顯示、同步空間與 AI 服務。
+  /// 含外觀、閱讀、朗讀、書架顯示與 AI 服務。同步空間的種類與帳密只屬於那台
+  /// 手機，備份不帶、這裡也不寫。
   static const String _settingsFile = 'config.json';
 
   /// 夜讀會還原的檔；登入資料另見 [LoginDataBackup.files]，閱讀統計另外

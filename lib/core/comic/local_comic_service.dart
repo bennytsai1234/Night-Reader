@@ -13,6 +13,7 @@ import '../models/book/book.dart';
 import '../models/book/book_chapter.dart';
 import '../models/source/book_source_logic.dart';
 import '../storage/app_storage_paths.dart';
+import '../storage/path_boundary.dart';
 import '../local_book/local_book_service.dart';
 
 /// 本地漫畫的匯入（ADR 0052）：作品資料夾（一話一個 CBZ／ZIP 或圖片資料夾）
@@ -170,11 +171,21 @@ class LocalComicService {
     return book;
   }
 
-  /// 第 [chapter] 話存在手機上的 CBZ。
-  static String chapterPathOf(Book book, BookChapter chapter) => p.join(
-    LocalBookService.filePathOf(book),
-    '${chapter.url}${LocalComicLibrary.chapterExtension}',
-  );
+  /// 書的資料夾 [bookDir] 裡 [fingerprint] 這一話的 CBZ。章指紋不是 SHA-256
+  /// 的小寫十六進位、解開捷徑後跑出這個資料夾時是 null（當成讀不到）。
+  static String? chapterPathIn(String bookDir, String fingerprint) {
+    if (!isLocalBookFingerprint(fingerprint)) return null;
+    final path = p.join(
+      bookDir,
+      '$fingerprint${LocalComicLibrary.chapterExtension}',
+    );
+    return pathInside(bookDir, path) ? path : null;
+  }
+
+  /// 第 [chapter] 話存在手機上的 CBZ；指紋或位置不合法時是 null（當成讀
+  /// 不到）。
+  static String? chapterPathOf(Book book, BookChapter chapter) =>
+      chapterPathIn(LocalBookService.filePathOf(book), chapter.url);
 
   /// 書架上已經有這幾話其中一話的本地漫畫。
   Future<Book?> _bookWithAnyOf(Set<String> prints) async {

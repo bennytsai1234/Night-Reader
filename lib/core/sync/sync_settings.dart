@@ -26,6 +26,17 @@ class SyncSettings {
   /// 用 Google 雲端硬碟時登入的帳號（電子郵件），給畫面顯示與分辨換了帳號。
   static const _googleAccountKey = 'sync.google.account';
 
+  /// 同步空間的種類與帳密：只屬於這台手機，備份不帶、還原不寫
+  /// （`BackupService.deviceOnlyKeys`）。別人分享的備份一還原，同步就送到
+  /// 對方的伺服器；Legado 的備份會帶，夜讀刻意不帶。
+  static const Set<String> spaceKeys = {
+    _spaceKey,
+    _urlKey,
+    _userKey,
+    _passwordKey,
+    _googleAccountKey,
+  };
+
   /// 這台手機在同步裡的名字。只屬於這台：備份不帶（`BackupService`），
   /// 不然還原到另一台時兩台同名，閱讀統計會互相蓋掉。
   static const deviceIdKey = 'sync.device_id';

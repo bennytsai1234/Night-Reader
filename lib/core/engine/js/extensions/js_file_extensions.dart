@@ -7,6 +7,7 @@ import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/utils/encoding_detect.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/core/storage/path_boundary.dart';
 import 'package:path/path.dart' as p;
 
 import '../js_encode_utils.dart';
@@ -132,10 +133,10 @@ extension JsFileExtensions on JsExtensionsBase {
         final out = Directory(p.join(_cacheRoot(), folder));
         if (out.existsSync()) out.deleteSync(recursive: true);
         out.createSync(recursive: true);
-        final outRoot = _canonical(out.path);
+        final outRoot = canonicalPath(out.path);
         for (final entry in ZipDecoder().decodeBytes(zip.readAsBytesSync())) {
           if (!entry.isFile || entry.isSymbolicLink) continue;
-          final target = _canonical(
+          final target = canonicalPath(
             p.normalize(p.join(outRoot, entry.name.replaceAll(r'\', '/'))),
           );
           if (!p.isWithin(outRoot, target)) {
@@ -226,26 +227,8 @@ extension JsFileExtensions on JsExtensionsBase {
   /// [root] 本身算在裡面。
   static String _inside(String root, String path) {
     if (path.contains('\x00')) throw const FileSystemException('非法路徑');
-    final resolved = _canonical(p.normalize(path));
-    if (resolved != root && !p.isWithin(root, resolved)) {
-      throw const FileSystemException('非法路徑');
-    }
-    return resolved;
-  }
-
-  /// [path] 解開捷徑（符號連結）後的實際位置，同 Java 的 canonicalPath：
-  /// 還不存在的部分接在最近一層存在的資料夾後面。
-  static String _canonical(String path) {
-    var existing = path;
-    final rest = <String>[];
-    while (FileSystemEntity.typeSync(existing, followLinks: false) ==
-        FileSystemEntityType.notFound) {
-      final parent = p.dirname(existing);
-      if (parent == existing) return path;
-      rest.insert(0, p.basename(existing));
-      existing = parent;
-    }
-    return p.joinAll([File(existing).resolveSymbolicLinksSync(), ...rest]);
+    if (!pathInside(root, path)) throw const FileSystemException('非法路徑');
+    return canonicalPath(p.normalize(path));
   }
 
   /// 書源的檔案資料夾（建好、解開捷徑後的）：書源 isolate 啟動時就知道在
@@ -256,7 +239,7 @@ extension JsFileExtensions on JsExtensionsBase {
           BlockingCall.run(sourceFilesDirPath()) as String,
     );
     Directory(dir).createSync(recursive: true);
-    return _canonical(dir);
+    return canonicalPath(dir);
   }
 
   /// 網址最後一段的副檔名（Legado `UrlUtil.getSuffix`）：不是 1 到 5 個
