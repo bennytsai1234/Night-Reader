@@ -327,12 +327,7 @@ extension JavascriptRuntimeXhrExtension on JavascriptRuntime {
             break;
         }
         // assuming request was successfully executed
-        String responseText = utf8.decode(response.bodyBytes);
-        try {
-          responseText = jsonEncode(json.decode(responseText));
-        } on Exception {
-          // 不是 JSON 就保留原文。
-        }
+        final String responseText = utf8.decode(response.bodyBytes);
         final xhrResult = XmlHttpRequestResponse(
           responseText: responseText,
           responseInfo:
@@ -343,9 +338,10 @@ extension JavascriptRuntimeXhrExtension on JavascriptRuntime {
         //final responseText = xhrResult.responseText; //.replaceAll("\\n", "\\\n");
         final error = xhrResult.error;
         // send back to the javascript environment the
-        // response for the http pending callback
+        // response for the http pending callback. 回應與錯誤編成 JS 的字串
+        // 字面值交回，網站回的內容只是資料，不會被當成程式執行。
         evaluate(
-          "globalThis.xhrRequests[${pendingCall.idRequest}].callback($responseInfo, `$responseText`, $error);",
+          "globalThis.xhrRequests[${pendingCall.idRequest}].callback($responseInfo, ${jsonEncode(responseText)}, ${jsonEncode(error)});",
         );
       });
     });

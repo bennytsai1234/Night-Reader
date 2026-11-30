@@ -3,7 +3,7 @@
 This directory is a controlled fork of [`flutter_js` 0.8.7](https://pub.dev/packages/flutter_js/versions/0.8.7), originally published from [`abner/flutter_js`](https://github.com/abner/flutter_js).
 
 - Upstream package version: `0.8.7`
-- Local package version: `0.8.7+nightreader.7`
+- Local package version: `0.8.7+nightreader.8`
 - Upstream package archive SHA-256: `046428059ac7bef71e305dc35fc24be933b684684a43e83eab7ebd0dc407ad85`
 - License: MIT; the upstream [`LICENSE`](LICENSE) is retained unchanged.
 
@@ -117,3 +117,13 @@ Night Reader maintains this package in-tree and no longer tracks upstream.
   callback crashed the app natively (#358). A rule stuck in a loop never
   reached the next event, so its isolate never exited.
 
+## Patch `nightreader.8`: XHR responses reach JavaScript as data
+
+- The XHR bridge hands the response text and error back to JavaScript as
+  JSON-encoded string literals. Upstream pasted the response into a template
+  literal and evaluated it, so a response containing `` ` `` or `${...}` ran
+  as code in the runtime that made the request, with every bridge installed
+  on it (#686).
+- The response text is the body as received: the upstream re-encoding of
+  JSON bodies (`jsonEncode(json.decode(...))`), which only existed to fit the
+  template literal, is gone.
