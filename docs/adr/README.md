@@ -101,6 +101,7 @@
 | [0083](0083-cover-on-leave-and-unlock-to-open.md) | 離開時一列四選一（不蓋／蓋住畫面／蓋住並解鎖才能打開／蓋住，離開 5 分鐘後要解鎖；iPhone 模糊、Android 系統不拍縮圖，用手機的指紋、臉或密碼）；夜讀自己打開的系統畫面與關螢幕不算離開；開 App 先解鎖再進場；不同步、不進備份；不做禁止截圖 |
 | [0086](0086-add-to-bookshelf-links-are-untrusted.md) | 加入書架的連結是外來的：網址裡有規則 JS 或反斜線的不抓；網址選項只拿 `origin` 挑書源，其餘不送、存的網址不帶選項；註明的書源要和網址同主機或符合它的詳情頁網址規則，不然不抓 |
 | [0087](0087-deliberate-differences-from-legado.md) | 幾處刻意和 Legado 不同：每個書源等 20 秒；插圖先取懶載入網址；換源面板抓到目錄才列、照速度排、每次重搜；閱讀時目錄缺頁先給抓到的；回應時間只信搜尋；本地 EPUB 照常套替換規則 |
+| [0088](0088-source-files-stay-in-their-own-folder.md) | 書源程式的檔案函式只碰得到暫存資料夾裡的 `source_files`（Legado 放行到上一層，夜讀那裡是設定與資料庫）；`downloadFile` 的 type 不准帶路徑；書源叫出的網頁只開 http、https，Android 關掉讀手機檔案 |
 
 ## 工程與流程
 

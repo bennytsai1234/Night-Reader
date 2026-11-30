@@ -10,6 +10,7 @@ import 'package:html_unescape/html_unescape.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
 import 'package:night_reader/core/network/request_log.dart';
+import 'package:night_reader/core/network/source_webview_guard.dart';
 import 'package:night_reader/core/network/webview_js_result.dart';
 import 'package:night_reader/core/network/webview_cloudflare_solver.dart';
 
@@ -177,6 +178,7 @@ class BackstageWebView {
       await controller.setUserAgent(headerMap!['User-Agent']);
     }
 
+    await blockLocalFiles(controller);
     // Android specific settings
     if (controller.platform is AndroidWebViewController) {
       await AndroidWebViewController.enableDebugging(false);
@@ -337,11 +339,13 @@ class BackstageWebView {
 
     try {
       if (html != null && html!.isNotEmpty) {
-        if (url == null || url!.isEmpty) {
+        if (url == null || !isWebPageUrl(url!)) {
           await controller.loadHtmlString(html!);
         } else {
           await controller.loadHtmlString(html!, baseUrl: url);
         }
+      } else if (url != null && !isWebPageUrl(url!)) {
+        finishError(Exception('網頁只開 http、https 的網址：$url'));
       } else if (url != null) {
         await controller.loadRequest(Uri.parse(url!), headers: headerMap ?? {});
       } else {

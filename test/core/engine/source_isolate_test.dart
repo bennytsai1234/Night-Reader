@@ -1044,9 +1044,9 @@ void main() {
     test(
       'java.importScript hands the script over for the rule to eval',
       () async {
-        // 本機的路徑相對 App 的快取資料夾（同 Legado）。
-        final cacheDir = await AppStoragePaths.temporaryDir();
-        final file = File('${cacheDir.path}/night_reader_import_helper.js')
+        // 本機的路徑相對書源的檔案資料夾（Legado 是快取資料夾）。
+        final dir = await AppStoragePaths.sourceFilesDir(ensureExists: true);
+        final file = File('${dir.path}/night_reader_import_helper.js')
           ..createSync(recursive: true)
           ..writeAsStringSync(
             'function importedTitle() { return "第一章"; }\n'
@@ -1119,13 +1119,13 @@ void main() {
       );
     });
 
-    // Legado 的檔案函式都相對快取資料夾：下載的傳回相對路徑，讀、解壓、
-    // 刪都照它。
+    // Legado 的檔案函式都相對快取資料夾（夜讀是書源的檔案資料夾）：下載的
+    // 傳回相對路徑，讀、解壓、刪都照它；前面多接一個 `/` 也一樣。
     test('file functions work in the cache folder like Legado', () async {
       expect(
         await _evaluateJs('''
           var path = java.downloadFile("$baseUrl/c/1,{\\"type\\":\\"txt\\"}");
-          var text = java.readTxtFile(path);
+          var text = java.readTxtFile("/" + path);
           var file = java.getFile(path);
           var existed = file.exists() && file.isFile() && file.length() > 0;
           var deleted = java.deleteFile(path);
@@ -1155,14 +1155,15 @@ void main() {
     });
 
     test('java.unzipFile keeps entries inside its folder', () async {
-      final cacheDir = await AppStoragePaths.temporaryDir();
+      final cacheDir = await AppStoragePaths.sourceFilesDir(ensureExists: true);
       final zip = File('${cacheDir.path}/night_reader_unzip_test.zip')
         ..createSync(recursive: true)
         ..writeAsBytesSync(
           ZipEncoder().encode(
             Archive()
               ..addFile(ArchiveFile.string('safe.txt', 'safe'))
-              ..addFile(ArchiveFile.string('../../escape.txt', 'escape')),
+              ..addFile(ArchiveFile.string('../../escape.txt', 'escape'))
+              ..addFile(ArchiveFile.string(r'..\..\escape.txt', 'escape')),
           ),
         );
       addTearDown(zip.deleteSync);
@@ -1180,8 +1181,79 @@ void main() {
       expect(File('${cacheDir.path}/escape.txt').existsSync(), isFalse);
     });
 
+    // 書源的程式不能碰檔案資料夾外面：快取資料夾裡另有更新的 APK 與備份
+    // 暫存，Android 上快取資料夾旁邊就是設定（AI 服務金鑰、WebDAV 密碼）
+    // 與資料庫（各網站的 Cookie、登入資料）。
+    group('file functions stay inside their own folder', () {
+      late Directory cacheDir;
+      late File apk;
+      late File prefs;
+
+      setUp(() async {
+        cacheDir = await AppStoragePaths.temporaryDir();
+        apk = File('${cacheDir.path}/updates/night_reader_sandbox_probe.apk')
+          ..createSync(recursive: true)
+          ..writeAsStringSync('apk');
+        prefs = File('${cacheDir.parent.path}/night_reader_sandbox_probe.xml')
+          ..writeAsStringSync('secret');
+        addTearDown(() {
+          for (final file in [apk, prefs]) {
+            if (file.existsSync()) file.deleteSync();
+          }
+        });
+      });
+
+      test('reading', () async {
+        for (final path in [
+          '../updates/night_reader_sandbox_probe.apk',
+          '../../night_reader_sandbox_probe.xml',
+          '../night_reader_sandbox_probe.xml',
+        ]) {
+          await expectLater(
+            _evaluateJs('java.readTxtFile("$path")'),
+            throwsA(isA<RuleJsException>()),
+            reason: path,
+          );
+        }
+      });
+
+      test('java.io.File on an outside path', () async {
+        final path = prefs.path.replaceAll(r'\', '/');
+        await expectLater(
+          _evaluateJs('new Packages.java.io.File("$path").delete()'),
+          throwsA(isA<RuleJsException>()),
+        );
+        expect(prefs.readAsStringSync(), 'secret');
+      });
+
+      test('writing through the download type', () async {
+        await expectLater(
+          _evaluateJs(
+            'java.downloadFile("6576696c", '
+            '"$baseUrl/a,{\\"type\\":\\"/../../updates/'
+            'night_reader_sandbox_probe.apk\\"}")',
+          ),
+          throwsA(isA<RuleJsException>()),
+        );
+        expect(apk.readAsStringSync(), 'apk');
+      });
+
+      // 同 Legado（SharedJsScope）：jsLib 的值是網址才下載，其他的當程式碼，
+      // 不讀手機上的檔。
+      test('a jsLib value is never read as a local file', () async {
+        final lib = File('${cacheDir.parent.path}/night_reader_sandbox_lib.js')
+          ..writeAsStringSync('function leaked() { return "secret"; }');
+        addTearDown(lib.deleteSync);
+        final value = lib.path.replaceAll(r'\', r'\\');
+        await expectLater(
+          _evaluateSourceJs('leaked()', jsLib: '{"lib":"$value"}'),
+          throwsA(isA<RuleJsException>()),
+        );
+      });
+    });
+
     test('java.readTxtFile honors the charset it is given', () async {
-      final cacheDir = await AppStoragePaths.temporaryDir();
+      final cacheDir = await AppStoragePaths.sourceFilesDir(ensureExists: true);
       final file = File('${cacheDir.path}/night_reader_utf16.txt')
         ..createSync(recursive: true)
         ..writeAsBytesSync([
