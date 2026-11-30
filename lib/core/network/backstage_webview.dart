@@ -332,6 +332,14 @@ class BackstageWebView {
               return NavigationDecision.prevent;
             }
           }
+          // 主畫面自己跳去不是網站的網址也不開（ADR 0088）；頁面裡的框架
+          // （iOS 會回報）照網頁自己的規則。
+          final scheme = Uri.tryParse(request.url)?.scheme.toLowerCase();
+          if (request.isMainFrame &&
+              scheme != 'about' &&
+              !isWebPageUrl(request.url)) {
+            return NavigationDecision.prevent;
+          }
           return NavigationDecision.navigate;
         },
       ),

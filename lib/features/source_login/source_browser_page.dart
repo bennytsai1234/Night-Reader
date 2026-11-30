@@ -109,6 +109,11 @@ class _SourceBrowserPageState extends State<SourceBrowserPage> {
         blockLocalFiles(_controller)
             .then((_) => _controller.loadRequest(uri, headers: headers)),
       );
+    } else {
+      // 不是網站的網址不打開（ADR 0088），當成使用者按了返回。
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => unawaited(_leave(done: false)),
+      );
     }
     unawaited(WebViewNative.refreshUserAgent());
   }
