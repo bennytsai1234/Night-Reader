@@ -2329,6 +2329,44 @@ void main() {
       );
       expect(store.files['sources.json']!.$1, contains('新的'));
     });
+
+    test('同步來的書源名稱空白時略過；類型不支援的照匯入停用並加同一個分組', () async {
+      await a.sources.upsert(
+        BookSource(bookSourceUrl: 'https://blank.example', bookSourceName: ' '),
+      );
+      await a.sources.upsert(
+        BookSource(
+          bookSourceUrl: 'https://video.example',
+          bookSourceName: '影視',
+          bookSourceType: 3,
+        ),
+      );
+
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+
+      expect(await b.sources.getByUrl('https://blank.example'), isNull);
+      final unsupported = (await b.sources.getByUrl('https://video.example'))!;
+      expect(unsupported.enabled, isFalse);
+      expect(unsupported.enabledExplore, isFalse);
+      expect(unsupported.hasGroupTag(nonNovelSourceGroupTag), isTrue);
+    });
+
+    test('同步來的書源照另一台的類型，不照名稱補判', () async {
+      await a.sources.upsert(
+        BookSource(
+          bookSourceUrl: 'https://novel.example',
+          bookSourceName: '漫畫站',
+          bookSourceType: BookSourceKind.novel.bookType,
+        ),
+      );
+
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+
+      final synced = (await b.sources.getByUrl('https://novel.example'))!;
+      expect(synced.bookSourceType, BookSourceKind.novel.bookType);
+    });
   });
 
   group('replace rules', () {

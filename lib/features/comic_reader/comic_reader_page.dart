@@ -344,7 +344,8 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         // 本地漫畫：每話是書的資料夾裡的一個 CBZ（ADR 0052）。
         pageSource = ComicChapterFilesSource(
           (index) async =>
-              LocalComicService.chapterPathOf(_book, chapters[index]),
+              LocalComicService.chapterPathOf(_book, chapters[index]) ??
+              (throw StateError('這一話的檔案不在書的資料夾裡')),
         );
       } else {
         pageSource = NetworkComicPageSource(
@@ -1025,7 +1026,9 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       source = given;
     } else if (_book.isLocal) {
       source = ComicChapterFilesSource(
-        (i) async => LocalComicService.chapterPathOf(_book, chapters[i]),
+        (i) async =>
+            LocalComicService.chapterPathOf(_book, chapters[i]) ??
+            (throw StateError('這一話的檔案不在書的資料夾裡')),
       );
     } else {
       source = NetworkComicPageSource(

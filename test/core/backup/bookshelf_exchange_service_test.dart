@@ -648,8 +648,8 @@ void main() {
 
       expect(rows.where((row) => row['source'] != null), hasLength(1));
 
-      // 舊版匯出的檔每本都帶一份同樣的書源；檔案裡的比較新才寫，重複的只寫
-      // 一次。
+      // 舊版匯出的檔每本都帶一份同樣的書源；這台已有同一個網址的不換，重複的
+      // 也只寫一次。
       final fromFile = source(origin)..lastUpdateTime = 2000;
       final old = [
         for (final row in rows) {...row, 'source': fromFile.toJson()},
@@ -657,8 +657,8 @@ void main() {
       final result = await BookshelfExchangeService().importFromText(
         jsonEncode(old),
       );
-      expect(result.sources, 1);
-      expect(result.summary, contains('1 個書源'));
+      expect(result.sources, 0);
+      expect(result.summary, isNot(contains('個書源')));
     });
   });
 
@@ -748,7 +748,7 @@ void main() {
       expect(result.sources, 0);
     });
 
-    test('檔案裡的書源比較新時照檔案寫，新加的書照它的類型', () async {
+    test('檔案裡的書源比較新時也不換；新加的書照這台的類型', () async {
       final dao = BookSourceDao(db);
       await dao.upsert(
         source(
@@ -773,13 +773,13 @@ void main() {
       );
 
       final stored = (await dao.getByUrl(origin))!;
-      expect(stored.bookSourceName, '檔案');
-      expect(stored.searchUrl, 'https://file.example/s');
-      expect(stored.enabled, isTrue);
-      expect(stored.customOrder, 9);
-      expect(stored.bookSourceType, BookSourceKind.novel.bookType);
-      expect((await BookDao(db).getByUrl(url))!.bookKind, BookSourceKind.novel);
-      expect(result.sources, 1);
+      expect(stored.bookSourceName, '這台');
+      expect(stored.searchUrl, 'https://mine.example/s');
+      expect(stored.enabled, isFalse);
+      expect(stored.customOrder, 5);
+      expect(stored.bookSourceType, BookSourceKind.comic.bookType);
+      expect((await BookDao(db).getByUrl(url))!.bookKind, BookSourceKind.comic);
+      expect(result.sources, 0);
     });
 
     test('這台沒有的書源照檔案寫進去', () async {
@@ -801,6 +801,63 @@ void main() {
       expect(stored.customOrder, 3);
       expect((await BookDao(db).getByUrl(url))!.bookKind, BookSourceKind.comic);
       expect(result.sources, 1);
+    });
+  });
+
+  group('外來的書架檔', () {
+    test('檔案裡的本地書與它的目錄、正文都略過', () async {
+      const localUrl = 'local:///另一台/books/本地.txt';
+      const chapterUrl = '$localUrl/0';
+      final text = jsonEncode([
+        {
+          ...Book(
+            bookUrl: localUrl,
+            origin: 'local',
+            name: '本地',
+            author: '某人',
+            isInBookshelf: true,
+          ).toJson(),
+          'chapters': [
+            BookChapter(
+              url: chapterUrl,
+              title: '第一章',
+              bookUrl: localUrl,
+              index: 0,
+            ).toJson(),
+          ],
+          'chapterContents': [
+            ReaderChapterContentEntry(
+              contentKey: ReaderChapterContentDao.contentKey(
+                origin: 'local',
+                bookUrl: localUrl,
+                chapterUrl: chapterUrl,
+              ),
+              origin: 'local',
+              bookUrl: localUrl,
+              chapterUrl: chapterUrl,
+              chapterIndex: 0,
+              status: ReaderChapterContentStatus.ready,
+              content: '正文',
+              updatedAt: 1,
+            ).toJson(),
+          ],
+        },
+      ]);
+
+      final result = await BookshelfExchangeService().importFromText(text);
+
+      expect(result.books, 0);
+      expect(result.chapters, 0);
+      expect(result.contents, 0);
+      expect(await BookDao(db).getByUrl(localUrl), isNull);
+      expect(await ChapterDao(db).getByBook(localUrl), isEmpty);
+    });
+
+    test('書架檔網址只接受 http、https', () async {
+      await expectLater(
+        BookshelfExchangeService().fetchText('file:///etc/passwd'),
+        throwsA(isA<FormatException>()),
+      );
     });
   });
 }

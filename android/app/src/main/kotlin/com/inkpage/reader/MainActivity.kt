@@ -353,7 +353,23 @@ class MainActivity : AudioServiceFragmentActivity() {
         // 複製可能要一陣子，不佔主執行緒；進度與結果交回主執行緒送給 Dart。
         Thread {
             try {
-                val target = File(dest, ComicFolderCopy.nameOf(contentResolver, tree))
+                val destDir = File(dest)
+                // 目的地與資料夾名稱都要在該在的地方：解開捷徑、只看路徑的
+                // 每一層，不是字串前綴（/cache 與 /cache_other 是兩個地方；
+                // minSdk 24 沒有 java.nio.file.Path，自己比對邊界）。
+                if (!isInside(cacheDir, destDir)) {
+                    runOnUiThread {
+                        result.error("invalid_dest", "dest is outside the cache folder", null)
+                    }
+                    return@Thread
+                }
+                val target = File(destDir, ComicFolderCopy.nameOf(contentResolver, tree))
+                if (!isInside(destDir, target)) {
+                    runOnUiThread {
+                        result.error("invalid_dest", "folder name escapes dest", null)
+                    }
+                    return@Thread
+                }
                 ComicFolderCopy.copy(contentResolver, tree, target) { done, total ->
                     runOnUiThread {
                         comicFolder?.invokeMethod(
@@ -367,6 +383,13 @@ class MainActivity : AudioServiceFragmentActivity() {
                 runOnUiThread { result.error("copy_failed", e.message, null) }
             }
         }.start()
+    }
+
+    /** [child] 解開捷徑後在 [root]（也解開捷徑）裡；[root] 本身算在裡面。 */
+    private fun isInside(root: File, child: File): Boolean {
+        val rootPath = root.canonicalPath.trimEnd(File.separatorChar)
+        val childPath = child.canonicalPath
+        return childPath == rootPath || childPath.startsWith("$rootPath${File.separator}")
     }
 
     // 音量鍵翻頁在這裡攔：這是 App 最早拿到按鍵的地方，不看畫面上哪個元件

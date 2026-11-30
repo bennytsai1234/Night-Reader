@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
@@ -15,6 +17,7 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/source/book_link_service.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/features/association/association_handler_service.dart';
@@ -72,6 +75,33 @@ final _importDialogTitle = find.byWidgetPredicate(
       widget is Text &&
       ImportContentKind.values.any((kind) => kind.title == widget.data),
 );
+
+/// 回固定的匯入內容，不真的連網；[requests] 記下被要了幾次。
+class _ImportAdapter implements HttpClientAdapter {
+  _ImportAdapter(this.body, this.requests);
+
+  final String body;
+  final List<int> requests;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(1);
+    return ResponseBody.fromString(
+      body,
+      200,
+      headers: {
+        Headers.contentTypeHeader: [Headers.jsonContentType],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
 
 void main() {
   group('detectImportContent', () {
@@ -577,6 +607,99 @@ void main() {
         ),
         findsOneWidget,
       );
+    });
+
+    /// 匯入內容換成 [body]（不連網），回傳畫面；[requests] 記下被要了幾次。
+    Future<BuildContext> pumpWithImport(
+      WidgetTester tester,
+      String body,
+      List<int> requests,
+    ) async {
+      await GetIt.instance.reset();
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      registerDatabase(db);
+      final network = NetworkService();
+      await tester.runAsync(() => network.init(ephemeral: true));
+      network.dio.httpClientAdapter = _ImportAdapter(body, requests);
+      GetIt.instance.registerSingleton<NetworkService>(network);
+      addTearDown(() async {
+        await db.close();
+        await GetIt.instance.reset();
+      });
+      return pumpHost(tester);
+    }
+
+    Future<void> waitFor(WidgetTester tester, Finder finder) async {
+      for (var i = 0; i < 40 && finder.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('沒標類型的連結先問一次，按了才下載；書源直接進匯入預覽', (tester) async {
+      final requests = <int>[];
+      final context = await pumpWithImport(tester, _comicSource, requests);
+
+      service.handleUri(
+        context,
+        Uri.parse(
+          'legado://import/auto?src=${Uri.encodeComponent('https://example.com/source.json')}',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('從這個網址匯入？'), findsOneWidget);
+      expect(requests, isEmpty, reason: '按了才下載');
+      await tester.tap(find.text('匯入'));
+      await tester.pump(const Duration(milliseconds: 20));
+      await waitFor(tester, find.text('匯入 1 個書源'));
+
+      expect(find.text('匯入 1 個書源'), findsOneWidget);
+      expect(find.text('匯入書源？'), findsNothing, reason: '已經問過，直接挑');
+      expect(requests, [1]);
+    });
+
+    testWidgets('沒標類型的書架連結照舊再問一次要不要匯入書架', (tester) async {
+      final requests = <int>[];
+      final context = await pumpWithImport(
+        tester,
+        jsonEncode([
+          {'name': '書', 'author': '某人', 'intro': ''},
+        ]),
+        requests,
+      );
+
+      service.handleUri(
+        context,
+        Uri.parse(
+          'legado://import/auto?src=${Uri.encodeComponent('https://example.com/shelf.json')}',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('從這個網址匯入？'), findsOneWidget);
+      await tester.tap(find.text('匯入'));
+      await tester.pump(const Duration(milliseconds: 20));
+      await waitFor(tester, find.text('匯入書架？'));
+
+      expect(find.text('匯入書架？'), findsOneWidget);
+      expect(find.text('匯入 1 個書源'), findsNothing);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('不是 http、https 的連結不問、不抓，只說讀取失敗', (tester) async {
+      final context = await pumpHost(tester);
+
+      await tester.runAsync(
+        () => service.importUntypedLink(context, 'ftp://example.com/a.json'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('從這個網址匯入？'), findsNothing);
+      expect(find.textContaining('讀取匯入內容失敗：資料格式不對'), findsOneWidget);
     });
   });
 }

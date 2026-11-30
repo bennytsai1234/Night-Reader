@@ -963,7 +963,8 @@ void main() {
       expect(result.failedFiles, isEmpty);
       expect(prefs.getDouble(PreferKey.readerFontSize), 30.0);
       expect(prefs.getString(PreferKey.themeMode), 'dark');
-      expect(prefs.getString('sync.webdav.url'), 'https://other.example/dav');
+      // 同步空間只屬於這台手機：舊備份帶著也不寫進來。
+      expect(prefs.getString('sync.webdav.url'), 'https://mine.example/dav');
       await expectDataRestored('withset');
     });
 

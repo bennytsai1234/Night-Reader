@@ -246,7 +246,9 @@ class SourceImportService {
       );
     }
     final uri = Uri.tryParse(trimmedUrl);
-    if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
       throw FormatException('無效的匯入網址', url);
     }
 

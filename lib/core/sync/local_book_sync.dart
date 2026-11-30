@@ -203,21 +203,26 @@ class LocalBookSync {
   /// 移出書架的，下次按的時候照它刪掉（[planLocalBookSync]）。
   static const String _unrecordedFile = 'local_books_unrecorded';
 
-  Future<Map<String, UnrecordedChapters>> _unrecorded() async => {
-    for (final MapEntry(:key, :value) in (await _bases.readJson(
-      _unrecordedFile,
-    )).entries)
-      if (value case {
-        'name': final String name,
-        'author': final String author,
-        'chapters': final List chapters,
-      })
-        key: (
-          name: name,
-          author: author,
-          chapters: [for (final print in chapters) '$print'],
-        ),
-  };
+  Future<Map<String, UnrecordedChapters>> _unrecorded() async {
+    final saved = await _bases.readJson(_unrecordedFile);
+    return {
+      for (final MapEntry(:key, :value) in saved.entries)
+        if (isLocalBookFingerprint(key))
+          if (value case {
+            'name': final String name,
+            'author': final String author,
+            'chapters': final List chapters,
+          })
+            key: (
+              name: name,
+              author: author,
+              chapters: [
+                for (final print in chapters)
+                  if (print is String && isLocalBookFingerprint(print)) print,
+              ],
+            ),
+    };
+  }
 
   Future<void> _writeUnrecorded(Map<String, UnrecordedChapters> all) =>
       _bases.writeJson(_unrecordedFile, {
@@ -285,7 +290,9 @@ class LocalBookSync {
     await fillLocalBookFingerprints(_bookDao, run: _run);
     var local = await _shelf();
     final file = await _store.read(fileName);
-    final adopted = await _adoptionsOn(_run, file?.content, local);
+    final records = await _readRecordsOn(_run, file?.content);
+    _logDropped(records.dropped);
+    final adopted = await _adoptionsOn(_run, records.records, local);
     if (adopted.isNotEmpty) {
       for (final MapEntry(key: from, value: to) in adopted.entries) {
         for (final url in local[from]!.bookUrls) {
@@ -298,7 +305,7 @@ class LocalBookSync {
     final base = await _bases.read(kind);
     final plan = await _planOn(
       _run,
-      file?.content,
+      records.records,
       local,
       base,
       await _unrecorded(),
@@ -314,9 +321,14 @@ class LocalBookSync {
   /// 併成一組（[LocalShelfBook.merge]）。
   Future<Map<String, LocalShelfBook>> _shelf() async {
     final groups = <String, List<LocalShelfBook>>{};
+    var skipped = 0;
     for (final book in await _bookDao.getInBookshelf()) {
       final print = book.fileFingerprint;
       if (!book.isLocal || print == null) continue;
+      if (!isLocalBookFingerprint(print)) {
+        skipped++;
+        continue;
+      }
       final path = LocalBookService.filePathOf(book);
       final LocalShelfBook one;
       if (book.bookKind == BookSourceKind.comic) {
@@ -340,6 +352,9 @@ class LocalBookSync {
       }
       (groups[print] ??= []).add(one);
     }
+    if (skipped > 0) {
+      AppLog.w('同步本地書略過 $skipped 本原檔指紋格式不對的書');
+    }
     return {
       for (final MapEntry(:key, :value) in groups.entries)
         key: LocalShelfBook.merge(value),
@@ -353,7 +368,9 @@ class LocalBookSync {
     final chapters = <BookChapter>[];
     var size = 0;
     for (final chapter in await _chapterDao.getByBook(book.bookUrl)) {
-      final file = File(LocalComicService.chapterPathOf(book, chapter));
+      final chapterPath = LocalComicService.chapterPathOf(book, chapter);
+      if (chapterPath == null) continue;
+      final file = File(chapterPath);
       if (!await file.exists()) continue;
       chapters.add(chapter);
       size += await file.length();
@@ -470,6 +487,12 @@ class LocalBookSync {
     );
   }
 
+  static void _logDropped(int dropped) {
+    if (dropped > 0) {
+      AppLog.w('同步本地書略過 $dropped 筆指紋格式不對的紀錄');
+    }
+  }
+
   static String _reasonOf(Object error) => switch (error) {
     FileSystemException() => '這台手機讀寫檔案失敗',
     FormatException() => '同步空間裡的紀錄不是夜讀寫的',
@@ -575,16 +598,16 @@ class LocalBookSync {
     if (task.extension == comicExtension) {
       // 另一筆還記著的話不刪：同一本換過鍵時，舊鍵那筆的每一話新鍵也有。
       final file = await _store.read(fileName);
+      final records = decodeLocalBookRecords(file?.content);
+      _logDropped(records.dropped);
       final kept = <String>{
-        if (file != null)
-          for (final MapEntry(:key, :value) in SyncDocument.decode(
-            file.content,
-          ).records.entries)
-            if (key != task.fingerprint && !value.deleted)
-              for (final chapter in comicChaptersOf(value.data))
-                chapter.fingerprint,
+        for (final MapEntry(key: key, value: record) in records.records.entries)
+          if (key != task.fingerprint && !record.deleted)
+            for (final chapter in comicChaptersOf(record.data))
+              chapter.fingerprint,
       };
       for (final chapter in task.chapters) {
+        if (!isLocalBookFingerprint(chapter.fingerprint)) continue;
         if (kept.contains(chapter.fingerprint)) continue;
         await _store.delete(comicChapterName(chapter.fingerprint));
       }
@@ -608,22 +631,26 @@ class LocalBookSync {
     if (path == null || !await Directory(path).exists()) {
       throw const LocalBookSyncException('這台手機上的漫畫不見了，重新匯入再同步');
     }
+    final chapters = [
+      for (final chapter in task.chapters)
+        if (isLocalBookFingerprint(chapter.fingerprint)) chapter,
+    ];
     final file = await _store.read(fileName);
-    final remote = file == null
-        ? null
-        : SyncDocument.decode(file.content).records[task.fingerprint];
+    final decoded = decodeLocalBookRecords(file?.content);
+    _logDropped(decoded.dropped);
+    final remote = decoded.records[task.fingerprint];
     final known = remote == null || remote.deleted
         ? const <ComicSyncChapter>[]
         : comicChaptersOf(remote.data);
     final uploaded = {for (final chapter in known) chapter.fingerprint};
     var size = 0;
-    for (final chapter in task.chapters) {
-      final local = File(
-        p.join(
-          path,
-          '${chapter.fingerprint}${LocalComicLibrary.chapterExtension}',
-        ),
+    for (final chapter in chapters) {
+      final chapterPath = LocalComicService.chapterPathIn(
+        path,
+        chapter.fingerprint,
       );
+      if (chapterPath == null) continue;
+      final local = File(chapterPath);
       if (!await local.exists()) continue;
       size += await local.length();
       if (uploaded.contains(chapter.fingerprint)) continue;
@@ -635,9 +662,9 @@ class LocalBookSync {
       );
       uploaded.add(chapter.fingerprint);
     }
-    final mine = {for (final chapter in task.chapters) chapter.fingerprint};
+    final mine = {for (final chapter in chapters) chapter.fingerprint};
     final all = [
-      ...task.chapters,
+      ...chapters,
       for (final chapter in known)
         if (!mine.contains(chapter.fingerprint)) chapter,
     ];
@@ -667,13 +694,17 @@ class LocalBookSync {
   /// 本地漫畫：這台還沒有的話下載下來，併進同一本（有共同的話就是同一本，
   /// 同匯入）；這台沒有這本就新加一本。
   Future<void> _downloadComic(LocalBookTask task) async {
+    if (!isLocalBookFingerprint(task.fingerprint)) {
+      throw const LocalBookSyncException('同步空間裡的紀錄格式不對');
+    }
     // 這台檔案還在的話不再下載；還原備份帶回了目錄、沒帶回檔案的照樣抓。
     final have = <String>{};
     for (final book in await _bookDao.getInBookshelf()) {
       if (!book.isLocal || book.bookKind != BookSourceKind.comic) continue;
       for (final chapter in await _chapterDao.getByBook(book.bookUrl)) {
-        final file = File(LocalComicService.chapterPathOf(book, chapter));
-        if (await file.exists()) have.add(chapter.url);
+        final path = LocalComicService.chapterPathOf(book, chapter);
+        if (path == null) continue;
+        if (await File(path).exists()) have.add(chapter.url);
       }
     }
     final temp = await AppStoragePaths.temporaryDir();
@@ -1058,18 +1089,45 @@ LocalBookTask _remoteTask(
 // 下面幾個在背景 isolate 跑：解析與比對小紀錄、讀寫整個原檔。閉包在頂層
 // 函式裡建立，只捕捉參數（CODING_STANDARDS.md）。
 
-Future<LocalBookSyncPlan> _planOn(
+/// 雲端小紀錄解出來的每一筆（書指紋 → 紀錄）與丟掉的筆數。
+typedef LocalBookRecords = ({Map<String, SyncRecord> records, int dropped});
+
+/// 解開雲端小紀錄（[content]，還沒有是 null）：書的指紋或任何一話的指紋不是
+/// SHA-256 的小寫十六進位時整筆丟掉，不是只丟那一話。這些指紋會變成同步空間
+/// 裡的檔名。解析本身不呼叫 AppLog：略過的筆數交給呼叫端記。
+LocalBookRecords decodeLocalBookRecords(String? content) {
+  if (content == null) return (records: const {}, dropped: 0);
+  final records = <String, SyncRecord>{};
+  var dropped = 0;
+  for (final MapEntry(:key, :value) in SyncDocument.decode(
+    content,
+  ).records.entries) {
+    if (!isLocalBookFingerprint(key) ||
+        comicChaptersOf(value.data)
+            .any((chapter) => !isLocalBookFingerprint(chapter.fingerprint))) {
+      dropped++;
+      continue;
+    }
+    records[key] = value;
+  }
+  return (records: records, dropped: dropped);
+}
+
+Future<LocalBookRecords> _readRecordsOn(
   LocalBookWorkRunner run,
   String? content,
+) => run(() => decodeLocalBookRecords(content));
+
+Future<LocalBookSyncPlan> _planOn(
+  LocalBookWorkRunner run,
+  Map<String, SyncRecord> remote,
   Map<String, LocalShelfBook> local,
   Map<String, SyncBaseEntry> base,
   Map<String, UnrecordedChapters> unrecorded,
 ) => run(
   () => planLocalBookSync(
     local: local,
-    remote: content == null
-        ? const <String, SyncRecord>{}
-        : SyncDocument.decode(content).records,
+    remote: remote,
     base: base,
     unrecorded: unrecorded,
   ),
@@ -1077,16 +1135,9 @@ Future<LocalBookSyncPlan> _planOn(
 
 Future<Map<String, String>> _adoptionsOn(
   LocalBookWorkRunner run,
-  String? content,
+  Map<String, SyncRecord> remote,
   Map<String, LocalShelfBook> local,
-) => content == null
-    ? Future.value(const <String, String>{})
-    : run(
-        () => adoptComicKeys(
-          local: local,
-          remote: SyncDocument.decode(content).records,
-        ),
-      );
+) => run(() => adoptComicKeys(local: local, remote: remote));
 
 /// 雲端小紀錄（[content]，還沒有是 null）改了 [fingerprint] 那一筆之後的
 /// 整份內容。

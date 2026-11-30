@@ -21,12 +21,17 @@ object ComicFolderCopy {
         "jpg", "jpeg", "png", "webp", "gif", "bmp", "avif", "heif", "heic", "jxl",
     )
 
-    /** 樹狀授權 [tree] 的資料夾名稱。 */
+    /** 樹狀授權 [tree] 的資料夾名稱；拿不到或空白時用「本地漫畫」。 */
     fun nameOf(resolver: ContentResolver, tree: Uri): String {
         val rootId = DocumentsContract.getTreeDocumentId(tree)
         val uri = DocumentsContract.buildDocumentUriUsingTree(tree, rootId)
         resolver.query(uri, arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)
-            ?.use { cursor -> if (cursor.moveToFirst()) return cursor.getString(0) }
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val name = cursor.getString(0)
+                    if (!name.isNullOrBlank()) return name
+                }
+            }
         return "本地漫畫"
     }
 
@@ -110,6 +115,9 @@ object ComicFolderCopy {
         return candidate
     }
 
-    private fun safeName(name: String): String =
-        name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_").ifBlank { "_" }
+    private fun safeName(name: String): String {
+        val safe = name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f\\u007f]"), "_")
+        if (safe.isBlank() || safe == "." || safe == "..") return "_"
+        return safe
+    }
 }

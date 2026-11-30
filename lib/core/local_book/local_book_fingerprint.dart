@@ -26,6 +26,13 @@ Future<String> localBookFingerprint(
   LocalBookWorkRunner run = runLocalBookWorkInBackground,
 }) => run(() => fingerprintOfFile(path));
 
+final RegExp _fingerprintPattern = RegExp(r'^[0-9a-f]{64}$');
+
+/// 指紋的格式：SHA-256 的小寫十六進位，64 個字。外來的紀錄與路徑照它擋，
+/// 拼檔名前先問這一個。
+bool isLocalBookFingerprint(String value) =>
+    _fingerprintPattern.hasMatch(value);
+
 /// 在目前的 isolate 讀 [path] 算指紋；要在背景 isolate 裡呼叫。
 Future<String> fingerprintOfFile(String path) async =>
     (await sha256.bind(File(path).openRead()).first).toString();

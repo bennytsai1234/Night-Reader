@@ -27,7 +27,7 @@ class BookshelfImportResult {
   final int books;
   final int chapters;
 
-  /// 實際寫進來的書源；這台已有同網址且不比檔案裡的舊時不算。
+  /// 實際寫進來的書源；這台已有同一個網址的不寫。
   final int sources;
   final int contents;
 
@@ -239,10 +239,17 @@ class BookshelfExchangeService {
     );
   }
 
-  /// 下載 [url] 的書架檔，拿不到內容時是空字串。
+  /// 下載 [url] 的書架檔，拿不到內容時是空字串。只接受 HTTP、HTTPS：外面的
+  /// 分享連結不能叫夜讀去讀手機上的檔或別的協定。
   Future<String> fetchText(String url) async {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      throw FormatException('無效的匯入網址', url);
+    }
     final response = await _dio.get<String>(
-      url,
+      uri.toString(),
       options: Options(responseType: ResponseType.plain),
     );
     return response.data ?? '';
@@ -266,7 +273,7 @@ class BookshelfExchangeService {
 
   /// 匯入解析好的書架檔（格式見 [BookshelfExchangeService]）；不是書架檔
   /// （[file] 是 null）時什麼都不寫，結果的 [BookshelfImportResult.summary]
-  /// 是 null。Legado 的書架要
+  /// 是 null。檔案裡的本地書、它們的目錄與正文略過。Legado 的書架要
   /// 一本一本在書源裡搜：開始找之前以（0, 實際要找的本數）呼叫一次
   /// [onSearchProgress]（書架上已有的不算），之後每找完一本（找到、找不到
   /// 都算）呼叫一次；沒有要找的就不呼叫。[cancelToken] 取消時停在兩本之間，
@@ -279,8 +286,24 @@ class BookshelfExchangeService {
     if (file == null) {
       return const BookshelfImportResult(books: 0, chapters: 0, sources: 0);
     }
-    final books = file.books;
-    final chapters = file.chapters;
+    // 本地書跟著這台的原檔，匯出時只有書名、作者與簡介；檔案裡帶著本地書
+    // 的紀錄（舊版或別人做的）時不匯入，它的目錄與正文也不寫。
+    final localBookUrls = {
+      for (final book in file.books)
+        if (book.isLocal) book.bookUrl,
+    };
+    final books = [
+      for (final book in file.books)
+        if (!book.isLocal) book,
+    ];
+    final chapters = [
+      for (final chapter in file.chapters)
+        if (!localBookUrls.contains(chapter.bookUrl)) chapter,
+    ];
+    final fileContents = [
+      for (final content in file.contents)
+        if (!localBookUrls.contains(content.bookUrl)) content,
+    ];
     final sources = file.sources;
 
     // 匯入書架檔是「加入這些書」：這台書架上已經有的書（同一個網址）照這台
@@ -303,12 +326,12 @@ class BookshelfExchangeService {
       await _bookDao.upsert(normalized);
     }
     // 書源在書之後存：存書源時書跟著它的類型（ADR 0053），書已經在才跟得到。
-    // 這台已經有同一個網址的書源時，只有檔案裡的比較新才換（同書源匯入預覽
-    // 比 lastUpdateTime）；較舊或一樣的不動，新加的書照這台的類型。
+    // 這台已經有同一個網址的書源時一律不換：書架檔從外面來，不能蓋掉這台
+    // 的規則與類型；只寫這台沒有的，新加的書照這台的類型。
     var writtenSources = 0;
     for (final source in sources) {
       final existing = await _sourceDao.getByUrl(source.bookSourceUrl);
-      if (existing == null || source.isNewerThan(existing)) {
+      if (existing == null) {
         await _sourceDao.upsert(source);
         writtenSources += 1;
       } else {
@@ -336,7 +359,7 @@ class BookshelfExchangeService {
     var contents = 0;
     final contentDao = _contentDao;
     if (contentDao != null) {
-      for (final content in file.contents) {
+      for (final content in fileContents) {
         if (!content.isReady) continue;
         if (await contentDao.fillContent(
           contentKey: content.contentKey,

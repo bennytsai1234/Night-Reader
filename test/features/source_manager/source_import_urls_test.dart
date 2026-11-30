@@ -83,6 +83,21 @@ void main() {
     expect(userAgents['/b.json'], isNotNull);
   });
 
+  test('外部來的匯入網址只接受 http、https', () async {
+    for (final url in [
+      'file:///etc/passwd',
+      '${base.replaceFirst('http', 'ftp')}/a.json',
+      'not a url',
+    ]) {
+      await expectLater(
+        service().fetchImportTextFromUrl(url),
+        throwsA(isA<FormatException>()),
+        reason: url,
+      );
+    }
+    expect(userAgents, isEmpty, reason: '不合的網址不送出請求');
+  });
+
   test('sourceUrls entries honour #requestWithoutUA', () async {
     final parsed = await service().parseSourcesDetailedAsync(
       jsonEncode({

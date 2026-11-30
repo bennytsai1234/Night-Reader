@@ -28,6 +28,7 @@ import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/backup/backup_service.dart';
 import 'package:night_reader/core/backup/restore_service.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/core/sync/sync_settings.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
 import 'package:night_reader/core/network/network_service.dart';
@@ -79,10 +80,16 @@ void main() {
       BookSource(bookSourceUrl: 'https://a.example', bookSourceName: '甲'),
     );
 
-    // 這台手機自己的設定不進備份（ADR 0083）。
+    // 這台手機自己的設定不進備份（ADR 0083、0039）：離開時與同步空間的
+    // 種類、帳密都不帶。
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(PreferKey.appLockMode, 'onLeave');
     await prefs.setBool(PreferKey.appCoverOnLeave, true);
+    await prefs.setString('sync.space', 'webdav');
+    await prefs.setString('sync.webdav.url', 'https://dav.example/dav');
+    await prefs.setString('sync.webdav.user', 'me');
+    await prefs.setString('sync.webdav.password', 'secret');
+    await prefs.setString('sync.google.account', 'me@example.com');
 
     final zip = await BackupService().createBackupZip();
 
@@ -123,6 +130,9 @@ void main() {
     expect(config['reader.fontSize'], 20);
     expect(config.keys, isNot(contains(PreferKey.appLockMode)));
     expect(config.keys, isNot(contains(PreferKey.appCoverOnLeave)));
+    for (final key in SyncSettings.spaceKeys) {
+      expect(config.keys, isNot(contains(key)), reason: key);
+    }
   });
 
   test('the backup carries only shelf books, their downloads and the chapters '
