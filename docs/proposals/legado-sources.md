@@ -81,7 +81,7 @@
 | 網頁驗證：`startBrowser`、`startBrowserAwait`、`getVerificationCode` | 刻意不同 | 背景工作從不等人，只在使用者打開的頁面裡驗證（ADR 0038）。 |
 | `importScript`、`cacheFile` | 一樣 | 網址抓回來存著，原樣交給書源 `eval`。 |
 | Cookie：`java.getCookie` 與 `cookie.*` | 一樣 | 函式都有；存放照網域的二級網域，同 Legado。 |
-| 檔案：`downloadFile`、`getFile`、`readFile`、`readTxtFile`、`deleteFile` | 一樣 | 在快取資料夾裡。 |
+| 檔案：`downloadFile`、`getFile`、`readFile`、`readTxtFile`、`deleteFile` | 刻意不同（範圍，ADR 0088） | 在暫存資料夾裡的 `source_files`，跑不出去；Legado 放行到快取資料夾的上一層。 |
 | 壓縮檔：`unzipFile`、`un7zFile`、`unrarFile`、`unArchiveFile`、`getTxtInFolder`、`get{Zip,Rar,7z}{String,ByteArray}Content` | 刻意不同（rar、7z，ADR 0051） | zip 照做；rar 與 7z 的六個函式直接丟錯誤，見 R9。 |
 | 編碼：`strToBytes`、`bytesToStr`、`base64*`、`hex*`、`encodeURI`、`htmlFormat` | 一樣 | 含 Android `Base64` 的旗標。 |
 | 時間：`timeFormat`、`timeFormatUTC` | 一樣 | |

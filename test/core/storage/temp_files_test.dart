@@ -33,11 +33,13 @@ void main() {
     final oldFile = file('file_picker/old.txt', age: old);
     final freshFile = file('file_picker/fresh.txt', age: fresh);
     final oldExport = file('exports/old.zip', age: old);
+    final oldUnzipped = file('source_files/ArchiveTemp/old.txt', age: old);
 
     await TempFiles.sweep(root: root, now: now);
 
     expect(oldFile.existsSync(), isFalse);
     expect(oldExport.existsSync(), isFalse);
+    expect(oldUnzipped.existsSync(), isFalse);
     expect(freshFile.existsSync(), isTrue);
     expect(Directory(p.join(root.path, 'file_picker')).existsSync(), isTrue);
     expect(Directory(p.join(root.path, 'exports')).existsSync(), isTrue);
@@ -63,11 +65,11 @@ void main() {
     expect(Directory(p.join(root.path, 'comic_import')).existsSync(), isTrue);
   });
 
-  test('名單外的資料夾與根目錄零散檔完全不動', () async {
+  test('名單外的資料夾與書源寫的零散檔完全不動', () async {
     final image = file('libCachedImageData/cover.jpg', age: old);
     final update = file('updates/night-reader.apk', age: old);
     final plugin = file('image_picker/image.jpg', age: old);
-    final ruleFile = file('java.downloadFile.tmp', age: old);
+    final ruleFile = file('source_files/0123456789abcdef.txt', age: old);
     final imageDir = folder('libCachedImageData/old-folder');
 
     await TempFiles.sweep(root: root, now: now);

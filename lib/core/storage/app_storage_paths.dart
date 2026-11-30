@@ -23,9 +23,12 @@ class AppStoragePaths {
 
   static void useRoots(StorageRoots roots) => _roots = roots;
 
-  /// 這個 isolate 已經知道的暫存資料夾（背景 isolate 由 [useRoots] 給）；
-  /// 不知道時是 null，要用 [temporaryDir] 問。
-  static String? get knownTemporaryPath => _roots?.temporary;
+  /// 這個 isolate 已經知道的書源檔案資料夾（背景 isolate 由 [useRoots]
+  /// 給）；不知道時是 null，要用 [sourceFilesDir] 問。
+  static String? get knownSourceFilesPath => switch (_roots) {
+    final roots? => p.join(roots.temporary, sourceFilesDirName),
+    null => null,
+  };
 
   static Future<Directory> documentsDir() async {
     if (_roots case final roots?) return Directory(roots.documents);
@@ -126,6 +129,18 @@ class AppStoragePaths {
     return _subdirectory(
       await temporaryDir(),
       'updates',
+      ensureExists: ensureExists,
+    );
+  }
+
+  /// 書源規則的檔案函式（`java.getFile`、`downloadFile`、`unzipFile`）能碰
+  /// 的資料夾，跑不出去（ADR 0088）。
+  static const String sourceFilesDirName = 'source_files';
+
+  static Future<Directory> sourceFilesDir({bool ensureExists = false}) async {
+    return _subdirectory(
+      await temporaryDir(),
+      sourceFilesDirName,
       ensureExists: ensureExists,
     );
   }

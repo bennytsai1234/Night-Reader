@@ -1,6 +1,5 @@
 import 'dart:collection';
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter_js/flutter_js.dart';
 import 'package:html/dom.dart' as dom;
@@ -138,10 +137,10 @@ class JsEngine {
     _loadedSourceJsLibKey = jsLib;
   }
 
-  /// 書源的 jsLib：一段 JS，或 `{名稱: 片段}`，片段是 JS、檔案路徑或網址。
-  /// 網址片段抓不到時丟出 [RuleJsException]，這條規則失敗、下次執行再試
-  /// （同 Legado `SharedJsScope`）：照跑的話，規則會停在叫不到的函式上，
-  /// 錯誤看不出是程式庫沒抓到。
+  /// 書源的 jsLib：一段 JS，或 `{名稱: 網址}`；同 Legado `SharedJsScope`，
+  /// 物件裡不是網址的值略過（不當成手機上的檔讀）。網址抓不到時丟出
+  /// [RuleJsException]，這條規則失敗、下次執行再試：照跑的話，規則會停在
+  /// 叫不到的函式上，錯誤看不出是程式庫沒抓到。
   String _resolveSourceJsLib(String jsLib) {
     final cached = _resolvedJsLibCache[jsLib];
     if (cached != null) {
@@ -193,12 +192,6 @@ class JsEngine {
     if (cached != null) {
       return cached;
     }
-    final file = File(trimmed);
-    if (file.existsSync()) {
-      final content = file.readAsStringSync();
-      _resolvedJsLibCache[trimmed] = content;
-      return content;
-    }
     final uri = Uri.tryParse(trimmed);
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
       try {
@@ -210,7 +203,7 @@ class JsEngine {
         throw RuleJsException('書源程式庫（jsLib）下載失敗：$trimmed');
       }
     }
-    return trimmed;
+    return '';
   }
 
   /// 規則執行時新掛上全域的名稱（沒宣告就賦值的變數，例如 `seen = result`），

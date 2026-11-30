@@ -298,6 +298,6 @@ BlockingTask backstagePage({
   return response['body']?.toString() ?? '';
 };
 
-/// App 的快取資料夾（規則 JS 的檔案函式都相對它，同 Legado）。
-BlockingTask cacheDirPath() =>
-    () async => (await AppStoragePaths.temporaryDir()).path;
+/// 書源的檔案資料夾（規則 JS 的檔案函式都相對它）。
+BlockingTask sourceFilesDirPath() =>
+    () async => (await AppStoragePaths.sourceFilesDir()).path;

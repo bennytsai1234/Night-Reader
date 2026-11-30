@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
+import 'package:night_reader/core/network/source_webview_guard.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 import 'package:night_reader/core/network/webview_cloudflare_solver.dart';
 import 'package:night_reader/core/network/webview_js_result.dart';
@@ -103,8 +104,16 @@ class _SourceBrowserPageState extends State<SourceBrowserPage> {
       unawaited(_controller.setUserAgent(userAgent));
     }
     final uri = Uri.tryParse(widget.url);
-    if (uri != null) {
-      unawaited(_controller.loadRequest(uri, headers: headers));
+    if (uri != null && isWebPageUrl(widget.url)) {
+      unawaited(
+        blockLocalFiles(_controller)
+            .then((_) => _controller.loadRequest(uri, headers: headers)),
+      );
+    } else {
+      // 不是網站的網址不打開（ADR 0088），當成使用者按了返回。
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => unawaited(_leave(done: false)),
+      );
     }
     unawaited(WebViewNative.refreshUserAgent());
   }
