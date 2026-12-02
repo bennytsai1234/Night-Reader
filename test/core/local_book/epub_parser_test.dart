@@ -17,11 +17,14 @@ import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/epub_parser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
+import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+
+import '../../support/archive_fixtures.dart';
 
 const _container = '''<?xml version="1.0"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -240,6 +243,49 @@ ${[for (final (title, href) in toc) '<navPoint><navLabel><text>$title</text></na
   };
 }
 
+/// 接近實測最大值的大書：長章節加多張高雜訊的圖（圖才壓不小）。
+Map<String, Object> _largeEpub({
+  int chapters = 100,
+  int images = 40,
+  int imageBytes = 1 << 20,
+}) {
+  final manifest = StringBuffer();
+  final spine = StringBuffer();
+  final entries = <String, Object>{
+    'mimetype': 'application/epub+zip',
+    'META-INF/container.xml': _container,
+  };
+  for (var i = 0; i < chapters; i += 1) {
+    manifest.write(
+      '<item id="c$i" href="Text/$i.xhtml" media-type="application/xhtml+xml"/>',
+    );
+    spine.write('<itemref idref="c$i"/>');
+    entries['OEBPS/Text/$i.xhtml'] = _xhtml(
+      '<p>${'字' * 30000}</p>'
+      '${images == 0 ? '' : '<p><img src="../images/${i % images}.png"/></p>'}',
+    );
+  }
+  for (var i = 0; i < images; i += 1) {
+    manifest.write(
+      '<item id="i$i" href="images/$i.png" media-type="image/png"/>',
+    );
+    final data = Uint8List(_png.length + imageBytes)
+      ..setRange(0, _png.length, _png);
+    for (var j = 0; j < imageBytes; j += 1) {
+      data[_png.length + j] = (j * 31 + i * 7 + (j >> 3)) & 0xff;
+    }
+    entries['OEBPS/images/$i.png'] = data;
+  }
+  entries['OEBPS/content.opf'] =
+      '''<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata/>
+  <manifest>$manifest</manifest>
+  <spine>$spine</spine>
+</package>''';
+  return entries;
+}
+
 List<int> _utf16le(String text) => [
   0xFF,
   0xFE,
@@ -275,7 +321,11 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  Future<String> write(String name, Map<String, Object> entries) async {
+  Future<String> write(
+    String name,
+    Map<String, Object> entries, {
+    Uint8List Function(Uint8List bytes)? patch,
+  }) async {
     final archive = Archive();
     entries.forEach((path, content) {
       final bytes = content is String
@@ -284,14 +334,19 @@ void main() {
       archive.addFile(ArchiveFile.bytes(path, bytes));
     });
     final file = File(p.join(dir.path, name));
-    await file.writeAsBytes(ZipEncoder().encodeBytes(archive));
+    final encoded = ZipEncoder().encodeBytes(archive);
+    await file.writeAsBytes(patch == null ? encoded : patch(encoded));
     return file.path;
   }
 
   /// 轉好的純文字檔裡每一章的字。
-  Future<(EpubBookInfo, List<String>)> convert(String epubPath) async {
-    final textPath = p.join(dir.path, 'out', 'text.txt');
-    final info = await EpubParser.convert(epubPath, textPath);
+  Future<(EpubBookInfo, List<String>)> convertWithLimits(
+    String epubPath,
+    ArchiveLimit limits, {
+    String folder = 'out',
+  }) async {
+    final textPath = p.join(dir.path, folder, 'text.txt');
+    final info = await EpubParser.convert(epubPath, textPath, limits: limits);
     final bytes = await File(textPath).readAsBytes();
     return (
       info,
@@ -301,6 +356,9 @@ void main() {
       ],
     );
   }
+
+  Future<(EpubBookInfo, List<String>)> convert(String epubPath) =>
+      convertWithLimits(epubPath, ArchiveLimits.epub);
 
   test('EPUB 3 照目錄分章，錨點切開同一檔、跨檔併成一章、純圖頁不列', () async {
     final (info, texts) = await convert(await write('book3.epub', _epub3()));
@@ -732,6 +790,133 @@ void main() {
           'EPUB 檔案損壞或格式不對',
         ),
       ),
+    );
+  });
+
+  test('解開後超過總量：這本書失敗並說出原因', () async {
+    final path = await write('too-big.epub', _noToc());
+    await expectLater(
+      EpubParser.convert(
+        path,
+        p.join(dir.path, 'too-big.txt'),
+        limits: const ArchiveLimit(maxTotalBytes: 512, maxEntryBytes: 512),
+      ),
+      throwsA(
+        isA<EpubFormatException>().having(
+          (e) => e.message,
+          'message',
+          allOf(contains('解開後超過上限'), contains('上限')),
+        ),
+      ),
+    );
+  });
+
+  test('解開後是原檔幾百倍：這本書失敗並說出倍數', () async {
+    final path = await write(
+      'bomb.epub',
+      _simple(
+        {'Text/one.xhtml': _xhtml('<p>${'字' * 200000}</p>')},
+        [('第一章', 'Text/one.xhtml')],
+      ),
+    );
+    await expectLater(
+      EpubParser.convert(
+        path,
+        p.join(dir.path, 'bomb.txt'),
+        limits: const ArchiveLimit(
+          maxTotalBytes: 8 << 20,
+          maxEntryBytes: 8 << 20,
+          maxExpansionRatio: 2,
+        ),
+      ),
+      throwsA(
+        isA<EpubFormatException>().having(
+          (e) => e.message,
+          'message',
+          allOf(contains('倍'), contains('上限')),
+        ),
+      ),
+    );
+  });
+
+  test('解開後超過上限只讓那本書失敗，別本照樣轉', () async {
+    final bad = await write('bomb-book.epub', _noToc());
+    final good = await write('good-book.epub', _epub3());
+
+    await expectLater(
+      EpubParser.convert(
+        bad,
+        p.join(dir.path, 'bomb-book.txt'),
+        limits: const ArchiveLimit(maxTotalBytes: 512, maxEntryBytes: 512),
+      ),
+      throwsA(isA<EpubFormatException>()),
+    );
+    final (info, _) = await convert(good);
+    expect(info.title, '測試之書');
+  });
+
+  test('表頭謊報單一檔案的大小時，照實際解開的量擋', () async {
+    final path = await write(
+      'lying.epub',
+      _simple(
+        {'Text/one.xhtml': _xhtml('<p>${'字' * 3000}</p>')},
+        [('第一章', 'Text/one.xhtml')],
+      ),
+      patch: (bytes) =>
+          patchZipEntry(bytes, 'OEBPS/Text/one.xhtml', uncompressedSize: 10),
+    );
+    await expectLater(
+      EpubParser.convert(
+        path,
+        p.join(dir.path, 'lying.txt'),
+        limits: const ArchiveLimit(maxTotalBytes: 1 << 20, maxEntryBytes: 1024),
+      ),
+      throwsA(
+        isA<EpubFormatException>().having(
+          (e) => e.message,
+          'message',
+          allOf(contains('Text/one.xhtml'), contains('上限')),
+        ),
+      ),
+    );
+  });
+
+  test('symlink 項目跳過：表頭寫得再大也不影響正常轉檔', () async {
+    final path = await write(
+      'symlink.epub',
+      _simple(
+        {'Text/one.xhtml': _xhtml('<p>正文。</p>')},
+        [('第一章', 'Text/one.xhtml')],
+      )..['OEBPS/link.png'] = Uint8List(32 * 1024),
+      patch: (bytes) => patchZipEntry(
+        bytes,
+        'OEBPS/link.png',
+        symlink: true,
+        uncompressedSize: 100 * 1024 * 1024,
+      ),
+    );
+    final (info, texts) = await convertWithLimits(
+      path,
+      const ArchiveLimit(maxTotalBytes: 1 << 20, maxEntryBytes: 1024),
+    );
+
+    expect(info.chapters.map((c) => c.title), ['第一章']);
+    expect(texts, ['正文。']);
+  });
+
+  test('接近實測最大值的大書照常轉檔', () async {
+    final (info, _) = await convertWithLimits(
+      await write('large.epub', _largeEpub(images: 100, imageBytes: 2 << 20)),
+      ArchiveLimits.epub,
+      folder: 'large',
+    );
+
+    expect(info.chapters.length, 100);
+    expect(
+      Directory(p.join(dir.path, 'large', BookIllustrationStorage.folderName))
+          .listSync()
+          .length,
+      100,
     );
   });
 

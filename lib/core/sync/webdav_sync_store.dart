@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 
+import 'sync_limits.dart';
 import 'sync_store.dart';
 
 /// 放在 WebDAV（堅果雲、Nextcloud、NAS）的同步空間，同 Legado：使用者填網址、
@@ -13,8 +14,12 @@ class WebDavSyncStore implements SyncStore {
     required String user,
     required String password,
     Dio? dio,
+    this.maxDataFileBytes = SyncLimits.maxDataFileBytes,
+    int? maxOriginalFileBytes,
   }) : _root = _withSlash(url.trim()),
        _auth = 'Basic ${base64.encode(utf8.encode('$user:$password'))}',
+       _maxOriginalFileBytes =
+           maxOriginalFileBytes ?? SyncLimits.maxOriginalFileBytes,
        _dio =
            dio ??
            Dio(
@@ -26,6 +31,10 @@ class WebDavSyncStore implements SyncStore {
            );
 
   static const String folder = 'NightReader/';
+
+  /// 一種同步資料檔、一本本地書原檔讀進記憶體的上限；測試換成小數字。
+  final int maxDataFileBytes;
+  final int _maxOriginalFileBytes;
 
   final String _root;
   final String _auth;
@@ -53,10 +62,17 @@ class WebDavSyncStore implements SyncStore {
 
   @override
   Future<SyncFile?> read(String name) async {
-    final response = await _send(_fileUrl(name), 'GET');
-    if (response.statusCode == 404) return null;
-    _ensureOk(response);
-    final bytes = response.data ?? Uint8List(0);
+    final response = await _sendStream(_fileUrl(name), 'GET');
+    if (response.statusCode == 404) {
+      _cancel(response);
+      return null;
+    }
+    _ensureOkStream(response);
+    final bytes = await _readLimited(
+      response,
+      maxDataFileBytes,
+      SyncLimits.dataFileTooLargeMessage,
+    );
     return SyncFile(
       utf8.decode(bytes, allowMalformed: true),
       version: _strongEtag(response.headers.value('etag')),
@@ -93,10 +109,17 @@ class WebDavSyncStore implements SyncStore {
 
   @override
   Future<Uint8List?> readBytes(String name) async {
-    final response = await _send(_fileUrl(name), 'GET', transfer: true);
-    if (response.statusCode == 404) return null;
-    _ensureOk(response);
-    return response.data ?? Uint8List(0);
+    final response = await _sendStream(_fileUrl(name), 'GET', transfer: true);
+    if (response.statusCode == 404) {
+      _cancel(response);
+      return null;
+    }
+    _ensureOkStream(response);
+    return _readLimited(
+      response,
+      _maxOriginalFileBytes,
+      SyncLimits.originalFileTooLargeMessage,
+    );
   }
 
   @override
@@ -150,6 +173,93 @@ class WebDavSyncStore implements SyncStore {
   /// 傳本地書原檔（[transfer]）時一本可能幾十 MB，行動數據要傳好幾分鐘，
   /// 不用同步檔的 30 秒上限。
   static const Duration transferTimeout = Duration(minutes: 10);
+
+  /// 讀一份檔的串流：先看 Content-Length，沒有或還不夠時邊收邊計數，超過
+  /// [limit] 就停止下載。超限丟 [SyncStoreException.file]，只算這一份失敗。
+  static Future<Uint8List> _readLimited(
+    Response<ResponseBody> response,
+    int limit,
+    String tooLarge,
+  ) async {
+    final declared =
+        int.tryParse(
+          response.headers.value(Headers.contentLengthHeader) ?? '',
+        ) ??
+        -1;
+    if (declared > limit) {
+      _cancel(response);
+      throw SyncStoreException.file(tooLarge);
+    }
+    final builder = BytesBuilder(copy: false);
+    var received = 0;
+    try {
+      await for (final chunk
+          in response.data?.stream ?? const Stream<Uint8List>.empty()) {
+        received += chunk.length;
+        if (received > limit) {
+          _cancel(response);
+          throw SyncStoreException.file(tooLarge);
+        }
+        builder.add(chunk);
+      }
+    } on DioException catch (error) {
+      if (error.type == DioExceptionType.cancel) {
+        throw SyncStoreException.file(tooLarge);
+      }
+      throw SyncStoreException(switch (error.type) {
+        DioExceptionType.connectionTimeout ||
+        DioExceptionType.sendTimeout ||
+        DioExceptionType.receiveTimeout => '連線逾時，稍後再試',
+        DioExceptionType.badCertificate => '同步空間的憑證有問題',
+        _ => '連不上同步空間，檢查網址與網路',
+      });
+    }
+    return builder.takeBytes();
+  }
+
+  /// 停止還在收的這一份；超限或確定不讀（404）時呼叫。
+  static void _cancel(Response<ResponseBody> response) =>
+      response.requestOptions.cancelToken?.cancel('超過大小上限');
+
+  /// 串流回應不是成功狀態時先取消，不讓回應內容繼續收。
+  static void _ensureOkStream(Response<ResponseBody> response) {
+    final status = response.statusCode ?? 0;
+    if (status >= 200 && status < 300) return;
+    _cancel(response);
+    _ensureOk(response);
+  }
+
+  Future<Response<ResponseBody>> _sendStream(
+    String url,
+    String method, {
+    Map<String, Object?> headers = const {},
+    bool transfer = false,
+  }) async {
+    final cancel = CancelToken();
+    try {
+      return await _dio.request<ResponseBody>(
+        url,
+        cancelToken: cancel,
+        options: Options(
+          method: method,
+          headers: {'Authorization': _auth, ...headers},
+          responseType: ResponseType.stream,
+          validateStatus: (_) => true,
+          followRedirects: false,
+          sendTimeout: transfer ? transferTimeout : null,
+          receiveTimeout: transfer ? transferTimeout : null,
+        ),
+      );
+    } on DioException catch (error) {
+      throw SyncStoreException(switch (error.type) {
+        DioExceptionType.connectionTimeout ||
+        DioExceptionType.sendTimeout ||
+        DioExceptionType.receiveTimeout => '連線逾時，稍後再試',
+        DioExceptionType.badCertificate => '同步空間的憑證有問題',
+        _ => '連不上同步空間，檢查網址與網路',
+      });
+    }
+  }
 
   Future<Response<Uint8List>> _send(
     String url,

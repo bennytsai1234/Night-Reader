@@ -2,13 +2,13 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:archive/archive.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/core/storage/book_toc_reverser.dart';
+import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/backup/backup_service.dart';
 import 'package:night_reader/core/backup/login_data_backup.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -44,6 +44,7 @@ typedef _DecodedFile = ({String fileName, Object? decoded, Object? error});
 typedef _DecodedBackup = ({
   Map<String, dynamic>? manifest,
   Object? manifestError,
+  Object? archiveError,
   List<_DecodedFile> files,
 });
 
@@ -90,13 +91,21 @@ class RestoreService {
   Future<RestoreResult> restoreFromZip(
     File zipFile, {
     bool restoreSettings = true,
+    ArchiveLimit limits = ArchiveLimits.backup,
   }) async {
     final path = zipFile.path;
     // 解壓縮與 JSON 解析在背景 isolate 做：備份含已下載的正文時有幾十 MB，
     // 在畫面執行緒上一次解完會卡住將近半秒。
-    final backup = await Isolate.run(() => _decodeBackup(path));
+    final backup = await Isolate.run(() => _decodeBackup(path, limits));
     if (backup == null) {
       AppLog.w('Restore aborted: not a zip archive or empty');
+      return const RestoreResult.invalid();
+    }
+    if (backup.archiveError != null) {
+      AppLog.e(
+        'Restore aborted: unreadable archive: ${backup.archiveError}',
+        error: backup.archiveError,
+      );
       return const RestoreResult.invalid();
     }
     if (backup.manifestError != null) {
@@ -325,49 +334,75 @@ class RestoreService {
   }
 
   /// 在背景 isolate 讀檔、解壓縮並解析每個 JSON 檔。不是 zip 或沒有檔案時
-  /// 回傳 null；單一檔案解析失敗記在該檔的 `error`，由呼叫端回報。背景
-  /// isolate 沒有 App 的服務，這裡不寫紀錄，交給呼叫端。
-  static Future<_DecodedBackup?> _decodeBackup(String path) async {
-    final bytes = await File(path).readAsBytes();
-    final Archive archive;
+  /// 回傳 null；單一檔案解析失敗或解開後超過上限記在該檔的 `error`，由呼叫
+  /// 端回報；整個壓縮檔讀不懂或暴增比例超過上限時記在 `archiveError`。
+  /// 背景 isolate 沒有 App 的服務，這裡不寫紀錄，交給呼叫端。
+  static Future<_DecodedBackup?> _decodeBackup(
+    String path,
+    ArchiveLimit limits,
+  ) async {
+    final BoundedZipArchive archive;
     try {
-      archive = ZipDecoder().decodeBytes(bytes);
-    } catch (_) {
-      return null;
+      archive = BoundedZipArchive.open(path, limits: limits);
+    } on FileSystemException {
+      rethrow;
+    } catch (error) {
+      return (
+        manifest: null,
+        manifestError: null,
+        archiveError: error,
+        files: const <_DecodedFile>[],
+      );
     }
-    final files = archive.where((file) => file.isFile).toList();
-    if (files.isEmpty) return null;
+    try {
+      archive
+        ..checkDeclaredTotal()
+        ..checkExpansion();
+    } on ArchiveLimitException catch (error) {
+      archive.close();
+      return (
+        manifest: null,
+        manifestError: null,
+        archiveError: error,
+        files: const <_DecodedFile>[],
+      );
+    }
+    try {
+      final files = archive.files;
+      if (files.isEmpty) return null;
 
-    Map<String, dynamic>? manifest;
-    Object? manifestError;
-    final decodedFiles = <_DecodedFile>[];
-    var manifestSeen = false;
-    for (final file in files) {
-      final fileName = p.basename(file.name);
-      Object? decoded;
-      Object? error;
-      try {
-        decoded = jsonDecode(
-          utf8.decode(file.content as List<int>, allowMalformed: true),
-        );
-      } catch (e) {
-        error = e;
+      Map<String, dynamic>? manifest;
+      Object? manifestError;
+      final decodedFiles = <_DecodedFile>[];
+      var manifestSeen = false;
+      for (final file in files) {
+        final fileName = p.basename(file.name);
+        Object? decoded;
+        Object? error;
+        try {
+          decoded = jsonDecode(utf8.decode(file.read(), allowMalformed: true));
+        } catch (e) {
+          error = e;
+        }
+        if (fileName == 'manifest.json') {
+          // 只看第一個 manifest。
+          if (manifestSeen) continue;
+          manifestSeen = true;
+          manifestError = error;
+          if (decoded is Map<String, dynamic>) manifest = decoded;
+          continue;
+        }
+        decodedFiles.add((fileName: fileName, decoded: decoded, error: error));
       }
-      if (fileName == 'manifest.json') {
-        // 只看第一個 manifest。
-        if (manifestSeen) continue;
-        manifestSeen = true;
-        manifestError = error;
-        if (decoded is Map<String, dynamic>) manifest = decoded;
-        continue;
-      }
-      decodedFiles.add((fileName: fileName, decoded: decoded, error: error));
+      return (
+        manifest: manifest,
+        manifestError: manifestError,
+        archiveError: null,
+        files: decodedFiles,
+      );
+    } finally {
+      archive.close();
     }
-    return (
-      manifest: manifest,
-      manifestError: manifestError,
-      files: decodedFiles,
-    );
   }
 
   /// 閱讀時長以毫秒記的備份（Legado 的，與照 Legado 寫的夜讀備份，

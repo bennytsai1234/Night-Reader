@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:night_reader/core/config/app_config.dart';
 import 'package:night_reader/core/constant/book_type.dart';
+import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/engine/book/book_help.dart';
@@ -129,7 +130,7 @@ extension BookBitwiseExtension on BookBase {
   void removeType(int typeMask) => type &= ~typeMask;
 
   bool hasGroup(int groupIdMask) {
-    if (groupIdMask <= 0) return true;
+    if (!BookGroup.isUserGroupId(groupIdMask)) return true;
     return (group & groupIdMask) != 0;
   }
 
