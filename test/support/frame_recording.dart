@@ -25,7 +25,8 @@
 // 一段，不是手機上的毫秒數；存畫面時讓出了真實時間，資料庫回應落在哪一格
 // 會和只量成本時差一兩格。第一次開整個 App 含 debug 的編譯成本，先開一次
 // 暖身再錄。加 `FRAME_GC=1` 與 `--enable-vmservice` 時另外記下每格裡回收
-// 記憶體停住多久（`frame_budget.dart` 的 FRAME_GC），頁面上多一排「回收記憶體」。
+// 記憶體停住多久（`frame_budget.dart` 的 FRAME_GC），頁面上多一排「回收記憶體」；
+// 每格也記下重建了幾個元件（`rebuilt`），頁面上多一排「重建元件數」。
 // 資料庫和 App 一樣在另一個 isolate（`setUpApp` 的 `databaseInIsolate`），每格
 // 的時間裡沒有 SQL，只有送查詢、收結果；每格只讓出一次真實時間，回覆落在哪
 // 一格和手機不完全一樣。每格存畫面要對整棵圖層重新組一次、多畫一張整個畫面，
@@ -127,6 +128,8 @@ Future<void> recordAnimation(
         // 畫面在變的幀（ADR 0037，`frame_budget.dart` 照圖層判斷），頁面只在
         // 這些幀標出掉幀。
         'moving': [for (final cost in costs) cost.moving],
+        // 每格重建了幾個元件；舊的錄影沒有這個欄位，頁面不畫那一排。
+        'rebuilt': [for (final cost in costs) cost.rebuilt],
         if (frameGc) ...{
           'gcNew': [
             for (final cost in costs) (cost.scavengeMicros / 100).round() / 10,

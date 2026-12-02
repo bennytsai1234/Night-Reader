@@ -38,7 +38,8 @@ class CollectTest(unittest.TestCase):
     def test_淺色與深色各自保留自己的量測(self):
         with tempfile.TemporaryDirectory() as root:
             write_recording(root, 'candidate-light', ['長出'] * 3, [0.4, 4.5, 0.2],
-                            moving=[True, True, False], gcNew=[0, 1.2, 0])
+                            moving=[True, True, False], gcNew=[0, 1.2, 0],
+                            rebuilt=[0, 201, 0])
             write_recording(root, 'candidate-dark', ['呼吸'] * 5, [1, 2, 3, 4, 5],
                             moving=[True, True, True, False, False])
 
@@ -57,17 +58,21 @@ class CollectTest(unittest.TestCase):
                              ([True, True, False], [True, True, True, False, False]))
             self.assertEqual(light['gcNew'], [0, 1.2, 0])
             self.assertEqual(dark['gcNew'], [])
+            self.assertEqual(light['rebuilt'], [0, 201, 0])
+            # 舊錄影沒有 rebuilt 欄位時留空，頁面不畫那一排（不是全 0）。
+            self.assertEqual(dark['rebuilt'], [])
             self.assertEqual(light['frames'], [[0.4], [4.5], [0.2]])
             self.assertEqual(dark['frames'], [[1], [2], [3], [4], [5]])
 
     def test_量測照幀數截掉多出來的部分(self):
         with tempfile.TemporaryDirectory() as root:
             write_recording(root, 'candidate-light', ['長出'] * 3, [0.4, 4.5, 0.2],
-                            moving=[True, True, False, True])
+                            moving=[True, True, False, True], rebuilt=[0, 2, 1, 99])
 
             data = build.collect(build.scan(self.config, root), None, rows_of)
 
             self.assertEqual(data['candidate']['light']['moving'], [True, True, False])
+            self.assertEqual(data['candidate']['light']['rebuilt'], [0, 2, 1])
 
     def test_只有淺色錄影時不會憑空做出深色(self):
         with tempfile.TemporaryDirectory() as root:
