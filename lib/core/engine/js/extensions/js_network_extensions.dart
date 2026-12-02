@@ -207,8 +207,10 @@ extension JsNetworkExtensions on JsExtensions {
       final image = BlockingCall.run(
         responseBytes(_analyzeUrl(_absoluteUrl('$payload'))),
       ) as Uint8List;
-      final code =
-          BlockingCall.run(askUser(SourceCodeRequest(image: image))) as String?;
+      final code = BlockingCall.run(
+        askUser(SourceCodeRequest(image: image)),
+        forUser: true,
+      ) as String?;
       if (code == null || code.isEmpty) throw Exception('驗證結果為空');
       return code;
     });
@@ -253,7 +255,7 @@ extension JsNetworkExtensions on JsExtensions {
   /// 開網頁讓使用者操作，停住等他按完成，傳回網頁內容；沒按完成就離開時
   /// 是 null。只有登入頁按下的動作會走到這裡。
   String? _browse(SourceBrowseRequest request) =>
-      BlockingCall.run(askUser(request)) as String?;
+      BlockingCall.run(askUser(request), forUser: true) as String?;
 
   String? _absoluteOrNull(String? url) =>
       url == null || url.isEmpty ? null : _absoluteUrl(url);

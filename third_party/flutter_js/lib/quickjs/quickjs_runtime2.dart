@@ -54,6 +54,23 @@ final class JsInterruptFlag {
   static bool get supported => !Platform.isIOS && jsInterruptSupported;
 }
 
+/// 這個 isolate 裡跑的 JS 的截止時間：過了之後，正在跑的 QuickJS 在下一個
+/// 檢查點丟出不能被接住的錯誤、回到 Dart（同 [JsInterruptFlag]），之後的
+/// evaluate 直接失敗，到 [clear] 為止。停不下正在跑的 JS 的平台
+/// （[JsInterruptFlag.supported] 為 false）只擋得住之後的 evaluate。
+abstract final class JsDeadline {
+  /// 從現在起再過 [remaining] 就停。
+  static void set(Duration remaining) => jsInterruptDeadline =
+      jsClock.elapsedMicroseconds + remaining.inMicroseconds;
+
+  static void clear() => jsInterruptDeadline = null;
+
+  static bool get passed {
+    final deadline = jsInterruptDeadline;
+    return deadline != null && jsClock.elapsedMicroseconds >= deadline;
+  }
+}
+
 /// Quickjs engine for flutter.
 class QuickJsRuntime2 extends JavascriptRuntime {
   /// 這個 isolate 之後建的 runtime 都裝上這個旗標（[JsInterruptFlag]）；
@@ -175,7 +192,7 @@ class QuickJsRuntime2 extends JavascriptRuntime {
     final memoryLimit = this.memoryLimit ?? 0;
     if (memoryLimit > 0) jsSetMemoryLimit(rt, memoryLimit);
     final interrupt = interruptFlag;
-    if (interrupt != null) jsSetInterruptFlag(rt, interrupt._flag);
+    jsSetInterruptHandler(rt, interrupt?._flag);
     _interrupt = interrupt;
     _rt = rt;
     _ctx = jsNewContext(rt);
@@ -235,7 +252,7 @@ class QuickJsRuntime2 extends JavascriptRuntime {
   }) {
     _ensureEngine();
     // 已經要停了：不再開始跑，不然短的程式一段段都跑完才輪到檢查。
-    if (_interrupt?.raised ?? false) {
+    if ((_interrupt?.raised ?? false) || JsDeadline.passed) {
       final interrupted = JSError('InternalError: interrupted', '');
       return JsEvalResult(interrupted.toString(), interrupted, isError: true);
     }
@@ -273,6 +290,7 @@ class QuickJsRuntime2 extends JavascriptRuntime {
   void dispose() {
     // Drop the channel handlers so their closures can be collected.
     JavascriptRuntime.channelFunctionsRegistered.remove(getEngineInstanceId());
+    cancelTimeouts();
     try {
       port.close(); // stop dispatch loop
       close(); // close engine

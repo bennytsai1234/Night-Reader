@@ -123,6 +123,19 @@ abstract class JavascriptRuntime {
     });
   }
 
+  /// `setTimeout` 排了、還沒到的計時器。
+  final Set<Timer> _timeouts = {};
+
+  /// 取消 `setTimeout` 排了、還沒到的計時器：釋放 runtime 時呼叫，到時間的
+  /// 計時器不會再進到已經釋放的 runtime。
+  @protected
+  void cancelTimeouts() {
+    for (final timer in _timeouts) {
+      timer.cancel();
+    }
+    _timeouts.clear();
+  }
+
   void _setupSetTimeout() {
     evaluate("""
       var __NATIVE_FLUTTER_JS__setTimeoutCount = -1;
@@ -150,12 +163,15 @@ abstract class JavascriptRuntime {
         int duration = args['timeout'] ?? 0;
         String idx = args['timeoutIndex'];
 
-        Timer(Duration(milliseconds: duration), () {
+        late final Timer timer;
+        timer = Timer(Duration(milliseconds: duration), () {
+          _timeouts.remove(timer);
           evaluate("""
             __NATIVE_FLUTTER_JS__setTimeoutCallbacks[$idx].call();
             delete __NATIVE_FLUTTER_JS__setTimeoutCallbacks[$idx];
           """);
         });
+        _timeouts.add(timer);
       } on Exception catch (e) {
         debugPrint('Exception no setTimeout: $e');
       } on Error catch (e) {

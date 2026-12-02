@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:night_reader/core/constant/source_type.dart';
 import 'package:night_reader/core/engine/explore_url_parser.dart';
+import 'package:night_reader/core/engine/js/rule_js_budget.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/network/error_text.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -250,9 +251,10 @@ class SourceChecker {
     _log('  ◇ 測試搜尋不可能有的詞: $nonsenseKeyword');
     final List<SearchBook> nonsense;
     try {
-      nonsense = await _service
-          .searchBooks(_source, nonsenseKeyword)
-          .timeout(_config.timeoutDuration);
+      nonsense = await RuleJsBudget.limitStage(
+        _config.timeoutDuration,
+        () => _service.searchBooks(_source, nonsenseKeyword),
+      ).timeout(_config.timeoutDuration);
     } catch (e) {
       _log('  ≡ 搜「$nonsenseKeyword」沒有結果: ${compactCheckMessage(errorText(e))}');
       return null;
@@ -794,6 +796,8 @@ class SourceChecker {
   ///
   /// 整段超過設定的時間不重試（慢的網站再試多半一樣慢）；被網站擋下、要登入
   /// 或要驗證也不重試。網站好好回了內容、規則自己解析不出來，也不重試。
+  /// 書源程式也不超過這一段的時間（[RuleJsBudget.limitStage]），碰到上限
+  /// （執行太久、用掉太多記憶體）不重試。
   ///
   /// [falteredSince] 是從哪裡開始算網站的回應：目錄可能用詳情那一段存下的
   /// 頁面，詳情那一段網站回了空白，目錄才解析不出來，所以從詳情開始算。
@@ -806,14 +810,18 @@ class SourceChecker {
     _stageRequestStart = _requests.lines.length;
     final transientBefore = falteredSince ?? _requests.transientResponses;
     bool siteFaltered() => _requests.transientResponses > transientBefore;
-    Future<T> attempt(bool retrying) => fetch(retrying).timeout(
-      _config.timeoutDuration,
-      // 寫出時限：2026-11-13 御书屋的搜尋要 48 秒，AI 不知道校驗只等 20 秒，
-      // 原樣重跑、改 Cookie 猜了好幾輪。
-      onTimeout: () => throw TimeoutException(
-        '$label檢查超時：超過 ${_config.timeoutSeconds} 秒（校驗設定的時限）',
-      ),
-    );
+    Future<T> attempt(bool retrying) =>
+        RuleJsBudget.limitStage(
+          _config.timeoutDuration,
+          () => fetch(retrying),
+        ).timeout(
+          _config.timeoutDuration,
+          // 寫出時限：2026-11-13 御书屋的搜尋要 48 秒，AI 不知道校驗只等 20 秒，
+          // 原樣重跑、改 Cookie 猜了好幾輪。
+          onTimeout: () => throw TimeoutException(
+            '$label檢查超時：超過 ${_config.timeoutSeconds} 秒（校驗設定的時限）',
+          ),
+        );
     try {
       final result = await attempt(false);
       if (cameBackEmpty == null || !cameBackEmpty(result) || !siteFaltered()) {
@@ -831,10 +839,11 @@ class SourceChecker {
     return attempt(true);
   }
 
-  /// 再試也沒用的失敗：整段逾時、網域查不到（網路是通的）、網站擋下夜讀、
-  /// 要登入或驗證。
+  /// 再試也沒用的失敗：整段逾時、書源程式碰到上限、網域查不到（網路是通
+  /// 的）、網站擋下夜讀、要登入或驗證。
   bool _neverRetried(Object error) =>
       error is TimeoutException ||
+      _ruleJsError(error) is RuleJsResourceLimitException ||
       (hostNotFound(error) && _networkDown != true) ||
       error is SourceVerificationException ||
       error is LoginCheckException ||

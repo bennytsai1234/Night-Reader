@@ -111,6 +111,28 @@ class RuleJsException extends AppException {
   final String? code;
 }
 
+/// 規則 JS 碰到的資源上限（`RuleJsBudget`）。
+enum RuleJsLimit {
+  /// 執行太久：純 JS 計算、整條規則的時間或要等的呼叫次數超過上限。
+  time('書源程式執行太久'),
+
+  /// QuickJS 的記憶體用到上限。
+  memory('書源程式用掉太多記憶體');
+
+  const RuleJsLimit(this.reason);
+
+  /// 給使用者看的原因。
+  final String reason;
+}
+
+/// 規則 JS 碰到資源上限（[limit]）：這條規則失敗、不重跑，跑它的 JS 環境
+/// 丟掉重建；書源校驗標成異常並隔離。
+class RuleJsResourceLimitException extends RuleJsException {
+  RuleJsResourceLimitException(this.limit) : super(limit.reason);
+
+  final RuleJsLimit limit;
+}
+
 /// 付費章節（`BookChapter.isLocked`）：夜讀不抓、不買（ADR 0057）。
 class LockedChapterException extends AppException {
   LockedChapterException() : super(lockedChapterNotice);

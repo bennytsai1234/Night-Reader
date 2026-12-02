@@ -8,12 +8,14 @@ import 'package:drift/isolate.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_js/flutter_js.dart'
-    show JsInterruptFlag, QuickJsRuntime2, fetchPolyfillSource;
+    show JsInterruptFlag, QuickJsRuntime2;
 import 'package:native_synchronization/mailbox.dart';
 import 'package:native_synchronization/sendable.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/js/js_extensions.dart';
+import 'package:night_reader/core/engine/js/rule_js_budget.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/source/base_source.dart';
 import 'package:night_reader/core/network/cloudflare.dart';
 import 'package:night_reader/core/network/local_network.dart';
@@ -72,32 +74,56 @@ abstract final class SourceIsolate {
     final opened = database == null
         ? AppDatabase().customSelect('SELECT 1').get()
         : Future<void>.value();
-    _workers = [
-      for (var i = 1; i <= workerCount; i++)
-        opened
-            .then(
-              (_) => SourceWorker._spawn(
-                debugName: 'SourceIsolate $i',
-                role: _Role.source,
-                withDictionaries: true,
-                database: database,
-                temporary: false,
-              ),
-            )
-            .then<SourceWorker?>(
-              (worker) => worker,
-              onError: (Object error, StackTrace stackTrace) {
-                AppLog.e(
-                  '第 $i 條書源 isolate 開不起來，送到這條的書源工作改在主 isolate '
-                  '執行: $error',
-                  error: error,
-                  stackTrace: stackTrace,
-                );
-                return null;
-              },
-            ),
-    ];
+    final workers = <Future<SourceWorker?>>[];
+    _workers = workers;
+    for (var i = 0; i < workerCount; i++) {
+      workers.add(_spawnWorker(workers, i, opened, database));
+    }
   }
+
+  /// 開 [workers] 的第 [index] 條。開好的那條結束了（當掉、規則把它弄壞）
+  /// 就在原位補開一條，比照網路 isolate（[SourceIo]）：常駐的只有
+  /// [workerCount] 條，少一條就有四分之一的書源工作永遠等不到回覆。
+  static Future<SourceWorker?> _spawnWorker(
+    List<Future<SourceWorker?>> workers,
+    int index,
+    Future<void> opened,
+    Future<DriftIsolate>? database,
+  ) => opened
+      .then(
+        (_) => SourceWorker._spawn(
+          debugName: 'SourceIsolate ${index + 1}',
+          role: _Role.source,
+          withDictionaries: true,
+          database: database,
+          temporary: false,
+        ),
+      )
+      .then<SourceWorker?>(
+        (worker) {
+          worker._onExit = () {
+            // 結束書源 isolate（[stop]）時不補。
+            if (!identical(_workers, workers)) return;
+            AppLog.w('第 ${index + 1} 條書源 isolate 結束了，補開一條');
+            workers[index] = _spawnWorker(
+              workers,
+              index,
+              Future<void>.value(),
+              database,
+            );
+          };
+          return worker;
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          AppLog.e(
+            '第 ${index + 1} 條書源 isolate 開不起來，送到這條的書源工作改在主 '
+            'isolate 執行: $error',
+            error: error,
+            stackTrace: stackTrace,
+          );
+          return null;
+        },
+      );
 
   /// 在書源 isolate 執行 [task] 並傳回結果；沒開時原地執行。[task] 拿到的
   /// [CancelToken] 屬於執行它的 isolate，[cancelToken] 取消時跟著取消。
@@ -480,7 +506,6 @@ final class SourceWorker {
           replies: role == _Role.source ? worker._replies.asSendable : null,
           rootToken: RootIsolateToken.instance,
           dictionaries: withDictionaries ? await _dictionaries() : null,
-          fetchPolyfill: await _fetchPolyfill(),
           storageRoots: await _storageRoots(),
           webViewUserAgent: WebViewUserAgent.value,
         ),
@@ -509,6 +534,11 @@ final class SourceWorker {
     // 送出的書源工作能不能連區域網路，到了 worker 照樣（ADR 0089）。
     if (SourceNetPolicy.current case final policy?) {
       run = _inNetPolicy(policy, run);
+    }
+    // 呼叫端只等一段時間的（搜尋、書源校驗），worker 上的規則照樣不超過它
+    // （[RuleJsBudget.limitStage]）。
+    if (RuleJsBudget.stageDeadline case final deadline?) {
+      run = _inStage(deadline, run);
     }
     final Future<Object?> result;
     try {
@@ -579,10 +609,24 @@ final class SourceWorker {
   }
 
   /// worker 停住了：交給網路 isolate 做 [block]，把結果放進 [_replies]。
+  /// 規則給了時間（[_Block.timeLimit]）時，到了就取消這件事、先叫醒 worker。
   Future<void> _serveBlock(_Block block) async {
     final call = _Blocked(block.taskId, _nextBlockedCall++);
     _blocked = call;
     _releaseTicketsWhileBlocked();
+    final timeLimit = block.timeLimit;
+    final timer = timeLimit == null
+        ? null
+        : Timer(timeLimit, () {
+            _answer(
+              call,
+              _Outcome.failure(
+                RuleJsResourceLimitException(RuleJsLimit.time),
+                null,
+              ),
+            );
+            call.cancel();
+          });
     Uint8List outcome;
     try {
       if (_cancelledTasks.contains(block.taskId)) throw _cancelled();
@@ -605,7 +649,16 @@ final class SourceWorker {
     } catch (error) {
       outcome = _Outcome.failure(error, null);
     }
-    _blocked = null;
+    timer?.cancel();
+    _answer(call, outcome);
+  }
+
+  /// 把 [call] 的結果交給停住的 worker，只交一次：時間到先交了的，之後
+  /// 網路 isolate 的回覆不再放進信箱（worker 那時可能停在下一次呼叫上）。
+  void _answer(_Blocked call, Uint8List outcome) {
+    if (call.answered) return;
+    call.answered = true;
+    if (identical(_blocked, call)) _blocked = null;
     if (_killed) return;
     _replies.put(outcome);
   }
@@ -629,7 +682,6 @@ final class SourceWorker {
   // ── 主 isolate 一次讀好、給每個 worker 的資源 ──────────────────────
 
   static Future<List<String>?>? _dictionariesFuture;
-  static Future<String?>? _fetchPolyfillFuture;
   static Future<StorageRoots>? _storageRootsFuture;
 
   /// 路徑不會變，問一次就好：書源校驗每個書源開一個 worker。
@@ -643,13 +695,7 @@ final class SourceWorker {
         ),
       );
 
-  static Future<String?> _fetchPolyfill() =>
-      _fetchPolyfillFuture ??= _loadOrNull(
-        () => rootBundle.loadString('packages/flutter_js/assets/js/fetch.js'),
-      );
-
-  /// 讀不到（例如測試沒有這個資源）時給 null：繁簡轉換原樣返回、規則的
-  /// fetch 不能用，其他照常。
+  /// 讀不到（例如測試沒有這個資源）時給 null：繁簡轉換原樣返回，其他照常。
   static Future<T?> _loadOrNull<T>(Future<T> Function() load) async {
     try {
       return await load();
@@ -800,6 +846,14 @@ Future<R> Function(CancelToken) _inNetPolicy<R>(
   Future<R> Function(CancelToken cancelToken) task,
 ) =>
     (token) => SourceNetPolicy.run(policy, () => task(token));
+
+/// [task] 在結束時間是 [deadline] 的一段工作裡跑（[RuleJsBudget.untilDeadline]）。
+/// 寫成頂層函式，理由同 [_inDraft]。
+Future<R> Function(CancelToken) _inStage<R>(
+  DateTime deadline,
+  Future<R> Function(CancelToken cancelToken) task,
+) =>
+    (token) => RuleJsBudget.untilDeadline(deadline, () => task(token));
 
 /// [SourceWorker.run] 的工作連同捕捉的變數送不進 worker。
 final class _TaskNotSendable implements Exception {
@@ -1001,9 +1055,6 @@ Future<void> _initialize(_Initialize init, IsolateChannel channel) async {
   CookieStore.onMemoryWrite = (domain, cookie) =>
       _tryNotify(channel, _CookieWrite(domain, cookie));
 
-  // 規則的 fetch／XHR：沒有 rootBundle，用主 isolate 讀好的 polyfill；讀不到
-  // 時給空字串，fetch 不能用，但不會去碰 rootBundle。
-  fetchPolyfillSource = init.fetchPolyfill ?? '';
   AppStoragePaths.useRoots(init.storageRoots);
   if (init.interruptFlag case final address?) {
     QuickJsRuntime2.interruptFlag = JsInterruptFlag.fromAddress(address);
@@ -1113,7 +1164,6 @@ final class _Initialize {
     required this.replies,
     required this.rootToken,
     required this.dictionaries,
-    required this.fetchPolyfill,
     required this.storageRoots,
     required this.webViewUserAgent,
   });
@@ -1128,7 +1178,6 @@ final class _Initialize {
   final Sendable<Mailbox>? replies;
   final RootIsolateToken? rootToken;
   final List<String>? dictionaries;
-  final String? fetchPolyfill;
   final StorageRoots storageRoots;
   final String? webViewUserAgent;
 }
@@ -1173,6 +1222,7 @@ final class _Block {
     this.task, {
     required this.netPolicy,
     required this.requestLog,
+    required this.timeLimit,
   });
 
   final int? taskId;
@@ -1184,6 +1234,9 @@ final class _Block {
   /// 書源除錯、校驗或 AI 修書源正在記這個工作送出的請求時，照同樣的設定記
   /// （`RequestLog`）；沒在記是 null。
   final RequestLogSettings? requestLog;
+
+  /// 停在規則裡時，規則剩下的時間（[RuleJsBudget.beginWait]）；不限時是 null。
+  final Duration? timeLimit;
 }
 
 /// 主 isolate 請網路 isolate 做停住的 worker 交來的 [task]。
@@ -1221,6 +1274,9 @@ final class _Blocked {
   /// 做這件事的網路 isolate；還在開時是 null，開好後看 [cancelled]。
   SourceWorker? io;
   bool cancelled = false;
+
+  /// 結果已經放進 worker 的信箱（[SourceWorker._answer]）。
+  bool answered = false;
 
   void cancel() {
     cancelled = true;
