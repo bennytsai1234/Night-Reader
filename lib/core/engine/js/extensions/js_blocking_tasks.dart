@@ -15,6 +15,7 @@ import 'package:night_reader/core/utils/cache_manager.dart';
 import 'package:night_reader/core/utils/encoding_detect.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
 import 'package:night_reader/core/network/http_client.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
@@ -122,7 +123,8 @@ BlockingTask connectResponse(AnalyzeUrl url) => () async {
 /// [cookieJar]：書源開了 Cookie 罐時，送出前併進這個網站存著的 Cookie
 /// （`cookie.setCookie`、登入存的），同名的以存著的為準（同 Legado：
 /// JsExtensions.get 加上 CookieJar 標頭，CookieManager.loadRequest 併進去）；
-/// 也只有這時網站回的 Cookie 才存下來（CookieManager.saveResponse）。
+/// 也只有這時網站回的 Cookie 才存下來（CookieManager.saveResponse）。AI 試跑
+/// 時送往原本沒用到的網站不併（ADR 0054）。
 BlockingTask rawResponse({
   required String method,
   required String url,
@@ -131,7 +133,10 @@ BlockingTask rawResponse({
   bool cookieJar = false,
 }) => () async {
   try {
-    if (cookieJar) await _mergeStoredCookies(url, headers);
+    if (cookieJar &&
+        (SourceNetPolicy.current?.sendsCredentialsTo(url) ?? true)) {
+      await _mergeStoredCookies(url, headers);
+    }
     final client = HttpClient().client;
     final response = await client.fetch<List<int>>(
       RequestOptions(

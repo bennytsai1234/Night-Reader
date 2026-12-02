@@ -8,6 +8,7 @@ import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/ai_repair/site_check.dart';
 import 'package:night_reader/core/ai_repair/source_probe.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 
 import '../../support/fake_ai.dart';
@@ -50,11 +51,13 @@ void main() {
   late List<BookSource> applied;
   late List<List<AiMessage>> asked;
   late List<String> fetched;
+  late List<SourceTrial?> trials;
 
   setUp(() {
     applied = [];
     asked = [];
     fetched = [];
+    trials = [];
   });
 
   AiRepairSession session({
@@ -68,11 +71,18 @@ void main() {
       source: aiCreateBlankSource(_url)!,
       create: (url: _url, sampleTitle: sampleTitle),
       service: _service,
-      siteCheck: (_, _) async => SiteCheck(site, site.name),
-      check: (source, _) async => (check ?? _checked)(source),
+      siteCheck: (_, _) async {
+        trials.add(SourceNetPolicy.current?.trial);
+        return SiteCheck(site, site.name);
+      },
+      check: (source, _) async {
+        trials.add(SourceNetPolicy.current?.trial);
+        return (check ?? _checked)(source);
+      },
       probe: (source, _, {start}) async =>
           const SourceProbeReport(logs: [], requests: []),
       fetchPage: (source, url, _) async {
+        trials.add(SourceNetPolicy.current?.trial);
         fetched.add(url);
         return (
           lines: ['$url 標頭：User-Agent: t', '  ← $url 200：<form action="/s">'],
@@ -121,6 +131,21 @@ void main() {
         aiCreateVerifyStage,
       ]),
     );
+  });
+
+  // 檢查網站、抓貼的那一頁與校驗都照試跑的規則（ADR 0054）：允許的網站是
+  // 貼的網址。
+  test('the site check, the pasted page and the check run as a trial of the '
+      'pasted site', () async {
+    await session(replies: [_submit]).start();
+
+    expect(trials, hasLength(3));
+    for (final trial in trials) {
+      expect(trial, isNotNull);
+      expect(trial!.sites.allowsUrl('https://m.site.example/'), isTrue);
+      expect(trial.sites.allowsUrl('https://other.example/'), isFalse);
+      expect(trial.proxy, isNull);
+    }
   });
 
   test('a site that is gone is not sent to the AI', () async {

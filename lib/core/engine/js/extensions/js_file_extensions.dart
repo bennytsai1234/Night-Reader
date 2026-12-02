@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
+import 'package:night_reader/core/models/source/base_source.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/utils/encoding_detect.dart';
@@ -22,10 +23,16 @@ import 'js_blocking_tasks.dart';
 ///
 /// 資料夾在哪要問平台，第一次交給網路 isolate 問（[BlockingCall]，
 /// ADR 0034），之後記住；讀寫檔案在這裡直接做，下載交給網路 isolate。
+///
+/// AI 試跑書源時（在草稿裡，[BaseSource.inDraftVariables]，ADR 0054）寫檔、
+/// 刪檔、解壓只在這份草稿自己的資料夾
+/// （[AppStoragePaths.sourceFileDraftsDirName]），讀檔先找草稿的、再找書源
+/// 檔案資料夾的；正式的檔案改不了、刪不了。
 extension JsFileExtensions on JsExtensionsBase {
   void injectFileExtensions() {
     // java.getFile(path)：書源檔案資料夾裡的完整路徑，JS 包成 java.io.File。
-    onBlocking('getFile', (path) => _cacheFile('$path').path);
+    // 試跑時草稿裡有、或正式的也沒有時給草稿的，正式的有就給正式的（只能讀）。
+    onBlocking('getFile', (path) => _readableFile('$path').path);
 
     // java.io.File 的方法：[動作, 路徑]，照 Java File 各自的做法（delete
     // 不刪有東西的資料夾、mkdir 與 createNewFile 不建上層資料夾）。路徑是
@@ -34,10 +41,17 @@ extension JsFileExtensions on JsExtensionsBase {
       final list = args as List;
       final raw = '${list[1]}';
       if (!p.isAbsolute(raw)) throw const FileSystemException('非法路徑');
-      final path = _inside(_cacheRoot(), raw);
+      // 試跑時路徑可以是草稿的或正式的；改動只准草稿的。
+      final writeRoot = _cacheRoot();
+      final readRoot = _realRoot();
+      final path = pathInside(writeRoot, raw)
+          ? _inside(writeRoot, raw)
+          : _inside(readRoot, raw);
+      final writable = pathInside(writeRoot, path);
       final type = FileSystemEntity.typeSync(path);
       final exists = type != FileSystemEntityType.notFound;
       bool attempt(void Function() action) {
+        if (!writable) return false;
         try {
           action();
           return true;
@@ -76,14 +90,14 @@ extension JsFileExtensions on JsExtensionsBase {
     });
 
     onBlocking('readFile', (path) {
-      final file = _cacheFile('$path');
+      final file = _readableFile('$path');
       return file.existsSync() ? file.readAsBytesSync() : null;
     });
 
     // java.readTxtFile(path[, charset])：沒給字元集時自動偵測。
     onBlocking('readTxtFile', (payload) {
       final args = payload as List;
-      final file = _cacheFile('${args[0]}');
+      final file = _readableFile('${args[0]}');
       if (!file.existsSync()) return '';
       return _decode(file.readAsBytesSync(), args.length > 1 ? args[1] : null);
     });
@@ -125,7 +139,7 @@ extension JsFileExtensions on JsExtensionsBase {
     for (final channel in ['unzipFile', 'unArchiveFile']) {
       onBlocking(channel, (zipPath) {
         if ('$zipPath'.isEmpty) return '';
-        final zip = _cacheFile('$zipPath');
+        final zip = _readableFile('$zipPath');
         final folder = p.join(
           'ArchiveTemp',
           JsEncodeUtils.md5Encode16(p.basename(zip.path)),
@@ -152,16 +166,18 @@ extension JsFileExtensions on JsExtensionsBase {
     }
 
     // java.getTxtInFolder(path)：資料夾裡每個檔案照各自偵測的字元集讀出來，
-    // 換行接在一起，讀完刪掉資料夾（同 Legado）。
+    // 換行接在一起，讀完刪掉資料夾（同 Legado）。試跑時讀到正式的資料夾不刪。
     onBlocking('getTxtInFolder', (path) {
       if ('$path'.isEmpty) return '';
-      final folder = Directory(_cacheFile('$path').path);
+      final folder = Directory(_readableFile('$path').path);
       if (!folder.existsSync()) return '';
       final texts = [
         for (final file in folder.listSync().whereType<File>())
           _decode(file.readAsBytesSync(), null),
       ];
-      folder.deleteSync(recursive: true);
+      if (pathInside(_cacheRoot(), folder.path)) {
+        folder.deleteSync(recursive: true);
+      }
       return texts.join('\n');
     });
 
@@ -216,9 +232,26 @@ extension JsFileExtensions on JsExtensionsBase {
       : Charsets.decode(bytes, charset.toString());
 
   /// 書源檔案資料夾裡的 [path]（Legado `getFile`）：開頭有沒有 `/` 都接在
-  /// 資料夾後面（同 Legado 的 `cachePath + path`）；跑出資料夾就丟出。
-  File _cacheFile(String path) {
-    final root = _cacheRoot();
+  /// 資料夾後面（同 Legado 的 `cachePath + path`）；跑出資料夾就丟出。試跑
+  /// 時是草稿資料夾裡的：寫檔、刪檔用這個。
+  File _cacheFile(String path) => _fileIn(_cacheRoot(), path);
+
+  /// 要讀的 [path]：試跑時草稿資料夾裡有就用草稿的，沒有再找書源檔案資料夾
+  /// 的；兩邊都沒有時是草稿的（之後寫在那裡）。不在試跑時同 [_cacheFile]。
+  File _readableFile(String path) {
+    final draft = _cacheFile(path);
+    if (BaseSource.draftVariables == null ||
+        FileSystemEntity.typeSync(draft.path) !=
+            FileSystemEntityType.notFound) {
+      return draft;
+    }
+    final real = _fileIn(_realRoot(), path);
+    return FileSystemEntity.typeSync(real.path) == FileSystemEntityType.notFound
+        ? draft
+        : real;
+  }
+
+  static File _fileIn(String root, String path) {
     final relative = path.replaceFirst(RegExp(r'^[/\\]+'), '');
     return File(_inside(root, p.join(root, relative)));
   }
@@ -231,9 +264,23 @@ extension JsFileExtensions on JsExtensionsBase {
     return canonicalPath(p.normalize(path));
   }
 
+  /// 規則寫檔的資料夾（建好、解開捷徑後的）：書源的檔案資料夾；試跑時是
+  /// 這份草稿自己的（[AppStoragePaths.sourceFileDraftsDirName]）。
+  String _cacheRoot() {
+    final draft = BaseSource.draftVariables;
+    if (draft == null) return _realRoot();
+    final dir = p.join(
+      p.dirname(_realRoot()),
+      AppStoragePaths.sourceFileDraftsDirName,
+      draft,
+    );
+    Directory(dir).createSync(recursive: true);
+    return canonicalPath(dir);
+  }
+
   /// 書源的檔案資料夾（建好、解開捷徑後的）：書源 isolate 啟動時就知道在
   /// 哪；不知道時交給網路 isolate 問平台。
-  String _cacheRoot() {
+  String _realRoot() {
     final dir = p.normalize(
       AppStoragePaths.knownSourceFilesPath ??
           BlockingCall.run(sourceFilesDirPath()) as String,
@@ -262,7 +309,7 @@ extension JsFileExtensions on JsExtensionsBase {
 
   /// `java.importScript` 的本機路徑（相對書源的檔案資料夾）。
   String readCacheText(String path) {
-    final file = _cacheFile(path);
+    final file = _readableFile(path);
     return file.existsSync() ? _decode(file.readAsBytesSync(), null) : '';
   }
 }

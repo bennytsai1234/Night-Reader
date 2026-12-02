@@ -8,6 +8,7 @@ import 'package:night_reader/core/ai_repair/source_probe.dart';
 import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/utils/cache_manager.dart';
@@ -45,6 +46,7 @@ void main() {
   /// 測試用到的每個鍵，結束時清掉。
   final touched = <String>[];
   final cookieUrls = <String>[];
+  final checkTrials = <SourceTrial?>[];
   String tokenOf(String url) {
     final key = sourceAt(url).ruleVariableCacheKey('token');
     touched.add(key);
@@ -80,20 +82,23 @@ void main() {
       await CookieStore().removeCookie(url);
     }
     cookieUrls.clear();
+    checkTrials.clear();
   });
 
-  /// 校驗：網址換到 new.example、或正文規則是 [fixed] 而且網址不是 `#bad`
-  /// 結尾的才算修好。每次都照規則的方式存一個變數（候選書源的鍵）；[draft]
-  /// 是書源程式在校驗時寫登入資料。
+  /// 校驗：網址換到 new.example 或 m.old.example、或正文規則是 [fixed] 而且
+  /// 網址不是 `#bad` 結尾的才算修好。每次都照規則的方式存一個變數（候選
+  /// 書源的鍵）；[draft] 是書源程式在校驗時寫登入資料。
   Future<SourceCheckIsolateResult> check(
     BookSource candidate, {
     Future<void> Function(BookSource candidate)? draft,
   }) async {
+    checkTrials.add(SourceNetPolicy.current?.trial);
     await CacheManager().put(candidate.ruleVariableCacheKey('token'), 'draft');
     await draft?.call(candidate);
     final url = candidate.bookSourceUrl;
     final healthy =
         url.contains('new.example') ||
+        url.contains('m.old.example') ||
         (candidate.ruleContent?.content == fixed && !url.endsWith('#bad'));
     return SourceCheckIsolateResult(
       stage: healthy ? 'done' : 'content',
@@ -179,18 +184,48 @@ void main() {
     );
   });
 
-  test('a move that passes writes what its check stored to the new '
-      'address', () async {
+  test('a move within the site that passes writes what its check stored to '
+      'the new address', () async {
     const old = 'https://www.old.example';
     await CacheManager().put(tokenOf(old), 'real');
 
-    await batch([old], movedTo: 'https://www.new.example').start();
+    await batch([old], movedTo: 'https://m.old.example').start();
 
-    expect(saved.single.bookSourceUrl, 'https://www.new.example');
-    expect(
-      await CacheManager().get(tokenOf('https://www.new.example')),
-      'draft',
-    );
+    expect(saved.single.bookSourceUrl, 'https://m.old.example');
+    expect(await CacheManager().get(tokenOf('https://m.old.example')), 'draft');
+  });
+
+  // 換到原本沒用到的網站（ADR 0054）：登入資料與變數不跟過去，舊網址的
+  // 留著。
+  test('a move to another site leaves the variables and login data '
+      'behind', () async {
+    const old = 'https://www.old.example';
+    const next = 'https://www.new.example';
+    final nextSource = sourceAt(next);
+    await CacheManager().put(tokenOf(old), 'real');
+    await CacheManager().put(loginHeaderOf(old), '{"X-Token":"old"}');
+    loginHeaderOf(next);
+    tokenOf(next);
+
+    await batch(
+      [old],
+      movedTo: next,
+      draft: (candidate) async {
+        await candidate.putLoginHeader('{"X-Token":"draft"}');
+      },
+    ).start();
+
+    expect(saved.single.bookSourceUrl, next);
+    // 搬到新網址的校驗照舊網址的書源試跑：登入資料只送舊網站。
+    expect(checkTrials, isNotEmpty);
+    for (final trial in checkTrials) {
+      expect(trial!.sites.allowsUrl(old), isTrue);
+      expect(trial.sites.allowsUrl(next), isFalse);
+    }
+    expect(await CacheManager().get(tokenOf(next)), isNull);
+    expect(await nextSource.getLoginHeader(), isNull);
+    expect(await CacheManager().get(tokenOf(old)), 'real');
+    expect(await sourceAt(old).getLoginHeader(), '{"X-Token":"old"}');
   });
 
   test('borrowing the fixed rules that fail the check leaves the sibling '
@@ -244,9 +279,10 @@ void main() {
     expect(await CookieStore().getCookie(old), 'sid=old');
   });
 
-  test('a move that passes takes the login data its check wrote', () async {
+  test('a move within the site that passes takes the login data its check '
+      'wrote', () async {
     const old = 'https://www.old.example';
-    const next = 'https://www.new.example';
+    const next = 'https://m.old.example';
     final nextSource = sourceAt(next);
     loginInfoOf(next);
     loginHeaderOf(next);

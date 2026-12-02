@@ -27,8 +27,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  const oldUrl = 'https://old.example';
-  const newUrl = 'https://new.example';
+  // 同一個網站換子網域：登入資料跟著搬（換到別的網站見下面那則）。
+  const oldUrl = 'https://www.oldsite.com';
+  const newUrl = 'https://m.oldsite.com';
   late AppDatabase db;
 
   setUp(() async {
@@ -229,6 +230,41 @@ void main() {
       await expectMoved(oldDir);
     });
   });
+
+  // 照 Legado 不把登入資料帶到別的網站（ADR 0054）：書照搬，讀者重新登入；
+  // 書源編輯與同步搬書源都走這裡，多台手機一致。
+  test(
+    'moving a source to another site moves its books but not its login',
+    () async {
+      const elsewhere = 'https://othersite.net';
+      await getIt<BookSourceDao>().upsert(
+        BookSource(bookSourceUrl: oldUrl, bookSourceName: '舊'),
+      );
+      final cache = CacheManager();
+      await cache.put(SourceCacheKeys.protect('userInfo_$oldUrl'), '帳密');
+      await cache.put(SourceCacheKeys.protect('v_${oldUrl}_token'), 't');
+
+      await BookSourceService().saveEditedSource(
+        BookSource(bookSourceUrl: elsewhere, bookSourceName: '新'),
+        previousUrl: oldUrl,
+      );
+
+      expect(await getIt<BookSourceDao>().getByUrl(elsewhere), isNotNull);
+      expect(
+        await cache.get(SourceCacheKeys.protect('userInfo_$elsewhere')),
+        isNull,
+      );
+      expect(
+        await cache.get(SourceCacheKeys.protect('v_${elsewhere}_token')),
+        isNull,
+      );
+      expect(
+        await cache.get(SourceCacheKeys.protect('userInfo_$oldUrl')),
+        '帳密',
+        reason: '舊網址的留著，還原時用得到',
+      );
+    },
+  );
 
   test('rule variables of another source whose URL starts with this one are '
       'left alone', () async {

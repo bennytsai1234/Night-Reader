@@ -6,8 +6,10 @@ import 'package:night_reader/core/ai_repair/ai_repair_backups.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/source_probe.dart';
+import 'package:night_reader/core/ai_repair/trial_boundary.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/request_log.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/utils/cache_manager.dart';
@@ -35,12 +37,14 @@ void main() {
   final otherKey = source.ruleVariableCacheKey('other');
 
   late List<List<AiMessage>> asked;
+  final checkTrials = <SourceTrial?>[];
 
   setUp(() async {
     final file = await AiRepairBackups.file();
     if (file.existsSync()) file.deleteSync();
     await CacheManager().put(tokenKey, 'real');
     asked = [];
+    checkTrials.clear();
   });
 
   tearDown(() async {
@@ -61,6 +65,7 @@ void main() {
       source: BookSource.fromJson(source.toJson()),
       service: service,
       check: (candidate, _) async {
+        checkTrials.add(SourceNetPolicy.current?.trial);
         final healthy = candidate.ruleContent?.content == fixed;
         return SourceCheckIsolateResult(
           stage: healthy ? 'done' : 'content',
@@ -131,6 +136,31 @@ void main() {
 
     expect(seen, 'real', reason: '草稿從正式書源的變數開始');
     expect(await CacheManager().get(tokenKey), 'real');
+  });
+
+  // 開場拿原本的書源與試抓 AI 改的草稿，都照修之前的書源定的試跑規則
+  // （ADR 0054）：登入資料只送往原本就用到的網站。
+  test('the opening and the trials run under the rules of the source before '
+      'the repair', () async {
+    final seen = <SourceTrial?>[];
+    final s = session(
+      [test_, submit],
+      opening: (_) async {
+        seen.add(SourceNetPolicy.current?.trial);
+        return '';
+      },
+      draft: (_) async {
+        seen.add(SourceNetPolicy.current?.trial);
+        return '';
+      },
+    );
+    await s.start();
+
+    final trial = trialPolicyFor(source).trial;
+    expect(seen, hasLength(2));
+    expect(seen, everyElement(trial));
+    expect(checkTrials, hasLength(2), reason: '開場與交出後的校驗');
+    expect(checkTrials, everyElement(trial));
   });
 
   test('a repair that is applied takes the variables the draft changed, and '

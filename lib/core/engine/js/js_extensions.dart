@@ -33,6 +33,7 @@ import 'extensions/js_url_extensions.dart';
 
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 import 'package:night_reader/core/utils/cache_manager.dart';
 import 'package:night_reader/core/utils/html_formatter.dart';
@@ -258,8 +259,10 @@ class JsExtensions extends JsExtensionsBase {
     // ─── 寫入（JS 不讀回傳值） ─────────────────────────────────
     // 記憶體當下就寫好，之後讀得到；資料庫在背景寫，記在 [pendingWrites]，
     // 要確定寫完的地方用 [settleWrites] 等。
+    // AI 試跑時（ADR 0054）規則只改、清得到原本就用到的網站的 Cookie
+    // （[_offLimits]），別的網站的不動。
     runtime.onMessage('setCookie', (args) {
-      if (args is List && args.length >= 2) {
+      if (args is List && args.length >= 2 && !_offLimits('${args[0]}')) {
         _track(CookieStore().setCookie(args[0].toString(), args[1].toString()));
       }
       return null;
@@ -268,12 +271,22 @@ class JsExtensions extends JsExtensionsBase {
     // 才往下：2026-11-13 手机小说每次搜尋前清掉網站寫的搜尋間隔 Cookie，原本
     // 清不到，被擋 120 秒。要等，所以走 onBlocking（停止時的錯誤照 JS 錯誤丟）。
     onBlocking('removeCookie', (url) {
+      if (_offLimits('$url')) return null;
       _track(CookieStore().removeCookie('$url'));
       BlockingCall.run(cookieJarDelete('$url'));
       return null;
     });
+    // 清掉夜讀存的所有網站的 Cookie；試跑時只清原本就用到的網站的。
     runtime.onMessage('clearCookies', (_) {
-      _track(CookieStore().clearAll());
+      final trial = _trial;
+      if (trial == null) {
+        _track(CookieStore().clearAll());
+      } else {
+        for (final site in {...trial.sites.domains, ...trial.sites.hosts}) {
+          final host = site.contains(':') ? '[$site]' : site;
+          _track(CookieStore().removeCookie('http://$host'));
+        }
+      }
       return null;
     });
     runtime.onMessage(
@@ -427,6 +440,9 @@ class JsExtensions extends JsExtensionsBase {
     runtime.onMessage('sourceGetHeaderMap', (args) {
       if (source == null) return <String, String>{};
       final includeLoginHeader = args is bool ? args : true;
+      if (includeLoginHeader && _trial != null && source!.hasLogin) {
+        _read(cached(source!.loginHeaderCacheKey));
+      }
       return AnalyzeUrl.sourceHeaders(
         source!,
         loginHeaders: includeLoginHeader,
@@ -474,17 +490,17 @@ class JsExtensions extends JsExtensionsBase {
     // 走，空字串會丟出語法錯誤。書源變數與 `source.get` 沒有時才是空字串。
     onBlocking('sourceGetLoginInfo', (_) {
       if (source == null) return null;
-      return cached(source!.loginInfoCacheKey);
+      return _read(cached(source!.loginInfoCacheKey));
     });
 
     onBlocking('sourceGetLoginHeader', (_) {
       if (source == null) return null;
-      return cached(source!.loginHeaderCacheKey);
+      return _read(cached(source!.loginHeaderCacheKey));
     });
 
     onBlocking('sourceGetVariable', (_) {
       if (source == null) return '';
-      return cached(source!.variableCacheKey) ?? '';
+      return _read(cached(source!.variableCacheKey)) ?? '';
     });
 
     onBlocking('cookieGet', (url) => siteCookie('$url'));
@@ -522,8 +538,27 @@ class JsExtensions extends JsExtensionsBase {
 
   /// [url] 的站點 Cookie，和 [cached] 一樣先看記憶體。
   /// 規則寫的與網站寫的 Cookie 合起來（[cookieRead]）：Cookie 罐在主 isolate，
-  /// 每次都等網路 isolate 讀。
-  String siteCookie(String url) => BlockingCall.run(cookieRead(url)) as String;
+  /// 每次都等網路 isolate 讀。AI 試跑時原本沒用到的網站的讀不到（空的），
+  /// 讀到的算讀過登入資料（[_read]）。
+  String siteCookie(String url) {
+    if (_offLimits(url)) return '';
+    return _read(BlockingCall.run(cookieRead(url)) as String)!;
+  }
+
+  /// AI 試跑的邊界（ADR 0054）；不是試跑是 null。
+  static SourceTrial? get _trial => SourceNetPolicy.current?.trial;
+
+  /// AI 試跑時 [url] 不是原本就用到的網站：規則 JS 讀、改不到它的 Cookie。
+  static bool _offLimits(String url) =>
+      !(SourceNetPolicy.current?.sendsCredentialsTo(url) ?? true);
+
+  /// 規則 JS 讀到的登入資料 [value]：AI 試跑時不是空的就記下讀過了
+  /// （[SourceTrial.markCredentialsRead]），這次工作不能再連原本沒用到的
+  /// 網站。
+  static String? _read(String? value) {
+    if (value != null && value.isNotEmpty) _trial?.markCredentialsRead();
+    return value;
+  }
 
   /// 規則 JS 觸發、資料庫還沒寫完的寫入（快取、Cookie、登入資料、書源
   /// 變數）。規則 JS 不等它們；要確定寫完的地方（登入頁的動作結束前，

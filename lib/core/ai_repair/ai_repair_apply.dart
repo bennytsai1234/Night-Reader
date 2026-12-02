@@ -8,11 +8,14 @@ import 'package:night_reader/core/source/book_source_service.dart';
 
 import 'ai_repair_backups.dart';
 import 'ai_repair_prompt.dart';
+import 'trial_boundary.dart';
 
 /// 存修好的書源（AI 修好、換網址或套用同網站修好的規則，ADR 0054）。修的
 /// 這段時間書源被刪掉或改過（例如同步）時不存：存了會蓋掉別處的改動、或把
 /// 刪掉的書源加回來。網址換了開頭時照書源編輯改網址的做法搬過去，書架上的
-/// 書跟著搬；新網址已經有別的書源時不存。存之前留下改前的版本。
+/// 書跟著搬；登入資訊與變數只在新網址還是原本用到的網站時才搬
+/// （[keepsLoginData]，ADR 0054）。新網址已經有別的書源時不存。存之前留下
+/// 改前的版本。
 Future<void> saveRepairedSource(
   BookSource repaired,
   BookSource original, {
@@ -46,6 +49,7 @@ Future<void> saveRepairedSource(
   await BookSourceService().saveEditedSource(
     repaired,
     previousUrl: moved ? original.bookSourceUrl : null,
+    carryLoginData: keepsLoginData(original, repaired),
   );
 }
 
@@ -87,7 +91,8 @@ class AiRepairConflict implements Exception {
 }
 
 /// 把書源還原成 AI 改之前的那份，並刪掉留著的改前版本。AI 換過網址開頭
-/// 的，網址也換回去，書架上的書跟著搬回去。
+/// 的，網址也換回去，書架上的書跟著搬回去；登入資訊與變數照套用時搬不搬
+/// （[keepsLoginData]）：沒搬過去的，舊網址的本來就還在。
 ///
 /// 傳回真的還原了沒：沒有改前版本、或書源已經刪掉了是 false。
 Future<bool> restoreAiRepair(
@@ -112,6 +117,7 @@ Future<bool> restoreAiRepair(
   await BookSourceService().saveEditedSource(
     previous,
     previousUrl: previous.bookSourceUrl == sourceUrl ? null : sourceUrl,
+    carryLoginData: keepsLoginData(previous, current),
   );
   await store.remove(sourceUrl);
   return true;

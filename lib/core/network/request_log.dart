@@ -103,9 +103,10 @@ final class RequestLog {
 
   /// 回應開頭截短前先遮掉的值（[hideSecrets]；送出的內容截在欄位之間，不切
   /// 在值的中間）：AI 修書源拿這份
-  /// 紀錄給 AI 看，截在一段秘密中間時，留下的半段後面認不出來。整頁原文
-  /// （[pages]）不遮，規則解析要用。跟著 [settingsFor] 帶到網路 isolate，
-  /// 只用在這份紀錄。
+  /// 紀錄給 AI 看，截在一段秘密中間時，留下的半段後面認不出來。每一行的
+  /// 網址與送出的內容也遮。整頁原文（[pages]）不遮，規則解析要用。跟著
+  /// [settingsFor] 帶到網路 isolate，只用在這份紀錄；之後才加進這一份的值
+  /// （[collectHeaderSecrets]）接著也遮。
   final Set<String> secrets;
 
   /// 規則 JS 的請求在網路 isolate 照這份設定記。[forwardsDirectly]：網路
@@ -197,7 +198,9 @@ final class RequestLog {
     _transientResponses += transientResponses;
   }
 
-  void _add(String line, [String? body]) {
+  void _add(String raw, [String? body]) {
+    // 網址與送出的內容裡的秘密（[secrets]）也遮掉。
+    final line = hideSecrets(raw, secrets);
     lines.add(line);
     currentRequestLogSink?.call(
       LoggedRequestLine(line, keepPages ? body : null),

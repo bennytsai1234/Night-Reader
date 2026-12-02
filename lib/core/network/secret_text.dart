@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 /// 文字裡換掉秘密的那段字。
@@ -30,6 +31,27 @@ Set<String> secretForms(String secret) {
   final once = escaped(secret);
   return {secret, Uri.encodeQueryComponent(secret), once, escaped(once)};
 }
+
+/// 書源標頭是 `@js:`／`<js>` 程式時算出的值裡、不是一般標頭（[isPlainHeader]）
+/// 的，記進 [collectHeaderSecrets] 給的那一份：AI 修復跑規則的工具交回結果
+/// 前遮掉（ADR 0054）。規則 JS 讀得到算出來的標頭（`source.getHeaderMap()`、
+/// `java.headerMap`），開場遮的秘密裡沒有這些值。太短的不記，理由同其他秘密。
+void noteHeaderSecrets(Map<String, String> headers) {
+  final sink = Zone.current[_headerSecretsKey] as Set<String>?;
+  if (sink == null) return;
+  for (final MapEntry(:key, :value) in headers.entries) {
+    final text = value.trim();
+    if (!isPlainHeader(key) && text.length >= 6) sink.add(text);
+  }
+}
+
+/// 在 [body] 裡算出的標頭秘密（[noteHeaderSecrets]）加進 [sink]。
+Future<T> collectHeaderSecrets<T>(
+  Set<String> sink,
+  Future<T> Function() body,
+) => runZoned(body, zoneValues: {_headerSecretsKey: sink});
+
+final Object _headerSecretsKey = Object();
 
 /// 照原樣給 AI 看、寫進請求紀錄的標頭鍵：瀏覽器標識、來源網址、內容格式
 /// 這些不是秘密。其他的鍵只給名稱，值換成 [hiddenSecret]（ADR 0054）。

@@ -88,7 +88,11 @@ class CloudflareInterceptor extends Interceptor {
         break;
     }
     final cookies = _parseCookies(result.cookies);
-    if (cookies.isNotEmpty) {
+    // AI 試跑時原本沒用到的網站的通行 Cookie 只帶在這次重送，不存
+    // （ADR 0054）。
+    if (cookies.isNotEmpty &&
+        SourceNetPolicy.of(request)
+            .sendsCredentialsTo(request.uri.toString())) {
       await _cookieJarSave(request.uri, cookies);
     }
     final headers = <String, dynamic>{...request.headers};

@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart' as dio_cookie;
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/redirects.dart';
 
 final _setCookieReg = RegExp('(?<=)(,)(?=[^;]+?=)');
@@ -137,9 +138,13 @@ class LenientCookieManager extends Interceptor {
   /// 請求自己帶的 Cookie（規則給的、併進來的 `CookieStore`）加上 Cookie 罐裡
   /// 符合網址的；同名的以請求帶的為準，罐裡的舊值不再附上（同 Legado
   /// `CookieManager.mergeCookies` 照名稱合成一份）：不然網站同時收到
-  /// `sid=新; sid=舊`。
+  /// `sid=新; sid=舊`。AI 試跑時送往原本沒用到的網站不加罐裡的
+  /// （[SourceNetPolicy.sendsCredentialsTo]，ADR 0054）。
   Future<String> loadCookies(RequestOptions options) async {
-    final savedCookies = await cookieJar.loadForRequest(options.uri);
+    final savedCookies =
+        SourceNetPolicy.of(options).sendsCredentialsTo(options.uri.toString())
+        ? await cookieJar.loadForRequest(options.uri)
+        : const <Cookie>[];
     // 同 Legado `CookieStore.cookieToMap`：照字串切 `;` 與第一個 `=`，只略過
     // 空值；空白、逗號、雙引號（`a={"k":1}`）照原樣，不經 dart:io Cookie 的
     // 字元檢查。中文這種值留著，但 dart:io 的標頭送不出去，[getCookies] 會
@@ -162,8 +167,15 @@ class LenientCookieManager extends Interceptor {
     ]);
   }
 
+  /// 回應的 Cookie 存進 Cookie 罐。書源沒開 Cookie 罐（[saveResponseCookiesKey]）
+  /// 時不存；AI 試跑時原本沒用到的網站回的不存（ADR 0054）。
   Future<void> saveCookies(Response response) async {
-    if (response.requestOptions.extra[saveResponseCookiesKey] == false) return;
+    final request = response.requestOptions;
+    if (request.extra[saveResponseCookiesKey] == false) return;
+    if (!SourceNetPolicy.of(request)
+        .sendsCredentialsTo(response.finalUri.toString())) {
+      return;
+    }
     final setCookies = response.headers[HttpHeaders.setCookieHeader];
     if (setCookies == null || setCookies.isEmpty) {
       return;

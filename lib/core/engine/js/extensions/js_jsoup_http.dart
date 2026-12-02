@@ -96,6 +96,9 @@ BlockingTask jsoupExecute(Map<String, Object?> request) => () async {
       ]);
     }
     final requestUri = Uri.parse(url);
+    // AI 試跑時讀過登入資料，就不能連原本沒用到的網站（ADR 0054）；轉址的
+    // 下一站是網站給的，不擋。
+    if (previousUrl == null) SourceNetPolicy.current?.checkCredentialLeak(url);
     final wire = <String, String>{};
     for (final header in headers) {
       final existing = wire.keys

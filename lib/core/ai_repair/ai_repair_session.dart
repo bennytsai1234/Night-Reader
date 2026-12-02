@@ -11,6 +11,7 @@ import 'package:night_reader/core/models/source/base_source.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/diagnostics/crash_trail.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 
 import 'agent_loop.dart';
@@ -31,6 +32,7 @@ import 'repair_verdict.dart';
 import 'opening_facts.dart';
 import 'site_check.dart';
 import 'source_probe.dart';
+import 'trial_boundary.dart';
 
 /// 一個書源修完的結果。
 enum AiRepairOutcome { repaired, failed }
@@ -243,9 +245,21 @@ class AiRepairSession extends ChangeNotifier {
   /// 時只寫回草稿改過的。
   Map<String, String> _draftStart = const {};
 
-  /// 在這次修復的草稿裡跑 [work]。
+  /// 這次修復試跑的邊界（[trialPolicyFor]，ADR 0054）：登入資料只送往修之前
+  /// 的書源原本用到的網站（建立書源是貼上的網址），規則 JS 只動得到那些網站
+  /// 的 Cookie，代理照原本的。
+  late final SourceNetPolicy _trial = trialPolicyFor(
+    job.original,
+    pastedUrl: job.create?.url,
+  );
+
+  /// 在這次修復的草稿與試跑邊界裡跑 [work]：開場的校驗、試抓與網站檢查也
+  /// 在裡面，跑書源的程式寫的變數不碰書源的，請求照試跑的邊界。
   Future<T> _inDraft<T>(Future<T> Function() work) =>
-      BaseSource.inDraftVariables(_draft, work);
+      BaseSource.inDraftVariables(
+        _draft,
+        () => SourceNetPolicy.run(_trial, work),
+      );
 
   /// 這次修復的紀錄：「複製摘要」與「分享完整紀錄」（[AiRepairLog]）。
   final AiRepairLog log;
@@ -496,7 +510,7 @@ class AiRepairSession extends ChangeNotifier {
     _priorCheck = null;
     final checked = prior != null
         ? prior.result
-        : await _guard(() => _check(original, _cancelToken));
+        : await _guard(() => _inDraft(() => _check(original, _cancelToken)));
     if (_halting) return;
     final checkText = _checkText(checked);
     final before = checked == null
@@ -531,7 +545,9 @@ class AiRepairSession extends ChangeNotifier {
     final fetchStep = _addStep(job, aiRepairFetchStage);
     log.section(aiRepairFetchStage);
     final probeWatch = Stopwatch()..start();
-    final probe = await _guard(() => _probe(original, _cancelToken));
+    final probe = await _guard(
+      () => _inDraft(() => _probe(original, _cancelToken)),
+    );
     if (_halting || probe == null) return;
     job._firstProbe = probe;
     final numbered = withPageIds(_pages, probe);
@@ -571,7 +587,9 @@ class AiRepairSession extends ChangeNotifier {
   Future<void> _create(AiRepairJob job, AiCreateRequest request) async {
     final siteStep = _addStep(job, aiCreateSiteStage);
     log.section(aiCreateSiteStage);
-    final site = await _guard(() => _siteCheck(job.original, _cancelToken));
+    final site = await _guard(
+      () => _inDraft(() => _siteCheck(job.original, _cancelToken)),
+    );
     if (_halting || site == null) return;
     final siteText = '${_siteVerdictLabel(site.verdict)}：${site.detail}';
     final gone = site.verdict == SiteVerdict.gone;
@@ -587,7 +605,7 @@ class AiRepairSession extends ChangeNotifier {
     log.section(aiCreateFetchStage);
     final watch = Stopwatch()..start();
     final page = await _guard(
-      () => _fetchPage(job.original, request.url, _cancelToken),
+      () => _inDraft(() => _fetchPage(job.original, request.url, _cancelToken)),
     );
     if (_halting || page == null) return;
     final probe = SourceProbeReport(
@@ -806,15 +824,19 @@ class AiRepairSession extends ChangeNotifier {
       job._committing = false;
     }
     // 存好了：草稿試抓時規則改過的變數換進書源（網址換了開頭的是新網址）。
-    // 寫不進去只記下來：書源已經存好了，結果照修好。
-    try {
-      await BaseSource.commitDraftVariables(
-        _draft,
-        saved.getKey(),
-        started: _draftStart,
-      );
-    } catch (error) {
-      AppLog.w('AI 修書源的草稿變數沒寫回書源: $error');
+    // 換到原本沒用到的網站時不寫：草稿是從舊網站的登入資料抄來的，同存檔
+    // 不搬登入資料（[keepsLoginData]）。寫不進去只記下來：書源已經存好了，
+    // 結果照修好。
+    if (keepsLoginData(job.original, saved)) {
+      try {
+        await BaseSource.commitDraftVariables(
+          _draft,
+          saved.getKey(),
+          started: _draftStart,
+        );
+      } catch (error) {
+        AppLog.w('AI 修書源的草稿變數沒寫回書源: $error');
+      }
     }
     _finish(step, checkText);
     // 交出的規則和原本一樣（2026-11-13 品书楼：AI 查過每一段都沒問題）：照樣

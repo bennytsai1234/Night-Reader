@@ -23,6 +23,7 @@ import 'package:night_reader/core/network/interceptors/app_interceptor.dart';
 import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/redirects.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/network/str_response.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/network/cancellation.dart';
@@ -127,7 +128,13 @@ class AnalyzeUrl {
         if (loginHeaders) _initLoginHeaders();
       }
       // 同 Legado：標頭裡的 `proxy` 是代理，拿出來給請求用，不當標頭送出。
-      proxy = headerMap.remove('proxy');
+      // AI 試跑時一律用修之前的書源寫的（ADR 0054）：AI 加的代理不用，書源
+      // 標頭是程式、登入標頭與 `java.connect` 給的標頭都一樣。
+      final given = headerMap.remove('proxy');
+      proxy = switch (netPolicy.trial) {
+        final trial? => trial.proxy,
+        null => given,
+      };
       initUrl();
     } finally {
       _releaseJsRule();
@@ -228,8 +235,34 @@ class AnalyzeUrl {
       raw = BlockingCall.run(cacheRead(key)) as String? ?? '';
       cache.applyMirroredWrite(key, raw, 0);
     }
-    headerMap.addAll(BaseSource.decodeLoginHeader(raw));
+    final login = BaseSource.decodeLoginHeader(raw);
+    headerMap.addAll(login);
+    _loginHeaders.addAll(login);
   }
+
+  /// 這個請求帶的登入標頭（[_initLoginHeaders]）：AI 試跑時送往原本沒用到的
+  /// 網站要拿掉（[_withoutLoginHeaders]）。
+  final Map<String, String> _loginHeaders = {};
+
+  /// [headers] 拿掉登入標頭：鍵與值都和登入標頭一樣的那幾個（網址選項蓋過
+  /// 的同名標頭不是登入的，照留）。
+  Map<String, String> _withoutLoginHeaders(Map<String, String> headers) {
+    if (_loginHeaders.isEmpty) return headers;
+    return {
+      for (final MapEntry(:key, :value) in headers.entries)
+        if (_loginHeaders[key] != value) key: value,
+    };
+  }
+
+  /// 登入標頭帶的 Cookie；沒有是 null。
+  String? get _loginCookie => _loginHeaders.entries
+      .where((entry) => entry.key.toLowerCase() == 'cookie')
+      .firstOrNull
+      ?.value;
+
+  /// 這個請求能不能帶登入資料（ADR 0054）：不是 AI 試跑都能；試跑時只有
+  /// 送往原本就用到的網站能（[SourceNetPolicy.sendsCredentialsTo]）。
+  bool get _sendsCredentials => netPolicy.sendsCredentialsTo(url);
 
   /// 將 BookSource.header（JSON 格式）解析並注入 headerMap。
   void _initSourceHeaders() {
@@ -239,11 +272,15 @@ class AnalyzeUrl {
       final resolvedHeaderStr = _resolveMaybeJsString(headerStr);
       final headers = _decodeLooseObject(resolvedHeaderStr);
       if (headers != null) {
+        final given = <String, String>{};
         headers.forEach((k, v) {
           // 同 Legado：`"proxy": null` 是沒有代理，不是叫 null 的代理。
           if (v == null && k.toString() == 'proxy') return;
-          headerMap[k.toString()] = v.toString();
+          given[k.toString()] = v.toString();
         });
+        headerMap.addAll(given);
+        // 程式算出的標頭：AI 修復的工具交回前遮掉（ADR 0054）。
+        if (resolvedHeaderStr != headerStr) noteHeaderSecrets(given);
       }
     } catch (e) {
       AppLog.e('AnalyzeUrl source header parse error: $e', error: e);
@@ -517,10 +554,15 @@ class AnalyzeUrl {
 
   /// 規則 JS 裡 `java` 的 `url`、`ruleUrl`、`headerMap`、`type`、`serverID`
   /// （Legado 的 AnalyzeUrl 屬性）與 `isPost()` 要的方法。
+  ///
+  /// AI 試跑時 `java.headerMap` 看不到登入標頭（ADR 0054）：網址裡的 JS 不能
+  /// 把它抄進網址送到別的網站；送出時照樣帶著（[applyJs]）。
   Map<String, Object?> toJs() => {
     'url': url,
     'ruleUrl': ruleUrl,
-    'headerMap': headerMap,
+    'headerMap': netPolicy.trial == null
+        ? headerMap
+        : _withoutLoginHeaders(headerMap),
     'type': type,
     'serverID': serverID,
     'method': method,
@@ -537,6 +579,12 @@ class AnalyzeUrl {
           for (final MapEntry(:key, :value) in headers.entries)
             if (value != null) key.toString(): value.toString(),
         });
+      // 試跑時 JS 看不到的登入標頭（[toJs]）補回來；JS 自己給了同名的照它。
+      if (netPolicy.trial != null) {
+        for (final MapEntry(:key, :value) in _loginHeaders.entries) {
+          headerMap.putIfAbsent(key, () => value);
+        }
+      }
     }
     // 網址組到一半（網址選項的 js）就要送出時，也照目前的網址與標頭準備。
     final newUrl = state['url'];
@@ -739,7 +787,9 @@ class AnalyzeUrl {
         html: html,
         javaScript: javaScript,
         sourceRegex: sourceRegex,
-        headerMap: Map.of(headerMap),
+        headerMap: _sendsCredentials
+            ? Map.of(headerMap)
+            : _withoutLoginHeaders(headerMap),
         delayTime: webViewDelayTime,
         tag: source?.getKey(),
         netPolicy: netPolicy,
@@ -776,23 +826,32 @@ class AnalyzeUrl {
   /// 存著的 Cookie 併進請求（Legado `setCookie`）：書源網址的網域存的（登入
   /// 標頭、登入頁存下的在這裡，書源打別的網域時照樣帶著，Legado 的
   /// `domain`；外來插圖網址不帶，見 `sourceCookie`），再加這次請求網域存的；
-  /// 規則或網址選項給的同名優先。只有一邊有、規則也沒給時照原字串送。
+  /// 規則或網址選項給的同名優先。只有一邊有、規則也沒給時照原字串送。AI
+  /// 試跑時送往原本沒用到的網站的兩邊都不帶，只送規則給的（ADR 0054）。
   Future<void> _mergeStoredCookie() async {
     final store = CookieStore();
-    final sourceKey = sourceCookie ? source?.getKey() : null;
+    final credentials = _sendsCredentials;
+    final sourceKey = sourceCookie && credentials ? source?.getKey() : null;
     final ofSource = sourceKey == null || sourceKey.isEmpty
         ? ''
         : await store.getCookie(sourceKey);
-    final ofRequest = await store.getCookie(url);
+    final ofRequest = credentials ? await store.getCookie(url) : '';
     // 同一個請求再送一次時（登入檢查的 `java.getStrResponse()`），標頭裡的是
     // 上次合好的，規則給的是上次記下的那份：網站這期間更新的 Cookie 才不會
     // 被上次的舊值蓋掉。
     final current = _header('Cookie');
-    final given = current != null && current == _mergedCookie
+    var given = current != null && current == _mergedCookie
         ? _givenCookie
         : current;
+    // 試跑時送往原本沒用到的網站，登入標頭帶的 Cookie 也不送。
+    if (!credentials && given != null && given == _loginCookie) given = null;
     final parts = [ofSource, ofRequest, given ?? ''].where((c) => c.isNotEmpty);
-    if (parts.isEmpty) return;
+    if (parts.isEmpty) {
+      if (!credentials) {
+        headerMap.removeWhere((k, _) => k.toLowerCase() == 'cookie');
+      }
+      return;
+    }
     final merged = parts.length == 1
         ? parts.single
         : store.mapToCookie({
@@ -834,6 +893,8 @@ class AnalyzeUrl {
         ...LenientCookieManager.sourceExtra(source?.enabledCookieJar == true),
         SourceProxyAdapter.extraKey: ?proxy,
         ...netPolicy.toExtra(),
+        if (_loginHeaders.isNotEmpty)
+          AppInterceptor.loginHeadersKey: _loginHeaders.keys.toList(),
       },
     );
     const maxAttempts = 3;
@@ -898,8 +959,11 @@ class AnalyzeUrl {
   String get requestBody => _encodedForm ?? body ?? '';
 
   /// 實際送出的標頭：POST 沒指定 Content-Type 時照內文補上（表單或 JSON）。
+  /// AI 試跑時送往原本沒用到的網站不帶登入標頭（ADR 0054）。
   Map<String, String> get requestHeaders {
-    final headers = Map<String, String>.from(headerMap);
+    final headers = _sendsCredentials
+        ? Map<String, String>.from(headerMap)
+        : _withoutLoginHeaders(headerMap);
     if (method != 'POST' || _header('Content-Type') != null) return headers;
     final form = _encodedForm != null || (body?.trim().isEmpty ?? true);
     headers['Content-Type'] = form

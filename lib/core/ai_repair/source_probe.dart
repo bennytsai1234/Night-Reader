@@ -9,6 +9,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/error_text.dart';
 import 'package:night_reader/core/network/request_log.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/source/chapter_content_kind.dart';
 import 'package:night_reader/core/source/content_next_page.dart';
@@ -275,25 +276,37 @@ Future<_ProbeOutcome> Function(CancelToken) _probeTask(
 ) => (_) async {
   final debug = SourceDebugService();
   final progress = currentSourceProgress;
+  // 書源標頭程式算出的值也遮（[collectHeaderSecrets]，ADR 0054）。
+  final hidden = {...secrets};
   final requests = RequestLog(
     responsePreview: SourceProbeReport.responsePreview,
     digestPages: true,
     keepPages: true,
     sentHeaders: true,
     live: true,
-    secrets: secrets,
+    secrets: hidden,
   );
   var timedOut = false;
   try {
-    await requests
-        .run(
-          () => debug.startDebug(
-            BookSource.fromJson(sourceJson),
-            keyword,
-            onLog: progress,
-          ),
-        )
-        .timeout(timeout);
+    await collectHeaderSecrets(
+      hidden,
+      () => requests.run(
+        () => debug.startDebug(
+          BookSource.fromJson(sourceJson),
+          keyword,
+          // 除錯紀錄也交給 AI：一樣遮掉。
+          onLog: progress == null
+              ? null
+              : (log) => progress(
+                  DebugLog(
+                    log.state,
+                    hideSecrets(log.message, hidden),
+                    log.time,
+                  ),
+                ),
+        ),
+      ),
+    ).timeout(timeout);
   } on TimeoutException {
     timedOut = true;
   }
@@ -389,22 +402,27 @@ Future<Map<String, Object?>> Function(CancelToken) _fetchTask(
   int pageLength,
   Set<String> secrets,
 ) => (_) async {
+  // 書源標頭程式算出的值也遮（[collectHeaderSecrets]，ADR 0054）。
+  final hidden = {...secrets};
   final requests = RequestLog(
     responsePreview: pageLength,
     digestPages: true,
     keepPages: true,
     sentHeaders: true,
-    secrets: secrets,
+    secrets: hidden,
   );
   try {
-    await requests.run(
-      () => AnalyzeUrl(
-        url,
-        key: keyword,
-        page: 1,
-        source: BookSource.fromJson(sourceJson),
-        baseUrl: sourceJson['bookSourceUrl'] as String? ?? '',
-      ).getStrResponse(),
+    await collectHeaderSecrets(
+      hidden,
+      () => requests.run(
+        () => AnalyzeUrl(
+          url,
+          key: keyword,
+          page: 1,
+          source: BookSource.fromJson(sourceJson),
+          baseUrl: sourceJson['bookSourceUrl'] as String? ?? '',
+        ).getStrResponse(),
+      ),
     );
   } catch (error) {
     requests.lines.add('錯誤：${errorText(error)}');
