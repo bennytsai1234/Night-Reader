@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/network/http_client.dart';
 import 'package:night_reader/core/network/network_service.dart';
@@ -34,6 +35,10 @@ void main() {
     requestHandler = (_) async {};
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     baseUrl = 'http://${server.address.address}:${server.port}';
+    // 測試的網站在本機：這個檔案的請求當成網址在本機的書源發的（ADR 0089）。
+    NetworkService().dio.options.extra.addAll(
+      SourceNetPolicy.forSourceUrl(baseUrl).toExtra(),
+    );
     server.listen((request) async {
       await requestHandler(request);
     });
@@ -67,10 +72,13 @@ void main() {
       await request.response.close();
     };
 
-    final response = await AnalyzeUrl(
-      '$baseUrl/s,{"headers":{"Cookie":"__sc_clearance=1",'
-      '"Authorization":"Bearer x"}}',
-    ).getStrResponse();
+    final response = await _asLocalSource(
+      baseUrl,
+      () => AnalyzeUrl(
+        '$baseUrl/s,{"headers":{"Cookie":"__sc_clearance=1",'
+        '"Authorization":"Bearer x"}}',
+      ).getStrResponse(),
+    );
 
     expect(response.body, 'passed');
     expect(cookieThere, contains('__sc_clearance=1'));
@@ -108,7 +116,7 @@ void main() {
       '$baseUrl/search, {"method":"POST", "body":"q={{key}}"}',
       key: '我的',
     );
-    final response = await analyzeUrl.getStrResponse();
+    final response = await _asLocalSource(baseUrl, analyzeUrl.getStrResponse);
 
     expect(response.body, 'found=我的');
     expect(response.url, '$baseUrl/result?q=%E6%88%91%E7%9A%84');
@@ -140,7 +148,10 @@ void main() {
         await request.response.close();
       };
 
-      final response = await AnalyzeUrl('$baseUrl/a/start').getStrResponse();
+      final response = await _asLocalSource(
+        baseUrl,
+        AnalyzeUrl('$baseUrl/a/start').getStrResponse,
+      );
 
       expect(response.body, 'page=/b/end');
       expect(response.url, '$baseUrl/b/end');
@@ -281,3 +292,8 @@ void main() {
     },
   );
 }
+
+/// 在網址是 [sourceUrl]（測試的網站，在本機）的書源的工作裡跑 [body]
+/// （ADR 0089）。
+Future<T> _asLocalSource<T>(String sourceUrl, Future<T> Function() body) =>
+    SourceNetPolicy.run(SourceNetPolicy.forSourceUrl(sourceUrl), body);

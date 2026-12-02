@@ -292,4 +292,16 @@ void main() {
     },
     skip: skip,
   );
+
+  test('a source on the internet cannot reach this phone', () async {
+    expect(
+      await evaluateInSourceIsolate('''
+        var got;
+        try { org.jsoup.Jsoup.connect('$baseUrl/a').execute(); got = 'reached'; }
+        catch (e) { got = String(e.message || e); }
+        got
+      ''', sourceUrl: 'https://site.test'),
+      contains('這個書源不能連到區域網路（127.0.0.1）'),
+    );
+  }, skip: skip);
 }

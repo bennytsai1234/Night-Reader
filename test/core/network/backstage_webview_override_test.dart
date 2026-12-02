@@ -1,9 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/network/backstage_webview.dart';
+import 'package:night_reader/core/network/cloudflare.dart';
+import 'package:night_reader/core/network/local_network.dart';
+import 'package:night_reader/core/network/webview_cloudflare_solver.dart';
 import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 /// 背景網頁等網頁跳到某個網址（`java.webViewGetOverrideUrl`、網址選項的
@@ -15,7 +19,10 @@ void main() {
   setUp(() {
     webView = _RecordingWebView();
     WebViewPlatform.instance = webView;
+    // 測試的網站都當成外面的網站（背景網頁開之前先查網址的位址）。
+    lookupHost = (_) async => [InternetAddress('93.184.216.34')];
   });
+  tearDown(() => lookupHost = InternetAddress.lookup);
 
   testWidgets('a redirect that comes two seconds after the page loads is '
       'still caught', (tester) async {
@@ -201,6 +208,108 @@ void main() {
 
     await tester.pump(const Duration(seconds: 61));
   });
+
+  // ADR 0089：書源在背景開的網頁不開本機與區域網路的網址。
+  group('a source on the internet', () {
+    setUp(
+      () => lookupHost = (host) async => [
+        InternetAddress(host == 'home.test' ? '192.168.1.20' : '93.184.216.34'),
+      ],
+    );
+
+    testWidgets('cannot open a background page at home', (tester) async {
+      Object? error;
+      unawaited(
+        BackstageWebView(
+          url: 'http://[::ffff:127.0.0.1]/admin',
+          netPolicy: SourceNetPolicy.publicOnly,
+        ).getStrResponse().catchError((Object e) {
+          error = e;
+          return <String, dynamic>{};
+        }),
+      );
+      await tester.pump();
+      expect(error, isA<LocalNetworkBlockedException>());
+      expect(webView.loaded, isEmpty, reason: '網頁沒開');
+      await tester.pump(const Duration(seconds: 61));
+    });
+
+    testWidgets('is stopped when its page goes to the home network, frames '
+        'included', (tester) async {
+      Object? error;
+      unawaited(
+        BackstageWebView(
+          url: 'https://site.test/play',
+          netPolicy: SourceNetPolicy.publicOnly,
+        ).getStrResponse().catchError((Object e) {
+          error = e;
+          return <String, dynamic>{};
+        }),
+      );
+      await tester.pump();
+      expect(webView.loaded, ['https://site.test/play']);
+
+      expect(
+        await webView.navigate('http://home.test/ad', mainFrame: false),
+        NavigationDecision.prevent,
+      );
+      expect(error, isNull, reason: '框架擋掉就好，網頁照常');
+      expect(
+        await webView.navigate('http://home.test/router'),
+        NavigationDecision.prevent,
+      );
+      await tester.pump();
+      expect(error, isA<LocalNetworkBlockedException>());
+      await tester.pump(const Duration(seconds: 61));
+    });
+
+    testWidgets('does not pass a Cloudflare check that leads home', (
+      tester,
+    ) async {
+      final solver = WebViewCloudflareSolver();
+      ClearanceResult? atHome;
+      unawaited(
+        solver
+            .solve(Uri.parse('http://10.0.0.1/'), SourceNetPolicy.publicOnly)
+            .then((r) => atHome = r),
+      );
+      await tester.pump();
+      expect(atHome?.outcome, ClearanceOutcome.failed);
+      expect(webView.loaded, isEmpty, reason: '檢查頁沒開');
+
+      ClearanceResult? redirected;
+      unawaited(
+        solver
+            .solve(Uri.parse('https://site.test/'), SourceNetPolicy.publicOnly)
+            .then((r) => redirected = r),
+      );
+      await tester.pump();
+      expect(webView.loaded, ['https://site.test/']);
+      expect(
+        await webView.navigate('http://home.test/'),
+        NavigationDecision.prevent,
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(redirected?.outcome, ClearanceOutcome.failed);
+    });
+  });
+
+  testWidgets('a source at home opens pages at home', (tester) async {
+    unawaited(
+      BackstageWebView(
+        url: 'http://192.168.1.20/play',
+        netPolicy: SourceNetPolicy.anyNetwork,
+      ).getStrResponse().catchError((Object e) => <String, dynamic>{}),
+    );
+    await tester.pump();
+    expect(webView.loaded, ['http://192.168.1.20/play']);
+    expect(
+      await webView.navigate('http://192.168.1.20/next'),
+      NavigationDecision.navigate,
+    );
+    await tester.pump(const Duration(seconds: 61));
+  });
 }
 
 /// 記下網頁載完、跳轉的回呼，測試自己觸發；執行 JS 回一份固定的網頁。
@@ -222,8 +331,14 @@ class _RecordingWebView extends WebViewPlatform {
   /// 交回結果的 JS（`runJavaScriptReturningResult`）跑過的，不含讀資源清單。
   final List<String> evaluated = [];
 
-  void navigate(String url, {bool mainFrame = true}) => _onNavigationRequest
-      ?.call(NavigationRequest(url: url, isMainFrame: mainFrame));
+  /// 網頁要跳去 [url]，傳回 App 准不准。
+  FutureOr<NavigationDecision>? navigate(String url, {bool mainFrame = true}) =>
+      _onNavigationRequest?.call(
+        NavigationRequest(url: url, isMainFrame: mainFrame),
+      );
+
+  /// 網頁開過的網址（`loadRequest`）。
+  final List<String> loaded = [];
 
   @override
   PlatformWebViewController createPlatformWebViewController(
@@ -254,7 +369,8 @@ class _Controller extends PlatformWebViewController {
   final _RecordingWebView _web;
 
   @override
-  Future<void> loadRequest(LoadRequestParams params) async {}
+  Future<void> loadRequest(LoadRequestParams params) async =>
+      _web.loaded.add('${params.uri}');
 
   @override
   Future<void> loadHtmlString(String html, {String? baseUrl}) async {}

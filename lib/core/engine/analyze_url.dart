@@ -21,6 +21,7 @@ import 'package:night_reader/core/utils/cache_manager.dart';
 import 'package:night_reader/core/engine/js/extensions/js_blocking_tasks.dart';
 import 'package:night_reader/core/network/interceptors/app_interceptor.dart';
 import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/redirects.dart';
 import 'package:night_reader/core/network/str_response.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
@@ -568,6 +569,8 @@ class AnalyzeUrl {
   /// 交給播放器自己抓的請求（有聲書的音訊，Legado `getMediaItem`）：網址與
   /// 送出時會帶的標頭，含存著的 Cookie 與瀏覽器標識。不送出請求。
   Future<({String url, Map<String, String> headers})> playbackRequest() async {
+    // 播放器自己連（ADR 0055），這裡先查一次網址的位址（ADR 0089）。
+    await netPolicy.checkUrl(requestUrl);
     await _mergeStoredCookie();
     final headers = requestHeaders;
     if (_header('User-Agent') == null) headers['User-Agent'] = getUserAgent();
@@ -739,6 +742,7 @@ class AnalyzeUrl {
         headerMap: Map.of(headerMap),
         delayTime: webViewDelayTime,
         tag: source?.getKey(),
+        netPolicy: netPolicy,
       ).getStrResponse(),
       cancelToken,
     );
@@ -829,6 +833,7 @@ class AnalyzeUrl {
       extra: {
         ...LenientCookieManager.sourceExtra(source?.enabledCookieJar == true),
         SourceProxyAdapter.extraKey: ?proxy,
+        ...netPolicy.toExtra(),
       },
     );
     const maxAttempts = 3;
@@ -880,6 +885,13 @@ class AnalyzeUrl {
       }
     }
   }
+
+  /// 這個請求能不能連本機與區域網路（ADR 0089）：照書源的網址；沒有書源
+  /// 時照所在的書源工作。
+  SourceNetPolicy get netPolicy => switch (source) {
+    final source? => SourceNetPolicy.forSourceUrl(source.getKey()),
+    null => SourceNetPolicy.current ?? SourceNetPolicy.publicOnly,
+  };
 
   /// POST 實際送出的內文（Legado）：有表單（或沒有內文）時送編碼過的表單；
   /// 有指定 Content-Type 時照原文送；其他當 JSON 送。

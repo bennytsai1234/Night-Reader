@@ -6,6 +6,7 @@ import 'package:night_reader/core/models/source/source_site.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/page_digest.dart';
 import 'package:night_reader/core/network/page_notes.dart';
 import 'package:night_reader/core/source_check/source_checker.dart';
@@ -229,10 +230,12 @@ Future<Map<String, Object?>> Function(CancelToken) _siteTask(
   /// [asSource] 是用書源的標頭與 Cookie 抓。
   Future<SitePage> fetch(String url, {bool asSource = true}) async {
     try {
-      final response = await AnalyzeUrl(
-        url,
-        source: asSource ? source : null,
-      ).getStrResponse();
+      // 不帶書源的標頭與 Cookie 時也照這個書源擋區域網路（ADR 0089）。
+      final response = await SourceNetPolicy.run(
+        SourceNetPolicy.forSourceUrl(source.bookSourceUrl),
+        () =>
+            AnalyzeUrl(url, source: asSource ? source : null).getStrResponse(),
+      );
       return SitePage(
         status: response.raw.statusCode,
         finalUrl: response.url,

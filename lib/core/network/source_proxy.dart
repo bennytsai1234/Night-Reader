@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/source_tls.dart';
 
 /// 書源的代理寫法不對、連不上或拒絕連線：讀者看得出是代理的問題，請求不
@@ -74,8 +75,11 @@ final class SourceProxy {
   ///   https 網站自己向代理開通道（CONNECT）。帳密放在連線的代理帳密與
   ///   通道請求裡，不寫進代理設定字串（密碼有 `;` 會被切壞）。
   /// - SOCKS 代理：自己握手、連目標，不照系統的環境代理。
-  HttpClient httpClient() {
-    final client = sourceHttpClient();
+  ///
+  /// 不准連區域網路時（[allowLocalNetwork]，ADR 0089）代理的主機與網站
+  /// 都要是外面的位址：代理連到的就是使用者的網路裡面。
+  HttpClient httpClient({bool allowLocalNetwork = false}) {
+    final client = sourceHttpClient(allowLocalNetwork: allowLocalNetwork);
     if (type == 'http') {
       client.findProxy = (uri) =>
           uri.scheme == 'https' ? 'DIRECT' : 'PROXY $host:$port';
@@ -95,8 +99,12 @@ final class SourceProxy {
         this,
         uri,
         throughHttpProxy: proxyHost != null,
+        allowLocalNetwork: allowLocalNetwork,
       );
-      return ConnectionTask.fromSocket(connection.open(), connection.cancel);
+      // 擋下的代理不用真的等就失敗，HttpClient 還沒來得及接；先標成有人
+      // 處理，錯誤照樣交給之後接上的 HttpClient。
+      final socket = connection.open()..ignore();
+      return ConnectionTask.fromSocket(socket, connection.cancel);
     };
     return client;
   }
@@ -106,21 +114,29 @@ final class SourceProxy {
 /// 已經開的連線全部關掉，之後才連上的也立刻關；任何一步失敗也全部關掉，
 /// 不留連線在代理那頭。
 final class _ProxyConnection {
-  _ProxyConnection(this.proxy, this.uri, {required this.throughHttpProxy});
+  _ProxyConnection(
+    this.proxy,
+    this.uri, {
+    required this.throughHttpProxy,
+    required this.allowLocalNetwork,
+  });
 
   final SourceProxy proxy;
   final Uri uri;
+  final bool allowLocalNetwork;
 
   /// http 網站經 HTTP 代理：只連到代理，請求由 HttpClient 照代理的寫法送。
   final bool throughHttpProxy;
 
   final List<Socket> _sockets = [];
   ServerSocket? _server;
+  ConnectionTask<Socket>? _attempt;
   _SocketReader? _reader;
   bool _cancelled = false;
 
   void cancel() {
     _cancelled = true;
+    _attempt?.cancel();
     _closeAll();
   }
 
@@ -154,7 +170,7 @@ final class _ProxyConnection {
     try {
       final Socket upstream;
       try {
-        upstream = _keep(await Socket.connect(proxy.host, proxy.port));
+        upstream = _keep(await _connectToProxy());
       } on SocketException {
         if (_cancelled) rethrow;
         throw SourceProxyException('連不上書源設定的代理');
@@ -186,6 +202,20 @@ final class _ProxyConnection {
       _closeAll();
       rethrow;
     }
+  }
+
+  /// 連到代理。不准連區域網路時代理與網站的主機都先查過位址
+  /// （[publicAddressesOf]、[checkHostBehindProxy]），代理直接連查到的
+  /// 位址；網站的位址由代理再查一次，查到別的位址也是代理那一頭的網路，
+  /// 不是使用者的。
+  Future<Socket> _connectToProxy() async {
+    if (allowLocalNetwork) return Socket.connect(proxy.host, proxy.port);
+    final addresses = await publicAddressesOf(proxy.host);
+    _checkCancelled();
+    await checkHostBehindProxy(uri.host);
+    _checkCancelled();
+    final attempt = _attempt = connectToAny(addresses, proxy.port);
+    return attempt.socket;
   }
 
   /// HTTP 代理開通道（https 網站），帳號、密碼都有時帶上。
@@ -409,14 +439,16 @@ final class _SocketReader {
 
 /// 書源的連線：請求帶著代理（[extraKey]）時走那個代理，同一個代理共用一份
 /// 連線（同 Legado 的 `proxyClientCache`），沒有時同 [sourceHttpClientAdapter]。
+/// 能不能連區域網路照請求的 [SourceNetPolicy]，准與不准的各用一份連線，
+/// 閒置的連線不互相借用（ADR 0089）。
 final class SourceProxyAdapter implements HttpClientAdapter {
-  SourceProxyAdapter() : _direct = sourceHttpClientAdapter();
+  SourceProxyAdapter();
 
   /// 請求選項 `extra` 裡放代理字串的鍵；轉址與 Cloudflare 重試照樣帶著。
   static const String extraKey = 'sourceProxy';
 
-  final HttpClientAdapter _direct;
-  final Map<String, HttpClientAdapter> _byProxy = {};
+  final Map<bool, HttpClientAdapter> _direct = {};
+  final Map<(bool, String), HttpClientAdapter> _byProxy = {};
   final Map<String, SourceProxy?> _proxies = {};
 
   @override
@@ -425,11 +457,12 @@ final class SourceProxyAdapter implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
+    final allowLocal = SourceNetPolicy.of(options).allowLocalNetwork;
     final raw = options.extra[extraKey];
     if (raw is! String || raw.trim().isEmpty) {
-      return _direct.fetch(options, requestStream, cancelFuture);
+      return _directFor(allowLocal).fetch(options, requestStream, cancelFuture);
     }
-    final adapter = _adapterFor(raw);
+    final adapter = _adapterFor(raw, allowLocal);
     final body = await adapter.fetch(options, requestStream, cancelFuture);
     // http 網站經 HTTP 代理時，407 是代理回的（https 網站的通道被拒在開
     // 通道時就報了）：說是代理的問題，不當成網站的回應、不重送。
@@ -442,22 +475,33 @@ final class SourceProxyAdapter implements HttpClientAdapter {
     return body;
   }
 
-  HttpClientAdapter _adapterFor(String raw) {
-    final cached = _byProxy[raw];
+  HttpClientAdapter _directFor(bool allowLocal) => _direct[allowLocal] ??=
+      sourceHttpClientAdapter(allowLocalNetwork: allowLocal);
+
+  HttpClientAdapter _adapterFor(String raw, bool allowLocal) {
+    final cached = _byProxy[(allowLocal, raw)];
     if (cached != null) return cached;
     final proxy = _proxies[raw] = SourceProxy.parse(raw);
     final adapter = proxy == null
-        ? _direct
-        : IOHttpClientAdapter(createHttpClient: proxy.httpClient);
-    return _byProxy[raw] = adapter;
+        ? _directFor(allowLocal)
+        : IOHttpClientAdapter(
+            createHttpClient: () =>
+                proxy.httpClient(allowLocalNetwork: allowLocal),
+          );
+    return _byProxy[(allowLocal, raw)] = adapter;
   }
 
   @override
   void close({bool force = false}) {
-    _direct.close(force: force);
-    for (final adapter in _byProxy.values) {
-      if (!identical(adapter, _direct)) adapter.close(force: force);
+    final direct = _direct.values.toList();
+    for (final adapter in direct) {
+      adapter.close(force: force);
     }
+    for (final adapter in _byProxy.values) {
+      if (direct.any((d) => identical(d, adapter))) continue;
+      adapter.close(force: force);
+    }
+    _direct.clear();
     _byProxy.clear();
     _proxies.clear();
   }

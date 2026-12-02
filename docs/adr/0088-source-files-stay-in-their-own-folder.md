@@ -17,4 +17,4 @@
 
 - 書源寫 `../` 跑出 `source_files` 的檔案操作會失敗；Legado 書源沒有依賴暫存資料夾裡其他東西的寫法。
 - 升級前書源下載在暫存資料夾根目錄的檔案不再讀得到，書源會重新下載。
-- 書源彼此之間不分開：`source_files` 是所有書源共用的，`cache.*`、`java.getCookie` 也照 Legado 讀得到別的書源的資料。
+- 書源彼此之間的檔案不分開：`source_files` 是所有書源共用的；`cache.*`、`java.getCookie` 照 Legado 讀得到別的書源存的東西與別的網站的 Cookie，登入資料與書源變數分開存（ADR 0089）。

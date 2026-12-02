@@ -11,18 +11,24 @@ import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/models/cache.dart';
 import 'package:night_reader/core/utils/cache_manager.dart';
 import 'package:night_reader/core/network/http_client.dart' as app_http;
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // 送進書源 isolate 的工作都在頂層函式裡建立，只捕捉參數。
 
 /// 在書源 isolate 開一段交易，交易中途等 [url] 回應。
-Future<void> _transactionWaitingOn(String url) => SourceIsolate.run((_) async {
-  await getIt<AppDatabase>().transaction(() async {
-    await getIt<CacheDao>().upsert(Cache(key: 'during', value: 'x'));
-    await app_http.HttpClient().client.get<String>(url);
-  });
-}, affinity: 'same');
+///
+/// 當成網址就在測試網站（本機）的書源發的請求，連得到本機（ADR 0089）。
+Future<void> _transactionWaitingOn(String url) => SourceNetPolicy.run(
+  SourceNetPolicy.forSourceUrl(url),
+  () => SourceIsolate.run((_) async {
+    await getIt<AppDatabase>().transaction(() async {
+      await getIt<CacheDao>().upsert(Cache(key: 'during', value: 'x'));
+      await app_http.HttpClient().client.get<String>(url);
+    });
+  }, affinity: 'same'),
+);
 
 /// 同一條書源 isolate 上，停住讀快取（資料庫）。
 Future<Object?> _blockedCacheRead(String key) => SourceIsolate.run(

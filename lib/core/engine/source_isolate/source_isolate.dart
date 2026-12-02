@@ -16,6 +16,7 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/js/js_extensions.dart';
 import 'package:night_reader/core/models/source/base_source.dart';
 import 'package:night_reader/core/network/cloudflare.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/request_log.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/network/backstage_webview.dart';
@@ -504,7 +505,11 @@ final class SourceWorker {
     // 在草稿裡送出的工作，到了 worker 也在同一份草稿裡跑（AI 修書源的試抓、
     // 解析、校驗，[BaseSource.inDraftVariables]）。
     final draft = BaseSource.draftVariables;
-    final run = draft == null ? task : _inDraft(draft, task);
+    var run = draft == null ? task : _inDraft(draft, task);
+    // 送出的書源工作能不能連區域網路，到了 worker 照樣（ADR 0089）。
+    if (SourceNetPolicy.current case final policy?) {
+      run = _inNetPolicy(policy, run);
+    }
     final Future<Object?> result;
     try {
       result = _channel.request(
@@ -589,6 +594,7 @@ final class SourceWorker {
         _Perform(
           call.id,
           block.task,
+          netPolicy: block.netPolicy,
           requestLog: block.requestLog,
           progress:
               (block.requestLog?.live ?? false) &&
@@ -673,8 +679,8 @@ final class SourceWorker {
     switch (request) {
       case final BackstageWebView webView:
         return webView.getStrResponse();
-      case _Clearance(:final uri):
-        return CloudflareClearance.clear(uri);
+      case _Clearance(:final uri, :final policy):
+        return CloudflareClearance.clear(uri, policy: policy);
       case _ClearanceRejected(:final uri):
         await CloudflareClearance.markRejected(uri);
         return null;
@@ -786,6 +792,14 @@ Future<R> Function(CancelToken) _inDraft<R>(
   Future<R> Function(CancelToken cancelToken) task,
 ) =>
     (token) => BaseSource.inDraftVariables(draft, () => task(token));
+
+/// [task] 在書源的連線規則 [policy] 裡跑（[SourceNetPolicy.run]）。寫成頂層
+/// 函式，理由同 [_inDraft]。
+Future<R> Function(CancelToken) _inNetPolicy<R>(
+  SourceNetPolicy policy,
+  Future<R> Function(CancelToken cancelToken) task,
+) =>
+    (token) => SourceNetPolicy.run(policy, () => task(token));
 
 /// [SourceWorker.run] 的工作連同捕捉的變數送不進 worker。
 final class _TaskNotSendable implements Exception {
@@ -909,6 +923,7 @@ void _main(SendPort mainPort) {
         case _Perform(
           :final id,
           :final task,
+          :final netPolicy,
           :final requestLog,
           :final progress,
         ):
@@ -919,6 +934,7 @@ void _main(SendPort mainPort) {
               await _perform(
                 task,
                 cancelToken,
+                netPolicy: netPolicy,
                 requestLog: requestLog,
                 progress: progress
                     ? (entry) => channel.notify(_PerformProgress(id, entry))
@@ -970,8 +986,8 @@ Future<void> _initialize(_Initialize init, IsolateChannel channel) async {
   );
   BackstageWebView.delegate = (request) async =>
       (await channel.request(request) as Map).cast<String, dynamic>();
-  CloudflareClearance.delegate = (uri) async =>
-      await channel.request(_Clearance(uri)) as ClearanceResult;
+  CloudflareClearance.delegate = (uri, policy) async =>
+      await channel.request(_Clearance(uri, policy)) as ClearanceResult;
   CloudflareClearance.rejectedDelegate = (uri) =>
       channel.request(_ClearanceRejected(uri));
   // 登入頁的書源要使用者操作：書源 isolate 停住，網路 isolate 把請求轉給
@@ -1021,13 +1037,19 @@ Future<void> _initialize(_Initialize init, IsolateChannel channel) async {
 Future<Uint8List> _perform(
   Future<Object?> Function() task,
   CancelToken cancelToken, {
+  required SourceNetPolicy? netPolicy,
   required RequestLogSettings? requestLog,
   required void Function(Object entry)? progress,
 }) async {
   final log = requestLog == null ? null : RequestLog.from(requestLog);
+  // 停住的書源工作能不能連區域網路，網路 isolate 替它發的請求照樣
+  // （ADR 0089）。
+  final inPolicy = netPolicy == null
+      ? task
+      : () => SourceNetPolicy.run(netPolicy, task);
   try {
     final value = await _runCancellable(
-      (_) => log == null ? task() : log.run(task),
+      (_) => log == null ? inPolicy() : log.run(inPolicy),
       cancelToken,
       progress: progress,
     );
@@ -1146,10 +1168,18 @@ final class _CancelTask {
 /// worker 停住了，請主 isolate 交給網路 isolate 做 [task]。[taskId] 是它
 /// 停在哪一個書源工作裡。
 final class _Block {
-  const _Block(this.taskId, this.task, {required this.requestLog});
+  const _Block(
+    this.taskId,
+    this.task, {
+    required this.netPolicy,
+    required this.requestLog,
+  });
 
   final int? taskId;
   final Future<Object?> Function() task;
+
+  /// 停住的書源工作能不能連區域網路（[SourceNetPolicy.current]）。
+  final SourceNetPolicy? netPolicy;
 
   /// 書源除錯、校驗或 AI 修書源正在記這個工作送出的請求時，照同樣的設定記
   /// （`RequestLog`）；沒在記是 null。
@@ -1161,12 +1191,14 @@ final class _Perform {
   const _Perform(
     this.id,
     this.task, {
+    required this.netPolicy,
     required this.requestLog,
     required this.progress,
   });
 
   final int id;
   final Future<Object?> Function() task;
+  final SourceNetPolicy? netPolicy;
   final RequestLogSettings? requestLog;
 
   /// 停住的工作要一邊收紀錄（[_PerformProgress]）。
@@ -1211,9 +1243,10 @@ final class _Log {
 }
 
 final class _Clearance {
-  const _Clearance(this.uri);
+  const _Clearance(this.uri, this.policy);
 
   final Uri uri;
+  final SourceNetPolicy policy;
 }
 
 final class _ClearanceRejected {

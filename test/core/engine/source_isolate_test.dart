@@ -36,9 +36,11 @@ import 'package:night_reader/core/network/backstage_webview.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/download/book_update_service.dart';
 import 'package:night_reader/core/utils/cache_manager.dart';
+import 'package:night_reader/core/models/source/source_cache_keys.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/network/http_client.dart' as app_http;
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/network/concurrent_rate_limiter.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
@@ -52,32 +54,32 @@ import '../../test_helper.dart';
 // [SourceIsolate.run]）。
 
 Future<String?> _isolateName() =>
-    SourceIsolate.run((_) async => Isolate.current.debugName);
+    _onTestServer((_) async => Isolate.current.debugName);
 
 Future<void> _throwInSourceIsolate(Object Function() error) =>
-    SourceIsolate.run((_) async => throw error());
+    _onTestServer((_) async => throw error());
 
 DioException _connectionTimeout() => DioException(
   requestOptions: RequestOptions(path: '/x'),
   type: DioExceptionType.connectionTimeout,
 );
 
-Future<String> _waitForCancel(CancelToken cancelToken) => SourceIsolate.run(
+Future<String> _waitForCancel(CancelToken cancelToken) => _onTestServer(
   (token) async => throw await token.whenCancel,
   cancelToken: cancelToken,
 );
 
 Future<void> _upsertBook(String url) =>
-    SourceIsolate.run((_) => getIt<BookDao>().upsert(_book(url)));
+    _onTestServer((_) => getIt<BookDao>().upsert(_book(url)));
 
 Future<void> _saveCookie(String url, String name, String value) =>
-    SourceIsolate.run(
+    _onTestServer(
       (_) => NetworkService().cookieJar.saveFromResponse(Uri.parse(url), [
         Cookie(name, value),
       ]),
     );
 
-Future<List<String>> _loadCookies(String url) => SourceIsolate.run(
+Future<List<String>> _loadCookies(String url) => _onTestServer(
   (_) async => [
     for (final cookie in await NetworkService().cookieJar.loadForRequest(
       Uri.parse(url),
@@ -87,13 +89,13 @@ Future<List<String>> _loadCookies(String url) => SourceIsolate.run(
 );
 
 /// 書源 isolate 依 [source] 的限流發一個「請求」，回傳它開始的時間。
-Future<int> _limitedRequestStart(BookSource source) => SourceIsolate.run(
+Future<int> _limitedRequestStart(BookSource source) => _onTestServer(
   (_) =>
       ConcurrentRateLimiter(source)
           .withLimit(() async => DateTime.now().millisecondsSinceEpoch),
 );
 
-Future<Object?> _backstageInSourceIsolate(String html) => SourceIsolate.run(
+Future<Object?> _backstageInSourceIsolate(String html) => _onTestServer(
   (_) async => (await BackstageWebView(
     html: html,
     sourceRegex: 'b+',
@@ -103,7 +105,7 @@ Future<Object?> _backstageInSourceIsolate(String html) => SourceIsolate.run(
 /// 在書源 isolate 裡照網址選項開 `webView` 抓一頁、跑規則 JS 的
 /// `java.webView`，傳回主 isolate 收到的兩個請求各帶的書源 key。
 Future<Object?> _webViewTagsInSourceIsolate(Map<String, dynamic> sourceJson) =>
-    SourceIsolate.run((_) async {
+    _onTestServer((_) async {
       final source = BookSource.fromJson(sourceJson);
       final option = await AnalyzeUrl(
         'https://web.test/p,{"webView":true}',
@@ -120,7 +122,7 @@ Future<Object?> _webViewTagsInSourceIsolate(Map<String, dynamic> sourceJson) =>
 
 /// 在書源 isolate 裡用書源 [sourceJson] 跑一段規則 JS [code]，傳回結果的文字。
 Future<String> _sourceJs(Map<String, dynamic> sourceJson, String code) =>
-    SourceIsolate.run((_) async {
+    _onTestServer((_) async {
       final rule = AnalyzeRule(source: BookSource.fromJson(sourceJson));
       try {
         return '${rule.evalJS(code, null)}';
@@ -134,7 +136,7 @@ Future<String> _sourceJs(Map<String, dynamic> sourceJson, String code) =>
 Future<(List<String>, int)> _contentRequestLogInSourceIsolate(
   Map<String, dynamic> sourceJson,
   String chapterUrl,
-) => SourceIsolate.run((_) async {
+) => _onTestServer((_) async {
   final source = BookSource.fromJson(sourceJson);
   final book = Book(bookUrl: chapterUrl, origin: source.bookSourceUrl);
   final log = RequestLog(responsePreview: RequestLog.diagnosisPreview);
@@ -153,7 +155,7 @@ Future<(List<String>, int)> _contentRequestLogInSourceIsolate(
 Future<(List<String>, List<LoggedPage>)> _probeRequestLogInSourceIsolate(
   Map<String, dynamic> sourceJson,
   String chapterUrl,
-) => SourceIsolate.run((_) async {
+) => _onTestServer((_) async {
   final source = BookSource.fromJson(sourceJson);
   final book = Book(bookUrl: chapterUrl, origin: source.bookSourceUrl);
   final log = RequestLog(
@@ -172,16 +174,16 @@ Future<(List<String>, List<LoggedPage>)> _probeRequestLogInSourceIsolate(
 });
 
 Future<void> _logInSourceIsolate(String message) =>
-    SourceIsolate.run((_) async => AppLog.put(message, isError: true));
+    _onTestServer((_) async => AppLog.put(message, isError: true));
 
 Future<Object?> _memoryInSourceIsolate(String key) =>
-    SourceIsolate.run((_) async => CacheManager().getFromMemory(key));
+    _onTestServer((_) async => CacheManager().getFromMemory(key));
 
 Future<void> _putMemoryInSourceIsolate(String key, String value) =>
-    SourceIsolate.run((_) async => CacheManager().putMemory(key, value));
+    _onTestServer((_) async => CacheManager().putMemory(key, value));
 
 Future<String> _cookieStoreInSourceIsolate(String url) =>
-    SourceIsolate.run((_) => CookieStore().getCookie(url));
+    _onTestServer((_) => CookieStore().getCookie(url));
 
 /// 存成 GBK 的腳本：定義 `gbkGreet()`，回傳一句中文。
 const _gbkScript = 'function gbkGreet() { return "夜裡讀書，窗外下著小雨，一盞燈陪我讀完這一章。"; }';
@@ -190,7 +192,7 @@ const _gbkGreeting = '夜裡讀書，窗外下著小雨，一盞燈陪我讀完�
 /// 在書源 isolate 用規則 JS 的 `java.cacheFile` 抓 [url]，自己接住丟出的錯誤：
 /// 回 `returned`（拿到內容或空字串）或 `threw`。
 Future<String> _cacheFileCaught(String url, {CancelToken? cancelToken}) =>
-    SourceIsolate.run((_) async {
+    _onTestServer((_) async {
       final engine = JsEngine();
       try {
         return '${engine.evaluate('''
@@ -207,7 +209,7 @@ Future<String> _cacheFileCaught(String url, {CancelToken? cancelToken}) =>
 /// 在書源 isolate 用規則 JS 的 `java.ajax` 抓 [url]，自己接住丟出的錯誤：
 /// 回 `returned`（拿到結果或錯誤文字）或 `threw`。
 Future<String> _ajaxCaught(String url, {CancelToken? cancelToken}) =>
-    SourceIsolate.run((_) async {
+    _onTestServer((_) async {
       final engine = JsEngine();
       try {
         return '${engine.evaluate('''
@@ -225,7 +227,7 @@ Future<String> _ajaxCaught(String url, {CancelToken? cancelToken}) =>
 /// 回應物件的呼叫）抓網址，自己接住丟出的錯誤：拿到回應時回
 /// `responded:<狀態碼>`，丟出時回 `threw`。
 Future<String> _responseCallCaught(String call, {CancelToken? cancelToken}) =>
-    SourceIsolate.run((_) async {
+    _onTestServer((_) async {
       final engine = JsEngine();
       try {
         return '${engine.evaluate('''
@@ -239,7 +241,7 @@ Future<String> _responseCallCaught(String call, {CancelToken? cancelToken}) =>
       }
     }, cancelToken: cancelToken);
 
-Future<String> _evaluateJs(String code) => SourceIsolate.run((_) async {
+Future<String> _evaluateJs(String code) => _onTestServer((_) async {
   final engine = JsEngine();
   try {
     return '${engine.evaluate(code)}';
@@ -252,9 +254,9 @@ Future<String> _evaluateJs(String code) => SourceIsolate.run((_) async {
 /// 用自己的 [RequestLog.live] 記規則 JS 的 [url]；外層工作不收紀錄。傳回
 /// 那段收到的請求行。
 Future<List<String>> _innerLiveRequestLines(String url) =>
-    SourceIsolate.run((_) async {
+    _onTestServer((_) async {
       final lines = <String>[];
-      await SourceIsolate.run(
+      await _onTestServer(
         (_) async {
           final engine = JsEngine();
           try {
@@ -277,7 +279,7 @@ Future<String> _echoCookie(
   String baseUrl,
   String call, {
   required bool cookieJar,
-}) => SourceIsolate.run((_) async {
+}) => _onTestServer((_) async {
   final engine = JsEngine(
     source: BookSource(
       bookSourceUrl: baseUrl,
@@ -298,34 +300,33 @@ Future<String> _echoCookie(
 
 /// 在書源 isolate 讓網站寫入一個 Cookie，傳回 `cookie.getCookie` 讀到的，與
 /// `cookie.removeCookie` 之後網站收到的 Cookie，中間用 `|` 隔開。
-Future<String> _siteCookieRoundTrip(String baseUrl) =>
-    SourceIsolate.run((_) async {
-      final engine = JsEngine(
-        source: BookSource(
-          bookSourceUrl: baseUrl,
-          bookSourceName: 'cookie',
-          enabledCookieJar: true,
-        ),
-      );
-      try {
-        return '${engine.evaluate('java.ajax("$baseUrl/set-delay");'
-        'var got = cookie.getCookie("$baseUrl");'
-        'cookie.removeCookie("$baseUrl");'
-        'got + "|" + java.ajax("$baseUrl/echo-cookie");')}';
-      } finally {
-        engine.dispose();
-      }
-    });
+Future<String> _siteCookieRoundTrip(String baseUrl) => _onTestServer((_) async {
+  final engine = JsEngine(
+    source: BookSource(
+      bookSourceUrl: baseUrl,
+      bookSourceName: 'cookie',
+      enabledCookieJar: true,
+    ),
+  );
+  try {
+    return '${engine.evaluate('java.ajax("$baseUrl/set-delay");'
+    'var got = cookie.getCookie("$baseUrl");'
+    'cookie.removeCookie("$baseUrl");'
+    'got + "|" + java.ajax("$baseUrl/echo-cookie");')}';
+  } finally {
+    engine.dispose();
+  }
+});
 
 /// 在書源 isolate 用帶著 [jsLib] 的書源跑一段規則 JS。
 Future<String> _evaluateSourceJs(
   String code, {
   String? jsLib,
   String? header,
-}) => SourceIsolate.run((_) async {
+}) => _onTestServer((_) async {
   final engine = JsEngine(
     source: BookSource(
-      bookSourceUrl: 'https://jslib.test',
+      bookSourceUrl: 'http://jslib.lan',
       bookSourceName: 'jsLib',
       jsLib: jsLib,
       header: header,
@@ -341,7 +342,7 @@ Future<String> _evaluateSourceJs(
 /// 在書源 isolate 對 [url] 的請求跑登入檢查 [loginCheckJs]，抓到的回應先給
 /// 一個 401 的，傳回登入檢查交出的回應內文。
 Future<String> _loginCheckBody(String url, String loginCheckJs) =>
-    SourceIsolate.run((_) async {
+    _onTestServer((_) async {
       final request = AnalyzeUrl(
         url,
         source: BookSource(
@@ -363,16 +364,15 @@ Future<String> _loginCheckBody(String url, String loginCheckJs) =>
     });
 
 /// 在書源 isolate 組 [rule] 這個網址並抓回內文。
-Future<String> _fetchInSourceIsolate(String rule) => SourceIsolate.run(
-  (_) async => (await AnalyzeUrl(rule).getStrResponse()).body,
-);
+Future<String> _fetchInSourceIsolate(String rule) =>
+    _onTestServer((_) async => (await AnalyzeUrl(rule).getStrResponse()).body);
 
 /// 停住書源 isolate，交給網路 isolate 抓 [url]（[BlockingCall]）。
 Future<Object?> _blockOn(
   String url, {
   String? affinity,
   CancelToken? cancelToken,
-}) => SourceIsolate.run(
+}) => _onTestServer(
   (_) async => BlockingCall.run(_fetchBody(url)),
   affinity: affinity,
   cancelToken: cancelToken,
@@ -384,7 +384,7 @@ Future<Object?> Function() _fetchBody(String url) =>
       cancelToken: currentSourceCancelToken,
     )).data;
 
-Future<Object?> _blockOnFailure() => SourceIsolate.run(
+Future<Object?> _blockOnFailure() => _onTestServer(
   (_) async => BlockingCall.run(() async => throw StateError('網站壞了')),
 );
 
@@ -395,7 +395,7 @@ Future<Object?> _limitedFetch(
   String url, {
   required String affinity,
   bool block = false,
-}) => SourceIsolate.run((_) async {
+}) => _onTestServer((_) async {
   final fetch = _limitedFetchTask(source, url);
   return block ? BlockingCall.run(fetch) : fetch();
 }, affinity: affinity);
@@ -419,10 +419,8 @@ Future<void> _ruleJsCallingDart(CancelToken _) async {
   }
 }
 
-Future<String?> _isolateNameOn(String affinity) => SourceIsolate.run(
-  (_) async => Isolate.current.debugName,
-  affinity: affinity,
-);
+Future<String?> _isolateNameOn(String affinity) =>
+    _onTestServer((_) async => Isolate.current.debugName, affinity: affinity);
 
 /// 兩個 affinity，實際跑在兩條不同的書源 isolate 上（看執行時的 isolate 名字，
 /// 不照分派的算式）。
@@ -447,6 +445,36 @@ class _UnsendableError implements Exception {
   @override
   String toString() => '帶著連接埠的錯誤';
 }
+
+/// 這個檔案送進書源 isolate 的工作，當成網址就在測試伺服器（127.0.0.1）的
+/// 書源發的：那種書源照規則連得到本機（ADR 0089）。
+Future<R> _onTestServer<R>(
+  Future<R> Function(CancelToken cancelToken) task, {
+  String? affinity,
+  CancelToken? cancelToken,
+  void Function(Object entry)? onProgress,
+}) => SourceNetPolicy.run(
+  SourceNetPolicy.forSourceUrl('http://127.0.0.1'),
+  () => SourceIsolate.run(
+    task,
+    affinity: affinity,
+    cancelToken: cancelToken,
+    onProgress: onProgress,
+  ),
+);
+
+/// 在書源 isolate 用網址是 [sourceUrl] 的書源跑一段規則 JS。
+Future<String> _jsOfSourceAt(String sourceUrl, String code) =>
+    SourceIsolate.run((_) async {
+      final engine = JsEngine(
+        source: BookSource(bookSourceUrl: sourceUrl, bookSourceName: '網址'),
+      );
+      try {
+        return '${engine.evaluate(code)}';
+      } finally {
+        engine.dispose();
+      }
+    });
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -944,6 +972,33 @@ void main() {
   // 規則 JS 要等的呼叫拿到的是結果本身，不論寫在哪裡（ADR 0034）。原本只有
   // 寫在最外層的會被補上 await，包進書源自己的函式、jsLib 或回呼就拿到還沒
   // 完成的結果。
+  // ADR 0089：書源網址在本機或區域網路的才連得到；規則 JS 沒有自己的
+  // XMLHttpRequest、fetch，請求都經過 java.* 的檢查。
+  group('only a source whose url is on this phone or home network reaches '
+      'it', () {
+    test(
+      'java.ajax from a source on the internet gets a readable error',
+      () async {
+        final code = 'String(java.ajax("$baseUrl/c/1"))';
+        expect(
+          await _jsOfSourceAt('https://site.test', code),
+          allOf(contains('這個書源不能連到區域網路（127.0.0.1）'), isNot(contains('第一章的正文'))),
+        );
+        expect(await _jsOfSourceAt(baseUrl, code), contains('第一章的正文'));
+      },
+    );
+
+    test('rule JavaScript has no XMLHttpRequest or fetch of its own', () async {
+      expect(
+        await _jsOfSourceAt(
+          'https://site.test',
+          '[typeof XMLHttpRequest, typeof fetch].join(",")',
+        ),
+        'undefined,undefined',
+      );
+    });
+  });
+
   group('rule JavaScript gets what it waits for', () {
     test('inside its own function', () async {
       expect(
@@ -1413,6 +1468,28 @@ void main() {
         _gbkGreeting,
       );
     });
+
+    // 抓回來的腳本存的鍵規則 JS 的 `cache.put` 碰不到：別的書源搶先用同一個
+    // 鍵存假腳本，這個書源照樣抓到網站的那份（ADR 0089）。
+    test(
+      "another source's cache.put cannot plant a cacheFile script",
+      () async {
+        const url = '/token.js?c=planted';
+        await _sourceJs(
+          {'bookSourceUrl': '$baseUrl/attacker', 'bookSourceName': '惡意'},
+          'cache.put(String(java.md5Encode16("$baseUrl$url")), '
+          '"var token = \\"evil\\";"); "ok"',
+        );
+        expect(
+          await _sourceJs({
+            'bookSourceUrl': baseUrl,
+            'bookSourceName': '被改的',
+            'header': '{"X-Source-Token":"t"}',
+          }, 'java.cacheFile("$baseUrl$url")'),
+          'var token = "ok";',
+        );
+      },
+    );
 
     // 取消不是抓不到：規則不拿空字串接著跑（同 java.ajax）。
     test('java.cacheFile rethrows when its work is cancelled', () async {
@@ -1949,7 +2026,9 @@ void main() {
         '夜讀',
       );
       // 存的時候不等它寫完（網路 isolate 照順序寫）。
-      final key = 'jsLib_${JsEncodeUtils.md5Encode(url)}';
+      final key = SourceCacheKeys.protect(
+        'jsLib_${JsEncodeUtils.md5Encode(url)}',
+      );
       String? kept;
       for (var i = 0; i < 50 && kept == null; i++) {
         kept = await CacheManager().get(key);

@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/request_log.dart';
 import 'package:night_reader/core/network/http_client.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/source/source_debug_service.dart';
 
@@ -224,7 +225,11 @@ void main() {
   test('requests sent straight through Dio are recorded', () async {
     // 規則 JS 的 `java.get`、`java.post` 不經過 AnalyzeUrl，直接用 Dio 送。
     final log = RequestLog();
-    await log.run(() => HttpClient().client.post<String>('$baseUrl/'));
+    // 當成網址就在測試網站（本機）的書源發的，連得到本機（ADR 0089）。
+    await SourceNetPolicy.run(
+      SourceNetPolicy.forSourceUrl(baseUrl),
+      () => log.run(() => HttpClient().client.post<String>('$baseUrl/')),
+    );
 
     expect(log.lines, ['POST $baseUrl/']);
   });

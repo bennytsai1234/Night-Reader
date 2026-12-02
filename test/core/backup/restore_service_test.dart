@@ -22,6 +22,7 @@ import 'package:night_reader/core/storage/book_toc_reverser.dart';
 import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.dart';
 import 'package:night_reader/features/reader/features/highlight/reader_highlights.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
+import 'package:night_reader/core/models/source/source_cache_keys.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
@@ -79,6 +80,31 @@ void main() {
     await file.writeAsBytes(ZipEncoder().encode(archive));
     return file;
   }
+
+  // 書源網址不是 `http://` 這類寫法時，書源變數要靠這份備份裡的書源認出；
+  // ZIP 裡登入資料排在書源前面也一樣（ADR 0089）。
+  test("a source's variables come back even when the login data is listed "
+      'before the sources', () async {
+    final zip = await writeZip('login-first.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'cache.json': jsonEncode([
+        {'key': 'v_my-nas_token', 'value': 't', 'deadline': 0},
+      ]),
+      'bookSources.json': jsonEncode([
+        {'bookSourceUrl': 'my-nas', 'bookSourceName': '家裡'},
+      ]),
+    });
+
+    final result = await RestoreService().restoreFromZip(zip);
+
+    expect(result.failedFiles, isEmpty);
+    expect(
+      (await CacheDao(db).get(SourceCacheKeys.protect('v_my-nas_token')))
+          ?.value,
+      't',
+    );
+    expect(await CacheDao(db).get('v_my-nas_token'), isNull);
+  });
 
   test('one broken file is reported while the rest is restored', () async {
     final zip = await writeZip('partial.zip', {

@@ -9,6 +9,7 @@ import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 import 'package:html_unescape/html_unescape.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/request_log.dart';
 import 'package:night_reader/core/network/source_webview_guard.dart';
 import 'package:night_reader/core/network/webview_js_result.dart';
@@ -27,6 +28,10 @@ class BackstageWebView {
   /// 存進這個書源（同 Legado `BackstageWebView` 的 `tag`），之後不開網頁的
   /// 請求帶得到網頁程式寫下的 Cookie。null 是不存。
   final String? tag;
+
+  /// 這個網頁屬於的書源能不能連區域網路（ADR 0089）：一開始的網址、主頁框
+  /// 的跳轉與轉址照它擋。跟著這個物件送到主 isolate。
+  final SourceNetPolicy netPolicy;
 
   Timer? _timer;
 
@@ -47,7 +52,9 @@ class BackstageWebView {
     this.headerMap,
     this.delayTime = 0,
     this.tag,
-  });
+    SourceNetPolicy? netPolicy,
+  }) : netPolicy =
+           netPolicy ?? SourceNetPolicy.current ?? SourceNetPolicy.publicOnly;
 
   /// 取得隱藏的 WebView 元件 (可以掛在 app 根節點的 Stack 底層)
   static Widget get hiddenWebViewWidget {
@@ -322,7 +329,7 @@ class BackstageWebView {
 
           evaluateAndCheck();
         },
-        onNavigationRequest: (NavigationRequest request) {
+        onNavigationRequest: (NavigationRequest request) async {
           // 同 Legado `shouldOverrideUrlLoading` 的 `matches`：整段網址都要
           // 符合；只看主畫面的跳轉（Android 的外掛本來就只回報主畫面）。
           final pattern = overrideUrlRegex;
@@ -332,15 +339,18 @@ class BackstageWebView {
               return NavigationDecision.prevent;
             }
           }
-          // 主畫面自己跳去不是網站的網址也不開（ADR 0088）；頁面裡的框架
-          // （iOS 會回報）照網頁自己的規則。
-          final scheme = Uri.tryParse(request.url)?.scheme.toLowerCase();
-          if (request.isMainFrame &&
-              scheme != 'about' &&
-              !isWebPageUrl(request.url)) {
-            return NavigationDecision.prevent;
+          // 不是網站的網址（ADR 0088）、不准連的區域網路（ADR 0089）不開；
+          // 主畫面被帶去區域網路時直接說原因，不等到逾時。
+          final blocked = await backgroundPageBlocked(
+            request.url,
+            policy: netPolicy,
+            isMainFrame: request.isMainFrame,
+          );
+          if (blocked == null) return NavigationDecision.navigate;
+          if (request.isMainFrame && blocked is LocalNetworkBlockedException) {
+            finishError(blocked);
           }
-          return NavigationDecision.navigate;
+          return NavigationDecision.prevent;
         },
       ),
     );
@@ -349,13 +359,22 @@ class BackstageWebView {
       if (html != null && html!.isNotEmpty) {
         if (url == null || !isWebPageUrl(url!)) {
           await controller.loadHtmlString(html!);
+        } else if (await backgroundPageBlocked(url!, policy: netPolicy)
+            case final blocked?) {
+          finishError(blocked);
         } else {
           await controller.loadHtmlString(html!, baseUrl: url);
         }
-      } else if (url != null && !isWebPageUrl(url!)) {
-        finishError(Exception('網頁只開 http、https 的網址：$url'));
       } else if (url != null) {
-        await controller.loadRequest(Uri.parse(url!), headers: headerMap ?? {});
+        if (await backgroundPageBlocked(url!, policy: netPolicy)
+            case final blocked?) {
+          finishError(blocked);
+        } else {
+          await controller.loadRequest(
+            Uri.parse(url!),
+            headers: headerMap ?? {},
+          );
+        }
       } else {
         finishError(Exception('No URL or HTML provided'));
       }

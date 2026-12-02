@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/web_book/cover_fetcher.dart';
@@ -60,7 +61,11 @@ abstract final class SourceCoverLoader {
     final cache = CachedNetworkImageProvider.defaultCacheManager;
     if (origin == null || origin.isEmpty) return cache.getSingleFile(url);
     final source = await _sourceOf(origin);
-    if (source == null || !CoverFetcher.needsSource(source, url)) {
+    // 一般圖片的連線連不到區域網路（ADR 0089）：區域網路書源的封面照書源抓。
+    if (source == null ||
+        (!CoverFetcher.needsSource(source, url) &&
+            !SourceNetPolicy.forSourceUrl(source.bookSourceUrl)
+                .allowLocalNetwork)) {
       return cache.getSingleFile(url);
     }
     final key = sourceKey(origin, url);

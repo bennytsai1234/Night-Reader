@@ -15,6 +15,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/reader_chapter_content.dart';
 import 'package:night_reader/core/download/download_service.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
@@ -240,7 +241,8 @@ class BookshelfExchangeService {
   }
 
   /// 下載 [url] 的書架檔，拿不到內容時是空字串。只接受 HTTP、HTTPS：外面的
-  /// 分享連結不能叫夜讀去讀手機上的檔或別的協定。
+  /// 分享連結不能叫夜讀去讀手機上的檔或別的協定。網址是使用者自己給的，
+  /// 不是書源發的，區域網路裡的也抓得到（ADR 0089）。
   Future<String> fetchText(String url) async {
     final uri = Uri.tryParse(url.trim());
     if (uri == null ||
@@ -250,7 +252,10 @@ class BookshelfExchangeService {
     }
     final response = await _dio.get<String>(
       uri.toString(),
-      options: Options(responseType: ResponseType.plain),
+      options: Options(
+        responseType: ResponseType.plain,
+        extra: SourceNetPolicy.anyNetwork.toExtra(),
+      ),
     );
     return response.data ?? '';
   }

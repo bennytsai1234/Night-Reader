@@ -15,6 +15,7 @@ import '../models/book/book.dart';
 import '../models/book/book_chapter.dart';
 import '../models/replace_rule.dart';
 import '../models/source/book_source.dart';
+import '../models/source/source_cache_keys.dart';
 import '../models/book/book_group.dart';
 import '../models/reading/bookmark.dart';
 import '../models/reading/highlight.dart';
@@ -117,7 +118,7 @@ class AppDatabase extends _$AppDatabase {
   static final Completer<String?> _sharedFile = Completer<String?>();
 
   @override
-  int get schemaVersion => 22;
+  int get schemaVersion => 23;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -252,6 +253,9 @@ class AppDatabase extends _$AppDatabase {
         await _addColumnIfMissing(m, bookmarks, bookmarks.tocReversed);
         await _addColumnIfMissing(m, highlights, highlights.tocReversed);
       }
+      if (from < 23) {
+        await moveSourceDataOutOfJsCache();
+      }
     },
     beforeOpen: (_) async {
       if (_separateConnection) return;
@@ -313,6 +317,52 @@ class AppDatabase extends _$AppDatabase {
       }
     }
     return changed;
+  }
+
+  /// 快取裡書源的登入資訊、登入標頭、書源變數、規則變數與 jsLib 搬到規則
+  /// JS 的 `cache.*` 碰不到的鍵（[SourceCacheKeys]，ADR 0089），傳回搬了
+  /// 幾筆。以前和 `cache.*` 放在一起，一個書源的程式讀得到、改得了別的書源
+  /// 的這些資料。書源程式自己存的 `v_token` 這類鍵不搬，照常讀得到。
+  Future<int> moveSourceDataOutOfJsCache() async {
+    final tables = {
+      for (final row in await customSelect(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name IN ('cache_table', 'book_sources')",
+      ).get())
+        row.read<String>('name'),
+    };
+    // 只建了部分舊表的測試資料庫沒有這張表。
+    if (!tables.contains('cache_table')) return 0;
+    final sourceKeys = tables.contains('book_sources')
+        ? [
+            for (final row in await customSelect(
+              'SELECT bookSourceUrl FROM book_sources',
+            ).get())
+              row.read<String>('bookSourceUrl'),
+          ]
+        : const <String>[];
+    // 先用 SQL 挑出可能是的，不必整張表讀出來。
+    final rows = await customSelect(
+      'SELECT "key" FROM cache_table WHERE '
+      "substr(\"key\", 1, 9) = 'userInfo_' OR "
+      "substr(\"key\", 1, 12) = 'loginHeader_' OR "
+      "substr(\"key\", 1, 15) = 'sourceVariable_' OR "
+      "substr(\"key\", 1, 2) = 'v_' OR "
+      "substr(\"key\", 1, 6) = 'jsLib_'",
+    ).get();
+    var moved = 0;
+    for (final row in rows) {
+      final key = row.read<String>('key');
+      if (!SourceCacheKeys.isLegacyProtected(key, sourceKeys: sourceKeys)) {
+        continue;
+      }
+      await customStatement(
+        'UPDATE OR REPLACE cache_table SET "key" = ? WHERE "key" = ?',
+        [SourceCacheKeys.protect(key), key],
+      );
+      moved++;
+    }
+    return moved;
   }
 
   /// 照現在的分類整理已存的書源：從 schema 14 以前升上來的照匯入的方式

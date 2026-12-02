@@ -18,6 +18,7 @@ import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
+import 'package:night_reader/core/engine/js/js_extensions.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/cache.dart';
 import 'package:night_reader/core/backup/backup_service.dart';
@@ -146,6 +147,46 @@ void main() {
       {for (final cookie in sent) cookie.name: cookie.value},
       {'session': 'jar-value', 'shared': 'domain-value'},
     );
+  });
+
+  test('login data goes out and comes back under the Legado key names, '
+      'out of reach of cache.*', () async {
+    const url = 'https://legacy.example';
+    final source = BookSource(bookSourceUrl: url, bookSourceName: '舊備份');
+    await source.putLoginInfo('{"帳號":"mine"}');
+    JsExtensions.putSourceRuleVariable(source, 'token', 'source-token');
+    await JsExtensions.settleWrites();
+    // 規則 JS 用 `cache.put` 存了一個長得像別的書源登入資料的鍵：不帶出去，
+    // 免得還原後變成那個書源的登入資料。
+    await CacheManager().put('userInfo_https://victim.example', 'planted');
+
+    final exported = {
+      for (final entry in await LoginDataBackup.exportCache())
+        entry['key']: entry['value'],
+    };
+    expect(exported['userInfo_$url'], '{"帳號":"mine"}');
+    expect(exported['v_${url}_token'], 'source-token');
+    expect(exported.containsKey('userInfo_https://victim.example'), isFalse);
+    expect(exported.keys.where((key) => '$key'.startsWith('\u0001')), isEmpty);
+
+    // 舊版的備份：書源的資料和規則 JS 的鍵放在一起。
+    await LoginDataBackup.restore(LoginDataBackup.cacheFile, [
+      {
+        'key': 'userInfo_https://old.example',
+        'value': '{"帳號":"old"}',
+        'deadline': 0,
+      },
+      {'key': 'v_https://old.example_page', 'value': '7', 'deadline': 0},
+      {'key': 'v_token', 'value': 'js', 'deadline': 0},
+    ]);
+    final old = BookSource(
+      bookSourceUrl: 'https://old.example',
+      bookSourceName: '舊',
+    );
+    expect(await old.getLoginInfoMap(), {'帳號': 'old'});
+    expect(await CacheManager().get(old.ruleVariableCacheKey('page')), '7');
+    expect(await CacheManager().get('userInfo_https://old.example'), isNull);
+    expect(await CacheManager().get('v_token'), 'js');
   });
 
   group('Cookie 檔', () {

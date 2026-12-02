@@ -9,6 +9,7 @@ import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/source/base_source.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/str_response.dart';
 
 import 'extensions/js_blocking_tasks.dart';
@@ -52,9 +53,10 @@ class JsEngine {
 
   JsEngine({this.source, dynamic ruleContext}) : _ruleContext = ruleContext {
     try {
-      // 書源 worker（含書源校驗）沒有 rootBundle，fetch.js 用主 isolate
-      // 讀好的那一份（`fetchPolyfillSource`）。
-      _runtime = getJavascriptRuntime();
+      // 不開 JS 引擎自己的 XMLHttpRequest、fetch：它們直接連線，不經書源
+      // 的連線設定與區域網路的檢查（ADR 0089）；Legado 的 Rhino 也沒有。
+      // 規則用 `java.ajax` 這類發請求。
+      _runtime = getJavascriptRuntime(xhr: false);
       _isAvailable = true;
       _extensions = JsExtensions(
         _runtime!,
@@ -81,7 +83,23 @@ class JsEngine {
     }
 
     final normalizedJs = LegacyJsSyntax.normalize(jsCode);
+    // 規則 JS 發的請求（含交給網路 isolate 的 `java.ajax` 這類）照這個書源
+    // 擋本機與區域網路（ADR 0089）。
+    final owner = source;
+    if (owner is BaseSource) {
+      return SourceNetPolicy.run(
+        SourceNetPolicy.forSourceUrl(owner.getKey()),
+        () => _evaluate(normalizedJs, jsCode, context),
+      );
+    }
+    return _evaluate(normalizedJs, jsCode, context);
+  }
 
+  dynamic _evaluate(
+    String normalizedJs,
+    String jsCode,
+    Map<String, dynamic>? context,
+  ) {
     _activeRules++;
     try {
       // 同 Legado 的 RhinoContext.checkRecursive：規則 JS 呼叫 `java.getString`
