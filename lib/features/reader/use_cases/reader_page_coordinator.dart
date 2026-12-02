@@ -1,7 +1,11 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
+import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_generator.dart';
+import 'package:night_reader/features/replace_rule/ai_replace_rule_sheet.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book_extensions.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
@@ -259,7 +263,8 @@ class ReaderPageCoordinator {
   Future<void> hideText(ParagraphSelection selection) async {
     final source = await _selectionSource(selection, action: '隱藏');
     if (source == null) return;
-    final (:replaceDao, :pattern, paragraph: _) = source;
+    final replaceDao = source.replaceDao;
+    final pattern = source.pattern;
     final name = _ruleNameOf(pattern);
     final int id;
     try {
@@ -279,7 +284,7 @@ class ReaderPageCoordinator {
     }
     await _reloadAfterRule(
       replaceDao,
-      id,
+      [id],
       done: '已隱藏「$name」',
       notReloaded: '已新增隱藏規則，但正文沒有更新',
     );
@@ -295,7 +300,9 @@ class ReaderPageCoordinator {
   ) async {
     final source = await _selectionSource(selection, action: '替換');
     if (source == null || !context.mounted) return;
-    final (:replaceDao, :pattern, :paragraph) = source;
+    final replaceDao = source.replaceDao;
+    final pattern = source.pattern;
+    final paragraph = source.paragraph;
     int? id;
     await ReaderReplaceRuleEditorSheet.show(
       context,
@@ -315,7 +322,67 @@ class ReaderPageCoordinator {
     if (saved == null) return;
     await _reloadAfterRule(
       replaceDao,
-      saved,
+      [saved],
+      done: '已新增替換規則',
+      notReloaded: '已新增替換規則，但正文沒有更新',
+    );
+  }
+
+  Future<void> findReplaceRules(
+    BuildContext context,
+    ParagraphSelection selection,
+  ) async {
+    final book = _host.book;
+    final service = await aiReplaceRuleService(context);
+    if (service == null || !context.mounted) return;
+    final source = await _selectionSource(selection, action: '分析');
+    if (source == null || !context.mounted) return;
+    final bookSource = book.isLocal
+        ? null
+        : await _host.dependencies.sourceDao.getByUrl(book.origin);
+    if (!context.mounted) return;
+    final request = (
+      chapter: source.chapter,
+      selection: (
+        start: source.selectionStart,
+        end: source.selectionStart + source.pattern.length,
+      ),
+      bookName: book.name,
+      sourceName: book.isLocal
+          ? '本地書'
+          : bookSource?.bookSourceName ?? book.originName,
+      scope: book.isLocal ? book.name : book.origin,
+      isLocal: book.isLocal,
+      chineseConvertType: source.chineseConvertType,
+    );
+    final generator = getIt<AiReplaceRuleGenerator>(param1: service);
+    final ids = <int>[];
+    final saved = await AiReplaceRuleSheet.show(
+      context,
+      constraints: ReaderMenuSheet.constraintsFor(context, _host.settings),
+      request: request,
+      generate: (cancelToken) async => generator.generate(
+        request,
+        cancelToken: cancelToken,
+        secrets: bookSource == null
+            ? const {}
+            : await aiRepairSecretsOf(bookSource),
+      ),
+      onSave: (rules) async {
+        final dao = source.replaceDao;
+        final inserted = await dao.transaction(
+          () async => [
+            for (final rule in rules)
+              await dao.append(ReplaceRule.fromJson(rule.toJson())),
+          ],
+        );
+        ids.addAll(inserted);
+      },
+    );
+    if (!saved || !context.mounted) return;
+    await _reloadAfterRule(
+      source.replaceDao,
+      ids,
       done: '已新增替換規則',
       notReloaded: '已新增替換規則，但正文沒有更新',
     );
@@ -326,7 +393,16 @@ class ReaderPageCoordinator {
   /// null。原文用排出畫面上那份正文的同一份（[ReaderChapterRepository
   /// .rawContentOf]）：存著的正文可能已經換過（單章借源、重新取得本章），
   /// 畫面還沒換，照位置對齊會對到別的字。
-  Future<({ReplaceRuleDao replaceDao, String pattern, String paragraph})?>
+  Future<
+    ({
+      ReplaceRuleDao replaceDao,
+      String pattern,
+      String paragraph,
+      String chapter,
+      int selectionStart,
+      int chineseConvertType,
+    })?
+  >
   _selectionSource(
     ParagraphSelection selection, {
     required String action,
@@ -344,6 +420,7 @@ class ReaderPageCoordinator {
       return null;
     }
     try {
+      final chineseConvertType = runtime.repository.currentChineseConvert();
       final raw = runtime.repository.rawContentOf(
         selection.chapterIndex,
         selection.contentHash,
@@ -358,11 +435,11 @@ class ReaderPageCoordinator {
                 book.name,
                 book.origin,
               ),
-              chineseConvertType: runtime.repository.currentChineseConvert(),
+              chineseConvertType: chineseConvertType,
               onRuleTimedOut: runtime.repository.disableTimedOutRule,
             );
       final found = stage == null ? null : selectionSourceOf(selection, stage);
-      if (found == null) {
+      if (stage == null || found == null) {
         _showNotice('找不到這段字的原文，沒有$action');
         return null;
       }
@@ -374,6 +451,9 @@ class ReaderPageCoordinator {
         replaceDao: replaceDao,
         pattern: found.pattern,
         paragraph: found.paragraphs,
+        chapter: stage.text,
+        selectionStart: found.start,
+        chineseConvertType: chineseConvertType,
       );
     } catch (error, stackTrace) {
       AppLog.e('$action選字時找原文失敗', error: error, stackTrace: stackTrace);
@@ -386,17 +466,17 @@ class ReaderPageCoordinator {
   static String _ruleNameOf(String pattern) =>
       pattern.replaceAll(RegExp(r'\s*\n\s*'), ' ');
 
-  /// 新增了規則 [id]：重新排版，提示可以復原。規則已經存進去了，重排失敗也
+  /// 新增了規則 [ids]：重新排版，提示可以復原。規則已經存進去了，重排失敗也
   /// 留著復原，不然只能到替換規則裡刪。
   Future<void> _reloadAfterRule(
     ReplaceRuleDao replaceDao,
-    int id, {
+    List<int> ids, {
     required String done,
     required String notReloaded,
   }) async {
     final undo = (
       label: '復原',
-      onPressed: () => unawaited(_removeAddedRule(replaceDao, id)),
+      onPressed: () => unawaited(_removeAddedRules(replaceDao, ids)),
     );
     var reloaded = false;
     try {
@@ -575,10 +655,13 @@ class ReaderPageCoordinator {
   /// 「替換」新增的規則預設放在這一組（編輯畫面裡可以改）。
   static const String _replacedTextGroup = '選字替換';
 
-  /// 「隱藏」「替換」提示的「復原」：刪掉剛新增的規則、重新排版。
-  Future<void> _removeAddedRule(ReplaceRuleDao replaceDao, int id) async {
+  /// 選字新增規則的「復原」：刪掉剛新增的規則、重新排版。
+  Future<void> _removeAddedRules(
+    ReplaceRuleDao replaceDao,
+    List<int> ids,
+  ) async {
     try {
-      await replaceDao.deleteById(id);
+      await replaceDao.deleteManyByIds(ids);
       final reloaded =
           await _host.runtime?.reloadContentPreservingLocation() ?? false;
       if (!reloaded) _showNotice('已刪除剛新增的規則，但正文沒有更新');

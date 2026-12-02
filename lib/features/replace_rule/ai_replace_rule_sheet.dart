@@ -1,0 +1,291 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_generator.dart';
+import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_matches.dart';
+import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/core/models/replace_rule.dart';
+import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
+import 'package:night_reader/shared/theme/app_text_styles.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
+import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
+import 'package:night_reader/shared/widgets/text/ui_text.dart';
+
+import 'replace_rule_preview.dart';
+
+Future<AiService?> aiReplaceRuleService(
+  BuildContext context, {
+  AiRepairSettings? settings,
+}) async {
+  final service = await (settings ?? AiRepairSettings()).service();
+  if (service != null || !context.mounted) return service;
+  final goToSettings = await showAppAlert<bool>(
+    context: context,
+    title: aiReplaceRuleTitle,
+    message: '還沒設定 AI 服務。',
+    actions: const [
+      AppAlertAction(label: '設定 AI 服務', value: true, isDefault: true),
+      AppAlertAction(label: '取消', value: false),
+    ],
+  );
+  if (goToSettings == true && context.mounted) {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const AiRepairSettingsPage()),
+    );
+  }
+  return null;
+}
+
+/// 這次開著面板才分析。選到的規則一起存，面板關閉時讓閱讀器重排。
+class AiReplaceRuleSheet extends StatefulWidget {
+  const AiReplaceRuleSheet({
+    super.key,
+    required this.request,
+    required this.cancelToken,
+    required this.generate,
+    required this.onSave,
+  });
+
+  final AiReplaceRuleRequest request;
+  final CancelToken cancelToken;
+  final Future<AiReplaceRuleResult> Function(CancelToken) generate;
+  final Future<void> Function(List<ReplaceRule>) onSave;
+
+  static Future<bool> show(
+    BuildContext context, {
+    required AiReplaceRuleRequest request,
+    required Future<AiReplaceRuleResult> Function(CancelToken) generate,
+    required Future<void> Function(List<ReplaceRule>) onSave,
+    BoxConstraints? constraints,
+  }) async {
+    final cancelToken = CancelToken();
+    Future<void>? saving;
+    try {
+      await AppBottomSheet.showCustom<void>(
+        context: context,
+        constraints: constraints,
+        isScrollControlled: true,
+        builder: (_) => AiReplaceRuleSheet(
+          request: request,
+          cancelToken: cancelToken,
+          generate: generate,
+          onSave: (rules) => saving = onSave(rules),
+        ),
+      );
+    } finally {
+      // 路由已收起即停止，離場動畫結束前 widget 可能還沒 dispose。
+      if (!cancelToken.isCancelled) cancelToken.cancel();
+    }
+    if (saving == null) return false;
+    try {
+      await saving;
+      return true;
+    } catch (_) {
+      // 儲存錯誤由面板顯示。
+      return false;
+    }
+  }
+
+  @override
+  State<AiReplaceRuleSheet> createState() => _AiReplaceRuleSheetState();
+}
+
+class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
+  AiReplaceRuleResult? _result;
+  String? _error;
+  String? _saveError;
+  bool _saving = false;
+  final _checked = <int>{};
+  final _savePreview = ReplaceRulePreview();
+  int? _expanded;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(widget.cancelToken.whenCancel.then((_) => _savePreview.cancel()));
+    unawaited(_generate());
+  }
+
+  @override
+  void dispose() {
+    if (!widget.cancelToken.isCancelled) widget.cancelToken.cancel();
+    super.dispose();
+  }
+
+  Future<void> _generate() async {
+    try {
+      final result = await widget.generate(widget.cancelToken);
+      if (!mounted || widget.cancelToken.isCancelled) return;
+      setState(() {
+        _result = result;
+        for (var i = 0; i < result.suggestions.length; i++) {
+          if (result.suggestions[i].warning == null) _checked.add(i);
+        }
+      });
+    } catch (error) {
+      if (!mounted || widget.cancelToken.isCancelled) return;
+      setState(
+        () => _error = error is AiServiceException
+            ? error.message
+            : '無法完成規則分析，請再試一次',
+      );
+    }
+  }
+
+  Future<void> _save() async {
+    final result = _result;
+    if (result == null || _checked.isEmpty || _saving) return;
+    setState(() {
+      _saving = true;
+      _saveError = null;
+    });
+    try {
+      final rules = [
+        for (var i = 0; i < result.suggestions.length; i++)
+          if (_checked.contains(i) && result.suggestions[i].canSave)
+            result.suggestions[i].rule,
+      ];
+      if (rules.length > 1) {
+        final combined = await _savePreview.run(
+          rules,
+          widget.request.chapter,
+          chineseConvertType: widget.request.chineseConvertType,
+        );
+        if (!mounted || widget.cancelToken.isCancelled || combined == null) {
+          return;
+        }
+        final message = switch (combined) {
+          ReplaceRulePreviewDone(:final text) =>
+            aiReplaceRuleChapterIsEmpty(text) ? '勾選的規則一起套用會清空本章' : null,
+          _ => combined.display,
+        };
+        if (message != null) {
+          setState(() {
+            _saving = false;
+            _saveError = message;
+          });
+          return;
+        }
+      }
+      await widget.onSave(rules);
+      if (!mounted || widget.cancelToken.isCancelled) return;
+      if (ModalRoute.of(context)?.isCurrent == true) Navigator.pop(context);
+    } catch (error) {
+      if (!mounted || widget.cancelToken.isCancelled) return;
+      setState(() {
+        _saving = false;
+        _saveError = failureMessage('儲存規則', error);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final result = _result;
+    final error = _error;
+    return AppBottomSheet(
+      title: aiReplaceRuleTitle,
+      trailing: result == null
+          ? null
+          : GlassTextButton(
+              label: _saving ? '儲存中…' : '儲存',
+              emphasized: true,
+              onPressed: _checked.isEmpty || _saving ? null : _save,
+            ),
+      children: [
+        if (result == null)
+          GroupedSection(
+            margin: EdgeInsets.zero,
+            children: [
+              GroupedRow(title: error ?? '正在分析本章…', showChevron: false),
+              if (error == null)
+                GroupedRow(
+                  title: '取消',
+                  accent: true,
+                  showChevron: false,
+                  onTap: () => Navigator.pop(context),
+                ),
+            ],
+          )
+        else
+          GroupedSection(
+            margin: EdgeInsets.zero,
+            children: [
+              if (result.suggestions.isNotEmpty)
+                GroupedRow(
+                  title: widget.request.isLocal
+                      ? '${context.ui('套用到')}「${widget.request.bookName}」'
+                      : widget.request.sourceName.isEmpty
+                      ? context.ui('套用到目前書源')
+                      : '${context.ui('套用到書源')}「${widget.request.sourceName}」',
+                  translateTitle: false,
+                  showChevron: false,
+                ),
+              for (var i = 0; i < result.suggestions.length; i++) ...[
+                _suggestionRow(context, i, result.suggestions[i]),
+                if (_expanded == i) ...[
+                  _previewText('替換前', result.suggestions[i].before),
+                  _previewText('替換後', result.suggestions[i].after),
+                ],
+              ],
+              for (final failure in result.failures)
+                GroupedRow(title: failure, showChevron: false),
+              if (_saveError case final message?)
+                GroupedRow(title: message, showChevron: false),
+            ],
+          ),
+      ],
+    );
+  }
+
+  Widget _suggestionRow(
+    BuildContext context,
+    int index,
+    AiReplaceRuleSuggestion suggestion,
+  ) {
+    final warning = suggestion.warning;
+    return GroupedRow(
+      title: suggestion.rule.name,
+      translateTitle: false,
+      subtitle: ['本章會改到 ${suggestion.changedCount} 處', ?warning].join('\n'),
+      maxSubtitleLines: 4,
+      showChevron: true,
+      onTap: () =>
+          setState(() => _expanded = _expanded == index ? null : index),
+      trailing: Semantics(
+        label: '${context.ui('選取規則')}「${suggestion.rule.name}」',
+        child: Checkbox(
+          value: _checked.contains(index),
+          onChanged: _saving || !suggestion.canSave
+              ? null
+              : (checked) => setState(() {
+                  if (checked == true) {
+                    _checked.add(index);
+                  } else {
+                    _checked.remove(index);
+                  }
+                }),
+        ),
+      ),
+    );
+  }
+
+  Widget _previewText(String label, String text) => GroupedContent(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        UiText(label, style: AppTextStyles.titleSm),
+        if (text.trim().isEmpty)
+          const UiText('（無結果）', style: AppTextStyles.bodySm)
+        else
+          UiText(text, translate: false, style: AppTextStyles.bodySm),
+      ],
+    ),
+  );
+}
