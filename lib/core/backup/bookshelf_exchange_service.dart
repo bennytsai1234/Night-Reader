@@ -17,6 +17,7 @@ import 'package:night_reader/core/models/book/reader_chapter_content.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
@@ -254,7 +255,11 @@ class BookshelfExchangeService {
       uri.toString(),
       options: Options(
         responseType: ResponseType.plain,
-        extra: SourceNetPolicy.anyNetwork.toExtra(),
+        extra: {
+          ...SourceNetPolicy.anyNetwork.toExtra(),
+          // 書架檔也是網站回應，照文字上限（#693）。
+          ResponseLimit.extraKey: ResponseLimits.text,
+        },
       ),
     );
     return response.data ?? '';

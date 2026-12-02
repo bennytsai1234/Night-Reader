@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/network/local_network.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/network/source_tls.dart';
 
 /// 書源的代理寫法不對、連不上或拒絕連線：讀者看得出是代理的問題，請求不
@@ -460,7 +461,10 @@ final class SourceProxyAdapter implements HttpClientAdapter {
     final allowLocal = SourceNetPolicy.of(options).allowLocalNetwork;
     final raw = options.extra[extraKey];
     if (raw is! String || raw.trim().isEmpty) {
-      return _directFor(allowLocal).fetch(options, requestStream, cancelFuture);
+      final body = await _directFor(allowLocal)
+          .fetch(options, requestStream, cancelFuture);
+      await applyResponseLimit(body, options);
+      return body;
     }
     final adapter = _adapterFor(raw, allowLocal);
     final body = await adapter.fetch(options, requestStream, cancelFuture);
@@ -472,6 +476,7 @@ final class SourceProxyAdapter implements HttpClientAdapter {
       unawaited(body.stream.drain<void>().catchError((_) {}));
       throw SourceProxyException('書源設定的代理要求驗證，或帳號密碼不對');
     }
+    await applyResponseLimit(body, options);
     return body;
   }
 

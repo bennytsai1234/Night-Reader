@@ -17,6 +17,7 @@ import 'package:night_reader/core/network/cookie_store.dart';
 import 'package:night_reader/core/network/http_client.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
@@ -74,7 +75,14 @@ const int maxConcurrentRuleRequests = 16;
 /// 同時抓（最多 [maxConcurrentRuleRequests] 個），照 [urls] 的順序傳回每個
 /// 回應（[responseToJs]）：`java.ajaxAll` 和 Legado 一樣給回應物件，規則用
 /// `.body()`、`.code()` 讀。任一個失敗就整批丟出，和 Legado 一樣。
-BlockingTask responses(List<AnalyzeUrl> urls) => () async {
+///
+/// [budget] 是這一批的總量（[ResponseLimits.maxBatchBytes]，#693）：同時
+/// 16 個大頁面留下的記憶體比單頁上限多 16 倍。在建立工作的地方決定，跟著
+/// 工作送進網路 isolate。
+BlockingTask responses(
+  List<AnalyzeUrl> urls, {
+  required ResponseBudget budget,
+}) => () async {
   final results = List<Object?>.filled(urls.length, null);
   var next = 0;
   var failed = false;
@@ -85,7 +93,7 @@ BlockingTask responses(List<AnalyzeUrl> urls) => () async {
       final url = urls[index];
       try {
         results[index] = responseToJs(
-          await url.getStrResponse(),
+          await url.getStrResponse(budget: budget),
           requestUrl: url.requestUrl,
         );
       } catch (_) {
@@ -130,12 +138,14 @@ BlockingTask rawRequestResponse(AnalyzeUrl url) => () async {
 
 /// `java.connect` 的回應：內文、網址、狀態與標頭。失敗時傳回 500 與錯誤
 /// 訊息，不丟出，和原本一樣；這項工作被取消時照丟，規則不拿假的 500 接著
-/// 跑（同 `java.ajax`）。
+/// 跑（同 `java.ajax`）；回應太大（[ResourceLimitException]）也照丟，只讓
+/// 這條規則失敗（#693）。
 BlockingTask connectResponse(AnalyzeUrl url) => () async {
   try {
     return responseToJs(await url.getStrResponse(), requestUrl: url.requestUrl);
   } catch (e) {
     if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+    if (responseLimitOf(e) != null) rethrow;
     AppLog.e('java.connect failed: $e');
     return failedResponse(url.requestUrl, e);
   }
@@ -155,7 +165,9 @@ BlockingTask rawResponse({
   Object? data,
   required Map<String, dynamic> headers,
   bool cookieJar = false,
+  ResponseLimit? limit,
 }) => () async {
+  final responseLimit = limit ?? ResponseLimits.bytes;
   try {
     if (cookieJar &&
         (SourceNetPolicy.current?.sendsCredentialsTo(url) ?? true)) {
@@ -182,6 +194,8 @@ BlockingTask rawResponse({
         extra: <String, dynamic>{
           AppInterceptor.disableManualRedirectHandlingKey: true,
           ...LenientCookieManager.sourceExtra(cookieJar),
+          // 位元組整份留在記憶體，跟 `getByteArray` 一樣的上限（#693）。
+          ResponseLimit.extraKey: responseLimit,
         },
         cancelToken: currentSourceCancelToken,
       ),
@@ -199,6 +213,7 @@ BlockingTask rawResponse({
     };
   } catch (e) {
     if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
+    if (responseLimitOf(e) != null) rethrow;
     AppLog.e('java.${method.toLowerCase()} failed: $e');
     return failedResponse(url, e);
   }
@@ -277,8 +292,10 @@ BlockingTask cachedText(String url, AnalyzeUrl request, int saveTimeSeconds) =>
         return content;
       } on DioException catch (e) {
         if (e.type == DioExceptionType.cancel) rethrow;
+        if (responseLimitOf(e) != null) rethrow;
         return '';
-      } catch (_) {
+      } catch (e) {
+        if (responseLimitOf(e) != null) rethrow;
         return '';
       }
     };
@@ -287,7 +304,7 @@ BlockingTask cachedText(String url, AnalyzeUrl request, int saveTimeSeconds) =>
 /// 過期，之後網站慢或離線照樣用得到；快取沒有又抓不到時丟出錯誤。存的時候
 /// 不等它寫完，理由同 [cachedText]。存的鍵規則 JS 的 `cache.put` 碰不到
 /// （[SourceCacheKeys]）：別的書源改不了這個書源要跑的程式。
-BlockingTask jsLibText(String url) => () async {
+BlockingTask jsLibText(String url, {required ResponseLimit limit}) => () async {
   final key = SourceCacheKeys.protect('jsLib_${JsEncodeUtils.md5Encode(url)}');
   final cached = await CacheManager().get(key);
   if (cached != null) return cached;
@@ -297,6 +314,8 @@ BlockingTask jsLibText(String url) => () async {
       responseType: ResponseType.bytes,
       receiveTimeout: const Duration(seconds: 10),
       sendTimeout: const Duration(seconds: 10),
+      // 書源程式庫是一段文字，照文字上限（#693）。
+      extra: {ResponseLimit.extraKey: limit},
     ),
     cancelToken: currentSourceCancelToken,
   );

@@ -10,6 +10,7 @@ import '../storage/book_chapter_files.dart';
 import '../source/book_source_service.dart';
 import '../network/local_network.dart';
 import '../network/network_service.dart';
+import '../network/response_limits.dart';
 
 /// 有聲書一集的手動下載（ADR 0055）：照書源拿到音訊網址與標頭，整個檔抓下來
 /// 存成這本書的章節檔（[BookChapterFiles]）。播放器遇到下載好的集放本機檔。
@@ -76,7 +77,11 @@ abstract final class AudioChapterDownload {
         temp.path,
         options: Options(
           headers: request.headers,
-          extra: SourceNetPolicy.forSourceUrl(source.bookSourceUrl).toExtra(),
+          extra: {
+            ...SourceNetPolicy.forSourceUrl(source.bookSourceUrl).toExtra(),
+            // 邊收邊寫，不整份留在記憶體；超過上限只讓這一集失敗（#693）。
+            ResponseLimit.extraKey: ResponseLimits.file,
+          },
         ),
         cancelToken: cancelToken,
       );
