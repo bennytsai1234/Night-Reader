@@ -50,7 +50,7 @@ import 'package:night_reader/core/chinese/chinese_display.dart';
 enum _BookshelfBatchAction { checkUpdate, delete }
 
 /// 一次加入好幾個本地書的結果，寫給讀者看：全成功、部分失敗或全失敗。
-/// [failed] 是失敗的檔名（不含副檔名）。
+/// [failed] 是失敗的檔名（不含副檔名）和原因（`檔名：原因`）。
 @visibleForTesting
 String localBookImportMessage({
   required int added,

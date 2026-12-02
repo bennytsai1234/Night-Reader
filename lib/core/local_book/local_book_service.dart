@@ -68,6 +68,15 @@ class LocalBookService {
   static String filePathOf(Book book) =>
       book.bookUrl.replaceFirst('local://', '');
 
+  /// 讀原檔進記憶體之前先看大小：超過 [TxtParser.maxFileBytes] 的檔不讀，
+  /// 只讓這一本失敗。
+  static Future<void> _ensureFits(String path, {String? message}) async {
+    if (await File(path).length() > TxtParser.maxFileBytes) {
+      AppLog.w('本地書原檔超過上限：$path');
+      throw ResourceLimitException(message ?? TxtParser.tooLargeMessage);
+    }
+  }
+
   /// 把 [path] 的本地書加進書架，傳回書架上的那本；解析不了傳回 null。
   ///
   /// 先算原檔指紋（[fingerprint] 給了就不再算）：書架上已經有同一個檔
@@ -91,6 +100,7 @@ class LocalBookService {
     Future<bool> Function(Book existing)? askUpdate,
   }) async {
     await recoverOnce(bookDao);
+    await _ensureFits(path);
     final print = fingerprint ?? await localBookFingerprint(path);
     // 這一版以前匯入的書先補上指紋，才認得出是不是同一本。
     await fillLocalBookFingerprints(bookDao);
@@ -228,6 +238,7 @@ class LocalBookService {
     required ChapterDao chapterDao,
     ReaderChapterContentDao? contentDao,
   }) async {
+    await _ensureFits(path);
     final target = filePathOf(existing);
     final isEpub = localBookExtensionFromPath(target) == 'epub';
     final assets = isEpub ? p.dirname(await epubTextPath(existing)) : null;
@@ -348,10 +359,7 @@ class LocalBookService {
   Future<String?> _keptCharset(Book book, String original) async {
     final stored = book.charset;
     if (stored == null || !await File(original).exists()) return null;
-    final detected = await compute(
-      (String path) => EncodingDetect.getEncode(File(path).readAsBytesSync()),
-      original,
-    );
+    final detected = await compute(_detectEncodingHead, original);
     return detected.toLowerCase() == stored.toLowerCase() ? null : stored;
   }
 
@@ -800,12 +808,21 @@ class LocalBookService {
     if (localBookExtensionFromPath(path) != 'epub') return null;
     final textPath = await epubTextPath(book);
     if (await File(textPath).exists()) {
+      if (await File(textPath).length() > TxtParser.maxFileBytes) {
+        AppLog.w('EPUB 轉好的文字超過上限，這次不重新分章：$textPath');
+        return null;
+      }
       // 讀檔與解析整份範圍在背景做，開書時不佔主執行緒。
       final ranges = await Isolate.run(() => EpubParser.readChapters(textPath));
       if (ranges != null) return ranges;
     }
     if (!await File(path).exists()) return null;
     try {
+      // 原檔超過上限（這一版以前匯入的）：不讀進記憶體重轉，照原本的目錄開。
+      if (await File(path).length() > TxtParser.maxFileBytes) {
+        AppLog.w('EPUB 原檔超過上限，這次不重新轉檔：$path');
+        return null;
+      }
       // 讀章時開著的舊文字檔要先關掉，Windows 上才換得掉。
       await closeOpenFile();
       return (await EpubParser.convert(path, textPath)).chapters;
@@ -903,6 +920,7 @@ class LocalBookService {
   }) async {
     final file = File(path);
     if (!await file.exists()) return null;
+    await _ensureFits(path);
 
     final ext = localBookExtensionFromPath(path);
     if (!isSupportedLocalBookExtension(ext)) {
@@ -948,6 +966,7 @@ class LocalBookService {
       if (args.charset == null) {
         return await TxtParser(args.file).splitChapters();
       }
+      await _ensureFits(args.file.path);
       final bytes = await args.file.readAsBytes();
       return TxtParser.splitBytes(
         bytes,
@@ -976,6 +995,12 @@ class LocalBookService {
     if (localBookExtensionFromPath(path) != 'txt') return null;
     final file = File(path);
     if (!await file.exists()) return null;
+    await _ensureFits(
+      path,
+      message:
+          '檔案太大（超過 ${TxtParser.maxFileBytes ~/ (1024 * 1024)} MiB），'
+          '沒有更換編碼',
+    );
     final current = await bookDao.getByUrl(book.bookUrl);
     if (current == null) return null;
 
@@ -1328,6 +1353,12 @@ class LocalBookService {
     }
     final current = await bookDao.getByUrl(book.bookUrl);
     if (current == null) return _TxtCheck(oldChapters, checked: false);
+    // 原檔超過上限（這一版以前匯入的）：不讀進記憶體重新分章，照舊目錄開，
+    // 這個 App 執行期間不再試。
+    if (await File(path).length() > TxtParser.maxFileBytes) {
+      AppLog.w('TXT 原檔超過上限，這次不重新分章：$path');
+      return _TxtCheck(oldChapters);
+    }
 
     final split = await _resplitTxt(
       path,
@@ -1396,6 +1427,9 @@ class LocalBookService {
     required String? charset,
     required List<LocalChapterRange> old,
   }) => Isolate.run(() {
+    if (File(path).lengthSync() > TxtParser.maxFileBytes) {
+      throw ResourceLimitException(TxtParser.tooLargeMessage);
+    }
     final bytes = File(path).readAsBytesSync();
     final split = TxtParser.splitBytes(
       bytes,
@@ -1600,6 +1634,9 @@ class LocalBookService {
     final textPath = ext == 'epub' ? await epubTextPath(book) : path;
     final file = File(textPath);
     if (ext == 'epub' && !await file.exists()) {
+      if (await File(path).length() > TxtParser.maxFileBytes) {
+        throw LocalBookContentException('檔案太大，讀不出這一章');
+      }
       final List<LocalChapterRange> ranges;
       try {
         // 讀章時開著的舊文字檔要先關掉，Windows 上才換得掉。
@@ -1779,5 +1816,19 @@ class TxtChapterRemap {
       oldLength: (i) => lengthAt(oldLengths, i),
       newLength: (i) => lengthAt(newLengths, i),
     );
+  }
+}
+
+/// [LocalBookService._keptCharset] 在背景 isolate 讀原檔開頭偵測編碼：只讀
+/// 前 512 KB（同目錄規則試前多少位元組），不為了一個判斷把整本讀進來。
+String _detectEncodingHead(String path) {
+  final handle = File(path).openSync();
+  try {
+    final length = handle.lengthSync();
+    return EncodingDetect.getEncode(
+      handle.readSync(length < 512000 ? length : 512000),
+    );
+  } finally {
+    handle.closeSync();
   }
 }
