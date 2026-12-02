@@ -118,10 +118,20 @@ class BookshelfProvider extends BookshelfProviderBase
     var listChanged = true;
     try {
       final previous = books;
+      final previousGroups = groups;
       books = await bookDao.getInBookshelf();
       _sortBooks();
+      groups = await readGroups();
+      // 分組被另一台還原、或匯入 Legado 備份後不見了：篩選回到全部。
+      if (groupFilterId != null &&
+          !groups.any((group) => group.groupId == groupFilterId)) {
+        groupFilterId = null;
+      }
       rememberShelf(books);
-      listChanged = showsLoading || !_sameOrder(previous, books);
+      listChanged =
+          showsLoading ||
+          !_sameOrder(previous, books) ||
+          !BookshelfLogicMixin.sameGroups(previousGroups, groups);
     } catch (error, stackTrace) {
       AppLog.e('載入書架失敗: $error', error: error, stackTrace: stackTrace);
       loadErrorMessage = '書架載入失敗，請重試';

@@ -23,6 +23,7 @@ import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/association/association_handler_service.dart';
 import 'package:night_reader/features/bookshelf/local_book_update_prompt.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
+import 'package:night_reader/features/bookshelf/widgets/bookshelf_group_sheets.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_motion.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_skeleton.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
@@ -91,6 +92,7 @@ enum _ShelfMenuAction {
   unifiedCovers,
   mergedList,
   sortFilter,
+  groups,
   select,
   export,
   search,
@@ -101,8 +103,25 @@ enum _ShelfMenuAction {
   importFile,
 }
 
+/// 「整理」第二層的分組選項；[groupId] 是 null 時是全部。
+class _GroupChoice {
+  const _GroupChoice(this.groupId);
+
+  final int? groupId;
+}
+
+/// 「整理」第二層最後一項：打開分組管理。
+enum _GroupMenuAction { manage }
+
 /// 長按書籍的情境選單項目。
-enum _BookMenuAction { detail, select, checkUpdate, autoUpdate, remove }
+enum _BookMenuAction {
+  detail,
+  select,
+  addToGroup,
+  checkUpdate,
+  autoUpdate,
+  remove,
+}
 
 class BookshelfPage extends StatefulWidget {
   const BookshelfPage({super.key});
@@ -220,6 +239,32 @@ class _BookshelfPageState extends State<BookshelfPage>
     });
   }
 
+  /// 加進或移出分組（一本或一批）；按了「完成」才寫。批次改完離開編輯模式，
+  /// 書可能已經不在目前的分組裡。
+  Future<void> _openBookGroups(
+    BookshelfProvider provider,
+    List<Book> books, {
+    bool addOnly = false,
+  }) async {
+    final applied = await showBookGroupsSheet(
+      context,
+      provider,
+      books,
+      addOnly: addOnly,
+    );
+    if (!applied || !mounted) return;
+    if (_isMultiSelect) _exitEditMode();
+  }
+
+  Future<void> _openSelectedBookGroups(BookshelfProvider provider) async {
+    final books = [
+      for (final book in provider.books)
+        if (_selectedUrls.contains(book.bookUrl)) book,
+    ];
+    if (books.isEmpty) return;
+    await _openBookGroups(provider, books, addOnly: true);
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<BookshelfProvider>();
@@ -321,9 +366,14 @@ class _BookshelfPageState extends State<BookshelfPage>
           icon: Icons.swap_vert_rounded,
           tooltip: '整理書架',
           entriesBuilder: (_) => _arrangeMenuEntries(provider),
-          onSelected: (value) => value == _ShelfMenuAction.sortFilter
-              ? _openSortFilterMenu(buttonContext, provider)
-              : _onShelfMenuSelected(provider, value),
+          onSelected: (value) => switch (value) {
+            _ShelfMenuAction.sortFilter => _openSortFilterMenu(
+              buttonContext,
+              provider,
+            ),
+            _ShelfMenuAction.groups => _openGroupsMenu(buttonContext, provider),
+            _ => _onShelfMenuSelected(provider, value),
+          },
         ),
       ),
       actions: [
@@ -370,6 +420,11 @@ class _BookshelfPageState extends State<BookshelfPage>
       const GlassMenuItem(
         value: _ShelfMenuAction.sortFilter,
         label: '排序與篩選',
+        submenu: true,
+      ),
+      const GlassMenuItem(
+        value: _ShelfMenuAction.groups,
+        label: '分組',
         submenu: true,
       ),
       const GlassMenuDivider(),
@@ -424,6 +479,40 @@ class _BookshelfPageState extends State<BookshelfPage>
     if (value != null && mounted) await _onShelfMenuSelected(provider, value);
   }
 
+  /// 「整理」第二層：切換書架看哪一組，最後一項打開分組管理。
+  Future<void> _openGroupsMenu(
+    BuildContext buttonContext,
+    BookshelfProvider provider,
+  ) async {
+    final value = await showGlassSubmenu<Object>(buttonContext, [
+      GlassMenuItem(
+        value: const _GroupChoice(null),
+        label: '全部',
+        checked: provider.activeGroupId == null,
+      ),
+      for (final group in provider.groups)
+        GlassMenuItem(
+          value: _GroupChoice(group.groupId),
+          label: group.groupName,
+          translate: false,
+          checked: provider.activeGroupId == group.groupId,
+        ),
+      const GlassMenuDivider(),
+      const GlassMenuItem(
+        value: _GroupMenuAction.manage,
+        label: '管理分組',
+        icon: Icons.edit_note_outlined,
+      ),
+    ]);
+    if (!mounted || value == null) return;
+    switch (value) {
+      case _GroupChoice(:final groupId):
+        provider.setGroupFilter(groupId);
+      case _GroupMenuAction.manage:
+        await showShelfGroupsSheet(context, provider);
+    }
+  }
+
   static const List<GlassMenuEntry<Object>> _addMenuEntries = [
     GlassMenuItem(
       value: _ShelfMenuAction.search,
@@ -476,6 +565,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       case _ShelfMenuAction.mergedList:
         provider.setMergedList(!ShelfLook.mergedList.value);
       case _ShelfMenuAction.sortFilter:
+      case _ShelfMenuAction.groups:
         break;
       case _ShelfMenuAction.select:
         _enterEditMode();
@@ -569,6 +659,25 @@ class _BookshelfPageState extends State<BookshelfPage>
             label: '重試',
             icon: Icons.refresh,
             onPressed: provider.loadBooks,
+          ),
+        ),
+      );
+    }
+    // 書架上有書，只是目前選的分組或類別裡沒有：不畫成「書架還是空的」。
+    if (books.isEmpty && provider.books.isNotEmpty) {
+      final onlyGroup = provider.activeKindFilter == null;
+      return Padding(
+        padding: EdgeInsets.only(top: insets.top, bottom: insets.bottom),
+        child: AppStateView(
+          icon: Icons.filter_alt_off,
+          title: onlyGroup ? '這個分組沒有書' : '沒有符合篩選的書',
+          primaryAction: AppStateAction(
+            label: '顯示全部',
+            icon: Icons.clear,
+            onPressed: () {
+              provider.setGroupFilter(null);
+              provider.setKindFilter(null);
+            },
           ),
         ),
       );
@@ -667,6 +776,11 @@ class _BookshelfPageState extends State<BookshelfPage>
           onPressed: enabled
               ? () => _batchCheckUpdate(context, provider)
               : null,
+        ),
+        BookshelfToolbarAction(
+          label: '分組',
+          icon: Icons.folder_outlined,
+          onPressed: enabled ? () => _openSelectedBookGroups(provider) : null,
         ),
         BookshelfToolbarAction(
           label: '刪除',
@@ -1174,6 +1288,11 @@ class _BookshelfPageState extends State<BookshelfPage>
           label: '選取',
           icon: Icons.check_circle_outline,
         ),
+        const GlassMenuItem(
+          value: _BookMenuAction.addToGroup,
+          label: '加入分組',
+          icon: Icons.folder_outlined,
+        ),
         // 本地書沒有更新可查，兩項灰著留在原位（ADR 0059）。
         const GlassMenuDivider(),
         GlassMenuItem(
@@ -1205,6 +1324,8 @@ class _BookshelfPageState extends State<BookshelfPage>
         _openDetail(book);
       case _BookMenuAction.select:
         _enterEditMode(book);
+      case _BookMenuAction.addToGroup:
+        await _openBookGroups(provider, [book]);
       case _BookMenuAction.checkUpdate:
         await _checkUpdateOne(provider, book);
       case _BookMenuAction.autoUpdate:
