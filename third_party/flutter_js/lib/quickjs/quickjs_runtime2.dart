@@ -52,6 +52,65 @@ final class JsInterruptFlag {
   /// 這個平台的 JS 能不能中途停下：iOS 的 JavaScriptCore 與 Windows 測試用
   /// 的 QuickJS 函式庫不行。
   static bool get supported => !Platform.isIOS && jsInterruptSupported;
+
+  /// 這個平台的 JS 能不能限制記憶體（`memoryLimit`）：iOS 的 JavaScriptCore
+  /// 與 Windows 測試用的 QuickJS 函式庫不行。
+  static bool get memoryLimitSupported =>
+      !Platform.isIOS && jsMemoryLimitSupported;
+}
+
+/// 一個 isolate 裡正在跑的 JS 最晚該在什麼時候停下（[stopBy]）與它屬於
+/// 哪件工作（[owner]），放在原生記憶體：跑 JS 的 isolate 寫，另一個 isolate
+/// 讀。那個 isolate 卡在 JS 裡時傳不出任何訊息，讀的一邊照樣看得到；停不下
+/// JS 的平台（iOS 的 JavaScriptCore）靠它在時間過了很久之後換掉整條
+/// isolate。
+///
+/// 由建立它的 isolate 擁有；用它的 isolate 都結束之後才能 [free]。
+final class JsRunWatch {
+  JsRunWatch() : _cells = calloc<Int64>(2);
+
+  /// 在另一個 isolate 指到同一份（[address]）。
+  JsRunWatch.fromAddress(int address)
+      : _cells = Pointer<Int64>.fromAddress(address);
+
+  final Pointer<Int64> _cells;
+
+  /// 送到別的 isolate 用（[JsRunWatch.fromAddress]）。
+  int get address => _cells.address;
+
+  /// 正在跑的 JS 最晚該停的時間（從 1970 年起的微秒）；沒在跑是 null。
+  int? get stopBy => _cells[0] == 0 ? null : _cells[0];
+
+  /// 正在跑的 JS 屬於哪件工作（寫的一邊自己定的編號）。
+  int get owner => _cells[1];
+
+  /// 開始或繼續跑 [owner] 這件工作的 JS，最晚 [stopBy] 該停。
+  void running({required int stopBy, required int owner}) {
+    _cells[1] = owner;
+    _cells[0] = stopBy;
+  }
+
+  /// 沒在跑 JS（停下來等別的、或跑完了）。
+  void idle() => _cells[0] = 0;
+
+  void free() => calloc.free(_cells);
+}
+
+/// 這個 isolate 裡跑的 JS 的截止時間：過了之後，正在跑的 QuickJS 在下一個
+/// 檢查點丟出不能被接住的錯誤、回到 Dart（同 [JsInterruptFlag]），之後的
+/// evaluate 直接失敗，到 [clear] 為止。停不下正在跑的 JS 的平台
+/// （[JsInterruptFlag.supported] 為 false）只擋得住之後的 evaluate。
+abstract final class JsDeadline {
+  /// 從現在起再過 [remaining] 就停。
+  static void set(Duration remaining) => jsInterruptDeadline =
+      jsClock.elapsedMicroseconds + remaining.inMicroseconds;
+
+  static void clear() => jsInterruptDeadline = null;
+
+  static bool get passed {
+    final deadline = jsInterruptDeadline;
+    return deadline != null && jsClock.elapsedMicroseconds >= deadline;
+  }
 }
 
 /// Quickjs engine for flutter.
@@ -59,6 +118,13 @@ class QuickJsRuntime2 extends JavascriptRuntime {
   /// 這個 isolate 之後建的 runtime 都裝上這個旗標（[JsInterruptFlag]）；
   /// null 時不裝。
   static JsInterruptFlag? interruptFlag;
+
+  /// 這個 isolate 之後建的 runtime 裝不裝中斷處理（看 [interruptFlag] 與
+  /// [JsDeadline]）。中斷處理是 QuickJS 跑 JS 時一直回頭呼叫的 Dart 函式；
+  /// 這時 isolate 被 `Isolate.kill(priority: Isolate.immediate)` 結束，整個
+  /// 程序會中止（Dart 不能在結束中的 isolate 裡再進原生回呼，#358）。會被這樣
+  /// 結束的 isolate 設成 false：那裡的 JS 停不下來，也沒有時間上限。
+  static bool interruptible = true;
 
   /// 這個 runtime 建立時裝上的 [interruptFlag]。
   JsInterruptFlag? _interrupt;
@@ -174,8 +240,8 @@ class QuickJsRuntime2 extends JavascriptRuntime {
     if (stackSize > 0) jsSetMaxStackSize(rt, stackSize);
     final memoryLimit = this.memoryLimit ?? 0;
     if (memoryLimit > 0) jsSetMemoryLimit(rt, memoryLimit);
-    final interrupt = interruptFlag;
-    if (interrupt != null) jsSetInterruptFlag(rt, interrupt._flag);
+    final interrupt = interruptible ? interruptFlag : null;
+    if (interruptible) jsSetInterruptHandler(rt, interrupt?._flag);
     _interrupt = interrupt;
     _rt = rt;
     _ctx = jsNewContext(rt);
@@ -235,7 +301,7 @@ class QuickJsRuntime2 extends JavascriptRuntime {
   }) {
     _ensureEngine();
     // 已經要停了：不再開始跑，不然短的程式一段段都跑完才輪到檢查。
-    if (_interrupt?.raised ?? false) {
+    if ((_interrupt?.raised ?? false) || JsDeadline.passed) {
       final interrupted = JSError('InternalError: interrupted', '');
       return JsEvalResult(interrupted.toString(), interrupted, isError: true);
     }

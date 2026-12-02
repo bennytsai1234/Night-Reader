@@ -67,16 +67,40 @@ BlockingTask cookieJarDelete(String url) => () async {
 BlockingTask responseBody(AnalyzeUrl url) =>
     () async => (await url.getStrResponse()).body;
 
-/// 同時抓，照 [urls] 的順序傳回每個回應（[responseToJs]）：`java.ajaxAll`
-/// 和 Legado 一樣給回應物件，規則用 `.body()`、`.code()` 讀。任一個失敗就
-/// 整批丟出，和 Legado 一樣。
-BlockingTask responses(List<AnalyzeUrl> urls) =>
-    () async => [
-      for (final (index, response) in (await Future.wait(
-        urls.map((u) => u.getStrResponse()),
-      )).indexed)
-        responseToJs(response, requestUrl: urls[index].requestUrl),
-    ];
+/// `java.ajaxAll` 同時最多發幾個請求，多的排隊：同 Legado 預設的
+/// `AppConfig.threadCount`。
+const int maxConcurrentRuleRequests = 16;
+
+/// 同時抓（最多 [maxConcurrentRuleRequests] 個），照 [urls] 的順序傳回每個
+/// 回應（[responseToJs]）：`java.ajaxAll` 和 Legado 一樣給回應物件，規則用
+/// `.body()`、`.code()` 讀。任一個失敗就整批丟出，和 Legado 一樣。
+BlockingTask responses(List<AnalyzeUrl> urls) => () async {
+  final results = List<Object?>.filled(urls.length, null);
+  var next = 0;
+  var failed = false;
+  Future<void> worker() async {
+    // 一個失敗整批就失敗了，排隊的不再送。
+    while (!failed && next < urls.length) {
+      final index = next++;
+      final url = urls[index];
+      try {
+        results[index] = responseToJs(
+          await url.getStrResponse(),
+          requestUrl: url.requestUrl,
+        );
+      } catch (_) {
+        failed = true;
+        rethrow;
+      }
+    }
+  }
+
+  await Future.wait([
+    for (var i = 0; i < urls.length && i < maxConcurrentRuleRequests; i++)
+      worker(),
+  ], eagerError: true);
+  return results;
+};
 
 /// 網址或登入檢查的規則 JS 用 `java.getStrResponse(js, sourceRegex,
 /// useWebView)` 抓這個請求（[AnalyzeUrl.getStrResponse]）。
