@@ -231,7 +231,7 @@ bool _sendable(Object task) {
 ///   好幾秒，擁有者放在這裡的話，主 isolate 上的請求都得等它。
 /// - WebView（渲染網頁、通過 Cloudflare 檢查）：平台訊息只送到主
 ///   isolate，交給主 isolate。
-/// - 紀錄與提示：送回主 isolate（[AppLog.delegate]），未接住的錯誤寫進
+/// - 紀錄：送回主 isolate（[AppLog.delegate]），未接住的錯誤寫進
 ///   主 isolate 的 App 日誌（錯誤）。
 /// - 快取與 Cookie 的記憶體層：每個 isolate 各一份，寫入轉送給其他所有
 ///   isolate。
@@ -738,7 +738,6 @@ final class SourceWorker {
         :final message,
         :final error,
         :final stackTrace,
-        :final toast,
         :final isError,
       ):
         AppLog.put(
@@ -747,7 +746,6 @@ final class SourceWorker {
           stackTrace: stackTrace == null
               ? null
               : StackTrace.fromString(stackTrace),
-          toast: toast,
           isError: isError,
         );
       case _RateRelease(:final ticket):
@@ -978,16 +976,14 @@ Future<void> _initialize(_Initialize init, IsolateChannel channel) async {
   if (rootToken != null) {
     BackgroundIsolateBinaryMessenger.ensureInitialized(rootToken);
   }
-  AppLog.delegate = (message, error, stackTrace, toast, isError) =>
-      channel.notify(
-        _Log(
-          message,
-          error: error?.toString(),
-          stackTrace: stackTrace?.toString(),
-          toast: toast,
-          isError: isError,
-        ),
-      );
+  AppLog.delegate = (message, error, stackTrace, isError) => channel.notify(
+    _Log(
+      message,
+      error: error?.toString(),
+      stackTrace: stackTrace?.toString(),
+      isError: isError,
+    ),
+  );
   BackstageWebView.delegate = (request) async =>
       (await channel.request(request) as Map).cast<String, dynamic>();
   CloudflareClearance.delegate = (uri, policy) async =>
@@ -1237,14 +1233,12 @@ final class _Log {
     this.message, {
     required this.error,
     required this.stackTrace,
-    required this.toast,
     required this.isError,
   });
 
   final String message;
   final String? error;
   final String? stackTrace;
-  final bool toast;
   final bool isError;
 }
 

@@ -34,6 +34,8 @@ Future<bool> launchExternalUrlWithFeedback(
     ..showSnackBar(
       SnackBar(
         content: const UiText('無法開啟連結'),
+        // 帶按鈕的提示預設不會自己收起。
+        persist: false,
         action: SnackBarAction(
           label: context.ui('複製連結'),
           onPressed: () async {

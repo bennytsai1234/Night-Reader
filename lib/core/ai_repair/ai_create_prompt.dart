@@ -87,7 +87,7 @@ List<AiMessage> aiCreateOpening({
   const AiMessage.system(aiCreateSystemPrompt),
   AiMessage.user(
     '# 書源（空白，從這裡開始寫）\n```json\n'
-    '${const JsonEncoder.withIndent('  ').convert(sourceForAi(source))}\n```\n\n'
+    '${const JsonEncoder.withIndent('  ').convert(sourceForAiShown(source))}\n```\n\n'
     '# 使用者貼的網址\n${request.url}\n\n'
     '# 樣本書名\n'
     '${request.sampleTitle.trim().isEmpty ? '沒給：從網站挑一本站上確實有的書' : request.sampleTitle.trim()}\n\n'

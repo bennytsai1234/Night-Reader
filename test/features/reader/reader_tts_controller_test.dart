@@ -140,8 +140,7 @@ class _OtherOwner implements PlaybackOwner {
 }
 
 class _FakeTtsEngine extends ReaderTtsEngine {
-  final StreamController<void> _completions =
-      StreamController<void>.broadcast();
+  final StreamController<int> _completions = StreamController<int>.broadcast();
   final StreamController<TtsFailure> _failures =
       StreamController<TtsFailure>.broadcast();
   final StreamController<AudioFocusChange> _focusChanges =
@@ -152,6 +151,9 @@ class _FakeTtsEngine extends ReaderTtsEngine {
   final List<Completer<void>> stopGates = <Completer<void>>[];
   bool _playing = false;
   String _text = '';
+
+  /// 最近送來的那一句的序號。
+  int _speechId = 0;
 
   @override
   bool get isPlaying => _playing;
@@ -169,7 +171,7 @@ class _FakeTtsEngine extends ReaderTtsEngine {
   String get currentSpokenText => _text;
 
   @override
-  Stream<void> get completions => _completions.stream;
+  Stream<int> get completions => _completions.stream;
 
   @override
   Stream<TtsFailure> get failures => _failures.stream;
@@ -178,8 +180,9 @@ class _FakeTtsEngine extends ReaderTtsEngine {
   Stream<AudioFocusChange> get audioFocusChanges => _focusChanges.stream;
 
   @override
-  Future<void> speak(String text) async {
+  Future<void> speak(String text, {required int speechId}) async {
     spoken.add(text);
+    _speechId = speechId;
     _text = text;
     _playing = true;
     notifyListeners();
@@ -197,7 +200,12 @@ class _FakeTtsEngine extends ReaderTtsEngine {
   void complete() {
     _text = '';
     _playing = false;
-    _completions.add(null);
+    _completions.add(_speechId);
+  }
+
+  /// 引擎補報上一句的念完（停止後才到）。
+  void completePrevious() {
+    _completions.add(_speechId - 1);
   }
 
   /// 引擎沒念出目前這句（出錯、不收；[reason] 是要不到音訊焦點時不念）。
@@ -523,6 +531,30 @@ void main() {
         expect(tts.currentHighlight?.sentenceStart, 0);
       },
     );
+
+    test('a late completion of the sentence before does not skip the one '
+        'being read', () async {
+      const text = '甲。乙。丙。';
+      await open({0: text});
+      await tts.startFromVisibleLocation();
+      expect(engine.spoken, ['甲。']);
+
+      engine.complete();
+      await pumpEventQueue();
+      expect(engine.spoken, ['甲。', '乙。']);
+
+      // 停止之後才到的「甲。」念完：不能當成「乙。」念完了。
+      engine.completePrevious();
+      await pumpEventQueue();
+
+      expect(engine.spoken, ['甲。', '乙。']);
+      expect(tts.currentHighlight?.sentenceStart, text.indexOf('乙'));
+      expect(tts.isPlaying, isTrue);
+
+      engine.complete();
+      await pumpEventQueue();
+      expect(engine.spoken.last, '丙。');
+    });
 
     test('while the picked chapter loads the highlight stays on the sentence '
         'read last', () async {

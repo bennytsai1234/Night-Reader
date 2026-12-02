@@ -290,6 +290,8 @@ class _BookmarksPageState extends State<BookmarksPage> {
         SnackBar(
           content: UiText(message),
           action: SnackBarAction(label: context.ui('復原'), onPressed: undo),
+          // 帶按鈕的提示預設不會自己收起。
+          persist: false,
         ),
       );
   }

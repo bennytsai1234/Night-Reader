@@ -30,3 +30,21 @@ Set<String> secretForms(String secret) {
   final once = escaped(secret);
   return {secret, Uri.encodeQueryComponent(secret), once, escaped(once)};
 }
+
+/// 照原樣給 AI 看、寫進請求紀錄的標頭鍵：瀏覽器標識、來源網址、內容格式
+/// 這些不是秘密。其他的鍵只給名稱，值換成 [hiddenSecret]（ADR 0054）。
+bool isPlainHeader(String name) {
+  final lower = name.toLowerCase();
+  return lower == 'user-agent' ||
+      lower == 'referer' ||
+      lower == 'content-type' ||
+      lower == 'origin' ||
+      lower == 'x-requested-with' ||
+      lower == 'cache-control' ||
+      lower == 'pragma' ||
+      lower == 'upgrade-insecure-requests' ||
+      lower == 'dnt' ||
+      lower.startsWith('accept') ||
+      lower.startsWith('sec-fetch-') ||
+      lower.startsWith('sec-ch-ua');
+}

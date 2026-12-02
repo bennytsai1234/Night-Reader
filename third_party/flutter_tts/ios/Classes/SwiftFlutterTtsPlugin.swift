@@ -17,6 +17,9 @@ public class SwiftFlutterTtsPlugin: NSObject, FlutterPlugin, AVSpeechSynthesizer
   var autoStopSharedSession: Bool = true
   var speakResult: FlutterResult? = nil
   var synthResult: FlutterResult? = nil
+  // nightreader.7：現在念的那一句。停止或換句之後，上一句晚到的完成與取消
+  // 不算，也不收掉新句還在用的音訊工作階段。
+  var currentUtterance: AVSpeechUtterance? = nil
   
   lazy var audioSession = AVAudioSession.sharedInstance()
   lazy var language: String = {
@@ -158,6 +161,8 @@ public class SwiftFlutterTtsPlugin: NSObject, FlutterPlugin, AVSpeechSynthesizer
       utterance.volume = self.volume
       utterance.pitchMultiplier = self.pitch
 
+      // 送出之前就記下：很短的一句可能在 speak 回來之前就念完。
+      self.currentUtterance = utterance
       self.synthesizer.speak(utterance)
       if self.awaitSpeakCompletion {
         self.speakResult = result
@@ -181,6 +186,8 @@ public class SwiftFlutterTtsPlugin: NSObject, FlutterPlugin, AVSpeechSynthesizer
     utterance.volume = self.volume
     utterance.pitchMultiplier = self.pitch
 
+    // 存檔的這句也算現在這一句：delegate 回呼對得上，也不會收掉別句的工作階段。
+    self.currentUtterance = utterance
     if #available(iOS 13.0, *) {
       self.synthesizer.write(utterance) { (buffer: AVAudioBuffer) in
         guard let pcmBuffer = buffer as? AVAudioPCMBuffer else {
@@ -309,6 +316,8 @@ public class SwiftFlutterTtsPlugin: NSObject, FlutterPlugin, AVSpeechSynthesizer
   }
 
   private func stop() {
+    // 停止之後才到的完成與取消都是舊句的，丟掉。
+    self.currentUtterance = nil
     self.synthesizer.stopSpeaking(at: AVSpeechBoundary.immediate)
   }
 
@@ -431,22 +440,27 @@ public class SwiftFlutterTtsPlugin: NSObject, FlutterPlugin, AVSpeechSynthesizer
   }
 
   public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-    if shouldDeactivateAndNotifyOthers(audioSession) && self.autoStopSharedSession {
-      do {
-        try audioSession.setActive(false, options: .notifyOthersOnDeactivation)
-      } catch {
-        print(error)
+    // nightreader.7：只認現在念的那一句。停止或換句後上一句晚到的完成不當成
+    // 這一句念完，也不收掉新句還在用的音訊工作階段。
+    if utterance === self.currentUtterance {
+      self.currentUtterance = nil
+      if shouldDeactivateAndNotifyOthers(audioSession) && self.autoStopSharedSession {
+        do {
+          try audioSession.setActive(false, options: .notifyOthersOnDeactivation)
+        } catch {
+          print(error)
+        }
       }
-    }
-    if self.awaitSpeakCompletion && self.speakResult != nil {
+      if self.awaitSpeakCompletion && self.speakResult != nil {
         self.speakResult!(1)
         self.speakResult = nil
+      }
+      self.channel.invokeMethod("speak.onComplete", arguments: nil)
     }
     if self.awaitSynthCompletion && self.synthResult != nil {
       self.synthResult!(1)
       self.synthResult = nil
     }
-    self.channel.invokeMethod("speak.onComplete", arguments: nil)
   }
 
   public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
@@ -462,7 +476,11 @@ public class SwiftFlutterTtsPlugin: NSObject, FlutterPlugin, AVSpeechSynthesizer
   }
 
   public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-    self.channel.invokeMethod("speak.onCancel", arguments: nil)
+    // nightreader.7：停止之後才到的取消是舊句的，丟掉。
+    if utterance === self.currentUtterance {
+      self.currentUtterance = nil
+      self.channel.invokeMethod("speak.onCancel", arguments: nil)
+    }
   }
 
   public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString characterRange: NSRange, utterance: AVSpeechUtterance) {

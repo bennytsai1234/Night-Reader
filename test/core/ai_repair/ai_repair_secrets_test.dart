@@ -28,6 +28,23 @@ void main() {
     );
   });
 
+  test('a lenient header with a custom token is a secret too', () async {
+    await NetworkService().init(ephemeral: true);
+    final secrets = await aiRepairSecretsOf(
+      BookSource(
+        bookSourceUrl: 'https://header.example',
+        bookSourceName: '標頭書站',
+        header: "{User-Agent:'UA', Token:'token-abc123'}",
+      ),
+    );
+
+    expect(secrets, contains('token-abc123'));
+    expect(
+      redactAiRepairSecrets('送出的 token：token-abc123', secrets),
+      '送出的 token：$aiRepairRedacted',
+    );
+  });
+
   // 書源標頭的代理可能帶帳號密碼：書源 JSON、試抓的紀錄都會出現它。
   test(
     'the proxy in the source header is a secret, credentials and all',

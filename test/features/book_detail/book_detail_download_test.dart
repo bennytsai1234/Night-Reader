@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -88,7 +89,8 @@ void main() {
 
   group('清除已下載的正文', clearContentTests);
 
-  test('downloading a book off the shelf adds it to the shelf, so the '
+  // 只有有聲書手動下載（ADR 0055），文字書與漫畫在書架上整本自動下載。
+  test('downloading an audiobook off the shelf adds it to the shelf, so the '
       'download is kept', () async {
     final downloads = _Downloads();
     final provider = BookDetailProvider(
@@ -99,6 +101,7 @@ void main() {
           originName: '書源',
           name: '測試書',
           author: '作者',
+          type: BookType.audio,
         ),
         sources: [],
       ),
@@ -120,7 +123,7 @@ void main() {
 
     final result = await provider.queueDownloadRange(0, 1);
 
-    expect(result.message, '已加入書架與背景下載佇列，共 2 章');
+    expect(result.message, '已加入書架與背景下載佇列，共 2 集');
     expect(downloads.queued, [bookUrl]);
     expect(provider.isInBookshelf, isTrue);
     expect((await db.bookDao.getByUrl(bookUrl))!.isInBookshelf, isTrue);
