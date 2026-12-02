@@ -55,10 +55,6 @@ final class ReaderTextTouch {
   final SelectionService selection = SelectionService();
   final WordSegmenter _wordSegmenter = const WordSegmenter();
 
-  /// 長按先選一個字，斷詞在這段時間內回來才擴成詞；等太久就停在單字，
-  /// 不讓反白跟著斷詞一起等。
-  static const Duration _wordTimeout = Duration(milliseconds: 300);
-
   /// 每次長按或取消都換號；選詞要等原生斷詞回來，期間若已取消或又長按
   /// 別處，舊結果作廢。
   int _selectionRequest = 0;
@@ -217,14 +213,9 @@ final class ReaderTextTouch {
       ),
     );
     selection.select(base);
-    final ChapterTextRange word;
-    try {
-      word = await _wordSegmenter
-          .wordAt(paragraphText, localOffset)
-          .timeout(_wordTimeout);
-    } on TimeoutException {
-      return;
-    }
+    // 斷詞回來才擴成詞；這段期間選取被拖動或換掉就不擴，斷詞一直沒回來就
+    // 停在單字。
+    final word = await _wordSegmenter.wordAt(paragraphText, localOffset);
     if (!_mounted() ||
         request != _selectionRequest ||
         !_selectionAllowed() ||

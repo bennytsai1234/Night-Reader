@@ -2024,7 +2024,7 @@ void main() {
   });
 
   testWidgets('a long press stays on the single character when the segmenter '
-      'takes longer than 300 milliseconds', (tester) async {
+      'never answers', (tester) async {
     const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       segmenter,
@@ -2061,7 +2061,7 @@ void main() {
     final single = service.selection!;
     expect(single.text, hasLength(1));
     await tester.pump(const Duration(milliseconds: 400));
-    expect(service.selection!.range, single.range, reason: '逾時停在單字');
+    expect(service.selection!.range, single.range, reason: '斷詞沒回來就停在單字');
     await press.up(timeStamp: held);
     await tester.pump(const Duration(milliseconds: 16));
     expect(service.selection!.range, single.range);
