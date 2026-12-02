@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -88,6 +89,44 @@ class _FakeWebDav implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+/// 回一個串流下載：超限時 store 要取消，[canceled] 才變 true。
+class _StreamingServer implements HttpClientAdapter {
+  _StreamingServer({this.declaredLength, this.chunks = const []});
+
+  final int? declaredLength;
+  final List<Uint8List> chunks;
+  bool canceled = false;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final controller = StreamController<Uint8List>();
+    unawaited(
+      cancelFuture?.then((_) {
+        canceled = true;
+        controller.close();
+      }),
+    );
+    for (final chunk in chunks) {
+      controller.add(chunk);
+    }
+    return ResponseBody(
+      controller.stream,
+      200,
+      headers: {
+        'etag': ['"1"'],
+        if (declaredLength case final length?) 'content-length': ['$length'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
 void main() {
   late _FakeWebDav server;
 
@@ -162,6 +201,46 @@ void main() {
       );
     },
   );
+
+  test('取消 Content-Length 超限的下載', () async {
+    final streamServer = _StreamingServer(declaredLength: 17);
+    final limited = WebDavSyncStore(
+      url: 'https://dav.example.com/dav',
+      user: 'me',
+      password: 'pw',
+      dio: Dio()..httpClientAdapter = streamServer,
+      maxDataFileBytes: 16,
+    );
+
+    await expectLater(
+      limited.read('big.json'),
+      throwsA(isA<SyncStoreException>()),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(streamServer.canceled, isTrue);
+  });
+
+  test('邊收邊計數超限時也取消下載', () async {
+    final streamServer = _StreamingServer(
+      chunks: [Uint8List(10), Uint8List(10)],
+    );
+    final limited = WebDavSyncStore(
+      url: 'https://dav.example.com/dav',
+      user: 'me',
+      password: 'pw',
+      dio: Dio()..httpClientAdapter = streamServer,
+      maxDataFileBytes: 16,
+    );
+
+    await expectLater(
+      limited.read('big.json'),
+      throwsA(isA<SyncStoreException>()),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(streamServer.canceled, isTrue);
+  });
 
   test('a book file over the original limit fails only this file', () async {
     final limited = WebDavSyncStore(

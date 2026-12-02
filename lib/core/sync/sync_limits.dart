@@ -27,6 +27,11 @@ abstract final class SyncLimits {
       '同步空間裡的資料太大（超過 ${maxDataFileBytes ~/ (1024 * 1024)} MiB），'
       '這次沒有同步這一類';
 
+  /// 兩台各自沒超限、合併後才超過時的原因。
+  static String mergedTooLargeMessage(int limit) =>
+      '這台與同步空間合起來的資料太大（超過 ${limit ~/ (1024 * 1024)} MiB），'
+      '這次沒有同步這一類';
+
   static String get originalFileTooLargeMessage =>
       '這本的原檔太大（超過 ${TxtParser.maxFileBytes ~/ (1024 * 1024)} MiB），'
       '這次沒有下載';

@@ -2,6 +2,7 @@ import 'package:night_reader/core/comic/comic_chapter_files.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/comic/local_comic_service.dart';
@@ -35,7 +36,8 @@ mixin BookshelfImportMixin on BookshelfProviderBase {
 
   /// 一次加入選好的好幾個檔（書架「加入本地書」的多選）。其中一個失敗不
   /// 影響其他：每一本各自匯入，最後只重讀一次書架。傳回成功的本數與失敗的
-  /// 檔名（不含副檔名）。[onProgress] 每做完一本（含失敗的）呼叫一次。
+  /// 檔名（不含副檔名）和原因（`檔名：原因`）。[onProgress] 每做完一本
+  /// （含失敗的）呼叫一次。
   Future<({int added, List<String> failed})> importLocalBookPaths(
     List<String> paths, {
     void Function(int done, int total)? onProgress,
@@ -53,11 +55,13 @@ mixin BookshelfImportMixin on BookshelfProviderBase {
           if (await _importOne(path, askUpdate)) {
             added += 1;
           } else {
-            failed.add(p.basenameWithoutExtension(path));
+            failed.add('${p.basenameWithoutExtension(path)}：讀不出書的內容');
           }
         } catch (error, stackTrace) {
           AppLog.e('匯入本地書失敗: $error', error: error, stackTrace: stackTrace);
-          failed.add(p.basenameWithoutExtension(path));
+          failed.add(
+            '${p.basenameWithoutExtension(path)}：${userErrorReason(error)}',
+          );
         } finally {
           done += 1;
           onProgress?.call(done, paths.length);

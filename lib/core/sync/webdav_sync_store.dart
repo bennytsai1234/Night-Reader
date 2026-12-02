@@ -63,8 +63,11 @@ class WebDavSyncStore implements SyncStore {
   @override
   Future<SyncFile?> read(String name) async {
     final response = await _sendStream(_fileUrl(name), 'GET');
-    if (response.statusCode == 404) return null;
-    _ensureOk(response);
+    if (response.statusCode == 404) {
+      _cancel(response);
+      return null;
+    }
+    _ensureOkStream(response);
     final bytes = await _readLimited(
       response,
       maxDataFileBytes,
@@ -107,8 +110,11 @@ class WebDavSyncStore implements SyncStore {
   @override
   Future<Uint8List?> readBytes(String name) async {
     final response = await _sendStream(_fileUrl(name), 'GET', transfer: true);
-    if (response.statusCode == 404) return null;
-    _ensureOk(response);
+    if (response.statusCode == 404) {
+      _cancel(response);
+      return null;
+    }
+    _ensureOkStream(response);
     return _readLimited(
       response,
       _maxOriginalFileBytes,
@@ -180,17 +186,26 @@ class WebDavSyncStore implements SyncStore {
           response.headers.value(Headers.contentLengthHeader) ?? '',
         ) ??
         -1;
-    if (declared > limit) throw SyncStoreException.file(tooLarge);
+    if (declared > limit) {
+      _cancel(response);
+      throw SyncStoreException.file(tooLarge);
+    }
     final builder = BytesBuilder(copy: false);
     var received = 0;
     try {
       await for (final chunk
           in response.data?.stream ?? const Stream<Uint8List>.empty()) {
         received += chunk.length;
-        if (received > limit) throw SyncStoreException.file(tooLarge);
+        if (received > limit) {
+          _cancel(response);
+          throw SyncStoreException.file(tooLarge);
+        }
         builder.add(chunk);
       }
     } on DioException catch (error) {
+      if (error.type == DioExceptionType.cancel) {
+        throw SyncStoreException.file(tooLarge);
+      }
       throw SyncStoreException(switch (error.type) {
         DioExceptionType.connectionTimeout ||
         DioExceptionType.sendTimeout ||
@@ -202,15 +217,29 @@ class WebDavSyncStore implements SyncStore {
     return builder.takeBytes();
   }
 
+  /// 停止還在收的這一份；超限或確定不讀（404）時呼叫。
+  static void _cancel(Response<ResponseBody> response) =>
+      response.requestOptions.cancelToken?.cancel('超過大小上限');
+
+  /// 串流回應不是成功狀態時先取消，不讓回應內容繼續收。
+  static void _ensureOkStream(Response<ResponseBody> response) {
+    final status = response.statusCode ?? 0;
+    if (status >= 200 && status < 300) return;
+    _cancel(response);
+    _ensureOk(response);
+  }
+
   Future<Response<ResponseBody>> _sendStream(
     String url,
     String method, {
     Map<String, Object?> headers = const {},
     bool transfer = false,
   }) async {
+    final cancel = CancelToken();
     try {
       return await _dio.request<ResponseBody>(
         url,
+        cancelToken: cancel,
         options: Options(
           method: method,
           headers: {'Authorization': _auth, ...headers},

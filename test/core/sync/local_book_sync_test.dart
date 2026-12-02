@@ -1663,6 +1663,23 @@ void main() {
       expect(await a.shelf(), hasLength(2));
     });
 
+    test('上傳超限不會先記基準，之後移出書架也不會寫刪除紀錄', () async {
+      final book = await a.import('大.txt', _novel);
+      TxtParser.debugMaxFileBytes = 10;
+
+      final failed = await a.syncLocalBooks();
+
+      expect(failed.failures.single.task.name, '大');
+      expect(await a.bases.read(LocalBookSync.kind), isEmpty);
+      expect(store.records, isEmpty);
+
+      // 移出書架後再按一次：沒有基準，不會被當成雲端有沒傳完的檔。
+      await a.books.deleteByUrl(book.bookUrl);
+      final removed = await a.syncLocalBooks();
+      expect(removed.failures, isEmpty);
+      expect(store.records, isEmpty);
+    });
+
     test('下載時超過上限的那一本失敗，其他本照常，遠端與本機書架都不變', () async {
       final small = await a.import('小.txt', '第一章 甲\n短內容。\n');
       await a.import('大.txt', _novel);

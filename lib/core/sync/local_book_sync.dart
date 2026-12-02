@@ -426,6 +426,9 @@ class LocalBookSync {
       try {
         switch (task.action) {
           case LocalBookAction.upload:
+            // 先確認原檔沒有超過上限，再記上次同步的基準：記了基準才失敗的
+            // 話，之後這台移出書架，會被當成雲端有沒傳完的檔而寫刪除紀錄。
+            await _ensureUploadFits(task);
             if (!progressSent) {
               progressSent = true;
               await _syncProgress?.call();
@@ -508,6 +511,34 @@ class LocalBookSync {
   /// 靠它找到要刪的原檔）。
   static SyncBaseEntry _entry(int time, String extension) =>
       SyncBaseEntry(local: extension, remote: extension, time: time);
+
+  /// 上傳前先看原檔大小（漫畫看每一話），超過就不記基準、不傳。原檔不見了
+  /// 的不在這裡攔，交給 [_upload] 給「原檔不見了」的原因。
+  Future<void> _ensureUploadFits(LocalBookTask task) async {
+    final path = task.path;
+    if (task.extension == comicExtension) {
+      if (path == null || !await Directory(path).exists()) return;
+      for (final chapter in task.chapters) {
+        final chapterPath = LocalComicService.chapterPathIn(
+          path,
+          chapter.fingerprint,
+        );
+        if (chapterPath == null) continue;
+        final file = File(chapterPath);
+        if (!await file.exists()) continue;
+        if (await file.length() > TxtParser.maxFileBytes) {
+          AppLog.w('同步本地書：漫畫的一話超過上限，沒有上傳：${task.name}');
+          throw LocalBookSyncException(SyncLimits.uploadTooLargeMessage);
+        }
+      }
+      return;
+    }
+    if (path == null || !await File(path).exists()) return;
+    if (await File(path).length() > TxtParser.maxFileBytes) {
+      AppLog.w('同步本地書：原檔超過上限，沒有上傳：${task.name}');
+      throw LocalBookSyncException(SyncLimits.uploadTooLargeMessage);
+    }
+  }
 
   /// 上傳原檔與小紀錄，傳回小紀錄的時間。
   Future<int> _upload(LocalBookTask task) async {

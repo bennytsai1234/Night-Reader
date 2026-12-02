@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -55,6 +56,12 @@ class _FakeDrive implements HttpClientAdapter {
   /// 走邊收邊計數。
   final Map<String, int> sizes = {};
 
+  /// 下載這個檔名的檔案時改成串流回傳（測超限取消）。
+  String? streamingName;
+  int? streamingDeclaredLength;
+  List<Uint8List> streamingChunks = const [];
+  bool streamingCanceled = false;
+
   /// 開好、還沒送檔的上傳工作：更新的是哪個檔（新建時是 null）、檔名。
   final Map<String, ({String? id, String name})> sessions = {};
   var _nextId = 0;
@@ -100,6 +107,26 @@ class _FakeDrive implements HttpClientAdapter {
       if (file == null) return _json(404, {});
       if (forbidden.contains(file.name)) return _json(403, {});
       if (failure case (final status, final body)) return _json(status, body);
+      if (file.name == streamingName) {
+        final controller = StreamController<Uint8List>();
+        unawaited(
+          cancelFuture?.then((_) {
+            streamingCanceled = true;
+            controller.close();
+          }),
+        );
+        for (final chunk in streamingChunks) {
+          controller.add(chunk);
+        }
+        return ResponseBody(
+          controller.stream,
+          200,
+          headers: {
+            if (streamingDeclaredLength case final length?)
+              Headers.contentLengthHeader: ['$length'],
+          },
+        );
+      }
       final raw = blobs[uri.pathSegments.last];
       return ResponseBody.fromBytes(raw ?? utf8.encode(file.content), 200);
     }
@@ -283,6 +310,26 @@ void main() {
 
     await limited.writeBytes('book_ok.epub', Uint8List(8));
     expect(await limited.readBytes('book_ok.epub'), hasLength(8));
+  });
+
+  test('邊收邊計數超限時取消下載', () async {
+    drive.files['f0'] = (name: 'big.json', content: '', version: 1);
+    drive.streamingName = 'big.json';
+    drive.streamingChunks = [Uint8List(10), Uint8List(10)];
+    final limited = GoogleDriveSyncStore(
+      auth: auth,
+      account: 'me@example.com',
+      dio: Dio()..httpClientAdapter = drive,
+      maxDataFileBytes: 16,
+    );
+
+    await expectLater(
+      limited.read('big.json'),
+      throwsA(isA<SyncStoreException>()),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(drive.streamingCanceled, isTrue);
   });
 
   test('a book file larger than one plain upload goes up resumably, comes '
