@@ -32,15 +32,14 @@ class BookGroupDao extends DatabaseAccessor<AppDatabase>
     final rows = await getAll();
     var used = 0;
     for (final group in rows) {
-      if (group.groupId > 0) used |= group.groupId;
+      if (BookGroup.isUserGroupId(group.groupId)) used |= group.groupId;
     }
-    var id = 1;
-    while ((id & used) != 0) {
-      id <<= 1;
-      // 最高位留給正數；位元用完就不再新增。
-      if (id <= 0) return null;
+    // 64 個位元都能用，最高位那一組的編號是負數（同 Legado）。
+    for (var bit = 0; bit < 64; bit++) {
+      final id = 1 << bit;
+      if ((id & used) == 0) return id;
     }
-    return id;
+    return null;
   }
 
   /// 刪分組：分組歸屬從書上拿掉，書本身留著（同 Legado）。

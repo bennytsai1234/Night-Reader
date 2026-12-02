@@ -270,9 +270,7 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
     return (select(books)..where(
           (t) =>
               t.isInBookshelf.equals(true) &
-              t.group
-                  .bitwiseAnd(Variable<int>(groupId))
-                  .isBiggerThan(const Constant(0)),
+              t.group.bitwiseAnd(Variable<int>(groupId)).equals(0).not(),
         ))
         .get();
   }
@@ -317,9 +315,7 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   Future<void> removeGroupFromBooks(int groupId) async {
     final rows =
         await (select(books)..where(
-              (t) => t.group
-                  .bitwiseAnd(Variable<int>(groupId))
-                  .isBiggerThan(const Constant(0)),
+              (t) => t.group.bitwiseAnd(Variable<int>(groupId)).equals(0).not(),
             ))
             .get();
     if (rows.isEmpty) return;

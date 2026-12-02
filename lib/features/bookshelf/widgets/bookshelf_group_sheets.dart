@@ -56,11 +56,6 @@ class _ShelfGroupsSheet extends StatelessWidget {
       builder: (context, _) {
         return AppBottomSheet(
           title: '書架分組',
-          trailing: GlassIconButton(
-            icon: Icons.add_rounded,
-            tooltip: '新增分組',
-            onPressed: () => _createGroup(context, provider),
-          ),
           children: [
             GroupedSection(
               children: [

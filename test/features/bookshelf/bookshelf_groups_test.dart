@@ -107,6 +107,28 @@ void main() {
     expect(provider.shownBooks, hasLength(2));
   });
 
+  test('第 64 個分組（編號是負數的最高位）照常列出、篩選與刪除，固定分組不列', () async {
+    await setUpShelf([book('甲'), book('乙')]);
+    await groupDao.upsert(
+      BookGroup(groupId: BookGroup.idHighestBit, groupName: '第六十四組'),
+    );
+    await groupDao.upsert(
+      BookGroup(groupId: BookGroup.idLocal, groupName: '本地'),
+    );
+    await provider.loadBooks();
+    final last = provider.groups.single;
+    expect(last.groupName, '第六十四組');
+
+    await provider.setBookGroups({book('甲').bookUrl}, {last.groupId});
+    provider.setGroupFilter(last.groupId);
+    expect(provider.shownBooks.map((b) => b.name), ['甲']);
+    expect(await bookDao.getInGroup(last.groupId), hasLength(1));
+
+    await provider.deleteGroup(last);
+    expect((await bookDao.getByUrl(book('甲').bookUrl))!.group, 0);
+    expect(provider.shownBooks, hasLength(2));
+  });
+
   test('分組編號照 Legado 用位元：可同時在多組，也能全部移出', () async {
     await setUpShelf([book('甲')]);
     final first = (await provider.createGroup('武俠'))!;

@@ -184,7 +184,7 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     if (dao == null) return const [];
     return [
       for (final group in await dao.getAll())
-        if (group.groupId > 0) group,
+        if (BookGroup.isUserGroupId(group.groupId)) group,
     ];
   }
 
