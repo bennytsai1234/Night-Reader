@@ -8,6 +8,7 @@ import 'package:night_reader/core/source/chapter_content_kind.dart';
 
 import 'agent_loop.dart';
 import 'ai_chat_client.dart';
+import 'ai_repair_header.dart';
 import 'repair_pages.dart';
 import 'source_probe.dart';
 
@@ -148,7 +149,7 @@ String? aiChangeProblem(AiChange change) {
 /// 「User-Agent: …」，標頭沒送出、它看不出為什麼，繞了十二輪。
 bool _headerReadable(String header) {
   final text = header.trim();
-  if (text.isEmpty) return true;
+  if (text.isEmpty || text == aiRepairHeaderHidden) return true;
   final lower = text.toLowerCase();
   if (lower.startsWith('@js:') || lower.startsWith('<js>')) return true;
   try {
@@ -401,6 +402,17 @@ const Set<String> _keptFromOriginal = {
   'respondTime',
 };
 
+/// 送給 AI 的書源（[sourceForAi]）：標頭只給一般標頭的值，其他鍵的值遮掉
+/// （[aiRepairHeaderView]）。底本照原樣留著，AI 改過的書源從原本的還原
+/// （[restoreAiRepairHeader]）。
+Map<String, dynamic> sourceForAiShown(BookSource source) {
+  final json = sourceForAi(source);
+  if (json['header'] case final String header) {
+    json['header'] = aiRepairHeaderView(header);
+  }
+  return json;
+}
+
 Map<String, dynamic> _withoutEmpty(Map<String, dynamic> json) {
   final out = <String, dynamic>{};
   for (final MapEntry(:key, :value) in json.entries) {
@@ -425,7 +437,9 @@ BookSource candidateFrom(
   bool creating = false,
 }) {
   final base = BookSource.fromJson(original.toJson())..removeErrorComment();
-  final candidate = BookSource.fromJson(json);
+  final candidate = BookSource.fromJson(
+    restoreAiRepairHeader(original.header, json),
+  );
   if (candidate.isAggregateSource) {
     candidate.bookSourceType = original.bookSourceType;
   }
@@ -529,6 +543,7 @@ const String aiSourceRules =
 書源是 Legado 3.0（閱讀 App）格式的 JSON，夜讀照同樣的規則解析。
 - bookSourceType：0 小說（正文是成段文字）、1 有聲（正文是音訊網址）、2 漫畫（正文是圖片網址）。照抓到的正文判斷，不照名稱猜。規則裡用 book.type = … 逐本書設定類型的書源（聚合源，正文是哪一類看登入表單選的模式）不改類型。
   - 正文怎樣算抓到（試抓與校驗都照這個）：小說去掉圖片後至少 $chapterTextMinRunes 字，整章只有圖不算；漫畫至少一張圖；有聲至少一個網址。校驗也照抓到的正文改類型：去掉圖片與網址後至少 ${ChapterContentKind.novelMinRunes} 字是小說，至少 ${ChapterContentKind.comicMinImages} 張圖、不到 ${ChapterContentKind.comicMaxRunes} 字是漫畫，其他照書源原本的類型。
+- header 裡的值是「«已遮蔽»」時，那是夜讀遮掉的，不是原本的值：不要照抄回來，要改這個鍵就寫新的值。看得到值的一般標頭是 User-Agent、Referer、Accept 系列、Content-Type、Origin、X-Requested-With、Cache-Control、Pragma、Sec-Fetch-*、Sec-CH-UA*、Upgrade-Insecure-Requests、DNT，其他鍵的值遮掉（ADR 0054）。
 - 規則語法照 Legado：JSOUP Default（class.xxx.0@tag.a@href）、CSS（@css:）、XPath（//）、JSONPath（\$.）、正則替換（##正則##替換）、<js></js> 與 @js:、{{ }} 內嵌、@put／@get。一條規則只取一組 ##正則##替換：再接第三個 ## 是只換第一個，後面的段不會套用。@css: 只看整條規則最前面，拿掉之後才照 ||、&&、%% 分段，每一段都是 CSS，段中間再寫 @css: 會被當成選擇器的一部分。網址規則可以接 ,{"method":"POST","body":"...","charset":"gbk"}；接 "webView":true 時夜讀在看不到的瀏覽器裡開這一頁，網頁載完等 1 秒、拿到網頁的程式跑完後的樣子，"webViewDelayTime":毫秒 再多等。
 - 目錄或一章正文分成好幾頁時，用 ruleToc.nextTocUrl、ruleContent.nextContentUrl 寫抓「下一頁」網址的規則（例如 a#next@href），夜讀照它一頁一頁抓下去、接成完整的目錄或一章。
 - 規則 JS 裡可用（同 Legado）：變數 result、baseUrl、book、source；key、page 只有網址規則（searchUrl、exploreUrl 這類）的 JS 有，解析規則（bookList 這類）的 JS 沒有。
@@ -849,7 +864,7 @@ String aiRepairClipboardPrompt({
 
 String _situation(BookSource source, String checkResult, String probe) =>
     '# 書源\n```json\n'
-    '${const JsonEncoder.withIndent('  ').convert(sourceForAi(source))}\n```\n\n'
+    '${const JsonEncoder.withIndent('  ').convert(sourceForAiShown(source))}\n```\n\n'
     // 改了搜尋規則、發現頁跟著壞，原本要等交件被退才知道（2026-11-12、13
     // 涨姿势三次都是這樣）。
     '${_exploreBorrowsSearch(source) ? '$aiRepairExploreBorrowsSearch\n\n' : ''}'

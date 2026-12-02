@@ -272,9 +272,9 @@ void recordRequestUrl(
   );
 }
 
-/// 送出的標頭寫成一行。Cookie 只寫名稱、Authorization 這類只寫有送：值可能
-/// 是網站的登入狀態（ADR 0054 不送 Cookie）；看得出「有沒有送出去」就夠。
-/// 沒有標頭是 null。
+/// 送出的標頭寫成一行。Cookie 只寫名稱，其他鍵照書源標頭的白名單
+/// （[isPlainHeader]）只寫有送、不列值：值可能是網站的登入狀態
+/// （ADR 0054 不送 Cookie）；看得出「有沒有送出去」就夠。沒有標頭是 null。
 String? _sentHeaders(Map<String, dynamic> headers) {
   final parts = <String>[];
   for (final MapEntry(:key, :value) in headers.entries) {
@@ -289,20 +289,14 @@ String? _sentHeaders(Map<String, dynamic> headers) {
             cookie,
       ];
       parts.add('Cookie（${names.join('、')}）');
-    } else if (_hiddenHeaders.contains(name)) {
-      parts.add('$key（有送，值不列）');
-    } else {
+    } else if (isPlainHeader(name)) {
       parts.add('$key: $text');
+    } else {
+      parts.add('$key（有送，值不列）');
     }
   }
   return parts.isEmpty ? null : parts.join('；');
 }
-
-const Set<String> _hiddenHeaders = {
-  'authorization',
-  'proxy-authorization',
-  'x-api-key',
-};
 
 /// 送出的內容寫成一行，最長 [_sentBodyLength] 字；沒有內容是 null。
 String? _sentBody(Object? body) {

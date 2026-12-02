@@ -104,6 +104,9 @@ class _Library implements AiFindLibrary {
     );
   }
 
+  /// 發現頁有幾個分類（測一次給太多字時截短）。
+  int exploreCategoryCount = 2;
+
   @override
   Future<List<AiFindExploreSource>> exploreSources() async => [
     (url: 'https://a.test', name: 'A 站', kind: BookSourceKind.novel),
@@ -113,7 +116,14 @@ class _Library implements AiFindLibrary {
   Future<List<String>> exploreCategories(
     AiFindExploreSource source,
     CancelToken cancelToken,
-  ) async => ['月票榜', '完結'];
+  ) async => [
+    for (var i = 0; i < exploreCategoryCount; i++)
+      switch (i) {
+        0 => '月票榜',
+        1 => '完結',
+        _ => '分類$i',
+      },
+  ];
 
   @override
   Future<List<SearchBook>> exploreBooks(
@@ -143,22 +153,42 @@ class _Library implements AiFindLibrary {
   /// 書架那本的簡介（沒給時是固定的一句）。
   String? shelfIntro;
 
+  /// 書架有幾本（測一次給太多字時截短）。
+  int shelfCount = 1;
+
   @override
   Future<List<AiFindShelfEntry>> shelf() async => [
-    (
-      name: shelfBook?.name ?? '詭秘之主',
-      author: shelfBook?.author ?? '烏賊',
-      kind: BookSourceKind.novel,
-      onShelf: true,
-      local: false,
-      readSeconds: 7200,
-      chapter: '第100章',
-      chapterIndex: 100,
-      chapterTotal: 1400,
-      category: shelfBook == null ? null : '都市,後宮',
-      intro: shelfBook == null ? null : shelfIntro ?? '穿越後的豔遇人生',
-      book: shelfBook,
-    ),
+    for (var i = 0; i < shelfCount; i++)
+      if (i == 0)
+        (
+          name: shelfBook?.name ?? '詭秘之主',
+          author: shelfBook?.author ?? '烏賊',
+          kind: BookSourceKind.novel,
+          onShelf: true,
+          local: false,
+          readSeconds: 7200,
+          chapter: '第100章',
+          chapterIndex: 100,
+          chapterTotal: 1400,
+          category: shelfBook == null ? null : '都市,後宮',
+          intro: shelfBook == null ? null : shelfIntro ?? '穿越後的豔遇人生',
+          book: shelfBook,
+        )
+      else
+        (
+          name: '書架上的書 $i',
+          author: '作者 $i',
+          kind: BookSourceKind.novel,
+          onShelf: true,
+          local: false,
+          readSeconds: 0,
+          chapter: null,
+          chapterIndex: null,
+          chapterTotal: null,
+          category: null,
+          intro: null,
+          book: null,
+        ),
   ];
 }
 
@@ -1094,6 +1124,219 @@ void main() {
         expect(properties.keys, contains(name), reason: tool.name);
       }
     }
+  });
+
+  group('limits', () {
+    test('one reply runs at most 10 tool calls; the rest are told they did '
+        'not run and are not counted as bad commands', () async {
+      final keywords = [for (var i = 1; i <= 12; i++) '關鍵字$i'];
+      final library = _Library({
+        for (final keyword in keywords) keyword: [_book('書$keyword')],
+      });
+      final ai = _Ai([
+        _calls([
+          for (final keyword in keywords) ('search', {'keyword': keyword}),
+        ]),
+        _calls([
+          ('submit', {'books': [], 'summary': '交'}),
+        ]),
+      ]);
+      final find = session(library, ai);
+      await find.start();
+
+      expect(library.calls, hasLength(aiFindMaxToolCallsPerReply));
+      final results = ai.toolResults(2);
+      expect(results, hasLength(12));
+      expect(results.take(10), everyElement(contains('共 1 本')));
+      expect(results.skip(10), everyElement(contains('這一輪最多 10 個呼叫，這項沒有執行')));
+      expect(
+        find.stats!.toolCalls,
+        aiFindMaxToolCallsPerReply + 1,
+        reason: '十個執行的加上下一輪的交出',
+      );
+      expect(find.stats!.badCommands, 0);
+    });
+
+    test(
+      'a nearly used read budget adds a reminder with the characters left',
+      () async {
+        final library = _Library({
+          '穿越': [_book('獵魔人')],
+        });
+        final ai = _Ai([
+          _calls([
+            ('search', {'keyword': '穿越'}),
+          ]),
+          _calls([
+            ('submit', {'books': [], 'summary': '交'}),
+          ]),
+        ]);
+        final find = session(library, ai);
+        find.readChars = aiFindReadBudget - aiFindReadWarnLeft - 10;
+        await find.start();
+
+        expect(ai.toolResults(2).single, contains('還剩約'));
+      },
+    );
+
+    test('at the read budget no more reading runs; a submit without the deep '
+        'checks is still accepted', () async {
+      final library = _Library({
+        '穿越': [_book('獵魔人')],
+      });
+      final ai = _Ai([
+        _calls([
+          ('search', {'keyword': '穿越'}),
+        ]),
+        _calls([
+          ('detail', {'book': 'b1'}),
+        ]),
+        _calls([
+          (
+            'submit',
+            {
+              'books': [
+                {'book': 'b1', 'reason': '穿越'},
+              ],
+              'summary': '照看過的書交',
+            },
+          ),
+        ]),
+      ]);
+      final find = session(library, ai, depth: AiFindDepth.deep);
+      find.readChars = aiFindReadBudget - 1;
+      await find.start();
+
+      expect(ai.toolResults(2).single, contains('讀取額度用完了'));
+      expect(ai.toolResults(3).single, contains('不能再讀'));
+      expect(library.calls.where((call) => call.startsWith('detail')), isEmpty);
+      expect(find.outcome, AiFindOutcome.found);
+      expect(find.picks.single.book.name, '獵魔人');
+    });
+
+    test('a huge detail intro, explore list and shelf are cut to one call\'s '
+        'length', () async {
+      final library =
+          _Library({
+              '穿越': [_book('獵魔人')],
+            })
+            ..detailIntro = '介' * (aiFindDetailIntroLength + 500)
+            ..exploreCategoryCount = 1000
+            ..shelfCount = 1000;
+      final ai = _Ai([
+        _calls([
+          ('search', {'keyword': '穿越'}),
+          ('shelf', {}),
+        ]),
+        _calls([
+          ('explore', {'source': 's1'}),
+          ('detail', {'book': 'b1'}),
+        ]),
+        _calls([
+          ('submit', {'books': [], 'summary': '交'}),
+        ]),
+      ]);
+      final find = session(library, ai);
+      await find.start();
+
+      final first = ai.toolResults(2);
+      expect(
+        first.firstWhere((text) => text.contains('# 書架')).length,
+        lessThan(aiFindShelfLength + 200),
+      );
+      final second = ai.toolResults(3);
+      expect(
+        second.firstWhere((text) => text.contains('的分類')).length,
+        lessThan(aiFindExploreLength + 200),
+      );
+      expect(
+        second.firstWhere((text) => text.contains('的詳情')).length,
+        lessThan(aiFindDetailIntroLength + 500),
+      );
+    });
+
+    test(
+      'the read count is saved with the paused find and resumed from it',
+      () async {
+        final library = _Library({
+          '穿越': [_book('獵魔人')],
+        });
+        final ai = _Ai([
+          _calls([
+            ('search', {'keyword': '穿越'}),
+          ]),
+          _calls([
+            ('submit', {'books': [], 'summary': '交'}),
+          ]),
+        ]);
+        final find = session(library, ai);
+        find.readChars = 1234;
+        final saved = <String>[];
+        find.onCheckpoint = saved.add;
+        await find.start();
+
+        int count(String progress) =>
+            ((jsonDecode(progress) as Map)['agent'] as Map)['readChars'] as int;
+        expect(count(saved[0]), 1234);
+        final afterSearch = count(saved[1]);
+        expect(afterSearch, greaterThan(1234));
+
+        final resumed = AiFindSession.restore(
+          saved[1],
+          library: library,
+          ask: _Ai([
+            _calls([
+              ('submit', {'books': [], 'summary': '交'}),
+            ]),
+          ]).call,
+          log: AiRepairLog.find(
+            description: '爽文、穿越',
+            directory: () async => logs,
+          ),
+        );
+        sessions.add(resumed);
+        await resumed.start();
+        expect(resumed.readChars, afterSearch);
+        expect(resumed.outcome, AiFindOutcome.found);
+      },
+    );
+
+    test('a save from before the read count resumes from 0', () async {
+      final ai = _Ai([
+        _calls([('shelf', {})]),
+        _calls([
+          ('submit', {'books': [], 'summary': '交'}),
+        ]),
+      ]);
+      final full = session(_Library({}), ai);
+      final saved = <String>[];
+      full.onCheckpoint = saved.add;
+      await full.start();
+
+      final json = jsonDecode(saved.first) as Map<String, Object?>;
+      final agent = {...json['agent']! as Map<String, Object?>}
+        ..remove('readChars');
+      final next = _Ai([
+        _calls([('shelf', {})]),
+        _calls([
+          ('submit', {'books': [], 'summary': '交'}),
+        ]),
+      ]);
+      final resumed = AiFindSession.restore(
+        jsonEncode({...json, 'agent': agent}),
+        library: _Library({}),
+        ask: next.call,
+        log: AiRepairLog.find(
+          description: '爽文、穿越',
+          directory: () async => logs,
+        ),
+      );
+      sessions.add(resumed);
+      await resumed.start();
+
+      expect(resumed.outcome, AiFindOutcome.found);
+      expect(resumed.readChars, greaterThan(0), reason: '舊存檔當 0，接著加書架的字');
+    });
   });
 
   group('pause and resume', () {
