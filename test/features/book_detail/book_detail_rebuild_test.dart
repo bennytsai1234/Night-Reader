@@ -1,0 +1,188 @@
+// 書籍詳情在資料更新時只重建畫面上真的跟著變的那一塊（ADR 0037）：從閱讀
+// 器回來只有目前這章與底部膠囊會換，目錄搜尋只換目錄，頁首與簡介不動。
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/features/book_detail/book_detail_page.dart';
+import 'package:night_reader/features/book_detail/book_detail_provider.dart';
+import 'package:night_reader/features/book_detail/widgets/book_info_header.dart';
+import 'package:night_reader/features/book_detail/widgets/book_info_intro.dart';
+import 'package:night_reader/features/book_detail/widgets/book_toc_chapter_row.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:provider/provider.dart';
+
+/// 詳情讀的書：可以換成閱讀器寫回來的那一份。
+class _StoredBookDao extends Fake implements BookDao {
+  _StoredBookDao(this.stored);
+
+  Book stored;
+
+  @override
+  Future<Book?> getByUrl(String url) async => stored;
+
+  @override
+  Future<void> upsert(Book book) async {}
+
+  @override
+  Future<void> saveCover(Book book) async {}
+
+  @override
+  Future<void> saveStoredCover(Book book) async {}
+}
+
+/// 每次都回一份新的清單：資料庫重讀本來就會換 List 實例，內容一樣。
+class _StoredChapterDao extends Fake implements ChapterDao {
+  _StoredChapterDao(this._chapters);
+
+  final List<BookChapter> _chapters;
+
+  @override
+  Future<List<BookChapter>> getByBook(String bookUrl) async =>
+      List<BookChapter>.of(_chapters);
+}
+
+class _NoSourceDao extends Fake implements BookSourceDao {
+  @override
+  Future<BookSource?> getByUrl(String url) async => null;
+}
+
+void main() {
+  const bookUrl = 'https://s.example/book/1';
+  const chapterCount = 40;
+
+  late _StoredBookDao bookDao;
+
+  Book bookWith() => Book(
+    bookUrl: bookUrl,
+    origin: 'https://s.example',
+    originName: '測試書源',
+    name: '夜讀測試書',
+    author: '某作者',
+    chapterIndex: 3,
+    durChapterTitle: '第4章',
+    charOffset: 10,
+    durChapterTime: 1,
+    totalChapterNum: chapterCount,
+  )..isInBookshelf = true;
+
+  void register<T extends Object>(T instance) {
+    final getIt = GetIt.instance;
+    if (getIt.isRegistered<T>()) getIt.unregister<T>();
+    getIt.registerSingleton<T>(instance);
+  }
+
+  /// 開詳情、等載入完成，回傳這一頁的 Provider。
+  Future<BookDetailProvider> pumpDetail(WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    bookDao = _StoredBookDao(bookWith());
+    register<BookDao>(bookDao);
+    register<ChapterDao>(
+      _StoredChapterDao([
+        for (var i = 0; i < chapterCount; i++)
+          BookChapter(
+            url: '$bookUrl/$i',
+            title: '第${i + 1}章',
+            bookUrl: bookUrl,
+            index: i,
+          ),
+      ]),
+    );
+    register<BookSourceDao>(_NoSourceDao());
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: BookDetailPage(book: bookDao.stored),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return Provider.of<BookDetailProvider>(
+      tester.element(find.byType(BookInfoHeader)),
+      listen: false,
+    );
+  }
+
+  /// 記下安裝之後重建的元件（觸發後才掛上，觸發前的不算）。
+  List<Widget> recordRebuilds() {
+    final rebuilt = <Widget>[];
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) => rebuilt.add(element.widget);
+    addTearDown(() => debugOnRebuildDirtyWidget = previous);
+    return rebuilt;
+  }
+
+  testWidgets('回到詳情只有進度變時，目錄列與頁首不重建', (tester) async {
+    final provider = await pumpDetail(tester);
+    final rebuilt = recordRebuilds();
+
+    // 閱讀器只寫了進度：章節沒變，目前這章也沒換。
+    bookDao.stored = bookDao.stored.copyWith(charOffset: 42);
+    await provider.reloadAfterReading();
+    await tester.pump();
+
+    expect(rebuilt, isNotEmpty, reason: '量測有接上');
+    expect(rebuilt.whereType<BookTocChapterRow>(), isEmpty);
+    expect(rebuilt.whereType<BookInfoHeader>(), isEmpty);
+    expect(rebuilt.whereType<GlassNavHeader>(), isEmpty);
+    expect(rebuilt.whereType<BookInfoIntro>(), isEmpty);
+    expect(rebuilt.whereType<BookInfoDetails>(), isEmpty);
+
+    // 閱讀器讀到另一章：只有新舊兩列的「目前」標記換，目錄與頁首不動。
+    bookDao.stored = bookDao.stored.copyWith(
+      chapterIndex: 7,
+      durChapterTitle: '第8章',
+    );
+    await provider.reloadAfterReading();
+    await tester.pump();
+
+    final rows = rebuilt.whereType<BookTocChapterRow>().toList();
+    expect(rows, hasLength(2), reason: '只有新舊兩列換了目前標記');
+    expect(rebuilt.whereType<BookInfoHeader>(), isEmpty);
+    expect(rebuilt.whereType<GlassNavHeader>(), isEmpty);
+    expect(
+      {for (final row in rows) row.title: row.isCurrent},
+      {'第4章': false, '第8章': true},
+    );
+    debugOnRebuildDirtyWidget = null;
+  });
+
+  testWidgets('閱讀器就地換了章名，回到詳情目錄跟著換', (tester) async {
+    final provider = await pumpDetail(tester);
+
+    // 閱讀器和詳情共用章節物件，抓正文時直接換上正文頁給的章名。
+    provider.filteredChapters.first.title = '第1章 新章名';
+    await provider.reloadAfterReading();
+    await tester.pump();
+
+    expect(find.text('第1章 新章名'), findsOneWidget);
+  });
+
+  testWidgets('目錄搜尋只換目錄，頁首與簡介不重建', (tester) async {
+    final provider = await pumpDetail(tester);
+    final rebuilt = recordRebuilds();
+
+    provider.setSearchQuery('第1');
+    await tester.pump(const Duration(milliseconds: 350));
+
+    expect(find.text('搜尋結果（11/40 章）'), findsOneWidget);
+    expect(rebuilt.whereType<BookTocChapterRow>(), isNotEmpty);
+    expect(rebuilt.whereType<BookInfoHeader>(), isEmpty);
+    expect(rebuilt.whereType<GlassNavHeader>(), isEmpty);
+    expect(rebuilt.whereType<BookInfoIntro>(), isEmpty);
+    expect(rebuilt.whereType<BookInfoDetails>(), isEmpty);
+    debugOnRebuildDirtyWidget = null;
+
+    provider.clearTocSearch();
+    await tester.pumpAndSettle();
+  });
+}
