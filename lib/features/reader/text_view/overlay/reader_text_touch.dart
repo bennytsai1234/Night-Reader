@@ -55,6 +55,10 @@ final class ReaderTextTouch {
   final SelectionService selection = SelectionService();
   final WordSegmenter _wordSegmenter = const WordSegmenter();
 
+  /// 長按先選一個字，斷詞在這段時間內回來才擴成詞；等太久就停在單字，
+  /// 不讓反白跟著斷詞一起等。
+  static const Duration _wordTimeout = Duration(milliseconds: 300);
+
   /// 每次長按或取消都換號；選詞要等原生斷詞回來，期間若已取消或又長按
   /// 別處，舊結果作廢。
   int _selectionRequest = 0;
@@ -194,32 +198,49 @@ final class ReaderTextTouch {
       selection.clear();
       return;
     }
+    if (!_mounted() || !_selectionAllowed()) return;
     unawaited(Feedback.forLongPress(_context()));
     final epoch = _pipeline().epoch;
     final paragraphText = hit.blocks.displayText.substring(
       hit.paragraph.start,
       hit.paragraph.end,
     );
-    final word = await _wordSegmenter.wordAt(
-      paragraphText,
-      hit.offset - hit.paragraph.start,
+    final localOffset = hit.offset - hit.paragraph.start;
+    // 先反白長按的那個字：斷詞要過一次原生呼叫，回來前不能完全沒有回饋。
+    final character = WordSegmenter.characterAt(paragraphText, localOffset);
+    final base = ReaderTextSelection(
+      blocks: hit.blocks,
+      epoch: epoch,
+      range: ChapterTextRange(
+        hit.paragraph.start + character.start,
+        hit.paragraph.start + character.end,
+      ),
     );
+    selection.select(base);
+    final ChapterTextRange word;
+    try {
+      word = await _wordSegmenter
+          .wordAt(paragraphText, localOffset)
+          .timeout(_wordTimeout);
+    } on TimeoutException {
+      return;
+    }
     if (!_mounted() ||
         request != _selectionRequest ||
         !_selectionAllowed() ||
         epoch != _pipeline().epoch ||
-        !identical(_pipeline().blocksOf(hit.blocks.chapterIndex), hit.blocks)) {
+        !identical(_pipeline().blocksOf(hit.blocks.chapterIndex), hit.blocks) ||
+        !identical(selection.selection, base) ||
+        selection.dragging) {
       return;
     }
+    final range = ChapterTextRange(
+      hit.paragraph.start + word.start,
+      hit.paragraph.start + word.end,
+    );
+    if (range == base.range) return;
     selection.select(
-      ReaderTextSelection(
-        blocks: hit.blocks,
-        epoch: epoch,
-        range: ChapterTextRange(
-          hit.paragraph.start + word.start,
-          hit.paragraph.start + word.end,
-        ),
-      ),
+      ReaderTextSelection(blocks: hit.blocks, epoch: epoch, range: range),
     );
   }
 
