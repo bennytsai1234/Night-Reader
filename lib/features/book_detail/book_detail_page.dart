@@ -517,11 +517,13 @@ class _BookDetailPageState extends State<BookDetailPage> {
               toggle: true,
               enabled: onlineShelfBook,
             ),
+            // 文字書與漫畫在書架上整本自動下載（ADR 0008），只有有聲書的音訊
+            // 要自己選範圍下載（ADR 0055）。
             GlassMenuItem(
               value: _MenuAction.download,
-              label: '預下載章節',
+              label: '下載音訊',
               icon: Icons.download_rounded,
-              enabled: !provider.book.isLocal,
+              enabled: provider.book.bookKind == BookSourceKind.audio,
             ),
             const GlassMenuItem(
               value: _MenuAction.changeCover,
@@ -746,31 +748,31 @@ class _BookDetailPageState extends State<BookDetailPage> {
   ) async {
     final choice = await showAppActionSheet<String>(
       context: context,
-      title: '預下載章節',
+      title: '下載音訊',
       actions: const [
         AppSheetAction(
-          label: '從目前章節起下載到結尾',
+          label: '從這一集起下載到結尾',
           value: 'from_current',
           icon: Icons.vertical_align_bottom_outlined,
         ),
         AppSheetAction(
-          label: '從目前章節起下載後 10 章',
+          label: '從這一集起下載後 10 集',
           value: 'next_10',
           icon: Icons.keyboard_arrow_down_outlined,
         ),
         AppSheetAction(
-          label: '從目前章節起下載後 50 章',
+          label: '從這一集起下載後 50 集',
           value: 'next_50',
           icon: Icons.keyboard_double_arrow_down_outlined,
         ),
-        // 已下載的章會跳過，所以不另放「下載全部未下載章節」。
+        // 已下載的集會跳過，所以不另放「下載全部未下載的」。
         AppSheetAction(
-          label: '下載全書',
+          label: '下載全部',
           value: 'all',
           icon: Icons.library_books_outlined,
         ),
         AppSheetAction(
-          label: '指定章節範圍',
+          label: '指定範圍',
           value: 'range',
           icon: Icons.tune_outlined,
         ),
@@ -855,12 +857,12 @@ class _BookDetailPageState extends State<BookDetailPage> {
         content: AlertGroupedCard(
           rows: [
             GroupedTextFieldRow(
-              label: '起始章節',
+              label: '從第幾集',
               controller: fields[0],
               keyboardType: TextInputType.number,
             ),
             GroupedTextFieldRow(
-              label: '結束章節',
+              label: '到第幾集',
               controller: fields[1],
               keyboardType: TextInputType.number,
             ),
@@ -881,7 +883,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
               endValue == null ||
               startValue <= 0 ||
               endValue < startValue) {
-            setDialogState(() => errorMessage = '請輸入有效章節範圍');
+            setDialogState(() => errorMessage = '請輸入有效的集數範圍');
             return;
           }
           Navigator.pop(ctx);
