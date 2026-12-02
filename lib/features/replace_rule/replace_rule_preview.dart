@@ -1,3 +1,4 @@
+import 'package:flutter_js/flutter_js.dart' show QuickJsRuntime2;
 import 'package:night_reader/core/engine/js/replacement_js.dart';
 
 import 'dart:async';
@@ -145,6 +146,9 @@ class _PreviewRun {
 
 /// [variants] 是每條規則要比的寫法（[ReplaceRuleScript.matchVariants]）。
 void _previewMain((SendPort, List<List<ReplaceRule>>, String) args) {
+  // 規則逾時時這個 isolate 被立刻結束：不裝 QuickJS 回頭呼叫 Dart 的中斷
+  // 處理，不然結束時整個 App 中止（[QuickJsRuntime2.interruptible]）。
+  QuickJsRuntime2.interruptible = false;
   final (reply, variants, input) = args;
   var text = input;
   for (var i = 0; i < variants.length; i++) {

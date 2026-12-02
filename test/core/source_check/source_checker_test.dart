@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter_js/flutter_js.dart' show JsInterruptFlag;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/constant/source_type.dart';
+import 'package:night_reader/core/engine/js/js_engine.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -15,6 +17,8 @@ import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/source_check/source_checker.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
+
+import '../../test_helper.dart';
 
 const _readable = '這是一段足夠長的正文內容，用來確認校驗會把它當成可以閱讀的章節。';
 
@@ -162,6 +166,7 @@ Future<(SourceCheckIsolateResult, BookSource)> _check(
 }
 
 void main() {
+  setupTestDI();
   test('a source that searches, opens and reads is healthy', () async {
     final (result, checked) = await _check(_FakeBookSourceService());
 
@@ -343,6 +348,43 @@ void main() {
         contains('搜尋「我的」檢查超時：超過 1 秒（校驗設定的時限）'),
       );
     },
+  );
+
+  // #693：校驗等多久，書源程式就跑多久；跑不完是書源程式的問題，不是網站慢。
+  test(
+    'a rule program running past the stage is too long, not a timeout',
+    () async {
+      const quick = IsolateCheckConfig(
+        keyword: '我的',
+        timeoutSeconds: 1,
+        checkSearch: true,
+        checkDiscovery: false,
+        checkInfo: true,
+        checkCategory: true,
+        checkContent: true,
+      );
+      final (result, checked) = await _check(
+        _FakeBookSourceService(
+          search: () async {
+            final engine = JsEngine();
+            try {
+              engine.evaluate('while (true) {} 1');
+            } finally {
+              engine.dispose();
+            }
+            return const <SearchBook>[];
+          },
+        ),
+        config: quick,
+      );
+
+      expect(checked.isQuarantined, isTrue);
+      expect(result.message, contains('書源程式執行太久'));
+      expect(result.message, isNot(contains('超時')));
+    },
+    skip:
+        quickJsUnavailableReason() ??
+        (JsInterruptFlag.supported ? null : '這個平台停不下正在跑的 JS'),
   );
 
   test('a rule asking for web verification only marks the source', () async {
@@ -987,6 +1029,22 @@ void main() {
       expect(checked.groupTags, contains(tocBrokenSourceGroupTag));
       expect(checked.isQuarantined, isTrue);
       expect(service.tocRequests, ['第一本', '第二本']);
+    });
+
+    // #693：再試一次、換一本書，書源程式一樣跑不完。
+    test('a rule that runs too long is not a reason to try another', () async {
+      final service = _FakeBookSourceService(
+        search: () async => twoBooks,
+        chapters: (_) async => throw ParsingException(
+          '解析目錄失敗',
+          originalError: RuleJsResourceLimitException(RuleJsLimit.time),
+        ),
+      );
+      final (result, checked) = await _check(service);
+
+      expect(checked.isQuarantined, isTrue);
+      expect(result.message, contains('書源程式執行太久'));
+      expect(service.tocRequests, ['第一本']);
     });
 
     test('a book needing login is not a reason to try another', () async {

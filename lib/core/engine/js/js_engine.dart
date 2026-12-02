@@ -58,13 +58,20 @@ class JsEngine {
   }
 
   /// QuickJS 的記憶體上限（iOS 的 JavaScriptCore 用系統自己的，沒有上限）。
-  /// 圖片解密把整張圖以 JS 陣列交給規則，量到一張 MiB 級的圖要用掉約
-  /// 百倍的記憶體（見 `test/core/engine/rule_js_limits_test.dart`）；照 issue
-  /// 的量級取 256 MiB，條漫的長圖也解得開。
+  /// 圖片解密把整張圖以 JS 陣列交給規則：2026-12-02 在 Linux 量到解一張
+  /// 1 MiB 的圖（逐位元組運算或 AES）要 18～20 MiB，約圖的 20 倍。照 issue
+  /// 的量級取 256 MiB：8 MiB 的圖解得開（漫畫一張圖多在 2 MiB 內，條漫長圖
+  /// 也少見超過 5 MiB），見 `test/core/engine/rule_js_limits_test.dart`。
   static const int defaultMemoryLimit = 256 * 1024 * 1024;
 
   @visibleForTesting
   static int memoryLimit = defaultMemoryLimit;
+
+  /// 交給規則的值（[_injectContext]）解析時，每個字最多要用掉多少記憶體：
+  /// 圖片的數字陣列一個位元組約 3.6 個字、要 20 位元組，約 5.5 倍，取 7。
+  /// 超過 [memoryLimit] 除以它的不交給 QuickJS 解析：256 MiB 時約是
+  /// 10 MiB 的圖。
+  static const int _bytesPerLiteralChar = 7;
 
   /// 建起 JS 環境。建不起來時（測試環境沒有函式庫）[evaluate] 回傳模擬結果。
   void _start() {
@@ -162,6 +169,11 @@ class JsEngine {
       }
       return _decodeContextValue(_runtime!.dartValueOf(result));
     } on RuleJsResourceLimitException {
+      _broken = true;
+      rethrow;
+    } on RuleJsStageTimeoutException {
+      // 等網站等過了這一段工作的時間（[RuleJsBudget.waitTimedOut]），規則
+      // 同樣被中途停下。
       _broken = true;
       rethrow;
     } finally {
@@ -284,6 +296,7 @@ class JsEngine {
         _resolvedJsLibCache[trimmed] = content;
         return content;
       } catch (e) {
+        if (BlockingCall.mustPropagate(e)) rethrow;
         AppLog.e('JsEngine source jsLib fetch error ($trimmed): $e');
         throw RuleJsException('書源程式庫（jsLib）下載失敗：$trimmed');
       }
@@ -439,8 +452,23 @@ globalThis.__lrStartedRule = -1;
       }
     });
     if (statements.isEmpty) return;
-    final batch = _runtime!.evaluate(statements.join('\n'));
+    final script = statements.join('\n');
+    // 交給規則的值寫成 JS 字面值給 QuickJS 解析（圖片解密的整張圖是一個
+    // 數字陣列）。解析到一半用光記憶體時 QuickJS 有時直接讓整個程序當掉，
+    // 所以太大的先在這裡擋下，不交給它。
+    if (memoryLimit > 0 &&
+        script.length > memoryLimit ~/ _bytesPerLiteralChar) {
+      RuleJsBudget.exceedCurrent(RuleJsLimit.memory);
+    }
+    final batch = _runtime!.evaluate(script);
     if (!batch.isError) return;
+    // 用光記憶體的 runtime 不再碰（逐句再寫一次就是再解析一次）。很大的
+    // 一段失敗也一樣：解析時用光記憶體，QuickJS 有時回報成語法錯誤。
+    if (_outOfMemory(batch) ||
+        (memoryLimit > 0 &&
+            script.length > memoryLimit ~/ (_bytesPerLiteralChar * 4))) {
+      RuleJsBudget.exceedCurrent(RuleJsLimit.memory);
+    }
     // 合成的腳本中途出錯時，後面的變數會停在上一次執行的值；共用引擎時
     // 那是上一章的。逐句再寫一次，壞掉的那句不影響其他。
     AppLog.w('JS 脈絡注入失敗，改逐項寫入：${batch.stringResult}');

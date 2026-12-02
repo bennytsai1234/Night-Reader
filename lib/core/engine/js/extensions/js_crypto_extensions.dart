@@ -1,12 +1,22 @@
 import 'dart:math';
-import 'dart:io' show ZLibDecoder, gzip;
 import 'dart:convert';
 
 import 'package:convert/convert.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:uuid/uuid.dart';
 
 import '../js_extensions.dart';
 import '../js_encode_utils.dart';
+import '../rule_js_budget.dart';
+import 'capped_inflate.dart';
+
+/// 規則一次最多要幾個隨機位元組。IV、金鑰都在 64 個以內，取 1 MiB。
+const int maxRandomBytes = 1 << 20;
+
+/// 規則解壓（`Inflater`、`GZIPInputStream`）一次最多解出多少：解出的位元組
+/// 以 JS 陣列交回，一個位元組在 JS 裡約 20 位元組（見 `JsEngine.memoryLimit`），
+/// 超過這個量 JS 那邊也放不下。網站壓縮過的回應解開多在 1 MiB 內，取 16 MiB。
+const int maxInflatedBytes = 16 << 20;
 
 extension JsCryptoExtensions on JsExtensions {
   void injectCryptoExtensions() {
@@ -42,10 +52,16 @@ extension JsCryptoExtensions on JsExtensions {
     });
 
     // 加密沒給 IV、沒給金鑰時照 Java／Hutool 用隨機的；java.security.SecureRandom
-    // 也用它。
+    // 也用它。要太多時記下規則用掉太多記憶體（[RuleJsBudget.stopCurrent]）、
+    // 傳回空的：onMessage 的錯誤不能丟過橋（JavaScriptCore 接不住），規則
+    // 結束時照樣失敗。
     runtime.onMessage('_randomBytes', (dynamic args) {
       final random = Random.secure();
       final count = args is num ? args.toInt() : int.parse(args.toString());
+      if (count > maxRandomBytes) {
+        RuleJsBudget.stopCurrent(RuleJsLimit.memory);
+        return '[]';
+      }
       return jsonEncode(List.generate(count, (_) => random.nextInt(256)));
     });
 
@@ -211,7 +227,7 @@ extension JsCryptoExtensions on JsExtensions {
       final payload = args as List;
       final bytes = List<int>.from(payload[0] as List);
       final raw = payload.length > 1 && payload[1] == true;
-      return jsonEncode(ZLibDecoder(raw: raw).convert(bytes));
+      return _inflated(bytes, raw: raw);
     });
     runtime.onMessage('_gunzipBytes', (dynamic args) {
       final payload = args;
@@ -220,9 +236,20 @@ extension JsCryptoExtensions on JsExtensions {
           ? payload
           : (payload is List ? payload.first : payload);
       final bytes = List<int>.from(bytesSource as List);
-      return jsonEncode(gzip.decode(bytes));
+      return _inflated(bytes, raw: false);
     });
   }
+}
+
+/// 解開 [bytes]（[inflateCapped]），傳回 JSON 陣列；解出超過
+/// [maxInflatedBytes] 時記下規則用掉太多記憶體、傳回空陣列。
+String _inflated(List<int> bytes, {required bool raw}) {
+  final out = inflateCapped(bytes, raw: raw, limit: maxInflatedBytes);
+  if (out == null) {
+    RuleJsBudget.stopCurrent(RuleJsLimit.memory);
+    return '[]';
+  }
+  return jsonEncode(out);
 }
 
 /// base64 呼叫的 `{d, f, c}`：資料、Android Base64 flags、字元編碼。

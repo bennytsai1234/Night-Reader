@@ -1,3 +1,4 @@
+import 'package:flutter_js/flutter_js.dart' show QuickJsRuntime2;
 import 'package:night_reader/core/engine/js/replacement_js.dart';
 
 import 'dart:async';
@@ -1435,6 +1436,9 @@ class ReaderContentTransformWorker {
   }
 
   static void _workerMain(SendPort replyPort) {
+    // 規則逾時時這個 isolate 被立刻結束：不裝 QuickJS 回頭呼叫 Dart 的中斷
+    // 處理，不然結束時整個 App 中止（[QuickJsRuntime2.interruptible]）。
+    QuickJsRuntime2.interruptible = false;
     final commands = ReceivePort();
     replyPort.send(commands.sendPort);
     commands.listen((Object? message) {

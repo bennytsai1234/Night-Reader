@@ -10,7 +10,6 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
-import 'package:night_reader/core/engine/js/rule_js_budget.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/source_switch/same_book.dart';
@@ -283,23 +282,21 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
       final cancelToken = CancelToken();
       _activeSearchTokens.add(cancelToken);
       try {
-        // 書源程式也只等這麼久（[RuleJsBudget.limitStage]）。
-        return await RuleJsBudget.limitStage(
-          _sourceSearchTimeout,
-          () => service.searchBooks(
-            source,
-            name,
-            filter: filter,
-            shouldBreak: stopAtFirstSearchResult,
-            cancelToken: cancelToken,
-          ),
-        ).timeout(
-          _sourceSearchTimeout,
-          onTimeout: () {
-            cancelToken.cancel('換源搜尋逾時');
-            throw TimeoutException('換源搜尋逾時');
-          },
-        );
+        return await service
+            .searchBooks(
+              source,
+              name,
+              filter: filter,
+              shouldBreak: stopAtFirstSearchResult,
+              cancelToken: cancelToken,
+            )
+            .timeout(
+              _sourceSearchTimeout,
+              onTimeout: () {
+                cancelToken.cancel('換源搜尋逾時');
+                throw TimeoutException('換源搜尋逾時');
+              },
+            );
       } catch (error, stackTrace) {
         firstError ??= (error, stackTrace);
         return null;

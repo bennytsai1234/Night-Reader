@@ -106,7 +106,6 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
 
   @override
   void dispose() {
-    cancelTimeouts();
     _byGlobalContext.remove(_globalContext.address);
     JavascriptRuntime.channelFunctionsRegistered.remove(getEngineInstanceId());
     jSGlobalContextRelease(_globalContext);

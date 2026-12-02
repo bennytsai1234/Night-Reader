@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' show min;
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -6,6 +7,7 @@ import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/models/source/base_source.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/utils/encoding_detect.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/path_boundary.dart';
@@ -13,7 +15,26 @@ import 'package:path/path.dart' as p;
 
 import '../js_encode_utils.dart';
 import '../js_extensions_base.dart';
+import '../rule_js_budget.dart';
+import 'capped_inflate.dart';
 import 'js_blocking_tasks.dart';
+
+/// 規則一次最多讀進多少文字（`readTxtFile`、`getTxtInFolder`、`importScript`
+/// 的本機檔、`getZipStringContent`）：整本小說的 TXT 多在 10 MiB 內，取
+/// 32 MiB。
+const int maxRuleTextBytes = 32 << 20;
+
+/// 規則一次最多拿到多少位元組（`readFile`、`getZipByteArrayContent`）：位元組
+/// 以 JS 陣列交給規則，一個約 20 位元組（見 `JsEngine.memoryLimit`），8 MiB
+/// 已經要用掉大半的 JS 記憶體。
+const int maxRuleByteArray = 8 << 20;
+
+/// `unzipFile` 解出的一個檔最多多大（解開時整個放在記憶體裡）。
+const int maxUnzipEntryBytes = 64 << 20;
+
+/// `unzipFile` 一次解出的總量上限：書源下載整本書的壓縮檔，解開多在數十
+/// MiB，取 512 MiB。照實際解出的量算，不信壓縮檔頭寫的大小。
+const int maxUnzipTotalBytes = 512 << 20;
 
 /// 規則 JS 的檔案函式，照 Legado：路徑都相對書源的檔案資料夾
 /// （[AppStoragePaths.sourceFilesDir]；Legado 是 `externalCache`），
@@ -91,7 +112,9 @@ extension JsFileExtensions on JsExtensionsBase {
 
     onBlocking('readFile', (path) {
       final file = _readableFile('$path');
-      return file.existsSync() ? file.readAsBytesSync() : null;
+      if (!file.existsSync()) return null;
+      _checkSize(file.lengthSync(), maxRuleByteArray);
+      return file.readAsBytesSync();
     });
 
     // java.readTxtFile(path[, charset])：沒給字元集時自動偵測。
@@ -99,6 +122,7 @@ extension JsFileExtensions on JsExtensionsBase {
       final args = payload as List;
       final file = _readableFile('${args[0]}');
       if (!file.existsSync()) return '';
+      _checkSize(file.lengthSync(), maxRuleTextBytes);
       return _decode(file.readAsBytesSync(), args.length > 1 ? args[1] : null);
     });
 
@@ -148,6 +172,7 @@ extension JsFileExtensions on JsExtensionsBase {
         if (out.existsSync()) out.deleteSync(recursive: true);
         out.createSync(recursive: true);
         final outRoot = canonicalPath(out.path);
+        var total = 0;
         for (final entry in ZipDecoder().decodeBytes(zip.readAsBytesSync())) {
           if (!entry.isFile || entry.isSymbolicLink) continue;
           final target = canonicalPath(
@@ -157,9 +182,14 @@ extension JsFileExtensions on JsExtensionsBase {
             AppLog.w('java.unzipFile 略過跑出資料夾的項目: ${entry.name}');
             continue;
           }
+          final bytes = _unzipEntry(
+            entry,
+            min(maxUnzipEntryBytes, maxUnzipTotalBytes - total),
+          );
+          total += bytes.length;
           File(target)
             ..createSync(recursive: true)
-            ..writeAsBytesSync(entry.content as List<int>);
+            ..writeAsBytesSync(bytes);
         }
         return folder;
       });
@@ -171,9 +201,13 @@ extension JsFileExtensions on JsExtensionsBase {
       if ('$path'.isEmpty) return '';
       final folder = Directory(_readableFile('$path').path);
       if (!folder.existsSync()) return '';
+      final files = folder.listSync().whereType<File>().toList();
+      _checkSize(
+        files.fold(0, (sum, file) => sum + file.lengthSync()),
+        maxRuleTextBytes,
+      );
       final texts = [
-        for (final file in folder.listSync().whereType<File>())
-          _decode(file.readAsBytesSync(), null),
+        for (final file in files) _decode(file.readAsBytesSync(), null),
       ];
       if (pathInside(_cacheRoot(), folder.path)) {
         folder.deleteSync(recursive: true);
@@ -185,17 +219,17 @@ extension JsFileExtensions on JsExtensionsBase {
     // charset])：url 是網址時照書源的請求抓，不是時當十六進位的內容。
     onBlocking('getZipByteArrayContent', (payload) {
       final args = payload as List;
-      return _zipEntry('${args[0]}', '${args[1]}');
+      return _zipEntry('${args[0]}', '${args[1]}', maxRuleByteArray);
     });
     onBlocking('getZipStringContent', (payload) {
       final args = payload as List;
-      final bytes = _zipEntry('${args[0]}', '${args[1]}');
+      final bytes = _zipEntry('${args[0]}', '${args[1]}', maxRuleTextBytes);
       if (bytes == null) return '';
       return _decode(bytes, args.length > 2 ? args[2] : null);
     });
   }
 
-  List<int>? _zipEntry(String url, String path) {
+  List<int>? _zipEntry(String url, String path, int limit) {
     final bytes = RegExp(r'^https?://', caseSensitive: false).hasMatch(url)
         ? BlockingCall.run(responseBytes(AnalyzeUrl(url, source: source)))
               as Uint8List
@@ -205,7 +239,38 @@ extension JsFileExtensions on JsExtensionsBase {
       AppLog.d('getZipContent 未發現內容: $path');
       return null;
     }
-    return entry.content as List<int>;
+    return _unzipEntry(entry, limit);
+  }
+
+  /// 解開 [entry]，解出超過 [limit] 就算規則用掉太多記憶體。照實際解出的量
+  /// 算：壓縮檔頭寫的大小可以造假，一小段能解出幾百 MB。deflate（zip 幾乎
+  /// 都是）自己邊解邊數（[inflateCapped]）：archive 套件一次解完整個檔才交出
+  /// 來。其他壓縮方式交給 archive，解完再看。
+  static Uint8List _unzipEntry(ArchiveFile entry, int limit) {
+    final Uint8List? bytes;
+    final content = entry.rawContent;
+    if (content is ZipFile &&
+        (content.compressionMethod == CompressionType.deflate ||
+            content.compressionMethod == CompressionType.none)) {
+      final raw = content.getStream(decompress: false);
+      final start = raw.position;
+      final compressed = raw.toUint8List();
+      raw.setPosition(start);
+      bytes = content.compressionMethod == CompressionType.deflate
+          ? inflateCapped(compressed, raw: true, limit: limit)
+          : (compressed.length > limit ? null : compressed);
+    } else {
+      final out = OutputMemoryStream();
+      entry.decompress(out);
+      bytes = out.length > limit ? null : out.getBytes();
+    }
+    if (bytes == null) RuleJsBudget.exceedCurrent(RuleJsLimit.memory);
+    return bytes;
+  }
+
+  /// 要讀進來的 [size] 超過 [limit] 時，算規則用掉太多記憶體。
+  static void _checkSize(int size, int limit) {
+    if (size > limit) RuleJsBudget.exceedCurrent(RuleJsLimit.memory);
   }
 
   /// 刪掉 [path]（資料夾連裡面的一起），刪掉了傳回 true。
@@ -310,6 +375,8 @@ extension JsFileExtensions on JsExtensionsBase {
   /// `java.importScript` 的本機路徑（相對書源的檔案資料夾）。
   String readCacheText(String path) {
     final file = _readableFile(path);
-    return file.existsSync() ? _decode(file.readAsBytesSync(), null) : '';
+    if (!file.existsSync()) return '';
+    _checkSize(file.lengthSync(), maxRuleTextBytes);
+    return _decode(file.readAsBytesSync(), null);
   }
 }

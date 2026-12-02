@@ -282,18 +282,38 @@ void jsSetInterruptHandler(Pointer<JSRuntime> rt, Pointer<Int32>? flag) =>
       (flag ?? nullptr).cast(),
     );
 
-/// DLLEXPORT void jsSetMemoryLimit(JSRuntime *rt, size_t limit);
+/// void JS_SetMemoryLimit(JSRuntime *rt, size_t limit)：QuickJS 本身的 API。
+/// 橋接層沒有包它（`jsSetMemoryLimit` 兩邊的函式庫都沒匯出）；Android 的
+/// fastdev 函式庫與 Linux 的測試函式庫匯出的是這一個，Windows 的測試函式庫
+/// 沒有，是 null。
 final void Function(
   Pointer<JSRuntime>,
   int,
-) jsSetMemoryLimit = _qjsLib
-    .lookup<
-        NativeFunction<
-            Void Function(
-              Pointer<JSRuntime>,
-              IntPtr,
-            )>>('jsSetMemoryLimit')
-    .asFunction();
+)? _jsSetMemoryLimit = _qjsLib.providesSymbol('JS_SetMemoryLimit')
+    ? _qjsLib
+        .lookup<
+            NativeFunction<
+                Void Function(
+                  Pointer<JSRuntime>,
+                  Size,
+                )>>('JS_SetMemoryLimit')
+        .asFunction()
+    : null;
+
+/// 這個函式庫能不能限制 QuickJS 的記憶體（[jsSetMemoryLimit]）。函式庫
+/// 載入不了也是不能。
+bool get jsMemoryLimitSupported {
+  try {
+    return _jsSetMemoryLimit != null;
+  } on ArgumentError {
+    return false;
+  }
+}
+
+/// [rt] 配置的記憶體超過 [limit] 位元組時，那次配置失敗、JS 丟出
+/// `InternalError: out of memory`。函式庫不支援時什麼都不做。
+void jsSetMemoryLimit(Pointer<JSRuntime> rt, int limit) =>
+    _jsSetMemoryLimit?.call(rt, limit);
 
 /// void jsFreeRuntime(JSRuntime *rt)
 final void Function(

@@ -52,6 +52,11 @@ final class JsInterruptFlag {
   /// 這個平台的 JS 能不能中途停下：iOS 的 JavaScriptCore 與 Windows 測試用
   /// 的 QuickJS 函式庫不行。
   static bool get supported => !Platform.isIOS && jsInterruptSupported;
+
+  /// 這個平台的 JS 能不能限制記憶體（`memoryLimit`）：iOS 的 JavaScriptCore
+  /// 與 Windows 測試用的 QuickJS 函式庫不行。
+  static bool get memoryLimitSupported =>
+      !Platform.isIOS && jsMemoryLimitSupported;
 }
 
 /// 這個 isolate 裡跑的 JS 的截止時間：過了之後，正在跑的 QuickJS 在下一個
@@ -76,6 +81,13 @@ class QuickJsRuntime2 extends JavascriptRuntime {
   /// 這個 isolate 之後建的 runtime 都裝上這個旗標（[JsInterruptFlag]）；
   /// null 時不裝。
   static JsInterruptFlag? interruptFlag;
+
+  /// 這個 isolate 之後建的 runtime 裝不裝中斷處理（看 [interruptFlag] 與
+  /// [JsDeadline]）。中斷處理是 QuickJS 跑 JS 時一直回頭呼叫的 Dart 函式；
+  /// 這時 isolate 被 `Isolate.kill(priority: Isolate.immediate)` 結束，整個
+  /// 程序會中止（Dart 不能在結束中的 isolate 裡再進原生回呼，#358）。會被這樣
+  /// 結束的 isolate 設成 false：那裡的 JS 停不下來，也沒有時間上限。
+  static bool interruptible = true;
 
   /// 這個 runtime 建立時裝上的 [interruptFlag]。
   JsInterruptFlag? _interrupt;
@@ -191,8 +203,8 @@ class QuickJsRuntime2 extends JavascriptRuntime {
     if (stackSize > 0) jsSetMaxStackSize(rt, stackSize);
     final memoryLimit = this.memoryLimit ?? 0;
     if (memoryLimit > 0) jsSetMemoryLimit(rt, memoryLimit);
-    final interrupt = interruptFlag;
-    jsSetInterruptHandler(rt, interrupt?._flag);
+    final interrupt = interruptible ? interruptFlag : null;
+    if (interruptible) jsSetInterruptHandler(rt, interrupt?._flag);
     _interrupt = interrupt;
     _rt = rt;
     _ctx = jsNewContext(rt);
@@ -290,7 +302,6 @@ class QuickJsRuntime2 extends JavascriptRuntime {
   void dispose() {
     // Drop the channel handlers so their closures can be collected.
     JavascriptRuntime.channelFunctionsRegistered.remove(getEngineInstanceId());
-    cancelTimeouts();
     try {
       port.close(); // stop dispatch loop
       close(); // close engine

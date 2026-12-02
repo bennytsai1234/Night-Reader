@@ -1,3 +1,4 @@
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 
 import 'js_engine.dart';
@@ -8,10 +9,23 @@ import 'js_engine.dart';
 /// 各自的 isolate）。建不起 JS 引擎、或 JS 沒有傳回值時丟 [StateError]，這條
 /// 規則不套（Legado 拿到 null 時同樣出錯）；執行太久或用掉太多記憶體時丟
 /// [RuleJsResourceLimitException]（[JsEngine.evaluate]），引擎下次重建。
+///
+/// 碰到上限過一次的程式，這個 isolate 之後直接以同樣的錯誤略過、不再跑：
+/// 同一條規則每一章、每一處都會再碰一次，閱讀時每章都要等滿上限。
 String runReplacementJs(String code, String matched) {
+  if (_overLimit[code] case final limit?) {
+    throw RuleJsResourceLimitException(limit);
+  }
   final engine = _engine ??= JsEngine();
   if (!engine.isAvailable) throw StateError('JS 引擎不能用');
-  final value = engine.evaluate(code, context: {'result': matched});
+  final Object? value;
+  try {
+    value = engine.evaluate(code, context: {'result': matched});
+  } on RuleJsResourceLimitException catch (error) {
+    _overLimit[code] = error.limit;
+    AppLog.w('替換規則的 JS ${error.limit.reason}，之後略過這條');
+    rethrow;
+  }
   if (value == null) throw StateError('JS 沒有傳回值');
   return '$value';
 }
@@ -24,3 +38,6 @@ void disposeReplacementJs() {
 }
 
 JsEngine? _engine;
+
+/// 碰到上限過的程式與碰到的上限（[runReplacementJs]）。
+final Map<String, RuleJsLimit> _overLimit = {};

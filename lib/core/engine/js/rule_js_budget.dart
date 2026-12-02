@@ -19,12 +19,14 @@ import 'package:night_reader/core/exception/app_exception.dart';
 ///   （`BlockingCall`）。等使用者（登入、網頁驗證）的時間不算。
 ///
 /// 搜尋、書源校驗這類一段只等幾秒的工作（[limitStage]）裡，兩種時間都不超過
-/// 那一段剩下的時間：呼叫端不等了，規則就不再佔著書源 isolate。
+/// 那一段剩下的時間：呼叫端不等了，規則就不再佔著書源 isolate。在等網站時
+/// 到了（[waitTimedOut]），或規則大半時間在等網站，算網站太慢；不然算書源
+/// 程式執行太久。
 ///
 /// iOS 的 JavaScriptCore 停不下正在跑的 JS：純 JS 的迴圈照樣跑完，要等的
 /// 呼叫照樣喚醒、次數照樣算。
 final class RuleJsBudget {
-  RuleJsBudget._(this._totalLimit, this._stage) {
+  RuleJsBudget._(this._stage) {
     _syncDeadline();
   }
 
@@ -54,7 +56,7 @@ final class RuleJsBudget {
   /// 這個 isolate 正在跑的規則的預算；沒在跑規則時是 null。
   static RuleJsBudget? get current => _current;
 
-  final Duration _totalLimit;
+  final Duration _totalLimit = totalLimit;
   final _Stage? _stage;
   final Stopwatch _total = Stopwatch()..start();
   final Stopwatch _compute = Stopwatch()..start();
@@ -65,6 +67,10 @@ final class RuleJsBudget {
   RuleJsLimit? get exceeded => _exceeded;
   RuleJsLimit? _exceeded;
 
+  /// 等網路時這一段工作（[limitStage]）的時間到了（[waitTimedOut]）：網站
+  /// 太慢，不是書源程式的錯，這次規則以 [RuleJsStageTimeoutException] 失敗。
+  bool _stageTimedOut = false;
+
   /// 進入一次規則執行：最外層的開一份新的，巢狀的沿用。和 [exit] 成對。
   static RuleJsBudget enter() {
     final current = _current;
@@ -72,13 +78,7 @@ final class RuleJsBudget {
       current._depth++;
       return current;
     }
-    final stage = Zone.current[_stageKey] as _Stage?;
-    var total = totalLimit;
-    if (stage != null) {
-      final left = stage.deadline.difference(DateTime.now());
-      if (left < total) total = left;
-    }
-    return _current = RuleJsBudget._(total, stage);
+    return _current = RuleJsBudget._(Zone.current[_stageKey] as _Stage?);
   }
 
   /// 離開一次規則執行；最外層的離開時拿掉截止時間。
@@ -89,10 +89,17 @@ final class RuleJsBudget {
   }
 
   /// 已經碰到上限時丟出 [RuleJsResourceLimitException]。純 JS 跑超過時間
-  /// 但沒被停下（停不下的平台、或剛好在檢查點之間跑完）也算。
+  /// 但沒被停下（停不下的平台、或剛好在檢查點之間跑完）也算，包括跑過了
+  /// 這一段工作的時間。等網站等過了這一段的時間（[waitTimedOut]）時丟出
+  /// [RuleJsStageTimeoutException]。
   void check() {
+    if (_stageTimedOut) throw RuleJsStageTimeoutException();
     if (_exceeded == null &&
         (JsDeadline.passed || _timeLeft() <= Duration.zero)) {
+      // 這一段工作的時間到了、規則大半時間在等網站：網站太慢。
+      if (_stageRanOut() && _compute.elapsed * 2 < _total.elapsed) {
+        _timeOutStage();
+      }
       exceed(RuleJsLimit.time);
     }
     if (_exceeded case final limit?) {
@@ -103,19 +110,35 @@ final class RuleJsBudget {
   /// 碰到上限 [limit]：記下來（第一次的為準）、叫正在跑的 JS 停下，並丟出
   /// [RuleJsResourceLimitException]。
   Never exceed(RuleJsLimit limit) {
+    stop(limit);
+    throw RuleJsResourceLimitException(limit);
+  }
+
+  /// 同 [exceed]，只是不丟出：規則結束時 [check] 照樣以它失敗。給錯誤不能丟
+  /// 過橋的呼叫用（`runtime.onMessage` 註冊的，JavaScriptCore 接不住），
+  /// 它們接著傳回空的結果。
+  void stop(RuleJsLimit limit) {
     if (_exceeded == null) {
       _exceeded = limit;
       AppLog.w('規則 JS 碰到上限：${limit.reason}');
       _stage?.record(limit);
     }
     JsDeadline.set(Duration.zero);
+  }
+
+  /// 正在跑的規則碰到上限 [limit]（[exceed]）；不在規則裡時直接丟出。
+  static Never exceedCurrent(RuleJsLimit limit) {
+    _current?.exceed(limit);
     throw RuleJsResourceLimitException(limit);
   }
 
+  /// 正在跑的規則碰到上限 [limit]，不丟出（[stop]）。
+  static void stopCurrent(RuleJsLimit limit) => _current?.stop(limit);
+
   /// 要停住等網路（[forUser] 時是等使用者）之前呼叫：算一次要等的呼叫、
-  /// 停掉純 JS 的計時，傳回最多能等多久（等使用者時是 null，不限）。已經
-  /// 碰到上限、或這次超過次數時丟出 [RuleJsResourceLimitException]。和
-  /// [endWait] 成對。
+  /// 停掉純 JS 的計時，傳回最多能等多久（整條規則與這一段工作剩下的時間
+  /// 取短的；等使用者時是 null，不限）。已經碰到上限、或這次超過次數時丟出
+  /// [RuleJsResourceLimitException]。和 [endWait] 成對。
   Duration? beginWait({bool forUser = false}) {
     check();
     if (!forUser && ++_waits > maxWaits) exceed(RuleJsLimit.time);
@@ -124,7 +147,31 @@ final class RuleJsBudget {
       _total.stop();
       return null;
     }
-    return _totalLimit - _total.elapsed;
+    return _shorter(_totalLimit - _total.elapsed, _stageLeft());
+  }
+
+  /// 等網路等到 [beginWait] 給的時間用完、被叫醒（`BlockingCall`）。整條
+  /// 規則的時間用完時算執行太久；這一段工作（[limitStage]）的時間先到時是
+  /// 網站太慢：叫 JS 停下，以 [RuleJsStageTimeoutException] 失敗，不算書源程式的錯
+  /// （書源校驗標「校驗超時」，不隔離）。
+  Never waitTimedOut() {
+    if (!_stageRanOut()) exceed(RuleJsLimit.time);
+    _timeOutStage();
+  }
+
+  /// 這一段工作（[limitStage]）的時間到了，純 JS 與整條規則的都還沒到。
+  bool _stageRanOut() {
+    final stage = _stageLeft();
+    return stage != null &&
+        stage <= Duration.zero &&
+        _total.elapsed < _totalLimit &&
+        _compute.elapsed < computeLimit;
+  }
+
+  Never _timeOutStage() {
+    _stageTimedOut = true;
+    JsDeadline.set(Duration.zero);
+    throw RuleJsStageTimeoutException();
   }
 
   void endWait() {
@@ -148,12 +195,17 @@ final class RuleJsBudget {
     if (duration > Duration.zero) io.sleep(duration);
   }
 
-  /// 純 JS 與整條規則剩下的時間，取比較短的。
-  Duration _timeLeft() {
-    final compute = computeLimit - _compute.elapsed;
-    final total = _totalLimit - _total.elapsed;
-    return compute < total ? compute : total;
-  }
+  /// 純 JS、整條規則與這一段工作剩下的時間，取最短的。
+  Duration _timeLeft() => _shorter(
+    _shorter(computeLimit - _compute.elapsed, _totalLimit - _total.elapsed),
+    _stageLeft(),
+  );
+
+  /// 這一段工作（[limitStage]）剩下的時間；不在這樣的一段裡是 null。
+  Duration? _stageLeft() => _stage?.deadline.difference(DateTime.now());
+
+  static Duration _shorter(Duration a, Duration? b) =>
+      b != null && b < a ? b : a;
 
   void _syncDeadline() {
     final left = _timeLeft();
@@ -215,4 +267,10 @@ final class _Stage {
     hit ??= limit;
     _outer?.record(limit);
   }
+}
+
+/// 規則等網站等過了這一段工作（[RuleJsBudget.limitStage]）的時間：網站太慢，
+/// 不是書源程式的錯。規則被中途停下，和碰到上限一樣規則自己接不住。
+final class RuleJsStageTimeoutException extends TimeoutException {
+  RuleJsStageTimeoutException() : super('等網站回應超過這一段的時限');
 }

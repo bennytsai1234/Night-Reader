@@ -69,11 +69,21 @@ abstract final class BlockingCall {
       forwarded: forwardsDirectly,
     );
     if (outcome.error case final error?) {
-      if (error.overLimit) budget?.exceed(RuleJsLimit.time);
+      if (error.overLimit) budget?.waitTimedOut();
       throw error;
     }
     return outcome.value;
   }
+
+  /// 規則自己不能接住、要照丟的錯誤（同 Legado 失敗時先 `ensureActive()`）：
+  /// 這裡不能停住、所在的工作被取消、規則碰到上限，或等網站等過了這一段的
+  /// 時限（[RuleJsBudget]）。`java.ajax` 這類把請求失敗改成錯誤文字的呼叫
+  /// 照丟這些，不然停不下 JS 的平台（iOS）上規則會一直跑下去。
+  static bool mustPropagate(Object error) =>
+      error is BlockingCallUnavailable ||
+      (error is BlockingCallError && error.cancelled) ||
+      error is RuleJsResourceLimitException ||
+      error is RuleJsStageTimeoutException;
 }
 
 /// 不能停住的 isolate（主 isolate、網路 isolate）呼叫了 [BlockingCall.run]。

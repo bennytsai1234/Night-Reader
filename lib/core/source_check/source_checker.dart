@@ -810,18 +810,27 @@ class SourceChecker {
     _stageRequestStart = _requests.lines.length;
     final transientBefore = falteredSince ?? _requests.transientResponses;
     bool siteFaltered() => _requests.transientResponses > transientBefore;
-    Future<T> attempt(bool retrying) =>
-        RuleJsBudget.limitStage(
+    // 寫出時限：2026-11-13 御书屋的搜尋要 48 秒，AI 不知道校驗只等 20 秒，
+    // 原樣重跑、改 Cookie 猜了好幾輪。
+    TimeoutException overTime() =>
+        TimeoutException('$label檢查超時：超過 ${_config.timeoutSeconds} 秒（校驗設定的時限）');
+    // 到時限時書源程式在跑 JS 就算執行太久（隔離），在等網站就是逾時
+    // （[RuleJsBudget.waitTimedOut]）。這個判斷從書源 isolate 傳回來要一點
+    // 時間，外面多等 [_ruleLimitGrace]，不讓自己的逾時搶先。
+    Future<T> attempt(bool retrying) async {
+      try {
+        return await RuleJsBudget.limitStage(
           _config.timeoutDuration,
           () => fetch(retrying),
         ).timeout(
-          _config.timeoutDuration,
-          // 寫出時限：2026-11-13 御书屋的搜尋要 48 秒，AI 不知道校驗只等 20 秒，
-          // 原樣重跑、改 Cookie 猜了好幾輪。
-          onTimeout: () => throw TimeoutException(
-            '$label檢查超時：超過 ${_config.timeoutSeconds} 秒（校驗設定的時限）',
-          ),
+          _config.timeoutDuration + _ruleLimitGrace,
+          onTimeout: () => throw overTime(),
         );
+      } on TimeoutException {
+        throw overTime();
+      }
+    }
+
     try {
       final result = await attempt(false);
       if (cameBackEmpty == null || !cameBackEmpty(result) || !siteFaltered()) {
@@ -838,6 +847,10 @@ class SourceChecker {
     await Future<void>.delayed(_transientRetryDelay);
     return attempt(true);
   }
+
+  /// 一段檢查到了時限，多等書源 isolate 傳回書源程式碰到上限的這麼久
+  /// （[_fetch]）。
+  static const Duration _ruleLimitGrace = Duration(seconds: 1);
 
   /// 再試也沒用的失敗：整段逾時、書源程式碰到上限、網域查不到（網路是通
   /// 的）、網站擋下夜讀、要登入或驗證。
