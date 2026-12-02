@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 import 'package:night_reader/shared/shelf_look.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -188,13 +189,14 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     ];
   }
 
-  /// 兩份分組清單是不是同一份（編號、名稱、順序都沒變）。
+  /// 兩份分組清單是不是同一份（編號、名稱、順序、識別碼都沒變）。
   static bool sameGroups(List<BookGroup> a, List<BookGroup> b) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
       if (a[i].groupId != b[i].groupId ||
           a[i].groupName != b[i].groupName ||
-          a[i].order != b[i].order) {
+          a[i].order != b[i].order ||
+          a[i].syncId != b[i].syncId) {
         return false;
       }
     }
@@ -211,6 +213,7 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
       groupId: id,
       groupName: name,
       order: groups.isEmpty ? 0 : groups.last.order + 1,
+      syncId: const Uuid().v4(),
     );
     await dao.upsert(group);
     groups = [...groups, group];
@@ -221,20 +224,11 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
   Future<void> renameGroup(BookGroup group, String name) async {
     final dao = groupDao;
     if (dao == null) return;
-    final renamed = BookGroup(
-      groupId: group.groupId,
-      groupName: name,
-      coverPath: group.coverPath,
-      order: group.order,
-      enableRefresh: group.enableRefresh,
-      show: group.show,
-      bookSort: group.bookSort,
-    );
-    await dao.upsert(renamed);
-    groups = [
-      for (final item in groups)
-        if (item.groupId == group.groupId) renamed else item,
-    ];
+    // 只寫名稱：整筆 upsert 會把記憶體裡的舊資料蓋回去，識別碼也跟著被清掉。
+    await dao.rename(group.groupId, name);
+    for (final item in groups) {
+      if (item.groupId == group.groupId) item.groupName = name;
+    }
     notifyListeners();
   }
 
@@ -264,6 +258,10 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     final reordered = [...groups];
     reordered.insert(target, reordered.removeAt(index));
     await dao.updateOrder(reordered);
+    // 記憶體裡的順序也跟著換，不然下次整頁重畫還照舊的 order 排。
+    for (var i = 0; i < reordered.length; i++) {
+      reordered[i].order = i;
+    }
     groups = reordered;
     notifyListeners();
   }
