@@ -8,6 +8,7 @@ import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/local_book/local_book_fingerprint.dart';
 import 'package:night_reader/core/local_book/local_book_formats.dart';
+import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
@@ -20,6 +21,7 @@ import 'package:path/path.dart' as p;
 
 import 'progress_sync.dart';
 import 'sync_base_storage.dart';
+import 'sync_limits.dart';
 import 'sync_records.dart';
 import 'sync_store.dart';
 
@@ -467,6 +469,9 @@ class LocalBookSync {
         await _bases.write(kind, base);
         done++;
       } on SyncStoreException catch (error) {
+        if (error.message.contains('太大')) {
+          AppLog.w('同步本地書：${task.name} ${error.message}');
+        }
         failures.add((task: task, reason: error.message));
         if (task.action == LocalBookAction.upload) uploadFailed = true;
         if (error.wholeSpace) break;
@@ -511,6 +516,10 @@ class LocalBookSync {
     if (path == null || !await File(path).exists()) {
       throw const LocalBookSyncException('這台手機上的原檔不見了，重新匯入這本書再同步');
     }
+    if (await File(path).length() > TxtParser.maxFileBytes) {
+      AppLog.w('同步本地書：原檔超過上限，沒有上傳：${task.name}');
+      throw LocalBookSyncException(SyncLimits.uploadTooLargeMessage);
+    }
     final bytes = await _packOn(_run, path, task.extension);
     await _store.writeBytes(
       originalName(task.fingerprint, task.extension),
@@ -541,19 +550,28 @@ class LocalBookSync {
     if (bytes == null) {
       throw const LocalBookSyncException('雲端找不到這本的原檔，請在另一台再按一次「同步本地書」');
     }
+    if (bytes.length > SyncLimits.maxOriginalFileBytes) {
+      AppLog.w('同步本地書：下載的原檔超過上限：${task.name}');
+      throw LocalBookSyncException(SyncLimits.originalFileTooLargeMessage);
+    }
     final path = await LocalBookService.freeLibraryPath(
       task.name,
       '.${task.extension}',
       bookDao: _bookDao,
     );
-    final ok = await _unpackOn(
+    final unpacked = await _unpackOn(
       _run,
       bytes,
       task.extension,
       path,
       task.fingerprint,
+      TxtParser.maxFileBytes,
     );
-    if (!ok) {
+    if (unpacked.tooLarge) {
+      AppLog.w('同步本地書：原檔解開後超過上限，沒有下載：${task.name}');
+      throw LocalBookSyncException(SyncLimits.decompressedTooLargeMessage);
+    }
+    if (!unpacked.ok) {
       throw const LocalBookSyncException('下載的原檔不完整，下次再試');
     }
     final Book? book;
@@ -654,6 +672,10 @@ class LocalBookSync {
       if (!await local.exists()) continue;
       size += await local.length();
       if (uploaded.contains(chapter.fingerprint)) continue;
+      if (await local.length() > TxtParser.maxFileBytes) {
+        AppLog.w('同步本地書：漫畫的一話超過上限，沒有上傳：${task.name}');
+        throw LocalBookSyncException(SyncLimits.uploadTooLargeMessage);
+      }
       // 先記下再傳：傳了、雲端紀錄卻沒寫成的話，還找得到這一話。
       await _noteUnrecorded(task, chapter.fingerprint);
       await _store.writeBytes(
@@ -721,6 +743,10 @@ class LocalBookSync {
         );
         if (bytes == null) {
           throw const LocalBookSyncException('雲端少了這本的幾話，請在另一台再按一次「同步本地書」');
+        }
+        if (bytes.length > SyncLimits.maxOriginalFileBytes) {
+          AppLog.w('同步本地書：下載的漫畫一話超過上限：${task.name}');
+          throw LocalBookSyncException(SyncLimits.originalFileTooLargeMessage);
         }
         // 檔名照原本的順序編號（章名可能重複），章名另外交給匯入。
         final target = File(
@@ -1160,13 +1186,22 @@ Future<Uint8List> _packOn(LocalBookWorkRunner run, String path, String ext) =>
 Future<String> _comicFingerprintOn(LocalBookWorkRunner run, String path) =>
     run(() => LocalComicLibrary.fingerprintOf(path));
 
-Future<bool> _unpackOn(
+Future<({bool ok, bool tooLarge})> _unpackOn(
   LocalBookWorkRunner run,
   Uint8List bytes,
   String ext,
   String path,
   String fingerprint,
-) => run(() => unpackLocalBookOriginal(bytes, ext, path, fingerprint));
+  int maxBytes,
+) => run(
+  () => unpackLocalBookOriginal(
+    bytes,
+    ext,
+    path,
+    fingerprint,
+    maxBytes: maxBytes,
+  ),
+);
 
 /// 讀 [path] 的原檔準備上傳：TXT 壓縮成 gzip，EPUB 照原樣。
 Future<Uint8List> packLocalBookOriginal(String path, String ext) async {
@@ -1174,26 +1209,76 @@ Future<Uint8List> packLocalBookOriginal(String path, String ext) async {
   return ext == 'txt' ? Uint8List.fromList(gzip.encode(bytes)) : bytes;
 }
 
-/// 把下載的原檔寫到 [path]：TXT 先解壓，再核對指紋是 [fingerprint]；對不上
-/// （傳到一半斷了、檔被改過）就不寫，傳回 false。
-Future<bool> unpackLocalBookOriginal(
+/// 把下載的原檔寫到 [path]：TXT 邊解壓邊寫、超過上限就停；再核對指紋是
+/// [fingerprint]，對不上（傳到一半斷了、檔被改過）就不寫。傳回寫成了沒有，
+/// 與是不是解開後超過上限（呼叫端要給不同的原因）。
+Future<({bool ok, bool tooLarge})> unpackLocalBookOriginal(
   Uint8List bytes,
   String ext,
   String path,
-  String fingerprint,
-) async {
-  final List<int> content;
-  try {
-    content = ext == 'txt' ? gzip.decode(bytes) : bytes;
-  } on FormatException {
-    return false;
+  String fingerprint, {
+  int? maxBytes,
+}) async {
+  final limit = maxBytes ?? TxtParser.maxFileBytes;
+  if (bytes.length > SyncLimits.maxOriginalFileBytes) {
+    return (ok: false, tooLarge: true);
   }
   final temp = File('$path.part');
-  await temp.writeAsBytes(content, flush: true);
-  if (await fingerprintOfFile(temp.path) != fingerprint) {
-    await temp.delete();
-    return false;
+  var renamed = false;
+  try {
+    if (ext == 'txt') {
+      final sink = temp.openWrite();
+      try {
+        final decoder = gzip.decoder.startChunkedConversion(
+          _LimitedByteSink(sink, limit),
+        );
+        decoder.add(bytes);
+        decoder.close();
+      } on _UnpackTooLarge {
+        return (ok: false, tooLarge: true);
+      } finally {
+        await sink.close();
+      }
+    } else {
+      if (bytes.length > limit) {
+        return (ok: false, tooLarge: true);
+      }
+      await temp.writeAsBytes(bytes, flush: true);
+    }
+    if (await fingerprintOfFile(temp.path) != fingerprint) {
+      return (ok: false, tooLarge: false);
+    }
+    await temp.rename(path);
+    renamed = true;
+    return (ok: true, tooLarge: false);
+  } on FormatException {
+    return (ok: false, tooLarge: false);
+  } finally {
+    if (!renamed && await temp.exists()) await temp.delete();
   }
-  await temp.rename(path);
-  return true;
+}
+
+/// 解壓後的位元組數超過上限：在 [unpackLocalBookOriginal] 裡面接住，換成
+/// 「解開後太大」回傳，不把整個檔留在記憶體或磁碟。
+class _UnpackTooLarge implements Exception {
+  const _UnpackTooLarge();
+}
+
+class _LimitedByteSink implements Sink<List<int>> {
+  _LimitedByteSink(this._sink, this._limit);
+
+  final IOSink _sink;
+  final int _limit;
+  var _written = 0;
+
+  @override
+  void add(List<int> data) {
+    _written += data.length;
+    if (_written > _limit) throw const _UnpackTooLarge();
+    _sink.add(data);
+  }
+
+  /// 解壓器收尾時會叫；檔案由 [unpackLocalBookOriginal] 自己關。
+  @override
+  void close() {}
 }

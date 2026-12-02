@@ -2568,6 +2568,39 @@ void main() {
       expect(service.status.value.error, '第一個');
     });
 
+    test(
+      'a too-large file keeps the remote file and the last-sync record',
+      () async {
+        final bases = SyncBaseStorage(
+          directory: () async => Directory('${baseDir.path}/too-large'),
+        );
+        final store = _FailingStore();
+        store.files['first.json'] = ('雲端原本的內容', 3);
+        await bases.write('first', {
+          'a': const SyncBaseEntry(local: '本機', remote: '雲端', time: 1),
+        });
+        final before = await bases.read('first');
+        final limited = SyncService(
+          settings: SyncSettings(),
+          bases: bases,
+          storeFactory: (_, _, _) => store,
+          kinds: (_) => [first, second],
+          clock: () => syncedAt,
+        );
+        store.failing['first.json'] = const SyncStoreException.file(
+          '同步空間裡的資料太大（超過 64 MiB），這次沒有同步這一類',
+        );
+
+        await limited.syncAll();
+
+        expect(store.files['first.json']!.$1, '雲端原本的內容');
+        final after = await bases.read('first');
+        expect(after['a']!.toJson(), before['a']!.toJson());
+        expect(store.files['second.json'], isNotNull);
+        expect(limited.status.value.error, contains('太大'));
+      },
+    );
+
     test('a space that is down stops the whole round', () async {
       failing.failing['first.json'] = const SyncStoreException('連不上同步空間');
 

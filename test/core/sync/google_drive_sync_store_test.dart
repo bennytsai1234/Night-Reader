@@ -51,6 +51,10 @@ class _FakeDrive implements HttpClientAdapter {
   /// 二進位檔的內容（檔案編號 → 位元組），可續傳上傳寫進來的。
   final Map<String, Uint8List> blobs = {};
 
+  /// 列檔時回報的檔案大小（檔案編號 → 位元組）；沒設時照內容算不出來，
+  /// 走邊收邊計數。
+  final Map<String, int> sizes = {};
+
   /// 開好、還沒送檔的上傳工作：更新的是哪個檔（新建時是 null）、檔名。
   final Map<String, ({String? id, String name})> sessions = {};
   var _nextId = 0;
@@ -83,7 +87,11 @@ class _FakeDrive implements HttpClientAdapter {
         'files': [
           for (final entry in files.entries)
             if (name == null || entry.value.name == name)
-              {'id': entry.key, 'version': '${entry.value.version}'},
+              {
+                'id': entry.key,
+                'version': '${entry.value.version}',
+                'size': ?sizes[entry.key],
+              },
         ],
       });
     }
@@ -210,6 +218,72 @@ void main() {
       expect(auth.accounts, {'me@example.com'});
     },
   );
+
+  test(
+    'a file over the data limit fails only this file, without reading it',
+    () async {
+      final limited = GoogleDriveSyncStore(
+        auth: auth,
+        account: 'me@example.com',
+        dio: Dio()..httpClientAdapter = drive,
+        maxDataFileBytes: 16,
+      );
+      await limited.write('big.json', 'x' * 17);
+      drive.sizes['f0'] = 17;
+      await expectLater(
+        limited.read('big.json'),
+        throwsA(
+          isA<SyncStoreException>()
+              .having((error) => error.wholeSpace, 'wholeSpace', isFalse)
+              .having((error) => error.message, 'message', contains('太大')),
+        ),
+      );
+
+      // 列檔沒給大小時，邊收邊計數。
+      drive.sizes.remove('f0');
+      final spring = GoogleDriveSyncStore(
+        auth: auth,
+        account: 'me@example.com',
+        dio: Dio()..httpClientAdapter = drive,
+        maxDataFileBytes: 16,
+      );
+      await expectLater(
+        spring.read('big.json'),
+        throwsA(
+          isA<SyncStoreException>().having(
+            (error) => error.wholeSpace,
+            'wholeSpace',
+            isFalse,
+          ),
+        ),
+      );
+
+      await limited.write('ok.json', 'x' * 16);
+      drive.sizes['f1'] = 16;
+      expect((await limited.read('ok.json'))!.content, 'x' * 16);
+    },
+  );
+
+  test('a book file over the original limit fails only this file', () async {
+    final limited = GoogleDriveSyncStore(
+      auth: auth,
+      account: 'me@example.com',
+      dio: Dio()..httpClientAdapter = drive,
+      maxOriginalFileBytes: 8,
+    );
+    await limited.writeBytes('book_big.epub', Uint8List(9));
+    await expectLater(
+      limited.readBytes('book_big.epub'),
+      throwsA(
+        isA<SyncStoreException>()
+            .having((error) => error.wholeSpace, 'wholeSpace', isFalse)
+            .having((error) => error.message, 'message', contains('太大')),
+      ),
+    );
+
+    await limited.writeBytes('book_ok.epub', Uint8List(8));
+    expect(await limited.readBytes('book_ok.epub'), hasLength(8));
+  });
 
   test('a book file larger than one plain upload goes up resumably, comes '
       'back byte for byte, is replaced in place and deleted', () async {

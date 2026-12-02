@@ -8,6 +8,7 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/local_book/local_book_fingerprint.dart';
+import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
@@ -1631,6 +1632,101 @@ void main() {
       b.use();
       final dir = Directory(p.join(b.root.path, 'docs', 'InkpageBooks'));
       expect(dir.existsSync() ? dir.listSync() : const [], isEmpty);
+    });
+  });
+
+  group('原檔大小上限', () {
+    late int? previous;
+
+    setUp(() {
+      previous = TxtParser.debugMaxFileBytes;
+    });
+    tearDown(() {
+      TxtParser.debugMaxFileBytes = previous;
+    });
+
+    test('上傳時超過上限的那一本失敗，其他本照常', () async {
+      final small = await a.import('小.txt', '第一章 甲\n短內容。\n');
+      await a.import('大.txt', _novel);
+      TxtParser.debugMaxFileBytes = await File(
+        LocalBookService.filePathOf(small),
+      ).length();
+
+      final result = await a.syncLocalBooks();
+
+      expect(result.failures.single.task.name, '大');
+      expect(result.failures.single.reason, contains('太大'));
+      expect(store.blobs.keys, [
+        LocalBookSync.originalName(small.fileFingerprint!, 'txt'),
+      ]);
+      expect(store.records.keys, [small.fileFingerprint]);
+      expect(await a.shelf(), hasLength(2));
+    });
+
+    test('下載時超過上限的那一本失敗，其他本照常，遠端與本機書架都不變', () async {
+      final small = await a.import('小.txt', '第一章 甲\n短內容。\n');
+      await a.import('大.txt', _novel);
+      expect((await a.syncLocalBooks()).failures, isEmpty);
+      expect(store.blobs, hasLength(2));
+      TxtParser.debugMaxFileBytes = await File(
+        LocalBookService.filePathOf(small),
+      ).length();
+
+      final result = await b.syncLocalBooks();
+
+      expect(result.failures.single.task.name, '大');
+      expect(result.failures.single.reason, contains('解開後太大'));
+      expect((await b.shelf()).single.name, '小');
+      expect(store.blobs, hasLength(2));
+      b.use();
+      final dir = Directory(p.join(b.root.path, 'docs', 'InkpageBooks'));
+      expect(
+        dir.listSync().where((entry) => entry.path.endsWith('.part')),
+        isEmpty,
+      );
+    });
+
+    test('TXT 解開後超過上限：不寫檔，回報解開後太大', () async {
+      Directory(a.root.path).createSync(recursive: true);
+      final content = Uint8List(4096)..fillRange(0, 4096, 65);
+      final source = File(p.join(a.root.path, 'source.txt'))
+        ..writeAsBytesSync(content);
+      final print = await fingerprintOfFile(source.path);
+      final compressed = Uint8List.fromList(gzip.encode(content));
+      final path = p.join(a.root.path, '解開後太大.txt');
+      TxtParser.debugMaxFileBytes = 1024;
+
+      final result = await unpackLocalBookOriginal(
+        compressed,
+        'txt',
+        path,
+        print,
+      );
+
+      expect(result, (ok: false, tooLarge: true));
+      expect(await File('$path.part').exists(), isFalse);
+      expect(await File(path).exists(), isFalse);
+    });
+
+    test('TXT 解開後剛好在上限內照常寫入', () async {
+      Directory(a.root.path).createSync(recursive: true);
+      final content = Uint8List(1024)..fillRange(0, 1024, 65);
+      final source = File(p.join(a.root.path, 'source.txt'))
+        ..writeAsBytesSync(content);
+      final print = await fingerprintOfFile(source.path);
+      final compressed = Uint8List.fromList(gzip.encode(content));
+      final path = p.join(a.root.path, '剛好.txt');
+      TxtParser.debugMaxFileBytes = content.length;
+
+      final result = await unpackLocalBookOriginal(
+        compressed,
+        'txt',
+        path,
+        print,
+      );
+
+      expect(result, (ok: true, tooLarge: false));
+      expect(File(path).readAsBytesSync(), content);
     });
   });
 }

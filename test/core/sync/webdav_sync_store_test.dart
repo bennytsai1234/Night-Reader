@@ -20,6 +20,10 @@ class _FakeWebDav implements HttpClientAdapter {
   int? failWith;
   String auth = 'Basic ${base64.encode(utf8.encode('me:pw'))}';
 
+  /// 這些路徑的 GET／HEAD 回這個 Content-Length（模擬伺服器先說檔案多大，
+  /// 內容其實還沒送）。
+  final Map<String, int> declaredLengths = {};
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
@@ -51,6 +55,8 @@ class _FakeWebDav implements HttpClientAdapter {
           200,
           headers: {
             'etag': ['"${file.$2}"'],
+            if (declaredLengths[path] case final length?)
+              'content-length': ['$length'],
           },
         );
       case 'PUT':
@@ -107,6 +113,77 @@ void main() {
       expect(file.version, '"1"');
     },
   );
+
+  test(
+    'a file over the data limit fails only this file, without reading it',
+    () async {
+      final limited = WebDavSyncStore(
+        url: 'https://dav.example.com/dav',
+        user: 'me',
+        password: 'pw',
+        dio: Dio()..httpClientAdapter = server,
+        maxDataFileBytes: 16,
+      );
+      await limited.write('big.json', 'x' * 17);
+      await expectLater(
+        limited.read('big.json'),
+        throwsA(
+          isA<SyncStoreException>()
+              .having((error) => error.wholeSpace, 'wholeSpace', isFalse)
+              .having((error) => error.message, 'message', contains('太大')),
+        ),
+      );
+
+      await limited.write('ok.json', 'x' * 16);
+      expect((await limited.read('ok.json'))!.content, 'x' * 16);
+    },
+  );
+
+  test(
+    'a declared Content-Length over the limit stops before the body',
+    () async {
+      final limited = WebDavSyncStore(
+        url: 'https://dav.example.com/dav',
+        user: 'me',
+        password: 'pw',
+        dio: Dio()..httpClientAdapter = server,
+        maxDataFileBytes: 16,
+      );
+      await limited.write('early.json', 'x');
+      server.declaredLengths['/dav/NightReader/early.json'] = 17;
+
+      await expectLater(
+        limited.read('early.json'),
+        throwsA(
+          isA<SyncStoreException>()
+              .having((error) => error.wholeSpace, 'wholeSpace', isFalse)
+              .having((error) => error.message, 'message', contains('太大')),
+        ),
+      );
+    },
+  );
+
+  test('a book file over the original limit fails only this file', () async {
+    final limited = WebDavSyncStore(
+      url: 'https://dav.example.com/dav',
+      user: 'me',
+      password: 'pw',
+      dio: Dio()..httpClientAdapter = server,
+      maxOriginalFileBytes: 8,
+    );
+    await limited.writeBytes('book_big.epub', Uint8List(9));
+    await expectLater(
+      limited.readBytes('book_big.epub'),
+      throwsA(
+        isA<SyncStoreException>()
+            .having((error) => error.wholeSpace, 'wholeSpace', isFalse)
+            .having((error) => error.message, 'message', contains('太大')),
+      ),
+    );
+
+    await limited.writeBytes('book_ok.epub', Uint8List(8));
+    expect(await limited.readBytes('book_ok.epub'), hasLength(8));
+  });
 
   test('the version can be asked without downloading the file', () async {
     expect(await store().version('p.json'), isNull);
