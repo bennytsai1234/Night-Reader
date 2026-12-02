@@ -96,7 +96,7 @@ void main() {
     PathProviderPlatform.instance = _TempPaths(tempDir.path);
     AudioServicePlatform.instance = _RejectingAudioPlatform();
     final logs = <String>[];
-    AppLog.delegate = (message, error, stackTrace, toast, isError) =>
+    AppLog.delegate = (message, error, stackTrace, isError) =>
         logs.add(message);
     addTearDown(() => AppLog.delegate = null);
 

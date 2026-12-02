@@ -225,7 +225,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('放棄這次的修改？'), findsOneWidget);
 
-    await tester.tap(find.text('放棄'));
+    // 取消留在編輯頁。
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SourceEditorPage), findsOneWidget);
+
+    // 問的框是按返回跳出來的：再按一次返回就放棄並離開，不用去點「放棄」。
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('放棄這次的修改？'), findsOneWidget);
+    await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(SourceEditorPage), findsNothing);
   });
