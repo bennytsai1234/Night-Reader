@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/features/reader/chapter/reader_illustration.dart';
+import 'package:night_reader/core/models/reading/excerpt_text.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
@@ -308,6 +309,42 @@ void main() {
       ).moveEdge(SelectionEdge.end, 1 << 20).selection;
       expect(across.crossesIllustration, isTrue);
       expect(across.inParagraphs.pieces, hasLength(2));
+    });
+
+    test('跨過插圖時選到的字中間留一個換行，前後字不黏', () {
+      final chapter = _chapter();
+      final second = chapter.displayText.indexOf('他快步');
+      final withPicture = ChapterBlocks(
+        chapterIndex: 0,
+        title: chapter.title,
+        displayText: chapter.displayText,
+        contentHash: chapter.contentHash,
+        blocks: [
+          for (final block in chapter.blocks)
+            if (block.blockIndex < 3) block,
+          ChapterBlock(
+            key: const BlockKey(chapterIndex: 0, blockIndex: 3),
+            text: '',
+            charRange: ChapterTextRange(second, second),
+            sourceParagraphIndex: 1,
+            illustration: const ReaderIllustration(
+              offset: 0,
+              src: 'a.png',
+              path: 'a.png',
+              pixelWidth: 10,
+              pixelHeight: 10,
+            ),
+          ),
+          _block(4, '他快步走過長街。', second, paragraph: 1),
+        ],
+      );
+      final across = select(
+        '城門',
+        blocks: withPicture,
+      ).moveEdge(SelectionEdge.end, 1 << 20).selection;
+      expect(across.text, isNot(contains('。他')), reason: '插圖前後的字不黏在一起');
+      expect(across.text, contains('。\n\n\n他'));
+      expect(withSingleLineBreaks(across.text), '城門即將關閉。\n他快步走過長街。');
     });
 
     test('越過另一端時兩端互換，拖動中的一端跟著換', () {
@@ -998,6 +1035,7 @@ void main() {
       String from = '城門',
       String to = '城門',
       SelectionPaint Function()? paint,
+      SelectionPaint Function(ReaderTextSelection selection)? paintForSelection,
       int? Function(Offset point)? caretAt,
       Future<bool> Function(double delta, bool Function() isWanted)?
       autoScrollBy,
@@ -1025,7 +1063,8 @@ void main() {
           home: ReaderTextSelectionLayer(
             selection: service,
             repaint: service,
-            paintFor: (_, _) =>
+            paintFor: (selection, _) =>
+                paintForSelection?.call(selection) ??
                 paint?.call() ??
                 (
                   boxes: const <LineBox>[box],
@@ -1057,6 +1096,131 @@ void main() {
       await tester.pump();
       return gesture;
     }
+
+    testWidgets('拖把手時端點換行才震一下，同一行不震', (tester) async {
+      final vibrations = <MethodCall>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'HapticFeedback.vibrate') vibrations.add(call);
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final display = _chapter().displayText;
+      final start = display.indexOf('城門');
+      final nextLine = const LineBox(
+        left: 100,
+        top: 520,
+        right: 140,
+        bottom: 540,
+      );
+      var line = 0;
+      var offset = 3;
+      await pumpLayer(
+        tester,
+        paintForSelection: (_) => (
+          boxes: line == 0 ? <LineBox>[box] : <LineBox>[box, nextLine],
+          startBox: box,
+          endBox: line == 0 ? box : nextLine,
+          chapterStartAbove: null,
+          chapterEndBelow: null,
+        ),
+        caretAt: (_) => start + offset,
+      );
+      final gesture = await grabEnd(tester);
+      expect(vibrations, isEmpty, reason: '同一行拖動不震');
+
+      offset = 4;
+      await gesture.moveBy(const Offset(0, 2));
+      await tester.pump();
+      expect(vibrations, isEmpty, reason: '字變了但還在同一行');
+
+      line = 1;
+      offset = 5;
+      await gesture.moveBy(const Offset(0, 2));
+      await tester.pump();
+      expect(vibrations, hasLength(1), reason: '端點換到下一行震一次');
+      expect(vibrations.single.arguments, 'HapticFeedbackType.selectionClick');
+
+      offset = 6;
+      await gesture.moveBy(const Offset(0, 2));
+      await tester.pump();
+      expect(vibrations, hasLength(1), reason: '換行後同一行不再震');
+      await gesture.up();
+    });
+
+    testWidgets('選取在畫面頂端時選單放在選到的字下方，不蓋住字', (tester) async {
+      await pumpLayer(
+        tester,
+        paint: () => (
+          boxes: [
+            for (var top = 0.0; top < 200; top += 20)
+              LineBox(left: 10, top: top, right: 390, bottom: top + 20),
+          ],
+          startBox: null,
+          endBox: const LineBox(left: 10, top: 180, right: 390, bottom: 200),
+          chapterStartAbove: null,
+          chapterEndBelow: null,
+        ),
+      );
+      final screen = tester.getRect(find.byType(ReaderTextSelectionLayer));
+      final copy = tester.getRect(find.text('複製'));
+      expect(copy.top, greaterThan(200), reason: '選單在選到的字下方');
+      expect(screen.contains(copy.topLeft), isTrue);
+      expect(screen.contains(copy.bottomRight), isTrue);
+    });
+
+    testWidgets('窄視窗放大字級時，頂端的選單也完整放在畫面裡', (tester) async {
+      tester.view
+        ..physicalSize = const Size(200, 600)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      tester.platformDispatcher.textScaleFactorTestValue = 2;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await pumpLayer(
+        tester,
+        paint: () => (
+          boxes: [
+            for (var top = 0.0; top < 200; top += 20)
+              LineBox(left: 10, top: top, right: 190, bottom: top + 20),
+          ],
+          startBox: null,
+          endBox: const LineBox(left: 10, top: 180, right: 190, bottom: 200),
+          chapterStartAbove: null,
+          chapterEndBelow: null,
+        ),
+      );
+      final screen = tester.getRect(find.byType(ReaderTextSelectionLayer));
+      final copy = tester.getRect(find.text('複製'));
+      expect(copy.top, greaterThan(200));
+      expect(screen.contains(copy.topLeft), isTrue);
+      expect(screen.contains(copy.bottomRight), isTrue);
+    });
+
+    testWidgets('上下都放不下時選單疊在畫面中間', (tester) async {
+      await pumpLayer(
+        tester,
+        paint: () => (
+          boxes: [
+            for (var top = 0.0; top < 600; top += 20)
+              LineBox(left: 10, top: top, right: 390, bottom: top + 20),
+          ],
+          startBox: null,
+          endBox: null,
+          chapterStartAbove: null,
+          chapterEndBelow: null,
+        ),
+      );
+      final screen = tester.getRect(find.byType(ReaderTextSelectionLayer));
+      final copy = tester.getRect(find.text('複製'));
+      expect(copy.center.dy, closeTo(screen.center.dy, 30));
+    });
 
     testWidgets('兩端都在畫面外、反白佔滿畫面時，選單仍在畫面裡', (tester) async {
       await pumpLayer(
@@ -1164,6 +1328,60 @@ void main() {
       await tester.pump();
       expect(calls, 0);
       expect(service.active, isTrue);
+    });
+
+    testWidgets('單字選取時兩端把手以中點切開觸控框，各按得到、拖得動', (tester) async {
+      final display = _chapter().displayText;
+      final start = display.indexOf('城');
+      const single = LineBox(left: 100, top: 500, right: 118, bottom: 520);
+      Future<SelectionService> pumpSingle() => pumpLayer(
+        tester,
+        from: '城',
+        to: '城',
+        paint: () => (
+          boxes: const <LineBox>[single],
+          startBox: single,
+          endBox: single,
+          chapterStartAbove: null,
+          chapterEndBelow: null,
+        ),
+        caretAt: (point) => point.dx >= 150 ? start + 4 : start,
+      );
+
+      var service = await pumpSingle();
+      final startRect = tester.getRect(
+        find.byKey(const ValueKey<SelectionEdge>(SelectionEdge.start)),
+      );
+      final endRect = tester.getRect(
+        find.byKey(const ValueKey<SelectionEdge>(SelectionEdge.end)),
+      );
+      expect(
+        startRect.right,
+        lessThanOrEqualTo(endRect.left + 0.01),
+        reason: '兩端的觸控框不重疊',
+      );
+      final mid = (startRect.right + endRect.left) / 2;
+      expect(mid, closeTo((single.left + single.right) / 2, 0.01));
+
+      // 中點左邊一點歸開頭把手：往右拖會越過另一端。
+      final first = await tester.startGesture(
+        Offset(mid - 1, single.bottom + 12),
+      );
+      await first.moveBy(const Offset(80, 0));
+      await tester.pump();
+      expect(service.selection!.range.start, greaterThan(start));
+      await first.up();
+
+      service = await pumpSingle();
+      // 中點右邊一點歸結尾把手：往右拖只延伸結尾。
+      final second = await tester.startGesture(
+        Offset(mid + 1, single.bottom + 12),
+      );
+      await second.moveBy(const Offset(80, 0));
+      await tester.pump();
+      expect(service.selection!.range.start, start);
+      expect(service.selection!.range.end, start + 4);
+      await second.up();
     });
 
     testWidgets('把手拖到正文區下緣往裡 40 以內時正文往下捲，越靠邊越快，放開就停並記下位置', (tester) async {
