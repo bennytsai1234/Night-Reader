@@ -52,6 +52,11 @@ Future<void> _keepWithDownloadService(
 abstract class BookshelfProviderBase extends ChangeNotifier {
   Future<void> loadBooks();
 
+  /// 換排序方式後的重讀：不通知，讀完由呼叫端通知一次。新的順序與排序
+  /// 方式一起送到畫面，交叉淡化開始時清單已經是新的，淡化途中不再重建
+  /// 清單（ADR 0037 策略一）。
+  Future<void> loadBooksQuietly();
+
   /// 進行中的讀取（[loadBooks]）都讀完時完成；沒有在讀時馬上完成。要等
   /// 「書架讀完」的地方等這個，不等通知：讀回來的書沒變時不通知。
   Future<void> get loaded;

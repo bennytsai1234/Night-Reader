@@ -92,10 +92,15 @@ class BookshelfProvider extends BookshelfProviderBase
       : (_allLoaded ??= Completer<void>()).future;
 
   @override
-  Future<void> loadBooks() async {
+  Future<void> loadBooks() => _runLoad(notify: true);
+
+  @override
+  Future<void> loadBooksQuietly() => _runLoad(notify: false);
+
+  Future<void> _runLoad({required bool notify}) async {
     _loadsInFlight++;
     try {
-      await _load();
+      await _load(notify: notify);
     } finally {
       _loadsInFlight--;
       if (_loadsInFlight == 0) {
@@ -105,13 +110,13 @@ class BookshelfProvider extends BookshelfProviderBase
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({required bool notify}) async {
     // 書架上已經有書時，載入中不換回骨架，開始時通知只會讓整頁白白重建
     // 一次（書架檢查、下載完成都會重讀）；空書架或上次失敗時才要畫骨架。
     final showsLoading = books.isEmpty || loadErrorMessage != null;
     isLoading = true;
     loadErrorMessage = null;
-    if (showsLoading) notifyListeners();
+    if (notify && showsLoading) notifyListeners();
     // 讀回來的書和原本同樣幾本、同樣順序、同樣類別時，書架本身沒變：不通知整頁，
     // 只有畫面上看得到的內容變了的那幾張書卡各自更新（[bookListenable]，
     // ADR 0029）。書架檢查、下載完成都會重讀，多半只改了其中幾本。
@@ -138,7 +143,7 @@ class BookshelfProvider extends BookshelfProviderBase
     } finally {
       isLoading = false;
       publishBooks();
-      if (listChanged) notifyListeners();
+      if (notify && listChanged) notifyListeners();
     }
   }
 

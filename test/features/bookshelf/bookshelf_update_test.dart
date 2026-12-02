@@ -321,6 +321,34 @@ void main() {
       expect(notified, 1, reason: '頁面照排序方式決定能不能拖曳');
     });
 
+    test(
+      'changing the sort mode notifies once, after the new order is read',
+      () async {
+        await bookDao.upsertAll([
+          shelfBook('https://a.example/1')
+            ..name = '甲'
+            ..durChapterTime = 200,
+          shelfBook('https://a.example/2')
+            ..name = '乙'
+            ..durChapterTime = 100,
+        ]);
+        await provider.loadBooks();
+        expect(provider.books.map((book) => book.name), ['甲', '乙']);
+
+        // 通知的那一刻看書架上的順序：換排序後才通知，交叉淡化開始時清單
+        // 已經是新的，淡化途中不會再換一次（ADR 0037 策略一）。
+        final orders = <List<String>>[];
+        provider.addListener(
+          () => orders.add([for (final book in provider.books) book.name]),
+        );
+
+        await provider.setSortMode(BookshelfSortMode.bookName);
+
+        expect(orders, hasLength(1));
+        expect(orders.single, ['乙', '甲']);
+      },
+    );
+
     test('a check that ends after the provider is disposed stays '
         'quiet', () async {
       final shelf = BookshelfProvider(

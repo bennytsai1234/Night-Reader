@@ -301,12 +301,13 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
   Future<void> setSortMode(BookshelfSortMode value) async {
     if (sortMode == value) return;
     sortMode = value;
-    // 排序方式本身是頁面看的狀態（整理選單的勾選、自訂排序時可以拖曳），
-    // 換了就通知；書的順序有沒有跟著變，由重讀自己判斷。
-    notifyListeners();
+    // 先記住選擇，再在畫面靜止的這幾幀把新順序讀好；讀完才通知一次，
+    // 交叉淡化開始時清單已經是新的，淡化途中不再重建清單（ADR 0037
+    // 策略一）。頁面照排序方式決定能不能拖曳，順序沒變時也要通知。
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(PreferKey.bookshelfSort, value.index);
-    await loadBooks();
+    await loadBooksQuietly();
+    notifyListeners();
   }
 
   Future<void> reorderBooks(int oldIndex, int newIndex) async {
