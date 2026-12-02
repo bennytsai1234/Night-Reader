@@ -352,6 +352,7 @@ class BookGroups extends Table {
       boolean().named('enableRefresh').withDefault(const Constant(true))();
   IntColumn get bookSort =>
       integer().named('bookSort').withDefault(const Constant(0))();
+  TextColumn get syncId => text().named('syncId').nullable()();
 
   @override
   Set<Column> get primaryKey => {groupId};
