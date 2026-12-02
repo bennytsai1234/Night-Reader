@@ -1146,4 +1146,54 @@ void main() {
       expect(await LocalBookService().txtChaptersCurrent(old, changed), isTrue);
     });
   });
+
+  group('原檔大小上限', () {
+    late int? previous;
+
+    setUp(() {
+      previous = TxtParser.debugMaxFileBytes;
+    });
+    tearDown(() {
+      TxtParser.debugMaxFileBytes = previous;
+    });
+
+    test('超過上限的 TXT 匯入失敗、書架不多一本，也不留複本', () async {
+      TxtParser.debugMaxFileBytes = 1024;
+      final path = await pick('太大.txt', '第一章 開始\n${'字' * 2000}');
+
+      await expectLater(
+        LocalBookService().addToShelf(
+          path,
+          bookDao: bookDao,
+          chapterDao: chapterDao,
+        ),
+        throwsA(
+          isA<ResourceLimitException>().having(
+            (error) => error.message,
+            'message',
+            contains('太大'),
+          ),
+        ),
+      );
+
+      expect(await bookDao.getInBookshelf(), isEmpty);
+      final books = Directory(p.join(documents.path, 'InkpageBooks'));
+      expect(await books.exists() ? await books.list().toList() : [], isEmpty);
+    });
+
+    test('剛好在上限內的 TXT 照常匯入', () async {
+      final path = await pick('剛好.txt', '第一章 開始\n內容。\n第二章 結束\n內容。\n');
+      TxtParser.debugMaxFileBytes = await File(path).length();
+
+      final book = await LocalBookService().addToShelf(
+        path,
+        bookDao: bookDao,
+        chapterDao: chapterDao,
+      );
+
+      expect(book, isNotNull);
+      expect(await bookDao.getInBookshelf(), hasLength(1));
+      expect(await chapterDao.getByBook(book!.bookUrl), hasLength(2));
+    });
+  });
 }
