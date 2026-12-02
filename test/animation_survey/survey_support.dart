@@ -12,7 +12,7 @@
 //
 //   SURVEY_MODE=light|dark   淺色或深色（預設 light）
 //   SURVEY_DRY=1             不存畫面，只把流程跑過、印出每步的結果（寫腳本時用）
-//   SURVEY_ONLY=shelf15,shelf37  只錄這幾步，其他步照做、不錄（重錄某幾段時用）
+//   SURVEY_ONLY=鍵,鍵        只錄這幾步（例如 `shelf15,shelf18`），其他步照做、不錄不印
 //
 // 錄影寫在 %TEMP%\night-reader-frames\<步驟鍵>-<mode>\；`tool/animation_survey/run_all.sh`
 // 會把 TEMP、TMP 指到 <NR_SURVEY_ROOT>\tmp。每步印一行 `SURVEY <鍵> ...`，並把步驟附加到
@@ -41,8 +41,11 @@ import '../support/navigation_budget.dart';
 
 final String surveyMode = Platform.environment['SURVEY_MODE'] ?? 'light';
 final bool surveyDry = Platform.environment['SURVEY_DRY'] == '1';
-final Set<String>? _surveyOnly = Platform.environment['SURVEY_ONLY']
+
+/// `SURVEY_ONLY` 列的步驟鍵；沒設時每一步都錄。
+final Set<String>? _only = Platform.environment['SURVEY_ONLY']
     ?.split(',')
+    .map((k) => k.trim())
     .where((k) => k.isNotEmpty)
     .toSet();
 
@@ -240,8 +243,7 @@ Future<void> surveyStep(
   List<double> costs;
   // 畫面在變的幀（ADR 0037，`frame_budget.dart` 照圖層判斷），和儀表板同一個判斷。
   List<bool> moving;
-  final only = _surveyOnly;
-  if (_warming || (only != null && !only.contains(key))) {
+  if (_warming || !(_only?.contains(key) ?? true)) {
     await recordFrames(
       tester,
       until: stop,

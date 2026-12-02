@@ -153,4 +153,54 @@ void main() {
     expect(find.text('850字'), findsOneWidget);
     expect(tester.getSize(row(2)).height, before);
   });
+
+  testWidgets('the last row does not move when the end of the list arrives', (
+    tester,
+  ) async {
+    final secondPage = Completer<List<SearchBook>>();
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: ChangeNotifierProvider(
+          create: (_) => ExploreShowProvider(
+            sourceUrl: _origin,
+            exploreUrl: '$_origin/category/1',
+            exploreName: '玄幻',
+            entrance: Future<void>.value(),
+            bookshelfTracker: BookshelfStateTracker(bookDao: _FakeBookDao()),
+            exploreLoader: (source, url, {page, cancelToken}) async => page == 1
+                ? [for (var i = 0; i < 30; i++) listed(i)]
+                : secondPage.future,
+            extrasLoader: (source, book, {cancelToken}) =>
+                (calls[book.bookUrl] = Completer()).future,
+          ),
+          child: const ExploreShowView(exploreName: '玄幻'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    // 捲到底：轉圈列出現並開始載入下一頁。
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -6000));
+    // 手勢放開後的慣性第一格才開始走，再一格收住。
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(position.pixels, position.maxScrollExtent);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    final maxBefore = position.maxScrollExtent;
+    final before = tester.getTopLeft(row(29));
+    // 下一頁沒有新書：到底了，轉圈列換成同高的空白，捲動範圍不變。
+    secondPage.complete(const []);
+    await tester.pump();
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(position.maxScrollExtent, maxBefore);
+    expect(tester.getTopLeft(row(29)), before);
+    await tester.pumpAndSettle();
+  });
 }
