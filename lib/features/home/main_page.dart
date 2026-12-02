@@ -77,6 +77,120 @@ class MainPage extends StatefulWidget {
 /// 在其他分頁用 Android 手勢返回回書架時，換頁跟著拖曳走到哪一段。
 enum _Follow { none, dragging, committing, cancelling }
 
+/// 換頁疊層的狀態：舊頁快照、這一趟要怎麼播。只有疊層聽它
+/// （[_SwitchLayer]）：換頁開始、中途中斷與收尾時只重建疊層那一塊，主頁、
+/// 分頁列與各分頁不跟著重建（ADR 0037）。換頁的進度仍在
+/// [_MainPageState._switch]。
+class _SwitchScene extends ChangeNotifier {
+  ui.Image? outgoing;
+  Color outgoingBackground = const Color(0x00000000);
+  Color outgoingFade = const Color(0x00000000);
+
+  /// 快照是從哪一個分頁拍的。
+  int outgoingIndex = 0;
+  bool forward = true;
+
+  /// 換頁停在起點、準備新分頁中（[AppTransitionSwitch.held]）。
+  bool held = false;
+
+  /// 每一趟換頁給不同的值（[AppTransitionSwitch.trip]）。
+  int trip = 0;
+
+  /// 拍下新的舊頁、開始這一趟。[outgoing] 換人或收尾時由呼叫端
+  /// [ui.Image.dispose]。
+  void start({
+    required ui.Image outgoing,
+    required int outgoingIndex,
+    required Color outgoingBackground,
+    required Color outgoingFade,
+    required bool forward,
+  }) {
+    this.outgoing = outgoing;
+    this.outgoingIndex = outgoingIndex;
+    this.outgoingBackground = outgoingBackground;
+    this.outgoingFade = outgoingFade;
+    this.forward = forward;
+    trip++;
+    notifyListeners();
+  }
+
+  /// 還停在起點、螢幕上仍是同一張快照時改去別的分頁：只換方向與趟次。
+  void turnTo({required bool forward}) {
+    this.forward = forward;
+    trip++;
+    notifyListeners();
+  }
+
+  void hold(bool value) {
+    if (held == value) return;
+    held = value;
+    notifyListeners();
+  }
+
+  /// 收掉這一趟：舊頁快照不再蓋在分頁上。
+  void end() {
+    outgoing = null;
+    held = false;
+    notifyListeners();
+  }
+}
+
+/// 換頁疊層：換頁中把舊頁快照蓋在分頁上，播完原樣露出分頁。只有這一塊
+/// 聽 [_SwitchScene]，收尾那一幀不重建主頁（ADR 0037）。
+class _SwitchLayer extends StatelessWidget {
+  const _SwitchLayer({
+    required this.scene,
+    required this.boundaryKey,
+    required this.transition,
+    required this.animation,
+    required this.follow,
+    required this.incomingBackground,
+    required this.incoming,
+  });
+
+  /// 整個換頁畫面（快照與分頁疊好的樣子）的邊界；換頁中改去別的分頁時
+  /// 從這裡拍下換到一半的樣子。
+  final GlobalKey boundaryKey;
+  final _SwitchScene scene;
+  final AppPageTransition transition;
+  final Animation<double> animation;
+  final bool follow;
+  final Color incomingBackground;
+  final Widget incoming;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: scene,
+    // 分頁本身換頁與否都掛在同一個位置、同一個實例，疊層重建時不跟著重建。
+    child: incoming,
+    builder: (context, incoming) {
+      final outgoing = scene.outgoing;
+      return IgnorePointer(
+        ignoring: outgoing != null,
+        child: RepaintBoundary(
+          key: boundaryKey,
+          child: AppTransitionSwitch(
+            trip: scene.trip,
+            transition: transition,
+            animation: animation,
+            forward: scene.forward,
+            outgoing: outgoing == null
+                ? null
+                : ExcludeSemantics(
+                    child: RawImage(image: outgoing, fit: BoxFit.fill),
+                  ),
+            incoming: incoming!,
+            follow: follow,
+            held: scene.held,
+            outgoingBackground: scene.outgoingBackground,
+            incomingBackground: incomingBackground,
+          ),
+        ),
+      );
+    },
+  );
+}
+
 class _MainPageState extends State<MainPage>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   int _currentIndex = 0;
@@ -92,19 +206,18 @@ class _MainPageState extends State<MainPage>
   /// 分頁的 [PageView]；從這裡拍下換頁前的畫面。
   final GlobalKey _pagesKey = GlobalKey();
 
-  /// 換頁的進度；換頁中 [_outgoing] 是換頁前畫面的快照。跟著返回手勢時
-  /// 進度由手勢寫入，結束由 [handleCommitBackGesture]／
+  /// 換頁的進度；換頁中 [_SwitchScene.outgoing] 是換頁前畫面的快照。跟著
+  /// 返回手勢時進度由手勢寫入，結束由 [handleCommitBackGesture]／
   /// [handleCancelBackGesture] 處理。
   late final AnimationController _switch = AnimationController(vsync: this)
     ..addStatusListener((status) {
       if (status.isCompleted && _follow == _Follow.none) _finishSwitch();
     });
-  ui.Image? _outgoing;
-  Color _outgoingBackground = const Color(0x00000000);
-  late Color _outgoingFade;
-  int _outgoingIndex = 0;
-  bool _switchForward = true;
-  int _switchCount = 0;
+  final _SwitchScene _scene = _SwitchScene();
+
+  /// 換頁中頁面直接到位，分頁列的膠囊照 [_currentIndex] 用彈簧滑過去（見
+  /// [FloatingTabBar.direct]）。收尾時只改值、不通知：分頁列不必跟著重建。
+  final ValueNotifier<bool> _tabBarDirect = ValueNotifier(false);
   _Follow _follow = _Follow.none;
   final PredictiveBackTracker _back = PredictiveBackTracker();
 
@@ -135,12 +248,14 @@ class _MainPageState extends State<MainPage>
     }
     _backTicker.dispose();
     _holdTimer?.cancel();
-    _switchHeld.dispose();
+    final outgoing = _scene.outgoing;
+    _scene.dispose();
+    _tabBarDirect.dispose();
     // 返回手勢送完或彈回途中被移除：停下換頁時的收尾（[handleCommitBackGesture]、
     // [handleCancelBackGesture]）照 [_follow] 判斷，先作廢，不去動已卸下的分頁。
     _follow = _Follow.none;
     _switch.dispose();
-    _outgoing?.dispose();
+    outgoing?.dispose();
     _pageController.dispose();
     _tabBarHidden.dispose();
     super.dispose();
@@ -214,7 +329,6 @@ class _MainPageState extends State<MainPage>
 
   @override
   Widget build(BuildContext context) {
-    final outgoing = _outgoing;
     final pages = RepaintBoundary(
       key: _pagesKey,
       // 分頁列收起時鎖住左右換頁；只重建這一塊，整頁不跟著重建。
@@ -251,31 +365,16 @@ class _MainPageState extends State<MainPage>
           fit: StackFit.expand,
           children: [
             // 換頁與否分頁都包在同一個位置，換頁開始與結束時不搬動、不重建。
-            IgnorePointer(
-              ignoring: outgoing != null,
-              child: ValueListenableBuilder<bool>(
-                valueListenable: _switchHeld,
-                builder: (context, held, _) => RepaintBoundary(
-                  key: _switchKey,
-                  child: AppTransitionSwitch(
-                    trip: _switchCount,
-                    transition: AppPageTransition.of(context),
-                    animation: _switch,
-                    forward: _switchForward,
-                    outgoing: outgoing == null
-                        ? null
-                        : ExcludeSemantics(
-                            child: RawImage(image: outgoing, fit: BoxFit.fill),
-                          ),
-                    incoming: pages,
-                    follow: _follow != _Follow.none,
-                    held: held,
-                    outgoingBackground: _outgoingBackground,
-                    incomingBackground: _destinations[_currentIndex]
-                        .backgroundOf(context),
-                  ),
-                ),
+            _SwitchLayer(
+              scene: _scene,
+              boundaryKey: _switchKey,
+              transition: AppPageTransition.of(context),
+              animation: _switch,
+              follow: _follow != _Follow.none,
+              incomingBackground: _destinations[_currentIndex].backgroundOf(
+                context,
               ),
+              incoming: pages,
             ),
             // 分頁列後方的漸隱帶，顏色跟著頁面位置在相鄰分頁的背景色間過渡。
             // 整頁編輯時收掉，由分頁墊在自己的編輯工具列後面。
@@ -327,10 +426,11 @@ class _MainPageState extends State<MainPage>
             // 換頁中頁面直接到位，膠囊改照選取的分頁用彈簧滑過去：點下去、
             // 放開拖曳的當下就往要去的分頁滑，不等頁面準備好。返回手勢還沒
             // 確定返回前，膠囊留在原本的分頁。
-            controller: outgoing == null ? _pageController : null,
+            controller: _pageController,
+            direct: _tabBarDirect,
             currentIndex:
                 _follow == _Follow.dragging || _follow == _Follow.cancelling
-                ? _outgoingIndex
+                ? _scene.outgoingIndex
                 : _currentIndex,
             hidden: hidden,
             items: [
@@ -342,7 +442,7 @@ class _MainPageState extends State<MainPage>
             ],
             onSearch: widget.destinations == null ? _openSearch : null,
             onTap: (index) {
-              if (_outgoing == null && _currentIndex == index) {
+              if (_scene.outgoing == null && _currentIndex == index) {
                 _queuedIndex = null;
                 if (DateTime.now().difference(_lastTapTime).inMilliseconds <
                     300) {
@@ -390,7 +490,7 @@ class _MainPageState extends State<MainPage>
       _queuedIndex = index == _currentIndex ? null : index;
       return;
     }
-    if (_outgoing != null) {
+    if (_scene.outgoing != null) {
       _retarget(index);
       return;
     }
@@ -414,20 +514,20 @@ class _MainPageState extends State<MainPage>
   /// 才開始換；之後再切到它，貼圖已經在，畫完第一幀就開始。分頁要真的畫過
   /// 這一幀才算去過：還沒畫出來就改去別頁，下次來還是第一次。
   void _startSwitch() {
-    _switchHeld.value = true;
-    final trip = _switchCount;
+    _scene.hold(true);
+    final trip = _scene.trip;
     final index = _currentIndex;
     final firstVisit = !_visited.contains(index);
     _switch
       ..duration = AppPageTransition.of(context).duration
       ..value = 0;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || _switchCount != trip || _outgoing == null) return;
+      if (!mounted || _scene.trip != trip || _scene.outgoing == null) return;
       _visited.add(index);
       _holdTimer = Timer(firstVisit ? AppMotion.stillGap : Duration.zero, () {
         _holdTimer = null;
-        if (!mounted || _switchCount != trip || _outgoing == null) return;
-        _switchHeld.value = false;
+        if (!mounted || _scene.trip != trip || _scene.outgoing == null) return;
+        _scene.hold(false);
         _switch.forward(from: 0);
       });
     });
@@ -447,12 +547,9 @@ class _MainPageState extends State<MainPage>
     if (index == _currentIndex) return;
     _holdTimer?.cancel();
     _holdTimer = null;
-    if (_switchHeld.value) {
-      setState(() {
-        _switchForward = index > _outgoingIndex;
-        _switchCount++;
-        _currentIndex = index;
-      });
+    if (_scene.held) {
+      setState(() => _currentIndex = index);
+      _scene.turnTo(forward: index > _scene.outgoingIndex);
     } else {
       final boundary = _switchKey.currentContext?.findRenderObject();
       if (boundary is! RenderRepaintBoundary || !boundary.hasSize) {
@@ -462,19 +559,19 @@ class _MainPageState extends State<MainPage>
       final image = boundary.toImageSync(
         pixelRatio: MediaQuery.devicePixelRatioOf(context),
       );
-      final previous = _outgoing;
+      final previous = _scene.outgoing;
+      final from = _currentIndex;
       final fade = _fadeColor(context);
-      final background = _destinations[_currentIndex].backgroundOf(context);
+      final background = _destinations[from].backgroundOf(context);
       _switch.stop();
-      setState(() {
-        _outgoing = image;
-        _outgoingBackground = background;
-        _outgoingFade = fade;
-        _outgoingIndex = _currentIndex;
-        _switchForward = index > _currentIndex;
-        _switchCount++;
-        _currentIndex = index;
-      });
+      setState(() => _currentIndex = index);
+      _scene.start(
+        outgoing: image,
+        outgoingIndex: from,
+        outgoingBackground: background,
+        outgoingFade: fade,
+        forward: index > from,
+      );
       previous?.dispose();
     }
     _pageController.jumpToPage(index);
@@ -484,9 +581,6 @@ class _MainPageState extends State<MainPage>
   /// 主頁換頁的整個畫面（舊頁快照與新分頁疊好的樣子）；換頁中改去別的分頁
   /// 時從這裡拍下換到一半的樣子（[_retarget]）。
   final GlobalKey _switchKey = GlobalKey();
-
-  /// 換頁停在起點、準備新分頁中：新分頁畫在舊頁快照底下。
-  final ValueNotifier<bool> _switchHeld = ValueNotifier(false);
 
   /// [_switchTo] 停在起點的計時器。
   Timer? _holdTimer;
@@ -524,16 +618,20 @@ class _MainPageState extends State<MainPage>
     );
     final from = _pagePosition();
     final fade = _fadeColor(context);
+    final fromIndex = from.round();
+    final background = _destinations[fromIndex].backgroundOf(context);
     setState(() {
-      _outgoing = image;
-      _outgoingIndex = from.round();
-      _outgoingBackground = _destinations[_outgoingIndex].backgroundOf(context);
-      _outgoingFade = fade;
-      _switchForward = index > from;
-      _switchCount++;
       _currentIndex = index;
       _follow = follow ? _Follow.dragging : _Follow.none;
     });
+    _tabBarDirect.value = true;
+    _scene.start(
+      outgoing: image,
+      outgoingIndex: fromIndex,
+      outgoingBackground: background,
+      outgoingFade: fade,
+      forward: index > from,
+    );
     _pageController.jumpToPage(index);
     return true;
   }
@@ -542,14 +640,17 @@ class _MainPageState extends State<MainPage>
     _stopFollowingBack();
     _holdTimer?.cancel();
     _holdTimer = null;
-    _switchHeld.value = false;
-    final outgoing = _outgoing;
-    if (outgoing == null) return;
+    final outgoing = _scene.outgoing;
+    if (outgoing == null) {
+      _scene.hold(false);
+      return;
+    }
     _switch.stop();
-    setState(() {
-      _outgoing = null;
-      _follow = _Follow.none;
-    });
+    // 收尾不 setState：疊層自己聽 [_scene]，主頁、分頁列與各分頁不重建
+    // （ADR 0037）。分頁列下次重建時自然跟回頁面（[FloatingTabBar.direct]）。
+    _follow = _Follow.none;
+    _tabBarDirect.value = false;
+    _scene.end();
     outgoing.dispose();
     // 跟著手勢時暫停的回頂，換頁結束後補做。
     _scrollLeftTabsToTop();
@@ -566,7 +667,7 @@ class _MainPageState extends State<MainPage>
         AppLock.instance.lockState.value.covering ||
         _currentIndex == 0 ||
         _tabBarHidden.value ||
-        _outgoing != null ||
+        _scene.outgoing != null ||
         // 用 pageRouteOf 不用 ModalRoute.isCurrentOf：後者會讓主頁從第一次
         // 返回手勢起依賴路由狀態，之後每次推入、返回都整頁重建（ADR 0018）。
         !(pageRouteOf(context)?.isCurrent ?? true)) {
@@ -623,7 +724,7 @@ class _MainPageState extends State<MainPage>
         )
         .whenCompleteOrCancel(() {
           if (_follow != _Follow.cancelling) return;
-          _pageController.jumpToPage(_outgoingIndex);
+          _pageController.jumpToPage(_scene.outgoingIndex);
           _finishSwitch();
         });
   }
@@ -638,9 +739,9 @@ class _MainPageState extends State<MainPage>
   }
 
   Color _fadeColor(BuildContext context) {
-    if (_outgoing != null) {
+    if (_scene.outgoing != null) {
       return Color.lerp(
-        _outgoingFade,
+        _scene.outgoingFade,
         _destinations[_currentIndex].backgroundOf(context),
         _switch.value,
       )!;
@@ -743,7 +844,7 @@ class _MainPageState extends State<MainPage>
     if (_tabBarHidden.value) return;
     // 換頁中（含正在回書架）：回書架和點書架一樣排隊，記下的別頁跟著取消；
     // 停在書架之後才算連按退出。
-    if (_currentIndex != 0 || _outgoing != null) {
+    if (_currentIndex != 0 || _scene.outgoing != null) {
       _switchTo(0);
       return;
     }
