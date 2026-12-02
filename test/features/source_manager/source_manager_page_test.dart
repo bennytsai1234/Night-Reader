@@ -427,6 +427,84 @@ void main() {
     );
   });
 
+  testWidgets('停用一筆書源時，第 0 幀之後只重建那一列', (tester) async {
+    await pumpPage(tester);
+    await tester.pumpAndSettle();
+    final provider = Provider.of<SourceManagerProvider>(
+      tester.element(find.text('書源0')),
+      listen: false,
+    );
+
+    // 點下去那一幀照 ADR 0036 允許很重；之後的幀只重建被改的那一列。
+    // `builtOnce` 只在 debugPrintRebuildDirtyWidgets 開著時才會是 true。
+    var rows = 0;
+    final perFrame = <int>[];
+    final previous = debugOnRebuildDirtyWidget;
+    final previousPrint = debugPrint;
+    debugPrint = (String? message, {int? wrapWidth}) {};
+    debugPrintRebuildDirtyWidgets = true;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      if (builtOnce && element.widget is SourceItemTile) rows++;
+    };
+    addTearDown(() {
+      debugOnRebuildDirtyWidget = previous;
+      debugPrintRebuildDirtyWidgets = false;
+      debugPrint = previousPrint;
+    });
+
+    // 卡住寫入，讓第 0 幀只做「鎖住那一列」；資料寫完的下一幀才改開關。
+    gatedDao.gate = Completer<void>();
+    await tester.tap(find.byType(GroupedSwitch).first);
+    await tester.pump();
+    gatedDao.gate!.complete();
+    for (var frame = 0; frame < 20; frame++) {
+      rows = 0;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+      perFrame.add(rows);
+      if (!provider.isSourceLocked('https://s0.example') &&
+          !provider.allSources.first.enabled) {
+        break;
+      }
+    }
+    debugOnRebuildDirtyWidget = previous;
+    debugPrintRebuildDirtyWidgets = false;
+    debugPrint = previousPrint;
+
+    expect(provider.allSources.first.enabled, isFalse);
+    expect(perFrame.any((count) => count == 1), isTrue, reason: '被停用的那一列要重建');
+    expect(
+      perFrame.every((count) => count <= 1),
+      isTrue,
+      reason: '第 0 幀之後每一幀重建的書源列數：$perFrame',
+    );
+    expect(
+      tester.widgetList<GroupedSwitch>(find.byType(GroupedSwitch)).first.value,
+      isFalse,
+    );
+  });
+
+  testWidgets('「已停用」篩選下停用一筆，清單跟著重算', (tester) async {
+    await pumpPage(tester);
+    final provider = Provider.of<SourceManagerProvider>(
+      tester.element(find.text('書源0')),
+      listen: false,
+    );
+    provider.setFilterGroup('已停用');
+    await tester.pumpAndSettle();
+    expect(find.text('找不到符合條件的書源'), findsOneWidget);
+
+    await tester.runAsync(
+      () => provider.toggleEnabled(provider.allSources.first),
+    );
+    await settleQueries(tester);
+
+    expect(find.text('書源0'), findsOneWidget);
+    expect(find.text('書源1'), findsNothing);
+  });
+
   testWidgets('entering selection crossfades the title and morphs the glass', (
     tester,
   ) async {

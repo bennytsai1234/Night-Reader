@@ -412,6 +412,15 @@ class SourceManagerProvider with ChangeNotifier {
     return _visibleSourcesCache!;
   }
 
+  /// 停用、啟用一筆會不會改變目前的篩選結果：「已啟用」「已停用」才要重算
+  /// 清單，其他篩選（含「全部」）只看得到同一批書源。
+  bool get _enabledAffectsVisibleSources =>
+      filterGroup == '已啟用' || filterGroup == '已停用';
+
+  /// 同 [_enabledAffectsVisibleSources]，給「啟用發現」「停用發現」篩選。
+  bool get _enabledExploreAffectsVisibleSources =>
+      filterGroup == '已啟用發現' || filterGroup == '已停用發現';
+
   List<BookSource> _computeVisibleSources() {
     var list = List<BookSource>.from(_sources);
 
@@ -635,6 +644,8 @@ class SourceManagerProvider with ChangeNotifier {
       _pendingSourceMutations.contains(url);
   final Set<String> _selectedUrls = {};
   Set<String> get selectedUrls => Set<String>.unmodifiable(_selectedUrls);
+  int get selectedSourceCount => _selectedUrls.length;
+  bool isSourceSelected(String url) => _selectedUrls.contains(url);
   List<String> _allGroups = [];
   List<String> get allGroups => List<String>.unmodifiable(_allGroups);
 
@@ -1112,7 +1123,9 @@ class SourceManagerProvider with ChangeNotifier {
       final currentIndex = _sources.indexWhere((s) => s.bookSourceUrl == url);
       if (currentIndex >= 0) {
         _sources[currentIndex].enabled = nextEnabled;
-        _refreshVisibleSources();
+        _refreshVisibleSources(
+          affectsVisibility: _enabledAffectsVisibleSources,
+        );
       }
     } finally {
       _endSourceMutation(url);
@@ -1129,7 +1142,9 @@ class SourceManagerProvider with ChangeNotifier {
       final currentIndex = _sources.indexWhere((s) => s.bookSourceUrl == url);
       if (currentIndex >= 0) {
         _sources[currentIndex].enabledExplore = nextEnabledExplore;
-        _refreshVisibleSources();
+        _refreshVisibleSources(
+          affectsVisibility: _enabledExploreAffectsVisibleSources,
+        );
       }
     } finally {
       _endSourceMutation(url);
@@ -1171,7 +1186,7 @@ class SourceManagerProvider with ChangeNotifier {
           source.enabled = enabled;
         }
       }
-      _refreshVisibleSources();
+      _refreshVisibleSources(affectsVisibility: _enabledAffectsVisibleSources);
     } finally {
       _endBatchOperation();
     }
@@ -1188,7 +1203,9 @@ class SourceManagerProvider with ChangeNotifier {
           source.enabledExplore = enabled;
         }
       }
-      _refreshVisibleSources();
+      _refreshVisibleSources(
+        affectsVisibility: _enabledExploreAffectsVisibleSources,
+      );
     } finally {
       _endBatchOperation();
     }
@@ -1626,8 +1643,11 @@ class SourceManagerProvider with ChangeNotifier {
     _visibleSourcesCache = null;
   }
 
-  void _refreshVisibleSources() {
-    _markVisibleSourcesDirty();
+  /// 一列改了只通知那一列（[notifyListeners]）：清單快取只在篩選結果真的
+  /// 跟著變時才失效重算（例如「已啟用」「已停用」）。「全部」篩選下停用
+  /// 一筆不動清單，那一列自己聽 `enabled` 重建。
+  void _refreshVisibleSources({bool affectsVisibility = false}) {
+    if (affectsVisibility) _markVisibleSourcesDirty();
     notifyListeners();
   }
 
