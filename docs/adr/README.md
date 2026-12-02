@@ -103,6 +103,7 @@
 | [0087](0087-deliberate-differences-from-legado.md) | 幾處刻意和 Legado 不同：每個書源等 20 秒；插圖先取懶載入網址；換源面板抓到目錄才列、照速度排、每次重搜；閱讀時目錄缺頁先給抓到的；回應時間只信搜尋；本地 EPUB 照常套替換規則 |
 | [0088](0088-source-files-stay-in-their-own-folder.md) | 書源程式的檔案函式只碰得到暫存資料夾裡的 `source_files`（Legado 放行到上一層，夜讀那裡是設定與資料庫）；`downloadFile` 的 type 不准帶路徑；書源叫出的網頁只開 http、https，Android 關掉讀手機檔案 |
 | [0089](0089-sources-keep-to-their-own-data-and-off-the-home-network.md) | 規則 JS 的 `cache.*` 碰不到書源的登入資料、書源變數與 jsLib（書源自己存的 `v_token` 照 Legado），`java.put` 各書源分開，備份格式不變、不加密；書源網址在本機或區域網路的才連得到區域網路，其他書源每個出口在連線那一層查過位址才連，被擋的寫原因、不重試 |
+| [0093](0093-hand-book-and-text-to-the-app.md) | 把書和文字交給夜讀的三個入口都在既有流程上接：書架貼書的網址照 ADR 0086 找書源、區域網路不碰；TXT、EPUB、書源 JSON 用夜讀開啟走現有匯入；分享或選字的第一行最多 100 字帶進搜尋（選字用夜讀自己的 MIME，網址也照搜） |
 
 ## 工程與流程
 

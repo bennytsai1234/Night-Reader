@@ -11,6 +11,7 @@ import 'package:provider/provider.dart';
 import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
 import 'association_base.dart';
+import '../shared_text.dart';
 
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/bookshelf/local_book_update_prompt.dart';
@@ -27,6 +28,14 @@ mixin FileAssociationHandler on AssociationBase {
       // 連結回報成一筆 url；連結由 app_links 那條處理，這裡再處理一次會把網址
       // 當成檔案去讀，跳出「無法辨識」。
       if (item.type == SharedMediaType.url) continue;
+      // 選字選單（Android PROCESS_TEXT）由 MainActivity 轉成帶這個類型的
+      // 文字分享：一定是搜尋，就算選到的是一條網址也不匯入。
+      if (item.type == SharedMediaType.text &&
+          item.mimeType == processTextMimeType) {
+        if (!context.mounted) return;
+        await openSearchWithText(context, path);
+        continue;
+      }
       // text/plain 分享的可能是檔案（套件存成暫存檔，path 是檔案路徑），也可能
       // 是文字本身（path 就是那段文字）。
       final isFile =
@@ -73,7 +82,25 @@ mixin FileAssociationHandler on AssociationBase {
     }
   }
 
-  /// 分享的文字是網址時照沒寫類型的連結處理（下載後判斷），否則當成內容判斷。
+  /// 從外面打開的檔案（iPhone 的「用夜讀開啟」）：TXT、EPUB 走本地書匯入，
+  /// 書源檔先讀成文字再照匯入內容判斷。其他副檔名說不能開啟。
+  @override
+  Future<void> handleOpenedFile(BuildContext context, String path) async {
+    final ext = p.extension(path).toLowerCase();
+    if (ext == '.json') {
+      await _handleSharedJsonFile(context, path);
+    } else if (isSupportedLocalBookExtension(ext)) {
+      await handleSharedBook(context, path);
+    } else {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: UiText('夜讀不能開啟這個檔案：${p.basename(path)}')),
+      );
+    }
+  }
+
+  /// 分享的文字是網址時照沒寫類型的連結處理（下載後判斷），否則照匯入內容
+  /// 判斷，不是能匯入的內容就當成書名帶進搜尋。
   Future<void> _handleSharedText(BuildContext context, String text) async {
     final trimmed = text.trim();
     final uri = Uri.tryParse(trimmed);
@@ -82,7 +109,7 @@ mixin FileAssociationHandler on AssociationBase {
         uri.host.isNotEmpty) {
       unawaited(importUntypedLink(context, trimmed));
     } else {
-      await importContent(context, '分享的文字', text);
+      await importSharedText(context, text);
     }
   }
 

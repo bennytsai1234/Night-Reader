@@ -39,10 +39,16 @@ class MainActivity : AudioServiceFragmentActivity() {
     private var comicFolderDest: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 系統選字選單（PROCESS_TEXT）交給夜讀：先換成一次文字分享，分享套件
+        // 才收得到；帶上夜讀自己的類型，Dart 端一定帶進搜尋，不當成匯入。
+        // 重建（例如程序被收掉後還原）不再換一次，免得同一次選字匯入兩次。
+        if (savedInstanceState == null) {
+            processTextAsShare(intent)?.let(::setIntent)
+        }
         super.onCreate(savedInstanceState)
         AppPrivacyWindow.apply(this)
         requestHighestRefreshRate()
-        openBackgroundWorkIfAsked(intent)
+        openBackgroundWorkIfAsked(this.intent)
         deleteRetiredNotificationChannels()
     }
 
@@ -88,8 +94,30 @@ class MainActivity : AudioServiceFragmentActivity() {
     }
 
     override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        openBackgroundWorkIfAsked(intent)
+        // 已經開著時從選字選單進來：同 onCreate 換成文字分享再交給外掛。
+        val share = processTextAsShare(intent)
+        if (share != null) {
+            setIntent(share)
+            super.onNewIntent(share)
+        } else {
+            super.onNewIntent(intent)
+        }
+        openBackgroundWorkIfAsked(this.intent)
+    }
+
+    /**
+     * 系統選字選單交給夜讀的 `ACTION_PROCESS_TEXT` 換成文字分享；不是選字
+     * intent、或沒有文字時回 null。類型用夜讀自己的，Dart 端看到就知道要
+     * 帶進搜尋（[PROCESS_TEXT_MIME]）。
+     */
+    private fun processTextAsShare(intent: Intent?): Intent? {
+        if (intent?.action != Intent.ACTION_PROCESS_TEXT) return null
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+        if (text.isNullOrEmpty()) return null
+        return Intent(Intent.ACTION_SEND).apply {
+            type = PROCESS_TEXT_MIME
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
     }
 
     // 點了背景工作的通知（BackgroundWorkService）：回到那件工作的頁面。
@@ -494,6 +522,9 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     private companion object {
         const val PICK_COMIC_FOLDER = 0x4E52
+
+        /** 選字選單轉成的文字分享類型（Dart 端的 `processTextMimeType`）。 */
+        const val PROCESS_TEXT_MIME = "text/x-night-reader-search"
 
         /** 舊的播放通知頻道：改名前的 inkpage，與 2026-11-11 換掉的那個。 */
         val RETIRED_NOTIFICATION_CHANNELS = listOf(
