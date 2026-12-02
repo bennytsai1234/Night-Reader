@@ -250,6 +250,16 @@ void main() {
         ),
         isNull,
       );
+      // 中文網域查的是 punycode，不是 `Uri` 百分比編碼後的樣子。
+      lookups.clear();
+      expect(
+        await backgroundPageBlocked(
+          'https://中文.tw/',
+          policy: SourceNetPolicy.publicOnly,
+        ),
+        isNull,
+      );
+      expect(lookups, ['xn--fiq228c.tw']);
       // 查不到位址的也不開：WebView 自己再查時可能查到家裡。
       lookupHost = (_) async => throw const SocketException('查不到');
       expect(

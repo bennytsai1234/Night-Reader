@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/utils/network_utils.dart';
 
 /// 書源的請求能連到哪裡（ADR 0089）。書源網址本身就在本機或區域網路的
 /// （自己架在 NAS 上的書庫）照常連得到區域網路；其他書源連本機、區域網路
@@ -69,7 +70,9 @@ final class SourceNetPolicy {
   /// 那一層擋（[guardedConnection]）。不是網址的不管。
   Future<void> checkUrl(String url) async {
     if (allowLocalNetwork) return;
-    final host = Uri.tryParse(url.trim())?.host ?? '';
+    // 中文網域先換成 punycode：`Uri` 把它百分比編碼，查不到位址。
+    final host =
+        Uri.tryParse(NetworkUtils.toRequestUrl(url.trim()))?.host ?? '';
     if (host.isEmpty) return;
     await publicAddressesOf(host);
   }

@@ -55,15 +55,19 @@ abstract final class SourceCacheKeys {
     r'^(?:draft:|[A-Za-z][A-Za-z0-9+.\-]*://)',
   );
 
-  /// Legado 鍵名 [key] 是書源的資料：登入資訊、登入標頭、書源變數一律算；
-  /// 規則變數（`v_<書源>_<名稱>`）要書源那段像網址或是 [sourceKeys] 之一，
-  /// 書源程式自己存的 `v_token` 這類不算。
+  /// Legado 鍵名 [key] 是書源的資料：登入資訊、登入標頭、書源變數
+  /// （`userInfo_<書源>` 這些）要書源那段像網址或等於 [sourceKeys] 之一；
+  /// 規則變數（`v_<書源>_<名稱>`）要書源那段像網址或以 [sourceKeys] 之一
+  /// 開頭。書源程式自己存的 `userInfo_x`、`v_token` 這類不算。
   static bool isLegacyProtected(
     String key, {
     Iterable<String> sourceKeys = const [],
   }) {
     for (final prefix in _wholeKeyPrefixes) {
-      if (key.length > prefix.length && key.startsWith(prefix)) return true;
+      if (key.length > prefix.length && key.startsWith(prefix)) {
+        final source = key.substring(prefix.length);
+        return _urlLikeIdentity.hasMatch(source) || sourceKeys.contains(source);
+      }
     }
     if (_jsLib.hasMatch(key)) return true;
     if (!key.startsWith('v_')) return false;

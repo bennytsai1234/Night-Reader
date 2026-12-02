@@ -6,7 +6,7 @@
 
 ### 登入資料與書源變數分開存
 
-- **規則 JS 的 `cache.*` 碰不到書源資料**：登入資料（`userInfo_`）、登入標頭（`loginHeader_`）、書源變數（`sourceVariable_`）、規則變數（`v_<書源網址>_`）與下載回來的 jsLib（`jsLib_<md5>`）存在快取裡另一塊，`cache.get/put/delete` 與 `*Memory` 版本（含跨 isolate 的那份）寫不到、也讀不到。書源用 `source.getLoginInfo`、`getLoginHeader`、`getVariable`、`java.get/put` 照常讀寫自己的。
+- **規則 JS 的 `cache.*` 碰不到書源資料**：登入資料（`userInfo_`）、登入標頭（`loginHeader_`）、書源變數（`sourceVariable_`）、規則變數（`v_<書源網址>_`）與下載回來的 jsLib（`jsLib_<md5>`）、`java.cacheFile`／`importScript` 抓回的腳本存在快取裡另一塊，`cache.get/put/delete` 與 `*Memory` 版本（含跨 isolate 的那份）寫不到、也讀不到。書源用 `source.getLoginInfo`、`getLoginHeader`、`getVariable`、`java.get/put` 照常讀寫自己的。
 - **書源程式自己存的照 Legado**：`cache.put("v_token", …)`、`cache.put("userInfo_x", …)` 這類名字和書源資料一樣的，存在書源程式那一塊，照常讀得回來。不靠「`v_` 開頭的不准存」這類名單擋：Legado 書源本來就這樣用。
 - **`java.put/get` 的書源範圍各自分開**：一個書源 `java.put` 的值，別的書源 `java.get` 拿不到；`java.get` 先找哪裡和以前一樣。
 - **備份與同步的格式不變**：帶出去的鍵照 Legado 的名字，舊備份與別台手機的資料照樣讀得進來；升級時資料庫把舊的鍵搬過去（schema 23）。
@@ -34,5 +34,5 @@
 - 惡意書源仍讀得到別的網站的 Cookie（`java.getCookie`）、能用 `cache.*` 讀別的書源自己存的東西，同 Legado；書源網址只是個標籤，書源宣稱網址在區域網路就連得到區域網路；匯入一個網址相同的書源會接手原本那個的登入資料。
 - 背景網頁裡的網頁程式自己發的請求、圖片與子資源擋不到（Android、iOS 的 WebView 沒有攔截這些的地方），WebView 連線時也會自己再查一次 DNS；有聲書的系統播放器自己跟著轉址。這幾處只擋得到一開始的網址與主頁框的跳轉。
 - 經代理時網站的位址由代理查，代理那一頭查到的位址夜讀管不到。
-- 書源程式用 `cache.put` 存的、名字剛好和書源資料一樣的鍵（例如 `userInfo_x`），不跟著備份與同步帶出去：備份格式裡同名的是書源資料。
+- 升級搬資料與還原備份時，`userInfo_`、`loginHeader_`、`sourceVariable_`、`v_` 開頭的鍵，後面那段像網址（`https://…`、`draft:`）或是這台、這份備份裡的書源，才當書源資料；其他（`userInfo_x`、`v_token`）是書源程式自己存的。還原時先還原書源再還原登入資料。書源程式用 `cache.put` 存的鍵、後面那段剛好像網址的（例如 `userInfo_https://…`），不跟著備份與同步帶出去：備份格式裡同名的是書源資料。
 - 沒有書源的封面網址（讀者自己填的封面）照不准連區域網路處理。

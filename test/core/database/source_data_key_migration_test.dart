@@ -37,6 +37,9 @@ void main() {
       // 書源程式用 `cache.put` 存的，名字剛好也是 `v_`、`userInfo_` 開頭。
       'v_token': 'from-cache-put',
       'v_1': 'one',
+      'userInfo_x': 'from-cache-put',
+      'loginHeader_x': 'from-cache-put',
+      'sourceVariable_x': 'from-cache-put',
       'jsLib_not-md5': 'kept',
       'chapter-cache': 'other',
     };
@@ -84,7 +87,15 @@ void main() {
         reason: key,
       );
     }
-    for (final key in ['v_token', 'v_1', 'jsLib_not-md5', 'chapter-cache']) {
+    for (final key in [
+      'v_token',
+      'v_1',
+      'userInfo_x',
+      'loginHeader_x',
+      'sourceVariable_x',
+      'jsLib_not-md5',
+      'chapter-cache',
+    ]) {
       expect((await cache.get(key))?.value, legacy[key], reason: '$key 不搬');
     }
 

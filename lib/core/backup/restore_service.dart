@@ -158,7 +158,15 @@ class RestoreService {
     // 閱讀紀錄的累計與每日秒數要一起還原，不受 ZIP 裡的檔案順序影響；
     // 先收起來，其他檔案還原完再處理。
     final readStatsFiles = <_DecodedFile>[];
-    for (final file in backup.files) {
+    // 登入資料最後還原：認出書源變數要用這份備份裡的書源（ADR 0089），不受
+    // ZIP 裡的檔案順序影響。
+    final ordered = [
+      for (final file in backup.files)
+        if (!LoginDataBackup.files.contains(file.fileName)) file,
+      for (final file in backup.files)
+        if (LoginDataBackup.files.contains(file.fileName)) file,
+    ];
+    for (final file in ordered) {
       final (:fileName, :decoded, :error) = file;
       if (_readStatsFiles.contains(fileName)) {
         readStatsFiles.add(file);
