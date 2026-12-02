@@ -26,7 +26,7 @@ import '../../support/app_harness.dart';
 
 const _ad = '【閒話區】今天有雙倍積分，留言即可領取';
 const _bonus = '【閒話區·加更】留言滿 500 則，加更一章';
-const _author = '【作者閒話】明天晚上八點公布活動名單';
+const _author = '【作者閒話區】明天晚上八點公布活動名單';
 const _prose = '天還亮著，村口的人一盞盞點起燈來，照著遠道而來的客人踏過泥地。';
 
 AiReplaceRuleRequest _requestFor(String chapter) => (
@@ -63,7 +63,7 @@ class _DemoClient extends AiChatClient {
             'rules': [
               {
                 'name': '移除閒話區',
-                'pattern': r'(?m)^【(?:閒話區(?:·加更)?|作者閒話)】[^\r\n]*(?:\r?\n|$)',
+                'pattern': r'(?m)^【(?:閒話區(?:·加更)?|作者閒話區)】[^\r\n]*(?:\r?\n|$)',
                 'isRegex': true,
                 'replacement': '',
                 'scope': 'source',
@@ -194,7 +194,7 @@ void main() {
     final gesture = await openAiRuleMenu(tester);
     await openAiRuleSuggestions(tester, gesture);
 
-    expect(find.text('已下載的 5 章裡會改到 4 處，涉及 4 章'), findsOneWidget);
+    expect(find.text('檢查了 5 章，會改到 4 處，涉及 4 章'), findsOneWidget);
     expect(inputs.first['已檢查的其他本機章節數'], 4);
     expect(inputs.first['其他章的相似處數'], 3);
     expect(inputs.first['其他章的相似例子'], [
@@ -209,6 +209,12 @@ void main() {
     expect(find.textContaining('可能誤刪正文'), findsOneWidget);
     expect(await tester.runAsync(getIt<ReplaceRuleDao>().getAll), isEmpty);
 
+    await tester.tap(find.text('較寬的清理範圍'));
+    await settle(tester, const Duration(milliseconds: 300));
+    expect(find.text('可能是正文'), findsOneWidget);
+    expect(find.text('第 5 章'), findsOneWidget);
+    expect(find.text(_prose), findsNWidgets(2));
+    await tester.ensureVisible(find.text('移除閒話區'));
     await tester.tap(find.text('移除閒話區'));
     await settle(tester, const Duration(milliseconds: 300));
     expect(find.text('替換前'), findsOneWidget);
@@ -266,7 +272,7 @@ void main() {
               onPressed: () => AiReplaceRuleSheet.show(
                 context,
                 request: _requestFor(text),
-                generate: (_) async => (
+                generate: (_, _) async => (
                   suggestions: [
                     for (final part in ['甲乙', '丙丁', '戊己', '庚辛'])
                       AiReplaceRuleSuggestion(
@@ -323,8 +329,45 @@ void main() {
     expect(find.byType(AiRepairSettingsPage), findsOneWidget);
   });
 
+  testWidgets('掃描範圍與略過 JavaScript 的說明不關掉預勾', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => AiReplaceRuleSheet.show(
+                context,
+                request: _requestFor(_ad),
+                generate: (_, _) async => (
+                  suggestions: [
+                    AiReplaceRuleSuggestion(
+                      rule: ReplaceRule(name: '去廣告'),
+                      changedCount: 1,
+                      before: _ad,
+                      after: '',
+                      notes: const ['檢查了這一章前後的 1 章', '其他章未計入既有的 JavaScript 規則'],
+                    ),
+                  ],
+                  failures: <String>[],
+                ),
+                onSave: (_) async {},
+              ),
+              child: const Text('開始'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('開始'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('檢查了 1 章，會改到 1 處，涉及 1 章'), findsOneWidget);
+    expect(find.textContaining('其他章未計入既有的 JavaScript 規則'), findsOneWidget);
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+  });
+
   testWidgets('分析中關閉面板會取消，沒有儲存規則', (tester) async {
     final started = Completer<CancelToken>();
+    final beginReading = Completer<void>();
     var saves = 0;
     await tester.pumpWidget(
       MaterialApp(
@@ -334,8 +377,10 @@ void main() {
               onPressed: () => AiReplaceRuleSheet.show(
                 context,
                 request: _requestFor(_ad),
-                generate: (cancelToken) async {
+                generate: (cancelToken, showLoadProgress) async {
                   started.complete(cancelToken);
+                  await beginReading.future;
+                  showLoadProgress((checked: 120, available: 1203));
                   throw await cancelToken.whenCancel;
                 },
                 onSave: (_) async => saves++,
@@ -351,6 +396,9 @@ void main() {
     final token = await started.future;
     expect(token.isCancelled, isFalse);
     expect(find.text('正在分析替換規則…'), findsOneWidget);
+    beginReading.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('正在讀已下載的章節 120／1,203'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(token.isCancelled, isTrue);

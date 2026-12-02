@@ -254,23 +254,146 @@ void main() {
   });
 
   test('短行去掉數字後相同也算相似，重複出現只送一個例子', () async {
-    final examples = await findAiReplaceRuleBookExamples(
-      chapters: const [
-        (number: 1, text: '廣告123'),
-        (number: 2, text: '廣告456\n正文開始。\n廣告456'),
-        (number: 3, text: '廣告789'),
-      ],
-      currentChapter: 1,
-      selection: '廣告123',
-      secrets: const {},
-      cancelToken: CancelToken(),
-    );
+    final job = await AiReplaceRuleBookJob.open((
+      number: 1,
+      text: '廣告123',
+    ), CancelToken());
+    addTearDown(job.close);
+    job.addChapter((number: 2, text: '廣告456\n正文開始。\n廣告456'));
+    job.addChapter((number: 3, text: '廣告789'));
+    final examples = await job.examples('廣告123', const {});
     expect(examples.chapterCount, 2);
     expect(examples.hitCount, 3);
     expect(examples.examples, [
       (number: 2, text: '廣告456'),
       (number: 3, text: '廣告789'),
     ]);
+  });
+
+  test('找例子與誤刪判斷都認得短選段的連續字，排除只有共同起筆的正文', () async {
+    const selected = '求月票';
+    const variant = '求月票，求推薦票，也祝每位讀者今天開開心心';
+    final job = await AiReplaceRuleBookJob.open((
+      number: 1,
+      text: selected,
+    ), CancelToken());
+    addTearDown(job.close);
+    job.addChapter((number: 2, text: '$variant\n春風吹過，山坡上的人把船慢慢拉回岸邊。'));
+    expect((await job.examples(selected, const {})).examples, [
+      (number: 2, text: variant),
+    ]);
+    expect((await job.examples('春風吹過，請留言收藏與分享', const {})).hitCount, 0);
+    final review = await job.review(
+      rule: ReplaceRule(pattern: r'(?m)^求月票[^\n]*(?:\n|$)'),
+      chineseConvertType: 0,
+      selection: selected,
+      secrets: const {},
+      current: (count: 1, removed: 3, length: 3),
+      timeLimit: const Duration(seconds: 10),
+    );
+    expect(review.changedCount, 2);
+    expect(review.possibleProse, isEmpty);
+  });
+
+  test('整行的固定字樣可用數字或符號，括號加萬用字元仍無錨點', () {
+    for (final pattern in ['123', '＊＊＊＊＊', '-----', r'^\*\*\*$']) {
+      expect(hasAiReplaceRuleLineAnchor(ReplaceRule(pattern: pattern)), isTrue);
+    }
+    for (final pattern in [r'^【.*】.*$', r'^\d{3}$', r'^(?:廣告詞)?【.*】.*$']) {
+      expect(
+        hasAiReplaceRuleLineAnchor(ReplaceRule(pattern: pattern)),
+        isFalse,
+      );
+    }
+  });
+
+  test('停止一條規則後，同一作業仍可試套下一條並留住原章節', () async {
+    const chapter = '雨聲廣告落在巷口。';
+    final job = await AiReplaceRuleBookJob.open((
+      number: 3,
+      text: chapter,
+    ), CancelToken());
+    addTearDown(job.close);
+    job.addChapter((number: 2, text: chapter));
+    job.addChapter((number: 4, text: '夜裡有人把門關起來。'));
+    Future<AiReplaceRuleBookReview> review(Duration timeLimit) => job.review(
+      rule: ReplaceRule(pattern: '廣告', isRegex: false),
+      chineseConvertType: 0,
+      selection: '廣告',
+      secrets: const {},
+      current: (count: 1, removed: 2, length: chapter.length),
+      timeLimit: timeLimit,
+    );
+    final timed = await review(Duration.zero);
+    expect(
+      (timed.checked, timed.changedCount, timed.changedChapters),
+      (1, 1, 1),
+    );
+    final second = await review(const Duration(seconds: 10));
+    expect(
+      (second.checked, second.changedCount, second.changedChapters),
+      (3, 2, 2),
+    );
+    expect(second.removedText.single.firstChapter, 2);
+    final third = await review(const Duration(seconds: 10));
+    expect(third.removedText, second.removedText);
+  });
+
+  test('範圍與 JavaScript 說明與防誤刪警告分開', () async {
+    const chapter = '雨聲廣告落在巷口。';
+    final client = _FakeClient([
+      _reply([_rule('廣告')]),
+    ]);
+    final result = await AiReplaceRuleGenerator(client).generate(
+      _request(chapter, '廣告'),
+      cancelToken: CancelToken(),
+      skippedJsRules: true,
+      loadChapters: (job) async {
+        job.addChapter((number: 2, text: '夜裡有人把門關起來。'));
+        return true;
+      },
+    );
+    final suggestion = result.suggestions.single;
+    expect(suggestion.notes, ['檢查了這一章前後的 1 章', '其他章未計入既有的 JavaScript 規則']);
+    expect(suggestion.warning, isNull);
+    expect(suggestion.bookReview?.checked, 2);
+    expect(client.requests, hasLength(1));
+  });
+
+  test('送出的其他章相似例子與跨在匹配邊界的疑似正文會先遮蔽', () async {
+    const selected = '【閒話區】求月票';
+    const chapter = '$selected\n雨聲落在巷口。門外亮起了燈。長廊盡頭響了幾聲鐘。';
+    const secret = 'fake-cookie-secret-do-not-send';
+    final reply = _reply([
+      _rule(
+        r'(?m)^(?:【閒話區】[^\n]*(?:\n|$)|正文[^\n]*?fake-cookie-secret)',
+        regex: true,
+      ),
+    ]);
+    final client = _FakeClient([reply, reply]);
+    final result = await AiReplaceRuleGenerator(client).generate(
+      _request(chapter, selected),
+      cancelToken: CancelToken(),
+      secrets: const {secret},
+      chapters: [
+        (number: 1, text: chapter),
+        (number: 2, text: '【閒話區】求月票，${'長' * 174}$secret\n正開始下雨。'),
+        (number: 3, text: '正文裡的人回頭看著遠處照出一片橘紅的山徑$secret\n門沒有關上。'),
+      ],
+    );
+
+    final input = jsonDecode(client.requests.first[1].content) as Map;
+    final excerpt = ((input['其他章的相似例子'] as List).single as Map)['文字'] as String;
+    expect(excerpt, contains('已遮蔽'));
+    expect(excerpt, isNot(contains('fake-cookie-secret')));
+    final feedback = client.requests.last.last.content;
+    expect(feedback, contains('這幾處看起來是正文'));
+    expect(feedback, contains('已遮蔽'));
+    expect(feedback, isNot(contains('fake-cookie-secret')));
+    expect(
+      result.suggestions.single.bookReview!.possibleProse.single.number,
+      3,
+    );
   });
 
   test('比對過寬的規則誤刪其他章正文，重試後仍列警告與刪除內容', () async {
@@ -344,28 +467,65 @@ void main() {
 
     expect(client.requests, hasLength(1));
     final suggestion = result.suggestions.single;
-    expect(suggestion.warning, contains('只檢查了前 0 章'));
-    expect(suggestion.bookReview?.checked, 0);
+    expect(suggestion.notes, contains('試套已停止，完成 1 章'));
+    expect(suggestion.warning, isNull);
+    expect(suggestion.bookReview?.checked, 1);
+    expect(suggestion.bookReview?.changedCount, 1);
+    expect(suggestion.bookReview?.changedChapters, 1);
     expect(suggestion.after, '雨聲落在巷口。');
   });
 
   test('保留最多二十種刪除文字，按次數、首次章節排序', () async {
-    final review = await reviewAiReplaceRuleBook(
-      chapters: [
-        (number: 1, text: List.generate(22, (i) => '【閒話區】第 $i 則').join('\n')),
-        (number: 2, text: '【閒話區】第 0 則\n【閒話區】第 21 則'),
-      ],
+    final first = List.generate(22, (i) => '【閒話區】第 $i 則').join('\n');
+    final job = await AiReplaceRuleBookJob.open((
+      number: 1,
+      text: first,
+    ), CancelToken());
+    addTearDown(job.close);
+    job.addChapter((number: 2, text: '【閒話區】第 0 則\n【閒話區】第 21 則'));
+    final review = await job.review(
       rule: ReplaceRule(pattern: r'(?m)^【閒話區】[^\n]*(?:\n|$)'),
       chineseConvertType: 0,
       selection: '【閒話區】第 0 則',
       secrets: const {},
-      cancelToken: CancelToken(),
+      current: (count: 22, removed: first.length, length: first.length),
+      timeLimit: const Duration(seconds: 10),
     );
     expect(review.changedCount, 24);
     expect(review.distinctCount, 22);
     expect(review.removedText, hasLength(20));
     expect(review.removedText.take(2).map((row) => row.count), [2, 2]);
     expect(review.removedText.first.firstChapter, 1);
+  });
+
+  test('疑似正文即使落在高頻二十種之外也有獨立清單，最多五則', () async {
+    final ads = List.generate(22, (i) => '【閒話區】第 $i 則');
+    final prose = List.generate(6, (i) => '正文段落第 $i 段，樹上的積雪被風吹落在石板上。');
+    final current = [...ads, ...ads].join('\n');
+    final job = await AiReplaceRuleBookJob.open((
+      number: 1,
+      text: current,
+    ), CancelToken());
+    addTearDown(job.close);
+    job.addChapter((number: 2, text: prose.join('\n')));
+    final review = await job.review(
+      rule: ReplaceRule(pattern: r'(?m)^(?:【閒話區】|正文段落)[^\n]*(?:\n|$)'),
+      chineseConvertType: 0,
+      selection: ads.first,
+      secrets: const {},
+      current: (count: 44, removed: current.length, length: current.length),
+      timeLimit: const Duration(seconds: 10),
+    );
+    expect(review.distinctCount, 28);
+    expect(review.removedText, hasLength(20));
+    expect(review.removedText.every((row) => row.count == 2), isTrue);
+    expect(review.possibleProse, hasLength(5));
+    expect(
+      review.possibleProse.every(
+        (row) => row.number == 2 && prose.contains(row.text),
+      ),
+      isTrue,
+    );
   });
 
   test('無效群組引用的解析器原文只在給 AI 修正的訊息裡', () async {

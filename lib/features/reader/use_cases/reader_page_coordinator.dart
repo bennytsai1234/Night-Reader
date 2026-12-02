@@ -363,7 +363,7 @@ class ReaderPageCoordinator {
       context,
       constraints: ReaderMenuSheet.constraintsFor(context, _host.settings),
       request: request,
-      generate: (cancelToken) async {
+      generate: (cancelToken, showLoadProgress) async {
         final contentDao = _host.dependencies.readerChapterContentDao;
         final current = (
           number: selection.chapterIndex + 1,
@@ -375,29 +375,36 @@ class ReaderPageCoordinator {
               (rule) => !rule.isRegex || !rule.replacement.startsWith('@js:'),
             )
             .toList();
-        final chapters = contentDao == null
-            ? [current]
-            : await loadAiReplaceRuleChapters(
-                book: book,
-                chapters: _host.runtime?.repository.chapters ?? const [],
-                current: current,
-                store: ReaderChapterContentStore(
-                  chapterDao: _host.dependencies.chapterDao,
-                  contentDao: contentDao,
-                ),
-                enabledRules: localRules,
-                chineseConvertType: source.chineseConvertType,
-                cancelToken: cancelToken,
-              );
         return generator.generate(
           request,
           cancelToken: cancelToken,
           secrets: bookSource == null
               ? const {}
               : await aiRepairSecretsOf(bookSource),
-          chapters: chapters,
           currentChapter: current.number,
           skippedJsRules: localRules.length != source.enabledRules.length,
+          loadChapters: contentDao == null
+              ? null
+              : (job) async {
+                  try {
+                    return await loadAiReplaceRuleChapters(
+                      book: book,
+                      chapters: _host.runtime?.repository.chapters ?? const [],
+                      current: current,
+                      store: ReaderChapterContentStore(
+                        chapterDao: _host.dependencies.chapterDao,
+                        contentDao: contentDao,
+                      ),
+                      enabledRules: localRules,
+                      chineseConvertType: source.chineseConvertType,
+                      cancelToken: cancelToken,
+                      addChapter: job.addChapter,
+                      onProgress: showLoadProgress,
+                    );
+                  } finally {
+                    showLoadProgress(null);
+                  }
+                },
         );
       },
       onSave: (rules) async {
@@ -461,6 +468,7 @@ class ReaderPageCoordinator {
       final enabledRules = raw == null
           ? const <ReplaceRule>[]
           : await replaceDao.getEnabledForBook(book.name, book.origin);
+      final expiredRuleIds = <int>{};
       final stage = raw == null
           ? null
           : await ReaderContentTransformer.ruleStageParagraphs(
@@ -469,7 +477,10 @@ class ReaderPageCoordinator {
               rawContent: raw,
               enabledRules: enabledRules,
               chineseConvertType: chineseConvertType,
-              onRuleTimedOut: runtime.repository.disableTimedOutRule,
+              onRuleTimedOut: (rule) {
+                expiredRuleIds.add(rule.id);
+                runtime.repository.disableTimedOutRule(rule);
+              },
             );
       final found = stage == null ? null : selectionSourceOf(selection, stage);
       if (stage == null || found == null) {
@@ -487,7 +498,10 @@ class ReaderPageCoordinator {
         chapter: stage.text,
         selectionStart: found.start,
         chineseConvertType: chineseConvertType,
-        enabledRules: enabledRules,
+        enabledRules: [
+          for (final rule in enabledRules)
+            if (!expiredRuleIds.contains(rule.id)) rule,
+        ],
       );
     } catch (error, stackTrace) {
       AppLog.e('$action選字時找原文失敗', error: error, stackTrace: stackTrace);

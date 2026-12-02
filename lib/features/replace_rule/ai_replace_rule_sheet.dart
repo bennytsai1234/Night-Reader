@@ -45,6 +45,11 @@ Future<AiService?> aiReplaceRuleService(
   return null;
 }
 
+typedef AiReplaceRuleSheetGenerate = Future<AiReplaceRuleResult> Function(
+  CancelToken cancelToken,
+  void Function(AiReplaceRuleLoadProgress?) showLoadProgress,
+);
+
 /// 這次開著面板才分析。選到的規則一起存，面板關閉時讓閱讀器重排。
 class AiReplaceRuleSheet extends StatefulWidget {
   const AiReplaceRuleSheet({
@@ -57,13 +62,13 @@ class AiReplaceRuleSheet extends StatefulWidget {
 
   final AiReplaceRuleRequest request;
   final CancelToken cancelToken;
-  final Future<AiReplaceRuleResult> Function(CancelToken) generate;
+  final AiReplaceRuleSheetGenerate generate;
   final Future<void> Function(List<ReplaceRule>) onSave;
 
   static Future<bool> show(
     BuildContext context, {
     required AiReplaceRuleRequest request,
-    required Future<AiReplaceRuleResult> Function(CancelToken) generate,
+    required AiReplaceRuleSheetGenerate generate,
     required Future<void> Function(List<ReplaceRule>) onSave,
     BoxConstraints? constraints,
   }) async {
@@ -101,6 +106,7 @@ class AiReplaceRuleSheet extends StatefulWidget {
 
 class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
   AiReplaceRuleResult? _result;
+  AiReplaceRuleLoadProgress? _loadProgress;
   String? _error;
   String? _saveError;
   bool _saving = false;
@@ -124,12 +130,16 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
 
   Future<void> _generate() async {
     try {
-      final result = await widget.generate(widget.cancelToken);
+      final result = await widget.generate(widget.cancelToken, (progress) {
+        if (!mounted || widget.cancelToken.isCancelled) return;
+        setState(() => _loadProgress = progress);
+      });
       if (!mounted || widget.cancelToken.isCancelled) return;
       setState(() {
         _result = result;
         for (var i = 0; i < result.suggestions.length; i++) {
-          if (result.suggestions[i].warning == null) _checked.add(i);
+          final suggestion = result.suggestions[i];
+          if (suggestion.canSave && suggestion.warning == null) _checked.add(i);
         }
       });
     } catch (error) {
@@ -209,7 +219,16 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
           GroupedSection(
             margin: EdgeInsets.zero,
             children: [
-              GroupedRow(title: error ?? '正在分析替換規則…', showChevron: false),
+              GroupedRow(
+                title:
+                    error ??
+                    switch (_loadProgress) {
+                      final progress? =>
+                        '正在讀已下載的章節 ${_number(progress.checked)}／${_number(progress.available)}',
+                      null => '正在分析替換規則…',
+                    },
+                showChevron: false,
+              ),
               if (error == null)
                 GroupedRow(
                   title: '取消',
@@ -264,15 +283,15 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
   ) {
     final warning = suggestion.warning;
     final book = suggestion.bookReview;
-    final count = book == null || book.available == 1
-        ? '本章會改到 ${suggestion.changedCount} 處'
-        : book.checked == book.available
-        ? '已下載的 ${_number(book.available)} 章裡會改到 ${_number(book.changedCount)} 處，涉及 ${_number(book.changedChapters)} 章'
-        : '已檢查的 ${_number(book.checked)} 章裡會改到 ${_number(book.changedCount)} 處，涉及 ${_number(book.changedChapters)} 章';
+    final checked = book?.checked ?? 1;
+    final changes = book?.changedCount ?? suggestion.changedCount;
+    final affected = book?.changedChapters ?? (changes > 0 ? 1 : 0);
+    final count =
+        '檢查了 ${_number(checked)} 章，會改到 ${_number(changes)} 處，涉及 ${_number(affected)} 章';
     return GroupedRow(
       title: suggestion.rule.name,
       translateTitle: false,
-      subtitle: [count, ?warning].join('\n'),
+      subtitle: [count, ...suggestion.notes, ?warning].join('\n'),
       maxSubtitleLines: 7,
       showChevron: true,
       onTap: () =>
@@ -300,6 +319,23 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
   Iterable<Widget> _removedContent(AiReplaceRuleBookReview book) sync* {
     if (book.removedText.isEmpty) return;
     yield const GroupedRow(title: '會刪掉的內容', heading: true, showChevron: false);
+    if (book.possibleProse.isNotEmpty) {
+      yield const GroupedRow(
+        title: '可能是正文',
+        heading: true,
+        destructive: true,
+        showChevron: false,
+      );
+      for (final excerpt in book.possibleProse) {
+        yield GroupedRow(
+          title: excerpt.text,
+          translateTitle: false,
+          subtitle: '第 ${_number(excerpt.number)} 章',
+          maxTitleLines: 3,
+          showChevron: false,
+        );
+      }
+    }
     for (final item in book.removedText) {
       yield GroupedRow(
         title: item.text,
