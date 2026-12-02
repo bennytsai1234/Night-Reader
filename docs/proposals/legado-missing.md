@@ -8,7 +8,7 @@ Legado 有、夜讀整個沒有的功能，使用者 2026-12-02 挑過：勾了�
 
 ## 書架與加書
 
-- [x] **書架分組**：自己建分組、把書分進去，書架照分組切換；現在書架只能照小說、漫畫、有聲書篩。中。備份裡 Legado 的分組讀得進來、畫面上看不到（`N:lib/core/models/book/book_group.dart`）。
+- [x] **書架分組**：自己建分組、把書分進去，書架照分組切換；原本書架只能照小說、漫畫、有聲書篩。中。備份裡 Legado 的分組讀得進來、畫面上看不到（`N:lib/core/models/book/book_group.dart`）。2026-12-02 完成，見 ADR 0092。
 - [x] **貼網址加書**：在書架「加入」貼一本書的詳情頁網址，夜讀找出是哪個書源、抓詳情、加進書架（`L:ui/main/bookshelf/BookshelfViewModel.kt` 的 `addBookByUrl`）。小：從外面點書的連結進來已經會做（`N:lib/core/source/book_link_service.dart`），只缺入口；現在的「從網址匯入書架」收的是書架檔。
 - [ ] **遠端書庫**：在自己的 WebDAV（Nextcloud、NAS、堅果雲）瀏覽資料夾、挑書加入書架，也能把本地書或匯出的書傳上去（`L:ui/book/import/remote/`、`L:model/remote/RemoteBookWebDav.kt`）。中。和「同步本地書」不同：那只搬書架上的原檔、放在夜讀自己的同步資料夾；這個是讀使用者任意資料夾裡、不在書架上的書。
 - [x] **用夜讀開啟書檔**：在檔案管理器點 TXT、EPUB、書源 JSON 選「用夜讀開啟」，直接加入（`L:ui/association/FileAssociationActivity.kt`）。小：現在只有從別的 App「分享」進來可以，「開啟」不行（`N:android/app/src/main/AndroidManifest.xml:51-66`）。

@@ -169,3 +169,9 @@ class DownloadException extends AppException {
   final int? chapterIndex;
   DownloadException(super.message, {this.bookUrl, this.chapterIndex});
 }
+
+/// 檔案或資料超過夜讀一次讀進記憶體的大小（#693）：[message] 是給讀者看的
+/// 原因，呼叫端照現有的失敗畫面顯示，已經記過日誌的不再重記。
+class ResourceLimitException extends AppException {
+  ResourceLimitException(super.message);
+}

@@ -1,6 +1,9 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:night_reader/core/exception/app_exception.dart';
+
 import '../utils/big5.dart';
 import '../utils/encoding_detect.dart';
 import '../utils/gb18030.dart';
@@ -16,6 +19,23 @@ typedef TxtSplitResult = ({
 
 class TxtParser {
   final File file;
+
+  /// 本地書原檔（TXT、EPUB、同步本地書的漫畫一話）一次讀進記憶體的上限。
+  /// 量測樣本：3000 萬字的 TXT 是 UTF-8 81.3 MiB；200 章加 20 張 1 MiB 圖的
+  /// EPUB 是 20.1 MiB；一話 200 頁的 CBZ 是 58.6 MiB。超過 128 MiB 的檔在
+  /// 手機上解碼會先佔掉數百 MB，讀完之前的檢查就擋下來。
+  static const int defaultMaxFileBytes = 128 * 1024 * 1024;
+
+  /// 測試換成小數字，不必造出上百 MB 的檔；沒設時照
+  /// [defaultMaxFileBytes]。
+  @visibleForTesting
+  static int? debugMaxFileBytes;
+
+  static int get maxFileBytes => debugMaxFileBytes ?? defaultMaxFileBytes;
+
+  /// 超過上限時給讀者看的原因。
+  static String get tooLargeMessage =>
+      '檔案太大（超過 ${maxFileBytes ~/ (1024 * 1024)} MiB），沒有匯入';
 
   /// 分章的版本：分章規則（[tocRules]）或 `_split` 的切法改了就加一，舊書
   /// 開書時會重新分章（`LocalBookService.ensureTxtChapters`）。
@@ -84,6 +104,9 @@ class TxtParser {
     RegExp? customPattern,
     String? charset,
   }) async {
+    if (await file.length() > maxFileBytes) {
+      throw ResourceLimitException(tooLargeMessage);
+    }
     final bytes = await file.readAsBytes();
     return splitBytes(bytes, customPattern: customPattern, charset: charset);
   }
@@ -104,7 +127,7 @@ class TxtParser {
         ? bytes.length
         : bomLength + _tocSampleBytes;
     final sample = EncodingDetect.decodeWithCharset(
-      bytes.sublist(bomLength, sampleEnd),
+      Uint8List.sublistView(bytes, bomLength, sampleEnd),
       charsetName,
     );
     final rule = customPattern ?? pickTocRule(sample);
