@@ -1,13 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_layers.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 
 /// 書籍詳情底部的浮動玻璃膠囊：「開始閱讀／繼續閱讀」，有聲書是「開始
-/// 收聽／繼續收聽」。目錄捲到哪都按得到。
+/// 收聽／繼續收聽」。目錄捲到哪都按得到。底色照閱讀選單：閱讀選單的
+/// 色調，淺色比頁面暗、深色比頁面亮（[AppLayers.readerMenuGap]），和底下的
+/// 卡片分得開；字與圖示照舊用強調色。
 ///
 /// 放在 [Scaffold.bottomNavigationBar] 並搭配 `extendBody: true`：位置照
 /// 浮動分頁列（[FloatingTabBar.slotOf]：左右和卡片切齊、避開底部系統區），
@@ -37,7 +42,13 @@ class BookReadCapsule extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
+    final theme = Theme.of(context);
+    final primary = theme.colorScheme.primary;
+    final tint = capsuleTint(
+      AppChrome.of(context),
+      StylePalette.of(context),
+      theme.brightness,
+    );
     final slot = FloatingTabBar.slotOf(context);
     final verb = listen ? '收聽' : '閱讀';
     final label = started ? '繼續$verb' : '開始$verb';
@@ -71,6 +82,7 @@ class BookReadCapsule extends StatelessWidget {
                   height: height,
                   child: GlassSurface(
                     borderRadius: AppRadius.pillShape,
+                    tint: tint,
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
@@ -92,6 +104,24 @@ class BookReadCapsule extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  /// 膠囊的底色：閱讀選單的色調（[StylePalette.readerMenu]），明度是頁面
+  /// 加減 [AppLayers.readerMenuGap]，乘上「對比」設定的倍數（從頁面到卡片的
+  /// 實際差距算回來）。
+  static Color capsuleTint(
+    AppChrome chrome,
+    StylePalette palette,
+    Brightness brightness,
+  ) {
+    final page = AppLayers.lightness(chrome.groupedBackground);
+    final card = AppLayers.lightness(chrome.groupedSurface);
+    final contrast = (card - page).abs() / AppLayers.cardGap(brightness);
+    final gap = AppLayers.readerMenuGap(brightness) * contrast;
+    return AppLayers.withLightness(
+      palette.readerMenu,
+      brightness == Brightness.dark ? page + gap : page - gap,
     );
   }
 }
