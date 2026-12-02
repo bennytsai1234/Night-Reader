@@ -125,6 +125,9 @@ class ShelfGroupSync extends SyncKind {
   /// 聯集起來，下一次全面同步再把聯集送上去（兩輪收斂）。
   Set<String> _firstSyncBooks = const {};
 
+  /// 雲端標成刪除的分組：書的歸屬還指著它時當作已經不在這組，不必等。
+  Set<String> _deletedCloudGroups = const {};
+
   /// 第一次同步的分組照名稱一對一配對：本機還沒有上次同步紀錄的分組，改用
   /// 雲端還沒被配走、未刪除、也不在上次紀錄裡的同名分組的識別碼，免得兩台
   /// 各自建的同名分組各留一份。書的歸屬清單裡的舊識別碼一起換掉，排序後
@@ -138,6 +141,10 @@ class ShelfGroupSync extends SyncKind {
     _firstSyncBooks = {
       for (final key in {...local.keys, ...remote.keys})
         if (key.startsWith(_bookPrefix) && !base.containsKey(key)) key,
+    };
+    _deletedCloudGroups = {
+      for (final MapEntry(:key, :value) in remote.entries)
+        if (key.startsWith(_groupPrefix) && value.deleted) _syncIdOf(key),
     };
 
     final pending = {
@@ -330,9 +337,18 @@ class ShelfGroupSync extends SyncKind {
           continue;
         }
         var mask = 0;
+        var waiting = false;
         for (final id in _groupIdsOf(value)) {
-          if (bySyncId[id] case final group?) mask |= group.groupId;
+          if (bySyncId[id] case final group?) {
+            mask |= group.groupId;
+          } else if (!_deletedCloudGroups.contains(id)) {
+            waiting = true;
+          }
         }
+        // 有一組這台還建不起來（64 組滿了，或雲端那組的紀錄壞了）：這本先
+        // 不套用、不記成同步過，等那組建起來再套；少套一組會被當成這台把
+        // 書移出那組，再同步回去。
+        if (waiting) continue;
         if (_firstSyncBooks.contains(key)) {
           // 第一次同步：本機原本的分組留著，加上雲端的；回傳雲端那筆，下一次
           // 全面同步本機和上次紀錄不同，就把聯集送上去。

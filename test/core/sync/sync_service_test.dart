@@ -2592,6 +2592,47 @@ void main() {
       expect(onB.containsKey('A0'), isTrue);
     });
 
+    test('a book in a group the other phone cannot make yet keeps its groups '
+        'until the group is made', () async {
+      for (var bit = 0; bit < 2; bit++) {
+        await a.addGroup(
+          'A$bit',
+          syncId: 'a-$bit',
+          order: bit,
+          groupId: 1 << bit,
+        );
+      }
+      await a.addBook('a-src', toc: toc, group: 1 | 2);
+      await a.sync.syncAll();
+
+      for (var bit = 0; bit < 64; bit++) {
+        await b.addGroup(
+          'B$bit',
+          syncId: 'b-$bit',
+          order: bit,
+          groupId: 1 << bit,
+        );
+      }
+      await b.addBook('b-src', toc: toc, group: 1 << 5);
+      await b.sync.syncAll();
+      // 64 組滿了，A0、A1 都建不起來：書照原樣，不被改成只剩一部分。
+      expect((await b.book('b-src')).group, 1 << 5);
+
+      var onB = await b.groupsByName();
+      await b.groups.deleteGroup(onB['B62']!.groupId);
+      await b.groups.deleteGroup(onB['B63']!.groupId);
+      await b.sync.syncAll();
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+
+      onB = await b.groupsByName();
+      final groups = (await b.book('b-src')).group;
+      expect(groups & onB['A0']!.groupId, isNot(0));
+      expect(groups & onB['A1']!.groupId, isNot(0));
+      // A 那台的歸屬沒被少套的結果蓋掉。
+      expect((await a.book('a-src')).group & (1 | 2), 1 | 2);
+    });
+
     test('a book in the 64th group (a negative bit) keeps its group on the '
         'other phone', () async {
       final last = await a.addGroup(
