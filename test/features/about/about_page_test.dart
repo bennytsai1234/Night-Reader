@@ -4,11 +4,38 @@ import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/app_lock/app_lock.dart';
 import 'package:night_reader/core/config/app_config.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/core/storage/cache_cleaner.dart';
 import 'package:night_reader/features/about/about_page.dart';
+import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _FakeCacheCleaner extends CacheCleaner {
+  _FakeCacheCleaner(this.usage);
+
+  final CacheUsage usage;
+  int measures = 0;
+  int clears = 0;
+
+  @override
+  Future<CacheUsage> measure() async {
+    measures++;
+    return usage;
+  }
+
+  @override
+  Future<CacheClearResult> clear() async {
+    clears++;
+    return CacheClearResult(
+      freedBytes: usage.bytes,
+      cleared: usage.categories,
+      skipped: usage.skipped,
+      failures: const [],
+    );
+  }
+}
 
 class _FakeLockPlatform implements AppLockPlatform {
   final List<AppLockAuthResult> results = [];
@@ -75,11 +102,17 @@ void main() {
     return lock;
   }
 
-  Future<void> pumpPage(WidgetTester tester, {AppLock? lock}) async {
+  Future<void> pumpPage(
+    WidgetTester tester, {
+    AppLock? lock,
+    CacheCleaner? cacheCleaner,
+  }) async {
     await tester.pumpWidget(
       ChangeNotifierProvider(
         create: (_) => SettingsProvider(),
-        child: MaterialApp(home: AboutPage(appLock: lock)),
+        child: MaterialApp(
+          home: AboutPage(appLock: lock, cacheCleaner: cacheCleaner),
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -111,16 +144,86 @@ void main() {
   });
 
   testWidgets(
-    'privacy, permissions, the leave behaviour and clearing web data live here',
+    'privacy, permissions, the leave behaviour and clearing data live here',
     (tester) async {
       final lock = await startLock(tester);
       await pumpPage(tester, lock: lock);
-      for (final title in ['隱私說明', '權限', '離開時', '清除網頁資料']) {
+      for (final title in ['隱私說明', '權限', '離開時', '清除網頁資料', '清除快取']) {
         await tester.ensureVisible(find.text(title));
         expect(find.text(title), findsOneWidget, reason: title);
       }
     },
   );
+
+  testWidgets('clearing the cache asks first and changes nothing on cancel', (
+    tester,
+  ) async {
+    final cleaner = _FakeCacheCleaner(
+      const CacheUsage(
+        bytes: 13 * 1024 * 1024,
+        categories: ['封面與圖片快取', '發現頁快取', '閱讀排版快取', '暫存檔'],
+        skipped: [],
+      ),
+    );
+    await pumpPage(tester, cacheCleaner: cleaner);
+
+    await tester.ensureVisible(find.text('清除快取'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清除快取'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('清除快取？'), findsOneWidget);
+    final alert = tester.widget<AppAlert<bool>>(find.byType(AppAlert<bool>));
+    expect(alert.message, contains('會清掉：封面與圖片快取、發現頁快取、閱讀排版快取、暫存檔，約 13.0 MB。'));
+    expect(
+      alert.message,
+      contains('不會動：書架、閱讀進度、書籤與標註、已下載的章節與音訊、本地書、書源、設定、登入與同步資料。'),
+    );
+
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    expect(cleaner.measures, 1);
+    expect(cleaner.clears, 0);
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
+  testWidgets('clearing the cache shows what was freed', (tester) async {
+    final cleaner = _FakeCacheCleaner(
+      const CacheUsage(
+        bytes: 12 * 1024 * 1024 + 300 * 1024,
+        categories: ['封面與圖片快取', '暫存檔'],
+        skipped: [],
+      ),
+    );
+    await pumpPage(tester, cacheCleaner: cleaner);
+
+    await tester.ensureVisible(find.text('清除快取'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清除快取'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清除'));
+    await tester.pumpAndSettle();
+
+    expect(cleaner.clears, 1);
+    expect(find.text('已清除快取，釋出 12.3 MB'), findsOneWidget);
+  });
+
+  testWidgets('nothing to clear says so without a dialog', (tester) async {
+    final cleaner = _FakeCacheCleaner(
+      const CacheUsage(bytes: 0, categories: [], skipped: []),
+    );
+    await pumpPage(tester, cacheCleaner: cleaner);
+
+    await tester.ensureVisible(find.text('清除快取'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清除快取'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('清除快取？'), findsNothing);
+    expect(cleaner.clears, 0);
+    expect(find.text('沒有可以清除的快取'), findsOneWidget);
+  });
 
   testWidgets('system tools turn the launch shelf check off', (tester) async {
     await pumpPage(tester);
