@@ -21,6 +21,13 @@ class BookGroup {
   static const int idLocalNone = -5;
   static const int idError = -11;
 
+  /// 第 64 個分組的編號：最高位那個位元，是負數（同 Legado 的
+  /// `Long.MIN_VALUE`）。其他負數編號是 Legado 的固定分組。
+  static const int idHighestBit = -0x8000000000000000;
+
+  /// [id] 是不是讀者自己建的分組（佔一個位元），不是固定分組。
+  static bool isUserGroupId(int id) => id > 0 || id == idHighestBit;
+
   BookGroup({
     this.groupId = 1,
     this.groupName = '',
