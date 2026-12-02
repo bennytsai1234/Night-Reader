@@ -852,11 +852,12 @@ class SourceChecker {
   /// （[_fetch]）。
   static const Duration _ruleLimitGrace = Duration(seconds: 1);
 
-  /// 再試也沒用的失敗：整段逾時、書源程式碰到上限、網域查不到（網路是通
-  /// 的）、網站擋下夜讀、要登入或驗證。
+  /// 再試也沒用的失敗：整段逾時、書源程式碰到上限、回應超過大小上限、網域
+  /// 查不到（網路是通的）、網站擋下夜讀、要登入或驗證。
   bool _neverRetried(Object error) =>
       error is TimeoutException ||
       _ruleJsError(error) is RuleJsResourceLimitException ||
+      _responseLimitError(error) != null ||
       (hostNotFound(error) && _networkDown != true) ||
       error is SourceVerificationException ||
       error is LoginCheckException ||
@@ -979,6 +980,23 @@ RuleJsException? _ruleJsError(Object? error) {
   for (var depth = 0; depth < 6 && error != null; depth++) {
     switch (error) {
       case RuleJsException():
+        return error;
+      case ParsingException(originalError: final Object? inner):
+        error = inner;
+      case DioException(error: final inner):
+        error = inner;
+      default:
+        return null;
+    }
+  }
+  return null;
+}
+
+/// 錯誤裡包著的網路大小上限（解析錯誤、網路錯誤會把它包在裡面，#693）。
+ResourceLimitException? _responseLimitError(Object? error) {
+  for (var depth = 0; depth < 6 && error != null; depth++) {
+    switch (error) {
+      case ResourceLimitException():
         return error;
       case ParsingException(originalError: final Object? inner):
         error = inner;

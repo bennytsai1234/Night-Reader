@@ -26,6 +26,7 @@ String syncKindLabel(String name) => switch (name) {
   'sources' => '書源',
   'replace_rules' => '替換規則',
   'bookshelf' => '書架',
+  'shelf_groups' => '分組',
   'bookmarks' => '書籤',
   'highlights' => '標註',
   'aiFinds' => '過去的找書',

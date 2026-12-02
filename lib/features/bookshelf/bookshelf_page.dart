@@ -169,7 +169,7 @@ class _BookshelfPageState extends State<BookshelfPage>
   final Set<String> _selectedUrls = {};
   _BookshelfBatchAction? _batchAction;
 
-  /// 換排序、書移到最前面時書卡平滑換位，新加入的書淡入。
+  /// 書移到最前面這類順序改變時書卡平滑換位（換排序方式整頁交叉淡化），新加入的書淡入。
   /// 移出的書淡完時重建一次，清單才真的拿掉它們、其他書卡補位。
   late final BookshelfLayoutMotion _motion = BookshelfLayoutMotion(
     vsync: this,
@@ -638,6 +638,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     final shownUrls = _motion.update(
       [for (final book in shelfBooks) book.bookUrl],
       grid: grid,
+      sort: provider.sortMode,
       animate: animate,
     );
     final known = {
@@ -729,9 +730,10 @@ class _BookshelfPageState extends State<BookshelfPage>
     // 上顯示 5 秒。
     return RefreshIndicator.noSpinner(
       onRefresh: () => provider.refreshBookshelf(userInitiated: true),
-      // 網格與列表互換時交叉淡化加輕微縮放。兩種檢視的封面大小、位置與
-      // 捲動位置都不同，逐本原地變形要同時排出兩份版面，畫面外的書也對
-      // 不上；整頁淡化較穩，也和 App 其他淡入淡出一致。
+      // 網格與列表互換、換排序方式時整頁交叉淡化。兩種檢視的封面大小、
+      // 位置與捲動位置都不同；換排序時大半書卡的新位置在畫面外，逐本滑動
+      // 對不上畫面外的書（只看得到畫面上的那幾本會突然消失）。整頁淡化
+      // 較穩，也和 App 其他淡入淡出一致。
       child: AnimatedSwitcher(
         duration: animate ? AppMotion.fade : Duration.zero,
         switchInCurve: AppMotion.fadeCurve,
@@ -749,7 +751,7 @@ class _BookshelfPageState extends State<BookshelfPage>
         transitionBuilder: (child, animation) =>
             FadeTransition(opacity: animation, child: child),
         child: KeyedSubtree(
-          key: ValueKey(grid),
+          key: ValueKey((grid, provider.sortMode)),
           // 清單本身另外排一塊：一幀建一塊時（[CoverReveal.paced]），外層與
           // 清單（捲動、每一格的位置）分在不同幀建，之後才一張張建書卡。
           child: CoverRevealSlot(
@@ -1343,30 +1345,59 @@ class _BookshelfPageState extends State<BookshelfPage>
     if (_batchAction != null || !_singleBookBusy.add(book.bookUrl)) return;
     final messenger = ScaffoldMessenger.of(context);
     final name = context.zh(book.name);
-    // 書源慢時要好幾秒才有結果，先告訴使用者已經開始。
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText('正在檢查《$name》…')));
+    // 書源慢時要好幾秒才有結果，先告訴使用者已經開始。同一條提示在結果
+    // 回來時換字（淡換，AppMotion.fade），不收起再開一條：兩條各自的
+    // 出場、入場在 Material 的 50ms 淡入淡出裡是最後一大步，看起來是閃
+    // 一下。檢查很久時提示先自己收起，結果回來再開一條新的。
+    final status = ValueNotifier<String>('正在檢查《$name》…');
+    final toast = messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 30),
+        content: ValueListenableBuilder<String>(
+          valueListenable: status,
+          builder: (_, text, _) => AnimatedSwitcher(
+            duration: AppMotion.fade,
+            switchInCurve: AppMotion.fadeCurve,
+            switchOutCurve: AppMotion.fadeCurve,
+            child: KeyedSubtree(key: ValueKey(text), child: UiText(text)),
+          ),
+        ),
+      ),
+    );
+    var closed = false;
+    Timer? hideTimer;
+    unawaited(
+      toast.closed.whenComplete(() {
+        closed = true;
+        hideTimer?.cancel();
+        status.dispose();
+      }),
+    );
+    void finish(String message) {
+      if (closed) {
+        messenger.showSnackBar(SnackBar(content: UiText(message)));
+        return;
+      }
+      status.value = message;
+      // 結果看 4 秒就收（`docs/design/components.md`「提示」）。提示若先
+      // 被別條換掉或自己收起，收掉的是別條，所以關掉時取消這個計時器。
+      hideTimer = Timer(const Duration(seconds: 4), () {
+        if (!closed && messenger.mounted) messenger.hideCurrentSnackBar();
+      });
+    }
+
     try {
       final results = await provider.batchCheckUpdate({book.bookUrl});
       final result = results.isEmpty ? null : results.first;
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(
-          content: UiText(
-            result == null || result.failed
-                ? '《$name》檢查更新失敗'
-                : result.hasUpdate
-                ? '《$name》有 ${result.newChapterCount} 個新章節'
-                : '《$name》沒有新章節',
-          ),
-        ),
+      finish(
+        result == null || result.failed
+            ? '《$name》檢查更新失敗'
+            : result.hasUpdate
+            ? '《$name》有 ${result.newChapterCount} 個新章節'
+            : '《$name》沒有新章節',
       );
     } catch (e) {
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('檢查更新', e))),
-      );
+      finish(failureMessage('檢查更新', e));
     } finally {
       _singleBookBusy.remove(book.bookUrl);
     }

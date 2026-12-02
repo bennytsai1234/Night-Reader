@@ -7,6 +7,7 @@ import 'package:dio/dio.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/network/source_proxy.dart';
 import 'package:night_reader/core/utils/encoding_detect.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
@@ -41,7 +42,11 @@ const int _maxRedirects = 20;
 ///
 /// 傳回回應，連同 Jsoup 在執行時改掉的請求設定（網址、方法、表單、內文、
 /// 標頭），與這個連線的 Cookie。
-BlockingTask jsoupExecute(Map<String, Object?> request) => () async {
+BlockingTask jsoupExecute(
+  Map<String, Object?> request, {
+  ResponseLimit? limit,
+}) => () async {
+  final responseLimit = limit ?? ResponseLimits.text;
   var url = '${request['url']}';
   var method = '${request['method']}';
   var data = [
@@ -162,7 +167,12 @@ BlockingTask jsoupExecute(Map<String, Object?> request) => () async {
                 path: url,
                 data: payload,
                 headers: wire,
-                extra: {...?SourceNetPolicy.current?.toExtra()},
+                extra: {
+                  ...?SourceNetPolicy.current?.toExtra(),
+                  // Jsoup 的 maxBodySize 是書源自己更小的限制；預設 0（不限）
+                  // 由夜讀的文字上限封頂（#693）。
+                  ResponseLimit.extraKey: responseLimit,
+                },
                 connectTimeout: timeout,
                 receiveTimeout: timeout,
                 sendTimeout: payload == null ? null : timeout,

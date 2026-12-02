@@ -12,10 +12,12 @@ import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/book_group_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
@@ -28,6 +30,7 @@ import 'package:night_reader/core/sync/bookshelf_sync.dart';
 import 'package:night_reader/core/sync/highlight_sync.dart';
 import 'package:night_reader/core/sync/progress_sync.dart';
 import 'package:night_reader/core/sync/replace_rule_sync.dart';
+import 'package:night_reader/core/sync/shelf_group_sync.dart';
 import 'package:night_reader/core/sync/source_sync.dart';
 import 'package:night_reader/core/sync/sync_base_storage.dart';
 import 'package:night_reader/core/sync/sync_kind.dart';
@@ -149,6 +152,7 @@ class _Phone {
     DateTime Function()? clock,
   }) : db = AppDatabase.forTesting(NativeDatabase.memory()) {
     books = BookDao(db);
+    groups = BookGroupDao(db);
     chapters = ChapterDao(db);
     sources = BookSourceDao(db);
     rules = ReplaceRuleDao(db);
@@ -183,6 +187,11 @@ class _Phone {
           renames: BookRenames(prefs, namespace: dir.path),
         ),
         progress(service),
+        ShelfGroupSync(
+          groups: groups,
+          books: books,
+          isOpen: service.isBookOpen,
+        ),
         BookmarkSync(dao: bookmarks),
         HighlightSync(dao: highlights),
       ],
@@ -207,6 +216,7 @@ class _Phone {
   /// 偏好設定在測試裡只有一份，兩台共用（書源改網址的紀錄、同步設定）。
   final SharedPreferences prefs;
   late final BookDao books;
+  late final BookGroupDao groups;
   late final ChapterDao chapters;
   late final BookSourceDao sources;
   late final ReplaceRuleDao rules;
@@ -230,6 +240,7 @@ class _Phone {
     String name = '夜航',
     String author = '某人',
     int type = 0,
+    int group = 0,
     bool reverseToc = false,
   }) async {
     await books.upsert(
@@ -240,6 +251,7 @@ class _Phone {
         name: name,
         author: author,
         type: type,
+        group: group,
         isInBookshelf: true,
         chapterIndex: chapterIndex,
         charOffset: charOffset,
@@ -255,6 +267,33 @@ class _Phone {
         BookChapter(url: '$url/$i', title: title, bookUrl: url, index: i),
     ]);
   }
+
+  /// 建一個讀者分組；[syncId] 不給時照名稱與位元編一個，兩台各自建的不會
+  /// 一樣，第一次同步要照名稱配對。
+  Future<BookGroup> addGroup(
+    String name, {
+    String? syncId,
+    int order = 0,
+    int? groupId,
+  }) async {
+    final id = groupId ?? (await groups.nextGroupId())!;
+    final group = BookGroup(
+      groupId: id,
+      groupName: name,
+      order: order,
+      syncId: syncId ?? 'id-$name-$id',
+    );
+    await groups.upsert(group);
+    return group;
+  }
+
+  /// 書的分組歸屬換成這幾組的位元遮罩。
+  Future<void> setBookGroup(String url, int mask) =>
+      books.setBookGroups([url], mask);
+
+  Future<Map<String, BookGroup>> groupsByName() async => {
+    for (final group in await groups.getAll()) group.groupName: group,
+  };
 
   Future<Book> book(String url) async => (await books.getByUrl(url))!;
 }
@@ -2367,6 +2406,302 @@ void main() {
       final synced = (await b.sources.getByUrl('https://novel.example'))!;
       expect(synced.bookSourceType, BookSourceKind.novel.bookType);
     });
+  });
+
+  group('shelf groups', () {
+    test('a group created on one phone shows up on the other, and so does the '
+        'book in it', () async {
+      await a.addBook('a-src', toc: toc);
+      await b.addBook('b-src', toc: toc);
+      final group = await a.addGroup('待讀', syncId: 'g-wait');
+      await a.setBookGroup('a-src', group.groupId);
+
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+
+      final onB = (await b.groupsByName())['待讀'];
+      expect(onB, isNotNull);
+      expect(onB!.syncId, 'g-wait');
+      expect((await b.book('b-src')).group, onB.groupId);
+      expect(b.sync.status.value.error, isNull);
+    });
+
+    test('renaming and reordering a group follows a full sync without '
+        'renumbering the other groups', () async {
+      await a.addGroup('一', syncId: 'g-1', order: 0);
+      final two = await a.addGroup('二', syncId: 'g-2', order: 1);
+      await a.addGroup('三', syncId: 'g-3', order: 2);
+      await a.addBook('a-src', toc: toc);
+      await b.addBook('b-src', toc: toc);
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+
+      await a.groups.rename(two.groupId, '二改');
+      await a.groups.setOrder(two.groupId, 7);
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+
+      final onB = await b.groupsByName();
+      expect(onB.keys, containsAll(['一', '二改', '三']));
+      expect(onB['二改']!.order, 7);
+      expect(onB['一']!.order, 0);
+      expect(onB['三']!.order, 2);
+    });
+
+    test('deleting a group removes it and its bit from books on the other '
+        'phone', () async {
+      final keep = await a.addGroup('留', syncId: 'g-keep');
+      final gone = await a.addGroup('刪', syncId: 'g-gone');
+      await a.addBook('a-src', toc: toc, group: keep.groupId | gone.groupId);
+      await b.addBook('b-src', toc: toc);
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+      var onB = await b.groupsByName();
+      expect(
+        (await b.book('b-src')).group,
+        onB['留']!.groupId | onB['刪']!.groupId,
+      );
+
+      await a.groups.deleteGroup(gone.groupId);
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+
+      onB = await b.groupsByName();
+      expect(onB.keys, ['留']);
+      expect((await b.book('b-src')).group, onB['留']!.groupId);
+    });
+
+    test('a book added to and then taken out of a group follows a full '
+        'sync', () async {
+      final group = await a.addGroup('待讀', syncId: 'g-wait');
+      await a.addBook('a-src', toc: toc);
+      await b.addBook('b-src', toc: toc);
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+      final onB = (await b.groupsByName())['待讀']!;
+
+      await a.setBookGroup('a-src', group.groupId);
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+      expect((await b.book('b-src')).group, onB.groupId);
+
+      await a.setBookGroup('a-src', 0);
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+      expect((await b.book('b-src')).group, 0);
+    });
+
+    test(
+      'a book moved out of the shelf takes its membership with it',
+      () async {
+        final group = await a.addGroup('待讀', syncId: 'g-wait');
+        await a.addBook('a-src', toc: toc, group: group.groupId);
+        await b.addBook('b-src', toc: toc);
+        await a.sync.syncAll();
+        await b.sync.syncAll();
+        expect((await b.book('b-src')).group, isNot(0));
+
+        await a.books.deleteByUrl('a-src');
+        await a.sync.syncAll();
+        await b.sync.syncAll();
+
+        expect(await b.books.getByUrl('b-src'), isNull);
+        expect((await b.groupsByName()).containsKey('待讀'), isTrue);
+      },
+    );
+
+    test('the same group made on both phones separately is matched by name '
+        'on the first sync', () async {
+      final onA = await a.addGroup('待讀', syncId: 'g-a');
+      final onB = await b.addGroup('待讀', syncId: 'g-b');
+      await a.addBook('a-src', toc: toc, group: onA.groupId);
+      await b.addBook('b-src', toc: toc, group: onB.groupId);
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+
+      final groups = await b.groupsByName();
+      expect(groups.keys.where((name) => name == '待讀'), hasLength(1));
+      expect(groups['待讀']!.syncId, 'g-a');
+      expect((await b.book('b-src')).group, groups['待讀']!.groupId);
+      final onA2 = await a.groupsByName();
+      expect(onA2.keys.where((name) => name == '待讀'), hasLength(1));
+    });
+
+    test('the first sync keeps both phones\' groups on the same book, and '
+        'the next full sync sends the union', () async {
+      final onA = await a.addGroup('甲', syncId: 'g-a');
+      final onB = await b.addGroup('乙', syncId: 'g-b');
+      await a.addBook('a-src', toc: toc, group: onA.groupId);
+      await b.addBook('b-src', toc: toc, group: onB.groupId);
+
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+
+      var groups = await b.groupsByName();
+      expect(groups.keys, containsAll(['甲', '乙']));
+      expect(
+        (await b.book('b-src')).group,
+        groups['甲']!.groupId | groups['乙']!.groupId,
+      );
+
+      await b.sync.syncAll();
+      await a.sync.syncAll();
+
+      groups = await a.groupsByName();
+      expect(groups.keys, containsAll(['甲', '乙']));
+      expect(
+        (await a.book('a-src')).group,
+        groups['甲']!.groupId | groups['乙']!.groupId,
+      );
+    });
+
+    test('a group from the other phone waits in the cloud when all 64 bits '
+        'are used', () async {
+      for (var bit = 0; bit < 64; bit++) {
+        await a.addGroup(
+          'A$bit',
+          syncId: 'a-$bit',
+          order: bit,
+          groupId: 1 << bit,
+        );
+      }
+      await a.sync.syncAll();
+
+      for (var bit = 0; bit < 64; bit++) {
+        await b.addGroup(
+          'B$bit',
+          syncId: 'b-$bit',
+          order: bit,
+          groupId: 1 << bit,
+        );
+      }
+      await b.sync.syncAll();
+
+      var onB = await b.groupsByName();
+      expect(onB, hasLength(64));
+      expect(onB.containsKey('A0'), isFalse);
+
+      // 刪掉一組，空出來的位元下次同步配給雲端的新分組；其他組照樣在雲端
+      // 等位元。
+      await b.groups.deleteGroup(onB['B63']!.groupId);
+      await b.sync.syncAll();
+
+      onB = await b.groupsByName();
+      expect(onB, hasLength(64));
+      expect(onB.keys.where((name) => name.startsWith('A')), hasLength(1));
+      expect(onB.containsKey('A0'), isTrue);
+    });
+
+    test('a book in a group the other phone cannot make yet keeps its groups '
+        'until the group is made', () async {
+      for (var bit = 0; bit < 2; bit++) {
+        await a.addGroup(
+          'A$bit',
+          syncId: 'a-$bit',
+          order: bit,
+          groupId: 1 << bit,
+        );
+      }
+      await a.addBook('a-src', toc: toc, group: 1 | 2);
+      await a.sync.syncAll();
+
+      for (var bit = 0; bit < 64; bit++) {
+        await b.addGroup(
+          'B$bit',
+          syncId: 'b-$bit',
+          order: bit,
+          groupId: 1 << bit,
+        );
+      }
+      await b.addBook('b-src', toc: toc, group: 1 << 5);
+      await b.sync.syncAll();
+      // 64 組滿了，A0、A1 都建不起來：書照原樣，不被改成只剩一部分。
+      expect((await b.book('b-src')).group, 1 << 5);
+
+      var onB = await b.groupsByName();
+      await b.groups.deleteGroup(onB['B62']!.groupId);
+      await b.groups.deleteGroup(onB['B63']!.groupId);
+      await b.sync.syncAll();
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+
+      onB = await b.groupsByName();
+      final groups = (await b.book('b-src')).group;
+      expect(groups & onB['A0']!.groupId, isNot(0));
+      expect(groups & onB['A1']!.groupId, isNot(0));
+      // A 那台的歸屬沒被少套的結果蓋掉。
+      expect((await a.book('a-src')).group & (1 | 2), 1 | 2);
+    });
+
+    test('a book in the 64th group (a negative bit) keeps its group on the '
+        'other phone', () async {
+      final last = await a.addGroup(
+        '第六十四組',
+        syncId: 'g-64',
+        groupId: BookGroup.idHighestBit,
+      );
+      await a.addBook('a-src', toc: toc, group: last.groupId);
+      await b.addBook('b-src', toc: toc);
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+
+      final onB = (await b.groupsByName())['第六十四組']!;
+      expect(onB.syncId, 'g-64');
+      final mask = (await b.book('b-src')).group;
+      expect(mask, isNot(0));
+      expect(mask & onB.groupId, isNot(0));
+    });
+
+    test('books with the same name and author on two sources share one '
+        'assignment and each gets the union', () async {
+      final first = await a.addGroup('甲', syncId: 'g-a');
+      final second = await a.addGroup('乙', syncId: 'g-b');
+      await a.addBook('a-1', toc: toc, group: first.groupId);
+      await a.addBook('a-2', toc: toc, group: second.groupId);
+      await b.addBook('b-1', toc: toc);
+      await b.addBook('b-2', toc: toc);
+
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+
+      final onB = await b.groupsByName();
+      final both = onB['甲']!.groupId | onB['乙']!.groupId;
+      expect((await b.book('b-1')).group, both);
+      expect((await b.book('b-2')).group, both);
+    });
+
+    test('an open book is left alone until it is closed', () async {
+      final group = await a.addGroup('待讀', syncId: 'g-wait');
+      await a.addBook('a-src', toc: toc, group: group.groupId);
+      await b.addBook('b-src', toc: toc);
+      final open = await b.book('b-src');
+      b.sync.openBook(open);
+
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+      expect((await b.book('b-src')).group, 0);
+      expect((await b.groupsByName()).containsKey('待讀'), isTrue);
+
+      b.sync.closeBook(open);
+      await b.sync.syncAll();
+      expect(
+        (await b.book('b-src')).group,
+        (await b.groupsByName())['待讀']!.groupId,
+      );
+    });
+
+    test(
+      'the other phone picks the groups up when only one has the file',
+      () async {
+        final group = await a.addGroup('待讀', syncId: 'g-wait');
+        await a.addBook('a-src', toc: toc, group: group.groupId);
+        await a.sync.syncAll();
+        expect(store.files.containsKey('shelf_groups.json'), isTrue);
+
+        await b.sync.syncAll();
+        expect((await b.groupsByName())['待讀']!.syncId, 'g-wait');
+      },
+    );
   });
 
   group('replace rules', () {

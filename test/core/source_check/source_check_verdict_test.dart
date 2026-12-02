@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -34,6 +35,28 @@ void main() {
       expect(issue.stage, 'timeout');
       expect(issue.message, '校驗超時或來源響應過慢');
       expect(issue.health.label, timeoutSourceGroupTag);
+    });
+
+    // #693：抓到的回應超過夜讀的大小上限，不是網站慢或掛了，標成異常、
+    // 隔離，不換一本書再試。
+    test('回應超過夜讀的大小上限：標成異常並隔離', () {
+      final error = ResourceLimitException('這一頁的內容太大，超過夜讀的大小上限（24 MiB），沒有載入');
+      final wrapped = <Object>[
+        error,
+        DioException(
+          requestOptions: RequestOptions(path: 'https://site.example/toc'),
+          type: DioExceptionType.unknown,
+          error: error,
+        ),
+        ParsingException('解析失敗', originalError: error),
+      ];
+      for (final item in wrapped) {
+        final issue = classify(item, stage: 'toc');
+        expect(issue.stage, 'toc');
+        expect(issue.health.label, quarantineSourceGroupTag);
+        expect(issue.health.quarantined, isTrue);
+        expect(issue.message, contains('超過夜讀的大小上限'));
+      }
     });
 
     test('要登入：需要登入', () {

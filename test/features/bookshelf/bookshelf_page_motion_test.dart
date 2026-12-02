@@ -112,7 +112,7 @@ void main() {
   Offset slotOf(WidgetTester tester, String name) =>
       tester.getTopLeft(find.widgetWithText(BookshelfGridTile, name).first);
 
-  testWidgets('換排序後書卡滑到新位置，結束時位置正確且沒有殘留位移', (tester) async {
+  testWidgets('換排序時整頁交叉淡化，書卡不滑動，結束後只留新順序', (tester) async {
     await pumpShelf(tester);
     final slots = [
       for (final name in ['甲', '乙', '丙']) slotOf(tester, name),
@@ -124,12 +124,18 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    // 甲正從第一格往第三格移動。
-    final midway = slotOf(tester, '甲').dx;
-    expect(midway, greaterThan(slots[0].dx));
-    expect(midway, lessThan(slots[2].dx));
+    // 舊順序淡出、新順序淡入：兩份清單疊著，新的那份甲已經在第三格，
+    // 不從第一格滑過去（畫面外的書追蹤不到，逐本滑會有書突然消失）。
+    expect(find.byType(GridView), findsNWidgets(2));
+    final positions = [
+      for (final element
+          in find.widgetWithText(BookshelfGridTile, '甲').evaluate())
+        tester.getTopLeft(find.byWidget(element.widget)),
+    ];
+    expect(positions, containsAll([slots[0], slots[2]]));
 
     await tester.pumpAndSettle();
+    expect(find.byType(GridView), findsOneWidget);
     expect(slotOf(tester, '丙'), slots[0]);
     expect(slotOf(tester, '乙'), slots[1]);
     expect(slotOf(tester, '甲'), slots[2]);

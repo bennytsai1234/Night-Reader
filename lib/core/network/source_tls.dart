@@ -7,6 +7,7 @@ import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:http/io_client.dart';
 import 'package:night_reader/core/network/interceptors/app_interceptor.dart';
 import 'package:night_reader/core/network/local_network.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 
 /// 連書源網站的連線不驗憑證：過期、自簽、網域對不上的憑證都照樣連（同
 /// Legado：書源的 OkHttp、Jsoup、封面與 WebView 都不驗，ADR 0063）。書源網站
@@ -48,6 +49,12 @@ void useSourceConnectionForCovers() {
 final CacheManager _coverCacheManager = CacheManager(
   Config(
     DefaultCacheManager.key,
-    fileService: HttpFileService(httpClient: IOClient(sourceHttpClient())),
+    // 封面不經 dio，套不到請求選項的上限；這裡自己包一層（#693）。
+    fileService: HttpFileService(
+      httpClient: LimitedHttpClient(
+        IOClient(sourceHttpClient()),
+        ResponseLimits.bytes,
+      ),
+    ),
   ),
 );

@@ -19,6 +19,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
@@ -367,6 +368,10 @@ class ReaderChapterRepository {
       return await service.getChapterList(source, book);
     } on DioException catch (error) {
       if (error.type == DioExceptionType.cancel) rethrow;
+      // 回應太大是夜讀自己的上限，不是連線問題（#693）。
+      if (responseLimitOf(error) case final limit?) {
+        throw ReaderContentUnavailableException('章節目錄載入失敗: ${limit.message}');
+      }
       final status = error.response?.statusCode;
       throw ReaderContentUnavailableException(
         status == null ? '章節目錄載入失敗: 網路錯誤' : '章節目錄載入失敗: 伺服器回應 $status',

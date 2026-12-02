@@ -45,6 +45,7 @@ import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/network/http_client.dart' as app_http;
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/network/concurrent_rate_limiter.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/features/search/search_model.dart';
@@ -249,6 +250,31 @@ Future<String> _evaluateJs(String code) => _onTestServer((_) async {
   try {
     return '${engine.evaluate(code)}';
   } finally {
+    engine.dispose();
+  }
+});
+
+/// 同 [_evaluateJs]，在這條書源 isolate 裡把網路回應的上限調小（#693）：
+/// 上限是每個 isolate 各自的一份靜態設定，要在跑規則的這邊設。
+Future<String> _evaluateJsWithResponseLimits(
+  String code, {
+  int? textBytes,
+  int? byteBytes,
+  int? batchBytes,
+}) => _onTestServer((_) async {
+  final text = ResponseLimits.maxTextBytes;
+  final bytes = ResponseLimits.maxByteBytes;
+  final batch = ResponseLimits.maxBatchBytes;
+  if (textBytes != null) ResponseLimits.maxTextBytes = textBytes;
+  if (byteBytes != null) ResponseLimits.maxByteBytes = byteBytes;
+  if (batchBytes != null) ResponseLimits.maxBatchBytes = batchBytes;
+  final engine = JsEngine();
+  try {
+    return '${engine.evaluate(code)}';
+  } finally {
+    ResponseLimits.maxTextBytes = text;
+    ResponseLimits.maxByteBytes = bytes;
+    ResponseLimits.maxBatchBytes = batch;
     engine.dispose();
   }
 });
@@ -635,6 +661,9 @@ void main() {
           }
         case '/bytes':
           request.response.add([0xFF, 0x00, 0xFE]);
+        case '/huge':
+          // 超過測試調小的回應上限（#693）。
+          request.response.write('大' * 5000);
         case '/utf8':
           request.response.headers.contentType = ContentType(
             'text',
@@ -1085,6 +1114,61 @@ void main() {
         '2,200,true,true,true',
       );
       expect(await _evaluateJs('java.ajaxAll([]).length'), '0');
+    });
+
+    // #693：回應超過大小上限時，規則不能把錯誤當成文字接著跑；只讓這條
+    // 規則失敗，外層的書源校驗與下載才認得出是上限。
+    test(
+      'java.ajax fails the whole rule when the response is too large',
+      () async {
+        await expectLater(
+          _evaluateJsWithResponseLimits(
+            'java.ajax("$baseUrl/huge")',
+            textBytes: 1000,
+          ),
+          throwsA(isA<ResourceLimitException>()),
+        );
+      },
+    );
+
+    test('a rule cannot catch the size limit and carry on', () async {
+      await expectLater(
+        _evaluateJsWithResponseLimits('''
+          try { java.ajax("$baseUrl/huge"); } catch (e) {}
+          "接著跑"
+        ''', textBytes: 1000),
+        throwsA(isA<ResourceLimitException>()),
+      );
+    });
+
+    test(
+      'java.connect and java.get do not turn the size limit into a 500',
+      () async {
+        await expectLater(
+          _evaluateJsWithResponseLimits(
+            'java.connect("$baseUrl/huge").body()',
+            textBytes: 1000,
+          ),
+          throwsA(isA<ResourceLimitException>()),
+        );
+        await expectLater(
+          _evaluateJsWithResponseLimits(
+            'java.get("$baseUrl/huge", {}).body()',
+            byteBytes: 1000,
+          ),
+          throwsA(isA<ResourceLimitException>()),
+        );
+      },
+    );
+
+    test('java.ajaxAll stops once the batch total is over the limit', () async {
+      await expectLater(
+        _evaluateJsWithResponseLimits(
+          'java.ajaxAll(["$baseUrl/huge", "$baseUrl/huge"]).length',
+          batchBytes: 1000,
+        ),
+        throwsA(isA<ResourceLimitException>()),
+      );
     });
 
     // Legado 的 java.ajax 用 runCatching 接住請求失敗、回傳錯誤文字，規則

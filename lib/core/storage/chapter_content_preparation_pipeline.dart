@@ -12,6 +12,7 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 
 class ChapterContentPreparationResult {
@@ -358,6 +359,10 @@ class ChapterContentPreparationPipeline {
   }
 
   static String _networkFailureMessage(DioException error) {
+    // 回應太大是夜讀自己的上限，不是網站或連線的問題（#693）。
+    if (responseLimitOf(error) case final limit?) {
+      return '加載章節失敗: ${limit.message}';
+    }
     final code = error.response?.statusCode;
     if (code != null) return '加載章節失敗: 伺服器回應 $code';
     return switch (error.type) {

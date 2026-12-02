@@ -79,6 +79,16 @@ final class RuleJsBudget {
   RuleJsLimit? get exceeded => _exceeded;
   RuleJsLimit? _exceeded;
 
+  /// 規則碰到的網路回應大小上限（#693）；碰到之後這次規則一律以它失敗。
+  ResourceLimitException? _responseLimit;
+
+  /// 規則抓到的回應超過大小上限（`BlockingCall`）：記下來（第一次的為準），
+  /// 之後 [check] 一律以它失敗。規則自己接住、改成空的結果也一樣。
+  void stopResponseLimit(ResourceLimitException error) {
+    _responseLimit ??= error;
+    _stage?.recordResponseLimit(error);
+  }
+
   /// 等網路時這一段工作（[limitStage]）的時間到了（[waitTimedOut]）：網站
   /// 太慢，不是書源程式的錯，這次規則以 [RuleJsStageTimeoutException] 失敗。
   bool _stageTimedOut = false;
@@ -107,6 +117,7 @@ final class RuleJsBudget {
   /// 這一段工作的時間。等網站等過了這一段的時間（[waitTimedOut]）時丟出
   /// [RuleJsStageTimeoutException]。
   void check() {
+    if (_responseLimit case final error?) throw error;
     if (_stageTimedOut) throw RuleJsStageTimeoutException();
     if (_exceeded == null &&
         (JsDeadline.passed || _timeLeft() <= Duration.zero)) {
@@ -299,6 +310,9 @@ final class _Stage {
   /// 這段工作裡的規則碰到的上限（第一次的）。
   RuleJsLimit? hit;
 
+  /// 這段工作裡的規則碰到網路回應的大小上限（第一次的）。
+  ResourceLimitException? responseLimit;
+
   /// 這段工作裡有規則等網站等過了時間（[RuleJsBudget.waitTimedOut]）。
   bool timedOut = false;
 
@@ -308,6 +322,11 @@ final class _Stage {
   void record(RuleJsLimit limit) {
     hit ??= limit;
     _outer?.record(limit);
+  }
+
+  void recordResponseLimit(ResourceLimitException error) {
+    responseLimit ??= error;
+    _outer?.recordResponseLimit(error);
   }
 
   void recordTimeout() {
@@ -321,6 +340,7 @@ final class _Stage {
   }
 
   void throwIfFailed() {
+    if (responseLimit case final error?) throw error;
     if (hit case final limit?) throw RuleJsResourceLimitException(limit);
     if (timedOut) throw RuleJsStageTimeoutException();
   }

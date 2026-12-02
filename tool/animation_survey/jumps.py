@@ -107,7 +107,12 @@ def metrics(frames):
                 edges = _edges(rgb @ weights)
                 if prev_edges is None:
                     prev_edges = _edges(prev @ weights)
-                nudge[i] = _nudge(d.max(axis=2) > 0, edges, prev_edges)
+                # 只算真的看得出來的差（同 [AREA_LEVEL]）：整頁挪不到一個實體
+                # 像素時，平滑的封面與背景會整片差一階，只算這種差會把邊上的
+                # 對齊誤判成內容變了。
+                nudge[i] = _nudge(
+                    d.max(axis=2) > AREA_LEVEL, edges, prev_edges
+                )
         if prev2 is not None:
             skip[i - 1] = float(np.abs(rgb - prev2).mean())
         prev2, prev, prev_edges = prev, rgb, edges
