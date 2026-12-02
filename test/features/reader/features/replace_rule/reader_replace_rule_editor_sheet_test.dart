@@ -6,8 +6,90 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_editor_sheet.dart';
+import 'package:night_reader/features/replace_rule/widgets/replace_edit_test_panel.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
+
+/// 打開編輯畫面後等第一次試跑跑完（試跑在另一個 isolate，結果區在那之前是
+/// 呼吸中的骨架），再等畫面靜止。
+Future<void> settleWithFirstPreview(WidgetTester tester) async {
+  await tester.pump();
+  final pending = find.byType(SkeletonText);
+  for (var i = 0; i < 200 && pending.evaluate().isNotEmpty; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    // 規則的執行期限照測試的時鐘走，跟著推進。
+    await tester.pump(const Duration(milliseconds: 20));
+  }
+  expect(pending, findsNothing, reason: '第一次試跑沒有跑完');
+  await tester.pumpAndSettle();
+}
 
 void main() {
+  testWidgets('打開時試跑還沒跑完：結果區畫骨架、不寫「(無結果)」；跑完才換上結果', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => ReaderReplaceRuleEditorSheet.show(
+                context,
+                rule: ReplaceRule(name: '去廣告', pattern: r'junk\d+'),
+                testSample: '甲junk123乙',
+                onSave: (_) async {},
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('(無結果)'), findsNothing);
+    expect(find.byType(SkeletonText), findsOneWidget);
+
+    await settleWithFirstPreview(tester);
+    expect(find.text('甲乙'), findsOneWidget);
+    expect(find.text('(無結果)'), findsNothing);
+  });
+
+  group('ReplaceEditTestPanel', () {
+    Future<void> pumpPanel(WidgetTester tester, String? result) async {
+      final input = TextEditingController(text: '甲乙');
+      addTearDown(input.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ReplaceEditTestPanel(
+                testInputCtrl: input,
+                testResult: result,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('規則把字全刪光時才寫「(無結果)」', (tester) async {
+      await pumpPanel(tester, '');
+      expect(find.text('(無結果)'), findsOneWidget);
+      expect(find.byType(SkeletonText), findsNothing);
+    });
+
+    testWidgets('還在跑時是一條骨架，不寫「(無結果)」', (tester) async {
+      await pumpPanel(tester, null);
+      expect(find.text('(無結果)'), findsNothing);
+      expect(find.byType(SkeletonText), findsOneWidget);
+    });
+  });
+
   testWidgets('a rule filled in from the selection opens as a new rule with '
       'the text and the paragraph to test on; saving keeps it plain text for '
       'every book', (tester) async {
@@ -38,7 +120,7 @@ void main() {
       ),
     );
     await tester.tap(find.text('open'));
-    await tester.pumpAndSettle();
+    await settleWithFirstPreview(tester);
 
     expect(find.text('新增規則'), findsOneWidget);
     expect(find.text('天色漸暗，城門即將關閉。'), findsOneWidget);
@@ -88,7 +170,7 @@ void main() {
       ),
     );
     await tester.tap(find.text('open'));
-    await tester.pumpAndSettle();
+    await settleWithFirstPreview(tester);
 
     // 試跑在另一個 isolate：等它開始套用規則，再讓期限到。
     await tester.runAsync(
@@ -157,7 +239,7 @@ void main() {
       ),
     );
     await tester.tap(find.text('open'));
-    await tester.pumpAndSettle();
+    await settleWithFirstPreview(tester);
     await tester.tap(find.text('儲存'));
     await tester.pump();
 
@@ -218,7 +300,7 @@ void main() {
         ),
       );
       await tester.tap(find.text('open'));
-      await tester.pumpAndSettle();
+      await settleWithFirstPreview(tester);
     }
 
     Future<void> tapRow(WidgetTester tester, String label) async {

@@ -78,7 +78,10 @@ class _ReaderReplaceRuleEditorSheetState
   );
 
   final ReplaceRulePreview _preview = ReplaceRulePreview();
-  String _testResult = '';
+
+  /// 最近一次跑完的試跑結果；第一次還沒跑完時是 null（結果區畫骨架）。之後
+  /// 每改一個字重跑，跑完前留著上一次的結果，不閃回骨架。
+  String? _testResult;
   bool _isEnabled = true;
   bool _isRegex = true;
   bool _scopeTitle = false;

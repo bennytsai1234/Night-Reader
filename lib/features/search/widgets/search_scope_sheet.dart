@@ -9,6 +9,8 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton_switcher.dart';
 
 import '../models/search_scope.dart';
 
@@ -98,7 +100,8 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
             ..sort((a, b) => a.customOrder.compareTo(b.customOrder));
       if (!mounted) return;
       _allSources = sources;
-      _filteredSources = List.from(_allSources);
+      // 讀到前搜尋框已經可以打字：照打好的字篩。
+      _filteredSources = _matching(_searchController.text);
 
       if (widget.currentScope.isSource) {
         final scopeStr = widget.currentScope.toString();
@@ -117,17 +120,17 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
     }
   }
 
+  List<BookSource> _matching(String query) {
+    if (query.isEmpty) return List.from(_allSources);
+    final lower = query.toLowerCase();
+    return _allSources.where((s) {
+      return s.bookSourceName.toLowerCase().contains(lower) ||
+          s.bookSourceUrl.toLowerCase().contains(lower);
+    }).toList();
+  }
+
   void _filterSources(String query) {
-    setState(() {
-      if (query.isEmpty) {
-        _filteredSources = List.from(_allSources);
-      } else {
-        _filteredSources = _allSources.where((s) {
-          return s.bookSourceName.toLowerCase().contains(query.toLowerCase()) ||
-              s.bookSourceUrl.toLowerCase().contains(query.toLowerCase());
-        }).toList();
-      }
-    });
+    setState(() => _filteredSources = _matching(query));
   }
 
   @override
@@ -255,10 +258,7 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
   }
 
   Widget _buildSourceTab(ScrollController scrollController) {
-    if (_sourcesLoading) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (_sourcesLoadError != null) {
+    if (_sourcesLoadError != null && !_sourcesLoading) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -276,7 +276,6 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
       );
     }
 
-    final count = _filteredSources.length;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -294,34 +293,43 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
             onChanged: _filterSources,
           ),
         ),
+        // 讀書源時畫清單的骨架，讀到照骨架換場換成書源。
         Expanded(
-          child: count == 0
-              ? _emptyHint(_allSources.isEmpty ? '目前沒有可搜尋的書源' : '找不到符合條件的書源')
-              : ListView.builder(
-                  controller: scrollController,
-                  keyboardDismissBehavior:
-                      ScrollViewKeyboardDismissBehavior.onDrag,
-                  padding: _listPadding(),
-                  itemCount: count,
-                  itemBuilder: (context, index) {
-                    final source = _filteredSources[index];
-                    return GroupedSliceItem(
-                      index: index,
-                      count: count,
-                      child: GroupedCheckRow(
-                        translate: false,
-                        title: source.bookSourceName,
-                        subtitle: source.bookSourceUrl,
-                        selected:
-                            _selectedSource?.bookSourceUrl ==
-                            source.bookSourceUrl,
-                        onTap: () => setState(() => _selectedSource = source),
-                      ),
-                    );
-                  },
-                ),
+          child: SkeletonSwitcher(
+            loading: _sourcesLoading,
+            backdrop: AppChrome.of(context).groupedBackground,
+            skeleton: const _SourceListSkeleton(),
+            builder: (context) => _buildSourceList(scrollController),
+          ),
         ),
       ],
+    );
+  }
+
+  Widget _buildSourceList(ScrollController scrollController) {
+    final count = _filteredSources.length;
+    if (count == 0) {
+      return _emptyHint(_allSources.isEmpty ? '目前沒有可搜尋的書源' : '找不到符合條件的書源');
+    }
+    return ListView.builder(
+      controller: scrollController,
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: _listPadding(),
+      itemCount: count,
+      itemBuilder: (context, index) {
+        final source = _filteredSources[index];
+        return GroupedSliceItem(
+          index: index,
+          count: count,
+          child: GroupedCheckRow(
+            translate: false,
+            title: source.bookSourceName,
+            subtitle: source.bookSourceUrl,
+            selected: _selectedSource?.bookSourceUrl == source.bookSourceUrl,
+            onTap: () => setState(() => _selectedSource = source),
+          ),
+        );
+      },
     );
   }
 
@@ -338,5 +346,53 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
     }
     widget.onScopeChanged(newScope);
     Navigator.pop(context);
+  }
+}
+
+/// 「書源」分頁讀書源時的骨架：和換上的清單同一張卡片、同樣的列（名稱與
+/// 網址兩行），畫滿可見的高度。還不知道書源，名稱與網址用輪流的長度。
+class _SourceListSkeleton extends StatelessWidget {
+  const _SourceListSkeleton();
+
+  static const List<String> _names = ['書源名稱', '書源名稱長一點', '書源名', '書源名稱稍長'];
+  static const List<String> _urls = [
+    'https://www.example.com',
+    'https://m.example.org/book',
+    'https://example.net',
+    'https://www.example.com/search',
+  ];
+
+  /// 一定畫得滿面板的列數；超出可見高度的列不算也不畫。
+  static const int _rows = 24;
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = AppChrome.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) => GroupedListSkeleton(
+        shapes: [
+          GroupedItemShape.of(
+            GroupedSection(
+              topGap: 0,
+              children: [
+                for (var i = 0; i < _rows; i++)
+                  GroupedCheckRow(
+                    translate: false,
+                    title: _names[i % _names.length],
+                    subtitle: _urls[i % _urls.length],
+                    selected: false,
+                    onTap: null,
+                  ),
+              ],
+            ),
+            context: context,
+            width: constraints.maxWidth,
+            until: constraints.maxHeight,
+          ),
+        ],
+        top: 0,
+        cardFill: chrome.groupedSurface,
+      ),
+    );
   }
 }

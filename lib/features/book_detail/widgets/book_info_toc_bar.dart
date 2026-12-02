@@ -93,10 +93,9 @@ class BookInfoTocBar extends StatelessWidget {
               tooltip: '定位目前閱讀章節',
               onPressed: onLocateCurrent,
             ),
+            // 上下箭頭（同閱讀器的「反轉目錄」）；倒序時是強調色。
             button(
-              icon: provider.isReversed
-                  ? Icons.vertical_align_top_rounded
-                  : Icons.vertical_align_bottom_rounded,
+              icon: Icons.swap_vert_rounded,
               tooltip: provider.isReversed ? '目前倒序' : '目前正序',
               onPressed: provider.toggleSort,
               color: provider.isReversed ? primary : null,
