@@ -144,12 +144,14 @@ class BookshelfProvider extends BookshelfProviderBase
 
   /// 同樣幾本、同樣順序、每本還是同一類：類別決定篩選畫哪幾本與哪幾類能選
   /// （[shownBooks]、[canFilterKinds]），書源改了類型時書跟著換（ADR 0053），
-  /// 只更新書卡會留在原本那一類的清單裡。
+  /// 只更新書卡會留在原本那一類的清單裡。分組也一起比：只改了書的分組時，
+  /// 分組篩選到的書會變（ADR 0092）。
   static bool _sameOrder(List<Book> a, List<Book> b) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
       if (a[i].bookUrl != b[i].bookUrl) return false;
       if (a[i].bookKind != b[i].bookKind) return false;
+      if (a[i].group != b[i].group) return false;
     }
     return true;
   }

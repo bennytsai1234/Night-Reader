@@ -54,6 +54,20 @@ class BookGroupDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
+  /// 只改順序：同步時照另一台記的原樣寫，不重編其他分組。
+  Future<void> setOrder(int groupId, int order) {
+    return (update(bookGroups)..where((t) => t.groupId.equals(groupId))).write(
+      BookGroupsCompanion(order: Value(order)),
+    );
+  }
+
+  /// 只改識別碼：第一次同步時本機的分組改用雲端那組的識別碼。
+  Future<void> setSyncId(int groupId, String syncId) {
+    return (update(bookGroups)..where((t) => t.groupId.equals(groupId))).write(
+      BookGroupsCompanion(syncId: Value(syncId)),
+    );
+  }
+
   /// 下一個沒人用的分組位元（Legado 一個分組佔一個位元，一本書可以同時在
   /// 好幾組）。使用者分組用完回 null。
   Future<int?> nextGroupId() async {
