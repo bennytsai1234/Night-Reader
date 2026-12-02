@@ -3,9 +3,11 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_js/flutter_js.dart' show JsInterruptFlag;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/constant/source_type.dart';
 import 'package:night_reader/core/engine/js/js_engine.dart';
+import 'package:night_reader/core/engine/js/rule_js_budget.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -386,6 +388,84 @@ void main() {
         quickJsUnavailableReason() ??
         (JsInterruptFlag.supported ? null : '這個平台停不下正在跑的 JS'),
   );
+
+  // 校驗一段 20 秒：網站慢、規則之前的請求用掉大半，規則開始時只剩一點
+  // 點就被時限打斷，是網站慢，不是書源程式跑不完。時間用假的時鐘推進。
+  group('when the stage runs out because the site was slow', () {
+    const twenty = IsolateCheckConfig(
+      keyword: '我的',
+      timeoutSeconds: 20,
+      checkSearch: true,
+      checkDiscovery: false,
+      checkInfo: true,
+      checkCategory: true,
+      checkContent: true,
+    );
+    late DateTime now;
+    setUp(() {
+      now = DateTime(2026, 12, 2);
+      RuleJsBudget.clock = () => now;
+      addTearDown(() => RuleJsBudget.clock = DateTime.now);
+    });
+
+    /// 規則 JS 每呼叫一次 `java.log`，假的時鐘走一秒。
+    void logAdvancesClock() {
+      final original = debugPrint;
+      debugPrint = (message, {wrapWidth}) {
+        if (message != null && message.startsWith('JS_LOG')) {
+          now = now.add(const Duration(seconds: 1));
+        }
+      };
+      addTearDown(() => debugPrint = original);
+    }
+
+    String runJs(String code) {
+      final engine = JsEngine();
+      try {
+        return '${engine.evaluate(code)}';
+      } finally {
+        engine.dispose();
+      }
+    }
+
+    test('a short rule after a 19.5 second answer is a timeout', () async {
+      logAdvancesClock();
+      final (result, _) = await _check(
+        _FakeBookSourceService(
+          search: () async {
+            now = now.add(const Duration(milliseconds: 19500));
+            runJs('java.log("解析"); "短的"');
+            return const <SearchBook>[];
+          },
+        ),
+        config: twenty,
+      );
+
+      final diagnostics = result.diagnostics.join('\n');
+      expect(diagnostics, contains('搜尋「我的」檢查超時'));
+      expect(result.message, isNot(contains('書源程式執行太久')));
+    }, skip: quickJsUnavailableReason());
+
+    test('a timeout the rule code catches still fails the stage', () async {
+      final (result, _) = await _check(
+        _FakeBookSourceService(
+          search: () async {
+            now = now.add(const Duration(seconds: 21));
+            try {
+              runJs('"只拿到一部分"');
+            } on TimeoutException {
+              // 例如目錄只拿到一部分就交出去。
+            }
+            return const <SearchBook>[];
+          },
+        ),
+        config: twenty,
+      );
+
+      expect(result.diagnostics.join('\n'), contains('搜尋「我的」檢查超時'));
+      expect(result.message, isNot(contains('書源程式執行太久')));
+    }, skip: quickJsUnavailableReason());
+  });
 
   test('a rule asking for web verification only marks the source', () async {
     final (_, checked) = await _check(

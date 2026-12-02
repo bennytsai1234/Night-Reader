@@ -59,6 +59,43 @@ final class JsInterruptFlag {
       !Platform.isIOS && jsMemoryLimitSupported;
 }
 
+/// 一個 isolate 裡正在跑的 JS 最晚該在什麼時候停下（[stopBy]）與它屬於
+/// 哪件工作（[owner]），放在原生記憶體：跑 JS 的 isolate 寫，另一個 isolate
+/// 讀。那個 isolate 卡在 JS 裡時傳不出任何訊息，讀的一邊照樣看得到；停不下
+/// JS 的平台（iOS 的 JavaScriptCore）靠它在時間過了很久之後換掉整條
+/// isolate。
+///
+/// 由建立它的 isolate 擁有；用它的 isolate 都結束之後才能 [free]。
+final class JsRunWatch {
+  JsRunWatch() : _cells = calloc<Int64>(2);
+
+  /// 在另一個 isolate 指到同一份（[address]）。
+  JsRunWatch.fromAddress(int address)
+      : _cells = Pointer<Int64>.fromAddress(address);
+
+  final Pointer<Int64> _cells;
+
+  /// 送到別的 isolate 用（[JsRunWatch.fromAddress]）。
+  int get address => _cells.address;
+
+  /// 正在跑的 JS 最晚該停的時間（從 1970 年起的微秒）；沒在跑是 null。
+  int? get stopBy => _cells[0] == 0 ? null : _cells[0];
+
+  /// 正在跑的 JS 屬於哪件工作（寫的一邊自己定的編號）。
+  int get owner => _cells[1];
+
+  /// 開始或繼續跑 [owner] 這件工作的 JS，最晚 [stopBy] 該停。
+  void running({required int stopBy, required int owner}) {
+    _cells[1] = owner;
+    _cells[0] = stopBy;
+  }
+
+  /// 沒在跑 JS（停下來等別的、或跑完了）。
+  void idle() => _cells[0] = 0;
+
+  void free() => calloc.free(_cells);
+}
+
 /// 這個 isolate 裡跑的 JS 的截止時間：過了之後，正在跑的 QuickJS 在下一個
 /// 檢查點丟出不能被接住的錯誤、回到 Dart（同 [JsInterruptFlag]），之後的
 /// evaluate 直接失敗，到 [clear] 為止。停不下正在跑的 JS 的平台

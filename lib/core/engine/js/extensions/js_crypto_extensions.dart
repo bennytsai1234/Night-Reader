@@ -3,12 +3,12 @@ import 'dart:convert';
 
 import 'package:convert/convert.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:uuid/uuid.dart';
 
 import '../js_extensions.dart';
 import '../js_encode_utils.dart';
 import '../rule_js_budget.dart';
-import 'capped_inflate.dart';
 
 /// 規則一次最多要幾個隨機位元組。IV、金鑰都在 64 個以內，取 1 MiB。
 const int maxRandomBytes = 1 << 20;
@@ -241,16 +241,22 @@ extension JsCryptoExtensions on JsExtensions {
   }
 }
 
-/// 解開 [bytes]（[inflateCapped]），傳回 JSON 陣列；解出超過
+/// 解開 [bytes]（[raw] 時是沒有標頭的 deflate，不然是 zlib 或 gzip），傳回
+/// JSON 陣列。照實際解出的量算（[inflateBounded]），解出超過
 /// [maxInflatedBytes] 時記下規則用掉太多記憶體、傳回空陣列。
 String _inflated(List<int> bytes, {required bool raw}) {
-  final out = inflateCapped(bytes, raw: raw, limit: maxInflatedBytes);
-  if (out == null) {
+  try {
+    return jsonEncode(inflateBounded(bytes, limit: _inflateLimit, raw: raw));
+  } on ArchiveLimitException {
     RuleJsBudget.stopCurrent(RuleJsLimit.memory);
     return '[]';
   }
-  return jsonEncode(out);
 }
+
+const ArchiveLimit _inflateLimit = ArchiveLimit(
+  maxTotalBytes: maxInflatedBytes,
+  maxEntryBytes: maxInflatedBytes,
+);
 
 /// base64 呼叫的 `{d, f, c}`：資料、Android Base64 flags、字元編碼。
 (dynamic, int?, String?) _base64Args(dynamic args) {

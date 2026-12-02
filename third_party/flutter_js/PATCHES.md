@@ -163,6 +163,12 @@ Night Reader maintains this package in-tree and no longer tracks upstream.
   ("Cannot invoke native callback while unwind error propagates", the same
   failure as #358). Isolates that are killed that way set it to false and
   keep the behaviour from before this patch.
+- `JsRunWatch` (exported from `quickjs_runtime2.dart`) is two `Int64` cells
+  in native memory: until when the JS running in one isolate should stop, and
+  which piece of work it belongs to. The isolate running JS writes them;
+  another isolate reads them even while the first is stuck inside a script and
+  cannot send messages. Night Reader's main isolate uses it to replace a
+  book-source worker whose JavaScriptCore script cannot be interrupted (iOS).
 - `setTimeout` is gone. Its callbacks ran from a Dart `Timer` after the
   script that scheduled them had returned, outside any time limit, and could
   reach a runtime that had already been disposed. Legado's Rhino has no

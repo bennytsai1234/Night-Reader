@@ -486,13 +486,17 @@ Future<String> _jsOfSourceAt(String sourceUrl, String code) =>
 Future<String> _evaluateJsWithLimits(
   String code, {
   Duration? totalLimit,
+  Duration? computeLimit,
   int? maxWaits,
   Duration? stage,
   bool interruptible = true,
+  String? affinity,
 }) => _onTestServer((_) async {
   final total = RuleJsBudget.totalLimit;
+  final compute = RuleJsBudget.computeLimit;
   final waits = RuleJsBudget.maxWaits;
   RuleJsBudget.totalLimit = totalLimit ?? total;
+  RuleJsBudget.computeLimit = computeLimit ?? compute;
   RuleJsBudget.maxWaits = maxWaits ?? waits;
   QuickJsRuntime2.interruptible = interruptible;
   final engine = JsEngine();
@@ -503,11 +507,12 @@ Future<String> _evaluateJsWithLimits(
     return '${error.runtimeType}: $error';
   } finally {
     RuleJsBudget.totalLimit = total;
+    RuleJsBudget.computeLimit = compute;
     RuleJsBudget.maxWaits = waits;
     QuickJsRuntime2.interruptible = true;
     engine.dispose();
   }
-});
+}, affinity: affinity);
 
 /// 結束跑這段工作的書源 isolate。
 Future<void> _exitSourceIsolate(String affinity) =>
@@ -537,6 +542,8 @@ void main() {
 
   setUpAll(() async {
     quickJsUnavailableReason();
+    // 看門狗看得勤一點，測試不用等五秒；寬限照預設，只有看門狗的測試調短。
+    SourceWorker.watchdogInterval = const Duration(milliseconds: 100);
     SharedPreferences.setMockInitialValues({});
     await GetIt.instance.reset();
     databaseIsolate = await DriftIsolate.spawn(NativeDatabase.memory);
@@ -2211,6 +2218,51 @@ void main() {
         '40',
       );
       expect(concurrentPeak, inInclusiveRange(2, 16));
+    });
+
+    // iOS 停不下 JS：看門狗換掉整條 worker，卡住的工作以上限失敗，排在同一條
+    // 的其他工作改送到補開的那條。
+    test('a rule that cannot be stopped loses its source isolate', () async {
+      final grace = SourceWorker.watchdogGrace;
+      SourceWorker.watchdogGrace = const Duration(milliseconds: 200);
+      addTearDown(() => SourceWorker.watchdogGrace = grace);
+      final firstName = await _isolateNameOn('watchdog');
+
+      final stuck = _evaluateJsWithLimits(
+        'while (true) {} "停不下來"',
+        computeLimit: const Duration(milliseconds: 300),
+        interruptible: false,
+        affinity: 'watchdog',
+      );
+      // 排在卡住的那條上、還沒開始跑的工作。
+      final queued = _isolateNameOn('watchdog');
+
+      await expectLater(
+        stuck,
+        throwsA(
+          isA<RuleJsResourceLimitException>().having(
+            (e) => e.limit,
+            'limit',
+            RuleJsLimit.time,
+          ),
+        ),
+      );
+      expect(await queued, firstName);
+      expect(await _isolateNameOn('watchdog'), firstName);
+    });
+
+    test('work sent to a closed channel fails at once', () async {
+      final port = ReceivePort();
+      addTearDown(port.close);
+      final channel = IsolateChannel(
+        port.sendPort,
+        onRequest: (_) async => null,
+        onNotice: (_) {},
+      )..close(const SourceWorkerExited('已結束'));
+      await expectLater(
+        channel.request('還有人嗎'),
+        throwsA(isA<SourceWorkerExited>()),
+      );
     });
 
     test('a source isolate that ends is replaced', () async {

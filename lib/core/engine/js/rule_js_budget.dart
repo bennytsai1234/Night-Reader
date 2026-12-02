@@ -20,15 +20,27 @@ import 'package:night_reader/core/exception/app_exception.dart';
 ///
 /// 搜尋、書源校驗這類一段只等幾秒的工作（[limitStage]）裡，兩種時間都不超過
 /// 那一段剩下的時間：呼叫端不等了，規則就不再佔著書源 isolate。在等網站時
-/// 到了（[waitTimedOut]），或規則大半時間在等網站，算網站太慢；不然算書源
-/// 程式執行太久。
+/// 到了（[waitTimedOut]），或這一段從開始到現在大半時間不在跑 JS（規則之前
+/// 的請求就用掉了），算網站太慢；不然算書源程式執行太久。
 ///
-/// iOS 的 JavaScriptCore 停不下正在跑的 JS：純 JS 的迴圈照樣跑完，要等的
-/// 呼叫照樣喚醒、次數照樣算。
+/// iOS 的 JavaScriptCore 停不下正在跑的 JS：要等的呼叫照樣喚醒、次數照樣算；
+/// 純 JS 的迴圈由主 isolate 的看門狗（`SourceWorker`，經 [onCompute]）在
+/// 上限後換掉整條書源 isolate。
 final class RuleJsBudget {
   RuleJsBudget._(this._stage) {
     _syncDeadline();
   }
+
+  /// 現在的時間：這一段工作（[limitStage]）的開始與結束照它算，測試換成
+  /// 假的時鐘。
+  @visibleForTesting
+  static DateTime Function() clock = DateTime.now;
+
+  /// 規則開始或繼續跑純 JS 時傳入純 JS 還剩多久，停下來等網路、等使用者或
+  /// 規則結束時傳入 null。書源 isolate 拿它告訴主 isolate 的看門狗
+  /// （`SourceWorker`）：停不下 JS 的平台上，跑過時間太久的整條 isolate
+  /// 由主 isolate 換掉。
+  static void Function(Duration? computeLeft)? onCompute;
 
   /// 純 JS 計算最多多久。ADR 0028 量到帶 JS 的 3000 章目錄整份約 1.7 秒，
   /// 低階手機抓五倍也不到 10 秒；照 issue 的量級取 30 秒。
@@ -85,7 +97,9 @@ final class RuleJsBudget {
   void exit() {
     if (--_depth > 0) return;
     if (identical(_current, this)) _current = null;
+    _stage?.addCompute(_compute.elapsed);
     JsDeadline.clear();
+    onCompute?.call(null);
   }
 
   /// 已經碰到上限時丟出 [RuleJsResourceLimitException]。純 JS 跑超過時間
@@ -96,10 +110,9 @@ final class RuleJsBudget {
     if (_stageTimedOut) throw RuleJsStageTimeoutException();
     if (_exceeded == null &&
         (JsDeadline.passed || _timeLeft() <= Duration.zero)) {
-      // 這一段工作的時間到了、規則大半時間在等網站：網站太慢。
-      if (_stageRanOut() && _compute.elapsed * 2 < _total.elapsed) {
-        _timeOutStage();
-      }
+      // 這一段工作的時間到了，這一段大半時間不在跑 JS（在等網站，或規則
+      // 之前的請求就用掉了）：網站太慢。
+      if (_stageRanOut() && !_stageMostlyJs()) _timeOutStage();
       exceed(RuleJsLimit.time);
     }
     if (_exceeded case final limit?) {
@@ -143,6 +156,7 @@ final class RuleJsBudget {
     check();
     if (!forUser && ++_waits > maxWaits) exceed(RuleJsLimit.time);
     _compute.stop();
+    onCompute?.call(null);
     if (forUser) {
       _total.stop();
       return null;
@@ -168,8 +182,16 @@ final class RuleJsBudget {
         _compute.elapsed < computeLimit;
   }
 
+  /// 這一段工作到現在，跑 JS 的時間（之前的規則加上這一條）佔了一半以上。
+  bool _stageMostlyJs() {
+    final stage = _stage!;
+    final js = stage.computed + _compute.elapsed;
+    return js * 2 >= clock().difference(stage.start);
+  }
+
   Never _timeOutStage() {
     _stageTimedOut = true;
+    _stage?.recordTimeout();
     JsDeadline.set(Duration.zero);
     throw RuleJsStageTimeoutException();
   }
@@ -179,6 +201,9 @@ final class RuleJsBudget {
     _total.start();
     _syncDeadline();
   }
+
+  /// 純 JS 還能跑多久（不看這一段工作的時間）。
+  Duration get _computeLeft => computeLimit - _compute.elapsed;
 
   /// `java.sleep`：最多睡到整條規則的時間用完，睡不滿時算執行太久。
   void sleep(Duration duration) {
@@ -202,7 +227,7 @@ final class RuleJsBudget {
   );
 
   /// 這一段工作（[limitStage]）剩下的時間；不在這樣的一段裡是 null。
-  Duration? _stageLeft() => _stage?.deadline.difference(DateTime.now());
+  Duration? _stageLeft() => _stage?.deadline.difference(clock());
 
   static Duration _shorter(Duration a, Duration? b) =>
       b != null && b < a ? b : a;
@@ -210,6 +235,7 @@ final class RuleJsBudget {
   void _syncDeadline() {
     final left = _timeLeft();
     JsDeadline.set(left > Duration.zero ? left : Duration.zero);
+    onCompute?.call(_computeLeft);
   }
 
   /// 在只等 [limit] 的一段工作裡執行 [body]（搜尋一個書源、校驗的一段）：
@@ -217,55 +243,86 @@ final class RuleJsBudget {
   /// （`SourceWorker.run`）。外層也有一段時取比較早結束的。
   ///
   /// 這段工作裡有規則碰到上限時，[body] 就以那個 [RuleJsResourceLimitException]
-  /// 失敗，不論它把規則的錯誤接住、改成空的結果還是別的錯誤。
-  static Future<T> limitStage<T>(Duration limit, Future<T> Function() body) =>
-      untilDeadline(DateTime.now().add(limit), body);
+  /// 失敗；有規則等網站等過了這一段的時間時，以 [RuleJsStageTimeoutException]
+  /// 失敗。不論它把規則的錯誤接住、改成空的結果（例如只拿到一部分的目錄）
+  /// 還是別的錯誤。
+  static Future<T> limitStage<T>(Duration limit, Future<T> Function() body) {
+    final start = clock();
+    return untilDeadline((start: start, deadline: start.add(limit)), body);
+  }
 
-  /// [limitStage]，用結束的時間 [deadline] 指定。
+  /// [limitStage]，用開始與結束的時間 [window] 指定（從主 isolate 帶到書源
+  /// isolate 的一段，[stageWindow]）。
   static Future<T> untilDeadline<T>(
-    DateTime deadline,
+    StageWindow window,
     Future<T> Function() body,
   ) async {
     final outer = Zone.current[_stageKey] as _Stage?;
     final stage = _Stage(
-      outer != null && outer.deadline.isBefore(deadline)
+      window.start,
+      outer != null && outer.deadline.isBefore(window.deadline)
           ? outer.deadline
-          : deadline,
+          : window.deadline,
       outer,
     );
     final T result;
     try {
       result = await runZoned(body, zoneValues: {_stageKey: stage});
     } catch (_) {
-      if (stage.hit case final limit?) {
-        throw RuleJsResourceLimitException(limit);
-      }
+      stage.throwIfFailed();
       rethrow;
     }
-    if (stage.hit case final limit?) throw RuleJsResourceLimitException(limit);
+    stage.throwIfFailed();
     return result;
   }
 
-  /// 現在這段工作（[limitStage]）的結束時間；不在這樣的一段裡是 null。
-  static DateTime? get stageDeadline =>
-      (Zone.current[_stageKey] as _Stage?)?.deadline;
+  /// 現在這段工作（[limitStage]）的開始與結束時間；不在這樣的一段裡是 null。
+  static StageWindow? get stageWindow => switch (Zone.current[_stageKey]) {
+    final _Stage stage => (start: stage.start, deadline: stage.deadline),
+    _ => null,
+  };
 
   static final Object _stageKey = Object();
 }
 
+/// 一段只等一定時間的工作的開始與結束時間（[RuleJsBudget.limitStage]）。
+typedef StageWindow = ({DateTime start, DateTime deadline});
+
 /// 一段只等一定時間的工作（[RuleJsBudget.limitStage]）。
 final class _Stage {
-  _Stage(this.deadline, this._outer);
+  _Stage(this.start, this.deadline, this._outer);
 
+  final DateTime start;
   final DateTime deadline;
   final _Stage? _outer;
 
   /// 這段工作裡的規則碰到的上限（第一次的）。
   RuleJsLimit? hit;
 
+  /// 這段工作裡有規則等網站等過了時間（[RuleJsBudget.waitTimedOut]）。
+  bool timedOut = false;
+
+  /// 這段工作裡跑完的規則跑 JS 的時間加總。
+  Duration computed = Duration.zero;
+
   void record(RuleJsLimit limit) {
     hit ??= limit;
     _outer?.record(limit);
+  }
+
+  void recordTimeout() {
+    timedOut = true;
+    _outer?.recordTimeout();
+  }
+
+  void addCompute(Duration compute) {
+    computed += compute;
+    _outer?.addCompute(compute);
+  }
+
+  void throwIfFailed() {
+    if (hit case final limit?) throw RuleJsResourceLimitException(limit);
+    if (timedOut) throw RuleJsStageTimeoutException();
   }
 }
 

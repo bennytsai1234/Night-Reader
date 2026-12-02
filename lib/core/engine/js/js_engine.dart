@@ -420,6 +420,18 @@ globalThis.__lrStartedRule = -1;
       statements.add('__lrJsoupForget();');
     }
     _contextBaseUrl = context['baseUrl']?.toString();
+    // 先估：太大的值（整張圖的位元組）在編成字面值之前就擋下，不先在 Dart
+    // 這邊組出幾百 MB 的字串。
+    if (memoryLimit > 0) {
+      final maxLiteral = memoryLimit ~/ _bytesPerLiteralChar;
+      var estimate = 0;
+      for (final value in context.values) {
+        estimate += _literalEstimate(value, maxLiteral - estimate);
+        if (estimate > maxLiteral) {
+          RuleJsBudget.exceedCurrent(RuleJsLimit.memory);
+        }
+      }
+    }
     context.forEach((key, value) {
       switch (key) {
         case 'java':
@@ -474,6 +486,37 @@ globalThis.__lrStartedRule = -1;
     AppLog.w('JS 脈絡注入失敗，改逐項寫入：${batch.stringResult}');
     for (final statement in statements) {
       _runtime!.evaluate(statement);
+    }
+  }
+
+  /// [value] 編成 JS 字面值（[_encodeContextValue]）大約幾個字。只為了擋
+  /// 太大的值：超過 [budget] 就不再往下數，傳回已經數到的。
+  static int _literalEstimate(Object? value, int budget) {
+    switch (value) {
+      case String():
+        return value.length + 2;
+      // 一個位元組最多是「255,」四個字。
+      case List<int>():
+        return value.length * 4 + 2;
+      case StrResponse():
+        return value.body.length + 256;
+      case Iterable():
+        var sum = 2;
+        for (final item in value) {
+          sum += _literalEstimate(item, budget - sum) + 1;
+          if (sum > budget) break;
+        }
+        return sum;
+      case Map():
+        var sum = 2;
+        for (final MapEntry(:key, :value) in value.entries) {
+          sum += _literalEstimate(key, budget - sum) + 1;
+          sum += _literalEstimate(value, budget - sum) + 1;
+          if (sum > budget) break;
+        }
+        return sum;
+      default:
+        return 16;
     }
   }
 

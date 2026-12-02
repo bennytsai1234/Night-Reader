@@ -8,7 +8,7 @@ import 'package:drift/isolate.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_js/flutter_js.dart'
-    show JsInterruptFlag, QuickJsRuntime2;
+    show JsInterruptFlag, JsRunWatch, QuickJsRuntime2;
 import 'package:native_synchronization/mailbox.dart';
 import 'package:native_synchronization/sendable.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -145,10 +145,10 @@ abstract final class SourceIsolate {
     void Function(Object entry)? onProgress,
   }) async {
     final workers = _workers;
-    final worker = workers == null
-        ? null
-        : await workers[(affinity?.hashCode ?? _nextUnkeyed++) %
-              workers.length];
+    final index = workers == null
+        ? 0
+        : (affinity?.hashCode ?? _nextUnkeyed++) % workers.length;
+    final worker = workers == null ? null : await workers[index];
     if (worker == null) {
       // 測試多半不開書源 isolate；照樣試送一次，捕捉了送不出去的東西時
       // 在測試裡就失敗，不等到 App 裡才改回主 isolate。
@@ -165,6 +165,12 @@ abstract final class SourceIsolate {
       assert(_sendable(task));
       AppLog.e('書源工作送不進書源 isolate，改在主 isolate 執行: ${e.error}', error: e.error);
       return _runInPlace(task, cancelToken, onProgress);
+    } on SourceWorkerExited {
+      // 拿到的那條結束了（當掉、被看門狗換掉）：補開的那條再送一次，只送
+      // 一次。被判定跑太久的那件工作本身不在這裡（它以上限的錯誤失敗）。
+      final again = identical(_workers, workers) ? await workers![index] : null;
+      if (again == null || identical(again, worker)) rethrow;
+      return again.run(task, cancelToken: cancelToken, onProgress: onProgress);
     }
   }
 
@@ -277,7 +283,12 @@ final class SourceWorker {
     this._errors,
     this._replies,
     this._interrupt,
-  );
+    this._watch,
+  ) {
+    if (_watch != null) {
+      _watchdog = Timer.periodic(watchdogInterval, (_) => _checkWatch());
+    }
+  }
 
   final Isolate _isolate;
   final IsolateChannel _channel;
@@ -294,6 +305,27 @@ final class SourceWorker {
   /// isolate 才結束得了（寫成無窮迴圈的也是）。由主 isolate 建立與擁有，
   /// isolate 真的結束後才釋放。規則 JS 停不下來的平台（iOS）是 null。
   final JsInterruptFlag? _interrupt;
+
+  /// worker 正在跑的規則 JS 最晚該停的時間與工作編號（書源 isolate 寫，
+  /// [RuleJsBudget.onCompute]）。看門狗（[_watchdog]）讀它：過了
+  /// [watchdogGrace] 還在跑，就是停不下來（iOS 的 JavaScriptCore 不能中途停，
+  /// QuickJS 的中斷失靈時也一樣），換掉整條 worker。網路 isolate 是 null。
+  final JsRunWatch? _watch;
+  Timer? _watchdog;
+
+  /// 看門狗多久看一次。
+  @visibleForTesting
+  static Duration watchdogInterval = const Duration(seconds: 5);
+
+  /// 規則的純 JS 過了上限（[RuleJsBudget.computeLimit]）再等多久還沒停，
+  /// 看門狗才結束 worker。QuickJS 在上限一到就停下，這段時間留給被停下的
+  /// 規則收尾（丟掉 JS 環境、交回錯誤）；慢的手機也用不到幾秒，取 10 秒。
+  /// 加上看門狗的間隔，停不下的規則最晚在上限後 15 秒讓出 worker。
+  @visibleForTesting
+  static Duration watchdogGrace = const Duration(seconds: 10);
+
+  /// 看門狗判定跑太久的工作（[run] 的編號）；它以上限的錯誤失敗、不重送。
+  int? _overrunTask;
 
   /// worker 現在停住等的那一次呼叫。停住的 worker 不會再發，所以同時只有
   /// 一次。
@@ -421,11 +453,13 @@ final class SourceWorker {
       channel?.receive(message);
     });
     JsInterruptFlag? interrupt;
+    JsRunWatch? watch;
     final Isolate isolate;
     try {
       interrupt = role == _Role.source && JsInterruptFlag.supported
           ? JsInterruptFlag()
           : null;
+      watch = role == _Role.source ? JsRunWatch() : null;
       isolate = await Isolate.spawn(
         _main,
         inbox.sendPort,
@@ -441,6 +475,7 @@ final class SourceWorker {
       errors.close();
       exit.close();
       interrupt?.free();
+      watch?.free();
       givePlaceBack();
       rethrow;
     }
@@ -459,11 +494,12 @@ final class SourceWorker {
           remote.completeError(StateError('$debugName 開不起來'));
         }
       } else {
-        worker.kill(StateError('$debugName 已結束'));
+        worker.kill(SourceWorkerExited('$debugName 已結束'));
         worker._stuck?.cancel();
       }
       // isolate 已經不在了，沒有人會再讀它。
       interrupt?.free();
+      watch?.free();
       givePlaceBack();
     });
     late final SourceWorker worker;
@@ -479,6 +515,7 @@ final class SourceWorker {
       errors,
       Mailbox(),
       interrupt,
+      watch,
     );
     if (exitedEarly) {
       worker.kill(StateError('$debugName 開不起來'));
@@ -503,6 +540,7 @@ final class SourceWorker {
               (await (database ?? AppDatabase.sharedIsolate)).connectPort,
           databaseFile: databaseFile,
           interruptFlag: interrupt?.address,
+          runWatch: watch?.address,
           replies: role == _Role.source ? worker._replies.asSendable : null,
           rootToken: RootIsolateToken.instance,
           dictionaries: withDictionaries ? await _dictionaries() : null,
@@ -537,8 +575,8 @@ final class SourceWorker {
     }
     // 呼叫端只等一段時間的（搜尋、書源校驗），worker 上的規則照樣不超過它
     // （[RuleJsBudget.limitStage]）。
-    if (RuleJsBudget.stageDeadline case final deadline?) {
-      run = _inStage(deadline, run);
+    if (RuleJsBudget.stageWindow case final window?) {
+      run = _inStage(window, run);
     }
     final Future<Object?> result;
     try {
@@ -562,10 +600,31 @@ final class SourceWorker {
     );
     try {
       return await result as R;
+    } on SourceWorkerExited {
+      if (id == _overrunTask) {
+        throw RuleJsResourceLimitException(RuleJsLimit.time);
+      }
+      rethrow;
     } finally {
       _cancelledTasks.remove(id);
       _progress.remove(id);
     }
+  }
+
+  /// 看門狗：worker 正在跑的規則 JS 過了該停的時間再 [watchdogGrace] 還沒
+  /// 停（[_watch]），就是停不下來：那件工作以「書源程式執行太久」失敗，
+  /// worker 結束（常駐的由 [SourceIsolate] 補開一條，其他工作改送過去）。
+  /// 卡住的 isolate 停不下，只能留著；它不再佔著書源工作的位置。
+  void _checkWatch() {
+    final watch = _watch;
+    if (watch == null || _killed) return;
+    final stopBy = watch.stopBy;
+    if (stopBy == null) return;
+    final now = DateTime.now().microsecondsSinceEpoch;
+    if (now < stopBy + watchdogGrace.inMicroseconds) return;
+    _overrunTask = watch.owner - 1;
+    AppLog.w('書源程式執行太久、停不下來，換掉這條書源 isolate');
+    kill(SourceWorkerExited('書源程式執行太久，書源 isolate 已換掉'));
   }
 
   /// 還在跑、要一邊交回紀錄的工作的 `onProgress`。
@@ -587,6 +646,7 @@ final class SourceWorker {
   void kill(Object error) {
     if (_killed) return;
     _killed = true;
+    _watchdog?.cancel();
     _interrupt?.raise();
     if (_onStuck case final onStuck?) {
       _stuck = Timer(stuckWorkerGrace, onStuck);
@@ -847,13 +907,24 @@ Future<R> Function(CancelToken) _inNetPolicy<R>(
 ) =>
     (token) => SourceNetPolicy.run(policy, () => task(token));
 
-/// [task] 在結束時間是 [deadline] 的一段工作裡跑（[RuleJsBudget.untilDeadline]）。
-/// 寫成頂層函式，理由同 [_inDraft]。
+/// [task] 在開始與結束時間是 [window] 的一段工作裡跑
+/// （[RuleJsBudget.untilDeadline]）。寫成頂層函式，理由同 [_inDraft]。
 Future<R> Function(CancelToken) _inStage<R>(
-  DateTime deadline,
+  StageWindow window,
   Future<R> Function(CancelToken cancelToken) task,
 ) =>
-    (token) => RuleJsBudget.untilDeadline(deadline, () => task(token));
+    (token) => RuleJsBudget.untilDeadline(window, () => task(token));
+
+/// 送去的書源 isolate 結束了（當掉、被看門狗換掉），工作沒有跑完。常駐的
+/// 那幾條由 [SourceIsolate.run] 換到補開的那條再送一次。
+final class SourceWorkerExited implements Exception {
+  const SourceWorkerExited(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
 
 /// [SourceWorker.run] 的工作連同捕捉的變數送不進 worker。
 final class _TaskNotSendable implements Exception {
@@ -1059,6 +1130,17 @@ Future<void> _initialize(_Initialize init, IsolateChannel channel) async {
   if (init.interruptFlag case final address?) {
     QuickJsRuntime2.interruptFlag = JsInterruptFlag.fromAddress(address);
   }
+  if (init.runWatch case final address?) {
+    final watch = JsRunWatch.fromAddress(address);
+    RuleJsBudget.onCompute = (left) {
+      if (left == null) return watch.idle();
+      final taskId = Zone.current[_taskIdZoneKey] as int?;
+      watch.running(
+        stopBy: DateTime.now().add(left).microsecondsSinceEpoch,
+        owner: taskId == null ? 0 : taskId + 1,
+      );
+    };
+  }
   final dictionaries = init.dictionaries;
   if (dictionaries != null) {
     ChineseUtils.initializeFromDictionaryData(dictionaries);
@@ -1161,6 +1243,7 @@ final class _Initialize {
     required this.databasePort,
     required this.databaseFile,
     required this.interruptFlag,
+    required this.runWatch,
     required this.replies,
     required this.rootToken,
     required this.dictionaries,
@@ -1175,6 +1258,10 @@ final class _Initialize {
   /// 停止旗標的位址（[SourceWorker._interrupt]）；不能停的平台與網路
   /// isolate 是 null。
   final int? interruptFlag;
+
+  /// 書源 isolate 寫正在跑的規則 JS 何時該停（[JsRunWatch]）；網路 isolate
+  /// 是 null。
+  final int? runWatch;
   final Sendable<Mailbox>? replies;
   final RootIsolateToken? rootToken;
   final List<String>? dictionaries;

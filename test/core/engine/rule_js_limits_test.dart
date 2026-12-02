@@ -1,9 +1,12 @@
+import 'dart:collection';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:convert/convert.dart' show hex;
 import 'package:flutter_js/flutter_js.dart' show JsInterruptFlag;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/analyze_rule.dart';
 import 'package:night_reader/core/engine/js/extensions/js_crypto_extensions.dart';
@@ -74,13 +77,15 @@ void main() {
 
     test('停下來、以執行太久失敗，規則自己的 try 接不住', () {
       final js = engine();
-      final watch = Stopwatch()..start();
+      final runs = _countJsRuns();
       expect(
-        () => js.evaluate('try { while (true) {} } catch (e) { "接住了" }'),
+        () => js.evaluate(
+          'java.log("跑了"); try { while (true) {} } catch (e) { "接住了" }',
+        ),
         overLimit(RuleJsLimit.time),
       );
       // 不改走補 return 的寫法再跑一次。
-      expect(watch.elapsed, lessThan(const Duration(seconds: 2)));
+      expect(runs(), 1);
     }, skip: interruptSkip);
 
     test('之後同一個引擎重建，規則照跑', () {
@@ -221,8 +226,50 @@ void main() {
         skip: skip,
         timeout: const Timeout(Duration(minutes: 2)),
       );
+
+      // 不是 deflate 的項目（bzip2）也邊解邊數，不先整個解完。
+      test(
+        'bzip2 的項目解出太多時規則失敗，小的照讀',
+        () {
+          String zipHex(int size) {
+            final archive = Archive()
+              ..add(
+                ArchiveFile.bytes('a.bin', Uint8List(size))
+                  ..compression = CompressionType.bzip2,
+              );
+            return hex.encode(ZipEncoder().encodeBytes(archive));
+          }
+
+          final js = engine();
+          expect(
+            js.evaluate(
+              'java.getZipByteArrayContent("${zipHex(1000)}", "a.bin").length',
+            ),
+            1000,
+          );
+          expect(
+            () => js.evaluate(
+              'java.getZipByteArrayContent('
+              '"${zipHex(maxRuleByteArray * 2)}", "a.bin").length',
+            ),
+            overLimit(RuleJsLimit.memory),
+          );
+        },
+        skip: skip,
+        timeout: const Timeout(Duration(minutes: 2)),
+      );
     });
   });
+
+  test('交給規則的值太大時，編成字面值之前就擋下', () {
+    // 估得出很大的值（一億個位元組）不會先組成幾百 MB 的字串。
+    final js = engine();
+    expect(
+      () => js.evaluate('1', context: {'result': _HugeBytes(100 << 20)}),
+      overLimit(RuleJsLimit.memory),
+    );
+    expect(js.evaluate('1 + 1'), 2);
+  }, skip: skip);
 
   test('巢狀的規則碰到上限，外層規則一樣失敗', () {
     JsEngine.memoryLimit = 32 << 20;
@@ -253,15 +300,46 @@ void main() {
     setUp(() => RuleJsBudget.computeLimit = const Duration(milliseconds: 300));
 
     test('碰到上限過一次的，之後直接略過', () {
-      const code = 'while (true) {} result';
+      const code = 'java.log("跑了"); while (true) {} result';
+      final runs = _countJsRuns();
       expect(() => runReplacementJs(code, 'x'), overLimit(RuleJsLimit.time));
-      final watch = Stopwatch()..start();
+      expect(runs(), 1);
+      // 第二次不再進 JS，直接丟出。
       expect(() => runReplacementJs(code, 'y'), overLimit(RuleJsLimit.time));
-      expect(watch.elapsed, lessThan(const Duration(milliseconds: 100)));
+      expect(runs(), 1);
       // 別的程式照跑。
       expect(runReplacementJs('result + "!"', 'z'), 'z!');
     }, skip: interruptSkip);
   });
+}
+
+/// 數規則 JS 的 `java.log("跑了")` 印了幾次（它經 [debugPrint] 印出）。
+int Function() _countJsRuns() {
+  final original = debugPrint;
+  var runs = 0;
+  debugPrint = (message, {wrapWidth}) {
+    if (message != null &&
+        message.contains('JS_LOG') &&
+        message.contains('跑了')) {
+      runs++;
+    }
+  };
+  addTearDown(() => debugPrint = original);
+  return () => runs;
+}
+
+/// 很長、讀任何一個位元組就失敗的位元組清單：證明估大小時不逐一編碼。
+final class _HugeBytes with ListMixin<int> {
+  _HugeBytes(this.length);
+
+  @override
+  int length;
+
+  @override
+  int operator [](int index) => throw StateError('不該逐一讀出');
+
+  @override
+  void operator []=(int index, int value) => throw UnsupportedError('唯讀');
 }
 
 Uint8List _randomBytes(int length) {
