@@ -1343,30 +1343,59 @@ class _BookshelfPageState extends State<BookshelfPage>
     if (_batchAction != null || !_singleBookBusy.add(book.bookUrl)) return;
     final messenger = ScaffoldMessenger.of(context);
     final name = context.zh(book.name);
-    // 書源慢時要好幾秒才有結果，先告訴使用者已經開始。
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText('正在檢查《$name》…')));
+    // 書源慢時要好幾秒才有結果，先告訴使用者已經開始。同一條提示在結果
+    // 回來時換字（淡換，AppMotion.fade），不收起再開一條：兩條各自的
+    // 出場、入場在 Material 的 50ms 淡入淡出裡是最後一大步，看起來是閃
+    // 一下。檢查很久時提示先自己收起，結果回來再開一條新的。
+    final status = ValueNotifier<String>('正在檢查《$name》…');
+    final toast = messenger.showSnackBar(
+      SnackBar(
+        duration: const Duration(seconds: 30),
+        content: ValueListenableBuilder<String>(
+          valueListenable: status,
+          builder: (_, text, _) => AnimatedSwitcher(
+            duration: AppMotion.fade,
+            switchInCurve: AppMotion.fadeCurve,
+            switchOutCurve: AppMotion.fadeCurve,
+            child: KeyedSubtree(key: ValueKey(text), child: UiText(text)),
+          ),
+        ),
+      ),
+    );
+    var closed = false;
+    Timer? hideTimer;
+    unawaited(
+      toast.closed.whenComplete(() {
+        closed = true;
+        hideTimer?.cancel();
+        status.dispose();
+      }),
+    );
+    void finish(String message) {
+      if (closed) {
+        messenger.showSnackBar(SnackBar(content: UiText(message)));
+        return;
+      }
+      status.value = message;
+      // 結果看 4 秒就收（`docs/design/components.md`「提示」）。提示若先
+      // 被別條換掉或自己收起，收掉的是別條，所以關掉時取消這個計時器。
+      hideTimer = Timer(const Duration(seconds: 4), () {
+        if (!closed && messenger.mounted) messenger.hideCurrentSnackBar();
+      });
+    }
+
     try {
       final results = await provider.batchCheckUpdate({book.bookUrl});
       final result = results.isEmpty ? null : results.first;
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(
-          content: UiText(
-            result == null || result.failed
-                ? '《$name》檢查更新失敗'
-                : result.hasUpdate
-                ? '《$name》有 ${result.newChapterCount} 個新章節'
-                : '《$name》沒有新章節',
-          ),
-        ),
+      finish(
+        result == null || result.failed
+            ? '《$name》檢查更新失敗'
+            : result.hasUpdate
+            ? '《$name》有 ${result.newChapterCount} 個新章節'
+            : '《$name》沒有新章節',
       );
     } catch (e) {
-      messenger.hideCurrentSnackBar();
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('檢查更新', e))),
-      );
+      finish(failureMessage('檢查更新', e));
     } finally {
       _singleBookBusy.remove(book.bookUrl);
     }

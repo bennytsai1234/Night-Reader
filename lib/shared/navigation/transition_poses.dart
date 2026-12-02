@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/transition_origin.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/pixel_translation.dart';
 
 /// 轉場用到的曲線，參數都取自來源 App 的原始碼。
@@ -158,8 +159,14 @@ class TopPose {
     }
   }
 
+  /// 展開收尾時淡掉的比例：整頁縮到起點、剩下這一點大小時，蓋住的已經是
+  /// 起點那一列／卡片本身；直接拿掉會讓底下的列一幀冒出來（畫面上看到
+  /// 5% 面積的瞬間切換）。最後一小段淡掉，列從縮小的頁面裡露出來。
+  static const double _expandTail = 0.12;
+
   /// iOS 18 縮放：整頁等比縮在起點裡，從那裡長成整頁、圓角由起點變成螢幕
-  /// 圓角。
+  /// 圓角。縮到最後一小段時淡掉，起點那一列才不會在換頁結束的那一幀突然
+  /// 出現。
   factory TopPose.expand(
     double shown, {
     required Size size,
@@ -167,7 +174,9 @@ class TopPose {
   }) {
     final full = Offset.zero & size;
     final from = origin ?? TransitionOrigin.around(full.center);
+    final tail = (shown / _expandTail).clamp(0.0, 1.0);
     return TopPose(
+      opacity: shown >= _expandTail ? 1 : AppMotion.fadeCurve.transform(tail),
       frame: shown >= 1
           ? null
           : (

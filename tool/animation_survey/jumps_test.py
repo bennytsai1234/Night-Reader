@@ -140,6 +140,22 @@ class MetricsTest(unittest.TestCase):
         f[1, 8:24, 24, :3] = 80
         self.assertTrue(jumps.metrics(f)['nudge'][1])
 
+    def test_pixel_nudge_across_a_smooth_gradient_is_a_nudge(self):
+        import numpy as np
+        f = np.zeros((2, 64, 64, 4), np.uint8)
+        # 整張圖是一條平滑的橫向漸層，只有中間一條實色帶有邊。
+        f[:, :, :, 3] = 255
+        for x in range(64):
+            f[:, :, x, :3] = 100 + x
+        f[:, 20:44, 28:36, :3] = 200
+        # 整張往右挪 0.4 個像素：漸層整片只差一階（沒有邊），實色帶的邊
+        # 深淺跟著變。這種對齊的一步不算跳。
+        base = f[0, :, :, :3].astype(np.float32)
+        nudged = base.copy()
+        nudged[:, 1:] = 0.4 * base[:, :-1] + 0.6 * base[:, 1:]
+        f[1, :, :, :3] = np.round(nudged).astype(np.uint8)
+        self.assertTrue(jumps.metrics(f)['nudge'][1])
+
 
 if __name__ == '__main__':
     unittest.main()

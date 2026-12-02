@@ -602,14 +602,23 @@ class _ReaderPageState extends State<ReaderPage>
               pageTurnOverlap: _host.settings.pageTurnOverlap,
               pageTurnDuration: _host.settings.pageTurnSpeed.duration,
             ),
-            if (runtime.state.lifecycle == ReaderLifecycle.unavailable)
-              Align(
-                alignment: Alignment.bottomCenter,
-                child: SafeArea(
-                  minimum: const EdgeInsets.all(24),
-                  child: _remedy.errorActions(runtime),
-                ),
-              ),
+            // 取不到正文的按鈕列只淡入、不移動（docs/design/motion.md）；
+            // 直接插進去的話，紙掀開的那一幀會突然多出一整排按鈕。
+            AnimatedSwitcher(
+              duration: AppMotion.fade,
+              switchInCurve: AppMotion.fadeCurve,
+              switchOutCurve: AppMotion.fadeCurve,
+              child: runtime.state.lifecycle == ReaderLifecycle.unavailable
+                  ? Align(
+                      key: const ValueKey('reader-remedy'),
+                      alignment: Alignment.bottomCenter,
+                      child: SafeArea(
+                        minimum: const EdgeInsets.all(24),
+                        child: _remedy.errorActions(runtime),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+            ),
           ],
         );
       },
