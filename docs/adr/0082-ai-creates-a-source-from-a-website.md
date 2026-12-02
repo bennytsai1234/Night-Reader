@@ -64,7 +64,6 @@
 | `GLOSSARY.md` | 做：加「AI 建立書源」 |
 | `docs/design/` | 做：`screens.md`「AI 建立書源」 |
 | iPhone | 照常：同一套 AI 服務與書源引擎；背景照 ADR 0058 |
-| 自動巡檢 | 新檔案在 `lib/core/ai_repair/` 與 `lib/features/source_manager/ai_repair/`，照所在資料夾的分段 |
 | 小說、漫畫、有聲、本地書 | 小說、漫畫、有聲都做；本地書不適用 |
 
 ## 後果
