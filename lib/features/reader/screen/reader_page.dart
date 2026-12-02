@@ -372,11 +372,12 @@ class _ReaderPageState extends State<ReaderPage>
     _syncPageStructure();
     _syncMenuStatus();
     _syncMenuInset();
-    _syncRuntimeLayout();
     _scheduleSignalSync();
   }
 
-  /// 頁首頁尾與章名在畫完這一幀才對（同原本整頁重建的時機）：通知當下
+  /// 頁首頁尾、章名與排版設定在畫完這一幀才對，一幀只對一次（同原本整頁
+  /// 重建的時機；排版設定每次都要算一次排版規格，一幀裡通知好幾次時不能
+  /// 每次都算）：通知當下
   /// 畫面上是哪一章還沒更新（開書排好正文時資訊列先變 ready、目前章晚一點
   /// 才換過去），這時讀會照上一章的章名畫骨架；排好正文才換上套過標題
   /// 規則的章名也一樣。值沒變就不通知。
@@ -388,6 +389,7 @@ class _ReaderPageState extends State<ReaderPage>
       if (!mounted || _disposing) return;
       _syncInfo();
       _syncTitle();
+      _syncRuntimeLayout();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
