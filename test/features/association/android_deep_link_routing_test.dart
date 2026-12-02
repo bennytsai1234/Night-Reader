@@ -78,5 +78,18 @@ void main() {
       isTrue,
       reason: '系統選字選單',
     );
+    final filters = main.findElements('intent-filter').toList();
+    expect(
+      filters
+          .expand((filter) => filter.findElements('data'))
+          .any((data) => _attr(data, 'mimeType') == '*/*'),
+      isFalse,
+      reason: '不用 */* 讓夜讀出現在所有檔案',
+    );
+    expect(
+      filters.any((filter) => _attr(filter, 'priority') != null),
+      isFalse,
+      reason: '不要搶預設的開啟方式',
+    );
   });
 }

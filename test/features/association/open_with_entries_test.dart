@@ -181,6 +181,41 @@ void main() {
       expect(searched, ['字' * 100]);
     });
 
+    testWidgets('冷啟動的分享等進場結束才推頁，重複 init 不重複', (tester) async {
+      mockAppLinksEvents();
+      final launch = Completer<void>();
+      ReceiveSharingIntent.setMockValues(
+        initialMedia: [
+          SharedMediaFile(
+            path: '夜航',
+            type: SharedMediaType.text,
+            mimeType: 'text/plain',
+          ),
+        ],
+        mediaStream: const Stream<List<SharedMediaFile>>.empty(),
+      );
+
+      final context = await pumpHost(tester);
+      service.init(context, launchSettled: launch.future);
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+      expect(searched, isEmpty, reason: '進場還沒結束');
+
+      launch.complete();
+      await waitForSearch(tester);
+      expect(searched, ['夜航']);
+
+      // 同一頁再 init 一次（外層重建、回到前景）：不重訂閱、不重處理。
+      service.init(context, launchSettled: launch.future);
+      await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      });
+      await tester.pump();
+      expect(searched, ['夜航']);
+    });
+
     testWidgets('選字選單（PROCESS_TEXT）一定帶進搜尋，選到網址也一樣', (tester) async {
       final context = await pumpHost(tester);
       await service.handleSharedMedia(context, [
@@ -289,6 +324,88 @@ void main() {
       await tester.pump();
 
       expect(shelf.imported, [file.path]);
+    });
+
+    testWidgets('沒有副檔名時照 MIME 當 TXT 匯入', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('nr_open_with');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/夜航')..writeAsStringSync('正文');
+      final (context, shelf) = await pumpHost(tester);
+
+      await tester.runAsync(
+        () => service.handleSharedMedia(context, [
+          SharedMediaFile(
+            path: file.path,
+            type: SharedMediaType.file,
+            mimeType: 'text/plain',
+          ),
+        ]),
+      );
+      await tester.pump();
+
+      expect(shelf.imported.single, endsWith('夜航.txt'));
+    });
+
+    testWidgets('沒有副檔名時照 MIME 當 EPUB 匯入', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('nr_open_with');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/夜航')..writeAsBytesSync([1, 2, 3]);
+      final (context, shelf) = await pumpHost(tester);
+
+      await tester.runAsync(
+        () => service.handleSharedMedia(context, [
+          SharedMediaFile(
+            path: file.path,
+            type: SharedMediaType.file,
+            mimeType: 'application/epub+zip',
+          ),
+        ]),
+      );
+      await tester.pump();
+
+      expect(shelf.imported.single, endsWith('夜航.epub'));
+    });
+
+    testWidgets('沒有副檔名的書源 JSON 照 MIME 開匯入', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('nr_open_with');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/書源')..writeAsStringSync(_comicSource);
+      final (context, shelf) = await pumpHost(tester);
+
+      await tester.runAsync(
+        () => service.handleSharedMedia(context, [
+          SharedMediaFile(
+            path: file.path,
+            type: SharedMediaType.file,
+            mimeType: 'application/json',
+          ),
+        ]),
+      );
+      await tester.pumpAndSettle();
+
+      expect(shelf.imported, isEmpty);
+      expect(find.text('匯入書源？'), findsOneWidget);
+    });
+
+    testWidgets('不支援的分享檔案說不能開啟', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('nr_open_with');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/簡章.pdf')..writeAsBytesSync([1, 2, 3]);
+      final (context, shelf) = await pumpHost(tester);
+
+      await tester.runAsync(
+        () => service.handleSharedMedia(context, [
+          SharedMediaFile(
+            path: file.path,
+            type: SharedMediaType.file,
+            mimeType: 'application/pdf',
+          ),
+        ]),
+      );
+      await tester.pump();
+
+      expect(shelf.imported, isEmpty);
+      expect(find.textContaining('夜讀不能開啟這個檔案'), findsOneWidget);
     });
 
     testWidgets('書源 JSON 照現有的匯入流程開匯入預覽', (tester) async {

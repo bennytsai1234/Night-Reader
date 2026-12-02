@@ -30,7 +30,13 @@ abstract class AssociationBase {
 
   /// 加入書架的連結：[url] 是一本書的詳情頁網址，找到書源、抓到詳情後打開
   /// 這本書的書籍詳情（同 Legado `AddToBookshelfDialog`）。
-  Future<void> addBookFromLink(BuildContext context, String url);
+  /// [restrictToPublicNetwork] 是貼上的網址加書用：找書的請求與轉址不因
+  /// 對上的書源在區域網路而放寬（ADR 0093）。
+  Future<void> addBookFromLink(
+    BuildContext context,
+    String url, {
+    bool restrictToPublicNetwork = false,
+  });
 
   /// 書架「加入」貼上的書的網址：只收 http、https，區域網路的位址不加入；
   /// 其餘和外部連結一樣找書源、抓詳情後打開書籍詳情（ADR 0093）。

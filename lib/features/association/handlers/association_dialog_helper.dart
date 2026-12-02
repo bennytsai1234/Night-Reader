@@ -45,7 +45,11 @@ mixin AssociationDialogHelper on AssociationBase {
   /// 找書時開一個點外面關不掉的進度框，可以按「取消」或返回鍵收掉；收掉
   /// （含進度框被拿掉）就停掉正在抓的請求，什麼都不提示。
   @override
-  Future<void> addBookFromLink(BuildContext context, String url) async {
+  Future<void> addBookFromLink(
+    BuildContext context,
+    String url, {
+    bool restrictToPublicNetwork = false,
+  }) async {
     final cancel = CancelToken();
     final dialog = showClosableAppAlert<void>(
       context: context,
@@ -65,7 +69,11 @@ mixin AssociationDialogHelper on AssociationBase {
     Object? failure;
     StackTrace? failureStack;
     try {
-      book = await bookLinks().findBook(url, cancelToken: cancel);
+      book = await bookLinks().findBook(
+        url,
+        cancelToken: cancel,
+        restrictToPublicNetwork: restrictToPublicNetwork,
+      );
     } catch (error, stackTrace) {
       failure = error;
       failureStack = stackTrace;
@@ -106,7 +114,7 @@ mixin AssociationDialogHelper on AssociationBase {
       _rejectAddBook(context, '書的網址在區域網路，夜讀不從網址加入');
       return;
     }
-    await addBookFromLink(context, link);
+    await addBookFromLink(context, link, restrictToPublicNetwork: true);
   }
 
   /// 貼上的網址不能拿來加書時，和 [addBookFromLink] 失敗一樣說「加入書架

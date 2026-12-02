@@ -51,12 +51,65 @@ mixin FileAssociationHandler on AssociationBase {
       }
       AppLog.d('收到分享檔案: $path');
       final ext = p.extension(path).toLowerCase();
-      if (ext == '.json') {
+      final mime = item.mimeType?.toLowerCase();
+      if (ext == '.json' || (ext.isEmpty && _isJsonMime(mime))) {
         await _handleSharedJsonFile(context, path);
       } else if (isSupportedLocalBookExtension(ext)) {
         await handleSharedBook(context, path);
+      } else if (ext.isEmpty) {
+        // Android 的檔案管理器可能只給 MIME、暫存檔沒有副檔名；照 MIME
+        // 補上副檔名再走本地書匯入，和一般 TXT、EPUB 同一條。
+        final suffix = _extensionForMime(mime);
+        if (suffix == null) {
+          _showUnsupportedFile(context, path);
+        } else {
+          await _importFileWithExtension(context, path, suffix);
+        }
+      } else {
+        _showUnsupportedFile(context, path);
       }
     }
+  }
+
+  static bool _isJsonMime(String? mime) =>
+      mime == 'application/json' || mime == 'text/json';
+
+  /// 沒有副檔名時，MIME 說得出來的那一種本地書要補的副檔名。
+  static String? _extensionForMime(String? mime) => switch (mime) {
+    'text/plain' => '.txt',
+    'application/epub+zip' => '.epub',
+    _ => null,
+  };
+
+  Future<void> _importFileWithExtension(
+    BuildContext context,
+    String path,
+    String extension,
+  ) async {
+    final target = File('$path$extension');
+    try {
+      await File(path).copy(target.path);
+      if (!context.mounted) return;
+      await handleSharedBook(context, target.path);
+    } on FileSystemException catch (error, stackTrace) {
+      final message = failureMessage('讀取檔案', error, stackTrace);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: UiText(message)));
+    } finally {
+      try {
+        if (await target.exists()) await target.delete();
+      } on FileSystemException {
+        // 刪不掉不影響已經匯入的書；暫存檔留給系統清。
+      }
+    }
+  }
+
+  void _showUnsupportedFile(BuildContext context, String path) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: UiText('夜讀不能開啟這個檔案：${p.basename(path)}')));
   }
 
   Future<void> handleSharedBook(BuildContext context, String path) async {
@@ -93,10 +146,7 @@ mixin FileAssociationHandler on AssociationBase {
     } else if (isSupportedLocalBookExtension(ext)) {
       await handleSharedBook(context, path);
     } else {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: UiText('夜讀不能開啟這個檔案：${p.basename(path)}')),
-      );
+      _showUnsupportedFile(context, path);
     }
   }
 
