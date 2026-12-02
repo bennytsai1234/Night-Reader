@@ -22,6 +22,7 @@ import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/download_task.dart';
@@ -377,5 +378,38 @@ void main() {
       isFalse,
     );
     expect(await File('$zipPath.tmp').exists(), isFalse);
+  });
+
+  test('分組的識別碼匯出再還原原樣回來，Legado 固定分組不帶', () async {
+    final dao = BookGroupDao(db);
+    await dao.upsert(
+      BookGroup(groupId: 8, groupName: '武俠', order: 1, syncId: 'group-8'),
+    );
+    await dao.upsert(
+      BookGroup(groupId: 16, groupName: '科幻', order: 0, syncId: 'group-16'),
+    );
+    await dao.upsert(BookGroup(groupId: BookGroup.idLocal, groupName: '本地'));
+
+    final zip = await BackupService().createBackupZip();
+    final archive = ZipDecoder().decodeBytes(await zip!.readAsBytes());
+    List<dynamic> entry(String name) =>
+        jsonDecode(utf8.decode(archive.findFile(name)!.content as List<int>));
+    final exported = entry('bookGroup.json');
+    expect(
+      {for (final group in exported) group['groupId']: group['syncId']},
+      {8: 'group-8', 16: 'group-16', BookGroup.idLocal: null},
+      reason: '讀者分組照 toJson 帶識別碼，固定分組沒有',
+    );
+
+    // 還原到空的分組表：照備份的識別碼回來，不被本機影響。
+    await db.customStatement('DELETE FROM book_groups');
+    final result = await RestoreService().restoreFromZip(zip);
+    expect(result.failedFiles, isEmpty);
+    final restored = {
+      for (final group in await dao.getAll()) group.groupId: group,
+    };
+    expect(restored[8]!.syncId, 'group-8');
+    expect(restored[16]!.syncId, 'group-16');
+    expect(restored[BookGroup.idLocal]!.syncId, isNull);
   });
 }
