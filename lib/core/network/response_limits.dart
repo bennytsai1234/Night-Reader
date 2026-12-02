@@ -145,6 +145,8 @@ Future<void> applyResponseLimit(
 ) async {
   final limit = options.extra[ResponseLimit.extraKey];
   if (limit is! ResponseLimit) return;
+  // HEAD 沒有本文，表頭的長度是同一個網址 GET 回來的大小，不算這次收到的。
+  if (options.method.toUpperCase() == 'HEAD') return;
   final budget = options.extra[ResponseBudget.extraKey];
   await limitResponseBody(
     body,

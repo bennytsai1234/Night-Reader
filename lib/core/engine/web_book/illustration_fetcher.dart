@@ -9,6 +9,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/source/source_site.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/utils/illustration_markers.dart';
 
@@ -72,6 +73,12 @@ abstract final class IllustrationFetcher {
         ).getByteArray(cancelToken: cancelToken);
       } on DioException catch (error) {
         if (error.type == DioExceptionType.cancel) rethrow;
+        if (responseLimitOf(error) case final limit?) {
+          // 圖太大：再抓一次也一樣，記成確定抓不到，不排進下次重試。
+          AppLog.w('插圖太大，不抓：$src（${limit.message}）');
+          await markMissing();
+          continue;
+        }
         if (error.type == DioExceptionType.badResponse) {
           await markMissing();
         } else {
@@ -80,6 +87,11 @@ abstract final class IllustrationFetcher {
         continue;
       } on Exception catch (error) {
         throwIfCancelled();
+        if (responseLimitOf(error) case final limit?) {
+          AppLog.w('插圖太大，不抓：$src（${limit.message}）');
+          await markMissing();
+          continue;
+        }
         AppLog.w('插圖抓不到：$src（$error）');
         pending += 1;
         continue;

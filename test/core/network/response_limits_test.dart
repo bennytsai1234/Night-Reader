@@ -10,6 +10,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/io_client.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/engine/js/extensions/js_jsoup_http.dart';
+import 'package:night_reader/core/engine/web_book/illustration_fetcher.dart';
+import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
@@ -328,4 +332,59 @@ void main() {
       throwsA(predicate((error) => responseLimitOf(error) != null)),
     );
   });
+
+  test(
+    'HEAD only reads headers, so a large announced length is fine',
+    () async {
+      handler = (request) => _rawResponse(
+        request,
+        'Content-Length: 5000\r\nContent-Type: application/zip',
+        const [],
+      );
+
+      final response = await sourceDio().head<List<int>>(
+        '$baseUrl/big.zip',
+        options: Options(
+          responseType: ResponseType.bytes,
+          extra: {ResponseLimit.extraKey: small},
+        ),
+      );
+      expect(response.headers.value(Headers.contentLengthHeader), '5000');
+    },
+  );
+
+  test(
+    'an illustration over the limit is marked missing, not retried',
+    () async {
+      final byteLimit = ResponseLimits.maxByteBytes;
+      ResponseLimits.maxByteBytes = 1000;
+      addTearDown(() => ResponseLimits.maxByteBytes = byteLimit);
+      handler = (request) => _send(request.response, List.filled(2000, 65));
+      final dir = await Directory.systemTemp.createTemp('response_limits_img');
+      addTearDown(() => dir.delete(recursive: true));
+      final source = BookSource.fromJson({
+        'bookSourceName': '插圖',
+        'bookSourceUrl': baseUrl,
+      });
+      final book = Book(bookUrl: '$baseUrl/book/1', origin: baseUrl);
+      final src = '$baseUrl/big.png';
+
+      final pending = await SourceNetPolicy.run(
+        SourceNetPolicy.forSourceUrl(baseUrl),
+        () => IllustrationFetcher.fetch(
+          source,
+          book,
+          '<img src="$src">',
+          dir.path,
+        ),
+      );
+
+      expect(pending, 0, reason: '太大的圖再抓也一樣，不排進下次重試');
+      expect(
+        File(BookIllustrationStorage.missingPathFor(dir.path, src))
+            .existsSync(),
+        isTrue,
+      );
+    },
+  );
 }
