@@ -213,7 +213,8 @@ void main() {
     await settle(tester, const Duration(milliseconds: 300));
     expect(find.text('可能是正文'), findsOneWidget);
     expect(find.text('第 5 章'), findsOneWidget);
-    expect(find.text(_prose), findsNWidgets(2));
+    // 疑似正文只列在「可能是正文」底下，下面的清單不重複。
+    expect(find.text(_prose), findsOneWidget);
     await tester.ensureVisible(find.text('移除閒話區'));
     await tester.tap(find.text('移除閒話區'));
     await settle(tester, const Duration(milliseconds: 300));

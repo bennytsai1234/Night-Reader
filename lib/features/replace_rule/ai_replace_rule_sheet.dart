@@ -318,7 +318,8 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
 
   Iterable<Widget> _removedContent(AiReplaceRuleBookReview book) sync* {
     if (book.removedText.isEmpty) return;
-    yield const GroupedRow(title: '會刪掉的內容', heading: true, showChevron: false);
+    // 疑似正文的先列、只列一次：下面的清單不重複同一段字。
+    final prose = {for (final excerpt in book.possibleProse) excerpt.text};
     if (book.possibleProse.isNotEmpty) {
       yield const GroupedRow(
         title: '可能是正文',
@@ -336,7 +337,18 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
         );
       }
     }
-    for (final item in book.removedText) {
+    final others = [
+      for (final item in book.removedText)
+        if (!prose.contains(item.text)) item,
+    ];
+    if (others.isNotEmpty) {
+      yield const GroupedRow(
+        title: '會刪掉的內容',
+        heading: true,
+        showChevron: false,
+      );
+    }
+    for (final item in others) {
       yield GroupedRow(
         title: item.text,
         translateTitle: false,
