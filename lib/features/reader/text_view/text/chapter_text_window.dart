@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:collection';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/features/reader/chapter/reader_content.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -9,6 +10,11 @@ import 'package:night_reader/features/reader/text_view/core/text_view_types.dart
 typedef ReaderContentLoader = Future<ReaderContent> Function(int index);
 
 final class ChapterTextWindow {
+  /// 測試用：累計的 [_prefetch] 次數。跳章失敗後視窗中心如果留在目標章，
+  /// 對舊章一次預取整段會讓這個數跟著章距變大。
+  @visibleForTesting
+  static int debugPrefetchCallCount = 0;
+
   ChapterTextWindow({
     ReaderChapterRepository? repository,
     ReaderContentLoader? loadContent,
@@ -118,6 +124,7 @@ final class ChapterTextWindow {
   }
 
   Future<void> _prefetch(int index) async {
+    debugPrefetchCallCount++;
     try {
       await load(index);
     } on ReaderContentUnavailableException {
