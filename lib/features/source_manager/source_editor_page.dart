@@ -109,6 +109,8 @@ class _SourceEditorPageState extends State<SourceEditorPage>
       confirmLabel: '放棄',
       destructive: true,
       irreversible: true,
+      // 這個框是按返回跳出來的：再按一次返回就是真的要離開。
+      backConfirms: true,
     );
     if (discard && mounted) Navigator.pop(context);
   }

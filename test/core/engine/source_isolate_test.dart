@@ -172,7 +172,7 @@ Future<(List<String>, List<LoggedPage>)> _probeRequestLogInSourceIsolate(
 });
 
 Future<void> _logInSourceIsolate(String message) =>
-    SourceIsolate.run((_) async => AppLog.put(message, toast: true));
+    SourceIsolate.run((_) async => AppLog.put(message, isError: true));
 
 Future<Object?> _memoryInSourceIsolate(String key) =>
     SourceIsolate.run((_) async => CacheManager().getFromMemory(key));
@@ -601,7 +601,7 @@ void main() {
       database: Future.value(databaseIsolate),
     );
     final started = Completer<void>();
-    AppLog.delegate = (message, error, stackTrace, toast, isError) {
+    AppLog.delegate = (message, error, stackTrace, isError) {
       if (message.contains('規則 JS 開始跑了') && !started.isCompleted) {
         started.complete();
       }
@@ -891,8 +891,8 @@ void main() {
 
   test('logs reach the main isolate', () async {
     final logs = <(String, bool)>[];
-    AppLog.delegate = (message, error, stackTrace, toast, isError) =>
-        logs.add((message, toast));
+    AppLog.delegate = (message, error, stackTrace, isError) =>
+        logs.add((message, isError));
     addTearDown(() => AppLog.delegate = null);
 
     await _logInSourceIsolate('書源 isolate 的紀錄');
@@ -1556,7 +1556,7 @@ void main() {
 
     setUp(() {
       logs = [];
-      AppLog.delegate = (message, error, stackTrace, toast, isError) =>
+      AppLog.delegate = (message, error, stackTrace, isError) =>
           logs.add(message);
       source = BookSource.fromJson({
         'bookSourceUrl': baseUrl,

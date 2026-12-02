@@ -82,7 +82,7 @@ void main() {
       grace = SourceWorker.stuckWorkerGrace;
       SourceWorker.maxTemporaryWorkers = 1;
       held = Completer<void>();
-      AppLog.delegate = (message, error, stackTrace, toast, isError) {
+      AppLog.delegate = (message, error, stackTrace, isError) {
         if (message.contains('worker 被佔住了') && !held.isCompleted) {
           held.complete();
         }

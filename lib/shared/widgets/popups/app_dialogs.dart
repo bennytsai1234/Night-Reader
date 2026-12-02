@@ -290,7 +290,8 @@ class _TextControllersScopeState extends State<TextControllersScope> {
   Widget build(BuildContext context) => widget.builder(context, _controllers);
 }
 
-/// 確認類提示框；按下確認回傳 true，取消或點外面回傳 false。
+/// 確認類提示框；按下確認回傳 true，取消或點外面回傳 false。按返回跳出的
+/// 「要離開嗎」這類給 [backConfirms]：再按一次返回等於按確認。
 Future<bool> showAppConfirm({
   required BuildContext context,
   required String title,
@@ -302,12 +303,14 @@ Future<bool> showAppConfirm({
   bool irreversible = false,
   bool translateTitle = true,
   bool translateMessage = true,
+  bool backConfirms = false,
 }) async {
   final result = await showAppAlert<bool>(
     context: context,
     title: title,
     message: message,
     irreversible: irreversible,
+    backValue: backConfirms ? true : null,
     translateTitle: translateTitle,
     translateMessage: translateMessage,
     content: content,
