@@ -64,11 +64,13 @@ class ReplaceEditTestPanel extends StatelessWidget {
                 loading: result == null,
                 fit: StackFit.loose,
                 skeleton: SkeletonText(testInputCtrl.text, style: resultStyle),
-                // 結果是規則跑出來的字，照原文（ADR 0066）。
-                builder: (context) => UiText(
-                  result!.isEmpty ? context.ui('(無結果)') : result,
-                  translate: false,
-                  style: resultStyle,
+                // 結果是規則跑出來的字，照原文（ADR 0066）；可以選取、複製。
+                builder: (context) => SelectionArea(
+                  child: UiText(
+                    result!.isEmpty ? context.ui('(無結果)') : result,
+                    translate: false,
+                    style: resultStyle,
+                  ),
                 ),
               ),
             ),

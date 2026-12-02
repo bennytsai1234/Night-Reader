@@ -61,6 +61,7 @@ class ReaderTextView extends StatefulWidget {
     this.ttsHighlight,
     this.controlsVisible,
     this.textSelectionEnabled = false,
+    this.onSelectionBlocked,
     this.onHideText,
     this.onReplaceText,
     this.onAiReplaceText,
@@ -103,6 +104,9 @@ class ReaderTextView extends StatefulWidget {
   /// 長按選字。朗讀與自動翻頁時由上層關閉；關閉時清掉既有選取。閱讀選單
   /// 開著時也不能選字（[controlsVisible]）。
   final bool textSelectionEnabled;
+
+  /// 不能選字時長按正文（朗讀、自動翻頁中）：由頁面提示為什麼不能選。
+  final VoidCallback? onSelectionBlocked;
 
   /// 選字選單的「隱藏」：把選到的字照段落切開（每段的字與段內位置）交給
   /// 上層新增替換規則；沒給就不顯示這個按鈕。
@@ -1281,16 +1285,26 @@ class _ReaderTextViewState extends State<ReaderTextView>
   void _attachController() {
     _viewportCommands.attach(widget.viewportController);
     widget.viewportController
-      ?..dismissSelection = _touch.dismiss
+      ?..dismissSelection = _dismissSelection
       ..isTextCovered = _isTextCovered;
   }
 
   bool _isTextCovered() => _veilHoldsText;
 
+  /// 返回鍵：選字選單的「⋮」開著時先收回子選單，再按一次才清掉選取。
+  bool _dismissSelection() {
+    final submenu = _touch.selection.submenuOpen;
+    if (submenu.value) {
+      submenu.value = false;
+      return true;
+    }
+    return _touch.dismiss();
+  }
+
   void _detachController(ReaderViewportController? controller) {
     if (controller == null) return;
     _viewportCommands.detach(controller);
-    if (controller.dismissSelection == _touch.dismiss) {
+    if (controller.dismissSelection == _dismissSelection) {
       controller.dismissSelection = null;
     }
     if (controller.isTextCovered == _isTextCovered) {
@@ -1645,13 +1659,16 @@ class _ReaderTextViewState extends State<ReaderTextView>
                     : _touch.handleTapUp,
                 suppressTapAtPointerDown: _isUserFlingInProgress,
                 child: GestureDetector(
-                  onLongPressStart:
-                      widget.textSelectionEnabled &&
-                          !controlsVisible &&
-                          !_veilHoldsText
+                  // 不能選字時長按只提示原因（朗讀、自動翻頁）；閱讀選單開著
+                  // 與紙蓋著時不提示。
+                  onLongPressStart: controlsVisible || _veilHoldsText
+                      ? null
+                      : widget.textSelectionEnabled
                       ? (details) =>
                             unawaited(_touch.handleLongPressStart(details))
-                      : null,
+                      : widget.onSelectionBlocked == null
+                      ? null
+                      : (_) => widget.onSelectionBlocked!(),
                   child: child,
                 ),
               ),

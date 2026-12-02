@@ -194,32 +194,44 @@ final class ReaderTextTouch {
       selection.clear();
       return;
     }
+    if (!_mounted() || !_selectionAllowed()) return;
     unawaited(Feedback.forLongPress(_context()));
     final epoch = _pipeline().epoch;
     final paragraphText = hit.blocks.displayText.substring(
       hit.paragraph.start,
       hit.paragraph.end,
     );
-    final word = await _wordSegmenter.wordAt(
-      paragraphText,
-      hit.offset - hit.paragraph.start,
+    final localOffset = hit.offset - hit.paragraph.start;
+    // 先反白長按的那個字：斷詞要過一次原生呼叫，回來前不能完全沒有回饋。
+    final character = WordSegmenter.characterAt(paragraphText, localOffset);
+    final base = ReaderTextSelection(
+      blocks: hit.blocks,
+      epoch: epoch,
+      range: ChapterTextRange(
+        hit.paragraph.start + character.start,
+        hit.paragraph.start + character.end,
+      ),
     );
+    selection.select(base);
+    // 斷詞回來才擴成詞；這段期間選取被拖動或換掉就不擴，斷詞一直沒回來就
+    // 停在單字。
+    final word = await _wordSegmenter.wordAt(paragraphText, localOffset);
     if (!_mounted() ||
         request != _selectionRequest ||
         !_selectionAllowed() ||
         epoch != _pipeline().epoch ||
-        !identical(_pipeline().blocksOf(hit.blocks.chapterIndex), hit.blocks)) {
+        !identical(_pipeline().blocksOf(hit.blocks.chapterIndex), hit.blocks) ||
+        !identical(selection.selection, base) ||
+        selection.dragging) {
       return;
     }
+    final range = ChapterTextRange(
+      hit.paragraph.start + word.start,
+      hit.paragraph.start + word.end,
+    );
+    if (range == base.range) return;
     selection.select(
-      ReaderTextSelection(
-        blocks: hit.blocks,
-        epoch: epoch,
-        range: ChapterTextRange(
-          hit.paragraph.start + word.start,
-          hit.paragraph.start + word.end,
-        ),
-      ),
+      ReaderTextSelection(blocks: hit.blocks, epoch: epoch, range: range),
     );
   }
 
