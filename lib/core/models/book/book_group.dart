@@ -9,6 +9,10 @@ class BookGroup {
   bool show;
   int bookSort;
 
+  /// 分組的識別碼：多台手機同步時認同一組用（ADR 0039），和資料庫的
+  /// `groupId` 無關。舊備份與 Legado 沒有這個欄位。
+  String? syncId;
+
   int get id => groupId;
   String get name => groupName;
   set name(String v) => groupName = v;
@@ -36,6 +40,7 @@ class BookGroup {
     this.enableRefresh = true,
     this.show = true,
     this.bookSort = -1,
+    this.syncId,
   });
 
   Map<String, dynamic> toJson() {
@@ -47,10 +52,13 @@ class BookGroup {
       'enableRefresh': enableRefresh,
       'show': show,
       'bookSort': bookSort,
+      // 舊版夜讀與 Legado 沒有這個欄位；沒有的分組不寫空值。
+      if (syncId != null) 'syncId': syncId,
     };
   }
 
   factory BookGroup.fromJson(Map<String, dynamic> json) {
+    final rawSyncId = json['syncId'];
     return BookGroup(
       groupId: json['groupId'] ?? 1,
       groupName: json['groupName'] ?? '',
@@ -62,6 +70,10 @@ class BookGroup {
           json['enableRefresh'] == true,
       show: json['show'] == null || json['show'] == 1 || json['show'] == true,
       bookSort: json['bookSort'] ?? -1,
+      // 只收非空字串：型別不對或只有空白都當成沒有。
+      syncId: rawSyncId is String && rawSyncId.trim().isNotEmpty
+          ? rawSyncId.trim()
+          : null,
     );
   }
 }

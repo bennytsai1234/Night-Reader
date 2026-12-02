@@ -198,6 +198,57 @@ void main() {
     ]);
   });
 
+  test('新建分組有識別碼，改名與調順序不會換掉', () async {
+    await setUpShelf([book('甲')]);
+    final first = (await provider.createGroup('武俠'))!;
+    final second = (await provider.createGroup('待讀'))!;
+    expect(first.syncId, isNotNull);
+    expect(first.syncId, isNotEmpty);
+    expect(second.syncId, isNot(first.syncId));
+    final firstSyncId = first.syncId;
+    final secondSyncId = second.syncId;
+
+    await provider.renameGroup(first, '已讀');
+    expect(first.syncId, firstSyncId);
+    expect(first.groupName, '已讀');
+    expect((await groupDao.getById(first.groupId))!.syncId, firstSyncId);
+
+    await provider.moveGroup(second, -1);
+    expect(provider.groups.map((group) => group.syncId), [
+      secondSyncId,
+      firstSyncId,
+    ]);
+    expect(provider.groups.map((group) => group.order), [0, 1]);
+    final stored = {
+      for (final group in await groupDao.getAll()) group.groupId: group,
+    };
+    expect(stored[first.groupId]!.syncId, firstSyncId);
+    expect(stored[first.groupId]!.order, 1);
+    expect(stored[second.groupId]!.syncId, secondSyncId);
+    expect(stored[second.groupId]!.order, 0);
+  });
+
+  test('同一個順序的分組照識別碼、再照編號排，每次打開都一樣', () async {
+    await setUpShelf([]);
+    await groupDao.upsert(
+      BookGroup(groupId: 2, groupName: '乙', order: 0, syncId: 'b'),
+    );
+    await groupDao.upsert(
+      BookGroup(groupId: 1, groupName: '甲', order: 0, syncId: 'a'),
+    );
+    await groupDao.upsert(BookGroup(groupId: 4, groupName: '丁', order: 0));
+    await groupDao.upsert(
+      BookGroup(groupId: 3, groupName: '丙', order: 0, syncId: 'a'),
+    );
+
+    expect((await groupDao.getAll()).map((group) => group.groupId), [
+      4,
+      1,
+      3,
+      2,
+    ]);
+  });
+
   testWidgets('切換分組後書架只顯示該組，選全部回到所有書', (tester) async {
     await setUpShelf([book('甲', group: 1), book('乙', group: 2), book('丙')]);
     await groupDao.upsert(BookGroup(groupId: 1, groupName: '武俠'));

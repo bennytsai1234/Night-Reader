@@ -147,7 +147,7 @@ class _LogPageState extends State<LogPage> {
           ),
         ],
       ),
-      body: _buildBody(context),
+      body: _LogFadeSwitch(child: _buildBody(context)),
     );
   }
 
@@ -155,6 +155,7 @@ class _LogPageState extends State<LogPage> {
     switch (_status) {
       case _LogStatus.loading:
         return Center(
+          key: const ValueKey('loading'),
           child: Semantics(
             liveRegion: true,
             label: context.ui('正在載入${widget.title}'),
@@ -163,6 +164,7 @@ class _LogPageState extends State<LogPage> {
         );
       case _LogStatus.error:
         return AppStateView(
+          key: const ValueKey('error'),
           icon: Icons.error_outline,
           title: '${widget.title}載入失敗',
           description: userErrorReason(_loadError!),
@@ -176,11 +178,12 @@ class _LogPageState extends State<LogPage> {
       case _LogStatus.loaded:
         if (!_hasLogs) {
           return AppStateView(
+            key: const ValueKey('empty'),
             icon: Icons.article_outlined,
             title: widget.emptyTitle,
           );
         }
-        return LogTextView(chunks: _chunks);
+        return LogTextView(key: const ValueKey('logs'), chunks: _chunks);
     }
   }
 
@@ -260,6 +263,26 @@ class _LogPageState extends State<LogPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+}
+
+/// 轉圈、內容與錯誤之間的切換整片淡入淡出（ADR 0025）：讀檔完成時內容一格
+/// 冒出來會像是跳變；系統關閉動畫時直接到位（`motion.md`「時長與曲線」）。
+class _LogFadeSwitch extends StatelessWidget {
+  const _LogFadeSwitch({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSwitcher(
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : AppMotion.fade,
+      switchInCurve: AppMotion.fadeCurve,
+      switchOutCurve: AppMotion.fadeCurve,
+      child: child,
+    );
   }
 }
 

@@ -29,6 +29,7 @@ import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
+import 'package:uuid/uuid.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
 import 'package:night_reader/core/models/book/reader_chapter_content.dart';
@@ -510,6 +511,9 @@ class RestoreService {
     bool? tocReversedOf(String bookName, String bookAuthor) =>
         tocDirections[(bookName, bookAuthor)];
     var importedAny = false;
+    // 這次還原已經用掉的識別碼（`bookGroup.json` 用）：同一個備份裡重複的
+    // 識別碼，後面那一列要換一個新的。
+    final restoredGroupSyncIds = <String, int>{};
     for (var item in list) {
       if (item is Map<String, dynamic>) {
         importedAny = true;
@@ -551,7 +555,10 @@ class RestoreService {
             break;
           case 'bookGroups.json':
           case 'bookGroup.json':
-            await _groupDao.upsert(BookGroup.fromJson(item));
+            await _restoreBookGroup(
+              BookGroup.fromJson(item),
+              restoredGroupSyncIds,
+            );
             break;
           case 'bookmark.json':
           case 'bookmarks.json':
@@ -612,6 +619,50 @@ class RestoreService {
       }
     }
     return importedAny;
+  }
+
+  /// 還原一個分組並決定它的識別碼（ADR 0039 的多台同步用）：
+  /// - Legado 的固定分組不是讀者的分組，識別碼一律清掉。
+  /// - 備份有合法的識別碼就照用。
+  /// - 沒有的（舊版夜讀、Legado）本機同一組已經有時沿用，否則發一個新的。
+  /// - 識別碼已被本機另一組佔著，或同一個備份裡前面那列已經用掉時，這一列
+  ///   換一個新的：還原後讀者分組的識別碼不重複。
+  Future<void> _restoreBookGroup(
+    BookGroup group,
+    Map<String, int> claimed,
+  ) async {
+    if (!BookGroup.isUserGroupId(group.groupId)) {
+      group.syncId = null;
+      await _groupDao.upsert(group);
+      return;
+    }
+    final existing = await _groupDao.getById(group.groupId);
+    var syncId = group.syncId;
+    if (syncId == null || syncId.isEmpty) syncId = existing?.syncId;
+    if (syncId != null && syncId.isEmpty) syncId = null;
+    if (syncId != null &&
+        await _groupSyncIdTaken(syncId, group.groupId, claimed)) {
+      syncId = null;
+    }
+    if (syncId == null) {
+      do {
+        syncId = const Uuid().v4();
+      } while (await _groupSyncIdTaken(syncId, group.groupId, claimed));
+    }
+    claimed[syncId] = group.groupId;
+    group.syncId = syncId;
+    await _groupDao.upsert(group);
+  }
+
+  /// 這個識別碼是不是已經被另一個分組佔著（同一個 [groupId] 自己的不算）。
+  Future<bool> _groupSyncIdTaken(
+    String syncId,
+    int groupId,
+    Map<String, int> claimed,
+  ) async {
+    final owner = claimed[syncId];
+    if (owner != null) return owner != groupId;
+    return _groupDao.syncIdUsedByOther(syncId, groupId);
   }
 
   Future<bool> _restorePreferences(Map<String, dynamic> values) async {

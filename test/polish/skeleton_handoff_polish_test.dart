@@ -427,7 +427,9 @@ final scenarios = <String, _Scenario>{
     'about-$row': _Scenario(
       '「關於夜讀」點「$row」',
       _tapMineRow(row),
-      before: _through(['關於夜讀']),
+      before: row == '背景下載佇列'
+          ? _pauseDownloadsThen(_through(['關於夜讀']))
+          : _through(['關於夜讀']),
       exempt: _mineExempt[row],
     ),
   'about-license-text': _Scenario(
@@ -454,6 +456,19 @@ Steps _through(List<String> rows) => (tester) async {
     await _tapMineRow(row)(tester);
     await settle(tester, const Duration(milliseconds: 1500));
   }
+};
+
+/// 先停下前面情境加進書架的書的背景下載再走 [then]：下載一直在跑時，
+/// 換場那 0.6 秒裡「99 / 800 章」會變成「100 / 800 章」，骨架照的是換場前的
+/// 字，量出來寬度對不上，並不是骨架畫錯。
+Steps _pauseDownloadsThen(Steps then) => (tester) async {
+  for (final task in DownloadService().tasks.toList()) {
+    if (task.isDownloading || task.isWaiting) {
+      DownloadService().pauseTask(task.bookUrl);
+    }
+  }
+  await settle(tester, const Duration(milliseconds: 300));
+  await then(tester);
 };
 
 /// 書源管理長按要登入的書源，選單打開。
