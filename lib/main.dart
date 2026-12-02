@@ -26,6 +26,7 @@ import 'core/storage/reader_layout_cache.dart';
 import 'core/storage/temp_files.dart';
 import 'app_providers.dart';
 import 'shared/layout/tablet_text_scale.dart';
+import 'shared/localization/app_localizations.dart';
 import 'shared/theme/app_chrome.dart';
 import 'shared/theme/app_style.dart';
 import 'shared/theme/app_tokens.dart';
@@ -253,6 +254,12 @@ class _StartupFailureApp extends StatelessWidget {
     return MaterialApp(
       title: kAppDisplayName,
       debugShowCheckedModeBanner: false,
+      // 系統元件的字換成中文，但不宣告中文語系：`Localizations.localeOf`
+      // 維持 en_US，介面漢字才不會跟著換字形（見 AppMaterialLocalizations）。
+      localizationsDelegates: const [
+        AppMaterialLocalizations.delegate,
+        AppCupertinoLocalizations.delegate,
+      ],
       themeMode: SettingsProviderBase.defaultThemeMode,
       theme: buildAppTheme(
         ThemeSettingsProvider.defaultLightStyle,
@@ -416,6 +423,11 @@ class NightReaderApp extends StatelessWidget {
             scaffoldMessengerKey: scaffoldMessengerKey,
             navigatorObservers: [appRouteObserver, statusBarPolicy],
             debugShowCheckedModeBanner: false,
+            // 系統元件的字換成中文，語系照舊（見 AppMaterialLocalizations）。
+            localizationsDelegates: const [
+              AppMaterialLocalizations.delegate,
+              AppCupertinoLocalizations.delegate,
+            ],
             theme: buildAppTheme(
               themeSettings.lightStyle,
               Brightness.light,
@@ -453,8 +465,10 @@ class NightReaderApp extends StatelessWidget {
                         locale: locale,
                         child: AppLockScope(
                           child: ChineseDisplayScope(
-                            child: HiddenWebViews(
-                              child: child ?? const SizedBox.shrink(),
+                            child: AppLocalizationsScope(
+                              child: HiddenWebViews(
+                                child: child ?? const SizedBox.shrink(),
+                              ),
                             ),
                           ),
                         ),
