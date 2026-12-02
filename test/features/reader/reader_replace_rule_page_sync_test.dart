@@ -10,6 +10,7 @@ import 'package:night_reader/core/sync/sync_records.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_page.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_editor_sheet.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_row.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
@@ -88,6 +89,18 @@ void main() {
     await settle(tester);
 
     await tester.tap(find.byTooltip('新增規則'));
+    await tester.pump();
+    // 面板一打開就在另一個 isolate 試跑，跑完前結果區是呼吸中的骨架。
+    for (
+      var i = 0;
+      i < 200 && find.byType(SkeletonText).evaluate().isNotEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
     await tester.pumpAndSettle();
     // 頁首的搜尋框也是 TextField，只找編輯面板裡的欄位。
     final fields = find.descendant(
