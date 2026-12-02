@@ -18,6 +18,9 @@ enum TtsFailure {
   /// 引擎沒開好、不收這句、念的途中出錯。
   engine,
 
+  /// 手機沒有可用的朗讀引擎：初始化逾時或失敗，之後不再等。
+  noEngine,
+
   /// 系統不給音訊焦點（例如通話中），沒有開始念。
   noAudioFocus,
 }
@@ -34,6 +37,16 @@ class TTSService extends ChangeNotifier {
   bool _isInitialized = false;
   Future<void>? _initializationFuture;
   bool _notificationPermissionChecked = false;
+
+  /// 開過朗讀引擎：停止時要把外掛裡排著的呼叫作廢，沒開過就沒有東西可停。
+  bool _initAttempted = false;
+
+  /// 上次初始化逾時或失敗了，開不起來：下次念直接回報「沒有可用的朗讀引擎」，
+  /// 不再等一次。使用者換引擎或再開一次時清掉（[init]）。
+  bool _engineUnavailable = false;
+
+  /// 現在送去引擎的那一句的序號；念完的通知帶著它，閱讀器只認自己這一句的。
+  int? _currentSpeechId;
 
   final FlutterTts _flutterTts = FlutterTts();
   final AppPermissionService _permissionService = AppPermissionService();
@@ -210,10 +223,14 @@ class TTSService extends ChangeNotifier {
   /// 不等引擎：`flutter_tts` 的呼叫在外掛自己的執行緒上做
   /// （`third_party/flutter_tts/PATCHES.md` nightreader.5），系統的朗讀服務
   /// 約 1 秒後才回應，回應時不佔 Flutter 畫畫面的主執行緒。
-  Future<void> init() {
+  ///
+  /// 逾時或失敗過就不再自動重試：每按一次朗讀都白等 [engineReplyWait]。
+  /// [retryUnavailable] 是使用者換了引擎、或再打開「朗讀與語音」時的一次重試。
+  Future<void> init({bool retryUnavailable = false}) {
     if (_isInitialized) return Future<void>.value();
     final pending = _initializationFuture;
     if (pending != null) return pending;
+    if (_engineUnavailable && !retryUnavailable) return Future<void>.value();
 
     final future = _initialize();
     _initializationFuture = future;
@@ -233,6 +250,8 @@ class TTSService extends ChangeNotifier {
   Duration get _engineReplyWait => debugEngineReplyWait ?? engineReplyWait;
 
   Future<void> _initialize() async {
+    _initAttempted = true;
+    _engineUnavailable = false;
     await _loadSavedSpeechParams();
     notifyListeners();
     try {
@@ -245,7 +264,9 @@ class TTSService extends ChangeNotifier {
       notifyListeners();
     } catch (e, stackTrace) {
       // Android 沒有可用 TTS engine 或 platform channel 異常時，
-      // 朗讀功能降級，但書架與閱讀器仍可正常啟動。
+      // 朗讀功能降級，但書架與閱讀器仍可正常啟動。記住開不起來，
+      // 下次按朗讀不再等一次逾時。
+      _engineUnavailable = true;
       AppLog.e(
         'TTSService initialization failed; TTS is unavailable: $e',
         error: e,
@@ -264,13 +285,17 @@ class TTSService extends ChangeNotifier {
       notifyListeners();
     });
 
-    // 念完一段：閱讀器的朗讀聽 [completions] 接著念下一句。
+    // 念完一段：閱讀器的朗讀聽 [completions] 接著念下一句。帶著這一句的
+    // 序號；停止後才到的念完沒有序號，不理。
     _flutterTts.setCompletionHandler(() {
+      final speechId = _currentSpeechId;
+      if (speechId == null) return;
+      _currentSpeechId = null;
       _isPlaying = false;
       currentSpokenText = '';
       currentWordStart = -1;
       currentWordEnd = -1;
-      _completions.add(null);
+      _completions.add(speechId);
       notifyListeners();
     });
 
@@ -307,13 +332,17 @@ class TTSService extends ChangeNotifier {
     await _loadSystemVoiceOptions();
   }
 
-  Future<void> speak(String text) async {
+  /// 念一句。[speechId] 是這一句的序號，念完的通知帶著它回去；呼叫端不看
+  /// [completions] 時可以留 0。
+  Future<void> speak(String text, {int speechId = 0}) async {
     if (text.trim().isEmpty) return;
     await _speechCoordinator.speak(
       prepare: () async {
+        // 上一次已經確定開不起來：不等，直接回報沒有引擎。
+        final unavailable = _engineUnavailable;
         await init();
         if (!_isInitialized) {
-          _reportFailure(TtsFailure.engine);
+          _reportFailure(unavailable ? TtsFailure.noEngine : TtsFailure.engine);
           return false;
         }
         if (!_notificationPermissionChecked) {
@@ -338,6 +367,8 @@ class TTSService extends ChangeNotifier {
         currentWordStart = -1;
         currentWordEnd = -1;
         _isPlaying = true;
+        // 送出之前就記下：很短的一句可能在 speak 回來之前就念完。
+        _currentSpeechId = speechId;
         notifyListeners();
         // 引擎連著但不收這句時回 0（`third_party/flutter_tts`）；外掛排著等
         // 一直連不上的引擎時不一直等，照引擎出錯處理。
@@ -358,10 +389,14 @@ class TTSService extends ChangeNotifier {
 
   Future<void> stop() async {
     _needsAudioFocus = true;
+    // 停止之後才到的念完不算。
+    _currentSpeechId = null;
     await _speechCoordinator.stop(
       stop: () async {
-        // 引擎還沒開就沒有在念的東西；不為了停止去開它。
-        if (!_isInitialized) return;
+        // 引擎沒開好也要送停止：外掛可能還排著等引擎連上的一句，停止會把它
+        // 作廢（`third_party/flutter_tts/PATCHES.md` nightreader.7）。沒碰過
+        // 引擎就沒有東西可停，也不為了停止去開它。
+        if (!_initAttempted) return;
         try {
           // 保留 stop() 的 platform call 契約；沒有可用 TTS engine 時，
           // 只記錄降級，不讓清理動作冒出未處理例外。
@@ -483,7 +518,8 @@ class TTSService extends ChangeNotifier {
   }
 
   Future<void> setEngine(String? engine) async {
-    await init();
+    // 使用者到設定換引擎：之前開不起來的話再試一次。
+    await init(retryUnavailable: true);
     if (!_isInitialized) return;
     final prefs = await SharedPreferences.getInstance();
     final normalized = engine?.trim() ?? '';
@@ -590,10 +626,9 @@ class TTSService extends ChangeNotifier {
     return (locale == null || locale.isEmpty) ? name : '$name ($locale)';
   }
 
-  /// 每念完一段送出一次。
-  Stream<void> get completions => _completions.stream;
-  final StreamController<void> _completions =
-      StreamController<void>.broadcast();
+  /// 每念完一段送出一次，帶著那一句的序號（[speak] 的 `speechId`）。
+  Stream<int> get completions => _completions.stream;
+  final StreamController<int> _completions = StreamController<int>.broadcast();
 
   /// 念一段沒念出來時送出一次，帶著原因（[TtsFailure]）。閱讀器的朗讀聽它
   /// 停在這句，不一直停在「朗讀中」。
@@ -602,6 +637,7 @@ class TTSService extends ChangeNotifier {
       StreamController<TtsFailure>.broadcast();
 
   void _reportFailure(TtsFailure reason) {
+    _currentSpeechId = null;
     _isPlaying = false;
     currentSpokenText = '';
     currentWordStart = -1;

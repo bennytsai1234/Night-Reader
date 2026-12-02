@@ -65,6 +65,8 @@ void main() {
   test('an engine that turns the text down reports a failure', () async {
     engineAvailable = true;
     acceptsSpeech = false;
+    // 引擎剛剛才變成可用：換引擎、再開一次。
+    await TTSService().init(retryUnavailable: true);
     final failures = await failuresWhile(() => TTSService().speak('甲。'));
 
     expect(failures, 1);

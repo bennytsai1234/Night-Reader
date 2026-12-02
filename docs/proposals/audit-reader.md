@@ -354,6 +354,6 @@ GPT 讀閱讀器同一個範圍的報告（#528，22 條），逐條走到 `orig
 
 ## 拿不準
 
-- **朗讀換句時引擎晚到的「念完」會不會跳過一句**：`ReaderTtsController._readFromAfterStopping` 先停引擎再開新的一句（`lib/features/reader/features/tts/reader_tts_controller.dart:219-223`），`_handleSpeechCompleted` 只看現在是不是在念一句（`:308-324`）。查過引擎：停止時系統送的是「取消」不是「念完」（`third_party/flutter_tts/android/src/main/kotlin/com/eyedeadevelopment/fluttertts/FlutterTtsPlugin.kt:211-223` 送 `speak.onCancel`），所以不是每次換句都會跳。剩下的只有舊的一句剛好在停止的那幾毫秒內念完、它的「念完」排在停止的回覆之後才送到（回呼經 worker 再排回主執行緒，`:146-148`、`:870-876`），而新的一章已經在快取裡、新的一句在這之前就開始念，才會跳過新的第一句。時序要在手機上才看得到，照「不報的」不列。
+- **朗讀換句時引擎晚到的「念完」會不會跳過一句**：已修。停止後才到的舊句完成、錯誤與停止改在外掛就丟掉：Android 的 `stop` 把現在這一句的 id 清掉（`third_party/flutter_tts/android/src/main/kotlin/com/eyedeadevelopment/fluttertts/FlutterTtsPlugin.kt`），iOS 記住現在念的那一句，`didFinish`、`didCancel` 對不上就丟（`third_party/flutter_tts/ios/Classes/SwiftFlutterTtsPlugin.swift`）。Dart 這邊的念完再帶著句子序號，閱讀器的朗讀只認現在這一句的（`lib/core/playback/tts_service.dart`、`lib/features/reader/features/tts/reader_tts_controller.dart`），同一句重複的念完照舊往下。外掛那兩道沒有自動測試；Dart 那一道蓋在 `test/features/reader/reader_tts_controller_test.dart`：乙開始念之後送甲晚到的念完，不會跳過乙去念丙。
 
 查過、不成立：「目錄中間插章、章數不變時書籤記號不重算」。閱讀器手上的目錄只在開書時讀一次（`lib/features/reader/chapter/reader_chapter_repository.dart:127-165`，之後只有本地 EPUB 重轉會換、章數不變且章名一樣），換源是換掉整個閱讀器（`lib/features/reader/screen/reader_change_source.dart:89-90` 的 `pushReplacement`），閱讀中不會有目錄換掉而章數不變的時候。

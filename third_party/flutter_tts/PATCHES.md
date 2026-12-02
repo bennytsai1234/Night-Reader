@@ -6,7 +6,7 @@
 - Archive: `https://pub.dev/api/archives/flutter_tts-4.2.5.tar.gz`
 - Archive SHA-256: `ce5eb209b40e95f2f4a1397116c87ab2fcdff32257d04ed7a764e75894c03775`
 - Upstream repository: <https://github.com/dlutton/flutter_tts>
-- Vendored version: `4.2.5+nightreader.6`
+- Vendored version: `4.2.5+nightreader.7`
 - License: MIT; the upstream [`LICENSE`](LICENSE) is retained unchanged.
 
 ## Local patch
@@ -108,3 +108,22 @@ Night Reader maintains this package in-tree and no longer tracks upstream.
 - The current utterance id is recorded before `speak` is handed to the engine
   (and restored if the engine rejects it), so a very short sentence that
   finishes before `speak` returns still reports its own completion.
+
+## Patch `nightreader.7`: stop drops stale callbacks, queued calls are cancelled
+
+- `stop` clears `currentUtteranceId`, so a completion, error or stop callback
+  that the engine reports after the stop no longer counts as the new sentence
+  finishing, no longer resets progress and no longer releases the audio focus
+  the new sentence is using. The stop itself releases the audio focus it
+  requested, instead of relying on the old sentence's stop callback.
+- While the engine has not connected yet, calls queue in `pendingMethodCalls`.
+  `stop` now cancels the queued `speak` calls and replies `0` to them instead
+  of queueing itself behind them, and a new `speak` replaces the queued one
+  (the replaced call replies `0`). A sentence the reader has already stopped
+  no longer speaks when the engine finally connects, and sentences cannot
+  stack up behind a slow engine.
+- iOS tracks the current utterance: `didFinish` and `didCancel` for any other
+  utterance are ignored, so a late finish of the sentence before the stop is
+  not reported as the new sentence's completion and does not deactivate the
+  audio session while the new one is speaking. `synthesizeToFile`'s utterance
+  is tracked the same way.
