@@ -7,6 +7,7 @@ import 'package:archive/archive.dart' show ZipDirectory, ZipFileHeader;
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
+import '../diagnostics/app_log_service.dart';
 import '../storage/bounded_archive.dart';
 import '../utils/illustration_markers.dart';
 
@@ -140,7 +141,20 @@ final class ComicChapterContents {
       final path = this.path;
       return Isolate.run(() => _inflateEntry(path, name, entry, _limits));
     }
-    return _readRange(file, entry.offset, entry.compressedSize);
+    if (entry.compressedSize > _limits.maxEntryBytes) {
+      throw ArchiveLimitException(
+        '壓縮檔裡的「$name」解開後超過 '
+        '${archiveSizeLabel(_limits.maxEntryBytes)} 上限',
+      );
+    }
+    final bytes = await _readRange(file, entry.offset, entry.compressedSize);
+    if (bytes != null && bytes.length > _limits.maxEntryBytes) {
+      throw ArchiveLimitException(
+        '壓縮檔裡的「$name」解開後超過 '
+        '${archiveSizeLabel(_limits.maxEntryBytes)} 上限',
+      );
+    }
+    return bytes;
   }
 
   static Future<Uint8List?> _readRange(
@@ -170,6 +184,13 @@ final class ComicChapterContents {
     ComicArchiveEntry entry,
     ArchiveLimit limits,
   ) {
+    if (entry.compressedSize > limits.maxEntryBytes ||
+        entry.size > limits.maxEntryBytes) {
+      throw ArchiveLimitException(
+        '壓縮檔裡的「$name」解開後超過 '
+        '${archiveSizeLabel(limits.maxEntryBytes)} 上限',
+      );
+    }
     final RandomAccessFile handle;
     try {
       handle = File(path).openSync();
@@ -184,6 +205,12 @@ final class ComicChapterContents {
       handle.closeSync();
     }
     if (raw.length != entry.compressedSize) return null;
+    if (raw.length > limits.maxEntryBytes) {
+      throw ArchiveLimitException(
+        '壓縮檔裡的「$name」解開後超過 '
+        '${archiveSizeLabel(limits.maxEntryBytes)} 上限',
+      );
+    }
     final bytes = inflateBounded(raw, limit: limits, name: name);
     return bytes.length == entry.size ? bytes : null;
   }
@@ -406,6 +433,9 @@ abstract final class ComicChapterFiles {
         ..checkExpansion()
         ..checkDeclaredSize();
       return action(archive);
+    } on ArchiveLimitException catch (error) {
+      AppLog.e('漫畫章節解壓縮超過上限: $error', error: error);
+      rethrow;
     } finally {
       archive.close();
     }

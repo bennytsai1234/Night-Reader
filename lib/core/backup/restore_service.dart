@@ -355,7 +355,9 @@ class RestoreService {
       );
     }
     try {
-      archive.checkExpansion();
+      archive
+        ..checkDeclaredTotal()
+        ..checkExpansion();
     } on ArchiveLimitException catch (error) {
       archive.close();
       return (

@@ -15,7 +15,7 @@ import 'package:archive/archive.dart'
 /// 數字取實測最大值的約十倍（#693）：
 /// - EPUB：1000 章 30 KB 加 100 張 3 MiB 圖，解開 386 MiB → 4 GiB；
 /// - CBZ：200 張 1 MiB 的圖，解開 200 MiB → 2 GiB；
-/// - 備份：3000 章 8 KB 正文，單一檔 67 MiB → 700 MiB。
+/// - 備份：3000 章 8 KB 正文，單一檔 67 MiB → 單檔 128 MiB、整包 700 MiB。
 ///
 /// 另外看暴增比例：實測最大的是備份 10.9 倍，取一百倍；解開後是原檔幾百倍
 /// 的壓縮炸彈（issue 的量級）會擋下來。
@@ -24,6 +24,7 @@ final class ArchiveLimit {
     required this.maxTotalBytes,
     required this.maxEntryBytes,
     this.maxExpansionRatio = 100,
+    this.maxEntries = 50000,
   });
 
   /// 整個壓縮檔解開後的總量上限。
@@ -34,6 +35,10 @@ final class ArchiveLimit {
 
   /// 解開後最多是原檔大小的幾倍。
   final int maxExpansionRatio;
+
+  /// 目錄裡最多幾個項目（含資料夾；實測 EPUB 約 1100、CBZ 200、備份
+  /// 3000，取約十倍）。
+  final int maxEntries;
 }
 
 /// 各處壓縮檔的上限。
@@ -50,10 +55,10 @@ abstract final class ArchiveLimits {
     maxEntryBytes: 128 * 1024 * 1024,
   );
 
-  /// 備份 ZIP（總量與單一檔都是 700 MiB）。
+  /// 備份 ZIP（整包 700 MiB、單一檔案 128 MiB）。
   static const ArchiveLimit backup = ArchiveLimit(
     maxTotalBytes: 700 * 1024 * 1024,
-    maxEntryBytes: 700 * 1024 * 1024,
+    maxEntryBytes: 128 * 1024 * 1024,
   );
 }
 
@@ -71,24 +76,25 @@ final class ArchiveLimitException implements Exception {
 
 /// 同一次工作（例如算一話的章指紋）跨好幾次解壓縮累計解開了多少。
 ///
-/// 同一個項目只算一次：讀第二次不會讓總量多一倍。
+/// 同一個項目只算一次：讀第二次不會讓總量多一倍。項目用它在 ZIP 裡的
+/// 位置認，不看檔名：同名項目各自解壓時各算一次，不能靠同名繞過總量。
 final class ArchiveReadBudget {
   ArchiveReadBudget(this.limit);
 
   final ArchiveLimit limit;
-  final Set<String> _counted = {};
+  final Set<Object> _counted = {};
   int _bytes = 0;
 
   /// 目前總共解開多少位元組。
   int get bytes => _bytes;
 
-  void count(String name, int bytes) {
-    if (!_counted.add(name)) return;
+  void count(Object entryKey, String name, int bytes) {
+    if (!_counted.add(entryKey)) return;
     final total = _bytes + bytes;
     if (total > limit.maxTotalBytes) {
-      _counted.remove(name);
+      _counted.remove(entryKey);
       throw ArchiveLimitException(
-        '壓縮檔解開後超過 ${_sizeLabel(limit.maxTotalBytes)} 上限'
+        '壓縮檔解開後超過 ${archiveSizeLabel(limit.maxTotalBytes)} 上限'
         '（${_shortName(name)}）',
       );
     }
@@ -108,7 +114,7 @@ Uint8List inflateBounded(
     limit.maxEntryBytes,
     () => ArchiveLimitException(
       '壓縮檔裡的${name == null ? '項目' : '「${_shortName(name)}」'}'
-      '解開後超過 ${_sizeLabel(limit.maxEntryBytes)} 上限',
+      '解開後超過 ${archiveSizeLabel(limit.maxEntryBytes)} 上限',
     ),
   );
   try {
@@ -135,7 +141,7 @@ Uint8List _inflateStream(
     limit.maxEntryBytes,
     () => ArchiveLimitException(
       '壓縮檔裡的「${_shortName(name)}」解開後超過 '
-      '${_sizeLabel(limit.maxEntryBytes)} 上限',
+      '${archiveSizeLabel(limit.maxEntryBytes)} 上限',
     ),
   );
   var read = 0;
@@ -164,6 +170,46 @@ Uint8List _inflateStream(
   return sink.takeBytes();
 }
 
+/// ZIP 結尾記錄裡宣告的項目數。先看它，才不會為了擋十萬項而先把十萬項
+/// 的中央目錄讀進來。
+int _declaredEntryCount(String path, int fileLength) {
+  if (fileLength < 22) return 0;
+  final tailLength = fileLength < 22 + 0xffff ? fileLength : 22 + 0xffff;
+  RandomAccessFile? handle;
+  try {
+    handle = File(path).openSync();
+    handle.setPositionSync(fileLength - tailLength);
+    final bytes = handle.readSync(tailLength);
+    final view = ByteData.sublistView(bytes);
+    var eocd = -1;
+    for (var i = bytes.length - 22; i >= 0; i -= 1) {
+      if (view.getUint32(i, Endian.little) == 0x06054b50) {
+        eocd = i;
+        break;
+      }
+    }
+    if (eocd < 0) return 0;
+    final count = view.getUint16(eocd + 10, Endian.little);
+    if (count != 0xffff) return count;
+    // Zip64：結尾記錄前 20 位元組是 locator，指到 Zip64 結尾記錄，項目數
+    // 在它的第 32 位元組（8 位元組）。
+    if (eocd < 20) return count;
+    final locator = eocd - 20;
+    if (view.getUint32(locator, Endian.little) != 0x07064b50) return count;
+    final zip64Offset = view.getUint64(locator + 8, Endian.little);
+    handle.setPositionSync(zip64Offset);
+    final zip64 = handle.readSync(56);
+    if (zip64.length < 56) return count;
+    final zip64View = ByteData.sublistView(zip64);
+    if (zip64View.getUint32(0, Endian.little) != 0x06064b50) return count;
+    return zip64View.getUint64(32, Endian.little);
+  } catch (_) {
+    return 0;
+  } finally {
+    handle?.closeSync();
+  }
+}
+
 /// 只讀 ZIP 目錄、要哪個項目才解哪個的壓縮檔。
 ///
 /// 不用 `ZipDecoder().decodeStream`：它會在遇到 symlink 時先把那個項目整份
@@ -171,23 +217,25 @@ Uint8List _inflateStream(
 /// [ZipDirectory] 加 [ZLibCodec] 分塊計數，symlink 直接跳過。
 final class BoundedZipArchive {
   BoundedZipArchive._(
+    this._path,
     this._input,
     this._directory,
     this.limits,
     this._budget,
     this._archiveLength,
   ) {
-    final entries = <BoundedZipEntry>[];
     for (final header in _directory.fileHeaders) {
       if (_isDirectory(header) || _isSymbolicLink(header)) continue;
       final name = header.filename;
       if (name.isEmpty) continue;
       final entry = BoundedZipEntry._(this, header);
-      _byName.putIfAbsent(name, () => entry);
+      _declared.add(entry);
+      // 同名項目照 `Archive` 的用法取最後一個；其餘不列、也不解開，但
+      // 宣告的總量照樣算（同名不能繞過總量）。
+      _byName[name] = entry;
       _byLowerName[name.toLowerCase()] = entry;
-      entries.add(entry);
     }
-    files = List.unmodifiable(entries);
+    files = List.unmodifiable(_byName.values);
   }
 
   static BoundedZipArchive open(
@@ -197,6 +245,12 @@ final class BoundedZipArchive {
   }) {
     final file = File(path);
     final length = file.lengthSync();
+    final declared = _declaredEntryCount(path, length);
+    if (declared > limits.maxEntries) {
+      throw ArchiveLimitException(
+        '壓縮檔裡的項目超過 ${limits.maxEntries} 個上限（宣告 $declared 個）',
+      );
+    }
     final input = InputFileStream(path);
     final directory = ZipDirectory();
     try {
@@ -208,7 +262,15 @@ final class BoundedZipArchive {
       input.closeSync();
       throw FormatException('不是 ZIP 檔：$error', path);
     }
+    if (directory.fileHeaders.length > limits.maxEntries) {
+      input.closeSync();
+      throw ArchiveLimitException(
+        '壓縮檔裡的項目超過 ${limits.maxEntries} 個上限'
+        '（${directory.fileHeaders.length} 個）',
+      );
+    }
     return BoundedZipArchive._(
+      path,
       input,
       directory,
       limits,
@@ -217,15 +279,19 @@ final class BoundedZipArchive {
     );
   }
 
+  final String _path;
   final InputFileStream _input;
   final ZipDirectory _directory;
   final ArchiveLimit limits;
   final ArchiveReadBudget _budget;
   final int _archiveLength;
+
+  /// 目錄裡的每個檔案（含同名重複的），照目錄記的大小先做總量與比例檢查。
+  final List<BoundedZipEntry> _declared = [];
   final Map<String, BoundedZipEntry> _byName = {};
   final Map<String, BoundedZipEntry> _byLowerName = {};
 
-  /// 目錄裡的檔案（不含資料夾與 symlink），同名的只留第一個。
+  /// 目錄裡的檔案（不含資料夾與 symlink），同名的取最後一個。
   late final List<BoundedZipEntry> files;
 
   /// ZIP 目錄，給需要項目在檔案裡的位置的呼叫端（CBZ 直接讀某一段）。
@@ -247,18 +313,31 @@ final class BoundedZipArchive {
   /// 大小擋一次。
   void checkDeclaredSize() {
     var total = 0;
-    for (final entry in files) {
+    for (final entry in _declared) {
       final size = entry.declaredSize;
       if (size > limits.maxEntryBytes) {
         throw ArchiveLimitException(
           '壓縮檔裡的「${_shortName(entry.name)}」解開後超過 '
-          '${_sizeLabel(limits.maxEntryBytes)} 上限',
+          '${archiveSizeLabel(limits.maxEntryBytes)} 上限',
         );
       }
       total += size;
       if (total > limits.maxTotalBytes) {
         throw ArchiveLimitException(
-          '壓縮檔解開後超過 ${_sizeLabel(limits.maxTotalBytes)} 上限',
+          '壓縮檔解開後超過 ${archiveSizeLabel(limits.maxTotalBytes)} 上限',
+        );
+      }
+    }
+  }
+
+  /// 只看宣告的總量，不管單一項目（備份要讓單檔超過只失敗那一個）。
+  void checkDeclaredTotal() {
+    var total = 0;
+    for (final entry in _declared) {
+      total += entry.declaredSize;
+      if (total > limits.maxTotalBytes) {
+        throw ArchiveLimitException(
+          '壓縮檔解開後超過 ${archiveSizeLabel(limits.maxTotalBytes)} 上限',
         );
       }
     }
@@ -268,7 +347,7 @@ final class BoundedZipArchive {
   /// [read] 仍會擋單一項目與總量。
   void checkExpansion() {
     var total = 0;
-    for (final entry in files) {
+    for (final entry in _declared) {
       total += entry.declaredSize;
     }
     final allowed = _archiveLength * limits.maxExpansionRatio;
@@ -297,7 +376,7 @@ final class BoundedZipArchive {
       if (header.compressedSize > limits.maxEntryBytes) {
         throw ArchiveLimitException(
           '壓縮檔裡的「${_shortName(name)}」解開後超過 '
-          '${_sizeLabel(limits.maxEntryBytes)} 上限',
+          '${archiveSizeLabel(limits.maxEntryBytes)} 上限',
         );
       }
       final rawStream = file.getStream(decompress: false)..setPosition(0);
@@ -319,7 +398,7 @@ final class BoundedZipArchive {
         limits.maxEntryBytes,
         () => ArchiveLimitException(
           '壓縮檔裡的「${_shortName(name)}」解開後超過 '
-          '${_sizeLabel(limits.maxEntryBytes)} 上限',
+          '${archiveSizeLabel(limits.maxEntryBytes)} 上限',
         ),
       );
       final stream = file.getStream(decompress: false)..setPosition(0);
@@ -339,10 +418,10 @@ final class BoundedZipArchive {
     if (bytes.length > limits.maxEntryBytes) {
       throw ArchiveLimitException(
         '壓縮檔裡的「${_shortName(name)}」解開後超過 '
-        '${_sizeLabel(limits.maxEntryBytes)} 上限',
+        '${archiveSizeLabel(limits.maxEntryBytes)} 上限',
       );
     }
-    _budget.count(name, bytes.length);
+    _budget.count((_path, header.localHeaderOffset), name, bytes.length);
     return bytes;
   }
 
@@ -416,7 +495,7 @@ final class _BoundedSink implements Sink<List<int>> {
   Uint8List takeBytes() => _bytes.takeBytes();
 }
 
-String _sizeLabel(int bytes) {
+String archiveSizeLabel(int bytes) {
   if (bytes >= 1 << 30 && bytes % (1 << 30) == 0) {
     return '${bytes >> 30} GiB';
   }

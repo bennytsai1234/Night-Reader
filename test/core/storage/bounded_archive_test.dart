@@ -37,7 +37,7 @@ void main() {
   test('上限是實測最大值的約十倍', () {
     expect(ArchiveLimits.comic.maxTotalBytes, greaterThanOrEqualTo(200 << 20));
     expect(ArchiveLimits.epub.maxTotalBytes, greaterThanOrEqualTo(386 << 20));
-    expect(ArchiveLimits.backup.maxEntryBytes, greaterThanOrEqualTo(67 << 20));
+    expect(ArchiveLimits.backup.maxEntryBytes, 128 << 20);
     expect(ArchiveLimits.backup.maxExpansionRatio, greaterThanOrEqualTo(11));
   });
 
@@ -81,6 +81,143 @@ void main() {
     addTearDown(archive.close);
 
     expect(archive.read('a.bin'), content);
+  });
+
+  test('data descriptor：本地表頭大小是 0、大小在資料後也讀得出來', () {
+    final content = noise(3000, 7);
+    final path = write(
+      'descriptor.zip',
+      withZipDataDescriptor(encodeZip({'a.bin': content}), 'a.bin'),
+    );
+    final archive = BoundedZipArchive.open(
+      path,
+      limits: const ArchiveLimit(
+        maxTotalBytes: 1 << 20,
+        maxEntryBytes: 1 << 20,
+      ),
+    );
+    addTearDown(archive.close);
+
+    expect(archive.read('a.bin'), content);
+  });
+
+  test('本地表頭和中央目錄寫的大小不同：照中央目錄正常解開', () {
+    final content = noise(3000, 8);
+    final path = write(
+      'local-mismatch.zip',
+      patchZipLocalEntry(
+        encodeZip({'a.bin': content}),
+        'a.bin',
+        compressedSize: 1,
+        uncompressedSize: 1,
+      ),
+    );
+    final archive = BoundedZipArchive.open(
+      path,
+      limits: const ArchiveLimit(
+        maxTotalBytes: 1 << 20,
+        maxEntryBytes: 1 << 20,
+      ),
+    );
+    addTearDown(archive.close);
+
+    expect(archive.read('a.bin'), content);
+  });
+
+  test('加密項目帶原因失敗，不是當掉', () {
+    final path = write(
+      'encrypted.zip',
+      patchZipLocalEntry(
+        encodeZip({'a.bin': noise(3000, 9)}),
+        'a.bin',
+        encrypted: true,
+      ),
+    );
+    final archive = BoundedZipArchive.open(
+      path,
+      limits: const ArchiveLimit(
+        maxTotalBytes: 1 << 20,
+        maxEntryBytes: 1 << 20,
+      ),
+    );
+    addTearDown(archive.close);
+
+    expect(
+      () => archive.read('a.bin'),
+      throwsA(
+        isA<FormatException>().having(
+          (error) => error.message,
+          'message',
+          contains('加密'),
+        ),
+      ),
+    );
+  });
+
+  test('同名項目取最後一個，重複一千次不能靠同名繞過總量', () {
+    final contents = <List<int>>[
+      for (var i = 0; i < 1000; i += 1) noise(1024, i),
+    ];
+    final path = write(
+      'duplicate.zip',
+      zipWithDuplicateEntries('same.bin', contents),
+    );
+    final archive = BoundedZipArchive.open(
+      path,
+      limits: const ArchiveLimit(
+        maxTotalBytes: 100 * 1024,
+        maxEntryBytes: 2 * 1024,
+      ),
+    );
+    addTearDown(archive.close);
+
+    expect(archive.files.map((entry) => entry.name), ['same.bin']);
+    expect(archive.read('same.bin'), contents.last);
+    expect(
+      archive.checkDeclaredSize,
+      throwsA(
+        isA<ArchiveLimitException>().having(
+          (error) => error.message,
+          'message',
+          contains('上限'),
+        ),
+      ),
+    );
+  });
+
+  test('十萬個項目先看結尾宣告的數量就擋，不先讀整個目錄', () {
+    final source = Archive();
+    for (var i = 0; i < 100000; i += 1) {
+      source.addFile(ArchiveFile.bytes('f$i', const []));
+    }
+    final path = write(
+      'many.zip',
+      Uint8List.fromList(ZipEncoder().encode(source)),
+    );
+
+    expect(
+      () => BoundedZipArchive.open(path, limits: ArchiveLimits.backup),
+      throwsA(
+        isA<ArchiveLimitException>().having(
+          (error) => error.message,
+          'message',
+          allOf(contains('50000'), contains('上限')),
+        ),
+      ),
+    );
+
+    // 同一個 Zip64 檔放寬項目數上限後照常開；確認宣告的數量讀得對。
+    final archive = BoundedZipArchive.open(
+      path,
+      limits: const ArchiveLimit(
+        maxTotalBytes: 1 << 30,
+        maxEntryBytes: 1 << 20,
+        maxEntries: 100000,
+      ),
+    );
+    addTearDown(archive.close);
+    expect(archive.files, hasLength(100000));
+    expect(archive.read('f99999'), isEmpty);
   });
 
   test('同一個工作跨好幾次解壓縮一起算總量；同一項目不算兩次', () {

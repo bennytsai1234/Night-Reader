@@ -171,24 +171,32 @@ void main() {
 
   test('a file that pushes the total over the limit fails while the rest '
       'is restored', () async {
-    final zip = await writeZip('too-big-total.zip', {
-      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
-      'readerChapterContents.json': jsonEncode([
-        {
-          'contentKey': 'total',
-          'origin': 'https://total.example',
-          'bookUrl': 'https://total.example/b',
-          'chapterUrl': 'c1',
-          'chapterIndex': 0,
-          'status': 1,
-          'content': 'x' * 3000,
-          'updatedAt': 1,
-        },
-      ]),
-      'bookSources.json': jsonEncode([
-        {'bookSourceUrl': 'https://total.example', 'bookSourceName': '丁'},
-      ]),
-    });
+    final zip = await writeZip(
+      'too-big-total.zip',
+      {
+        'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+        'readerChapterContents.json': jsonEncode([
+          {
+            'contentKey': 'total',
+            'origin': 'https://total.example',
+            'bookUrl': 'https://total.example/b',
+            'chapterUrl': 'c1',
+            'chapterIndex': 0,
+            'status': 1,
+            'content': 'x' * 3000,
+            'updatedAt': 1,
+          },
+        ]),
+        'bookSources.json': jsonEncode([
+          {'bookSourceUrl': 'https://total.example', 'bookSourceName': '丁'},
+        ]),
+      },
+      patch: (bytes) => patchZipEntry(
+        bytes,
+        'readerChapterContents.json',
+        uncompressedSize: 10,
+      ),
+    );
 
     final result = await RestoreService().restoreFromZip(
       zip,
@@ -200,6 +208,42 @@ void main() {
     expect(
       await BookSourceDao(db).getByUrl('https://total.example'),
       isNotNull,
+    );
+  });
+
+  test('整包宣告的總量超過上限時整份不還原', () async {
+    final zip = await writeZip('declared-total.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'bookSources.json': jsonEncode([
+        {
+          'bookSourceUrl': 'https://declared-total.example',
+          'bookSourceName': '戊',
+        },
+      ]),
+      'readerChapterContents.json': jsonEncode([
+        {
+          'contentKey': 'declared-total',
+          'origin': 'https://declared-total.example',
+          'bookUrl': 'https://declared-total.example/b',
+          'chapterUrl': 'c1',
+          'chapterIndex': 0,
+          'status': 1,
+          'content': 'x' * 3000,
+          'updatedAt': 1,
+        },
+      ]),
+    });
+
+    final result = await RestoreService().restoreFromZip(
+      zip,
+      limits: const ArchiveLimit(maxTotalBytes: 1500, maxEntryBytes: 4096),
+    );
+
+    expect(result.invalidArchive, isTrue);
+    expect(result.failedFiles, isEmpty);
+    expect(
+      await BookSourceDao(db).getByUrl('https://declared-total.example'),
+      isNull,
     );
   });
 

@@ -213,7 +213,9 @@ void main() {
   <Page Image="1" ImageWidth="33" ImageHeight="44" />
 </Pages></ComicInfo>''';
     final normal = [...png(10, 20), ...noise(100, 1)];
-    final page = [...png(10, 30), ...noise(4096, 2)];
+    // 重複的 0 壓縮後只有幾十位元組，單檔上限擋不到壓縮後大小，要等實際
+    // 解開 64 KiB 才擋（表頭另外謊報成 10）。
+    final page = [...png(10, 30), ...List.filled(64 * 1024, 0)];
     final path = writeCbz({
       '1.png': normal,
       '2.png': page,
@@ -232,6 +234,34 @@ void main() {
           (error) => error.message,
           'message',
           allOf(contains('2.png'), contains('上限')),
+        ),
+      ),
+    );
+  });
+
+  test('原樣存著的圖整段比上限大：那張讀不出來', () async {
+    const info = '''<?xml version="1.0" encoding="utf-8"?>
+<ComicInfo><Pages>
+  <Page Image="0" ImageWidth="11" ImageHeight="22" />
+</Pages></ComicInfo>''';
+    final page = [...png(10, 30), ...noise(2048, 4)];
+    final path = writeCbz(
+      {'1.png': page, 'ComicInfo.xml': info.codeUnits},
+      stored: true,
+      patch: (bytes) => patchZipEntry(bytes, '1.png', uncompressedSize: 10),
+    );
+    final chapter = await ComicChapterFiles.open(
+      path,
+      limits: const ArchiveLimit(maxTotalBytes: 1 << 20, maxEntryBytes: 1024),
+    );
+
+    await expectLater(
+      chapter.read('1.png'),
+      throwsA(
+        isA<ArchiveLimitException>().having(
+          (error) => error.message,
+          'message',
+          allOf(contains('1.png'), contains('上限')),
         ),
       ),
     );

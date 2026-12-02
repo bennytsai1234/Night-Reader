@@ -123,85 +123,96 @@ T _withArchive<T>(
 EpubBookInfo _convert(_Archive archive, String textPath) {
   final package = _Package.read(archive);
   final text = _EpubText(archive, package);
-  final pieces = <({String title, String text, bool isVolume})>[];
-  // 只有插圖的章（彩頁、插圖頁）不列，圖併到下一章開頭（ADR 0050）。
-  var pendingImages = '';
-  for (final range in _chapterRanges(package, text)) {
-    var content = text.range(range);
-    text.forgetBefore(range.endSpine);
-    final words = _withoutImages(content).trim();
-    if (words.isEmpty) {
-      if (content.isNotEmpty) {
-        pendingImages = pendingImages.isEmpty
-            ? content
-            : '$pendingImages\n$content';
-      }
-      // 只有卷名的分卷照樣是目錄裡的一列，正文只有卷名；圖留給下一章。
-      if (range.isVolume) {
-        pieces.add((title: range.title, text: range.title, isVolume: true));
-      }
-      continue;
-    }
-    if (pendingImages.isNotEmpty) {
-      content = '$pendingImages\n$content';
-      pendingImages = '';
-    }
-    if (words.length <= TxtParser.maxChapterChars) {
-      pieces.add((title: range.title, text: content, isVolume: range.isVolume));
-      continue;
-    }
-    for (final (i, span) in _splitKeepingImages(content, range.title).indexed) {
-      pieces.add((
-        title: span.title,
-        text: content.substring(span.start, span.end),
-        isVolume: range.isVolume && i == 0,
-      ));
-    }
-  }
-  if (pieces.isEmpty) throw EpubFormatException('EPUB 裡沒有文字');
-  // 書最後面的插圖頁併到最後一章結尾。
-  if (pendingImages.isNotEmpty) {
-    final last = pieces.removeLast();
-    pieces.add((
-      title: last.title,
-      text: '${last.text}\n$pendingImages',
-      isVolume: last.isVolume,
-    ));
-  }
-  _extractImages(archive, text.images, textPath);
-
   final chapters = <LocalChapterRange>[];
   final temp = File(
     '$textPath.${DateTime.now().microsecondsSinceEpoch}.'
-    '${identityHashCode(pieces)}.tmp',
+    '${identityHashCode(text)}.tmp',
   );
   temp.parent.createSync(recursive: true);
   final output = temp.openSync(mode: FileMode.write);
+  var offset = 0;
+  void writeChapter(String title, String content, {required bool isVolume}) {
+    final bytes = utf8.encode(content);
+    output
+      ..writeFromSync(bytes)
+      ..writeByteSync(0x0A);
+    chapters.add((
+      title: title,
+      start: offset,
+      end: offset + bytes.length,
+      isVolume: isVolume,
+    ));
+    offset += bytes.length + 1;
+  }
+
+  // 只有插圖的章（彩頁、插圖頁）不列，圖併到下一章開頭（ADR 0050）。
+  var pendingImages = '';
   try {
-    var offset = 0;
-    for (final piece in pieces) {
-      final bytes = utf8.encode(piece.text);
+    for (final range in _chapterRanges(package, text)) {
+      var content = text.range(range);
+      text.forgetBefore(range.endSpine);
+      final words = _withoutImages(content).trim();
+      if (words.isEmpty) {
+        if (content.isNotEmpty) {
+          pendingImages = pendingImages.isEmpty
+              ? content
+              : '$pendingImages\n$content';
+        }
+        // 只有卷名的分卷照樣是目錄裡的一列，正文只有卷名；圖留給下一章。
+        if (range.isVolume) {
+          writeChapter(range.title, range.title, isVolume: true);
+        }
+        continue;
+      }
+      if (pendingImages.isNotEmpty) {
+        content = '$pendingImages\n$content';
+        pendingImages = '';
+      }
+      if (words.length <= TxtParser.maxChapterChars) {
+        writeChapter(range.title, content, isVolume: range.isVolume);
+        continue;
+      }
+      for (final (i, span) in _splitKeepingImages(
+        content,
+        range.title,
+      ).indexed) {
+        writeChapter(
+          span.title,
+          content.substring(span.start, span.end),
+          isVolume: range.isVolume && i == 0,
+        );
+      }
+    }
+    if (chapters.isEmpty) throw EpubFormatException('EPUB 裡沒有文字');
+    // 書最後面的插圖頁併到最後一章結尾。上一章後面已經寫了換行，這裡只接
+    // 圖的內容，章節範圍含那個換行（和留著整本再寫時的位置一樣）。
+    if (pendingImages.isNotEmpty) {
+      final pending = utf8.encode(pendingImages);
+      final last = chapters.removeLast();
+      final start = offset;
       output
-        ..writeFromSync(bytes)
+        ..writeFromSync(pending)
         ..writeByteSync(0x0A);
       chapters.add((
-        title: piece.title,
-        start: offset,
-        end: offset + bytes.length,
-        isVolume: piece.isVolume,
+        title: last.title,
+        start: last.start,
+        end: start + pending.length,
+        isVolume: last.isVolume,
       ));
-      offset += bytes.length + 1;
+      offset = start + pending.length + 1;
     }
   } finally {
     output.closeSync();
   }
+
   try {
+    _extractImages(archive, text.images, textPath);
     temp.renameSync(textPath);
   } catch (_) {
     try {
       if (temp.existsSync()) temp.deleteSync();
     } on FileSystemException {
-      // 清除失敗不蓋掉原本的寫入錯誤。
+      // 清除失敗不蓋掉原本的錯誤。
     }
     rethrow;
   }
