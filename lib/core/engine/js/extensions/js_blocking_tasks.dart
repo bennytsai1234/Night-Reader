@@ -103,18 +103,20 @@ BlockingTask rawRequestResponse(AnalyzeUrl url) => () async {
 };
 
 /// `java.connect` 的回應：內文、網址、狀態與標頭。失敗時傳回 500 與錯誤
-/// 訊息，不丟出，和原本一樣。
+/// 訊息，不丟出，和原本一樣；這項工作被取消時照丟，規則不拿假的 500 接著
+/// 跑（同 `java.ajax`）。
 BlockingTask connectResponse(AnalyzeUrl url) => () async {
   try {
     return responseToJs(await url.getStrResponse(), requestUrl: url.requestUrl);
   } catch (e) {
+    if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
     AppLog.e('java.connect failed: $e');
     return failedResponse(url.requestUrl, e);
   }
 };
 
 /// `java.get`、`java.post`、`java.head`：照給的方法與標頭發，不自動跟著
-/// 跳轉。失敗時傳回 500 與錯誤訊息。
+/// 跳轉。失敗時傳回 500 與錯誤訊息；這項工作被取消時照丟（同 `java.ajax`）。
 ///
 /// [cookieJar]：書源開了 Cookie 罐時，送出前併進這個網站存著的 Cookie
 /// （`cookie.setCookie`、登入存的），同名的以存著的為準（同 Legado：
@@ -166,6 +168,7 @@ BlockingTask rawResponse({
       'redirects': _redirectsOf(response),
     };
   } catch (e) {
+    if (e is DioException && e.type == DioExceptionType.cancel) rethrow;
     AppLog.e('java.${method.toLowerCase()} failed: $e');
     return failedResponse(url, e);
   }

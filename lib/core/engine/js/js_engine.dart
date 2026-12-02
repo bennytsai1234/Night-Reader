@@ -84,6 +84,12 @@ class JsEngine {
 
     _activeRules++;
     try {
+      // 同 Legado 的 RhinoContext.checkRecursive：規則 JS 呼叫 `java.getString`
+      // 這類又跑回規則 JS 時算一層，第 10 層直接失敗。每一層都疊在 Dart 與
+      // QuickJS 的原生堆疊上，不擋的話會撞穿整個程序的堆疊。
+      if (_activeRules >= _maxRuleDepth) {
+        throw RuleJsException('規則 JS 巢狀呼叫太深');
+      }
       _injectContext(context);
       _ensureSourceJsLibLoaded();
       final result = _evaluateRuleScript(normalizedJs);
@@ -108,6 +114,10 @@ class JsEngine {
   /// 交給 JS 的 Jsoup 元素只在沒有規則在跑時才清掉，外層規則手上的元素
   /// 不會在巢狀執行時失效。
   int _activeRules = 0;
+
+  /// 規則 JS 最多同時幾層，同 Legado 的 RhinoContext.checkRecursive：第 10
+  /// 層失敗，畫面照規則出錯處理。
+  static const int _maxRuleDepth = 10;
 
   String? _extractSourceJsLib() {
     if (source is! BaseSource) {

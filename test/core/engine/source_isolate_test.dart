@@ -221,6 +221,24 @@ Future<String> _ajaxCaught(String url, {CancelToken? cancelToken}) =>
       }
     }, cancelToken: cancelToken);
 
+/// 在書源 isolate 用規則 JS 的 [call]（`java.connect`、`java.get` 這類交回
+/// 回應物件的呼叫）抓網址，自己接住丟出的錯誤：拿到回應時回
+/// `responded:<狀態碼>`，丟出時回 `threw`。
+Future<String> _responseCallCaught(String call, {CancelToken? cancelToken}) =>
+    SourceIsolate.run((_) async {
+      final engine = JsEngine();
+      try {
+        return '${engine.evaluate('''
+          var got;
+          try { got = "responded:" + $call.code(); }
+          catch (e) { got = "threw"; }
+          got
+        ''')}';
+      } finally {
+        engine.dispose();
+      }
+    }, cancelToken: cancelToken);
+
 Future<String> _evaluateJs(String code) => SourceIsolate.run((_) async {
   final engine = JsEngine();
   try {
@@ -990,6 +1008,34 @@ void main() {
       final outcome = await work.then<Object?>((v) => v, onError: (e) => e);
       gate(released, 'ajax-cancel').complete();
       expect(outcome, isNot('returned'));
+    });
+
+    // 取消不是請求失敗：同 java.ajax，工作被取消時規則不會拿到假的 500
+    // 回應接著跑。
+    test('java.connect rethrows when its work is cancelled', () async {
+      final cancelToken = CancelToken();
+      final work = _responseCallCaught(
+        'java.connect("$baseUrl/held/connect-cancel")',
+        cancelToken: cancelToken,
+      );
+      await gate(arrived, 'connect-cancel').future;
+      cancelToken.cancel();
+      final outcome = await work.then<Object?>((v) => v, onError: (e) => e);
+      gate(released, 'connect-cancel').complete();
+      expect(outcome, 'threw');
+    });
+
+    test('java.get rethrows when its work is cancelled', () async {
+      final cancelToken = CancelToken();
+      final work = _responseCallCaught(
+        'java.get("$baseUrl/held/get-cancel", {})',
+        cancelToken: cancelToken,
+      );
+      await gate(arrived, 'get-cancel').future;
+      cancelToken.cancel();
+      final outcome = await work.then<Object?>((v) => v, onError: (e) => e);
+      gate(released, 'get-cancel').complete();
+      expect(outcome, 'threw');
     });
 
     // Legado 的 java.connect(url, header) 收的是 JSON 文字（Gson 寬鬆讀），
