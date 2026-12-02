@@ -1,4 +1,4 @@
-import 'package:flutter_js/flutter_js.dart' show fetchPolyfillSource;
+import 'package:flutter_js/flutter_js.dart' show QuickJsRuntime2;
 import 'package:night_reader/core/engine/js/replacement_js.dart';
 
 import 'dart:async';
@@ -174,8 +174,9 @@ class _PreviewRun {
 void _previewMain(
   (SendPort, List<List<ReplaceRule>>, String, ReplaceRuleSelection?) args,
 ) {
-  // 這個 isolate 沒有 rootBundle：替換規則的 `@js:` 用不到 fetch。
-  fetchPolyfillSource ??= '';
+  // 規則逾時時這個 isolate 被立刻結束：不裝 QuickJS 回頭呼叫 Dart 的中斷
+  // 處理，不然結束時整個 App 中止（[QuickJsRuntime2.interruptible]）。
+  QuickJsRuntime2.interruptible = false;
   final (reply, variants, input, selection) = args;
   AiReplaceRuleChanges? changes;
   var text = input;

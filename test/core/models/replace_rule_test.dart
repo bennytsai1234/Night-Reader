@@ -1,4 +1,3 @@
-import 'package:flutter_js/flutter_js.dart' show fetchPolyfillSource;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/js/replacement_js.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
@@ -97,8 +96,6 @@ void main() {
 
   group('「替換為」寫 @js: 時每一處跑那段 JS（同 Legado）', () {
     final skip = quickJsUnavailableReason();
-    // 測試沒有 rootBundle，替換規則的 JS 用不到 fetch。
-    setUpAll(() => fetchPolyfillSource ??= '');
 
     test('對到的字放在 result，傳回的字照字面替換', skip: skip, () {
       final rule = ReplaceRule(
