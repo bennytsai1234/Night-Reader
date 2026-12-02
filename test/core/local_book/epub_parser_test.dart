@@ -17,7 +17,7 @@ import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/epub_parser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
-import 'package:night_reader/core/storage/bounded_archive.dart';
+import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';

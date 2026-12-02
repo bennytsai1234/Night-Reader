@@ -7,7 +7,7 @@ import 'package:path/path.dart' as p;
 
 import 'comic_chapter_download.dart';
 import 'comic_chapter_files.dart';
-import '../storage/bounded_archive.dart';
+import '../storage/bounded_zip_archive.dart';
 
 /// 匯入時找到的一話：一個 CBZ／ZIP 檔，或一個圖片資料夾。
 class LocalComicSource {

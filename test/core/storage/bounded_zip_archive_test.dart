@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/core/storage/bounded_archive.dart';
+import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:path/path.dart' as p;
 
 import '../../support/archive_fixtures.dart';

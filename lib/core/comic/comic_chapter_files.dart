@@ -8,7 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
 import '../diagnostics/app_log_service.dart';
-import '../storage/bounded_archive.dart';
+import '../storage/bounded_zip_archive.dart';
 import '../utils/illustration_markers.dart';
 
 /// 一章漫畫裡的一張圖。

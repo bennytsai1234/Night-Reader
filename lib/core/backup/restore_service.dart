@@ -8,7 +8,7 @@ import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/core/storage/book_toc_reverser.dart';
-import 'package:night_reader/core/storage/bounded_archive.dart';
+import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/backup/backup_service.dart';
 import 'package:night_reader/core/backup/login_data_backup.dart';
 import 'package:shared_preferences/shared_preferences.dart';

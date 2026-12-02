@@ -13,7 +13,7 @@ import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/local_book_formats.dart';
 import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
-import 'package:night_reader/core/storage/bounded_archive.dart';
+import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/utils/encoding_detect.dart';
 
 class EpubBookInfo {
