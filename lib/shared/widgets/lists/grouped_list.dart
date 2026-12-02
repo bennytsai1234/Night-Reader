@@ -234,21 +234,12 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
     final cached = _cached;
     if (cached != null) {
       final (cachedWidth, cachedBottom, cachedScale, cachedItems) = _cachedFor!;
-      final same = switch (_stage) {
-        // 進場中資料到了也不照新項目重排：換頁動畫還蓋在頁面上，骨架突然
-        // 變形看得到。進場播完的那一格才換成真的形狀，接著換場。
-        _EntranceStage.entering =>
-          cachedWidth == width &&
-              cachedBottom == bottom &&
-              cachedScale == scale,
-        // 換成內容後只有項目數變了（例如多出測試結果）才補算。
-        _EntranceStage.revealed => cached.length == items.length,
-        _ =>
-          cachedWidth == width &&
-              cachedBottom == bottom &&
-              cachedScale == scale &&
-              identical(cachedItems, items),
-      };
+      final same = _stage == _EntranceStage.revealed
+          ? cached.length == items.length
+          : cachedWidth == width &&
+                cachedBottom == bottom &&
+                cachedScale == scale &&
+                identical(cachedItems, items);
       if (same) return cached;
     }
     _cachedFor = (width, bottom, scale, items);
@@ -302,9 +293,6 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
           visible.add(constraints.maxHeight - height);
           height += shape.height;
           firstRow.add(rows);
-          // 進場中沿用的骨架可能比資料多或少：多的不比項目、少的不補算，
-          // 資料到了那一格才照真的項目重排（[_shapes]）。
-          if (i >= widget.items.length) continue;
           final item = widget.items[i];
           rows += item is GroupedSection ? item.children.length : 1;
         }
