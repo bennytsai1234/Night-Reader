@@ -51,7 +51,7 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
     private var context: Context? = null
     private var tts: TextToSpeech? = null
     private val tag = "TTS"
-    private val pendingMethodCalls = ArrayList<Runnable>()
+    private val pendingMethodCalls = ArrayList<PendingCall>()
     private val utterances = HashMap<String, String>()
     private var bundle: Bundle? = null
     private var silencems = 0
@@ -77,6 +77,13 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
         private const val SILENCE_PREFIX = "SIL_"
         private const val SYNTHESIZE_TO_FILE_PREFIX = "STF_"
     }
+
+    /** 引擎還沒連上時排著的呼叫；停止與新的唸要認得出來。 */
+    private class PendingCall(
+        val call: MethodCall,
+        val result: Result,
+        val allowReconnect: Boolean,
+    )
 
     private fun initInstance(messenger: BinaryMessenger, context: Context) {
         this.context = context
@@ -369,7 +376,7 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
         val calls = ArrayList(pendingMethodCalls)
         pendingMethodCalls.clear()
         for (call in calls) {
-            call.run()
+            runCall(call.call, call.result, call.allowReconnect)
         }
     }
 
@@ -401,8 +408,22 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
     ) {
         // If TTS is still loading
         if (ttsStatus == null) {
+            // nightreader.7：引擎還沒連上時排著的唸要能收掉。停止把排著的唸
+            // 作廢（回 0），新的唸把還排著的那一句換掉；Dart 才不會等一句已經
+            // 不要的，引擎連上後也不會突然念出舊句。
+            when (call.method) {
+                "stop" -> {
+                    cancelPendingSpeaks()
+                    isPaused = false
+                    pauseText = null
+                    lastProgress = 0
+                    result.success(1)
+                    return
+                }
+                "speak" -> cancelPendingSpeaks()
+            }
             // Suspend method call until the TTS engine is ready
-            pendingMethodCalls.add(Runnable { runCall(call, result, allowReconnect) })
+            pendingMethodCalls.add(PendingCall(call, result, allowReconnect))
             return
         }
         when (call.method) {
@@ -435,7 +456,7 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
                     SpeakOutcome.RECONNECTING -> {
                         // 連上後再念這句；換了新引擎還是連不上就回覆失敗，不再
                         // 換一個引擎把它排回去（nightreader.6）。
-                        pendingMethodCalls.add(Runnable { runCall(call, result, false) })
+                        pendingMethodCalls.add(PendingCall(call, result, false))
                         return
                     }
                     SpeakOutcome.REJECTED -> {
@@ -802,6 +823,17 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
         result.success(data)
     }
 
+    /** 在 [worker] 上：把排著等引擎的唸作廢，被換掉的那一句回 0。 */
+    private fun cancelPendingSpeaks() {
+        val iterator = pendingMethodCalls.iterator()
+        while (iterator.hasNext()) {
+            val pending = iterator.next()
+            if (pending.call.method != "speak") continue
+            iterator.remove()
+            pending.result.success(0)
+        }
+    }
+
     private enum class SpeakOutcome { STARTED, RECONNECTING, REJECTED }
 
     private fun speak(text: String, focus: Boolean, allowReconnect: Boolean): SpeakOutcome {
@@ -840,7 +872,11 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
     private fun stop() {
         if (awaitSynthCompletion) synth = false
         if (awaitSpeakCompletion) speaking = false
+        // nightreader.7：停止後才到的舊句完成、錯誤、停止一律丟掉（新的一句
+        // 送出時自己會記）。叫 stop() 的這次也要放掉焦點，不再靠舊句的停止回呼。
+        currentUtteranceId = null
         tts!!.stop()
+        releaseAudioFocus()
     }
 
     private val maxSpeechInputLength: Int

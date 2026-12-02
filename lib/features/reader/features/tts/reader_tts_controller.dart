@@ -25,6 +25,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// 要不到音訊焦點、沒有開始念時的提示。
 const String noAudioFocusNotice = '通話中或其他聲音正在播放，朗讀已暫停';
 
+/// 手機沒有可用的朗讀引擎時的提示。
+const String noTtsEngineNotice = '沒有可用的朗讀引擎';
+
 abstract class ReaderTtsEngine extends ChangeNotifier {
   bool get isPlaying;
   double get rate;
@@ -32,8 +35,8 @@ abstract class ReaderTtsEngine extends ChangeNotifier {
   String? get language;
   String get currentSpokenText;
 
-  /// 每念完一段送出一次。
-  Stream<void> get completions;
+  /// 每念完一段送出一次，帶著那一段的序號（[speak] 的 `speechId`）。
+  Stream<int> get completions;
 
   /// 念一段沒念出來時送出一次，帶著原因（引擎出錯，或要不到音訊焦點）。
   Stream<TtsFailure> get failures;
@@ -41,7 +44,7 @@ abstract class ReaderTtsEngine extends ChangeNotifier {
   /// 被別的聲音打斷、打斷結束、拔耳機。
   Stream<AudioFocusChange> get audioFocusChanges;
 
-  Future<void> speak(String text);
+  Future<void> speak(String text, {required int speechId});
   Future<void> stop();
   Future<void> setRate(double value);
   Future<void> setPitch(double value);
@@ -72,7 +75,7 @@ class ReaderSystemTtsEngine extends ReaderTtsEngine {
   String get currentSpokenText => _service.currentSpokenText;
 
   @override
-  Stream<void> get completions => _service.completions;
+  Stream<int> get completions => _service.completions;
 
   @override
   Stream<TtsFailure> get failures => _service.failures;
@@ -81,7 +84,8 @@ class ReaderSystemTtsEngine extends ReaderTtsEngine {
   Stream<AudioFocusChange> get audioFocusChanges => _service.audioFocusChanges;
 
   @override
-  Future<void> speak(String text) => _service.speak(text);
+  Future<void> speak(String text, {required int speechId}) =>
+      _service.speak(text, speechId: speechId);
 
   @override
   Future<void> stop() => _service.stop();
@@ -116,9 +120,7 @@ class ReaderTtsController extends ChangeNotifier
     _observedContentGeneration = runtime.state.contentGeneration;
     runtime.addListener(_handleRuntimeChanged);
     _tts.addListener(_handleTtsChanged);
-    _completionSubscription = _tts.completions.listen(
-      (_) => _handleSpeechCompleted(),
-    );
+    _completionSubscription = _tts.completions.listen(_handleSpeechCompleted);
     _failureSubscription = _tts.failures.listen(_handleSpeechFailed);
     _audioFocusSubscription = _tts.audioFocusChanges.listen(
       _handleAudioFocusChange,
@@ -129,7 +131,7 @@ class ReaderTtsController extends ChangeNotifier
   final ReaderTtsEngine _tts;
   final bool _ownsTtsEngine;
   final SystemPlayback _playback;
-  late final StreamSubscription<void> _completionSubscription;
+  late final StreamSubscription<int> _completionSubscription;
   late final StreamSubscription<TtsFailure> _failureSubscription;
   late final StreamSubscription<AudioFocusChange> _audioFocusSubscription;
 
@@ -139,6 +141,9 @@ class ReaderTtsController extends ChangeNotifier
   /// 現在在哪個階段（`docs/state-machines.md`「朗讀」）。每次進入載入或念
   /// 一句都換一個新的，等待回來時看現在還是不是它，晚到的載入與念完就作廢。
   _TtsState _state = const _Idle();
+
+  /// 送去引擎的句子序號；念完的通知帶著它回來，只認現在這一句的。
+  int _lastSpeechId = 0;
 
   /// 上次看到的正文版本（閱讀器的計數），分出這次通知是不是正文換了。
   late int _observedContentGeneration;
@@ -447,11 +452,21 @@ class ReaderTtsController extends ChangeNotifier
 
   /// 念 [speaking] 那一句。
   Future<void> _speak(_Speaking speaking) async {
-    _state = speaking;
+    // 這一句送去引擎的序號：念完的通知帶著它回來，只認現在這一句的。
+    final speechId = ++_lastSpeechId;
+    final current = _Speaking(
+      speaking.segments,
+      speaking.index,
+      speechId: speechId,
+    );
+    _state = current;
     // 從載入換到念一句時倒數才開始走；面板看起來都是朗讀中，不用通知。
     _syncSleepTimer();
     try {
-      await _tts.speak(ReaderTtsSpeechText.prepare(speaking.segment.text));
+      await _tts.speak(
+        ReaderTtsSpeechText.prepare(current.segment.text),
+        speechId: speechId,
+      );
     } catch (error, stackTrace) {
       FlutterError.reportError(
         FlutterErrorDetails(
@@ -464,7 +479,7 @@ class ReaderTtsController extends ChangeNotifier
       _handleSpeechFailed(TtsFailure.engine);
       return;
     }
-    if (_isCurrent(speaking)) notifyListeners();
+    if (_isCurrent(current)) notifyListeners();
   }
 
   /// 引擎沒念出這一句、或要不到音訊焦點沒開始念：停在這句、說一聲，播放鍵
@@ -474,6 +489,7 @@ class ReaderTtsController extends ChangeNotifier
     _pause();
     runtime.emitUserNotice(switch (reason) {
       TtsFailure.engine => '朗讀引擎出錯，已暫停',
+      TtsFailure.noEngine => noTtsEngineNotice,
       TtsFailure.noAudioFocus => noAudioFocusNotice,
     });
   }
@@ -499,10 +515,12 @@ class ReaderTtsController extends ChangeNotifier
     }
   }
 
-  /// 念完一段只在念一句時算數：載入中、暫停後引擎補報的念完不理。
-  void _handleSpeechCompleted() {
+  /// 念完一段只在念一句時算數，而且要是現在這一句：載入中、暫停後引擎補報
+  /// 的念完不理，停止後才到的上一句念完也不理。同一句重複的念完照舊往下
+  /// （`docs/state-machines.md`「朗讀」）。
+  void _handleSpeechCompleted(int speechId) {
     final state = _state;
-    if (_disposed || state is! _Speaking) return;
+    if (_disposed || state is! _Speaking || state.speechId != speechId) return;
     final next = state.next;
     if (next != null) {
       unawaited(_speak(next));
@@ -816,15 +834,17 @@ final class _Loading extends _TtsState {
 }
 
 /// 念著 [segments] 的第 [index] 句（這一章從朗讀起點往後的句子）。
+/// [speechId] 是送去引擎的句子序號，念完的通知要對得上。
 final class _Speaking extends _TtsState {
-  _Speaking(this.segments, this.index);
+  _Speaking(this.segments, this.index, {this.speechId});
 
   final List<ReaderTtsSegment> segments;
   final int index;
+  final int? speechId;
 
   ReaderTtsSegment get segment => segments[index];
 
-  /// 同一章的下一句；這章念完了是 null。
+  /// 同一章的下一句；這章念完了是 null。送去引擎時才有序號。
   _Speaking? get next =>
       index + 1 < segments.length ? _Speaking(segments, index + 1) : null;
 }
