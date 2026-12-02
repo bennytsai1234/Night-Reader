@@ -25,6 +25,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../support/app_harness.dart';
 
 const _ad = '【閒話區】今天有雙倍積分，留言即可領取';
+const _bonus = '【閒話區·加更】留言滿 500 則，加更一章';
+const _author = '【作者閒話】明天晚上八點公布活動名單';
+const _prose = '天還亮著，村口的人一盞盞點起燈來，照著遠道而來的客人踏過泥地。';
 
 AiReplaceRuleRequest _requestFor(String chapter) => (
   chapter: chapter,
@@ -37,7 +40,10 @@ AiReplaceRuleRequest _requestFor(String chapter) => (
 );
 
 class _DemoClient extends AiChatClient {
-  _DemoClient(super.service);
+  _DemoClient(super.service, this.inputs, {required this.includeUnsafe});
+
+  final List<Map<String, dynamic>>? inputs;
+  final bool includeUnsafe;
 
   @override
   Future<AiReply> complete(
@@ -46,6 +52,7 @@ class _DemoClient extends AiChatClient {
     CancelToken? cancelToken,
     AiCallLimits? limits,
   }) async {
+    inputs?.add(jsonDecode(messages[1].content) as Map<String, dynamic>);
     return AiReply(
       content: '',
       toolCalls: [
@@ -56,7 +63,7 @@ class _DemoClient extends AiChatClient {
             'rules': [
               {
                 'name': '移除閒話區',
-                'pattern': r'(?m)^【閒話區】[^\r\n]*(?:\r?\n|$)',
+                'pattern': r'(?m)^【(?:閒話區(?:·加更)?|作者閒話)】[^\r\n]*(?:\r?\n|$)',
                 'isRegex': true,
                 'replacement': '',
                 'scope': 'source',
@@ -68,6 +75,14 @@ class _DemoClient extends AiChatClient {
                 'replacement': '',
                 'scope': 'source',
               },
+              if (includeUnsafe)
+                {
+                  'name': '較寬的清理範圍',
+                  'pattern': r'(?m)^(?:【閒話區】|天還亮著)[^\r\n]*(?:\r?\n|$)',
+                  'isRegex': true,
+                  'replacement': '',
+                  'scope': 'source',
+                },
             ],
           }),
         ),
@@ -79,6 +94,8 @@ class _DemoClient extends AiChatClient {
 Future<void> openAiRuleFixture(
   WidgetTester tester, {
   Brightness brightness = Brightness.light,
+  List<Map<String, dynamic>>? inputs,
+  bool includeUnsafe = false,
 }) async {
   setUpPhone(tester);
   await tester.runAsync(() async {
@@ -89,7 +106,7 @@ Future<void> openAiRuleFixture(
         PreferKey.readerChineseConvert: 0,
       },
     );
-    await seedLibrary();
+    await seedLibrary(withContent: false);
     await AiRepairSettings().save((
       baseUrl: 'https://ai.example',
       apiKey: '',
@@ -97,23 +114,33 @@ Future<void> openAiRuleFixture(
       effort: '',
     ));
     getIt.registerFactoryParam<AiReplaceRuleGenerator, AiService, void>(
-      (service, _) => AiReplaceRuleGenerator(_DemoClient(service)),
+      (service, _) => AiReplaceRuleGenerator(
+        _DemoClient(service, inputs, includeUnsafe: includeUnsafe),
+      ),
     );
     final books = getIt<BookDao>();
     final book = (await books.getByUrl(kBookUrl))!
       ..readConfig = ReadConfig(useReplaceRule: true);
     await books.upsertAll([book]);
     final chapters = getIt<ChapterDao>();
-    await ReaderChapterContentStore(
+    final store = ReaderChapterContentStore(
       chapterDao: chapters,
       contentDao: getIt<ReaderChapterContentDao>(),
-    ).saveRawContent(
-      book: book,
-      chapter: (await chapters.getChapter(kBookUrl, 2))!,
-      content: [_ad, ...kParagraphs].join('\n'),
-      saveChapterMetadata: false,
-      replaceStored: true,
     );
+    for (final (index, ad) in const [
+      _ad,
+      _bonus,
+      _ad,
+      _author,
+      _prose,
+    ].indexed) {
+      await store.saveRawContent(
+        book: book,
+        chapter: (await chapters.getChapter(kBookUrl, index))!,
+        content: [ad, ...kParagraphs].join('\n'),
+        saveChapterMetadata: false,
+      );
+    }
   });
 
   const channel = MethodChannel('com.inkpage.reader/word_segmenter');
@@ -157,7 +184,8 @@ Future<void> openAiRuleSuggestions(
 
 void main() {
   testWidgets('選字後看本章差異，只有儲存勾選的規則才重排本章', (tester) async {
-    await openAiRuleFixture(tester);
+    final inputs = <Map<String, dynamic>>[];
+    await openAiRuleFixture(tester, inputs: inputs, includeUnsafe: true);
     final runtime = tester
         .widget<ReaderTextView>(find.byType(ReaderTextView))
         .runtime;
@@ -166,11 +194,19 @@ void main() {
     final gesture = await openAiRuleMenu(tester);
     await openAiRuleSuggestions(tester, gesture);
 
-    expect(find.text('本章會改到 1 處'), findsOneWidget);
+    expect(find.text('已下載的 5 章裡會改到 4 處，涉及 4 章'), findsOneWidget);
+    expect(inputs.first['已檢查的其他本機章節數'], 4);
+    expect(inputs.first['其他章的相似處數'], 3);
+    expect(inputs.first['其他章的相似例子'], [
+      {'第幾章': 2, '文字': _bonus},
+      {'第幾章': 4, '文字': _author},
+    ]);
     expect(find.textContaining('會清空本章'), findsOneWidget);
     final boxes = tester.widgetList<Checkbox>(find.byType(Checkbox)).toList();
-    expect(boxes.map((box) => box.value), [true, false]);
-    expect(boxes.last.onChanged, isNull);
+    expect(boxes.map((box) => box.value), [true, false, false]);
+    expect(boxes[1].onChanged, isNull);
+    expect(boxes[2].onChanged, isNotNull);
+    expect(find.textContaining('可能誤刪正文'), findsOneWidget);
     expect(await tester.runAsync(getIt<ReplaceRuleDao>().getAll), isEmpty);
 
     await tester.tap(find.text('移除閒話區'));
@@ -191,6 +227,11 @@ void main() {
     );
     expect(marked.textSpan!.toPlainText(), contains(_ad));
     await tester.ensureVisible(find.text('替換後'));
+    expect(find.text('會刪掉的內容'), findsOneWidget);
+    expect(find.text(_ad), findsOneWidget);
+    expect(find.text('2 次 · 首次出現在第 1 章'), findsOneWidget);
+    expect(find.text(_bonus), findsOneWidget);
+    expect(find.text(_author), findsOneWidget);
 
     await tester.tap(find.text('儲存'));
     final repo = runtime.repository;
@@ -309,7 +350,7 @@ void main() {
     await tester.pumpAndSettle();
     final token = await started.future;
     expect(token.isCancelled, isFalse);
-    expect(find.text('正在分析本章…'), findsOneWidget);
+    expect(find.text('正在分析替換規則…'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(token.isCancelled, isTrue);

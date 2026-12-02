@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
+import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_book.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_generator.dart';
+import 'package:night_reader/core/models/replace_rule.dart';
 
 class _FakeClient extends AiChatClient {
   _FakeClient(this.replies)
@@ -17,6 +19,7 @@ class _FakeClient extends AiChatClient {
   final List<AiReply> replies;
   final requests = <List<AiMessage>>[];
   final toolsSeen = <List<AiTool>>[];
+  final limitsSeen = <AiCallLimits?>[];
 
   @override
   Future<AiReply> complete(
@@ -27,6 +30,7 @@ class _FakeClient extends AiChatClient {
   }) async {
     requests.add(List.of(messages));
     toolsSeen.add(tools);
+    limitsSeen.add(limits);
     return replies[requests.length - 1];
   }
 }
@@ -90,9 +94,12 @@ void main() {
 
     expect(client.requests, hasLength(1));
     expect(client.toolsSeen.single.single.name, 'submit_replace_rules');
+    expect(client.limitsSeen.single, AiAgentKnobs.call);
     final rawInput = client.requests.single.last.content;
     final input = jsonDecode(rawInput) as Map;
     expect(input['書名'], '雨天');
+    expect(input['本機章節'], '只有本章');
+    expect(result.suggestions.single.bookReview?.available, 1);
     expect(input['書源名稱'], '小說站');
     expect(input['選到的字'], selection);
     expect((input['選段前'] as String).length, lessThanOrEqualTo(3000));
@@ -173,7 +180,7 @@ void main() {
   });
 
   test('選段夾在正文句中時，刪除選段並保留該行的正文與換行', () async {
-    const chapter = '雨聲【廣告】落在巷口。\n【廣告】旁有一棵樹。';
+    const chapter = '雨聲【廣告】落在巷口。\n【廣告】旁有一棵樹。門外亮起了燈。';
     final client = _FakeClient([
       _reply([_rule('【廣告】')]),
     ]);
@@ -182,7 +189,7 @@ void main() {
 
     expect(client.requests, hasLength(1));
     expect(result.failures, isEmpty);
-    expect(result.suggestions.single.after, '雨聲落在巷口。\n旁有一棵樹。');
+    expect(result.suggestions.single.after, '雨聲落在巷口。\n旁有一棵樹。門外亮起了燈。');
   });
 
   test('句中選段連周圍正文一起被刪，只剩標點時要求修正', () async {
@@ -244,6 +251,140 @@ void main() {
     expect(result.suggestions.first.canSave, isFalse);
     expect(result.suggestions.last.warning, contains('30%'));
     expect(result.suggestions.last.canSave, isTrue);
+  });
+
+  test('短行去掉數字後相同也算相似，重複出現只送一個例子', () async {
+    final examples = await findAiReplaceRuleBookExamples(
+      chapters: const [
+        (number: 1, text: '廣告123'),
+        (number: 2, text: '廣告456\n正文開始。\n廣告456'),
+        (number: 3, text: '廣告789'),
+      ],
+      currentChapter: 1,
+      selection: '廣告123',
+      secrets: const {},
+      cancelToken: CancelToken(),
+    );
+    expect(examples.chapterCount, 2);
+    expect(examples.hitCount, 3);
+    expect(examples.examples, [
+      (number: 2, text: '廣告456'),
+      (number: 3, text: '廣告789'),
+    ]);
+  });
+
+  test('比對過寬的規則誤刪其他章正文，重試後仍列警告與刪除內容', () async {
+    const ad = '【閒話區】這是廣告文字';
+    const prose = '正文裡唱船的人把最後一盞燈留給走在山路上的客人。';
+    const chapter = '$ad\n雨聲落在巷口。門外亮起了燈。窗內的人翻了一頁書。';
+    final reply = _reply([
+      _rule(r'(?m)^(?:【閒話區】|正文)[^\r\n]*(?:\r?\n|$)', regex: true),
+    ]);
+    final client = _FakeClient([reply, reply]);
+    final result = await AiReplaceRuleGenerator(client).generate(
+      _request(chapter, ad),
+      cancelToken: CancelToken(),
+      chapters: const [
+        (number: 1, text: chapter),
+        (number: 2, text: '$prose\n燈亮了。'),
+      ],
+    );
+
+    expect(client.requests, hasLength(2));
+    final feedback = client.requests.last.last.content;
+    expect(feedback, contains('在第 2 章會刪掉'));
+    expect(feedback, contains('這幾處看起來是正文，請收窄'));
+    expect(feedback, contains(prose));
+    final suggestion = result.suggestions.single;
+    expect(suggestion.warning, contains('可能誤刪正文'));
+    expect(suggestion.canSave, isTrue);
+    final review = suggestion.bookReview!;
+    expect(review.changedChapters, 2);
+    expect(review.changedCount, 2);
+    expect(review.removedText.last, (text: prose, count: 1, firstChapter: 2));
+  });
+
+  test('整行比對只有括號與字元集合時，要求 AI 補固定字樣', () async {
+    const ad = '【閒話區】這是廣告文字';
+    const chapter = '$ad\n雨聲落在巷口。門外亮起了燈。窗內的人翻了一頁書，才抬頭看向遠處。';
+    final client = _FakeClient([
+      _reply([_rule(r'(?m)^【[^】]+】[^\r\n]*(?:\r?\n|$)', regex: true)]),
+      _reply([_rule(r'(?m)^【閒話區】[^\r\n]*(?:\r?\n|$)', regex: true)]),
+    ]);
+    final result = await AiReplaceRuleGenerator(client)
+        .generate(_request(chapter, ad), cancelToken: CancelToken());
+
+    expect(client.requests.last.last.content, contains('整行刪除需加上固定字樣'));
+    expect(result.suggestions.single.warning, isNull);
+    expect(
+      hasAiReplaceRuleLineAnchor(
+        ReplaceRule(pattern: r'(?m)^(?!正文)【[作者閒話]+】[^\r\n]*$'),
+      ),
+      isFalse,
+    );
+  });
+
+  test('全書時限到時保留本章預覽，警告只完成時限內的章節', () async {
+    const chapter = '雨聲廣告落在巷口。';
+    final client = _FakeClient([
+      _reply([_rule('廣告')]),
+    ]);
+    final result =
+        await AiReplaceRuleGenerator(
+          client,
+          bookTimeLimit: Duration.zero,
+        ).generate(
+          _request(chapter, '廣告'),
+          cancelToken: CancelToken(),
+          chapters: const [
+            (number: 1, text: chapter),
+            (number: 2, text: '窗外廣告亮起了燈。'),
+          ],
+        );
+
+    expect(client.requests, hasLength(1));
+    final suggestion = result.suggestions.single;
+    expect(suggestion.warning, contains('只檢查了前 0 章'));
+    expect(suggestion.bookReview?.checked, 0);
+    expect(suggestion.after, '雨聲落在巷口。');
+  });
+
+  test('保留最多二十種刪除文字，按次數、首次章節排序', () async {
+    final review = await reviewAiReplaceRuleBook(
+      chapters: [
+        (number: 1, text: List.generate(22, (i) => '【閒話區】第 $i 則').join('\n')),
+        (number: 2, text: '【閒話區】第 0 則\n【閒話區】第 21 則'),
+      ],
+      rule: ReplaceRule(pattern: r'(?m)^【閒話區】[^\n]*(?:\n|$)'),
+      chineseConvertType: 0,
+      selection: '【閒話區】第 0 則',
+      secrets: const {},
+      cancelToken: CancelToken(),
+    );
+    expect(review.changedCount, 24);
+    expect(review.distinctCount, 22);
+    expect(review.removedText, hasLength(20));
+    expect(review.removedText.take(2).map((row) => row.count), [2, 2]);
+    expect(review.removedText.first.firstChapter, 1);
+  });
+
+  test('無效群組引用的解析器原文只在給 AI 修正的訊息裡', () async {
+    const chapter = '雨聲廣告落在巷口。';
+    for (final (replacement, detail) in const [
+      (r'$1', 'No group 1'),
+      (r'$x', 'Illegal group reference'),
+    ]) {
+      final reply = _reply([
+        _rule('廣告', regex: true, replacement: replacement),
+      ]);
+      final client = _FakeClient([reply, reply]);
+      final result = await AiReplaceRuleGenerator(client)
+          .generate(_request(chapter, '廣告'), cancelToken: CancelToken());
+      expect(client.requests, hasLength(2));
+      expect(client.requests.last.last.content, contains(detail));
+      expect(result.suggestions, isEmpty);
+      expect(result.failures, ['第 1 條：替換文字的正則群組引用無效']);
+    }
   });
 
   test('替換程式碼不能交給試跑，取消時不會呼叫服務', () async {

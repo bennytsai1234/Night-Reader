@@ -31,7 +31,9 @@ final class ReplaceRulePreviewDone extends ReplaceRulePreviewResult {
 
 /// 規則在試跑時超出驗證界線。
 final class ReplaceRulePreviewInvalid extends ReplaceRulePreviewResult {
-  const ReplaceRulePreviewInvalid(this.display);
+  const ReplaceRulePreviewInvalid(this.display, {this.feedback});
+
+  final String? feedback;
 
   @override
   final String display;
@@ -143,8 +145,8 @@ class _PreviewRun {
         _deadline.start(_rules[index]);
       case ('done', final String text, final AiReplaceRuleChanges? changes):
         finish(ReplaceRulePreviewDone(text, changes: changes));
-      case ('invalid', final String reason):
-        finish(ReplaceRulePreviewInvalid(reason));
+      case ('invalid', final String reason, final String? feedback):
+        finish(ReplaceRulePreviewInvalid(reason, feedback: feedback));
       // onError 送來 [錯誤, 堆疊]、onExit 送來 null：還沒交回結果就結束了。
       default:
         if (!_completer.isCompleted) {
@@ -183,7 +185,11 @@ void _previewMain(
       try {
         changes = measureAiReplaceRuleChanges(text, variants[i], selection);
       } on FormatException catch (error) {
-        reply.send(('invalid', error.message));
+        reply.send((
+          'invalid',
+          error.message,
+          error is AiReplaceRuleTrialException ? error.feedback : null,
+        ));
         return;
       }
     }

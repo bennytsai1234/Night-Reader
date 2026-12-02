@@ -3,6 +3,13 @@ import 'dart:math' as math;
 import 'package:night_reader/core/engine/parsers/java_regexp.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 
+/// 試套失敗的中文說明，以及只交回 AI 的解析器細節。
+class AiReplaceRuleTrialException extends FormatException {
+  const AiReplaceRuleTrialException(super.message, this.feedback);
+
+  final String feedback;
+}
+
 typedef ReplaceRuleSelection = ({int start, int end});
 
 typedef AiReplaceRuleChanges = ({
@@ -15,6 +22,7 @@ typedef AiReplaceRuleChanges = ({
   bool rewritesSelection,
   bool leavesStandaloneLine,
   bool losesInlineProse,
+  bool removesWholeLine,
   ReplaceRuleSelection excerpt,
   List<ReplaceRuleSelection> removedRanges,
 });
@@ -29,7 +37,7 @@ final _prose = RegExp(
   unicode: true,
 );
 
-typedef _Edit = ({int start, int end, String replacement});
+typedef AiReplaceRuleEdit = ({int start, int end, String replacement});
 
 /// 最多取焦點前後各兩行，長行再按字數截短。
 ReplaceRuleSelection aiReplaceRuleExcerpt(String text, int focus) {
@@ -82,7 +90,7 @@ Iterable<_SelectedLine> _selectedLines(
 String _remaining(
   String text,
   ReplaceRuleSelection range,
-  List<_Edit> edits, {
+  List<AiReplaceRuleEdit> edits, {
   bool includeReplacement = true,
 }) {
   final out = StringBuffer();
@@ -114,10 +122,7 @@ AiReplaceRuleChanges measureAiReplaceRuleChanges(
   List<ReplaceRule> variants,
   ReplaceRuleSelection selection,
 ) {
-  var count = 0;
-  var removed = 0;
   var touchesIllustration = false;
-  var outputLength = text.length;
   final selected = text.substring(selection.start, selection.end);
   final focus = (
     start: selection.end - selected.trimLeft().length,
@@ -135,14 +140,84 @@ AiReplaceRuleChanges measureAiReplaceRuleChanges(
     excerpt.end,
     lines.lastOrNull?.range.end ?? focus.end,
   );
-  final edits = <_Edit>[];
+  final edits = <AiReplaceRuleEdit>[];
   var selectionStartAfter = focus.start;
+
+  final measured = visitAiReplaceRuleEdits(text, variants, (edit) {
+    final (:start, :end, :replacement) = edit;
+    if (end <= focus.start) {
+      selectionStartAfter += replacement.length - (end - start);
+    } else if (start < focus.start) {
+      selectionStartAfter += start - focus.start;
+    }
+    if (_illustrationMarker.hasMatch(text.substring(start, end))) {
+      touchesIllustration = true;
+    }
+    if (start < inspectEnd && (end > inspectStart || start == inspectStart)) {
+      edits.add(edit);
+    }
+  });
+  edits.sort((a, b) => a.start.compareTo(b.start));
+  final untouched = _remaining(text, focus, edits, includeReplacement: false);
+  var leavesStandaloneLine = false;
+  var losesInlineProse = false;
+  for (final (:range, :standalone) in lines) {
+    final remaining = _remaining(text, range, edits);
+    if (standalone) {
+      leavesStandaloneLine |= remaining.isNotEmpty;
+    } else {
+      losesInlineProse |= !_prose.hasMatch(remaining);
+    }
+  }
+  return (
+    count: measured.count,
+    removed: measured.removed,
+    touchesSelection:
+        focus.start < focus.end &&
+        untouched != text.substring(focus.start, focus.end),
+    touchesIllustration: touchesIllustration,
+    selectionStartAfter: selectionStartAfter,
+    selectionLeftovers: untouched,
+    rewritesSelection:
+        untouched.isEmpty && _remaining(text, focus, edits).isNotEmpty,
+    leavesStandaloneLine: leavesStandaloneLine,
+    losesInlineProse: losesInlineProse,
+    removesWholeLine:
+        lines.any((line) => line.standalone) && !leavesStandaloneLine,
+    excerpt: excerpt,
+    removedRanges: [
+      for (final edit in edits)
+        if (edit.start < edit.end &&
+            edit.start < excerpt.end &&
+            edit.end > excerpt.start)
+          (
+            start: math.max(edit.start, excerpt.start),
+            end: math.min(edit.end, excerpt.end),
+          ),
+    ],
+  );
+}
+
+/// 逐處交出與正文替換相同的改動。字面優先於繁簡變體，重疊只換一次。
+({int count, int removed}) visitAiReplaceRuleEdits(
+  String text,
+  List<ReplaceRule> variants,
+  void Function(AiReplaceRuleEdit) onEdit,
+) {
+  var count = 0;
+  var removed = 0;
+  var outputLength = text.length;
 
   void measure(ReplaceRule rule, Match match) {
     final before = match.group(0)!;
-    final after = rule.isRegex
-        ? javaReplacement(rule.replacement, match as RegExpMatch)
-        : rule.replacement;
+    final String after;
+    try {
+      after = rule.isRegex
+          ? javaReplacement(rule.replacement, match as RegExpMatch)
+          : rule.replacement;
+    } on FormatException catch (error) {
+      throw AiReplaceRuleTrialException('替換文字的正則群組引用無效', error.message);
+    }
     if (before == after) return;
     count++;
     outputLength += after.length - before.length;
@@ -166,25 +241,21 @@ AiReplaceRuleChanges measureAiReplaceRuleChanges(
     }
     final start = match.start + prefix;
     final end = match.start + beforeEnd;
-    if (end <= focus.start) {
-      selectionStartAfter += after.length - before.length;
-    } else if (start < focus.start) {
-      selectionStartAfter += start - focus.start;
-    }
-    if (_illustrationMarker.hasMatch(text.substring(start, end))) {
-      touchesIllustration = true;
-    }
-    if (start < inspectEnd && (end > inspectStart || start == inspectStart)) {
-      edits.add((
-        start: start,
-        end: end,
-        replacement: after.substring(prefix, afterEnd),
-      ));
-    }
+    onEdit((
+      start: start,
+      end: end,
+      replacement: after.substring(prefix, afterEnd),
+    ));
   }
 
-  Iterable<Match> matchesOf(ReplaceRule rule) =>
-      (rule.isRegex ? javaRegExp(rule.pattern) : rule.pattern).allMatches(text);
+  Iterable<Match> matchesOf(ReplaceRule rule) {
+    try {
+      return (rule.isRegex ? javaRegExp(rule.pattern) : rule.pattern)
+          .allMatches(text);
+    } on FormatException catch (error) {
+      throw AiReplaceRuleTrialException('正規表示式無效，請檢查樣式', error.message);
+    }
+  }
 
   final primary = variants.first;
   final alternate = variants.length > 1 ? variants[1] : null;
@@ -208,43 +279,7 @@ AiReplaceRuleChanges measureAiReplaceRuleChanges(
       measure(alternate, match);
     }
   }
-  edits.sort((a, b) => a.start.compareTo(b.start));
-  final untouched = _remaining(text, focus, edits, includeReplacement: false);
-  var leavesStandaloneLine = false;
-  var losesInlineProse = false;
-  for (final (:range, :standalone) in lines) {
-    final remaining = _remaining(text, range, edits);
-    if (standalone) {
-      leavesStandaloneLine |= remaining.isNotEmpty;
-    } else {
-      losesInlineProse |= !_prose.hasMatch(remaining);
-    }
-  }
-  return (
-    count: count,
-    removed: removed,
-    touchesSelection:
-        focus.start < focus.end &&
-        untouched != text.substring(focus.start, focus.end),
-    touchesIllustration: touchesIllustration,
-    selectionStartAfter: selectionStartAfter,
-    selectionLeftovers: untouched,
-    rewritesSelection:
-        untouched.isEmpty && _remaining(text, focus, edits).isNotEmpty,
-    leavesStandaloneLine: leavesStandaloneLine,
-    losesInlineProse: losesInlineProse,
-    excerpt: excerpt,
-    removedRanges: [
-      for (final edit in edits)
-        if (edit.start < edit.end &&
-            edit.start < excerpt.end &&
-            edit.end > excerpt.start)
-          (
-            start: math.max(edit.start, excerpt.start),
-            end: math.min(edit.end, excerpt.end),
-          ),
-    ],
-  );
+  return (count: count, removed: removed);
 }
 
 bool _overlaps(Match a, Match b) =>

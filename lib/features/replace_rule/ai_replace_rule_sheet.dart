@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_book.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_generator.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_matches.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -105,6 +107,7 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
   final _checked = <int>{};
   final _savePreview = ReplaceRulePreview();
   int? _expanded;
+  static final _han = RegExp(r'\p{Script=Han}', unicode: true);
 
   @override
   void initState() {
@@ -131,10 +134,12 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
       });
     } catch (error) {
       if (!mounted || widget.cancelToken.isCancelled) return;
+      // 共用服務的中文原因後面可能附服務商原始回覆。
+      final reason = error is AiServiceException
+          ? error.message.split('：').first
+          : '';
       setState(
-        () => _error = error is AiServiceException
-            ? error.message
-            : '無法完成規則分析，請再試一次',
+        () => _error = _han.hasMatch(reason) ? reason : '無法完成規則分析，請再試一次',
       );
     }
   }
@@ -204,7 +209,7 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
           GroupedSection(
             margin: EdgeInsets.zero,
             children: [
-              GroupedRow(title: error ?? '正在分析本章…', showChevron: false),
+              GroupedRow(title: error ?? '正在分析替換規則…', showChevron: false),
               if (error == null)
                 GroupedRow(
                   title: '取消',
@@ -238,6 +243,8 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
                     removed: result.suggestions[i].beforeRemoved,
                   ),
                   _previewText(context, '替換後', result.suggestions[i].after),
+                  if (result.suggestions[i].bookReview case final book?)
+                    ..._removedContent(book),
                 ],
               ],
               for (final failure in result.failures)
@@ -256,11 +263,17 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
     AiReplaceRuleSuggestion suggestion,
   ) {
     final warning = suggestion.warning;
+    final book = suggestion.bookReview;
+    final count = book == null || book.available == 1
+        ? '本章會改到 ${suggestion.changedCount} 處'
+        : book.checked == book.available
+        ? '已下載的 ${_number(book.available)} 章裡會改到 ${_number(book.changedCount)} 處，涉及 ${_number(book.changedChapters)} 章'
+        : '已檢查的 ${_number(book.checked)} 章裡會改到 ${_number(book.changedCount)} 處，涉及 ${_number(book.changedChapters)} 章';
     return GroupedRow(
       title: suggestion.rule.name,
       translateTitle: false,
-      subtitle: ['本章會改到 ${suggestion.changedCount} 處', ?warning].join('\n'),
-      maxSubtitleLines: 4,
+      subtitle: [count, ?warning].join('\n'),
+      maxSubtitleLines: 7,
       showChevron: true,
       onTap: () =>
           setState(() => _expanded = _expanded == index ? null : index),
@@ -280,6 +293,27 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
         ),
       ),
     );
+  }
+
+  String _number(int value) => NumberFormat.decimalPattern().format(value);
+
+  Iterable<Widget> _removedContent(AiReplaceRuleBookReview book) sync* {
+    if (book.removedText.isEmpty) return;
+    yield const GroupedRow(title: '會刪掉的內容', heading: true, showChevron: false);
+    for (final item in book.removedText) {
+      yield GroupedRow(
+        title: item.text,
+        translateTitle: false,
+        subtitle:
+            '${_number(item.count)} 次 · 首次出現在第 ${_number(item.firstChapter)} 章',
+        maxTitleLines: 3,
+        showChevron: false,
+      );
+    }
+    final remaining = book.distinctCount - book.removedText.length;
+    if (remaining > 0) {
+      yield GroupedRow(title: '另有 ${_number(remaining)} 種', showChevron: false);
+    }
   }
 
   Widget _previewText(

@@ -14,8 +14,10 @@ import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/features/highlight/reader_highlights.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
+import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/features/reader/chapter/reader_content_transformer.dart';
+import 'package:night_reader/features/reader/features/replace_rule/reader_ai_replace_rule_book.dart';
 import 'package:night_reader/features/reader/features/replace_rule/selection_source_text.dart';
 import 'package:night_reader/features/reader/text_view/overlay/selection_service.dart';
 import 'package:night_reader/features/reader/chapter/reader_content.dart';
@@ -361,13 +363,43 @@ class ReaderPageCoordinator {
       context,
       constraints: ReaderMenuSheet.constraintsFor(context, _host.settings),
       request: request,
-      generate: (cancelToken) async => generator.generate(
-        request,
-        cancelToken: cancelToken,
-        secrets: bookSource == null
-            ? const {}
-            : await aiRepairSecretsOf(bookSource),
-      ),
+      generate: (cancelToken) async {
+        final contentDao = _host.dependencies.readerChapterContentDao;
+        final current = (
+          number: selection.chapterIndex + 1,
+          text: source.chapter,
+        );
+        // 其他章只走本機讀取。替換用的 JavaScript 也可能發請求。
+        final localRules = source.enabledRules
+            .where(
+              (rule) => !rule.isRegex || !rule.replacement.startsWith('@js:'),
+            )
+            .toList();
+        final chapters = contentDao == null
+            ? [current]
+            : await loadAiReplaceRuleChapters(
+                book: book,
+                chapters: _host.runtime?.repository.chapters ?? const [],
+                current: current,
+                store: ReaderChapterContentStore(
+                  chapterDao: _host.dependencies.chapterDao,
+                  contentDao: contentDao,
+                ),
+                enabledRules: localRules,
+                chineseConvertType: source.chineseConvertType,
+                cancelToken: cancelToken,
+              );
+        return generator.generate(
+          request,
+          cancelToken: cancelToken,
+          secrets: bookSource == null
+              ? const {}
+              : await aiRepairSecretsOf(bookSource),
+          chapters: chapters,
+          currentChapter: current.number,
+          skippedJsRules: localRules.length != source.enabledRules.length,
+        );
+      },
       onSave: (rules) async {
         final dao = source.replaceDao;
         final inserted = await dao.transaction(
@@ -401,6 +433,7 @@ class ReaderPageCoordinator {
       String chapter,
       int selectionStart,
       int chineseConvertType,
+      List<ReplaceRule> enabledRules,
     })?
   >
   _selectionSource(
@@ -425,16 +458,16 @@ class ReaderPageCoordinator {
         selection.chapterIndex,
         selection.contentHash,
       );
+      final enabledRules = raw == null
+          ? const <ReplaceRule>[]
+          : await replaceDao.getEnabledForBook(book.name, book.origin);
       final stage = raw == null
           ? null
           : await ReaderContentTransformer.ruleStageParagraphs(
               book: book,
               chapter: chapter,
               rawContent: raw,
-              enabledRules: await replaceDao.getEnabledForBook(
-                book.name,
-                book.origin,
-              ),
+              enabledRules: enabledRules,
               chineseConvertType: chineseConvertType,
               onRuleTimedOut: runtime.repository.disableTimedOutRule,
             );
@@ -454,6 +487,7 @@ class ReaderPageCoordinator {
         chapter: stage.text,
         selectionStart: found.start,
         chineseConvertType: chineseConvertType,
+        enabledRules: enabledRules,
       );
     } catch (error, stackTrace) {
       AppLog.e('$action選字時找原文失敗', error: error, stackTrace: stackTrace);

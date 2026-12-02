@@ -820,16 +820,19 @@ class ReaderContentTransformer {
   /// 規則的正規表示式不佔畫面執行緒。有規則跑超過逾時就略過它並呼叫
   /// [onRuleTimedOut]，同 [process]：給閱讀器停用它的那一個，找到的原文才和
   /// 停用後畫面上的一致。
+  /// 已下載章節試套只需 [RuleStageText.text]，可略過選字對齊的資料。
   static Future<RuleStageText> ruleStageParagraphs({
     required Book book,
     required BookChapter chapter,
     required String rawContent,
     required List<ReplaceRule> enabledRules,
     required int chineseConvertType,
+    bool includeSelectionAlignment = true,
     void Function(ReplaceRule rule)? onRuleTimedOut,
   }) async {
     final result = await ReaderContentTransformWorker.instance.process({
       'stage': 'rules',
+      'includeSelectionAlignment': includeSelectionAlignment,
       'bookName': book.name,
       'bookOrigin': book.origin,
       'chapterTitle': chapter.title,
@@ -889,6 +892,9 @@ class ReaderContentTransformer {
       convertType: args['chineseConvertType'] as int? ?? 0,
       onRule: onRule,
     );
+    if (args['includeSelectionAlignment'] == false) {
+      return (text: text, paragraphs: [], spans: [], markers: []);
+    }
     // 換行統一成 \n 之後的每個位置在 [text] 裡的位置（\r\n 算一個換行）。
     final normalizedAt = <int>[];
     for (var i = 0; i < text.length; i += 1) {
