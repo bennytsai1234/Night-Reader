@@ -76,4 +76,29 @@ void main() {
       }
     });
   }
+
+  // 閱讀選單上的字的規則（docs/design/appearance.md「對比」）：每個風格的
+  // 強調色都要和膠囊底色差到 45，淺色的強調色多半是中間調，不推就看不清。
+  for (final brightness in Brightness.values) {
+    for (final style in AppStyle.values) {
+      test('膠囊的字和底色至少差 ${AppLayers.minTextGap}'
+          '（${style.name}、${brightness.name}）', () {
+        final theme = buildAppTheme(style, brightness);
+        final tint = BookReadCapsule.capsuleTint(
+          theme.extension<AppChrome>()!,
+          StylePalette.ofTheme(theme),
+          brightness,
+        );
+        final text = BookReadCapsule.capsuleForeground(
+          theme.colorScheme.primary,
+          tint,
+          brightness,
+        );
+        expect(
+          (AppLayers.lightness(text) - AppLayers.lightness(tint)).abs(),
+          greaterThanOrEqualTo(AppLayers.minTextGap - 0.5),
+        );
+      });
+    }
+  }
 }
