@@ -64,10 +64,10 @@ class SelectActionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final chrome = AppChrome.of(context);
-    final selectCount = provider.selectedUrls.length;
+    final selectCount = provider.selectedSourceCount;
     final allCount = provider.sources.length;
     final visibleSelectedCount = provider.sources
-        .where((source) => provider.selectedUrls.contains(source.bookSourceUrl))
+        .where((source) => provider.isSourceSelected(source.bookSourceUrl))
         .length;
     final hiddenSelectedCount = selectCount - visibleSelectedCount;
     final hasSelection = selectCount > 0;
