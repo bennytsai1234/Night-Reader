@@ -186,6 +186,10 @@ class GlassMenuButton<T> extends StatelessWidget {
   }
 }
 
+/// 玻璃選單收起所需的時間（比開起短）：選單選了項目後，畫面要等它收完
+/// 才做會重建內容的工作，工作不疊在收起動畫上（ADR 0037 策略一）。
+const Duration glassMenuExitDuration = Duration(milliseconds: 160);
+
 class _GlassMenuRoute<T> extends PopupRoute<T> {
   _GlassMenuRoute({
     required this.anchor,
@@ -222,7 +226,7 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
   Duration get transitionDuration => AppMotion.menu;
 
   @override
-  Duration get reverseTransitionDuration => const Duration(milliseconds: 160);
+  Duration get reverseTransitionDuration => glassMenuExitDuration;
 
   @override
   Widget buildPage(

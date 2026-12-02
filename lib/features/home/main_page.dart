@@ -165,7 +165,6 @@ class _MainPageState extends State<MainPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _tabBarHidden.addListener(() => setState(() {}));
     if (_scrollToTopControllers.isNotEmpty) {
       _pageController.addListener(_scrollLeftTabsToTop);
     }
@@ -218,25 +217,27 @@ class _MainPageState extends State<MainPage>
     final outgoing = _outgoing;
     final pages = RepaintBoundary(
       key: _pagesKey,
-      child: PageView(
-        controller: _pageController,
-        physics: _tabBarHidden.value
-            ? const NeverScrollableScrollPhysics()
-            : null,
-        onPageChanged: (idx) {
-          setState(() => _currentIndex = idx);
-        },
-        children: List.generate(_destinations.length, (index) {
-          Widget page = FloatingTabBarScope(
-            hidden: _tabBarHidden,
-            child: _destinations[index].page,
-          );
-          final scroll = _scrollToTopControllers[index];
-          if (scroll != null) {
-            page = PrimaryScrollController(controller: scroll, child: page);
-          }
-          return _KeepAliveWrapper(child: page);
-        }),
+      // 分頁列收起時鎖住左右換頁；只重建這一塊，整頁不跟著重建。
+      child: ValueListenableBuilder<bool>(
+        valueListenable: _tabBarHidden,
+        builder: (context, hidden, _) => PageView(
+          controller: _pageController,
+          physics: hidden ? const NeverScrollableScrollPhysics() : null,
+          onPageChanged: (idx) {
+            setState(() => _currentIndex = idx);
+          },
+          children: List.generate(_destinations.length, (index) {
+            Widget page = FloatingTabBarScope(
+              hidden: _tabBarHidden,
+              child: _destinations[index].page,
+            );
+            final scroll = _scrollToTopControllers[index];
+            if (scroll != null) {
+              page = PrimaryScrollController(controller: scroll, child: page);
+            }
+            return _KeepAliveWrapper(child: page);
+          }),
+        ),
       ),
     );
     final page = PopScope<void>(
@@ -283,7 +284,11 @@ class _MainPageState extends State<MainPage>
               right: 0,
               bottom: 0,
               child: AnimatedBuilder(
-                animation: Listenable.merge([_pageController, _switch]),
+                animation: Listenable.merge([
+                  _pageController,
+                  _switch,
+                  _tabBarHidden,
+                ]),
                 builder: (context, _) => FloatingTabBarFade(
                   color: _fadeColor(context),
                   hidden: _tabBarHidden.value,
@@ -304,9 +309,10 @@ class _MainPageState extends State<MainPage>
                   return Positioned(
                     right: right,
                     bottom: AudiobookMiniButton.bottomOf(context),
-                    child: AudiobookMiniButton(
-                      hidden: _tabBarHidden.value,
-                      right: right,
+                    child: ValueListenableBuilder<bool>(
+                      valueListenable: _tabBarHidden,
+                      builder: (context, hidden, _) =>
+                          AudiobookMiniButton(hidden: hidden, right: right),
                     ),
                   );
                 },
@@ -314,34 +320,41 @@ class _MainPageState extends State<MainPage>
           ],
         ),
         extendBody: true,
-        bottomNavigationBar: FloatingTabBar(
-          // 換頁中頁面直接到位，膠囊改照選取的分頁用彈簧滑過去：點下去、
-          // 放開拖曳的當下就往要去的分頁滑，不等頁面準備好。返回手勢還沒
-          // 確定返回前，膠囊留在原本的分頁。
-          controller: outgoing == null ? _pageController : null,
-          currentIndex:
-              _follow == _Follow.dragging || _follow == _Follow.cancelling
-              ? _outgoingIndex
-              : _currentIndex,
-          hidden: _tabBarHidden.value,
-          items: [
-            for (final destination in _destinations)
-              FloatingTabItem(icon: destination.icon, label: destination.label),
-          ],
-          onSearch: widget.destinations == null ? _openSearch : null,
-          onTap: (index) {
-            if (_outgoing == null && _currentIndex == index) {
-              _queuedIndex = null;
-              if (DateTime.now().difference(_lastTapTime).inMilliseconds <
-                  300) {
-                _handleDoubleTap(index);
+        // 分頁列收起時只重建這一列，主頁與分頁不跟著重建。
+        bottomNavigationBar: ValueListenableBuilder<bool>(
+          valueListenable: _tabBarHidden,
+          builder: (context, hidden, _) => FloatingTabBar(
+            // 換頁中頁面直接到位，膠囊改照選取的分頁用彈簧滑過去：點下去、
+            // 放開拖曳的當下就往要去的分頁滑，不等頁面準備好。返回手勢還沒
+            // 確定返回前，膠囊留在原本的分頁。
+            controller: outgoing == null ? _pageController : null,
+            currentIndex:
+                _follow == _Follow.dragging || _follow == _Follow.cancelling
+                ? _outgoingIndex
+                : _currentIndex,
+            hidden: hidden,
+            items: [
+              for (final destination in _destinations)
+                FloatingTabItem(
+                  icon: destination.icon,
+                  label: destination.label,
+                ),
+            ],
+            onSearch: widget.destinations == null ? _openSearch : null,
+            onTap: (index) {
+              if (_outgoing == null && _currentIndex == index) {
+                _queuedIndex = null;
+                if (DateTime.now().difference(_lastTapTime).inMilliseconds <
+                    300) {
+                  _handleDoubleTap(index);
+                }
+                _lastTapTime = DateTime.now();
+                return;
               }
-              _lastTapTime = DateTime.now();
-              return;
-            }
-            _switchTo(index);
-          },
-          onSelect: _switchTo,
+              _switchTo(index);
+            },
+            onSelect: _switchTo,
+          ),
         ),
       ),
     );

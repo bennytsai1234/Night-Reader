@@ -155,10 +155,11 @@ mixin BookshelfUpdateMixin on BookshelfProviderBase {
       updates.check(book);
 
   /// 這本書是否參與下拉與啟動時的書架更新；明確對它按「檢查更新」時照查。
+  /// 書卡不畫這個欄位，長按選單打開時用 [current] 讀最新的那一本，改了
+  /// 不必通知整頁。
   Future<void> setBookCanUpdate(Book book, bool value) async {
     await bookDao.updateCanUpdate(book.bookUrl, value);
     book.canUpdate = value;
-    notifyListeners();
   }
 
   /// 明確選了這些書才檢查，所以不看 [Book.canUpdate]。
