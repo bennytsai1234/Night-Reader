@@ -172,6 +172,13 @@ class _ReaderPageState extends State<ReaderPage>
   double? _viewportWidth;
 
   /// 正文取不到時的生命週期；只有變成（或離開）取不到才通知錯誤按鈕列。
+  /// 目前章的顯示章名變了就加一（[ReaderChapterNavigationState.titles]）；
+  /// 章名在通知之後才換成套過標題規則的（排好正文時），所以畫完這一幀
+  /// 再對一次（[_scheduleSignalSync]）。
+  final ValueNotifier<int> _titleRevision = ValueNotifier(0);
+  String? _shownTitle;
+  bool _signalSyncQueued = false;
+
   final ValueNotifier<ReaderLifecycle?> _lifecycle =
       ValueNotifier<ReaderLifecycle?>(null);
 
@@ -310,6 +317,7 @@ class _ReaderPageState extends State<ReaderPage>
     _menuStatus.dispose();
     _menuInset.dispose();
     _lifecycle.dispose();
+    _titleRevision.dispose();
     _host.menu.controlsVisible.removeListener(_dismissSyncHintOnMenu);
     // 在 runtime 釋放前：存好最後的位置再上傳。
     _progressSync.dispose();
@@ -362,10 +370,37 @@ class _ReaderPageState extends State<ReaderPage>
     _remedy.drainNotice();
     _coordinator.maybeFollowTtsHighlight();
     _syncPageStructure();
-    _syncInfo();
     _syncMenuStatus();
     _syncMenuInset();
     _syncRuntimeLayout();
+    _scheduleSignalSync();
+  }
+
+  /// 頁首頁尾與章名在畫完這一幀才對（同原本整頁重建的時機）：通知當下
+  /// 畫面上是哪一章還沒更新（開書排好正文時資訊列先變 ready、目前章晚一點
+  /// 才換過去），這時讀會照上一章的章名畫骨架；排好正文才換上套過標題
+  /// 規則的章名也一樣。值沒變就不通知。
+  void _scheduleSignalSync() {
+    if (_signalSyncQueued) return;
+    _signalSyncQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _signalSyncQueued = false;
+      if (!mounted || _disposing) return;
+      _syncInfo();
+      _syncTitle();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _syncTitle() {
+    final runtime = _host.runtime;
+    final index = runtime == null
+        ? _chapterInfo.openChapterIndex
+        : _chapterInfo.currentChapterIndex(runtime);
+    final title = _chapterInfo.displayTitleAt(index);
+    if (title == _shownTitle) return;
+    _shownTitle = title;
+    _titleRevision.value++;
   }
 
   /// 排版與內容設定的重試只看 runtime 的狀態：換章、重載後再對一次，不必
@@ -461,6 +496,7 @@ class _ReaderPageState extends State<ReaderPage>
           _NoChapterYet(_chapterInfo.openChapterIndex),
       scrub: menu.scrub,
       titleFor: _chapterInfo.displayTitleAt,
+      titles: _titleRevision,
     );
 
     // 正文自己的設定：只有排版的值變了才重建；朗讀、自動翻頁與標註各自

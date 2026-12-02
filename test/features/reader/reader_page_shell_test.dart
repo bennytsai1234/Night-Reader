@@ -53,6 +53,8 @@ void main() {
     ReaderInfoTarget? loadingTarget,
     String? fontFamily,
     ReaderTtsPhase ttsPhase = ReaderTtsPhase.idle,
+    List<String> titles = const ['第一章', '第二章', '第三章'],
+    Listenable? titleChanges,
   }) async {
     showControls = 0;
     timedTtsTaps = 0;
@@ -129,7 +131,8 @@ void main() {
             chapterCount: 3,
             current: chapter,
             scrub: menu.scrub,
-            titleFor: (index) => const ['第一章', '第二章', '第三章'][index],
+            titleFor: (index) => titles[index],
+            titles: titleChanges,
           ),
           menuStatus: status,
           hideStatusBar: true,
@@ -173,6 +176,27 @@ void main() {
     );
     return scroll;
   }
+
+  testWidgets('同一章重載後換了章名，選單上的章名跟著換', (tester) async {
+    // 改標題規則或繁簡轉換時同一章重載，章號沒變、顯示章名變了。
+    final titles = ['第一章', '第二章', '第三章'];
+    final titleChanges = ValueNotifier(0);
+    addTearDown(titleChanges.dispose);
+    await pumpShell(
+      tester,
+      controlsVisible: true,
+      titles: titles,
+      titleChanges: titleChanges,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('第一章'), findsWidgets);
+
+    titles[0] = '第一章　雨夜';
+    titleChanges.value++;
+    await tester.pump();
+    expect(find.text('第一章　雨夜'), findsWidgets);
+    expect(find.text('第一章'), findsNothing);
+  });
 
   testWidgets('the info rows use the same side margin as the body text', (
     tester,

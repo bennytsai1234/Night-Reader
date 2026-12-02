@@ -862,7 +862,7 @@ class _InfoRow extends StatelessWidget {
       child: ListenableBuilder(
         listenable: Listenable.merge([
           progressListenable,
-          shell.navigation.current,
+          shell.navigation.currentTitleChanges,
         ]),
         builder: (context, _) => _buildRow(context, progressListenable?.value),
       ),

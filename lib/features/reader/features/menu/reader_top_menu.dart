@@ -144,9 +144,9 @@ class ReaderTopMenu extends StatelessWidget {
           children: [
             Expanded(
               // 只有章名聽換章（捲動途中換章不重建選單）。
-              child: ValueListenableBuilder<int>(
-                valueListenable: navigation.current,
-                builder: (context, _, _) => DragOverflowText(
+              child: ListenableBuilder(
+                listenable: navigation.currentTitleChanges,
+                builder: (context, _) => DragOverflowText(
                   child: UiText(
                     navigation.currentTitle,
                     translate: false,
