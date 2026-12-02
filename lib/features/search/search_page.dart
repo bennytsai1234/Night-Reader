@@ -208,6 +208,16 @@ class _SearchViewState extends State<SearchView> {
       before.precision == after.precision &&
       before.unfinished == after.unfinished;
 
+  /// 面板最後一次照畫面上的結果畫出的狀態。結果還在排隊時面板也停在這裡，
+  /// 工具列的數量不先於結果更新。
+  _PanelState? _shownPanel;
+
+  _PanelState _panelStateHeld(SearchProvider provider) {
+    final shown = _shownPanel;
+    if (_pendingResults != null && shown != null) return shown;
+    return _shownPanel = _panelStateOf(provider);
+  }
+
   static _PanelState _panelStateOf(SearchProvider provider) => (
     stage: provider.stage,
     unfinished: provider.isUnfinished,
@@ -245,6 +255,11 @@ class _SearchViewState extends State<SearchView> {
         _shownResults.isNotEmpty &&
         !_sameRowMeta(_rowMeta, _rowMetaOf(_provider, _shownResults));
 
+    if (!resultsChanged) {
+      // 最新的結果就是畫面上的（例如篩選回原樣）：排隊中的批次已經過時。
+      _pendingResults = null;
+    }
+    if (!metaChanged) _pendingRowMeta = null;
     if (!resultsChanged && !metaChanged) {
       // 只有在搜尋歷史那一頁整區會隨紀錄、進度與階段換內容。
       if (_shownResults.isEmpty) setState(() {});
@@ -1124,7 +1139,9 @@ class _SearchViewState extends State<SearchView> {
     final results = _shownResults;
     // 面板自己訂閱狀態、馬上換（結束搜尋時工具列要立刻出現），不必等結果
     // 批次；清單本身只在結果換上時重建。
-    final panels = <Widget>[_ResultPanels(buildPanels: _buildPanels)];
+    final panels = <Widget>[
+      _ResultPanels(buildPanels: _buildPanels, select: _panelStateHeld),
+    ];
     final padding = _bodyPadding;
     // 重排時同一本書的列（連同它的狀態與畫面上的位置）跟著書走，才能從
     // 原本的位置滑到新位置。
@@ -1267,15 +1284,18 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
 /// 結果清單最上面那組面板（篩選狀態、進度或工具列、失敗書源）自己訂閱
 /// provider；換成工具列時不必重建下面的結果列。
 class _ResultPanels extends StatelessWidget {
-  const _ResultPanels({required this.buildPanels});
+  const _ResultPanels({required this.buildPanels, required this.select});
 
   final List<Widget> Function(SearchProvider provider) buildPanels;
+
+  /// 面板要聽的狀態；結果還在排隊時停在畫面上那一批的狀態。
+  final _PanelState Function(SearchProvider provider) select;
 
   @override
   Widget build(BuildContext context) {
     final provider = context.read<SearchProvider>();
     return Selector<SearchProvider, _PanelState>(
-      selector: (_, provider) => _SearchViewState._panelStateOf(provider),
+      selector: (_, provider) => select(provider),
       shouldRebuild: (before, after) => before != after,
       builder: (context, _, _) => Column(
         mainAxisSize: MainAxisSize.min,
