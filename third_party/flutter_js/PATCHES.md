@@ -3,7 +3,7 @@
 This directory is a controlled fork of [`flutter_js` 0.8.7](https://pub.dev/packages/flutter_js/versions/0.8.7), originally published from [`abner/flutter_js`](https://github.com/abner/flutter_js).
 
 - Upstream package version: `0.8.7`
-- Local package version: `0.8.7+nightreader.8`
+- Local package version: `0.8.7+nightreader.9`
 - Upstream package archive SHA-256: `046428059ac7bef71e305dc35fc24be933b684684a43e83eab7ebd0dc407ad85`
 - License: MIT; the upstream [`LICENSE`](LICENSE) is retained unchanged.
 
@@ -127,3 +127,17 @@ Night Reader maintains this package in-tree and no longer tracks upstream.
 - The response text is the body as received: the upstream re-encoding of
   JSON bodies (`jsonEncode(json.decode(...))`), which only existed to fit the
   template literal, is gone.
+
+## Patch `nightreader.9`: a QuickJS stack limit the host stack can hold
+
+- `QuickJsRuntime2.defaultStackSize` is 512 KiB and the runtime uses it when
+  no `stackSize` is given. Upstream used 1 MiB, the same size as the stack the
+  Dart isolate and an Android pthread get; a deeply recursive rule hit the
+  operating system's guard page before QuickJS reached its own limit, and a
+  native stack overflow takes the whole app down instead of failing the rule.
+  At 512 KiB QuickJS stops first and the rule gets
+  `InternalError: stack overflow`, which its own `try`/`catch` can catch.
+- `getJavascriptRuntime()` takes `stackSize` and `memoryLimit` and hands them
+  to `QuickJsRuntime2`, so Night Reader sets these limits in one place
+  (`lib/core/engine/js/js_engine.dart`). iOS keeps using JavaScriptCore's own
+  limits.

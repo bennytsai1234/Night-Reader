@@ -66,6 +66,13 @@ class QuickJsRuntime2 extends JavascriptRuntime {
   Pointer<JSRuntime>? _rt;
   Pointer<JSContext>? _ctx;
 
+  /// QuickJS 的預設堆疊上限：512 KiB。宿主執行緒的堆疊（Dart 的 isolate 與
+  /// Android 的 pthread）只有 1 MiB，設到 1 MiB 時深遞迴還沒碰到 QuickJS
+  /// 自己的檢查就先撞穿原生堆疊，整個程序閃退；512 KiB 留一半給 Dart 與
+  /// FFI，QuickJS 深遞迴時丟出 JavaScript 接得住的 `InternalError: stack
+  /// overflow`。
+  static const int defaultStackSize = 512 * 1024;
+
   /// Max stack size for quickjs.
   int stackSize;
 
@@ -86,7 +93,7 @@ class QuickJsRuntime2 extends JavascriptRuntime {
 
   QuickJsRuntime2({
     this.moduleHandler,
-    this.stackSize = 1024 * 1024,
+    this.stackSize = defaultStackSize,
     this.timeout,
     this.memoryLimit,
     this.hostPromiseRejectionHandler,

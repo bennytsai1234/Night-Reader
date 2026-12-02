@@ -312,19 +312,7 @@ class BookDetailProvider extends ChangeNotifier {
         );
     _book = searchBook.book is Book
         ? searchBook.book as Book
-        : Book(
-            bookUrl: searchBook.book.bookUrl,
-            name: searchBook.book.name,
-            author: searchBook.book.author ?? '未知',
-            coverUrl: searchBook.book.coverUrl,
-            intro: searchBook.book.intro,
-            kind: searchBook.book.kind,
-            wordCount: searchBook.book.wordCount,
-            latestChapterTitle: searchBook.book.latestChapterTitle,
-            origin: searchBook.book.origin,
-            originName: searchBook.book.originName ?? '發現',
-            type: searchBook.book.type,
-          );
+        : _bookFromSearch(searchBook.book as SearchBook);
     _skeletonBook = _book.copyWith();
     _inUse = BooksInUse.hold(_book.bookUrl);
     _switchSub = AppEventBus()
@@ -340,6 +328,13 @@ class BookDetailProvider extends ChangeNotifier {
 
   StreamSubscription<AppEvent>? _switchSub;
   StreamSubscription<AppEvent>? _moveSub;
+
+  /// 搜尋或發現的結果轉成這頁的書：同 Legado 的 `SearchBook.toBook`，帶著
+  /// 搜尋時那一頁（詳情頁就是搜尋結果的網站），詳情不必重抓。作者、來源名
+  /// 沒有時照這頁的預設補。
+  static Book _bookFromSearch(SearchBook search) => search.toBook()
+    ..author = search.author ?? '未知'
+    ..originName = search.originName ?? '發現';
 
   /// 載入中書源換了網址：載入可能已經照舊網址讀過書源，載完再重讀一次。
   bool _reloadSourceAfterInit = false;
@@ -421,6 +416,21 @@ class BookDetailProvider extends ChangeNotifier {
     try {
       final existing = await _bookDao.getByUrl(_book.bookUrl);
       if (existing != null) {
+        // 資料庫不存搜尋時那一頁：這次帶進來的詳情頁與目錄頁要留著，不然
+        // 詳情頁就是搜尋結果的網站會再抓一次，POST 搜尋換成 GET 可能拿到
+        // 另一頁（同 Legado 的 `Book.infoHtml`）。資料庫裡那本是別的書源的
+        // （換過源）就不帶：那一頁與變數是這次搜尋的書源的。
+        if (existing.origin == _book.origin) {
+          if ((_book.infoHtml ?? '').isNotEmpty) {
+            existing.infoHtml = _book.infoHtml;
+          }
+          if ((_book.tocHtml ?? '').isNotEmpty) {
+            existing.tocHtml = _book.tocHtml;
+          }
+          if ((existing.variable ?? '').isEmpty) {
+            existing.variable = _book.variable;
+          }
+        }
         _book = existing;
       } else {
         _book.isInBookshelf = false;
