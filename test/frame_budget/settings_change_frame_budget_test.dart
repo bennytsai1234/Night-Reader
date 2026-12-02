@@ -174,6 +174,7 @@ Future<List<FrameCost>> _recordChange(
       async: 0,
       top: const [],
       dirty: const {},
+      rebuilt: 0,
       note: '點下去',
     ),
     ...costs,

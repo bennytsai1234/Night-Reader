@@ -22,7 +22,9 @@
 頁面多一排「回收記憶體」；`gcPhoneRatio` 是手機上回收比電腦慢幾倍（ADR 0029 定 2 倍），
 照它畫出換算到手機會超過一格的線。錄影時量了建字貼圖（`meta.json` 的 `glyph`，用
 `flutter test --enable-impeller --enable-vmservice` 錄、每格拍畫面時記下繪製執行緒把新字
-畫進字貼圖的時間），頁面多一排「建字貼圖」：不在主執行緒，和主執行緒那排分開看。
+畫進字貼圖的時間），頁面多一排「建字貼圖」：不在主執行緒，和主執行緒那排分開看。每格
+也記下重建了幾個元件（`meta.json` 的 `rebuilt`），頁面多一排「重建元件數」；舊的錄影
+沒有這個欄位，不畫那一排。
 
 需要 ffmpeg、numpy 與 Pillow。量測與資料組裝可以用 `python
 tool/frame_viewer/build_test.py` 單獨測（只用標準函式庫）。
@@ -88,6 +90,7 @@ def data_entry(meta, rows):
         'gcNew': meta.get('gcNew', [])[:n],
         'gcOld': meta.get('gcOld', [])[:n],
         'glyph': meta.get('glyph', [])[:n],
+        'rebuilt': meta.get('rebuilt', [])[:n],
         'frames': rows,
     }
 

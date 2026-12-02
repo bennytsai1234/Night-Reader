@@ -7,15 +7,21 @@
 #
 # 把 <改前的提交> 開在暫時的 worktree，和目前的工作目錄（含還沒 commit 的改動）各跑一次，
 # 印出一張 Markdown 表：每個情境動畫在動的時候，排版切片照實算後還超過上限（電腦 4.2ms）
-# 的幀數（ADR 0036），和整段所有幀的主執行緒時間合計（宣稱某件工作離開
-# 主執行緒時看這欄）。點下去的那一幀與預留停頓不算進幀數；最大一幀降了但還超過，一樣是
-# 掉幀，表上不列。表可以直接貼進 commit message。測試檔路徑相對於 repo 根目錄；改前沒有的
+# 的幀數（ADR 0036）、主執行緒時間合計、最忙一幀（judged）、重建元件數（合計／單幀最多），
+# FRAME_GC=1 時再加上動畫中舊生區回收停頓次數。點下去的那一幀與預留停頓不算進幀數；
+# 最大一幀降了但還超過，一樣是掉幀，表上不列。重建元件數和舊生區回收停頓跟機器快慢
+# 無關：動畫自己的 AnimatedBuilder 每幀一～十幾個是預期，上百個才是動畫中在重建整頁
+# 或整組內容。表可以直接貼進 commit message。測試檔路徑相對於 repo 根目錄；改前沒有的
 # 測試檔只跑改後，改前的量測工具還不會印這個數字時那一格是「—」。測試沒有全過就停下來，
 # 不印表。
 #
+# 第一次量測時（Linux）測試會讀 CPU 的頻率上限與加速，受限時印一行 FRAME_ENV；這裡
+# 從兩邊的 log 取出來印在表上方。改前的版本還不會印時，開跑前用 shell 讀一次系統的
+# 同一組檔案寫進輸出資料夾，summarize 事後重印也從那裡取，不重讀 /sys。
+#
 # 只跑一次：數字有疑問時，打開完整輸出看那幾幀落在哪一段、在做什麼工作，不重跑。
 # 要證明某個掉幀修好了（同一份程式這次 4 幀、下次 0 幀的那種），用 FRAME_REPEAT=N
-# 改前改後輪流各跑 N 次，表上每一格列出每一次的幀數。
+# 改前改後輪流各跑 N 次，表上每一格列出每一次的數字。
 #
 # - 全機同時只跑一個量測：別的 session 正在用這支指令時排隊等它結束。電腦上還有其他
 #   flutter_tester 在跑（別人直接跑 flutter test）時只提醒，數字可能偏高；不結束任何程序。
@@ -32,12 +38,14 @@
 set -euo pipefail
 
 # 從 describeFrames 的摘要（「<情境>：N 幀，…，主執行緒合計 Tms」與下一行「  動畫中…
-# （排版切片照實算後 K 幀）…」）收集兩邊的 K 與 T，印成對照表。改前的量測工具把測試的
-# 資料庫開在主執行緒、印的是「扣掉資料庫、排版切片照實算後 K 幀」，一樣讀得懂。
+# （排版切片照實算後 K 幀）、最忙一幀（judged）Jms、重建元件合計 R 個、最多 M 個…」）
+# 收集兩邊的 K、T、J、R／M 與舊生區回收停頓次數，印成對照表。改前的量測工具把測試的
+# 資料庫開在主執行緒、印的是「扣掉資料庫、排版切片照實算後 K 幀」，一樣讀得懂；還沒印的
+# 欄位是「—」。
 summarize() {
-  local dir=$1 logs=() side log i
+  local dir=$1 logs=() side log i fallback=""
   # 改前沒有這些測試檔時只有改後的 log；一份都沒有時 awk 會改讀標準輸入，先擋下來。
-  # 同一邊跑了好幾次（FRAME_REPEAT）時照次序排，每一格照次序列出每一次的幀數。
+  # 同一邊跑了好幾次（FRAME_REPEAT）時照次序排，每一格照次序列出每一次的數字。
   for side in base head; do
     for ((i = 1; ; i++)); do
       log="$dir/$side.log"
@@ -50,13 +58,24 @@ summarize() {
     echo "$dir 裡沒有 base.log 或 head.log" >&2
     return 1
   fi
-  LC_ALL=C awk '
-    function cell(side, label) { return (side, label) in over ? over[side, label] : "—" }
-    function record(side, label, value) {
-      over[side, label] = (side, label) in over ? over[side, label] "、" value : value
+  # 舊版改前印不出 FRAME_ENV 時，用開跑前讀好的一份補在表上方。
+  if [ -f "$dir/frame-env" ]; then
+    fallback=$(cat "$dir/frame-env")
+  fi
+  LC_ALL=C awk -v base_env="$fallback" '
+    function cell(side, label) { if ((side, label) in over) return over[side, label]; return "—" }
+    function put(side, label, value) {
+      if ((side, label) in over) over[side, label] = over[side, label] "、" value; else over[side, label] = value
     }
-    function sumCell(side, label) { return (side, label) in sum ? sum[side, label] : "—" }
+    function sumCell(side, label) { if ((side, label) in sum) return sum[side, label]; return "—" }
+    function peakCell(side, label) { if ((side, label) in peak) return peak[side, label]; return "—" }
+    function rebuiltCell(side, label) { if ((side, label) in rebuilt) return rebuilt[side, label]; return "—" }
+    function oldGcCell(side, label) { if ((side, label) in oldgc) return oldgc[side, label]; return "—" }
     FNR == 1 { side = FILENAME ~ /\/base(-[0-9]+)?\.log$/ ? "base" : "head"; split("", occ); label = "" }
+    /^FRAME_ENV / {
+      if (!(side in env)) env[side] = $0
+      next
+    }
     match($0, /：[0-9]+ 幀，中位數 [0-9.]+ms，最大 [0-9.]+ms，/) {
       label = substr($0, 1, RSTART - 1)
       # 同一次輸出裡同名的情境（例如來回兩次「發現→書架」）照出現順序分開。
@@ -65,25 +84,57 @@ summarize() {
       if (match($0, /主執行緒合計 [0-9.]+ms/)) {
         t = substr($0, RSTART, RLENGTH)
         gsub(/[^0-9.]+/, "", t)
-        sum[side, label] = (side, label) in sum ? sum[side, label] "、" t : t
+        if ((side, label) in sum) sum[side, label] = sum[side, label] "、" t; else sum[side, label] = t
       }
       next
     }
     label != "" && match($0, /排版切片照實算後 [0-9]+ 幀/) {
-      rest = substr($0, RSTART, RLENGTH)
-      gsub(/[^0-9]+/, "", rest)
-      record(side, label, rest)
-      label = ""
+      v = substr($0, RSTART, RLENGTH)
+      gsub(/[^0-9]+/, "", v)
+      put(side, label, v)
+    }
+    label != "" && match($0, /最忙一幀（judged）[0-9.]+ms/) {
+      v = substr($0, RSTART, RLENGTH)
+      gsub(/[^0-9.]+/, "", v)
+      if ((side, label) in peak) peak[side, label] = peak[side, label] "、" v; else peak[side, label] = v
+    }
+    label != "" && match($0, /重建元件合計 [0-9]+ 個、最多 [0-9]+ 個/) {
+      s = substr($0, RSTART, RLENGTH)
+      total = s
+      sub(/^重建元件合計 /, "", total)
+      sub(/ 個、最多.*/, "", total)
+      most = s
+      sub(/^.*最多 /, "", most)
+      sub(/ 個$/, "", most)
+      v = total "／" most
+      if ((side, label) in rebuilt) rebuilt[side, label] = rebuilt[side, label] "、" v; else rebuilt[side, label] = v
+    }
+    label != "" && match($0, /動畫中舊生區回收停頓 [0-9]+ 次/) {
+      v = substr($0, RSTART, RLENGTH)
+      gsub(/[^0-9]+/, "", v)
+      if ((side, label) in oldgc) oldgc[side, label] = oldgc[side, label] "、" v; else oldgc[side, label] = v
+      gcColumn = 1
     }
     # 整段沒有動畫在動的幀時，摘要只印「0 幀」。
-    label != "" && /^  動畫中（不含點下去後的第 0 幀） 0 幀；/ { record(side, label, 0); label = "" }
+    label != "" && /^  動畫中（不含點下去後的第 0 幀） 0 幀；/ { put(side, label, 0) }
     END {
       if (!count) { print "輸出裡沒有 describeFrames 的摘要行" > "/dev/stderr"; exit 1 }
-      print "| 情境 | 動畫中超過 4.2ms 的幀 改前 → 改後 | 主執行緒合計（ms）改前 → 改後 |"
-      print "|---|---|---|"
+      if (!("base" in env) && base_env != "") env["base"] = base_env
+      if ("base" in env) print "改前 " env["base"]
+      if ("head" in env) print "改後 " env["head"]
+      header = "| 情境 | 動畫中超過 4.2ms 的幀（判定） 改前 → 改後 | 主執行緒合計（ms） 改前 → 改後 | 動畫中最忙一幀（judged，ms） 改前 → 改後 | 動畫中重建元件數（合計／單幀最多） 改前 → 改後 |"
+      separator = "|---|---|---|---|---|"
+      if (gcColumn) {
+        header = header " 動畫中舊生區回收停頓（次） 改前 → 改後 |"
+        separator = separator "---|"
+      }
+      print header
+      print separator
       for (i = 1; i <= count; i++) {
         l = order[i]
-        printf "| %s | %s → %s | %s → %s |\n", l, cell("base", l), cell("head", l), sumCell("base", l), sumCell("head", l)
+        row = sprintf("| %s | %s → %s | %s → %s | %s → %s | %s → %s |", l, cell("base", l), cell("head", l), sumCell("base", l), sumCell("head", l), peakCell("base", l), peakCell("head", l), rebuiltCell("base", l), rebuiltCell("head", l))
+        if (gcColumn) row = row sprintf(" %s → %s |", oldGcCell("base", l), oldGcCell("head", l))
+        print row
       }
     }
   ' "${logs[@]}"
@@ -95,7 +146,7 @@ if [ "${1:-}" = summarize ]; then
 fi
 
 if [ $# -lt 2 ]; then
-  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
 fi
 ref=$1
@@ -109,6 +160,57 @@ tmp=${TMPDIR:-/tmp}
 lock="$tmp/night-reader-frame-budget.lock"
 out=$(mktemp -d "$tmp/nr-frame-budget-XXXXXX")
 base="$out/base"
+
+# 改前的版本還不會印 FRAME_ENV 時，開跑前讀一次機器的頻率上限與加速（只讀，
+# 不改系統設定），寫進輸出資料夾；summarize 事後從這裡補在表上方，不重讀。
+frame_env_line() {
+  local best_num=0 best_den=0 best_ratio=0 online part from to cpu file den num boost="" parts=()
+  online=$(cat /sys/devices/system/cpu/online 2>/dev/null || true)
+  for part in ${online//,/ }; do
+    from=${part%-*}
+    to=${part#*-}
+    if [ "$to" = "$part" ]; then to=$from; fi
+    case $from$to in '' | *[!0-9]*) continue ;; esac
+    for ((cpu = from; cpu <= to; cpu++)); do
+      file="/sys/devices/system/cpu/cpu$cpu/cpufreq/scaling_max_freq"
+      [ -r "$file" ] || continue
+      den="${file%/scaling_max_freq}/cpuinfo_max_freq"
+      [ -r "$den" ] || continue
+      num=$(cat "$file" 2>/dev/null) || continue
+      den=$(cat "$den" 2>/dev/null) || continue
+      [ -n "$num" ] && [ -n "$den" ] && [ "$den" -gt 0 ] || continue
+      if [ $((num * 1000000 / den)) -gt "$best_ratio" ]; then
+        best_ratio=$((num * 1000000 / den))
+        best_num=$num
+        best_den=$den
+      fi
+    done
+  done
+  if [ -r /sys/devices/system/cpu/cpufreq/boost ]; then
+    boost=$(cat /sys/devices/system/cpu/cpufreq/boost 2>/dev/null)
+  fi
+  local limited=0
+  if [ "$best_den" -gt 0 ] && [ "$best_num" -lt "$best_den" ]; then
+    parts+=("頻率上限 ${best_num}／${best_den}（$((best_num * 100 / best_den))%）")
+    limited=1
+  fi
+  case $boost in
+    0)
+      parts+=("加速關閉")
+      limited=1
+      ;;
+    1)
+      if [ "$limited" -eq 1 ]; then
+        parts+=("加速開啟")
+      fi
+      ;;
+  esac
+  # 頻率有上限或加速關閉才印；只有加速開啟不是受限。
+  [ "$limited" -eq 1 ] || return 0
+  local IFS='、'
+  echo "FRAME_ENV ${parts[*]}：超過 4.2ms 的幀數會偏高，只比同一時段的改前改後"
+}
+frame_env_line > "$out/frame-env"
 
 # 清理在 set -e 底下也要每一步都做到：worktree 刪不掉時照樣放掉鎖。
 cleanup() {

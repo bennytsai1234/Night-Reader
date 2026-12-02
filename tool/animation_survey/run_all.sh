@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # 依序錄每一區（淺色、深色），每區錄完就做成儀表板頁、刪掉原始畫面。
 # 用法：bash tool/animation_survey/run_all.sh [區 ...]（預設全部）
+# 量字貼圖：SURVEY_GLYPH=1 SURVEY_ONLY=<一個鍵> bash tool/animation_survey/run_all.sh <區>
+# （字貼圖整個程序共用，一次只量一個鍵；不和 FRAME_GC=1 一起開）。
 # 錄影與頁面放在 NR_SURVEY_ROOT（沒設時 Windows 有 D 槽用 D:/nr-survey，其餘用系統暫存區的
 # night-reader-survey）；每區做頁面時順便找收尾跳變與過程跳變（`jumps.py`），印出 JUMP 開頭的行；一段錄影約 80MB，錄完一區就只留頁面。
 set -u -o pipefail
@@ -25,6 +27,22 @@ export TEMP="$tmp" TMP="$tmp" TMPDIR="$tmp"
 python=$(command -v python || command -v python3)
 echo "錄影與頁面放在 $root"
 unset SURVEY_DRY
+# 量字貼圖要 Impeller 與 VM service，而且一次只能量一個鍵：字貼圖整個程序
+# 共用，同一程序前面畫過的字，後面再量就沒有新字。
+glyph_flags=()
+if [ "${SURVEY_GLYPH:-}" = 1 ]; then
+  if [ "${FRAME_GC:-}" = 1 ]; then
+    echo "SURVEY_GLYPH=1 不能和 FRAME_GC=1 一起開：兩者都要改時間軸的設定" >&2
+    exit 2
+  fi
+  case "${SURVEY_ONLY:-}" in
+    '' | *,*)
+      echo "SURVEY_GLYPH=1 要同時給 SURVEY_ONLY 只有一個鍵（例如 SURVEY_ONLY=shelf18）" >&2
+      exit 2
+      ;;
+  esac
+  glyph_flags=(--enable-impeller --enable-vmservice)
+fi
 mkdir -p "$root/tmp" "$root/logs"
 areas=("$@")
 [ ${#areas[@]} -eq 0 ] && areas=(tabs launch launch2 shelf book reader search explore download sources mine mine2)
@@ -37,9 +55,10 @@ for area in "${areas[@]}"; do
   for mode in light dark; do
     echo "AREA $i/$total $area $mode 開始 $(date +%H:%M:%S)"
     SURVEY_MODE=$mode flutter test --run-skipped -t animation_survey \
+      ${glyph_flags[@]+"${glyph_flags[@]}"} \
       "test/animation_survey/${area}_survey_test.dart" -r expanded --timeout 30m > "$root/logs/$area-$mode.log" 2>&1
     status=$?
-    grep -E "^SURVEY|Some tests failed|EXCEPTION|Expected:|Test failed" "$root/logs/$area-$mode.log"
+    grep -E "^SURVEY|^FRAME_ENV|Some tests failed|EXCEPTION|Expected:|Test failed" "$root/logs/$area-$mode.log"
     echo "AREA $i/$total $area $mode 結束 exit=$status $(date +%H:%M:%S)"
     [ "$status" -eq 0 ] || failed+=("$area $mode 錄影")
   done
