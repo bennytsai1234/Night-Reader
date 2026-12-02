@@ -741,7 +741,13 @@ class _MainPageState extends State<MainPage>
       _lastBackPressedAt = now;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: UiText('再按一次退出')));
+        // 提示和連按的時限一樣長：提示收起之後再按，從頭算。
+        ..showSnackBar(
+          const SnackBar(
+            content: UiText('再按一次退出'),
+            duration: _exitBackInterval,
+          ),
+        );
       return;
     }
 
