@@ -751,17 +751,17 @@ class _BookDetailPageState extends State<BookDetailPage> {
         AppSheetAction(
           label: '從目前章節起下載到結尾',
           value: 'from_current',
-          icon: Icons.playlist_add_outlined,
+          icon: Icons.vertical_align_bottom_outlined,
         ),
         AppSheetAction(
           label: '從目前章節起下載後 10 章',
           value: 'next_10',
-          icon: Icons.looks_one_outlined,
+          icon: Icons.keyboard_arrow_down_outlined,
         ),
         AppSheetAction(
           label: '從目前章節起下載後 50 章',
           value: 'next_50',
-          icon: Icons.filter_5_outlined,
+          icon: Icons.keyboard_double_arrow_down_outlined,
         ),
         // 已下載的章會跳過，所以不另放「下載全部未下載章節」。
         AppSheetAction(
