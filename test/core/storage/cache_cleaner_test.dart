@@ -105,12 +105,17 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  DateTime Function() clock = () =>
+      DateTime.now().add(const Duration(hours: 1));
+
   CacheCleaner cleaner() => CacheCleaner(
     temporaryDir: () async => temp,
     supportDir: () async => support,
     clearCoverCache: () async => coverCacheCleared++,
     hasOpenBook: () => openBook,
     hasRunningTransfer: () => runningTransfer,
+    // 測試剛寫的暫存檔不算「還在用」。
+    now: () => clock(),
   );
 
   File writeCache(String path, {String content = 'cache'}) {
@@ -203,7 +208,6 @@ void main() {
 
     for (final file in [
       cover,
-      resource,
       explore,
       metrics,
       plan,
@@ -221,6 +225,7 @@ void main() {
     expect(Directory(p.join(temp.path, 'explore')).existsSync(), isTrue);
 
     for (final file in [
+      resource,
       update,
       artwork,
       ruleFile,
@@ -310,6 +315,20 @@ void main() {
     expect(metrics.existsSync(), isTrue);
     expect(plan.existsSync(), isTrue);
     expect(cover.existsSync(), isFalse);
+  });
+
+  test('十分鐘內動過的暫存檔留著：匯出寫到一半時清除不會刪掉它', () async {
+    final export = writeCache('temp/exports/bookshelf.json');
+    final old = writeCache('temp/share_plus/old.txt');
+    old.setLastModifiedSync(DateTime.now().subtract(const Duration(hours: 1)));
+    final later = clock;
+    addTearDown(() => clock = later);
+    clock = DateTime.now;
+
+    await cleaner().clear();
+
+    expect(export.existsSync(), isTrue);
+    expect(old.existsSync(), isFalse);
   });
 
   test('背景工作或下載在跑時留著發現頁快取與書源試跑的暫存', () async {

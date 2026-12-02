@@ -11,7 +11,6 @@
 | 會清 | 存在哪 | 怎麼重建 |
 |---|---|---|
 | 封面與網路圖片快取 | 暫存資料夾 `libCachedImageData`（`cached_network_image`） | 下次顯示封面時照網址重下載；書架上已存的封面檔在 `book_assets`，不動 |
-| `memory://` 資源留下的檔案 | 支援資料夾 `resource_cache` | 下次用到時重存 |
 | 發現頁的分類快取 | 暫存資料夾 `explore`（`AppCache`） | 下次進發現頁照書源重跑 JS |
 | 閱讀排版與換行快取 | 支援資料夾 `hybrid_metrics`、`hybrid_plans` | 下次開書重新量測與換行；正文與進度不動 |
 | 一次性暫存檔 | `file_picker`、`share_plus`、`exports`、`legado_backup_zip`、`repair-export`、`comic_import`、`comic_sync`、`source_files/ArchiveTemp`、`source_file_drafts` | 各自的功能下次要用時重建；相隔一天開 App 原本也會掃掉（`TempFiles`），這裡只是不等一天 |
@@ -24,6 +23,7 @@
 - **已下載的字型**：App 資產的一部分，刪了要重新下載十幾 MB 才回復原本的版面。
 - **已下載的 App 安裝檔（`updates`）**：等著安裝的更新，刪了要重新下載；不確定讀者是不是正要裝，留著。
 - **書源規則寫的零散檔（`source_files` 下 `ArchiveTemp` 以外）**：Legado 開 App 時也不清，規則可能靠它接著做；不確定就留著（ADR 0088）。
+- **`memory://` 封面的檔案（`resource_cache`）**：書的封面可能指著這裡的檔，現在沒有流程會重存，刪了封面就讀不到。
 - **系統播放封面的暫存（`now_playing_art`）**：可能正被通知與鎖定畫面讀著，而且很小，不清。
 - **日誌、暫停中的背景工作（`paused_work`）、同步資料（`sync`）、AI 修改前的備份（`ai_repair_backups`）、設定**：都是讀者或工作狀態的資料。
 
@@ -31,7 +31,7 @@
 
 - **有書開著**（閱讀器或書籍詳情，`BooksInUse`）：閱讀器可能正在寫排版快取，這次不清「閱讀排版快取」，其他照清。
 - **有背景工作在跑或下載中**：發現頁的 JS 快取可能正被規則用到，書源試跑的草稿（`source_file_drafts`）與解壓中的暫存（`source_files/ArchiveTemp`）正在用；這三項這次留著，其他照清。其他一次性暫存與封面快取不影響正在跑的工作。
-- 進度框與分享這類動作開著時到不了「關於夜讀」，不必另外擋。
+- **一次性暫存檔裡十分鐘內動過的項目**：匯出、分享、匯入與同步會先把檔寫進暫存再接著用（書架匯出在背景寫檔時還能走到「關於夜讀」），這些留著，下次再清。
 
 ## 觸點
 
