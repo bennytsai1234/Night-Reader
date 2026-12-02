@@ -418,15 +418,18 @@ class BookDetailProvider extends ChangeNotifier {
       if (existing != null) {
         // 資料庫不存搜尋時那一頁：這次帶進來的詳情頁與目錄頁要留著，不然
         // 詳情頁就是搜尋結果的網站會再抓一次，POST 搜尋換成 GET 可能拿到
-        // 另一頁（同 Legado 的 `Book.infoHtml`）。
-        if ((_book.infoHtml ?? '').isNotEmpty) {
-          existing.infoHtml = _book.infoHtml;
-        }
-        if ((_book.tocHtml ?? '').isNotEmpty) {
-          existing.tocHtml = _book.tocHtml;
-        }
-        if ((existing.variable ?? '').isEmpty) {
-          existing.variable = _book.variable;
+        // 另一頁（同 Legado 的 `Book.infoHtml`）。資料庫裡那本是別的書源的
+        // （換過源）就不帶：那一頁與變數是這次搜尋的書源的。
+        if (existing.origin == _book.origin) {
+          if ((_book.infoHtml ?? '').isNotEmpty) {
+            existing.infoHtml = _book.infoHtml;
+          }
+          if ((_book.tocHtml ?? '').isNotEmpty) {
+            existing.tocHtml = _book.tocHtml;
+          }
+          if ((existing.variable ?? '').isEmpty) {
+            existing.variable = _book.variable;
+          }
         }
         _book = existing;
       } else {

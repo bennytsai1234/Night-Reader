@@ -91,6 +91,30 @@ void main() {
     expect(fetched.tocHtml, tocHtml);
     expect(fetched.variable, variable);
   });
+
+  test('資料庫裡同一個網址是別的書源的書時，不帶這次搜尋的那一頁', () async {
+    const other = 'https://other.example';
+    await db.bookSourceDao.upsert(
+      BookSource(bookSourceUrl: other, bookSourceName: '別的書源'),
+    );
+    await db.bookDao.upsert(
+      Book(
+        bookUrl: bookUrl,
+        origin: other,
+        originName: '別的書源',
+        name: '測試書',
+        author: '作者',
+      ),
+    );
+
+    await open();
+
+    final fetched = service.infoBooks.single;
+    expect(fetched.origin, other);
+    expect(fetched.infoHtml, isNull);
+    expect(fetched.tocHtml, isNull);
+    expect(fetched.variable, isNull);
+  });
 }
 
 /// 記下詳情向書源要的是哪一本（帶著哪一頁），目錄照給三章。
