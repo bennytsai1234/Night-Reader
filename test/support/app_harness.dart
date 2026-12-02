@@ -325,7 +325,9 @@ Future<void> seedLibrary({bool withContent = true}) async {
     chapterDao: getIt<ChapterDao>(),
     contentDao: getIt<ReaderChapterContentDao>(),
   );
-  for (final chapter in chapters.take(12)) {
+  // 整本都有正文：目錄點章、拖章節進度條與動畫調查跳到哪一章都讀得到，
+  // 不會誤點到沒有正文的章節。要缺章的情境用 [withContent] 或自己補。
+  for (final chapter in chapters) {
     await store.saveRawContent(
       book: books.first,
       chapter: chapter,
