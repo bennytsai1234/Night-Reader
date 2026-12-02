@@ -356,6 +356,18 @@ CheckIssue issueFromException({
     );
   }
 
+  // 書源程式執行太久或用掉太多記憶體（[RuleJsResourceLimitException]）：
+  // 書源隔離，不換一本書再試。不標「校驗超時」：那是網站太慢，AI 修書源
+  // 看到它會先去查網站連不連得上。
+  if (_errorChain(error).whereType<RuleJsResourceLimitException>().firstOrNull
+      case final overLimit?) {
+    return CheckIssue(
+      stage: stage,
+      message: overLimit.message,
+      health: upstreamHealth(quarantineSourceGroupTag),
+    );
+  }
+
   if (_looksLikeTimeout(normalized)) {
     return CheckIssue(
       stage: 'timeout',

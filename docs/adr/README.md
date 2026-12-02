@@ -102,7 +102,7 @@
 | [0082](0082-ai-creates-a-source-from-a-website.md) | AI 建立書源：貼網址（可填樣本書名），AI 用修書源同一套工具從空白寫出書源，整個通過校驗才加入；付費、要登入一看到就放棄；同網站已有書源先問；沒有 AI 服務不做剪貼簿；結果頁可分享 |
 | [0083](0083-cover-on-leave-and-unlock-to-open.md) | 離開時一列四選一（不蓋／蓋住畫面／蓋住並解鎖才能打開／蓋住，離開 5 分鐘後要解鎖；iPhone 模糊、Android 系統不拍縮圖，用手機的指紋、臉或密碼）；夜讀自己打開的系統畫面與關螢幕不算離開；開 App 先解鎖再進場；不同步、不進備份；不做禁止截圖 |
 | [0086](0086-add-to-bookshelf-links-are-untrusted.md) | 加入書架的連結是外來的：網址裡有規則 JS 或反斜線的不抓；網址選項只拿 `origin` 挑書源，其餘不送、存的網址不帶選項；註明的書源要和網址同主機或符合它的詳情頁網址規則，不然不抓 |
-| [0087](0087-deliberate-differences-from-legado.md) | 幾處刻意和 Legado 不同：每個書源等 20 秒；插圖先取懶載入網址；換源面板抓到目錄才列、照速度排、每次重搜；閱讀時目錄缺頁先給抓到的；回應時間只信搜尋；本地 EPUB 照常套替換規則 |
+| [0087](0087-deliberate-differences-from-legado.md) | 幾處刻意和 Legado 不同：每個書源等 20 秒；插圖先取懶載入網址；換源面板抓到目錄才列、照速度排、每次重搜；閱讀時目錄缺頁先給抓到的；回應時間只信搜尋；書源程式有時間與記憶體上限；本地 EPUB 照常套替換規則 |
 | [0088](0088-source-files-stay-in-their-own-folder.md) | 書源程式的檔案函式只碰得到暫存資料夾裡的 `source_files`（Legado 放行到上一層，夜讀那裡是設定與資料庫）；`downloadFile` 的 type 不准帶路徑；書源叫出的網頁只開 http、https，Android 關掉讀手機檔案 |
 | [0089](0089-sources-keep-to-their-own-data-and-off-the-home-network.md) | 規則 JS 的 `cache.*` 碰不到書源的登入資料、書源變數與 jsLib（書源自己存的 `v_token` 照 Legado），`java.put` 各書源分開，備份格式不變、不加密；書源網址在本機或區域網路的才連得到區域網路，其他書源每個出口在連線那一層查過位址才連，被擋的寫原因、不重試 |
 | [0093](0093-hand-book-and-text-to-the-app.md) | 把書和文字交給夜讀的三個入口都在既有流程上接：書架貼書的網址照 ADR 0086 找書源、區域網路不碰；TXT、EPUB、書源 JSON 用夜讀開啟走現有匯入；分享或選字的第一行最多 100 字帶進搜尋（選字用夜讀自己的 MIME，網址也照搜） |
