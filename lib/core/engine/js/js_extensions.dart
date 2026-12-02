@@ -107,7 +107,7 @@ class JsExtensions extends JsExtensionsBase {
         final scopedKey = source!.ruleVariableCacheKey(key);
         final cached = cacheManager.getFromMemory(scopedKey);
         if (cached != null && cached.toString().isNotEmpty) {
-          return cached.toString();
+          return _read(cached.toString())!;
         }
       }
       final value = sharedScopeOfSource[key];
@@ -482,7 +482,7 @@ class JsExtensions extends JsExtensionsBase {
 
     onBlocking('sourceGet', (key) {
       if (source == null) return '';
-      return cached(source!.ruleVariableCacheKey(key)) ?? '';
+      return _read(cached(source!.ruleVariableCacheKey(key))) ?? '';
     });
 
     // 沒存過時是 null（同 Legado 的 `String?`）：書源常寫
@@ -528,9 +528,9 @@ class JsExtensions extends JsExtensionsBase {
   static String sourceRuleVariable(BaseSource source, String key) {
     final cacheKey = source.ruleVariableCacheKey(key);
     final inMemory = CacheManager().getMemoryText(cacheKey);
-    if (inMemory != null) return inMemory;
+    if (inMemory != null) return _read(inMemory)!;
     try {
-      return BlockingCall.run(cacheRead(cacheKey)) as String? ?? '';
+      return _read(BlockingCall.run(cacheRead(cacheKey)) as String?) ?? '';
     } on BlockingCallUnavailable {
       return '';
     }

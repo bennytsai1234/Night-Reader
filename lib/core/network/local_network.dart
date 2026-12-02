@@ -147,7 +147,7 @@ final class SourceTrial {
   final String? proxy;
 
   /// 這一次的工作裡，規則 JS 讀過非空的登入資料（登入資訊、登入標頭、書源
-  /// 變數、含登入標頭的書源標頭、網站的 Cookie）。
+  /// 變數、規則存的變數、含登入標頭的書源標頭、網站的 Cookie）。
   bool get credentialsRead => _credentialsRead;
   bool _credentialsRead = false;
 

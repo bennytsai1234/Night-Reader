@@ -34,12 +34,14 @@ void main() {
     final freshFile = file('file_picker/fresh.txt', age: fresh);
     final oldExport = file('exports/old.zip', age: old);
     final oldUnzipped = file('source_files/ArchiveTemp/old.txt', age: old);
+    final oldDraft = file('source_file_drafts/old.txt', age: old);
 
     await TempFiles.sweep(root: root, now: now);
 
     expect(oldFile.existsSync(), isFalse);
     expect(oldExport.existsSync(), isFalse);
     expect(oldUnzipped.existsSync(), isFalse);
+    expect(oldDraft.existsSync(), isFalse);
     expect(freshFile.existsSync(), isTrue);
     expect(Directory(p.join(root.path, 'file_picker')).existsSync(), isTrue);
     expect(Directory(p.join(root.path, 'exports')).existsSync(), isTrue);
