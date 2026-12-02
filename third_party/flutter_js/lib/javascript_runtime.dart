@@ -72,7 +72,6 @@ abstract class JavascriptRuntime {
   JavascriptRuntime init() {
     initChannelFunctions();
     _setupConsoleLog();
-    _setupSetTimeout();
     return this;
   }
 
@@ -120,47 +119,6 @@ abstract class JavascriptRuntime {
       args.removeAt(0);
       String output = args.join(' ');
       debugPrint(output);
-    });
-  }
-
-  void _setupSetTimeout() {
-    evaluate("""
-      var __NATIVE_FLUTTER_JS__setTimeoutCount = -1;
-      var __NATIVE_FLUTTER_JS__setTimeoutCallbacks = {};
-      function setTimeout(fnTimeout, timeout) {
-        // console.log('Set Timeout Called');
-        try {
-        __NATIVE_FLUTTER_JS__setTimeoutCount += 1;
-          var timeoutIndex = '' + __NATIVE_FLUTTER_JS__setTimeoutCount;
-          __NATIVE_FLUTTER_JS__setTimeoutCallbacks[timeoutIndex] =  fnTimeout;
-          ;
-          // console.log(typeof(sendMessage));
-          // console.log('BLA');
-          sendMessage('SetTimeout', JSON.stringify({ timeoutIndex, timeout}));
-            
-        } catch (e) {
-          console.error('ERROR HERE',e.message);
-        }
-      };
-      1
-    """);
-    //print('SET TIMEOUT EVAL RESULT: $setTImeoutResult');
-    onMessage('SetTimeout', (dynamic args) {
-      try {
-        int duration = args['timeout'] ?? 0;
-        String idx = args['timeoutIndex'];
-
-        Timer(Duration(milliseconds: duration), () {
-          evaluate("""
-            __NATIVE_FLUTTER_JS__setTimeoutCallbacks[$idx].call();
-            delete __NATIVE_FLUTTER_JS__setTimeoutCallbacks[$idx];
-          """);
-        });
-      } on Exception catch (e) {
-        debugPrint('Exception no setTimeout: $e');
-      } on Error catch (e) {
-        debugPrint('Erro no setTimeout: $e');
-      }
     });
   }
 

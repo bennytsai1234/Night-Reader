@@ -344,8 +344,7 @@ final _shots = <_Shot>[
     prefs: const {PreferKey.readerShowIllustrations: true},
   ),
   // 下面三段改了正文與替換規則，放最後。
-  // 選字隱藏用前後兩張，不錄短片：選字選單與隱藏後的提示沒有指定字型，
-  // 手機上是系統字型，測試裡會畫成方塊。
+  // 選字隱藏用前後兩張，不錄短片：隱藏後的提示在測試裡會畫成方塊。
   _Shot(
     'hide-before',
     steps: (t) async {

@@ -10,7 +10,7 @@ import 'package:night_reader/features/reader/text_view/overlay/selection_service
 /// （[RuleStageText.text]）原樣取出開頭到結尾那一截：跨段時段與段之間的
 /// 換行、空行原樣在裡面，新規則接在既有規則之後才比對得到（同 Legado，
 /// 規則連換行一起比對）。
-({String pattern, String paragraphs, bool crossesIllustration})?
+({String pattern, String paragraphs, bool crossesIllustration, int start})?
 selectionSourceOf(ParagraphSelection selection, RuleStageText stage) {
   final pieces = selection.pieces;
   if (pieces.isEmpty) return null;
@@ -43,6 +43,7 @@ selectionSourceOf(ParagraphSelection selection, RuleStageText stage) {
   }
   return (
     pattern: stage.text.substring(from, to),
+    start: from,
     paragraphs: paragraphs.toString(),
     crossesIllustration: stage.markers.any((at) => from! <= at && at < to!),
   );

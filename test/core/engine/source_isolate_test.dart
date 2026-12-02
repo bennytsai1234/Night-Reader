@@ -7,6 +7,8 @@ import 'package:dio/dio.dart';
 import 'package:drift/isolate.dart';
 import 'package:drift/native.dart';
 import 'package:fast_gbk/fast_gbk.dart';
+import 'package:flutter_js/flutter_js.dart'
+    show JsInterruptFlag, QuickJsRuntime2;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -19,6 +21,7 @@ import 'package:night_reader/core/engine/analyze_rule.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/engine/js/js_encode_utils.dart';
 import 'package:night_reader/core/engine/js/js_engine.dart';
+import 'package:night_reader/core/engine/js/rule_js_budget.dart';
 import 'package:night_reader/core/engine/web_book/login_wall.dart';
 import 'package:night_reader/core/network/request_log.dart';
 import 'package:night_reader/core/network/str_response.dart';
@@ -476,6 +479,45 @@ Future<String> _jsOfSourceAt(String sourceUrl, String code) =>
       }
     });
 
+/// 在書源 isolate 跑規則 JS [code]，傳回結果，或丟出的錯誤的型別與訊息。
+/// 規則的上限是每個 isolate 各自的（[RuleJsBudget]），在這段工作裡照給的
+/// 設、跑完還原；[stage] 是外面只等多久（[RuleJsBudget.limitStage]）。
+/// [interruptible] 為 false 時像 iOS 一樣停不下正在跑的 JS。
+Future<String> _evaluateJsWithLimits(
+  String code, {
+  Duration? totalLimit,
+  Duration? computeLimit,
+  int? maxWaits,
+  Duration? stage,
+  bool interruptible = true,
+  String? affinity,
+}) => _onTestServer((_) async {
+  final total = RuleJsBudget.totalLimit;
+  final compute = RuleJsBudget.computeLimit;
+  final waits = RuleJsBudget.maxWaits;
+  RuleJsBudget.totalLimit = totalLimit ?? total;
+  RuleJsBudget.computeLimit = computeLimit ?? compute;
+  RuleJsBudget.maxWaits = maxWaits ?? waits;
+  QuickJsRuntime2.interruptible = interruptible;
+  final engine = JsEngine();
+  Future<String> run() async => '${engine.evaluate(code)}';
+  try {
+    return await (stage == null ? run() : RuleJsBudget.limitStage(stage, run));
+  } catch (error) {
+    return '${error.runtimeType}: $error';
+  } finally {
+    RuleJsBudget.totalLimit = total;
+    RuleJsBudget.computeLimit = compute;
+    RuleJsBudget.maxWaits = waits;
+    QuickJsRuntime2.interruptible = true;
+    engine.dispose();
+  }
+}, affinity: affinity);
+
+/// 結束跑這段工作的書源 isolate。
+Future<void> _exitSourceIsolate(String affinity) =>
+    _onTestServer((_) async => Isolate.exit(), affinity: affinity);
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -491,12 +533,17 @@ void main() {
   var counted = 0;
   // `/flaky` 收到的請求數。
   var flaky = 0;
+  // `/concurrent/` 同時在處理的請求數與最多的時候。
+  var concurrent = 0;
+  var concurrentPeak = 0;
   final released = <String, Completer<void>>{};
   Completer<void> gate(Map<String, Completer<void>> gates, String name) =>
       gates.putIfAbsent(name, Completer<void>.new);
 
   setUpAll(() async {
     quickJsUnavailableReason();
+    // 看門狗看得勤一點，測試不用等五秒；寬限照預設，只有看門狗的測試調短。
+    SourceWorker.watchdogInterval = const Duration(milliseconds: 100);
     SharedPreferences.setMockInitialValues({});
     await GetIt.instance.reset();
     databaseIsolate = await DriftIsolate.spawn(NativeDatabase.memory);
@@ -606,6 +653,12 @@ void main() {
           request.response.write(
             'echo:${request.headers.value('x-token')}|${request.uri.query}',
           );
+        case final path when path.startsWith('/concurrent/'):
+          concurrent++;
+          if (concurrent > concurrentPeak) concurrentPeak = concurrent;
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          concurrent--;
+          request.response.write('同時');
         case final path when path.startsWith('/held/'):
           final name = path.substring('/held/'.length);
           gate(arrived, name).complete();
@@ -2077,6 +2130,146 @@ void main() {
       );
     });
   });
+
+  // #693：碰到上限只讓這條規則失敗，空出書源 isolate。
+  group('rule JavaScript limits', () {
+    test(
+      'a rule stuck waiting for a site is woken when its time is up',
+      () async {
+        final watch = Stopwatch()..start();
+        expect(
+          await _evaluateJsWithLimits(
+            'java.ajax("$baseUrl/hang"); "等到了"',
+            totalLimit: const Duration(seconds: 1),
+          ),
+          startsWith('RuleJsResourceLimitException'),
+        );
+        expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+      },
+    );
+
+    test('a rule that keeps waiting fails after too many waits', () async {
+      expect(
+        await _evaluateJsWithLimits(
+          'while (true) { java.ajax("$baseUrl/c/1"); } "停不下來"',
+          maxWaits: 3,
+        ),
+        startsWith('RuleJsResourceLimitException'),
+      );
+    });
+
+    // java.ajax 把請求失敗改成錯誤文字，碰到上限照丟：停不下 JS 的平台上
+    // 規則才不會一直跑下去。
+    test('java.ajax does not swallow a limit', () async {
+      final before = counted;
+      expect(
+        await _evaluateJsWithLimits(
+          'while (true) { java.ajax("$baseUrl/count"); } "停不下來"',
+          maxWaits: 3,
+          interruptible: false,
+        ),
+        startsWith('RuleJsResourceLimitException'),
+      );
+      expect(counted - before, 3);
+    });
+
+    test(
+      'running past what the caller waits for: a slow site is a timeout',
+      () async {
+        expect(
+          await _evaluateJsWithLimits(
+            'java.ajax("$baseUrl/hang"); "等到了"',
+            stage: const Duration(seconds: 1),
+          ),
+          startsWith('RuleJsStageTimeoutException'),
+        );
+      },
+    );
+
+    test(
+      'running past what the caller waits for: a busy program is too long',
+      () async {
+        final watch = Stopwatch()..start();
+        // 外面只等一秒：送進書源 isolate 的工作也一樣（SourceWorker.run）。
+        // 工作自己接住了規則的錯誤，這一段照樣以碰到上限失敗。
+        await expectLater(
+          RuleJsBudget.limitStage(
+            const Duration(seconds: 1),
+            () => _evaluateJsWithLimits('while (true) {} "停不下來"'),
+          ),
+          throwsA(
+            isA<RuleJsResourceLimitException>().having(
+              (e) => e.limit,
+              'limit',
+              RuleJsLimit.time,
+            ),
+          ),
+        );
+        expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+      },
+      skip: JsInterruptFlag.supported ? null : '這個平台停不下正在跑的 JS',
+    );
+
+    test('java.ajaxAll sends at most 16 requests at a time', () async {
+      concurrentPeak = 0;
+      final urls = [for (var i = 0; i < 40; i++) '"$baseUrl/concurrent/$i"'];
+      expect(
+        await _evaluateJs('java.ajaxAll([${urls.join(',')}]).length'),
+        '40',
+      );
+      expect(concurrentPeak, inInclusiveRange(2, 16));
+    });
+
+    // iOS 停不下 JS：看門狗換掉整條 worker，卡住的工作以上限失敗，排在同一條
+    // 的其他工作改送到補開的那條。
+    test('a rule that cannot be stopped loses its source isolate', () async {
+      final grace = SourceWorker.watchdogGrace;
+      SourceWorker.watchdogGrace = const Duration(milliseconds: 200);
+      addTearDown(() => SourceWorker.watchdogGrace = grace);
+      final firstName = await _isolateNameOn('watchdog');
+
+      final stuck = _evaluateJsWithLimits(
+        'while (true) {} "停不下來"',
+        computeLimit: const Duration(milliseconds: 300),
+        interruptible: false,
+        affinity: 'watchdog',
+      );
+      // 排在卡住的那條上、還沒開始跑的工作。
+      final queued = _isolateNameOn('watchdog');
+
+      await expectLater(
+        stuck,
+        throwsA(
+          isA<RuleJsResourceLimitException>().having(
+            (e) => e.limit,
+            'limit',
+            RuleJsLimit.time,
+          ),
+        ),
+      );
+      expect(await queued, firstName);
+      expect(await _isolateNameOn('watchdog'), firstName);
+    });
+
+    test('work sent to a closed channel fails at once', () async {
+      final port = ReceivePort();
+      addTearDown(port.close);
+      final channel = IsolateChannel(
+        port.sendPort,
+        onRequest: (_) async => null,
+        onNotice: (_) {},
+      )..close(const SourceWorkerExited('已結束'));
+      await expectLater(
+        channel.request('還有人嗎'),
+        throwsA(isA<SourceWorkerExited>()),
+      );
+    });
+
+    test('a source isolate that ends is replaced', () async {
+      await expectLater(_exitSourceIsolate('respawn'), throwsA(anything));
+      expect(await _isolateNameOn('respawn'), startsWith('SourceIsolate '));
+    });
+  }, skip: quickJsUnavailableReason());
 }
 
 class _Collect implements SearchModelCallback {
