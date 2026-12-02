@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:night_reader/shared/shelf_look.dart';
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/core/storage/import_text_file.dart';
 import 'package:night_reader/core/comic/comic_folder_picker.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/features/settings/sync_status_text.dart';
@@ -20,6 +21,7 @@ import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_import_flow.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
+import 'package:night_reader/features/association/association_handler_service.dart';
 import 'package:night_reader/features/bookshelf/local_book_update_prompt.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_group_sheets.dart';
@@ -97,6 +99,7 @@ enum _ShelfMenuAction {
   search,
   addLocal,
   addLocalComic,
+  addBookUrl,
   importUrl,
   importFile,
 }
@@ -529,6 +532,11 @@ class _BookshelfPageState extends State<BookshelfPage>
     ),
     GlassMenuDivider(),
     GlassMenuItem(
+      value: _ShelfMenuAction.addBookUrl,
+      label: '貼上書的網址',
+      icon: Icons.add_link_rounded,
+    ),
+    GlassMenuItem(
       value: _ShelfMenuAction.importUrl,
       label: '從網址匯入書架',
       icon: Icons.link_rounded,
@@ -570,6 +578,8 @@ class _BookshelfPageState extends State<BookshelfPage>
         await _pickLocalComic(provider);
       case _ShelfMenuAction.importFile:
         await _handleBookshelfImport(context);
+      case _ShelfMenuAction.addBookUrl:
+        await _showAddBookUrlDialog(context);
       case _ShelfMenuAction.importUrl:
         await _showImportBookshelfUrlDialog(context, provider);
       case _ShelfMenuAction.export:
@@ -845,6 +855,38 @@ class _BookshelfPageState extends State<BookshelfPage>
     messenger.showSnackBar(SnackBar(content: UiText(message)));
   }
 
+  /// 貼一本書的詳情頁網址：夜讀用對得上這個網站的書源抓詳情，找到後打開
+  /// 書籍詳情，加不加入由讀者在詳情頁決定（同外部連結，ADR 0086、0090）。
+  Future<void> _showAddBookUrlDialog(BuildContext context) async {
+    final url = await showStatefulAppAlert<String>(
+      context: context,
+      fieldTexts: const [''],
+      builder: (dialogContext, _, fields) {
+        void submit() => Navigator.of(dialogContext).pop(fields.single.text);
+        return AppAlert<bool>(
+          title: '貼上書的網址',
+          content: TextField(
+            controller: fields.single,
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.done,
+            decoration: const InputDecoration(hintText: 'https://'),
+            onSubmitted: (_) => submit(),
+          ),
+          actions: const [
+            AppAlertAction(label: '取消', value: false),
+            AppAlertAction(label: '加入', value: true, isDefault: true),
+          ],
+          onAction: (confirmed) =>
+              confirmed ? submit() : Navigator.of(dialogContext).pop(),
+        );
+      },
+    );
+    final link = url?.trim() ?? '';
+    if (link.isEmpty || !context.mounted) return;
+    await AssociationHandlerService().addBookFromPaste(context, link);
+  }
+
   Future<void> _showImportBookshelfUrlDialog(
     BuildContext context,
     BookshelfProvider provider,
@@ -899,7 +941,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     if (path == null || !context.mounted) return;
     try {
       final file = await BookshelfExchangeService.parse(
-        await File(path).readAsString(),
+        await readImportTextFile(path),
       );
       if (!context.mounted) return;
       final message = await importBookshelfFile(context, file);

@@ -6,6 +6,7 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/source/book_link_service.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 
@@ -34,6 +35,31 @@ class _Details extends BookSourceService {
     if (failing.contains(source.bookSourceUrl)) throw StateError('抓不到');
     return book.copyWith(name: '${source.bookSourceName}的書', author: '某人');
   }
+}
+
+/// 記下找書時所在的網路規則；詳情照 [_Details]。
+class _PolicyDetails extends _Details {
+  SourceNetPolicy? policy;
+
+  @override
+  Future<Book> getBookInfo(
+    BookSource source,
+    Book book, {
+    CancelToken? cancelToken,
+  }) {
+    policy = SourceNetPolicy.current;
+    return super.getBookInfo(source, book, cancelToken: cancelToken);
+  }
+}
+
+/// 抓詳情時被區域網路限制擋下。
+class _BlockedDetails extends BookSourceService {
+  @override
+  Future<Book> getBookInfo(
+    BookSource source,
+    Book book, {
+    CancelToken? cancelToken,
+  }) async => throw LocalNetworkBlockedException('192.168.1.20');
 }
 
 void main() {
@@ -97,9 +123,16 @@ void main() {
     expect(book.origin, 'https://x.example');
   });
 
-  Future<String> reason(BookLinkService links, String url) async {
+  Future<String> reason(
+    BookLinkService links,
+    String url, {
+    bool restrictToPublicNetwork = false,
+  }) async {
     try {
-      await links.findBook(url);
+      await links.findBook(
+        url,
+        restrictToPublicNetwork: restrictToPublicNetwork,
+      );
       return '';
     } on BookLinkException catch (error) {
       return error.message;
@@ -225,5 +258,36 @@ void main() {
       '《書架上的》已在書架',
     );
     expect(await reason(links, 'not a url'), '書的網址格式不對');
+  });
+
+  test('貼上的網址找書時，書源在區域網路也不放寬請求的區域網路限制', () async {
+    await sources.upsert(
+      source('http://192.168.1.20', pattern: r'https://a\.example/book/.*'),
+    );
+    final details = _PolicyDetails();
+
+    final book = await service(details)
+        .findBook('https://a.example/book/1', restrictToPublicNetwork: true);
+
+    expect(details.policy, SourceNetPolicy.publicOnlyPinned);
+    expect(book.origin, 'http://192.168.1.20');
+  });
+
+  test('轉址被區域網路限制擋下時，把原因說出來', () async {
+    await sources.upsert(source('https://a.example'));
+    final links = BookLinkService(
+      sourceDao: sources,
+      bookDao: books,
+      service: _BlockedDetails(),
+    );
+
+    expect(
+      await reason(
+        links,
+        'https://a.example/book/1',
+        restrictToPublicNetwork: true,
+      ),
+      '這個書源不能連到區域網路（192.168.1.20）',
+    );
   });
 }

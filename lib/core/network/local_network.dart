@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -18,11 +19,23 @@ import 'package:night_reader/core/utils/public_suffix.dart';
 /// 放在 `extra`（[extraKey]，轉址與 Cloudflare 重送照樣帶著），跨 isolate 的
 /// 工作與背景網頁明確帶著這個物件。以後的書源請求規則加在這裡。
 final class SourceNetPolicy {
-  const SourceNetPolicy._({required this.allowLocalNetwork, this.trial});
+  const SourceNetPolicy._({
+    required this.allowLocalNetwork,
+    this.trial,
+    this.pinned = false,
+  });
 
   /// 只連外面的網站：一般書源，以及不知道是哪個書源的請求。
   static const SourceNetPolicy publicOnly = SourceNetPolicy._(
     allowLocalNetwork: false,
+  );
+
+  /// 固定只連外面的網站：貼上的網址找書時，即使對上的是書源網址在區域
+  /// 網路的書源也不放寬，請求與每一次轉址都一樣。其他書源工作照舊看書源
+  /// 網址（[forSourceUrl]）。
+  static const SourceNetPolicy publicOnlyPinned = SourceNetPolicy._(
+    allowLocalNetwork: false,
+    pinned: true,
   );
 
   /// 哪裡都能連：書源網址在區域網路的書源，以及使用者自己操作、不是書源
@@ -45,10 +58,15 @@ final class SourceNetPolicy {
   /// AI 試跑的邊界；不是試跑是 null，請求照一般書源。
   final SourceTrial? trial;
 
+  /// 這條路固定用目前這份規則，不照書源網址重算（[publicOnlyPinned]）。
+  final bool pinned;
+
   /// 書源網址（[BaseSource.getKey]）是 [sourceUrl] 的書源；沒有書源（null）
   /// 時只連外面的網站。在 AI 試跑裡（[current] 帶著 [trial]）一律照試跑的：
-  /// 試跑的書源網址是 AI 改過的，能不能連區域網路照修之前的。
+  /// 試跑的書源網址是 AI 改過的，能不能連區域網路照修之前的。外面固定了
+  /// 規則（[pinned]）時照固定的，不因為書源網址在區域網路而放寬。
   static SourceNetPolicy forSourceUrl(String? sourceUrl) {
+    if (current case final policy? when policy.pinned) return policy;
     if (current case final policy? when policy.trial != null) return policy;
     return sourceUrl != null && isLocalNetworkSourceUrl(sourceUrl)
         ? anyNetwork
@@ -113,14 +131,16 @@ final class SourceNetPolicy {
   bool operator ==(Object other) =>
       other is SourceNetPolicy &&
       other.allowLocalNetwork == allowLocalNetwork &&
+      other.pinned == pinned &&
       other.trial == trial;
 
   @override
-  int get hashCode => Object.hash(allowLocalNetwork, trial);
+  int get hashCode => Object.hash(allowLocalNetwork, pinned, trial);
 
   @override
   String toString() =>
       'SourceNetPolicy(allowLocalNetwork: $allowLocalNetwork'
+      '${pinned ? ', pinned' : ''}'
       '${trial == null ? '' : ', trial: $trial'})';
 }
 
@@ -283,12 +303,79 @@ bool isLocalNetworkSourceUrl(String sourceUrl) {
   var host = uri.host.toLowerCase();
   if (host.endsWith('.')) host = host.substring(0, host.length - 1);
   if (host.isEmpty) return false;
-  if (InternetAddress.tryParse(host) case final address?) {
+  if (_parseIpLiteral(host) case final address?) {
     return isLocalNetworkAddress(address);
   }
   if (host == 'localhost' || host.endsWith('.localhost')) return true;
   if (!host.contains('.')) return true;
   return _localSuffixes.any(host.endsWith);
+}
+
+/// [host] 的 IP 字面值；不是 IP 字面值時 null。
+///
+/// 作業系統與瀏覽器的解析器接受比點分十進位更多的 IPv4 寫法：1 到 4 段、
+/// 每段十進位或 `0` 開頭八進位或 `0x` 開頭十六進位，最後一段可以是一個
+/// 32 位數（`127.1`、`0177.0.0.1`、`2130706433`、`0x7f.0.0.1`）。只比對
+/// 點分十進位時，這些寫法會漏掉本機與區域網路。結尾的點與外面包住的
+/// `[]`（IPv6）也照系統的寫法收。
+InternetAddress? _parseIpLiteral(String host) {
+  var text = host.trim();
+  if (text.startsWith('[') && text.endsWith(']')) {
+    text = text.substring(1, text.length - 1);
+  }
+  if (text.endsWith('.')) text = text.substring(0, text.length - 1);
+  if (text.isEmpty) return null;
+  final direct = InternetAddress.tryParse(text);
+  if (direct != null) return direct;
+  final raw = _parseIpv4Literal(text);
+  return raw == null ? null : InternetAddress.fromRawAddress(raw);
+}
+
+Uint8List? _parseIpv4Literal(String text) {
+  final parts = text.split('.');
+  if (parts.isEmpty || parts.length > 4) return null;
+  var value = 0;
+  for (var i = 0; i < parts.length; i++) {
+    final part = _parseIpv4Part(parts[i]);
+    if (part == null) return null;
+    final bytes = i == parts.length - 1 ? 4 - i : 1;
+    if (part >= 1 << (8 * bytes)) return null;
+    value = (value << (8 * bytes)) | part;
+  }
+  return Uint8List.fromList([
+    (value >> 24) & 0xff,
+    (value >> 16) & 0xff,
+    (value >> 8) & 0xff,
+    value & 0xff,
+  ]);
+}
+
+/// 一段 IPv4 數字：十進位、`0` 開頭是八進位、`0x` 開頭是十六進位，同
+/// `inet_aton`。不是這幾種寫法時 null。
+int? _parseIpv4Part(String part) {
+  if (part.isEmpty) return null;
+  var radix = 10;
+  var digits = part;
+  if (part.length > 2 && part[0] == '0' && (part[1] == 'x' || part[1] == 'X')) {
+    radix = 16;
+    digits = part.substring(2);
+  } else if (part.length > 1 && part[0] == '0') {
+    radix = 8;
+    digits = part.substring(1);
+  }
+  if (digits.isEmpty) return null;
+  for (final code in digits.codeUnits) {
+    final digit = switch (radix) {
+      8 => code >= 0x30 && code <= 0x37,
+      16 =>
+        (code >= 0x30 && code <= 0x39) ||
+            (code >= 0x41 && code <= 0x46) ||
+            (code >= 0x61 && code <= 0x66),
+      _ => code >= 0x30 && code <= 0x39,
+    };
+    if (!digit) return null;
+  }
+  return int.tryParse(digits, radix: radix);
 }
 
 const List<String> _localSuffixes = [
@@ -372,7 +459,7 @@ Future<List<InternetAddress>> publicAddressesOf(String host) async {
   final bare = host.startsWith('[') && host.endsWith(']')
       ? host.substring(1, host.length - 1)
       : host;
-  final literal = InternetAddress.tryParse(bare);
+  final literal = _parseIpLiteral(bare);
   final addresses = literal != null ? [literal] : await lookupHost(bare);
   if (addresses.isEmpty) {
     throw SocketException('Failed host lookup: \'$bare\'');
