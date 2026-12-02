@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:dio/dio.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/engine/js/rule_js_budget.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
@@ -499,7 +500,17 @@ class SearchModel {
     (Object, StackTrace)? firstError;
     final found = await Future.wait([
       for (final variant in searchKeyVariants(key))
-        _searchSource(source, variant, cancelToken: cancelToken, page: page)
+        // 書源程式也只等這麼久（[RuleJsBudget.limitStage]）：這裡不等了，
+        // 規則就不再佔著書源 isolate。
+        RuleJsBudget.limitStage(
+              const Duration(seconds: sourceWaitSeconds),
+              () => _searchSource(
+                source,
+                variant,
+                cancelToken: cancelToken,
+                page: page,
+              ),
+            )
             .timeout(const Duration(seconds: sourceWaitSeconds))
             .then<List<SearchBook>?>(
               (books) => books,
