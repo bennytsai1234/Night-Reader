@@ -15,6 +15,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/network/request_log.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/source/chapter_content_kind.dart';
 
 /// AI 修復的「解析」與「跑程式」（ADR 0054）：在書源 worker 裡跑，規則 JS
@@ -175,19 +176,24 @@ Future<String> Function(CancelToken) _parseTask(
   Set<String> secrets,
 ) => (_) async {
   final source = BookSource.fromJson(sourceJson);
+  // 書源標頭程式算出的值也遮（[collectHeaderSecrets]，ADR 0054）。
+  final hidden = {...secrets};
   String clip(String text, int length) =>
-      _clip(redactAiRepairSecrets(text, secrets), length);
-  try {
-    return switch (stage) {
-      'search' || 'explore' => await _books(source, stage, body, url, clip),
-      'info' => await _info(source, body, url, clip),
-      'toc' => await _toc(source, body, url),
-      'content' => await _content(source, body, url, clip),
-      _ => '不認得的段：$stage（要 search、explore、info、toc 或 content）',
-    };
-  } catch (error) {
-    return '解析出錯：$error';
-  }
+      _clip(redactAiRepairSecrets(text, hidden), length);
+  final text = await collectHeaderSecrets(hidden, () async {
+    try {
+      return switch (stage) {
+        'search' || 'explore' => await _books(source, stage, body, url, clip),
+        'info' => await _info(source, body, url, clip),
+        'toc' => await _toc(source, body, url),
+        'content' => await _content(source, body, url, clip),
+        _ => '不認得的段：$stage（要 search、explore、info、toc 或 content）',
+      };
+    } catch (error) {
+      return '解析出錯：$error';
+    }
+  });
+  return redactAiRepairSecrets(text, hidden);
 };
 
 /// 截短一段要給 AI 看的值（先遮秘密再截，[_clip]）。
@@ -306,6 +312,9 @@ Future<String> Function(CancelToken) _jsTask(
   Set<String> secrets,
 ) => (_) async {
   final source = BookSource.fromJson(sourceJson);
+  // 書源標頭程式算出的值也遮：規則 JS 讀得到（`source.getHeaderMap()`，
+  // [collectHeaderSecrets]，ADR 0054）。
+  final hidden = {...secrets};
   final prelude =
       'var __nrPages = ${jsonEncode({for (final MapEntry(:key, :value) in pages.entries) '$key': value})};'
       'function page(n) { return __nrPages[String(n)]; }\n';
@@ -313,24 +322,27 @@ Future<String> Function(CancelToken) _jsTask(
     responsePreview: RequestLog.diagnosisPreview,
     sentHeaders: true,
     live: true,
-    secrets: secrets,
+    secrets: hidden,
   );
-  return requests.run(() async {
-    try {
-      final value = AnalyzeRule(source: source).evalJS(prelude + code, null);
-      final text = redactAiRepairSecrets(switch (value) {
-        null => 'null',
-        final String string => string,
-        _ => _encode(value),
-      }, secrets);
-      return text.length <= _jsResultLength
-          ? '傳回：$text'
-          : '傳回（共 ${text.length} 字，只給前 $_jsResultLength 字）：'
-                '${text.substring(0, _jsResultLength)}';
-    } catch (error) {
-      return '出錯：$error';
-    }
-  });
+  return collectHeaderSecrets(
+    hidden,
+    () => requests.run(() async {
+      try {
+        final value = AnalyzeRule(source: source).evalJS(prelude + code, null);
+        final text = redactAiRepairSecrets(switch (value) {
+          null => 'null',
+          final String string => string,
+          _ => _encode(value),
+        }, hidden);
+        return text.length <= _jsResultLength
+            ? '傳回：$text'
+            : '傳回（共 ${text.length} 字，只給前 $_jsResultLength 字）：'
+                  '${text.substring(0, _jsResultLength)}';
+      } catch (error) {
+        return redactAiRepairSecrets('出錯：$error', hidden);
+      }
+    }),
+  );
 };
 
 /// 程式送出的請求最多附幾個字。

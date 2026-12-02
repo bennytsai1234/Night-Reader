@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:night_reader/core/models/source/source_cache_keys.dart';
 import 'package:night_reader/core/models/source/source_login_ui.dart';
@@ -7,6 +8,7 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/utils/cache_manager.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
 import 'package:night_reader/core/network/network_service.dart';
+import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
 
 /// BaseSource - 資源來源基礎介面
@@ -102,9 +104,9 @@ abstract class BaseSource {
 
   /// 修好套用了：草稿 [draft] 改過的變數、登入資訊與登入標頭（和開始時抄
   /// 進來的 [started] 不同、或新寫的）寫進書源 [key]（網址換了開頭時是新
-  /// 的網址），再丟掉草稿。沒改過的不寫：修復這段時間書源自己存的（開場的
-  /// 校驗與試抓、閱讀）不被開始時的舊值蓋回去。登入標頭帶的 Cookie 這時才
-  /// 併進網站存的。
+  /// 的網址），再丟掉草稿。沒改過的不寫：修復這段時間書源自己存的（閱讀時
+  /// 規則寫的）不被開始時的舊值蓋回去。登入標頭帶的 Cookie 這時才併進網站
+  /// 存的。
   static Future<void> commitDraftVariables(
     String draft,
     String key, {
@@ -141,7 +143,8 @@ abstract class BaseSource {
     await discardDraftVariables(draft);
   }
 
-  /// 丟掉草稿 [draft] 的變數、登入資訊與登入標頭。
+  /// 丟掉草稿 [draft] 的變數、登入資訊與登入標頭，與規則在草稿裡寫的檔案
+  /// （[AppStoragePaths.sourceFileDraftDir]）。
   static Future<void> discardDraftVariables(String draft) async {
     final identity = _draftIdentity(draft);
     final cache = CacheManager();
@@ -152,6 +155,13 @@ abstract class BaseSource {
       _ruleVariablePrefix(identity),
     )) {
       await cache.delete(key);
+    }
+    // 試跑寫的檔案很少，當場刪完。
+    final files = await AppStoragePaths.sourceFileDraftDir(draft);
+    try {
+      if (files.existsSync()) files.deleteSync(recursive: true);
+    } on FileSystemException catch (error) {
+      AppLog.w('草稿 $draft 的檔案沒刪掉: $error');
     }
   }
 

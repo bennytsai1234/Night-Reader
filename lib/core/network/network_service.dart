@@ -72,6 +72,26 @@ class NetworkService {
         onRequest: (options, handler) {
           options.path = NetworkUtils.toRequestUrl(options.path);
           SourceNetPolicy.stamp(options);
+          // AI 試跑時規則讀過登入資料，就不能連原本沒用到的網站（ADR
+          // 0054）。轉址的下一站是網站給的，不擋：登入資料在轉到別的網站
+          // 時已經拿掉（AppInterceptor）。
+          if (!options.extra.containsKey(
+            AppInterceptor.manualRedirectCountKey,
+          )) {
+            try {
+              SourceNetPolicy.of(options)
+                  .checkCredentialLeak(options.uri.toString());
+            } on CredentialLeakBlockedException catch (error) {
+              handler.reject(
+                DioException(
+                  requestOptions: options,
+                  error: error,
+                  message: error.message,
+                ),
+              );
+              return;
+            }
+          }
           AppInterceptor.rememberSourceCookie(options);
           handler.next(options);
         },

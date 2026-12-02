@@ -5,16 +5,20 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
+import 'package:night_reader/core/utils/public_suffix.dart';
 
 /// 書源的請求能連到哪裡（ADR 0089）。書源網址本身就在本機或區域網路的
 /// （自己架在 NAS 上的書庫）照常連得到區域網路；其他書源連本機、區域網路
 /// 與保留網段的請求一律擋下，不能拿來探測使用者家裡的路由器、NAS。
 ///
+/// AI 試跑還沒套用的書源時另外帶著試跑的邊界（[trial]，ADR 0054）：登入
+/// 資料只送往原本就用到的網站。
+///
 /// 跟著請求走：同一個 isolate 裡靠 Zone（[run]、[current]），送進 dio 的請求
 /// 放在 `extra`（[extraKey]，轉址與 Cloudflare 重送照樣帶著），跨 isolate 的
 /// 工作與背景網頁明確帶著這個物件。以後的書源請求規則加在這裡。
 final class SourceNetPolicy {
-  const SourceNetPolicy._({required this.allowLocalNetwork});
+  const SourceNetPolicy._({required this.allowLocalNetwork, this.trial});
 
   /// 只連外面的網站：一般書源，以及不知道是哪個書源的請求。
   static const SourceNetPolicy publicOnly = SourceNetPolicy._(
@@ -27,15 +31,29 @@ final class SourceNetPolicy {
     allowLocalNetwork: true,
   );
 
+  /// AI 試跑書源網址是 [sourceUrl] 的書源（修之前的那份）：能不能連區域網路
+  /// 照它，登入資料只送往 [trial] 的網站。
+  factory SourceNetPolicy.forTrial(String sourceUrl, SourceTrial trial) =>
+      SourceNetPolicy._(
+        allowLocalNetwork: isLocalNetworkSourceUrl(sourceUrl),
+        trial: trial,
+      );
+
   /// 能不能連到本機與區域網路。
   final bool allowLocalNetwork;
 
+  /// AI 試跑的邊界；不是試跑是 null，請求照一般書源。
+  final SourceTrial? trial;
+
   /// 書源網址（[BaseSource.getKey]）是 [sourceUrl] 的書源；沒有書源（null）
-  /// 時只連外面的網站。
-  static SourceNetPolicy forSourceUrl(String? sourceUrl) =>
-      sourceUrl != null && isLocalNetworkSourceUrl(sourceUrl)
-      ? anyNetwork
-      : publicOnly;
+  /// 時只連外面的網站。在 AI 試跑裡（[current] 帶著 [trial]）一律照試跑的：
+  /// 試跑的書源網址是 AI 改過的，能不能連區域網路照修之前的。
+  static SourceNetPolicy forSourceUrl(String? sourceUrl) {
+    if (current case final policy? when policy.trial != null) return policy;
+    return sourceUrl != null && isLocalNetworkSourceUrl(sourceUrl)
+        ? anyNetwork
+        : publicOnly;
+  }
 
   static final Object _zoneKey = Object();
 
@@ -64,6 +82,20 @@ final class SourceNetPolicy {
     if (current case final policy?) options.extra[extraKey] = policy;
   }
 
+  /// 送往 [url] 的請求能不能帶登入資料（登入標頭、書源與網站存的 Cookie）：
+  /// 不是試跑都能；試跑時只有原本就用到的網站能（[SourceTrial.sites]）。
+  bool sendsCredentialsTo(String url) => trial?.sites.allowsUrl(url) ?? true;
+
+  /// 試跑時規則讀過登入資料（[SourceTrial.credentialsRead]）之後，同一次
+  /// 規則執行不能再連原本沒用到的網站：讀出來的值可能夾在網址或標頭裡送走。
+  /// [url] 是那樣的網站時丟出 [CredentialLeakBlockedException]。
+  void checkCredentialLeak(String url) {
+    final trial = this.trial;
+    if (trial == null || !trial.credentialsRead) return;
+    if (trial.sites.allowsUrl(url)) return;
+    throw CredentialLeakBlockedException(CredentialSites.hostOf(url) ?? url);
+  }
+
   /// [url] 這個網址這個書源連不連得到：不准連區域網路時查它的主機的位址，
   /// 落在本機或區域網路就丟出 [LocalNetworkBlockedException]。給交給系統
   /// 元件自己連的網址用（背景網頁、有聲書的播放器）；夜讀自己的連線在連線
@@ -79,13 +111,153 @@ final class SourceNetPolicy {
 
   @override
   bool operator ==(Object other) =>
-      other is SourceNetPolicy && other.allowLocalNetwork == allowLocalNetwork;
+      other is SourceNetPolicy &&
+      other.allowLocalNetwork == allowLocalNetwork &&
+      other.trial == trial;
 
   @override
-  int get hashCode => allowLocalNetwork.hashCode;
+  int get hashCode => Object.hash(allowLocalNetwork, trial);
 
   @override
-  String toString() => 'SourceNetPolicy(allowLocalNetwork: $allowLocalNetwork)';
+  String toString() =>
+      'SourceNetPolicy(allowLocalNetwork: $allowLocalNetwork'
+      '${trial == null ? '' : ', trial: $trial'})';
+}
+
+/// AI 試跑還沒套用的書源的邊界（ADR 0054）：AI 修復、修復異常書源與 AI
+/// 建立書源拿候選書源試抓、解析、跑程式與校驗的時候。
+///
+/// - 登入資料（登入標頭、書源與網站存的 Cookie）只送往 [sites]，轉址到別的
+///   網站時拿掉；網站回的 Cookie 也只存這些網站的。
+/// - 規則 JS 改、清 Cookie 只動得到 [sites] 的。
+/// - 規則讀過登入資料（[markCredentialsRead]）之後，這一次的工作不能再連
+///   [sites] 以外的網站。
+/// - 請求的代理一律用修之前的書源標頭寫的 [proxy]，AI 加的不用。
+///
+/// 跟著 [SourceNetPolicy] 跨 isolate 走：送出時複製當下的樣子，所以「讀過」
+/// 只在同一次工作（一次校驗、一次試抓、一次跑程式）裡有效。
+final class SourceTrial {
+  SourceTrial({required this.sites, this.proxy});
+
+  /// 原本就用到的網站：修之前的書源的功能性欄位寫到的網站，建立書源是貼上
+  /// 的網址。
+  final CredentialSites sites;
+
+  /// 修之前的書源標頭寫的代理；沒有（或標頭是程式）是 null。
+  final String? proxy;
+
+  /// 這一次的工作裡，規則 JS 讀過非空的登入資料（登入資訊、登入標頭、書源
+  /// 變數、規則存的變數、含登入標頭的書源標頭、網站的 Cookie）。
+  bool get credentialsRead => _credentialsRead;
+  bool _credentialsRead = false;
+
+  /// 規則 JS 讀到了登入資料。
+  void markCredentialsRead() => _credentialsRead = true;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SourceTrial && other.sites == sites && other.proxy == proxy;
+
+  @override
+  int get hashCode => Object.hash(sites, proxy);
+
+  @override
+  String toString() => 'SourceTrial($sites)';
+}
+
+/// 一組網站（[SourceTrial.sites]）：有可註冊網域的照可註冊網域比
+/// （`www.a.com` 涵蓋 `m.a.com`，`foo.github.io` 不涵蓋 `bar.github.io`），
+/// IP 與沒有可註冊網域的（`localhost`、單段的主機名）照整個主機名比。
+final class CredentialSites {
+  CredentialSites._(this.domains, this.hosts);
+
+  /// [urls]（網址，或只有主機）的網站；讀不出主機的略過。
+  factory CredentialSites.of(Iterable<String> urls) {
+    final domains = <String>{};
+    final hosts = <String>{};
+    for (final url in urls) {
+      final host = hostOf(url);
+      if (host == null) continue;
+      hosts.add(host);
+      if (_domainOf(host) case final domain?) domains.add(domain);
+    }
+    return CredentialSites._(domains, hosts);
+  }
+
+  /// 照可註冊網域比的網站。
+  final Set<String> domains;
+
+  /// 寫到的每個主機（正規化過）；IP 與沒有可註冊網域的照這份比。
+  final Set<String> hosts;
+
+  /// [url]（網址，或只有主機）的網站在這一組裡。讀不出主機的不算。
+  bool allowsUrl(String url) {
+    final host = hostOf(url);
+    if (host == null) return false;
+    return switch (_domainOf(host)) {
+      final domain? => domains.contains(domain),
+      null => hosts.contains(host),
+    };
+  }
+
+  /// [url] 的主機，正規化成比對用的樣子：小寫、中文網域換成 punycode、
+  /// IPv6 去掉中括號並寫成標準寫法、去掉結尾的 `.`。沒有協定的當成
+  /// `http://`（`//a.com/x`、`a.com`）；讀不出主機是 null。
+  static String? hostOf(String url) {
+    var text = url.trim();
+    if (text.isEmpty) return null;
+    if (text.startsWith('//')) {
+      text = 'http:$text';
+    } else if (!text.contains('://')) {
+      text = 'http://$text';
+    }
+    final Uri? uri;
+    try {
+      uri = Uri.tryParse(NetworkUtils.toRequestUrl(text));
+    } on Object {
+      return null;
+    }
+    var host = (uri?.host ?? '').toLowerCase();
+    if (host.startsWith('[') && host.endsWith(']')) {
+      host = host.substring(1, host.length - 1);
+    }
+    while (host.endsWith('.')) {
+      host = host.substring(0, host.length - 1);
+    }
+    if (host.isEmpty) return null;
+    if (InternetAddress.tryParse(host) case final address?) {
+      return InternetAddress.fromRawAddress(address.rawAddress).address;
+    }
+    return host;
+  }
+
+  /// 照可註冊網域比的那段；IP 與沒有可註冊網域的是 null。
+  static String? _domainOf(String host) {
+    if (InternetAddress.tryParse(host) != null) return null;
+    return registrableDomain(host);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is CredentialSites &&
+      _sameSet(other.domains, domains) &&
+      _sameSet(other.hosts, hosts);
+
+  static bool _sameSet(Set<String> a, Set<String> b) =>
+      a.length == b.length && a.containsAll(b);
+
+  @override
+  int get hashCode => Object.hashAllUnordered([...domains, ...hosts]);
+
+  @override
+  String toString() => 'CredentialSites(${{...domains, ...hosts}.join(', ')})';
+}
+
+/// AI 試跑時規則讀過登入資料，接著要連原本沒用到的網站，被擋下來：寫給
+/// AI 看得懂，請求不重試。
+class CredentialLeakBlockedException extends AppException {
+  CredentialLeakBlockedException(String host)
+    : super('試跑時讀過登入資料後不能連到 $host（不是這個書源原本用到的網站）');
 }
 
 /// 書源想連本機或區域網路的位址，被擋下來：讀者看得出原因，請求不重試。

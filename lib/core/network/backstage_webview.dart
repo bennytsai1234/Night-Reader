@@ -152,6 +152,8 @@ class BackstageWebView {
   Future<Map<String, dynamic>> getStrResponse() async {
     // 給了 HTML 時網址只當基準網址，沒有載入。
     if ((html ?? '').isEmpty && (url ?? '').isNotEmpty) {
+      // AI 試跑時讀過登入資料，就不能開原本沒用到的網站（ADR 0054）。
+      netPolicy.checkCredentialLeak(url!);
       if (Uri.tryParse(url!) case final uri?) recordRequestUrl('GET', uri);
     }
     final result = await _render();
@@ -220,7 +222,12 @@ class BackstageWebView {
         // 書源網站的憑證不驗（同書源的連線，見 sourceHttpClient）。
         onSslAuthError: (error) => error.proceed(),
         onPageFinished: (String currentUrl) async {
-          if (tag case final key?) unawaited(saveCookies(key, currentUrl));
+          // AI 試跑時原本沒用到的網站的 Cookie 不存（ADR 0054）。
+          if (tag case final key?
+              when netPolicy.sendsCredentialsTo(currentUrl) &&
+                  netPolicy.sendsCredentialsTo(key)) {
+            unawaited(saveCookies(key, currentUrl));
+          }
           if (isCompleted) return;
 
           await Future.delayed(Duration(milliseconds: 1000 + delayTime));

@@ -145,6 +145,19 @@ class AppStoragePaths {
     );
   }
 
+  /// AI 試跑書源時規則寫的檔案（ADR 0054）：每份草稿
+  /// （`BaseSource.inDraftVariables`）一個資料夾，和書源檔案資料夾並列，
+  /// 試跑完連資料夾刪掉。
+  static const String sourceFileDraftsDirName = 'source_file_drafts';
+
+  /// 草稿 [draft] 的檔案資料夾（[sourceFileDraftsDirName]）。
+  static Future<Directory> sourceFileDraftDir(String draft) async {
+    _validatePathComponent(draft, argumentName: 'draft');
+    return Directory(
+      p.join((await temporaryDir()).path, sourceFileDraftsDirName, draft),
+    );
+  }
+
   /// 舊版快取另存檔案的地方，開 App 時刪掉（`DefaultData`）。
   static Future<Directory> jsCacheDir({bool ensureExists = false}) async {
     return _subdirectory(

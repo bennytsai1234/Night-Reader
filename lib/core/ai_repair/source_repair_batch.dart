@@ -12,6 +12,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/diagnostics/crash_trail.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/utils/public_suffix.dart';
 import 'package:uuid/uuid.dart';
@@ -24,6 +25,7 @@ import 'ai_repair_session.dart';
 import 'ai_repair_settings.dart';
 import 'repair_verdict.dart';
 import 'site_check.dart';
+import 'trial_boundary.dart';
 
 /// 整批修復做到哪一段。
 enum RepairStage {
@@ -635,7 +637,9 @@ class SourceRepairBatch extends ChangeNotifier {
   /// 候選書源（換了網址、套用同網站修好的規則）還沒採用：校驗時規則存的
   /// 變數、登入資訊與登入標頭寫在它自己的一份草稿
   /// （[BaseSource.inDraftVariables]，同 AI 修書源），存好了才寫回改過的，
-  /// 沒採用就丟掉。
+  /// 沒採用就丟掉；換到原本沒用到的網站時不寫回（[keepsLoginData]）。校驗
+  /// 照試跑的邊界（[trialPolicyFor]）：試探搬家的新網域不帶舊網域的登入標頭
+  /// 與 Cookie。
   Future<bool> _passes(RepairItem item, BookSource candidate) async {
     if (_halting) return false;
     final draft = const Uuid().v4();
@@ -647,7 +651,10 @@ class SourceRepairBatch extends ChangeNotifier {
       );
       final checked = await BaseSource.inDraftVariables(
         draft,
-        () => _check(candidate, _cancelToken),
+        () => SourceNetPolicy.run(
+          trialPolicyFor(item.source),
+          () => _check(candidate, _cancelToken),
+        ),
       );
       if (_halting ||
           checked == null ||
@@ -661,16 +668,19 @@ class SourceRepairBatch extends ChangeNotifier {
         item.detail = '$error';
         return false;
       }
+      final keeps = keepsLoginData(item.source, saved);
       item.source = saved;
       // 寫不回去只記下來：書源已經存好了。
-      try {
-        await BaseSource.commitDraftVariables(
-          draft,
-          saved.getKey(),
-          started: started,
-        );
-      } catch (error) {
-        AppLog.w('修復異常書源的草稿變數沒寫回書源: $error');
+      if (keeps) {
+        try {
+          await BaseSource.commitDraftVariables(
+            draft,
+            saved.getKey(),
+            started: started,
+          );
+        } catch (error) {
+          AppLog.w('修復異常書源的草稿變數沒寫回書源: $error');
+        }
       }
       return true;
     } finally {

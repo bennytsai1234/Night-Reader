@@ -11,6 +11,7 @@ import 'ai_chat_client.dart';
 import 'ai_repair_header.dart';
 import 'repair_pages.dart';
 import 'source_probe.dart';
+import 'trial_boundary.dart';
 
 /// AI 呼叫的工具（[aiRepairTools]，ADR 0054）。
 sealed class AiRepairCommand {
@@ -429,8 +430,10 @@ Map<String, dynamic> _withoutEmpty(Map<String, dynamic> json) {
 /// AI 改過的書源：規則照 AI 的，名稱與使用者自己的設定照原本的——名稱、
 /// 分組、排序、開關、權重與註解。網址只接受換開頭（[siteMovedUrl]）：網站
 /// 搬家、或只有 https、沒有 www 的那個開頭能用時。改完還是聚合源的，類型也
-/// 照原本的（ADR 0056）。規則真的改了才記新的更新時間（[rulesChanged]）。
-/// [creating]（從空白建立書源）時名稱照 AI 寫的站名，沒寫照原本的。
+/// 照原本的（ADR 0056）。標頭的代理照原本的：AI 加的拿掉、改的換回來
+/// （[withOriginalProxy]，ADR 0054）。規則真的改了才記新的更新時間
+/// （[rulesChanged]）。[creating]（從空白建立書源）時名稱照 AI 寫的站名，
+/// 沒寫照原本的。
 BookSource candidateFrom(
   BookSource original,
   Map<String, dynamic> json, {
@@ -444,6 +447,7 @@ BookSource candidateFrom(
     candidate.bookSourceType = original.bookSourceType;
   }
   candidate
+    ..header = withOriginalProxy(candidate.header, original.header)
     ..bookSourceUrl = siteMovedUrl(
       original.bookSourceUrl,
       json['bookSourceUrl'] as String?,

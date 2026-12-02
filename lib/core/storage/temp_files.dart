@@ -25,6 +25,9 @@ class TempFiles {
   /// - `comic_import`：匯入本地漫畫時先複製進來的原檔。
   /// - `comic_sync`：同步本地漫畫時下載下來、等著併進書裡的檔案。
   /// - `source_files/ArchiveTemp`：書源規則 `java.unzipFile` 解開的資料。
+  /// - `source_file_drafts`：AI 試跑書源時規則寫的檔案
+  ///   （[AppStoragePaths.sourceFileDraftsDirName]），試跑做到一半 App 被
+  ///   關掉時留下的。
   static const List<String> _sweepDirs = [
     'file_picker',
     'share_plus',
@@ -34,6 +37,7 @@ class TempFiles {
     'comic_import',
     'comic_sync',
     'source_files/ArchiveTemp',
+    AppStoragePaths.sourceFileDraftsDirName,
   ];
 
   /// 刪掉 [root] 底下 [_sweepDirs] 裡，修改時間比 `now - maxAge` 舊的項目。

@@ -13,6 +13,7 @@ import 'package:night_reader/core/network/cloudflare.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 import 'package:night_reader/core/network/interceptors/app_interceptor.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
 
 /// 網路/WebView/I/O 相關 `java.*` 方法的 Dart 側 handler。
@@ -254,15 +255,25 @@ extension JsNetworkExtensions on JsExtensions {
   String? _browse(SourceBrowseRequest request) =>
       BlockingCall.run(askUser(request)) as String?;
 
+  String? _absoluteOrNull(String? url) =>
+      url == null || url.isEmpty ? null : _absoluteUrl(url);
+
   String _absoluteUrl(String url) {
     final base = source?.getKey();
     return base == null ? url : NetworkUtils.getAbsoluteURL(base, url);
   }
 
-  /// 書源的標頭（含登入標頭）。
-  Map<String, String> _sourceHeaders() {
+  /// 書源的標頭（含登入標頭）。AI 試跑時開原本沒用到的網站 [url]，不帶登入
+  /// 標頭與 Cookie（ADR 0054）。
+  Map<String, String> _sourceHeaders({String? url}) {
     final source = this.source;
-    return source == null ? const {} : AnalyzeUrl.sourceHeaders(source);
+    if (source == null) return const {};
+    final policy = SourceNetPolicy.current;
+    if (url == null || policy == null || policy.sendsCredentialsTo(url)) {
+      return AnalyzeUrl.sourceHeaders(source);
+    }
+    return AnalyzeUrl.sourceHeaders(source, loginHeaders: false)
+      ..removeWhere((key, _) => key.toLowerCase() == 'cookie');
   }
 
   String _backstage(
@@ -280,7 +291,9 @@ extension JsNetworkExtensions on JsExtensions {
           overrideUrlRegex: overrideUrlRegex,
           tag: source?.getKey(),
           // 同 Legado：書源的標頭含登入標頭（`getHeaderMap(true)`）。
-          headerMap: _sourceHeaders(),
+          headerMap: _sourceHeaders(
+            url: _absoluteOrNull(_stringAt(payload, 1)),
+          ),
         ),
       ) as String;
     } catch (e) {

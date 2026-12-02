@@ -271,10 +271,16 @@ class BookSourceService {
   /// [editedFrom] 是編輯頁打開的那一筆：它這時已經不在了（編輯時被刪掉或
   /// 併掉）就不存（[BookSourceDao.saveEdited]）。同步搬書源不給：舊網址的
   /// 書源可能已經刪了、只剩書記著它，照樣要搬。
+  ///
+  /// 登入資訊與變數只在 [carryLoginData] 時搬，書架上的書一律搬；沒給時看
+  /// 新舊網址是不是同一個網站（[CredentialSites]：同一個可註冊網域換子網域
+  /// 算），換到別的網站不搬，讀者在新網站重新登入（ADR 0054）。書源編輯、
+  /// 同步搬書源都走這個判斷，多台手機一致。舊網址的留著，還原時用得到。
   Future<void> saveEditedSource(
     BookSource source, {
     String? previousUrl,
     String? editedFrom,
+    bool? carryLoginData,
   }) async {
     final sourceDao = getIt<BookSourceDao>();
     if (previousUrl == null || previousUrl == source.bookSourceUrl) {
@@ -290,16 +296,22 @@ class BookSourceService {
     try {
       // 下載停下之後才讀：等下載停下的期間封面可能剛存好。
       final moving = await _booksAt(books);
-      await BaseSource.moveCachedIdentity(
-        previousUrl,
-        source.getKey(),
-        otherKeys: otherSources,
-        commit: () => sourceDao.saveEdited(
-          source,
-          previousUrl: previousUrl,
-          editedFrom: editedFrom,
-        ),
+      Future<void> commit() => sourceDao.saveEdited(
+        source,
+        previousUrl: previousUrl,
+        editedFrom: editedFrom,
       );
+      if (carryLoginData ??
+          CredentialSites.of([previousUrl]).allowsUrl(source.bookSourceUrl)) {
+        await BaseSource.moveCachedIdentity(
+          previousUrl,
+          source.getKey(),
+          otherKeys: otherSources,
+          commit: commit,
+        );
+      } else {
+        await commit();
+      }
       await _moveBookFiles(moving, source.bookSourceUrl);
     } finally {
       release?.call();
