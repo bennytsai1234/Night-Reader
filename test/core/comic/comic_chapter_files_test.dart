@@ -4,7 +4,10 @@ import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
+import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:path/path.dart' as p;
+
+import '../../support/archive_fixtures.dart';
 
 /// 只有 PNG 檔頭（簽章加 IHDR）的圖，讀得出寬高就夠了。
 Uint8List png(int width, int height) {
@@ -32,6 +35,7 @@ void main() {
     Map<String, List<int>> files, {
     String name = 'chapter.cbz',
     bool stored = false,
+    Uint8List Function(Uint8List bytes)? patch,
   }) {
     final archive = Archive();
     files.forEach((name, bytes) {
@@ -40,7 +44,8 @@ void main() {
       archive.add(file);
     });
     final path = p.join(temp.path, name);
-    File(path).writeAsBytesSync(ZipEncoder().encode(archive));
+    final encoded = Uint8List.fromList(ZipEncoder().encode(archive));
+    File(path).writeAsBytesSync(patch == null ? encoded : patch(encoded));
     return path;
   }
 
@@ -163,6 +168,135 @@ void main() {
       150,
       200,
     ]);
+  });
+
+  test('解開後超過總量：這一話打不開並說出原因', () async {
+    final path = writeCbz(
+      {
+        for (var i = 0; i < 10; i += 1)
+          '${i.toString().padLeft(2, '0')}.png': noise(1024, i),
+      },
+      patch: (bytes) {
+        var patched = bytes;
+        for (var i = 0; i < 10; i += 1) {
+          patched = patchZipEntry(
+            patched,
+            '${i.toString().padLeft(2, '0')}.png',
+            uncompressedSize: 1,
+          );
+        }
+        return patched;
+      },
+    );
+    await expectLater(
+      ComicChapterFiles.open(
+        path,
+        limits: const ArchiveLimit(
+          maxTotalBytes: 3 * 1024,
+          maxEntryBytes: 2 * 1024,
+        ),
+      ),
+      throwsA(
+        isA<ArchiveLimitException>().having(
+          (error) => error.message,
+          'message',
+          allOf(contains('解開後超過'), contains('上限')),
+        ),
+      ),
+    );
+  });
+
+  test('單一張圖的表頭謊報大小：只有那張讀不出來，其他照常', () async {
+    const info = '''<?xml version="1.0" encoding="utf-8"?>
+<ComicInfo><Pages>
+  <Page Image="0" ImageWidth="11" ImageHeight="22" />
+  <Page Image="1" ImageWidth="33" ImageHeight="44" />
+</Pages></ComicInfo>''';
+    final normal = [...png(10, 20), ...noise(100, 1)];
+    // 重複的 0 壓縮後只有幾十位元組，單檔上限擋不到壓縮後大小，要等實際
+    // 解開 64 KiB 才擋（表頭另外謊報成 10）。
+    final page = [...png(10, 30), ...List.filled(64 * 1024, 0)];
+    final path = writeCbz({
+      '1.png': normal,
+      '2.png': page,
+      'ComicInfo.xml': info.codeUnits,
+    }, patch: (bytes) => patchZipEntry(bytes, '2.png', uncompressedSize: 10));
+    final chapter = await ComicChapterFiles.open(
+      path,
+      limits: const ArchiveLimit(maxTotalBytes: 1 << 20, maxEntryBytes: 1024),
+    );
+
+    expect(await chapter.read('1.png'), normal);
+    await expectLater(
+      chapter.read('2.png'),
+      throwsA(
+        isA<ArchiveLimitException>().having(
+          (error) => error.message,
+          'message',
+          allOf(contains('2.png'), contains('上限')),
+        ),
+      ),
+    );
+  });
+
+  test('原樣存著的圖整段比上限大：那張讀不出來', () async {
+    const info = '''<?xml version="1.0" encoding="utf-8"?>
+<ComicInfo><Pages>
+  <Page Image="0" ImageWidth="11" ImageHeight="22" />
+</Pages></ComicInfo>''';
+    final page = [...png(10, 30), ...noise(2048, 4)];
+    final path = writeCbz(
+      {'1.png': page, 'ComicInfo.xml': info.codeUnits},
+      stored: true,
+      patch: (bytes) => patchZipEntry(bytes, '1.png', uncompressedSize: 10),
+    );
+    final chapter = await ComicChapterFiles.open(
+      path,
+      limits: const ArchiveLimit(maxTotalBytes: 1 << 20, maxEntryBytes: 1024),
+    );
+
+    await expectLater(
+      chapter.read('1.png'),
+      throwsA(
+        isA<ArchiveLimitException>().having(
+          (error) => error.message,
+          'message',
+          allOf(contains('1.png'), contains('上限')),
+        ),
+      ),
+    );
+  });
+
+  test('symlink 項目跳過：不列進頁面，也不跟著解開', () async {
+    final path = writeCbz(
+      {'1.png': png(10, 20), '2.png': noise(2048, 1)},
+      patch: (bytes) => patchZipEntry(
+        bytes,
+        '2.png',
+        symlink: true,
+        uncompressedSize: 100 * 1024 * 1024,
+      ),
+    );
+    final chapter = await ComicChapterFiles.open(
+      path,
+      limits: const ArchiveLimit(maxTotalBytes: 1 << 20, maxEntryBytes: 1024),
+    );
+
+    expect(chapter.pages.map((page) => page.name), ['1.png']);
+    expect(await chapter.read('2.png'), isNull);
+  });
+
+  test('實測最大值 200 張 1 MiB 的 CBZ 照常列出與讀圖', () async {
+    final page = [...png(100, 200), ...noise(1 << 20, 5)];
+    final path = writeCbz({
+      for (var i = 0; i < 200; i += 1)
+        '${i.toString().padLeft(3, '0')}.png': page,
+    }, stored: true);
+    final chapter = await ComicChapterFiles.open(path);
+
+    expect(chapter.pages, hasLength(200));
+    expect(await chapter.read('000.png'), page);
+    expect(await chapter.read('199.png'), page);
   });
 
   test('章節不存在時丟出錯誤，不是 ZIP 的檔沒有圖', () async {

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 
 import 'comic_page_source.dart';
 
@@ -327,6 +328,7 @@ class ComicStripModel extends ChangeNotifier {
       if (pages.isEmpty) throw StateError('這一話沒有圖');
       result = ComicChapterReady(pages);
     } catch (error) {
+      AppLog.e('漫畫章節載入失敗（第 $chapterIndex 話）: $error', error: error);
       result = ComicChapterFailed(error);
     }
     if (_disposed) return;

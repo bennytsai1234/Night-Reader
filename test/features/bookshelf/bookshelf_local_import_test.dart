@@ -8,6 +8,7 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
@@ -85,10 +86,27 @@ void main() {
     final result = await provider.importLocalBookPaths([first, missing, third]);
 
     expect(result.added, 2);
-    expect(result.failed, ['乙']);
+    expect(result.failed, ['乙：讀寫檔案失敗']);
     final shelf = await bookDao.getInBookshelf();
     expect(shelf.map((book) => book.name), containsAll(['甲', '丙']));
     expect(shelf, hasLength(2));
+  });
+
+  test('多選匯入失敗的檔名後面帶原因', () async {
+    final path = await pick('太大.txt', '第一章 開始\n${'字' * 1000}');
+    final previous = TxtParser.debugMaxFileBytes;
+    TxtParser.debugMaxFileBytes = 1024;
+    addTearDown(() => TxtParser.debugMaxFileBytes = previous);
+
+    final result = await provider.importLocalBookPaths([path]);
+
+    expect(result.added, 0);
+    expect(result.failed.single, startsWith('太大：'));
+    expect(result.failed.single, contains('檔案太大'));
+    expect(
+      localBookImportMessage(added: result.added, failed: result.failed),
+      contains('太大：檔案太大'),
+    );
   });
 
   test('多選匯入每一本做完都回報進度，失敗的那一本也算做完', () async {
@@ -102,7 +120,7 @@ void main() {
     ], onProgress: (done, total) => progress.add((done, total)));
 
     expect(result.added, 1);
-    expect(result.failed, ['乙']);
+    expect(result.failed, ['乙：讀寫檔案失敗']);
     expect(progress, [(0, 2), (1, 2), (2, 2)]);
   });
 

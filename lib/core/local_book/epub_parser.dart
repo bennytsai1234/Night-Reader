@@ -4,7 +4,6 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:archive/archive_io.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:path/path.dart' as p;
@@ -14,6 +13,7 @@ import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/local_book_formats.dart';
 import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
+import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/utils/encoding_detect.dart';
 
 class EpubBookInfo {
@@ -60,9 +60,16 @@ class EpubParser {
       readChapterRanges(chaptersPathFor(textPath), textVersion);
 
   /// [epubPath] 書裡寫的書名；沒寫或讀不出來時是 null。
-  static Future<String?> readTitle(String epubPath) => Isolate.run(() {
+  static Future<String?> readTitle(
+    String epubPath, {
+    ArchiveLimit limits = ArchiveLimits.epub,
+  }) => Isolate.run(() {
     try {
-      return _withArchive(epubPath, (archive) => _Package.read(archive).title);
+      return _withArchive(
+        epubPath,
+        limits,
+        (archive) => _Package.read(archive).title,
+      );
     } on EpubFormatException {
       return null;
     }
@@ -76,108 +83,136 @@ class EpubParser {
   /// 時只寫卷名，和 TXT 只有一行卷名的分卷一樣。目錄太粗、一章超過
   /// [TxtParser.maxChapterChars] 字時（由 TXT 轉成的 EPUB 常只有「封面」
   /// 一條），那一章照 TXT 的章名規則再切。
-  static Future<EpubBookInfo> convert(String epubPath, String textPath) =>
-      Isolate.run(
-        () => _withArchive(epubPath, (archive) => _convert(archive, textPath)),
-      );
+  static Future<EpubBookInfo> convert(
+    String epubPath,
+    String textPath, {
+    ArchiveLimit limits = ArchiveLimits.epub,
+  }) => Isolate.run(
+    () => _withArchive(
+      epubPath,
+      limits,
+      (archive) => _convert(archive, textPath),
+    ),
+  );
 }
 
 const _brokenMessage = 'EPUB 檔案損壞或格式不對';
 
-/// 壓縮檔或 XML 壞掉（兩者都是 [FormatException]）換成給使用者看的說法。
-T _withArchive<T>(String path, T Function(_Archive archive) action) {
-  final input = InputFileStream(path);
+/// 壓縮檔或 XML 壞掉（兩者都是 [FormatException]）換成給使用者看的說法；
+/// 解開後超過上限另外講原因（#693）。
+T _withArchive<T>(
+  String path,
+  ArchiveLimit limits,
+  T Function(_Archive archive) action,
+) {
+  BoundedZipArchive? archive;
   try {
-    return action(_Archive(ZipDecoder().decodeStream(input)));
+    archive = BoundedZipArchive.open(path, limits: limits)
+      ..checkExpansion()
+      ..checkDeclaredSize();
+    return action(_Archive(archive));
+  } on ArchiveLimitException catch (error) {
+    throw EpubFormatException('EPUB 解開後超過上限：${error.message}');
   } on FormatException {
     throw EpubFormatException(_brokenMessage);
   } finally {
-    input.closeSync();
+    archive?.close();
   }
 }
 
 EpubBookInfo _convert(_Archive archive, String textPath) {
   final package = _Package.read(archive);
   final text = _EpubText(archive, package);
-  final pieces = <({String title, String text, bool isVolume})>[];
-  // 只有插圖的章（彩頁、插圖頁）不列，圖併到下一章開頭（ADR 0050）。
-  var pendingImages = '';
-  for (final range in _chapterRanges(package, text)) {
-    var content = text.range(range);
-    text.forgetBefore(range.endSpine);
-    final words = _withoutImages(content).trim();
-    if (words.isEmpty) {
-      if (content.isNotEmpty) {
-        pendingImages = pendingImages.isEmpty
-            ? content
-            : '$pendingImages\n$content';
-      }
-      // 只有卷名的分卷照樣是目錄裡的一列，正文只有卷名；圖留給下一章。
-      if (range.isVolume) {
-        pieces.add((title: range.title, text: range.title, isVolume: true));
-      }
-      continue;
-    }
-    if (pendingImages.isNotEmpty) {
-      content = '$pendingImages\n$content';
-      pendingImages = '';
-    }
-    if (words.length <= TxtParser.maxChapterChars) {
-      pieces.add((title: range.title, text: content, isVolume: range.isVolume));
-      continue;
-    }
-    for (final (i, span) in _splitKeepingImages(content, range.title).indexed) {
-      pieces.add((
-        title: span.title,
-        text: content.substring(span.start, span.end),
-        isVolume: range.isVolume && i == 0,
-      ));
-    }
-  }
-  if (pieces.isEmpty) throw EpubFormatException('EPUB 裡沒有文字');
-  // 書最後面的插圖頁併到最後一章結尾。
-  if (pendingImages.isNotEmpty) {
-    final last = pieces.removeLast();
-    pieces.add((
-      title: last.title,
-      text: '${last.text}\n$pendingImages',
-      isVolume: last.isVolume,
-    ));
-  }
-  _extractImages(archive, text.images, textPath);
-
   final chapters = <LocalChapterRange>[];
   final temp = File(
     '$textPath.${DateTime.now().microsecondsSinceEpoch}.'
-    '${identityHashCode(pieces)}.tmp',
+    '${identityHashCode(text)}.tmp',
   );
   temp.parent.createSync(recursive: true);
   final output = temp.openSync(mode: FileMode.write);
+  var offset = 0;
+  void writeChapter(String title, String content, {required bool isVolume}) {
+    final bytes = utf8.encode(content);
+    output
+      ..writeFromSync(bytes)
+      ..writeByteSync(0x0A);
+    chapters.add((
+      title: title,
+      start: offset,
+      end: offset + bytes.length,
+      isVolume: isVolume,
+    ));
+    offset += bytes.length + 1;
+  }
+
+  // 只有插圖的章（彩頁、插圖頁）不列，圖併到下一章開頭（ADR 0050）。
+  var pendingImages = '';
   try {
-    var offset = 0;
-    for (final piece in pieces) {
-      final bytes = utf8.encode(piece.text);
+    for (final range in _chapterRanges(package, text)) {
+      var content = text.range(range);
+      text.forgetBefore(range.endSpine);
+      final words = _withoutImages(content).trim();
+      if (words.isEmpty) {
+        if (content.isNotEmpty) {
+          pendingImages = pendingImages.isEmpty
+              ? content
+              : '$pendingImages\n$content';
+        }
+        // 只有卷名的分卷照樣是目錄裡的一列，正文只有卷名；圖留給下一章。
+        if (range.isVolume) {
+          writeChapter(range.title, range.title, isVolume: true);
+        }
+        continue;
+      }
+      if (pendingImages.isNotEmpty) {
+        content = '$pendingImages\n$content';
+        pendingImages = '';
+      }
+      if (words.length <= TxtParser.maxChapterChars) {
+        writeChapter(range.title, content, isVolume: range.isVolume);
+        continue;
+      }
+      for (final (i, span) in _splitKeepingImages(
+        content,
+        range.title,
+      ).indexed) {
+        writeChapter(
+          span.title,
+          content.substring(span.start, span.end),
+          isVolume: range.isVolume && i == 0,
+        );
+      }
+    }
+    if (chapters.isEmpty) throw EpubFormatException('EPUB 裡沒有文字');
+    // 書最後面的插圖頁併到最後一章結尾。上一章後面已經寫了換行，這裡只接
+    // 圖的內容，章節範圍含那個換行（和留著整本再寫時的位置一樣）。
+    if (pendingImages.isNotEmpty) {
+      final pending = utf8.encode(pendingImages);
+      final last = chapters.removeLast();
+      final start = offset;
       output
-        ..writeFromSync(bytes)
+        ..writeFromSync(pending)
         ..writeByteSync(0x0A);
       chapters.add((
-        title: piece.title,
-        start: offset,
-        end: offset + bytes.length,
-        isVolume: piece.isVolume,
+        title: last.title,
+        start: last.start,
+        end: start + pending.length,
+        isVolume: last.isVolume,
       ));
-      offset += bytes.length + 1;
+      offset = start + pending.length + 1;
     }
   } finally {
     output.closeSync();
   }
+
   try {
+    _extractImages(archive, text.images, textPath);
     temp.renameSync(textPath);
   } catch (_) {
     try {
       if (temp.existsSync()) temp.deleteSync();
     } on FileSystemException {
-      // 清除失敗不蓋掉原本的寫入錯誤。
+      // 清除失敗不蓋掉原本的錯誤。
     }
     rethrow;
   }
@@ -331,19 +366,13 @@ class _TocEntry {
 }
 
 class _Archive {
-  _Archive(this._archive)
-    : _byLowerName = {
-        for (final file in _archive.files)
-          if (file.isFile) file.name.toLowerCase(): file,
-      };
+  _Archive(this._archive);
 
-  final Archive _archive;
-  final Map<String, ArchiveFile> _byLowerName;
+  final BoundedZipArchive _archive;
 
-  Uint8List? bytes(String path) {
-    final file = _archive.find(path) ?? _byLowerName[path.toLowerCase()];
-    return file?.readBytes();
-  }
+  Uint8List? bytes(String path) => _archive.read(path);
+
+  bool contains(String path) => _archive.contains(path);
 
   XmlDocument xml(String path) {
     final data = bytes(path);
@@ -622,7 +651,7 @@ class _EpubText {
     if (path.isEmpty ||
         path == _package.coverPath ||
         p.url.extension(path).toLowerCase() == '.svg' ||
-        _archive.bytes(path) == null) {
+        !_archive.contains(path)) {
       return '';
     }
     images.add(path);

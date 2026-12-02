@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:drift/drift.dart' show TableInfo, TableUpdateQuery;
 import 'package:flutter/foundation.dart';
@@ -25,6 +26,7 @@ import 'settings_sync.dart';
 import 'source_sync.dart';
 import 'sync_base_storage.dart';
 import 'sync_kind.dart';
+import 'sync_limits.dart';
 import 'sync_merge.dart';
 import 'sync_records.dart';
 import 'sync_settings.dart';
@@ -231,6 +233,7 @@ class SyncService {
     GoogleDriveAuth? googleAuth,
     DateTime Function()? clock,
     SyncRunner? runner,
+    int? maxDataFileBytes,
   }) : _settings = settings ?? SyncSettings(),
        _bases = bases ?? SyncBaseStorage(),
        _googleAuth = googleAuth ?? GoogleSignInDriveAuth.instance,
@@ -244,7 +247,8 @@ class SyncService {
            )),
        _kinds = kinds ?? _defaultKinds,
        _clock = clock ?? DateTime.now,
-       _runner = runner ?? runSyncWorkInBackground;
+       _runner = runner ?? runSyncWorkInBackground,
+       _maxDataFileBytes = maxDataFileBytes ?? SyncLimits.maxDataFileBytes;
 
   static SyncService instance = SyncService();
 
@@ -268,6 +272,10 @@ class SyncService {
   /// 合併計算交給誰跑：預設背景 isolate；元件測試的假時間等不到 isolate
   /// 回覆，給 [runSyncWorkInline]。
   final SyncRunner _runner;
+
+  /// 合併後一份同步檔的上限；測試換成小數字。
+  final int _maxDataFileBytes;
+
   final Lock _lock = Lock();
 
   /// 同一份檔案被別台同時寫入時，重讀再合併的次數。
@@ -837,6 +845,13 @@ class SyncService {
 
       final changesRemote = plan.upload != null;
       if (plan.upload case final upload?) {
+        // 兩台各自沒超限、合併後卻超過：不能把別台讀不回來的檔寫上去，
+        // 也不動上次同步的基準，讓這一類照失敗處理。
+        if (_exceedsSyncFileLimit(upload, _maxDataFileBytes)) {
+          throw SyncStoreException.file(
+            SyncLimits.mergedTooLargeMessage(_maxDataFileBytes),
+          );
+        }
         try {
           // 試到最後一次仍被別台搶先，就不再比版本直接寫：寧可蓋掉別台
           // 剛寫的（下次同步會再合併回來），不讓同步一直失敗。
@@ -891,6 +906,14 @@ class SyncService {
 
   static String? _printOf(SyncFingerprint fingerprint, SyncRecord? record) =>
       record == null ? null : fingerprint(record);
+
+  /// 合併後的同步檔會不會超過上限。UTF-8 的位元組數不會比 UTF-16 code unit
+  /// 少，先用字串長度擋掉明顯太大的，再編碼算準確的；正常大小的檔只多一次
+  /// 編碼。
+  static bool _exceedsSyncFileLimit(String content, int limit) {
+    if (content.length > limit) return true;
+    return utf8.encode(content).length > limit;
+  }
 
   /// 閱讀器開書、App 回到前景時抓這本書的雲端進度（整次同步不改開著的
   /// 書）：比這台的新才傳回，否則 null。連不上、沒設定同步空間也是 null，

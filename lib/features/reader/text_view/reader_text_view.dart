@@ -601,7 +601,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     final chapter = location.chapterIndex
         .clamp(0, widget.runtime.chapterCount - 1)
         .toInt();
-    _windowCenter = chapter;
+    // [_windowCenter] 等這一章真的排好才更新；取不到正文時視窗中心留在
+    // 原本那一章，失敗後的 reconcile 才不會把目標和舊章併成一大段。
     pipeline.demandAround(chapter);
     pipeline.clearPendingLayouts();
     _setRestoreBudget(
@@ -614,6 +615,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
         priority: LayoutTaskPriority.anchor,
       );
       if (blocks == null || !isCurrent()) return false;
+      _windowCenter = chapter;
 
       // Open and jump wait for the steady-state lead in both directions, but
       // only as far as that distance reaches: the window loop below pulls in
@@ -963,7 +965,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
         final chapter = requested.chapterIndex
             .clamp(0, widget.runtime.chapterCount - 1)
             .toInt();
-        _windowCenter = chapter;
         _pipeline.clearPendingLayouts();
         _pipeline.demandAround(chapter);
       }
