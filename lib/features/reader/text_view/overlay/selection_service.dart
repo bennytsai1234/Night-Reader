@@ -118,8 +118,25 @@ final class ReaderTextSelection {
 
   int get chapterIndex => blocks.chapterIndex;
 
-  /// 選到的字，照正文原樣（段落之間空一行）。
-  String get text => blocks.displayText.substring(range.start, range.end);
+  /// 選到的字，照正文原樣（段落之間空一行）。插圖沒有字，選取跨過時在
+  /// 那個位置補一個換行，免得圖前後的兩個字黏在一起。
+  String get text {
+    final display = blocks.displayText;
+    final buffer = StringBuffer();
+    var cursor = range.start;
+    for (final block in blocks.blocks) {
+      if (!block.isIllustration) continue;
+      final at = block.charRange.start;
+      if (at >= range.end) break;
+      // 選取開頭之前、或同一處有好幾張圖時不重複補。
+      if (at <= cursor) continue;
+      buffer.write(display.substring(cursor, at));
+      buffer.write('\n');
+      cursor = at;
+    }
+    buffer.write(display.substring(cursor, range.end));
+    return buffer.toString();
+  }
 
   /// 選取能延伸到的範圍：這一章第一段正文的開頭到最後一段的結尾。拖把手
   /// 時每一下都要用，同一份章節內容只算一次。
@@ -318,6 +335,13 @@ final class ReaderTextSelection {
 final class SelectionService extends ChangeNotifier {
   ReaderTextSelection? _selection;
 
+  /// 正拖著把手：等斷詞回來的那次長按不把選取擴成詞，免得把手在手指下
+  /// 突然換位置。
+  bool dragging = false;
+
+  /// 選字選單的「⋮」子選單開著：返回鍵先收回它，再按一次才清掉選取。
+  final ValueNotifier<bool> submenuOpen = ValueNotifier<bool>(false);
+
   ReaderTextSelection? get selection => _selection;
 
   bool get active => _selection != null;
@@ -331,5 +355,11 @@ final class SelectionService extends ChangeNotifier {
     if (_selection == null) return;
     _selection = null;
     notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    submenuOpen.dispose();
+    super.dispose();
   }
 }

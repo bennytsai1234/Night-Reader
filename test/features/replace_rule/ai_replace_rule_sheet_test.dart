@@ -175,8 +175,13 @@ Future<void> openAiRuleSuggestions(
   await tester.tap(find.text(aiReplaceRuleTitle));
   await gesture.cancel();
   final firstRule = find.text('移除閒話區');
-  for (var i = 0; i < 30 && firstRule.evaluate().isEmpty; i++) {
-    await settle(tester, const Duration(milliseconds: 100));
+  // 分析其他章在另一個 isolate（[AiReplaceRuleBookJob.open]），要等真實時間：
+  // 只推假時間時，檔案裡第一個測試在忙的機器上等不到 isolate 起來。
+  for (var i = 0; i < 300 && firstRule.evaluate().isEmpty; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
   }
   expect(firstRule, findsOneWidget);
   await settle(tester, const Duration(milliseconds: 400));
