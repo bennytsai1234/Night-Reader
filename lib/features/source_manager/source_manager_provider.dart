@@ -14,6 +14,7 @@ import 'package:night_reader/core/models/source/source_site.dart';
 import 'package:night_reader/core/source/source_dedupe.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/network/source_tls.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -259,7 +260,11 @@ class SourceImportService {
       uri,
       options: Options(
         responseType: ResponseType.plain,
-        extra: SourceNetPolicy.anyNetwork.toExtra(),
+        extra: {
+          ...SourceNetPolicy.anyNetwork.toExtra(),
+          // 匯入檔也是網站回應，照文字上限（#693）。
+          ResponseLimit.extraKey: ResponseLimits.text,
+        },
       ),
     );
     final statusCode = response.statusCode ?? 0;
@@ -280,9 +285,11 @@ class SourceImportService {
             receiveTimeout: const Duration(seconds: 15),
           ),
         )
-        ..httpClientAdapter = IOHttpClientAdapter(
-          createHttpClient: () =>
-              sourceHttpClient(allowLocalNetwork: true)..userAgent = null,
+        ..httpClientAdapter = LimitedHttpClientAdapter(
+          IOHttpClientAdapter(
+            createHttpClient: () =>
+                sourceHttpClient(allowLocalNetwork: true)..userAgent = null,
+          ),
         );
 
   Future<List<BookSource>> _prepareImportSources(

@@ -23,6 +23,7 @@ import 'package:night_reader/core/network/interceptors/app_interceptor.dart';
 import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/redirects.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/network/str_response.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
@@ -80,6 +81,11 @@ class AnalyzeUrl {
   bool useWebView = false;
   String? webJs;
   int webViewDelayTime = 0;
+
+  /// 這個請求的文字與位元組回應上限（#693）：建立時照當下的設定，跟著
+  /// 請求送到網路 isolate（那裡不一定讀得到同一份設定）。
+  final ResponseLimit textLimit = ResponseLimits.text;
+  final ResponseLimit byteLimit = ResponseLimits.bytes;
 
   /// 書源標頭裡的代理（Legado `AnalyzeUrl.proxy`），請求照它連
   /// （[SourceProxyAdapter]）。
@@ -694,11 +700,15 @@ class AnalyzeUrl {
     String? jsStr,
     String? sourceRegex,
     bool useWebView = true,
+    ResponseBudget? budget,
   }) async {
     // 規則 JS 裡的請求（java.ajax 這類）沒有傳，跟著所在的書源工作取消。
     cancelToken ??= currentSourceCancelToken;
     if (type != null) {
-      final bytes = await getByteArray(cancelToken: cancelToken);
+      final bytes = await getByteArray(
+        cancelToken: cancelToken,
+        budget: budget,
+      );
       return StrResponse(
         url: url,
         body: _hex(bytes),
@@ -717,9 +727,14 @@ class AnalyzeUrl {
           cancelToken,
           javaScript: webJs ?? jsStr,
           sourceRegex: sourceRegex,
+          budget: budget,
         );
       }
-      final (response, _) = await _fetch(cancelToken);
+      final (response, _) = await _fetch(
+        cancelToken,
+        limit: textLimit,
+        budget: budget,
+      );
       final contentType = response.raw.headers.value('content-type') ?? '';
       if (_xmlContentType.hasMatch(contentType) &&
           !response.body.trimLeft().toLowerCase().startsWith('<?xml')) {
@@ -740,19 +755,23 @@ class AnalyzeUrl {
   );
 
   /// 抓這個請求，傳回解碼的回應與原始位元組（Legado `getResponseAwait`）：
-  /// 不管網址選項的 `type` 與 `webView`。
+  /// 不管網址選項的 `type` 與 `webView`。位元組會整份留下，照位元組上限。
   Future<(StrResponse, Uint8List)> getResponse({
     CancelToken? cancelToken,
   }) async {
     cancelToken ??= currentSourceCancelToken;
     return ConcurrentRateLimiter(source).withLimit(() async {
       await _mergeStoredCookie();
-      return _fetch(cancelToken);
+      return _fetch(cancelToken, limit: byteLimit);
     }, cancelToken: cancelToken);
   }
 
-  Future<(StrResponse, Uint8List)> _fetch(CancelToken? cancelToken) async {
-    final response = await _send(cancelToken);
+  Future<(StrResponse, Uint8List)> _fetch(
+    CancelToken? cancelToken, {
+    required ResponseLimit limit,
+    ResponseBudget? budget,
+  }) async {
+    final response = await _send(cancelToken, limit: limit, budget: budget);
     final bytes = Uint8List.fromList(response.data ?? const []);
     return (
       StrResponse(
@@ -769,11 +788,16 @@ class AnalyzeUrl {
     CancelToken? cancelToken, {
     String? javaScript,
     String? sourceRegex,
+    ResponseBudget? budget,
   }) async {
     var pageUrl = requestUrl;
     String? html;
     if (method == 'POST') {
-      final response = await _send(cancelToken);
+      final response = await _send(
+        cancelToken,
+        limit: textLimit,
+        budget: budget,
+      );
       pageUrl = response.finalUri.toString();
       html = _decodeResponseBody(
         Uint8List.fromList(response.data ?? const []),
@@ -811,14 +835,22 @@ class AnalyzeUrl {
   }
 
   /// 抓回應的位元組（Legado `getByteArrayAwait`）；`data:` 網址直接解出來。
-  Future<Uint8List> getByteArray({CancelToken? cancelToken}) async {
+  /// 位元組要整份留在記憶體，照位元組上限。
+  Future<Uint8List> getByteArray({
+    CancelToken? cancelToken,
+    ResponseBudget? budget,
+  }) async {
     final dataBytes = _dataUriBytes();
     if (dataBytes != null) return dataBytes;
     cancelToken ??= currentSourceCancelToken;
     final limiter = ConcurrentRateLimiter(source);
     return limiter.withLimit(() async {
       await _mergeStoredCookie();
-      final response = await _send(cancelToken);
+      final response = await _send(
+        cancelToken,
+        limit: byteLimit,
+        budget: budget,
+      );
       return Uint8List.fromList(response.data ?? const []);
     }, cancelToken: cancelToken);
   }
@@ -869,17 +901,25 @@ class AnalyzeUrl {
 
   /// 送出請求，傳回回應的位元組。連線一下就斷這類暫時的失敗再試兩次；網站
   /// 回 4xx、5xx 照樣傳回，不成功時照網址選項 `retry` 再送（同 Legado）。
-  Future<Response<List<int>>> _send(CancelToken? cancelToken) async {
+  Future<Response<List<int>>> _send(
+    CancelToken? cancelToken, {
+    required ResponseLimit limit,
+    ResponseBudget? budget,
+  }) async {
     late Response<List<int>> response;
     for (var attempt = 0; attempt <= retry; attempt++) {
-      response = await _sendOnce(cancelToken);
+      response = await _sendOnce(cancelToken, limit: limit, budget: budget);
       final code = response.statusCode ?? 200;
       if (code >= 200 && code < 300) break;
     }
     return response;
   }
 
-  Future<Response<List<int>>> _sendOnce(CancelToken? cancelToken) async {
+  Future<Response<List<int>>> _sendOnce(
+    CancelToken? cancelToken, {
+    required ResponseLimit limit,
+    ResponseBudget? budget,
+  }) async {
     final options = Options(
       method: method,
       headers: requestHeaders,
@@ -893,6 +933,8 @@ class AnalyzeUrl {
         ...LenientCookieManager.sourceExtra(source?.enabledCookieJar == true),
         SourceProxyAdapter.extraKey: ?proxy,
         ...netPolicy.toExtra(),
+        ResponseLimit.extraKey: limit,
+        ResponseBudget.extraKey: ?budget,
         if (_loginHeaders.isNotEmpty)
           AppInterceptor.loginHeadersKey: _loginHeaders.keys.toList(),
       },
@@ -914,6 +956,9 @@ class AnalyzeUrl {
                 cancelToken: cancelToken,
               );
       } on DioException catch (e) {
+        // 回應太大（#693）：還原成夜讀自己的上限錯誤，畫面照它寫原因，不
+        // 當成網路錯誤；重試只會再抓一次大的。
+        if (responseLimitOf(e) case final limit?) throw limit;
         final response = e.response;
         // 網站回錯誤碼、攔截器沒有另外說明原因（Cloudflare、封鎖網路）時，
         // 照 Legado 交給規則。
@@ -983,7 +1028,8 @@ class AnalyzeUrl {
         return !'${e.error}'.contains('Failed host lookup');
       case DioExceptionType.unknown:
         // 網站擋下來（Cloudflare、封鎖網路）這類已經判斷過的原因、加密連線
-        // 失敗，再試也一樣。
+        // 失敗，再試也一樣；回應太大（[ResourceLimitException]，也是
+        // AppException）再試只會再抓一次大的。
         final error = e.error;
         return error != null &&
             error is! AppException &&

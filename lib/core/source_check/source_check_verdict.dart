@@ -368,6 +368,17 @@ CheckIssue issueFromException({
     );
   }
 
+  // 抓到的回應超過夜讀的大小上限（[ResourceLimitException]，#693）：不是
+  // 網站太慢或掛了，換一本書再試也一樣大。標成異常、隔離，不重試。
+  if (_errorChain(error).whereType<ResourceLimitException>().firstOrNull
+      case final overLimit?) {
+    return CheckIssue(
+      stage: stage,
+      message: overLimit.message,
+      health: upstreamHealth(quarantineSourceGroupTag),
+    );
+  }
+
   if (_looksLikeTimeout(normalized)) {
     return CheckIssue(
       stage: 'timeout',

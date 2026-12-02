@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:dio/dio.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 
 /// 兩個 isolate 之間的請求（等回覆）與通知（不等回覆）。
 ///
@@ -146,6 +147,9 @@ DioException? _sendableDioException(Object error) {
       HttpException(:final message) => HttpException(message),
       HandshakeException(:final message) => HandshakeException(message),
       TimeoutException(:final message) => TimeoutException(message),
+      // 回應太大（#693）保留型別：主 isolate 的下載、搜尋照它說明原因，
+      // 不是當成一般的連線失敗。
+      ResourceLimitException(:final message) => ResourceLimitException(message),
       _ => IsolateTaskError('$inner'),
     },
     message: error.message,

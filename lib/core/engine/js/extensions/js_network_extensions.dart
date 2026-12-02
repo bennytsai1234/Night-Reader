@@ -14,6 +14,7 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 import 'package:night_reader/core/network/interceptors/app_interceptor.dart';
 import 'package:night_reader/core/network/local_network.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
 
 /// 網路/WebView/I/O 相關 `java.*` 方法的 Dart 側 handler。
@@ -45,7 +46,9 @@ extension JsNetworkExtensions on JsExtensions {
       if (payload is! List) return const <Object?>[];
       try {
         return BlockingCall.run(
-          responses([for (final url in payload) _analyzeUrl('$url')]),
+          responses([
+            for (final url in payload) _analyzeUrl('$url'),
+          ], budget: ResponseBudget()),
         );
       } catch (e) {
         AppLog.e('java.ajaxAll failed: $e');
@@ -85,6 +88,7 @@ extension JsNetworkExtensions on JsExtensions {
           url: payload[0].toString(),
           headers: _headersAt(payload, 1),
           cookieJar: source?.enabledCookieJar == true,
+          limit: ResponseLimits.bytes,
         ),
       );
     });
@@ -111,6 +115,7 @@ extension JsNetworkExtensions on JsExtensions {
           data: body,
           headers: headers,
           cookieJar: source?.enabledCookieJar == true,
+          limit: ResponseLimits.bytes,
         ),
       );
     });
@@ -126,6 +131,7 @@ extension JsNetworkExtensions on JsExtensions {
           url: payload[0].toString(),
           headers: _headersAt(payload, 1),
           cookieJar: source?.enabledCookieJar == true,
+          limit: ResponseLimits.bytes,
         ),
       );
     });
@@ -134,7 +140,10 @@ extension JsNetworkExtensions on JsExtensions {
     onBlocking(
       'jsoupExecute',
       (payload) => BlockingCall.run(
-        jsoupExecute(Map<String, Object?>.from(payload as Map)),
+        jsoupExecute(
+          Map<String, Object?>.from(payload as Map),
+          limit: ResponseLimits.text,
+        ),
       ),
     );
 
@@ -196,7 +205,9 @@ extension JsNetworkExtensions on JsExtensions {
           'autoRedirects': const <String>[],
         };
       }
-      return (BlockingCall.run(responses([_analyzeUrl(url)])) as List).first;
+      return (BlockingCall.run(
+        responses([_analyzeUrl(url)], budget: ResponseBudget()),
+      ) as List).first;
     });
     onBlocking('getVerificationCode', (payload) {
       if (!SourceInteraction.allowed) SourceInteraction.blocked(null);

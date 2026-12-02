@@ -11,6 +11,7 @@ import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/source/base_source.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/network/local_network.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/network/str_response.dart';
 
 import 'extensions/js_blocking_tasks.dart';
@@ -292,7 +293,9 @@ class JsEngine {
     final uri = Uri.tryParse(trimmed);
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
       try {
-        final content = BlockingCall.run(jsLibText(trimmed)) as String;
+        final content = BlockingCall.run(
+          jsLibText(trimmed, limit: ResponseLimits.text),
+        ) as String;
         _resolvedJsLibCache[trimmed] = content;
         return content;
       } catch (e) {
