@@ -792,6 +792,18 @@ class BookDetailProvider extends ChangeNotifier {
   int get tocRevision => _tocRevision;
   int _tocRevision = 0;
 
+  /// 目錄列畫出時每章的章名。閱讀器和這頁共用章節物件，抓正文時會就地換上
+  /// 正文頁給的章名：回來時物件一樣、章名變了，照這份比才看得出來。
+  List<String> _shownTitles = const [];
+
+  bool _titlesUnchanged() {
+    if (_shownTitles.length != _allChapters.length) return false;
+    for (var i = 0; i < _allChapters.length; i++) {
+      if (_allChapters[i].title != _shownTitles[i]) return false;
+    }
+    return true;
+  }
+
   /// [_displayChapters] 是照哪一份 [allChapters] 排的；只有位置一樣、目錄
   /// 也還是同一份時才沿用手上的清單。
   List<BookChapter>? _displaySource;
@@ -842,11 +854,13 @@ class BookDetailProvider extends ChangeNotifier {
     final groups = groupsVolumes;
     if (!identical(_displaySource, _allChapters) ||
         _shownGroups != groups ||
-        !listEquals(positions, _displayPositions)) {
+        !listEquals(positions, _displayPositions) ||
+        !_titlesUnchanged()) {
       _displaySource = _allChapters;
       _shownGroups = groups;
       _displayPositions = positions;
       _displayChapters = [for (final i in positions) _allChapters[i]];
+      _shownTitles = [for (final chapter in _allChapters) chapter.title];
       _tocRevision++;
     }
     notifyListeners();

@@ -156,6 +156,17 @@ void main() {
     debugOnRebuildDirtyWidget = null;
   });
 
+  testWidgets('閱讀器就地換了章名，回到詳情目錄跟著換', (tester) async {
+    final provider = await pumpDetail(tester);
+
+    // 閱讀器和詳情共用章節物件，抓正文時直接換上正文頁給的章名。
+    provider.filteredChapters.first.title = '第1章 新章名';
+    await provider.reloadAfterReading();
+    await tester.pump();
+
+    expect(find.text('第1章 新章名'), findsOneWidget);
+  });
+
   testWidgets('目錄搜尋只換目錄，頁首與簡介不重建', (tester) async {
     final provider = await pumpDetail(tester);
     final rebuilt = recordRebuilds();
