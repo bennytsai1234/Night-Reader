@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/cloudflare.dart';
 import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -72,7 +73,10 @@ class CloudflareInterceptor extends Interceptor {
         ? request.uri
         : request.uri.replace(path: '/', query: '');
     AppLog.i('Cloudflare 檢查：請瀏覽器在背景通過 ${request.uri.host}');
-    final result = await CloudflareClearance.clear(pageUri);
+    final result = await CloudflareClearance.clear(
+      pageUri,
+      policy: SourceNetPolicy.of(request),
+    );
     switch (result.outcome) {
       case ClearanceOutcome.needsHuman:
         handler.next(_wrap(err, HumanVerificationRequiredException()));

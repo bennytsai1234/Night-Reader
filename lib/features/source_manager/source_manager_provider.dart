@@ -12,6 +12,7 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/source/source_site.dart';
 import 'package:night_reader/core/source/source_dedupe.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/network/source_tls.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
@@ -253,9 +254,13 @@ class SourceImportService {
     }
 
     final dio = withoutUserAgent ? _withoutUserAgentDio() : _network.dio;
+    // 使用者自己給的網址，不是書源發的：區域網路裡架的也抓得到（ADR 0089）。
     final response = await dio.getUri<dynamic>(
       uri,
-      options: Options(responseType: ResponseType.plain),
+      options: Options(
+        responseType: ResponseType.plain,
+        extra: SourceNetPolicy.anyNetwork.toExtra(),
+      ),
     );
     final statusCode = response.statusCode ?? 0;
     if (statusCode < 200 || statusCode >= 300) {
@@ -276,7 +281,8 @@ class SourceImportService {
           ),
         )
         ..httpClientAdapter = IOHttpClientAdapter(
-          createHttpClient: () => sourceHttpClient()..userAgent = null,
+          createHttpClient: () =>
+              sourceHttpClient(allowLocalNetwork: true)..userAgent = null,
         );
 
   Future<List<BookSource>> _prepareImportSources(

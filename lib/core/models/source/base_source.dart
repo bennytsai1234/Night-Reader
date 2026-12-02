@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:night_reader/core/models/source/source_cache_keys.dart';
 import 'package:night_reader/core/models/source/source_login_ui.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/utils/cache_manager.dart';
@@ -33,11 +34,16 @@ abstract class BaseSource {
   /// 登入表單；null 是沒有表單，登入用網頁開 [loginUrl]。
   SourceLoginUi? get loginForm => SourceLoginUi.parse(loginUi);
 
-  // 以書源身分（[getKey]）存在快取（[CacheManager]）裡的資料各自的鍵。
-  static String _loginInfoKey(String key) => 'userInfo_$key';
-  static String _variableKey(String key) => 'sourceVariable_$key';
-  static String _loginHeaderKey(String key) => 'loginHeader_$key';
-  static String _ruleVariablePrefix(String key) => 'v_${key}_';
+  // 以書源身分（[getKey]）存在快取（[CacheManager]）裡的資料各自的鍵：和規則
+  // JS 的 `cache.*` 分開放，別的書源的程式讀不到、改不了（[SourceCacheKeys]）。
+  static String _loginInfoKey(String key) =>
+      SourceCacheKeys.protect('userInfo_$key');
+  static String _variableKey(String key) =>
+      SourceCacheKeys.protect('sourceVariable_$key');
+  static String _loginHeaderKey(String key) =>
+      SourceCacheKeys.protect('loginHeader_$key');
+  static String _ruleVariablePrefix(String key) =>
+      SourceCacheKeys.protect('v_${key}_');
 
   /// 書源登入資訊（表單內容）與登入標頭；在草稿裡（[inDraftVariables]）是
   /// 草稿那一份。

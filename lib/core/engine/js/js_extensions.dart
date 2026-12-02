@@ -15,6 +15,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/base_source.dart';
 import 'package:night_reader/core/models/source/rule_data_interface.dart';
+import 'package:night_reader/core/models/source/source_cache_keys.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 
 import 'js_extensions_base.dart';
@@ -83,10 +84,10 @@ class JsExtensions extends JsExtensionsBase {
           try {
             ruleContext.put(key, stringValue);
           } catch (_) {
-            JsExtensionsBase.sharedScope[key] = stringValue;
+            sharedScopeOfSource[key] = stringValue;
           }
         } else {
-          JsExtensionsBase.sharedScope[key] = stringValue;
+          sharedScopeOfSource[key] = stringValue;
         }
       }
       return null;
@@ -108,7 +109,7 @@ class JsExtensions extends JsExtensionsBase {
           return cached.toString();
         }
       }
-      final value = JsExtensionsBase.sharedScope[key];
+      final value = sharedScopeOfSource[key];
       return value == null ? '' : value.toString();
     });
     // java.getString(rule[, mContent, isUrl])、getString(rule, unescape)、
@@ -286,6 +287,8 @@ class JsExtensions extends JsExtensionsBase {
           key.toString(): value.toString(),
       }),
     );
+    // cache.*：規則 JS 的鍵和書源的登入資料、變數分開放
+    // （[SourceCacheKeys.ofJs]），讀寫不到任何書源的那些資料。
     runtime.onMessage('putCache', (args) {
       if (args is List && args.length >= 2) {
         final saveTime = args.length > 2
@@ -293,7 +296,7 @@ class JsExtensions extends JsExtensionsBase {
             : 0;
         _track(
           cacheManager.put(
-            args[0].toString(),
+            SourceCacheKeys.ofJs(args[0].toString()),
             args[1].toString(),
             saveTimeSeconds: saveTime,
           ),
@@ -302,7 +305,7 @@ class JsExtensions extends JsExtensionsBase {
       return null;
     });
     runtime.onMessage('deleteCache', (args) {
-      _track(cacheManager.delete(args.toString()));
+      _track(cacheManager.delete(SourceCacheKeys.ofJs(args.toString())));
       return null;
     });
     // cache.putMemory／getFromMemory／deleteMemory：只在記憶體，App 關掉就
@@ -310,7 +313,7 @@ class JsExtensions extends JsExtensionsBase {
     runtime.onMessage('cachePutMemory', (args) {
       if (args is List && args.isNotEmpty) {
         cacheManager.putMemory(
-          args[0].toString(),
+          SourceCacheKeys.ofJs(args[0].toString()),
           args.length > 1 ? args[1] : null,
         );
       }
@@ -318,10 +321,10 @@ class JsExtensions extends JsExtensionsBase {
     });
     runtime.onMessage(
       'cacheGetMemory',
-      (args) => cacheManager.getFromMemory(args.toString()),
+      (args) => cacheManager.getFromMemory(SourceCacheKeys.ofJs('$args')),
     );
     runtime.onMessage('cacheDeleteMemory', (args) {
-      cacheManager.deleteMemory(args.toString());
+      cacheManager.deleteMemory(SourceCacheKeys.ofJs(args.toString()));
       return null;
     });
     // java.htmlFormat：HTML 轉文字、保留圖片。
@@ -431,7 +434,7 @@ class JsExtensions extends JsExtensionsBase {
     });
 
     // ─── 要等的：快取、Cookie、書源變數（讀資料庫與檔案） ─────────
-    onBlocking('getCache', (key) => cached('$key'));
+    onBlocking('getCache', (key) => cached(SourceCacheKeys.ofJs('$key')));
 
     onBlocking('cacheTextFile', (payload) {
       final url = payload is List && payload.isNotEmpty

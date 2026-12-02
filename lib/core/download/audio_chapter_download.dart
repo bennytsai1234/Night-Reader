@@ -8,6 +8,7 @@ import '../models/source/book_source.dart';
 import '../models/book/book_chapter.dart';
 import '../storage/book_chapter_files.dart';
 import '../source/book_source_service.dart';
+import '../network/local_network.dart';
 import '../network/network_service.dart';
 
 /// 有聲書一集的手動下載（ADR 0055）：照書源拿到音訊網址與標頭，整個檔抓下來
@@ -73,7 +74,10 @@ abstract final class AudioChapterDownload {
       final response = await (dio ?? NetworkService().dio).download(
         request.url,
         temp.path,
-        options: Options(headers: request.headers),
+        options: Options(
+          headers: request.headers,
+          extra: SourceNetPolicy.forSourceUrl(source.bookSourceUrl).toExtra(),
+        ),
         cancelToken: cancelToken,
       );
       final contentType = response.headers.value(Headers.contentTypeHeader);

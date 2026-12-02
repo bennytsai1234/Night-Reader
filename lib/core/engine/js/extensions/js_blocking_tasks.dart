@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
+import 'package:night_reader/core/models/source/source_cache_keys.dart';
 import 'package:night_reader/core/network/cancellation.dart';
 import 'package:night_reader/core/network/interceptors/app_interceptor.dart';
 import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
@@ -224,12 +225,14 @@ BlockingTask responseBytes(AnalyzeUrl url) =>
 /// `java.cacheFile`：快取裡有就用，沒有就照書源的請求（標頭、登入、網址
 /// 選項，同 Legado `downloadFile` 經書源的 AnalyzeUrl）抓回來存進快取。照
 /// 內容偵測的編碼讀成文字（同 Legado `readTxtFile`）。存的時候不等它寫完：
-/// 停住的書源 isolate 手上若有交易，寫入要等它，它又在等這裡。[url] 是快取
-/// 的鍵（規則給的網址原文）。抓不到時是空字串；這項工作被取消時照丟，規則
-/// 不拿空字串接著跑（同 `java.ajax`）。
+/// 停住的書源 isolate 手上若有交易，寫入要等它，它又在等這裡。快取的鍵由
+/// 規則給的網址原文 [url] 算出，規則 JS 的 `cache.put` 碰不到
+/// （[SourceCacheKeys]）：抓回來的多半是書源要 `eval` 的程式，別的書源不能
+/// 換掉它。抓不到時是空字串；這項工作被取消時照丟，規則不拿空字串接著跑
+/// （同 `java.ajax`）。
 BlockingTask cachedText(String url, AnalyzeUrl request, int saveTimeSeconds) =>
     () async {
-      final key = JsEncodeUtils.md5Encode16(url);
+      final key = SourceCacheKeys.protect(JsEncodeUtils.md5Encode16(url));
       final cached = await CacheManager().get(key);
       if (cached != null) return cached;
       try {
@@ -250,9 +253,10 @@ BlockingTask cachedText(String url, AnalyzeUrl request, int saveTimeSeconds) =>
 
 /// 書源 jsLib 的網址片段（Legado `SharedJsScope`）：抓過的存在快取，不會
 /// 過期，之後網站慢或離線照樣用得到；快取沒有又抓不到時丟出錯誤。存的時候
-/// 不等它寫完，理由同 [cachedText]。
+/// 不等它寫完，理由同 [cachedText]。存的鍵規則 JS 的 `cache.put` 碰不到
+/// （[SourceCacheKeys]）：別的書源改不了這個書源要跑的程式。
 BlockingTask jsLibText(String url) => () async {
-  final key = 'jsLib_${JsEncodeUtils.md5Encode(url)}';
+  final key = SourceCacheKeys.protect('jsLib_${JsEncodeUtils.md5Encode(url)}');
   final cached = await CacheManager().get(key);
   if (cached != null) return cached;
   final response = await HttpClient().client.get<List<int>>(

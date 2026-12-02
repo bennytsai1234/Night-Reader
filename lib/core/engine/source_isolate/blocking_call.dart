@@ -42,6 +42,7 @@ abstract final class BlockingCall {
       _Block(
         Zone.current[_taskIdZoneKey] as int?,
         task,
+        netPolicy: SourceNetPolicy.current,
         requestLog: log?.settingsFor(forwardsDirectly: forwardsDirectly),
       ),
     );

@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
+import 'package:night_reader/core/network/local_network.dart';
 
 import '../../test_helper.dart';
 
@@ -13,9 +16,12 @@ void main() {
   setupTestDI();
 
   setUp(() async {
+    // 測試的網站都當成外面的網站（交給播放器前先查網址的位址，ADR 0089）。
+    lookupHost = (_) async => [InternetAddress('93.184.216.34')];
     await CookieStore().removeCookie('https://www.novel.test');
     await CookieStore().removeCookie('https://api.other.test');
   });
+  tearDown(() => lookupHost = InternetAddress.lookup);
 
   BookSource source() => BookSource(
     bookSourceUrl: 'https://www.novel.test',

@@ -5,8 +5,9 @@ import 'dart:typed_data';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
-import 'package:night_reader/core/network/source_tls.dart';
+import 'package:night_reader/core/network/source_proxy.dart';
 import 'package:night_reader/core/utils/encoding_detect.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
 
@@ -17,6 +18,7 @@ import 'js_blocking_tasks.dart';
 /// `Jsoup.connect` 用的連線：Legado 的 Jsoup 用 Java 自己的連線，不經 App
 /// 的連線設定，所以這裡也不掛攔截器——不帶 App 的 Cookie 與標識，回應的
 /// Cookie 也不存進 App，只存進這個 Jsoup 連線自己的 Cookie（[jsoupExecute]）。
+/// 本機與區域網路照書源的連線一樣擋（ADR 0089），轉址的每一跳都是新請求。
 Dio? _jsoupDio;
 
 /// Jsoup 1.16.2 `HttpConnection.MAX_REDIRECTS`。
@@ -150,14 +152,14 @@ BlockingTask jsoupExecute(Map<String, Object?> request) => () async {
 
     final started = DateTime.now();
     final response =
-        await (_jsoupDio ??= Dio()
-              ..httpClientAdapter = sourceHttpClientAdapter())
+        await (_jsoupDio ??= Dio()..httpClientAdapter = SourceProxyAdapter())
             .fetch<ResponseBody>(
               RequestOptions(
                 method: method,
                 path: url,
                 data: payload,
                 headers: wire,
+                extra: {...?SourceNetPolicy.current?.toExtra()},
                 connectTimeout: timeout,
                 receiveTimeout: timeout,
                 sendTimeout: payload == null ? null : timeout,

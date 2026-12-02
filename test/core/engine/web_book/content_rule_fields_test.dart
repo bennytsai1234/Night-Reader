@@ -58,8 +58,8 @@ void main() {
   tearDownAll(() => server.close(force: true));
 
   final book = Book(
-    bookUrl: 'http://local.test/book',
-    origin: 'http://local.test',
+    bookUrl: 'http://local.lan/book',
+    origin: 'http://local.lan',
     name: '書',
   );
 
@@ -76,7 +76,7 @@ void main() {
 
     BookSource source() => BookSource.fromJson({
       'bookSourceName': '測試',
-      'bookSourceUrl': 'http://local.test',
+      'bookSourceUrl': 'http://local.lan',
       'ruleContent': {
         'content': '@js:result',
         'webJs': 'getText()',
@@ -112,7 +112,7 @@ void main() {
   group('title of the content rule', () {
     BookSource source(String? title) => BookSource.fromJson({
       'bookSourceName': '測試',
-      'bookSourceUrl': 'http://local.test',
+      'bookSourceUrl': 'http://local.lan',
       'ruleContent': {'content': 'id.content@text', 'title': ?title},
     });
 
@@ -154,14 +154,14 @@ void main() {
   group('the chapter request carries the chapter', () {
     final source = BookSource.fromJson({
       'bookSourceName': '測試',
-      'bookSourceUrl': 'http://local.test',
+      'bookSourceUrl': 'http://local.lan',
       'ruleContent': {'content': 'id.content@text'},
     });
 
     test('java.get("title") in the chapter URL is the chapter title', () async {
       final content = await CompleteContentFetcher.fetch(
         source,
-        Book(bookUrl: 'http://local.test/book', origin: 'http://local.test'),
+        Book(bookUrl: 'http://local.lan/book', origin: 'http://local.lan'),
         BookChapter(url: "$baseUrl/echo/{{java.get('title')}}", title: 'T1'),
       );
       expect(content, contains('T1'));
@@ -169,8 +169,8 @@ void main() {
 
     test('java.put in the chapter URL stores into the chapter', () async {
       final book = Book(
-        bookUrl: 'http://local.test/book',
-        origin: 'http://local.test',
+        bookUrl: 'http://local.lan/book',
+        origin: 'http://local.lan',
       );
       final chapter = BookChapter(
         url: "$baseUrl/echo/a@js:java.put('k', 'v'); result",
@@ -187,13 +187,13 @@ void main() {
   group('a chapter whose URL is the book URL', () {
     final source = BookSource.fromJson({
       'bookSourceName': '測試',
-      'bookSourceUrl': 'http://local.test',
+      'bookSourceUrl': 'http://local.lan',
       'ruleContent': {'content': 'id.content@text'},
     });
     setUp(hits.clear);
 
     test('parses the stored TOC page without fetching it again', () async {
-      final book = Book(bookUrl: '$baseUrl/one', origin: 'http://local.test')
+      final book = Book(bookUrl: '$baseUrl/one', origin: 'http://local.lan')
         ..tocHtml = '<html><body><div id="content">存著的那頁</div></body></html>';
       final content = await CompleteContentFetcher.fetch(
         source,
@@ -205,7 +205,7 @@ void main() {
     });
 
     test('fetches it when no TOC page is stored', () async {
-      final book = Book(bookUrl: '$baseUrl/one', origin: 'http://local.test');
+      final book = Book(bookUrl: '$baseUrl/one', origin: 'http://local.lan');
       final content = await CompleteContentFetcher.fetch(
         source,
         book,

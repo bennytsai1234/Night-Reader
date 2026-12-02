@@ -27,6 +27,7 @@ import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/request_log.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
@@ -604,7 +605,7 @@ Future<R> _runOnSource<R>(
   final debug = Zone.current[_debugLogZoneKey] as _DebugLog?;
   final _Ran<R> ran;
   try {
-    ran = await SourceIsolate.run(
+    Future<_Ran<R>> run() => SourceIsolate.run(
       // 外層已經在記請求時（原地執行時書源工作裡又叫回來的工作，或書源
       // 除錯外面又包一層記請求的），請求照送出的順序記進外層的紀錄。
       _tracked(
@@ -623,6 +624,14 @@ Future<R> _runOnSource<R>(
               _ => null,
             },
     );
+    // 這件工作裡發的每個請求照這個書源擋本機與區域網路（ADR 0089）。
+    ran = await switch (source) {
+      final source? => SourceNetPolicy.run(
+        SourceNetPolicy.forSourceUrl(source.bookSourceUrl),
+        run,
+      ),
+      null => run(),
+    };
   } on SourceVerificationException catch (error) {
     // 取消後才交回的：書源 isolate 停在等網路時還沒收到取消，認不出來。
     if (cancelToken?.cancelError case final cancelled?) throw cancelled;

@@ -20,6 +20,7 @@ import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/book_chapter_files.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/utils/cache_manager.dart';
+import 'package:night_reader/core/models/source/source_cache_keys.dart';
 import 'package:night_reader/core/sync/source_sync.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -80,8 +81,11 @@ void main() {
       ),
     );
     final cache = CacheManager();
-    await cache.put('userInfo_$oldUrl', '{"user":"讀者"}');
-    await cache.put('v_${oldUrl}_token', 'abc');
+    await cache.put(
+      SourceCacheKeys.protect('userInfo_$oldUrl'),
+      '{"user":"讀者"}',
+    );
+    await cache.put(SourceCacheKeys.protect('v_${oldUrl}_token'), 'abc');
 
     await BookSourceService().saveEditedSource(
       BookSource(bookSourceUrl: newUrl, bookSourceName: '新名'),
@@ -101,10 +105,22 @@ void main() {
     expect(await contentDao.getContent(contentKey: keyAt(oldUrl)), isNull);
     final search = await getIt<SearchBookDao>().getByNames(['乙書']);
     expect(search.single.origin, newUrl);
-    expect(await cache.get('userInfo_$newUrl'), '{"user":"讀者"}');
-    expect(await cache.get('userInfo_$oldUrl'), isNull);
-    expect(await cache.get('v_${newUrl}_token'), 'abc');
-    expect(await cache.get('v_${oldUrl}_token'), isNull);
+    expect(
+      await cache.get(SourceCacheKeys.protect('userInfo_$newUrl')),
+      '{"user":"讀者"}',
+    );
+    expect(
+      await cache.get(SourceCacheKeys.protect('userInfo_$oldUrl')),
+      isNull,
+    );
+    expect(
+      await cache.get(SourceCacheKeys.protect('v_${newUrl}_token')),
+      'abc',
+    );
+    expect(
+      await cache.get(SourceCacheKeys.protect('v_${oldUrl}_token')),
+      isNull,
+    );
     // 同步時別台照這份紀錄搬。
     expect(SourceMoves(await SharedPreferences.getInstance()).read(), {
       newUrl: [oldUrl],
@@ -223,25 +239,37 @@ void main() {
       );
     }
     final cache = CacheManager();
-    await cache.put('v_${oldUrl}_token', '這個書源的');
-    await cache.put('v_${nested}_token', '另一個書源的');
+    await cache.put(SourceCacheKeys.protect('v_${oldUrl}_token'), '這個書源的');
+    await cache.put(SourceCacheKeys.protect('v_${nested}_token'), '另一個書源的');
 
     await BookSourceService().saveEditedSource(
       BookSource(bookSourceUrl: newUrl, bookSourceName: '新名'),
       previousUrl: oldUrl,
     );
 
-    expect(await cache.get('v_${newUrl}_token'), '這個書源的');
-    expect(await cache.get('v_${nested}_token'), '另一個書源的');
-    expect(await cache.get('v_${newUrl}_child_token'), isNull);
+    expect(
+      await cache.get(SourceCacheKeys.protect('v_${newUrl}_token')),
+      '這個書源的',
+    );
+    expect(
+      await cache.get(SourceCacheKeys.protect('v_${nested}_token')),
+      '另一個書源的',
+    );
+    expect(
+      await cache.get(SourceCacheKeys.protect('v_${newUrl}_child_token')),
+      isNull,
+    );
   });
 
   test(
     'when saving to the database fails, the login stays where it was',
     () async {
       final cache = CacheManager();
-      await cache.put('userInfo_$oldUrl', '{"user":"讀者"}');
-      await cache.put('v_${oldUrl}_token', 'abc');
+      await cache.put(
+        SourceCacheKeys.protect('userInfo_$oldUrl'),
+        '{"user":"讀者"}',
+      );
+      await cache.put(SourceCacheKeys.protect('v_${oldUrl}_token'), 'abc');
 
       await expectLater(
         BaseSource.moveCachedIdentity(
@@ -252,10 +280,23 @@ void main() {
         throwsStateError,
       );
 
-      expect(await cache.get('userInfo_$oldUrl'), '{"user":"讀者"}');
-      expect(await cache.get('v_${oldUrl}_token'), 'abc');
-      expect(await cache.get('userInfo_$newUrl'), isNull, reason: '複製的刪掉');
-      expect(await cache.get('v_${newUrl}_token'), isNull);
+      expect(
+        await cache.get(SourceCacheKeys.protect('userInfo_$oldUrl')),
+        '{"user":"讀者"}',
+      );
+      expect(
+        await cache.get(SourceCacheKeys.protect('v_${oldUrl}_token')),
+        'abc',
+      );
+      expect(
+        await cache.get(SourceCacheKeys.protect('userInfo_$newUrl')),
+        isNull,
+        reason: '複製的刪掉',
+      );
+      expect(
+        await cache.get(SourceCacheKeys.protect('v_${newUrl}_token')),
+        isNull,
+      );
     },
   );
 
@@ -401,8 +442,8 @@ void main() {
       ),
     );
     final cache = CacheManager();
-    await cache.put('userInfo_$keep', '{"user":"甲"}');
-    await cache.put('userInfo_$dupB', '{"user":"乙"}');
+    await cache.put(SourceCacheKeys.protect('userInfo_$keep'), '{"user":"甲"}');
+    await cache.put(SourceCacheKeys.protect('userInfo_$dupB'), '{"user":"乙"}');
     await SourceMoves(await SharedPreferences.getInstance())
         .record(from: 'https://old.example', to: keep);
 
@@ -419,8 +460,11 @@ void main() {
     expect(book.originName, '甲');
     final search = await getIt<SearchBookDao>().getByNames(['乙書']);
     expect(search.single.origin, keep);
-    expect(await cache.get('userInfo_$keep'), '{"user":"甲"}');
-    expect(await cache.get('userInfo_$dupB'), isNull);
+    expect(
+      await cache.get(SourceCacheKeys.protect('userInfo_$keep')),
+      '{"user":"甲"}',
+    );
+    expect(await cache.get(SourceCacheKeys.protect('userInfo_$dupB')), isNull);
     expect(SourceMoves(await SharedPreferences.getInstance()).read(), {
       keep: ['https://old.example', dupB, dupC],
     });

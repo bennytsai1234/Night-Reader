@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/network/source_proxy.dart';
@@ -25,21 +26,68 @@ class _MinimalServicesBinding extends BindingBase
 }
 
 /// 書源標頭裡的 `proxy`，同 Legado `AnalyzeUrl`（拿出來、不當標頭送）與
-/// `HttpHelper.getProxyClient`（照代理連）。代理都是本機假的。
+/// `HttpHelper.getProxyClient`（照代理連）。代理都是本機假的，所以照代理連
+/// 的書源網址在區域網路（`site.lan`）；網址在外面的書源連不到本機的代理與
+/// 區域網路的網站（ADR 0089）。
 void main() {
   setupTestDI();
   _MinimalServicesBinding.ensureInitialized();
 
   setUpAll(() => NetworkService().init(ephemeral: true));
 
-  BookSource source(Object? proxy) => BookSource(
-    bookSourceUrl: 'http://site.test',
-    bookSourceName: '代理',
-    header: jsonEncode({'proxy': proxy, 'Referer': 'http://site.test/'}),
-  );
+  BookSource source(Object? proxy, {String url = 'http://site.lan'}) =>
+      BookSource(
+        bookSourceUrl: url,
+        bookSourceName: '代理',
+        header: jsonEncode({'proxy': proxy, 'Referer': 'http://site.test/'}),
+      );
 
   Future<StrResponse> fetch(String url, Object? proxy) =>
       AnalyzeUrl(url, source: source(proxy)).getStrResponse();
+
+  group('a source on the internet', () {
+    BookSource outside(Object? proxy) =>
+        source(proxy, url: 'https://site.test');
+
+    test('cannot use a proxy on this phone or the home network, and is not '
+        'retried', () async {
+      final socks = await _FakeSocks.start(version: 5);
+      addTearDown(socks.close);
+      for (final proxy in [
+        'socks5://127.0.0.1:${socks.port}',
+        'http://192.168.1.1:${socks.port}',
+      ]) {
+        await expectLater(
+          AnalyzeUrl(
+            'http://site.test/a',
+            source: outside(proxy),
+          ).getStrResponse(),
+          throwsA(
+            predicate((Object e) => userErrorReason(e).contains('不能連到區域網路')),
+          ),
+          reason: proxy,
+        );
+      }
+      expect(socks.targets, isEmpty, reason: '代理一次都沒被連到');
+    });
+
+    test('cannot reach the home network through a proxy outside', () async {
+      final resolve = lookupHost;
+      lookupHost = (_) async => [InternetAddress('93.184.216.34')];
+      addTearDown(() => lookupHost = resolve);
+      await expectLater(
+        AnalyzeUrl(
+          'http://10.1.2.3/a',
+          source: outside('socks5://proxy.test:1080'),
+        ).getStrResponse(),
+        throwsA(
+          predicate(
+            (Object e) => userErrorReason(e) == '這個書源不能連到區域網路（10.1.2.3）',
+          ),
+        ),
+      );
+    });
+  });
 
   group('parse like Legado', () {
     test('http with user and password', () {
@@ -297,7 +345,7 @@ void main() {
         final server = await site();
         server.listen((_) {}); // 收了請求不回。
         final client = SourceProxy.parse('http://127.0.0.1:${tunnel.port}')!
-            .httpClient();
+            .httpClient(allowLocalNetwork: true);
         try {
           final request = await client.getUrl(
             Uri.parse('https://127.0.0.1:${server.port}/a'),
@@ -321,8 +369,9 @@ void main() {
   // 一次搜尋走慢代理就一直累積）。
   group('connections left at the proxy', () {
     Future<void> attempt(String proxy, String url) async {
-      final client = SourceProxy.parse(proxy)!.httpClient()
-        ..connectionTimeout = const Duration(milliseconds: 300);
+      final client = SourceProxy.parse(proxy)!.httpClient(
+        allowLocalNetwork: true,
+      )..connectionTimeout = const Duration(milliseconds: 300);
       try {
         final request = await client.getUrl(Uri.parse(url));
         await (await request.close()).drain<void>();
@@ -361,7 +410,7 @@ void main() {
       final socks = await _FakeSocks.start(version: 5, stall: _Stall.greeting);
       addTearDown(socks.close);
       final client = SourceProxy.parse('socks5://127.0.0.1:${socks.port}')!
-          .httpClient();
+          .httpClient(allowLocalNetwork: true);
       final pending = client
           .getUrl(Uri.parse('http://site.test/a'))
           .then<Object?>((r) => r, onError: (Object e) => e);

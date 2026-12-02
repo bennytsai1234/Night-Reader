@@ -91,15 +91,15 @@ void main() {
 
   final source = BookSource.fromJson({
     'bookSourceName': '測試',
-    'bookSourceUrl': 'http://local.test',
+    'bookSourceUrl': 'http://local.lan',
     'ruleContent': {
       'content': 'id.content@text',
       'nextContentUrl': 'class.next@href',
     },
   });
   final book = Book(
-    bookUrl: 'http://local.test/book',
-    origin: 'http://local.test',
+    bookUrl: 'http://local.lan/book',
+    origin: 'http://local.lan',
     name: '書',
   );
   BookChapter chapter(String path) =>
@@ -165,13 +165,13 @@ void main() {
     ]) {
       final blank = BookSource.fromJson({
         'bookSourceName': '有聲',
-        'bookSourceUrl': 'http://local.test',
+        'bookSourceUrl': 'http://local.lan',
         'bookSourceType': 1,
         'ruleContent': ?ruleContent,
       });
       final audioBook = Book(
-        bookUrl: 'http://local.test/audio',
-        origin: 'http://local.test',
+        bookUrl: 'http://local.lan/audio',
+        origin: 'http://local.lan',
         name: '有聲書',
         type: BookType.audio,
       );
