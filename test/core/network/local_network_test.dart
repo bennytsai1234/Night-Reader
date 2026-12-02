@@ -51,6 +51,18 @@ void main() {
           await response.redirect(
             Uri.parse('http://home.test:${server.port}/secret'),
           );
+        case '/to-int':
+          await response.redirect(
+            Uri.parse('http://2130706433:${server.port}/secret'),
+          );
+        case '/to-hex':
+          await response.redirect(
+            Uri.parse('http://0x7f.0.0.1:${server.port}/secret'),
+          );
+        case '/to-short':
+          await response.redirect(
+            Uri.parse('http://127.1:${server.port}/secret'),
+          );
         default:
           response.write('書庫');
           await response.close();
@@ -137,6 +149,14 @@ void main() {
       'http://books.lan/',
       'http://shelf.home.arpa',
       'http://srv.internal',
+      // 系統與瀏覽器接受的 IPv4 寫法；只看點分十進位會漏掉。
+      'http://127.1',
+      'http://0177.0.0.1',
+      'http://2130706433',
+      'http://0x7f.0.0.1',
+      'http://0x7f000001',
+      'http://127.0.0.1.',
+      'http://[::ffff:127.0.0.1]',
     ]) {
       expect(isLocalNetworkSourceUrl(url), isTrue, reason: url);
       expect(SourceNetPolicy.forSourceUrl(url), SourceNetPolicy.anyNetwork);
@@ -152,6 +172,25 @@ void main() {
     }
     expect(lookups, isEmpty);
     expect(SourceNetPolicy.forSourceUrl(null), SourceNetPolicy.publicOnly);
+  });
+
+  test('non-standard IPv4 spellings count as this phone without DNS', () async {
+    for (final host in [
+      '127.1',
+      '0177.0.0.1',
+      '2130706433',
+      '0x7f.0.0.1',
+      '0x7f000001',
+      '127.0.0.1.',
+      '::ffff:127.0.0.1',
+    ]) {
+      await expectLater(
+        publicAddressesOf(host),
+        throwsA(isA<LocalNetworkBlockedException>()),
+        reason: host,
+      );
+    }
+    expect(lookups, isEmpty, reason: 'IP 字面值不查 DNS');
   });
 
   group('a source on the internet', () {
@@ -217,6 +256,9 @@ void main() {
       for (final (path, host) in [
         ('/to-loopback', '127.0.0.1'),
         ('/to-home', 'home.test'),
+        ('/to-int', '2130706433'),
+        ('/to-hex', '0x7f.0.0.1'),
+        ('/to-short', '127.1'),
       ]) {
         await expectLater(
           dio.get<String>('http://site.test:${server.port}$path'),
@@ -228,8 +270,49 @@ void main() {
           reason: path,
         );
       }
-      expect(paths, ['/to-loopback', '/to-home'], reason: '沒有連到 /secret');
+      expect(paths, [
+        '/to-loopback',
+        '/to-home',
+        '/to-int',
+        '/to-hex',
+        '/to-short',
+      ], reason: '沒有連到 /secret');
     });
+
+    test(
+      'pinned public-only also stops a redirect when the source is at home',
+      () async {
+        final dio = Dio()
+          ..httpClientAdapter = IOHttpClientAdapter(
+            createHttpClient: () => sourceHttpClient()
+              ..connectionFactory = (uri, proxyHost, proxyPort) =>
+                  uri.host == 'site.test'
+                  ? Socket.startConnect(
+                      InternetAddress.loopbackIPv4,
+                      server.port,
+                    )
+                  : guardedConnection(uri, proxyHost, proxyPort),
+          );
+        addTearDown(dio.close);
+        await SourceNetPolicy.run(SourceNetPolicy.publicOnlyPinned, () async {
+          expect(
+            SourceNetPolicy.forSourceUrl('http://192.168.1.20'),
+            SourceNetPolicy.publicOnlyPinned,
+            reason: '貼網址找書時不因書源在區域網路而放寬',
+          );
+          await expectLater(
+            dio.get<String>('http://site.test:${server.port}/to-home'),
+            throwsA(
+              predicate(
+                (Object e) => userErrorReason(e) == '這個書源不能連到區域網路（home.test）',
+              ),
+            ),
+            reason: '轉址的每一跳都照固定下來的規則',
+          );
+        });
+        expect(paths, ['/to-home'], reason: '沒有連到 /secret');
+      },
+    );
 
     test('does not open background pages at home', () async {
       for (final url in [

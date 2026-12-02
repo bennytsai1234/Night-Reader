@@ -10,6 +10,7 @@ import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/source/source_site.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 
 /// 一本書的網址找不到書可加的原因，給讀者看。
@@ -55,8 +56,14 @@ class BookLinkService {
   /// 這個網址的啟用書源（照書源排序）。書架上已經有這本時丟
   /// [BookAlreadyOnShelfException]；不是網址、註明的書源對不上、都抓不到時
   /// 丟 [BookLinkException]。[cancelToken] 取消時停掉正在抓的，不再試下一個，
-  /// 丟出取消的錯誤。
-  Future<Book> findBook(String link, {CancelToken? cancelToken}) async {
+  /// 丟出取消的錯誤。[restrictToPublicNetwork] 是貼上的網址加書用：找書的
+  /// 請求與每一次轉址都套用只連外面的網站的規則，不因為對上的書源網址在
+  /// 區域網路而放寬。
+  Future<Book> findBook(
+    String link, {
+    CancelToken? cancelToken,
+    bool restrictToPublicNetwork = false,
+  }) async {
     final option = _optionPattern.firstMatch(link);
     final url = option == null ? link : link.substring(0, option.start);
     // 反斜線：各家網址解析對它看法不一，判斷網站的主機可能和真的送去的不同。
@@ -71,11 +78,12 @@ class BookLinkService {
     if (baseUrl == null) throw BookLinkException('書的網址格式不對');
 
     final tried = <String>{};
+    LocalNetworkBlockedException? blocked;
     Future<Book?> tryOn(BookSource? source) async {
       if (cancelToken?.cancelError case final cancelled?) throw cancelled;
       if (source == null || !tried.add(source.bookSourceUrl)) return null;
       try {
-        return await _service.getBookInfo(
+        Future<Book> fetch() => _service.getBookInfo(
           source,
           Book(
             bookUrl: url,
@@ -85,8 +93,14 @@ class BookLinkService {
           ),
           cancelToken: cancelToken,
         );
-      } catch (_) {
+        return await (restrictToPublicNetwork
+            ? SourceNetPolicy.run(SourceNetPolicy.publicOnlyPinned, fetch)
+            : fetch());
+      } catch (error) {
         if (cancelToken?.isCancelled ?? false) rethrow;
+        if (_localNetworkBlocked(error) case final denied?) {
+          blocked ??= denied;
+        }
         return null;
       }
     }
@@ -114,7 +128,18 @@ class BookLinkService {
       final book = await tryOn(source);
       if (book != null) return book;
     }
+    if (blocked case final denied?) throw BookLinkException(denied.message);
     throw BookLinkException('找不到符合這個網址的書源');
+  }
+
+  /// [error] 是區域網路限制擋下的（直接丟出或包在 [DioException] 裡）時回
+  /// 那份原因；不是時 null。
+  static LocalNetworkBlockedException? _localNetworkBlocked(Object error) {
+    if (error is LocalNetworkBlockedException) return error;
+    if (error is DioException && error.error is LocalNetworkBlockedException) {
+      return error.error as LocalNetworkBlockedException;
+    }
+    return null;
   }
 
   /// 同 Legado `NetworkUtils.getBaseUrl`：`http(s)://網站`，不是網址時 null。
