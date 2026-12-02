@@ -33,6 +33,20 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  test('資料說明列出 AI 找替換規則會送出的正文片段與遮蔽項目', () {
+    final sent = aiSentSections.singleWhere(
+      (section) => section.heading == '按「AI 找替換規則」時送出',
+    );
+    expect(sent.items, hasLength(4));
+    expect(sent.items[2], contains('最多 10 個相似片段'));
+    expect(sent.items[3], contains('最多 3 個可能誤刪的片段'));
+    final hidden = aiSentSections.singleWhere(
+      (section) => section.heading == '找替換規則時不送',
+    );
+    expect(hidden.items.join(), contains('Cookie 的值'));
+    expect(hidden.items.join(), contains('本地檔案路徑'));
+  });
+
   testWidgets('picking a common service fills its address and its tested '
       'model', (tester) async {
     final settings = await open(

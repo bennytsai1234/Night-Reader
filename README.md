@@ -16,6 +16,8 @@
 
 <p align="center"><img src="docs/readme/tidy.webp" width="100%" alt="隱藏廣告：長按選字按「隱藏」，每本書都不再出現；正文整理：替換規則清掉雜訊，簡體轉成繁體；隱藏狀態列：整個螢幕都是正文；統一封面：書架上的書不用書源的封面"></p>
 
+<p align="center">小說選字後，可用自己的 AI 服務找替換規則，看過本章前後差異後勾選儲存。</p>
+
 <p align="center"><img src="docs/readme/kinds.webp" width="100%" alt="漫畫：漫畫書源一路往下捲，CBZ 與圖片資料夾也能匯入；有聲書：一集一集聽，離開播放器也能從書架暫停、繼續；插圖：打開「顯示插圖」，正文與 EPUB 的圖夾在字中間"></p>
 
 <p align="center"><img src="docs/readme/library.webp" width="100%" alt="多書源搜尋：繁簡一起找，同一本書合成一筆；換源：照章名找回讀到的那一章，書籤和標註都還在；整本下載：小說與漫畫放上書架就整本下載，沒網路也能讀；本地書：TXT、EPUB 匯入自動分章；多台同步：經 WebDAV，Android 也能用 Google 雲端硬碟"></p>

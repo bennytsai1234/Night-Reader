@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_generator.dart'
+    show aiReplaceRuleTitle;
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -36,6 +38,7 @@ final class ReaderTextSelectionLayer extends StatefulWidget {
     this.onAutoScrollEnd,
     this.onHide,
     this.onReplace,
+    this.onAiReplace,
     this.onBookmark,
     this.onHighlight,
     this.onReadAloud,
@@ -76,6 +79,8 @@ final class ReaderTextSelectionLayer extends StatefulWidget {
   /// 選單的「替換」：用選到的字開一條新的替換規則，要換成的字由使用者填；
   /// 沒給就不顯示，選取跨過插圖時灰掉。
   final ValueChanged<ReaderTextSelection>? onReplace;
+
+  final ValueChanged<ReaderTextSelection>? onAiReplace;
 
   /// 選單的「書籤」：在選到的字那一句留一個書籤；沒給就不顯示。
   final ValueChanged<ReaderTextSelection>? onBookmark;
@@ -468,7 +473,7 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
           },
         ),
     ];
-    // 「⋮」裡：自己的「朗讀」「標註」「分享」在前，系統能處理文字的 App 在後。
+    // 「⋮」裡：夜讀的動作在前，系統能處理文字的 App 在後。
     final moreItems = <ContextMenuButtonItem>[
       if (widget.onReadAloud case final onReadAloud?)
         ContextMenuButtonItem(
@@ -485,6 +490,16 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
             widget.selection.clear();
             onHighlight(selection);
           },
+        ),
+      if (widget.onAiReplace case final onAiReplace?)
+        ContextMenuButtonItem(
+          label: aiReplaceRuleTitle,
+          onPressed: rulesAllowed
+              ? () {
+                  widget.selection.clear();
+                  onAiReplace(selection);
+                }
+              : null,
         ),
       ContextMenuButtonItem(
         label: '分享',
@@ -623,6 +638,11 @@ class _SelectionToolbarWithMoreState extends State<_SelectionToolbarWithMore> {
 
   Widget _build(BuildContext context, double maxHeight) {
     final localizations = MaterialLocalizations.of(context);
+    final font = Theme.of(context).primaryTextTheme.labelLarge;
+    final labelFont = TextStyle(
+      fontFamily: font?.fontFamily,
+      fontFamilyFallback: font?.fontFamilyFallback,
+    );
     final above =
         widget.anchors.primaryAnchor - const Offset(0, _contentDistance);
     final below =
@@ -657,6 +677,7 @@ class _SelectionToolbarWithMoreState extends State<_SelectionToolbarWithMore> {
             onPressed: item.onPressed,
             child: UiText(
               AdaptiveTextSelectionToolbar.getButtonLabel(context, item),
+              style: labelFont,
             ),
           ),
       ];
@@ -703,6 +724,7 @@ class _SelectionToolbarWithMoreState extends State<_SelectionToolbarWithMore> {
                       context,
                       widget.items[i],
                     ),
+                    style: labelFont,
                   ),
                 ),
               toggle,

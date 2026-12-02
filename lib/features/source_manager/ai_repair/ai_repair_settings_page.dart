@@ -12,7 +12,7 @@ import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
 /// 「會送出什麼」面板：與 `PRIVACY.md`、App 的「隱私說明」同一件事
-/// （ADR 0054、0060、0082），修書源、建立書源與找書各一段。
+/// （ADR 0054、0060、0082、0091），依 AI 功能說明。
 const List<HelpSection> aiSentSections = [
   (
     heading: '按「AI 修復」或「修復異常書源」時送出',
@@ -47,6 +47,16 @@ const List<HelpSection> aiSentSections = [
     ],
   ),
   (heading: '找書時不送', items: ['書源的登入資料、Cookie 的值與書源變數']),
+  (
+    heading: '按「AI 找替換規則」時送出',
+    items: [
+      '書名與書源名稱（本地書填「本地書」）',
+      '選到的文字（最多 6,000 字）與前後各最多 3,000 字',
+      '這本書已存其他章的檢查章數、相似處數，以及最多 10 個相似片段（各最多 200 字，附章節序號）',
+      '請 AI 修正時，每條規則最多 3 個可能誤刪的片段（各最多 200 字，附章節序號與試套警告）',
+    ],
+  ),
+  (heading: '找替換規則時不送', items: ['已知的書源登入資料、Cookie 的值與書源變數', '插圖與本地檔案路徑']),
   (heading: null, items: ['送出的內容由那個服務依它自己的政策處理，夜讀不經手']),
 ];
 
