@@ -10,6 +10,7 @@ import 'package:night_reader/core/diagnostics/crash_handler.dart';
 import 'package:night_reader/features/about/crash_log_page.dart';
 import 'package:night_reader/features/about/log_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
 import '../../support/crash_logs.dart';
@@ -53,14 +54,17 @@ void main() {
       ),
     );
     for (var i = 0; i < 200; i++) {
-      if (find.byType(CircularProgressIndicator).evaluate().isEmpty) break;
+      if (find.byType(LogTextView).evaluate().isNotEmpty) break;
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );
       await tester.pump();
     }
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+    // 換上內容是淡入：第一格才開始走，再一格播完，下一格舊的轉圈才收掉。
+    await tester.pump(AppMotion.fade);
+    await tester.pump(AppMotion.fade);
     await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsNothing);
   }
 
   testWidgets('a full folder of crash logs is laid out a little at a time, '
