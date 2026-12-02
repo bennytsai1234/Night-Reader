@@ -132,6 +132,93 @@ void main() {
     expect(result.suggestions.single.after, '雨聲落在巷口。門外亮起了燈。\n');
   });
 
+  test('只刪三個字要修正，整行連換行刪除後兩段正文相接', () async {
+    const ad = '【閒話區】今天有雙倍積分，留言即可領取';
+    const chapter = '雨聲落在巷口。\r\n  $ad\r\n門外亮起了燈。';
+    final client = _FakeClient([
+      _reply([_rule('閒話區')]),
+      _reply([_rule(r'(?m)^ *【閒話區】[^\r\n]*(?:\r?\n|$)', regex: true)]),
+    ]);
+    final result = await AiReplaceRuleGenerator(client)
+        .generate(_request(chapter, '  $ad\r\n'), cancelToken: CancelToken());
+
+    expect(client.requests, hasLength(2));
+    expect(client.requests.last.last.content, contains('選到的字還有留下：『【】今天有雙倍積分'));
+    expect(result.failures, isEmpty);
+    final suggestion = result.suggestions.single;
+    expect(suggestion.after, '雨聲落在巷口。\r\n門外亮起了燈。');
+    final range = suggestion.beforeRemoved.single;
+    expect(suggestion.before.substring(range.start, range.end), '  $ad\r\n');
+  });
+
+  test('選段以外只剩括號標點，或刪了整段卻留下換行，都要求修正', () async {
+    for (final line in ['【廣告】！？', '廣告']) {
+      final client = _FakeClient([
+        _reply([_rule('廣告')]),
+        _reply([_rule('$line\n')]),
+      ]);
+      final result = await AiReplaceRuleGenerator(client).generate(
+        _request('雨聲落在巷口。\n$line\n門外亮起了燈。', '廣告'),
+        cancelToken: CancelToken(),
+      );
+
+      expect(client.requests, hasLength(2));
+      expect(
+        client.requests.last.last.content,
+        contains('留下了空行或殘字，請連同整行與換行一起刪'),
+      );
+      expect(result.failures, isEmpty);
+      expect(result.suggestions.single.after, '雨聲落在巷口。\n門外亮起了燈。');
+    }
+  });
+
+  test('選段夾在正文句中時，刪除選段並保留該行的正文與換行', () async {
+    const chapter = '雨聲【廣告】落在巷口。\n【廣告】旁有一棵樹。';
+    final client = _FakeClient([
+      _reply([_rule('【廣告】')]),
+    ]);
+    final result = await AiReplaceRuleGenerator(client)
+        .generate(_request(chapter, '【廣告】'), cancelToken: CancelToken());
+
+    expect(client.requests, hasLength(1));
+    expect(result.failures, isEmpty);
+    expect(result.suggestions.single.after, '雨聲落在巷口。\n旁有一棵樹。');
+  });
+
+  test('句中選段連周圍正文一起被刪，只剩標點時要求修正', () async {
+    const chapter = '開始下雨。\n前文【廣告】後文。\n門外亮起了燈。';
+    final client = _FakeClient([
+      _reply([_rule('前文【廣告】後文')]),
+      _reply([_rule('【廣告】')]),
+    ]);
+    final result = await AiReplaceRuleGenerator(client)
+        .generate(_request(chapter, '【廣告】'), cancelToken: CancelToken());
+
+    expect(client.requests.last.last.content, contains('保留周圍正文'));
+    expect(result.failures, isEmpty);
+    expect(result.suggestions.single.after, '開始下雨。\n前文後文。\n門外亮起了燈。');
+  });
+
+  test('多行選段全數刪除，修正訊息遮住被部分刪除的秘密', () async {
+    const selected = '廣告一 fake-credential\n廣告二';
+    const chapter = '雨聲落在巷口。\n$selected\n門外亮起了燈。';
+    final client = _FakeClient([
+      _reply([_rule('fake-')]),
+      _reply([_rule(r'(?m)^廣告[^\r\n]*(?:\r?\n|$)', regex: true)]),
+    ]);
+    final result = await AiReplaceRuleGenerator(client).generate(
+      _request(chapter, selected),
+      cancelToken: CancelToken(),
+      secrets: {'fake-credential'},
+    );
+    final correction = client.requests.last.last.content;
+    expect(correction, contains('選到的字還有留下'));
+    expect(correction, isNot(contains('credential')));
+    expect(result.failures, isEmpty);
+    expect(result.suggestions.single.changedCount, 2);
+    expect(result.suggestions.single.after, '雨聲落在巷口。\n門外亮起了燈。');
+  });
+
   test('只改到相同文字的另一處時，第二輪之後顯示失敗原因', () async {
     final reply = _reply([_rule(r'^廣告', regex: true)]);
     final client = _FakeClient([reply, reply]);

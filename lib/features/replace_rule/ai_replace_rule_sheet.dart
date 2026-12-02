@@ -10,6 +10,7 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -230,8 +231,13 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
               for (var i = 0; i < result.suggestions.length; i++) ...[
                 _suggestionRow(context, i, result.suggestions[i]),
                 if (_expanded == i) ...[
-                  _previewText('替換前', result.suggestions[i].before),
-                  _previewText('替換後', result.suggestions[i].after),
+                  _previewText(
+                    context,
+                    '替換前',
+                    result.suggestions[i].before,
+                    removed: result.suggestions[i].beforeRemoved,
+                  ),
+                  _previewText(context, '替換後', result.suggestions[i].after),
                 ],
               ],
               for (final failure in result.failures)
@@ -276,16 +282,49 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
     );
   }
 
-  Widget _previewText(String label, String text) => GroupedContent(
+  Widget _previewText(
+    BuildContext context,
+    String label,
+    String text, {
+    List<ReplaceRuleSelection> removed = const [],
+  }) => GroupedContent(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         UiText(label, style: AppTextStyles.titleSm),
         if (text.trim().isEmpty)
           const UiText('（無結果）', style: AppTextStyles.bodySm)
+        else if (removed.isNotEmpty)
+          UiText.rich(
+            TextSpan(children: _removedText(context, text, removed)),
+            translate: false,
+            style: AppTextStyles.bodySm,
+          )
         else
           UiText(text, translate: false, style: AppTextStyles.bodySm),
       ],
     ),
   );
+
+  List<TextSpan> _removedText(
+    BuildContext context,
+    String text,
+    List<ReplaceRuleSelection> removed,
+  ) {
+    final style = TextStyle(
+      color: AppChrome.of(context).sectionText,
+      decoration: TextDecoration.lineThrough,
+    );
+    final spans = <TextSpan>[];
+    var offset = 0;
+    for (final (:start, :end) in removed) {
+      if (offset < start) {
+        spans.add(TextSpan(text: text.substring(offset, start)));
+      }
+      spans.add(TextSpan(text: text.substring(start, end), style: style));
+      offset = end;
+    }
+    if (offset < text.length) spans.add(TextSpan(text: text.substring(offset)));
+    return spans;
+  }
 }

@@ -56,8 +56,8 @@ class _DemoClient extends AiChatClient {
             'rules': [
               {
                 'name': '移除閒話區',
-                'pattern': '閒話區',
-                'isRegex': false,
+                'pattern': r'(?m)^【閒話區】[^\r\n]*(?:\r?\n|$)',
+                'isRegex': true,
                 'replacement': '',
                 'scope': 'source',
               },
@@ -176,6 +176,20 @@ void main() {
     await tester.tap(find.text('移除閒話區'));
     await settle(tester, const Duration(milliseconds: 300));
     expect(find.text('替換前'), findsOneWidget);
+    final marked = tester.widget<Text>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Text &&
+            widget.textSpan is TextSpan &&
+            (widget.textSpan! as TextSpan).children?.whereType<TextSpan>().any(
+                  (span) =>
+                      span.text?.contains(_ad) == true &&
+                      span.style?.decoration == TextDecoration.lineThrough,
+                ) ==
+                true,
+      ),
+    );
+    expect(marked.textSpan!.toPlainText(), contains(_ad));
     await tester.ensureVisible(find.text('替換後'));
 
     await tester.tap(find.text('儲存'));
@@ -194,7 +208,8 @@ void main() {
     expect(saved.name, '移除閒話區');
     expect(saved.scope, kOrigin);
     expect(repo.cachedContent(2)!.displayText, isNot(contains('閒話區')));
-    expect(repo.cachedContent(2)!.displayText, contains('今天有雙倍積分'));
+    expect(repo.cachedContent(2)!.paragraphs.first, kParagraphs.first);
+    expect(repo.cachedContent(2)!.displayText, isNot(contains('今天有雙倍積分')));
     await tester.pumpWidget(const SizedBox.shrink());
     await settle(tester);
   });
