@@ -64,6 +64,36 @@ class StorageDownloadQueueResult {
   }
 }
 
+/// 兩份目錄是不是同一份：閱讀進度、檢查更新之後從資料庫重讀的目錄多半只是
+/// 換了 List 實例，內容一樣就不換手上的，畫面才不用整份重排。
+bool _sameChapterList(List<BookChapter> a, List<BookChapter> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    final x = a[i];
+    final y = b[i];
+    if (x.url != y.url ||
+        x.title != y.title ||
+        x.isVolume != y.isVolume ||
+        x.baseUrl != y.baseUrl ||
+        x.bookUrl != y.bookUrl ||
+        x.index != y.index ||
+        x.isVip != y.isVip ||
+        x.isPay != y.isPay ||
+        x.resourceUrl != y.resourceUrl ||
+        x.tag != y.tag ||
+        x.wordCount != y.wordCount ||
+        x.start != y.start ||
+        x.end != y.end ||
+        x.startFragmentId != y.startFragmentId ||
+        x.endFragmentId != y.endFragmentId ||
+        x.variable != y.variable) {
+      return false;
+    }
+  }
+  return true;
+}
+
 class BookDetailOperationResult {
   const BookDetailOperationResult({
     required this.success,
@@ -399,7 +429,12 @@ class BookDetailProvider extends ChangeNotifier {
     }
     final chapters = await _chapterDao.getByBook(_book.bookUrl);
     if (_disposed) return;
-    if (chapters.isNotEmpty || switched) _allChapters = chapters;
+    // 章節沒變（只是進度往前）就不換目錄：整份目錄沿用手上的，畫面只換
+    // 目前這章的標記。
+    if ((chapters.isNotEmpty || switched) &&
+        (switched || !_sameChapterList(_allChapters, chapters))) {
+      _allChapters = chapters;
+    }
     // 和這頁自己換源一樣，存下新書源的封面。
     if (switched) unawaited(_storeDisplayCover());
     _applyFilter();
@@ -752,6 +787,16 @@ class BookDetailProvider extends ChangeNotifier {
   List<int> _displayPositions = const [];
   int displayPositionAt(int row) => _displayPositions[row];
 
+  /// 目錄的清單換了才會變的序號：過濾、排序、收放卷或換了目錄才加一，
+  /// 只有閱讀進度變時不動（目錄的列不重建，只有目前這章的標記自己換）。
+  int get tocRevision => _tocRevision;
+  int _tocRevision = 0;
+
+  /// [_displayChapters] 是照哪一份 [allChapters] 排的；只有位置一樣、目錄
+  /// 也還是同一份時才沿用手上的清單。
+  List<BookChapter>? _displaySource;
+  bool _shownGroups = false;
+
   /// 目錄照卷收起：只在正序、沒有搜尋時，章節才照卷排在一起。
   bool get groupsVolumes =>
       _volumes.hasVolumes && _searchQuery.isEmpty && !_isReversed;
@@ -792,8 +837,18 @@ class BookDetailProvider extends ChangeNotifier {
               if (tocTitleMatches(_allChapters[i].title, _searchQuery)) i,
           ];
     if (_isReversed) positions = positions.reversed.toList();
-    _displayPositions = positions;
-    _displayChapters = [for (final i in positions) _allChapters[i]];
+    // 位置、目錄或分卷的樣子沒變就沿用手上的清單：閱讀進度之後的通知不會
+    // 讓目錄的列重建（ADR 0037）。
+    final groups = groupsVolumes;
+    if (!identical(_displaySource, _allChapters) ||
+        _shownGroups != groups ||
+        !listEquals(positions, _displayPositions)) {
+      _displaySource = _allChapters;
+      _shownGroups = groups;
+      _displayPositions = positions;
+      _displayChapters = [for (final i in positions) _allChapters[i]];
+      _tocRevision++;
+    }
     notifyListeners();
   }
 
@@ -1093,7 +1148,8 @@ class BookDetailProvider extends ChangeNotifier {
       final saved = await _bookDao.getByUrl(_book.bookUrl);
       if (saved != null) _book = saved;
       if (result.failed) throw result.error!;
-      _allChapters = await _chapterDao.getByBook(_book.bookUrl);
+      final chapters = await _chapterDao.getByBook(_book.bookUrl);
+      if (!_sameChapterList(_allChapters, chapters)) _allChapters = chapters;
       _fetchIssue = _FetchIssue.none;
       await _refreshCacheStatus(notify: false);
       _applyFilter();
