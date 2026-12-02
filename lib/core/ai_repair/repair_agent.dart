@@ -6,6 +6,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'agent_loop.dart';
 import 'ai_chat_client.dart';
 import 'ai_create_prompt.dart';
+import 'ai_repair_header.dart';
 import 'ai_repair_log.dart';
 import 'ai_repair_prompt.dart';
 import 'ai_repair_session.dart';
@@ -263,6 +264,13 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
   @override
   bool runsAlongside(AiRepairCommand command) => false;
 
+  /// 修書源一則回覆的呼叫數與同時執行數照舊，不設限。
+  @override
+  int get maxToolCallsPerReply => 0;
+
+  @override
+  int get maxParallelTools => 0;
+
   @override
   AgentParse<AiRepairCommand> parse(AiToolCall call) {
     final read = readAiRepairCall(call);
@@ -296,7 +304,10 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
   /// 說哪裡不對）。
   (Map<String, dynamic>, BookSource)? _candidateOf(AiChange change) {
     if (aiChangeProblem(change) != null) return null;
-    final json = applyAiChange(_current, change);
+    final json = restoreAiRepairHeader(
+      _original.header,
+      applyAiChange(_current, change),
+    );
     final candidate = candidateOrNull(_original, json, creating: _creating);
     return candidate == null ? null : (json, candidate);
   }

@@ -207,6 +207,33 @@ void main() {
     },
   );
 
+  test(
+    'the AI repair log keeps general header values and hides custom ones',
+    () async {
+      final log = RequestLog(responsePreview: 6000, sentHeaders: true);
+      await log.run(() async {
+        recordRequestUrl(
+          'GET',
+          Uri.parse('https://m.site.example/s'),
+          headers: {
+            'User-Agent': 'Mobile',
+            'Accept': '*/*',
+            'Sec-Fetch-Site': 'same-origin',
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-Auth-Token': 'secret-token-123',
+          },
+        );
+      });
+
+      expect(
+        log.lines.single,
+        'https://m.site.example/s 標頭：User-Agent: Mobile；Accept: */*；'
+        'Sec-Fetch-Site: same-origin；X-Requested-With: XMLHttpRequest；'
+        'X-Auth-Token（有送，值不列）',
+      );
+    },
+  );
+
   test('a page that is only a redirect script shows its text instead of an '
       'empty digest', () async {
     final log = RequestLog(responsePreview: 6000, digestPages: true);

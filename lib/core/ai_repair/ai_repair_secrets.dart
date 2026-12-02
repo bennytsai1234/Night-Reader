@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import '../models/source/base_source.dart';
 import '../models/source/book_source.dart';
+import '../models/source/lenient_json.dart';
 import '../network/cookie_store.dart';
 import '../network/interceptors/lenient_cookie_manager.dart';
 import '../network/network_service.dart';
@@ -124,28 +125,35 @@ Set<String> aiRepairLiveCookieSecrets(Iterable<String> urls) => {
       if (value.trim().length >= _minSecretLength) value.trim(),
 };
 
-/// 書源標頭（JSON 物件）裡的 Cookie、Authorization 與代理：整段、Cookie 的
-/// 每個值與代理的帳號密碼。
+/// 書源標頭（JSON 物件，寬鬆寫法也算）裡不給 AI 看的值：一般標頭以外的
+/// 每個值、Cookie 的每個值與代理的帳號密碼。動態標頭與讀不懂的整段也算。
 Iterable<String> _sensitiveHeaderValues(String? header) sync* {
   if (header == null || header.trim().isEmpty) return;
   final Object? decoded;
   try {
-    decoded = jsonDecode(header);
+    decoded = decodeLenientJson(header);
   } on FormatException {
+    yield header.trim();
     return;
   }
-  if (decoded is! Map) return;
+  if (decoded is! Map) {
+    yield header.trim();
+    return;
+  }
   for (final MapEntry(:key, :value) in decoded.entries) {
     final name = '$key'.toLowerCase();
+    final text = value == null ? '' : '$value';
     if (name == 'cookie') {
-      yield '$value';
-      yield* _cookieValues('$value');
-    } else if (name == 'authorization') {
-      yield '$value';
-      final parts = '$value'.split(' ');
+      yield text;
+      yield* _cookieValues(text);
+    } else if (name == 'authorization' || name == 'proxy-authorization') {
+      yield text;
+      final parts = text.split(' ');
       if (parts.length == 2) yield parts.last;
-    } else if (name == 'proxy' && value != null) {
-      yield* SourceProxy.secretsOf('$value');
+    } else if (name == 'proxy') {
+      yield* SourceProxy.secretsOf(text);
+    } else if (!isPlainHeader(name)) {
+      yield text;
     }
   }
 }
