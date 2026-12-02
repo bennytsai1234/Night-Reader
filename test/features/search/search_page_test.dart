@@ -311,6 +311,137 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  Future<SearchProvider> searchPage(WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: const SearchPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return Provider.of<SearchProvider>(
+      tester.element(find.byType(SearchAppBar)),
+      listen: false,
+    );
+  }
+
+  testWidgets(
+    'a batch arriving during the result fade waits for it to finish',
+    (tester) async {
+      final provider = await searchPage(tester);
+      provider.onSearchStart();
+      final shown = [for (var i = 0; i < 3; i++) book('書$i')];
+      provider.onSearchSuccess(shown);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(fadingIn(tester, '書0'), isTrue);
+
+      final rebuilt = <Widget>[];
+      final previous = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (element, builtOnce) {
+        // 只看已經存在的元件重建；新加入的列第一次建不算。
+        if (builtOnce) rebuilt.add(element.widget);
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = previous);
+
+      provider.onSearchSuccess([...shown, book('淡入中到的書')]);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(rebuilt.whereType<SearchAppBar>(), isEmpty, reason: '淡入途中不重建頁首');
+      expect(
+        rebuilt.whereType<SearchResultItem>(),
+        isEmpty,
+        reason: '淡入途中不重建結果列',
+      );
+      expect(find.text('淡入中到的書'), findsNothing);
+
+      await tester.pumpAndSettle();
+      expect(find.text('淡入中到的書'), findsOneWidget);
+      debugOnRebuildDirtyWidget = previous;
+
+      provider.onSearchFinish(isEmpty: false);
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets('finishing the search releases every queued batch', (
+    tester,
+  ) async {
+    final provider = await searchPage(tester);
+    provider.onSearchStart();
+    final shown = [for (var i = 0; i < 3; i++) book('書$i')];
+    provider.onSearchSuccess(shown);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(fadingIn(tester, '書0'), isTrue);
+
+    // 上一批還在淡入時又到一批，接著就搜完了：排隊的兩批都不能漏。
+    provider.onSearchSuccess([...shown, book('第二批')]);
+    provider.onSearchSuccess([...shown, book('第二批'), book('最後一批')]);
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('第二批'), findsNothing);
+    expect(find.text('最後一批'), findsNothing);
+
+    await tester.pumpAndSettle();
+    expect(find.text('第二批'), findsOneWidget);
+    expect(find.text('最後一批'), findsOneWidget);
+    expect(find.text('正在搜尋'), findsNothing);
+  });
+
+  testWidgets('a queued batch the filter now excludes never shows', (
+    tester,
+  ) async {
+    final provider = await searchPage(tester);
+    provider.onSearchStart();
+    final shown = [for (var i = 0; i < 3; i++) book('書$i')];
+    provider.onSearchSuccess(shown);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(fadingIn(tester, '書0'), isTrue);
+
+    // 淡入途中到一本別人寫的書（排隊），接著篩選作者：結果又和畫面上一樣，
+    // 排隊的那一批已經過時，播完也不能放出來。
+    provider.onSearchSuccess([
+      ...shown,
+      SearchBook(
+        bookUrl: 'https://b.example/other',
+        name: '別人寫的',
+        author: '他人',
+        origin: 'https://s.example',
+        originName: '書源',
+      ),
+    ]);
+    provider.setAuthorFilter('作者');
+    await tester.pumpAndSettle();
+    expect(find.text('別人寫的'), findsNothing);
+
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('the toolbar count waits for the queued batch', (tester) async {
+    final provider = await searchPage(tester);
+    provider.onSearchStart();
+    final shown = [book('書0')];
+    provider.onSearchSuccess(shown);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(fadingIn(tester, '書0'), isTrue);
+
+    // 最後一批還在排隊時搜完：工具列的數量和畫面上的結果一起換。
+    provider.onSearchSuccess([...shown, book('最後一批')]);
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(find.text('最後一批'), findsNothing);
+    expect(find.text('2/2'), findsNothing);
+
+    await tester.pumpAndSettle();
+    expect(find.text('最後一批'), findsOneWidget);
+    expect(find.text('2/2'), findsOneWidget);
+  });
+
   testWidgets('只有搜尋進度改變時，結果卡與頁首不跟著重建', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
