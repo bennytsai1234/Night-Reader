@@ -2,7 +2,8 @@ import 'dart:async';
 import 'dart:io' as io;
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, visibleForTesting;
 import 'package:flutter/widgets.dart';
 
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
@@ -46,6 +47,14 @@ enum MaterializationWait {
 /// 索引與 admission。換行計畫與段落尺寸會讀寫 [diskCache]，丟掉時把這個
 /// 世代量到的尺寸存回去。
 final class LayoutPipeline {
+  /// 測試用：這個程式累計的 [reconcile] 與 [_requestChapter] 次數。跳章失敗
+  /// 後如果對同一個視窗反覆請求，這兩個數會和 block 數一起乘開。
+  @visibleForTesting
+  static int debugReconcileCallCount = 0;
+
+  @visibleForTesting
+  static int debugRequestChapterCallCount = 0;
+
   LayoutPipeline({
     required this._epoch,
     required ReaderLayoutSpec Function() layoutSpec,
@@ -250,6 +259,7 @@ final class LayoutPipeline {
     required double bottom,
     required int windowCenter,
   }) {
+    debugReconcileCallCount++;
     final keys = _documentIndex
         .keysInRange(top, bottom)
         .toList(growable: false);
@@ -291,14 +301,23 @@ final class LayoutPipeline {
   void requestWindow(double top, double bottom, {BlockKey? anchorKey}) {
     final needed = <BlockKey>{};
     final groups = <BlockKey>{};
+    // 一個視窗裡同一個章節有很多 block：沒有 block 的章節只請求一次，
+    // 不照 block 數各請求一次。否則每個請求完成都再 reconcile，次數會相
+    // 乘（跳章失敗、舊章的文字已被放掉時最明顯）。
+    final requestedChapters = <int, LayoutTaskPriority>{};
+    void requestChapter(int chapter, LayoutTaskPriority priority) {
+      final previous = requestedChapters[chapter];
+      if (previous != null && previous.index <= priority.index) return;
+      requestedChapters[chapter] = priority;
+      _requestChapter(chapter, priority: priority);
+    }
+
     void request(BlockKey key, {bool anchor = false}) {
       final blocks = _blocks[key.chapterIndex];
       if (blocks == null) {
-        _requestChapter(
+        requestChapter(
           key.chapterIndex,
-          priority: anchor
-              ? LayoutTaskPriority.anchor
-              : LayoutTaskPriority.visible,
+          anchor ? LayoutTaskPriority.anchor : LayoutTaskPriority.visible,
         );
         return;
       }
@@ -604,9 +623,20 @@ final class LayoutPipeline {
     LayoutTaskPriority priority = LayoutTaskPriority.prefetch,
   }) {
     if (chapter < 0 || chapter >= _chapterCount()) return;
+    debugRequestChapterCallCount++;
     final first = math.min(_chapters.residentFirst ?? chapter, chapter);
     final last = math.max(_chapters.residentLast ?? chapter, chapter);
     _setDemandRange(first, last);
+    if (_blocks[chapter] != null) return;
+    // 已經在取得這一章的，只把優先度提高；不再多開一次 materialize。
+    // 每次 materialize 完成都會 [_onProgress]，重複的請求會讓 reconcile
+    // 和後續請求一起乘開。
+    final pending = _blocksInFlight[chapter];
+    if (pending != null) {
+      pending.promote(priority);
+      _pump.promoteChapterVisualLines(chapter, pending.priority);
+      return;
+    }
     unawaited(_materializeChapter(chapter, priority));
   }
 
