@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
@@ -31,11 +33,14 @@ import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
+import 'package:night_reader/core/storage/bounded_archive.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/backup/restore_service.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/archive_fixtures.dart';
 
 void main() {
   late AppDatabase db;
@@ -70,14 +75,19 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<File> writeZip(String name, Map<String, String> entries) async {
+  Future<File> writeZip(
+    String name,
+    Map<String, String> entries, {
+    Uint8List Function(Uint8List bytes)? patch,
+  }) async {
     final archive = Archive();
     entries.forEach((fileName, content) {
       final bytes = utf8.encode(content);
       archive.addFile(ArchiveFile(fileName, bytes.length, bytes));
     });
     final file = File('${tempDir.path}/$name');
-    await file.writeAsBytes(ZipEncoder().encode(archive));
+    final encoded = Uint8List.fromList(ZipEncoder().encode(archive));
+    await file.writeAsBytes(patch == null ? encoded : patch(encoded));
     return file;
   }
 
@@ -121,6 +131,229 @@ void main() {
     expect(result.restoredAny, isTrue);
     expect(result.failedFiles, ['replaceRules.json']);
     expect(await BookSourceDao(db).getByUrl('https://a.example'), isNotNull);
+  });
+
+  test(
+    'one file over the size limit is reported while the rest is restored',
+    () async {
+      final zip = await writeZip('too-big-file.zip', {
+        'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+        'bookSources.json': jsonEncode([
+          {'bookSourceUrl': 'https://limit.example', 'bookSourceName': '甲'},
+        ]),
+        'readerChapterContents.json': jsonEncode([
+          {
+            'contentKey': 'big',
+            'origin': 'https://limit.example',
+            'bookUrl': 'https://limit.example/b',
+            'chapterUrl': 'c1',
+            'chapterIndex': 0,
+            'status': 1,
+            'content': 'x' * 5000,
+            'updatedAt': 1,
+          },
+        ]),
+      });
+
+      final result = await RestoreService().restoreFromZip(
+        zip,
+        limits: const ArchiveLimit(maxTotalBytes: 1 << 20, maxEntryBytes: 2048),
+      );
+
+      expect(result.invalidArchive, isFalse);
+      expect(result.failedFiles, ['readerChapterContents.json']);
+      expect(
+        await BookSourceDao(db).getByUrl('https://limit.example'),
+        isNotNull,
+      );
+    },
+  );
+
+  test('a file that pushes the total over the limit fails while the rest '
+      'is restored', () async {
+    final zip = await writeZip('too-big-total.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'readerChapterContents.json': jsonEncode([
+        {
+          'contentKey': 'total',
+          'origin': 'https://total.example',
+          'bookUrl': 'https://total.example/b',
+          'chapterUrl': 'c1',
+          'chapterIndex': 0,
+          'status': 1,
+          'content': 'x' * 3000,
+          'updatedAt': 1,
+        },
+      ]),
+      'bookSources.json': jsonEncode([
+        {'bookSourceUrl': 'https://total.example', 'bookSourceName': '丁'},
+      ]),
+    });
+
+    final result = await RestoreService().restoreFromZip(
+      zip,
+      limits: const ArchiveLimit(maxTotalBytes: 1500, maxEntryBytes: 4096),
+    );
+
+    expect(result.invalidArchive, isFalse);
+    expect(result.failedFiles, ['readerChapterContents.json']);
+    expect(
+      await BookSourceDao(db).getByUrl('https://total.example'),
+      isNotNull,
+    );
+  });
+
+  test('a file whose header lies about its size is checked by what it '
+      'actually expands to', () async {
+    final zip = await writeZip(
+      'lying-size.zip',
+      {
+        'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+        'bookSources.json': jsonEncode([
+          {'bookSourceUrl': 'https://lying.example', 'bookSourceName': '乙'},
+        ]),
+        'readerChapterContents.json': jsonEncode([
+          {
+            'contentKey': 'lying',
+            'origin': 'https://lying.example',
+            'bookUrl': 'https://lying.example/b',
+            'chapterUrl': 'c1',
+            'chapterIndex': 0,
+            'status': 1,
+            'content': 'x' * 5000,
+            'updatedAt': 1,
+          },
+        ]),
+      },
+      patch: (bytes) => patchZipEntry(
+        bytes,
+        'readerChapterContents.json',
+        uncompressedSize: 10,
+      ),
+    );
+
+    final result = await RestoreService().restoreFromZip(
+      zip,
+      limits: const ArchiveLimit(maxTotalBytes: 1 << 20, maxEntryBytes: 1024),
+    );
+
+    expect(result.invalidArchive, isFalse);
+    expect(result.failedFiles, ['readerChapterContents.json']);
+    expect(
+      await BookSourceDao(db).getByUrl('https://lying.example'),
+      isNotNull,
+    );
+  });
+
+  test('a symlink entry is ignored instead of restored or expanded', () async {
+    final zip = await writeZip(
+      'symlink.zip',
+      {
+        'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+        'bookSources.json': jsonEncode([
+          {'bookSourceUrl': 'https://link.example', 'bookSourceName': '丙'},
+        ]),
+        'readerChapterContents.json': jsonEncode([
+          {
+            'contentKey': 'link',
+            'origin': 'https://link.example',
+            'bookUrl': 'https://link.example/b',
+            'chapterUrl': 'c1',
+            'chapterIndex': 0,
+            'status': 1,
+            'content': 'x' * 5000,
+            'updatedAt': 1,
+          },
+        ]),
+      },
+      patch: (bytes) => patchZipEntry(
+        bytes,
+        'readerChapterContents.json',
+        symlink: true,
+        uncompressedSize: 100 * 1024 * 1024,
+      ),
+    );
+
+    final result = await RestoreService().restoreFromZip(
+      zip,
+      limits: const ArchiveLimit(maxTotalBytes: 1 << 20, maxEntryBytes: 1024),
+    );
+
+    expect(result.invalidArchive, isFalse);
+    expect(result.failedFiles, isEmpty);
+    expect(await BookSourceDao(db).getByUrl('https://link.example'), isNotNull);
+  });
+
+  test('a backup that expands too many times is rejected as a whole', () async {
+    final zip = await writeZip('ratio.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'readerChapterContents.json': jsonEncode([
+        {
+          'contentKey': 'ratio',
+          'origin': 'https://ratio.example',
+          'bookUrl': 'https://ratio.example/b',
+          'chapterUrl': 'c1',
+          'chapterIndex': 0,
+          'status': 1,
+          'content': 'x' * 200000,
+          'updatedAt': 1,
+        },
+      ]),
+    });
+
+    final result = await RestoreService().restoreFromZip(
+      zip,
+      limits: const ArchiveLimit(
+        maxTotalBytes: 1 << 20,
+        maxEntryBytes: 1 << 20,
+        maxExpansionRatio: 2,
+      ),
+    );
+
+    expect(result.invalidArchive, isTrue);
+    expect(result.failedFiles, isEmpty);
+  });
+
+  test('a backup close to the measured maximum restores normally', () async {
+    addTearDown(() async {
+      await BookDao(db).deleteByUrl('https://large.example/b');
+      await ReaderChapterContentDao(db).deleteNotOnShelf();
+    });
+    final random = Random(7);
+    final content = String.fromCharCodes([
+      for (var i = 0; i < 40000000; i += 1) 0x21 + random.nextInt(94),
+    ]);
+    final zip = await writeZip('large-backup.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'bookshelf.json': jsonEncode([
+        {
+          'bookUrl': 'https://large.example/b',
+          'name': '大書',
+          'origin': 'https://large.example',
+          'isInBookshelf': true,
+        },
+      ]),
+      'readerChapterContents.json': jsonEncode([
+        {
+          'contentKey': 'large',
+          'origin': 'https://large.example',
+          'bookUrl': 'https://large.example/b',
+          'chapterUrl': 'c1',
+          'chapterIndex': 0,
+          'status': 1,
+          'content': content,
+          'updatedAt': 1,
+        },
+      ]),
+    });
+
+    final result = await RestoreService().restoreFromZip(zip);
+
+    expect(result.invalidArchive, isFalse);
+    expect(result.failedFiles, isEmpty);
+    final entries = await ReaderChapterContentDao(db)
+        .getEntriesByBookUrls(['https://large.example/b']);
+    expect(entries.single.content, content);
   });
 
   test(
