@@ -99,6 +99,10 @@ final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey =
 const String kAppDisplayName = '夜讀';
 final StartupRetryGate _startupRetryGate = StartupRetryGate();
 
+/// 開 App 的進場結束（書架第一次載入、解鎖與換場都做完）。外面進來的分享、
+/// 連結與開啟的檔案等它才處理，不在進場途中推頁面（ADR 0093）。
+final Completer<void> _appLaunchSettled = Completer<void>();
+
 /// 內建標點字型 NightReaderPunct 的 SIL OFL 授權，列在「開源授權」頁。
 Stream<LicenseEntry> _punctFontLicense() async* {
   yield LicenseEntryWithLineBreaks(const <String>[
@@ -303,6 +307,7 @@ Future<void> _runPostFirstFrameStartupTasks() async {
 
 /// 開 App 的進場播完才做的清理，不和進場搶主執行緒（ADR 0018）。
 void _runPostLaunchTasks() {
+  if (!_appLaunchSettled.isCompleted) _appLaunchSettled.complete();
   unawaited(_cleanupLegacyCustomFontArtifacts());
   unawaited(
     AppStoragePaths.removeLegacyRuleData().catchError(
@@ -509,7 +514,12 @@ class _AssociationLifecycleHostState extends State<_AssociationLifecycleHost> {
     if (_initialized) return;
     _initialized = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _associationHandler.init(context);
+      if (mounted) {
+        _associationHandler.init(
+          context,
+          launchSettled: _appLaunchSettled.future,
+        );
+      }
     });
   }
 
