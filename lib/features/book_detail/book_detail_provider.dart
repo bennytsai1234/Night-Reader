@@ -42,13 +42,17 @@ class StorageDownloadQueueResult {
   final int queuedChapterCount;
   final String message;
 
+  /// [unit] 是章節的量詞：有聲書是「集」。
   factory StorageDownloadQueueResult.queued(
     int count, {
     bool joinedShelf = false,
+    String unit = '章',
   }) {
     return StorageDownloadQueueResult._(
       queuedChapterCount: count,
-      message: joinedShelf ? '已加入書架與背景下載佇列，共 $count 章' : '已加入背景下載佇列，共 $count 章',
+      message: joinedShelf
+          ? '已加入書架與背景下載佇列，共 $count $unit'
+          : '已加入背景下載佇列，共 $count $unit',
     );
   }
 
@@ -658,6 +662,7 @@ class BookDetailProvider extends ChangeNotifier {
     return StorageDownloadQueueResult.queued(
       chapters.length,
       joinedShelf: joinsShelf,
+      unit: _book.bookKind == BookSourceKind.audio ? '集' : '章',
     );
   }
 
