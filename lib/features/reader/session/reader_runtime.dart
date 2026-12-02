@@ -137,6 +137,9 @@ class ReaderRuntime extends ChangeNotifier {
   int get chapterCount => repository.chapterCount;
   List<BookChapter> get chapters => repository.chapters;
 
+  /// 目錄換過幾次；閱讀頁靠它換面板的目錄，不跟著跳章重建。
+  int get chapterRevision => repository.chaptersRevision;
+
   void addViewportGeometryListener(VoidCallback listener) {
     _viewportGeometryNotifier.addListener(listener);
   }

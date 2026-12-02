@@ -1,0 +1,119 @@
+// 跳章與改字號時，閱讀頁只有真的跟著變的那幾塊重建；選單、章節按鈕與
+// 進度條不跟著整頁重畫（ADR 0037 策略二）。
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
+import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
+import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
+import 'package:night_reader/features/reader/screen/reader_page.dart';
+import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
+
+import '../../support/app_harness.dart';
+import '../../support/navigation_budget.dart';
+
+void main() {
+  /// 做 [action]，先推一格讓按下的回饋畫完，再推 [frames] 格，數每一種元件
+  /// 被重建幾次；按下那一刻自己的回彈不算（那不是整頁重建）。
+  Future<Map<Type, int>> countRebuilds(
+    WidgetTester tester,
+    Future<void> Function() action, {
+    int frames = 2,
+  }) async {
+    final rebuilds = <Type, int>{};
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      previous?.call(element, builtOnce);
+      final type = element.widget.runtimeType;
+      rebuilds[type] = (rebuilds[type] ?? 0) + 1;
+    };
+    try {
+      await action();
+      // 按下的回饋（按鈕自己的 pressed 狀態）在這一格；閱讀頁的重建排在
+      // 這一格結束後，下一格才畫。
+      await tester.pump(const Duration(milliseconds: 16));
+      rebuilds.clear();
+      for (var frame = 0; frame < frames; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    } finally {
+      debugOnRebuildDirtyWidget = previous;
+    }
+    return rebuilds;
+  }
+
+  void expectMenusUntouched(Map<Type, int> rebuilds, String reason) {
+    expect(rebuilds[ReaderPage] ?? 0, 0, reason: '$reason：閱讀頁不重建');
+    for (final type in [ReaderTopMenu, ReaderBottomMenu, TextButton, Slider]) {
+      expect(rebuilds[type] ?? 0, 0, reason: '$reason：不重建 $type');
+    }
+  }
+
+  /// 跳章真的開始了：不是沒點到、也不是按鈕灰著，測試才不是空過。
+  void expectJumpStarted(WidgetTester tester) {
+    final runtime = tester
+        .widget<ReaderTextView>(find.byType(ReaderTextView))
+        .runtime;
+    expect(runtime.stateMachine.currentOperation, isNotNull, reason: '跳章已開始');
+  }
+
+  Future<void> openAppAndReader(WidgetTester tester) async {
+    setUpPhone(tester);
+    await tester.runAsync(() async {
+      await setUpApp();
+      await seedLibrary();
+    });
+    await pumpApp(tester);
+    await openReader(tester);
+    await rest(tester);
+  }
+
+  testWidgets('選單點「下一章」不重建上下選單、章節按鈕與進度條', (tester) async {
+    await openAppAndReader(tester);
+    await showReaderMenu(tester);
+
+    final rebuilds = await countRebuilds(
+      tester,
+      () => tester.tap(find.text('下一章')),
+    );
+    expectJumpStarted(tester);
+    expectMenusUntouched(rebuilds, '選單跳下一章');
+    await tearDownApp(tester);
+  });
+
+  testWidgets('目錄點一章不重建上下選單、章節按鈕與進度條', (tester) async {
+    await openAppAndReader(tester);
+    await showReaderMenu(tester);
+    await tester.tap(find.text('目錄'));
+    await settle(tester, const Duration(milliseconds: 800));
+
+    final chapter = find
+        .descendant(
+          of: find.byType(ReaderChaptersDrawer),
+          matching: find.textContaining('書頁之間'),
+        )
+        .hitTestable()
+        .first;
+    final rebuilds = await countRebuilds(tester, () => tester.tap(chapter));
+    expectJumpStarted(tester);
+    expectMenusUntouched(rebuilds, '目錄跳章');
+    await tearDownApp(tester);
+  });
+
+  testWidgets('面板裡加大字號不重建上下選單、章節按鈕與進度條', (tester) async {
+    await openAppAndReader(tester);
+    await showReaderMenu(tester);
+    await tester.tap(find.text('排版'));
+    await settle(tester, const Duration(milliseconds: 800));
+
+    final rebuilds = await countRebuilds(
+      tester,
+      () => tester.tap(find.bySemanticsLabel('增加字號')),
+    );
+    expectMenusUntouched(rebuilds, '面板加大字號');
+    // 面板收掉時會提交還沒落地的字號；先收再拆 App，才不會在閱讀頁拆掉後
+    // 才用到已經釋放的設定控制器。
+    await goBack(tester);
+    await rest(tester);
+    await tearDownApp(tester);
+  });
+}

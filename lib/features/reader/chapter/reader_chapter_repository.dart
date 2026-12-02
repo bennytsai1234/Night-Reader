@@ -131,6 +131,18 @@ class ReaderChapterRepository {
       const ReaderContentTransformer();
 
   List<BookChapter> _chapters;
+
+  /// 目錄換過幾次（載入、重新整理、同步進來的）。閱讀頁靠它知道什麼時候
+  /// 要換一份目錄給面板，不必跟著每次跳章重建。
+  int _chaptersRevision = 0;
+  int get chaptersRevision => _chaptersRevision;
+
+  /// 換掉整份目錄，並記一次版本。
+  void _replaceChapters(List<BookChapter> chapters) {
+    _chapters = chapters;
+    _chaptersRevision += 1;
+  }
+
   BookSource? _source;
 
   /// 別處換了這本書的書源網址、這裡也換上之後呼叫（[_followMove]）：正文裡
@@ -198,7 +210,7 @@ class ReaderChapterRepository {
   bool _localChaptersChecked = false;
 
   Future<List<BookChapter>> _loadChapters() async {
-    _chapters = await chapterDao.getByBook(book.bookUrl);
+    _replaceChapters(await chapterDao.getByBook(book.bookUrl));
     if (_chapters.isNotEmpty) {
       if (book.isLocal) await _syncLocalChapters();
       return chapters;
@@ -219,7 +231,7 @@ class ReaderChapterRepository {
       fetched[i].bookUrl = book.bookUrl;
     }
     await chapterDao.insertChapters(fetched);
-    _chapters = fetched;
+    _replaceChapters(fetched);
     return chapters;
   }
 
@@ -309,7 +321,7 @@ class ReaderChapterRepository {
         highlightDao: highlightDao,
         contentDao: contentDao,
       );
-      if (synced.chapters.isNotEmpty) _chapters = synced.chapters;
+      if (synced.chapters.isNotEmpty) _replaceChapters(synced.chapters);
       if (!_txtCheckedBefore) _txtRemap = synced.remap ?? _txtRemap;
     } catch (error, stackTrace) {
       // 對不了就照現有的目錄開書，下次開書再對。
@@ -327,7 +339,7 @@ class ReaderChapterRepository {
         chapterDao: chapterDao,
         contentDao: contentDao,
       );
-      _chapters = synced.chapters;
+      _replaceChapters(synced.chapters);
       _replacedChapters = synced.replaced ?? _replacedChapters;
     } on FileSystemException catch (error) {
       // 對不了就照現有的目錄開書，下次開書再對。
