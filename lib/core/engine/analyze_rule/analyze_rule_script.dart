@@ -1,6 +1,7 @@
 import 'analyze_rule_base.dart';
 import '../js/js_engine.dart';
 
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
 import 'package:night_reader/core/utils/cache_manager.dart';
 import 'package:night_reader/core/models/source/base_source.dart';
@@ -13,12 +14,17 @@ extension AnalyzeRuleScript on AnalyzeRuleBase {
     final context = _buildJsContext(result, engine);
     final previous = engine.ruleContext;
     engine.ruleContext = this;
+    var overLimit = false;
     try {
       return engine.evaluate(jsStr, context: context);
+    } on RuleJsResourceLimitException {
+      overLimit = true;
+      rethrow;
     } finally {
       // 網址 JS 改了 java.url、java.headerMap 就是改了這個請求（Legado 的
-      // java 就是 AnalyzeUrl 本身），出錯時也一樣。
-      urlContext?.applyJs(engine.urlState());
+      // java 就是 AnalyzeUrl 本身），出錯時也一樣。碰到上限的不算：那個
+      // JS 環境已經丟掉，不再問它。
+      if (!overLimit) urlContext?.applyJs(engine.urlState());
       engine.ruleContext = previous;
     }
   }

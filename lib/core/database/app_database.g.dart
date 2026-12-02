@@ -3987,6 +3987,15 @@ class $BookGroupsTable extends BookGroups
     requiredDuringInsert: false,
     defaultValue: const Constant(0),
   );
+  static const VerificationMeta _syncIdMeta = const VerificationMeta('syncId');
+  @override
+  late final GeneratedColumn<String> syncId = GeneratedColumn<String>(
+    'syncId',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
   @override
   List<GeneratedColumn> get $columns => [
     groupId,
@@ -3996,6 +4005,7 @@ class $BookGroupsTable extends BookGroups
     coverPath,
     enableRefresh,
     bookSort,
+    syncId,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -4056,6 +4066,12 @@ class $BookGroupsTable extends BookGroups
         bookSort.isAcceptableOrUnknown(data['bookSort']!, _bookSortMeta),
       );
     }
+    if (data.containsKey('syncId')) {
+      context.handle(
+        _syncIdMeta,
+        syncId.isAcceptableOrUnknown(data['syncId']!, _syncIdMeta),
+      );
+    }
     return context;
   }
 
@@ -4093,6 +4109,10 @@ class $BookGroupsTable extends BookGroups
         DriftSqlType.int,
         data['${effectivePrefix}bookSort'],
       )!,
+      syncId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}syncId'],
+      ),
     );
   }
 
@@ -4110,6 +4130,7 @@ class BookGroupsCompanion extends UpdateCompanion<BookGroup> {
   final Value<String?> coverPath;
   final Value<bool> enableRefresh;
   final Value<int> bookSort;
+  final Value<String?> syncId;
   const BookGroupsCompanion({
     this.groupId = const Value.absent(),
     this.groupName = const Value.absent(),
@@ -4118,6 +4139,7 @@ class BookGroupsCompanion extends UpdateCompanion<BookGroup> {
     this.coverPath = const Value.absent(),
     this.enableRefresh = const Value.absent(),
     this.bookSort = const Value.absent(),
+    this.syncId = const Value.absent(),
   });
   BookGroupsCompanion.insert({
     this.groupId = const Value.absent(),
@@ -4127,6 +4149,7 @@ class BookGroupsCompanion extends UpdateCompanion<BookGroup> {
     this.coverPath = const Value.absent(),
     this.enableRefresh = const Value.absent(),
     this.bookSort = const Value.absent(),
+    this.syncId = const Value.absent(),
   }) : groupName = Value(groupName);
   static Insertable<BookGroup> custom({
     Expression<int>? groupId,
@@ -4136,6 +4159,7 @@ class BookGroupsCompanion extends UpdateCompanion<BookGroup> {
     Expression<String>? coverPath,
     Expression<bool>? enableRefresh,
     Expression<int>? bookSort,
+    Expression<String>? syncId,
   }) {
     return RawValuesInsertable({
       if (groupId != null) 'groupId': groupId,
@@ -4145,6 +4169,7 @@ class BookGroupsCompanion extends UpdateCompanion<BookGroup> {
       if (coverPath != null) 'coverPath': coverPath,
       if (enableRefresh != null) 'enableRefresh': enableRefresh,
       if (bookSort != null) 'bookSort': bookSort,
+      if (syncId != null) 'syncId': syncId,
     });
   }
 
@@ -4156,6 +4181,7 @@ class BookGroupsCompanion extends UpdateCompanion<BookGroup> {
     Value<String?>? coverPath,
     Value<bool>? enableRefresh,
     Value<int>? bookSort,
+    Value<String?>? syncId,
   }) {
     return BookGroupsCompanion(
       groupId: groupId ?? this.groupId,
@@ -4165,6 +4191,7 @@ class BookGroupsCompanion extends UpdateCompanion<BookGroup> {
       coverPath: coverPath ?? this.coverPath,
       enableRefresh: enableRefresh ?? this.enableRefresh,
       bookSort: bookSort ?? this.bookSort,
+      syncId: syncId ?? this.syncId,
     );
   }
 
@@ -4192,6 +4219,9 @@ class BookGroupsCompanion extends UpdateCompanion<BookGroup> {
     if (bookSort.present) {
       map['bookSort'] = Variable<int>(bookSort.value);
     }
+    if (syncId.present) {
+      map['syncId'] = Variable<String>(syncId.value);
+    }
     return map;
   }
 
@@ -4204,7 +4234,8 @@ class BookGroupsCompanion extends UpdateCompanion<BookGroup> {
           ..write('show: $show, ')
           ..write('coverPath: $coverPath, ')
           ..write('enableRefresh: $enableRefresh, ')
-          ..write('bookSort: $bookSort')
+          ..write('bookSort: $bookSort, ')
+          ..write('syncId: $syncId')
           ..write(')'))
         .toString();
   }
@@ -4223,6 +4254,7 @@ class _$BookGroupInsertable implements Insertable<BookGroup> {
       coverPath: Value(_object.coverPath),
       enableRefresh: Value(_object.enableRefresh),
       bookSort: Value(_object.bookSort),
+      syncId: Value(_object.syncId),
     ).toColumns(false);
   }
 }
@@ -11128,6 +11160,7 @@ typedef $$BookGroupsTableCreateCompanionBuilder = BookGroupsCompanion Function({
   Value<String?> coverPath,
   Value<bool> enableRefresh,
   Value<int> bookSort,
+  Value<String?> syncId,
 });
 typedef $$BookGroupsTableUpdateCompanionBuilder = BookGroupsCompanion Function({
   Value<int> groupId,
@@ -11137,6 +11170,7 @@ typedef $$BookGroupsTableUpdateCompanionBuilder = BookGroupsCompanion Function({
   Value<String?> coverPath,
   Value<bool> enableRefresh,
   Value<int> bookSort,
+  Value<String?> syncId,
 });
 
 class $$BookGroupsTableFilterComposer
@@ -11180,6 +11214,11 @@ class $$BookGroupsTableFilterComposer
 
   ColumnFilters<int> get bookSort => $composableBuilder(
     column: $table.bookSort,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get syncId => $composableBuilder(
+    column: $table.syncId,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -11227,6 +11266,11 @@ class $$BookGroupsTableOrderingComposer
     column: $table.bookSort,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get syncId => $composableBuilder(
+    column: $table.syncId,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$BookGroupsTableAnnotationComposer
@@ -11260,6 +11304,9 @@ class $$BookGroupsTableAnnotationComposer
 
   GeneratedColumn<int> get bookSort =>
       $composableBuilder(column: $table.bookSort, builder: (column) => column);
+
+  GeneratedColumn<String> get syncId =>
+      $composableBuilder(column: $table.syncId, builder: (column) => column);
 }
 
 class $$BookGroupsTableTableManager
@@ -11300,6 +11347,7 @@ class $$BookGroupsTableTableManager
                 Value<String?> coverPath = const Value.absent(),
                 Value<bool> enableRefresh = const Value.absent(),
                 Value<int> bookSort = const Value.absent(),
+                Value<String?> syncId = const Value.absent(),
               }) => BookGroupsCompanion(
                 groupId: groupId,
                 groupName: groupName,
@@ -11308,6 +11356,7 @@ class $$BookGroupsTableTableManager
                 coverPath: coverPath,
                 enableRefresh: enableRefresh,
                 bookSort: bookSort,
+                syncId: syncId,
               ),
           createCompanionCallback:
               ({
@@ -11318,6 +11367,7 @@ class $$BookGroupsTableTableManager
                 Value<String?> coverPath = const Value.absent(),
                 Value<bool> enableRefresh = const Value.absent(),
                 Value<int> bookSort = const Value.absent(),
+                Value<String?> syncId = const Value.absent(),
               }) => BookGroupsCompanion.insert(
                 groupId: groupId,
                 groupName: groupName,
@@ -11326,6 +11376,7 @@ class $$BookGroupsTableTableManager
                 coverPath: coverPath,
                 enableRefresh: enableRefresh,
                 bookSort: bookSort,
+                syncId: syncId,
               ),
           withReferenceMapper: (p0) => p0
               .map(

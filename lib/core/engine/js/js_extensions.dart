@@ -19,6 +19,7 @@ import 'package:night_reader/core/models/source/source_cache_keys.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 
 import 'js_extensions_base.dart';
+import 'rule_js_budget.dart';
 import 'extensions/js_blocking_tasks.dart';
 import 'extensions/js_network_extensions.dart';
 import 'extensions/js_crypto_extensions.dart';
@@ -389,11 +390,18 @@ class JsExtensions extends JsExtensionsBase {
     });
     // Thread.sleep／LockSupport.parkNanos：這條書源 isolate 停住，同 Java。
     // 只有書源 isolate 停得起；畫面那條 isolate 不能停（ADR 0034），丟錯誤
-    // 讓規則 JS 接到，和其他要等的呼叫一樣。
+    // 讓規則 JS 接到，和其他要等的呼叫一樣。在規則裡時最多睡到規則的時間
+    // 用完（[RuleJsBudget.sleep]）。
     onBlocking('_sleep', (args) {
       if (!BlockingCall.available) throw const BlockingCallUnavailable();
       final ms = args is num ? args.toInt() : int.tryParse('$args') ?? 0;
-      if (ms > 0) sleep(Duration(milliseconds: ms));
+      final duration = Duration(milliseconds: ms);
+      final budget = RuleJsBudget.current;
+      if (budget != null) {
+        budget.sleep(duration);
+      } else if (ms > 0) {
+        sleep(duration);
+      }
       return null;
     });
     // com.jayway.jsonpath.JsonPath.read(json, path)：確定的路徑傳回那個值，

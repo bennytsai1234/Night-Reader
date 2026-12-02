@@ -242,15 +242,26 @@ final void Function(
         .asFunction()
     : null;
 
-/// QuickJS 每跑一段指令就問一次：[flag] 指到的值不是 0 就停下來。
-int _interruptRequested(Pointer<JSRuntime> rt, Pointer<Void> flag) =>
-    flag.cast<Int32>().value;
+/// 這個 isolate 裡跑的 QuickJS 要在什麼時候停下：[jsClock] 的微秒數，null
+/// 是不限（[JsDeadline]）。
+int? jsInterruptDeadline;
+
+/// [jsInterruptDeadline] 用的時鐘：不受手機改時間影響。
+final Stopwatch jsClock = Stopwatch()..start();
+
+/// QuickJS 每跑一段指令就問一次：[flag] 指到的值不是 0（停止旗標），或過了
+/// 這個 isolate 的截止時間（[jsInterruptDeadline]），就停下來。
+int _interruptRequested(Pointer<JSRuntime> rt, Pointer<Void> flag) {
+  if (flag != nullptr && flag.cast<Int32>().value != 0) return 1;
+  final deadline = jsInterruptDeadline;
+  return deadline != null && jsClock.elapsedMicroseconds >= deadline ? 1 : 0;
+}
 
 /// 每個 isolate 各一個：回呼只能在建立它的 isolate 裡呼叫。
 final Pointer<NativeFunction<_JSInterruptHandlerNative>> _interruptHandler =
     Pointer.fromFunction<_JSInterruptHandlerNative>(_interruptRequested, 0);
 
-/// 這個函式庫能不能中途停下 QuickJS（[jsSetInterruptFlag]）。函式庫載入
+/// 這個函式庫能不能中途停下 QuickJS（[jsSetInterruptHandler]）。函式庫載入
 /// 不了（沒用到規則 JS 的測試）也是不能。
 bool get jsInterruptSupported {
   try {
@@ -260,24 +271,49 @@ bool get jsInterruptSupported {
   }
 }
 
-/// [rt] 執行 JS 時，[flag] 指到的值變成非 0，就在下一個檢查點丟出不能被
-/// 接住的錯誤、回到 Dart。取代函式庫原本只看時間的中斷處理（夜讀不設
-/// timeout）。函式庫不支援時什麼都不做。
-void jsSetInterruptFlag(Pointer<JSRuntime> rt, Pointer<Int32> flag) =>
-    _jsSetInterruptHandler?.call(rt, _interruptHandler, flag.cast());
+/// [rt] 執行 JS 時，停止旗標 [flag]（可以是 null）指到的值變成非 0、或過了
+/// [jsInterruptDeadline]，就在下一個檢查點丟出不能被接住的錯誤、回到 Dart。
+/// 一個 runtime 只能有一個中斷處理，這一個同時看兩件事；取代函式庫原本只看
+/// 時間的那個（夜讀不設 timeout）。函式庫不支援時什麼都不做。
+void jsSetInterruptHandler(Pointer<JSRuntime> rt, Pointer<Int32>? flag) =>
+    _jsSetInterruptHandler?.call(
+      rt,
+      _interruptHandler,
+      (flag ?? nullptr).cast(),
+    );
 
-/// DLLEXPORT void jsSetMemoryLimit(JSRuntime *rt, size_t limit);
+/// void JS_SetMemoryLimit(JSRuntime *rt, size_t limit)：QuickJS 本身的 API。
+/// 橋接層沒有包它（`jsSetMemoryLimit` 兩邊的函式庫都沒匯出）；Android 的
+/// fastdev 函式庫與 Linux 的測試函式庫匯出的是這一個，Windows 的測試函式庫
+/// 沒有，是 null。
 final void Function(
   Pointer<JSRuntime>,
   int,
-) jsSetMemoryLimit = _qjsLib
-    .lookup<
-        NativeFunction<
-            Void Function(
-              Pointer<JSRuntime>,
-              IntPtr,
-            )>>('jsSetMemoryLimit')
-    .asFunction();
+)? _jsSetMemoryLimit = _qjsLib.providesSymbol('JS_SetMemoryLimit')
+    ? _qjsLib
+        .lookup<
+            NativeFunction<
+                Void Function(
+                  Pointer<JSRuntime>,
+                  Size,
+                )>>('JS_SetMemoryLimit')
+        .asFunction()
+    : null;
+
+/// 這個函式庫能不能限制 QuickJS 的記憶體（[jsSetMemoryLimit]）。函式庫
+/// 載入不了也是不能。
+bool get jsMemoryLimitSupported {
+  try {
+    return _jsSetMemoryLimit != null;
+  } on ArgumentError {
+    return false;
+  }
+}
+
+/// [rt] 配置的記憶體超過 [limit] 位元組時，那次配置失敗、JS 丟出
+/// `InternalError: out of memory`。函式庫不支援時什麼都不做。
+void jsSetMemoryLimit(Pointer<JSRuntime> rt, int limit) =>
+    _jsSetMemoryLimit?.call(rt, limit);
 
 /// void jsFreeRuntime(JSRuntime *rt)
 final void Function(

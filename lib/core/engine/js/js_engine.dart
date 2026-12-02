@@ -1,6 +1,7 @@
 import 'dart:collection';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_js/flutter_js.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:xpath_selector/xpath_selector.dart';
@@ -17,6 +18,7 @@ import 'js_extensions.dart';
 import 'js_response.dart';
 import 'legacy_js_syntax.dart';
 import 'rule_final_return.dart';
+import 'rule_js_budget.dart';
 
 /// JsEngine - JavaScript 執行引擎
 /// (原 Android Rhino) JS Engine (modules/rhino)
@@ -51,20 +53,44 @@ class JsEngine {
     _resolvedJsLibCache.clear();
   }
 
-  JsEngine({this.source, dynamic ruleContext}) : _ruleContext = ruleContext {
+  JsEngine({this.source, this._ruleContext}) {
+    _start();
+  }
+
+  /// QuickJS 的記憶體上限（iOS 的 JavaScriptCore 用系統自己的，沒有上限）。
+  /// 圖片解密把整張圖以 JS 陣列交給規則：2026-12-02 在 Linux 量到解一張
+  /// 1 MiB 的圖（逐位元組運算或 AES）要 18～20 MiB，約圖的 20 倍。照 issue
+  /// 的量級取 256 MiB：8 MiB 的圖解得開（漫畫一張圖多在 2 MiB 內，條漫長圖
+  /// 也少見超過 5 MiB），見 `test/core/engine/rule_js_limits_test.dart`。
+  static const int defaultMemoryLimit = 256 * 1024 * 1024;
+
+  @visibleForTesting
+  static int memoryLimit = defaultMemoryLimit;
+
+  /// 交給規則的值（[_injectContext]）解析時，每個字最多要用掉多少記憶體：
+  /// 圖片的數字陣列一個位元組約 3.6 個字、要 20 位元組，約 5.5 倍，取 7。
+  /// 超過 [memoryLimit] 除以它的不交給 QuickJS 解析：256 MiB 時約是
+  /// 10 MiB 的圖。
+  static const int _bytesPerLiteralChar = 7;
+
+  /// 建起 JS 環境。建不起來時（測試環境沒有函式庫）[evaluate] 回傳模擬結果。
+  void _start() {
     try {
       // 不開 JS 引擎自己的 XMLHttpRequest、fetch：它們直接連線，不經書源
       // 的連線設定與區域網路的檢查（ADR 0089）；Legado 的 Rhino 也沒有。
       // 規則用 `java.ajax` 這類發請求。
-      _runtime = getJavascriptRuntime(xhr: false);
+      _runtime = getJavascriptRuntime(xhr: false, memoryLimit: memoryLimit);
       _isAvailable = true;
       _extensions = JsExtensions(
         _runtime!,
         source: source,
-        ruleContext: ruleContext,
+        ruleContext: _ruleContext,
       );
       _extensions!.inject();
       _runtime!.evaluate(_ruleGlobalsHelpers);
+      // 在碰到上限的規則裡建的（規則經 `java.getString` 這類建新的規則）：
+      // 上面這幾段沒跑完，第一次用之前重建。
+      _broken = JsDeadline.passed;
     } catch (e) {
       // Library not available in some test environments
       AppLog.e('JS Engine init error: $e', error: e);
@@ -72,11 +98,33 @@ class JsEngine {
     }
   }
 
+  /// 這個 JS 環境不能再用：規則碰到上限（[RuleJsResourceLimitException]）
+  /// 時被中途停下，`finally` 沒跑、全域狀態停在一半，或記憶體用光。沒有規則
+  /// 在跑時丟掉（[_discardRuntime]），下次執行前重建乾淨的。
+  bool _broken = false;
+
+  void _discardRuntime() {
+    _extensions?.dispose();
+    _runtime?.dispose();
+    _extensions = null;
+    _runtime = null;
+    _loadedSourceJsLibKey = null;
+    _sourceInjected = false;
+    _scopedObjectFactoryInstalled = false;
+    _contextResponses.clear();
+    _broken = false;
+  }
+
   /// 執行規則 JS，傳回最後一個表達式的值。規則丟出、自己沒接住的錯誤以
-  /// [RuleJsException] 丟出，和 Legado 一樣照規則失敗處理。
+  /// [RuleJsException] 丟出，和 Legado 一樣照規則失敗處理；碰到時間或記憶體
+  /// 的上限（[RuleJsBudget]、[memoryLimit]）時是 [RuleJsResourceLimitException]。
   dynamic evaluate(String jsCode, {Map<String, dynamic>? context}) {
     if (_isDisposed) {
       throw StateError('JsEngine has been disposed');
+    }
+    if (_activeRules == 0 && (_broken || (_isAvailable && _runtime == null))) {
+      _discardRuntime();
+      _start();
     }
     if (!_isAvailable) {
       return _mockEvaluate(jsCode, context);
@@ -100,6 +148,7 @@ class JsEngine {
     String jsCode,
     Map<String, dynamic>? context,
   ) {
+    final budget = RuleJsBudget.enter();
     _activeRules++;
     try {
       // 同 Legado 的 RhinoContext.checkRecursive：規則 JS 呼叫 `java.getString`
@@ -108,22 +157,42 @@ class JsEngine {
       if (_activeRules >= _maxRuleDepth) {
         throw RuleJsException('規則 JS 巢狀呼叫太深');
       }
+      budget.check();
       _injectContext(context);
       _ensureSourceJsLibLoaded();
-      final result = _evaluateRuleScript(normalizedJs);
+      final result = _evaluateRuleScript(normalizedJs, budget);
+      // 規則自己接住了上限的錯誤（巢狀的規則、要等的呼叫丟的）也算。
+      if (_outOfMemory(result)) budget.exceed(RuleJsLimit.memory);
+      budget.check();
       if (result.isError) {
         throw RuleJsException(result.stringResult, code: jsCode);
       }
       return _decodeContextValue(_runtime!.dartValueOf(result));
+    } on RuleJsResourceLimitException {
+      _broken = true;
+      rethrow;
+    } on RuleJsStageTimeoutException {
+      // 等網站等過了這一段工作的時間（[RuleJsBudget.waitTimedOut]），規則
+      // 同樣被中途停下。
+      _broken = true;
+      rethrow;
     } finally {
-      if (--_activeRules == 0) _contextResponses.clear();
+      budget.exit();
+      if (--_activeRules == 0) {
+        _contextResponses.clear();
+        if (_broken) _discardRuntime();
+      }
     }
   }
+
+  /// QuickJS 的記憶體用到 [memoryLimit]，規則沒接住。
+  static bool _outOfMemory(JsEvalResult result) =>
+      result.isError && result.stringResult.contains('out of memory');
 
   /// 網址 JS 跑完時 `java.url`、`java.headerMap` 的值（`AnalyzeUrl.applyJs`）；
   /// 不在網址裡跑時是 null。
   Object? urlState() {
-    if (!_isAvailable || _isDisposed) return null;
+    if (!_isAvailable || _isDisposed || _runtime == null) return null;
     final result = _runtime!.evaluate('__lrUrlStateJson()');
     return result.isError ? null : jsonDecode(result.stringResult);
   }
@@ -227,6 +296,7 @@ class JsEngine {
         _resolvedJsLibCache[trimmed] = content;
         return content;
       } catch (e) {
+        if (BlockingCall.mustPropagate(e)) rethrow;
         AppLog.e('JsEngine source jsLib fetch error ($trimmed): $e');
         throw RuleJsException('書源程式庫（jsLib）下載失敗：$trimmed');
       }
@@ -292,7 +362,7 @@ globalThis.__lrStartedRule = -1;
   /// 執行，不會掛到全域讓下一次（下一章、下一筆結果）看到，與 Legado 每次
   /// 執行一個新作用域相同。沒宣告就賦值的變數由 `__lrRunRule` 在結束後清掉
   /// （見 [_ruleGlobalsHelpers]）。Legado 給的變數見 [_ruleBindingLocals]。
-  JsEvalResult _evaluateRuleScript(String jsCode) {
+  JsEvalResult _evaluateRuleScript(String jsCode, RuleJsBudget budget) {
     // eval 先讀完整段、語法沒問題才開始執行，所以開頭這句跑到了就表示規則
     // 已經開始執行。`void 0` 讓結尾只有宣告的規則照樣得到 undefined。
     final run = _nextRuleRun++;
@@ -308,8 +378,13 @@ globalThis.__lrStartedRule = -1;
     // 邏輯繼續生效。只在還沒開始執行時改走：執行到一半出錯（包括
     // `JSON.parse` 這類執行時才發生的 SyntaxError）再跑一次，請求與
     // `java.put` 這類動作會做兩次。執行中巢狀跑的規則編號比這次大，外層
-    // 要先開始才跑得到，所以用「大於等於」判斷。
-    if (!result.isError || _ruleStarted(run)) {
+    // 要先開始才跑得到，所以用「大於等於」判斷。碰到時間或記憶體上限的
+    // 不改走：再跑一次一樣碰到，`__lrStartedRule` 也不能再問這個 runtime。
+    if (!result.isError ||
+        budget.exceeded != null ||
+        JsDeadline.passed ||
+        _outOfMemory(result) ||
+        _ruleStarted(run)) {
       return result;
     }
     final fallbackBody = RuleFinalReturn.inject(jsCode);
@@ -345,6 +420,18 @@ globalThis.__lrStartedRule = -1;
       statements.add('__lrJsoupForget();');
     }
     _contextBaseUrl = context['baseUrl']?.toString();
+    // 先估：太大的值（整張圖的位元組）在編成字面值之前就擋下，不先在 Dart
+    // 這邊組出幾百 MB 的字串。
+    if (memoryLimit > 0) {
+      final maxLiteral = memoryLimit ~/ _bytesPerLiteralChar;
+      var estimate = 0;
+      for (final value in context.values) {
+        estimate += _literalEstimate(value, maxLiteral - estimate);
+        if (estimate > maxLiteral) {
+          RuleJsBudget.exceedCurrent(RuleJsLimit.memory);
+        }
+      }
+    }
     context.forEach((key, value) {
       switch (key) {
         case 'java':
@@ -377,13 +464,59 @@ globalThis.__lrStartedRule = -1;
       }
     });
     if (statements.isEmpty) return;
-    final batch = _runtime!.evaluate(statements.join('\n'));
+    final script = statements.join('\n');
+    // 交給規則的值寫成 JS 字面值給 QuickJS 解析（圖片解密的整張圖是一個
+    // 數字陣列）。解析到一半用光記憶體時 QuickJS 有時直接讓整個程序當掉，
+    // 所以太大的先在這裡擋下，不交給它。
+    if (memoryLimit > 0 &&
+        script.length > memoryLimit ~/ _bytesPerLiteralChar) {
+      RuleJsBudget.exceedCurrent(RuleJsLimit.memory);
+    }
+    final batch = _runtime!.evaluate(script);
     if (!batch.isError) return;
+    // 用光記憶體的 runtime 不再碰（逐句再寫一次就是再解析一次）。很大的
+    // 一段失敗也一樣：解析時用光記憶體，QuickJS 有時回報成語法錯誤。
+    if (_outOfMemory(batch) ||
+        (memoryLimit > 0 &&
+            script.length > memoryLimit ~/ (_bytesPerLiteralChar * 4))) {
+      RuleJsBudget.exceedCurrent(RuleJsLimit.memory);
+    }
     // 合成的腳本中途出錯時，後面的變數會停在上一次執行的值；共用引擎時
     // 那是上一章的。逐句再寫一次，壞掉的那句不影響其他。
     AppLog.w('JS 脈絡注入失敗，改逐項寫入：${batch.stringResult}');
     for (final statement in statements) {
       _runtime!.evaluate(statement);
+    }
+  }
+
+  /// [value] 編成 JS 字面值（[_encodeContextValue]）大約幾個字。只為了擋
+  /// 太大的值：超過 [budget] 就不再往下數，傳回已經數到的。
+  static int _literalEstimate(Object? value, int budget) {
+    switch (value) {
+      case String():
+        return value.length + 2;
+      // 一個位元組最多是「255,」四個字。
+      case List<int>():
+        return value.length * 4 + 2;
+      case StrResponse():
+        return value.body.length + 256;
+      case Iterable():
+        var sum = 2;
+        for (final item in value) {
+          sum += _literalEstimate(item, budget - sum) + 1;
+          if (sum > budget) break;
+        }
+        return sum;
+      case Map():
+        var sum = 2;
+        for (final MapEntry(:key, :value) in value.entries) {
+          sum += _literalEstimate(key, budget - sum) + 1;
+          sum += _literalEstimate(value, budget - sum) + 1;
+          if (sum > budget) break;
+        }
+        return sum;
+      default:
+        return 16;
     }
   }
 

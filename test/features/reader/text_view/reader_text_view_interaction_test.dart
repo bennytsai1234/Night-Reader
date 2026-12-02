@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -226,6 +227,7 @@ void main() {
     ReaderSkeletonPageStore? skeletonPages,
     ValueNotifier<ProgressSnapshot?>? progress,
     bool textSelectionEnabled = false,
+    VoidCallback? onSelectionBlocked,
     ValueListenable<List<ReaderHighlightMark>>? highlights,
   }) async {
     tester.view.physicalSize = _viewport;
@@ -248,6 +250,7 @@ void main() {
             viewportController: viewport,
             ttsHighlight: ttsHighlight,
             textSelectionEnabled: textSelectionEnabled,
+            onSelectionBlocked: onSelectionBlocked,
             highlights: highlights,
             bookUrl: skeletonPages == null ? null : 'http://interaction.test',
             skeletonPages: skeletonPages,
@@ -1884,6 +1887,251 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     expect(position.pixels, rested, reason: '放開就停');
     expect(service.selection?.range, scrolled.range, reason: '選取留著');
+  });
+
+  testWidgets('long pressing while selection is off reports why instead of '
+      'doing nothing', (tester) async {
+    var blocked = 0;
+    await pumpReader(tester, onSelectionBlocked: () => blocked += 1);
+    await settle(tester);
+    const held = Duration(milliseconds: 600);
+    final press = await tester.startGesture(const Offset(200, 300));
+    await tester.pump(held);
+    await press.up(timeStamp: held);
+    await tester.pump();
+    expect(blocked, 1);
+    expect(
+      tester
+          .widget<ReaderTextSelectionLayer>(
+            find.byType(ReaderTextSelectionLayer),
+          )
+          .selection
+          .active,
+      isFalse,
+    );
+  });
+
+  testWidgets('the back command closes the submenu first and clears the '
+      'selection on the next one', (tester) async {
+    const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      segmenter,
+      (_) async => null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        segmenter,
+        null,
+      ),
+    );
+    await pumpReader(
+      tester,
+      textSelectionEnabled: true,
+      ttsHighlight: const ReaderTtsHighlight(
+        chapterIndex: 0,
+        sentenceStart: 10,
+        sentenceEnd: 12,
+      ),
+    );
+    await settle(tester);
+    final word = tester
+        .widget<TtsHighlightOverlay>(find.byType(TtsHighlightOverlay))
+        .sentence
+        .first;
+    final layer = tester.widget<ReaderTextSelectionLayer>(
+      find.byType(ReaderTextSelectionLayer),
+    );
+    const held = Duration(milliseconds: 600);
+    final press = await tester.startGesture(
+      Offset((word.left + word.right) / 2, (word.top + word.bottom) / 2),
+    );
+    await tester.pump(held);
+    await press.up(timeStamp: held);
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.tap(find.byIcon(Icons.more_vert));
+    await tester.pumpAndSettle();
+    expect(find.text('分享'), findsOneWidget);
+
+    expect(viewport.dismissSelection!(), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.text('分享'), findsNothing);
+    expect(find.text('複製'), findsOneWidget, reason: '收回第一層，選取還在');
+    expect(layer.selection.selection, isNotNull);
+
+    expect(viewport.dismissSelection!(), isTrue);
+    await tester.pump();
+    expect(layer.selection.selection, isNull);
+  });
+
+  testWidgets('long pressing selects one character right away and widens to '
+      'the word when the segmenter answers', (tester) async {
+    const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
+    final pending = Completer<List<int>?>();
+    MethodCall? call;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(segmenter, (
+      method,
+    ) {
+      call = method;
+      return pending.future;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        segmenter,
+        null,
+      ),
+    );
+    await pumpReader(
+      tester,
+      textSelectionEnabled: true,
+      ttsHighlight: const ReaderTtsHighlight(
+        chapterIndex: 0,
+        sentenceStart: 10,
+        sentenceEnd: 12,
+      ),
+    );
+    await settle(tester);
+    final word = tester
+        .widget<TtsHighlightOverlay>(find.byType(TtsHighlightOverlay))
+        .sentence
+        .first;
+    final layer = tester.widget<ReaderTextSelectionLayer>(
+      find.byType(ReaderTextSelectionLayer),
+    );
+    final service = layer.selection;
+
+    const held = Duration(milliseconds: 600);
+    final press = await tester.startGesture(
+      Offset((word.left + word.right) / 2, (word.top + word.bottom) / 2),
+    );
+    await tester.pump(held);
+    final single = service.selection;
+    expect(single, isNotNull, reason: '不必等斷詞回來就先反白');
+    expect(single!.text, hasLength(1));
+
+    final arguments = call!.arguments as Map<Object?, Object?>;
+    final paragraph = arguments['text']! as String;
+    final offset = arguments['offset']! as int;
+    final start = math.max(0, offset - 2);
+    final end = math.min(paragraph.length, offset + 3);
+    pending.complete(<int>[start, end]);
+    await press.up(timeStamp: held);
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(service.selection!.text, paragraph.substring(start, end));
+  });
+
+  testWidgets('a long press stays on the single character when the segmenter '
+      'never answers', (tester) async {
+    const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      segmenter,
+      (_) => Completer<List<int>?>().future,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        segmenter,
+        null,
+      ),
+    );
+    await pumpReader(
+      tester,
+      textSelectionEnabled: true,
+      ttsHighlight: const ReaderTtsHighlight(
+        chapterIndex: 0,
+        sentenceStart: 10,
+        sentenceEnd: 12,
+      ),
+    );
+    await settle(tester);
+    final word = tester
+        .widget<TtsHighlightOverlay>(find.byType(TtsHighlightOverlay))
+        .sentence
+        .first;
+    final service = tester
+        .widget<ReaderTextSelectionLayer>(find.byType(ReaderTextSelectionLayer))
+        .selection;
+    const held = Duration(milliseconds: 600);
+    final press = await tester.startGesture(
+      Offset((word.left + word.right) / 2, (word.top + word.bottom) / 2),
+    );
+    await tester.pump(held);
+    final single = service.selection!;
+    expect(single.text, hasLength(1));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(service.selection!.range, single.range, reason: '斷詞沒回來就停在單字');
+    await press.up(timeStamp: held);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(service.selection!.range, single.range);
+  });
+
+  testWidgets('dragging a handle before the segmenter answers keeps the '
+      'dragged range', (tester) async {
+    const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
+    final pending = Completer<List<int>?>();
+    MethodCall? call;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(segmenter, (
+      method,
+    ) {
+      call = method;
+      return pending.future;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        segmenter,
+        null,
+      ),
+    );
+    await pumpReader(
+      tester,
+      textSelectionEnabled: true,
+      ttsHighlight: const ReaderTtsHighlight(
+        chapterIndex: 0,
+        sentenceStart: 10,
+        sentenceEnd: 12,
+      ),
+    );
+    await settle(tester);
+    final word = tester
+        .widget<TtsHighlightOverlay>(find.byType(TtsHighlightOverlay))
+        .sentence
+        .first;
+    final layer = tester.widget<ReaderTextSelectionLayer>(
+      find.byType(ReaderTextSelectionLayer),
+    );
+    final service = layer.selection;
+    final height = tester.getSize(find.byType(ReaderTextSelectionLayer)).height;
+    const held = Duration(milliseconds: 600);
+    final press = await tester.startGesture(
+      Offset((word.left + word.right) / 2, (word.top + word.bottom) / 2),
+    );
+    await tester.pump(held);
+    final single = service.selection!.range;
+    final end = layer.paintFor(service.selection!, height).endBox!;
+    final drag = await tester.startGesture(
+      Offset(end.right + 8, end.bottom + 12),
+    );
+    await drag.moveBy(const Offset(40, 0));
+    await tester.pump();
+    final dragged = service.selection!.range;
+    expect(dragged, isNot(single));
+
+    final arguments = call!.arguments as Map<Object?, Object?>;
+    final paragraph = arguments['text']! as String;
+    final offset = arguments['offset']! as int;
+    pending.complete(<int>[
+      math.max(0, offset - 2),
+      math.min(paragraph.length, offset + 3),
+    ]);
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(service.selection!.range, dragged, reason: '拖曳開始後不擴詞');
+    await drag.up();
+    await press.up(timeStamp: held);
+    await tester.pump(const Duration(milliseconds: 16));
   });
 
   testWidgets('dragging past the bottom edge stops scrolling at the end of '

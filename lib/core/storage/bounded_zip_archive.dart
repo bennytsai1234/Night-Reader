@@ -102,13 +102,15 @@ final class ArchiveReadBudget {
   }
 }
 
-/// 把一段 raw deflate 解開，最多 [ArchiveLimit.maxEntryBytes]。
+/// 把一段 raw deflate 解開，最多 [ArchiveLimit.maxEntryBytes]。[raw] 為
+/// false 時是帶 zlib 或 gzip 標頭的（規則 JS 的 `Inflater`、`GZIPInputStream`）。
 ///
 /// 邊解邊數，不用表頭寫的大小預配記憶體：表頭謊報時照實際解開的量擋。
 Uint8List inflateBounded(
-  Uint8List raw, {
+  List<int> data, {
   required ArchiveLimit limit,
   String? name,
+  bool raw = true,
 }) {
   final sink = _BoundedSink(
     limit.maxEntryBytes,
@@ -118,9 +120,9 @@ Uint8List inflateBounded(
     ),
   );
   try {
-    final decoder = ZLibCodec(raw: true).decoder.startChunkedConversion(sink);
+    final decoder = ZLibCodec(raw: raw).decoder.startChunkedConversion(sink);
     decoder
-      ..add(raw)
+      ..add(data)
       ..close();
   } on ArchiveLimitException {
     rethrow;

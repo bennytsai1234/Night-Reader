@@ -6,6 +6,7 @@ import 'package:drift/isolate.dart';
 import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:uuid/uuid.dart';
 
 import 'tables/app_tables.dart';
 import '../engine/book/book_help.dart';
@@ -118,7 +119,7 @@ class AppDatabase extends _$AppDatabase {
   static final Completer<String?> _sharedFile = Completer<String?>();
 
   @override
-  int get schemaVersion => 23;
+  int get schemaVersion => 24;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -256,6 +257,12 @@ class AppDatabase extends _$AppDatabase {
       if (from < 23) {
         await moveSourceDataOutOfJsCache();
       }
+      if (from < 24) {
+        // 分組的識別碼（ADR 0039 的多台同步用；分組本身還不同步）：讀者自己
+        // 建的分組各發一個，Legado 的固定分組不發。
+        await _addColumnIfMissing(m, bookGroups, bookGroups.syncId);
+        await _fillBookGroupSyncIds();
+      }
     },
     beforeOpen: (_) async {
       if (_separateConnection) return;
@@ -278,6 +285,31 @@ class AppDatabase extends _$AppDatabase {
       return;
     }
     await m.addColumn(table, column);
+  }
+
+  /// 升級到 schema 24：讀者自己的分組各補一個識別碼（Legado 的固定分組是
+  /// 負數編號，最高位那組除外，不補）。舊版程式開過新版資料庫會把版號標回
+  /// 23、欄位還在：已經有識別碼的不覆寫，只補沒有的，再跑一次不會出錯。
+  Future<void> _fillBookGroupSyncIds() async {
+    final table = await customSelect(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'book_groups'",
+    ).get();
+    if (table.isEmpty) return;
+    final columns = await customSelect('PRAGMA table_info(book_groups)').get();
+    if (!columns.any((row) => row.read<String>('name') == 'syncId')) return;
+    final rows = await customSelect(
+      'SELECT groupId FROM book_groups '
+      'WHERE (groupId > 0 OR groupId = ?) '
+      "AND (syncId IS NULL OR syncId = '')",
+      variables: [Variable<int>(BookGroup.idHighestBit)],
+    ).get();
+    for (final row in rows) {
+      await customStatement(
+        'UPDATE book_groups SET syncId = ? WHERE groupId = ?',
+        [const Uuid().v4(), row.read<int>('groupId')],
+      );
+    }
   }
 
   /// 書、書籤與標註的作者拿掉開頭的「作者：」（[BookHelp.stripAuthorLabel]），

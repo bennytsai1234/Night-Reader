@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_editor_sheet.dart';
 import 'package:night_reader/features/replace_rule/widgets/replace_edit_test_panel.dart';
+import 'package:night_reader/shared/localization/app_localizations.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 
 /// 打開編輯畫面後等第一次試跑跑完（試跑在另一個 isolate，結果區在那之前是
@@ -87,6 +88,50 @@ void main() {
       await pumpPanel(tester, null);
       expect(find.text('(無結果)'), findsNothing);
       expect(find.byType(SkeletonText), findsOneWidget);
+    });
+
+    testWidgets('試跑結果可以選取，長按有中文工具列、複製得到整段字', (tester) async {
+      String? copied;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') {
+            copied =
+                (call.arguments as Map<Object?, Object?>)['text'] as String?;
+          }
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final input = TextEditingController(text: '甲乙');
+      addTearDown(input.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [AppMaterialLocalizations.delegate],
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ReplaceEditTestPanel(
+                testInputCtrl: input,
+                testResult: '甲乙丙丁',
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.longPress(find.text('甲乙丙丁'));
+      await tester.pumpAndSettle();
+      expect(find.text('複製'), findsOneWidget, reason: '中文的系統選字工具列');
+      await tester.tap(find.text('複製'));
+      await tester.pump();
+      expect(copied, isNotNull);
+      expect(copied, isNotEmpty);
+      expect('甲乙丙丁', contains(copied!));
     });
   });
 

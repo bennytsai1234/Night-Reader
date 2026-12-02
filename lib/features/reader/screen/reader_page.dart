@@ -570,10 +570,15 @@ class _ReaderPageState extends State<ReaderPage>
               textSelectionEnabled:
                   !(_host.autoPage?.isRunning ?? false) &&
                   !(_host.tts?.isPlaying ?? false),
+              onSelectionBlocked: () => _showNotice(
+                (_host.tts?.isPlaying ?? false) ? '朗讀中不能選字' : '自動翻頁中不能選字',
+              ),
               onHideText: (selection) =>
                   unawaited(_coordinator.hideText(selection)),
               onReplaceText: (selection) =>
                   unawaited(_coordinator.replaceText(context, selection)),
+              onAiReplaceText: (selection) =>
+                  unawaited(_coordinator.findReplaceRules(context, selection)),
               onBookmarkText: _host.bookmarks.available
                   ? (selection) =>
                         unawaited(_coordinator.addBookmark(selection))

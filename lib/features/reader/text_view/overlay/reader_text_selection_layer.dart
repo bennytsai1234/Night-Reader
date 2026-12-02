@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_generator.dart'
+    show aiReplaceRuleTitle;
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -36,6 +38,7 @@ final class ReaderTextSelectionLayer extends StatefulWidget {
     this.onAutoScrollEnd,
     this.onHide,
     this.onReplace,
+    this.onAiReplace,
     this.onBookmark,
     this.onHighlight,
     this.onReadAloud,
@@ -77,6 +80,8 @@ final class ReaderTextSelectionLayer extends StatefulWidget {
   /// 沒給就不顯示，選取跨過插圖時灰掉。
   final ValueChanged<ReaderTextSelection>? onReplace;
 
+  final ValueChanged<ReaderTextSelection>? onAiReplace;
+
   /// 選單的「書籤」：在選到的字那一句留一個書籤；沒給就不顯示。
   final ValueChanged<ReaderTextSelection>? onBookmark;
 
@@ -114,8 +119,16 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
   static const double _autoScrollVelocityScalar = 30;
 
   /// 選單要放在字上方時，離正文區頂端至少要有的空間：工具列高加上和字、
-  /// 和邊緣的距離（同 [_SelectionToolbarWithMoreState]）。
-  static const double _toolbarRoom = 44 + 8 * 3;
+  /// 和邊緣的距離（同 [_SelectionToolbarWithMoreState]）。上方放不下時放
+  /// 到把手下方，上下都放不下才疊在畫面中間。
+  static const double _toolbarHeight = 44;
+  static const double _toolbarRoom = _toolbarHeight + 8 * 3;
+  static const double _screenPadding = 8;
+
+  /// 選單放在下方時，選單頂端和把手之間的距離：工具列自己再加的
+  /// `kToolbarContentDistanceBelow` 扣掉外框的上緣留白。
+  static const double _toolbarBelowGap =
+      TextSelectionToolbar.kToolbarContentDistanceBelow - _screenPadding;
 
   final ProcessTextService _processText = DefaultProcessTextService();
   List<ProcessTextAction> _processTextActions = const <ProcessTextAction>[];
@@ -181,6 +194,8 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
   /// 捲動位置歸收掉它的那一方，不在這裡記。收掉可能發生在建構途中，所以
   /// 不呼叫 setState；選取層照新的狀態重建。
   void _onSelectionChanged() {
+    // 選取換了（拖把手、選別的字、收掉）就從第一層開始，子選單不留著。
+    widget.selection.submenuOpen.value = false;
     if (widget.selection.selection == null) _resetDrag(settle: false);
   }
 
@@ -215,6 +230,13 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
     if (paint.boxes.isEmpty && _draggedHandle == null) {
       return const SizedBox.shrink();
     }
+    final startBox = paint.startBox;
+    final endBox = paint.endBox;
+    // 兩端在同一行：觸控框從兩個游標的中點切開（見 [_buildHandle]）。
+    final splitAt =
+        startBox != null && endBox != null && _sameLine(startBox, endBox)
+        ? (startBox.left + endBox.right) / 2
+        : null;
     return Stack(
       fit: StackFit.expand,
       children: <Widget>[
@@ -227,20 +249,30 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
           ),
         ),
         for (final (edge, box) in [
-          (SelectionEdge.start, paint.startBox),
-          (SelectionEdge.end, paint.endBox),
+          (SelectionEdge.start, startBox),
+          (SelectionEdge.end, endBox),
         ])
           if (box != null)
-            _buildHandle(_handleBoxes[edge] = box, edge)
+            _buildHandle(_handleBoxes[edge] = box, edge, splitAt: splitAt)
           else if (_draggedHandle == edge && _handleBoxes[edge] != null)
-            _buildHandle(_handleBoxes[edge]!, edge, visible: false),
+            _buildHandle(
+              _handleBoxes[edge]!,
+              edge,
+              visible: false,
+              splitAt: splitAt,
+            ),
         if (_dragEdge == null && paint.boxes.isNotEmpty)
           _buildToolbar(context, selection, paint),
       ],
     );
   }
 
-  Widget _buildHandle(LineBox box, SelectionEdge edge, {bool visible = true}) {
+  Widget _buildHandle(
+    LineBox box,
+    SelectionEdge edge, {
+    bool visible = true,
+    double? splitAt,
+  }) {
     final controls = materialTextSelectionHandleControls;
     final type = edge == SelectionEdge.start
         ? TextSelectionHandleType.left
@@ -251,10 +283,25 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
     final size = controls.getHandleSize(lineHeight);
     // 把手本體只有 22dp，四周補到最小觸控尺寸。
     final pad = math.max(0.0, (kMinInteractiveDimension - size.width) / 2);
+    final visualLeft = caretX - anchor.dx;
+    var hitLeft = visualLeft - pad;
+    var hitRight = visualLeft + size.width + pad;
+    // 選取只有一個字時兩個把手的觸控框會疊在一起（先畫的開頭把手被結
+    // 尾把手蓋掉內側）：兩端在同一行時，從兩個游標的中點切開，各自只
+    // 收自己那一側的觸控。把手本體不動。
+    if (splitAt != null) {
+      if (edge == SelectionEdge.start) {
+        hitRight = math.min(hitRight, math.max(hitLeft, splitAt));
+      } else {
+        hitLeft = math.max(hitLeft, math.min(hitRight, splitAt));
+      }
+    }
     return Positioned(
       key: ValueKey<SelectionEdge>(edge),
-      left: caretX - anchor.dx - pad,
+      left: hitLeft,
       top: box.bottom - anchor.dy - pad,
+      width: hitRight - hitLeft,
+      height: size.height + pad * 2,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onPanStart: (details) => setState(() {
@@ -263,26 +310,34 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
           _draggedHandle = edge;
           _dragPoint = Offset(caretX, (box.top + box.bottom) / 2);
           _finger = _localOf(details.globalPosition);
+          widget.selection.dragging = true;
+          widget.selection.submenuOpen.value = false;
         }),
         onPanUpdate: _handleDragUpdate,
         onPanEnd: (_) => _endDrag(),
         onPanCancel: _endDrag,
-        child: Opacity(
-          opacity: visible ? 1 : 0,
-          child: Padding(
-            padding: EdgeInsets.all(pad),
-            child: Theme(
-              data: Theme.of(context).copyWith(
-                textSelectionTheme: TextSelectionThemeData(
-                  selectionHandleColor: widget.highlightColor,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned(
+              left: visualLeft - hitLeft,
+              top: pad + anchor.dy,
+              child: Opacity(
+                opacity: visible ? 1 : 0,
+                child: Theme(
+                  data: Theme.of(context).copyWith(
+                    textSelectionTheme: TextSelectionThemeData(
+                      selectionHandleColor: widget.highlightColor,
+                    ),
+                  ),
+                  child: Builder(
+                    builder: (context) =>
+                        controls.buildHandle(context, type, lineHeight),
+                  ),
                 ),
               ),
-              child: Builder(
-                builder: (context) =>
-                    controls.buildHandle(context, type, lineHeight),
-              ),
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -323,9 +378,21 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
     final moved = selection.moveEdge(edge, offset);
     _dragEdge = moved.edge;
     if (moved.selection.range == selection.range) return;
+    final before = _handleBoxes[edge];
     widget.selection.select(moved.selection);
-    unawaited(HapticFeedback.selectionClick());
+    // 震動只在拖動的那一端換到別的行時；同一行裡每過一個字都震太吵。
+    final paint = widget.paintFor(moved.selection, _viewportHeight);
+    final after = moved.edge == SelectionEdge.start
+        ? paint.startBox
+        : paint.endBox;
+    if (before != null && after != null && !_sameLine(before, after)) {
+      unawaited(HapticFeedback.selectionClick());
+    }
   }
+
+  /// 兩個行框是同一行：垂直有重疊。
+  static bool _sameLine(LineBox a, LineBox b) =>
+      a.top < b.bottom && b.top < a.bottom;
 
   /// 手指往上緣（負）或下緣（正）推進多少：進到 [_autoScrollZone] 才算，
   /// 到正文區邊上（或拖出去）時是 [_overDragMax]。
@@ -389,6 +456,7 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
     _drag += 1;
     _dragEdge = null;
     _draggedHandle = null;
+    widget.selection.dragging = false;
     _dragPoint = null;
     _finger = null;
     final scrolled = _autoScrolled;
@@ -419,15 +487,21 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
     final handleHeight = materialTextSelectionHandleControls
         .getHandleSize(last.bottom - last.top)
         .height;
-    // 選取跨出畫面時，選單放在看得到的那一段上：開頭在畫面上方外面時放到
-    // 正文區頂端（蓋在選到的字上），也不放到正文區底下看不到的地方。
-    final top = paint.startBox == null
-        ? math.max(boxes.first.top, _toolbarRoom)
-        : boxes.first.top;
-    final bottom = math.min(
-      last.bottom + (paint.endBox == null ? 0 : handleHeight),
-      math.max(0.0, _viewportHeight - _toolbarRoom),
+    // 選取跨出畫面時，選單放在看得到的那一段上：開頭在畫面上方外面時
+    // （startBox 是 null）不再把上方撐到有空間，改放到把手下方；上下都
+    // 放不下時疊在畫面中間，不蓋住開頭那一行。
+    final belowY = last.bottom + (paint.endBox == null ? 0 : handleHeight);
+    final fitsAbove = boxes.first.top >= _toolbarRoom;
+    final fitsBelow =
+        belowY + _toolbarBelowGap + _toolbarHeight <=
+        _viewportHeight - _screenPadding;
+    final primary = Offset(
+      centerX,
+      fitsAbove || fitsBelow
+          ? boxes.first.top
+          : math.max(_toolbarRoom, _viewportHeight / 2 + _toolbarRoom / 2),
     );
+    final secondary = Offset(centerX, belowY);
     // 跨過插圖時寫不成一條規則（插圖會被一起藏掉），「隱藏」「替換」灰掉。
     final rulesAllowed = !selection.crossesIllustration;
     final items = <ContextMenuButtonItem>[
@@ -468,7 +542,7 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
           },
         ),
     ];
-    // 「⋮」裡：自己的「朗讀」「標註」「分享」在前，系統能處理文字的 App 在後。
+    // 「⋮」裡：夜讀的動作在前，系統能處理文字的 App 在後。
     final moreItems = <ContextMenuButtonItem>[
       if (widget.onReadAloud case final onReadAloud?)
         ContextMenuButtonItem(
@@ -486,6 +560,16 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
             onHighlight(selection);
           },
         ),
+      if (widget.onAiReplace case final onAiReplace?)
+        ContextMenuButtonItem(
+          label: aiReplaceRuleTitle,
+          onPressed: rulesAllowed
+              ? () {
+                  widget.selection.clear();
+                  onAiReplace(selection);
+                }
+              : null,
+        ),
       ContextMenuButtonItem(
         label: '分享',
         onPressed: () => unawaited(_share(selection)),
@@ -497,8 +581,8 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
         ),
     ];
     final anchors = TextSelectionToolbarAnchors(
-      primaryAnchor: Offset(centerX, top),
-      secondaryAnchor: Offset(centerX, bottom),
+      primaryAnchor: primary,
+      secondaryAnchor: secondary,
     );
     // 工具列以父層為座標系；正文區不在螢幕頂端，狀態列 padding 不適用。
     return MediaQuery.removePadding(
@@ -511,6 +595,7 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
         anchors: anchors,
         items: items,
         moreItems: moreItems,
+        open: widget.selection.submenuOpen,
       ),
     );
   }
@@ -583,11 +668,15 @@ class _SelectionToolbarWithMore extends StatefulWidget {
     required this.anchors,
     required this.items,
     required this.moreItems,
+    required this.open,
   });
 
   final TextSelectionToolbarAnchors anchors;
   final List<ContextMenuButtonItem> items;
   final List<ContextMenuButtonItem> moreItems;
+
+  /// 「⋮」子選單開著沒；返回鍵看同一個狀態先收回它。
+  final ValueNotifier<bool> open;
 
   @override
   State<_SelectionToolbarWithMore> createState() =>
@@ -609,11 +698,40 @@ class _SelectionToolbarWithMoreState extends State<_SelectionToolbarWithMore> {
   /// 不動（Flutter 的 `_TextSelectionToolbarTrailingEdgeAlign`）。
   double? _closedWidth;
 
-  void _toggle() {
+  @override
+  void initState() {
+    super.initState();
+    _open = widget.open.value;
+    widget.open.addListener(_onOpenChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant _SelectionToolbarWithMore oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.open, widget.open)) return;
+    oldWidget.open.removeListener(_onOpenChanged);
+    _open = widget.open.value;
+    widget.open.addListener(_onOpenChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.open.removeListener(_onOpenChanged);
+    super.dispose();
+  }
+
+  void _onOpenChanged() {
+    if (!mounted) return;
+    final open = widget.open.value;
+    if (open == _open) return;
     setState(() {
-      _closedWidth = _open ? null : _toolbarKey.currentContext?.size?.width;
-      _open = !_open;
+      _closedWidth = open ? _toolbarKey.currentContext?.size?.width : null;
+      _open = open;
     });
+  }
+
+  void _toggle() {
+    widget.open.value = !widget.open.value;
   }
 
   @override
@@ -623,6 +741,11 @@ class _SelectionToolbarWithMoreState extends State<_SelectionToolbarWithMore> {
 
   Widget _build(BuildContext context, double maxHeight) {
     final localizations = MaterialLocalizations.of(context);
+    final font = Theme.of(context).primaryTextTheme.labelLarge;
+    final labelFont = TextStyle(
+      fontFamily: font?.fontFamily,
+      fontFamilyFallback: font?.fontFamilyFallback,
+    );
     final above =
         widget.anchors.primaryAnchor - const Offset(0, _contentDistance);
     final below =
@@ -657,6 +780,7 @@ class _SelectionToolbarWithMoreState extends State<_SelectionToolbarWithMore> {
             onPressed: item.onPressed,
             child: UiText(
               AdaptiveTextSelectionToolbar.getButtonLabel(context, item),
+              style: labelFont,
             ),
           ),
       ];
@@ -703,6 +827,7 @@ class _SelectionToolbarWithMoreState extends State<_SelectionToolbarWithMore> {
                       context,
                       widget.items[i],
                     ),
+                    style: labelFont,
                   ),
                 ),
               toggle,
