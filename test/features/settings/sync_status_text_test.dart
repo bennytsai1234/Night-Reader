@@ -5,6 +5,7 @@ import 'package:night_reader/core/sync/highlight_sync.dart';
 import 'package:night_reader/core/sync/login_data_sync.dart';
 import 'package:night_reader/core/sync/progress_sync.dart';
 import 'package:night_reader/core/sync/replace_rule_sync.dart';
+import 'package:night_reader/core/sync/shelf_group_sync.dart';
 import 'package:night_reader/core/sync/source_sync.dart';
 import 'package:night_reader/features/settings/sync_status_text.dart';
 
@@ -16,6 +17,7 @@ void main() {
       SourceSync.kind,
       ReplaceRuleSync.kind,
       'bookshelf',
+      ShelfGroupSync.kind,
       BookmarkSync.kind,
       HighlightSync.kind,
       AiFindSync.kind,
