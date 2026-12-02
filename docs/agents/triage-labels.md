@@ -1,6 +1,6 @@
 # Triage 標籤
 
-issue 用五個 triage 標籤（自動巡檢開的 issue 標 `needs-triage`）。這張表是 mattpocock/skills 的標籤名與本 repo 實際用的標籤字串的對照。
+issue 用五個 triage 標籤。這張表是 mattpocock/skills 的標籤名與本 repo 實際用的標籤字串的對照。
 
 | mattpocock/skills 的標籤 | 本 tracker 的標籤 | 意思 |
 | ------------------------ | ----------------- | ---- |

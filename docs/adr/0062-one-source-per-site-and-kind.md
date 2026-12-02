@@ -51,4 +51,3 @@
 | `PRIVACY.md`、README、網站 | 不適用 |
 | `docs/design/` | 做：`screens.md` 書源管理與匯入的提示 |
 | iPhone | 同 Android |
-| 自動巡檢 | 不適用：沒有新的資料夾或服務 |
