@@ -114,6 +114,96 @@ final class ReaderPageChromeLayout {
   final bool showFooterInfo;
 }
 
+/// 頁首頁尾資訊列的狀態與樣子。只有真的變了才通知，資訊列自己聽它重建。
+@immutable
+final class ReaderInfoSnapshot {
+  const ReaderInfoSnapshot({
+    required this.state,
+    this.target,
+    this.autoPaging = false,
+    this.fontFamily,
+    this.use24HourClock = true,
+    this.progressFractionDigits = 1,
+  });
+
+  /// 骨架、資訊或收起。
+  final ReaderInfoState state;
+
+  /// [state] 還沒變成 [ReaderInfoState.ready] 時，骨架描述的位置。
+  final ReaderInfoTarget? target;
+
+  /// 自動翻頁中：頁首或頁尾多一個圖示。
+  final bool autoPaging;
+
+  /// 頁首頁尾和正文用同一套字型（ADR 0045）；null 是系統字型。
+  final String? fontFamily;
+
+  /// 頁首頁尾的時間用 24 小時制；全書進度顯示到小數第幾位。
+  final bool use24HourClock;
+  final int progressFractionDigits;
+
+  @override
+  bool operator ==(Object other) {
+    if (other is! ReaderInfoSnapshot ||
+        other.state != state ||
+        other.autoPaging != autoPaging ||
+        other.fontFamily != fontFamily ||
+        other.use24HourClock != use24HourClock ||
+        other.progressFractionDigits != progressFractionDigits) {
+      return false;
+    }
+    final a = target;
+    final b = other.target;
+    if (identical(a, b)) return true;
+    return a != null &&
+        b != null &&
+        a.chapterIndex == b.chapterIndex &&
+        a.chapterCount == b.chapterCount &&
+        a.title == b.title &&
+        identical(a.shares, b.shares);
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    state,
+    autoPaging,
+    fontFamily,
+    use24HourClock,
+    progressFractionDigits,
+    target?.chapterIndex,
+    target?.chapterCount,
+    target?.title,
+  );
+}
+
+/// 下方選單要的朗讀與自動翻頁狀態；只有真的變了才通知。
+@immutable
+final class ReaderMenuStatus {
+  const ReaderMenuStatus({
+    this.isAutoPaging = false,
+    this.ttsPhase = ReaderTtsPhase.idle,
+    this.sleepTimer,
+    this.ttsPlaying = false,
+  });
+
+  final bool isAutoPaging;
+  final ReaderTtsPhase ttsPhase;
+  final SleepTimer? sleepTimer;
+  final bool ttsPlaying;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ReaderMenuStatus &&
+      other.isAutoPaging == isAutoPaging &&
+      other.ttsPhase == ttsPhase &&
+      identical(other.sleepTimer, sleepTimer) &&
+      other.ttsPlaying == ttsPlaying;
+
+  @override
+  int get hashCode =>
+      Object.hash(isAutoPaging, ttsPhase, sleepTimer, ttsPlaying);
+}
+
 class ReaderPageShell extends StatelessWidget {
   const ReaderPageShell({
     super.key,
@@ -126,26 +216,22 @@ class ReaderPageShell extends StatelessWidget {
     required this.textColor,
     required this.controlsVisible,
     required this.showReadTitleAddition,
-    required this.infoState,
-    this.loadingTarget,
+    required this.info,
     required this.originName,
     this.onOpenOrigin,
     this.progressListenable,
     required this.navigation,
-    required this.isAutoPaging,
+    required this.menuStatus,
     required this.hideStatusBar,
     required this.headerInfo,
     required this.footerInfo,
     required this.paddingHorizontal,
-    this.menuInset = AppGrouped.margin,
+    required this.menuInset,
     required this.paddingTop,
     required this.paddingBottom,
     required this.footerOffset,
     this.infoFontSize = kReaderInfoFontSize,
-    this.fontFamily,
     required this.edgeFade,
-    required this.use24HourClock,
-    required this.progressFractionDigits,
     this.topCutoutExtent,
     required this.dayNightIcon,
     required this.dayNightTooltip,
@@ -172,8 +258,6 @@ class ReaderPageShell extends StatelessWidget {
     required this.onScrubbing,
     required this.onScrubEnd,
     this.brightnessControl,
-    this.sleepTimer,
-    this.ttsPhase = ReaderTtsPhase.idle,
     this.onMenuHidden,
     this.onChapterPanelChanged,
     this.onChapterPanelClosed,
@@ -197,11 +281,9 @@ class ReaderPageShell extends StatelessWidget {
   /// 開關時這個框架與選單內容都不重建（ADR 0029 做法 3）。
   final ValueListenable<bool> controlsVisible;
   final bool showReadTitleAddition;
-  final ReaderInfoState infoState;
 
-  /// [infoState] 是 [ReaderInfoState.loading] 時骨架照它排字；null 時照
-  /// 畫面上這一章。
-  final ReaderInfoTarget? loadingTarget;
+  /// 頁首頁尾資訊列的狀態與樣子；只有它變了，資訊列才重建。
+  final ValueListenable<ReaderInfoSnapshot> info;
   final String originName;
 
   /// 點書源膠囊（見 [ReaderTopMenu.onOpenOrigin]）。
@@ -211,7 +293,9 @@ class ReaderPageShell extends StatelessWidget {
   /// 章數、目前章（小訊號）與章名；上方選單的章名、上一章／下一章與頁首
   /// 頁尾的章名都照它，捲動途中換章時只有這幾處更新。
   final ReaderChapterNavigationState navigation;
-  final bool isAutoPaging;
+
+  /// 下方選單的自動翻頁、朗讀與定時；只有它變了，下方選單才重建。
+  final ValueListenable<ReaderMenuStatus> menuStatus;
   final bool hideStatusBar;
   final ReaderInfoSlots headerInfo;
   final ReaderInfoSlots footerInfo;
@@ -220,8 +304,8 @@ class ReaderPageShell extends StatelessWidget {
   final double paddingHorizontal;
 
   /// 上下選單離畫面左右邊多遠（`ReaderSettingsController.menuInsetFor`）；
-  /// 亮度條和它對齊，但最多離左邊 16。
-  final double menuInset;
+  /// 亮度條和它對齊，但最多離左邊 16。只有它變了，選單與亮度條才重建。
+  final ValueListenable<double> menuInset;
   final double paddingTop;
   final double paddingBottom;
 
@@ -231,15 +315,8 @@ class ReaderPageShell extends StatelessWidget {
   /// 頁首頁尾資訊的字級；那一列的高度與圖示跟著它。
   final double infoFontSize;
 
-  /// 頁首頁尾和正文用同一套字型（ADR 0045）；null 是系統字型。
-  final String? fontFamily;
-
   /// 正文上下緣漸隱的最大高度；0 是不漸隱。
   final double edgeFade;
-
-  /// 頁首頁尾的時間用 24 小時制；全書進度顯示到小數第幾位。
-  final bool use24HourClock;
-  final int progressFractionDigits;
 
   /// 鏡頭挖孔與曲面邊緣佔掉的上緣高度；null 表示尚未取得。
   final double? topCutoutExtent;
@@ -275,8 +352,6 @@ class ReaderPageShell extends StatelessWidget {
   final ValueChanged<double> onScrubbing;
   final ValueChanged<double> onScrubEnd;
   final Widget? brightnessControl;
-  final SleepTimer? sleepTimer;
-  final ReaderTtsPhase ttsPhase;
 
   /// 上下選單與亮度條收完、完全移出畫面時呼叫。三塊同時出發、收起時長
   /// 相同，跟著下方選單的收起動畫。
@@ -311,9 +386,6 @@ class ReaderPageShell extends StatelessWidget {
     );
     // 自動翻頁提示放在頁尾；頁尾關閉時改放頁首。
     final autoPageInFooter = layout.showFooterInfo;
-    // 亮度條和上下選單的左緣對齊，但最多離邊 16：正文欄收窄、選單收到畫面
-    // 中間時，亮度條留在畫面左邊，不壓到正文。
-    final brightnessSide = math.min(menuInset, AppGrouped.margin);
     return PopScope<void>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -391,16 +463,25 @@ class ReaderPageShell extends StatelessWidget {
                                   top: layout.headerRowTop,
                                 ),
                                 child: Center(
-                                  child: _InfoLayer(
-                                    state: infoState,
-                                    builder: (skeleton) => _InfoRow(
-                                      shell: this,
-                                      slots: headerInfo,
-                                      showAutoPage:
-                                          isAutoPaging && !autoPageInFooter,
-                                      skeleton: skeleton,
-                                    ),
-                                  ),
+                                  child:
+                                      ValueListenableBuilder<
+                                        ReaderInfoSnapshot
+                                      >(
+                                        valueListenable: info,
+                                        builder: (context, snapshot, _) =>
+                                            _InfoLayer(
+                                              state: snapshot.state,
+                                              builder: (skeleton) => _InfoRow(
+                                                shell: this,
+                                                info: snapshot,
+                                                slots: headerInfo,
+                                                showAutoPage:
+                                                    snapshot.autoPaging &&
+                                                    !autoPageInFooter,
+                                                skeleton: skeleton,
+                                              ),
+                                            ),
+                                      ),
                                 ),
                               )
                             : null,
@@ -418,6 +499,7 @@ class ReaderPageShell extends StatelessWidget {
                       onShowControls: onShowControls,
                       child: _PermanentInfoBar(
                         shell: this,
+                        info: info,
                         rowBottom: layout.footerRowBottom,
                       ),
                     ),
@@ -429,50 +511,73 @@ class ReaderPageShell extends StatelessWidget {
                   ),
                 ),
                 Positioned.fill(
-                  child: ReaderMenuLayout(
-                    controlsVisible: controlsVisible,
-                    brightnessSide: brightnessSide,
-                    top: ReaderTopMenu(
-                      horizontalInset: menuInset,
-                      controlsVisible: controlsVisible,
-                      bookName: context.zh(book.name),
-                      navigation: navigation,
-                      originName: originName,
-                      onOpenOrigin: onOpenOrigin,
-                      showReadTitleAddition: showReadTitleAddition,
-                      onBack: onExitIntent,
-                      onMore: onMore,
+                  // 選單和頁面之間隔一層不取焦點、不進鍵盤巡覽的 Focus：目錄
+                  // 面板的焦點範圍開關時，選單裡的 Focus 不跟著重建（同
+                  // `app_page_transition.dart`，ADR 0037 策略二）。
+                  child: Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    includeSemantics: false,
+                    child: ValueListenableBuilder<double>(
+                      valueListenable: menuInset,
+                      builder: (context, inset, _) {
+                        // 亮度條和上下選單的左緣對齊，但最多離邊 16：正文欄
+                        // 收窄、選單收到畫面中間時，亮度條留在畫面左邊，不壓
+                        // 到正文。
+                        final brightnessSide = math.min(
+                          inset,
+                          AppGrouped.margin,
+                        );
+                        return ReaderMenuLayout(
+                          controlsVisible: controlsVisible,
+                          brightnessSide: brightnessSide,
+                          top: ReaderTopMenu(
+                            horizontalInset: inset,
+                            controlsVisible: controlsVisible,
+                            bookName: context.zh(book.name),
+                            navigation: navigation,
+                            originName: originName,
+                            onOpenOrigin: onOpenOrigin,
+                            showReadTitleAddition: showReadTitleAddition,
+                            onBack: onExitIntent,
+                            onMore: onMore,
+                          ),
+                          bottom: ValueListenableBuilder<ReaderMenuStatus>(
+                            valueListenable: menuStatus,
+                            builder: (context, status, _) => ReaderBottomMenu(
+                              horizontalInset: inset,
+                              controlsVisible: controlsVisible,
+                              navigation: navigation,
+                              isAutoPaging: status.isAutoPaging,
+                              dayNightIcon: dayNightIcon,
+                              dayNightTooltip: dayNightTooltip,
+                              onOpenDrawer: onOpenDrawer,
+                              onTts: onTts,
+                              onTimedTts: onTimedTts,
+                              onInterface: onInterface,
+                              onSettings: onSettings,
+                              onAutoPage: onAutoPage,
+                              onToggleDayNight: onToggleDayNight,
+                              onReplaceRule: onReplaceRule,
+                              onAutoPageSettings: onAutoPageSettings,
+                              onReplaceRuleSettings: onReplaceRuleSettings,
+                              onStopTts: onStopTts,
+                              onDayNightSettings: onDayNightSettings,
+                              onPrevChapter: onPrevChapter,
+                              onNextChapter: onNextChapter,
+                              onScrubStart: onScrubStart,
+                              onScrubbing: onScrubbing,
+                              onScrubEnd: onScrubEnd,
+                              progressListenable: progressListenable,
+                              sleepTimer: status.sleepTimer,
+                              ttsPhase: status.ttsPhase,
+                              onHidden: onMenuHidden,
+                            ),
+                          ),
+                          brightness: brightnessControl,
+                        );
+                      },
                     ),
-                    bottom: ReaderBottomMenu(
-                      horizontalInset: menuInset,
-                      controlsVisible: controlsVisible,
-                      navigation: navigation,
-                      isAutoPaging: isAutoPaging,
-                      dayNightIcon: dayNightIcon,
-                      dayNightTooltip: dayNightTooltip,
-                      onOpenDrawer: onOpenDrawer,
-                      onTts: onTts,
-                      onTimedTts: onTimedTts,
-                      onInterface: onInterface,
-                      onSettings: onSettings,
-                      onAutoPage: onAutoPage,
-                      onToggleDayNight: onToggleDayNight,
-                      onReplaceRule: onReplaceRule,
-                      onAutoPageSettings: onAutoPageSettings,
-                      onReplaceRuleSettings: onReplaceRuleSettings,
-                      onStopTts: onStopTts,
-                      onDayNightSettings: onDayNightSettings,
-                      onPrevChapter: onPrevChapter,
-                      onNextChapter: onNextChapter,
-                      onScrubStart: onScrubStart,
-                      onScrubbing: onScrubbing,
-                      onScrubEnd: onScrubEnd,
-                      progressListenable: progressListenable,
-                      sleepTimer: sleepTimer,
-                      ttsPhase: ttsPhase,
-                      onHidden: onMenuHidden,
-                    ),
-                    brightness: brightnessControl,
                   ),
                 ),
               ],
@@ -673,9 +778,14 @@ class _InfoLayerState extends State<_InfoLayer> with TickerProviderStateMixin {
 }
 
 class _PermanentInfoBar extends StatelessWidget {
-  const _PermanentInfoBar({required this.shell, required this.rowBottom});
+  const _PermanentInfoBar({
+    required this.shell,
+    required this.info,
+    required this.rowBottom,
+  });
 
   final ReaderPageShell shell;
+  final ValueListenable<ReaderInfoSnapshot> info;
 
   /// 資訊列底部到畫面底部的距離。
   final double rowBottom;
@@ -697,14 +807,18 @@ class _PermanentInfoBar extends StatelessWidget {
         padding: EdgeInsets.only(bottom: rowBottom),
         child: Align(
           alignment: Alignment.topCenter,
-          child: _InfoLayer(
-            state: shell.infoState,
-            builder: (skeleton) => _InfoRow(
-              shell: shell,
-              slots: shell.footerInfo,
-              showAutoPage: shell.isAutoPaging,
-              rowHeight: readerFooterRowHeightFor(shell.infoFontSize),
-              skeleton: skeleton,
+          child: ValueListenableBuilder<ReaderInfoSnapshot>(
+            valueListenable: info,
+            builder: (context, snapshot, _) => _InfoLayer(
+              state: snapshot.state,
+              builder: (skeleton) => _InfoRow(
+                shell: shell,
+                info: snapshot,
+                slots: shell.footerInfo,
+                showAutoPage: snapshot.autoPaging,
+                rowHeight: readerFooterRowHeightFor(shell.infoFontSize),
+                skeleton: skeleton,
+              ),
             ),
           ),
         ),
@@ -717,6 +831,7 @@ class _PermanentInfoBar extends StatelessWidget {
 class _InfoRow extends StatelessWidget {
   const _InfoRow({
     required this.shell,
+    required this.info,
     required this.slots,
     required this.showAutoPage,
     this.rowHeight,
@@ -724,6 +839,9 @@ class _InfoRow extends StatelessWidget {
   });
 
   final ReaderPageShell shell;
+
+  /// 資訊列的狀態與樣子（章名、進度、字型、時間格式）。
+  final ReaderInfoSnapshot info;
   final ReaderInfoSlots slots;
   final bool showAutoPage;
 
@@ -744,7 +862,7 @@ class _InfoRow extends StatelessWidget {
       child: ListenableBuilder(
         listenable: Listenable.merge([
           progressListenable,
-          shell.navigation.current,
+          shell.navigation.currentTitleChanges,
         ]),
         builder: (context, _) => _buildRow(context, progressListenable?.value),
       ),
@@ -754,8 +872,8 @@ class _InfoRow extends StatelessWidget {
   Widget _buildRow(BuildContext context, ProgressSnapshot? live) {
     // 載入中的骨架照要開的那一章排字（[ReaderInfoTarget]）；排好後骨架淡
     // 出途中照真正的資訊，和底下淡入的字一樣。取不到正文時骨架照原樣淡掉。
-    final target = skeleton && shell.infoState != ReaderInfoState.ready
-        ? shell.loadingTarget
+    final target = skeleton && info.state != ReaderInfoState.ready
+        ? info.target
         : null;
     final progress = target?.progressFrom(live) ?? live;
     final title = target?.title;
@@ -824,7 +942,7 @@ class _InfoRow extends StatelessWidget {
             color: infoColor,
             fontWeight: FontWeight.w400,
             fontFamily: AppTextStyles.punctuationFontFamily,
-            fontFamilyFallback: readerFontFallback(shell.fontFamily),
+            fontFamilyFallback: readerFontFallback(info.fontFamily),
             locale: kReaderTextLocale,
           ),
           maxLines: 1,
@@ -890,7 +1008,7 @@ class _InfoRow extends StatelessWidget {
     if (item == ReaderInfoItem.none) return null;
     if (item == ReaderInfoItem.time) {
       return _ReaderClock(
-        format: _clockFormat(shell.use24HourClock),
+        format: _clockFormat(info.use24HourClock),
         textAlign: align,
       );
     }
@@ -904,7 +1022,7 @@ class _InfoRow extends StatelessWidget {
     return _infoText(
       _itemText(context, item, progress, title) ?? '',
       align,
-      shell.fontFamily,
+      info.fontFamily,
     );
   }
 
@@ -932,7 +1050,7 @@ class _InfoRow extends StatelessWidget {
       ReaderInfoItem.chapterProgress =>
         progress?.chapterProgressLabel ?? '本章 …',
       ReaderInfoItem.bookProgress =>
-        progress?.bookPercentLabel(shell.progressFractionDigits) ?? '…%',
+        progress?.bookPercentLabel(info.progressFractionDigits) ?? '…%',
     };
   }
 }

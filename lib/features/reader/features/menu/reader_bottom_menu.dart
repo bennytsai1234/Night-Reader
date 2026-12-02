@@ -25,6 +25,7 @@ class ReaderChapterNavigationState {
     required this.current,
     required this.scrub,
     required this.titleFor,
+    this.titles,
   });
 
   final int chapterCount;
@@ -33,6 +34,16 @@ class ReaderChapterNavigationState {
   final ValueListenable<int> current;
   final ValueListenable<ReaderScrubState> scrub;
   final String Function(int index) titleFor;
+
+  /// 顯示用章名可能變了（同一章重載後套了新的標題規則或繁簡轉換）：章號
+  /// 沒變，顯示目前章名的地方也要跟著換。
+  final Listenable? titles;
+
+  /// 目前章名跟著變的時機：換章或章名變了。
+  Listenable get currentTitleChanges {
+    final titles = this.titles;
+    return titles == null ? current : Listenable.merge([current, titles]);
+  }
 
   int get currentIndex =>
       chapterCount <= 0 ? 0 : current.value.clamp(0, chapterCount - 1).toInt();
