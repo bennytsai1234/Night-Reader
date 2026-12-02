@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/core/storage/import_text_file.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/local_book/local_book_formats.dart';
@@ -116,7 +117,7 @@ mixin FileAssociationHandler on AssociationBase {
   Future<void> _handleSharedJsonFile(BuildContext context, String path) async {
     final String content;
     try {
-      content = await File(path).readAsString();
+      content = await readImportTextFile(path);
     } catch (error, stackTrace) {
       final message = failureMessage('讀取檔案', error, stackTrace);
       if (!context.mounted) return;

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:night_reader/shared/shelf_look.dart';
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/core/storage/import_text_file.dart';
 import 'package:night_reader/core/comic/comic_folder_picker.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/features/settings/sync_status_text.dart';
@@ -940,7 +941,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     if (path == null || !context.mounted) return;
     try {
       final file = await BookshelfExchangeService.parse(
-        await File(path).readAsString(),
+        await readImportTextFile(path),
       );
       if (!context.mounted) return;
       final message = await importBookshelfFile(context, file);

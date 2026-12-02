@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/core/storage/import_text_file.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -1038,7 +1038,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       final path = await AppFileSelectionService.instance
           .pickBookSourceImportPath();
       if (path == null) return;
-      final content = await File(path).readAsString();
+      final content = await readImportTextFile(path);
       if (context.mounted) await _importWithPreview(context, content);
     }, errorPrefix: '讀取匯入檔案失敗');
   }
