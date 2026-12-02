@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/book_group_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/models/book/book_reading_state.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
@@ -58,6 +60,14 @@ abstract class BookshelfProviderBase extends ChangeNotifier {
   final BookSourceDao sourceDao = getIt<BookSourceDao>();
   final BookSourceService service = BookSourceService();
   final ChapterDao chapterDao = getIt<ChapterDao>();
+
+  /// 書架分組的資料存取；沒有註冊時（部分只驗書架的測試）當成沒有分組。
+  BookGroupDao? get groupDao =>
+      getIt.isRegistered<BookGroupDao>() ? getIt<BookGroupDao>() : null;
+
+  /// 讀者自己建的分組（不含 Legado 的「全部」「本地」這些負數編號的固定
+  /// 分組），照設定的順序。
+  List<BookGroup> groups = const [];
 
   List<Book> books = [];
   bool isLoading = false;

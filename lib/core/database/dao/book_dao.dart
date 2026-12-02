@@ -270,11 +270,64 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
     return (select(books)..where(
           (t) =>
               t.isInBookshelf.equals(true) &
-              t.group
-                  .bitwiseAnd(Variable<int>(groupId))
-                  .isBiggerThan(const Constant(0)),
+              t.group.bitwiseAnd(Variable<int>(groupId)).equals(0).not(),
         ))
         .get();
+  }
+
+  /// 書的分組歸屬換成 [groupId] 位元遮罩（一個位元一組，同 Legado）。
+  /// 只寫這一欄，閱讀進度、封面這些不動；一次寫好幾本。
+  Future<void> setBookGroups(Iterable<String> bookUrls, int groupId) {
+    final urls = bookUrls.toList();
+    if (urls.isEmpty) return Future<void>.value();
+    return batch((batch) {
+      for (final url in urls) {
+        batch.update(
+          books,
+          BooksCompanion(group: Value(groupId)),
+          where: (t) => t.bookUrl.equals(url),
+        );
+      }
+    });
+  }
+
+  /// 把這幾本書加進 [groupMask] 這幾組，每一本原來的其他分組留著（同 Legado
+  /// 多選的「加入分組」）。
+  Future<void> addGroupToBooks(Iterable<String> bookUrls, int groupMask) async {
+    final urls = bookUrls.toSet();
+    if (urls.isEmpty) return;
+    final rows = await (select(
+      books,
+    )..where((t) => t.bookUrl.isIn(urls))).get();
+    await batch((batch) {
+      for (final book in rows) {
+        if ((book.group & groupMask) == groupMask) continue;
+        batch.update(
+          books,
+          BooksCompanion(group: Value(book.group | groupMask)),
+          where: (t) => t.bookUrl.equals(book.bookUrl),
+        );
+      }
+    });
+  }
+
+  /// 刪掉一個分組時，把這個位元從每本書上拿掉；書留著。
+  Future<void> removeGroupFromBooks(int groupId) async {
+    final rows =
+        await (select(books)..where(
+              (t) => t.group.bitwiseAnd(Variable<int>(groupId)).equals(0).not(),
+            ))
+            .get();
+    if (rows.isEmpty) return;
+    await batch((batch) {
+      for (final book in rows) {
+        batch.update(
+          books,
+          BooksCompanion(group: Value(book.group & ~groupId)),
+          where: (t) => t.bookUrl.equals(book.bookUrl),
+        );
+      }
+    });
   }
 
   /// 存閱讀器的位置；最近閱讀時間一律更新（書架照它排）。位置真的移動了
