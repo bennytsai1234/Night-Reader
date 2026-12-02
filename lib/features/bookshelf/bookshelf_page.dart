@@ -169,7 +169,7 @@ class _BookshelfPageState extends State<BookshelfPage>
   final Set<String> _selectedUrls = {};
   _BookshelfBatchAction? _batchAction;
 
-  /// 換排序、書移到最前面時書卡平滑換位，新加入的書淡入。
+  /// 書移到最前面這類順序改變時書卡平滑換位（換排序方式整頁交叉淡化），新加入的書淡入。
   /// 移出的書淡完時重建一次，清單才真的拿掉它們、其他書卡補位。
   late final BookshelfLayoutMotion _motion = BookshelfLayoutMotion(
     vsync: this,
@@ -638,6 +638,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     final shownUrls = _motion.update(
       [for (final book in shelfBooks) book.bookUrl],
       grid: grid,
+      sort: provider.sortMode,
       animate: animate,
     );
     final known = {
@@ -729,9 +730,10 @@ class _BookshelfPageState extends State<BookshelfPage>
     // 上顯示 5 秒。
     return RefreshIndicator.noSpinner(
       onRefresh: () => provider.refreshBookshelf(userInitiated: true),
-      // 網格與列表互換時交叉淡化加輕微縮放。兩種檢視的封面大小、位置與
-      // 捲動位置都不同，逐本原地變形要同時排出兩份版面，畫面外的書也對
-      // 不上；整頁淡化較穩，也和 App 其他淡入淡出一致。
+      // 網格與列表互換、換排序方式時整頁交叉淡化。兩種檢視的封面大小、
+      // 位置與捲動位置都不同；換排序時大半書卡的新位置在畫面外，逐本滑動
+      // 對不上畫面外的書（只看得到畫面上的那幾本會突然消失）。整頁淡化
+      // 較穩，也和 App 其他淡入淡出一致。
       child: AnimatedSwitcher(
         duration: animate ? AppMotion.fade : Duration.zero,
         switchInCurve: AppMotion.fadeCurve,
@@ -749,7 +751,7 @@ class _BookshelfPageState extends State<BookshelfPage>
         transitionBuilder: (child, animation) =>
             FadeTransition(opacity: animation, child: child),
         child: KeyedSubtree(
-          key: ValueKey(grid),
+          key: ValueKey((grid, provider.sortMode)),
           // 清單本身另外排一塊：一幀建一塊時（[CoverReveal.paced]），外層與
           // 清單（捲動、每一格的位置）分在不同幀建，之後才一張張建書卡。
           child: CoverRevealSlot(
