@@ -268,5 +268,5 @@ GPT 那份讀書源的報告（#529）落在書源 3、4 的那幾條，逐條�
 
 ## 拿不準
 
-- **書源校驗的整體時限可能把慢但能用的書源判成逾時**：一個書源整個校驗最多 120 秒（`lib/core/source_check/check_source_service.dart:303-313`），開了正文抽查時要搜兩次、讀完整目錄、抓最多八、九章正文（每章可能分頁、失敗再重試一次），每段又各自有時限。卡在：沒有實際的書源量過一次要多久，說不出多慢的網站會超過；逾時的書源會被隔離、建議移除（ADR 0081）。
+- **書源校驗的整體時限**：一個書源整個校驗最多 120 秒（`lib/core/source_check/check_source_service.dart:303-313`），超過就判逾時。使用者 2026-12-02 定：慢的就算逾時、不放寬，要留的是能用又好用的書源。
 - **網址選項開了 `webView` 的背景網頁沒有接到畫面上，網頁的計時器可能不跑**：背景網頁建好瀏覽器後只把它放進一個靜態欄位（`lib/core/network/backstage_webview.dart:210-218` 的 `_hiddenWebViewWidget`），整個 App 沒有地方畫它（`grep hiddenWebViewWidget` 只有這個檔）；Cloudflare 檢查那一個則掛在 App 根部，註解寫明「瀏覽器要接在畫面上，網頁的計時器與動畫幀才照常跑」（`lib/core/network/webview_cloudflare_solver.dart:170-176`，ADR 0033）。卡在：Legado 的背景網頁也沒接到畫面上（`legado/app/src/main/java/io/legado/app/help/http/BackstageWebView.kt:108-110` 直接 `WebView(appCtx)`）照樣能用；靠計時器或動畫幀才把內容填進去的網頁，在夜讀的 Android 與 iPhone 上會不會停住，要在手機上實際開一次才知道。
