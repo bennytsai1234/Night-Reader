@@ -11,6 +11,8 @@ export './extensions/fetch.dart' show fetchPolyfillSource;
 export './extensions/handle_promises.dart';
 export './quickjs/quickjs_runtime2.dart';
 export 'javascript_runtime.dart';
+export 'javascriptcore/jsc_execution_time_limit.dart'
+    show JscExecutionTimeLimit, JscExecutionTimeLimitNatives;
 export 'js_eval_result.dart';
 
 /// 建立 JS 執行環境：iOS 用系統內建的 JavaScriptCore，其他平台用 QuickJS
