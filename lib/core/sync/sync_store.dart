@@ -105,6 +105,9 @@ enum SyncTransferStop {
 /// 只看兩段內容之間隔多久，不限整段傳完的時間。
 const Duration syncTransferIdle = Duration(minutes: 2);
 
+/// 傳原檔時等伺服器回傳標頭的上限（含大檔送完後伺服器合併、寫入的時間）。
+const Duration syncTransferResponseTimeout = Duration(minutes: 10);
+
 /// 上傳的原檔：每送一次（含重試）都從頭讀一次（[open]）。
 class SyncUploadFile {
   const SyncUploadFile(this.path, {this.idle = syncTransferIdle});

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -22,6 +23,7 @@ class GoogleDriveSyncStore implements SyncStore {
     required this._account,
     Dio? dio,
     this.maxDataFileBytes = SyncLimits.maxDataFileBytes,
+    this.transferIdle = syncTransferIdle,
   }) : _dio =
            dio ??
            Dio(
@@ -39,6 +41,9 @@ class GoogleDriveSyncStore implements SyncStore {
 
   /// 一種同步資料檔讀進記憶體的上限；測試換成小數字。
   final int maxDataFileBytes;
+
+  /// 傳原檔時兩段內容之間多久沒有動靜就算逾時；測試換成短的。
+  final Duration transferIdle;
 
   final Dio _dio;
 
@@ -218,11 +223,16 @@ class GoogleDriveSyncStore implements SyncStore {
     if (_declaredLength(response) > maxBytes) fail();
     try {
       await saveSyncDownload(
-        response.data?.stream ?? const Stream<Uint8List>.empty(),
+        (response.data?.stream ?? const Stream<Uint8List>.empty()).timeout(
+          transferIdle,
+        ),
         path,
         maxBytes: maxBytes,
         tooLarge: fail,
       );
+    } on TimeoutException {
+      _cancel(response, SyncTransferStop.idle);
+      throw const SyncStoreException('連線逾時，稍後再試');
     } on DioException catch (error) {
       throw _failure(error);
     }
@@ -266,7 +276,7 @@ class GoogleDriveSyncStore implements SyncStore {
         Headers.contentTypeHeader: 'application/octet-stream',
         Headers.contentLengthHeader: '$length',
       },
-      data: SyncUploadFile(path),
+      data: SyncUploadFile(path, idle: transferIdle),
       transfer: true,
       cancel: cancel,
     );
@@ -332,9 +342,10 @@ class GoogleDriveSyncStore implements SyncStore {
     return token;
   }
 
-  /// 傳原檔（[transfer]）時一本可能幾百 MB：不限整段傳完的時間，只限多久
-  /// 沒有動靜（[syncTransferIdle]）。Dio 的送出逾時是整段的上限，所以關掉，
-  /// 改由 [SyncUploadFile] 自己看；收的逾時本來就是兩段之間的間隔。
+  /// 傳原檔（[transfer]）時一本可能幾百 MB：送出不限整段時間，改由
+  /// [SyncUploadFile] 限兩段之間的閒置（[transferIdle]）；等伺服器回傳標頭
+  /// （含大檔送完後伺服器處理）給 [syncTransferResponseTimeout]，下載內文的
+  /// 閒置另在 [download] 外包 `Stream.timeout`。
   static Options _options(
     String method,
     String token,
@@ -347,7 +358,7 @@ class GoogleDriveSyncStore implements SyncStore {
     responseType: type,
     validateStatus: (_) => true,
     sendTimeout: transfer ? Duration.zero : null,
-    receiveTimeout: transfer ? syncTransferIdle : null,
+    receiveTimeout: transfer ? syncTransferResponseTimeout : null,
   );
 
   /// 連線失敗換成給使用者看的原因；使用者按了取消的換成 [SyncCancelled]。

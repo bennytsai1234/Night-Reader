@@ -204,6 +204,14 @@ void main() {
 /// 比對中的進度條一直在跑，等不到畫面靜止：讓檔案讀寫跑完，再推過對話框的
 /// 進出場動畫。
 Future<void> settle(WidgetTester tester) async {
+  await tester.pump();
+  final comparing = find.text('比對中…', skipOffstage: false);
+  for (var i = 0; i < 40 && comparing.evaluate().isNotEmpty; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 5)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+  }
   for (var i = 0; i < 4; i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 20)),

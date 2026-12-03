@@ -1674,6 +1674,37 @@ void main() {
       expect(dir.existsSync() ? dir.listSync() : const [], isEmpty);
     });
 
+    test('上次被殺留下的暫存檔與漫畫暫存資料夾，下次同步開始時清掉', () async {
+      void plantLeftovers() {
+        final syncTemp = Directory(
+          p.join(a.root.path, 'temp', 'local_book_sync'),
+        )..createSync(recursive: true);
+        File(p.join(syncTemp.path, 'upload_old.txt.gz')).writeAsBytesSync([1]);
+        File(p.join(syncTemp.path, 'download_old.txt.gz'))
+            .writeAsBytesSync([2]);
+        final comicTemp = Directory(
+          p.join(a.root.path, 'temp', 'comic_sync', 'old_fp'),
+        )..createSync(recursive: true);
+        File(p.join(comicTemp.path, '00000.cbz.part')).writeAsBytesSync([3]);
+      }
+
+      plantLeftovers();
+      await a.localBooks().plan();
+      expect(leftovers(a), isEmpty);
+      expect(
+        Directory(p.join(a.root.path, 'temp', 'comic_sync')).existsSync(),
+        isFalse,
+      );
+
+      plantLeftovers();
+      await a.localBooks().run(const LocalBookSyncPlan(tasks: [], settled: {}));
+      expect(leftovers(a), isEmpty);
+      expect(
+        Directory(p.join(a.root.path, 'temp', 'comic_sync')).existsSync(),
+        isFalse,
+      );
+    });
+
     test('a book that fails is reported with the reason, the others go on, '
         'and it is sent again next time', () async {
       final first = await a.import('甲.txt', '甲的內容\n');

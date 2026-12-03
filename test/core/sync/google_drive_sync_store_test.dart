@@ -78,6 +78,9 @@ class _FakeDrive implements HttpClientAdapter {
   /// 開上傳工作時說的大小、每次送檔帶的 Content-Length。
   final List<Object?> declaredUploads = [];
   final List<Object?> putLengths = [];
+
+  /// 原檔傳輸（resumable PUT、alt=media GET）帶的 receiveTimeout。
+  final List<Duration?> transferReceiveTimeouts = [];
   var _nextId = 0;
 
   @override
@@ -89,6 +92,10 @@ class _FakeDrive implements HttpClientAdapter {
     final auth = options.headers['Authorization'] as String;
     if (rejected.contains(auth.substring(7))) return _json(401, {});
     final uri = options.uri;
+    if ((options.method == 'PUT' && uri.queryParameters['upload_id'] != null) ||
+        (options.method == 'GET' && uri.queryParameters['alt'] == 'media')) {
+      transferReceiveTimeouts.add(options.receiveTimeout);
+    }
     if (rejectNextUpload &&
         options.method == 'PUT' &&
         uri.queryParameters['upload_id'] != null) {
@@ -466,6 +473,37 @@ void main() {
     await Future<void>.delayed(Duration.zero);
 
     expect(drive.streamingCanceled, isTrue);
+  });
+
+  test('原檔傳輸等伺服器回應標頭給 10 分鐘，下載內文超過閒置上限就斷線不留檔', () async {
+    await store().upload('book_x.epub', file('x.epub', Uint8List(8)));
+    expect(drive.transferReceiveTimeouts, [syncTransferResponseTimeout]);
+
+    drive.transferReceiveTimeouts.clear();
+    expect(await download(store(), 'book_x.epub'), Uint8List(8));
+    expect(drive.transferReceiveTimeouts, [syncTransferResponseTimeout]);
+
+    drive.streamingName = 'book_x.epub';
+    drive.streamingChunks = [Uint8List(10)];
+    final target = '${dir.path}/stalled.epub';
+    await expectLater(
+      GoogleDriveSyncStore(
+        auth: auth,
+        account: 'me@example.com',
+        dio: Dio()..httpClientAdapter = drive,
+        transferIdle: const Duration(milliseconds: 50),
+      ).download('book_x.epub', target, maxBytes: 1 << 20, tooLarge: '太大了'),
+      throwsA(
+        isA<SyncStoreException>().having(
+          (e) => e.message,
+          'message',
+          '連線逾時，稍後再試',
+        ),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(drive.streamingCanceled, isTrue);
+    expect(File(target).existsSync(), isFalse);
   });
 
   test('a book file larger than one plain upload goes up resumably, comes '

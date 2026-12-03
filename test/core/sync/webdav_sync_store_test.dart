@@ -29,6 +29,9 @@ class _FakeWebDav implements HttpClientAdapter {
   /// 每次 PUT 帶的 Content-Length。
   final List<Object?> putLengths = [];
 
+  /// 每次請求帶的 receiveTimeout。
+  final List<Duration?> receiveTimeouts = [];
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
@@ -37,6 +40,7 @@ class _FakeWebDav implements HttpClientAdapter {
   ) async {
     final path = options.uri.path;
     log.add('${options.method} $path');
+    receiveTimeouts.add(options.receiveTimeout);
     if (options.headers['Authorization'] != auth) return _status(401);
     if (forbidden.contains(path)) return _status(403);
     if (failWith case final status?) return _status(status);
@@ -389,6 +393,51 @@ void main() {
     await expectLater(upload, throwsA(isA<SyncCancelled>()));
     expect(stalling.canceled, isTrue);
     expect(stalling.received, lessThan(1 << 20));
+  });
+
+  test('原檔傳輸等伺服器回應標頭給 10 分鐘，下載內文超過閒置上限就斷線不留檔', () async {
+    await store().upload('book_x.epub', file('x.epub', Uint8List(8)));
+    expect(server.receiveTimeouts.last, syncTransferResponseTimeout);
+
+    server.receiveTimeouts.clear();
+    final okTarget = '${dir.path}/ok.epub';
+    expect(
+      await store().download(
+        'book_x.epub',
+        okTarget,
+        maxBytes: 1 << 20,
+        tooLarge: '太大了',
+      ),
+      isTrue,
+    );
+    expect(server.receiveTimeouts.single, syncTransferResponseTimeout);
+
+    final streamServer = _StreamingServer(chunks: [Uint8List(10)]);
+    final stalledTarget = '${dir.path}/stalled.epub';
+    await expectLater(
+      WebDavSyncStore(
+        url: 'https://dav.example.com/dav',
+        user: 'me',
+        password: 'pw',
+        dio: Dio()..httpClientAdapter = streamServer,
+        transferIdle: const Duration(milliseconds: 50),
+      ).download(
+        'book_x.epub',
+        stalledTarget,
+        maxBytes: 1 << 20,
+        tooLarge: '太大了',
+      ),
+      throwsA(
+        isA<SyncStoreException>().having(
+          (e) => e.message,
+          'message',
+          '連線逾時，稍後再試',
+        ),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(streamServer.canceled, isTrue);
+    expect(File(stalledTarget).existsSync(), isFalse);
   });
 
   test('the version can be asked without downloading the file', () async {

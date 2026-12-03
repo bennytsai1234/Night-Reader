@@ -288,6 +288,7 @@ class LocalBookSync {
   Future<LocalBookSyncPlan> plan() async {
     // 更新原檔換到一半被關掉的書先收好，原檔才不會被當成不見了。
     await LocalBookService.recoverOnce(_bookDao);
+    await _cleanStaleTemp();
     await fillLocalBookFingerprints(_bookDao, run: _run);
     var local = await _shelf();
     final file = await _store.read(fileName);
@@ -401,6 +402,7 @@ class LocalBookSync {
     void Function(LocalBookSyncProgress progress)? onProgress,
     bool Function()? cancelled,
   }) async {
+    await _cleanStaleTemp();
     final base = await _bases.read(kind);
     final failures = <LocalBookFailure>[];
     var done = 0;
@@ -577,13 +579,29 @@ class LocalBookSync {
     throw LocalBookSyncException(SyncLimits.uploadTooLargeMessage(limit));
   }
 
+  static const String _tempFolder = 'local_book_sync';
+  static const String _comicTempFolder = 'comic_sync';
+
   /// 同步本地書放暫存檔的資料夾（TXT 上傳前壓縮好的檔、下載還沒解開的檔）。
   static Future<Directory> _tempDir() async {
     final dir = Directory(
-      p.join((await AppStoragePaths.temporaryDir()).path, 'local_book_sync'),
+      p.join((await AppStoragePaths.temporaryDir()).path, _tempFolder),
     );
     await dir.create(recursive: true);
     return dir;
+  }
+
+  /// 清掉上次同步做到一半被關掉（App 被殺、裝置重開）留下的暫存檔。
+  static Future<void> _cleanStaleTemp() async {
+    final temp = await AppStoragePaths.temporaryDir();
+    for (final folder in const [_tempFolder, _comicTempFolder]) {
+      final dir = Directory(p.join(temp.path, folder));
+      try {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      } on FileSystemException catch (error) {
+        AppLog.w('清理同步暫存資料夾失敗（$folder）：$error');
+      }
+    }
   }
 
   /// 上傳原檔與小紀錄，傳回小紀錄的時間。TXT 先在背景 isolate 壓縮成暫存
@@ -831,7 +849,7 @@ class LocalBookSync {
     }
     final temp = await AppStoragePaths.temporaryDir();
     final staging = Directory(
-      p.join(temp.path, 'comic_sync', task.fingerprint),
+      p.join(temp.path, _comicTempFolder, task.fingerprint),
     );
     if (await staging.exists()) await staging.delete(recursive: true);
     await staging.create(recursive: true);
