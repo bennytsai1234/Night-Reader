@@ -78,15 +78,26 @@ final class ArchiveLimitException implements Exception {
 ///
 /// 同一個項目只算一次：讀第二次不會讓總量多一倍。項目用它在 ZIP 裡的
 /// 位置認，不看檔名：同名項目各自解壓時各算一次，不能靠同名繞過總量。
+///
+/// 工作分成好幾個 isolate 跑時，把前一個的 [bytes] 與 [countedEntries]
+/// 帶進下一個，接著算同一次工作。
 final class ArchiveReadBudget {
-  ArchiveReadBudget(this.limit);
+  ArchiveReadBudget(
+    this.limit, {
+    int usedBytes = 0,
+    Iterable<Object> countedEntries = const [],
+  }) : _bytes = usedBytes,
+       _counted = {...countedEntries};
 
   final ArchiveLimit limit;
-  final Set<Object> _counted = {};
-  int _bytes = 0;
+  final Set<Object> _counted;
+  int _bytes;
 
   /// 目前總共解開多少位元組。
   int get bytes => _bytes;
+
+  /// 已經算過的項目，交給下一個 isolate 接著算。
+  Set<Object> get countedEntries => Set.unmodifiable(_counted);
 
   void count(Object entryKey, String name, int bytes) {
     if (!_counted.add(entryKey)) return;
