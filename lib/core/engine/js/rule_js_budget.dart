@@ -95,6 +95,11 @@ final class RuleJsBudget {
   /// 太慢，不是書源程式的錯，這次規則以 [RuleJsStageTimeoutException] 失敗。
   bool _stageTimedOut = false;
 
+  /// 這次等網路的上限是這一段工作（[limitStage]）剩下的時間，不是整條規則
+  /// 的（[beginWait] 記下）。等到上限被叫醒時照它歸類，不再看時鐘：網路
+  /// isolate 的計時器和 [clock] 不是同一個，叫醒時 [clock] 可能還差一點。
+  bool _waitBoundByStage = false;
+
   /// 進入一次規則執行：最外層的開一份新的，巢狀的沿用。和 [exit] 成對。
   static RuleJsBudget enter() {
     final current = _current;
@@ -175,9 +180,13 @@ final class RuleJsBudget {
     JsDeadline.clear();
     if (forUser) {
       _total.stop();
+      _waitBoundByStage = false;
       return null;
     }
-    return _shorter(_totalLimit - _total.elapsed, _stageLeft());
+    final totalLeft = _totalLimit - _total.elapsed;
+    final stageLeft = _stageLeft();
+    _waitBoundByStage = stageLeft != null && stageLeft < totalLeft;
+    return _shorter(totalLeft, stageLeft);
   }
 
   /// 等網路等到 [beginWait] 給的時間用完、被叫醒（`BlockingCall`）。整條
@@ -185,7 +194,7 @@ final class RuleJsBudget {
   /// 網站太慢：叫 JS 停下，以 [RuleJsStageTimeoutException] 失敗，不算書源程式的錯
   /// （書源校驗標「校驗超時」，不隔離）。
   Never waitTimedOut() {
-    if (!_stageRanOut()) exceed(RuleJsLimit.time);
+    if (!_waitBoundByStage && !_stageRanOut()) exceed(RuleJsLimit.time);
     _timeOutStage();
   }
 
