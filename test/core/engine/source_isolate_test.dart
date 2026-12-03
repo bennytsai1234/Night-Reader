@@ -261,13 +261,16 @@ Future<String> _evaluateJsWithResponseLimits(
   int? textBytes,
   int? byteBytes,
   int? batchBytes,
+  int? fileBytes,
 }) => _onTestServer((_) async {
   final text = ResponseLimits.maxTextBytes;
   final bytes = ResponseLimits.maxByteBytes;
   final batch = ResponseLimits.maxBatchBytes;
+  final file = ResponseLimits.maxFileBytes;
   if (textBytes != null) ResponseLimits.maxTextBytes = textBytes;
   if (byteBytes != null) ResponseLimits.maxByteBytes = byteBytes;
   if (batchBytes != null) ResponseLimits.maxBatchBytes = batchBytes;
+  if (fileBytes != null) ResponseLimits.maxFileBytes = fileBytes;
   final engine = JsEngine();
   try {
     return '${engine.evaluate(code)}';
@@ -275,6 +278,7 @@ Future<String> _evaluateJsWithResponseLimits(
     ResponseLimits.maxTextBytes = text;
     ResponseLimits.maxByteBytes = bytes;
     ResponseLimits.maxBatchBytes = batch;
+    ResponseLimits.maxFileBytes = file;
     engine.dispose();
   }
 });
@@ -661,6 +665,10 @@ void main() {
           }
         case '/bytes':
           request.response.add([0xFF, 0x00, 0xFE]);
+        case '/download':
+          // 「下」500 個，UTF-8 共 1500 位元組：超過調小的位元組上限，還在
+          // 調小的檔案上限裡。
+          request.response.write('下' * 500);
         case '/huge':
           // 超過測試調小的回應上限（#693）。
           request.response.write('大' * 5000);
@@ -1168,6 +1176,23 @@ void main() {
           batchBytes: 1000,
         ),
         throwsA(isA<ResourceLimitException>()),
+      );
+    });
+
+    // `java.downloadFile` 邊收邊寫檔，不整份留在記憶體，上限照檔案上限
+    // （ADR 0094：32 MiB 以上、256 MiB 以下的下載本來會失敗）。這裡把兩個
+    // 上限都調小，模擬那一段大小。
+    test('java.downloadFile uses the file limit, not the byte limit', () async {
+      expect(
+        await _evaluateJsWithResponseLimits(
+          'var path = java.downloadFile("$baseUrl/download");'
+          'var text = java.readTxtFile(path);'
+          'java.deleteFile(path);'
+          'text',
+          byteBytes: 1000,
+          fileBytes: 5000,
+        ),
+        '下' * 500,
       );
     });
 

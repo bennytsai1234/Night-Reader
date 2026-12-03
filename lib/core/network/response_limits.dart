@@ -72,6 +72,11 @@ abstract final class ResponseLimits {
       '書源一次抓的內容太大，超過夜讀的大小上限'
       '（${sizeLabel(maxBytes)}），這條規則沒有跑完';
 
+  /// 串流回應的「放掉」函式放在 [ResponseBody.extra] 的鍵（[ResponseType.stream]）：
+  /// dio 把回應串流包了一層，取消那個包裝不會停掉底下的連線；轉址時用這個
+  /// 函式直接取消，連線才不會佔到逾時。
+  static const String streamCancelKey = 'sourceResponseStreamCancel';
+
   /// 位元組數寫成「24 MiB」；不是整數 MiB 時寫位元組。
   static String sizeLabel(int bytes) => bytes % (1024 * 1024) == 0
       ? '${bytes ~/ (1024 * 1024)} MiB'
@@ -154,6 +159,53 @@ Future<void> applyResponseLimit(
     budget: budget is ResponseBudget ? budget : null,
     url: options.uri.toString(),
   );
+  if (options.responseType == ResponseType.stream) {
+    _makeStreamCancellable(body);
+  }
+}
+
+/// 把 [body] 的串流換成可以直接放掉的：取消 [ResponseLimits.streamCancelKey]
+/// 的函式會停掉底下的訂閱，連線跟著關。
+///
+/// dio 的 `handleResponseStream` 把串流包進一個沒有 `onCancel` 的
+/// `StreamController`，取消外面那層不會停掉底下的 `HttpClientResponse`。
+/// 這裡接住實際的訂閱，轉址時才放得掉舊回應。有人開始讀才訂閱底下的串流，
+/// 讀之前的資料不會先堆在記憶體裡；沒人讀就放掉時，訂閱一下立刻取消。
+void _makeStreamCancellable(ResponseBody body) {
+  final source = body.stream;
+  StreamSubscription<Uint8List>? subscription;
+  var released = false;
+  late final StreamController<Uint8List> controller;
+  controller = StreamController<Uint8List>(
+    onListen: () {
+      if (released) return;
+      subscription = source.listen(
+        (chunk) {
+          if (!controller.isClosed) controller.add(chunk);
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (controller.isClosed) return;
+          controller.addError(error, stackTrace);
+          unawaited(controller.close());
+        },
+        onDone: () => unawaited(controller.close()),
+        cancelOnError: true,
+      );
+    },
+    onPause: () => subscription?.pause(),
+    onResume: () => subscription?.resume(),
+    onCancel: () => subscription?.cancel(),
+  );
+  body.stream = controller.stream;
+  body.extra[ResponseLimits.streamCancelKey] = () {
+    if (released) return;
+    released = true;
+    final active = subscription ?? source.listen(null);
+    unawaited(active.cancel().catchError((_) {}));
+    if (!controller.isClosed) {
+      unawaited(controller.close().catchError((_) {}));
+    }
+  };
 }
 
 /// [applyResponseLimit] 的本體：先看表頭宣告的長度，再邊收邊數。

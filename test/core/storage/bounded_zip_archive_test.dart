@@ -265,6 +265,50 @@ void main() {
     );
   });
 
+  test('換一個 isolate 接著算時帶著已用量與算過的項目', () {
+    const limit = ArchiveLimit(
+      maxTotalBytes: 3 * 1024,
+      maxEntryBytes: 2 * 1024,
+    );
+    final path = write('resume-a.zip', encodeZip({'a.bin': noise(1500, 1)}));
+    final first = ArchiveReadBudget(limit);
+    final a = BoundedZipArchive.open(path, limits: limit, budget: first);
+    addTearDown(a.close);
+    a.read('a.bin');
+
+    // 下一個 isolate 拿到的是帶過去的副本：解開的量與算過的項目都要接著算。
+    final resumed = ArchiveReadBudget(
+      limit,
+      usedBytes: first.bytes,
+      countedEntries: first.countedEntries,
+    );
+    final again = BoundedZipArchive.open(path, limits: limit, budget: resumed);
+    addTearDown(again.close);
+    again.read('a.bin');
+    expect(resumed.bytes, 1500, reason: '同一個項目讀第二次不算');
+
+    final b = BoundedZipArchive.open(
+      write('resume-b.zip', encodeZip({'b.bin': noise(1500, 2)})),
+      limits: limit,
+      budget: resumed,
+    );
+    addTearDown(b.close);
+    b.read('b.bin');
+    expect(resumed.bytes, 3000);
+
+    final c = BoundedZipArchive.open(
+      write('resume-c.zip', encodeZip({'c.bin': noise(100, 3)})),
+      limits: limit,
+      budget: resumed,
+    );
+    addTearDown(c.close);
+    expect(
+      () => c.read('c.bin'),
+      throwsA(isA<ArchiveLimitException>()),
+      reason: '加上前一個 isolate 解開的，超過總量',
+    );
+  });
+
   test('解開後超過總量時失敗並說出原因', () {
     final archive = BoundedZipArchive.open(
       write(

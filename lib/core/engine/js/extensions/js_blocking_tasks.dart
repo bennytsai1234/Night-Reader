@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show File;
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -268,6 +269,14 @@ List<String> _redirectsOf(Response<dynamic> response) {
 /// 回應的位元組。
 BlockingTask responseBytes(AnalyzeUrl url) =>
     () => url.getByteArray();
+
+/// `java.downloadFile(url)`：在網路 isolate 邊收邊寫進 [path]。先建父資料夾、
+/// 寫同資料夾的暫存檔，收完才改名；失敗、超過上限、取消時暫存檔刪掉，原本
+/// 的檔不動（[AnalyzeUrl.downloadToFile]）。
+BlockingTask downloadToFile(AnalyzeUrl url, String path) => () async {
+  await url.downloadToFile(File(path));
+  return null;
+};
 
 /// `java.cacheFile`：快取裡有就用，沒有就照書源的請求（標頭、登入、網址
 /// 選項，同 Legado `downloadFile` 經書源的 AnalyzeUrl）抓回來存進快取。照
