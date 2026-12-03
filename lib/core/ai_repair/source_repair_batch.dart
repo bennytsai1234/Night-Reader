@@ -7,12 +7,15 @@ import 'package:night_reader/core/models/source/source_site.dart';
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/models/source/base_source.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/diagnostics/crash_trail.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/utils/public_suffix.dart';
+import 'package:uuid/uuid.dart';
 
 import 'ai_repair_backups.dart';
 import 'ai_repair_defaults.dart';
@@ -22,6 +25,7 @@ import 'ai_repair_session.dart';
 import 'ai_repair_settings.dart';
 import 'repair_verdict.dart';
 import 'site_check.dart';
+import 'trial_boundary.dart';
 
 /// 整批修復做到哪一段。
 enum RepairStage {
@@ -450,9 +454,24 @@ class SourceRepairBatch extends ChangeNotifier {
 
     final byUrl = {for (final item in toCheck) item.source.bookSourceUrl: item};
     void keep(String url, SourceCheckIsolateResult? result) {
+      final item = byUrl[url];
+      if (item == null) return;
+      if (result != null) {
+        // 校驗把結果寫回書源（標記，照正文改的類型，ADR 0051）：之後交給
+        // AI 與存檔前的比對都照寫回去的那一份，不然自己改的類型會被當成
+        // 修的期間別處改過，修好的規則存不進去。
+        // 校驗時間不在書源 JSON 裡，寫回時記成現在（同校驗寫進資料庫）。
+        final checked = BookSource.fromJson(result.updatedSourceJson)
+          ..lastCheckTime = _now().millisecondsSinceEpoch;
+        item.source = CheckSourceService.withCheckMarks(
+          BookSource.fromJson(item.source.toJson()),
+          checked,
+          typeChanged: checked.bookSourceType != item.source.bookSourceType,
+        );
+      }
       // 沒問題的不送 AI，不留。
       if (result?.isHealthy ?? false) return;
-      byUrl[url]?.priorCheck = (result: result);
+      item.priorCheck = (result: result);
     }
 
     final checked = await (_recheck ?? _recheckWithProgress)(
@@ -614,23 +633,63 @@ class SourceRepairBatch extends ChangeNotifier {
   }
 
   /// 校驗 [candidate]，通過（或只剩原本就壞的發現頁）就存進去，傳回存了沒。
+  ///
+  /// 候選書源（換了網址、套用同網站修好的規則）還沒採用：校驗時規則存的
+  /// 變數、登入資訊與登入標頭寫在它自己的一份草稿
+  /// （[BaseSource.inDraftVariables]，同 AI 修書源），存好了才寫回改過的，
+  /// 沒採用就丟掉；換到原本沒用到的網站時不寫回（[keepsLoginData]）。校驗
+  /// 照試跑的邊界（[trialPolicyFor]）：試探搬家的新網域不帶舊網域的登入標頭
+  /// 與 Cookie。
   Future<bool> _passes(RepairItem item, BookSource candidate) async {
     if (_halting) return false;
-    final checked = await _check(candidate, _cancelToken);
-    if (_halting ||
-        checked == null ||
-        !usableFix(checked, item.source, candidate, before: item.before)) {
-      return false;
-    }
-    final saved = BookSource.fromJson(checked.updatedSourceJson);
+    final draft = const Uuid().v4();
     try {
-      await _save(saved, item.source);
-    } catch (error) {
-      item.detail = '$error';
-      return false;
+      // 抄到一半出錯時，已經抄進草稿的也在下面丟掉。
+      final started = await BaseSource.startDraftVariables(
+        draft,
+        item.source.getKey(),
+      );
+      final checked = await BaseSource.inDraftVariables(
+        draft,
+        () => SourceNetPolicy.run(
+          trialPolicyFor(item.source),
+          () => _check(candidate, _cancelToken),
+        ),
+      );
+      if (_halting ||
+          checked == null ||
+          !usableFix(checked, item.source, candidate, before: item.before)) {
+        return false;
+      }
+      final saved = BookSource.fromJson(checked.updatedSourceJson);
+      try {
+        await _save(saved, item.source);
+      } catch (error) {
+        item.detail = '$error';
+        return false;
+      }
+      final keeps = keepsLoginData(item.source, saved);
+      item.source = saved;
+      // 寫不回去只記下來：書源已經存好了。
+      if (keeps) {
+        try {
+          await BaseSource.commitDraftVariables(
+            draft,
+            saved.getKey(),
+            started: started,
+          );
+        } catch (error) {
+          AppLog.w('修復異常書源的草稿變數沒寫回書源: $error');
+        }
+      }
+      return true;
+    } finally {
+      try {
+        await BaseSource.discardDraftVariables(draft);
+      } catch (error) {
+        AppLog.w('修復異常書源的草稿變數沒丟掉: $error');
+      }
     }
-    item.source = saved;
-    return true;
   }
 
   // ── 做完之後：使用者自行刪掉網站失效、不穩定的書源 ──────────────────

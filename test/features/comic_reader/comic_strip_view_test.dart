@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/features/comic_reader/comic_chapter_transition.dart';
 import 'package:night_reader/features/comic_reader/comic_strip_model.dart';
 import 'package:night_reader/features/comic_reader/comic_strip_view.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
@@ -24,14 +25,17 @@ class _Harness {
 
   final FakeComicSource source;
   final ComicStripModel model;
+  final ComicStripController controller = ComicStripController();
   final List<ComicLocation> locations = [];
-  final List<ComicTapRegion> taps = [];
+  final List<int> taps = [];
 
   ComicLocation get last => locations.last;
 
   Future<void> pump(
     WidgetTester tester, {
     SourceFailureRemedy? Function(Object error)? remedyFor,
+    double initialFraction = 0,
+    bool started = false,
   }) async {
     tester.view.physicalSize = _screen;
     tester.view.devicePixelRatio = 1;
@@ -41,6 +45,7 @@ class _Harness {
         home: Scaffold(
           body: ComicStripView(
             model: model,
+            controller: controller,
             foreground: Colors.black,
             accent: Colors.orange,
             onLocation: locations.add,
@@ -48,11 +53,12 @@ class _Harness {
             titleOf: (i) => '第${i + 1}話',
             gapBetween: (a, b) => 0,
             remedyFor: remedyFor,
+            initialFraction: initialFraction,
           ),
         ),
       ),
     );
-    model.start();
+    if (!started) model.start();
     await settle(tester);
   }
 
@@ -85,19 +91,106 @@ class _LockedSource extends FakeComicSource {
 }
 
 void main() {
-  test('點擊區域照 Mihon 的 L 形', () {
-    const size = Size(300, 900);
-    expect(
-      comicTapRegionOf(const Offset(250, 100), size),
-      ComicTapRegion.previous,
+  // 文字閱讀器同樣的兩道（ReaderAutoPageController）：一幀最多推進 0.08 秒
+  // 的量，退到背景就停。
+  testWidgets('replacing the comic model preserves the image fraction', (
+    tester,
+  ) async {
+    final first = _Harness(FakeComicSource(), chapter: 1, page: 1);
+    await first.pump(tester, initialFraction: 0.25);
+    final second = _Harness(FakeComicSource(), chapter: 1, page: 1);
+    await second.pump(tester, initialFraction: 0.5);
+    expect(second.last.chapterIndex, 1);
+    expect(second.last.pageIndex, 1);
+    expect(second.last.fraction, closeTo(0.5, 0.001));
+  });
+
+  testWidgets('換一份內容（新的模型）後同一個控制器照樣捲得動', (tester) async {
+    tester.view.physicalSize = _screen;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final controller = ComicStripController();
+    Future<void> show(ComicStripModel model) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ComicStripView(
+              // 閱讀器重抓這一話、換目錄時照模型換一個新的條漫。
+              key: ObjectKey(model),
+              model: model,
+              controller: controller,
+              foreground: Colors.black,
+              accent: Colors.orange,
+              onLocation: (_) {},
+              onTap: (_) {},
+              titleOf: (i) => '第${i + 1}話',
+              gapBetween: (a, b) => 0,
+            ),
+          ),
+        ),
+      );
+      model.start();
+      for (var i = 0; i < 4; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+    }
+
+    ComicStripModel modelOf() => ComicStripModel(
+      source: FakeComicSource(pagesPerChapter: 6),
+      chapterCount: 3,
+      chapterIndex: 0,
+      pageIndex: 0,
     );
-    expect(
-      comicTapRegionOf(const Offset(50, 450), size),
-      ComicTapRegion.previous,
-    );
-    expect(comicTapRegionOf(const Offset(150, 450), size), ComicTapRegion.menu);
-    expect(comicTapRegionOf(const Offset(250, 450), size), ComicTapRegion.next);
-    expect(comicTapRegionOf(const Offset(50, 800), size), ComicTapRegion.next);
+    await show(modelOf());
+    await show(modelOf());
+    final before = _scrollPixels(tester);
+    controller.scrollByScreen(forward: true);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(_scrollPixels(tester), greaterThan(before));
+  });
+
+  testWidgets('自動捲動遇到停很久的一幀不一口氣補上', (tester) async {
+    final harness = _Harness(FakeComicSource(pagesPerChapter: 3));
+    await harness.pump(tester);
+    harness.controller.setAutoScroll(0.1);
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final before = _scrollPixels(tester);
+
+    // App 在背景、螢幕關著時不畫幀；回來的第一幀和上一幀差了一分鐘。
+    await tester.pump(const Duration(minutes: 1));
+
+    final moved = _scrollPixels(tester) - before;
+    expect(moved, greaterThan(0));
+    expect(moved, lessThanOrEqualTo(0.1 * _screen.height * 0.08 + 0.01));
+    harness.controller.setAutoScroll(0);
+  });
+
+  testWidgets('自動捲動在退到背景時停下', (tester) async {
+    final harness = _Harness(FakeComicSource(pagesPerChapter: 3));
+    var stopped = false;
+    harness.controller.onAutoScrollStopped = () => stopped = true;
+    await harness.pump(tester);
+    harness.controller.setAutoScroll(0.1);
+    await tester.pump(const Duration(milliseconds: 16));
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    final before = _scrollPixels(tester);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 16));
+
+    expect(stopped, isTrue);
+    expect(_scrollPixels(tester), before);
   });
 
   testWidgets('開在錨點那一張，往下捲接上下一話，換章分隔寫兩話章名', (tester) async {
@@ -176,14 +269,19 @@ void main() {
     expect(harness.last, const ComicLocation(0, 0));
   });
 
-  testWidgets('點一下回報點擊區域；慣性滑動中按下去只停下來', (tester) async {
+  testWidgets('點一下回報點在九格的哪一格；慣性滑動中按下去只停下來', (tester) async {
     final harness = _Harness(FakeComicSource());
     await harness.pump(tester);
-    await tester.tapAt(const Offset(200, 400));
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.tapAt(const Offset(200, 750));
-    await tester.pump(const Duration(milliseconds: 400));
-    expect(harness.taps, [ComicTapRegion.menu, ComicTapRegion.next]);
+    for (final at in const [
+      Offset(200, 400),
+      Offset(200, 750),
+      Offset(10, 10),
+      Offset(390, 790),
+    ]) {
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+    expect(harness.taps, [4, 7, 0, 8]);
 
     await tester.fling(
       find.byType(ComicStripView),
@@ -193,7 +291,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 16));
     await tester.tapAt(const Offset(200, 400));
     await tester.pump(const Duration(milliseconds: 400));
-    expect(harness.taps, hasLength(2));
+    expect(harness.taps, hasLength(4));
   });
 
   testWidgets('上面那張圖晚到、高度變了，畫面頂端看到的內容不動', (tester) async {
@@ -213,6 +311,133 @@ void main() {
     final grew = 400 * (2.0 - ComicStripModel.defaultAspectRatio);
     expect(_scrollPixels(tester), closeTo(before + grew, 0.5));
     expect(harness.last.pageIndex, location.pageIndex);
+  });
+
+  testWidgets('一話的圖清單在畫面建好之前就讀好：照樣接回上次在那張圖的幾成', (tester) async {
+    final harness = _Harness(FakeComicSource(), chapters: 1);
+    // 本地漫畫讀檔很快，第一幀之前就讀好了。
+    harness.model.start();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 30)),
+    );
+    expect(harness.model.pageCountOf(0), 4);
+
+    await harness.pump(tester, initialFraction: 0.5, started: true);
+
+    // 60×90 的圖在寬 400 的畫面上高 600：一半是 300。
+    expect(_scrollPixels(tester), closeTo(300, 0.5));
+    expect(harness.last.pageIndex, 0);
+    expect(harness.last.fraction, closeTo(0.5, 0.001));
+  });
+
+  testWidgets('接回上次的位置時圖還沒到：圖到了、高度變了，仍停在那張圖的同一成', (tester) async {
+    final source = FakeComicSource(knownSizes: false, height: 120)
+      ..pageGates[(0, 0)] = Completer<void>();
+    final harness = _Harness(source);
+    await harness.pump(tester, initialFraction: 0.5);
+    expect(harness.last.fraction, closeTo(0.5, 0.001));
+
+    // 圖的比例 2.0，骨架是 1.42：圖高 800，一半是 400。
+    source.pageGates[(0, 0)]!.complete();
+    await harness.settle(tester);
+    expect(_scrollPixels(tester), closeTo(400, 0.5));
+    expect(harness.last.pageIndex, 0);
+    expect(harness.last.fraction, closeTo(0.5, 0.001));
+  });
+
+  testWidgets('轉螢幕、改視窗寬度：圖照新寬度變高，畫面頂端仍是同一張的同一成', (tester) async {
+    final harness = _Harness(
+      FakeComicSource(pagesPerChapter: 20, width: 60, height: 60),
+      chapters: 1,
+    );
+    await harness.pump(tester);
+    // 正方形的圖在寬 400 時一張高 400：4100 是第 11 張（第 10 張）的四分之一。
+    tester
+        .state<ScrollableState>(find.byType(Scrollable))
+        .position
+        .jumpTo(4100);
+    await harness.settle(tester);
+    expect(harness.last.pageIndex, 10);
+    expect(harness.last.fraction, closeTo(0.25, 0.001));
+
+    tester.view.physicalSize = const Size(800, 800);
+    await harness.settle(tester);
+
+    expect(harness.last.pageIndex, 10);
+    expect(harness.last.fraction, closeTo(0.25, 0.001));
+    expect(_scrollPixels(tester), closeTo(10 * 800 + 200, 0.5));
+  });
+
+  testWidgets('慣性滑動中轉螢幕：停回轉之前頂端的那一張、那一成', (tester) async {
+    final harness = _Harness(
+      FakeComicSource(pagesPerChapter: 20, width: 60, height: 60),
+      chapters: 1,
+    );
+    await harness.pump(tester);
+    tester
+        .state<ScrollableState>(find.byType(Scrollable))
+        .position
+        .jumpTo(4100);
+    await harness.settle(tester);
+    await tester.fling(
+      find.byType(ComicStripView),
+      const Offset(0, -300),
+      3000,
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable))
+        .position;
+    // 手放開了，還在慣性滑動。
+    expect(position.isScrollingNotifier.value, isTrue);
+    final before = harness.last;
+    final target = before.pageIndex * 800.0 + before.fraction * 800.0;
+
+    tester.view.physicalSize = const Size(800, 400);
+    await tester.pump();
+
+    // 轉之前讀到第 11 張的某處：換算後停在同一張的同一成，慣性不再照舊
+    // 座標接著滑。
+    expect(harness.last.pageIndex, before.pageIndex);
+    expect(harness.last.fraction, closeTo(before.fraction, 0.02));
+    expect(position.pixels, closeTo(target, 1));
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(position.pixels, closeTo(target, 1));
+    expect(position.isScrollingNotifier.value, isFalse);
+  });
+
+  testWidgets('換章分隔在畫面頂端時轉螢幕：分隔留在頂端，不跳到下一話', (tester) async {
+    final harness = _Harness(FakeComicSource(pagesPerChapter: 3), chapters: 2);
+    await harness.pump(tester);
+    final separator = find.ancestor(
+      of: find.text(ComicChapterTransition.finishedLabel),
+      matching: find.byType(ComicChapterTransition),
+    );
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable))
+        .position;
+    // 第 1 話的 3 張各高 600：換章分隔從 1800 開始。
+    position.jumpTo(1800);
+    await harness.settle(tester);
+    final height = tester.getSize(separator).height;
+    position.jumpTo(1800 + height / 2);
+    await harness.settle(tester);
+
+    tester.view.physicalSize = const Size(800, 400);
+    await harness.settle(tester);
+
+    // 轉之前分隔在畫面頂端的中間：轉之後分隔留在頂端、還在中間，不是把
+    // 分隔捲過去、停在下一話第一張的頂端。
+    final visible = find.text(ComicChapterTransition.finishedLabel);
+    expect(visible, findsOneWidget);
+    final visibleSeparator = find.ancestor(
+      of: visible,
+      matching: find.byType(ComicChapterTransition),
+    );
+    expect(tester.getCenter(visibleSeparator).dy, closeTo(0, 1));
+    expect(tester.getBottomLeft(visibleSeparator).dy, greaterThan(1));
   });
 
   testWidgets('點兩下放大到兩倍、再點兩下回到原本大小', (tester) async {

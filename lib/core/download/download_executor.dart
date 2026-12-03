@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:async';
 
 import 'package:dio/dio.dart';
@@ -52,7 +53,8 @@ Future<Set<String>> chaptersWithUntriedIllustrations(Book book) async {
 
 /// [task] 的範圍在目前的目錄 [chapters]（依序號排好）裡要下載的章節；分卷
 /// 標題沒有正文、付費還沒買的只會抓到付費提示，都不算。起點或終點那一章
-/// 已經不在目錄裡時回傳 null。
+/// 已經不在目錄裡時回傳 null。排進來之後目錄反轉了（[BookTocReverser]）時
+/// 起點排到終點後面，範圍照舊是這兩章之間。
 List<BookChapter>? chaptersInDownloadScope(
   List<BookChapter> chapters,
   DownloadTask task,
@@ -64,7 +66,7 @@ List<BookChapter>? chaptersInDownloadScope(
   final end = endUrl == null ? chapters.length - 1 : find(endUrl);
   if (start < 0 || end < 0) return null;
   return [
-    for (var i = start; i <= end; i++)
+    for (var i = math.min(start, end); i <= math.max(start, end); i++)
       if (chapterIsDownloadable(chapters[i])) chapters[i],
   ];
 }
@@ -346,11 +348,12 @@ Future<DownloadChapterResult> _downloadChapterOf(
             DownloadFailure.illustrationsMissing,
           );
   }
+  // 下載是自動補抓：抓的期間使用者借來或重新取得這一章時，晚到的這份不蓋
+  // 掉它（ADR 0080）。
   final result = await pipeline.prepare(
     chapterIndex: chapter.index,
     chapter: chapter,
     sourceOverride: source,
-    forceRefresh: true,
     maxAttempts: maxAttempts,
     cancelToken: cancelToken,
   );
@@ -424,9 +427,13 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
       if (cancelToken.cancelError case final cancelled?) throw cancelled;
       // 進度是範圍裡每一章各算一次：已經有正文的直接算完成。總數照這次
       // 換算的範圍：排進來時可能還沒有目錄，排隊期間目錄也可能多了章節。
+      // 只改還在的那一列：這一輪抓目錄時被讀者從佇列刪掉的，不寫回來。
       if (plan.total != task.totalCount) {
         task.totalCount = plan.total;
-        await downloadDao.upsert(task);
+        await downloadDao.updateProgress(
+          task.bookUrl,
+          totalCount: task.totalCount,
+        );
       }
       if (plan.ready > 0) {
         task.successCount = plan.ready;
@@ -454,7 +461,7 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
         // 連續好幾章都失敗多半是書源壞了：整個任務先記為失敗，不把剩下的
         // 章節一章章打完（書架自動下載何時再試見 ADR 0008）。
         if (consecutiveFailures >= _maxConsecutiveFailures) break;
-        if (!await _mayContinue(task)) {
+        if (!await _mayContinue(task, cancelToken)) {
           stoppedEarly = true;
           break;
         }
@@ -463,7 +470,7 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
           await Future.any<Object?>([nextChapterEnd(), cancelToken.whenCancel]);
         }
         // 等名額期間可能被暫停或退役，開抓前再看一次。
-        if (!await _mayContinue(task)) {
+        if (!await _mayContinue(task, cancelToken)) {
           stoppedEarly = true;
           break;
         }
@@ -587,13 +594,14 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
   /// 10 章是連續兩輪全部失敗（每章已各自重試 [_maxRetries] 次）。
   static const int _maxConsecutiveFailures = 10;
 
-  /// 整個下載沒停、這本沒暫停也沒退役；全域暫停時等到繼續。
-  Future<bool> _mayContinue(DownloadTask task) async {
+  /// 整個下載沒停、這本沒暫停也沒退役、這一輪沒被停下；全域暫停時等到
+  /// 繼續。
+  Future<bool> _mayContinue(DownloadTask task, CancelToken cancelToken) async {
     if (!isDownloading ||
         task.status == DownloadTask.statusPaused ||
         isTaskRetiring(task.bookUrl)) {
       return false;
     }
-    return waitUntilTaskRunnable(task.bookUrl);
+    return waitUntilTaskRunnable(task.bookUrl, cancelToken: cancelToken);
   }
 }

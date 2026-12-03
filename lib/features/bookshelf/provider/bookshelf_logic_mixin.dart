@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 import 'package:night_reader/shared/shelf_look.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
@@ -142,13 +144,26 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     return shelfKinds.contains(filter) ? filter : null;
   }
 
-  /// 書架畫出來的書：照篩選。
+  /// 目前選的分組編號；null 是全部。只在這次開 App 有效，不存。
+  int? groupFilterId;
+
+  /// 實際在用的分組：分組被刪掉時回到全部。
+  int? get activeGroupId {
+    final id = groupFilterId;
+    if (id == null) return null;
+    return groups.any((group) => group.groupId == id) ? id : null;
+  }
+
+  /// 書架畫出來的書：照分組與類別篩選，兩個一起用。
   List<Book> get shownBooks {
-    final filter = activeKindFilter;
-    if (filter == null) return books;
+    final group = activeGroupId;
+    final kind = activeKindFilter;
+    if (group == null && kind == null) return books;
     return [
       for (final book in books)
-        if (book.bookKind == filter) book,
+        if ((group == null || book.hasGroup(group)) &&
+            (kind == null || book.bookKind == kind))
+          book,
     ];
   }
 
@@ -158,15 +173,141 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     notifyListeners();
   }
 
+  void setGroupFilter(int? groupId) {
+    if (groupFilterId == groupId) return;
+    groupFilterId = groupId;
+    notifyListeners();
+  }
+
+  /// 讀資料庫裡讀者自己建的分組（不含 Legado 的固定分組，編號是負數）。
+  Future<List<BookGroup>> readGroups() async {
+    final dao = groupDao;
+    if (dao == null) return const [];
+    return [
+      for (final group in await dao.getAll())
+        if (BookGroup.isUserGroupId(group.groupId)) group,
+    ];
+  }
+
+  /// 兩份分組清單是不是同一份（編號、名稱、順序、識別碼都沒變）。
+  static bool sameGroups(List<BookGroup> a, List<BookGroup> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].groupId != b[i].groupId ||
+          a[i].groupName != b[i].groupName ||
+          a[i].order != b[i].order ||
+          a[i].syncId != b[i].syncId) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /// 建立分組；分組數用完（沒有空的位元）時回 null。
+  Future<BookGroup?> createGroup(String name) async {
+    final dao = groupDao;
+    if (dao == null) return null;
+    final id = await dao.nextGroupId();
+    if (id == null) return null;
+    final group = BookGroup(
+      groupId: id,
+      groupName: name,
+      order: groups.isEmpty ? 0 : groups.last.order + 1,
+      syncId: const Uuid().v4(),
+    );
+    await dao.upsert(group);
+    groups = [...groups, group];
+    notifyListeners();
+    return group;
+  }
+
+  Future<void> renameGroup(BookGroup group, String name) async {
+    final dao = groupDao;
+    if (dao == null) return;
+    // 只寫名稱：整筆 upsert 會把記憶體裡的舊資料蓋回去，識別碼也跟著被清掉。
+    await dao.rename(group.groupId, name);
+    for (final item in groups) {
+      if (item.groupId == group.groupId) item.groupName = name;
+    }
+    notifyListeners();
+  }
+
+  /// 刪分組：書不會刪除，只拿掉這個分組的歸屬。
+  Future<void> deleteGroup(BookGroup group) async {
+    final dao = groupDao;
+    if (dao == null) return;
+    await dao.deleteGroup(group.groupId);
+    groups = [
+      for (final item in groups)
+        if (item.groupId != group.groupId) item,
+    ];
+    if (groupFilterId == group.groupId) groupFilterId = null;
+    for (final book in books) {
+      if (book.hasGroup(group.groupId)) book.removeGroup(group.groupId);
+    }
+    notifyListeners();
+  }
+
+  /// 分組往上或往下移一格（[delta] 是 -1 或 1）。
+  Future<void> moveGroup(BookGroup group, int delta) async {
+    final dao = groupDao;
+    if (dao == null) return;
+    final index = groups.indexWhere((item) => item.groupId == group.groupId);
+    final target = index + delta;
+    if (index < 0 || target < 0 || target >= groups.length) return;
+    final reordered = [...groups];
+    reordered.insert(target, reordered.removeAt(index));
+    await dao.updateOrder(reordered);
+    // 記憶體裡的順序也跟著換，不然下次整頁重畫還照舊的 order 排。
+    for (var i = 0; i < reordered.length; i++) {
+      reordered[i].order = i;
+    }
+    groups = reordered;
+    notifyListeners();
+  }
+
+  /// 把這幾本書的分組歸屬換成 [groupIds] 這幾組（同 Legado：一本書可以同時
+  /// 在好幾組，也可以一組都不在）。
+  Future<void> setBookGroups(
+    Iterable<String> bookUrls,
+    Set<int> groupIds,
+  ) async {
+    final urls = bookUrls.toSet();
+    if (urls.isEmpty) return;
+    final mask = groupIds.fold<int>(0, (mask, id) => mask | id);
+    await bookDao.setBookGroups(urls, mask);
+    for (final book in books) {
+      if (urls.contains(book.bookUrl)) book.group = mask;
+    }
+    notifyListeners();
+  }
+
+  /// 把這幾本書加進 [groupIds] 這幾組，每一本原本待的分組留著（多選的
+  /// 「加入分組」，同 Legado）。
+  Future<void> addBooksToGroups(
+    Iterable<String> bookUrls,
+    Set<int> groupIds,
+  ) async {
+    final urls = bookUrls.toSet();
+    if (urls.isEmpty || groupIds.isEmpty) return;
+    final mask = groupIds.fold<int>(0, (mask, id) => mask | id);
+    await bookDao.addGroupToBooks(urls, mask);
+    for (final book in books) {
+      if (urls.contains(book.bookUrl)) book.addGroup(mask);
+    }
+    notifyListeners();
+  }
+
   Future<void> setSortMode(BookshelfSortMode value) async {
     if (sortMode == value) return;
     sortMode = value;
-    // 排序方式本身是頁面看的狀態（整理選單的勾選、自訂排序時可以拖曳），
-    // 換了就通知；書的順序有沒有跟著變，由重讀自己判斷。
-    notifyListeners();
+    // 先記住選擇，再在畫面靜止的這幾幀把新順序讀好；讀完才通知一次，
+    // 交叉淡化開始時清單已經是新的，淡化途中不再重建清單（ADR 0037
+    // 策略一）。頁面照排序方式決定能不能拖曳，順序沒變時也要通知。
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(PreferKey.bookshelfSort, value.index);
-    await loadBooks();
+    await loadBooksQuietly();
+    notifyListeners();
   }
 
   Future<void> reorderBooks(int oldIndex, int newIndex) async {
@@ -179,10 +320,16 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     }
     final item = books.removeAt(oldIndex);
     books.insert(newIndex, item);
-    for (var i = 0; i < books.length; i++) {
-      books[i].order = i;
-      await bookDao.upsert(books[i]);
+    // 照放下那一刻的清單算好順序、只寫順序：背景檢查更新剛寫進去的章節不被
+    // 記憶體裡的舊資料蓋掉，寫的途中書架重讀也不會換掉這份清單。
+    final ordered = List<Book>.of(books);
+    for (var i = 0; i < ordered.length; i++) {
+      ordered[i].order = i;
     }
+    await bookDao.updateOrders([for (final book in ordered) book.bookUrl]);
     notifyListeners();
+    // 放下之前已經開始的書架重讀會帶回舊的順序、換掉畫面上的清單：寫好之後
+    // 再讀一次，畫面照存下的順序。
+    await loadBooks();
   }
 }

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:dio/dio.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 
 /// 兩個 isolate 之間的請求（等回覆）與通知（不等回覆）。
 ///
@@ -22,9 +23,14 @@ final class IsolateChannel {
   final Map<int, Completer<Object?>> _pending = {};
   int _nextId = 0;
 
+  /// [close] 給的錯誤；關了之後的 [request] 直接以它失敗。
+  Object? _closedWith;
+
   /// 送出 [request]，等對方的 `onRequest` 回覆。對方丟出的錯誤在這裡照原樣
-  /// 丟出（送不過來時見 [IsolateTaskError]）。
+  /// 丟出（送不過來時見 [IsolateTaskError]）。已經 [close] 時直接以那個錯誤
+  /// 失敗：對方不在了，送出去不會有回覆。
   Future<Object?> request(Object request) {
+    if (_closedWith case final error?) return Future.error(error);
     final id = _nextId++;
     final completer = Completer<Object?>();
     _pending[id] = completer;
@@ -41,6 +47,7 @@ final class IsolateChannel {
 
   /// 對方不會再回覆了（isolate 結束）：還在等的請求都以 [error] 結束。
   void close(Object error) {
+    _closedWith ??= error;
     final pending = [..._pending.values];
     _pending.clear();
     for (final completer in pending) {
@@ -140,6 +147,9 @@ DioException? _sendableDioException(Object error) {
       HttpException(:final message) => HttpException(message),
       HandshakeException(:final message) => HandshakeException(message),
       TimeoutException(:final message) => TimeoutException(message),
+      // 回應太大（#693）保留型別：主 isolate 的下載、搜尋照它說明原因，
+      // 不是當成一般的連線失敗。
+      ResourceLimitException(:final message) => ResourceLimitException(message),
       _ => IsolateTaskError('$inner'),
     },
     message: error.message,

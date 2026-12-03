@@ -27,13 +27,13 @@ void main() {
   tearDown(() => dir.deleteSync(recursive: true));
 
   NowPlayingArtwork artwork({
-    Future<File> Function(String url)? download,
+    Future<File> Function(String url, String? origin)? download,
     Future<Directory> Function()? directory,
   }) => NowPlayingArtwork(
     directory: directory ?? () async => dir,
     download:
         download ??
-        (url) async {
+        (url, _) async {
           downloads.add(url);
           throw const SocketException('offline');
         },
@@ -140,13 +140,71 @@ void main() {
     },
   );
 
+  testWidgets('two sources sharing a cover url each keep their own artwork', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      const url = 'https://x.test/shared.jpg';
+      final art = NowPlayingArtwork(
+        directory: () async => dir,
+        download: (url, origin) async {
+          downloads.add('$origin $url');
+          return File('${dir.path}/${origin!.split('//').last}.png')
+            ..writeAsBytesSync(image);
+        },
+        memoryResource: (key) async => null,
+      );
+      final fromA = await fileOf(
+        art.resolve(url, '書', origin: 'https://a.example'),
+      );
+      final fromB = await fileOf(
+        art.resolve(url, '書', origin: 'https://b.example'),
+      );
+
+      expect(fromB.path, isNot(fromA.path));
+      expect(downloads, ['https://a.example $url', 'https://b.example $url']);
+      expect(art.resolved(url, '書', origin: 'https://a.example'), fromA.uri);
+      expect(art.resolved(url, '書', origin: 'https://b.example'), fromB.uri);
+    });
+  });
+
+  testWidgets('a cover that failed in one source is tried again in another', (
+    tester,
+  ) async {
+    await tester.runAsync(() async {
+      const url = 'https://x.test/shared.jpg';
+      final art = NowPlayingArtwork(
+        directory: () async => dir,
+        download: (url, origin) async {
+          downloads.add('$origin $url');
+          if (origin == 'https://a.example') {
+            throw const SocketException('offline');
+          }
+          return File('${dir.path}/b.png')..writeAsBytesSync(image);
+        },
+        memoryResource: (key) async => null,
+      );
+      final fromA = await fileOf(
+        art.resolve(url, '書', origin: 'https://a.example'),
+      );
+      final fromB = await fileOf(
+        art.resolve(url, '書', origin: 'https://b.example'),
+      );
+
+      expect(downloads, ['https://a.example $url', 'https://b.example $url']);
+      expect(fromB.path, isNot(fromA.path));
+      expect(art.resolved(url, '書', origin: 'https://a.example'), fromA.uri);
+      expect(art.resolved(url, '書', origin: 'https://b.example'), fromB.uri);
+    });
+  });
+
   testWidgets('a cover from the web comes from the cover cache', (
     tester,
   ) async {
     await tester.runAsync(() async {
       final cached = File('${dir.path}/cached')..writeAsBytesSync(image);
       final file = await fileOf(
-        artwork(download: (url) async => cached)
+        artwork(download: (url, _) async => cached)
             .resolve('https://x.test/c.jpg', '書'),
       );
 
@@ -162,7 +220,7 @@ void main() {
       final broken = File('${dir.path}/broken.jpg')
         ..writeAsBytesSync([1, 2, 3]);
       final file = await fileOf(
-        artwork(download: (url) async => broken)
+        artwork(download: (url, _) async => broken)
             .resolve('https://x.test/c.jpg', '書'),
       );
 

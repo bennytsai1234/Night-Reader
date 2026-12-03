@@ -51,6 +51,11 @@ final class DownloadFailure implements Exception {
       SiteBlockedException() => siteBlocked,
       ChallengeNotPassedException() => challengeFailed,
       ConcurrentException() => rateLimited,
+      // 回應或下載檔超過夜讀的大小上限（#693）：只有這一章失敗。
+      ResourceLimitException(:final message) => DownloadFailure(
+        '內容太大',
+        message,
+      ),
       LockedChapterException(:final message) => DownloadFailure(
         '付費章節',
         message,
@@ -102,6 +107,7 @@ final class DownloadFailure implements Exception {
   );
   static const noSpace = DownloadFailure('空間不足', '手機空間不足，清出空間後重試');
   static const saveFailed = DownloadFailure('存檔失敗', '存進手機時出錯，重試');
+  static const tooLarge = DownloadFailure('內容太大', '抓到的內容超過夜讀的大小上限，這一章沒有下載');
   static const appError = DownloadFailure(
     '夜讀出錯',
     '夜讀處理時出錯，重試；一直失敗請到「App 日誌」分享給開發者',
@@ -178,6 +184,7 @@ final class DownloadFailure implements Exception {
     verificationRequired: [SourceVerificationException.marker],
     codeRequired: ['需要輸入驗證碼'],
     noSpace: ['No space left', 'ENOSPC'],
+    tooLarge: ['超過夜讀的大小上限'],
     badCertificate: ['HandshakeException', 'CERTIFICATE_VERIFY_FAILED'],
     slow: ['TimeoutException', 'timed out'],
     unreachable: [

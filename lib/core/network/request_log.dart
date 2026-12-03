@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:dio/dio.dart';
 import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
 import 'package:night_reader/core/network/page_digest.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/utils/encoding_detect.dart';
 import 'package:night_reader/core/source/source_progress.dart';
 
@@ -18,6 +19,7 @@ typedef RequestLogSettings = ({
   bool sentHeaders,
   bool live,
   bool returnsPages,
+  Set<String> secrets,
 });
 
 /// [RequestLog.pages] 的一筆：請求或回應的那一行（同 [RequestLog.lines]），
@@ -61,6 +63,7 @@ final class RequestLog {
     this.keepPages = false,
     this.sentHeaders = false,
     this.live = false,
+    this.secrets = const {},
   }) : _returnsPages = false;
 
   /// 網路 isolate 照停住的 worker 的設定記（[settingsFor]）。
@@ -70,6 +73,7 @@ final class RequestLog {
       keepPages = settings.keepPages,
       sentHeaders = settings.sentHeaders,
       live = settings.live,
+      secrets = settings.secrets,
       _returnsPages = settings.returnsPages;
 
   /// 網頁先精簡（[digestPage]）再取開頭，給 AI 看。
@@ -97,6 +101,14 @@ final class RequestLog {
   /// 網路 isolate 的這份紀錄要把整頁帶回停住的 worker（[settingsFor]）。
   final bool _returnsPages;
 
+  /// 回應開頭截短前先遮掉的值（[hideSecrets]；送出的內容截在欄位之間，不切
+  /// 在值的中間）：AI 修書源拿這份
+  /// 紀錄給 AI 看，截在一段秘密中間時，留下的半段後面認不出來。每一行的
+  /// 網址與送出的內容也遮。整頁原文（[pages]）不遮，規則解析要用。跟著
+  /// [settingsFor] 帶到網路 isolate，只用在這份紀錄；之後才加進這一份的值
+  /// （[collectHeaderSecrets]）接著也遮。
+  final Set<String> secrets;
+
   /// 規則 JS 的請求在網路 isolate 照這份設定記。[forwardsDirectly]：網路
   /// isolate 記下的可以直接交給收這份紀錄的人（[live]，而且收的人就是這個
   /// 書源工作的，`BlockingCall` 判斷）；不行時接上（[merge]）時再交。在
@@ -111,6 +123,7 @@ final class RequestLog {
       sentHeaders: sentHeaders,
       live: direct,
       returnsPages: _currentPageSink != null || (keepPages && !direct),
+      secrets: secrets,
     );
   }
 
@@ -185,7 +198,9 @@ final class RequestLog {
     _transientResponses += transientResponses;
   }
 
-  void _add(String line, [String? body]) {
+  void _add(String raw, [String? body]) {
+    // 網址與送出的內容裡的秘密（[secrets]）也遮掉。
+    final line = hideSecrets(raw, secrets);
     lines.add(line);
     currentRequestLogSink?.call(
       LoggedRequestLine(line, keepPages ? body : null),
@@ -260,9 +275,9 @@ void recordRequestUrl(
   );
 }
 
-/// 送出的標頭寫成一行。Cookie 只寫名稱、Authorization 這類只寫有送：值可能
-/// 是網站的登入狀態（ADR 0054 不送 Cookie）；看得出「有沒有送出去」就夠。
-/// 沒有標頭是 null。
+/// 送出的標頭寫成一行。Cookie 只寫名稱，其他鍵照書源標頭的白名單
+/// （[isPlainHeader]）只寫有送、不列值：值可能是網站的登入狀態
+/// （ADR 0054 不送 Cookie）；看得出「有沒有送出去」就夠。沒有標頭是 null。
 String? _sentHeaders(Map<String, dynamic> headers) {
   final parts = <String>[];
   for (final MapEntry(:key, :value) in headers.entries) {
@@ -277,20 +292,14 @@ String? _sentHeaders(Map<String, dynamic> headers) {
             cookie,
       ];
       parts.add('Cookie（${names.join('、')}）');
-    } else if (_hiddenHeaders.contains(name)) {
-      parts.add('$key（有送，值不列）');
-    } else {
+    } else if (isPlainHeader(name)) {
       parts.add('$key: $text');
+    } else {
+      parts.add('$key（有送，值不列）');
     }
   }
   return parts.isEmpty ? null : parts.join('；');
 }
-
-const Set<String> _hiddenHeaders = {
-  'authorization',
-  'proxy-authorization',
-  'x-api-key',
-};
 
 /// 送出的內容寫成一行，最長 [_sentBodyLength] 字；沒有內容是 null。
 String? _sentBody(Object? body) {
@@ -326,8 +335,9 @@ String? _sentBody(Object? body) {
 const int _sentBodyLength = 2000;
 
 /// 記下一個回應：哪個網址、狀態碼、內容類型、長度與開頭一段（同時送出的
-/// 請求回來的順序不一定，所以每行都帶網址）。沒有回應的失敗（連不上、
-/// 逾時）記下失敗的種類。只在 `withResponses` 的紀錄裡記。
+/// 請求回來的順序不一定，所以每行都帶網址）。圖片只寫格式與大小
+/// （[_imageNote]）。沒有回應的失敗（連不上、逾時）記下失敗的種類。只在
+/// `withResponses` 的紀錄裡記。
 void recordResponse(Response<dynamic>? response, {DioException? error}) {
   final log = currentRequestLog;
   if (log == null || !log.withResponses) return;
@@ -354,7 +364,7 @@ void recordResponse(Response<dynamic>? response, {DioException? error}) {
       '${type == null ? '' : ' $type'}${cache == null ? '' : ' $cache'}'
       '${dropped == null ? '' : ' $dropped'}'
       '${_elapsedNote(response.requestOptions)}';
-  final empty = _recordBody(log, head, response.data);
+  final empty = _recordBody(log, head, response.data, contentType: type);
   if (status == 429 || (status != null && status >= 500) || empty) {
     log._transientResponses++;
   }
@@ -410,9 +420,20 @@ void recordRenderedPage(String? url, Object? body) {
 }
 
 /// 回應那一行：[head] 接上長度與內容開頭；[RequestLog.pages] 那份接上整頁。
-/// 傳回內容是不是空白。
-bool _recordBody(RequestLog log, String head, Object? data) {
+/// 傳回內容是不是空白。[contentType] 是 [Response.headers] 宣告的內容類型：
+/// 圖片只寫格式與大小（[_imageNote]），不把位元組解成文字，也不當成一頁留
+/// 給讀頁、找字。
+bool _recordBody(
+  RequestLog log,
+  String head,
+  Object? data, {
+  String? contentType,
+}) {
   final full = log._keepsPageNow;
+  if (_imageNote(data, contentType) case final image?) {
+    log._add('$head，$image');
+    return false;
+  }
   final decoded = _decode(
     data,
     full || log.digestPages ? _digestBytes : log.responsePreview! * 4,
@@ -439,6 +460,7 @@ bool _recordBody(RequestLog log, String head, Object? data) {
       raw.length <= 2000 &&
       collapsed.replaceAll(RegExp(r'<[^>]*>|\s'), '').isEmpty;
   if (tooShort) collapsed = raw;
+  collapsed = hideSecrets(collapsed, log.secrets);
   final preview = log.responsePreview!;
   final shown = collapsed.length > preview
       ? '${collapsed.substring(0, preview)}…'
@@ -456,6 +478,69 @@ bool _recordBody(RequestLog log, String head, Object? data) {
   );
   return collapsed.isEmpty;
 }
+
+/// 回應是圖片時給 AI 的一行，例如「圖片 JPEG，48,213 位元組」；不是圖片是
+/// null。看 [contentType] 是不是 `image/*`，或位元組開頭是常見圖片格式的
+/// 檔頭（[data] 不是位元組時只看 [contentType]）。圖片的位元組當文字解開是
+/// 幾萬字亂碼，佔掉上下文，AI 也讀不出東西（ADR 0054）。
+String? _imageNote(Object? data, String? contentType) {
+  if (data == null) return null;
+  final declared = _mediaType(contentType);
+  final format =
+      _imageMagic(data) ??
+      (declared.startsWith('image/')
+          ? _imageName(declared.substring(6))
+          : null);
+  if (format == null) return null;
+  final bytes = data is List<int> ? data.length : null;
+  return '圖片 $format${bytes == null ? '' : '，${_thousands(bytes)} 位元組'}';
+}
+
+/// 標頭的內容類型，去掉參數（`; charset=…`）並轉小寫；沒有是空字串。
+String _mediaType(String? contentType) =>
+    contentType?.split(';').first.trim().toLowerCase() ?? '';
+
+/// [data] 的開頭是常見圖片格式的檔頭時是格式的名稱：JPEG、PNG、GIF、WebP、
+/// AVIF 或 BMP；不是位元組、或不是這些格式是 null。
+String? _imageMagic(Object data) {
+  if (data is! List<int>) return null;
+  bool starts(int offset, List<int> magic) {
+    if (data.length < offset + magic.length) return false;
+    for (final (i, byte) in magic.indexed) {
+      if (data[offset + i] != byte) return false;
+    }
+    return true;
+  }
+
+  bool ascii(int offset, String text) => starts(offset, text.codeUnits);
+  if (starts(0, const [0xFF, 0xD8, 0xFF])) return 'JPEG';
+  if (ascii(0, '\x89PNG\r\n\x1a\n')) return 'PNG';
+  if (ascii(0, 'GIF87a') || ascii(0, 'GIF89a')) return 'GIF';
+  if (ascii(0, 'RIFF') && ascii(8, 'WEBP')) return 'WebP';
+  // BM 之後四個位元組是保留欄位，正常的 BMP 都是 0。
+  if (ascii(0, 'BM') && starts(6, const [0, 0, 0, 0])) return 'BMP';
+  if (ascii(4, 'ftyp') && (ascii(8, 'avif') || ascii(8, 'avis'))) {
+    return 'AVIF';
+  }
+  return null;
+}
+
+/// `image/<子類型>` 的子類型寫成給 AI 看的格式名稱；不認得的照大寫寫出來。
+String _imageName(String subtype) => switch (subtype) {
+  'jpeg' || 'jpg' || 'pjpeg' => 'JPEG',
+  'png' || 'x-png' => 'PNG',
+  'gif' => 'GIF',
+  'webp' => 'WebP',
+  'avif' => 'AVIF',
+  'bmp' || 'x-bmp' || 'x-ms-bmp' => 'BMP',
+  'svg+xml' => 'SVG',
+  '' || '*' => '不認得的格式',
+  _ => subtype.toUpperCase(),
+};
+
+/// 位元組數加上千分位：「48,213」。
+String _thousands(int count) =>
+    '$count'.replaceAllMapped(RegExp(r'\B(?=(\d{3})+$)'), (_) => ',');
 
 /// 回應內容的長度與文字；不認得的型別是 null，沒有內容時長度是 null。
 /// 位元組照網頁宣告的編碼解開（GBK 這類中文網站），沒宣告的照內容猜，最多

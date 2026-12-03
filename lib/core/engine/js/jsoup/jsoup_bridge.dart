@@ -5,6 +5,7 @@ import 'package:xpath_selector_html_parser/xpath_selector_html_parser.dart';
 
 import '../../parsers/css/analyze_by_css_support.dart';
 import '../../parsers/java_regexp.dart';
+import '../../parsers/jsoup_base_uri.dart';
 import '../../parsers/jsoup_text.dart';
 
 final HtmlUnescape _unescape = HtmlUnescape();
@@ -33,21 +34,20 @@ class JsoupBridge {
   /// 節點與它底下的網址（`abs:` 屬性用），Jsoup 存在元素屬性裡的那個：
   /// 文件、`setBaseUri`、建立與複製出來的元素。查詢時往上找最近有記的
   /// 祖先，所以設在文件上就整份文件適用；被拿出文件的節點和 Jsoup 一樣
-  /// 沒有網址。
-  final Map<dom.Node, String> _baseUris = Map.identity();
-
+  /// 沒有網址。跟著節點留著（見 `jsoup_base_uri.dart`），規則結束時不清。
+  ///
   /// 文字節點是 Jsoup 的 TextNode（false）還是 DataNode（true）。DOM 只有
   /// 一種文字節點：解析出來的照它在不在 `<script>`、`<style>` 底下，交給
   /// JS 時記下來，之後搬到別處也不變；規則自己做的照它做的是哪一種。
   final Map<dom.Text, bool> _textKinds = Map.identity();
+
   int _nextId = 1;
 
-  bool get isEmpty => _nodes.isEmpty && _baseUris.isEmpty && _textKinds.isEmpty;
+  bool get isEmpty => _nodes.isEmpty && _textKinds.isEmpty;
 
   void clear() {
     _nodes.clear();
     _ids.clear();
-    _baseUris.clear();
     _textKinds.clear();
   }
 
@@ -60,20 +60,10 @@ class JsoupBridge {
   });
 
   /// [node] 與它底下的網址，給 `abs:` 屬性與 `absUrl` 用。
-  void setBaseUri(dom.Node node, String? baseUri) {
-    if (baseUri == null || baseUri.isEmpty) return;
-    _baseUris[node] = baseUri;
-  }
+  void setBaseUri(dom.Node node, String? baseUri) =>
+      setNodeBaseUri(node, baseUri);
 
-  String baseUriOf(dom.Node node) {
-    dom.Node? current = node;
-    while (current != null) {
-      final uri = _baseUris[current];
-      if (uri != null) return uri;
-      current = current.parentNode;
-    }
-    return '';
-  }
+  String baseUriOf(dom.Node node) => nodeBaseUriOf(node);
 
   /// [text] 是不是 Jsoup 的 DataNode（[_textKinds]）。
   bool _isData(dom.Text text) => _textKinds[text] ?? isParsedDataNode(text);
@@ -137,6 +127,7 @@ class JsoupBridge {
       }
     }
     setBaseUri(document, effective);
+    setDocumentLocation(document, baseUri);
     return document;
   }
 
@@ -209,9 +200,8 @@ class JsoupBridge {
         };
       case 'outerHtml':
         return switch (node) {
-          dom.Element() => node.outerHtml,
           dom.Document() => node.documentElement?.outerHtml ?? '',
-          _ => node.text ?? '',
+          _ => _outerHtml(node),
         };
       case 'data':
         return _data(node);
@@ -346,13 +336,16 @@ class JsoupBridge {
             : [container, ...container.querySelectorAll('*')];
       // ── 文件 ──
       case 'body':
-        return document?.body;
+        return document == null ? null : _bodyOf(document);
       case 'head':
-        return document?.head;
+        return document == null ? null : _headOf(document);
       case 'title':
         final title = document?.querySelector('title');
         return title == null ? '' : jsoupText(title);
       case 'location':
+        return document == null
+            ? baseUriOf(node)
+            : documentLocation(document) ?? baseUriOf(node);
       case 'baseUri':
         return baseUriOf(node);
       case 'setBaseUri':
@@ -744,7 +737,7 @@ class JsoupBridge {
         var title = document.querySelector('title');
         if (title == null) {
           title = dom.Element.tag('title');
-          (document.head ?? document.documentElement)?.nodes.add(title);
+          _headOf(document).append(title);
         }
         _setText(title, arg(0));
         return null;
@@ -778,7 +771,10 @@ class JsoupBridge {
       'comment' => dom.Comment(value),
       _ => html_parser.parse(''),
     };
-    if (created is dom.Document) created.nodes.clear();
+    if (created is dom.Document) {
+      created.nodes.clear();
+      setDocumentLocation(created, baseUri);
+    }
     setBaseUri(created, baseUri);
     return created;
   }
@@ -808,13 +804,55 @@ class JsoupBridge {
     _ => '',
   };
 
-  static String _outerHtml(dom.Node node) => switch (node) {
+  /// Jsoup 的 `outerHtml`：TextNode 把 `&`、`<`、`>`、不換行空白寫回實體
+  /// （網頁上看到的字面 `<b>` 不會變成真的標籤），DataNode 照原文。
+  String _outerHtml(dom.Node node) => switch (node) {
     dom.Element() => node.outerHtml,
     dom.Document() => node.outerHtml,
-    dom.Text() => node.data,
+    dom.Text() when _isData(node) => node.data,
+    dom.Text() => _escapeText(node.data),
     dom.Comment() => '<!--${node.data ?? ''}-->',
     _ => node.text ?? '',
   };
+
+  static String _escapeText(String text) => text
+      .replaceAll('&', '&amp;')
+      .replaceAll('\u00a0', '&nbsp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
+
+  /// Jsoup `Document.body()`／`head()`：沒有就補一個（空的文件、`empty()`
+  /// 之後也拿得到，可以接著寫內容）。
+  static dom.Element _bodyOf(dom.Document document) {
+    final html = _htmlOf(document);
+    for (final child in html.children) {
+      if (child.localName == 'body' || child.localName == 'frameset') {
+        return child;
+      }
+    }
+    final body = dom.Element.tag('body');
+    html.append(body);
+    return body;
+  }
+
+  static dom.Element _headOf(dom.Document document) {
+    final html = _htmlOf(document);
+    for (final child in html.children) {
+      if (child.localName == 'head') return child;
+    }
+    final head = dom.Element.tag('head');
+    html.nodes.insert(0, head);
+    return head;
+  }
+
+  static dom.Element _htmlOf(dom.Document document) {
+    for (final child in document.children) {
+      if (child.localName == 'html') return child;
+    }
+    final html = dom.Element.tag('html');
+    document.append(html);
+    return html;
+  }
 
   /// [container] 自己與底下的每個元素，文件順序。
   static List<dom.Element> _allElements(dom.Element? container) =>
@@ -840,8 +878,12 @@ class JsoupBridge {
   }
 
   void _copyMarks(dom.Node from, dom.Node to, {required bool deep}) {
-    final uri = _baseUris[from];
-    if (uri != null) _baseUris[to] = uri;
+    final uri = ownNodeBaseUri(from);
+    if (uri.isNotEmpty) setNodeBaseUri(to, uri);
+    if (from is dom.Document && to is dom.Document) {
+      final location = documentLocation(from);
+      if (location != null) setDocumentLocation(to, location);
+    }
     if (from is dom.Text && to is dom.Text) _textKinds[to] = _isData(from);
     if (!deep) return;
     final count = from.nodes.length < to.nodes.length
@@ -926,8 +968,7 @@ class JsoupBridge {
     final replacement = dom.Element.tag(tag.toLowerCase())
       ..attributes.addAll(element.attributes)
       ..nodes.addAll(element.nodes.toList());
-    final uri = _baseUris.remove(element);
-    if (uri != null) _baseUris[replacement] = uri;
+    setNodeBaseUri(replacement, ownNodeBaseUri(element));
     if (element.parentNode != null) element.replaceWith(replacement);
     final id = _ids.remove(element);
     if (id != null) {

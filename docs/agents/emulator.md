@@ -5,12 +5,13 @@
 - **給使用者看小調整**：用開發模式跑分支，改了就熱重載（下面「開發模式」）。
 
 - **發測試版前**：把要發的那版裝上去開一次（`docs/agents/release.md`）。
-- **只有正式版才出錯**：測試全過、手機上卻壞了，在模擬器上裝那版 APK 重現、讀崩潰日誌。2026-11-20 v0.4.1-beta.129 一開 App 整個畫面「這部分無法顯示」就是這樣查到的：元件測試都在一幀之中建畫面，碰不到正式版開 App 時第一幀之前的那一刻。
+- **只有正式版才出錯**：測試全過、手機上卻壞了，在模擬器上裝那版 APK 重現、讀崩潰日誌。元件測試都在一幀之中建畫面，碰不到正式版開 App 時第一幀之前的那一刻；一開 App 整個畫面「這部分無法顯示」就是這樣查到的。
 
 ## 開機與關機
 
 - AVD 是 `pixel_9`（Android 16、x86_64，能跑 `arm64-v8a` 的 APK；螢幕 120Hz、記憶體 4 GB、用顯示卡畫）。`medium_phone` 沒有螢幕圓角與挖孔的設定，T3 裝置面板的外框會切掉狀態列的時間與圖示，不用它。
 - 用顯示卡開：T3 的 `device_open` 自己開機時帶 `-gpu auto`，沒有視窗時會選到 SwiftShader（處理器模擬顯示卡，畫面很頓）。所以先在背景自己開 `C:/Android/Sdk/emulator/emulator -avd pixel_9 -no-audio -no-window -no-metrics -gpu host -no-boot-anim -port 5554`，`adb -s emulator-5554 shell dumpsys SurfaceFlinger | grep ^GLES` 看到 NVIDIA 才對；開好再 `device_list`，用 `device_open` 接上序號 `emulator-5554`，使用者在裝置面板看得到。點畫面、截圖用它給的 `agent-device` 指令；不在 T3 時用下面的 `adb` 做法。面板的圓角外框是 T3 畫的，不是機型。
+- 家裡的 Linux 筆電：SDK 在 `~/Android/Sdk`，同一行指令改用 `~/Android/Sdk/emulator/emulator`，`GLES` 看到 AMD Radeon 才對。
 - 電腦上常有別的模擬器在跑，那些不是你的。開機前後各看一次 `adb devices`，新出現的那個序號才是你開的；之後每個指令都加 `adb -s <序號>`。等 `adb -s <序號> shell getprop sys.boot_completed` 回 `1` 才算開好。
 - 用完 `adb -s <序號> emu kill`。
 

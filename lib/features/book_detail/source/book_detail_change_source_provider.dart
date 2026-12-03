@@ -51,16 +51,21 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
 
   List<SearchBook> allResults = <SearchBook>[];
   List<SearchBook> filteredResults = <SearchBook>[];
-  static const String allGroups = '全部';
 
-  /// 已啟用書源的分組（不含「全部」）與各分組的書源數。
+  /// 已啟用書源的分組與各分組的書源數。
   List<String> groups = <String>[];
   Map<String, int> groupCounts = <String, int>{};
   int enabledSourceCount = 0;
-  String selectedGroup = allGroups;
+
+  /// 只搜這個分組；null 是不限分組（篩選列的「全部」）。使用者的分組也可能
+  /// 叫「全部」，不限分組不能用字串表示。
+  String? selectedGroup;
   bool isSearching = false;
   String status = '正在初始化...';
-  bool checkAuthor = true;
+
+  /// 預設不校驗作者（同 Legado `AppConfig.changeSourceCheckAuthor` 預設關）；
+  /// 打開後搜到的作者「含」這本書的作者就列。
+  bool checkAuthor = false;
 
   String _filterQuery = '';
   int _activeSearchId = 0;
@@ -81,9 +86,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     groupCounts = counts;
     enabledSourceCount = sources.length;
     groups = counts.keys.toList()..sort();
-    if (!counts.containsKey(selectedGroup)) {
-      selectedGroup = allGroups;
-    }
+    if (!counts.containsKey(selectedGroup)) selectedGroup = null;
     _notifySafely();
   }
 
@@ -151,7 +154,11 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     final cachedResults = [
       for (final result in cached)
         if (sourcesByUrl.containsKey(result.origin) &&
-            _isSameBook(result.name, result.author, checkAuthor: true))
+            _isSameBook(
+              result.name,
+              result.author,
+              checkAuthor: checkAuthor && book.author.trim().isNotEmpty,
+            ))
           result,
     ];
     // 目錄抓到了才列（換源要抓目錄，抓不到的換不過去）：這次面板裡已經抓
@@ -206,7 +213,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
             final results = await _searchNames(
               source,
               names,
-              sameBookFilter(
+              changeSourceFilter(
                 book.name,
                 book.author,
                 checkAuthor: shouldCheckAuthor,
@@ -310,7 +317,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   }
 
   bool _isSameBook(String name, String? author, {required bool checkAuthor}) =>
-      isSameBook(
+      isChangeSourceMatch(
         name,
         author,
         book.name,
@@ -335,7 +342,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     _notifySafely();
   }
 
-  void updateSelectedGroup(String group) {
+  void updateSelectedGroup(String? group) {
     if (selectedGroup == group) return;
     selectedGroup = group;
     unawaited(startSearch());
@@ -360,14 +367,12 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
               source.bookSourceUrl != book.origin,
         )
         .toList();
-    if (selectedGroup == allGroups) {
-      return enabledSources;
-    }
+    final group = selectedGroup;
+    if (group == null) return enabledSources;
     enabledSources = enabledSources
         .where(
           (source) =>
-              _splitGroups(source.bookSourceGroup ?? '')
-                  .contains(selectedGroup),
+              _splitGroups(source.bookSourceGroup ?? '').contains(group),
         )
         .toList();
     return enabledSources;

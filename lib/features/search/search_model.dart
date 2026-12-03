@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:dio/dio.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/engine/js/rule_js_budget.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
@@ -33,11 +34,13 @@ String searchResultIdentity(SearchBook book) =>
 String _nameKeyOf(SearchBook book) =>
     '${book.bookKind.keyPrefix}${normalizeSearchText(book.name)}';
 
+/// 精準搜尋留哪些書：書名或作者含關鍵字（同 Legado `SearchModel`），比之前
+/// 先拿掉繁簡與空白的差別。
 bool matchesPrecisionSearch(SearchBook book, String key) {
   final keyword = normalizeSearchText(key);
   if (keyword.isEmpty) return false;
-  return normalizeSearchText(book.name) == keyword ||
-      normalizeSearchText(book.author) == keyword;
+  return normalizeSearchText(book.name).contains(keyword) ||
+      normalizeSearchText(book.author).contains(keyword);
 }
 
 int searchRelevanceRank(SearchBook book, String key) {
@@ -50,7 +53,16 @@ int searchRelevanceRank(SearchBook book, String key) {
   return 2;
 }
 
-String _normalizeBookUrl(String value) => value.trim().toLowerCase();
+/// 同一本書的網址：協定與主機不分大小寫，路徑與參數照原樣（`/book/A`、
+/// `/book/a` 是兩本不同的書）。
+String _normalizeBookUrl(String value) {
+  final url = value.trim();
+  final uri = Uri.tryParse(url);
+  if (uri == null || !uri.hasScheme || uri.host.isEmpty) return url;
+  return uri
+      .replace(scheme: uri.scheme.toLowerCase(), host: uri.host.toLowerCase())
+      .toString();
+}
 
 /// 同源去重的索引：同一書源裡網址相同（兩邊都有網址時），或任一邊沒有網址
 /// 而書名與作者相同，就算同一本。每個書源回來都要比對，用雜湊查找，不逐本
@@ -177,6 +189,7 @@ typedef SearchBookLoader = Future<List<SearchBook>> Function(
   BookSource source,
   String key, {
   CancelToken? cancelToken,
+  int page,
 });
 
 /// SearchModel - 多書源並行搜尋引擎
@@ -238,6 +251,10 @@ class SearchModel {
   /// 和併進結果在同一處，記下的與畫面上的不會對不上。
   void Function(BookSource source, List<SearchBook> books)? onSourceSearched;
 
+  /// 一個書源這一頁搜完時呼叫，[books] 是精準搜尋過濾前搜到的書：有沒有
+  /// 下一頁照它判斷（第 1 頁全被精準搜尋濾掉，符合的可能在第 2 頁）。
+  void Function(BookSource source, List<SearchBook> books)? onSourcePage;
+
   /// 每個書源送出前等它：放到背景的搜尋先等閱讀時的抓章（ADR 0070）。
   Future<void> Function()? beforeSource;
 
@@ -273,17 +290,22 @@ class SearchModel {
 
   /// 搜 [sources]；[initialResults] 是先放進結果的書：合併卡（重試失敗書源）
   /// 或逐源原始結果（接著搜暫停的搜尋）都可以。
+  ///
+  /// [pages] 是各書源（網址）這次搜第幾頁，沒列的搜第 1 頁（接著搜下一頁，
+  /// 同 Legado `SearchModel.searchPage`）。
   Future<void> searchSources({
     required String key,
     required List<BookSource> sources,
     required bool precisionSearch,
     List<SearchBook> initialResults = const [],
+    Map<String, int> pages = const {},
   }) async {
     await _searchSources(
       key: key,
       sources: sources,
       precisionSearch: precisionSearch,
       initialResults: initialResults,
+      pages: pages,
     );
   }
 
@@ -292,6 +314,7 @@ class SearchModel {
     required List<BookSource> sources,
     required bool precisionSearch,
     List<SearchBook> initialResults = const [],
+    Map<String, int> pages = const {},
   }) async {
     cancelSearch();
 
@@ -356,6 +379,7 @@ class SearchModel {
           await _searchSingleSource(
             source,
             key,
+            pages[source.bookSourceUrl] ?? 1,
             precisionSearch,
             generation,
             cancelToken,
@@ -397,6 +421,7 @@ class SearchModel {
   Future<void> _searchSingleSource(
     BookSource source,
     String key,
+    int page,
     bool precisionSearch,
     int generation,
     CancelToken cancelToken,
@@ -410,7 +435,7 @@ class SearchModel {
 
     try {
       final stopwatch = Stopwatch()..start();
-      final books = await _searchKeyVariants(source, key, cancelToken);
+      final books = await _searchKeyVariants(source, key, page, cancelToken);
       final elapsed = stopwatch.elapsedMilliseconds;
       respondTimes[source.bookSourceUrl] = _smoothedRespondTime(
         source.respondTime,
@@ -434,6 +459,7 @@ class SearchModel {
         if (stale()) return;
       }
       onSourceSearched?.call(source, filteredBooks);
+      onSourcePage?.call(source, books);
       if (filteredBooks.isNotEmpty) {
         // 合併結果：書源常常幾個一起回來，合併與通知頁面集中在一段時間內
         // 做一次（見 [_publishDelay]）。
@@ -468,12 +494,23 @@ class SearchModel {
   Future<List<SearchBook>> _searchKeyVariants(
     BookSource source,
     String key,
+    int page,
     CancelToken cancelToken,
   ) async {
     (Object, StackTrace)? firstError;
     final found = await Future.wait([
       for (final variant in searchKeyVariants(key))
-        _searchSource(source, variant, cancelToken: cancelToken)
+        // 書源程式也只等這麼久（[RuleJsBudget.limitStage]）：這裡不等了，
+        // 規則就不再佔著書源 isolate。
+        RuleJsBudget.limitStage(
+              const Duration(seconds: sourceWaitSeconds),
+              () => _searchSource(
+                source,
+                variant,
+                cancelToken: cancelToken,
+                page: page,
+              ),
+            )
             .timeout(const Duration(seconds: sourceWaitSeconds))
             .then<List<SearchBook>?>(
               (books) => books,

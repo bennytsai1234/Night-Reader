@@ -359,21 +359,23 @@ const List<String> _upstreamTags = [
 
 /// 網站那邊的問題：書源先隔離（排出搜尋與閱讀），[tag] 說是哪一種——
 /// 「網站失效」（網域查不到、網站不在了）、「網站不穩定」（AI 確認時好時壞
-/// 或持續限流，無法修復、可移除）、「上游異常」（連不上、回錯誤、擋下夜讀）、
-/// 「校驗超時」（太慢）。
+/// 或持續限流）、「上游異常」（連不上、回錯誤、擋下夜讀）、「校驗超時」
+/// （太慢），以及「已隔離」（校驗跑到一半意外出錯，沒判出是哪一種）。都沒
+/// 通過校驗，列入建議清理；網站失效、網站不穩定以外的照樣能交給 AI 修，修好
+/// 就拿掉（ADR 0081）。
 SourceRuntimeHealth upstreamHealth(String tag) => SourceRuntimeHealth(
   category: SourceHealthCategory.upstreamUnstable,
   label: tag,
   description: switch (tag) {
-    siteBrokenSourceGroupTag => '網域查不到或網站已經不在，換了網址才可能恢復',
+    siteBrokenSourceGroupTag => '網域查不到或網站已經不在，建議移除',
     unstableSourceGroupTag => '網站不穩定，AI 已判定無法修復，建議移除',
-    timeoutSourceGroupTag => '網站回應太慢，來源先隔離但不視為永久失效',
-    quarantineSourceGroupTag => '校驗流程異常，先隔離避免影響其他書源',
-    _ => '上游暫時不可用，來源先隔離但不視為永久失效',
+    timeoutSourceGroupTag => '網站回應太慢，建議移除或交給 AI 修',
+    quarantineSourceGroupTag => '校驗中途出錯，建議移除或交給 AI 修',
+    _ => '網站連不上或擋下夜讀，建議移除或交給 AI 修',
   },
   allowsSearch: false,
   allowsReading: false,
-  cleanupCandidate: tag == unstableSourceGroupTag,
+  cleanupCandidate: true,
   quarantined: true,
 );
 
@@ -528,6 +530,11 @@ extension BookSourceLogic on BookSourceBase {
     dropForeignCheckMarks();
   }
 
+  /// 匯入同一個網址的書源時，這一份是不是比這台的 [existing] 新：只有更新
+  /// 時間比較晚才換掉這台的（同書源匯入預覽）；較舊或一樣的不動。
+  bool isNewerThan(BookSourceBase existing) =>
+      lastUpdateTime > existing.lastUpdateTime;
+
   /// 書源屬於哪一類（[BookSourceKind]）。
   BookSourceKind get sourceKind => switch (bookSourceType) {
     SourceType.book => BookSourceKind.novel,
@@ -546,8 +553,9 @@ extension BookSourceLogic on BookSourceBase {
     BookSourceKind.unsupported => false,
   };
 
+  /// 發現頁列不列這個書源。同 Legado（`BookSourceDao.flowExplore`）只看
+  /// 「啟用發現」，不看「啟用」：停用的書源不進搜尋，發現照列。
   bool get canParticipateInDiscovery =>
-      enabled &&
       enabledExplore &&
       hasExploreUrl &&
       isOpenableSource &&
@@ -718,7 +726,7 @@ extension BookSourceLogic on BookSourceBase {
     return SourceRuntimeHealth.healthy;
   }
 
-  /// 一般搜尋放行打得開的書源（[isOpenableSource]）；同名不同類的結果分成
+  /// 一般搜尋放行啟用、打得開的書源（[isOpenableSource]）；同名不同類的結果分成
   /// 不同的卡（ADR 0053）。
   bool get isSearchEnabledByRuntime =>
       enabled && isOpenableSource && runtimeHealth.allowsSearch;
@@ -732,8 +740,12 @@ extension BookSourceLogic on BookSourceBase {
       (sourceKind == kind ||
           (includeAggregates && isOpenableSource && isAggregateSource));
 
+  /// 能不能拿來讀書：書籍詳情、目錄、正文、檢查更新、下載與匯出。同 Legado
+  /// 不看「啟用」（[enabled] 只管搜尋，`BookInfoViewModel`、`ReadBook`、
+  /// `MainViewModel`、`CacheBook` 都只要書源在），只看夜讀打不打得開、校驗
+  /// 有沒有擋下。
   bool get isReadingEnabledByRuntime =>
-      enabled && isOpenableSource && runtimeHealth.allowsReading;
+      isOpenableSource && runtimeHealth.allowsReading;
 
   bool get isCleanupCandidate => runtimeHealth.cleanupCandidate;
 

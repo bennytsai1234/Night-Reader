@@ -25,6 +25,8 @@ class ComicPageView extends StatefulWidget {
     required this.onFailed,
     this.onOpenWeb,
     this.remedyFor,
+    this.tint,
+    this.fades = true,
   });
 
   final ComicPageImages images;
@@ -43,6 +45,14 @@ class ComicPageView extends StatefulWidget {
   /// 載入失敗時能解決它的那一步（登入、前往驗證）；沒有時是 null。有的話
   /// 「用網頁開啟」讓位給它。
   final SourceFailureRemedy? Function(Object error)? remedyFor;
+
+  /// 深色時的紙色：圖的每個點乘上它，白底變成它、黑線條照樣黑；透明的
+  /// 地方維持透明。null 照原色。
+  final Color? tint;
+
+  /// 圖到的時候在畫面上就淡入。開書、跳章時紙蓋著（[fades] 為 false），
+  /// 圖直接畫在紙底下，由掀紙露出來。
+  final bool fades;
 
   @override
   State<ComicPageView> createState() => _ComicPageViewState();
@@ -97,7 +107,7 @@ class _ComicPageViewState extends State<ComicPageView> {
       setState(() {
         _image = image;
         _error = null;
-        _fadeIn = images.isVisible(key);
+        _fadeIn = widget.fades && images.isVisible(key);
       });
     } else if (error != null && _error == null) {
       setState(() => _error = error);
@@ -152,6 +162,10 @@ class _ComicPageViewState extends State<ComicPageView> {
       height: size.height,
       fit: BoxFit.fill,
       filterQuality: FilterQuality.medium,
+      // 畫圖時一起乘上，不另開一層。modulate 連透明度一起乘，透明的
+      // 地方不會染成一塊紙色（multiply 會）。
+      color: widget.tint,
+      colorBlendMode: widget.tint == null ? null : BlendMode.modulate,
     );
     if (!_fadeIn) return picture;
     // 淡入播完就拿掉底下的骨架：不然它一直在呼吸、每幀重畫。

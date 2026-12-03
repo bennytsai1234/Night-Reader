@@ -19,6 +19,17 @@ bool _opensLinks(XmlElement activity) => activity
           filter.findElements('data').any((d) => _attr(d, 'scheme') != null),
     );
 
+/// 有這個動作與 MIME 的 intent-filter。
+bool _hasFilter(XmlElement activity, String action, String mime) => activity
+    .findElements('intent-filter')
+    .any(
+      (filter) =>
+          filter
+              .findElements('action')
+              .any((a) => _attr(a, 'name') == action) &&
+          filter.findElements('data').any((d) => _attr(d, 'mimeType') == mime),
+    );
+
 void main() {
   // 外部連結（legado://、yuedu://）由 app_links 接手。Flutter 預設也會把同一個
   // 網址當成路由 pushNamed，App 沒有這條路由也沒有 onUnknownRoute，App 開著時
@@ -41,5 +52,44 @@ void main() {
           .toList();
       expect(flag, ['false'], reason: _attr(activity, 'name'));
     }
+  });
+
+  test('檔案管理器與選字選單的入口都在主 activity 上', () {
+    final manifest = XmlDocument.parse(
+      File('android/app/src/main/AndroidManifest.xml').readAsStringSync(),
+    );
+    final main = manifest
+        .findAllElements('activity')
+        .firstWhere((a) => _attr(a, 'name') == '.MainActivity');
+
+    for (final mime in [
+      'text/plain',
+      'application/epub+zip',
+      'application/json',
+    ]) {
+      expect(
+        _hasFilter(main, 'android.intent.action.VIEW', mime),
+        isTrue,
+        reason: '用夜讀開啟 $mime',
+      );
+    }
+    expect(
+      _hasFilter(main, 'android.intent.action.PROCESS_TEXT', 'text/plain'),
+      isTrue,
+      reason: '系統選字選單',
+    );
+    final filters = main.findElements('intent-filter').toList();
+    expect(
+      filters
+          .expand((filter) => filter.findElements('data'))
+          .any((data) => _attr(data, 'mimeType') == '*/*'),
+      isFalse,
+      reason: '不用 */* 讓夜讀出現在所有檔案',
+    );
+    expect(
+      filters.any((filter) => _attr(filter, 'priority') != null),
+      isFalse,
+      reason: '不要搶預設的開啟方式',
+    );
   });
 }

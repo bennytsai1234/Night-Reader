@@ -18,14 +18,16 @@ import android.view.WindowManager
 import android.webkit.CookieManager
 import android.webkit.WebSettings
 import androidx.core.content.FileProvider
-import com.ryanheise.audioservice.AudioServiceActivity
+import android.content.IntentSender
+import com.ryanheise.audioservice.AudioServiceFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.Locale
 
-class MainActivity : AudioServiceActivity() {
+// 系統的辨識框（local_auth）要 FragmentActivity；audio_service 兩種都有提供。
+class MainActivity : AudioServiceFragmentActivity() {
     // 音量鍵翻頁：由閱讀器在狀態變化時設定（reader_volume_keys.dart）；
     // 新的 Activity 從不攔開始。
     private var volumeKeyPaging = false
@@ -37,15 +39,85 @@ class MainActivity : AudioServiceActivity() {
     private var comicFolderDest: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 系統選字選單（PROCESS_TEXT）交給夜讀：先換成一次文字分享，分享套件
+        // 才收得到；帶上夜讀自己的類型，Dart 端一定帶進搜尋，不當成匯入。
+        // 重建（例如程序被收掉後還原）不再換一次，免得同一次選字匯入兩次。
+        if (savedInstanceState == null) {
+            processTextAsShare(intent)?.let(::setIntent)
+        }
         super.onCreate(savedInstanceState)
+        AppPrivacyWindow.apply(this)
         requestHighestRefreshRate()
-        openBackgroundWorkIfAsked(intent)
+        openBackgroundWorkIfAsked(this.intent)
         deleteRetiredNotificationChannels()
     }
 
+    override fun onPause() {
+        AppPrivacyWindow.onPause(this)
+        super.onPause()
+    }
+
+    override fun onResume() {
+        AppPrivacyWindow.onResume(this)
+        super.onResume()
+    }
+
+    override fun onStop() {
+        AppPrivacyWindow.onStop(this)
+        super.onStop()
+    }
+
+    // 夜讀自己打開的畫面（套件選檔案、分享、開網址、系統設定都經過這裡）
+    // 回來不算離開（ADR 0083）。startActivity 也會走到這裡。
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        AppPrivacyWindow.markOwnExcursion()
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun startIntentSenderForResult(
+        intent: IntentSender,
+        requestCode: Int,
+        fillInIntent: Intent?,
+        flagsMask: Int,
+        flagsValues: Int,
+        extraFlags: Int,
+        options: Bundle?,
+    ) {
+        AppPrivacyWindow.markOwnExcursion()
+        super.startIntentSenderForResult(
+            intent, requestCode, fillInIntent, flagsMask, flagsValues, extraFlags, options,
+        )
+    }
+
     override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        openBackgroundWorkIfAsked(intent)
+        // 已經開著時從選字選單進來：同 onCreate 換成文字分享再交給外掛。
+        val share = processTextAsShare(intent)
+        if (share != null) {
+            setIntent(share)
+            super.onNewIntent(share)
+        } else {
+            super.onNewIntent(intent)
+        }
+        openBackgroundWorkIfAsked(this.intent)
+    }
+
+    /**
+     * 系統選字選單交給夜讀的 `ACTION_PROCESS_TEXT` 換成文字分享；不是選字
+     * intent、或沒有文字時回 null。類型用夜讀自己的，Dart 端看到就知道要
+     * 帶進搜尋（[PROCESS_TEXT_MIME]）。
+     */
+    private fun processTextAsShare(intent: Intent?): Intent? {
+        if (intent?.action != Intent.ACTION_PROCESS_TEXT) return null
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT)?.toString()
+        if (text.isNullOrEmpty()) return null
+        return Intent(Intent.ACTION_SEND).apply {
+            type = PROCESS_TEXT_MIME
+            putExtra(Intent.EXTRA_TEXT, text)
+        }
     }
 
     // 點了背景工作的通知（BackgroundWorkService）：回到那件工作的頁面。
@@ -79,6 +151,7 @@ class MainActivity : AudioServiceActivity() {
         BackgroundWork.install(this, flutterEngine.dartExecutor.binaryMessenger)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         ProcessExits.install(this, messenger)
+        AppPrivacyWindow.install(this, messenger)
         val readerDevice = MethodChannel(messenger, "night_reader/reader_device")
         this.readerDevice = readerDevice
         readerDevice.setMethodCallHandler { call, result ->
@@ -308,7 +381,23 @@ class MainActivity : AudioServiceActivity() {
         // 複製可能要一陣子，不佔主執行緒；進度與結果交回主執行緒送給 Dart。
         Thread {
             try {
-                val target = File(dest, ComicFolderCopy.nameOf(contentResolver, tree))
+                val destDir = File(dest)
+                // 目的地與資料夾名稱都要在該在的地方：解開捷徑、只看路徑的
+                // 每一層，不是字串前綴（/cache 與 /cache_other 是兩個地方；
+                // minSdk 24 沒有 java.nio.file.Path，自己比對邊界）。
+                if (!isInside(cacheDir, destDir)) {
+                    runOnUiThread {
+                        result.error("invalid_dest", "dest is outside the cache folder", null)
+                    }
+                    return@Thread
+                }
+                val target = File(destDir, ComicFolderCopy.nameOf(contentResolver, tree))
+                if (!isInside(destDir, target)) {
+                    runOnUiThread {
+                        result.error("invalid_dest", "folder name escapes dest", null)
+                    }
+                    return@Thread
+                }
                 ComicFolderCopy.copy(contentResolver, tree, target) { done, total ->
                     runOnUiThread {
                         comicFolder?.invokeMethod(
@@ -324,6 +413,13 @@ class MainActivity : AudioServiceActivity() {
         }.start()
     }
 
+    /** [child] 解開捷徑後在 [root]（也解開捷徑）裡；[root] 本身算在裡面。 */
+    private fun isInside(root: File, child: File): Boolean {
+        val rootPath = root.canonicalPath.trimEnd(File.separatorChar)
+        val childPath = child.canonicalPath
+        return childPath == rootPath || childPath.startsWith("$rootPath${File.separator}")
+    }
+
     // 音量鍵翻頁在這裡攔：這是 App 最早拿到按鍵的地方，不看畫面上哪個元件
     // 有焦點，也不經過 Flutter 的按鍵轉送。按住不放的重複事件也翻頁；放開
     // 不做事，但一樣攔下，系統才不會調音量。
@@ -333,7 +429,8 @@ class MainActivity : AudioServiceActivity() {
             KeyEvent.KEYCODE_VOLUME_UP -> false
             else -> return super.dispatchKeyEvent(event)
         }
-        if (!volumeKeyPaging) return super.dispatchKeyEvent(event)
+        // 鎖住時底下的閱讀器不翻頁，音量鍵照常調音量。
+        if (!volumeKeyPaging || AppPrivacyWindow.locked) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) {
             readerDevice?.invokeMethod("volumeKey", forward)
         }
@@ -425,6 +522,9 @@ class MainActivity : AudioServiceActivity() {
 
     private companion object {
         const val PICK_COMIC_FOLDER = 0x4E52
+
+        /** 選字選單轉成的文字分享類型（Dart 端的 `processTextMimeType`）。 */
+        const val PROCESS_TEXT_MIME = "text/x-night-reader-search"
 
         /** 舊的播放通知頻道：改名前的 inkpage，與 2026-11-11 換掉的那個。 */
         val RETIRED_NOTIFICATION_CHANNELS = listOf(

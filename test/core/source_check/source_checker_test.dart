@@ -2,8 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter_js/flutter_js.dart' show JsInterruptFlag;
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/constant/source_type.dart';
+import 'package:night_reader/core/engine/js/js_engine.dart';
+import 'package:night_reader/core/engine/js/rule_js_budget.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -15,6 +19,8 @@ import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/source_check/source_checker.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
+
+import '../../test_helper.dart';
 
 const _readable = '這是一段足夠長的正文內容，用來確認校驗會把它當成可以閱讀的章節。';
 
@@ -162,6 +168,7 @@ Future<(SourceCheckIsolateResult, BookSource)> _check(
 }
 
 void main() {
+  setupTestDI();
   test('a source that searches, opens and reads is healthy', () async {
     final (result, checked) = await _check(_FakeBookSourceService());
 
@@ -318,6 +325,38 @@ void main() {
     expect(checked.runtimeHealth.allowsReading, isFalse);
   });
 
+  // #693：回應超過夜讀的大小上限不是網站一時的問題，重試只會再抓一次大的；
+  // 標成異常、隔離，說明寫出上限。
+  test(
+    'a response over the size limit quarantines the source without retry',
+    () async {
+      var searches = 0;
+      final (result, checked) = await _check(
+        _FakeBookSourceService(
+          search: () {
+            searches++;
+            return Future.error(
+              DioException(
+                requestOptions: RequestOptions(
+                  path: 'https://site.example/search?q=我的',
+                ),
+                type: DioExceptionType.unknown,
+                error: ResourceLimitException(
+                  '這一頁的內容太大，超過夜讀的大小上限（24 MiB），沒有載入',
+                ),
+              ),
+            );
+          },
+        ),
+      );
+
+      expect(searches, 1, reason: '超過大小上限不重試');
+      expect(checked.groupTags, contains(quarantineSourceGroupTag));
+      expect(checked.isQuarantined, isTrue);
+      expect(result.message, contains('超過夜讀的大小上限'));
+    },
+  );
+
   test(
     'a stage running past the time limit says the limit and the keyword',
     () async {
@@ -344,6 +383,121 @@ void main() {
       );
     },
   );
+
+  // #693：校驗等多久，書源程式就跑多久；跑不完是書源程式的問題，不是網站慢。
+  test(
+    'a rule program running past the stage is too long, not a timeout',
+    () async {
+      const quick = IsolateCheckConfig(
+        keyword: '我的',
+        timeoutSeconds: 1,
+        checkSearch: true,
+        checkDiscovery: false,
+        checkInfo: true,
+        checkCategory: true,
+        checkContent: true,
+      );
+      final (result, checked) = await _check(
+        _FakeBookSourceService(
+          search: () async {
+            final engine = JsEngine();
+            try {
+              engine.evaluate('while (true) {} 1');
+            } finally {
+              engine.dispose();
+            }
+            return const <SearchBook>[];
+          },
+        ),
+        config: quick,
+      );
+
+      expect(checked.isQuarantined, isTrue);
+      expect(result.message, contains('書源程式執行太久'));
+      expect(result.message, isNot(contains('超時')));
+    },
+    skip:
+        quickJsUnavailableReason() ??
+        (JsInterruptFlag.supported ? null : '這個平台停不下正在跑的 JS'),
+  );
+
+  // 校驗一段 20 秒：網站慢、規則之前的請求用掉大半，規則開始時只剩一點
+  // 點就被時限打斷，是網站慢，不是書源程式跑不完。時間用假的時鐘推進。
+  group('when the stage runs out because the site was slow', () {
+    const twenty = IsolateCheckConfig(
+      keyword: '我的',
+      timeoutSeconds: 20,
+      checkSearch: true,
+      checkDiscovery: false,
+      checkInfo: true,
+      checkCategory: true,
+      checkContent: true,
+    );
+    late DateTime now;
+    setUp(() {
+      now = DateTime(2026, 12, 2);
+      RuleJsBudget.clock = () => now;
+      addTearDown(() => RuleJsBudget.clock = DateTime.now);
+    });
+
+    /// 規則 JS 每呼叫一次 `java.log`，假的時鐘走一秒。
+    void logAdvancesClock() {
+      final original = debugPrint;
+      debugPrint = (message, {wrapWidth}) {
+        if (message != null && message.startsWith('JS_LOG')) {
+          now = now.add(const Duration(seconds: 1));
+        }
+      };
+      addTearDown(() => debugPrint = original);
+    }
+
+    String runJs(String code) {
+      final engine = JsEngine();
+      try {
+        return '${engine.evaluate(code)}';
+      } finally {
+        engine.dispose();
+      }
+    }
+
+    test('a short rule after a 19.5 second answer is a timeout', () async {
+      logAdvancesClock();
+      final (result, _) = await _check(
+        _FakeBookSourceService(
+          search: () async {
+            now = now.add(const Duration(milliseconds: 19500));
+            runJs('java.log("解析"); "短的"');
+            return const <SearchBook>[];
+          },
+        ),
+        config: twenty,
+      );
+
+      final diagnostics = result.diagnostics.join('\n');
+      expect(diagnostics, contains('搜尋「我的」檢查超時'));
+      expect(result.message, isNot(contains('書源程式執行太久')));
+    }, skip: quickJsUnavailableReason());
+
+    test('a timeout the rule code catches still fails the stage', () async {
+      final (result, _) = await _check(
+        _FakeBookSourceService(
+          search: () async {
+            now = now.add(const Duration(seconds: 21));
+            try {
+              runJs('"只拿到一部分"');
+            } on TimeoutException {
+              // 例如目錄只拿到一部分就交出去。
+            }
+            return const <SearchBook>[];
+          },
+        ),
+        config: twenty,
+      );
+
+      expect(result.diagnostics.join('\n'), contains('搜尋「我的」檢查超時'));
+      expect(result.message, isNot(contains('書源程式執行太久')));
+    }, skip: quickJsUnavailableReason());
+  });
 
   test('a rule asking for web verification only marks the source', () async {
     final (_, checked) = await _check(
@@ -456,6 +610,21 @@ void main() {
     expect(result.isHealthy, isTrue);
     expect(checked.groupTags, isNot(contains(paidSourceGroupTag)));
     expect(service.contentRequests, contains('第一章'));
+  });
+
+  // ADR 0057：章名的字樣只用來挑章，不單憑章名丟掉書源。每一章的章名都
+  // 寫了 VIP 這類字樣、書源沒標付費時，照樣讀正文。
+  test('when every title says VIP the chapters are still read', () async {
+    final service = _FakeBookSourceService(
+      chapters: (_) async => [
+        BookChapter(url: 'https://site.example/1.html', title: 'VIP包廂'),
+      ],
+    );
+    final (result, checked) = await _check(service);
+
+    expect(service.contentRequests, contains('VIP包廂'));
+    expect(result.isHealthy, isTrue);
+    expect(checked.groupTags, isNot(contains(loginRequiredSourceGroupTag)));
   });
 
   test(
@@ -974,6 +1143,22 @@ void main() {
       expect(service.tocRequests, ['第一本', '第二本']);
     });
 
+    // #693：再試一次、換一本書，書源程式一樣跑不完。
+    test('a rule that runs too long is not a reason to try another', () async {
+      final service = _FakeBookSourceService(
+        search: () async => twoBooks,
+        chapters: (_) async => throw ParsingException(
+          '解析目錄失敗',
+          originalError: RuleJsResourceLimitException(RuleJsLimit.time),
+        ),
+      );
+      final (result, checked) = await _check(service);
+
+      expect(checked.isQuarantined, isTrue);
+      expect(result.message, contains('書源程式執行太久'));
+      expect(service.tocRequests, ['第一本']);
+    });
+
     test('a book needing login is not a reason to try another', () async {
       final service = _FakeBookSourceService(
         search: () async => twoBooks,
@@ -1013,6 +1198,39 @@ void main() {
         contains('← https://mirror.example/api/toc 200 application/json，0 字'),
       ),
     );
+  });
+
+  // AI 修書源的開場校驗：診斷的回應開頭截字前先遮秘密，跨過截字處的秘密
+  // 兩半都不留（#529 第 47 條）。
+  test('a diagnosis hides a secret before cutting a response short', () async {
+    const left = 'LEFTq7Wk';
+    const right = 'RIGHTz3Pm';
+    final service = _FakeBookSourceService(
+      chapters: (_) async {
+        final uri = Uri.parse('https://mirror.example/api/toc');
+        recordRequestUrl('GET', uri);
+        recordResponse(
+          Response<dynamic>(
+            requestOptions: RequestOptions(path: uri.toString()),
+            statusCode: 200,
+            data: '${'x' * (RequestLog.diagnosisPreview - 4)}$left$right',
+          ),
+        );
+        return const <BookChapter>[];
+      },
+    );
+    final result = await SourceChecker(
+      source: _source(),
+      config: _searchOnly,
+      service: service,
+      networkCheck: () async => true,
+      secrets: const {'$left$right'},
+    ).run();
+
+    final diagnosis = result.diagnostics.join('\n');
+    expect(diagnosis, contains('https://mirror.example/api/toc'));
+    expect(diagnosis, isNot(contains(left.substring(0, 4))));
+    expect(diagnosis, isNot(contains(right)));
   });
 
   test('an unsupported source is filtered before any request', () async {

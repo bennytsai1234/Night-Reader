@@ -9,6 +9,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'agent_loop.dart';
 import 'ai_chat_client.dart';
+import 'ai_repair_secrets.dart';
 import 'ai_repair_prompt.dart';
 import 'ai_repair_settings.dart';
 import 'repair_pages.dart';
@@ -25,12 +26,40 @@ abstract final class AiRepairDefaults {
   static Future<SourceCheckIsolateResult?> check(
     BookSource source,
     CancelToken cancelToken,
+  ) async => _check(source, cancelToken, await _config());
+
+  /// 建立書源的校驗（ADR 0082）：每一段都驗，不照使用者在校驗設定關掉的
+  /// 段：從空白寫的書源，關掉的那一段可能根本沒有規則。關鍵字與時限照設定。
+  static Future<SourceCheckIsolateResult?> checkAll(
+    BookSource source,
+    CancelToken cancelToken,
   ) async {
     final config = await _config();
+    return _check(
+      source,
+      cancelToken,
+      SourceCheckConfig(
+        keyword: config.keyword,
+        timeoutSeconds: config.timeoutSeconds,
+        checkSearch: true,
+        checkDiscovery: true,
+        checkInfo: true,
+        checkCategory: true,
+        checkContent: true,
+      ),
+    );
+  }
+
+  static Future<SourceCheckIsolateResult?> _check(
+    BookSource source,
+    CancelToken cancelToken,
+    SourceCheckConfig config,
+  ) async {
     final handle = await spawnSourceCheck(
       source,
       config.forIsolate,
       config.sourceTimeoutDuration,
+      secrets: currentAiRepairSecrets,
     );
     unawaited(cancelToken.whenCancel.then((_) => handle.abort()));
     return handle.result;
@@ -47,6 +76,7 @@ abstract final class AiRepairDefaults {
       keyword: start ?? source.getCheckKeyword(config.keyword),
       timeout: config.sourceTimeoutDuration,
       cancelToken: cancelToken,
+      secrets: currentAiRepairSecrets,
     );
   }
 
@@ -62,6 +92,7 @@ abstract final class AiRepairDefaults {
       keyword: source.getCheckKeyword(config.keyword),
       timeout: config.sourceTimeoutDuration,
       cancelToken: cancelToken,
+      secrets: currentAiRepairSecrets,
     );
   }
 
@@ -77,6 +108,7 @@ abstract final class AiRepairDefaults {
     url: page.url,
     timeout: (await _config()).sourceTimeoutDuration,
     cancelToken: cancelToken,
+    secrets: currentAiRepairSecrets,
   );
 
   static Future<String> runJs(
@@ -90,6 +122,7 @@ abstract final class AiRepairDefaults {
     pages: pages,
     timeout: (await _config()).sourceTimeoutDuration,
     cancelToken: cancelToken,
+    secrets: currentAiRepairSecrets,
   );
 
   static AgentAsk ask(AiService service) {

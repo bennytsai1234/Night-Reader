@@ -29,8 +29,14 @@ abstract class JsExtensionsBase {
   static final Map<String, QueryTTF> ttfCache = {};
   static final Map<String, String> fontReplaceCache = {};
 
-  /// 全域 JS 作用域 (原 Android SharedJsScope)
-  static final Map<String, dynamic> sharedScope = {};
+  /// 不在規則裡跑的 JS（沒有 [ruleContext]）用 `java.put` 存的變數，照書源
+  /// 分開：同一條書源 isolate 跑好幾個書源，一個書源讀不到別的書源存的。
+  /// 沒有書源的共用一份。
+  static final Map<String, Map<String, dynamic>> sharedScope = {};
+
+  /// 這個書源的那一份 [sharedScope]；在 AI 修書源的草稿裡是草稿那一份。
+  Map<String, dynamic> get sharedScopeOfSource =>
+      sharedScope.putIfAbsent(source?.variableCacheKey ?? '', () => {});
 
   /// 清除 session 級別的靜態快取，在批次校驗結束後呼叫以釋放記憶體。
   ///

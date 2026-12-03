@@ -1,6 +1,6 @@
 // 全 App 探索「書籍詳情與目錄」區。
 //
-// 從書架長按進詳情、頁首按鈕（換源、加入書架的移出確認只按取消、更多→預下載章節）、
+// 從書架長按進詳情、頁首按鈕（換源、加入書架的移出確認只按取消、更多選單開關）、
 // 目錄（定位、正序倒序、搜尋）、目錄甩動與拖快速捲軸、目錄點一章進閱讀器、從詳情的
 // 「繼續閱讀」進閱讀器，再一路返回書架。
 //
@@ -78,6 +78,7 @@ bool _readerReady(WidgetTester tester) {
 }
 
 void main() {
+  surveyTimeout();
   setUpAll(loadScreenshotFonts);
 
   testWidgets('survey: book', (tester) async {
@@ -159,19 +160,13 @@ void main() {
           'book07',
           '頁首點「更多」→選單打開',
           () => tester.tap(find.byTooltip('更多')),
-          until: _steady(() => find.text('預下載章節').evaluate().isNotEmpty),
+          until: _steady(() => find.text('換封面').evaluate().isNotEmpty),
         );
         await step(
           'book08',
-          '選單點「預下載章節」→下載選單打開',
-          () => tester.tap(find.text('預下載章節')),
-          until: _steady(() => find.text('下載全書').evaluate().isNotEmpty),
-        );
-        await step(
-          'book09',
-          '下載選單關掉',
+          '選單關掉',
           () => goBack(tester),
-          until: _steady(() => find.text('下載全書').evaluate().isEmpty),
+          until: _steady(() => find.text('換封面').evaluate().isEmpty),
         );
         await step('book10', '點「目錄」→捲到目錄', () => tester.tap(find.text('目錄')));
         await step(

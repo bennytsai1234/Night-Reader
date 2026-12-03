@@ -1,5 +1,4 @@
 import 'package:flutter/foundation.dart';
-import 'package:archive/archive.dart';
 import 'package:intl/intl.dart';
 
 import '../js_extensions.dart';
@@ -7,12 +6,15 @@ import 'js_blocking_tasks.dart';
 import 'js_jsoup_http.dart';
 
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/models/source/lenient_json.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/network/cloudflare.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 import 'package:night_reader/core/network/interceptors/app_interceptor.dart';
+import 'package:night_reader/core/network/local_network.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
 
 /// 網路/WebView/I/O 相關 `java.*` 方法的 Dart 側 handler。
@@ -22,13 +24,20 @@ import 'package:night_reader/core/utils/network_utils.dart';
 extension JsNetworkExtensions on JsExtensions {
   void injectNetworkExtensions() {
     // ─── java.ajax(url) — 返回 body 字串 ─────────────────────────
+    // 同 Legado：請求失敗用 runCatching 接住、回傳錯誤文字，規則照常往下跑。
+    // 網址組不起來（AnalyzeUrl 在建構時跑網址裡的 JS）照 Legado 在
+    // runCatching 外面，錯誤丟給規則；主 isolate 不能停住的錯誤、這項工作
+    // 被取消（Legado 失敗時先 `ensureActive()`）、規則碰到上限也照丟
+    // （ADR 0034、[BlockingCall.mustPropagate]）。
     onBlocking('ajax', (payload) {
       final url = _parseUrlArg(payload);
+      final analyzeUrl = _analyzeUrl(url);
       try {
-        return BlockingCall.run(responseBody(_analyzeUrl(url)));
+        return BlockingCall.run(responseBody(analyzeUrl));
       } catch (e) {
-        AppLog.e('java.ajax failed: $e');
-        rethrow;
+        if (BlockingCall.mustPropagate(e)) rethrow;
+        AppLog.e('java.ajax($url) error\n$e', error: e);
+        return '$e';
       }
     });
 
@@ -37,7 +46,9 @@ extension JsNetworkExtensions on JsExtensions {
       if (payload is! List) return const <Object?>[];
       try {
         return BlockingCall.run(
-          responses([for (final url in payload) _analyzeUrl('$url')]),
+          responses([
+            for (final url in payload) _analyzeUrl('$url'),
+          ], budget: ResponseBudget()),
         );
       } catch (e) {
         AppLog.e('java.ajaxAll failed: $e');
@@ -50,16 +61,19 @@ extension JsNetworkExtensions on JsExtensions {
       final url = _parseUrlArg(payload);
       final AnalyzeUrl analyzeUrl;
       try {
-        analyzeUrl = _analyzeUrl(url);
+        // 同 Legado：給了標頭就取代書源與登入的標頭（`headerMapF`），網址
+        // 選項的標頭再蓋過它；沒給或讀不成物件時照書源的。
+        analyzeUrl = AnalyzeUrl(
+          url,
+          source: source as BookSource?,
+          headers: _parseOptionalHeaderMap(payload)
+              ?.map((key, value) => MapEntry(key, value?.toString() ?? '')),
+        );
       } catch (e) {
         // 網址組不起來（例如網址裡的 JS 出錯）也照請求失敗傳回，不丟出。
         AppLog.e('java.connect failed: $e');
         return failedResponse(url, e);
       }
-      analyzeUrl.headerMap.addAll(
-        _parseOptionalHeaderMap(payload)
-            .map((key, value) => MapEntry(key, value?.toString() ?? '')),
-      );
       return BlockingCall.run(connectResponse(analyzeUrl));
     });
 
@@ -74,6 +88,7 @@ extension JsNetworkExtensions on JsExtensions {
           url: payload[0].toString(),
           headers: _headersAt(payload, 1),
           cookieJar: source?.enabledCookieJar == true,
+          limit: ResponseLimits.bytes,
         ),
       );
     });
@@ -100,6 +115,7 @@ extension JsNetworkExtensions on JsExtensions {
           data: body,
           headers: headers,
           cookieJar: source?.enabledCookieJar == true,
+          limit: ResponseLimits.bytes,
         ),
       );
     });
@@ -115,6 +131,7 @@ extension JsNetworkExtensions on JsExtensions {
           url: payload[0].toString(),
           headers: _headersAt(payload, 1),
           cookieJar: source?.enabledCookieJar == true,
+          limit: ResponseLimits.bytes,
         ),
       );
     });
@@ -123,7 +140,10 @@ extension JsNetworkExtensions on JsExtensions {
     onBlocking(
       'jsoupExecute',
       (payload) => BlockingCall.run(
-        jsoupExecute(Map<String, Object?>.from(payload as Map)),
+        jsoupExecute(
+          Map<String, Object?>.from(payload as Map),
+          limit: ResponseLimits.text,
+        ),
       ),
     );
 
@@ -185,7 +205,9 @@ extension JsNetworkExtensions on JsExtensions {
           'autoRedirects': const <String>[],
         };
       }
-      return (BlockingCall.run(responses([_analyzeUrl(url)])) as List).first;
+      return (BlockingCall.run(
+        responses([_analyzeUrl(url)], budget: ResponseBudget()),
+      ) as List).first;
     });
     onBlocking('getVerificationCode', (payload) {
       if (!SourceInteraction.allowed) SourceInteraction.blocked(null);
@@ -194,25 +216,12 @@ extension JsNetworkExtensions on JsExtensions {
       final image = BlockingCall.run(
         responseBytes(_analyzeUrl(_absoluteUrl('$payload'))),
       ) as Uint8List;
-      final code =
-          BlockingCall.run(askUser(SourceCodeRequest(image: image))) as String?;
+      final code = BlockingCall.run(
+        askUser(SourceCodeRequest(image: image)),
+        forUser: true,
+      ) as String?;
       if (code == null || code.isEmpty) throw Exception('驗證結果為空');
       return code;
-    });
-
-    // ─── java.getZipByteArrayContent(url, innerPath) ─────────────
-    onBlocking('getZipByteArrayContent', (payload) {
-      if (payload is! List || payload.length < 2) return null;
-      final url = payload[0].toString();
-      if (!url.startsWith('http')) return null;
-      try {
-        final bytes =
-            BlockingCall.run(responseBytes(_analyzeUrl(url))) as Uint8List;
-        final file = ZipDecoder().decodeBytes(bytes).findFile('${payload[1]}');
-        return file?.content as List<int>?;
-      } catch (_) {
-        return null;
-      }
     });
 
     // ─── java.getWebViewUA — 手機內建瀏覽器的標識，還沒讀到時用預設 ──
@@ -255,16 +264,28 @@ extension JsNetworkExtensions on JsExtensions {
   /// 開網頁讓使用者操作，停住等他按完成，傳回網頁內容；沒按完成就離開時
   /// 是 null。只有登入頁按下的動作會走到這裡。
   String? _browse(SourceBrowseRequest request) =>
-      BlockingCall.run(askUser(request)) as String?;
+      BlockingCall.run(askUser(request), forUser: true) as String?;
+
+  String? _absoluteOrNull(String? url) =>
+      url == null || url.isEmpty ? null : _absoluteUrl(url);
 
   String _absoluteUrl(String url) {
     final base = source?.getKey();
     return base == null ? url : NetworkUtils.getAbsoluteURL(base, url);
   }
 
-  /// 書源的標頭（含登入標頭）。
-  Map<String, String> _sourceHeaders() =>
-      source?.getHeaderMapSync() ?? const {};
+  /// 書源的標頭（含登入標頭）。AI 試跑時開原本沒用到的網站 [url]，不帶登入
+  /// 標頭與 Cookie（ADR 0054）。
+  Map<String, String> _sourceHeaders({String? url}) {
+    final source = this.source;
+    if (source == null) return const {};
+    final policy = SourceNetPolicy.current;
+    if (url == null || policy == null || policy.sendsCredentialsTo(url)) {
+      return AnalyzeUrl.sourceHeaders(source);
+    }
+    return AnalyzeUrl.sourceHeaders(source, loginHeaders: false)
+      ..removeWhere((key, _) => key.toLowerCase() == 'cookie');
+  }
 
   String _backstage(
     List<dynamic> payload, {
@@ -279,6 +300,11 @@ extension JsNetworkExtensions on JsExtensions {
           javaScript: _stringAt(payload, 2),
           sourceRegex: sourceRegex,
           overrideUrlRegex: overrideUrlRegex,
+          tag: source?.getKey(),
+          // 同 Legado：書源的標頭含登入標頭（`getHeaderMap(true)`）。
+          headerMap: _sourceHeaders(
+            url: _absoluteOrNull(_stringAt(payload, 1)),
+          ),
         ),
       ) as String;
     } catch (e) {
@@ -301,14 +327,20 @@ extension JsNetworkExtensions on JsExtensions {
     return payload.toString();
   }
 
-  Map<String, dynamic> _parseOptionalHeaderMap(dynamic payload) {
-    if (payload is! List || payload.length < 2) {
-      return <String, dynamic>{};
-    }
+  /// `java.connect` 第二個參數給的標頭：物件，或 Legado 的 JSON 文字（Gson
+  /// 寬鬆讀）。沒給、讀不成物件時是 null。
+  Map<String, dynamic>? _parseOptionalHeaderMap(dynamic payload) {
+    if (payload is! List || payload.length < 2) return null;
     final rawHeaders = payload[1];
-    if (rawHeaders is Map) {
-      return Map<String, dynamic>.from(rawHeaders);
+    if (rawHeaders is Map) return Map<String, dynamic>.from(rawHeaders);
+    if (rawHeaders is String) {
+      try {
+        final decoded = decodeLenientJson(rawHeaders, numbersAsText: true);
+        if (decoded is Map) return Map<String, dynamic>.from(decoded);
+      } on FormatException {
+        // 不是 JSON。
+      }
     }
-    return <String, dynamic>{};
+    return null;
   }
 }

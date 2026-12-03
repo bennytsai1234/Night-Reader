@@ -25,6 +25,7 @@ class ReaderChapterNavigationState {
     required this.current,
     required this.scrub,
     required this.titleFor,
+    this.titles,
   });
 
   final int chapterCount;
@@ -33,6 +34,16 @@ class ReaderChapterNavigationState {
   final ValueListenable<int> current;
   final ValueListenable<ReaderScrubState> scrub;
   final String Function(int index) titleFor;
+
+  /// 顯示用章名可能變了（同一章重載後套了新的標題規則或繁簡轉換）：章號
+  /// 沒變，顯示目前章名的地方也要跟著換。
+  final Listenable? titles;
+
+  /// 目前章名跟著變的時機：換章或章名變了。
+  Listenable get currentTitleChanges {
+    final titles = this.titles;
+    return titles == null ? current : Listenable.merge([current, titles]);
+  }
 
   int get currentIndex =>
       chapterCount <= 0 ? 0 : current.value.clamp(0, chapterCount - 1).toInt();
@@ -72,7 +83,7 @@ class ReaderBottomMenu extends StatelessWidget {
     this.horizontalInset = AppGrouped.margin,
     this.onAutoPageSettings,
     this.onReplaceRuleSettings,
-    this.onTimedTtsSettings,
+    this.onStopTts,
     this.onDayNightSettings,
   });
 
@@ -103,10 +114,12 @@ class ReaderBottomMenu extends StatelessWidget {
   final VoidCallback onReplaceRule;
 
   /// 圓鈕長按：開那顆鈕的完整設定頁（自動翻頁→閱讀偏好、替換規則→規則
-  /// 管理、定時朗讀→朗讀與語音、日夜切換→外觀與主題）。
+  /// 管理、日夜切換→外觀與主題）；定時朗讀鈕長按是結束朗讀（[onStopTts]）。
   final VoidCallback? onAutoPageSettings;
   final VoidCallback? onReplaceRuleSettings;
-  final VoidCallback? onTimedTtsSettings;
+
+  /// 定時朗讀鈕長按：結束朗讀。沒在朗讀時長按不做事。
+  final VoidCallback? onStopTts;
   final VoidCallback? onDayNightSettings;
   final VoidCallback onPrevChapter;
   final VoidCallback onNextChapter;
@@ -218,7 +231,7 @@ class ReaderBottomMenu extends StatelessWidget {
           accent: menuStyle.accent,
           accentMuted: menuStyle.accentMuted,
           onPressed: onTimedTts,
-          onLongPress: onTimedTtsSettings,
+          onLongPress: ttsPhase == ReaderTtsPhase.idle ? null : onStopTts,
         )
       else
         GlassIconButton(
@@ -461,6 +474,8 @@ class ReaderMenuIcon extends StatelessWidget {
       button: true,
       label: label,
       excludeSemantics: true,
+      // 排除子語意也排除了 PressScale 的點擊：讀屏的點擊接在這裡。
+      onTap: onTap,
       child: PressScale(
         onTap: onTap,
         child: Padding(

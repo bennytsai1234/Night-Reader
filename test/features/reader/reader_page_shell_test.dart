@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/reader/features/tts/reader_tts_phase.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_controller.dart';
@@ -28,6 +29,7 @@ void main() {
   late int systemBacks;
   late int exitIntents;
   late int timedTtsTaps;
+  late int stopTtsCalls;
   late ReaderSidePanelController panel;
 
   const contentKey = Key('reader-content');
@@ -50,9 +52,13 @@ void main() {
     VoidCallback? onMenuHidden,
     ReaderInfoTarget? loadingTarget,
     String? fontFamily,
+    ReaderTtsPhase ttsPhase = ReaderTtsPhase.idle,
+    List<String> titles = const ['第一章', '第二章', '第三章'],
+    Listenable? titleChanges,
   }) async {
     showControls = 0;
     timedTtsTaps = 0;
+    stopTtsCalls = 0;
     dismissControls = 0;
     systemBacks = 0;
     exitIntents = 0;
@@ -70,94 +76,127 @@ void main() {
     final chapter = chapters ?? firstChapter;
     void noop() {}
     void noopPercent(double _) {}
+    ReaderInfoSnapshot snapshot() => ReaderInfoSnapshot(
+      state: infoStates?.value ?? ReaderInfoState.ready,
+      target: loadingTarget,
+      fontFamily: fontFamily,
+      use24HourClock: true,
+      progressFractionDigits: 1,
+    );
+    final info = ValueNotifier<ReaderInfoSnapshot>(snapshot());
+    addTearDown(info.dispose);
+    if (infoStates != null) {
+      infoStates.addListener(() => info.value = snapshot());
+    }
+    final status = ValueNotifier<ReaderMenuStatus>(
+      ReaderMenuStatus(ttsPhase: ttsPhase, sleepTimer: sleepTimer),
+    );
+    addTearDown(status.dispose);
+    final inset = ValueNotifier<double>(menuInset);
+    addTearDown(inset.dispose);
     await tester.pumpWidget(
       MaterialApp(
-        home: ListenableBuilder(
-          listenable: Listenable.merge([infoStates]),
-          builder: (context, _) => ReaderPageShell(
-            book: Book(
-              bookUrl: 'http://shell.test',
-              name: '殼層測試書',
-              author: '作者',
-              origin: 'local',
-              originName: '本地',
-            ),
-            content: ListView.builder(
-              key: contentKey,
-              controller: scroll,
-              itemCount: 200,
-              itemBuilder: (_, index) =>
-                  SizedBox(height: 40, child: Text('第 $index 行')),
-            ),
-            chapterPanelController: panel,
-            chapterPanel: ReaderChaptersDrawer(
-              chapters: const [],
-              currentChapter: chapter,
-              titleFor: (_) => '',
-              onChapterTap: (_) {},
-              shown: panel.shown,
-            ),
-            onChapterPanelClosed: onDrawerClosed,
-            backgroundColor: Colors.white,
-            infoColor: Colors.black,
-            textColor: Colors.black,
-            controlsVisible: visibility,
-            showReadTitleAddition: true,
-            infoState: infoStates?.value ?? ReaderInfoState.ready,
-            loadingTarget: loadingTarget,
+        home: ReaderPageShell(
+          book: Book(
+            bookUrl: 'http://shell.test',
+            name: '殼層測試書',
+            author: '作者',
+            origin: 'local',
             originName: '本地',
-            navigation: ReaderChapterNavigationState(
-              chapterCount: 3,
-              current: chapter,
-              scrub: menu.scrub,
-              titleFor: (index) => const ['第一章', '第二章', '第三章'][index],
-            ),
-            isAutoPaging: false,
-            hideStatusBar: true,
-            topCutoutExtent: 40,
-            headerInfo: headerInfo,
-            footerInfo: const ReaderInfoSlots(
-              left: ReaderInfoItem.bookName,
-              right: ReaderInfoItem.none,
-            ),
-            paddingHorizontal: paddingHorizontal,
-            menuInset: menuInset,
-            paddingTop: 0,
-            paddingBottom: 0,
-            footerOffset: 4,
-            edgeFade: 14,
-            use24HourClock: true,
-            fontFamily: fontFamily,
-            progressFractionDigits: 1,
-            dayNightIcon: Icons.dark_mode_rounded,
-            dayNightTooltip: '切換深色模式',
-            onExitIntent: () => exitIntents += 1,
-            onSystemBack: () => systemBacks += 1,
-            onMore: noop,
-            onOpenDrawer: noop,
-            onTts: noop,
-            onTimedTts: () => timedTtsTaps += 1,
-            onInterface: noop,
-            onSettings: noop,
-            onAutoPage: noop,
-            onToggleDayNight: noop,
-            onReplaceRule: noop,
-            onShowControls: () => showControls += 1,
-            onDismissControls: () => dismissControls += 1,
-            onPrevChapter: noop,
-            onNextChapter: noop,
-            onScrubStart: noopPercent,
-            onScrubbing: noopPercent,
-            onScrubEnd: noopPercent,
-            brightnessControl: brightnessControl,
-            sleepTimer: sleepTimer,
-            onMenuHidden: onMenuHidden,
           ),
+          content: ListView.builder(
+            key: contentKey,
+            controller: scroll,
+            itemCount: 200,
+            itemBuilder: (_, index) =>
+                SizedBox(height: 40, child: Text('第 $index 行')),
+          ),
+          chapterPanelController: panel,
+          chapterPanel: ReaderChaptersDrawer(
+            chapters: const [],
+            currentChapter: chapter,
+            titleFor: (_) => '',
+            onChapterTap: (_) {},
+            shown: panel.shown,
+          ),
+          onChapterPanelClosed: onDrawerClosed,
+          backgroundColor: Colors.white,
+          infoColor: Colors.black,
+          textColor: Colors.black,
+          controlsVisible: visibility,
+          showReadTitleAddition: true,
+          info: info,
+          originName: '本地',
+          navigation: ReaderChapterNavigationState(
+            chapterCount: 3,
+            current: chapter,
+            scrub: menu.scrub,
+            titleFor: (index) => titles[index],
+            titles: titleChanges,
+          ),
+          menuStatus: status,
+          hideStatusBar: true,
+          topCutoutExtent: 40,
+          headerInfo: headerInfo,
+          footerInfo: const ReaderInfoSlots(
+            left: ReaderInfoItem.bookName,
+            right: ReaderInfoItem.none,
+          ),
+          paddingHorizontal: paddingHorizontal,
+          menuInset: inset,
+          paddingTop: 0,
+          paddingBottom: 0,
+          footerOffset: 4,
+          edgeFade: 14,
+          dayNightIcon: Icons.dark_mode_rounded,
+          dayNightTooltip: '切換深色模式',
+          onExitIntent: () => exitIntents += 1,
+          onSystemBack: () => systemBacks += 1,
+          onMore: noop,
+          onOpenDrawer: noop,
+          onTts: noop,
+          onTimedTts: () => timedTtsTaps += 1,
+          onStopTts: () => stopTtsCalls += 1,
+          onInterface: noop,
+          onSettings: noop,
+          onAutoPage: noop,
+          onToggleDayNight: noop,
+          onReplaceRule: noop,
+          onShowControls: () => showControls += 1,
+          onDismissControls: () => dismissControls += 1,
+          onPrevChapter: noop,
+          onNextChapter: noop,
+          onScrubStart: noopPercent,
+          onScrubbing: noopPercent,
+          onScrubEnd: noopPercent,
+          brightnessControl: brightnessControl,
+          onMenuHidden: onMenuHidden,
         ),
       ),
     );
     return scroll;
   }
+
+  testWidgets('同一章重載後換了章名，選單上的章名跟著換', (tester) async {
+    // 改標題規則或繁簡轉換時同一章重載，章號沒變、顯示章名變了。
+    final titles = ['第一章', '第二章', '第三章'];
+    final titleChanges = ValueNotifier(0);
+    addTearDown(titleChanges.dispose);
+    await pumpShell(
+      tester,
+      controlsVisible: true,
+      titles: titles,
+      titleChanges: titleChanges,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('第一章'), findsWidgets);
+
+    titles[0] = '第一章　雨夜';
+    titleChanges.value++;
+    await tester.pump();
+    expect(find.text('第一章　雨夜'), findsWidgets);
+    expect(find.text('第一章'), findsNothing);
+  });
 
   testWidgets('the info rows use the same side margin as the body text', (
     tester,
@@ -615,6 +654,28 @@ void main() {
       timer.sync(active: false, running: false);
       await tester.pump();
       expect(find.text('14分'), findsNothing);
+    });
+
+    testWidgets('a long press ends the reading aloud, only while it reads or '
+        'is paused', (tester) async {
+      await pumpShell(tester, controlsVisible: true, sleepTimer: timer);
+      await tester.longPress(find.byTooltip('定時朗讀'));
+      expect(stopTtsCalls, 0, reason: '沒在朗讀時長按不做事');
+
+      for (final (phase, tooltip) in const [
+        (ReaderTtsPhase.reading, '暫停朗讀'),
+        (ReaderTtsPhase.paused, '繼續朗讀'),
+      ]) {
+        await pumpShell(
+          tester,
+          controlsVisible: true,
+          sleepTimer: timer,
+          ttsPhase: phase,
+        );
+        await tester.longPress(find.byTooltip(tooltip));
+        expect(stopTtsCalls, 1, reason: '$phase 長按結束朗讀');
+        expect(timedTtsTaps, 0, reason: '長按不算一次點按');
+      }
     });
   });
 

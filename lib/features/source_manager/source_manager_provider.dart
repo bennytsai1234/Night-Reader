@@ -4,22 +4,26 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
+import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_backups.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/source/source_site.dart';
-import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/source/source_dedupe.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
+import 'package:night_reader/core/network/response_limits.dart';
+import 'package:night_reader/core/network/source_tls.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/sync/source_sync.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:share_plus/share_plus.dart';
 
 import 'ai_repair/repair_runs.dart';
 import 'source_check_job.dart';
+import 'source_share.dart';
 import 'widgets/import_preview_sheet.dart';
 import 'widgets/source_list_skeleton.dart';
 
@@ -108,9 +112,49 @@ class SourceImportService {
     return parseSourcesDetailed(jsonStr).allSources;
   }
 
+  /// 解析匯入的內容，同 Legado `ImportBookSourceViewModel.importSource`：
+  /// 一個物件裡列著 `sourceUrls`（書源檔的網址）時逐一下載，每一份照書源
+  /// 陣列解析後接起來。
   Future<ParsedSourceImportResult> parseSourcesDetailedAsync(
     String jsonStr,
   ) async {
+    final urls = _listedSourceUrls(jsonStr);
+    if (urls == null) return _parseSourcesAsync(jsonStr);
+    final importable = <BookSource>[];
+    final unsupported = <BookSource>[];
+    for (final url in urls) {
+      final parsed = await _parseSourcesAsync(
+        await fetchImportTextFromUrl(url),
+      );
+      importable.addAll(parsed.importableSources);
+      unsupported.addAll(parsed.unsupportedSources);
+    }
+    return ParsedSourceImportResult(
+      importableSources: importable,
+      unsupportedSources: unsupported,
+    );
+  }
+
+  /// `{"sourceUrls": [網址…]}` 裡的網址；不是這種物件時是 null。內容可能很
+  /// 大，先看字樣再解析，書源本身留給背景 isolate 解析。
+  static List<String>? _listedSourceUrls(String jsonStr) {
+    final normalized = normalizeImportJson(jsonStr);
+    if (!normalized.startsWith('{') || !normalized.contains('"sourceUrls"')) {
+      return null;
+    }
+    try {
+      final decoded = jsonDecode(normalized);
+      if (decoded case {'sourceUrls': final List<dynamic> urls}
+          when urls.every((url) => url is String)) {
+        return urls.cast<String>();
+      }
+    } on FormatException {
+      // 交給一般的解析回報格式錯誤。
+    }
+    return null;
+  }
+
+  Future<ParsedSourceImportResult> _parseSourcesAsync(String jsonStr) async {
     final payload = await compute(_parseSourcesPayloadForIsolate, jsonStr);
     List<BookSource> decodeList(String key) {
       final rawList = payload[key] ?? const <Map<String, dynamic>>[];
@@ -147,10 +191,10 @@ class SourceImportService {
     final updatedSources = <BookSource>[];
     final olderSources = <BookSource>[];
     final unchangedSources = <BookSource>[];
-    final existingByUrl = <String, int>{};
-    for (final source in await _dao.getAllPart()) {
-      existingByUrl[source.bookSourceUrl] = source.lastUpdateTime;
-    }
+    final existingByUrl = <String, BookSource>{
+      for (final source in await _dao.getAllPart())
+        source.bookSourceUrl: source,
+    };
 
     // 檔案裡同一個網址有好幾筆：留更新時間最晚的（一樣晚的留後面那筆，同
     // 寫進資料庫時後面蓋前面）。
@@ -163,12 +207,12 @@ class SourceImportService {
     }
 
     for (final s in latest.values) {
-      final existingUpdateTime = existingByUrl[s.bookSourceUrl];
-      if (existingUpdateTime == null) {
+      final existing = existingByUrl[s.bookSourceUrl];
+      if (existing == null) {
         newSources.add(s);
-      } else if (s.lastUpdateTime > existingUpdateTime) {
+      } else if (s.isNewerThan(existing)) {
         updatedSources.add(s);
-      } else if (s.lastUpdateTime < existingUpdateTime) {
+      } else if (s.lastUpdateTime < existing.lastUpdateTime) {
         olderSources.add(s);
       } else {
         unchangedSources.add(s);
@@ -192,16 +236,36 @@ class SourceImportService {
     return (imported: preparedSources.length, merged: merged);
   }
 
+  /// 下載匯入內容。網址結尾是 `#requestWithoutUA` 時拿掉它、下載時不送
+  /// 瀏覽器標識（同 Legado `importSourceUrl`）。
   Future<String> fetchImportTextFromUrl(String url) async {
-    final trimmedUrl = url.trim();
+    var trimmedUrl = url.trim();
+    final withoutUserAgent = trimmedUrl.endsWith(_withoutUserAgentSuffix);
+    if (withoutUserAgent) {
+      trimmedUrl = trimmedUrl.substring(
+        0,
+        trimmedUrl.length - _withoutUserAgentSuffix.length,
+      );
+    }
     final uri = Uri.tryParse(trimmedUrl);
-    if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
       throw FormatException('無效的匯入網址', url);
     }
 
-    final response = await _network.dio.getUri<dynamic>(
+    final dio = withoutUserAgent ? _withoutUserAgentDio() : _network.dio;
+    // 使用者自己給的網址，不是書源發的：區域網路裡架的也抓得到（ADR 0089）。
+    final response = await dio.getUri<dynamic>(
       uri,
-      options: Options(responseType: ResponseType.plain),
+      options: Options(
+        responseType: ResponseType.plain,
+        extra: {
+          ...SourceNetPolicy.anyNetwork.toExtra(),
+          // 匯入檔也是網站回應，照文字上限（#693）。
+          ResponseLimit.extraKey: ResponseLimits.text,
+        },
+      ),
     );
     final statusCode = response.statusCode ?? 0;
     if (statusCode < 200 || statusCode >= 300) {
@@ -209,6 +273,24 @@ class SourceImportService {
     }
     return _importPayloadToText(response.data);
   }
+
+  static const _withoutUserAgentSuffix = '#requestWithoutUA';
+
+  /// 不送瀏覽器標識的連線：書源的連線（[sourceHttpClient]）拿掉預設標識，
+  /// 不經補上標識的攔截器。
+  static Dio _withoutUserAgentDio() =>
+      Dio(
+          BaseOptions(
+            connectTimeout: const Duration(seconds: 15),
+            receiveTimeout: const Duration(seconds: 15),
+          ),
+        )
+        ..httpClientAdapter = LimitedHttpClientAdapter(
+          IOHttpClientAdapter(
+            createHttpClient: () =>
+                sourceHttpClient(allowLocalNetwork: true)..userAgent = null,
+          ),
+        );
 
   Future<List<BookSource>> _prepareImportSources(
     List<BookSource> sources,
@@ -292,7 +374,16 @@ class SourceManagerProvider with ChangeNotifier {
   int _loadGeneration = 0;
   Object? _loadError;
 
+  /// 篩選：固定的項目（「全部」「已啟用」「漫畫」「沒有異常」…）是名稱本身，
+  /// 分組與校驗標記是 [groupFilter]；分組可以和固定項目同名（照 Legado 書源
+  /// 管理的 `group:`）。
   String filterGroup = '全部';
+
+  static const String _groupFilterPrefix = 'group:';
+
+  /// 只列帶 [group] 這個分組或校驗標記的書源。
+  static String groupFilter(String group) =>
+      '$_groupFilterPrefix${group.trim()}';
   String _searchQuery = '';
   int sortMode = 0;
   bool sortDesc = false;
@@ -321,6 +412,15 @@ class SourceManagerProvider with ChangeNotifier {
     return _visibleSourcesCache!;
   }
 
+  /// 停用、啟用一筆會不會改變目前的篩選結果：「已啟用」「已停用」才要重算
+  /// 清單，其他篩選（含「全部」）只看得到同一批書源。
+  bool get _enabledAffectsVisibleSources =>
+      filterGroup == '已啟用' || filterGroup == '已停用';
+
+  /// 同 [_enabledAffectsVisibleSources]，給「啟用發現」「停用發現」篩選。
+  bool get _enabledExploreAffectsVisibleSources =>
+      filterGroup == '已啟用發現' || filterGroup == '已停用發現';
+
   List<BookSource> _computeVisibleSources() {
     var list = List<BookSource>.from(_sources);
 
@@ -332,6 +432,7 @@ class SourceManagerProvider with ChangeNotifier {
             (s) =>
                 s.bookSourceName.toLowerCase().contains(q) ||
                 s.bookSourceUrl.toLowerCase().contains(q) ||
+                (s.bookSourceGroup?.toLowerCase().contains(q) ?? false) ||
                 (s.bookSourceComment?.toLowerCase().contains(q) ?? false),
           )
           .toList();
@@ -341,6 +442,8 @@ class SourceManagerProvider with ChangeNotifier {
       list = list.where((s) => s.enabled).toList();
     } else if (filterGroup == '已停用') {
       list = list.where((s) => !s.enabled).toList();
+    } else if (filterGroup == canLoginFilter) {
+      list = list.where((s) => s.hasLogin).toList();
     } else if (filterGroup == '已啟用發現') {
       list = list.where((s) => s.enabledExplore && s.hasExploreUrl).toList();
     } else if (filterGroup == '已停用發現') {
@@ -355,10 +458,9 @@ class SourceManagerProvider with ChangeNotifier {
       list = list
           .where((s) => _groupLabels(s.bookSourceGroup).isEmpty)
           .toList();
-    } else if (filterGroup != '全部') {
-      list = list
-          .where((s) => _hasGroup(s.bookSourceGroup, filterGroup))
-          .toList();
+    } else if (filterGroup.startsWith(_groupFilterPrefix)) {
+      final group = filterGroup.substring(_groupFilterPrefix.length);
+      list = list.where((s) => _hasGroup(s.bookSourceGroup, group)).toList();
     }
 
     final comparator = _buildComparator();
@@ -398,11 +500,17 @@ class SourceManagerProvider with ChangeNotifier {
   /// 併完過幾次：讀清單時用來看讀的期間有沒有合併跑完。
   int _mergesDone = 0;
 
+  /// 這次合併優先留下的書源（[endEditing] 剛存過的那一個）：使用者剛改的
+  /// 規則不會被同網站的重複書源併掉。清單裡沒有重複書源了就清掉；合併被
+  /// 批次工作擋下時留著，等它們做完重讀再併。
+  String? _preferredKeeperUrl;
+
   Future<int> _merge(List<BookSource> sources) =>
-      _merging = _mergeDuplicates(sources).whenComplete(() {
-        _merging = null;
-        _mergesDone++;
-      });
+      _merging = _mergeDuplicates(sources, preferredUrl: _preferredKeeperUrl)
+          .whenComplete(() {
+            _merging = null;
+            _mergesDone++;
+          });
 
   /// 最新一次讀清單收尾時的序號；和 [_loadGeneration] 不同就是最新一次還在讀。
   int _settledGeneration = 0;
@@ -418,7 +526,7 @@ class SourceManagerProvider with ChangeNotifier {
   }
 
   /// 讀清單時能不能併重複書源：書源管理自己在改書源（匯入、批次作業、
-  /// 校驗、有一列在改）時不併，做完重讀時再併。
+  /// 校驗、有一列在改、編輯頁開著）時不併，做完重讀時再併。
   bool get _canMerge =>
       switch (_work) {
         _ListWork.opening || _ListWork.idle || _ListWork.reloading => true,
@@ -426,7 +534,8 @@ class SourceManagerProvider with ChangeNotifier {
       } &&
       _merging == null &&
       !checkService.isChecking &&
-      _pendingSourceMutations.isEmpty;
+      _pendingSourceMutations.isEmpty &&
+      _editingUrls.isEmpty;
 
   /// 整份清單忙著：選單、多選工具列、分組管理灰掉，不能開始批次作業與匯入。
   bool get isMutationBusy =>
@@ -535,11 +644,17 @@ class SourceManagerProvider with ChangeNotifier {
       _pendingSourceMutations.contains(url);
   final Set<String> _selectedUrls = {};
   Set<String> get selectedUrls => Set<String>.unmodifiable(_selectedUrls);
+  int get selectedSourceCount => _selectedUrls.length;
+  bool isSourceSelected(String url) => _selectedUrls.contains(url);
   List<String> _allGroups = [];
   List<String> get allGroups => List<String>.unmodifiable(_allGroups);
 
   /// 篩選「沒有異常」：校驗沒有標上「異常」的書源（含還沒校驗過的）。
   static const String noAbnormalFilter = '沒有異常';
+
+  /// 篩選「可以登入」：有登入網址的書源（同 Legado `flowLogin`）。不叫
+  /// 「需要登入」，那是校驗標記的名字。
+  static const String canLoginFilter = '可以登入';
 
   /// 帶「異常」標記的書源網址（修復異常書源修的就是這些）。
   List<String> get abnormalSourceUrls => [
@@ -588,11 +703,15 @@ class SourceManagerProvider with ChangeNotifier {
     CheckSourceService? sourceCheckService,
     RepairRuns? repairRuns,
     PausedSourceCheck? pausedCheck,
-    Future<int> Function(List<BookSource> sources)? mergeDuplicates,
+    Future<int> Function(List<BookSource> sources, {String? preferredUrl})?
+    mergeDuplicates,
   }) : _importService = importService ?? SourceImportService(),
        _mergeDuplicates =
            mergeDuplicates ??
-           ((sources) => mergeDuplicateSources(sources: sources)),
+           ((sources, {preferredUrl}) => mergeDuplicateSources(
+             sources: sources,
+             preferredUrl: preferredUrl,
+           )),
        checkService = sourceCheckService ?? getIt<CheckSourceService>(),
        _repairRuns = repairRuns ?? RepairRuns.instance,
        pausedCheck = pausedCheck ?? PausedSourceCheck.instance,
@@ -602,6 +721,7 @@ class SourceManagerProvider with ChangeNotifier {
     checkService.addListener(_handleCheckServiceChanged);
     _repairRuns.addListener(_handleRepairRunsChanged);
     this.pausedCheck.addListener(notifyListeners);
+    BackgroundWork.instance.addListener(_handleSlotChanged);
     unawaited(
       entrance.then((_) {
         if (_disposed) return;
@@ -619,7 +739,8 @@ class SourceManagerProvider with ChangeNotifier {
 
   /// 暫停中的校驗（ADR 0058）：校驗膠囊照它顯示已暫停。
   final PausedSourceCheck pausedCheck;
-  final Future<int> Function(List<BookSource> sources) _mergeDuplicates;
+  final Future<int> Function(List<BookSource> sources, {String? preferredUrl})
+  _mergeDuplicates;
 
   /// 讀清單時併掉了重複書源（ADR 0062）：每併一次加一，頁面聽它從底部提示
   /// 「已合併 [lastMergedDuplicates] 個同網站重複的書源」。
@@ -696,6 +817,7 @@ class SourceManagerProvider with ChangeNotifier {
     checkService.removeListener(_handleCheckServiceChanged);
     _repairRuns.removeListener(_handleRepairRunsChanged);
     pausedCheck.removeListener(notifyListeners);
+    BackgroundWork.instance.removeListener(_handleSlotChanged);
     if (_listeningSync) SourceSync.applied.removeListener(_handleSourcesSynced);
     duplicatesMerged.dispose();
     super.dispose();
@@ -752,6 +874,12 @@ class SourceManagerProvider with ChangeNotifier {
         }
       }
       _sources = loadedSources;
+      // 剛存過的書源只在有重複書源等著併時優先留下；沒有了就不再影響之後
+      // 的合併。
+      if (_preferredKeeperUrl != null &&
+          duplicateSourceGroups(loadedSources).isEmpty) {
+        _preferredKeeperUrl = null;
+      }
       checkService.forgetOutdatedProgress(loadedSources);
       _rememberCount(loadedSources.length);
       _selectedUrls.retainAll(
@@ -803,6 +931,48 @@ class SourceManagerProvider with ChangeNotifier {
 
   /// 獲取完整書源 (用於編輯或除錯)
   Future<BookSource?> getFullSource(String url) => _dao.getByUrl(url);
+
+  /// 編輯頁開著的書源：開著時不併重複書源（[_canMerge]）。存過的這一個在
+  /// 關閉編輯頁時優先留下（[_preferredKeeperUrl]），剛改的規則不會被併掉。
+  final Set<String> _editingUrls = {};
+
+  /// 打開 [url] 的編輯頁前呼叫，傳回要編輯的完整書源；編輯頁關掉後呼叫
+  /// [endEditing]。正在併重複書源時等它併完（ADR 0062），被併掉的傳回
+  /// null，不開。
+  Future<BookSource?> beginEditing(String url) async {
+    for (var merging = _merging; merging != null; merging = _merging) {
+      await merging.then<void>((_) {}, onError: (Object _) {});
+      if (_disposed) return null;
+    }
+    _editingUrls.add(url);
+    try {
+      final full = await _dao.getByUrl(url);
+      if (full == null) _editingUrls.remove(url);
+      return full;
+    } catch (_) {
+      _editingUrls.remove(url);
+      rethrow;
+    }
+  }
+
+  /// [url] 的編輯頁關掉了：存過（[changed]）或開著的期間有重複書源沒併，
+  /// 重讀清單（照常併）。剛存過的那一個這次合併優先留下，規則不會隨它被
+  /// 併掉。
+  /// [savedUrl] 是存下的網址（編輯時改了網址就是新的），合併這次優先留它。
+  Future<void> endEditing(
+    String url, {
+    required bool changed,
+    String? savedUrl,
+  }) async {
+    _editingUrls.remove(url);
+    if (_disposed) return;
+    if (!changed &&
+        (_editingUrls.isNotEmpty || duplicateSourceGroups(_sources).isEmpty)) {
+      return;
+    }
+    if (changed) _preferredKeeperUrl = savedUrl ?? url;
+    await loadSources();
+  }
 
   void _updateGroups() {
     final groupSet = <String>{};
@@ -912,6 +1082,12 @@ class SourceManagerProvider with ChangeNotifier {
     clearSelection();
   }
 
+  /// 別件背景工作（AI 找書、自動換源…）佔住或空出位置：暫停中校驗的「繼續」
+  /// 跟著灰掉或亮起來。
+  void _handleSlotChanged() {
+    if (pausedCheck.isPaused) notifyListeners();
+  }
+
   /// 暫停中的校驗按了繼續：沒有別的背景工作在跑才接著校驗剩下的。
   bool get canResumeSourceCheck =>
       pausedCheck.isPaused && backgroundWorkIdle() && !isMutationBusy;
@@ -947,7 +1123,9 @@ class SourceManagerProvider with ChangeNotifier {
       final currentIndex = _sources.indexWhere((s) => s.bookSourceUrl == url);
       if (currentIndex >= 0) {
         _sources[currentIndex].enabled = nextEnabled;
-        _refreshVisibleSources();
+        _refreshVisibleSources(
+          affectsVisibility: _enabledAffectsVisibleSources,
+        );
       }
     } finally {
       _endSourceMutation(url);
@@ -964,7 +1142,9 @@ class SourceManagerProvider with ChangeNotifier {
       final currentIndex = _sources.indexWhere((s) => s.bookSourceUrl == url);
       if (currentIndex >= 0) {
         _sources[currentIndex].enabledExplore = nextEnabledExplore;
-        _refreshVisibleSources();
+        _refreshVisibleSources(
+          affectsVisibility: _enabledExploreAffectsVisibleSources,
+        );
       }
     } finally {
       _endSourceMutation(url);
@@ -1006,7 +1186,7 @@ class SourceManagerProvider with ChangeNotifier {
           source.enabled = enabled;
         }
       }
-      _refreshVisibleSources();
+      _refreshVisibleSources(affectsVisibility: _enabledAffectsVisibleSources);
     } finally {
       _endBatchOperation();
     }
@@ -1023,7 +1203,9 @@ class SourceManagerProvider with ChangeNotifier {
           source.enabledExplore = enabled;
         }
       }
-      _refreshVisibleSources();
+      _refreshVisibleSources(
+        affectsVisibility: _enabledExploreAffectsVisibleSources,
+      );
     } finally {
       _endBatchOperation();
     }
@@ -1137,32 +1319,7 @@ class SourceManagerProvider with ChangeNotifier {
     }
 
     if (sources.isEmpty) return;
-    await _shareSourceObjects(sources, fileName: fileName);
-  }
-
-  Future<void> _shareSourceObjects(
-    List<BookSource> sources, {
-    String fileName = 'sources',
-  }) async {
-    final jsonStr = jsonEncode(sources.map((s) => s.toJson()).toList());
-    final baseName = _sanitizeExportBaseName(fileName);
-    final file = await AppStoragePaths.shareExportFile('$baseName.json');
-    await file.writeAsString(jsonStr);
-    await SharePlus.instance.share(
-      ShareParams(files: [XFile(file.path)], text: '分享夜讀書源 ($baseName.json)'),
-    );
-  }
-
-  static String _sanitizeExportBaseName(String fileName) {
-    var baseName = fileName
-        .replaceAll(RegExp(r'\.(legado|json)$', caseSensitive: false), '')
-        .trim()
-        .replaceAll(RegExp(r'[\x00-\x1F\x7F\\/:*?"<>|]'), '_')
-        .trim();
-    if (baseName.isEmpty || baseName == '.' || baseName == '..') {
-      baseName = 'source';
-    }
-    return baseName;
+    await shareBookSources(sources, fileName: fileName);
   }
 
   /// 批量分享目前選中的書源
@@ -1186,16 +1343,14 @@ class SourceManagerProvider with ChangeNotifier {
       final full = await _dao.getByUrl(url);
       if (full != null) selectedFullSources.add(full);
     }
-    final json = jsonEncode(
-      selectedFullSources.map((s) => s.toJson()).toList(),
-    );
+    final json = encodeBookSources(selectedFullSources);
     // Android Binder IPC 上限約 1 MB；超過時改走檔案分享。
     const clipboardSafeBytes = 512 * 1024;
     if (_shouldShareExportPayload(json, limitBytes: clipboardSafeBytes)) {
       final fileName = selectedFullSources.length == 1
           ? selectedFullSources.first.bookSourceName
           : 'export_${selectedFullSources.length}_sources';
-      await _shareSourceObjects(selectedFullSources, fileName: fileName);
+      await shareBookSources(selectedFullSources, fileName: fileName);
       return false; // false = 已改走分享，非剪貼簿
     }
     await Clipboard.setData(ClipboardData(text: json));
@@ -1236,8 +1391,8 @@ class SourceManagerProvider with ChangeNotifier {
     if (!_beginBatchOperation()) return;
     try {
       await _dao.renameGroup(normalizedOldName, normalizedNewName);
-      if (filterGroup == normalizedOldName) {
-        filterGroup = normalizedNewName;
+      if (filterGroup == groupFilter(normalizedOldName)) {
+        filterGroup = groupFilter(normalizedNewName);
       }
       await loadSources();
     } finally {
@@ -1249,28 +1404,37 @@ class SourceManagerProvider with ChangeNotifier {
     if (!_beginBatchOperation()) return;
     try {
       await _dao.removeGroupLabel(name);
-      if (filterGroup == name) filterGroup = '全部';
+      if (filterGroup == groupFilter(name)) filterGroup = '全部';
       await loadSources();
     } finally {
       _endBatchOperation();
     }
   }
 
+  /// 開始新的一次校驗：先佔住背景工作的位置，佔不到（按下去之後別件剛好
+  /// 開始）就不做，暫停中的那次與勾選照舊；佔到了才存設定、結束暫停中的那次
+  /// （做完的那些不再接著校驗）。傳回校驗有沒有跑。
+  Future<bool> _checkAnew(List<String> urls, SourceCheckConfig? config) async {
+    final job = SourceCheckJob.of(checkService, SourceCheckPlan(urls));
+    if (!job.reserve()) return false;
+    try {
+      if (config != null) await checkService.updateConfig(config);
+      await pausedCheck.end();
+      await job.run();
+      return true;
+    } finally {
+      job.release();
+    }
+  }
+
   Future<void> checkSelectedSources({SourceCheckConfig? config}) async {
     final selectedUrls = Set<String>.from(_selectedUrls);
     if (selectedUrls.isEmpty || !_beginBatchOperation()) return;
+    var checked = false;
     try {
-      if (config != null) {
-        await checkService.updateConfig(config);
-      }
-      // 開始新的一次：暫停中的那次結束，做完的那些不再接著校驗。
-      await pausedCheck.end();
-      await SourceCheckJob.of(
-        checkService,
-        SourceCheckPlan(selectedUrls.toList(growable: false)),
-      ).run();
+      checked = await _checkAnew(selectedUrls.toList(growable: false), config);
     } finally {
-      _selectedUrls.removeAll(selectedUrls);
+      if (checked) _selectedUrls.removeAll(selectedUrls);
       _endBatchOperation();
     }
   }
@@ -1384,14 +1548,11 @@ class SourceManagerProvider with ChangeNotifier {
     final urls = _sources.map((s) => s.bookSourceUrl).toList();
     if (urls.isEmpty || !_beginBatchOperation()) return;
     final selectedAtStart = Set<String>.from(_selectedUrls);
+    var checked = false;
     try {
-      if (config != null) {
-        await checkService.updateConfig(config);
-      }
-      await pausedCheck.end();
-      await SourceCheckJob.of(checkService, SourceCheckPlan(urls)).run();
+      checked = await _checkAnew(urls, config);
     } finally {
-      _selectedUrls.removeAll(selectedAtStart);
+      if (checked) _selectedUrls.removeAll(selectedAtStart);
       _endBatchOperation();
     }
   }
@@ -1482,8 +1643,11 @@ class SourceManagerProvider with ChangeNotifier {
     _visibleSourcesCache = null;
   }
 
-  void _refreshVisibleSources() {
-    _markVisibleSourcesDirty();
+  /// 一列改了只通知那一列（[notifyListeners]）：清單快取只在篩選結果真的
+  /// 跟著變時才失效重算（例如「已啟用」「已停用」）。「全部」篩選下停用
+  /// 一筆不動清單，那一列自己聽 `enabled` 重建。
+  void _refreshVisibleSources({bool affectsVisibility = false}) {
+    if (affectsVisibility) _markVisibleSourcesDirty();
     notifyListeners();
   }
 
@@ -1543,7 +1707,7 @@ class SourceManagerProvider with ChangeNotifier {
             a.bookSourceUrl.compareTo(b.bookSourceUrl) * multiplier;
       case 4:
         return (a, b) =>
-            a.lastUpdateTime.compareTo(b.lastUpdateTime) * multiplier;
+            b.lastUpdateTime.compareTo(a.lastUpdateTime) * multiplier;
       default:
         return (a, b) => a.customOrder.compareTo(b.customOrder) * multiplier;
     }

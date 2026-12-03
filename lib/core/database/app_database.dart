@@ -6,6 +6,7 @@ import 'package:drift/isolate.dart';
 import 'package:drift/native.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:uuid/uuid.dart';
 
 import 'tables/app_tables.dart';
 import '../engine/book/book_help.dart';
@@ -15,6 +16,7 @@ import '../models/book/book.dart';
 import '../models/book/book_chapter.dart';
 import '../models/replace_rule.dart';
 import '../models/source/book_source.dart';
+import '../models/source/source_cache_keys.dart';
 import '../models/book/book_group.dart';
 import '../models/reading/bookmark.dart';
 import '../models/reading/highlight.dart';
@@ -117,7 +119,7 @@ class AppDatabase extends _$AppDatabase {
   static final Completer<String?> _sharedFile = Completer<String?>();
 
   @override
-  int get schemaVersion => 21;
+  int get schemaVersion => 24;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -246,6 +248,21 @@ class AppDatabase extends _$AppDatabase {
           await customStatement('DROP TABLE IF EXISTS $table');
         }
       }
+      if (from < 22) {
+        // 書籤與標註記下章節序號時目錄的方向（反轉目錄，ADR 0085）；舊的留空，
+        // 當成和書現在一樣。
+        await _addColumnIfMissing(m, bookmarks, bookmarks.tocReversed);
+        await _addColumnIfMissing(m, highlights, highlights.tocReversed);
+      }
+      if (from < 23) {
+        await moveSourceDataOutOfJsCache();
+      }
+      if (from < 24) {
+        // 分組的識別碼（ADR 0039 的多台同步用；分組本身還不同步）：讀者自己
+        // 建的分組各發一個，Legado 的固定分組不發。
+        await _addColumnIfMissing(m, bookGroups, bookGroups.syncId);
+        await _fillBookGroupSyncIds();
+      }
     },
     beforeOpen: (_) async {
       if (_separateConnection) return;
@@ -268,6 +285,31 @@ class AppDatabase extends _$AppDatabase {
       return;
     }
     await m.addColumn(table, column);
+  }
+
+  /// 升級到 schema 24：讀者自己的分組各補一個識別碼（Legado 的固定分組是
+  /// 負數編號，最高位那組除外，不補）。舊版程式開過新版資料庫會把版號標回
+  /// 23、欄位還在：已經有識別碼的不覆寫，只補沒有的，再跑一次不會出錯。
+  Future<void> _fillBookGroupSyncIds() async {
+    final table = await customSelect(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' "
+      "AND name = 'book_groups'",
+    ).get();
+    if (table.isEmpty) return;
+    final columns = await customSelect('PRAGMA table_info(book_groups)').get();
+    if (!columns.any((row) => row.read<String>('name') == 'syncId')) return;
+    final rows = await customSelect(
+      'SELECT groupId FROM book_groups '
+      'WHERE (groupId > 0 OR groupId = ?) '
+      "AND (syncId IS NULL OR syncId = '')",
+      variables: [Variable<int>(BookGroup.idHighestBit)],
+    ).get();
+    for (final row in rows) {
+      await customStatement(
+        'UPDATE book_groups SET syncId = ? WHERE groupId = ?',
+        [const Uuid().v4(), row.read<int>('groupId')],
+      );
+    }
   }
 
   /// 書、書籤與標註的作者拿掉開頭的「作者：」（[BookHelp.stripAuthorLabel]），
@@ -307,6 +349,52 @@ class AppDatabase extends _$AppDatabase {
       }
     }
     return changed;
+  }
+
+  /// 快取裡書源的登入資訊、登入標頭、書源變數、規則變數與 jsLib 搬到規則
+  /// JS 的 `cache.*` 碰不到的鍵（[SourceCacheKeys]，ADR 0089），傳回搬了
+  /// 幾筆。以前和 `cache.*` 放在一起，一個書源的程式讀得到、改得了別的書源
+  /// 的這些資料。書源程式自己存的 `v_token` 這類鍵不搬，照常讀得到。
+  Future<int> moveSourceDataOutOfJsCache() async {
+    final tables = {
+      for (final row in await customSelect(
+        "SELECT name FROM sqlite_master WHERE type = 'table' "
+        "AND name IN ('cache_table', 'book_sources')",
+      ).get())
+        row.read<String>('name'),
+    };
+    // 只建了部分舊表的測試資料庫沒有這張表。
+    if (!tables.contains('cache_table')) return 0;
+    final sourceKeys = tables.contains('book_sources')
+        ? [
+            for (final row in await customSelect(
+              'SELECT bookSourceUrl FROM book_sources',
+            ).get())
+              row.read<String>('bookSourceUrl'),
+          ]
+        : const <String>[];
+    // 先用 SQL 挑出可能是的，不必整張表讀出來。
+    final rows = await customSelect(
+      'SELECT "key" FROM cache_table WHERE '
+      "substr(\"key\", 1, 9) = 'userInfo_' OR "
+      "substr(\"key\", 1, 12) = 'loginHeader_' OR "
+      "substr(\"key\", 1, 15) = 'sourceVariable_' OR "
+      "substr(\"key\", 1, 2) = 'v_' OR "
+      "substr(\"key\", 1, 6) = 'jsLib_'",
+    ).get();
+    var moved = 0;
+    for (final row in rows) {
+      final key = row.read<String>('key');
+      if (!SourceCacheKeys.isLegacyProtected(key, sourceKeys: sourceKeys)) {
+        continue;
+      }
+      await customStatement(
+        'UPDATE OR REPLACE cache_table SET "key" = ? WHERE "key" = ?',
+        [SourceCacheKeys.protect(key), key],
+      );
+      moved++;
+    }
+    return moved;
   }
 
   /// 照現在的分類整理已存的書源：從 schema 14 以前升上來的照匯入的方式

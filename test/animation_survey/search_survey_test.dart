@@ -52,6 +52,7 @@ SearchProvider? _search() {
 }
 
 void main() {
+  surveyTimeout();
   setUpAll(loadScreenshotFonts);
 
   testWidgets('survey: search', (tester) async {

@@ -1,5 +1,4 @@
 import 'dart:collection';
-import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:logger/logger.dart';
@@ -14,15 +13,12 @@ class AppLog {
   static final _logs = Queue<LogEntry>();
   static const int _maxLogs = 100;
 
-  static final _toastController = StreamController<String>.broadcast();
-
-  /// 設定後紀錄改交給它，不在這個 isolate 記：書源 isolate 把紀錄與提示
-  /// 送回主 isolate，畫面才收得到提示。
+  /// 設定後紀錄改交給它，不在這個 isolate 記：書源 isolate 把紀錄送回主
+  /// isolate，App 日誌才看得到。
   static void Function(
     String message,
     Object? error,
     StackTrace? stackTrace,
-    bool toast,
     bool isError,
   )?
   delegate;
@@ -33,12 +29,11 @@ class AppLog {
     String message, {
     Object? error,
     StackTrace? stackTrace,
-    bool toast = false,
     bool isError = false,
   }) {
     final delegate = AppLog.delegate;
     if (delegate != null) {
-      delegate(message, error, stackTrace, toast, isError);
+      delegate(message, error, stackTrace, isError);
       return;
     }
     if (_logs.length >= _maxLogs) {
@@ -72,30 +67,13 @@ class AppLog {
         print('>>> [AppLog] $message ${error ?? ""}');
       }
     }
-
-    if (toast) {
-      _toastController.add(message);
-    }
   }
 
-  static void i(String message, {bool toast = false}) =>
-      put(message, toast: toast);
-  static void d(String message, {bool toast = false}) =>
-      put(message, toast: toast);
-  static void w(String message, {bool toast = false}) =>
-      put(message, toast: toast);
-  static void e(
-    String message, {
-    Object? error,
-    StackTrace? stackTrace,
-    bool toast = false,
-  }) => put(
-    message,
-    error: error,
-    stackTrace: stackTrace,
-    toast: toast,
-    isError: true,
-  );
+  static void i(String message) => put(message);
+  static void d(String message) => put(message);
+  static void w(String message) => put(message);
+  static void e(String message, {Object? error, StackTrace? stackTrace}) =>
+      put(message, error: error, stackTrace: stackTrace, isError: true);
 }
 
 class LogEntry {

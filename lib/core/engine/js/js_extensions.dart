@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:flutter/foundation.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:json_path/json_path.dart';
@@ -12,10 +13,13 @@ import 'package:night_reader/core/engine/rule_data_fields.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/source/base_source.dart';
 import 'package:night_reader/core/models/source/rule_data_interface.dart';
+import 'package:night_reader/core/models/source/source_cache_keys.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 
 import 'js_extensions_base.dart';
+import 'rule_js_budget.dart';
 import 'extensions/js_blocking_tasks.dart';
 import 'extensions/js_network_extensions.dart';
 import 'extensions/js_crypto_extensions.dart';
@@ -30,7 +34,9 @@ import 'extensions/js_url_extensions.dart';
 
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
+import 'package:night_reader/core/utils/cache_manager.dart';
 import 'package:night_reader/core/utils/html_formatter.dart';
 
 export 'js_extensions_base.dart';
@@ -80,15 +86,10 @@ class JsExtensions extends JsExtensionsBase {
           try {
             ruleContext.put(key, stringValue);
           } catch (_) {
-            JsExtensionsBase.sharedScope[key] = stringValue;
+            sharedScopeOfSource[key] = stringValue;
           }
         } else {
-          JsExtensionsBase.sharedScope[key] = stringValue;
-        }
-        if (source != null) {
-          final scopedKey = source!.ruleVariableCacheKey(key);
-          cacheManager.putMemory(scopedKey, stringValue);
-          unawaited(cacheManager.put(scopedKey, stringValue));
+          sharedScopeOfSource[key] = stringValue;
         }
       }
       return null;
@@ -107,10 +108,10 @@ class JsExtensions extends JsExtensionsBase {
         final scopedKey = source!.ruleVariableCacheKey(key);
         final cached = cacheManager.getFromMemory(scopedKey);
         if (cached != null && cached.toString().isNotEmpty) {
-          return cached.toString();
+          return _read(cached.toString())!;
         }
       }
-      final value = JsExtensionsBase.sharedScope[key];
+      final value = sharedScopeOfSource[key];
       return value == null ? '' : value.toString();
     });
     // java.getString(rule[, mContent, isUrl])、getString(rule, unescape)、
@@ -171,7 +172,10 @@ class JsExtensions extends JsExtensionsBase {
           final nextBaseUrl = payload.length > 1
               ? payload[1]?.toString()
               : null;
-          ruleContext.setContent(payload[0], baseUrl: nextBaseUrl);
+          ruleContext.setContent(
+            _fromJsRuleValue(payload[0]),
+            baseUrl: nextBaseUrl,
+          );
         } catch (_) {}
       }
       return null;
@@ -256,8 +260,10 @@ class JsExtensions extends JsExtensionsBase {
     // ─── 寫入（JS 不讀回傳值） ─────────────────────────────────
     // 記憶體當下就寫好，之後讀得到；資料庫在背景寫，記在 [pendingWrites]，
     // 要確定寫完的地方用 [settleWrites] 等。
+    // AI 試跑時（ADR 0054）規則只改、清得到原本就用到的網站的 Cookie
+    // （[_offLimits]），別的網站的不動。
     runtime.onMessage('setCookie', (args) {
-      if (args is List && args.length >= 2) {
+      if (args is List && args.length >= 2 && !_offLimits('${args[0]}')) {
         _track(CookieStore().setCookie(args[0].toString(), args[1].toString()));
       }
       return null;
@@ -266,12 +272,22 @@ class JsExtensions extends JsExtensionsBase {
     // 才往下：2026-11-13 手机小说每次搜尋前清掉網站寫的搜尋間隔 Cookie，原本
     // 清不到，被擋 120 秒。要等，所以走 onBlocking（停止時的錯誤照 JS 錯誤丟）。
     onBlocking('removeCookie', (url) {
+      if (_offLimits('$url')) return null;
       _track(CookieStore().removeCookie('$url'));
       BlockingCall.run(cookieJarDelete('$url'));
       return null;
     });
+    // 清掉夜讀存的所有網站的 Cookie；試跑時只清原本就用到的網站的。
     runtime.onMessage('clearCookies', (_) {
-      _track(CookieStore().clearAll());
+      final trial = _trial;
+      if (trial == null) {
+        _track(CookieStore().clearAll());
+      } else {
+        for (final site in {...trial.sites.domains, ...trial.sites.hosts}) {
+          final host = site.contains(':') ? '[$site]' : site;
+          _track(CookieStore().removeCookie('http://$host'));
+        }
+      }
       return null;
     });
     runtime.onMessage(
@@ -285,6 +301,8 @@ class JsExtensions extends JsExtensionsBase {
           key.toString(): value.toString(),
       }),
     );
+    // cache.*：規則 JS 的鍵和書源的登入資料、變數分開放
+    // （[SourceCacheKeys.ofJs]），讀寫不到任何書源的那些資料。
     runtime.onMessage('putCache', (args) {
       if (args is List && args.length >= 2) {
         final saveTime = args.length > 2
@@ -292,7 +310,7 @@ class JsExtensions extends JsExtensionsBase {
             : 0;
         _track(
           cacheManager.put(
-            args[0].toString(),
+            SourceCacheKeys.ofJs(args[0].toString()),
             args[1].toString(),
             saveTimeSeconds: saveTime,
           ),
@@ -301,7 +319,7 @@ class JsExtensions extends JsExtensionsBase {
       return null;
     });
     runtime.onMessage('deleteCache', (args) {
-      _track(cacheManager.delete(args.toString()));
+      _track(cacheManager.delete(SourceCacheKeys.ofJs(args.toString())));
       return null;
     });
     // cache.putMemory／getFromMemory／deleteMemory：只在記憶體，App 關掉就
@@ -309,7 +327,7 @@ class JsExtensions extends JsExtensionsBase {
     runtime.onMessage('cachePutMemory', (args) {
       if (args is List && args.isNotEmpty) {
         cacheManager.putMemory(
-          args[0].toString(),
+          SourceCacheKeys.ofJs(args[0].toString()),
           args.length > 1 ? args[1] : null,
         );
       }
@@ -317,10 +335,10 @@ class JsExtensions extends JsExtensionsBase {
     });
     runtime.onMessage(
       'cacheGetMemory',
-      (args) => cacheManager.getFromMemory(args.toString()),
+      (args) => cacheManager.getFromMemory(SourceCacheKeys.ofJs('$args')),
     );
     runtime.onMessage('cacheDeleteMemory', (args) {
-      cacheManager.deleteMemory(args.toString());
+      cacheManager.deleteMemory(SourceCacheKeys.ofJs(args.toString()));
       return null;
     });
     // java.htmlFormat：HTML 轉文字、保留圖片。
@@ -342,9 +360,11 @@ class JsExtensions extends JsExtensionsBase {
         return null;
       }
       if (!uri.hasScheme) return null;
+      // java.net.URL 的 host 是 IPv6 時帶著方括號，`Uri.host` 拿掉了。
+      final host = uri.host.contains(':') ? '[${uri.host}]' : uri.host;
       final origin = uri.hasPort
-          ? '${uri.scheme}://${uri.host}:${uri.port}'
-          : '${uri.scheme}://${uri.host}';
+          ? '${uri.scheme}://$host:${uri.port}'
+          : '${uri.scheme}://$host';
       Map<String, String>? params;
       if (uri.hasQuery) {
         params = {};
@@ -355,7 +375,7 @@ class JsExtensions extends JsExtensionsBase {
         }
       }
       return {
-        'host': uri.host,
+        'host': host,
         'origin': origin,
         'pathname': uri.path,
         'searchParams': params,
@@ -370,11 +390,18 @@ class JsExtensions extends JsExtensionsBase {
     });
     // Thread.sleep／LockSupport.parkNanos：這條書源 isolate 停住，同 Java。
     // 只有書源 isolate 停得起；畫面那條 isolate 不能停（ADR 0034），丟錯誤
-    // 讓規則 JS 接到，和其他要等的呼叫一樣。
+    // 讓規則 JS 接到，和其他要等的呼叫一樣。在規則裡時最多睡到規則的時間
+    // 用完（[RuleJsBudget.sleep]）。
     onBlocking('_sleep', (args) {
       if (!BlockingCall.available) throw const BlockingCallUnavailable();
       final ms = args is num ? args.toInt() : int.tryParse('$args') ?? 0;
-      if (ms > 0) sleep(Duration(milliseconds: ms));
+      final duration = Duration(milliseconds: ms);
+      final budget = RuleJsBudget.current;
+      if (budget != null) {
+        budget.sleep(duration);
+      } else if (ms > 0) {
+        sleep(duration);
+      }
       return null;
     });
     // com.jayway.jsonpath.JsonPath.read(json, path)：確定的路徑傳回那個值，
@@ -421,11 +448,17 @@ class JsExtensions extends JsExtensionsBase {
     runtime.onMessage('sourceGetHeaderMap', (args) {
       if (source == null) return <String, String>{};
       final includeLoginHeader = args is bool ? args : true;
-      return source!.getHeaderMapSync(hasLoginHeader: includeLoginHeader);
+      if (includeLoginHeader && _trial != null && source!.hasLogin) {
+        _read(cached(source!.loginHeaderCacheKey));
+      }
+      return AnalyzeUrl.sourceHeaders(
+        source!,
+        loginHeaders: includeLoginHeader,
+      );
     });
 
     // ─── 要等的：快取、Cookie、書源變數（讀資料庫與檔案） ─────────
-    onBlocking('getCache', (key) => cached('$key'));
+    onBlocking('getCache', (key) => cached(SourceCacheKeys.ofJs('$key')));
 
     onBlocking('cacheTextFile', (payload) {
       final url = payload is List && payload.isNotEmpty
@@ -435,7 +468,7 @@ class JsExtensions extends JsExtensionsBase {
           ? int.tryParse(payload[1].toString()) ?? 0
           : 0;
       return BlockingCall.run(
-        cachedText(url, saveTime, cookieJar: source?.enabledCookieJar == true),
+        cachedText(url, AnalyzeUrl(url, source: source), saveTime),
       );
     });
 
@@ -444,7 +477,7 @@ class JsExtensions extends JsExtensionsBase {
       // 網址抓回來存著；其他是快取資料夾裡的相對路徑（同 Legado）。
       final content = path.startsWith('http')
           ? BlockingCall.run(
-              cachedText(path, 0, cookieJar: source?.enabledCookieJar == true),
+              cachedText(path, AnalyzeUrl(path, source: source), 0),
             ) as String
           : readCacheText(path);
       if (content.trim().isEmpty) {
@@ -457,7 +490,7 @@ class JsExtensions extends JsExtensionsBase {
 
     onBlocking('sourceGet', (key) {
       if (source == null) return '';
-      return cached(source!.ruleVariableCacheKey(key)) ?? '';
+      return _read(cached(source!.ruleVariableCacheKey(key))) ?? '';
     });
 
     // 沒存過時是 null（同 Legado 的 `String?`）：書源常寫
@@ -465,17 +498,17 @@ class JsExtensions extends JsExtensionsBase {
     // 走，空字串會丟出語法錯誤。書源變數與 `source.get` 沒有時才是空字串。
     onBlocking('sourceGetLoginInfo', (_) {
       if (source == null) return null;
-      return cached(source!.loginInfoCacheKey);
+      return _read(cached(source!.loginInfoCacheKey));
     });
 
     onBlocking('sourceGetLoginHeader', (_) {
       if (source == null) return null;
-      return cached(source!.loginHeaderCacheKey);
+      return _read(cached(source!.loginHeaderCacheKey));
     });
 
     onBlocking('sourceGetVariable', (_) {
       if (source == null) return '';
-      return cached(source!.variableCacheKey) ?? '';
+      return _read(cached(source!.variableCacheKey)) ?? '';
     });
 
     onBlocking('cookieGet', (url) => siteCookie('$url'));
@@ -490,18 +523,71 @@ class JsExtensions extends JsExtensionsBase {
       cacheManager.getMemoryText(key) ??
       BlockingCall.run(cacheRead(key)) as String?;
 
+  /// 規則（`@put`）存進書源的變數 [key]，和規則 JS 的 `source.put` 同一份
+  /// （Legado `BaseSource.put`）。記憶體馬上有，資料庫的寫入照 [pendingWrites]。
+  static void putSourceRuleVariable(
+    BaseSource source,
+    String key,
+    String value,
+  ) => _track(CacheManager().put(source.ruleVariableCacheKey(key), value));
+
+  /// 規則（`@get`）讀書源的變數 [key]（Legado `BaseSource.get`）：先看記憶體，
+  /// 在書源 isolate 裡再讀資料庫；都沒有時是空的。
+  static String sourceRuleVariable(BaseSource source, String key) {
+    final cacheKey = source.ruleVariableCacheKey(key);
+    final inMemory = CacheManager().getMemoryText(cacheKey);
+    if (inMemory != null) return _read(inMemory)!;
+    try {
+      return _read(BlockingCall.run(cacheRead(cacheKey)) as String?) ?? '';
+    } on BlockingCallUnavailable {
+      return '';
+    }
+  }
+
   /// [url] 的站點 Cookie，和 [cached] 一樣先看記憶體。
   /// 規則寫的與網站寫的 Cookie 合起來（[cookieRead]）：Cookie 罐在主 isolate，
-  /// 每次都等網路 isolate 讀。
-  String siteCookie(String url) => BlockingCall.run(cookieRead(url)) as String;
+  /// 每次都等網路 isolate 讀。AI 試跑時原本沒用到的網站的讀不到（空的），
+  /// 讀到的算讀過登入資料（[_read]）。
+  String siteCookie(String url) {
+    if (_offLimits(url)) return '';
+    return _read(BlockingCall.run(cookieRead(url)) as String)!;
+  }
+
+  /// AI 試跑的邊界（ADR 0054）；不是試跑是 null。
+  static SourceTrial? get _trial => SourceNetPolicy.current?.trial;
+
+  /// AI 試跑時 [url] 不是原本就用到的網站：規則 JS 讀、改不到它的 Cookie。
+  static bool _offLimits(String url) =>
+      !(SourceNetPolicy.current?.sendsCredentialsTo(url) ?? true);
+
+  /// 規則 JS 讀到的登入資料 [value]：AI 試跑時不是空的就記下讀過了
+  /// （[SourceTrial.markCredentialsRead]），這次工作不能再連原本沒用到的
+  /// 網站。
+  static String? _read(String? value) {
+    if (value != null && value.isNotEmpty) _trial?.markCredentialsRead();
+    return value;
+  }
 
   /// 規則 JS 觸發、資料庫還沒寫完的寫入（快取、Cookie、登入資料、書源
   /// 變數）。規則 JS 不等它們；要確定寫完的地方（登入頁的動作結束前，
   /// 之後就結束它的 isolate）用 [settleWrites]。
   static final Set<Future<void>> pendingWrites = {};
 
+  /// 這次書源工作的規則 JS 觸發、還沒寫完的寫入（[taskWrites] 的範圍裡），
+  /// 書源 worker 交回這件工作前只等這幾筆（[settleTaskWrites]），不等同一個
+  /// isolate 上別的工作的。
+  static final Object _taskWritesZoneKey = Object();
+
+  /// 在 [body] 裡觸發的寫入記進 [writes]。
+  static Future<T> taskWrites<T>(
+    Set<Future<void>> writes,
+    Future<T> Function() body,
+  ) => runZoned(body, zoneValues: {_taskWritesZoneKey: writes});
+
   static void _track(Future<void> write) {
     pendingWrites.add(write);
+    final task = Zone.current[_taskWritesZoneKey] as Set<Future<void>>?;
+    task?.add(write);
     write
         .catchError(
           (Object error, StackTrace stackTrace) => AppLog.e(
@@ -510,7 +596,19 @@ class JsExtensions extends JsExtensionsBase {
             stackTrace: stackTrace,
           ),
         )
-        .whenComplete(() => pendingWrites.remove(write));
+        .whenComplete(() {
+          pendingWrites.remove(write);
+          task?.remove(write);
+        });
+  }
+
+  /// 等 [writes]（[taskWrites] 記下的）都寫完（失敗的已經記在日誌）。
+  static Future<void> settleTaskWrites(Set<Future<void>> writes) async {
+    while (writes.isNotEmpty) {
+      await Future.wait(
+        writes.toList().map((write) => write.catchError((_) {})),
+      );
+    }
   }
 
   /// 等目前觸發的寫入都寫完（失敗的已經記在日誌）。
@@ -657,7 +755,10 @@ class JsExtensions extends JsExtensionsBase {
       final baseUrl = context == null
           ? null
           : (context.redirectUrl ?? context.baseUrl) as String?;
-      jsoup.setBaseUri(node, baseUrl);
+      // 元素已經有自己網址的（`java.setContent` 交來的文件），照它。
+      if (jsoup.baseUriOf(node).isEmpty) {
+        jsoup.setBaseUri(node, baseUrl);
+      }
       return jsoup.toJs(node);
     }
     if (value is Map) {

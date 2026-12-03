@@ -5,8 +5,10 @@ import 'dart:typed_data';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
-import 'package:night_reader/core/network/source_tls.dart';
+import 'package:night_reader/core/network/response_limits.dart';
+import 'package:night_reader/core/network/source_proxy.dart';
 import 'package:night_reader/core/utils/encoding_detect.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
 
@@ -17,6 +19,7 @@ import 'js_blocking_tasks.dart';
 /// `Jsoup.connect` 用的連線：Legado 的 Jsoup 用 Java 自己的連線，不經 App
 /// 的連線設定，所以這裡也不掛攔截器——不帶 App 的 Cookie 與標識，回應的
 /// Cookie 也不存進 App，只存進這個 Jsoup 連線自己的 Cookie（[jsoupExecute]）。
+/// 本機與區域網路照書源的連線一樣擋（ADR 0089），轉址的每一跳都是新請求。
 Dio? _jsoupDio;
 
 /// Jsoup 1.16.2 `HttpConnection.MAX_REDIRECTS`。
@@ -39,7 +42,11 @@ const int _maxRedirects = 20;
 ///
 /// 傳回回應，連同 Jsoup 在執行時改掉的請求設定（網址、方法、表單、內文、
 /// 標頭），與這個連線的 Cookie。
-BlockingTask jsoupExecute(Map<String, Object?> request) => () async {
+BlockingTask jsoupExecute(
+  Map<String, Object?> request, {
+  ResponseLimit? limit,
+}) => () async {
+  final responseLimit = limit ?? ResponseLimits.text;
   var url = '${request['url']}';
   var method = '${request['method']}';
   var data = [
@@ -94,6 +101,9 @@ BlockingTask jsoupExecute(Map<String, Object?> request) => () async {
       ]);
     }
     final requestUri = Uri.parse(url);
+    // AI 試跑時讀過登入資料，就不能連原本沒用到的網站（ADR 0054）；轉址的
+    // 下一站是網站給的，不擋。
+    if (previousUrl == null) SourceNetPolicy.current?.checkCredentialLeak(url);
     final wire = <String, String>{};
     for (final header in headers) {
       final existing = wire.keys
@@ -104,9 +114,11 @@ BlockingTask jsoupExecute(Map<String, Object?> request) => () async {
           : '${wire[existing]}, ${header[1]}';
     }
     final cookieSet = <String>{
-      for (final e in cookies.entries) '${e.key}=${e.value}',
+      for (final e in cookies.entries)
+        if (cookiePairFitsHeader('${e.key}', '${e.value}'))
+          '${e.key}=${e.value}',
       for (final c in await jar.loadForRequest(requestUri))
-        '${c.name}=${c.value}',
+        if (cookieFitsHeader(c)) '${c.name}=${cookieValueForRequest(c)}',
     };
     if (cookieSet.isNotEmpty) {
       // Jsoup 另送一個 Cookie 標頭；這裡併進書源自己給的那個。
@@ -115,6 +127,24 @@ BlockingTask jsoupExecute(Map<String, Object?> request) => () async {
           .firstOrNull;
       final cookie = cookieSet.join('; ');
       wire[key ?? 'Cookie'] = key == null ? cookie : '${wire[key]}; $cookie';
+    }
+    // 書源自己寫的 Cookie 標頭也一樣：中文這類送不出去的那一條略過，不讓
+    // 整個請求失敗（[cookiePairFitsHeader]）。
+    final cookieKey = wire.keys
+        .where((k) => k.toLowerCase() == 'cookie')
+        .firstOrNull;
+    if (cookieKey != null) {
+      final kept = [
+        for (final raw in wire[cookieKey]!.split(';'))
+          if (raw.trim() case final pair
+              when pair.isNotEmpty && _cookiePairFits(pair))
+            pair,
+      ];
+      if (kept.isEmpty) {
+        wire.remove(cookieKey);
+      } else {
+        wire[cookieKey] = kept.join('; ');
+      }
     }
     final payload = hasBody
         ? Charsets.encode(
@@ -130,14 +160,19 @@ BlockingTask jsoupExecute(Map<String, Object?> request) => () async {
 
     final started = DateTime.now();
     final response =
-        await (_jsoupDio ??= Dio()
-              ..httpClientAdapter = sourceHttpClientAdapter())
+        await (_jsoupDio ??= Dio()..httpClientAdapter = SourceProxyAdapter())
             .fetch<ResponseBody>(
               RequestOptions(
                 method: method,
                 path: url,
                 data: payload,
                 headers: wire,
+                extra: {
+                  ...?SourceNetPolicy.current?.toExtra(),
+                  // Jsoup 的 maxBodySize 是書源自己更小的限制；預設 0（不限）
+                  // 由夜讀的文字上限封頂（#693）。
+                  ResponseLimit.extraKey: responseLimit,
+                },
                 connectTimeout: timeout,
                 receiveTimeout: timeout,
                 sendTimeout: payload == null ? null : timeout,
@@ -391,4 +426,15 @@ String _decode(Uint8List bytes, String charset) {
     } catch (_) {}
   }
   return EncodingDetect.decodeWithCharset(bytes, charset);
+}
+
+/// `名稱=值` 這一條放得進 HTTP 標頭（[cookiePairFitsHeader]）。
+bool _cookiePairFits(String pair) {
+  final index = pair.indexOf('=');
+  return index < 0
+      ? cookiePairFitsHeader(pair, '')
+      : cookiePairFitsHeader(
+          pair.substring(0, index),
+          pair.substring(index + 1),
+        );
 }

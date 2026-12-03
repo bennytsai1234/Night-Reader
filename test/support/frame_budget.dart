@@ -22,6 +22,12 @@
 // `databaseInIsolate`）：每一幀的時間裡沒有 SQL；每幀只讓出一次真實時間，
 // 接連好幾次查詢的工作會攤在幾幀裡，回覆落在哪一幀和手機不完全一樣。
 //
+// 摘要另外列出動畫中重建了幾個元件（[debugOnRebuildDirtyWidget]）：動畫
+// 自己的 AnimatedBuilder、SlideTransition 每幀一～十幾個是預期，整頁或整組
+// 內容重建是上百個。只計數，不記是哪些元件；要看重建起點用
+// FRAME_ATTRIBUTE=1。排版不做常開計數（沒有便宜的勾子，常開會改變時間），
+// 要看排版落在哪一段用 FRAME_PHASES=1（或 FRAME_ATTRIBUTE=2）。
+//
 //   FRAME_GC=1 flutter test --enable-vmservice …
 //   FRAME_CPU=1 flutter test --enable-vmservice …
 //
@@ -29,9 +35,14 @@
 // 函式（[frameCpu]），查「幀前」這類不在重建裡的工作。
 //
 // FRAME_GC=1 時另外記下每一幀裡 Dart 回收記憶體幾次、主執行緒因此停住多久：
-// 時間已經算在當時那一段裡，這裡標出多出來的是回收。測試是一幀接一幀直接
-// 推進，引擎不會在兩幀之間通知 Dart「有空檔」，手機上趁空檔做的回收（#130
-// 換場途中那 12～13ms）在這裡不會發生，只有新生區滿了才回收。
+// 時間已經算在當時那一段裡，這裡標出多出來的是回收。摘要另外數動畫中舊生區
+// 回收停頓幾次（只算 CollectOldGeneration，背景標記開始不算）。測試是一幀
+// 接一幀直接推進，引擎不會在兩幀之間通知 Dart「有空檔」，手機上趁空檔做的
+// 回收（#130 換場途中那 12～13ms）在這裡不會發生，只有新生區滿了才回收。
+//
+// 第一次量測時（Linux）讀機器的 CPU 頻率上限與加速：上限被壓低或加速關閉
+// 時印一行 `FRAME_ENV …`。這種電腦上超過 4.2ms 的幀數會偏高，只比同一時段
+// 的改前改後，不跨時段比。
 
 import 'dart:developer';
 import 'dart:io';
@@ -62,6 +73,7 @@ class FrameCost {
     required this.top,
     required this.dirty,
     this.note,
+    this.rebuilt = 0,
     this.moving = false,
     this.scavenges = 0,
     this.scavengeMicros = 0,
@@ -98,6 +110,11 @@ class FrameCost {
   /// 這一幀畫完時畫面在哪一段（[recordFrames] 的 `note`），例如換頁中、
   /// 骨架、換場。
   final String? note;
+
+  /// 這一幀重建了幾個元件（[debugOnRebuildDirtyWidget]）。動畫自己的
+  /// AnimatedBuilder、SlideTransition 每幀一～十幾個是預期，整頁或整組
+  /// 內容重建是上百個。
+  final int rebuilt;
 
   /// 畫面在變（ADR 0037 掉幀的定義）：這一幀畫出來的畫面和前一幀或下一幀
   /// 不同（[_ScreenPrint]）。這種幀超過上限，畫面上看得到頓一下；
@@ -138,6 +155,7 @@ class FrameCost {
     top: top,
     dirty: dirty,
     note: note,
+    rebuilt: rebuilt,
     moving: value,
     scavenges: scavenges,
     scavengeMicros: scavengeMicros,
@@ -156,6 +174,7 @@ class FrameCost {
     top: top,
     dirty: dirty,
     note: note,
+    rebuilt: rebuilt,
     moving: moving,
     scavenges: scavenges,
     scavengeMicros: scavengeMicros,
@@ -174,6 +193,7 @@ class FrameCost {
     top: top,
     dirty: dirty,
     note: note,
+    rebuilt: rebuilt,
     moving: moving,
     scavenges: pauses.where((p) => p.young).length,
     scavengeMicros: pauses
@@ -214,6 +234,64 @@ final bool frameGc = Platform.environment['FRAME_GC'] == '1';
 /// 的哪個函式裡（要加 `--enable-vmservice`）。看「幀前」這類不在重建裡的
 /// 工作是誰。每 0.25ms 取一次樣，一幀幾毫秒只有十幾個樣本，看大宗不看細節。
 final bool frameCpu = Platform.environment['FRAME_CPU'] == '1';
+
+var _frameEnvironmentReported = false;
+
+/// 第一次量測時讀 CPU 的頻率上限與加速，受限時印一行 `FRAME_ENV …`。
+/// 只讀 `/sys`，不改系統設定；讀不到就不印。同一台機器上超過 4.2ms 的
+/// 幀數會跟著負載與頻率跳動，受限時只比同一時段的改前改後。
+void _reportFrameEnvironmentOnce() {
+  if (_frameEnvironmentReported) return;
+  _frameEnvironmentReported = true;
+  if (!Platform.isLinux) return;
+  String? read(String path) {
+    try {
+      return File(path).readAsStringSync().trim();
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  final online = read('/sys/devices/system/cpu/online');
+  final cpus = <int>{};
+  for (final part in (online ?? '').split(',')) {
+    final bounds = part.split('-');
+    final from = int.tryParse(bounds.first);
+    final to = bounds.length > 1 ? int.tryParse(bounds.last) : from;
+    if (from == null || to == null || to < from) continue;
+    for (var cpu = from; cpu <= to && cpu - from < 1024; cpu++) {
+      cpus.add(cpu);
+    }
+  }
+  int? bestCap;
+  int? bestInfo;
+  var bestRatio = -1;
+  for (final cpu in cpus) {
+    final base = '/sys/devices/system/cpu/cpu$cpu/cpufreq';
+    final cap = int.tryParse(read('$base/scaling_max_freq') ?? '');
+    final info = int.tryParse(read('$base/cpuinfo_max_freq') ?? '');
+    if (cap == null || info == null || info <= 0) continue;
+    final ratio = cap * 1000000 ~/ info;
+    if (ratio > bestRatio) {
+      bestRatio = ratio;
+      bestCap = cap;
+      bestInfo = info;
+    }
+  }
+  final boost = read('/sys/devices/system/cpu/cpufreq/boost');
+  final frequencyLimited = bestCap != null && bestCap < bestInfo!;
+  if (!frequencyLimited && boost != '0') return;
+  final parts = [
+    if (frequencyLimited)
+      '頻率上限 $bestCap／$bestInfo（${bestCap * 100 ~/ bestInfo}%）',
+    if (boost == '0') '加速關閉' else if (boost == '1') '加速開啟',
+  ];
+  // ignore: avoid_print
+  print(
+    'FRAME_ENV ${parts.join('、')}：超過 '
+    '${frameLimit.inMicroseconds / 1000}ms 的幀數會偏高，只比同一時段的改前改後',
+  );
+}
 
 /// 連上這個測試自己的 VM service（[FRAME_GC]、[FRAME_CPU] 共用）。
 Future<(VmService, String)> _connectVm(String flag) async {
@@ -358,12 +436,12 @@ class _GcTimeline {
   final _seen = <String>{};
   final _pauses = <_GcPause>[];
 
-  /// 停住主執行緒的整段回收（值是否為新生區）。
+  /// 停住主執行緒的整段回收（值是否為新生區）。`StartConcurrentMarking`
+  /// 只是背景標記開始，不讓主執行緒停住，不算。
   static const _kinds = {
     'CollectNewGeneration': true,
     'EvacuateNewGeneration': true,
     'CollectOldGeneration': false,
-    'StartConcurrentMarking': false,
   };
 
   static Future<_GcTimeline> start() async {
@@ -551,7 +629,8 @@ class _ScreenPrint {
 /// 開始前呼叫（帶幀序號），拖動這類手勢一幀送一步；它花的時間算在幀前。
 /// 每一幀量完之後讀一次畫面的圖層（[_ScreenPrint]），和前一幀比，定出
 /// [FrameCost.moving]。[afterFrame] 在每一幀量完之後呼叫，不算進任何一幀
-/// （逐格錄影存畫面用）。
+/// （逐格錄影存畫面用）。量測期間接上 [debugOnRebuildDirtyWidget] 數每一幀
+/// 重建幾個元件（[FrameCost.rebuilt]），結束還原；原本掛著的迴呼照樣收到。
 Future<List<FrameCost>> recordFrames(
   WidgetTester tester, {
   required bool Function() until,
@@ -577,8 +656,15 @@ Future<List<FrameCost>> recordFrames(
     debugProfilePaintsEnabled,
     debugPrintScheduleBuildForStacks,
     debugPrint,
+    debugOnRebuildDirtyWidget,
   );
   var dirty = <String, int>{};
+  var rebuilt = 0;
+  // 只計數，接在原本的回呼前面：測試自己掛的回呼照樣收到每一次重建。
+  debugOnRebuildDirtyWidget = (element, builtOnce) {
+    rebuilt++;
+    previous.$7?.call(element, builtOnce);
+  };
   if (framePhases) FlutterTimeline.debugCollectionEnabled = true;
   if (frameAttribution) {
     FlutterTimeline.debugCollectionEnabled = true;
@@ -600,6 +686,7 @@ Future<List<FrameCost>> recordFrames(
     };
   }
   var costs = <FrameCost>[];
+  _reportFrameEnvironmentOnce();
   // 排版切片照實算（ADR 0036），每一段量測都要記；不靠各個測試自己記得開。
   sliceWork.clear();
   startSliceClock();
@@ -632,6 +719,7 @@ Future<List<FrameCost>> recordFrames(
       });
       if (frameAttribution || framePhases) FlutterTimeline.debugReset();
       final start = clock.elapsedMicroseconds;
+      rebuilt = 0;
       if (onFrame != null) await onFrame(index);
       await tester.pump(frameDuration);
       final stop = clock.elapsedMicroseconds;
@@ -655,6 +743,7 @@ Future<List<FrameCost>> recordFrames(
           top: top,
           dirty: dirty,
           note: note?.call(),
+          rebuilt: rebuilt,
           sliceMicros: sliceWork
               .where((w) => w.start >= from && w.start < to)
               .fold(0, (sum, w) => sum + w.micros),
@@ -709,6 +798,7 @@ Future<List<FrameCost>> recordFrames(
     debugProfilePaintsEnabled = previous.$4;
     debugPrintScheduleBuildForStacks = previous.$5;
     debugPrint = previous.$6;
+    debugOnRebuildDirtyWidget = previous.$7;
     if (gc != null) await tester.runAsync(gc.dispose);
   }
   return costs;
@@ -757,8 +847,8 @@ List<AggregatedTimedBlock> _exclusive(List<TimedBlock> blocks) {
 
 /// 摘要：幀數、中位數、最大值、所有幀的主執行緒時間合計（比較工作有沒有
 /// 離開主執行緒），以及超過 [over] 的每一幀各段成本。動畫中
-/// 另外列出排版切片照實算（[FrameCost.judged]）後仍超過的
-/// 幀數：那些才是手機上也會超過的（ADR 0036）。
+/// 另外列出排版切片照實算（[FrameCost.judged]）後仍超過的幀數（那些才是
+/// 手機上也會超過的，ADR 0036）、最忙一幀（judged）與重建元件數。
 String describeFrames(
   String label,
   List<FrameCost> costs, {
@@ -777,10 +867,13 @@ String describeFrames(
     );
     if (frames.isEmpty) return ' 0 幀';
     final top = frames.reduce((a, b) => b.total > a.total ? b : a);
+    final judgedTop = frames.reduce((a, b) => b.judged > a.judged ? b : a);
     final overLimit = frames.where((c) => c.total > over.inMicroseconds).length;
     final overApp = frames.where((c) => c.judged > over.inMicroseconds).length;
-    return ' ${frames.length} 幀，最大 ${ms(top.total)}ms（第 ${top.index} 幀）、'
-        '超過 ${limit}ms 的 $overLimit 幀'
+    return ' ${frames.length} 幀，最大 ${ms(top.total)}ms（第 ${top.index} 幀）'
+        '${moving ? '、最忙一幀（judged）${ms(judgedTop.judged)}ms'
+                  '（第 ${judgedTop.index} 幀）' : ''}'
+        '、超過 ${limit}ms 的 $overLimit 幀'
         '${moving ? '（排版切片照實算後 $overApp 幀）' : ''}';
   }
 
@@ -789,16 +882,34 @@ String describeFrames(
       : '，其中回收記憶體 ${ms(cost.gcMicros)}ms（新生區 ${cost.scavenges} 次'
             '${cost.oldCollections == 0 ? '' : '、舊生區 ${cost.oldCollections} 次'}）';
   final collected = costs.where((c) => c.gcMicros > 0).toList();
+  // 動畫中（不含點下去那一幀）重建幾個元件；整頁或整組重建是上百個。
+  final animated = costs.where((c) => c.moving && c.index > 0).toList();
+  final rebuiltTotal = animated.fold<int>(0, (sum, c) => sum + c.rebuilt);
+  final rebuiltTop = animated.isEmpty
+      ? null
+      : animated.reduce((a, b) => b.rebuilt > a.rebuilt ? b : a);
+  final rebuilt = animated.isEmpty
+      ? ''
+      : '、重建元件合計 $rebuiltTotal 個、最多 ${rebuiltTop!.rebuilt} 個'
+            '（第 ${rebuiltTop.index} 幀）';
+  final oldPauses = [
+    for (final cost in costs)
+      if (cost.moving && cost.index > 0 && cost.oldCollections > 0) cost,
+  ];
 
   final lines = [
     '$label：${costs.length} 幀，中位數 ${ms(totals[totals.length ~/ 2])}ms，'
         '最大 ${ms(totals.last)}ms，超過 ${limit}ms 的 ${spikes.length} 幀，'
         '主執行緒合計 ${ms(totals.fold(0, (sum, us) => sum + us))}ms',
-    '  動畫中（不含點下去後的第 0 幀）${peak(true)}；靜止時${peak(false)}',
+    '  動畫中（不含點下去後的第 0 幀）${peak(true)}$rebuilt；靜止時${peak(false)}',
     if (frameGc)
       '  回收記憶體的 ${collected.length} 幀（動畫中 '
           '${collected.where((c) => c.moving).length} 幀）：'
           '${collected.map((c) => '第 ${c.index} 幀${c.moving ? '［動］' : '［靜］'} ${ms(c.gcMicros)}ms').join('、')}',
+    if (frameGc)
+      '  動畫中舊生區回收停頓 '
+          '${oldPauses.fold<int>(0, (sum, c) => sum + c.oldCollections)} 次'
+          '${oldPauses.isEmpty ? '' : '：${oldPauses.map((c) => '第 ${c.index} 幀 ${c.oldCollections} 次 ${ms(c.oldGcMicros)}ms').join('、')}'}',
     for (final cost in spikes) ...[
       '  第 ${cost.index} 幀${cost.moving ? '［動］' : '［靜］'}'
           '${cost.note == null ? '' : '（${cost.note}）'} '

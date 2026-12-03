@@ -3,6 +3,8 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/local_book/local_book_fingerprint.dart';
+import 'package:night_reader/core/local_book/local_book_formats.dart';
+import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
 
 import 'sync_kind.dart';
@@ -18,6 +20,7 @@ class ProgressSync extends SyncKind {
     required this.chapterDao,
     bool Function(String key)? isOpen,
     this._run = runLocalBookWorkInBackground,
+    this._chaptersCurrent,
   }) : _isOpen = isOpen ?? _never;
 
   static const String kind = 'progress';
@@ -28,6 +31,26 @@ class ProgressSync extends SyncKind {
 
   /// 補算本地書指紋交給誰跑（[fillLocalBookFingerprints]）。
   final LocalBookWorkRunner _run;
+
+  /// 這本書的目錄是不是照現在的規則切的；沒給時照
+  /// [LocalBookService.txtChaptersCurrent]。
+  final Future<bool> Function(Book book)? _chaptersCurrent;
+
+  /// 本地 TXT 的目錄還是舊版分章規則切的，要等開書重新分章
+  /// （[LocalBookService.ensureTxtChapters]）：這時套用雲端的進度會照舊目錄
+  /// 找章，落到別章。其他書都算是。
+  Future<bool> _currentChapters(Book book) async {
+    if (!book.isLocal ||
+        localBookExtensionFromPath(LocalBookService.filePathOf(book)) !=
+            'txt') {
+      return true;
+    }
+    if (_chaptersCurrent case final check?) return check(book);
+    return LocalBookService().txtChaptersCurrent(
+      book,
+      await chapterDao.getByBook(book.bookUrl),
+    );
+  }
 
   static bool _never(String key) => false;
 
@@ -60,19 +83,13 @@ class ProgressSync extends SyncKind {
         entry.value,
         chapterId: chapterIdOf(
           entry.value,
-          await _chapterIdsOf(entry.value) ?? const [],
+          await chapterIdsOf(entry.value, chapterDao) ?? const [],
         ),
       ),
   };
 
-  /// 本地漫畫每一話的章指紋（目錄的網址，ADR 0052）；其他書是 null。
-  Future<List<String>?> _chapterIdsOf(Book book) async =>
-      book.isLocal && book.bookKind == BookSourceKind.comic
-      ? [for (final c in await chapterDao.getByBook(book.bookUrl)) c.url]
-      : null;
-
   /// 本地漫畫讀到的那一話的章指紋：兩台的章名、排序可以不同，同一話的
-  /// 指紋一樣（ADR 0052）。[ids] 是這本的 [_chapterIdsOf]；其他書是 null。
+  /// 指紋一樣（ADR 0052）。[ids] 是這本的 [chapterIdsOf]；其他書是 null。
   static String? chapterIdOf(Book book, List<String> ids) {
     if (!book.isLocal || book.bookKind != BookSourceKind.comic) return null;
     if (ids.isEmpty) return null;
@@ -118,6 +135,11 @@ class ProgressSync extends SyncKind {
       // 補算指紋之前讀的，用書名加作者登記開著，兩個鍵都看。
       if (record.deleted || _isOpen(key)) continue;
       if (books[key] case final book? when !_isOpen(nameKeyOf(book))) {
+        // 雲端比較新，但讀到的位置在這台前面或一樣：另一台可能刻意往回
+        // 讀，不把這台拉回去（使用者 2026-11-26）。雲端那筆留著，下次再比。
+        if (!await isAheadOn(book, record)) continue;
+        // 還沒重新分章的 TXT 這次不套、不記成同步過，留給開書時那一次。
+        if (!await _currentChapters(book)) continue;
         applied[key] = await applyTo(book, record);
       }
     }
@@ -128,7 +150,8 @@ class ProgressSync extends SyncKind {
 
   /// 時間用「位置最後移動的時間」，不用最近閱讀時間：開書沒翻頁也會更新
   /// 後者，拿它比新舊，沒動過的這台會蓋掉別台真的讀過的進度。
-  /// [chapterId] 是本地漫畫那一話的章指紋（[chapterIdOf]）。
+  /// [chapterId] 是本地漫畫那一話的章指紋（[chapterIdOf]）。`tocReversed`
+  /// 是章節序號照的目錄方向（反轉目錄，ADR 0085）。
   static SyncRecord recordOf(Book book, {String? chapterId}) => SyncRecord(
     time: book.progressTime,
     data: {
@@ -136,12 +159,14 @@ class ProgressSync extends SyncKind {
       'charOffset': book.charOffset,
       'chapterTitle': book.durChapterTitle ?? '',
       'chapterId': ?chapterId,
+      'tocReversed': book.getReverseToc(),
     },
   );
 
   /// 進度的內容是「哪一章（章名）的第幾個字」。章節序號只是這台目錄裡的
   /// 座標：書源在前面插一章、序號跟著變，讀到的地方沒變，不算改過；沒有
-  /// 章名時才看序號。
+  /// 章名時才看序號。目錄反轉了的也算進去：同名的章（好幾個「番外」）要靠
+  /// 方向和序號分，切了反轉目錄一定送出（ADR 0085）；沒反轉的和舊版的一樣。
   static String fingerprintOf(SyncRecord record) {
     if (record.deleted) return record.fingerprint;
     // 本地漫畫照章指紋：兩台的章名可以不同。
@@ -157,9 +182,60 @@ class ProgressSync extends SyncKind {
     return SyncRecord.fingerprintOf({
       if (hasTitle) 'chapterTitle': title.trim(),
       if (!hasTitle) 'chapterIndex': record.data['chapterIndex'],
+      if (record.data['tocReversed'] == true) 'tocReversed': true,
       'charOffset': record.data['charOffset'],
     });
   }
+
+  /// 本地漫畫每一話的章指紋（目錄的網址，ADR 0052）；其他書是 null。
+  static Future<List<String>?> chapterIdsOf(
+    Book book,
+    ChapterDao chapterDao,
+  ) async => book.isLocal && book.bookKind == BookSourceKind.comic
+      ? [for (final c in await chapterDao.getByBook(book.bookUrl)) c.url]
+      : null;
+
+  /// 雲端那筆 [remote] 是否在 [book] 讀到的地方之後（閱讀順序）：章在後面，
+  /// 或同一章的字數更多（文字是字、漫畫是張、有聲書是毫秒）。位置一樣或
+  /// 在前面都不算。只比位置，不比新舊；呼叫端先用 [decideSync] 判新舊。
+  ///
+  /// 存著的目錄永遠是閱讀順序（反轉目錄由 `BookTocReverser` 翻好，ADR
+  /// 0085），[SyncedProgress.chapterIndexIn] 會把另一台的序號方向對回這台
+  /// 存著的序號，所以序號大的就是讀者實際閱讀時後面的章。
+  static bool isAhead({
+    required Book book,
+    required SyncRecord remote,
+    required List<String> titles,
+    List<String>? ids,
+  }) {
+    if (remote.deleted) return false;
+    final position = SyncedProgress.fromRecord(remote);
+    // 兩台目錄方向相反、雲端的序號超出這台的目錄、章名也對不到：換算不出
+    // 是哪一章，不算在後面（寧可不接，也不把前面的章當成後面）。
+    final reversedThere = position.tocReversed;
+    if (reversedThere != null &&
+        reversedThere != book.getReverseToc() &&
+        position.chapterId.isEmpty &&
+        position.chapterIndex >= titles.length &&
+        !titles.any((title) => title.trim() == position.chapterTitle.trim())) {
+      return false;
+    }
+    final index = position.chapterIndexIn(
+      titles,
+      ids: ids,
+      reversed: book.getReverseToc(),
+    );
+    return index > book.chapterIndex ||
+        (index == book.chapterIndex && position.charOffset > book.charOffset);
+  }
+
+  /// [isAhead] 的這台版本：讀這本書的目錄與本地漫畫的章指紋再比。
+  Future<bool> isAheadOn(Book book, SyncRecord remote) async => isAhead(
+    book: book,
+    remote: remote,
+    titles: await chapterDao.titlesByBook(book.bookUrl),
+    ids: await chapterIdsOf(book, chapterDao),
+  );
 
   /// 書架上每個身分（[keyOf]）最近讀的那一本。同一本書從兩個書源都加進書架
   /// 時，同步只跟著最近讀的那本。還沒有指紋的本地書（這一版以前匯入的）先
@@ -187,8 +263,9 @@ class ProgressSync extends SyncKind {
   Future<SyncRecord> applyTo(Book book, SyncRecord remote) async {
     final position = SyncedProgress.fromRecord(remote);
     final titles = await chapterDao.titlesByBook(book.bookUrl);
-    final ids = await _chapterIdsOf(book);
-    final index = position.chapterIndexIn(titles, ids: ids);
+    final ids = await chapterIdsOf(book, chapterDao);
+    final reversed = book.getReverseToc();
+    final index = position.chapterIndexIn(titles, ids: ids, reversed: reversed);
     final title = titles.isEmpty ? position.chapterTitle : titles[index];
     await bookDao.applySyncedProgress(
       book.bookUrl,
@@ -204,6 +281,7 @@ class ProgressSync extends SyncKind {
         'charOffset': position.charOffset,
         'chapterTitle': title,
         if (ids != null && ids.isNotEmpty) 'chapterId': ids[index],
+        'tocReversed': reversed,
       },
     );
   }
@@ -217,18 +295,21 @@ class SyncedProgress {
     required this.chapterTitle,
     required this.time,
     this.chapterId = '',
+    this.tocReversed,
   });
 
   factory SyncedProgress.fromRecord(SyncRecord record) {
     int asInt(Object? value) => value is int && value >= 0 ? value : 0;
     final title = record.data['chapterTitle'];
     final id = record.data['chapterId'];
+    final reversed = record.data['tocReversed'];
     return SyncedProgress(
       chapterIndex: asInt(record.data['chapterIndex']),
       charOffset: asInt(record.data['charOffset']),
       chapterTitle: title is String ? title : '',
       chapterId: id is String ? id : '',
       time: record.time,
+      tocReversed: reversed is bool ? reversed : null,
     );
   }
 
@@ -240,33 +321,46 @@ class SyncedProgress {
   final String chapterTitle;
   final int time;
 
-  /// 這台目錄（[titles]）裡對應的章節序號。兩台的書源或目錄版本不同時，
-  /// 同一個序號可能是不同章：先找同名的章（離原序號最近的那個），找不到才
-  /// 照序號，超出目錄就停在最後一章。
+  /// [chapterIndex] 照的目錄方向（反轉目錄，ADR 0085）；null 是舊版送的，
+  /// 當成和這台的書一樣。
+  final bool? tocReversed;
+
+  /// 這台目錄（[titles]，[reversed] 是這台的書反轉了沒）裡對應的章節
+  /// 序號。兩台的書源或目錄版本不同時，同一個序號可能是不同章：先找同名
+  /// 的章（離原序號最近的那個），找不到才照序號，超出目錄就停在最後一章。
+  /// 另一台的目錄方向和這台不同時，序號先從目錄的另一頭數。
   ///
   /// 本地漫畫給了這台每一話的章指紋（[ids]）時先照章指紋找。
-  int chapterIndexIn(List<String> titles, {List<String>? ids}) {
+  int chapterIndexIn(
+    List<String> titles, {
+    List<String>? ids,
+    required bool reversed,
+  }) {
     if (chapterId.isNotEmpty && ids != null) {
       final byId = ids.indexOf(chapterId);
       if (byId >= 0) return byId;
     }
     if (titles.isEmpty) return chapterIndex;
+    final index =
+        tocReversed != null &&
+            tocReversed != reversed &&
+            chapterIndex < titles.length
+        ? titles.length - 1 - chapterIndex
+        : chapterIndex;
     final wanted = chapterTitle.trim();
     if (wanted.isNotEmpty) {
-      if (chapterIndex < titles.length &&
-          titles[chapterIndex].trim() == wanted) {
-        return chapterIndex;
+      if (index < titles.length && titles[index].trim() == wanted) {
+        return index;
       }
       int? best;
       for (var i = 0; i < titles.length; i++) {
         if (titles[i].trim() != wanted) continue;
-        if (best == null ||
-            (i - chapterIndex).abs() < (best - chapterIndex).abs()) {
+        if (best == null || (i - index).abs() < (best - index).abs()) {
           best = i;
         }
       }
       if (best != null) return best;
     }
-    return chapterIndex.clamp(0, titles.length - 1);
+    return index.clamp(0, titles.length - 1);
   }
 }

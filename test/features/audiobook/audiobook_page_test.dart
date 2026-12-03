@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 
@@ -10,10 +11,16 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/playback/audio_focus.dart';
+import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/core/storage/book_chapter_files.dart';
+import 'package:night_reader/core/sync/progress_sync.dart';
+import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/features/audiobook/audiobook_page.dart';
 import 'package:night_reader/features/audiobook/audiobook_player.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
@@ -48,14 +55,17 @@ class _World {
   final ChapterDao chapters;
   final BookSourceDao sources;
   final engine = FakeAudioEngine();
+  final focusSession = FakeAudioFocusSession();
+  final sync = FakeSync();
   late final AudiobookPlayer player = AudiobookPlayer(
     engine: () => engine,
     bookDao: books,
     chapterDao: chapters,
     sourceDao: sources,
     sourceService: FakeAudioSourceService(),
-    sync: FakeSync(),
+    sync: sync,
     playback: RecordingPlayback(),
+    audioFocus: AudioFocus(platform: focusSession),
     random: Random(1),
   );
 
@@ -138,6 +148,65 @@ void main() {
     await close(tester);
   });
 
+  testWidgets('a source moved elsewhere while playing: the episodes '
+      'downloaded under the new URL show as downloaded', (tester) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    final root = (await tester.runAsync(
+      () => Directory.systemTemp.createTemp('audiobook_moved'),
+    ))!;
+    addTearDown(() => root.deleteSync(recursive: true));
+    AppStoragePaths.useRoots((
+      documents: root.path,
+      support: root.path,
+      temporary: root.path,
+    ));
+    await tester.runAsync(() async {
+      await world.addSource();
+      await world.addBook(book);
+    });
+    await open(tester, book);
+    await settle(tester);
+    expect(find.byIcon(Icons.download_done_rounded), findsNothing);
+
+    const newUrl = 'https://audio-new.test';
+    await tester.runAsync(() async {
+      await world.sources.upsert(
+        BookSource(
+          bookSourceUrl: newUrl,
+          bookSourceName: '新書源',
+          bookSourceType: SourceType.audio,
+        ),
+      );
+      await world.books.moveOrigin(_sourceUrl, newUrl, toName: '新書源');
+      // 書本資料夾已經搬到新網址底下。
+      final moved = book.copyWith(origin: newUrl);
+      final dir = Directory(await BookChapterFiles.dirFor(moved));
+      await dir.create(recursive: true);
+      final first = BookChapter(
+        url: '$_sourceUrl/ep0',
+        title: '第 1 集',
+        bookUrl: book.bookUrl,
+      );
+      await File(BookChapterFiles.pathFor(dir.path, first, '.mp3'))
+          .writeAsString('x');
+      AppEventBus().fire(
+        AppEventBus.sourceMoved,
+        data: const SourceMovedEvent(fromUrl: _sourceUrl, toUrl: newUrl),
+      );
+    });
+    // 播放器換好書源後，播放頁照新網址讀書本資料夾。
+    for (var i = 0; i < 10; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump();
+    }
+
+    expect(find.byIcon(Icons.download_done_rounded), findsOneWidget);
+    await close(tester);
+  });
+
   testWidgets('opening scrolls to the episode being played', (tester) async {
     final book = _book(chapterIndex: 30);
     world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
@@ -152,6 +221,114 @@ void main() {
     // 第 31 集（序號 30）在畫面上、點得到；開頭幾集已經捲出去。
     expect(find.text('第 31 集').hitTestable(), findsWidgets);
     expect(find.text('第 1 集').hitTestable(), findsNothing);
+    await close(tester);
+  });
+
+  // 拖進度條的途中這一集播完、換到下一集（播放出錯按播放重載也一樣）：
+  // 拖動作廢，進度條跟著新的這一集，不把新的一集跳到舊那集拖到的位置。
+  for (final liftWhileLoading in [true, false]) {
+    testWidgets('switching episodes in the middle of a drag drops the drag '
+        '(finger lifted ${liftWhileLoading ? 'while' : 'after'} loading)', (
+      tester,
+    ) async {
+      final book = _book();
+      world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+      await tester.runAsync(() async {
+        await world.addSource();
+        await world.addBook(book);
+      });
+      await open(tester, book);
+      await settle(tester);
+
+      final slider = find.byType(Slider);
+      final box = tester.getRect(slider);
+      final gesture = await tester.startGesture(
+        box.centerLeft + const Offset(20, 0),
+      );
+      await gesture.moveTo(box.center);
+      await tester.pump();
+
+      world.engine.openGate = Completer<void>();
+      final opens = world.engine.opened.length;
+      world.engine.finish();
+      for (var i = 0; i < 100 && world.engine.opened.length == opens; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(world.engine.opened.length, opens + 1, reason: '換到下一集');
+      if (liftWhileLoading) {
+        await gesture.up();
+        await tester.pump();
+      }
+      world.engine.openGate!.complete();
+      for (var i = 0; i < 5; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      if (!liftWhileLoading) {
+        await gesture.up();
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+
+      expect(
+        world.engine.position,
+        lessThan(const Duration(seconds: 5)),
+        reason: '新的一集從頭播，不跳到舊那集拖到的位置',
+      );
+      world.engine.advance(const Duration(minutes: 1));
+      await tester.pump();
+      expect(
+        tester.widget<Slider>(slider).value,
+        const Duration(minutes: 1).inMilliseconds,
+      );
+      await close(tester);
+    });
+  }
+
+  testWidgets('dragging the progress bar while playing keeps the thumb under '
+      'the finger and seeks where it is let go', (tester) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() async {
+      await world.addSource();
+      await world.addBook(book);
+    });
+    await open(tester, book);
+    await settle(tester);
+    expect(world.player.playing, isTrue);
+
+    final slider = find.byType(Slider);
+    final box = tester.getRect(slider);
+    final gesture = await tester.startGesture(
+      box.centerLeft + const Offset(20, 0),
+    );
+    await gesture.moveTo(box.center);
+    await tester.pump();
+    final dragged = tester.widget<Slider>(slider).value;
+    expect(dragged, greaterThan(const Duration(minutes: 5).inMilliseconds));
+
+    // 拖的途中引擎照常報播放位置。
+    world.engine.advance(const Duration(seconds: 30));
+    await tester.pump();
+    expect(tester.widget<Slider>(slider).value, dragged);
+
+    await gesture.up();
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    expect(
+      world.engine.position.inMilliseconds,
+      closeTo(dragged, const Duration(seconds: 1).inMilliseconds),
+    );
     await close(tester);
   });
 
@@ -256,6 +433,57 @@ void main() {
     expect(find.textContaining('播放失敗：需要登入才聽得到這一集'), findsOneWidget);
     // 這個書源沒有登入，提示旁不給「登入」。
     expect(find.widgetWithText(SnackBarAction, '登入'), findsNothing);
+    await close(tester);
+  });
+
+  testWidgets('a newer position on the other phone asks before jumping', (
+    tester,
+  ) async {
+    final book = _book();
+    world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+    await tester.runAsync(() async {
+      await world.addSource();
+      await world.addBook(book);
+    });
+
+    // 雲端進度晚到：開書先照這台的位置播，正文（集數清單）已經在畫面上。
+    final gate = Completer<void>();
+    world.sync
+      ..pullGate = gate
+      ..pulled = PulledProgress(
+        const SyncedProgress(
+          chapterIndex: 3,
+          charOffset: 1000,
+          chapterTitle: '第 4 集',
+          time: 1,
+        ),
+        (_) async => world.sync.commits++,
+      );
+    await open(tester, book);
+    await settle(tester);
+    expect(world.player.chapterIndex, 0);
+
+    gate.complete();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+
+    expect(find.text('另一台聽到較新的地方'), findsOneWidget);
+    expect(find.widgetWithText(SnackBarAction, '跳過去'), findsOneWidget);
+    expect(world.player.chapterIndex, 0, reason: '還沒按，不自己跳');
+
+    await tester.tap(find.text('跳過去'));
+    for (var i = 0; i < 100 && world.sync.commits == 0; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(world.player.chapterIndex, 3);
+    expect(world.sync.commits, 1);
     await close(tester);
   });
 

@@ -1,7 +1,7 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/core/storage/import_text_file.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -16,6 +16,7 @@ import 'package:provider/provider.dart';
 
 import 'package:night_reader/core/ai_repair/ai_repair_apply.dart';
 
+import 'ai_repair/ai_create_source_page.dart';
 import 'ai_repair/ai_repair_page.dart';
 import 'ai_repair/ai_repair_settings_page.dart';
 import 'ai_repair/repair_runs.dart';
@@ -101,6 +102,72 @@ class _SourceManagerPageContent extends StatefulWidget {
       _SourceManagerPageContentState();
 }
 
+/// 頁面外殼要跟著變的值：有沒有選取、總數與載入中。整頁只聽這幾個，
+/// 開關一筆書源時外殼不動。
+typedef _PageShell = ({bool hasSelection, int totalCount, bool loading});
+
+/// 頁首要跟著變的值。
+typedef _HeaderShape = ({
+  int selectedCount,
+  bool allSelected,
+  bool hasVisibleSources,
+  bool busy,
+  bool expectsSources,
+});
+
+/// 校驗狀態列要跟著變的值。
+typedef _CheckBarShape = ({
+  bool checking,
+  bool paused,
+  bool hasReport,
+  int affectedCount,
+  int currentCount,
+  int totalCount,
+  String statusMessage,
+  bool canResume,
+});
+
+/// 底部工具列要跟著變的值。
+typedef _ToolbarShape = ({
+  int selectedCount,
+  int sourceCount,
+  int visibleSelectedCount,
+  bool busy,
+});
+
+/// 清單主體要跟著變的值：清單身分、載入中與會換版面的篩選、排序。
+typedef _ListShape = ({
+  List<BookSource> sources,
+  bool loading,
+  bool expectsSources,
+  bool editing,
+  bool groupByDomain,
+  bool manualOrder,
+  int totalCount,
+  int? lastSourceCount,
+  List<SourceRowLook> lastRows,
+  String? loadError,
+});
+
+/// 一列書源要跟著變的純值。
+typedef _SourceRowShape = ({
+  bool selected,
+  bool locked,
+  bool canReorder,
+  bool enabled,
+  bool enabledExplore,
+  String name,
+  String url,
+  String? group,
+  String? comment,
+  SourceHealthCategory category,
+  bool hasSearchUrl,
+  bool hasExploreUrl,
+  bool hasBookInfoRule,
+  bool hasTocRule,
+  bool hasContentRule,
+});
+
 class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   final _searchController = TextEditingController();
   bool _isImporting = false;
@@ -135,7 +202,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   }
 
   bool _isEditing(SourceManagerProvider p) =>
-      _editMode || p.selectedUrls.isNotEmpty;
+      _editMode || p.selectedSourceCount > 0;
 
   void _enterEditMode(SourceManagerProvider p, {String? selectUrl}) {
     setState(() => _editMode = true);
@@ -152,109 +219,187 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   @override
   Widget build(BuildContext context) {
     final nav = Navigator.of(context);
-    return Consumer<SourceManagerProvider>(
-      builder: (context, provider, child) {
-        final mutationEnabled = !_isImporting && !provider.isMutationBusy;
+    // 整頁只聽外殼要跟著變的值：開關一筆書源時外殼不動，只有那一列自己
+    // 重建（ADR 0037 策略二）。
+    return Selector<SourceManagerProvider, _PageShell>(
+      selector: (_, p) => (
+        hasSelection: p.selectedSourceCount > 0,
+        totalCount: p.totalSourceCount,
+        loading: p.isLoading,
+      ),
+      shouldRebuild: (before, after) =>
+          before.hasSelection != after.hasSelection ||
+          before.totalCount != after.totalCount ||
+          before.loading != after.loading,
+      builder: (context, shell, _) {
         // 書源全部刪光時順便結束編輯模式，之後匯入才不會直接回到選取狀態。
-        if (provider.totalSourceCount == 0 && !provider.isLoading) {
+        if (shell.totalCount == 0 && !shell.loading) {
           _editMode = false;
         }
-        final editing = _isEditing(provider) && provider.totalSourceCount > 0;
-        final body = Builder(
-          builder: (bodyContext) => _buildMainContent(bodyContext, provider),
-        );
+        final editing =
+            (_editMode || shell.hasSelection) && shell.totalCount > 0;
         return PopScope<void>(
           canPop: !editing,
           onPopInvokedWithResult: (didPop, _) {
-            if (!didPop) _exitEditMode(provider);
+            if (!didPop) {
+              _exitEditMode(context.read<SourceManagerProvider>());
+            }
           },
           child: Scaffold(
             extendBodyBehindAppBar: true,
             extendBody: true,
-            appBar: _buildHeader(
-              context,
-              nav,
-              provider,
-              editing: editing,
-              mutationEnabled: mutationEnabled,
+            appBar: PreferredSize(
+              preferredSize: _headerPreferredSize,
+              child: _buildHeader(context, nav, editing: editing),
             ),
-            body: body,
-            bottomNavigationBar: _buildSelectActionBar(context, provider),
+            body: _buildMainContent(context),
+            bottomNavigationBar: _buildSelectActionBar(context),
           ),
         );
       },
     );
   }
 
-  Widget _buildSelectActionBar(
+  Widget _buildSelectActionBar(BuildContext context) {
+    return Selector<SourceManagerProvider, _ToolbarShape>(
+      selector: (_, p) {
+        final sources = p.sources;
+        return (
+          selectedCount: p.selectedSourceCount,
+          sourceCount: sources.length,
+          visibleSelectedCount: sources
+              .where((source) => p.isSourceSelected(source.bookSourceUrl))
+              .length,
+          busy: p.isMutationBusy,
+        );
+      },
+      shouldRebuild: (before, after) =>
+          before.selectedCount != after.selectedCount ||
+          before.sourceCount != after.sourceCount ||
+          before.visibleSelectedCount != after.visibleSelectedCount ||
+          before.busy != after.busy,
+      builder: (context, shape, _) {
+        final provider = context.read<SourceManagerProvider>();
+        return SelectActionBar(
+          provider: provider,
+          externallyBusy: _isImporting,
+          onEnable: () => _runAction(
+            () => provider.batchSetEnabled(true),
+            errorPrefix: '啟用書源失敗',
+          ),
+          onDisable: () => _runAction(
+            () => provider.batchSetEnabled(false),
+            errorPrefix: '停用書源失敗',
+          ),
+          onAddGroup: () =>
+              _showSelectionGroupDialog(context, provider, remove: false),
+          onRemoveGroup: () =>
+              _showSelectionGroupDialog(context, provider, remove: true),
+          onEnableExplore: () => _runAction(
+            () => provider.batchSetEnabledExplore(true),
+            errorPrefix: '啟用發現失敗',
+          ),
+          onDisableExplore: () => _runAction(
+            () => provider.batchSetEnabledExplore(false),
+            errorPrefix: '停用發現失敗',
+          ),
+          onSelectInterval: provider.checkSelectedInterval,
+          onMoveToTop: () =>
+              _runAction(provider.moveSelectedToTop, errorPrefix: '移動書源失敗'),
+          onMoveToBottom: () =>
+              _runAction(provider.moveSelectedToBottom, errorPrefix: '移動書源失敗'),
+          onExport: () => _runAction(() async {
+            final messenger = ScaffoldMessenger.of(context);
+            final copiedToClipboard = await provider.exportSelected();
+            if (!mounted) return;
+            messenger.showSnackBar(
+              SnackBar(
+                content: UiText(
+                  copiedToClipboard ? '已複製至剪貼簿' : '書源過多，已改用分享方式匯出',
+                ),
+              ),
+            );
+          }, errorPrefix: '匯出書源失敗'),
+          onShare: () =>
+              _runAction(provider.shareSelectedSources, errorPrefix: '分享書源失敗'),
+          onCheckSource: () {
+            SourceManagerDialogs.showCheckConfigDialog(context, provider);
+          },
+          onAiRepair: () => _runAction(
+            () => _aiRepair(provider, provider.selectedUrls.toList()),
+            errorPrefix: 'AI 修復失敗',
+          ),
+          onClearCheckMarks: () => SourceManagerDialogs.clearCheckMarks(
+            context,
+            provider,
+            urls: provider.selectedUrls,
+          ),
+          onDelete: () {
+            _confirmDeleteSelected(context, provider);
+          },
+        );
+      },
+    );
+  }
+
+  /// 頁首高度：標題列、搜尋框與校驗狀態列（匯入時多一條進度條），和
+  /// [GlassNavHeader] 的 `preferredSize` 同一套算法。
+  Size get _headerPreferredSize {
+    final bottomHeight =
+        SearchField.height +
+        AppGlass.headerGap +
+        SourceCheckStatusBar.height +
+        (_isImporting ? 2.0 : 0.0);
+    return Size.fromHeight(
+      AppGlass.headerToolbarHeight +
+          AppGlass.headerGap +
+          bottomHeight +
+          AppGlass.headerFadeHeight -
+          AppGlass.statusBarSlack,
+    );
+  }
+
+  Widget _buildHeader(
     BuildContext context,
-    SourceManagerProvider provider,
-  ) {
-    return SelectActionBar(
-      provider: provider,
-      externallyBusy: _isImporting,
-      onEnable: () => _runAction(
-        () => provider.batchSetEnabled(true),
-        errorPrefix: '啟用書源失敗',
-      ),
-      onDisable: () => _runAction(
-        () => provider.batchSetEnabled(false),
-        errorPrefix: '停用書源失敗',
-      ),
-      onAddGroup: () =>
-          _showSelectionGroupDialog(context, provider, remove: false),
-      onRemoveGroup: () =>
-          _showSelectionGroupDialog(context, provider, remove: true),
-      onEnableExplore: () => _runAction(
-        () => provider.batchSetEnabledExplore(true),
-        errorPrefix: '啟用發現失敗',
-      ),
-      onDisableExplore: () => _runAction(
-        () => provider.batchSetEnabledExplore(false),
-        errorPrefix: '停用發現失敗',
-      ),
-      onSelectInterval: provider.checkSelectedInterval,
-      onMoveToTop: () =>
-          _runAction(provider.moveSelectedToTop, errorPrefix: '移動書源失敗'),
-      onMoveToBottom: () =>
-          _runAction(provider.moveSelectedToBottom, errorPrefix: '移動書源失敗'),
-      onExport: () => _runAction(() async {
-        final messenger = ScaffoldMessenger.of(context);
-        final copiedToClipboard = await provider.exportSelected();
-        if (!mounted) return;
-        messenger.showSnackBar(
-          SnackBar(
-            content: UiText(copiedToClipboard ? '已複製至剪貼簿' : '書源過多，已改用分享方式匯出'),
-          ),
+    NavigatorState nav, {
+    required bool editing,
+  }) {
+    return Selector<SourceManagerProvider, _HeaderShape>(
+      selector: (_, p) {
+        final sources = p.sources;
+        return (
+          selectedCount: p.selectedSourceCount,
+          allSelected:
+              sources.isNotEmpty &&
+              sources.every(
+                (source) => p.isSourceSelected(source.bookSourceUrl),
+              ),
+          hasVisibleSources: sources.isNotEmpty,
+          busy: p.isMutationBusy,
+          expectsSources: p.expectsSources,
         );
-      }, errorPrefix: '匯出書源失敗'),
-      onShare: () =>
-          _runAction(provider.shareSelectedSources, errorPrefix: '分享書源失敗'),
-      onCheckSource: () {
-        SourceManagerDialogs.showCheckConfigDialog(context, provider);
       },
-      onAiRepair: () => _runAction(
-        () => _aiRepair(provider, provider.selectedUrls.toList()),
-        errorPrefix: 'AI 修復失敗',
-      ),
-      onClearCheckMarks: () => SourceManagerDialogs.clearCheckMarks(
-        context,
-        provider,
-        urls: provider.selectedUrls,
-      ),
-      onDelete: () {
-        _confirmDeleteSelected(context, provider);
+      shouldRebuild: (before, after) =>
+          before.selectedCount != after.selectedCount ||
+          before.allSelected != after.allSelected ||
+          before.hasVisibleSources != after.hasVisibleSources ||
+          before.busy != after.busy ||
+          before.expectsSources != after.expectsSources,
+      builder: (context, shape, _) {
+        final provider = context.read<SourceManagerProvider>();
+        return _buildHeaderBar(context, nav, provider, shape, editing: editing);
       },
     );
   }
 
-  GlassNavHeader _buildHeader(
+  Widget _buildHeaderBar(
     BuildContext context,
     NavigatorState nav,
-    SourceManagerProvider provider, {
+    SourceManagerProvider provider,
+    _HeaderShape shape, {
     required bool editing,
-    required bool mutationEnabled,
   }) {
+    final mutationEnabled = !_isImporting && !shape.busy;
     // 搜尋框與校驗狀態列一直在（ADR 0059）：沒有書源時搜尋框灰掉，
     // 還沒校驗過時狀態列寫「還沒校驗過」、不能點。
     final bottomChildren = <Widget>[
@@ -271,31 +416,13 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
           controller: _searchController,
           hintText: '搜尋書源名稱、網址',
           glass: true,
-          enabled: provider.expectsSources,
+          enabled: shape.expectsSources,
           onChanged: provider.setSearchQuery,
         ),
       ),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
-        child: SourceCheckStatusBar(
-          provider: provider,
-          onTap:
-              provider.checkService.isChecking ||
-                  provider.pausedCheck.isPaused ||
-                  provider.hasLastCheckReport
-              ? () {
-                  // 有異常就篩出異常書源；校驗中或全部可用時打開校驗日誌，
-                  // 狀態列的箭頭才不會點了沒反應。
-                  if (!provider.checkService.isChecking &&
-                      !provider.pausedCheck.isPaused &&
-                      provider.lastCheckReport.affectedCount > 0) {
-                    provider.setFilterGroup(abnormalSourceGroupTag);
-                  } else {
-                    SourceManagerDialogs.showCheckLog(context, provider);
-                  }
-                }
-              : null,
-        ),
+        child: _buildCheckStatusBar(context, provider),
       ),
       if (_isImporting)
         Padding(
@@ -322,18 +449,14 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
           );
 
     if (editing) {
-      final visibleUrls = provider.sources.map((s) => s.bookSourceUrl);
-      final allSelected =
-          visibleUrls.isNotEmpty &&
-          visibleUrls.every(provider.selectedUrls.contains);
-      final busy = provider.isMutationBusy || _isImporting;
-      final count = provider.selectedUrls.length;
+      final busy = shape.busy || _isImporting;
+      final count = shape.selectedCount;
       return GlassNavHeader(
         morph: true,
         title: count == 0 ? '選取書源' : '已選 $count 項',
         leading: GlassTextButton(
-          label: allSelected ? '全不選' : '全選',
-          onPressed: provider.sources.isNotEmpty && !busy
+          label: shape.allSelected ? '全不選' : '全選',
+          onPressed: shape.hasVisibleSources && !busy
               ? provider.selectAll
               : null,
         ),
@@ -362,6 +485,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
           onImportClipboard: () => _importFromClipboard(context),
           onManageGroups: () => _openGroupManagePage(nav, provider),
           onNewSource: () => _openNewEditor(provider),
+          onAiCreateSource: () => unawaited(openAiCreateSource(context)),
           onCheckAllSources: () => SourceManagerDialogs.showCheckConfigDialog(
             context,
             provider,
@@ -393,6 +517,43 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     );
   }
 
+  /// 校驗狀態列只聽自己顯示的進度與摘要，校驗跑著時不重建整頁。
+  Widget _buildCheckStatusBar(
+    BuildContext context,
+    SourceManagerProvider provider,
+  ) {
+    return Selector<SourceManagerProvider, _CheckBarShape>(
+      selector: (_, p) => (
+        checking: p.checkService.isChecking,
+        paused: p.pausedCheck.isPaused,
+        hasReport: p.hasLastCheckReport,
+        affectedCount: p.lastCheckReport.affectedCount,
+        currentCount: p.checkService.currentCount,
+        totalCount: p.checkService.totalCount,
+        statusMessage: p.checkService.statusMsg,
+        canResume: p.canResumeSourceCheck,
+      ),
+      builder: (context, shape, _) => SourceCheckStatusBar(
+        provider: provider,
+        onTap: shape.checking || shape.paused || shape.hasReport
+            ? () {
+                // 有異常就篩出異常書源；校驗中或全部可用時打開校驗日誌，
+                // 狀態列的箭頭才不會點了沒反應。
+                if (!shape.checking &&
+                    !shape.paused &&
+                    shape.affectedCount > 0) {
+                  provider.setFilterGroup(
+                    SourceManagerProvider.groupFilter(abnormalSourceGroupTag),
+                  );
+                } else {
+                  SourceManagerDialogs.showCheckLog(context, provider);
+                }
+              }
+            : null,
+      ),
+    );
+  }
+
   Future<void> _openGroupManagePage(
     NavigatorState nav,
     SourceManagerProvider provider,
@@ -407,15 +568,53 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     );
   }
 
-  Widget _buildMainContent(BuildContext context, SourceManagerProvider p) {
+  Widget _buildMainContent(BuildContext context) {
+    return Selector<SourceManagerProvider, _ListShape>(
+      selector: (_, p) => (
+        sources: p.sources,
+        loading: p.isLoading,
+        expectsSources: p.expectsSources,
+        editing: _isEditing(p),
+        groupByDomain: p.groupByDomain,
+        manualOrder: p.showsManualOrder,
+        totalCount: p.totalSourceCount,
+        lastSourceCount: p.lastSourceCount,
+        lastRows: p.lastRows,
+        loadError: p.loadErrorMessage,
+      ),
+      // 清單只在換了另一份清單或版面跟著變時重建；書源本身就地修改，
+      // 不靠整張清單重建更新（ADR 0037 策略二）。
+      shouldRebuild: (before, after) =>
+          !identical(before.sources, after.sources) ||
+          before.loading != after.loading ||
+          before.expectsSources != after.expectsSources ||
+          before.editing != after.editing ||
+          before.groupByDomain != after.groupByDomain ||
+          before.manualOrder != after.manualOrder ||
+          before.totalCount != after.totalCount ||
+          before.lastSourceCount != after.lastSourceCount ||
+          !identical(before.lastRows, after.lastRows) ||
+          before.loadError != after.loadError,
+      builder: (context, shape, _) {
+        final provider = context.read<SourceManagerProvider>();
+        return _buildSkeletonSwitcher(context, provider, shape);
+      },
+    );
+  }
+
+  Widget _buildSkeletonSwitcher(
+    BuildContext context,
+    SourceManagerProvider p,
+    _ListShape shape,
+  ) {
     final padding = MediaQuery.paddingOf(context);
     // 只有還沒有任何資料時才畫骨架；之後的重新載入保留清單與捲動位置。
     // 列數照上次讀完時的書源數；上次沒有書源時不畫列，空著等空頁淡入。
     return SkeletonSwitcher(
-      loading: p.isLoading && p.totalSourceCount == 0,
+      loading: shape.loading && shape.totalCount == 0,
       waitForCovers: CoverWait.brief,
       backdrop: AppChrome.of(context).groupedBackground,
-      skeleton: p.expectsSources
+      skeleton: shape.expectsSources
           ? SourceListSkeleton(
               padding:
                   EdgeInsets.only(
@@ -423,11 +622,11 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
                     bottom: padding.bottom + AppGrouped.sectionGap,
                   ) +
                   ReadableWidth.insetOf(context),
-              count: p.lastSourceCount,
-              rows: p.totalSourceCount == 0
-                  ? p.lastRows
+              count: shape.lastSourceCount,
+              rows: shape.totalCount == 0
+                  ? shape.lastRows
                   : [
-                      for (final source in p.sources.take(
+                      for (final source in shape.sources.take(
                         SourceManagerProvider.lastRowsLimit,
                       ))
                         SourceRowLook.of(source),
@@ -435,11 +634,15 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
               progressOf: p.checkService.progressOf,
             )
           : const SizedBox.shrink(),
-      builder: (context) => _buildLoadedContent(context, p),
+      builder: (context) => _buildLoadedContent(context, p, shape),
     );
   }
 
-  Widget _buildLoadedContent(BuildContext context, SourceManagerProvider p) {
+  Widget _buildLoadedContent(
+    BuildContext context,
+    SourceManagerProvider p,
+    _ListShape shape,
+  ) {
     final padding = MediaQuery.paddingOf(context);
     final chrome = AppChrome.of(context);
     Widget stateView(Widget child) => Padding(
@@ -447,12 +650,12 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       child: child,
     );
 
-    if (p.loadErrorMessage != null && p.totalSourceCount == 0) {
+    if (shape.loadError != null && shape.totalCount == 0) {
       return stateView(
         AppStateView(
           icon: Icons.error_outline,
           title: '書源載入失敗',
-          description: p.loadErrorMessage,
+          description: shape.loadError,
           tone: AppStateTone.error,
           primaryAction: AppStateAction(
             label: '重試',
@@ -462,9 +665,9 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         ),
       );
     }
-    final list = p.sources;
+    final list = shape.sources;
     if (list.isEmpty) {
-      if (p.totalSourceCount == 0) {
+      if (shape.totalCount == 0) {
         return stateView(
           AppStateView(
             icon: Icons.source_outlined,
@@ -500,7 +703,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         ),
       );
     }
-    final groupByHost = p.groupByDomain;
+    final groupByHost = shape.groupByDomain;
     final hostLabels = groupByHost
         ? list
               .map((source) => p.getSourceHost(source.bookSourceUrl))
@@ -509,18 +712,19 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     bool startsHostGroup(int i) =>
         groupByHost && (i == 0 || hostLabels[i - 1] != hostLabels[i]);
 
-    final canReorder = p.showsManualOrder;
-    final editing = _isEditing(p);
+    final canReorder = shape.manualOrder;
+    final editing = shape.editing;
     Widget itemAt(int i) {
+      final source = list[i];
       final isLastInGroup = i == list.length - 1 || startsHostGroup(i + 1);
       return CoverRevealSlot(
-        key: ValueKey(list[i].bookSourceUrl),
+        key: ValueKey(source.bookSourceUrl),
         placeholderBuilder: (context) => SizedBox(
           height:
               SourceListSkeleton.rowHeightFor(
                 context,
-                list[i],
-                progress: p.checkService.progressOf(list[i].bookSourceUrl),
+                source,
+                progress: p.checkService.progressOf(source.bookSourceUrl),
               ) +
               (!canReorder && startsHostGroup(i)
                   ? SourceItemTile.hostHeaderHeight(
@@ -530,15 +734,20 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
                     )
                   : 0),
         ),
-        child: _buildItem(
-          p,
-          list[i],
-          index: i,
-          editing: editing,
-          showHostHeader: !canReorder && startsHostGroup(i),
-          hostLabel: groupByHost ? hostLabels[i] : '',
-          firstInGroup: i == 0 || startsHostGroup(i),
-          showSeparator: !isLastInGroup,
+        child: Selector<SourceManagerProvider, _SourceRowShape>(
+          selector: (_, provider) =>
+              _sourceRowShape(provider, source, editing: editing),
+          builder: (context, row, _) => _buildItem(
+            p,
+            source,
+            row,
+            index: i,
+            editing: editing,
+            showHostHeader: !canReorder && startsHostGroup(i),
+            hostLabel: groupByHost ? hostLabels[i] : '',
+            firstInGroup: i == 0 || startsHostGroup(i),
+            showSeparator: !isLastInGroup,
+          ),
         ),
       );
     }
@@ -553,13 +762,13 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
               padding: ReadableWidth.insetOf(context),
               sliver: SliverMainAxisGroup(
                 slivers: [
-                  if (p.loadErrorMessage != null && p.totalSourceCount > 0)
+                  if (shape.loadError != null && shape.totalCount > 0)
                     SliverToBoxAdapter(
                       child: GroupedSection(
                         topGap: AppSpacing.sm,
                         children: [
                           GroupedRow(
-                            title: p.loadErrorMessage!,
+                            title: shape.loadError!,
                             destructive: true,
                             showChevron: false,
                             trailing: UiText(
@@ -612,9 +821,35 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     );
   }
 
+  /// 這一列會跟著變的純值。[BookSource] 是就地修改的（[toggleEnabled] 直接
+  /// 改 `enabled`），選物件本身看不到變化；記錄裡的欄位只決定要不要重建，
+  /// [SourceItemTile] 照同一筆書源建。
+  _SourceRowShape _sourceRowShape(
+    SourceManagerProvider p,
+    BookSource source, {
+    required bool editing,
+  }) => (
+    selected: p.isSourceSelected(source.bookSourceUrl),
+    locked: p.isSourceLocked(source.bookSourceUrl),
+    canReorder: editing && p.canReorder,
+    enabled: source.enabled,
+    enabledExplore: source.enabledExplore,
+    name: source.bookSourceName,
+    url: source.bookSourceUrl,
+    group: source.bookSourceGroup,
+    comment: source.bookSourceComment,
+    category: source.runtimeHealth.category,
+    hasSearchUrl: source.hasSearchUrl,
+    hasExploreUrl: source.hasExploreUrl,
+    hasBookInfoRule: source.hasBookInfoRule,
+    hasTocRule: source.hasTocRule,
+    hasContentRule: source.hasContentRule,
+  );
+
   Widget _buildItem(
     SourceManagerProvider p,
-    BookSource s, {
+    BookSource s,
+    _SourceRowShape row, {
     required int index,
     required bool editing,
     required bool showHostHeader,
@@ -625,15 +860,16 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     return SourceItemTile(
       key: ValueKey(s.bookSourceUrl),
       source: s,
-      provider: p,
+      checkService: p.checkService,
       index: index,
       editing: editing,
       showHostHeader: showHostHeader,
       hostLabel: hostLabel,
       firstInGroup: firstInGroup,
       showSeparator: showSeparator,
-      isSelected: p.selectedUrls.contains(s.bookSourceUrl),
-      mutationEnabled: !_isImporting && !p.isSourceLocked(s.bookSourceUrl),
+      isSelected: row.selected,
+      mutationEnabled: !_isImporting && !row.locked,
+      canReorder: row.canReorder,
       onTap: () async {
         if (_isEditing(p)) {
           p.toggleSelect(s.bookSourceUrl);
@@ -1034,7 +1270,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       final path = await AppFileSelectionService.instance
           .pickBookSourceImportPath();
       if (path == null) return;
-      final content = await File(path).readAsString();
+      final content = await readImportTextFile(path);
       if (context.mounted) await _importWithPreview(context, content);
     }, errorPrefix: '讀取匯入檔案失敗');
   }
@@ -1074,20 +1310,42 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   }
 
   Future<void> _openEditor(SourceManagerProvider p, String sourceUrl) async {
-    final full = await p.getFullSource(sourceUrl);
-    if (full != null && mounted) {
-      final changed = await Navigator.of(context).push<bool>(
-        MaterialPageRoute(builder: (_) => SourceEditorPage(source: full)),
-      );
-      if (changed == true && mounted) await p.loadSources();
+    final full = await p.beginEditing(sourceUrl);
+    if (full == null) return;
+    // 登入、搜尋前先存好、留在編輯頁的那一次也算改了資料庫；返回時的
+    // 結果要用另一個變數接，不能蓋掉 onSaved 記下的。
+    var saved = false;
+    var changed = false;
+    // 編輯時改了網址的話，存下的是新網址：合併優先留下的照它。
+    var savedUrl = sourceUrl;
+    try {
+      if (mounted) {
+        final result = await Navigator.of(context).push<bool>(
+          MaterialPageRoute(
+            builder: (_) => SourceEditorPage(
+              source: full,
+              onSaved: (url) {
+                saved = true;
+                savedUrl = url;
+              },
+            ),
+          ),
+        );
+        changed = result == true || saved;
+      }
+    } finally {
+      await p.endEditing(sourceUrl, changed: changed, savedUrl: savedUrl);
     }
   }
 
   Future<void> _openNewEditor(SourceManagerProvider provider) async {
-    final changed = await Navigator.of(
-      context,
-    ).push<bool>(MaterialPageRoute(builder: (_) => const SourceEditorPage()));
-    if (changed == true && mounted) await provider.loadSources();
+    var saved = false;
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => SourceEditorPage(onSaved: (_) => saved = true),
+      ),
+    );
+    if ((changed == true || saved) && mounted) await provider.loadSources();
   }
 
   Future<void> _runAction(

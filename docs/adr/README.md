@@ -1,6 +1,6 @@
 # 架構決定（ADR）索引
 
-一份 ADR 記一個定案：為什麼這樣定、考慮過什麼、否決了什麼、後果是什麼。使用者說「(adr)」或「寫進 ADR」就是要寫一份。要推翻就改寫或另寫一份取代，並在被取代的那份開頭標上「已由 ADR xxxx 取代」，留著它自己的理由；整份內容併進另一份的，刪掉舊的，歷史留在 git。檔名 `NNNN-slug.md`，編號不重複（CI 會檢查）。缺號不補，新的一份用目前最大號 +1。新增後把它加進下面的索引。
+一份 ADR 記一個定案：為什麼這樣定、考慮過什麼、否決了什麼、後果是什麼。使用者說「(adr)」或「寫進 ADR」就是要寫一份。要推翻就改寫或另寫一份取代，並在被取代的那份開頭標上「已由 ADR xxxx 取代」，留著它自己的理由；整份內容併進另一份的，刪掉舊的，歷史留在 git。檔名 `NNNN-slug.md`，編號不重複（CI 會檢查）。缺號不補，新的一份用目前最大號 +1。新增後把它加進下面的索引（推送前與 CI 都會檢查）。
 
 ## 原則：怎麼取捨
 
@@ -39,6 +39,9 @@
 | [0020](0020-chosen-transition-everywhere.md) | 選定的換頁動畫用在每一種換頁，拖曳返回與點分頁也一樣 |
 | [0021](0021-covers-are-plain-images.md) | 封面只畫圖片，不做成像一本書 |
 | [0040](0040-day-and-night-styles-pure-black.md) | 淺色、深色各選一個風格，正文可另選，深色預設純黑（可關），風格精簡成六種 |
+| [0079](0079-shelf-merged-list-is-an-option.md) | 書架「列表併成一面」是「整理」選單的一般選項，預設關、跟著同步（使用者點名要選） |
+| [0092](0092-shelf-groups.md) | 書架分組照 Legado 的位元分組：整理→分組切換與管理，長按或多選加入；全面同步帶分組名稱、順序與書的歸屬 |
+| [0090](0090-clear-cache.md) | 清除快取只清可以重新產生的封面、發現頁、閱讀排版與一次性暫存；書架、進度、下載內容、登入與同步資料不動，入口在「關於夜讀」 |
 
 ## 正文排版
 
@@ -49,8 +52,9 @@
 | [0026](0026-kinsoku-spreads-into-the-pulled-line.md) | 換行做避頭尾，被拉字的那一行把空隙攤進字距（取代 0005） |
 | [0073](0073-repair-source-paragraph-breaks.md) | 正文排版前修復有明確線索的錯誤換行，保留真正的段落邊界 |
 | [0078](0078-per-book-re-segment.md) | 每本書可以打開「重新分段」（預設關），照 Legado 重排正文：長段用固定亂數拆、英文空格留著、插圖是邊界 |
+| [0084](0084-replace-rules-match-the-displayed-script.md) | 正文先轉繁簡再套替換規則（同 Legado），規則照字面與轉成顯示的寫法各比一次、替換成的字照字面放；選字「隱藏」「替換」照畫面上的字建規則 |
 | [0006](0006-tap-page-turn-scrolls-one-screen.md) | 點擊翻頁就是捲動一屏，不做分頁模式 |
-| [0043](0043-reader-weight-title-and-info-size-are-settings.md) | 正文粗細、章節標題粗細與對齊、頁首頁尾字級是閱讀設定（使用者點名要調，不照「選定即固定」） |
+| [0043](0043-reader-weight-title-and-info-size-are-settings.md) | 正文粗細、章節標題粗細與對齊、頁首頁尾字級是閱讀設定（使用者點名要調） |
 | [0045](0045-fonts-downloaded-on-pick.md) | 正文與介面字型可選（系統、思源宋體、霞鶩文楷），選了才下載、核對 SHA-256；英數字照舊用系統字型 |
 | [0074](0074-tab-bar-look-is-a-setting.md) | 主頁分頁列與搜尋鈕的樣子是外觀設定：撐滿、置中、置中加大搜尋鈕、撐滿加高四選一（使用者點名要選） |
 | [0075](0075-one-spacing-symmetric-and-header-mask.md) | 間距上下一樣、一頁一種間距（14）；頁首遮罩是實色加 14 淡出，頁首固定不藏 |
@@ -72,6 +76,7 @@
 | [0046](0046-daily-sync-is-progress-only.md) | 日常只同步閱讀進度，其他資料按「立即全面同步」才同步、期間鎖住 App；合併計算在背景 isolate |
 | [0042](0042-bookmarks-follow-the-book-not-the-source.md) | 書籤跟著書名加作者、不跟書源，位置和閱讀進度同一套（章名＋第幾個字＋錨點）；換源跟著搬、同步與備份都帶 |
 | [0044](0044-highlights-mark-content.md) | 標註記畫到的字與顏色、樣子，位置與跟著書走的方式同書籤；從選字選單「⋮」畫，點了換顏色、寫備忘或刪除，可匯出 Markdown |
+| [0085](0085-per-book-reverse-toc.md) | 每本書可以反轉目錄（閱讀器「更多」，預設關，同 Legado）：存著的目錄整個翻過來、之後抓的也照翻，進度、書籤、標註跟著同一章；換源帶著開關、同步時另一台一起翻；本地書灰掉 |
 | [0052](0052-comic-reader.md) | 漫畫另做條漫閱讀器（照 Mihon、只直向捲動），整本自動下載、章節存成 CBZ，本地漫畫每章一個原檔指紋 |
 | [0033](0033-cloudflare-checks-pass-in-a-hidden-browser.md) | Cloudflare 檢查由看不到的瀏覽器自動通過，要真人勾選的網站當成不能用；書源校驗在同樣環境的 worker 執行 |
 | [0051](0051-source-kinds-follow-the-source-type.md) | 書源分成小說、漫畫、有聲，只看類型欄位：匯入照名稱字樣補判、校驗照正文改，手動也能改；漫畫、有聲源留著不停用，影視、文件照舊可刪（補判看哪些欄位、聚合源與影視已由 0056 改寫） |
@@ -92,13 +97,24 @@
 | [0070](0070-search-can-move-to-the-background.md) | 搜尋中按「放到背景」：同一次搜尋成為第五件背景工作（ADR 0058），結果只留最近一次、每搜完一個書源附加存一行，看過才清；從沒帶關鍵字的入口打開搜尋頁接回它；送下一個書源前先等閱讀時的抓章 |
 | [0071](0071-reader-drops-page-leftovers.md) | 網站轉貼分頁章節留在正文裡的頁碼、「本章未完」提示與換頁處的章名，讀的時候拿掉（Legado 交給書源）；不跟替換規則開關，已下載的章也乾淨；廣告不在範圍 |
 | [0072](0072-source-requests-differ-from-legado.md) | 書源請求和 Legado 刻意不同的兩處：沒寫 User-Agent 時用當下的 Chrome 正式版（電腦版、`m.` 用手機版）；正文分頁抓到下一頁網址出現過或就是下一章為止（沒給下一章時查存著的目錄），另留 1000 頁上限 |
+| [0080](0080-borrow-one-chapter-from-another-source.md) | 單章借源：從別的書源只借一章的正文，蓋進主書源這一章、不記借自哪裡（同 Legado）；使用者在借的書源目錄裡自己點章；重新取得本章、清除已下載、換源就換回或刪掉；自動補抓不蓋掉已存的正文；只做小說 |
+| [0081](0081-unreachable-sources-are-cleanup-candidates.md) | 校驗判上游異常、校驗超時、網站失效與校驗中途出錯的書源建議移除（上游異常、超時、中途出錯照樣能交 AI 修）；搜尋、詳情、目錄、正文、發現失效的留著交 AI，修不好也不建議移除；需要登入、網頁驗證照舊 |
+| [0082](0082-ai-creates-a-source-from-a-website.md) | AI 建立書源：貼網址（可填樣本書名），AI 用修書源同一套工具從空白寫出書源，整個通過校驗才加入；付費、要登入一看到就放棄；同網站已有書源先問；沒有 AI 服務不做剪貼簿；結果頁可分享 |
+| [0083](0083-cover-on-leave-and-unlock-to-open.md) | 離開時一列四選一（不蓋／蓋住畫面／蓋住並解鎖才能打開／蓋住，離開 5 分鐘後要解鎖；iPhone 模糊、Android 系統不拍縮圖，用手機的指紋、臉或密碼）；夜讀自己打開的系統畫面與關螢幕不算離開；開 App 先解鎖再進場；不同步、不進備份；不做禁止截圖 |
+| [0086](0086-add-to-bookshelf-links-are-untrusted.md) | 加入書架的連結是外來的：網址裡有規則 JS 或反斜線的不抓；網址選項只拿 `origin` 挑書源，其餘不送、存的網址不帶選項；註明的書源要和網址同主機或符合它的詳情頁網址規則，不然不抓 |
+| [0087](0087-deliberate-differences-from-legado.md) | 幾處刻意和 Legado 不同：每個書源等 20 秒；插圖先取懶載入網址；換源面板抓到目錄才列、照速度排、每次重搜；閱讀時目錄缺頁先給抓到的；回應時間只信搜尋；書源程式有時間與記憶體上限；網路回應有大小上限；本地 EPUB 照常套替換規則 |
+| [0088](0088-source-files-stay-in-their-own-folder.md) | 書源程式的檔案函式只碰得到暫存資料夾裡的 `source_files`（Legado 放行到上一層，夜讀那裡是設定與資料庫）；`downloadFile` 的 type 不准帶路徑；書源叫出的網頁只開 http、https，Android 關掉讀手機檔案 |
+| [0089](0089-sources-keep-to-their-own-data-and-off-the-home-network.md) | 規則 JS 的 `cache.*` 碰不到書源的登入資料、書源變數與 jsLib（書源自己存的 `v_token` 照 Legado），`java.put` 各書源分開，備份格式不變、不加密；書源網址在本機或區域網路的才連得到區域網路，其他書源每個出口在連線那一層查過位址才連，被擋的寫原因、不重試 |
+| [0091](0091-ai-suggests-replace-rules-from-a-selection.md) | 小說選字後用自己的 AI 服務找替換規則，從已存章節找相似例子並試套，預覽刪除內容並勾選後才存；網路小說限書源，本地小說限書名 |
+| [0093](0093-hand-book-and-text-to-the-app.md) | 把書和文字交給夜讀的三個入口都在既有流程上接：書架貼書的網址照 ADR 0086 找書源、區域網路不碰；TXT、EPUB、書源 JSON 用夜讀開啟走現有匯入；分享或選字的第一行最多 100 字帶進搜尋（選字用夜讀自己的 MIME，網址也照搜） |
+| [0094](0094-resource-limits.md) | 壓縮檔、本地書、同步檔、書源程式與網路回應都有上限：數字取實測最大值約十倍（讀進來還要膨脹的取小一點），碰到上限只讓那一件失敗並寫原因 |
 
 ## 工程與流程
 
 | ADR | 一句話 |
 |---|---|
 | [0049](0049-development-and-release-flow.md) | 開發與發布流程：分支、收尾與合併、審查、CI、測試版與正式版、版號 |
-| [0001](0001-maintain-third-party-plugin-forks.md) | 自行維護 flutter_tts、flutter_js、file_picker 三個 fork |
+| [0001](0001-maintain-third-party-plugin-forks.md) | 自行維護 flutter_tts、flutter_js、file_picker、xpath_selector 四個 fork |
 | [0002](0002-build-and-release-only-in-github-actions.md) | 建置與發布只在 GitHub Actions，tag 只由 CI 建立 |
 | [0003](0003-android-arm64-only.md) | Android 只發布 arm64-v8a，iOS 只附未簽章 IPA |
 

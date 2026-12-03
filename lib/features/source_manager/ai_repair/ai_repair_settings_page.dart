@@ -12,7 +12,7 @@ import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
 /// 「會送出什麼」面板：與 `PRIVACY.md`、App 的「隱私說明」同一件事
-/// （ADR 0054、0060），修書源與找書各一段。
+/// （ADR 0054、0060、0082、0091），依 AI 功能說明。
 const List<HelpSection> aiSentSections = [
   (
     heading: '按「AI 修復」或「修復異常書源」時送出',
@@ -29,6 +29,14 @@ const List<HelpSection> aiSentSections = [
     items: ['登入資料（登入表單填的內容、登入標頭）', 'Cookie 的值（只列名稱）', '書源變數'],
   ),
   (
+    heading: '按「從網站建立（AI）」再按「開始建立」時送出',
+    items: [
+      '你貼的網址、填的樣本書名與那一頁的內容',
+      'AI 要求看網頁、讀一段、找字、試解析、試抓或跑程式時，那一次的結果',
+      'Cookie 的值不送（只列名稱）',
+    ],
+  ),
+  (
     heading: '按「AI 找書」再按「開始找書」時送出',
     items: [
       '你寫的描述、選的深度與「不想看的」清單',
@@ -39,6 +47,16 @@ const List<HelpSection> aiSentSections = [
     ],
   ),
   (heading: '找書時不送', items: ['書源的登入資料、Cookie 的值與書源變數']),
+  (
+    heading: '按「AI 找替換規則」時送出',
+    items: [
+      '書名與書源名稱（本地書填「本地書」）',
+      '選到的文字（最多 6,000 字）與前後各最多 3,000 字',
+      '這本書已存其他章的檢查章數、相似處數，以及最多 10 個相似片段（各最多 200 字，附章節序號）',
+      '請 AI 修正時，每條規則最多 3 個可能誤刪的片段（各最多 200 字，附章節序號與試套警告）',
+    ],
+  ),
+  (heading: '找替換規則時不送', items: ['已知的書源登入資料、Cookie 的值與書源變數', '插圖與本地檔案路徑']),
   (heading: null, items: ['送出的內容由那個服務依它自己的政策處理，夜讀不經手']),
 ];
 
@@ -47,7 +65,7 @@ const String _sameAsRepair = '\u0000same';
 
 /// AI 服務設定（docs/design/screens.md「AI 服務」）：常用服務、服務網址、
 /// 金鑰、模型（從服務列出的清單選）、找書的模型、思考程度、同時修幾個網站，
-/// 離開頁面就存。
+/// 一改就存。
 class AiRepairSettingsPage extends StatefulWidget {
   const AiRepairSettingsPage({super.key, this.settings, this.listModels});
 
@@ -112,11 +130,14 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
     }
   }
 
+  /// 一改就存：打開這一頁的地方在頁面一關上（返回動畫還沒播完）就讀服務、
+  /// 更新「送到」，等到頁面拆掉才存會讀到改前的。
+  void _save() {
+    if (_loaded) unawaited(_settings.save(_service, findModel: _findModel));
+  }
+
   @override
   void dispose() {
-    if (_loaded) {
-      unawaited(_settings.save(_service, findModel: _findModel));
-    }
     _url.dispose();
     _key.dispose();
     super.dispose();
@@ -139,7 +160,9 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
           GlassMenuItem(value: value, label: label, checked: value == _effort),
       ],
     );
-    if (picked != null && mounted) setState(() => _effort = picked);
+    if (picked == null || !mounted) return;
+    setState(() => _effort = picked);
+    _save();
   }
 
   Future<void> _pickPreset(BuildContext rowContext) async {
@@ -166,6 +189,7 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
         _serviceVersion++;
         _url.clear();
       });
+      _save();
       return;
     }
     final preset = aiServicePresets.firstWhere((p) => p.name == picked);
@@ -178,13 +202,18 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
       _model = preset.model ?? '';
       _findModel = '';
     });
+    _save();
   }
 
   /// 模型從服務列出的清單選；列不出來（網址錯、服務不給清單）或清單裡沒有
   /// 時，自己輸入。[find] 是選找書的模型：多一項「同修書源」。
   Future<void> _pickModel(BuildContext rowContext, {bool find = false}) async {
     final current = find ? _findModel : _model;
-    void choose(String model) => find ? _findModel = model : _model = model;
+    void choose(String model) {
+      find ? _findModel = model : _model = model;
+      _save();
+    }
+
     FocusScope.of(context).unfocus();
     final service = _service;
     if (service.baseUrl.isEmpty) {
@@ -298,7 +327,6 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
     FocusScope.of(context).unfocus();
     setState(() => _testing = true);
     try {
-      await _settings.save(service, findModel: _findModel);
       for (final model in models) {
         await verifyAiToolConnection(
           AiChatClient((
@@ -339,7 +367,10 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
               ),
               GroupedTextFieldRow(
                 label: '服務網址',
-                onChanged: (_) => setState(() => _serviceVersion++),
+                onChanged: (_) {
+                  setState(() => _serviceVersion++);
+                  _save();
+                },
                 controller: _url,
                 hintText: 'https://api.openai.com/v1',
                 keyboardType: TextInputType.url,
@@ -348,7 +379,10 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
               GroupedTextFieldRow(
                 label: '金鑰',
                 controller: _key,
-                onChanged: (_) => _serviceVersion++,
+                onChanged: (_) {
+                  _serviceVersion++;
+                  _save();
+                },
                 obscureText: !_revealed,
                 keyboardType: TextInputType.visiblePassword,
                 textInputAction: TextInputAction.done,

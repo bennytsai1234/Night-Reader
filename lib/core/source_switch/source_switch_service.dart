@@ -12,6 +12,7 @@ import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
+import 'package:night_reader/core/storage/book_toc_reverser.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
@@ -291,24 +292,36 @@ class SourceSwitchService {
     final title = targetChapterTitle ?? latest.durChapterTitle;
     if (title == null) return null;
     final alignment = latest.copyWith(durChapterTitle: title);
-    final migrated = _migrate(
-      alignment,
-      prepared.migratedBook,
-      prepared.chapters,
-    );
-    if (migrated.index != prepared.targetChapterIndex ||
-        !sameChapterTitle(prepared.chapters[migrated.index].title, title)) {
+    // 準備的途中切了反轉目錄（另一台同步來的）：準備好的目錄照最新的開關
+    // 翻過來再對章，存下的目錄方向才和開關一致（[BookTocReverser]）。
+    final reverse =
+        _migratedReverseToc(latest, prepared.migratedBook) !=
+        prepared.migratedBook.getReverseToc();
+    final chapters = reverse
+        ? reversedToc(prepared.chapters)
+        : prepared.chapters;
+    final target = reverse
+        ? chapters.length - 1 - prepared.targetChapterIndex
+        : prepared.targetChapterIndex;
+    final migrated = _migrate(alignment, prepared.migratedBook, chapters);
+    if (migrated.index != target ||
+        !sameChapterTitle(chapters[migrated.index].title, title)) {
       return null;
     }
     return PreparedSourceSwitch(
       searchBook: prepared.searchBook,
       source: prepared.source,
       migratedBook: migrated.book,
-      chapters: prepared.chapters,
+      chapters: chapters,
       targetChapterIndex: migrated.index,
       validatedContent: prepared.validatedContent,
     );
   }
+
+  /// [from] 搬到 [to] 之後（[Book.migrateTo]）這本書的反轉目錄：帶著 [from]
+  /// 的閱讀設定，[from] 沒有時留著 [to] 的。
+  static bool _migratedReverseToc(Book from, Book to) =>
+      (from.readConfig ?? to.readConfig)?.reverseToc ?? false;
 
   /// [from] 的閱讀進度與書架上的設定搬到新書源的 [to]（[Book.migrateTo]）；
   /// [index] 是讀到的那一章在 [chapters] 的位置。
@@ -365,7 +378,7 @@ class SourceSwitchService {
       chapterIndex: targetChapterIndex ?? currentBook.chapterIndex,
       durChapterTitle: targetChapterTitle ?? currentBook.durChapterTitle,
     );
-    final SourceToc(book: hydratedBook, :chapters) = toc == null
+    final SourceToc(book: hydratedBook, chapters: fetched) = toc == null
         ? await loadSourceToc(
             _service,
             source,
@@ -377,6 +390,14 @@ class SourceSwitchService {
         : SourceToc(toc.book, [
             for (final chapter in toc.chapters) chapter.copyWith(),
           ]);
+    // 換過去的書帶著這本書的閱讀設定（[Book.migrateTo]，同 Legado），存著的
+    // 目錄要照它的反轉目錄排（[BookTocReverser]）；新書源的目錄是照抓的那
+    // 一份的設定抓的。
+    final chapters =
+        _migratedReverseToc(currentBook, hydratedBook) ==
+            hydratedBook.getReverseToc()
+        ? fetched
+        : reversedToc(fetched);
 
     final migrated = _migrate(alignmentBook, hydratedBook, chapters);
     return _AlignedSwitch(
@@ -422,13 +443,17 @@ class SourceSwitchService {
     // 漫畫的圖由漫畫閱讀器照書源抓（ADR 0052），不當插圖存。
     if (migratedBook.bookKind == BookSourceKind.novel &&
         validatedContent.contains('<img')) {
-      await _service.fetchIllustrations(
+      // 暫時連不上的圖留記號，書架自動下載之後再補（同閱讀器抓正文）。
+      final pending = await _service.fetchIllustrations(
         source,
         migratedBook,
         validatedContent,
         dir: await BookIllustrationStorage.dirFor(migratedBook),
         cancelToken: cancelToken,
       );
+      if (pending > 0) {
+        await BookIllustrationStorage.markUnfetched(migratedBook);
+      }
     }
 
     return PreparedSourceSwitch(
@@ -450,23 +475,50 @@ class SourceSwitchService {
   /// obsolete source-owned content is retired and the book's bookmarks and
   /// highlights are realigned to the new chapter list in the same
   /// transaction; any failure rolls the whole handoff back to the old world.
-  Future<void> commitSwitch(
+  ///
+  /// [refresh] 在等完舊書源的工作收尾（下載，可能等很久）、動手改書與刪
+  /// 舊資料之前呼叫，傳回要換的那本現在的樣子與照它重新對好的結果，換源
+  /// 照這一份寫；傳回 null 就放回原狀、不換，傳回 false。自動換源用：等的
+  /// 這段時間讀者可能打開過這本、讀了幾頁，或現在還開著。換成了傳回 true。
+  Future<bool> commitSwitch(
     Book oldBook,
     PreparedSourceSwitch prepared, {
     BookDao? bookDao,
     ChapterDao? chapterDao,
+    Future<({Book book, PreparedSourceSwitch prepared})?> Function()? refresh,
   }) async {
     final books = bookDao ?? getIt<BookDao>();
     final db = books.appDatabase;
     final chaptersDao = chapterDao ?? ChapterDao(db);
     final contentDao = ReaderChapterContentDao(db);
-    final migratedBook = prepared.migratedBook;
     final sourceIdentityChanged =
-        oldBook.origin != migratedBook.origin ||
-        oldBook.bookUrl != migratedBook.bookUrl;
+        oldBook.origin != prepared.migratedBook.origin ||
+        oldBook.bookUrl != prepared.migratedBook.bookUrl;
     final operationLease = sourceIdentityChanged
         ? await _operationQuiescer?.call(oldBook)
         : null;
+    if (refresh != null) {
+      final ({Book book, PreparedSourceSwitch prepared})? current;
+      try {
+        current = await refresh();
+      } catch (_) {
+        operationLease?.rolledBack();
+        rethrow;
+      }
+      // 等的是這本書、這個新書源的工作，換了別本就不算數。
+      if (current == null ||
+          current.book.bookUrl != oldBook.bookUrl ||
+          current.book.origin != oldBook.origin ||
+          current.prepared.migratedBook.bookUrl !=
+              prepared.migratedBook.bookUrl ||
+          current.prepared.migratedBook.origin !=
+              prepared.migratedBook.origin) {
+        operationLease?.rolledBack();
+        return false;
+      }
+      (oldBook, prepared) = (current.book, current.prepared);
+    }
+    final migratedBook = prepared.migratedBook;
 
     try {
       await db.transaction(() async {
@@ -481,6 +533,8 @@ class SourceSwitchService {
           toName: migratedBook.recordName,
           toAuthor: migratedBook.author,
           oldTotalCount: oldBook.totalChapterNum,
+          fromReversed: oldBook.getReverseToc(),
+          toReversed: migratedBook.getReverseToc(),
           chapters: prepared.chapters,
         );
         await HighlightDao(db).moveToSource(
@@ -489,6 +543,8 @@ class SourceSwitchService {
           toName: migratedBook.recordName,
           toAuthor: migratedBook.author,
           oldTotalCount: oldBook.totalChapterNum,
+          fromReversed: oldBook.getReverseToc(),
+          toReversed: migratedBook.getReverseToc(),
           chapters: prepared.chapters,
         );
 
@@ -551,6 +607,7 @@ class SourceSwitchService {
         toBookUrl: migratedBook.bookUrl,
       ),
     );
+    return true;
   }
 
   String? _nextReadableChapterUrl(

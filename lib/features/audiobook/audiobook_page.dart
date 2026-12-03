@@ -93,42 +93,108 @@ class _AudiobookPageState extends State<AudiobookPage> {
   /// 離開這一頁時要自己收掉。
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _notice;
 
+  /// 播放器不影響階段的提示（例如通話中按播放沒出聲）。
+  late final StreamSubscription<String> _notices;
+
+  /// 抓到另一台較新的進度：問要不要跳過去。
+  late final StreamSubscription<AudiobookProgressSuggestion> _suggestions;
+
+  /// 畫面上那則問要不要跳的提示，與彈出時按過的次數；按了播放、暫停、
+  /// 拖動或換集就收起。
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _suggestionNotice;
+  int? _suggestionInteractions;
+
   @override
   void initState() {
     super.initState();
     // 進來之前就留著的失敗不再跳一次；按播放重試又失敗才跳。
     _noticedError = _playbackError;
+    _notices = _player.notices.listen(_showNotice);
+    _suggestions = _player.progressSuggestions.listen(_showProgressSuggestion);
+    // 點書當下就開始抓雲端進度，換頁動畫播完才開書，多賺動畫的時間。
+    if (widget.chapterIndex == null) _player.prefetchProgress(widget.book);
     _player.addListener(_onPlayerChanged);
     unawaited(_start());
   }
 
+  /// 另一台較新的進度：先問要不要跳過去，不自動跳。
+  void _showProgressSuggestion(AudiobookProgressSuggestion suggestion) {
+    if (!mounted) return;
+    _hideProgressSuggestion();
+    _suggestionInteractions = _player.interactions;
+    _showNotice(
+      suggestion.message,
+      action: SnackBarAction(
+        label: context.ui('跳過去'),
+        onPressed: () => unawaited(suggestion.jump()),
+      ),
+      duration: const Duration(seconds: 6),
+    );
+    _suggestionNotice = _notice;
+  }
+
+  void _hideProgressSuggestion() {
+    _suggestionNotice?.close();
+    _suggestionNotice = null;
+    _suggestionInteractions = null;
+  }
+
   /// 播放失敗：跳一則提示寫原因；能解決時（登入、前往驗證）旁邊給那一顆。
   void _onPlayerChanged() {
+    // 書源換了網址（[AudiobookPlayer.reloadBookOrigin]）：書本資料夾跟著搬了，
+    // 照新網址重讀已下載的集數。
+    final origin = _downloadedOrigin;
+    if (origin != null &&
+        _player.isCurrent(widget.book) &&
+        _player.book!.origin != origin) {
+      unawaited(_loadDownloaded());
+    }
+    if (_suggestionInteractions case final interactions?
+        when _player.interactions != interactions) {
+      _hideProgressSuggestion();
+    }
     final error = _playbackError;
     if (error == _noticedError) return;
     _noticedError = error;
     if (error == null || !mounted) return;
     final remedy = SourceFailureRemedy.of(error, _player.source);
+    _showNotice(
+      error,
+      action: remedy == null
+          ? null
+          : SnackBarAction(
+              label: context.ui(remedy.label),
+              onPressed: () {
+                if (mounted) unawaited(_runRemedy(context, remedy));
+              },
+            ),
+    );
+  }
+
+  /// 跳一則提示；新的蓋掉還在畫面上的那一則。
+  void _showNotice(
+    String message, {
+    SnackBarAction? action,
+    Duration duration = const Duration(seconds: 4),
+  }) {
+    if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
     final notice = messenger.showSnackBar(
       SnackBar(
-        content: UiText(error),
+        content: UiText(message),
         persist: false,
-        duration: const Duration(seconds: 4),
-        action: remedy == null
-            ? null
-            : SnackBarAction(
-                label: context.ui(remedy.label),
-                onPressed: () {
-                  if (mounted) unawaited(_runRemedy(context, remedy));
-                },
-              ),
+        duration: duration,
+        action: action,
       ),
     );
     _notice = notice;
     unawaited(
       notice.closed.then<void>((_) {
         if (identical(_notice, notice)) _notice = null;
+        if (identical(_suggestionNotice, notice)) {
+          _suggestionNotice = null;
+          _suggestionInteractions = null;
+        }
       }),
     );
   }
@@ -172,9 +238,14 @@ class _AudiobookPageState extends State<AudiobookPage> {
     });
   }
 
+  /// [_downloaded] 照哪個書源網址的書本資料夾讀的。
+  String? _downloadedOrigin;
+
   Future<void> _loadDownloaded() async {
+    final book = _player.isCurrent(widget.book) ? _player.book! : widget.book;
+    _downloadedOrigin = book.origin;
     try {
-      final files = await BookChapterFiles.downloaded(widget.book);
+      final files = await BookChapterFiles.downloaded(book);
       if (mounted) setState(() => _downloaded = files.keys.toSet());
     } catch (_) {
       // 讀不到資料夾就當作都沒下載；播放時照樣從網路抓。
@@ -184,6 +255,9 @@ class _AudiobookPageState extends State<AudiobookPage> {
   @override
   void dispose() {
     _player.removeListener(_onPlayerChanged);
+    unawaited(_notices.cancel());
+    unawaited(_suggestions.cancel());
+    _suggestionNotice?.close();
     _notice?.close();
     unawaited(_downloads?.cancel());
     _listScroll?.dispose();
@@ -304,6 +378,9 @@ class _AudiobookPageState extends State<AudiobookPage> {
         await Navigator.of(context).push<bool>(
           MaterialPageRoute(builder: (_) => SourceEditorPage(source: source)),
         );
+        // 規則或網址可能改了：播放器換上存好的書源（網址換了的話，已下載的
+        // 集數由 [_onPlayerChanged] 照新網址重讀）。
+        await _player.reloadBookOrigin();
       case _MoreAction.log:
         await Navigator.of(context)
             .push<void>(MaterialPageRoute(builder: (_) => const AppLogPage()));
@@ -648,6 +725,7 @@ class _BookHeader extends StatelessWidget {
               child: switch (UnifiedCovers.coverOf(book)) {
                 final cover? when cover.trim().isNotEmpty => BookCoverWidget(
                   coverUrl: cover,
+                  origin: book.origin,
                   bookName: context.zh(book.name),
                   bookUrl: book.bookUrl,
                   kind: BookSourceKind.audio,
@@ -1033,11 +1111,26 @@ class _ControlDock extends StatelessWidget {
   }
 }
 
-/// 進度條與已播／總長；播著時只有這一塊跟著位置重建。
-class _ProgressBar extends StatelessWidget {
+/// 進度條與已播／總長；播著時只有這一塊跟著位置重建。拖動時畫拖到的位置
+/// （[_scrubbing]），不跟著播放位置跳回去，放開才跳過去（同漫畫的進度條）。
+class _ProgressBar extends StatefulWidget {
   const _ProgressBar({required this.player});
 
   final AudiobookPlayer player;
+
+  @override
+  State<_ProgressBar> createState() => _ProgressBarState();
+}
+
+class _ProgressBarState extends State<_ProgressBar> {
+  /// 拖到的位置（毫秒）；沒在拖時是 null。
+  double? _scrubbing;
+
+  /// 開始拖時是哪一集、總長多少（毫秒）。拖的途中換了集、重載這一集（總長
+  /// 先變成沒有），這次拖動就作廢：進度條跟著新的這一集，放手時不跳。
+  (int, int)? _scrubbingIn;
+
+  AudiobookPlayer get player => widget.player;
 
   @override
   Widget build(BuildContext context) {
@@ -1049,8 +1142,16 @@ class _ProgressBar extends StatelessWidget {
     );
     return ValueListenableBuilder<Duration>(
       valueListenable: player.position,
-      builder: (context, at, _) {
+      builder: (context, played, _) {
         final max = total?.inMilliseconds ?? 0;
+        if (_scrubbing != null && _scrubbingIn != (player.chapterIndex, max)) {
+          _scrubbing = null;
+          _scrubbingIn = null;
+        }
+        final scrubbing = _scrubbing;
+        final at = scrubbing == null
+            ? played
+            : Duration(milliseconds: scrubbing.round());
         final value = max <= 0
             ? 0.0
             : at.inMilliseconds.clamp(0, max).toDouble();
@@ -1077,14 +1178,23 @@ class _ProgressBar extends StatelessWidget {
                   max: max <= 0 ? 1 : max.toDouble(),
                   onChanged: max <= 0
                       ? null
-                      : (ms) => player.position.value = Duration(
-                          milliseconds: ms.round(),
-                        ),
+                      : (ms) => setState(() {
+                          _scrubbing = ms;
+                          _scrubbingIn = (player.chapterIndex, max);
+                        }),
                   onChangeEnd: max <= 0
                       ? null
-                      : (ms) => unawaited(
-                          player.seek(Duration(milliseconds: ms.round())),
-                        ),
+                      : (ms) {
+                          // 拖的途中換了集：這次拖動已經作廢，不跳。
+                          if (_scrubbing == null) return;
+                          setState(() {
+                            _scrubbing = null;
+                            _scrubbingIn = null;
+                          });
+                          unawaited(
+                            player.seek(Duration(milliseconds: ms.round())),
+                          );
+                        },
                 ),
               ),
             ),
@@ -1142,6 +1252,8 @@ class _Controls extends StatelessWidget {
           // 接著聽一律叫「繼續」，同朗讀與下載。
           label: context.ui(player.playing ? '暫停' : '繼續'),
           excludeSemantics: true,
+          // 排除子語意也排除了 PressScale 的點擊：讀屏的點擊接在這裡。
+          onTap: () => unawaited(player.toggle()),
           child: PressScale(
             onTap: () => unawaited(player.toggle()),
             child: Container(

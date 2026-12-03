@@ -94,29 +94,34 @@ class ReplaceRule {
   /// 套用這一條規則：正文、標題與試跑都用它。正則照 Java 預設（同
   /// Legado）：`.` 不跨段、`^`／`$` 不逐行，開頭寫 `(?s)`、`(?m)` 才開
   /// （[javaRegExp]）。
-  String apply(String content) {
+  ///
+  /// 正則規則的「替換為」寫 `@js:` 時，每一處交給 [runJs]（對到的字當
+  /// `result`）算出要換成的字，照字面替換（同 Legado）；沒給 [runJs] 或 JS
+  /// 出錯時這條不套，正文照舊。
+  String apply(
+    String content, {
+    String Function(String code, String matched)? runJs,
+  }) {
     if (pattern.isEmpty) return content;
     try {
       if (isRegex) {
         final reg = javaRegExp(pattern);
-        return content.replaceAllMapped(reg, (match) {
-          // 替換 $0 為整個匹配項，替換 $1...$N 為捕獲組
-          return replacement.replaceAllMapped(RegExp(r'\\\$|\$(\d+)'), (m) {
-            final hit = m.group(0)!;
-            if (hit == r'\$') {
-              return r'$';
-            } else {
-              final groupIndex = int.tryParse(m.group(1)!) ?? 0;
-              if (groupIndex == 0) {
-                return match.group(0) ?? '';
-              }
-              if (groupIndex > 0 && groupIndex <= match.groupCount) {
-                return match.group(groupIndex) ?? '';
-              }
-              return hit;
-            }
-          });
-        });
+        if (replacement.startsWith('@js:')) {
+          if (runJs == null) return content;
+          final code = replacement.substring(4);
+          try {
+            return content.replaceAllMapped(
+              reg,
+              (match) => runJs(code, match.group(0)!),
+            );
+          } on Object {
+            return content;
+          }
+        }
+        return content.replaceAllMapped(
+          reg,
+          (match) => javaReplacement(replacement, match as RegExpMatch),
+        );
       } else {
         return content.replaceAll(pattern, replacement);
       }
@@ -166,6 +171,26 @@ class ReplaceRule {
       'order': order,
     };
   }
+
+  /// [toJson] 寫成 `1`／`0` 的開關（同步照它算指紋，不能改）。
+  static const List<String> _switches = [
+    'scopeTitle',
+    'scopeContent',
+    'isEnabled',
+    'isRegex',
+  ];
+
+  /// 把 [toJson] 的結果換成 Legado 讀得懂的樣子：開關寫 `true`／`false`，其餘
+  /// 欄位與順序不變。Legado 用 Gson 讀，開關讀到 `1`／`0` 時整份放棄。備份、
+  /// 匯出、分享與複製都用它；夜讀讀兩種都認得（`readJsonBool`）。
+  static Map<String, dynamic> legadoJsonOf(Map<String, dynamic> json) => {
+    ...json,
+    for (final key in _switches)
+      if (json[key] is int) key: json[key] == 1,
+  };
+
+  /// 給 Legado 讀的樣子（[legadoJsonOf]）。
+  Map<String, dynamic> toLegadoJson() => legadoJsonOf(toJson());
 
   static bool _containsNonEmpty(String scopeText, String value) {
     final trimmed = value.trim();

@@ -4,11 +4,15 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/core/local_book/local_book_formats.dart';
+import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/storage/book_toc_reverser.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_departure.dart';
+import 'package:night_reader/features/reader/features/menu/reader_menu_panel.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_page.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_sheet.dart';
@@ -20,10 +24,12 @@ import 'package:night_reader/features/reader/session/reader_open_target.dart';
 import 'package:night_reader/features/reader/use_cases/reader_page_coordinator.dart';
 import 'package:night_reader/features/settings/reading_settings_page.dart';
 import 'package:night_reader/features/settings/settings_page.dart';
+import 'package:night_reader/features/settings/sync_status_text.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
+import 'package:night_reader/core/storage/moved_chapters.dart';
 
 /// 從閱讀選單開出去的東西：「更多」選單、推一整頁設定、替換規則管理頁、
 /// 書籍詳情，與從選單開的面板（排版、朗讀、替換規則）。推頁前等選單滑出
@@ -41,6 +47,8 @@ final class ReaderMenuPages {
     required this._remedy,
     required this._changeSource,
     required this._showNotice,
+    required this._retire,
+    required this._resume,
   });
 
   final BuildContext Function() _context;
@@ -53,6 +61,10 @@ final class ReaderMenuPages {
   final ReaderSourceRemedy _remedy;
   final ReaderChangeSource _changeSource;
   final void Function(String message) _showNotice;
+
+  /// 換目錄（改編碼）前讓舊閱讀器停止寫進度與正文，失敗時恢復。
+  final VoidCallback _retire;
+  final VoidCallback _resume;
 
   /// 從選單推一整頁時，等選單滑出畫面（見 [_pushOverMenu]）。
   late final ReaderMenuDeparture _menuDeparture = ReaderMenuDeparture(
@@ -79,9 +91,21 @@ final class ReaderMenuPages {
       // 本地書與沒有登入的書源用不到的項目灰著留在原位（ADR 0059）。
       actions: [
         AppSheetAction(
+          label: '書籤',
+          icon: Icons.bookmark_add_outlined,
+          value: _ReaderMoreAction.bookmark,
+          enabled: _host.bookmarks.available,
+        ),
+        AppSheetAction(
           label: '換源',
           icon: Icons.swap_horiz_rounded,
           value: _ReaderMoreAction.changeSource,
+          enabled: !isLocal,
+        ),
+        AppSheetAction(
+          label: '單章借源',
+          icon: Icons.content_paste_go_rounded,
+          value: _ReaderMoreAction.borrowChapter,
           enabled: !isLocal,
         ),
         AppSheetAction(
@@ -96,6 +120,21 @@ final class ReaderMenuPages {
           value: _ReaderMoreAction.reSegment,
           selected: _host.book.getReSegment(),
         ),
+        // 本地書的目錄照檔案的順序，灰掉。
+        AppSheetAction(
+          label: '反轉目錄',
+          icon: Icons.swap_vert_rounded,
+          value: _ReaderMoreAction.reverseToc,
+          enabled: !isLocal,
+          selected: _host.book.getReverseToc(),
+        ),
+        // 只有本地 TXT 有編碼可改；EPUB 與網路書沒有這一項。
+        if (_isLocalTxt)
+          const AppSheetAction(
+            label: '設定編碼',
+            icon: Icons.text_fields_rounded,
+            value: _ReaderMoreAction.charset,
+          ),
         AppSheetAction(
           label: '登入',
           icon: Icons.login_rounded,
@@ -116,15 +155,27 @@ final class ReaderMenuPages {
     );
     if (!_mounted() || action == null) return;
     switch (action) {
+      case _ReaderMoreAction.bookmark:
+        _host.menu.dismissControls();
+        await _coordinator.addBookmarkAtTop();
       case _ReaderMoreAction.changeSource:
         _host.menu.dismissControls();
         await _changeSource.show();
+      case _ReaderMoreAction.borrowChapter:
+        _host.menu.dismissControls();
+        await _remedy.borrowCurrentChapter();
       case _ReaderMoreAction.refetchChapter:
         _host.menu.dismissControls();
         await _remedy.refetchCurrentChapter();
       case _ReaderMoreAction.reSegment:
         _host.menu.dismissControls();
         await _toggleReSegment();
+      case _ReaderMoreAction.reverseToc:
+        _host.menu.dismissControls();
+        await _toggleReverseToc();
+      case _ReaderMoreAction.charset:
+        _host.menu.dismissControls();
+        await _changeCharset();
       case _ReaderMoreAction.login:
         if (loginSource != null) {
           await _remedy.login(loginSource, ticket: _departMenu());
@@ -145,6 +196,9 @@ final class ReaderMenuPages {
         );
     }
   }
+
+  bool get _isLocalTxt =>
+      _book.isLocal && localBookExtensionFromPath(_book.bookUrl) == 'txt';
 
   /// 下方選單的「進階」：自動翻頁、繁簡、點擊區域、音量鍵這些不常邊讀邊
   /// 調的設定只在「閱讀偏好」一個地方（ADR 0030），不另開一個內容相同的
@@ -228,13 +282,13 @@ final class ReaderMenuPages {
     final enabled = !config.reSegment;
     config.reSegment = enabled;
     try {
-      await _host.dependencies.bookDao.upsert(book);
+      await _host.dependencies.bookDao.saveReadConfig(book);
       await _host.runtime?.reloadContentPreservingLocation();
     } catch (error, stackTrace) {
       AppLog.e('更新重新分段設定失敗', error: error, stackTrace: stackTrace);
       config.reSegment = !enabled;
       try {
-        await _host.dependencies.bookDao.upsert(book);
+        await _host.dependencies.bookDao.saveReadConfig(book);
       } catch (rollbackError, rollbackStack) {
         AppLog.e(
           '更新重新分段設定 rollback 持久化失敗: $rollbackError',
@@ -246,6 +300,146 @@ final class ReaderMenuPages {
       return;
     }
     if (_mounted()) _showNotice(enabled ? '已打開重新分段' : '已關閉重新分段');
+  }
+
+  /// 「更多」的「設定編碼」（L6，只有本地 TXT）：照選的編碼重新解碼、重新
+  /// 分章，閱讀進度與書籤留在同一章，再用新的章節重開這本書。
+  /// 「更多」的「反轉目錄」：這本書存著的目錄整個翻過來、之後抓的也照翻
+  /// （[BookTocReverser]，同 Legado 的「反轉目錄」）。進度、書籤、標註跟著
+  /// 同一章；照翻過來的目錄重開閱讀器，停在同一個位置（同「設定編碼」）。
+  Future<void> _toggleReverseToc() async {
+    final reversed = !_host.book.getReverseToc();
+    // 先寫回畫面這一刻的進度，翻過來才對得到同一個位置。
+    await _host.flushProgress();
+    if (!_mounted()) return;
+    // 翻目錄前讓舊閱讀器停止寫進度與正文；它關掉時不會拿舊目錄的序號把
+    // 進度寫回去。
+    _retire();
+    final ({Book book, List<BookChapter> chapters})? result;
+    try {
+      result = await BookTocReverser(
+        bookDao: _host.dependencies.bookDao,
+        chapterDao: _host.dependencies.chapterDao,
+        bookmarkDao: _host.dependencies.bookmarkDao,
+        highlightDao: _host.dependencies.highlightDao,
+      ).setReversed(_host.book, reversed);
+    } catch (error, stackTrace) {
+      AppLog.e('反轉目錄失敗', error: error, stackTrace: stackTrace);
+      _resume();
+      if (_mounted()) _showNotice(failureMessage('反轉目錄', error));
+      return;
+    }
+    if (!_mounted()) return;
+    if (result == null) {
+      _resume();
+      return;
+    }
+    unawaited(
+      Navigator.of(_context()).pushReplacement(
+        BookOpenRoute(
+          book: result.book,
+          openTarget: ReaderOpenTarget.resume(result.book),
+          initialChapters: result.chapters,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _changeCharset() async {
+    final picked = await showAppActionSheet<String>(
+      context: _context(),
+      title: '設定編碼',
+      actions: [
+        for (final choice in _charsetChoices)
+          AppSheetAction(
+            label: choice,
+            value: choice,
+            selected: _isCharsetSelected(choice, _book.charset),
+          ),
+      ],
+    );
+    if (!_mounted() || picked == null) return;
+    // 先寫回畫面這一刻的進度，換編碼後才對得到同一個位置。
+    await _host.flushProgress();
+    if (!_mounted()) return;
+    // 換目錄前讓舊閱讀器停止寫進度與正文；換好之後它被新的閱讀器取代，
+    // 關掉時也不會拿舊目錄把進度寫回去。
+    _retire();
+    final dialog = showClosableAppAlert<void>(
+      context: _context(),
+      barrierDismissible: false,
+      builder: (context, _) => PopScope(
+        canPop: false,
+        child: AppAlert<void>(
+          title: '設定編碼',
+          content: const SyncProgressView(value: null, label: '正在重新解碼與分章…'),
+          actions: const [],
+        ),
+      ),
+    );
+    Book? updated;
+    String? failure;
+    try {
+      updated = await LocalBookService().changeCharset(
+        _book,
+        picked,
+        bookDao: _host.dependencies.bookDao,
+        chapterDao: _host.dependencies.chapterDao,
+        bookmarkDao: _host.dependencies.bookmarkDao,
+        highlightDao: _host.dependencies.highlightDao,
+        contentDao: _host.dependencies.readerChapterContentDao,
+      );
+    } catch (error, stackTrace) {
+      AppLog.e('設定編碼失敗', error: error, stackTrace: stackTrace);
+      failure = failureMessage('設定編碼', error);
+    } finally {
+      dialog.close();
+      await dialog.closed;
+    }
+    if (!_mounted()) return;
+    if (updated == null) {
+      _resume();
+      _showNotice(failure ?? '設定編碼失敗');
+      return;
+    }
+    unawaited(
+      Navigator.of(_context()).pushReplacement(
+        BookOpenRoute(
+          book: updated,
+          openTarget: ReaderOpenTarget.resume(updated),
+        ),
+      ),
+    );
+  }
+
+  /// 選編碼的清單照 Legado（`AppConst.charsets`），只去掉夜讀解不了的
+  /// Unicode 與 ASCII。
+  static const List<String> _charsetChoices = [
+    'UTF-8',
+    'GB2312',
+    'GB18030',
+    'GBK',
+    'Big5',
+    'UTF-16',
+    'UTF-16LE',
+  ];
+
+  /// 目前這本書的編碼是不是 [choice]。只寫 UTF-16 時實際會照 BOM 存成
+  /// 大端或小端，選單上仍畫在 UTF-16 那一項。
+  static bool _isCharsetSelected(String choice, String? current) {
+    String normalized(String value) =>
+        value.trim().toUpperCase().replaceAll('_', '-');
+    final now = normalized(current ?? 'UTF-8');
+    final label = normalized(choice);
+    if (label == 'UTF-8') return now == 'UTF-8' || now == 'UTF8';
+    if (label == 'UTF-16') {
+      return now == 'UTF-16' ||
+          now == 'UTF16' ||
+          now == 'UNICODE' ||
+          now == 'UTF-16BE' ||
+          now == 'UTF16BE';
+    }
+    return now == label;
   }
 
   void menusHidden() => _menuDeparture.menusHidden();
@@ -299,7 +493,8 @@ final class ReaderMenuPages {
     final chapterDao = _host.dependencies.chapterDao;
     final index =
         flushed?.chapterIndex ?? _info.currentChapterIndex(_host.runtime);
-    final storedIndex = await chapterDao.indexOfUrl(
+    final storedIndex = await MovedChapters.indexOf(
+      chapterDao,
       _book.bookUrl,
       _info.chapterUrlAt(index),
     );
@@ -349,28 +544,13 @@ final class ReaderMenuPages {
     );
   }
 
-  /// 從選單開面板：開著時上下選單與亮度條收起，正文整頁露出來（排版面板
-  /// 沒有暗色遮罩，邊調邊看）；面板關掉後回到選單打開的樣子。
-  ///
-  /// 選單從面板滑上來的下一格才開始滑出：面板的第一格要建整個面板的骨架，
-  /// 選單開始滑出那一格要重算整組選單的讀屏資訊，兩件事錯開一格（ADR 0029
-  /// 做法 4；擠在同一格時那一格多 1–2ms）。
-  void openPanel(Future<void> Function() open) {
-    var closed = false;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_mounted() && !closed) _host.menu.dismissControls();
-    });
-    WidgetsBinding.instance.ensureVisualUpdate();
-    unawaited(
-      open().whenComplete(() {
-        closed = true;
-        if (!_mounted() || !(pageRouteOf(_context())?.isCurrent ?? false)) {
-          return;
-        }
-        _host.menu.showControls();
-      }),
-    );
-  }
+  /// 從選單開面板，見 [openReaderMenuPanel]。
+  void openPanel(Future<void> Function() open) => openReaderMenuPanel(
+    _context(),
+    open: open,
+    hideMenu: _host.menu.dismissControls,
+    showMenu: _host.menu.showControls,
+  );
 
   Future<void> showTts() async {
     final tts = _host.tts;
@@ -407,9 +587,13 @@ Future<({int index, List<BookChapter>? latest})?> resolveDetailChapter({
 }
 
 enum _ReaderMoreAction {
+  bookmark,
   changeSource,
+  borrowChapter,
   refetchChapter,
   reSegment,
+  reverseToc,
+  charset,
   login,
   bookDetail,
   globalSettings,

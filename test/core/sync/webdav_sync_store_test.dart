@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -19,6 +20,10 @@ class _FakeWebDav implements HttpClientAdapter {
   /// 一律回這個狀態碼（模擬限流、伺服器故障）；null 時照常。
   int? failWith;
   String auth = 'Basic ${base64.encode(utf8.encode('me:pw'))}';
+
+  /// 這些路徑的 GET／HEAD 回這個 Content-Length（模擬伺服器先說檔案多大，
+  /// 內容其實還沒送）。
+  final Map<String, int> declaredLengths = {};
 
   @override
   Future<ResponseBody> fetch(
@@ -51,6 +56,8 @@ class _FakeWebDav implements HttpClientAdapter {
           200,
           headers: {
             'etag': ['"${file.$2}"'],
+            if (declaredLengths[path] case final length?)
+              'content-length': ['$length'],
           },
         );
       case 'PUT':
@@ -82,6 +89,44 @@ class _FakeWebDav implements HttpClientAdapter {
   void close({bool force = false}) {}
 }
 
+/// 回一個串流下載：超限時 store 要取消，[canceled] 才變 true。
+class _StreamingServer implements HttpClientAdapter {
+  _StreamingServer({this.declaredLength, this.chunks = const []});
+
+  final int? declaredLength;
+  final List<Uint8List> chunks;
+  bool canceled = false;
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final controller = StreamController<Uint8List>();
+    unawaited(
+      cancelFuture?.then((_) {
+        canceled = true;
+        controller.close();
+      }),
+    );
+    for (final chunk in chunks) {
+      controller.add(chunk);
+    }
+    return ResponseBody(
+      controller.stream,
+      200,
+      headers: {
+        'etag': ['"1"'],
+        if (declaredLength case final length?) 'content-length': ['$length'],
+      },
+    );
+  }
+
+  @override
+  void close({bool force = false}) {}
+}
+
 void main() {
   late _FakeWebDav server;
 
@@ -107,6 +152,117 @@ void main() {
       expect(file.version, '"1"');
     },
   );
+
+  test(
+    'a file over the data limit fails only this file, without reading it',
+    () async {
+      final limited = WebDavSyncStore(
+        url: 'https://dav.example.com/dav',
+        user: 'me',
+        password: 'pw',
+        dio: Dio()..httpClientAdapter = server,
+        maxDataFileBytes: 16,
+      );
+      await limited.write('big.json', 'x' * 17);
+      await expectLater(
+        limited.read('big.json'),
+        throwsA(
+          isA<SyncStoreException>()
+              .having((error) => error.wholeSpace, 'wholeSpace', isFalse)
+              .having((error) => error.message, 'message', contains('太大')),
+        ),
+      );
+
+      await limited.write('ok.json', 'x' * 16);
+      expect((await limited.read('ok.json'))!.content, 'x' * 16);
+    },
+  );
+
+  test(
+    'a declared Content-Length over the limit stops before the body',
+    () async {
+      final limited = WebDavSyncStore(
+        url: 'https://dav.example.com/dav',
+        user: 'me',
+        password: 'pw',
+        dio: Dio()..httpClientAdapter = server,
+        maxDataFileBytes: 16,
+      );
+      await limited.write('early.json', 'x');
+      server.declaredLengths['/dav/NightReader/early.json'] = 17;
+
+      await expectLater(
+        limited.read('early.json'),
+        throwsA(
+          isA<SyncStoreException>()
+              .having((error) => error.wholeSpace, 'wholeSpace', isFalse)
+              .having((error) => error.message, 'message', contains('太大')),
+        ),
+      );
+    },
+  );
+
+  test('取消 Content-Length 超限的下載', () async {
+    final streamServer = _StreamingServer(declaredLength: 17);
+    final limited = WebDavSyncStore(
+      url: 'https://dav.example.com/dav',
+      user: 'me',
+      password: 'pw',
+      dio: Dio()..httpClientAdapter = streamServer,
+      maxDataFileBytes: 16,
+    );
+
+    await expectLater(
+      limited.read('big.json'),
+      throwsA(isA<SyncStoreException>()),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(streamServer.canceled, isTrue);
+  });
+
+  test('邊收邊計數超限時也取消下載', () async {
+    final streamServer = _StreamingServer(
+      chunks: [Uint8List(10), Uint8List(10)],
+    );
+    final limited = WebDavSyncStore(
+      url: 'https://dav.example.com/dav',
+      user: 'me',
+      password: 'pw',
+      dio: Dio()..httpClientAdapter = streamServer,
+      maxDataFileBytes: 16,
+    );
+
+    await expectLater(
+      limited.read('big.json'),
+      throwsA(isA<SyncStoreException>()),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(streamServer.canceled, isTrue);
+  });
+
+  test('a book file over the original limit fails only this file', () async {
+    final limited = WebDavSyncStore(
+      url: 'https://dav.example.com/dav',
+      user: 'me',
+      password: 'pw',
+      dio: Dio()..httpClientAdapter = server,
+      maxOriginalFileBytes: 8,
+    );
+    await limited.writeBytes('book_big.epub', Uint8List(9));
+    await expectLater(
+      limited.readBytes('book_big.epub'),
+      throwsA(
+        isA<SyncStoreException>()
+            .having((error) => error.wholeSpace, 'wholeSpace', isFalse)
+            .having((error) => error.message, 'message', contains('太大')),
+      ),
+    );
+
+    await limited.writeBytes('book_ok.epub', Uint8List(8));
+    expect(await limited.readBytes('book_ok.epub'), hasLength(8));
+  });
 
   test('the version can be asked without downloading the file', () async {
     expect(await store().version('p.json'), isNull);

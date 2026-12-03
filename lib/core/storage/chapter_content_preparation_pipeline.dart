@@ -12,6 +12,7 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 
 class ChapterContentPreparationResult {
@@ -63,6 +64,7 @@ class ChapterContentPreparationPipeline {
     this.getSource,
     this.setSource,
     this.resolveNextChapterUrl,
+    this.shouldStore,
     this.retryDelay = _defaultRetryDelay,
   });
 
@@ -73,6 +75,10 @@ class ChapterContentPreparationPipeline {
   final BookSource? Function()? getSource;
   final void Function(BookSource source)? setSource;
   final String? Function(int chapterIndex)? resolveNextChapterUrl;
+
+  /// 這份正文還要不要存：閱讀器換目錄時（改編碼）先退役，退役之後才做完的
+  /// 讀章不再寫回舊正文。null 是照常存。
+  final bool Function()? shouldStore;
   final Duration Function(int attempt) retryDelay;
 
   final Map<String, Future<ChapterContentPreparationResult>> _inFlight =
@@ -120,6 +126,7 @@ class ChapterContentPreparationPipeline {
       chapterIndex: chapterIndex,
       chapter: chapter,
       sourceOverride: sourceOverride,
+      replaceStored: forceRefresh,
       saveChapterMetadata: saveChapterMetadata,
       maxAttempts: maxAttempts,
       cancelToken: cancelToken,
@@ -137,6 +144,9 @@ class ChapterContentPreparationPipeline {
   /// 抓，要重新取得這一章才再試。回傳是不是每張都抓到或確定抓不到；書源
   /// 不在、連不上時為 false，給這本書留「還沒抓圖」的記號，書架自動下載
   /// 照重試規則再補。
+  ///
+  /// 匯入書架檔帶回的正文是別人寫的：插圖網址的主機和書源不同時不帶書源的
+  /// Cookie 與登入標頭，同一個網站照舊帶（ADR 0086）。
   Future<bool> fetchStoredIllustrations(
     String content, {
     BookSource? sourceOverride,
@@ -147,6 +157,7 @@ class ChapterContentPreparationPipeline {
     if ((await BookIllustrationStorage.untriedSources(dir, content)).isEmpty) {
       return true;
     }
+    final fromSource = await BookIllustrationStorage.isFromSource(book);
     final source =
         sourceOverride ??
         getSource?.call() ??
@@ -161,6 +172,7 @@ class ChapterContentPreparationPipeline {
               content,
               dir: dir,
               retryMissing: false,
+              externalContent: !fromSource,
               cancelToken: cancelToken,
             ) ==
             0;
@@ -170,7 +182,9 @@ class ChapterContentPreparationPipeline {
         AppLog.w('補抓插圖失敗 ${book.bookUrl}: $error');
       }
     }
-    if (!complete) await BookIllustrationStorage.markUnfetched(book);
+    if (!complete) {
+      await BookIllustrationStorage.markUnfetched(book, fromSource: fromSource);
+    }
     return complete;
   }
 
@@ -185,10 +199,14 @@ class ChapterContentPreparationPipeline {
     _inFlight.clear();
   }
 
+  /// [replaceStored]：使用者明確要重抓（[prepare] 的 forceRefresh），抓到
+  /// 就換掉存著的正文；否則是自動補抓，抓的期間這一章已經存好正文（例如
+  /// 使用者借來的，ADR 0080）就不蓋。
   Future<ChapterContentPreparationResult> _fetchAndStore({
     required int chapterIndex,
     required BookChapter chapter,
     required BookSource? sourceOverride,
+    required bool replaceStored,
     required bool saveChapterMetadata,
     required int maxAttempts,
     required CancelToken? cancelToken,
@@ -207,9 +225,10 @@ class ChapterContentPreparationPipeline {
         await _storeResult(
           chapter: chapter,
           result: result,
+          replaceStored: replaceStored,
           saveChapterMetadata: saveChapterMetadata,
         );
-        return result;
+        return await _keptResult(chapter, result, replaceStored);
       }
       // 等下一次重試期間取消了就不再試，什麼都不寫。
       await Future.any<Object?>([
@@ -223,9 +242,30 @@ class ChapterContentPreparationPipeline {
     await _storeResult(
       chapter: chapter,
       result: result,
+      replaceStored: replaceStored,
       saveChapterMetadata: saveChapterMetadata,
     );
-    return result;
+    return await _keptResult(chapter, result, replaceStored);
+  }
+
+  /// 自動補抓交出的是最後存著的那一份：抓的期間這一章已經存好正文（使用者
+  /// 借來或重新取得的，ADR 0080）時，晚到的這份沒存進去，抓失敗也一樣，
+  /// 交出存著的，下載、閱讀器與插圖才照同一份算。
+  Future<ChapterContentPreparationResult> _keptResult(
+    BookChapter chapter,
+    ChapterContentPreparationResult fetched,
+    bool replaceStored,
+  ) async {
+    final store = contentStore;
+    if (replaceStored || store == null || book.isLocal) return fetched;
+    final entry = await store.getContentEntry(book: book, chapter: chapter);
+    if (entry == null ||
+        !entry.hasDisplayContent ||
+        entry.isFailed ||
+        entry.content == fetched.content) {
+      return fetched;
+    }
+    return ChapterContentPreparationResult.ready(entry.content!);
   }
 
   Future<ChapterContentPreparationResult> _fetchOnce({
@@ -237,12 +277,17 @@ class ChapterContentPreparationPipeline {
     try {
       if (book.isLocal) {
         final raw = await LocalBookService().getContent(book, chapter);
-        if (raw.trim().isNotEmpty && !_looksLikeLocalFailureMessage(raw)) {
+        if (raw.trim().isNotEmpty) {
           return ChapterContentPreparationResult.ready(raw);
         }
-        return ChapterContentPreparationResult.failed(
-          raw.isEmpty ? '章節內容為空 (可能解析規則有誤)' : raw,
-        );
+        return ChapterContentPreparationResult.failed('章節內容為空 (可能解析規則有誤)');
+      }
+
+      // 目錄給卷名的假網址（卷名＋序號，`ChapterListParser`）的分卷標題
+      // 沒有正文，不向書源抓，那一章只有卷名；同 Legado
+      // `WebBook.getContentAwait`（正文是目錄的更新時間欄，通常是空的）。
+      if (chapter.isVolume && chapter.url.startsWith(chapter.title)) {
+        return ChapterContentPreparationResult.ready(chapter.tag ?? '');
       }
 
       var source = sourceOverride ?? getSource?.call();
@@ -294,6 +339,11 @@ class ChapterContentPreparationPipeline {
         '讀取本地書籍失敗: ${error.message}',
         cause: error,
       );
+    } on LocalBookContentException catch (error) {
+      return ChapterContentPreparationResult.failed(
+        error.message,
+        cause: error,
+      );
     } on LockedChapterException catch (error) {
       // 不是載入出錯：閱讀器在它前面停住、照這句說明（ADR 0057）。
       return ChapterContentPreparationResult.failed(
@@ -309,6 +359,10 @@ class ChapterContentPreparationPipeline {
   }
 
   static String _networkFailureMessage(DioException error) {
+    // 回應太大是夜讀自己的上限，不是網站或連線的問題（#693）。
+    if (responseLimitOf(error) case final limit?) {
+      return '加載章節失敗: ${limit.message}';
+    }
     final code = error.response?.statusCode;
     if (code != null) return '加載章節失敗: 伺服器回應 $code';
     return switch (error.type) {
@@ -323,17 +377,20 @@ class ChapterContentPreparationPipeline {
   Future<void> _storeResult({
     required BookChapter chapter,
     required ChapterContentPreparationResult result,
+    required bool replaceStored,
     required bool saveChapterMetadata,
   }) async {
     final store = contentStore;
     // 付費還沒買的章節照樣回傳顯示，由 store 決定不存。
     if (store == null || result.content.trim().isEmpty) return;
+    if (shouldStore?.call() == false) return;
     if (result.isReady) {
       await store.saveRawContent(
         book: book,
         chapter: chapter,
         content: result.content,
         saveChapterMetadata: saveChapterMetadata,
+        replaceStored: replaceStored,
       );
       return;
     }
@@ -343,16 +400,5 @@ class ChapterContentPreparationPipeline {
       message: result.failureMessage ?? result.content,
       saveChapterMetadata: saveChapterMetadata,
     );
-  }
-
-  bool _looksLikeLocalFailureMessage(String content) {
-    final trimmed = content.trim();
-    return trimmed.startsWith('讀取本地書籍失敗') ||
-        trimmed.startsWith('本地書籍檔案不存在') ||
-        trimmed.startsWith('無法讀取本地書籍內容') ||
-        trimmed.startsWith('檔案不存在:') ||
-        trimmed.startsWith('本地書索引缺失') ||
-        trimmed.startsWith('本地書索引無效') ||
-        trimmed.startsWith('不支援的本地格式:');
   }
 }

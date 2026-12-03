@@ -5,6 +5,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:night_reader/core/network/cloudflare.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/network/local_network.dart';
+import 'package:night_reader/core/network/source_webview_guard.dart';
 import 'package:night_reader/core/network/webview_js_result.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -46,6 +48,10 @@ abstract final class WebViewNative {
 /// 用看不到的瀏覽器開網站，等 Cloudflare 的瀏覽器檢查自己通過，再交出通行
 /// Cookie 與瀏覽器標識。不點任何東西：檢查停在要真人勾選的那一步時回報
 /// [ClearanceOutcome.needsHuman]。一次只開一個瀏覽器。
+///
+/// 開的是書源的網站，和背景網頁一樣只開網站的網址、不讀手機上的檔案
+/// （ADR 0088），不准連區域網路的書源也不開本機與區域網路的位址
+/// （[backgroundPageBlocked]，ADR 0089）；被帶去不開的網址就算沒通過。
 class WebViewCloudflareSolver implements CloudflareSolver {
   /// 正在檢查的瀏覽器，由 [HiddenWebViews] 接到畫面上。
   static final ValueNotifier<List<WebViewController>> attached = ValueNotifier(
@@ -63,24 +69,42 @@ class WebViewCloudflareSolver implements CloudflareSolver {
   Future<void> _tail = Future.value();
 
   @override
-  Future<ClearanceResult> solve(Uri uri) async {
+  Future<ClearanceResult> solve(Uri uri, SourceNetPolicy policy) async {
     final previous = _tail;
     final gate = Completer<void>();
     _tail = gate.future;
     try {
       await previous;
-      return await _solve(uri);
+      return await _solve(uri, policy);
     } finally {
       gate.complete();
     }
   }
 
-  Future<ClearanceResult> _solve(Uri uri) async {
+  Future<ClearanceResult> _solve(Uri uri, SourceNetPolicy policy) async {
+    if (await backgroundPageBlocked('$uri', policy: policy) case final why?) {
+      AppLog.w('Cloudflare 檢查不開這個網址：$why');
+      return const ClearanceResult.failed();
+    }
     final controller = WebViewController();
     await controller.setJavaScriptMode(JavaScriptMode.unrestricted);
-    // 書源網站的憑證不驗（同書源的連線，見 sourceHttpClient）。
+    await blockLocalFiles(controller);
+    var leftSite = false;
     await controller.setNavigationDelegate(
-      NavigationDelegate(onSslAuthError: (error) => error.proceed()),
+      NavigationDelegate(
+        // 書源網站的憑證不驗（同書源的連線，見 sourceHttpClient）。
+        onSslAuthError: (error) => error.proceed(),
+        onNavigationRequest: (request) async {
+          final blocked = await backgroundPageBlocked(
+            request.url,
+            policy: policy,
+            isMainFrame: request.isMainFrame,
+          );
+          if (blocked == null) return NavigationDecision.navigate;
+          if (request.isMainFrame) leftSite = true;
+          return NavigationDecision.prevent;
+        },
+      ),
     );
     unawaited(WebViewNative.refreshUserAgent());
     attached.value = [...attached.value, controller];
@@ -91,6 +115,10 @@ class WebViewCloudflareSolver implements CloudflareSolver {
       await controller.loadRequest(uri);
       while (stopwatch.elapsed < timeLimit) {
         await Future<void>.delayed(const Duration(seconds: 1));
+        if (leftSite) {
+          AppLog.w('Cloudflare 檢查頁要跳去不開的網址 ${uri.host}');
+          return const ClearanceResult.failed();
+        }
         final state = await _pageState(controller);
         if (state == null || !state.loaded) continue;
         if (!state.challenge) {

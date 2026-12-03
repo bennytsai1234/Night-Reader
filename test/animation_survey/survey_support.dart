@@ -12,6 +12,14 @@
 //
 //   SURVEY_MODE=light|dark   淺色或深色（預設 light）
 //   SURVEY_DRY=1             不存畫面，只把流程跑過、印出每步的結果（寫腳本時用）
+//   SURVEY_ONLY=鍵,鍵        只錄這幾步（例如 `shelf15,shelf18`），其他步照做、不錄不印
+//   SURVEY_GLYPH=1           量動畫中繪製執行緒補建字貼圖的時間（要加
+//                            --enable-impeller --enable-vmservice；一次只能量
+//                            一個 SURVEY_ONLY 鍵，因為字貼圖整個程序共用，前面
+//                            畫過的字後面量不到；不和 FRAME_GC=1 一起開）。
+//                            開這個時不做暖身：暖身會先畫過同一段，正式錄就
+//                            量不到新字。同一行的主執行緒時間是第一次跑的、
+//                            偏大，只當參考；看補建字貼圖那一項。
 //
 // 錄影寫在 %TEMP%\night-reader-frames\<步驟鍵>-<mode>\；`tool/animation_survey/run_all.sh`
 // 會把 TEMP、TMP 指到 <NR_SURVEY_ROOT>\tmp。每步印一行 `SURVEY <鍵> ...`，並把步驟附加到
@@ -23,18 +31,57 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/app_providers.dart';
 import 'package:night_reader/core/download/download_service.dart';
+import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
+import 'package:night_reader/main.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
+import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
+import 'package:provider/provider.dart';
 
 import '../support/app_harness.dart';
 import '../support/frame_budget.dart';
 import '../support/frame_recording.dart';
+import '../support/glyph_atlas.dart';
 import '../support/navigation_budget.dart';
 
 final String surveyMode = Platform.environment['SURVEY_MODE'] ?? 'light';
 final bool surveyDry = Platform.environment['SURVEY_DRY'] == '1';
+
+/// `SURVEY_GLYPH=1` 時量動畫中繪製執行緒補建字貼圖的時間（`glyph_atlas.dart`）。
+final bool surveyGlyph = Platform.environment['SURVEY_GLYPH'] == '1';
+
+/// `SURVEY_ONLY` 列的步驟鍵；沒設時每一步都錄。
+final Set<String>? _only = Platform.environment['SURVEY_ONLY']
+    ?.split(',')
+    .map((k) => k.trim())
+    .where((k) => k.isNotEmpty)
+    .toSet();
+
+/// 開 `SURVEY_GLYPH` 時的檢查：一次只能量一個鍵，要錄影，不和 `FRAME_GC`
+/// 一起開（兩個都要改時間軸的設定）。
+void _checkSurveyGlyph() {
+  if (!surveyGlyph) return;
+  if (_only == null || _only!.length != 1) {
+    fail(
+      'SURVEY_GLYPH=1 要同時給 SURVEY_ONLY 只有一個鍵：字貼圖整個程序共用，'
+      '同一程序前面畫過的字，後面再量就沒有新字（一次一個程序量一個鍵）',
+    );
+  }
+  if (surveyDry) fail('SURVEY_GLYPH=1 要錄影，不能同時 SURVEY_DRY=1');
+  if (frameGc) fail('SURVEY_GLYPH=1 不能和 FRAME_GC=1 一起開：兩者都要改時間軸的設定');
+}
+
+/// 每一區的 `main` 一開始呼叫：一區整個是一個測試，慢的電腦（例如 Linux
+/// 筆電）錄書架這種幾十步的區要超過測試預設的 10 分鐘上限，放寬到 1 小時。
+void surveyTimeout() {
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  if (binding is AutomatedTestWidgetsFlutterBinding) {
+    binding.defaultTestTimeout = const Timeout(Duration(hours: 1));
+  }
+}
 
 /// 一步最多錄幾格才算「停不下來」：300 格約 4.8 秒，再加尾段。
 const int surveyMaxFrames = 300;
@@ -50,13 +97,15 @@ bool _warming = false;
 /// 手機上沒有），拆掉 App、偏好設定還原後重開，再跑一次正式錄。
 /// [steps] 要能從剛開好 App 的書架開始重跑：改過的設定照常，資料庫裡的書與
 /// 書源不要刪。`SURVEY_DRY=1` 時不暖身。[launch] 換掉開 App 的方式（錄開
-/// App 進場用），預設 [pumpApp]。
+/// App 進場用），預設 [pumpApp]。[seed] 在開 App 前多放的資料（例如書架多幾本）。
 Future<void> runSurvey(
   WidgetTester tester, {
   Map<String, Object> prefs = const {},
   required Future<void> Function() steps,
   Future<void> Function()? launch,
+  Future<void> Function()? seed,
 }) async {
+  _checkSurveyGlyph();
   final open = launch ?? () => pumpApp(tester);
   setUpPhone(tester);
   await tester.runAsync(() async {
@@ -67,9 +116,12 @@ Future<void> runSurvey(
     await seedLibrary();
     await seedSiteSource();
     await installFakeSite();
+    await seed?.call();
   });
   // SURVEY_WARM=1：乾跑也先暖身（只量時間、不錄影時，要和錄影一樣先暖身）。
-  if (!surveyDry || Platform.environment['SURVEY_WARM'] == '1') {
+  // 量字貼圖時不暖身：暖身會把同一段動畫先畫過一次，正式錄就量不到新字。
+  if (!surveyGlyph &&
+      (!surveyDry || Platform.environment['SURVEY_WARM'] == '1')) {
     _warming = true;
     await open();
     await rest(tester);
@@ -191,6 +243,8 @@ bool surveyQuiet() =>
 /// 做 [action]，再逐格錄到 [until]（預設 [surveyQuiet]）成立後多錄 [_tailFrames]
 /// 格。[key] 是這步的代號（英數字，不能有 `-`），[label] 是給人看的名稱。
 /// [onFrame] 在每格開始前呼叫，拖動這類手勢一格送一步（見 [dragOnFrames]）。
+/// [paintFirst] 在量字貼圖時先把目前畫面的字畫進貼圖（手機上早就畫過）；
+/// 開 App 這一步還沒有靜止畫面，給 false。
 Future<void> surveyStep(
   WidgetTester tester, {
   required String area,
@@ -199,6 +253,7 @@ Future<void> surveyStep(
   required Future<void> Function() action,
   bool Function()? until,
   Future<void> Function(int frame)? onFrame,
+  bool paintFirst = true,
   // 點下去後要等資料才推頁面的，第一格畫面還沒動；至少錄 20 格（0.32 秒）。
   int minFrames = 20,
 }) async {
@@ -213,98 +268,188 @@ Future<void> surveyStep(
     return false;
   }
 
+  final recording = !_warming && (_only?.contains(key) ?? true);
+  final measureGlyph = surveyGlyph && recording && !surveyDry;
+  GlyphAtlasClock? glyph;
+  if (measureGlyph) {
+    glyph = await GlyphAtlasClock.start(tester);
+    if (paintFirst) await paintOnce(tester);
+    await glyph.reset(tester);
+  }
   final clock = Stopwatch()..start();
-  await action();
-  final tapMs = clock.elapsedMicroseconds / 1000;
-  List<double> costs;
-  List<String> phases;
-  if (_warming) {
-    await recordFrames(
-      tester,
-      until: stop,
-      onFrame: (i) async {
-        frames++;
-        await onFrame?.call(i);
-      },
-      tailFrames: _tailFrames,
-      realAsync: true,
-    );
-    await rest(tester);
-    return;
-  }
-  if (surveyDry) {
-    final result = await recordFrames(
-      tester,
-      until: stop,
-      note: surveyPhase,
-      onFrame: (i) async {
-        frames++;
-        await onFrame?.call(i);
-      },
-      tailFrames: _tailFrames,
-      realAsync: true,
-    );
-    costs = [for (final c in result) c.judged / 1000];
-    phases = [for (final c in result) c.note ?? ''];
-    // ignore: avoid_print
-    print(describeFrames('$area/$key', result));
-  } else {
-    final name = '$key-$surveyMode';
-    await recordAnimation(
-      tester,
-      name: name,
-      phase: () {
-        frames++;
-        return surveyPhase();
-      },
-      until: stop,
-      onFrame: onFrame,
-      tailFrames: _tailFrames,
-      realAsync: true,
-    );
-    final meta = jsonDecode(
-      File(
-        '${frameRecordingDir.path}${Platform.pathSeparator}$name'
-        '${Platform.pathSeparator}meta.json',
-      ).readAsStringSync(),
-    ) as Map<String, dynamic>;
-    // 扣掉排版切片的一半（照時間切、手機上一樣長，ADR 0036）。
-    final slice = meta['slice'] as List? ?? const [];
-    double at(List list, int i) =>
-        i < list.length ? (list[i] as num).toDouble() : 0;
-    costs = [
-      for (final (i, c) in (meta['costs'] as List).indexed)
-        (c as num).toDouble() - at(slice, i) / 2,
+  try {
+    await action();
+    final tapMs = clock.elapsedMicroseconds / 1000;
+    List<double> costs;
+    // 畫面在變的幀（ADR 0037，`frame_budget.dart` 照圖層判斷），和儀表板同一個判斷。
+    List<bool> moving;
+    if (!recording) {
+      await recordFrames(
+        tester,
+        until: stop,
+        onFrame: (i) async {
+          frames++;
+          await onFrame?.call(i);
+        },
+        tailFrames: _tailFrames,
+        realAsync: true,
+      );
+      await rest(tester);
+      return;
+    }
+    List<double> glyphFrames = const [];
+    // 每格重建幾個元件（`frame_budget.dart`）：動畫自己每格一～十幾個是預期，
+    // 上百個是動畫中在重建整頁或整組內容。
+    List<int> rebuiltFrames = const [];
+    if (surveyDry) {
+      final result = await recordFrames(
+        tester,
+        until: stop,
+        note: surveyPhase,
+        onFrame: (i) async {
+          frames++;
+          await onFrame?.call(i);
+        },
+        tailFrames: _tailFrames,
+        realAsync: true,
+      );
+      costs = [for (final c in result) c.judged / 1000];
+      moving = [for (final c in result) c.moving];
+      rebuiltFrames = [for (final c in result) c.rebuilt];
+      // ignore: avoid_print
+      print(describeFrames('$area/$key', result));
+    } else {
+      final name = '$key-$surveyMode';
+      await recordAnimation(
+        tester,
+        name: name,
+        phase: () {
+          glyph?.mark();
+          frames++;
+          return surveyPhase();
+        },
+        until: stop,
+        onFrame: onFrame,
+        tailFrames: _tailFrames,
+        realAsync: true,
+      );
+      if (glyph != null) {
+        await glyph.attach(tester, '${frameRecordingDir.path}/$name');
+      }
+      final meta = jsonDecode(
+        File(
+          '${frameRecordingDir.path}${Platform.pathSeparator}$name'
+          '${Platform.pathSeparator}meta.json',
+        ).readAsStringSync(),
+      ) as Map<String, dynamic>;
+      // 扣掉排版切片的一半（照時間切、手機上一樣長，ADR 0036）。
+      final slice = meta['slice'] as List? ?? const [];
+      double at(List list, int i) =>
+          i < list.length ? (list[i] as num).toDouble() : 0;
+      costs = [
+        for (final (i, c) in (meta['costs'] as List).indexed)
+          (c as num).toDouble() - at(slice, i) / 2,
+      ];
+      moving = [for (final m in meta['moving'] as List) m as bool];
+      rebuiltFrames = [
+        for (final v in meta['rebuilt'] as List? ?? const [])
+          (v as num).toInt(),
+      ];
+      glyphFrames = [
+        for (final v in meta['glyph'] as List? ?? const [])
+          (v as num).toDouble(),
+      ];
+    }
+    // 照 ADR 0036、0037：只看畫面在變的幀，第 0 幀（點下去後的第一幀）可以重、
+    // 不算；排版切片照實算後和 4.2ms 比。換頁最後一幀段落已經是「靜止」、畫面
+    // 還在變，所以照錄影量到的畫面變化判斷，不照段落名稱。
+    final limit = frameLimit.inMicroseconds / 1000;
+    final animatedIndices = [
+      for (final (i, _) in costs.indexed)
+        if (i > 0 && i < moving.length && moving[i]) i,
     ];
-    phases = [for (final p in meta['phases'] as List) p as String];
-  }
-  // 照 ADR 0036：只看畫面在動的格子，第 0 格（點下去後的第一格）可以重、
-  // 不算；排版切片照實算後和 4.2ms 比。
-  const still = {'靜止', '紙', '骨架停住'};
-  final limit = frameLimit.inMicroseconds / 1000;
-  final moving = [
-    for (final (i, c) in costs.indexed)
-      if (i > 0 && i < phases.length && !still.contains(phases[i])) c,
-  ];
-  final peak = moving.fold<double>(0, (a, b) => a > b ? a : b);
-  final over = moving.where((c) => c > limit).length;
-  // ignore: avoid_print
-  print(
-    'SURVEY $area/$key 「$label」 $surveyMode 格數=${costs.length} '
-    '點下去=${tapMs.toStringAsFixed(1)}ms 動畫中最忙=${peak.toStringAsFixed(1)}ms '
-    '動畫中超過${limit}ms=$over格${timedOut ? ' 停不下來' : ''}',
-  );
-  if (!surveyDry) {
-    frameRecordingDir.createSync(recursive: true);
-    File(
-      '${frameRecordingDir.path}${Platform.pathSeparator}survey-manifest.jsonl',
-    ).writeAsStringSync(
-      '${jsonEncode({'area': area, 'key': key, 'label': label, 'mode': surveyMode, 'tapMs': tapMs, 'timedOut': timedOut})}\n',
-      mode: FileMode.append,
+    final animated = [for (final i in animatedIndices) costs[i]];
+    final peak = animated.fold<double>(0, (a, b) => a > b ? a : b);
+    final over = animated.where((c) => c > limit).length;
+    double glyphAt(int i) => i < glyphFrames.length ? glyphFrames[i] : 0;
+    final glyphTotal = animatedIndices.fold<double>(
+      0,
+      (sum, i) => sum + glyphAt(i),
     );
+    var glyphPeak = 0.0;
+    var glyphPeakFrame = animatedIndices.isEmpty ? 0 : animatedIndices.first;
+    for (final i in animatedIndices) {
+      final value = glyphAt(i);
+      if (value > glyphPeak) {
+        glyphPeak = value;
+        glyphPeakFrame = i;
+      }
+    }
+    var rebuiltTotal = 0;
+    var rebuiltPeak = 0;
+    var rebuiltPeakFrame = 0;
+    for (final i in animatedIndices) {
+      if (i >= rebuiltFrames.length) continue;
+      rebuiltTotal += rebuiltFrames[i];
+      if (rebuiltFrames[i] > rebuiltPeak) {
+        rebuiltPeak = rebuiltFrames[i];
+        rebuiltPeakFrame = i;
+      }
+    }
+    // ignore: avoid_print
+    print(
+      'SURVEY $area/$key 「$label」 $surveyMode 格數=${costs.length} '
+      '點下去=${tapMs.toStringAsFixed(1)}ms 動畫中最忙=${peak.toStringAsFixed(1)}ms '
+      '動畫中超過${limit}ms=$over格'
+      '${rebuiltFrames.isEmpty || animatedIndices.isEmpty ? '' : ' 動畫中重建=合計 '
+                '$rebuiltTotal 個／最多 $rebuiltPeak 個（第 $rebuiltPeakFrame 格）'}'
+      '${measureGlyph ? ' 動畫中補建字貼圖=合計 '
+                '${glyphTotal.toStringAsFixed(1)}ms／最重 '
+                '${glyphPeak.toStringAsFixed(1)}ms'
+                '${animatedIndices.isEmpty ? '' : '（第 $glyphPeakFrame 格）'}' : ''}'
+      '${timedOut ? ' 停不下來' : ''}',
+    );
+    if (!surveyDry) {
+      frameRecordingDir.createSync(recursive: true);
+      File(
+        '${frameRecordingDir.path}${Platform.pathSeparator}survey-manifest.jsonl',
+      ).writeAsStringSync(
+        '${jsonEncode({'area': area, 'key': key, 'label': label, 'mode': surveyMode, 'tapMs': tapMs, 'timedOut': timedOut})}\n',
+        mode: FileMode.append,
+      );
+    }
+    await rest(tester);
+  } finally {
+    if (glyph != null) await glyph.dispose(tester);
   }
-  await rest(tester);
 }
+
+/// 開 App 這一步：整個 App 從無到有，錄到書架建出來、進場播完（骨架換成
+/// 內容、收尾也做完）。和 [pumpApp] 同一套建置，差別只在這一步是錄下來的。
+/// 當 [runSurvey] 的 `launch` 用。
+Future<void> surveyLaunchStep(
+  WidgetTester tester,
+  String area,
+  String key,
+  String label,
+) => surveyStep(
+  tester,
+  area: area,
+  key: key,
+  label: label,
+  action: () => tester.pumpWidget(
+    MultiProvider(
+      providers: AppProviders.providers,
+      child: const NightReaderApp(),
+    ),
+  ),
+  paintFirst: false,
+  until: () {
+    final shelf = find.byType(BookshelfPage).evaluate();
+    if (shelf.isEmpty) return false;
+    return LaunchEntrance.maybeOf(shelf.first)?.isFinished ?? false;
+  },
+);
 
 /// 拖動手勢：從 [from] 開始，在 [frames] 格內等速移動 [delta] 後放開，一格
 /// 送一步，交給 [surveyStep] 的 `onFrame`。動作本身（`action`）傳空函式，

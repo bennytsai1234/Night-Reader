@@ -36,6 +36,12 @@ final class CompleteContentFetcher {
     int? pageConcurrency,
     CancelToken? cancelToken,
   }) async {
+    // 同 Legado `WebBook.getContentAwait`：正文規則空白時正文就是章節網址
+    // （有聲書的章節網址本身是音訊），不抓。文字書照舊沒有正文：Legado 把
+    // 網址顯示出來但不存，夜讀存成正文的話，下載會把整本記成下載好了。
+    if ((source.ruleContent?.content ?? '').trim().isEmpty) {
+      return book.bookKind == BookSourceKind.novel ? '' : chapter.url;
+    }
     final stopAt = (nextChapterUrl == null || nextChapterUrl.isEmpty)
         ? await _storedNextChapterUrl(book, chapter)
         : nextChapterUrl;
@@ -44,6 +50,7 @@ final class CompleteContentFetcher {
     final pendingUrls = ListQueue<String>()..add(chapter.url);
     final concurrency = math.max(1, pageConcurrency ?? _defaultPageConcurrency);
     String? firstRedirectUrl;
+    String? title;
     var fetchedPages = 0;
 
     while (pendingUrls.isNotEmpty) {
@@ -78,7 +85,11 @@ final class CompleteContentFetcher {
       fetchedPages += pages.length;
       for (final page in pages) {
         if (page.content.isNotEmpty) contentParts.add(page.content);
+        // 同 Legado `BookContent`：第一頁轉址後的網址也算抓過，後面的頁連回
+        // 它時不再抓一次（不然正文整段重複）。
+        if (firstRedirectUrl == null) queuedUrls.add(page.baseUrl);
         firstRedirectUrl ??= page.baseUrl;
+        title ??= page.title;
         for (final nextUrl in page.nextUrls) {
           if (queuedUrls.add(nextUrl)) pendingUrls.add(nextUrl);
         }
@@ -97,6 +108,10 @@ final class CompleteContentFetcher {
       redirectUrl: firstRedirectUrl,
     );
     LoginWall.checkContent(null, content);
+    // 正文規則從第一頁取到的章名（Legado `BookContent`）：整章抓完、沒被
+    // 登入牆擋住才換，失敗時目錄不存進登入提示這類字。呼叫端照規則改過的
+    // 章節欄位存回目錄。
+    if (title != null) chapter.title = title;
     return content;
   }
 
@@ -153,8 +168,48 @@ final class CompleteContentFetcher {
     String? nextChapterUrl,
     CancelToken? cancelToken,
   }) async {
-    final analyzeUrl = AnalyzeUrl(url, source: source, ruleData: book);
-    var response = await analyzeUrl.getStrResponse(cancelToken: cancelToken);
+    // 同 Legado `WebBook.getContentAwait`：章節網址那一頁照正文規則的
+    // `webJs`、`sourceRegex` 抓（網址開了 webView 才用得到），請求帶著這一章
+    // （網址裡的規則讀得到章名、存進這一章），也從它取章名（`title`，見
+    // [fetch]）；下一頁照一般的請求抓。
+    final firstPage = url == chapter.url;
+    // 同 Legado：章節網址就是書的網址、目錄頁還在手上（詳情頁就是目錄頁時
+    // 存著的那一頁）就直接解析，不再抓一次，也不跑 webJs 與登入檢查。
+    final storedPage = book.tocHtml;
+    if (firstPage &&
+        url == book.bookUrl &&
+        storedPage != null &&
+        storedPage.isNotEmpty) {
+      final result = await ContentParser.parse(
+        source: source,
+        book: book,
+        chapter: chapter,
+        body: storedPage,
+        baseUrl: url,
+        redirectUrl: url,
+        nextChapterUrl: nextChapterUrl,
+        readTitle: true,
+      );
+      LoginWall.checkContent(null, result.content);
+      return _FetchedContentPage(
+        content: result.content,
+        nextUrls: result.nextUrls,
+        baseUrl: url,
+        title: result.title,
+      );
+    }
+    final contentRule = source.ruleContent;
+    final analyzeUrl = AnalyzeUrl(
+      url,
+      source: source,
+      ruleData: book,
+      chapter: firstPage ? chapter : null,
+    );
+    var response = await analyzeUrl.getStrResponse(
+      cancelToken: cancelToken,
+      jsStr: firstPage ? contentRule?.webJs : null,
+      sourceRegex: firstPage ? contentRule?.sourceRegex : null,
+    );
     response = runLoginCheckJs(analyzeUrl, response);
 
     final result = await ContentParser.parse(
@@ -165,6 +220,7 @@ final class CompleteContentFetcher {
       baseUrl: url,
       redirectUrl: response.url,
       nextChapterUrl: nextChapterUrl,
+      readTitle: firstPage,
     );
     // 任何一頁被登入牆擋住，整章失敗，不存半章。
     LoginWall.checkContent(response, result.content);
@@ -172,6 +228,7 @@ final class CompleteContentFetcher {
       content: result.content,
       nextUrls: result.nextUrls,
       baseUrl: response.url,
+      title: result.title,
     );
   }
 }
@@ -181,9 +238,11 @@ class _FetchedContentPage {
     required this.content,
     required this.nextUrls,
     required this.baseUrl,
+    this.title,
   });
 
   final String content;
   final List<String> nextUrls;
   final String baseUrl;
+  final String? title;
 }

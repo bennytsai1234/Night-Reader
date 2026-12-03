@@ -475,10 +475,20 @@ void main() {
     await tester.pump();
     await openPanel(tester);
     expect(bodyFocus.hasFocus, isFalse);
+    expect(
+      FocusScope.of(tester.element(find.text('章節'))).hasFocus,
+      isTrue,
+      reason: '打開時焦點在面板',
+    );
 
     panel.close();
     await tester.pumpAndSettle();
     expect(panelFocus.canRequestFocus, isFalse, reason: '收著時不能取得焦點');
+    expect(
+      FocusScope.of(tester.element(find.byType(ReaderSidePanel))).hasFocus,
+      isTrue,
+      reason: '收起後焦點回到閱讀頁',
+    );
 
     final drag = await tester.startGesture(const Offset(5, 300));
     await tester.pump();

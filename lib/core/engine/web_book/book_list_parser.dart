@@ -15,6 +15,8 @@ class BookListParser {
     required String body,
     required String baseUrl,
     required bool isSearch,
+    String? variable,
+    String? requestUrl,
     bool Function(String name, String author)? filter,
     bool Function(int size)? shouldBreak,
   }) => _parse(
@@ -22,6 +24,8 @@ class BookListParser {
     body: body,
     baseUrl: baseUrl,
     isSearch: isSearch,
+    variable: variable,
+    requestUrl: requestUrl ?? baseUrl,
     filter: filter,
     shouldBreak: shouldBreak,
   );
@@ -31,6 +35,8 @@ class BookListParser {
     required String body,
     required String baseUrl,
     required bool isSearch,
+    required String? variable,
+    required String requestUrl,
     bool Function(String name, String author)? filter,
     bool Function(int size)? shouldBreak,
   }) async {
@@ -43,6 +49,8 @@ class BookListParser {
         source: source,
         body: body,
         baseUrl: baseUrl,
+        bookUrl: requestUrl,
+        variable: variable,
         filter: filter,
       );
       return [?searchBook];
@@ -78,6 +86,8 @@ class BookListParser {
           source: source,
           body: body,
           baseUrl: baseUrl,
+          bookUrl: requestUrl,
+          variable: variable,
           filter: filter,
         );
         return [?searchBook];
@@ -104,6 +114,7 @@ class BookListParser {
           originName: source.bookSourceName,
           originOrder: source.customOrder,
           type: source.bookSourceType,
+          variable: variable,
         );
 
         final itemRule = AnalyzeRule(
@@ -143,6 +154,9 @@ class BookListParser {
           // 空 bookUrl fallback 為 baseUrl (對標 Android BookList 邏輯)
           if (bookUrl.isEmpty) bookUrl = baseUrl;
           searchBook.bookUrl = bookUrl;
+          // 清單抓到的書網址就是這一頁時，這一頁也是它的詳情頁（同 Legado
+          // BookList.kt:134）：留給打開書時解析，不再連網。
+          if (bookUrl == baseUrl) searchBook.infoHtml = body;
 
           // 去重：同一個 (name, author, bookUrl) 只保留首次出現
           final dedupKey = (name, searchBook.author ?? '', bookUrl);
@@ -176,15 +190,19 @@ class BookListParser {
   }
 
   /// 照詳情頁解析這一頁；書名作者不符 [filter]（精準搜尋、換源）或沒有書名
-  /// 時是 null（Legado `getInfoItem`）。
+  /// 時是 null（Legado `getInfoItem`）。[bookUrl] 是這本書的網址（見
+  /// `WebBook._requestUrl`），[baseUrl] 是回應的網址、補相對網址用。
   static Future<SearchBook?> _getInfoItem({
     required BookSource source,
     required String body,
     required String baseUrl,
+    required String bookUrl,
+    required String? variable,
     required bool Function(String name, String author)? filter,
   }) async {
     var book = Book(
-      bookUrl: baseUrl,
+      bookUrl: bookUrl,
+      variable: variable,
       origin: source.bookSourceUrl,
       originName: source.bookSourceName,
       originOrder: source.customOrder,
@@ -200,6 +218,10 @@ class BookListParser {
 
     if (filter?.call(book.name, book.author) == false) return null;
     if (book.name.isNotEmpty) {
+      // 這一頁就是這本書的詳情頁：留在搜尋結果上，打開這本書時直接解析，
+      // 不再連網（同 Legado BookList.kt 的 `searchBook.infoHtml = body`）。
+      // 搜尋網址和書的網址不一定拿得到同一頁（POST、轉址）。
+      book.infoHtml = body;
       return book.toSearchBook();
     }
     return null;

@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
+import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 
 /// 從詳情開的閱讀器換了源，回到詳情時（[BookDetailProvider.reloadAfterReading]）
@@ -43,21 +47,24 @@ void main() {
       ),
   ];
 
-  Future<BookDetailProvider> openDetail({String? intro}) async {
-    final book = bookAt(
-      oldUrl,
-      'https://old.example',
-      inShelf: false,
-      intro: intro,
-    );
-    await db.chapterDao.insertChapters(chaptersOf(oldUrl, 3));
+  Future<BookDetailProvider> openDetail({
+    String? intro,
+    Book? book,
+    BookCoverStorageService? coverStorage,
+  }) async {
+    final source =
+        book ??
+        bookAt(oldUrl, 'https://old.example', inShelf: false, intro: intro);
+    await db.chapterDao.insertChapters(chaptersOf(source.bookUrl, 3));
     final provider = BookDetailProvider(
-      AggregatedSearchBook(book: book, sources: []),
+      AggregatedSearchBook(book: source, sources: []),
       entrance: Future<void>.value(),
       bookDao: db.bookDao,
       chapterDao: db.chapterDao,
       sourceDao: db.bookSourceDao,
       chapterContentDao: db.readerChapterContentDao,
+      downloadService: _Downloads(),
+      coverStorage: coverStorage,
     );
     addTearDown(provider.dispose);
     while (!provider.hasReadyWorld) {
@@ -163,6 +170,79 @@ void main() {
     },
   );
 
+  test(
+    'saving a cover keeps what a background update check just wrote',
+    () async {
+      final provider = await openDetail();
+      // 背景檢查更新寫回新的章數與最新章節，詳情手上那份還是舊的。
+      final checked = (await db.bookDao.getByUrl(oldUrl))!
+        ..totalChapterNum = 12
+        ..latestChapterTitle = '第十二章';
+      await db.bookDao.upsert(checked);
+
+      final covered = await provider.updateCover('');
+      expect(covered.success, isTrue);
+
+      final stored = (await db.bookDao.getByUrl(oldUrl))!;
+      expect(stored.customCoverUrl, '');
+      expect(stored.totalChapterNum, 12);
+      expect(stored.latestChapterTitle, '第十二章');
+    },
+  );
+
+  test(
+    'editing book info keeps what a background update check just wrote',
+    () async {
+      final provider = await openDetail();
+      final checked = (await db.bookDao.getByUrl(oldUrl))!
+        ..totalChapterNum = 12
+        ..latestChapterTitle = '第十二章';
+      await db.bookDao.upsert(checked);
+
+      final edited = await provider.updateBookInfo('新書名', '作者', '', '');
+      expect(edited.success, isTrue);
+
+      final stored = (await db.bookDao.getByUrl(oldUrl))!;
+      expect(stored.name, '新書名');
+      expect(stored.totalChapterNum, 12);
+      expect(stored.latestChapterTitle, '第十二章');
+    },
+  );
+
+  test(
+    'editing book info keeps the custom tag that is no longer shown',
+    () async {
+      final source = bookAt(oldUrl, 'https://old.example', inShelf: true)
+        ..customTag = '想看';
+      await db.bookDao.saveJoinedShelf(source);
+      final provider = await openDetail(book: source);
+
+      final edited = await provider.updateBookInfo('新書名', '作者', '', '');
+      expect(edited.success, isTrue);
+      expect(provider.book.customTag, '想看');
+      expect((await db.bookDao.getByUrl(oldUrl))?.customTag, '想看');
+    },
+  );
+
+  test('adding to the shelf keeps the table of contents an update check '
+      'just stored', () async {
+    final provider = await openDetail();
+    // 詳情開著時檢查更新換了目錄：第 3 章被拿掉、多了兩章。
+    await db.chapterDao.deleteByBook(oldUrl);
+    final newer = [
+      for (final (i, id) in const ['c0', 'c1', 'c3', 'c4'].indexed)
+        BookChapter(url: '$oldUrl/$id', title: id, bookUrl: oldUrl, index: i),
+    ];
+    await db.chapterDao.insertChapters(newer);
+
+    final added = await provider.setInBookshelf(true);
+    expect(added.success, isTrue);
+
+    final stored = await db.chapterDao.getByBook(oldUrl);
+    expect([for (final c in stored) c.url], [for (final c in newer) c.url]);
+    expect((await db.bookDao.getByUrl(oldUrl))!.isInBookshelf, isTrue);
+  });
+
   // 同 Legado（BookInfoEditActivity）：簡介欄和書源的一樣就不算自訂，書源的
   // 簡介不被蓋掉。預填的是整理過的簡介，只改書名時也不能把它固定下來。
   test('the intro becomes the reader\'s own only when it is edited', () async {
@@ -200,4 +280,156 @@ void main() {
     // 下次開編輯頁拿到的是存過的規則，不會蓋掉剛才的修改。
     expect(provider.currentSource?.bookSourceName, '新名字');
   });
+
+  /// 別處（書源編輯、AI 修復、同步、合併重複書源）把 `https://old.example`
+  /// 換成 `https://moved.example`：資料庫裡的書源、書與正文都搬好了才發。
+  Future<void> moveSourceElsewhere() async {
+    await db.bookSourceDao.upsert(
+      BookSource(bookSourceUrl: 'https://moved.example', bookSourceName: '搬家後'),
+    );
+    await db.bookDao.moveOrigin(
+      'https://old.example',
+      'https://moved.example',
+      toName: '搬家後',
+    );
+    await db.readerChapterContentDao.saveContent(
+      contentKey: 'moved-c0',
+      origin: 'https://moved.example',
+      bookUrl: oldUrl,
+      chapterUrl: '$oldUrl/c0',
+      chapterIndex: 0,
+      content: '已下載的第一章',
+      updatedAt: 1,
+    );
+    AppEventBus().fire(
+      AppEventBus.sourceMoved,
+      data: const SourceMovedEvent(
+        fromUrl: 'https://old.example',
+        toUrl: 'https://moved.example',
+      ),
+    );
+  }
+
+  Future<void> settle() async {
+    for (var i = 0; i < 20; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+  }
+
+  test('a source moved elsewhere while the detail is open: the detail reads '
+      'the new source and the downloads under it', () async {
+    await db.bookSourceDao.upsert(
+      BookSource(bookSourceUrl: 'https://old.example', bookSourceName: '舊名字'),
+    );
+    final provider = await openDetail();
+    expect(provider.cacheStatus.storedChapterCount, 0);
+
+    await moveSourceElsewhere();
+    await settle();
+
+    expect(provider.book.origin, 'https://moved.example');
+    expect(provider.book.originName, '搬家後');
+    expect(provider.currentSource?.bookSourceUrl, 'https://moved.example');
+    expect(provider.cacheStatus.storedChapterCount, 1);
+  });
+
+  test('a source moved before the detail finished loading: the detail '
+      'still ends on the new source', () async {
+    await db.bookSourceDao.upsert(
+      BookSource(bookSourceUrl: 'https://old.example', bookSourceName: '舊名字'),
+    );
+    final entrance = Completer<void>();
+    final book = bookAt(oldUrl, 'https://old.example', inShelf: false);
+    await db.chapterDao.insertChapters(chaptersOf(oldUrl, 3));
+    final provider = BookDetailProvider(
+      AggregatedSearchBook(book: book, sources: []),
+      entrance: entrance.future,
+      bookDao: db.bookDao,
+      chapterDao: db.chapterDao,
+      sourceDao: db.bookSourceDao,
+      chapterContentDao: db.readerChapterContentDao,
+      downloadService: _Downloads(),
+    );
+    addTearDown(provider.dispose);
+
+    // 還沒進資料庫的搜尋結果：資料庫搬不到它，只有手上這本知道。
+    await moveSourceElsewhere();
+    await settle();
+    entrance.complete();
+    while (!provider.hasReadyWorld) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    await settle();
+
+    expect(provider.book.origin, 'https://moved.example');
+    expect(provider.currentSource?.bookSourceUrl, 'https://moved.example');
+    expect(
+      (await db.bookDao.getByUrl(oldUrl))?.origin,
+      'https://moved.example',
+    );
+  });
+
+  test('書源改了類型，回來後這本書跟著換類別（ADR 0053）', () async {
+    await db.bookSourceDao.upsert(
+      BookSource(bookSourceUrl: 'https://old.example', bookSourceName: '書源'),
+    );
+    final provider = await openDetail();
+    expect(provider.book.bookKind, BookSourceKind.novel);
+
+    // 書源編輯頁把類型改成有聲。
+    await db.bookSourceDao.upsert(
+      BookSource(
+        bookSourceUrl: 'https://old.example',
+        bookSourceName: '書源',
+        bookSourceType: 1,
+      ),
+    );
+    await provider.reloadSource();
+
+    expect(provider.book.bookKind, BookSourceKind.audio);
+  });
+
+  test('換封面：後選的封面先存好，先選的晚到也不蓋回去', () async {
+    final covers = _Covers();
+    final provider = await openDetail(coverStorage: covers);
+
+    final first = provider.updateCover('https://img.example/a.jpg');
+    final second = provider.updateCover('https://img.example/b.jpg');
+    // 等的時候關掉自動檢查更新。
+    await provider.setCanUpdate(false);
+    covers.finish('https://img.example/b.jpg');
+    await second;
+    expect(provider.book.customCoverUrl, 'https://img.example/b.jpg');
+
+    covers.finish('https://img.example/a.jpg');
+    await first;
+    expect(provider.book.customCoverUrl, 'https://img.example/b.jpg');
+    expect(provider.book.canUpdate, isFalse);
+  });
+}
+
+/// 存封面要等下載：照網址各自放行。
+class _Covers implements BookCoverStorageService {
+  final Map<String, Completer<void>> _pending = {};
+
+  void finish(String url) => _pending[url]!.complete();
+
+  @override
+  Future<void> ensureDisplayCoverStored(Book book) =>
+      (_pending[book.customCoverUrl!] = Completer<void>()).future;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// 加入書架時排的整本下載：這裡不下載。
+class _Downloads implements DownloadService {
+  @override
+  Future<void> keepShelfBookDownloaded(
+    String bookUrl, {
+    bool hasNewChapters = false,
+  }) async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

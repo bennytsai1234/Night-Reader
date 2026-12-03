@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -39,7 +40,11 @@ String bookshelfTitleText(BuildContext context, String name) =>
     context.zh(name).replaceAll(RegExp(r'\s*[\r\n]+\s*'), ' ');
 
 /// 編輯模式的圓形勾選記號（Telegram 編輯清單左側的圓圈）。
-class BookshelfCheckMark extends StatelessWidget {
+///
+/// 選取時填色與勾號一起淡入（同書源管理的勾選圈）：畫在獨立繪製層裡的
+/// 填色只換圖層透明度，一幀同時有好幾張書卡在動時每一幀不重建、不重畫圓
+/// （ADR 0037 策略二）。
+class BookshelfCheckMark extends StatefulWidget {
   const BookshelfCheckMark({
     super.key,
     required this.selected,
@@ -54,37 +59,87 @@ class BookshelfCheckMark extends StatelessWidget {
   final bool onCover;
 
   @override
+  State<BookshelfCheckMark> createState() => _BookshelfCheckMarkState();
+}
+
+class _BookshelfCheckMarkState extends State<BookshelfCheckMark>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: AppMotion.menu,
+    value: widget.selected ? 1 : 0,
+  );
+  late final Animation<double> _fill = CurvedAnimation(
+    parent: _controller,
+    curve: AppMotion.menuCurve,
+  );
+
+  @override
+  void didUpdateWidget(BookshelfCheckMark oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selected == oldWidget.selected) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _controller.value = widget.selected ? 1 : 0;
+    } else if (widget.selected) {
+      _controller.forward();
+    } else {
+      _controller.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final chrome = AppChrome.of(context);
-    final duration = _motion(context, AppMotion.menu);
-    return AnimatedContainer(
-      duration: duration,
-      curve: AppMotion.menuCurve,
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: selected
-            ? scheme.primary
-            : onCover
-            ? AppPalette.ink700.withValues(alpha: 0.22)
-            : Colors.transparent,
-        border: Border.all(
-          color: onCover
-              ? AppPalette.paper50
-              : selected
-              ? scheme.primary
-              : chrome.sectionText.withValues(alpha: 0.55),
-          width: 1.5,
-        ),
-      ),
-      // 勾號和圓圈的填色一起淡入淡出，不在第一幀就整個冒出來。
-      child: AnimatedOpacity(
-        duration: duration,
-        curve: AppMotion.menuCurve,
-        opacity: selected ? 1 : 0,
-        child: Icon(Icons.check_rounded, size: 16, color: scheme.onPrimary),
+    final onCover = widget.onCover;
+    return SizedBox.square(
+      dimension: BookshelfCheckMark.size,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          // 未選取的圓圈一直在，選取的填色與勾號疊在上面淡入。
+          DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: onCover
+                  ? AppPalette.ink700.withValues(alpha: 0.22)
+                  : Colors.transparent,
+              border: Border.all(
+                color: onCover
+                    ? AppPalette.paper50
+                    : chrome.sectionText.withValues(alpha: 0.55),
+                width: 1.5,
+              ),
+            ),
+          ),
+          FadeTransition(
+            opacity: _fill,
+            child: RepaintBoundary(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: scheme.primary,
+                      border: Border.all(
+                        color: onCover ? AppPalette.paper50 : scheme.primary,
+                        width: 1.5,
+                      ),
+                    ),
+                  ),
+                  Icon(Icons.check_rounded, size: 16, color: scheme.onPrimary),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -320,6 +375,7 @@ class BookshelfListCard extends StatelessWidget {
           kind: book.bookKind,
           author: book.author,
           coverUrl: UnifiedCovers.coverOf(book),
+          origin: book.origin,
           width: coverWidth,
           height: coverHeight,
           borderRadius: AppRadius.cardXs,
@@ -416,37 +472,223 @@ class BookshelfListCard extends StatelessWidget {
       selected: selecting ? selected : null,
       child: TransitionSource(
         radius: AppGrouped.radius,
-        // 選取的淡主色底與勾選圓圈的填色同時、同速漸變（Material 不會自己
-        // 漸變底色）。漸變的是主色的濃淡、不是兩個顏色之間：換深淺或風格
-        // 時底色直接換成新配色，不另外慢慢過渡。
-        child: TweenAnimationBuilder<double>(
-          tween: Tween(end: selecting && selected ? 1 : 0),
-          duration: _motion(context, AppMotion.menu),
-          curve: AppMotion.menuCurve,
-          builder: (context, tint, child) => Material(
-            color: tint == 0
-                ? surface
-                : Color.alphaBlend(
-                    scheme.primary.withValues(alpha: 0.06 * tint),
-                    surface,
-                  ),
-            shape: RoundedRectangleBorder(
-              borderRadius: radius ?? AppGrouped.cardRadius,
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: child,
-          ),
-          child: InkWell(
-            onTap: onTap,
-            onLongPress: onLongPress == null
-                ? null
-                : () => onLongPress!(globalRectOf(context)),
-            child: content,
+        // 選取的淡主色底與勾選圓圈的填色同時、同速漸變。淡的是底色那一層的
+        // 透明度，卡片內容與 InkWell 的顏料留在另一層：一幀只換圖層透明度，
+        // 不重建、不重畫整張卡（ADR 0037 策略二）。換深淺或風格時底色直接
+        // 換成新配色，不另外慢慢過渡。
+        child: ClipRRect(
+          borderRadius: radius ?? AppGrouped.cardRadius,
+          child: Stack(
+            fit: StackFit.passthrough,
+            children: [
+              Positioned.fill(child: ColoredBox(color: surface)),
+              Positioned.fill(
+                child: _SelectTint(
+                  key: const ValueKey('bookshelf-select-tint'),
+                  shown: selecting && selected,
+                  duration: _motion(context, AppMotion.menu),
+                  curve: AppMotion.menuCurve,
+                  color: scheme.primary.withValues(alpha: 0.06),
+                ),
+              ),
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: onTap,
+                  onLongPress: onLongPress == null
+                      ? null
+                      : () => onLongPress!(globalRectOf(context)),
+                  child: content,
+                ),
+              ),
+            ],
           ),
         ),
       ),
     );
     return _landOnMotionChange(context, card);
+  }
+}
+
+/// 列表書卡選取的淡主色底：只換這一層的透明度，卡片內容不跟著重畫
+/// （ADR 0037 策略二）。
+class _SelectTint extends StatefulWidget {
+  const _SelectTint({
+    super.key,
+    required this.shown,
+    required this.duration,
+    required this.curve,
+    required this.color,
+  });
+
+  final bool shown;
+  final Duration duration;
+  final Curve curve;
+  final Color color;
+
+  @override
+  State<_SelectTint> createState() => _SelectTintState();
+}
+
+class _SelectTintState extends State<_SelectTint>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: widget.duration,
+    value: widget.shown ? 1 : 0,
+  );
+  late final Animation<double> _opacity = CurvedAnimation(
+    parent: _controller,
+    curve: widget.curve,
+  );
+
+  @override
+  void didUpdateWidget(_SelectTint oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.shown == oldWidget.shown) return;
+    if (widget.duration == Duration.zero ||
+        MediaQuery.disableAnimationsOf(context)) {
+      _controller.value = widget.shown ? 1 : 0;
+    } else if (widget.shown) {
+      _controller.forward();
+    } else {
+      _controller.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return IgnorePointer(
+      child: FadeTransition(
+        opacity: _opacity,
+        child: RepaintBoundary(child: ColoredBox(color: widget.color)),
+      ),
+    );
+  }
+}
+
+/// 選取時封面縮小：動畫只更新這一層的繪製變換，每一幀不重建元件
+/// （ADR 0037 策略二）。
+class _CoverScale extends StatefulWidget {
+  const _CoverScale({
+    required this.scale,
+    required this.duration,
+    required this.curve,
+    required this.child,
+  });
+
+  final double scale;
+  final Duration duration;
+  final Curve curve;
+  final Widget child;
+
+  @override
+  State<_CoverScale> createState() => _CoverScaleState();
+}
+
+class _CoverScaleState extends State<_CoverScale>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: widget.duration,
+  );
+  late Animation<double> _scale = AlwaysStoppedAnimation(widget.scale);
+
+  @override
+  void didUpdateWidget(_CoverScale oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.scale == oldWidget.scale) return;
+    _controller.duration = widget.duration;
+    if (MediaQuery.disableAnimationsOf(context) ||
+        widget.duration == Duration.zero) {
+      _controller.stop();
+      _scale = AlwaysStoppedAnimation(widget.scale);
+      return;
+    }
+    _scale = Tween<double>(
+      begin: _scale.value,
+      end: widget.scale,
+    ).animate(CurvedAnimation(parent: _controller, curve: widget.curve));
+    _controller.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _CoverScaleBox(animation: _scale, child: widget.child);
+}
+
+/// [_CoverScale] 的繪製層：只換畫上去的縮放，不重畫封面。
+class _CoverScaleBox extends SingleChildRenderObjectWidget {
+  const _CoverScaleBox({required this.animation, super.child});
+
+  final Animation<double> animation;
+
+  @override
+  _RenderCoverScale createRenderObject(BuildContext context) =>
+      _RenderCoverScale(animation);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderCoverScale renderObject,
+  ) {
+    renderObject.animation = animation;
+  }
+}
+
+class _RenderCoverScale extends RenderProxyBox {
+  _RenderCoverScale(this._animation) {
+    _animation.addListener(_tick);
+  }
+
+  Animation<double> _animation;
+
+  /// 同一個回呼物件加、移除，動畫換掉時監聽才真的拆得掉。
+  late final VoidCallback _tick = markNeedsPaint;
+
+  set animation(Animation<double> value) {
+    if (identical(value, _animation)) return;
+    _animation.removeListener(_tick);
+    _animation = value;
+    _animation.addListener(_tick);
+    markNeedsPaint();
+  }
+
+  @override
+  void dispose() {
+    _animation.removeListener(_tick);
+    super.dispose();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final scale = _animation.value;
+    if (scale == 1) {
+      super.paint(context, offset);
+      return;
+    }
+    final center = size.center(Offset.zero);
+    context.pushTransform(
+      needsCompositing,
+      offset,
+      Matrix4.identity()
+        ..translateByDouble(center.dx, center.dy, 0, 1)
+        ..scaleByDouble(scale, scale, 1, 1)
+        ..translateByDouble(-center.dx, -center.dy, 0, 1),
+      super.paint,
+    );
   }
 }
 
@@ -550,24 +792,29 @@ class BookshelfGridTile extends StatelessWidget {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    AnimatedScale(
+                    _CoverScale(
                       scale: selected ? 0.92 : 1,
                       duration: _motion(context, AppMotion.spring),
                       curve: AppMotion.springCurve,
-                      // 封面另外排一塊：一幀建一塊時（[CoverReveal.paced]）
-                      // 書卡的字和封面分在不同幀建。
-                      child: CoverRevealSlot(
-                        child: ValueListenableBuilder<bool>(
-                          valueListenable: UnifiedCovers.enabled,
-                          builder: (context, _, _) => BookCoverWidget(
-                            bookName: name,
-                            bookUrl: book.bookUrl,
-                            kind: book.bookKind,
-                            author: book.author,
-                            coverUrl: UnifiedCovers.coverOf(book),
-                            width: double.infinity,
-                            height: double.infinity,
-                            borderRadius: AppRadius.cardXs,
+                      // 縮放只改這一層的位置，封面自己一塊：選取每一格縮小時
+                      // 不重畫封面（ADR 0037 策略二）。
+                      child: RepaintBoundary(
+                        // 封面另外排一塊：一幀建一塊時（[CoverReveal.paced]）
+                        // 書卡的字和封面分在不同幀建。
+                        child: CoverRevealSlot(
+                          child: ValueListenableBuilder<bool>(
+                            valueListenable: UnifiedCovers.enabled,
+                            builder: (context, _, _) => BookCoverWidget(
+                              bookName: name,
+                              bookUrl: book.bookUrl,
+                              kind: book.bookKind,
+                              author: book.author,
+                              coverUrl: UnifiedCovers.coverOf(book),
+                              origin: book.origin,
+                              width: double.infinity,
+                              height: double.infinity,
+                              borderRadius: AppRadius.cardXs,
+                            ),
                           ),
                         ),
                       ),

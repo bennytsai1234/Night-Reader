@@ -1,9 +1,11 @@
-// 有聲書播放器的測試替身：假的播放引擎、書源、同步與系統播放資訊。
+// 有聲書播放器的測試替身：假的播放引擎、書源、同步、音訊焦點與系統播放資訊。
 import 'dart:async';
 
+import 'package:audio_session/audio_session.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/web_book/audio_url_resolver.dart';
+import 'package:night_reader/core/playback/audio_focus.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -62,6 +64,8 @@ class FakeAudioEngine implements AudioEngine {
   }) async {
     opened.add((uri, start));
     _opens.add(null);
+    await openGate?.future;
+    if (failingOpens.contains(uri.toString())) throw StateError('播不出來');
     lastHeaders = headers;
     position = start;
     duration = const Duration(minutes: 20);
@@ -78,6 +82,12 @@ class FakeAudioEngine implements AudioEngine {
   /// 暫停、拖動要等外面放行（測試等待途中按了什麼）。
   Completer<void>? pauseGate;
   Completer<void>? seekGate;
+
+  /// 給了就等它才開好這一集（載入中的那段時間）。
+  Completer<void>? openGate;
+
+  /// 開這幾個網址時失敗（那一集播不出來）。
+  final Set<String> failingOpens = {};
 
   @override
   Future<void> pause() async {
@@ -123,6 +133,9 @@ class FakeAudioEngine implements AudioEngine {
 class FakeAudioSourceService extends BookSourceService {
   final List<String> resolved = [];
 
+  /// 每次解析音訊網址用的書源網址。
+  final List<String> resolvedWith = [];
+
   /// 解析音訊網址前要等外面放行（測試載入中）。
   Completer<void>? gate;
 
@@ -155,6 +168,7 @@ class FakeAudioSourceService extends BookSourceService {
     CancelToken? cancelToken,
   }) async {
     resolved.add(chapter.url);
+    resolvedWith.add(source.bookSourceUrl);
     await gate?.future;
     if (failing.contains(chapter.url)) throw StateError('抓不到這一集');
     return AudioRequest(
@@ -162,6 +176,41 @@ class FakeAudioSourceService extends BookSourceService {
       headers: const {'Referer': 'https://audio.test/'},
     );
   }
+}
+
+/// 假的音訊工作階段：照 `audio_session` 在 Android 上的樣子，已經要過焦點
+/// 就直接回給了、不再問系統，放掉才會再問。打斷由測試送事件。
+class FakeAudioFocusSession implements AudioFocusPlatform {
+  FakeAudioFocusSession({this.granted = true});
+
+  bool granted;
+
+  /// 真的問了系統幾次。
+  int asked = 0;
+  bool _requested = false;
+
+  final interruptionEvents =
+      StreamController<AudioInterruptionEvent>.broadcast();
+  final noisyEvents = StreamController<void>.broadcast();
+
+  @override
+  Future<bool> activate() async {
+    if (_requested) return true;
+    _requested = true;
+    asked += 1;
+    return granted;
+  }
+
+  @override
+  Future<void> deactivate() async {
+    _requested = false;
+  }
+
+  @override
+  Stream<AudioInterruptionEvent> get interruptions => interruptionEvents.stream;
+
+  @override
+  Stream<void> get becomingNoisy => noisyEvents.stream;
 }
 
 /// 系統播放資訊：不向系統開工作階段，記下最後交出去的內容；收掉時清空。
@@ -248,16 +297,26 @@ class FakeSync extends Fake implements SyncService {
   final List<String> closed = [];
 
   @override
-  Future<void>? get progressReady => null;
-
-  @override
   void openBook(Book book) => opened.add(book.bookUrl);
 
   @override
   void closeBook(Book book) => closed.add(book.bookUrl);
 
+  /// 要求進度優先送出的次數。
+  int progressFirstRequests = 0;
+
   @override
-  void requestSyncProgressFirst() {}
+  void requestSyncProgressFirst() => progressFirstRequests++;
+
+  /// 登記成退到背景時自己送進度的閱讀器與播放器。
+  final Set<Object> hideUploaders = {};
+
+  @override
+  void uploadsOnHide(Object owner, bool on) =>
+      on ? hideUploaders.add(owner) : hideUploaders.remove(owner);
+
+  /// 抓了幾次雲端進度。
+  int pulls = 0;
 
   /// 回到前景時抓到的、另一台較新的進度；記下有沒有被記成同步過。
   PulledProgress? pulled;
@@ -268,6 +327,7 @@ class FakeSync extends Fake implements SyncService {
 
   @override
   Future<PulledProgress?> pullProgress(String bookUrl) async {
+    pulls++;
     await pullGate?.future;
     return pulled;
   }

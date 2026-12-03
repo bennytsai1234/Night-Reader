@@ -64,20 +64,34 @@ class _ExploreShowPageState extends State<ExploreShowPage> {
   }
 }
 
+/// 「載入更多」那一列的高度：上下各 [AppSpacing.lg] 的留白加上轉圈本身的
+/// 預設大小（36）。
+const double _loadMoreHeight = AppSpacing.lg * 2 + 36;
+
 /// 分類書單的畫面；[ExploreShowProvider] 由上層提供（[ExploreShowPage]）。
-class ExploreShowView extends StatelessWidget {
+class ExploreShowView extends StatefulWidget {
   final String exploreName;
 
   const ExploreShowView({super.key, required this.exploreName});
 
   @override
+  State<ExploreShowView> createState() => _ExploreShowViewState();
+}
+
+class _ExploreShowViewState extends State<ExploreShowView> {
+  /// 到底以後轉圈列收掉了，先留著同高的空白（見 [_buildLoaded]）。
+  bool _loadMoreLeft = false;
+
+  @override
   Widget build(BuildContext context) {
     final provider = context.watch<ExploreShowProvider>();
+    // 重新載入後又有下一頁：轉圈列照常畫，回來到底時再擋一次。
+    if (provider.hasMore) _loadMoreLeft = false;
 
     return Scaffold(
       extendBodyBehindAppBar: true,
       // 發現分類是書源寫的，照原文（ADR 0066）。
-      appBar: GlassNavHeader(title: exploreName, translateTitle: false),
+      appBar: GlassNavHeader(title: widget.exploreName, translateTitle: false),
       // 從 Scaffold 內取內距，top 才包含延伸到下方的頁首高度。
       body: Builder(
         builder: (bodyContext) => _buildBody(bodyContext, provider),
@@ -157,43 +171,65 @@ class ExploreShowView extends StatelessWidget {
       );
     }
 
-    return RefreshIndicator(
-      edgeOffset: padding.top,
-      onRefresh: () => provider.refresh(),
-      child: ListView.separated(
-        padding: _listPadding(context),
-        itemCount: provider.books.length + (provider.hasMore ? 1 : 0),
-        separatorBuilder: (_, _) =>
-            const InsetSeparator(indent: ExploreBookItem.textIndent),
-        itemBuilder: (context, index) {
-          if (index == provider.books.length) {
-            if (provider.errorMessage == null) {
-              // loadMore 會同步通知監聽者，不能在排版途中呼叫。
-              WidgetsBinding.instance.addPostFrameCallback(
-                (_) => provider.loadMore(),
-              );
+    final showLoadMore = provider.hasMore || !_loadMoreLeft;
+    return NotificationListener<ScrollNotification>(
+      onNotification: (notification) {
+        if (notification.depth != 0 ||
+            !notification.metrics.hasContentDimensions) {
+          return false;
+        }
+        // 到底了、轉圈列先留著同高的空白（見下面 itemBuilder）：清單在最底
+        // 時少掉這一列，最大捲動範圍跟著變短，整片內容會往下跳一格。捲到
+        // 這一列離開畫面之後它只是畫面外的空白，這時才真的拿掉。
+        if (!provider.hasMore &&
+            !_loadMoreLeft &&
+            notification.metrics.extentAfter >= _loadMoreHeight) {
+          setState(() => _loadMoreLeft = true);
+        }
+        return false;
+      },
+      child: RefreshIndicator(
+        edgeOffset: padding.top,
+        onRefresh: () => provider.refresh(),
+        child: ListView.separated(
+          padding: _listPadding(context),
+          itemCount: provider.books.length + (showLoadMore ? 1 : 0),
+          separatorBuilder: (_, _) =>
+              const InsetSeparator(indent: ExploreBookItem.textIndent),
+          itemBuilder: (context, index) {
+            if (index == provider.books.length) {
+              // 到底了就只在原位留同高的空白，捲動範圍不變。
+              if (!provider.hasMore) {
+                return const SizedBox(height: _loadMoreHeight);
+              }
+              if (provider.errorMessage == null) {
+                // loadMore 會同步通知監聽者，不能在排版途中呼叫。
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => provider.loadMore(),
+                );
+              }
+              return _buildLoadMoreIndicator(context, provider);
             }
-            return _buildLoadMoreIndicator(context, provider);
-          }
-          final book = provider.books[index];
-          return CoverRevealSlot(
-            key: ValueKey(book.bookUrl),
-            placeholderBuilder: (context) => SizedBox(
-              height: ExploreBookListSkeleton.rowHeightFor(
-                context,
-                book,
-                isInBookshelf: provider.isInBookshelf(book),
+            final book = provider.books[index];
+            return CoverRevealSlot(
+              key: ValueKey(book.bookUrl),
+              placeholderBuilder: (context) => SizedBox(
+                height: ExploreBookListSkeleton.rowHeightFor(
+                  context,
+                  book,
+                  isInBookshelf: provider.isInBookshelf(book),
+                ),
               ),
-            ),
-            child: _ExploreBookRow(
-              book: book,
-              details: provider.details,
-              source: provider.source,
-              isInBookshelf: provider.isInBookshelf(book),
-              sourceName: exploreName,
-            ),
-          );
-        },
+              child: _ExploreBookRow(
+                book: book,
+                details: provider.details,
+                source: provider.source,
+                isInBookshelf: provider.isInBookshelf(book),
+                sourceName: widget.exploreName,
+              ),
+            );
+          },
+        ),
       ),
     );
   }
@@ -202,25 +238,23 @@ class ExploreShowView extends StatelessWidget {
     BuildContext context,
     ExploreShowProvider provider,
   ) {
-    if (provider.errorMessage != null) {
-      return InkWell(
-        onTap: () => provider.loadMore(),
-        child: Container(
-          padding: const EdgeInsets.all(AppSpacing.lg),
-          alignment: Alignment.center,
-          child: UiText(
-            '載入失敗，點擊重試',
-            style: AppTextStyles.bodyXs.copyWith(
-              color: Theme.of(context).colorScheme.error,
-            ),
-          ),
-        ),
-      );
-    }
-
-    return const Padding(
-      padding: EdgeInsets.all(AppSpacing.lg),
-      child: Center(child: CircularProgressIndicator()),
+    // 轉圈、載入失敗的提示與到底留下的空白都一樣高：換成下一種時清單的
+    // 捲動範圍不變，停在最底也不會跳。
+    return SizedBox(
+      height: _loadMoreHeight,
+      child: provider.errorMessage != null
+          ? InkWell(
+              onTap: () => provider.loadMore(),
+              child: Center(
+                child: UiText(
+                  '載入失敗，點擊重試',
+                  style: AppTextStyles.bodyXs.copyWith(
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                ),
+              ),
+            )
+          : const Center(child: CircularProgressIndicator()),
     );
   }
 

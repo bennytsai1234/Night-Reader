@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/network/local_network.dart';
 
 /// 網站的回應是不是被擋下來的頁面。
 enum BlockedPage {
@@ -96,9 +97,10 @@ enum ClearanceOutcome {
   failed,
 }
 
-/// 用真的瀏覽器通過 Cloudflare 檢查，只在主 isolate 做。
+/// 用真的瀏覽器通過 Cloudflare 檢查，只在主 isolate 做。[policy] 是發出
+/// 請求的書源能不能連區域網路，瀏覽器的跳轉照它擋（ADR 0089）。
 abstract interface class CloudflareSolver {
-  Future<ClearanceResult> solve(Uri uri);
+  Future<ClearanceResult> solve(Uri uri, SourceNetPolicy policy);
 }
 
 /// 請瀏覽器通過 [uri] 所在網站的 Cloudflare 檢查。同一個網站同時只做一
@@ -110,7 +112,8 @@ abstract final class CloudflareClearance {
 
   /// worker isolate 設定：交給主 isolate 做，閱讀與各個校驗共用同一份
   /// 紀錄。
-  static Future<ClearanceResult> Function(Uri uri)? delegate;
+  static Future<ClearanceResult> Function(Uri uri, SourceNetPolicy policy)?
+  delegate;
   static Future<void> Function(Uri uri)? rejectedDelegate;
 
   /// 通不過的網站多久之內不再試。一次檢查最多要等半分鐘，閱讀、下載與搜尋
@@ -118,12 +121,18 @@ abstract final class CloudflareClearance {
   /// 再給它一次機會。
   static const Duration failureMemory = Duration(minutes: 10);
 
-  static final Map<String, Future<ClearanceResult>> _inFlight = {};
+  static final Map<(String, SourceNetPolicy), Future<ClearanceResult>>
+  _inFlight = {};
   static final Map<String, (DateTime, ClearanceResult)> _recentFailures = {};
 
-  static Future<ClearanceResult> clear(Uri uri) {
+  /// [policy] 是發出請求的書源的（[SourceNetPolicy]）；同一個網站准與不准
+  /// 連區域網路的請求各開各的瀏覽器，不共用結果。
+  static Future<ClearanceResult> clear(
+    Uri uri, {
+    SourceNetPolicy policy = SourceNetPolicy.publicOnly,
+  }) {
     final delegate = CloudflareClearance.delegate;
-    if (delegate != null) return delegate(uri);
+    if (delegate != null) return delegate(uri, policy);
     final solver = CloudflareClearance.solver;
     if (solver == null) return Future.value(const ClearanceResult.failed());
     final host = uri.host;
@@ -134,16 +143,17 @@ abstract final class CloudflareClearance {
       }
       _recentFailures.remove(host);
     }
-    return _inFlight[host] ??= _solve(solver, uri, host);
+    return _inFlight[(host, policy)] ??= _solve(solver, uri, host, policy);
   }
 
   static Future<ClearanceResult> _solve(
     CloudflareSolver solver,
     Uri uri,
     String host,
+    SourceNetPolicy policy,
   ) async {
     try {
-      final result = await solver.solve(uri);
+      final result = await solver.solve(uri, policy);
       if (result.outcome == ClearanceOutcome.passed) {
         final userAgent = result.userAgent;
         if (userAgent != null) WebViewUserAgent.value = userAgent;
@@ -157,7 +167,7 @@ abstract final class CloudflareClearance {
       return result;
     } finally {
       // 移除的就是這一次自己，不能等它。
-      _inFlight.remove(host)?.ignore();
+      _inFlight.remove((host, policy))?.ignore();
     }
   }
 

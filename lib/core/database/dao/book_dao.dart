@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:drift/drift.dart';
 
 import '../../models/book/book.dart';
@@ -76,11 +78,152 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   Future<void> upsert(Book book) =>
       into(books).insertOnConflictUpdate(_row(book));
 
+  /// 只寫 [fields] 這幾欄，其他欄位留著資料庫裡現在的：手上的 [book] 可能是
+  /// 打開畫面時讀的，之後背景檢查更新、同步、書籍詳情寫進去的不被它蓋掉。
+  /// 資料庫還沒有這本書（剛從搜尋打開、還沒存過）時整筆新增 [book]。
+  Future<void> writeFields(Book book, BooksCompanion fields) {
+    // 一欄都不用寫時只確定這本書在資料庫裡（空的更新 drift 不收）。
+    if (fields.toColumns(false).isEmpty) return insertIfMissing(book);
+    return transaction(() async {
+      final updated = await (update(
+        books,
+      )..where((t) => t.bookUrl.equals(book.bookUrl))).write(fields);
+      if (updated == 0) await upsert(book);
+    });
+  }
+
+  /// 資料庫還沒有這本書時整筆新增 [book]；已經有的不動。
+  Future<void> insertIfMissing(Book book) =>
+      into(books).insert(_row(book), mode: InsertMode.insertOrIgnore);
+
+  /// 書籍詳情向書源重抓的資訊（[info]：抓之前的 [before] 填上詳情頁的欄位）
+  /// 寫回，只寫這次真的改了的那幾欄（書名作者照書源規則與 `canReName`、分類、
+  /// 字數、最新章節、簡介、封面、目錄網址，與規則寫的變數、閱讀設定）：抓
+  /// 詳情要幾秒，這段期間背景檢查更新寫的章數與最新章節、同步套用的進度、
+  /// 讀者在編輯資訊改的書名，不被抓之前那份的舊值蓋掉。資料庫還沒有這本書
+  /// 時整筆新增。
+  Future<void> saveFetchedInfo(Book info, {required Book before}) {
+    Value<T> changed<T>(T now, T was) =>
+        now == was ? const Value.absent() : Value(now);
+    String? configOf(Book book) =>
+        book.readConfig == null ? null : jsonEncode(book.readConfig!.toJson());
+    return writeFields(
+      info,
+      BooksCompanion(
+        name: changed(info.name, before.name),
+        author: changed(info.author, before.author),
+        kind: changed(info.kind, before.kind),
+        wordCount: changed(info.wordCount, before.wordCount),
+        latestChapterTitle: changed(
+          info.latestChapterTitle,
+          before.latestChapterTitle,
+        ),
+        intro: changed(info.intro, before.intro),
+        coverUrl: changed(info.coverUrl, before.coverUrl),
+        tocUrl: changed(info.tocUrl, before.tocUrl),
+        variable: changed(info.variable, before.variable),
+        readConfig: configOf(info) == configOf(before)
+            ? const Value.absent()
+            : Value(info.readConfig),
+      ),
+    );
+  }
+
+  /// 存這本書自己的閱讀設定（替換規則、重新分段這類開關）。
+  Future<void> saveReadConfig(Book book) =>
+      writeFields(book, BooksCompanion(readConfig: Value(book.readConfig)));
+
+  /// 封面下載完、存進手機之後補上檔案位置。只改封面檔的兩欄，而且只在這本
+  /// 書還在、自訂封面網址還是下載時那一個的時候寫：下載的期間讀者可能換了
+  /// 封面，或把書移出書架。
+  Future<void> saveStoredCover(Book book) {
+    final custom = book.customCoverUrl;
+    return (update(books)..where(
+          (t) =>
+              t.bookUrl.equals(book.bookUrl) &
+              (custom == null
+                  ? t.customCoverUrl.isNull()
+                  : t.customCoverUrl.equals(custom)),
+        ))
+        .write(
+          BooksCompanion(
+            coverLocalPath: Value(book.coverLocalPath),
+            customCoverLocalPath: Value(book.customCoverLocalPath),
+          ),
+        );
+  }
+
+  /// 存封面：自訂封面網址與存在這台的封面檔。
+  Future<void> saveCover(Book book) => writeFields(
+    book,
+    BooksCompanion(
+      coverLocalPath: Value(book.coverLocalPath),
+      customCoverUrl: Value(book.customCoverUrl),
+      customCoverLocalPath: Value(book.customCoverLocalPath),
+    ),
+  );
+
+  /// 加入書架：加入的記號，與手上的書整理好的章名（[Book.fillChapterTitle]）。
+  Future<void> saveJoinedShelf(Book book) => writeFields(
+    book,
+    BooksCompanion(
+      isInBookshelf: Value(book.isInBookshelf),
+      syncTime: Value(book.syncTime),
+      durChapterTitle: Value(book.durChapterTitle),
+    ),
+  );
+
+  /// 從閱讀器加入書架：閱讀位置與加入書架的記號；[withChapterCount] 時連目錄
+  /// 章數（這次才存進閱讀器手上的目錄時）。
+  Future<void> saveShelfEntry(Book book, {required bool withChapterCount}) =>
+      writeFields(
+        book,
+        BooksCompanion(
+          isInBookshelf: Value(book.isInBookshelf),
+          chapterIndex: Value(book.chapterIndex),
+          charOffset: Value(book.charOffset),
+          visualOffsetPx: Value(_normalizeVisualOffsetPx(book.visualOffsetPx)),
+          durChapterTitle: Value(book.durChapterTitle),
+          readerAnchorJson: Value(book.readerAnchorJson),
+          durChapterTime: Value(book.durChapterTime),
+          progressTime: Value(book.progressTime),
+          syncTime: Value(book.syncTime),
+          totalChapterNum: withChapterCount
+              ? Value(book.totalChapterNum)
+              : const Value.absent(),
+        ),
+      );
+
+  /// 書架的自訂排序：照 [bookUrls] 的先後寫順序，只改這一欄。
+  Future<void> updateOrders(List<String> bookUrls) {
+    return transaction(() async {
+      for (var i = 0; i < bookUrls.length; i++) {
+        await (update(books)..where((t) => t.bookUrl.equals(bookUrls[i])))
+            .write(BooksCompanion(order: Value(i)));
+      }
+    });
+  }
+
   /// 編輯書名／作者時，書籤與標註跟著同一筆書改身分。
   /// 三者在同一交易內，避免書已改名但標記還留在舊名字。
+  /// 只寫編輯資訊改得到的欄位：編輯畫面開著時背景檢查更新寫進去的章節、
+  /// 同步來的進度不被編輯前讀到的那份蓋掉。
   Future<void> upsertEditedBookInfo(Book previous, Book next) {
     return transaction(() async {
-      await upsert(next);
+      await writeFields(
+        next,
+        BooksCompanion(
+          name: Value(next.name),
+          author: Value(next.author),
+          customIntro: Value(next.customIntro),
+          kind: Value(next.kind),
+          customTag: Value(next.customTag),
+          originName: Value(next.originName),
+          tocUrl: Value(next.tocUrl),
+          customCoverUrl: Value(next.customCoverUrl),
+          customCoverLocalPath: Value(next.customCoverLocalPath),
+        ),
+      );
       if (previous.recordName == next.recordName &&
           previous.author == next.author) {
         return;
@@ -127,16 +270,73 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
     return (select(books)..where(
           (t) =>
               t.isInBookshelf.equals(true) &
-              t.group
-                  .bitwiseAnd(Variable<int>(groupId))
-                  .isBiggerThan(const Constant(0)),
+              t.group.bitwiseAnd(Variable<int>(groupId)).equals(0).not(),
         ))
         .get();
+  }
+
+  /// 書的分組歸屬換成 [groupId] 位元遮罩（一個位元一組，同 Legado）。
+  /// 只寫這一欄，閱讀進度、封面這些不動；一次寫好幾本。
+  Future<void> setBookGroups(Iterable<String> bookUrls, int groupId) {
+    final urls = bookUrls.toList();
+    if (urls.isEmpty) return Future<void>.value();
+    return batch((batch) {
+      for (final url in urls) {
+        batch.update(
+          books,
+          BooksCompanion(group: Value(groupId)),
+          where: (t) => t.bookUrl.equals(url),
+        );
+      }
+    });
+  }
+
+  /// 把這幾本書加進 [groupMask] 這幾組，每一本原來的其他分組留著（同 Legado
+  /// 多選的「加入分組」）。
+  Future<void> addGroupToBooks(Iterable<String> bookUrls, int groupMask) async {
+    final urls = bookUrls.toSet();
+    if (urls.isEmpty) return;
+    final rows = await (select(
+      books,
+    )..where((t) => t.bookUrl.isIn(urls))).get();
+    await batch((batch) {
+      for (final book in rows) {
+        if ((book.group & groupMask) == groupMask) continue;
+        batch.update(
+          books,
+          BooksCompanion(group: Value(book.group | groupMask)),
+          where: (t) => t.bookUrl.equals(book.bookUrl),
+        );
+      }
+    });
+  }
+
+  /// 刪掉一個分組時，把這個位元從每本書上拿掉；書留著。
+  Future<void> removeGroupFromBooks(int groupId) async {
+    final rows =
+        await (select(books)..where(
+              (t) => t.group.bitwiseAnd(Variable<int>(groupId)).equals(0).not(),
+            ))
+            .get();
+    if (rows.isEmpty) return;
+    await batch((batch) {
+      for (final book in rows) {
+        batch.update(
+          books,
+          BooksCompanion(group: Value(book.group & ~groupId)),
+          where: (t) => t.bookUrl.equals(book.bookUrl),
+        );
+      }
+    });
   }
 
   /// 存閱讀器的位置；最近閱讀時間一律更新（書架照它排）。位置真的移動了
   /// （換了章名或字的位置）才更新 [Book.progressTime] 並傳回它，否則傳回
   /// null：開書沒翻頁、目錄重新編號只改了章節序號，都不算移動。
+  ///
+  /// [Book.progressTime] 只往後走（[_later]）：接過另一台的進度後它可能是
+  /// 那台的時間，這台時鐘比較慢的話，照這台的現在寫會比它早，另一台會把
+  /// 這次移動當成舊資料。
   Future<int?> updateProgress(
     String bookUrl,
     int chapterIndex,
@@ -160,10 +360,44 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
           visualOffsetPx: Value(_normalizeVisualOffsetPx(visualOffsetPx)),
           readerAnchorJson: Value(readerAnchorJson),
           durChapterTime: Value(now),
-          progressTime: moved ? Value(now) : const Value.absent(),
+          progressTime: moved
+              ? Value(_later(now, current.progressTime))
+              : const Value.absent(),
         ),
       );
-      return moved ? now : null;
+      return moved ? _later(now, current.progressTime) : null;
+    });
+  }
+
+  /// 位置移動的時間：這台的現在，但至少比上一次晚 1 毫秒。
+  static int _later(int now, int previous) =>
+      now > previous ? now : previous + 1;
+
+  /// 閱讀器接到另一台的進度、跳過去存好之後：位置移動的時間記成這台的
+  /// 現在與那一筆的時間（[syncedTime]）較晚的那個，不比原本的早。傳回
+  /// 記下的時間；書不在資料庫裡是 null。
+  ///
+  /// 跳轉走一般存檔（[updateProgress]），時間是這台的；這台時鐘比另一台
+  /// 慢時會比那一筆早，上次同步的紀錄會被當成不是這一本的（`ProgressSync
+  /// .baseHolds`），之後這台往前讀的也會被另一台當成舊資料。
+  Future<int?> markProgressSynced(String bookUrl, {required int syncedTime}) {
+    return transaction(() async {
+      final current = await (select(
+        books,
+      )..where((t) => t.bookUrl.equals(bookUrl))).getSingleOrNull();
+      if (current == null) return null;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final time = [
+        now,
+        syncedTime,
+        current.progressTime,
+      ].reduce((a, b) => a > b ? a : b);
+      if (time != current.progressTime) {
+        await (update(books)..where((t) => t.bookUrl.equals(bookUrl))).write(
+          BooksCompanion(progressTime: Value(time)),
+        );
+      }
+      return time;
     });
   }
 

@@ -8,7 +8,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
-import 'package:night_reader/core/backup/highlight_export.dart';
+import 'package:night_reader/core/backup/bookmark_highlight_export.dart';
 import 'package:night_reader/features/reader/features/highlight/reader_highlight_sheet.dart';
 import 'package:night_reader/features/reader/features/highlight/reader_highlights.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -16,7 +16,6 @@ import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/features/about/external_url_launcher.dart';
 import 'package:night_reader/features/settings/appearance_settings_page.dart';
-import 'package:night_reader/features/settings/tts_settings_page.dart';
 import 'package:night_reader/shared/navigation/status_bar.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/features/reader/text_view/core/progress_snapshot.dart';
@@ -24,6 +23,7 @@ import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/screen/reader_controller_host.dart';
 import 'package:night_reader/features/reader/screen/reader_chapter_info.dart';
 import 'package:night_reader/features/reader/screen/reader_change_source.dart';
+import 'package:night_reader/features/reader/screen/reader_borrow_chapter.dart';
 import 'package:night_reader/features/reader/screen/reader_menu_pages.dart';
 import 'package:night_reader/features/reader/screen/reader_source_remedy.dart';
 import 'package:night_reader/features/reader/use_cases/reader_page_coordinator.dart';
@@ -31,12 +31,17 @@ import 'package:night_reader/features/reader/use_cases/coordinators/reader_page_
 import 'package:night_reader/features/reader/session/reader_session_facade.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness_bar.dart';
+import 'package:night_reader/features/reader/features/brightness/reader_dim_overlay.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/features/reader/screen/reader_side_panel.dart';
 import 'package:night_reader/features/reader/screen/reader_volume_keys.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_sheets.dart';
+import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
+import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
+import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
+import 'package:night_reader/features/reader/layout/reader_style_preferences.dart';
 import 'package:night_reader/features/reader/screen/reader_device_channel.dart';
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
 import 'package:night_reader/features/reader/screen/reader_window_settings.dart';
@@ -53,6 +58,7 @@ import 'package:night_reader/features/reader/session/reader_state.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_phase.dart';
+import 'package:night_reader/features/reader/features/tts/reader_tts_highlight.dart';
 
 class ReaderPage extends StatefulWidget {
   const ReaderPage({
@@ -92,6 +98,14 @@ class _ReaderPageState extends State<ReaderPage>
     info: _chapterInfo,
   );
 
+  late final ReaderBorrowChapter _borrowChapter = ReaderBorrowChapter(
+    context: () => context,
+    mounted: () => mounted,
+    book: widget.book,
+    host: _host,
+    showNotice: _showNotice,
+  );
+
   /// 從閱讀選單開出去的頁面與面板（[ReaderMenuPages]）。
   late final ReaderMenuPages _menuPages = ReaderMenuPages(
     context: () => context,
@@ -104,6 +118,14 @@ class _ReaderPageState extends State<ReaderPage>
     remedy: _remedy,
     changeSource: _changeSource,
     showNotice: _showNotice,
+    retire: () {
+      _host.retire();
+      _progressSync.retire();
+    },
+    resume: () {
+      _host.resume();
+      _progressSync.resume();
+    },
   );
 
   /// 讀不到正文時的按鈕列、登入與網頁驗證（[ReaderSourceRemedy]）。
@@ -114,8 +136,10 @@ class _ReaderPageState extends State<ReaderPage>
     host: _host,
     info: _chapterInfo,
     changeSource: _changeSource,
+    borrowChapter: _borrowChapter,
     showNotice: _showNotice,
     jumpToChapter: _jumpToChapterFromDrawer,
+    jumpToChapterAndWait: (index) => _coordinator.jumpToChapter(index),
     exit: _handleExitIntent,
     restoreMenuWhenUncovered: () => _menuPages.restoreMenuWhenUncovered(),
   );
@@ -132,9 +156,49 @@ class _ReaderPageState extends State<ReaderPage>
 
   final ValueNotifier<ProgressSnapshot?> _progress =
       ValueNotifier<ProgressSnapshot?>(null);
+
+  /// 頁首頁尾資訊列的狀態；runtime 或設定的相關值變了才更新。
+  late final ValueNotifier<ReaderInfoSnapshot> _info;
+
+  /// 下方選單的朗讀與自動翻頁狀態；只有相關的值變了才更新。
+  final ValueNotifier<ReaderMenuStatus> _menuStatus =
+      ValueNotifier<ReaderMenuStatus>(const ReaderMenuStatus());
+
+  /// 下方選單離畫面左右邊多遠；設定或畫面寬度變了才更新。
+  final ValueNotifier<double> _menuInset = ValueNotifier<double>(0);
+
+  /// 上一次建畫面或換相依時的畫面寬度；[ValueNotifier] 的通知可能落在
+  /// 閱讀頁拆掉、不能再查 MediaQuery 的時候，用它算選單邊距。
+  double? _viewportWidth;
+
+  /// 正文取不到時的生命週期；只有變成（或離開）取不到才通知錯誤按鈕列。
+  /// 目前章的顯示章名變了就加一（[ReaderChapterNavigationState.titles]）；
+  /// 章名在通知之後才換成套過標題規則的（排好正文時），所以畫完這一幀
+  /// 再對一次（[_scheduleSignalSync]）。
+  final ValueNotifier<int> _titleRevision = ValueNotifier(0);
+  String? _shownTitle;
+  bool _signalSyncQueued = false;
+
+  final ValueNotifier<ReaderLifecycle?> _lifecycle =
+      ValueNotifier<ReaderLifecycle?>(null);
+
+  /// 上一次建畫面時交給框架的 runtime 與目錄版本：只有這兩個換了，整頁才
+  /// 需要重建（開書、換目錄）；跳章與改設定都各自聽自己的值。
+  ReaderRuntime? _builtRuntime;
+  int? _builtChapterRevision;
+
+  /// 上一次排版用的版面與尺寸；runtime 換章或重載後照它再對一次排版與
+  /// 內容設定，不必為此整頁重建。
+  ReaderStylePreferences? _layoutStyle;
   Size? _lastViewportSize;
   String? _visibleNoticeMessage;
+
+  /// 畫面上那則提示；收起時只清自己的（被下一則換掉的不清）。
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _visibleNotice;
   bool _rebuildQueued = false;
+
+  /// 正在拆閱讀頁：runtime 拆掉時還會通知一次，那時不要再更新畫面或排重建。
+  bool _disposing = false;
   StreamSubscription<String>? _settingsSaveFailures;
   StreamSubscription<String>? _hostNotices;
 
@@ -181,6 +245,7 @@ class _ReaderPageState extends State<ReaderPage>
       isMounted: () => mounted,
       openLocation: (runtime) => _progressSync.openLocation(runtime),
     );
+    _info = ValueNotifier<ReaderInfoSnapshot>(_infoSnapshot());
     _coordinator = ReaderPageCoordinator(host: _host, showNotice: _showNotice)
       ..openChapters = _openChapters
       ..toggleDayNight = _toggleDayNight;
@@ -189,7 +254,7 @@ class _ReaderPageState extends State<ReaderPage>
     _progressSync = ReaderProgressSync(
       book: widget.book,
       runtime: () => _host.runtime,
-      onJumped: _showSyncHint,
+      onProgressSuggestion: _showSyncHint,
       bookDao: _host.dependencies.bookDao,
       openTarget: widget.openTarget,
     )..start();
@@ -203,6 +268,8 @@ class _ReaderPageState extends State<ReaderPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _viewportWidth = MediaQuery.sizeOf(context).width;
+    _syncMenuInset();
     if (_entranceWatched) return;
     _entranceWatched = true;
     unawaited(_awaitEntrance());
@@ -236,6 +303,7 @@ class _ReaderPageState extends State<ReaderPage>
 
   @override
   void dispose() {
+    _disposing = true;
     WidgetsBinding.instance.removeObserver(this);
     _drawerOpen.dispose();
     _chapterPanel.dispose();
@@ -245,6 +313,11 @@ class _ReaderPageState extends State<ReaderPage>
     _menuPages.dispose();
     _coordinator.dispose();
     _progress.dispose();
+    _info.dispose();
+    _menuStatus.dispose();
+    _menuInset.dispose();
+    _lifecycle.dispose();
+    _titleRevision.dispose();
     _host.menu.controlsVisible.removeListener(_dismissSyncHintOnMenu);
     // 在 runtime 釋放前：存好最後的位置再上傳。
     _progressSync.dispose();
@@ -254,22 +327,19 @@ class _ReaderPageState extends State<ReaderPage>
     super.dispose();
   }
 
-  /// 跳到另一台的進度後，提示顯示期間停在的位置；一翻頁、捲動就收起提示。
+  /// 問要不要跳到另一台的進度時，畫面停在的位置；一翻頁、捲動就收起提示。
   ReaderLocation? _syncHintAt;
 
-  static const String _syncHintMessage = '已接上另一台的進度';
+  static const String _syncHintMessage = '另一台讀到較新的地方';
 
-  void _showSyncHint(ReaderLocation previous) {
+  void _showSyncHint(Future<void> Function() jump) {
     final runtime = _host.runtime;
     if (!mounted || runtime == null) return;
     _syncHintAt = runtime.state.visibleLocation;
     _showNotice(
       _syncHintMessage,
-      action: (
-        label: '回到原處',
-        onPressed: () => unawaited(runtime.jumpToLocation(previous)),
-      ),
-      duration: const Duration(seconds: 3),
+      action: (label: '跳過去', onPressed: () => unawaited(jump())),
+      duration: const Duration(seconds: 6),
     );
   }
 
@@ -295,14 +365,109 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   void _handleControllerChanged() {
+    if (_disposing) return;
     _dismissSyncHintIfMoved();
     _remedy.drainNotice();
     _coordinator.maybeFollowTtsHighlight();
+    _syncPageStructure();
+    _syncMenuStatus();
+    _syncMenuInset();
+    _scheduleSignalSync();
+  }
+
+  /// 頁首頁尾、章名與排版設定在畫完這一幀才對，一幀只對一次（同原本整頁
+  /// 重建的時機；排版設定每次都要算一次排版規格，一幀裡通知好幾次時不能
+  /// 每次都算）：通知當下
+  /// 畫面上是哪一章還沒更新（開書排好正文時資訊列先變 ready、目前章晚一點
+  /// 才換過去），這時讀會照上一章的章名畫骨架；排好正文才換上套過標題
+  /// 規則的章名也一樣。值沒變就不通知。
+  void _scheduleSignalSync() {
+    if (_signalSyncQueued) return;
+    _signalSyncQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _signalSyncQueued = false;
+      if (!mounted || _disposing) return;
+      _syncInfo();
+      _syncTitle();
+      _syncRuntimeLayout();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _syncTitle() {
+    final runtime = _host.runtime;
+    final index = runtime == null
+        ? _chapterInfo.openChapterIndex
+        : _chapterInfo.currentChapterIndex(runtime);
+    final title = _chapterInfo.displayTitleAt(index);
+    if (title == _shownTitle) return;
+    _shownTitle = title;
+    _titleRevision.value++;
+  }
+
+  /// 排版與內容設定的重試只看 runtime 的狀態：換章、重載後再對一次，不必
+  /// 跟著通知重建正文或選單。
+  void _syncRuntimeLayout() {
+    final runtime = _host.runtime;
+    final size = _lastViewportSize;
+    final style = _layoutStyle;
+    if (runtime == null || size == null || style == null) return;
+    _host.syncRuntimeConfiguration(runtime, size, style);
+  }
+
+  /// runtime 或目錄換了才整頁重建：跳章、捲動與改設定都只更新各自的小訊號。
+  void _syncPageStructure() {
+    final runtime = _host.runtime;
+    if (identical(runtime, _builtRuntime) &&
+        runtime?.chapterRevision == _builtChapterRevision) {
+      return;
+    }
     _scheduleRebuild();
   }
 
+  ReaderInfoSnapshot _infoSnapshot() {
+    final runtime = _host.runtime;
+    final settings = _host.settings;
+    final state = _chapterInfo.infoStateOf(runtime);
+    return ReaderInfoSnapshot(
+      state: state,
+      target: state == ReaderInfoState.ready
+          ? null
+          : _chapterInfo.infoTargetOf(runtime),
+      autoPaging: _host.autoPage?.isRunning ?? false,
+      fontFamily: settings.readerFontFamily,
+      use24HourClock: settings.use24HourClock,
+      progressFractionDigits: settings.progressFractionDigits,
+    );
+  }
+
+  void _syncInfo() {
+    final next = _infoSnapshot();
+    if (next != _info.value) _info.value = next;
+    final lifecycle = _host.runtime?.state.lifecycle;
+    if (lifecycle != _lifecycle.value) _lifecycle.value = lifecycle;
+  }
+
+  void _syncMenuStatus() {
+    final tts = _host.tts;
+    final next = ReaderMenuStatus(
+      isAutoPaging: _host.autoPage?.isRunning ?? false,
+      ttsPhase: tts?.phase ?? ReaderTtsPhase.idle,
+      sleepTimer: tts?.sleepTimer,
+      ttsPlaying: tts?.isPlaying ?? false,
+    );
+    if (next != _menuStatus.value) _menuStatus.value = next;
+  }
+
+  void _syncMenuInset() {
+    final width = _viewportWidth;
+    if (!mounted || width == null) return;
+    final inset = _host.settings.menuInsetFor(width);
+    if (inset != _menuInset.value) _menuInset.value = inset;
+  }
+
   void _scheduleRebuild() {
-    if (!mounted || _rebuildQueued) return;
+    if (!mounted || _disposing || _rebuildQueued) return;
     _rebuildQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _rebuildQueued = false;
@@ -318,6 +483,13 @@ class _ReaderPageState extends State<ReaderPage>
     final runtime = _host.runtime;
     final palette = StylePalette.of(context);
     final isDarkBackground = palette.brightness == Brightness.dark;
+    final mediaPadding = MediaQuery.paddingOf(context);
+    final width = MediaQuery.sizeOf(context).width;
+    _viewportWidth = width;
+    _builtRuntime = runtime;
+    _builtChapterRevision = runtime?.chapterRevision;
+
+    final chapters = runtime?.chapters ?? widget.initialChapters;
     final navigation = ReaderChapterNavigationState(
       chapterCount: runtime?.chapterCount ?? widget.initialChapters.length,
       // 換章不通知閱讀頁：用到目前章的小元件各自聽它。
@@ -325,211 +497,253 @@ class _ReaderPageState extends State<ReaderPage>
           runtime?.visibleChapterIndex ??
           _NoChapterYet(_chapterInfo.openChapterIndex),
       scrub: menu.scrub,
-      titleFor: _chapterInfo.chapterTitleAt,
+      titleFor: _chapterInfo.displayTitleAt,
+      titles: _titleRevision,
     );
 
-    final customBrightness =
-        !settings.brightnessAuto &&
-        ReaderDeviceChannel.supportsWindowBrightness;
-    return StatusBarHidden(
-      hidden: settings.hideStatusBar,
-      hideNavigationBar: settings.hideNavigationBar,
-      child: AnnotatedRegion<SystemUiOverlayStyle>(
-        value: SystemUiOverlayStyle(
-          statusBarColor: Colors.transparent,
-          statusBarIconBrightness: isDarkBackground
-              ? Brightness.light
-              : Brightness.dark,
-          statusBarBrightness: isDarkBackground
-              ? Brightness.dark
-              : Brightness.light,
-          systemNavigationBarColor: Colors.transparent,
-          systemNavigationBarIconBrightness: isDarkBackground
-              ? Brightness.light
-              : Brightness.dark,
+    // 正文自己的設定：只有排版的值變了才重建；朗讀、自動翻頁與標註各自
+    // 往下聽，換章與捲動不重建正文。
+    final content = _Select<ReaderStylePreferences>(
+      listenable: settings,
+      select: () => settings.readStyleFor(
+        mediaPadding,
+        viewportWidth: width,
+        topInfoReservedExternally: true,
+        bottomInfoReservedExternally: settings.showReadTitleAddition,
+      ),
+      builder: (context, style, _) => _Select<_ContentSignals>(
+        listenable: Listenable.merge([settings, _host.tts, _host.autoPage]),
+        select: () => (
+          highlightColor: settings.highlightColor.resolve(palette),
+          highlightStrength: settings.highlightStrength,
+          pageTurnOverlap: settings.pageTurnOverlap,
+          pageTurnDuration: settings.pageTurnSpeed.duration,
+          contentSettingsGeneration: settings.contentSettingsGeneration,
+          ttsPlaying: _host.tts?.isPlaying ?? false,
+          autoPaging: _host.autoPage?.isRunning ?? false,
+          ttsHighlight: _host.tts?.currentHighlight,
         ),
-        child: ReaderWindowSettings(
-          keepScreenOn: settings.keepScreenOn,
-          backlight: customBrightness
-              ? ReaderBrightness.backlightFor(settings.brightness)
-              : null,
-          orientation: settings.orientation,
-          child: ReaderVolumeKeys(
-            enabled: settings.volumeKeyPage && !(_host.tts?.isPlaying ?? false),
-            blockers: [menu.controlsVisible, _drawerOpen],
-            onKey: (volumeDown) => unawaited(
-              _coordinator.movePage(
-                forward: volumeDown != settings.volumeKeyReversed,
-              ),
-            ),
-            child: _DimOverlay(
-              dim: customBrightness
-                  ? ReaderBrightness.dimFor(
-                      settings.brightness,
-                      maxDim: settings.maxDim,
-                    )
-                  : 0,
-              // 頁首頁尾的骨架和正文的紙同一口呼吸。
-              child: SharedSkeletonBreathScope(
-                breath: _skeletonBreath,
-                child: ReaderPageShell(
-                  book: widget.book,
-                  content: _buildContent(context),
-                  chapterPanelController: _chapterPanel,
-                  chapterPanel: ReaderChaptersDrawer(
-                    shown: _chapterPanel.shown,
-                    chapters: runtime?.chapters ?? widget.initialChapters,
-                    currentChapter: navigation.current,
-                    titleFor: _chapterInfo.chapterTitleAt,
-                    listenable: runtime,
-                    onChapterTap: _jumpToChapterFromDrawer,
-                    bookmarks: _host.bookmarks.available
-                        ? _host.bookmarks
-                        : null,
-                    bookmarkChapter: (bookmark) =>
-                        ReaderBookmarks.chapterIndexIn(
-                          bookmark,
-                          runtime?.chapters ?? widget.initialChapters,
-                        ),
-                    onBookmarkTap: _jumpToBookmarkFromDrawer,
-                    onBookmarkDelete: _deleteBookmark,
-                    highlights: _host.highlights.available
-                        ? _host.highlights
-                        : null,
-                    highlightChapter: (highlight) =>
-                        ReaderHighlights.chapterIndexIn(
-                          highlight,
-                          runtime?.chapters ?? widget.initialChapters,
-                        ),
-                    onHighlightTap: _jumpToHighlightFromDrawer,
-                    onHighlightDelete: _coordinator.deleteHighlight,
-                    onHighlightExport: (items) => unawaited(
-                      shareHighlights([
-                        (
-                          bookName: widget.book.name,
-                          bookAuthor: widget.book.author,
-                          items: items,
-                        ),
-                      ]),
-                    ),
-                  ),
-                  onChapterPanelClosed: _handleDrawerClosed,
-                  backgroundColor: palette.readerBackground,
-                  infoColor: palette.readerInfo,
-                  textColor: palette.readerText,
-                  controlsVisible: menu.controlsVisible,
-                  showReadTitleAddition: settings.showReadTitleAddition,
-                  infoState: _chapterInfo.infoStateOf(runtime),
-                  loadingTarget: _chapterInfo.infoTargetOf(runtime),
-                  originName: widget.book.originName,
-                  onOpenOrigin: widget.book.isLocal ? null : _openChapterWeb,
-                  progressListenable: _progress,
-                  navigation: navigation,
-                  isAutoPaging: _host.autoPage?.isRunning ?? false,
-                  hideStatusBar: settings.hideStatusBar,
-                  headerInfo: settings.headerInfo,
-                  footerInfo: settings.footerInfo,
-                  // 正文區橫向佔滿畫面，和正文用同一個寬度算。
-                  paddingHorizontal: settings.paddingHorizontalFor(
-                    MediaQuery.sizeOf(context).width,
-                  ),
-                  menuInset: settings.menuInsetFor(
-                    MediaQuery.sizeOf(context).width,
-                  ),
-                  paddingTop: settings.paddingTop,
-                  paddingBottom: settings.paddingBottom,
-                  footerOffset: settings.footerOffset,
-                  infoFontSize: settings.infoFontSize,
-                  fontFamily: settings.readerFontFamily,
-                  edgeFade: settings.edgeFade,
-                  use24HourClock: settings.use24HourClock,
-                  progressFractionDigits: settings.progressFractionDigits,
-                  topCutoutExtent: _topCutoutExtent,
-                  dayNightIcon: isDarkBackground
-                      ? Icons.light_mode_rounded
-                      : Icons.dark_mode_rounded,
-                  dayNightTooltip: isDarkBackground ? '切換淺色模式' : '切換深色模式',
-                  onExitIntent: _handleExitIntent,
-                  onSystemBack: _handleSystemBack,
-                  onMore: () => unawaited(_menuPages.showMore()),
-                  onOpenDrawer: _openChapters,
-                  onTts: () => _menuPages.openPanel(_menuPages.showTts),
-                  onTimedTts: () => unawaited(_host.tts?.toggleTimed()),
-                  onInterface: () => _menuPages.openPanel(
-                    () => ReaderSettingsSheets.showInterfaceSettings(
-                      context,
-                      settings,
-                    ),
-                  ),
-                  onSettings: () =>
-                      unawaited(_menuPages.openReadingPreferences()),
-                  onAutoPage: _coordinator.toggleAutoPage,
-                  onToggleDayNight: _toggleDayNight,
-                  onReplaceRule: () => _menuPages.openPanel(
-                    () => _coordinator.openReplaceRule(context),
-                  ),
-                  onAutoPageSettings: () =>
-                      unawaited(_menuPages.openReadingPreferences()),
-                  onReplaceRuleSettings: () =>
-                      unawaited(_menuPages.openReplaceRulePage()),
-                  onTimedTtsSettings: () => unawaited(
-                    _menuPages.openSettingsPage(const TtsSettingsPage()),
-                  ),
-                  onDayNightSettings: () => unawaited(
-                    _menuPages.openSettingsPage(const AppearanceSettingsPage()),
-                  ),
-                  onShowControls: menu.showControls,
-                  onDismissControls: menu.dismissControls,
-                  onPrevChapter: () =>
-                      unawaited(_coordinator.jumpRelativeChapter(-1)),
-                  onNextChapter: () =>
-                      unawaited(_coordinator.jumpRelativeChapter(1)),
-                  onScrubStart: menu.onScrubStart,
-                  onScrubbing: (percent) {
-                    menu.onScrubbing(percent);
-                    _coordinator.previewChapterPercent(percent);
-                  },
-                  onScrubEnd: (percent) {
-                    final drag = menu.onScrubEnd(percent);
-                    unawaited(_commitScrub(percent, drag));
-                  },
-                  brightnessControl:
-                      ReaderDeviceChannel.supportsWindowBrightness
-                      ? ReaderBrightnessBar(
-                          auto: settings.brightnessAuto,
-                          level: settings.brightness,
-                          onAutoChanged: settings.setBrightnessAuto,
-                          onChanged: (level) =>
-                              settings.setBrightness(level, persist: false),
-                          onChangeEnd: settings.setBrightness,
-                        )
-                      : null,
-                  sleepTimer: _host.tts?.sleepTimer,
-                  ttsPhase: _host.tts?.phase ?? ReaderTtsPhase.idle,
-                  onMenuHidden: _menuPages.menusHidden,
-                  onChapterPanelChanged: (open) => _drawerOpen.value = open,
-                ),
-              ),
-            ),
+        builder: (context, signals, _) =>
+            _buildContent(context, style, signals),
+      ),
+    );
+
+    final chapterPanel = ReaderChaptersDrawer(
+      shown: _chapterPanel.shown,
+      chapters: chapters,
+      currentChapter: navigation.current,
+      titleFor: _chapterInfo.chapterTitleAt,
+      listenable: runtime,
+      onChapterTap: _jumpToChapterFromDrawer,
+      bookmarks: _host.bookmarks.available ? _host.bookmarks : null,
+      bookmarkChapter: (bookmark) => ReaderBookmarks.chapterIndexIn(
+        bookmark,
+        chapters,
+        reversed: widget.book.getReverseToc(),
+      ),
+      onBookmarkTap: _jumpToBookmarkFromDrawer,
+      onBookmarkDelete: _deleteBookmark,
+      highlights: _host.highlights.available ? _host.highlights : null,
+      highlightChapter: (highlight) => ReaderHighlights.chapterIndexIn(
+        highlight,
+        chapters,
+        reversed: widget.book.getReverseToc(),
+      ),
+      onHighlightTap: _jumpToHighlightFromDrawer,
+      onHighlightDelete: _coordinator.deleteHighlight,
+      onExport: (items) => unawaited(
+        shareBookmarksAndHighlights([
+          (
+            bookName: widget.book.name,
+            bookAuthor: widget.book.author,
+            items: items,
           ),
+        ]),
+      ),
+    );
+
+    // 閱讀頁框架的幾何只跟這些值走：字號、行距、亮度與朗讀狀態都各自往下
+    // 聽，不重建選單與頁首頁尾。
+    Widget tree = _Select<_ShellInputs>(
+      listenable: settings,
+      select: () => (
+        hideStatusBar: settings.hideStatusBar,
+        headerInfo: settings.headerInfo,
+        footerInfo: settings.footerInfo,
+        paddingHorizontal: settings.paddingHorizontalFor(width),
+        paddingTop: settings.paddingTop,
+        paddingBottom: settings.paddingBottom,
+        footerOffset: settings.footerOffset,
+        infoFontSize: settings.infoFontSize,
+        edgeFade: settings.edgeFade,
+      ),
+      builder: (context, input, _) => ReaderPageShell(
+        book: widget.book,
+        content: content,
+        chapterPanel: chapterPanel,
+        chapterPanelController: _chapterPanel,
+        backgroundColor: palette.readerBackground,
+        infoColor: palette.readerInfo,
+        textColor: palette.readerText,
+        controlsVisible: menu.controlsVisible,
+        showReadTitleAddition: settings.showReadTitleAddition,
+        info: _info,
+        originName: widget.book.originName,
+        onOpenOrigin: widget.book.isLocal ? null : _openChapterWeb,
+        progressListenable: _progress,
+        navigation: navigation,
+        menuStatus: _menuStatus,
+        hideStatusBar: input.hideStatusBar,
+        headerInfo: input.headerInfo,
+        footerInfo: input.footerInfo,
+        paddingHorizontal: input.paddingHorizontal,
+        menuInset: _menuInset,
+        paddingTop: input.paddingTop,
+        paddingBottom: input.paddingBottom,
+        footerOffset: input.footerOffset,
+        infoFontSize: input.infoFontSize,
+        edgeFade: input.edgeFade,
+        topCutoutExtent: _topCutoutExtent,
+        dayNightIcon: isDarkBackground
+            ? Icons.light_mode_rounded
+            : Icons.dark_mode_rounded,
+        dayNightTooltip: isDarkBackground ? '切換淺色模式' : '切換深色模式',
+        onExitIntent: _handleExitIntent,
+        onSystemBack: _handleSystemBack,
+        onMore: () => unawaited(_menuPages.showMore()),
+        onOpenDrawer: _openChapters,
+        onTts: () => _menuPages.openPanel(_menuPages.showTts),
+        onTimedTts: () => unawaited(_host.tts?.toggleTimed()),
+        onInterface: () => _menuPages.openPanel(
+          () => ReaderSettingsSheets.showInterfaceSettings(context, settings),
+        ),
+        onSettings: () => unawaited(_menuPages.openReadingPreferences()),
+        onAutoPage: _coordinator.toggleAutoPage,
+        onToggleDayNight: _toggleDayNight,
+        onReplaceRule: () =>
+            _menuPages.openPanel(() => _coordinator.openReplaceRule(context)),
+        onAutoPageSettings: () =>
+            unawaited(_menuPages.openReadingPreferences()),
+        onReplaceRuleSettings: () =>
+            unawaited(_menuPages.openReplaceRulePage()),
+        onStopTts: () => unawaited(_host.tts?.stop()),
+        onDayNightSettings: () => unawaited(
+          _menuPages.openSettingsPage(const AppearanceSettingsPage()),
+        ),
+        onShowControls: menu.showControls,
+        onDismissControls: menu.dismissControls,
+        onPrevChapter: () => unawaited(_coordinator.jumpRelativeChapter(-1)),
+        onNextChapter: () => unawaited(_coordinator.jumpRelativeChapter(1)),
+        onScrubStart: menu.onScrubStart,
+        onScrubbing: (percent) {
+          menu.onScrubbing(percent);
+          _coordinator.previewChapterPercent(percent);
+        },
+        onScrubEnd: (percent) {
+          final drag = menu.onScrubEnd(percent);
+          unawaited(_commitScrub(percent, drag));
+        },
+        brightnessControl: ReaderDeviceChannel.supportsWindowBrightness
+            ? _ReaderBrightnessBar(settings: settings)
+            : null,
+        onMenuHidden: _menuPages.menusHidden,
+        onChapterPanelChanged: (open) => _drawerOpen.value = open,
+        onChapterPanelClosed: _handleDrawerClosed,
+      ),
+    );
+
+    tree = SharedSkeletonBreathScope(breath: _skeletonBreath, child: tree);
+    tree = _Select<double>(
+      listenable: settings,
+      select: () =>
+          ReaderDeviceChannel.supportsWindowBrightness &&
+              !settings.brightnessAuto
+          ? ReaderBrightness.dimFor(
+              settings.brightness,
+              maxDim: settings.maxDim,
+            )
+          : 0,
+      builder: (context, dim, child) => ReaderDimOverlay(
+        dim: dim,
+        // 頁首頁尾的骨架和正文的紙同一口呼吸。
+        child: child!,
+      ),
+      child: tree,
+    );
+    tree = _Select<_VolumeKeyState>(
+      listenable: Listenable.merge([settings, _menuStatus]),
+      select: () => (
+        enabled: settings.volumeKeyPage && !(_menuStatus.value.ttsPlaying),
+        reversed: settings.volumeKeyReversed,
+      ),
+      builder: (context, state, child) => ReaderVolumeKeys(
+        enabled: state.enabled,
+        blockers: [menu.controlsVisible, _drawerOpen],
+        onKey: (volumeDown) => unawaited(
+          _coordinator.movePage(forward: volumeDown != state.reversed),
+        ),
+        child: child!,
+      ),
+      child: tree,
+    );
+    tree = _Select<_WindowSettingsState>(
+      listenable: settings,
+      select: () => (
+        keepScreenOn: settings.keepScreenOn,
+        backlight:
+            ReaderDeviceChannel.supportsWindowBrightness &&
+                !settings.brightnessAuto
+            ? ReaderBrightness.backlightFor(settings.brightness)
+            : null,
+        orientation: settings.orientation,
+      ),
+      builder: (context, state, child) => ReaderWindowSettings(
+        keepScreenOn: state.keepScreenOn,
+        backlight: state.backlight,
+        orientation: state.orientation,
+        child: child!,
+      ),
+      child: tree,
+    );
+
+    return _Select<(bool, bool)>(
+      listenable: settings,
+      select: () => (settings.hideStatusBar, settings.hideNavigationBar),
+      builder: (context, bars, child) => StatusBarHidden(
+        hidden: bars.$1,
+        hideNavigationBar: bars.$2,
+        child: AnnotatedRegion<SystemUiOverlayStyle>(
+          value: SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: isDarkBackground
+                ? Brightness.light
+                : Brightness.dark,
+            statusBarBrightness: isDarkBackground
+                ? Brightness.dark
+                : Brightness.light,
+            systemNavigationBarColor: Colors.transparent,
+            systemNavigationBarIconBrightness: isDarkBackground
+                ? Brightness.light
+                : Brightness.dark,
+          ),
+          child: child!,
         ),
       ),
+      child: tree,
     );
   }
 
-  Widget _buildContent(BuildContext context) {
+  Widget _buildContent(
+    BuildContext context,
+    ReaderStylePreferences style,
+    _ContentSignals signals,
+  ) {
+    _layoutStyle = style;
     return LayoutBuilder(
       builder: (context, constraints) {
         final size = Size(constraints.maxWidth, constraints.maxHeight);
-        final mediaPadding = MediaQuery.paddingOf(context);
         _lastViewportSize = size;
 
-        final style = _host.settings.readStyleFor(
-          mediaPadding,
-          viewportWidth: size.width,
-          topInfoReservedExternally: true,
-          bottomInfoReservedExternally: _host.settings.showReadTitleAddition,
-        );
         final runtime = _host.ensureRuntime(size, style);
         _host.syncRuntimeConfiguration(runtime, size, style);
 
@@ -546,15 +760,18 @@ class _ReaderPageState extends State<ReaderPage>
               textColor: palette.readerText,
               style: style,
               viewportController: _host.viewportController,
-              ttsHighlight: _host.tts?.currentHighlight,
+              ttsHighlight: signals.ttsHighlight,
               controlsVisible: _host.menu.controlsVisible,
-              textSelectionEnabled:
-                  !(_host.autoPage?.isRunning ?? false) &&
-                  !(_host.tts?.isPlaying ?? false),
+              textSelectionEnabled: !signals.autoPaging && !signals.ttsPlaying,
+              onSelectionBlocked: () => _showNotice(
+                (_host.tts?.isPlaying ?? false) ? '朗讀中不能選字' : '自動翻頁中不能選字',
+              ),
               onHideText: (selection) =>
                   unawaited(_coordinator.hideText(selection)),
               onReplaceText: (selection) =>
                   unawaited(_coordinator.replaceText(context, selection)),
+              onAiReplaceText: (selection) =>
+                  unawaited(_coordinator.findReplaceRules(context, selection)),
               onBookmarkText: _host.bookmarks.available
                   ? (selection) =>
                         unawaited(_coordinator.addBookmark(selection))
@@ -564,27 +781,43 @@ class _ReaderPageState extends State<ReaderPage>
                   ? (selection) =>
                         unawaited(_coordinator.addHighlight(selection))
                   : null,
+              onReadAloudText: _host.tts == null
+                  ? null
+                  : (location) =>
+                        unawaited(_host.tts!.startFromSelection(location)),
               highlights: _host.highlights.marks,
               onHighlightTap: _host.highlights.available
                   ? (id) => unawaited(_showHighlight(id))
                   : null,
-              highlightColor: _host.settings.highlightColor.resolve(palette),
-              highlightStrength: _host.settings.highlightStrength,
+              highlightColor: signals.highlightColor,
+              highlightStrength: signals.highlightStrength,
               onContentTapUp: _handleContentTap,
               progressListenable: _progress,
               bookUrl: widget.book.bookUrl,
               skeletonPages: _host.dependencies.skeletonPages,
-              pageTurnOverlap: _host.settings.pageTurnOverlap,
-              pageTurnDuration: _host.settings.pageTurnSpeed.duration,
+              pageTurnOverlap: signals.pageTurnOverlap,
+              pageTurnDuration: signals.pageTurnDuration,
             ),
-            if (runtime.state.lifecycle == ReaderLifecycle.unavailable)
-              Align(
-                alignment: Alignment.bottomCenter,
-                child: SafeArea(
-                  minimum: const EdgeInsets.all(24),
-                  child: _remedy.errorActions(runtime),
-                ),
+            // 取不到正文的按鈕列只淡入、不移動（docs/design/motion.md）；
+            // 直接插進去的話，紙掀開的那一幀會突然多出一整排按鈕。
+            ValueListenableBuilder<ReaderLifecycle?>(
+              valueListenable: _lifecycle,
+              builder: (context, lifecycle, _) => AnimatedSwitcher(
+                duration: AppMotion.fade,
+                switchInCurve: AppMotion.fadeCurve,
+                switchOutCurve: AppMotion.fadeCurve,
+                child: lifecycle == ReaderLifecycle.unavailable
+                    ? Align(
+                        key: const ValueKey('reader-remedy'),
+                        alignment: Alignment.bottomCenter,
+                        child: SafeArea(
+                          minimum: const EdgeInsets.all(24),
+                          child: _remedy.errorActions(runtime),
+                        ),
+                      )
+                    : const SizedBox.shrink(),
               ),
+            ),
           ],
         );
       },
@@ -703,7 +936,9 @@ class _ReaderPageState extends State<ReaderPage>
     if (!mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return;
-    if (_visibleNoticeMessage == message) return;
+    // 同樣的字還在畫面上就不再跳（同一個錯一直重複時）；帶按鈕的提示（例如
+    // 「復原」）每一則綁著不同的資料，照樣換上這一則。
+    if (action == null && _visibleNoticeMessage == message) return;
     _visibleNoticeMessage = message;
     messenger.hideCurrentSnackBar();
     final controller = messenger.showSnackBar(
@@ -720,11 +955,12 @@ class _ReaderPageState extends State<ReaderPage>
         duration: duration,
       ),
     );
+    _visibleNotice = controller;
     unawaited(
       controller.closed.then<void>((_) {
-        if (_visibleNoticeMessage == message) {
-          _visibleNoticeMessage = null;
-        }
+        if (!identical(_visibleNotice, controller)) return;
+        _visibleNotice = null;
+        _visibleNoticeMessage = null;
       }),
     );
   }
@@ -831,24 +1067,120 @@ class _NoChapterYet implements ValueListenable<int> {
   void removeListener(VoidCallback listener) {}
 }
 
-/// 亮度拉進加暗段時疊在整個閱讀畫面（含選單）上的黑色；不攔點擊。
-class _DimOverlay extends StatelessWidget {
-  const _DimOverlay({required this.dim, required this.child});
+/// 監聽 [listenable]，只有 [select] 選到的值變了才重建。
+///
+/// 和 provider 的 `Selector` 同一個作法，用在沒有 provider 的控制器上：
+/// 字號、亮度、朗讀這類小訊號各自只讓用到它的那一塊重建（ADR 0029 做法 3）。
+class _Select<T> extends StatefulWidget {
+  const _Select({
+    required this.listenable,
+    required this.select,
+    required this.builder,
+    this.child,
+  });
 
-  final double dim;
-  final Widget child;
+  final Listenable listenable;
+  final T Function() select;
+  final Widget Function(BuildContext context, T value, Widget? child) builder;
+
+  /// 不隨 [listenable] 重建的固定子樹。
+  final Widget? child;
+
+  @override
+  State<_Select<T>> createState() => _SelectState<T>();
+}
+
+class _SelectState<T> extends State<_Select<T>> {
+  late T _value = widget.select();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.listenable.addListener(_sync);
+  }
+
+  @override
+  void didUpdateWidget(_Select<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.listenable != widget.listenable) {
+      oldWidget.listenable.removeListener(_sync);
+      widget.listenable.addListener(_sync);
+    }
+    // 父層重建時選到的值可能跟著換（例如畫面寬度）；下一次 build 會用到。
+    _value = widget.select();
+  }
+
+  @override
+  void dispose() {
+    widget.listenable.removeListener(_sync);
+    super.dispose();
+  }
+
+  void _sync() {
+    if (!mounted) return;
+    final value = widget.select();
+    if (value == _value) return;
+    setState(() => _value = value);
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      widget.builder(context, _value, widget.child);
+}
+
+/// 閱讀頁框架的幾何：只有這些值變了才重建框架與選單的外框。
+typedef _ShellInputs = ({
+  bool hideStatusBar,
+  ReaderInfoSlots headerInfo,
+  ReaderInfoSlots footerInfo,
+  double paddingHorizontal,
+  double paddingTop,
+  double paddingBottom,
+  double footerOffset,
+  double infoFontSize,
+  double edgeFade,
+});
+
+/// 正文自己的設定：排版以外的值各自往下聽，不重建整頁。
+typedef _ContentSignals = ({
+  Color highlightColor,
+  double highlightStrength,
+  int pageTurnOverlap,
+  Duration pageTurnDuration,
+  int contentSettingsGeneration,
+  bool ttsPlaying,
+  bool autoPaging,
+  ReaderTtsHighlight? ttsHighlight,
+});
+
+/// 音量鍵翻頁：設定與朗讀狀態變了才更新。
+typedef _VolumeKeyState = ({bool enabled, bool reversed});
+
+/// 視窗亮度與方向：設定變了才更新。
+typedef _WindowSettingsState = ({
+  bool keepScreenOn,
+  double? backlight,
+  ReaderOrientation orientation,
+});
+
+/// 閱讀選單裡的亮度條：自己聽設定，拖動時只重建這一條。
+class _ReaderBrightnessBar extends StatelessWidget {
+  const _ReaderBrightnessBar({required this.settings});
+
+  final ReaderSettingsController settings;
 
   @override
   Widget build(BuildContext context) {
-    if (dim <= 0) return child;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        child,
-        IgnorePointer(
-          child: ColoredBox(color: Colors.black.withValues(alpha: dim)),
-        ),
-      ],
+    return _Select<(bool, double)>(
+      listenable: settings,
+      select: () => (settings.brightnessAuto, settings.brightness),
+      builder: (context, state, _) => ReaderBrightnessBar(
+        auto: state.$1,
+        level: state.$2,
+        onAutoChanged: settings.setBrightnessAuto,
+        onChanged: (level) => settings.setBrightness(level, persist: false),
+        onChangeEnd: settings.setBrightness,
+      ),
     );
   }
 }

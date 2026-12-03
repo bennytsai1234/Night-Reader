@@ -126,6 +126,13 @@ class PreferKey {
   /// 全部」才接著下載。
   static const String downloadsPausedAll = 'downloads_paused_all';
 
+  /// 「離開時」蓋住畫面那格（bool，ADR 0083）。這台手機自己的：不同步、不進備份。
+  static const String appCoverOnLeave = 'app_cover_on_leave';
+
+  /// 「離開時」解鎖那格（`AppLockMode.name`，ADR 0083）。這台手機自己的：不同步、
+  /// 不進備份；另一台不一定有指紋。
+  static const String appLockMode = 'app_lock_mode';
+
   /// 這台已經替書源不在了的書架網路書找過一次替代書源（bool，ADR 0069）：
   /// 自動換源之前就沒有書源的書，更新後只找一次。只屬於這台，不進備份。
   static const String orphanedBooksSwitched = 'orphaned_books_switched';
@@ -218,6 +225,9 @@ class PreferKey {
 
   /// 朗讀高亮的深淺（不透明度）。
   static const String readerHighlightStrength = 'reader_highlight_strength';
+
+  /// 漫畫閱讀器深色時的紙色（`ComicPaperTint.name`）。
+  static const String comicPaperTint = 'comic_paper_tint';
   static const String readerClickActions = 'reader_click_actions';
   static const String readerPaddingHorizontal = 'reader_padding_horizontal';
   static const String readerLineChars = 'reader_line_chars';

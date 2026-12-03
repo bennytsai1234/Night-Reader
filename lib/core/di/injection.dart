@@ -4,6 +4,9 @@ import 'package:get_it/get_it.dart';
 import 'package:logger/logger.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../ai_repair/ai_chat_client.dart';
+import '../ai_repair/ai_repair_settings.dart';
+import '../ai_replace_rule/ai_replace_rule_generator.dart';
 import '../network/source_tls.dart';
 import '../network/network_service.dart';
 import '../database/app_database.dart';
@@ -57,6 +60,9 @@ Future<void> configureDependencies() async {
   useSourceConnectionForCovers();
   getIt.registerSingleton<TTSService>(TTSService());
   getIt.registerLazySingleton<CheckSourceService>(CheckSourceService.new);
+  getIt.registerFactoryParam<AiReplaceRuleGenerator, AiService, void>(
+    (service, _) => AiReplaceRuleGenerator(AiChatClient(service)),
+  );
 
   // 預先載入 SharedPreferences，讓 SettingsProvider / BookshelfProvider 建構時同步讀取，消除第一幀閃爍
   final prefs = await SharedPreferences.getInstance();

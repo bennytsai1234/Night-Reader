@@ -61,6 +61,26 @@ void main() {
       'AI 修復',
     ),
     'empty content': (ContentEmptyException('章節內容為空'), '書源抓不到正文', '校驗'),
+    // #693：回應超過夜讀的大小上限，只有這一章失敗，說得出原因。
+    'content too large': (
+      ResourceLimitException('這一頁的內容太大，超過夜讀的大小上限（24 MiB），沒有載入'),
+      '內容太大',
+      '上限',
+    ),
+    'content too large wrapped by dio': (
+      DioException(
+        requestOptions: options,
+        type: DioExceptionType.unknown,
+        error: ResourceLimitException('這一頁的內容太大，超過夜讀的大小上限（24 MiB），沒有載入'),
+      ),
+      '內容太大',
+      '上限',
+    ),
+    'content too large as text from another isolate': (
+      IsolateTaskError('這一頁的內容太大，超過夜讀的大小上限（24 MiB），沒有載入'),
+      '內容太大',
+      '上限',
+    ),
     'disk full': (
       const FileSystemException(
         'Cannot write',

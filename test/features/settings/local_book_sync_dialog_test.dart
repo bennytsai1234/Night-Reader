@@ -23,11 +23,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/sync_store_blobs.dart';
 
+final _theirsFingerprint = 'a' * 64;
+final _mineFingerprint = 'b' * 64;
+
 /// 雲端有一本另一台傳的書；上傳原檔時停住，等 [gate] 放行（模擬網路慢）。
 class _Store with SyncStoreBlobs implements SyncStore {
   final Map<String, String> files = {
     LocalBookSync.fileName: SyncDocument({
-      'theirs': const SyncRecord(
+      _theirsFingerprint: const SyncRecord(
         time: 1,
         data: {'name': '霧', 'author': '某人', 'ext': 'epub', 'size': 3145728},
       ),
@@ -103,7 +106,7 @@ void main() {
           name: '夜航',
           author: '本地',
           isInBookshelf: true,
-          fileFingerprint: 'mine',
+          fileFingerprint: _mineFingerprint,
         ),
       );
     });
@@ -163,7 +166,32 @@ void main() {
     await settle(tester);
     expect(find.text('同步本地書中'), findsNothing);
     expect(find.text('本地書同步完成'), findsOneWidget);
-    expect(store.blobs.keys, [LocalBookSync.originalName('mine', 'txt')]);
+    expect(store.blobs.keys, [
+      LocalBookSync.originalName(_mineFingerprint, 'txt'),
+    ]);
+  });
+
+  testWidgets('同步完時進度框上面疊著別的畫面：只收自己的進度框', (tester) async {
+    await pump(tester);
+    store.files.remove(LocalBookSync.fileName);
+
+    await tester.tap(find.text('同步本地書'));
+    await settle(tester);
+    await tester.tap(find.text('開始同步'));
+    await settle(tester);
+    // 例如途中點了加入書架的連結，開了書籍詳情。
+    unawaited(
+      Navigator.of(
+        tester.element(find.byType(BackupSyncPage)),
+        rootNavigator: true,
+      ).push(MaterialPageRoute<void>(builder: (_) => const Text('上面的頁'))),
+    );
+    await settle(tester);
+
+    store.gate.complete();
+    await settle(tester);
+    expect(find.text('上面的頁'), findsOneWidget);
+    expect(find.text('同步本地書中', skipOffstage: false), findsNothing);
   });
 
   test('sizes read as megabytes', () {

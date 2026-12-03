@@ -6,6 +6,7 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/utils/cache_manager.dart';
+import 'package:night_reader/core/models/source/source_cache_keys.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
 
 void main() {
@@ -33,21 +34,33 @@ void main() {
     await dao.upsert(BookSource(bookSourceUrl: url, bookSourceName: '刪掉的'));
     await dao.upsert(BookSource(bookSourceUrl: nested, bookSourceName: '留著的'));
     final cache = CacheManager();
-    await cache.put('userInfo_$url', '{"user":"讀者"}');
-    await cache.put('loginHeader_$url', '{"token":"t"}');
-    await cache.put('sourceVariable_$url', 'line=2');
-    await cache.put('v_${url}_token', 'abc');
-    await cache.put('v_${nested}_token', 'keep');
+    await cache.put(SourceCacheKeys.protect('userInfo_$url'), '{"user":"讀者"}');
+    await cache.put(
+      SourceCacheKeys.protect('loginHeader_$url'),
+      '{"token":"t"}',
+    );
+    await cache.put(SourceCacheKeys.protect('sourceVariable_$url'), 'line=2');
+    await cache.put(SourceCacheKeys.protect('v_${url}_token'), 'abc');
+    await cache.put(SourceCacheKeys.protect('v_${nested}_token'), 'keep');
     await CookieStore().setCookie(url, 'sid=1');
 
     await dao.deleteByUrl(url);
 
     expect(await dao.getByUrl(url), isNull);
-    expect(await cache.get('userInfo_$url'), isNull);
-    expect(await cache.get('loginHeader_$url'), isNull);
-    expect(await cache.get('sourceVariable_$url'), isNull);
-    expect(await cache.get('v_${url}_token'), isNull);
-    expect(await cache.get('v_${nested}_token'), 'keep');
+    expect(await cache.get(SourceCacheKeys.protect('userInfo_$url')), isNull);
+    expect(
+      await cache.get(SourceCacheKeys.protect('loginHeader_$url')),
+      isNull,
+    );
+    expect(
+      await cache.get(SourceCacheKeys.protect('sourceVariable_$url')),
+      isNull,
+    );
+    expect(await cache.get(SourceCacheKeys.protect('v_${url}_token')), isNull);
+    expect(
+      await cache.get(SourceCacheKeys.protect('v_${nested}_token')),
+      'keep',
+    );
     // 同一個網站的其他書源可能也在用。
     expect(await CookieStore().getCookie(url), 'sid=1');
   });

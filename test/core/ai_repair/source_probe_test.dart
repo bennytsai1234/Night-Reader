@@ -7,12 +7,16 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_prompt.dart';
+import 'package:night_reader/core/ai_repair/repair_agent.dart';
+import 'package:night_reader/core/ai_repair/repair_pages.dart';
 import 'package:night_reader/core/ai_repair/repair_rule_tools.dart';
 import 'package:night_reader/core/ai_repair/source_probe.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/cookie_store.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -27,6 +31,9 @@ class _MinimalServicesBinding extends BindingBase
 }
 
 const _chapter = '夜雨落在書鋪的瓦上，掌櫃把燈芯挑亮，翻開那一匣手抄的書稿。';
+
+const _left = 'LEFTq7Wk';
+const _right = 'RIGHTz3Pm';
 
 void main() {
   _MinimalServicesBinding.ensureInitialized();
@@ -61,6 +68,37 @@ void main() {
         await request.response.close();
         return;
       }
+      // 確認圖片能不能下載時只回格式與大小（2026-11-25 清單第 3 項）。
+      if (request.uri.path == '/img/cover.png') {
+        request.response
+          ..headers.contentType = ContentType('image', 'png')
+          ..add(<int>[
+            0x89,
+            0x50,
+            0x4E,
+            0x47,
+            0x0D,
+            0x0A,
+            0x1A,
+            0x0A,
+            ...List.filled(59, 0xAB),
+          ]);
+        await request.response.close();
+        return;
+      }
+      // 沒有 Content-Type，開頭是 JPEG 檔頭。
+      if (request.uri.path == '/img/photo.jpg') {
+        request.response.headers.removeAll(HttpHeaders.contentTypeHeader);
+        request.response.add(<int>[
+          0xFF,
+          0xD8,
+          0xFF,
+          0xE0,
+          ...List.filled(996, 0xAB),
+        ]);
+        await request.response.close();
+        return;
+      }
       final body = switch (request.uri.path) {
         '/search' => '<div class="book"><a href="/book/1">夜雨聽書</a></div>',
         '/book/1' =>
@@ -78,6 +116,8 @@ void main() {
         '/book/3/1.html' =>
           '<div id="content">$_chapter</div><a href="/book/3/1_2.html">下一页</a>',
         '/book/3/1_2.html' => '<div id="content">後半章</div>',
+        // 秘密剛好跨過回應開頭截字處（前面接著 `<html><body>`）。
+        '/secret' => '${'x' * 144}$_left$_right',
         _ => '',
       };
       request.response
@@ -375,6 +415,160 @@ void main() {
     );
     expect(await parse(source(), 'nope', toc), startsWith('不認得的段'));
   });
+
+  // 解析結果截字前先遮秘密（#529 第 47 條）。
+  test('parse hides a secret before cutting the content it shows', () async {
+    const left = 'LEFTq7Wk';
+    const right = 'RIGHTz3Pm';
+    final result = await parseRepairPage(
+      source(),
+      stage: 'content',
+      body: '<div id="content">${'字' * 296}$left$right${'字' * 100}</div>',
+      url: '$site/1.html',
+      timeout: const Duration(seconds: 30),
+      database: Future.value(databaseIsolate),
+      secrets: const {'$left$right'},
+    );
+
+    expect(result, startsWith('解析成正文頁'));
+    expect(result, isNot(contains(left.substring(0, 4))));
+    expect(result, isNot(contains(right)));
+  });
+
+  // 確認圖片能不能下載時，回給 AI 的只有格式與大小（2026-11-25 清單第 3 項）：
+  // 位元組當文字解開是幾萬字亂碼，佔掉上下文，AI 也讀不出東西。
+  test(
+    'a picture only reports its format and size, and is not a page',
+    () async {
+      for (final (path, note) in [
+        ('/img/cover.png', '圖片 PNG，67 位元組'),
+        ('/img/photo.jpg', '圖片 JPEG，1,000 位元組'),
+      ]) {
+        final pages = RepairPages();
+        final page = await fetchPageForAi(
+          source(),
+          '$site$path',
+          keyword: '夜雨',
+          timeout: const Duration(seconds: 30),
+          database: Future.value(databaseIsolate),
+        );
+        final reply = aiRepairFetchReply(
+          '$site$path',
+          pages.add(page.lines, page.pages),
+        );
+
+        expect(reply, contains(note), reason: reply);
+        expect(reply, isNot(contains('\uFFFD')), reason: reply);
+        expect(reply.length, lessThan(400), reason: reply);
+        expect(page.pages.every((logged) => logged.body == null), isTrue);
+        expect(pages.length, 0, reason: '圖片不是一頁，讀頁、找字指不到它');
+      }
+    },
+  );
+
+  test('a probe that meets a picture says its format and size, not its '
+      'bytes', () async {
+    final report = await probeSource(
+      source(),
+      keyword: probeStart('content', keyword: '', url: '$site/img/cover.png')!,
+      timeout: const Duration(seconds: 30),
+      database: Future.value(databaseIsolate),
+    );
+
+    final reply = aiRepairProbeReply(withPageIds(RepairPages(), report));
+    expect(reply, contains('圖片 PNG，67 位元組'), reason: reply);
+    expect(reply, isNot(contains('\uFFFD')), reason: reply);
+    expect(report.pages.every((logged) => logged.body == null), isTrue);
+  });
+
+  // 請求紀錄的回應開頭截字前先遮秘密（#529 第 47 條）。
+  group('a secret across where a response is cut is hidden', () {
+    void hidden(String text) {
+      expect(text, isNot(contains(_left.substring(0, 4))));
+      expect(text, isNot(contains(_right)));
+    }
+
+    test('when the AI looks at a page', () async {
+      final page = await fetchPageForAi(
+        source(),
+        '$site/secret',
+        keyword: '夜雨',
+        timeout: const Duration(seconds: 30),
+        pageLength: 160,
+        secrets: const {'$_left$_right'},
+        database: Future.value(databaseIsolate),
+      );
+      hidden(page.lines.join('\n'));
+      expect(
+        page.pages.map((p) => p.body).join(),
+        contains('$_left$_right'),
+        reason: '整頁原文照舊，規則解析要用',
+      );
+    });
+
+    // `java.ajax` 停住 worker、在網路 isolate 送出與記錄。
+    test('when rule JS fetches through the network isolate', () async {
+      final result = await runRepairJs(
+        source(),
+        code: 'java.ajax("$site/secret")',
+        pages: const {},
+        timeout: const Duration(seconds: 30),
+        database: Future.value(databaseIsolate),
+        secrets: const {'$_left$_right'},
+      );
+      expect(result, contains('  ← $site/secret 200'), reason: result);
+      hidden(result.substring(result.indexOf('# 這段程式送出的請求')));
+    }, skip: quickJsUnavailableReason());
+  });
+
+  // 規則 JS 的寫入不等；worker 交回結果就被收掉。交回之前要寫完，主
+  // isolate 才拿得到（之後重讀秘密才遮得到，#529 第 52 條）。
+  test('what rule JS writes is all there when the JS tool returns', () async {
+    final result = await runRepairJs(
+      source(),
+      code:
+          'source.putLoginHeader(JSON.stringify('
+          '{"Cookie": "sid=fresh-cookie-123456"})); "ok"',
+      pages: const {},
+      timeout: const Duration(seconds: 30),
+      database: Future.value(databaseIsolate),
+    );
+
+    expect(result, '傳回：ok');
+    expect(
+      CookieStore().getMemoryCookie(site),
+      contains('fresh-cookie-123456'),
+    );
+  }, skip: quickJsUnavailableReason());
+
+  // 同 Legado，java.ajax 只收網址一個參數；AI 把標頭當第二個參數傳時，
+  // 那個參數沒有送出，要讓它在結果裡看到，不以為網站不認標頭。
+  test(
+    'js says when java.ajax got a second argument it does not send',
+    () async {
+      final result = await runRepairJs(
+        source(),
+        code:
+            'var h = {"headers": {"a": "1"}}; '
+            'java.ajax("$site/book/1/1.html", h).length > 0',
+        pages: const {},
+        timeout: const Duration(seconds: 30),
+        database: Future.value(databaseIsolate),
+      );
+      expect(result, contains(aiRepairAjaxSecondArgument), reason: result);
+
+      final single = await runRepairJs(
+        source(),
+        code:
+            'java.ajax("$site/book/1/1.html,{\\"method\\":\\"GET\\"}").length',
+        pages: const {},
+        timeout: const Duration(seconds: 30),
+        database: Future.value(databaseIsolate),
+      );
+      expect(single, isNot(contains(aiRepairAjaxSecondArgument)));
+    },
+    skip: quickJsUnavailableReason(),
+  );
 
   test('js runs in the rule JS world and can read fetched pages', () async {
     final result = await runRepairJs(

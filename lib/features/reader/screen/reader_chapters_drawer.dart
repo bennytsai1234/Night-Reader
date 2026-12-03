@@ -2,11 +2,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/backup/bookmark_highlight_export.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
+import 'package:night_reader/core/models/book/toc_search.dart';
 import 'package:night_reader/core/models/book/toc_volumes.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
@@ -19,10 +21,12 @@ import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 import 'package:night_reader/shared/widgets/book/locked_chapter_icon.dart';
+import 'package:night_reader/shared/widgets/book/toc_search_dialog.dart';
 import 'package:night_reader/shared/widgets/book/toc_volume_row.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
+import 'package:night_reader/core/models/reading/excerpt_text.dart';
 
 /// 閱讀器左側的面板：「目錄」「書籤」「標註」三個分頁，頂端的分段切換。
 class ReaderChaptersDrawer extends StatefulWidget {
@@ -40,7 +44,7 @@ class ReaderChaptersDrawer extends StatefulWidget {
     this.highlightChapter,
     this.onHighlightTap,
     this.onHighlightDelete,
-    this.onHighlightExport,
+    this.onExport,
     this.shown,
     this.listenable,
   });
@@ -69,8 +73,8 @@ class ReaderChaptersDrawer extends StatefulWidget {
   /// 往左滑刪掉一個標註。
   final ValueChanged<Highlight>? onHighlightDelete;
 
-  /// 按了「匯出」，給照這台目錄排好的標註。
-  final ValueChanged<List<Highlight>>? onHighlightExport;
+  /// 按了「匯出」，給這本書的書籤與標註（章節序號已對到這台目錄）。
+  final ValueChanged<List<BookmarkHighlightExportItem>>? onExport;
 
   final List<BookChapter> chapters;
 
@@ -121,6 +125,35 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   late Set<int> _collapsed;
   late List<int> _rows;
 
+  /// 目錄搜尋（「搜尋目錄」，同書籍詳情）；空的是沒在搜。搜尋時只列章名
+  /// 對得到的（[tocTitleMatches]），不照卷收起。每次打開清掉。
+  String _query = '';
+
+  List<int> _rowsFor() => _query.isEmpty
+      ? _volumes.rows(_collapsed)
+      : [
+          for (var i = 0; i < widget.chapters.length; i++)
+            if (tocTitleMatches(widget.chapters[i].title, _query)) i,
+        ];
+
+  /// 換了搜尋字：照新的結果排列、捲回頂端；清掉搜尋時捲回目前這章。
+  void _setQuery(String query) {
+    if (!mounted || query == _query) return;
+    setState(() {
+      _query = query;
+      _rows = _rowsFor();
+    });
+    if (query.isEmpty) {
+      _lastScrolledChapterIndex = -1;
+      _scheduleScrollToCurrentChapter();
+    } else if (_scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+  }
+
+  Future<void> _openSearch() =>
+      showTocSearchDialog(context, initial: _query, onChanged: _setQuery);
+
   @override
   void initState() {
     super.initState();
@@ -140,6 +173,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     _resetPending = false;
     _tab = _DrawerTab.chapters;
     _opening++;
+    _query = '';
     _resetVolumes();
     _lastScrolledChapterIndex = -1;
     _scheduleScrollToCurrentChapter();
@@ -148,19 +182,19 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   void _resetVolumes() {
     _volumes = TocVolumes(widget.chapters);
     _collapsed = _volumes.initiallyCollapsed(_currentChapterIndex);
-    _rows = _volumes.rows(_collapsed);
+    _rows = _rowsFor();
   }
 
   /// 目前這章所在的卷收著時展開，打勾的那章一定看得到。
   void _revealCurrentChapter() {
     final volume = _volumes.volumeAt(_currentChapterIndex);
-    if (_collapsed.remove(volume)) _rows = _volumes.rows(_collapsed);
+    if (_collapsed.remove(volume)) _rows = _rowsFor();
   }
 
   void _toggleVolume(int volume) {
     setState(() {
       if (!_collapsed.remove(volume)) _collapsed.add(volume);
-      _rows = _volumes.rows(_collapsed);
+      _rows = _rowsFor();
     });
   }
 
@@ -186,7 +220,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
       final volumes = TocVolumes(widget.chapters);
       if (volumes.sameVolumes(_volumes)) {
         _volumes = volumes;
-        _rows = volumes.rows(_collapsed);
+        _rows = _rowsFor();
       } else {
         _resetVolumes();
         _lastScrolledChapterIndex = -1;
@@ -226,11 +260,13 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     final chapterTitle = widget.titleFor(index);
     final Widget tile;
     if (widget.chapters[index].isVolume) {
+      // 搜尋時不照卷收起（同書籍詳情）。
+      final grouped = _query.isEmpty;
       tile = TocVolumeRow(
         title: chapterTitle,
         count: _volumes.countOf(index),
-        collapsed: _collapsed.contains(index),
-        onToggle: () => _toggleVolume(index),
+        collapsed: grouped ? _collapsed.contains(index) : null,
+        onToggle: grouped ? () => _toggleVolume(index) : null,
       );
     } else {
       final isCurrentChapter = _currentChapterIndex == index;
@@ -243,7 +279,9 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
         title: chapterTitle,
         titleWidget: Padding(
           padding: EdgeInsets.only(
-            left: _volumes.volumeOf(index) >= 0 ? tocChapterIndent : 0,
+            left: _query.isEmpty && _volumes.volumeOf(index) >= 0
+                ? tocChapterIndent
+                : 0,
           ),
           child: DragOverflowText(
             child: UiText(
@@ -415,45 +453,115 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
             if (tab == _DrawerTab.chapters) _scheduleScrollToCurrentChapter();
           },
         ),
-        const Spacer(),
-        switch (_tab) {
-          _DrawerTab.chapters => _countLabel(
-            theme,
-            '共 ${_volumes.chapterCount} 章',
+        // 右側在分段之後剩下的寬度裡靠右；字放不下時拖著看（過長文字）。
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: switch (_tab) {
+              _DrawerTab.chapters => _buildChapterActions(theme),
+              _DrawerTab.bookmarks => _buildMarksActions<Bookmark>(
+                theme,
+                valueListenable: widget.bookmarks!,
+              ),
+              _DrawerTab.highlights => _buildMarksActions<Highlight>(
+                theme,
+                valueListenable: widget.highlights!,
+              ),
+            },
           ),
-          _DrawerTab.bookmarks => ValueListenableBuilder(
-            valueListenable: widget.bookmarks!,
-            builder: (context, items, _) => items.isEmpty
-                ? const SizedBox.shrink()
-                : _countLabel(theme, '${items.length} 個'),
-          ),
-          _DrawerTab.highlights => ValueListenableBuilder(
-            valueListenable: widget.highlights!,
-            builder: (context, items, _) => items.isEmpty
-                ? const SizedBox.shrink()
-                : Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      _countLabel(theme, '${items.length} 個'),
-                      if (widget.onHighlightExport case final onExport?)
-                        IconButton(
-                          tooltip: context.ui('匯出'),
-                          visualDensity: VisualDensity.compact,
-                          icon: const Icon(Icons.ios_share_rounded, size: 20),
-                          onPressed: () => onExport([
-                            for (final row in _highlightRows(items))
-                              row.highlight,
-                          ]),
-                        ),
-                    ],
-                  ),
-          ),
-        },
+        ),
       ],
     );
   }
 
-  Widget _countLabel(ThemeData theme, String text) => UiText(
+  /// 目錄頁右上：共幾章（搜尋時寫找到幾章）與「搜尋目錄」，和書籤頁的
+  /// 幾個加「匯出」同樣大小；搜尋中圖示用強調色，點了在提示框裡改字或
+  /// 清空（面板窄，不另放清除鈕）。
+  Widget _buildChapterActions(ThemeData theme) {
+    final searching = _query.isNotEmpty;
+    final total = _volumes.chapterCount;
+    final found = searching
+        ? _rows.where((index) => !widget.chapters[index].isVolume).length
+        : total;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Flexible(
+          child: DragOverflowText(
+            child: _countLabel(
+              theme,
+              searching ? '$found/$total 章' : '共 $total 章',
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: context.ui('搜尋目錄'),
+          visualDensity: VisualDensity.compact,
+          icon: Icon(
+            Icons.search_rounded,
+            size: 20,
+            color: searching ? theme.colorScheme.primary : null,
+          ),
+          onPressed: _openSearch,
+        ),
+      ],
+    );
+  }
+
+  /// 書籤與標註頁右上：這頁有幾個，以及「匯出」（兩頁都匯出同一個檔）。
+  /// 兩邊都沒有時不畫；另一頁有的話只畫「匯出」。
+  Widget _buildMarksActions<T>(
+    ThemeData theme, {
+    required ValueListenable<List<T>> valueListenable,
+  }) {
+    return ValueListenableBuilder<List<T>>(
+      valueListenable: valueListenable,
+      builder: (context, items, _) {
+        final hasAny =
+            items.isNotEmpty ||
+            (widget.bookmarks?.value.isNotEmpty ?? false) ||
+            (widget.highlights?.value.isNotEmpty ?? false);
+        if (!hasAny) return const SizedBox.shrink();
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (items.isNotEmpty) _countLabel(theme, '${items.length} 個'),
+            if (widget.onExport case final onExport?)
+              IconButton(
+                tooltip: context.ui('匯出'),
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.ios_share_rounded, size: 20),
+                onPressed: () => onExport(_exportItems()),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// 這本書的書籤與標註，章節序號已對到這台目錄。
+  List<BookmarkHighlightExportItem> _exportItems() => [
+    for (final bookmark in widget.bookmarks?.value ?? const <Bookmark>[])
+      (
+        chapter:
+            widget.bookmarkChapter?.call(bookmark) ?? bookmark.chapterIndex,
+        charOffset: bookmark.charOffset,
+        chapterTitle: bookmark.chapterTitle,
+        text: bookmark.excerpt,
+        note: '',
+      ),
+    for (final highlight in widget.highlights?.value ?? const <Highlight>[])
+      (
+        chapter:
+            widget.highlightChapter?.call(highlight) ?? highlight.chapterIndex,
+        charOffset: highlight.charOffset,
+        chapterTitle: highlight.chapterTitle,
+        text: highlight.quote,
+        note: highlight.note,
+      ),
+  ];
+
+  UiText _countLabel(ThemeData theme, String text) => UiText(
     text,
     style: AppTextStyles.uiSm.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
@@ -498,7 +606,9 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
             itemCount: rows.length,
             itemBuilder: (context, index) {
               final (:bookmark, :chapter) = rows[index];
-              final excerpt = context.zh(bookmark.excerpt);
+              final excerpt = context.zh(
+                withSingleLineBreaks(bookmark.excerpt),
+              );
               return SwipeActions(
                 key: ValueKey(bookmark.id),
                 enabled: widget.onBookmarkDelete != null,
@@ -603,7 +713,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
                     GroupedRow(
                       leading: HighlightColorBar(color: highlight.color),
                       translateTitle: false,
-                      title: context.zh(highlight.quote),
+                      title: context.zh(withSingleLineBreaks(highlight.quote)),
                       maxTitleLines: 3,
                       // 章名一行，有備忘時接在下面（最多兩行）。
                       translateSubtitle: false,
@@ -635,6 +745,16 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   }
 
   Widget _buildChapterList(BuildContext context) {
+    if (_query.isNotEmpty && _rows.isEmpty) {
+      return AppStateView(
+        icon: Icons.search_off,
+        title: '找不到相符章節',
+        primaryAction: AppStateAction(
+          label: '清除搜尋',
+          onPressed: () => _setQuery(''),
+        ),
+      );
+    }
     return ChapterScrollbar(
       itemCount: _rows.length,
       visibleRange: _visibleRange,

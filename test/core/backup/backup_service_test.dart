@@ -1,14 +1,18 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:intl/intl.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/ai_find_dao.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/cache_dao.dart';
 import 'package:night_reader/core/database/dao/cookie_dao.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
@@ -18,11 +22,19 @@ import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_group.dart';
+import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/backup/backup_service.dart';
+import 'package:night_reader/core/backup/restore_service.dart';
+import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/core/sync/sync_settings.dart';
+import 'package:night_reader/core/models/reading/bookmark.dart';
+import 'package:night_reader/core/models/reading/read_record.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -45,6 +57,7 @@ void main() {
       ..registerSingleton<AppDatabase>(db)
       ..registerSingleton<BookDao>(BookDao(db))
       ..registerSingleton<BookSourceDao>(BookSourceDao(db))
+      ..registerSingleton<ChapterDao>(ChapterDao(db))
       ..registerSingleton<ReplaceRuleDao>(ReplaceRuleDao(db))
       ..registerSingleton<BookGroupDao>(BookGroupDao(db))
       ..registerSingleton<DownloadDao>(DownloadDao(db))
@@ -67,6 +80,17 @@ void main() {
     await BookSourceDao(db).upsert(
       BookSource(bookSourceUrl: 'https://a.example', bookSourceName: '甲'),
     );
+
+    // 這台手機自己的設定不進備份（ADR 0083、0039）：離開時與同步空間的
+    // 種類、帳密都不帶。
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(PreferKey.appLockMode, 'onLeave');
+    await prefs.setBool(PreferKey.appCoverOnLeave, true);
+    await prefs.setString('sync.space', 'webdav');
+    await prefs.setString('sync.webdav.url', 'https://dav.example/dav');
+    await prefs.setString('sync.webdav.user', 'me');
+    await prefs.setString('sync.webdav.password', 'secret');
+    await prefs.setString('sync.google.account', 'me@example.com');
 
     final zip = await BackupService().createBackupZip();
 
@@ -103,7 +127,13 @@ void main() {
       jsonDecode(entry('bookSource.json')).single['bookSourceUrl'],
       'https://a.example',
     );
-    expect(jsonDecode(entry('config.json'))['reader.fontSize'], 20);
+    final config = jsonDecode(entry('config.json')) as Map<String, dynamic>;
+    expect(config['reader.fontSize'], 20);
+    expect(config.keys, isNot(contains(PreferKey.appLockMode)));
+    expect(config.keys, isNot(contains(PreferKey.appCoverOnLeave)));
+    for (final key in SyncSettings.spaceKeys) {
+      expect(config.keys, isNot(contains(key)), reason: key);
+    }
   });
 
   test('the backup carries only shelf books, their downloads and the chapters '
@@ -160,5 +190,226 @@ void main() {
           .map((content) => '${content['bookUrl']} ${content['chapterUrl']}'),
       ['shelf c1'],
     );
+  });
+
+  test('書架、書源與替換規則照 Legado 讀得懂的型別寫（開關是 true／false）', () async {
+    await BookDao(db).upsert(
+      Book(
+        bookUrl: 'legado-shelf',
+        origin: 'https://a.example',
+        name: '書',
+        isInBookshelf: true,
+        chapterIndex: 5,
+        charOffset: 9,
+        readConfig: ReadConfig(reSegment: true),
+      ),
+    );
+    await BookSourceDao(db).upsert(
+      BookSource(bookSourceUrl: 'https://b.example', bookSourceName: '乙'),
+    );
+    await ReplaceRuleDao(db)
+        .upsert(ReplaceRule(id: 7, name: '規則', pattern: 'a', scopeTitle: true));
+
+    final zip = await BackupService().createBackupZip();
+    final archive = ZipDecoder().decodeBytes(await zip!.readAsBytes());
+    List<dynamic> entry(String name) =>
+        jsonDecode(utf8.decode(archive.findFile(name)!.content as List<int>));
+
+    final book = entry('bookshelf.json')
+        .firstWhere((b) => b['bookUrl'] == 'legado-shelf');
+    expect(book['canUpdate'], isTrue);
+    expect(book['isInBookshelf'], isTrue);
+    expect(book['readConfig'], isA<Map<String, dynamic>>());
+    expect(book['readConfig']['reSegment'], isTrue);
+    expect(book['durChapterIndex'], 5);
+    expect(book['durChapterPos'], 9);
+    final source = entry('bookSource.json')
+        .firstWhere((s) => s['bookSourceUrl'] == 'https://b.example');
+    expect(source['enabled'], isTrue);
+    expect(source['enabledExplore'], isA<bool>());
+    expect(source['enabledCookieJar'], isA<bool>());
+    final rule = entry('replaceRule.json').firstWhere((r) => r['id'] == 7);
+    expect(
+      [
+        rule['scopeTitle'],
+        rule['scopeContent'],
+        rule['isEnabled'],
+        rule['isRegex'],
+      ],
+      [true, true, true, true],
+    );
+  });
+
+  test('備份裡的書源與替換規則：照 toJson 的欄位與順序，只有開關換成 true／false', () async {
+    final source = BookSource(
+      bookSourceUrl: 'https://exact.example',
+      bookSourceName: '丙',
+      enabled: false,
+      enabledExplore: true,
+      enabledCookieJar: false,
+    );
+    final rule = ReplaceRule(
+      id: 9,
+      name: '規則丙',
+      pattern: 'c',
+      scopeTitle: true,
+      scopeContent: false,
+      isEnabled: false,
+    );
+    await BookSourceDao(db).upsert(source);
+    await ReplaceRuleDao(db).upsert(rule);
+
+    final zip = await BackupService().createBackupZip();
+    final archive = ZipDecoder().decodeBytes(await zip!.readAsBytes());
+    List<dynamic> entry(String name) =>
+        jsonDecode(utf8.decode(archive.findFile(name)!.content as List<int>));
+
+    final storedSource = (await BookSourceDao(db)
+        .getByUrl(source.bookSourceUrl))!;
+    final storedRule = (await ReplaceRuleDao(
+      db,
+    ).getAll()).firstWhere((r) => r.id == 9);
+    expect(
+      jsonEncode(
+        entry('bookSource.json')
+            .firstWhere((s) => s['bookSourceUrl'] == source.bookSourceUrl),
+      ),
+      jsonEncode({
+        ...storedSource.toJson(),
+        'enabled': false,
+        'enabledExplore': true,
+        'enabledCookieJar': false,
+      }),
+    );
+    expect(
+      jsonEncode(entry('replaceRule.json').firstWhere((r) => r['id'] == 9)),
+      jsonEncode({
+        ...storedRule.toJson(),
+        'scopeTitle': true,
+        'scopeContent': false,
+        'isEnabled': false,
+        'isRegex': true,
+      }),
+    );
+  });
+
+  test('閱讀時長照 Legado 寫成毫秒、書籤多寫 Legado 的欄位，夜讀還原回來不變', () async {
+    await ReadRecordDao(db).restoreByBookName(
+      ReadRecord(deviceId: 'd', bookName: '時長書', readTime: 7200, lastRead: 5),
+    );
+    await BookmarkDao(db).upsertAll([
+      Bookmark(
+        id: 1700000000123456,
+        bookName: '時長書',
+        chapterIndex: 2,
+        chapterTitle: '第三章',
+        charOffset: 40,
+        excerpt: '這一句',
+      ),
+    ]);
+
+    final zip = await BackupService().createBackupZip();
+    final archive = ZipDecoder().decodeBytes(await zip!.readAsBytes());
+    dynamic entry(String name) =>
+        jsonDecode(utf8.decode(archive.findFile(name)!.content as List<int>));
+
+    expect(entry('manifest.json')['readTimeInMillis'], isTrue);
+    final record = (entry('readRecord.json') as List).firstWhere(
+      (r) => r['bookName'] == '時長書',
+    );
+    expect(record['readTime'], 7200000);
+    final mark = (entry('bookmark.json') as List).firstWhere(
+      (b) => b['bookName'] == '時長書',
+    );
+    expect(mark['time'], 1700000000123);
+    expect(mark['chapterName'], '第三章');
+    expect(mark['chapterPos'], 40);
+    expect(mark['bookText'], '這一句');
+
+    // 夜讀還原自己的備份：時長換回秒、書籤照 id。
+    await ReadRecordDao(db).clearAll();
+    final marks = BookmarkDao(db);
+    await marks.deleteByIds((await marks.getAll()).map((b) => b.id));
+    await RestoreService().restoreFromZip(zip);
+    expect((await ReadRecordDao(db).getByBookName('時長書'))?.readTime, 7200);
+    final restored = (await marks.getAll()).firstWhere(
+      (b) => b.bookName == '時長書',
+    );
+    expect(restored.id, 1700000000123456);
+    expect(restored.charOffset, 40);
+  });
+
+  test('打包完刪掉攤開的資料，成功時清掉同資料夾的舊備份、留下新的', () async {
+    final dir = await AppStoragePaths.backupTempDir(ensureExists: true);
+    final stale = File(p.join(dir.path, 'backup-2020-01-01.zip'))
+      ..writeAsStringSync('old');
+
+    final zip = await BackupService().createBackupZip();
+
+    expect(zip, isNotNull);
+    expect(await zip!.exists(), isTrue);
+    expect(
+      await Directory(p.join(dir.path, 'legado_backup')).exists(),
+      isFalse,
+    );
+    expect(await stale.exists(), isFalse);
+    expect(await dir.list().map((e) => p.basename(e.path)).toList(), [
+      p.basename(zip.path),
+    ]);
+  });
+
+  test('打包失敗也刪掉攤開的資料與沒改名成功的暫存檔', () async {
+    final dir = await AppStoragePaths.backupTempDir(ensureExists: true);
+    final zipPath = p.join(
+      dir.path,
+      'backup-${DateFormat('yyyy-MM-dd').format(DateTime.now())}.zip',
+    );
+    // 目標位置放著資料夾，重新命名一定失敗。
+    final existing = File(zipPath);
+    if (await existing.exists()) await existing.delete();
+    final blocker = await Directory(zipPath).create();
+    addTearDown(() => blocker.delete(recursive: true));
+
+    final zip = await BackupService().createBackupZip();
+
+    expect(zip, isNull);
+    expect(
+      await Directory(p.join(dir.path, 'legado_backup')).exists(),
+      isFalse,
+    );
+    expect(await File('$zipPath.tmp').exists(), isFalse);
+  });
+
+  test('分組的識別碼匯出再還原原樣回來，Legado 固定分組不帶', () async {
+    final dao = BookGroupDao(db);
+    await dao.upsert(
+      BookGroup(groupId: 8, groupName: '武俠', order: 1, syncId: 'group-8'),
+    );
+    await dao.upsert(
+      BookGroup(groupId: 16, groupName: '科幻', order: 0, syncId: 'group-16'),
+    );
+    await dao.upsert(BookGroup(groupId: BookGroup.idLocal, groupName: '本地'));
+
+    final zip = await BackupService().createBackupZip();
+    final archive = ZipDecoder().decodeBytes(await zip!.readAsBytes());
+    List<dynamic> entry(String name) =>
+        jsonDecode(utf8.decode(archive.findFile(name)!.content as List<int>));
+    final exported = entry('bookGroup.json');
+    expect(
+      {for (final group in exported) group['groupId']: group['syncId']},
+      {8: 'group-8', 16: 'group-16', BookGroup.idLocal: null},
+      reason: '讀者分組照 toJson 帶識別碼，固定分組沒有',
+    );
+
+    // 還原到空的分組表：照備份的識別碼回來，不被本機影響。
+    await db.customStatement('DELETE FROM book_groups');
+    final result = await RestoreService().restoreFromZip(zip);
+    expect(result.failedFiles, isEmpty);
+    final restored = {
+      for (final group in await dao.getAll()) group.groupId: group,
+    };
+    expect(restored[8]!.syncId, 'group-8');
+    expect(restored[16]!.syncId, 'group-16');
+    expect(restored[BookGroup.idLocal]!.syncId, isNull);
   });
 }

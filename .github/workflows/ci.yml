@@ -56,7 +56,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: '3.47.2'
           channel: stable
@@ -86,7 +86,7 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: '3.47.2'
           channel: stable
@@ -169,7 +169,7 @@ jobs:
           sudo mkdir -p $fonts
           sudo cp ~/cjk-fonts/NotoSansCJK-*.ttc $fonts/
           fc-cache -f >/dev/null || true
-      - uses: subosito/flutter-action@v2
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: '3.47.2'
           channel: stable
@@ -228,7 +228,10 @@ jobs:
             echo "::error::Duplicate ADR numbers: $duplicates. Renumber the newer ADR and the links to it."
             exit 1
           fi
-      - uses: subosito/flutter-action@v2
+      - name: Check ADR index lists every ADR
+        # 推送前的 hook 也跑（只改文件的推送這裡不跑）。
+        run: sh tool/adr_index.sh
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: '3.47.2'
           channel: stable
@@ -249,6 +252,12 @@ jobs:
         run: dart run tool/file_names.dart
       - name: Test frame budget compare tool
         run: sh tool/frame_budget_compare_test.sh
+      - name: Test frame viewer tool
+        # 只用標準函式庫；實際做頁面才需要 numpy、Pillow 與 ffmpeg。
+        run: python3 tool/frame_viewer/build_test.py
+      - name: Test animation jump check
+        # 找跳變的判斷用合成的量測測；量測本身要 numpy，沒有時那幾項跳過。
+        run: python3 tool/animation_survey/jumps_test.py
       - name: Verify validation did not modify tracked source
         if: always()
         run: git diff --exit-code

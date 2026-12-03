@@ -106,6 +106,16 @@ class SourceSync extends SyncKind {
           'lastUpdateTime': existing.lastUpdateTime,
         },
       });
+      // 同步來的是另一台夜讀的書源，不照名稱補判類型（ADR 0051）：那台校驗
+      // 或手動改過的類型照送。名稱空白的不收；類型夜讀不支援的照匯入停用，
+      // 加上同一個分組。
+      if (source.bookSourceName.trim().isEmpty) continue;
+      if (source.sourceKind == BookSourceKind.unsupported) {
+        source
+          ..enabled = false
+          ..enabledExplore = false
+          ..addGroup(nonNovelSourceGroupTag);
+      }
       if (existing == null || rulesChanged(existing, source)) {
         source.lastUpdateTime = DateTime.now().millisecondsSinceEpoch;
       }

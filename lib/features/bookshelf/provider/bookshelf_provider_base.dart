@@ -2,9 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/book_group_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/models/book/book_reading_state.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
@@ -50,6 +52,11 @@ Future<void> _keepWithDownloadService(
 abstract class BookshelfProviderBase extends ChangeNotifier {
   Future<void> loadBooks();
 
+  /// 換排序方式後的重讀：不通知，讀完由呼叫端通知一次。新的順序與排序
+  /// 方式一起送到畫面，交叉淡化開始時清單已經是新的，淡化途中不再重建
+  /// 清單（ADR 0037 策略一）。
+  Future<void> loadBooksQuietly();
+
   /// 進行中的讀取（[loadBooks]）都讀完時完成；沒有在讀時馬上完成。要等
   /// 「書架讀完」的地方等這個，不等通知：讀回來的書沒變時不通知。
   Future<void> get loaded;
@@ -58,6 +65,14 @@ abstract class BookshelfProviderBase extends ChangeNotifier {
   final BookSourceDao sourceDao = getIt<BookSourceDao>();
   final BookSourceService service = BookSourceService();
   final ChapterDao chapterDao = getIt<ChapterDao>();
+
+  /// 書架分組的資料存取；沒有註冊時（部分只驗書架的測試）當成沒有分組。
+  BookGroupDao? get groupDao =>
+      getIt.isRegistered<BookGroupDao>() ? getIt<BookGroupDao>() : null;
+
+  /// 讀者自己建的分組（不含 Legado 的「全部」「本地」這些負數編號的固定
+  /// 分組），照設定的順序。
+  List<BookGroup> groups = const [];
 
   List<Book> books = [];
   bool isLoading = false;

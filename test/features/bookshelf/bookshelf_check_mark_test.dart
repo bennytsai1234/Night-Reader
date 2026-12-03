@@ -82,41 +82,30 @@ void main() {
         )
         .opacity
         .value;
-    Color tint() => tester
-        .widget<Material>(
-          find
-              .ancestor(
-                of: find.byType(InkWell),
-                matching: find.byType(Material),
-              )
-              .first,
+    double tintShown() => tester
+        .widget<FadeTransition>(
+          find.descendant(
+            of: find.byKey(const ValueKey('bookshelf-select-tint')),
+            matching: find.byType(FadeTransition),
+          ),
         )
-        .color!;
+        .opacity
+        .value;
 
     await tester.pumpWidget(card(selected: false));
     await tester.pumpAndSettle();
-    final unselected = tint();
+    expect(tintShown(), 0);
     expect(tickShown(), 0);
 
     await tester.pumpWidget(card(selected: true));
     await tester.pump();
     await tester.pump(AppMotion.menu ~/ 2);
     expect(tickShown(), inExclusiveRange(0, 1));
-    final mid = tint();
-    expect(mid, isNot(unselected));
+    expect(tintShown(), inExclusiveRange(0, 1));
 
     await tester.pumpAndSettle();
     expect(tickShown(), 1);
-    final selectedTint = tint();
-    expect(selectedTint, isNot(mid));
-    // 半途的底色在未選與已選之間。
-    expect(
-      mid.b,
-      inExclusiveRange(
-        selectedTint.b < unselected.b ? selectedTint.b : unselected.b,
-        selectedTint.b < unselected.b ? unselected.b : selectedTint.b,
-      ),
-    );
+    expect(tintShown(), 1);
   });
 
   group('with animations turned off', () {

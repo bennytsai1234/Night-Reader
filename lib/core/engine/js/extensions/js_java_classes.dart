@@ -706,14 +706,14 @@ extension JsJavaClasses on JsExtensionsBase {
     this._end = len == null ? this._bytes.length : Math.min(this._bytes.length, this._pos + len);
   }
   readerOf(named('ByteArrayInputStream', ByteArrayInputStream));
-  /// java.io.File(路徑) 或 (上層, 名稱)：只能碰 App 自己的資料夾
-  /// （`java.getFile` 給的就是快取資料夾裡的）。
+  /// java.io.File(路徑) 或 (上層, 名稱)：只能碰書源的檔案資料夾
+  /// （`java.getFile` 給的就是那裡面的）。
   function JavaFile(parent, child) {
     var base = parent instanceof JavaFile ? parent._path : String(parent);
     this._path = child === undefined ? base : base.replace(/[\/\\]+$/, '') + '/' + String(child);
   }
   function fileOp(op, path, arg) {
-    return send('_fileOp', JSON.stringify([op, path, arg === undefined ? null : arg]));
+    return global.__lrWait('_fileOp', [op, path, arg === undefined ? null : arg]);
   }
   JavaFile.prototype.getPath = function() { return this._path; };
   JavaFile.prototype.getAbsolutePath = function() { return this._path; };
@@ -935,9 +935,11 @@ extension JsJavaClasses on JsExtensionsBase {
       var u;
       try { u = new JavaURL(url); } catch (e) { return null; }
       if (u.getProtocol() !== 'http' && u.getProtocol() !== 'https') return null;
+      // java.net.URL 的 IPv6 主機帶方括號，OkHttp 的 host() 不帶。
+      var host = u.getHost().charAt(0) === '[' ? u.getHost().slice(1, -1) : u.getHost();
       return {
-        host: function() { return u.getHost(); },
-        topPrivateDomain: function() { return JSON.parse(send('_topPrivateDomain', JSON.stringify(u.getHost()))); },
+        host: function() { return host; },
+        topPrivateDomain: function() { return JSON.parse(send('_topPrivateDomain', JSON.stringify(host))); },
         scheme: function() { return u.getProtocol(); },
         port: function() { return u.getPort() > 0 ? u.getPort() : u.getDefaultPort(); },
         encodedPath: function() { return u.getPath(); },
@@ -1039,7 +1041,7 @@ extension JsJavaClasses on JsExtensionsBase {
     org: global.org,
     java: {
       lang: {
-        String: function(value) { return new JavaString(value); },
+        String: function(value, charset) { return new JavaString(value, charset); },
         Integer: global.Integer,
         Thread: Thread,
         System: JavaSystem,

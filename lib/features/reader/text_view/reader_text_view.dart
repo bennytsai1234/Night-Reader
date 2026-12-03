@@ -61,11 +61,14 @@ class ReaderTextView extends StatefulWidget {
     this.ttsHighlight,
     this.controlsVisible,
     this.textSelectionEnabled = false,
+    this.onSelectionBlocked,
     this.onHideText,
     this.onReplaceText,
+    this.onAiReplaceText,
     this.onBookmarkText,
     this.marks,
     this.onHighlightText,
+    this.onReadAloudText,
     this.highlights,
     this.onHighlightTap,
     this.highlightColor = const Color(0xFFFFC857),
@@ -102,13 +105,18 @@ class ReaderTextView extends StatefulWidget {
   /// 開著時也不能選字（[controlsVisible]）。
   final bool textSelectionEnabled;
 
-  /// 選字選單的「隱藏」：把選到的字（連同所在段落與段內位置）交給上層
-  /// 新增替換規則；沒給就不顯示這個按鈕。
+  /// 不能選字時長按正文（朗讀、自動翻頁中）：由頁面提示為什麼不能選。
+  final VoidCallback? onSelectionBlocked;
+
+  /// 選字選單的「隱藏」：把選到的字照段落切開（每段的字與段內位置）交給
+  /// 上層新增替換規則；沒給就不顯示這個按鈕。
   final ValueChanged<ParagraphSelection>? onHideText;
 
-  /// 選字選單的「替換」：把選到的字（連同所在段落與段內位置）交給上層，
-  /// 打開替換規則的編輯畫面；沒給就不顯示這個按鈕。
+  /// 選字選單的「替換」：把選到的字照段落切開交給上層，打開替換規則的
+  /// 編輯畫面；沒給就不顯示這個按鈕。
   final ValueChanged<ParagraphSelection>? onReplaceText;
+
+  final ValueChanged<ParagraphSelection>? onAiReplaceText;
 
   /// 選字選單的「書籤」：在選到的字那一句的開頭留一個書籤
   /// （[ReaderTextSelection.asBookmark]）。沒給就不顯示這個按鈕。
@@ -120,6 +128,10 @@ class ReaderTextView extends StatefulWidget {
   /// 選字選單「⋮」裡的「標註」：把選到的字畫上標註
   /// （[ReaderTextSelection.asHighlight]）。沒給就不顯示這個按鈕。
   final ValueChanged<SelectionHighlight>? onHighlightText;
+
+  /// 選字選單「⋮」裡的「朗讀」：從選取開頭那一句的句首開始念
+  /// （[ReaderTextSelection.asSpeechStart]）。沒給就不顯示這個按鈕。
+  final ValueChanged<ReaderLocation>? onReadAloudText;
 
   /// 這本書的標註，在字上畫底色或底線（[HighlightMarksOverlay]）。
   final ValueListenable<List<ReaderHighlightMark>>? highlights;
@@ -175,6 +187,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     pipeline: () => _pipeline,
     documentIndex: _documentIndex,
     scrollOffset: _effectiveScrollOffset,
+    viewportHeight: () => _viewportSize.height,
   );
 
   /// 還原已經排好、原生捲動位置還沒套上時要停的錨點。位置不存成數字，
@@ -595,7 +608,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     final chapter = location.chapterIndex
         .clamp(0, widget.runtime.chapterCount - 1)
         .toInt();
-    _windowCenter = chapter;
+    // [_windowCenter] 等這一章真的排好才更新；取不到正文時視窗中心留在
+    // 原本那一章，失敗後的 reconcile 才不會把目標和舊章併成一大段。
     pipeline.demandAround(chapter);
     pipeline.clearPendingLayouts();
     _setRestoreBudget(
@@ -608,6 +622,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
         priority: LayoutTaskPriority.anchor,
       );
       if (blocks == null || !isCurrent()) return false;
+      _windowCenter = chapter;
 
       // Open and jump wait for the steady-state lead in both directions, but
       // only as far as that distance reaches: the window loop below pulls in
@@ -898,8 +913,16 @@ class _ReaderTextViewState extends State<ReaderTextView>
         return;
       }
       if (widget.runtime.pendingLocation != null) return;
+      final previous = _lastReportedLocation;
       final location = _captureAndReport();
-      if (location != null) _windowCenter = location.chapterIndex;
+      if (location != null) {
+        _windowCenter = location.chapterIndex;
+        if (location != previous) {
+          unawaited(
+            widget.runtime.saveProgress(location: location, immediate: false),
+          );
+        }
+      }
       _reconcileVisibleWindow();
       _publishProgress();
     });
@@ -949,7 +972,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
         final chapter = requested.chapterIndex
             .clamp(0, widget.runtime.chapterCount - 1)
             .toInt();
-        _windowCenter = chapter;
         _pipeline.clearPendingLayouts();
         _pipeline.demandAround(chapter);
       }
@@ -1263,16 +1285,26 @@ class _ReaderTextViewState extends State<ReaderTextView>
   void _attachController() {
     _viewportCommands.attach(widget.viewportController);
     widget.viewportController
-      ?..dismissSelection = _touch.dismiss
+      ?..dismissSelection = _dismissSelection
       ..isTextCovered = _isTextCovered;
   }
 
   bool _isTextCovered() => _veilHoldsText;
 
+  /// 返回鍵：選字選單的「⋮」開著時先收回子選單，再按一次才清掉選取。
+  bool _dismissSelection() {
+    final submenu = _touch.selection.submenuOpen;
+    if (submenu.value) {
+      submenu.value = false;
+      return true;
+    }
+    return _touch.dismiss();
+  }
+
   void _detachController(ReaderViewportController? controller) {
     if (controller == null) return;
     _viewportCommands.detach(controller);
-    if (controller.dismissSelection == _touch.dismiss) {
+    if (controller.dismissSelection == _dismissSelection) {
       controller.dismissSelection = null;
     }
     if (controller.isTextCovered == _isTextCovered) {
@@ -1597,20 +1629,28 @@ class _ReaderTextViewState extends State<ReaderTextView>
           child: ReaderTextSelectionLayer(
             selection: _touch.selection,
             repaint: controller,
-            boxesFor: _touch.boxesFor,
+            paintFor: _touch.paintFor,
             caretAt: _touch.caretAt,
+            autoScrollBy: _viewportCommands.selectionScrollBy,
+            onAutoScrollEnd: () =>
+                unawaited(_viewportCommands.settleAfterSelectionScroll()),
             onHide: widget.onHideText == null
                 ? null
-                : (selection) => widget.onHideText!(selection.inParagraph),
+                : (selection) => widget.onHideText!(selection.inParagraphs),
             onReplace: widget.onReplaceText == null
                 ? null
-                : (selection) => widget.onReplaceText!(selection.inParagraph),
+                : (selection) => widget.onReplaceText!(selection.inParagraphs),
+            onAiReplace: widget.onAiReplaceText == null
+                ? null
+                : (selection) =>
+                      widget.onAiReplaceText!(selection.inParagraphs),
             onBookmark: widget.onBookmarkText == null
                 ? null
                 : (selection) => widget.onBookmarkText!(selection.asBookmark),
             onHighlight: widget.onHighlightText == null
                 ? null
                 : (selection) => widget.onHighlightText!(selection.asHighlight),
+            onReadAloud: widget.onReadAloudText,
             highlightColor: widget.highlightColor,
             child: _whileControls(
               (controlsVisible, child) => ReaderPointerTapLayer(
@@ -1619,13 +1659,16 @@ class _ReaderTextViewState extends State<ReaderTextView>
                     : _touch.handleTapUp,
                 suppressTapAtPointerDown: _isUserFlingInProgress,
                 child: GestureDetector(
-                  onLongPressStart:
-                      widget.textSelectionEnabled &&
-                          !controlsVisible &&
-                          !_veilHoldsText
+                  // 不能選字時長按只提示原因（朗讀、自動翻頁）；閱讀選單開著
+                  // 與紙蓋著時不提示。
+                  onLongPressStart: controlsVisible || _veilHoldsText
+                      ? null
+                      : widget.textSelectionEnabled
                       ? (details) =>
                             unawaited(_touch.handleLongPressStart(details))
-                      : null,
+                      : widget.onSelectionBlocked == null
+                      ? null
+                      : (_) => widget.onSelectionBlocked!(),
                   child: child,
                 ),
               ),

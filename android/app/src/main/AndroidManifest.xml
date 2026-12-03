@@ -2,6 +2,8 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 解鎖才能打開（ADR 0083）：系統的指紋、臉部辨識框。不跳詢問。 -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
@@ -45,6 +47,13 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- 別的 App 選字交給夜讀（PROCESS_TEXT）：MainActivity 換成一次
+                 文字分享，直接帶進搜尋。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.PROCESS_TEXT"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
             <!-- 書源網站的匯入連結（AssociationHandlerService / app_links）。 -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW"/>
@@ -61,6 +70,29 @@
                 <data android:mimeType="application/json"/>
                 <data android:mimeType="text/plain"/>
                 <data android:mimeType="application/epub+zip"/>
+            </intent-filter>
+            <!-- 檔案管理器的「用夜讀開啟」（receive_sharing_intent 收
+                 ACTION_VIEW）：TXT、EPUB 與書源 JSON。 -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:mimeType="text/plain"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:mimeType="application/epub+zip"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content"/>
+                <data android:scheme="file"/>
+                <data android:mimeType="application/json"/>
             </intent-filter>
         </activity>
         <meta-data

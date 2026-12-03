@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -13,6 +14,7 @@ import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/database/dao/search_keyword_dao.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
@@ -32,6 +34,17 @@ class _IdleSearchProvider extends SearchProvider {
 
   @override
   Future<void> search(String keyword) async {}
+}
+
+/// 捲到底的測試：一直有下一頁，記下被叫了幾次。
+class _MorePagesProvider extends _IdleSearchProvider {
+  int loads = 0;
+
+  @override
+  bool get hasMorePages => true;
+
+  @override
+  Future<void> loadMorePages() async => loads++;
 }
 
 class _PushedRouteObserver extends NavigatorObserver {
@@ -298,6 +311,137 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  Future<SearchProvider> searchPage(WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: const SearchPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return Provider.of<SearchProvider>(
+      tester.element(find.byType(SearchAppBar)),
+      listen: false,
+    );
+  }
+
+  testWidgets(
+    'a batch arriving during the result fade waits for it to finish',
+    (tester) async {
+      final provider = await searchPage(tester);
+      provider.onSearchStart();
+      final shown = [for (var i = 0; i < 3; i++) book('書$i')];
+      provider.onSearchSuccess(shown);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(fadingIn(tester, '書0'), isTrue);
+
+      final rebuilt = <Widget>[];
+      final previous = debugOnRebuildDirtyWidget;
+      debugOnRebuildDirtyWidget = (element, builtOnce) {
+        // 只看已經存在的元件重建；新加入的列第一次建不算。
+        if (builtOnce) rebuilt.add(element.widget);
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = previous);
+
+      provider.onSearchSuccess([...shown, book('淡入中到的書')]);
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(rebuilt.whereType<SearchAppBar>(), isEmpty, reason: '淡入途中不重建頁首');
+      expect(
+        rebuilt.whereType<SearchResultItem>(),
+        isEmpty,
+        reason: '淡入途中不重建結果列',
+      );
+      expect(find.text('淡入中到的書'), findsNothing);
+
+      await tester.pumpAndSettle();
+      expect(find.text('淡入中到的書'), findsOneWidget);
+      debugOnRebuildDirtyWidget = previous;
+
+      provider.onSearchFinish(isEmpty: false);
+      await tester.pumpAndSettle();
+    },
+  );
+
+  testWidgets('finishing the search releases every queued batch', (
+    tester,
+  ) async {
+    final provider = await searchPage(tester);
+    provider.onSearchStart();
+    final shown = [for (var i = 0; i < 3; i++) book('書$i')];
+    provider.onSearchSuccess(shown);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(fadingIn(tester, '書0'), isTrue);
+
+    // 上一批還在淡入時又到一批，接著就搜完了：排隊的兩批都不能漏。
+    provider.onSearchSuccess([...shown, book('第二批')]);
+    provider.onSearchSuccess([...shown, book('第二批'), book('最後一批')]);
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('第二批'), findsNothing);
+    expect(find.text('最後一批'), findsNothing);
+
+    await tester.pumpAndSettle();
+    expect(find.text('第二批'), findsOneWidget);
+    expect(find.text('最後一批'), findsOneWidget);
+    expect(find.text('正在搜尋'), findsNothing);
+  });
+
+  testWidgets('a queued batch the filter now excludes never shows', (
+    tester,
+  ) async {
+    final provider = await searchPage(tester);
+    provider.onSearchStart();
+    final shown = [for (var i = 0; i < 3; i++) book('書$i')];
+    provider.onSearchSuccess(shown);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(fadingIn(tester, '書0'), isTrue);
+
+    // 淡入途中到一本別人寫的書（排隊），接著篩選作者：結果又和畫面上一樣，
+    // 排隊的那一批已經過時，播完也不能放出來。
+    provider.onSearchSuccess([
+      ...shown,
+      SearchBook(
+        bookUrl: 'https://b.example/other',
+        name: '別人寫的',
+        author: '他人',
+        origin: 'https://s.example',
+        originName: '書源',
+      ),
+    ]);
+    provider.setAuthorFilter('作者');
+    await tester.pumpAndSettle();
+    expect(find.text('別人寫的'), findsNothing);
+
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('the toolbar count waits for the queued batch', (tester) async {
+    final provider = await searchPage(tester);
+    provider.onSearchStart();
+    final shown = [book('書0')];
+    provider.onSearchSuccess(shown);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(fadingIn(tester, '書0'), isTrue);
+
+    // 最後一批還在排隊時搜完：工具列的數量和畫面上的結果一起換。
+    provider.onSearchSuccess([...shown, book('最後一批')]);
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(find.text('最後一批'), findsNothing);
+    expect(find.text('2/2'), findsNothing);
+
+    await tester.pumpAndSettle();
+    expect(find.text('最後一批'), findsOneWidget);
+    expect(find.text('2/2'), findsOneWidget);
+  });
+
   testWidgets('只有搜尋進度改變時，結果卡與頁首不跟著重建', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -461,6 +605,109 @@ void main() {
     provider.onSearchFinish(isEmpty: false);
     await tester.pumpAndSettle();
   });
+
+  // 同 Legado `SearchActivity.scrollToBottom`：結果捲到底接著搜下一頁。
+  testWidgets('scrolling to the end of the results loads the next page', (
+    tester,
+  ) async {
+    late _MorePagesProvider provider;
+    await tester.runAsync(() async {
+      provider = _MorePagesProvider();
+      await provider.ready;
+    });
+    await tester.pumpWidget(
+      ChangeNotifierProvider<SearchProvider>(
+        create: (_) => provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const SearchView(),
+        ),
+      ),
+    );
+    tester.widget<SearchAppBar>(find.byType(SearchAppBar)).onSearch('夜');
+    provider.onSearchSuccess([for (var i = 0; i < 30; i++) book('書$i')]);
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(provider.loads, 0);
+
+    await tester.fling(find.byType(ListView), const Offset(0, -20000), 5000);
+    await tester.pumpAndSettle();
+    expect(provider.loads, greaterThan(0));
+  });
+
+  // 用真的搜尋：第 2 頁以後的書都併進原本的卡、清單不變長，回彈中第 2 頁
+  // 就回來了。一次捲到底只接著搜一頁，讀者再拖一次才搜下一頁。
+  testWidgets('one scroll to the end loads one page, even when the list '
+      'does not grow', (tester) async {
+    final pages = <int>[];
+    Future<List<SearchBook>> loader(
+      BookSource source,
+      String key, {
+      CancelToken? cancelToken,
+      int page = 1,
+    }) async {
+      pages.add(page);
+      return [
+        for (var i = 0; i < (page == 1 ? 30 : 1); i++)
+          SearchBook(
+            bookUrl: 'https://s.example/p$page/$i',
+            name: '書$i',
+            author: '作者',
+            origin: 'https://s.example',
+            originName: '書源',
+          ),
+      ];
+    }
+
+    late SearchProvider provider;
+    await tester.runAsync(() async {
+      await GetIt.instance<BookSourceDao>().upsert(
+        BookSource(bookSourceUrl: 'https://s.example', bookSourceName: '書源'),
+      );
+      provider = SearchProvider(
+        entrance: Future<void>.value(),
+        searchLoader: loader,
+      );
+      await provider.ready;
+      await provider.search('夜');
+    });
+    await tester.pumpWidget(
+      ChangeNotifierProvider<SearchProvider>(
+        create: (_) => provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const SearchView(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(provider.hasMorePages, isTrue);
+
+    pages.clear();
+    await tester.fling(find.byType(ListView), const Offset(0, -20000), 8000);
+    for (var i = 0; i < 60; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pumpAndSettle();
+    expect(pages, [2]);
+
+    // 再拖一次才接著搜下一頁。
+    await tester.drag(find.byType(ListView), const Offset(0, -200));
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.pumpAndSettle();
+    expect(pages, [2, 3]);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
   testWidgets('typing suggests matching history in either script', (
     tester,

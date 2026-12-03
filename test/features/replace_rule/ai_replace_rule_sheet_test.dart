@@ -1,0 +1,414 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_generator.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/replace_rule.dart';
+import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
+import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
+import 'package:night_reader/features/replace_rule/ai_replace_rule_sheet.dart';
+import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/app_harness.dart';
+
+const _ad = '【閒話區】今天有雙倍積分，留言即可領取';
+const _bonus = '【閒話區·加更】留言滿 500 則，加更一章';
+const _author = '【作者閒話區】明天晚上八點公布活動名單';
+const _prose = '天還亮著，村口的人一盞盞點起燈來，照著遠道而來的客人踏過泥地。';
+
+AiReplaceRuleRequest _requestFor(String chapter) => (
+  chapter: chapter,
+  selection: (start: 0, end: chapter.length),
+  bookName: '夜雨聽書',
+  sourceName: '小說站',
+  scope: kOrigin,
+  isLocal: false,
+  chineseConvertType: 0,
+);
+
+class _DemoClient extends AiChatClient {
+  _DemoClient(super.service, this.inputs, {required this.includeUnsafe});
+
+  final List<Map<String, dynamic>>? inputs;
+  final bool includeUnsafe;
+
+  @override
+  Future<AiReply> complete(
+    List<AiMessage> messages, {
+    List<AiTool> tools = const [],
+    CancelToken? cancelToken,
+    AiCallLimits? limits,
+  }) async {
+    inputs?.add(jsonDecode(messages[1].content) as Map<String, dynamic>);
+    return AiReply(
+      content: '',
+      toolCalls: [
+        AiToolCall(
+          id: 'suggest',
+          name: 'submit_replace_rules',
+          arguments: jsonEncode({
+            'rules': [
+              {
+                'name': '移除閒話區',
+                'pattern': r'(?m)^【(?:閒話區(?:·加更)?|作者閒話區)】[^\r\n]*(?:\r?\n|$)',
+                'isRegex': true,
+                'replacement': '',
+                'scope': 'source',
+              },
+              {
+                'name': '清空本章',
+                'pattern': r'(?s)^.+$',
+                'isRegex': true,
+                'replacement': '',
+                'scope': 'source',
+              },
+              if (includeUnsafe)
+                {
+                  'name': '較寬的清理範圍',
+                  'pattern': r'(?m)^(?:【閒話區】|天還亮著)[^\r\n]*(?:\r?\n|$)',
+                  'isRegex': true,
+                  'replacement': '',
+                  'scope': 'source',
+                },
+            ],
+          }),
+        ),
+      ],
+    );
+  }
+}
+
+Future<void> openAiRuleFixture(
+  WidgetTester tester, {
+  Brightness brightness = Brightness.light,
+  List<Map<String, dynamic>>? inputs,
+  bool includeUnsafe = false,
+}) async {
+  setUpPhone(tester);
+  await tester.runAsync(() async {
+    await setUpApp(
+      prefs: {
+        PreferKey.themeMode: brightness.name,
+        PreferKey.pureBlack: false,
+        PreferKey.readerChineseConvert: 0,
+      },
+    );
+    await seedLibrary(withContent: false);
+    await AiRepairSettings().save((
+      baseUrl: 'https://ai.example',
+      apiKey: '',
+      model: 'fake',
+      effort: '',
+    ));
+    getIt.registerFactoryParam<AiReplaceRuleGenerator, AiService, void>(
+      (service, _) => AiReplaceRuleGenerator(
+        _DemoClient(service, inputs, includeUnsafe: includeUnsafe),
+      ),
+    );
+    final books = getIt<BookDao>();
+    final book = (await books.getByUrl(kBookUrl))!
+      ..readConfig = ReadConfig(useReplaceRule: true);
+    await books.upsertAll([book]);
+    final chapters = getIt<ChapterDao>();
+    final store = ReaderChapterContentStore(
+      chapterDao: chapters,
+      contentDao: getIt<ReaderChapterContentDao>(),
+    );
+    for (final (index, ad) in const [
+      _ad,
+      _bonus,
+      _ad,
+      _author,
+      _prose,
+    ].indexed) {
+      await store.saveRawContent(
+        book: book,
+        chapter: (await chapters.getChapter(kBookUrl, index))!,
+        content: [ad, ...kParagraphs].join('\n'),
+        saveChapterMetadata: false,
+      );
+    }
+  });
+
+  const channel = MethodChannel('com.inkpage.reader/word_segmenter');
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(channel, (call) async {
+    final args = call.arguments as Map;
+    final text = args['text'] as String;
+    if (text.contains('閒話區')) return [0, text.length];
+    final int offset = args['offset'] as int;
+    return [offset, offset + 1];
+  });
+  addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  await pumpApp(tester);
+  await openReader(tester);
+}
+
+Future<TestGesture> openAiRuleMenu(WidgetTester tester) async {
+  final gesture = await tester.startGesture(const Offset(100, 203));
+  await settle(tester, const Duration(milliseconds: 1400));
+  expect(find.text('隱藏'), findsOneWidget);
+  expect(find.text(aiReplaceRuleTitle), findsNothing);
+  await tester.tap(find.byIcon(Icons.more_vert));
+  await settle(tester, const Duration(milliseconds: 300));
+  expect(find.text(aiReplaceRuleTitle), findsOneWidget);
+  return gesture;
+}
+
+Future<void> openAiRuleSuggestions(
+  WidgetTester tester,
+  TestGesture gesture,
+) async {
+  await tester.tap(find.text(aiReplaceRuleTitle));
+  await gesture.cancel();
+  final firstRule = find.text('移除閒話區');
+  // 分析其他章在另一個 isolate（[AiReplaceRuleBookJob.open]），要等真實時間：
+  // 只推假時間時，檔案裡第一個測試在忙的機器上等不到 isolate 起來。
+  for (var i = 0; i < 300 && firstRule.evaluate().isEmpty; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  expect(firstRule, findsOneWidget);
+  await settle(tester, const Duration(milliseconds: 400));
+}
+
+void main() {
+  testWidgets('選字後看本章差異，只有儲存勾選的規則才重排本章', (tester) async {
+    final inputs = <Map<String, dynamic>>[];
+    await openAiRuleFixture(tester, inputs: inputs, includeUnsafe: true);
+    final runtime = tester
+        .widget<ReaderTextView>(find.byType(ReaderTextView))
+        .runtime;
+    final before = runtime.repository.cachedContent(2)!.displayText;
+    expect(before, contains('閒話區'));
+    final gesture = await openAiRuleMenu(tester);
+    await openAiRuleSuggestions(tester, gesture);
+
+    expect(find.text('檢查了 5 章，會改到 4 處，涉及 4 章'), findsOneWidget);
+    expect(inputs.first['已檢查的其他本機章節數'], 4);
+    expect(inputs.first['其他章的相似處數'], 3);
+    expect(inputs.first['其他章的相似例子'], [
+      {'第幾章': 2, '文字': _bonus},
+      {'第幾章': 4, '文字': _author},
+    ]);
+    expect(find.textContaining('會清空本章'), findsOneWidget);
+    final boxes = tester.widgetList<Checkbox>(find.byType(Checkbox)).toList();
+    expect(boxes.map((box) => box.value), [true, false, false]);
+    expect(boxes[1].onChanged, isNull);
+    expect(boxes[2].onChanged, isNotNull);
+    expect(find.textContaining('可能誤刪正文'), findsOneWidget);
+    expect(await tester.runAsync(getIt<ReplaceRuleDao>().getAll), isEmpty);
+
+    await tester.tap(find.text('較寬的清理範圍'));
+    await settle(tester, const Duration(milliseconds: 300));
+    expect(find.text('可能是正文'), findsOneWidget);
+    expect(find.text('第 5 章'), findsOneWidget);
+    // 疑似正文只列在「可能是正文」底下，下面的清單不重複。
+    expect(find.text(_prose), findsOneWidget);
+    await tester.ensureVisible(find.text('移除閒話區'));
+    await tester.tap(find.text('移除閒話區'));
+    await settle(tester, const Duration(milliseconds: 300));
+    expect(find.text('替換前'), findsOneWidget);
+    final marked = tester.widget<Text>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Text &&
+            widget.textSpan is TextSpan &&
+            (widget.textSpan! as TextSpan).children?.whereType<TextSpan>().any(
+                  (span) =>
+                      span.text?.contains(_ad) == true &&
+                      span.style?.decoration == TextDecoration.lineThrough,
+                ) ==
+                true,
+      ),
+    );
+    expect(marked.textSpan!.toPlainText(), contains(_ad));
+    await tester.ensureVisible(find.text('替換後'));
+    expect(find.text('會刪掉的內容'), findsOneWidget);
+    expect(find.text(_ad), findsOneWidget);
+    expect(find.text('2 次 · 首次出現在第 1 章'), findsOneWidget);
+    expect(find.text(_bonus), findsOneWidget);
+    expect(find.text(_author), findsOneWidget);
+
+    await tester.tap(find.text('儲存'));
+    final repo = runtime.repository;
+    for (
+      var i = 0;
+      i < 30 &&
+          (repo.cachedContent(2)?.displayText == before ||
+              repo.cachedContent(2) == null);
+      i++
+    ) {
+      await settle(tester, const Duration(milliseconds: 100));
+    }
+    final saved = (await tester.runAsync(getIt<ReplaceRuleDao>().getAll))!
+        .single;
+    expect(saved.name, '移除閒話區');
+    expect(saved.scope, kOrigin);
+    expect(repo.cachedContent(2)!.displayText, isNot(contains('閒話區')));
+    expect(repo.cachedContent(2)!.paragraphs.first, kParagraphs.first);
+    expect(repo.cachedContent(2)!.displayText, isNot(contains('今天有雙倍積分')));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await settle(tester);
+  });
+
+  testWidgets('多條勾選規則合起來會清空整章時不儲存', (tester) async {
+    const text = '甲乙丙丁戊己庚辛';
+    var saves = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => AiReplaceRuleSheet.show(
+                context,
+                request: _requestFor(text),
+                generate: (_, _) async => (
+                  suggestions: [
+                    for (final part in ['甲乙', '丙丁', '戊己', '庚辛'])
+                      AiReplaceRuleSuggestion(
+                        rule: ReplaceRule(
+                          name: part,
+                          pattern: part,
+                          isRegex: false,
+                        ),
+                        changedCount: 1,
+                        before: text,
+                        after: text.replaceAll(part, ''),
+                      ),
+                  ],
+                  failures: <String>[],
+                ),
+                onSave: (_) async => saves++,
+              ),
+              child: const Text('開始'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('開始'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('儲存'));
+    final warning = find.text('勾選的規則一起套用會清空本章');
+    for (var i = 0; i < 30 && warning.evaluate().isEmpty; i++) {
+      await settle(tester, const Duration(milliseconds: 100));
+    }
+    expect(warning, findsOneWidget);
+    expect(saves, 0);
+  });
+
+  testWidgets('沒有 AI 服務時帶到現有設定頁', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => aiReplaceRuleService(context),
+              child: const Text('開始'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('開始'));
+    await tester.pumpAndSettle();
+    expect(find.text('還沒設定 AI 服務。'), findsOneWidget);
+    await tester.tap(find.text('設定 AI 服務'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AiRepairSettingsPage), findsOneWidget);
+  });
+
+  testWidgets('掃描範圍與略過 JavaScript 的說明不關掉預勾', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => AiReplaceRuleSheet.show(
+                context,
+                request: _requestFor(_ad),
+                generate: (_, _) async => (
+                  suggestions: [
+                    AiReplaceRuleSuggestion(
+                      rule: ReplaceRule(name: '去廣告'),
+                      changedCount: 1,
+                      before: _ad,
+                      after: '',
+                      notes: const ['檢查了這一章前後的 1 章', '其他章未計入既有的 JavaScript 規則'],
+                    ),
+                  ],
+                  failures: <String>[],
+                ),
+                onSave: (_) async {},
+              ),
+              child: const Text('開始'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('開始'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('檢查了 1 章，會改到 1 處，涉及 1 章'), findsOneWidget);
+    expect(find.textContaining('其他章未計入既有的 JavaScript 規則'), findsOneWidget);
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+  });
+
+  testWidgets('分析中關閉面板會取消，沒有儲存規則', (tester) async {
+    final started = Completer<CancelToken>();
+    final beginReading = Completer<void>();
+    var saves = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => AiReplaceRuleSheet.show(
+                context,
+                request: _requestFor(_ad),
+                generate: (cancelToken, showLoadProgress) async {
+                  started.complete(cancelToken);
+                  await beginReading.future;
+                  showLoadProgress((checked: 120, available: 1203));
+                  throw await cancelToken.whenCancel;
+                },
+                onSave: (_) async => saves++,
+              ),
+              child: const Text('開始'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('開始'));
+    await tester.pumpAndSettle();
+    final token = await started.future;
+    expect(token.isCancelled, isFalse);
+    expect(find.text('正在分析替換規則…'), findsOneWidget);
+    beginReading.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('正在讀已下載的章節 120／1,203'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(token.isCancelled, isTrue);
+    expect(find.byType(AiReplaceRuleSheet), findsNothing);
+    expect(saves, 0);
+  });
+}

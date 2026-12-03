@@ -78,10 +78,29 @@ class ReaderRuntime extends ChangeNotifier {
   /// 開書的位置，開書前跳章失敗時也回到這裡（[openBook]）。
   ReaderLocation _initialLocation;
 
-  /// 開書開始了沒有（[openBook]）；開始之前的跳章記在 [_jumpedBeforeOpen]，
-  /// 開書時開在那裡，不蓋掉使用者的選擇。
+  /// 開書開始了沒有（[openBook]）。開始之前不排正文，只記下要怎麼開：跳章
+  /// 記在 [_jumpedBeforeOpen]，開書時開在那裡，不蓋掉使用者的選擇；版面
+  /// 變了換掉開書要用的版面（[applyPresentation]）。先排了的話，開書會再排
+  /// 一次，骨架長出、換上正文後又被紙蓋回去重長一次。
   bool _openStarted = false;
   ReaderLocation? _jumpedBeforeOpen;
+
+  /// 開書前對好目錄（[alignChaptersBeforeOpen]）的那一次。
+  Future<void>? _alignment;
+
+  /// 開書前拿到的位置已經換成現在目錄的座標了沒（[_takeLocationRefresh]）：
+  /// 之後才拿到的位置本來就是現在目錄的，不再換。
+  bool _locationsRefreshed = false;
+
+  /// 開書時目錄換過，開書前拿到的位置照它換成現在目錄的座標；沒換過是 null。
+  ReaderLocation Function(ReaderLocation location)? _refreshLocation;
+
+  /// 開書前拿到的位置照檔案裡的位置換算過（TXT 重新分章）：舊章名對不上
+  /// 新目錄，開書時不再照書籤的章名對。
+  bool _refreshedByPosition = false;
+
+  /// 開書做完（含取不到正文）或閱讀器關掉時完成；開書前的跳章等它。
+  final Completer<void> _openFinished = Completer<void>();
   final ReaderStateMachine stateMachine;
   final ChangeNotifier _viewportGeometryNotifier = ChangeNotifier();
 
@@ -118,6 +137,9 @@ class ReaderRuntime extends ChangeNotifier {
   int get chapterCount => repository.chapterCount;
   List<BookChapter> get chapters => repository.chapters;
 
+  /// 目錄換過幾次；閱讀頁靠它換面板的目錄，不跟著跳章重建。
+  int get chapterRevision => repository.chaptersRevision;
+
   void addViewportGeometryListener(VoidCallback listener) {
     _viewportGeometryNotifier.addListener(listener);
   }
@@ -128,6 +150,7 @@ class ReaderRuntime extends ChangeNotifier {
 
   BookChapter? chapterAt(int index) => repository.chapterAt(index);
   String titleFor(int index) => repository.titleFor(index);
+  String? displayTitleFor(int index) => repository.displayTitleFor(index);
   String chapterUrlAt(int index) => chapterAt(index)?.url ?? '';
 
   // -- Viewport bridge delegation --
@@ -158,10 +181,28 @@ class ReaderRuntime extends ChangeNotifier {
   ReaderLocation? captureVisibleLocation() =>
       viewportBridge.captureVisibleLocation();
 
+  /// 這本書要換目錄了（改編碼）：停止存正文、停止寫進度；之後舊閱讀器關掉
+  /// 也不再存。呼叫前先 [flushProgress]。
+  void retire() {
+    _retired = true;
+    repository.retire();
+    progressController.retire();
+  }
+
+  /// 換目錄失敗、閱讀器照舊時恢復。
+  void resume() {
+    _retired = false;
+    repository.resume();
+    progressController.resume();
+  }
+
+  bool _retired = false;
+
   Future<ReaderLocation?> saveProgress({
     ReaderLocation? location,
     bool immediate = true,
   }) async {
+    if (_retired) return null;
     return viewportBridge.saveProgress(
       location: location,
       immediate: immediate,
@@ -169,6 +210,7 @@ class ReaderRuntime extends ChangeNotifier {
   }
 
   Future<ReaderLocation?> flushProgress() {
+    if (_retired) return Future<ReaderLocation?>.value();
     return viewportBridge.flushProgress();
   }
 
@@ -233,12 +275,54 @@ class ReaderRuntime extends ChangeNotifier {
     }
   }
 
+  /// 本地書開書前先對好目錄（EPUB 的轉法版本、TXT 的分章版本）：目錄換過
+  /// 時，開書的位置與開書前的跳章（都是舊目錄的座標）換成現在目錄的，畫面
+  /// 記著的位置也一起換。之後才讀資料庫的位置（剛同步來的進度）就是現在
+  /// 目錄的座標。只做一次；對不了的錯誤留給開書處理。
+  Future<void> alignChaptersBeforeOpen() =>
+      _alignment ??= _alignChaptersBeforeOpen();
+
+  Future<void> _alignChaptersBeforeOpen() async {
+    await repository.ensureChapters();
+    if (disposed || _openStarted) return;
+    final refresh = _takeLocationRefresh();
+    if (refresh == null) return;
+    _initialLocation = refresh.map(_initialLocation).normalized();
+    final jumped = _jumpedBeforeOpen;
+    if (jumped != null) _jumpedBeforeOpen = refresh.map(jumped);
+    stateMachine
+      ..updateVisibleLocation(_initialLocation)
+      ..commitLocation(_initialLocation);
+    notifyListeners();
+  }
+
+  /// 拿目錄換過的對照（[ReaderChapterRepository.takeLocationRefresh]），只拿
+  /// 一次；目錄要先讀好。
+  ReaderLocationRefresh? _takeLocationRefresh() {
+    if (_locationsRefreshed) return null;
+    _locationsRefreshed = true;
+    final refresh = repository.takeLocationRefresh();
+    if (refresh != null) {
+      _refreshLocation = refresh.map;
+      _refreshedByPosition = refresh.byPosition;
+    }
+    return refresh;
+  }
+
   /// 開書，停在建立時給的位置；給了 [at]（開書前才從資料庫讀到的較新位置，
   /// 例如剛同步來的）就改停在那裡，之後跳章失敗也回到這裡。開書前使用者
   /// 已經跳章（例如在換頁動畫期間開了目錄），開在跳去的地方。給了
   /// [chapterTitle]（從書籤開書）時，讀到目錄後照章名對到這台目錄的那一章：
   /// 開書前目錄可能還沒抓，位置裡的章節序號是別處的座標。
   Future<void> openBook({ReaderLocation? at, String? chapterTitle}) async {
+    try {
+      await _openBook(at: at, chapterTitle: chapterTitle);
+    } finally {
+      if (!_openFinished.isCompleted) _openFinished.complete();
+    }
+  }
+
+  Future<void> _openBook({ReaderLocation? at, String? chapterTitle}) async {
     _openStarted = true;
     if (at != null) _initialLocation = at.normalized();
     final jumped = _jumpedBeforeOpen;
@@ -252,8 +336,21 @@ class ReaderRuntime extends ChangeNotifier {
       await repository.ensureChapters();
       await _loadChapterShares();
       if (!isCurrentOperationToken(token)) return;
+      // 開書前沒先對好目錄（[alignChaptersBeforeOpen]）而目錄換過：建立時給
+      // 的位置與開書前的跳章是舊目錄的座標，在這裡換。[at] 是讀好目錄之後
+      // 才從資料庫讀到的，已經是現在目錄的。
+      final refresh = _takeLocationRefresh();
+      if (refresh != null) {
+        if (at == null) {
+          _initialLocation = refresh.map(_initialLocation).normalized();
+        }
+        location = jumped != null ? refresh.map(jumped) : _initialLocation;
+      }
       if (jumped == null) {
-        if (chapterTitle != null && chapterTitle.isNotEmpty) {
+        // 照檔案裡的位置換算過時，書籤記的舊章名對不上新目錄，不再照它對。
+        if (chapterTitle != null &&
+            chapterTitle.isNotEmpty &&
+            !_refreshedByPosition) {
           location = location.copyWith(
             chapterIndex: alignChapterIndex(
               oldIndex: location.chapterIndex,
@@ -304,11 +401,19 @@ class ReaderRuntime extends ChangeNotifier {
     final stagedSpec = stateMachine.effectiveLayoutSpec;
     if (stagedSpec.presentationSignature == spec.presentationSignature) return;
 
-    final sameTextLayout = stagedSpec.layoutSignature == spec.layoutSignature;
+    final sameTextLayout =
+        stagedSpec.layoutSignature == spec.layoutSignature &&
+        !_illustrationsResize(stagedSpec, spec);
     if (sameTextLayout) {
       if (stateMachine.updateViewportSpec(spec)) {
         _viewportGeometryNotifier.notifyListeners();
       }
+      return;
+    }
+    if (!_openStarted) {
+      // 還沒開書、沒有排好的正文：開書直接照新的版面排。
+      stateMachine.replaceLayoutBeforeOpen(spec);
+      notifyListeners();
       return;
     }
 
@@ -330,6 +435,13 @@ class ReaderRuntime extends ChangeNotifier {
       _rethrowOperationFailure(token, error, stackTrace);
     }
   }
+
+  /// 開著「顯示插圖」時正文區高也排進版面：比正文區高的插圖等比縮到正文區
+  /// 高（`IllustrationBox`），正文區高變了（狀態列、頁首頁尾的設定）就照新的
+  /// 高度重排，不只換畫面範圍。沒開時換行與高度都和正文區高無關。
+  bool _illustrationsResize(ReaderLayoutSpec from, ReaderLayoutSpec to) =>
+      from.contentHeight != to.contentHeight &&
+      repository.currentShowIllustrations();
 
   /// 重新整理目前這一章並停在原位。[refetch] 先向書源重抓（見
   /// [ReaderChapterRepository.reloadContent]）；抓不到時保留原本的正文，
@@ -358,6 +470,14 @@ class ReaderRuntime extends ChangeNotifier {
     } catch (error, stackTrace) {
       _rethrowOperationFailure(token, error, stackTrace);
     }
+  }
+
+  /// 存著的第 [chapterIndex] 章正文在閱讀器外換掉了（單章借源，ADR 0080）：
+  /// 閱讀器手上那一章的舊正文作廢，重讀存著的。接著開書或跳過去時發布新的
+  /// 內容世代，正文層排好的那一章跟著換掉。讀不到丟
+  /// [ReaderContentUnavailableException]，閱讀器手上的維持原樣。
+  Future<void> rereadStoredContent(int chapterIndex) async {
+    await repository.reloadContent(chapterIndex);
   }
 
   Future<ReaderLocation> _remapReloadLocation({
@@ -452,9 +572,18 @@ class ReaderRuntime extends ChangeNotifier {
       _pendingUserNotice = notice;
     } else {
       if (!stateMachine.markUnavailable(token, error)) return;
+      _unavailableLocation = token.targetLocation.normalized(
+        chapterCount: repository.chapterCount,
+      );
     }
     notifyListeners();
   }
+
+  /// 開書取不到正文（[ReaderLifecycle.unavailable]）時要開的位置：失敗頁的
+  /// 「單章借源」借的是這一章，借好在這裡重開（ADR 0080）。開書時位置會照
+  /// 章名、付費章節改過，不一定是建立時給的。
+  ReaderLocation? get unavailableLocation => _unavailableLocation;
+  ReaderLocation? _unavailableLocation;
 
   bool _targetsAnotherChapterThanOpen(ReaderOperationToken token) {
     final count = repository.chapterCount;
@@ -589,6 +718,7 @@ class ReaderRuntime extends ChangeNotifier {
       'Reader jump operation id=${token.id} '
       'target=${location.chapterIndex}',
     );
+    if (!_openStarted) return _jumpWithOpen(location, immediateSave);
     try {
       if (settled != null) {
         await settled;
@@ -614,6 +744,27 @@ class ReaderRuntime extends ChangeNotifier {
     } catch (error, stackTrace) {
       _rethrowOperationFailure(token, error, stackTrace);
     }
+  }
+
+  /// 開書前的跳章（[beginJumpOperation] 已記下目標）：不先排，等開書開在
+  /// 那裡。傳回開書有沒有停在目標那一章。
+  Future<bool> _jumpWithOpen(
+    ReaderLocation location,
+    bool immediateSave,
+  ) async {
+    // 對好目錄之前的跳章是舊目錄的座標，開書時換過（[_takeLocationRefresh]）。
+    final beforeRefresh = !_locationsRefreshed;
+    await _openFinished.future;
+    if (disposed || !state.hasStableWorld) return false;
+    final refresh = _refreshLocation;
+    final target =
+        (beforeRefresh && refresh != null ? refresh(location) : location)
+            .normalized(chapterCount: repository.chapterCount);
+    if (state.visibleLocation.chapterIndex != target.chapterIndex) return false;
+    if (immediateSave) {
+      await viewportBridge.saveProgressLocation(state.visibleLocation);
+    }
+    return true;
   }
 
   Future<bool> _positionViewport({
@@ -708,6 +859,7 @@ class ReaderRuntime extends ChangeNotifier {
   @override
   void dispose() {
     disposed = true;
+    if (!_openFinished.isCompleted) _openFinished.complete();
     repository.dispose();
     progressController.dispose();
     _viewportGeometryNotifier.dispose();

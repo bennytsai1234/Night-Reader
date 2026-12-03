@@ -23,9 +23,12 @@ class AppStoragePaths {
 
   static void useRoots(StorageRoots roots) => _roots = roots;
 
-  /// 這個 isolate 已經知道的暫存資料夾（背景 isolate 由 [useRoots] 給）；
-  /// 不知道時是 null，要用 [temporaryDir] 問。
-  static String? get knownTemporaryPath => _roots?.temporary;
+  /// 這個 isolate 已經知道的書源檔案資料夾（背景 isolate 由 [useRoots]
+  /// 給）；不知道時是 null，要用 [sourceFilesDir] 問。
+  static String? get knownSourceFilesPath => switch (_roots) {
+    final roots? => p.join(roots.temporary, sourceFilesDirName),
+    null => null,
+  };
 
   static Future<Directory> documentsDir() async {
     if (_roots case final roots?) return Directory(roots.documents);
@@ -54,12 +57,11 @@ class AppStoragePaths {
     }
   }
 
-  static Future<Directory> ruleDataDir({bool ensureExists = false}) async {
-    return _subdirectory(
-      await documentsDir(),
-      'ruleData',
-      ensureExists: ensureExists,
-    );
+  /// 舊版把很長的書源變數另外寫在 `ruleData` 資料夾，從來沒有讀過（變數
+  /// 本來就存在書與章節上）；開 App 後刪掉。
+  static Future<void> removeLegacyRuleData() async {
+    final dir = Directory(p.join((await documentsDir()).path, 'ruleData'));
+    if (await dir.exists()) await dir.delete(recursive: true);
   }
 
   /// 加入書架的本地書原檔（TXT、EPUB）。選檔器給的是會被系統清掉的暫存
@@ -128,6 +130,31 @@ class AppStoragePaths {
       await temporaryDir(),
       'updates',
       ensureExists: ensureExists,
+    );
+  }
+
+  /// 書源規則的檔案函式（`java.getFile`、`downloadFile`、`unzipFile`）能碰
+  /// 的資料夾，跑不出去（ADR 0088）。
+  static const String sourceFilesDirName = 'source_files';
+
+  static Future<Directory> sourceFilesDir({bool ensureExists = false}) async {
+    return _subdirectory(
+      await temporaryDir(),
+      sourceFilesDirName,
+      ensureExists: ensureExists,
+    );
+  }
+
+  /// AI 試跑書源時規則寫的檔案（ADR 0054）：每份草稿
+  /// （`BaseSource.inDraftVariables`）一個資料夾，和書源檔案資料夾並列，
+  /// 試跑完連資料夾刪掉。
+  static const String sourceFileDraftsDirName = 'source_file_drafts';
+
+  /// 草稿 [draft] 的檔案資料夾（[sourceFileDraftsDirName]）。
+  static Future<Directory> sourceFileDraftDir(String draft) async {
+    _validatePathComponent(draft, argumentName: 'draft');
+    return Directory(
+      p.join((await temporaryDir()).path, sourceFileDraftsDirName, draft),
     );
   }
 

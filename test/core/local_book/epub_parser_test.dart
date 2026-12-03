@@ -1,19 +1,30 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/backup/export_book_service.dart';
 import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/epub_parser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
+import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
+import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+
+import '../../support/archive_fixtures.dart';
 
 const _container = '''<?xml version="1.0"?>
 <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
@@ -117,6 +128,46 @@ Map<String, Object> _epub2() => {
   'OEBPS/c1.html': _xhtml('<h1>第一章</h1><p>正文。</p>'),
 };
 
+/// 第一卷底下兩章，卷名和第一章指向同一個檔案。[nav] 時用 EPUB 3 的目錄頁，
+/// 卷名是沒有連結的 `<span>`；否則用 NCX。[description] 是 OPF 的簡介。
+Map<String, Object> _volumes({bool nav = false, String? description}) => {
+  'mimetype': 'application/epub+zip',
+  'META-INF/container.xml': _container,
+  'OEBPS/content.opf':
+      '''<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:title>分卷之書</dc:title>
+    ${description == null ? '' : '<dc:description>$description</dc:description>'}
+  </metadata>
+  <manifest>
+    ${nav ? '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' : '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>'}
+    <item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="c2" href="c2.xhtml" media-type="application/xhtml+xml"/>
+  </manifest>
+  <spine${nav ? '' : ' toc="ncx"'}><itemref idref="c1"/><itemref idref="c2"/></spine>
+</package>''',
+  if (nav)
+    'OEBPS/nav.xhtml': _xhtml(
+      '''
+<nav epub:type="toc"><ol>
+  <li><span>第一卷</span>
+    <ol><li><a href="c1.xhtml">第一章</a></li><li><a href="c2.xhtml">第二章</a></li></ol>
+  </li>
+</ol></nav>''',
+    )
+  else
+    'OEBPS/toc.ncx': '''<?xml version="1.0"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>
+  <navPoint><navLabel><text>第一卷</text></navLabel><content src="c1.xhtml"/>
+    <navPoint><navLabel><text>第一章</text></navLabel><content src="c1.xhtml"/></navPoint>
+    <navPoint><navLabel><text>第二章</text></navLabel><content src="c2.xhtml"/></navPoint>
+  </navPoint>
+</navMap></ncx>''',
+  'OEBPS/c1.xhtml': _xhtml('<h1>第一章</h1><p>甲</p>'),
+  'OEBPS/c2.xhtml': _xhtml('<h1>第二章</h1><p>乙</p>'),
+};
+
 /// 沒有目錄：一個檔案一章，章名取第一個標題。
 Map<String, Object> _noToc() => {
   'mimetype': 'application/epub+zip',
@@ -192,6 +243,49 @@ ${[for (final (title, href) in toc) '<navPoint><navLabel><text>$title</text></na
   };
 }
 
+/// 接近實測最大值的大書：長章節加多張高雜訊的圖（圖才壓不小）。
+Map<String, Object> _largeEpub({
+  int chapters = 100,
+  int images = 40,
+  int imageBytes = 1 << 20,
+}) {
+  final manifest = StringBuffer();
+  final spine = StringBuffer();
+  final entries = <String, Object>{
+    'mimetype': 'application/epub+zip',
+    'META-INF/container.xml': _container,
+  };
+  for (var i = 0; i < chapters; i += 1) {
+    manifest.write(
+      '<item id="c$i" href="Text/$i.xhtml" media-type="application/xhtml+xml"/>',
+    );
+    spine.write('<itemref idref="c$i"/>');
+    entries['OEBPS/Text/$i.xhtml'] = _xhtml(
+      '<p>${'字' * 30000}</p>'
+      '${images == 0 ? '' : '<p><img src="../images/${i % images}.png"/></p>'}',
+    );
+  }
+  for (var i = 0; i < images; i += 1) {
+    manifest.write(
+      '<item id="i$i" href="images/$i.png" media-type="image/png"/>',
+    );
+    final data = Uint8List(_png.length + imageBytes)
+      ..setRange(0, _png.length, _png);
+    for (var j = 0; j < imageBytes; j += 1) {
+      data[_png.length + j] = (j * 31 + i * 7 + (j >> 3)) & 0xff;
+    }
+    entries['OEBPS/images/$i.png'] = data;
+  }
+  entries['OEBPS/content.opf'] =
+      '''<?xml version="1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata/>
+  <manifest>$manifest</manifest>
+  <spine>$spine</spine>
+</package>''';
+  return entries;
+}
+
 List<int> _utf16le(String text) => [
   0xFF,
   0xFE,
@@ -205,6 +299,9 @@ class _DirPathProvider extends PathProviderPlatform {
 
   @override
   Future<String?> getApplicationDocumentsPath() async => path;
+
+  @override
+  Future<String?> getTemporaryPath() async => path;
 }
 
 void main() {
@@ -224,7 +321,11 @@ void main() {
     await dir.delete(recursive: true);
   });
 
-  Future<String> write(String name, Map<String, Object> entries) async {
+  Future<String> write(
+    String name,
+    Map<String, Object> entries, {
+    Uint8List Function(Uint8List bytes)? patch,
+  }) async {
     final archive = Archive();
     entries.forEach((path, content) {
       final bytes = content is String
@@ -233,14 +334,19 @@ void main() {
       archive.addFile(ArchiveFile.bytes(path, bytes));
     });
     final file = File(p.join(dir.path, name));
-    await file.writeAsBytes(ZipEncoder().encodeBytes(archive));
+    final encoded = ZipEncoder().encodeBytes(archive);
+    await file.writeAsBytes(patch == null ? encoded : patch(encoded));
     return file.path;
   }
 
   /// 轉好的純文字檔裡每一章的字。
-  Future<(EpubBookInfo, List<String>)> convert(String epubPath) async {
-    final textPath = p.join(dir.path, 'out', 'text.txt');
-    final info = await EpubParser.convert(epubPath, textPath);
+  Future<(EpubBookInfo, List<String>)> convertWithLimits(
+    String epubPath,
+    ArchiveLimit limits, {
+    String folder = 'out',
+  }) async {
+    final textPath = p.join(dir.path, folder, 'text.txt');
+    final info = await EpubParser.convert(epubPath, textPath, limits: limits);
     final bytes = await File(textPath).readAsBytes();
     return (
       info,
@@ -250,6 +356,9 @@ void main() {
       ],
     );
   }
+
+  Future<(EpubBookInfo, List<String>)> convert(String epubPath) =>
+      convertWithLimits(epubPath, ArchiveLimits.epub);
 
   test('EPUB 3 照目錄分章，錨點切開同一檔、跨檔併成一章、純圖頁不列', () async {
     final (info, texts) = await convert(await write('book3.epub', _epub3()));
@@ -270,6 +379,43 @@ void main() {
       '第二章 岔路\n岔路口。',
       '第三章 遠方\n上半\n下半',
     ]);
+    // 底下還有條目的是分卷，卷首的字照樣讀得到。
+    expect(info.chapters.map((c) => c.isVolume), [false, false, true, false]);
+  });
+
+  test('目錄的上層標成分卷；只有卷名、和第一章指向同一處的也留成一列', () async {
+    for (final nav in [false, true]) {
+      final (info, texts) = await convert(
+        await write('volumes-$nav.epub', _volumes(nav: nav)),
+      );
+
+      expect(info.chapters.map((c) => c.title), ['第一卷', '第一章', '第二章']);
+      expect(info.chapters.map((c) => c.isVolume), [true, false, false]);
+      expect(texts, ['第一卷', '第一章\n甲', '第二章\n乙']);
+    }
+  });
+
+  test('讀 OPF 的簡介，是 HTML 時只取文字', () async {
+    final (plain, _) = await convert(
+      await write('intro.epub', _volumes(description: '一段簡介。')),
+    );
+    expect(plain.intro, '一段簡介。');
+
+    final (html, _) = await convert(
+      await write(
+        'intro-html.epub',
+        _volumes(description: '&lt;p&gt;第一段&lt;/p&gt;&lt;p&gt;第二段&lt;/p&gt;'),
+      ),
+    );
+    expect(html.intro, '第一段第二段');
+
+    final (none, _) = await convert(await write('no-intro.epub', _volumes()));
+    expect(none.intro, isNull);
+
+    final imported = await LocalBookService().importBook(
+      await write('intro-import.epub', _volumes(description: '一段簡介。')),
+    );
+    expect(imported!.book.intro, '一段簡介。');
   });
 
   test('插圖在原位置留標記、圖抽到插圖資料夾；只有圖的章併到下一章開頭', () async {
@@ -333,7 +479,7 @@ void main() {
     final ranges = EpubParser.readChapters(textPath);
     expect(ranges, [
       for (final c in result.chapters)
-        (title: c.title, start: c.start!, end: c.end!),
+        (title: c.title, start: c.start!, end: c.end!, isVolume: c.isVolume),
     ]);
     expect(await LocalBookService().currentEpubChapters(result.book), ranges);
 
@@ -379,14 +525,140 @@ void main() {
     );
   });
 
-  test('EPUB 2 讀 NCX 巢狀目錄，卷名頁照樣是一章', () async {
+  test('EPUB 2 讀 NCX 巢狀目錄，卷名頁是分卷', () async {
     final (info, texts) = await convert(await write('book2.epub', _epub2()));
 
     expect(info.title, '二版書');
     expect(info.author, isNull);
     expect(info.coverExtension, '.jpg');
     expect(info.chapters.map((c) => c.title), ['第一卷', '第一章']);
+    expect(info.chapters.map((c) => c.isVolume), [true, false]);
     expect(texts, ['第一卷', '第一章\n正文。']);
+  });
+
+  test('舊轉法的書開書時重轉多出分卷，閱讀位置照章名留在同一章', () async {
+    final path = await write('old-volumes.epub', _volumes());
+    final result = (await LocalBookService().importBook(path))!;
+    final textPath = await LocalBookService.epubTextPath(result.book);
+    // 舊轉法（textVersion 2）沒有只有卷名的分卷：目錄只有兩章，讀到第二章。
+    final old = [
+      for (final (i, c) in result.chapters.skip(1).indexed)
+        c.copyWith(index: i, url: '${result.book.bookUrl}#$i'),
+    ];
+    final chaptersFile = File(EpubParser.chaptersPathFor(textPath));
+    final json = jsonDecode(await chaptersFile.readAsString()) as Map;
+    await chaptersFile.writeAsString(jsonEncode({...json, 'version': 2}));
+    final book = result.book
+      ..chapterIndex = 1
+      ..durChapterTitle = '第二章'
+      ..totalChapterNum = 2;
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.bookDao.upsert(book);
+    await db.chapterDao.insertChapters(old);
+    final repository = ReaderChapterRepository(
+      book: book,
+      bookDao: db.bookDao,
+      chapterDao: db.chapterDao,
+      sourceDao: db.bookSourceDao,
+      contentDao: db.readerChapterContentDao,
+    );
+
+    final chapters = await repository.ensureChapters();
+
+    expect(chapters.map((c) => c.title), ['第一卷', '第一章', '第二章']);
+    final refresh = repository.takeLocationRefresh()!;
+    expect(refresh.byPosition, isFalse);
+    expect(
+      refresh
+          .map(const ReaderLocation(chapterIndex: 1, charOffset: 0))
+          .chapterIndex,
+      2,
+    );
+    // 只對一次：之後拿到的已經是新目錄的位置。
+    expect(repository.takeLocationRefresh(), isNull);
+    final stored = (await db.bookDao.getByUrl(book.bookUrl))!;
+    expect(stored.chapterIndex, 2);
+    expect(stored.durChapterTitle, '第二章');
+    expect(stored.totalChapterNum, 3);
+    expect(
+      (await db.chapterDao.getByBook(book.bookUrl)).map((c) => c.isVolume),
+      [true, false, false],
+    );
+  });
+
+  test('轉好的文字不見時重轉，舊目錄的章照章名讀新範圍', () async {
+    final path = await write('lost-volumes.epub', _volumes());
+    final result = (await LocalBookService().importBook(path))!;
+    await File(await LocalBookService.epubTextPath(result.book)).delete();
+    // 舊轉法的目錄：沒有分卷，第一章是第 0 個、範圍是新轉法裡卷名的位置。
+    final first = result.chapters[1].copyWith(
+      index: 0,
+      start: result.chapters[0].start,
+      end: result.chapters[0].end,
+    );
+
+    expect(await LocalBookService().getContent(result.book, first), '第一章\n甲');
+  });
+
+  test('轉好的文字不見時不開書直接匯出全書，每一章都是自己的字', () async {
+    final path = await write('lost-export.epub', _volumes());
+    final result = (await LocalBookService().importBook(path))!;
+    await File(await LocalBookService.epubTextPath(result.book)).delete();
+    // 舊轉法的目錄：沒有分卷，範圍照舊轉法、各差一章。
+    final old = [
+      for (final (i, c) in result.chapters.skip(1).indexed)
+        c.copyWith(
+          index: i,
+          url: '${result.book.bookUrl}#$i',
+          start: result.chapters[i].start,
+          end: result.chapters[i].end,
+        ),
+    ];
+    final book = result.book
+      ..isInBookshelf = true
+      ..chapterIndex = 1
+      ..durChapterTitle = '第二章'
+      ..totalChapterNum = 2;
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    await db.bookDao.upsert(book);
+    await db.chapterDao.insertChapters(old);
+    await GetIt.instance.reset();
+    GetIt.instance
+      ..registerSingleton<BookDao>(db.bookDao)
+      ..registerSingleton<ChapterDao>(db.chapterDao)
+      ..registerSingleton<BookSourceDao>(db.bookSourceDao)
+      ..registerSingleton<ReaderChapterContentDao>(db.readerChapterContentDao);
+    addTearDown(GetIt.instance.reset);
+    const share = MethodChannel('dev.fluttercommunity.plus/share');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          share,
+          (_) async => 'dev.fluttercommunity.plus/share/unavailable',
+        );
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(share, null),
+    );
+
+    await ExportBookService().exportToTxt(
+      book,
+      present: (chapter, raw) async => (title: chapter.title, text: raw),
+    );
+
+    final exported = await (await AppStoragePaths.shareExportFile('分卷之書.txt'))
+        .readAsString();
+    expect(exported, contains('第二章\n乙'));
+    expect('甲'.allMatches(exported), hasLength(1));
+    expect((await db.chapterDao.getByBook(book.bookUrl)).map((c) => c.title), [
+      '第一卷',
+      '第一章',
+      '第二章',
+    ]);
+    final stored = (await db.bookDao.getByUrl(book.bookUrl))!;
+    expect(stored.chapterIndex, 2);
+    expect(stored.totalChapterNum, 3);
   });
 
   test('卷名和第一章指向同一個檔案時，正文只出現一次', () async {
@@ -477,6 +749,35 @@ void main() {
     expect(texts[0].replaceAll(marker, '').length, 30000);
   });
 
+  test('超過五萬字、有分段的章照字數切，不找換行、不照 TXT 的新規則（textVersion 2 的切法）', () async {
+    // 轉好的文字檔不見時會重轉：切法一變，資料庫裡的章節與閱讀位置就對不上。
+    final paragraphs = [
+      for (var i = 0; i < 70; i += 1)
+        if (i == 20)
+          '<p>序章</p>'
+        else if (i == 40)
+          '<p>Chapter 1 Start</p>'
+        else
+          '<p>${'字' * 999}</p>',
+    ].join();
+    final path = await write(
+      'long-paragraphs.epub',
+      _simple(
+        {'Text/one.xhtml': _xhtml(paragraphs)},
+        [('第一章', 'Text/one.xhtml')],
+      ),
+    );
+    final (info, texts) = await convert(path);
+
+    expect(info.chapters.map((c) => c.title), [
+      '第一章 (1)',
+      '第一章 (2)',
+      '第一章 (3)',
+    ]);
+    expect(texts[0].length, 30000);
+    expect(texts[1].length, 30000);
+  });
+
   test('不是 EPUB 的檔案給使用者看得懂的錯誤', () async {
     final file = File(p.join(dir.path, 'broken.epub'));
     await file.writeAsString('not a zip');
@@ -490,6 +791,210 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('解開後超過總量：這本書失敗並說出原因', () async {
+    final path = await write('too-big.epub', _noToc());
+    await expectLater(
+      EpubParser.convert(
+        path,
+        p.join(dir.path, 'too-big.txt'),
+        limits: const ArchiveLimit(maxTotalBytes: 512, maxEntryBytes: 512),
+      ),
+      throwsA(
+        isA<EpubFormatException>().having(
+          (e) => e.message,
+          'message',
+          allOf(contains('解開後超過上限'), contains('上限')),
+        ),
+      ),
+    );
+  });
+
+  test('解開後是原檔幾百倍：這本書失敗並說出倍數', () async {
+    final path = await write(
+      'bomb.epub',
+      _simple(
+        {'Text/one.xhtml': _xhtml('<p>${'字' * 200000}</p>')},
+        [('第一章', 'Text/one.xhtml')],
+      ),
+    );
+    await expectLater(
+      EpubParser.convert(
+        path,
+        p.join(dir.path, 'bomb.txt'),
+        limits: const ArchiveLimit(
+          maxTotalBytes: 8 << 20,
+          maxEntryBytes: 8 << 20,
+          maxExpansionRatio: 2,
+        ),
+      ),
+      throwsA(
+        isA<EpubFormatException>().having(
+          (e) => e.message,
+          'message',
+          allOf(contains('倍'), contains('上限')),
+        ),
+      ),
+    );
+  });
+
+  test('解開後超過上限只讓那本書失敗，別本照樣轉', () async {
+    final bad = await write('bomb-book.epub', _noToc());
+    final good = await write('good-book.epub', _epub3());
+
+    await expectLater(
+      EpubParser.convert(
+        bad,
+        p.join(dir.path, 'bomb-book.txt'),
+        limits: const ArchiveLimit(maxTotalBytes: 512, maxEntryBytes: 512),
+      ),
+      throwsA(isA<EpubFormatException>()),
+    );
+    final (info, _) = await convert(good);
+    expect(info.title, '測試之書');
+  });
+
+  test('表頭謊報單一檔案的大小時，照實際解開的量擋', () async {
+    final path = await write(
+      'lying.epub',
+      _simple(
+        {'Text/one.xhtml': _xhtml('<p>${'字' * 3000}</p>')},
+        [('第一章', 'Text/one.xhtml')],
+      ),
+      patch: (bytes) =>
+          patchZipEntry(bytes, 'OEBPS/Text/one.xhtml', uncompressedSize: 10),
+    );
+    await expectLater(
+      EpubParser.convert(
+        path,
+        p.join(dir.path, 'lying.txt'),
+        limits: const ArchiveLimit(maxTotalBytes: 1 << 20, maxEntryBytes: 1024),
+      ),
+      throwsA(
+        isA<EpubFormatException>().having(
+          (e) => e.message,
+          'message',
+          allOf(contains('Text/one.xhtml'), contains('上限')),
+        ),
+      ),
+    );
+  });
+
+  test('symlink 項目跳過：表頭寫得再大也不影響正常轉檔', () async {
+    final path = await write(
+      'symlink.epub',
+      _simple(
+        {'Text/one.xhtml': _xhtml('<p>正文。</p>')},
+        [('第一章', 'Text/one.xhtml')],
+      )..['OEBPS/link.png'] = Uint8List(32 * 1024),
+      patch: (bytes) => patchZipEntry(
+        bytes,
+        'OEBPS/link.png',
+        symlink: true,
+        uncompressedSize: 100 * 1024 * 1024,
+      ),
+    );
+    final (info, texts) = await convertWithLimits(
+      path,
+      const ArchiveLimit(maxTotalBytes: 1 << 20, maxEntryBytes: 1024),
+    );
+
+    expect(info.chapters.map((c) => c.title), ['第一章']);
+    expect(texts, ['正文。']);
+  });
+
+  test('接近實測最大值的大書照常轉檔', () async {
+    final (info, _) = await convertWithLimits(
+      await write('large.epub', _largeEpub(images: 100, imageBytes: 2 << 20)),
+      ArchiveLimits.epub,
+      folder: 'large',
+    );
+
+    expect(info.chapters.length, 100);
+    expect(
+      Directory(p.join(dir.path, 'large', BookIllustrationStorage.folderName))
+          .listSync()
+          .length,
+      100,
+    );
+  });
+
+  test('更新成新版的 EPUB：同一個路徑的插圖換成新圖；換到一半被關掉時退回舊圖', () async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    addTearDown(() => LocalBookService.debugUpdateStep = null);
+    final oldPng = Uint8List.fromList([..._png, 1]);
+    final newPng = Uint8List.fromList([..._png, 2]);
+    Map<String, Object> edition(String text, Uint8List png) => _simple(
+      {
+        'Text/one.xhtml': _xhtml(
+          '<h1>第一章</h1><p>$text</p><p><img src="../Images/a.png"/></p>',
+        ),
+      },
+      [('第一章', 'Text/one.xhtml')],
+    )..['OEBPS/Images/a.png'] = png;
+    Future<String> pick(Map<String, Object> entries) async {
+      final picked = Directory(p.join(dir.path, 'picked'))..createSync();
+      final archive = Archive();
+      entries.forEach((path, content) {
+        archive.addFile(
+          ArchiveFile.bytes(
+            path,
+            content is String ? utf8.encode(content) : content as List<int>,
+          ),
+        );
+      });
+      final file = File(p.join(picked.path, '插圖.epub'));
+      await file.writeAsBytes(ZipEncoder().encodeBytes(archive));
+      return file.path;
+    }
+
+    final book = (await LocalBookService().addToShelf(
+      await pick(edition('舊版', oldPng)),
+      bookDao: db.bookDao,
+      chapterDao: db.chapterDao,
+    ))!;
+    final image = File(
+      BookIllustrationStorage.pathFor(
+        p.join(
+          p.dirname(await LocalBookService.epubTextPath(book)),
+          BookIllustrationStorage.folderName,
+        ),
+        'OEBPS/Images/a.png',
+      ),
+    );
+    expect(await image.readAsBytes(), oldPng);
+    Future<String> firstChapter() async => LocalBookService().getContent(
+      (await db.bookDao.getByUrl(book.bookUrl))!,
+      (await db.chapterDao.getByBook(book.bookUrl)).first,
+    );
+
+    LocalBookService.debugUpdateStep = (step) async {
+      if (step == 'swapped') throw LocalBookUpdateInterrupted();
+    };
+    await expectLater(
+      LocalBookService().addToShelf(
+        await pick(edition('新版', newPng)),
+        bookDao: db.bookDao,
+        chapterDao: db.chapterDao,
+        askUpdate: (_) async => true,
+      ),
+      throwsA(isA<LocalBookUpdateInterrupted>()),
+    );
+    LocalBookService.debugUpdateStep = null;
+    await LocalBookService.recoverInterruptedUpdates(db.bookDao);
+    expect(await image.readAsBytes(), oldPng);
+    expect(await firstChapter(), contains('舊版'));
+
+    await LocalBookService().addToShelf(
+      await pick(edition('新版', newPng)),
+      bookDao: db.bookDao,
+      chapterDao: db.chapterDao,
+      askUpdate: (_) async => true,
+    );
+    expect(await image.readAsBytes(), newPng);
+    expect(await firstChapter(), contains('新版'));
   });
 
   test('LocalBookService 匯入 EPUB 後依章節索引讀出正文', () async {
@@ -527,6 +1032,15 @@ void main() {
     final result = await LocalBookService().importBook(path);
     final chapter = result!.chapters.first..start = null;
 
-    expect(await LocalBookService().getContent(book, chapter), '本地書索引缺失，請重新匯入');
+    await expectLater(
+      LocalBookService().getContent(book, chapter),
+      throwsA(
+        isA<LocalBookContentException>().having(
+          (e) => e.message,
+          'message',
+          '本地書索引缺失，請重新匯入',
+        ),
+      ),
+    );
   });
 }

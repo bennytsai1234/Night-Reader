@@ -8,8 +8,10 @@ import 'package:night_reader/core/source/chapter_content_kind.dart';
 
 import 'agent_loop.dart';
 import 'ai_chat_client.dart';
+import 'ai_repair_header.dart';
 import 'repair_pages.dart';
 import 'source_probe.dart';
+import 'trial_boundary.dart';
 
 /// AI 呼叫的工具（[aiRepairTools]，ADR 0054）。
 sealed class AiRepairCommand {
@@ -148,7 +150,7 @@ String? aiChangeProblem(AiChange change) {
 /// 「User-Agent: …」，標頭沒送出、它看不出為什麼，繞了十二輪。
 bool _headerReadable(String header) {
   final text = header.trim();
-  if (text.isEmpty) return true;
+  if (text.isEmpty || text == aiRepairHeaderHidden) return true;
   final lower = text.toLowerCase();
   if (lower.startsWith('@js:') || lower.startsWith('<js>')) return true;
   try {
@@ -160,11 +162,13 @@ bool _headerReadable(String header) {
   }
 }
 
-/// 書源 JSON 的欄位（Legado 3.0 格式，[BookSource.toJson]）。
-final Set<String> _sourceFields = BookSource.fromJson(const {
+/// 書源 JSON 的欄位與預設值（Legado 3.0 格式，[BookSource.toJson]）。
+final Map<String, dynamic> _sourceDefaults = BookSource.fromJson(const {
   'bookSourceUrl': '',
   'bookSourceName': '',
-}).toJson().keys.toSet();
+}).toJson();
+
+final Set<String> _sourceFields = _sourceDefaults.keys.toSet();
 
 /// 每個規則物件可以寫的項目。
 final Map<String, Set<String>> _ruleFields = {
@@ -399,6 +403,17 @@ const Set<String> _keptFromOriginal = {
   'respondTime',
 };
 
+/// 送給 AI 的書源（[sourceForAi]）：標頭只給一般標頭的值，其他鍵的值遮掉
+/// （[aiRepairHeaderView]）。底本照原樣留著，AI 改過的書源從原本的還原
+/// （[restoreAiRepairHeader]）。
+Map<String, dynamic> sourceForAiShown(BookSource source) {
+  final json = sourceForAi(source);
+  if (json['header'] case final String header) {
+    json['header'] = aiRepairHeaderView(header);
+  }
+  return json;
+}
+
 Map<String, dynamic> _withoutEmpty(Map<String, dynamic> json) {
   final out = <String, dynamic>{};
   for (final MapEntry(:key, :value) in json.entries) {
@@ -415,19 +430,32 @@ Map<String, dynamic> _withoutEmpty(Map<String, dynamic> json) {
 /// AI 改過的書源：規則照 AI 的，名稱與使用者自己的設定照原本的——名稱、
 /// 分組、排序、開關、權重與註解。網址只接受換開頭（[siteMovedUrl]）：網站
 /// 搬家、或只有 https、沒有 www 的那個開頭能用時。改完還是聚合源的，類型也
-/// 照原本的（ADR 0056）。規則真的改了才記新的更新時間（[rulesChanged]）。
-BookSource candidateFrom(BookSource original, Map<String, dynamic> json) {
+/// 照原本的（ADR 0056）。標頭的代理照原本的：AI 加的拿掉、改的換回來
+/// （[withOriginalProxy]，ADR 0054）。規則真的改了才記新的更新時間
+/// （[rulesChanged]）。[creating]（從空白建立書源）時名稱照 AI 寫的站名，
+/// 沒寫照原本的。
+BookSource candidateFrom(
+  BookSource original,
+  Map<String, dynamic> json, {
+  bool creating = false,
+}) {
   final base = BookSource.fromJson(original.toJson())..removeErrorComment();
-  final candidate = BookSource.fromJson(json);
+  final candidate = BookSource.fromJson(
+    restoreAiRepairHeader(original.header, json),
+  );
   if (candidate.isAggregateSource) {
     candidate.bookSourceType = original.bookSourceType;
   }
   candidate
+    ..header = withOriginalProxy(candidate.header, original.header)
     ..bookSourceUrl = siteMovedUrl(
       original.bookSourceUrl,
       json['bookSourceUrl'] as String?,
     )
-    ..bookSourceName = original.bookSourceName
+    ..bookSourceName = switch (json['bookSourceName']) {
+      final String name when creating && name.trim().isNotEmpty => name.trim(),
+      _ => original.bookSourceName,
+    }
     ..bookSourceGroup = original.bookSourceGroup
     ..bookSourceComment = base.bookSourceComment
     ..customOrder = original.customOrder
@@ -511,12 +539,16 @@ Map<String, Object?> _flatten(Map<String, dynamic> json, [String prefix = '']) {
   return out;
 }
 
-const String _rules =
+const String _rules = '$aiSourceRules$_repairIdentity';
+
+/// 書源格式與規則語法：修書源與建立書源共用。
+const String aiSourceRules =
     '''
 書源是 Legado 3.0（閱讀 App）格式的 JSON，夜讀照同樣的規則解析。
 - bookSourceType：0 小說（正文是成段文字）、1 有聲（正文是音訊網址）、2 漫畫（正文是圖片網址）。照抓到的正文判斷，不照名稱猜。規則裡用 book.type = … 逐本書設定類型的書源（聚合源，正文是哪一類看登入表單選的模式）不改類型。
   - 正文怎樣算抓到（試抓與校驗都照這個）：小說去掉圖片後至少 $chapterTextMinRunes 字，整章只有圖不算；漫畫至少一張圖；有聲至少一個網址。校驗也照抓到的正文改類型：去掉圖片與網址後至少 ${ChapterContentKind.novelMinRunes} 字是小說，至少 ${ChapterContentKind.comicMinImages} 張圖、不到 ${ChapterContentKind.comicMaxRunes} 字是漫畫，其他照書源原本的類型。
-- 規則語法照 Legado：JSOUP Default（class.xxx.0@tag.a@href）、CSS（@css:）、XPath（//）、JSONPath（\$.）、正則替換（##正則##替換）、<js></js> 與 @js:、{{ }} 內嵌、@put／@get。一條規則只取一組 ##正則##替換：再接第三個 ## 是只換第一個，後面的段不會套用。@css: 只看整條規則最前面，拿掉之後才照 ||、&&、%% 分段，每一段都是 CSS，段中間再寫 @css: 會被當成選擇器的一部分。網址規則可以接 ,{"method":"POST","body":"...","charset":"gbk"}。
+- header 裡的值是「«已遮蔽»」時，那是夜讀遮掉的，不是原本的值：不要照抄回來，要改這個鍵就寫新的值。看得到值的一般標頭是 User-Agent、Referer、Accept 系列、Content-Type、Origin、X-Requested-With、Cache-Control、Pragma、Sec-Fetch-*、Sec-CH-UA*、Upgrade-Insecure-Requests、DNT，其他鍵的值遮掉（ADR 0054）。
+- 規則語法照 Legado：JSOUP Default（class.xxx.0@tag.a@href）、CSS（@css:）、XPath（//）、JSONPath（\$.）、正則替換（##正則##替換）、<js></js> 與 @js:、{{ }} 內嵌、@put／@get。一條規則只取一組 ##正則##替換：再接第三個 ## 是只換第一個，後面的段不會套用。@css: 只看整條規則最前面，拿掉之後才照 ||、&&、%% 分段，每一段都是 CSS，段中間再寫 @css: 會被當成選擇器的一部分。網址規則可以接 ,{"method":"POST","body":"...","charset":"gbk"}；接 "webView":true 時夜讀在看不到的瀏覽器裡開這一頁，網頁載完等 1 秒、拿到網頁的程式跑完後的樣子，"webViewDelayTime":毫秒 再多等。
 - 目錄或一章正文分成好幾頁時，用 ruleToc.nextTocUrl、ruleContent.nextContentUrl 寫抓「下一頁」網址的規則（例如 a#next@href），夜讀照它一頁一頁抓下去、接成完整的目錄或一章。
 - 規則 JS 裡可用（同 Legado）：變數 result、baseUrl、book、source；key、page 只有網址規則（searchUrl、exploreUrl 這類）的 JS 有，解析規則（bookList 這類）的 JS 沒有。
   - result 是這條規則前一段的結果。書單裡每本書的欄位規則（name、bookUrl 這類）直接用 JS 時，result 是這本書那一塊網頁元素（接成字串是它的 HTML），java.getString(規則) 也在這一塊裡找。
@@ -526,30 +558,39 @@ const String _rules =
   - 變數與 Cookie：java.put(名稱, 值)、java.get(名稱)；cookie.getCookie(網址)、cookie.setCookie(網址, 值)。
   - 沒有 Android 的類別（android.util.Base64 這類）。字串是 JS 字串：長度是 .length，不是 Java 的 .length()。報「TypeError: not a function」多半是把回應物件當字串用（少了 .body()）、對字串呼叫 Java 的方法，或用了這裡沒有的函式。
 - enabledCookieJar（Cookie 罐）：1 時網站回的 Cookie 存下來，這個書源之後的請求都帶上，網站靠工作階段 Cookie 記住驗證、登入或搜尋狀態時要開；0 時網站回的 Cookie 不存，每個請求都像第一次來（請求紀錄會寫出沒存的 Cookie）。cookie.setCookie 存的兩種都帶。
-- 名稱、分組這些不用改，夜讀會照原本的；只改需要改的規則，其他照原樣留著。網站搬了家，或只有某個開頭（https、有沒有 www、新網域）連得上時，可以改 bookSourceUrl 的開頭（https://網域），後面的部分夜讀照原本的；書架上用這個書源的書會跟著搬。
 ''';
 
-const String _method =
-    '''
+/// 修書源才有的一條：名稱、分組照原本的，網址只換開頭。
+const String _repairIdentity =
+    '- 名稱、分組這些不用改，夜讀會照原本的；只改需要改的規則，其他照原樣留著。網站搬了家，或只有某個開頭（https、有沒有 www、新網域）連得上時，可以改 bookSourceUrl 的開頭（https://網域），後面的部分夜讀照原本的；書架上用這個書源的書會跟著搬。\n';
+
+const String _method = '$_methodOpening$aiSourceMethod';
+
+const String _methodOpening = '''
 ## 怎麼查
 
 ### 先看開場
 - 開場有書源、送來修的原因（上一次校驗的結論）、這次校驗的結果與試抓。先看哪一段失敗、網站實際回了什麼：網站回了正常的內容、規則卻抓不到（例如「未獲取到書籍」但回應裡有書單），問題在解析規則，網址與參數照舊；網站回的是錯誤、提示、驗證頁或轉址程式，照下面「網站回的不是內容時」查。
 
+''';
+
+/// 查網站與寫規則的做法：修書源與建立書源共用（從「用哪個工具」起）。
+const String aiSourceMethod =
+    '''
 ### 用哪個工具
 - 每個抓到的網頁都有頁碼（頁 N），整頁存在夜讀這邊；回給你的只是精簡後的開頭。後面的內容用 read 讀；要知道某段文字在哪、它的選擇器怎麼寫，用 find；要看程式、<head> 與所有屬性，用 read 的 raw。
 - 要確認規則在一頁上解析得對不對，用 parse：不連網站，網站在限流時也能用。
-- 改了規則、或要試書源本身的設定（Cookie 罐、標頭、網址參數、編碼），寫進 patch 直接 test：從指定的那一段（搜尋、發現頁、詳情頁、目錄頁或正文頁）一路抓到正文，每一段送了什麼、抓到什麼都回給你；比自己寫程式一步步模擬快，送出的也是夜讀實際會送的樣子。要確認後面幾段，從那一段 test。第一本是下架或打不開的書時，用 test 的 from info 拿另一本試，不用為它改規則。
+- 改了規則、或要試書源本身的設定（Cookie 罐、標頭、網址參數、編碼），寫進 patch 直接 test：從指定的那一段（搜尋、發現頁、詳情頁、目錄頁或正文頁）一路抓到正文，每一段送了什麼、抓到什麼都回給你；比自己寫程式一步步模擬快，送出的也是夜讀實際會送的樣子。只改了詳情以後的段（例如搜尋正常、壞在目錄或正文），從 info test（給那本書的詳情頁），不從搜尋重抓；同一次結果一路到正文，每一段都看這一次。改了搜尋或詳情的書名、作者規則時，交出前從搜尋 test 一次，夜讀才比得到兩邊的書名與作者。每一段都確認過就直接 submit：交出後夜讀會從搜尋完整校驗一次。第一本是下架或打不開的書時，用 test 的 from info 拿另一本試，不用為它改規則。
 - 要跑程式查東西（解碼、算參數）用 js；書源規則只放書源要用的規則。
-- test 不會交出：看過結果（書名、作者、目錄、正文都對）再用 submit。submit 後夜讀跑一次書源校驗才套用：試抓與校驗都從搜尋結果的第一本往下走，第一本打不開（詳情、目錄或正文失效）會改試第二本，兩本都打不開才算壞。
+- test 不會交出：看過結果（書名、作者、目錄、正文都對）再用 submit。從搜尋 test 時只走搜尋結果的第一本，第一本打不開時照上一條用 from info 換一本試。submit 後夜讀跑一次書源校驗才套用：校驗從第一本往下走，第一本打不開（詳情、目錄或正文失效）會改試第二本，兩本都打不開才算壞。
 
 ### 網站不穩定＝無法修復
-- 讀者要的是穩定能用的書源，偶爾抓得到不算能用。同一個請求時好時壞（正常內容和逾時、429、5xx、斷線交替），或網站限制請求的頻率（下面第 2 條），就是修不好：用 give_up 的 site_unstable 放棄。書源要用的一段不穩定，其他段改好了、偶爾抓成功也不算修好，不交出改到一半的規則。
+- 讀者要的是穩定能用的書源，偶爾抓得到不算能用。同一個請求時好時壞（正常內容和逾時、429、5xx、斷線交替），或網站限制請求的頻率（下面第 2 條），就是修不好（只是太慢的先照「網站回的不是內容時」第 1 條少抓一次）：用 give_up 的 site_unstable 放棄。書源要用的一段不穩定，其他段改好了、偶爾抓成功也不算修好，不交出改到一半的規則。
 - 不穩定的那一段，別的網域與版本（下面「別的網域與版本」：同一個網站的 www.、m.，開場、網頁或書源註解寫到的鏡像）可能是另一台主機、另一套程式：同一次回覆一起看一輪那一段，做得到就換過去修；都一樣或沒有別的版本就放棄。只看這一輪，不再繞路、試抓其他段或等一段時間重送。方法、網址、送出的內容與標頭都一樣才是同一個請求：換了 User-Agent、Cookie 這類條件就通了，是找到了修法，不是時好時壞。
 
 ### 網站回的不是內容時
 照順序認，第一個對得上的就照它做：
-1. 開場或工具結果後面列出「同一個請求這次回過不同的結果」（方法、網址、送出的內容與標頭都一樣；開場的校驗與試抓也算）：那個請求時好時壞（中間成功過的也算）。這一段照上面看一輪別的網域與版本，都一樣就用 give_up 的 site_unstable 放棄，證據寫那幾行狀態碼。這條蓋過其他每一條：不查其他段（查目錄、正文也算）、不重送同一個請求：書源要用的一段時好時壞，其他段修好也過不了校驗。
+1. 開場或工具結果後面列出「同一個請求這次回過不同的結果」（方法、網址、送出的內容與標頭都一樣；開場的校驗與試抓也算）：那個請求時好時壞（中間成功過的也算）。只有逾時、而且成功的那幾次也花了接近時限的時間或回應很大（例如搜尋回上千本）時，是那一段太慢、不是時好時壞：先讓它少抓一點、只試這一次：搜尋換一個結果少的 checkKeyWord 再 test；目錄或發現太慢時 fetch 那一頁、用 parse 確認規則抓得到。在時限內回了就照常修，少抓之後還逾時才照這條放棄。其餘的照上面看一輪別的網域與版本，都一樣就用 give_up 的 site_unstable 放棄，證據寫那幾行狀態碼。這條蓋過其他每一條：不查其他段（查目錄、正文也算）、不重送同一個請求：書源要用的一段時好時壞，其他段修好也過不了校驗。
 2. 回 429，或要你隔一段時間再來的頁（「请求过于频繁」「搜索间隔」這類）：網站限制請求的頻率，讀者重搜一次、AI 找書一次送幾個搜尋就會被擋。照上面看一輪別的網域與版本，都一樣就用 site_unstable 放棄，證據寫網站說的話；不等過那段時間再送同一個請求，也不找繞過的寫法。回 5xx：把同一個請求再送一次（和首頁一起，同一次回覆呼叫），只送這一次，成功了就是時好時壞（照第 1 條）；每次都一樣的 5xx 照第 4 條或功能壞了查。
 3. 連不上（直接斷線、逾時、沒有回應）：先換送出的條件試：User-Agent（手機、桌機）、http 或 https、有沒有 www；換了哪一項就通，就把那一項寫進書源。整個網域都連不上時照第 4 條。
 4. 網站回了內容，但每一頁都不是這個書源的內容（例如整個換成別的網站），或整個網域都連不上：同一個網域的 https、http、有沒有 www、m. 的首頁各看一次（同一次回覆一起呼叫），加上別的網域（下面「別的網域與版本」）。裸網域、www.、m. 常是不同的主機，裸網域被別人接走時，www. 可能還是原本的網站，是的話換書源網址的開頭修。都一樣才用 site_gone 放棄，同樣的失敗不再換路徑重試。
@@ -562,8 +603,10 @@ const String _method =
 - 這個網站做不到書源要的某一段，或慢到超過校驗的時限時（回應那一行寫了花幾秒，超時的訊息寫了時限），別的網域與版本可能做得到：開場列出的、網頁裡寫到的，或書源註解（bookSourceComment）裡寫的同一套網站（鏡像、新網域、姊妹站），以及同一個網站的電腦版（www.）與手機版（m.）。電腦版與手機版常是不同的程式，同一段的網址與快慢都不一樣。不自己猜新網域；換成 www. 或 m. 開頭不算猜。
 - 先拿同一本書到那裡看同一段，做得到就換書源網址的開頭（bookSourceUrl）、規則照舊直接 test，沒過再看是哪一段要改。規則裡寫死完整網址的（以 http 開頭的 searchUrl、exploreUrl 這類），換網域時一起改，夜讀只換書源網址開頭；只有一段換到另一版時，那一段抓到的書籍網址要轉成書源其他段用的那一版。
 
-### 正文是頁面程式填進去的
-- 正文頁抓到的字很少、頁面裡有程式時：先用 find 找誰把正文填進容器（innerHTML、document.write、initTxt 這類），用 read 的 raw 讀那段程式。資料在頁內的（base64、十六進位、替換表）照它的寫法解，例如 java.base64Decode；資料在別的網址的，用 java.ajax 抓那個網址。把它照抄成正文規則的 JS，用 parse 在那一頁確認，再 test。
+### 內容是頁面程式填進去的
+- 書單、詳情、目錄或正文抓到的是空殼（容器是空的、字很少、頁面裡有程式）時：fetch 的網址後面接 ,{"webView":true} 看程式跑完的網頁，確認內容長什麼樣、在哪個容器；還是空的就加 "webViewDelayTime" 多等幾秒。
+- 規則先寫成直接抓資料：用 find 找誰把內容填進容器（innerHTML、document.write、initTxt、fetch、XMLHttpRequest 這類），用 read 的 raw 讀那段程式。資料在頁內的（base64、十六進位、替換表）照它的寫法解，例如 java.base64Decode；資料在別的網址的，用 java.ajax 抓那個網址。把它照抄成規則的 JS，用 parse 在那一頁確認，再 test。
+- 找不到資料從哪來時，才把 "webView":true 寫進那一段的網址（搜尋寫在 searchUrl，目錄、正文寫在抓到的網址後面）：讀者每次搜尋、每一章都要多等網頁跑完，是最後的做法。
 
 ### 搜尋
 - 試抓與校驗搜尋用的關鍵字是書源的 ruleSearch.checkKeyWord，沒寫時是開場除錯紀錄寫的那個（「開始搜尋關鍵字」）。站上搜不到這個詞，或這個詞的結果多到網站要很久才回時，把 checkKeyWord 改成站上確實有的書名（首頁、排行列出的）再 test，不用為這個詞改搜尋規則。
@@ -576,12 +619,28 @@ const String _method =
 - 一個書源最多 ${AiAgentKnobs.maxRounds} 輪（每次回覆算一輪），用完算沒修完；每一步都要有目的，把想確認什麼寫在 note。
 ''';
 
-/// 改規則的參數：蓋到目前的書源上的欄位。
-const Map<String, Object?> _patch = {
+/// 改規則的參數：蓋到目前的書源上的欄位。欄位逐一列出：沒列欄位的物件
+/// Gemini 不收（「should be non-empty for OBJECT type」），列出來 AI 也不會
+/// 寫成書源沒有的欄位。排序、開關這類照原本留著的（[_keptFromOriginal]）
+/// AI 看不到，不列。
+final Map<String, Object?> _patch = {
   'type': 'object',
   'description':
       '要改的欄位，蓋到目前的書源上：規則物件（ruleSearch 這類）逐項蓋，'
       '沒寫的項目照舊，值給空字串就拿掉那一項。只寫要改的欄位。',
+  'properties': {
+    for (final MapEntry(:key, :value) in _sourceDefaults.entries)
+      if (!_keptFromOriginal.contains(key))
+        key: switch (_ruleFields[key]) {
+          final items? => {
+            'type': 'object',
+            'properties': {
+              for (final item in items) item: const {'type': 'string'},
+            },
+          },
+          _ => {'type': value is int ? 'integer' : 'string'},
+        },
+  },
 };
 
 const Map<String, Object?> _note = {
@@ -613,7 +672,8 @@ final List<AiTool> aiRepairTools = [
           'type': 'string',
           'description':
               '網址，照書源網址規則的寫法：可以是相對書源網址的路徑，可以接 '
-              ',{"method":"POST","body":"..."}；{{key}} 是試抓用的關鍵字。要看書源'
+              ',{"method":"POST","body":"..."}，接 ,{"webView":true} 看網頁的'
+              '程式跑完後的樣子；{{key}} 是試抓用的關鍵字。要看書源'
               '搜尋實際拿到什麼，直接用書源的 searchUrl。',
         },
         'note': _note,
@@ -742,7 +802,7 @@ final List<AiTool> aiRepairTools = [
               '段子、新聞站）？'
               'site_unstable：同一個請求時好時壞（一下回內容、一下逾時、回 429 或'
               ' 5xx，開場的校驗也算），或網站限制請求的頻率（回 429、要你隔一段'
-              '時間再來），或慢到超過校驗的時限；別的網域與版本也一樣？'
+              '時間再來），或少抓一點之後仍慢到超過校驗的時限；別的網域與版本也一樣？'
               'site_broken：網站在、其他頁面正常，書源要用的功能網站自己也做不到'
               '（例如搜什麼都回空的搜尋頁；網站另有做得到的地方，像 API 或別的網址，'
               '就不算）？',
@@ -773,8 +833,10 @@ List<AiMessage> aiRepairOpening({
 const String aiRepairSystemPrompt =
     '你是夜讀的書源修復員：書源壞了，你要查出原因、改好規則，再用試抓證明修好了；'
     '或拿出證據說明修不好。也要判斷書源的類型。\n'
-    '每一輪都要等你回覆，輪數越少越好：互不相依的查詢放在同一次回覆一起呼叫，'
-    '同一個問題的各種寫法（不同網域、www. 或 m.、GET 或 POST、參數、關鍵字）'
+    '每次回覆都呼叫工具：修好用 submit 交出、修不好用 give_up 放棄，這兩個是'
+    '唯一的結束方式。\n'
+    '每一輪都要等你回覆，輪數越少越好：互不相依的查詢放在同一次回覆一起呼叫（已經'
+    '知道網址的搜尋頁、詳情頁、目錄頁、首頁一次 fetch 完），同一個問題的各種寫法（不同網域、www. 或 m.、GET 或 POST、參數、關鍵字）'
     '一次全部送出；要看前一個結果才算得出網址或參數的，才留到下一次。\n\n'
     '$_rules\n$_method';
 
@@ -806,7 +868,7 @@ String aiRepairClipboardPrompt({
 
 String _situation(BookSource source, String checkResult, String probe) =>
     '# 書源\n```json\n'
-    '${const JsonEncoder.withIndent('  ').convert(sourceForAi(source))}\n```\n\n'
+    '${const JsonEncoder.withIndent('  ').convert(sourceForAiShown(source))}\n```\n\n'
     // 改了搜尋規則、發現頁跟著壞，原本要等交件被退才知道（2026-11-12、13
     // 涨姿势三次都是這樣）。
     '${_exploreBorrowsSearch(source) ? '$aiRepairExploreBorrowsSearch\n\n' : ''}'

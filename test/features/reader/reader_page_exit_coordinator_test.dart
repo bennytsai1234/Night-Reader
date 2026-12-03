@@ -1,5 +1,5 @@
-// 離開閱讀器時「加入書架？」的三個選擇：加入書架、直接退出、取消（留在
-// 閱讀器）。
+// 離開閱讀器時「加入書架？」的三個選擇：加入書架、直接退出（再按一次返回
+// 也是）、取消（留在閱讀器）。
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -60,16 +60,20 @@ void main() {
     expect(delegate.calls, ['persist', 'add', 'pop']);
   });
 
-  testWidgets('直接退出：清掉不留的書再離開', (tester) async {
-    final delegate = await leave(tester, () => tester.tap(find.text('直接退出')));
-    expect(delegate.calls, ['persist', 'discard', 'pop']);
+  testWidgets('直接退出或再按一次返回：清掉不留的書再離開', (tester) async {
+    for (final answer in <Future<void> Function()>[
+      () => tester.tap(find.text('直接退出')),
+      () => tester.binding.handlePopRoute(),
+    ]) {
+      final delegate = await leave(tester, answer);
+      expect(delegate.calls, ['persist', 'discard', 'pop']);
+    }
   });
 
-  testWidgets('取消、點框外、返回鍵：留在閱讀器，不加也不清', (tester) async {
+  testWidgets('取消、點框外：留在閱讀器，不加也不清', (tester) async {
     for (final answer in <Future<void> Function()>[
       () => tester.tap(find.text('取消')),
       () => tester.tapAt(const Offset(4, 4)),
-      () => tester.binding.handlePopRoute(),
     ]) {
       final delegate = await leave(tester, answer);
       expect(delegate.calls, ['persist']);
@@ -85,6 +89,10 @@ void main() {
       expect(leaveNow.dx, cancel.dx);
       expect(add.dy, lessThan(leaveNow.dy));
       expect(leaveNow.dy, lessThan(cancel.dy));
+      // 點在框裡按鈕以外的地方（標題）不收起。
+      await tester.tap(find.textContaining('加入書架？'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('加入書架？'), findsOneWidget);
       await tester.tap(find.text('取消'));
     });
   });

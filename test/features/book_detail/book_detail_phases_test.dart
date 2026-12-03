@@ -27,9 +27,13 @@ class _Source extends BookSourceService {
   bool infoFails = false;
   _Toc toc = _Toc.ok;
   int chapterListCalls = 0;
+  int infoCalls = 0;
 
   /// 給了就等它才回目錄（照開始抓時的 [toc]）。
   Completer<void>? tocGate;
+
+  /// 給了就等它才回詳情；回的是照手上的書填上詳情頁簡介的那一份。
+  Completer<void>? infoGate;
 
   @override
   Future<Book> getBookInfo(
@@ -37,8 +41,12 @@ class _Source extends BookSourceService {
     Book book, {
     CancelToken? cancelToken,
   }) async {
+    infoCalls++;
     if (infoFails) throw Exception('連不上');
-    return book;
+    final gate = infoGate;
+    if (gate == null) return book;
+    await gate.future;
+    return book.copyWith()..intro = '詳情頁的簡介';
   }
 
   @override
@@ -117,11 +125,12 @@ class _Switch implements SourceSwitchService {
   }
 
   @override
-  Future<void> commitSwitch(
+  Future<bool> commitSwitch(
     Book oldBook,
     PreparedSourceSwitch prepared, {
     dynamic bookDao,
     dynamic chapterDao,
+    dynamic refresh,
   }) async {
     await db.bookDao.deleteByUrl(oldBook.bookUrl);
     await db.bookDao.upsert(prepared.migratedBook);
@@ -133,6 +142,7 @@ class _Switch implements SourceSwitchService {
         toBookUrl: prepared.migratedBook.bookUrl,
       ),
     );
+    return true;
   }
 
   @override
@@ -256,6 +266,37 @@ void main() {
     if (message == null || message.isEmpty) return (null, false);
     return (message, provider.loginRequired);
   }
+
+  test('fetching the book info keeps what an update check and sync wrote '
+      'meanwhile', () async {
+    await storeSource();
+    // 書架上的書、手機裡還沒有目錄（例如剛還原備份）：詳情向書源重抓資訊。
+    await db.bookDao.upsert(searchResult()..isInBookshelf = true);
+    service.infoGate = Completer<void>();
+    final provider = await open(waitReady: false);
+    await until(() => provider.isLoading);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    // 抓詳情的這段時間，書架的檢查更新寫了章數、同步套用了另一台的進度。
+    final meanwhile = (await db.bookDao.getByUrl(_bookUrl))!
+      ..totalChapterNum = 12
+      ..lastCheckCount = 2
+      ..latestChapterTitle = '第十二章'
+      ..chapterIndex = 5
+      ..durChapterTitle = '第6章';
+    await db.bookDao.upsert(meanwhile);
+    service.infoGate!.complete();
+    await until(() => !provider.isLoading);
+
+    final stored = (await db.bookDao.getByUrl(_bookUrl))!;
+    expect(stored.intro, '詳情頁的簡介');
+    expect(stored.totalChapterNum, 12);
+    expect(stored.lastCheckCount, 2);
+    // 詳情頁沒給最新章節：留著檢查更新剛寫的。
+    expect(stored.latestChapterTitle, '第十二章');
+    expect(stored.chapterIndex, 5);
+    expect(stored.durChapterTitle, '第6章');
+  });
 
   group('書源問題那一列', () {
     test('nothing wrong shows no row', () async {
@@ -511,20 +552,50 @@ void main() {
     });
   });
 
-  group('書源停用之後', () {
+  group('書源不能讀之後', () {
     test('downloading and checking for updates say the source cannot be '
         'read, not the old TOC problem', () async {
       await storeSource(login: true);
       service.toc = _Toc.needsLogin;
       final provider = await open(updates: _Updates(db));
 
-      await storeSource(login: true, enabled: false);
+      await storeSource(login: true, group: paidSourceGroupTag);
       await provider.reloadSource();
       final download = await provider.queueDownloadAll();
-      expect(download.message, '目前來源無法提供正文，請先換源後再試。');
+      expect(download.message, paidSourceHealth.description);
       final update = await provider.checkForUpdates();
       expect(update.success, isFalse);
-      expect(update.message, '檢查更新失敗：找不到可閱讀書源');
+      expect(update.message, '檢查更新失敗：${paidSourceHealth.description}');
+    });
+  });
+
+  // 同 Legado：「啟用」只管搜尋，書籍詳情、目錄、檢查更新照常（從發現頁
+  // 打開停用書源的書、書架上停用書源的書）。
+  group('書源停用了', () {
+    test('the book info and the TOC still load', () async {
+      await storeSource(enabled: false);
+      final provider = await open();
+      expect(provider.totalChapterCount, 3);
+      expect(service.infoCalls, 1);
+      expect(service.chapterListCalls, 1);
+    });
+
+    // 停用只管搜尋：書源狀態照校驗結果寫，不寫成「停用」。
+    test('the source status follows its health, not the switch', () async {
+      await storeSource(enabled: false);
+      final provider = await open();
+      expect(provider.sourceStatusIsHealthy, isTrue);
+      expect(provider.sourceStatusLabel, isNot('停用'));
+      expect(provider.sourceStatusDescription, isNot('書源已停用'));
+    });
+
+    test('checking for updates still runs', () async {
+      await storeSource(enabled: false);
+      final updates = _Updates(db);
+      final provider = await open(updates: updates);
+      final update = await provider.checkForUpdates();
+      expect(update.success, isTrue);
+      expect(updates.checks, 1);
     });
   });
 

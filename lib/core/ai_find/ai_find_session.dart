@@ -105,7 +105,14 @@ class AiFindSession extends ChangeNotifier {
         for (final round in read<List<Object?>>('rounds'))
           AiRepairStep.fromJson(round, kind: AiRepairStepKind.round),
       ])
-      .._resume = AgentCheckpoint.fromJson(read<Map<String, Object?>>('loop'))
+      .._resume = switch (AgentCheckpoint.fromJson(
+        read<Map<String, Object?>>('loop'),
+      )) {
+        // 暫停後換了服務或模型：舊服務專用的思考資料不送給新的（Codex 審查）。
+        final resume when json['serviceLabel'] != serviceLabel =>
+          resume.withoutServiceData(),
+        final resume => resume,
+      }
       .._agentState = read<Map<String, Object?>>('agent');
     return session;
   }
@@ -205,6 +212,10 @@ class AiFindSession extends ChangeNotifier {
   /// 這次找書用了多少 token（服務回報的送出加回覆，含打中快取的）。
   int tokens = 0;
 
+  /// 這次找書的工具輸出累計幾個字：到 [aiFindReadBudget] 就不再讀，請 AI 交出
+  /// （寫進暫停存檔，接著做時照存的值算）。
+  int readChars = 0;
+
   List<AiFindPick> picks = const [];
 
   /// AI 交出時寫的說明。
@@ -262,7 +273,11 @@ class AiFindSession extends ChangeNotifier {
           '$serviceLabel · 深度 ${depth.label}',
           prompt: aiFindPromptVersion,
         )
-        ..full('（迴圈的設定：${AiAgentKnobs.summary}）')
+        ..full(
+          '（迴圈的設定：${AiAgentKnobs.summary}；找書：一則回覆最多 '
+          '$aiFindMaxToolCallsPerReply 個呼叫、同時 $aiFindMaxParallelTools 個、'
+          '讀取上限 $aiFindReadBudget 字）',
+        )
         ..tools(
           const JsonEncoder.withIndent('  ').convert(aiToolsJson(aiFindTools)),
         );
@@ -290,11 +305,13 @@ class AiFindSession extends ChangeNotifier {
     }
     stats = end.stats;
     if (end.kind == AgentEndKind.cancelled && _phase == WorkPhase.pausing) {
-      // 暫停：結果不寫、紀錄不收尾；接著做的是最後存的那一輪開頭。
+      // 暫停：結果不寫；接著做的是最後存的那一輪開頭，另開一段接著寫同
+      // 一個檔，這一段的紀錄放回一般的修剪。
       _phase = WorkPhase.paused;
       log
         ..section('暫停')
-        ..both('暫停了，存的是第 ${stats!.rounds} 輪問完之後的樣子');
+        ..both('暫停了，存的是第 ${stats!.rounds} 輪問完之後的樣子')
+        ..finish();
       _notify();
       return;
     }
@@ -434,6 +451,7 @@ class AiFindSession extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     if (!_cancelToken.isCancelled) _cancelToken.cancel('已關閉');
+    log.finish();
     super.dispose();
   }
 }
@@ -528,12 +546,18 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
           for (final source in sources)
             {'url': source.url, 'name': source.name, 'kind': source.kind.name},
         ],
+      // 舊存檔沒有這欄：當成 0，不讓暫停中的找書作廢。
+      'readChars': s.readChars,
     });
   }
 
   /// 讀回 [checkpoint] 存的工具狀態；[resume] 的對話已經寫進紀錄。
   void restore(Map<String, Object?> json, AgentCheckpoint resume) {
     _logged = resume.messages.length;
+    s.readChars = switch (json['readChars']) {
+      final int chars => chars,
+      _ => 0,
+    };
     for (final item in switch (json['books']) {
       final List<Object?> list => list,
       _ => const <Object?>[],
@@ -601,6 +625,7 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     _exploreSources = null;
     _categories.clear();
     _logged = 0;
+    s.readChars = 0;
     s.log
       ..section('重新開始（第 $attempt 次）')
       ..both('上一次沒跑完：$why；換一段新的對話，從開場重來');
@@ -686,9 +711,20 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
   bool runsAlongside(AiFindCommand command) => command is! AiFindSubmit;
 
   @override
+  int get maxToolCallsPerReply => aiFindMaxToolCallsPerReply;
+
+  @override
+  int get maxParallelTools => aiFindMaxParallelTools;
+
+  @override
   Future<AgentResult> execute(AiFindCommand command) async {
+    // 額度用完就不能再讀：交出照舊，免得進退兩難整次失敗。
+    if (command is! AiFindSubmit && s.readChars >= aiFindReadBudget) {
+      return const AgentToolResult(aiFindReadBudgetSpent);
+    }
+    final AgentResult result;
     try {
-      return switch (command) {
+      result = switch (command) {
         AiFindSearch() => await _search(command),
         AiFindDetail() => await _detail(command),
         AiFindRead() => await _read(command),
@@ -703,8 +739,40 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
           ? (error.message ?? '$error')
           : '$error';
       s.log.both('工具出錯：$message');
-      return AgentToolResult('# 出錯：$message');
+      return _metered(AgentToolResult('# 出錯：$message'));
     }
+    return _metered(result);
+  }
+
+  /// 工具輸出計入累計字數；剩不多時附上提醒，用完時說不能再讀。
+  AgentResult _metered(AgentResult result) {
+    final text = switch (result) {
+      AgentToolResult(:final text) => text,
+      AgentRejected(:final reason) => reason,
+      _ => null,
+    };
+    if (text == null) return result;
+    s.readChars += text.length;
+    final left = aiFindReadBudget - s.readChars;
+    final todo = switch (s.depth) {
+      AiFindDepth.quick => '先挑出最合的幾本再交出',
+      AiFindDepth.normal => '先補齊候選書的詳情再交出',
+      AiFindDepth.deep => '先補齊候選書要看的詳情與末章再交出',
+    };
+    final note = left <= 0
+        ? '\n\n（這次找書的讀取額度用完了；不能再讀，請照已經看過的書交出推薦。）'
+        : left <= aiFindReadWarnLeft
+        ? '\n\n（這次找書的讀取額度還剩約 $left 字；$todo。）'
+        : '';
+    if (note.isEmpty) return result;
+    return switch (result) {
+      AgentToolResult(:final same) => AgentToolResult(
+        '$text$note',
+        same: same ?? text,
+      ),
+      AgentRejected() => AgentRejected('$text$note'),
+      _ => result,
+    };
   }
 
   // ---------- 工具 ----------
@@ -837,9 +905,12 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       return text.isEmpty ? '' : '$label：$text\n';
     }
 
-    final intro = aiFindPlainText(
+    final rawIntro = aiFindPlainText(
       book.customIntro ?? book.intro ?? found.book.intro ?? '',
     );
+    final intro = rawIntro.length <= aiFindDetailIntroLength
+        ? rawIntro
+        : '${rawIntro.substring(0, aiFindDetailIntroLength)}…';
     final text =
         '# ${found.id} 的詳情\n'
         '書名：${book.name.isEmpty ? found.book.name : book.name}\n'
@@ -879,15 +950,26 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     }
     if (chapter.number == chapter.total) found.lastTried = true;
     if (chapter.total == 1) found.readTried = true;
+    // 給 AI 的那一段遮掉秘密，切點落在一段秘密中間時往外延到整段：分段切在
+    // 秘密中間，兩半各自認不出來。位置照原文算。
     final text = chapter.text;
-    final from = command.from.clamp(0, text.length);
-    final to = (from + aiFindReadLength).clamp(0, text.length);
+    final slice = aiRepairSlice(
+      text,
+      command.from.clamp(0, text.length),
+      (command.from.clamp(0, text.length) + aiFindReadLength).clamp(
+        0,
+        text.length,
+      ),
+      _library.secrets,
+    );
+    final from = slice.start;
+    final to = slice.end;
     final next = to < text.length ? '，下一段從 $to 讀' : '，這章讀完了';
     final reply =
         '# ${found.id}《${found.book.name}》第 ${chapter.number}／'
         '${chapter.total} 章${last ? '（最後一章）' : ''} ${chapter.title}'
         '（這章共 ${text.length} 字，'
-        '這是 $from 到 $to$next）\n${text.substring(from, to)}';
+        '這是 $from 到 $to$next）\n${slice.text}';
     s.log.note(_head(reply));
     return AgentToolResult(reply);
   }
@@ -897,9 +979,12 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     final sourceId = command.source;
     if (sourceId == null) {
       _say('看發現頁');
-      final text = sources.isEmpty
-          ? '# 搜尋範圍裡沒有書源有發現頁'
-          : '# 有發現頁的書源\n${[for (final (i, source) in sources.indexed) 's${i + 1}｜${source.name}｜${_kindLabel(source.kind)}'].join('\n')}';
+      final text = _clipText(
+        sources.isEmpty
+            ? '# 搜尋範圍裡沒有書源有發現頁'
+            : '# 有發現頁的書源\n${[for (final (i, source) in sources.indexed) 's${i + 1}｜${source.name}｜${_kindLabel(source.kind)}'].join('\n')}',
+        aiFindExploreLength,
+      );
       s.log.note(_head(text));
       return AgentToolResult(text);
     }
@@ -913,9 +998,12 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
     final category = command.category;
     if (category == null) {
       _say('看發現頁：${source.name}');
-      final text = categories.isEmpty
-          ? '# $sourceId ${source.name} 的發現頁沒有分類'
-          : '# $sourceId ${source.name} 的分類\n${[for (final (i, name) in categories.indexed) '$i｜$name'].join('\n')}';
+      final text = _clipText(
+        categories.isEmpty
+            ? '# $sourceId ${source.name} 的發現頁沒有分類'
+            : '# $sourceId ${source.name} 的分類\n${[for (final (i, name) in categories.indexed) '$i｜$name'].join('\n')}',
+        aiFindExploreLength,
+      );
       s.log.note(_head(text));
       return AgentToolResult(text);
     }
@@ -932,10 +1020,13 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       _cancel,
     );
     final ids = [for (final book in books) _register(book).id];
-    final text = ids.isEmpty
-        ? '# $sourceId ${source.name}「${categories[category]}」第 ${command.page} 頁沒有書'
-        : '# $sourceId ${source.name}「${categories[category]}」第 ${command.page} 頁\n'
-              '${ids.map((id) => _bookLine(_books[id]!)).join('\n')}';
+    final text = _clipText(
+      ids.isEmpty
+          ? '# $sourceId ${source.name}「${categories[category]}」第 ${command.page} 頁沒有書'
+          : '# $sourceId ${source.name}「${categories[category]}」第 ${command.page} 頁\n'
+                '${ids.map((id) => _bookLine(_books[id]!)).join('\n')}',
+      aiFindExploreLength,
+    );
     s.log.note(_head(text));
     return AgentToolResult(text);
   }
@@ -1001,13 +1092,16 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       for (final e in entries)
         if (!e.onShelf) line(e),
     ];
-    final text = [
-      '# 書架（${shelf.length} 本）',
-      if (shelf.isEmpty) '（空的）' else ...shelf,
-      '',
-      '# 已經移出書架、但讀過的（${records.length} 本）',
-      if (records.isEmpty) '（沒有）' else ...records,
-    ].join('\n');
+    final text = _clipText(
+      [
+        '# 書架（${shelf.length} 本）',
+        if (shelf.isEmpty) '（空的）' else ...shelf,
+        '',
+        '# 已經移出書架、但讀過的（${records.length} 本）',
+        if (records.isEmpty) '（沒有）' else ...records,
+      ].join('\n'),
+      aiFindShelfLength,
+    );
     s.log.note(_head(text));
     return AgentToolResult(text);
   }
@@ -1015,6 +1109,8 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
   AgentResult _submit(AiFindSubmit command) {
     _say('交出 ${command.books.length} 本');
     final extra = command.books.length - s.count;
+    // 讀取額度到了就不能再讀：這時放寬深度的檢查，免得 AI 交不出也讀不了。
+    final spent = s.readChars >= aiFindReadBudget;
     final problems = <String>[];
     final seen = <String>{};
     for (final pick in command.books) {
@@ -1027,13 +1123,14 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
         problems.add('${pick.book}：重複了');
         continue;
       }
-      if (s.depth != AiFindDepth.quick && !found.detailTried) {
+      if (!spent && s.depth != AiFindDepth.quick && !found.detailTried) {
         problems.add(
           '${pick.book}《${found.book.name}》：還沒看過詳情（深度 ${s.depth.label}）',
         );
         continue;
       }
-      if (s.depth == AiFindDepth.deep &&
+      if (!spent &&
+          s.depth == AiFindDepth.deep &&
           found.book.bookKind == BookSourceKind.novel) {
         if (!found.readTried) {
           problems.add('${pick.book}《${found.book.name}》：還沒讀過正文（深度 深入）');
@@ -1224,6 +1321,12 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
 
   static String _head(String text) =>
       text.length <= 400 ? text : '${text.substring(0, 400)}…';
+
+  /// 一次工具輸出最多給 [max] 字：一個書源回一大段，不能一次把整次找書的
+  /// 讀取額度吃光。
+  static String _clipText(String text, int max) => text.length <= max
+      ? text
+      : '${text.substring(0, max)}…\n（只給前 $max 字，其他沒放進來）';
 
   /// 這一輪在做的事寫進頁面的副標：同一輪的幾個呼叫用「；」接起來。
   ///

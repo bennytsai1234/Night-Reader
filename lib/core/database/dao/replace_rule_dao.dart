@@ -42,6 +42,17 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
     return into(replaceRules).insert(_toInsertable(rule));
   });
 
+  /// 新增一條規則，排在現有規則最後（最大的順序號加一：中間刪過的空號
+  /// 不會讓它插到舊規則前面先套用），回傳它的 id。
+  Future<int> append(ReplaceRule rule) => transaction(() async {
+    final last = replaceRules.order.max();
+    final row = await (selectOnly(
+      replaceRules,
+    )..addColumns([last])).getSingle();
+    rule.order = (row.read(last) ?? -1) + 1;
+    return insert(rule);
+  });
+
   /// 照每條自己的編號存（匯入、還原、同步）；沒有編號的配新的。
   Future<void> upsertAll(List<ReplaceRule> rules) => transaction(() async {
     await _assignIds(rules);
@@ -152,6 +163,13 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
     await (delete(replaceRules)..where((t) => t.id.equals(current))).go();
   });
 
+  /// 多選一起刪除；被同步換過編號的照新編號（[_current]）。
+  Future<void> deleteManyByIds(Iterable<int> ids) => transaction(() async {
+    final current = [for (final id in ids) await _current(id)];
+    if (current.isEmpty) return;
+    await (delete(replaceRules)..where((t) => t.id.isIn(current))).go();
+  });
+
   Future<List<ReplaceRule>> getEnabled() {
     return (select(replaceRules)
           ..where((t) => t.isEnabled.equals(true))
@@ -185,12 +203,44 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
     );
   });
 
+  /// 多選一起啟用或停用；被同步換過編號的照新編號（[_current]）。
+  Future<void> updateEnabledByIds(Iterable<int> ids, bool enabled) =>
+      transaction(() async {
+        final current = [for (final id in ids) await _current(id)];
+        if (current.isEmpty) return;
+        await (update(replaceRules)..where((t) => t.id.isIn(current))).write(
+          ReplaceRulesCompanion(isEnabled: Value(enabled)),
+        );
+      });
+
   Future<void> updateOrder(int id, int order) => transaction(() async {
     final current = await _current(id);
     await (update(replaceRules)..where((t) => t.id.equals(current))).write(
       ReplaceRulesCompanion(order: Value(order)),
     );
   });
+
+  /// 置頂、置底（同 Legado）：順序號換到現有最小／最大的前後，其他規則的
+  /// 順序不動。被同步換過編號的照新編號（[_current]）。
+  Future<void> moveToTop(int id) => _moveToEdge(id, toTop: true);
+
+  Future<void> moveToBottom(int id) => _moveToEdge(id, toTop: false);
+
+  Future<void> _moveToEdge(int id, {required bool toTop}) =>
+      transaction(() async {
+        final current = await _current(id);
+        final minOrder = replaceRules.order.min();
+        final maxOrder = replaceRules.order.max();
+        final row = await (selectOnly(
+          replaceRules,
+        )..addColumns([minOrder, maxOrder])).getSingle();
+        final min = row.read(minOrder);
+        final max = row.read(maxOrder);
+        if (min == null || max == null) return;
+        await (update(replaceRules)..where((t) => t.id.equals(current))).write(
+          ReplaceRulesCompanion(order: Value(toTop ? min - 1 : max + 1)),
+        );
+      });
 
   Future<List<ReplaceRule>> _getEnabledScoped({
     required String name,

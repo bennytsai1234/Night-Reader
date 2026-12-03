@@ -26,7 +26,7 @@ void main() {
   test(
     'a cover request with no User-Agent sends the reader\'s default',
     () async {
-      final client = IOClient(sourceHttpClient());
+      final client = IOClient(sourceHttpClient(allowLocalNetwork: true));
       final sent = (await client.get(Uri.parse('$baseUrl/cover.jpg'))).body;
       client.close();
       expect(sent, AppInterceptor.desktopUserAgent);
@@ -34,7 +34,7 @@ void main() {
   );
 
   test('a request that names its own User-Agent keeps it', () async {
-    final client = IOClient(sourceHttpClient());
+    final client = IOClient(sourceHttpClient(allowLocalNetwork: true));
     final sent = (await client.get(
       Uri.parse('$baseUrl/cover.jpg'),
       headers: {'User-Agent': 'MyReader/1.0'},

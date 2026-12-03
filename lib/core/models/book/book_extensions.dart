@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:night_reader/core/config/app_config.dart';
 import 'package:night_reader/core/constant/book_type.dart';
+import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/engine/book/book_help.dart';
@@ -48,8 +49,12 @@ extension BookExtensions on BookBase {
     if (customCoverLocalPath != null && customCoverLocalPath!.isNotEmpty) {
       return 'local://$customCoverLocalPath';
     }
-    if (customCoverUrl != null && customCoverUrl!.isNotEmpty) {
-      return customCoverUrl;
+    // 從相簿選的封面網址是選的那台手機的檔（`file://`）：只用上面存好的
+    // 那份。同步、還原到另一台時那台讀不到，改用書源的封面；網址照留，
+    // 同步時原樣送回，不蓋掉選的那台。
+    if (customCoverUrl case final url?
+        when url.isNotEmpty && !url.startsWith('file://')) {
+      return url;
     }
     if (coverLocalPath != null && coverLocalPath!.isNotEmpty) {
       return 'local://$coverLocalPath';
@@ -98,6 +103,8 @@ extension BookExtensions on BookBase {
       type: type,
       variable: variable,
       wordCount: wordCount,
+      infoHtml: infoHtml,
+      tocHtml: tocHtml,
     );
   }
 
@@ -111,6 +118,9 @@ extension BookExtensions on BookBase {
   }
 
   bool getReSegment() => readConfig?.reSegment ?? false;
+
+  /// 這本書的目錄反轉了沒（「反轉目錄」，[BookTocReverser]）。
+  bool getReverseToc() => readConfig?.reverseToc ?? false;
 }
 
 /// Book 位元運算擴展
@@ -120,7 +130,7 @@ extension BookBitwiseExtension on BookBase {
   void removeType(int typeMask) => type &= ~typeMask;
 
   bool hasGroup(int groupIdMask) {
-    if (groupIdMask <= 0) return true;
+    if (!BookGroup.isUserGroupId(groupIdMask)) return true;
     return (group & groupIdMask) != 0;
   }
 

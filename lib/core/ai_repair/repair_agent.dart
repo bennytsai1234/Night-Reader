@@ -5,6 +5,8 @@ import 'package:night_reader/core/models/source/book_source.dart';
 
 import 'agent_loop.dart';
 import 'ai_chat_client.dart';
+import 'ai_create_prompt.dart';
+import 'ai_repair_header.dart';
 import 'ai_repair_log.dart';
 import 'ai_repair_prompt.dart';
 import 'ai_repair_session.dart';
@@ -22,7 +24,8 @@ abstract interface class RepairAgentHost {
   bool get stopped;
 
   /// 帶著這次修復的取消做 [work]；停下時正在等的那件事以取消結束，當成
-  /// null。
+  /// null。做完先重讀秘密（[work] 可能寫了新的 Cookie、登入標頭或變數），
+  /// 結果寫進紀錄時已經遮得到。
   Future<T?> guard<T>(Future<T> Function(CancelToken cancelToken) work);
 
   /// 修復頁上加一步。
@@ -47,8 +50,9 @@ abstract interface class RepairAgentHost {
   /// 送給 AI、寫進紀錄的文字遮掉秘密。
   String redact(String text);
 
-  /// 重讀這個書源的秘密：工具可能寫了新的 Cookie 或變數。
-  Future<void> refreshSecrets();
+  /// 現在要遮的秘密：讀頁、找字截短前先遮（[redact] 用的同一份；在背景
+  /// worker 裡截的由 [guard] 帶過去）。
+  Set<String> get secrets;
 
   /// 校驗 AI 交出的書源，通過才存進去；沒通過時傳回要回給 AI 的校驗結果，
   /// 修好、存不進去或停下時是 null。
@@ -71,9 +75,11 @@ SourceProbeReport withPageIds(RepairPages pages, SourceProbeReport probe) =>
       timedOut: probe.timedOut,
       contentUsable: probe.contentUsable,
       unjoinedNextPage: probe.unjoinedNextPage,
+      contentAmount: probe.contentAmount,
     );
 
-/// AI 修一個書源這件事（[AgentTask]）：開場是書源、校驗結果與試抓，指令是
+/// AI 修一個書源這件事（[AgentTask]）：開場是書源、校驗結果與試抓（從空白
+/// 建立時是空白的書源、網站檢查與貼的那一頁，[aiCreateOpening]），指令是
 /// [AiRepairCommand]，交出與放棄由這裡驗收。工具的結果寫進紀錄、遮掉秘密
 /// 後交給迴圈接進對話。
 final class RepairAgent implements AgentTask<AiRepairCommand> {
@@ -129,6 +135,9 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
 
   BookSource get _original => _job.original;
 
+  /// 從空白建立書源（[AiRepairJob.create]），不是修一個壞掉的。
+  bool get _creating => _job.create != null;
+
   /// 不連網站的指令做完：步驟的副標與紀錄。
   void _local(AiRepairStep step, String title, String reply) {
     _host.finish(step, title);
@@ -155,14 +164,26 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
   String redact(String text) => _host.redact(text);
 
   @override
-  List<AiMessage> opening() => aiRepairOpening(
-    source: _original,
-    checkResult: _checkResult,
-    probe: _openingProbe,
-    mixedAnswers: _openingMixed ??= _answers.record(
+  List<AiMessage> opening() {
+    final mixed = _openingMixed ??= _answers.record(
       '$_checkResult\n${_firstProbe.requests.join('\n')}',
-    ),
-  );
+    );
+    if (_job.create case final request?) {
+      return aiCreateOpening(
+        source: _original,
+        request: request,
+        siteCheck: _checkResult,
+        page: _openingProbe,
+        mixedAnswers: mixed,
+      );
+    }
+    return aiRepairOpening(
+      source: _original,
+      checkResult: _checkResult,
+      probe: _openingProbe,
+      mixedAnswers: mixed,
+    );
+  }
 
   @override
   void restart(int attempt, String why) {
@@ -243,6 +264,13 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
   @override
   bool runsAlongside(AiRepairCommand command) => false;
 
+  /// 修書源一則回覆的呼叫數與同時執行數照舊，不設限。
+  @override
+  int get maxToolCallsPerReply => 0;
+
+  @override
+  int get maxParallelTools => 0;
+
   @override
   AgentParse<AiRepairCommand> parse(AiToolCall call) {
     final read = readAiRepairCall(call);
@@ -276,8 +304,11 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
   /// 說哪裡不對）。
   (Map<String, dynamic>, BookSource)? _candidateOf(AiChange change) {
     if (aiChangeProblem(change) != null) return null;
-    final json = applyAiChange(_current, change);
-    final candidate = candidateOrNull(_original, json);
+    final json = restoreAiRepairHeader(
+      _original.header,
+      applyAiChange(_current, change),
+    );
+    final candidate = candidateOrNull(_original, json, creating: _creating);
     return candidate == null ? null : (json, candidate);
   }
 
@@ -303,9 +334,8 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
 
   @override
   Future<AgentResult> execute(AiRepairCommand command) async {
+    // 秘密在跑書源的程式之後、寫紀錄之前就重讀了（[RepairAgentHost.guard]）。
     final result = await _run(command);
-    // 工具跑完、結果接進對話之前重讀秘密：這一步可能寫了新的 Cookie 或變數。
-    await _host.refreshSecrets();
     return switch (result) {
       // 比「結果與前幾次相同」照工具本身的結果，不算後面附的這段。
       AgentToolResult(:final text, :final same) => AgentToolResult(
@@ -334,7 +364,9 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
       case AiFetch(:final url):
         step.detail = '看網頁 $url…';
         _host.notify();
-        final base = candidateOrNull(_original, _current) ?? _original;
+        final base =
+            candidateOrNull(_original, _current, creating: _creating) ??
+            _original;
         final watch = Stopwatch()..start();
         final page = await _host.guard(
           (cancelToken) => _fetchPage(base, url, cancelToken),
@@ -354,7 +386,13 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
         final found = _pages[page];
         final reply = found == null
             ? _noPage(page)
-            : await readRepairPage(found, from: from, length: length, raw: raw);
+            : await readRepairPage(
+                found,
+                from: from,
+                length: length,
+                raw: raw,
+                secrets: _host.secrets,
+              );
         // 讀頁在別的 isolate 做，回來前按了暫停或結束：步驟已經收成失敗，
         // 不再蓋回去（同解析頁、跑程式）。
         if (_host.stopped) return _cancelled;
@@ -364,7 +402,12 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
         final found = _pages[page];
         final reply = found == null
             ? _noPage(page)
-            : await findInRepairPage(found, query, from: from);
+            : await findInRepairPage(
+                found,
+                query,
+                from: from,
+                secrets: _host.secrets,
+              );
         if (_host.stopped) return _cancelled;
         _local(step, '在頁 $page 找「$query」', reply);
         return _answer(reply);
@@ -376,7 +419,9 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
         }
         final BookSource source;
         if (change == null) {
-          source = candidateOrNull(_original, _current) ?? _original;
+          source =
+              candidateOrNull(_original, _current, creating: _creating) ??
+              _original;
         } else {
           final parsed = _candidateOf(change);
           if (parsed == null) {
@@ -396,7 +441,9 @@ final class RepairAgent implements AgentTask<AiRepairCommand> {
         _local(step, '解析頁 $page（$stage）', reply);
         return _answer(reply);
       case AiJs(:final code):
-        final source = candidateOrNull(_original, _current) ?? _original;
+        final source =
+            candidateOrNull(_original, _current, creating: _creating) ??
+            _original;
         final pages = {
           for (final match in RegExp(r'page\(\s*(\d+)\s*\)').allMatches(code))
             if (_pages[int.parse(match.group(1)!)] case final page?)

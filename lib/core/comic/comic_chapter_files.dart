@@ -3,10 +3,12 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:archive/archive_io.dart';
+import 'package:archive/archive.dart' show ZipDirectory, ZipFileHeader;
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart';
 
+import '../diagnostics/app_log_service.dart';
+import '../storage/bounded_zip_archive.dart';
 import '../utils/illustration_markers.dart';
 
 /// 一章漫畫裡的一張圖。
@@ -107,7 +109,7 @@ final class _FileStamp {
 /// 檔案的大小或修改時間和打開時不同、或這張沒記到位置（加密、其他壓縮
 /// 方式）時，照整個 ZIP 解析讀。
 final class ComicChapterContents {
-  ComicChapterContents._(this.path, this.pages, this._archive);
+  ComicChapterContents._(this.path, this.pages, this._archive, this._limits);
 
   /// 這一章的資料夾或 CBZ。
   final String path;
@@ -117,6 +119,9 @@ final class ComicChapterContents {
 
   /// CBZ 打開時的檔案狀態與每張圖的位置；資料夾是 null。
   final ({_FileStamp stamp, Map<String, ComicArchiveEntry> entries})? _archive;
+
+  /// 這一話解壓縮的上限（#693）。
+  final ArchiveLimit _limits;
 
   /// 讀出 [name] 這張圖；章節或這張圖不見了時是 null。
   Future<Uint8List?> read(String name) async {
@@ -128,13 +133,28 @@ final class ComicChapterContents {
     final entry = archive?.entries[name];
     final file = File(path);
     if (entry == null || await _FileStamp.ofAsync(file) != archive!.stamp) {
-      return Isolate.run(() => ComicChapterFiles._readArchivePage(path, name));
+      return Isolate.run(
+        () => ComicChapterFiles._readArchivePage(path, name, limits: _limits),
+      );
     }
     if (entry.deflated) {
       final path = this.path;
-      return Isolate.run(() => _inflateEntry(path, entry));
+      return Isolate.run(() => _inflateEntry(path, name, entry, _limits));
     }
-    return _readRange(file, entry.offset, entry.compressedSize);
+    if (entry.compressedSize > _limits.maxEntryBytes) {
+      throw ArchiveLimitException(
+        '壓縮檔裡的「$name」解開後超過 '
+        '${archiveSizeLabel(_limits.maxEntryBytes)} 上限',
+      );
+    }
+    final bytes = await _readRange(file, entry.offset, entry.compressedSize);
+    if (bytes != null && bytes.length > _limits.maxEntryBytes) {
+      throw ArchiveLimitException(
+        '壓縮檔裡的「$name」解開後超過 '
+        '${archiveSizeLabel(_limits.maxEntryBytes)} 上限',
+      );
+    }
+    return bytes;
   }
 
   static Future<Uint8List?> _readRange(
@@ -158,7 +178,19 @@ final class ComicChapterContents {
   }
 
   /// 在另一個 isolate 裡讀出 Deflate 壓縮的那一段並解開。
-  static Uint8List? _inflateEntry(String path, ComicArchiveEntry entry) {
+  static Uint8List? _inflateEntry(
+    String path,
+    String name,
+    ComicArchiveEntry entry,
+    ArchiveLimit limits,
+  ) {
+    if (entry.compressedSize > limits.maxEntryBytes ||
+        entry.size > limits.maxEntryBytes) {
+      throw ArchiveLimitException(
+        '壓縮檔裡的「$name」解開後超過 '
+        '${archiveSizeLabel(limits.maxEntryBytes)} 上限',
+      );
+    }
     final RandomAccessFile handle;
     try {
       handle = File(path).openSync();
@@ -173,7 +205,13 @@ final class ComicChapterContents {
       handle.closeSync();
     }
     if (raw.length != entry.compressedSize) return null;
-    final bytes = Inflate(raw, uncompressedSize: entry.size).getBytes();
+    if (raw.length > limits.maxEntryBytes) {
+      throw ArchiveLimitException(
+        '壓縮檔裡的「$name」解開後超過 '
+        '${archiveSizeLabel(limits.maxEntryBytes)} 上限',
+      );
+    }
+    final bytes = inflateBounded(raw, limit: limits, name: name);
     return bytes.length == entry.size ? bytes : null;
   }
 }
@@ -214,35 +252,53 @@ abstract final class ComicChapterFiles {
   /// 之後讀圖（[ComicChapterContents.read]）直接讀那一段。CBZ 有
   /// [comicInfoName] 記著每張的寬高時直接用，否則讀每張圖的檔頭。資料夾或
   /// 檔案不存在時丟出 [FileSystemException]，ZIP 壞掉時丟出
-  /// [FormatException]；不是 ZIP 的檔讀不到任何圖，回傳沒有圖的一章。
-  static Future<ComicChapterContents> open(String path) =>
-      Isolate.run(() => _openSync(path));
+  /// [FormatException]，解開後超過 [limits] 丟出
+  /// [ArchiveLimitException]；不是 ZIP 的檔讀不到任何圖，回傳沒有圖的一章。
+  static Future<ComicChapterContents> open(
+    String path, {
+    ArchiveLimit limits = ArchiveLimits.comic,
+  }) => Isolate.run(() => _openSync(path, limits));
 
-  static ComicChapterContents _openSync(String path) {
+  static ComicChapterContents _openSync(String path, ArchiveLimit limits) {
     if (!isArchive(path)) {
-      return ComicChapterContents._(path, _directoryPages(path), null);
+      return ComicChapterContents._(path, _directoryPages(path), null, limits);
     }
     final stamp = _FileStamp.of(File(path));
-    final (pages, entries) = _archiveIndex(path);
+    final (pages, entries) = _archiveIndex(path, limits);
     return ComicChapterContents._(
       path,
       pages,
       stamp == null ? null : (stamp: stamp, entries: entries),
+      limits,
     );
   }
 
   /// 讀出 [path] 這一章的 [name] 這張圖，給已經在背景 isolate 裡的呼叫端；
   /// 章節或這張圖不見了時是 null。閱讀器用 [open]。
-  static Uint8List? readPageSync(String path, String name) {
-    if (isArchive(path)) return _readArchivePage(path, name);
+  ///
+  /// [budget] 傳同一個時，好幾張圖的解開量會一起算（算章指紋用）。
+  static Uint8List? readPageSync(
+    String path,
+    String name, {
+    ArchiveLimit limits = ArchiveLimits.comic,
+    ArchiveReadBudget? budget,
+  }) {
+    if (isArchive(path)) {
+      return _readArchivePage(path, name, limits: limits, budget: budget);
+    }
     final file = File(p.join(path, name));
     return file.existsSync() ? file.readAsBytesSync() : null;
   }
 
   /// 這一章依序的每一張圖與寬高，給已經在背景 isolate 裡的呼叫端（規則同
   /// [open]）。
-  static List<ComicPage> listPagesSync(String path) =>
-      isArchive(path) ? _archivePages(path) : _directoryPages(path);
+  static List<ComicPage> listPagesSync(
+    String path, {
+    ArchiveLimit limits = ArchiveLimits.comic,
+    ArchiveReadBudget? budget,
+  }) => isArchive(path)
+      ? _archivePages(path, limits, budget)
+      : _directoryPages(path);
 
   static List<ComicPage> _directoryPages(String path) {
     final dir = Directory(path);
@@ -261,17 +317,22 @@ abstract final class ComicChapterFiles {
     ];
   }
 
-  static List<ComicPage> _archivePages(String path) => _archiveIndex(path).$1;
+  static List<ComicPage> _archivePages(
+    String path,
+    ArchiveLimit limits,
+    ArchiveReadBudget? budget,
+  ) => _archiveIndex(path, limits, budget).$1;
 
   /// CBZ 依序的每一張圖，以及每張圖的資料在檔案裡的哪一段（讀不了那一段的
   /// 不列：加密的、不是「不壓縮」或 Deflate 的）。
   static (List<ComicPage>, Map<String, ComicArchiveEntry>) _archiveIndex(
     String path,
-  ) => _withArchive(path, (archive, directory) {
-    final images = <ArchiveFile>[
+    ArchiveLimit limits, [
+    ArchiveReadBudget? budget,
+  ]) => _withArchive(path, limits, budget, (archive) {
+    final images = <BoundedZipEntry>[
       for (final file in archive.files)
-        if (file.isFile &&
-            !_isHidden(file.name) &&
+        if (!_isHidden(file.name) &&
             _isImageFile(file.name, () => _archiveHeadOf(file)))
           file,
     ]..sort((a, b) => compareNatural(a.name, b.name));
@@ -285,11 +346,11 @@ abstract final class ComicChapterFiles {
     ];
     return (
       pages,
-      _entriesOf(path, directory, {for (final f in images) f.name}),
+      _entriesOf(path, archive.directory, {for (final f in images) f.name}),
     );
   });
 
-  /// [names] 每一張的資料在 [path] 裡的位置。同名的照 [ZipDecoder] 用第一個；
+  /// [names] 每一張的資料在 [path] 裡的位置。同名的用第一個；
   /// 資料從項目開頭的固定 30 位元組、檔名與附加欄位之後開始，後兩者的長度
   /// 要讀項目開頭才知道（目錄裡記的附加欄位可能和項目開頭的不同）。
   static Map<String, ComicArchiveEntry> _entriesOf(
@@ -339,48 +400,54 @@ abstract final class ComicChapterFiles {
     return entries;
   }
 
-  /// 沒記寬高的那張讀出來量，量完就放掉：archive 讀過的內容會留在項目
-  /// 裡，不放掉的話列一話就把整話的圖都留在記憶體。
-  static ({int width, int height})? _measureAndFree(ArchiveFile file) {
-    try {
-      return _sizeOfBytes(file.readBytes());
-    } finally {
-      file.clear();
-    }
-  }
+  /// 沒記寬高的那張讀出來量，量完就放掉。
+  static ({int width, int height})? _measureAndFree(BoundedZipEntry file) =>
+      _sizeOfBytes(file.read());
 
-  static Uint8List? _readArchivePage(String path, String name) {
+  static Uint8List? _readArchivePage(
+    String path,
+    String name, {
+    ArchiveLimit limits = ArchiveLimits.comic,
+    ArchiveReadBudget? budget,
+  }) {
     if (!File(path).existsSync()) return null;
-    return _withArchive(path, (archive, _) => archive.find(name)?.readBytes());
+    return _withArchive(path, limits, budget, (archive) => archive.read(name));
   }
 
   static T _withArchive<T>(
     String path,
-    T Function(Archive archive, ZipDirectory directory) action,
+    ArchiveLimit limits,
+    ArchiveReadBudget? budget,
+    T Function(BoundedZipArchive archive) action,
   ) {
     if (!File(path).existsSync()) {
       throw FileSystemException('章節檔不存在', path);
     }
-    final input = InputFileStream(path);
+    final archive = BoundedZipArchive.open(
+      path,
+      limits: limits,
+      budget: budget,
+    );
     try {
-      final decoder = ZipDecoder();
-      final archive = decoder.decodeStream(input);
-      return action(archive, decoder.directory);
-    } on ArchiveException catch (error) {
-      throw FormatException('不是 ZIP 檔：$error', path);
+      archive
+        ..checkExpansion()
+        ..checkDeclaredSize();
+      return action(archive);
+    } on ArchiveLimitException catch (error) {
+      AppLog.e('漫畫章節解壓縮超過上限: $error', error: error);
+      rethrow;
     } finally {
-      input.closeSync();
+      archive.close();
     }
   }
 
   /// CBZ 裡 [comicInfoName] 記的每張寬高，依圖的順序；沒有這個檔，或沒記
   /// 齊 [count] 張時是 null（照圖的檔頭重讀，不混用）。
   static List<({int width, int height})>? _recordedSizes(
-    Archive archive,
+    BoundedZipArchive archive,
     int count,
   ) {
-    final info = archive.find(comicInfoName);
-    final bytes = info?.readBytes();
+    final bytes = archive.read(comicInfoName);
     if (bytes == null) return null;
     final XmlDocument document;
     try {
@@ -416,13 +483,53 @@ abstract final class ComicChapterFiles {
       name.split('/').any((part) => part.startsWith('.')) ||
       name.startsWith('__MACOSX/');
 
+  /// 手機上的檔 [path] 是不是一張圖：照副檔名，沒有副檔名時看檔頭（同
+  /// 列圖時的認法，匯入本地漫畫找章節用）。
+  static bool isImagePath(String path) =>
+      _isImageFile(p.basename(path), () => _headOf(File(path)));
+
   static bool _isImageFile(String name, Uint8List? Function() head) {
     if (p.basename(name).startsWith('.')) return false;
     final extension = p.extension(name).toLowerCase();
     if (imageExtensions.contains(extension)) return true;
     if (extension.isNotEmpty) return false;
     final bytes = head();
-    return bytes != null && ImageSize.ofBytes(bytes) != null;
+    return bytes != null &&
+        (_hasImageMagic(bytes) || ImageSize.ofBytes(bytes) != null);
+  }
+
+  /// 檔頭是常見圖檔格式的記號（同 Mihon 的 `ImageUtil.findImageType`）：JPEG
+  /// 的寬高常在 EXIF 之後、讀進來的這幾十個位元組裡沒有，只看記號。
+  static const List<String> _imageBrands = [
+    'avif',
+    'avis',
+    'heic',
+    'heix',
+    'mif1',
+    'msf1',
+  ];
+
+  static bool _hasImageMagic(Uint8List b) {
+    bool starts(List<int> magic, [int at = 0]) {
+      if (b.length < at + magic.length) return false;
+      for (var i = 0; i < magic.length; i++) {
+        if (b[at + i] != magic[i]) return false;
+      }
+      return true;
+    }
+
+    return starts(const [0xFF, 0xD8, 0xFF]) || // JPEG
+        starts(const [0x89, 0x50, 0x4E, 0x47]) || // PNG
+        starts(const [0x47, 0x49, 0x46, 0x38]) || // GIF
+        (starts(const [0x52, 0x49, 0x46, 0x46]) &&
+            starts(const [0x57, 0x45, 0x42, 0x50], 8)) || // WebP
+        starts(const [0x42, 0x4D]) || // BMP
+        (starts(const [0x66, 0x74, 0x79, 0x70], 4) &&
+            _imageBrands.any(
+              (brand) => starts(brand.codeUnits, 8),
+            )) || // AVIF、HEIF
+        starts(const [0xFF, 0x0A]) || // JPEG XL
+        starts(const [0x00, 0x00, 0x00, 0x0C, 0x4A, 0x58, 0x4C, 0x20]);
   }
 
   static const int _sniffBytes = 64;
@@ -439,9 +546,8 @@ abstract final class ComicChapterFiles {
     }
   }
 
-  static Uint8List? _archiveHeadOf(ArchiveFile file) {
-    final bytes = file.readBytes();
-    if (bytes == null) return null;
+  static Uint8List? _archiveHeadOf(BoundedZipEntry file) {
+    final bytes = file.read();
     return bytes.length <= _sniffBytes
         ? bytes
         : Uint8List.sublistView(bytes, 0, _sniffBytes);

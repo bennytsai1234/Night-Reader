@@ -8,11 +8,14 @@ import 'package:path/path.dart' as p;
 import 'package:night_reader/core/network/interceptors/app_interceptor.dart';
 import 'package:night_reader/core/network/interceptors/cloudflare_interceptor.dart';
 import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
-import 'package:night_reader/core/network/source_tls.dart';
+import 'package:night_reader/core/network/local_network.dart';
+import 'package:night_reader/core/network/source_proxy.dart';
 import 'package:night_reader/core/utils/network_utils.dart';
 
 /// 書源的連線（[dio]：Cookie、轉址、Cloudflare 攔截器，憑證不驗，見
-/// [sourceHttpClient]），和夜讀自己的服務用的連線（[appDio]）。
+/// [sourceHttpClient]），和夜讀自己的服務用的連線（[appDio]）。[dio] 的請求
+/// 照它的 [SourceNetPolicy] 擋本機與區域網路，沒有書源的請求一律擋；使用者
+/// 自己操作的請求帶 [SourceNetPolicy.anyNetwork]（ADR 0089）。
 class NetworkService {
   static final NetworkService _instance = NetworkService._internal();
   factory NetworkService() => _instance;
@@ -60,13 +63,35 @@ class NetworkService {
         connectTimeout: const Duration(seconds: 15),
         receiveTimeout: const Duration(seconds: 15),
       ),
-    )..httpClientAdapter = sourceHttpClientAdapter();
+    )..httpClientAdapter = SourceProxyAdapter();
 
-    // 最先：中文網域換成 punycode，Cookie 與後面的攔截器看到的是送出的網址。
+    // 最先：中文網域換成 punycode，Cookie 與後面的攔截器看到的是送出的網址；
+    // 記下請求屬於哪個書源（能不能連區域網路），轉址與重送照它。
     _dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (options, handler) {
           options.path = NetworkUtils.toRequestUrl(options.path);
+          SourceNetPolicy.stamp(options);
+          // AI 試跑時規則讀過登入資料，就不能連原本沒用到的網站（ADR
+          // 0054）。轉址的下一站是網站給的，不擋：登入資料在轉到別的網站
+          // 時已經拿掉（AppInterceptor）。
+          if (!options.extra.containsKey(
+            AppInterceptor.manualRedirectCountKey,
+          )) {
+            try {
+              SourceNetPolicy.of(options)
+                  .checkCredentialLeak(options.uri.toString());
+            } on CredentialLeakBlockedException catch (error) {
+              handler.reject(
+                DioException(
+                  requestOptions: options,
+                  error: error,
+                  message: error.message,
+                ),
+              );
+              return;
+            }
+          }
           AppInterceptor.rememberSourceCookie(options);
           handler.next(options);
         },

@@ -1,20 +1,33 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/constant/book_type.dart';
+import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/database/dao/highlight_dao.dart';
+import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/local_book_fingerprint.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/engine/book/book_help.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
+import 'package:night_reader/core/storage/book_illustration_storage.dart';
+import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/book/chapter_alignment.dart';
+import 'package:night_reader/core/models/reading/bookmark.dart';
+import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/local_book/epub_parser.dart';
 import 'package:night_reader/core/local_book/local_book_formats.dart';
 import 'package:night_reader/core/local_book/txt_parser.dart';
@@ -55,20 +68,39 @@ class LocalBookService {
   static String filePathOf(Book book) =>
       book.bookUrl.replaceFirst('local://', '');
 
+  /// 讀原檔進記憶體之前先看大小：超過 [TxtParser.maxFileBytes] 的檔不讀，
+  /// 只讓這一本失敗。
+  static Future<void> _ensureFits(String path, {String? message}) async {
+    if (await File(path).length() > TxtParser.maxFileBytes) {
+      AppLog.w('本地書原檔超過上限：$path');
+      throw ResourceLimitException(message ?? TxtParser.tooLargeMessage);
+    }
+  }
+
   /// 把 [path] 的本地書加進書架，傳回書架上的那本；解析不了傳回 null。
   ///
   /// 先算原檔指紋（[fingerprint] 給了就不再算）：書架上已經有同一個檔
   /// （指紋相同，檔名不同也算）就傳回那本，不再加一次。否則複製進本地書
   /// 資料夾、解析、連同章節寫進資料庫。[name]、[author] 給了就用它們（同步
   /// 本地書從雲端下載的照另一台的書名）。
+  ///
+  /// 給了 [askUpdate]：書架上已經有同名、同格式、內容不同的本地書（多半是
+  /// 連載下載的新版）時先問它；傳回 true 就更新那本（[_updateOriginal]），
+  /// 不另加一本。夜讀照原檔指紋認書，分不出新檔是不是舊檔的新版，只能照
+  /// 書名猜，所以由讀者決定。
   Future<Book?> addToShelf(
     String path, {
     required BookDao bookDao,
     required ChapterDao chapterDao,
+    ReaderChapterContentDao? contentDao,
     String? fingerprint,
     String? name,
     String? author,
+    String? charset,
+    Future<bool> Function(Book existing)? askUpdate,
   }) async {
+    await recoverOnce(bookDao);
+    await _ensureFits(path);
     final print = fingerprint ?? await localBookFingerprint(path);
     // 這一版以前匯入的書先補上指紋，才認得出是不是同一本。
     await fillLocalBookFingerprints(bookDao);
@@ -88,14 +120,38 @@ class LocalBookService {
           ) ??
           same.first;
     }
+    if (askUpdate != null) {
+      final existing = await _sameNamedShelfBook(path, bookDao);
+      // 開著的書不換檔：閱讀器還拿著舊的章節範圍，關掉時也會把舊位置寫回去。
+      if (existing != null && BooksInUse.bookUrls.contains(existing.bookUrl)) {
+        throw LocalBookContentException('《${existing.name}》正開著，關掉後再加入一次');
+      }
+      if (existing != null && await askUpdate(existing)) {
+        return _updateOriginal(
+          existing,
+          path,
+          print,
+          bookDao: bookDao,
+          chapterDao: chapterDao,
+          contentDao: contentDao,
+        );
+      }
+    }
 
-    final storedPath = await storeInLibrary(path, bookDao: bookDao);
+    final (path: storedPath, :created) = await storeInLibrary(
+      path,
+      bookDao: bookDao,
+    );
     final existing = await bookDao.getByUrl('local://$storedPath');
     if (existing != null && existing.isInBookshelf) return existing;
     try {
-      final result = await importBook(storedPath);
+      final result = await importBook(
+        storedPath,
+        pickedName: p.basenameWithoutExtension(path),
+        charset: charset,
+      );
       if (result == null) {
-        await _discardUnusedCopy(storedPath, existing == null);
+        await _discardUnusedCopy(storedPath, created);
         return null;
       }
       final book = result.book
@@ -122,8 +178,314 @@ class LocalBookService {
       return book;
     } catch (e) {
       AppLog.e('匯入本地書籍失敗: $e', error: e);
-      await _discardUnusedCopy(storedPath, existing == null);
+      await _discardUnusedCopy(storedPath, created);
       rethrow;
+    }
+  }
+
+  /// 書架上和 [path] 同名、同格式的本地書：書名照匯入時的取法（TXT 從檔名
+  /// 拆，EPUB 是書裡寫的書名）。不只一本時分不出是哪一本，當成沒有（照舊
+  /// 另加一本）。
+  Future<Book?> _sameNamedShelfBook(String path, BookDao bookDao) async {
+    final extension = localBookExtensionFromPath(path);
+    final fileName = p.basenameWithoutExtension(path);
+    final name = extension == 'epub'
+        ? await EpubParser.readTitle(path) ?? fileName
+        : nameAndAuthorFromFileName(fileName).name;
+    final same = [
+      for (final book in await bookDao.getInBookshelf())
+        if (book.isLocal &&
+            book.name == name &&
+            localBookExtensionFromPath(book.bookUrl) == extension)
+          book,
+    ];
+    return same.length == 1 ? same.single : null;
+  }
+
+  /// 測試用：更新原檔做到 [step]（`prepared` 新檔與轉好的資料都準備好、
+  /// `swapped` 檔案換好、`committed` 資料庫寫好）時呼叫，丟出
+  /// [LocalBookUpdateInterrupted] 模擬 App 在那一步被關掉。
+  @visibleForTesting
+  static Future<void> Function(String step)? debugUpdateStep;
+
+  /// 測試用：開書時 TXT 在背景重新分章算好、還沒寫回之前呼叫，模擬這段
+  /// 時間裡使用者把書移出書架或換了原檔（[ensureTxtChapters]）。
+  @visibleForTesting
+  static Future<void> Function()? debugTxtResplitDone;
+
+  /// 換原檔時跟著換的、EPUB 轉好的資料（在這本書的資料夾裡）。
+  static const _epubAssets = [
+    'epub-text.txt',
+    'epub-chapters.json',
+    BookIllustrationStorage.folderName,
+  ];
+
+  /// 讀者選了更新 [existing]：原檔換成 [path]，照新檔重新分章（同 Legado
+  /// 再匯入同一個檔），書名、作者、分組與讀者改過的資訊不動。閱讀進度照
+  /// 章名對到新目錄的同一章（序號會因為前面多了章而變），對不到時照比例
+  /// 估、從章首讀；書籤與標註本來就照章名對。舊檔讀過的正文清掉。指紋換成
+  /// 新檔的：「同步本地書」照它傳新檔、刪雲端的舊檔。
+  ///
+  /// 新檔（`原檔.new`）與 EPUB 轉好的資料（書的資料夾裡的 `.update/`）先在
+  /// 旁邊準備齊全，記下這次換檔（`原檔.update.json`），再一次換上、寫資料庫。
+  /// 中途失敗就退回舊檔；App 在中途被關掉的，下次照資料庫裡的指紋收尾或
+  /// 退回（[recoverInterruptedUpdates]）。
+  Future<Book?> _updateOriginal(
+    Book existing,
+    String path,
+    String fingerprint, {
+    required BookDao bookDao,
+    required ChapterDao chapterDao,
+    ReaderChapterContentDao? contentDao,
+  }) async {
+    await _ensureFits(path);
+    final target = filePathOf(existing);
+    final isEpub = localBookExtensionFromPath(target) == 'epub';
+    final assets = isEpub ? p.dirname(await epubTextPath(existing)) : null;
+    final journal = File(_journalPathOf(target));
+    var committed = false;
+    // 換好的 TXT 目錄：資料庫寫好、舊檔收掉之後才記下分章版本。
+    List<BookChapter>? txtChapters;
+    final ({List<BookChapter> chapters, String charset}) parsed;
+    ({Uint8List bytes, String extension})? cover;
+    try {
+      await _removeQuietly('$target.new');
+      if (assets != null) await _removeQuietly(p.join(assets, _stagingName));
+      await File(path).copy('$target.new');
+      if (isEpub) {
+        final info = await EpubParser.convert(
+          '$target.new',
+          p.join(assets!, _stagingName, 'epub-text.txt'),
+        );
+        parsed = (
+          chapters: _chapters(existing, info.chapters),
+          charset: 'utf-8',
+        );
+        if (info.cover case final bytes?) {
+          cover = (bytes: bytes, extension: info.coverExtension ?? '');
+        }
+      } else {
+        final split = await _splitTxt(
+          File('$target.new'),
+          charset: await _keptCharset(existing, target),
+        );
+        parsed = (
+          chapters: _chapters(existing, _txtRanges(split.chapters)),
+          charset: split.charset,
+        );
+        for (final (i, chapter) in split.chapters.indexed) {
+          parsed.chapters[i].isVolume = chapter['isVolume'] == true;
+        }
+      }
+      if (parsed.chapters.isEmpty) throw LocalBookContentException('分不出章節');
+      await journal.writeAsString(
+        jsonEncode({
+          'bookUrl': existing.bookUrl,
+          'fingerprint': fingerprint,
+          'assets': ?assets,
+        }),
+        flush: true,
+      );
+      await debugUpdateStep?.call('prepared');
+      // 讀章時開著的舊檔要先關掉，Windows 上才換得掉。
+      await closeOpenFile();
+      await _swapIn(target, assets);
+      await debugUpdateStep?.call('swapped');
+
+      final current = await bookDao.getByUrl(existing.bookUrl) ?? existing;
+      final oldChapters = await chapterDao.getByBook(existing.bookUrl);
+      final chapters = parsed.chapters;
+      final oldTitle =
+          current.durChapterTitle ??
+          oldChapters
+              .where((c) => c.index == current.chapterIndex)
+              .firstOrNull
+              ?.title;
+      final found = alignChapter(
+        oldIndex: current.chapterIndex,
+        oldTitle: oldTitle,
+        oldTotalCount: oldChapters.length,
+        newChapters: chapters,
+      );
+      final index = found.index.clamp(0, chapters.length - 1);
+      // 指紋和目錄在同一個交易裡寫：中途被關掉時，下次照資料庫裡的指紋
+      // 判斷這次換檔算不算數（[recoverInterruptedUpdates]）。
+      await bookDao.transaction(() async {
+        await bookDao.writeFields(
+          current,
+          BooksCompanion(
+            fileFingerprint: Value(fingerprint),
+            charset: Value(parsed.charset),
+            chapterIndex: Value(index),
+            durChapterTitle: Value(chapters[index].title),
+            charOffset: Value(found.matched ? current.charOffset : 0),
+            visualOffsetPx: const Value(0.0),
+            // 錨點綁的是舊檔的正文與章節序號，換了檔不再適用。
+            readerAnchorJson: const Value(null),
+            totalChapterNum: Value(chapters.length),
+          ),
+        );
+        await chapterDao.replaceByBook(existing.bookUrl, chapters);
+        await contentDao?.deleteByBook(existing.origin, existing.bookUrl);
+      });
+      committed = true;
+      if (!isEpub) txtChapters = chapters;
+      await debugUpdateStep?.call('committed');
+    } on LocalBookUpdateInterrupted {
+      rethrow;
+    } catch (_) {
+      if (!committed) {
+        await closeOpenFile();
+        await _rollBack(target, assets);
+        await _removeQuietly(journal.path);
+        rethrow;
+      }
+    }
+    await _finish(target, assets);
+    await _removeQuietly(journal.path);
+    if (txtChapters != null) await _recordTxtChapters(existing, txtChapters);
+    if (cover != null) {
+      await BookCoverStorageService().storeEmbeddedCover(
+        existing,
+        cover.bytes,
+        extension: cover.extension,
+      );
+    }
+    return bookDao.getByUrl(existing.bookUrl);
+  }
+
+  /// 更新 TXT 時用的編碼：讀者手動改過（書上記的和舊檔自動偵測的不同）就
+  /// 照讀者改的讀新檔；沒改過時照新檔自動偵測，新版換了編碼也讀得對。
+  Future<String?> _keptCharset(Book book, String original) async {
+    final stored = book.charset;
+    if (stored == null || !await File(original).exists()) return null;
+    final detected = await compute(_detectEncodingHead, original);
+    return detected.toLowerCase() == stored.toLowerCase() ? null : stored;
+  }
+
+  /// EPUB 轉好的新資料在書的資料夾裡的暫存處。
+  static const _stagingName = '.update';
+
+  static String _journalPathOf(String target) => '$target.update.json';
+
+  /// 換上準備好的新檔與轉好的資料，舊的改名成 `.old` 留著。
+  static Future<void> _swapIn(String target, String? assets) async {
+    if (await _existsAnything(target)) await _renameAny(target, '$target.old');
+    await File('$target.new').rename(target);
+    if (assets == null) return;
+    for (final name in _epubAssets) {
+      final live = p.join(assets, name);
+      final staged = p.join(assets, _stagingName, name);
+      if (await _existsAnything(live)) await _renameAny(live, '$live.old');
+      if (await _existsAnything(staged)) await _renameAny(staged, live);
+    }
+  }
+
+  /// 這次換檔不算數：放回 `.old` 留著的舊檔與舊資料，丟掉準備好的新的。
+  static Future<void> _rollBack(String target, String? assets) async {
+    if (await _existsAnything('$target.old')) {
+      await _removeQuietly(target);
+      await _renameAny('$target.old', target);
+    }
+    await _removeQuietly('$target.new');
+    if (assets == null) return;
+    for (final name in _epubAssets) {
+      final live = p.join(assets, name);
+      if (!await _existsAnything('$live.old')) continue;
+      await _removeQuietly(live);
+      await _renameAny('$live.old', live);
+    }
+    await _removeQuietly(p.join(assets, _stagingName));
+  }
+
+  /// 這次換檔算數：刪掉留著的舊檔、舊資料與暫存處。
+  static Future<void> _finish(String target, String? assets) async {
+    await _removeQuietly('$target.old');
+    await _removeQuietly('$target.new');
+    if (assets == null) return;
+    for (final name in _epubAssets) {
+      await _removeQuietly(p.join(assets, '$name.old'));
+    }
+    await _removeQuietly(p.join(assets, _stagingName));
+  }
+
+  static Future<void> _renameAny(String from, String to) async {
+    if (await FileSystemEntity.isDirectory(from)) {
+      await Directory(from).rename(to);
+    } else {
+      await File(from).rename(to);
+    }
+  }
+
+  static Future<void> _removeQuietly(String path) async {
+    try {
+      if (await FileSystemEntity.isDirectory(path)) {
+        await Directory(path).delete(recursive: true);
+      } else if (await File(path).exists()) {
+        await File(path).delete();
+      }
+    } on FileSystemException catch (error) {
+      AppLog.w('刪除更新原檔留下的檔案失敗：$error');
+    }
+  }
+
+  static Future<void>? _recovery;
+  static bool _recovered = false;
+
+  /// 這次開 App 第一次讀本地書之前跑一次 [recoverInterruptedUpdates]；還在
+  /// 跑時再呼叫都等同一次，跑完之後直接回來。
+  static Future<void> recoverOnce(BookDao bookDao) async {
+    if (_recovered) return;
+    await (_recovery ??= recoverInterruptedUpdates(bookDao));
+    _recovered = true;
+  }
+
+  /// 測試用：當成這次已經收過（每項測試的資料夾都是新的，沒有沒做完的
+  /// 更新）。收尾要讀真的檔案系統，元件測試（`testWidgets`）裡等不到它，
+  /// 讀本地書、同步本地書就卡住；前一項測試留下的那一次也不能沿用。
+  /// 只記一個旗標、不先做好一個 Future：元件測試在自己的假時鐘裡跑，等
+  /// 測試開始前做好的 Future，後續會排到沒人推進的假時鐘，一樣卡住。
+  @visibleForTesting
+  static void markRecoveredForTesting() => _recovered = true;
+
+  /// 更新原檔（[_updateOriginal]）做到一半 App 被關掉時留下的：照資料庫裡
+  /// 這本書的指紋決定，已經是新檔的就收尾（刪掉舊檔），還不是就退回舊檔。
+  static Future<void> recoverInterruptedUpdates(BookDao bookDao) async {
+    final dir = await AppStoragePaths.localBooksDir();
+    if (!await dir.exists()) return;
+    final journals = [
+      await for (final entity in dir.list())
+        if (entity is File && entity.path.endsWith('.update.json')) entity,
+    ];
+    for (final journal in journals) {
+      final target = journal.path.substring(
+        0,
+        journal.path.length - '.update.json'.length,
+      );
+      try {
+        String? bookUrl;
+        String? fingerprint;
+        String? assets;
+        try {
+          final json = jsonDecode(await journal.readAsString());
+          if (json is Map) {
+            bookUrl = json['bookUrl'] as String?;
+            fingerprint = json['fingerprint'] as String?;
+            assets = json['assets'] as String?;
+          }
+        } on FormatException {
+          // 紀錄沒寫完：資料庫一定還沒寫，退回。
+        }
+        final book = bookUrl == null ? null : await bookDao.getByUrl(bookUrl);
+        if (fingerprint != null && book?.fileFingerprint == fingerprint) {
+          await _finish(target, assets);
+        } else {
+          await _rollBack(target, assets);
+        }
+        await _removeQuietly(journal.path);
+      } catch (error, stackTrace) {
+        AppLog.e('復原沒做完的本地書更新失敗', error: error, stackTrace: stackTrace);
+      }
     }
   }
 
@@ -160,11 +522,15 @@ class LocalBookService {
     required BookDao bookDao,
     required ChapterDao chapterDao,
   }) async {
-    final source = await storeInLibrary(path, bookDao: bookDao);
+    // 只刪這次複製出來的：同名同內容的檔已經在本地書資料夾時直接用那份，
+    // 它可能是書架上另一本書的原檔。
+    final (path: source, created: sourceCreated) = await storeInLibrary(
+      path,
+      bookDao: bookDao,
+    );
     if (!await File(source).exists()) {
       throw FileSystemException('原檔不見了，無法放回書架', path);
     }
-    final sourceCreated = !p.equals(source, path);
     final prepared = <_PreparedMove>[];
     final createdFiles = <String>[];
     final createdDirs = <Directory>[];
@@ -342,8 +708,8 @@ class LocalBookService {
   }
 
   /// 匯入失敗時，沒有任何書指著的那份複本刪掉，不留在本地書資料夾。
-  static Future<void> _discardUnusedCopy(String path, bool unused) async {
-    if (!unused) return;
+  static Future<void> _discardUnusedCopy(String path, bool created) async {
+    if (!created) return;
     try {
       await File(path).delete();
     } on FileSystemException catch (e) {
@@ -351,13 +717,19 @@ class LocalBookService {
     }
   }
 
-  /// 把 [path] 複製進 App 自己的本地書資料夾，回傳複製後的路徑。
+  /// 把 [path] 複製進 App 自己的本地書資料夾，回傳複製後的路徑，以及是不是
+  /// 這次才複製出來的（[created]；失敗時只能刪這種）。
   ///
   /// 選檔器與分享給的檔案在暫存區，系統清暫存後書就打不開。同名同內容的
   /// 檔案視為同一本、不再複製；同名不同內容的另取「書名 (2)」。
-  Future<String> storeInLibrary(String path, {required BookDao bookDao}) async {
+  Future<({String path, bool created})> storeInLibrary(
+    String path, {
+    required BookDao bookDao,
+  }) async {
     final dir = await AppStoragePaths.localBooksDir(ensureExists: true);
-    if (p.equals(p.dirname(path), dir.path)) return path;
+    if (p.equals(p.dirname(path), dir.path)) {
+      return (path: path, created: false);
+    }
 
     final source = File(path);
     final name = p.basenameWithoutExtension(path);
@@ -367,9 +739,11 @@ class LocalBookService {
       if (!await target.exists()) {
         if (await _shelfBookAt(target.path, bookDao)) continue;
         await source.copy(target.path);
-        return target.path;
+        return (path: target.path, created: true);
       }
-      if (await _sameContent(source, target)) return target.path;
+      if (await _sameContent(source, target)) {
+        return (path: target.path, created: false);
+      }
     }
   }
 
@@ -427,20 +801,28 @@ class LocalBookService {
 
   /// [book]（EPUB）現在轉好的文字的章節範圍。轉法改過（[EpubParser.textVersion]
   /// 不同）或轉好的文字不見了就先重轉；不是 EPUB、原檔不在或重轉失敗時
-  /// 回傳 null。閱讀器開書時拿它對資料庫裡的章節（ADR 0050）。
-  Future<List<({String title, int start, int end})>?> currentEpubChapters(
-    Book book,
-  ) async {
+  /// 回傳 null。拿它對資料庫裡的章節（[syncEpubChapters]，ADR 0050）。
+  Future<List<LocalChapterRange>?> currentEpubChapters(Book book) async {
+    await _recoverBeforeReading();
     final path = filePathOf(book);
     if (localBookExtensionFromPath(path) != 'epub') return null;
     final textPath = await epubTextPath(book);
     if (await File(textPath).exists()) {
+      if (await File(textPath).length() > TxtParser.maxFileBytes) {
+        AppLog.w('EPUB 轉好的文字超過上限，這次不重新分章：$textPath');
+        return null;
+      }
       // 讀檔與解析整份範圍在背景做，開書時不佔主執行緒。
       final ranges = await Isolate.run(() => EpubParser.readChapters(textPath));
       if (ranges != null) return ranges;
     }
     if (!await File(path).exists()) return null;
     try {
+      // 原檔超過上限（這一版以前匯入的）：不讀進記憶體重轉，照原本的目錄開。
+      if (await File(path).length() > TxtParser.maxFileBytes) {
+        AppLog.w('EPUB 原檔超過上限，這次不重新轉檔：$path');
+        return null;
+      }
       // 讀章時開著的舊文字檔要先關掉，Windows 上才換得掉。
       await closeOpenFile();
       return (await EpubParser.convert(path, textPath)).chapters;
@@ -449,16 +831,18 @@ class LocalBookService {
     }
   }
 
-  /// [book] 的章節（資料庫裡的）對上 [ranges]：章名與位元組範圍都一樣。
+  /// [book] 的章節（資料庫裡的）對上 [ranges]：章名、位元組範圍與是不是分卷
+  /// 都一樣。
   static bool chaptersMatch(
     List<BookChapter> chapters,
-    List<({String title, int start, int end})> ranges,
+    List<LocalChapterRange> ranges,
   ) {
     if (chapters.length != ranges.length) return false;
     for (var i = 0; i < ranges.length; i += 1) {
       if (chapters[i].title != ranges[i].title ||
           chapters[i].start != ranges[i].start ||
-          chapters[i].end != ranges[i].end) {
+          chapters[i].end != ranges[i].end ||
+          chapters[i].isVolume != ranges[i].isVolume) {
         return false;
       }
     }
@@ -466,48 +850,695 @@ class LocalBookService {
   }
 
   /// [ranges] 換成存進資料庫的章節。
-  List<BookChapter> chaptersOf(
-    Book book,
-    List<({String title, int start, int end})> ranges,
-  ) => _chapters(book, ranges);
+  List<BookChapter> chaptersOf(Book book, List<LocalChapterRange> ranges) =>
+      _chapters(book, ranges);
 
-  /// 解析本地書籍並回傳 Book + chapters（不做持久化）
-  Future<LocalBookImportResult?> importBook(String path) async {
+  /// 本地 EPUB 轉法改過（例如開始留插圖，ADR 0050；標出分卷）或轉好的文字
+  /// 不見了時重轉（[currentEpubChapters]），資料庫裡的目錄 [chapters] 對不上
+  /// 新的章節範圍就換掉，存著的舊正文清掉。每章的字不變；章數變了（多了
+  /// 只有卷名的分卷）時閱讀進度照章名對到新目錄的同一章，和目錄一起寫回
+  /// 去。閱讀器開書與匯出全書前都先跑這一次。
+  ///
+  /// 回傳現在的目錄；換過時 `replaced` 是換掉的舊目錄（閱讀器拿來把開書的
+  /// 位置對過去），沒換時是 null。不是 EPUB 時照原樣回傳；讀不到檔案時丟出
+  /// [FileSystemException]。
+  Future<({List<BookChapter> chapters, List<BookChapter>? replaced})>
+  syncEpubChapters(
+    Book book,
+    List<BookChapter> chapters, {
+    required BookDao bookDao,
+    required ChapterDao chapterDao,
+    ReaderChapterContentDao? contentDao,
+  }) async {
+    final ranges = await currentEpubChapters(book);
+    if (ranges == null || chaptersMatch(chapters, ranges)) {
+      return (chapters: chapters, replaced: null);
+    }
+    final refreshed = _chapters(book, ranges);
+    if (refreshed.isEmpty) return (chapters: chapters, replaced: null);
+    final int index;
+    if (chapters.isEmpty) {
+      index = book.chapterIndex.clamp(0, refreshed.length - 1);
+    } else {
+      final old = book.chapterIndex.clamp(0, chapters.length - 1);
+      index = alignChapterIndex(
+        oldIndex: old,
+        oldTitle: chapters[old].title,
+        oldTotalCount: chapters.length,
+        newChapters: refreshed,
+      );
+    }
+    await bookDao.transaction(() async {
+      await chapterDao.replaceByBook(book.bookUrl, refreshed);
+      if (index != book.chapterIndex || refreshed.length != chapters.length) {
+        await bookDao.writeFields(
+          book,
+          BooksCompanion(
+            chapterIndex: Value(index),
+            durChapterTitle: Value(refreshed[index].title),
+            totalChapterNum: Value(refreshed.length),
+          ),
+        );
+      }
+    });
+    book
+      ..chapterIndex = index
+      ..durChapterTitle = refreshed[index].title
+      ..totalChapterNum = refreshed.length;
+    await contentDao?.deleteByBook(book.origin, book.bookUrl);
+    return (chapters: refreshed, replaced: chapters);
+  }
+
+  /// 解析本地書籍並回傳 Book + chapters（不做持久化）。書名與作者從
+  /// [pickedName]（使用者選的檔名，不含副檔名；沒給時用 [path] 的）拆，見
+  /// [_localBook]。[charset] 是另一台同步來的編碼（只有 TXT 用得到），沒給時
+  /// 照偵測。
+  Future<LocalBookImportResult?> importBook(
+    String path, {
+    String? pickedName,
+    String? charset,
+  }) async {
     final file = File(path);
     if (!await file.exists()) return null;
+    await _ensureFits(path);
 
     final ext = localBookExtensionFromPath(path);
     if (!isSupportedLocalBookExtension(ext)) {
       throw UnsupportedError('不支援的本地格式: $ext');
     }
-    return ext == 'epub' ? _importEpub(path) : _importTxt(file);
+    return ext == 'epub'
+        ? _importEpub(path, pickedName)
+        : _importTxt(file, pickedName, charset);
   }
 
-  Future<LocalBookImportResult> _importTxt(File file) async {
-    final result = await compute((File f) async {
-      final parser = TxtParser(f);
-      return await parser.splitChapters();
-    }, file);
-    final book = _localBook(file.path)..charset = result.charset;
-    return LocalBookImportResult(
-      book: book,
-      chapters: _chapters(book, [
-        for (final (i, chapter) in result.chapters.indexed)
-          (
-            title: chapter['title'] as String? ?? '第 $i 章',
-            start: chapter['start'] as int,
-            end: chapter['end'] as int,
-          ),
-      ]),
+  Future<LocalBookImportResult> _importTxt(
+    File file,
+    String? pickedName,
+    String? charset,
+  ) async {
+    final result = await _splitTxt(file, charset: charset);
+    final book = _localBook(file.path, pickedName)
+      ..charset = result.charset
+      ..intro = result.intro
+      ..totalChapterNum = result.chapters.length;
+    final chapters = _chapters(book, _txtRanges(result.chapters));
+    await _recordTxtChapters(book, chapters);
+    return LocalBookImportResult(book: book, chapters: chapters);
+  }
+
+  static List<LocalChapterRange> _txtRanges(
+    List<Map<String, dynamic>> chapters,
+  ) => [
+    for (final (i, chapter) in chapters.indexed)
+      (
+        title: chapter['title'] as String? ?? '第 $i 章',
+        start: chapter['start'] as int,
+        end: chapter['end'] as int,
+        isVolume: chapter['isVolume'] == true,
+      ),
+  ];
+
+  /// 在背景 isolate 解碼 [file] 並分章；[charset] 是讀者手動指定、或另一台
+  /// 同步來的編碼，沒給時照偵測。給了就照它解，只寫 UTF-16 時先照檔案 BOM
+  /// 換成大端或小端（章節切片沒有 BOM）。
+  Future<TxtSplitResult> _splitTxt(File file, {String? charset}) {
+    return compute((({File file, String? charset}) args) async {
+      if (args.charset == null) {
+        return await TxtParser(args.file).splitChapters();
+      }
+      await _ensureFits(args.file.path);
+      final bytes = await args.file.readAsBytes();
+      return TxtParser.splitBytes(
+        bytes,
+        charset: EncodingDetect.resolveCharset(bytes, args.charset!),
+      );
+    }, (file: file, charset: charset));
+  }
+
+  /// 讀者在「更多」手動把這本 TXT 的編碼換成 [charset]：照新編碼重新解碼、
+  /// 重新分章，目錄整份換掉（[_replaceTxtChapters]）。閱讀進度、書籤與標註
+  /// 照原本在檔案裡的位元組位置對到新的目錄與章內位置，留在同一章；正文
+  /// 換了，錨點（閱讀位置綁定的舊原文）不再適用，一起清掉。
+  ///
+  /// 原檔不存在、不是 TXT、書不在資料庫裡或分不出章時回傳 null，資料庫與
+  /// 原檔都不動。解不開時往外丟錯，呼叫端提示。
+  Future<Book?> changeCharset(
+    Book book,
+    String charset, {
+    required BookDao bookDao,
+    required ChapterDao chapterDao,
+    BookmarkDao? bookmarkDao,
+    HighlightDao? highlightDao,
+    ReaderChapterContentDao? contentDao,
+  }) async {
+    final path = filePathOf(book);
+    if (localBookExtensionFromPath(path) != 'txt') return null;
+    final file = File(path);
+    if (!await file.exists()) return null;
+    await _ensureFits(
+      path,
+      message:
+          '檔案太大（超過 ${TxtParser.maxFileBytes ~/ (1024 * 1024)} MiB），'
+          '沒有更換編碼',
+    );
+    final current = await bookDao.getByUrl(book.bookUrl);
+    if (current == null) return null;
+
+    final bytes = await file.readAsBytes();
+    final charsetName = EncodingDetect.resolveCharset(bytes, charset);
+    final parsed = await _splitTxt(file, charset: charsetName);
+    if (parsed.chapters.isEmpty) return null;
+
+    final chapters = _chapters(current, _txtRanges(parsed.chapters));
+
+    final oldChapters = await chapterDao.getByBook(current.bookUrl);
+    final oldCharset = current.charset ?? EncodingDetect.getEncode(bytes);
+    final oldLengths = <int, int>{};
+
+    ({int index, int charOffset}) mapPosition(int oldIndex, int oldOffset) {
+      if (oldChapters.isEmpty) {
+        return (index: oldIndex.clamp(0, chapters.length - 1), charOffset: 0);
+      }
+      return _positionByBytes(
+        oldSpans: _spansOf(oldChapters),
+        newSpans: _spansOf(chapters),
+        oldIndex: oldIndex,
+        oldOffset: oldOffset,
+        oldLength: (i) => oldLengths.putIfAbsent(
+          i,
+          () => _chapterCharLength(bytes, oldChapters[i], oldCharset),
+        ),
+        newLength: (i) => _chapterCharLength(bytes, chapters[i], charsetName),
+      );
+    }
+
+    await _replaceTxtChapters(
+      current,
+      oldChapters: oldChapters,
+      chapters: chapters,
+      charset: charsetName,
+      intro: parsed.intro,
+      mapPosition: mapPosition,
+      readNow: true,
+      bookDao: bookDao,
+      chapterDao: chapterDao,
+      bookmarkDao: bookmarkDao,
+      highlightDao: highlightDao,
+      contentDao: contentDao,
+    );
+    await _recordTxtChapters(current, chapters);
+    return bookDao.getByUrl(current.bookUrl);
+  }
+
+  /// 這本 TXT 的目錄換成 [chapters]（同一個原檔重新分章：改編碼、分章規則
+  /// 改了）。閱讀進度、書籤與標註照 [mapPosition] 從舊目錄 [oldChapters] 對到
+  /// 新目錄，錨點清掉，編碼與「前言」當成的簡介跟著換，存著的正文清掉，都在
+  /// 同一個交易裡。[readNow] 是讀者自己要換的（改編碼），位置移動的時間記成
+  /// 現在、書排到書架前面；不是的（分章規則改了）不動時間，不當成讀者讀了、
+  /// 也不當成比另一台新的進度。
+  ///
+  /// 給了 [unchanged] 時在交易裡先問它：這本書在算新目錄的這段時間被移出
+  /// 書架、換了原檔或編碼、目錄被別處換過，就什麼都不寫，回傳 false。
+  Future<bool> _replaceTxtChapters(
+    Book current, {
+    required List<BookChapter> oldChapters,
+    required List<BookChapter> chapters,
+    required String charset,
+    required String? intro,
+    required ({int index, int charOffset}) Function(int index, int charOffset)
+    mapPosition,
+    required bool readNow,
+    required BookDao bookDao,
+    required ChapterDao chapterDao,
+    BookmarkDao? bookmarkDao,
+    HighlightDao? highlightDao,
+    ReaderChapterContentDao? contentDao,
+    Future<bool> Function()? unchanged,
+  }) async {
+    final oldBookmarks =
+        await bookmarkDao?.watchByBook(current.name, current.author).first ??
+        const <Bookmark>[];
+    final oldHighlights =
+        await highlightDao?.watchByBook(current.name, current.author).first ??
+        const <Highlight>[];
+
+    final progress = mapPosition(current.chapterIndex, current.charOffset);
+    // 書籤與標註記的是顯示的章名（可能套過繁簡轉換與標題規則），用照章名
+    // 找章的同一套對回舊目錄；對不到的（別的書留下的）不動。
+    final movedBookmarks = <Bookmark>[];
+    for (final item in oldBookmarks) {
+      final found = alignChapter(
+        oldIndex: item.chapterIndex,
+        oldTitle: item.chapterTitle,
+        oldTotalCount: 0,
+        newChapters: oldChapters,
+      );
+      if (!found.matched) continue;
+      final mapped = mapPosition(found.index, item.charOffset);
+      movedBookmarks.add(
+        Bookmark(
+          id: item.id,
+          bookName: item.bookName,
+          bookAuthor: item.bookAuthor,
+          chapterIndex: mapped.index,
+          chapterTitle: chapters[mapped.index].title,
+          charOffset: mapped.charOffset,
+          excerpt: item.excerpt,
+        ),
+      );
+    }
+    final movedHighlights = <Highlight>[];
+    for (final item in oldHighlights) {
+      final found = alignChapter(
+        oldIndex: item.chapterIndex,
+        oldTitle: item.chapterTitle,
+        oldTotalCount: 0,
+        newChapters: oldChapters,
+      );
+      if (!found.matched) continue;
+      final mapped = mapPosition(found.index, item.charOffset);
+      movedHighlights.add(
+        Highlight(
+          id: item.id,
+          bookName: item.bookName,
+          bookAuthor: item.bookAuthor,
+          chapterIndex: mapped.index,
+          chapterTitle: chapters[mapped.index].title,
+          charOffset: mapped.charOffset,
+          quote: item.quote,
+          color: item.color,
+          style: item.style,
+          note: item.note,
+        ),
+      );
+    }
+
+    return bookDao.transaction(() async {
+      if (unchanged != null && !await unchanged()) return false;
+      await bookDao.writeFields(
+        current,
+        BooksCompanion(
+          charset: Value(charset),
+          // 「前言」當成的簡介是照舊目錄（舊編碼）解的，跟著換。
+          intro: Value(intro),
+          chapterIndex: Value(progress.index),
+          durChapterTitle: Value(chapters[progress.index].title),
+          charOffset: Value(progress.charOffset),
+          visualOffsetPx: const Value(0.0),
+          readerAnchorJson: const Value(null),
+          durChapterTime: readNow
+              ? Value(DateTime.now().millisecondsSinceEpoch)
+              : const Value.absent(),
+          totalChapterNum: Value(chapters.length),
+        ),
+      );
+      await chapterDao.replaceByBook(current.bookUrl, chapters);
+      // 章節網址是「書網址#序號」，換目錄後還是同一組鍵：照舊目錄（舊編碼）
+      // 讀過的正文要一起清掉，不然閱讀器、匯出與備份都會拿到舊的那份。
+      await contentDao?.deleteByBook(current.origin, current.bookUrl);
+      if (movedBookmarks.isNotEmpty) {
+        await bookmarkDao!.upsertAll(movedBookmarks);
+      }
+      if (movedHighlights.isNotEmpty) {
+        await highlightDao!.upsertAll(movedHighlights);
+      }
+      return true;
+    });
+  }
+
+  /// 這次 App 執行期間對過分章版本的 TXT（[ensureTxtChapters]）：還在對的
+  /// 與對好的都在這裡，同一本書同時只對一次。
+  final Map<String, Future<_TxtCheck>> _txtChecks = {};
+
+  /// [_txtChecks] 裡已經對好的書。
+  final Set<String> _txtChecked = {};
+
+  /// 測試用：忘掉這次對過的分章版本。每項測試的書與資料庫都是新的，前一項
+  /// 留下的結果不能沿用；元件測試裡等前一項做好的 Future 也等不到。
+  @visibleForTesting
+  void forgetTxtChapterChecks() {
+    for (final pending in _txtChecks.values) {
+      pending.ignore();
+    }
+    _txtChecks.clear();
+    _txtChecked.clear();
+  }
+
+  /// 這次 App 執行期間 [book]（TXT）的目錄已經照現在的分章規則對過了
+  /// （[ensureTxtChapters] 做完）。之後拿到的位置都是現在目錄的座標。
+  bool txtChaptersChecked(Book book) => _txtChecked.contains(book.bookUrl);
+
+  /// TXT 記分章版本（[TxtParser.tocVersion]）與章節範圍的檔，在這本書的
+  /// 資料夾裡，移出書架時跟著封面一起刪掉。
+  static Future<String> txtChaptersPath(Book book) async {
+    final dir = await AppStoragePaths.bookAssetDir(
+      BookCoverStorageService.bookStorageKey(book),
+    );
+    return p.join(dir.path, 'txt-chapters.json');
+  }
+
+  /// [book]（TXT）的目錄寫進資料庫時呼叫：記下這份目錄是照現在的分章規則
+  /// 切的，這次對過的結果作廢。分不出章（[chapters] 是空的）時不記。
+  Future<void> _recordTxtChapters(Book book, List<BookChapter> chapters) async {
+    _txtChecks.remove(book.bookUrl)?.ignore();
+    _txtChecked.remove(book.bookUrl);
+    await _writeTxtChapterRanges(book, chapters);
+  }
+
+  /// 把 [chapters] 的範圍記進 [txtChaptersPath]；寫不成只記日誌，下次開書再
+  /// 對一次。
+  static Future<void> _writeTxtChapterRanges(
+    Book book,
+    List<BookChapter> chapters,
+  ) async {
+    if (chapters.isEmpty) return;
+    try {
+      final path = await txtChaptersPath(book);
+      final ranges = _rangesOf(chapters);
+      await Isolate.run(
+        () => writeChapterRanges(path, TxtParser.tocVersion, ranges),
+      );
+    } catch (error) {
+      AppLog.w('記下 TXT 分章版本失敗：$error');
+    }
+  }
+
+  static List<LocalChapterRange> _rangesOf(List<BookChapter> chapters) => [
+    for (final chapter in chapters)
+      (
+        title: chapter.title,
+        start: chapter.start ?? 0,
+        end: chapter.end ?? 0,
+        isVolume: chapter.isVolume,
+      ),
+  ];
+
+  /// 資料庫裡 [book]（TXT）的目錄 [chapters] 是不是照現在的分章規則切的：
+  /// 只讀記下的檔比對，不重新分章（那留給開書時的 [ensureTxtChapters]）。
+  /// 不是 TXT、原檔不在或沒有目錄時沒有東西可以重新分章，當成是。
+  Future<bool> txtChaptersCurrent(Book book, List<BookChapter> chapters) async {
+    final path = filePathOf(book);
+    if (localBookExtensionFromPath(path) != 'txt') return true;
+    if (chapters.isEmpty || txtChaptersChecked(book)) return true;
+    if (!await File(path).exists()) return true;
+    final ranges = await _readTxtChapterRanges(await txtChaptersPath(book));
+    return ranges != null && chaptersMatch(chapters, ranges);
+  }
+
+  static Future<List<LocalChapterRange>?> _readTxtChapterRanges(String path) =>
+      Isolate.run(() => readChapterRanges(path, TxtParser.tocVersion));
+
+  /// 開書與匯出全書前呼叫：[book]（本地 TXT）是舊版分章規則切的（記下的
+  /// 版本不對、沒記，或記下的範圍和資料庫的目錄不一樣），就照現在的規則
+  /// 與同一個編碼重新分章；切出來和資料庫一樣只記下版本，不一樣就換掉目錄
+  /// （[_replaceTxtChapters]）：閱讀進度、書籤與標註照原本在檔案裡的位元組
+  /// 位置對到新目錄的同一個地方，存著的正文清掉。不是讀者讀了，位置移動的
+  /// 時間不動。換了目錄時記憶體裡的 [book] 跟著換成新的進度、編碼與章數。
+  ///
+  /// 同一本書同時只對一次，對好的結果這次 App 執行期間留著，再呼叫直接拿
+  /// 結果；對好之後才來的不再改 [book]（拿到的已經是新的）。回傳現在的
+  /// 目錄；換過時 `remap` 把舊目錄的位置換成新目錄的（閱讀器拿它換算開書前
+  /// 拿到的位置）。不是 TXT、原檔不在或資料庫沒有這本書的目錄時照原樣回傳，
+  /// 不丟錯。沒給的書籤、標註與正文的資料表照已註冊的用。
+  Future<({List<BookChapter> chapters, TxtChapterRemap? remap})>
+  ensureTxtChapters(
+    Book book, {
+    required BookDao bookDao,
+    required ChapterDao chapterDao,
+    BookmarkDao? bookmarkDao,
+    HighlightDao? highlightDao,
+    ReaderChapterContentDao? contentDao,
+  }) async {
+    final key = book.bookUrl;
+    final late = _txtChecked.contains(key);
+    final check = _txtChecks[key] ??= _startTxtCheck(
+      book,
+      bookDao: bookDao,
+      chapterDao: chapterDao,
+      bookmarkDao:
+          bookmarkDao ??
+          (getIt.isRegistered<BookmarkDao>() ? getIt<BookmarkDao>() : null),
+      highlightDao:
+          highlightDao ??
+          (getIt.isRegistered<HighlightDao>() ? getIt<HighlightDao>() : null),
+      contentDao:
+          contentDao ??
+          (getIt.isRegistered<ReaderChapterContentDao>()
+              ? getIt<ReaderChapterContentDao>()
+              : null),
+    );
+    final result = await check;
+    if (!late) result.updateBook(book);
+    return (chapters: result.chapters, remap: result.remap);
+  }
+
+  Future<_TxtCheck> _startTxtCheck(
+    Book book, {
+    required BookDao bookDao,
+    required ChapterDao chapterDao,
+    BookmarkDao? bookmarkDao,
+    HighlightDao? highlightDao,
+    ReaderChapterContentDao? contentDao,
+  }) {
+    final key = book.bookUrl;
+    late final Future<_TxtCheck> check;
+    check =
+        _checkTxtChapters(
+          book,
+          bookDao: bookDao,
+          chapterDao: chapterDao,
+          bookmarkDao: bookmarkDao,
+          highlightDao: highlightDao,
+          contentDao: contentDao,
+        ).then(
+          (result) {
+            if (!identical(_txtChecks[key], check)) return result;
+            // 沒對成（原檔不在、還沒有目錄）的下次再對。
+            if (result.checked) {
+              _txtChecked.add(key);
+            } else {
+              _txtChecks.remove(key)?.ignore();
+            }
+            return result;
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            if (identical(_txtChecks[key], check)) {
+              _txtChecks.remove(key)?.ignore();
+            }
+            Error.throwWithStackTrace(error, stackTrace);
+          },
+        );
+    return check;
+  }
+
+  Future<_TxtCheck> _checkTxtChapters(
+    Book book, {
+    required BookDao bookDao,
+    required ChapterDao chapterDao,
+    BookmarkDao? bookmarkDao,
+    HighlightDao? highlightDao,
+    ReaderChapterContentDao? contentDao,
+  }) async {
+    await _recoverBeforeReading();
+    final path = filePathOf(book);
+    final oldChapters = await chapterDao.getByBook(book.bookUrl);
+    if (localBookExtensionFromPath(path) != 'txt' ||
+        oldChapters.isEmpty ||
+        !await File(path).exists()) {
+      return _TxtCheck(oldChapters, checked: false);
+    }
+    final recorded = await _readTxtChapterRanges(await txtChaptersPath(book));
+    if (recorded != null && chaptersMatch(oldChapters, recorded)) {
+      return _TxtCheck(oldChapters);
+    }
+    final current = await bookDao.getByUrl(book.bookUrl);
+    if (current == null) return _TxtCheck(oldChapters, checked: false);
+    // 原檔超過上限（這一版以前匯入的）：不讀進記憶體重新分章，照舊目錄開，
+    // 這個 App 執行期間不再試。
+    if (await File(path).length() > TxtParser.maxFileBytes) {
+      AppLog.w('TXT 原檔超過上限，這次不重新分章：$path');
+      return _TxtCheck(oldChapters);
+    }
+
+    final split = await _resplitTxt(
+      path,
+      charset: current.charset,
+      old: _rangesOf(oldChapters),
+    );
+    await debugTxtResplitDone?.call();
+    final chapters = _chapters(current, split.ranges);
+    // 照現在的規則分不出章：留著舊目錄，不記版本，下次開書再對。
+    if (chapters.isEmpty) return _TxtCheck(oldChapters, checked: false);
+    // 分章在背景跑的這段時間，這本書可能被移出書架、更新了原檔或改了編碼：
+    // 那時這次算的目錄已經不是這本書的，不寫，下次開書再對。
+    Future<bool> unchanged() async {
+      final row = await bookDao.getByUrl(book.bookUrl);
+      if (row == null ||
+          row.charset != current.charset ||
+          row.fileFingerprint != current.fileFingerprint) {
+        return false;
+      }
+      return chaptersMatch(
+        await chapterDao.getByBook(book.bookUrl),
+        _rangesOf(oldChapters),
+      );
+    }
+
+    if (chaptersMatch(oldChapters, split.ranges)) {
+      if (!await unchanged()) return _TxtCheck(oldChapters, checked: false);
+      await _writeTxtChapterRanges(current, chapters);
+      return _TxtCheck(oldChapters);
+    }
+    final remap = TxtChapterRemap(
+      oldRanges: _rangesOf(oldChapters),
+      oldLengths: split.oldLengths,
+      newRanges: split.ranges,
+      newLengths: split.newLengths,
+    );
+    final replaced = await _replaceTxtChapters(
+      current,
+      oldChapters: oldChapters,
+      chapters: chapters,
+      charset: current.charset ?? split.charset,
+      intro: split.intro,
+      mapPosition: remap.map,
+      readNow: false,
+      unchanged: unchanged,
+      bookDao: bookDao,
+      chapterDao: chapterDao,
+      bookmarkDao: bookmarkDao,
+      highlightDao: highlightDao,
+      contentDao: contentDao,
+    );
+    if (!replaced) return _TxtCheck(oldChapters, checked: false);
+    await _writeTxtChapterRanges(current, chapters);
+    return _TxtCheck(
+      chapters,
+      remap: remap,
+      stored: await bookDao.getByUrl(book.bookUrl),
     );
   }
 
-  Future<LocalBookImportResult> _importEpub(String path) async {
-    final book = _localBook(path)..charset = 'utf-8';
+  /// 在背景 isolate 讀一次原檔，照 [charset]（null 時偵測，同 [_splitTxt]）
+  /// 重新分章。切出來和 [old] 不一樣時，一起算好新舊每一章解出來的字數，
+  /// 換算位置用（主 isolate 不拿整本檔）。
+  static Future<_TxtResplit> _resplitTxt(
+    String path, {
+    required String? charset,
+    required List<LocalChapterRange> old,
+  }) => Isolate.run(() {
+    if (File(path).lengthSync() > TxtParser.maxFileBytes) {
+      throw ResourceLimitException(TxtParser.tooLargeMessage);
+    }
+    final bytes = File(path).readAsBytesSync();
+    final split = TxtParser.splitBytes(
+      bytes,
+      charset: charset == null
+          ? null
+          : EncodingDetect.resolveCharset(bytes, charset),
+    );
+    final ranges = _txtRanges(split.chapters);
+    var same = ranges.length == old.length;
+    for (var i = 0; same && i < ranges.length; i += 1) {
+      same = ranges[i] == old[i];
+    }
+    int length(LocalChapterRange range) =>
+        range.start < 0 || range.end > bytes.length || range.end <= range.start
+        ? 0
+        : EncodingDetect.decodeWithCharset(
+            bytes.sublist(range.start, range.end),
+            split.charset,
+          ).length;
+    return (
+      ranges: ranges,
+      charset: split.charset,
+      intro: split.intro,
+      oldLengths: same ? const <int>[] : [for (final r in old) length(r)],
+      newLengths: same ? const <int>[] : [for (final r in ranges) length(r)],
+    );
+  });
+
+  static List<({int? start, int? end})> _spansOf(List<BookChapter> chapters) =>
+      [for (final c in chapters) (start: c.start, end: c.end)];
+
+  /// 舊目錄第 [oldIndex] 章第 [oldOffset] 個字，在新目錄的哪一章、第幾個字。
+  /// [oldLength]、[newLength] 是舊、新目錄第幾章解出來有幾個字。
+  ///
+  /// 兩個目錄的章節範圍都是同一個原檔的位元組位移，不隨編碼與分章規則改變：
+  /// 先照舊章的長度算出這個字在章內的比例，換成檔案裡的位元組位置，找新
+  /// 目錄裡蓋住這個位置的那一章；再照這個位元組位置在**新章**裡的比例換成
+  /// 新章的章內字數（新舊章的起訖不一樣，舊章的比例不能直接套）。編碼錯了
+  /// 時新舊章名不一定一樣，所以不照章名對。
+  static ({int index, int charOffset}) _positionByBytes({
+    required List<({int? start, int? end})> oldSpans,
+    required List<({int? start, int? end})> newSpans,
+    required int oldIndex,
+    required int oldOffset,
+    required int Function(int index) oldLength,
+    required int Function(int index) newLength,
+  }) {
+    if (newSpans.isEmpty) return (index: 0, charOffset: 0);
+    if (oldSpans.isEmpty) {
+      return (index: oldIndex.clamp(0, newSpans.length - 1), charOffset: 0);
+    }
+    final safeOldIndex = oldIndex.clamp(0, oldSpans.length - 1);
+    final (start: oldStart, end: oldEnd) = oldSpans[safeOldIndex];
+    if (oldStart == null || oldEnd == null || oldEnd <= oldStart) {
+      return (index: oldIndex.clamp(0, newSpans.length - 1), charOffset: 0);
+    }
+    final length = oldLength(safeOldIndex);
+    final fraction = length <= 0 ? 0.0 : (oldOffset / length).clamp(0.0, 1.0);
+    final byte = oldStart + (fraction * (oldEnd - oldStart)).floor();
+
+    var newIndex = 0;
+    for (var i = 0; i < newSpans.length; i += 1) {
+      final start = newSpans[i].start;
+      if (start == null || start > byte) break;
+      newIndex = i;
+    }
+    final (start: newStart, end: newEnd) = newSpans[newIndex];
+    final newFraction = newStart == null || newEnd == null || newEnd <= newStart
+        ? 0.0
+        : ((byte - newStart) / (newEnd - newStart)).clamp(0.0, 1.0);
+    final newChars = newLength(newIndex);
+    final newOffset = newChars <= 0
+        ? 0
+        : (newFraction * newChars).round().clamp(0, newChars - 1);
+    return (index: newIndex, charOffset: newOffset);
+  }
+
+  /// [chapter] 的位元組範圍照 [charset] 解出來有幾個字；範圍不完整時是 0。
+  static int _chapterCharLength(
+    Uint8List bytes,
+    BookChapter chapter,
+    String charset,
+  ) {
+    final start = chapter.start;
+    final end = chapter.end;
+    if (start == null ||
+        end == null ||
+        start < 0 ||
+        end > bytes.length ||
+        end <= start) {
+      return 0;
+    }
+    return EncodingDetect.decodeWithCharset(
+      bytes.sublist(start, end),
+      charset,
+    ).length;
+  }
+
+  Future<LocalBookImportResult> _importEpub(
+    String path,
+    String? pickedName,
+  ) async {
+    final book = _localBook(path, pickedName)..charset = 'utf-8';
     final info = await EpubParser.convert(path, await epubTextPath(book));
+    // 書名照 Legado：書裡沒寫時用檔名，不拆。
     book
-      ..name = info.title ?? book.name
-      ..author = info.author ?? book.author;
+      ..name = info.title ?? p.basenameWithoutExtension(path)
+      ..author = info.author ?? book.author
+      ..intro = info.intro;
     return LocalBookImportResult(
       book: book,
       chapters: _chapters(book, info.chapters),
@@ -516,11 +1547,21 @@ class LocalBookService {
     );
   }
 
-  Book _localBook(String path) {
+  /// 書名與作者照 [nameAndAuthorFromFileName] 從使用者選的檔名
+  /// [pickedName] 拆。存進本地書資料夾時同名的檔另取了「名字 (2)」
+  /// （[storeInLibrary]）：拆的是原本的檔名，「 (2)」接在書名後面，同名的
+  /// 兩本書才分得開（書籤與標註照書名加作者認書）。
+  Book _localBook(String path, String? pickedName) {
+    final stored = p.basenameWithoutExtension(path);
+    final picked = pickedName ?? stored;
+    final copySuffix = stored != picked && stored.startsWith(picked)
+        ? stored.substring(picked.length)
+        : '';
+    final (:name, :author) = nameAndAuthorFromFileName(picked);
     return Book(
       bookUrl: 'local://$path',
-      name: p.basenameWithoutExtension(path),
-      author: '本地',
+      name: '$name$copySuffix',
+      author: author.isEmpty ? '本地' : author,
       origin: BookType.localOrigin,
       originName: '本地',
       isInBookshelf: true,
@@ -528,10 +1569,36 @@ class LocalBookService {
     );
   }
 
-  List<BookChapter> _chapters(
-    Book book,
-    List<({String title, int start, int end})> ranges,
+  static final _nameAuthorPatterns = [
+    RegExp(r'(.*?)《([^《》]+)》.*?作者：(.*)'),
+    RegExp(r'(.*?)《([^《》]+)》(.*)'),
+    RegExp(r'(^)(.+) 作者：(.+)$'),
+    RegExp(r'(^)(.+) by (.+)$'),
+  ];
+
+  /// 從檔名（不含副檔名）拆出書名與作者，照 Legado
+  /// `LocalBook.analyzeNameAuthor`：「《書名》作者：某某」「書名 作者：某某」
+  /// 「書名 by 某某」；都不合時書名去掉「作者…」這類字樣。拆不出作者時
+  /// 作者是空字串。
+  static ({String name, String author}) nameAndAuthorFromFileName(
+    String fileName,
   ) {
+    for (final pattern in _nameAuthorPatterns) {
+      final match = pattern.firstMatch(fileName);
+      if (match == null) continue;
+      return (
+        name: match.group(2)!,
+        author: BookHelp.formatBookAuthor(
+          '${match.group(1) ?? ''}${match.group(3) ?? ''}',
+        ),
+      );
+    }
+    final name = BookHelp.formatBookName(fileName);
+    final author = BookHelp.formatBookAuthor(fileName.replaceAll(name, ''));
+    return (name: name, author: author.length == fileName.length ? '' : author);
+  }
+
+  List<BookChapter> _chapters(Book book, List<LocalChapterRange> ranges) {
     return [
       for (final (i, range) in ranges.indexed)
         BookChapter(
@@ -541,27 +1608,53 @@ class LocalBookService {
           index: i,
           start: range.start,
           end: range.end,
+          isVolume: range.isVolume,
         ),
     ];
   }
 
+  /// 讀本地書之前，先把上次 App 被關掉時沒做完的原檔更新收掉
+  /// （[recoverOnce]）。
+  static Future<void> _recoverBeforeReading() async {
+    if (getIt.isRegistered<BookDao>()) await recoverOnce(getIt<BookDao>());
+  }
+
   /// 獲取本地書籍章節內容
   Future<String> getContent(Book book, BookChapter chapter) async {
+    await _recoverBeforeReading();
     final path = filePathOf(book);
-    if (!await File(path).exists()) return '檔案不存在: $path';
+    if (!await File(path).exists()) {
+      throw LocalBookContentException('檔案不存在: $path');
+    }
 
     final ext = localBookExtensionFromPath(path);
     if (!isSupportedLocalBookExtension(ext)) {
-      return '不支援的本地格式: $ext，請使用 TXT 或 EPUB 檔案';
+      throw LocalBookContentException('不支援的本地格式: $ext，請使用 TXT 或 EPUB 檔案');
     }
     final textPath = ext == 'epub' ? await epubTextPath(book) : path;
     final file = File(textPath);
     if (ext == 'epub' && !await file.exists()) {
-      try {
-        await EpubParser.convert(path, textPath);
-      } on EpubFormatException catch (error) {
-        return '讀取本地書籍失敗: ${error.message}';
+      if (await File(path).length() > TxtParser.maxFileBytes) {
+        throw LocalBookContentException('檔案太大，讀不出這一章');
       }
+      final List<LocalChapterRange> ranges;
+      try {
+        // 讀章時開著的舊文字檔要先關掉，Windows 上才換得掉。
+        await closeOpenFile();
+        ranges = (await EpubParser.convert(path, textPath)).chapters;
+      } on EpubFormatException catch (error) {
+        throw LocalBookContentException('讀取本地書籍失敗: ${error.message}');
+      }
+      // 這次照現在的轉法轉，章節範圍可能和資料庫裡舊轉法的不同（例如多了
+      // 分卷）：照章名找新範圍裡的同一章，不拿舊範圍讀新檔。
+      final aligned = alignChapter(
+        oldIndex: chapter.index,
+        oldTitle: chapter.title,
+        oldTotalCount: 0,
+        newChapters: _chapters(book, ranges),
+      );
+      final range = ranges[aligned.index.clamp(0, ranges.length - 1)];
+      chapter = chapter.copyWith(start: range.start, end: range.end);
     }
     // 根據章節索引 (start, end) 指標讀取部分內容 (對標 Android ReadLocalBook.kt)
     if (chapter.start != null && chapter.end != null) {
@@ -572,7 +1665,7 @@ class LocalBookService {
           end <= start ||
           start >= fileLength ||
           end > fileLength) {
-        return '本地書索引無效，請重新匯入';
+        throw LocalBookContentException('本地書索引無效，請重新匯入');
       }
       return _queueTxtRead(() async {
         final accessFile = await _getTxtAccessFile(file, textPath);
@@ -585,7 +1678,7 @@ class LocalBookService {
       });
     }
     AppLog.d('LocalBookService: Missing offsets for chapter ${chapter.title}');
-    return '本地書索引缺失，請重新匯入';
+    throw LocalBookContentException('本地書索引缺失，請重新匯入');
   }
 
   /// 關掉讀章時留著的檔案；Windows 上開著的檔案刪不掉。
@@ -623,6 +1716,11 @@ class LocalBookService {
   }
 }
 
+/// 測試用：模擬更新原檔途中 App 被關掉（[LocalBookService.debugUpdateStep]），
+/// 丟出時什麼都不收拾。
+@visibleForTesting
+class LocalBookUpdateInterrupted implements Exception {}
+
 /// 搬一本本地書到新路徑時先準備好的內容；交易還沒提交前都還不算數。
 class _PreparedMove {
   const _PreparedMove({
@@ -636,4 +1734,101 @@ class _PreparedMove {
   final Book book;
   final List<BookChapter> chapters;
   final Directory? oldAssets;
+}
+
+/// [LocalBookService._resplitTxt] 的結果。
+typedef _TxtResplit = ({
+  List<LocalChapterRange> ranges,
+  String charset,
+  String? intro,
+  List<int> oldLengths,
+  List<int> newLengths,
+});
+
+/// 一次分章版本的核對（[LocalBookService.ensureTxtChapters]）。
+class _TxtCheck {
+  _TxtCheck(this.chapters, {this.remap, this.stored, this.checked = true});
+
+  /// 核對完的目錄。
+  final List<BookChapter> chapters;
+
+  /// 換了目錄時，舊目錄的位置換到新目錄的對照。
+  final TxtChapterRemap? remap;
+
+  /// 換了目錄時，資料庫裡換好的這本書。
+  final Book? stored;
+
+  /// 對成了：之後這次 App 執行期間不用再對。
+  final bool checked;
+
+  /// 換了目錄時，記憶體裡的 [book] 換成資料庫裡新的進度、編碼與章數。
+  void updateBook(Book book) {
+    final row = stored;
+    if (row == null) return;
+    book
+      ..charset = row.charset
+      ..intro = row.intro
+      ..chapterIndex = row.chapterIndex
+      ..durChapterTitle = row.durChapterTitle
+      ..charOffset = row.charOffset
+      ..visualOffsetPx = row.visualOffsetPx
+      ..readerAnchorJson = row.readerAnchorJson
+      ..totalChapterNum = row.totalChapterNum;
+  }
+}
+
+/// TXT 重新分章前後的對照（[LocalBookService.ensureTxtChapters]）：只放
+/// 新舊目錄每一章在原檔裡的位元組範圍與解出來的字數，不拿原檔。
+class TxtChapterRemap {
+  const TxtChapterRemap({
+    required this.oldRanges,
+    required this.oldLengths,
+    required this.newRanges,
+    required this.newLengths,
+  });
+
+  final List<LocalChapterRange> oldRanges;
+  final List<int> oldLengths;
+  final List<LocalChapterRange> newRanges;
+  final List<int> newLengths;
+
+  /// 舊目錄第 [index] 章第 [charOffset] 個字在新目錄的哪一章、第幾個字。
+  /// 新目錄裡有一章的範圍與章名和舊的那章一模一樣時，章內字數照舊、只換
+  /// 序號；其他照位元組位置換算（同改編碼）。
+  ({int index, int charOffset}) map(int index, int charOffset) {
+    if (oldRanges.isNotEmpty && newRanges.isNotEmpty) {
+      final old = oldRanges[index.clamp(0, oldRanges.length - 1)];
+      for (final (i, range) in newRanges.indexed) {
+        if (range.start == old.start &&
+            range.end == old.end &&
+            range.title == old.title) {
+          return (index: i, charOffset: charOffset);
+        }
+      }
+    }
+    int lengthAt(List<int> lengths, int i) =>
+        i < lengths.length ? lengths[i] : 0;
+    return LocalBookService._positionByBytes(
+      oldSpans: [for (final r in oldRanges) (start: r.start, end: r.end)],
+      newSpans: [for (final r in newRanges) (start: r.start, end: r.end)],
+      oldIndex: index,
+      oldOffset: charOffset,
+      oldLength: (i) => lengthAt(oldLengths, i),
+      newLength: (i) => lengthAt(newLengths, i),
+    );
+  }
+}
+
+/// [LocalBookService._keptCharset] 在背景 isolate 讀原檔開頭偵測編碼：只讀
+/// 前 512 KB（同目錄規則試前多少位元組），不為了一個判斷把整本讀進來。
+String _detectEncodingHead(String path) {
+  final handle = File(path).openSync();
+  try {
+    final length = handle.lengthSync();
+    return EncodingDetect.getEncode(
+      handle.readSync(length < 512000 ? length : 512000),
+    );
+  } finally {
+    handle.closeSync();
+  }
 }

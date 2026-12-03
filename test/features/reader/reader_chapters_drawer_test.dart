@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/backup/bookmark_highlight_export.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
@@ -147,7 +148,7 @@ void main() {
     ]);
     Highlight? tapped;
     Highlight? deleted;
-    List<Highlight>? exported;
+    List<BookmarkHighlightExportItem>? exported;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -161,7 +162,7 @@ void main() {
             highlightChapter: (highlight) => highlight.chapterIndex,
             onHighlightTap: (highlight) => tapped = highlight,
             onHighlightDelete: (highlight) => deleted = highlight,
-            onHighlightExport: (items) => exported = items,
+            onExport: (items) => exported = items,
           ),
         ),
       ),
@@ -180,7 +181,9 @@ void main() {
     expect(find.text('第一章\n自己寫的備忘'), findsOneWidget);
 
     await tester.tap(find.byTooltip('匯出'));
-    expect(exported?.map((h) => h.id), [1, 2]);
+    final sorted = [...exported!]
+      ..sort((a, b) => a.chapter.compareTo(b.chapter));
+    expect([for (final item in sorted) item.text], ['前面畫的字', '後面畫的字']);
 
     await tester.tap(find.text('前面畫的字'));
     expect(tapped?.id, 1);
@@ -192,6 +195,47 @@ void main() {
     highlights.value = const [];
     await tester.pumpAndSettle();
     expect(find.text('沒有標註'), findsOneWidget);
+  });
+
+  testWidgets('書籤頁也能匯出；只有書籤、沒有標註時照樣有「匯出」', (tester) async {
+    final chapters = [BookChapter(url: '/c/1', title: '第一章')];
+    final bookmarks = ValueNotifier<List<Bookmark>>([
+      Bookmark(
+        id: 1,
+        bookName: '書',
+        chapterIndex: 0,
+        chapterTitle: '第一章',
+        charOffset: 5,
+        excerpt: '書籤那一句',
+      ),
+    ]);
+    List<BookmarkHighlightExportItem>? exported;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReaderChaptersDrawer(
+            chapters: chapters,
+            currentChapter: ValueNotifier(0),
+            titleFor: (index) => chapters[index].title,
+            onChapterTap: (_) {},
+            bookmarks: bookmarks,
+            bookmarkChapter: (bookmark) => bookmark.chapterIndex,
+            highlights: ValueNotifier(const []),
+            highlightChapter: (highlight) => highlight.chapterIndex,
+            onExport: (items) => exported = items,
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('書籤'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 個'), findsOneWidget);
+    expect(find.byTooltip('匯出'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('匯出'));
+    expect(exported!.single.text, '書籤那一句');
+    expect(exported!.single.chapter, 0);
   });
 
   testWidgets('volumes read before the current one open collapsed; tapping a '
@@ -355,5 +399,86 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  group('目錄搜尋（照書籍詳情的目錄搜尋）', () {
+    final chapters = [
+      for (var i = 0; i < 40; i++)
+        BookChapter(
+          url: '/c/$i',
+          title: i == 7 || i == 31 ? '第${i + 1}章 風起' : '第${i + 1}章 雨落',
+        ),
+    ];
+
+    Future<({ValueNotifier<bool> shown, List<int> tapped})> pump(
+      WidgetTester tester,
+    ) async {
+      final shown = ValueNotifier(true);
+      final tapped = <int>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ReaderChaptersDrawer(
+              chapters: chapters,
+              currentChapter: ValueNotifier(20),
+              titleFor: (index) => chapters[index].title,
+              onChapterTap: tapped.add,
+              shown: shown,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return (shown: shown, tapped: tapped);
+    }
+
+    Future<void> search(WidgetTester tester, String query) async {
+      await tester.tap(find.byTooltip('搜尋目錄'));
+      await tester.pumpAndSettle();
+      expect(find.text('搜尋目錄'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), query);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('關閉'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('只列章名對得到的章，寫找到幾章；點了照樣跳過去', (tester) async {
+      final drawer = await pump(tester);
+      expect(find.text('共 40 章'), findsOneWidget);
+
+      await search(tester, '風起');
+
+      expect(find.text('第8章 風起'), findsOneWidget);
+      expect(find.text('第32章 風起'), findsOneWidget);
+      expect(find.textContaining('雨落'), findsNothing);
+      expect(find.text('2/40 章'), findsOneWidget);
+      await tester.tap(find.text('第32章 風起'));
+      expect(drawer.tapped, [31]);
+    });
+
+    testWidgets('搜尋字清空回到整份目錄；重新打開面板時搜尋也清掉', (tester) async {
+      final drawer = await pump(tester);
+      await search(tester, '風起');
+      await search(tester, '');
+      expect(find.text('共 40 章'), findsOneWidget);
+
+      await search(tester, '風起');
+      drawer.shown.value = false;
+      await tester.pumpAndSettle();
+      drawer.shown.value = true;
+      await tester.pumpAndSettle();
+      expect(find.text('共 40 章'), findsOneWidget);
+      expect(find.text('第21章 雨落'), findsOneWidget);
+    });
+
+    testWidgets('沒有對得到的章：寫「找不到相符章節」，可以清除搜尋', (tester) async {
+      await pump(tester);
+      await search(tester, '沒有這章');
+
+      expect(find.text('找不到相符章節'), findsOneWidget);
+      await tester.tap(find.text('清除搜尋'));
+      await tester.pumpAndSettle();
+      expect(find.text('共 40 章'), findsOneWidget);
+    });
   });
 }

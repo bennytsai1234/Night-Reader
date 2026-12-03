@@ -82,66 +82,51 @@ mixin AnalyzeRuleRegexHelper on AnalyzeRuleBase {
     return ruleList;
   }
 
+  /// 規則的 `##正則##取代`，同 Legado `AnalyzeRule.replaceRegex`；取代式照
+  /// Java 展開（[javaReplacement]）：
+  ///
+  /// - `###`（[SourceRule.replaceFirst]）：找第一個對到的，只交出它換過的
+  ///   樣子，對不到是空字串；正則或取代式寫壞時交出取代式。
+  /// - `##`：每一處都換；正則或取代式寫壞時照純文字取代。
   String replaceRegexLogic(String result, SourceRule rule) {
     if (rule.replaceRegex.isEmpty) {
       return result;
     }
     final regex = _buildCachedRegex(rule.replaceRegex);
-    if (regex == null) {
-      return result;
-    }
     if (rule.replaceFirst) {
+      if (regex == null) return rule.replacement;
       final match = regex.firstMatch(result);
-      if (match == null) {
-        return rule.rule.isEmpty ? '' : result;
+      if (match == null) return '';
+      // 同 Legado：先截出第一個對到的片段，再在片段上換第一處（前後文的
+      // 條件在片段裡可能對不到，片段就照原樣）。
+      final piece = match.group(0)!;
+      final inPiece = regex.firstMatch(piece);
+      if (inPiece == null) return piece;
+      try {
+        return piece.replaceRange(
+          inPiece.start,
+          inPiece.end,
+          javaReplacement(rule.replacement, inPiece),
+        );
+      } on FormatException {
+        return rule.replacement;
       }
-      var replacement = rule.replacement;
-      for (var i = 0; i <= match.groupCount; i++) {
-        replacement = replacement.replaceAll('\$$i', match.group(i) ?? '');
+    }
+    if (regex != null) {
+      try {
+        return result.replaceAllMapped(
+          regex,
+          (match) => javaReplacement(rule.replacement, match as RegExpMatch),
+        );
+      } on FormatException {
+        // 同 Legado：取代式寫壞時退回純文字取代。
       }
-      if (rule.rule.isEmpty) {
-        return replacement;
-      }
-      return result.replaceFirstMapped(regex, (match) {
-        var res = rule.replacement;
-        for (var i = 0; i <= match.groupCount; i++) {
-          res = res.replaceAll('\$$i', match.group(i) ?? '');
-        }
-        return res;
-      });
-    } else {
-      return result.replaceAllMapped(regex, (match) {
-        var res = rule.replacement;
-        for (var i = 0; i <= match.groupCount; i++) {
-          res = res.replaceAll('\$$i', match.group(i) ?? '');
-        }
-        return res;
-      });
     }
-  }
-
-  String replaceRegexListItemLogic(String result, SourceRule rule) {
-    if (!_isPureRegexCaptureReplacement(rule)) {
-      return replaceRegexLogic(result, rule);
-    }
-
-    final regex = _buildCachedRegex(rule.replaceRegex);
-    if (regex == null) {
-      return result;
-    }
-    final match = regex.firstMatch(result);
-    if (match == null) {
-      return '';
-    }
-    var replacement = rule.replacement;
-    for (var i = 0; i <= match.groupCount; i++) {
-      replacement = replacement.replaceAll('\$$i', match.group(i) ?? '');
-    }
-    return replacement;
+    return result.replaceAll(rule.replaceRegex, rule.replacement);
   }
 
   /// `##` 之後的正則，同 Legado `toRegex()`：照 Java 的預設與開頭旗標
-  /// （[javaRegExp]）；寫錯的正則不取代。
+  /// （[javaRegExp]）；寫錯的正則是 null。
   RegExp? _buildCachedRegex(String pattern) {
     if (AnalyzeRuleBase.regexCache.containsKey(pattern)) {
       return AnalyzeRuleBase.regexCache[pattern];
@@ -153,11 +138,5 @@ mixin AnalyzeRuleRegexHelper on AnalyzeRuleBase {
     } catch (_) {
       return null;
     }
-  }
-
-  bool _isPureRegexCaptureReplacement(SourceRule rule) {
-    return rule.replaceFirst &&
-        rule.replacement.isNotEmpty &&
-        RegExp(r'^(?:\$\d{1,2})+$').hasMatch(rule.replacement);
   }
 }

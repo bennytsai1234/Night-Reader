@@ -6,6 +6,7 @@ import 'package:night_reader/core/models/source/source_site.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/page_digest.dart';
 import 'package:night_reader/core/network/page_notes.dart';
 import 'package:night_reader/core/source_check/source_checker.dart';
@@ -132,7 +133,7 @@ SiteCheck judgeSite({
       missing.error == null &&
       (missing.status ?? 0) < 400 &&
       shell.length < _shellLength &&
-      !body.contains('<script') &&
+      !_scriptTag.hasMatch(body) &&
       digestPage(missing.body) == shell) {
     return SiteCheck(
       SiteVerdict.gone,
@@ -162,6 +163,9 @@ const int _parkedLength = 4000;
 /// 精簡後短於這個字數的頁面才算空殼：每個網址都回同一份大網頁的，可能是
 /// 單頁式網站，交給 AI 判斷。
 const int _shellLength = 1000;
+
+/// 頁面裡有 `<script>`（HTML 的標籤不分大小寫）。
+final RegExp _scriptTag = RegExp(r'<script\b', caseSensitive: false);
 
 String _site(String host) => registrableDomain(host) ?? host;
 
@@ -222,9 +226,16 @@ Future<Map<String, Object?>> Function(CancelToken) _siteTask(
   String origin,
 ) => (_) async {
   final source = BookSource.fromJson(sourceJson);
-  Future<SitePage> fetch(String url) async {
+
+  /// [asSource] 是用書源的標頭與 Cookie 抓。
+  Future<SitePage> fetch(String url, {bool asSource = true}) async {
     try {
-      final response = await AnalyzeUrl(url, source: source).getStrResponse();
+      // 不帶書源的標頭與 Cookie 時也照這個書源擋區域網路（ADR 0089）。
+      final response = await SourceNetPolicy.run(
+        SourceNetPolicy.forSourceUrl(source.bookSourceUrl),
+        () =>
+            AnalyzeUrl(url, source: asSource ? source : null).getStrResponse(),
+      );
       return SitePage(
         status: response.raw.statusCode,
         finalUrl: response.url,
@@ -247,8 +258,12 @@ Future<Map<String, Object?>> Function(CancelToken) _siteTask(
     final base = Uri.tryParse(home.finalUrl ?? '$origin/');
     final next = target == null ? null : base?.resolve(target).toString();
     if (next != null && next.startsWith('http')) {
-      // 轉去的網址抓不到時照首頁判斷：網站本身是在的。
-      final followed = await fetch(next);
+      // 轉到別的網站（例如停放後轉到出售頁）時不帶書源的標頭與 Cookie：
+      // 那是別人的網站。轉去的網址抓不到時照首頁判斷：網站本身是在的。
+      final sameSite =
+          _site(Uri.tryParse(next)?.host ?? '') ==
+          _site(Uri.tryParse(origin)?.host ?? '');
+      final followed = await fetch(next, asSource: sameSite);
       if (followed.error == null) home = followed;
     }
   }

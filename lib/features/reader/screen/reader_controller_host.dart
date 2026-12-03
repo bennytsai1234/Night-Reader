@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/features/reader/screen/dependencies/reader_dependencies.dart';
@@ -196,6 +197,7 @@ class ReaderControllerHost {
 
   void _handleAppHidden() {
     autoPage?.stop();
+    if (_retired) return;
     final activeRuntime = runtime;
     if (activeRuntime != null) {
       unawaited(activeRuntime.flushProgress());
@@ -230,6 +232,14 @@ class ReaderControllerHost {
       initialLayoutSpec: spec,
       initialLocation: initialLocation,
     )..addListener(_onControllerChanged);
+    // 書源搬家時，開著「顯示插圖」的正文裡插圖是照舊網址的書本資料夾排的：
+    // 照新網址重排畫面上的這一章。
+    repository.onOriginMoved = () {
+      if (identical(runtime, nextRuntime) &&
+          repository.currentShowIllustrations()) {
+        unawaited(nextRuntime.reloadContentPreservingLocation());
+      }
+    };
     final nextTts = ReaderTtsController(runtime: nextRuntime)
       ..addListener(_onTtsChanged);
     final nextAutoPage = ReaderAutoPageController(
@@ -428,8 +438,26 @@ class ReaderControllerHost {
   }
 
   Future<ReaderLocation?> flushProgress() async {
+    if (_retired) return null;
     return runtime?.flushProgress();
   }
+
+  /// 這本書要換目錄了（改編碼）：舊閱讀器停止存正文與寫進度，關掉時也不再
+  /// 寫回。呼叫前先 [flushProgress] 存好最後一次。
+  void retire() {
+    if (_retired) return;
+    _retired = true;
+    runtime?.retire();
+  }
+
+  /// 換目錄失敗、閱讀器照舊時恢復。
+  void resume() {
+    if (!_retired) return;
+    _retired = false;
+    runtime?.resume();
+  }
+
+  bool _retired = false;
 
   final Completer<void> _opened = Completer<void>();
 
@@ -442,6 +470,16 @@ class ReaderControllerHost {
     unawaited(
       _entrance.then((_) async {
         if (!_isMounted() || runtime.disposed) return;
+        if (book.isLocal) {
+          // 本地書先對好目錄：TXT 重新分章時開書的位置換成新目錄的，之後
+          // 比對的雲端進度也照新目錄。對不了的錯誤由開書處理。
+          try {
+            await runtime.alignChaptersBeforeOpen();
+          } catch (error, stackTrace) {
+            AppLog.e('開書前對目錄失敗', error: error, stackTrace: stackTrace);
+          }
+          if (!_isMounted() || runtime.disposed) return;
+        }
         final at = await _openLocation?.call(runtime);
         if (!_isMounted() || runtime.disposed) return;
         unawaited(

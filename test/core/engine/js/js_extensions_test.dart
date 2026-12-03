@@ -1,10 +1,13 @@
 import 'dart:convert';
-import 'dart:io' show gzip;
+import 'dart:io' show Cookie, File, gzip;
 
+import 'package:archive/archive.dart';
 import 'package:flutter_js/flutter_js.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/js/js_extensions.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/cookie_store.dart';
+import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 
 import '../../../test_helper.dart';
@@ -255,6 +258,74 @@ void main() {
       );
     }, skip: quickJsSkip);
 
+    // Legado 的 queryTTF 收網址、Base64，也收 ByteArray（先抓成位元組再交給它）。
+    test('java.queryTTF reads a font given as bytes like Legado', () {
+      if (runtime == null) {
+        expect(runtimeError, isNotNull);
+        return;
+      }
+      JsExtensions(runtime!).inject();
+      final font = base64Encode(
+        File('test/fixtures/fonts/mixed_width_test.ttf').readAsBytesSync(),
+      );
+
+      final result = runtime!.evaluate('''
+        var b64 = "$font";
+        [java.queryTTF(b64) != null,
+          java.queryTTF(java.base64DecodeToByteArray(b64)) != null,
+          java.queryTTF(java.base64DecodeToByteArray(b64), false) != null,
+          java.queryTTF(new Uint8Array(java.base64DecodeToByteArray(b64))) != null
+        ].join(",")
+      ''');
+
+      expect(result.stringResult, 'true,true,true,true');
+    });
+
+    // Legado：dateFormat = FastDateFormat("yyyy/MM/dd HH:mm")，手機當地時間。
+    test('java.timeFormat writes yyyy/MM/dd HH:mm like Legado', () {
+      if (runtime == null) {
+        expect(runtimeError, isNotNull);
+        return;
+      }
+      JsExtensions(runtime!).inject();
+      const millis = 1764000000000;
+      final local = DateTime.fromMillisecondsSinceEpoch(millis);
+      String two(int n) => n.toString().padLeft(2, '0');
+      final expected =
+          '${local.year}/${two(local.month)}/${two(local.day)} '
+          '${two(local.hour)}:${two(local.minute)}';
+
+      expect(
+        runtime!.evaluate('java.timeFormat($millis)').stringResult,
+        expected,
+      );
+      expect(
+        runtime!.evaluate('java.timeFormat("$millis")').stringResult,
+        expected,
+      );
+    });
+
+    // Legado 的 getZipByteArrayContent(url, path)：不是網址時當十六進位的內容。
+    test('java.getZipByteArrayContent reads hex zip content like Legado', () {
+      if (runtime == null) {
+        expect(runtimeError, isNotNull);
+        return;
+      }
+      JsExtensions(runtime!).inject();
+      final zip = ZipEncoder().encode(
+        Archive()..addFile(ArchiveFile.string('a.txt', '夜讀')),
+      );
+      final hex = [for (final b in zip) b.toRadixString(16).padLeft(2, '0')]
+          .join();
+
+      final result = runtime!.evaluate('''
+        java.bytesToStr(java.getZipByteArrayContent("$hex", "a.txt"), "UTF-8")
+      ''');
+
+      expect(result.isError, isFalse, reason: result.stringResult);
+      expect(result.stringResult, '夜讀');
+    });
+
     test('java.log returns the original value like Legado', () {
       if (runtime == null) {
         expect(runtimeError, isNotNull);
@@ -372,34 +443,56 @@ void main() {
       ]);
     });
 
-    test(
-      'source login header functions read and write the login header',
-      () async {
-        if (runtime == null) {
-          expect(runtimeError, isNotNull);
-          return;
-        }
-        final source = BookSource(
-          bookSourceUrl: 'https://login-header.example.com',
-          bookSourceName: 'Example',
-        );
-        JsExtensions(runtime!, source: source).inject();
-        addTearDown(source.clearLoginData);
+    test('登入標頭與夜讀存的 Cookie 刪除後一起清掉，表單內容留著', () async {
+      if (runtime == null) {
+        expect(runtimeError, isNotNull);
+        return;
+      }
+      final source = BookSource(
+        bookSourceUrl: 'https://login-header.example.com',
+        bookSourceName: 'Example',
+      );
+      JsExtensions(runtime!, source: source).inject();
+      addTearDown(source.clearLoginData);
 
-        final result = runtime!.evaluate(
-          'source.putLoginHeader(JSON.stringify({token: "abc"}));'
-          'source.getLoginHeaderMap().token',
-        );
-        expect(result.isError, isFalse, reason: result.stringResult);
-        expect(result.stringResult, 'abc');
-        await JsExtensions.settleWrites();
-        expect(await source.getLoginHeader(), '{"token":"abc"}');
+      await NetworkService().init(ephemeral: true);
+      await NetworkService().cookieJar.saveFromResponse(
+        Uri.parse(source.bookSourceUrl),
+        [Cookie('session', 'jar')],
+      );
+      addTearDown(
+        () => NetworkService().cookieJar.delete(
+          Uri.parse(source.bookSourceUrl),
+          true,
+        ),
+      );
+      await CookieStore().setCookie(source.bookSourceUrl, 'sid=js');
+      await source.putLoginInfo('{"帳號":"留著"}');
+      final result = runtime!.evaluate(
+        'source.putLoginHeader(JSON.stringify({token: "abc"}));'
+        'source.getLoginHeaderMap().token',
+      );
+      expect(result.isError, isFalse, reason: result.stringResult);
+      expect(result.stringResult, 'abc');
+      await JsExtensions.settleWrites();
+      expect(await source.getLoginHeader(), '{"token":"abc"}');
 
-        runtime!.evaluate('source.removeLoginHeader()');
-        await JsExtensions.settleWrites();
-        expect(await source.getLoginHeader(), isNull);
-      },
-    );
+      runtime!.evaluate(
+        'source.removeLoginHeader(); '
+        'cookie.setCookie("${source.bookSourceUrl}", "sid=new")',
+      );
+      await JsExtensions.settleWrites();
+      expect(await source.getLoginHeader(), isNull);
+      // 清掉的只有舊的；清完才寫的新 Cookie 要留著，不能被後到的清除刪掉。
+      expect(await CookieStore().getCookie(source.bookSourceUrl), 'sid=new');
+      expect(
+        await NetworkService().cookieJar.loadForRequest(
+          Uri.parse(source.bookSourceUrl),
+        ),
+        isEmpty,
+      );
+      expect(await source.getLoginInfo(), '{"帳號":"留著"}');
+    });
 
     test('Jsoup shim supports importClass and select text helpers', () {
       if (runtime == null) {
@@ -923,7 +1016,7 @@ void main() {
       expect(result.stringResult, '{"book":[{"title":"深空彼岸"}],"ok":true}');
     });
 
-    test('java.toNumChapter reads 两、兩、万、亿 and spoken forms', () {
+    test('java.toNumChapter 同 Legado：只換第一個「第…章」中間那段', () {
       if (runtime == null) {
         expect(runtimeError, isNotNull);
         return;
@@ -938,8 +1031,13 @@ void main() {
       expect(numbered('第十二萬三千章'), '第123000章');
       expect(numbered('第一千五章'), '第1500章');
       expect(numbered('第一零二五章'), '第1025章');
-      expect(numbered('第貳拾章 陸續'), '第20章 陸續');
+      expect(numbered('第貳拾章 陸續'), '第20章');
       expect(numbered('序章'), '序章');
+      // Legado 只交出「第」+換好的數字+「章」，前後的字不留。
+      expect(numbered('一夜之間 第十章'), '第10章');
+      expect(numbered('第十回'), '第十回');
+      expect(numbered('第１２章'), '第12章');
+      expect(numbered('第一卷 第十章'), '第-1章');
     });
 
     test('java.ajax results support chained Java-style replaceAll rules', () {

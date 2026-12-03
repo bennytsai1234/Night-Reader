@@ -2,11 +2,13 @@ import 'dart:convert';
 import 'dart:io' as io;
 
 import 'package:cookie_jar/cookie_jar.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/cache_dao.dart';
 import 'package:night_reader/core/database/dao/cookie_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/cache.dart';
 import 'package:night_reader/core/models/cookie.dart';
+import 'package:night_reader/core/models/source/source_cache_keys.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/utils/cache_manager.dart';
 import 'package:night_reader/core/network/cookie_store.dart';
@@ -25,6 +27,10 @@ typedef _CookiesByDomain =
 ///
 /// 過期由網站或書源自己定：快取的保存期限是書源程式存的時候給的（沒給就
 /// 永久），Cookie 的到期時間是網站給的（沒給就一直留著）；已經過期的不帶。
+///
+/// 書源的登入資訊、登入標頭與變數在這台和規則 JS 的 `cache.*` 分開放，
+/// 帶出去、帶回來時照 Legado 的鍵名（[SourceCacheKeys]），舊版的備份與
+/// 別台舊版同步來的照樣用得上。
 abstract final class LoginDataBackup {
   static const cacheFile = 'cache.json';
   static const cookieFile = 'cookie.json';
@@ -35,7 +41,9 @@ abstract final class LoginDataBackup {
     final now = DateTime.now().millisecondsSinceEpoch;
     return [
       for (final entry in await getIt<CacheDao>().getLive(now))
-        if (entry.value != null) entry.toJson(),
+        if (entry.value != null)
+          if (SourceCacheKeys.exportKey(entry.key) case final key?)
+            {...entry.toJson(), 'key': key},
     ];
   }
 
@@ -87,12 +95,13 @@ abstract final class LoginDataBackup {
     switch (fileName) {
       case cacheFile:
         final entries = items.map(_parseCache).toList();
+        final sourceKeys = await _sourceKeys();
         for (final entry in entries) {
           // 前面幾筆寫入時時間在走，輪到這筆才看有沒有過期。
           final now = DateTime.now().millisecondsSinceEpoch;
           if (entry.deadline != 0 && entry.deadline <= now) continue;
           await CacheManager().put(
-            entry.key,
+            SourceCacheKeys.importKey(entry.key, sourceKeys: sourceKeys),
             entry.value!,
             deadline: entry.deadline,
           );
@@ -116,6 +125,16 @@ abstract final class LoginDataBackup {
         return false;
     }
     return true;
+  }
+
+  /// 這台的書源，認出網址不是 `http://` 寫法的書源的規則變數
+  /// （[SourceCacheKeys.importKey]）。
+  static Future<List<String>> _sourceKeys() async {
+    if (!getIt.isRegistered<BookSourceDao>()) return const [];
+    return [
+      for (final source in await getIt<BookSourceDao>().getAllPart())
+        source.bookSourceUrl,
+    ];
   }
 
   static Future<(_CookiesByDomain, _CookiesByDomain)> _readPersisted(
@@ -196,7 +215,7 @@ abstract final class LoginDataBackup {
           );
     final expires = source.expires;
     try {
-      return io.Cookie(source.name, source.value)
+      return _recreateCookie(source)
         ..domain = source.domain
         ..path = source.path ?? path
         ..secure = source.secure
@@ -209,6 +228,16 @@ abstract final class LoginDataBackup {
     } on FormatException {
       // 存得進 Cookie 檔的名稱與值，重建時理應照樣通過；萬一不行就不帶。
       return null;
+    }
+  }
+
+  static io.Cookie _recreateCookie(io.Cookie source) {
+    try {
+      return io.Cookie(source.name, source.value);
+    } on FormatException {
+      // 寬鬆 Cookie 的值有 dart:io 不收的字元；Cookie 檔裡的是編碼過的
+      // 原文（`LenientCookie.toString`），照那份重建，送出前會解回原文。
+      return io.Cookie.fromSetCookieValue(source.toString());
     }
   }
 

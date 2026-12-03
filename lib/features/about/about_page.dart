@@ -1,12 +1,16 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/core/app_lock/app_lock.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/app_update/app_version.dart';
 import 'package:night_reader/core/app_update/update_preferences.dart';
 import 'package:night_reader/core/network/webview_data_service.dart';
+import 'package:night_reader/core/storage/cache_cleaner.dart';
 import 'package:night_reader/features/downloads/download_manager_page.dart';
+import 'package:night_reader/features/settings/local_book_sync_dialog.dart'
+    show formatMegabytes;
 import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
@@ -41,13 +45,23 @@ enum _AppUpdateMode {
 }
 
 class AboutPage extends StatefulWidget {
-  const AboutPage({super.key});
+  const AboutPage({super.key, this.appLock, this.cacheCleaner});
+
+  /// 測試用；沒給時用全 App 共用的 [AppLock.instance]。
+  final AppLock? appLock;
+
+  /// 測試用；沒給時用預設的 [CacheCleaner]。
+  final CacheCleaner? cacheCleaner;
 
   @override
   State<AboutPage> createState() => _AboutPageState();
 }
 
 class _AboutPageState extends State<AboutPage> {
+  AppLock get _lock => widget.appLock ?? AppLock.instance;
+
+  late final CacheCleaner _cacheCleaner = widget.cacheCleaner ?? CacheCleaner();
+
   // 版號與更新偏好是進頁後才讀到的，各自是一個訊號，只有用到的那一列跟著
   // 重建：原本讀到時 setState，整頁在進場動畫途中重建一次（ADR 0029）。
   // 版號 App 啟動時就讀好了，進頁第一格（連同骨架）就畫得出來；還沒讀到時
@@ -149,7 +163,71 @@ class _AboutPageState extends State<AboutPage> {
     if (picked != null) await _setUpdateMode(picked);
   }
 
+  Future<void> _pickLeaveChoice(BuildContext rowContext) async {
+    final lock = _lock;
+    final picked = await showGlassMenu<AppLeaveChoice>(
+      context: rowContext,
+      anchor: globalRectOf(rowContext),
+      entries: [
+        for (final choice in AppLeaveChoice.values)
+          GlassMenuItem(
+            value: choice,
+            label: choice.label,
+            checked: choice == lock.leaveChoice,
+            // 手機鎖不住時只剩蓋住與不蓋能選。
+            enabled: choice.mode == AppLockMode.off || lock.supported,
+          ),
+      ],
+    );
+    // 從不鎖改成鎖之前先辨識一次；沒過就維持原樣，系統的辨識框已經說了原因。
+    if (picked != null) await lock.setLeaveChoice(picked);
+  }
+
   bool _clearingWebData = false;
+  bool _clearingCache = false;
+
+  /// 清掉可以重新產生、不影響閱讀資料的暫存與快取（ADR 0090）：先量一次
+  /// 大小，確認框寫清楚會清掉什麼、不會動什麼，清完說釋出了多少。
+  Future<void> _clearCache() async {
+    if (_clearingCache) return;
+    setState(() => _clearingCache = true);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final usage = await _cacheCleaner.measure();
+      if (!mounted) return;
+      if (usage.bytes <= 0) {
+        messenger
+          ..hideCurrentSnackBar()
+          ..showSnackBar(const SnackBar(content: UiText('沒有可以清除的快取')));
+        return;
+      }
+      final confirmed = await showAppConfirm(
+        context: context,
+        title: '清除快取？',
+        message:
+            '會清掉：${usage.categories.join('、')}，約 ${formatMegabytes(usage.bytes)}。\n\n'
+            '不會動：書架、閱讀進度、書籤與標註、已下載的章節與音訊、本地書、書源、設定、登入與同步資料。',
+        confirmLabel: '清除',
+        destructive: true,
+      );
+      if (!confirmed || !mounted) return;
+      final result = await _cacheCleaner.clear();
+      if (!mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: UiText(_cacheResultText(result))));
+    } finally {
+      if (mounted) setState(() => _clearingCache = false);
+    }
+  }
+
+  String _cacheResultText(CacheClearResult result) {
+    if (result.failures.isNotEmpty) {
+      return failureMessage('清除快取', result.firstError!);
+    }
+    if (result.freedBytes <= 0) return '沒有可以清除的快取';
+    return '已清除快取，釋出 ${formatMegabytes(result.freedBytes)}';
+  }
 
   /// 書源登入用的 Cookie、WebView 的 localStorage 與快取一起清掉。原本是三個
   /// 分開的按鈕，結果都是「需要網頁驗證的書源可能要重新驗證」。
@@ -276,6 +354,29 @@ class _AboutPageState extends State<AboutPage> {
               ),
             ],
           ),
+          // 這台手機自己的設定（ADR 0083）：不同步、不進備份。
+          ValueListenableBuilder(
+            valueListenable: _lock.settingsVersion,
+            builder: (context, _, _) {
+              final lock = _lock;
+              return GroupedSection(
+                children: [
+                  Builder(
+                    builder: (rowContext) => GroupedRow(
+                      leading: const GroupedIconTile(
+                        Icons.visibility_off_outlined,
+                        tint: AppTint.ink,
+                      ),
+                      title: '離開時',
+                      value: lock.leaveChoice.label,
+                      showChevron: false,
+                      onTap: () => _pickLeaveChoice(rowContext),
+                    ),
+                  ),
+                ],
+              );
+            },
+          ),
           GroupedSection(
             children: [
               // 「檢查更新」在「我的」第一層（ADR 0030）。
@@ -375,6 +476,16 @@ class _AboutPageState extends State<AboutPage> {
                 showChevron: false,
                 enabled: !_clearingWebData,
                 onTap: _clearWebData,
+              ),
+              GroupedRow(
+                leading: const GroupedIconTile(
+                  Icons.auto_delete_outlined,
+                  tint: AppTint.tea,
+                ),
+                title: '清除快取',
+                showChevron: false,
+                enabled: !_clearingCache,
+                onTap: _clearCache,
               ),
             ],
           ),

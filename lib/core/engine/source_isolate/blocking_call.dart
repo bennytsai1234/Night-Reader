@@ -25,12 +25,19 @@ abstract final class BlockingCall {
   /// [task] 連同捕捉的變數會送到網路 isolate，要在只捕捉資料的頂層函式裡
   /// 建立（`CODING_STANDARDS.md` 背景執行）。它在網路 isolate 裡不能再
   /// 呼叫 [run]，也不能跑規則 JS。
-  static Object? run(Future<Object?> Function() task) {
+  ///
+  /// 在規則裡（[RuleJsBudget.current]）時算一次規則要等的呼叫，最多等到規則
+  /// 的時間用完：到了就取消 [task]、叫醒這個 isolate，丟出
+  /// [RuleJsResourceLimitException]。[forUser] 是等使用者操作（登入、網頁
+  /// 驗證、填驗證碼），不限時間、不算次數。
+  static Object? run(Future<Object?> Function() task, {bool forUser = false}) {
     final channel = _channel;
     final replies = _replies;
     if (channel == null || replies == null) {
       throw const BlockingCallUnavailable();
     }
+    final budget = RuleJsBudget.current;
+    final timeLimit = budget?.beginWait(forUser: forUser);
     final log = currentRequestLog;
     // 收這份紀錄的人就是這個書源工作的（[SourceWorker.run] 的 onProgress）
     // 時，網路 isolate 記下的直接交給主 isolate 的它，停住時也拿得到；收的
@@ -38,14 +45,21 @@ abstract final class BlockingCall {
     final sink = currentRequestLogSink;
     final forwardsDirectly =
         sink != null && identical(sink, Zone.current[_taskProgressZoneKey]);
-    channel.notify(
-      _Block(
-        Zone.current[_taskIdZoneKey] as int?,
-        task,
-        requestLog: log?.settingsFor(forwardsDirectly: forwardsDirectly),
-      ),
-    );
-    final outcome = _Outcome.decode(replies.take());
+    final _Outcome outcome;
+    try {
+      channel.notify(
+        _Block(
+          Zone.current[_taskIdZoneKey] as int?,
+          task,
+          netPolicy: SourceNetPolicy.current,
+          requestLog: log?.settingsFor(forwardsDirectly: forwardsDirectly),
+          timeLimit: timeLimit,
+        ),
+      );
+      outcome = _Outcome.decode(replies.take());
+    } finally {
+      budget?.endWait();
+    }
     // 書源除錯與校驗要列出規則 JS 自己送的請求；它們在網路 isolate 送出，
     // 記下的網址（與回應）跟著結果回來，照順序接進這裡的紀錄。
     log?.merge(
@@ -54,9 +68,32 @@ abstract final class BlockingCall {
       otherPages: outcome.requestPages,
       forwarded: forwardsDirectly,
     );
-    if (outcome.error case final error?) throw error;
+    if (outcome.error case final error?) {
+      if (error.overLimit) budget?.waitTimedOut();
+      // 網路回應超過大小上限（#693）：還原型別讓呼叫端（書源校驗、下載）
+      // 認得出是上限，不是網站連不上；記在規則的預算上，規則自己接住了也
+      // 照樣失敗。
+      if (error.resourceLimit) {
+        final limit = ResourceLimitException(error.message);
+        budget?.stopResponseLimit(limit);
+        throw limit;
+      }
+      throw error;
+    }
     return outcome.value;
   }
+
+  /// 規則自己不能接住、要照丟的錯誤（同 Legado 失敗時先 `ensureActive()`）：
+  /// 這裡不能停住、所在的工作被取消、規則碰到上限、網路回應太大，或等網站
+  /// 等過了這一段的時限（[RuleJsBudget]）。`java.ajax` 這類把請求失敗改成
+  /// 錯誤文字的呼叫照丟這些，不然停不下 JS 的平台（iOS）上規則會一直跑下去。
+  static bool mustPropagate(Object error) =>
+      error is BlockingCallUnavailable ||
+      error is ResourceLimitException ||
+      (error is BlockingCallError &&
+          (error.cancelled || error.resourceLimit)) ||
+      error is RuleJsResourceLimitException ||
+      error is RuleJsStageTimeoutException;
 }
 
 /// 不能停住的 isolate（主 isolate、網路 isolate）呼叫了 [BlockingCall.run]。
@@ -69,12 +106,24 @@ final class BlockingCallUnavailable implements Exception {
 
 /// [BlockingCall.run] 交出去的工作失敗了。
 final class BlockingCallError implements Exception {
-  const BlockingCallError(this.message, {required this.cancelled});
+  const BlockingCallError(
+    this.message, {
+    required this.cancelled,
+    this.overLimit = false,
+    this.resourceLimit = false,
+  });
 
   final String message;
 
   /// 失敗是因為所在的書源工作被取消。
   final bool cancelled;
+
+  /// 等到規則的時間用完（[BlockingCall.run]），被取消、叫醒。
+  final bool overLimit;
+
+  /// 網路回應超過夜讀的大小上限（[ResourceLimitException]）：規則要失敗，
+  /// 不能改成錯誤文字接著跑（#693）。
+  final bool resourceLimit;
 
   @override
   String toString() => message;
@@ -108,17 +157,22 @@ final class _Outcome {
       ? _encode(_bytes, log, value)
       : _encode(_json, log, utf8.encode(jsonEncode(value)));
 
-  static Uint8List failure(Object error, RequestLog? log) => _encode(
-    _error,
-    log,
-    utf8.encode(
-      jsonEncode({
-        'message': '$error',
-        'cancelled':
-            error is DioException && error.type == DioExceptionType.cancel,
-      }),
-    ),
-  );
+  static Uint8List failure(Object error, RequestLog? log) {
+    final limit = responseLimitOf(error);
+    return _encode(
+      _error,
+      log,
+      utf8.encode(
+        jsonEncode({
+          'message': limit?.message ?? '$error',
+          'cancelled':
+              error is DioException && error.type == DioExceptionType.cancel,
+          'overLimit': error is RuleJsResourceLimitException,
+          'resourceLimit': limit != null,
+        }),
+      ),
+    );
+  }
 
   static _Outcome decode(Uint8List outcome) {
     final logLength = ByteData.sublistView(
@@ -153,6 +207,8 @@ final class _Outcome {
           BlockingCallError(
             '${error['message']}',
             cancelled: error['cancelled'] == true,
+            overLimit: error['overLimit'] == true,
+            resourceLimit: error['resourceLimit'] == true,
           ),
           lines,
           transient,

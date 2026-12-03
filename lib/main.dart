@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:night_reader/core/app_lock/app_lock.dart';
+import 'package:night_reader/shared/widgets/app_lock_scope.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -18,10 +20,13 @@ import 'core/chinese/chinese_display.dart';
 import 'core/chinese/ui_language.dart';
 import 'core/di/injection.dart';
 import 'core/database/dao/book_dao.dart';
+import 'core/local_book/local_book_service.dart';
 import 'core/storage/app_storage_paths.dart';
 import 'core/storage/reader_layout_cache.dart';
+import 'core/storage/temp_files.dart';
 import 'app_providers.dart';
 import 'shared/layout/tablet_text_scale.dart';
+import 'shared/localization/app_localizations.dart';
 import 'shared/theme/app_chrome.dart';
 import 'shared/theme/app_style.dart';
 import 'shared/theme/app_tokens.dart';
@@ -93,6 +98,10 @@ final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey =
     GlobalKey<ScaffoldMessengerState>();
 const String kAppDisplayName = '夜讀';
 final StartupRetryGate _startupRetryGate = StartupRetryGate();
+
+/// 開 App 的進場結束（書架第一次載入、解鎖與換場都做完）。外面進來的分享、
+/// 連結與開啟的檔案等它才處理，不在進場途中推頁面（ADR 0093）。
+final Completer<void> _appLaunchSettled = Completer<void>();
 
 /// 內建標點字型 NightReaderPunct 的 SIL OFL 授權，列在「開源授權」頁。
 Stream<LicenseEntry> _punctFontLicense() async* {
@@ -174,6 +183,8 @@ Future<void> _startApp() async {
     // 分頁列與書架列表的樣子：第一幀就照它們畫。
     TabBarLook.restore(getIt<SharedPreferences>());
     ShelfLook.restore(getIt<SharedPreferences>());
+    // 在 App 的導覽之前註冊：鎖住時返回鍵先問到這裡（ADR 0083）。
+    AppLock.instance.start(getIt<SharedPreferences>());
 
     runApp(
       MultiProvider(
@@ -247,6 +258,12 @@ class _StartupFailureApp extends StatelessWidget {
     return MaterialApp(
       title: kAppDisplayName,
       debugShowCheckedModeBanner: false,
+      // 系統元件的字換成中文，但不宣告中文語系：`Localizations.localeOf`
+      // 維持 en_US，介面漢字才不會跟著換字形（見 AppMaterialLocalizations）。
+      localizationsDelegates: const [
+        AppMaterialLocalizations.delegate,
+        AppCupertinoLocalizations.delegate,
+      ],
       themeMode: SettingsProviderBase.defaultThemeMode,
       theme: buildAppTheme(
         ThemeSettingsProvider.defaultLightStyle,
@@ -290,7 +307,19 @@ Future<void> _runPostFirstFrameStartupTasks() async {
 
 /// 開 App 的進場播完才做的清理，不和進場搶主執行緒（ADR 0018）。
 void _runPostLaunchTasks() {
+  if (!_appLaunchSettled.isCompleted) _appLaunchSettled.complete();
   unawaited(_cleanupLegacyCustomFontArtifacts());
+  unawaited(
+    AppStoragePaths.removeLegacyRuleData().catchError(
+      (Object e) => AppLog.w('Cleanup legacy rule data failed: $e'),
+    ),
+  );
+  // 選檔、分享、匯出與備份留下的一次性暫存檔，放超過一天的刪掉。
+  unawaited(
+    TempFiles.sweep().catchError(
+      (Object e) => AppLog.w('Cleanup stale temp files failed: $e'),
+    ),
+  );
   unawaited(_pruneStoredBooks());
   unawaited(PunctuationInk.onLaunchSettled());
   // 進搜尋頁的第一幀就畫得出過去的找書與搜尋紀錄。
@@ -320,6 +349,16 @@ void _restoreWebViewUserAgent(SharedPreferences prefs) {
 /// 刪掉書架以外的書留下的資料（剛開 App，還沒有詳情或閱讀器開著），再刪
 /// 資料庫裡已經沒有的書、以及其他 App 版本留下的閱讀排版快取。
 Future<void> _pruneStoredBooks() async {
+  try {
+    // 上次更新本地書原檔時被關掉的，先收尾或退回（讀本地書之前也會等它）。
+    await LocalBookService.recoverOnce(getIt<BookDao>());
+  } catch (e, stack) {
+    AppLog.e(
+      'Recover local book updates failed: $e',
+      error: e,
+      stackTrace: stack,
+    );
+  }
   try {
     await BookStorageService().discardUnshelvedBooks();
   } catch (e, stack) {
@@ -389,6 +428,11 @@ class NightReaderApp extends StatelessWidget {
             scaffoldMessengerKey: scaffoldMessengerKey,
             navigatorObservers: [appRouteObserver, statusBarPolicy],
             debugShowCheckedModeBanner: false,
+            // 系統元件的字換成中文，語系照舊（見 AppMaterialLocalizations）。
+            localizationsDelegates: const [
+              AppMaterialLocalizations.delegate,
+              AppCupertinoLocalizations.delegate,
+            ],
             theme: buildAppTheme(
               themeSettings.lightStyle,
               Brightness.light,
@@ -424,9 +468,13 @@ class NightReaderApp extends StatelessWidget {
                     child: BackdropGroup(
                       child: UiLanguageScope(
                         locale: locale,
-                        child: ChineseDisplayScope(
-                          child: HiddenWebViews(
-                            child: child ?? const SizedBox.shrink(),
+                        child: AppLockScope(
+                          child: ChineseDisplayScope(
+                            child: AppLocalizationsScope(
+                              child: HiddenWebViews(
+                                child: child ?? const SizedBox.shrink(),
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -466,7 +514,12 @@ class _AssociationLifecycleHostState extends State<_AssociationLifecycleHost> {
     if (_initialized) return;
     _initialized = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _associationHandler.init(context);
+      if (mounted) {
+        _associationHandler.init(
+          context,
+          launchSettled: _appLaunchSettled.future,
+        );
+      }
     });
   }
 

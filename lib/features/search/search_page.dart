@@ -108,6 +108,36 @@ class SearchView extends StatefulWidget {
   State<SearchView> createState() => _SearchViewState();
 }
 
+/// 搜尋頁首看得到的狀態；只有這些值變了才重建，搜尋進度與結果批次不會
+/// 順便更新頁首。
+typedef _TopBarState = ({
+  BookSourceKind kind,
+  List<BookSourceKind> kinds,
+  Map<BookSourceKind, int> kindCounts,
+  String scope,
+  bool precision,
+  bool unfinished,
+});
+
+/// 結果清單上方那幾個面板看得到的狀態。與結果無關的變動（例如書源失敗數）
+/// 不必連同每一列一起重建，但面板要換成新的那一個。
+typedef _PanelState = ({
+  SearchStage stage,
+  bool unfinished,
+  bool precision,
+  String scope,
+  int failedSources,
+  int searchedSources,
+  int failures,
+  bool hasUnfilteredResults,
+  bool hasActiveFilters,
+  SearchResultSortMode sortMode,
+});
+
+/// 一列的封面與書架狀態；結果本身沒變時這兩個也會各自變（從詳情帶回封面、
+/// 加入書架）。
+typedef _RowMeta = ({String? cover, bool inShelf});
+
 class _SearchViewState extends State<SearchView> {
   final TextEditingController _controller = TextEditingController();
   final FocusNode _inputFocus = FocusNode();
@@ -115,8 +145,30 @@ class _SearchViewState extends State<SearchView> {
   /// Scaffold 內容區的系統內距（含玻璃頁首）。
   EdgeInsets _bodyPadding = EdgeInsets.zero;
 
+  late final SearchProvider _provider;
+
+  /// 畫面上的結果。新的一批先排隊，等畫面上的淡入與位移都播完才換上
+  /// （ADR 0037 策略三）；搜尋頁自己訂閱 provider，不讓每一次發布都重建整頁。
+  List<SearchBook> _shownResults = const [];
+
+  /// 最近一次套用的每一列資料，用來判斷 provider 的通知有沒有畫面上要
+  /// 跟著變的封面或書架狀態。
+  List<_RowMeta> _rowMeta = const [];
+
+  List<SearchBook>? _pendingResults;
+  List<_RowMeta>? _pendingRowMeta;
+
+  /// 結果的淡入與位移。還在播時，排隊中的批次等播完再放。
+  late final _ResultMotion _motion = _ResultMotion(_onResultMotionSettled);
+  bool _releaseScheduled = false;
+
   /// 這一輪搜尋已經出現過的結果；新一輪搜尋開始時清空。
   final Set<String> _knownResultKeys = {};
+
+  /// 捲到底可以接著搜下一頁：接著搜一次就收起，讀者離開底部（清單變長也
+  /// 算）或再拖一次才放開。回彈中下一頁剛好回來、或新書都併進原本的卡讓
+  /// 清單沒變長時，不會一次甩到底就連搜好幾頁。
+  bool _loadMoreArmed = true;
 
   /// 這一幀才串流進來的結果。只有這一幀就畫出來的列播淡入，落在畫面外、
   /// 之後才捲進來的列不播；幀結束時清空。
@@ -136,16 +188,136 @@ class _SearchViewState extends State<SearchView> {
   /// 畫面上的結果列；結果有變時先記下位置，重排後各自從舊位置滑過去。
   final _ResultMoves _moves = _ResultMoves();
 
-  void _trackArrivals(SearchProvider provider) {
+  static _TopBarState _topBarStateOf(SearchProvider provider) {
+    final scope = provider.searchScope;
+    return (
+      kind: provider.kind,
+      kinds: provider.kinds,
+      kindCounts: provider.kindCounts,
+      scope: scope.toString(),
+      precision: provider.precisionSearch,
+      unfinished: provider.stage.unfinished,
+    );
+  }
+
+  static bool _sameTopBar(_TopBarState before, _TopBarState after) =>
+      before.kind == after.kind &&
+      listEquals(before.kinds, after.kinds) &&
+      mapEquals(before.kindCounts, after.kindCounts) &&
+      before.scope == after.scope &&
+      before.precision == after.precision &&
+      before.unfinished == after.unfinished;
+
+  /// 面板最後一次照畫面上的結果畫出的狀態。結果還在排隊時面板也停在這裡，
+  /// 工具列的數量不先於結果更新。
+  _PanelState? _shownPanel;
+
+  _PanelState _panelStateHeld(SearchProvider provider) {
+    final shown = _shownPanel;
+    if (_pendingResults != null && shown != null) return shown;
+    return _shownPanel = _panelStateOf(provider);
+  }
+
+  static _PanelState _panelStateOf(SearchProvider provider) => (
+    stage: provider.stage,
+    unfinished: provider.isUnfinished,
+    precision: provider.precisionSearch,
+    scope: provider.searchScope.toString(),
+    failedSources: provider.failedSources,
+    searchedSources: provider.searchedSourceCount,
+    failures: provider.sourceFailures.length,
+    hasUnfilteredResults: provider.hasUnfilteredResults,
+    hasActiveFilters: provider.hasActiveResultFilters,
+    sortMode: provider.sortMode,
+  );
+
+  static List<_RowMeta> _rowMetaOf(
+    SearchProvider provider,
+    List<SearchBook> books,
+  ) => [
+    for (final book in books)
+      (cover: provider.coverOf(book), inShelf: provider.isInBookshelf(book)),
+  ];
+
+  static bool _sameBooks(List<SearchBook> before, List<SearchBook> after) =>
+      listEquals(before, after);
+
+  static bool _sameRowMeta(List<_RowMeta> before, List<_RowMeta> after) =>
+      listEquals(before, after);
+
+  /// 每次 provider 通知先比對畫面上真的會跟著變的東西；結果批次與列資料
+  /// 先排隊、等 [_motion] 播完才換上，不讓新一批結果落在上一批的淡入裡。
+  void _onProviderChanged() {
+    final books = _provider.results;
+    final resultsChanged = !_sameBooks(books, _shownResults);
+    final metaChanged =
+        !resultsChanged &&
+        _shownResults.isNotEmpty &&
+        !_sameRowMeta(_rowMeta, _rowMetaOf(_provider, _shownResults));
+
+    if (!resultsChanged) {
+      // 最新的結果就是畫面上的（例如篩選回原樣）：排隊中的批次已經過時。
+      _pendingResults = null;
+    }
+    if (!metaChanged) _pendingRowMeta = null;
+    if (!resultsChanged && !metaChanged) {
+      // 只有在搜尋歷史那一頁整區會隨紀錄、進度與階段換內容。
+      if (_shownResults.isEmpty) setState(() {});
+      return;
+    }
+
+    if (resultsChanged) _pendingResults = books;
+    if (metaChanged) _pendingRowMeta = _rowMetaOf(_provider, _shownResults);
+
+    // 新的一次搜尋清空結果：直接換掉，不讓舊結果多留一段淡入。
+    if (resultsChanged && books.isEmpty) {
+      _applyPending();
+      return;
+    }
+    if (!_motion.busy) _applyPending();
+  }
+
+  /// 畫面上的動畫播完了：把排隊中的一批一次放進去。
+  void _onResultMotionSettled() {
+    if (_pendingResults == null && _pendingRowMeta == null) return;
+    if (_releaseScheduled) return;
+    _releaseScheduled = true;
+    // 最後一個動畫可能是在元件被拆掉時結束的，等這一幀建完再放。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _releaseScheduled = false;
+      if (mounted) _applyPending();
+    });
+  }
+
+  void _applyPending() {
+    final results = _pendingResults;
+    final rowMeta = _pendingRowMeta;
+    if (results == null && rowMeta == null) return;
+    if (!mounted) return;
+    setState(() {
+      if (results != null) {
+        _shownResults = results;
+        _pendingResults = null;
+        _rowMeta = _rowMetaOf(_provider, results);
+        _pendingRowMeta = null;
+        _trackArrivals();
+      } else if (rowMeta != null) {
+        _rowMeta = rowMeta;
+        _pendingRowMeta = null;
+      }
+    });
+  }
+
+  void _trackArrivals() {
     // 新一輪搜尋開始時會先清空結果。不看「是否搜尋中」：最後一批結果可能和
     // 搜尋完成在同一幀到，那一批也要淡入。
-    if (provider.results.isEmpty) _knownResultKeys.clear();
+    if (_shownResults.isEmpty) _knownResultKeys.clear();
     final animate = _arrivalsPrimed;
     _arrivalsPrimed = true;
-    _fadeUnseenRows = animate && !provider.resultOrderHeld;
+    _fadeUnseenRows = animate && !_provider.resultOrderHeld;
     _moves.rememberPositions();
     var arrived = false;
-    for (final book in provider.results) {
+    for (final book in _shownResults) {
       final key = _resultKey(book);
       if (_knownResultKeys.add(key) && animate) {
         _arrivingResultKeys.add(key);
@@ -165,12 +337,16 @@ class _SearchViewState extends State<SearchView> {
   @override
   void initState() {
     super.initState();
+    _provider = context.read<SearchProvider>();
+    _shownResults = _provider.results;
+    _rowMeta = _rowMetaOf(_provider, _shownResults);
+    _trackArrivals();
+    _provider.addListener(_onProviderChanged);
     if (_opensBlank) {
       // 接回的那一次搜尋：輸入框是它的關鍵字；開 App 時還在讀回的，讀好才
       // 接回，輸入框還空著就填上。
-      final provider = context.read<SearchProvider>();
-      _controller.text = provider.lastSearchKey;
-      provider.onResumedLate = (key) {
+      _controller.text = _provider.lastSearchKey;
+      _provider.onResumedLate = (key) {
         if (mounted && _controller.text.isEmpty) _controller.text = key;
       };
       return;
@@ -221,6 +397,7 @@ class _SearchViewState extends State<SearchView> {
 
   @override
   void dispose() {
+    _provider.removeListener(_onProviderChanged);
     _tickerMode?.removeListener(_onTickerModeChanged);
     _controller.dispose();
     _inputFocus.dispose();
@@ -233,6 +410,30 @@ class _SearchViewState extends State<SearchView> {
       context.read<SearchProvider>().search(value);
     }
   }
+
+  void _onBack() => Navigator.maybePop(context);
+
+  void _onAiFind() {
+    _inputFocus.unfocus();
+    // 回來時這次找書可能已經存成「過去的找書」的一筆。
+    unawaited(
+      openAiFind(
+        context,
+        scope: _provider.searchScope,
+      ).then((_) => _provider.loadPastFinds()),
+    );
+  }
+
+  /// 頁首整塊快取起來：結果批次換上時頁面會重建，但頁首只跟著
+  /// [_TopBarState] 變（[SearchAppBar] 收到的是同一個 widget 實例）。
+  late final _SearchAppBarSlot _appBarSlot = _SearchAppBarSlot(
+    controller: _controller,
+    focusNode: _inputFocus,
+    onSearch: _onSearch,
+    onScopePressed: _openScopeSheet,
+    onBack: _onBack,
+    onAiFind: _onAiFind,
+  );
 
   void _openScopeSheet() {
     final provider = context.read<SearchProvider>();
@@ -248,76 +449,59 @@ class _SearchViewState extends State<SearchView> {
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<SearchProvider>(
-      builder: (context, provider, child) {
-        _trackArrivals(provider);
-        final showResults =
-            !(provider.results.isEmpty && !provider.isUnfinished);
-        return Scaffold(
-          extendBodyBehindAppBar: true,
-          backgroundColor: AppChrome.of(context).groupedBackground,
-          appBar: SearchAppBar(
-            controller: _controller,
-            focusNode: _inputFocus,
-            provider: provider,
-            onSearch: _onSearch,
-            onScopePressed: _openScopeSheet,
-            onBack: () => Navigator.maybePop(context),
-            onAiFind: () {
-              _inputFocus.unfocus();
-              // 回來時這次找書可能已經存成「過去的找書」的一筆。
-              unawaited(
-                openAiFind(context).then((_) => provider.loadPastFinds()),
-              );
-            },
-          ),
-          // 內距要從 Scaffold 內取得：延伸到頁首下方時 top 才包含頁首高度。
-          body: Builder(
-            builder: (bodyContext) {
-              final padding = MediaQuery.paddingOf(bodyContext);
-              _bodyPadding = padding;
-              return Stack(
-                children: [
-                  Positioned.fill(
-                    child: showResults
-                        ? _buildResults(provider)
-                        : _buildEmptyOrHistory(provider),
+    final provider = _provider;
+    final showResults = !(_shownResults.isEmpty && !provider.isUnfinished);
+    return Scaffold(
+      extendBodyBehindAppBar: true,
+      backgroundColor: AppChrome.of(context).groupedBackground,
+      appBar: _appBarSlot,
+      // 內距要從 Scaffold 內取得：延伸到頁首下方時 top 才包含頁首高度。
+      body: Builder(
+        builder: (bodyContext) {
+          final padding = MediaQuery.paddingOf(bodyContext);
+          _bodyPadding = padding;
+          return Stack(
+            children: [
+              Positioned.fill(
+                child: showResults
+                    ? _buildResults(provider)
+                    : _buildEmptyOrHistory(provider),
+              ),
+              // 蓋在結果上面而不是換掉它，打完字取消時結果和捲動位置還在。
+              Positioned.fill(child: _buildSuggestions(provider)),
+              Positioned(
+                // 進度條在頁首淡出的下緣、第一個內容的正上方：再往上就被
+                // 頁首遮罩蓋住（ADR 0075）。
+                top: padding.top - 2,
+                left: 0,
+                right: 0,
+                // 搜尋結束時停在最後的進度淡出，不在一幀內消失。
+                child: ListenableBuilder(
+                  listenable: provider.progressUpdates,
+                  builder: (context, _) => _FadeSwap(
+                    child: provider.stage.unfinished
+                        ? KeyedSubtree(
+                            key: const ValueKey('progress'),
+                            child: LinearProgressIndicator(
+                              value: provider.progress,
+                              minHeight: 2,
+                              backgroundColor: Colors.transparent,
+                            ),
+                          )
+                        : const SizedBox(width: double.infinity, height: 2),
                   ),
-                  // 蓋在結果上面而不是換掉它，打完字取消時結果和捲動位置還在。
-                  Positioned.fill(child: _buildSuggestions(provider)),
-                  Positioned(
-                    // 進度條在頁首淡出的下緣、第一個內容的正上方：再往上就被
-                    // 頁首遮罩蓋住（ADR 0075）。
-                    top: padding.top - 2,
-                    left: 0,
-                    right: 0,
-                    // 搜尋結束時停在最後的進度淡出，不在一幀內消失。
-                    child: _FadeSwap(
-                      child: provider.stage.unfinished
-                          ? ListenableBuilder(
-                              key: const ValueKey('progress'),
-                              listenable: provider.progressUpdates,
-                              builder: (context, _) => LinearProgressIndicator(
-                                value: provider.progress,
-                                minHeight: 2,
-                                backgroundColor: Colors.transparent,
-                              ),
-                            )
-                          : const SizedBox(width: double.infinity, height: 2),
-                    ),
-                  ),
-                ],
-              );
-            },
-          ),
-        );
-      },
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 
   /// 輸入框有焦點、正在打一個還沒搜過的詞時，列出符合的搜尋紀錄與書架書名。
   Widget _buildSuggestions(SearchProvider provider) => ListenableBuilder(
-    listenable: Listenable.merge([_controller, _inputFocus]),
+    listenable: Listenable.merge([_controller, _inputFocus, provider]),
     builder: (context, _) {
       final input = _controller.text.trim();
       final suggestions =
@@ -952,21 +1136,42 @@ class _SearchViewState extends State<SearchView> {
   }
 
   Widget _buildResults(SearchProvider p) {
-    final results = p.results;
-    final panels = _buildPanels(p);
+    final results = _shownResults;
+    // 面板自己訂閱狀態、馬上換（結束搜尋時工具列要立刻出現），不必等結果
+    // 批次；清單本身只在結果換上時重建。
+    final panels = <Widget>[
+      _ResultPanels(buildPanels: _buildPanels, select: _panelStateHeld),
+    ];
     final padding = _bodyPadding;
     // 重排時同一本書的列（連同它的狀態與畫面上的位置）跟著書走，才能從
     // 原本的位置滑到新位置。
     final indexByKey = <String, int>{
       for (var i = 0; i < results.length; i++) _resultKey(results[i]): i,
     };
-    return NotificationListener<ScrollUpdateNotification>(
-      // 使用者一開始捲，結果順序就固定，之後找到的書接在尾端。
+    return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
-        if (notification.depth == 0 &&
+        if (notification.depth != 0) return false;
+        final metrics = notification.metrics;
+        // 使用者一開始捲，結果順序就固定，之後找到的書接在尾端。
+        if (notification is ScrollUpdateNotification &&
             notification.dragDetails != null &&
-            notification.metrics.pixels > 0) {
+            metrics.pixels > 0) {
           p.holdResultOrder();
+        }
+        if ((notification is ScrollStartNotification &&
+                notification.dragDetails != null) ||
+            metrics.extentAfter > 0) {
+          _loadMoreArmed = true;
+        }
+        // 捲到底接著搜下一頁（同 Legado `SearchActivity.scrollToBottom`）。
+        if (_loadMoreArmed &&
+            notification is ScrollUpdateNotification &&
+            metrics.extentAfter <= 0 &&
+            metrics.maxScrollExtent > 0 &&
+            p.hasMorePages &&
+            !p.isSearching) {
+          _loadMoreArmed = false;
+          unawaited(p.loadMorePages());
         }
         return false;
       },
@@ -998,6 +1203,7 @@ class _SearchViewState extends State<SearchView> {
             // 以書名＋作者當 key，「展開來源」等列內狀態才會跟著那本書，不會
             // 留在原本的位置。
             key: ValueKey(key),
+            motion: _motion,
             animate: _arrivingResultKeys.contains(key) || _fadeUnseenRows,
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1011,6 +1217,7 @@ class _SearchViewState extends State<SearchView> {
                 _ResultMove(
                   key: const ValueKey('book'),
                   moves: _moves,
+                  motion: _motion,
                   child: SearchResultItem(
                     result: AggregatedSearchBook(
                       book: book,
@@ -1029,6 +1236,101 @@ class _SearchViewState extends State<SearchView> {
         },
       ),
     );
+  }
+}
+
+/// 結果頁首只跟著 [_TopBarState] 重建；搜尋進度與結果批次的通知不會更新它。
+class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
+  const _SearchAppBarSlot({
+    required this.controller,
+    required this.focusNode,
+    required this.onSearch,
+    required this.onScopePressed,
+    required this.onBack,
+    required this.onAiFind,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final ValueChanged<String> onSearch;
+  final VoidCallback onScopePressed;
+  final VoidCallback onBack;
+  final VoidCallback onAiFind;
+
+  @override
+  Size get preferredSize =>
+      const GlassNavHeader(bottomHeight: GlassCapsule.height).preferredSize;
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.read<SearchProvider>();
+    return Selector<SearchProvider, _TopBarState>(
+      selector: (_, provider) => _SearchViewState._topBarStateOf(provider),
+      shouldRebuild: (before, after) =>
+          !_SearchViewState._sameTopBar(before, after),
+      builder: (context, _, _) => SearchAppBar(
+        controller: controller,
+        focusNode: focusNode,
+        provider: provider,
+        onSearch: onSearch,
+        onScopePressed: onScopePressed,
+        onBack: onBack,
+        onAiFind: onAiFind,
+      ),
+    );
+  }
+}
+
+/// 結果清單最上面那組面板（篩選狀態、進度或工具列、失敗書源）自己訂閱
+/// provider；換成工具列時不必重建下面的結果列。
+class _ResultPanels extends StatelessWidget {
+  const _ResultPanels({required this.buildPanels, required this.select});
+
+  final List<Widget> Function(SearchProvider provider) buildPanels;
+
+  /// 面板要聽的狀態；結果還在排隊時停在畫面上那一批的狀態。
+  final _PanelState Function(SearchProvider provider) select;
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.read<SearchProvider>();
+    return Selector<SearchProvider, _PanelState>(
+      selector: (_, provider) => select(provider),
+      shouldRebuild: (before, after) => before != after,
+      builder: (context, _, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: buildPanels(provider),
+      ),
+    );
+  }
+}
+
+/// 畫面上正在播的結果淡入與位移；新一批結果等它們都停下才放。
+class _ResultMotion {
+  _ResultMotion(this._onSettled);
+
+  final VoidCallback _onSettled;
+  final Map<AnimationController, AnimationStatusListener> _playing = {};
+
+  bool get busy => _playing.isNotEmpty;
+
+  void begin(AnimationController controller) {
+    if (_playing.containsKey(controller) || !controller.isAnimating) return;
+    void listener(AnimationStatus status) {
+      if (status.isAnimating) return;
+      end(controller);
+    }
+
+    _playing[controller] = listener;
+    controller.addStatusListener(listener);
+  }
+
+  void end(AnimationController controller) {
+    final listener = _playing.remove(controller);
+    if (listener == null) return;
+    controller.removeStatusListener(listener);
+    if (_playing.isEmpty) _onSettled();
   }
 }
 
@@ -1068,9 +1370,15 @@ class _FadeSwap extends StatelessWidget {
 /// 不同就從舊位置開始，平移回原位。量的是在整條清單裡的位置，和目前捲到
 /// 哪裡無關。只是畫的位置平移，不改版面。
 class _ResultMove extends StatefulWidget {
-  const _ResultMove({super.key, required this.moves, required this.child});
+  const _ResultMove({
+    super.key,
+    required this.moves,
+    required this.motion,
+    required this.child,
+  });
 
   final _ResultMoves moves;
+  final _ResultMotion motion;
   final Widget child;
 
   @override
@@ -1090,11 +1398,14 @@ class _ResultMoveState extends State<_ResultMove>
   );
 
   void _restart() {
-    if (mounted) _controller.forward(from: 0);
+    if (!mounted) return;
+    _controller.forward(from: 0);
+    widget.motion.begin(_controller);
   }
 
   @override
   void dispose() {
+    widget.motion.end(_controller);
     _controller.dispose();
     super.dispose();
   }
@@ -1296,10 +1607,12 @@ class _RelevanceTierHeader extends StatelessWidget {
 class _ResultEntrance extends StatefulWidget {
   const _ResultEntrance({
     super.key,
+    required this.motion,
     required this.animate,
     required this.child,
   });
 
+  final _ResultMotion motion;
   final bool animate;
   final Widget child;
 
@@ -1337,12 +1650,17 @@ class _ResultEntranceState extends State<_ResultEntrance>
       controller.value = 1;
     } else {
       controller.forward();
+      widget.motion.begin(controller);
     }
   }
 
   @override
   void dispose() {
-    _controller?.dispose();
+    final controller = _controller;
+    if (controller != null) {
+      widget.motion.end(controller);
+      controller.dispose();
+    }
     super.dispose();
   }
 

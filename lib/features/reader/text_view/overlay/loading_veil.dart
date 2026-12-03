@@ -222,13 +222,14 @@ class LoadingVeilController {
   Future<void> settleBreath() async {
     _stopResting();
     _plan = const _Held();
-    await _grown;
+    await grown;
     if (_disposed) return;
     await _breath.settle();
   }
 
-  /// 骨架不再往長完走（長完、改成淡掉、或控制器拆掉）時完成。
-  Future<void> get _grown {
+  /// 骨架不再往長完走（長完、改成淡掉、或控制器拆掉）時完成：漫畫閱讀器
+  /// 等它長完才在紙底下建條漫，重的那一幀不落在骨架長出途中。
+  Future<void> get grown {
     if (_disposed || _skeleton.status != AnimationStatus.forward) {
       return Future<void>.value();
     }
@@ -335,18 +336,20 @@ class LoadingVeil extends StatefulWidget {
   const LoadingVeil({
     super.key,
     required this.controller,
-    required this.spec,
     required this.backgroundColor,
     required this.textColor,
+    this.spec,
     this.lines,
     this.titleLines = const <int>{},
     this.blockLines = const <int>{},
+    this.blockRadius,
   });
 
   final LoadingVeilController controller;
 
-  /// 正文目前的版面：骨架長條的高度照它的字級。
-  final ReaderLayoutSpec spec;
+  /// 正文目前的版面：骨架長條的高度照它的字級。沒有時（漫畫閱讀器）每一
+  /// 塊都照整個範圍畫成方塊。
+  final ReaderLayoutSpec? spec;
   final Color backgroundColor;
   final Color textColor;
 
@@ -360,6 +363,9 @@ class LoadingVeil extends StatefulWidget {
 
   /// [lines] 裡插圖方塊的索引：照整個範圍畫成方塊（ADR 0050）。
   final Set<int> blockLines;
+
+  /// 方塊的圓角；null 照插圖的 [AppRadius.cardXs]。漫畫的圖是直角。
+  final Radius? blockRadius;
 
   @override
   State<LoadingVeil> createState() => _LoadingVeilState();
@@ -415,6 +421,7 @@ class _LoadingVeilState extends State<LoadingVeil> {
           lines: widget.lines,
           titleLines: widget.titleLines,
           blockLines: widget.blockLines,
+          blockRadius: widget.blockRadius,
           backgroundColor: widget.backgroundColor,
           textColor: widget.textColor,
         ),
@@ -438,6 +445,7 @@ class _LoadingVeilPainter extends CustomPainter {
     required this.lines,
     required this.titleLines,
     required this.blockLines,
+    required this.blockRadius,
     required this.backgroundColor,
     required this.textColor,
   }) : super(repaint: Listenable.merge([cover, skeleton, pulse]));
@@ -466,10 +474,11 @@ class _LoadingVeilPainter extends CustomPainter {
 
   /// 骨架出現是不是由左而右；骨架已經完全出現時不影響畫面。
   final bool Function() skeletonSweep;
-  final ReaderLayoutSpec spec;
+  final ReaderLayoutSpec? spec;
   final List<Rect>? lines;
   final Set<int> titleLines;
   final Set<int> blockLines;
+  final Radius? blockRadius;
   final Color backgroundColor;
   final Color textColor;
 
@@ -514,7 +523,7 @@ class _LoadingVeilPainter extends CustomPainter {
     if (strength <= 0) return;
     final lines = this.lines;
     if (lines == null) return;
-    final style = spec.style;
+    final style = spec?.style;
     final dark =
         ThemeData.estimateBrightnessForColor(backgroundColor) ==
         Brightness.dark;
@@ -562,15 +571,16 @@ class _LoadingVeilPainter extends CustomPainter {
       ..shader = ui.Gradient.linear(Offset.zero, Offset(size.width, 0), [
         for (final u in us) base.withValues(alpha: alphaAt(u)),
       ], us);
-    final barHeight = style.fontSize * Skeleton.barHeightFactor;
-    final titleBarHeight = style.fontSize > 0
+    final barHeight = (style?.fontSize ?? 0) * Skeleton.barHeightFactor;
+    final titleBarHeight = style != null && style.fontSize > 0
         ? barHeight * style.titleFontSize / style.fontSize
         : barHeight;
     final radius = AppRadius.cardXs.topLeft;
+    final blockRadius = this.blockRadius ?? radius;
     for (var i = 0; i < lines.length; i++) {
       final line = lines[i];
-      if (blockLines.contains(i)) {
-        canvas.drawRRect(RRect.fromRectAndRadius(line, radius), paint);
+      if (style == null || blockLines.contains(i)) {
+        canvas.drawRRect(RRect.fromRectAndRadius(line, blockRadius), paint);
         continue;
       }
       final height = titleLines.contains(i) ? titleBarHeight : barHeight;
@@ -592,6 +602,7 @@ class _LoadingVeilPainter extends CustomPainter {
       !identical(oldDelegate.lines, lines) ||
       !identical(oldDelegate.titleLines, titleLines) ||
       !identical(oldDelegate.blockLines, blockLines) ||
+      oldDelegate.blockRadius != blockRadius ||
       oldDelegate.backgroundColor != backgroundColor ||
       oldDelegate.textColor != textColor;
 }

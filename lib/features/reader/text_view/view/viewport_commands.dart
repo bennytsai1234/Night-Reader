@@ -186,6 +186,22 @@ final class ViewportCommands {
       ..ensureCharRangeVisible = _ensureCharRangeVisible;
   }
 
+  /// 拖選字的把手到正文區邊上時推一下（同自動翻頁的連續捲動）：量位置、
+  /// 補排版，不存進度；輪到它時 [isWanted] 不成立（拖曳結束、選取收掉）
+  /// 就不捲。捲不動時回傳 false。
+  Future<bool> selectionScrollBy(double delta, bool Function() isWanted) =>
+      _enqueueCommand(
+        (current) =>
+            _continuousScrollByNow(delta, () => current() && isWanted()),
+      );
+
+  /// 拖把手的自動捲動結束：沒有別的命令（翻頁、朗讀跟隨、跳轉）接手位置
+  /// 時，停在這裡、記下閱讀位置；有的話位置歸它。
+  Future<void> settleAfterSelectionScroll() async {
+    if (_commands.queued > 0) return;
+    await _settleScroll();
+  }
+
   /// 拆掉 [attach] 接上的；別人已經換上的不動。
   void detach(ReaderViewportController? controller) {
     if (controller == null) return;
@@ -226,25 +242,31 @@ final class ViewportCommands {
   Future<bool> _continuousScrollBy(double delta) =>
       _enqueueCommand((current) => _continuousScrollByNow(delta, current));
 
-  Future<bool> _moveToNextPage() => _movePage(forward: true);
+  Future<bool> _moveToNextPage({bool Function()? isWanted}) =>
+      _movePage(forward: true, isWanted: isWanted);
 
-  Future<bool> _moveToPrevPage() => _movePage(forward: false);
+  Future<bool> _moveToPrevPage({bool Function()? isWanted}) =>
+      _movePage(forward: false, isWanted: isWanted);
 
   /// 同方向的翻頁動畫還在跑時，這一下直接把目標再往後推一頁、從目前
   /// 位置接著捲，不等前一下停下來；推不了（正文還沒排好）才排隊。
   /// 翻頁後面已經有排隊的命令（例如反方向的一下）時也排隊，照點擊順序
   /// 執行。
-  Future<bool> _movePage({required bool forward}) {
+  Future<bool> _movePage({required bool forward, bool Function()? isWanted}) {
     final turn = _pageTurn;
     if (turn != null &&
         turn.forward == forward &&
         _commands.queued <= 1 &&
         turn.isCurrent() &&
+        (isWanted?.call() ?? true) &&
         _extendPageTurn(turn)) {
       return turn.finished.future;
     }
     return _enqueueCommand(
-      (current) => _movePageNow(forward: forward, isCurrent: current),
+      (current) => _movePageNow(
+        forward: forward,
+        isCurrent: isWanted == null ? current : () => current() && isWanted(),
+      ),
     );
   }
 

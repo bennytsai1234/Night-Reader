@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -7,20 +9,27 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/source/base_source.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
+import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/core/storage/book_chapter_files.dart';
+import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/utils/cache_manager.dart';
+import 'package:night_reader/core/models/source/source_cache_keys.dart';
 import 'package:night_reader/core/sync/source_sync.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  const oldUrl = 'https://old.example';
-  const newUrl = 'https://new.example';
+  // 同一個網站換子網域：登入資料跟著搬（換到別的網站見下面那則）。
+  const oldUrl = 'https://www.oldsite.com';
+  const newUrl = 'https://m.oldsite.com';
   late AppDatabase db;
 
   setUp(() async {
@@ -73,8 +82,11 @@ void main() {
       ),
     );
     final cache = CacheManager();
-    await cache.put('userInfo_$oldUrl', '{"user":"讀者"}');
-    await cache.put('v_${oldUrl}_token', 'abc');
+    await cache.put(
+      SourceCacheKeys.protect('userInfo_$oldUrl'),
+      '{"user":"讀者"}',
+    );
+    await cache.put(SourceCacheKeys.protect('v_${oldUrl}_token'), 'abc');
 
     await BookSourceService().saveEditedSource(
       BookSource(bookSourceUrl: newUrl, bookSourceName: '新名'),
@@ -94,15 +106,165 @@ void main() {
     expect(await contentDao.getContent(contentKey: keyAt(oldUrl)), isNull);
     final search = await getIt<SearchBookDao>().getByNames(['乙書']);
     expect(search.single.origin, newUrl);
-    expect(await cache.get('userInfo_$newUrl'), '{"user":"讀者"}');
-    expect(await cache.get('userInfo_$oldUrl'), isNull);
-    expect(await cache.get('v_${newUrl}_token'), 'abc');
-    expect(await cache.get('v_${oldUrl}_token'), isNull);
+    expect(
+      await cache.get(SourceCacheKeys.protect('userInfo_$newUrl')),
+      '{"user":"讀者"}',
+    );
+    expect(
+      await cache.get(SourceCacheKeys.protect('userInfo_$oldUrl')),
+      isNull,
+    );
+    expect(
+      await cache.get(SourceCacheKeys.protect('v_${newUrl}_token')),
+      'abc',
+    );
+    expect(
+      await cache.get(SourceCacheKeys.protect('v_${oldUrl}_token')),
+      isNull,
+    );
     // 同步時別台照這份紀錄搬。
     expect(SourceMoves(await SharedPreferences.getInstance()).read(), {
       newUrl: [oldUrl],
     });
   });
+
+  test('editing a source URL tells the open pages, after the files moved; '
+      'keeping the URL says nothing', () async {
+    await getIt<BookSourceDao>().upsert(
+      BookSource(bookSourceUrl: oldUrl, bookSourceName: '舊名'),
+    );
+    final moves = <SourceMovedEvent>[];
+    final subscription = AppEventBus()
+        .onName(AppEventBus.sourceMoved)
+        .listen((event) => moves.add(event.data as SourceMovedEvent));
+    addTearDown(subscription.cancel);
+
+    await BookSourceService().saveEditedSource(
+      BookSource(bookSourceUrl: oldUrl, bookSourceName: '改名'),
+      previousUrl: oldUrl,
+    );
+    await pumpEventQueue();
+    expect(moves, isEmpty);
+
+    await BookSourceService().saveEditedSource(
+      BookSource(bookSourceUrl: newUrl, bookSourceName: '新名'),
+      previousUrl: oldUrl,
+    );
+    await pumpEventQueue();
+    expect(
+      [for (final move in moves) (move.fromUrl, move.toUrl)],
+      [(oldUrl, newUrl)],
+    );
+  });
+
+  group('the book folder (downloaded comic chapters, audio, illustrations, '
+      'stored cover) moves with the source', () {
+    late Directory root;
+
+    setUp(() async {
+      root = await Directory.systemTemp.createTemp('source_move_files');
+      AppStoragePaths.useRoots((
+        documents: root.path,
+        support: root.path,
+        temporary: root.path,
+      ));
+    });
+
+    tearDown(() => root.delete(recursive: true));
+
+    /// 書源 [origin] 上的一本書，書本資料夾裡有一話下載好的 CBZ 與存好的封面。
+    Future<(Book, Directory)> comicWithFiles(String origin) async {
+      final book = Book(
+        bookUrl: 'https://comic.example/book/1',
+        name: '丙漫畫',
+        origin: origin,
+        type: 2,
+        isInBookshelf: true,
+      );
+      final dir = await AppStoragePaths.bookAssetDir(
+        BookCoverStorageService.bookStorageKey(book),
+        ensureExists: true,
+      );
+      final chapters = Directory('${dir.path}/${BookChapterFiles.folderName}')
+        ..createSync(recursive: true);
+      File('${chapters.path}/c1.cbz').writeAsBytesSync([1, 2, 3]);
+      final cover = File('${dir.path}/cover-x.jpg')..writeAsBytesSync([4]);
+      book.coverLocalPath = cover.path;
+      await getIt<BookDao>().upsert(book);
+      return (book, dir);
+    }
+
+    Future<void> expectMoved(Directory oldDir) async {
+      final book = (await getIt<BookDao>().getByUrl(
+        'https://comic.example/book/1',
+      ))!;
+      expect((await BookChapterFiles.downloaded(book)).keys, ['c1']);
+      expect(File(book.coverLocalPath!).existsSync(), isTrue);
+      expect(oldDir.existsSync(), isFalse, reason: '舊的資料夾不留在手機裡');
+    }
+
+    test('when its URL is edited', () async {
+      await getIt<BookSourceDao>().upsert(
+        BookSource(bookSourceUrl: oldUrl, bookSourceName: '舊名'),
+      );
+      final (_, oldDir) = await comicWithFiles(oldUrl);
+
+      await BookSourceService().saveEditedSource(
+        BookSource(bookSourceUrl: newUrl, bookSourceName: '新名'),
+        previousUrl: oldUrl,
+      );
+
+      await expectMoved(oldDir);
+    });
+
+    test('when a duplicate source is merged into another', () async {
+      for (final url in [oldUrl, newUrl]) {
+        await getIt<BookSourceDao>().upsert(
+          BookSource(bookSourceUrl: url, bookSourceName: url),
+        );
+      }
+      final (_, oldDir) = await comicWithFiles(oldUrl);
+
+      await BookSourceService().mergeSources([oldUrl], newUrl);
+
+      await expectMoved(oldDir);
+    });
+  });
+
+  // 照 Legado 不把登入資料帶到別的網站（ADR 0054）：書照搬，讀者重新登入；
+  // 書源編輯與同步搬書源都走這裡，多台手機一致。
+  test(
+    'moving a source to another site moves its books but not its login',
+    () async {
+      const elsewhere = 'https://othersite.net';
+      await getIt<BookSourceDao>().upsert(
+        BookSource(bookSourceUrl: oldUrl, bookSourceName: '舊'),
+      );
+      final cache = CacheManager();
+      await cache.put(SourceCacheKeys.protect('userInfo_$oldUrl'), '帳密');
+      await cache.put(SourceCacheKeys.protect('v_${oldUrl}_token'), 't');
+
+      await BookSourceService().saveEditedSource(
+        BookSource(bookSourceUrl: elsewhere, bookSourceName: '新'),
+        previousUrl: oldUrl,
+      );
+
+      expect(await getIt<BookSourceDao>().getByUrl(elsewhere), isNotNull);
+      expect(
+        await cache.get(SourceCacheKeys.protect('userInfo_$elsewhere')),
+        isNull,
+      );
+      expect(
+        await cache.get(SourceCacheKeys.protect('v_${elsewhere}_token')),
+        isNull,
+      );
+      expect(
+        await cache.get(SourceCacheKeys.protect('userInfo_$oldUrl')),
+        '帳密',
+        reason: '舊網址的留著，還原時用得到',
+      );
+    },
+  );
 
   test('rule variables of another source whose URL starts with this one are '
       'left alone', () async {
@@ -113,25 +275,37 @@ void main() {
       );
     }
     final cache = CacheManager();
-    await cache.put('v_${oldUrl}_token', '這個書源的');
-    await cache.put('v_${nested}_token', '另一個書源的');
+    await cache.put(SourceCacheKeys.protect('v_${oldUrl}_token'), '這個書源的');
+    await cache.put(SourceCacheKeys.protect('v_${nested}_token'), '另一個書源的');
 
     await BookSourceService().saveEditedSource(
       BookSource(bookSourceUrl: newUrl, bookSourceName: '新名'),
       previousUrl: oldUrl,
     );
 
-    expect(await cache.get('v_${newUrl}_token'), '這個書源的');
-    expect(await cache.get('v_${nested}_token'), '另一個書源的');
-    expect(await cache.get('v_${newUrl}_child_token'), isNull);
+    expect(
+      await cache.get(SourceCacheKeys.protect('v_${newUrl}_token')),
+      '這個書源的',
+    );
+    expect(
+      await cache.get(SourceCacheKeys.protect('v_${nested}_token')),
+      '另一個書源的',
+    );
+    expect(
+      await cache.get(SourceCacheKeys.protect('v_${newUrl}_child_token')),
+      isNull,
+    );
   });
 
   test(
     'when saving to the database fails, the login stays where it was',
     () async {
       final cache = CacheManager();
-      await cache.put('userInfo_$oldUrl', '{"user":"讀者"}');
-      await cache.put('v_${oldUrl}_token', 'abc');
+      await cache.put(
+        SourceCacheKeys.protect('userInfo_$oldUrl'),
+        '{"user":"讀者"}',
+      );
+      await cache.put(SourceCacheKeys.protect('v_${oldUrl}_token'), 'abc');
 
       await expectLater(
         BaseSource.moveCachedIdentity(
@@ -142,10 +316,23 @@ void main() {
         throwsStateError,
       );
 
-      expect(await cache.get('userInfo_$oldUrl'), '{"user":"讀者"}');
-      expect(await cache.get('v_${oldUrl}_token'), 'abc');
-      expect(await cache.get('userInfo_$newUrl'), isNull, reason: '複製的刪掉');
-      expect(await cache.get('v_${newUrl}_token'), isNull);
+      expect(
+        await cache.get(SourceCacheKeys.protect('userInfo_$oldUrl')),
+        '{"user":"讀者"}',
+      );
+      expect(
+        await cache.get(SourceCacheKeys.protect('v_${oldUrl}_token')),
+        'abc',
+      );
+      expect(
+        await cache.get(SourceCacheKeys.protect('userInfo_$newUrl')),
+        isNull,
+        reason: '複製的刪掉',
+      );
+      expect(
+        await cache.get(SourceCacheKeys.protect('v_${newUrl}_token')),
+        isNull,
+      );
     },
   );
 
@@ -170,6 +357,71 @@ void main() {
     final book = (await getIt<BookDao>().getByUrl('$oldUrl/book/1'))!;
     expect(book.origin, newUrl);
     expect(book.bookKind, BookSourceKind.comic);
+  });
+
+  // 編輯頁開著時書源被刪掉或併進同網站的另一個（外部匯入、同步）：存檔
+  // 不把它寫回來，告訴使用者沒有存——寫回來的下次合併又隨它刪掉。
+  group('a source deleted while it was being edited is not saved back', () {
+    test('with the same URL', () async {
+      await getIt<BookSourceDao>().upsert(
+        BookSource(bookSourceUrl: oldUrl, bookSourceName: '舊名'),
+      );
+      final edited = (await getIt<BookSourceDao>().getByUrl(oldUrl))!
+        ..ruleContent = ContentRule(content: '新的正文規則');
+      await getIt<BookSourceDao>().deleteByUrl(oldUrl);
+
+      await expectLater(
+        BookSourceService().saveEditedSource(
+          edited,
+          previousUrl: oldUrl,
+          editedFrom: oldUrl,
+        ),
+        throwsA(isA<SourceGoneException>()),
+      );
+      expect(await getIt<BookSourceDao>().getByUrl(oldUrl), isNull);
+    });
+
+    test('with a new URL', () async {
+      await getIt<BookSourceDao>().upsert(
+        BookSource(bookSourceUrl: oldUrl, bookSourceName: '舊名'),
+      );
+      final edited = (await getIt<BookSourceDao>().getByUrl(oldUrl))!
+        ..bookSourceUrl = newUrl;
+      await getIt<BookSourceDao>().deleteByUrl(oldUrl);
+
+      await expectLater(
+        BookSourceService().saveEditedSource(
+          edited,
+          previousUrl: oldUrl,
+          editedFrom: oldUrl,
+        ),
+        throwsA(isA<SourceGoneException>()),
+      );
+      expect(await getIt<BookSourceDao>().getByUrl(newUrl), isNull);
+    });
+
+    // 同步照另一台搬書源：這台的舊網址書源可能已經刪了、只剩書記著它。
+    test('but a move from sync still saves', () async {
+      await getIt<BookDao>().upsert(
+        Book(
+          bookUrl: '$oldUrl/book/1',
+          name: '甲書',
+          origin: oldUrl,
+          originName: '舊名',
+          isInBookshelf: true,
+        ),
+      );
+
+      await BookSourceService().saveEditedSource(
+        BookSource(bookSourceUrl: newUrl, bookSourceName: '新名'),
+        previousUrl: oldUrl,
+      );
+      expect(await getIt<BookSourceDao>().getByUrl(newUrl), isNotNull);
+      expect(
+        (await getIt<BookDao>().getByUrl('$oldUrl/book/1'))?.origin,
+        newUrl,
+      );
+    });
   });
 
   test('saving without changing the URL leaves the books alone', () async {
@@ -226,8 +478,8 @@ void main() {
       ),
     );
     final cache = CacheManager();
-    await cache.put('userInfo_$keep', '{"user":"甲"}');
-    await cache.put('userInfo_$dupB', '{"user":"乙"}');
+    await cache.put(SourceCacheKeys.protect('userInfo_$keep'), '{"user":"甲"}');
+    await cache.put(SourceCacheKeys.protect('userInfo_$dupB'), '{"user":"乙"}');
     await SourceMoves(await SharedPreferences.getInstance())
         .record(from: 'https://old.example', to: keep);
 
@@ -244,8 +496,11 @@ void main() {
     expect(book.originName, '甲');
     final search = await getIt<SearchBookDao>().getByNames(['乙書']);
     expect(search.single.origin, keep);
-    expect(await cache.get('userInfo_$keep'), '{"user":"甲"}');
-    expect(await cache.get('userInfo_$dupB'), isNull);
+    expect(
+      await cache.get(SourceCacheKeys.protect('userInfo_$keep')),
+      '{"user":"甲"}',
+    );
+    expect(await cache.get(SourceCacheKeys.protect('userInfo_$dupB')), isNull);
     expect(SourceMoves(await SharedPreferences.getInstance()).read(), {
       keep: ['https://old.example', dupB, dupC],
     });

@@ -76,6 +76,14 @@ SkeletonLayout contentLayoutOf(WidgetTester tester, Finder content) {
       tester.getRect(find.byWidget(element.widget)),
   ];
   void collect(RenderObject object) {
+    // 透明度是 0 的一層畫面上看不到（例如勾選圈還沒淡入的填色），裡面的
+    // 色塊與字都不算。
+    switch (object) {
+      case RenderOpacity(:final opacity) when opacity == 0:
+        return;
+      case RenderAnimatedOpacity(:final opacity) when opacity.value == 0:
+        return;
+    }
     if (object is RenderBox && object.hasSize && !object.size.isEmpty) {
       final rect = MatrixUtils.transformRect(
         object.getTransformTo(null),

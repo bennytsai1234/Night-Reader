@@ -1,9 +1,12 @@
 import 'dart:async';
 
+import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
+import 'package:night_reader/features/replace_rule/replace_rule_exchange.dart';
 import 'package:night_reader/features/replace_rule/replace_rule_preview.dart';
 import 'package:night_reader/features/replace_rule/widgets/replace_edit_form.dart';
 import 'package:night_reader/features/replace_rule/widgets/replace_edit_options.dart';
@@ -29,14 +32,18 @@ class ReaderReplaceRuleEditorSheet extends StatefulWidget {
   final String? testSample;
   final Future<void> Function(ReplaceRule rule) onSave;
 
+  /// 打開編輯畫面，關掉之後才完成。按了「儲存」、還沒存好就被關掉（返回鍵、
+  /// 點遮罩、往下拉）時，等存好（或存不進去）才完成：呼叫的一方關掉之後看
+  /// 存了沒、要不要重載正文，看到的是真的結果。
   static Future<void> show(
     BuildContext context, {
     ReplaceRule? rule,
     String? testSample,
     required Future<void> Function(ReplaceRule rule) onSave,
     BoxConstraints? constraints,
-  }) {
-    return AppBottomSheet.showCustom<void>(
+  }) async {
+    Future<void>? saving;
+    await AppBottomSheet.showCustom<void>(
       context: context,
       // 從閱讀器打開時對齊正文（ReaderMenuSheet.constraintsFor）。
       constraints: constraints,
@@ -44,9 +51,11 @@ class ReaderReplaceRuleEditorSheet extends StatefulWidget {
       builder: (_) => ReaderReplaceRuleEditorSheet(
         rule: rule,
         testSample: testSample,
-        onSave: onSave,
+        onSave: (rule) => saving = onSave(rule),
       ),
     );
+    // 存不進去的錯誤由編輯畫面提示（還開著時）；這裡只等它結束。
+    await saving?.catchError((Object _) {});
   }
 
   @override
@@ -69,7 +78,10 @@ class _ReaderReplaceRuleEditorSheetState
   );
 
   final ReplaceRulePreview _preview = ReplaceRulePreview();
-  String _testResult = '';
+
+  /// 最近一次跑完的試跑結果；第一次還沒跑完時是 null（結果區畫骨架）。之後
+  /// 每改一個字重跑，跑完前留著上一次的結果，不閃回骨架。
+  String? _testResult;
   bool _isEnabled = true;
   bool _isRegex = true;
   bool _scopeTitle = false;
@@ -135,7 +147,11 @@ class _ReaderReplaceRuleEditorSheetState
     );
     unawaited(
       _preview
-          .run([rule], _testInputCtrl.text)
+          .run(
+            [rule],
+            _testInputCtrl.text,
+            chineseConvertType: ChineseDisplay.mode.value,
+          )
           .then(
             (result) {
               if (!mounted || result == null) return;
@@ -157,10 +173,10 @@ class _ReaderReplaceRuleEditorSheetState
     );
   }
 
-  Future<void> _save() async {
-    if (_saving) return;
-    if (!_formKey.currentState!.validate()) return;
-    final rule = ReplaceRule(
+  /// 畫面上的這條規則：儲存與「複製規則」都用它。編號與順序是打開的那一條
+  /// 的，畫面上不能改。
+  ReplaceRule _ruleFromForm() {
+    return ReplaceRule(
       id: widget.rule?.id ?? 0,
       name: _nameCtrl.text.trim(),
       group: _groupCtrl.text.trim(),
@@ -176,6 +192,12 @@ class _ReaderReplaceRuleEditorSheetState
       scopeContent: _scopeContent,
       order: widget.rule?.order ?? 0,
     );
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    if (!_formKey.currentState!.validate()) return;
+    final rule = _ruleFromForm();
     if (!rule.isValid()) {
       ScaffoldMessenger.of(context)
           .showSnackBar(const SnackBar(content: UiText('規則格式無效，請檢查正則內容')));
@@ -193,6 +215,57 @@ class _ReaderReplaceRuleEditorSheetState
       ).showSnackBar(SnackBar(content: UiText(failureMessage('儲存規則', error))));
       setState(() => _saving = false);
     }
+  }
+
+  /// 把畫面上的這條規則複製成 JSON（Legado 讀得懂，同 Legado 編輯頁的
+  /// 「複製規則」）。
+  Future<void> _copyRule() async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await Clipboard.setData(
+        ClipboardData(text: encodeReplaceRule(_ruleFromForm())),
+      );
+      messenger.showSnackBar(const SnackBar(content: UiText('已複製至剪貼簿')));
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(content: UiText(failureMessage('複製規則', error))),
+      );
+    }
+  }
+
+  /// 從剪貼簿貼一條規則進來：欄位換成那一條的，編號與順序留著這一條的
+  /// （同 Legado）；按「儲存」才存。剪貼簿裡不是規則時欄位不動。
+  Future<void> _pasteRule() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final ClipboardData? data;
+    try {
+      data = await Clipboard.getData(Clipboard.kTextPlain);
+    } catch (error) {
+      messenger.showSnackBar(
+        SnackBar(content: UiText(failureMessage('貼上規則', error))),
+      );
+      return;
+    }
+    if (!mounted) return;
+    final rule = decodeOneReplaceRule(data?.text);
+    if (rule == null) {
+      messenger.showSnackBar(const SnackBar(content: UiText('剪貼簿裡不是替換規則')));
+      return;
+    }
+    setState(() {
+      _nameCtrl.text = rule.name;
+      _groupCtrl.text = rule.group ?? '';
+      _timeoutCtrl.text = rule.timeoutMillisecond.toString();
+      _patternCtrl.text = rule.pattern;
+      _replacementCtrl.text = rule.replacement;
+      _scopeCtrl.text = rule.scope ?? '';
+      _excludeScopeCtrl.text = rule.excludeScope ?? '';
+      _isEnabled = rule.isEnabled;
+      _isRegex = rule.isRegex;
+      _scopeTitle = rule.scopeTitle;
+      _scopeContent = rule.scopeContent;
+    });
+    _runTest();
   }
 
   @override
@@ -253,6 +326,25 @@ class _ReaderReplaceRuleEditorSheetState
                 margin: EdgeInsets.zero,
                 testInputCtrl: _testInputCtrl,
                 testResult: _testResult,
+              ),
+              // 頁首右邊只放「儲存」，複製、貼上放最下面（同書源編輯頁的
+              // 「除錯書源」）。
+              GroupedSection(
+                margin: EdgeInsets.zero,
+                children: [
+                  GroupedRow(
+                    title: '複製規則',
+                    accent: true,
+                    showChevron: false,
+                    onTap: _copyRule,
+                  ),
+                  GroupedRow(
+                    title: '貼上規則',
+                    accent: true,
+                    showChevron: false,
+                    onTap: _pasteRule,
+                  ),
+                ],
               ),
             ],
           ),

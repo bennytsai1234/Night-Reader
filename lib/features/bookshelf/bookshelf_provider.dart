@@ -92,10 +92,15 @@ class BookshelfProvider extends BookshelfProviderBase
       : (_allLoaded ??= Completer<void>()).future;
 
   @override
-  Future<void> loadBooks() async {
+  Future<void> loadBooks() => _runLoad(notify: true);
+
+  @override
+  Future<void> loadBooksQuietly() => _runLoad(notify: false);
+
+  Future<void> _runLoad({required bool notify}) async {
     _loadsInFlight++;
     try {
-      await _load();
+      await _load(notify: notify);
     } finally {
       _loadsInFlight--;
       if (_loadsInFlight == 0) {
@@ -105,37 +110,53 @@ class BookshelfProvider extends BookshelfProviderBase
     }
   }
 
-  Future<void> _load() async {
+  Future<void> _load({required bool notify}) async {
     // 書架上已經有書時，載入中不換回骨架，開始時通知只會讓整頁白白重建
     // 一次（書架檢查、下載完成都會重讀）；空書架或上次失敗時才要畫骨架。
     final showsLoading = books.isEmpty || loadErrorMessage != null;
     isLoading = true;
     loadErrorMessage = null;
-    if (showsLoading) notifyListeners();
-    // 讀回來的書和原本同樣幾本、同樣順序時，書架本身沒變：不通知整頁，
+    if (notify && showsLoading) notifyListeners();
+    // 讀回來的書和原本同樣幾本、同樣順序、同樣類別時，書架本身沒變：不通知整頁，
     // 只有畫面上看得到的內容變了的那幾張書卡各自更新（[bookListenable]，
     // ADR 0029）。書架檢查、下載完成都會重讀，多半只改了其中幾本。
     var listChanged = true;
     try {
       final previous = books;
+      final previousGroups = groups;
       books = await bookDao.getInBookshelf();
       _sortBooks();
+      groups = await readGroups();
+      // 分組被另一台還原、或匯入 Legado 備份後不見了：篩選回到全部。
+      if (groupFilterId != null &&
+          !groups.any((group) => group.groupId == groupFilterId)) {
+        groupFilterId = null;
+      }
       rememberShelf(books);
-      listChanged = showsLoading || !_sameOrder(previous, books);
+      listChanged =
+          showsLoading ||
+          !_sameOrder(previous, books) ||
+          !BookshelfLogicMixin.sameGroups(previousGroups, groups);
     } catch (error, stackTrace) {
       AppLog.e('載入書架失敗: $error', error: error, stackTrace: stackTrace);
       loadErrorMessage = '書架載入失敗，請重試';
     } finally {
       isLoading = false;
       publishBooks();
-      if (listChanged) notifyListeners();
+      if (notify && listChanged) notifyListeners();
     }
   }
 
+  /// 同樣幾本、同樣順序、每本還是同一類：類別決定篩選畫哪幾本與哪幾類能選
+  /// （[shownBooks]、[canFilterKinds]），書源改了類型時書跟著換（ADR 0053），
+  /// 只更新書卡會留在原本那一類的清單裡。分組也一起比：只改了書的分組時，
+  /// 分組篩選到的書會變（ADR 0092）。
   static bool _sameOrder(List<Book> a, List<Book> b) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
       if (a[i].bookUrl != b[i].bookUrl) return false;
+      if (a[i].bookKind != b[i].bookKind) return false;
+      if (a[i].group != b[i].group) return false;
     }
     return true;
   }

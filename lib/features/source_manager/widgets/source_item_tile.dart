@@ -11,10 +11,10 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
+import 'package:night_reader/shared/widgets/lists/trailing_swap.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
-
-import '../source_manager_provider.dart';
 
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -63,7 +63,7 @@ String? sourceErrorLine(BookSource source) {
 /// 長按浮起預覽與動作選單；編輯模式左側出現勾選圈，右側換成排序把手。
 class SourceItemTile extends StatelessWidget {
   final BookSource source;
-  final SourceManagerProvider provider;
+  final CheckSourceService checkService;
   final bool isSelected;
 
   /// 是否處於批次選取（編輯）模式。
@@ -88,10 +88,14 @@ class SourceItemTile extends StatelessWidget {
   final bool firstInGroup;
   final bool mutationEnabled;
 
+  /// 這一列現在可以拖曳排序（手動排序、編輯模式）；批次作業進行中由
+  /// [mutationEnabled] 擋下。
+  final bool canReorder;
+
   const SourceItemTile({
     super.key,
     required this.source,
-    required this.provider,
+    required this.checkService,
     required this.isSelected,
     required this.editing,
     required this.onTap,
@@ -106,6 +110,7 @@ class SourceItemTile extends StatelessWidget {
     this.showSeparator = true,
     this.firstInGroup = false,
     this.mutationEnabled = true,
+    this.canReorder = false,
   });
 
   /// 照網站分組時卡片頂端那一段的高度：和上一組的組間距（第一組沒有）、
@@ -130,8 +135,7 @@ class SourceItemTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
-    final canDrag =
-        editing && provider.canReorder && mutationEnabled && index != null;
+    final canDrag = canReorder && mutationEnabled && index != null;
 
     final row = Builder(
       builder: (rowContext) {
@@ -150,7 +154,7 @@ class SourceItemTile extends StatelessWidget {
                         color: AppChrome.of(context).groupedSurface,
                         child: _SourceRowContent(
                           source: source,
-                          provider: provider,
+                          checkService: checkService,
                           isSelected: false,
                           editing: false,
                           mutationEnabled: false,
@@ -163,7 +167,7 @@ class SourceItemTile extends StatelessWidget {
                   ),
             child: _SourceRowContent(
               source: source,
-              provider: provider,
+              checkService: checkService,
               isSelected: isSelected,
               editing: editing,
               mutationEnabled: mutationEnabled,
@@ -291,7 +295,7 @@ class SourceItemTile extends StatelessWidget {
 class _SourceRowContent extends StatelessWidget {
   const _SourceRowContent({
     required this.source,
-    required this.provider,
+    required this.checkService,
     required this.isSelected,
     required this.editing,
     required this.mutationEnabled,
@@ -300,7 +304,7 @@ class _SourceRowContent extends StatelessWidget {
   });
 
   final BookSource source;
-  final SourceManagerProvider provider;
+  final CheckSourceService checkService;
   final bool isSelected;
   final bool editing;
   final bool mutationEnabled;
@@ -311,10 +315,6 @@ class _SourceRowContent extends StatelessWidget {
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final checkProgress = provider.checkService.progressOf(
-      source.bookSourceUrl,
-    );
-    final errorLine = checkProgress == null ? _errorLine : null;
     final textStart = AppGrouped.rowPadding + (editing ? _kCheckSlotWidth : 0);
 
     final content = Padding(
@@ -342,7 +342,7 @@ class _SourceRowContent extends StatelessWidget {
                   alignment: Alignment.centerLeft,
                   minWidth: _kCheckSlotWidth,
                   maxWidth: _kCheckSlotWidth,
-                  child: _SelectionCircle(selected: isSelected),
+                  child: SelectionCircle(selected: isSelected),
                 ),
               ),
             ),
@@ -406,27 +406,15 @@ class _SourceRowContent extends StatelessWidget {
                 ),
                 const SizedBox(height: AppSpacing.xs),
                 _buildTags(context, chrome),
-                if (checkProgress != null) ...[
-                  const SizedBox(height: AppSpacing.sm),
-                  _buildCheckProgress(context, checkProgress),
-                ],
-                if (errorLine != null) ...[
-                  const SizedBox(height: AppSpacing.xs),
-                  DragOverflowText(
-                    child: UiText(
-                      errorLine,
-                      style: AppTextStyles.labelSm.copyWith(
-                        height: 1.3,
-                        color: context.warning,
-                      ),
-                      maxLines: 2,
-                    ),
-                  ),
-                ],
+                _SourceCheckLine(
+                  checkService: checkService,
+                  sourceUrl: source.bookSourceUrl,
+                  errorLine: _errorLine,
+                ),
               ],
             ),
           ),
-          _TrailingSwap(
+          TrailingSwap(
             child: trailing == null
                 ? const SizedBox.shrink()
                 : Padding(
@@ -522,6 +510,53 @@ class _SourceRowContent extends StatelessWidget {
     );
   }
 
+  String? get _errorLine => sourceErrorLine(source);
+}
+
+/// 這一列的校驗進度：直接聽校驗服務，進度更新時只重建這一行；沒有進度時
+/// 顯示錯誤註解（校驗過、結果寫回書源的那一刻照校驗進度顯示）。
+class _SourceCheckLine extends StatelessWidget {
+  const _SourceCheckLine({
+    required this.checkService,
+    required this.sourceUrl,
+    required this.errorLine,
+  });
+
+  final CheckSourceService checkService;
+  final String sourceUrl;
+  final String? errorLine;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: checkService,
+      builder: (context, _) {
+        final progress = checkService.progressOf(sourceUrl);
+        if (progress != null) {
+          return Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.sm),
+            child: _buildCheckProgress(context, progress),
+          );
+        }
+        final line = errorLine;
+        if (line == null) return const SizedBox.shrink();
+        return Padding(
+          padding: const EdgeInsets.only(top: AppSpacing.xs),
+          child: DragOverflowText(
+            child: UiText(
+              line,
+              style: AppTextStyles.labelSm.copyWith(
+                height: 1.3,
+                color: context.warning,
+              ),
+              maxLines: 2,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildCheckProgress(
     BuildContext context,
     SourceCheckProgress progress,
@@ -569,68 +604,6 @@ class _SourceRowContent extends StatelessWidget {
       ],
     );
   }
-
-  String? get _errorLine => sourceErrorLine(source);
-}
-
-/// 列尾的開關、排序把手（或什麼都沒有）互換：兩者交叉淡換，佔的寬度跟著
-/// 同一段時間與曲線連續變化。原本 [AnimatedSwitcher] 淡換期間佔兩者中較寬
-/// 的那個，淡完那一幀才縮成新的寬度，文字區（長網址的「…」）會跳一下。
-class _TrailingSwap extends StatelessWidget {
-  const _TrailingSwap({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    if (MediaQuery.disableAnimationsOf(context)) return child;
-    // 淡出中的那個比新寬度寬時往左伸出，只在左右方向裁掉，不蓋到文字；
-    // 上下照原樣（開關比列尾的空位高也不裁）。
-    return ClipRect(
-      clipper: const _HorizontalClipper(),
-      child: AnimatedSize(
-        duration: AppMotion.fade,
-        curve: AppMotion.fadeCurve,
-        alignment: Alignment.centerRight,
-        clipBehavior: Clip.none,
-        child: AnimatedSwitcher(
-          duration: AppMotion.fade,
-          switchInCurve: AppMotion.fadeCurve,
-          switchOutCurve: AppMotion.fadeCurve,
-          layoutBuilder: _layout,
-          child: child,
-        ),
-      ),
-    );
-  }
-
-  /// 大小只取新的那個，寬度由外層 [AnimatedSize] 從舊寬度接續；淡出中的
-  /// 靠右對齊疊在上面，不撐大版面。
-  static Widget _layout(Widget? current, List<Widget> previous) {
-    return Stack(
-      alignment: Alignment.centerRight,
-      clipBehavior: Clip.none,
-      children: [
-        for (final child in previous) Positioned(right: 0, child: child),
-        ?current,
-      ],
-    );
-  }
-}
-
-class _HorizontalClipper extends CustomClipper<Rect> {
-  const _HorizontalClipper();
-
-  /// 淡出中的那個以新的那個的中線為準上下置中，最高是一列的最小高度
-  /// （排序把手），上下各留這麼多就不會被裁到。
-  static const double _overhang = AppGrouped.rowMinHeight;
-
-  @override
-  Rect getClip(Size size) =>
-      Rect.fromLTRB(0, -_overhang, size.width, size.height + _overhang);
-
-  @override
-  bool shouldReclip(_HorizontalClipper oldClipper) => false;
 }
 
 /// 書源名稱旁的分組名稱，取代原本的「[分組]」括號字。
@@ -665,39 +638,6 @@ class _GroupCapsule extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-/// Telegram 編輯模式的圓形勾選：選中為主色實心圈加白勾，未選為髮絲空心圈。
-class _SelectionCircle extends StatelessWidget {
-  const _SelectionCircle({required this.selected});
-
-  final bool selected;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final chrome = AppChrome.of(context);
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: AnimatedContainer(
-        duration: AppMotion.menu,
-        curve: AppMotion.menuCurve,
-        width: 22,
-        height: 22,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: selected ? scheme.primary : Colors.transparent,
-          border: Border.all(
-            color: selected ? scheme.primary : chrome.sectionText,
-            width: 1.5,
-          ),
-        ),
-        child: selected
-            ? Icon(Icons.check_rounded, size: 16, color: scheme.onPrimary)
-            : null,
       ),
     );
   }

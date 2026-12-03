@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:night_reader/core/constant/source_type.dart';
 import 'package:night_reader/core/engine/explore_url_parser.dart';
+import 'package:night_reader/core/engine/js/rule_js_budget.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/network/error_text.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -43,10 +44,15 @@ class SourceChecker {
   /// 校驗送出的請求與網站的回應，依序（`recordRequestUrls`）。也記送出的
   /// 標頭：AI 修書源照方法、網址、內容與標頭認同一個請求，開場校驗和試抓
   /// 才對得上（換了 User-Agent 就通的不算時好時壞）。
-  final RequestLog _requests = RequestLog(
+  late final RequestLog _requests = RequestLog(
     responsePreview: RequestLog.diagnosisPreview,
     sentHeaders: true,
+    secrets: _secrets,
   );
+
+  /// 回應開頭截短前先遮掉的值：AI 修書源的開場校驗把診斷送給 AI
+  /// （[RequestLog.secrets]）。一般的校驗是空的。
+  final Set<String> _secrets;
 
   /// 網域查不到時查過網路本身通不通：true 是手機斷網了，null 是還沒查過。
   bool? _networkDown;
@@ -66,6 +72,7 @@ class SourceChecker {
     required this._config,
     BookSourceService? service,
     Future<bool> Function()? networkCheck,
+    this._secrets = const {},
   }) : _service = service ?? BookSourceService(),
        _networkCheck = networkCheck ?? networkReachable;
 
@@ -244,9 +251,10 @@ class SourceChecker {
     _log('  ◇ 測試搜尋不可能有的詞: $nonsenseKeyword');
     final List<SearchBook> nonsense;
     try {
-      nonsense = await _service
-          .searchBooks(_source, nonsenseKeyword)
-          .timeout(_config.timeoutDuration);
+      nonsense = await RuleJsBudget.limitStage(
+        _config.timeoutDuration,
+        () => _service.searchBooks(_source, nonsenseKeyword),
+      ).timeout(_config.timeoutDuration);
     } catch (e) {
       _log('  ≡ 搜「$nonsenseKeyword」沒有結果: ${compactCheckMessage(errorText(e))}');
       return null;
@@ -504,14 +512,14 @@ class SourceChecker {
       return;
     }
 
-    final freeChapters = [
+    // 章名寫了 VIP 這類字樣、書源沒標付費的：先讀其他章；每一章都這樣寫
+    // 時照樣讀它們。章名的字樣只用來挑章，不單憑章名判付費（ADR 0057），
+    // 真的付費由讀到的正文判斷。
+    final titledFree = [
       for (final chapter in readableChapters)
         if (!looksLikeLockedChapter(chapter)) chapter,
     ];
-    if (freeChapters.isEmpty) {
-      _recordIssue(issues, lockedChapterIssue(mode, readableChapters.first));
-      return;
-    }
+    final freeChapters = titledFree.isEmpty ? readableChapters : titledFree;
 
     if (!_config.checkContent) return;
 
@@ -788,6 +796,8 @@ class SourceChecker {
   ///
   /// 整段超過設定的時間不重試（慢的網站再試多半一樣慢）；被網站擋下、要登入
   /// 或要驗證也不重試。網站好好回了內容、規則自己解析不出來，也不重試。
+  /// 書源程式也不超過這一段的時間（[RuleJsBudget.limitStage]），碰到上限
+  /// （執行太久、用掉太多記憶體）不重試。
   ///
   /// [falteredSince] 是從哪裡開始算網站的回應：目錄可能用詳情那一段存下的
   /// 頁面，詳情那一段網站回了空白，目錄才解析不出來，所以從詳情開始算。
@@ -800,14 +810,27 @@ class SourceChecker {
     _stageRequestStart = _requests.lines.length;
     final transientBefore = falteredSince ?? _requests.transientResponses;
     bool siteFaltered() => _requests.transientResponses > transientBefore;
-    Future<T> attempt(bool retrying) => fetch(retrying).timeout(
-      _config.timeoutDuration,
-      // 寫出時限：2026-11-13 御书屋的搜尋要 48 秒，AI 不知道校驗只等 20 秒，
-      // 原樣重跑、改 Cookie 猜了好幾輪。
-      onTimeout: () => throw TimeoutException(
-        '$label檢查超時：超過 ${_config.timeoutSeconds} 秒（校驗設定的時限）',
-      ),
-    );
+    // 寫出時限：2026-11-13 御书屋的搜尋要 48 秒，AI 不知道校驗只等 20 秒，
+    // 原樣重跑、改 Cookie 猜了好幾輪。
+    TimeoutException overTime() =>
+        TimeoutException('$label檢查超時：超過 ${_config.timeoutSeconds} 秒（校驗設定的時限）');
+    // 到時限時書源程式在跑 JS 就算執行太久（隔離），在等網站就是逾時
+    // （[RuleJsBudget.waitTimedOut]）。這個判斷從書源 isolate 傳回來要一點
+    // 時間，外面多等 [_ruleLimitGrace]，不讓自己的逾時搶先。
+    Future<T> attempt(bool retrying) async {
+      try {
+        return await RuleJsBudget.limitStage(
+          _config.timeoutDuration,
+          () => fetch(retrying),
+        ).timeout(
+          _config.timeoutDuration + _ruleLimitGrace,
+          onTimeout: () => throw overTime(),
+        );
+      } on TimeoutException {
+        throw overTime();
+      }
+    }
+
     try {
       final result = await attempt(false);
       if (cameBackEmpty == null || !cameBackEmpty(result) || !siteFaltered()) {
@@ -825,10 +848,16 @@ class SourceChecker {
     return attempt(true);
   }
 
-  /// 再試也沒用的失敗：整段逾時、網域查不到（網路是通的）、網站擋下夜讀、
-  /// 要登入或驗證。
+  /// 一段檢查到了時限，多等書源 isolate 傳回書源程式碰到上限的這麼久
+  /// （[_fetch]）。
+  static const Duration _ruleLimitGrace = Duration(seconds: 1);
+
+  /// 再試也沒用的失敗：整段逾時、書源程式碰到上限、回應超過大小上限、網域
+  /// 查不到（網路是通的）、網站擋下夜讀、要登入或驗證。
   bool _neverRetried(Object error) =>
       error is TimeoutException ||
+      _ruleJsError(error) is RuleJsResourceLimitException ||
+      _responseLimitError(error) != null ||
       (hostNotFound(error) && _networkDown != true) ||
       error is SourceVerificationException ||
       error is LoginCheckException ||
@@ -951,6 +980,23 @@ RuleJsException? _ruleJsError(Object? error) {
   for (var depth = 0; depth < 6 && error != null; depth++) {
     switch (error) {
       case RuleJsException():
+        return error;
+      case ParsingException(originalError: final Object? inner):
+        error = inner;
+      case DioException(error: final inner):
+        error = inner;
+      default:
+        return null;
+    }
+  }
+  return null;
+}
+
+/// 錯誤裡包著的網路大小上限（解析錯誤、網路錯誤會把它包在裡面，#693）。
+ResourceLimitException? _responseLimitError(Object? error) {
+  for (var depth = 0; depth < 6 && error != null; depth++) {
+    switch (error) {
+      case ResourceLimitException():
         return error;
       case ParsingException(originalError: final Object? inner):
         error = inner;

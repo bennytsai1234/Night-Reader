@@ -3,7 +3,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 
-/// 書架清單的版面動畫：換排序、或書因閱讀移到最前面時，書卡從舊位置平滑
+/// 書架清單的版面動畫：書因閱讀移到最前面這類順序改變時，書卡從舊位置平滑
 /// 移到新位置；新加入的書淡入；移出的書先在原位淡出，淡完其他書卡才移過去
 /// 補位。
 ///
@@ -18,7 +18,8 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 ///
 /// 動畫途中又有變化時，每張書卡從此刻畫的位置與濃淡接著動，不先跳到終點。
 ///
-/// 網格與列表互換時不播（那是整頁交叉淡化）；拖曳排序放下時清單本身已經
+/// 網格與列表互換、換排序方式時不播（那是整頁交叉淡化：換排序時大半書卡
+/// 的新位置在畫面外，只追蹤得到畫面上的書）；拖曳排序放下時清單本身已經
 /// 把書卡移到定位，用 [accept] 採用新順序，不再播一次。
 class BookshelfLayoutMotion {
   BookshelfLayoutMotion({required TickerProvider vsync, this.onRemovalsFaded})
@@ -116,6 +117,7 @@ class BookshelfLayoutMotion {
 
   List<String>? _lastUrls;
   bool? _lastGrid;
+  Object? _lastSort;
 
   /// 淡入比移動短（[AppMotion.fade] 對 [AppMotion.spring]），在移動的前段完成。
   static final Curve _fadeCurve = Interval(
@@ -136,19 +138,23 @@ class BookshelfLayoutMotion {
   /// 建構書架清單時呼叫，傳入目前的書（bookUrl）順序，回傳這一幀要排出的
   /// 順序：移出的書淡出期間仍留在原位，其他時候就是 [urls]。
   ///
-  /// 順序或成員和上次不同、檢視模式相同、[animate] 為 true 時開始一輪動畫。
+  /// 順序或成員和上次不同、檢視模式與排序方式（[sort]）相同、[animate] 為
+  /// true 時開始一輪動畫。
   /// 只少了幾本書（其他順序不變）時先淡出那幾本，淡完才補位。第一次載入
   /// （上次沒有書）不播，免得一開 App 整片書淡入。
   List<String> update(
     List<String> urls, {
     required bool grid,
+    Object? sort,
     required bool animate,
   }) {
     final previous = _lastUrls;
     final previousGrid = _lastGrid;
+    final previousSort = _lastSort;
     _lastUrls = urls;
     _lastGrid = grid;
-    if (!animate || previousGrid != grid) {
+    _lastSort = sort;
+    if (!animate || previousGrid != grid || previousSort != sort) {
       // 換檢視或關掉動畫時，進行中這一輪的起點已經不適用：停在終點，
       // 不讓新檢視的書卡從舊檢視的位置飛過來。
       _dropLeaving();

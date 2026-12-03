@@ -100,15 +100,19 @@ void main() {
     expect(fade(tester).color, _secondBackground);
   });
 
-  Widget threeTabs({bool disableAnimations = false}) => MaterialApp(
+  Widget threeTabs({
+    bool disableAnimations = false,
+    MainDestinationDoubleTapCallback? onDestinationDoubleTap,
+  }) => MaterialApp(
     theme: buildAppTheme(AppStyle.paper, Brightness.light),
     builder: (context, child) => MediaQuery(
       data: MediaQuery.of(context)
           .copyWith(disableAnimations: disableAnimations),
       child: child!,
     ),
-    home: const MainPage(
-      destinations: [
+    home: MainPage(
+      onDestinationDoubleTap: onDestinationDoubleTap,
+      destinations: const [
         MainDestination(
           icon: Icons.book_outlined,
           label: '一',
@@ -219,6 +223,41 @@ void main() {
         tester.widget<AppTransitionSwitch>(find.byType(AppTransitionSwitch));
     double left(WidgetTester tester) =>
         tester.getRect(find.byType(RawImage)).left;
+
+    testWidgets('the frame a switch finishes rebuilds only the switch layer', (
+      tester,
+    ) async {
+      await tester.pumpWidget(threeTabs());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('三'));
+      await tester.pump();
+
+      final previous = debugOnRebuildDirtyWidget;
+      addTearDown(() => debugOnRebuildDirtyWidget = previous);
+      var mainPage = 0;
+      var rebuilt = 0;
+      debugOnRebuildDirtyWidget = (element, _) {
+        rebuilt++;
+        if (element.widget is MainPage) mainPage++;
+      };
+      // 逐幀播到收掉快照的那一幀（[switching] 變 false 的那一次 pump）。
+      var frames = 0;
+      var finished = false;
+      while (!finished) {
+        rebuilt = 0;
+        mainPage = 0;
+        await tester.pump(const Duration(milliseconds: 16));
+        frames++;
+        expect(frames, lessThan(200));
+        finished = !switching(tester);
+      }
+      debugOnRebuildDirtyWidget = previous;
+
+      // 拿掉舊頁快照只重建換頁疊層：主頁 0 次，疊層與漸隱帶加起來不到
+      // 30 個元件。
+      expect(mainPage, 0);
+      expect(rebuilt, lessThan(30));
+    });
 
     testWidgets('the capsule moves at once; the page rests only the first '
         'time a tab is shown', (tester) async {
@@ -417,6 +456,67 @@ void main() {
       expect(switching(tester), isFalse);
       expect(find.text('丙0'), findsOneWidget);
     });
+
+    /// 一幀一幀播到換頁收掉快照的那一幀。
+    Future<void> finishSwitch(WidgetTester tester) async {
+      var frames = 0;
+      while (switching(tester)) {
+        await tester.pump(const Duration(milliseconds: 16));
+        frames++;
+        expect(frames, lessThan(200));
+      }
+    }
+
+    testWidgets('a tab tapped right after a switch ends goes there', (
+      tester,
+    ) async {
+      await tester.pumpWidget(threeTabs());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('三'));
+      await tester.pump();
+      await finishSwitch(tester);
+
+      await tester.tap(find.text('一'));
+      await tester.pump();
+      expect(switching(tester), isTrue);
+      await tester.pumpAndSettle();
+      expect(find.text('甲0'), findsOneWidget);
+      expect(capsule(tester), 0);
+    });
+
+    testWidgets('the page takes touches right after a switch ends', (
+      tester,
+    ) async {
+      await tester.pumpWidget(threeTabs());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('三'));
+      await tester.pump();
+      await finishSwitch(tester);
+
+      // 收尾那一幀把擋點擊的那一層放開：分頁馬上能捲動。
+      await tester.drag(find.text('丙0'), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(find.text('丙0'), findsNothing);
+    });
+
+    testWidgets('double tapping the current tab right after a switch ends '
+        'still counts as a double tap', (tester) async {
+      final doubleTaps = <int>[];
+      await tester.pumpWidget(
+        threeTabs(onDestinationDoubleTap: (_, index) => doubleTaps.add(index)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('三'));
+      await tester.pump();
+      await finishSwitch(tester);
+
+      await tester.tap(find.text('三'));
+      await tester.pump();
+      await tester.tap(find.text('三'));
+      await tester.pump();
+      expect(doubleTaps, [2]);
+      expect(switching(tester), isFalse);
+    });
   });
 
   group('Android predictive back on another tab', () {
@@ -547,6 +647,65 @@ void main() {
       expect(switching(tester), isFalse);
       await send(tester, 'cancelBackGesture');
       await tester.pumpAndSettle();
+    });
+
+    /// 一幀一幀播到換頁收掉快照的那一幀。
+    Future<void> finishSwitch(WidgetTester tester) async {
+      var frames = 0;
+      while (switching(tester)) {
+        await tester.pump(const Duration(milliseconds: 16));
+        frames++;
+        expect(frames, lessThan(200));
+      }
+    }
+
+    testWidgets('a tab tapped right after a committed gesture goes there', (
+      tester,
+    ) async {
+      await openThirdTab(tester);
+      await send(tester, 'startBackGesture', event(0, 0));
+      await send(tester, 'updateBackGestureProgress', event(200, 0.5));
+      await tester.pump();
+      await send(tester, 'commitBackGesture');
+      await tester.pump();
+      await finishSwitch(tester);
+
+      await tester.tap(find.text('二'));
+      await tester.pumpAndSettle();
+      expect(find.text('乙0'), findsOneWidget);
+      expect(selectedTab(tester), 1);
+      expect(switching(tester), isFalse);
+    });
+
+    testWidgets('a tab tapped right after a cancelled gesture goes there', (
+      tester,
+    ) async {
+      await openThirdTab(tester);
+      await send(tester, 'startBackGesture', event(0, 0));
+      await send(tester, 'updateBackGestureProgress', event(100, 0.3));
+      await tester.pump();
+      await send(tester, 'cancelBackGesture');
+      await tester.pump();
+      await finishSwitch(tester);
+
+      await tester.tap(find.text('二'));
+      await tester.pumpAndSettle();
+      expect(find.text('乙0'), findsOneWidget);
+      expect(selectedTab(tester), 1);
+      expect(switching(tester), isFalse);
+    });
+
+    testWidgets('removing the main page right after a switch ends is clean', (
+      tester,
+    ) async {
+      await openThirdTab(tester);
+      await tester.tap(find.text('一'));
+      await tester.pump();
+      await finishSwitch(tester);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
     });
   });
 

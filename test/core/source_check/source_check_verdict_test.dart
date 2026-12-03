@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -36,12 +37,81 @@ void main() {
       expect(issue.health.label, timeoutSourceGroupTag);
     });
 
+    // #693：抓到的回應超過夜讀的大小上限，不是網站慢或掛了，標成異常、
+    // 隔離，不換一本書再試。
+    test('回應超過夜讀的大小上限：標成異常並隔離', () {
+      final error = ResourceLimitException('這一頁的內容太大，超過夜讀的大小上限（24 MiB），沒有載入');
+      final wrapped = <Object>[
+        error,
+        DioException(
+          requestOptions: RequestOptions(path: 'https://site.example/toc'),
+          type: DioExceptionType.unknown,
+          error: error,
+        ),
+        ParsingException('解析失敗', originalError: error),
+      ];
+      for (final item in wrapped) {
+        final issue = classify(item, stage: 'toc');
+        expect(issue.stage, 'toc');
+        expect(issue.health.label, quarantineSourceGroupTag);
+        expect(issue.health.quarantined, isTrue);
+        expect(issue.message, contains('超過夜讀的大小上限'));
+      }
+    });
+
     test('要登入：需要登入', () {
       final issue = classify(
         LoginCheckException('${LoginCheckException.marker}後閱讀'),
         stage: 'content',
       );
       expect(issue.health, loginRequiredSourceHealth);
+    });
+
+    test('規則或網址帶 vip 字樣的出錯不算要登入', () {
+      // 解析錯誤的字串帶著規則與網址；網站叫 vipxs、規則提到 vip 時，一般的
+      // 規則出錯被判成「需要登入」，書源留在搜尋裡、也不交給 AI 修。
+      final parsing = classify(
+        ParsingException(
+          'TypeError',
+          rule: 'class.vip-list@text',
+          url: 'https://www.vipxs.la/book/1',
+        ),
+      );
+      expect(parsing.health.label, detailBrokenSourceGroupTag);
+
+      // 連不上：錯誤字串帶著主機名稱。
+      final refused = classify(
+        Exception('Connection refused, address = www.vipxs.la'),
+        stage: 'content',
+      );
+      expect(refused.health, isNot(loginRequiredSourceHealth));
+    });
+
+    test('規則 JS 包住的登入牆照樣算要登入', () {
+      // 字串規則的 JS 出錯時包成「解析字串失敗」，登入的訊息在包住的那一層。
+      final wrapped = classify(
+        ParsingException(
+          '解析字串失敗',
+          rule: '@js:java.ajax(url)',
+          url: 'https://example.com/c/1',
+          originalError: RuleJsException(
+            'Error: 正文${LoginCheckException.marker}後閱讀',
+          ),
+        ),
+        stage: 'content',
+      );
+      expect(wrapped.health, loginRequiredSourceHealth);
+
+      final wall = classify(
+        ParsingException(
+          '解析字串失敗',
+          originalError: LoginCheckException(
+            '正文${LoginCheckException.marker}後閱讀',
+          ),
+        ),
+        stage: 'content',
+      );
+      expect(wall.health, loginRequiredSourceHealth);
     });
 
     test('搜尋到的書打不開會隔離書源，發現到的只標發現失效', () {

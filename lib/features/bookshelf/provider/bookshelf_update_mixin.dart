@@ -6,7 +6,6 @@ import 'package:night_reader/core/config/app_config.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/download/book_update_service.dart';
-import 'package:night_reader/core/backup/bookshelf_exchange_service.dart';
 
 import 'bookshelf_provider_base.dart';
 
@@ -156,10 +155,11 @@ mixin BookshelfUpdateMixin on BookshelfProviderBase {
       updates.check(book);
 
   /// 這本書是否參與下拉與啟動時的書架更新；明確對它按「檢查更新」時照查。
+  /// 書卡不畫這個欄位，長按選單打開時用 [current] 讀最新的那一本，改了
+  /// 不必通知整頁。
   Future<void> setBookCanUpdate(Book book, bool value) async {
     await bookDao.updateCanUpdate(book.bookUrl, value);
     book.canUpdate = value;
-    notifyListeners();
   }
 
   /// 明確選了這些書才檢查，所以不看 [Book.canUpdate]。
@@ -195,17 +195,5 @@ mixin BookshelfUpdateMixin on BookshelfProviderBase {
       if (book != null) selected.add(book);
     }
     return selected;
-  }
-
-  Future<void> importBookshelfFromUrl(String url) async {
-    isLoading = true;
-    notifyListeners();
-    try {
-      await BookshelfExchangeService().importFromUrl(url);
-      await loadBooks();
-    } finally {
-      isLoading = false;
-      notifyListeners();
-    }
   }
 }

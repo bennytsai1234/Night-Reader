@@ -47,6 +47,7 @@ DownloadTask _task(int i, int now) {
 }
 
 void main() {
+  surveyTimeout();
   setUpAll(loadScreenshotFonts);
 
   testWidgets('survey: download', (tester) async {

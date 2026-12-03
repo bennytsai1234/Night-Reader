@@ -3,11 +3,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:dio/dio.dart';
 import 'package:night_reader/core/models/book/book.dart';
-import 'package:night_reader/core/network/source_tls.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/resource_service.dart';
+import 'package:night_reader/core/storage/source_cover_loader.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:path/path.dart' as p;
 
@@ -17,7 +16,19 @@ class BookCoverStorageService {
   factory BookCoverStorageService() => _instance;
   BookCoverStorageService._internal();
 
-  final Dio _dio = Dio()..httpClientAdapter = sourceHttpClientAdapter();
+  /// 從別處收進來的書（還原備份、匯入書架檔）：封面的本機檔是存的那台
+  /// 手機的，這台沒有時拿掉，顯示改回封面網址。同一台手機還原時檔案還在，
+  /// 照留。從相簿選的自訂封面（`file://`）網址照留，顯示時只用存好的那份
+  /// （`Book.getDisplayCover`）。
+  static Future<void> dropMissingCoverFiles(Book book) async {
+    if (await _missing(book.coverLocalPath)) book.coverLocalPath = null;
+    if (await _missing(book.customCoverLocalPath)) {
+      book.customCoverLocalPath = null;
+    }
+  }
+
+  static Future<bool> _missing(String? path) async =>
+      path != null && path.isNotEmpty && !await File(path).exists();
 
   Future<void> ensureBookCoverStored(Book book) async {
     final source = book.coverUrl?.trim();
@@ -131,6 +142,62 @@ class BookCoverStorageService {
     }
   }
 
+  /// 書的書源網址換成 [toOrigin]（書源改網址、重複書源合併）：書本資料夾
+  /// 的名字照書源網址算（[bookStorageKey]），下載好的漫畫、有聲書、插圖與
+  /// 存好的封面整個搬到新的位置，封面路徑改指過去。新位置已經有資料夾時
+  /// 把缺的檔併進去。傳回封面路徑改過的書（已換成新的書源網址），由呼叫端
+  /// 寫回資料庫。搬不動的那本留在原處、記下錯誤，不擋其他本。
+  Future<List<Book>> moveBookAssets(List<Book> books, String toOrigin) async {
+    final repointed = <Book>[];
+    for (final book in books) {
+      final moved = book.copyWith(origin: toOrigin);
+      final from = await AppStoragePaths.bookAssetDir(bookStorageKey(book));
+      final to = await AppStoragePaths.bookAssetDir(bookStorageKey(moved));
+      if (from.path == to.path || !await from.exists()) continue;
+      try {
+        if (await to.exists()) {
+          await _mergeDirectory(from, to);
+        } else {
+          await to.parent.create(recursive: true);
+          await from.rename(to.path);
+        }
+      } catch (error, stack) {
+        AppLog.e('書源換網址時搬書本資料夾失敗: $error', error: error, stackTrace: stack);
+        continue;
+      }
+      String? repoint(String? path) =>
+          path != null && p.isWithin(from.path, path)
+          ? p.join(to.path, p.relative(path, from: from.path))
+          : path;
+      final cover = repoint(book.coverLocalPath);
+      final custom = repoint(book.customCoverLocalPath);
+      if (cover == book.coverLocalPath && custom == book.customCoverLocalPath) {
+        continue;
+      }
+      repointed.add(
+        moved
+          ..coverLocalPath = cover
+          ..customCoverLocalPath = custom,
+      );
+    }
+    return repointed;
+  }
+
+  /// [from] 裡 [to] 還沒有的檔搬進 [to]，[from] 刪掉。
+  static Future<void> _mergeDirectory(Directory from, Directory to) async {
+    await for (final entity in from.list(followLinks: false)) {
+      final target = p.join(to.path, p.basename(entity.path));
+      if (entity is Directory) {
+        await Directory(target).create(recursive: true);
+        await _mergeDirectory(entity, Directory(target));
+      } else if (await FileSystemEntity.type(target) ==
+          FileSystemEntityType.notFound) {
+        await entity.rename(target);
+      }
+    }
+    await from.delete(recursive: true);
+  }
+
   Future<void> deleteBookAssets(Book book) async {
     final dir = await AppStoragePaths.bookAssetDir(bookStorageKey(book));
     if (await dir.exists()) {
@@ -151,7 +218,7 @@ class BookCoverStorageService {
     required String prefix,
   }) async {
     try {
-      final bytes = await _readCoverBytes(source);
+      final bytes = await _readCoverBytes(source, book);
       if (bytes == null || bytes.isEmpty) return null;
 
       final sourceHash = sha1.convert(utf8.encode(source)).toString();
@@ -183,7 +250,7 @@ class BookCoverStorageService {
     return file.path;
   }
 
-  Future<Uint8List?> _readCoverBytes(String source) async {
+  Future<Uint8List?> _readCoverBytes(String source, Book book) async {
     if (source.startsWith('memory://')) {
       return ResourceService().getMemoryResource(source);
     }
@@ -199,12 +266,9 @@ class BookCoverStorageService {
     }
     final uri = Uri.tryParse(source);
     if (uri != null && (uri.scheme == 'http' || uri.scheme == 'https')) {
-      final response = await _dio.get<List<int>>(
-        source,
-        options: Options(responseType: ResponseType.bytes),
-      );
-      final data = response.data;
-      return data == null ? null : Uint8List.fromList(data);
+      // 照這本書的書源抓（標頭、Cookie、封面解密），和畫面上的封面同一份
+      // 快取。
+      return SourceCoverLoader.load(source, book.origin, book: book);
     }
     final file = File(source);
     if (await file.exists()) {

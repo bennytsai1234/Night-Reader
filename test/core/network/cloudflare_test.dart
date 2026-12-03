@@ -14,6 +14,7 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/cloudflare.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/network/concurrent_rate_limiter.dart';
@@ -34,10 +35,12 @@ const _webViewUserAgent = 'NightReaderTestWebView/1.0';
 class _FakeSolver implements CloudflareSolver {
   ClearanceOutcome outcome = ClearanceOutcome.passed;
   int calls = 0;
+  SourceNetPolicy? lastPolicy;
 
   @override
-  Future<ClearanceResult> solve(Uri uri) async {
+  Future<ClearanceResult> solve(Uri uri, SourceNetPolicy policy) async {
     calls++;
+    lastPolicy = policy;
     // 讓同時被擋的請求都排到這一次後面。
     await Future<void>.delayed(const Duration(milliseconds: 50));
     return switch (outcome) {
@@ -59,7 +62,12 @@ Future<void> Function(CancelToken) _holdRateSlot(String key) =>
 
 /// 在 worker 裡抓網頁；只捕捉網址（`CODING_STANDARDS.md`）。
 Future<String> Function(CancelToken) _fetchTask(String url) =>
-    (_) async => (await NetworkService().dio.get<String>(url)).data ?? '';
+    (_) async =>
+        (await NetworkService().dio.get<String>(
+          url,
+          options: Options(extra: SourceNetPolicy.anyNetwork.toExtra()),
+        )).data ??
+        '';
 
 void main() {
   _MinimalServicesBinding.ensureInitialized();
@@ -72,6 +80,10 @@ void main() {
     await NetworkService().init(ephemeral: true);
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     baseUrl = 'http://${server.address.address}:${server.port}';
+    // 測試的網站在本機：這個檔案的請求當成網址在本機的書源發的（ADR 0089）。
+    NetworkService().dio.options.extra.addAll(
+      SourceNetPolicy.forSourceUrl(baseUrl).toExtra(),
+    );
     server.listen((request) async {
       final cookie = request.headers.value(HttpHeaders.cookieHeader) ?? '';
       final userAgent = request.headers.value(HttpHeaders.userAgentHeader);
@@ -133,6 +145,11 @@ void main() {
 
     expect(response.data, '<p>正文</p>');
     expect(solver.calls, 1);
+    expect(
+      solver.lastPolicy,
+      SourceNetPolicy.anyNetwork,
+      reason: '瀏覽器照發出請求的書源擋區域網路',
+    );
 
     // 之後的請求自動帶通行 Cookie 與瀏覽器標識，不再檢查。
     final next = await NetworkService().dio.get<String>('$baseUrl/protected/2');

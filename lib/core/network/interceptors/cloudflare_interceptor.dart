@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/cloudflare.dart';
 import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -72,7 +73,10 @@ class CloudflareInterceptor extends Interceptor {
         ? request.uri
         : request.uri.replace(path: '/', query: '');
     AppLog.i('Cloudflare 檢查：請瀏覽器在背景通過 ${request.uri.host}');
-    final result = await CloudflareClearance.clear(pageUri);
+    final result = await CloudflareClearance.clear(
+      pageUri,
+      policy: SourceNetPolicy.of(request),
+    );
     switch (result.outcome) {
       case ClearanceOutcome.needsHuman:
         handler.next(_wrap(err, HumanVerificationRequiredException()));
@@ -84,7 +88,11 @@ class CloudflareInterceptor extends Interceptor {
         break;
     }
     final cookies = _parseCookies(result.cookies);
-    if (cookies.isNotEmpty) {
+    // AI 試跑時原本沒用到的網站的通行 Cookie 只帶在這次重送，不存
+    // （ADR 0054）。
+    if (cookies.isNotEmpty &&
+        SourceNetPolicy.of(request)
+            .sendsCredentialsTo(request.uri.toString())) {
       await _cookieJarSave(request.uri, cookies);
     }
     final headers = <String, dynamic>{...request.headers};
@@ -178,7 +186,9 @@ class CloudflareInterceptor extends Interceptor {
       }
     }
     for (final cookie in cookies) {
-      merged[cookie.name] = cookie.value;
+      final value = cookieValueForRequest(cookie);
+      if (!cookiePairFitsHeader(cookie.name, value)) continue;
+      merged[cookie.name] = value;
     }
     return merged.entries.map((e) => '${e.key}=${e.value}').join('; ');
   }

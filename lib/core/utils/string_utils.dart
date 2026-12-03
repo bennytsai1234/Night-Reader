@@ -73,6 +73,9 @@ class StringUtils {
     return buffer.toString();
   }
 
+  /// 認得的中文數字字（[_chnMap] 的字），放進正則的字元類別用。
+  static final String chineseNumberChars = _chnMap.keys.join();
+
   /// 一段連續的中文數字，認得的字就是 [_chnMap] 裡的字：比對與換算用同一份
   /// 對照表，不會有認得換算卻切不出來的字。
   static final RegExp chineseNumberRun = RegExp('[${_chnMap.keys.join()}]+');
@@ -84,7 +87,8 @@ class StringUtils {
   );
 
   /// 中文數字轉數字 (對標 Legado StringUtils.chineseNumToInt)：「一零二五」逐字
-  /// 照寫；「一千零二十五」照位數算，結尾省略單位的「一千五」是 1500。
+  /// 照寫；「一千零二十五」照位數算，結尾省略單位的「一千五」是 1500；
+  /// 有不認得的字時是 -1（同 Legado 遇到 ChnMap 沒有的字）。
   static int chineseNumToInt(String chNum) {
     var result = 0;
     var tmp = 0;
@@ -103,7 +107,7 @@ class StringUtils {
     try {
       for (var i = 0; i < chNum.length; i++) {
         final val = _chnMap[chNum[i]];
-        if (val == null) continue;
+        if (val == null) return -1;
 
         if (val == 100000000) {
           result += tmp;

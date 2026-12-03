@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:night_reader/core/sync/read_stats_sync.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/foundation.dart';
@@ -16,6 +17,7 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/reader_chapter_content.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
+import 'package:night_reader/core/models/book/toc_search.dart';
 import 'package:night_reader/core/models/book/toc_volumes.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
@@ -40,13 +42,17 @@ class StorageDownloadQueueResult {
   final int queuedChapterCount;
   final String message;
 
+  /// [unit] 是章節的量詞：有聲書是「集」。
   factory StorageDownloadQueueResult.queued(
     int count, {
     bool joinedShelf = false,
+    String unit = '章',
   }) {
     return StorageDownloadQueueResult._(
       queuedChapterCount: count,
-      message: joinedShelf ? '已加入書架與背景下載佇列，共 $count 章' : '已加入背景下載佇列，共 $count 章',
+      message: joinedShelf
+          ? '已加入書架與背景下載佇列，共 $count $unit'
+          : '已加入背景下載佇列，共 $count $unit',
     );
   }
 
@@ -56,6 +62,36 @@ class StorageDownloadQueueResult {
       message: message,
     );
   }
+}
+
+/// 兩份目錄是不是同一份：閱讀進度、檢查更新之後從資料庫重讀的目錄多半只是
+/// 換了 List 實例，內容一樣就不換手上的，畫面才不用整份重排。
+bool _sameChapterList(List<BookChapter> a, List<BookChapter> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    final x = a[i];
+    final y = b[i];
+    if (x.url != y.url ||
+        x.title != y.title ||
+        x.isVolume != y.isVolume ||
+        x.baseUrl != y.baseUrl ||
+        x.bookUrl != y.bookUrl ||
+        x.index != y.index ||
+        x.isVip != y.isVip ||
+        x.isPay != y.isPay ||
+        x.resourceUrl != y.resourceUrl ||
+        x.tag != y.tag ||
+        x.wordCount != y.wordCount ||
+        x.start != y.start ||
+        x.end != y.end ||
+        x.startFragmentId != y.startFragmentId ||
+        x.endFragmentId != y.endFragmentId ||
+        x.variable != y.variable) {
+      return false;
+    }
+  }
+  return true;
 }
 
 class BookDetailOperationResult {
@@ -219,11 +255,13 @@ class BookDetailProvider extends ChangeNotifier {
   bool get supportsBackgroundDownload => !_book.isLocal;
   DownloadService get _resolvedDownloadService =>
       _downloadService ??= DownloadService();
+
+  /// 書源狀態照校驗結果寫（同讀書這一側，不看「啟用」：停用只管搜尋，在
+  /// 書源管理看得到）。
   String get sourceStatusLabel {
     if (_book.isLocal) return '本地';
     final source = _currentSource;
     if (source == null) return '找不到書源';
-    if (!source.enabled) return '停用';
     return source.runtimeHealth.label;
   }
 
@@ -231,14 +269,12 @@ class BookDetailProvider extends ChangeNotifier {
     if (_book.isLocal) return '本地書籍不依賴線上書源';
     final source = _currentSource;
     if (source == null) return '目前找不到這本書對應的書源';
-    if (!source.enabled) return '書源已停用';
     return source.runtimeHealth.description;
   }
 
   bool get sourceStatusIsHealthy =>
       _book.isLocal ||
       (_currentSource != null &&
-          _currentSource!.enabled &&
           _currentSource!.runtimeHealth.category ==
               SourceHealthCategory.healthy);
 
@@ -310,30 +346,51 @@ class BookDetailProvider extends ChangeNotifier {
         );
     _book = searchBook.book is Book
         ? searchBook.book as Book
-        : Book(
-            bookUrl: searchBook.book.bookUrl,
-            name: searchBook.book.name,
-            author: searchBook.book.author ?? '未知',
-            coverUrl: searchBook.book.coverUrl,
-            intro: searchBook.book.intro,
-            kind: searchBook.book.kind,
-            wordCount: searchBook.book.wordCount,
-            latestChapterTitle: searchBook.book.latestChapterTitle,
-            origin: searchBook.book.origin,
-            originName: searchBook.book.originName ?? '發現',
-            type: searchBook.book.type,
-          );
+        : _bookFromSearch(searchBook.book as SearchBook);
     _skeletonBook = _book.copyWith();
     _inUse = BooksInUse.hold(_book.bookUrl);
     _switchSub = AppEventBus()
         .onName(AppEventBus.bookSwitched)
         .listen((event) => _followSwitch(event.data as BookSwitchedEvent));
+    _moveSub = AppEventBus()
+        .onName(AppEventBus.sourceMoved)
+        .listen((event) => _followMove(event.data as SourceMovedEvent));
     // 進場動畫播完才讀資料庫、向書源抓資料（ADR 0018）；這之前照傳進來
     // 的書畫。
     unawaited(entrance.then((_) => _init()));
   }
 
   StreamSubscription<AppEvent>? _switchSub;
+  StreamSubscription<AppEvent>? _moveSub;
+
+  /// 搜尋或發現的結果轉成這頁的書：同 Legado 的 `SearchBook.toBook`，帶著
+  /// 搜尋時那一頁（詳情頁就是搜尋結果的網站），詳情不必重抓。作者、來源名
+  /// 沒有時照這頁的預設補。
+  static Book _bookFromSearch(SearchBook search) => search.toBook()
+    ..author = search.author ?? '未知'
+    ..originName = search.originName ?? '發現';
+
+  /// 載入中書源換了網址：載入可能已經照舊網址讀過書源，載完再重讀一次。
+  bool _reloadSourceAfterInit = false;
+
+  /// 別處（書源編輯、AI 修復、同步、合併重複書源）換了這本書的書源網址：
+  /// 資料庫裡的書已經改記新網址，照它重讀書源（[reloadSource]）。這頁正在
+  /// 換源時不管，換完就是換過去的書源。書可能和其他頁面共用、那邊先改了
+  /// 網址，手上的書源還是舊的也算。
+  void _followMove(SourceMovedEvent event) {
+    if (_disposed || isRunning(BookDetailAction.changeSource)) return;
+    if (_book.origin != event.fromUrl &&
+        _currentSource?.bookSourceUrl != event.fromUrl) {
+      return;
+    }
+    // 還沒寫進資料庫的書（搜尋結果）資料庫搬不到，手上的先改。
+    _book.origin = event.toUrl;
+    if (_worldState == BookDetailWorldState.initializing) {
+      _reloadSourceAfterInit = true;
+      return;
+    }
+    unawaited(reloadSource());
+  }
 
   /// 這頁開著時，開 App 或還原備份的清理不動這本書（[BooksInUse]）。
   late final BookInUse _inUse;
@@ -348,8 +405,8 @@ class BookDetailProvider extends ChangeNotifier {
     _switchedBookUrl = event.toBookUrl;
   }
 
-  /// 從閱讀器回到這頁：閱讀器把進度、加入書架與換源都寫進資料庫，這裡照
-  /// 資料庫裡的這本書重新顯示。閱讀器沒加入書架就退出時，書與目錄已經刪
+  /// 從閱讀器回到這頁（閱讀器把進度、加入書架與換源都寫進資料庫），或這頁
+  /// 匯出本地書時重寫了目錄與進度之後：照資料庫裡的這本書重新顯示。閱讀器沒加入書架就退出時，書與目錄已經刪
   /// 掉，照舊顯示手上的書（不在書架上）。
   Future<void> reloadAfterReading() async {
     if (_disposed || !hasReadyWorld) return;
@@ -372,7 +429,12 @@ class BookDetailProvider extends ChangeNotifier {
     }
     final chapters = await _chapterDao.getByBook(_book.bookUrl);
     if (_disposed) return;
-    if (chapters.isNotEmpty || switched) _allChapters = chapters;
+    // 章節沒變（只是進度往前）就不換目錄：整份目錄沿用手上的，畫面只換
+    // 目前這章的標記。
+    if ((chapters.isNotEmpty || switched) &&
+        (switched || !_sameChapterList(_allChapters, chapters))) {
+      _allChapters = chapters;
+    }
     // 和這頁自己換源一樣，存下新書源的封面。
     if (switched) unawaited(_storeDisplayCover());
     _applyFilter();
@@ -393,6 +455,21 @@ class BookDetailProvider extends ChangeNotifier {
     try {
       final existing = await _bookDao.getByUrl(_book.bookUrl);
       if (existing != null) {
+        // 資料庫不存搜尋時那一頁：這次帶進來的詳情頁與目錄頁要留著，不然
+        // 詳情頁就是搜尋結果的網站會再抓一次，POST 搜尋換成 GET 可能拿到
+        // 另一頁（同 Legado 的 `Book.infoHtml`）。資料庫裡那本是別的書源的
+        // （換過源）就不帶：那一頁與變數是這次搜尋的書源的。
+        if (existing.origin == _book.origin) {
+          if ((_book.infoHtml ?? '').isNotEmpty) {
+            existing.infoHtml = _book.infoHtml;
+          }
+          if ((_book.tocHtml ?? '').isNotEmpty) {
+            existing.tocHtml = _book.tocHtml;
+          }
+          if ((existing.variable ?? '').isEmpty) {
+            existing.variable = _book.variable;
+          }
+        }
         _book = existing;
       } else {
         _book.isInBookshelf = false;
@@ -421,23 +498,47 @@ class BookDetailProvider extends ChangeNotifier {
     } finally {
       notifyListeners();
     }
+    if (_reloadSourceAfterInit) {
+      _reloadSourceAfterInit = false;
+      await reloadSource();
+    }
   }
 
-  /// 從書源編輯或除錯頁回來時重讀這本書的書源：那邊存的規則、啟用與健康
-  /// 狀態只寫進資料庫，詳情手上的還是舊的；不重讀的話，再進一次編輯頁會
-  /// 帶入舊規則，存檔就蓋掉上一次的修改。
+  /// 從書源編輯或除錯頁回來、或別處換了書源網址（[_followMove]）時重讀這本書
+  /// 的書源：那邊存的規則、啟用與健康狀態只寫進資料庫，詳情手上的還是舊的；
+  /// 不重讀的話，再進一次編輯頁會帶入舊規則，存檔就蓋掉上一次的修改。
   Future<void> reloadSource() async {
     if (_disposed) return;
     // 編輯頁可能改了書源網址：資料庫裡的書已經改記新網址，照它找書源。
     final stored = await _bookDao.getByUrl(_book.bookUrl);
     if (_disposed) return;
     if (stored != null) {
+      // 書本資料夾跟著搬了，存好的封面路徑一起換。
       _book
         ..origin = stored.origin
-        ..originName = stored.originName;
+        ..originName = stored.originName
+        ..coverLocalPath = stored.coverLocalPath
+        ..customCoverLocalPath = stored.customCoverLocalPath;
     }
+    final previousSource = _currentSource?.bookSourceUrl;
     // 只重讀書源，書籍資訊與目錄沒有重抓：抓書源的結果照舊。
     await _loadSource();
+    if (_disposed) return;
+    final source = _currentSource;
+    // 換了網址：顯示新書源的名字，已下載的正文與檔案照新網址算。
+    final moved = source != null && source.bookSourceUrl != previousSource;
+    if (moved) _book.originName = source.bookSourceName;
+    // 書源改了類型，書跟著換類別（ADR 0053）：書架上的書資料庫已經換了，
+    // 還沒加入書架的照同一條規則換；開書、閱讀還是收聽都照新的類別。
+    final kind = source == null
+        ? null
+        : BookSourceDao.kindsToFollow([source])[source.bookSourceUrl];
+    final kindChanged = kind != null && kind != _book.bookKind;
+    if (kindChanged) _book.type = kind.bookType;
+    if (moved || kindChanged) {
+      await _refreshCacheStatus(notify: false);
+      if (_disposed) return;
+    }
     notifyListeners();
   }
 
@@ -455,6 +556,7 @@ class BookDetailProvider extends ChangeNotifier {
       final coverLocalPath = _book.coverLocalPath;
       final customCoverUrl = _book.customCoverUrl;
       final customCoverLocalPath = _book.customCoverLocalPath;
+      final before = _book.copyWith();
       final updatedBook = await _service.getBookInfo(_currentSource!, _book);
       updatedBook.isInBookshelf = wasInBookshelf;
       updatedBook.coverLocalPath = coverLocalPath;
@@ -462,14 +564,16 @@ class BookDetailProvider extends ChangeNotifier {
       updatedBook.customCoverLocalPath = customCoverLocalPath;
       _book = updatedBook;
       if (_fetchIssue == _FetchIssue.staleInfo) _fetchIssue = _FetchIssue.none;
-      await _bookDao.upsert(_book);
+      await _bookDao.saveFetchedInfo(_book, before: before);
     } catch (e) {
       AppLog.e('加載書籍詳情失敗: $e', error: e);
       if (_fetchIssue == _FetchIssue.none) _fetchIssue = _FetchIssue.staleInfo;
+      // 抓不到詳情：只補上目錄網址的預設值（詳情頁就是目錄頁），其他照舊。
+      final before = _book.copyWith();
       if (_book.tocUrl.isEmpty) {
         _book.tocUrl = _book.bookUrl;
       }
-      await _bookDao.upsert(_book);
+      await _bookDao.saveFetchedInfo(_book, before: before);
     }
   }
 
@@ -593,6 +697,7 @@ class BookDetailProvider extends ChangeNotifier {
     return StorageDownloadQueueResult.queued(
       chapters.length,
       joinedShelf: joinsShelf,
+      unit: _book.bookKind == BookSourceKind.audio ? '集' : '章',
     );
   }
 
@@ -619,7 +724,8 @@ class BookDetailProvider extends ChangeNotifier {
       return sourceIssueMessage ?? '目前沒有可下載的章節。';
     }
 
-    await _bookDao.upsert(_book);
+    // 只確定這本書在資料庫裡（下載照它排）；已經有的不拿手上這份蓋回去。
+    await _bookDao.insertIfMissing(_book);
     await _saveChapterMetadataIfPossible();
 
     return null;
@@ -634,7 +740,7 @@ class BookDetailProvider extends ChangeNotifier {
       _book.syncTime = DateTime.now().millisecondsSinceEpoch;
     }
     _book.fillChapterTitle(_allChapters);
-    await _bookDao.upsert(_book);
+    await _bookDao.saveJoinedShelf(_book);
     AppEventBus().fire(AppEventBus.upBookshelf);
     notifyListeners();
   }
@@ -681,6 +787,28 @@ class BookDetailProvider extends ChangeNotifier {
   List<int> _displayPositions = const [];
   int displayPositionAt(int row) => _displayPositions[row];
 
+  /// 目錄的清單換了才會變的序號：過濾、排序、收放卷或換了目錄才加一，
+  /// 只有閱讀進度變時不動（目錄的列不重建，只有目前這章的標記自己換）。
+  int get tocRevision => _tocRevision;
+  int _tocRevision = 0;
+
+  /// 目錄列畫出時每章的章名。閱讀器和這頁共用章節物件，抓正文時會就地換上
+  /// 正文頁給的章名：回來時物件一樣、章名變了，照這份比才看得出來。
+  List<String> _shownTitles = const [];
+
+  bool _titlesUnchanged() {
+    if (_shownTitles.length != _allChapters.length) return false;
+    for (var i = 0; i < _allChapters.length; i++) {
+      if (_allChapters[i].title != _shownTitles[i]) return false;
+    }
+    return true;
+  }
+
+  /// [_displayChapters] 是照哪一份 [allChapters] 排的；只有位置一樣、目錄
+  /// 也還是同一份時才沿用手上的清單。
+  List<BookChapter>? _displaySource;
+  bool _shownGroups = false;
+
   /// 目錄照卷收起：只在正序、沒有搜尋時，章節才照卷排在一起。
   bool get groupsVolumes =>
       _volumes.hasVolumes && _searchQuery.isEmpty && !_isReversed;
@@ -714,18 +842,27 @@ class BookDetailProvider extends ChangeNotifier {
       _collapsedVolumes.remove(_volumes.volumeAt(current));
     }
     _shownCurrent = current;
-    final query = _searchQuery.toLowerCase();
     var positions = groupsVolumes
         ? _volumes.rows(_collapsedVolumes)
         : [
             for (var i = 0; i < _allChapters.length; i++)
-              if (query.isEmpty ||
-                  _allChapters[i].title.toLowerCase().contains(query))
-                i,
+              if (tocTitleMatches(_allChapters[i].title, _searchQuery)) i,
           ];
     if (_isReversed) positions = positions.reversed.toList();
-    _displayPositions = positions;
-    _displayChapters = [for (final i in positions) _allChapters[i]];
+    // 位置、目錄或分卷的樣子沒變就沿用手上的清單：閱讀進度之後的通知不會
+    // 讓目錄的列重建（ADR 0037）。
+    final groups = groupsVolumes;
+    if (!identical(_displaySource, _allChapters) ||
+        _shownGroups != groups ||
+        !listEquals(positions, _displayPositions) ||
+        !_titlesUnchanged()) {
+      _displaySource = _allChapters;
+      _shownGroups = groups;
+      _displayPositions = positions;
+      _displayChapters = [for (final i in positions) _allChapters[i]];
+      _shownTitles = [for (final chapter in _allChapters) chapter.title];
+      _tocRevision++;
+    }
     notifyListeners();
   }
 
@@ -812,7 +949,7 @@ class BookDetailProvider extends ChangeNotifier {
           await _loadChapters();
         }
         _book.fillChapterTitle(_allChapters);
-        await _bookDao.upsert(_book);
+        await _bookDao.saveJoinedShelf(_book);
         await _saveChapterMetadataIfPossible();
       } catch (e) {
         AppLog.e('加入書架失敗: $e', error: e);
@@ -852,7 +989,6 @@ class BookDetailProvider extends ChangeNotifier {
     String intro,
     String coverUrl, {
     String? kind,
-    String? customTag,
     String? originName,
     String? tocUrl,
   }) async {
@@ -873,7 +1009,7 @@ class BookDetailProvider extends ChangeNotifier {
           : editedIntro;
     }
     next.kind = kind?.trim();
-    next.customTag = customTag?.trim();
+    // 自訂標籤已不在編輯資訊裡；保留資料庫裡原本填過的值。
     if (originName != null && originName.trim().isNotEmpty) {
       next.originName = originName.trim();
     }
@@ -896,10 +1032,13 @@ class BookDetailProvider extends ChangeNotifier {
         // 閱讀統計照書名記，改名要一起搬，不然會分成兩筆。搬失敗不擋存檔：
         // 書的資訊已經存好，統計只是留在舊名字下。
         try {
-          await _readRecordDao?.renameBook(
-            from: previousName,
-            to: next.recordName,
-          );
+          if (_readRecordDao case final dao?) {
+            await ReadStatsSync.renameBook(
+              dao,
+              from: previousName,
+              to: next.recordName,
+            );
+          }
         } catch (error) {
           AppLog.e('改書名時搬閱讀統計失敗: $error', error: error);
         }
@@ -934,14 +1073,26 @@ class BookDetailProvider extends ChangeNotifier {
     }
   }
 
+  /// 第幾次換封面：存封面要等下載，先選的晚到時不蓋掉後選的。
+  int _coverEdit = 0;
+
   Future<BookDetailOperationResult> updateCover(String url) async {
+    final edit = ++_coverEdit;
     final next = Book.fromJson(Map<String, dynamic>.from(_book.toJson()));
     next.customCoverUrl = url.trim();
     next.customCoverLocalPath = null;
     try {
       await _coverStorage.ensureDisplayCoverStored(next);
-      await _bookDao.upsert(next);
-      _book = next;
+      // 等的時候又換了一次封面，或換源換成了另一本：這次的結果不要了。
+      if (edit != _coverEdit || _book.bookUrl != next.bookUrl) {
+        return BookDetailOperationResult.success('封面已更新');
+      }
+      await _bookDao.saveCover(next);
+      // 只換封面：等的時候改過的其他資訊（自動檢查更新、書名）照手上的。
+      _book
+        ..customCoverUrl = next.customCoverUrl
+        ..customCoverLocalPath = next.customCoverLocalPath
+        ..coverLocalPath = next.coverLocalPath;
       AppEventBus().fire(AppEventBus.upBookshelf);
       notifyListeners();
       return BookDetailOperationResult.success('封面已更新');
@@ -1011,7 +1162,8 @@ class BookDetailProvider extends ChangeNotifier {
       final saved = await _bookDao.getByUrl(_book.bookUrl);
       if (saved != null) _book = saved;
       if (result.failed) throw result.error!;
-      _allChapters = await _chapterDao.getByBook(_book.bookUrl);
+      final chapters = await _chapterDao.getByBook(_book.bookUrl);
+      if (!_sameChapterList(_allChapters, chapters)) _allChapters = chapters;
       _fetchIssue = _FetchIssue.none;
       await _refreshCacheStatus(notify: false);
       _applyFilter();
@@ -1051,17 +1203,10 @@ class BookDetailProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> _saveChapterMetadataIfPossible() {
-    if (_allChapters.isEmpty) return Future<void>.value();
-    final chapterContentDao = _chapterContentDao;
-    if (chapterContentDao == null) {
-      return _chapterDao.insertChapters(_allChapters);
-    }
-    return ReaderChapterContentStore(
-      chapterDao: _chapterDao,
-      contentDao: chapterContentDao,
-    ).saveChapterMetadata(_allChapters);
-  }
+  /// 這本書還沒有目錄時存進手上這份；詳情開著時背景檢查更新已經換上新
+  /// 目錄的話照新的，舊目錄裡被拿掉的章不加回去。
+  Future<void> _saveChapterMetadataIfPossible() =>
+      _chapterDao.insertChaptersIfNone(_book.bookUrl, _allChapters);
 
   Future<Set<String>> _storedChapterUrls() async {
     // 漫畫一話一個 CBZ（ADR 0052），不看正文快取。
@@ -1155,7 +1300,8 @@ class BookDetailProvider extends ChangeNotifier {
   Future<void> _storeDisplayCover() async {
     try {
       await _coverStorage.ensureDisplayCoverStored(_book);
-      await _bookDao.upsert(_book);
+      // 封面下載完才寫：只補封面檔的位置，這段期間換了封面或移出書架就不寫。
+      await _bookDao.saveStoredCover(_book);
       _announceCover();
       if (hasReadyWorld) notifyListeners();
     } catch (error) {
@@ -1185,6 +1331,7 @@ class BookDetailProvider extends ChangeNotifier {
     _disposed = true;
     _debounce?.cancel();
     _switchSub?.cancel();
+    _moveSub?.cancel();
     _inUse.release();
     super.dispose();
   }

@@ -15,6 +15,8 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/sync/source_sync.dart';
 import 'package:night_reader/core/sync/sync_records.dart';
+import 'package:night_reader/features/source_login/source_login_page.dart';
+import 'package:night_reader/features/source_manager/source_editor_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:night_reader/features/source_manager/widgets/select_action_bar.dart';
@@ -26,6 +28,7 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
+import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:provider/provider.dart';
@@ -93,6 +96,8 @@ void main() {
     db = AppDatabase.forTesting(NativeDatabase.memory());
     gatedDao = _GatedSourceDao(db);
     GetIt.instance.registerSingleton<BookSourceDao>(gatedDao);
+    // 編輯頁把書源換網址時，書、搜尋結果與正文跟著搬。
+    GetIt.instance.registerLazySingleton<BookDao>(() => BookDao(db));
     GetIt.instance.registerLazySingleton<CheckSourceService>(
       CheckSourceService.new,
     );
@@ -331,7 +336,7 @@ void main() {
         find.descendant(
           of: tile,
           matching: find.byWidgetPredicate(
-            (widget) => widget.runtimeType.toString() == '_SelectionCircle',
+            (widget) => widget is SelectionCircle,
           ),
         ),
       );
@@ -420,6 +425,84 @@ void main() {
       isTrue,
       reason: '每一幀建立的書源列數：$perFrame',
     );
+  });
+
+  testWidgets('停用一筆書源時，第 0 幀之後只重建那一列', (tester) async {
+    await pumpPage(tester);
+    await tester.pumpAndSettle();
+    final provider = Provider.of<SourceManagerProvider>(
+      tester.element(find.text('書源0')),
+      listen: false,
+    );
+
+    // 點下去那一幀照 ADR 0036 允許很重；之後的幀只重建被改的那一列。
+    // `builtOnce` 只在 debugPrintRebuildDirtyWidgets 開著時才會是 true。
+    var rows = 0;
+    final perFrame = <int>[];
+    final previous = debugOnRebuildDirtyWidget;
+    final previousPrint = debugPrint;
+    debugPrint = (String? message, {int? wrapWidth}) {};
+    debugPrintRebuildDirtyWidgets = true;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      if (builtOnce && element.widget is SourceItemTile) rows++;
+    };
+    addTearDown(() {
+      debugOnRebuildDirtyWidget = previous;
+      debugPrintRebuildDirtyWidgets = false;
+      debugPrint = previousPrint;
+    });
+
+    // 卡住寫入，讓第 0 幀只做「鎖住那一列」；資料寫完的下一幀才改開關。
+    gatedDao.gate = Completer<void>();
+    await tester.tap(find.byType(GroupedSwitch).first);
+    await tester.pump();
+    gatedDao.gate!.complete();
+    for (var frame = 0; frame < 20; frame++) {
+      rows = 0;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+      perFrame.add(rows);
+      if (!provider.isSourceLocked('https://s0.example') &&
+          !provider.allSources.first.enabled) {
+        break;
+      }
+    }
+    debugOnRebuildDirtyWidget = previous;
+    debugPrintRebuildDirtyWidgets = false;
+    debugPrint = previousPrint;
+
+    expect(provider.allSources.first.enabled, isFalse);
+    expect(perFrame.any((count) => count == 1), isTrue, reason: '被停用的那一列要重建');
+    expect(
+      perFrame.every((count) => count <= 1),
+      isTrue,
+      reason: '第 0 幀之後每一幀重建的書源列數：$perFrame',
+    );
+    expect(
+      tester.widgetList<GroupedSwitch>(find.byType(GroupedSwitch)).first.value,
+      isFalse,
+    );
+  });
+
+  testWidgets('「已停用」篩選下停用一筆，清單跟著重算', (tester) async {
+    await pumpPage(tester);
+    final provider = Provider.of<SourceManagerProvider>(
+      tester.element(find.text('書源0')),
+      listen: false,
+    );
+    provider.setFilterGroup('已停用');
+    await tester.pumpAndSettle();
+    expect(find.text('找不到符合條件的書源'), findsOneWidget);
+
+    await tester.runAsync(
+      () => provider.toggleEnabled(provider.allSources.first),
+    );
+    await settleQueries(tester);
+
+    expect(find.text('書源0'), findsOneWidget);
+    expect(find.text('書源1'), findsNothing);
   });
 
   testWidgets('entering selection crossfades the title and morphs the glass', (
@@ -570,6 +653,110 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('壞掉的書源'), findsNothing);
     expect(find.textContaining('書源0'), findsOneWidget);
+  });
+
+  testWidgets('編輯頁先存檔（登入）後直接返回，書源清單照新的書名、網址顯示', (tester) async {
+    final dao = GetIt.instance<BookSourceDao>();
+    await tester.runAsync(
+      () => dao.upsert(
+        BookSource(
+          bookSourceUrl: 'https://edit-old.example',
+          bookSourceName: '舊名稱',
+          loginUrl: '@js: function login() {}',
+          loginUi: '[{name: "帳號", type: "text"}]',
+          customOrder: 0,
+        ),
+      ),
+    );
+    await pumpPage(tester, sources: 0);
+    final provider = Provider.of<SourceManagerProvider>(
+      tester.element(find.byType(Scaffold).last),
+      listen: false,
+    );
+    await tester.runAsync(() => provider.loadSources());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('舊名稱'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SourceEditorPage), findsOneWidget);
+    final editorFields = find.descendant(
+      of: find.byType(SourceEditorPage),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(editorFields.at(0), '新名稱');
+    await tester.enterText(editorFields.at(1), 'https://edit-new.example');
+
+    // 登入會先存檔再開登入頁；不按登入，直接回編輯頁、再回書源管理。
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('登入'));
+    for (
+      var i = 0;
+      i < 80 && find.byType(SourceLoginPage).evaluate().isEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.byType(SourceLoginPage), findsOneWidget);
+    await tester.state<NavigatorState>(find.byType(Navigator).first).maybePop();
+    await tester.pumpAndSettle();
+    expect(find.byType(SourceEditorPage), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    // 清單重讀是資料庫的非同步工作，輪流推進。
+    for (var i = 0; i < 20 && find.text('新名稱').evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(find.byType(SourceEditorPage), findsNothing);
+    expect(find.text('新名稱'), findsOneWidget);
+    expect(find.text('https://edit-new.example'), findsOneWidget);
+    expect(find.text('舊名稱'), findsNothing);
+  });
+
+  testWidgets('篩選「可以登入」只留有登入網址的書源', (tester) async {
+    final dao = GetIt.instance<BookSourceDao>();
+    await tester.runAsync(() async {
+      await dao.upsert(
+        BookSource(
+          bookSourceUrl: 'https://login.example',
+          bookSourceName: '有登入網址',
+          loginUrl: '@js: function login() {}',
+          customOrder: 0,
+        ),
+      );
+      await dao.upsert(
+        BookSource(
+          bookSourceUrl: 'https://plain.example',
+          bookSourceName: '沒有登入網址',
+          customOrder: 1,
+        ),
+      );
+    });
+    await pumpPage(tester, sources: 0);
+    final provider = Provider.of<SourceManagerProvider>(
+      tester.element(find.byType(Scaffold).last),
+      listen: false,
+    );
+    await tester.runAsync(() => provider.loadSources());
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.bySemanticsLabel('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('分組與篩選'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('可以登入'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('有登入網址'), findsOneWidget);
+    expect(find.text('沒有登入網址'), findsNothing);
+    expect(provider.filterGroup, '可以登入');
   });
 
   testWidgets('名稱旁的分組只列使用者的分組，校驗結果只在狀態標籤出現一次', (tester) async {

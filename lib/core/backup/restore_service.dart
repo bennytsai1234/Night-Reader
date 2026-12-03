@@ -2,11 +2,14 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
-import 'package:archive/archive.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
+import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
+import 'package:night_reader/core/storage/book_toc_reverser.dart';
+import 'package:night_reader/core/storage/bounded_zip_archive.dart';
+import 'package:night_reader/core/backup/backup_service.dart';
 import 'package:night_reader/core/backup/login_data_backup.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -17,18 +20,22 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
+import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/json_read.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
+import 'package:uuid/uuid.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
 import 'package:night_reader/core/models/book/reader_chapter_content.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
+import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
@@ -38,6 +45,7 @@ typedef _DecodedFile = ({String fileName, Object? decoded, Object? error});
 typedef _DecodedBackup = ({
   Map<String, dynamic>? manifest,
   Object? manifestError,
+  Object? archiveError,
   List<_DecodedFile> files,
 });
 
@@ -71,21 +79,34 @@ class RestoreService {
   final BookmarkDao _bookmarkDao = getIt<BookmarkDao>();
   final HighlightDao _highlightDao = getIt<HighlightDao>();
   final AiFindDao _aiFindDao = getIt<AiFindDao>();
-  final DownloadDao _downloadDao = getIt<DownloadDao>();
   final ReadRecordDao _readRecordDao = getIt<ReadRecordDao>();
   final ReaderChapterContentDao _chapterContentDao =
       getIt<ReaderChapterContentDao>();
 
   /// 從備份包 (ZIP) 恢復所有數據
   ///
+  /// [restoreSettings] 是 false 時設定（`config.json`）不動、保留這台的，
+  /// 其他資料照樣還原；登入資料不算設定（ADR 0039）。
+  ///
   /// 讀不到檔案時丟出例外，交給呼叫端顯示原因。
-  Future<RestoreResult> restoreFromZip(File zipFile) async {
+  Future<RestoreResult> restoreFromZip(
+    File zipFile, {
+    bool restoreSettings = true,
+    ArchiveLimit limits = ArchiveLimits.backup,
+  }) async {
     final path = zipFile.path;
     // 解壓縮與 JSON 解析在背景 isolate 做：備份含已下載的正文時有幾十 MB，
     // 在畫面執行緒上一次解完會卡住將近半秒。
-    final backup = await Isolate.run(() => _decodeBackup(path));
+    final backup = await Isolate.run(() => _decodeBackup(path, limits));
     if (backup == null) {
       AppLog.w('Restore aborted: not a zip archive or empty');
+      return const RestoreResult.invalid();
+    }
+    if (backup.archiveError != null) {
+      AppLog.e(
+        'Restore aborted: unreadable archive: ${backup.archiveError}',
+        error: backup.archiveError,
+      );
       return const RestoreResult.invalid();
     }
     if (backup.manifestError != null) {
@@ -94,22 +115,81 @@ class RestoreService {
         error: backup.manifestError,
       );
     }
-    if (!_isManifestCompatible(backup.manifest)) {
+    // Legado 的備份沒有 manifest（`Backup.kt`），照裡面的檔名認。
+    final fromLegado =
+        backup.manifest == null &&
+        backup.files.any((file) => _legadoFiles.contains(file.fileName));
+    if (!fromLegado && !_isManifestCompatible(backup.manifest)) {
       AppLog.w('Restore aborted: missing or incompatible manifest');
       return const RestoreResult.invalid();
     }
 
+    // 備份裡有下載任務的書：正在下載的先停下、等它收尾，整份還原完才照
+    // 還原的資料接著（[DownloadService.holdForRestore]）。
+    final downloadBooks = {
+      for (final file in backup.files)
+        if (_downloadTaskFiles.contains(file.fileName) &&
+            file.decoded is List<dynamic>)
+          for (final item
+              in (file.decoded as List<dynamic>)
+                  .whereType<Map<String, dynamic>>())
+            if (item['bookUrl'] case final String bookUrl) bookUrl,
+    };
+    final releaseDownloads = downloadBooks.isEmpty
+        ? () async {}
+        : await DownloadService().holdForRestore(downloadBooks);
+    try {
+      return await _restore(
+        backup,
+        fromLegado: fromLegado,
+        restoreSettings: restoreSettings,
+      );
+    } finally {
+      await releaseDownloads();
+    }
+  }
+
+  static const Set<String> _downloadTaskFiles = {
+    'downloadTask.json',
+    'downloadTasks.json',
+  };
+
+  Future<RestoreResult> _restore(
+    _DecodedBackup backup, {
+    required bool fromLegado,
+    required bool restoreSettings,
+  }) async {
     var restoredAny = false;
     final failedFiles = <String>[];
+    final tocDirections = _tocDirectionsOf(
+      backup.files,
+      fromLegado: fromLegado,
+    );
     // 閱讀紀錄的累計與每日秒數要一起還原，不受 ZIP 裡的檔案順序影響；
     // 先收起來，其他檔案還原完再處理。
     final readStatsFiles = <_DecodedFile>[];
-    for (final file in backup.files) {
+    // 登入資料最後還原：認出書源變數要用這份備份裡的書源（ADR 0089），不受
+    // ZIP 裡的檔案順序影響。
+    final ordered = [
+      for (final file in backup.files)
+        if (!LoginDataBackup.files.contains(file.fileName)) file,
+      for (final file in backup.files)
+        if (LoginDataBackup.files.contains(file.fileName)) file,
+    ];
+    for (final file in ordered) {
       final (:fileName, :decoded, :error) = file;
       if (_readStatsFiles.contains(fileName)) {
         readStatsFiles.add(file);
         continue;
       }
+      // 夜讀不還原的檔（Legado 的 `config.xml`、夜讀沒有的功能）讀不懂也
+      // 不算失敗。
+      if (!_restorableFiles.contains(fileName) &&
+          !LoginDataBackup.files.contains(fileName)) {
+        continue;
+      }
+      // 不還原設定時連讀都不讀，設定檔壞了也不算失敗。
+      if (!restoreSettings && fileName == _settingsFile) continue;
       try {
         if (error != null) throw error;
         if (LoginDataBackup.files.contains(fileName)) {
@@ -117,9 +197,14 @@ class RestoreService {
           final restored = await LoginDataBackup.restore(fileName, decoded);
           restoredAny = restoredAny || restored;
         } else if (decoded is List<dynamic>) {
-          final restored = await _importListData(fileName, decoded);
+          final restored = await _importListData(
+            fileName,
+            decoded,
+            fromLegado: fromLegado,
+            tocDirections: tocDirections,
+          );
           restoredAny = restoredAny || restored;
-        } else if (fileName == 'config.json' &&
+        } else if (fileName == _settingsFile &&
             decoded is Map<String, dynamic>) {
           final restored = await _restorePreferences(
             TabBarLook.migrateBackup(decoded),
@@ -158,6 +243,9 @@ class RestoreService {
             await _restoreReadingStats(
               readStatsFiles,
               fromDevice: backup.manifest?['syncDeviceId'] as String?,
+              inMillis:
+                  fromLegado ||
+                  backup.manifest?[BackupService.readTimeInMillisKey] == true,
             ) ||
             restoredAny;
       } catch (e) {
@@ -168,19 +256,61 @@ class RestoreService {
     return RestoreResult(restoredAny: restoredAny, failedFiles: failedFiles);
   }
 
+  /// Legado 備份 ZIP 裡的檔（`Backup.kt` 的 `backupFileNames`，夜讀讀得懂的
+  /// 那幾個）。
+  static const Set<String> _legadoFiles = {
+    'bookshelf.json',
+    'bookmark.json',
+    'bookGroup.json',
+    'bookSource.json',
+    'replaceRule.json',
+    'readRecord.json',
+    'config.xml',
+  };
+
   static const Set<String> _readStatsFiles = {
     'readRecord.json',
     'readRecords.json',
     'readDay.json',
   };
 
+  /// 一筆一筆寫進資料庫的清單檔（含舊備份的檔名）。
+  static const Set<String> _listFiles = {
+    'books.json',
+    'bookshelf.json',
+    'bookSources.json',
+    'bookSource.json',
+    'replaceRules.json',
+    'replaceRule.json',
+    'bookGroups.json',
+    'bookGroup.json',
+    'bookmark.json',
+    'bookmarks.json',
+    'highlight.json',
+    'aiFind.json',
+    'downloadTask.json',
+    'downloadTasks.json',
+    'readerChapterContent.json',
+    'readerChapterContents.json',
+  };
+
+  /// 設定：備份那台偏好設定裡的每一項（[BackupService.deviceOnlyKeys] 以外），
+  /// 含外觀、閱讀、朗讀、書架顯示與 AI 服務。同步空間的種類與帳密只屬於那台
+  /// 手機，備份不帶、這裡也不寫。
+  static const String _settingsFile = 'config.json';
+
+  /// 夜讀會還原的檔；登入資料另見 [LoginDataBackup.files]，閱讀統計另外
+  /// 收（[_readStatsFiles]）。
+  static const Set<String> _restorableFiles = {..._listFiles, _settingsFile};
+
   /// 任一檔讀不出來就整組不還原，免得累計與每日只換了一半。備份那台用過
   /// 同步（[fromDevice]）時記下還原了哪些，同步時不再算一次（ADR 0039）。
   Future<bool> _restoreReadingStats(
     List<_DecodedFile> files, {
     required String? fromDevice,
+    required bool inMillis,
   }) async {
-    final records = <ReadRecord>[];
+    var records = <ReadRecord>[];
     final days = <ReadDay>[];
     for (final (:fileName, :decoded, :error) in files) {
       if (error != null) throw error;
@@ -193,6 +323,7 @@ class RestoreService {
         }
       }
     }
+    if (inMillis) records = _fromMillisRecords(records);
     await _readRecordDao.restoreReadingStats(records: records, days: days);
     await RestoredStats.remember(
       await SharedPreferences.getInstance(),
@@ -204,87 +335,185 @@ class RestoreService {
   }
 
   /// 在背景 isolate 讀檔、解壓縮並解析每個 JSON 檔。不是 zip 或沒有檔案時
-  /// 回傳 null；單一檔案解析失敗記在該檔的 `error`，由呼叫端回報。背景
-  /// isolate 沒有 App 的服務，這裡不寫紀錄，交給呼叫端。
-  static Future<_DecodedBackup?> _decodeBackup(String path) async {
-    final bytes = await File(path).readAsBytes();
-    final Archive archive;
+  /// 回傳 null；單一檔案解析失敗或解開後超過上限記在該檔的 `error`，由呼叫
+  /// 端回報；整個壓縮檔讀不懂或暴增比例超過上限時記在 `archiveError`。
+  /// 背景 isolate 沒有 App 的服務，這裡不寫紀錄，交給呼叫端。
+  static Future<_DecodedBackup?> _decodeBackup(
+    String path,
+    ArchiveLimit limits,
+  ) async {
+    final BoundedZipArchive archive;
     try {
-      archive = ZipDecoder().decodeBytes(bytes);
-    } catch (_) {
-      return null;
+      archive = BoundedZipArchive.open(path, limits: limits);
+    } on FileSystemException {
+      rethrow;
+    } catch (error) {
+      return (
+        manifest: null,
+        manifestError: null,
+        archiveError: error,
+        files: const <_DecodedFile>[],
+      );
     }
-    final files = archive.where((file) => file.isFile).toList();
-    if (files.isEmpty) return null;
+    try {
+      archive
+        ..checkDeclaredTotal()
+        ..checkExpansion();
+    } on ArchiveLimitException catch (error) {
+      archive.close();
+      return (
+        manifest: null,
+        manifestError: null,
+        archiveError: error,
+        files: const <_DecodedFile>[],
+      );
+    }
+    try {
+      final files = archive.files;
+      if (files.isEmpty) return null;
 
-    Map<String, dynamic>? manifest;
-    Object? manifestError;
-    final decodedFiles = <_DecodedFile>[];
-    var manifestSeen = false;
-    for (final file in files) {
-      final fileName = p.basename(file.name);
-      Object? decoded;
-      Object? error;
-      try {
-        decoded = jsonDecode(
-          utf8.decode(file.content as List<int>, allowMalformed: true),
-        );
-      } catch (e) {
-        error = e;
+      Map<String, dynamic>? manifest;
+      Object? manifestError;
+      final decodedFiles = <_DecodedFile>[];
+      var manifestSeen = false;
+      for (final file in files) {
+        final fileName = p.basename(file.name);
+        Object? decoded;
+        Object? error;
+        try {
+          decoded = jsonDecode(utf8.decode(file.read(), allowMalformed: true));
+        } catch (e) {
+          error = e;
+        }
+        if (fileName == 'manifest.json') {
+          // 只看第一個 manifest。
+          if (manifestSeen) continue;
+          manifestSeen = true;
+          manifestError = error;
+          if (decoded is Map<String, dynamic>) manifest = decoded;
+          continue;
+        }
+        decodedFiles.add((fileName: fileName, decoded: decoded, error: error));
       }
-      if (fileName == 'manifest.json') {
-        // 只看第一個 manifest。
-        if (manifestSeen) continue;
-        manifestSeen = true;
-        manifestError = error;
-        if (decoded is Map<String, dynamic>) manifest = decoded;
-        continue;
-      }
-      decodedFiles.add((fileName: fileName, decoded: decoded, error: error));
+      return (
+        manifest: manifest,
+        manifestError: manifestError,
+        archiveError: null,
+        files: decodedFiles,
+      );
+    } finally {
+      archive.close();
     }
-    return (
-      manifest: manifest,
-      manifestError: manifestError,
-      files: decodedFiles,
-    );
   }
 
-  Future<bool> _importListData(String fileName, List<dynamic> list) async {
-    const supportedFiles = <String>{
-      'books.json',
-      'bookshelf.json',
-      'bookSources.json',
-      'bookSource.json',
-      'replaceRules.json',
-      'replaceRule.json',
-      'bookGroups.json',
-      'bookGroup.json',
-      'bookmark.json',
-      'bookmarks.json',
-      'highlight.json',
-      'aiFind.json',
-      'downloadTask.json',
-      'downloadTasks.json',
-      'readerChapterContent.json',
-      'readerChapterContents.json',
-    };
-    if (!supportedFiles.contains(fileName)) return false;
+  /// 閱讀時長以毫秒記的備份（Legado 的，與照 Legado 寫的夜讀備份，
+  /// [BackupService.readTimeInMillisKey]）：Legado 一台一筆，夜讀以秒記、一本
+  /// 書一筆：換成秒，同一本書各台的加起來（Legado 顯示的也是加總，
+  /// `ReadRecordDao.getReadTime`），最後閱讀時間取最晚的。
+  static List<ReadRecord> _fromMillisRecords(List<ReadRecord> records) {
+    final byBook = <String, ReadRecord>{};
+    for (final record in records) {
+      final seconds = record.readTime ~/ 1000;
+      final existing = byBook[record.bookName];
+      if (existing == null) {
+        byBook[record.bookName] = ReadRecord(
+          deviceId: record.deviceId,
+          bookName: record.bookName,
+          readTime: seconds,
+          lastRead: record.lastRead,
+        );
+        continue;
+      }
+      existing
+        ..readTime += seconds
+        ..lastRead = existing.lastRead > record.lastRead
+            ? existing.lastRead
+            : record.lastRead;
+    }
+    return byBook.values.toList();
+  }
+
+  /// 備份裡每本書（書名加作者）的目錄是不是反轉的，含不在書架上的。書籤
+  /// 與標註沒記方向時（Legado 的都沒記，夜讀沒記的是和那本書當時一樣），
+  /// 照備份裡那本書的記下，還原到目錄方向不同的書也對回同一章（ADR 0085）。
+  /// 同名同作者有好幾本時，書架上的優先。
+  static Map<(String, String), bool> _tocDirectionsOf(
+    List<_DecodedFile> files, {
+    required bool fromLegado,
+  }) {
+    final directions = <(String, String), bool>{};
+    for (final file in files) {
+      if (!_bookFiles.contains(file.fileName)) continue;
+      final decoded = file.decoded;
+      if (decoded is! List<dynamic>) continue;
+      for (final item in decoded.whereType<Map<String, dynamic>>()) {
+        final Book book;
+        try {
+          book = Book.fromJson(fromLegado ? _fromLegadoBook(item) : item);
+        } catch (_) {
+          continue;
+        }
+        final reversed = book.getReverseToc();
+        // 書籤記的書名是 `recordName`（Legado 的是書名）。
+        for (final name in {book.name, book.recordName}) {
+          final key = (name, book.author);
+          if (book.isInBookshelf) {
+            directions[key] = reversed;
+          } else {
+            directions.putIfAbsent(key, () => reversed);
+          }
+        }
+      }
+    }
+    return directions;
+  }
+
+  static const Set<String> _bookFiles = {'books.json', 'bookshelf.json'};
+
+  /// Legado 的書：沒有「在不在書架上」這欄，記在類型的位元裡
+  /// （`BookType.notShelf`）；閱讀進度叫 `durChapterIndex`、`durChapterPos`。
+  static Map<String, dynamic> _fromLegadoBook(Map<String, dynamic> item) => {
+    ...item,
+    'isInBookshelf': BookType.isOnShelf(readJsonInt(item['type'], fallback: 0)),
+    'chapterIndex': ?item['durChapterIndex'],
+    'charOffset': ?item['durChapterPos'],
+  };
+
+  Future<bool> _importListData(
+    String fileName,
+    List<dynamic> list, {
+    required bool fromLegado,
+    required Map<(String, String), bool> tocDirections,
+  }) async {
+    if (!_listFiles.contains(fileName)) return false;
 
     // 一個檔案在一個交易裡寫完：書架、書源這些清單只在交易結束時重新查詢
     // 一次，不會每寫一筆就讓發現、書源管理整份重算（上百個書源時還原會
     // 卡住數秒）。檔案中途失敗時整個檔案不寫入，由呼叫端記為失敗。
     var importedAny = false;
     await getIt<AppDatabase>().transaction(() async {
-      importedAny = await _importItems(fileName, list);
+      importedAny = await _importItems(
+        fileName,
+        list,
+        fromLegado: fromLegado,
+        tocDirections: tocDirections,
+      );
     });
     return list.isEmpty || importedAny;
   }
 
-  Future<bool> _importItems(String fileName, List<dynamic> list) async {
+  Future<bool> _importItems(
+    String fileName,
+    List<dynamic> list, {
+    required bool fromLegado,
+    required Map<(String, String), bool> tocDirections,
+  }) async {
+    bool? tocReversedOf(String bookName, String bookAuthor) =>
+        tocDirections[(bookName, bookAuthor)];
     var importedAny = false;
-    // 正文裡有插圖的網路書：插圖不在備份裡，留記號讓書架自動下載抓回來
-    // （ADR 0050）。
-    final unfetched = <String>{};
+    // 這次還原已經用掉的識別碼（`bookGroup.json` 用）：同一個備份裡重複的
+    // 識別碼，後面那一列要換一個新的。
+    final restoredGroupSyncIds = <String, int>{};
     for (var item in list) {
       if (item is Map<String, dynamic>) {
         importedAny = true;
@@ -293,8 +522,26 @@ class RestoreService {
           case 'bookshelf.json':
             // 舊備份也帶著書架以外的書（打開詳情或閱讀器時的暫存）：不還原，
             // 也不拿它把這台書架上的同一本蓋成不在書架上。
-            final book = Book.fromJson(item);
-            if (book.isInBookshelf) await _bookDao.upsert(book);
+            final book = Book.fromJson(
+              fromLegado ? _fromLegadoBook(item) : item,
+            );
+            if (book.isInBookshelf) {
+              // 書本資料夾不在備份裡（`BookChapterFiles`）：新手機上沒有
+              // 存好的封面檔，改用網址。
+              await BookCoverStorageService.dropMissingCoverFiles(book);
+              // 這台存著的目錄照這台的反轉開關排：和備份的不同時先照備份的
+              // 翻過來（這台沒記方向的書籤與標註記下翻之前的），開書時上一章、
+              // 下一章才不會反了。進度照備份的寫進來。
+              final existing = await _bookDao.getByUrl(book.bookUrl);
+              if (existing != null &&
+                  existing.getReverseToc() != book.getReverseToc()) {
+                await BookTocReverser().setReversed(
+                  existing,
+                  book.getReverseToc(),
+                );
+              }
+              await _bookDao.upsert(book);
+            }
             break;
           case 'bookSources.json':
           case 'bookSource.json':
@@ -308,14 +555,36 @@ class RestoreService {
             break;
           case 'bookGroups.json':
           case 'bookGroup.json':
-            await _groupDao.upsert(BookGroup.fromJson(item));
+            await _restoreBookGroup(
+              BookGroup.fromJson(item),
+              restoredGroupSyncIds,
+            );
             break;
           case 'bookmark.json':
           case 'bookmarks.json':
+            // Legado 書籤的附註（`content`）在夜讀是標註的備忘（ADR 0044）：
+            // 有附註的轉成一筆帶備忘的標註，畫在書籤記的原文上。夜讀 2026-09
+            // 以前的備份書籤欄位同 Legado，`content` 一樣是讀者自己寫的話，
+            // 也照這樣轉。
+            final noted = Highlight.fromLegadoBookmark(item);
+            if (noted != null) {
+              await _highlightDao.upsertAll([
+                noted.copyWith(
+                  tocReversed: tocReversedOf(noted.bookName, noted.bookAuthor),
+                ),
+              ]);
+              break;
+            }
             // 2026-09 以前的備份也有書籤，欄位不同，`Bookmark.fromJson` 都讀得懂。
             final bookmark = Bookmark.fromJson(item);
             if (bookmark.id > 0 && bookmark.bookName.isNotEmpty) {
-              await _bookmarkDao.upsertAll([bookmark]);
+              await _bookmarkDao.upsertAll([
+                bookmark.copyWith(
+                  tocReversed:
+                      bookmark.tocReversed ??
+                      tocReversedOf(bookmark.bookName, bookmark.bookAuthor),
+                ),
+              ]);
             }
             break;
           case 'highlight.json':
@@ -323,7 +592,13 @@ class RestoreService {
             if (highlight.id > 0 &&
                 highlight.bookName.isNotEmpty &&
                 highlight.quote.isNotEmpty) {
-              await _highlightDao.upsertAll([highlight]);
+              await _highlightDao.upsertAll([
+                highlight.copyWith(
+                  tocReversed:
+                      highlight.tocReversed ??
+                      tocReversedOf(highlight.bookName, highlight.bookAuthor),
+                ),
+              ]);
             }
             break;
           case 'aiFind.json':
@@ -332,24 +607,13 @@ class RestoreService {
             break;
           case 'downloadTask.json':
           case 'downloadTasks.json':
-            await _downloadDao.upsert(DownloadTask.fromJson(item));
+            await getIt<DownloadDao>().upsert(DownloadTask.fromJson(item));
             break;
           case 'readerChapterContent.json':
           case 'readerChapterContents.json':
             final entry = ReaderChapterContentEntry.fromJson(item);
             await _chapterContentDao.upsertEntry(entry);
-            final book = Book(bookUrl: entry.bookUrl, origin: entry.origin);
-            if (entry.isReady &&
-                !book.isLocal &&
-                (entry.content ?? '').contains('<img') &&
-                unfetched.add('${entry.origin}\n${entry.bookUrl}')) {
-              // 記號寫不進去也照樣還原正文：閱讀器打開那一章時還是會補抓。
-              try {
-                await BookIllustrationStorage.markUnfetched(book);
-              } on FileSystemException catch (error) {
-                AppLog.w('還原：插圖待抓記號寫入失敗 ${entry.bookUrl}: $error');
-              }
-            }
+            await BookIllustrationStorage.markUnfetchedIfIllustrated(entry);
             break;
         }
       }
@@ -357,11 +621,56 @@ class RestoreService {
     return importedAny;
   }
 
+  /// 還原一個分組並決定它的識別碼（ADR 0039 的多台同步用）：
+  /// - Legado 的固定分組不是讀者的分組，識別碼一律清掉。
+  /// - 備份有合法的識別碼就照用。
+  /// - 沒有的（舊版夜讀、Legado）本機同一組已經有時沿用，否則發一個新的。
+  /// - 識別碼已被本機另一組佔著，或同一個備份裡前面那列已經用掉時，這一列
+  ///   換一個新的：還原後讀者分組的識別碼不重複。
+  Future<void> _restoreBookGroup(
+    BookGroup group,
+    Map<String, int> claimed,
+  ) async {
+    if (!BookGroup.isUserGroupId(group.groupId)) {
+      group.syncId = null;
+      await _groupDao.upsert(group);
+      return;
+    }
+    final existing = await _groupDao.getById(group.groupId);
+    var syncId = group.syncId;
+    if (syncId == null || syncId.isEmpty) syncId = existing?.syncId;
+    if (syncId != null && syncId.isEmpty) syncId = null;
+    if (syncId != null &&
+        await _groupSyncIdTaken(syncId, group.groupId, claimed)) {
+      syncId = null;
+    }
+    if (syncId == null) {
+      do {
+        syncId = const Uuid().v4();
+      } while (await _groupSyncIdTaken(syncId, group.groupId, claimed));
+    }
+    claimed[syncId] = group.groupId;
+    group.syncId = syncId;
+    await _groupDao.upsert(group);
+  }
+
+  /// 這個識別碼是不是已經被另一個分組佔著（同一個 [groupId] 自己的不算）。
+  Future<bool> _groupSyncIdTaken(
+    String syncId,
+    int groupId,
+    Map<String, int> claimed,
+  ) async {
+    final owner = claimed[syncId];
+    if (owner != null) return owner != groupId;
+    return _groupDao.syncIdUsedByOther(syncId, groupId);
+  }
+
   Future<bool> _restorePreferences(Map<String, dynamic> values) async {
     if (values.isEmpty) return true;
     final prefs = await SharedPreferences.getInstance();
     var restoredAny = false;
     for (final entry in values.entries) {
+      if (BackupService.deviceOnlyKeys.contains(entry.key)) continue;
       final val = entry.value;
       if (val is String) {
         restoredAny = await prefs.setString(entry.key, val) || restoredAny;

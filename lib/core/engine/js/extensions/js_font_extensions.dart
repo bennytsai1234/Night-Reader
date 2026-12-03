@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:crypto/crypto.dart';
 
+import '../../analyze_url.dart';
 import '../js_extensions_base.dart';
 import '../query_ttf.dart';
 import 'js_blocking_tasks.dart';
@@ -18,21 +19,31 @@ extension JsFontExtensions on JsExtensionsBase {
     // Future，JS 拿到的是還沒完成的結果。
     runtime.onMessage('queryTTF', (dynamic args) {
       try {
-        final dataStr = args[0].toString();
+        final data = args[0];
         final useCache = args.length > 1 ? args[1] as bool : true;
-        final key = useCache
-            ? md5.convert(utf8.encode(dataStr)).toString()
-            : '';
+        // 位元組（Legado 的 ByteArray）直接當字型；文字是網址或 Base64。
+        final bytes = data is List
+            ? Uint8List.fromList([
+                for (final b in data) (b as num).toInt() & 0xFF,
+              ])
+            : null;
+        final dataStr = bytes == null ? data.toString() : '';
+        final key = !useCache
+            ? ''
+            : bytes != null
+            ? md5.convert(bytes).toString()
+            : md5.convert(utf8.encode(dataStr)).toString();
         if (useCache && JsExtensionsBase.ttfCache.containsKey(key)) return key;
 
-        final buffer = dataStr.startsWith('http')
-            ? BlockingCall.run(
-                plainBytes(
-                  dataStr,
-                  cookieJar: source?.enabledCookieJar == true,
-                ),
-              ) as Uint8List
-            : EncodeUtilsBase64.decodeAndroid(dataStr);
+        final buffer =
+            bytes ??
+            (dataStr.startsWith('http')
+                // 照書源的請求抓（標頭、登入、網址選項），同 Legado 經書源的
+                // AnalyzeUrl。
+                ? BlockingCall.run(
+                    responseBytes(AnalyzeUrl(dataStr, source: source)),
+                  ) as Uint8List
+                : EncodeUtilsBase64.decodeAndroid(dataStr));
         final qTTF = QueryTTF(buffer);
         final cacheKey = key.isNotEmpty ? key : md5.convert(buffer).toString();
         JsExtensionsBase.ttfCache[cacheKey] = qTTF;
@@ -41,6 +52,22 @@ extension JsFontExtensions on JsExtensionsBase {
         AppLog.e('queryTTF error: $e', error: e);
       }
       return null;
+    });
+
+    // queryTTF 交回的字型物件的查詢方法（Legado 的 QueryTTF 公開方法）。
+    runtime.onMessage('_ttfCall', (dynamic args) {
+      final ttf = JsExtensionsBase.ttfCache[args[0]?.toString()];
+      final arg = args[2];
+      final Object? result = switch (args[1]) {
+        _ when ttf == null => null,
+        'getGlyfIdByUnicode' => ttf.getGlyfIdByUnicode((arg as num).toInt()),
+        'getGlyfByUnicode' => ttf.getGlyfByUnicode((arg as num).toInt()),
+        'getGlyfById' => ttf.getGlyfById((arg as num).toInt()),
+        'getUnicodeByGlyf' => ttf.getUnicodeByGlyf(arg as String?),
+        'isBlankUnicode' => ttf.isBlankUnicode((arg as num).toInt()),
+        _ => null,
+      };
+      return jsonEncode(result);
     });
 
     runtime.onMessage('replaceFont', (dynamic args) {

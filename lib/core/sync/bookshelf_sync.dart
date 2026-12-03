@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/storage/book_toc_reverser.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -13,6 +14,7 @@ import 'package:night_reader/core/download/download_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'progress_sync.dart';
+import 'read_stats_sync.dart';
 import 'sync_kind.dart';
 import 'sync_records.dart';
 
@@ -37,7 +39,9 @@ class BookshelfSync extends SyncKind {
     void Function(String bookUrl)? download,
     BookRenames? renames,
     ReadRecordDao? readRecords,
+    BookTocReverser? tocReverser,
   }) : _bookDao = bookDao ?? getIt<BookDao>(),
+       _tocReverserOverride = tocReverser,
        _renamesStore = renames,
        _readRecords =
            readRecords ??
@@ -48,6 +52,9 @@ class BookshelfSync extends SyncKind {
        _download = download ?? _keepDownloaded;
 
   final BookDao _bookDao;
+  final BookTocReverser? _tocReverserOverride;
+  late final BookTocReverser _tocReverser =
+      _tocReverserOverride ?? BookTocReverser();
   final BookStorageService? _storage;
   final BookRenames? _renamesStore;
 
@@ -124,6 +131,17 @@ class BookshelfSync extends SyncKind {
     });
   }
 
+  /// 從沒同步過這一筆、雲端那筆是刪除紀錄時，比書上「加進書架的時間」
+  /// （[Book.syncTime]）和雲端刪掉的時間：之後才加的是這台才有的，送上去；
+  /// 先加的照雲端刪掉（同「同步本地書」，ADR 0039）。
+  @override
+  SyncAddedTime get addedTimeOf => _addedTimeOf;
+
+  static int? _addedTimeOf(SyncRecord record) {
+    final time = record.data['syncTime'];
+    return time is int ? time : null;
+  }
+
   /// 書架上每個書名加作者最近讀的那一本（同一本書從兩個書源都加進書架時，
   /// 跟著最近讀的那本），不含本地書。
   Future<Map<String, List<Book>>> _shelf() async {
@@ -137,8 +155,12 @@ class BookshelfSync extends SyncKind {
       (shelf[ProgressSync.keyOf(book)] ??= []).add(book);
     }
     _localBooks = localBooks;
+    _networkBooks = shelf;
     return shelf;
   }
+
+  /// 這台書架上的網路書，照鍵（[_shelf] 最近一次讀到的）。
+  Map<String, List<Book>> _networkBooks = const {};
 
   /// 這台書架上的本地書，照書名加作者（[_shelf] 最近一次讀到的）。
   Map<String, List<Book>> _localBooks = const {};
@@ -185,11 +207,33 @@ class BookshelfSync extends SyncKind {
       final sentLocalBook = (_localBooks[key] ?? const <Book>[]).any(
         (book) => _fingerprintOf(recordOf(book)) == base[key]!.local,
       );
-      if (sentLocalBook || (cloud != null && _isLocalRecord(cloud))) {
+      if (sentLocalBook ||
+          (cloud != null && _isLocalRecord(cloud)) ||
+          _heldUnderAnotherKey(key, cloud, local)) {
         base.remove(key);
       }
     }
     return local;
+  }
+
+  /// 雲端 [key] 那筆的書（同一個網址）在這台書架上用另一個鍵，又不是這台把
+  /// 它從 [key] 改名過去的：上次同步的紀錄是舊版把另一台的異名書、或沒帶
+  /// 類別的舊鍵記成這台同步過（[apply] 現在只記這台真的有的鍵）。照常比會
+  /// 當成這台移出書架、送出刪除，刪掉另一台的書。
+  bool _heldUnderAnotherKey(
+    String key,
+    SyncRecord? cloud,
+    Map<String, SyncRecord> local,
+  ) {
+    if (cloud == null || cloud.deleted) return false;
+    final url = cloud.data['bookUrl'];
+    if (url is! String || url.isEmpty) return false;
+    for (final MapEntry(key: held, value: books) in _networkBooks.entries) {
+      if (held == key || !books.any((book) => book.bookUrl == url)) continue;
+      final renamedFrom = local[held]?.data['renamedFrom'];
+      return !(renamedFrom is List && renamedFrom.contains(key));
+    }
+    return false;
   }
 
   /// 舊版把本地書（帶著那台手機上的路徑）也送進了書架同步，另一台加進來是
@@ -240,6 +284,13 @@ class BookshelfSync extends SyncKind {
       if (incoming.bookUrl.isEmpty) continue;
       // 這台曾經看過、沒加進書架的同一本（同一個網址）：留著它的目錄與進度。
       final existing = await _bookDao.getByUrl(incoming.bookUrl);
+      // 同一本書在這台書架上用另一個書名或作者（開同步之前、停用同步期間
+      // 改過名，沒有改名紀錄）：兩台各留各的名字，這一筆留在雲端不動。記成
+      // 套用了的話，這台沒有這個鍵的書，下次同步會被當成這台移出書架、送出
+      // 刪除，刪掉另一台的書。
+      if (existing != null && existing.isInBookshelf) continue;
+      // 這台開著它（播放器聽著沒加進書架的有聲書）：不在背景改名、加進書架。
+      if (existing != null && _isOpen(ProgressSync.keyOf(existing))) continue;
       if (existing != null) {
         // 另一台把這本書改過名：跟著用新名字，鍵才和雲端這筆對得上。
         if (ProgressSync.keyOf(existing) != key &&
@@ -259,21 +310,35 @@ class BookshelfSync extends SyncKind {
         await _writeUserFields(from: incoming, to: existing);
         await _bookDao.updateInBookshelf(existing.bookUrl, true);
         existing.isInBookshelf = true;
-        applied[key] = recordOf(existing);
+        _reportIfHeld(applied, key, existing);
       } else {
         if (incoming.syncTime == 0) {
           incoming.syncTime = DateTime.now().millisecondsSinceEpoch;
         }
         incoming.isInBookshelf = true;
         await _bookDao.upsert(incoming);
-        applied[key] = recordOf(incoming);
+        _reportIfHeld(applied, key, incoming);
       }
       added.add(incoming.bookUrl);
     }
-    // 沒有套用任何一本就不通知：書架與開著的頁面不必為了沒變的資料重讀。
-    if (applied.isNotEmpty) AppEventBus().fire(AppEventBus.upBookshelf);
+    // 沒有加入或套用任何一本就不通知：書架與開著的頁面不必為了沒變的資料
+    // 重讀。
+    if (applied.isNotEmpty || added.isNotEmpty) {
+      AppEventBus().fire(AppEventBus.upBookshelf);
+    }
     added.forEach(_download);
     return applied;
+  }
+
+  /// 加進書架的書鍵和雲端這筆相同才回報成套用了。不同的（舊版沒帶類別的
+  /// 漫畫、有聲書，ADR 0053）書照它自己的鍵加進來，這一筆不記成這台同步過：
+  /// 這台沒有這個鍵的書，下次同步會被當成這台移出書架、送出刪除。
+  static void _reportIfHeld(
+    Map<String, SyncRecord> applied,
+    String key,
+    Book book,
+  ) {
+    if (ProgressSync.keyOf(book) == key) applied[key] = recordOf(book);
   }
 
   /// 另一台改了書名或作者：雲端這批裡，舊鍵被刪、新鍵帶著 `renamedFrom` 指向
@@ -334,10 +399,13 @@ class BookshelfSync extends SyncKind {
         shelf.remove(old);
         if (fromKind == incoming.bookKind && fromName != incoming.recordName) {
           try {
-            await _readRecords?.renameBook(
-              from: fromName,
-              to: incoming.recordName,
-            );
+            if (_readRecords case final dao?) {
+              await ReadStatsSync.renameBook(
+                dao,
+                from: fromName,
+                to: incoming.recordName,
+              );
+            }
           } catch (error, stackTrace) {
             AppLog.e('同步改書名時搬閱讀統計失敗', error: error, stackTrace: stackTrace);
           }
@@ -357,6 +425,12 @@ class BookshelfSync extends SyncKind {
   Future<void> _writeUserFields({required Book from, required Book to}) async {
     // 換了封面網址，存在這台的封面檔就不是它了（同書籍詳情換封面）。
     final coverChanged = to.customCoverUrl != from.customCoverUrl;
+    // 另一台切了反轉目錄：這台存著的目錄一起翻，進度、書籤、標註跟著換
+    // （[BookTocReverser]），不能只改開關。
+    final reversed = from.readConfig?.reverseToc ?? false;
+    if (reversed != (to.readConfig?.reverseToc ?? false)) {
+      await _tocReverser.setReversed(to, reversed);
+    }
     await _bookDao.updateUserFields(
       to.bookUrl,
       customTag: from.customTag,

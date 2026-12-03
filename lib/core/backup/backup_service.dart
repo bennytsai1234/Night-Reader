@@ -14,6 +14,8 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/models/replace_rule.dart';
+import 'package:night_reader/core/models/source/book_source_serialization.dart';
 import 'package:night_reader/core/app_update/app_version.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,9 +24,26 @@ import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/backup/login_data_backup.dart';
+import 'package:night_reader/core/sync/read_stats_sync.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
 
 class BackupService {
+  /// 只屬於這台手機的設定：不寫進備份，還原時也不套用（舊的備份可能帶著）。
+  /// 這台在同步裡的名字與從別台還原進來的閱讀時間、下載佇列的「暫停全部」、
+  /// 找過沒有書源的書、「離開時」（另一台不一定有指紋，ADR 0083），與同步
+  /// 空間的種類、帳密（別人分享的備份一還原就送到對方的伺服器）。
+  static final Set<String> deviceOnlyKeys = {
+    SyncSettings.deviceIdKey,
+    RestoredStats.prefKey,
+    SyncSettings.lastSyncKey,
+    SyncSettings.lastSyncSpaceKey,
+    ...SyncSettings.spaceKeys,
+    PreferKey.downloadsPausedAll,
+    PreferKey.orphanedBooksSwitched,
+    PreferKey.appCoverOnLeave,
+    PreferKey.appLockMode,
+  };
+
   static final BackupService _instance = BackupService._internal();
   factory BackupService() => _instance;
   BackupService._internal();
@@ -41,6 +60,10 @@ class BackupService {
     if (await backupFolder.exists()) await backupFolder.delete(recursive: true);
     await backupFolder.create();
 
+    final dateStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
+    final zipPath = p.join(backupTempDir.path, 'backup-$dateStr.zip');
+    final tmpZipPath = '$zipPath.tmp';
+
     try {
       // 0. 寫入備份 manifest（版本資訊，供還原時驗證）
       final version = await AppVersion.current();
@@ -52,6 +75,8 @@ class BackupService {
         // 這台在同步裡的名字：還原到另一台時，閱讀統計認得出哪些時間已經
         // 在雲端這台的那筆裡（`RestoredStats`）。
         'syncDeviceId': ?prefs.getString(SyncSettings.deviceIdKey),
+        // readRecord.json 的閱讀時長照 Legado 寫成毫秒（[_legadoReadable]）。
+        readTimeInMillisKey: true,
       };
       await File(p.join(backupFolder.path, 'manifest.json'))
           .writeAsString(jsonEncode(manifest));
@@ -137,13 +162,7 @@ class BackupService {
       // 2. 導出偏好設定 (對標 config.xml)
       final Map<String, dynamic> config = {};
       for (var key in prefs.getKeys()) {
-        // 這台手機在同步裡的名字、下載佇列的「暫停全部」、找過沒有書源的書
-        // 只屬於這台，還原到另一台不能沿用。
-        if (key == SyncSettings.deviceIdKey ||
-            key == PreferKey.downloadsPausedAll ||
-            key == PreferKey.orphanedBooksSwitched) {
-          continue;
-        }
+        if (deviceOnlyKeys.contains(key)) continue;
         config[key] = prefs.get(key);
       }
       await File(p.join(backupFolder.path, 'config.json'))
@@ -151,9 +170,6 @@ class BackupService {
 
       // 3. 打包為 ZIP（先寫暫存檔，再原子重新命名）
       final encoder = ZipFileEncoder();
-      final dateStr = DateFormat('yyyy-MM-dd').format(DateTime.now());
-      final zipPath = p.join(backupTempDir.path, 'backup-$dateStr.zip');
-      final tmpZipPath = '$zipPath.tmp';
 
       encoder.create(tmpZipPath);
       await for (var entity in backupFolder.list(recursive: true)) {
@@ -167,10 +183,49 @@ class BackupService {
       final tmpFile = File(tmpZipPath);
       await tmpFile.rename(zipPath);
 
+      // 新的寫好、改名成功後才刪其他備份：這次失敗時至少留著前一次的。
+      await _deleteEarlierBackups(backupTempDir, keep: zipPath);
+
       return File(zipPath);
     } catch (e, stack) {
       AppLog.e('建立備份 ZIP 失敗: $e', error: e, stackTrace: stack);
       return null;
+    } finally {
+      // 攤開的資料與沒改名成功的暫存檔都不必留；打包失敗時也一樣。
+      await _deleteQuietly(backupFolder);
+      await _deleteQuietly(File(tmpZipPath));
+    }
+  }
+
+  /// 刪掉用不到的暫存檔；刪不掉就留給系統或下次開 App 的清理，不讓備份
+  /// 因此失敗。
+  static Future<void> _deleteQuietly(FileSystemEntity entity) async {
+    try {
+      if (!await entity.exists()) return;
+      if (entity is Directory) {
+        await entity.delete(recursive: true);
+      } else {
+        await entity.delete();
+      }
+    } on FileSystemException catch (e) {
+      AppLog.w('備份暫存刪不掉：${entity.path}（$e）');
+    }
+  }
+
+  /// 留下這次寫好的 [keep]，同資料夾裡其他 `backup-*.zip` 都是舊的備份。
+  static Future<void> _deleteEarlierBackups(
+    Directory dir, {
+    required String keep,
+  }) async {
+    try {
+      await for (final entity in dir.list(followLinks: false)) {
+        if (entity is! File || entity.path == keep) continue;
+        final name = p.basename(entity.path);
+        if (!name.startsWith('backup-') || !name.endsWith('.zip')) continue;
+        await _deleteQuietly(entity);
+      }
+    } on FileSystemException catch (e) {
+      AppLog.w('刪除舊的備份檔失敗：$e');
     }
   }
 
@@ -188,12 +243,72 @@ class BackupService {
     final file = File(p.join(folder.path, name));
     final jsonList = data.map((e) {
       try {
-        return (e as dynamic).toJson();
+        final json = (e as dynamic).toJson();
+        return json is Map<String, dynamic>
+            ? _legadoReadable(name, json)
+            : json;
       } catch (err) {
         AppLog.w('Backup: toJson failed for item in $name: $err');
         return e;
       }
     }).toList();
     await file.writeAsString(jsonEncode(jsonList));
+  }
+
+  /// 同一份備份 Legado 也還原得了：Legado 用 Gson 整份讀，開關讀到 `1`／`0`、
+  /// 閱讀設定讀到字串時整份放棄（書源還會改用舊格式讀成沒有規則的空殼，
+  /// 蓋掉同網址的書源）。這裡只改備份檔：同步的紀錄照 `toJson` 算指紋，
+  /// 改了會讓兩台認不出同一條規則。夜讀自己讀兩種寫法都認得。
+  /// manifest 裡的這個鍵是 true：readRecord.json 的閱讀時長是毫秒。之前的
+  /// 備份是秒。
+  static const String readTimeInMillisKey = 'readTimeInMillis';
+
+  static const Map<String, List<String>> _legadoSwitches = {
+    'bookshelf.json': ['canUpdate', 'isInBookshelf'],
+  };
+
+  static Map<String, dynamic> _legadoReadable(
+    String name,
+    Map<String, dynamic> json,
+  ) {
+    switch (name) {
+      // 書源與替換規則和匯出、分享共用同一份轉換。
+      case 'bookSource.json':
+        return BookSourceSerialization.legadoJsonOf(json);
+      case 'replaceRule.json':
+        return ReplaceRule.legadoJsonOf(json);
+      // Legado 的閱讀時長以毫秒記（`ReadBook.upReadTime`）。
+      case 'readRecord.json':
+        return {...json, 'readTime': (json['readTime'] as int? ?? 0) * 1000};
+      // Legado 的書籤照建立時間（`time`）認，位置與原文的欄位名不同。
+      case 'bookmark.json':
+        return {
+          ...json,
+          'time': (json['id'] as int? ?? 0) ~/ 1000,
+          'chapterName': json['chapterTitle'],
+          'chapterPos': json['charOffset'],
+          'bookText': json['excerpt'],
+        };
+    }
+    final switches = _legadoSwitches[name];
+    if (switches == null) return json;
+    final out = {
+      ...json,
+      for (final key in switches)
+        if (json[key] is int) key: json[key] == 1,
+    };
+    if (name == 'bookshelf.json') {
+      // Legado 的閱讀設定是物件；「模擬追讀」的起始日 Legado 存成日期物件，
+      // 夜讀沒有這個功能，不帶。
+      final config = json['readConfig'];
+      if (config is String) {
+        out['readConfig'] = (jsonDecode(config) as Map<String, dynamic>)
+          ..remove('startDate');
+      }
+      // Legado 的閱讀進度欄位。
+      out['durChapterIndex'] = json['chapterIndex'];
+      out['durChapterPos'] = json['charOffset'];
+    }
+    return out;
   }
 }

@@ -11,9 +11,10 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/book/chapter_alignment.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
-import 'package:night_reader/core/backup/highlight_export.dart';
+import 'package:night_reader/core/backup/bookmark_highlight_export.dart';
 import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.dart';
 import 'package:night_reader/features/reader/features/highlight/reader_highlights.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
@@ -32,6 +33,7 @@ import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 import 'reading_stats_view.dart';
 
 import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:night_reader/core/models/reading/excerpt_text.dart';
 
 /// 「我的 → 閱讀紀錄」：頂端分段切換書籤、標註與統計。書籤與標註都是一本書
 /// 一組（最近留過的書在上），組裡照在書裡的先後排。點了開那本書、跳過去；
@@ -53,9 +55,9 @@ class BookmarksPage extends StatefulWidget {
   final List<Bookmark> initial;
   final List<Highlight> initialHighlights;
 
-  /// 每本書（[keyOf]）在這台的目錄；手機上沒有這本書或還沒抓目錄時沒有，
-  /// 那本書的書籤與標註照記下的章節序號排。
-  final Map<String, List<BookChapter>> tocs;
+  /// 每本書（[keyOf]）在這台的目錄與它反轉了沒；手機上沒有這本書或還沒
+  /// 抓目錄時沒有，那本書的書籤與標註照記下的章節序號排。
+  final Map<String, BookmarksToc> tocs;
 
   /// 推入前讀好的統計；沒給時點「統計」才讀。
   final ReadingStatsMemory? stats;
@@ -69,7 +71,7 @@ class BookmarksPage extends StatefulWidget {
     final statsLoaded = stats.load();
     final items = await getIt<BookmarkDao>().getAll();
     final highlights = await getIt<HighlightDao>().getAll();
-    final tocs = <String, List<BookChapter>>{};
+    final tocs = <String, BookmarksToc>{};
     for (final (name, author) in [
       for (final bookmark in items) (bookmark.bookName, bookmark.bookAuthor),
       for (final highlight in highlights)
@@ -79,8 +81,11 @@ class BookmarksPage extends StatefulWidget {
       if (tocs.containsKey(key)) continue;
       final book = await _findBook(name, author);
       tocs[key] = book == null
-          ? const []
-          : await getIt<ChapterDao>().getByBook(book.bookUrl);
+          ? (chapters: const [], reversed: false)
+          : (
+              chapters: await getIt<ChapterDao>().getByBook(book.bookUrl),
+              reversed: book.getReverseToc(),
+            );
     }
     await statsLoaded;
     if (!context.mounted) return;
@@ -127,8 +132,12 @@ typedef _Entry = ({
   String bookAuthor,
   int chapterIndex,
   String chapterTitle,
+  bool? tocReversed,
   int charOffset,
 });
+
+/// 一本書在這台的目錄，與這本書反轉了沒（反轉目錄，ADR 0085）。
+typedef BookmarksToc = ({List<BookChapter> chapters, bool reversed});
 
 class _BookmarksPageState extends State<BookmarksPage> {
   static const double _tabsHeight = GlassSegmented.trackHeight;
@@ -164,6 +173,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
     bookAuthor: b.bookAuthor,
     chapterIndex: b.chapterIndex,
     chapterTitle: b.chapterTitle,
+    tocReversed: b.tocReversed,
     charOffset: b.charOffset,
   );
 
@@ -173,6 +183,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
     bookAuthor: h.bookAuthor,
     chapterIndex: h.chapterIndex,
     chapterTitle: h.chapterTitle,
+    tocReversed: h.tocReversed,
     charOffset: h.charOffset,
   );
 
@@ -191,13 +202,17 @@ class _BookmarksPageState extends State<BookmarksPage> {
         group.map((item) => entryOf(item).id).reduce((a, b) => a > b ? a : b);
     return [
       for (final MapEntry(:key, value: group) in books.entries)
-        _inReadingOrder(group, widget.tocs[key] ?? const [], entryOf),
+        _inReadingOrder(
+          group,
+          widget.tocs[key] ?? (chapters: const [], reversed: false),
+          entryOf,
+        ),
     ]..sort((a, b) => latest(b).compareTo(latest(a)));
   }
 
   static List<T> _inReadingOrder<T>(
     List<T> group,
-    List<BookChapter> toc,
+    BookmarksToc toc,
     _Entry Function(T item) entryOf,
   ) {
     final chapterOf = {
@@ -205,7 +220,9 @@ class _BookmarksPageState extends State<BookmarksPage> {
         entryOf(item).id: chapterIndexByTitle(
           chapterIndex: entryOf(item).chapterIndex,
           chapterTitle: entryOf(item).chapterTitle,
-          chapters: toc,
+          countedReversed: entryOf(item).tocReversed,
+          reversed: toc.reversed,
+          chapters: toc.chapters,
         ),
     };
     return group..sort((x, y) {
@@ -255,6 +272,8 @@ class _BookmarksPageState extends State<BookmarksPage> {
             chapterIndexByTitle(
               chapterIndex: entry.chapterIndex,
               chapterTitle: entry.chapterTitle,
+              countedReversed: entry.tocReversed,
+              reversed: book.getReverseToc(),
               chapters: chapters,
             ),
           ),
@@ -271,6 +290,8 @@ class _BookmarksPageState extends State<BookmarksPage> {
         SnackBar(
           content: UiText(message),
           action: SnackBarAction(label: context.ui('復原'), onPressed: undo),
+          // 帶按鈕的提示預設不會自己收起。
+          persist: false,
         ),
       );
   }
@@ -287,17 +308,63 @@ class _BookmarksPageState extends State<BookmarksPage> {
     _showUndo('已刪除標註', () => unawaited(dao.upsertAll([highlight])));
   }
 
-  /// 所有書的標註匯出成一個檔，照這頁的順序。
-  void _exportHighlights() {
+  /// 所有書的書籤與標註匯出成一個檔：一本書一組，最近留過的書在上。
+  void _exportMarks() {
+    final bookmarks = <String, List<Bookmark>>{};
+    final highlights = <String, List<Highlight>>{};
+    for (final bookmark in _items) {
+      final key = BookmarksPage.keyOf(bookmark.bookName, bookmark.bookAuthor);
+      (bookmarks[key] ??= []).add(bookmark);
+    }
+    for (final highlight in _highlights) {
+      final key = BookmarksPage.keyOf(highlight.bookName, highlight.bookAuthor);
+      (highlights[key] ??= []).add(highlight);
+    }
+    int latest(String key) {
+      var latest = 0;
+      for (final item in bookmarks[key] ?? const <Bookmark>[]) {
+        if (item.id > latest) latest = item.id;
+      }
+      for (final item in highlights[key] ?? const <Highlight>[]) {
+        if (item.id > latest) latest = item.id;
+      }
+      return latest;
+    }
+
+    final keys = {...bookmarks.keys, ...highlights.keys}.toList()
+      ..sort((a, b) => latest(b).compareTo(latest(a)));
     unawaited(
-      shareHighlights([
-        for (final group in _groups(_highlights, _highlightEntry))
-          (
-            bookName: BookSourceKind.splitRecordName(group.first.bookName).name,
-            bookAuthor: group.first.bookAuthor,
-            items: group,
+      shareBookmarksAndHighlights([
+        for (final key in keys)
+          _exportBook(
+            key,
+            bookmarks[key] ?? const [],
+            highlights[key] ?? const [],
           ),
       ]),
+    );
+  }
+
+  BookmarkHighlightExportBook _exportBook(
+    String key,
+    List<Bookmark> bookmarks,
+    List<Highlight> highlights,
+  ) {
+    final recordName = bookmarks.isNotEmpty
+        ? bookmarks.first.bookName
+        : highlights.first.bookName;
+    final author = bookmarks.isNotEmpty
+        ? bookmarks.first.bookAuthor
+        : highlights.first.bookAuthor;
+    return (
+      bookName: BookSourceKind.splitRecordName(recordName).name,
+      bookAuthor: author,
+      items: bookmarkHighlightExportItems(
+        bookmarks: bookmarks,
+        highlights: highlights,
+        toc: widget.tocs[key]?.chapters ?? const [],
+        reversed: widget.tocs[key]?.reversed ?? false,
+      ),
     );
   }
 
@@ -308,11 +375,13 @@ class _BookmarksPageState extends State<BookmarksPage> {
       appBar: GlassNavHeader(
         title: '閱讀紀錄',
         actions: [
-          // 每個分頁都在，沒有標註時灰掉（ADR 0059）。
+          // 每個分頁都在，書籤與標註都空時灰掉（ADR 0059）。
           GlassIconButton(
-            tooltip: '匯出標註',
+            tooltip: '匯出書籤與標註',
             icon: Icons.ios_share_rounded,
-            onPressed: _highlights.isNotEmpty ? _exportHighlights : null,
+            onPressed: _items.isNotEmpty || _highlights.isNotEmpty
+                ? _exportMarks
+                : null,
           ),
         ],
         bottomHeight: _tabsHeight,
@@ -374,7 +443,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
                     ],
                     child: GroupedRow(
                       translateTitle: false,
-                      title: context.zh(bookmark.excerpt),
+                      title: context.zh(withSingleLineBreaks(bookmark.excerpt)),
                       maxTitleLines: 2,
                       translateSubtitle: false,
                       subtitle: context.zh(bookmark.chapterTitle),
@@ -431,7 +500,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
                     child: GroupedRow(
                       leading: HighlightColorBar(color: highlight.color),
                       translateTitle: false,
-                      title: context.zh(highlight.quote),
+                      title: context.zh(withSingleLineBreaks(highlight.quote)),
                       maxTitleLines: 3,
                       // 章名一行，有備忘時接在下面（最多兩行）。備忘是
                       // 自己寫的，不做繁簡轉換。

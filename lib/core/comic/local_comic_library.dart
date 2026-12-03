@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 
 import 'comic_chapter_download.dart';
 import 'comic_chapter_files.dart';
+import '../storage/bounded_zip_archive.dart';
 
 /// 匯入時找到的一話：一個 CBZ／ZIP 檔，或一個圖片資料夾。
 class LocalComicSource {
@@ -59,7 +60,7 @@ abstract final class LocalComicLibrary {
           sources.add(
             LocalComicSource(path: entity.path, title: _titleOf(name)),
           );
-        } else if (_isImage(name)) {
+        } else if (ComicChapterFiles.isImagePath(entity.path)) {
           looseImages = true;
         }
       } else if (entity is Directory && _hasImages(entity)) {
@@ -76,11 +77,16 @@ abstract final class LocalComicLibrary {
   /// 一話的章指紋（SHA-256，十六進位）：依序每張圖的內容，不看檔名與
   /// 容器。同一話不管是 CBZ 還是圖片資料夾、哪台手機匯入，算出來都一樣。
   static String fingerprintOf(String chapterPath) {
-    final pages = ComicChapterFiles.listPagesSync(chapterPath);
+    final budget = ArchiveReadBudget(ArchiveLimits.comic);
+    final pages = ComicChapterFiles.listPagesSync(chapterPath, budget: budget);
     final sink = _DigestSink();
     final hasher = sha256.startChunkedConversion(sink);
     for (final page in pages) {
-      final bytes = ComicChapterFiles.readPageSync(chapterPath, page.name);
+      final bytes = ComicChapterFiles.readPageSync(
+        chapterPath,
+        page.name,
+        budget: budget,
+      );
       if (bytes == null) continue;
       final length = ByteData(8)..setUint64(0, bytes.length);
       hasher
@@ -149,12 +155,11 @@ abstract final class LocalComicLibrary {
 
   static String _titleOf(String path) => p.basenameWithoutExtension(path);
 
-  static bool _isImage(String name) => ComicChapterFiles.imageExtensions
-      .contains(p.extension(name).toLowerCase());
-
   static bool _hasImages(Directory dir) {
     for (final entity in dir.listSync(followLinks: false)) {
-      if (entity is File && _isImage(entity.path)) return true;
+      if (entity is File && ComicChapterFiles.isImagePath(entity.path)) {
+        return true;
+      }
     }
     return false;
   }

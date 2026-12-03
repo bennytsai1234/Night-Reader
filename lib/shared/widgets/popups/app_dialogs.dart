@@ -39,6 +39,10 @@ class AppAlertAction<T> {
 /// 標題直接問要做什麼（「刪除 3 本書？」），說明只寫一句後果；做了就回
 /// 不去的給 [irreversible]，說明下面另起一行危險色的「無法復原」，說明裡
 /// 不再寫一次（docs/design/components.md「選單與提示」）。
+///
+/// 給了 [backValue] 時，按返回（鍵或手勢）等於按下傳回它的那顆按鈕，例如
+/// 按返回跳出的「加入書架？」再按一次返回就是「直接退出」；點框外照樣只
+/// 收起提示框。
 Future<T?> showAppAlert<T>({
   required BuildContext context,
   String? title,
@@ -49,20 +53,71 @@ Future<T?> showAppAlert<T>({
   bool barrierDismissible = true,
   bool translateTitle = true,
   bool translateMessage = true,
+  T? backValue,
 }) {
   return _showAlertRoute<T>(
     context: context,
-    barrierDismissible: barrierDismissible,
-    builder: (context) => AppAlert<T>(
-      title: title,
-      message: message,
-      irreversible: irreversible,
-      translateTitle: translateTitle,
-      translateMessage: translateMessage,
-      content: content,
-      actions: actions,
-    ),
+    // 有 [backValue] 時點框外由 [_BackAnswers] 自己收：遮罩的點擊和返回一樣
+    // 走 maybePop，分不出是哪一個。
+    barrierDismissible: backValue == null && barrierDismissible,
+    builder: (context) {
+      final alert = AppAlert<T>(
+        title: title,
+        message: message,
+        irreversible: irreversible,
+        translateTitle: translateTitle,
+        translateMessage: translateMessage,
+        content: content,
+        actions: actions,
+      );
+      if (backValue == null) return alert;
+      return _BackAnswers<T>(
+        value: backValue,
+        dismissible: barrierDismissible,
+        child: alert,
+      );
+    },
   );
+}
+
+/// 返回鍵或手勢傳回 [value]；點框外（[dismissible] 時）只收起、傳回 null。
+class _BackAnswers<T> extends StatelessWidget {
+  const _BackAnswers({
+    required this.value,
+    required this.dismissible,
+    required this.child,
+  });
+
+  final T value;
+  final bool dismissible;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope<T>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) Navigator.of(context).pop(value);
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (dismissible)
+            Positioned.fill(
+              child: Semantics(
+                label: UiLanguageText.convert(context, '關閉'),
+                button: true,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: () => Navigator.of(context).pop(),
+                ),
+              ),
+            ),
+          child,
+        ],
+      ),
+    );
+  }
 }
 
 /// 需要自己管理狀態（輸入框、勾選）的置中提示框；外觀與動畫同
@@ -95,36 +150,81 @@ Future<T?> showStatefulAppAlert<T>({
   );
 }
 
+/// 開一個進度框這類要由程式收掉的提示框，外觀與動畫同 [showStatefulAppAlert]；
+/// 傳回的 [AppAlertHandle] 只收得掉這一個：同時開著好幾個、上面又疊了別的
+/// 畫面時，收「最上面的」會收錯。
+AppAlertHandle<T> showClosableAppAlert<T>({
+  required BuildContext context,
+  required Widget Function(BuildContext context, StateSetter setState) builder,
+  bool barrierDismissible = true,
+}) {
+  final (route, closed) = _pushAlertRoute<T>(
+    context: context,
+    barrierDismissible: barrierDismissible,
+    builder: (context) => StatefulBuilder(builder: builder),
+  );
+  return AppAlertHandle._(route, closed);
+}
+
+/// [showClosableAppAlert] 開的提示框。
+class AppAlertHandle<T> {
+  AppAlertHandle._(this._route, this.closed);
+
+  final Route<T> _route;
+
+  /// 提示框收掉時完成：按了按鈕、按返回鍵、[close]，或被拿掉。
+  final Future<T?> closed;
+
+  /// 只收掉這一個：在最上面時照退場動畫收，被別的畫面蓋住時直接拿掉；已經
+  /// 收掉的不做事。剛開、還沒畫出第一幀時一樣收得到。
+  void close() {
+    final navigator = _route.navigator;
+    if (navigator == null || !_route.isActive) return;
+    if (_route.isCurrent) {
+      navigator.pop();
+    } else {
+      navigator.removeRoute(_route);
+    }
+  }
+}
+
 Future<T?> _showAlertRoute<T>({
+  required BuildContext context,
+  required WidgetBuilder builder,
+  required bool barrierDismissible,
+}) => _pushAlertRoute<T>(
+  context: context,
+  builder: builder,
+  barrierDismissible: barrierDismissible,
+).$2;
+
+/// 推出提示框的路由，傳回路由本身與它收掉時完成的 Future。
+(Route<T>, Future<T?>) _pushAlertRoute<T>({
   required BuildContext context,
   required WidgetBuilder builder,
   required bool barrierDismissible,
 }) {
   final origin = PopupOrigin.of(context);
   final navigator = Navigator.of(origin.context, rootNavigator: true);
-  return navigator.push<T>(
-    _AlertRoute<T>(
-      barrierThemes: InheritedTheme.capture(
-        from: origin.context,
-        to: navigator.context,
-      ),
-      barrierDerive: origin.derive,
-      barrierDismissible: barrierDismissible,
-      barrierLabel: UiLanguageText.convert(context, '關閉'),
-      barrierColor: AppChrome.of(context).barrier,
-      transitionDuration: AppMotion.menu,
-      pageBuilder: (context, _, _) => builder(context),
-      // 提示框在原地出現，只淡入不縮放；是玻璃，所以由玻璃自己連同模糊一起
-      // 淡（ADR 0022）。
-      transitionBuilder: (context, animation, _, child) => GlassReveal(
-        animation: CurvedAnimation(
-          parent: animation,
-          curve: AppMotion.fadeCurve,
-        ),
-        child: child,
-      ),
+  final route = _AlertRoute<T>(
+    barrierThemes: InheritedTheme.capture(
+      from: origin.context,
+      to: navigator.context,
+    ),
+    barrierDerive: origin.derive,
+    barrierDismissible: barrierDismissible,
+    barrierLabel: UiLanguageText.convert(context, '關閉'),
+    barrierColor: AppChrome.of(context).barrier,
+    transitionDuration: AppMotion.menu,
+    pageBuilder: (context, _, _) => builder(context),
+    // 提示框在原地出現，只淡入不縮放；是玻璃，所以由玻璃自己連同模糊一起
+    // 淡（ADR 0022）。
+    transitionBuilder: (context, animation, _, child) => GlassReveal(
+      animation: CurvedAnimation(parent: animation, curve: AppMotion.fadeCurve),
+      child: child,
     ),
   );
+  return (route, navigator.push<T>(route));
 }
 
 /// 提示框的路由（照 [showGeneralDialog]），遮罩跟著當下主題
@@ -190,7 +290,8 @@ class _TextControllersScopeState extends State<TextControllersScope> {
   Widget build(BuildContext context) => widget.builder(context, _controllers);
 }
 
-/// 確認類提示框；按下確認回傳 true，取消或點外面回傳 false。
+/// 確認類提示框；按下確認回傳 true，取消或點外面回傳 false。按返回跳出的
+/// 「要離開嗎」這類給 [backConfirms]：再按一次返回等於按確認。
 Future<bool> showAppConfirm({
   required BuildContext context,
   required String title,
@@ -202,12 +303,14 @@ Future<bool> showAppConfirm({
   bool irreversible = false,
   bool translateTitle = true,
   bool translateMessage = true,
+  bool backConfirms = false,
 }) async {
   final result = await showAppAlert<bool>(
     context: context,
     title: title,
     message: message,
     irreversible: irreversible,
+    backValue: backConfirms ? true : null,
     translateTitle: translateTitle,
     translateMessage: translateMessage,
     content: content,
@@ -450,6 +553,33 @@ class _IrreversibleLine extends StatelessWidget {
         const SizedBox(width: AppSpacing.sm),
         Flexible(child: UiText('無法復原', style: style)),
       ],
+    );
+  }
+}
+
+/// 提示框內的一張分組卡片（[AppAlert.content]）：幾格輸入框，或一列開關。
+/// 要勾好幾項的不放提示框，用底部面板。
+class AlertGroupedCard extends StatelessWidget {
+  const AlertGroupedCard({super.key, required this.rows});
+
+  final List<Widget> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: AppRadius.cardMd,
+      child: ColoredBox(
+        color: AppChrome.of(context).groupedBackground,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < rows.length; i++) ...[
+              if (i > 0) const InsetSeparator(indent: AppGrouped.rowPadding),
+              rows[i],
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

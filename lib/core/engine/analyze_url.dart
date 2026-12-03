@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:dio/dio.dart';
+import 'package:night_reader/core/network/source_proxy.dart';
 import 'package:night_reader/core/models/source/base_source.dart';
 import 'package:night_reader/core/engine/analyze_rule.dart';
 import 'package:night_reader/core/engine/js/encode/charsets.dart';
@@ -20,7 +21,10 @@ import 'package:night_reader/core/utils/cache_manager.dart';
 import 'package:night_reader/core/engine/js/extensions/js_blocking_tasks.dart';
 import 'package:night_reader/core/network/interceptors/app_interceptor.dart';
 import 'package:night_reader/core/network/interceptors/lenient_cookie_manager.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/redirects.dart';
+import 'package:night_reader/core/network/response_limits.dart';
+import 'package:night_reader/core/network/secret_text.dart';
 import 'package:night_reader/core/network/str_response.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/network/cancellation.dart';
@@ -44,6 +48,10 @@ class AnalyzeUrl {
   final String baseUrl;
   final BaseSource? source;
   final dynamic ruleData;
+
+  /// 這個請求是哪一章的（同 Legado `AnalyzeUrl.chapter`）：抓正文、播音訊時
+  /// 給。網址裡的規則讀 `title` 是它的章名，`java.put` 先存進它。
+  final dynamic chapter;
   final String? speakText;
   final int? speakSpeed;
 
@@ -60,6 +68,10 @@ class AnalyzeUrl {
   String method = 'GET';
   final Map<String, String> headerMap = {};
 
+  /// 送不送書源網址網域存的 Cookie（[loginHeaders] 管登入標頭）：外來的
+  /// 插圖網址和書源不同網站時不送。
+  final bool sourceCookie;
+
   /// 網址選項的 `body`；給的是 JSON 物件或陣列時轉成 JSON 文字。
   String? body;
   String? charset;
@@ -69,6 +81,15 @@ class AnalyzeUrl {
   bool useWebView = false;
   String? webJs;
   int webViewDelayTime = 0;
+
+  /// 這個請求的文字與位元組回應上限（#693）：建立時照當下的設定，跟著
+  /// 請求送到網路 isolate（那裡不一定讀得到同一份設定）。
+  final ResponseLimit textLimit = ResponseLimits.text;
+  final ResponseLimit byteLimit = ResponseLimits.bytes;
+
+  /// 書源標頭裡的代理（Legado `AnalyzeUrl.proxy`），請求照它連
+  /// （[SourceProxyAdapter]）。
+  String? proxy;
 
   /// 網址選項 `serverID`（Legado 用來指定自訂的伺服器）。
   int? serverID;
@@ -92,6 +113,10 @@ class AnalyzeUrl {
     this.baseUrl = '',
     this.source,
     this.ruleData,
+    this.chapter,
+    Map<String, String>? headers,
+    bool loginHeaders = true,
+    this.sourceCookie = true,
   }) {
     final optionStart = _paramPattern.firstMatch(baseUrl);
     _givenBaseUrl = optionStart == null
@@ -100,13 +125,41 @@ class AnalyzeUrl {
     _jsBaseUrl = _givenBaseUrl;
     try {
       // 書源標頭與登入標頭只在建立時放一次；initUrl 重跑時沿用，同 Legado。
-      _initSourceHeaders();
-      _initLoginHeaders();
+      // 給了 [headers]（`java.connect` 的標頭，Legado `headerMapF`）就用它
+      // 取代這兩份；網址選項的標頭照樣再蓋過去。
+      if (headers != null) {
+        headerMap.addAll(headers);
+      } else {
+        _initSourceHeaders();
+        if (loginHeaders) _initLoginHeaders();
+      }
+      // 同 Legado：標頭裡的 `proxy` 是代理，拿出來給請求用，不當標頭送出。
+      // AI 試跑時一律用修之前的書源寫的（ADR 0054）：AI 加的代理不用，書源
+      // 標頭是程式、登入標頭與 `java.connect` 給的標頭都一樣。
+      final given = headerMap.remove('proxy');
+      proxy = switch (netPolicy.trial) {
+        final trial? => trial.proxy,
+        null => given,
+      };
       initUrl();
     } finally {
       _releaseJsRule();
     }
   }
+
+  /// 書源的標頭，和送出請求時同一套（Legado `getHeaderMap`）：標頭是 JS 時
+  /// 先跑、照 Gson 寬鬆讀、不含代理（`proxy`）；[loginHeaders] 時加上登入標頭。給
+  /// 規則 JS 的 `source.getHeaderMap()` 與用網頁抓（`java.webView`）用。
+  static Map<String, String> sourceHeaders(
+    BaseSource source, {
+    bool loginHeaders = true,
+  }) => Map.of(
+    AnalyzeUrl(
+      source.getKey(),
+      source: source,
+      loginHeaders: loginHeaders,
+    ).headerMap,
+  );
 
   /// 網址選項的開頭：網址之後第一個「逗號接 `{`」。
   static final RegExp _paramPattern = RegExp(r'\s*,\s*(?=\{)');
@@ -138,6 +191,7 @@ class AnalyzeUrl {
       ruleData: ruleData,
     );
     rule
+      ..chapter = chapter
       ..key = key
       ..page = page ?? 1
       ..baseUrl = _jsBaseUrl
@@ -187,11 +241,36 @@ class AnalyzeUrl {
       raw = BlockingCall.run(cacheRead(key)) as String? ?? '';
       cache.applyMirroredWrite(key, raw, 0);
     }
-    headerMap.addAll(BaseSource.decodeLoginHeader(raw));
+    final login = BaseSource.decodeLoginHeader(raw);
+    headerMap.addAll(login);
+    _loginHeaders.addAll(login);
   }
 
-  /// 將 BookSource.header（JSON 格式）解析並注入 headerMap。標頭裡的
-  /// `proxy` 是 Legado 的代理設定，夜讀不走代理，不當標頭送出。
+  /// 這個請求帶的登入標頭（[_initLoginHeaders]）：AI 試跑時送往原本沒用到的
+  /// 網站要拿掉（[_withoutLoginHeaders]）。
+  final Map<String, String> _loginHeaders = {};
+
+  /// [headers] 拿掉登入標頭：鍵與值都和登入標頭一樣的那幾個（網址選項蓋過
+  /// 的同名標頭不是登入的，照留）。
+  Map<String, String> _withoutLoginHeaders(Map<String, String> headers) {
+    if (_loginHeaders.isEmpty) return headers;
+    return {
+      for (final MapEntry(:key, :value) in headers.entries)
+        if (_loginHeaders[key] != value) key: value,
+    };
+  }
+
+  /// 登入標頭帶的 Cookie；沒有是 null。
+  String? get _loginCookie => _loginHeaders.entries
+      .where((entry) => entry.key.toLowerCase() == 'cookie')
+      .firstOrNull
+      ?.value;
+
+  /// 這個請求能不能帶登入資料（ADR 0054）：不是 AI 試跑都能；試跑時只有
+  /// 送往原本就用到的網站能（[SourceNetPolicy.sendsCredentialsTo]）。
+  bool get _sendsCredentials => netPolicy.sendsCredentialsTo(url);
+
+  /// 將 BookSource.header（JSON 格式）解析並注入 headerMap。
   void _initSourceHeaders() {
     final headerStr = source?.header;
     if (headerStr == null || headerStr.isEmpty) return;
@@ -199,9 +278,16 @@ class AnalyzeUrl {
       final resolvedHeaderStr = _resolveMaybeJsString(headerStr);
       final headers = _decodeLooseObject(resolvedHeaderStr);
       if (headers != null) {
-        headers.forEach((k, v) => headerMap[k.toString()] = v.toString());
+        final given = <String, String>{};
+        headers.forEach((k, v) {
+          // 同 Legado：`"proxy": null` 是沒有代理，不是叫 null 的代理。
+          if (v == null && k.toString() == 'proxy') return;
+          given[k.toString()] = v.toString();
+        });
+        headerMap.addAll(given);
+        // 程式算出的標頭：AI 修復的工具交回前遮掉（ADR 0054）。
+        if (resolvedHeaderStr != headerStr) noteHeaderSecrets(given);
       }
-      headerMap.remove('proxy');
     } catch (e) {
       AppLog.e('AnalyzeUrl source header parse error: $e', error: e);
     }
@@ -474,10 +560,15 @@ class AnalyzeUrl {
 
   /// 規則 JS 裡 `java` 的 `url`、`ruleUrl`、`headerMap`、`type`、`serverID`
   /// （Legado 的 AnalyzeUrl 屬性）與 `isPost()` 要的方法。
+  ///
+  /// AI 試跑時 `java.headerMap` 看不到登入標頭（ADR 0054）：網址裡的 JS 不能
+  /// 把它抄進網址送到別的網站；送出時照樣帶著（[applyJs]）。
   Map<String, Object?> toJs() => {
     'url': url,
     'ruleUrl': ruleUrl,
-    'headerMap': headerMap,
+    'headerMap': netPolicy.trial == null
+        ? headerMap
+        : _withoutLoginHeaders(headerMap),
     'type': type,
     'serverID': serverID,
     'method': method,
@@ -494,6 +585,12 @@ class AnalyzeUrl {
           for (final MapEntry(:key, :value) in headers.entries)
             if (value != null) key.toString(): value.toString(),
         });
+      // 試跑時 JS 看不到的登入標頭（[toJs]）補回來；JS 自己給了同名的照它。
+      if (netPolicy.trial != null) {
+        for (final MapEntry(:key, :value) in _loginHeaders.entries) {
+          headerMap.putIfAbsent(key, () => value);
+        }
+      }
     }
     // 網址組到一半（網址選項的 js）就要送出時，也照目前的網址與標頭準備。
     final newUrl = state['url'];
@@ -526,6 +623,8 @@ class AnalyzeUrl {
   /// 交給播放器自己抓的請求（有聲書的音訊，Legado `getMediaItem`）：網址與
   /// 送出時會帶的標頭，含存著的 Cookie 與瀏覽器標識。不送出請求。
   Future<({String url, Map<String, String> headers})> playbackRequest() async {
+    // 播放器自己連（ADR 0055），這裡先查一次網址的位址（ADR 0089）。
+    await netPolicy.checkUrl(requestUrl);
     await _mergeStoredCookie();
     final headers = requestHeaders;
     if (_header('User-Agent') == null) headers['User-Agent'] = getUserAgent();
@@ -601,11 +700,15 @@ class AnalyzeUrl {
     String? jsStr,
     String? sourceRegex,
     bool useWebView = true,
+    ResponseBudget? budget,
   }) async {
     // 規則 JS 裡的請求（java.ajax 這類）沒有傳，跟著所在的書源工作取消。
     cancelToken ??= currentSourceCancelToken;
     if (type != null) {
-      final bytes = await getByteArray(cancelToken: cancelToken);
+      final bytes = await getByteArray(
+        cancelToken: cancelToken,
+        budget: budget,
+      );
       return StrResponse(
         url: url,
         body: _hex(bytes),
@@ -624,9 +727,14 @@ class AnalyzeUrl {
           cancelToken,
           javaScript: webJs ?? jsStr,
           sourceRegex: sourceRegex,
+          budget: budget,
         );
       }
-      final (response, _) = await _fetch(cancelToken);
+      final (response, _) = await _fetch(
+        cancelToken,
+        limit: textLimit,
+        budget: budget,
+      );
       final contentType = response.raw.headers.value('content-type') ?? '';
       if (_xmlContentType.hasMatch(contentType) &&
           !response.body.trimLeft().toLowerCase().startsWith('<?xml')) {
@@ -647,19 +755,23 @@ class AnalyzeUrl {
   );
 
   /// 抓這個請求，傳回解碼的回應與原始位元組（Legado `getResponseAwait`）：
-  /// 不管網址選項的 `type` 與 `webView`。
+  /// 不管網址選項的 `type` 與 `webView`。位元組會整份留下，照位元組上限。
   Future<(StrResponse, Uint8List)> getResponse({
     CancelToken? cancelToken,
   }) async {
     cancelToken ??= currentSourceCancelToken;
     return ConcurrentRateLimiter(source).withLimit(() async {
       await _mergeStoredCookie();
-      return _fetch(cancelToken);
+      return _fetch(cancelToken, limit: byteLimit);
     }, cancelToken: cancelToken);
   }
 
-  Future<(StrResponse, Uint8List)> _fetch(CancelToken? cancelToken) async {
-    final response = await _send(cancelToken);
+  Future<(StrResponse, Uint8List)> _fetch(
+    CancelToken? cancelToken, {
+    required ResponseLimit limit,
+    ResponseBudget? budget,
+  }) async {
+    final response = await _send(cancelToken, limit: limit, budget: budget);
     final bytes = Uint8List.fromList(response.data ?? const []);
     return (
       StrResponse(
@@ -676,11 +788,16 @@ class AnalyzeUrl {
     CancelToken? cancelToken, {
     String? javaScript,
     String? sourceRegex,
+    ResponseBudget? budget,
   }) async {
     var pageUrl = requestUrl;
     String? html;
     if (method == 'POST') {
-      final response = await _send(cancelToken);
+      final response = await _send(
+        cancelToken,
+        limit: textLimit,
+        budget: budget,
+      );
       pageUrl = response.finalUri.toString();
       html = _decodeResponseBody(
         Uint8List.fromList(response.data ?? const []),
@@ -694,8 +811,12 @@ class AnalyzeUrl {
         html: html,
         javaScript: javaScript,
         sourceRegex: sourceRegex,
-        headerMap: Map.of(headerMap),
+        headerMap: _sendsCredentials
+            ? Map.of(headerMap)
+            : _withoutLoginHeaders(headerMap),
         delayTime: webViewDelayTime,
+        tag: source?.getKey(),
+        netPolicy: netPolicy,
       ).getStrResponse(),
       cancelToken,
     );
@@ -714,46 +835,91 @@ class AnalyzeUrl {
   }
 
   /// 抓回應的位元組（Legado `getByteArrayAwait`）；`data:` 網址直接解出來。
-  Future<Uint8List> getByteArray({CancelToken? cancelToken}) async {
+  /// 位元組要整份留在記憶體，照位元組上限。
+  Future<Uint8List> getByteArray({
+    CancelToken? cancelToken,
+    ResponseBudget? budget,
+  }) async {
     final dataBytes = _dataUriBytes();
     if (dataBytes != null) return dataBytes;
     cancelToken ??= currentSourceCancelToken;
     final limiter = ConcurrentRateLimiter(source);
     return limiter.withLimit(() async {
       await _mergeStoredCookie();
-      final response = await _send(cancelToken);
+      final response = await _send(
+        cancelToken,
+        limit: byteLimit,
+        budget: budget,
+      );
       return Uint8List.fromList(response.data ?? const []);
     }, cancelToken: cancelToken);
   }
 
-  /// 站點存的 Cookie 併進請求，規則或網址選項自己給的同名 Cookie 優先
-  /// （Legado `setCookie`）。
+  /// 存著的 Cookie 併進請求（Legado `setCookie`）：書源網址的網域存的（登入
+  /// 標頭、登入頁存下的在這裡，書源打別的網域時照樣帶著，Legado 的
+  /// `domain`；外來插圖網址不帶，見 `sourceCookie`），再加這次請求網域存的；
+  /// 規則或網址選項給的同名優先。只有一邊有、規則也沒給時照原字串送。AI
+  /// 試跑時送往原本沒用到的網站的兩邊都不帶，只送規則給的（ADR 0054）。
   Future<void> _mergeStoredCookie() async {
-    final stored = await CookieStore().getCookie(url);
-    if (stored.isEmpty) return;
     final store = CookieStore();
-    final given = _header('Cookie');
+    final credentials = _sendsCredentials;
+    final sourceKey = sourceCookie && credentials ? source?.getKey() : null;
+    final ofSource = sourceKey == null || sourceKey.isEmpty
+        ? ''
+        : await store.getCookie(sourceKey);
+    final ofRequest = credentials ? await store.getCookie(url) : '';
+    // 同一個請求再送一次時（登入檢查的 `java.getStrResponse()`），標頭裡的是
+    // 上次合好的，規則給的是上次記下的那份：網站這期間更新的 Cookie 才不會
+    // 被上次的舊值蓋掉。
+    final current = _header('Cookie');
+    var given = current != null && current == _mergedCookie
+        ? _givenCookie
+        : current;
+    // 試跑時送往原本沒用到的網站，登入標頭帶的 Cookie 也不送。
+    if (!credentials && given != null && given == _loginCookie) given = null;
+    final parts = [ofSource, ofRequest, given ?? ''].where((c) => c.isNotEmpty);
+    if (parts.isEmpty) {
+      if (!credentials) {
+        headerMap.removeWhere((k, _) => k.toLowerCase() == 'cookie');
+      }
+      return;
+    }
+    final merged = parts.length == 1
+        ? parts.single
+        : store.mapToCookie({
+            for (final part in parts) ...store.cookieToMap(part),
+          });
     headerMap.removeWhere((k, _) => k.toLowerCase() == 'cookie');
-    headerMap['Cookie'] = given == null || given.isEmpty
-        ? stored
-        : store.mapToCookie(
-            store.cookieToMap(stored)..addAll(store.cookieToMap(given)),
-          );
+    headerMap['Cookie'] = merged;
+    _givenCookie = given;
+    _mergedCookie = merged;
   }
+
+  /// 上一次 [_mergeStoredCookie] 合好的 Cookie 與當時規則給的。
+  String? _mergedCookie;
+  String? _givenCookie;
 
   /// 送出請求，傳回回應的位元組。連線一下就斷這類暫時的失敗再試兩次；網站
   /// 回 4xx、5xx 照樣傳回，不成功時照網址選項 `retry` 再送（同 Legado）。
-  Future<Response<List<int>>> _send(CancelToken? cancelToken) async {
+  Future<Response<List<int>>> _send(
+    CancelToken? cancelToken, {
+    required ResponseLimit limit,
+    ResponseBudget? budget,
+  }) async {
     late Response<List<int>> response;
     for (var attempt = 0; attempt <= retry; attempt++) {
-      response = await _sendOnce(cancelToken);
+      response = await _sendOnce(cancelToken, limit: limit, budget: budget);
       final code = response.statusCode ?? 200;
       if (code >= 200 && code < 300) break;
     }
     return response;
   }
 
-  Future<Response<List<int>>> _sendOnce(CancelToken? cancelToken) async {
+  Future<Response<List<int>>> _sendOnce(
+    CancelToken? cancelToken, {
+    required ResponseLimit limit,
+    ResponseBudget? budget,
+  }) async {
     final options = Options(
       method: method,
       headers: requestHeaders,
@@ -763,7 +929,15 @@ class AnalyzeUrl {
       // 自己跟時，換了網址的開頭就把 Cookie 丟掉。
       followRedirects: false,
       // 書源沒開 Cookie 罐時網站回的 Cookie 不存（同 Legado `setCookie`）。
-      extra: LenientCookieManager.sourceExtra(source?.enabledCookieJar == true),
+      extra: {
+        ...LenientCookieManager.sourceExtra(source?.enabledCookieJar == true),
+        SourceProxyAdapter.extraKey: ?proxy,
+        ...netPolicy.toExtra(),
+        ResponseLimit.extraKey: limit,
+        ResponseBudget.extraKey: ?budget,
+        if (_loginHeaders.isNotEmpty)
+          AppInterceptor.loginHeadersKey: _loginHeaders.keys.toList(),
+      },
     );
     const maxAttempts = 3;
     for (var attempt = 1; ; attempt++) {
@@ -782,6 +956,9 @@ class AnalyzeUrl {
                 cancelToken: cancelToken,
               );
       } on DioException catch (e) {
+        // 回應太大（#693）：還原成夜讀自己的上限錯誤，畫面照它寫原因，不
+        // 當成網路錯誤；重試只會再抓一次大的。
+        if (responseLimitOf(e) case final limit?) throw limit;
         final response = e.response;
         // 網站回錯誤碼、攔截器沒有另外說明原因（Cloudflare、封鎖網路）時，
         // 照 Legado 交給規則。
@@ -815,13 +992,23 @@ class AnalyzeUrl {
     }
   }
 
+  /// 這個請求能不能連本機與區域網路（ADR 0089）：照書源的網址；沒有書源
+  /// 時照所在的書源工作。
+  SourceNetPolicy get netPolicy => switch (source) {
+    final source? => SourceNetPolicy.forSourceUrl(source.getKey()),
+    null => SourceNetPolicy.current ?? SourceNetPolicy.publicOnly,
+  };
+
   /// POST 實際送出的內文（Legado）：有表單（或沒有內文）時送編碼過的表單；
   /// 有指定 Content-Type 時照原文送；其他當 JSON 送。
   String get requestBody => _encodedForm ?? body ?? '';
 
   /// 實際送出的標頭：POST 沒指定 Content-Type 時照內文補上（表單或 JSON）。
+  /// AI 試跑時送往原本沒用到的網站不帶登入標頭（ADR 0054）。
   Map<String, String> get requestHeaders {
-    final headers = Map<String, String>.from(headerMap);
+    final headers = _sendsCredentials
+        ? Map<String, String>.from(headerMap)
+        : _withoutLoginHeaders(headerMap);
     if (method != 'POST' || _header('Content-Type') != null) return headers;
     final form = _encodedForm != null || (body?.trim().isEmpty ?? true);
     headers['Content-Type'] = form
@@ -841,7 +1028,8 @@ class AnalyzeUrl {
         return !'${e.error}'.contains('Failed host lookup');
       case DioExceptionType.unknown:
         // 網站擋下來（Cloudflare、封鎖網路）這類已經判斷過的原因、加密連線
-        // 失敗，再試也一樣。
+        // 失敗，再試也一樣；回應太大（[ResourceLimitException]，也是
+        // AppException）再試只會再抓一次大的。
         final error = e.error;
         return error != null &&
             error is! AppException &&
@@ -865,40 +1053,11 @@ class AnalyzeUrl {
     return out.toString();
   }
 
-  /// 依優先順序解碼回應位元組 (對標 Android OkHttpUtils.ResponseBody.text())
-  String _decodeResponseBody(Uint8List bytes, Response response) {
-    if (bytes.isEmpty) return '';
-
-    // 移除 UTF-8 BOM
-    Uint8List cleanBytes = bytes;
-    if (bytes.length >= 3 &&
-        bytes[0] == 0xEF &&
-        bytes[1] == 0xBB &&
-        bytes[2] == 0xBF) {
-      cleanBytes = bytes.sublist(3);
-    }
-
-    // 1. HTTP Content-Type 標頭中的 charset。網址選項的 charset 只管送出的
-    //    參數，同 Legado（newCallStrResponse 解碼時不帶它）。
-    final contentType = response.headers.value('content-type');
-    if (contentType != null) {
-      final ctCharset = _extractCharsetFromContentType(contentType);
-      if (ctCharset != null) {
-        return EncodingDetect.decodeWithCharset(cleanBytes, ctCharset);
-      }
-    }
-
-    // 2. HTML meta 標籤 + 自動偵測 (EncodingDetect.getHtmlEncode)
-    final detected = EncodingDetect.getHtmlEncode(cleanBytes);
-    return EncodingDetect.decodeWithCharset(cleanBytes, detected);
-  }
-
-  /// 從 Content-Type 標頭提取 charset
-  String? _extractCharsetFromContentType(String contentType) {
-    final match = RegExp(
-      r'''charset\s*=\s*["']?([^;\s"']+)''',
-      caseSensitive: false,
-    ).firstMatch(contentType);
-    return match?.group(1);
-  }
+  /// 解碼回應位元組（[EncodingDetect.decodeResponse]）。網址選項的 charset
+  /// 只管送出的參數，同 Legado（newCallStrResponse 解碼時不帶它）。
+  String _decodeResponseBody(Uint8List bytes, Response response) =>
+      EncodingDetect.decodeResponse(
+        bytes,
+        response.headers.value('content-type'),
+      );
 }

@@ -43,13 +43,21 @@ class ComicImageKey {
 /// 圖由 [ComicPageView]（`comic_page_view.dart`）畫：已經解碼好的直接畫
 /// （[image]），還沒的登記（[addListener]、[want]），好了或失敗時通知。
 class ComicPageImages {
-  ComicPageImages({required this.source, this.onSize, this.concurrency = 3})
-    : assert(concurrency > 0);
+  ComicPageImages({
+    required this.source,
+    this.onSize,
+    this.onSettled,
+    this.concurrency = 3,
+  }) : assert(concurrency > 0);
 
   final ComicPageSource source;
 
   /// 一張圖解碼好時，回報它的比例（高 ÷ 寬）。
   final void Function(ComicImageKey key, double aspectRatio)? onSize;
+
+  /// 一張圖讀完了（解碼好或載不到，[isSettled]），在 [onSize] 與這張的
+  /// 通知之後呼叫。
+  final ValueChanged<ComicImageKey>? onSettled;
 
   /// 同時讀圖、解碼幾張。在畫面上的（[isVisible]）不受這個限制、馬上開始：
   /// 快速甩過之後，佔著位置的常是已經用不到的圖，眼前那張不排在它們後面。
@@ -89,6 +97,12 @@ class ComicPageImages {
   /// [key] 載不到的原因；沒有失敗是 null。
   Object? error(ComicImageKey key) => _failed[key];
 
+  /// [key] 讀完了：解碼好、載不到，或在畫面外預載時載不到（捲到時再試）。
+  bool isSettled(ComicImageKey key) =>
+      _ready.containsKey(key) ||
+      _failed.containsKey(key) ||
+      _speculativeFailed.contains(key);
+
   void addListener(ComicImageKey key, VoidCallback listener) =>
       (_listeners[key] ??= []).add(listener);
 
@@ -125,9 +139,13 @@ class ComicPageImages {
 
   /// 載不到的 [key] 再試一次（「重試」、登入回來）。
   void retry(ComicImageKey key) {
-    _failed.remove(key);
+    if (_failed.remove(key) != null) _refresh.add(key);
     want(key);
   }
+
+  /// 按了「重試」、下一次讀圖要重新抓的那幾張（[ComicPageSource.bytesOf]
+  /// 的 `refresh`）。
+  final Set<ComicImageKey> _refresh = {};
 
   /// [key] 現在在畫面上（最近一次 [demand] 的前 visibleCount 張）。在畫面
   /// 外解碼好的圖不淡入：沒有人看到它的骨架。
@@ -209,11 +227,16 @@ class ComicPageImages {
       _speculativeFailed.add(key);
     }
     _notify(key);
+    onSettled?.call(key);
     _pump();
   }
 
   Future<ui.Image> _decode(ComicImageKey key) async {
-    final bytes = await source.bytesOf(key.chapterIndex, key.page);
+    final bytes = await source.bytesOf(
+      key.chapterIndex,
+      key.page,
+      refresh: _refresh.remove(key),
+    );
     // 緩衝交給 instantiateImageCodecWithSize 之後由它釋放。
     final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
     final codec = await ui.instantiateImageCodecWithSize(

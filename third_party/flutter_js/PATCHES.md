@@ -3,7 +3,7 @@
 This directory is a controlled fork of [`flutter_js` 0.8.7](https://pub.dev/packages/flutter_js/versions/0.8.7), originally published from [`abner/flutter_js`](https://github.com/abner/flutter_js).
 
 - Upstream package version: `0.8.7`
-- Local package version: `0.8.7+nightreader.7`
+- Local package version: `0.8.7+nightreader.10`
 - Upstream package archive SHA-256: `046428059ac7bef71e305dc35fc24be933b684684a43e83eab7ebd0dc407ad85`
 - License: MIT; the upstream [`LICENSE`](LICENSE) is retained unchanged.
 
@@ -117,3 +117,64 @@ Night Reader maintains this package in-tree and no longer tracks upstream.
   callback crashed the app natively (#358). A rule stuck in a loop never
   reached the next event, so its isolate never exited.
 
+## Patch `nightreader.8`: XHR responses reach JavaScript as data
+
+- The XHR bridge hands the response text and error back to JavaScript as
+  JSON-encoded string literals. Upstream pasted the response into a template
+  literal and evaluated it, so a response containing `` ` `` or `${...}` ran
+  as code in the runtime that made the request, with every bridge installed
+  on it (#686).
+- The response text is the body as received: the upstream re-encoding of
+  JSON bodies (`jsonEncode(json.decode(...))`), which only existed to fit the
+  template literal, is gone.
+
+## Patch `nightreader.9`: a QuickJS stack limit the host stack can hold
+
+- `QuickJsRuntime2.defaultStackSize` is 512 KiB and the runtime uses it when
+  no `stackSize` is given. Upstream used 1 MiB, the same size as the stack the
+  Dart isolate and an Android pthread get; a deeply recursive rule hit the
+  operating system's guard page before QuickJS reached its own limit, and a
+  native stack overflow takes the whole app down instead of failing the rule.
+  At 512 KiB QuickJS stops first and the rule gets
+  `InternalError: stack overflow`, which its own `try`/`catch` can catch.
+- `getJavascriptRuntime()` takes `stackSize` and `memoryLimit` and hands them
+  to `QuickJsRuntime2`, so Night Reader sets these limits in one place
+  (`lib/core/engine/js/js_engine.dart`). iOS keeps using JavaScriptCore's own
+  limits.
+
+## Patch `nightreader.10`: rule time and memory limits
+
+- `jsSetMemoryLimit` binds QuickJS's own `JS_SetMemoryLimit`. Upstream looked
+  up a bridge wrapper named `jsSetMemoryLimit` that neither the Android
+  `fastdev-jsruntimes-quickjs` 0.3.6 library nor the Linux test bridge
+  exports, so passing `memoryLimit` made every runtime fail to start. The
+  binding is optional like `JS_SetInterruptHandler`: the Windows test bridge
+  exports neither, and there the limit is not set
+  (`JsInterruptFlag.memoryLimitSupported` is false).
+- `JsDeadline` (exported from `quickjs_runtime2.dart`) sets a per-isolate
+  deadline on a monotonic clock. The interrupt handler from `nightreader.7`
+  now stops QuickJS when either the stop flag is raised or the deadline has
+  passed, and it is installed on every runtime even without a flag. Once the
+  deadline has passed, `evaluate` fails at once instead of starting.
+- `QuickJsRuntime2.interruptible` (default true) decides whether runtimes
+  created afterwards in that isolate get the interrupt handler. The handler is
+  a Dart callback that QuickJS calls while it runs; killing the isolate with
+  `Isolate.immediate` while QuickJS is inside it aborts the whole process
+  ("Cannot invoke native callback while unwind error propagates", the same
+  failure as #358). Isolates that are killed that way set it to false and
+  keep the behaviour from before this patch.
+- `JsRunWatch` (exported from `quickjs_runtime2.dart`) is two `Int64` cells
+  in native memory: until when the JS running in one isolate should stop, and
+  which piece of work it belongs to. The isolate running JS writes them;
+  another isolate reads them even while the first is stuck inside a script and
+  cannot send messages. Night Reader's main isolate uses it to replace a
+  book-source worker whose JavaScriptCore script cannot be interrupted (iOS).
+- `setTimeout` is gone. Its callbacks ran from a Dart `Timer` after the
+  script that scheduled them had returned, outside any time limit, and could
+  reach a runtime that had already been disposed. Legado's Rhino has no
+  `setTimeout`, and Night Reader's rules never relied on it.
+
+Reason: a book-source rule stuck in a loop or allocating without end held a
+book-source worker, or the app's memory, indefinitely (#693). Night Reader sets
+the limits in `lib/core/engine/js/js_engine.dart` and
+`lib/core/engine/js/rule_js_budget.dart`.

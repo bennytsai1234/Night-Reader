@@ -58,6 +58,7 @@ class Highlight {
     this.color = HighlightColor.amber,
     this.style = HighlightStyle.fill,
     this.note = '',
+    this.tocReversed,
   });
 
   /// 編號的配法同書籤（`BookmarkDao.newId`）：兩台各自新增的不撞號。
@@ -68,6 +69,10 @@ class Highlight {
   /// 這台目錄裡的章節序號；目錄變了以 [chapterTitle] 為準。
   final int chapterIndex;
   final String chapterTitle;
+
+  /// 記下 [chapterIndex] 時這本書的目錄是不是反轉的（同書籤，ADR 0085）；
+  /// null 是沒記，當成和這本書現在一樣。
+  final bool? tocReversed;
 
   /// 標註開頭是章內第幾個字（正文顯示文字的位置）。
   final int charOffset;
@@ -95,6 +100,7 @@ class Highlight {
     HighlightColor? color,
     HighlightStyle? style,
     String? note,
+    bool? tocReversed,
   }) => Highlight(
     id: id ?? this.id,
     bookName: bookName ?? this.bookName,
@@ -107,6 +113,7 @@ class Highlight {
     color: color ?? this.color,
     style: style ?? this.style,
     note: note ?? this.note,
+    tocReversed: tocReversed ?? this.tocReversed,
   );
 
   Map<String, dynamic> toJson() => {
@@ -121,7 +128,41 @@ class Highlight {
     'color': color.name,
     'style': style.name,
     'note': note,
+    'tocReversed': ?tocReversed,
   };
+
+  /// Legado 備份裡寫了附註的書籤（`bookmark.json` 一筆，有 `content`）換成的
+  /// 標註：畫在書籤記的原文（`bookText`，選字加的是選到的字、從選單加的是
+  /// 那一頁的字）上，附註是備忘。沒有錨點：位置照 Legado 的算法記，閱讀器
+  /// 畫之前照原文核對。編號是建立時間（`time`）的毫秒乘 1000，和這台畫的
+  /// 標註（`BookmarkDao.newId`）一起照建立時間排。夜讀 2026-09 以前的備份
+  /// 書籤欄位同 Legado，附註一樣是讀者寫的話，也走這裡。不是這種書籤（現在
+  /// 的夜讀書籤有 `excerpt`）、沒有附註或沒有原文時是 null，照書籤讀。
+  static Highlight? fromLegadoBookmark(Map<String, dynamic> json) {
+    if (json.containsKey('excerpt')) return null;
+    String readString(String key) {
+      final value = json[key];
+      return value is String ? value : '';
+    }
+
+    final note = readString('content').trim();
+    final quote = readString('bookText');
+    final time = readJsonInt(json['time'], fallback: 0);
+    final bookName = readString('bookName');
+    if (note.isEmpty || quote.trim().isEmpty || time <= 0 || bookName.isEmpty) {
+      return null;
+    }
+    return Highlight(
+      id: time * 1000,
+      bookName: bookName,
+      bookAuthor: readString('bookAuthor'),
+      chapterIndex: readJsonInt(json['chapterIndex'], fallback: 0),
+      chapterTitle: readString('chapterName'),
+      charOffset: readJsonInt(json['chapterPos'], fallback: 0),
+      quote: quote,
+      note: note,
+    );
+  }
 
   factory Highlight.fromJson(Map<String, dynamic> json) {
     String readString(String key) {
@@ -142,6 +183,9 @@ class Highlight {
       color: HighlightColor.parse(json['color']),
       style: HighlightStyle.parse(json['style']),
       note: readString('note'),
+      tocReversed: json['tocReversed'] is bool
+          ? json['tocReversed'] as bool
+          : null,
     );
   }
 }

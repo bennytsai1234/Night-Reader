@@ -6,7 +6,8 @@
 資料夾是 NR_SURVEY_ROOT（run_all.sh 會設好；沒設時有 D 槽用 D:\\nr-survey，
 沒有就用系統暫存區的 night-reader-survey）。錄影在 <資料夾>\\tmp\\night-reader-frames
 （survey-manifest.jsonl 列出每一步），整理後搬到 <資料夾>\\pages\\<區>-<頁>\\，
-做完頁面就刪掉原始畫面 frames.rgba，只留 meta.json 與頁面用的圖。
+刪掉原始畫面 frames.rgba 之前先找跳變（`jumps.py`），寫成 jumps.json、印出
+`JUMP` 開頭的行；最後只留 meta.json、jumps.json 與頁面用的圖。
 """
 import json
 import os
@@ -14,6 +15,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import jumps  # noqa: E402
 
 
 def survey_root():
@@ -70,6 +74,17 @@ def manifest():
     return steps
 
 
+def timed_out():
+    """錄到 300 格上限就停的 (步驟鍵, 淺深)。"""
+    out = set()
+    with open(os.path.join(REC, 'survey-manifest.jsonl'), encoding='utf-8') as f:
+        for line in f:
+            s = json.loads(line)
+            if s.get('timedOut'):
+                out.add((s['key'], s['mode']))
+    return out
+
+
 def build_area(area, steps):
     chunks = [steps[i:i + PER_PAGE] for i in range(0, len(steps), PER_PAGE)]
     for n, chunk in enumerate(chunks, 1):
@@ -78,10 +93,12 @@ def build_area(area, steps):
         for s in chunk:
             for mode in ('light', 'dark'):
                 src = os.path.join(REC, f"{s['key']}-{mode}")
+                dst = os.path.join(page, f"{s['key']}-{mode}")
+                # 上一次留下的同一段先拿掉：這次沒錄到（測試失敗）的照「沒有錄到」列，
+                # 不拿舊的錄影冒充這一次的。
+                if os.path.isdir(dst):
+                    shutil.rmtree(dst)
                 if os.path.isdir(src):
-                    dst = os.path.join(page, f"{s['key']}-{mode}")
-                    if os.path.isdir(dst):
-                        shutil.rmtree(dst)
                     shutil.move(src, dst)
         config = {
             'title': f'{area} 第 {n}/{len(chunks)} 頁',
@@ -96,6 +113,19 @@ def build_area(area, steps):
         with open(cfg, 'w', encoding='utf-8', newline='\n') as f:
             json.dump(config, f, ensure_ascii=False, indent=1)
         subprocess.run([sys.executable, BUILD, cfg], check=True)
+        exempt, cut = jumps.load_exempt(), timed_out()
+        for s in chunk:
+            for mode in ('light', 'dark'):
+                rec = os.path.join(page, f"{s['key']}-{mode}")
+                if not os.path.isfile(os.path.join(rec, 'frames.rgba')):
+                    continue
+                # 錄到 300 格上限就停的步驟，最後一格切在動畫中間，不看跳變。
+                found = [] if (s['key'], mode) in cut else jumps.apply_exempt(
+                    jumps.analyze(rec), s['key'], exempt, mode)
+                with open(os.path.join(rec, 'jumps.json'), 'w', encoding='utf-8', newline='\n') as f:
+                    json.dump(found, f, ensure_ascii=False)
+                for j in found:
+                    print(jumps.describe(f"{area}/{s['key']}-{mode}", j), flush=True)
         for s in chunk:
             for mode in ('light', 'dark'):
                 raw = os.path.join(page, f"{s['key']}-{mode}", 'frames.rgba')
@@ -106,7 +136,7 @@ def build_area(area, steps):
 
 def overview():
     rows = []
-    order = ['tabs', 'launch', 'shelf', 'book', 'reader', 'search', 'explore',
+    order = ['tabs', 'launch', 'launch2', 'shelf', 'book', 'reader', 'search', 'explore',
              'download', 'sources', 'mine', 'mine2']
     pages = [p for p in os.listdir(PAGES)
              if os.path.isdir(os.path.join(PAGES, p)) and p.rsplit('-', 1)[-1].isdigit()
@@ -125,7 +155,11 @@ def overview():
                     with open(meta_path, encoding='utf-8') as f:
                         meta = json.load(f)
                     row[mode] = {'costs': meta['costs'], 'slice': meta.get('slice', []),
-                                 'phases': meta['phases']}
+                                 'phases': meta['phases'], 'moving': meta.get('moving')}
+                    jumps_path = os.path.join(PAGES, page, f"{d['key']}-{mode}", 'jumps.json')
+                    if os.path.isfile(jumps_path):
+                        with open(jumps_path, encoding='utf-8') as f:
+                            row[mode]['jumps'] = json.load(f)
             rows.append(row)
     # 還在錄、還沒做成頁面的步驟（錄影資料夾裡的 meta.json）也列進來。
     done = {r['key'] for r in rows}
@@ -140,7 +174,7 @@ def overview():
                     with open(meta_path, encoding='utf-8') as f:
                         meta = json.load(f)
                     row[mode] = {'costs': meta['costs'], 'slice': meta.get('slice', []),
-                                 'phases': meta['phases']}
+                                 'phases': meta['phases'], 'moving': meta.get('moving')}
             rows.append(row)
     out =os.path.join(PAGES, 'overview.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:

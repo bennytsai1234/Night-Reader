@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/config/app_config.dart';
 import 'package:night_reader/core/constant/book_type.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
@@ -117,6 +118,43 @@ void main() {
   });
 
   tearDown(() => provider.dispose());
+
+  test(
+    'reordering in custom order keeps what a background check wrote',
+    () async {
+      await bookDao.upsert(shelfBook('https://a.example/1'));
+      await bookDao.upsert(shelfBook('https://a.example/2'));
+      final previousSort = provider.sortMode;
+      await provider.setSortMode(BookshelfSortMode.custom);
+      // 排序方式存在共用的偏好設定裡，之後的測試照預設的排序。
+      addTearDown(() async {
+        final prefs = GetIt.instance<SharedPreferences>();
+        await prefs.setInt(PreferKey.bookshelfSort, previousSort.index);
+      });
+      await provider.loadBooks();
+      final before = [for (final book in provider.books) book.bookUrl];
+      // 背景檢查寫回第一本的新章節，書架記憶體裡還是查之前的。
+      final checked = (await bookDao.getByUrl(before.first))!
+        ..totalChapterNum = 12
+        ..latestChapterTitle = '第十二章';
+      await bookDao.upsert(checked);
+
+      // 放下的那一刻剛好有一次書架重讀在跑（例如某本書下載完成）。
+      final reloading = provider.loadBooks();
+      await provider.reorderBooks(1, 0);
+      await reloading;
+
+      expect([
+        for (final book in provider.books) book.bookUrl,
+      ], before.reversed.toList());
+      final first = (await bookDao.getByUrl(before.first))!;
+      final second = (await bookDao.getByUrl(before.last))!;
+      expect(first.totalChapterNum, 12);
+      expect(first.latestChapterTitle, '第十二章');
+      expect(second.order, 0);
+      expect(first.order, 1);
+    },
+  );
 
   test('a download finishing while the shelf is covered reloads it only '
       'once uncovered', () async {
@@ -282,6 +320,34 @@ void main() {
       await provider.setSortMode(BookshelfSortMode.custom);
       expect(notified, 1, reason: '頁面照排序方式決定能不能拖曳');
     });
+
+    test(
+      'changing the sort mode notifies once, after the new order is read',
+      () async {
+        await bookDao.upsertAll([
+          shelfBook('https://a.example/1')
+            ..name = '甲'
+            ..durChapterTime = 200,
+          shelfBook('https://a.example/2')
+            ..name = '乙'
+            ..durChapterTime = 100,
+        ]);
+        await provider.loadBooks();
+        expect(provider.books.map((book) => book.name), ['甲', '乙']);
+
+        // 通知的那一刻看書架上的順序：換排序後才通知，交叉淡化開始時清單
+        // 已經是新的，淡化途中不會再換一次（ADR 0037 策略一）。
+        final orders = <List<String>>[];
+        provider.addListener(
+          () => orders.add([for (final book in provider.books) book.name]),
+        );
+
+        await provider.setSortMode(BookshelfSortMode.bookName);
+
+        expect(orders, hasLength(1));
+        expect(orders.single, ['乙', '甲']);
+      },
+    );
 
     test('a check that ends after the provider is disposed stays '
         'quiet', () async {
@@ -494,6 +560,19 @@ void main() {
       expect(downloads, [(book.bookUrl, true)]);
     });
 
+    // 同 Legado `MainViewModel`：書架的檢查更新只看書源在不在，不看「啟用」。
+    test('a book whose source is disabled is still checked', () async {
+      await BookSourceDao(db).updateEnabledByUrl(sourceUrl, false);
+      addTearDown(() => BookSourceDao(db).updateEnabledByUrl(sourceUrl, true));
+      final book = onlineBook()..totalChapterNum = 2;
+      await bookDao.upsert(book);
+
+      final result = await provider.checkBookUpdate(book);
+
+      expect(result.failed, isFalse);
+      expect(result.newChapterCount, 1);
+    });
+
     test('checks of the same book at the same time share one run', () async {
       final book = onlineBook()..totalChapterNum = 2;
       await bookDao.upsert(book);
@@ -537,6 +616,37 @@ void main() {
       expect(saved.isInBookshelf, isFalse);
       expect(saved.totalChapterNum, 3);
       expect(await ChapterDao(db).getByBook(book.bookUrl), hasLength(3));
+    });
+
+    test(
+      'a book with its TOC reversed keeps it reversed after a check',
+      () async {
+        final book = onlineBook()..readConfig = ReadConfig(reverseToc: true);
+        await bookDao.upsert(book);
+
+        await provider.checkBookUpdate(book);
+
+        final toc = await ChapterDao(db).getByBook(book.bookUrl);
+        expect(toc.map((c) => c.title), ['第三章', '第二章', '第一章']);
+      },
+    );
+
+    test('reversing the TOC while a check fetches it still stores it '
+        'reversed', () async {
+      // 檢查開始時還沒反轉（照書源的順序抓），寫回前讀者打開了反轉目錄。
+      final fetching = onlineBook();
+      await bookDao.upsert(
+        fetching.copyWith()..readConfig = ReadConfig(reverseToc: true),
+      );
+
+      await provider.checkBookUpdate(fetching);
+
+      final toc = await ChapterDao(db).getByBook(fetching.bookUrl);
+      expect(toc.map((c) => c.title), ['第三章', '第二章', '第一章']);
+      expect(
+        (await bookDao.getByUrl(fetching.bookUrl))!.readConfig!.reverseToc,
+        isTrue,
+      );
     });
 
     test('chapters the source dropped leave the TOC', () async {

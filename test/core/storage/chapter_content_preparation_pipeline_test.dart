@@ -37,6 +37,7 @@ class _PaywalledSite extends BookSourceService {
 /// 插圖在這裡直接抓（不經書源 isolate），記下被叫了幾次。
 class _IllustratedSite extends BookSourceService {
   int fetches = 0;
+  final List<bool> externalContents = [];
 
   @override
   Future<int> fetchIllustrations(
@@ -45,15 +46,18 @@ class _IllustratedSite extends BookSourceService {
     String content, {
     required String dir,
     bool retryMissing = true,
+    bool externalContent = false,
     CancelToken? cancelToken,
   }) {
     fetches += 1;
+    externalContents.add(externalContent);
     return IllustrationFetcher.fetch(
       source,
       book,
       content,
       dir,
       retryMissing: retryMissing,
+      externalContent: externalContent,
       cancelToken: cancelToken,
     );
   }
@@ -78,8 +82,51 @@ class _UnreachableImages extends BookSourceService {
     String content, {
     required String dir,
     bool retryMissing = true,
+    bool externalContent = false,
     CancelToken? cancelToken,
   }) async => 1;
+}
+
+/// 抓的期間使用者從別的書源借來這一章（ADR 0080）：[onFetch] 在主書源回覆
+/// 前寫進去，主書源回 [reply]，[fail] 時回錯誤。
+class _BorrowedMeanwhile extends BookSourceService {
+  _BorrowedMeanwhile(this.onFetch, {this.reply = '主書源的防盜章', this.fail = false});
+
+  final Future<void> Function() onFetch;
+  final String reply;
+  final bool fail;
+
+  @override
+  Future<String> getContent(
+    BookSource source,
+    Book book,
+    BookChapter chapter, {
+    String? nextChapterUrl,
+    int? pageConcurrency,
+    CancelToken? cancelToken,
+  }) async {
+    await onFetch();
+    if (fail) throw DioException(requestOptions: RequestOptions());
+    return reply;
+  }
+}
+
+/// 記下被要了幾次正文；拿假網址去抓時網站回一般頁面的字。
+class _CountingSite extends BookSourceService {
+  int fetches = 0;
+
+  @override
+  Future<String> getContent(
+    BookSource source,
+    Book book,
+    BookChapter chapter, {
+    String? nextChapterUrl,
+    int? pageConcurrency,
+    CancelToken? cancelToken,
+  }) async {
+    fetches += 1;
+    return '網站首頁的字';
+  }
 }
 
 /// 只有開頭的 PNG（寬 300、高 200），夠讀出寬高。
@@ -136,6 +183,85 @@ void main() {
         service: BookSourceService(),
         getSource: () => source,
       );
+
+  // 同 Legado（WebBook.getContentAwait）：目錄給卷名的假網址（卷名＋序號）
+  // 的分卷標題不向書源抓，正文是空的也不算失敗，那一章只有卷名。
+  test('a volume title with a made-up address is not fetched and reads as '
+      'an empty chapter', () async {
+    final site = _CountingSite();
+    final volume = BookChapter(
+      url: '第一卷 風起0',
+      title: '第一卷 風起',
+      bookUrl: book.bookUrl,
+      isVolume: true,
+    );
+
+    final result = await ChapterContentPreparationPipeline(
+      book: book,
+      contentStore: store,
+      sourceDao: BookSourceDao(db),
+      service: site,
+      getSource: () => source,
+    ).prepare(chapterIndex: 0, chapter: volume);
+
+    expect(result.isReady, isTrue);
+    expect(result.content, isEmpty);
+    expect(site.fetches, 0);
+  });
+
+  group('an automatic fetch that arrives after the reader borrowed the '
+      'chapter hands back the borrowed text', () {
+    final chapter = BookChapter(
+      url: 'https://s.example/c/2.html',
+      title: '第二章',
+      bookUrl: book.bookUrl,
+      index: 1,
+    );
+    Future<void> borrow() => store.saveRawContent(
+      book: book,
+      chapter: chapter,
+      content: '借來的正文',
+      replaceStored: true,
+    );
+    ChapterContentPreparationPipeline site(BookSourceService service) =>
+        ChapterContentPreparationPipeline(
+          book: book,
+          contentStore: store,
+          sourceDao: BookSourceDao(db),
+          service: service,
+          getSource: () => source,
+        );
+
+    setUp(() => ChapterDao(db).insertChapters([chapter]));
+
+    test('when the main source answers', () async {
+      final result = await site(_BorrowedMeanwhile(borrow))
+          .prepare(chapterIndex: 1, chapter: chapter);
+
+      expect(result.isReady, isTrue);
+      expect(result.content, '借來的正文');
+      expect(await store.getRawContent(book: book, chapter: chapter), '借來的正文');
+    });
+
+    test('when the main source fails', () async {
+      final result = await site(_BorrowedMeanwhile(borrow, fail: true))
+          .prepare(chapterIndex: 1, chapter: chapter);
+
+      expect(result.isReady, isTrue);
+      expect(result.content, '借來的正文');
+    });
+
+    test('but refetching the chapter replaces it', () async {
+      final result = await site(_BorrowedMeanwhile(borrow, reply: '主書源修好的正文'))
+          .prepare(chapterIndex: 1, chapter: chapter, forceRefresh: true);
+
+      expect(result.content, '主書源修好的正文');
+      expect(
+        await store.getRawContent(book: book, chapter: chapter),
+        '主書源修好的正文',
+      );
+    });
+  });
 
   test('a paid chapter not bought yet is not fetched nor stored', () async {
     final result = await realService().prepare(
@@ -251,6 +377,39 @@ void main() {
     // 都抓過了（壞的那張記成確定抓不到）：再打開不再抓。
     await illustrated.prepare(chapterIndex: 0, chapter: chapter);
     expect(site.fetches, 1);
+  });
+
+  test('匯入書架檔帶回的正文：補抓插圖當成外來的，不帶書源的登入資料', () async {
+    final root = await Directory.systemTemp.createTemp('pipeline_imported');
+    addTearDown(() => root.delete(recursive: true));
+    AppStoragePaths.useRoots((
+      documents: root.path,
+      support: root.path,
+      temporary: root.path,
+    ));
+    final site = _IllustratedSite();
+    final good = 'data:image/png;base64,${base64Encode(_png)}';
+    final chapter = BookChapter(
+      url: 'https://s.example/c/4.html',
+      title: '第四章',
+      bookUrl: book.bookUrl,
+    );
+    await store.saveRawContent(
+      book: book,
+      chapter: chapter,
+      content: '前文\n<img src="$good">\n後文',
+    );
+    await BookIllustrationStorage.markUnfetched(book, fromSource: false);
+
+    await ChapterContentPreparationPipeline(
+      book: book,
+      contentStore: store,
+      sourceDao: BookSourceDao(db),
+      service: site,
+      getSource: () => source,
+    ).prepare(chapterIndex: 0, chapter: chapter);
+
+    expect(site.externalContents, [true]);
   });
 
   test('content stored while the chapter was free is kept', () async {

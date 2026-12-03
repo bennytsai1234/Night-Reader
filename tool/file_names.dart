@@ -21,8 +21,11 @@ const _reviewed = {
   'lib/main.dart': 'App 的進入點',
   'lib/core/ai_find/ai_find_prompt.dart': '提示詞與 AI 可以下的各種指令',
   'lib/core/ai_repair/agent_loop.dart': 'AI 修復一回合的指令、結果與紀錄',
+  'lib/core/ai_repair/ai_create_prompt.dart': '建立書源的提示詞、開場與要建立的網址',
   'lib/core/ai_repair/ai_repair_apply.dart': '主角是存修好的書源與還原改前版本的函式',
   'lib/core/ai_repair/ai_repair_prompt.dart': '提示詞與 AI 可以下的各種指令',
+  'lib/core/ai_replace_rule/ai_replace_rule_matches.dart':
+      '主角是量一條規則在正文改到哪裡的函式，和它回傳的幾個小型別',
   'lib/core/ai_repair/repair_verdict.dart': '主角是判斷 AI 交出的書源算不算修好的函式',
   'lib/core/database/tables/app_tables.dart': '所有資料表與欄位轉換',
   'lib/core/engine/analyze_rule/analyze_rule_support.dart': '規則解析共用的小型別',
@@ -30,9 +33,14 @@ const _reviewed = {
   'lib/core/engine/js/ttf/ttf_tables.dart': 'TTF 字型檔裡的各張表',
   'lib/core/engine/parsers/css/analyze_by_css_support.dart': 'CSS 解析共用的小型別',
   'lib/core/local_book/local_book_fingerprint.dart': '主角是算原檔指紋的函式',
+  'lib/core/local_book/local_book_formats.dart': '主角是認本地書格式的函式',
+  'lib/core/models/book/chapter_alignment.dart':
+      '主角是把舊目錄的一章對到新目錄的函式（ChapterMatcher 是它的做法）',
   'lib/core/models/source/book_source_rules.dart': '書源搜尋、詳情、目錄、正文各段規則',
   'lib/core/network/redirects.dart': '回應的轉址換算（Response 的 extension）',
   'lib/core/source/source_progress.dart': '主角是交回書源工作進度的函式',
+  'lib/core/storage/import_text_file.dart':
+      '主角是讀匯入文字檔、先看大小的函式（ImportFileTooLargeException 是它的錯誤）',
   'lib/core/source_check/source_check_verdict.dart': '主角是把校驗問題歸成健康分組的函式',
   'lib/features/about/privacy_pages.dart': '隱私說明與權限兩頁',
   'lib/features/bookshelf/widgets/bookshelf_book_tiles.dart': '書卡與它的各部分',
@@ -41,6 +49,8 @@ const _reviewed = {
   'lib/features/reader/features/settings/reader_highlight_style.dart':
       '標註的顏色與深淺',
   'lib/features/reader/text_view/core/text_view_types.dart': '正文層共用的小型別',
+  'lib/features/replace_rule/replace_rule_exchange.dart':
+      '主角是替換規則匯出、匯入的 JSON 讀寫與匯入預覽的函式',
   'lib/features/settings/provider/settings_base.dart':
       '在 provider/ 底下，SettingsProviderBase',
   'lib/features/settings/sync_status_text.dart': '同步的狀態文字與進度框',

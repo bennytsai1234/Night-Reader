@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/ai_repair/ai_create_prompt.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_backups.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
@@ -917,6 +918,39 @@ void main() {
       expect(runs.current, isNull);
       expect(file.closed, isTrue);
     });
+
+    test('a paused source creation comes back with its address; going on '
+        'starts it over from the pasted page', () async {
+      final file = _MemoryFile(
+        jsonEncode({
+          'version': 1,
+          'kind': 'create',
+          'url': 'https://site.example/category.html',
+          'sampleTitle': '夜行',
+        }),
+      );
+      final reopened = <AiCreateRequest>[];
+      await restorePausedRepair(
+        file: file,
+        runs: runs,
+        load: (_) async => const [],
+        reopenCreate: (request) async {
+          reopened.add(request);
+          return null;
+        },
+        work: work,
+      );
+      final run = runs.current! as SingleRepairRun;
+      expect(run.isPaused, isTrue);
+      expect(run.creating, isTrue);
+      expect(run.status.title, 'AI 建立書源 · site.example');
+
+      await run.resume();
+      expect(reopened.single, (
+        url: 'https://site.example/category.html',
+        sampleTitle: '夜行',
+      ));
+    });
   });
 
   test('a new repair ends the paused one in the source manager; a paused AI '
@@ -979,6 +1013,148 @@ void main() {
     expect(run.session, same(original), reason: '晚到的新修復不換上去');
     expect(run.isFinished, isTrue);
     expect(work.isBusy, isFalse);
+  });
+
+  group('the slot is taken when the repair is pressed', () {
+    const switching = BackgroundWorkStatus(title: '自動換源', text: '找書源');
+
+    test('a job that comes while the page is still sliding in waits behind '
+        'the repair, and the notification is the repair\'s', () async {
+      final gate = Completer<void>();
+      final batch = _batch(gate: gate);
+      final run = runOf(batch);
+      expect(runs.adopt(run), isTrue);
+      expect(work.isBusy, isTrue, reason: '按下去就佔住，別件開不了');
+
+      // 推入動畫還在播：刪書源的自動換源排在後面（ADR 0069）。
+      final other = _Other();
+      var otherStarted = false;
+      unawaited(
+        work.beginAfterCurrent(other, switching).then((_) {
+          otherStarted = true;
+        }),
+      );
+      await _flush();
+      expect(platform.calls, isEmpty, reason: '還沒開始，不送通知');
+      expect(otherStarted, isFalse);
+
+      run.start();
+      await _flush();
+      expect(work.current, same(run));
+      expect(platform.calls, isNotEmpty);
+      expect(
+        platform.calls.where((call) => call.startsWith('找書源')),
+        isEmpty,
+        reason: '通知是修書源的',
+      );
+      expect(otherStarted, isFalse, reason: '一次只有一件在跑');
+
+      gate.complete();
+      await batch.completion;
+      await _flush();
+      expect(otherStarted, isTrue, reason: '修完接著換源');
+      expect(work.current, same(other));
+    });
+
+    test('a repair pressed after another job took the slot is not adopted, '
+        'and a paused one stays paused', () async {
+      final repairs = RepairRuns(newEndsPaused: true);
+      await restorePausedRepair(
+        file: _MemoryFile(
+          jsonEncode({
+            'version': 1,
+            'kind': 'single',
+            'url': 'https://a.example',
+          }),
+        ),
+        runs: repairs,
+        load: (_) async => [_s('a')],
+        work: work,
+      );
+      final paused = repairs.current!;
+      expect(work.isBusy, isFalse, reason: '暫停中的不佔位置');
+
+      final other = _Other();
+      work.begin(other, switching);
+      final next = runOf(_batch());
+      expect(repairs.adopt(next), isFalse);
+      expect(repairs.current, same(paused));
+      expect(paused.isPaused, isTrue, reason: '新的沒開始，暫停的不結束');
+      expect(work.current, same(other));
+      next
+        ..disposeWork()
+        ..dispose();
+      work.end(other);
+      repairs.dispose();
+    });
+
+    test('a repair let go before it started gives the slot back', () {
+      final run = runOf(_batch());
+      expect(runs.adopt(run), isTrue);
+      expect(work.isBusy, isTrue);
+      run
+        ..disposeWork()
+        ..dispose();
+      expect(work.isBusy, isFalse);
+    });
+
+    testWidgets('going back before the page was even built still starts the '
+        'repair, once the page has slid out', (tester) async {
+      final gate = Completer<void>();
+      final batch = _batch(gate: gate);
+      final run = runOf(batch);
+      runs.adopt(run);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const SizedBox(),
+        ),
+      );
+      unawaited(navigator.currentState!.push(run.pageRoute()));
+      navigator.currentState!.pop();
+      await _settle(tester);
+      expect(find.byType(SourceRepairPage), findsNothing);
+      expect(batch.isRunning, isTrue, reason: '按了開始，返回照樣在背景跑');
+      expect(work.current, same(run));
+
+      gate.complete();
+      await tester.runAsync(() => batch.completion);
+      await tester.pump();
+      expect(work.isBusy, isFalse);
+    });
+
+    testWidgets('going back before the page finished sliding in still starts '
+        'the repair, once the page is gone', (tester) async {
+      final gate = Completer<void>();
+      final batch = _batch(gate: gate);
+      final run = runOf(batch);
+      runs.adopt(run);
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        MaterialApp(
+          navigatorKey: navigator,
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const SizedBox(),
+        ),
+      );
+      unawaited(navigator.currentState!.push(run.pageRoute()));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(batch.isRunning, isFalse, reason: '推入動畫還沒播完');
+
+      navigator.currentState!.pop();
+      await _settle(tester);
+      expect(find.byType(SourceRepairPage), findsNothing);
+      expect(batch.isRunning, isTrue, reason: '按了開始，返回照樣在背景跑');
+      expect(work.current, same(run));
+
+      gate.complete();
+      await tester.runAsync(() => batch.completion);
+      await tester.pump();
+      expect(work.isBusy, isFalse);
+    });
   });
 
   test('a paused page hears when the slot frees up, so continue turns on', () {

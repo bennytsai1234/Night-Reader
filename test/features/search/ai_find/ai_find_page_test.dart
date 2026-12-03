@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/core/ai_find/ai_find_avoid.dart';
@@ -22,6 +23,7 @@ import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/core/background_work/paused_work_file.dart';
 import 'package:night_reader/features/search/ai_find/ai_find_page.dart';
 import 'package:night_reader/features/search/ai_find/ai_find_run.dart';
+import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -94,9 +96,9 @@ class _Library implements AiFindLibrary {
   Future<List<AiFindShelfEntry>> shelf() async => const [];
 }
 
-AiReply _call(String name, Map<String, Object?> args) => (
+AiReply _call(String name, Map<String, Object?> args) => AiReply(
   content: '',
-  toolCalls: [(id: 'c', name: name, arguments: jsonEncode(args))],
+  toolCalls: [AiToolCall(id: 'c', name: name, arguments: jsonEncode(args))],
   reasoning: '',
   usage: (prompt: 30000, cached: 0, completion: 2000, reasoning: 0),
   firstData: Duration.zero,
@@ -192,6 +194,56 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  // ADR 0060：AI 找書照搜尋頁的範圍。從「在此書源中搜尋」進來時範圍只有
+  // 那一個書源（不存進設定），不能改用存著的範圍。
+  testWidgets('starting from a page that searches one source uses that '
+      'source, not the saved scope', (tester) async {
+    final settings = await prefs();
+    await settings.setString('search_scope', '乙::https://b.example');
+    String? started;
+    await show(
+      tester,
+      AiFindPage(
+        prefs: settings,
+        scope: SearchScope('甲::https://a.example'),
+        startRun:
+            ({
+              required description,
+              required depth,
+              required count,
+              required avoid,
+              required service,
+              required scope,
+            }) {
+              started = scope.toString();
+              final session = AiFindSession(
+                description: description,
+                depth: depth,
+                library: _Library(),
+                ask: (_, _) async =>
+                    _call('submit', {'books': <Object>[], 'summary': '沒有'}),
+                log: AiRepairLog.find(
+                  description: description,
+                  directory: () async => logs,
+                ),
+              );
+              return AiFindRun(
+                session,
+                save: (_) async {},
+                progress: _MemoryFile(),
+                work: BackgroundWork(platform: _Platform()),
+              );
+            },
+      ),
+    );
+    await tester.enterText(find.byType(TextField), '穿越');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('開始找書'));
+    await tester.pumpAndSettle();
+
+    expect(started, '甲::https://a.example');
+  });
 
   testWidgets('typing a wish and starting runs the find with the chosen '
       'depth, then shows the picks, the explanation and a saved report', (
@@ -474,6 +526,30 @@ void main() {
     expect(sentCount, 5);
     expect(settings.getInt(aiFindCountKey), 5, reason: '下次停在 5 本');
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  // 從這一頁進 AI 服務設定改了服務，返回時「送到」就是新的（頁面一關上
+  // 就讀，設定頁要等返回動畫播完才拆掉）。
+  testWidgets('changing the service in the settings shows the new one on '
+      'coming back', (tester) async {
+    await show(tester, AiFindPage(prefs: await prefs()));
+    expect(find.widgetWithText(GroupedRow, 'ai.example · m'), findsOneWidget);
+
+    await tester.tap(find.byType(GlassMenuButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AI 服務設定'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'https://ai.example/v1'),
+      'https://other.example/v1',
+    );
+    await tester.state<NavigatorState>(find.byType(Navigator)).maybePop();
+    await tester.pumpAndSettle();
+
+    expect(
+      find.widgetWithText(GroupedRow, 'other.example · m'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('starting without an AI service asks to set one up', (

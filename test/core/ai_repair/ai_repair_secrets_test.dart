@@ -1,35 +1,74 @@
-import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
-import 'package:night_reader/core/network/cookie_store.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/network_service.dart';
 
 void main() {
-  test('a secret is hidden in its JSON-escaped forms too', () {
-    // 審查：含引號的密碼放進書源 JSON（標頭本身是 JSON 字串，再跳脫一層）。
-    const secret = 'password-"123456';
-    final once = jsonEncode({'header': secret});
-    final twice = jsonEncode({
-      'source': jsonEncode({'header': secret}),
-    });
+  test('cookies the site set in the network cookie jar are secrets too: a '
+      'page that prints them back does not hand them to the AI', () async {
+    await NetworkService().init(ephemeral: true);
+    await NetworkService().cookieJar.saveFromResponse(
+      Uri.parse('https://www.site.example/'),
+      [Cookie('sid', 'jar-cookie-value-123')],
+    );
 
-    for (final text in [
-      secret,
-      once,
-      twice,
-      Uri.encodeQueryComponent(secret),
-    ]) {
-      final hidden = redactAiRepairSecrets(text, {secret});
-      expect(hidden, contains(aiRepairRedacted), reason: text);
-      expect(hidden, isNot(contains('123456')), reason: text);
-    }
+    final secrets = await aiRepairSecretsOf(
+      BookSource(
+        bookSourceUrl: 'https://www.site.example',
+        bookSourceName: '範例書站',
+      ),
+    );
+
+    expect(secrets, contains('jar-cookie-value-123'));
+    expect(
+      redactAiRepairSecrets('你的工作階段：jar-cookie-value-123', secrets),
+      '你的工作階段：$aiRepairRedacted',
+    );
   });
 
-  test('cookies written during the repair are read live', () async {
-    // 審查：開始時沒有 Cookie，修到一半規則或網站驗證才寫進來。
-    const url = 'https://live-cookie.example';
-    expect(aiRepairLiveCookieSecrets({url}), isEmpty);
-    await CookieStore().setCookie(url, 'sid=session-value-9876; a=1');
-    expect(aiRepairLiveCookieSecrets({url}), {'session-value-9876'});
+  test('a lenient header with a custom token is a secret too', () async {
+    await NetworkService().init(ephemeral: true);
+    final secrets = await aiRepairSecretsOf(
+      BookSource(
+        bookSourceUrl: 'https://header.example',
+        bookSourceName: '標頭書站',
+        header: "{User-Agent:'UA', Token:'token-abc123'}",
+      ),
+    );
+
+    expect(secrets, contains('token-abc123'));
+    expect(
+      redactAiRepairSecrets('送出的 token：token-abc123', secrets),
+      '送出的 token：$aiRepairRedacted',
+    );
   });
+
+  // 書源標頭的代理可能帶帳號密碼：書源 JSON、試抓的紀錄都會出現它。
+  test(
+    'the proxy in the source header is a secret, credentials and all',
+    () async {
+      await NetworkService().init(ephemeral: true);
+      const proxy = 'http://10.0.0.1:8080@reader@pass-word-99';
+      final secrets = await aiRepairSecretsOf(
+        BookSource(
+          bookSourceUrl: 'https://proxy.example',
+          bookSourceName: '代理書站',
+          header: '{"proxy":"$proxy","Referer":"https://proxy.example/"}',
+        ),
+      );
+
+      expect(
+        secrets,
+        containsAll([proxy, 'pass-word-99', '@reader@pass-word-99']),
+      );
+      final redacted = redactAiRepairSecrets(
+        '"header":"{\\"proxy\\":\\"$proxy\\"}"',
+        secrets,
+      );
+      expect(redacted, isNot(contains('pass-word-99')));
+      expect(redacted, isNot(contains('reader')));
+    },
+  );
 }

@@ -17,7 +17,7 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'ai_repair_page.dart';
@@ -37,9 +37,7 @@ Future<void> openSourceRepair(
   final navigator = Navigator.of(context);
   final repairs = runs ?? RepairRuns.instance;
   if (repairs.current case final BatchRepairRun current when !current.isDone) {
-    await navigator.push(
-      MaterialPageRoute<void>(builder: (_) => SourceRepairPage(run: current)),
-    );
+    await navigator.push(current.pageRoute());
     return;
   }
   // 工作結束但結果還沒看過時，不能從另一個入口蓋掉它。
@@ -82,9 +80,7 @@ Future<void> openSourceRepair(
     run.dispose();
     return;
   }
-  await navigator.push(
-    MaterialPageRoute<void>(builder: (_) => SourceRepairPage(run: run)),
-  );
+  await navigator.push(run.pageRoute());
 }
 
 String _tokens(int count) => count >= 10000
@@ -602,7 +598,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
         _batch,
         title: _run.title,
         into: Directory(
-          '${(await getTemporaryDirectory()).path}/repair-export',
+          '${(await AppStoragePaths.temporaryDir()).path}/repair-export',
         ),
       );
       await SharePlus.instance.share(

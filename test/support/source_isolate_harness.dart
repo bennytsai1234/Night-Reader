@@ -5,6 +5,7 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/js/js_engine.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
+import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -47,13 +48,20 @@ class SourceIsolateHarness {
   }
 }
 
-/// 在書源 isolate 跑一段規則 JS，傳回結果轉成的字串。
-Future<String> evaluateInSourceIsolate(String code) =>
-    SourceIsolate.run((_) async {
-      final engine = JsEngine();
-      try {
-        return '${engine.evaluate(code)}';
-      } finally {
-        engine.dispose();
-      }
-    });
+/// 在書源 isolate 跑一段規則 JS，傳回結果轉成的字串。照書源網址是
+/// [sourceUrl] 的書源擋請求（ADR 0089）：預設是測試伺服器所在的本機，連得到
+/// 測試伺服器；給外面的網址時連本機的請求會被擋。
+Future<String> evaluateInSourceIsolate(
+  String code, {
+  String sourceUrl = 'http://127.0.0.1',
+}) => SourceNetPolicy.run(
+  SourceNetPolicy.forSourceUrl(sourceUrl),
+  () => SourceIsolate.run((_) async {
+    final engine = JsEngine();
+    try {
+      return '${engine.evaluate(code)}';
+    } finally {
+      engine.dispose();
+    }
+  }),
+);

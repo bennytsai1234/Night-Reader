@@ -7,11 +7,13 @@ import 'local_comic_library.dart';
 import '../constant/book_type.dart';
 import '../database/dao/book_dao.dart';
 import '../database/dao/chapter_dao.dart';
+import '../diagnostics/app_log_service.dart';
 import '../local_book/local_book_fingerprint.dart';
 import '../models/book/book.dart';
 import '../models/book/book_chapter.dart';
 import '../models/source/book_source_logic.dart';
 import '../storage/app_storage_paths.dart';
+import '../storage/path_boundary.dart';
 import '../local_book/local_book_service.dart';
 
 /// 本地漫畫的匯入（ADR 0052）：作品資料夾（一話一個 CBZ／ZIP 或圖片資料夾）
@@ -19,9 +21,10 @@ import '../local_book/local_book_service.dart';
 /// `<章指紋>.cbz`。
 ///
 /// 書的身分是章指紋的集合：這次匯入的任何一話已經在書架上某本本地漫畫
-/// 裡，新的話就併進那本（補新章不變成另一本），已有的話不重複存。書的
-/// 原檔指紋（兩台之間認書的鍵）起初記第一話的章指紋；兩台記成不同的鍵時，
-/// 「同步本地書」統一成同一個（`adoptComicKeys`，ADR 0039、0052）。
+/// 裡，新的話就併進那本（補新章不變成另一本），已有的話不重複存。章名相同
+/// 但章指紋不同的一話（舊版匯入漏了頁、重新匯入）換成新的那份，不並存。
+/// 書的原檔指紋（兩台之間認書的鍵）起初記第一話的章指紋；兩台記成不同的
+/// 鍵時，「同步本地書」統一成同一個（`adoptComicKeys`，ADR 0039、0052）。
 class LocalComicService {
   LocalComicService({
     required this.bookDao,
@@ -63,22 +66,53 @@ class LocalComicService {
         ? <BookChapter>[]
         : await chapterDao.getByBook(book.bookUrl);
     final knownPrints = {for (final chapter in known) chapter.url};
+    // 重新匯入時同一話（同一個檔或資料夾）認的是章名：舊版漏了頁的那一話
+    // 章指紋變了，才不會被當成新的一話、和舊的並存。下載回來的章（[titles]
+    // 有給章名）不比對：同步的章名可以重複，換掉會少一話。
+    final titlesOfSources = [
+      for (var i = 0; i < sources.length; i++)
+        titles[prints[i]] ?? sources[i].title,
+    ];
+    final titleCounts = <String, int>{};
+    for (final title in titlesOfSources) {
+      titleCounts[title] = (titleCounts[title] ?? 0) + 1;
+    }
+    final allPrints = prints.toSet();
+    final replacedBy = <String, String>{};
+    final stale = <String>{};
 
     final added = <LocalComicChapter>[];
     for (var i = 0; i < sources.length; i++) {
+      final source = sources[i];
+      final print = prints[i];
+      final title = titlesOfSources[i];
+      // 章名相同、章指紋不同的一話可能是同一話更新過（例如補上舊版漏掉
+      // 的頁）：存好這次的之後換掉舊的。同一話只有一個來源、書裡也只有
+      // 這一話時才算；舊的內容還在這次匯入的別的來源、或這一話是下載回來
+      // 的（同步的章名可以重複）時不算。
+      final same = !titles.containsKey(print) && titleCounts[title] == 1
+          ? [
+              for (final chapter in known)
+                if (chapter.title == title && !stale.contains(chapter.url))
+                  chapter,
+            ]
+          : const <BookChapter>[];
       // 目錄裡有、檔案不見了（還原備份沒帶回檔案）的那一話也重新存。
       final missing =
-          knownPrints.contains(prints[i]) &&
+          knownPrints.contains(print) &&
           !await File(
-            p.join(
-              bookDir,
-              '${prints[i]}${LocalComicLibrary.chapterExtension}',
-            ),
+            p.join(bookDir, '$print${LocalComicLibrary.chapterExtension}'),
           ).exists();
-      if (!knownPrints.contains(prints[i]) || missing) {
-        final stored = await _storeOn(run, sources[i], bookDir);
+      if (!knownPrints.contains(print) || missing) {
+        final stored = await _storeOn(run, source, bookDir);
         if (stored != null && knownPrints.add(stored.fingerprint)) {
           added.add(stored);
+          if (same.length == 1 &&
+              same.single.url != stored.fingerprint &&
+              !allPrints.contains(same.single.url)) {
+            stale.add(same.single.url);
+            replacedBy[same.single.url] = stored.fingerprint;
+          }
         }
       }
       onProgress?.call(i + 1, sources.length);
@@ -89,7 +123,8 @@ class LocalComicService {
     }
 
     final names = <String, String>{
-      for (final chapter in known) chapter.url: chapter.title,
+      for (final chapter in known)
+        if (!stale.contains(chapter.url)) chapter.url: chapter.title,
       for (final chapter in added)
         chapter.fingerprint: titles[chapter.fingerprint] ?? chapter.title,
     };
@@ -105,11 +140,16 @@ class LocalComicService {
         ),
     ];
     // 補進更前面的話時序號會往後移：照讀到的那一話的章指紋找回它的新序號，
-    // 第幾張不變。
+    // 第幾張不變。那一話這次換掉了就照換掉的章指紋找。
     if (known.isNotEmpty) {
       final reading = known[book.chapterIndex.clamp(0, known.length - 1)].url;
       final moved = ordered.indexOf(reading);
-      if (moved >= 0) book.chapterIndex = moved;
+      if (moved >= 0) {
+        book.chapterIndex = moved;
+      } else if (replacedBy[reading] case final print?) {
+        final index = ordered.indexOf(print);
+        if (index >= 0) book.chapterIndex = index;
+      }
     }
     book
       ..fileFingerprint ??= fingerprint ?? chapters.first.url
@@ -121,14 +161,31 @@ class LocalComicService {
       await chapterDao.deleteByBook(book.bookUrl);
       await chapterDao.insertChapters(chapters);
     });
+    // 換掉的舊章節檔在目錄寫好之後才刪：中途失敗時書裡的章節與檔案都還在。
+    final obsolete = [
+      for (final print in stale)
+        if (!names.containsKey(print))
+          p.join(bookDir, '$print${LocalComicLibrary.chapterExtension}'),
+    ];
+    if (obsolete.isNotEmpty) await _deleteOn(run, obsolete);
     return book;
   }
 
-  /// 第 [chapter] 話存在手機上的 CBZ。
-  static String chapterPathOf(Book book, BookChapter chapter) => p.join(
-    LocalBookService.filePathOf(book),
-    '${chapter.url}${LocalComicLibrary.chapterExtension}',
-  );
+  /// 書的資料夾 [bookDir] 裡 [fingerprint] 這一話的 CBZ。章指紋不是 SHA-256
+  /// 的小寫十六進位、解開捷徑後跑出這個資料夾時是 null（當成讀不到）。
+  static String? chapterPathIn(String bookDir, String fingerprint) {
+    if (!isLocalBookFingerprint(fingerprint)) return null;
+    final path = p.join(
+      bookDir,
+      '$fingerprint${LocalComicLibrary.chapterExtension}',
+    );
+    return pathInside(bookDir, path) ? path : null;
+  }
+
+  /// 第 [chapter] 話存在手機上的 CBZ；指紋或位置不合法時是 null（當成讀
+  /// 不到）。
+  static String? chapterPathOf(Book book, BookChapter chapter) =>
+      chapterPathIn(LocalBookService.filePathOf(book), chapter.url);
 
   /// 書架上已經有這幾話其中一話的本地漫畫。
   Future<Book?> _bookWithAnyOf(Set<String> prints) async {
@@ -202,3 +259,16 @@ Future<LocalComicChapter?> _storeOn(
   LocalComicSource source,
   String bookDir,
 ) => run(() => LocalComicLibrary.store(source, bookDir));
+
+/// 換掉、不再用的章節檔；刪不掉只記下來，不留著擋匯入。
+Future<void> _deleteOn(LocalBookWorkRunner run, List<String> paths) =>
+    run(() async {
+      for (final path in paths) {
+        try {
+          final file = File(path);
+          if (await file.exists()) await file.delete();
+        } on FileSystemException catch (error) {
+          AppLog.w('舊的漫畫章節檔刪不掉 $path: $error');
+        }
+      }
+    });

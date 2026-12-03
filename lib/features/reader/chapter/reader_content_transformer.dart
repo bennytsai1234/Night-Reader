@@ -1,3 +1,6 @@
+import 'package:flutter_js/flutter_js.dart' show QuickJsRuntime2;
+import 'package:night_reader/core/engine/js/replacement_js.dart';
+
 import 'dart:async';
 import 'dart:isolate';
 
@@ -13,6 +16,7 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
+import 'package:night_reader/core/chinese/replace_rule_script.dart';
 import 'package:night_reader/features/replace_rule/replace_rule_deadline.dart';
 
 import 'content_re_segmenter.dart';
@@ -655,6 +659,30 @@ bool _isCjkRune(int? rune) {
       (rune >= 0x20000 && rune <= 0x323AF);
 }
 
+/// 一章正文在替換規則全部套用之後、排版整理之前的樣子（見
+/// [ReaderContentTransformer.ruleStageParagraphs]）。
+///
+/// - [text]：接在既有規則之後的新規則看到的整章字，原樣（插圖記號、換行都在）。
+/// - [paragraphs]：每一段拿掉插圖記號後的字，和 `ReaderContent.paragraphs`
+///   一一對應，拿來和畫面上的字逐字對齊。
+/// - [spans]：每一段在 [text] 裡的範圍，與 [paragraphs] 裡每個字在 [text]
+///   裡的起訖（`charStarts`、`charEnds`）。
+/// - [markers]：插圖記號在 [text] 裡的位置，由小到大。
+typedef RuleStageText = ({
+  String text,
+  List<String> paragraphs,
+  List<RuleStageSpan> spans,
+  List<int> markers,
+});
+
+/// 一段在 [RuleStageText.text] 裡的範圍與每個字的起訖（見 [RuleStageText]）。
+typedef RuleStageSpan = ({
+  int start,
+  int end,
+  List<int> charStarts,
+  List<int> charEnds,
+});
+
 class ReaderContentTransformer {
   const ReaderContentTransformer();
 
@@ -716,6 +744,36 @@ class ReaderContentTransformer {
     return result['document']! as ReaderContent;
   }
 
+  /// 匯出書用的一章：照 Legado（`ExportBookService.getExportData`）套這本書
+  /// 的替換規則與標題規則、拿掉正文開頭重複的章名，不做繁簡轉換、不重新
+  /// 分段，插圖不放（ADR 0050）。[text] 是每段前面空兩格、一段一行。
+  /// 有規則跑超過它的逾時就略過它、照其他規則處理完，並呼叫
+  /// [onRuleTimedOut]（同閱讀器）。
+  static Future<({String title, String text})> exportChapter({
+    required Book book,
+    required BookChapter chapter,
+    required String rawContent,
+    required List<ReplaceRule> enabledRules,
+    void Function(ReplaceRule rule)? onRuleTimedOut,
+  }) async {
+    final result = await ReaderContentTransformWorker.instance.process({
+      'chapterIndex': chapter.index,
+      'bookName': book.name,
+      'bookOrigin': book.origin,
+      'chapterTitle': chapter.title,
+      'rawContent': rawContent,
+      'rulesJson': enabledRules.map((rule) => rule.toJson()).toList(),
+      'useReplaceRules': book.getUseReplaceRule(),
+      'reSegmentEnabled': false,
+      'chineseConvertType': 0,
+    }, onRuleTimedOut: onRuleTimedOut);
+    final document = result['document']! as ReaderContent;
+    return (
+      title: document.title,
+      text: document.paragraphs.map((paragraph) => '　　$paragraph').join('\n'),
+    );
+  }
+
   /// [onRule]：每開始套用一條規則就傳它在 `rulesJson` 的位置，一輪規則套完
   /// 傳 null，worker 拿來讓主 isolate 計時。
   static Map<String, Object?> _processInBackground(
@@ -728,6 +786,7 @@ class ReaderContentTransformer {
     final rawContent = args['rawContent'] as String? ?? '';
     final useReplaceRules = args['useReplaceRules'] as bool? ?? true;
     final reSegmentEnabled = args['reSegmentEnabled'] as bool? ?? true;
+    final convertType = args['chineseConvertType'] as int? ?? 0;
     final rules = _rulesFrom(args);
     final titleRules = _titleRulesOf(rules, bookName, bookOrigin);
     final content = _processContent(
@@ -739,29 +798,41 @@ class ReaderContentTransformer {
       titleRules: titleRules,
       useReplaceRules: useReplaceRules,
       reSegmentEnabled: reSegmentEnabled,
+      convertType: convertType,
       onRule: onRule,
     );
     final displayTitle = _processTitle(
       chapterTitle: chapterTitle,
       rules: titleRules,
       useReplaceRules: useReplaceRules,
+      convertType: convertType,
       onRule: onRule,
     );
 
     return <String, Object?>{'displayTitle': displayTitle, 'content': content};
   }
 
-  /// 這一章正文的每一段在替換規則全部套用之後、排版整理之前的樣子，和
-  /// [ReaderContent.paragraphs] 一一對應。接在既有規則之後的新規則看到的
-  /// 就是這些字（選字「隱藏」用它找原文）。在另一個 isolate 處理，整章跑
-  /// 規則的正規表示式不佔畫面執行緒。
-  static Future<List<String>> ruleStageParagraphs({
+  /// 這一章正文在替換規則全部套用之後、排版整理之前的樣子：每一段和
+  /// [ReaderContent.paragraphs] 一一對應，加上每兩段之間的字（見
+  /// [RuleStageText]）。接在既有規則之後的新規則看到的就是這些字（選字
+  /// 「隱藏」「替換」用它找原文），已經照 [chineseConvertType] 轉過繁簡，
+  /// 和畫面上的寫法一樣。在處理正文的 worker 裡做（字典在那裡），整章跑
+  /// 規則的正規表示式不佔畫面執行緒。有規則跑超過逾時就略過它並呼叫
+  /// [onRuleTimedOut]，同 [process]：給閱讀器停用它的那一個，找到的原文才和
+  /// 停用後畫面上的一致。
+  /// 已下載章節試套只需 [RuleStageText.text]，可略過選字對齊的資料。
+  static Future<RuleStageText> ruleStageParagraphs({
     required Book book,
     required BookChapter chapter,
     required String rawContent,
     required List<ReplaceRule> enabledRules,
-  }) {
-    final args = <String, Object?>{
+    required int chineseConvertType,
+    bool includeSelectionAlignment = true,
+    void Function(ReplaceRule rule)? onRuleTimedOut,
+  }) async {
+    final result = await ReaderContentTransformWorker.instance.process({
+      'stage': 'rules',
+      'includeSelectionAlignment': includeSelectionAlignment,
       'bookName': book.name,
       'bookOrigin': book.origin,
       'chapterTitle': chapter.title,
@@ -769,13 +840,30 @@ class ReaderContentTransformer {
       'rulesJson': enabledRules.map((rule) => rule.toJson()).toList(),
       'useReplaceRules': book.getUseReplaceRule(),
       'reSegmentEnabled': book.getReSegment(),
-    };
-    return Isolate.run(() => _ruleStageParagraphsInBackground(args));
+      'chineseConvertType': chineseConvertType,
+    }, onRuleTimedOut: onRuleTimedOut);
+    return result['stage']! as RuleStageText;
   }
 
-  static List<String> _ruleStageParagraphsInBackground(
-    Map<String, Object?> args,
-  ) {
+  /// 一章原文的段落（[ReaderContent.sourceParagraphsOf]），照
+  /// [chineseConvertType] 轉過繁簡：替換規則測試框的預設文字，是規則看到
+  /// 的寫法。在處理正文的 worker 裡做。
+  static Future<List<String>> sourceParagraphs({
+    required String rawContent,
+    required int chineseConvertType,
+  }) async {
+    final result = await ReaderContentTransformWorker.instance.process({
+      'stage': 'source',
+      'rawContent': rawContent,
+      'chineseConvertType': chineseConvertType,
+    });
+    return result['paragraphs']! as List<String>;
+  }
+
+  static RuleStageText _ruleStageParagraphsInBackground(
+    Map<String, Object?> args, {
+    _RuleProgress? onRule,
+  }) {
     final bookName = args['bookName'] as String? ?? '';
     final bookOrigin = args['bookOrigin'] as String? ?? '';
     final chapterTitle = args['chapterTitle'] as String? ?? '';
@@ -792,27 +880,76 @@ class ReaderContentTransformer {
         (unit) => IllustrationMarkers.placeholderIndex(unit, count) == null,
       ),
     );
+    final text = _applyRules(
+      bookName: bookName,
+      bookOrigin: bookOrigin,
+      chapterTitle: chapterTitle,
+      rawContent: extracted.text,
+      rules: rules,
+      titleRules: _titleRulesOf(rules, bookName, bookOrigin),
+      useReplaceRules: useReplaceRules,
+      reSegmentEnabled: args['reSegmentEnabled'] as bool? ?? true,
+      convertType: args['chineseConvertType'] as int? ?? 0,
+      onRule: onRule,
+    );
+    if (args['includeSelectionAlignment'] == false) {
+      return (text: text, paragraphs: [], spans: [], markers: []);
+    }
+    // 換行統一成 \n 之後的每個位置在 [text] 裡的位置（\r\n 算一個換行）。
+    final normalizedAt = <int>[];
+    for (var i = 0; i < text.length; i += 1) {
+      normalizedAt.add(i);
+      if (text.codeUnitAt(i) == 0x0D &&
+          i + 1 < text.length &&
+          text.codeUnitAt(i + 1) == 0x0A) {
+        i += 1;
+      }
+    }
+    normalizedAt.add(text.length);
     final repaired = SemanticParagraphFormatter.repairWithSources(
-      _applyRules(
-        bookName: bookName,
-        bookOrigin: bookOrigin,
-        chapterTitle: chapterTitle,
-        rawContent: extracted.text,
-        rules: rules,
-        titleRules: _titleRulesOf(rules, bookName, bookOrigin),
-        useReplaceRules: useReplaceRules,
-        reSegmentEnabled: args['reSegmentEnabled'] as bool? ?? true,
-      ).replaceAll('\r\n', '\n').replaceAll('\r', '\n'),
+      text.replaceAll('\r\n', '\n').replaceAll('\r', '\n'),
     );
     // 排版整理逐行處理、不增減行；整理後是空白或只有插圖的行不成段
-    // （[ReaderContent.fromRaw]）。被段落修復接起來的段，原文保留原本的
-    // 換行：新規則接在既有規則之後、段落修復之前套用，看到的是那樣的字。
+    // （[ReaderContent.fromRaw]）。段落修復把各行分組，組與組用一個換行接
+    // 回去就是換行統一後的整章字；被接起來的段保留原本的換行。
     final shown = normalizeTypography(repaired.lines.join('\n')).split('\n');
-    return <String>[
-      for (var i = 0; i < shown.length; i += 1)
-        if (_paragraphOf(withoutPlaceholders(shown[i])).isNotEmpty)
-          withoutPlaceholders(repaired.sources[i]),
-    ];
+    final paragraphs = <String>[];
+    final spans = <RuleStageSpan>[];
+    var cursor = 0;
+    for (var i = 0; i < shown.length; i += 1) {
+      final source = repaired.sources[i];
+      final start = cursor;
+      cursor += source.length + 1;
+      if (_paragraphOf(withoutPlaceholders(shown[i])).isEmpty) continue;
+      final kept = StringBuffer();
+      final charStarts = <int>[];
+      final charEnds = <int>[];
+      for (var k = 0; k < source.length; k += 1) {
+        final unit = source.codeUnitAt(k);
+        if (IllustrationMarkers.placeholderIndex(unit, count) != null) continue;
+        kept.writeCharCode(unit);
+        charStarts.add(normalizedAt[start + k]);
+        charEnds.add(normalizedAt[start + k + 1]);
+      }
+      paragraphs.add(kept.toString());
+      spans.add((
+        start: normalizedAt[start],
+        end: normalizedAt[start + source.length],
+        charStarts: charStarts,
+        charEnds: charEnds,
+      ));
+    }
+    return (
+      text: text,
+      paragraphs: paragraphs,
+      spans: spans,
+      markers: [
+        for (var i = 0; i < text.length; i += 1)
+          if (IllustrationMarkers.placeholderIndex(text.codeUnitAt(i), count) !=
+              null)
+            i,
+      ],
+    );
   }
 
   static List<ReplaceRule> _rulesFrom(Map<String, Object?> args) {
@@ -826,11 +963,13 @@ class ReaderContentTransformer {
     ]..sort((a, b) => a.order.compareTo(b.order));
   }
 
-  /// 依序套用 [rules]，每開始一條告訴 [onRule]，套完傳 null。[keep] 判斷
-  /// 套用後的字要不要留下。
+  /// 依序套用 [rules]，每條的字面與轉成 [convertTypes] 的寫法都比
+  /// （[ReplaceRuleScript.applyMatchingVariants]，ADR 0084）。每開始一條告訴
+  /// [onRule]，套完傳 null。[keep] 判斷套用後的字要不要留下。
   static String _applyEach(
     String text,
-    Iterable<ReplaceRule> rules, {
+    Iterable<ReplaceRule> rules,
+    List<int> convertTypes, {
     _RuleProgress? onRule,
     bool Function(String next)? keep,
   }) {
@@ -839,7 +978,11 @@ class ReaderContentTransformer {
     for (final rule in rules) {
       started = true;
       onRule?.call(rule._sourceIndex);
-      final next = rule.apply(result);
+      final next = rule.applyMatchingVariants(
+        result,
+        convertTypes,
+        runJs: runReplacementJs,
+      );
       if (keep == null || keep(next)) result = next;
     }
     if (started) onRule?.call(null);
@@ -869,6 +1012,7 @@ class ReaderContentTransformer {
     required List<ReplaceRule> titleRules,
     required bool useReplaceRules,
     required bool reSegmentEnabled,
+    required int convertType,
     _RuleProgress? onRule,
   }) {
     final content = normalizeTypography(
@@ -882,6 +1026,7 @@ class ReaderContentTransformer {
           titleRules: titleRules,
           useReplaceRules: useReplaceRules,
           reSegmentEnabled: reSegmentEnabled,
+          convertType: convertType,
           onRule: onRule,
         ),
       ),
@@ -900,7 +1045,10 @@ class ReaderContentTransformer {
   }
 
   /// 去掉開頭重複的章名與分頁留下的頁碼（[removePageLeftovers]）、重新分段、
-  /// 每行 trim 並套用替換規則；排版整理之前。
+  /// 繁簡轉換（[convertType]），再每行 trim 並套用替換規則；排版整理之前。
+  /// 先轉再套規則同 Legado（`ContentProcessor.getContent`），規則的字面與
+  /// 顯示的寫法都比，每一處只換一次（[ReplaceRuleScript.applyMatchingVariants]，
+  /// ADR 0084）。
   static String _applyRules({
     required String bookName,
     required String bookOrigin,
@@ -910,6 +1058,7 @@ class ReaderContentTransformer {
     required List<ReplaceRule> titleRules,
     required bool useReplaceRules,
     required bool reSegmentEnabled,
+    required int convertType,
     _RuleProgress? onRule,
   }) {
     if (rawContent.isEmpty) {
@@ -937,10 +1086,14 @@ class ReaderContentTransformer {
     if (duplicateTitleMatch != null) {
       content = content.substring(duplicateTitleMatch.end);
     } else if (useReplaceRules && titleRules.isNotEmpty) {
+      // 同 Legado：正文還沒轉繁簡，章名也不轉、套了規則來比。網站原文是
+      // 簡體還是繁體不一定，規則的字照字面、轉繁、轉簡都比（ADR 0084）。
       final displayTitle = _processTitle(
         chapterTitle: chapterTitle,
         rules: titleRules,
         useReplaceRules: true,
+        convertType: 0,
+        matchTypes: const [1, 2],
         onRule: onRule,
       );
       if (displayTitle.trim().isNotEmpty && displayTitle != chapterTitle) {
@@ -970,6 +1123,11 @@ class ReaderContentTransformer {
       );
     }
 
+    content = const ChineseTextConverter().convert(
+      content,
+      convertType: convertType,
+    );
+
     if (useReplaceRules) {
       final buffer = StringBuffer();
       final lines = content.split('\n');
@@ -983,6 +1141,7 @@ class ReaderContentTransformer {
           (rule) =>
               rule.appliesToContent(bookName: bookName, bookOrigin: bookOrigin),
         ),
+        [convertType],
         onRule: onRule,
       );
     }
@@ -990,17 +1149,27 @@ class ReaderContentTransformer {
     return content;
   }
 
+  /// 章名：先轉繁簡（[convertType]）再套標題規則，同 Legado
+  /// `BookChapter.getDisplayTitle`。
+  /// [matchTypes] 是規則的字另外要轉成哪些寫法來比，沒給時是 [convertType]
+  /// （[ReplaceRuleScript.applyMatchingVariants]）。
   static String _processTitle({
     required String chapterTitle,
     required List<ReplaceRule> rules,
     required bool useReplaceRules,
+    required int convertType,
+    List<int>? matchTypes,
     _RuleProgress? onRule,
   }) {
-    var displayTitle = chapterTitle.replaceAll(RegExp(r'[\r\n]'), '');
+    var displayTitle = const ChineseTextConverter().convert(
+      chapterTitle.replaceAll(RegExp(r'[\r\n]'), ''),
+      convertType: convertType,
+    );
     if (useReplaceRules) {
       displayTitle = _applyEach(
         displayTitle,
         rules.where((rule) => rule.pattern.isNotEmpty),
+        matchTypes ?? [convertType],
         onRule: onRule,
         keep: (next) => next.trim().isNotEmpty,
       );
@@ -1273,6 +1442,9 @@ class ReaderContentTransformWorker {
   }
 
   static void _workerMain(SendPort replyPort) {
+    // 規則逾時時這個 isolate 被立刻結束：不裝 QuickJS 回頭呼叫 Dart 的中斷
+    // 處理，不然結束時整個 App 中止（[QuickJsRuntime2.interruptible]）。
+    QuickJsRuntime2.interruptible = false;
     final commands = ReceivePort();
     replyPort.send(commands.sendPort);
     commands.listen((Object? message) {
@@ -1289,26 +1461,46 @@ class ReaderContentTransformWorker {
           if (id == null || rawArgs is! Map) return;
           try {
             final args = Map<String, Object?>.from(rawArgs);
+            void onRule(int? index) => replyPort.send(('rule', id, index));
+            switch (args['stage']) {
+              case 'rules':
+                replyPort.send(<String, Object?>{
+                  'id': id,
+                  'ok': true,
+                  'result': <String, Object?>{
+                    'stage':
+                        ReaderContentTransformer._ruleStageParagraphsInBackground(
+                          args,
+                          onRule: onRule,
+                        ),
+                  },
+                });
+                return;
+              case 'source':
+                const converter = ChineseTextConverter();
+                final convertType = args['chineseConvertType'] as int? ?? 0;
+                replyPort.send(<String, Object?>{
+                  'id': id,
+                  'ok': true,
+                  'result': <String, Object?>{
+                    'paragraphs': [
+                      for (final paragraph in ReaderContent.sourceParagraphsOf(
+                        args['rawContent'] as String? ?? '',
+                      ))
+                        converter.convert(paragraph, convertType: convertType),
+                    ],
+                  },
+                });
+                return;
+            }
             final extracted = IllustrationMarkers.extract(
               args['rawContent'] as String? ?? '',
             );
             args['rawContent'] = extracted.text;
             final result = ReaderContentTransformer._processInBackground(
               args,
-              onRule: (index) => replyPort.send(('rule', id, index)),
+              onRule: onRule,
             );
-            final convertType = args['chineseConvertType'] as int? ?? 0;
-            if (convertType != 0) {
-              const converter = ChineseTextConverter();
-              result['displayTitle'] = converter.convert(
-                result['displayTitle'] as String? ?? '',
-                convertType: convertType,
-              );
-              result['content'] = converter.convert(
-                result['content'] as String? ?? '',
-                convertType: convertType,
-              );
-            }
             // worker 和主 isolate 同一個 isolate group，成品直接傳回去。
             result['document'] = ReaderContent.fromRaw(
               chapterIndex: args['chapterIndex'] as int? ?? 0,

@@ -102,7 +102,7 @@ void main() {
     );
     final library = AppAiFindLibrary(
       scope: SearchScope(),
-      searchLoader: (source, key, {cancelToken}) async => [
+      searchLoader: (source, key, {cancelToken, page = 1}) async => [
         found(
           source.bookSourceUrl,
           '海賊王之劍豪',
@@ -121,6 +121,65 @@ void main() {
       contains(contains('token-abc-123456')),
       reason: '只搜尋、還沒看詳情的書源也要收',
     );
+  });
+
+  // 同一輪幾個工具一起跑：後到的也要等書源的秘密讀好才交出結果，不然結果
+  // 在秘密收進來之前就接進對話、沒遮掉。
+  test('a second lookup of a source waits for its secrets', () async {
+    await addSource('https://a.test');
+    final secretsRead = Completer<Set<String>>();
+    final library = AppAiFindLibrary(
+      scope: SearchScope(),
+      service: _Sites({
+        'https://a.test': Book(
+          bookUrl: 'https://a.test/x',
+          name: '獵魔人',
+          origin: 'https://a.test',
+          kind: '玄幻',
+          intro: '簡介',
+          wordCount: '10萬字',
+        ),
+      }),
+      secretsOf: (_) => secretsRead.future,
+    );
+    final book = found('https://a.test', '獵魔人');
+    final first = library.detail(book, CancelToken());
+    await pumpEventQueue();
+    Set<String>? secretsWhenSecondDone;
+    final second = library
+        .detail(book, CancelToken())
+        .then((_) => secretsWhenSecondDone = {...library.secrets});
+    await pumpEventQueue();
+    secretsRead.complete({'token-abc-123456'});
+    await Future.wait([first, second]);
+
+    expect(secretsWhenSecondDone, {'token-abc-123456'});
+  });
+
+  // 書源的規則看詳情時才寫進新的登入資料或 Cookie：工具的結果交回之前，
+  // 讀過的書源的秘密要重讀（#529 第 52 條，AI 找書這邊）。
+  test('a secret a rule writes while a tool runs is collected before the '
+      'result goes back', () async {
+    await addSource('https://a.test');
+    var reads = 0;
+    final library = AppAiFindLibrary(
+      scope: SearchScope(),
+      service: _Sites({
+        'https://a.test': Book(
+          bookUrl: 'https://a.test/x',
+          name: '獵魔人',
+          origin: 'https://a.test',
+          kind: '玄幻',
+          intro: '簡介',
+          wordCount: '10萬字',
+        ),
+      }),
+      secretsOf: (_) async => reads++ == 0 ? const {} : {'fresh-secret-123'},
+    );
+
+    await library.detail(found('https://a.test', '獵魔人'), CancelToken());
+
+    expect(library.secrets, contains('fresh-secret-123'));
   });
 
   test('a detail without a word count or intro fills them from the other '
@@ -196,7 +255,7 @@ void main() {
     final library = AppAiFindLibrary(
       scope: SearchScope(),
       searchLimit: const Duration(milliseconds: 200),
-      searchLoader: (source, key, {cancelToken}) =>
+      searchLoader: (source, key, {cancelToken, page = 1}) =>
           source.bookSourceUrl == 'https://stuck.test'
           ? stuck.future
           : Future.value([found(source.bookSourceUrl, '海賊王之劍豪')]),

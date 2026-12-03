@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -86,6 +87,37 @@ final class _Recording extends _Task {
   void roundEnded(AgentRoundRecord record) => rounds.add(record);
 }
 
+/// 一則回覆最多三個呼叫。
+final class _Capped extends _Task {
+  @override
+  int get maxToolCallsPerReply => 3;
+}
+
+/// 一起跑的最多兩個：工具等 [gate]，記下同時跑了幾個。
+final class _Parallel extends _Task {
+  _Parallel(this.gate);
+
+  final Completer<void> gate;
+  int active = 0;
+  int maxActive = 0;
+
+  @override
+  int get maxParallelTools => 2;
+
+  @override
+  bool runsAlongside(String command) => !command.startsWith('submit');
+
+  @override
+  Future<AgentResult> execute(String command) async {
+    if (command.startsWith('submit')) return super.execute(command);
+    active++;
+    if (active > maxActive) maxActive = active;
+    await gate.future;
+    active--;
+    return AgentToolResult('$command 的結果');
+  }
+}
+
 /// 假 AI 回的一次：`tool:`、`submit:` 開頭或 `bad` 是呼叫那個工具，用 `|`
 /// 隔開是同一次呼叫好幾個；其他是沒有呼叫工具的話。
 AiReply _reply(String content) {
@@ -97,12 +129,12 @@ AiReply _reply(String content) {
         name.startsWith('tool:') ||
         name.startsWith('submit:'),
   );
-  return (
+  return AiReply(
     content: isCall ? '' : content,
     toolCalls: [
       if (isCall)
         for (final (i, name) in calls.indexed)
-          (id: 'call_$i', name: name, arguments: '{}'),
+          AiToolCall(id: 'call_$i', name: name, arguments: '{}'),
     ],
     reasoning: '',
     usage: null,
@@ -248,7 +280,7 @@ void main() {
     await run((messages, _) async {
       seen.add(List.of(messages));
       final reply = _reply(seen.length == 1 ? 'tool:a' : 'submit:ok');
-      return (
+      return AiReply(
         content: reply.content,
         toolCalls: reply.toolCalls,
         reasoning: '第 ${seen.length} 輪的思考',
@@ -287,6 +319,59 @@ void main() {
       ],
       reason: '讀不懂的呼叫也回哪裡不對，服務才收下一輪的對話',
     );
+  });
+
+  test('calls past the reply limit each get a result, are not bad commands, '
+      'and do not run', () async {
+    final capped = _Capped();
+    final end = await runAgent(
+      capped,
+      ask: _ai(['tool:a|tool:b|tool:c|tool:d|tool:e', 'submit:ok']),
+      cancelToken: CancelToken(),
+      attempts: 1,
+    );
+    expect(end.kind, AgentEndKind.completed);
+    expect(capped.facts.take(5), [
+      'tool:a 的結果',
+      'tool:b 的結果',
+      'tool:c 的結果',
+      '這一輪最多 3 個呼叫，這項沒有執行',
+      '這一輪最多 3 個呼叫，這項沒有執行',
+    ]);
+    expect(end.stats.toolCalls, 4, reason: '三個執行的加上下一輪的交出');
+    expect(end.stats.badCommands, 0);
+  });
+
+  test('a broken call past the reply limit is answered, not treated as a bad '
+      'command', () async {
+    final capped = _Capped();
+    final end = await runAgent(
+      capped,
+      ask: _ai(['tool:a|tool:b|tool:c|broken', 'submit:ok']),
+      cancelToken: CancelToken(),
+      attempts: 1,
+    );
+    expect(end.kind, AgentEndKind.completed);
+    expect(capped.facts.last, contains('這一輪最多 3 個呼叫，這項沒有執行'));
+    expect(end.stats.badCommands, 0);
+  });
+
+  test('alongside calls wait for a free slot when the task caps how many '
+      'run at once', () async {
+    final gate = Completer<void>();
+    final parallel = _Parallel(gate);
+    final running = runAgent(
+      parallel,
+      ask: _ai(['tool:a|tool:b|tool:c|tool:d', 'submit:ok']),
+      cancelToken: CancelToken(),
+      attempts: 1,
+    );
+    await pumpEventQueue();
+    expect(parallel.active, 2, reason: '同一個時間最多兩個');
+    gate.complete();
+    final end = await running;
+    expect(parallel.maxActive, 2);
+    expect(end.kind, AgentEndKind.completed);
   });
 
   test('three rounds without a command restart the case', () async {
@@ -438,10 +523,29 @@ void main() {
       'wire format', () {
     const messages = [
       AiMessage.system('規則'),
-      AiMessage.assistant(
+      AiMessage(
+        'assistant',
         '',
-        toolCalls: [(id: 'c1', name: 'search', arguments: '{"q":"x"}')],
+        toolCalls: [
+          AiToolCall(
+            id: 'c1',
+            name: 'search',
+            arguments: '{"q":"x"}',
+            // 服務要原樣送回的資料，續跑時也要在（Gemini 的思考簽章）。
+            extra: {
+              'extra_content': {
+                'google': {'thought_signature': 'sig'},
+              },
+            },
+          ),
+        ],
         reasoning: '想一下',
+        reasoningDetails: [
+          {'type': 'reasoning.encrypted', 'data': 'enc'},
+        ],
+        responseItems: [
+          {'type': 'reasoning', 'encrypted_content': 'enc'},
+        ],
       ),
       AiMessage.tool('c1', '結果'),
     ];
@@ -454,6 +558,8 @@ void main() {
       expect(back.reasoning, message.reasoning);
       expect(back.toolCallId, message.toolCallId);
       expect(back.toolCalls, message.toolCalls);
+      expect(back.reasoningDetails, message.reasoningDetails);
+      expect(back.responseItems, message.responseItems);
     }
   });
 }

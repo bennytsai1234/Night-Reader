@@ -1,12 +1,22 @@
 import 'dart:math';
-import 'dart:io' show ZLibDecoder, gzip;
 import 'dart:convert';
 
 import 'package:convert/convert.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:uuid/uuid.dart';
 
 import '../js_extensions.dart';
 import '../js_encode_utils.dart';
+import '../rule_js_budget.dart';
+
+/// 規則一次最多要幾個隨機位元組。IV、金鑰都在 64 個以內，取 1 MiB。
+const int maxRandomBytes = 1 << 20;
+
+/// 規則解壓（`Inflater`、`GZIPInputStream`）一次最多解出多少：解出的位元組
+/// 以 JS 陣列交回，一個位元組在 JS 裡約 20 位元組（見 `JsEngine.memoryLimit`），
+/// 超過這個量 JS 那邊也放不下。網站壓縮過的回應解開多在 1 MiB 內，取 16 MiB。
+const int maxInflatedBytes = 16 << 20;
 
 extension JsCryptoExtensions on JsExtensions {
   void injectCryptoExtensions() {
@@ -41,10 +51,17 @@ extension JsCryptoExtensions on JsExtensions {
       return result is List<int> ? jsonEncode(result.toList()) : result;
     });
 
-    // 加密沒給 IV、沒給金鑰時照 Java／Hutool 用隨機的。
+    // 加密沒給 IV、沒給金鑰時照 Java／Hutool 用隨機的；java.security.SecureRandom
+    // 也用它。要太多時記下規則用掉太多記憶體（[RuleJsBudget.stopCurrent]）、
+    // 傳回空的：onMessage 的錯誤不能丟過橋（JavaScriptCore 接不住），規則
+    // 結束時照樣失敗。
     runtime.onMessage('_randomBytes', (dynamic args) {
       final random = Random.secure();
       final count = args is num ? args.toInt() : int.parse(args.toString());
+      if (count > maxRandomBytes) {
+        RuleJsBudget.stopCurrent(RuleJsLimit.memory);
+        return '[]';
+      }
       return jsonEncode(List.generate(count, (_) => random.nextInt(256)));
     });
 
@@ -204,19 +221,13 @@ extension JsCryptoExtensions on JsExtensions {
         ).toList(),
       );
     });
-    // java.security.SecureRandom：n 個隨機位元組。
-    runtime.onMessage('_randomBytes', (dynamic args) {
-      final random = Random.secure();
-      final count = args is num ? args.toInt() : int.tryParse('$args') ?? 0;
-      return jsonEncode([for (var i = 0; i < count; i++) random.nextInt(256)]);
-    });
     // java.util.zip.Inflater／InflaterInputStream：zlib，nowrap 時是沒有
     // 標頭的 deflate。
     runtime.onMessage('_inflateBytes', (dynamic args) {
       final payload = args as List;
       final bytes = List<int>.from(payload[0] as List);
       final raw = payload.length > 1 && payload[1] == true;
-      return jsonEncode(ZLibDecoder(raw: raw).convert(bytes));
+      return _inflated(bytes, raw: raw);
     });
     runtime.onMessage('_gunzipBytes', (dynamic args) {
       final payload = args;
@@ -225,10 +236,27 @@ extension JsCryptoExtensions on JsExtensions {
           ? payload
           : (payload is List ? payload.first : payload);
       final bytes = List<int>.from(bytesSource as List);
-      return jsonEncode(gzip.decode(bytes));
+      return _inflated(bytes, raw: false);
     });
   }
 }
+
+/// 解開 [bytes]（[raw] 時是沒有標頭的 deflate，不然是 zlib 或 gzip），傳回
+/// JSON 陣列。照實際解出的量算（[inflateBounded]），解出超過
+/// [maxInflatedBytes] 時記下規則用掉太多記憶體、傳回空陣列。
+String _inflated(List<int> bytes, {required bool raw}) {
+  try {
+    return jsonEncode(inflateBounded(bytes, limit: _inflateLimit, raw: raw));
+  } on ArchiveLimitException {
+    RuleJsBudget.stopCurrent(RuleJsLimit.memory);
+    return '[]';
+  }
+}
+
+const ArchiveLimit _inflateLimit = ArchiveLimit(
+  maxTotalBytes: maxInflatedBytes,
+  maxEntryBytes: maxInflatedBytes,
+);
 
 /// base64 呼叫的 `{d, f, c}`：資料、Android Base64 flags、字元編碼。
 (dynamic, int?, String?) _base64Args(dynamic args) {

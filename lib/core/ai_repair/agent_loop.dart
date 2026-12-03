@@ -49,6 +49,14 @@ abstract class AgentTask<C> {
   /// 要看前面查過什麼的，照順序執行。預設都照順序。
   bool runsAlongside(C command) => false;
 
+  /// 一則回覆最多執行幾個工具呼叫：後面的照順序各回一句「沒有執行」，不算
+  /// 讀不懂、也不執行。0 是沒有限制（AI 修書源）。
+  int get maxToolCallsPerReply => 0;
+
+  /// 同一段可以一起跑的工具最多同時幾個：0 是沒有限制。任務自己的並行限制
+  /// （例如搜尋同時兩個）照舊（AI 找書）。
+  int get maxParallelTools => 0;
+
   /// 一輪開始：第 [attempt] 次的第 [round] 輪（每次從 1 數起）；[messages]
   /// 是這輪要送出的全部對話。
   void roundStarted(int attempt, int round, List<AiMessage> messages) {}
@@ -103,6 +111,21 @@ final class AgentCheckpoint {
   /// [AgentStats.toMap] 的樣子。
   final Map<String, Object?> stats;
 
+  /// 對話換給另一個服務接著問：拿掉只有原本那個服務認得的資料
+  /// （[AiMessage.withoutServiceData]），其他照舊。
+  AgentCheckpoint withoutServiceData() => AgentCheckpoint(
+    attempt: attempt,
+    round: round,
+    messages: [for (final message in messages) message.withoutServiceData],
+    noCommand: noCommand,
+    badCommand: badCommand,
+    rejections: rejections,
+    stalls: stalls,
+    calls: calls,
+    lastResult: lastResult,
+    stats: stats,
+  );
+
   Map<String, Object?> toJson() => {
     'attempt': attempt,
     'round': round,
@@ -148,11 +171,19 @@ Map<String, Object?> agentMessageToJson(AiMessage message) => {
   'role': message.role,
   'content': message.content,
   if (message.reasoning.isNotEmpty) 'reasoning': message.reasoning,
+  if (message.reasoningDetails.isNotEmpty)
+    'reasoningDetails': message.reasoningDetails,
+  if (message.responseItems.isNotEmpty) 'responseItems': message.responseItems,
   'toolCallId': ?message.toolCallId,
   if (message.toolCalls.isNotEmpty)
     'toolCalls': [
       for (final call in message.toolCalls)
-        {'id': call.id, 'name': call.name, 'arguments': call.arguments},
+        {
+          'id': call.id,
+          'name': call.name,
+          'arguments': call.arguments,
+          if (call.extra.isNotEmpty) 'extra': call.extra,
+        },
     ],
 };
 
@@ -164,6 +195,14 @@ AiMessage agentMessageFromJson(Object? json) {
       reasoning: switch (json['reasoning']) {
         final String text => text,
         _ => '',
+      },
+      reasoningDetails: switch (json['reasoningDetails']) {
+        final List<Object?> details => details,
+        _ => const [],
+      },
+      responseItems: switch (json['responseItems']) {
+        final List<Object?> items => items,
+        _ => const [],
       },
       toolCallId: switch (json['toolCallId']) {
         final String id => id,
@@ -177,7 +216,15 @@ AiMessage agentMessageFromJson(Object? json) {
               'name': final String name,
               'arguments': final String arguments,
             })
-              (id: id, name: name, arguments: arguments),
+              AiToolCall(
+                id: id,
+                name: name,
+                arguments: arguments,
+                extra: switch (call['extra']) {
+                  final Map<String, Object?> extra => extra,
+                  _ => const {},
+                },
+              ),
       ],
     );
   }
@@ -665,22 +712,26 @@ Future<_AttemptEnd> _attempt<C>(
     stalls = 0;
     if (cancelToken.isCancelled) return cancelled;
     final parsed = [for (final call in reply.toolCalls) task.parse(call)];
+    // 一則回覆最多執行幾個：後面的每一個都回一句沒有執行（服務要求每個呼叫
+    // 都有結果），不算讀不懂。0 是沒有限制。
+    final allowed = task.maxToolCallsPerReply > 0
+        ? (reply.toolCalls.length < task.maxToolCallsPerReply
+              ? reply.toolCalls.length
+              : task.maxToolCallsPerReply)
+        : reply.toolCalls.length;
     // 參數寫壞的回覆不接進對話，同一段對話重送：留著的話模型下一輪照抄
-    // 自己寫壞的開頭（2026-11-14 读客书库連續三次一字不差）。
-    if (parsed.any((p) => p is AgentBadCommand<C> && p.malformed)) {
+    // 自己寫壞的開頭（2026-11-14 读客书库連續三次一字不差）。超過上限的
+    // 呼叫不執行，不讓它把整則回覆一起丟掉。
+    if (parsed
+        .take(allowed)
+        .any((p) => p is AgentBadCommand<C> && p.malformed)) {
       stats.badCommands++;
       if (++badCommand >= AiAgentKnobs.badCommandLimit) {
         return _Retry('連續 $badCommand 次工具參數寫壞');
       }
       continue;
     }
-    messages.add(
-      AiMessage.assistant(
-        reply.content,
-        toolCalls: reply.toolCalls,
-        reasoning: reply.reasoning,
-      ),
-    );
+    messages.add(AiMessage.reply(reply));
 
     if (reply.toolCalls.isEmpty) {
       stats.noCommands++;
@@ -693,23 +744,36 @@ Future<_AttemptEnd> _attempt<C>(
     noCommand = 0;
     // 互不影響的查詢一起跑（AI 一則回覆常叫好幾個搜尋，一個接一個等的話
     // 一輪要好幾分鐘，2026-11-15 AI 找書實跑）：照呼叫的順序切段，相鄰、
-    // 可以一起跑的那段輪到時一起開始；交出這類要照順序的是段的界線，前面那段
-    // 都回來才做它，後面那段等它做完才開始（Codex 審查：排在交出後面的詳情先
-    // 開始，交出就照「已經看過詳情」收了）。同樣的參數到上限的那個和它後面的
-    // 不算進來，照順序那段會在那裡停下。
+    // 可以一起跑的那段輪到時一起開始，同時最多 task.maxParallelTools 個；
+    // 交出這類要照順序的是段的界線，前面那段都回來才做它，後面那段等它做完
+    // 才開始（Codex 審查：排在交出後面的詳情先開始，交出就照「已經看過詳情」
+    // 收了）。同樣的參數到上限的那個和它後面的不算進來，照順序那段會在那裡
+    // 停下。
     final alongside = <int>{};
     final counted = Map.of(calls);
-    for (final (i, parse) in parsed.indexed) {
+    for (var i = 0; i < allowed; i++) {
+      final parse = parsed[i];
       if (parse is! AgentCommand<C>) continue;
       final count = counted[parse.key] = (counted[parse.key] ?? 0) + 1;
       if (count >= AiAgentKnobs.sameCallLimit) break;
       if (task.runsAlongside(parse.command)) alongside.add(i);
     }
+    // 同一段一起跑的最多幾個：到上限的先等前面的回來，下一個輪到再開始。
+    final parallel = task.maxParallelTools;
     final early = <int, Future<AgentResult>>{};
+    var inFlight = 0;
+    void start(int at) {
+      if (early.containsKey(at)) return;
+      final future = task.execute((parsed[at] as AgentCommand<C>).command);
+      early[at] = future;
+      inFlight++;
+      future.whenComplete(() => inFlight--).ignore();
+    }
+
     void startSegment(int from) {
-      for (var j = from; alongside.contains(j); j++) {
-        early[j] ??= task.execute((parsed[j] as AgentCommand<C>).command)
-          ..ignore();
+      for (var j = from; j < allowed && alongside.contains(j); j++) {
+        if (parallel > 0 && inFlight >= parallel) break;
+        start(j);
       }
     }
 
@@ -718,6 +782,10 @@ Future<_AttemptEnd> _attempt<C>(
       // 每個呼叫都要有一句工具結果，服務才收下一輪的對話。
       for (final (i, call) in reply.toolCalls.indexed) {
         void answer(String text) => fact(text, callId: call.id);
+        if (i >= allowed) {
+          answer('這一輪最多 ${task.maxToolCallsPerReply} 個呼叫，這項沒有執行');
+          continue;
+        }
         switch (parsed[i]) {
           case AgentBadCommand(fact: final text):
             stats.badCommands++;

@@ -1,7 +1,7 @@
 name: night_reader
 description: "夜讀 - Night Reader, a Flutter novel reader app"
 publish_to: 'none'
-version: 0.4.1
+version: 0.4.3
 homepage: https://github.com/bennytsai1234/night-reader
 repository: https://github.com/bennytsai1234/night-reader
 issue_tracker: https://github.com/bennytsai1234/night-reader/issues
@@ -39,6 +39,8 @@ dependencies:
   audio_service: ^0.18.19
   # 有聲書播放（ADR 0050）：Android 是 ExoPlayer、iOS 是 AVPlayer。
   just_audio: ^0.10.6
+  # 音訊焦點：just_audio 替有聲書用它，朗讀直接用同一份工作階段。
+  audio_session: ^0.2.4
 
   # === HTML Parsing (replaces Android Jsoup) ===
   html: ^0.15.7
@@ -125,6 +127,7 @@ dependencies:
   punycoder: ^0.3.0
   # 中文網域照 UTS #46 換 punycode 時的 NFC（lib/core/utils/idna.dart），同 OkHttp。
   unorm_dart: ^0.3.3
+  local_auth: ^3.0.2
 
 dependency_overrides:
   # xpath_selector_html_parser 也用夜讀維護的這一份（見上面的 xpath_selector）。
@@ -133,6 +136,9 @@ dependency_overrides:
 
 dev_dependencies:
   flutter_test:
+    sdk: flutter
+  # iPhone 模擬器上的最小自動檢查（integration_test/ios_smoke_test.dart，ADR 0003）。
+  integration_test:
     sdk: flutter
   flutter_lints: ^6.0.0
 

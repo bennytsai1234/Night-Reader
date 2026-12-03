@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
@@ -107,6 +108,7 @@ class FloatingTabBar extends StatefulWidget {
     required this.onTap,
     ValueChanged<int>? onSelect,
     this.controller,
+    this.direct,
     this.onSearch,
     this.searchTooltip = '搜尋',
     this.hidden = false,
@@ -121,8 +123,14 @@ class FloatingTabBar extends StatefulWidget {
   /// 拖曳膠囊時跨進了別的分頁；沒給時同 [onTap]。
   final ValueChanged<int> onSelect;
 
-  /// 主頁的 [PageController]；提供時選取膠囊跟著頁面捲動位置。
+  /// 主頁的 [PageController]；提供時選取膠囊跟著頁面捲動位置（換頁中照
+  /// [direct] 改跟 [currentIndex]）。
   final PageController? controller;
+
+  /// 換頁中（值為 true）頁面已經直接到位，膠囊照 [currentIndex] 用彈簧滑
+  /// 過去，不跟頁面的捲動位置；換頁結束後只把值設回 false，不必通知或重建
+  /// 分頁列，下一次頁面移動時自然跟回（主頁換頁收尾的那一幀不重建分頁列）。
+  final ValueListenable<bool>? direct;
 
   /// 點右側搜尋鈕。
   final VoidCallback? onSearch;
@@ -230,6 +238,7 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
   void _onLookChanged() => setState(() {});
 
   double _pagePosition() {
+    if (widget.direct?.value ?? false) return widget.currentIndex.toDouble();
     final controller = widget.controller;
     if (controller != null &&
         controller.hasClients &&
@@ -385,11 +394,13 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
             final target = _dragPosition ?? _pagePosition();
             return TweenAnimationBuilder<double>(
               tween: Tween(end: target),
-              // 拖曳與跟頁時直接跟手；跳轉（例如無 controller）與放開拖曳
-              // 後滑到分頁時用彈簧，放回原分頁也一樣滑回去。
+              // 拖曳與跟頁時直接跟手；跳轉（例如無 controller）、換頁中與
+              // 放開拖曳後滑到分頁時用彈簧，放回原分頁也一樣滑回去。
               duration:
                   _dragPosition == null &&
-                      (widget.controller == null || _settling) &&
+                      (widget.direct?.value == true ||
+                          widget.controller == null ||
+                          _settling) &&
                       !MediaQuery.disableAnimationsOf(context)
                   ? AppMotion.spring
                   : Duration.zero,
