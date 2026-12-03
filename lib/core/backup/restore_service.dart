@@ -274,13 +274,10 @@ class RestoreService {
     }
     if (readStatsFiles.isNotEmpty) {
       try {
-        final files = <_DecodedFile>[];
-        for (final file in readStatsFiles) {
-          files.add(await reader.read(file));
-        }
         restoredAny =
             await _restoreReadingStats(
-              files,
+              readStatsFiles,
+              reader,
               fromDevice: backup.manifest?['syncDeviceId'] as String?,
               inMillis:
                   fromLegado ||
@@ -346,14 +343,17 @@ class RestoreService {
 
   /// 任一檔讀不出來就整組不還原，免得累計與每日只換了一半。備份那台用過
   /// 同步（[fromDevice]）時記下還原了哪些，同步時不再算一次（ADR 0039）。
+  /// 一檔一檔讀，轉成紀錄後就放掉解開的 JSON，不讓幾個大檔同時留著。
   Future<bool> _restoreReadingStats(
-    List<_DecodedFile> files, {
+    List<_BackupFile> files,
+    _BackupReader reader, {
     required String? fromDevice,
     required bool inMillis,
   }) async {
     var records = <ReadRecord>[];
     final days = <ReadDay>[];
-    for (final (:fileName, :decoded, :error) in files) {
+    for (final file in files) {
+      final (:fileName, :decoded, :error) = await reader.read(file);
       if (error != null) throw error;
       if (decoded is! List<dynamic>) throw FormatException(fileName);
       for (final item in decoded.whereType<Map<String, dynamic>>()) {
