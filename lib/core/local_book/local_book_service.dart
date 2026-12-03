@@ -68,12 +68,39 @@ class LocalBookService {
   static String filePathOf(Book book) =>
       book.bookUrl.replaceFirst('local://', '');
 
-  /// 讀原檔進記憶體之前先看大小：超過 [TxtParser.maxFileBytes] 的檔不讀，
-  /// 只讓這一本失敗。
-  static Future<void> _ensureFits(String path, {String? message}) async {
-    if (await File(path).length() > TxtParser.maxFileBytes) {
+  /// 整份讀進記憶體的本地書原檔的上限：EPUB 轉檔時整份讀，同步本地書的
+  /// EPUB 原檔與漫畫一話也照它。量測樣本：200 章加 20 張 1 MiB 圖的 EPUB 是
+  /// 20.1 MiB；一話 200 頁的 CBZ 是 58.6 MiB。超過 128 MiB 的檔在手機上解開
+  /// 會先佔掉數百 MB，讀之前就擋下來。TXT 一塊一塊讀，上限另外照
+  /// [TxtParser.maxFileBytes]。
+  static const int defaultMaxWholeFileBytes = 128 * 1024 * 1024;
+
+  /// 測試換成小數字；沒設時照 [defaultMaxWholeFileBytes]。
+  @visibleForTesting
+  static int? debugMaxWholeFileBytes;
+
+  static int get maxWholeFileBytes =>
+      debugMaxWholeFileBytes ?? defaultMaxWholeFileBytes;
+
+  /// [path] 這種本地書原檔的上限：TXT 照 [TxtParser.maxFileBytes]，EPUB 照
+  /// [maxWholeFileBytes]。
+  static int maxOriginalBytesOf(String path) =>
+      localBookExtensionFromPath(path) == 'txt'
+      ? TxtParser.maxFileBytes
+      : maxWholeFileBytes;
+
+  /// 讀原檔之前先看大小：超過這種原檔的上限（[maxOriginalBytesOf]）的檔
+  /// 不讀，只讓這一本失敗。[message] 照上限給原因，沒給時說沒有匯入。
+  static Future<void> _ensureFits(
+    String path, {
+    String Function(int limit)? message,
+  }) async {
+    final limit = maxOriginalBytesOf(path);
+    if (await File(path).length() > limit) {
       AppLog.w('本地書原檔超過上限：$path');
-      throw ResourceLimitException(message ?? TxtParser.tooLargeMessage);
+      throw ResourceLimitException(
+        message?.call(limit) ?? TxtParser.tooLargeMessageFor(limit),
+      );
     }
   }
 
@@ -819,7 +846,7 @@ class LocalBookService {
     if (!await File(path).exists()) return null;
     try {
       // 原檔超過上限（這一版以前匯入的）：不讀進記憶體重轉，照原本的目錄開。
-      if (await File(path).length() > TxtParser.maxFileBytes) {
+      if (await File(path).length() > maxWholeFileBytes) {
         AppLog.w('EPUB 原檔超過上限，這次不重新轉檔：$path');
         return null;
       }
@@ -961,19 +988,10 @@ class LocalBookService {
   /// 在背景 isolate 解碼 [file] 並分章；[charset] 是讀者手動指定、或另一台
   /// 同步來的編碼，沒給時照偵測。給了就照它解，只寫 UTF-16 時先照檔案 BOM
   /// 換成大端或小端（章節切片沒有 BOM）。
-  Future<TxtSplitResult> _splitTxt(File file, {String? charset}) {
-    return compute((({File file, String? charset}) args) async {
-      if (args.charset == null) {
-        return await TxtParser(args.file).splitChapters();
-      }
-      await _ensureFits(args.file.path);
-      final bytes = await args.file.readAsBytes();
-      return TxtParser.splitBytes(
-        bytes,
-        charset: EncodingDetect.resolveCharset(bytes, args.charset!),
-      );
-    }, (file: file, charset: charset));
-  }
+  Future<TxtSplitResult> _splitTxt(File file, {String? charset}) => compute(
+    _splitTxtFile,
+    (path: file.path, charset: charset, maxBytes: TxtParser.maxFileBytes),
+  );
 
   /// 讀者在「更多」手動把這本 TXT 的編碼換成 [charset]：照新編碼重新解碼、
   /// 重新分章，目錄整份換掉（[_replaceTxtChapters]）。閱讀進度、書籤與標註
@@ -997,38 +1015,76 @@ class LocalBookService {
     if (!await file.exists()) return null;
     await _ensureFits(
       path,
-      message:
-          '檔案太大（超過 ${TxtParser.maxFileBytes ~/ (1024 * 1024)} MiB），'
-          '沒有更換編碼',
+      message: (limit) => '檔案太大（超過 ${limit ~/ (1024 * 1024)} MiB），沒有更換編碼',
     );
     final current = await bookDao.getByUrl(book.bookUrl);
     if (current == null) return null;
 
-    final bytes = await file.readAsBytes();
-    final charsetName = EncodingDetect.resolveCharset(bytes, charset);
+    final charsetName = await compute(_resolveCharsetOf, (
+      path: path,
+      charset: charset,
+    ));
     final parsed = await _splitTxt(file, charset: charsetName);
     if (parsed.chapters.isEmpty) return null;
 
     final chapters = _chapters(current, _txtRanges(parsed.chapters));
 
     final oldChapters = await chapterDao.getByBook(current.bookUrl);
-    final oldCharset = current.charset ?? EncodingDetect.getEncode(bytes);
-    final oldLengths = <int, int>{};
+    final oldCharset =
+        current.charset ??
+        await compute<String, String>(_detectEncodingHead, path);
+    final oldSpans = _spansOf(oldChapters);
+    final newSpans = _spansOf(chapters);
+    // 新舊各章解出來有幾個字：只算用得到的那幾章，在背景一塊一塊讀原檔。
+    final oldLengths = <int, Future<int>>{};
+    final newLengths = <int, Future<int>>{};
+    Future<int> lengthOf(
+      Map<int, Future<int>> cache,
+      ({int? start, int? end}) span,
+      int index,
+      String charset,
+    ) => cache.putIfAbsent(
+      index,
+      () => compute(_rangeCharLength, (
+        path: path,
+        start: span.start,
+        end: span.end,
+        charset: charset,
+      )),
+    );
 
-    ({int index, int charOffset}) mapPosition(int oldIndex, int oldOffset) {
+    Future<({int index, int charOffset})> mapPosition(
+      int oldIndex,
+      int oldOffset,
+    ) async {
       if (oldChapters.isEmpty) {
         return (index: oldIndex.clamp(0, chapters.length - 1), charOffset: 0);
       }
-      return _positionByBytes(
-        oldSpans: _spansOf(oldChapters),
-        newSpans: _spansOf(chapters),
+      final safeOld = oldIndex.clamp(0, oldChapters.length - 1);
+      final oldLength = await lengthOf(
+        oldLengths,
+        oldSpans[safeOld],
+        safeOld,
+        oldCharset,
+      );
+      final located = _locateByBytes(
+        oldSpans: oldSpans,
+        newSpans: newSpans,
         oldIndex: oldIndex,
         oldOffset: oldOffset,
-        oldLength: (i) => oldLengths.putIfAbsent(
-          i,
-          () => _chapterCharLength(bytes, oldChapters[i], oldCharset),
-        ),
-        newLength: (i) => _chapterCharLength(bytes, chapters[i], charsetName),
+        oldLength: oldLength,
+      );
+      final byte = located.byte;
+      if (byte == null) return (index: located.index, charOffset: 0);
+      final newLength = await lengthOf(
+        newLengths,
+        newSpans[located.index],
+        located.index,
+        charsetName,
+      );
+      return (
+        index: located.index,
+        charOffset: _charOffsetAt(newSpans[located.index], byte, newLength),
       );
     }
 
@@ -1065,7 +1121,10 @@ class LocalBookService {
     required List<BookChapter> chapters,
     required String charset,
     required String? intro,
-    required ({int index, int charOffset}) Function(int index, int charOffset)
+    required Future<({int index, int charOffset})> Function(
+      int index,
+      int charOffset,
+    )
     mapPosition,
     required bool readNow,
     required BookDao bookDao,
@@ -1082,7 +1141,10 @@ class LocalBookService {
         await highlightDao?.watchByBook(current.name, current.author).first ??
         const <Highlight>[];
 
-    final progress = mapPosition(current.chapterIndex, current.charOffset);
+    final progress = await mapPosition(
+      current.chapterIndex,
+      current.charOffset,
+    );
     // 書籤與標註記的是顯示的章名（可能套過繁簡轉換與標題規則），用照章名
     // 找章的同一套對回舊目錄；對不到的（別的書留下的）不動。
     final movedBookmarks = <Bookmark>[];
@@ -1094,7 +1156,7 @@ class LocalBookService {
         newChapters: oldChapters,
       );
       if (!found.matched) continue;
-      final mapped = mapPosition(found.index, item.charOffset);
+      final mapped = await mapPosition(found.index, item.charOffset);
       movedBookmarks.add(
         Bookmark(
           id: item.id,
@@ -1116,7 +1178,7 @@ class LocalBookService {
         newChapters: oldChapters,
       );
       if (!found.matched) continue;
-      final mapped = mapPosition(found.index, item.charOffset);
+      final mapped = await mapPosition(found.index, item.charOffset);
       movedHighlights.add(
         Highlight(
           id: item.id,
@@ -1364,6 +1426,7 @@ class LocalBookService {
       path,
       charset: current.charset,
       old: _rangesOf(oldChapters),
+      maxBytes: TxtParser.maxFileBytes,
     );
     await debugTxtResplitDone?.call();
     final chapters = _chapters(current, split.ranges);
@@ -1401,7 +1464,7 @@ class LocalBookService {
       chapters: chapters,
       charset: current.charset ?? split.charset,
       intro: split.intro,
-      mapPosition: remap.map,
+      mapPosition: (index, charOffset) async => remap.map(index, charOffset),
       readNow: false,
       unchanged: unchanged,
       bookDao: bookDao,
@@ -1421,41 +1484,54 @@ class LocalBookService {
 
   /// 在背景 isolate 讀一次原檔，照 [charset]（null 時偵測，同 [_splitTxt]）
   /// 重新分章。切出來和 [old] 不一樣時，一起算好新舊每一章解出來的字數，
-  /// 換算位置用（主 isolate 不拿整本檔）。
+  /// 換算位置用（主 isolate 不拿原檔）。原檔一塊一塊讀，超過 [maxBytes] 不讀。
   static Future<_TxtResplit> _resplitTxt(
     String path, {
     required String? charset,
     required List<LocalChapterRange> old,
-  }) => Isolate.run(() {
-    if (File(path).lengthSync() > TxtParser.maxFileBytes) {
-      throw ResourceLimitException(TxtParser.tooLargeMessage);
-    }
-    final bytes = File(path).readAsBytesSync();
-    final split = TxtParser.splitBytes(
-      bytes,
+    required int maxBytes,
+  }) => Isolate.run(() async {
+    final split = await TxtParser(File(path), maxBytes: maxBytes).splitChapters(
       charset: charset == null
           ? null
-          : EncodingDetect.resolveCharset(bytes, charset),
+          : _resolveCharsetOf((path: path, charset: charset)),
     );
     final ranges = _txtRanges(split.chapters);
     var same = ranges.length == old.length;
     for (var i = 0; same && i < ranges.length; i += 1) {
       same = ranges[i] == old[i];
     }
-    int length(LocalChapterRange range) =>
-        range.start < 0 || range.end > bytes.length || range.end <= range.start
-        ? 0
-        : EncodingDetect.decodeWithCharset(
-            bytes.sublist(range.start, range.end),
-            split.charset,
-          ).length;
-    return (
-      ranges: ranges,
-      charset: split.charset,
-      intro: split.intro,
-      oldLengths: same ? const <int>[] : [for (final r in old) length(r)],
-      newLengths: same ? const <int>[] : [for (final r in ranges) length(r)],
-    );
+    if (same) {
+      return (
+        ranges: ranges,
+        charset: split.charset,
+        intro: split.intro,
+        oldLengths: const <int>[],
+        newLengths: const <int>[],
+      );
+    }
+    final handle = File(path).openSync();
+    try {
+      final length = handle.lengthSync();
+      int charsOf(LocalChapterRange range) =>
+          range.start < 0 || range.end > length || range.end <= range.start
+          ? 0
+          : TxtParser.decodedLength(
+              handle,
+              range.start,
+              range.end,
+              split.charset,
+            );
+      return (
+        ranges: ranges,
+        charset: split.charset,
+        intro: split.intro,
+        oldLengths: [for (final r in old) charsOf(r)],
+        newLengths: [for (final r in ranges) charsOf(r)],
+      );
+    } finally {
+      handle.closeSync();
+    }
   });
 
   static List<({int? start, int? end})> _spansOf(List<BookChapter> chapters) =>
@@ -1466,9 +1542,10 @@ class LocalBookService {
   ///
   /// 兩個目錄的章節範圍都是同一個原檔的位元組位移，不隨編碼與分章規則改變：
   /// 先照舊章的長度算出這個字在章內的比例，換成檔案裡的位元組位置，找新
-  /// 目錄裡蓋住這個位置的那一章；再照這個位元組位置在**新章**裡的比例換成
-  /// 新章的章內字數（新舊章的起訖不一樣，舊章的比例不能直接套）。編碼錯了
-  /// 時新舊章名不一定一樣，所以不照章名對。
+  /// 目錄裡蓋住這個位置的那一章（[_locateByBytes]）；再照這個位元組位置在
+  /// **新章**裡的比例換成新章的章內字數（[_charOffsetAt]，新舊章的起訖不
+  /// 一樣，舊章的比例不能直接套）。編碼錯了時新舊章名不一定一樣，所以不照
+  /// 章名對。
   static ({int index, int charOffset}) _positionByBytes({
     required List<({int? start, int? end})> oldSpans,
     required List<({int? start, int? end})> newSpans,
@@ -1477,17 +1554,49 @@ class LocalBookService {
     required int Function(int index) oldLength,
     required int Function(int index) newLength,
   }) {
-    if (newSpans.isEmpty) return (index: 0, charOffset: 0);
+    final located = _locateByBytes(
+      oldSpans: oldSpans,
+      newSpans: newSpans,
+      oldIndex: oldIndex,
+      oldOffset: oldOffset,
+      oldLength: oldSpans.isEmpty
+          ? 0
+          : oldLength(oldIndex.clamp(0, oldSpans.length - 1)),
+    );
+    final byte = located.byte;
+    if (byte == null) return (index: located.index, charOffset: 0);
+    return (
+      index: located.index,
+      charOffset: _charOffsetAt(
+        newSpans[located.index],
+        byte,
+        newLength(located.index),
+      ),
+    );
+  }
+
+  /// [_positionByBytes] 的前半：舊目錄第 [oldIndex] 章（共 [oldLength] 字）
+  /// 第 [oldOffset] 個字在原檔的位元組位置，與新目錄裡蓋住它的那一章。範圍
+  /// 不完整、沒有舊目錄時沒有位元組位置，照章序對到新目錄。
+  static ({int index, int? byte}) _locateByBytes({
+    required List<({int? start, int? end})> oldSpans,
+    required List<({int? start, int? end})> newSpans,
+    required int oldIndex,
+    required int oldOffset,
+    required int oldLength,
+  }) {
+    if (newSpans.isEmpty) return (index: 0, byte: null);
     if (oldSpans.isEmpty) {
-      return (index: oldIndex.clamp(0, newSpans.length - 1), charOffset: 0);
+      return (index: oldIndex.clamp(0, newSpans.length - 1), byte: null);
     }
-    final safeOldIndex = oldIndex.clamp(0, oldSpans.length - 1);
-    final (start: oldStart, end: oldEnd) = oldSpans[safeOldIndex];
+    final (start: oldStart, end: oldEnd) =
+        oldSpans[oldIndex.clamp(0, oldSpans.length - 1)];
     if (oldStart == null || oldEnd == null || oldEnd <= oldStart) {
-      return (index: oldIndex.clamp(0, newSpans.length - 1), charOffset: 0);
+      return (index: oldIndex.clamp(0, newSpans.length - 1), byte: null);
     }
-    final length = oldLength(safeOldIndex);
-    final fraction = length <= 0 ? 0.0 : (oldOffset / length).clamp(0.0, 1.0);
+    final fraction = oldLength <= 0
+        ? 0.0
+        : (oldOffset / oldLength).clamp(0.0, 1.0);
     final byte = oldStart + (fraction * (oldEnd - oldStart)).floor();
 
     var newIndex = 0;
@@ -1496,36 +1605,17 @@ class LocalBookService {
       if (start == null || start > byte) break;
       newIndex = i;
     }
-    final (start: newStart, end: newEnd) = newSpans[newIndex];
-    final newFraction = newStart == null || newEnd == null || newEnd <= newStart
-        ? 0.0
-        : ((byte - newStart) / (newEnd - newStart)).clamp(0.0, 1.0);
-    final newChars = newLength(newIndex);
-    final newOffset = newChars <= 0
-        ? 0
-        : (newFraction * newChars).round().clamp(0, newChars - 1);
-    return (index: newIndex, charOffset: newOffset);
+    return (index: newIndex, byte: byte);
   }
 
-  /// [chapter] 的位元組範圍照 [charset] 解出來有幾個字；範圍不完整時是 0。
-  static int _chapterCharLength(
-    Uint8List bytes,
-    BookChapter chapter,
-    String charset,
-  ) {
-    final start = chapter.start;
-    final end = chapter.end;
-    if (start == null ||
-        end == null ||
-        start < 0 ||
-        end > bytes.length ||
-        end <= start) {
-      return 0;
-    }
-    return EncodingDetect.decodeWithCharset(
-      bytes.sublist(start, end),
-      charset,
-    ).length;
+  /// [_positionByBytes] 的後半：原檔第 [byte] 個位元組在 [span] 這章（共
+  /// [chars] 字）裡是第幾個字。
+  static int _charOffsetAt(({int? start, int? end}) span, int byte, int chars) {
+    final (start: start, end: end) = span;
+    final fraction = start == null || end == null || end <= start
+        ? 0.0
+        : ((byte - start) / (end - start)).clamp(0.0, 1.0);
+    return chars <= 0 ? 0 : (fraction * chars).round().clamp(0, chars - 1);
   }
 
   Future<LocalBookImportResult> _importEpub(
@@ -1634,7 +1724,7 @@ class LocalBookService {
     final textPath = ext == 'epub' ? await epubTextPath(book) : path;
     final file = File(textPath);
     if (ext == 'epub' && !await file.exists()) {
-      if (await File(path).length() > TxtParser.maxFileBytes) {
+      if (await File(path).length() > maxWholeFileBytes) {
         throw LocalBookContentException('檔案太大，讀不出這一章');
       }
       final List<LocalChapterRange> ranges;
@@ -1828,6 +1918,48 @@ String _detectEncodingHead(String path) {
     return EncodingDetect.getEncode(
       handle.readSync(length < 512000 ? length : 512000),
     );
+  } finally {
+    handle.closeSync();
+  }
+}
+
+/// 讀者選的編碼 [charset] 換成實際解碼用的名字（[EncodingDetect.resolveCharset]）：
+/// 只看原檔開頭的 BOM，不讀整本。
+String _resolveCharsetOf(({String path, String charset}) args) {
+  final handle = File(args.path).openSync();
+  try {
+    return EncodingDetect.resolveCharset(handle.readSync(2), args.charset);
+  } finally {
+    handle.closeSync();
+  }
+}
+
+/// 在背景 isolate 分章（[LocalBookService._splitTxt]）：[charset] 給了就照它，
+/// 只寫 UTF-16 時先照原檔開頭的 BOM 換成大端或小端（章節切片沒有 BOM）。
+/// [maxBytes] 由主 isolate 傳進來。
+Future<TxtSplitResult> _splitTxtFile(
+  ({String path, String? charset, int maxBytes}) args,
+) {
+  final charset = args.charset;
+  return TxtParser(File(args.path), maxBytes: args.maxBytes).splitChapters(
+    charset: charset == null
+        ? null
+        : _resolveCharsetOf((path: args.path, charset: charset)),
+  );
+}
+
+/// 原檔 [path] 的 `[start, end)` 照 [charset] 解出來有幾個字；範圍不完整時
+/// 是 0（[LocalBookService.changeCharset] 換算位置用，在背景 isolate 一塊一塊
+/// 讀）。
+int _rangeCharLength(
+  ({String path, int? start, int? end, String charset}) args,
+) {
+  final (:path, :start, :end, :charset) = args;
+  if (start == null || end == null || start < 0 || end <= start) return 0;
+  final handle = File(path).openSync();
+  try {
+    if (end > handle.lengthSync()) return 0;
+    return TxtParser.decodedLength(handle, start, end, charset);
   } finally {
     handle.closeSync();
   }
