@@ -169,30 +169,39 @@ Future<void> applyResponseLimit(
 ///
 /// dio 的 `handleResponseStream` 把串流包進一個沒有 `onCancel` 的
 /// `StreamController`，取消外面那層不會停掉底下的 `HttpClientResponse`。
-/// 這裡先接住實際的訂閱，轉址時才放得掉舊回應。
+/// 這裡接住實際的訂閱，轉址時才放得掉舊回應。有人開始讀才訂閱底下的串流，
+/// 讀之前的資料不會先堆在記憶體裡；沒人讀就放掉時，訂閱一下立刻取消。
 void _makeStreamCancellable(ResponseBody body) {
   final source = body.stream;
-  late final StreamSubscription<Uint8List> subscription;
-  final controller = StreamController<Uint8List>(
-    onPause: () => subscription.pause(),
-    onResume: () => subscription.resume(),
-    onCancel: () => subscription.cancel(),
-  );
-  subscription = source.listen(
-    (chunk) {
-      if (!controller.isClosed) controller.add(chunk);
+  StreamSubscription<Uint8List>? subscription;
+  var released = false;
+  late final StreamController<Uint8List> controller;
+  controller = StreamController<Uint8List>(
+    onListen: () {
+      if (released) return;
+      subscription = source.listen(
+        (chunk) {
+          if (!controller.isClosed) controller.add(chunk);
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          if (controller.isClosed) return;
+          controller.addError(error, stackTrace);
+          unawaited(controller.close());
+        },
+        onDone: () => unawaited(controller.close()),
+        cancelOnError: true,
+      );
     },
-    onError: (Object error, StackTrace stackTrace) {
-      if (controller.isClosed) return;
-      controller.addError(error, stackTrace);
-      unawaited(controller.close());
-    },
-    onDone: () => unawaited(controller.close()),
-    cancelOnError: true,
+    onPause: () => subscription?.pause(),
+    onResume: () => subscription?.resume(),
+    onCancel: () => subscription?.cancel(),
   );
   body.stream = controller.stream;
   body.extra[ResponseLimits.streamCancelKey] = () {
-    unawaited(subscription.cancel().catchError((_) {}));
+    if (released) return;
+    released = true;
+    final active = subscription ?? source.listen(null);
+    unawaited(active.cancel().catchError((_) {}));
     if (!controller.isClosed) {
       unawaited(controller.close().catchError((_) {}));
     }

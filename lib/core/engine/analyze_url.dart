@@ -677,11 +677,16 @@ class AnalyzeUrl {
 
   /// `data:` 網址裡的位元組；不是 `data:` 網址時是 null。
   Uint8List? _dataUriBytes() {
-    if (!_urlNoQuery.startsWith('data:')) return null;
-    final match = _dataUri.firstMatch(_urlNoQuery);
-    if (match == null) return null;
+    final payload = _dataUriPayload();
+    if (payload == null) return null;
     // Legado `Base64.decode(…, Base64.DEFAULT)`。
-    return EncodeUtilsBase64.decodeAndroid(match.group(1)!);
+    return EncodeUtilsBase64.decodeAndroid(payload);
+  }
+
+  /// `data:` 網址裡還沒解碼的 base64；不是 `data:` 網址時是 null。
+  String? _dataUriPayload() {
+    if (!_urlNoQuery.startsWith('data:')) return null;
+    return _dataUri.firstMatch(_urlNoQuery)?.group(1);
   }
 
   /// 抓網頁，傳回內文（Legado `getStrResponseAwait`）。
@@ -866,37 +871,56 @@ class AnalyzeUrl {
   /// 時，原本的 [file] 不動。非 2xx 照 [getByteArray] 的寫法，`retry` 次都
   /// 不是 2xx 時把最後一次的回應寫成檔，不丟錯。
   Future<void> downloadToFile(File file, {CancelToken? cancelToken}) async {
-    final dataBytes = _dataUriBytes();
-    if (dataBytes != null) {
-      if (dataBytes.length > fileLimit.maxBytes) {
+    cancelToken ??= currentSourceCancelToken;
+    final payload = _dataUriPayload();
+    if (payload != null) {
+      // base64 每 4 個字是 3 個位元組：解碼前先估，超過的不配置解開的內容。
+      if (payload.length ~/ 4 * 3 > fileLimit.maxBytes + 3) {
         throw responseTooLarge(fileLimit, url: url);
       }
-      await file.parent.create(recursive: true);
-      await file.writeAsBytes(dataBytes, flush: true);
-      return;
+      final bytes = _dataUriBytes()!;
+      if (bytes.length > fileLimit.maxBytes) {
+        throw responseTooLarge(fileLimit, url: url);
+      }
+      return _writeThroughPart(file, (part) async {
+        await part.writeAsBytes(bytes, flush: true);
+        if (cancelToken?.cancelError case final cancelled?) throw cancelled;
+        await part.rename(file.path);
+      });
     }
-    cancelToken ??= currentSourceCancelToken;
     final limiter = ConcurrentRateLimiter(source);
     return limiter.withLimit(() async {
       await _mergeStoredCookie();
-      await file.parent.create(recursive: true);
-      // 同一個網址同時下載（好幾條書源 isolate）時，暫存檔要各用各的。
-      final part = File(
-        '${file.path}.${DateTime.now().microsecondsSinceEpoch}'
-        '-${_partSerial++}.part',
+      await _writeThroughPart(
+        file,
+        (part) => _sendToFile(file, part, cancelToken),
       );
-      try {
-        await _sendToFile(file, part, cancelToken);
-      } finally {
-        if (await part.exists()) {
-          try {
-            await part.delete();
-          } on FileSystemException {
-            // 已經刪掉了。
-          }
+    }, cancelToken: cancelToken);
+  }
+
+  /// 在 [file] 的資料夾開一個暫存檔交給 [write]，由它收完改名成 [file]；
+  /// 沒改名就結束（失敗、超過上限、取消）時刪掉暫存檔，原本的 [file] 不動。
+  /// 同一個網址同時下載（好幾條書源 isolate）時，暫存檔各用各的。
+  static Future<void> _writeThroughPart(
+    File file,
+    Future<void> Function(File part) write,
+  ) async {
+    await file.parent.create(recursive: true);
+    final part = File(
+      '${file.path}.${DateTime.now().microsecondsSinceEpoch}'
+      '-${_partSerial++}.part',
+    );
+    try {
+      await write(part);
+    } finally {
+      if (await part.exists()) {
+        try {
+          await part.delete();
+        } on FileSystemException {
+          // 已經刪掉了。
         }
       }
-    }, cancelToken: cancelToken);
+    }
   }
 
   /// 下載的暫存檔序號：同一個 isolate 裡的兩次下載不會拿到同一個檔名。
@@ -1005,8 +1029,9 @@ class AnalyzeUrl {
     return code >= 200 && code < 300;
   }
 
-  /// 把 [body] 的串流寫進 [part]：邊收邊寫，不留在記憶體。取消時停下訂閱、
-  /// 關檔並丟出取消；暫存檔由呼叫端刪。
+  /// 把 [body] 的串流寫進 [part]：邊收邊寫，每一塊寫進磁碟前先暫停收，網路
+  /// 比磁碟快時資料不堆在記憶體。取消時停下訂閱、關檔並丟出取消；暫存檔由
+  /// 呼叫端刪。
   Future<void> _writeResponseBody(
     ResponseBody body,
     File part,
@@ -1038,7 +1063,18 @@ class AnalyzeUrl {
     });
     subscription = body.stream.listen(
       (chunk) {
-        if (!stopped) sink.add(chunk);
+        if (stopped) return;
+        sink.add(chunk);
+        subscription.pause();
+        sink.flush().then(
+          (_) {
+            if (!stopped) subscription.resume();
+          },
+          onError: (Object error, StackTrace stackTrace) async {
+            await stop();
+            if (!done.isCompleted) done.completeError(error, stackTrace);
+          },
+        );
       },
       onError: (Object error, StackTrace stackTrace) {
         unawaited(() async {

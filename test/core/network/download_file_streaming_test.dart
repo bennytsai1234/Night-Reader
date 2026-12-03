@@ -257,6 +257,48 @@ void main() {
     expect(cancelled, isTrue);
   });
 
+  test('a limited stream is not read before someone listens', () async {
+    var listened = false;
+    final source = StreamController<Uint8List>(onListen: () => listened = true);
+    addTearDown(source.close);
+    final body = ResponseBody(source.stream, 200);
+    await applyResponseLimit(
+      body,
+      RequestOptions(
+        path: '$baseUrl/file',
+        responseType: ResponseType.stream,
+        extra: {
+          ResponseLimit.extraKey: const ResponseLimit(
+            maxBytes: 1000,
+            message: '太大',
+          ),
+        },
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(listened, isFalse);
+    final subscription = body.stream.listen(null);
+    addTearDown(subscription.cancel);
+    expect(listened, isTrue);
+  });
+
+  test('a cancelled data: download keeps the existing target', () async {
+    final target = File(p.join(dir.path, 'data.bin'))..writeAsStringSync('舊的');
+    final cancelToken = CancelToken()..cancel();
+
+    await expectLater(
+      AnalyzeUrl('data:application/octet-stream;base64,5aSc6K6A')
+          .downloadToFile(target, cancelToken: cancelToken),
+      throwsA(isA<DioException>()),
+    );
+    expect(target.readAsStringSync(), '舊的');
+    expect(
+      dir.listSync().where((entry) => entry.path.endsWith('.part')),
+      isEmpty,
+    );
+  });
+
   test('cancelling mid-write leaves no partial or target file', () async {
     final sent = Completer<void>();
     final release = Completer<void>();
