@@ -105,13 +105,17 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
 
     // JSEvaluateScript 有例外時回 NULL；不能把 NULL 交給 _getJsValue（會原生
     // 當掉）。時限到時 JSC 丟的是不能接住的終止例外（`TerminationError`
-    // 符號），規則自己丟出的錯誤是 Error 物件或字串這些值。讀例外內容前
+    // 符號），規則自己丟出的錯誤多半是 Error 物件或字串。讀例外內容前
     // 先清掉時限，讀完照剩下的時間裝回去。
     final JSValue exceptionValue = exception.getValue(context);
     if (jsValueRef == nullptr) {
       final remaining = JscExecutionTimeLimit.remaining;
       JscExecutionTimeLimit.apply(null);
-      if (exceptionValue.isSymbol) {
+      // JSC 的終止例外是 Symbol，但規則自己也能丟 Symbol：截止時間也要到了
+      // 才算（JSC 的看門狗可能早幾毫秒觸發）。
+      if (exceptionValue.isSymbol &&
+          remaining != null &&
+          remaining <= JscExecutionTimeLimit.earlyTolerance) {
         // 時限一到，這個 isolate 裡活著的執行環境都清掉，之後由引擎重建。
         _terminated = true;
         return _timeLimitResult;

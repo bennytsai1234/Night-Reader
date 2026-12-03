@@ -30,6 +30,10 @@ abstract final class JscExecutionTimeLimit {
   /// 0 秒不一定會觸發；要立刻停下時（規則碰到上限）用這個。
   static const double minimumSeconds = 0.001;
 
+  /// JavaScriptCore 停下時截止時間最多還剩多久仍算時限到了：它的看門狗以
+  /// 毫秒排程，可能比截止時間早一點觸發。剩更多時丟出的 Symbol 是規則自己的。
+  static const Duration earlyTolerance = Duration(milliseconds: 250);
+
   /// 測試換成假的；null 時用系統的 JavaScriptCore，只有 iOS 與 macOS 有。
   static JscExecutionTimeLimitNatives? nativesOverride;
 
