@@ -52,6 +52,33 @@ class _MemoryStore with SyncStoreBlobs implements SyncStore {
   /// 寫入前先跑它（模擬別台同時寫入）；傳回 null 時照常寫。
   Future<void> Function(String name)? beforeWrite;
 
+  /// 傳原檔前先跑它，拿到這次傳輸的取消訊號（模擬網路慢、傳到一半）。
+  Future<void> Function(String name, Future<void>? cancel)? beforeTransfer;
+
+  @override
+  Future<void> upload(String name, String path, {Future<void>? cancel}) async {
+    await beforeTransfer?.call(name, cancel);
+    await super.upload(name, path, cancel: cancel);
+  }
+
+  @override
+  Future<bool> download(
+    String name,
+    String path, {
+    required int maxBytes,
+    required String tooLarge,
+    Future<void>? cancel,
+  }) async {
+    await beforeTransfer?.call(name, cancel);
+    return super.download(
+      name,
+      path,
+      maxBytes: maxBytes,
+      tooLarge: tooLarge,
+      cancel: cancel,
+    );
+  }
+
   @override
   Future<void> write(
     String name,
@@ -1583,6 +1610,101 @@ void main() {
       expect(rest.tasks.map((task) => task.name), [plan.tasks.last.name]);
     });
 
+    /// 傳 [name] 時停住，等到取消才斷線（同真的同步空間：斷線丟
+    /// [SyncCancelled]）；沒有把取消接進來的話等不到，測試逾時。
+    void stallOn(String name, {required void Function() started}) {
+      store.beforeTransfer = (file, cancel) async {
+        if (file != name) return;
+        started();
+        await cancel;
+        throw const SyncCancelled();
+      };
+    }
+
+    /// 這台放同步本地書暫存檔的資料夾裡還有的檔。
+    List<FileSystemEntity> leftovers(_Phone phone) {
+      final dir = Directory(p.join(phone.root.path, 'temp', 'local_book_sync'));
+      return dir.existsSync() ? dir.listSync() : const [];
+    }
+
+    test('cancelling while a book is uploading drops it at once and leaves '
+        'no temporary file; it goes next time', () async {
+      final stalled = await a.import('甲.txt', '甲的內容\n');
+      var cancel = false;
+      stallOn(
+        LocalBookSync.originalName(stalled.fileFingerprint!, 'txt'),
+        started: () => cancel = true,
+      );
+      final session = a.localBooks();
+
+      final result = await session
+          .run(await session.plan(), cancelled: () => cancel)
+          .timeout(const Duration(seconds: 10));
+
+      expect(result.cancelled, isTrue);
+      expect(result.failures, isEmpty);
+      expect(result.done, 0);
+      expect(store.blobs, isEmpty);
+      expect(leftovers(a), isEmpty);
+      store.beforeTransfer = null;
+      final rest = await a.localBooks().plan();
+      expect(rest.tasks.map((task) => task.name), ['甲']);
+    });
+
+    test('cancelling while a book is downloading leaves nothing behind on '
+        'this phone', () async {
+      final mine = await a.import('夜航.txt', _novel);
+      await a.syncLocalBooks();
+      var cancel = false;
+      stallOn(
+        LocalBookSync.originalName(mine.fileFingerprint!, 'txt'),
+        started: () => cancel = true,
+      );
+      final session = b.localBooks();
+
+      final result = await session
+          .run(await session.plan(), cancelled: () => cancel)
+          .timeout(const Duration(seconds: 10));
+
+      expect(result.cancelled, isTrue);
+      expect(result.failures, isEmpty);
+      expect(await b.shelf(), isEmpty);
+      expect(leftovers(b), isEmpty);
+      final dir = Directory(p.join(b.root.path, 'docs', 'InkpageBooks'));
+      expect(dir.existsSync() ? dir.listSync() : const [], isEmpty);
+    });
+
+    test('上次被殺留下的暫存檔與漫畫暫存資料夾，下次同步開始時清掉', () async {
+      void plantLeftovers() {
+        final syncTemp = Directory(
+          p.join(a.root.path, 'temp', 'local_book_sync'),
+        )..createSync(recursive: true);
+        File(p.join(syncTemp.path, 'upload_old.txt.gz')).writeAsBytesSync([1]);
+        File(p.join(syncTemp.path, 'download_old.txt.gz'))
+            .writeAsBytesSync([2]);
+        final comicTemp = Directory(
+          p.join(a.root.path, 'temp', 'comic_sync', 'old_fp'),
+        )..createSync(recursive: true);
+        File(p.join(comicTemp.path, '00000.cbz.part')).writeAsBytesSync([3]);
+      }
+
+      plantLeftovers();
+      await a.localBooks().plan();
+      expect(leftovers(a), isEmpty);
+      expect(
+        Directory(p.join(a.root.path, 'temp', 'comic_sync')).existsSync(),
+        isFalse,
+      );
+
+      plantLeftovers();
+      await a.localBooks().run(const LocalBookSyncPlan(tasks: [], settled: {}));
+      expect(leftovers(a), isEmpty);
+      expect(
+        Directory(p.join(a.root.path, 'temp', 'comic_sync')).existsSync(),
+        isFalse,
+      );
+    });
+
     test('a book that fails is reported with the reason, the others go on, '
         'and it is sent again next time', () async {
       final first = await a.import('甲.txt', '甲的內容\n');
@@ -1709,15 +1831,16 @@ void main() {
       final source = File(p.join(a.root.path, 'source.txt'))
         ..writeAsBytesSync(content);
       final print = await fingerprintOfFile(source.path);
-      final compressed = Uint8List.fromList(gzip.encode(content));
+      final compressed = File(p.join(a.root.path, 'source.txt.gz'))
+        ..writeAsBytesSync(gzip.encode(content));
       final path = p.join(a.root.path, '解開後太大.txt');
-      TxtParser.debugMaxFileBytes = 1024;
 
       final result = await unpackLocalBookOriginal(
-        compressed,
+        compressed.path,
         'txt',
         path,
         print,
+        maxBytes: 1024,
       );
 
       expect(result, (ok: false, tooLarge: true));
@@ -1731,15 +1854,16 @@ void main() {
       final source = File(p.join(a.root.path, 'source.txt'))
         ..writeAsBytesSync(content);
       final print = await fingerprintOfFile(source.path);
-      final compressed = Uint8List.fromList(gzip.encode(content));
+      final compressed = File(p.join(a.root.path, 'source.txt.gz'))
+        ..writeAsBytesSync(gzip.encode(content));
       final path = p.join(a.root.path, '剛好.txt');
-      TxtParser.debugMaxFileBytes = content.length;
 
       final result = await unpackLocalBookOriginal(
-        compressed,
+        compressed.path,
         'txt',
         path,
         print,
+        maxBytes: content.length,
       );
 
       expect(result, (ok: true, tooLarge: false));

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -64,6 +65,22 @@ class _FakeDrive implements HttpClientAdapter {
 
   /// 開好、還沒送檔的上傳工作：更新的是哪個檔（新建時是 null）、檔名。
   final Map<String, ({String? id, String name})> sessions = {};
+
+  /// 下一次送檔（PUT 到上傳網址）先回 401、不收內容（模擬 token 剛好過期）。
+  bool rejectNextUpload = false;
+
+  /// 送檔時收下第一段就停住（模擬網路慢），等斷線；收到第一段時完成
+  /// [uploadStarted]，斷線時 [uploadCanceled] 變 true。
+  bool stallUpload = false;
+  final Completer<void> uploadStarted = Completer<void>();
+  bool uploadCanceled = false;
+
+  /// 開上傳工作時說的大小、每次送檔帶的 Content-Length。
+  final List<Object?> declaredUploads = [];
+  final List<Object?> putLengths = [];
+
+  /// 原檔傳輸（resumable PUT、alt=media GET）帶的 receiveTimeout。
+  final List<Duration?> transferReceiveTimeouts = [];
   var _nextId = 0;
 
   @override
@@ -75,6 +92,37 @@ class _FakeDrive implements HttpClientAdapter {
     final auth = options.headers['Authorization'] as String;
     if (rejected.contains(auth.substring(7))) return _json(401, {});
     final uri = options.uri;
+    if ((options.method == 'PUT' && uri.queryParameters['upload_id'] != null) ||
+        (options.method == 'GET' && uri.queryParameters['alt'] == 'media')) {
+      transferReceiveTimeouts.add(options.receiveTimeout);
+    }
+    if (rejectNextUpload &&
+        options.method == 'PUT' &&
+        uri.queryParameters['upload_id'] != null) {
+      rejectNextUpload = false;
+      // 真的伺服器在回錯誤前就收完了內容：重試要從頭再讀一次檔。
+      await requestStream?.drain<void>();
+      return _json(401, {});
+    }
+    if (stallUpload &&
+        options.method == 'PUT' &&
+        uri.queryParameters['upload_id'] != null) {
+      final stopped = Completer<void>();
+      unawaited(
+        cancelFuture?.then((_) {
+          uploadCanceled = true;
+          stopped.complete();
+        }),
+      );
+      late final StreamSubscription<Uint8List> subscription;
+      subscription = requestStream!.listen((chunk) {
+        subscription.pause();
+        if (!uploadStarted.isCompleted) uploadStarted.complete();
+      });
+      await stopped.future;
+      await subscription.cancel();
+      return _json(499, {});
+    }
     final body = <int>[];
     if (requestStream != null) {
       await for (final chunk in requestStream) {
@@ -137,7 +185,7 @@ class _FakeDrive implements HttpClientAdapter {
     }
     // 可續傳上傳：開工作（新建 POST、更新 PATCH）回上傳網址，再 PUT 整個檔。
     if (uri.queryParameters['uploadType'] == 'resumable') {
-      expect(options.headers['X-Upload-Content-Length'], isNotNull);
+      declaredUploads.add(options.headers['X-Upload-Content-Length']);
       final metadata = jsonDecode(utf8.decode(body)) as Map;
       final session = 's${sessions.length}';
       if (options.method == 'POST') {
@@ -159,6 +207,7 @@ class _FakeDrive implements HttpClientAdapter {
     }
     if (uri.queryParameters['upload_id'] case final session?
         when options.method == 'PUT') {
+      putLengths.add(options.headers[Headers.contentLengthHeader]);
       final (:id, :name) = sessions.remove(session)!;
       final target = id ?? 'f${_nextId++}';
       files[target] = (
@@ -219,10 +268,39 @@ void main() {
     dio: Dio()..httpClientAdapter = drive,
   );
 
-  setUp(() {
+  late Directory dir;
+
+  setUp(() async {
     drive = _FakeDrive();
     auth = _FakeAuth();
+    dir = await Directory.systemTemp.createTemp('drive_store_test');
   });
+  tearDown(() => dir.delete(recursive: true));
+
+  /// 這台的一個檔，內容是 [bytes]。
+  String file(String name, List<int> bytes) =>
+      (File('${dir.path}/$name')..writeAsBytesSync(bytes)).path;
+
+  /// 下載 [name] 到暫存資料夾，傳回內容；雲端沒有時是 null。
+  Future<Uint8List?> download(
+    GoogleDriveSyncStore store,
+    String name, {
+    int maxBytes = 64 << 20,
+  }) async {
+    final target = '${dir.path}/got';
+    if (!await store.download(
+      name,
+      target,
+      maxBytes: maxBytes,
+      tooLarge: '太大了',
+    )) {
+      expect(File(target).existsSync(), isFalse);
+      return null;
+    }
+    final bytes = File(target).readAsBytesSync();
+    File(target).deleteSync();
+    return bytes;
+  }
 
   test(
     'files round-trip in the hidden app folder with their version',
@@ -291,26 +369,91 @@ void main() {
     },
   );
 
-  test('a book file over the original limit fails only this file', () async {
-    final limited = GoogleDriveSyncStore(
-      auth: auth,
-      account: 'me@example.com',
-      dio: Dio()..httpClientAdapter = drive,
-      maxOriginalFileBytes: 8,
-    );
-    await limited.writeBytes('book_big.epub', Uint8List(9));
+  test('a book file over the original limit fails only this file and '
+      'leaves nothing behind', () async {
+    await store().upload('book_big.epub', file('big.epub', Uint8List(9)));
     await expectLater(
-      limited.readBytes('book_big.epub'),
+      download(store(), 'book_big.epub', maxBytes: 8),
       throwsA(
         isA<SyncStoreException>()
             .having((error) => error.wholeSpace, 'wholeSpace', isFalse)
-            .having((error) => error.message, 'message', contains('太大')),
+            .having((error) => error.message, 'message', '太大了'),
       ),
     );
+    expect(File('${dir.path}/got').existsSync(), isFalse);
 
-    await limited.writeBytes('book_ok.epub', Uint8List(8));
-    expect(await limited.readBytes('book_ok.epub'), hasLength(8));
+    await store().upload('book_ok.epub', file('ok.epub', Uint8List(8)));
+    expect(await download(store(), 'book_ok.epub', maxBytes: 8), hasLength(8));
   });
+
+  test('a book file over the limit while streaming stops the download and '
+      'leaves nothing behind', () async {
+    drive.files['f0'] = (name: 'book.epub', content: '', version: 1);
+    drive.streamingName = 'book.epub';
+    drive.streamingChunks = [Uint8List(10), Uint8List(10)];
+
+    await expectLater(
+      download(store(), 'book.epub', maxBytes: 16),
+      throwsA(isA<SyncStoreException>()),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(drive.streamingCanceled, isTrue);
+    expect(File('${dir.path}/got').existsSync(), isFalse);
+  });
+
+  test('cancelling a download drops the connection and leaves nothing '
+      'behind', () async {
+    drive.files['f0'] = (name: 'book.epub', content: '', version: 1);
+    drive.streamingName = 'book.epub';
+    drive.streamingChunks = [Uint8List(10)];
+    final cancel = Completer<void>();
+    final target = '${dir.path}/got';
+    final download = store().download(
+      'book.epub',
+      target,
+      maxBytes: 1 << 20,
+      tooLarge: '太大了',
+      cancel: cancel.future,
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    cancel.complete();
+
+    await expectLater(download, throwsA(isA<SyncCancelled>()));
+    expect(drive.streamingCanceled, isTrue);
+    expect(File(target).existsSync(), isFalse);
+  });
+
+  test('cancelling an upload drops the connection', () async {
+    drive.stallUpload = true;
+    final cancel = Completer<void>();
+    final upload = store().upload(
+      'book.epub',
+      file('big.epub', Uint8List(1 << 20)),
+      cancel: cancel.future,
+    );
+    await drive.uploadStarted.future;
+    cancel.complete();
+
+    await expectLater(upload, throwsA(isA<SyncCancelled>()));
+    expect(drive.uploadCanceled, isTrue);
+    expect(drive.files, isEmpty);
+  });
+
+  test(
+    'an upload whose token expires midway is sent again from the start',
+    () async {
+      final bytes = [for (var i = 0; i < 300000; i++) i & 0xFF];
+      drive.rejectNextUpload = true;
+
+      await store().upload('book_x.epub', file('x.epub', bytes));
+
+      expect(auth.forgotten, ['token-0']);
+      expect(drive.declaredUploads, ['${bytes.length}']);
+      expect(drive.putLengths, ['${bytes.length}']);
+      expect(await download(store(), 'book_x.epub'), bytes);
+    },
+  );
 
   test('邊收邊計數超限時取消下載', () async {
     drive.files['f0'] = (name: 'big.json', content: '', version: 1);
@@ -332,24 +475,55 @@ void main() {
     expect(drive.streamingCanceled, isTrue);
   });
 
+  test('原檔傳輸等伺服器回應標頭給 10 分鐘，下載內文超過閒置上限就斷線不留檔', () async {
+    await store().upload('book_x.epub', file('x.epub', Uint8List(8)));
+    expect(drive.transferReceiveTimeouts, [syncTransferResponseTimeout]);
+
+    drive.transferReceiveTimeouts.clear();
+    expect(await download(store(), 'book_x.epub'), Uint8List(8));
+    expect(drive.transferReceiveTimeouts, [syncTransferResponseTimeout]);
+
+    drive.streamingName = 'book_x.epub';
+    drive.streamingChunks = [Uint8List(10)];
+    final target = '${dir.path}/stalled.epub';
+    await expectLater(
+      GoogleDriveSyncStore(
+        auth: auth,
+        account: 'me@example.com',
+        dio: Dio()..httpClientAdapter = drive,
+        transferIdle: const Duration(milliseconds: 50),
+      ).download('book_x.epub', target, maxBytes: 1 << 20, tooLarge: '太大了'),
+      throwsA(
+        isA<SyncStoreException>().having(
+          (e) => e.message,
+          'message',
+          '連線逾時，稍後再試',
+        ),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(drive.streamingCanceled, isTrue);
+    expect(File(target).existsSync(), isFalse);
+  });
+
   test('a book file larger than one plain upload goes up resumably, comes '
       'back byte for byte, is replaced in place and deleted', () async {
     // Drive 一次送完的上傳只收 5 MB 以內。
     final big = Uint8List(6 * 1024 * 1024)..[0] = 31;
-    expect(await store().readBytes('book_x.epub'), isNull);
+    expect(await download(store(), 'book_x.epub'), isNull);
 
-    await store().writeBytes('book_x.epub', big);
+    await store().upload('book_x.epub', file('big.epub', big));
     expect(drive.files, hasLength(1));
-    expect(await store().readBytes('book_x.epub'), big);
+    expect(await download(store(), 'book_x.epub'), big);
 
     final small = Uint8List.fromList([1, 2, 3]);
-    await store().writeBytes('book_x.epub', small);
+    await store().upload('book_x.epub', file('small.epub', small));
     expect(drive.files, hasLength(1));
-    expect(await store().readBytes('book_x.epub'), small);
+    expect(await download(store(), 'book_x.epub'), small);
 
     await store().delete('book_x.epub');
     expect(drive.files, isEmpty);
-    expect(await store().readBytes('book_x.epub'), isNull);
+    expect(await download(store(), 'book_x.epub'), isNull);
     await store().delete('book_x.epub');
   });
 

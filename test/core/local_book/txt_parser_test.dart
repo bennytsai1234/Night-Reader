@@ -112,7 +112,7 @@ void main() {
       Future<String?> introOf(String content) async {
         final file = File('${dir.path}/${content.hashCode}.txt');
         await file.writeAsString(content);
-        final split = TxtParser.splitBytes(await file.readAsBytes());
+        final split = await TxtParser(file).splitChapters();
         final imported = await LocalBookService().importBook(file.path);
         expect(imported!.book.intro, split.intro);
         return split.intro;

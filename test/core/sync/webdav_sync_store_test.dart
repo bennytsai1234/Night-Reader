@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -25,6 +26,12 @@ class _FakeWebDav implements HttpClientAdapter {
   /// 內容其實還沒送）。
   final Map<String, int> declaredLengths = {};
 
+  /// 每次 PUT 帶的 Content-Length。
+  final List<Object?> putLengths = [];
+
+  /// 每次請求帶的 receiveTimeout。
+  final List<Duration?> receiveTimeouts = [];
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
@@ -33,6 +40,7 @@ class _FakeWebDav implements HttpClientAdapter {
   ) async {
     final path = options.uri.path;
     log.add('${options.method} $path');
+    receiveTimeouts.add(options.receiveTimeout);
     if (options.headers['Authorization'] != auth) return _status(401);
     if (forbidden.contains(path)) return _status(403);
     if (failWith case final status?) return _status(status);
@@ -61,8 +69,13 @@ class _FakeWebDav implements HttpClientAdapter {
           },
         );
       case 'PUT':
+        putLengths.add(options.headers[Headers.contentLengthHeader]);
         final dir = path.substring(0, path.lastIndexOf('/') + 1);
-        if (!folders.contains(dir)) return _status(409);
+        if (!folders.contains(dir)) {
+          // 真的伺服器在回錯誤前就收完了內容：重試要從頭再讀一次檔。
+          await requestStream?.drain<void>();
+          return _status(409);
+        }
         final current = files[path];
         final ifMatch = options.headers['If-Match'];
         if (ifMatch != null && ifMatch != '"${current?.$2}"') {
@@ -84,6 +97,40 @@ class _FakeWebDav implements HttpClientAdapter {
   }
 
   ResponseBody _status(int code) => ResponseBody.fromBytes(Uint8List(0), code);
+
+  @override
+  void close({bool force = false}) {}
+}
+
+/// 上傳時收下前幾段就停住（模擬網路慢），等斷線；[received] 是收到的量。
+class _StallingUpload implements HttpClientAdapter {
+  int received = 0;
+  bool canceled = false;
+  final Completer<void> started = Completer<void>();
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    final stopped = Completer<void>();
+    unawaited(
+      cancelFuture?.then((_) {
+        canceled = true;
+        stopped.complete();
+      }),
+    );
+    late final StreamSubscription<Uint8List> subscription;
+    subscription = requestStream!.listen((chunk) {
+      received += chunk.length;
+      subscription.pause();
+      if (!started.isCompleted) started.complete();
+    });
+    await stopped.future;
+    await subscription.cancel();
+    return ResponseBody.fromBytes(Uint8List(0), 499);
+  }
 
   @override
   void close({bool force = false}) {}
@@ -137,7 +184,17 @@ void main() {
     dio: Dio()..httpClientAdapter = server,
   );
 
-  setUp(() => server = _FakeWebDav());
+  late Directory dir;
+
+  setUp(() async {
+    server = _FakeWebDav();
+    dir = await Directory.systemTemp.createTemp('webdav_store_test');
+  });
+  tearDown(() => dir.delete(recursive: true));
+
+  /// 這台的一個檔，內容是 [bytes]。
+  String file(String name, List<int> bytes) =>
+      (File('${dir.path}/$name')..writeAsBytesSync(bytes)).path;
 
   test(
     'check creates the folder; files round-trip with their version',
@@ -242,26 +299,145 @@ void main() {
     expect(streamServer.canceled, isTrue);
   });
 
-  test('a book file over the original limit fails only this file', () async {
-    final limited = WebDavSyncStore(
-      url: 'https://dav.example.com/dav',
-      user: 'me',
-      password: 'pw',
-      dio: Dio()..httpClientAdapter = server,
-      maxOriginalFileBytes: 8,
-    );
-    await limited.writeBytes('book_big.epub', Uint8List(9));
+  test('a book file over the original limit fails only this file and '
+      'leaves nothing behind', () async {
+    final target = '${dir.path}/got.epub';
+    await store().upload('book_big.epub', file('big.epub', Uint8List(9)));
     await expectLater(
-      limited.readBytes('book_big.epub'),
+      store().download('book_big.epub', target, maxBytes: 8, tooLarge: '太大了'),
       throwsA(
         isA<SyncStoreException>()
             .having((error) => error.wholeSpace, 'wholeSpace', isFalse)
-            .having((error) => error.message, 'message', contains('太大')),
+            .having((error) => error.message, 'message', '太大了'),
       ),
     );
+    expect(File(target).existsSync(), isFalse);
 
-    await limited.writeBytes('book_ok.epub', Uint8List(8));
-    expect(await limited.readBytes('book_ok.epub'), hasLength(8));
+    await store().upload('book_ok.epub', file('ok.epub', Uint8List(8)));
+    expect(
+      await store().download(
+        'book_ok.epub',
+        target,
+        maxBytes: 8,
+        tooLarge: '太大了',
+      ),
+      isTrue,
+    );
+    expect(File(target).lengthSync(), 8);
+  });
+
+  test('a book file over the limit while streaming stops the download and '
+      'leaves nothing behind', () async {
+    final streamServer = _StreamingServer(
+      chunks: [Uint8List(10), Uint8List(10)],
+    );
+    final target = '${dir.path}/got.epub';
+    await expectLater(
+      WebDavSyncStore(
+        url: 'https://dav.example.com/dav',
+        user: 'me',
+        password: 'pw',
+        dio: Dio()..httpClientAdapter = streamServer,
+      ).download('book.epub', target, maxBytes: 16, tooLarge: '太大了'),
+      throwsA(isA<SyncStoreException>()),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(streamServer.canceled, isTrue);
+    expect(File(target).existsSync(), isFalse);
+  });
+
+  test('cancelling a download drops the connection and leaves nothing '
+      'behind', () async {
+    final streamServer = _StreamingServer(chunks: [Uint8List(10)]);
+    final target = '${dir.path}/got.epub';
+    final cancel = Completer<void>();
+    final download =
+        WebDavSyncStore(
+          url: 'https://dav.example.com/dav',
+          user: 'me',
+          password: 'pw',
+          dio: Dio()..httpClientAdapter = streamServer,
+        ).download(
+          'book.epub',
+          target,
+          maxBytes: 1 << 20,
+          tooLarge: '太大了',
+          cancel: cancel.future,
+        );
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    cancel.complete();
+
+    await expectLater(download, throwsA(isA<SyncCancelled>()));
+    expect(streamServer.canceled, isTrue);
+    expect(File(target).existsSync(), isFalse);
+  });
+
+  test('cancelling an upload drops the connection', () async {
+    final stalling = _StallingUpload();
+    final cancel = Completer<void>();
+    final upload =
+        WebDavSyncStore(
+          url: 'https://dav.example.com/dav',
+          user: 'me',
+          password: 'pw',
+          dio: Dio()..httpClientAdapter = stalling,
+        ).upload(
+          'book.epub',
+          file('big.epub', Uint8List(1 << 20)),
+          cancel: cancel.future,
+        );
+    await stalling.started.future;
+    cancel.complete();
+
+    await expectLater(upload, throwsA(isA<SyncCancelled>()));
+    expect(stalling.canceled, isTrue);
+    expect(stalling.received, lessThan(1 << 20));
+  });
+
+  test('原檔傳輸等伺服器回應標頭給 10 分鐘，下載內文超過閒置上限就斷線不留檔', () async {
+    await store().upload('book_x.epub', file('x.epub', Uint8List(8)));
+    expect(server.receiveTimeouts.last, syncTransferResponseTimeout);
+
+    server.receiveTimeouts.clear();
+    final okTarget = '${dir.path}/ok.epub';
+    expect(
+      await store().download(
+        'book_x.epub',
+        okTarget,
+        maxBytes: 1 << 20,
+        tooLarge: '太大了',
+      ),
+      isTrue,
+    );
+    expect(server.receiveTimeouts.single, syncTransferResponseTimeout);
+
+    final streamServer = _StreamingServer(chunks: [Uint8List(10)]);
+    final stalledTarget = '${dir.path}/stalled.epub';
+    await expectLater(
+      WebDavSyncStore(
+        url: 'https://dav.example.com/dav',
+        user: 'me',
+        password: 'pw',
+        dio: Dio()..httpClientAdapter = streamServer,
+        transferIdle: const Duration(milliseconds: 50),
+      ).download(
+        'book_x.epub',
+        stalledTarget,
+        maxBytes: 1 << 20,
+        tooLarge: '太大了',
+      ),
+      throwsA(
+        isA<SyncStoreException>().having(
+          (e) => e.message,
+          'message',
+          '連線逾時，稍後再試',
+        ),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(streamServer.canceled, isTrue);
+    expect(File(stalledTarget).existsSync(), isFalse);
   });
 
   test('the version can be asked without downloading the file', () async {
@@ -297,16 +473,37 @@ void main() {
     ]);
   });
 
-  test('a book file is written, read back byte for byte and deleted', () async {
-    final bytes = Uint8List.fromList([0, 255, 31, 139, 8, 0]);
-    expect(await store().readBytes('book_x.epub'), isNull);
+  test('a book file is uploaded from a file, downloaded byte for byte and '
+      'deleted', () async {
+    final bytes = Uint8List.fromList([
+      0,
+      255,
+      31,
+      139,
+      8,
+      0,
+      for (var i = 0; i < 300000; i++) i & 0xFF,
+    ]);
+    final target = '${dir.path}/got.epub';
+    Future<bool> download() => store().download(
+      'book_x.epub',
+      target,
+      maxBytes: 1 << 20,
+      tooLarge: '太大了',
+    );
+    expect(await download(), isFalse);
+    expect(File(target).existsSync(), isFalse);
 
-    await store().writeBytes('book_x.epub', bytes);
-    expect(await store().readBytes('book_x.epub'), bytes);
+    // 第一次 PUT 時資料夾還沒建（409），建好再送一次：第二次也要從頭送整個檔。
+    await store().upload('book_x.epub', file('x.epub', bytes));
     expect(server.log.where((line) => line.startsWith('MKCOL')), hasLength(1));
+    expect(server.putLengths, ['${bytes.length}', '${bytes.length}']);
+    expect(await download(), isTrue);
+    expect(File(target).readAsBytesSync(), bytes);
 
     await store().delete('book_x.epub');
-    expect(await store().readBytes('book_x.epub'), isNull);
+    File(target).deleteSync();
+    expect(await download(), isFalse);
     // 本來就沒有也正常結束。
     await store().delete('book_x.epub');
   });
@@ -366,7 +563,12 @@ void main() {
     for (final status in [429, 503]) {
       server.failWith = status;
       await expectLater(
-        store().readBytes('book_x.epub'),
+        store().download(
+          'book_x.epub',
+          '${dir.path}/got.epub',
+          maxBytes: 1 << 20,
+          tooLarge: '太大了',
+        ),
         throwsA(
           isA<SyncStoreException>().having(
             (e) => e.wholeSpace,

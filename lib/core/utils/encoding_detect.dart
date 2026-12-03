@@ -44,18 +44,24 @@ class EncodingDetect {
     ).firstMatch(contentType)?.group(1);
   }
 
-  /// 使用已知編碼解碼完整檔案或不含 BOM 的章節切片。
-  static String decodeWithCharset(List<int> bytes, String charset) {
+  /// 使用已知編碼解碼完整檔案或不含 BOM 的章節切片。開頭是這個編碼的 BOM
+  /// 時跳過；[stripBom] 為 false 時照常解成 U+FEFF（一塊一塊解同一個檔時，
+  /// 第二塊以後開頭的 BOM 位元組是正文裡的字）。
+  static String decodeWithCharset(
+    List<int> bytes,
+    String charset, {
+    bool stripBom = true,
+  }) {
     if (bytes.isEmpty) return '';
     final data = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
     final normalized = charset.trim().toUpperCase().replaceAll('_', '-');
 
     try {
       if (normalized == 'UTF-16LE' || normalized == 'UTF16LE') {
-        return _decodeUtf16(data, Endian.little);
+        return _decodeUtf16(data, Endian.little, stripBom: stripBom);
       }
       if (normalized == 'UTF-16BE' || normalized == 'UTF16BE') {
-        return _decodeUtf16(data, Endian.big);
+        return _decodeUtf16(data, Endian.big, stripBom: stripBom);
       }
       if (normalized == 'UTF-16' ||
           normalized == 'UTF16' ||
@@ -64,6 +70,7 @@ class EncodingDetect {
         return _decodeUtf16(
           data,
           _hasUtf16LeBom(data) ? Endian.little : Endian.big,
+          stripBom: stripBom,
         );
       }
       if (normalized == 'GB18030') return Gb18030.decode(data);
@@ -71,6 +78,19 @@ class EncodingDetect {
         return decodeGbk(data);
       }
       if (Big5.names.contains(normalized)) return Big5.decode(data);
+      if (!stripBom) {
+        // Dart 的 UTF-8 解碼器自己會吃掉開頭的一個 BOM：先數出開頭有幾個，
+        // 照字留著。
+        var boms = 0;
+        while (_hasUtf8Bom(Uint8List.sublistView(data, boms * 3))) {
+          boms++;
+        }
+        final rest = utf8.decode(
+          Uint8List.sublistView(data, boms * 3),
+          allowMalformed: true,
+        );
+        return boms == 0 ? rest : '${'﻿' * boms}$rest';
+      }
       final offset = _hasUtf8Bom(data) ? 3 : 0;
       return utf8.decode(data.sublist(offset), allowMalformed: true);
     } catch (_) {
@@ -239,10 +259,16 @@ class EncodingDetect {
     return _IcuGuess(bytes).best();
   }
 
-  static String _decodeUtf16(Uint8List bytes, Endian endian) {
+  static String _decodeUtf16(
+    Uint8List bytes,
+    Endian endian, {
+    required bool stripBom,
+  }) {
     var offset = 0;
-    if ((endian == Endian.little && _hasUtf16LeBom(bytes)) ||
-        (endian == Endian.big && _hasUtf16BeBom(bytes))) {
+    final hasBom = endian == Endian.little
+        ? _hasUtf16LeBom(bytes)
+        : _hasUtf16BeBom(bytes);
+    if (stripBom && hasBom) {
       offset = 2;
     }
     final codeUnits = <int>[];

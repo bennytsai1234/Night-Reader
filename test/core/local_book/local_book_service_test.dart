@@ -1149,12 +1149,44 @@ void main() {
 
   group('原檔大小上限', () {
     late int? previous;
+    late int? previousWhole;
 
     setUp(() {
       previous = TxtParser.debugMaxFileBytes;
+      previousWhole = LocalBookService.debugMaxWholeFileBytes;
     });
     tearDown(() {
       TxtParser.debugMaxFileBytes = previous;
+      LocalBookService.debugMaxWholeFileBytes = previousWhole;
+    });
+
+    test('EPUB 照整個讀進來的上限擋，同樣大小的 TXT 照常匯入', () async {
+      LocalBookService.debugMaxWholeFileBytes = 1024;
+      final epub = await pick('太大.epub', '字' * 2000);
+
+      await expectLater(
+        LocalBookService().addToShelf(
+          epub,
+          bookDao: bookDao,
+          chapterDao: chapterDao,
+        ),
+        throwsA(
+          isA<ResourceLimitException>().having(
+            (error) => error.message,
+            'message',
+            contains('太大'),
+          ),
+        ),
+      );
+      expect(await bookDao.getInBookshelf(), isEmpty);
+
+      final txt = await pick('一樣大.txt', '第一章 開始\n${'字' * 2000}');
+      final book = await LocalBookService().addToShelf(
+        txt,
+        bookDao: bookDao,
+        chapterDao: chapterDao,
+      );
+      expect(book, isNotNull);
     });
 
     test('超過上限的 TXT 匯入失敗、書架不多一本，也不留複本', () async {

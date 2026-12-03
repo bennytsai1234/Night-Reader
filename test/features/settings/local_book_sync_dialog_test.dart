@@ -57,9 +57,9 @@ class _Store with SyncStoreBlobs implements SyncStore {
   }) async => files[name] = content;
 
   @override
-  Future<void> writeBytes(String name, Uint8List bytes) async {
+  Future<void> upload(String name, String path, {Future<void>? cancel}) async {
     await gate.future;
-    await super.writeBytes(name, bytes);
+    await super.upload(name, path, cancel: cancel);
   }
 }
 
@@ -163,7 +163,7 @@ void main() {
     expect(find.text('同步本地書中'), findsOneWidget, reason: '按返回關不掉');
 
     store.gate.complete();
-    await settle(tester);
+    await settleUntilDone(tester);
     expect(find.text('同步本地書中'), findsNothing);
     expect(find.text('本地書同步完成'), findsOneWidget);
     expect(store.blobs.keys, [
@@ -189,7 +189,7 @@ void main() {
     await settle(tester);
 
     store.gate.complete();
-    await settle(tester);
+    await settleUntilDone(tester);
     expect(find.text('上面的頁'), findsOneWidget);
     expect(find.text('同步本地書中', skipOffstage: false), findsNothing);
   });
@@ -204,10 +204,31 @@ void main() {
 /// 比對中的進度條一直在跑，等不到畫面靜止：讓檔案讀寫跑完，再推過對話框的
 /// 進出場動畫。
 Future<void> settle(WidgetTester tester) async {
+  await tester.pump();
+  final comparing = find.text('比對中…', skipOffstage: false);
+  for (var i = 0; i < 40 && comparing.evaluate().isNotEmpty; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 5)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+  }
   for (var i = 0; i < 4; i++) {
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(milliseconds: 20)),
     );
     await tester.pump(const Duration(milliseconds: 400));
   }
+}
+
+/// 上傳時先把 TXT 壓縮成暫存檔：每讀寫一段檔案都要讓真的時間跑一下、再推
+/// 一次畫面，一兩 MB 的檔要推好幾十輪。推到進度框收起來為止。
+Future<void> settleUntilDone(WidgetTester tester) async {
+  final progress = find.text('同步本地書中', skipOffstage: false);
+  for (var i = 0; i < 200 && progress.evaluate().isNotEmpty; i++) {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 5)),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+  await settle(tester);
 }

@@ -107,7 +107,9 @@ T _withArchive<T>(
 ) {
   BoundedZipArchive? archive;
   try {
-    archive = BoundedZipArchive.open(path, limits: limits)
+    // 先接住再檢查：檢查沒過時 finally 才關得到檔。
+    archive = BoundedZipArchive.open(path, limits: limits);
+    archive
       ..checkExpansion()
       ..checkDeclaredSize();
     return action(_Archive(archive));
