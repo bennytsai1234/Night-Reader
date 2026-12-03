@@ -98,14 +98,23 @@ final class JsRunWatch {
 
 /// 這個 isolate 裡跑的 JS 的截止時間：過了之後，正在跑的 QuickJS 在下一個
 /// 檢查點丟出不能被接住的錯誤、回到 Dart（同 [JsInterruptFlag]），之後的
-/// evaluate 直接失敗，到 [clear] 為止。停不下正在跑的 JS 的平台
-/// （[JsInterruptFlag.supported] 為 false）只擋得住之後的 evaluate。
+/// evaluate 直接失敗，到 [clear] 為止。iOS 的 JavaScriptCore 用系統的執行
+/// 時限（[JscExecutionTimeLimit]）：時限到就無條件停下正在跑的 JS；函式庫
+/// 沒有那個私有符號時（[JscExecutionTimeLimit.supported] 為 false），只擋得住
+/// 之後的 evaluate，正在跑的 JS 照舊由看門狗換掉整條書源 isolate。
 abstract final class JsDeadline {
-  /// 從現在起再過 [remaining] 就停。
-  static void set(Duration remaining) => jsInterruptDeadline =
-      jsClock.elapsedMicroseconds + remaining.inMicroseconds;
+  /// 從現在起再過 [remaining] 就停。JavaScriptCore 的時限也是這個 isolate
+  /// 裡全部活著的執行環境一起設。
+  static void set(Duration remaining) {
+    jsInterruptDeadline =
+        jsClock.elapsedMicroseconds + remaining.inMicroseconds;
+    JscExecutionTimeLimit.apply(remaining);
+  }
 
-  static void clear() => jsInterruptDeadline = null;
+  static void clear() {
+    jsInterruptDeadline = null;
+    JscExecutionTimeLimit.apply(null);
+  }
 
   static bool get passed {
     final deadline = jsInterruptDeadline;

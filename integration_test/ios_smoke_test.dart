@@ -7,14 +7,22 @@
 //
 //   flutter test integration_test/ios_smoke_test.dart -d <模擬器>
 import 'dart:io';
+import 'dart:isolate';
 
+import 'package:dio/dio.dart' show CancelToken;
 // ignore: implementation_imports
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_js/flutter_js.dart' show JscExecutionTimeLimit;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:night_reader/core/diagnostics/crash_handler.dart';
+import 'package:night_reader/core/engine/js/js_engine.dart';
+import 'package:night_reader/core/engine/js/rule_js_budget.dart';
+import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/settings/reading_settings_page.dart';
@@ -23,6 +31,9 @@ import 'package:path/path.dart' as p;
 
 /// 書名用簡繁同形的字：介面跟著系統語言轉簡體時也找得到。
 const _bookName = '山中月';
+
+/// 時間上限的測試固定送到同一條書源 isolate。
+const _sourceIsolateAffinity = 'https://jsc-time-limit.test';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
@@ -51,7 +62,115 @@ void main() {
     final logs = await CrashHandler.readLogs();
     expect(logs, isEmpty, reason: '走完一遍留下了崩潰日誌：\n${logs.join('\n')}');
   });
+
+  // 只有 iOS 才有 JavaScriptCore：規則 JS 跑太久由 JSC 自己的執行時限停下，
+  // 和 Android 的 QuickJS 一樣以 [RuleJsResourceLimitException] 失敗，不必等
+  // 看門狗換掉整條書源 isolate。
+  testWidgets('JavaScriptCore 停得下無窮迴圈，同一個書源 isolate 接著跑', (tester) async {
+    expect(
+      JscExecutionTimeLimit.supported,
+      isTrue,
+      reason: 'JavaScriptCore 沒有匯出時限的私有函式，規則會退回看門狗',
+    );
+    expect(
+      SourceIsolate.enabled,
+      isTrue,
+      reason: '第一個測試要先把 App 與書源 isolate 開好',
+    );
+
+    // 先叫醒一條 worker：冷啟動要載入繁簡字典，可能比 2 秒的時限久。
+    await SourceIsolate.run((_) async => 0, affinity: _sourceIsolateAffinity);
+
+    // 時限是主 isolate 設的，書源 isolate 讀不到這個靜態值，靠
+    // [RuleJsBudget.limitStage] 帶進去。
+    final stoppedOn = ReceivePort();
+    addTearDown(stoppedOn.close);
+    final elapsed = Stopwatch()..start();
+    await expectLater(
+      RuleJsBudget.limitStage(
+        const Duration(seconds: 2),
+        () => SourceIsolate.run(
+          _runInfiniteLoopAndReport(stoppedOn.sendPort),
+          affinity: _sourceIsolateAffinity,
+        ),
+      ),
+      throwsA(
+        isA<RuleJsResourceLimitException>().having(
+          (error) => error.limit,
+          'limit',
+          RuleJsLimit.time,
+        ),
+      ),
+    );
+    elapsed.stop();
+
+    // 跑迴圈的書源 isolate 沒有被看門狗換掉，同一條接著跑下一條規則。
+    final ranOn = await stoppedOn.first as int;
+    final next = await SourceIsolate.run(
+      _runNextRule,
+      affinity: _sourceIsolateAffinity,
+    );
+    expect(next[0], ranOn);
+    expect(next[1], 2);
+    // 規則自己丟出的錯誤照一般錯誤失敗，不會被當成時限。
+    expect(next[2], 'RuleJsException');
+    expect(
+      elapsed.elapsed,
+      lessThan(const Duration(seconds: 20)),
+      reason: '遠短於看門狗的 30 + 10 秒，這次等了 ${elapsed.elapsed}',
+    );
+  });
 }
+
+/// 在書源 isolate 裡跑一條無窮迴圈：被 JavaScriptCore 的執行時限停下時，把
+/// 這條 isolate 的編號傳回 [stoppedOn]，再讓 [RuleJsBudget.limitStage] 以
+/// 執行太久失敗。寫成頂層函式，理由同 [SourceIsolate.run]：只捕捉可以送過去
+/// 的資料。
+Future<List<Object?>> Function(CancelToken) _runInfiniteLoopAndReport(
+  SendPort stoppedOn,
+) => (cancelToken) async {
+  final engine = _diagnosticEngine();
+  try {
+    try {
+      engine.evaluate('while (true) {}');
+    } on RuleJsResourceLimitException {
+      stoppedOn.send(Isolate.current.controlPort.hashCode);
+    }
+  } finally {
+    engine.dispose();
+  }
+  return const [];
+};
+
+/// 在書源 isolate 裡跑一條普通的規則、一條自己丟錯的規則，再跑一條普通的
+/// 規則；連同這條 isolate 的編號一起傳回。自己丟錯的照一般規則錯誤處理，
+/// 不是被時限停下，同一個執行環境接著用。
+Future<List<Object?>> _runNextRule(CancelToken cancelToken) async {
+  final engine = _diagnosticEngine();
+  try {
+    String thrown;
+    try {
+      engine.evaluate('throw new Error("x")');
+      thrown = '沒有丟出';
+    } on RuleJsException catch (error) {
+      thrown = '${error.runtimeType}';
+    }
+    return [
+      Isolate.current.controlPort.hashCode,
+      engine.evaluate('1 + 1'),
+      thrown,
+    ];
+  } finally {
+    engine.dispose();
+  }
+}
+
+JsEngine _diagnosticEngine() => JsEngine(
+  source: BookSource(
+    bookSourceUrl: _sourceIsolateAffinity,
+    bookSourceName: '時限',
+  ),
+);
 
 Future<void> _walkThrough(WidgetTester tester) async {
   // 1. 進書架：新裝的夜讀沒有書源，空書架上有「加入本地書籍」。進場播完才點得到。

@@ -9,6 +9,7 @@ import 'package:flutter_js/javascript_runtime.dart';
 import 'package:flutter_js/javascriptcore/binding/js_object_ref.dart'
     as jsObject;
 import 'package:flutter_js/javascriptcore/flutter_jscore.dart';
+import 'package:flutter_js/javascriptcore/jsc_execution_time_limit.dart';
 import 'package:flutter_js/javascriptcore/jscore_bindings.dart';
 import 'package:flutter_js/js_eval_result.dart';
 
@@ -17,6 +18,19 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
   late Pointer _globalContext;
   late JSContext context;
   late Pointer _globalObject;
+
+  /// 這個執行環境被執行時限停下過（[JsEvalResult.isTimeLimit]）：JS 全域停在
+  /// 半路，不再執行；下次執行前由引擎丟掉重建。
+  bool _terminated = false;
+
+  bool _disposed = false;
+
+  static final JsEvalResult _timeLimitResult = JsEvalResult(
+    'ERROR: script execution time limit exceeded',
+    nullptr,
+    isError: true,
+    isTimeLimit: true,
+  );
 
   @override
   int executePendingJob() {
@@ -31,6 +45,7 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
     _contextGroup = jSContextGroupCreate();
     _globalContext = jSGlobalContextCreateInGroup(_contextGroup, nullptr);
     _globalObject = jSContextGetGlobalObject(_globalContext);
+    JscExecutionTimeLimit.register(_contextGroup);
 
     context = JSContext(_globalContext);
 
@@ -62,6 +77,14 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
 
   @override
   JsEvalResult evaluate(String js, {String? sourceUrl}) {
+    // 被時限停下過：JS 全域停在半路，這個執行環境不再跑；下次執行前由引擎
+    // 丟掉重建（JsEngine 看到上限就重建）。
+    if (_terminated) return _timeLimitResult;
+
+    // 每段 script 進 VM 前照剩下的時間重設：JavaScriptCore 的看門狗每次進
+    // VM 都重新起算。
+    JscExecutionTimeLimit.arm(_contextGroup);
+
     Pointer<Utf8> scriptCString = js.toNativeUtf8();
     Pointer<Utf8>? sourceUrlCString = sourceUrl?.toNativeUtf8();
 
@@ -80,9 +103,37 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
       calloc.free(sourceUrlCString as Pointer<NativeType>);
     }
 
-    String result;
+    // JSEvaluateScript 有例外時回 NULL；不能把 NULL 交給 _getJsValue（會原生
+    // 當掉）。時限到時 JSC 丟的是不能接住的終止例外（`TerminationError`
+    // 符號），規則自己丟出的錯誤是 Error 物件或字串這些值。讀例外內容前
+    // 先清掉時限，讀完照剩下的時間裝回去。
+    final JSValue exceptionValue = exception.getValue(context);
+    if (jsValueRef == nullptr) {
+      final remaining = JscExecutionTimeLimit.remaining;
+      JscExecutionTimeLimit.apply(null);
+      if (exceptionValue.isSymbol) {
+        // 時限一到，這個 isolate 裡活著的執行環境都清掉，之後由引擎重建。
+        _terminated = true;
+        return _timeLimitResult;
+      }
+      // 規則自己的錯誤：巢狀規則可能接住它，外層照跑，時限要裝回去。
+      if (remaining != null) JscExecutionTimeLimit.apply(remaining);
+      if (exceptionValue.isObject) {
+        final error = exceptionValue.toObject();
+        return JsEvalResult(
+          'ERROR: ${error.getProperty("message").string} \n  at ${error.getProperty("stack").string}',
+          error.pointer,
+          isError: true,
+        );
+      }
+      return JsEvalResult(
+        'ERROR: ${_getJsValue(exceptionValue.pointer)}',
+        exceptionValue.pointer,
+        isError: true,
+      );
+    }
 
-    JSValue exceptionValue = exception.getValue(context);
+    String result;
     bool isPromise = false;
     if (exceptionValue.isObject) {
       result =
@@ -106,6 +157,10 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
 
   @override
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    // 先從活著的集合移除再釋放：不對已釋放的 context group 設時限。
+    JscExecutionTimeLimit.unregister(_contextGroup);
     _byGlobalContext.remove(_globalContext.address);
     JavascriptRuntime.channelFunctionsRegistered.remove(getEngineInstanceId());
     jSGlobalContextRelease(_globalContext);
@@ -183,6 +238,8 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
   }
 
   String _getJsValue(Pointer jsValueRef) {
+    // NULL 是例外（JSEvaluateScript 有例外時回 NULL），交給這裡讀會原生當掉。
+    if (jsValueRef == nullptr) return 'undefined';
     if (jSValueIsNull(_globalContext, jsValueRef) == 1) {
       return 'null';
     } else if (jSValueIsUndefined(_globalContext, jsValueRef) == 1) {
@@ -190,6 +247,7 @@ class JavascriptCoreRuntime extends JavascriptRuntime {
     }
     var resultJsString =
         jSValueToStringCopy(_globalContext, jsValueRef, nullptr);
+    if (resultJsString == nullptr) return 'undefined';
     var resultCString = jSStringGetCharactersPtr(resultJsString);
     int resultCStringLength = jSStringGetLength(resultJsString);
     if (resultCString == nullptr) {

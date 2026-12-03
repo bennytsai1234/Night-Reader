@@ -456,7 +456,7 @@ packages:
       path: "third_party/flutter_js"
       relative: true
     source: path
-    version: "0.8.7+nightreader.10"
+    version: "0.8.7+nightreader.11"
   flutter_launcher_icons:
     dependency: "direct dev"
     description:
