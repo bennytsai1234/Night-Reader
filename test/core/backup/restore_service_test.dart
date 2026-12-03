@@ -91,6 +91,14 @@ void main() {
     return file;
   }
 
+  Future<void> until(bool Function() condition) async {
+    for (var i = 0; i < 500; i += 1) {
+      if (condition()) return;
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    fail('等不到條件成立');
+  }
+
   // 書源網址不是 `http://` 這類寫法時，書源變數要靠這份備份裡的書源認出；
   // ZIP 裡登入資料排在書源前面也一樣（ADR 0089）。
   test("a source's variables come back even when the login data is listed "
@@ -1335,5 +1343,229 @@ void main() {
         isNotNull,
       );
     });
+  });
+
+  test('項目放在子資料夾裡時照它的檔名還原', () async {
+    const origin = 'https://folder.example';
+    final zip = await writeZip('folder.zip', {
+      'backup/manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'backup/bookSource.json': jsonEncode([
+        {'bookSourceUrl': origin, 'bookSourceName': '子資料夾'},
+      ]),
+      'backup/bookshelf.json': jsonEncode([
+        {
+          'bookUrl': '$origin/b',
+          'origin': origin,
+          'name': '資料夾書',
+          'author': '某人',
+          'isInBookshelf': true,
+        },
+      ]),
+    });
+    addTearDown(() async {
+      await BookDao(db).deleteByUrl('$origin/b');
+      await BookSourceDao(db).deleteByUrl(origin);
+    });
+
+    final result = await RestoreService().restoreFromZip(zip);
+
+    expect(result.invalidArchive, isFalse);
+    expect(result.failedFiles, isEmpty);
+    expect(await BookSourceDao(db).getByUrl(origin), isNotNull);
+    expect(await BookDao(db).getByUrl('$origin/b'), isNotNull);
+  });
+
+  test('登入資料、書的檔與下載任務檔排在壓縮檔哪裡都照規則還原', () async {
+    const origin = 'https://order.example';
+    const bookUrl = '$origin/b';
+    const bookmarkId = 1790000000999;
+    final zip = await writeZip('restore-order.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      // 登入資料排最前：認出書源變數要用後面的書源（ADR 0089）。
+      'cache.json': jsonEncode([
+        {'key': 'v_${origin}_token', 'value': 't', 'deadline': 0},
+      ]),
+      // 書籤排在書的檔前面：方向要從最後的 bookshelf.json 算。
+      'bookmark.json': jsonEncode([
+        {
+          'id': bookmarkId,
+          'bookName': '順序書',
+          'bookAuthor': '某人',
+          'chapterIndex': 1,
+          'chapterTitle': '第二章',
+          'charOffset': 0,
+          'excerpt': '一句',
+        },
+      ]),
+      'bookSource.json': jsonEncode([
+        {'bookSourceUrl': origin, 'bookSourceName': '順序'},
+      ]),
+      // 下載任務排最後。
+      'downloadTask.json': jsonEncode([
+        {'bookUrl': bookUrl, 'bookName': '順序書'},
+      ]),
+      'bookshelf.json': jsonEncode([
+        {
+          'bookUrl': bookUrl,
+          'origin': origin,
+          'name': '順序書',
+          'author': '某人',
+          'isInBookshelf': true,
+          'readConfig': {'reverseToc': true},
+        },
+      ]),
+    });
+    addTearDown(() async {
+      await BookDao(db).deleteByUrl(bookUrl);
+      await BookSourceDao(db).deleteByUrl(origin);
+      await BookmarkDao(db).deleteByIds([bookmarkId]);
+      await DownloadDao(db).deleteByUrl(bookUrl);
+      await CacheDao(db)
+          .deleteKey(SourceCacheKeys.protect('v_${origin}_token'));
+      DownloadService().tasks.removeWhere((task) => task.bookUrl == bookUrl);
+    });
+
+    final result = await RestoreService().restoreFromZip(zip);
+
+    expect(result.failedFiles, isEmpty);
+    expect(
+      (await CacheDao(db).get(SourceCacheKeys.protect('v_${origin}_token')))
+          ?.value,
+      't',
+    );
+    final bookmark = (await BookmarkDao(
+      db,
+    ).getAll()).singleWhere((mark) => mark.id == bookmarkId);
+    expect(bookmark.tocReversed, isTrue, reason: '方向要從最後的書的檔算');
+    expect(await BookDao(db).getByUrl(bookUrl), isNotNull);
+    expect(
+      (await DownloadDao(db).getAll()).map((task) => task.bookUrl),
+      contains(bookUrl),
+    );
+  });
+
+  test('下載任務檔先讀時讀不懂，不會擋下其他資料，正式還原到它才記失敗', () async {
+    const origin = 'https://broken-download.example';
+    final zip = await writeZip('broken-download.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'downloadTask.json': '[{',
+      'bookSource.json': jsonEncode([
+        {'bookSourceUrl': origin, 'bookSourceName': '壞任務'},
+      ]),
+    });
+    addTearDown(() => BookSourceDao(db).deleteByUrl(origin));
+
+    final result = await RestoreService().restoreFromZip(zip);
+
+    expect(result.failedFiles, ['downloadTask.json']);
+    expect(result.restoredAny, isTrue);
+    expect(await BookSourceDao(db).getByUrl(origin), isNotNull);
+  });
+
+  test('書的檔先讀時讀不懂，只有它失敗，書籤與書源照樣還原', () async {
+    const origin = 'https://broken-books.example';
+    const bookmarkId = 1790000000444;
+    final zip = await writeZip('broken-books.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'bookSource.json': jsonEncode([
+        {'bookSourceUrl': origin, 'bookSourceName': '壞書檔'},
+      ]),
+      'bookmark.json': jsonEncode([
+        {
+          'id': bookmarkId,
+          'bookName': '沒有書的書籤',
+          'chapterIndex': 0,
+          'chapterTitle': '第一章',
+          'excerpt': '一句',
+        },
+      ]),
+      'bookshelf.json': '[{',
+    });
+    addTearDown(() async {
+      await BookSourceDao(db).deleteByUrl(origin);
+      await BookmarkDao(db).deleteByIds([bookmarkId]);
+    });
+
+    final result = await RestoreService().restoreFromZip(zip);
+
+    expect(result.failedFiles, ['bookshelf.json']);
+    expect(await BookSourceDao(db).getByUrl(origin), isNotNull);
+    expect(
+      (await BookmarkDao(db).getAll()).map((mark) => mark.id),
+      contains(bookmarkId),
+    );
+  });
+
+  test('逐檔解開時整包實際解壓總量照樣一起算，表頭謊報也擋得住', () async {
+    const origin = 'https://sum.example';
+    const ruleId = 1790000000777;
+    final zip = await writeZip(
+      'per-file-total.zip',
+      {
+        'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+        'bookSources.json': jsonEncode([
+          {'bookSourceUrl': origin, 'bookSourceName': 'x' * 600},
+        ]),
+        'replaceRules.json': jsonEncode([
+          {'id': ruleId, 'name': 'y' * 600, 'pattern': '廣告', 'replacement': ''},
+        ]),
+      },
+      // 兩個檔各自的表頭都謊報很小：宣告的總量假裝沒超過，實際解開才擋。
+      patch: (bytes) => patchZipEntry(
+        patchZipEntry(bytes, 'bookSources.json', uncompressedSize: 10),
+        'replaceRules.json',
+        uncompressedSize: 10,
+      ),
+    );
+    addTearDown(() async {
+      await BookSourceDao(db).deleteByUrl(origin);
+      await ReplaceRuleDao(db).deleteById(ruleId);
+    });
+
+    final result = await RestoreService().restoreFromZip(
+      zip,
+      limits: const ArchiveLimit(maxTotalBytes: 1000, maxEntryBytes: 4096),
+    );
+
+    expect(result.invalidArchive, isFalse);
+    // 第一個檔放得下，第二個檔把整包加起來就超過了。
+    expect(result.failedFiles, ['replaceRules.json']);
+    expect(await BookSourceDao(db).getByUrl(origin), isNotNull);
+    expect(
+      (await ReplaceRuleDao(db).getAll()).map((rule) => rule.id),
+      isNot(contains(ruleId)),
+    );
+  });
+
+  test('還原途中備份檔被移走時中止，並放開先停下的下載', () async {
+    const bookUrl = 'https://gone.example/b';
+    final zip = await writeZip('gone.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'downloadTask.json': jsonEncode([
+        {'bookUrl': bookUrl, 'bookName': '途中消失'},
+      ]),
+      'bookSource.json': jsonEncode([
+        {'bookSourceUrl': 'https://gone.example', 'bookSourceName': '途中'},
+      ]),
+    });
+    final service = DownloadService();
+    service.beginTaskActivity(bookUrl);
+    addTearDown(() {
+      service.completeTaskActivity(bookUrl);
+      service.tasks.removeWhere((task) => task.bookUrl == bookUrl);
+    });
+
+    final restoring = expectLater(
+      RestoreService().restoreFromZip(zip),
+      throwsA(isA<FileSystemException>()),
+    );
+    // 下載任務檔先讀、正在下載的書先停下；這時把備份檔移走。
+    await until(() => service.isTaskRetiring(bookUrl));
+    await zip.delete();
+    service.completeTaskActivity(bookUrl);
+
+    await restoring;
+    expect(service.isTaskRetiring(bookUrl), isFalse);
+    expect(await BookSourceDao(db).getByUrl('https://gone.example'), isNull);
   });
 }
