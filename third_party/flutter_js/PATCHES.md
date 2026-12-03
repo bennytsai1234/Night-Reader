@@ -3,7 +3,7 @@
 This directory is a controlled fork of [`flutter_js` 0.8.7](https://pub.dev/packages/flutter_js/versions/0.8.7), originally published from [`abner/flutter_js`](https://github.com/abner/flutter_js).
 
 - Upstream package version: `0.8.7`
-- Local package version: `0.8.7+nightreader.10`
+- Local package version: `0.8.7+nightreader.11`
 - Upstream package archive SHA-256: `046428059ac7bef71e305dc35fc24be933b684684a43e83eab7ebd0dc407ad85`
 - License: MIT; the upstream [`LICENSE`](LICENSE) is retained unchanged.
 
@@ -178,3 +178,34 @@ Reason: a book-source rule stuck in a loop or allocating without end held a
 book-source worker, or the app's memory, indefinitely (#693). Night Reader sets
 the limits in `lib/core/engine/js/js_engine.dart` and
 `lib/core/engine/js/rule_js_budget.dart`.
+
+## Patch `nightreader.11`: JavaScriptCore rule time limit
+
+- `JSContextGroupSetExecutionTimeLimit` and
+  `JSContextGroupClearExecutionTimeLimit` from the private
+  `JSContextRefPrivate.h` are bound in `javascriptcore/binding/js_context_ref.dart`.
+  Both are optional, like QuickJS's `JS_SetMemoryLimit`: when the system library
+  does not export them, the limit is not set and the book-source worker watchdog
+  remains the only protection.
+- The terminate callback is always NULL, so JavaScriptCore stops the script
+  unconditionally at the limit and never calls into Dart from its watchdog
+  thread.
+- `JscExecutionTimeLimit` (`javascriptcore/jsc_execution_time_limit.dart`) keeps
+  the context group of every live `JavascriptCoreRuntime` in the isolate. Setting
+  the deadline applies the remaining time to all of them, clearing it removes the
+  limit, and `dispose` unregisters the group before releasing it. A zero
+  remaining time becomes 1 ms: JavaScriptCore schedules the watchdog on a
+  millisecond clock and a zero second limit is not guaranteed to fire.
+- `JavascriptCoreRuntime.evaluate` checks for the NULL result before touching the
+  value (passing NULL to `JSValueToStringCopy` crashes natively), clears the time
+  limit, and recognises JavaScriptCore's uncatchable `TerminationError` symbol.
+  That result is marked with `JsEvalResult.isTimeLimit`; rules that throw a
+  normal error keep the limit armed. Night Reader turns the marked result into
+  `RuleJsResourceLimitException(RuleJsLimit.time)` and rebuilds the runtime.
+- The time limit follows `JsDeadline`: it is set when a rule starts or resumes
+  after a wait, and cleared while the rule waits for the network or the user, so
+  a wall-clock watchdog does not fire while no script is running.
+
+Reason: on iPhone a rule with `while (true) {}` could not be interrupted
+(ADR 0087); the worker watchdog replaced the whole book-source isolate and the
+stuck isolate kept burning a CPU core until the app quit (#693).

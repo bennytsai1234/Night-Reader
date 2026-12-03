@@ -85,6 +85,45 @@ final Pointer Function(Pointer ctx) jSContextGetGroup = JscFfi.lib
     .lookup<NativeFunction<Pointer Function(Pointer)>>('JSContextGetGroup')
     .asFunction();
 
+/// Sets the script execution time limit for a context group.
+/// [group] (JSContextGroupRef) The JSContextGroup that this time limit applies to.
+/// [limit] (double) The time limit of allowed script execution time in seconds.
+/// [callback] (JSShouldTerminateCallback) Called when the limit is reached. Pass
+/// NULL to terminate the script unconditionally.
+/// [context] (void*) User data passed back to the callback.
+///
+/// 私有標頭 `JSContextRefPrivate.h`（iOS 7+）。回呼若要在別的執行緒叫回
+/// Dart，整個程序會當掉，所以夜讀一律傳 NULL，時限到就無條件停下。函式庫
+/// 沒有匯出這個符號時是 null，規則退回看門狗。
+final void Function(
+  Pointer group,
+  double limit,
+  Pointer callback,
+  Pointer context,
+)? jSContextGroupSetExecutionTimeLimit =
+    JscFfi.lib.providesSymbol('JSContextGroupSetExecutionTimeLimit')
+        ? JscFfi.lib
+            .lookup<
+                NativeFunction<
+                    Void Function(Pointer, Double, Pointer,
+                        Pointer)>>('JSContextGroupSetExecutionTimeLimit')
+            .asFunction()
+        : null;
+
+/// Clears the script execution time limit of a context group.
+/// [group] (JSContextGroupRef) The JSContextGroup whose time limit is cleared.
+///
+/// 同 [jSContextGroupSetExecutionTimeLimit]，在私有標頭裡；沒有這個符號時
+/// 用 `limit = double.infinity` 清除（JavaScriptCore 的 noTimeLimit）。
+final void Function(Pointer group)? jSContextGroupClearExecutionTimeLimit =
+    JscFfi.lib.providesSymbol('JSContextGroupClearExecutionTimeLimit')
+        ? JscFfi.lib
+            .lookup<NativeFunction<Void Function(Pointer)>>(
+              'JSContextGroupClearExecutionTimeLimit',
+            )
+            .asFunction()
+        : null;
+
 /// Gets the global context of a JavaScript execution context.
 /// [ctx] (JSContextRef) The JSContext whose global context you want to get.
 /// [@result] (JSGlobalContextRef) ctx's global context.
