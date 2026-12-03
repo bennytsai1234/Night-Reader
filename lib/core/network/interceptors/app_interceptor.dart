@@ -5,6 +5,7 @@ import 'package:night_reader/core/network/redirects.dart';
 import 'package:night_reader/core/network/request_log.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/network/network_service.dart';
+import 'package:night_reader/core/network/response_limits.dart';
 
 /// AppInterceptor - 全域網路攔截器 (對標 Android HttpHelper.kt 內建攔截器)
 class AppInterceptor extends Interceptor {
@@ -209,6 +210,22 @@ class AppInterceptor extends Interceptor {
             .map((item) => item.toString())
             .toList();
     redirectChain.add(resolvedUri.toString());
+
+    // 舊回應是串流時（`ResponseType.stream`）先放掉：轉址後沒有人會讀它，
+    // 留著一條連線佔到逾時。dio 包在外面那層串流的取消傳不到底下的連線，
+    // 用 adapter 在 `extra` 放的函式直接取消。
+    if (response.data case final ResponseBody body) {
+      final cancel = body.extra[ResponseLimits.streamCancelKey];
+      if (cancel is void Function()) {
+        cancel();
+      } else {
+        try {
+          await body.stream.listen(null).cancel();
+        } catch (_) {
+          // 本來就斷了。
+        }
+      }
+    }
 
     final redirectedExtra = Map<String, dynamic>.from(request.extra)
       ..[manualRedirectCountKey] = redirectCount + 1

@@ -1,5 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show TlsException;
+import 'dart:io' show File, FileSystemException, TlsException;
 
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
@@ -82,10 +83,12 @@ class AnalyzeUrl {
   String? webJs;
   int webViewDelayTime = 0;
 
-  /// 這個請求的文字與位元組回應上限（#693）：建立時照當下的設定，跟著
-  /// 請求送到網路 isolate（那裡不一定讀得到同一份設定）。
+  /// 這個請求的文字、位元組與下載檔回應上限（#693）：建立時照當下的設定，
+  /// 跟著請求送到網路 isolate（那裡不一定讀得到同一份設定）。下載檔邊收邊
+  /// 寫，不整份留在記憶體，上限比位元組大（`java.downloadFile`）。
   final ResponseLimit textLimit = ResponseLimits.text;
   final ResponseLimit byteLimit = ResponseLimits.bytes;
+  final ResponseLimit fileLimit = ResponseLimits.file;
 
   /// 書源標頭裡的代理（Legado `AnalyzeUrl.proxy`），請求照它連
   /// （[SourceProxyAdapter]）。
@@ -674,11 +677,16 @@ class AnalyzeUrl {
 
   /// `data:` 網址裡的位元組；不是 `data:` 網址時是 null。
   Uint8List? _dataUriBytes() {
-    if (!_urlNoQuery.startsWith('data:')) return null;
-    final match = _dataUri.firstMatch(_urlNoQuery);
-    if (match == null) return null;
+    final payload = _dataUriPayload();
+    if (payload == null) return null;
     // Legado `Base64.decode(…, Base64.DEFAULT)`。
-    return EncodeUtilsBase64.decodeAndroid(match.group(1)!);
+    return EncodeUtilsBase64.decodeAndroid(payload);
+  }
+
+  /// `data:` 網址裡還沒解碼的 base64；不是 `data:` 網址時是 null。
+  String? _dataUriPayload() {
+    if (!_urlNoQuery.startsWith('data:')) return null;
+    return _dataUri.firstMatch(_urlNoQuery)?.group(1);
   }
 
   /// 抓網頁，傳回內文（Legado `getStrResponseAwait`）。
@@ -855,6 +863,247 @@ class AnalyzeUrl {
     }, cancelToken: cancelToken);
   }
 
+  /// 抓回應並邊收邊寫進 [file]（`java.downloadFile`）：走 [getByteArray] 一樣的
+  /// 請求管線（Cookie、代理、限流、`retry`），但用 [ResponseType.stream] 邊收
+  /// 邊寫，不整份留在記憶體，大小照 [fileLimit]（ADR 0094）。
+  ///
+  /// 先寫同資料夾的暫存檔，收完才改名成 [file]：中途失敗、超過上限或被取消
+  /// 時，原本的 [file] 不動。非 2xx 照 [getByteArray] 的寫法，`retry` 次都
+  /// 不是 2xx 時把最後一次的回應寫成檔，不丟錯。
+  Future<void> downloadToFile(File file, {CancelToken? cancelToken}) async {
+    cancelToken ??= currentSourceCancelToken;
+    final payload = _dataUriPayload();
+    if (payload != null) {
+      // base64 每 4 個字是 3 個位元組：解碼前先估，超過的不配置解開的內容。
+      if (payload.length ~/ 4 * 3 > fileLimit.maxBytes + 3) {
+        throw responseTooLarge(fileLimit, url: url);
+      }
+      final bytes = _dataUriBytes()!;
+      if (bytes.length > fileLimit.maxBytes) {
+        throw responseTooLarge(fileLimit, url: url);
+      }
+      return _writeThroughPart(file, (part) async {
+        await part.writeAsBytes(bytes, flush: true);
+        if (cancelToken?.cancelError case final cancelled?) throw cancelled;
+        await part.rename(file.path);
+      });
+    }
+    final limiter = ConcurrentRateLimiter(source);
+    return limiter.withLimit(() async {
+      await _mergeStoredCookie();
+      await _writeThroughPart(
+        file,
+        (part) => _sendToFile(file, part, cancelToken),
+      );
+    }, cancelToken: cancelToken);
+  }
+
+  /// 在 [file] 的資料夾開一個暫存檔交給 [write]，由它收完改名成 [file]；
+  /// 沒改名就結束（失敗、超過上限、取消）時刪掉暫存檔，原本的 [file] 不動。
+  /// 同一個網址同時下載（好幾條書源 isolate）時，暫存檔各用各的。
+  static Future<void> _writeThroughPart(
+    File file,
+    Future<void> Function(File part) write,
+  ) async {
+    await file.parent.create(recursive: true);
+    final part = File(
+      '${file.path}.${DateTime.now().microsecondsSinceEpoch}'
+      '-${_partSerial++}.part',
+    );
+    try {
+      await write(part);
+    } finally {
+      if (await part.exists()) {
+        try {
+          await part.delete();
+        } on FileSystemException {
+          // 已經刪掉了。
+        }
+      }
+    }
+  }
+
+  /// 下載的暫存檔序號：同一個 isolate 裡的兩次下載不會拿到同一個檔名。
+  static int _partSerial = 0;
+
+  /// 送出請求，成功或 `retry` 次都不是 2xx 後，把最後一次的回應放進
+  /// [target]。每次再試前刪掉上一次的暫存檔 [part]（非 2xx 的內文也先寫進去）。
+  Future<void> _sendToFile(
+    File target,
+    File part,
+    CancelToken? cancelToken,
+  ) async {
+    var ok = false;
+    for (var attempt = 0; attempt <= retry; attempt++) {
+      if (attempt > 0 && await part.exists()) await part.delete();
+      ok = await _downloadOnce(part, cancelToken);
+      if (ok) break;
+    }
+    await part.rename(target.path);
+  }
+
+  /// 送一次請求並把回應寫進 [part]，傳回是不是 2xx。連線一下就斷這類暫時的
+  /// 失敗再試兩次（同 [_sendOnce]）；非 2xx 照樣寫進去，交給 [_sendToFile]
+  /// 照 `retry` 再送。
+  Future<bool> _downloadOnce(File part, CancelToken? cancelToken) async {
+    const maxAttempts = 3;
+    for (var attempt = 1; ; attempt++) {
+      try {
+        return await _downloadStream(part, cancelToken);
+      } on DioException catch (e) {
+        if (e.type == DioExceptionType.cancel) rethrow;
+        if (attempt >= maxAttempts || !_isRetryable(e)) rethrow;
+        AppLog.d('AnalyzeUrl: 下載失敗 (${e.type}) → 第 $attempt 次重試: $url');
+        if (await part.exists()) await part.delete();
+        // 退避期間取消就不再試。
+        await Future.any<Object?>([
+          Future<void>.delayed(Duration(milliseconds: 300 * attempt * attempt)),
+          ?cancelToken?.whenCancel,
+        ]);
+        if (cancelToken?.cancelError case final cancelled?) throw cancelled;
+      }
+    }
+  }
+
+  /// 送一次請求，把回應的串流寫進 [part]；傳回是不是 2xx。
+  Future<bool> _downloadStream(File part, CancelToken? cancelToken) async {
+    final options = _requestOptions(
+      limit: fileLimit,
+      responseType: ResponseType.stream,
+    );
+    final client = HttpClient().client;
+    try {
+      final response = method == 'POST'
+          ? await client.post<ResponseBody>(
+              requestUrl,
+              data: requestBody,
+              options: options,
+              cancelToken: cancelToken,
+            )
+          : await client.get<ResponseBody>(
+              requestUrl,
+              options: options,
+              cancelToken: cancelToken,
+            );
+      final body = response.data;
+      if (body != null) {
+        await _writeResponseBody(body, part, cancelToken);
+      } else {
+        await part.writeAsBytes(const [], flush: true);
+      }
+      return _isSuccessful(response.statusCode);
+    } on DioException catch (e) {
+      // 回應太大（#693）：還原成夜讀自己的上限錯誤，不當成網路錯誤，也不再
+      // 重試（重試只會再抓一次大的）。
+      if (responseLimitOf(e) case final limit?) throw limit;
+      final response = e.response;
+      // 網站回錯誤碼：照 [getByteArray] 的寫法交給 `retry`，最後一次的回應
+      // 就是下載到的內容。
+      if (e.type == DioExceptionType.badResponse &&
+          response != null &&
+          e.error is! AppException) {
+        final body = response.data;
+        if (body is ResponseBody) {
+          await _writeResponseBody(body, part, cancelToken);
+        } else {
+          await part.writeAsBytes(const [], flush: true);
+        }
+        return false;
+      }
+      rethrow;
+    } catch (e, stackTrace) {
+      if (responseLimitOf(e) case final limit?) throw limit;
+      // 串流讀到一半斷線這類：包成 [DioException]，讓 [_downloadOnce] 照
+      // [_isRetryable] 決定要不要再試。
+      if (e is DioException) rethrow;
+      throw DioException(
+        requestOptions: RequestOptions(path: requestUrl),
+        error: e,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  static bool _isSuccessful(int? statusCode) {
+    final code = statusCode ?? 200;
+    return code >= 200 && code < 300;
+  }
+
+  /// 把 [body] 的串流寫進 [part]：邊收邊寫，每一塊寫進磁碟前先暫停收，網路
+  /// 比磁碟快時資料不堆在記憶體。取消時停下訂閱、關檔並丟出取消；暫存檔由
+  /// 呼叫端刪。
+  Future<void> _writeResponseBody(
+    ResponseBody body,
+    File part,
+    CancelToken? cancelToken,
+  ) async {
+    final sink = part.openWrite();
+    final done = Completer<void>();
+    late final StreamSubscription<Uint8List> subscription;
+    var stopped = false;
+
+    Future<void> stop() async {
+      if (stopped) return;
+      stopped = true;
+      try {
+        await subscription.cancel();
+      } catch (_) {
+        // 本來就斷了。
+      }
+      try {
+        await sink.close();
+      } catch (_) {
+        // 寫不進去也留不住這個檔。
+      }
+    }
+
+    final cancelled = cancelToken?.whenCancel.then((_) async {
+      await stop();
+      if (!done.isCompleted) done.completeError(cancelToken.cancelError!);
+    });
+    subscription = body.stream.listen(
+      (chunk) {
+        if (stopped) return;
+        sink.add(chunk);
+        subscription.pause();
+        sink.flush().then(
+          (_) {
+            if (!stopped) subscription.resume();
+          },
+          onError: (Object error, StackTrace stackTrace) async {
+            await stop();
+            if (!done.isCompleted) done.completeError(error, stackTrace);
+          },
+        );
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        unawaited(() async {
+          await stop();
+          if (!done.isCompleted) done.completeError(error, stackTrace);
+        }());
+      },
+      onDone: () {
+        unawaited(() async {
+          if (stopped) return;
+          stopped = true;
+          try {
+            await sink.close();
+          } catch (error, stackTrace) {
+            if (!done.isCompleted) done.completeError(error, stackTrace);
+            return;
+          }
+          if (!done.isCompleted) done.complete();
+        }());
+      },
+      cancelOnError: true,
+    );
+    try {
+      await done.future;
+    } finally {
+      cancelled?.ignore();
+    }
+  }
+
   /// 存著的 Cookie 併進請求（Legado `setCookie`）：書源網址的網域存的（登入
   /// 標頭、登入頁存下的在這裡，書源打別的網域時照樣帶著，Legado 的
   /// `domain`；外來插圖網址不帶，見 `sourceCookie`），再加這次請求網域存的；
@@ -909,35 +1158,45 @@ class AnalyzeUrl {
     late Response<List<int>> response;
     for (var attempt = 0; attempt <= retry; attempt++) {
       response = await _sendOnce(cancelToken, limit: limit, budget: budget);
-      final code = response.statusCode ?? 200;
-      if (code >= 200 && code < 300) break;
+      if (_isSuccessful(response.statusCode)) break;
     }
     return response;
   }
+
+  /// 書源請求的選項（位元組與串流共用）：轉址由 AppInterceptor 一跳一跳跟
+  /// （同 Legado 的 OkHttp），每一跳照它的網址載入 Cookie 罐、記進請求紀錄，
+  /// 書源給的 Cookie 跟著走；HTTP 套件自己跟時，換了網址的開頭就把 Cookie
+  /// 丟掉。
+  Options _requestOptions({
+    required ResponseLimit limit,
+    required ResponseType responseType,
+    ResponseBudget? budget,
+  }) => Options(
+    method: method,
+    headers: requestHeaders,
+    responseType: responseType,
+    followRedirects: false,
+    // 書源沒開 Cookie 罐時網站回的 Cookie 不存（同 Legado `setCookie`）。
+    extra: {
+      ...LenientCookieManager.sourceExtra(source?.enabledCookieJar == true),
+      SourceProxyAdapter.extraKey: ?proxy,
+      ...netPolicy.toExtra(),
+      ResponseLimit.extraKey: limit,
+      ResponseBudget.extraKey: ?budget,
+      if (_loginHeaders.isNotEmpty)
+        AppInterceptor.loginHeadersKey: _loginHeaders.keys.toList(),
+    },
+  );
 
   Future<Response<List<int>>> _sendOnce(
     CancelToken? cancelToken, {
     required ResponseLimit limit,
     ResponseBudget? budget,
   }) async {
-    final options = Options(
-      method: method,
-      headers: requestHeaders,
+    final options = _requestOptions(
+      limit: limit,
       responseType: ResponseType.bytes,
-      // 轉址由 AppInterceptor 一跳一跳跟（同 Legado 的 OkHttp）：每一跳照它的
-      // 網址載入 Cookie 罐、記進請求紀錄，書源給的 Cookie 跟著走。HTTP 套件
-      // 自己跟時，換了網址的開頭就把 Cookie 丟掉。
-      followRedirects: false,
-      // 書源沒開 Cookie 罐時網站回的 Cookie 不存（同 Legado `setCookie`）。
-      extra: {
-        ...LenientCookieManager.sourceExtra(source?.enabledCookieJar == true),
-        SourceProxyAdapter.extraKey: ?proxy,
-        ...netPolicy.toExtra(),
-        ResponseLimit.extraKey: limit,
-        ResponseBudget.extraKey: ?budget,
-        if (_loginHeaders.isNotEmpty)
-          AppInterceptor.loginHeadersKey: _loginHeaders.keys.toList(),
-      },
+      budget: budget,
     );
     const maxAttempts = 3;
     for (var attempt = 1; ; attempt++) {

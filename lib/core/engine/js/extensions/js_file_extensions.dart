@@ -137,8 +137,8 @@ extension JsFileExtensions on JsExtensionsBase {
     });
 
     // java.downloadFile(url)：照書源的請求（網址選項 type 當副檔名）下載到
-    // 書源的檔案資料夾，傳回相對路徑。downloadFile(十六進位, url) 是舊寫法：內容
-    // 已經在手上，只寫檔。
+    // 書源的檔案資料夾，傳回相對路徑；邊收邊寫檔，不整份留在記憶體。
+    // downloadFile(十六進位, url) 是舊寫法：內容已經在手上，只寫檔。
     onBlocking('downloadFile', (payload) {
       final args = payload as List;
       final hex = args.length > 1 ? args[0]?.toString() : null;
@@ -152,13 +152,15 @@ extension JsFileExtensions on JsExtensionsBase {
       }
       final name = '${JsEncodeUtils.md5Encode16(url)}.$type';
       final root = _cacheRoot();
-      final file = File(_inside(root, p.join(root, name)));
-      final bytes = hex == null
-          ? BlockingCall.run(responseBytes(request)) as Uint8List
-          : _hexDecode(hex);
-      file
-        ..createSync(recursive: true)
-        ..writeAsBytesSync(bytes);
+      final path = _inside(root, p.join(root, name));
+      if (hex == null) {
+        // 建資料夾、寫暫存檔與改名都在網路 isolate（[downloadToFile]）。
+        BlockingCall.run(downloadToFile(request, path));
+      } else {
+        File(path)
+          ..createSync(recursive: true)
+          ..writeAsBytesSync(_hexDecode(hex));
+      }
       return '${p.separator}$name';
     });
 
