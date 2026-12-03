@@ -41,12 +41,25 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
 import 'package:path/path.dart' as p;
 
+/// ZIP 裡的一個檔案：項目在壓縮檔裡的完整名字（可能在子資料夾裡）與只看
+/// 檔名的 [fileName]。
+typedef _BackupFile = ({String entryName, String fileName});
 typedef _DecodedFile = ({String fileName, Object? decoded, Object? error});
-typedef _DecodedBackup = ({
+
+/// 第一階段讀到的東西：目錄、manifest，以及讀 manifest 用掉的位元組。
+typedef _BackupOutline = ({
   Map<String, dynamic>? manifest,
   Object? manifestError,
   Object? archiveError,
-  List<_DecodedFile> files,
+  List<_BackupFile> files,
+  int bytesRead,
+});
+
+/// 背景 isolate 解一個檔案後交回的內容，連同整次還原現在解開了多少。
+typedef _FileRead = ({
+  _DecodedFile file,
+  int bytesRead,
+  Set<Object> countedEntries,
 });
 
 /// 一次還原的結果。單一檔案失敗時仍繼續還原其他檔案，失敗的檔名記在
@@ -95,52 +108,61 @@ class RestoreService {
     ArchiveLimit limits = ArchiveLimits.backup,
   }) async {
     final path = zipFile.path;
-    // 解壓縮與 JSON 解析在背景 isolate 做：備份含已下載的正文時有幾十 MB，
-    // 在畫面執行緒上一次解完會卡住將近半秒。
-    final backup = await Isolate.run(() => _decodeBackup(path, limits));
-    if (backup == null) {
+    // 第一階段在背景 isolate 只讀目錄與 manifest；內容等要還原那個檔案時
+    // 才逐檔解開，還原完就放掉。備份含已下載的正文時有幾十 MB，整包解完
+    // 才開始還原會讓記憶體峰值是所有檔案解開後加起來。
+    final outline = await Isolate.run(() => _readOutline(path, limits));
+    if (outline == null) {
       AppLog.w('Restore aborted: not a zip archive or empty');
       return const RestoreResult.invalid();
     }
-    if (backup.archiveError != null) {
+    if (outline.archiveError != null) {
       AppLog.e(
-        'Restore aborted: unreadable archive: ${backup.archiveError}',
-        error: backup.archiveError,
+        'Restore aborted: unreadable archive: ${outline.archiveError}',
+        error: outline.archiveError,
       );
       return const RestoreResult.invalid();
     }
-    if (backup.manifestError != null) {
+    if (outline.manifestError != null) {
       AppLog.e(
         'Restore aborted: unreadable manifest',
-        error: backup.manifestError,
+        error: outline.manifestError,
       );
     }
     // Legado 的備份沒有 manifest（`Backup.kt`），照裡面的檔名認。
     final fromLegado =
-        backup.manifest == null &&
-        backup.files.any((file) => _legadoFiles.contains(file.fileName));
-    if (!fromLegado && !_isManifestCompatible(backup.manifest)) {
+        outline.manifest == null &&
+        outline.files.any((file) => _legadoFiles.contains(file.fileName));
+    if (!fromLegado && !_isManifestCompatible(outline.manifest)) {
       AppLog.w('Restore aborted: missing or incompatible manifest');
       return const RestoreResult.invalid();
     }
 
+    // 每一檔重開一次壓縮檔只解那一檔；整次還原解開的位元組由這裡跨檔
+    // 累計，整包上限才不會因為重開壓縮檔而失效。
+    final reader = _BackupReader(path, limits, outline.bytesRead);
     // 備份裡有下載任務的書：正在下載的先停下、等它收尾，整份還原完才照
-    // 還原的資料接著（[DownloadService.holdForRestore]）。
-    final downloadBooks = {
-      for (final file in backup.files)
-        if (_downloadTaskFiles.contains(file.fileName) &&
-            file.decoded is List<dynamic>)
-          for (final item
-              in (file.decoded as List<dynamic>)
-                  .whereType<Map<String, dynamic>>())
-            if (item['bookUrl'] case final String bookUrl) bookUrl,
-    };
+    // 還原的資料接著（[DownloadService.holdForRestore]）。下載任務檔先讀
+    // 一次只為了找出書，讀不懂不擋還原：正式還原到那個檔時仍照樣記成
+    // 失敗。
+    final downloadBooks = <String>{};
+    for (final file in outline.files) {
+      if (!_downloadTaskFiles.contains(file.fileName)) continue;
+      final decoded = (await reader.read(file)).decoded;
+      if (decoded is! List<dynamic>) continue;
+      for (final item in decoded.whereType<Map<String, dynamic>>()) {
+        if (item['bookUrl'] case final String bookUrl) {
+          downloadBooks.add(bookUrl);
+        }
+      }
+    }
     final releaseDownloads = downloadBooks.isEmpty
         ? () async {}
         : await DownloadService().holdForRestore(downloadBooks);
     try {
       return await _restore(
-        backup,
+        outline,
+        reader: reader,
         fromLegado: fromLegado,
         restoreSettings: restoreSettings,
       );
@@ -155,19 +177,27 @@ class RestoreService {
   };
 
   Future<RestoreResult> _restore(
-    _DecodedBackup backup, {
+    _BackupOutline backup, {
+    required _BackupReader reader,
     required bool fromLegado,
     required bool restoreSettings,
   }) async {
     var restoredAny = false;
     final failedFiles = <String>[];
-    final tocDirections = _tocDirectionsOf(
-      backup.files,
-      fromLegado: fromLegado,
-    );
+    // 書的檔先讀一次算目錄方向：書籤與標註可能排在書的前面。真正還原到
+    // 那個檔時再讀一次，書的內容不一直留在記憶體裡。
+    final tocDirections = <(String, String), bool>{};
+    for (final file in backup.files) {
+      if (!_bookFiles.contains(file.fileName)) continue;
+      _mergeTocDirections(
+        tocDirections,
+        await reader.read(file),
+        fromLegado: fromLegado,
+      );
+    }
     // 閱讀紀錄的累計與每日秒數要一起還原，不受 ZIP 裡的檔案順序影響；
-    // 先收起來，其他檔案還原完再處理。
-    final readStatsFiles = <_DecodedFile>[];
+    // 先收起來，其他檔案還原完再讀、再一起寫。
+    final readStatsFiles = <_BackupFile>[];
     // 登入資料最後還原：認出書源變數要用這份備份裡的書源（ADR 0089），不受
     // ZIP 裡的檔案順序影響。
     final ordered = [
@@ -177,7 +207,7 @@ class RestoreService {
         if (LoginDataBackup.files.contains(file.fileName)) file,
     ];
     for (final file in ordered) {
-      final (:fileName, :decoded, :error) = file;
+      final fileName = file.fileName;
       if (_readStatsFiles.contains(fileName)) {
         readStatsFiles.add(file);
         continue;
@@ -191,7 +221,9 @@ class RestoreService {
       // 不還原設定時連讀都不讀，設定檔壞了也不算失敗。
       if (!restoreSettings && fileName == _settingsFile) continue;
       try {
-        if (error != null) throw error;
+        final decodedFile = await reader.read(file);
+        if (decodedFile.error != null) throw decodedFile.error!;
+        final decoded = decodedFile.decoded;
         if (LoginDataBackup.files.contains(fileName)) {
           if (decoded is! List<dynamic>) throw FormatException(fileName);
           final restored = await LoginDataBackup.restore(fileName, decoded);
@@ -211,6 +243,9 @@ class RestoreService {
           );
           restoredAny = restoredAny || restored;
         }
+      } on FileSystemException {
+        // 備份檔在還原途中被移走：直接中止，不讓剩下的檔案各失敗一次。
+        rethrow;
       } catch (e) {
         // 單一檔案失敗不中斷，其他檔案照樣還原，最後一起回報。
         AppLog.e('Restore failed for $fileName: $e', error: e);
@@ -242,12 +277,15 @@ class RestoreService {
         restoredAny =
             await _restoreReadingStats(
               readStatsFiles,
+              reader,
               fromDevice: backup.manifest?['syncDeviceId'] as String?,
               inMillis:
                   fromLegado ||
                   backup.manifest?[BackupService.readTimeInMillisKey] == true,
             ) ||
             restoredAny;
+      } on FileSystemException {
+        rethrow;
       } catch (e) {
         AppLog.e('Restore failed for reading stats: $e', error: e);
         failedFiles.addAll(readStatsFiles.map((file) => file.fileName));
@@ -305,14 +343,17 @@ class RestoreService {
 
   /// 任一檔讀不出來就整組不還原，免得累計與每日只換了一半。備份那台用過
   /// 同步（[fromDevice]）時記下還原了哪些，同步時不再算一次（ADR 0039）。
+  /// 一檔一檔讀，轉成紀錄後就放掉解開的 JSON，不讓幾個大檔同時留著。
   Future<bool> _restoreReadingStats(
-    List<_DecodedFile> files, {
+    List<_BackupFile> files,
+    _BackupReader reader, {
     required String? fromDevice,
     required bool inMillis,
   }) async {
     var records = <ReadRecord>[];
     final days = <ReadDay>[];
-    for (final (:fileName, :decoded, :error) in files) {
+    for (final file in files) {
+      final (:fileName, :decoded, :error) = await reader.read(file);
       if (error != null) throw error;
       if (decoded is! List<dynamic>) throw FormatException(fileName);
       for (final item in decoded.whereType<Map<String, dynamic>>()) {
@@ -334,17 +375,18 @@ class RestoreService {
     return records.isNotEmpty || days.isNotEmpty;
   }
 
-  /// 在背景 isolate 讀檔、解壓縮並解析每個 JSON 檔。不是 zip 或沒有檔案時
-  /// 回傳 null；單一檔案解析失敗或解開後超過上限記在該檔的 `error`，由呼叫
-  /// 端回報；整個壓縮檔讀不懂或暴增比例超過上限時記在 `archiveError`。
-  /// 背景 isolate 沒有 App 的服務，這裡不寫紀錄，交給呼叫端。
-  static Future<_DecodedBackup?> _decodeBackup(
+  /// 第一階段：在背景 isolate 開壓縮檔、檢查整包上限，只解 manifest、列出
+  /// 目錄；內容留著要還原那個檔時才逐檔解。不是 zip 或沒有檔案時回傳 null；
+  /// 整個壓縮檔讀不懂或超過整包上限時記在 `archiveError`。背景 isolate 沒有
+  /// App 的服務，這裡不寫紀錄，交給呼叫端。
+  static Future<_BackupOutline?> _readOutline(
     String path,
     ArchiveLimit limits,
   ) async {
+    final budget = ArchiveReadBudget(limits);
     final BoundedZipArchive archive;
     try {
-      archive = BoundedZipArchive.open(path, limits: limits);
+      archive = BoundedZipArchive.open(path, limits: limits, budget: budget);
     } on FileSystemException {
       rethrow;
     } catch (error) {
@@ -352,7 +394,8 @@ class RestoreService {
         manifest: null,
         manifestError: null,
         archiveError: error,
-        files: const <_DecodedFile>[],
+        files: const <_BackupFile>[],
+        bytesRead: 0,
       );
     }
     try {
@@ -365,7 +408,8 @@ class RestoreService {
         manifest: null,
         manifestError: null,
         archiveError: error,
-        files: const <_DecodedFile>[],
+        files: const <_BackupFile>[],
+        bytesRead: 0,
       );
     }
     try {
@@ -374,32 +418,83 @@ class RestoreService {
 
       Map<String, dynamic>? manifest;
       Object? manifestError;
-      final decodedFiles = <_DecodedFile>[];
+      final backupFiles = <_BackupFile>[];
       var manifestSeen = false;
       for (final file in files) {
         final fileName = p.basename(file.name);
-        Object? decoded;
-        Object? error;
-        try {
-          decoded = jsonDecode(utf8.decode(file.read(), allowMalformed: true));
-        } catch (e) {
-          error = e;
-        }
         if (fileName == 'manifest.json') {
           // 只看第一個 manifest。
           if (manifestSeen) continue;
           manifestSeen = true;
-          manifestError = error;
-          if (decoded is Map<String, dynamic>) manifest = decoded;
+          try {
+            final decoded = jsonDecode(
+              utf8.decode(file.read(), allowMalformed: true),
+            );
+            if (decoded is Map<String, dynamic>) manifest = decoded;
+          } catch (e) {
+            manifestError = e;
+          }
           continue;
         }
-        decodedFiles.add((fileName: fileName, decoded: decoded, error: error));
+        backupFiles.add((entryName: file.name, fileName: fileName));
       }
       return (
         manifest: manifest,
         manifestError: manifestError,
         archiveError: null,
-        files: decodedFiles,
+        files: backupFiles,
+        bytesRead: budget.bytes,
+      );
+    } finally {
+      archive.close();
+    }
+  }
+
+  /// 第二階段：在背景 isolate 重開壓縮檔，只解 [file] 這一個。整次還原已經
+  /// 解開的位元組與算過的項目從呼叫端帶進來，接著算同一次工作的總量；解完
+  /// 交回新的總量，主 isolate 還原完就把內容放掉。
+  static Future<_FileRead> _decodeBackupFile(
+    String path,
+    _BackupFile file,
+    ArchiveLimit limits,
+    int usedBytes,
+    Set<Object> countedEntries,
+  ) async {
+    final budget = ArchiveReadBudget(
+      limits,
+      usedBytes: usedBytes,
+      countedEntries: countedEntries,
+    );
+    final BoundedZipArchive archive;
+    try {
+      archive = BoundedZipArchive.open(path, limits: limits, budget: budget);
+    } on FileSystemException {
+      rethrow;
+    } catch (error) {
+      return (
+        file: (fileName: file.fileName, decoded: null, error: error),
+        bytesRead: budget.bytes,
+        countedEntries: budget.countedEntries,
+      );
+    }
+    try {
+      Object? decoded;
+      Object? error;
+      try {
+        final entry = archive.entry(file.entryName);
+        if (entry == null) {
+          throw FormatException('ZIP 裡沒有這個項目', file.entryName);
+        }
+        decoded = jsonDecode(utf8.decode(entry.read(), allowMalformed: true));
+      } on FileSystemException {
+        rethrow;
+      } catch (e) {
+        error = e;
+      }
+      return (
+        file: (fileName: file.fileName, decoded: decoded, error: error),
+        bytesRead: budget.bytes,
+        countedEntries: budget.countedEntries,
       );
     } finally {
       archive.close();
@@ -433,39 +528,36 @@ class RestoreService {
     return byBook.values.toList();
   }
 
-  /// 備份裡每本書（書名加作者）的目錄是不是反轉的，含不在書架上的。書籤
-  /// 與標註沒記方向時（Legado 的都沒記，夜讀沒記的是和那本書當時一樣），
-  /// 照備份裡那本書的記下，還原到目錄方向不同的書也對回同一章（ADR 0085）。
-  /// 同名同作者有好幾本時，書架上的優先。
-  static Map<(String, String), bool> _tocDirectionsOf(
-    List<_DecodedFile> files, {
+  /// 把 [file] 裡每本書（書名加作者）的目錄方向併進 [directions]，含不在
+  /// 書架上的。書籤與標註沒記方向時（Legado 的都沒記，夜讀沒記的是和那本書
+  /// 當時一樣），照備份裡那本書的記下，還原到目錄方向不同的書也對回同一章
+  /// （ADR 0085）。同名同作者有好幾本時，書架上的優先。
+  static void _mergeTocDirections(
+    Map<(String, String), bool> directions,
+    _DecodedFile file, {
     required bool fromLegado,
   }) {
-    final directions = <(String, String), bool>{};
-    for (final file in files) {
-      if (!_bookFiles.contains(file.fileName)) continue;
-      final decoded = file.decoded;
-      if (decoded is! List<dynamic>) continue;
-      for (final item in decoded.whereType<Map<String, dynamic>>()) {
-        final Book book;
-        try {
-          book = Book.fromJson(fromLegado ? _fromLegadoBook(item) : item);
-        } catch (_) {
-          continue;
-        }
-        final reversed = book.getReverseToc();
-        // 書籤記的書名是 `recordName`（Legado 的是書名）。
-        for (final name in {book.name, book.recordName}) {
-          final key = (name, book.author);
-          if (book.isInBookshelf) {
-            directions[key] = reversed;
-          } else {
-            directions.putIfAbsent(key, () => reversed);
-          }
+    if (!_bookFiles.contains(file.fileName)) return;
+    final decoded = file.decoded;
+    if (decoded is! List<dynamic>) return;
+    for (final item in decoded.whereType<Map<String, dynamic>>()) {
+      final Book book;
+      try {
+        book = Book.fromJson(fromLegado ? _fromLegadoBook(item) : item);
+      } catch (_) {
+        continue;
+      }
+      final reversed = book.getReverseToc();
+      // 書籤記的書名是 `recordName`（Legado 的是書名）。
+      for (final name in {book.name, book.recordName}) {
+        final key = (name, book.author);
+        if (book.isInBookshelf) {
+          directions[key] = reversed;
+        } else {
+          directions.putIfAbsent(key, () => reversed);
         }
       }
     }
-    return directions;
   }
 
   static const Set<String> _bookFiles = {'books.json', 'bookshelf.json'};
@@ -696,5 +788,37 @@ class RestoreService {
     final schemaVersion = manifest['schemaVersion'];
     if (schemaVersion is! int) return false;
     return schemaVersion <= getIt<AppDatabase>().schemaVersion;
+  }
+}
+
+/// 逐檔讀備份：每個檔案重開一次壓縮檔，只解那一個。整次還原解開的位元組
+/// 與算過的項目由這裡跨檔累計，帶進背景 isolate 接著算；同一個檔案讀第二
+/// 次（下載任務、書的檔）不會讓整包總量多算一次。
+final class _BackupReader {
+  _BackupReader(this._path, this._limits, this._usedBytes);
+
+  final String _path;
+  final ArchiveLimit _limits;
+  int _usedBytes;
+  Set<Object> _countedEntries = const {};
+
+  Future<_DecodedFile> read(_BackupFile file) async {
+    // 只帶資料進 isolate：`this` 和 App 的服務都送不過去。
+    final path = _path;
+    final limits = _limits;
+    final usedBytes = _usedBytes;
+    final countedEntries = _countedEntries;
+    final result = await Isolate.run(
+      () => RestoreService._decodeBackupFile(
+        path,
+        file,
+        limits,
+        usedBytes,
+        countedEntries,
+      ),
+    );
+    _usedBytes = result.bytesRead;
+    _countedEntries = result.countedEntries;
+    return result.file;
   }
 }
