@@ -9,6 +9,7 @@ import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/utils/big5.dart';
+import 'package:night_reader/features/reader/chapter/reader_content.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 
 import '../../support/app_harness.dart';
@@ -137,7 +138,13 @@ void main() {
       await settle(tester, const Duration(milliseconds: 100));
     }
     final runtime = tester.widget<ReaderTextView>(textView).runtime;
-    final content = await tester.runAsync(() => runtime.loadContentAt(0));
+    // 不在 runAsync 裡等：閱讀器自己這一章還在載時，這裡拿到的是同一份
+    // 結果，它要推假時鐘才收得完，在真實時間裡等會一直等下去。
+    ReaderContent? content;
+    unawaited(runtime.loadContentAt(0).then((loaded) => content = loaded));
+    for (var i = 0; i < 200 && content == null; i++) {
+      await settle(tester, const Duration(milliseconds: 100));
+    }
     expect(content!.displayText, contains('甲正文內容'));
 
     // 舊閱讀器被釋放時不能再照舊目錄寫回進度與錨點。
