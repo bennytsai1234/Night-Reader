@@ -682,7 +682,8 @@ AiRepairSession _aiRepairSession() {
   );
 }
 
-/// 一次找完的 AI 找書：一段描述，AI 交出的幾本與理由（封面用書架那幾張）。
+/// 一次找完的 AI 找書：一段描述，AI 交出的幾本與理由（封面用書架那幾張），
+/// 下面露出收著的「看過沒推薦」。
 AiFindRecord _aiFindRecord() {
   final covers = coverDirectory().path;
   final picks = [
@@ -707,13 +708,6 @@ AiFindRecord _aiFindRecord() {
       '58.1萬字',
       '更夫在長街上撿到一盞不會熄的燈，一夜一案。篇幅短，一兩個週末讀得完；簡介沒寫感情線，有沒有不確定。',
     ),
-    (
-      '夜航船記',
-      '沈默',
-      '古風,完結',
-      '204.5萬字',
-      '船上的說書人每晚講一個故事，串起一樁舊案。古風與懸疑都合，篇幅是這幾本裡最長的，想久讀的選這本。',
-    ),
   ];
   return AiFindRecord(
     id: 'web',
@@ -733,6 +727,23 @@ AiFindRecord _aiFindRecord() {
             kind: kind,
             wordCount: words,
             coverUrl: 'local://$covers${Platform.pathSeparator}${i + 1}.png',
+            origin: 'https://www.night.example',
+          ),
+          reason: reason,
+        ),
+    ],
+    passed: [
+      for (final (i, (name, author, kind, reason)) in const [
+        ('燈下白骨', '程硯', '懸疑,連載', '懸疑寫得緊，但還在連載，不合「要已經完結」。'),
+        ('雨夜刀客', '秦川', '武俠,完結', '下雨天的氣氛對，但是武俠打鬥為主，懸疑只是陪襯。'),
+      ].indexed)
+        (
+          book: SearchBook(
+            bookUrl: 'https://www.night.example/passed/$i',
+            name: name,
+            author: author,
+            kind: kind,
+            coverUrl: 'local://$covers${Platform.pathSeparator}${i + 5}.png',
             origin: 'https://www.night.example',
           ),
           reason: reason,
