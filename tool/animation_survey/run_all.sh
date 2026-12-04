@@ -4,7 +4,7 @@
 # 量字貼圖：SURVEY_GLYPH=1 SURVEY_ONLY=<一個鍵> bash tool/animation_survey/run_all.sh <區>
 # （字貼圖整個程序共用，一次只量一個鍵；不和 FRAME_GC=1 一起開）。
 # 錄影與頁面放在 NR_SURVEY_ROOT（沒設時 Windows 有 D 槽用 D:/nr-survey，其餘用系統暫存區的
-# night-reader-survey）；每區做頁面時順便找收尾跳變與過程跳變（`jumps.py`），印出 JUMP 開頭的行；一段錄影約 80MB，錄完一區就只留頁面。
+# night-reader-survey；Linux、macOS 沒設 TMPDIR 時用硬碟上的 /var/tmp，/tmp 常放在記憶體裡）；每區做頁面時順便找收尾跳變與過程跳變（`jumps.py`），印出 JUMP 開頭的行；一段錄影約 80MB，錄完一區就只留頁面。
 set -u -o pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.." || exit 1
@@ -16,7 +16,7 @@ if command -v cygpath >/dev/null 2>&1; then
   root=$(cygpath -u "$NR_SURVEY_ROOT")
   tmp=$(cygpath -w "$root/tmp")
 else
-  NR_SURVEY_ROOT="${NR_SURVEY_ROOT:-${TMPDIR:-/tmp}/night-reader-survey}"
+  NR_SURVEY_ROOT="${NR_SURVEY_ROOT:-${TMPDIR:-/var/tmp}/night-reader-survey}"
   root=$NR_SURVEY_ROOT
   tmp=$root/tmp
 fi
