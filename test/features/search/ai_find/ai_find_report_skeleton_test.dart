@@ -1,5 +1,6 @@
 // 從「過去的找書」推入報告時的骨架（ADR 0029）：推薦的每一本（封面、書名、
-// 「作者 · 字數 · 分類」、推薦理由）與 AI 的說明，骨架都和換上的內容一樣。
+// 「作者 · 字數 · 分類」、推薦理由）、「看過沒推薦」的收合列與 AI 的說明，
+// 骨架都和換上的內容一樣。
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
@@ -40,6 +41,7 @@ void main() {
         (book: _book('鏈鋸人之惡魔獵人', '同人'), reason: '穿越到鏈鋸人的世界當惡魔獵人，一路變強，節奏快、打鬥多。'),
         (book: _book('咒術迴戰：最強的我', '同人 · 都市'), reason: '短'),
       ],
+      passed: [(book: _book('東京喰種同人', '同人'), reason: '看過，但節奏太慢，和描述要的刺激不合。')],
       rounds: 9,
       tokens: 213000,
     );
