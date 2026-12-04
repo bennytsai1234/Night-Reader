@@ -1245,6 +1245,16 @@ class ReaderContentTransformWorker {
     }
   }
 
+  /// 開 App 進場播完後先啟動常駐 worker（含讀字典），免得第一次開書才做、
+  /// 擠進開書的動畫裡。啟動失敗就算了，開書時照常再啟動一次。
+  Future<void> warmUp() async {
+    try {
+      await (_starting ??= _start());
+    } on ReaderContentTransformException {
+      return;
+    }
+  }
+
   /// 處理一章；[onRuleTimedOut] 收到這一章跑超過逾時、被略過的規則。
   Future<Map<String, Object?>> process(
     Map<String, Object?> args, {

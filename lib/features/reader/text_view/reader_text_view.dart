@@ -11,6 +11,7 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_highlight.dart';
+import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/layout/reader_style_preferences.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_operation_token.dart';
@@ -206,6 +207,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
   int _windowCenter = 0;
   int _lastLayoutGeneration = 0;
   int _lastContentGeneration = 0;
+  ReaderLifecycle? _builtLifecycle;
+  ReaderLayoutSpec? _builtLayoutSpec;
   int _runtimeLocationRevision = 0;
 
   /// 視窗還原的世代：只有新的還原與排版世代重建會讓進行中的還原作廢。
@@ -984,7 +987,13 @@ class _ReaderTextViewState extends State<ReaderTextView>
     // 蓋紙的操作結束了（取不到正文、被取代後接手的操作又失敗），或沒有
     // 操作時內容換代：沒有人接手時掀紙或重新還原。
     _releasePaper();
-    _scheduleRebuild();
+    // 畫面只看生命週期、版面與世代：開書開始時狀態都沒變，不必白重建一次。
+    if (layoutChanged ||
+        contentChanged ||
+        state.lifecycle != _builtLifecycle ||
+        state.layoutSpec != _builtLayoutSpec) {
+      _scheduleRebuild();
+    }
   }
 
   /// 跳章一開始就蓋紙：正文還在取得時，舊正文不留在畫面上，紙也攔下捲動。
@@ -1560,6 +1569,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
       builder: (context, constraints) {
         _viewportSize = Size(constraints.maxWidth, constraints.maxHeight);
         final state = widget.runtime.state;
+        _builtLifecycle = state.lifecycle;
+        _builtLayoutSpec = state.layoutSpec;
         // 排版中、等掀紙但正文還沒建：只畫紙。
         if (_stage case _LayingOut() || _AwaitingReveal(buildsText: false)) {
           return _buildLoading(state);

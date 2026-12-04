@@ -399,6 +399,12 @@ void main() {
     expect(_semanticsLabels(tester), isNot(contains('閱讀正文')));
 
     panel.close();
+    await tester.pump();
+    // 開始收起那一刻讀屏就先交回閱讀頁，不等收到底才重算整頁讀屏樹，
+    // 也不會有一幀兩邊都被排除。
+    expect(panel.shown.value, isTrue);
+    expect(_semanticsLabels(tester), contains('閱讀正文'));
+    expect(_semanticsLabels(tester), isNot(contains('章節')));
     await tester.pumpAndSettle();
     expect(_semanticsLabels(tester), contains('閱讀正文'));
     expect(_semanticsLabels(tester), isNot(contains('章節')));

@@ -147,11 +147,14 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
     if (before case _Preparing(:final hold)) hold?.cancel();
     _phase = next;
     if (next is _Hidden) _closings++;
-    // 建畫面只讀這兩件，沒變就不重建：
-    // 開始滑出、開始收起、拖著打開的面板、放手彈回都落在畫面正在動的幀
-    // （ADR 0037 策略二）。從左緣開始拖（佔著畫面）時要重建，遮擋才跟上。
-    // 面板沿用同一個元件，不跟著重建。
-    if (before.shown != next.shown || before.covering != next.covering) {
+    // 建畫面只讀這三件，沒變就不重建：
+    // 開始滑出、拖著打開的面板、放手彈回都落在畫面正在動的幀（ADR 0037
+    // 策略二）。從左緣開始拖（佔著畫面）時要重建，遮擋才跟上；開始收起時
+    // 重建，把讀屏在點下去那一幀還給閱讀頁（ADR 0036 第 1 條），收到底那
+    // 一幀就不必重算整頁讀屏資料。面板沿用同一個元件，不跟著重建。
+    if (before.shown != next.shown ||
+        before.covering != next.covering ||
+        before.shieldsSemantics != next.shieldsSemantics) {
       setState(() {});
     }
     if (before.open != next.open) {
@@ -313,9 +316,13 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
     return Stack(
       fit: StackFit.expand,
       children: [
-        // 面板佔著畫面的整段（含手指拉著、收起途中），讀屏不讀被蓋住的閱讀
-        // 頁。只改這一層的排除，閱讀頁不重建。
-        ExcludeSemantics(excluding: phase.covering, child: widget.child),
+        // 面板打開與拉著時讀屏不讀被蓋住的閱讀頁；一開始收起就和焦點一起
+        // 還給閱讀頁，收到底那一幀不重算整頁讀屏資料，也沒有任何一幀兩邊
+        // 都讀不到。只改這一層的排除，閱讀頁不重建。
+        ExcludeSemantics(
+          excluding: phase.shieldsSemantics,
+          child: widget.child,
+        ),
         // 同一個手勢偵測一直掛在這裡：從左緣拖出來的那一下，面板出現後
         // 照樣跟著手指。
         _EdgeHitRegion(
@@ -330,14 +337,18 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
             onHorizontalDragEnd: _handleDragEnd,
             onHorizontalDragCancel: _handleDragCancel,
             child: panel != null
-                ? Offstage(
-                    offstage: !phase.shown,
-                    child: TickerMode(
-                      enabled: phase.shown,
-                      // 暗幕與面板自成一層：滑動時每一幀改暗幕濃淡、平移
-                      // 面板，只重畫這一層，底下的閱讀畫面不跟著重畫。
-                      child: RepaintBoundary(
-                        child: _buildPanel(context, scrim, panel),
+                // ExcludeSemantics 與 RepaintBoundary 包在 Offstage 外面：
+                // 開始收起時面板已排除出讀屏，收到底把 Offstage 設成 true 時
+                // 讀屏更新與重畫都停在這裡，不會往上波及整頁閱讀畫面。
+                ? ExcludeSemantics(
+                    excluding: !phase.shieldsSemantics,
+                    child: RepaintBoundary(
+                      child: Offstage(
+                        offstage: !phase.shown,
+                        child: TickerMode(
+                          enabled: phase.shown,
+                          child: _buildPanel(context, scrim, panel),
+                        ),
                       ),
                     ),
                   )
@@ -401,9 +412,12 @@ sealed class _Phase {
   /// 面板在畫面上（可能還在左邊外面）：遙控器的 `shown`。
   bool get shown => true;
 
-  /// 面板佔著畫面：暗幕與面板接走整個畫面的觸控、讀屏不讀閱讀頁、返回鍵
-  /// 只收面板。
+  /// 面板佔著畫面：暗幕與面板接走整個畫面的觸控、返回鍵只收面板。
   bool get covering => true;
+
+  /// 讀屏看面板、不讀底下的閱讀頁：準備打開、打開與手指拉著時為 true，
+  /// 收起時和焦點一起還給閱讀頁。
+  bool get shieldsSemantics => covering;
 
   /// 打開中：要求打開到開始收起（`isOpen`、`onOpenChanged`）。
   bool get open => false;
@@ -458,6 +472,9 @@ final class _Closing extends _Phase {
 
   @override
   final bool opened;
+
+  @override
+  bool get shieldsSemantics => false;
 }
 
 /// 拉著：面板跟著手指。打開中照拉之前。
