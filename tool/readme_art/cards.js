@@ -26,9 +26,9 @@ window.CARDS = {
     {"s": "sync-phone", "a": "devices:sync-phone,sync-tablet", "h": "多台同步", "p": "WebDAV，Android<br>也能用 Google 雲端硬碟"}
   ]},
   "records": {"type": "row", "t": 0.93, "dim": 0.5, "w": 170, "items": [
+    {"s": "reading-stats", "h": "閱讀統計", "p": "今天、本週、總計<br>有聲書的收聽也算"},
     {"s": "bookmarks", "h": "書籤", "p": "留一句記號<br>換源、同步後換手機也還在"},
     {"s": "highlights", "h": "標註與備忘", "p": "選字畫上底色或底線<br>旁邊寫自己的備忘"},
-    {"s": "reading-stats", "h": "閱讀統計", "p": "今天、本週、總計<br>有聲書的收聽也算"},
     {"s": "shelf-groups", "h": "書架分組", "p": "自己建分組<br>一本書可以同時在好幾組"}
   ]},
   "sources": {"type": "row", "t": 1, "dim": 0.55, "w": 170, "moon": [430, -255], "items": [

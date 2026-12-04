@@ -347,7 +347,9 @@ final _shots = <_Shot>[
   _Shot(
     'bookmarks',
     steps: (t) async {
+      // 打開時在「統計」。
       await _openMine(t, '閱讀紀錄');
+      await _tapText(t, '書籤');
     },
   ),
   _Shot(
@@ -365,7 +367,6 @@ final _shots = <_Shot>[
     steps: (t) async {
       await t.runAsync(_seedReadStats);
       await _openMine(t, '閱讀紀錄');
-      await _tapText(t, '統計');
       await _waitSkeletons(t);
     },
   ),
