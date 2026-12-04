@@ -351,5 +351,12 @@ void main() {
         ['她的頭髮很長。', '廣告詞結束。'],
       );
     });
+
+    test('warmUp 先啟動 worker，之後處理一章照常轉成繁體', () async {
+      worker.stop();
+      await worker.warmUp();
+      final result = await worker.process(chapter('她的头发很长。', const []));
+      expect(result['content'], '　　她的頭髮很長。');
+    });
   });
 }

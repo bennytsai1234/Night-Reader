@@ -26,6 +26,7 @@ import 'package:night_reader/features/reader/features/menu/reader_tap_action.dar
 import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
 import 'package:night_reader/features/reader/features/settings/comic_paper_tint.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
+import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -553,6 +554,12 @@ void main() {
       await tester.tap(find.text('目錄').hitTestable());
       await settle(tester);
       expect(paging.last, isFalse, reason: '目錄開著不攔');
+
+      // 點暗幕收起目錄（開目錄時選單已收起）：目錄離開畫面，音量鍵又歸條漫。
+      await tester.tapAt(const Offset(380, 400));
+      await settle(tester);
+      expect(find.byType(ReaderChaptersDrawer), findsNothing);
+      expect(paging.last, isTrue, reason: '目錄收起後又攔');
     });
 
     testWidgets('「反向」時音量上往下捲', (tester) async {

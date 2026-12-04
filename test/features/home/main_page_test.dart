@@ -707,6 +707,55 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'during a switch taps on the page are blocked while semantics stays '
+      'readable',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        var tapped = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(AppStyle.paper, Brightness.light),
+            home: MainPage(
+              destinations: [
+                MainDestination(
+                  icon: Icons.book_outlined,
+                  label: '一',
+                  page: const Center(child: Text('甲頁')),
+                ),
+                MainDestination(
+                  icon: Icons.explore_outlined,
+                  label: '二',
+                  page: Center(
+                    child: TextButton(
+                      onPressed: () => tapped++,
+                      child: const Text('乙頁按鈕'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('二'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 80));
+        expect(switching(tester), isTrue);
+
+        // 換頁途中擋下點擊，但讀屏仍讀得到目標分頁，不觸發整頁讀屏重算。
+        await tester.tap(find.text('乙頁按鈕'), warnIfMissed: false);
+        expect(tapped, 0);
+        expect(find.bySemanticsLabel('乙頁按鈕'), findsOneWidget);
+
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('乙頁按鈕'));
+        expect(tapped, 1);
+        semantics.dispose();
+      },
+    );
   });
 
   testWidgets('a tab that scrolls to top when left starts at the top again', (

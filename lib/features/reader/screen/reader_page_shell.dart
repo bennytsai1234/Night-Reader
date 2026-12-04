@@ -650,8 +650,8 @@ final class ReaderInfoTarget {
 /// 資訊列在骨架與真正資訊之間交叉淡換：骨架照資訊的寬度畫在同一個位置，
 /// 看起來是文字變成長條、長條再變回文字。變成骨架、以及骨架換成資訊（和
 /// 正文一起）都照骨架換場（[SkeletonReveal]）的方式與時長，收起（取不到
-/// 正文）用 [AppMotion.fade]。開書時原本沒有資訊，就是骨架出現。系統關閉
-/// 動畫時直接到位。
+/// 正文）用 [AppMotion.fade]。開書進場時骨架一開始就停在最深，隨頁面滑入
+/// （`docs/design/loading.md`），不另外播長出動畫。系統關閉動畫時直接到位。
 class _InfoLayer extends StatefulWidget {
   const _InfoLayer({required this.state, required this.builder});
 
@@ -668,14 +668,15 @@ class _InfoLayerState extends State<_InfoLayer> with TickerProviderStateMixin {
   late final AnimationController _skeleton = AnimationController(
     vsync: this,
     duration: AppMotion.fade,
+    value: widget.state == ReaderInfoState.loading ? 1 : 0,
   )..addStatusListener(_onFadeStatus);
   late final AnimationController _info = AnimationController(
     vsync: this,
     duration: AppMotion.fade,
+    value: widget.state == ReaderInfoState.ready ? 1 : 0,
   )..addStatusListener(_onFadeStatus);
 
-  /// null 表示還沒讀過 MediaQuery，第一次讀到時才開始同步狀態。
-  bool? _reduceMotion;
+  bool _reduceMotion = false;
 
   /// 這一次換進來的是骨架還是資訊。
   SkeletonRevealSide _incoming = SkeletonRevealSide.content;
@@ -689,7 +690,10 @@ class _InfoLayerState extends State<_InfoLayer> with TickerProviderStateMixin {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     if (_reduceMotion == reduceMotion) return;
     _reduceMotion = reduceMotion;
-    _sync();
+    if (reduceMotion) {
+      _skeleton.value = widget.state == ReaderInfoState.loading ? 1 : 0;
+      _info.value = widget.state == ReaderInfoState.ready ? 1 : 0;
+    }
   }
 
   @override
@@ -729,7 +733,7 @@ class _InfoLayerState extends State<_InfoLayer> with TickerProviderStateMixin {
   }
 
   void _animate(AnimationController controller, double target) {
-    if (_reduceMotion ?? false) {
+    if (_reduceMotion) {
       controller.value = target;
     } else {
       // 濃淡停在目標上不代表動畫停了：剛開始往反方向走的動畫還沒動，

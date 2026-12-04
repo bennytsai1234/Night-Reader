@@ -236,9 +236,7 @@ class TopPose {
                 width: _EdgeShadow.width,
                 top: 0,
                 bottom: 0,
-                child: shadow > 0
-                    ? _EdgeShadow(strength: shadow)
-                    : const SizedBox.shrink(),
+                child: _EdgeShadow(strength: shadow),
               ),
               ClipRRect(
                 clipper: _PageClipper(rrect: clip, radius: radius),
@@ -445,8 +443,9 @@ class _RenderBackdrop extends RenderProxyBox {
 }
 
 /// 新頁左緣的陰影：Telegram 用 16pt 寬、模糊 16、50% 黑的陰影圖。這裡照
-/// 高斯模糊（σ = 8）在 0、8、16pt 處的濃度畫成漸層。
-class _EdgeShadow extends StatelessWidget {
+/// 高斯模糊（σ = 8）在 0、8、16pt 處的濃度畫成漸層；[strength] 為 0 時
+/// 什麼都不畫，換頁開始與結束都不掛上或卸下元件。
+class _EdgeShadow extends LeafRenderObjectWidget {
   const _EdgeShadow({required this.strength});
 
   static const double width = 16;
@@ -454,19 +453,53 @@ class _EdgeShadow extends StatelessWidget {
   final double strength;
 
   @override
-  Widget build(BuildContext context) => IgnorePointer(
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            Colors.black.withValues(alpha: 0.011 * strength),
-            Colors.black.withValues(alpha: 0.079 * strength),
-            Colors.black.withValues(alpha: 0.25 * strength),
-          ],
-        ),
-      ),
-    ),
-  );
+  _RenderEdgeShadow createRenderObject(BuildContext context) =>
+      _RenderEdgeShadow(strength);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderEdgeShadow renderObject,
+  ) {
+    renderObject.strength = strength;
+  }
+}
+
+class _RenderEdgeShadow extends RenderBox {
+  _RenderEdgeShadow(this._strength);
+
+  double _strength;
+  set strength(double value) {
+    if (value == _strength) return;
+    _strength = value;
+    markNeedsPaint();
+  }
+
+  @override
+  bool get sizedByParent => true;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) => constraints.biggest;
+
+  @override
+  bool hitTestSelf(Offset position) => false;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (_strength <= 0 || size <= Size.zero) return;
+    final rect = offset & size;
+    final gradient = LinearGradient(
+      colors: [
+        Colors.black.withValues(alpha: 0.011 * _strength),
+        Colors.black.withValues(alpha: 0.079 * _strength),
+        Colors.black.withValues(alpha: 0.25 * _strength),
+      ],
+    );
+    context.canvas.drawRect(
+      rect,
+      Paint()..shader = gradient.createShader(rect),
+    );
+  }
 }
 
 /// 換頁中整頁的裁切：「展開」時是長到一半的範圍 [rrect]，其他是整頁加上

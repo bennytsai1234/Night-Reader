@@ -84,17 +84,30 @@ class _AppTransitionSwitchState extends State<AppTransitionSwitch> {
       final size = MediaQuery.sizeOf(context);
       final outgoing = widget.outgoing;
       if (outgoing == null) {
+        final incoming = _posed(
+          widget.incoming,
+          top: const TopPose(),
+          under: const UnderPose(),
+          size: size,
+          background: widget.incomingBackground,
+        );
+        // 舊頁的外殼留在元件樹裡、只換掉裡面的圖：收尾那一幀不必卸下整串
+        // 轉場元件（省去 1–2ms 的 FINALIZE TREE），也不更動 Stack 的順序。
+        // 靜止時全為原樣，不開圖層、不畫任何東西、不攔觸控與讀屏。
+        final leaving = ExcludeSemantics(
+          key: _outgoingKey,
+          child: _posed(
+            const SizedBox.shrink(),
+            top: const TopPose(),
+            under: const UnderPose(),
+            size: size,
+            background: widget.outgoingBackground,
+            key: null,
+          ),
+        );
         return Stack(
           fit: StackFit.expand,
-          children: [
-            _posed(
-              widget.incoming,
-              top: const TopPose(),
-              under: const UnderPose(),
-              size: size,
-              background: widget.incomingBackground,
-            ),
-          ],
+          children: widget.forward ? [leaving, incoming] : [incoming, leaving],
         );
       }
       if (widget.held) {
@@ -108,13 +121,16 @@ class _AppTransitionSwitchState extends State<AppTransitionSwitch> {
               size: size,
               background: widget.incomingBackground,
             ),
-            _posed(
-              ColoredBox(color: widget.outgoingBackground, child: outgoing),
-              top: const TopPose(),
-              under: const UnderPose(),
-              size: size,
-              background: widget.outgoingBackground,
+            ExcludeSemantics(
               key: _outgoingKey,
+              child: _posed(
+                ColoredBox(color: widget.outgoingBackground, child: outgoing),
+                top: const TopPose(),
+                under: const UnderPose(),
+                size: size,
+                background: widget.outgoingBackground,
+                key: null,
+              ),
             ),
           ],
         );
@@ -151,13 +167,16 @@ class _AppTransitionSwitchState extends State<AppTransitionSwitch> {
         size: size,
         background: widget.incomingBackground,
       );
-      final leaving = _posed(
-        outgoing,
-        top: widget.forward ? const TopPose() : top,
-        under: widget.forward ? under : const UnderPose(),
-        size: size,
-        background: widget.outgoingBackground,
+      final leaving = ExcludeSemantics(
         key: _outgoingKey,
+        child: _posed(
+          outgoing,
+          top: widget.forward ? const TopPose() : top,
+          under: widget.forward ? under : const UnderPose(),
+          size: size,
+          background: widget.outgoingBackground,
+          key: null,
+        ),
       );
       return Stack(
         fit: StackFit.expand,
@@ -172,7 +191,7 @@ class _AppTransitionSwitchState extends State<AppTransitionSwitch> {
     required UnderPose under,
     required Size size,
     required Color background,
-    Key key = _incomingKey,
+    Key? key = _incomingKey,
   }) => KeyedSubtree(
     key: key,
     child: under.wrap(top.wrap(child, size), background),
