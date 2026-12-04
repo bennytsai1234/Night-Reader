@@ -994,5 +994,30 @@ void main() {
       expect(tester.getRect(infoSkeleton('第三章　很長很長的章名')), loading);
       expect(infoSkeleton('第一章'), findsNothing);
     });
+
+    testWidgets(
+      'opening in loading state shows header/footer skeleton immediately '
+      'without playing a grow-in animation',
+      (tester) async {
+        final states = ValueNotifier(ReaderInfoState.loading);
+        addTearDown(states.dispose);
+        await pumpShell(
+          tester,
+          controlsVisible: false,
+          infoStates: states,
+          headerInfo: headerInfo,
+        );
+        final layer = tester.widget<SkeletonRevealLayer>(
+          find
+              .ancestor(
+                of: infoSkeleton('第一章'),
+                matching: find.byType(SkeletonRevealLayer),
+              )
+              .first,
+        );
+        expect(layer.presence.value, 1);
+        expect(layer.presence.isAnimating, isFalse);
+      },
+    );
   });
 }

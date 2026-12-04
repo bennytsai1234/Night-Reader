@@ -23,6 +23,7 @@ import 'package:night_reader/features/explore/explore_page.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/settings/settings_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
+import 'package:night_reader/features/reader/chapter/reader_content_transformer.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
 import 'package:night_reader/shared/navigation/back_swipe.dart';
@@ -165,7 +166,7 @@ class _SwitchLayer extends StatelessWidget {
     child: incoming,
     builder: (context, incoming) {
       final outgoing = scene.outgoing;
-      return IgnorePointer(
+      return _IgnoreTouch(
         ignoring: outgoing != null,
         child: RepaintBoundary(
           key: boundaryKey,
@@ -176,9 +177,7 @@ class _SwitchLayer extends StatelessWidget {
             forward: scene.forward,
             outgoing: outgoing == null
                 ? null
-                : ExcludeSemantics(
-                    child: RawImage(image: outgoing, fit: BoxFit.fill),
-                  ),
+                : RawImage(image: outgoing, fit: BoxFit.fill),
             incoming: incoming!,
             follow: follow,
             held: scene.held,
@@ -189,6 +188,37 @@ class _SwitchLayer extends StatelessWidget {
       );
     },
   );
+}
+
+/// 換頁中擋掉分頁的觸控，但不碰讀屏樹：換頁開始與播完時翻動
+/// [IgnorePointer] 會讓整頁的讀屏資料重算（收尾那一幀多出 1–2ms）。
+/// 換頁中舊頁快照已包在 [ExcludeSemantics] 裡，讀屏直接讀新分頁。
+class _IgnoreTouch extends SingleChildRenderObjectWidget {
+  const _IgnoreTouch({required this.ignoring, super.child});
+
+  final bool ignoring;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderIgnoreTouch(ignoring: ignoring);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderIgnoreTouch renderObject,
+  ) {
+    renderObject.ignoring = ignoring;
+  }
+}
+
+class _RenderIgnoreTouch extends RenderProxyBox {
+  _RenderIgnoreTouch({required this.ignoring});
+
+  bool ignoring;
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      !ignoring && super.hitTest(result, position: position);
 }
 
 class _MainPageState extends State<MainPage>
@@ -248,6 +278,7 @@ class _MainPageState extends State<MainPage>
     }
     _backTicker.dispose();
     _holdTimer?.cancel();
+    _disposeRetiring();
     final outgoing = _scene.outgoing;
     _scene.dispose();
     _tabBarDirect.dispose();
@@ -318,6 +349,8 @@ class _MainPageState extends State<MainPage>
       () => unawaited(_runAutomaticUpdateCheck()),
       // 上次是不是系統層的閃退：照系統記的原因寫進崩潰日誌。
       () => unawaited(CrashHandler.recordPreviousExits()),
+      // 先啟動閱讀器的內容轉換 worker：第一次開書不必在載入時現生 isolate。
+      () => unawaited(ReaderContentTransformWorker.instance.warmUp()),
       () => widget.onLaunchSettled?.call(),
     ];
     for (final task in tasks) {
@@ -572,7 +605,7 @@ class _MainPageState extends State<MainPage>
         outgoingFade: fade,
         forward: index > from,
       );
-      previous?.dispose();
+      if (previous != null) _retireOutgoing(previous);
     }
     _pageController.jumpToPage(index);
     _startSwitch();
@@ -584,6 +617,27 @@ class _MainPageState extends State<MainPage>
 
   /// [_switchTo] 停在起點的計時器。
   Timer? _holdTimer;
+
+  /// 收尾後暫時握著的舊頁快照：讓收尾那一幀卸下 [RawImage] 時只降參考計數，
+  /// 不在那一幀的 `FINALIZE TREE` 裡同步釋放整張畫面的點陣圖；等畫面靜止
+  /// （[AppMotion.stillGap]）後才真正釋放（ADR 0036 第 2 條）。
+  final List<ui.Image> _retiringImages = [];
+  Timer? _retireTimer;
+
+  void _retireOutgoing(ui.Image image) {
+    _retiringImages.add(image);
+    _retireTimer?.cancel();
+    _retireTimer = Timer(AppMotion.stillGap, _disposeRetiring);
+  }
+
+  void _disposeRetiring() {
+    _retireTimer?.cancel();
+    _retireTimer = null;
+    for (final image in _retiringImages) {
+      image.dispose();
+    }
+    _retiringImages.clear();
+  }
 
   /// 跟著返回手勢時又點的分頁（只記最後一個），手勢送完或彈回才換過去。
   int? _queuedIndex;
@@ -651,7 +705,7 @@ class _MainPageState extends State<MainPage>
     _follow = _Follow.none;
     _tabBarDirect.value = false;
     _scene.end();
-    outgoing.dispose();
+    _retireOutgoing(outgoing);
     // 跟著手勢時暫停的回頂，換頁結束後補做。
     _scrollLeftTabsToTop();
   }
