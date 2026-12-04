@@ -47,6 +47,11 @@ final Duration _revealTime =
 
 /// 正文排好後一幀一幀推進到紙開始掀（或已經沒有紙）：呼吸收住，正文在紙
 /// 底下建好、畫出，再停 [AppMotion.stillGap]。
+/// 同一章的選取在章內的範圍。
+extension on ReaderTextSelection {
+  ChapterTextRange get range => ChapterTextRange(start.offset, end.offset);
+}
+
 Future<void> _pumpUntilRevealing(WidgetTester tester) async {
   for (var frame = 0; frame < 200; frame++) {
     final veil = find.byType(LoadingVeil);
@@ -2135,7 +2140,7 @@ void main() {
   });
 
   testWidgets('dragging past the bottom edge stops scrolling at the end of '
-      'the chapter', (tester) async {
+      'the chapter when the next one is paid', (tester) async {
     const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       segmenter,
@@ -2147,19 +2152,25 @@ void main() {
         null,
       ),
     );
-    // 一章 30 段，從倒數幾段開始讀；朗讀高亮只拿來找那裡的字。
+    // 一章 30 段，從倒數幾段開始讀；下一章是付費章節，選取到不了。朗讀
+    // 高亮只拿來找那裡的字。
     const start = 800;
     await pumpReader(
       tester,
       // 章末是兩個單位的字（表情符號）。
       customRuntime: _makeRuntime(
         paragraphs: 30,
-        contentLoader: (_, chapter) =>
-            Future<String?>.value('${chapter.content}😀'),
+        contentLoader: (index, chapter) async {
+          if (index == 1) {
+            throw const ReaderContentUnavailableException(lockedChapterNotice);
+          }
+          return '${chapter.content}😀';
+        },
         initialLocation: const ReaderLocation(
           chapterIndex: 0,
           charOffset: start,
         ),
+        locked: const <int>{1},
       ),
       textSelectionEnabled: true,
       ttsHighlight: const ReaderTtsHighlight(
@@ -2203,8 +2214,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
     expect(position.pixels, stopped, reason: '章末已經在畫面上，不再捲');
+    expect(tester.binding.transientCallbackCount, 0, reason: '到了邊界就停掉自動捲動，不空轉');
     expect(
-      layer.paintFor(layer.selection.selection!, height).chapterEndBelow,
+      layer.paintFor(layer.selection.selection!, height).reachBelow,
       lessThanOrEqualTo(0),
       reason: '這一章的最後一行整行在畫面上',
     );
@@ -2213,10 +2225,116 @@ void main() {
     await tester.pump();
     expect(
       layer.selection.selection!.range.end,
-      ReaderTextSelection.bodyRangeOf(selected.blocks).end,
+      ReaderTextSelection.bodyRangeOf(selected.start.blocks).end,
     );
+    expect(layer.selection.selection!.crossesChapter, isFalse);
     await gesture.up();
     await tester.pump();
+  });
+
+  testWidgets('dragging past the bottom edge crosses into the next chapter '
+      'and stops at its end', (tester) async {
+    const segmenter = MethodChannel('com.inkpage.reader/word_segmenter');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      segmenter,
+      (_) async => null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        segmenter,
+        null,
+      ),
+    );
+    // 每章 12 段，從第 0 章後半開始讀；選取最多跨一個章界，到第 1 章尾停，
+    // 不進第 2 章。
+    const start = 310;
+    await pumpReader(
+      tester,
+      // 章末是兩個單位的字（表情符號）。
+      customRuntime: _makeRuntime(
+        paragraphs: 12,
+        contentLoader: (_, chapter) =>
+            Future<String?>.value('${chapter.content}😀'),
+        initialLocation: const ReaderLocation(
+          chapterIndex: 0,
+          charOffset: start,
+        ),
+      ),
+      textSelectionEnabled: true,
+      ttsHighlight: const ReaderTtsHighlight(
+        chapterIndex: 0,
+        sentenceStart: start + 2,
+        sentenceEnd: start + 4,
+      ),
+    );
+    await settle(tester);
+    final word = tester
+        .widget<TtsHighlightOverlay>(find.byType(TtsHighlightOverlay))
+        .sentence
+        .first;
+    final layer = tester.widget<ReaderTextSelectionLayer>(
+      find.byType(ReaderTextSelectionLayer),
+    );
+    final height = tester.getSize(find.byType(ReaderTextSelectionLayer)).height;
+    const held = Duration(milliseconds: 600);
+    final press = await tester.startGesture(
+      Offset((word.left + word.right) / 2, (word.top + word.bottom) / 2),
+    );
+    await tester.pump(held);
+    await press.up(timeStamp: held);
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final selected = layer.selection.selection!;
+    final end = layer.paintFor(selected, height).endBox!;
+    final gesture = await tester.startGesture(
+      Offset(end.right + 8, end.bottom + 12),
+    );
+    await gesture.moveBy(const Offset(0, 20));
+    await tester.pump();
+    await gesture.moveTo(Offset(end.right + 8, height + 20));
+    final position = scrollPosition(tester);
+    var stopped = position.pixels;
+    for (var still = 0, i = 0; still < 30 && i < 1200; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      still = position.pixels == stopped ? still + 1 : 0;
+      stopped = position.pixels;
+    }
+    final crossed = layer.selection.selection!;
+    expect(crossed.crossesChapter, isTrue, reason: '選取延伸進下一章');
+    expect(crossed.start, selected.start);
+    expect(crossed.end.blocks.chapterIndex, 1, reason: '只跨一個章界');
+    expect(
+      layer.paintFor(crossed, height).reachBelow,
+      lessThanOrEqualTo(0),
+      reason: '下一章的最後一行整行在畫面上',
+    );
+    expect(tester.binding.transientCallbackCount, 0, reason: '到了邊界就停掉自動捲動，不空轉');
+    expect(
+      crossed.text,
+      contains('😀\n\n第 1 章第 0 段'),
+      reason: '兩章之間空一行，下一章的章名不算',
+    );
+    // 手指往右拖到行尾外，選到下一章最後一個字。
+    await gesture.moveTo(Offset(390, height + 20));
+    await tester.pump();
+    final last = layer.selection.selection!;
+    expect(
+      last.end.offset,
+      ReaderTextSelection.bodyRangeOf(last.end.blocks).end,
+    );
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 16));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(position.pixels, stopped, reason: '放開就停');
+    expect(
+      layer.selection.selection?.sameSpan(last),
+      isTrue,
+      reason: '兩章的正文都還在，選取留著',
+    );
+    expect(layer.paintFor(last, height).boxes, isNotEmpty);
   });
 
   testWidgets('releasing a handle during a page turn lets the turn finish', (

@@ -18,17 +18,28 @@ import 'package:night_reader/features/reader/text_view/text/word_segmenter.dart'
 
 Future<void> _ignoreShare(String text) async {}
 
+/// 同一章的選取：章內範圍、那一章，與把一端拖到同一章的 [offset]。
+extension on ReaderTextSelection {
+  ChapterTextRange get range => ChapterTextRange(start.offset, end.offset);
+  ChapterBlocks get blocks => start.blocks;
+  ({ReaderTextSelection selection, SelectionEdge edge}) moveTo(
+    SelectionEdge edge,
+    int offset,
+  ) => moveEdge(edge, (blocks: start.blocks, offset: offset));
+}
+
 ChapterBlock _block(
   int index,
   String text,
   int start, {
+  int chapter = 0,
   int paragraph = 0,
   bool isTitle = false,
   bool isContinuation = false,
   bool layoutBreakBefore = false,
 }) {
   return ChapterBlock(
-    key: BlockKey(chapterIndex: 0, blockIndex: index),
+    key: BlockKey(chapterIndex: chapter, blockIndex: index),
     text: text,
     charRange: ChapterTextRange(start, start + text.length),
     sourceParagraphIndex: paragraph,
@@ -64,6 +75,39 @@ ChapterBlocks _chapter() {
     blocks: blocks,
   );
 }
+
+/// 接在 [_chapter] 後面的一章：標題、兩段正文。
+ChapterBlocks _nextChapter() {
+  const title = '第二章';
+  const first = '入夜後，長街無人。';
+  const second = '燈火一盞盞熄了。';
+  const display = '$title\n\n$first\n\n$second';
+  const firstStart = title.length + 2;
+  const secondStart = firstStart + first.length + 2;
+  return ChapterBlocks(
+    chapterIndex: 1,
+    title: title,
+    displayText: display,
+    contentHash: 'next',
+    blocks: [
+      _block(0, title, 0, chapter: 1, paragraph: -1, isTitle: true),
+      _block(1, first, firstStart, chapter: 1),
+      _block(2, second, secondStart, chapter: 1, paragraph: 1),
+    ],
+  );
+}
+
+/// 從 [first] 的 [from] 選到 [next] 的 [to]（含）。
+ReaderTextSelection _across(
+  ChapterBlocks first,
+  String from,
+  ChapterBlocks next,
+  String to,
+) => ReaderTextSelection.between(
+  start: (blocks: first, offset: first.displayText.indexOf(from)),
+  end: (blocks: next, offset: next.displayText.indexOf(to) + to.length),
+  epoch: LayoutEpoch.initial,
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -195,7 +239,7 @@ void main() {
 
     test('拖動一端延伸選取，複製取 displayText', () {
       final base = selection();
-      final moved = base.moveEdge(SelectionEdge.end, base.range.end + 2);
+      final moved = base.moveTo(SelectionEdge.end, base.range.end + 2);
       expect(moved.selection.text, '城門即將');
       expect(moved.edge, SelectionEdge.end);
     });
@@ -203,9 +247,9 @@ void main() {
     test('可以拖到別段，到這一章正文的頭尾停住，章名不算', () {
       final base = selection();
       final display = base.blocks.displayText;
-      final before = base.moveEdge(SelectionEdge.start, 0);
+      final before = base.moveTo(SelectionEdge.start, 0);
       expect(before.selection.range.start, display.indexOf('天色'));
-      final after = base.moveEdge(SelectionEdge.end, 1 << 20);
+      final after = base.moveTo(SelectionEdge.end, 1 << 20);
       expect(after.selection.range.end, display.length);
       expect(after.selection.text, '城門即將關閉。\n\n他快步走過長街。');
     });
@@ -214,11 +258,11 @@ void main() {
       final base = selection();
       final display = base.blocks.displayText;
       // 結尾拖到下一段的開頭：停在上一段的最後一個字後面。
-      final end = base.moveEdge(SelectionEdge.end, display.indexOf('他快步'));
+      final end = base.moveTo(SelectionEdge.end, display.indexOf('他快步'));
       expect(end.selection.text, '城門即將關閉。');
       // 開頭拖到上一段的結尾後面：從下一段的第一個字開始。
       final second = select('長街');
-      final start = second.moveEdge(
+      final start = second.moveTo(
         SelectionEdge.start,
         display.indexOf('關閉。') + 3,
       );
@@ -229,12 +273,12 @@ void main() {
       final display = _chapter().displayText;
       final first = select('他');
       // 結尾往上拖到上一段的結尾：越過開頭、成為開頭，留上一段最後一個字。
-      final up = first.moveEdge(SelectionEdge.end, display.indexOf('關閉。') + 3);
+      final up = first.moveTo(SelectionEdge.end, display.indexOf('關閉。') + 3);
       expect(up.selection.text, '。');
       expect(up.edge, SelectionEdge.start);
       final last = select('。', blocks: _chapter());
       // 開頭往下拖到下一段的開頭：越過結尾、成為結尾，留下一段第一個字。
-      final down = last.moveEdge(SelectionEdge.start, display.indexOf('他'));
+      final down = last.moveTo(SelectionEdge.start, display.indexOf('他'));
       expect(down.selection.text, '他');
       expect(down.edge, SelectionEdge.end);
     });
@@ -259,15 +303,12 @@ void main() {
         epoch: LayoutEpoch.initial,
         range: ChapterTextRange(emoji, emoji + 2),
       );
-      expect(
-        base.moveEdge(SelectionEdge.start, emoji + 2).selection.text,
-        '😀',
-      );
-      expect(base.moveEdge(SelectionEdge.end, emoji).selection.text, '😀');
+      expect(base.moveTo(SelectionEdge.start, emoji + 2).selection.text, '😀');
+      expect(base.moveTo(SelectionEdge.end, emoji).selection.text, '😀');
     });
 
     test('照段落切開交給隱藏與替換，跨過插圖時標出來', () {
-      final cross = select('城門').moveEdge(SelectionEdge.end, 1 << 20);
+      final cross = select('城門').moveTo(SelectionEdge.end, 1 << 20);
       final parts = cross.selection.inParagraphs;
       expect(parts.chapterIndex, 0);
       expect(parts.crossesIllustration, isFalse);
@@ -306,7 +347,7 @@ void main() {
       final across = select(
         '城門',
         blocks: withPicture,
-      ).moveEdge(SelectionEdge.end, 1 << 20).selection;
+      ).moveTo(SelectionEdge.end, 1 << 20).selection;
       expect(across.crossesIllustration, isTrue);
       expect(across.inParagraphs.pieces, hasLength(2));
     });
@@ -341,7 +382,7 @@ void main() {
       final across = select(
         '城門',
         blocks: withPicture,
-      ).moveEdge(SelectionEdge.end, 1 << 20).selection;
+      ).moveTo(SelectionEdge.end, 1 << 20).selection;
       expect(across.text, isNot(contains('。他')), reason: '插圖前後的字不黏在一起');
       expect(across.text, contains('。\n\n\n他'));
       expect(withSingleLineBreaks(across.text), '城門即將關閉。\n他快步走過長街。');
@@ -349,7 +390,7 @@ void main() {
 
     test('越過另一端時兩端互換，拖動中的一端跟著換', () {
       final base = selection();
-      final moved = base.moveEdge(SelectionEdge.end, base.range.start - 2);
+      final moved = base.moveTo(SelectionEdge.end, base.range.start - 2);
       // 原起點「城」成為新的結尾。
       expect(moved.selection.text, '暗，');
       expect(moved.edge, SelectionEdge.start);
@@ -357,16 +398,120 @@ void main() {
 
     test('拖到另一端上至少保留一個字', () {
       final base = selection();
-      final collapsedFromEnd = base.moveEdge(
-        SelectionEdge.end,
-        base.range.start,
-      );
+      final collapsedFromEnd = base.moveTo(SelectionEdge.end, base.range.start);
       expect(collapsedFromEnd.selection.text, '城');
-      final collapsedFromStart = base.moveEdge(
+      final collapsedFromStart = base.moveTo(
         SelectionEdge.start,
         base.range.end,
       );
       expect(collapsedFromStart.selection.text, '門');
+    });
+  });
+
+  group('跨章選取', () {
+    test('結尾拖進下一章：兩端各帶章，章名不在選到的字裡', () {
+      final first = _chapter();
+      final next = _nextChapter();
+      final start = first.displayText.indexOf('城門');
+      final moved =
+          ReaderTextSelection(
+            blocks: first,
+            epoch: LayoutEpoch.initial,
+            range: ChapterTextRange(start, start + 2),
+          ).moveEdge(SelectionEdge.end, (
+            blocks: next,
+            offset: next.displayText.indexOf('長街'),
+          ));
+      final selection = moved.selection;
+      expect(moved.edge, SelectionEdge.end);
+      expect(selection.crossesChapter, isTrue);
+      expect(selection.start, (blocks: first, offset: start));
+      expect(selection.end.blocks, same(next));
+      expect(selection.chapterIndex, 0);
+      expect(selection.text, '城門即將關閉。\n\n他快步走過長街。\n\n入夜後，');
+      expect(
+        withSingleLineBreaks(selection.text),
+        '城門即將關閉。\n他快步走過長街。\n入夜後，',
+        reason: '複製與分享時兩章之間也只換一行',
+      );
+    });
+
+    test('開頭拖進上一章', () {
+      final first = _chapter();
+      final next = _nextChapter();
+      final start = next.displayText.indexOf('長街');
+      final moved =
+          ReaderTextSelection(
+            blocks: next,
+            epoch: LayoutEpoch.initial,
+            range: ChapterTextRange(start, start + 2),
+          ).moveEdge(SelectionEdge.start, (
+            blocks: first,
+            offset: first.displayText.indexOf('長街'),
+          ));
+      expect(moved.edge, SelectionEdge.start);
+      expect(moved.selection.start.blocks, same(first));
+      expect(moved.selection.end, (blocks: next, offset: start + 2));
+      expect(moved.selection.text, '長街。\n\n入夜後，長街');
+    });
+
+    test('越過另一端時兩端互換，章一起換', () {
+      final first = _chapter();
+      final next = _nextChapter();
+      final selection = _across(first, '城門', next, '入夜後，');
+      final up = selection.moveEdge(SelectionEdge.end, (
+        blocks: first,
+        offset: first.displayText.indexOf('天色'),
+      ));
+      expect(up.edge, SelectionEdge.start);
+      expect(up.selection.crossesChapter, isFalse);
+      expect(up.selection.text, '天色漸暗，');
+
+      final down = selection.moveEdge(SelectionEdge.start, (
+        blocks: next,
+        offset: next.displayText.indexOf('燈火') + 2,
+      ));
+      expect(down.edge, SelectionEdge.end);
+      expect(down.selection.start.blocks, same(next));
+      expect(down.selection.text, '長街無人。\n\n燈火');
+    });
+
+    test('縮回同一章：端點停在另一章正文的邊上就是沒選到那一章', () {
+      final first = _chapter();
+      final next = _nextChapter();
+      final selection = _across(first, '城門', next, '入夜後，');
+      // 結尾拖回下一章正文開頭（拖到它的章名上時游標也在那裡）。
+      final back = selection.moveEdge(SelectionEdge.end, (
+        blocks: next,
+        offset: ReaderTextSelection.bodyOf(next).start,
+      ));
+      expect(back.selection.crossesChapter, isFalse);
+      expect(back.selection.end, (
+        blocks: first,
+        offset: first.displayText.length,
+      ));
+      expect(back.selection.text, '城門即將關閉。\n\n他快步走過長街。');
+
+      // 開頭拖到上一章正文結尾之後。
+      final forward = selection.moveEdge(SelectionEdge.start, (
+        blocks: first,
+        offset: first.displayText.length,
+      ));
+      expect(forward.edge, SelectionEdge.start);
+      expect(forward.selection.crossesChapter, isFalse);
+      expect(forward.selection.text, '入夜後，');
+    });
+
+    test('跨章的書籤與朗讀照開頭那一句，摘錄截到開頭那一章的正文結尾', () {
+      final first = _chapter();
+      final next = _nextChapter();
+      final selection = _across(first, '長街', next, '入夜後，');
+      final bookmark = selection.asBookmark;
+      expect(bookmark.location.chapterIndex, 0);
+      expect(bookmark.location.charOffset, first.displayText.indexOf('他快步'));
+      expect(bookmark.chapterTitle, '第一章');
+      expect(bookmark.excerpt, '他快步走過長街。');
+      expect(selection.asSpeechStart, bookmark.location);
     });
   });
 
@@ -413,6 +558,8 @@ void main() {
   group('選字選單', () {
     Future<SelectionService> pumpSelected(
       WidgetTester tester, {
+      ReaderTextSelection? selected,
+      ValueChanged<ReaderTextSelection>? onAiReplace,
       ValueChanged<ReaderTextSelection>? onHide,
       ValueChanged<ReaderTextSelection>? onReplace,
       ValueChanged<ReaderTextSelection>? onBookmark,
@@ -425,11 +572,12 @@ void main() {
       final start = chapter.displayText.indexOf('城門');
       final service = SelectionService()
         ..select(
-          ReaderTextSelection(
-            blocks: chapter,
-            epoch: LayoutEpoch.initial,
-            range: ChapterTextRange(start, start + 2),
-          ),
+          selected ??
+              ReaderTextSelection(
+                blocks: chapter,
+                epoch: LayoutEpoch.initial,
+                range: ChapterTextRange(start, start + 2),
+              ),
         );
       addTearDown(service.dispose);
       await tester.pumpWidget(
@@ -441,12 +589,13 @@ void main() {
               boxes: <LineBox>[box],
               startBox: box,
               endBox: box,
-              chapterStartAbove: null,
-              chapterEndBelow: null,
+              reachAbove: null,
+              reachBelow: null,
             ),
             caretAt: (_, _) => null,
             onHide: onHide,
             onReplace: onReplace,
+            onAiReplace: onAiReplace,
             onBookmark: onBookmark,
             onHighlight: onHighlight,
             onReadAloud: onReadAloud,
@@ -886,6 +1035,52 @@ void main() {
       expect(location.charOffset, display.indexOf('他快步'));
       expect(location.contentHash, 'h4');
     });
+    testWidgets('跨章時「隱藏」「替換」「標註」「AI 找替換規則」灰掉，朗讀從開頭那一句', (tester) async {
+      var calls = 0;
+      ReaderLocation? spoken;
+      final first = _chapter();
+      final service = await pumpSelected(
+        tester,
+        selected: _across(first, '長街', _nextChapter(), '入夜後，'),
+        onHide: (_) => calls++,
+        onReplace: (_) => calls++,
+        onAiReplace: (_) => calls++,
+        onHighlight: (_) => calls++,
+        onBookmark: (_) {},
+        onReadAloud: (location) => spoken = location,
+      );
+      await tester.pump();
+      await tester.tap(find.text('隱藏'));
+      await tester.tap(find.text('替換'));
+      await tester.pump();
+      await tester.tap(find.byIcon(Icons.more_vert));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('標註'));
+      await tester.tap(find.text('AI 找替換規則'));
+      await tester.pump();
+      expect(calls, 0);
+      expect(service.active, isTrue, reason: '灰掉的按鈕按了不收掉選取');
+
+      await tester.tap(find.text('朗讀'));
+      await tester.pump();
+      expect(spoken?.chapterIndex, 0);
+      expect(spoken?.charOffset, first.displayText.indexOf('他快步'));
+      expect(service.active, isFalse);
+    });
+
+    testWidgets('跨章時「書籤」照常，摘錄截到開頭那一章', (tester) async {
+      SelectionBookmark? saved;
+      final service = await pumpSelected(
+        tester,
+        selected: _across(_chapter(), '長街', _nextChapter(), '入夜後，'),
+        onBookmark: (selection) => saved = selection.asBookmark,
+      );
+      await tester.pump();
+      await tester.tap(find.text('書籤'));
+      await tester.pump();
+      expect(saved?.excerpt, '他快步走過長街。');
+      expect(service.active, isFalse);
+    });
   });
 
   group('跨段的標註', () {
@@ -1070,10 +1265,13 @@ void main() {
                   boxes: const <LineBox>[box],
                   startBox: box,
                   endBox: box,
-                  chapterStartAbove: null,
-                  chapterEndBelow: null,
+                  reachAbove: null,
+                  reachBelow: null,
                 ),
-            caretAt: (_, point) => caretAt?.call(point),
+            caretAt: (selection, point) => switch (caretAt?.call(point)) {
+              final offset? => (blocks: selection.start.blocks, offset: offset),
+              null => null,
+            },
             autoScrollBy: autoScrollBy,
             onAutoScrollEnd: onAutoScrollEnd,
             onHide: onHide,
@@ -1128,8 +1326,8 @@ void main() {
           boxes: line == 0 ? <LineBox>[box] : <LineBox>[box, nextLine],
           startBox: box,
           endBox: line == 0 ? box : nextLine,
-          chapterStartAbove: null,
-          chapterEndBelow: null,
+          reachAbove: null,
+          reachBelow: null,
         ),
         caretAt: (_) => start + offset,
       );
@@ -1165,8 +1363,8 @@ void main() {
           ],
           startBox: null,
           endBox: const LineBox(left: 10, top: 180, right: 390, bottom: 200),
-          chapterStartAbove: null,
-          chapterEndBelow: null,
+          reachAbove: null,
+          reachBelow: null,
         ),
       );
       final screen = tester.getRect(find.byType(ReaderTextSelectionLayer));
@@ -1192,8 +1390,8 @@ void main() {
           ],
           startBox: null,
           endBox: const LineBox(left: 10, top: 180, right: 190, bottom: 200),
-          chapterStartAbove: null,
-          chapterEndBelow: null,
+          reachAbove: null,
+          reachBelow: null,
         ),
       );
       final screen = tester.getRect(find.byType(ReaderTextSelectionLayer));
@@ -1213,8 +1411,8 @@ void main() {
           ],
           startBox: null,
           endBox: null,
-          chapterStartAbove: null,
-          chapterEndBelow: null,
+          reachAbove: null,
+          reachBelow: null,
         ),
       );
       final screen = tester.getRect(find.byType(ReaderTextSelectionLayer));
@@ -1232,8 +1430,8 @@ void main() {
           ],
           startBox: null,
           endBox: null,
-          chapterStartAbove: null,
-          chapterEndBelow: null,
+          reachAbove: null,
+          reachBelow: null,
         ),
       );
       final screen = tester.getRect(find.byType(ReaderTextSelectionLayer));
@@ -1342,8 +1540,8 @@ void main() {
           boxes: const <LineBox>[single],
           startBox: single,
           endBox: single,
-          chapterStartAbove: null,
-          chapterEndBelow: null,
+          reachAbove: null,
+          reachBelow: null,
         ),
         caretAt: (point) => point.dx >= 150 ? start + 4 : start,
       );
@@ -1436,8 +1634,8 @@ void main() {
           boxes: const <LineBox>[box],
           startBox: box,
           endBox: box,
-          chapterStartAbove: null,
-          chapterEndBelow: 2,
+          reachAbove: null,
+          reachBelow: 2,
         ),
         caretAt: (_) => null,
         autoScrollBy: (delta, _) async {
@@ -1525,8 +1723,8 @@ void main() {
           boxes: const <LineBox>[box],
           startBox: box,
           endBox: box,
-          chapterStartAbove: null,
-          chapterEndBelow: 0,
+          reachAbove: null,
+          reachBelow: 0,
         ),
         caretAt: (_) => 1 << 20,
         autoScrollBy: (delta, _) async {
@@ -1557,8 +1755,8 @@ void main() {
           boxes: const <LineBox>[box],
           startBox: box,
           endBox: hideEnd ? null : box,
-          chapterStartAbove: null,
-          chapterEndBelow: null,
+          reachAbove: null,
+          reachBelow: null,
         ),
         caretAt: (_) => display.indexOf('即將') + caret,
       );
@@ -1573,6 +1771,48 @@ void main() {
       expect(service.selection!.text, '城門即將關');
       await gesture.up();
       await tester.pump();
+    });
+
+    testWidgets('拖把手時手指上方出現放大鏡，放開就拿掉', (tester) async {
+      final start = _chapter().displayText.indexOf('城門');
+      await pumpLayer(tester, caretAt: (_) => start + 4);
+      expect(find.byType(TextMagnifier), findsNothing);
+
+      final gesture = await grabEnd(tester);
+      await tester.pump();
+      expect(find.byType(TextMagnifier), findsOneWidget);
+      await gesture.moveBy(const Offset(12, 0));
+      await tester.pump();
+      expect(find.byType(TextMagnifier), findsOneWidget, reason: '拖動中一直在');
+
+      await gesture.up();
+      await tester.pump();
+      expect(find.byType(TextMagnifier), findsNothing);
+    });
+
+    testWidgets('跨章複製時兩章之間一個換行', (tester) async {
+      final copied = <Object?>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (call) async {
+          if (call.method == 'Clipboard.setData') copied.add(call.arguments);
+          return null;
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          SystemChannels.platform,
+          null,
+        ),
+      );
+      final service = await pumpLayer(tester);
+      service.select(_across(_chapter(), '長街', _nextChapter(), '入夜後，'));
+      await tester.pump();
+      await tester.tap(find.text('複製'));
+      await tester.pump();
+      expect(copied, [
+        {'text': '長街。\n入夜後，'},
+      ]);
     });
   });
 }
