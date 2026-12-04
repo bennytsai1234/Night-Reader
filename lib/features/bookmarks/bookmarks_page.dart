@@ -35,13 +35,13 @@ import 'reading_stats_view.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/models/reading/excerpt_text.dart';
 
-/// 「我的 → 閱讀紀錄」：頂端分段切換書籤、標註與統計。書籤與標註都是一本書
-/// 一組（最近留過的書在上），組裡照在書裡的先後排。點了開那本書、跳過去；
-/// 書不在手機上時用書名搜尋。往左滑刪除，提示可「復原」。標註可以匯出。
-/// 統計見 [ReadingStatsView]。
+/// 「我的 → 閱讀紀錄」：頂端分段切換統計、書籤與標註，打開時在統計（見
+/// [ReadingStatsView]）。書籤與標註都是一本書一組（最近留過的書在上），組裡
+/// 照在書裡的先後排。點了開那本書、跳過去；書不在手機上時用書名搜尋。往左
+/// 滑刪除，提示可「復原」。標註可以匯出。
 ///
 /// 書籤、標註、每本書在這台的目錄與統計在推入前讀好（[open]），骨架照真的
-/// 內容畫、排序照這台目錄的章（ADR 0029、0042），點「統計」直接畫出統計；
+/// 內容畫、排序照這台目錄的章（ADR 0029、0042），打開時直接畫出統計；
 /// 之後資料表一變（閱讀器裡新增、另一台同步過來）就跟著更新。
 class BookmarksPage extends StatefulWidget {
   const BookmarksPage({
@@ -123,7 +123,7 @@ class BookmarksPage extends StatefulWidget {
   State<BookmarksPage> createState() => _BookmarksPageState();
 }
 
-enum _Tab { bookmarks, highlights, stats }
+enum _Tab { stats, bookmarks, highlights }
 
 /// 一列要的東西：書籤與標註共用分組、排序與開書。
 typedef _Entry = ({
@@ -146,7 +146,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
   late List<Highlight> _highlights = widget.initialHighlights;
   StreamSubscription<List<Bookmark>>? _subscription;
   StreamSubscription<List<Highlight>>? _highlightSubscription;
-  _Tab _tab = _Tab.bookmarks;
+  _Tab _tab = _Tab.stats;
   late final _stats = widget.stats ?? ReadingStatsMemory();
 
   @override
@@ -389,9 +389,9 @@ class _BookmarksPageState extends State<BookmarksPage> {
           padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
           child: GlassSegmented<_Tab>(
             segments: const [
+              GlassSegment(_Tab.stats, '統計'),
               GlassSegment(_Tab.bookmarks, '書籤'),
               GlassSegment(_Tab.highlights, '標註'),
-              GlassSegment(_Tab.stats, '統計'),
             ],
             selected: _tab,
             onChanged: (tab) => setState(() => _tab = tab),

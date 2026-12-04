@@ -101,6 +101,14 @@ void main() {
           );
           await tester.pump(const Duration(milliseconds: 50));
         }
+        // 打開時在「統計」，點到「书签」看書籤。
+        await tester.tap(find.text('书签'));
+        for (var i = 0; i < 10; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 5)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
 
         expect(find.text(shown), findsOneWidget);
         expect(find.text(converted), findsNothing, reason: '沒被介面語言轉成簡體');

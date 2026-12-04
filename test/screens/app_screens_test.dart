@@ -133,9 +133,8 @@ final scenarios = <String, (Map<String, Object>, Steps)>{
   's10_stats': (
     const {},
     (t) async {
+      // 打開時就在「統計」。
       await openMine(t, '閱讀紀錄');
-      await tapText(t, '統計');
-      await settle(t);
     },
   ),
   's11_reading_prefs': (const {}, (t) async => openMine(t, '閱讀偏好')),
@@ -150,7 +149,14 @@ final scenarios = <String, (Map<String, Object>, Steps)>{
       await settle(t);
     },
   ),
-  's14_bookmarks': (const {}, (t) async => openMine(t, '閱讀紀錄')),
+  's14_bookmarks': (
+    const {},
+    (t) async {
+      await openMine(t, '閱讀紀錄');
+      await tapText(t, '書籤');
+      await settle(t);
+    },
+  ),
   's15_appearance': (const {}, (t) async => openMine(t, '外觀與主題')),
   's16_tts': (const {}, (t) async => openMine(t, '朗讀與語音')),
   's17_backup': (const {}, (t) async => openMine(t, '備份與同步')),
