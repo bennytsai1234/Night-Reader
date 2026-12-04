@@ -1,10 +1,15 @@
-# 基本功能檢查：在全新的 Android 模擬器上打開夜讀，走過書架、我的、閱讀偏好、發現，
-# 上下滑動。通知欄另外在 notification-*.yaml 檢查。
+# 基本功能檢查：打開夜讀，走過書架、我的、閱讀偏好、發現，上下滑動，每一頁都沒有
+# 「這部分無法顯示」。tool/android_smoke.sh 裝好 APK 後跑這份，CI 見
+# .github/workflows/android-smoke.yml。
+#
+# 找元件用畫面上的字；沒有字的圖示按鈕要先在程式裡給它語意標籤才點得到。
+# 要看通知欄時從頂端往下滑一次（start 50%, 1%、end 50%, 90%）；滑兩次會展開成整頁
+# 快速設定，通知被推到畫面外。
 appId: com.inkpage.reader
 ---
-- launchApp:
-    clearState: true
-# 第一次開要建資料庫、模擬器又在轉譯 ARM，給長一點。
+# 不清資料：tool/android_smoke.sh 可能先裝了上一版、開過一次，這裡接著走更新後的樣子。
+- launchApp
+# 模擬器在轉譯 ARM，又可能剛升級資料庫，給長一點。
 - extendedWaitUntil:
     visible: "加入本地書籍"
     timeout: 90000
@@ -36,4 +41,3 @@ appId: com.inkpage.reader
 - extendedWaitUntil:
     visible: "加入本地書籍"
     timeout: 15000
-

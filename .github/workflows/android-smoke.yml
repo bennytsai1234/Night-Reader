@@ -1,12 +1,16 @@
 name: Android Smoke
 
-# 基本功能檢查：在 GitHub 的全新 Android 模擬器上裝正式建置的 APK，用 Maestro 走一遍
-# （.maestro/smoke.yaml、tool/android_smoke.sh）。全新的模擬器沒有讀者的資料，正式建置
-# 的 APK 直接裝。
+# 基本功能檢查：在 GitHub 的全新 Android 模擬器上，用 Maestro 照讀者的操作走一遍正式建置
+# 的 APK（.maestro/smoke.yaml、tool/android_smoke.sh）。全新的模擬器沒有讀者的資料，正式
+# 建置直接裝。發版流程（android-release.yml）建好 APK 後呼叫；手動執行時檢查最新已發布的
+# 那一版。
 on:
-  push:
-    branches:
-      - "ci/maestro-**"
+  workflow_call:
+    inputs:
+      apk-artifact:
+        description: 要檢查的 APK 所在的 artifact；先裝最新已發布的版本開一次，再蓋上這份
+        type: string
+        required: true
   workflow_dispatch:
 
 permissions:
@@ -16,7 +20,8 @@ jobs:
   smoke:
     name: Android emulator smoke test
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    # 平常 3～4 分鐘；模擬器卡住時別擋住後面排隊的發版。
+    timeout-minutes: 30
 
     steps:
       - name: Checkout
@@ -24,14 +29,31 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Download the APK to check
+        if: inputs.apk-artifact != ''
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.apk-artifact }}
+          path: ${{ runner.temp }}/new
+
       - name: Download the latest published APK
         env:
           GH_TOKEN: ${{ github.token }}
+          NEW_APK_DIR: ${{ runner.temp }}/new
         run: |
           set -euo pipefail
           tag="$(gh release list --limit 1 --json tagName --jq '.[0].tagName')"
-          echo "APK from $tag"
-          gh release download "$tag" --pattern '*arm64-v8a*.apk' --output "$RUNNER_TEMP/app.apk"
+          echo "最新已發布：$tag"
+          gh release download "$tag" --pattern '*arm64-v8a*.apk' --output "$RUNNER_TEMP/published.apk"
+          if [[ -d "$NEW_APK_DIR" ]]; then
+            new="$(find "$NEW_APK_DIR" -name '*.apk' | head -n 1)"
+            test -n "$new"
+            mv "$new" "$RUNNER_TEMP/app.apk"
+            echo "PREVIOUS_APK=$RUNNER_TEMP/published.apk" >> "$GITHUB_ENV"
+          else
+            mv "$RUNNER_TEMP/published.apk" "$RUNNER_TEMP/app.apk"
+            echo "PREVIOUS_APK=" >> "$GITHUB_ENV"
+          fi
 
       - name: Set up Java
         uses: actions/setup-java@v5
@@ -52,10 +74,11 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
+      # x86_64 的 Android 14 映像會轉譯 ARM，夜讀只有 arm64-v8a 的 APK 也裝得上、跑得動。
       - name: Run on the emulator
         uses: ReactiveCircus/android-emulator-runner@c9c93e6ba9c4194322e114c40970d5983d9a07cc # v2.38.0
         env:
-          # 剛開好的模擬器上，Maestro 放到手機上的元件常來不及啟動。
+          # 剛開好的模擬器上，Maestro 放到模擬器裡的元件常來不及啟動。
           MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000"
           MAESTRO_CLI_NO_ANALYTICS: "1"
         with:
@@ -64,7 +87,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash tool/android_smoke.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/smoke"
+          script: bash tool/android_smoke.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/smoke" "$PREVIOUS_APK"
 
       - name: Upload screenshots and logs
         if: always()
