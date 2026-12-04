@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
@@ -13,6 +15,7 @@ import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/local_book/local_book_formats.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 
 class ExportBookService {
@@ -44,6 +47,9 @@ class ExportBookService {
   ///
   /// 每一章交給 [present] 整理成要寫進檔案的章名與正文：照 Legado 套這本書
   /// 的替換規則、拿掉正文開頭重複的章名（閱讀器那一套，由呼叫端給）。
+  ///
+  /// 邊整理邊寫進暫存檔，寫完才改成正式檔名：大書不用把整本的字都留在
+  /// 記憶體裡（TXT 原檔上限 800 MiB，ADR 0094）。
   Future<void> exportToTxt(
     Book book, {
     required Future<({String title, String text})> Function(
@@ -95,103 +101,140 @@ class ExportBookService {
         ? await _resolveReadableSource(book)
         : null;
 
-    final buffer = StringBuffer();
-    buffer.writeln(book.name);
-    buffer.writeln('作者：${book.author}');
-    buffer.writeln('---');
-
-    for (var i = 0; i < chapters.length; i++) {
-      // 分卷寫卷名；本地 EPUB 的分卷可能有卷首的字（同 Legado 照樣匯出）。
-      if (chapters[i].isVolume) {
-        final volume = await present(
-          chapters[i],
-          book.isLocal
-              ? await LocalBookService().getContent(book, chapters[i])
-              : '',
-        );
-        buffer.writeln('\n${volume.title}\n');
-        if (volume.text.trim().isNotEmpty) buffer.writeln(volume.text);
-        onProgress?.call((i + 1) / chapters.length);
-        continue;
-      }
-      final entry = await _chapterContentDao.getEntry(
-        contentKey: ReaderChapterContentDao.contentKey(
-          origin: book.origin,
-          bookUrl: book.bookUrl,
-          chapterUrl: chapters[i].url,
-        ),
-      );
-      var content = entry?.isReady == true ? entry?.content : null;
-      if ((content == null || content.isEmpty) && book.isLocal) {
-        content = await LocalBookService().getContent(book, chapters[i]);
-      }
-      if ((content == null || content.isEmpty) && source != null) {
-        content = await _sourceService.getContent(
-          source,
-          book,
-          chapters[i],
-          nextChapterUrl: _nextReadableChapterUrl(chapters, i),
-        );
-        if (content.trim().isNotEmpty) {
-          if (content.contains('<img')) {
-            // 暫時連不上的圖留記號，書架自動下載之後再補（同閱讀器抓正文）。
-            final pending = await _sourceService.fetchIllustrations(
-              source,
-              book,
-              content,
-              dir: await BookIllustrationStorage.dirFor(book),
-            );
-            if (pending > 0) await BookIllustrationStorage.markUnfetched(book);
-          }
-          // 補抓的期間使用者借來或重新取得的不蓋掉，匯出存著的那一份
-          // （ADR 0080）。
-          final filled = await _chapterContentDao.fillContent(
-            contentKey: ReaderChapterContentDao.contentKey(
-              origin: book.origin,
-              bookUrl: book.bookUrl,
-              chapterUrl: chapters[i].url,
-            ),
-            origin: book.origin,
-            bookUrl: book.bookUrl,
-            chapterUrl: chapters[i].url,
-            chapterIndex: chapters[i].index,
-            content: content,
-            updatedAt: DateTime.now().millisecondsSinceEpoch,
-          );
-          if (!filled) {
-            content =
-                await _chapterContentDao.getContent(
-                  contentKey: ReaderChapterContentDao.contentKey(
-                    origin: book.origin,
-                    bookUrl: book.bookUrl,
-                    chapterUrl: chapters[i].url,
-                  ),
-                ) ??
-                content;
-          }
-        }
-      }
-      if (content != null) {
-        final chapter = await present(chapters[i], content);
-        buffer
-          ..writeln('\n${chapter.title}\n')
-          ..writeln(chapter.text);
-      }
-      if (onProgress != null) {
-        onProgress((i + 1) / chapters.length);
-      }
-    }
-
     final fileName =
         '${book.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')}.txt';
     final file = await AppStoragePaths.shareExportFile(fileName);
-    await file.writeAsString(buffer.toString());
+    // 暫存檔名不含書名：書名加上時間可能超過檔名長度上限。同時匯出兩本
+    // 時靠序號分開，各寫各的。
+    final part = File(
+      p.join(
+        file.parent.path,
+        '.export-${DateTime.now().microsecondsSinceEpoch}-${_partSerial++}.part',
+      ),
+    );
+    RandomAccessFile? out;
+    var closed = false;
+    var renamed = false;
+    try {
+      out = await part.open(mode: FileMode.write);
+      await out.writeString('${book.name}\n');
+      await out.writeString('作者：${book.author}\n');
+      await out.writeString('---\n');
+
+      for (var i = 0; i < chapters.length; i++) {
+        // 分卷寫卷名；本地 EPUB 的分卷可能有卷首的字（同 Legado 照樣匯出）。
+        if (chapters[i].isVolume) {
+          final volume = await present(
+            chapters[i],
+            book.isLocal
+                ? await LocalBookService().getContent(book, chapters[i])
+                : '',
+          );
+          await out.writeString('\n${volume.title}\n\n');
+          if (volume.text.trim().isNotEmpty) {
+            await out.writeString('${volume.text}\n');
+          }
+          onProgress?.call((i + 1) / chapters.length);
+          continue;
+        }
+        final entry = await _chapterContentDao.getEntry(
+          contentKey: ReaderChapterContentDao.contentKey(
+            origin: book.origin,
+            bookUrl: book.bookUrl,
+            chapterUrl: chapters[i].url,
+          ),
+        );
+        var content = entry?.isReady == true ? entry?.content : null;
+        if ((content == null || content.isEmpty) && book.isLocal) {
+          content = await LocalBookService().getContent(book, chapters[i]);
+        }
+        if ((content == null || content.isEmpty) && source != null) {
+          content = await _sourceService.getContent(
+            source,
+            book,
+            chapters[i],
+            nextChapterUrl: _nextReadableChapterUrl(chapters, i),
+          );
+          if (content.trim().isNotEmpty) {
+            if (content.contains('<img')) {
+              // 暫時連不上的圖留記號，書架自動下載之後再補（同閱讀器抓正文）。
+              final pending = await _sourceService.fetchIllustrations(
+                source,
+                book,
+                content,
+                dir: await BookIllustrationStorage.dirFor(book),
+              );
+              if (pending > 0) {
+                await BookIllustrationStorage.markUnfetched(book);
+              }
+            }
+            // 補抓的期間使用者借來或重新取得的不蓋掉，匯出存著的那一份
+            // （ADR 0080）。
+            final filled = await _chapterContentDao.fillContent(
+              contentKey: ReaderChapterContentDao.contentKey(
+                origin: book.origin,
+                bookUrl: book.bookUrl,
+                chapterUrl: chapters[i].url,
+              ),
+              origin: book.origin,
+              bookUrl: book.bookUrl,
+              chapterUrl: chapters[i].url,
+              chapterIndex: chapters[i].index,
+              content: content,
+              updatedAt: DateTime.now().millisecondsSinceEpoch,
+            );
+            if (!filled) {
+              content =
+                  await _chapterContentDao.getContent(
+                    contentKey: ReaderChapterContentDao.contentKey(
+                      origin: book.origin,
+                      bookUrl: book.bookUrl,
+                      chapterUrl: chapters[i].url,
+                    ),
+                  ) ??
+                  content;
+            }
+          }
+        }
+        if (content != null) {
+          final chapter = await present(chapters[i], content);
+          await out.writeString('\n${chapter.title}\n\n');
+          await out.writeString('${chapter.text}\n');
+        }
+        if (onProgress != null) {
+          onProgress((i + 1) / chapters.length);
+        }
+      }
+
+      await out.close();
+      closed = true;
+      await part.rename(file.path);
+      renamed = true;
+    } finally {
+      if (!closed) {
+        try {
+          await out?.close();
+        } on FileSystemException {
+          // 關不起來也要把暫存檔刪掉，原本的例外往上丟。
+        }
+      }
+      if (!renamed) {
+        try {
+          await part.delete();
+        } on FileSystemException {
+          // 刪不掉就留給 TempFiles.sweep：exports/ 隔天會清。
+        }
+      }
+    }
 
     // 使用 SharePlus.instance.share
     await SharePlus.instance.share(
       ShareParams(files: [XFile(file.path)], subject: '匯出書籍: ${book.name}'),
     );
   }
+
+  /// 同一個 isolate 裡同時匯出兩本時，暫存檔名不互相蓋掉。
+  static int _partSerial = 0;
 
   Future<BookSource?> _resolveReadableSource(Book book) async {
     final source = await _sourceDao.getByUrl(book.origin);

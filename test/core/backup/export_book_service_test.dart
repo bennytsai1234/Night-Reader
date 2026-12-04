@@ -47,6 +47,19 @@ class _ImagesDown extends BookSourceService {
   }) async => 1;
 }
 
+/// 補抓正文一律失敗：匯出走到一半才出事。
+class _FetchFails extends BookSourceService {
+  @override
+  Future<String> getContent(
+    BookSource source,
+    Book book,
+    BookChapter chapter, {
+    String? nextChapterUrl,
+    int? pageConcurrency,
+    CancelToken? cancelToken,
+  }) async => throw StateError('補抓失敗');
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -92,6 +105,15 @@ void main() {
     String raw,
   ) async => (title: chapter.title, text: raw);
 
+  Future<List<File>> partFilesInExports() async {
+    final dir = await AppStoragePaths.shareExportDir();
+    if (!await dir.exists()) return const [];
+    return [
+      await for (final entity in dir.list())
+        if (entity is File && entity.path.endsWith('.part')) entity,
+    ];
+  }
+
   // 補抓並匯出時，那一章的插圖暫時連不上：留記號給書架自動下載之後補。
   test('pictures that could not be fetched while exporting are left for the '
       'shelf download', () async {
@@ -115,20 +137,25 @@ void main() {
     expect(await BookIllustrationStorage.isUnfetched(book), isTrue);
   });
 
-  // 本地 EPUB 的分卷有卷首的字：匯出時照 Legado 寫進去，不只寫卷名。
-  test('a local volume with its own text exports the text too', () async {
+  // 多章含分卷、分卷有卷首的字：整份匯出要和串好再寫的結果一字不差
+  // （UTF-8、書名與作者、卷名與章名前後的換行）。
+  test('a local book with a volume that has its own text exports exactly the '
+      'same text', () async {
     final file = File('${root.path}/卷.txt');
     const volume = '第一卷\n卷首語。\n';
-    const chapter = '第一章\n正文。\n';
-    await file.writeAsString('$volume$chapter');
+    const first = '第一章\n正文。\n';
+    const second = '第二章\n結尾。\n';
+    await file.writeAsString('$volume$first$second');
     final book = Book(
       bookUrl: 'local://${file.path}',
       origin: 'local',
       name: '卷',
+      author: '夜讀作者',
       isInBookshelf: true,
       charset: 'utf-8',
     );
     final volumeBytes = utf8.encode(volume).length;
+    final firstEnd = volumeBytes + utf8.encode(first).length;
     final chapters = [
       BookChapter(
         url: '${book.bookUrl}#0',
@@ -145,6 +172,14 @@ void main() {
         bookUrl: book.bookUrl,
         index: 1,
         start: volumeBytes,
+        end: firstEnd,
+      ),
+      BookChapter(
+        url: '${book.bookUrl}#2',
+        title: '第二章',
+        bookUrl: book.bookUrl,
+        index: 2,
+        start: firstEnd,
         end: await file.length(),
       ),
     ];
@@ -159,14 +194,90 @@ void main() {
       ],
     );
 
-    await ExportBookService().exportToTxt(book, present: present);
+    await ExportBookService().exportToTxt(
+      book,
+      present: (chapter, raw) async => (
+        title: chapter.title,
+        // 真流程會拿掉正文開頭重複的章名與首尾空白。
+        text: raw.split('\n').skip(1).join('\n').trim(),
+      ),
+    );
     // Windows 上開著的原檔刪不掉。
     await LocalBookService().closeOpenFile();
 
     final exported = await (await AppStoragePaths.shareExportFile('卷.txt'))
         .readAsString();
-    expect(exported, contains('卷首語。'));
-    expect(exported, contains('正文。'));
+    expect(
+      exported,
+      '卷\n'
+      '作者：夜讀作者\n'
+      '---\n'
+      '\n第一卷\n\n'
+      '卷首語。\n'
+      '\n第一章\n\n'
+      '正文。\n'
+      '\n第二章\n\n'
+      '結尾。\n',
+    );
+  });
+
+  // 補抓第 N 章時丟例外：正式檔名不建、暫存檔不留下、不分享，例外照舊
+  // 往上丟。
+  test('a failed chapter fetch leaves no export file or part behind', () async {
+    final book = Book(
+      bookUrl: url,
+      origin: origin,
+      name: '中斷',
+      isInBookshelf: true,
+    );
+    await BookSourceDao(db).upsert(
+      BookSource.fromJson({'bookSourceName': '中斷', 'bookSourceUrl': origin}),
+    );
+    await ChapterDao(db).insertChapters([
+      BookChapter(url: '$url/0', title: '一', bookUrl: url, index: 0),
+      BookChapter(url: '$url/1', title: '二', bookUrl: url, index: 1),
+    ]);
+
+    await expectLater(
+      ExportBookService(sourceService: _FetchFails())
+          .exportToTxt(book, present: present, fetchMissingRemote: true),
+      throwsA(isA<StateError>()),
+    );
+
+    expect(
+      await (await AppStoragePaths.shareExportFile('中斷.txt')).exists(),
+      isFalse,
+    );
+    expect(await partFilesInExports(), isEmpty);
+    expect(shared, isEmpty);
+  });
+
+  // 同名舊匯出檔在這次失敗時不能被動到。
+  test('a failed export keeps the earlier file with the same name', () async {
+    final book = Book(
+      bookUrl: url,
+      origin: origin,
+      name: '舊檔',
+      isInBookshelf: true,
+    );
+    await BookSourceDao(db).upsert(
+      BookSource.fromJson({'bookSourceName': '舊檔', 'bookSourceUrl': origin}),
+    );
+    await ChapterDao(db).insertChapters([
+      BookChapter(url: '$url/0', title: '一', bookUrl: url, index: 0),
+    ]);
+    final old = await AppStoragePaths.shareExportFile('舊檔.txt');
+    await old.writeAsString('上次匯出的內容\n');
+
+    await expectLater(
+      ExportBookService(sourceService: _FetchFails())
+          .exportToTxt(book, present: present, fetchMissingRemote: true),
+      throwsA(isA<StateError>()),
+    );
+
+    expect(await old.readAsString(), '上次匯出的內容\n');
+    expect(await partFilesInExports(), isEmpty);
+    expect(shared, isEmpty);
   });
 
   // 本地書的原檔不在這台（例如匯入了別台的書架檔）：匯出要說失敗，不能把
@@ -196,5 +307,10 @@ void main() {
       throwsA(isA<LocalBookContentException>()),
     );
     expect(shared, isEmpty);
+    expect(
+      await (await AppStoragePaths.shareExportFile('夜航.txt')).exists(),
+      isFalse,
+    );
+    expect(await partFilesInExports(), isEmpty);
   });
 }
