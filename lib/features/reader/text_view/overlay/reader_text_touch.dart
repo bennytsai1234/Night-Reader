@@ -61,7 +61,7 @@ final class ReaderTextTouch {
 
   /// 拖把手時 viewport 座標 [point] 最近的游標位置（見
   /// [TextGeometry.caretAt]）。
-  int? caretAt(ReaderTextSelection selection, Offset point) {
+  SelectionPoint? caretAt(ReaderTextSelection selection, Offset point) {
     final scrollOffset = _scrollOffset();
     if (scrollOffset == null) return null;
     return _pipeline().geometry.caretAt(
@@ -81,10 +81,11 @@ final class ReaderTextTouch {
       boxes: <LineBox>[],
       startBox: null,
       endBox: null,
-      chapterStartAbove: null,
-      chapterEndBelow: null,
+      reachAbove: null,
+      reachBelow: null,
     );
-    final geometry = _pipeline().geometry;
+    final pipeline = _pipeline();
+    final geometry = pipeline.geometry;
     if (!geometry.isSelectionCurrent(selection)) {
       // 章節重新切分、換內容或樣式換代後，舊 offset 不再對應畫面。
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -96,9 +97,9 @@ final class ReaderTextTouch {
     }
     final scroll = _scrollOffset();
     if (scroll == null) return nothing;
-    List<LineBox> within(int start, int end) => [
+    List<LineBox> within(int chapterIndex, int start, int end) => [
       for (final box in geometry.lineBoxesWithin(
-        selection.chapterIndex,
+        chapterIndex,
         start,
         end,
         top: scroll,
@@ -111,39 +112,70 @@ final class ReaderTextTouch {
           bottom: box.bottom - scroll,
         ),
     ];
-    final range = selection.range;
-    final text = selection.blocks.displayText;
     // 開頭、結尾那個字是表情符號這類兩個單位的字時，兩個單位一起量。
+    final start = selection.start;
+    final startText = start.blocks.displayText;
     final firstEnd =
-        range.start + 2 <= range.end &&
-            (text.codeUnitAt(range.start) & 0xFC00) == 0xD800
-        ? range.start + 2
-        : range.start + 1;
+        start.offset + 2 <= startText.length &&
+            (startText.codeUnitAt(start.offset) & 0xFC00) == 0xD800
+        ? start.offset + 2
+        : start.offset + 1;
+    final end = selection.end;
+    final endText = end.blocks.displayText;
     final lastStart =
-        range.end - 2 >= range.start &&
-            (text.codeUnitAt(range.end - 1) & 0xFC00) == 0xDC00
-        ? range.end - 2
-        : range.end - 1;
-    final starts = within(range.start, firstEnd);
-    final ends = within(lastStart, range.end);
-    // 這一章正文的頭尾照文件索引裡第一塊、最後一塊的位置量，不查字形。
-    final body = selection.bounds;
-    final blocks = selection.blocks;
-    final top = body.isEmpty
-        ? null
-        : _documentIndex.topOf(blocks.blockForCharOffset(body.start).key);
-    final bottom = body.isEmpty
-        ? null
-        : _documentIndex.bottomOf(blocks.blockForCharOffset(body.end - 1).key);
+        end.offset >= 2 &&
+            (endText.codeUnitAt(end.offset - 1) & 0xFC00) == 0xDC00
+        ? end.offset - 2
+        : end.offset - 1;
+    final starts = within(start.blocks.chapterIndex, start.offset, firstEnd);
+    final ends = within(end.blocks.chapterIndex, lastStart, end.offset);
+    // 能延伸到的範圍照文件索引裡第一塊、最後一塊正文的位置量，不查字形。
+    final chapters = geometry.selectableChapters(selection);
+    final top = _reachClosed(selection, chapters.first, forward: false)
+        ? geometry.bodyEdgeOf(chapters.first, top: true)
+        : null;
+    final bottom = _reachClosed(selection, chapters.last, forward: true)
+        ? geometry.bodyEdgeOf(chapters.last, top: false)
+        : null;
     return (
-      boxes: within(range.start, range.end),
+      boxes: [
+        for (final part in selection.parts)
+          ...within(part.blocks.chapterIndex, part.range.start, part.range.end),
+      ],
       startBox: starts.isEmpty ? null : starts.first,
       endBox: ends.isEmpty ? null : ends.last,
-      chapterStartAbove: top == null ? null : scroll - top,
-      chapterEndBelow: bottom == null
-          ? null
-          : bottom - (scroll + viewportHeight),
+      reachAbove: top == null ? null : scroll - top,
+      reachBelow: bottom == null ? null : bottom - (scroll + viewportHeight),
     );
+  }
+
+  /// 選取在 [forward] 那一側最遠只能到 [edge] 這一章：跨章時已經用掉唯一
+  /// 的章界；[edge] 是相鄰的那一章；或相鄰那一章不能選（只有章名，或排好
+  /// 的正文停在這一章、相鄰那一章取不到、付費、已經是書頭書尾）。相鄰章還
+  /// 在載入時不知道，回傳 false，自動捲動照捲、等它排進來。
+  bool _reachClosed(
+    ReaderTextSelection selection,
+    ChapterBlocks edge, {
+    required bool forward,
+  }) {
+    if (selection.crossesChapter ||
+        edge.chapterIndex != selection.chapterIndex) {
+      return true;
+    }
+    final neighbor = edge.chapterIndex + (forward ? 1 : -1);
+    if (neighbor < 0) return true;
+    final pipeline = _pipeline();
+    final blocks = pipeline.blocksOf(neighbor);
+    if (blocks != null && ReaderTextSelection.bodyOf(blocks).isEmpty) {
+      return true;
+    }
+    final center = _documentIndex.centerKey;
+    final documentEdge = forward
+        ? _documentIndex.forwardEdgeKey
+        : _documentIndex.backwardEdgeKey ??
+              (_documentIndex.metricsFor(center) == null ? null : center);
+    return documentEdge?.chapterIndex == edge.chapterIndex &&
+        pipeline.edgeFinal(forward: forward);
   }
 
   /// 文件座標 [point] 上的插圖（落在圖上才算）；沒有時回傳 null。
@@ -229,7 +261,9 @@ final class ReaderTextTouch {
       hit.paragraph.start + word.start,
       hit.paragraph.start + word.end,
     );
-    if (range == base.range) return;
+    if (range.start == base.start.offset && range.end == base.end.offset) {
+      return;
+    }
     selection.select(
       ReaderTextSelection(blocks: hit.blocks, epoch: epoch, range: range),
     );

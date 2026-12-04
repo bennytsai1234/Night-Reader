@@ -26,7 +26,8 @@ Future<void> shareSelectionText(String text) async {
 /// 疊在 [child]（正文與它的點擊／長按手勢）之上、作為兄弟節點：按把手或
 /// 選單不會落到正文的點擊層而被當成「取消選取」。座標一律是正文 viewport
 /// 本地座標，幾何換算由閱讀畫面提供。把手拖到正文區上下緣時正文自己捲
-/// （[autoScrollBy]），選取跟著延伸到這一章的章首或章末為止。
+/// （[autoScrollBy]），選取跟著延伸，最多跨一個章界（見
+/// [SelectionPaint]）。拖把手時手指上方出現 Flutter 內建的放大鏡。
 final class ReaderTextSelectionLayer extends StatefulWidget {
   const ReaderTextSelectionLayer({
     super.key,
@@ -53,15 +54,16 @@ final class ReaderTextSelectionLayer extends StatefulWidget {
   final Listenable repaint;
 
   /// 選取在高 viewportHeight 的 viewport 上要畫的東西：看得到的字形框、
-  /// 兩端的行框與這一章的頭尾在不在畫面上。
+  /// 兩端的行框與能延伸到的範圍的頭尾在不在畫面上。
   final SelectionPaint Function(
     ReaderTextSelection selection,
     double viewportHeight,
   )
   paintFor;
 
-  /// viewport 上一點最近的游標位置（章內 offset）。
-  final int? Function(ReaderTextSelection selection, Offset point) caretAt;
+  /// viewport 上一點最近的游標位置（哪一章、章內 offset）。
+  final SelectionPoint? Function(ReaderTextSelection selection, Offset point)
+  caretAt;
 
   /// 把正文捲 delta（往下讀為正）；輪到它時 isWanted 不成立（這次拖曳已經
   /// 結束、選取收掉）就不捲。捲不動時回傳 false。沒給就不自動捲動。
@@ -73,11 +75,11 @@ final class ReaderTextSelectionLayer extends StatefulWidget {
   final VoidCallback? onAutoScrollEnd;
 
   /// 選單的「隱藏」：用選到的字新增一條換成空白的替換規則（例如藏掉廣
-  /// 告）；沒給就不顯示，選取跨過插圖時灰掉。
+  /// 告）；沒給就不顯示，選取跨過插圖或章界時灰掉。
   final ValueChanged<ReaderTextSelection>? onHide;
 
   /// 選單的「替換」：用選到的字開一條新的替換規則，要換成的字由使用者填；
-  /// 沒給就不顯示，選取跨過插圖時灰掉。
+  /// 沒給就不顯示，選取跨過插圖或章界時灰掉。
   final ValueChanged<ReaderTextSelection>? onReplace;
 
   final ValueChanged<ReaderTextSelection>? onAiReplace;
@@ -85,7 +87,8 @@ final class ReaderTextSelectionLayer extends StatefulWidget {
   /// 選單的「書籤」：在選到的字那一句留一個書籤；沒給就不顯示。
   final ValueChanged<ReaderTextSelection>? onBookmark;
 
-  /// 「⋮」裡的「標註」：把選到的字畫上底色或底線；沒給就不顯示。
+  /// 「⋮」裡的「標註」：把選到的字畫上底色或底線；沒給就不顯示，選取
+  /// 跨過章界時灰掉。
   final ValueChanged<ReaderTextSelection>? onHighlight;
 
   /// 「⋮」裡的「朗讀」：從選取開頭那一句的句首開始念
@@ -145,7 +148,7 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
   Offset? _finger;
   double _viewportHeight = 0;
 
-  /// 最近一次畫的選取（自動捲動看這一章的頭尾在不在畫面上）。
+  /// 最近一次畫的選取（自動捲動看能延伸到的範圍的頭尾在不在畫面上）。
   SelectionPaint? _lastPaint;
 
   /// 每個把手最後畫在哪一行。
@@ -155,6 +158,12 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
   Duration _lastTick = Duration.zero;
   bool _scrollInFlight = false;
   bool _autoScrolled = false;
+
+  /// 拖把手時手指上方的放大鏡（Flutter 內建：Android 是 Material 的、iOS
+  /// 是 Cupertino 的）。放開就拿掉，不播退場動畫。
+  final MagnifierController _magnifier = MagnifierController();
+  final ValueNotifier<MagnifierInfo> _magnifierInfo =
+      ValueNotifier<MagnifierInfo>(MagnifierInfo.empty);
 
   /// 拖曳結束時最後一下捲動還沒做完：做完再記閱讀位置。
   bool _settleAfterScroll = false;
@@ -187,6 +196,8 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
   void dispose() {
     widget.selection.removeListener(_onSelectionChanged);
     _autoScroll.dispose();
+    _hideMagnifier();
+    _magnifierInfo.dispose();
     super.dispose();
   }
 
@@ -304,15 +315,18 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
       height: size.height + pad * 2,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onPanStart: (details) => setState(() {
-          _drag += 1;
-          _dragEdge = edge;
-          _draggedHandle = edge;
-          _dragPoint = Offset(caretX, (box.top + box.bottom) / 2);
-          _finger = _localOf(details.globalPosition);
-          widget.selection.dragging = true;
-          widget.selection.submenuOpen.value = false;
-        }),
+        onPanStart: (details) {
+          setState(() {
+            _drag += 1;
+            _dragEdge = edge;
+            _draggedHandle = edge;
+            _dragPoint = Offset(caretX, (box.top + box.bottom) / 2);
+            _finger = _localOf(details.globalPosition);
+            widget.selection.dragging = true;
+            widget.selection.submenuOpen.value = false;
+          });
+          _showMagnifier(box, edge);
+        },
         onPanUpdate: _handleDragUpdate,
         onPanEnd: (_) => _endDrag(),
         onPanCancel: _endDrag,
@@ -373,21 +387,67 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
       point.dx,
       point.dy.clamp(0, math.max(0, _viewportHeight - 1)).toDouble(),
     );
-    final offset = widget.caretAt(selection, inside);
-    if (offset == null) return;
-    final moved = selection.moveEdge(edge, offset);
+    final target = widget.caretAt(selection, inside);
+    if (target == null) return;
+    final moved = selection.moveEdge(edge, target);
     _dragEdge = moved.edge;
-    if (moved.selection.range == selection.range) return;
-    final before = _handleBoxes[edge];
-    widget.selection.select(moved.selection);
-    // 震動只在拖動的那一端換到別的行時；同一行裡每過一個字都震太吵。
+    final changed = !moved.selection.sameSpan(selection);
+    if (changed) widget.selection.select(moved.selection);
     final paint = widget.paintFor(moved.selection, _viewportHeight);
     final after = moved.edge == SelectionEdge.start
         ? paint.startBox
         : paint.endBox;
+    _showMagnifier(after ?? _handleBoxes[moved.edge], moved.edge);
+    if (!changed) return;
+    // 震動只在拖動的那一端換到別的行時；同一行裡每過一個字都震太吵。
+    final before = _handleBoxes[edge];
     if (before != null && after != null && !_sameLine(before, after)) {
       unawaited(HapticFeedback.selectionClick());
     }
+  }
+
+  /// 拿掉放大鏡，不播退場動畫（iOS 的放大鏡自己帶淡出，先歸零）。
+  void _hideMagnifier() {
+    if (_magnifier.overlayEntry == null) return;
+    _magnifier.animationController?.value = 0;
+    unawaited(_magnifier.hide());
+  }
+
+  /// 照拖動那一端的行框 [box] 與手指的位置擺放大鏡；還沒出現就叫出來
+  /// （直接出現，不播進場動畫）。座標換成整個 App 的 Overlay 的，同
+  /// Flutter 內建選字。平台沒有內建放大鏡（桌面）時不顯示。
+  void _showMagnifier(LineBox? box, SelectionEdge edge) {
+    final finger = _finger;
+    final layer = context.findRenderObject();
+    final overlay = Overlay.maybeOf(
+      context,
+      rootOverlay: true,
+    )?.context.findRenderObject();
+    if (box == null ||
+        finger == null ||
+        layer is! RenderBox ||
+        !layer.hasSize ||
+        overlay is! RenderBox) {
+      return;
+    }
+    final transform = layer.getTransformTo(overlay);
+    Rect toOverlay(Rect rect) => MatrixUtils.transformRect(transform, rect);
+    final caretX = edge == SelectionEdge.start ? box.left : box.right;
+    _magnifierInfo.value = MagnifierInfo(
+      globalGesturePosition: MatrixUtils.transformPoint(transform, finger),
+      caretRect: toOverlay(
+        Rect.fromLTRB(caretX - 1, box.top, caretX + 1, box.bottom),
+      ),
+      currentLineBoundaries: toOverlay(
+        Rect.fromLTRB(0, box.top, layer.size.width, box.bottom),
+      ),
+      fieldBounds: toOverlay(Offset.zero & layer.size),
+    );
+    if (_magnifier.overlayEntry != null) return;
+    final magnifier = TextMagnifier.adaptiveMagnifierConfiguration
+        .magnifierBuilder(context, _magnifier, _magnifierInfo);
+    if (magnifier == null) return;
+    unawaited(_magnifier.show(context: context, builder: (_) => magnifier));
   }
 
   /// 兩個行框是同一行：垂直有重疊。
@@ -423,12 +483,14 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
         _autoScrollVelocityScalar *
         dt.inMicroseconds /
         Duration.microsecondsPerSecond;
-    // 捲到這一章的第一行或最後一行整行在畫面上為止：選取到不了別章。
-    final room = overDrag < 0
-        ? _lastPaint?.chapterStartAbove
-        : _lastPaint?.chapterEndBelow;
+    // 捲到能延伸到的範圍的第一行或最後一行整行在畫面上為止，到了就停：
+    // 選取到不了更遠的章。
+    final room = overDrag < 0 ? _lastPaint?.reachAbove : _lastPaint?.reachBelow;
     if (room != null) {
-      if (room <= 0) return;
+      if (room <= 0) {
+        _autoScroll.stop();
+        return;
+      }
       delta = overDrag < 0 ? math.max(delta, -room) : math.min(delta, room);
     }
     if (delta == 0) return;
@@ -453,6 +515,7 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
 
   void _resetDrag({required bool settle}) {
     _autoScroll.stop();
+    _hideMagnifier();
     _drag += 1;
     _dragEdge = null;
     _draggedHandle = null;
@@ -502,8 +565,10 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
           : math.max(_toolbarRoom, _viewportHeight / 2 + _toolbarRoom / 2),
     );
     final secondary = Offset(centerX, belowY);
-    // 跨過插圖時寫不成一條規則（插圖會被一起藏掉），「隱藏」「替換」灰掉。
-    final rulesAllowed = !selection.crossesIllustration;
+    // 跨過插圖時寫不成一條規則（插圖會被一起藏掉），「隱藏」「替換」「AI
+    // 找替換規則」灰掉；跨章時規則與標註都只能記在一章裡，連「標註」也灰掉。
+    final crossesChapter = selection.crossesChapter;
+    final rulesAllowed = !selection.crossesIllustration && !crossesChapter;
     final items = <ContextMenuButtonItem>[
       ContextMenuButtonItem(
         label: '複製',
@@ -555,10 +620,12 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
       if (widget.onHighlight case final onHighlight?)
         ContextMenuButtonItem(
           label: '標註',
-          onPressed: () {
-            widget.selection.clear();
-            onHighlight(selection);
-          },
+          onPressed: crossesChapter
+              ? null
+              : () {
+                  widget.selection.clear();
+                  onHighlight(selection);
+                },
         ),
       if (widget.onAiReplace case final onAiReplace?)
         ContextMenuButtonItem(
@@ -591,7 +658,12 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
       removeBottom: true,
       child: _SelectionToolbarWithMore(
         // 選了別的字就從收起的樣子開始。
-        key: ValueKey(selection.range),
+        key: ValueKey((
+          selection.start.blocks.chapterIndex,
+          selection.start.offset,
+          selection.end.blocks.chapterIndex,
+          selection.end.offset,
+        )),
         anchors: anchors,
         items: items,
         moreItems: moreItems,

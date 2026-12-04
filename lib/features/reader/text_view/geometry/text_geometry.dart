@@ -51,11 +51,55 @@ final class TextGeometry {
   final ReaderLayoutSpec Function() _layoutSpec;
   _LineBoxMemo? _lineBoxMemo;
 
-  /// 選取是否還對得上畫面：章節重新切分、換內容或樣式換代後，舊 offset
-  /// 不再對應畫面。
+  /// 選取是否還對得上畫面：兩端那一章重新切分、換內容或樣式換代後，舊
+  /// offset 不再對應畫面。
   bool isSelectionCurrent(ReaderTextSelection selection) =>
       selection.epoch == _epoch &&
-      identical(_blocksOf(selection.chapterIndex), selection.blocks);
+      identical(
+        _blocksOf(selection.start.blocks.chapterIndex),
+        selection.start.blocks,
+      ) &&
+      identical(
+        _blocksOf(selection.end.blocks.chapterIndex),
+        selection.end.blocks,
+      );
+
+  /// 選取的兩端拖得到的章，由前到後：跨章時就是那兩章；同一章時再加前後
+  /// 相鄰、可以當一端的章（最多跨一個章界）。相鄰章取不到、付費、只有章名
+  /// 或還沒排進來時不算。
+  List<ChapterBlocks> selectableChapters(ReaderTextSelection selection) {
+    if (selection.crossesChapter) {
+      return <ChapterBlocks>[selection.start.blocks, selection.end.blocks];
+    }
+    final chapter = selection.chapterIndex;
+    return <ChapterBlocks>[
+      ?_selectableChapter(chapter - 1),
+      selection.start.blocks,
+      ?_selectableChapter(chapter + 1),
+    ];
+  }
+
+  /// [chapter] 可以當選取的一端：章節內容還在、有正文（不只章名），而且
+  /// 已經有一部分排進文件索引。
+  ChapterBlocks? _selectableChapter(int chapter) {
+    final blocks = chapter < 0 ? null : _blocksOf(chapter);
+    if (blocks == null ||
+        ReaderTextSelection.bodyOf(blocks).isEmpty ||
+        _documentIndex.chapterRange(chapter) == null) {
+      return null;
+    }
+    return blocks;
+  }
+
+  /// [blocks] 的正文在正文座標上的頂端（[top]）或底端：第一段、最後一段
+  /// 正文那一塊還沒排進文件索引時是 null。
+  double? bodyEdgeOf(ChapterBlocks blocks, {required bool top}) {
+    final body = ReaderTextSelection.bodyOf(blocks);
+    if (body.isEmpty) return null;
+    return top
+        ? _documentIndex.topOf(blocks.blockForCharOffset(body.start).key)
+        : _documentIndex.bottomOf(blocks.blockForCharOffset(body.end - 1).key);
+  }
 
   /// [start, end) 在正文上的字形範圍，每條視覺行一個框。
   ///
@@ -364,34 +408,56 @@ final class TextGeometry {
     return (blocks: blocks, paragraph: paragraphRange, offset: offset);
   }
 
-  /// 拖把手時 [point] 最近的游標位置，可以跨段；點超出這一章正文的上下緣
-  /// 時夾回正文裡，所以不會換到別章或章名。落在插圖上時取插圖的位置（圖
-  /// 前後兩個字之間）；那一段還沒排好時回傳 null。
-  int? caretAt(ReaderTextSelection selection, Offset point) {
+  /// 拖把手時 [point] 最近的游標位置，可以跨段、跨進相鄰的章（拖得到的
+  /// 章見 [selectableChapters]）；點超出拖得到的正文上下緣，或超出已經排
+  /// 好的正文時，夾回邊上，所以不會換到更遠的章。落在章名上時取那一章正
+  /// 文的開頭，落在插圖上時取插圖的位置（圖前後兩個字之間），那一段還沒
+  /// 排好時照落在那一塊的上半或下半取頭或尾。選取已經對不上畫面時回傳
+  /// null。
+  SelectionPoint? caretAt(ReaderTextSelection selection, Offset point) {
     if (!isSelectionCurrent(selection)) return null;
-    final blocks = selection.blocks;
-    final body = selection.bounds;
-    final chapter = _documentIndex.chapterRange(blocks.chapterIndex);
-    if (body.isEmpty || chapter == null) return null;
-    final first = blocks.blockForCharOffset(body.start);
-    final last = blocks.blockForCharOffset(body.end - 1);
-    final top = _documentIndex.topOf(first.key) ?? chapter.top;
-    final bottom = _documentIndex.bottomOf(last.key) ?? chapter.bottom;
+    final chapters = selectableChapters(selection);
+    final top =
+        bodyEdgeOf(chapters.first, top: true) ??
+        _documentIndex.chapterRange(chapters.first.chapterIndex)?.top;
+    final bottom =
+        bodyEdgeOf(chapters.last, top: false) ??
+        _documentIndex.chapterRange(chapters.last.chapterIndex)?.bottom;
+    if (top == null || bottom == null) return null;
     final worldY = point.dy.clamp(top, math.max(top, bottom - 0.5)).toDouble();
     final hit = _documentIndex.hitTest(worldY);
-    if (hit == null ||
-        hit.key.chapterIndex != blocks.chapterIndex ||
-        hit.key.blockIndex >= blocks.blocks.length) {
+    if (hit == null) return null;
+    ChapterBlocks? blocks;
+    for (final chapter in chapters) {
+      if (chapter.chapterIndex == hit.key.chapterIndex) blocks = chapter;
+    }
+    if (blocks == null || hit.key.blockIndex >= blocks.blocks.length) {
       return null;
     }
     final block = blocks.blocks[hit.key.blockIndex];
-    if (block.isTitle) return body.start;
-    if (block.isIllustration) return block.charRange.start;
+    if (block.isTitle) {
+      return (blocks: blocks, offset: ReaderTextSelection.bodyOf(blocks).start);
+    }
+    if (block.isIllustration) {
+      return (blocks: blocks, offset: block.charRange.start);
+    }
     final at = _paragraphPointAt(blocks, hit, point.dx);
-    if (at == null) return null;
+    if (at == null) {
+      final height = _documentIndex.metricsFor(hit.key)?.height ?? 0.0;
+      return (
+        blocks: blocks,
+        offset: hit.offsetInBlock < height / 2
+            ? block.charRange.start
+            : block.charRange.end,
+      );
+    }
     final position = at.paragraph.getPositionForOffset(at.local);
-    return at.groupStart +
-        at.textMap.sourceOffsetForParagraphOffset(position.offset);
+    return (
+      blocks: blocks,
+      offset:
+          at.groupStart +
+          at.textMap.sourceOffsetForParagraphOffset(position.offset),
+    );
   }
 
   ({BlockKey key, double localTop})? _visualPositionForChar(
