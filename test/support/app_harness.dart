@@ -38,6 +38,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/config/app_config.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
@@ -121,6 +122,7 @@ Future<void> setUpApp({
   // 正文：正文轉換的 worker，與 rootBundle 快取的字典字串。
   ReaderContentTransformWorker.instance.stop();
   rootBundle.clear();
+  _databaseInIsolate = databaseInIsolate;
   SharedPreferences.setMockInitialValues(_harnessPrefs(prefs));
   // 分頁列的樣子是整個程式共用的，照這個測試的偏好重讀，不帶著上一個
   // 測試選的（App 在 main.dart 第一幀前讀）。
@@ -128,7 +130,6 @@ Future<void> setUpApp({
   // 同步服務是整個程式共用的，記著上一個測試的偏好設定與執行狀態。
   SyncService.instance = SyncService();
   await _openDb?.close();
-  _databaseInIsolate = databaseInIsolate;
   _db = _openDb = databaseInIsolate
       // 只有這一個連線：關掉時 drift isolate 跟著結束，不留到下一個測試。
       ? AppDatabase.connected(
@@ -171,6 +172,14 @@ Future<void> setUpApp({
 /// 幀預算要量有模糊的那種），其餘照 [values]，沒給的照 App 的預設。
 Map<String, Object> _harnessPrefs(Map<String, Object> values) => {
   PreferKey.glassStrength: GlassStrength.frosted.name,
+  // 量幀（資料庫在另一個 isolate 的就是量幀的測試）時頁首不放時間：時鐘照
+  // 真實時間的整分更新，假時鐘下那一跳落在哪一幀看測試開跑時是幾秒，整頁
+  // 重畫落進動畫中時工作量檢查時過時不過。
+  if (_databaseInIsolate)
+    PreferKey.readerHeaderInfo: const ReaderInfoSlots(
+      left: ReaderInfoItem.none,
+      right: ReaderInfoItem.battery,
+    ).encode(),
   ...values,
 };
 

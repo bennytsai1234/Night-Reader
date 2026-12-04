@@ -191,6 +191,83 @@ jobs:
         if: always()
         run: git diff --exit-code
 
+  # 幀預算的工作量檢查（test/frame_budget/，ADR 0037「CI 怎麼擋」）：每段量測
+  # 動畫中單幀重建、重畫、排版幾個，和 test/frame_budget/work_limits.json 比；
+  # 動畫中同步讀寫檔也擋。不看毫秒，不受機器負載影響。量測畫真的中文字，
+  # 字型照 polish 那幾台裝。照測試檔輪流分給四台（同 test job 的分法），每台
+  # 一次跑一個檔（--concurrency=1）：上限是一次一個檔量出來的，同時跑的檔會讓
+  # 資料庫回覆落在別的幀。launch_skeleton_work_test.dart 不走 recordFrames，
+  # 不在這裡跑。Windows 上一個檔 16～44 秒（含編譯），每台合計 140～180 秒。
+  frame-work:
+    name: Frame work gate (${{ matrix.shard }}/4)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    concurrency:
+      group: ci-${{ github.workflow }}-${{ github.ref }}-frame-work-${{ matrix.shard }}
+      cancel-in-progress: ${{ !inputs.ref }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Restore CJK fonts
+        uses: actions/cache@v4
+        with:
+          path: ~/cjk-fonts
+          key: noto-sans-cjk-2.004
+      - name: Install CJK fonts
+        run: |
+          fonts=/usr/share/fonts/opentype/noto
+          if [ ! -f ~/cjk-fonts/NotoSansCJK-Regular.ttc ]; then
+            mkdir -p ~/cjk-fonts
+            if [ -f $fonts/NotoSansCJK-Regular.ttc ] || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk; }; then
+              cp $fonts/NotoSansCJK-Regular.ttc $fonts/NotoSansCJK-Bold.ttc ~/cjk-fonts/
+            else
+              for weight in Regular Bold; do
+                curl -fsSL --retry 3 -o ~/cjk-fonts/NotoSansCJK-$weight.ttc \
+                  "https://github.com/notofonts/noto-cjk/raw/Sans2.004/Sans/OTC/NotoSansCJK-$weight.ttc"
+              done
+            fi
+          fi
+          sudo mkdir -p $fonts
+          sudo cp ~/cjk-fonts/NotoSansCJK-*.ttc $fonts/
+          fc-cache -f >/dev/null || true
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: '3.47.2'
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Check frame work (shard ${{ matrix.shard }} of 4)
+        # expanded：compact 配 --run-skipped 時失敗的訊息不會出現在紀錄裡。
+        # FRAME_GATE=1 只比對、不寫檔。
+        env:
+          FRAME_GATE: '1'
+        run: |
+          mapfile -d '' -t files < <(git ls-files -z -- 'test/frame_budget/*_test.dart' ':!:test/frame_budget/launch_skeleton_work_test.dart' | sort -zu)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "::error::No frame budget files found."
+            exit 1
+          fi
+          shard=()
+          for i in "${!files[@]}"; do
+            if [ $(( i % 4 + 1 )) -eq ${{ matrix.shard }} ]; then
+              shard+=("${files[$i]}")
+            fi
+          done
+          echo "${#shard[@]} of ${#files[@]} frame budget files"
+          if [ ${#shard[@]} -eq 0 ]; then
+            exit 0
+          fi
+          flutter test --no-pub --reporter expanded --concurrency=1 --run-skipped -t frame_budget "${shard[@]}"
+      - name: Verify the check did not modify tracked source
+        if: always()
+        run: git diff --exit-code
+
   verify:
     name: Analyze
     runs-on: ubuntu-latest

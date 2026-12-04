@@ -5,6 +5,7 @@ tags:
     skip: "截圖用，平常不跑"
   # 動畫期間每一幀的成本（test/frame_budget/），要量時才跑：
   # flutter test --run-skipped -t frame_budget test/frame_budget
+  # CI 另開四台照 FRAME_GATE=1 比工作量上限（ci.yml 的 frame-work）。
   frame_budget:
     skip: "量測用，平常不跑"
   # 整個 App 一區一區錄成動畫儀表板（test/animation_survey/），要錄時才跑：
