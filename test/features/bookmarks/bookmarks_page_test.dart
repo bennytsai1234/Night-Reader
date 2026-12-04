@@ -87,6 +87,7 @@ void main() {
     WidgetTester tester,
     List<Bookmark> items, {
     List<Highlight> highlights = const [],
+    String? tab = '書籤',
   }) async {
     await tester.runAsync(() async {
       await dao.upsertAll(items);
@@ -99,6 +100,11 @@ void main() {
       ),
     );
     await settle(tester);
+    // 打開時在「統計」；要看的分段先點過去。
+    if (tab != null) {
+      await tester.tap(find.text(tab));
+      await settle(tester);
+    }
   }
 
   testWidgets('one group per book, the book bookmarked most recently first; '
@@ -165,15 +171,16 @@ void main() {
     await closePage(tester);
   });
 
-  testWidgets('「統計」分段顯示閱讀統計', (tester) async {
-    await pumpPage(tester, const []);
-    await tester.tap(find.text('統計'));
-    await settle(tester);
+  testWidgets('打開時在「統計」，分段照統計、書籤、標註排', (tester) async {
+    await pumpPage(tester, const [], tab: null);
     expect(find.text('沒有閱讀紀錄'), findsOneWidget);
+    double left(String text) => tester.getTopLeft(find.text(text)).dx;
+    expect(left('統計'), lessThan(left('書籤')));
+    expect(left('書籤'), lessThan(left('標註')));
     await closePage(tester);
   });
 
-  testWidgets('統計在推入前讀好：第一次點「統計」那一幀就畫出統計', (tester) async {
+  testWidgets('統計在推入前讀好：打開時直接畫出統計，不閃載入圈', (tester) async {
     await tester.runAsync(
       () => GetIt.instance<ReadRecordDao>().upsert(
         ReadRecord(
@@ -196,12 +203,14 @@ void main() {
       ),
     );
     await tester.tap(find.text('打開'));
-    await settle(tester);
-    expect(find.byType(BookmarksPage), findsOneWidget);
-
-    await tester.tap(find.text('統計'));
-    await tester.pump();
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+    // 換頁的每一幀都不閃載入圈；統計一畫出來就是讀好的那份。
+    for (var i = 0; i < 100 && find.text('夜雨聽書').evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    }
     expect(find.text('夜雨聽書'), findsOneWidget);
     await settle(tester);
     await closePage(tester);
@@ -218,9 +227,7 @@ void main() {
         ),
       ),
     );
-    await pumpPage(tester, const []);
-    await tester.tap(find.text('統計'));
-    await settle(tester);
+    await pumpPage(tester, const [], tab: null);
     expect(find.text('夜雨聽書'), findsOneWidget);
 
     await tester.tap(find.text('書籤'));
