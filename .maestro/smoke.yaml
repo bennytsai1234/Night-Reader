@@ -1,0 +1,52 @@
+# 基本功能檢查：在全新的 Android 模擬器上打開夜讀，走過書架、我的、閱讀偏好、發現，
+# 上下滑動，再拉下通知欄看得到通知。.github/workflows/android-smoke.yml 先用 adb 發一則
+# 「夜讀基本功能檢查」的通知，再跑這份。
+appId: com.inkpage.reader
+---
+- launchApp:
+    clearState: true
+# 第一次開要建資料庫、模擬器又在轉譯 ARM，給長一點。
+- extendedWaitUntil:
+    visible: "加入本地書籍"
+    timeout: 90000
+- assertNotVisible: "這部分無法顯示"
+- takeScreenshot: 01-bookshelf
+
+- tapOn: "我的"
+- extendedWaitUntil:
+    visible: "閱讀偏好"
+    timeout: 15000
+- tapOn: "閱讀偏好"
+- waitForAnimationToEnd
+- assertNotVisible: "這部分無法顯示"
+- swipe:
+    direction: UP
+- swipe:
+    direction: DOWN
+- takeScreenshot: 02-reading-settings
+- back
+- extendedWaitUntil:
+    visible: "閱讀偏好"
+    timeout: 15000
+
+- tapOn: "發現"
+- waitForAnimationToEnd
+- assertNotVisible: "這部分無法顯示"
+- takeScreenshot: 03-explore
+- tapOn: "書架"
+- extendedWaitUntil:
+    visible: "加入本地書籍"
+    timeout: 15000
+
+# 通知欄：Maestro 沒有打開通知欄的指令，從螢幕頂端往下滑。
+- swipe:
+    start: 50%, 0%
+    end: 50%, 80%
+- extendedWaitUntil:
+    visible: "夜讀基本功能檢查"
+    timeout: 10000
+- takeScreenshot: 04-notification-shade
+- back
+- extendedWaitUntil:
+    visible: "加入本地書籍"
+    timeout: 15000

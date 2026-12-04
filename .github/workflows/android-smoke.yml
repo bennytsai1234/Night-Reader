@@ -1,0 +1,77 @@
+name: Android Smoke
+
+# 基本功能檢查：在 GitHub 的全新 Android 模擬器上裝正式建置的 APK，用 Maestro 走一遍
+# （.maestro/smoke.yaml、tool/android_smoke.sh）。全新的模擬器沒有讀者的資料，正式建置
+# 的 APK 直接裝。
+on:
+  push:
+    branches:
+      - "ci/maestro-**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Android emulator smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Download the latest published APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$(gh release list --limit 1 --json tagName --jq '.[0].tagName')"
+          echo "APK from $tag"
+          gh release download "$tag" --pattern '*arm64-v8a*.apk' --output "$RUNNER_TEMP/app.apk"
+
+      - name: Set up Java
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Maestro
+        env:
+          MAESTRO_VERSION: "2.13.0"
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run on the emulator
+        uses: ReactiveCircus/android-emulator-runner@c9c93e6ba9c4194322e114c40970d5983d9a07cc # v2.38.0
+        env:
+          # 剛開好的模擬器上，Maestro 放到手機上的元件常來不及啟動。
+          MAESTRO_DRIVER_STARTUP_TIMEOUT: "180000"
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tool/android_smoke.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/smoke"
+
+      - name: Upload screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-smoke
+          path: |
+            ${{ runner.temp }}/smoke/
+            ~/.maestro/tests/
+          if-no-files-found: ignore
+          retention-days: 7
