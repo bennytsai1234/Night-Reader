@@ -25,8 +25,15 @@
 // 摘要另外列出動畫中重建了幾個元件（[debugOnRebuildDirtyWidget]）：動畫
 // 自己的 AnimatedBuilder、SlideTransition 每幀一～十幾個是預期，整頁或整組
 // 內容重建是上百個。只計數，不記是哪些元件；要看重建起點用
-// FRAME_ATTRIBUTE=1。排版不做常開計數（沒有便宜的勾子，常開會改變時間），
-// 要看排版落在哪一段用 FRAME_PHASES=1（或 FRAME_ATTRIBUTE=2）。
+// FRAME_ATTRIBUTE=1。每段摘要另印一行 `FRAME_WORK`：動畫中單幀最多重建、
+// 重畫（[debugOnProfilePaint]）幾個；設了 FRAME_GATE 時再加排版幾個
+// （[debugPrintLayouts]，每排一個要組一段字，不常開），並和上限檔比
+// （[expectWorkWithin]、`work_limits.dart`）。量測從點下去那一下起包在
+// `animation_io_guard.dart` 的 zone 裡，動畫中的同步讀寫檔記在
+// [FrameCost.syncIo]。要看排版落在哪一段用 FRAME_PHASES=1（或
+// FRAME_ATTRIBUTE=2）。
+//
+//   FRAME_GATE=1 flutter test --run-skipped -t frame_budget test/frame_budget/<檔>
 //
 //   FRAME_GC=1 flutter test --enable-vmservice …
 //   FRAME_CPU=1 flutter test --enable-vmservice …
@@ -60,7 +67,9 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:vm_service/vm_service.dart' hide Isolate, Timeline;
 import 'package:vm_service/vm_service_io.dart';
 
+import 'animation_io_guard.dart';
 import 'slice_clock.dart';
+import 'work_limits.dart';
 
 /// 一幀的成本，單位微秒。
 class FrameCost {
@@ -74,6 +83,9 @@ class FrameCost {
     required this.dirty,
     this.note,
     this.rebuilt = 0,
+    this.painted = 0,
+    this.laidOut = 0,
+    this.syncIo = const [],
     this.moving = false,
     this.scavenges = 0,
     this.scavengeMicros = 0,
@@ -116,6 +128,17 @@ class FrameCost {
   /// 內容重建是上百個。
   final int rebuilt;
 
+  /// 這一幀畫了幾個 render object（[debugOnProfilePaint]，每次 `paintChild`
+  /// 算一個）。只改圖層透明度、位置的動畫不重畫，可以是 0。
+  final int painted;
+
+  /// 這一幀實際重新排版了幾個 render object（[debugPrintLayouts] 印的每一行
+  /// 算一個；不用重排、直接回傳的不算）。只在 [frameGate] 開著時數。
+  final int laidOut;
+
+  /// 這一幀裡的同步讀寫檔（`animation_io_guard.dart`）；落在動畫中的是違規。
+  final List<SyncIoCall> syncIo;
+
   /// 畫面在變（ADR 0037 掉幀的定義）：這一幀畫出來的畫面和前一幀或下一幀
   /// 不同（[_ScreenPrint]）。這種幀超過上限，畫面上看得到頓一下；
   /// 下一幀才開始動的那一幀也算，因為它晚了，動畫起步那一下會跳（所以預留
@@ -146,7 +169,7 @@ class FrameCost {
   /// 扣掉排版切片的一半。
   int get judged => total - sliceMicros ~/ 2;
 
-  FrameCost _withMoving(bool value) => FrameCost(
+  FrameCost _withMoving(bool value, List<SyncIoCall> io) => FrameCost(
     index: index,
     beforeFrame: beforeFrame,
     frame: frame,
@@ -156,6 +179,9 @@ class FrameCost {
     dirty: dirty,
     note: note,
     rebuilt: rebuilt,
+    painted: painted,
+    laidOut: laidOut,
+    syncIo: io,
     moving: value,
     scavenges: scavenges,
     scavengeMicros: scavengeMicros,
@@ -175,6 +201,9 @@ class FrameCost {
     dirty: dirty,
     note: note,
     rebuilt: rebuilt,
+    painted: painted,
+    laidOut: laidOut,
+    syncIo: syncIo,
     moving: moving,
     scavenges: scavenges,
     scavengeMicros: scavengeMicros,
@@ -194,6 +223,9 @@ class FrameCost {
     dirty: dirty,
     note: note,
     rebuilt: rebuilt,
+    painted: painted,
+    laidOut: laidOut,
+    syncIo: syncIo,
     moving: moving,
     scavenges: pauses.where((p) => p.young).length,
     scavengeMicros: pauses
@@ -234,6 +266,13 @@ final bool frameGc = Platform.environment['FRAME_GC'] == '1';
 /// 的哪個函式裡（要加 `--enable-vmservice`）。看「幀前」這類不在重建裡的
 /// 工作是誰。每 0.25ms 取一次樣，一幀幾毫秒只有十幾個樣本，看大宗不看細節。
 final bool frameCpu = Platform.environment['FRAME_CPU'] == '1';
+
+/// 環境變數 `FRAME_GATE`：`1` 時每段摘要的工作量和上限檔比（[expectWorkWithin]），
+/// `update`、`widen` 時寫上限檔（`work_limits.dart`）。沒設是 null。
+final String? frameGate = switch (Platform.environment['FRAME_GATE']) {
+  final value? when value.isNotEmpty => value,
+  _ => null,
+};
 
 var _frameEnvironmentReported = false;
 
@@ -641,7 +680,40 @@ Future<List<FrameCost>> recordFrames(
   int maxFrames = 1200,
   Duration frameDuration = const Duration(milliseconds: 16),
   bool realAsync = false,
+}) => SyncIoGuard.run(
+  (guard) => _recordFrames(
+    tester,
+    guard,
+    until: until,
+    note: note,
+    onFrame: onFrame,
+    afterFrame: afterFrame,
+    tailFrames: tailFrames,
+    maxFrames: maxFrames,
+    frameDuration: frameDuration,
+    realAsync: realAsync,
+  ),
+);
+
+/// 這個測試的名稱（[WidgetTester.testDescription]），[expectWorkWithin] 用來
+/// 對上限檔。
+String? _measuredTest;
+
+Future<List<FrameCost>> _recordFrames(
+  WidgetTester tester,
+  SyncIoGuard guard, {
+  required bool Function() until,
+  required String? Function()? note,
+  required Future<void> Function(int frame)? onFrame,
+  required Future<void> Function(int frame)? afterFrame,
+  required int tailFrames,
+  required int maxFrames,
+  required Duration frameDuration,
+  required bool realAsync,
 }) async {
+  _measuredTest = tester.testDescription;
+  // 量測開始前（點下去那一下）記成第 -1 幀；之後每一幀開始前換成那一幀。
+  final ioBefore = guard.calls.length;
   if (getIt.isRegistered<AppDatabase>() &&
       getIt<AppDatabase>().executor is NativeDatabase) {
     fail(
@@ -657,13 +729,21 @@ Future<List<FrameCost>> recordFrames(
     debugPrintScheduleBuildForStacks,
     debugPrint,
     debugOnRebuildDirtyWidget,
+    debugOnProfilePaint,
+    debugPrintLayouts,
   );
   var dirty = <String, int>{};
   var rebuilt = 0;
+  var painted = 0;
+  var laidOut = 0;
   // 只計數，接在原本的回呼前面：測試自己掛的回呼照樣收到每一次重建。
   debugOnRebuildDirtyWidget = (element, builtOnce) {
     rebuilt++;
     previous.$7?.call(element, builtOnce);
+  };
+  debugOnProfilePaint = (renderObject) {
+    painted++;
+    previous.$8?.call(renderObject);
   };
   if (framePhases) FlutterTimeline.debugCollectionEnabled = true;
   if (frameAttribution) {
@@ -672,12 +752,26 @@ Future<List<FrameCost>> recordFrames(
     debugProfileLayoutsEnabled = true;
     debugProfilePaintsEnabled = true;
   }
+  // 排版數：框架每真的排一個 render object 就印一行「Laying out …」。
+  final countLayouts = frameGate != null;
+  if (countLayouts) debugPrintLayouts = true;
   if (_rebuildStarts) {
     // 框架每次排重建都印一段堆疊，只留第一行的 widget 名稱。
     debugPrintScheduleBuildForStacks = true;
+  }
+  if (_rebuildStarts || countLayouts) {
     const prefix = 'scheduleBuildFor() called for ';
     debugPrint = (String? message, {int? wrapWidth}) {
-      if (message == null || !message.startsWith(prefix)) return;
+      if (message == null) return;
+      if (countLayouts && message.startsWith('Laying out ')) {
+        laidOut++;
+        return;
+      }
+      if (!_rebuildStarts) {
+        previous.$6(message, wrapWidth: wrapWidth);
+        return;
+      }
+      if (!message.startsWith(prefix)) return;
       final name = message
           .substring(prefix.length)
           .split(RegExp(r'[(-]'))
@@ -703,6 +797,7 @@ Future<List<FrameCost>> recordFrames(
     var tail = -1;
     for (var index = 0; index < maxFrames; index++) {
       final windowStart = Timeline.now;
+      guard.frame = index;
       var asyncCost = 0;
       if (realAsync) {
         final start = clock.elapsedMicroseconds;
@@ -720,6 +815,8 @@ Future<List<FrameCost>> recordFrames(
       if (frameAttribution || framePhases) FlutterTimeline.debugReset();
       final start = clock.elapsedMicroseconds;
       rebuilt = 0;
+      painted = 0;
+      laidOut = 0;
       if (onFrame != null) await onFrame(index);
       await tester.pump(frameDuration);
       final stop = clock.elapsedMicroseconds;
@@ -744,12 +841,16 @@ Future<List<FrameCost>> recordFrames(
           dirty: dirty,
           note: note?.call(),
           rebuilt: rebuilt,
+          painted: painted,
+          laidOut: laidOut,
           sliceMicros: sliceWork
               .where((w) => w.start >= from && w.start < to)
               .fold(0, (sum, w) => sum + w.micros),
         ),
       );
       dirty = <String, int>{};
+      // 讀畫面、存畫面、取回收紀錄是量測自己的工作，不算進任何一幀。
+      guard.frame = null;
       final screen = _ScreenPrint();
       changed.add(!screen.sameAs(previous));
       previous = screen;
@@ -758,10 +859,15 @@ Future<List<FrameCost>> recordFrames(
       if (tail < 0 && until()) tail = 0;
       if (tail >= 0 && tail++ >= tailFrames) break;
     }
+    final io = [
+      for (final call in guard.calls.skip(ioBefore))
+        if (!call.byTestAssets) call,
+    ];
     costs = [
       for (final (i, cost) in costs.indexed)
         cost._withMoving(
           changed[i] || (i + 1 < changed.length && changed[i + 1]),
+          io.where((call) => call.frame == i).toList(),
         ),
     ];
     if (gc != null) {
@@ -791,6 +897,7 @@ Future<List<FrameCost>> recordFrames(
       }
     }
   } finally {
+    guard.frame = null;
     if (cpu != null) await tester.runAsync(cpu.dispose);
     FlutterTimeline.debugCollectionEnabled = previous.$1;
     debugProfileBuildsEnabled = previous.$2;
@@ -799,6 +906,8 @@ Future<List<FrameCost>> recordFrames(
     debugPrintScheduleBuildForStacks = previous.$5;
     debugPrint = previous.$6;
     debugOnRebuildDirtyWidget = previous.$7;
+    debugOnProfilePaint = previous.$8;
+    debugPrintLayouts = previous.$9;
     if (gc != null) await tester.runAsync(gc.dispose);
   }
   return costs;
@@ -892,6 +1001,12 @@ String describeFrames(
       ? ''
       : '、重建元件合計 $rebuiltTotal 個、最多 ${rebuiltTop!.rebuilt} 個'
             '（第 ${rebuiltTop.index} 幀）';
+  final work = workOf(costs);
+  final animatedIo = [
+    for (final cost in costs)
+      if (cost.moving && cost.index > 0)
+        for (final call in cost.syncIo) (cost.index, call),
+  ];
   final oldPauses = [
     for (final cost in costs)
       if (cost.moving && cost.index > 0 && cost.oldCollections > 0) cost,
@@ -902,6 +1017,10 @@ String describeFrames(
         '最大 ${ms(totals.last)}ms，超過 ${limit}ms 的 ${spikes.length} 幀，'
         '主執行緒合計 ${ms(totals.fold(0, (sum, us) => sum + us))}ms',
     '  動畫中（不含點下去後的第 0 幀）${peak(true)}$rebuilt；靜止時${peak(false)}',
+    '  FRAME_WORK $label：${work.describe()}',
+    if (animatedIo.isNotEmpty)
+      '  動畫中同步讀寫檔 ${animatedIo.length} 次：'
+          '${animatedIo.map((e) => '第 ${e.$1} 幀 ${e.$2.operation} ${e.$2.path}').join('、')}',
     if (frameGc)
       '  回收記憶體的 ${collected.length} 幀（動畫中 '
           '${collected.where((c) => c.moving).length} 幀）：'
@@ -925,5 +1044,142 @@ String describeFrames(
       for (final line in cost.cpu) '    CPU：$line',
     ],
   ];
+  expectWorkWithin(label, costs);
   return lines.join('\n');
+}
+
+/// 一段量測的工作量：動畫中（`moving && index > 0`，點下去那一幀與預留停頓
+/// 不算）每一項的單幀最大值。排版只在 [layouts] 時列（[frameGate] 開著才數）。
+FrameWork workOf(List<FrameCost> costs, {bool? layouts}) {
+  final animated = [
+    for (final cost in costs)
+      if (cost.moving && cost.index > 0) cost,
+  ];
+  int read(FrameCost cost, String item) => switch (item) {
+    'rebuilt' => cost.rebuilt,
+    'painted' => cost.painted,
+    _ => cost.laidOut,
+  };
+  final items = [
+    'rebuilt',
+    'painted',
+    if (layouts ?? frameGate != null) 'laidOut',
+  ];
+  return FrameWork(
+    frames: animated.length,
+    peaks: {
+      if (animated.isNotEmpty)
+        for (final item in items)
+          item: animated
+              .map((c) => (read(c, item), c.index))
+              .reduce((a, b) => b.$1 > a.$1 ? b : a),
+    },
+    totals: {
+      for (final item in items)
+        item: costs
+            .where((c) => c.index >= 0)
+            .fold(0, (sum, c) => sum + read(c, item)),
+    },
+  );
+}
+
+/// 動畫中的同步讀寫檔（`animation_io_guard.dart`），扣掉 [syncIoExceptions]
+/// 明列放行的，每一筆一段訊息（含堆疊）。
+List<String> syncIoFailures(String test, String label, List<FrameCost> costs) {
+  final allowed = syncIoExceptions['$test／$label'];
+  return [
+    for (final cost in costs)
+      if (cost.moving && cost.index > 0)
+        for (final call in cost.syncIo)
+          if (allowed == null || !allowed.$1.hasMatch(call.path))
+            '「$test／$label」：動畫中第 ${cost.index} 幀同步讀寫檔 '
+                '${call.describe()}',
+  ];
+}
+
+/// 這一段量測的工作量和上限檔比（[frameGate]），動畫中的同步讀寫檔也在這裡
+/// 擋；[describeFrames] 每印一段摘要就呼叫一次。失敗先記著，測試結束時一次
+/// 列出：同一個測試裡每一段都量完，上限檔缺的、多出的也一起列。上限檔裡
+/// 這一段的名稱是 [label]，同一個測試裡第二次出現的加上「（第 2 次）」。
+void expectWorkWithin(String label, List<FrameCost> costs) {
+  final mode = frameGate;
+  final test = _measuredTest;
+  if (mode == null || test == null) return;
+  if (!const {'1', 'update', 'widen'}.contains(mode)) {
+    fail('FRAME_GATE 只能是 1、update、widen，收到 $mode');
+  }
+  final session = _gateSession ??= _GateSession(test, mode);
+  if (session.test != test) {
+    fail('上一個測試「${session.test}」的工作量還沒比完，「$test」就開始量了');
+  }
+  // 同一個測試裡同名的摘要（來回量同一段）照出現順序加上「（第 n 次）」。
+  var key = label;
+  for (var n = 2; session.observed.containsKey(key); n++) {
+    key = '$label（第 $n 次）';
+  }
+  final work = workOf(costs);
+  session.observed[key] = work;
+  session.failures.addAll(syncIoFailures(test, key, costs));
+}
+
+_GateSession? _gateSession;
+
+/// 一個測試裡量到的每一段，測試結束時（[addTearDown]）和上限檔比或寫回。
+class _GateSession {
+  _GateSession(this.test, this.mode) {
+    addTearDown(_finish);
+  }
+
+  final String test;
+  final String mode;
+  final observed = <String, FrameWork>{};
+  final failures = <String>[];
+
+  void _finish() {
+    _gateSession = null;
+    final limits = readWorkLimits();
+    failures.addAll(hookFailures(test, observed.values));
+    if (mode == '1') {
+      final section = limits[test];
+      failures.addAll(keyFailures(test, observed.keys.toList(), section));
+      if (section != null) {
+        for (final MapEntry(key: label, value: work) in observed.entries) {
+          final entry = section[label];
+          failures.addAll(
+            workFailures(
+              '「$test／$label」',
+              work,
+              entry is Map ? entry.cast<String, Object?>() : null,
+            ),
+          );
+        }
+      }
+    } else {
+      for (final MapEntry(key: label, value: work) in observed.entries) {
+        final entry = limits[test]?[label];
+        if (entry is Map && entry[unguardedKey] != null) continue;
+        if (entry is Map && entry[staticKey] != null && work.frames == 0) {
+          continue;
+        }
+        failures.addAll(unmeasuredFailures('「$test／$label」', work));
+      }
+      writeWorkSection(
+        test,
+        updatedSection(limits[test], {
+          for (final MapEntry(key: label, value: work) in observed.entries)
+            label: {
+              for (final MapEntry(key: item, value: (count, _))
+                  in work.peaks.entries)
+                item: count,
+            },
+        }, widen: mode == 'widen'),
+      );
+    }
+    if (failures.isNotEmpty) {
+      fail(
+        '工作量檢查（FRAME_GATE=$mode）沒過，${failures.length} 項：\n'
+        '${failures.join('\n')}',
+      );
+    }
+  }
 }

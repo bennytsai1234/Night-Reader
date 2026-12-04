@@ -18,6 +18,7 @@ import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 
+import 'animation_io_guard.dart';
 import 'app_harness.dart';
 import 'frame_budget.dart';
 
@@ -61,7 +62,8 @@ bool pageSettled(Finder page) {
 /// 做 [action]（點一下、返回）後一幀一幀量，直到 [settled] 成立、畫面上的
 /// 骨架都換成內容，再多看一秒；印出摘要並傳回每一幀的成本。[settled] 的
 /// 預設是 [page] 進場播完。[note] 換掉預設的「換頁」字樣（量的不是換頁時
-/// 寫自己的階段）；[onFrame] 見 [recordFrames]。
+/// 寫自己的階段）；[onFrame] 見 [recordFrames]。從 [action] 開始就在同步讀寫檔
+/// 的 zone 裡（`animation_io_guard.dart`）：點下去才開始的載入建的檔案物件也抓得到。
 Future<List<FrameCost>> measureNavigation(
   WidgetTester tester,
   String label, {
@@ -71,7 +73,7 @@ Future<List<FrameCost>> measureNavigation(
   String? Function()? note,
   Future<void> Function(int frame)? onFrame,
   int tailFrames = 60,
-}) async {
+}) => SyncIoGuard.run((_) async {
   final done = settled ?? () => pageSettled(page!);
   // 點下去的那一下（點擊回呼裡的同步工作，以及 action 自己推進的幀）也算進
   // 來，記成第 -1 幀；不然它的成本落在量測之外，看起來像改善了。
@@ -116,7 +118,7 @@ Future<List<FrameCost>> measureNavigation(
   expect(skeletonShown(), isFalse, reason: '$label 骨架沒有換完');
   expect(costs.length, lessThan(_maxFrames), reason: '$label 沒量完尾段');
   return all;
-}
+});
 
 const int _maxFrames = 1200;
 
@@ -132,7 +134,7 @@ Future<List<FrameCost>> measureActivity(
   bool Function()? until,
   String? Function()? note,
   int tailFrames = 60,
-}) async {
+}) => SyncIoGuard.run((_) async {
   final clock = Stopwatch()..start();
   await action();
   final tap = clock.elapsedMicroseconds;
@@ -163,7 +165,7 @@ Future<List<FrameCost>> measureActivity(
   expect(until?.call() ?? true, isTrue, reason: '$label 沒有完成');
   expect(costs.length, lessThan(_maxFrames), reason: '$label 沒量完尾段');
   return all;
-}
+});
 
 /// 返回上一頁（等同按返回鍵）。
 Future<void> goBack(WidgetTester tester) async {
