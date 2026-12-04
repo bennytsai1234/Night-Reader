@@ -123,6 +123,30 @@ class _ChapterScrollbarState extends State<ChapterScrollbar>
   /// 拖到底時停在最後一頁：最上面那一列是倒數第 [_span] 列。
   int get _lastTopIndex => math.max(0, widget.itemCount - _span);
 
+  /// 這一幀畫完要不要再照畫面上的列對一次拖曳鈕的位置。
+  bool _followScheduled = false;
+
+  /// 拖曳鈕在軌道上該在的位置，照畫面上第一列算。
+  double get _currentFraction {
+    final first = widget.visibleRange()?.$1 ?? 0;
+    final last = _lastTopIndex;
+    return last <= 0 ? 0 : (first / last).clamp(0.0, 1.0);
+  }
+
+  /// 捲動通知在清單照新位置排好之前送出，讀到的還是捲動前畫面上的列：
+  /// 一般捲動差一幀看不出來，一次跳很遠（定位目前閱讀章節）時拖曳鈕會
+  /// 停在舊位置。這一幀排好後再對一次，有差才更新。
+  void _followVisibleRange() {
+    if (_followScheduled) return;
+    _followScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _followScheduled = false;
+      if (!mounted || !_long || _dragging) return;
+      final fraction = _currentFraction;
+      if (fraction != _fraction) setState(() => _fraction = fraction);
+    });
+  }
+
   bool _handleScroll(ScrollNotification notification) {
     if (notification.depth != 0) return false;
     final metrics = notification.metrics;
@@ -132,12 +156,11 @@ class _ChapterScrollbarState extends State<ChapterScrollbar>
     if (long != _long) setState(() => _long = long);
     if (!long || _dragging) return false;
     if (notification is ScrollUpdateNotification) {
-      final first = widget.visibleRange()?.$1 ?? 0;
-      final last = _lastTopIndex;
       setState(() {
         _visible = true;
-        _fraction = last <= 0 ? 0 : (first / last).clamp(0.0, 1.0);
+        _fraction = _currentFraction;
       });
+      _followVisibleRange();
       _scheduleHide();
     }
     return false;

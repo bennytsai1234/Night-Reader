@@ -44,6 +44,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/book/chapter_scrollbar.dart';
+import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import 'widgets/book_cover_ambience.dart';
@@ -54,6 +55,7 @@ import 'widgets/book_info_toc_bar.dart';
 import 'widgets/book_read_capsule.dart';
 import 'widgets/book_toc_chapter_row.dart';
 import 'widgets/change_source_sheet.dart';
+import 'widgets/page_color_cover.dart';
 
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/features/settings/local_book_sync_dialog.dart'
@@ -140,7 +142,8 @@ typedef _SkeletonShape = ({
   bool local,
 });
 
-class _BookDetailPageState extends State<BookDetailPage> {
+class _BookDetailPageState extends State<BookDetailPage>
+    with SingleTickerProviderStateMixin {
   final ScrollController _scrollController = ScrollController();
   final super_list.ListController _chapterListController =
       super_list.ListController();
@@ -160,6 +163,24 @@ class _BookDetailPageState extends State<BookDetailPage> {
   /// 進場動畫播完時完成；詳情等它才開始載入（ADR 0018）。
   Future<void>? _entrance;
 
+  /// 定位目前閱讀章節時蓋在內容上的頁面底色（0 透明、1 蓋滿）：目標離畫面
+  /// 遠時蓋滿才跳、跳完再掀開，不捲過中間的每一列（ADR 0037）。
+  late final AnimationController _locateCover = AnimationController(
+    vsync: this,
+    duration: AppMotion.fade,
+  );
+  late final Animation<double> _locateCoverOpacity = CurvedAnimation(
+    parent: _locateCover,
+    curve: AppMotion.fadeCurve,
+  );
+
+  /// 頁面底色蓋滿時內容不畫、不接點擊、不給讀屏；只有包著內容的那幾層
+  /// 聽它，不重建整頁。
+  final ValueNotifier<bool> _contentCovered = ValueNotifier(false);
+
+  /// 正在蓋上、跳、掀開：這段時間再按定位不理。
+  bool _locating = false;
+
   @override
   void initState() {
     super.initState();
@@ -178,6 +199,8 @@ class _BookDetailPageState extends State<BookDetailPage> {
     _exportProgress.dispose();
     _titleCollapsed.dispose();
     _headerOpacity.dispose();
+    _contentCovered.dispose();
+    _locateCover.dispose();
     _chapterListController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -213,7 +236,33 @@ class _BookDetailPageState extends State<BookDetailPage> {
         body: Builder(
           builder: (bodyContext) => Stack(
             children: [
-              Positioned.fill(child: _buildBody(bodyContext)),
+              Positioned.fill(
+                child: NotificationListener<ScrollStartNotification>(
+                  onNotification: _onScrollStart,
+                  child: ValueListenableBuilder<bool>(
+                    valueListenable: _contentCovered,
+                    builder: (context, covered, child) => PaintedWhen(
+                      shown: !covered,
+                      child: IgnorePointer(
+                        ignoring: covered,
+                        child: ExcludeSemantics(
+                          excluding: covered,
+                          child: child!,
+                        ),
+                      ),
+                    ),
+                    child: _buildBody(bodyContext),
+                  ),
+                ),
+              ),
+              // 定位目前閱讀章節時蓋住內容的頁面底色；玻璃頁首與閱讀鈕不在
+              // body 裡，不被蓋。
+              Positioned.fill(
+                child: PageColorCover(
+                  opacity: _locateCoverOpacity,
+                  color: AppChrome.of(context).groupedBackground,
+                ),
+              ),
               // 閱讀鈕後方墊一條漸隱帶，同主頁分頁列：簡介與目錄捲到
               // 膠囊底下時越往螢幕底緣越淡。
               Positioned(
@@ -416,6 +465,7 @@ class _BookDetailPageState extends State<BookDetailPage> {
 
   /// 拖動目錄捲軸：第 [index] 列停在玻璃頁首下方。
   void _jumpToTocRow(BuildContext context, int index) {
+    _cancelLocate();
     if (!_chapterListController.isAttached || !_scrollController.hasClients) {
       return;
     }
@@ -1094,26 +1144,113 @@ class _BookDetailPageState extends State<BookDetailPage> {
     );
   }
 
-  void _locateCurrentChapter(BuildContext context) {
+  /// 定位目前閱讀章節：目錄清掉搜尋、改回正序、展開那一卷，捲到目前這章。
+  /// 目標就在畫面附近時照舊捲過去；離得遠或清單會換時，先蓋上頁面底色，
+  /// 蓋滿才換清單、跳過去，再掀開（ADR 0037「清單原地定位」）。系統關閉
+  /// 動畫時直接跳。
+  Future<void> _locateCurrentChapter(BuildContext context) async {
+    if (_locating) return;
     final provider = context.read<BookDetailProvider>();
-    provider.resetTocViewForCurrentChapter();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scrollController.hasClients || !context.mounted) return;
-      final index = provider.displayIndexForChapter(provider.book.chapterIndex);
-      if (index < 0) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: UiText('目前閱讀章節不在目錄中')));
-        return;
+    final still = MediaQuery.disableAnimationsOf(context);
+    if (still || !_locateNeedsCover(provider)) {
+      provider.resetTocViewForCurrentChapter();
+      await WidgetsBinding.instance.endOfFrame;
+      if (context.mounted) _scrollToCurrent(context, provider, animate: !still);
+      return;
+    }
+    _locating = true;
+    if (await _coverContent()) {
+      // 換清單、跳、畫出新的列各在一幀，都在蓋滿時做完。
+      _contentCovered.value = true;
+      provider.resetTocViewForCurrentChapter();
+      await _nextFrame();
+      if (context.mounted) {
+        _scrollToCurrent(context, provider, animate: false);
       }
-      if (!_chapterListController.isAttached) return;
-      final viewport = _scrollController.position.viewportDimension;
-      // 章節停在玻璃頁首下方一點，不被頁首蓋住。
-      final alignment = viewport <= 0
-          ? 0.12
-          : ((_headerExtent(context) + AppSpacing.xl) / viewport).clamp(
-              0.0,
-              0.5,
-            );
+      await _nextFrame();
+    }
+    if (!mounted) return;
+    _contentCovered.value = false;
+    try {
+      await _locateCover.reverse().orCancel;
+    } on TickerCanceled {
+      // 頁面拆掉了。
+    }
+    _locating = false;
+  }
+
+  /// 要不要蓋上才定位：清單會換（有搜尋、倒序、那一卷收著），或目前這章
+  /// 離畫面上的列超過一個畫面。不在目錄裡（含空目錄）不蓋，照舊提示。
+  bool _locateNeedsCover(BookDetailProvider provider) {
+    final chapterIndex = provider.book.chapterIndex;
+    if (!provider.allChapters.any((c) => c.index == chapterIndex)) {
+      return false;
+    }
+    if (provider.hasActiveTocSearch || provider.isReversed) return true;
+    final index = provider.displayIndexForChapter(chapterIndex);
+    final range = _chapterListController.isAttached
+        ? _chapterListController.visibleRange
+        : null;
+    if (index < 0 || range == null) return true;
+    final (first, last) = range;
+    final span = last - first + 1;
+    return index < first - span || index > last + span;
+  }
+
+  /// 頁面底色淡入到蓋滿。途中開始捲動（改成淡回）或頁面拆掉時為 false。
+  Future<bool> _coverContent() async {
+    try {
+      await _locateCover.forward().orCancel;
+    } on TickerCanceled {
+      return false;
+    }
+    // 下一幀開頭才換清單：重的工作不落在顏色還在變的那一幀，也不接在它
+    // 畫完之後拖慢下一幀。
+    await _nextFrame();
+    return mounted && _locateCover.isCompleted;
+  }
+
+  /// 下一幀開始、建畫面之前。
+  Future<void> _nextFrame() {
+    final started = Completer<void>();
+    WidgetsBinding.instance.scheduleFrameCallback((_) => started.complete());
+    return started.future;
+  }
+
+  /// 蓋上途中使用者開始捲動或拖捲軸：照原來的速度淡回，不跳。
+  void _cancelLocate() {
+    if (_locateCover.status == AnimationStatus.forward) {
+      unawaited(_locateCover.reverse());
+    }
+  }
+
+  bool _onScrollStart(ScrollStartNotification notification) {
+    if (notification.depth == 0 && notification.dragDetails != null) {
+      _cancelLocate();
+    }
+    return false;
+  }
+
+  /// 目錄捲到目前這章，停在玻璃頁首下方一點；不在目錄裡就提示。
+  void _scrollToCurrent(
+    BuildContext context,
+    BookDetailProvider provider, {
+    required bool animate,
+  }) {
+    if (!_scrollController.hasClients) return;
+    final index = provider.displayIndexForChapter(provider.book.chapterIndex);
+    if (index < 0) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: UiText('目前閱讀章節不在目錄中')));
+      return;
+    }
+    if (!_chapterListController.isAttached) return;
+    final viewport = _scrollController.position.viewportDimension;
+    // 章節停在玻璃頁首下方一點，不被頁首蓋住。
+    final alignment = viewport <= 0
+        ? 0.12
+        : ((_headerExtent(context) + AppSpacing.xl) / viewport).clamp(0.0, 0.5);
+    if (animate) {
       _chapterListController.animateToItem(
         index: index,
         scrollController: _scrollController,
@@ -1121,7 +1258,13 @@ class _BookDetailPageState extends State<BookDetailPage> {
         duration: (_) => const Duration(milliseconds: 320),
         curve: (_) => Curves.easeOutCubic,
       );
-    });
+    } else {
+      _chapterListController.jumpToItem(
+        index: index,
+        scrollController: _scrollController,
+        alignment: alignment,
+      );
+    }
   }
 
   void _showPhotoView(BuildContext context, String url, String origin) {
