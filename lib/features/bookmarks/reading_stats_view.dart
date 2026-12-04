@@ -44,12 +44,17 @@ class ReadingStatsMemory {
   _Stats? _stats;
   Object? _error;
 
+  /// 剛讀好、還沒有統計畫面用過：推入前讀好的那份，頁面打開時直接用，不在
+  /// 換頁動畫中再讀一次（ADR 0018）。
+  bool _fresh = false;
+
   /// 讀一次統計記下來；讀不到時記下錯誤，畫面顯示載入失敗。[keepLast] 時
   /// 已經有統計就留著上一次的，只記日誌（同步後的重讀）。
   Future<void> load({bool keepLast = false}) async {
     try {
       _stats = await _loadStats();
       _error = null;
+      _fresh = true;
     } catch (error, stackTrace) {
       AppLog.e('讀取閱讀統計失敗', error: error, stackTrace: stackTrace);
       if (!keepLast || _stats == null) _error = error;
@@ -108,7 +113,12 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
   @override
   void initState() {
     super.initState();
-    unawaited(_reload());
+    // 推入前剛讀好的直接用；切回這一段時重讀，讀完才換上。
+    if (widget.memory._fresh) {
+      widget.memory._fresh = false;
+    } else {
+      unawaited(_reload());
+    }
     ReadStatsSync.applied.addListener(_othersSynced);
   }
 
@@ -121,6 +131,7 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
   /// 重讀統計，讀完才換上（不閃載入圈）。
   Future<void> _reload({bool keepLast = false}) async {
     await widget.memory.load(keepLast: keepLast);
+    widget.memory._fresh = false;
     if (mounted) setState(() => _retrying = false);
   }
 
