@@ -504,6 +504,57 @@ void main() {
     expect(panelFocus.hasFocus, isTrue);
   });
 
+  testWidgets('focus goes back to the page the moment closing starts, not a '
+      'frame into the slide', (tester) async {
+    panel = ReaderSidePanelController();
+    addTearDown(panel.dispose);
+    final bodyFocus = FocusNode();
+    final panelFocus = FocusNode();
+    addTearDown(bodyFocus.dispose);
+    addTearDown(panelFocus.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReaderSidePanel(
+          controller: panel,
+          panel: Drawer(
+            child: Center(
+              child: TextButton(
+                focusNode: panelFocus,
+                onPressed: () {},
+                child: const Text('章節'),
+              ),
+            ),
+          ),
+          child: Center(
+            child: TextButton(
+              focusNode: bodyFocus,
+              onPressed: () {},
+              child: const Text('閱讀正文'),
+            ),
+          ),
+        ),
+      ),
+    );
+    bodyFocus.requestFocus();
+    await tester.pump();
+    await openPanel(tester);
+    panelFocus.requestFocus();
+    await tester.pump();
+    expect(panelFocus.hasFocus, isTrue);
+
+    panel.close();
+    // 還沒畫下一幀：焦點已經回到打開前的地方。
+    await tester.idle();
+    expect(panelFocus.hasFocus, isFalse);
+    expect(bodyFocus.hasFocus, isTrue);
+    expect(panelLeft(tester), 0, reason: '還沒開始滑');
+
+    await tester.pumpAndSettle();
+    expect(bodyFocus.hasFocus, isTrue);
+    expect(panelFocus.canRequestFocus, isFalse);
+    expectSettled(tester);
+  });
+
   testWidgets('closing before the slide starts never shows the panel', (
     tester,
   ) async {

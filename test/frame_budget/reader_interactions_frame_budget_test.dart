@@ -1,5 +1,6 @@
 // 閱讀器裡開書與跳章以外的互動，每一幀的成本（ADR 0018、0029）：叫出與
-// 收起選單、打開幾千章的目錄並在裡面甩動與拖快速捲軸、從目錄點一章、從
+// 收起選單、打開幾千章的目錄並在裡面甩動與拖快速捲軸、從目錄點一章、點暗幕
+// 收起目錄、從
 // 選單開外觀與排版、朗讀、替換規則面板，步進字號、行高與語速，拖章節
 // 進度條、慢慢拖過章界、點擊翻頁與自動翻頁。量的範圍從點下去（或手勢的
 // 第一步）開始，到動畫播完、正文排好，再多看一秒。用法見 `test/support/frame_budget.dart`；帶 `frame_budget`
@@ -269,6 +270,25 @@ void main() {
       );
       await rest(tester);
       expect(runtime.state.visibleLocation.chapterIndex, _jumpTarget);
+
+      // 再打開目錄，點旁邊的暗幕收起：量到面板收完為止。
+      await tester.tapAt(centre);
+      await settle(tester, const Duration(milliseconds: 800));
+      await tester.tap(find.text('目錄'));
+      await rest(tester);
+      expect(_drawerOpen(), isTrue, reason: '$round 目錄沒有打開');
+      await measureNavigation(
+        tester,
+        '$round 點暗幕→目錄收起',
+        action: () => tester.tapAt(const Offset(370, 420)),
+        settled: _drawerGone,
+        note: () => '目錄收起',
+      );
+      await rest(tester);
+      // 從選單開的目錄收起後選單還在，收掉再往下。
+      await tester.tapAt(centre);
+      await settle(tester, const Duration(milliseconds: 800));
+      expect(_menuHidden(), isTrue);
 
       // 從選單開面板：選單滑出與面板滑入同時；面板裡步進字號；關面板。
       await tester.tapAt(centre);
