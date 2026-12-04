@@ -10,6 +10,7 @@ fade:a,b,… 淡入淡出）一幀一幀貼進去，存成會動的 webp。devic
 那格不畫手機框，外框與螢幕都由這裡逐幀畫，手機與平板來回變形。
 """
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -18,7 +19,14 @@ import tempfile
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-CHROME = 'C:/Program Files/Google/Chrome/Application/chrome.exe'
+# Chrome 裝給所有使用者時在 Program Files，只裝給自己時在 LOCALAPPDATA。
+CHROME = next(
+    (p for p in (
+        pathlib.Path('C:/Program Files/Google/Chrome/Application/chrome.exe'),
+        pathlib.Path(os.environ.get('LOCALAPPDATA', '')) / 'Google/Chrome/Application/chrome.exe',
+    ) if p.is_file()),
+    'chrome',
+)
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 ART = ROOT / 'tool' / 'readme_art'
 WEB = ROOT / 'website'
