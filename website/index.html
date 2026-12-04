@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>夜讀 Night Reader｜開源小說、漫畫、有聲書閱讀器</title>
-  <meta name="description" content="夜讀（夜读）是開源的 Android 小說、漫畫與有聲書閱讀器，書源相容 Legado（閱讀）：朗讀、多台手機接著讀、整本離線下載、選字隱藏廣告、書源校驗、AI 修書源與 AI 找書。免費、沒有廣告，GPL-3.0 釋出。">
+  <meta name="description" content="夜讀（夜读）是開源的 Android 小說、漫畫與有聲書閱讀器，書源相容 Legado（閱讀）：朗讀、多台手機接著讀、整本離線下載、選字隱藏廣告、書籤與標註、閱讀統計、書架分組、書源校驗、AI 修書源、AI 建立書源與 AI 找書。免費、沒有廣告，GPL-3.0 釋出。">
   <meta name="keywords" content="夜讀, 夜读, Night Reader, 小說閱讀器, 小说阅读器, 書源, 书源, Legado, 閱讀, 阅读, 開源閱讀, 开源阅读, 網路小說, 网络小说, TXT 閱讀器, TXT 阅读器, EPUB 閱讀器, EPUB 阅读器, 漫畫閱讀器, 漫画阅读器, CBZ, 有聲書, 有声书, TTS 朗讀, 听书">
   <link rel="canonical" href="https://bennytsai1234.github.io/Night-Reader/">
   <link rel="icon" type="image/png" href="app-icon.png">
@@ -14,12 +14,12 @@
   <meta property="og:locale" content="zh_TW">
   <meta property="og:site_name" content="夜讀 Night Reader">
   <meta property="og:title" content="夜讀 Night Reader">
-  <meta property="og:description" content="讀網路小說、漫畫、有聲書與 TXT、EPUB，書源相容 Legado。免費、開源、沒有廣告。">
+  <meta property="og:description" content="讀網路小說、漫畫、有聲書與 TXT、EPUB，書源相容 Legado，可以用自己的 AI 服務修書源、建立書源與找書。免費、開源、沒有廣告。">
   <meta property="og:url" content="https://bennytsai1234.github.io/Night-Reader/">
   <meta property="og:image" content="https://bennytsai1234.github.io/Night-Reader/app-icon.png">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="夜讀 Night Reader">
-  <meta name="twitter:description" content="讀網路小說、漫畫、有聲書與 TXT、EPUB，書源相容 Legado。免費、開源、沒有廣告。">
+  <meta name="twitter:description" content="讀網路小說、漫畫、有聲書與 TXT、EPUB，書源相容 Legado，可以用自己的 AI 服務修書源、建立書源與找書。免費、開源、沒有廣告。">
   <meta name="twitter:image" content="https://bennytsai1234.github.io/Night-Reader/app-icon.png">
 
   <script type="application/ld+json">
@@ -118,7 +118,7 @@
         <div class="shots"><div class="phone"><div class="screen"><video class="clip" muted playsinline preload="none" poster="shots/tts.webp" data-src="clips/tts.mp4" aria-label="朗讀時，正在讀的那一句一句一句標出來"></video></div></div></div>
         <div class="text">
           <h2>朗讀</h2>
-          <p>標出正在讀的那句，可以定時停</p>
+          <p>標出正在讀的那句，可以跳上一句、下一句，從選到的地方開始念，可以定時停</p>
         </div>
       </article>
 
@@ -141,7 +141,7 @@
         </div></div></div>
         <div class="text">
           <h2>正文整理</h2>
-          <p>替換規則清掉雜訊，簡體轉成繁體</p>
+          <p>替換規則清掉雜訊，簡體轉成繁體；選一段字，自己的 AI 服務也能找出替換規則；網站亂換行時，替一本書打開「重新分段」</p>
           <div class="seg" data-toggle="clean" role="group" aria-label="整理前後"><button data-key="before">整理前</button><button data-key="after">整理後</button></div>
         </div>
       </article>
@@ -186,7 +186,7 @@
         <div class="shots"><div class="phone"><div class="screen"><img src="shots/source-change.webp" alt="閱讀中打開換源，列出其他書源裡同名的書" loading="lazy"></div></div></div>
         <div class="text">
           <h2>換源</h2>
-          <p>照章名與章號找回讀到的那一章，書籤和標註都還在</p>
+          <p>照章名與章號找回讀到的那一章，書籤和標註都還在；某一章抓不到時，可以只向別的書源借這一章，不用整本換源</p>
         </div>
       </article>
 
@@ -218,7 +218,7 @@
         <div class="shots"><div class="phone"><div class="screen"><img src="shots/audiobook.webp" alt="有聲書的集數清單與播放控制" loading="lazy"></div></div></div>
         <div class="text">
           <h2>有聲書</h2>
-          <p>一集一集聽，離開播放器也能從書架暫停、繼續</p>
+          <p>一集一集聽，離開播放器也能從書架暫停、繼續，要離線聽可以選範圍下載</p>
         </div>
       </article>
 
@@ -234,6 +234,38 @@
       </article>
 
       <article class="feature">
+        <div class="shots"><div class="phone"><div class="screen"><img src="shots/bookmarks.webp" alt="閱讀紀錄裡各本書的書籤，每筆是留下記號的那一句" loading="lazy"></div></div></div>
+        <div class="text">
+          <h2>書籤</h2>
+          <p>留一句記號，換源、同步後換手機也還在</p>
+        </div>
+      </article>
+
+      <article class="feature">
+        <div class="shots"><div class="phone"><div class="screen"><img src="shots/highlights.webp" alt="點正文裡畫了底線的一句，面板裡換顏色、寫備忘" loading="lazy"></div></div></div>
+        <div class="text">
+          <h2>標註與備忘</h2>
+          <p>選字畫上底色或底線，旁邊寫一段自己的備忘</p>
+        </div>
+      </article>
+
+      <article class="feature">
+        <div class="shots"><div class="phone"><div class="screen"><img src="shots/reading-stats.webp" alt="今天、本週、總計讀了多久，下面是每本書與有聲書的時間" loading="lazy"></div></div></div>
+        <div class="text">
+          <h2>閱讀統計</h2>
+          <p>今天、本週、總計，有聲書的收聽也算</p>
+        </div>
+      </article>
+
+      <article class="feature">
+        <div class="shots"><div class="phone"><div class="screen"><img src="shots/shelf-groups.webp" alt="長按一本書加入分組，同一本勾了兩組" loading="lazy"></div></div></div>
+        <div class="text">
+          <h2>書架分組</h2>
+          <p>自己建分組，一本書可以同時在好幾組</p>
+        </div>
+      </article>
+
+      <article class="feature">
         <div class="shots"><div class="phone"><div class="screen"><img src="shots/source-check.webp" alt="書源管理裡校驗過的書源，失效的標出來" loading="lazy"></div></div></div>
         <div class="text">
           <h2>書源校驗</h2>
@@ -245,7 +277,15 @@
         <div class="shots"><div class="phone"><div class="screen"><img src="shots/ai-repair.webp" alt="AI 一步步試抓、交出，校驗通過才換上修好的書源" loading="lazy"></div></div></div>
         <div class="text">
           <h2>AI 修復</h2>
-          <p>用自己的 AI 服務修好壞掉的書源，校驗通過才換上</p>
+          <p>用自己的 AI 服務修好壞掉的書源，校驗通過才換上，也能一次修一批</p>
+        </div>
+      </article>
+
+      <article class="feature">
+        <div class="shots"><div class="phone"><div class="screen"><img src="shots/ai-create-source.webp" alt="貼上網站網址與站上的一本書名，按開始建立" loading="lazy"></div></div></div>
+        <div class="text">
+          <h2>AI 建立書源</h2>
+          <p>貼一個網址，自己的 AI 服務寫出書源，校驗通過才加入；付費、要登入的網站不建立</p>
         </div>
       </article>
 
@@ -253,7 +293,7 @@
         <div class="shots"><div class="phone"><div class="screen"><img src="shots/ai-find.webp" alt="AI 交出的幾本推薦與理由，每本都是這次在書源裡找到的" loading="lazy"></div></div></div>
         <div class="text">
           <h2>AI 找書</h2>
-          <p>寫一段想看的，用自己的 AI 服務在書源裡搜尋、看詳情，推薦幾本並寫理由</p>
+          <p>寫一段想看的，用自己的 AI 服務在書源裡搜尋、看詳情、讀章節、看書架與發現頁，推薦幾本並寫理由，看過沒推薦的也列出原因</p>
         </div>
       </article>
 

@@ -15,6 +15,7 @@ import 'dart:convert';
 
 import 'package:night_reader/core/ai_repair/ai_repair_backups.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_repair/source_probe.dart';
 import 'package:night_reader/core/constant/source_type.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
@@ -26,7 +27,9 @@ import 'package:night_reader/features/audiobook/audiobook_page.dart';
 import 'package:night_reader/features/audiobook/audiobook_player.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
 import 'package:night_reader/features/search/ai_find/ai_find_page.dart';
+import 'package:night_reader/features/source_manager/ai_repair/ai_create_source_page.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_page.dart';
+import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
 import 'package:path/path.dart' as p;
 
@@ -42,14 +45,17 @@ import 'package:night_reader/app_providers.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/book_group_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
+import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -70,6 +76,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/app_harness.dart';
 import '../support/screenshot.dart';
@@ -333,6 +340,78 @@ final _shots = <_Shot>[
     steps: (t) async {
       await t.runAsync(_seedCheckedSources);
       await _openMine(t, '書源管理');
+    },
+  ),
+  // 閱讀紀錄與書架分組、AI 建立書源：放在改正文的情境（插圖、隱藏廣告、
+  // 正文整理會刪光書籤與標註）之前；書籤、標註與分組在 setup 的 _seedShowcase 塞好。
+  _Shot(
+    'bookmarks',
+    steps: (t) async {
+      await _openMine(t, '閱讀紀錄');
+    },
+  ),
+  _Shot(
+    'highlights',
+    steps: (t) async {
+      await t.runAsync(_readFromChapterStart);
+      await openReader(t);
+      // 點第二段的底線標註（「匣面刻著三個小字：『聽雨樓』」），開標註面板。
+      await t.tapAt(_highlightAt);
+      await settle(t, _ms(1200));
+    },
+  ),
+  _Shot(
+    'reading-stats',
+    steps: (t) async {
+      await t.runAsync(_seedReadStats);
+      await _openMine(t, '閱讀紀錄');
+      await _tapText(t, '統計');
+      await _waitSkeletons(t);
+    },
+  ),
+  _Shot(
+    'shelf-groups',
+    steps: (t) async {
+      await t.longPress(find.text('夜雨聽書').first);
+      await settle(t, _ms(900));
+      await _tapText(t, '加入分組');
+      await _waitSkeletons(t);
+    },
+  ),
+  _Shot(
+    'ai-create-source',
+    steps: (t) async {
+      final settings = (await t.runAsync(() async {
+        final settings = AiRepairSettings(
+          await SharedPreferences.getInstance(),
+        );
+        await settings.save((
+          baseUrl: 'https://ai.example/v1',
+          apiKey: 'k',
+          model: 'my-ai',
+          effort: '',
+        ));
+        return settings;
+      }))!;
+      _push(
+        t,
+        MaterialPageRoute<void>(
+          builder: (_) => AiCreateSourcePage(
+            settings: settings,
+            runs: RepairRuns(),
+            sources: () async => const [],
+          ),
+        ),
+      );
+      await settle(t, _ms(1200));
+      await _passRealTime(t, 10, _ms(30));
+      await t.enterText(
+        find.byType(TextField).at(0),
+        'https://www.yeyu-novel.example',
+      );
+      await t.enterText(find.byType(TextField).at(1), '夜雨聽書');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await settle(t, _ms(900));
     },
   ),
   _Shot(
@@ -751,6 +830,8 @@ Future<void> _saveChapter(int index, List<String> paragraphs) async {
     chapter: chapter,
     content: paragraphs.join('\n'),
     saveChapterMetadata: false,
+    // 這一章 setup 時已經存過正文；沒指定換掉時只補沒有的章（ADR 0080）。
+    replaceStored: true,
   );
 }
 
@@ -965,6 +1046,7 @@ Future<void> _seedShowcase() async {
       quote: q2,
       color: HighlightColor.blue,
       style: HighlightStyle.underline,
+      note: '書鋪的匾也是這三個字，少年怎麼會知道？',
     ),
   ]);
   const b1 = '少年搖頭：「我只知道，祖父臨走前說，這匣書要交給一個肯在夜裡讀書的人。」';
@@ -978,8 +1060,78 @@ Future<void> _seedShowcase() async {
       charOffset: at(b1) + 16,
       excerpt: b1,
     ),
+    // 閱讀紀錄的書籤：別本書的，不畫在閱讀器拍的那一章。編號是留下的時間，
+    // 新的在上。
+    for (final (i, (name, author, chapter, title, excerpt)) in [
+      ('霧港來信', '林晚', 11, '第十二章 無人認領的信', '信封上的郵戳是三年前的，收信人卻是昨天才搬進來的我。'),
+      ('霧港來信', '林晚', 27, '第二十八章 霧笛', '霧笛響了三聲，碼頭上的人都停下來，像在等誰回答。'),
+      ('山海舊聞錄', '青衫客', 4, '第五章 夜半抄經', '他抄到第七則時，硯台裡的墨忽然自己動了一下。'),
+    ].indexed)
+      Bookmark(
+        id: DateTime(2026, 11, 20 - i, 22).millisecondsSinceEpoch * 1000,
+        bookName: name,
+        bookAuthor: author,
+        chapterIndex: chapter,
+        chapterTitle: title,
+        excerpt: excerpt,
+      ),
+  ]);
+  // 書架分組：三組，「夜雨聽書」同時在兩組。書架沒有分組列，畫面不變。
+  final groups = getIt<BookGroupDao>();
+  for (final (i, name) in ['追更中', '古風', '睡前讀'].indexed) {
+    await groups.upsert(
+      BookGroup(groupId: 1 << i, groupName: name, order: i, syncId: 'web-$i'),
+    );
+  }
+  final shelf = await dao.getInBookshelf();
+  await dao.upsertAll([
+    for (final book in shelf)
+      if (book.name == '夜雨聽書')
+        book.copyWith(group: 1 | 4)
+      else if (book.name == '山海舊聞錄' || book.name == '長街燈火')
+        book.copyWith(group: 2),
   ]);
 }
+
+/// 閱讀統計：今天、這幾天與更早讀的幾段，加一本有聲書的收聽（統計照記錄裡
+/// 的書名算，有聲書不必在書架上）。時間照現在算，今天與本週才有數字。前面
+/// 的情境開過書會記下幾秒，先清掉。
+Future<void> _seedReadStats() async {
+  final now = DateTime.now();
+  final records = getIt<ReadRecordDao>();
+  await records.clearAll();
+  final audio = BookSourceKind.audio.recordName('長夜將盡');
+  for (final (name, daysAgo, minutes) in [
+    ('山海舊聞錄', 18, 95),
+    ('霧港來信', 9, 130),
+    ('夜雨聽書', 4, 70),
+    (audio, 3, 50),
+    ('霧港來信', 1, 65),
+    (audio, 0, 25),
+    ('夜雨聽書', 0, 38),
+  ]) {
+    final end = now.subtract(Duration(days: daysAgo, minutes: 5));
+    await records.recordReadActivity(
+      bookName: name,
+      startedAt: end.subtract(Duration(minutes: minutes)),
+      stoppedAt: end,
+    );
+  }
+}
+
+/// 從「夜雨聽書」第三章開頭讀起，不動標註與書籤（同 [_saveChapter]：前面的
+/// 情境開過這本書會記住別的位置，點標註的座標就對不上）。
+Future<void> _readFromChapterStart() async {
+  final book = (await getIt<BookDao>().getByUrl(kBookUrl))!.copyWith(
+    chapterIndex: 2,
+    charOffset: 0,
+    visualOffsetPx: 0,
+  )..readerAnchorJson = null;
+  await getIt<BookDao>().upsertAll([book]);
+}
+
+/// 第三章開頭時，底線標註「匣面刻著三個小字：『聽雨樓』」在畫面上的位置。
+const _highlightAt = Offset(260, 390);
 
 /// 網站上手機縮得小，正文照 App 預設排會字小、貼邊；拍網站用的畫面時字放大、
 /// 兩側留白、行距放寬。

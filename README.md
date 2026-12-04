@@ -12,17 +12,17 @@
 
 <br>
 
-<p align="center"><img src="docs/readme/reading.webp" width="100%" alt="流暢：開書、換頁都不掉幀；六種風格：白天、晚上各選一個，正文可以另選，晚上可以純黑；朗讀：標出正在讀的那句，可以定時停"></p>
+<p align="center"><img src="docs/readme/reading.webp" width="100%" alt="流暢：開書、換頁都不掉幀；六種風格：白天、晚上各選一個，正文可以另選，晚上可以純黑；朗讀：標出正在讀的那句，可以跳上一句、下一句，從選到的地方開始念，可以定時停"></p>
 
-<p align="center"><img src="docs/readme/tidy.webp" width="100%" alt="隱藏廣告：長按選字按「隱藏」，每本書都不再出現；正文整理：替換規則清掉雜訊，簡體轉成繁體；隱藏狀態列：整個螢幕都是正文；統一封面：書架上的書不用書源的封面"></p>
+<p align="center"><img src="docs/readme/tidy.webp" width="100%" alt="隱藏廣告：長按選字按「隱藏」，套用替換規則的書都不再出現；正文整理：替換規則清掉雜訊，簡體轉成繁體，選一段字，自己的 AI 服務也能找出替換規則，網站亂換行時，替一本書打開「重新分段」；隱藏狀態列：整個螢幕都是正文；統一封面：書架上的書不用書源的封面"></p>
 
-<p align="center">小說選字後，可用自己的 AI 服務找替換規則，看過本章前後差異後勾選儲存。</p>
+<p align="center"><img src="docs/readme/kinds.webp" width="100%" alt="漫畫：漫畫書源一路往下捲，CBZ 與圖片資料夾也能匯入；有聲書：一集一集聽，離開播放器也能從書架暫停、繼續，要離線聽可以選範圍下載；插圖：打開「顯示插圖」，正文與 EPUB 的圖夾在字中間"></p>
 
-<p align="center"><img src="docs/readme/kinds.webp" width="100%" alt="漫畫：漫畫書源一路往下捲，CBZ 與圖片資料夾也能匯入；有聲書：一集一集聽，離開播放器也能從書架暫停、繼續；插圖：打開「顯示插圖」，正文與 EPUB 的圖夾在字中間"></p>
+<p align="center"><img src="docs/readme/library.webp" width="100%" alt="多書源搜尋：繁簡一起找，同一本書合成一筆；換源：照章名與章號找回讀到的那一章，書籤和標註都還在。某一章抓不到時，可以只向別的書源借這一章，不用整本換源；整本下載：小說與漫畫放上書架就整本下載，沒網路也能讀；本地書：TXT、EPUB 匯入自動分章；多台同步：經 WebDAV，Android 也能用 Google 雲端硬碟"></p>
 
-<p align="center"><img src="docs/readme/library.webp" width="100%" alt="多書源搜尋：繁簡一起找，同一本書合成一筆；換源：照章名找回讀到的那一章，書籤和標註都還在；整本下載：小說與漫畫放上書架就整本下載，沒網路也能讀；本地書：TXT、EPUB 匯入自動分章；多台同步：經 WebDAV，Android 也能用 Google 雲端硬碟"></p>
+<p align="center"><img src="docs/readme/records.webp" width="100%" alt="書籤：留一句記號，換源、同步後換手機也還在；標註與備忘：選字畫上底色或底線，旁邊寫一段自己的備忘；閱讀統計：今天、本週、總計，有聲書的收聽也算；書架分組：自己建分組，一本書可以同時在好幾組"></p>
 
-<p align="center"><img src="docs/readme/sources.webp" width="100%" alt="書源校驗：批次找出失效的書源，也能逐步除錯；AI 修復：用自己的 AI 服務修好壞掉的書源，校驗通過才換上；AI 找書：寫一段想看的，用自己的 AI 服務在書源裡搜尋、看詳情，推薦幾本並寫理由。夜讀不附書源，網路上搜「Legado 書源」，Android 上在書源網站點「一鍵導入」就會打開夜讀"></p>
+<p align="center"><img src="docs/readme/sources.webp" width="100%" alt="書源校驗：批次找出失效的書源，也能逐步除錯；AI 修復：用自己的 AI 服務修好壞掉的書源，校驗通過才換上，也能一次修一批；AI 建立書源：貼一個網址，自己的 AI 服務寫出書源，校驗通過才加入，付費、要登入的網站不建立；AI 找書：寫一段想看的，用自己的 AI 服務在書源裡搜尋、看詳情、讀章節、看書架與發現頁，推薦幾本並寫理由，看過沒推薦的也列出原因。夜讀不附書源，網路上搜「Legado 書源」，Android 上在書源網站點「一鍵導入」就會打開夜讀"></p>
 
 <p align="center"><a href="https://github.com/bennytsai1234/Night-Reader/releases/latest"><img src="docs/readme/download.webp" width="100%" alt="下載夜讀"></a></p>
 
@@ -30,7 +30,7 @@
 <summary><b>iOS 怎麼裝</b></summary>
 <br>
 
-同一個 [Release](https://github.com/bennytsai1234/Night-Reader/releases/latest) 附未簽章的 `.ipa`，用 AltStore 或 Sideloadly 以自己的 Apple ID 簽章安裝，免費帳號每 7 天重簽一次。iOS 版沒有 App 內更新與分享進 App，也沒在 iPhone 上試過。
+同一個 [Release](https://github.com/bennytsai1234/Night-Reader/releases/latest) 附未簽章的 `.ipa`，用 AltStore 或 Sideloadly 以自己的 Apple ID 簽章安裝，免費帳號每 7 天重簽一次。iOS 版可以用夜讀開啟 TXT、EPUB 與書源 JSON，但沒有 App 內更新與分享進 App，也沒在 iPhone 上試過。
 
 </details>
 
@@ -38,7 +38,7 @@
 <summary><b>書源與本地書</b></summary>
 <br>
 
-夜讀不附書源，剛安裝時書架與搜尋都是空的。在 Android 上從書源網站點「一鍵導入」，或在「我的 → 書源管理」用網址、檔案、剪貼簿匯入；書源格式相容 [Legado](https://github.com/gedoor/legado)，要登入的書源照 Legado 的方式登入。手邊的 TXT、EPUB 與漫畫不用書源：TXT、EPUB 與單一個 CBZ、ZIP 在書架選「加入本地書籍」，漫畫資料夾（一話一個 CBZ、ZIP 或圖片資料夾）選「加入本地漫畫」。
+夜讀不附書源，剛安裝時書架與搜尋都是空的。在 Android 上從書源網站點「一鍵導入」，或在「我的 → 書源管理」用網址、檔案、剪貼簿匯入；書源格式相容 [Legado](https://github.com/gedoor/legado)，要登入的書源照 Legado 的方式登入；Legado 的備份還原得了，書架、書源與替換規則也能和 Legado 互相匯入匯出。手邊的 TXT、EPUB 與漫畫不用書源：在書架選「加入本地書籍」，可以一次選多個 TXT、EPUB、CBZ、ZIP；漫畫資料夾（一話一個 CBZ、ZIP 或圖片資料夾）選「加入本地漫畫」。Android 與 iOS 都能貼書的網址加進書架、用夜讀開啟 TXT、EPUB；Android 上還能把別的 App 的文字分享進夜讀搜尋。
 
 </details>
 
