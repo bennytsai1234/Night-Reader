@@ -61,7 +61,7 @@
 | 備份與還原帶不帶 | 不適用 |
 | 匯出、和 Legado 互通 | 照現有：書源 JSON 用 Legado 讀得懂的格式匯入 |
 | `PRIVACY.md` 與 App 的「隱私說明」 | 不改：文字與檔案只在手機上處理；文字進搜尋後照「網路請求」那段的既有說法 |
-| `README.md`、網站、`GLOSSARY.md` 開頭 | 只補 `docs/adr/README.md` 的索引行；根目錄 README、網站與 `GLOSSARY.md` 沒有新名詞，不改 |
+| `README.md`、網站、`GLOSSARY.md` 開頭 | 補 `docs/adr/README.md` 的索引行；網站與 `GLOSSARY.md` 沒有新名詞，不改。2026-12-04 起 README「書源與本地書」「iOS 怎麼裝」兩段寫貼網址、開檔案與分享文字進搜尋 |
 | `docs/design/` 的規格 | 做：`screens.md` 書架「加入」與搜尋各加一句 |
 | iPhone | 做檔案「開啟方式」（TXT、EPUB、書源 JSON）；分享文字與選字不做（需要 Share Extension，也沒有 PROCESS_TEXT）。只有 CI 建置過，沒有實機跑過 |
 | 小說 | 三個入口都做 |

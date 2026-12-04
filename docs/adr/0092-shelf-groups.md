@@ -42,7 +42,7 @@
 | | 備份與還原帶不帶 | 做（既有就帶）：`bookGroup.json` 與書的 `group` 都在備份裡，Legado 備份還原的分組直接顯示。 |
 | | 匯出、和 Legado 互通 | 不做。書架交換檔的書已有 `group` 欄位，但沒有分組名稱，這次不新增格式。 |
 | 對外 | `PRIVACY.md` 與 App 的「隱私說明」 | 做：分組名稱、順序與書的歸屬跟著全面同步到使用者自己的同步空間（不經過其他伺服器），本地資料、備份與同步三段照實寫（同 ADR 0039）。 |
-| | `README.md`、網站、`GLOSSARY.md` 開頭 | 做：`GLOSSARY.md` 加「分組」；README 與網站沒有功能清單，不改。 |
+| | `README.md`、網站、`GLOSSARY.md` 開頭 | 做：`GLOSSARY.md` 加「分組」。2026-12-04 起 README 新增「閱讀紀錄」卡、網站新增一列「書架分組」，和書籤、標註與備忘、閱讀統計放在一起。 |
 | | `docs/design/` 的規格 | 做：`docs/design/screens.md` 的書架。 |
 | | iPhone 上能不能用 | 做。純 Flutter 的資料庫與畫面，iOS 照常。 |
 
