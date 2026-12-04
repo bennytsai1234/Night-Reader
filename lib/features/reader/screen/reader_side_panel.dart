@@ -108,6 +108,8 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
   void initState() {
     super.initState();
     widget.controller._state = this;
+    // 收著時面板裡不能取得焦點；打開中才能（[_go]）。
+    _focusScope.descendantsAreFocusable = false;
   }
 
   @override
@@ -145,16 +147,18 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
     if (before case _Preparing(:final hold)) hold?.cancel();
     _phase = next;
     if (next is _Hidden) _closings++;
-    // 建畫面只讀這三件，沒變就不重建：開始滑出、拖著打開的面板、放手彈回
-    // 都落在畫面正在動的幀（ADR 0037 策略二）。從左緣開始拖（佔著畫面）、
-    // 放手打開（打開中）時要重建，遮擋與焦點才跟上。面板沿用同一個元件，
-    // 不跟著重建。
-    if (before.shown != next.shown ||
-        before.covering != next.covering ||
-        before.open != next.open) {
+    // 建畫面只讀這兩件，沒變就不重建：
+    // 開始滑出、開始收起、拖著打開的面板、放手彈回都落在畫面正在動的幀
+    // （ADR 0037 策略二）。從左緣開始拖（佔著畫面）時要重建，遮擋才跟上。
+    // 面板沿用同一個元件，不跟著重建。
+    if (before.shown != next.shown || before.covering != next.covering) {
       setState(() {});
     }
     if (before.open != next.open) {
+      // 面板裡能不能取得焦點直接改在焦點範圍上，不等建畫面：焦點的變動在
+      // 這一下（點下去、放手）就套用，跟著重建的元件落在這一幀，不落在收起
+      // 動畫的第一格（ADR 0036 第 1 條）。收起時焦點回到打開前在閱讀頁的地方。
+      _focusScope.descendantsAreFocusable = next.open;
       if (next.open) FocusScope.of(context).setFirstFocus(_focusScope);
       widget.onOpenChanged?.call(next.open);
       if (!identical(_phase, next)) return false;
@@ -380,10 +384,7 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
             ),
             child: FocusScope(
               node: _focusScope,
-              child: ExcludeFocus(
-                excluding: !_phase.open,
-                child: RepaintBoundary(key: _panelKey, child: panel),
-              ),
+              child: RepaintBoundary(key: _panelKey, child: panel),
             ),
           ),
         ),
