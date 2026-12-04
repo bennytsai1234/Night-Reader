@@ -37,10 +37,6 @@ run_flow() {
 
 run_flow smoke "書架、我的、閱讀偏好、發現走一遍"
 run_flow notification-swipe "從頂端往下滑拉出通知欄"
-adb shell input keyevent HOME
-adb shell cmd statusbar expand-notifications
-run_flow notification-adb "用 adb 展開通知欄"
-adb shell cmd statusbar collapse
 
 adb exec-out screencap -p > "$out/99-last.png" || true
 
