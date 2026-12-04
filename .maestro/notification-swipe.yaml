@@ -1,0 +1,16 @@
+# 試跑：從螢幕頂端往下滑拉通知欄，看得到 tool/android_smoke.sh 發的那則通知。
+appId: com.inkpage.reader
+---
+- swipe:
+    start: 50%, 1%
+    end: 50%, 90%
+    duration: 800
+- swipe:
+    start: 50%, 1%
+    end: 50%, 90%
+    duration: 800
+- takeScreenshot: 04-notification-swipe
+- extendedWaitUntil:
+    visible: "夜讀基本功能檢查"
+    timeout: 10000
+- back

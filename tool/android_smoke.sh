@@ -24,13 +24,23 @@ fi
 # 通知欄那一段要看到這則通知。
 adb shell "cmd notification post -t '夜讀基本功能檢查' smoke-test 'from-ci'"
 
-started=$SECONDS
-if (cd "$out" && maestro test "$root/.maestro/smoke.yaml" --format junit --output "$out/report.xml"); then
-  echo "== 過：Maestro 走完一遍（$((SECONDS - started)) 秒）"
-else
-  echo "::error::Maestro 沒走完，截圖與每一步的紀錄在 artifact"
-  failed=1
-fi
+# 跑一份 Maestro 步驟檔，印過或沒過。
+run_flow() {
+  local name=$1 what=$2 started=$SECONDS
+  if (cd "$out" && maestro test "$root/.maestro/$name.yaml" --format junit --output "$out/$name.xml"); then
+    echo "== 過：$what（$((SECONDS - started)) 秒）"
+  else
+    echo "::error::沒過：$what，截圖與每一步的紀錄在 artifact"
+    failed=1
+  fi
+}
+
+run_flow smoke "書架、我的、閱讀偏好、發現走一遍"
+run_flow notification-swipe "從頂端往下滑拉出通知欄"
+adb shell input keyevent HOME
+adb shell cmd statusbar expand-notifications
+run_flow notification-adb "用 adb 展開通知欄"
+adb shell cmd statusbar collapse
 
 adb exec-out screencap -p > "$out/99-last.png" || true
 

@@ -1,0 +1,8 @@
+# 試跑：tool/android_smoke.sh 先用 adb 展開通知欄，這裡只確認看得到那則通知。
+appId: com.inkpage.reader
+---
+- takeScreenshot: 05-notification-adb
+- extendedWaitUntil:
+    visible: "夜讀基本功能檢查"
+    timeout: 10000
+- back
