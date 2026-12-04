@@ -30,7 +30,7 @@ Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，發布 Android `
 - 推送前的 hook 看 `pre-push:` 開頭那一行，Git 會在它後面再印遠端訊息。
 - 給使用者看畫面：小調整用模擬器的開發模式跑分支、改了就熱重載（`docs/agents/emulator.md`「開發模式」）；候選並排、淺深一起看時用 `test/support/screenshot.dart` 畫成 PNG，對照整個 App 時重拍 `test/screens/`。模擬器只看版面。
 - 改到轉場、骨架換場、開 App 進場、跳章，或宣稱某段工作已離開主執行緒時，用 `tool/frame_budget_compare.sh` 量前後，表寫進 commit message。
-- 手機上的驗證是使用者的事，不要求、不提及，回報也不列。模擬器由 agent 自己用：發測試版前，與只有正式版才出錯時（`docs/agents/emulator.md`）。
+- 改到 App 行為的，回報最後附「怎麼試」，三行內：從哪裡進、要先備好什麼、看到什麼算對；使用者照著在手機上的測試版試。模擬器由 agent 自己用：發測試版前，與只有正式版才出錯時（`docs/agents/emulator.md`）。
 - `third_party/` 是改過的套件，改了記進各自的 `PATCHES.md`。
 
 ## Git 與發版
