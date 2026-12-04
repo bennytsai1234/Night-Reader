@@ -1,0 +1,43 @@
+# 基本功能檢查：打開夜讀，走過書架、我的、閱讀偏好、發現，上下滑動，每一頁都沒有
+# 「這部分無法顯示」。tool/android_smoke.sh 裝好 APK 後跑這份，CI 見
+# .github/workflows/android-smoke.yml。
+#
+# 找元件用畫面上的字；沒有字的圖示按鈕要先在程式裡給它語意標籤才點得到。
+# 要看通知欄時從頂端往下滑一次（start 50%, 1%、end 50%, 90%）；滑兩次會展開成整頁
+# 快速設定，通知被推到畫面外。
+appId: com.inkpage.reader
+---
+# 不清資料：tool/android_smoke.sh 可能先裝了上一版、開過一次，這裡接著走更新後的樣子。
+- launchApp
+# 模擬器在轉譯 ARM，又可能剛升級資料庫，給長一點。
+- extendedWaitUntil:
+    visible: "加入本地書籍"
+    timeout: 90000
+- assertNotVisible: "這部分無法顯示"
+- takeScreenshot: 01-bookshelf
+
+- tapOn: "我的"
+- extendedWaitUntil:
+    visible: "閱讀偏好"
+    timeout: 15000
+- tapOn: "閱讀偏好"
+- waitForAnimationToEnd
+- assertNotVisible: "這部分無法顯示"
+- swipe:
+    direction: UP
+- swipe:
+    direction: DOWN
+- takeScreenshot: 02-reading-settings
+- back
+- extendedWaitUntil:
+    visible: "閱讀偏好"
+    timeout: 15000
+
+- tapOn: "發現"
+- waitForAnimationToEnd
+- assertNotVisible: "這部分無法顯示"
+- takeScreenshot: 03-explore
+- tapOn: "書架"
+- extendedWaitUntil:
+    visible: "加入本地書籍"
+    timeout: 15000

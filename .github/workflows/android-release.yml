@@ -385,6 +385,14 @@ jobs:
           test -n "$manifest_path"
           grep -q 'android.permission.INTERNET' "$manifest_path"
 
+      - name: Upload APK for the smoke test
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-smoke-apk
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          if-no-files-found: error
+          retention-days: 1
+
       - name: Publish GitHub release
         if: needs.plan-release.outputs.publish == 'true'
         env:
@@ -440,6 +448,18 @@ jobs:
           name: night-reader-test-arm64-v8a
           path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           retention-days: 7
+
+  # Android 的基本功能檢查：在 GitHub 的 Android 模擬器上先裝最新已發布的版本開一次，再蓋上
+  # 這次建的 APK，用 Maestro 照讀者的操作走一遍（android-smoke.yml）。發測試版前用
+  # channel=test 跑這一項把關（docs/agents/release.md）；發布時跑的那次在 APK 發出後才有結果，
+  # 不擋已發出的版本。
+  android-smoke:
+    name: Android smoke
+    needs: [plan-release, build-release-apk]
+    if: needs.plan-release.outputs.should_build == 'true'
+    uses: ./.github/workflows/android-smoke.yml
+    with:
+      apk-artifact: android-smoke-apk
 
   # iPhone 版的最小自動檢查（ADR 0003）：在 iPhone 模擬器上打開夜讀，走一遍進書架、
   # 匯入一本 TXT、開書、進「閱讀偏好」（integration_test/ios_smoke_test.dart）。沒過就不建、
