@@ -11,5 +11,4 @@
 
 ## 使用者 2026-12-04 加（和上面幾段並行做）
 
-- **README 整體補充與更新**：內容跟上現在的功能，卡片照 `docs/agents/website.md` 重拍。
-- **AI 找書列出排除的書**：報告下方列出 AI 看過但沒推薦的書與原因，讀者可能有興趣。（分支 feat/ai-find-passed-books）
+- **README 整體補充與更新**：內容跟上現在的功能，卡片照 `docs/agents/website.md` 重拍；#740 合併後 AI 找書那張與那句補「看過沒推薦」。（分支 chore/readme-refresh）
