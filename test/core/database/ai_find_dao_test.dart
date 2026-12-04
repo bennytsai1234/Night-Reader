@@ -1,8 +1,11 @@
+import 'dart:convert';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/ai_find_dao.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
+import 'package:night_reader/core/models/search/search_book.dart';
 
 void main() {
   late AppDatabase db;
@@ -67,5 +70,42 @@ void main() {
       }
     });
     expect(await latestIds(), hasLength(20));
+  });
+
+  test('推薦與排除存在同一欄：來回讀得回來，舊版只讀得到推薦', () async {
+    SearchBook book(String name) => SearchBook(
+      bookUrl: 'https://a.test/$name',
+      name: name,
+      author: '作者',
+      origin: 'https://a.test',
+      originName: 'A 站',
+    );
+    final record = AiFindRecord(
+      id: 'x',
+      description: '修仙',
+      depth: 'normal',
+      createdAt: 1,
+      outcome: AiFindOutcome.found,
+      picks: [(book: book('推薦'), reason: '好看')],
+      passed: [(book: book('排除'), reason: '太慢')],
+    );
+    await dao.upsert(record);
+
+    final back = (await dao.getById('x'))!;
+    expect(back.picks.single.book.name, '推薦');
+    expect(back.picks.single.reason, '好看');
+    expect(back.passed.single.book.name, '排除');
+    expect(back.passed.single.reason, '太慢');
+    expect(back.picksJson, record.picksJson);
+
+    final raw = jsonDecode(record.picksJson) as List<dynamic>;
+    expect((raw[1] as Map).containsKey('book'), isFalse);
+    expect((raw[1] as Map)['passed'], isA<Map>());
+    expect(AiFindRecord.picksFrom(record.picksJson).map((p) => p.book.name), [
+      '推薦',
+    ], reason: '舊版的讀法只認 book 鍵，不會把排除的書當成推薦');
+    expect(AiFindRecord.passedFrom(record.picksJson).map((p) => p.book.name), [
+      '排除',
+    ]);
   });
 }

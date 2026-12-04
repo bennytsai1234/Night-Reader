@@ -535,6 +535,114 @@ void main() {
     expect(find.picks.map((p) => p.book.name), ['斬妖']);
   });
 
+  test('submit reads passed leniently: missing or broken is empty, broken '
+      'entries are skipped, and the call still goes through', () {
+    AiFindSubmit parse(Object? passed, {bool include = true}) {
+      final command = AiFindCommand.fromCall('submit', {
+        'books': [
+          {'book': 'b1', 'reason': '推薦'},
+        ],
+        'summary': '說明',
+        if (include) 'passed': passed,
+      });
+      expect(command, isA<AiFindSubmit>());
+      return command! as AiFindSubmit;
+    }
+
+    expect(parse(null).passed, isEmpty);
+    expect(parse(null, include: false).passed, isEmpty);
+    expect(parse('不是陣列').passed, isEmpty);
+    expect(parse(42).passed, isEmpty);
+
+    final passed = parse([
+      {'book': 2, 'reason': ' 太慢 '},
+      {'book': 'b3'},
+      {'book': 'b4', 'reason': '   '},
+      '壞掉的一筆',
+      {'book': 'b5', 'reason': '不合'},
+    ]).passed;
+    expect(passed.map((p) => p.book), ['b2', 'b5']);
+    expect(passed.first.reason, '太慢');
+  });
+
+  test('a submit whose passed is not a list still goes through with nothing '
+      'marked as passed', () async {
+    final ai = _Ai([
+      _calls([
+        ('search', {'keyword': '穿越'}),
+      ]),
+      _calls([
+        (
+          'submit',
+          {
+            'books': [
+              {'book': 'b1', 'reason': '推薦'},
+            ],
+            'passed': '壞掉的欄位',
+            'summary': '交',
+          },
+        ),
+      ]),
+    ]);
+    final find = session(
+      _Library({
+        '穿越': [_book('獵魔人')],
+      }),
+      ai,
+      depth: AiFindDepth.quick,
+    );
+    await find.start();
+    expect(find.outcome, AiFindOutcome.found);
+    expect(find.passed, isEmpty);
+    expect(find.record!.outcome, AiFindOutcome.found);
+  });
+
+  test(
+    'a submit can list books it saw but does not recommend: unknown, '
+    'duplicate and picked ones are dropped, then the first 20 kept',
+    () async {
+      final library = _Library({
+        '穿越': [for (var i = 1; i <= 25; i++) _book('書$i')],
+      });
+      final ai = _Ai([
+        _calls([
+          ('search', {'keyword': '穿越'}),
+        ]),
+        _calls([
+          (
+            'submit',
+            {
+              'books': [
+                {'book': 'b1', 'reason': '推薦'},
+              ],
+              'passed': [
+                {'book': 'b1', 'reason': '和推薦重複'},
+                {'book': 'b99', 'reason': '沒回過'},
+                for (var i = 2; i <= 25; i++)
+                  {'book': 'b$i', 'reason': '理由 $i'},
+                {'book': 'b3', 'reason': 'passed 內重複'},
+                {'book': 'b2'},
+                '壞掉的一筆',
+              ],
+              'summary': '看過這些',
+            },
+          ),
+        ]),
+      ]);
+      final find = session(library, ai, depth: AiFindDepth.quick);
+      await find.start();
+      expect(find.outcome, AiFindOutcome.found);
+      expect(find.picks.single.book.name, '書1');
+      expect(find.passed, hasLength(aiFindMaxPassed));
+      expect(find.passed.map((p) => p.book.name), [
+        for (var i = 2; i <= 21; i++) '書$i',
+      ]);
+      expect(find.passed.first.reason, '理由 2');
+      expect(find.record!.passed, hasLength(aiFindMaxPassed));
+      expect(find.log.summary, contains('看過沒推薦 20 本：書2、書3'));
+    },
+  );
+
   test('searches in one reply run at the same time, the same search runs '
       'once, and the results come back in call order', () async {
     final library = _Library({

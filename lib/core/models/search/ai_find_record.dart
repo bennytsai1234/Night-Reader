@@ -3,8 +3,8 @@ import 'dart:convert';
 import '../json_read.dart';
 import 'search_book.dart';
 
-/// 推薦的一本：[book] 是找到它的那張書卡（點了照它的書源進書籍詳情），
-/// [reason] 是 AI 寫的推薦理由。
+/// 一本書與 AI 寫的理由：[book] 是找到它的那張書卡（點了照它的書源進
+/// 書籍詳情），[reason] 是推薦理由或為什麼沒推薦。
 typedef AiFindPick = ({SearchBook book, String reason});
 
 /// 一次找書怎麼結束的。
@@ -41,6 +41,7 @@ class AiFindRecord {
     this.failure = '',
     this.summary = '',
     this.picks = const [],
+    this.passed = const [],
     this.rounds = 0,
     this.tokens = 0,
   });
@@ -57,29 +58,48 @@ class AiFindRecord {
   /// AI 交出時寫的說明。
   final String summary;
   final List<AiFindPick> picks;
+
+  /// 看過、和描述有關但沒推薦的書：理由寫為什麼沒推薦。
+  final List<AiFindPick> passed;
   final int rounds;
   final int tokens;
 
-  /// 資料表的 `picks` 欄：每本書卡的 JSON 加理由。
+  /// 資料表的 `picks` 欄：推薦與排除的書卡加理由都放在同一個陣列。
+  ///
+  /// 排除的書寫成 `{'passed': 書卡, 'reason': 理由}`，刻意不含 `book` 鍵：
+  /// 舊版的 [picksFrom] 只認有 `book` 的元素，會跳過它們，不會把排除的書
+  /// 誤讀成推薦。沒有排除的書時字串和以前完全一樣。
   String get picksJson => jsonEncode([
     for (final pick in picks)
       {'book': pick.book.toJson(), 'reason': pick.reason},
+    for (final pick in passed)
+      {'passed': pick.book.toJson(), 'reason': pick.reason},
   ]);
 
-  static List<AiFindPick> picksFrom(Object? json) {
+  /// 資料表 `picks` 欄裡的推薦（有 `book` 鍵的元素）。
+  static List<AiFindPick> picksFrom(Object? json) => _picksIn(json, 'book');
+
+  /// 資料表 `picks` 欄裡的排除（有 `passed` 鍵的元素）。
+  static List<AiFindPick> passedFrom(Object? json) => _picksIn(json, 'passed');
+
+  static List<AiFindPick> _picksIn(Object? json, String bookKey) {
     final list = switch (json) {
       final String text when text.isNotEmpty => _decodeList(text),
       final List<dynamic> list => list,
       _ => const <dynamic>[],
     };
-    return [
-      for (final item in list)
-        if (item case {
-          'book': final Map<String, dynamic> book,
-          'reason': final String reason,
-        })
-          (book: SearchBook.fromJson(book), reason: reason),
-    ];
+    final picks = <AiFindPick>[];
+    for (final item in list) {
+      if (item is! Map) continue;
+      final book = item[bookKey];
+      final reason = item['reason'];
+      if (book is! Map || reason is! String) continue;
+      picks.add((
+        book: SearchBook.fromJson(Map<String, dynamic>.from(book)),
+        reason: reason,
+      ));
+    }
+    return picks;
   }
 
   static List<dynamic> _decodeList(String text) {
@@ -93,7 +113,7 @@ class AiFindRecord {
     }
   }
 
-  /// 資料表一列（`@UseRowClass`）：推薦存成 [picksJson] 那份文字。
+  /// 資料表一列（`@UseRowClass`）：推薦與排除都存成 [picksJson] 那份文字。
   factory AiFindRecord.row({
     required String id,
     required String description,
@@ -114,6 +134,7 @@ class AiFindRecord {
     failure: failure,
     summary: summary,
     picks: picksFrom(picksJson),
+    passed: passedFrom(picksJson),
     rounds: rounds,
     tokens: tokens,
   );
@@ -127,6 +148,8 @@ class AiFindRecord {
     failure: readJsonString(json['failure']) ?? '',
     summary: readJsonString(json['summary']) ?? '',
     picks: picksFrom(json['picks']),
+    // 備份與同步的 passed 和 picks 一樣每本寫 book 與理由；舊版沒有這個鍵。
+    passed: picksFrom(json['passed']),
     rounds: readJsonInt(json['rounds'], fallback: 0),
     tokens: readJsonInt(json['tokens'], fallback: 0),
   );
@@ -143,6 +166,12 @@ class AiFindRecord {
       for (final pick in picks)
         {'book': pick.book.toJson(), 'reason': pick.reason},
     ],
+    // 只在有排除的書時輸出：舊版的指紋與紀錄維持原樣。
+    if (passed.isNotEmpty)
+      'passed': [
+        for (final pick in passed)
+          {'book': pick.book.toJson(), 'reason': pick.reason},
+      ],
     'rounds': rounds,
     'tokens': tokens,
   };

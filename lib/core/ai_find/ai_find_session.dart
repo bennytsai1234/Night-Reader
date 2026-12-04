@@ -218,6 +218,9 @@ class AiFindSession extends ChangeNotifier {
 
   List<AiFindPick> picks = const [];
 
+  /// 看過、和描述有關但沒推薦的書：理由寫為什麼沒推薦。
+  List<AiFindPick> passed = const [];
+
   /// AI 交出時寫的說明。
   String summary = '';
 
@@ -340,6 +343,7 @@ class AiFindSession extends ChangeNotifier {
       failure: failure ?? '',
       summary: summary,
       picks: picks,
+      passed: passed,
       rounds: rounds.length,
       tokens: tokens,
     );
@@ -423,12 +427,16 @@ class AiFindSession extends ChangeNotifier {
           ? AiRepairStepState.done
           : AiRepairStepState.failed;
     }
+    final passedLine = passed.isEmpty
+        ? ''
+        : '看過沒推薦 ${passed.length} 本：'
+              '${passed.map((p) => p.book.name).join('、')}\n';
     log
       ..section('結果')
       ..both(switch (value) {
         AiFindOutcome.found =>
           '推薦 ${picks.length} 本：'
-              '${picks.map((p) => p.book.name).join('、')}\n$summary',
+              '${picks.map((p) => p.book.name).join('、')}\n$passedLine$summary',
         AiFindOutcome.stopped => '已結束',
         AiFindOutcome.unfinished => '沒有找完：$reason',
       })
@@ -439,7 +447,7 @@ class AiFindSession extends ChangeNotifier {
   void _logStats(AgentEnd end) {
     final s = end.stats;
     log.full(
-      '$aiFindStatsMarker${jsonEncode({'description': description, 'depth': depth.name, 'end': end.kind.name, 'reason': end.reason, 'picks': picks.length, 'promptVersion': aiFindPromptVersion, ...s.toMap()})}',
+      '$aiFindStatsMarker${jsonEncode({'description': description, 'depth': depth.name, 'end': end.kind.name, 'reason': end.reason, 'picks': picks.length, 'passed': passed.length, 'promptVersion': aiFindPromptVersion, ...s.toMap()})}',
     );
   }
 
@@ -1160,6 +1168,17 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       for (final pick in command.books)
         (book: _withDetail(_books[pick.book]!), reason: pick.reason),
     ];
+    // 看過但沒推薦的書：編號不在這次工具回過的書、和推薦重複、passed 內
+    // 重複的都丟掉，不退回；先過濾再取前 [aiFindMaxPassed] 本。不查深度：
+    // 快速本來就沒看詳情。補封面與字數同推薦。
+    final passed = <AiFindPick>[];
+    for (final pick in command.passed) {
+      if (passed.length >= aiFindMaxPassed) break;
+      final found = _books[pick.book];
+      if (found == null || !seen.add(pick.book)) continue;
+      passed.add((book: _withDetail(found), reason: pick.reason));
+    }
+    s.passed = passed;
     s.summary = command.summary;
     _finishRound('交出 ${command.books.length} 本');
     return const AgentAccepted();
