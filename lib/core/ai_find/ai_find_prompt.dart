@@ -40,6 +40,9 @@ const int aiFindReadLength = 3000;
 /// 讀不懂、也不執行。
 const int aiFindMaxToolCallsPerReply = 10;
 
+/// 交出時最多列幾本看過但沒推薦的書（[AiFindSubmit.passed]）。
+const int aiFindMaxPassed = 20;
+
 /// 同時最多執行幾個工具呼叫：搜尋自己同時兩個的限制照舊（[Pool]）。
 const int aiFindMaxParallelTools = 4;
 
@@ -143,7 +146,22 @@ sealed class AiFindCommand {
           if (book == null || reason == null) return null;
           picks.add((book: book, reason: reason));
         }
-        return AiFindSubmit(picks, summary);
+        // 看過但沒推薦的書：缺欄、null、不是陣列一律當空；單筆壞掉只跳過
+        // 那一筆。passed 壞掉不讓整個交出變成讀不懂的指令。
+        final passed = <({String book, String reason})>[];
+        if (args['passed'] case final List<dynamic> items) {
+          for (final item in items) {
+            if (item is! Map) continue;
+            final book = id(item['book'], 'b');
+            final reason = switch (item['reason']) {
+              final String value when value.trim().isNotEmpty => value.trim(),
+              _ => null,
+            };
+            if (book == null || reason == null) continue;
+            passed.add((book: book, reason: reason));
+          }
+        }
+        return AiFindSubmit(picks, summary, passed: passed);
     }
     return null;
   }
@@ -209,9 +227,12 @@ final class AiFindShelf extends AiFindCommand {
 }
 
 final class AiFindSubmit extends AiFindCommand {
-  const AiFindSubmit(this.books, this.summary);
+  const AiFindSubmit(this.books, this.summary, {this.passed = const []});
   final List<({String book, String reason})> books;
   final String summary;
+
+  /// 看過、和描述有關但沒推薦的書（編號與為什麼沒推薦）。
+  final List<({String book, String reason})> passed;
 }
 
 Map<String, Object?> _object(
@@ -312,7 +333,8 @@ final List<AiTool> aiFindTools = [
     name: 'submit',
     description:
         '交出推薦：每本寫編號與推薦理由，另寫一段整體的說明。'
-        '什麼都沒找到時 books 給空的，說明為什麼。',
+        '看過、和描述有關但沒推薦的書，也寫進 passed（編號與為什麼沒推薦），'
+        '最多 $aiFindMaxPassed 本。什麼都沒找到時 books 給空的，說明為什麼。',
     parameters: _object(
       {
         'books': {
@@ -321,6 +343,19 @@ final List<AiTool> aiFindTools = [
             {
               'book': _book,
               'reason': {'type': 'string', 'description': '推薦理由：哪裡符合使用者的描述'},
+            },
+            ['book', 'reason'],
+          ),
+        },
+        'passed': {
+          'type': 'array',
+          'description':
+              '看過、和描述有關但沒推薦的書，最多 $aiFindMaxPassed 本；'
+              '快速深度不用每本都看過詳情',
+          'items': _object(
+            {
+              'book': _book,
+              'reason': {'type': 'string', 'description': '為什麼沒推薦'},
             },
             ['book', 'reason'],
           ),
@@ -354,6 +389,8 @@ const String aiFindSystemPrompt =
     '爽文）。描述裡的條件是偏好，部分相符就可以推。\n'
     '- 交出使用者要的本數（「本數」那一段）：相關的不夠時有幾本交幾本，說明裡寫'
     '為什麼不夠；超過本數會被退回。\n'
+    '- 看過、和描述有關但沒推薦的書，寫進 passed：每本寫編號與為什麼沒推薦，'
+    '最多 $aiFindMaxPassed 本；和描述無關的不列。快速深度不必每本都看過詳情。\n'
     '- 乙女向（女主角和原作男角色談戀愛）與成人向的書可以搜、可以看，但只有描述'
     '提到、或書架上讀的就是那一類時才推薦；其他時候不推薦。\n'
     '- 使用者列了「不想看的」（例如女頻、後宮）時，那幾類的書可以搜、可以看，但不'

@@ -134,6 +134,9 @@ class _AiFindPageState extends State<AiFindPage> {
   /// 「經過」展開著：每次進這一頁都是收起的。
   bool _historyOpen = false;
 
+  /// 「看過沒推薦」展開著：每次進這一頁都是收起的。
+  bool _passedOpen = false;
+
   @override
   void initState() {
     super.initState();
@@ -664,6 +667,27 @@ class _AiFindPageState extends State<AiFindPage> {
                 _AiFindPickRow(pick: pick, bookPage: widget.bookPage),
             ],
           ),
+        if (record.passed.isNotEmpty)
+          GroupedSection(
+            children: [
+              GroupedRow(
+                title: '看過沒推薦',
+                value: '${record.passed.length} 本',
+                trailing: Icon(
+                  _passedOpen
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  size: 22,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+                showChevron: false,
+                onTap: () => setState(() => _passedOpen = !_passedOpen),
+              ),
+              if (_passedOpen)
+                for (final pick in record.passed)
+                  _AiFindPickRow(pick: pick, bookPage: widget.bookPage),
+            ],
+          ),
         if (record.summary.trim().isNotEmpty)
           GroupedSection(
             children: [
@@ -692,9 +716,9 @@ class _AiFindPageState extends State<AiFindPage> {
   }
 }
 
-/// 推薦的一本：封面、書名、「作者 · 字數 · 分類」與推薦理由（不截斷）；點了
-/// 照找到它的書源進書籍詳情。從「過去的找書」推入時，骨架照同樣的三段字與
-/// 封面算（[skeletonShape]，ADR 0029）。
+/// 推薦或排除的一本：封面、書名、「作者 · 字數 · 分類」與理由（不截斷）；
+/// 點了照找到它的書源進書籍詳情。從「過去的找書」推入時，骨架照同樣的三段
+/// 字與封面算（[skeletonShape]，ADR 0029）。
 class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
   const _AiFindPickRow({required this.pick, required this.bookPage});
 

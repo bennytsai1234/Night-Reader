@@ -20,6 +20,19 @@ class AiFindSync extends SyncKind {
   static SyncRecord recordOf(AiFindRecord record) =>
       SyncRecord(time: 0, data: record.toJson()..remove('id'));
 
+  /// 排除的書是後來才加的欄位：指紋把缺鍵與空陣列算同一份，才不會升級後
+  /// 所有舊紀錄的指紋都變了、重傳並可能復活已經刪掉的紀錄。
+  @override
+  SyncFingerprint get fingerprint => _fingerprintOf;
+
+  static String _fingerprintOf(SyncRecord record) {
+    if (record.deleted) return record.fingerprint;
+    final data = Map<String, Object?>.from(record.data);
+    final passed = data['passed'];
+    if (passed is List && passed.isEmpty) data.remove('passed');
+    return SyncRecord.fingerprintOf(data);
+  }
+
   @override
   Future<Map<String, SyncRecord>> local() async => {
     for (final record in await _dao.getAll()) record.id: recordOf(record),
@@ -30,13 +43,27 @@ class AiFindSync extends SyncKind {
     final upserts = <AiFindRecord>[];
     final deleted = <String>[];
     final applied = <String, SyncRecord>{};
+    // 舊版上傳的紀錄沒有 passed：保留這台的，不當成清空。
+    Map<String, List<dynamic>>? localPassed;
     for (final MapEntry(:key, value: record) in remote.entries) {
       if (key.isEmpty) continue;
       if (record.deleted) {
         deleted.add(key);
         applied[key] = record;
       } else {
-        final find = AiFindRecord.fromJson({...record.data, 'id': key});
+        final data = Map<String, Object?>.from(record.data);
+        if (!data.containsKey('passed')) {
+          localPassed ??= {
+            for (final local in await _dao.getAll())
+              local.id: switch (local.toJson()['passed']) {
+                final List<dynamic> passed => passed,
+                _ => const <dynamic>[],
+              },
+          };
+          final passed = localPassed[key];
+          if (passed != null && passed.isNotEmpty) data['passed'] = passed;
+        }
+        final find = AiFindRecord.fromJson({...data, 'id': key});
         upserts.add(find);
         applied[key] = recordOf(find);
       }

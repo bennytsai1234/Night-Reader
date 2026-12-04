@@ -619,6 +619,59 @@ void main() {
     expect(find.text('沒有結果：用完 36 輪還沒交出'), findsOneWidget);
   });
 
+  testWidgets('a report with no picks still lists the books it saw but did not '
+      'recommend; collapsed by default, expands and opens details', (
+    tester,
+  ) async {
+    final opened = <String>[];
+    await show(
+      tester,
+      AiFindPage(
+        prefs: await prefs(),
+        record: AiFindRecord(
+          id: 'x',
+          description: '修仙，完結',
+          depth: 'normal',
+          createdAt: 0,
+          outcome: AiFindOutcome.found,
+          summary: '看過這些',
+          passed: [
+            (book: _book('誅仙'), reason: '文筆不合'),
+            (book: _book('凡人修仙傳'), reason: '節奏太慢'),
+          ],
+        ),
+        bookPage: (book) {
+          final name = (book.book as SearchBook).name;
+          opened.add(name);
+          return Scaffold(body: Center(child: Text('詳情：$name')));
+        },
+      ),
+    );
+
+    expect(find.textContaining('推薦 ·'), findsNothing, reason: '零推薦不畫推薦卡');
+    expect(find.text('看過沒推薦'), findsOneWidget);
+    expect(find.text('2 本'), findsOneWidget);
+    expect(find.text('誅仙'), findsNothing, reason: '預設收起');
+    expect(find.text('文筆不合'), findsNothing);
+
+    await tester.tap(find.text('看過沒推薦'));
+    await tester.pumpAndSettle();
+    expect(find.text('誅仙'), findsOneWidget);
+    expect(find.text('文筆不合'), findsOneWidget);
+    expect(find.text('凡人修仙傳'), findsOneWidget);
+
+    await tester.tap(find.text('誅仙'));
+    await tester.pumpAndSettle();
+    expect(find.text('詳情：誅仙'), findsOneWidget);
+    expect(opened, ['誅仙']);
+
+    Navigator.of(tester.element(find.text('詳情：誅仙'))).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('看過沒推薦'));
+    await tester.pumpAndSettle();
+    expect(find.text('誅仙'), findsNothing, reason: '再點一次收起');
+  });
+
   testWidgets('a recommended book opens its detail, back returns to the '
       'results, and the next one opens the same way', (tester) async {
     final opened = <String>[];
