@@ -231,7 +231,7 @@ final class AiFindSubmit extends AiFindCommand {
   final List<({String book, String reason})> books;
   final String summary;
 
-  /// 看過、和描述有關但沒推薦的書（編號與為什麼沒推薦）。
+  /// 差一點的書：和描述有共同點、只差一個條件沒推薦（編號與差在哪、像在哪）。
   final List<({String book, String reason})> passed;
 }
 
@@ -333,8 +333,8 @@ final List<AiTool> aiFindTools = [
     name: 'submit',
     description:
         '交出推薦：每本寫編號與推薦理由，另寫一段整體的說明。'
-        '看過、和描述有關但沒推薦的書，也寫進 passed（編號與為什麼沒推薦），'
-        '最多 $aiFindMaxPassed 本。什麼都沒找到時 books 給空的，說明為什麼。',
+        '差一點的書（和描述有共同點、只差一個條件沒推薦）寫進 passed：編號與'
+        '差在哪、像在哪，最多 $aiFindMaxPassed 本。什麼都沒找到時 books 給空的，說明為什麼。',
     parameters: _object(
       {
         'books': {
@@ -350,12 +350,12 @@ final List<AiTool> aiFindTools = [
         'passed': {
           'type': 'array',
           'description':
-              '看過、和描述有關但沒推薦的書，最多 $aiFindMaxPassed 本；'
-              '快速深度不用每本都看過詳情',
+              '差一點的書：和描述有共同點、只差一個條件沒推薦，最相近的在前，'
+              '最多 $aiFindMaxPassed 本；快速深度不用每本都看過詳情',
           'items': _object(
             {
               'book': _book,
-              'reason': {'type': 'string', 'description': '為什麼沒推薦'},
+              'reason': {'type': 'string', 'description': '差在哪、像在哪'},
             },
             ['book', 'reason'],
           ),
@@ -389,8 +389,13 @@ const String aiFindSystemPrompt =
     '爽文）。描述裡的條件是偏好，部分相符就可以推。\n'
     '- 交出使用者要的本數（「本數」那一段）：相關的不夠時有幾本交幾本，說明裡寫'
     '為什麼不夠；超過本數會被退回。\n'
-    '- 看過、和描述有關但沒推薦的書，寫進 passed：每本寫編號與為什麼沒推薦，'
-    '最多 $aiFindMaxPassed 本；和描述無關的不列。快速深度不必每本都看過詳情。\n'
+    '- 差一點的書寫進 passed：看過、和描述有共同點（劇情、題材、世界、角色其中'
+    '一樣），只差一個條件就沒推薦的，例如主角不是他說的那個人但劇情相近；他要同人'
+    '時看到的同類原創、他要同類時看到的同人也算。每本寫編號、差在哪、像在哪，最'
+    '相近的排前面，最多 $aiFindMaxPassed 本。passed 只放讀者可能想看的：「不想看的」'
+    '那幾類、描述沒提到的乙女向與成人向（含簡介寫明露骨、NC17 的）、和推薦是同一本'
+    '（別的書源）的、和描述只有名字巧合的，passed 也不列。快速深度不必每本都看過'
+    '詳情。\n'
     '- 乙女向（女主角和原作男角色談戀愛）與成人向的書可以搜、可以看，但只有描述'
     '提到、或書架上讀的就是那一類時才推薦；其他時候不推薦。\n'
     '- 使用者列了「不想看的」（例如女頻、後宮）時，那幾類的書可以搜、可以看，但不'
