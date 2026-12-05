@@ -500,26 +500,32 @@ class _SearchViewState extends State<SearchView> {
   }
 
   /// 輸入框有焦點、正在打一個還沒搜過的詞時，列出符合的搜尋紀錄與書架書名。
+  /// 沒有焦點或還沒打字時不訂閱搜尋狀態，搜尋中每一批結果不經過這裡。
   Widget _buildSuggestions(SearchProvider provider) => ListenableBuilder(
-    listenable: Listenable.merge([_controller, _inputFocus, provider]),
+    listenable: Listenable.merge([_controller, _inputFocus]),
     builder: (context, _) {
-      final input = _controller.text.trim();
-      final suggestions =
-          _inputFocus.hasFocus &&
-              input.isNotEmpty &&
-              input != provider.lastSearchKey
-          ? provider.suggestionsFor(input)
-          : const <SearchSuggestion>[];
-      if (suggestions.isEmpty) return const SizedBox.shrink();
-      return ColoredBox(
-        color: AppChrome.of(context).groupedBackground,
-        child: SearchSuggestionView(
-          suggestions: suggestions,
-          onSelected: (word) {
-            _controller.text = word;
-            _onSearch(word);
-          },
-        ),
+      if (!_inputFocus.hasFocus || _controller.text.trim().isEmpty) {
+        return const SizedBox.shrink();
+      }
+      return ListenableBuilder(
+        listenable: provider,
+        builder: (context, _) {
+          final input = _controller.text.trim();
+          final suggestions = input != provider.lastSearchKey
+              ? provider.suggestionsFor(input)
+              : const <SearchSuggestion>[];
+          if (suggestions.isEmpty) return const SizedBox.shrink();
+          return ColoredBox(
+            color: AppChrome.of(context).groupedBackground,
+            child: SearchSuggestionView(
+              suggestions: suggestions,
+              onSelected: (word) {
+                _controller.text = word;
+                _onSearch(word);
+              },
+            ),
+          );
+        },
       );
     },
   );

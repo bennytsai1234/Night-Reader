@@ -51,17 +51,27 @@ void main() {
         ),
       );
       var sawSkeleton = false;
+      LaunchEntranceMotion? launchEntrance() {
+        final shelf = find.byType(BookshelfPage).evaluate();
+        return shelf.isEmpty ? null : LaunchEntrance.maybeOf(shelf.first);
+      }
+
       final costs = await recordFrames(
         tester,
         realAsync: true,
+        // 長完停是預留停頓：拍兩張定格畫面時畫面整個被「之前」那張圖蓋住
+        // （ADR 0035），底下建書卡、頁首暫時換成真的都看不到；拍好後到換場
+        // 前停著的這一段，畫面也停在骨架。底下重建再多都不是動畫。
+        visuallyStill: () {
+          final entrance = launchEntrance();
+          return (entrance?.preparing ?? false) ||
+              (entrance?.screen.captured ?? false);
+        },
         // 骨架長完、還沒呼吸的那段（長完停）在底下建書卡、解碼封面、拍兩張
         // 定格畫面（ADR 0035）。書架換場（ADR 0031）只貼兩張圖的那幾格：
         // 頁首與分頁列已經換成真的，但畫面上沒有在畫的背景模糊。
         note: () {
-          final shelf = find.byType(BookshelfPage).evaluate();
-          final entrance = shelf.isEmpty
-              ? null
-              : LaunchEntrance.maybeOf(shelf.first);
+          final entrance = launchEntrance();
           // 長完停拍定格畫面時頁首與分頁列會暫時換成真的（revealed），那
           // 幾幀還在長完停；換場從 revealStarted 起算。
           if (entrance != null &&

@@ -427,7 +427,7 @@ void main() {
     );
   });
 
-  testWidgets('停用一筆書源時，第 0 幀之後只重建那一列', (tester) async {
+  testWidgets('停用一筆書源時，第 0 幀之後只重建那一列的開關', (tester) async {
     await pumpPage(tester);
     await tester.pumpAndSettle();
     final provider = Provider.of<SourceManagerProvider>(
@@ -435,16 +435,17 @@ void main() {
       listen: false,
     );
 
-    // 點下去那一幀照 ADR 0036 允許很重；之後的幀只重建被改的那一列。
+    // 點下去那一幀照 ADR 0036 允許很重；之後的幀只重建被改的那一列的開關，
+    // 列裡的字不跟著重建（ADR 0037 策略二）。
     // `builtOnce` 只在 debugPrintRebuildDirtyWidgets 開著時才會是 true。
-    var rows = 0;
+    var switches = 0;
     final perFrame = <int>[];
     final previous = debugOnRebuildDirtyWidget;
     final previousPrint = debugPrint;
     debugPrint = (String? message, {int? wrapWidth}) {};
     debugPrintRebuildDirtyWidgets = true;
     debugOnRebuildDirtyWidget = (element, builtOnce) {
-      if (builtOnce && element.widget is SourceItemTile) rows++;
+      if (builtOnce && element.widget is GroupedSwitch) switches++;
     };
     addTearDown(() {
       debugOnRebuildDirtyWidget = previous;
@@ -458,12 +459,12 @@ void main() {
     await tester.pump();
     gatedDao.gate!.complete();
     for (var frame = 0; frame < 20; frame++) {
-      rows = 0;
+      switches = 0;
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
       );
       await tester.pump();
-      perFrame.add(rows);
+      perFrame.add(switches);
       if (!provider.isSourceLocked('https://s0.example') &&
           !provider.allSources.first.enabled) {
         break;
@@ -474,15 +475,104 @@ void main() {
     debugPrint = previousPrint;
 
     expect(provider.allSources.first.enabled, isFalse);
-    expect(perFrame.any((count) => count == 1), isTrue, reason: '被停用的那一列要重建');
+    expect(
+      perFrame.any((count) => count == 1),
+      isTrue,
+      reason: '被停用的那一列的開關要重建',
+    );
     expect(
       perFrame.every((count) => count <= 1),
       isTrue,
-      reason: '第 0 幀之後每一幀重建的書源列數：$perFrame',
+      reason: '第 0 幀之後每一幀重建的開關數：$perFrame',
     );
     expect(
       tester.widgetList<GroupedSwitch>(find.byType(GroupedSwitch)).first.value,
       isFalse,
+    );
+  });
+
+  testWidgets('切換一筆書源的發現時，只重建那一列的標籤與圓點', (tester) async {
+    await pumpPage(tester, sources: 0);
+    await tester.runAsync(
+      () => gatedDao.upsertAll([
+        BookSource(
+          bookSourceUrl: 'https://explore.example',
+          bookSourceName: '有發現的書源',
+          searchUrl: '/search',
+          exploreUrl: '/explore',
+          enabledExplore: false,
+          customOrder: 0,
+        ),
+      ]),
+    );
+    final provider = Provider.of<SourceManagerProvider>(
+      tester.element(find.byType(Scaffold).last),
+      listen: false,
+    );
+    await tester.runAsync(() => provider.loadSources());
+    await tester.pumpAndSettle();
+    expect(find.text('停發'), findsOneWidget);
+
+    // 點下去那一幀照 ADR 0036 允許很重；之後的幀只重建那一列的標籤與圓點，
+    // 列裡其他東西不跟著重建（ADR 0037 策略二）。
+    var contents = 0;
+    var tags = 0;
+    final contentFrames = <int>[];
+    final tagFrames = <int>[];
+    final previous = debugOnRebuildDirtyWidget;
+    final previousPrint = debugPrint;
+    debugPrint = (String? message, {int? wrapWidth}) {};
+    debugPrintRebuildDirtyWidgets = true;
+    debugOnRebuildDirtyWidget = (element, builtOnce) {
+      if (element.widget is SourceRowContent) contents++;
+      if (element.widget is SourceFunctionTags) tags++;
+    };
+    addTearDown(() {
+      debugOnRebuildDirtyWidget = previous;
+      debugPrintRebuildDirtyWidgets = false;
+      debugPrint = previousPrint;
+    });
+
+    unawaited(provider.toggleEnabledExplore(provider.allSources.single));
+    for (var frame = 0; frame < 20; frame++) {
+      contents = 0;
+      tags = 0;
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+      contentFrames.add(contents);
+      tagFrames.add(tags);
+      if (!provider.isSourceLocked('https://explore.example') &&
+          provider.allSources.single.enabledExplore) {
+        break;
+      }
+    }
+    debugOnRebuildDirtyWidget = previous;
+    debugPrintRebuildDirtyWidgets = false;
+    debugPrint = previousPrint;
+
+    expect(provider.allSources.single.enabledExplore, isTrue);
+    expect(
+      contentFrames.every((count) => count == 0),
+      isTrue,
+      reason: '列裡其他東西不重建：$contentFrames',
+    );
+    expect(
+      tagFrames.any((count) => count == 1),
+      isTrue,
+      reason: '那一列的標籤要重建：$tagFrames',
+    );
+    expect(
+      tagFrames.every((count) => count <= 1),
+      isTrue,
+      reason: '只重建那一列的標籤：$tagFrames',
+    );
+    expect(find.text('發'), findsOneWidget);
+    expect(find.text('停發'), findsNothing);
+    expect(
+      tester.widget<SourceExploreDot>(find.byType(SourceExploreDot)).enabled,
+      isTrue,
     );
   });
 
