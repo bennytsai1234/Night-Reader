@@ -4,7 +4,7 @@ import '../json_read.dart';
 import 'search_book.dart';
 
 /// 一本書與 AI 寫的理由：[book] 是找到它的那張書卡（點了照它的書源進
-/// 書籍詳情），[reason] 是推薦理由或為什麼沒推薦。
+/// 書籍詳情），[reason] 是推薦理由，或差一點的書差在哪、像在哪。
 typedef AiFindPick = ({SearchBook book, String reason});
 
 /// 一次找書怎麼結束的。
@@ -59,7 +59,7 @@ class AiFindRecord {
   final String summary;
   final List<AiFindPick> picks;
 
-  /// 看過、和描述有關但沒推薦的書：理由寫為什麼沒推薦。
+  /// 差一點的書：和描述有共同點、只差一個條件沒推薦；理由寫差在哪、像在哪。
   final List<AiFindPick> passed;
   final int rounds;
   final int tokens;

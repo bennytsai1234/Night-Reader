@@ -218,7 +218,7 @@ class AiFindSession extends ChangeNotifier {
 
   List<AiFindPick> picks = const [];
 
-  /// 看過、和描述有關但沒推薦的書：理由寫為什麼沒推薦。
+  /// 差一點的書：和描述有共同點、只差一個條件沒推薦；理由寫差在哪、像在哪。
   List<AiFindPick> passed = const [];
 
   /// AI 交出時寫的說明。
