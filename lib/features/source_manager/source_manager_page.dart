@@ -149,13 +149,10 @@ typedef _ListShape = ({
   String? loadError,
 });
 
-/// 一列書源要跟著變的純值。
+/// 一列書源的內容要跟著變的純值；開關的值、鎖與「發現」開關另外用窄的
+/// Selector 聽。
 typedef _SourceRowShape = ({
   bool selected,
-  bool locked,
-  bool canReorder,
-  bool enabled,
-  bool enabledExplore,
   String name,
   String url,
   String? group,
@@ -735,19 +732,39 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
                   : 0),
         ),
         child: Selector<SourceManagerProvider, _SourceRowShape>(
-          selector: (_, provider) =>
-              _sourceRowShape(provider, source, editing: editing),
-          builder: (context, row, _) => _buildItem(
-            p,
-            source,
-            row,
-            index: i,
-            editing: editing,
-            showHostHeader: !canReorder && startsHostGroup(i),
-            hostLabel: groupByHost ? hostLabels[i] : '',
-            firstInGroup: i == 0 || startsHostGroup(i),
-            showSeparator: !isLastInGroup,
-          ),
+          selector: (_, provider) => _sourceRowShape(provider, source),
+          builder: (context, row, _) {
+            final content = SourceRowContent(
+              source: source,
+              checkService: p.checkService,
+              isSelected: row.selected,
+              editing: editing,
+              showSeparator: !isLastInGroup,
+              exploreDot: _buildExploreDot(source),
+              tags: _buildTags(source),
+              trailing: _buildTrailing(p, source, editing: editing, index: i),
+            );
+            final tile = _buildItem(
+              p,
+              source,
+              index: i,
+              editing: editing,
+              content: content,
+              showHostHeader: !canReorder && startsHostGroup(i),
+              hostLabel: groupByHost ? hostLabels[i] : '',
+              firstInGroup: i == 0 || startsHostGroup(i),
+              showSeparator: !isLastInGroup,
+            );
+            // 批次作業、校驗與這一列正在改時整列不能按；用 AbsorbPointer
+            // 擋在手勢前面，換了只重建這一層，列本身不動（ADR 0037 策略二）。
+            return Selector<SourceManagerProvider, bool>(
+              selector: (_, provider) =>
+                  _isImporting || provider.isSourceLocked(source.bookSourceUrl),
+              builder: (context, locked, child) =>
+                  AbsorbPointer(absorbing: locked, child: child),
+              child: tile,
+            );
+          },
         ),
       );
     }
@@ -823,67 +840,172 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
 
   /// 這一列會跟著變的純值。[BookSource] 是就地修改的（[toggleEnabled] 直接
   /// 改 `enabled`），選物件本身看不到變化；記錄裡的欄位只決定要不要重建，
-  /// [SourceItemTile] 照同一筆書源建。
-  _SourceRowShape _sourceRowShape(
+  /// [SourceRowContent] 照同一筆書源建。開關的值、批次作業的鎖與「發現」
+  /// 開關另外用窄的 Selector 聽，不列在這裡（ADR 0037 策略二）。
+  _SourceRowShape _sourceRowShape(SourceManagerProvider p, BookSource source) =>
+      (
+        selected: p.isSourceSelected(source.bookSourceUrl),
+        name: source.bookSourceName,
+        url: source.bookSourceUrl,
+        group: source.bookSourceGroup,
+        comment: source.bookSourceComment,
+        category: source.runtimeHealth.category,
+        hasSearchUrl: source.hasSearchUrl,
+        hasExploreUrl: source.hasExploreUrl,
+        hasBookInfoRule: source.hasBookInfoRule,
+        hasTocRule: source.hasTocRule,
+        hasContentRule: source.hasContentRule,
+      );
+
+  /// 列尾只聽這一塊會跟著變的值：開關的值、這一列鎖不鎖得住、編輯模式
+  /// 現在有沒有排序把手；批次作業、校驗與改一筆都只重建列尾（ADR 0037
+  /// 策略二）。
+  Widget _buildTrailing(
     SourceManagerProvider p,
     BookSource source, {
     required bool editing,
-  }) => (
-    selected: p.isSourceSelected(source.bookSourceUrl),
-    locked: p.isSourceLocked(source.bookSourceUrl),
-    canReorder: editing && p.canReorder,
-    enabled: source.enabled,
-    enabledExplore: source.enabledExplore,
-    name: source.bookSourceName,
-    url: source.bookSourceUrl,
-    group: source.bookSourceGroup,
-    comment: source.bookSourceComment,
-    category: source.runtimeHealth.category,
-    hasSearchUrl: source.hasSearchUrl,
-    hasExploreUrl: source.hasExploreUrl,
-    hasBookInfoRule: source.hasBookInfoRule,
-    hasTocRule: source.hasTocRule,
-    hasContentRule: source.hasContentRule,
-  );
+    required int index,
+  }) {
+    final url = source.bookSourceUrl;
+    return Selector<
+      SourceManagerProvider,
+      ({bool enabled, bool locked, bool canDrag})
+    >(
+      selector: (_, provider) {
+        final locked = _isImporting || provider.isSourceLocked(url);
+        return (
+          enabled: source.enabled,
+          locked: locked,
+          canDrag: editing && provider.canReorder && !locked,
+        );
+      },
+      builder: (context, shape, _) => SourceRowTrailing(
+        editing: editing,
+        child: editing
+            ? (shape.canDrag ? _buildDragHandle(context, source, index) : null)
+            : SourceEnabledSwitch(
+                sourceName: source.bookSourceName,
+                value: shape.enabled,
+                onChanged: shape.locked
+                    ? null
+                    : (_) => _runAction(
+                        () => p.toggleEnabled(source),
+                        errorPrefix: '更新書源狀態失敗',
+                      ),
+              ),
+      ),
+    );
+  }
+
+  /// 編輯模式的排序把手：拖曳調整順序，讀屏念「拖曳調整 <書源> 順序」。
+  Widget _buildDragHandle(BuildContext context, BookSource source, int index) {
+    return ReorderableDragStartListener(
+      index: index,
+      child: Semantics(
+        label:
+            '${context.ui('拖曳調整')} '
+            '${source.bookSourceName} '
+            '${context.ui('順序')}',
+        child: SizedBox.square(
+          dimension: AppGrouped.rowMinHeight,
+          child: Icon(
+            Icons.drag_handle_rounded,
+            size: 22,
+            color: AppChrome.of(context).sectionText,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 名稱後面的「發現」圓點只聽這一筆的發現開關，換了只重建圓點（ADR 0037
+  /// 策略二）；沒有發現規則時是空的。
+  Widget _buildExploreDot(BookSource source) {
+    if (!source.hasExploreUrl) return const SizedBox.shrink();
+    return Selector<SourceManagerProvider, bool>(
+      selector: (_, _) => source.enabledExplore,
+      builder: (context, enabled, _) => SourceExploreDot(enabled: enabled),
+    );
+  }
+
+  /// 功能標籤那一排只聽這一筆的發現開關：「發／停發」換了只重建標籤。
+  Widget _buildTags(BookSource source) {
+    return Selector<SourceManagerProvider, bool>(
+      selector: (_, _) => source.enabledExplore,
+      builder: (context, enabledExplore, _) => SourceFunctionTags(
+        tags: sourceFunctionTags(source, enabledExplore: enabledExplore),
+      ),
+    );
+  }
 
   Widget _buildItem(
     SourceManagerProvider p,
-    BookSource s,
-    _SourceRowShape row, {
+    BookSource s, {
     required int index,
     required bool editing,
+    required Widget content,
     required bool showHostHeader,
     required String hostLabel,
     required bool firstInGroup,
     required bool showSeparator,
   }) {
+    // 鎖住時 AbsorbPointer 已經擋掉手指；讀屏的自訂動作不經手勢，這裡再擋一次。
+    bool locked() => _isImporting || p.isSourceLocked(s.bookSourceUrl);
     return SourceItemTile(
       key: ValueKey(s.bookSourceUrl),
       source: s,
-      checkService: p.checkService,
       index: index,
       editing: editing,
       showHostHeader: showHostHeader,
       hostLabel: hostLabel,
       firstInGroup: firstInGroup,
       showSeparator: showSeparator,
-      isSelected: row.selected,
-      mutationEnabled: !_isImporting && !row.locked,
-      canReorder: row.canReorder,
+      content: content,
+      previewBuilder: (context) => SourceRowContent(
+        source: s,
+        checkService: p.checkService,
+        isSelected: false,
+        editing: false,
+        showSeparator: false,
+        exploreDot: s.hasExploreUrl
+            ? SourceExploreDot(enabled: s.enabledExplore)
+            : const SizedBox.shrink(),
+        tags: SourceFunctionTags(tags: sourceFunctionTags(s)),
+        // 預覽不接收觸控，開關保持一般外觀而非停用的淡色。
+        trailing: SourceRowTrailing(
+          editing: false,
+          child: SourceEnabledSwitch(
+            sourceName: s.bookSourceName,
+            value: s.enabled,
+            onChanged: (_) =>
+                _runAction(() => p.toggleEnabled(s), errorPrefix: '更新書源狀態失敗'),
+          ),
+        ),
+      ),
       onTap: () async {
+        if (locked()) return;
         if (_isEditing(p)) {
           p.toggleSelect(s.bookSourceUrl);
           return;
         }
         await _openEditor(p, s.bookSourceUrl);
       },
-      onLongPress: (rect, preview) => _showSourceMenu(p, s, rect, preview),
-      onEdit: () => _openEditor(p, s.bookSourceUrl),
-      onMoveToTop: () =>
-          _runAction(() => p.moveToTop(s.bookSourceUrl), errorPrefix: '移動書源失敗'),
-      onDelete: () => _confirmDeleteSource(p, s),
-      onEnabledChanged: (_) =>
-          _runAction(() => p.toggleEnabled(s), errorPrefix: '更新書源狀態失敗'),
+      onLongPress: (rect, preview) {
+        if (locked()) return;
+        _showSourceMenu(p, s, rect, preview);
+      },
+      onEdit: () {
+        if (locked()) return;
+        _openEditor(p, s.bookSourceUrl);
+      },
+      onMoveToTop: () {
+        if (locked()) return;
+        _runAction(() => p.moveToTop(s.bookSourceUrl), errorPrefix: '移動書源失敗');
+      },
+      onDelete: () {
+        if (locked()) return;
+        _confirmDeleteSource(p, s);
+      },
     );
   }
 

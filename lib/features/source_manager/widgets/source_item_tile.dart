@@ -23,9 +23,11 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 const double _kCheckSlotWidth = 22 + AppGrouped.iconGap;
 
 /// 書源列和載入骨架共用同一套功能標籤，數量及「停發」寬度不可猜。
-List<String> sourceFunctionTags(BookSource source) => [
+/// [enabledExplore] 不給時看書源自己；列上用窄的 Selector 傳它，只換標籤。
+List<String> sourceFunctionTags(BookSource source, {bool? enabledExplore}) => [
   if (source.hasSearchUrl) '搜',
-  if (source.hasExploreUrl) source.enabledExplore ? '發' : '停發',
+  if (source.hasExploreUrl)
+    (enabledExplore ?? source.enabledExplore) ? '發' : '停發',
   if (source.hasBookInfoRule) '詳',
   if (source.hasTocRule) '目',
   if (source.hasContentRule) '正',
@@ -61,10 +63,13 @@ String? sourceErrorLine(BookSource source) {
 
 /// 書源清單的一列（Telegram 聊天列表式）：左滑置頂／刪除、右滑編輯，
 /// 長按浮起預覽與動作選單；編輯模式左側出現勾選圈，右側換成排序把手。
+///
+/// 勾選圈、列裡的字與列尾由頁面用窄的 Selector 各自挑要跟著變的值，建好
+/// 傳進 [content]：批次作業鎖住、開關的值變了只重建列尾，列裡的文字與整列
+/// 的操作外殼不跟著重建（ADR 0037 策略二）。鎖住時的點擊由外層擋掉。
 class SourceItemTile extends StatelessWidget {
+  /// 這一列的書源；列裡的內容由 [content] 畫。
   final BookSource source;
-  final CheckSourceService checkService;
-  final bool isSelected;
 
   /// 是否處於批次選取（編輯）模式。
   final bool editing;
@@ -75,10 +80,18 @@ class SourceItemTile extends StatelessWidget {
   final VoidCallback onEdit;
   final VoidCallback onMoveToTop;
   final VoidCallback onDelete;
-  final ValueChanged<bool> onEnabledChanged;
-  final int? index;
+
+  /// 列裡的內容（勾選圈、名稱、網址、標籤與列尾）。
+  final Widget content;
+
+  /// 長按預覽的內容：同一列換成平常的樣子（沒有勾選圈、列尾是開關）。
+  final WidgetBuilder previewBuilder;
+
   final bool showHostHeader;
   final String hostLabel;
+
+  /// 這一列在清單裡的位置；只有照網站分組的卡片頂端要看是不是第一列。
+  final int? index;
 
   /// 列底是否畫分隔線（同組最後一列不畫）；不畫時也是卡片的最後一列，
   /// 帶下圓角。
@@ -86,31 +99,23 @@ class SourceItemTile extends StatelessWidget {
 
   /// 分組卡片的第一列，帶上圓角。
   final bool firstInGroup;
-  final bool mutationEnabled;
-
-  /// 這一列現在可以拖曳排序（手動排序、編輯模式）；批次作業進行中由
-  /// [mutationEnabled] 擋下。
-  final bool canReorder;
 
   const SourceItemTile({
     super.key,
     required this.source,
-    required this.checkService,
-    required this.isSelected,
     required this.editing,
     required this.onTap,
     required this.onLongPress,
     required this.onEdit,
     required this.onMoveToTop,
     required this.onDelete,
-    required this.onEnabledChanged,
+    required this.content,
+    required this.previewBuilder,
     this.index,
     this.showHostHeader = false,
     this.hostLabel = '',
     this.showSeparator = true,
     this.firstInGroup = false,
-    this.mutationEnabled = true,
-    this.canReorder = false,
   });
 
   /// 照網站分組時卡片頂端那一段的高度：和上一組的組間距（第一組沒有）、
@@ -135,16 +140,14 @@ class SourceItemTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
-    final canDrag = canReorder && mutationEnabled && index != null;
 
     final row = Builder(
       builder: (rowContext) {
         return Material(
           color: chrome.groupedSurface,
           child: InkWell(
-            onTap: mutationEnabled ? onTap : null,
-            // 這一列被鎖住時（校驗、批次作業）選單裡的動作都不會生效，不開選單。
-            onLongPress: editing || !mutationEnabled
+            onTap: onTap,
+            onLongPress: editing
                 ? null
                 : () => onLongPress(
                     globalRectOf(rowContext),
@@ -152,55 +155,18 @@ class SourceItemTile extends StatelessWidget {
                     Builder(
                       builder: (context) => Material(
                         color: AppChrome.of(context).groupedSurface,
-                        child: _SourceRowContent(
-                          source: source,
-                          checkService: checkService,
-                          isSelected: false,
-                          editing: false,
-                          mutationEnabled: false,
-                          showSeparator: false,
-                          // 預覽不接收觸控，開關保持一般外觀而非停用的淡色。
-                          trailing: _enabledSwitch(context),
-                        ),
+                        child: previewBuilder(context),
                       ),
                     ),
                   ),
-            child: _SourceRowContent(
-              source: source,
-              checkService: checkService,
-              isSelected: isSelected,
-              editing: editing,
-              mutationEnabled: mutationEnabled,
-              showSeparator: showSeparator,
-              trailing: editing
-                  ? (canDrag
-                        ? ReorderableDragStartListener(
-                            index: index!,
-                            child: Semantics(
-                              label:
-                                  '${context.ui('拖曳調整')} '
-                                  '${source.bookSourceName} '
-                                  '${context.ui('順序')}',
-                              child: SizedBox.square(
-                                dimension: AppGrouped.rowMinHeight,
-                                child: Icon(
-                                  Icons.drag_handle_rounded,
-                                  size: 22,
-                                  color: chrome.sectionText,
-                                ),
-                              ),
-                            ),
-                          )
-                        : null)
-                  : _enabledSwitch(context),
-            ),
+            child: content,
           ),
         );
       },
     );
 
     final swipe = SwipeActions(
-      enabled: !editing && mutationEnabled,
+      enabled: !editing,
       leading: [
         SwipeAction(
           label: '編輯',
@@ -280,26 +246,65 @@ class SourceItemTile extends StatelessWidget {
       ],
     );
   }
+}
 
-  Widget _enabledSwitch(BuildContext context) {
-    return Semantics(
-      label: '${source.bookSourceName} ${context.ui('啟用')}',
-      child: GroupedSwitch(
-        value: source.enabled,
-        onChanged: mutationEnabled ? onEnabledChanged : null,
-      ),
+/// 列尾：平常是啟用開關，編輯模式是排序把手；換模式時交叉淡換、列裡的字
+/// 跟著讓位（[TrailingSwap]）。頁面用窄的 [Selector] 只挑列尾要跟著變的
+/// 值建它，批次作業鎖住、開關的值變了只重建這一塊（ADR 0037 策略二）。
+class SourceRowTrailing extends StatelessWidget {
+  const SourceRowTrailing({super.key, required this.editing, this.child});
+
+  final bool editing;
+  final Widget? child;
+
+  @override
+  Widget build(BuildContext context) {
+    return TrailingSwap(
+      child: child == null
+          ? const SizedBox.shrink()
+          : Padding(
+              key: ValueKey(editing),
+              padding: const EdgeInsets.only(left: AppSpacing.md),
+              child: child,
+            ),
     );
   }
 }
 
-class _SourceRowContent extends StatelessWidget {
-  const _SourceRowContent({
+/// 列尾的啟用開關。名字給讀屏念，值與能不能按由呼叫端決定。
+class SourceEnabledSwitch extends StatelessWidget {
+  const SourceEnabledSwitch({
+    super.key,
+    required this.sourceName,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final String sourceName;
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: '$sourceName ${context.ui('啟用')}',
+      child: GroupedSwitch(value: value, onChanged: onChanged),
+    );
+  }
+}
+
+/// 列裡的內容：勾選圈、名稱、網址、標籤、校驗進度與列尾。頁面照這一列
+/// 會變的欄位建它，開關的值與批次作業的鎖不列在裡面（ADR 0037 策略二）。
+class SourceRowContent extends StatelessWidget {
+  const SourceRowContent({
+    super.key,
     required this.source,
     required this.checkService,
     required this.isSelected,
     required this.editing,
-    required this.mutationEnabled,
     required this.showSeparator,
+    required this.exploreDot,
+    required this.tags,
     required this.trailing,
   });
 
@@ -307,9 +312,14 @@ class _SourceRowContent extends StatelessWidget {
   final CheckSourceService checkService;
   final bool isSelected;
   final bool editing;
-  final bool mutationEnabled;
   final bool showSeparator;
-  final Widget? trailing;
+
+  /// 名稱後面表示「發現」有沒有啟用的圓點；沒有發現規則時是空的。
+  final Widget exploreDot;
+
+  /// 功能標籤那一排；「發／停發」由頁面用窄的 Selector 換。
+  final Widget tags;
+  final Widget trailing;
 
   @override
   Widget build(BuildContext context) {
@@ -373,17 +383,7 @@ class _SourceRowContent extends StatelessWidget {
                         padding: const EdgeInsets.only(left: AppSpacing.sm),
                         child: _GroupCapsule(group),
                       ),
-                    if (source.hasExploreUrl)
-                      Padding(
-                        padding: const EdgeInsets.only(left: AppSpacing.sm),
-                        child: Icon(
-                          Icons.circle,
-                          size: 8,
-                          color: source.enabledExplore
-                              ? context.success
-                              : chrome.sectionText,
-                        ),
-                      ),
+                    exploreDot,
                     if (source.runtimeHealth.category !=
                         SourceHealthCategory.healthy)
                       Padding(
@@ -405,7 +405,7 @@ class _SourceRowContent extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: AppSpacing.xs),
-                _buildTags(context, chrome),
+                tags,
                 _SourceCheckLine(
                   checkService: checkService,
                   sourceUrl: source.bookSourceUrl,
@@ -414,15 +414,7 @@ class _SourceRowContent extends StatelessWidget {
               ],
             ),
           ),
-          TrailingSwap(
-            child: trailing == null
-                ? const SizedBox.shrink()
-                : Padding(
-                    key: ValueKey(editing),
-                    padding: const EdgeInsets.only(left: AppSpacing.md),
-                    child: trailing,
-                  ),
-          ),
+          trailing,
         ],
       ),
     );
@@ -480,9 +472,38 @@ class _SourceRowContent extends StatelessWidget {
     );
   }
 
-  Widget _buildTags(BuildContext context, AppChrome chrome) {
-    final tags = sourceFunctionTags(source);
+  String? get _errorLine => sourceErrorLine(source);
+}
 
+/// 名稱後面表示「發現」有沒有啟用的圓點；沒有發現規則時頁面給空的。
+class SourceExploreDot extends StatelessWidget {
+  const SourceExploreDot({super.key, required this.enabled});
+
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: AppSpacing.sm),
+      child: Icon(
+        Icons.circle,
+        size: 8,
+        color: enabled ? context.success : AppChrome.of(context).sectionText,
+      ),
+    );
+  }
+}
+
+/// 書源列的功能標籤那一排。「發／停發」由呼叫端用窄的 Selector 傳進來，
+/// 切換發現只重建這一排，不重建整列（ADR 0037 策略二）。
+class SourceFunctionTags extends StatelessWidget {
+  const SourceFunctionTags({super.key, required this.tags});
+
+  final List<String> tags;
+
+  @override
+  Widget build(BuildContext context) {
+    final chrome = AppChrome.of(context);
     return Wrap(
       spacing: AppSpacing.xs,
       runSpacing: AppSpacing.xs,
@@ -509,8 +530,6 @@ class _SourceRowContent extends StatelessWidget {
       ],
     );
   }
-
-  String? get _errorLine => sourceErrorLine(source);
 }
 
 /// 這一列的校驗進度：直接聽校驗服務，進度更新時只重建這一行；沒有進度時
