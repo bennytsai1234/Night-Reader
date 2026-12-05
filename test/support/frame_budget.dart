@@ -143,7 +143,9 @@ class FrameCost {
   /// 不同（[_ScreenPrint]）。這種幀超過上限，畫面上看得到頓一下；
   /// 下一幀才開始動的那一幀也算，因為它晚了，動畫起步那一下會跳（所以預留
   /// 停頓做完工作要再隔 0.1 秒才開始動）。前後都沒變的是靜止的一幀，再重
-  /// 也只是畫面晚一點變，有沒有計時器在跑都一樣。
+  /// 也只是畫面晚一點變，有沒有計時器在跑都一樣。預留停頓裡畫面本來就
+  /// 停著（[recordFrames] 的 `visuallyStill`），底下重建再多也看不到，不
+  /// 算。
   final bool moving;
 
   /// [frameGc] 開著時，這一幀裡回收新生區（新建的物件放的地方，回收時把
@@ -667,13 +669,17 @@ class _ScreenPrint {
 /// 每一幀畫完時記下畫面在哪一段，摘要裡跟著尖峰幀列出。[onFrame] 在每一幀
 /// 開始前呼叫（帶幀序號），拖動這類手勢一幀送一步；它花的時間算在幀前。
 /// 每一幀量完之後讀一次畫面的圖層（[_ScreenPrint]），和前一幀比，定出
-/// [FrameCost.moving]。[afterFrame] 在每一幀量完之後呼叫，不算進任何一幀
-/// （逐格錄影存畫面用）。量測期間接上 [debugOnRebuildDirtyWidget] 數每一幀
-/// 重建幾個元件（[FrameCost.rebuilt]），結束還原；原本掛著的迴呼照樣收到。
+/// [FrameCost.moving]。[visuallyStill] 在每一幀量完時呼叫，回傳 true 代表
+/// 這一幀畫面上沒有在變（例如整個畫面被一張拍好的圖蓋住，或拍好圖停在骨架
+/// 等換場，ADR 0035 的長完停）：底下重建、重畫再多都看不到，不算在動。
+/// [afterFrame] 在每一幀量完之後呼叫，不算進任何一幀（逐格錄影存畫面用）。
+/// 量測期間接上 [debugOnRebuildDirtyWidget] 數每一幀重建幾個元件
+/// （[FrameCost.rebuilt]），結束還原；原本掛著的迴呼照樣收到。
 Future<List<FrameCost>> recordFrames(
   WidgetTester tester, {
   required bool Function() until,
   String? Function()? note,
+  bool Function()? visuallyStill,
   Future<void> Function(int frame)? onFrame,
   Future<void> Function(int frame)? afterFrame,
   int tailFrames = 0,
@@ -686,6 +692,7 @@ Future<List<FrameCost>> recordFrames(
     guard,
     until: until,
     note: note,
+    visuallyStill: visuallyStill,
     onFrame: onFrame,
     afterFrame: afterFrame,
     tailFrames: tailFrames,
@@ -704,6 +711,7 @@ Future<List<FrameCost>> _recordFrames(
   SyncIoGuard guard, {
   required bool Function() until,
   required String? Function()? note,
+  required bool Function()? visuallyStill,
   required Future<void> Function(int frame)? onFrame,
   required Future<void> Function(int frame)? afterFrame,
   required int tailFrames,
@@ -791,6 +799,8 @@ Future<List<FrameCost>> _recordFrames(
   final windows = <(int, int)>[];
   // 每一幀的畫面和前一幀比有沒有變；第 0 幀和開始量之前的畫面比。
   final changed = <bool>[];
+  // 每一幀是不是預留停頓（畫面本來就停著，底下做什麼都看不到）。
+  final still = <bool>[];
   final clock = Stopwatch()..start();
   try {
     var previous = _ScreenPrint();
@@ -853,6 +863,7 @@ Future<List<FrameCost>> _recordFrames(
       guard.frame = null;
       final screen = _ScreenPrint();
       changed.add(!screen.sameAs(previous));
+      still.add(visuallyStill?.call() ?? false);
       previous = screen;
       if (afterFrame != null) await afterFrame(index);
       if (gc != null && index % 30 == 29) await tester.runAsync(gc.drain);
@@ -866,7 +877,10 @@ Future<List<FrameCost>> _recordFrames(
     costs = [
       for (final (i, cost) in costs.indexed)
         cost._withMoving(
-          changed[i] || (i + 1 < changed.length && changed[i + 1]),
+          // 預留停頓裡被量成在變的幀不算；下一幀開始真的動時，這一幀照舊
+          // 算（晚了，動畫起步會跳）。
+          (changed[i] && !still[i]) ||
+              (i + 1 < changed.length && changed[i + 1] && !still[i + 1]),
           io.where((call) => call.frame == i).toList(),
         ),
     ];

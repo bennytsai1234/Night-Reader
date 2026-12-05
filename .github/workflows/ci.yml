@@ -197,7 +197,8 @@ jobs:
   # 字型照 polish 那幾台裝。照測試檔輪流分給四台（同 test job 的分法），每台
   # 一次跑一個檔（--concurrency=1）：上限是一次一個檔量出來的，同時跑的檔會讓
   # 資料庫回覆落在別的幀。launch_skeleton_work_test.dart 不走 recordFrames，
-  # 不在這裡跑。Windows 上一個檔 16～44 秒（含編譯），每台合計 140～180 秒。
+  # 自己比骨架每幀的形狀與漸層數（ADR 0036），一樣在這裡跑。Windows 上一個檔
+  # 16～44 秒（含編譯），每台合計 140～180 秒。
   frame-work:
     name: Frame work gate (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
@@ -248,7 +249,7 @@ jobs:
         env:
           FRAME_GATE: '1'
         run: |
-          mapfile -d '' -t files < <(git ls-files -z -- 'test/frame_budget/*_test.dart' ':!:test/frame_budget/launch_skeleton_work_test.dart' | sort -zu)
+          mapfile -d '' -t files < <(git ls-files -z -- 'test/frame_budget/*_test.dart' | sort -zu)
           if [ ${#files[@]} -eq 0 ]; then
             echo "::error::No frame budget files found."
             exit 1

@@ -90,13 +90,13 @@
     "跳到第 10 章": {"rebuilt": 28, "painted": 53, "laidOut": 84}
   },
   "launch until the shelf has turned into content": {
-    "開 App（第一次，含編譯）": {"rebuilt": 770, "painted": 814, "laidOut": 992},
+    "開 App（第一次，含編譯）": {"rebuilt": 260, "painted": 373, "laidOut": 194},
     "開 App（第一次，含編譯）：骨架長出": {"rebuilt": 30, "painted": 373, "laidOut": 12},
-    "開 App（第一次，含編譯）：長完停": {"rebuilt": 770, "painted": 814, "laidOut": 992},
+    "開 App（第一次，含編譯）：長完停": {"static": "骨架長完停住、拍兩張定格畫面等換場，畫面被「之前」那張圖蓋住或停在骨架（ADR 0035），是預留停頓（ADR 0036 第 2 條）"},
     "開 App（第一次，含編譯）：換場中": {"rebuilt": 19, "painted": 184, "laidOut": 32},
-    "開 App": {"rebuilt": 770, "painted": 814, "laidOut": 992},
+    "開 App": {"rebuilt": 260, "painted": 373, "laidOut": 104},
     "開 App：骨架長出": {"rebuilt": 30, "painted": 373, "laidOut": 12},
-    "開 App：長完停": {"rebuilt": 770, "painted": 814, "laidOut": 992},
+    "開 App：長完停": {"static": "骨架長完停住、拍兩張定格畫面等換場，畫面被「之前」那張圖蓋住或停在骨架（ADR 0035），是預留停頓（ADR 0036 第 2 條）"},
     "開 App：換場中": {"rebuilt": 19, "painted": 184, "laidOut": 32}
   },
   "opening a book right after launch while syncing": {
