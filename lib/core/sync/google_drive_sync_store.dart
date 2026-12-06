@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -24,7 +25,11 @@ class GoogleDriveSyncStore implements SyncStore {
     Dio? dio,
     this.maxDataFileBytes = SyncLimits.maxDataFileBytes,
     this.transferIdle = syncTransferIdle,
-  }) : _dio =
+    this.maxReadRetries = 2,
+    Future<void> Function(Duration)? waitBeforeRetry,
+  }) : _waitBeforeRetry =
+           waitBeforeRetry ?? ((duration) => Future<void>.delayed(duration)),
+       _dio =
            dio ??
            Dio(
              BaseOptions(
@@ -46,6 +51,12 @@ class GoogleDriveSyncStore implements SyncStore {
   final Duration transferIdle;
 
   final Dio _dio;
+
+  /// 讀取遇到暫時性限流或伺服器錯誤時，額外嘗試的次數。
+  /// 僅重試 GET：不重送可能造成重複建立檔案的寫入操作。
+  final int maxReadRetries;
+  final Future<void> Function(Duration) _waitBeforeRetry;
+  final Random _jitter = Random();
 
   static const String _api = 'https://www.googleapis.com/drive/v3/files';
   static const String _upload =
@@ -378,6 +389,39 @@ class GoogleDriveSyncStore implements SyncStore {
     });
   }
 
+  /// 對確定可安全重送的讀取請求做有限次重試，避免同時受限流的裝置一起重送。
+  static bool _transient(int status, Object? body) =>
+      status == 429 ||
+      status >= 500 ||
+      (status == 403 && _rateLimited(body));
+
+  Future<T> _retryRead<T>(
+    Future<T> Function() attempt, {
+    Future<void>? cancel,
+  }) async {
+    for (var retries = 0; ; retries++) {
+      try {
+        return await attempt();
+      } on _DriveTransientFailure catch (error) {
+        if (retries >= maxReadRetries) {
+          _ensureOkStatus(error.status, error.body);
+          rethrow;
+        }
+        final delay = Duration(
+          milliseconds: (1000 << retries) + _jitter.nextInt(250),
+        );
+        if (cancel == null) {
+          await _waitBeforeRetry(delay);
+        } else {
+          await Future.any<void>([
+            _waitBeforeRetry(delay),
+            cancel.then<void>((_) => throw const SyncCancelled()),
+          ]);
+        }
+      }
+    }
+  }
+
   /// 帶上授權、用串流下載；401 同 [_send]，丟掉舊 token 再送一次。
   Future<Response<ResponseBody>> _sendStream(
     String url,
@@ -407,13 +451,31 @@ class GoogleDriveSyncStore implements SyncStore {
       }
     }
 
-    var response = await request();
-    if (response.statusCode == 401) {
-      _cancel(response, SyncTransferStop.skipped);
-      await _forget(response);
-      response = await request();
+    Future<Response<ResponseBody>> attempt() async {
+      var response = await request();
+      if (response.statusCode == 401) {
+        _cancel(response, SyncTransferStop.skipped);
+        await _forget(response);
+        response = await request();
+      }
+      final status = response.statusCode ?? 0;
+      if (method == 'GET' && status == 403) {
+        // 串流的 403 必須讀取原因才能分辨限流與權限不足。
+        final body = await _peek(response);
+        _cancel(response, SyncTransferStop.skipped);
+        if (_rateLimited(body)) throw _DriveTransientFailure(status, body);
+        _ensureOkStatus(status, body);
+      }
+      if (method == 'GET' && (status == 429 || status >= 500)) {
+        _cancel(response, SyncTransferStop.skipped);
+        throw _DriveTransientFailure(status);
+      }
+      return response;
     }
-    return response;
+
+    return method == 'GET'
+        ? _retryRead(attempt, cancel: cancel)
+        : attempt();
   }
 
   /// 帶上授權送出；Google 說 token 失效（401）就丟掉、重取一次再送。[data]
@@ -454,12 +516,22 @@ class GoogleDriveSyncStore implements SyncStore {
       }
     }
 
-    var response = await request();
-    if (response.statusCode == 401) {
-      await _forget(response);
-      response = await request();
+    Future<Response<Uint8List>> attempt() async {
+      var response = await request();
+      if (response.statusCode == 401) {
+        await _forget(response);
+        response = await request();
+      }
+      final status = response.statusCode ?? 0;
+      if (method == 'GET' && _transient(status, response.data)) {
+        throw _DriveTransientFailure(status, response.data);
+      }
+      return response;
     }
-    return response;
+
+    return method == 'GET'
+        ? _retryRead(attempt, cancel: cancel)
+        : attempt();
   }
 
   /// 丟掉這次請求用的 token，下次重取。
@@ -535,4 +607,12 @@ class GoogleDriveSyncStore implements SyncStore {
     return text.contains('ratelimitexceeded') ||
         text.contains('rate_limit_exceeded');
   }
+}
+
+/// HTTP 已有明確暫時性回應；只用於安全重送的讀取請求。
+class _DriveTransientFailure implements Exception {
+  const _DriveTransientFailure(this.status, [this.body]);
+
+  final int status;
+  final Object? body;
 }
