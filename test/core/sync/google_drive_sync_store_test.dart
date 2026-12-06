@@ -276,7 +276,11 @@ void main() {
     auth: auth,
     account: 'me@example.com',
     dio: Dio()..httpClientAdapter = drive,
-    waitBeforeRetry: retryWait ?? (duration) async { waits?.add(duration); },
+    waitBeforeRetry:
+        retryWait ??
+        (duration) async {
+          waits?.add(duration);
+        },
   );
 
   late Directory dir;
@@ -651,7 +655,7 @@ void main() {
     await expectLater(store().read('p.json'), whole(false));
   });
 
-  test('temporary 429 and 503 are retried with bounded backoff on reads', () async {
+  test('temporary 429 and 503 errors recover on read', () async {
     await store().write('p.json', 'ok');
     final waits = <Duration>[];
     drive.failure = (429, {});
@@ -718,7 +722,7 @@ void main() {
     expect(waits, hasLength(2));
   });
 
-  test('canceling a download during backoff does not retry the request', () async {
+  test('canceling a download during backoff stops retries', () async {
     await store().write('p.json', 'ok');
     drive.failure = (429, {});
     final cancel = Completer<void>();
