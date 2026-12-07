@@ -46,6 +46,8 @@ class _FakeDrive implements HttpClientAdapter {
 
   /// 下載時回這個狀態碼與內容（模擬限流、伺服器故障）；null 時照常。
   (int, Map<String, Object?>)? failure;
+  int failureResponsesRemaining = -1;
+  int downloadAttempts = 0;
 
   /// 列檔時先回一頁空的、附上下一頁（雲端硬碟會這樣回）。
   bool emptyFirstPage = false;
@@ -151,10 +153,15 @@ class _FakeDrive implements HttpClientAdapter {
       });
     }
     if (uri.path.startsWith('/drive/v3/files/') && options.method == 'GET') {
+      downloadAttempts++;
       final file = files[uri.pathSegments.last];
       if (file == null) return _json(404, {});
       if (forbidden.contains(file.name)) return _json(403, {});
-      if (failure case (final status, final body)) return _json(status, body);
+      if (failure case (final status, final body)
+          when failureResponsesRemaining != 0) {
+        if (failureResponsesRemaining > 0) failureResponsesRemaining--;
+        return _json(status, body);
+      }
       if (file.name == streamingName) {
         final controller = StreamController<Uint8List>();
         unawaited(
@@ -262,10 +269,18 @@ void main() {
   late _FakeDrive drive;
   late _FakeAuth auth;
 
-  GoogleDriveSyncStore store() => GoogleDriveSyncStore(
+  GoogleDriveSyncStore store({
+    List<Duration>? waits,
+    Future<void> Function(Duration)? retryWait,
+  }) => GoogleDriveSyncStore(
     auth: auth,
     account: 'me@example.com',
     dio: Dio()..httpClientAdapter = drive,
+    waitBeforeRetry:
+        retryWait ??
+        (duration) async {
+          waits?.add(duration);
+        },
   );
 
   late Directory dir;
@@ -638,5 +653,96 @@ void main() {
 
     drive.failure = (400, {});
     await expectLater(store().read('p.json'), whole(false));
+  });
+
+  test('temporary 429 and 503 errors recover on read', () async {
+    await store().write('p.json', 'ok');
+    final waits = <Duration>[];
+    drive.failure = (429, {});
+    drive.failureResponsesRemaining = 2;
+    expect((await store(waits: waits).read('p.json'))?.content, 'ok');
+    expect(drive.downloadAttempts, 3);
+    expect(waits, hasLength(2));
+    expect(waits[0].inMilliseconds, inInclusiveRange(1000, 1249));
+    expect(waits[1].inMilliseconds, inInclusiveRange(2000, 2249));
+
+    drive.failure = (503, {});
+    drive.failureResponsesRemaining = 1;
+    expect((await store(waits: waits).read('p.json'))?.content, 'ok');
+    expect(drive.downloadAttempts, 5);
+    expect(waits, hasLength(3));
+  });
+
+  test('403 rate limit retries, but an ordinary 403 does not', () async {
+    await store().write('p.json', 'ok');
+    drive.failure = (
+      403,
+      {
+        'error': {
+          'errors': [
+            {'reason': 'userRateLimitExceeded'},
+          ],
+        },
+      },
+    );
+    drive.failureResponsesRemaining = 1;
+    expect((await store().read('p.json'))?.content, 'ok');
+    expect(drive.downloadAttempts, 2);
+
+    drive.failure = (403, {});
+    drive.failureResponsesRemaining = -1;
+    await expectLater(
+      store().read('p.json'),
+      throwsA(
+        isA<SyncStoreException>().having(
+          (e) => e.wholeSpace,
+          'wholeSpace',
+          false,
+        ),
+      ),
+    );
+    expect(drive.downloadAttempts, 3);
+  });
+
+  test('persistent rate limits stop after the retry budget', () async {
+    await store().write('p.json', 'ok');
+    drive.failure = (429, {});
+    final waits = <Duration>[];
+    await expectLater(
+      store(waits: waits).read('p.json'),
+      throwsA(
+        isA<SyncStoreException>().having(
+          (e) => e.wholeSpace,
+          'wholeSpace',
+          true,
+        ),
+      ),
+    );
+    expect(drive.downloadAttempts, 3);
+    expect(waits, hasLength(2));
+  });
+
+  test('canceling a download during backoff stops retries', () async {
+    await store().write('p.json', 'ok');
+    drive.failure = (429, {});
+    final cancel = Completer<void>();
+    final never = Completer<void>();
+    await expectLater(
+      store(
+        retryWait: (_) {
+          cancel.complete();
+          return never.future;
+        },
+      ).download(
+        'p.json',
+        '${dir.path}/cancelled.json',
+        maxBytes: 1024,
+        tooLarge: 'too large',
+        cancel: cancel.future,
+      ),
+      throwsA(isA<SyncCancelled>()),
+    );
+    expect(drive.downloadAttempts, 1);
+    expect(File('${dir.path}/cancelled.json').existsSync(), false);
   });
 }
