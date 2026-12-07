@@ -295,7 +295,7 @@ class _AppTransitionState extends State<_AppTransition>
     if (BackSwipe.goesBack(dismissed: dismissed, velocity: velocity)) {
       _completeWith(velocity);
     } else {
-      _cancel();
+      _cancel(velocity: velocity);
     }
   }
 
@@ -357,20 +357,38 @@ class _AppTransitionState extends State<_AppTransition>
     _route.handleStartBackGesture(progress: _progress);
   }
 
-  void _completeWith(double velocity) => _runFinish(
-    to: 0,
-    duration: BackSwipe.finishDuration(
-      distance: _progress * _width,
+  void _completeWith(double velocity) {
+    final distance = _progress * _width;
+    final duration = BackSwipe.finishDuration(
+      distance: distance,
       velocity: velocity,
+    );
+    _runFinish(
+      to: 0,
+      duration: duration,
+      curve: BackSwipe.releaseCurve(
+        distance: distance,
+        velocity: velocity,
+        duration: duration,
+      ),
+    );
+  }
+
+  /// 彈回；[velocity] 是放開時往右的速度，往左拖著放開時接著那個速度彈回。
+  void _cancel({double velocity = 0}) => _runFinish(
+    to: 1,
+    duration: BackSwipe.cancelDuration,
+    curve: BackSwipe.releaseCurve(
+      distance: (1 - _progress) * _width,
+      velocity: -velocity,
+      duration: BackSwipe.cancelDuration,
     ),
   );
-
-  void _cancel() => _runFinish(to: 1, duration: BackSwipe.cancelDuration);
 
   void _runFinish({
     required double to,
     required Duration duration,
-    Curve curve = BackSwipe.curve,
+    required Curve curve,
   }) {
     _backTicker.stop();
     _back.clear();

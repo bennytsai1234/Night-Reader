@@ -4,7 +4,7 @@ import 'package:flutter/animation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 
-/// 往右拖返回放開後的收尾，照 Telegram。頁面的拖曳返回與主頁分頁的預測
+/// 往右拖返回放開後的收尾：門檻與時長照 Telegram，曲線接著放開時的速度。頁面的拖曳返回與主頁分頁的預測
 /// 返回共用。
 abstract final class BackSwipe {
   /// 拖過 20% 或往右快過 1000pt/s 就返回。
@@ -16,8 +16,18 @@ abstract final class BackSwipe {
   static const double _maxFinishSeconds = 0.2;
   static const Duration cancelDuration = Duration(milliseconds: 100);
 
-  /// 送完或彈回的曲線（Telegram 的 easeInOut）。
-  static const Curve curve = Curves.easeInOut;
+  /// 送完或彈回的曲線：從放開時往終點的速度 [velocity] px/s 接著走，在
+  /// [duration] 內走完剩下的 [distance] px、到終點停住。速度是 0（彈回、
+  /// 系統取消）時從靜止起步。
+  static Curve releaseCurve({
+    required double distance,
+    required double velocity,
+    required Duration duration,
+  }) {
+    final seconds = duration.inMicroseconds / 1e6;
+    if (distance <= 0 || seconds <= 0) return const _ReleaseCurve(0);
+    return _ReleaseCurve((velocity * seconds / distance).clamp(0.0, 3.0));
+  }
 
   /// 拖走了 [dismissed]（0–1）、放開時往右 [velocity] px/s，算不算返回。
   static bool goesBack({required double dismissed, required double velocity}) =>
@@ -35,6 +45,20 @@ abstract final class BackSwipe {
             _maxFinishSeconds,
           );
     return Duration(microseconds: (seconds * 1e6).round());
+  }
+}
+
+/// 起點斜率 [slope]、終點斜率 0 的三次曲線（Hermite）。斜率在 0–3 之間時
+/// 一路往前、不超過終點。
+class _ReleaseCurve extends Curve {
+  const _ReleaseCurve(this.slope);
+
+  final double slope;
+
+  @override
+  double transformInternal(double t) {
+    final t2 = t * t, t3 = t2 * t;
+    return slope * (t3 - 2 * t2 + t) + 3 * t2 - 2 * t3;
   }
 }
 

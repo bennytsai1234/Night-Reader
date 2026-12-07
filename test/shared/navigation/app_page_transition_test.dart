@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -950,6 +951,87 @@ void main() {
       await tester.flingFrom(const Offset(5, 300), const Offset(80, 0), 1500);
       await tester.pumpAndSettle();
       expect(find.text('新頁'), findsNothing);
+    });
+
+    /// 從左緣以 [speed] px/s 等速拖 [frames] 格（120Hz），最後一次移動與放開
+    /// 在同一格之前；回傳放開前最後一格與之後每一格新頁移動了多少（往右為
+    /// 正），直到新頁離開或停住。
+    Future<(double, List<double>)> dragAndRelease(
+      WidgetTester tester, {
+      required double speed,
+      required int frames,
+    }) async {
+      const frame = Duration(microseconds: 8333);
+      final step = speed * frame.inMicroseconds / 1e6;
+      double x() => find.text('新頁').evaluate().isEmpty
+          ? double.nan
+          : tester.getCenter(find.text('新頁')).dx;
+      final gesture = await tester.createGesture();
+      var t = Duration.zero;
+      await gesture.down(const Offset(5, 300), timeStamp: t);
+      await tester.pump(frame);
+      var before = x(), lastDrag = 0.0;
+      for (var i = 1; i <= frames; i++) {
+        t += frame;
+        await gesture.moveBy(Offset(step, 0), timeStamp: t);
+        if (i == frames) await gesture.up(timeStamp: t);
+        await tester.pump(frame);
+        lastDrag = x() - before;
+        before = x();
+      }
+      final moves = <double>[];
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(frame);
+        final now = x();
+        if (now.isNaN) break;
+        moves.add(now - before);
+        before = now;
+      }
+      return (lastDrag, moves);
+    }
+
+    testWidgets('let go fast, it carries on at the finger\'s speed', (
+      tester,
+    ) async {
+      await pumpApp(tester, AppPageTransition.slide);
+      await push(tester);
+      final (lastDrag, moves) = await dragAndRelease(
+        tester,
+        speed: 1800,
+        frames: 10,
+      );
+      expect(lastDrag, closeTo(15, 0.5));
+      // 放開後不先慢下來再加速：在最快那一格之前，每一格至少和手指一樣快。
+      final peak = moves.indexOf(moves.reduce(math.max));
+      for (final move in moves.take(peak + 1)) {
+        expect(move, greaterThanOrEqualTo(lastDrag * 0.95));
+      }
+      expect(find.text('新頁'), findsNothing);
+    });
+
+    testWidgets('a very fast flick near the end never passes the edge', (
+      tester,
+    ) async {
+      await pumpApp(tester, AppPageTransition.slide);
+      await push(tester);
+      final (_, moves) = await dragAndRelease(tester, speed: 6000, frames: 12);
+      expect(moves, everyElement(greaterThanOrEqualTo(0)));
+      expect(find.text('新頁'), findsNothing);
+    });
+
+    testWidgets('springing back while still moving right does not go right '
+        'first', (tester) async {
+      await pumpApp(tester, AppPageTransition.slide);
+      await push(tester);
+      // 600px/s 拖 12% 放開：不到門檻，彈回。
+      final (lastDrag, moves) = await dragAndRelease(
+        tester,
+        speed: 600,
+        frames: 20,
+      );
+      expect(lastDrag, greaterThan(0));
+      expect(moves, everyElement(lessThanOrEqualTo(0)));
+      expect(tester.getCenter(find.text('新頁')), const Offset(400, 300));
     });
   });
 

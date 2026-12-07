@@ -751,14 +751,21 @@ class _MainPageState extends State<MainPage>
     if (_follow != _Follow.dragging) return;
     _stopFollowingBack();
     setState(() => _follow = _Follow.committing);
+    final distance = (1 - _switch.value) * MediaQuery.sizeOf(context).width;
+    final velocity = _back.pixelsPerSecond;
+    final duration = BackSwipe.finishDuration(
+      distance: distance,
+      velocity: velocity,
+    );
     _switch
         .animateTo(
           1,
-          duration: BackSwipe.finishDuration(
-            distance: (1 - _switch.value) * MediaQuery.sizeOf(context).width,
-            velocity: _back.pixelsPerSecond,
+          duration: duration,
+          curve: BackSwipe.releaseCurve(
+            distance: distance,
+            velocity: velocity,
+            duration: duration,
           ),
-          curve: BackSwipe.curve,
         )
         .whenCompleteOrCancel(() {
           if (_follow == _Follow.committing) _finishSwitch();
@@ -774,7 +781,11 @@ class _MainPageState extends State<MainPage>
         .animateBack(
           0,
           duration: BackSwipe.cancelDuration,
-          curve: BackSwipe.curve,
+          curve: BackSwipe.releaseCurve(
+            distance: _switch.value * MediaQuery.sizeOf(context).width,
+            velocity: 0,
+            duration: BackSwipe.cancelDuration,
+          ),
         )
         .whenCompleteOrCancel(() {
           if (_follow != _Follow.cancelling) return;
