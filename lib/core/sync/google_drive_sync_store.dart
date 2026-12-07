@@ -389,12 +389,12 @@ class GoogleDriveSyncStore implements SyncStore {
     });
   }
 
-  /// 對確定可安全重送的讀取請求做有限次重試，避免同時受限流的裝置一起重送。
+  /// 讀取請求遇到的是一時的限流或伺服器錯誤，值得稍等再試。
   static bool _transient(int status, Object? body) =>
-      status == 429 ||
-      status >= 500 ||
-      (status == 403 && _rateLimited(body));
+      status == 429 || status >= 500 || (status == 403 && _rateLimited(body));
 
+  /// 對確定可安全重送的讀取請求做有限次重試；等待加上隨機延遲，避免同時受限流的
+  /// 裝置一起重送。
   Future<T> _retryRead<T>(
     Future<T> Function() attempt, {
     Future<void>? cancel,
@@ -473,9 +473,7 @@ class GoogleDriveSyncStore implements SyncStore {
       return response;
     }
 
-    return method == 'GET'
-        ? _retryRead(attempt, cancel: cancel)
-        : attempt();
+    return method == 'GET' ? _retryRead(attempt, cancel: cancel) : attempt();
   }
 
   /// 帶上授權送出；Google 說 token 失效（401）就丟掉、重取一次再送。[data]
@@ -529,9 +527,7 @@ class GoogleDriveSyncStore implements SyncStore {
       return response;
     }
 
-    return method == 'GET'
-        ? _retryRead(attempt, cancel: cancel)
-        : attempt();
+    return method == 'GET' ? _retryRead(attempt, cancel: cancel) : attempt();
   }
 
   /// 丟掉這次請求用的 token，下次重取。

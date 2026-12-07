@@ -745,5 +745,4 @@ void main() {
     expect(drive.downloadAttempts, 1);
     expect(File('${dir.path}/cancelled.json').existsSync(), false);
   });
-
 }
