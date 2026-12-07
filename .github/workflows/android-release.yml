@@ -301,11 +301,11 @@ jobs:
     with:
       ref: ${{ needs.plan-release.outputs.target_sha }}
 
+  # 建置不等程式驗證，和驗證同時跑；發出去（打 tag、建 Release）在下面的 publish-apk，
+  # 要驗證也通過才做。
   build-release-apk:
     name: Build signed arm64-v8a release APK
-    permissions:
-      contents: write
-    needs: [plan-release, verify]
+    needs: plan-release
     if: needs.plan-release.outputs.should_build == 'true'
     runs-on: ubuntu-latest
 
@@ -315,6 +315,7 @@ jobs:
         with:
           ref: ${{ needs.plan-release.outputs.target_sha }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Set up Java
         uses: actions/setup-java@v5
@@ -385,13 +386,36 @@ jobs:
           test -n "$manifest_path"
           grep -q 'android.permission.INTERNET' "$manifest_path"
 
-      - name: Upload APK for the smoke test
+      - name: Upload APK for the smoke test and publish-apk
         uses: actions/upload-artifact@v7
         with:
-          name: android-smoke-apk
+          name: release-apk
           path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           if-no-files-found: error
           retention-days: 1
+
+  # 程式驗證與建置都通過才發出去：發布時打 tag、建 Release 附上 APK；只建測試 APK 時存成
+  # artifact。驗證沒過，建好的 APK 不發也不存。
+  publish-apk:
+    name: Publish signed APK
+    permissions:
+      contents: write
+    needs: [plan-release, verify, build-release-apk]
+    if: needs.plan-release.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout release source
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.plan-release.outputs.target_sha }}
+          fetch-depth: 0
+
+      - name: Download the built APK
+        uses: actions/download-artifact@v8
+        with:
+          name: release-apk
+          path: build/app/outputs/flutter-apk
 
       - name: Publish GitHub release
         if: needs.plan-release.outputs.publish == 'true'
@@ -451,20 +475,20 @@ jobs:
 
   # Android 的基本功能檢查：在 GitHub 的 Android 模擬器上先裝最新已發布的版本開一次，再蓋上
   # 這次建的 APK，用 Maestro 照讀者的操作走一遍（android-smoke.yml）。發測試版前用
-  # channel=test 跑這一項把關（docs/agents/release.md）；發布時跑的那次在 APK 發出後才有結果，
-  # 不擋已發出的版本。
+  # channel=test 跑這一項把關（docs/agents/release.md）；發布時跑的那次和 publish-apk 同時跑，
+  # 不擋發布。
   android-smoke:
     name: Android smoke
     needs: [plan-release, build-release-apk]
     if: needs.plan-release.outputs.should_build == 'true'
     uses: ./.github/workflows/android-smoke.yml
     with:
-      apk-artifact: android-smoke-apk
+      apk-artifact: release-apk
 
   # iPhone 版的最小自動檢查（ADR 0003）：在 iPhone 模擬器上打開夜讀，走一遍進書架、
-  # 匯入一本 TXT、開書、進「閱讀偏好」（integration_test/ios_smoke_test.dart）。沒過就不建、
-  # 不附 IPA，Android 版照常發。模擬器只跑得了開發版，只有正式版才出的錯抓不到。
-  # 和 Android 的驗證、建 APK 同時跑。發版排隊不取消，模擬器卡住會擋住之後每一次發版，
+  # 匯入一本 TXT、開書、進「閱讀偏好」（integration_test/ios_smoke_test.dart）。沒過就不附
+  # IPA，Android 版照常發。模擬器只跑得了開發版，只有正式版才出的錯抓不到。
+  # 和程式驗證、建 APK、建 IPA 同時跑。發版排隊不取消，模擬器卡住會擋住之後每一次發版，
   # 所以設上限；平常 9 分鐘，GitHub 的 macOS 機器忙時建置慢一倍、要 20 分鐘。
   ios-smoke:
     name: iOS simulator smoke test
@@ -560,13 +584,11 @@ jobs:
           retention-days: 7
 
   # 未簽章的 iOS IPA（ADR 0003）：沒有 Apple 開發者帳號，使用者自行用 AltStore／Sideloadly
-  # 簽章安裝。排在 APK 之後：發布時 Release 由 APK 那步建立，這裡只補上 IPA；iOS 建置失敗
-  # 或上面的模擬器檢查沒過，都不影響已發出的 Android 版，那一版只是沒有 IPA。
+  # 簽章安裝。建置不等任何檢查，和模擬器檢查同時跑，建好先存成 artifact；附上去在下面的
+  # publish-ipa。
   build-ios-ipa:
     name: Build unsigned iOS IPA
-    permissions:
-      contents: write
-    needs: [plan-release, build-release-apk, ios-smoke]
+    needs: plan-release
     if: needs.plan-release.outputs.should_build == 'true'
     runs-on: macos-latest
 
@@ -575,6 +597,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ needs.plan-release.outputs.target_sha }}
+          persist-credentials: false
 
       - name: Set up Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
@@ -605,10 +628,37 @@ jobs:
           (cd "$RUNNER_TEMP/ipa" && zip -qry night-reader-unsigned.ipa Payload)
           test -s "$RUNNER_TEMP/ipa/night-reader-unsigned.ipa"
 
+      - name: Upload IPA for publishing
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-ipa
+          path: ${{ runner.temp }}/ipa/night-reader-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 1
+
+  # IPA 要模擬器檢查通過、Android 版也已發出（或測試 APK 已存好）才附上：發布時 Release
+  # 由 publish-apk 建立，這裡只補上 IPA；只建測試版時存成 artifact。iOS 建置失敗或模擬器
+  # 檢查沒過，都不影響已發出的 Android 版，那一版只是沒有 IPA。
+  publish-ipa:
+    name: Publish unsigned iOS IPA
+    permissions:
+      contents: write
+    needs: [plan-release, publish-apk, ios-smoke, build-ios-ipa]
+    if: needs.plan-release.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download the built IPA
+        uses: actions/download-artifact@v8
+        with:
+          name: ios-ipa
+          path: ${{ runner.temp }}/ipa
+
       - name: Attach IPA to GitHub release
         if: needs.plan-release.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG_NAME: ${{ needs.plan-release.outputs.tag_name }}
         run: >-
           gh release upload "$TAG_NAME"
