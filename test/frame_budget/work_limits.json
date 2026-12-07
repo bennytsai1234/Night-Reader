@@ -268,7 +268,7 @@
     "第一輪 打字叫出建議": {"rebuilt": 10, "painted": 41, "laidOut": 10},
     "第一輪 收起建議": {"static": "點下去後畫面只換一次、沒有動畫"},
     "第一輪 再搜尋到首批結果": {"rebuilt": 559, "painted": 199, "laidOut": 515},
-    "第一輪 搜尋途中捲動固定順序": {"rebuilt": 468, "painted": 778, "laidOut": 273},
+    "第一輪 搜尋途中捲動固定順序": {"rebuilt": 468, "painted": 778, "laidOut": 302},
     "第一輪 搜尋頁返回": {"rebuilt": 35, "painted": 52, "laidOut": 11},
     "第一輪 接回放到背景的搜尋": {"rebuilt": 704, "painted": 364, "laidOut": 674},
     "第二輪 進搜尋頁": {"rebuilt": 108, "painted": 409, "laidOut": 42},
