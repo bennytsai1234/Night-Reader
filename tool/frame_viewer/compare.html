@@ -297,9 +297,10 @@ new ResizeObserver(draw).observe(canvas);
   requestAnimationFrame(tick);
 })();
 
-// 預設播單幀最多重建差最多的段落（和機器快慢無關），都一樣時播超過上限的幀數差最多的。
+// 預設播單幀最多重建差最多的段落（和機器快慢無關），都一樣時播超過上限的幀數差最多的；
+// 錄影和量測走法不同的段落排在後面。
 function gap([a, b]) { const x = parseFloat(a), y = parseFloat(b); return isNaN(x) || isNaN(y) ? 0 : Math.abs(Math.log((y + 1) / (x + 1))); }
-const ranked = SCENES.map((s, i) => { const v = verdictOf(s); return [gap(v.rebuilt) * 100 + gap(v.over), i]; }).sort((a, b) => b[0] - a[0]);
+const ranked = SCENES.map((s, i) => { const v = verdictOf(s); return [(v.split?.length ? 0 : 1000) + gap(v.rebuilt) * 100 + gap(v.over), i]; }).sort((a, b) => b[0] - a[0]);
 if (SCENES.length) select(ranked[0][1]);
 </script>
 </body></html>
