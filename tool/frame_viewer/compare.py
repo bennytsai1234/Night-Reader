@@ -7,7 +7,8 @@
 左右並排的影片（短的那邊停在最後一格補齊），整支嵌進頁面：T3 的 html_render 不載入
 本機的影片檔，只認頁面裡的內容。只有一邊有的那段照樣放，另一邊留白。
 
-頁面一次放一段：上面是並排影片、判定與兩邊每幀主執行緒時間、重建數的時間軸，下面是
+頁面一次放一段：上面是判定、診斷（`diagnose.py`：哪幾格卡、為什麼、用哪一招，點格數跳過去）、
+並排影片與兩邊每幀主執行緒時間、重建數的時間軸，下面是
 每個情境一列的對照表，點一列換成那一段。時間軸與影片上可以按住拖。判定與表上的數字照不錄影那次（對照表，給了
 才有）；沒有對照表的段落照錄影那次算，存畫面每幀多 0.3–0.5ms，頁面上標明。播放預設「每次刷新一格」：螢幕每刷新
 一次換下一格，每一格都看得到；螢幕比錄影慢（100Hz 對 120Hz）時看起來比原速慢，頁面
@@ -22,6 +23,10 @@ import os
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from diagnose import diagnose
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'compare.html')
 
@@ -94,7 +99,10 @@ def side_data(side):
     if not side:
         return None
     meta = side[1]
-    return {k: meta.get(k) for k in ('judged', 'moving', 'rebuilt', 'phases', 'limitMs', 'frameMs')}
+    data = {k: meta.get(k) for k in ('judged', 'moving', 'rebuilt', 'phases', 'limitMs', 'frameMs')}
+    # 舊的錄影沒有診斷要的欄位（before、laidOut…），不出診斷。
+    data['diagnosis'] = diagnose(meta) if 'before' in meta else None
+    return data
 
 
 def parse_summary(path):

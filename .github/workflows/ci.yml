@@ -335,6 +335,7 @@ jobs:
         run: |
           python3 tool/frame_viewer/build_test.py
           python3 tool/frame_viewer/compare_test.py
+          python3 tool/frame_viewer/diagnose_test.py
       - name: Test animation jump check
         # 找跳變的判斷用合成的量測測；量測本身要 numpy，沒有時那幾項跳過。
         run: python3 tool/animation_survey/jumps_test.py

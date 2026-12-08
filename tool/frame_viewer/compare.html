@@ -29,6 +29,12 @@ canvas.tl { display: block; width: 100%; cursor: pointer; }
 .over { color: var(--destructive); }
 .phases { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; font-size: 12px; color: var(--muted-foreground); }
 .ph i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.diag { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 10px; font-size: 12px; }
+.diag .side { background: var(--secondary); border-radius: 6px; padding: 8px 10px; }
+.diag b { font-size: 13px; }
+.diag .cause { margin-top: 6px; }
+.diag .fix { color: var(--muted-foreground); }
+.diag a { color: var(--primary); cursor: pointer; text-decoration: underline; margin-right: 6px; white-space: nowrap; }
 .legend { color: var(--muted-foreground); font-size: 12px; margin-top: 4px; }
 table { border-collapse: collapse; width: 100%; font-size: 12px; }
 th, td { padding: 4px 6px; border-bottom: 1px solid var(--border); text-align: left; }
@@ -43,6 +49,7 @@ p.note { margin: 2px 0 6px; color: var(--muted-foreground); font-size: 12px; }
 <div class="card" id="player">
   <h4 id="title"></h4>
   <div class="verdict" id="verdict"></div>
+  <div class="diag" id="diag"></div>
   <div class="heads"><span>改前</span><span>改後</span></div>
   <div class="vwrap"><video muted playsinline preload="auto"></video><div class="novideo">這段沒放影片：整頁超過 T3 的 25MB 上限，先放了改前改後差最多的段落。要看這段，只錄這段再做一頁；數字與時間軸照常。</div></div>
   <div class="ctl">
@@ -125,10 +132,11 @@ const sceneByLabel = new Map(SCENES.map((s, i) => [s.label, i]));
     const v = verdictOf(i === undefined ? { label } : SCENES[i]);
     const cell = (pair, unit) => `<td class="num ${tone(pair)}">${esc(pair[0])} → ${esc(pair[1])}${unit}</td>`;
     return `<tr ${i === undefined ? '' : `data-scene="${i}"`}><td>${esc(label)}${i === undefined ? ' <span class="muted">（沒錄到）</span>' : ''}${v.measured ? '' : ' <span class="muted">＊錄影那次</span>'}${v.split?.length ? ' <span class="over">⚠ 每次跑走法不同</span>' : ''}${i !== undefined && !SCENES[i].video ? ' <span class="muted">（沒放影片）</span>' : ''}</td>`
-      + cell(v.over, ' 幀') + cell(v.peak, ' ms') + cell(v.rebuilt, ' 個') + '</tr>';
+      + cell(v.over, ' 幀') + cell(v.peak, ' ms') + cell(v.rebuilt, ' 個')
+      + `<td>${i === undefined ? '—' : esc(mainCause(SCENES[i]))}</td></tr>`;
   });
   const t = document.getElementById('table');
-  t.innerHTML = '<thead><tr><th>情境</th><th>動畫中超過上限 改前 → 改後</th><th>最忙一幀</th><th>單幀最多重建</th></tr></thead><tbody>' + rows.join('') + '</tbody>';
+  t.innerHTML = '<thead><tr><th>情境</th><th>動畫中超過上限 改前 → 改後</th><th>最忙一幀</th><th>單幀最多重建</th><th>主因（改後）</th></tr></thead><tbody>' + rows.join('') + '</tbody>';
   t.addEventListener('click', (e) => {
     const tr = e.target.closest('tr[data-scene]');
     if (tr) select(+tr.dataset.scene);
@@ -164,6 +172,8 @@ function select(n) {
     + `<span class="chip ${tone(v.rebuilt)}">單幀最多重建 ${esc(v.rebuilt[0])} → ${esc(v.rebuilt[1])} 個</span>`
     + (v.measured ? '' : '<span class="chip">＊錄影那次算的</span>')
     + (v.split?.length ? `<span class="chip bad">${v.split.join('、')}的錄影和量測走法不同：這段的動畫每次跑不一定出現，影片只當參考</span>` : '');
+  document.getElementById('diag').innerHTML = [['改前', scene.base], ['改後', scene.head]]
+    .map(([name, side]) => `<div class="side">${diagHtml(name, side)}</div>`).join('');
   phaseColor = new Map();
   for (const side of [scene.base, scene.head]) for (const p of side?.phases ?? []) {
     if (p && !phaseColor.has(p)) phaseColor.set(p, C.phases[phaseColor.size % C.phases.length]);
@@ -182,6 +192,46 @@ function select(n) {
 // 跳到某一格。上一次跳轉還沒畫出來時只記下目標，畫出來再跳最新的那一格：
 // 拖動時不排一長串跳轉，畫面跟著手。
 let seeking = false, wanted = -1;
+// 診斷：同一種原因的幾段接在一起寫，原因與改法寫一次，每段的格數可以點。
+function diagHtml(name, side) {
+  if (!side) return `<b>${name}</b>：沒有這段`;
+  const d = side.diagnosis;
+  if (!d) return `<b>${name}</b>：舊的錄影，沒有診斷`;
+  const parts = [];
+  if (d.tap) parts.push(`<div class="cause"><span class="over">${esc(d.tap.title)}</span>：點下去 ${d.tap.tapMs.toFixed(1)}ms＋第一格 ${d.tap.firstMs.toFixed(1)}ms（重建 ${d.tap.rebuilt} 個）<a data-frame="0">第 0 格</a><div class="fix">→ ${esc(d.tap.fix)}</div></div>`);
+  const byCause = new Map();
+  for (const r of d.runs) { if (!byCause.has(r.cause)) byCause.set(r.cause, []); byCause.get(r.cause).push(r); }
+  const order = [...byCause.values()].sort((a, b) => b.reduce((n, r) => n + r.count, 0) - a.reduce((n, r) => n + r.count, 0));
+  for (const runs of order) {
+    const n = runs.reduce((k, r) => k + r.count, 0);
+    const lo = Math.min(...runs.map((r) => r.minMs)), hi = Math.max(...runs.map((r) => r.maxMs));
+    const most = (key) => Math.max(...runs.map((r) => r[key]));
+    const detail = { data: `幀前最多 ${most('before').toFixed(1)}ms`, rebuild: `重建最多 ${most('rebuilt')} 個`, layout: `排版最多 ${most('laidOut')} 個`, paint: `重畫最多 ${most('painted')} 個` }[runs[0].cause];
+    const links = runs.map((r) => `<a data-frame="${r.start}">${r.start === r.end ? `第 ${r.start} 格` : `第 ${r.start}–${r.end} 格`}</a>`).join('');
+    parts.push(`<div class="cause"><span class="over">${esc(runs[0].title)}</span>：${n} 格，${lo.toFixed(1)}–${hi.toFixed(1)}ms${detail ? '，' + detail : ''}<br>${links}<div class="fix">→ ${esc(runs[0].fix)}</div></div>`);
+  }
+  const head = d.over ? `動畫中 ${d.over} 格超過上限` : '動畫中每格都在上限內';
+  return `<b>${name}</b>：${head}${parts.join('')}`;
+}
+document.getElementById('diag').addEventListener('click', (e) => {
+  const f = e.target.dataset?.frame;
+  if (f === undefined) return;
+  if (playing) setPlaying(false);
+  seek(+f);
+});
+// 表上的「主因」：改後動畫中格數最多的原因，加上點下去那一下超過上限時的時間；沒有改後時看改前。
+function mainCause(scene) {
+  const d = (scene.head ?? scene.base)?.diagnosis;
+  if (!d) return '—';
+  const count = new Map();
+  for (const r of d.runs) count.set(r.title, (count.get(r.title) ?? 0) + r.count);
+  const top = [...count].sort((a, b) => b[1] - a[1])[0];
+  const parts = [];
+  if (top) parts.push(`${top[0]}（${top[1]} 格）`);
+  if (d.tap) parts.push(`點下去＋第一格 ${(d.tap.tapMs + d.tap.firstMs).toFixed(0)}ms`);
+  return parts.join('；') || '—';
+}
+
 function seek(i) {
   frame = Math.max(0, Math.min(scene.count - 1, i));
   draw();

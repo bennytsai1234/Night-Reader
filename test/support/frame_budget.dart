@@ -143,7 +143,7 @@ class FrameCost {
   final int painted;
 
   /// 這一幀實際重新排版了幾個 render object（[debugPrintLayouts] 印的每一行
-  /// 算一個；不用重排、直接回傳的不算）。只在 [frameGate] 開著時數。
+  /// 算一個；不用重排、直接回傳的不算）。只在 [frameGate] 或 [frameRecord] 開著時數。
   final int laidOut;
 
   /// 這一幀裡的同步讀寫檔（`animation_io_guard.dart`）；落在動畫中的是違規。
@@ -353,6 +353,12 @@ Map<String, Object> frameMeta(List<FrameCost> costs) {
     'moving': [for (final cost in costs) cost.moving],
     // 每格重建了幾個元件；舊的錄影沒有這個欄位，頁面不畫那一排。
     'rebuilt': [for (final cost in costs) cost.rebuilt],
+    // 診斷用（`tool/frame_viewer/diagnose.py`）：幀前（計時器、資料回來後的
+    // 處理）與讓出真實時間回來後的工作、重畫與排版幾個、同步讀寫檔幾次。
+    'before': [for (final cost in costs) ms(cost.beforeFrame + cost.async)],
+    'painted': [for (final cost in costs) cost.painted],
+    'laidOut': [for (final cost in costs) cost.laidOut],
+    'syncIo': [for (final cost in costs) cost.syncIo.length],
     if (frameGc) ...{
       'gcNew': [for (final cost in costs) ms(cost.scavengeMicros)],
       'gcOld': [for (final cost in costs) ms(cost.oldGcMicros)],
@@ -376,6 +382,10 @@ class _Recording {
   /// [describeFrames] 給的名稱；一段錄影被切成幾段摘要時用「、」接起來。
   String? label;
 
+  /// 點下去那一下（量測輔助補在最前面、第 -1 幀）主執行緒花的時間；
+  /// 直接逐幀量、沒有點的段落是 null。
+  int? tapMicros;
+
   /// 寫 `meta.json`；量完還沒有摘要時 [label] 是 null。
   void write() {
     File('${capture.dir.path}${Platform.pathSeparator}meta.json')
@@ -387,6 +397,7 @@ class _Recording {
             'height': capture.height,
             'frameMs': frameMs,
             'phases': [for (final cost in costs) cost.note ?? ''],
+            if (tapMicros case final tap?) 'tapMs': (tap / 100).round() / 10,
             ...frameMeta(costs),
           }),
         );
@@ -915,7 +926,7 @@ Future<List<FrameCost>> _recordFrames(
     debugProfilePaintsEnabled = true;
   }
   // 排版數：框架每真的排一個 render object 就印一行「Laying out …」。
-  final countLayouts = frameGate != null;
+  final countLayouts = frameGate != null || frameRecord != null;
   if (countLayouts) debugPrintLayouts = true;
   if (_rebuildStarts) {
     // 框架每次排重建都印一段堆疊，只留第一行的 widget 名稱。
@@ -1136,8 +1147,10 @@ String describeFrames(
       .map((cost) => _recordings[cost])
       .firstWhere((r) => r != null, orElse: () => null);
   if (recording != null) {
+    final tap = costs.where((cost) => cost.index < 0).firstOrNull;
     recording
       ..label = [?recording.label, label].join('、')
+      ..tapMicros ??= tap?.total
       ..write();
   }
   String ms(int us) => (us / 1000).toStringAsFixed(1);
