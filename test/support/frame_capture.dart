@@ -3,6 +3,7 @@
 // 接在 [FrameCapture.dir] 的 `frames.rgba` 後面，寬高在 [FrameCapture.width]、
 // [FrameCapture.height]。
 import 'dart:io';
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
@@ -15,7 +16,10 @@ class FrameCapture {
   ///
   /// [around] 包住讀像素的那段（在 [WidgetTester.runAsync] 裡呼叫），量測情境
   /// 用它在讀像素時暫停其他 isolate（`frame_budget.dart` 的 FRAME_RECORD）。
-  FrameCapture(this.dir, {this.scale = 1, this.around})
+  ///
+  /// [direct] 時直接照要存的大小畫（一格只畫一次），否則先照實體像素畫再
+  /// 縮小（見 [_shoot]）。
+  FrameCapture(this.dir, {this.scale = 1, this.around, this.direct = false})
     : _raw = File(
         '${(dir..createSync(recursive: true)).path}'
         '${Platform.pathSeparator}frames.rgba',
@@ -23,14 +27,18 @@ class FrameCapture {
 
   final Directory dir;
   final double scale;
+  final bool direct;
   final Future<void> Function(Future<void> Function() readback)? around;
   final RandomAccessFile _raw;
   int width = 0;
   int height = 0;
   int frames = 0;
 
-  /// 拍好、還沒讀出像素的幀。
-  final List<ui.Image> _pending = [];
+  /// 拍好、還沒讀出像素的幀；null 是和前一幀一樣（畫面沒變，沒有重拍）。
+  final List<ui.Image?> _pending = [];
+
+  /// 最後一格寫出的像素，畫面沒變的格子照抄。
+  Uint8List? _last;
 
   /// 累積到這麼多幀就讀出像素寫進檔案（一幀約 5MB 記憶體）。
   static const int _flushEvery = 120;
@@ -40,7 +48,16 @@ class FrameCapture {
   /// 結果提早一幀回來，動畫整段不見）。量測情境用 [around] 在拍與讀像素時
   /// 暫停其他 isolate；拍用同步的 toImageSync，像素累積到 [_flushEvery] 幀
   /// 或錄完（[flush]）才一次讀出，少暫停幾次。
-  Future<void> capture(WidgetTester tester) async {
+  ///
+  /// [unchanged] 是這一格畫面和前一格一樣（量測照圖層判斷的，只會把沒變
+  /// 多算成有變，不會反過來）：照抄前一格，不重拍。
+  Future<void> capture(WidgetTester tester, {bool unchanged = false}) async {
+    if (unchanged && (_pending.isNotEmpty || _last != null)) {
+      _pending.add(null);
+      frames++;
+      if (_pending.length >= _flushEvery) await flush(tester);
+      return;
+    }
     final around = this.around;
     if (around == null) {
       _shoot(tester);
@@ -61,6 +78,14 @@ class FrameCapture {
     // 的文字與形狀卻是照小尺寸重畫，兩者邊緣不一樣：換上圖、換回真畫面的那
     // 一格整片都在變，畫面其實沒動。
     final ratio = scale / tester.view.devicePixelRatio;
+    if (direct) {
+      final image = layer.toImageSync(box.paintBounds, pixelRatio: ratio);
+      _pending.add(image);
+      width = image.width;
+      height = image.height;
+      frames++;
+      return;
+    }
     final full = layer.toImageSync(box.paintBounds);
     final w = (full.width * ratio).round();
     final h = (full.height * ratio).round();
@@ -87,11 +112,14 @@ class FrameCapture {
     _pending.clear();
     Future<void> readback() async {
       for (final image in images) {
-        final bytes = await image.toByteData(
-          format: ui.ImageByteFormat.rawRgba,
-        );
-        image.dispose();
-        _raw.writeFromSync(bytes!.buffer.asUint8List());
+        if (image != null) {
+          final bytes = await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          );
+          image.dispose();
+          _last = bytes!.buffer.asUint8List();
+        }
+        _raw.writeFromSync(_last!);
       }
     }
 
@@ -100,7 +128,7 @@ class FrameCapture {
 
   void close() {
     for (final image in _pending) {
-      image.dispose();
+      image?.dispose();
     }
     _pending.clear();
     _raw.closeSync();

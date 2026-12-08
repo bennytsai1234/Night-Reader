@@ -299,48 +299,44 @@ final double frameRecordScale =
 /// FRAME_RECORD 讀像素時用的 VM service 連線（整個測試程序共用一條）。
 Future<(VmService, String)>? _recordVm;
 var _recordPauseReported = false;
+List<String>? _recordOthers;
+var _recordCalls = 0;
+
+/// 剛量完的這一幀畫面和前一幀比有沒有變（[_ScreenPrint]），FRAME_RECORD
+/// 的錄影照它決定要不要重拍。
+var _frameChanged = true;
 
 /// 在 [body] 期間暫停這個測試以外的 isolate（資料庫、書源），結束再恢復；
 /// 只恢復自己暫停的。在 [WidgetTester.runAsync] 裡呼叫。
 Future<void> _withOthersPaused(Future<void> Function() body) async {
   final (vm, self) = await (_recordVm ??= _connectVm('FRAME_RECORD'));
-  // 從沒停過的 isolate 是 None，停過又恢復的是 Resume；其他（Pause 開頭）是停著。
-  Future<bool> running(String id) async {
-    final kind = (await vm.getIsolate(id)).pauseEvent?.kind;
-    return kind == null || kind == EventKind.kNone || kind == EventKind.kResume;
+  // isolate 清單每 60 次才重查一次，不必每幀都問 VM。
+  if (_recordOthers == null || ++_recordCalls % 60 == 0) {
+    _recordOthers = [
+      for (final ref in (await vm.getVM()).isolates ?? const <IsolateRef>[])
+        if (ref.id != null && ref.id != self) ref.id!,
+    ];
   }
-
-  final paused = <String>[];
+  final others = _recordOthers!;
+  // 送出暫停就好，不等它回報停下：閒著的 isolate 本來就沒在跑，處理下一則
+  // 訊息前就會先停；在跑的下一次中斷檢查（微秒內）就停。
+  Future<void> each(Future<void> Function(String id) call) => Future.wait([
+    for (final id in others)
+      call(id).catchError((Object _) {
+        // 短命的 isolate 剛好結束了；下次重查清單時拿掉。
+        _recordOthers = null;
+      }),
+  ]);
+  await each((id) => vm.pause(id));
+  if (!_recordPauseReported) {
+    _recordPauseReported = true;
+    // ignore: avoid_print
+    print('FRAME_RECORD 讀像素時暫停其他 isolate ${others.length} 個');
+  }
   try {
-    for (final ref in (await vm.getVM()).isolates ?? const <IsolateRef>[]) {
-      final id = ref.id;
-      if (id == null || id == self) continue;
-      try {
-        if (!await running(id)) continue;
-        await vm.pause(id);
-        paused.add(id);
-        // pause 只是送出請求，等它真的停下來。
-        for (var i = 0; i < 200 && await running(id); i++) {
-          await Future<void>.delayed(const Duration(milliseconds: 1));
-        }
-      } on SentinelException {
-        // 短命的 isolate 剛好結束了。
-      }
-    }
-    if (!_recordPauseReported) {
-      _recordPauseReported = true;
-      // ignore: avoid_print
-      print('FRAME_RECORD 讀像素時暫停其他 isolate ${paused.length} 個');
-    }
     await body();
   } finally {
-    for (final id in paused) {
-      try {
-        await vm.resume(id);
-      } on SentinelException {
-        // 已經結束。
-      }
-    }
+    await each((id) => vm.resume(id));
   }
 }
 
@@ -818,6 +814,8 @@ Future<List<FrameCost>> recordFrames(
           ),
           scale: frameRecordScale,
           around: _withOthersPaused,
+          // 這裡的頁面不逐格比像素，直接照存的大小畫；逐格錄影的儀表板要比。
+          direct: true,
         );
   try {
     final costs = await SyncIoGuard.run(
@@ -832,7 +830,7 @@ Future<List<FrameCost>> recordFrames(
             ? afterFrame
             : (frame) async {
                 if (afterFrame != null) await afterFrame(frame);
-                await capture.capture(tester);
+                await capture.capture(tester, unchanged: !_frameChanged);
               },
         tailFrames: tailFrames,
         maxFrames: maxFrames,
@@ -1019,6 +1017,7 @@ Future<List<FrameCost>> _recordFrames(
       guard.frame = null;
       final screen = _ScreenPrint();
       changed.add(!screen.sameAs(previous));
+      _frameChanged = changed.last;
       still.add(visuallyStill?.call() ?? false);
       previous = screen;
       if (afterFrame != null) await afterFrame(index);
