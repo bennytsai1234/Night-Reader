@@ -1,0 +1,108 @@
+// 存下每一幀的畫面：逐格錄影（`frame_recording.dart`）與量測情境開了
+// FRAME_RECORD 時（`frame_budget.dart`）共用。每幀的原始像素（RGBA）依序
+// 接在 [FrameCapture.dir] 的 `frames.rgba` 後面，寬高在 [FrameCapture.width]、
+// [FrameCapture.height]。
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class FrameCapture {
+  /// [scale] 是存下的畫面相對手機邏輯尺寸的比例：1 是邏輯像素，2 是兩倍
+  /// （畫質接近手機實體像素，一格約 5MB）。
+  ///
+  /// [around] 包住讀像素的那段（在 [WidgetTester.runAsync] 裡呼叫），量測情境
+  /// 用它在讀像素時暫停其他 isolate（`frame_budget.dart` 的 FRAME_RECORD）。
+  FrameCapture(this.dir, {this.scale = 1, this.around})
+    : _raw = File(
+        '${(dir..createSync(recursive: true)).path}'
+        '${Platform.pathSeparator}frames.rgba',
+      ).openSync(mode: FileMode.write);
+
+  final Directory dir;
+  final double scale;
+  final Future<void> Function(Future<void> Function() readback)? around;
+  final RandomAccessFile _raw;
+  int width = 0;
+  int height = 0;
+  int frames = 0;
+
+  /// 拍好、還沒讀出像素的幀。
+  final List<ui.Image> _pending = [];
+
+  /// 累積到這麼多幀就讀出像素寫進檔案（一幀約 5MB 記憶體）。
+  static const int _flushEvery = 120;
+
+  /// 拍下目前畫面上的這一幀。拍與讀像素都要花真實時間，這段時間裡資料庫
+  /// 這類另一個 isolate 的工作照跑，錄到的就和沒錄影時不同（批次作業的
+  /// 結果提早一幀回來，動畫整段不見）。量測情境用 [around] 在拍與讀像素時
+  /// 暫停其他 isolate；拍用同步的 toImageSync，像素累積到 [_flushEvery] 幀
+  /// 或錄完（[flush]）才一次讀出，少暫停幾次。
+  Future<void> capture(WidgetTester tester) async {
+    final around = this.around;
+    if (around == null) {
+      _shoot(tester);
+    } else {
+      await tester.runAsync(() => around(() async => _shoot(tester)));
+    }
+    if (_pending.length >= _flushEvery) await flush(tester);
+  }
+
+  void _shoot(WidgetTester tester) {
+    var box = tester.renderObject(find.byType(View).first);
+    while (!box.isRepaintBoundary) {
+      box = box.parent!;
+    }
+    final layer = box.debugLayer! as OffsetLayer;
+    // 根節點的範圍是實體像素：先照實體像素畫，再縮成要存的尺寸。直接用縮小
+    // 的比例畫，定格換場那種貼上去的圖（照裝置像素比拍的）會被縮小，直接畫
+    // 的文字與形狀卻是照小尺寸重畫，兩者邊緣不一樣：換上圖、換回真畫面的那
+    // 一格整片都在變，畫面其實沒動。
+    final ratio = scale / tester.view.devicePixelRatio;
+    final full = layer.toImageSync(box.paintBounds);
+    final w = (full.width * ratio).round();
+    final h = (full.height * ratio).round();
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder).drawImageRect(
+      full,
+      Offset.zero & Size(full.width.toDouble(), full.height.toDouble()),
+      Offset.zero & Size(w.toDouble(), h.toDouble()),
+      Paint()..filterQuality = FilterQuality.medium,
+    );
+    final picture = recorder.endRecording();
+    _pending.add(picture.toImageSync(w, h));
+    picture.dispose();
+    full.dispose();
+    width = w;
+    height = h;
+    frames++;
+  }
+
+  /// 讀出拍好的幀寫進檔案；錄完一段一定要呼叫。
+  Future<void> flush(WidgetTester tester) async {
+    if (_pending.isEmpty) return;
+    final images = [..._pending];
+    _pending.clear();
+    Future<void> readback() async {
+      for (final image in images) {
+        final bytes = await image.toByteData(
+          format: ui.ImageByteFormat.rawRgba,
+        );
+        image.dispose();
+        _raw.writeFromSync(bytes!.buffer.asUint8List());
+      }
+    }
+
+    await tester.runAsync(() => around?.call(readback) ?? readback());
+  }
+
+  void close() {
+    for (final image in _pending) {
+      image.dispose();
+    }
+    _pending.clear();
+    _raw.closeSync();
+  }
+}

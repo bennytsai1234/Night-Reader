@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<!-- 改前改後並排頁的版型，tool/frame_viewer/compare.py 填入資料。 -->
+<style>
+body { margin: 0; font-size: 13px; line-height: 1.5; }
+.top { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; margin-bottom: 8px; }
+.top b { font-size: 15px; }
+.muted { color: var(--muted-foreground); }
+.card { background: var(--card); border-radius: var(--radius); padding: 16px; margin-bottom: 12px; }
+.card h4 { margin: 0 0 6px; font-size: 14px; }
+.card h4 small { color: var(--muted-foreground); font-weight: 400; margin-left: 6px; }
+.verdict { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.chip { border-radius: 6px; padding: 2px 8px; background: var(--secondary); font-size: 12px; }
+.good { background: var(--accent-surface); }
+.bad { background: var(--destructive-surface); }
+.heads { display: grid; grid-template-columns: 1fr 1fr; text-align: center; color: var(--muted-foreground); font-size: 12px; }
+.vwrap { overflow-x: auto; border-radius: 6px; }
+.vwrap video { display: block; width: 100%; background: #000; }
+.vwrap.zoom video { width: auto; max-width: none; }
+.ctl { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 8px 0 6px; }
+.ctl button, .ctl select { font: inherit; font-size: 12px; color: var(--foreground); background: var(--secondary); border: 0; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.ctl button.on { background: var(--primary); color: var(--primary-foreground); }
+.status { color: var(--muted-foreground); font-size: 12px; margin-left: 4px; }
+canvas.tl { display: block; width: 100%; cursor: pointer; }
+.info { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 6px; font-size: 12px; }
+.over { color: var(--destructive); }
+.phases { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 4px; font-size: 12px; color: var(--muted-foreground); }
+.ph i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.legend { color: var(--muted-foreground); font-size: 12px; margin-top: 4px; }
+table { border-collapse: collapse; width: 100%; font-size: 12px; }
+th, td { padding: 4px 6px; border-bottom: 1px solid var(--border); text-align: left; }
+th { color: var(--muted-foreground); font-weight: 500; }
+tbody tr[data-scene] { cursor: pointer; }
+tbody tr[data-scene]:hover { background: var(--secondary); }
+tbody tr.sel { outline: 2px solid var(--primary); outline-offset: -2px; }
+td.num { white-space: nowrap; }
+p.note { margin: 2px 0 6px; color: var(--muted-foreground); font-size: 12px; }
+</style></head><body>
+<div class="top"><b>改前、改後並排</b><span class="muted" id="hz">量螢幕刷新率…</span></div>
+<div class="card" id="player">
+  <h4 id="title"></h4>
+  <div class="verdict" id="verdict"></div>
+  <div class="heads"><span>改前</span><span>改後</span></div>
+  <div class="vwrap"><video muted playsinline preload="auto"></video></div>
+  <div class="ctl">
+    <button data-act="play">播放</button>
+    <button data-act="prev">◀ 上一格</button>
+    <button data-act="next">下一格 ▶</button>
+    <select data-act="mode">
+      <option value="refresh">每次刷新一格</option>
+      <option value="real">原速（可能漏格）</option>
+      <option value="quarter">0.25 倍</option>
+    </select>
+    <button data-act="zoom">原尺寸</button>
+    <span class="status"></span>
+  </div>
+  <canvas class="tl"></canvas>
+  <div class="info"><div data-side="base"></div><div data-side="head"></div></div>
+  <div class="phases"></div>
+  <div class="legend">時間軸每格一根柱子：高度是主執行緒時間（排版切片照實算）；藍色是畫面在動、紅色是在動時超過上限（虛線）、淡灰是畫面靜止（預留停頓，可以重）。柱子下的色條是這格在哪一段，再下一排是這格重建了幾個元件（在動時上百個標紅）。點時間軸跳到那一格；鍵盤 ← → 逐格、空白鍵播放。</div>
+</div>
+<div class="card"><div id="notes"></div><table id="table"></table></div>
+<script>
+const SCENES = /*SCENES*/[];
+const SUMMARY = /*SUMMARY*/null;
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#888';
+const C = {
+  over: css('--destructive'), ok: css('--primary'), still: css('--muted-foreground'),
+  text: css('--muted-foreground'), cursor: css('--foreground'),
+  phases: [1, 2, 3, 4, 5, 6].map((i) => css(`--chart-${i}`)),
+};
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+let HZ = 0;
+
+// ---- 判定：照對照表（不錄影那次）；沒有表的段落照錄影那次算。
+function fromRecording(side) {
+  if (!side) return null;
+  let over = 0, peak = 0, rebuilt = 0;
+  side.judged.forEach((ms, i) => {
+    if (i === 0 || !side.moving[i]) return; // 點下去後的第一幀可以重（ADR 0036）
+    if (ms > side.limitMs) over++;
+    peak = Math.max(peak, ms);
+    rebuilt = Math.max(rebuilt, side.rebuilt[i]);
+  });
+  return { over: String(over), peak: peak ? peak.toFixed(1) : '—', rebuilt: String(rebuilt) };
+}
+const rowOf = new Map((SUMMARY?.rows ?? []).map((r) => [r[0], r]));
+function split(cell) { const [a, b] = (cell ?? '— → —').split(' → '); return [a ?? '—', b ?? '—']; }
+const most = (v) => v.includes('／') ? v.split('／')[1] : v;
+// 錄影那次和量測那次走法不同：一次動畫中有好幾幀超過上限，另一次一幀都沒有
+// （資料庫結果早一幀或晚一幀回來，動畫整段出現或不見）。
+function diverged(measured, recorded) {
+  const a = parseFloat(measured), b = parseFloat(recorded);
+  return !isNaN(a) && !isNaN(b) && Math.min(a, b) === 0 && Math.max(a, b) >= 5;
+}
+function verdictOf(scene) {
+  const row = rowOf.get(scene.label);
+  if (row) {
+    const [o1, o2] = split(row[1]), [p1, p2] = split(row[3]), [r1, r2] = split(row[4]);
+    const rb = fromRecording(scene.base), rh = fromRecording(scene.head);
+    const split_ = [rb && diverged(o1, rb.over) ? '改前' : null, rh && diverged(o2, rh.over) ? '改後' : null].filter(Boolean);
+    return { measured: true, over: [o1, o2], peak: [p1, p2], rebuilt: [most(r1), most(r2)], split: split_ };
+  }
+  const b = fromRecording(scene.base), h = fromRecording(scene.head);
+  return { measured: false, over: [b?.over ?? '—', h?.over ?? '—'], peak: [b?.peak ?? '—', h?.peak ?? '—'], rebuilt: [b?.rebuilt ?? '—', h?.rebuilt ?? '—'] };
+}
+function tone([a, b]) {
+  const x = parseFloat(a), y = parseFloat(b);
+  if (isNaN(x) || isNaN(y) || x === y) return '';
+  return y < x ? 'good' : 'bad';
+}
+
+// ---- 對照表：點一列換成那一段。
+const sceneByLabel = new Map(SCENES.map((s, i) => [s.label, i]));
+(function table() {
+  document.getElementById('notes').innerHTML = (SUMMARY?.notes ?? []).map((n) => `<p class="note">${esc(n)}</p>`).join('')
+    + `<p class="note">${SUMMARY ? '數字是不錄影那次量的；點一列播那一段。' : '沒有對照表，數字是錄影那次算的（每幀多 0.3–0.5ms）。'}重建數和電腦快慢無關，前後不同就是真的不同；幀數與毫秒會隨電腦忙碌跳動，只跑一次時差幾幀先別當真，要確認用 FRAME_REPEAT 多跑幾次。</p>`;
+  const labels = SUMMARY ? SUMMARY.rows.map((r) => r[0]) : [];
+  for (const s of SCENES) if (!labels.includes(s.label)) labels.push(s.label);
+  const rows = labels.map((label) => {
+    const i = sceneByLabel.get(label);
+    const v = verdictOf(i === undefined ? { label } : SCENES[i]);
+    const cell = (pair, unit) => `<td class="num ${tone(pair)}">${esc(pair[0])} → ${esc(pair[1])}${unit}</td>`;
+    return `<tr ${i === undefined ? '' : `data-scene="${i}"`}><td>${esc(label)}${i === undefined ? ' <span class="muted">（沒錄到）</span>' : ''}${v.measured ? '' : ' <span class="muted">＊錄影那次</span>'}${v.split?.length ? ' <span class="over">⚠ 每次跑走法不同</span>' : ''}</td>`
+      + cell(v.over, ' 幀') + cell(v.peak, ' ms') + cell(v.rebuilt, ' 個') + '</tr>';
+  });
+  const t = document.getElementById('table');
+  t.innerHTML = '<thead><tr><th>情境</th><th>動畫中超過上限 改前 → 改後</th><th>最忙一幀</th><th>單幀最多重建</th></tr></thead><tbody>' + rows.join('') + '</tbody>';
+  t.addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-scene]');
+    if (tr) select(+tr.dataset.scene);
+  });
+})();
+
+// ---- 播放器。
+const player = document.getElementById('player');
+const video = player.querySelector('video');
+const canvas = player.querySelector('canvas');
+const statusEl = player.querySelector('.status');
+const playBtn = player.querySelector('[data-act=play]');
+const mode = player.querySelector('[data-act=mode]');
+let scene = null, frame = 0, playing = false, shown = 0, skipped = 0, lastShown = -1, phaseColor = new Map();
+
+const rate = () => mode.value === 'quarter' ? 0.25 : mode.value === 'real' ? 1 : Math.min(1, (HZ || scene.fps) / scene.fps);
+function status() {
+  if (!scene) return;
+  const r = rate();
+  const base = mode.value === 'refresh' ? `每次刷新一格（原速的 ${r.toFixed(2)} 倍）` : mode.value === 'real' ? '原速' : '0.25 倍';
+  statusEl.textContent = shown ? `${base}；這次播放顯示 ${shown} 格、漏 ${skipped} 格` : base;
+}
+function select(n) {
+  if (playing) setPlaying(false);
+  scene = SCENES[n];
+  document.querySelectorAll('tr.sel').forEach((tr) => tr.classList.remove('sel'));
+  document.querySelector(`tr[data-scene="${n}"]`)?.classList.add('sel');
+  document.getElementById('title').innerHTML = `${esc(scene.label)}<small>${esc(scene.test)}</small>`;
+  const v = verdictOf(scene);
+  document.getElementById('verdict').innerHTML =
+    `<span class="chip ${tone(v.over)}">動畫中超過上限 ${esc(v.over[0])} → ${esc(v.over[1])} 幀</span>`
+    + `<span class="chip ${tone(v.peak)}">最忙一幀 ${esc(v.peak[0])} → ${esc(v.peak[1])} ms</span>`
+    + `<span class="chip ${tone(v.rebuilt)}">單幀最多重建 ${esc(v.rebuilt[0])} → ${esc(v.rebuilt[1])} 個</span>`
+    + (v.measured ? '' : '<span class="chip">＊錄影那次算的</span>')
+    + (v.split?.length ? `<span class="chip bad">${v.split.join('、')}的錄影和量測走法不同：這段的動畫每次跑不一定出現，影片只當參考</span>` : '');
+  phaseColor = new Map();
+  for (const side of [scene.base, scene.head]) for (const p of side?.phases ?? []) {
+    if (p && !phaseColor.has(p)) phaseColor.set(p, C.phases[phaseColor.size % C.phases.length]);
+  }
+  player.querySelector('.phases').innerHTML = [...phaseColor].map(([p, c]) => `<span class="ph"><i style="background:${c}"></i>${esc(p)}</span>`).join('');
+  shown = skipped = 0;
+  frame = 0;
+  video.src = scene.video;
+  video.addEventListener('loadeddata', () => seek(0), { once: true });
+  draw();
+  status();
+}
+function seek(i) {
+  frame = Math.max(0, Math.min(scene.count - 1, i));
+  video.currentTime = (frame + 0.5) / scene.fps;
+  draw();
+}
+function onFrame(_, meta) {
+  const i = Math.min(scene.count - 1, Math.round(meta.mediaTime * scene.fps));
+  if (lastShown >= 0 && i > lastShown + 1) skipped += i - lastShown - 1;
+  if (i !== lastShown) shown++;
+  lastShown = frame = i;
+  draw();
+  status();
+  if (playing) video.requestVideoFrameCallback(onFrame);
+}
+function setPlaying(on) {
+  playing = on;
+  playBtn.textContent = on ? '暫停' : '播放';
+  playBtn.classList.toggle('on', on);
+  if (on) {
+    if (frame >= scene.count - 1) seek(0);
+    shown = skipped = 0;
+    lastShown = -1;
+    video.playbackRate = rate();
+    video.requestVideoFrameCallback(onFrame);
+    video.play();
+  } else {
+    video.pause();
+    seek(Math.round(video.currentTime * scene.fps - 0.5));
+  }
+}
+video.addEventListener('ended', () => { playing = false; playBtn.textContent = '播放'; playBtn.classList.remove('on'); status(); });
+player.querySelector('.ctl').addEventListener('click', (e) => {
+  const act = e.target.dataset?.act;
+  if (act === 'play') setPlaying(!playing);
+  if (act === 'prev') { if (playing) setPlaying(false); seek(frame - 1); }
+  if (act === 'next') { if (playing) setPlaying(false); seek(frame + 1); }
+  if (act === 'zoom') e.target.classList.toggle('on', player.querySelector('.vwrap').classList.toggle('zoom'));
+});
+mode.addEventListener('change', () => { video.playbackRate = rate(); status(); });
+document.addEventListener('keydown', (e) => {
+  if (!scene || e.target.tagName === 'SELECT') return;
+  if (e.key === 'ArrowLeft') { if (playing) setPlaying(false); seek(frame - 1); e.preventDefault(); }
+  if (e.key === 'ArrowRight') { if (playing) setPlaying(false); seek(frame + 1); e.preventDefault(); }
+  if (e.key === ' ') { setPlaying(!playing); e.preventDefault(); }
+});
+
+// ---- 時間軸：兩邊各一列柱子＋階段色條＋重建數。
+const ROW = 64, STRIP = 6, REB = 22, GAP = 12, LEFT = 34, BAND = ROW + STRIP + REB + GAP;
+function draw() {
+  if (!scene) return;
+  const sides = [['改前', scene.base], ['改後', scene.head]];
+  const maxRebuilt = Math.max(1, ...sides.flatMap(([, s]) => s ? s.rebuilt : []));
+  const dpr = devicePixelRatio || 1;
+  const width = canvas.clientWidth || 700;
+  const height = sides.length * BAND - GAP;
+  canvas.width = width * dpr; canvas.height = height * dpr; canvas.style.height = height + 'px';
+  const g = canvas.getContext('2d');
+  g.scale(dpr, dpr);
+  g.font = '12px sans-serif';
+  const step = (width - LEFT) / scene.count;
+  sides.forEach(([name, side], r) => {
+    const top = r * BAND;
+    g.fillStyle = C.text;
+    g.fillText(name, 0, top + 14);
+    if (!side) { g.fillText('沒有這段', LEFT, top + ROW / 2); return; }
+    const cap = side.limitMs * 3;
+    side.judged.forEach((ms, i) => {
+      const x = LEFT + i * step;
+      const bh = Math.min(ms, cap) / cap * ROW;
+      g.fillStyle = !side.moving[i] ? C.still : (i > 0 && ms > side.limitMs ? C.over : C.ok);
+      g.globalAlpha = side.moving[i] ? 1 : 0.45;
+      g.fillRect(x, top + ROW - bh, Math.max(1, step - 1), bh);
+      g.globalAlpha = 1;
+      const p = side.phases[i];
+      if (p) { g.fillStyle = phaseColor.get(p); g.fillRect(x, top + ROW + 2, Math.max(1, step), STRIP - 2); }
+    });
+    const rb = top + ROW + STRIP + REB;
+    g.fillStyle = C.text;
+    g.fillText('重建', 0, rb - 4);
+    side.rebuilt.forEach((v, i) => {
+      const bh = Math.sqrt(v / maxRebuilt) * (REB - 4);
+      g.fillStyle = v >= 100 && side.moving[i] && i > 0 ? C.over : C.still;
+      g.fillRect(LEFT + i * step, rb - bh, Math.max(1, step - 1), bh);
+    });
+    const ly = top + ROW - side.limitMs / cap * ROW;
+    g.setLineDash([4, 3]); g.strokeStyle = C.over; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(LEFT, ly); g.lineTo(width, ly); g.stroke(); g.setLineDash([]);
+  });
+  const cx = LEFT + (frame + 0.5) * step;
+  g.strokeStyle = C.cursor; g.lineWidth = 2; g.beginPath(); g.moveTo(cx, 0); g.lineTo(cx, height); g.stroke();
+  for (const [key, side] of [['base', scene.base], ['head', scene.head]]) {
+    const box = player.querySelector(`[data-side=${key}]`);
+    if (!side) { box.textContent = ''; continue; }
+    const i = Math.min(frame, side.judged.length - 1);
+    const ms = side.judged[i], over = i > 0 && side.moving[i] && ms > side.limitMs;
+    box.innerHTML = `第 ${i} 格${frame >= side.judged.length ? '（已播完）' : ''}　${esc(side.phases[i] || '—')}<br>`
+      + `<span class="${over ? 'over' : ''}">${ms.toFixed(1)}ms${side.moving[i] ? (over ? '，在動、超過上限' : '，在動') : '，靜止'}</span>　重建 ${side.rebuilt[i]} 個`;
+  }
+}
+canvas.addEventListener('click', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  if (playing) setPlaying(false);
+  seek(Math.floor((e.clientX - rect.left - LEFT) / ((rect.width - LEFT) / scene.count)));
+});
+new ResizeObserver(draw).observe(canvas);
+
+// ---- 螢幕實際刷新率：量 requestAnimationFrame 的間隔取中位數。
+(function measureHz() {
+  const gaps = [];
+  let last = 0;
+  function tick(t) {
+    if (last) gaps.push(t - last);
+    last = t;
+    if (gaps.length < 90) return requestAnimationFrame(tick);
+    gaps.sort((a, b) => a - b);
+    HZ = Math.round(1000 / gaps[gaps.length >> 1]);
+    const fps = SCENES.length ? Math.round(SCENES[0].fps) : 120;
+    document.getElementById('hz').textContent = `螢幕 ${HZ}Hz；錄影每秒 ${fps} 格`
+      + (HZ < fps - 1 ? `；「每次刷新一格」是原速的 ${(HZ / fps).toFixed(2)} 倍，每一格都看得到` : '；「每次刷新一格」就是原速');
+    status();
+  }
+  requestAnimationFrame(tick);
+})();
+
+// 預設播單幀最多重建差最多的段落（和機器快慢無關），都一樣時播超過上限的幀數差最多的。
+function gap([a, b]) { const x = parseFloat(a), y = parseFloat(b); return isNaN(x) || isNaN(y) ? 0 : Math.abs(Math.log((y + 1) / (x + 1))); }
+const ranked = SCENES.map((s, i) => { const v = verdictOf(s); return [gap(v.rebuilt) * 100 + gap(v.over), i]; }).sort((a, b) => b[0] - a[0]);
+if (SCENES.length) select(ranked[0][1]);
+</script>
+</body></html>

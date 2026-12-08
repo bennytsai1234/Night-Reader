@@ -47,10 +47,19 @@
 // 接一幀直接推進，引擎不會在兩幀之間通知 Dart「有空檔」，手機上趁空檔做的
 // 回收（#130 換場途中那 12～13ms）在這裡不會發生，只有新生區滿了才回收。
 //
+// FRAME_RECORD=<資料夾> 時每段量測順便存下每一幀的畫面（`frame_capture.dart`，
+// FRAME_RECORD_SCALE 是畫質，預設 2 倍邏輯像素），一段一個子資料夾：
+// `frames.rgba`、`meta.json`（每幀的成本、在不在動、這段的名稱）；
+// `tool/frame_budget_compare.sh` 的 FRAME_VIEW=1 用它做改前改後並排的頁面。
+// 要加 `--enable-vmservice`：讀像素要讓出真實時間，讀的時候透過 VM service
+// 暫停其他 isolate（資料庫），它們的進度才和不錄影時一樣。存畫面每幀多
+// 0.3–0.5ms，判斷照不錄影的那次數字。
+//
 // 第一次量測時（Linux）讀機器的 CPU 頻率上限與加速：上限被壓低或加速關閉
 // 時印一行 `FRAME_ENV …`。這種電腦上超過 4.2ms 的幀數會偏高，只比同一時段
 // 的改前改後，不跨時段比。
 
+import 'dart:convert';
 import 'dart:developer';
 import 'dart:io';
 import 'dart:isolate';
@@ -68,6 +77,7 @@ import 'package:vm_service/vm_service.dart' hide Isolate, Timeline;
 import 'package:vm_service/vm_service_io.dart';
 
 import 'animation_io_guard.dart';
+import 'frame_capture.dart';
 import 'slice_clock.dart';
 import 'work_limits.dart';
 
@@ -275,6 +285,117 @@ final String? frameGate = switch (Platform.environment['FRAME_GATE']) {
   final value? when value.isNotEmpty => value,
   _ => null,
 };
+
+/// 環境變數 `FRAME_RECORD`：每段量測存下畫面的資料夾（見檔頭）。沒設是 null。
+final String? frameRecord = switch (Platform.environment['FRAME_RECORD']) {
+  final value? when value.isNotEmpty => value,
+  _ => null,
+};
+
+/// FRAME_RECORD 存下的畫面相對手機邏輯尺寸的比例（`FRAME_RECORD_SCALE`，預設 2）。
+final double frameRecordScale =
+    double.tryParse(Platform.environment['FRAME_RECORD_SCALE'] ?? '') ?? 2;
+
+/// FRAME_RECORD 讀像素時用的 VM service 連線（整個測試程序共用一條）。
+Future<(VmService, String)>? _recordVm;
+var _recordPauseReported = false;
+
+/// 在 [body] 期間暫停這個測試以外的 isolate（資料庫、書源），結束再恢復；
+/// 只恢復自己暫停的。在 [WidgetTester.runAsync] 裡呼叫。
+Future<void> _withOthersPaused(Future<void> Function() body) async {
+  final (vm, self) = await (_recordVm ??= _connectVm('FRAME_RECORD'));
+  // 從沒停過的 isolate 是 None，停過又恢復的是 Resume；其他（Pause 開頭）是停著。
+  Future<bool> running(String id) async {
+    final kind = (await vm.getIsolate(id)).pauseEvent?.kind;
+    return kind == null || kind == EventKind.kNone || kind == EventKind.kResume;
+  }
+
+  final paused = <String>[];
+  try {
+    for (final ref in (await vm.getVM()).isolates ?? const <IsolateRef>[]) {
+      final id = ref.id;
+      if (id == null || id == self) continue;
+      try {
+        if (!await running(id)) continue;
+        await vm.pause(id);
+        paused.add(id);
+        // pause 只是送出請求，等它真的停下來。
+        for (var i = 0; i < 200 && await running(id); i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 1));
+        }
+      } on SentinelException {
+        // 短命的 isolate 剛好結束了。
+      }
+    }
+    if (!_recordPauseReported) {
+      _recordPauseReported = true;
+      // ignore: avoid_print
+      print('FRAME_RECORD 讀像素時暫停其他 isolate ${paused.length} 個');
+    }
+    await body();
+  } finally {
+    for (final id in paused) {
+      try {
+        await vm.resume(id);
+      } on SentinelException {
+        // 已經結束。
+      }
+    }
+  }
+}
+
+/// 逐格錄影與 FRAME_RECORD 的 `meta.json` 共用的每幀量測（毫秒取一位小數）。
+Map<String, Object> frameMeta(List<FrameCost> costs) {
+  double ms(int micros) => (micros / 100).round() / 10;
+  return {
+    'limitMs': ms(frameLimit.inMicroseconds),
+    'costs': [for (final cost in costs) ms(cost.total)],
+    'slice': [for (final cost in costs) ms(cost.sliceMicros)],
+    // 排版切片照實算後的時間（[FrameCost.judged]），和上限比的就是它。
+    'judged': [for (final cost in costs) ms(cost.judged)],
+    // 畫面在變的幀（ADR 0037，照圖層判斷），頁面只在這些幀標出掉幀。
+    'moving': [for (final cost in costs) cost.moving],
+    // 每格重建了幾個元件；舊的錄影沒有這個欄位，頁面不畫那一排。
+    'rebuilt': [for (final cost in costs) cost.rebuilt],
+    if (frameGc) ...{
+      'gcNew': [for (final cost in costs) ms(cost.scavengeMicros)],
+      'gcOld': [for (final cost in costs) ms(cost.oldGcMicros)],
+    },
+  };
+}
+
+/// FRAME_RECORD 時每段量測存下的畫面，等 [describeFrames] 給它名稱。照
+/// 每一幀對回去：量測輔助常把幾段接起來、前面補一幀「點下去」或切成兩段
+/// 才交給摘要，清單本身不是 [recordFrames] 傳回的那一份。
+final _recordings = Expando<_Recording>();
+var _recordingCount = 0;
+
+class _Recording {
+  _Recording(this.capture, this.test, this.frameMs, this.costs);
+  final FrameCapture capture;
+  final String test;
+  final double frameMs;
+  final List<FrameCost> costs;
+
+  /// [describeFrames] 給的名稱；一段錄影被切成幾段摘要時用「、」接起來。
+  String? label;
+
+  /// 寫 `meta.json`；量完還沒有摘要時 [label] 是 null。
+  void write() {
+    File('${capture.dir.path}${Platform.pathSeparator}meta.json')
+        .writeAsStringSync(
+          jsonEncode({
+            'test': test,
+            'label': label,
+            'width': capture.width,
+            'height': capture.height,
+            'frameMs': frameMs,
+            'phases': [for (final cost in costs) cost.note ?? ''],
+            ...frameMeta(costs),
+          }),
+        );
+  }
+}
 
 var _frameEnvironmentReported = false;
 
@@ -686,21 +807,56 @@ Future<List<FrameCost>> recordFrames(
   int maxFrames = 1200,
   Duration frameDuration = const Duration(milliseconds: 16),
   bool realAsync = false,
-}) => SyncIoGuard.run(
-  (guard) => _recordFrames(
-    tester,
-    guard,
-    until: until,
-    note: note,
-    visuallyStill: visuallyStill,
-    onFrame: onFrame,
-    afterFrame: afterFrame,
-    tailFrames: tailFrames,
-    maxFrames: maxFrames,
-    frameDuration: frameDuration,
-    realAsync: realAsync,
-  ),
-);
+}) async {
+  final root = frameRecord;
+  final capture = root == null
+      ? null
+      : FrameCapture(
+          Directory(
+            '$root${Platform.pathSeparator}'
+            '${(++_recordingCount).toString().padLeft(3, '0')}',
+          ),
+          scale: frameRecordScale,
+          around: _withOthersPaused,
+        );
+  try {
+    final costs = await SyncIoGuard.run(
+      (guard) => _recordFrames(
+        tester,
+        guard,
+        until: until,
+        note: note,
+        visuallyStill: visuallyStill,
+        onFrame: onFrame,
+        afterFrame: capture == null
+            ? afterFrame
+            : (frame) async {
+                if (afterFrame != null) await afterFrame(frame);
+                await capture.capture(tester);
+              },
+        tailFrames: tailFrames,
+        maxFrames: maxFrames,
+        frameDuration: frameDuration,
+        realAsync: realAsync,
+      ),
+    );
+    if (capture != null) {
+      await capture.flush(tester);
+      final recording = _Recording(
+        capture,
+        tester.testDescription,
+        frameDuration.inMicroseconds / 1000,
+        costs,
+      )..write();
+      for (final cost in costs) {
+        _recordings[cost] = recording;
+      }
+    }
+    return costs;
+  } finally {
+    capture?.close();
+  }
+}
 
 /// 這個測試的名稱（[WidgetTester.testDescription]），[expectWorkWithin] 用來
 /// 對上限檔。
@@ -977,6 +1133,14 @@ String describeFrames(
   List<FrameCost> costs, {
   Duration over = frameLimit,
 }) {
+  final recording = costs
+      .map((cost) => _recordings[cost])
+      .firstWhere((r) => r != null, orElse: () => null);
+  if (recording != null) {
+    recording
+      ..label = [?recording.label, label].join('、')
+      ..write();
+  }
   String ms(int us) => (us / 1000).toStringAsFixed(1);
   final limit = ms(over.inMicroseconds);
   final totals = [for (final cost in costs) cost.total]..sort();
