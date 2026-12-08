@@ -37,10 +37,13 @@ main { padding: 24px; display: flex; flex-direction: column; gap: 16px; }
 .stat .v { font: 700 36px/44px var(--mono); margin-top: 4px; white-space: nowrap; }
 .stat .v small { font: 400 16px/24px "Segoe UI", "Microsoft JhengHei", sans-serif; color: var(--text2); margin-left: 4px; }
 .stat .was { color: var(--text2); }
+/* 兩支手機並排最寬 480（一支 240），按「原尺寸」才照錄下來的大小。 */
+.heads, .vwrap { max-width: 480px; margin-left: auto; margin-right: auto; }
+#player.zoom .heads, #player.zoom .vwrap { max-width: none; }
 .heads { display: grid; grid-template-columns: 1fr 1fr; text-align: center; font-weight: 700; margin-bottom: 8px; }
 .vwrap { overflow-x: auto; border-radius: 10px; background: #000; }
 .vwrap video { display: block; width: 100%; cursor: ew-resize; }
-.vwrap.zoom video { width: auto; max-width: none; }
+#player.zoom .vwrap video { width: auto; max-width: none; }
 .vwrap .novideo { display: none; }
 .vwrap.none { background: var(--soft); border: 1px solid var(--line); }
 .vwrap.none video { display: none; }
@@ -420,7 +423,7 @@ player.querySelector('.ctl').addEventListener('click', (e) => {
   if (act === 'play' && scene.video) setPlaying(!playing);
   if (act === 'prev') { if (playing) setPlaying(false); seek(frame - 1); }
   if (act === 'next') { if (playing) setPlaying(false); seek(frame + 1); }
-  if (act === 'zoom') b.classList.toggle('on', player.querySelector('.vwrap').classList.toggle('zoom'));
+  if (act === 'zoom') b.classList.toggle('on', player.classList.toggle('zoom'));
   if (b.dataset.mode) {
     mode = b.dataset.mode;
     setSeg(b.parentElement, 'mode', mode);
