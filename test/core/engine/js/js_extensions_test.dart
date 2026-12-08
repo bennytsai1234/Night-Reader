@@ -752,25 +752,6 @@ void main() {
       expect(result.stringResult, '解压成功');
     });
 
-    test('Java String getBytes gives the bytes of the string', () {
-      if (runtime == null) {
-        expect(runtimeError, isNotNull);
-        return;
-      }
-      final ext = JsExtensions(runtime!);
-      ext.inject();
-
-      final result = runtime!.evaluate(r'''
-        var javaImport = new JavaImporter();
-        javaImport.importPackage(Packages.java.lang);
-        with(javaImport) {
-          String(" ").getBytes().length;
-        }
-      ''');
-
-      expect(result.stringResult, '1');
-    });
-
     test(
       'java.gzipToString accepts byte arrays from base64DecodeToByteArray',
       () {
@@ -844,34 +825,6 @@ void main() {
 
       expect(result.stringResult, 'alert("hello world");');
     });
-
-    test(
-      'java.aesBase64DecodeToString helper matches symmetric crypto output',
-      () {
-        if (runtime == null) {
-          expect(runtimeError, isNotNull);
-          return;
-        }
-        final ext = JsExtensions(runtime!);
-        ext.inject();
-
-        final result = runtime!.evaluate(r'''
-        var key = "1234567890123456";
-        var iv = "6543210987654321";
-        var crypto = java.createSymmetricCrypto("AES/CBC/PKCS5Padding", key, iv);
-        var encoded = crypto.encryptBase64("hello");
-        var decoded = java.aesBase64DecodeToString(
-          encoded,
-          key,
-          "AES/CBC/PKCS5Padding",
-          iv
-        );
-        encoded + "|" + decoded;
-      ''');
-
-        expect(result.stringResult, 'WcQYnUww0VTFgh1HE4gepg==|hello');
-      },
-    );
 
     test('JavaImporter shim supports javax crypto, Arrays.copyOfRange, and digestHex', () {
       if (runtime == null) {

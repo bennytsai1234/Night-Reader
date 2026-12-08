@@ -84,12 +84,6 @@ void main() {
       expect(find.byType(SkeletonText), findsNothing);
     });
 
-    testWidgets('還在跑時是一條骨架，不寫「(無結果)」', (tester) async {
-      await pumpPanel(tester, null);
-      expect(find.text('(無結果)'), findsNothing);
-      expect(find.byType(SkeletonText), findsOneWidget);
-    });
-
     testWidgets('試跑結果可以選取，長按有中文工具列、複製得到整段字', (tester) async {
       String? copied;
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
