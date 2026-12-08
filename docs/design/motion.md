@@ -4,6 +4,8 @@
 
 ## 時長與曲線
 
+全 App 每一處的時長、動畫曲線、預留停頓與統一規則在 `rhythm.md`。
+
 - 選取指示與按壓回彈用 `AppMotion.spring`、淡入淡出用 `AppMotion.fade`、選單滑入用 `AppMotion.menu`（時長與曲線在 `lib/shared/theme/app_tokens.dart`）：彈簧要帶一點收尾回彈才像真的按下去，換內容的淡入淡出短到看不出等待，選單滑入再快一點，蓋上去的東西不要等。
 - 系統關閉動畫時，版面與換色動畫直接到位、骨架不呼吸。
 
