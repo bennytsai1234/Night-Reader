@@ -15,6 +15,6 @@
 
 - **書源相容性**（分支 fix/source-compat）：用 `.local/ai-repair/export_589_sources.json` 整批真網站校驗，找出 Legado 讀得到、夜讀讀不到的，照原因分群、照 Legado 原始碼修引擎，每群先寫重現測試；停在 PR 與 CI 通過，審查留給使用者。
 - **資料不出錯（同步、備份、資料庫、儲存）**（分支 fix/data-integrity）：讀這幾塊找會讓資料遺失、重複或錯置的 bug，每個先寫重現測試再修；停在 PR 與 CI 通過，審查留給使用者。
-- **本地書、下載、背景工作**：同上，找匯入、整本下載、背景工作暫停與結束時會出錯的 bug；停在 PR 與 CI 通過，審查留給使用者。
+- **本地書、下載、背景工作**（分支 fix/local-download-work）：同上，找匯入、整本下載、背景工作暫停與結束時會出錯的 bug；停在 PR 與 CI 通過，審查留給使用者。
 - **測試瘦身**：照 prune-tests 拿掉不守任何行為的測試，讓 CI 變快；不碰 `test/frame_budget/`、`test/screens/`；CI 過了照 finish.md 自己合併。
 - **文件對照程式**：對照 `docs/design/`、ADR 與程式，改掉說的和程式不一樣的地方；跳過動畫那條分支改的檔案；只改文件，直接在 beta 上做。
