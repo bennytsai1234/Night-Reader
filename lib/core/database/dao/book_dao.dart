@@ -101,32 +101,35 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   /// 字數、最新章節、簡介、封面、目錄網址，與規則寫的變數、閱讀設定）：抓
   /// 詳情要幾秒，這段期間背景檢查更新寫的章數與最新章節、同步套用的進度、
   /// 讀者在編輯資訊改的書名，不被抓之前那份的舊值蓋掉。資料庫還沒有這本書
-  /// 時整筆新增。
+  /// 時整筆新增。書名或作者換了時，書籤與標註在同一交易裡跟著改身分。
   Future<void> saveFetchedInfo(Book info, {required Book before}) {
     Value<T> changed<T>(T now, T was) =>
         now == was ? const Value.absent() : Value(now);
     String? configOf(Book book) =>
         book.readConfig == null ? null : jsonEncode(book.readConfig!.toJson());
-    return writeFields(
-      info,
-      BooksCompanion(
-        name: changed(info.name, before.name),
-        author: changed(info.author, before.author),
-        kind: changed(info.kind, before.kind),
-        wordCount: changed(info.wordCount, before.wordCount),
-        latestChapterTitle: changed(
-          info.latestChapterTitle,
-          before.latestChapterTitle,
+    return transaction(() async {
+      await writeFields(
+        info,
+        BooksCompanion(
+          name: changed(info.name, before.name),
+          author: changed(info.author, before.author),
+          kind: changed(info.kind, before.kind),
+          wordCount: changed(info.wordCount, before.wordCount),
+          latestChapterTitle: changed(
+            info.latestChapterTitle,
+            before.latestChapterTitle,
+          ),
+          intro: changed(info.intro, before.intro),
+          coverUrl: changed(info.coverUrl, before.coverUrl),
+          tocUrl: changed(info.tocUrl, before.tocUrl),
+          variable: changed(info.variable, before.variable),
+          readConfig: configOf(info) == configOf(before)
+              ? const Value.absent()
+              : Value(info.readConfig),
         ),
-        intro: changed(info.intro, before.intro),
-        coverUrl: changed(info.coverUrl, before.coverUrl),
-        tocUrl: changed(info.tocUrl, before.tocUrl),
-        variable: changed(info.variable, before.variable),
-        readConfig: configOf(info) == configOf(before)
-            ? const Value.absent()
-            : Value(info.readConfig),
-      ),
-    );
+      );
+      await _moveMarks(before, info);
+    });
   }
 
   /// 存這本書自己的閱讀設定（替換規則、重新分段這類開關）。
@@ -224,23 +227,29 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
           customCoverLocalPath: Value(next.customCoverLocalPath),
         ),
       );
-      if (previous.recordName == next.recordName &&
-          previous.author == next.author) {
-        return;
-      }
-      await appDatabase.bookmarkDao.renameBook(
-        fromName: previous.recordName,
-        fromAuthor: previous.author,
-        toName: next.recordName,
-        toAuthor: next.author,
-      );
-      await appDatabase.highlightDao.renameBook(
-        fromName: previous.recordName,
-        fromAuthor: previous.author,
-        toName: next.recordName,
-        toAuthor: next.author,
-      );
+      await _moveMarks(previous, next);
     });
+  }
+
+  /// 書名（記錄用）或作者換了時，書籤與標註改掛到新身分；沒換就不動。
+  /// 要在寫書的同一個交易裡呼叫。
+  Future<void> _moveMarks(Book previous, Book next) async {
+    if (previous.recordName == next.recordName &&
+        previous.author == next.author) {
+      return;
+    }
+    await appDatabase.bookmarkDao.renameBook(
+      fromName: previous.recordName,
+      fromAuthor: previous.author,
+      toName: next.recordName,
+      toAuthor: next.author,
+    );
+    await appDatabase.highlightDao.renameBook(
+      fromName: previous.recordName,
+      fromAuthor: previous.author,
+      toName: next.recordName,
+      toAuthor: next.author,
+    );
   }
 
   Future<void> upsertAll(List<Book> bookList) async {
