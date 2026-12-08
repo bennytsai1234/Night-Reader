@@ -49,7 +49,7 @@
 //
 // FRAME_RECORD=<資料夾> 時每段量測順便存下每一幀的畫面（`frame_capture.dart`，
 // FRAME_RECORD_SCALE 是畫質，預設 2 倍邏輯像素），一段一個子資料夾：
-// `frames.rgba`、`meta.json`（每幀的成本、在不在動、這段的名稱）；
+// `frames.rgba`、`meta.json`（每幀的成本、在不在動、這段的名稱、手指在哪幾格按在哪裡）；
 // `tool/frame_budget_compare.sh` 的 FRAME_VIEW=1 用它做改前改後並排的頁面。
 // 要加 `--enable-vmservice`：讀像素要讓出真實時間，讀的時候透過 VM service
 // 暫停其他 isolate（資料庫），它們的進度才和不錄影時一樣。存畫面每幀多
@@ -67,6 +67,7 @@ import 'dart:math' as math;
 
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -340,6 +341,52 @@ Future<void> _withOthersPaused(Future<void> Function() body) async {
   }
 }
 
+/// FRAME_RECORD 時記下手指按下的位置，頁面在那幾格的畫面上畫圈，看得出按了
+/// 什麼。量測輔助在點下去那一下之前呼叫 [watchTaps]；那時按下的記在第 0 幀
+/// （點下去之後畫出的第一幀），量測中按下的（拖動這類一幀送一步的手勢）記在
+/// 那一幀。位置是畫面寬高的比例。
+final _pendingTaps = <Offset>[];
+List<Map<String, Object>>? _recordingTaps;
+var _tapFrame = 0;
+var _watchingTaps = false;
+
+/// 開始記手指按下的位置（[_pendingTaps]）；沒開 FRAME_RECORD 時什麼都不做。
+/// [recordFrames] 結束時停。
+void watchTaps() {
+  if (frameRecord == null || _watchingTaps) return;
+  _watchingTaps = true;
+  _pendingTaps.clear();
+  GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+}
+
+void _stopWatchingTaps() {
+  if (!_watchingTaps) return;
+  _watchingTaps = false;
+  GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
+}
+
+void _onPointer(PointerEvent event) {
+  if (event is! PointerDownEvent) return;
+  final view = WidgetsBinding.instance.platformDispatcher.implicitView!;
+  final size = view.physicalSize / view.devicePixelRatio;
+  final at = Offset(
+    event.position.dx / size.width,
+    event.position.dy / size.height,
+  );
+  final taps = _recordingTaps;
+  if (taps == null) {
+    _pendingTaps.add(at);
+  } else {
+    taps.add(_tapAt(_tapFrame, at));
+  }
+}
+
+Map<String, Object> _tapAt(int frame, Offset at) => {
+  'frame': frame,
+  'x': (at.dx * 1000).round() / 1000,
+  'y': (at.dy * 1000).round() / 1000,
+};
+
 /// 逐格錄影與 FRAME_RECORD 的 `meta.json` 共用的每幀量測（毫秒取一位小數）。
 Map<String, Object> frameMeta(List<FrameCost> costs) {
   double ms(int micros) => (micros / 100).round() / 10;
@@ -382,6 +429,9 @@ class _Recording {
   /// [describeFrames] 給的名稱；一段錄影被切成幾段摘要時用「、」接起來。
   String? label;
 
+  /// 手指按下的幀與位置（[watchTaps]）。
+  List<Map<String, Object>> taps = const [];
+
   /// 點下去那一下（量測輔助補在最前面、第 -1 幀）主執行緒花的時間；
   /// 直接逐幀量、沒有點的段落是 null。
   int? tapMicros;
@@ -398,6 +448,7 @@ class _Recording {
             'frameMs': frameMs,
             'phases': [for (final cost in costs) cost.note ?? ''],
             if (tapMicros case final tap?) 'tapMs': (tap / 100).round() / 10,
+            if (taps.isNotEmpty) 'taps': taps,
             ...frameMeta(costs),
           }),
         );
@@ -828,6 +879,11 @@ Future<List<FrameCost>> recordFrames(
           // 這裡的頁面不逐格比像素，直接照存的大小畫；逐格錄影的儀表板要比。
           direct: true,
         );
+  if (capture != null) {
+    watchTaps();
+    _recordingTaps = [for (final at in _pendingTaps) _tapAt(0, at)];
+    _pendingTaps.clear();
+  }
   try {
     final costs = await SyncIoGuard.run(
       (guard) => _recordFrames(
@@ -836,7 +892,12 @@ Future<List<FrameCost>> recordFrames(
         until: until,
         note: note,
         visuallyStill: visuallyStill,
-        onFrame: onFrame,
+        onFrame: capture == null
+            ? onFrame
+            : (frame) async {
+                _tapFrame = frame;
+                if (onFrame != null) await onFrame(frame);
+              },
         afterFrame: capture == null
             ? afterFrame
             : (frame) async {
@@ -856,7 +917,8 @@ Future<List<FrameCost>> recordFrames(
         tester.testDescription,
         frameDuration.inMicroseconds / 1000,
         costs,
-      )..write();
+      )..taps = _recordingTaps ?? const [];
+      recording.write();
       for (final cost in costs) {
         _recordings[cost] = recording;
       }
@@ -864,6 +926,8 @@ Future<List<FrameCost>> recordFrames(
     return costs;
   } finally {
     capture?.close();
+    _recordingTaps = null;
+    _stopWatchingTaps();
   }
 }
 

@@ -5,8 +5,6 @@
 @Tags(['frame_budget'])
 library;
 
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
@@ -14,6 +12,7 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
+import 'package:night_reader/features/source_manager/widgets/select_action_bar.dart';
 import 'package:night_reader/features/source_manager/widgets/source_item_tile.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -96,58 +95,78 @@ void main() {
       expect(provider.totalSourceCount, _sourceCount);
       final firstUrl = provider.sources.first.bookSourceUrl;
 
+      // 每一段都按畫面上的按鈕，跟讀者一樣：點下去那一下算進按鈕本身的處理，
+      // 錄影也看得到按在哪裡。叫出選單（長按、「⋯」、子選單）不量，量的是
+      // 點選單裡那一項。
+      Future<void> openMenus(Finder button, [String? submenu]) async {
+        await tester.tap(button);
+        await rest(tester);
+        if (submenu != null) {
+          await tester.tap(find.text(submenu).last);
+          await rest(tester);
+        }
+      }
+
+      await tester.longPress(find.byType(SourceItemTile).first);
+      await rest(tester);
       await measureActivity(
         tester,
         '$round 勾第一個進入選取',
-        action: () => provider.toggleSelect(firstUrl),
+        action: () => tester.tap(find.text('選取').last),
         tailFrames: 40,
       );
       expect(provider.selectedUrls, {firstUrl});
       await measureActivity(
         tester,
         '$round 全選',
-        action: provider.selectAll,
+        action: () => tester.tap(find.text('全選').first),
         tailFrames: 20,
       );
       expect(provider.selectedUrls.length, _sourceCount);
-      await measureActivity(
-        tester,
-        '$round 批次停用',
-        action: () => unawaited(provider.batchSetEnabled(false)),
-        until: () => !provider.isMutationBusy,
-        tailFrames: 30,
-      );
-      expect(provider.allSources.every((source) => !source.enabled), isTrue);
-      await measureActivity(
-        tester,
-        '$round 批次啟用',
-        action: () => unawaited(provider.batchSetEnabled(true)),
-        until: () => !provider.isMutationBusy,
-        tailFrames: 30,
-      );
-      expect(provider.allSources.every((source) => source.enabled), isTrue);
+      for (final (label, item, enabled) in [
+        ('批次停用', '停用選中', false),
+        ('批次啟用', '啟用選中', true),
+      ]) {
+        await openMenus(
+          find.descendant(
+            of: find.byType(SelectActionBar),
+            matching: find.byIcon(Icons.more_horiz_rounded),
+          ),
+          '啟用與停用',
+        );
+        await measureActivity(
+          tester,
+          '$round $label',
+          action: () => tester.tap(find.text(item).last),
+          until: () => !provider.isMutationBusy,
+          tailFrames: 30,
+        );
+        expect(
+          provider.allSources.every((source) => source.enabled == enabled),
+          isTrue,
+        );
+        await rest(tester);
+      }
       await measureActivity(
         tester,
         '$round 取消選取退出',
-        action: provider.clearSelection,
+        action: () => tester.tap(find.text('完成').last),
         tailFrames: 40,
       );
       expect(provider.selectedUrls, isEmpty);
+      await rest(tester);
 
-      await measureActivity(
-        tester,
-        '$round 按域名分組',
-        action: provider.toggleGroupByDomain,
-        tailFrames: 30,
-      );
-      expect(provider.groupByDomain, isTrue);
-      await measureActivity(
-        tester,
-        '$round 取消按域名分組',
-        action: provider.toggleGroupByDomain,
-        tailFrames: 30,
-      );
-      expect(provider.groupByDomain, isFalse);
+      for (final (label, grouped) in [('按域名分組', true), ('取消按域名分組', false)]) {
+        await openMenus(find.byTooltip('更多操作').last, '排序方式');
+        await measureActivity(
+          tester,
+          '$round $label',
+          action: () => tester.tap(find.text('按域名分組').last),
+          tailFrames: 30,
+        );
+        expect(provider.groupByDomain, grouped);
+        await rest(tester);
+      }
 
       for (final typed in ['書', '書源', '書源 ', '書源 1', '書源 12']) {
         await measureActivity(
@@ -175,7 +194,7 @@ void main() {
       await measureNavigation(
         tester,
         '$round 書源管理返回',
-        action: () => goBack(tester),
+        action: () => tester.tap(find.byTooltip('返回').last),
         settled: () => find.text('打開書源管理').evaluate().isNotEmpty,
       );
       await tester.pumpWidget(const SizedBox.shrink());

@@ -28,6 +28,7 @@
 # - FRAME_ATTRIBUTE=1 照樣傳下去，但歸因本身會讓數字變大，只拿來找是誰，不拿來比前後。
 # - FRAME_GC=1、FRAME_CPU=1 照樣傳下去，並替 flutter test 加上它們要的 --enable-vmservice。
 # - FRAME_SIZE 等其他環境變數照樣傳給測試。
+# - FRAME_BASE_TESTS=head 時改前也用目前的 test/support/ 與這幾個測試檔（見下面）。
 # - FRAME_VIEW=1 時量完再各錄一次影（FRAME_RECORD，`test/support/frame_budget.dart`），
 #   做成改前改後並排的頁面 `view.html`（`tool/frame_viewer/compare.py`）放在最後印出的資料夾，
 #   交給 html_preview、html_render 放進對話。錄影每幀多 0.3–0.5ms，表上的數字照不錄影那次
@@ -271,6 +272,15 @@ done
 echo "$owner" > "$lock/owner"
 
 git worktree add --detach -q "$base" "$base_commit"
+# FRAME_BASE_TESTS=head：改前也跑目前的量測程式與這幾個測試檔，兩邊做的操作一模一樣
+# （只改了測試、或測試改成真的按按鈕時用）。改前的 App 沒有測試要按的東西時會失敗。
+if [ "${FRAME_BASE_TESTS:-}" = head ]; then
+  cp -R test/support/. "$base/test/support/"
+  for f in "${files[@]}"; do
+    mkdir -p "$base/$(dirname "$f")"
+    cp "$f" "$base/$f"
+  done
+fi
 # 新 worktree 的 sqlite3 原生函式庫照 AGENTS.md「環境」的做法沿用這裡的快取，不重新下載。
 if [ -d .dart_tool/hooks_runner/shared/sqlite3 ]; then
   mkdir -p "$base/.dart_tool/hooks_runner/shared"
