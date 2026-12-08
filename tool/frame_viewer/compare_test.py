@@ -50,6 +50,23 @@ class PairTest(unittest.TestCase):
             self.assertEqual(compare.segments(root), [])
 
 
+class BudgetTest(unittest.TestCase):
+    def test_drops_videos_with_least_change_first(self):
+        scenes = [{'label': name, 'video': 'x' * size} for name, size in
+                  (('沒變', 10), ('重建少一半', 10), ('幀數多', 10))]
+        table = {'rows': [
+            ['沒變', '3 → 3', '', '', '5／5 → 5／5'],
+            ['重建少一半', '3 → 3', '', '', '900／800 → 500／400'],
+            ['幀數多', '0 → 9', '', '', '5／5 → 5／5'],
+        ]}
+        budget, compare.PAGE_BUDGET = compare.PAGE_BUDGET, 20
+        try:
+            compare.drop_videos(scenes, table)
+        finally:
+            compare.PAGE_BUDGET = budget
+        self.assertEqual([s['label'] for s in scenes if s['video']], ['重建少一半', '幀數多'])
+
+
 class SummaryTest(unittest.TestCase):
     def test_markdown_table_and_notes(self):
         with tempfile.TemporaryDirectory() as root:

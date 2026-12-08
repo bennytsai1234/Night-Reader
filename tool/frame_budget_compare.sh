@@ -34,7 +34,7 @@
 #   （兩次都開 --enable-vmservice）；資料庫結果早一幀晚一幀就走不同路的情境，錄影和量測可能
 #   一次有動畫、一次沒有，頁面會標出來；
 #   原始畫面（一段約 0.3–1GB）放在 FRAME_VIEW_DIR（沒設時 Windows 有 D 槽用 D:/nr-motion，
-#   其餘用輸出資料夾），做完頁面就刪。改前還沒有錄影開關時，錄影那次借用目前的量測工具。
+#   其餘用輸出資料夾），做完頁面就刪；FRAME_VIEW_KEEP=1 時留著，改頁面時直接拿來重做。改前還沒有錄影開關時，錄影那次借用目前的量測工具。
 # - 兩邊的完整輸出（base.log、head.log；FRAME_REPEAT 時第 2 次起是 base-2.log、head-2.log…）
 #   留在最後印出的資料夾，看每一幀的細節用；看完刪掉。
 #
@@ -360,7 +360,11 @@ view() {
     fi
   done
   "$py" "$root/tool/frame_viewer/compare.py" "$rec/base" "$rec/head" "$out/view.html" "$out/summary.md" >&2
-  rm -rf "$rec"
+  if [ "${FRAME_VIEW_KEEP:-}" = 1 ]; then
+    echo "原始錄影留著（FRAME_VIEW_KEEP=1，看完刪掉）：$rec" >&2
+  else
+    rm -rf "$rec"
+  fi
   local page=$out/view.html
   command -v cygpath >/dev/null 2>&1 && page=$(cygpath -w "$page")
   echo "並排頁：$page" >&2

@@ -8,7 +8,7 @@
 本機的影片檔，只認頁面裡的內容。只有一邊有的那段照樣放，另一邊留白。
 
 頁面一次放一段：上面是並排影片、判定與兩邊每幀主執行緒時間、重建數的時間軸，下面是
-每個情境一列的對照表，點一列換成那一段。判定與表上的數字照不錄影那次（對照表，給了
+每個情境一列的對照表，點一列換成那一段。時間軸與影片上可以按住拖。判定與表上的數字照不錄影那次（對照表，給了
 才有）；沒有對照表的段落照錄影那次算，存畫面每幀多 0.3–0.5ms，頁面上標明。播放預設「每次刷新一格」：螢幕每刷新
 一次換下一格，每一格都看得到；螢幕比錄影慢（100Hz 對 120Hz）時看起來比原速慢，頁面
 寫出實際刷新率、放慢成幾倍與漏了幾格。
@@ -16,6 +16,7 @@
 需要 ffmpeg。
 """
 import base64
+import math
 import json
 import os
 import subprocess
@@ -82,8 +83,9 @@ def encode(left, right, out):
         labels.append(f'[v{i}]')
     graph = ';'.join(filters) + f';{"".join(labels)}hstack=inputs=2,format=yuv420p[out]'
     args += ['-filter_complex', graph, '-map', '[out]', '-frames:v', str(count), '-r', f'{fps}',
+             # 每 4 格一張完整畫面（-g 4）：拖到哪一格最多多解 3 格，畫質不變；每格都完整時整頁大 8 倍。
              '-c:v', 'libx264', '-preset', 'medium', '-crf', '16', '-tune', 'animation',
-             '-g', '30', '-bf', '0', '-movflags', '+faststart', out]
+             '-g', '4', '-bf', '0', '-movflags', '+faststart', out]
     subprocess.run(args, check=True)
     return count, fps
 
@@ -118,6 +120,47 @@ def parse_summary(path):
     return {'notes': notes, 'header': rows[0], 'rows': rows[1:]}
 
 
+# T3 的 html_preview、html_render 一頁最多 25MiB；留 1MiB 給版型與量測資料。
+PAGE_BUDGET = 24 * 1024 * 1024
+
+
+def _number(text):
+    try:
+        return float(text)
+    except ValueError:
+        return None
+
+
+def priority(scene, rows):
+    """越大越先放影片：改前改後的單幀最多重建差越多、超過上限的幀數差越多越前面。"""
+    row = rows.get(scene['label'])
+    if not row:
+        return 0
+    score = 0
+    for column, weight in ((4, 100), (1, 1)):
+        if column >= len(row):
+            continue
+        before, _, after = row[column].partition(' → ')
+        before, after = (_number(v.split('／')[-1]) for v in (before, after))
+        if before is not None and after is not None:
+            score += weight * abs(math.log((after + 1) / (before + 1)))
+    return score
+
+
+def drop_videos(scenes, table):
+    """整頁超過 [PAGE_BUDGET] 時，照 [priority] 由低到高拿掉影片（數字與時間軸照留）。
+
+    不降畫質：拿掉的段落要看時，只錄那幾段再做一頁。
+    """
+    rows = {row[0]: row for row in (table or {}).get('rows', [])}
+    total = sum(len(s['video']) for s in scenes)
+    for scene in sorted(scenes, key=lambda s: priority(s, rows)):
+        if total <= PAGE_BUDGET:
+            break
+        total -= len(scene['video'])
+        scene['video'] = None
+
+
 def main():
     if len(sys.argv) < 4:
         print(__doc__)
@@ -128,6 +171,7 @@ def main():
     if not pairs:
         print('兩邊都沒有錄影', file=sys.stderr)
         sys.exit(1)
+    table = parse_summary(summary)
     scenes = []
     with tempfile.TemporaryDirectory() as tmp:
         for n, (key, left, right) in enumerate(pairs):
@@ -135,17 +179,20 @@ def main():
             count, fps = encode(left, right, video)
             with open(video, 'rb') as f:
                 data = base64.b64encode(f.read()).decode()
-            size = os.path.getsize(video)
-            print(f'{key[0]}／{key[1]}：{count} 格，影片 {size / 1e6:.1f}MB', file=sys.stderr)
             scenes.append({
                 'test': key[0], 'label': key[1] + (f'（第 {key[2]} 次）' if key[2] > 1 else ''),
                 'count': count, 'fps': fps, 'video': 'data:video/mp4;base64,' + data,
                 'base': side_data(left), 'head': side_data(right),
             })
+    drop_videos(scenes, table)
+    for scene in scenes:
+        size = len(scene['video'] or '') * 3 / 4 / 1e6
+        print(f"{scene['test']}／{scene['label']}：{scene['count']} 格，"
+              + (f'影片 {size:.1f}MB' if scene['video'] else '沒放影片（頁面大小上限）'), file=sys.stderr)
     with open(TEMPLATE, encoding='utf-8') as f:
         page = f.read()
     page = page.replace('/*SCENES*/[]', json.dumps(scenes, ensure_ascii=False))
-    page = page.replace('/*SUMMARY*/null', json.dumps(parse_summary(summary), ensure_ascii=False))
+    page = page.replace('/*SUMMARY*/null', json.dumps(table, ensure_ascii=False))
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         f.write(page)
     print(f'頁面：{out}（{os.path.getsize(out) / 1e6:.1f}MB）', file=sys.stderr)

@@ -15,8 +15,11 @@ body { margin: 0; font-size: 13px; line-height: 1.5; }
 .bad { background: var(--destructive-surface); }
 .heads { display: grid; grid-template-columns: 1fr 1fr; text-align: center; color: var(--muted-foreground); font-size: 12px; }
 .vwrap { overflow-x: auto; border-radius: 6px; }
-.vwrap video { display: block; width: 100%; background: #000; }
+.vwrap video { display: block; width: 100%; background: #000; cursor: ew-resize; }
 .vwrap.zoom video { width: auto; max-width: none; }
+.vwrap .novideo { display: none; padding: 40px 16px; text-align: center; color: var(--muted-foreground); background: var(--secondary); border-radius: 6px; }
+.vwrap.none video { display: none; }
+.vwrap.none .novideo { display: block; }
 .ctl { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 8px 0 6px; }
 .ctl button, .ctl select { font: inherit; font-size: 12px; color: var(--foreground); background: var(--secondary); border: 0; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
 .ctl button.on { background: var(--primary); color: var(--primary-foreground); }
@@ -41,7 +44,7 @@ p.note { margin: 2px 0 6px; color: var(--muted-foreground); font-size: 12px; }
   <h4 id="title"></h4>
   <div class="verdict" id="verdict"></div>
   <div class="heads"><span>改前</span><span>改後</span></div>
-  <div class="vwrap"><video muted playsinline preload="auto"></video></div>
+  <div class="vwrap"><video muted playsinline preload="auto"></video><div class="novideo">這段沒放影片：整頁超過 T3 的 25MB 上限，先放了改前改後差最多的段落。要看這段，只錄這段再做一頁；數字與時間軸照常。</div></div>
   <div class="ctl">
     <button data-act="play">播放</button>
     <button data-act="prev">◀ 上一格</button>
@@ -57,7 +60,7 @@ p.note { margin: 2px 0 6px; color: var(--muted-foreground); font-size: 12px; }
   <canvas class="tl"></canvas>
   <div class="info"><div data-side="base"></div><div data-side="head"></div></div>
   <div class="phases"></div>
-  <div class="legend">時間軸每格一根柱子：高度是主執行緒時間（排版切片照實算）；藍色是畫面在動、紅色是在動時超過上限（虛線）、淡灰是畫面靜止（預留停頓，可以重）。柱子下的色條是這格在哪一段，再下一排是這格重建了幾個元件（在動時上百個標紅）。點時間軸跳到那一格；鍵盤 ← → 逐格、空白鍵播放。</div>
+  <div class="legend">時間軸每格一根柱子：高度是主執行緒時間（排版切片照實算）；藍色是畫面在動、紅色是在動時超過上限（虛線）、淡灰是畫面靜止（預留停頓，可以重）。柱子下的色條是這格在哪一段，再下一排是這格重建了幾個元件（在動時上百個標紅）。在時間軸或影片上按住左右拖可以來回看；鍵盤 ← → 逐格、空白鍵播放。</div>
 </div>
 <div class="card"><div id="notes"></div><table id="table"></table></div>
 <script>
@@ -121,7 +124,7 @@ const sceneByLabel = new Map(SCENES.map((s, i) => [s.label, i]));
     const i = sceneByLabel.get(label);
     const v = verdictOf(i === undefined ? { label } : SCENES[i]);
     const cell = (pair, unit) => `<td class="num ${tone(pair)}">${esc(pair[0])} → ${esc(pair[1])}${unit}</td>`;
-    return `<tr ${i === undefined ? '' : `data-scene="${i}"`}><td>${esc(label)}${i === undefined ? ' <span class="muted">（沒錄到）</span>' : ''}${v.measured ? '' : ' <span class="muted">＊錄影那次</span>'}${v.split?.length ? ' <span class="over">⚠ 每次跑走法不同</span>' : ''}</td>`
+    return `<tr ${i === undefined ? '' : `data-scene="${i}"`}><td>${esc(label)}${i === undefined ? ' <span class="muted">（沒錄到）</span>' : ''}${v.measured ? '' : ' <span class="muted">＊錄影那次</span>'}${v.split?.length ? ' <span class="over">⚠ 每次跑走法不同</span>' : ''}${i !== undefined && !SCENES[i].video ? ' <span class="muted">（沒放影片）</span>' : ''}</td>`
       + cell(v.over, ' 幀') + cell(v.peak, ' ms') + cell(v.rebuilt, ' 個') + '</tr>';
   });
   const t = document.getElementById('table');
@@ -168,16 +171,30 @@ function select(n) {
   player.querySelector('.phases').innerHTML = [...phaseColor].map(([p, c]) => `<span class="ph"><i style="background:${c}"></i>${esc(p)}</span>`).join('');
   shown = skipped = 0;
   frame = 0;
-  video.src = scene.video;
+  seeking = false;
+  wanted = -1;
+  player.querySelector('.vwrap').classList.toggle('none', !scene.video);
+  if (scene.video) video.src = scene.video; else video.removeAttribute('src');
   video.addEventListener('loadeddata', () => seek(0), { once: true });
   draw();
   status();
 }
+// 跳到某一格。上一次跳轉還沒畫出來時只記下目標，畫出來再跳最新的那一格：
+// 拖動時不排一長串跳轉，畫面跟著手。
+let seeking = false, wanted = -1;
 function seek(i) {
   frame = Math.max(0, Math.min(scene.count - 1, i));
-  video.currentTime = (frame + 0.5) / scene.fps;
   draw();
+  if (!scene.video) return;
+  if (seeking) { wanted = frame; return; }
+  seeking = true;
+  wanted = -1;
+  video.currentTime = (frame + 0.5) / scene.fps;
 }
+video.addEventListener('seeked', () => {
+  seeking = false;
+  if (wanted >= 0 && wanted !== Math.floor(video.currentTime * scene.fps)) seek(wanted);
+});
 function onFrame(_, meta) {
   const i = Math.min(scene.count - 1, Math.round(meta.mediaTime * scene.fps));
   if (lastShown >= 0 && i > lastShown + 1) skipped += i - lastShown - 1;
@@ -206,7 +223,7 @@ function setPlaying(on) {
 video.addEventListener('ended', () => { playing = false; playBtn.textContent = '播放'; playBtn.classList.remove('on'); status(); });
 player.querySelector('.ctl').addEventListener('click', (e) => {
   const act = e.target.dataset?.act;
-  if (act === 'play') setPlaying(!playing);
+  if (act === 'play' && scene?.video) setPlaying(!playing);
   if (act === 'prev') { if (playing) setPlaying(false); seek(frame - 1); }
   if (act === 'next') { if (playing) setPlaying(false); seek(frame + 1); }
   if (act === 'zoom') e.target.classList.toggle('on', player.querySelector('.vwrap').classList.toggle('zoom'));
@@ -216,7 +233,7 @@ document.addEventListener('keydown', (e) => {
   if (!scene || e.target.tagName === 'SELECT') return;
   if (e.key === 'ArrowLeft') { if (playing) setPlaying(false); seek(frame - 1); e.preventDefault(); }
   if (e.key === 'ArrowRight') { if (playing) setPlaying(false); seek(frame + 1); e.preventDefault(); }
-  if (e.key === ' ') { setPlaying(!playing); e.preventDefault(); }
+  if (e.key === ' ' && scene.video) { setPlaying(!playing); e.preventDefault(); }
 });
 
 // ---- 時間軸：兩邊各一列柱子＋階段色條＋重建數。
@@ -272,11 +289,31 @@ function draw() {
       + `<span class="${over ? 'over' : ''}">${ms.toFixed(1)}ms${side.moving[i] ? (over ? '，在動、超過上限' : '，在動') : '，靜止'}</span>　重建 ${side.rebuilt[i]} 個`;
   }
 }
-canvas.addEventListener('click', (e) => {
+// 按住拖：時間軸照游標位置跳到那一格；影片上左右拖，每拖過一支手機的寬度走完整段。
+function dragTo(el, onMove) {
+  el.addEventListener('pointerdown', (e) => {
+    if (!scene || e.button !== 0) return;
+    if (playing) setPlaying(false);
+    el.setPointerCapture(e.pointerId);
+    const start = { x: e.clientX, frame };
+    onMove(e, start);
+    const move = (ev) => onMove(ev, start);
+    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    e.preventDefault();
+  });
+}
+dragTo(canvas, (e) => {
   const rect = canvas.getBoundingClientRect();
-  if (playing) setPlaying(false);
   seek(Math.floor((e.clientX - rect.left - LEFT) / ((rect.width - LEFT) / scene.count)));
 });
+dragTo(video, (e, start) => {
+  const perFrame = video.clientWidth / 2 / scene.count;
+  seek(start.frame + Math.round((e.clientX - start.x) / perFrame));
+});
+canvas.style.touchAction = video.style.touchAction = 'none';
 new ResizeObserver(draw).observe(canvas);
 
 // ---- 螢幕實際刷新率：量 requestAnimationFrame 的間隔取中位數。
@@ -300,7 +337,7 @@ new ResizeObserver(draw).observe(canvas);
 // 預設播單幀最多重建差最多的段落（和機器快慢無關），都一樣時播超過上限的幀數差最多的；
 // 錄影和量測走法不同的段落排在後面。
 function gap([a, b]) { const x = parseFloat(a), y = parseFloat(b); return isNaN(x) || isNaN(y) ? 0 : Math.abs(Math.log((y + 1) / (x + 1))); }
-const ranked = SCENES.map((s, i) => { const v = verdictOf(s); return [(v.split?.length ? 0 : 1000) + gap(v.rebuilt) * 100 + gap(v.over), i]; }).sort((a, b) => b[0] - a[0]);
+const ranked = SCENES.map((s, i) => { const v = verdictOf(s); return [(s.video ? 10000 : 0) + (v.split?.length ? 0 : 1000) + gap(v.rebuilt) * 100 + gap(v.over), i]; }).sort((a, b) => b[0] - a[0]);
 if (SCENES.length) select(ranked[0][1]);
 </script>
 </body></html>
