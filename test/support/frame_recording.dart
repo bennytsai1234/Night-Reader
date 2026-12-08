@@ -34,13 +34,11 @@
 // 上限的格子要不要修，照 `test/frame_budget/` 的數字。
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
-import 'package:flutter/rendering.dart';
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'frame_budget.dart';
+import 'frame_capture.dart';
 
 /// 逐格錄影的輸出資料夾（系統暫存區，不在 repo 裡）。
 final Directory frameRecordingDir = Directory(
@@ -63,13 +61,11 @@ Future<void> recordAnimation(
   Duration frameDuration = const Duration(microseconds: 8333),
   double scale = 1,
 }) async {
-  final dir = Directory(
-    '${frameRecordingDir.path}${Platform.pathSeparator}$name',
-  )..createSync(recursive: true);
-  final raw = File('${dir.path}${Platform.pathSeparator}frames.rgba')
-      .openSync(mode: FileMode.write);
+  final capture = FrameCapture(
+    Directory('${frameRecordingDir.path}${Platform.pathSeparator}$name'),
+    scale: scale,
+  );
   final phases = <String>[];
-  var width = 0, height = 0;
   try {
     final costs = await recordFrames(
       tester,
@@ -80,67 +76,21 @@ Future<void> recordAnimation(
       frameDuration: frameDuration,
       afterFrame: (_) async {
         phases.add(phase());
-        var box = tester.renderObject(find.byType(View).first);
-        while (!box.isRepaintBoundary) {
-          box = box.parent!;
-        }
-        final layer = box.debugLayer! as OffsetLayer;
-        // 根節點的範圍是實體像素：先照實體像素畫，再縮成手機的邏輯尺寸。
-        // 直接用縮小的比例畫，定格換場那種貼上去的圖（照裝置像素比拍的）會
-        // 被縮小，直接畫的文字與形狀卻是照小尺寸重畫，兩者邊緣不一樣：換上
-        // 圖、換回真畫面的那一格整片都在變，畫面其實沒動。
-        final ratio = scale / tester.view.devicePixelRatio;
-        await tester.runAsync(() async {
-          final full = await layer.toImage(box.paintBounds);
-          final w = (full.width * ratio).round();
-          final h = (full.height * ratio).round();
-          final recorder = ui.PictureRecorder();
-          Canvas(recorder).drawImageRect(
-            full,
-            Offset.zero & Size(full.width.toDouble(), full.height.toDouble()),
-            Offset.zero & Size(w.toDouble(), h.toDouble()),
-            Paint()..filterQuality = FilterQuality.medium,
-          );
-          final picture = recorder.endRecording();
-          final image = await picture.toImage(w, h);
-          picture.dispose();
-          full.dispose();
-          final bytes = await image.toByteData(
-            format: ui.ImageByteFormat.rawRgba,
-          );
-          width = image.width;
-          height = image.height;
-          image.dispose();
-          raw.writeFromSync(bytes!.buffer.asUint8List());
-        });
+        await capture.capture(tester);
       },
     );
-    File('${dir.path}${Platform.pathSeparator}meta.json').writeAsStringSync(
-      jsonEncode({
-        'width': width,
-        'height': height,
-        'frameMs': frameDuration.inMicroseconds / 1000,
-        'phases': phases,
-        'costs': [for (final cost in costs) (cost.total / 100).round() / 10],
-        'slice': [
-          for (final cost in costs) (cost.sliceMicros / 100).round() / 10,
-        ],
-        // 畫面在變的幀（ADR 0037，`frame_budget.dart` 照圖層判斷），頁面只在
-        // 這些幀標出掉幀。
-        'moving': [for (final cost in costs) cost.moving],
-        // 每格重建了幾個元件；舊的錄影沒有這個欄位，頁面不畫那一排。
-        'rebuilt': [for (final cost in costs) cost.rebuilt],
-        if (frameGc) ...{
-          'gcNew': [
-            for (final cost in costs) (cost.scavengeMicros / 100).round() / 10,
-          ],
-          'gcOld': [
-            for (final cost in costs) (cost.oldGcMicros / 100).round() / 10,
-          ],
-        },
-      }),
-    );
+    await capture.flush(tester);
+    File('${capture.dir.path}${Platform.pathSeparator}meta.json')
+        .writeAsStringSync(
+          jsonEncode({
+            'width': capture.width,
+            'height': capture.height,
+            'frameMs': frameDuration.inMicroseconds / 1000,
+            'phases': phases,
+            ...frameMeta(costs),
+          }),
+        );
   } finally {
-    raw.closeSync();
+    capture.close();
   }
 }

@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<!-- 改前改後並排頁的版型，tool/frame_viewer/compare.py 填入資料。外觀照公司網站的介面規範（cota-ui）：
+     淺色、白卡片不加陰影、字最小 16、數字等寬、按鈕有框有圖示。 -->
+<style>
+:root {
+  --bg: #eef1f6; --card: #fff; --soft: #f8fafc; --text: #0f172a; --text2: #475569; --line: #e2e8f0; --ctl: #8592a6;
+  --primary: #2563eb; --primary-hover: #1d4ed8; --row-sel: #eff6ff;
+  --ok-bg: #dcfce7; --ok: #15803d; --warn-bg: #fef3c7; --warn: #92400e; --bad-bg: #fee2e2; --bad: #b91c1c; --up: #dc2626;
+  --mono: "Cascadia Mono", Consolas, monospace;
+}
+* { box-sizing: border-box; }
+html { color-scheme: light; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/24px "Segoe UI", "Microsoft JhengHei", sans-serif; }
+.num { font-family: var(--mono); }
+svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.topbar { height: 57px; background: var(--card); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; padding: 0 24px; }
+.topbar .name { font-size: 20px; line-height: 28px; font-weight: 700; }
+.sp { flex: 1; }
+.pill { height: 32px; border-radius: 16px; border: 1px solid var(--ctl); background: var(--card); padding: 0 14px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+main { padding: 24px; display: flex; flex-direction: column; gap: 16px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
+.card-head { min-height: 57px; padding: 14px 24px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.card-head h2 { margin: 0; font-size: 20px; line-height: 28px; font-weight: 700; }
+.card-head .sub { color: var(--text2); }
+.card-body { padding: 16px 24px 24px; }
+.tag { height: 24px; border-radius: 6px; padding: 0 8px; display: inline-flex; align-items: center; gap: 6px; line-height: 20px; white-space: nowrap; vertical-align: 1px; }
+.tag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.tag.bad { background: var(--bad-bg); color: var(--bad); }
+.tag.ok { background: var(--ok-bg); color: var(--ok); }
+.tag.warn { background: var(--warn-bg); color: var(--warn); }
+.tag.idle { background: var(--bg); color: var(--text2); }
+/* 三格數字：大字是改後，小字是改前。 */
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(176px, 1fr)); gap: 16px; margin-bottom: 16px; }
+.stat { border: 1px solid var(--line); border-radius: 14px; padding: 12px 16px; }
+.stat .k { display: flex; justify-content: space-between; align-items: center; gap: 8px; color: var(--text2); }
+.stat .v { font: 700 36px/44px var(--mono); margin-top: 4px; white-space: nowrap; }
+.stat .v small { font: 400 16px/24px "Segoe UI", "Microsoft JhengHei", sans-serif; color: var(--text2); margin-left: 4px; }
+.stat .was { color: var(--text2); }
+/* 兩支手機並排最寬 480（一支 240），按「原尺寸」才照錄下來的大小。 */
+.cap, .heads, .vwrap { max-width: 480px; margin-left: auto; margin-right: auto; }
+#player.zoom .cap, #player.zoom .heads, #player.zoom .vwrap { max-width: none; }
+/* 這段做了什麼：錄影裡看不到鍵盤與手指，寫在影片上方。 */
+.cap { display: flex; gap: 8px; align-items: center; padding: 6px 12px; margin-bottom: 8px; border-radius: 10px; background: var(--row-sel); color: var(--primary-hover); font-weight: 700; }
+.cap .k { color: var(--text2); font-weight: 400; }
+.heads { display: grid; grid-template-columns: 1fr 1fr; text-align: center; font-weight: 700; margin-bottom: 8px; }
+.vwrap { overflow-x: auto; border-radius: 10px; background: #000; }
+.vbox { position: relative; }
+#player.zoom .vbox { width: max-content; }
+.vwrap video { display: block; width: 100%; cursor: ew-resize; }
+#player.zoom .vwrap video { width: auto; max-width: none; }
+/* 手指按下的位置：兩支手機同一個位置一個藍圈，按下後慢慢淡掉。 */
+#taps { position: absolute; inset: 0; pointer-events: none; }
+.tap { position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px; border-radius: 50%; background: rgba(37, 99, 235, .35); border: 2px solid var(--primary); box-shadow: 0 0 0 6px rgba(37, 99, 235, .15); pointer-events: none; }
+.vwrap .novideo { display: none; }
+.vwrap.none { background: var(--soft); border: 1px solid var(--line); }
+.vwrap.none .vbox { display: none; }
+.vwrap.none .novideo { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 48px 24px; color: var(--text2); }
+.vwrap .novideo svg.i { width: 24px; height: 24px; }
+.ctl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 16px 0; }
+.btn { height: 36px; min-width: 96px; border-radius: 6px; border: 1px solid var(--ctl); background: var(--card); color: var(--text); font: inherit; font-size: 18px; padding: 0 14px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
+.btn:hover { background: var(--soft); }
+.btn:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.btn.sq { min-width: 36px; width: 36px; padding: 0; }
+.btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+.btn.primary:hover { background: var(--primary-hover); }
+.btn.primary:focus-visible { outline-color: #fff; outline-offset: -4px; }
+.btn.on { background: var(--row-sel); border-color: var(--primary); color: var(--primary); }
+.btn svg, .seg button * { pointer-events: none; }
+.seg { display: inline-flex; background: var(--bg); border-radius: 6px; padding: 2px; gap: 2px; }
+.seg button { height: 32px; border: 1px solid transparent; border-radius: 4px; background: none; font: inherit; padding: 0 12px; color: var(--text2); cursor: pointer; }
+.seg button.on { background: var(--card); border-color: var(--ctl); color: var(--text); font-weight: 700; }
+.seg button:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.status { color: var(--text2); white-space: nowrap; }
+canvas.tl { display: block; width: 100%; cursor: pointer; }
+.legend { display: flex; gap: 8px 16px; flex-wrap: wrap; color: var(--text2); margin-top: 8px; }
+.legend i { display: inline-block; width: 12px; height: 12px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.legend .tapmark { color: var(--primary); margin-right: 6px; }
+.legend i.dash { width: 14px; height: 0; border-top: 2px dashed var(--up); border-radius: 0; vertical-align: 4px; }
+.info { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 12px; }
+.info .over { color: var(--bad); }
+.cause { border-top: 1px solid var(--line); padding: 12px 0; }
+.cause:first-child { border-top: 0; padding-top: 0; }
+.cause:last-child { padding-bottom: 0; }
+.cause .t { display: flex; gap: 8px; align-items: center; }
+.cause .t b { flex: 1; }
+.cause .t .num { color: var(--text2); white-space: nowrap; }
+.cause .m { color: var(--text2); margin-top: 4px; }
+.cause .links { display: flex; gap: 4px 12px; flex-wrap: wrap; margin-top: 4px; }
+.cause a { color: var(--primary); cursor: pointer; white-space: nowrap; }
+.cause a:hover { text-decoration: underline; }
+.cause .fix { margin-top: 4px; }
+.empty { display: flex; align-items: center; gap: 8px; color: var(--text2); }
+.table-wrap { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: 10px 12px 12px; line-height: 22px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+tr:last-child td { border-bottom: 0; }
+th { background: var(--soft); color: var(--text2); font-weight: 400; white-space: nowrap; }
+th.n, td.n { text-align: right; }
+td.n { font-family: var(--mono); white-space: nowrap; }
+td .up { color: var(--up); }
+tr.group td { background: var(--soft); font-weight: 700; }
+td .down { color: var(--ok); }
+td .novid { color: var(--text2); vertical-align: -2px; margin-left: 4px; }
+td .link { color: var(--primary); }
+tbody tr[data-scene] { cursor: pointer; }
+tbody tr[data-scene]:hover { background: var(--soft); }
+tbody tr.sel, tbody tr.sel:hover { background: var(--row-sel); }
+</style></head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-play" viewBox="0 0 24 24"><polygon points="6 3 20 12 6 21 6 3"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="i-zoom" viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></symbol>
+  <symbol id="i-monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></symbol>
+  <symbol id="i-video-off" viewBox="0 0 24 24"><path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5.248-3.062A.5.5 0 0 1 22 7.87v8.196"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/><path d="m2 2 20 20"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+</svg>
+<header class="topbar">
+  <svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="logo" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b82f6"/><stop offset="1" stop-color="#1e40af"/></linearGradient></defs><rect x="2" y="5" width="28" height="22" rx="4" fill="url(#logo)"/><g fill="#bfdbfe"><rect x="5" y="7.5" width="3" height="2.5" rx=".6"/><rect x="11" y="7.5" width="3" height="2.5" rx=".6"/><rect x="18" y="7.5" width="3" height="2.5" rx=".6"/><rect x="24" y="7.5" width="3" height="2.5" rx=".6"/><rect x="5" y="22" width="3" height="2.5" rx=".6"/><rect x="11" y="22" width="3" height="2.5" rx=".6"/><rect x="18" y="22" width="3" height="2.5" rx=".6"/><rect x="24" y="22" width="3" height="2.5" rx=".6"/></g><path d="M4 16h6l2-4 3 8 3-10 2 6h8" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  <span class="name">動畫改前改後</span>
+  <span class="sp"></span>
+  <span class="pill" id="hz"><svg class="i"><use href="#i-monitor"/></svg><span class="num">…</span> Hz</span>
+</header>
+<main>
+  <section class="card" id="player">
+    <div class="card-head"><h2 id="title"></h2><span class="sub" id="test"></span><span id="flags"></span></div>
+    <div class="card-body">
+      <div class="stats" id="verdict"></div>
+      <div class="cap"><span class="k">操作</span><span id="action"></span></div>
+      <div class="heads"><span>改前</span><span>改後</span></div>
+      <div class="vwrap"><div class="vbox"><video muted playsinline preload="auto"></video><div id="taps"></div></div><div class="novideo" title="整頁超過 T3 的 25MB 上限，先放了改前改後差最多的段落；要看這段，只錄這段再做一頁"><svg class="i"><use href="#i-video-off"/></svg>這段沒放影片</div></div>
+      <div class="ctl">
+        <button class="btn primary" data-act="play"><svg class="i"><use href="#i-play"/></svg><span>播放</span></button>
+        <button class="btn sq" data-act="prev" aria-label="上一格" title="上一格（←）"><svg class="i"><use href="#i-left"/></svg></button>
+        <button class="btn sq" data-act="next" aria-label="下一格" title="下一格（→）"><svg class="i"><use href="#i-right"/></svg></button>
+        <div class="seg" role="radiogroup" aria-label="播放速度">
+          <button data-mode="refresh" class="on" role="radio" aria-checked="true">逐格</button>
+          <button data-mode="real" role="radio" aria-checked="false" title="照手機的速度播，螢幕跟不上時會漏格">原速</button>
+          <button data-mode="quarter" role="radio" aria-checked="false" title="0.25 倍">慢放</button>
+        </div>
+        <span class="status num"></span>
+        <span class="sp"></span>
+        <button class="btn" data-act="zoom" title="影片照錄下來的大小顯示，左右捲動看"><svg class="i"><use href="#i-zoom"/></svg>原尺寸</button>
+      </div>
+      <canvas class="tl" title="在時間軸或影片上按住左右拖可以來回看；鍵盤 ← → 逐格、空白鍵播放"></canvas>
+      <div class="legend"></div>
+      <div class="info"><div data-side="base"></div><div data-side="head"></div></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>卡在哪、怎麼改</h2><span class="sub" id="diag-sub"></span><span class="sp"></span>
+      <div class="seg" role="radiogroup" aria-label="看哪一邊" id="diag-side">
+        <button data-side="head" class="on" role="radio" aria-checked="true">改後</button>
+        <button data-side="base" role="radio" aria-checked="false">改前</button>
+      </div>
+    </div>
+    <div class="card-body" id="diag"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>全部情境</h2><span class="sub" id="count"></span></div>
+    <div class="card-body"><div class="table-wrap"><table id="table"></table></div></div>
+  </section>
+</main>
+<script>
+const SCENES = /*SCENES*/[];
+const SUMMARY = /*SUMMARY*/null;
+const C = {
+  over: '#dc2626', ok: '#2563eb', still: '#cbd5e1', text: '#475569', cursor: '#0f172a', area: '#f8fafc', rebuilt: '#94a3b8',
+  phases: ['#a5b4fc', '#fcd34d', '#f9a8d4', '#86efac', '#7dd3fc', '#d8b4fe'],
+};
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const icon = (id, cls = '') => `<svg class="i ${cls}"><use href="#i-${id}"/></svg>`;
+let HZ = 0;
+
+// ---- 判定：照對照表（不錄影那次）；沒有表的段落照錄影那次算。
+function fromRecording(side) {
+  if (!side) return null;
+  let over = 0, peak = 0, rebuilt = 0;
+  side.judged.forEach((ms, i) => {
+    if (i === 0 || !side.moving[i]) return; // 第一幀算在點下去那一下（診斷另列）
+    if (ms > side.limitMs) over++;
+    peak = Math.max(peak, ms);
+    rebuilt = Math.max(rebuilt, side.rebuilt[i]);
+  });
+  return { over: String(over), peak: peak ? peak.toFixed(1) : '—', rebuilt: String(rebuilt) };
+}
+const rowOf = new Map((SUMMARY?.rows ?? []).map((r) => [r[0], r]));
+function split(cell) { const [a, b] = (cell ?? '— → —').split(' → '); return [a ?? '—', b ?? '—']; }
+const most = (v) => v.includes('／') ? v.split('／')[1] : v;
+// 錄影那次和量測那次走法不同：一次動畫中有好幾幀超過上限，另一次一幀都沒有
+// （資料庫結果早一幀或晚一幀回來，動畫整段出現或不見）。
+function diverged(measured, recorded) {
+  const a = parseFloat(measured), b = parseFloat(recorded);
+  return !isNaN(a) && !isNaN(b) && Math.min(a, b) === 0 && Math.max(a, b) >= 5;
+}
+function verdictOf(scene) {
+  const row = rowOf.get(scene.label);
+  if (row) {
+    const [o1, o2] = split(row[1]), [p1, p2] = split(row[3]), [r1, r2] = split(row[4]);
+    const rb = fromRecording(scene.base), rh = fromRecording(scene.head);
+    const split_ = [rb && diverged(o1, rb.over) ? '改前' : null, rh && diverged(o2, rh.over) ? '改後' : null].filter(Boolean);
+    return { measured: true, over: [o1, o2], peak: [p1, p2], rebuilt: [most(r1), most(r2)], split: split_ };
+  }
+  const b = fromRecording(scene.base), h = fromRecording(scene.head);
+  return { measured: false, over: [b?.over ?? '—', h?.over ?? '—'], peak: [b?.peak ?? '—', h?.peak ?? '—'], rebuilt: [b?.rebuilt ?? '—', h?.rebuilt ?? '—'], split: [] };
+}
+// 數字越小越好：改後比改前小是 good。
+function tone([a, b]) {
+  const x = parseFloat(a), y = parseFloat(b);
+  if (isNaN(x) || isNaN(y)) return null;
+  return x === y ? 'same' : y < x ? 'good' : 'bad';
+}
+// 情境名稱旁的標記：量測不穩、數字是錄影那次算的。
+function flags(v) {
+  return (v.split.length ? ` <span class="tag warn" title="${esc(v.split.join('、'))}的錄影和量測走法不同：這段的動畫每次跑不一定出現，影片只當參考">不穩</span>` : '')
+    + (v.measured ? '' : ' <span class="tag idle" title="沒有對照表，數字是錄影那次算的（每幀多 0.3–0.5ms）">估算</span>');
+}
+
+// ---- 對照表：點一列換成那一段。一列一個操作：結果、主因、動畫中超過上限的幀數。
+const sceneByLabel = new Map(SCENES.map((s, i) => [s.label, i]));
+// 「第一輪 進書源管理」這種名稱照輪分組，列上只寫後半。
+const splitRound = (label) => label.match(/^(第\S+輪) (.+)$/)?.slice(1) ?? [null, label];
+// 結果看改後（沒有改後看改前）：動畫中有幀超過上限是掉幀；動畫都在上限內、
+// 只有點下去那一下連同第一格太重是點慢。
+function resultOf(scene, v) {
+  const after = scene.head ? 1 : 0;
+  const over = parseFloat(v.over[after]);
+  if (over > 0) return '<span class="tag bad">掉幀</span>';
+  if ((scene.head ?? scene.base)?.diagnosis?.tap) return '<span class="tag warn" title="動畫都在上限內，點下去那一下連同第一格超過上限">點慢</span>';
+  if (isNaN(over)) return '';
+  return '<span class="tag ok">正常</span>';
+}
+(function table() {
+  const labels = SUMMARY ? SUMMARY.rows.map((r) => r[0]) : [];
+  for (const s of SCENES) if (!labels.includes(s.label)) labels.push(s.label);
+  document.getElementById('count').textContent = `${labels.length} 段`;
+  let group = null;
+  const rows = labels.map((label) => {
+    const i = sceneByLabel.get(label);
+    const [round, rest] = splitRound(label);
+    const head = round && round !== group ? `<tr class="group"><td colspan="4">${esc(round)}</td></tr>` : '';
+    group = round;
+    if (i === undefined) {
+      return head + `<tr><td>${esc(rest)} <span class="tag idle" title="對照表有這段，錄影沒錄到">沒錄</span></td><td></td><td></td><td class="n"></td></tr>`;
+    }
+    const scene = SCENES[i];
+    const v = verdictOf(scene);
+    const t = tone(v.over);
+    const after = t === 'bad' ? `<span class="up">${esc(v.over[1])} ▲</span>` : t === 'good' ? `<span class="down">${esc(v.over[1])} ▼</span>` : esc(v.over[1]);
+    const name = `<span class="link">${esc(rest)}</span>${scene.video ? '' : icon('video-off', 'novid').replace('<svg', '<svg aria-label="這段沒放影片"')}${flags(v)}`;
+    return head + `<tr data-scene="${i}"><td>${name}</td><td>${resultOf(scene, v)}</td><td>${esc(mainCause(scene))}</td><td class="n">${esc(v.over[0])} → ${after}</td></tr>`;
+  });
+  const t = document.getElementById('table');
+  t.innerHTML = '<thead><tr><th>操作</th><th>結果</th><th>主因</th>'
+    + '<th class="n" title="動畫中超過上限的幀數，改前 → 改後（不錄影那次量的）">超限幀</th>'
+    + '</tr></thead><tbody>' + rows.join('') + '</tbody>';
+  t.addEventListener('click', (e) => {
+    const tr = e.target.closest('tr[data-scene]');
+    if (tr) select(+tr.dataset.scene);
+  });
+})();
+
+// ---- 播放器。
+const player = document.getElementById('player');
+const video = player.querySelector('video');
+const canvas = player.querySelector('canvas');
+const statusEl = player.querySelector('.status');
+const playBtn = player.querySelector('[data-act=play]');
+let mode = 'refresh';
+let scene = null, frame = 0, playing = false, shown = 0, skipped = 0, lastShown = -1, phaseColor = new Map(), diagSide = 'head';
+
+const rate = () => mode === 'quarter' ? 0.25 : mode === 'real' ? 1 : Math.min(1, (HZ || scene.fps) / scene.fps);
+function status() {
+  if (!scene) return;
+  statusEl.textContent = shown ? `顯示 ${shown}・漏 ${skipped}` : '';
+  statusEl.title = shown ? `這次播放顯示 ${shown} 格、漏 ${skipped} 格` : '';
+  player.querySelector('[data-mode=refresh]').title = `螢幕每刷新一次換一格，不漏格（原速的 ${rate().toFixed(2)} 倍）`;
+}
+function setSeg(group, attr, value) {
+  for (const b of group.querySelectorAll('button')) {
+    const on = b.dataset[attr] === value;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+  }
+}
+function statHtml(label, pair, unit) {
+  const t = tone(pair);
+  const tag = t === 'bad' ? '<span class="tag bad">變差</span>' : t === 'good' ? '<span class="tag ok">改善</span>' : t === 'same' ? '<span class="tag idle">持平</span>' : '';
+  return `<div class="stat"><div class="k">${label}${tag}</div><div class="v">${esc(pair[1])}${pair[1] === '—' ? '' : `<small>${unit}</small>`}</div><div class="was">改前 <span class="num">${esc(pair[0])}</span></div></div>`;
+}
+function select(n) {
+  if (playing) setPlaying(false);
+  scene = SCENES[n];
+  document.querySelectorAll('tr.sel').forEach((tr) => tr.classList.remove('sel'));
+  document.querySelector(`tr[data-scene="${n}"]`)?.classList.add('sel');
+  document.getElementById('title').textContent = scene.label;
+  document.getElementById('action').textContent = splitRound(scene.label)[1];
+  document.getElementById('test').textContent = scene.test;
+  const v = verdictOf(scene);
+  document.getElementById('flags').innerHTML = flags(v);
+  document.getElementById('verdict').innerHTML = statHtml('超過上限', v.over, '幀') + statHtml('最忙一幀', v.peak, 'ms') + statHtml('最多重建', v.rebuilt, '個');
+  diagSide = scene.head ? 'head' : 'base';
+  renderDiag();
+  phaseColor = new Map();
+  for (const side of [scene.base, scene.head]) for (const p of side?.phases ?? []) {
+    if (p && !phaseColor.has(p)) phaseColor.set(p, C.phases[phaseColor.size % C.phases.length]);
+  }
+  const limit = (scene.head ?? scene.base)?.limitMs;
+  player.querySelector('.legend').innerHTML =
+    `<span><i style="background:${C.ok}"></i>在動</span><span><i style="background:${C.over}"></i>超過上限</span><span><i style="background:${C.still}"></i>靜止</span>`
+    + (limit ? `<span><i class="dash"></i>上限 <span class="num">${limit}</span> ms</span>` : '')
+    + ((scene.base?.taps?.length || scene.head?.taps?.length) ? `<span><b class="tapmark">▼</b>手指按下</span>` : '')
+    + [...phaseColor].map(([p, c]) => `<span><i style="background:${c}"></i>${esc(p)}</span>`).join('');
+  shown = skipped = 0;
+  frame = 0;
+  seeking = false;
+  wanted = -1;
+  player.querySelector('.vwrap').classList.toggle('none', !scene.video);
+  if (scene.video) video.src = scene.video; else video.removeAttribute('src');
+  video.addEventListener('loadeddata', () => seek(0), { once: true });
+  draw();
+  status();
+}
+// 跳到某一格。上一次跳轉還沒畫出來時只記下目標，畫出來再跳最新的那一格：
+// 拖動時不排一長串跳轉，畫面跟著手。
+let seeking = false, wanted = -1;
+// 診斷：同一種原因的幾段接在一起寫，原因與改法寫一次，每段的格數可以點。
+const DETAIL = {
+  data: (v) => `幀前最多 <span class="num">${v('before').toFixed(1)}</span> ms`,
+  rebuild: (v) => `重建最多 <span class="num">${v('rebuilt')}</span> 個`,
+  layout: (v) => `排版最多 <span class="num">${v('laidOut')}</span> 個`,
+  paint: (v) => `重畫最多 <span class="num">${v('painted')}</span> 個`,
+};
+function diagHtml(side) {
+  if (!side) return '<div class="empty">沒有這段</div>';
+  const d = side.diagnosis;
+  if (!d) return '<div class="empty">舊的錄影，沒有診斷</div>';
+  const parts = [];
+  if (d.tap) {
+    parts.push(`<div class="cause"><div class="t"><span class="tag bad">超限</span><b>${esc(d.tap.title)}</b><span class="num">${(d.tap.tapMs + d.tap.firstMs).toFixed(1)} ms</span></div>`
+      + `<div class="m">點下去 <span class="num">${d.tap.tapMs.toFixed(1)}</span> ms＋第一格 <span class="num">${d.tap.firstMs.toFixed(1)}</span> ms，重建 <span class="num">${d.tap.rebuilt}</span> 個</div>`
+      + `<div class="links"><a data-frame="0">第 0 格</a></div><div class="fix">${esc(d.tap.fix)}</div></div>`);
+  }
+  const byCause = new Map();
+  for (const r of d.runs) { if (!byCause.has(r.cause)) byCause.set(r.cause, []); byCause.get(r.cause).push(r); }
+  const order = [...byCause.values()].sort((a, b) => b.reduce((n, r) => n + r.count, 0) - a.reduce((n, r) => n + r.count, 0));
+  for (const runs of order) {
+    const n = runs.reduce((k, r) => k + r.count, 0);
+    const lo = Math.min(...runs.map((r) => r.minMs)), hi = Math.max(...runs.map((r) => r.maxMs));
+    const detail = DETAIL[runs[0].cause]?.((key) => Math.max(...runs.map((r) => r[key])));
+    const links = runs.map((r) => `<a data-frame="${r.start}">${r.start === r.end ? `第 ${r.start} 格` : `第 ${r.start}–${r.end} 格`}</a>`).join('');
+    parts.push(`<div class="cause"><div class="t"><span class="tag bad">超限</span><b>${esc(runs[0].title)}</b><span class="num">${n} 格</span></div>`
+      + `<div class="m"><span class="num">${lo.toFixed(1)}–${hi.toFixed(1)}</span> ms${detail ? '・' + detail : ''}</div>`
+      + `<div class="links">${links}</div><div class="fix">${esc(runs[0].fix)}</div></div>`);
+  }
+  return parts.length ? parts.join('') : `<div class="empty">${icon('check')}每格都在上限內</div>`;
+}
+function renderDiag() {
+  const side = scene[diagSide];
+  setSeg(document.getElementById('diag-side'), 'side', diagSide);
+  document.getElementById('diag-sub').textContent = side?.diagnosis?.over ? `動畫中 ${side.diagnosis.over} 格超過上限` : '';
+  document.getElementById('diag').innerHTML = diagHtml(side);
+}
+document.getElementById('diag-side').addEventListener('click', (e) => {
+  const s = e.target.dataset?.side;
+  if (!s || !scene) return;
+  diagSide = s;
+  renderDiag();
+});
+document.getElementById('diag').addEventListener('click', (e) => {
+  const f = e.target.dataset?.frame;
+  if (f === undefined) return;
+  if (playing) setPlaying(false);
+  seek(+f);
+});
+// 表上的「主因」：改後動畫中格數最多的原因；動畫都在上限內時是點下去那一下；沒有改後時看改前。
+// 量測那次有幀超過上限、錄影那次卻一幀都沒有時，錄影裡找不到原因，照實寫。
+function mainCause(scene) {
+  const d = (scene.head ?? scene.base)?.diagnosis;
+  if (!d) return '—';
+  const count = new Map();
+  for (const r of d.runs) count.set(r.title, (count.get(r.title) ?? 0) + r.count);
+  const top = [...count].sort((a, b) => b[1] - a[1])[0];
+  if (top) return top[0];
+  if (parseFloat(verdictOf(scene).over[scene.head ? 1 : 0]) > 0) return '錄影時沒重現';
+  return d.tap ? d.tap.title : '—';
+}
+
+function seek(i) {
+  frame = Math.max(0, Math.min(scene.count - 1, i));
+  draw();
+  if (!scene.video) return;
+  if (seeking) { wanted = frame; return; }
+  seeking = true;
+  wanted = -1;
+  video.currentTime = (frame + 0.5) / scene.fps;
+}
+video.addEventListener('seeked', () => {
+  seeking = false;
+  if (wanted >= 0 && wanted !== Math.floor(video.currentTime * scene.fps)) seek(wanted);
+});
+function onFrame(_, meta) {
+  const i = Math.min(scene.count - 1, Math.round(meta.mediaTime * scene.fps));
+  if (lastShown >= 0 && i > lastShown + 1) skipped += i - lastShown - 1;
+  if (i !== lastShown) shown++;
+  lastShown = frame = i;
+  draw();
+  status();
+  if (playing) video.requestVideoFrameCallback(onFrame);
+}
+function showPlaying(on) {
+  playBtn.querySelector('use').setAttribute('href', on ? '#i-pause' : '#i-play');
+  playBtn.querySelector('span').textContent = on ? '暫停' : '播放';
+}
+function setPlaying(on) {
+  playing = on;
+  showPlaying(on);
+  if (on) {
+    if (frame >= scene.count - 1) seek(0);
+    shown = skipped = 0;
+    lastShown = -1;
+    video.playbackRate = rate();
+    video.requestVideoFrameCallback(onFrame);
+    video.play();
+  } else {
+    video.pause();
+    seek(Math.round(video.currentTime * scene.fps - 0.5));
+  }
+}
+video.addEventListener('ended', () => { playing = false; showPlaying(false); status(); });
+player.querySelector('.ctl').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b || !scene) return;
+  const act = b.dataset.act;
+  if (act === 'play' && scene.video) setPlaying(!playing);
+  if (act === 'prev') { if (playing) setPlaying(false); seek(frame - 1); }
+  if (act === 'next') { if (playing) setPlaying(false); seek(frame + 1); }
+  if (act === 'zoom') b.classList.toggle('on', player.classList.toggle('zoom'));
+  if (b.dataset.mode) {
+    mode = b.dataset.mode;
+    setSeg(b.parentElement, 'mode', mode);
+    video.playbackRate = rate();
+    status();
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if (!scene) return;
+  if (e.key === 'ArrowLeft') { if (playing) setPlaying(false); seek(frame - 1); e.preventDefault(); }
+  if (e.key === 'ArrowRight') { if (playing) setPlaying(false); seek(frame + 1); e.preventDefault(); }
+  if (e.key === ' ' && scene.video && e.target.tagName !== 'BUTTON') { setPlaying(!playing); e.preventDefault(); }
+});
+
+// ---- 時間軸：兩邊各一列柱子（高度到上限的四倍為止）＋階段色條＋重建數。
+const TAP_FRAMES = 12;
+const ROW = 72, STRIP = 8, REB = 20, GAP = 16, LEFT = 48, BAND = ROW + STRIP + REB + GAP;
+function draw() {
+  if (!scene) return;
+  const sides = [['改前', scene.base], ['改後', scene.head]];
+  const maxRebuilt = Math.max(1, ...sides.flatMap(([, s]) => s ? s.rebuilt : []));
+  const dpr = devicePixelRatio || 1;
+  const width = canvas.clientWidth || 700;
+  const height = sides.length * BAND - GAP;
+  canvas.width = width * dpr; canvas.height = height * dpr; canvas.style.height = height + 'px';
+  const g = canvas.getContext('2d');
+  g.scale(dpr, dpr);
+  g.font = '16px "Segoe UI", "Microsoft JhengHei", sans-serif';
+  g.textBaseline = 'middle';
+  const step = (width - LEFT) / scene.count;
+  sides.forEach(([name, side], r) => {
+    const top = r * BAND;
+    g.fillStyle = C.text;
+    g.fillText(name, 0, top + ROW / 2);
+    g.fillStyle = C.area;
+    g.fillRect(LEFT, top, width - LEFT, ROW);
+    if (!side) { g.fillStyle = C.text; g.fillText('沒有這段', LEFT + 12, top + ROW / 2); return; }
+    const cap = side.limitMs * 4;
+    side.judged.forEach((ms, i) => {
+      const x = LEFT + i * step;
+      const bh = Math.max(2, Math.min(ms, cap) / cap * (ROW - 4));
+      g.fillStyle = !side.moving[i] ? C.still : (i > 0 && ms > side.limitMs ? C.over : C.ok);
+      g.fillRect(x, top + ROW - bh, Math.max(1, step - 1), bh);
+      const p = side.phases[i];
+      if (p) { g.fillStyle = phaseColor.get(p); g.fillRect(x, top + ROW + 2, Math.max(1, step), STRIP - 2); }
+    });
+    const rb = top + ROW + STRIP + REB;
+    side.rebuilt.forEach((v, i) => {
+      const bh = Math.sqrt(v / maxRebuilt) * (REB - 4);
+      g.fillStyle = v >= 100 && side.moving[i] && i > 0 ? C.over : C.rebuilt;
+      g.fillRect(LEFT + i * step, rb - bh, Math.max(1, step - 1), bh);
+    });
+    g.fillStyle = C.text;
+    g.font = '14px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    g.fillText('重建', 0, rb - REB / 2 + 2);
+    g.font = '16px "Segoe UI", "Microsoft JhengHei", sans-serif';
+    // 手指按下的那一格：柱區上緣一個朝下的三角形。
+    g.fillStyle = C.ok;
+    for (const t of side.taps ?? []) {
+      const x = LEFT + (t.frame + 0.5) * step;
+      g.beginPath(); g.moveTo(x - 6, top); g.lineTo(x + 6, top); g.lineTo(x, top + 8); g.closePath(); g.fill();
+    }
+    const ly = top + ROW - side.limitMs / cap * (ROW - 4);
+    g.setLineDash([4, 3]); g.strokeStyle = C.over; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(LEFT, ly); g.lineTo(width, ly); g.stroke(); g.setLineDash([]);
+  });
+  // 影片上的藍圈：按下那一格起 TAP_FRAMES 格，越後面越淡。兩支手機左右各佔一半。
+  let dots = '';
+  [scene.base, scene.head].forEach((side, k) => {
+    for (const t of side?.taps ?? []) {
+      const age = frame - t.frame;
+      if (age < 0 || age >= TAP_FRAMES) continue;
+      dots += `<span class="tap" style="left:${(k + t.x) * 50}%;top:${t.y * 100}%;opacity:${(1 - age / TAP_FRAMES * 0.7).toFixed(2)}"></span>`;
+    }
+  });
+  document.getElementById('taps').innerHTML = dots;
+  const cx = LEFT + (frame + 0.5) * step;
+  g.strokeStyle = C.cursor; g.lineWidth = 2; g.beginPath(); g.moveTo(cx, 0); g.lineTo(cx, height); g.stroke();
+  for (const [key, side] of [['base', scene.base], ['head', scene.head]]) {
+    const box = player.querySelector(`.info [data-side=${key}]`);
+    if (!side) { box.textContent = ''; continue; }
+    const i = Math.min(frame, side.judged.length - 1);
+    const ms = side.judged[i], over = i > 0 && side.moving[i] && ms > side.limitMs;
+    box.innerHTML = `<b>第 <span class="num">${i}</span> 格</b>${frame >= side.judged.length ? '（已播完）' : ''}　${esc(side.phases[i] || '')}<br>`
+      + `<span class="${over ? 'over' : ''}"><span class="num">${ms.toFixed(1)}</span> ms・${side.moving[i] ? (over ? '在動、超過上限' : '在動') : '靜止'}</span>・重建 <span class="num">${side.rebuilt[i]}</span> 個`;
+  }
+}
+// 按住拖：時間軸照游標位置跳到那一格；影片上左右拖，每拖過一支手機的寬度走完整段。
+function dragTo(el, onMove) {
+  el.addEventListener('pointerdown', (e) => {
+    if (!scene || e.button !== 0) return;
+    if (playing) setPlaying(false);
+    el.setPointerCapture(e.pointerId);
+    const start = { x: e.clientX, frame };
+    onMove(e, start);
+    const move = (ev) => onMove(ev, start);
+    const up = () => { el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up); };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+    e.preventDefault();
+  });
+}
+dragTo(canvas, (e) => {
+  const rect = canvas.getBoundingClientRect();
+  seek(Math.floor((e.clientX - rect.left - LEFT) / ((rect.width - LEFT) / scene.count)));
+});
+dragTo(video, (e, start) => {
+  const perFrame = video.clientWidth / 2 / scene.count;
+  seek(start.frame + Math.round((e.clientX - start.x) / perFrame));
+});
+canvas.style.touchAction = video.style.touchAction = 'none';
+new ResizeObserver(draw).observe(canvas);
+
+// ---- 螢幕實際刷新率：量 requestAnimationFrame 的間隔取中位數。
+(function measureHz() {
+  const gaps = [];
+  let last = 0;
+  function tick(t) {
+    if (last) gaps.push(t - last);
+    last = t;
+    if (gaps.length < 90) return requestAnimationFrame(tick);
+    gaps.sort((a, b) => a - b);
+    HZ = Math.round(1000 / gaps[gaps.length >> 1]);
+    const fps = SCENES.length ? Math.round(SCENES[0].fps) : 120;
+    const pill = document.getElementById('hz');
+    pill.querySelector('.num').textContent = HZ;
+    pill.title = `這台螢幕每秒刷新 ${HZ} 次；錄影每秒 ${fps} 格`
+      + (HZ < fps - 1 ? `，「逐格」是原速的 ${(HZ / fps).toFixed(2)} 倍，每一格都看得到` : '，「逐格」就是原速');
+    status();
+  }
+  requestAnimationFrame(tick);
+})();
+
+// 預設播單幀最多重建差最多的段落（和機器快慢無關），都一樣時播超過上限的幀數差最多的；
+// 錄影和量測走法不同的段落排在後面。
+function gap([a, b]) { const x = parseFloat(a), y = parseFloat(b); return isNaN(x) || isNaN(y) ? 0 : Math.abs(Math.log((y + 1) / (x + 1))); }
+const ranked = SCENES.map((s, i) => { const v = verdictOf(s); return [(s.video ? 10000 : 0) + (v.split.length ? 0 : 1000) + gap(v.rebuilt) * 100 + gap(v.over), i]; }).sort((a, b) => b[0] - a[0]);
+if (SCENES.length) select(ranked[0][1]);
+</script>
+</body></html>

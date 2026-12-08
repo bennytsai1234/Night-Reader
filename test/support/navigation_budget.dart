@@ -77,6 +77,8 @@ Future<List<FrameCost>> measureNavigation(
   final done = settled ?? () => pageSettled(page!);
   // 點下去的那一下（點擊回呼裡的同步工作，以及 action 自己推進的幀）也算進
   // 來，記成第 -1 幀；不然它的成本落在量測之外，看起來像改善了。
+  // 錄影時記下手指按在哪裡，頁面在那幾格畫圈（FRAME_RECORD）。
+  watchTaps();
   final clock = Stopwatch()..start();
   await action();
   final tap = clock.elapsedMicroseconds;
@@ -135,6 +137,8 @@ Future<List<FrameCost>> measureActivity(
   String? Function()? note,
   int tailFrames = 60,
 }) => SyncIoGuard.run((_) async {
+  // 錄影時記下手指按在哪裡，頁面在那幾格畫圈（FRAME_RECORD）。
+  watchTaps();
   final clock = Stopwatch()..start();
   await action();
   final tap = clock.elapsedMicroseconds;
