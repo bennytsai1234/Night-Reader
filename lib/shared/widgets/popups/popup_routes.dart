@@ -107,7 +107,8 @@ Widget _liveBarrier(
 );
 
 /// 底部面板與動作表的路由：遮罩跟著當下主題（[_liveBarrier]），其餘照
-/// [showModalBottomSheet]。
+/// [showModalBottomSheet]。時長與曲線維持 Flutter 預設（開 0.25 秒）：比閱讀
+/// 選單收起長，滑到位時畫面已靜止才建內容（ADR 0095）。
 class _AppSheetRoute<T> extends ModalBottomSheetRoute<T> {
   _AppSheetRoute({
     required super.builder,

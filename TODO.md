@@ -4,8 +4,8 @@ PLAN.md「動畫的路線（乙）」第 1～4 條（分支 feat/animation-rhyth
 - [x] 2. 節奏盤點：docs/design/rhythm.md（六類，主對話每類抽核 3 個以上數字）
 - [x] 3. 統一節奏：rhythm.md「統一節奏」＋ ADR 0095（只改面板、捲動兩類；其餘不改，理由在 ADR）
 - [ ] 4. 照節奏改程式，一類一個提交（量測表、儀表板淺深各一）
-  - [ ] 面板（改動在 git stash「panel-rhythm」，已過快測）
-  - [ ] 捲動（AppMotion.scroll）
+  - [x] 面板（儀表板 .local/night/animation/panel-{light,dark}.html）
+  - [ ] 捲動（AppMotion.scroll；改動在 ../Night-Reader-rhythm-scroll，已過快測）
 - [ ] 5. 開 PR、CI 通過（不合併）；release APK 放固定路徑
 - [ ] 6. 早上看的總覽 HTML
 

@@ -6,6 +6,7 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 
 /// 長目錄的快速捲軸（取法 Telegram Android 的 fast scroller）：清單捲動時
@@ -68,7 +69,7 @@ class _ChapterScrollbarState extends State<ChapterScrollbar>
       AnimationController(
         vsync: this,
         duration: AppMotion.menu,
-        reverseDuration: const Duration(milliseconds: 160),
+        reverseDuration: glassMenuExitDuration,
       )..addStatusListener((status) {
         // 縮完才拿掉泡泡。
         if (status == AnimationStatus.dismissed && mounted) setState(() {});

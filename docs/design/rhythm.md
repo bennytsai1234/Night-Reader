@@ -49,7 +49,8 @@
 
 ### 面板
 
-- 彈出層與小元件開場一律 `AppMotion.menu` + `AppMotion.menuCurve`：底部面板（含動作表、閱讀器的外觀與排版／朗讀／替換規則面板、有聲書定時面板，全部經 `pushAppSheet`）、選字選單展開、小元件的放大都是，收起 0.2 秒。
+- 小元件的放大與選單類的曲線用 `AppMotion.menu` + `AppMotion.menuCurve`；選字選單展開時長保留 0.14 秒（比選單短，改成 0.2 秒會變慢）、曲線用 `menuCurve`。
+- 底部面板（含動作表、閱讀器的外觀與排版／朗讀／替換規則面板、有聲書定時面板，全部經 `pushAppSheet`）維持 Flutter 預設，開 0.25 秒 `legacyDecelerate`、收起 0.2 秒：比閱讀選單收起長，滑到位時畫面已靜止才建內容；改成 0.2 秒會讓建內容那一幀落在選單收起的最後一幀，動畫中單幀重建超過 CI 工作量上限（ADR 0095）。
 - 玻璃選單類收起 `glassMenuExitDuration`（0.16 秒）：玻璃選單、章名泡泡；提示框與底部面板收起 0.2 秒。
 - 例外：玻璃選單與章名泡泡開場用 `springCurve`（從錨點的角展開，`motion.md`）；目錄面板照 Flutter 的抽屜用 246ms 彈簧（`2ea9bffc`）；閱讀選單進 0.32 秒、出 0.2 秒、亮度條晚 60ms（`3542abe3`）；按壓 90ms 與淡墨 200ms 是按壓回饋，不在六類內。
 
@@ -187,19 +188,19 @@
 | 閱讀選單拖動章節的「本章 n/10」泡泡文字 | `AppMotion.fade` 250ms（靜止時 0） | `fadeCurve` | 無 | 按下淡入、放開淡出 | `reader_bottom_menu.dart:336-337` |
 | 閱讀選單從別頁回來時才顯示 | — | — | 見「等資料」 | — | `reader_menu_panel.dart:20` |
 | 目錄面板（`ReaderSidePanel`） | 基準 `_settleDuration` 246ms，開關都用彈簧 `fling`；最低甩速 365 | Flutter 彈簧，沒有曲線參數 | 先放在畫面外建好；那一幀超過 `_heavyFrame` 16ms 就停 `stillGap` 100ms 再滑 | 準備 → 視情況停 → 滑 | `reader_side_panel.dart:73-74`、`:79`、`:83`、`:180-208`、`:229`、`:235`、`:282` |
-| 章名泡泡（目錄拖曳鈕旁） | 開 `AppMotion.menu` 200ms、關寫死 160ms | 開 `springCurve`、關 `easeInCubic.flipped` | 無；縮完才拿掉 | 按下從靠拖曳鈕那一側長大 | `chapter_scrollbar.dart:66-79` |
+| 章名泡泡（目錄拖曳鈕旁） | 開 `AppMotion.menu` 200ms、關 `glassMenuExitDuration` 160ms | 開 `springCurve`、關 `easeInCubic.flipped` | 無；縮完才拿掉 | 按下從靠拖曳鈕那一側長大 | `chapter_scrollbar.dart:67-80` |
 | 章名拖曳鈕淡入淡出 | `AppMotion.fade` 250ms；停止捲動 1500ms 後才淡出 | `fadeCurve` | 停 `_hideDelay` 1.5 秒 | — | `chapter_scrollbar.dart:51`、`:203-204` |
 | 章名拖曳鈕放大縮小 | `AppMotion.menu` 200ms | `menuCurve` | 無 | — | `chapter_scrollbar.dart:306-307` |
-| 選字選單展開 | 寫死 `_expand` 140ms | 沒寫，`AnimatedSize` 預設線性 | 無 | 工具列寬度變化，收起沒有獨立時長 | `reader_text_selection_layer.dart:764`、`:934-937` |
+| 選字選單展開 | `_expand` 140ms | `menuCurve` | 無 | 工具列寬度變化，收起沒有獨立時長 | `reader_text_selection_layer.dart:766`、`:936-940` |
 | 玻璃按鈕按下與回彈 | 按下寫死 90ms；回彈 `AppMotion.spring` 400ms | 按下 `Curves.easeOut`；回彈 `springCurve` | 按下那一幀超過 `_heavyTapFrame` 16ms 就停 `stillGap` 才回彈（ADR 0037 策略一） | 點擊那一幀畫完才回彈 | `glass.dart:372`、`:407`、`:435-437` |
 | 有聲書迷你播放鈕進場與收起 | 進 `AppMotion.menu` 200ms；收起同 controller | 進 `menuCurve`、收起 `easeInCubic` | 換頁完全被蓋住（`TransitionSettled.uncovered`）後停 `stillGap` | 換頁結束 → 停 → 滑進 | `audiobook_mini_button.dart:72`、`:124`、`:132-139` |
 | 漫畫紙色列（選單裡的色票列） | `AppMotion.menu` 200ms | 未逐行核 | 無 | — | `comic_paper_tint_row.dart:116` |
 
 不一致：
 
-1. **底部面板開場 250ms `legacyDecelerate`（Flutter 預設），沒走 `AppMotion`**：沒有記錄的理由（App 沒覆寫，`app_tokens.dart:233-236` 的 `AppMotion.menu` 註解寫「選單、面板滑入」，是唯一不走 `AppMotion` 的彈出層）。ADR 0095：對齊，開場改 `AppMotion.menu` 0.2 秒 + `menuCurve`，收起 0.2 秒照舊；開得更快，不讓 App 變慢。
+1. **底部面板開場 250ms `legacyDecelerate`（Flutter 預設），沒走 `AppMotion`**：有量到的理由。閱讀器的外觀與排版、替換規則面板「滑到位再隔一幀才在骨架底下逐列建內容」（`grouped_list.dart`，`TransitionSettled.entered` + `endOfFrame`）；面板開 250ms 比閱讀選單收起 200ms 長，滑到位時選單已收完、畫面靜止。改成 200ms 兩者同時結束，建內容那一幀落在選單收起的最後一幀，動畫中單幀重建 56→84、60→88，超過 CI 工作量上限 70、75。ADR 0095：不改，維持 Flutter 預設。
 2. **章名泡泡收起寫死 160ms**，註解說「同跳出的玻璃選單」卻沒用 `glassMenuExitDuration`：沒有記錄的理由（值相同，各寫各的，`47442100`）。ADR 0095：對齊，改用 `glassMenuExitDuration`。
-3. **選字選單展開 140ms、沒寫曲線（線性）**：沒有記錄的理由（`722b9d71`）。ADR 0095：對齊，改 `AppMotion.menu` + `menuCurve`；多數 0.2 秒的元件用 `menuCurve`。
+3. **選字選單展開 140ms、沒寫曲線（線性）**：時長沒有記錄的理由（`722b9d71`），但改成 0.2 秒會變慢。ADR 0095：時長保留 140ms，曲線對齊 `menuCurve`（多數元件用它）。
 4. 玻璃選單開場用 `springCurve`、分頁列收起與章名拖曳鈕等 200ms 的元件用 `menuCurve`：沒有記錄的理由（`aed1da3d`）。ADR 0095：不改，玻璃選單從錨點的角展開要帶一點彈性，`motion.md` 已寫。
 5. 收起時長 160ms 與 200ms 兩種：玻璃選單類 160ms 是刻意（`d8073ebb`，ADR 0037 策略一）；提示框與底部面板 200ms 沒有記錄的理由。ADR 0095：不改，各自一組，統一會讓其中一組變慢或變急。
 6. 目錄面板 246ms 彈簧、玻璃選單 200ms 彈簧：刻意（`2ea9bffc`，照 Flutter 的抽屜 `_kBaseSettleDuration` 246ms、`_kMinFlingVelocity` 365）。ADR 0095：不改。
@@ -225,7 +226,7 @@
 | 漫畫縮放（雙擊等） | `zoomDuration` 200ms | `Curves.decelerate` | 無 | — | `comic_strip_view.dart:133`、`:781-783` |
 | 漫畫自動捲動 | 無固定時長，每幀依經過時間 | — | 一直在播的動畫最多開 5 秒（ADR 0036） | — | `comic_strip_view.dart:845-870` |
 | 選字拖到邊緣自動捲動 | 每幀依經過時間 | — | 無 | — | `reader_text_selection_layer.dart:465-490` |
-| 目錄捲軸拖曳鈕淡入淡出、放大、章名泡泡 | 見「面板」 | | | | `chapter_scrollbar.dart:51`、`:66-79`、`:203-204`、`:306-307` |
+| 目錄捲軸拖曳鈕淡入淡出、放大、章名泡泡 | 見「面板」 | | | | `chapter_scrollbar.dart:51`、`:67-80`、`:203-204`、`:306-307` |
 | 目錄面板抽屜開合與甩動 | 見「面板」 | | | | `reader_side_panel.dart:73-84` |
 | 返回手勢放開後完成或取消 | 見「換頁」 | | | | `main_page.dart:756`、`:783` |
 
