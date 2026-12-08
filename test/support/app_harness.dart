@@ -180,6 +180,10 @@ Map<String, Object> _harnessPrefs(Map<String, Object> values) => {
       left: ReaderInfoItem.none,
       right: ReaderInfoItem.battery,
     ).encode(),
+  // FRAME_THEME=dark：量幀與錄影的情境改用深色跑（動畫儀表板淺色、深色各錄
+  // 一組，`tool/frame_budget_compare.sh` 照樣把環境變數傳下來）；測試自己
+  // 給的深淺照它的。
+  PreferKey.themeMode: ?Platform.environment['FRAME_THEME'],
   ...values,
 };
 
