@@ -607,8 +607,8 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
         .clamp(position.minScrollExtent, position.maxScrollExtent);
     await _scrollController.animateTo(
       offset,
-      duration: AppMotion.fade,
-      curve: Curves.easeOutCubic,
+      duration: AppMotion.scroll,
+      curve: AppMotion.scrollCurve,
     );
   }
 }

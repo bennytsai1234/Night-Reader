@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 
 import '../core/text_view_types.dart';
 import '../measure/document_index.dart';
@@ -127,8 +128,6 @@ final class ViewportCommands {
     required this._onUnreachable,
     required this._restoreAt,
   });
-
-  static const Duration _viewportMotionDuration = Duration(milliseconds: 260);
 
   final ReaderScrollController? Function() _scroll;
   final LayoutPipeline Function() _pipeline;
@@ -564,8 +563,8 @@ final class ViewportCommands {
           .toDouble();
       await position.animateTo(
         bounded,
-        duration: _viewportMotionDuration,
-        curve: Curves.easeOutCubic,
+        duration: AppMotion.scroll,
+        curve: AppMotion.scrollCurve,
       );
       if (!isCurrent()) return false;
       await _onSettled();

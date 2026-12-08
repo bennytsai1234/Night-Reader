@@ -242,6 +242,11 @@ class AppMotion {
   static const Duration readerMenuOut = Duration(milliseconds: 200);
   static const Duration readerMenuStagger = Duration(milliseconds: 60);
 
+  /// 程式自己捲到某處（不是接手指速度的甩動）的時長與曲線，取自閱讀器的字
+  /// 定位與翻頁速度「標準」。
+  static const Duration scroll = Duration(milliseconds: 260);
+  static const Curve scrollCurve = Curves.easeOutCubic;
+
   /// 分頁選取指示、按壓回彈等彈簧動畫（Telegram spring 0.4s）。
   static const Duration spring = Duration(milliseconds: 400);
   static const Curve springCurve = AppSpringCurve();

@@ -214,13 +214,13 @@
 | 名稱 | 時長 | 動畫曲線 | 預留停頓 | 先後順序 | 檔案:行號 |
 |---|---|---|---|---|---|
 | 閱讀器翻頁（點擊、音量鍵、選單的上下一屏） | 使用者選：快 160／標準 260／慢 400ms，預設慢 | `easeOutCubic` | 無 | 先確認排版窗口就緒；連點時從當下改捲到新目標 | `reader_page_turn_speed.dart:3-5`、`viewport_commands.dart:351`、`:352`、`:434`、`:435` |
-| 閱讀器把某字或選取範圍捲進可見區 | `_viewportMotionDuration` 260ms | `easeOutCubic` | 無 | 排版窗口就緒 → 捲 → 收尾 | `viewport_commands.dart:131`、`:565-568` |
+| 閱讀器把某字或選取範圍捲進可見區 | `AppMotion.scroll` 260ms | `AppMotion.scrollCurve`（`easeOutCubic`） | 無 | 排版窗口就緒 → 捲 → 收尾 | `viewport_commands.dart:565-568` |
 | 閱讀器文字翻頁時長的建構預設 | 260ms，實際由設定覆蓋 | — | — | — | `reader_text_view.dart:84` |
-| 書籍詳情捲到目錄 | `AppMotion.spring` 400ms | `easeOutCubic` | 無 | — | `book_detail_page.dart:851-854` |
-| 書籍詳情定位目前章（近，不蓋） | 寫死 320ms | `easeOutCubic` | 開始前等一幀 | — | `book_detail_page.dart:1158`、`:1258-1259` |
-| 發現展開書源捲到頁首下方 | `AppMotion.fade` 250ms | `easeOutCubic` | 無 | — | `explore_page.dart:608-611` |
-| 漫畫上下一屏（點擊區、音量鍵） | 寫死 250ms | `easeOutCubic` | 無 | 目標夾在捲動範圍內 | `comic_strip_view.dart:833-834` |
-| 書源除錯捲到底 | 寫死 200ms | `easeOut` | 無 | — | `source_debug_page.dart:46-47` |
+| 書籍詳情捲到目錄 | `AppMotion.scroll` 260ms | `AppMotion.scrollCurve` | 無 | — | `book_detail_page.dart:851-854` |
+| 書籍詳情定位目前章（近，不蓋） | `AppMotion.scroll` 260ms | `AppMotion.scrollCurve` | 開始前等一幀 | — | `book_detail_page.dart:1158`、`:1258-1259` |
+| 發現展開書源捲到頁首下方 | `AppMotion.scroll` 260ms | `AppMotion.scrollCurve` | 無 | — | `explore_page.dart:608-611` |
+| 漫畫上下一屏（點擊區、音量鍵） | `AppMotion.scroll` 260ms | `AppMotion.scrollCurve` | 無 | 目標夾在捲動範圍內 | `comic_strip_view.dart:834-835` |
+| 書源除錯捲到底 | `AppMotion.scroll` 260ms | `AppMotion.scrollCurve` | 無 | — | `source_debug_page.dart:46-47` |
 | 拖曳溢出文字放開後甩動 | 300ms | `Curves.decelerate` | 低於 `kMinFlingVelocity` 不動 | 放開 → 交接手勢 → 甩動 | `drag_overflow_text.dart:289`、`:296-297` |
 | 漫畫放大時左右甩 | 400ms（照 Mihon 的 zoomFling） | `Curves.decelerate` | 無 | — | `comic_strip_view.dart:738`、`:742` |
 | 漫畫縮放（雙擊等） | `zoomDuration` 200ms | `Curves.decelerate` | 無 | — | `comic_strip_view.dart:133`、`:781-783` |
@@ -232,8 +232,8 @@
 
 不一致：
 
-1. **程式捲到某處的時長各自定，沒有共用常數**：字定位 260、目錄定位 320、捲到目錄 400（誤用 `AppMotion.spring` 當時長）、展開書源 250（誤用 `AppMotion.fade`）、漫畫上下一屏 250、書源除錯 200。沒有記錄的理由（多數是最初提交時寫死的：`5a4c55ee`、`af311975`）。ADR 0095：對齊成新常數 `AppMotion.scroll` 260ms + `easeOutCubic`，數字取自閱讀器已在用的 `_viewportMotionDuration` 與翻頁速度「標準」，不是新數字；適用書籍詳情捲到目錄、書籍詳情定位目前章、發現展開書源、漫畫上下一屏、書源除錯捲到底。
-2. **曲線混用**：`easeOutCubic`、`decelerate`、`easeOut`。書源除錯的 `easeOut` 沒有記錄的理由，ADR 0095：隨第 1 條改 `easeOutCubic`；拖曳溢出與漫畫甩動、縮放的 `decelerate` 照 Mihon 刻意（`comic_strip_view.dart:733` 註解）。
-3. **閱讀器翻頁三段（160／260／400）、漫畫上下一屏 250、字定位 260**：閱讀器三段是使用者選的設定；漫畫上下一屏隨第 1 條對齊成 260ms。ADR 0095：翻頁速度不改。
+1. **程式捲到某處的時長與曲線**：已對齊 `AppMotion.scroll` 260ms + `AppMotion.scrollCurve`（`easeOutCubic`），數字取自閱讀器的字定位與翻頁速度「標準」（ADR 0095）；用在閱讀器字定位、書籍詳情捲到目錄與定位目前章、發現展開書源、漫畫上下一屏、書源除錯捲到底。
+2. **曲線**：程式自己捲都是 `easeOutCubic`；拖曳溢出與漫畫甩動、縮放的 `decelerate` 照 Mihon 刻意（`comic_strip_view.dart:733` 註解）。
+3. **閱讀器翻頁三段（160／260／400）**：使用者選的設定。ADR 0095：翻頁速度不改。
 4. **接手指速度的甩動 300／400／200ms**：刻意（照 Mihon，不是程式自己捲）。ADR 0095：不改。
 5. **目錄捲軸停止捲動 1.5 秒才淡出**：這是停多久才收起，不是動畫時長，沒有多數可對齊。ADR 0095：不改。

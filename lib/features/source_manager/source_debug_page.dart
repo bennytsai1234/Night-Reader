@@ -43,8 +43,8 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
     if (_scrollController.hasClients) {
       _scrollController.animateTo(
         _scrollController.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 200),
-        curve: Curves.easeOut,
+        duration: AppMotion.scroll,
+        curve: AppMotion.scrollCurve,
       );
     }
   }
