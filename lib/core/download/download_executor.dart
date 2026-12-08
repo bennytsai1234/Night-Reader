@@ -405,18 +405,20 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
     task.successCount = 0;
     task.errorCount = 0;
     task.clearFailure();
-    await downloadDao.updateProgress(
-      task.bookUrl,
-      status: DownloadTask.statusDownloading,
-      successCount: 0,
-      errorCount: 0,
-      failureOf: task,
-    );
-    update();
 
     var stoppedEarly = false;
     int? run;
     try {
+      // 寫不進去（儲存空間滿、資料庫出錯）也要走下面的失敗收尾與 finally，
+      // 不然這一輪的名額放不掉，移出書架會一直等。
+      await downloadDao.updateProgress(
+        task.bookUrl,
+        status: DownloadTask.statusDownloading,
+        successCount: 0,
+        errorCount: 0,
+        failureOf: task,
+      );
+      update();
       final plan = await planDownloadInSourceIsolate(
         task,
         cancelToken: cancelToken,
@@ -563,11 +565,16 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
         task.setFailure(reason: failure.reason, message: failure.message);
         task.status = DownloadTask.statusFailed;
         task.lastUpdateTime = DateTime.now().millisecondsSinceEpoch;
-        await downloadDao.updateProgress(
-          task.bookUrl,
-          status: DownloadTask.statusFailed,
-          failureOf: task,
-        );
+        try {
+          await downloadDao.updateProgress(
+            task.bookUrl,
+            status: DownloadTask.statusFailed,
+            failureOf: task,
+          );
+        } catch (writeError) {
+          // 同一個寫入問題：記憶體裡已標失敗，收尾照走。
+          AppLog.w('下載失敗狀態寫不進資料庫: $writeError');
+        }
       }
     } finally {
       // 已經開抓的章節在開始時就拿到了書與章節，放掉不影響它們跑完。
