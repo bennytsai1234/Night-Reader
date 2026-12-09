@@ -18,6 +18,38 @@ import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 
+/// 第一次寫進度就丟錯（儲存空間滿、資料庫寫入失敗）。
+class _FailsFirstProgressWrite extends DownloadDao {
+  _FailsFirstProgressWrite(super.db);
+
+  bool failNext = false;
+
+  @override
+  Future<void> updateProgress(
+    String bookUrl, {
+    int? status,
+    int? currentChapterIndex,
+    int? successCount,
+    int? errorCount,
+    int? totalCount,
+    DownloadTask? failureOf,
+  }) {
+    if (failNext) {
+      failNext = false;
+      throw StateError('disk full');
+    }
+    return super.updateProgress(
+      bookUrl,
+      status: status,
+      currentChapterIndex: currentChapterIndex,
+      successCount: successCount,
+      errorCount: errorCount,
+      totalCount: totalCount,
+      failureOf: failureOf,
+    );
+  }
+}
+
 /// 正文規則空白時不抓網頁（同 Legado `WebBook.getContentAwait`），測試的書源要有
 /// 規則才會發出請求。
 const _contentRule = {'content': 'tag.body@text'};
@@ -50,6 +82,43 @@ void main() {
     await root.delete(recursive: true);
     await GetIt.instance.reset();
   });
+
+  test(
+    'a failed first progress write does not block removing the book',
+    () async {
+      final getIt = GetIt.instance;
+      final original = getIt<DownloadDao>();
+      final dao = _FailsFirstProgressWrite(db);
+      getIt
+        ..unregister<DownloadDao>()
+        ..registerSingleton<DownloadDao>(dao);
+      addTearDown(() {
+        getIt
+          ..unregister<DownloadDao>()
+          ..registerSingleton<DownloadDao>(original);
+      });
+      final service = DownloadService();
+      final task = DownloadTask(
+        bookUrl: 'https://book.example/disk-full',
+        bookName: '書',
+        totalCount: 3,
+      );
+      await dao.upsert(task);
+      service.tasks.add(task);
+      service.isDownloading = true;
+      addTearDown(() => service.isDownloading = false);
+
+      dao.failNext = true;
+      await service.processTask(task).timeout(const Duration(seconds: 5));
+
+      // 這一輪收尾了：記成失敗、不再算下載中，名額放掉。
+      expect(task.status, DownloadTask.statusFailed);
+      await service
+          .retireBook(task.bookUrl)
+          .timeout(const Duration(seconds: 5));
+      expect(service.tasks.where((t) => t.bookUrl == task.bookUrl), isEmpty);
+    },
+  );
 
   test('a task that is still downloading cannot be retried', () async {
     final service = DownloadService();
