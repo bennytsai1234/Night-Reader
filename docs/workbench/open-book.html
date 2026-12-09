@@ -273,7 +273,7 @@ const KNOBS = [
   {key:'reveal', label:'字怎麼出現', opts:[['sweep','由左而右換場'],['fade','整頁淡入'],['cut','直接換上']]},
 ];
 const PRESETS = [
-  {id:'yi', name:'乙：統一做法', k:{start:'tap', pace:'fill', known:'instant', unknown:'chrome', breath:'over', build:'still', gap:'gframe', reveal:'sweep'}},
+  {id:'yi', name:'乙：統一做法', k:{start:'tap', pace:'fill', known:'instant', unknown:'chrome', breath:'none', build:'still', gap:'gframe', reveal:'sweep'}},
   {id:'jia', name:'甲：長正文骨架', k:{start:'tap', pace:'fill', known:'instant', unknown:'first', breath:'over', build:'still', gap:'gframe', reveal:'sweep'}},
   {id:'now', name:'現在的做法', k:{start:'after', pace:'slice', known:'grow', unknown:'first', breath:'settle', build:'still', gap:'g100', reveal:'sweep'}},
 ];
@@ -556,7 +556,7 @@ function phaseAt(r, t){
 'use strict';
 // ===== 畫面 =====
 const $ = s => document.querySelector(s);
-const STORE_KEY = 'nightreader-open-lab-v2';
+const STORE_KEY = 'nightreader-open-lab-v3';
 const clone = o => JSON.parse(JSON.stringify(o));
 const SPLITS = {
   hz: {label:'螢幕', key:'hz', vals:[[120, '120Hz'], [60, '60Hz']]},
