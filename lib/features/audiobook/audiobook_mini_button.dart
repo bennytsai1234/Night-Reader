@@ -121,7 +121,7 @@ class _AudiobookMiniButtonState extends State<AudiobookMiniButton>
       unawaited(_enter());
     } else if (_shown.value > 0 &&
         !(_shown.status == AnimationStatus.reverse)) {
-      _shown.animateBack(0, curve: Curves.easeInCubic);
+      _shown.animateBack(0, curve: AppMotion.exitCurve);
     }
   }
 
@@ -174,7 +174,7 @@ class _AudiobookMiniButtonState extends State<AudiobookMiniButton>
     return TweenAnimationBuilder<double>(
       tween: Tween(end: widget.hidden ? 0 : 1),
       duration: AppMotion.menu,
-      curve: widget.hidden ? Curves.easeInCubic : AppMotion.menuCurve,
+      curve: widget.hidden ? AppMotion.exitCurve : AppMotion.menuCurve,
       child: button,
       builder: (context, bar, child) => _slide(context, bar, child!),
     );

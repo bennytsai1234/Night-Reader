@@ -775,7 +775,7 @@ void main() {
           right: ReaderInfoItem.time,
         ),
       );
-      await tester.pump(SkeletonReveal.defaultDuration);
+      await tester.pump(AppMotion.skeletonReveal);
       // 頁首的兩條：左邊電池、右邊時間（頁尾的書名在畫面底）。
       final header =
           [
@@ -862,13 +862,13 @@ void main() {
       states.value = ReaderInfoState.loading;
       await tester.pump();
       // 變成骨架照骨架換場的時長。
-      await tester.pump(SkeletonReveal.defaultDuration ~/ 2);
+      await tester.pump(AppMotion.skeletonReveal ~/ 2);
       // 讓開中的資訊與換進來的骨架同時在畫面上，骨架就在資訊的位置。
       expect(infoText('第一章'), findsOneWidget);
       expect(infoSkeleton('第一章'), findsOneWidget);
       expect(find.byType(SkeletonBox), findsNWidgets(3));
 
-      await tester.pump(SkeletonReveal.defaultDuration);
+      await tester.pump(AppMotion.skeletonReveal);
       // 資訊淡出完就移出畫面，只剩骨架。
       expect(infoText('第一章'), findsNothing);
       expect(tester.getRect(infoSkeleton('第一章')), infoTitle);
@@ -890,7 +890,7 @@ void main() {
       // 變成骨架照骨架換場的時長。
       states.value = ReaderInfoState.loading;
       await tester.pump();
-      await tester.pump(SkeletonReveal.defaultDuration ~/ 2);
+      await tester.pump(AppMotion.skeletonReveal ~/ 2);
       final breathing = [
         for (final element in find.byType(Skeleton).evaluate())
           (element as StatefulElement).state,
@@ -898,7 +898,7 @@ void main() {
       expect(breathing, hasLength(2));
 
       // 資訊淡完移出畫面：骨架留在原本的元素上，呼吸不從頭開始。
-      await tester.pump(SkeletonReveal.defaultDuration);
+      await tester.pump(AppMotion.skeletonReveal);
       expect(infoText('第一章'), findsNothing);
       expect(infoSkeleton('第一章'), findsOneWidget);
       expect([
@@ -944,7 +944,7 @@ void main() {
       tester,
     ) async {
       final states = await pumpLoading(tester);
-      await tester.pump(SkeletonReveal.defaultDuration);
+      await tester.pump(AppMotion.skeletonReveal);
 
       states.value = ReaderInfoState.hidden;
       await tester.pump();
@@ -984,7 +984,7 @@ void main() {
           title: '第三章　很長很長的章名',
         ),
       );
-      await tester.pump(SkeletonReveal.defaultDuration);
+      await tester.pump(AppMotion.skeletonReveal);
       final loading = tester.getRect(infoSkeleton('第三章　很長很長的章名'));
 
       // 取不到正文：淡掉的仍是要開的那一章的長條，寬度不跳。

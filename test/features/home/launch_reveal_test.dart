@@ -28,6 +28,8 @@ import 'package:provider/provider.dart';
 import '../../support/app_harness.dart';
 import '../../support/screenshot.dart';
 
+import 'package:night_reader/shared/theme/app_tokens.dart';
+
 const _width = 393.0;
 const _height = 852.0;
 const _frame = Duration(milliseconds: 16);
@@ -125,20 +127,19 @@ const _regions = <String, Rect>{
 
 /// 一段換場的格數（0.6 秒，一格 16ms）。
 final int _span =
-    (SkeletonReveal.defaultDuration.inMicroseconds / _frame.inMicroseconds)
-        .ceil();
+    (AppMotion.skeletonReveal.inMicroseconds / _frame.inMicroseconds).ceil();
 
 /// 骨架離開元件樹後多錄幾格：骨架層留到換場播完才拿掉（ADR 0035），之後
 /// 再錄 idle 的格數，確定換場後的畫面不再變。
 final int _idleFrames =
-    (LaunchEntranceMotion.idle.inMicroseconds / _frame.inMicroseconds).ceil();
+    (AppMotion.stillGap.inMicroseconds / _frame.inMicroseconds).ceil();
 
 /// 第 [k] 格（換場從第 [start] 格開始）每一行像素的理想濃度。
 List<double> _alphas(int width, int k, int start) {
   final progress =
       ((k - start) *
               _frame.inMicroseconds /
-              SkeletonReveal.defaultDuration.inMicroseconds)
+              AppMotion.skeletonReveal.inMicroseconds)
           .clamp(0.0, 1.0);
   return [
     for (var x = 0; x < width; x++)

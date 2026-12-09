@@ -74,7 +74,7 @@ class FloatingTabBarFade extends StatelessWidget {
         child: TweenAnimationBuilder<double>(
           tween: Tween(end: hidden ? 0 : 1),
           duration: AppMotion.menu,
-          curve: hidden ? Curves.easeInCubic : AppMotion.menuCurve,
+          curve: hidden ? AppMotion.exitCurve : AppMotion.menuCurve,
           builder: (context, shown, _) {
             if (shown <= 0) return const SizedBox.shrink();
             // 跟分頁列一樣只滑動，不淡（ADR 0022）。
@@ -314,7 +314,7 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
       child: TweenAnimationBuilder<double>(
         tween: Tween(end: widget.hidden ? 0 : 1),
         duration: AppMotion.menu,
-        curve: widget.hidden ? Curves.easeInCubic : AppMotion.menuCurve,
+        curve: widget.hidden ? AppMotion.exitCurve : AppMotion.menuCurve,
         child: bar,
         builder: (context, shown, child) =>
             GlassSlide(shown: shown, edge: AxisDirection.down, child: child!),

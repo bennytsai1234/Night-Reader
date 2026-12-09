@@ -63,7 +63,7 @@ class BookReadCapsule extends StatelessWidget {
       child: TweenAnimationBuilder<double>(
         tween: Tween(end: visible ? 1 : 0),
         duration: AppMotion.menu,
-        curve: visible ? AppMotion.menuCurve : Curves.easeInCubic,
+        curve: visible ? AppMotion.menuCurve : AppMotion.exitCurve,
         builder: (context, shown, child) => GlassSlide(
           shown: shown,
           edge: AxisDirection.down,

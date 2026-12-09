@@ -86,7 +86,7 @@ class _GroupFilterBarState<T> extends State<GroupFilterBar<T>> {
         chipContext,
         alignment: 0.5,
         duration: animate ? AppMotion.spring : Duration.zero,
-        curve: Curves.easeOutCubic,
+        curve: AppMotion.scrollCurve,
       );
     });
   }

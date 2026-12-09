@@ -15,6 +15,8 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 
 import '../../../support/glass_motion.dart';
 
+import 'package:night_reader/shared/theme/app_tokens.dart';
+
 void main() {
   var leftTaps = 0;
   var finished = 0;
@@ -104,9 +106,9 @@ void main() {
   /// 長完到換場開始最多幾格：拍圖、停 idle、呼吸半輪，收住（最多再一輪
   /// 半），或呼吸收住後才拍圖。
   final untilCrossfade =
-      (LaunchEntranceMotion.idle * 2 +
-                  LaunchEntranceMotion.pause +
-                  LaunchEntranceMotion.breathCycle * 1.5)
+      (AppMotion.stillGap * 2 +
+                  AppMotion.launchBreathPause +
+                  AppMotion.launchBreathCycle * 1.5)
               .inMilliseconds ~/
           16 +
       10;
@@ -114,7 +116,7 @@ void main() {
   /// 第一幀之後：準備工作做完的那一格畫完、隔 idle，這一格開始長骨架。
   Future<void> startGrowing(WidgetTester tester) async {
     await tester.pump();
-    await tester.pump(LaunchEntranceMotion.idle);
+    await tester.pump(AppMotion.stillGap);
   }
 
   /// 推進一格。定格畫面照一般的畫法拍（ADR 0035），圖要讓出真實時間才拿
@@ -210,8 +212,8 @@ void main() {
       await tester.pump(frame);
       waited += frame;
     }
-    expect(waited, greaterThanOrEqualTo(LaunchEntranceMotion.idle));
-    expect(waited, lessThanOrEqualTo(LaunchEntranceMotion.idle + frame * 3));
+    expect(waited, greaterThanOrEqualTo(AppMotion.stillGap));
+    expect(waited, lessThanOrEqualTo(AppMotion.stillGap + frame * 3));
     await tester.pump(frame);
     expect(motion.skeleton.value, greaterThan(0));
   });
@@ -237,7 +239,7 @@ void main() {
     )!;
     await tester.pump();
     expect(tester.takeException(), isStateError, reason: '錯誤照樣回報');
-    await tester.pump(LaunchEntranceMotion.idle);
+    await tester.pump(AppMotion.stillGap);
     await tester.pump(const Duration(milliseconds: 16));
     expect(motion.skeleton.value, greaterThan(0), reason: '不能停在底色');
   });
@@ -254,16 +256,14 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
     expect(motion.breathing.value, isFalse, reason: '長完先停一下，重建落在靜止的畫面');
-    await tester.pump(
-      LaunchEntranceMotion.idle - const Duration(milliseconds: 10),
-    );
+    await tester.pump(AppMotion.stillGap - const Duration(milliseconds: 10));
     expect(motion.breathing.value, isFalse);
     await tester.pump(const Duration(milliseconds: 10));
     expect(motion.breathing.value, isTrue);
     await tester.pumpWidget(host(loading: false));
-    await tester.pump(LaunchEntranceMotion.pause);
+    await tester.pump(AppMotion.launchBreathPause);
     await pumpUntilCrossfading(tester);
-    await tester.pump(LaunchEntranceMotion.idle);
+    await tester.pump(AppMotion.stillGap);
     await tester.pumpAndSettle();
   });
 
@@ -317,7 +317,7 @@ void main() {
     // 換上骨架那張圖的那一格畫完，下一格開始掃。
     await frame(tester);
     await frame(tester);
-    await tester.pump(SkeletonReveal.defaultDuration ~/ 2);
+    await tester.pump(AppMotion.skeletonReveal ~/ 2);
     expect(crossfading(tester), isTrue, reason: '換場的 0.6 秒裡只貼兩張圖');
     expect(finished, 0);
     // 換場中按下：底下已經是換好的真畫面，換場直接播完，這一下交給它。
@@ -326,7 +326,7 @@ void main() {
     await tester.pump();
     expect(crossfading(tester), isFalse, reason: '按下就換回真的畫面');
 
-    await tester.pump(SkeletonReveal.defaultDuration ~/ 2);
+    await tester.pump(AppMotion.skeletonReveal ~/ 2);
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(milliseconds: 16));
     expect(paintedGlass(tester), greaterThan(0), reason: '換回真的畫面，玻璃照常畫');
@@ -349,7 +349,7 @@ void main() {
     expect(waited, lessThan(untilCrossfade));
     expect(
       waited,
-      greaterThanOrEqualTo(LaunchEntranceMotion.idle.inMilliseconds ~/ 16 - 1),
+      greaterThanOrEqualTo(AppMotion.stillGap.inMilliseconds ~/ 16 - 1),
       reason: '拍好、清完記憶體後停滿 idle 才換場',
     );
     expect(motion.breathing.value, isFalse, reason: '書架好了不呼吸');
@@ -374,9 +374,7 @@ void main() {
     // 「之後」那一格開始算，最多早這一格。
     expect(await pumpUntilCrossfading(tester), lessThan(untilCrossfade));
     expect(tester.hasRunningAnimations, isFalse, reason: '拍好後的間隔裡畫面不動');
-    await tester.pump(
-      LaunchEntranceMotion.idle - const Duration(milliseconds: 40),
-    );
+    await tester.pump(AppMotion.stillGap - const Duration(milliseconds: 40));
     expect(tester.hasRunningAnimations, isFalse, reason: '還沒滿 idle');
     await tester.pump(const Duration(milliseconds: 56));
     expect(tester.hasRunningAnimations, isTrue, reason: '滿 idle 才開始掃');
@@ -390,8 +388,8 @@ void main() {
     await tester.pumpWidget(host(loading: false));
     await startGrowing(tester);
     await tester.pump(const Duration(milliseconds: 620));
-    await tester.pump(LaunchEntranceMotion.idle);
-    await tester.pump(LaunchEntranceMotion.pause);
+    await tester.pump(AppMotion.stillGap);
+    await tester.pump(AppMotion.launchBreathPause);
     expect(await pumpUntilCrossfading(tester), lessThan(untilCrossfade));
     await tester.pump(const Duration(milliseconds: 100));
     expect(crossfading(tester), isTrue);
@@ -435,8 +433,8 @@ void main() {
     await tester.pumpWidget(at(loading: false));
     await startGrowing(tester);
     await tester.pump(const Duration(milliseconds: 650));
-    await tester.pump(LaunchEntranceMotion.idle);
-    await tester.pump(LaunchEntranceMotion.pause);
+    await tester.pump(AppMotion.stillGap);
+    await tester.pump(AppMotion.launchBreathPause);
     expect(await pumpUntilCrossfading(tester), lessThan(untilCrossfade));
     await tester.pump(const Duration(milliseconds: 200));
     expect(crossfading(tester), isTrue);
@@ -546,8 +544,8 @@ void main() {
       );
       await startGrowing(tester);
       await tester.pump(const Duration(milliseconds: 620));
-      await tester.pump(LaunchEntranceMotion.idle);
-      await tester.pump(LaunchEntranceMotion.pause * 2);
+      await tester.pump(AppMotion.stillGap);
+      await tester.pump(AppMotion.launchBreathPause * 2);
       expect(tester.hasRunningAnimations, isTrue, reason: '書還沒到，骨架照常呼吸');
 
       await tester.pumpWidget(
@@ -573,7 +571,7 @@ void main() {
       await tester.pumpWidget(at(loading: true));
       await tester.pump(const Duration(milliseconds: 50));
       expect(motion.screen.captured, isFalse, reason: '拍好的圖放掉');
-      await tester.pump(LaunchEntranceMotion.idle);
+      await tester.pump(AppMotion.stillGap);
       expect(motion.breathing.value, isTrue, reason: '沒拍好就照常呼吸等它');
       await tester.pumpWidget(at(loading: false));
       final built = contentBuilds;

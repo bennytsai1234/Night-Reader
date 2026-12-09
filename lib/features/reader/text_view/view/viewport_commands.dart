@@ -348,7 +348,7 @@ final class ViewportCommands {
       ..animation = position.animatePageTo(
         target,
         duration: _pageTurnDuration(),
-        curve: Curves.easeOutCubic,
+        curve: AppMotion.readerPageTurnCurve,
       );
     return true;
   }
@@ -431,7 +431,7 @@ final class ViewportCommands {
       turn.animation = position.animatePageTo(
         target,
         duration: _pageTurnDuration(),
-        curve: Curves.easeOutCubic,
+        curve: AppMotion.readerPageTurnCurve,
       );
       // 連點會換掉 turn.animation；等到最後一段動畫結束才算翻完。
       while (true) {
@@ -563,8 +563,8 @@ final class ViewportCommands {
           .toDouble();
       await position.animateTo(
         bounded,
-        duration: AppMotion.scroll,
-        curve: AppMotion.scrollCurve,
+        duration: AppMotion.readerLocate,
+        curve: AppMotion.readerLocateCurve,
       );
       if (!isCurrent()) return false;
       await _onSettled();

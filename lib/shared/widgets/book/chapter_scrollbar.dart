@@ -6,7 +6,6 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
-import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 
 /// 長目錄的快速捲軸（取法 Telegram Android 的 fast scroller）：清單捲動時
@@ -69,7 +68,7 @@ class _ChapterScrollbarState extends State<ChapterScrollbar>
       AnimationController(
         vsync: this,
         duration: AppMotion.menu,
-        reverseDuration: glassMenuExitDuration,
+        reverseDuration: AppMotion.glassMenuExit,
       )..addStatusListener((status) {
         // 縮完才拿掉泡泡。
         if (status == AnimationStatus.dismissed && mounted) setState(() {});
@@ -77,7 +76,7 @@ class _ChapterScrollbarState extends State<ChapterScrollbar>
   late final Animation<double> _bubbleScale = CurvedAnimation(
     parent: _bubble,
     curve: AppMotion.springCurve,
-    reverseCurve: Curves.easeInCubic.flipped,
+    reverseCurve: AppMotion.exitReverseCurve,
   );
 
   /// 目錄換了（檢查更新拿掉了後面的章）時，按著或收回中的泡泡還照舊的

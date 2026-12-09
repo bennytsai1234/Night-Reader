@@ -119,13 +119,6 @@ class BookshelfLayoutMotion {
   bool? _lastGrid;
   Object? _lastSort;
 
-  /// 淡入比移動短（[AppMotion.fade] 對 [AppMotion.spring]），在移動的前段完成。
-  static final Curve _fadeCurve = Interval(
-    0,
-    AppMotion.fade.inMicroseconds / AppMotion.spring.inMicroseconds,
-    curve: AppMotion.fadeCurve,
-  );
-
   bool get _running => _controller.isAnimating;
 
   /// 位移還剩下的比例：1 是在舊位置，0 是到定位。
@@ -133,7 +126,7 @@ class BookshelfLayoutMotion {
       _running ? 1 - AppMotion.springCurve.transform(_controller.value) : 0;
 
   double get _fadeOpacity =>
-      _running ? _fadeCurve.transform(_controller.value) : 1;
+      _running ? AppMotion.cardShiftFadeCurve.transform(_controller.value) : 1;
 
   /// 建構書架清單時呼叫，傳入目前的書（bookUrl）順序，回傳這一幀要排出的
   /// 順序：移出的書淡出期間仍留在原位，其他時候就是 [urls]。

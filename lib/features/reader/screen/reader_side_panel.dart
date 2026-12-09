@@ -69,8 +69,8 @@ class ReaderSidePanel extends StatefulWidget {
 
 class _ReaderSidePanelState extends State<ReaderSidePanel>
     with SingleTickerProviderStateMixin {
-  /// 照 Flutter 的抽屜：收放的基準時間、甩動算數的最低速度與左緣的感應寬度。
-  static const Duration _settleDuration = Duration(milliseconds: 246);
+  /// 照 Flutter 的抽屜：甩動算數的最低速度與左緣的感應寬度（收放的基準時間
+  /// 在 [AppMotion.sidePanelSettle]）。
   static const double _minFlingVelocity = 365;
   static const double _edgeDragWidth = 20;
 
@@ -80,7 +80,7 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
 
   late final AnimationController _position = AnimationController(
     vsync: this,
-    duration: _settleDuration,
+    duration: AppMotion.sidePanelSettle,
   )..addStatusListener(_onStatus);
 
   final GlobalKey _panelKey = GlobalKey();

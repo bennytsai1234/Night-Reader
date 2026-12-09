@@ -81,7 +81,7 @@ class ReaderTextView extends StatefulWidget {
     this.enableDiskCache = true,
     this.paragraphCacheCapacity = 512,
     this.pageTurnOverlap = 1,
-    this.pageTurnDuration = const Duration(milliseconds: 260),
+    this.pageTurnDuration = AppMotion.readerPageTurnNormal,
     this.skeletonBreath,
   });
 

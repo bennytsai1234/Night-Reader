@@ -150,9 +150,6 @@ class Skeleton extends StatefulWidget {
   /// 呼吸最淺時保留的深淺比例：再淺就會在紙上消失，看不出形狀。
   static const double _pulseFloor = 0.55;
 
-  /// 呼吸一輪的時長：由深到淺、再由淺到深各一段 [AppMotion.skeletonPulse]。
-  static Duration get breathCycle => AppMotion.skeletonPulse * 2;
-
   /// 所在 [Skeleton] 的呼吸；不在骨架底下、或不呼吸（減少動態）時是 null。
   static SkeletonPhase? phaseOf(BuildContext context) =>
       _SkeletonScope.maybeOf(context)?.phase;
@@ -323,7 +320,7 @@ class SharedSkeletonBreath {
     _clock.begin();
   }
 
-  /// 收住呼吸，每個位置都停在最深時完成：最多再一輪（[Skeleton.breathCycle]），
+  /// 收住呼吸，每個位置都停在最深時完成：最多再一輪（[AppMotion.skeletonBreathCycle]），
   /// 從最深剛起步時最多一輪半。還沒開始呼吸時立刻完成。收住後一直停著，
   /// 到 [begin] 或沒人用為止。
   Future<void> settle() {
@@ -378,7 +375,7 @@ class SkeletonRest {
 
   /// 收住登記著的骨架，全部停在最深時完成：每個位置把這一口呼完，還沒
   /// 輪到的位置呼完第一口，最多再一輪半（開 App 進場一輪是
-  /// [LaunchEntranceMotion.breathCycle]）。
+  /// [AppMotion.launchBreathCycle]）。
   /// 還沒全部停好就 [release] 時跟著完成，不再回頭收住已經接著呼吸的骨架。
   Future<void> settle() async {
     _resting = true;
@@ -620,8 +617,8 @@ class _BreathClock extends ChangeNotifier implements SkeletonPhase {
   }
 
   /// 呼吸一輪多長：開 App 進場中的骨架照進場的節奏
-  /// （[LaunchEntranceMotion.breathCycle]），其他照 [Skeleton.breathCycle]。
-  Duration _cycle = Skeleton.breathCycle;
+  /// （[AppMotion.launchBreathCycle]），其他照 [AppMotion.skeletonBreathCycle]。
+  Duration _cycle = AppMotion.skeletonBreathCycle;
 
   /// 等開 App 的骨架開始呼吸的掛勾（[holdUntil]）；掛著時階段是等開始，
   /// 或還沒開始就收住了。
@@ -639,7 +636,7 @@ class _BreathClock extends ChangeNotifier implements SkeletonPhase {
   /// 收住途中的停回最深、等新的那個（收住的等待跟著完成）。
   void holdUntil(LaunchEntranceMotion entrance) {
     _releaseHold();
-    if (!entrance.isFinished) _cycle = LaunchEntranceMotion.breathCycle;
+    if (!entrance.isFinished) _cycle = AppMotion.launchBreathCycle;
     if (entrance.isFinished || entrance.breathing.value) {
       if (_stage is _Waiting) _breatheFromDeepest();
       return;
@@ -732,7 +729,7 @@ class _BreathClock extends ChangeNotifier implements SkeletonPhase {
 
   /// 收住後接著呼吸，照一般的節奏（計時器這時停著，換節奏不跳）。
   void _breatheAgain() {
-    _cycle = Skeleton.breathCycle;
+    _cycle = AppMotion.skeletonBreathCycle;
     if (_hold != null) {
       _stage = const _Waiting();
     } else {

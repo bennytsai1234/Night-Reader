@@ -762,8 +762,6 @@ class _SelectionToolbarWithMoreState extends State<_SelectionToolbarWithMore> {
   static const double _toolbarHeight = 44;
   static const double _contentDistance = 8;
   static const double _screenPadding = 8;
-  // 時長保留比選單短的 0.14 秒（改成 0.2 秒會變慢），曲線和其他選單一致（ADR 0095）。
-  static const Duration _expand = Duration(milliseconds: 140);
 
   final GlobalKey _toolbarKey = GlobalKey();
   bool _open = false;
@@ -936,7 +934,7 @@ class _SelectionToolbarWithMoreState extends State<_SelectionToolbarWithMore> {
         child: AnimatedSize(
           duration: MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
-              : _expand,
+              : AppMotion.selectionMenuExpand,
           curve: AppMotion.menuCurve,
           child: switch (_closedWidth) {
             final width? => ConstrainedBox(

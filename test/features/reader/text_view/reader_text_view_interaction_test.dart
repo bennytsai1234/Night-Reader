@@ -31,18 +31,16 @@ import 'package:night_reader/features/reader/session/reader_progress_controller.
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
-import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
-import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 正文排好到紙掀完：骨架長完後停著等正文（[LoadingVeilController
-/// .restBeforeBreath]），超過才開始呼吸、收住時呼完這一口（從最深起步的
+/// .AppMotion.readerVeilRest]），超過才開始呼吸、收住時呼完這一口（從最深起步的
 /// 第一口最多一輪半），紙底下建好、畫出正文後停 [AppMotion.stillGap]，
 /// 再照骨架換場的預設時長掀紙。
 final Duration _revealTime =
-    LoadingVeilController.restBeforeBreath +
-    Skeleton.breathCycle * 1.5 +
-    SkeletonReveal.defaultDuration +
+    AppMotion.readerVeilRest +
+    AppMotion.skeletonBreathCycle * 1.5 +
+    AppMotion.skeletonReveal +
     AppMotion.stillGap;
 
 /// 正文排好後一幀一幀推進到紙開始掀（或已經沒有紙）：呼吸收住，正文在紙
@@ -68,7 +66,7 @@ Future<void> _pumpUntilRevealing(WidgetTester tester) async {
 /// 正文排好後推進到紙掀完。
 Future<void> _pumpReveal(WidgetTester tester) async {
   await _pumpUntilRevealing(tester);
-  await tester.pump(SkeletonReveal.defaultDuration);
+  await tester.pump(AppMotion.skeletonReveal);
   await tester.pump(const Duration(milliseconds: 16));
 }
 
@@ -1261,7 +1259,7 @@ void main() {
     await tester.pump();
     expect(taps, hasLength(1), reason: '淡出中的紙不攔點擊');
 
-    await tester.pump(SkeletonReveal.defaultDuration);
+    await tester.pump(AppMotion.skeletonReveal);
     expect(find.byType(LoadingVeil), findsNothing);
   });
 
@@ -1724,7 +1722,7 @@ void main() {
         sentenceEnd: offset + 4,
       ),
     );
-    await tester.pump(SkeletonReveal.defaultDuration);
+    await tester.pump(AppMotion.skeletonReveal);
     await tester.pump(const Duration(milliseconds: 16));
     expect(find.byType(LoadingVeil), findsNothing);
     List<LineBox> boxes() => tester
@@ -2561,7 +2559,7 @@ void main() {
     );
     LoadingVeilController veil() =>
         tester.widget<LoadingVeil>(find.byType(LoadingVeil)).controller;
-    // 第一頁排好、骨架長完，前一章還沒到：停過 restBeforeBreath 就開始呼吸。
+    // 第一頁排好、骨架長完，前一章還沒到：停過 AppMotion.readerVeilRest 就開始呼吸。
     for (
       var frame = 0;
       frame < 2000 && !(veil().hasSkeleton && !veil().isSkeletonFading);
@@ -2571,8 +2569,7 @@ void main() {
     }
     expect(veil().hasSkeleton, isTrue);
     await tester.pump(
-      LoadingVeilController.restBeforeBreath +
-          const Duration(milliseconds: 200),
+      AppMotion.readerVeilRest + const Duration(milliseconds: 200),
     );
 
     // 前一章很短、幾幀就排好：之後等的是呼吸。
@@ -2588,7 +2585,7 @@ void main() {
     expect(
       waited,
       greaterThanOrEqualTo(
-        Skeleton.breathCycle - const Duration(milliseconds: 300),
+        AppMotion.skeletonBreathCycle - const Duration(milliseconds: 300),
       ),
     );
     await settle(tester);
