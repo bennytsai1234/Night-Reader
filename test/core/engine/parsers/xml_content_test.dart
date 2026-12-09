@@ -38,4 +38,16 @@ void main() {
     final volume = AnalyzeByCss(toc).getElements('volume').first;
     expect(AnalyzeByXPath(volume).getString('/text()[1]'), '第一卷');
   });
+
+  test('開頭是 <?xml 但內容是寫壞的網頁時，整棵樹都在，XPath 照常找得到', () {
+    const page = '''<?xml version="1.0"?>
+<html><head><title>t</title></head><body><div><span class="curr">1</span><a href="/x_2.html">2</a><br></div></body></html>''';
+    expect(
+      AnalyzeByXPath(page)
+          .getStringList('//*[@class="curr"]/following-sibling::a[1]/@href'),
+      ['/x_2.html'],
+    );
+    expect(AnalyzeByXPath(page).getString('//title/text()'), 't');
+    expect(AnalyzeByCss(page).getStringList('a@href'), ['/x_2.html']);
+  });
 }
