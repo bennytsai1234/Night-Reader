@@ -326,7 +326,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
 
     final curved = CurvedAnimation(
       parent: animation,
-      curve: AppMotion.springCurve,
+      curve: AppMotion.menuCurve,
       reverseCurve: AppMotion.exitReverseCurve,
     );
     final fade = CurvedAnimation(parent: animation, curve: AppMotion.fadeCurve);
@@ -394,8 +394,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
                 MediaQuery.devicePixelRatioOf(context),
               );
               // 陰影跟著浮起的進度長出、收回：濃淡、模糊與位移都從 0 開始，
-              // 第一幀不會整塊冒出陰影，收起的最後一幀也不會突然消失。彈簧
-              // 回彈超過 1 的那一段維持滿陰影。
+              // 第一幀不會整塊冒出陰影，收起的最後一幀也不會突然消失。
               final lift = curved.value.clamp(0.0, 1.0);
               return Positioned.fromRect(
                 rect: rect,

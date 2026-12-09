@@ -75,7 +75,7 @@ class _ChapterScrollbarState extends State<ChapterScrollbar>
       });
   late final Animation<double> _bubbleScale = CurvedAnimation(
     parent: _bubble,
-    curve: AppMotion.springCurve,
+    curve: AppMotion.menuCurve,
     reverseCurve: AppMotion.exitReverseCurve,
   );
 

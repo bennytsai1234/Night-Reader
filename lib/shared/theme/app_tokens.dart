@@ -355,9 +355,10 @@ class AppMotion {
   static const Curve exitCurve = Curves.easeInCubic;
   static final Curve exitReverseCurve = exitCurve.flipped;
 
-  /// 玻璃彈出選單與章名泡泡收起：比開起 [menu] 短。選了項目後，畫面要等它
-  /// 收完才做會重建內容的工作，工作不疊在收起動畫上（ADR 0037 策略一）。
-  static const Duration glassMenuExit = Duration(milliseconds: 160);
+  /// 玻璃彈出選單與章名泡泡收起：和其他收起（[readerMenuOut]、[sheetOut]）
+  /// 一樣 0.2 秒（ADR 0095）。選了項目後，畫面要等它收完才做會重建內容的工作，
+  /// 工作不疊在收起動畫上（ADR 0037 策略一）。
+  static const Duration glassMenuExit = Duration(milliseconds: 200);
 
   /// 閱讀選單（上、下、亮度條）進場：只滑入，比 [menu] 長，蓋在正文上的大塊
   /// 選單看得出從邊緣進來；收起比進場短、改用加速曲線。亮度條晚
@@ -386,8 +387,9 @@ class AppMotion {
   // ─── 捲動 ───────────────────────────────────────────────────────────
 
   /// 程式自己捲到某處（不是接手指速度的甩動）的時長與曲線：書籍詳情捲到目錄與
-  /// 定位目前章、發現展開書源、分組列捲到選中項、漫畫上下一屏、書源除錯捲到底。
-  static const Duration scroll = Duration(milliseconds: 260);
+  /// 定位目前章、發現展開書源、分組列捲到選中項、漫畫上下一屏、書源除錯捲到底，
+  /// 統一 0.4 秒（ADR 0095）。
+  static const Duration scroll = Duration(milliseconds: 400);
   static const Curve scrollCurve = Curves.easeOutCubic;
 
   /// 閱讀器翻頁速度「標準」的時長；「快」「慢」是讀者選項，留在

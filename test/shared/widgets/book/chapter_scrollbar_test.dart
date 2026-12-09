@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/book/chapter_scrollbar.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 
@@ -114,7 +115,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 80));
     expect(bubble().width, inExclusiveRange(0, rest.width));
     expect(bubble().right, closeTo(rest.right, 0.5));
-    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(AppMotion.glassMenuExit);
     expect(find.byType(GlassSurface), findsNothing);
   });
 

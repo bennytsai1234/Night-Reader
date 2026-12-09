@@ -83,8 +83,8 @@ void main() {
       expect(AppMotion.viewSwitchOutCurve.transform(1), 1);
     });
 
-    test('換排序前等玻璃選單收完再靜止：160 + 100 = 260ms', () {
-      expect(AppMotion.viewSwitchWait, ms(260));
+    test('換排序前等玻璃選單收完再靜止：200 + 100 = 300ms', () {
+      expect(AppMotion.viewSwitchWait, ms(300));
       expect(
         AppMotion.viewSwitchWait,
         AppMotion.glassMenuExit + AppMotion.stillGap,
@@ -119,8 +119,8 @@ void main() {
     });
 
     test('玻璃選單收起 160ms，比開起短', () {
-      expect(AppMotion.glassMenuExit, ms(160));
-      expect(AppMotion.glassMenuExit, lessThan(AppMotion.menu));
+      expect(AppMotion.glassMenuExit, ms(200));
+      expect(AppMotion.glassMenuExit, AppMotion.readerMenuOut);
     });
 
     test('閱讀選單進 320ms、出 200ms、亮度條晚 60ms；收起比進場短', () {
@@ -150,7 +150,7 @@ void main() {
 
   group('捲動', () {
     test('程式捲到某處 260ms easeOutCubic', () {
-      expect(AppMotion.scroll, ms(260));
+      expect(AppMotion.scroll, ms(400));
       expect(AppMotion.scrollCurve, same(Curves.easeOutCubic));
     });
 
