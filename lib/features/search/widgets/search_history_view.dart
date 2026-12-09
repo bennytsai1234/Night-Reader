@@ -1,12 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
 import 'package:night_reader/core/models/search/search_keyword.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
-import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -119,21 +117,11 @@ class SearchHistoryView extends StatelessWidget {
         else if (provider.historyLoaded && provider.pastFinds.isEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 80),
-            child: Column(
-              children: [
-                Icon(
-                  Icons.search_rounded,
-                  size: 64,
-                  color: chrome.sectionText.withValues(alpha: 0.35),
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                UiText(
-                  '開始搜尋你想看的書吧',
-                  style: AppTextStyles.bodyBase.copyWith(
-                    color: chrome.sectionText,
-                  ),
-                ),
-              ],
+            child: Icon(
+              Icons.search_rounded,
+              key: const ValueKey('emptyHistory'),
+              size: 64,
+              color: chrome.sectionText.withValues(alpha: 0.35),
             ),
           ),
       ]),

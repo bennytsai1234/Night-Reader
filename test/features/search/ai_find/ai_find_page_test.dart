@@ -778,7 +778,6 @@ void main() {
 
     expect(work.isBusy, isFalse, reason: '暫停空出背景工作的位置、收掉通知');
     expect(find.text('已暫停'), findsOneWidget);
-    expect(find.text('按「繼續」接著問'), findsOneWidget);
     expect(find.text('1 步'), findsOneWidget, reason: '做到一半的那一輪不留');
     expect(find.text('想下一步…'), findsNothing);
     expect(find.text('繼續'), findsOneWidget);

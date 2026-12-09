@@ -176,7 +176,6 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
           GlassMenuItem(
             value: preset.name,
             label: preset.name,
-            subtitle: preset.model == null ? null : '${preset.model}，夜讀實測過',
             checked: identical(preset, current),
           ),
         const GlassMenuDivider(),
@@ -243,9 +242,6 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
                 GlassMenuItem(
                   value: model,
                   label: model,
-                  subtitle: aiModelTested(service.baseUrl, model)
-                      ? '夜讀實測過'
-                      : null,
                   checked: model == current,
                 ),
               const GlassMenuDivider(),
@@ -302,7 +298,6 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
           GlassMenuItem(
             value: value,
             label: '$value 個',
-            subtitle: value == aiDefaultConcurrency ? '預設' : null,
             checked: value == _concurrency,
           ),
       ],
