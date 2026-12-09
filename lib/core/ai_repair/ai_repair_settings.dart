@@ -2,7 +2,8 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 使用者自己的 AI 服務（ADR 0054）：OpenAI 相容的服務網址、金鑰、模型名稱
+/// 使用者自己的 AI 服務（ADR 0054）：服務網址（OpenAI 相容，或 OpenAI、
+/// Anthropic 官方）、金鑰、模型名稱
 /// 與思考程度（[aiEfforts] 的值，空字串是服務預設、不送）。
 typedef AiService = ({
   String baseUrl,
@@ -33,6 +34,11 @@ const List<AiServicePreset> aiServicePresets = [
   (name: 'DeepSeek', baseUrl: 'https://api.deepseek.com', model: null),
   (name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', model: null),
   (name: 'OpenAI', baseUrl: 'https://api.openai.com/v1', model: null),
+  (
+    name: 'Claude（Anthropic）',
+    baseUrl: 'https://api.anthropic.com/v1',
+    model: 'claude-haiku-5-5',
+  ),
   (name: 'Ollama（本機）', baseUrl: 'http://localhost:11434/v1', model: null),
 ];
 

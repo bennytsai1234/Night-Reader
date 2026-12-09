@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 
 /// 照 `text/event-stream` 一段一段送 [chunks] 的服務；[hangAfter] 段之後就
@@ -13,6 +14,7 @@ class _Stream implements HttpClientAdapter {
 
   final List<String> chunks;
   final int? hangAfter;
+  RequestOptions? request;
 
   @override
   Future<ResponseBody> fetch(
@@ -20,6 +22,7 @@ class _Stream implements HttpClientAdapter {
     Stream<Uint8List>? requestStream,
     Future<void>? cancelFuture,
   ) async {
+    request = options;
     final controller = StreamController<Uint8List>();
     unawaited(() async {
       for (final (i, chunk) in chunks.indexed) {
@@ -1166,6 +1169,370 @@ void main() {
           ),
         ),
       );
+    });
+  });
+
+  group('Claude messages', () {
+    const base = 'https://api.anthropic.com/v1';
+    const claudeKey = 'claude-test-key';
+
+    AiChatClient claude(
+      HttpClientAdapter adapter, {
+      String model = 'claude-haiku-5-5',
+      String effort = '',
+    }) => AiChatClient((
+      baseUrl: base,
+      apiKey: claudeKey,
+      model: model,
+      effort: effort,
+    ), dio: Dio()..httpClientAdapter = adapter);
+
+    String event(Map<String, Object?> data) =>
+        'event: ${data['type']}\ndata: ${jsonEncode(data)}\n\n';
+
+    const thinkingBlock = {
+      'type': 'thinking',
+      'thinking': '先看首頁',
+      'signature': 'sig-12',
+    };
+    const toolBlock = {
+      'type': 'tool_use',
+      'id': 'toolu_1',
+      'name': 'fetch',
+      'input': {'url': '/'},
+    };
+
+    List<String> streamed({String stop = 'tool_use', bool end = true}) => [
+      event({
+        'type': 'message_start',
+        'message': {
+          'usage': {
+            'input_tokens': 10,
+            'cache_read_input_tokens': 80,
+            'cache_creation_input_tokens': 5,
+            'output_tokens': 1,
+          },
+        },
+      }),
+      event({
+        'type': 'content_block_start',
+        'index': 0,
+        'content_block': {'type': 'thinking', 'thinking': '', 'signature': ''},
+      }),
+      event({
+        'type': 'content_block_delta',
+        'index': 0,
+        'delta': {'type': 'thinking_delta', 'thinking': '先看'},
+      }),
+      event({'type': 'ping'}),
+      event({
+        'type': 'content_block_delta',
+        'index': 0,
+        'delta': {'type': 'thinking_delta', 'thinking': '首頁'},
+      }),
+      event({
+        'type': 'content_block_delta',
+        'index': 0,
+        'delta': {'type': 'signature_delta', 'signature': 'sig-'},
+      }),
+      event({
+        'type': 'content_block_delta',
+        'index': 0,
+        'delta': {'type': 'signature_delta', 'signature': '12'},
+      }),
+      event({'type': 'content_block_stop', 'index': 0}),
+      event({
+        'type': 'content_block_start',
+        'index': 1,
+        'content_block': {'type': 'text', 'text': ''},
+      }),
+      event({
+        'type': 'content_block_delta',
+        'index': 1,
+        'delta': {'type': 'text_delta', 'text': '看一下'},
+      }),
+      event({'type': 'content_block_stop', 'index': 1}),
+      event({
+        'type': 'content_block_start',
+        'index': 2,
+        'content_block': {
+          'type': 'tool_use',
+          'id': 'toolu_1',
+          'name': 'fetch',
+          'input': <String, Object?>{},
+        },
+      }),
+      event({
+        'type': 'content_block_delta',
+        'index': 2,
+        'delta': {'type': 'input_json_delta', 'partial_json': '{"url":'},
+      }),
+      event({
+        'type': 'content_block_delta',
+        'index': 2,
+        'delta': {'type': 'input_json_delta', 'partial_json': '"/"}'},
+      }),
+      event({'type': 'content_block_stop', 'index': 2}),
+      event({
+        'type': 'message_delta',
+        'delta': {'stop_reason': stop},
+        'usage': {'output_tokens': 42},
+      }),
+      if (end) event({'type': 'message_stop'}),
+    ];
+
+    test('only Anthropic itself goes to messages', () {
+      expect(AiChatClient.wireOf(base), AiWire.messages);
+      expect(AiChatClient.endpoint(base), '$base/messages');
+      expect(AiChatClient.endpoint('$base/messages/'), '$base/messages');
+      expect(AiChatClient.wireOf('https://openrouter.ai/api/v1'), AiWire.chat);
+    });
+
+    test('a streamed reply: thinking with its signature, text, the call, the '
+        'blocks to send back and the usage', () async {
+      final service = _Stream(streamed());
+
+      final reply = await claude(service)
+          .complete([const AiMessage.user('hi')]);
+
+      expect(reply.reasoning, '先看首頁');
+      expect(reply.content, '看一下');
+      expect(reply.toolCalls, [
+        const AiToolCall(
+          id: 'toolu_1',
+          name: 'fetch',
+          arguments: '{"url":"/"}',
+        ),
+      ]);
+      expect(reply.responseItems, [
+        thinkingBlock,
+        {'type': 'text', 'text': '看一下'},
+        toolBlock,
+      ]);
+      expect(reply.usage, (
+        prompt: 95,
+        cached: 80,
+        completion: 42,
+        reasoning: 0,
+      ));
+      final headers = service.request!.headers;
+      expect(service.request!.uri.toString(), '$base/messages');
+      expect(headers['x-api-key'], claudeKey);
+      expect(headers['anthropic-version'], AiChatClient.anthropicVersion);
+      expect(headers.containsKey('Authorization'), isFalse);
+      expect(headers.containsKey('anthropic-beta'), isFalse);
+    });
+
+    test('the request: system on top, the blocks sent back as they came, tool '
+        'results first in the next user turn, no thinking from other '
+        'services', () async {
+      final service = _Service(200, {
+        'content': [
+          {'type': 'text', 'text': 'ok'},
+        ],
+        'stop_reason': 'end_turn',
+        'usage': {'input_tokens': 5, 'output_tokens': 1},
+      });
+
+      final reply = await claude(service, effort: 'low').complete(
+        [
+          const AiMessage.system('規則'),
+          const AiMessage.user('書源'),
+          const AiMessage(
+            'assistant',
+            '',
+            toolCalls: [
+              AiToolCall(
+                id: 'toolu_1',
+                name: 'fetch',
+                arguments: '{"url":"/"}',
+              ),
+            ],
+            reasoning: '先看首頁',
+            responseItems: [thinkingBlock, toolBlock],
+          ),
+          const AiMessage.tool('toolu_1', '頁 1'),
+          // 換服務前存下的：照話與呼叫組出來，別家的思考不送。
+          const AiMessage.assistant(
+            '再看',
+            reasoning: '別家的思考',
+            toolCalls: [AiToolCall(id: 'call_2', name: 'list', arguments: '')],
+          ),
+          const AiMessage.tool('call_2', ''),
+          const AiMessage.user('剩 3 輪'),
+        ],
+        tools: [(name: 'list', description: '列出', parameters: const {})],
+      );
+
+      expect(reply.content, 'ok');
+      final body = service.request!.data as Map<String, Object?>;
+      expect(body['model'], 'claude-haiku-5-5');
+      expect(body['system'], '規則');
+      expect(body['max_tokens'], AiChatClient.anthropicMaxTokens);
+      expect(body['thinking'], {'type': 'adaptive', 'display': 'summarized'});
+      expect(body['output_config'], {'effort': 'low'});
+      expect(body['cache_control'], {'type': 'ephemeral'});
+      expect(body.containsKey('temperature'), isFalse);
+      expect(body.containsKey('fallbacks'), isFalse);
+      expect(body['tools'], [
+        {
+          'name': 'list',
+          'description': '列出',
+          'input_schema': {'type': 'object', 'properties': <String, Object?>{}},
+        },
+      ]);
+      expect(body['messages'], [
+        {
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': '書源'},
+          ],
+        },
+        {
+          'role': 'assistant',
+          'content': [thinkingBlock, toolBlock],
+        },
+        {
+          'role': 'user',
+          'content': [
+            {'type': 'tool_result', 'tool_use_id': 'toolu_1', 'content': '頁 1'},
+          ],
+        },
+        {
+          'role': 'assistant',
+          'content': [
+            {'type': 'text', 'text': '再看'},
+            {
+              'type': 'tool_use',
+              'id': 'call_2',
+              'name': 'list',
+              'input': <String, Object?>{},
+            },
+          ],
+        },
+        {
+          'role': 'user',
+          'content': [
+            {'type': 'tool_result', 'tool_use_id': 'call_2'},
+            {'type': 'text', 'text': '剩 3 輪'},
+          ],
+        },
+      ]);
+    });
+
+    test('models that take the server-side fallback get it', () async {
+      final service = _Service(200, {
+        'content': [
+          {'type': 'text', 'text': 'ok'},
+        ],
+        'stop_reason': 'end_turn',
+      });
+
+      await claude(
+        service,
+        model: 'claude-opus-5-5',
+      ).complete([const AiMessage.user('hi')]);
+
+      final body = service.request!.data as Map<String, Object?>;
+      expect(body['fallbacks'], 'default');
+      expect(
+        service.request!.headers['anthropic-beta'],
+        'server-side-fallback-2026-07-01',
+      );
+      expect(body.containsKey('output_config'), isFalse);
+    });
+
+    test('blocks saved in a checkpoint go back unchanged', () {
+      final reply = AiMessage(
+        'assistant',
+        '看一下',
+        toolCalls: const [
+          AiToolCall(id: 'toolu_1', name: 'fetch', arguments: '{"url":"/"}'),
+        ],
+        responseItems: const [thinkingBlock, toolBlock],
+      );
+      final restored = agentMessageFromJson(
+        jsonDecode(jsonEncode(agentMessageToJson(reply))),
+      );
+
+      expect(
+        AiChatClient.anthropicInput([const AiMessage.user('hi'), restored])
+            .turns
+            .last['content'],
+        [thinkingBlock, toolBlock],
+      );
+    });
+
+    test('a stream cut before message_stop is a dropped connection', () async {
+      await expectLater(
+        claude(_Stream(streamed(end: false)))
+            .complete([const AiMessage.user('hi')]),
+        throwsA(
+          isA<AiServiceException>()
+              .having((e) => e.message, 'message', 'AI 服務的連線中斷了')
+              .having((e) => e.retryable, 'retryable', isTrue),
+        ),
+      );
+    });
+
+    test('a refusal says so and is not retried', () async {
+      await expectLater(
+        claude(
+          _Service(200, {
+            'content': <Object?>[],
+            'stop_reason': 'refusal',
+            'stop_details': {'type': 'refusal', 'category': 'cyber'},
+          }),
+        ).complete([const AiMessage.user('hi')]),
+        throwsA(
+          isA<AiServiceException>()
+              .having((e) => e.message, 'message', 'Claude 拒絕回答這個請求（cyber）')
+              .having((e) => e.retryable, 'retryable', isFalse),
+        ),
+      );
+    });
+
+    test('hitting max_tokens is a runaway', () async {
+      await expectLater(
+        claude(_Stream(streamed(stop: 'max_tokens')))
+            .complete([const AiMessage.user('hi')]),
+        throwsA(isA<AiRunaway>()),
+      );
+    });
+
+    test('an error event mid-stream is retried', () async {
+      await expectLater(
+        claude(
+          _Stream([
+            event({
+              'type': 'error',
+              'error': {'type': 'overloaded_error', 'message': 'Overloaded'},
+            }),
+          ]),
+        ).complete([const AiMessage.user('hi')]),
+        throwsA(
+          isA<AiServiceException>()
+              .having((e) => e.message, 'message', contains('Overloaded'))
+              .having((e) => e.retryable, 'retryable', isTrue),
+        ),
+      );
+    });
+
+    test('the model menu asks Anthropic with its own key header', () async {
+      final service = _Service(200, {
+        'data': [
+          {'id': 'claude-opus-5-5', 'type': 'model'},
+          {'id': 'claude-haiku-5-5', 'type': 'model'},
+        ],
+        'has_more': false,
+      });
+
+      final models = await claude(service).listModels();
+
+      expect(models, ['claude-opus-5-5', 'claude-haiku-5-5']);
+      expect(service.request!.uri.toString(), '$base/models?limit=100');
+      expect(service.request!.headers['x-api-key'], claudeKey);
+      expect(service.request!.headers.containsKey('Authorization'), isFalse);
     });
   });
 }
