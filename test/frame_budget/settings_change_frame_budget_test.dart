@@ -180,7 +180,7 @@ Future<List<FrameCost>> _recordChange(
     ...costs,
   ];
   // ignore: avoid_print
-  print(describeFrames(label, all, over: const Duration(milliseconds: 4)));
+  print(describeFrames(label, all));
   if (frameAttribution) {
     final dirty = <String, int>{};
     for (final cost in costs) {

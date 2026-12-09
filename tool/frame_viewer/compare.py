@@ -99,7 +99,7 @@ def side_data(side):
     if not side:
         return None
     meta = side[1]
-    data = {k: meta.get(k) for k in ('judged', 'moving', 'rebuilt', 'phases', 'limitMs', 'frameMs')}
+    data = {k: meta.get(k) for k in ('costs', 'moving', 'rebuilt', 'phases', 'limitMs', 'frameMs')}
     # 手指按下的幀與位置（畫面寬高的比例），頁面在那幾格畫圈。
     data['taps'] = meta.get('taps', [])
     # 舊的錄影沒有診斷要的欄位（before、laidOut…），不出診斷。

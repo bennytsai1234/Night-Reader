@@ -19,7 +19,7 @@ def write(root, name, test, label, frames=3):
     path = os.path.join(root, name)
     os.makedirs(path)
     with open(os.path.join(path, 'meta.json'), 'w', encoding='utf-8') as f:
-        json.dump({'test': test, 'label': label, 'costs': [1.0] * frames}, f)
+        json.dump({'test': test, 'label': label, 'limitMs': 8.0, 'costs': [1.0] * frames}, f)
 
 
 class PairTest(unittest.TestCase):

@@ -16,11 +16,9 @@
 那一段錄影，兩段幀數不同時照各自的長度播。頁面上的段落名稱、各段說明（可依候選
 不同，`{variant}` 換成變化的 value、`{欄位}` 換成候選的同名欄位）、要畫深淺
 的位置（手機邏輯座標）與跳轉按鈕都在設定檔裡。`limitMs` 是電腦上動畫中一格的上限，
-不給時是 4.2（手機 8.3ms 照 2 倍換算，ADR 0029、0036）；主執行緒那排每格扣掉閱讀器排版
-切片的一半（`slice_clock.dart`，照時間切、手機上一樣長）再和它比。錄影時資料庫和 App 一樣
+不給時是 8（ADR 0036）；主執行緒那排每格量到多少就和它比，不換算成手機。錄影時資料庫和 App 一樣
 在另一個 isolate（`setUpApp` 的 `databaseInIsolate`），SQL 不在主執行緒那排裡。錄影時開了 `FRAME_GC=1`，
-頁面多一排「回收記憶體」；`gcPhoneRatio` 是手機上回收比電腦慢幾倍（ADR 0029 定 2 倍），
-照它畫出換算到手機會超過一格的線。錄影時量了建字貼圖（`meta.json` 的 `glyph`，用
+頁面多一排「回收記憶體」，照量到的毫秒顯示。錄影時量了建字貼圖（`meta.json` 的 `glyph`，用
 `flutter test --enable-impeller --enable-vmservice` 錄、每格拍畫面時記下繪製執行緒把新字
 畫進字貼圖的時間），頁面多一排「建字貼圖」：不在主執行緒，和主執行緒那排分開看。每格
 也記下重建了幾個元件（`meta.json` 的 `rebuilt`），頁面多一排「重建元件數」；舊的錄影
@@ -84,7 +82,6 @@ def data_entry(meta, rows):
         'n': n,
         'phases': meta['phases'][:n],
         'costs': meta['costs'][:n],
-        'slice': meta.get('slice', [])[:n],
         'moving': meta.get('moving', [])[:n],
         'frameMs': meta.get('frameMs', 16),
         'gcNew': meta.get('gcNew', [])[:n],
@@ -163,7 +160,7 @@ def main():
     data_png = os.path.join(out_dir, 'data.png')
     encode_data(data, data_png)
     page_config = {k: config[k] for k in
-                   ('designs', 'variants', 'phases', 'notes', 'spots', 'jumps', 'end', 'limitMs', 'start', 'gcPhoneRatio')
+                   ('designs', 'variants', 'phases', 'notes', 'spots', 'jumps', 'end', 'limitMs', 'start')
                    if k in config}
     page_config['tile'] = tile
     with open(os.path.join(HERE, 'template.html'), encoding='utf-8') as f:
