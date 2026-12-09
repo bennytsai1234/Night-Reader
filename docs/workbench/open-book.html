@@ -164,17 +164,13 @@ table.ov td.st{font-weight:600;color:var(--ink)}
 .cell .ic .ico{width:14px;height:14px;font-size:9px;margin:0}
 .cell .dl{font-size:11px;color:var(--ink-2);font-variant-numeric:tabular-nums}
 /* 說明 */
-.howto{margin-top:18px;background:var(--surface);border:1px solid var(--ring);border-radius:12px;padding:10px 14px;font-size:12px;color:var(--ink-2)}
-.howto h2{color:var(--ink)}
-.howto ul{margin:4px 0 8px;padding-left:18px}
-.howto li{margin:2px 0}
 .toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--surface);padding:6px 14px;border-radius:8px;font-size:12px;opacity:0;transition:opacity .2s;z-index:60;pointer-events:none}
 </style>
 </head>
 <body>
 <header class="top">
   <h1>開書做法比較台</h1>
-  <span class="sub">抽象情境推算，不是實測；改任何設定，手機、時間軸、總覽立刻重算</span>
+  <span class="sub">推算，不是實測</span>
   <span class="sp"></span>
   <span class="seg" id="themeSeg"></span>
   <button class="btn" id="copyBtn" title="把目前的情境、步驟與各做法的結果複製成一段文字，貼回對話">複製給 Claude</button>
@@ -184,29 +180,25 @@ table.ov td.st{font-weight:600;color:var(--ink)}
   <aside class="side">
     <div class="sec">
       <h2>資料在哪</h2>
-      <div class="note" style="margin-top:0">點一張卡片選情境；卡片下的小方塊是這個情境要做的步驟，選中的那張卡片上，點小方塊可以把那一步加進來或拿掉。</div>
       <div class="states" id="states"></div>
     </div>
     <div class="sec">
       <h2>手機與進來的方式</h2>
       <div class="kv">
         <span class="k">怎麼進來</span><span class="seg" id="entrySeg"></span>
-        <span class="k">那頁的樣子</span><span class="seg" id="knownSeg"></span>
+        <span class="k" id="knownK">那頁的樣子</span><span class="seg" id="knownSeg"></span>
         <span class="k">螢幕</span><span class="seg" id="hzSeg"></span>
         <span class="k">手機慢幾倍</span><span style="display:flex;align-items:center;gap:8px"><input type="range" id="cpu" min="1" max="3" step="0.1" style="flex:1"><span id="cpuV" class="small" style="width:62px;text-align:right"></span></span>
       </div>
-      <div class="note">「記得」是離開閱讀器時記下的那一頁對得上：同一本書、同一個位置，畫面大小與字級這些版面設定都沒變，書架開書時閱讀器一出現就能照它畫骨架。第一次開、從目錄或書籤開到別處、改過字級都是「不記得」；閱讀器裡跳章從不用這份紀錄。手機上狀態列比鏡頭挖孔高時，閱讀器第一幀排的正文區比之後矮幾個像素，紀錄一律對不上，這種手機現在每次開書都是「不記得」。手機慢幾倍會乘在讀資料庫、轉換、排版、建畫面上，網路步驟不乘。</div>
     </div>
     <div class="sec">
       <h2>工作步驟<span class="sp"></span><button class="btn ghost small" id="addStep">＋ 加一步</button><button class="btn ghost small" id="resetSteps">重設</button></h2>
-      <div class="note" style="margin-top:0">拖左邊的 ⠿ 或按 ↑↓ 排順序；滑桿調時間。「和前一步同時開始」的步驟跟前一步一起起跑，下一個「接在前一步後」的步驟等這一組全部做完。主執行緒一次只能做一件，排在一起的主執行緒步驟會自動排隊。</div>
       <div class="steps" id="steps"></div>
       <div id="orderWarn"></div>
     </div>
     <div class="sec">
       <h2>動畫與節奏<span class="sp"></span><button class="btn ghost small" id="resetMotion">重設</button></h2>
       <div id="motion"></div>
-      <div class="note">改過的數字會加粗；預設值照程式現在的設定。</div>
     </div>
   </aside>
   <main class="main">
@@ -221,28 +213,14 @@ table.ov td.st{font-weight:600;color:var(--ink)}
     <div class="calib" id="calib"></div>
     <div class="cols" id="cols"></div>
     <div class="tlwrap">
-      <h2>時間軸<span class="sp"></span><span class="small muted" style="font-weight:400">共用同一條時間尺；點或拖空白處跳到那一刻；拖色塊右端的小把手，直接改那一步（或那段動畫）要多久，全部立刻重算</span></h2>
+      <h2>時間軸</h2>
       <div class="legend" id="legend"></div>
       <div class="tl" id="tlAxis"></div>
       <div class="tl" id="timelines"></div>
     </div>
     <div class="gridwrap">
-      <h2>總覽：每種情境各做法要多久<span class="sp"></span><span class="small muted" style="font-weight:400">比</span><span class="seg" id="metricSeg"></span><span class="small muted" style="font-weight:400;margin-left:8px">第二層分</span><span class="seg" id="splitSeg"></span></h2>
-      <div class="note" style="margin:0 0 6px">每格是選的那個時間（秒），底線標出這一列最快的；後面的小字是和第 1 個做法差多少；圖示是這一格的注意事項，滑過去看內容。點一列就把上面的情境換成那一列。其他設定照左邊目前的選擇。比「能讀」時，由左而右換場（0.6 秒）天生比淡入（0.25 秒）慢 0.35 秒；比「開始看到字」就沒有這個差。</div>
+      <h2>總覽<span class="sp"></span><span class="small muted" style="font-weight:400">比</span><span class="seg" id="metricSeg"></span><span class="small muted" style="font-weight:400;margin-left:8px">第二層分</span><span class="seg" id="splitSeg"></span></h2>
       <div id="grid"></div>
-    </div>
-    <div class="howto">
-      <h2>怎麼算的</h2>
-      <ul>
-        <li><b>能讀</b>：字完整出現、換場播完的那一刻，所以換場本身多長也算在裡面：由左而右換場 0.6 秒、淡入 0.25 秒、直接換上 0 秒。只想比「多快開始出字」時看<b>開始看到字</b>：換場開始。<b>字好了之後</b>：從排版做完到能讀還要多久，全是畫面節奏造成的等待。<b>畫面靜止最久</b>：點下去到能讀之間，最長一段畫面完全不動的時間。</li>
-        <li><b>什麼時候開始準備</b>：「換頁播完才開始」是現在開書的做法，所有步驟等換頁（或紙蓋滿）才起跑；「點下去就開始」第一步在點下去後兩幀起跑。閱讀器裡跳章時，主執行緒的步驟一律等紙蓋滿才開始（舊字要先蓋住才能拿掉）。</li>
-        <li><b>排版</b>：滑桿是工作量；實際花多久看每幀給多少。「固定一小段」每幀給 3.6 毫秒；「剩多少用多少」每幀給「一幀的時間減掉留給動畫的 3.2 毫秒」。所以 60Hz 的手機一幀能做的比 120Hz 多。第一頁的骨架在排版做到「第一頁佔排版工作」那個比例時出來。</li>
-        <li><b>骨架什麼時候畫得出來</b>：頁首頁尾的骨架不用等資料，閱讀器一出現就有。正文的骨架要先知道那一頁每一行在哪：記得那頁時（只有書架開書），閱讀器一出現就能照紀錄畫，跟換頁一起由左而右長出，或選「閱讀器一出現就畫好」；不記得時，要等讀到正文、排出第一頁才能照它長出骨架，在那之前正文區空著。長好後先停 0.5 秒，字還沒好才開始呼吸。有開同步時，換頁播完還會等雲端的閱讀進度最多 0.5 秒才開始讀正文，這一段展示台沒有算進去。</li>
-        <li><b>呼吸</b>：「等這口呼完」照程式的規則，每個位置把這一口呼完、停在最深；還沒輪到的右邊位置要呼完第一口才停，所以字剛好在呼吸開始後不久才好時，最多要等一輪半（預設 2.4 秒）。「不呼吸」時骨架長好就一直停著，沒有這段等待；但網路慢時骨架靜止太久看起來像當掉，靜止超過 0.8 秒會提醒。</li>
-        <li><b>建正文</b>：「等換頁、骨架長完才建」照現在的程式：可以開始後下一幀建正文，建好再停 0.1 秒（或一幀）才換場。「字好了馬上建」字一好就在紙底下建，換場仍等換頁和骨架長完。</li>
-        <li><b>掉幀（推算）</b>：建正文是一次做完的重工作，那一幀超過一幀的時間、又落在畫面正在動的時候（換頁、骨架長出、呼吸、換場），才會看到頓一下；畫面靜止時再重也看不出來。建正文要多久是估的，手機上的實際結果要上手機確認。播放時手機會在那一刻停住，上方亮「掉幀（推算）」。</li>
-        <li><b>校準</b>：預設的步驟時間是用兩個已知的結果湊出來的，見最上面的校準列。換成別的情境時，數字只能拿來比較做法之間的差別，不能當成手機上的真實秒數。</li>
-      </ul>
     </div>
   </main>
 </div>
@@ -253,13 +231,14 @@ table.ov td.st{font-weight:600;color:var(--ink)}
 'use strict';
 // ===== 模型：純計算，不碰畫面（可以在 node 裡單獨跑） =====
 const STATES = [
-  {id:'built', name:'畫面還在', desc:'這一頁的畫面已經建好，直接拿來用'},
-  {id:'laid', name:'排好的頁在記憶體', desc:'字已經排好，只差建畫面'},
-  {id:'text', name:'正文在記憶體', desc:'轉換好的字在記憶體，要排版'},
-  {id:'db', name:'正文在資料庫', desc:'要從資料庫讀出、轉換、排版'},
-  {id:'net', name:'正文要下載', desc:'目錄已經有，正文要先下載'},
-  {id:'net2', name:'目錄和正文都要下載', desc:'先取目錄，再下載正文'},
+  {id:'laid', name:'排好的頁在記憶體', on:['inplace'], cond:'這次排過、沒跳遠'},
+  {id:'text', name:'正文在記憶體', on:['inplace'], cond:'最近 20 章'},
+  {id:'disk', name:'排好的頁存在手機裡', on:['shelf', 'inplace'], cond:'排過的章'},
+  {id:'db', name:'正文在資料庫', on:['shelf', 'inplace']},
+  {id:'net', name:'正文要下載', on:['shelf', 'inplace']},
+  {id:'net2', name:'目錄和正文都要下載', on:['shelf'], cond:'別台同步來的書'},
 ];
+const stateOn = (id, entry) => { const st = STATES.find(x => x.id === id); return !!st && st.on.includes(entry); };
 const WHERE = {
   net: {label:'網路', lane:'net'},
   bg: {label:'背景', lane:'bg'},
@@ -269,36 +248,34 @@ const WHERE = {
 const DEFAULT_STEPS = [
   {id:'toc', name:'取目錄', where:'net', dur:0.6, link:'after', states:['net2']},
   {id:'download', name:'下載正文', where:'net', dur:1.5, link:'after', states:['net','net2']},
-  {id:'read', name:'讀資料庫', where:'bg', dur:0.08, link:'after', states:['db']},
-  {id:'transform', name:'轉換', where:'bg', dur:0.07, link:'after', states:['db','net','net2']},
+  {id:'read', name:'讀資料庫', where:'bg', dur:0.08, link:'after', states:['disk','db']},
+  {id:'transform', name:'轉換', where:'bg', dur:0.07, link:'after', states:['disk','db','net','net2']},
+  {id:'plans', name:'讀排好的頁', where:'bg', dur:0.02, link:'after', states:['disk']},
   {id:'layout', name:'排版', where:'split', dur:0.12, link:'after', states:['text','db','net','net2']},
-  {id:'build', name:'建畫面', where:'once', dur:0.03, link:'after', states:['laid','text','db','net','net2'], pinned:true},
+  {id:'glyph', name:'建字形', where:'split', dur:0.05, link:'after', states:['disk']},
+  {id:'build', name:'建畫面', where:'once', dur:0.03, link:'after', states:['laid','text','disk','db','net','net2'], pinned:true},
 ];
 // 預設值照程式，程式改了這些數字要跟著改：slide 換頁動畫（平移）；cover、fade 是 AppMotion.fade；
 // grow、sweep 是 SkeletonReveal.defaultDuration；rest 是 LoadingVeilController.restBeforeBreath；
 // cycle 是 Skeleton.breathCycle；lag 是 SkeletonBreath.gentleSweep；gap 是 AppMotion.stillGap。
 // 估的：firstFrac、reserveMs。sliceMs 和 DEFAULT_STEPS 的讀資料庫、轉換、排版、建畫面一起校準到電腦上
-// 量到的 1.71 秒（排版載入時每幀上限是 BudgetGovernor 的 4 毫秒）；取目錄、下載正文是隨手估的。
+// 量到的 1.71 秒（排版載入時每幀上限是 BudgetGovernor 的 4 毫秒）；取目錄、下載正文、讀排好的頁、建字形是隨手估的。
 const DEFAULT_MOTION = {slide:0.5, cover:0.25, grow:0.6, rest:0.5, cycle:1.6, lag:0.5, sweep:0.6, fade:0.25, gap:0.1, firstFrac:0.4, sliceMs:3.6, reserveMs:3.2};
 const DEFAULT_ENV = {state:'db', entry:'shelf', known:true, hz:120, cpu:1};
 const KNOBS = [
-  {key:'start', label:'開始準備', full:'什麼時候開始準備', opts:[['after','換頁播完才開始'],['tap','點下去就開始']]},
-  {key:'pace', label:'排版每幀', full:'排版每幀做多少', opts:[['slice','固定一小段'],['fill','剩多少用多少']]},
-  {key:'known', label:'記得那頁時', full:'記得那頁的樣子時（離開時記下的那一頁對得上，只有書架開書）', opts:[['grow','骨架跟著長出來'],['instant','閱讀器一出現就畫好'],['none','不畫骨架']]},
-  {key:'unknown', label:'不記得時', full:'不記得那頁的樣子時', opts:[['first','排出第一頁再長骨架'],['blank','不畫骨架']]},
-  {key:'breath', label:'呼吸', full:'骨架長好、字還沒好時呼不呼吸；呼吸中字好了怎麼換', opts:[['settle','呼吸・等這口呼完'],['over','呼吸・不等直接換'],['none','不呼吸']]},
-  {key:'build', label:'建正文', full:'什麼時候在紙底下建正文', opts:[['still','等換頁、骨架長完才建'],['asap','字好了馬上建']]},
-  {key:'gap', label:'建好後停', full:'建好正文後停多久才換場', opts:[['g100','停 0.1 秒'],['gframe','只停一幀']]},
-  {key:'reveal', label:'字怎麼出現', full:'字怎麼出現', opts:[['sweep','由左而右換場'],['fade','整頁淡入'],['cut','直接換上']]},
+  {key:'start', label:'開始準備', opts:[['after','換頁播完才開始'],['tap','點下去就開始']]},
+  {key:'pace', label:'排版每幀', opts:[['slice','固定一小段'],['fill','剩多少用多少']]},
+  {key:'known', label:'記得那頁時', opts:[['grow','骨架長出來'],['instant','一出現就畫好'],['none','不畫骨架']]},
+  {key:'unknown', label:'不記得時', opts:[['chrome','只有頁首頁尾骨架'],['first','排出第一頁再長骨架'],['blank','不畫骨架']]},
+  {key:'breath', label:'呼吸', opts:[['settle','呼吸・等這口呼完'],['over','呼吸・不等直接換'],['none','不呼吸']]},
+  {key:'build', label:'建正文', opts:[['still','等換頁、骨架長完才建'],['asap','字好了馬上建']]},
+  {key:'gap', label:'建好後停', opts:[['g100','停 0.1 秒'],['gframe','只停一幀']]},
+  {key:'reveal', label:'字怎麼出現', opts:[['sweep','由左而右換場'],['fade','整頁淡入'],['cut','直接換上']]},
 ];
 const PRESETS = [
+  {id:'yi', name:'乙：統一做法', k:{start:'tap', pace:'fill', known:'instant', unknown:'chrome', breath:'over', build:'still', gap:'gframe', reveal:'sweep'}},
+  {id:'jia', name:'甲：長正文骨架', k:{start:'tap', pace:'fill', known:'instant', unknown:'first', breath:'over', build:'still', gap:'gframe', reveal:'sweep'}},
   {id:'now', name:'現在的做法', k:{start:'after', pace:'slice', known:'grow', unknown:'first', breath:'settle', build:'still', gap:'g100', reveal:'sweep'}},
-  {id:'same', name:'外觀不變的部分', k:{start:'tap', pace:'fill', known:'grow', unknown:'first', breath:'settle', build:'still', gap:'gframe', reveal:'sweep'}},
-  {id:'plan', name:'上一版計畫', k:{start:'tap', pace:'fill', known:'grow', unknown:'blank', breath:'over', build:'still', gap:'gframe', reveal:'sweep'}},
-  {id:'instant', name:'記得就直接畫好', k:{start:'tap', pace:'fill', known:'instant', unknown:'blank', breath:'over', build:'still', gap:'gframe', reveal:'sweep'}},
-  {id:'none', name:'不畫骨架', k:{start:'tap', pace:'fill', known:'none', unknown:'blank', breath:'over', build:'still', gap:'gframe', reveal:'sweep'}},
-  {id:'nonefade', name:'不畫骨架・淡入', k:{start:'tap', pace:'fill', known:'none', unknown:'blank', breath:'over', build:'still', gap:'gframe', reveal:'fade'}},
-  {id:'asap', name:'字好了馬上建', k:{start:'tap', pace:'fill', known:'grow', unknown:'first', breath:'over', build:'asap', gap:'gframe', reveal:'sweep'}},
 ];
 const PULSE_FLOOR = 0.55; // Skeleton._pulseFloor
 
@@ -363,7 +340,6 @@ function simulate(env, steps, M, S){
   if (entry === 'inplace' && inc.length === 0) {
     const b = steps.find(s => s.pinned);
     if (b) inc = [b];
-    r.notes.push('閱讀器裡跳章一定要換掉舊字：「畫面還在」在這裡當作只差建畫面。');
   }
   if (inc.length === 0) {
     Object.assign(r, {onScreen:true, hasSk:false, mode:'onscreen', R:0, t0:0, firstPage:0, rs:0, revealDur:0,
@@ -391,7 +367,7 @@ function simulate(env, steps, M, S){
       const cap = S.pace === 'slice' ? M.sliceMs : Math.max(0.5, 1000 * f - M.reserveMs);
       const n = Math.max(1, Math.ceil(work / cap - 1e-9));
       it.frames = n; it.cap = cap; it.work = work; it.end = start + n * f;
-      if (s.id === 'layout' && firstPage == null) {
+      if (firstPage == null) {
         const nf = Math.min(n, Math.max(1, Math.ceil(work * M.firstFrac / cap - 1e-9)));
         firstPage = start + nf * f;
         it.first = firstPage;
@@ -408,17 +384,17 @@ function simulate(env, steps, M, S){
   const R = r.sched.length ? Math.max(...r.sched.map(x => x.end)) : t0;
   r.R = R;
   r.firstPage = firstPage != null ? firstPage : R;
-  const hasLayout = inc.some(s => s.id === 'layout');
+  const hasLayout = inc.some(s => s.where === 'split');
   // 上次那一頁的紀錄只在書架開書時用；跳章一律等目標那頁排出第一頁（reader_text_view.dart 的
   // _coverText 把開書的紀錄清掉）。那頁已經排好在記憶體裡時，不用等排版就知道長什麼樣子。
   const knownEff = (entry === 'shelf' && env.known) || !hasLayout;
-  if (entry === 'inplace' && env.known && hasLayout) r.notes.push('閱讀器裡跳章不用上次那一頁的紀錄：「記得」在這裡不起作用，照不記得算。');
-  const mode = knownEff ? S.known : (S.unknown === 'first' ? 'first' : 'none');
+  const mode = knownEff ? S.known : S.unknown === 'blank' ? 'none' : S.unknown;
   const hasSk = mode !== 'none';
   Object.assign(r, {knownEff, mode, hasSk});
   let gs = null, grown = null, growAnim = false;
   if (mode === 'grow') { gs = entry === 'shelf' ? 0 : lead; grown = gs + M.grow; growAnim = true; }
   else if (mode === 'instant') { gs = 0; grown = entry === 'shelf' ? 0 : lead; }
+  else if (mode === 'chrome') { gs = r.blankFrom; grown = gs; }
   else if (mode === 'first') { gs = Math.max(r.firstPage + f, entry === 'inplace' ? lead : 0); grown = gs + M.grow; growAnim = true; }
   const restEnd = hasSk ? grown + M.rest : null;
   Object.assign(r, {gs, grown, growAnim, restEnd});
@@ -456,6 +432,7 @@ function simulate(env, steps, M, S){
   const P = [];
   const add = (a, z, l, k) => { if (z - a > 1e-4) P.push([a, z, l, k]); };
   const stillLabel = b ? '建正文、停一下' : '停一下';
+  const skName = mode === 'chrome' ? '頁首頁尾' : '骨架';
   if (!hasSk) {
     if (S.build === 'still') { add(r.blankFrom, sBuild, '紙空著', 'blank'); add(sBuild, rs, stillLabel, 'static'); }
     else add(r.blankFrom, rs, '紙空著', 'blank');
@@ -463,14 +440,14 @@ function simulate(env, steps, M, S){
     if (mode === 'first') add(r.blankFrom, gs, '紙空著', 'blank');
     if (growAnim) add(gs, grown, '骨架長出', 'grow');
     if (bs != null) {
-      add(grown, bs, '骨架停著', 'rest');
+      add(grown, bs, skName + '停著', 'rest');
       if (settleReq != null) {
-        add(bs, settleReq, '呼吸', 'breath');
+        add(bs, settleReq, skName + '呼吸', 'breath');
         add(settleReq, settleEnd, '等呼吸收完', 'wait');
         add(settleEnd, rs, S.build === 'still' ? stillLabel : '停一下', 'static');
-      } else add(bs, rs, '呼吸', 'breath');
-    } else if (S.build === 'still') { add(grown, sBuild, '骨架停著', 'rest'); add(sBuild, rs, stillLabel, 'static'); }
-    else add(grown, rs, '骨架停著', 'rest');
+      } else add(bs, rs, skName + '呼吸', 'breath');
+    } else if (S.build === 'still') { add(grown, sBuild, skName + '停著', 'rest'); add(sBuild, rs, stillLabel, 'static'); }
+    else add(grown, rs, skName + '停著', 'rest');
   }
   if (revealDur > 0) add(rs, r.readable, S.reveal === 'sweep' ? '換場' : '淡入', 'reveal');
   r.paperSegs = P;
@@ -520,7 +497,7 @@ function finish(r){
     if (r.skelStill > 0.8) F.push(['warn', `骨架靜止 ${s2(r.skelStill)} 秒，網路慢時看起來像當掉（ADR 0037：停 1 秒才呼吸就嫌太久）。`]);
     if (r.blankStill > 0.8) F.push(['warn', `紙空著 ${s2(r.blankStill)} 秒，看起來像沒反應。`]);
     else if (r.blankStill > 0.3) F.push(['info', `紙空著 ${s2(r.blankStill)} 秒。`]);
-    if (r.skelShown != null && r.skelShown < 0.3) F.push(['info', `骨架長好 ${s2(Math.max(0, r.skelShown))} 秒就換成字。`]);
+    if (r.skelShown != null && r.skelShown < 0.3 && r.mode !== 'chrome') F.push(['info', `骨架長好 ${s2(Math.max(0, r.skelShown))} 秒就換成字。`]);
     if (r.sched.some(it => it.step.where === 'split' && it.start < lead - 1e-6)) F.push(['info', `排版和${animName}同時跑：假設每幀留 ${M.reserveMs} 毫秒給動畫，不會因此掉幀（待手機確認）。`]);
     if (S.start === 'after' && r.sched.some(it => !it.isBuild)) F.push(['info', `等${animName}播完才開始準備，前 ${s2(lead)} 秒步驟都沒在做。`]);
     if (r.bs != null && r.settleReq == null && S.reveal !== 'cut') F.push(['info', '換場疊在呼吸上（待手機確認看起來順不順）。']);
@@ -546,6 +523,7 @@ function depthAt(r, u, t){
 }
 function skelAlpha(r, u, t, body){
   if (!r.hasSk || r.onScreen) return 0;
+  if (body && r.mode === 'chrome') return 0;
   let a = 1;
   if (body || r.mode !== 'first') {
     if (t < r.gs) return 0;
@@ -578,7 +556,7 @@ function phaseAt(r, t){
 'use strict';
 // ===== 畫面 =====
 const $ = s => document.querySelector(s);
-const STORE_KEY = 'nightreader-open-lab-v1';
+const STORE_KEY = 'nightreader-open-lab-v2';
 const clone = o => JSON.parse(JSON.stringify(o));
 const SPLITS = {
   hz: {label:'螢幕', key:'hz', vals:[[120, '120Hz'], [60, '60Hz']]},
@@ -605,7 +583,7 @@ const LANE_COLOR = {net:'var(--net)', bg:'var(--bgw)', main:'var(--main)'};
 function defaultState(){
   const pick = id => ({preset:id, k:clone(PRESETS.find(p => p.id === id).k)});
   return {v:1, env:clone(DEFAULT_ENV), steps:clone(DEFAULT_STEPS), motion:clone(DEFAULT_MOTION),
-    cols:[pick('now'), pick('plan'), pick('instant'), pick('none')], split:'hz', metric:'readable', theme:'system'};
+    cols:[pick('yi'), pick('jia'), pick('now')], split:'entry', metric:'readable', theme:'system'};
 }
 function loadState(){
   try {
@@ -617,7 +595,8 @@ function loadState(){
     if (!s.steps.some(x => x.pinned)) s.steps.push(clone(DEFAULT_STEPS.find(x => x.pinned)));
     s.cols = s.cols.filter(c => c && c.k).map(c => ({preset:c.preset, k:Object.assign(clone(PRESETS[0].k), c.k)})).slice(0, 4);
     if (!s.cols.length) s.cols = d.cols;
-    if (!SPLITS[s.split]) s.split = 'hz';
+    if (!SPLITS[s.split]) s.split = 'entry';
+    if (!stateOn(s.env.state, s.env.entry)) s.env.state = 'db';
     if (!['readable', 'firstText'].includes(s.metric)) s.metric = 'readable';
     if (!['system', 'light', 'dark'].includes(s.theme)) s.theme = 'system';
     return s;
@@ -667,8 +646,9 @@ function renderStates(){
   host.innerHTML = '';
   const order = ST.steps;
   for (const s of STATES) {
+    if (!s.on.includes(ST.env.entry)) continue;
     const card = el('div', {class:'state' + (ST.env.state === s.id ? ' on' : '')},
-      el('div', null, el('span', {class:'nm'}, s.name), el('span', {class:'ds'}, s.desc)));
+      el('div', null, el('span', {class:'nm'}, s.name), s.cond ? el('span', {class:'ds'}, s.cond) : null));
     const chips = el('div', {class:'chips'});
     const selected = ST.env.state === s.id;
     for (const st of order) {
@@ -686,14 +666,20 @@ function renderStates(){
       });
       chips.append(chip);
     }
-    if (!order.some(st => st.states.includes(s.id))) chips.append(el('span', {class:'tiny muted'}, '不用做任何步驟：頁面跟著換頁直接進來'));
     card.append(chips);
     card.addEventListener('click', () => { ST.env.state = s.id; renderStates(); recompute(); });
     host.append(card);
   }
 }
 function renderEnv(){
-  segControl($('#entrySeg'), [['shelf', '從書架點書'], ['inplace', '閱讀器裡跳章']], () => ST.env.entry, v => { ST.env.entry = v; recompute(); });
+  segControl($('#entrySeg'), [['shelf', '從書架點書'], ['inplace', '閱讀器裡跳章']], () => ST.env.entry, v => {
+    ST.env.entry = v;
+    if (!stateOn(ST.env.state, v)) ST.env.state = 'db';
+    renderStates(); renderEnv(); recompute();
+  });
+  const shelf = ST.env.entry === 'shelf';
+  $('#knownK').style.display = shelf ? '' : 'none';
+  $('#knownSeg').style.display = shelf ? '' : 'none';
   segControl($('#knownSeg'), [[true, '記得'], [false, '不記得']], () => ST.env.known, v => { ST.env.known = v; recompute(); });
   segControl($('#hzSeg'), [[120, '120Hz'], [90, '90Hz'], [60, '60Hz']], () => ST.env.hz, v => { ST.env.hz = v; recompute(); });
   const cpu = $('#cpu');
@@ -759,11 +745,6 @@ function renderSteps(){
       l2.append(link);
     }
     row.append(l1, l2);
-    const hint = s.where === 'split' ? '這是工作量：要花幾幀看做法每幀給排版多少時間。'
-      : s.pinned ? '固定在最後：什麼時候建由做法決定（等換頁、骨架、呼吸）。超過一幀又碰上畫面在動就會掉幀（推算）。'
-      : s.where === 'once' ? '一次做完：超過一幀又碰上畫面在動就會掉幀（推算）。'
-      : s.where === 'net' ? '網路等待，手機快慢不影響。' : '';
-    if (hint) row.append(el('div', {class:'hint'}, hint));
     if (!s.pinned) {
       handle.addEventListener('mousedown', () => {
         row.draggable = true;
@@ -1339,14 +1320,16 @@ function renderGrid(){
   const rowsData = [];
   for (const s of STATES) for (const [val, vl] of sp.vals) {
     const env = Object.assign({}, ST.env, {state:s.id, [sp.key]:val});
+    if (!stateOn(s.id, env.entry)) continue;
     const res = ST.cols.map(c => simulate(env, ST.steps, ST.motion, c.k));
     rowsData.push({s, val, vl, res});
   }
   const gmax = Math.max(0.01, ...rowsData.flatMap(d => d.res.map(r => pick(r))));
   rowsData.forEach(({s, val, vl, res}, i) => {
+    const firstOfState = i === 0 || rowsData[i - 1].s !== s;
     const cur = ST.env.state === s.id && ST.env[sp.key] === val;
     const tr = el('tr', {class:'r' + (cur ? ' cur' : '')});
-    tr.append(el('td', {class:'st'}, i % sp.vals.length === 0 ? s.name : ''), el('td', {class:'muted'}, vl));
+    tr.append(el('td', {class:'st'}, firstOfState ? s.name : ''), el('td', {class:'muted'}, vl));
     const best = Math.min(...res.map(r => pick(r)));
     res.forEach((r, ci) => {
       const nb = r.flags.filter(f => f[0] === 'bad').length, nw = r.flags.filter(f => f[0] === 'warn').length;
@@ -1369,14 +1352,14 @@ function renderGrid(){
 
 // ---------- 校準列 ----------
 function renderCalib(){
-  const now = PRESETS[0].k;
+  const now = PRESETS.find(p => p.id === 'now').k;
   // 電腦上量 1.71 秒時離開閱讀器記下的那一頁對得上：校準固定用「記得」，不跟預設情境走。
   const base = Object.assign({}, DEFAULT_ENV, {state:'db', entry:'shelf', known:true});
   const a = simulate(Object.assign({}, base, {hz:120, cpu:1}), ST.steps, ST.motion, now).readable;
   const b = simulate(Object.assign({}, base, {hz:60, cpu:2}), ST.steps, ST.motion, now).readable;
   $('#calib').innerHTML = '';
-  $('#calib').append('推算，不是實測。預設的步驟時間用兩個已知結果校準：現在的做法・正文在資料庫・記得・書架開書，120Hz 快手機推 ',
-    el('b', null, fmt(a) + ' 秒'), '（電腦上量到 1.71 秒）；60Hz 慢兩倍推 ', el('b', null, fmt(b) + ' 秒'), '（動畫節奏分支畫的時間軸估 4.3 秒）。改了步驟或動畫時間，這兩個數字會跟著變。');
+  $('#calib').append('校準（現在的做法・資料庫・記得・書架）：120Hz 推 ',
+    el('b', null, fmt(a) + ' 秒'), '，實測 1.71；60Hz 慢兩倍推 ', el('b', null, fmt(b) + ' 秒'), '，估 4.3');
 }
 
 // ---------- 播放 ----------
