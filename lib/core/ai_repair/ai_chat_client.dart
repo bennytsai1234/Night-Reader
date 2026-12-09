@@ -14,7 +14,8 @@ import 'ai_repair_settings.dart';
 ///
 /// 服務另外附、規定要原樣送回的思考資料也帶著：[reasoningDetails] 是
 /// OpenRouter 的 `reasoning_details`，[responseItems] 是 OpenAI `responses`
-/// 那次回覆的全部輸出項目（含加密的思考）。
+/// 那次回覆的全部輸出項目（含加密的思考），或 Claude 那次回覆的全部內容
+/// 區塊（含帶簽章的思考）。
 final class AiMessage {
   const AiMessage(
     this.role,
@@ -225,6 +226,10 @@ class AiRunaway extends AiServiceException {
   final String tail;
 }
 
+/// 送給服務的格式：OpenAI 相容的 `chat/completions`、OpenAI 官方的
+/// `responses`、Claude 原生的 `messages`（[AiChatClient.wireOf]）。
+enum AiWire { chat, responses, messages }
+
 /// 一次呼叫的界線（`agent-harness` 技能的迴圈旋鈕），預設值的依據寫在
 /// [AiAgentKnobs]。
 typedef AiCallLimits = ({
@@ -238,8 +243,8 @@ typedef AiCallLimits = ({
 /// 是斷線還是還在生成。服務不理 `stream`、回整份 JSON 的也照收。不經過書源
 /// 的網路設定（Cookie、書源的標頭、限流），送的只有對話。
 ///
-/// 一般走 `chat/completions`；服務網址是 OpenAI 官方時走 `responses`
-/// （[usesResponses]）。
+/// 一般走 `chat/completions`；服務網址是 OpenAI 官方時走 `responses`、
+/// Anthropic 官方時走 Claude 的 `messages`（[wireOf]）。
 class AiChatClient {
   AiChatClient(this.service, {Dio? dio})
     : _dio =
@@ -261,30 +266,66 @@ class AiChatClient {
   /// 不能用工具（OpenAI 官方文件），`responses` 也把加密的思考交回來、下一輪
   /// 原樣送回。只有 OpenAI 官方：其他相容服務多半只有 `chat/completions`。
   static bool usesResponses(String baseUrl) =>
-      Uri.tryParse(_base(baseUrl))?.host == 'api.openai.com';
+      wireOf(baseUrl) == AiWire.responses;
 
-  /// 服務網址去掉結尾的 `/` 與使用者多填的 `/chat/completions`、`/responses`。
+  /// 這個服務網址用哪一種格式：OpenAI 官方走 `responses`；Anthropic 官方走
+  /// Claude 原生的 `messages`（它的 OpenAI 相容層官方定位是測試用，不交回
+  /// 思考、不打快取）；其他都是 `chat/completions`。
+  static AiWire wireOf(String baseUrl) =>
+      switch (Uri.tryParse(_base(baseUrl))?.host) {
+        'api.openai.com' => AiWire.responses,
+        'api.anthropic.com' => AiWire.messages,
+        _ => AiWire.chat,
+      };
+
+  /// 服務網址去掉結尾的 `/` 與使用者多填的 `/chat/completions`、
+  /// `/responses`、`/messages`。
   static String _base(String baseUrl) {
     var url = baseUrl.trim();
     while (url.endsWith('/')) {
       url = url.substring(0, url.length - 1);
     }
-    for (final tail in const ['/chat/completions', '/responses']) {
+    for (final tail in const ['/chat/completions', '/responses', '/messages']) {
       if (url.endsWith(tail)) return url.substring(0, url.length - tail.length);
     }
     return url;
   }
 
   /// 送出的網址：服務網址後面接 `/chat/completions`（OpenAI 官方接
-  /// `/responses`）；使用者已經填到這一段的不重複接。
+  /// `/responses`、Anthropic 官方接 `/messages`）；使用者已經填到這一段的
+  /// 不重複接。
   static String endpoint(String baseUrl) =>
-      '${_base(baseUrl)}/${usesResponses(baseUrl) ? 'responses' : 'chat/completions'}';
+      '${_base(baseUrl)}/${switch (wireOf(baseUrl)) {
+        AiWire.chat => 'chat/completions',
+        AiWire.responses => 'responses',
+        AiWire.messages => 'messages',
+      }}';
+
+  /// Claude 的 API 版本（`anthropic-version` 標頭）。
+  static const String anthropicVersion = '2026-10-21';
+
+  /// 送給服務的金鑰標頭：Anthropic 官方用 `x-api-key` 加 API 版本，其他用
+  /// `Authorization: Bearer`。沒有金鑰（本機服務）不送。
+  Map<String, String> _keyHeaders(AiWire wire) => switch (wire) {
+    AiWire.messages => {
+      if (service.apiKey.isNotEmpty) 'x-api-key': service.apiKey,
+      'anthropic-version': anthropicVersion,
+    },
+    _ => {
+      if (service.apiKey.isNotEmpty)
+        'Authorization': 'Bearer ${service.apiKey}',
+    },
+  };
 
   /// 服務列出的模型（OpenAI 相容的 `GET 服務網址/models`），照服務給的順序；
   /// AI 服務頁的模型選單用。不用金鑰也列得出的服務（OpenCode Go）照樣送
-  /// 金鑰，各家都認。
+  /// 金鑰，各家都認。Anthropic 一頁預設只給 20 個，要一頁 100 個。
   Future<List<String>> listModels() async {
-    final uri = Uri.tryParse('${_base(service.baseUrl)}/models');
+    final wire = wireOf(service.baseUrl);
+    final uri = Uri.tryParse(
+      '${_base(service.baseUrl)}/models'
+      '${wire == AiWire.messages ? '?limit=100' : ''}',
+    );
     if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
       throw const AiServiceException('服務網址不對');
     }
@@ -295,8 +336,7 @@ class AiChatClient {
         options: Options(
           receiveTimeout: const Duration(seconds: 15),
           headers: {
-            if (service.apiKey.isNotEmpty)
-              'Authorization': 'Bearer ${service.apiKey}',
+            ..._keyHeaders(wire),
             'User-Agent': 'NightReader-AIRepair/1.0',
           },
         ),
@@ -334,6 +374,7 @@ class AiChatClient {
   ///
   /// 不送 `temperature`（用模型預設）與 `max_tokens`（OpenAI 的新模型只認
   /// `max_completion_tokens`，送錯會被拒）：輸出上限在這裡數收到的字。
+  /// Claude 規定要送 `max_tokens`，只對它送（[anthropicMaxTokens]）。
   Future<AiReply> complete(
     List<AiMessage> messages, {
     List<AiTool> tools = const [],
@@ -351,11 +392,11 @@ class AiChatClient {
     if (uri == null || !uri.hasScheme || uri.host.isEmpty) {
       throw const AiServiceException('服務網址不對，要以 https:// 開頭');
     }
-    final responses = usesResponses(service.baseUrl);
+    final wire = wireOf(service.baseUrl);
     final watch = Stopwatch()..start();
     final reader = _StreamReader(
       bounds,
-      responses: responses,
+      wire: wire,
       promptChars: messages.fold(
         0,
         (sum, m) =>
@@ -402,13 +443,17 @@ class AiChatClient {
       try {
         response = await _dio.postUri<ResponseBody>(
           uri,
-          data: responses
-              ? _responsesBody(messages, tools)
-              : _chatBody(messages, tools),
+          data: switch (wire) {
+            AiWire.chat => _chatBody(messages, tools),
+            AiWire.responses => _responsesBody(messages, tools),
+            AiWire.messages => _messagesBody(messages, tools),
+          },
           options: Options(
             headers: {
-              if (service.apiKey.isNotEmpty)
-                'Authorization': 'Bearer ${service.apiKey}',
+              ..._keyHeaders(wire),
+              if (wire == AiWire.messages &&
+                  anthropicFallbackModels.contains(service.model))
+                'anthropic-beta': 'server-side-fallback-2026-07-01',
               // OpenCode Go 必須帶 session；一般額度也能用來維持路由與快取。
               // 僅對 OpenCode 官方推理端點送出，不影響其他相容服務。
               if (uri.host == 'opencode.ai' &&
@@ -478,9 +523,12 @@ class AiChatClient {
           retryable: true,
         );
       }
-      // `responses` 的回覆以結束事件為準：沒收到就斷的，工具呼叫與要送回的
-      // 項目都可能不完整，同連線中斷（Codex 審查）。
-      if (responses && !reader.ended) {
+      if (reader.declined case final message?) {
+        throw AiServiceException(message);
+      }
+      // `responses` 與 Claude 的回覆以結束事件為準：沒收到就斷的，工具呼叫
+      // 與要送回的項目都可能不完整，同連線中斷（Codex 審查）。
+      if (wire != AiWire.chat && !reader.ended) {
         throw AiServiceException(
           'AI 服務的連線中斷了',
           retryable: true,
@@ -559,6 +607,128 @@ class AiChatClient {
     if (service.effort.isNotEmpty) 'reasoning': {'effort': service.effort},
   };
 
+  /// Claude 一次回覆的輸出上限（`max_tokens`，含思考）：Claude 規定要送；
+  /// 取串流時建議的值，夠寬，失控照樣由 [AiCallLimits.maxOutputChars] 數字
+  /// 攔下。
+  static const int anthropicMaxTokens = 64000;
+
+  /// 接受官方「拒答時改用備援模型」（`fallbacks: "default"`）的模型。其他
+  /// 模型送了會被拒，不送；拒答時照 [_StreamReader.declined] 回報。
+  static const Set<String> anthropicFallbackModels = {
+    'claude-fable-5-1',
+    'claude-fable-5-2',
+    'claude-mythos-5-2',
+    'claude-opus-5',
+    'claude-opus-5-5',
+    'claude-sonnet-5-5',
+  };
+
+  /// Claude `messages` 的請求：每輪送整段對話；思考開摘要（不開的話長思考
+  /// 一個字都不出，會被當成卡住整段重送），帶簽章的思考區塊原樣送回；整段
+  /// 對話打快取，多輪的開頭不重算。思考程度送 `output_config.effort`。
+  Map<String, Object?> _messagesBody(
+    List<AiMessage> messages,
+    List<AiTool> tools,
+  ) {
+    final (:system, :turns) = anthropicInput(messages);
+    return {
+      'model': service.model,
+      'max_tokens': anthropicMaxTokens,
+      if (system.isNotEmpty) 'system': system,
+      'messages': turns,
+      if (tools.isNotEmpty)
+        'tools': [
+          for (final tool in tools)
+            {
+              'name': tool.name,
+              'description': tool.description,
+              'input_schema': tool.parameters.isEmpty
+                  ? const {'type': 'object', 'properties': <String, Object?>{}}
+                  : tool.parameters,
+            },
+        ],
+      'thinking': const {'type': 'adaptive', 'display': 'summarized'},
+      if (service.effort.isNotEmpty)
+        'output_config': {'effort': service.effort},
+      'cache_control': const {'type': 'ephemeral'},
+      if (anthropicFallbackModels.contains(service.model))
+        'fallbacks': 'default',
+      'stream': true,
+    };
+  }
+
+  /// 對話換成 Claude 的 `system` 與 `messages`：開頭的系統訊息放 `system`；
+  /// AI 的回覆有原本的內容區塊就照樣送回（帶簽章的思考在裡面），沒有的照話與
+  /// 工具呼叫組出來（別家的思考文字沒有 Claude 的簽章，不送）；工具結果與
+  /// 接著的使用者訊息合成一則（Claude 規定工具結果放在下一則使用者訊息、
+  /// 排在最前面）；空的話不送（Claude 不收空的文字區塊）。
+  static ({String system, List<Map<String, Object?>> turns}) anthropicInput(
+    List<AiMessage> messages,
+  ) {
+    final system = <String>[];
+    final turns = <Map<String, Object?>>[];
+    void add(String role, List<Object?> blocks) {
+      if (blocks.isEmpty) return;
+      final last = turns.lastOrNull;
+      if (last != null && last['role'] == role) {
+        (last['content']! as List<Object?>).addAll(blocks);
+      } else {
+        turns.add({
+          'role': role,
+          'content': [...blocks],
+        });
+      }
+    }
+
+    Map<String, Object?> text(String value) => {'type': 'text', 'text': value};
+    for (final message in messages) {
+      switch (message.role) {
+        case 'system' when turns.isEmpty:
+          if (message.content.isNotEmpty) system.add(message.content);
+        case 'assistant' when message.responseItems.isNotEmpty:
+          add('assistant', [
+            for (final item in message.responseItems)
+              if (item is Map<String, Object?>) item,
+          ]);
+        case 'assistant':
+          add('assistant', [
+            if (message.content.isNotEmpty) text(message.content),
+            for (final call in message.toolCalls)
+              {
+                'type': 'tool_use',
+                'id': call.id,
+                'name': call.name,
+                'input': _toolInput(call.arguments),
+              },
+          ]);
+        case 'tool':
+          add('user', [
+            {
+              'type': 'tool_result',
+              'tool_use_id': message.toolCallId,
+              if (message.content.isNotEmpty) 'content': message.content,
+            },
+          ]);
+        default:
+          if (message.content.isNotEmpty) add('user', [text(message.content)]);
+      }
+    }
+    return (system: system.join('\n\n'), turns: turns);
+  }
+
+  /// 工具呼叫的參數字串換成物件：Claude 的 `tool_use` 收物件。讀不懂或不是
+  /// 物件的當空物件（只在把別家服務的對話換給 Claude 時走到）。
+  static Map<String, Object?> _toolInput(String arguments) {
+    try {
+      if (jsonDecode(arguments) case final Map<String, Object?> input) {
+        return input;
+      }
+    } on FormatException {
+      // 當空物件。
+    }
+    return const {};
+  }
+
   /// 對話換成 `responses` 的輸入項目：AI 的回覆有原本的輸出項目就照樣送回
   /// （順序不動，加密的思考也在裡面），沒有的照話與工具呼叫組出來。
   static List<Map<String, Object?>> responsesInput(List<AiMessage> messages) =>
@@ -599,6 +769,23 @@ class AiChatClient {
     } on FormatException {
       return null;
     }
+  }
+
+  /// Claude 的用量：`input_tokens` 不含快取讀到與寫入的部分，加回去才是
+  /// 送出的全部（同其他服務的 prompt）；沒有分開回報思考用了多少。
+  static AiUsage anthropicUsageOf(Map<dynamic, dynamic> usage) {
+    int read(String key) => switch (usage[key]) {
+      final num value => value.toInt(),
+      _ => 0,
+    };
+    final cached = read('cache_read_input_tokens');
+    return (
+      prompt:
+          read('input_tokens') + cached + read('cache_creation_input_tokens'),
+      cached: cached,
+      completion: read('output_tokens'),
+      reasoning: 0,
+    );
   }
 
   /// 回應裡的用量；沒有的欄位當 0。`chat/completions` 與 `responses` 的
@@ -718,17 +905,13 @@ final class _Call {
 
 /// 讀 `text/event-stream`：每行 `data: {...}`，`[DONE]` 結束。邊讀邊數輸出
 /// 的字與重複的句子，失控時記下原因（[runaway]），呼叫的地方停掉連線。
-/// [responses] 是 OpenAI `responses` 的事件（每筆資料帶 `type`），否則是
-/// `chat/completions` 的片段。
+/// [wire] 是 `responses` 與 Claude `messages` 時讀它們的事件（每筆資料帶
+/// `type`），否則是 `chat/completions` 的片段。
 final class _StreamReader implements Sink<String> {
-  _StreamReader(
-    this.limits, {
-    required this.responses,
-    required this.promptChars,
-  });
+  _StreamReader(this.limits, {required this.wire, required this.promptChars});
 
   final AiCallLimits limits;
-  final bool responses;
+  final AiWire wire;
 
   /// 送出的對話共幾字，估用量用（[estimate]）。
   final int promptChars;
@@ -736,24 +919,33 @@ final class _StreamReader implements Sink<String> {
   final StringBuffer reasoning = StringBuffer();
 
   /// 工具呼叫照收到的順序；[_byIndex] 是服務標的第幾個（`chat/completions`
-  /// 的 `index`、`responses` 的 `output_index`）。
+  /// 的 `index`、`responses` 的 `output_index`、Claude 內容區塊的 `index`）。
   final List<_Call> _calls = [];
   final Map<int, _Call> _byIndex = {};
 
   /// OpenRouter 的 `reasoning_details`，照它的官方套件接起來。
   final List<Map<String, Object?>> reasoningDetails = [];
 
-  /// `responses` 的輸出項目，照 `output_index`。
+  /// `responses` 的輸出項目，照 `output_index`；Claude 的內容區塊，照
+  /// `index`。
   final Map<int, Map<String, Object?>> _items = {};
   AiUsage? usage;
   String? error;
+
+  /// Claude 拒絕回答（`stop_reason: refusal`）時給使用者看的話：不是一時的
+  /// 狀況，重送一樣被拒。
+  String? declined;
+
+  /// Claude 的用量分在開始與結束兩個事件裡，接起來。
+  final Map<dynamic, dynamic> _anthropicUsage = {};
   AiRunaway? runaway;
   String _pending = '';
   String _sentence = '';
   final Set<String> _seen = {};
   int _repeats = 0;
 
-  /// `responses` 收到了結束事件（完成、沒完成或失敗）或整份回應。
+  /// `responses` 收到了結束事件（完成、沒完成或失敗）或整份回應；Claude
+  /// 收到了 `message_stop` 或整份回應。
   bool ended = false;
 
   bool get hasOutput =>
@@ -841,18 +1033,25 @@ final class _StreamReader implements Sink<String> {
       return;
     }
     if (json is! Map) return;
-    if (responses) {
-      _event(json);
-    } else {
-      _chunk(json);
+    switch (wire) {
+      case AiWire.chat:
+        _chunk(json);
+      case AiWire.responses:
+        _event(json);
+      case AiWire.messages:
+        _claudeEvent(json);
     }
   }
 
   /// 整份 JSON 的回應（服務不理 `stream`）。
   void whole(Object? json) {
     if (json is! Map) return;
-    if (responses) {
+    if (wire == AiWire.responses) {
       _completed(json, whole: true);
+      return;
+    }
+    if (wire == AiWire.messages) {
+      _claudeWhole(json);
       return;
     }
     if (json['usage'] is Map) usage = AiChatClient.usageOf(json);
@@ -1077,7 +1276,134 @@ final class _StreamReader implements Sink<String> {
     }
   }
 
-  // ---- 兩種共用 ----
+  // ---- Claude messages ----
+
+  /// Claude 的一個串流事件。
+  void _claudeEvent(Map<dynamic, dynamic> json) {
+    final index = json['index'] is int ? json['index'] as int : 0;
+    switch (json['type']) {
+      case 'message_start':
+        if (json['message'] case {'usage': final Map<dynamic, dynamic> used}) {
+          _claudeUsage(used);
+        }
+      case 'content_block_start':
+        if (json['content_block'] case final Map<dynamic, dynamic> block) {
+          _claudeBlock(index, block, whole: false);
+        }
+      case 'content_block_delta':
+        final block = _items[index] ??= {};
+        switch (json['delta']) {
+          case {'type': 'text_delta', 'text': final String text}:
+            block['text'] = '${block['text'] ?? ''}$text';
+            _out(content, text);
+          case {'type': 'thinking_delta', 'thinking': final String text}:
+            block['thinking'] = '${block['thinking'] ?? ''}$text';
+            _out(reasoning, text);
+          case {'type': 'signature_delta', 'signature': final String text}:
+            block['signature'] = '${block['signature'] ?? ''}$text';
+          case {'type': 'input_json_delta', 'partial_json': final String text}:
+            _byIndex.putIfAbsent(index, _newCall).arguments.write(text);
+            _checkLength();
+        }
+      case 'content_block_stop':
+        // 工具呼叫的參數接完了：送回的區塊帶物件。
+        if (_items[index] case final block? when block['type'] == 'tool_use') {
+          final call = _byIndex[index];
+          final arguments = call?.arguments.toString() ?? '';
+          block['input'] = AiChatClient._toolInput(
+            arguments.isEmpty ? '{}' : arguments,
+          );
+        }
+      case 'message_delta':
+        if (json['usage'] case final Map<dynamic, dynamic> used) {
+          _claudeUsage(used);
+        }
+        if (json['delta'] case final Map<dynamic, dynamic> delta) {
+          _claudeStop(delta);
+        }
+      case 'message_stop':
+        ended = true;
+      case 'error':
+        error = switch (json) {
+          {'error': {'message': final String message}} => message,
+          _ => '$json',
+        };
+    }
+  }
+
+  /// 一個內容區塊開始了（或整份回應裡的一個）：原樣留著送回；工具呼叫記下
+  /// 編號與名稱，參數串流時用接的、整份回應時從 `input` 讀。[whole] 是整份
+  /// 回應：話與思考沒有串流片段，從區塊裡讀。
+  void _claudeBlock(
+    int index,
+    Map<dynamic, dynamic> block, {
+    required bool whole,
+  }) {
+    final copy = _items[index] = {
+      for (final MapEntry(:key, :value) in block.entries)
+        if (key is String) key: value,
+    };
+    switch (copy['type']) {
+      case 'tool_use':
+        final call = _byIndex.putIfAbsent(index, _newCall);
+        if (copy['id'] case final String id) call.id = id;
+        if (copy['name'] case final String name) call.name = name;
+        if (whole) {
+          call.arguments.write(jsonEncode(copy['input'] ?? const {}));
+          _checkLength();
+        } else {
+          // 串流時開始的 `input` 是空的，參數接在後面的片段。
+          copy['input'] = const <String, Object?>{};
+        }
+      case 'text' when whole:
+        if (copy['text'] case final String text) _out(content, text);
+      case 'thinking' when whole:
+        if (copy['thinking'] case final String text) _out(reasoning, text);
+    }
+  }
+
+  /// 整份 JSON 的 Claude 回應。
+  void _claudeWhole(Map<dynamic, dynamic> json) {
+    if (json['error'] case {'message': final String message}) {
+      error = message;
+      return;
+    }
+    ended = true;
+    if (json['usage'] case final Map<dynamic, dynamic> used) _claudeUsage(used);
+    if (json['content'] case final List blocks) {
+      for (final (index, block) in blocks.indexed) {
+        if (block is Map) _claudeBlock(index, block, whole: true);
+      }
+    }
+    _claudeStop(json);
+  }
+
+  void _claudeUsage(Map<dynamic, dynamic> used) {
+    for (final MapEntry(:key, :value) in used.entries) {
+      if (value != null) _anthropicUsage[key] = value;
+    }
+    usage = AiChatClient.anthropicUsageOf(_anthropicUsage);
+  }
+
+  /// 回覆為什麼停：碰到輸出上限是失控，拒答另外記，其他沒正常結束的是錯誤。
+  void _claudeStop(Map<dynamic, dynamic> json) {
+    switch (json['stop_reason']) {
+      case null || 'end_turn' || 'tool_use' || 'stop_sequence':
+        break;
+      case 'max_tokens':
+        runaway ??= AiRunaway('AI 回覆碰到服務的單次輸出上限', tail: tail, usage: estimate);
+      case 'refusal':
+        final category = switch (json['stop_details']) {
+          {'category': final String category} => '（$category）',
+          _ => '',
+        };
+        declined = 'Claude 拒絕回答這個請求$category';
+      case final reason:
+        error ??= 'AI 回覆沒有完成（$reason）';
+    }
+  }
+
+  // ---- 共用 ----
 
   void _checkLength() {
     if (content.length + reasoning.length + _argumentChars >

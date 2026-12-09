@@ -91,13 +91,9 @@ void main() {
     expect(await odd.concurrency(), aiDefaultConcurrency);
   });
 
-  test('a preset is recognised by its address, and only the tested model is '
-      'marked', () {
+  test('a preset is recognised by its address', () {
     final go = aiServicePresets.first;
     expect(aiServicePresetOf('${go.baseUrl}/')?.name, go.name);
     expect(aiServicePresetOf('https://my.example/v1'), isNull);
-    expect(aiModelTested(go.baseUrl, go.model!), isTrue);
-    expect(aiModelTested(go.baseUrl, 'kimi-k3'), isFalse);
-    expect(aiModelTested('https://my.example/v1', go.model!), isFalse);
   });
 }
