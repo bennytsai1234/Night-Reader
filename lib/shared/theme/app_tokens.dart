@@ -367,6 +367,15 @@ class AppMotion {
   static const Duration readerMenuOut = Duration(milliseconds: 200);
   static const Duration readerMenuStagger = Duration(milliseconds: 60);
 
+  /// 閱讀選單進場的曲線：晚 [delay]（[readerMenuStagger] 或 0）出發的那塊，
+  /// 控制器前段 [delay] 不動，之後照 [menuCurve] 滑入。控制器總長是
+  /// [readerMenuIn] + [delay]。
+  static Curve readerMenuInCurve(Duration delay) => Interval(
+    delay.inMicroseconds / (readerMenuIn + delay).inMicroseconds,
+    1,
+    curve: menuCurve,
+  );
+
   /// 底部面板（`pushAppSheet`，含動作表、閱讀器的外觀與排版／朗讀／替換規則面板、
   /// 有聲書定時面板）：開比閱讀選單收起 [readerMenuOut] 長，滑到位時選單已收完、
   /// 畫面靜止，才在骨架底下建內容；兩者同時結束，建內容那一幀會落在選單收起的

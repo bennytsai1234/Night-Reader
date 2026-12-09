@@ -118,7 +118,7 @@ void main() {
       }
     });
 
-    test('玻璃選單收起 160ms，比開起短', () {
+    test('玻璃選單收起 200ms，和閱讀選單收起一致', () {
       expect(AppMotion.glassMenuExit, ms(200));
       expect(AppMotion.glassMenuExit, AppMotion.readerMenuOut);
     });
@@ -128,6 +128,20 @@ void main() {
       expect(AppMotion.readerMenuOut, ms(200));
       expect(AppMotion.readerMenuStagger, ms(60));
       expect(AppMotion.readerMenuOut, lessThan(AppMotion.readerMenuIn));
+    });
+
+    test('閱讀選單進場曲線：晚出發的那塊前段不動，之後照 menuCurve', () {
+      final delayed = AppMotion.readerMenuInCurve(AppMotion.readerMenuStagger);
+      final start =
+          AppMotion.readerMenuStagger.inMicroseconds /
+          (AppMotion.readerMenuIn + AppMotion.readerMenuStagger).inMicroseconds;
+      expect(delayed.transform(start / 2), 0);
+      expect(delayed.transform(1), 1);
+      final mid = start + (1 - start) / 2;
+      expect(delayed.transform(mid), AppMotion.menuCurve.transform(0.5));
+      // 不晚出發就是 menuCurve 本身。
+      final plain = AppMotion.readerMenuInCurve(Duration.zero);
+      expect(plain.transform(0.3), AppMotion.menuCurve.transform(0.3));
     });
 
     test('底部面板開 250ms、收 200ms、legacyDecelerate，開比閱讀選單收起長', () {

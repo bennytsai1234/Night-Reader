@@ -11,7 +11,7 @@
 | [0029](0029-no-dropped-frames-in-transitions-and-reveals.md) | 轉場與骨架換場不掉幀：用時間換流暢、工作拆小分攤到更多格，與六個做法 |
 | [0036](0036-three-rules-for-smooth-animation.md) | 卡不卡看使用者在手機上的感覺，電腦量測只用來找原因；點下去要輕、預留停頓可以跑重工作、動畫中每一幀輕三條用來找原因與安排工作 |
 | [0037](0037-smoothness-strategy-per-scene.md) | 每種場景用定好的流暢策略（靜止時準備、只播不做事、等靜止再放、每幀限量、只平移裁切）；掉幀只是量測上的事實，用來找原因 |
-| [0095](0095-animation-rhythm-aligned-to-the-majority.md) | 動畫節奏對齊到多數已在用的時長、動畫曲線與停頓，不另定新數字；底部面板、章名泡泡、選字選單與程式捲動各對齊一處，其餘不改 |
+| [0095](0095-animation-rhythm-chosen-by-user-in-one-table.md) | 動畫節奏由使用者挑定，時長、動畫曲線與預留停頓集中在 `AppMotion` 一張表；程式捲動統一 0.4 秒、跳出的選單不帶彈性、收起統一 0.2 秒 |
 | [0022](0022-glass-moves-content-fades.md) | 一個元件的進出場只做一件事：玻璃只動、內容只淡，最後一幀等於靜止 |
 | [0009](0009-no-explanatory-copy-in-ui.md) | 介面不放解釋性文案（卡片外的小字與說明的位置見 0076） |
 | [0030](0030-settings-hierarchy-and-option-inventory.md) | 設定的分級規則與全部選項的去留 |
