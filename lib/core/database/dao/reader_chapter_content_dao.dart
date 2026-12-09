@@ -276,7 +276,8 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
 
   /// 書源換了網址（[from] → [to]）：已存的正文改記新網址，鍵（[contentKey]
   /// 含書源網址）跟著重算，已下載的章節照樣讀得到。新鍵已經有一筆時以搬過去
-  /// 的這筆為準。
+  /// 的這筆為準；例外是搬過去的是抓取失敗的紀錄、新鍵那筆是已存好的正文
+  /// （不是失敗紀錄）：好的正文留著，搬過去的失敗紀錄丟掉。
   Future<void> moveOrigin(String from, String to) async {
     final rows =
         await (selectOnly(readerChapterContents)
@@ -284,24 +285,32 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
                 readerChapterContents.contentKey,
                 readerChapterContents.bookUrl,
                 readerChapterContents.chapterUrl,
+                readerChapterContents.status,
               ])
               ..where(readerChapterContents.origin.equals(from)))
             .get();
     if (rows.isEmpty) return;
     await batch((b) {
       for (final row in rows) {
+        final oldKey = row.read(readerChapterContents.contentKey)!;
+        final newKey = contentKey(
+          origin: to,
+          bookUrl: row.read(readerChapterContents.bookUrl)!,
+          chapterUrl: row.read(readerChapterContents.chapterUrl)!,
+        );
+        if (row.read(readerChapterContents.status) ==
+            ReaderChapterContentStatus.failed.code) {
+          b.customStatement(
+            'DELETE FROM reader_chapter_contents WHERE contentKey = ? '
+            'AND EXISTS (SELECT 1 FROM reader_chapter_contents '
+            'WHERE contentKey = ? AND status <> ?)',
+            [oldKey, newKey, ReaderChapterContentStatus.failed.code],
+          );
+        }
         b.customStatement(
           'UPDATE OR REPLACE reader_chapter_contents '
           'SET contentKey = ?, origin = ? WHERE contentKey = ?',
-          [
-            contentKey(
-              origin: to,
-              bookUrl: row.read(readerChapterContents.bookUrl)!,
-              chapterUrl: row.read(readerChapterContents.chapterUrl)!,
-            ),
-            to,
-            row.read(readerChapterContents.contentKey)!,
-          ],
+          [newKey, to, oldKey],
         );
       }
     });

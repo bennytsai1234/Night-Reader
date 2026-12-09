@@ -135,4 +135,28 @@ void main() {
       comic.bookUrl,
     );
   });
+
+  for (final change in [
+    (title: '書名', name: '新書名', author: '原作者'),
+    (title: '作者', name: '原書名', author: '新作者'),
+    (title: '書名與作者', name: '新書名', author: '新作者'),
+  ]) {
+    test('詳情抓到新${change.title}也一起搬書籤與標註', () async {
+      final before = book('https://example.com/book1');
+      await db.bookDao.upsert(before);
+      await addMarks(before);
+
+      final fetched = before.copyWith(name: change.name, author: change.author);
+      await db.bookDao.saveFetchedInfo(fetched, before: before);
+
+      final bookmark = (await db.bookmarkDao.getAll()).single;
+      expect(bookmark.id, 101);
+      expect(bookmark.bookName, fetched.recordName);
+      expect(bookmark.bookAuthor, fetched.author);
+      final highlight = (await db.highlightDao.getAll()).single;
+      expect(highlight.id, 201);
+      expect(highlight.bookName, fetched.recordName);
+      expect(highlight.bookAuthor, fetched.author);
+    });
+  }
 }
