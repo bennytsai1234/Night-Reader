@@ -147,6 +147,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   late final LoadingVeilController _veil = LoadingVeilController(
     vsync: this,
     onHidden: () => _paperShown.value = false,
+    rhythm: AppMotion.comicVeil,
   );
 
   _Paper _paper = _Paper.waiting;

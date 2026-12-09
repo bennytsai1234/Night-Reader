@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 
 /// 以實測幀餘裕分配排版時間片的排程器。
 ///
@@ -91,12 +92,16 @@ final class BudgetGovernor {
   /// frame still permits one bounded transaction rather than stopping supply.
   int frameBudgetMicros(PumpState state) {
     final slice = ballisticSliceBudget.inMicroseconds;
-    // 上限是為了畫面上的動畫不掉幀。載入時正文雖然蓋著，骨架在呼吸、開書
-    // 時換頁也可能還在收尾，和甩動捲動一樣用 [_ballisticCapMicros]：慢一點
-    // 排好，換骨架全程不掉幀（ADR 0018）。
+    // 上限是為了畫面上的動畫不掉幀。載入時正文蓋著、紙上的骨架靜止
+    // （[ReaderOpening.loadingFillsFrame]），排版用掉這一幀剩下的時間；紙
+    // 上有動畫時和甩動捲動一樣用 [_ballisticCapMicros]（ADR 0018、0097）。
     final cap = switch (state) {
       PumpState.dragging => slice,
-      PumpState.ballistic || PumpState.loading => _ballisticCapMicros,
+      PumpState.ballistic => _ballisticCapMicros,
+      PumpState.loading =>
+        AppMotion.readerOpening.loadingFillsFrame
+            ? _rebuildingCapMicros
+            : _ballisticCapMicros,
       PumpState.rebuilding || PumpState.idle => _rebuildingCapMicros,
     };
     return math.max(slice, _headroomMicros(capMicros: cap));

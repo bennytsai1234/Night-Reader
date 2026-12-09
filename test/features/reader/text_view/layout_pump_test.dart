@@ -1,3 +1,4 @@
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/features/reader/text_view/view/admission_controller.dart';
 import 'package:night_reader/features/reader/text_view/measure/chapter_plan_disk_cache.dart';
 import 'package:night_reader/features/reader/text_view/measure/metrics_disk_cache.dart';
@@ -422,15 +423,15 @@ void main() {
       },
     );
 
-    test('the loading skeleton keeps the same headroom as a fling', () {
+    test('loading under a still veil uses what the frame has left', () {
       final governor = BudgetGovernor();
       // No vsync samples yet: the period defaults to 120Hz (8333us).
       expect(governor.frameBudgetMicros(PumpState.rebuilding), 6000);
+      expect(governor.frameBudgetMicros(PumpState.ballistic), 4000);
       expect(
         governor.frameBudgetMicros(PumpState.loading),
-        governor.frameBudgetMicros(PumpState.ballistic),
+        AppMotion.readerOpening.loadingFillsFrame ? 6000 : 4000,
       );
-      expect(governor.frameBudgetMicros(PumpState.loading), 4000);
     });
 
     testWidgets('repeated awaits cannot mint a second frame budget', (

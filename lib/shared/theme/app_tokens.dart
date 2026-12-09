@@ -273,9 +273,28 @@ class AppMotion {
   /// 每個位置剛好呼一口（使用者 2026-10-23 選「固定停一口氣」）。
   static const Duration launchBreathPause = launchBreath;
 
-  /// 閱讀器紙上的骨架長完先停在最深多久：正文在這段內排好就不呼吸、直接
-  /// 掀紙，超過才呼吸（ADR 0037 補充）。比 [stillGap] 長，讓正文有時間排好。
+  /// 會呼吸的紙（[VeilRhythm.breathes]，漫畫閱讀器）上的骨架長完先停在最深
+  /// 多久：內容在這段內好就不呼吸、直接掀紙，超過才呼吸（ADR 0037 補充）。
+  /// 比 [stillGap] 長，讓內容有時間好。
   static const Duration readerVeilRest = Duration(milliseconds: 500);
+
+  // ─── 閱讀器開書與跳章（乙） ─────────────────────────────────────────
+  // 書架開書與閱讀器裡跳章用同一套做法，全部在這一格（使用者 2026-12-09
+  // 在開書比較台 `docs/workbench/open-book.html` 挑定「乙」，ADR 0097）。
+
+  /// 閱讀器開書與跳章的做法，見 [ReaderOpening]。
+  static const ReaderOpening readerOpening = ReaderOpening(
+    prefetchOnTap: true,
+    loadingFillsFrame: true,
+    veil: VeilRhythm(skeletonGrows: false, breathes: false),
+    framesBeforeReveal: 1,
+  );
+
+  /// 漫畫閱讀器的紙：骨架由左長出，長完停 [readerVeilRest] 還沒好才呼吸。
+  static const VeilRhythm comicVeil = VeilRhythm(
+    skeletonGrows: true,
+    breathes: true,
+  );
 
   // ─── 等資料 ─────────────────────────────────────────────────────────
 
@@ -466,4 +485,44 @@ class AppSpringCurve extends Curve {
             (math.cos(omegaD) + (zeta * omega / omegaD) * math.sin(omegaD));
     return value / end;
   }
+}
+
+/// 閱讀器開書與跳章的做法（[AppMotion.readerOpening]）。字一律由左而右換場
+/// （[AppMotion.skeletonReveal]），不在這裡選。
+@immutable
+class ReaderOpening {
+  const ReaderOpening({
+    required this.prefetchOnTap,
+    required this.loadingFillsFrame,
+    required this.veil,
+    required this.framesBeforeReveal,
+  });
+
+  /// 點下去就開始讀正文（資料庫、下載、轉換都不在主執行緒）；false 時等換頁
+  /// 播完（跳章等紙蓋滿）才開始。排版與建正文一律等換頁播完、紙蓋滿。
+  final bool prefetchOnTap;
+
+  /// 載入時排版每幀用掉這一幀剩下的時間；false 時和甩動捲動一樣每幀最多
+  /// 4ms（`BudgetGovernor`）。
+  final bool loadingFillsFrame;
+
+  /// 紙上骨架怎麼出現、等字時呼不呼吸。正文區的骨架只在記得那一頁的樣子
+  /// 時畫（`ReaderSkeletonPageStore`），其他時候只有紙，骨架只在頁首頁尾。
+  final VeilRhythm veil;
+
+  /// 正文在紙底下建好、畫出後再隔幾幀掀紙。
+  final int framesBeforeReveal;
+}
+
+/// 載入時那張紙上的骨架（`LoadingVeilController`）。
+@immutable
+class VeilRhythm {
+  const VeilRhythm({required this.skeletonGrows, required this.breathes});
+
+  /// 骨架照骨架換場由左長出；false 時一出現就畫好。
+  final bool skeletonGrows;
+
+  /// 骨架長好、內容還沒好時，停 [AppMotion.readerVeilRest] 後開始呼吸；false
+  /// 時骨架靜止到內容好。
+  final bool breathes;
 }

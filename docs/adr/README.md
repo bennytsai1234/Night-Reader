@@ -13,6 +13,7 @@
 | [0037](0037-smoothness-strategy-per-scene.md) | 每種場景用定好的流暢策略（靜止時準備、只播不做事、等靜止再放、每幀限量、只平移裁切）；掉幀是畫面在變時超過上限 |
 | [0095](0095-animation-rhythm-chosen-by-user-in-one-table.md) | 動畫節奏由使用者挑定，時長、動畫曲線與預留停頓集中在 `AppMotion` 一張表；程式捲動統一 0.4 秒、跳出的選單不帶彈性、收起統一 0.2 秒 |
 | [0096](0096-find-hitches-in-smooth-motion.md) | 找卡頓是找流暢動畫中突然卡一下的地方：手機看相鄰兩幀的間隔，電腦看每一幀和 8ms 比，分卡一下、慢得穩定、時快時慢回報，不看加總與超過上限的幀數；agent 找出來回報，優化方案由使用者定 |
+| [0097](0097-reader-opening-plan-yi.md) | 閱讀器開書與跳章照使用者在開書比較台選的乙：點下去就讀正文，紙上只有頁首頁尾的骨架（記得那一頁才畫正文骨架），骨架不長、不呼吸，排版用滿一幀，正文畫好隔一幀就掀；設定集中在 `AppMotion.readerOpening` |
 | [0022](0022-glass-moves-content-fades.md) | 一個元件的進出場只做一件事：玻璃只動、內容只淡，最後一幀等於靜止 |
 | [0009](0009-no-explanatory-copy-in-ui.md) | 介面不放解釋性文案（卡片外的小字與說明的位置見 0076） |
 | [0030](0030-settings-hierarchy-and-option-inventory.md) | 設定的分級規則與全部選項的去留 |

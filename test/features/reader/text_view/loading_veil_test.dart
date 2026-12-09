@@ -310,6 +310,25 @@ void main() {
     expect(tester.binding.hasScheduledFrame, isFalse, reason: '不再要畫面');
   });
 
+  testWidgets('a paper that neither grows nor breathes draws its skeleton '
+      'at once and stays still', (tester) async {
+    veil = LoadingVeilController(
+      vsync: tester,
+      rhythm: const VeilRhythm(skeletonGrows: false, breathes: false),
+    )..cover();
+    await pumpVeil(tester);
+    expect(veil.hasSkeleton, isTrue);
+    expect(veil.isSkeletonFading, isFalse, reason: '不長出，一出現就畫好');
+    await advance(tester, AppMotion.readerVeilRest + revealTime * 2);
+    expect(tester.hasRunningAnimations, isFalse, reason: '等字時不呼吸');
+
+    var settled = false;
+    unawaited(veil.settleBreath().then((_) => settled = true));
+    await tester.pump(frame);
+    expect(settled, isTrue, reason: '沒有要收的呼吸');
+    await finish(tester);
+  });
+
   testWidgets('the skeleton only breathes while a veil is on screen', (
     tester,
   ) async {

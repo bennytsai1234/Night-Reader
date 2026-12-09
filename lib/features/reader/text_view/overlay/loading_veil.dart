@@ -12,10 +12,11 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 /// 排版期間整張紙蓋住，接在開書轉場後面看起來是同一張紙。跳章、改排版與
 /// 重載內容時舊正文還在畫面上，紙以 [AppMotion.fade] 淡入蓋過它
 /// （[cover] 的 `fade`），蓋滿（[covered]）才拿掉舊正文、開始排版
-/// （ADR 0018）。紙上的骨架照
-/// 一頁真正的每一行畫：開書有上次記下的那一頁時紙一蓋上就淡入，其他時候
-/// 紙先空著，第一頁排好後才照它淡入（[showSkeleton]，ADR 0016、0024）。
-/// 骨架出現與正文排好後掀紙都照骨架換場（[SkeletonReveal] 的方式與時長）：骨架照它長出來，掀紙時骨架跟著紙一起淡掉、露出正文。
+/// （ADR 0018）。紙上的骨架照一頁真正的每一行畫：閱讀器開書有上次記下的
+/// 那一頁時照它畫，其他時候正文區只有紙（ADR 0016、0024、0097）；漫畫閱讀器
+/// 照圖畫方塊（[showSkeleton]）。
+/// 掀紙照骨架換場（[SkeletonReveal] 的方式與時長），骨架跟著紙一起淡掉、
+/// 露出正文。骨架長不長出來、等字時呼不呼吸照 [rhythm]。
 ///
 /// 只改紙與骨架顏色的透明度，不對正文做整頁 Opacity：載入期間排版用滿每
 /// 一幀的預算，這一層每幀只多畫幾十個圓角條。
@@ -26,6 +27,7 @@ class LoadingVeilController {
     required TickerProvider vsync,
     SharedSkeletonBreath? breath,
     this.onHidden,
+    this.rhythm = AppMotion.comicVeil,
   }) : _cover = AnimationController(
          vsync: vsync,
          duration: AppMotion.fade,
@@ -44,6 +46,10 @@ class LoadingVeilController {
 
   /// 紙完全淡出時呼叫，呼叫端據此把 [LoadingVeil] 移出畫面。
   final VoidCallback? onHidden;
+
+  /// 骨架長不長出來、等內容時呼不呼吸：閱讀器照 [AppMotion.readerOpening]，
+  /// 漫畫閱讀器照 [AppMotion.comicVeil]。
+  final VeilRhythm rhythm;
 
   /// 上一次掀紙是不是由左而右。掀到一半又蓋回去時照它倒回來，這時骨架換場
   /// 的設定可能已經不同，所以記下來；從靜止開始淡入時整張一起淡。
@@ -156,12 +162,12 @@ class LoadingVeilController {
     }
   }
 
-  /// 照 [skeletonReveal] 讓紙上的骨架出現。要長出的新骨架不呼吸（ADR
-  /// 0025）：上一輪還在呼吸（呼吸中又跳章、改排版或重載）就讓這一口自然
-  /// 呼完、停在最深，頁首頁尾的骨架一起收，長完再從最深算
-  /// [AppMotion.readerVeilRest]。
+  /// 讓紙上的骨架出現：[VeilRhythm.skeletonGrows] 時照 [skeletonReveal]
+  /// 長出，否則一出現就畫好。要長出的新骨架不呼吸（ADR 0025）：上一輪還在
+  /// 呼吸（呼吸中又跳章、改排版或重載）就讓這一口自然呼完、停在最深，頁首
+  /// 頁尾的骨架一起收，長完再從最深算 [AppMotion.readerVeilRest]。
   void showSkeleton() {
-    if (_reduceMotion) {
+    if (_reduceMotion || !rhythm.skeletonGrows) {
       _skeleton.value = 1;
     } else {
       if (!_skeleton.isCompleted) unawaited(_breath.settle());
@@ -189,9 +195,9 @@ class LoadingVeilController {
   _BreathPlan _plan = const _BreatheWhenRested();
 
   /// 骨架長完：先停在最深 [AppMotion.readerVeilRest]，正文還沒排好才開始呼吸；收住
-  /// 期間不排這個計時。
+  /// 期間、或這張紙不呼吸（[VeilRhythm.breathes]）時不排這個計時。
   void _waitThenBreathe() {
-    if (_plan is _Held) return;
+    if (!rhythm.breathes || _plan is _Held) return;
     _stopResting();
     _plan = _Resting(
       Timer(AppMotion.readerVeilRest, () {
