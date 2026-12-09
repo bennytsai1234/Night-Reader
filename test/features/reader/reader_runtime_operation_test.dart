@@ -211,6 +211,13 @@ void main() {
       expect(loads, isEmpty);
     });
 
+    test('a jump before the book has opened reads its chapter ahead', () async {
+      final runtime = networkBook([chapter(0), chapter(1), chapter(2)]);
+      unawaited(runtime.jumpToChapter(2));
+      await pumpEventQueue();
+      expect(loads, contains(2));
+    });
+
     test(
       'opening at a paid chapter reads ahead the chapter it opens at',
       () async {

@@ -313,21 +313,29 @@ class ReaderRuntime extends ChangeNotifier {
   /// 先在背景讀開書位置那一章的正文，見 [prefetchChapter]。停在付費章節時
   /// 讀開書會改到的那一章（[_skipLockedChapter]）。
   void prefetchOpening() =>
-      prefetchChapter(_skipLockedChapter(_initialLocation).chapterIndex);
+      _prefetch(() => _skipLockedChapter(_initialLocation).chapterIndex);
 
   /// 先在背景讀第 [chapterIndex] 章的正文（讀資料庫、下載、轉換都不佔主
   /// 執行緒），換頁還在播、紙還在蓋時就開始，排版時直接拿到
   /// （[ReaderOpening.prefetchOnTap]，ADR 0097）。讀不到的由排版那時照常
   /// 處理；本地書開書前可能要重新分章，不先讀；付費章節不抓（ADR 0057）。
   /// 同一章正在讀時共用那一次（`ReaderChapterRepository.loadContent`）。
-  void prefetchChapter(int chapterIndex) {
+  void prefetchChapter(int chapterIndex) => _prefetch(() => chapterIndex);
+
+  /// 目錄讀好之後才決定讀哪一章、是不是付費章節：還沒有目錄的書（同步來的）
+  /// 點下去時還不知道。
+  void _prefetch(int Function() chapterIndex) {
     if (disposed || book.isLocal) return;
-    if (repository.chapterAt(chapterIndex)?.isLocked ?? false) return;
-    unawaited(
-      repository
-          .preloadContent(chapterIndex)
-          .then<void>((_) {}, onError: (Object _) {}),
-    );
+    Future<void> read() async {
+      await repository.ensureChapters();
+      if (disposed) return;
+      final index = chapterIndex();
+      final chapter = repository.chapterAt(index);
+      if (chapter == null || chapter.isLocked) return;
+      await repository.loadContent(index);
+    }
+
+    unawaited(read().then<void>((_) {}, onError: (Object _) {}));
   }
 
   /// 開書，停在建立時給的位置；給了 [at]（開書前才從資料庫讀到的較新位置，
@@ -739,10 +747,10 @@ class ReaderRuntime extends ChangeNotifier {
       'Reader jump operation id=${token.id} '
       'target=${location.chapterIndex}',
     );
-    if (!_openStarted) return _jumpWithOpen(location, immediateSave);
     if (AppMotion.readerOpening.prefetchOnTap) {
       prefetchChapter(location.chapterIndex);
     }
+    if (!_openStarted) return _jumpWithOpen(location, immediateSave);
     try {
       if (settled != null) {
         await settled;
