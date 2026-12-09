@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/features/settings/reader_page_turn_speed.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
-import 'package:night_reader/shared/widgets/animation_latency.dart';
 
 /// 動畫節奏表（`AppMotion`）的每一格：數字、曲線與格子之間的長短關係。改
 /// 節奏表上的數字時，這份要跟著改；其他測試一律讀表上的名字，不另寫數字。
@@ -10,9 +9,17 @@ void main() {
   Duration ms(int value) => Duration(milliseconds: value);
 
   group('換頁前的停頓', () {
-    test('預留停頓 100ms，比低延遲模式放開的靜止時間短', () {
+    test('預留停頓 100ms，比動畫中不回收記憶體放開的靜止時間短', () {
       expect(AppMotion.stillGap, ms(100));
-      expect(AppMotion.stillGap, lessThan(AnimationLatency.settle));
+      expect(AppMotion.stillGap, lessThan(AppMotion.latencySettle));
+    });
+  });
+
+  group('動畫中不回收記憶體', () {
+    test('畫面靜止 500ms 才放開、連續最多開 5 秒', () {
+      expect(AppMotion.latencySettle, ms(500));
+      expect(AppMotion.latencyMaxHold, const Duration(seconds: 5));
+      expect(AppMotion.latencyMaxHold, greaterThan(AppMotion.latencySettle));
     });
   });
 

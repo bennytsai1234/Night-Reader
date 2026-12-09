@@ -1,6 +1,6 @@
 # 動畫節奏
 
-全 App 動畫的快慢、曲線與預留停頓都集中在 `lib/shared/theme/app_tokens.dart` 的 `AppMotion`，這份文件說明那張表。數字以表為準；畫面只引用表上的名字，不自己寫（守門測試 `test/shared/theme/app_motion_guard_test.dart` 擋）。節奏由使用者挑定，為什麼這樣定在 ADR 0095。動畫的外觀（誰動、誰淡）在 `motion.md`，載入與骨架的外觀在 `loading.md`，流暢策略在 ADR 0037。
+全 App 動畫的快慢、曲線、預留停頓，與動畫中不回收記憶體的兩個時間，都集中在 `lib/shared/theme/app_tokens.dart` 的 `AppMotion`，這份文件說明那張表。數字以表為準；畫面只引用表上的名字，不自己寫（守門測試 `test/shared/theme/app_motion_guard_test.dart` 擋）。節奏由使用者挑定，為什麼這樣定在 ADR 0095。動畫的外觀（誰動、誰淡）在 `motion.md`，載入與骨架的外觀在 `loading.md`，流暢策略在 ADR 0037。
 
 ## 怎麼改
 
@@ -38,9 +38,20 @@
 | `revealCoverWait` | 最多 300ms | 一般頁面換場前最多等封面解碼多久（`CoverWait.brief`）；逾時的封面換場後各自淡入。開 App 的書架不設上限（`CoverWait.onDevice`，ADR 0031） |
 | `stillGap` | 100ms | 預留停頓：重工作在靜止的畫面上做完後，隔這麼久才播下一段動畫（ADR 0037 策略一）。用在開 App 的定格換場前、閱讀器掀紙前、分頁第一次切換、書架換排序、目錄面板開啟那一幀太重時、玻璃按鈕按下那一幀太重時、迷你播放鈕與漫畫選單進場前 |
 
-- 長短關係：`stillGap` 比 `AnimationLatency.settle` 短，兩段動畫之間的停頓不能讓低延遲模式放開。
+- 長短關係：`stillGap` 比 `latencySettle` 短，兩段動畫之間的停頓不能讓動畫中不回收記憶體的開關放開。
 - 一般頁面與搜尋結果換上內容前沒有預留停頓：呼吸中的畫面本來就在動，沒有靜止的畫面可停；搜尋結果動畫播完下一幀就放入。
 - 書籍詳情的文字好了不等封面，封面網路慢，換場後才出現；有聲書、發現分類頁同。
+
+## 動畫中不回收記憶體
+
+畫面在動的時候 Dart 先不做舊生區的記憶體回收，畫面靜止後才補做，回收的一次停頓就不會落在動畫裡（`AnimationLatency`，ADR 0036）。畫面在動是指有動畫在播，或手指按著移動過（拖著捲清單、拖閱讀器正文、返回手勢拖動時沒有動畫在跑）。全 App 只有這一個開關，開 App 的進場也經它；別處直接要求由守門測試擋。
+
+| 名字 | 數值 | 用在 |
+|---|---|---|
+| `latencySettle` | 500ms | 畫面靜止多久才放開，放開後 Dart 補做延後的回收 |
+| `latencyMaxHold` | 5 秒 | 連續最多開多久：一直在動的畫面（網路慢時的骨架呼吸、漫畫自動捲動）開滿就放開，畫面靜止滿 `latencySettle` 才再開 |
+
+- 長短關係：`latencyMaxHold` 比 `latencySettle` 長。
 
 ## 換場
 
@@ -110,4 +121,4 @@
 | 漫畫放大時左右甩動 400ms、縮放 200ms | 照 Mihon，跟著手指速度，曲線 `Curves.decelerate` | `features/comic_reader/comic_strip_view.dart` |
 | 拖曳溢出文字放開後甩動 300ms | 同上 | `shared/widgets/text/drag_overflow_text.dart` |
 
-漫畫自動捲動與選字拖到邊緣的自動捲動沒有固定時長，每幀依經過時間走；一直在播的動畫最多開 5 秒（ADR 0036）。
+漫畫自動捲動與選字拖到邊緣的自動捲動沒有固定時長，每幀依經過時間走；動畫中不回收記憶體的開關最多開 `latencyMaxHold`（見「動畫中不回收記憶體」）。

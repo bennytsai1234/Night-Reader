@@ -16,6 +16,9 @@ import 'package:flutter_test/flutter_test.dart';
 ///    （先寫成常數再拿來當動畫時長，等於繞過第 1 條）。
 ///
 /// 不在範圍：`Timer`、`Future.delayed`、網路逾時、防抖、重試這類不是動畫的等待。
+///
+/// 另有一條：動畫中先不回收記憶體的開和關都在 `AnimationLatency`，別處不直接要
+/// performance mode。
 void main() {
   test('畫面程式不直接寫動畫的快慢與曲線', () {
     final violations = <String>[];
@@ -73,7 +76,36 @@ void main() {
           '${stale.join('\n')}',
     );
   });
+
+  test('動畫中不回收記憶體只經 AnimationLatency 的開關', () {
+    final violations = [
+      for (final file in _dartFiles())
+        if (_libRelative(file) != 'shared/widgets/animation_latency.dart')
+          for (final line in _directModeRequests(
+            _blankComments(file.readAsStringSync()),
+          ))
+            'lib/${_libRelative(file)}:$line',
+    ];
+
+    expect(
+      violations,
+      isEmpty,
+      reason:
+          '動畫中先不回收記憶體一律經 `AnimationLatency.request()`（或包在 App '
+          '外面的 `AnimationLatency`），不直接要 performance mode，開和關才由同一個地方管：\n'
+          '${violations.join('\n')}',
+    );
+  });
 }
+
+/// 直接要 performance mode 的呼叫：框架的 `requestPerformanceMode(` 與
+/// 通知 Dart 的 `requestDartPerformanceMode(`。
+final _modeRequest = RegExp(r'\brequest(?:Dart)?PerformanceMode\s*\(');
+
+Set<int> _directModeRequests(String source) => {
+  for (final match in _modeRequest.allMatches(source))
+    _lineOf(source, match.start),
+};
 
 /// 刻意照來源 App、不放進 `AppMotion` 的檔案（相對 `lib/`）→ 原因。
 /// 清單上的檔案若已經沒有寫死的值，測試會要求刪掉那一項。
