@@ -195,7 +195,7 @@ table.ov td.st{font-weight:600;color:var(--ink)}
         <span class="k">螢幕</span><span class="seg" id="hzSeg"></span>
         <span class="k">手機慢幾倍</span><span style="display:flex;align-items:center;gap:8px"><input type="range" id="cpu" min="1" max="3" step="0.1" style="flex:1"><span id="cpuV" class="small" style="width:62px;text-align:right"></span></span>
       </div>
-      <div class="note">「記得」是骨架紀錄命中：上次離開時那一頁的位置與版面都對得上，開書就能照它畫骨架；閱讀器裡跳章時，目標那頁通常不記得。手機慢幾倍會乘在讀資料庫、轉換、排版、建畫面上，網路步驟不乘。</div>
+      <div class="note">「記得」是離開閱讀器時記下的那一頁對得上：同一本書、同一個位置，畫面大小與字級這些版面設定都沒變，書架開書時閱讀器一出現就能照它畫骨架。第一次開、從目錄或書籤開到別處、改過字級都是「不記得」；閱讀器裡跳章從不用這份紀錄。手機上狀態列比鏡頭挖孔高時，閱讀器第一幀排的正文區比之後矮幾個像素，紀錄一律對不上，這種手機現在每次開書都是「不記得」。手機慢幾倍會乘在讀資料庫、轉換、排版、建畫面上，網路步驟不乘。</div>
     </div>
     <div class="sec">
       <h2>工作步驟<span class="sp"></span><button class="btn ghost small" id="addStep">＋ 加一步</button><button class="btn ghost small" id="resetSteps">重設</button></h2>
@@ -237,8 +237,8 @@ table.ov td.st{font-weight:600;color:var(--ink)}
         <li><b>能讀</b>：字完整出現、換場播完的那一刻，所以換場本身多長也算在裡面：由左而右換場 0.6 秒、淡入 0.25 秒、直接換上 0 秒。只想比「多快開始出字」時看<b>開始看到字</b>：換場開始。<b>字好了之後</b>：從排版做完到能讀還要多久，全是畫面節奏造成的等待。<b>畫面靜止最久</b>：點下去到能讀之間，最長一段畫面完全不動的時間。</li>
         <li><b>什麼時候開始準備</b>：「換頁播完才開始」是現在開書的做法，所有步驟等換頁（或紙蓋滿）才起跑；「點下去就開始」第一步在點下去後兩幀起跑。閱讀器裡跳章時，主執行緒的步驟一律等紙蓋滿才開始（舊字要先蓋住才能拿掉）。</li>
         <li><b>排版</b>：滑桿是工作量；實際花多久看每幀給多少。「固定一小段」每幀給 3.6 毫秒；「剩多少用多少」每幀給「一幀的時間減掉留給動畫的 3.2 毫秒」。所以 60Hz 的手機一幀能做的比 120Hz 多。第一頁的骨架在排版做到「第一頁佔排版工作」那個比例時出來。</li>
-        <li><b>骨架</b>：記得那頁時，骨架跟換頁一起由左而右長出（或一開始就在）；不記得時，先排出第一頁，照它長出骨架。長好後先停 0.5 秒，字還沒好才開始呼吸。</li>
-        <li><b>等呼吸收完</b>：照程式的規則，每個位置把這一口呼完、停在最深；還沒輪到的右邊位置要呼完第一口才停，所以字剛好在呼吸開始後不久才好時，最多要等一輪半（預設 2.4 秒）。</li>
+        <li><b>骨架什麼時候畫得出來</b>：頁首頁尾的骨架不用等資料，閱讀器一出現就有。正文的骨架要先知道那一頁每一行在哪：記得那頁時（只有書架開書），閱讀器一出現就能照紀錄畫，跟換頁一起由左而右長出，或選「閱讀器一出現就畫好」；不記得時，要等讀到正文、排出第一頁才能照它長出骨架，在那之前正文區空著。長好後先停 0.5 秒，字還沒好才開始呼吸。有開同步時，換頁播完還會等雲端的閱讀進度最多 0.5 秒才開始讀正文，這一段展示台沒有算進去。</li>
+        <li><b>呼吸</b>：「等這口呼完」照程式的規則，每個位置把這一口呼完、停在最深；還沒輪到的右邊位置要呼完第一口才停，所以字剛好在呼吸開始後不久才好時，最多要等一輪半（預設 2.4 秒）。「不呼吸」時骨架長好就一直停著，沒有這段等待；但網路慢時骨架靜止太久看起來像當掉，靜止超過 0.8 秒會提醒。</li>
         <li><b>建正文</b>：「等換頁、骨架長完才建」照現在的程式：可以開始後下一幀建正文，建好再停 0.1 秒（或一幀）才換場。「字好了馬上建」字一好就在紙底下建，換場仍等換頁和骨架長完。</li>
         <li><b>掉幀（推算）</b>：建正文是一次做完的重工作，那一幀超過一幀的時間、又落在畫面正在動的時候（換頁、骨架長出、呼吸、換場），才會看到頓一下；畫面靜止時再重也看不出來。建正文要多久是估的，手機上的實際結果要上手機確認。播放時手機會在那一刻停住，上方亮「掉幀（推算）」。</li>
         <li><b>校準</b>：預設的步驟時間是用兩個已知的結果湊出來的，見最上面的校準列。換成別的情境時，數字只能拿來比較做法之間的差別，不能當成手機上的真實秒數。</li>
@@ -284,9 +284,9 @@ const DEFAULT_ENV = {state:'db', entry:'shelf', known:true, hz:120, cpu:1};
 const KNOBS = [
   {key:'start', label:'開始準備', full:'什麼時候開始準備', opts:[['after','換頁播完才開始'],['tap','點下去就開始']]},
   {key:'pace', label:'排版每幀', full:'排版每幀做多少', opts:[['slice','固定一小段'],['fill','剩多少用多少']]},
-  {key:'known', label:'記得那頁時', full:'記得那頁的樣子時（骨架紀錄命中）', opts:[['grow','骨架跟著長出來'],['instant','骨架一開始就在'],['none','不畫骨架']]},
+  {key:'known', label:'記得那頁時', full:'記得那頁的樣子時（離開時記下的那一頁對得上，只有書架開書）', opts:[['grow','骨架跟著長出來'],['instant','閱讀器一出現就畫好'],['none','不畫骨架']]},
   {key:'unknown', label:'不記得時', full:'不記得那頁的樣子時', opts:[['first','排出第一頁再長骨架'],['blank','不畫骨架']]},
-  {key:'breath', label:'碰上呼吸', full:'字好了時骨架正在呼吸', opts:[['settle','等呼吸收完'],['over','不等，直接換']]},
+  {key:'breath', label:'呼吸', full:'骨架長好、字還沒好時呼不呼吸；呼吸中字好了怎麼換', opts:[['settle','呼吸・等這口呼完'],['over','呼吸・不等直接換'],['none','不呼吸']]},
   {key:'build', label:'建正文', full:'什麼時候在紙底下建正文', opts:[['still','等換頁、骨架長完才建'],['asap','字好了馬上建']]},
   {key:'gap', label:'建好後停', full:'建好正文後停多久才換場', opts:[['g100','停 0.1 秒'],['gframe','只停一幀']]},
   {key:'reveal', label:'字怎麼出現', full:'字怎麼出現', opts:[['sweep','由左而右換場'],['fade','整頁淡入'],['cut','直接換上']]},
@@ -295,7 +295,7 @@ const PRESETS = [
   {id:'now', name:'現在的做法', k:{start:'after', pace:'slice', known:'grow', unknown:'first', breath:'settle', build:'still', gap:'g100', reveal:'sweep'}},
   {id:'same', name:'外觀不變的部分', k:{start:'tap', pace:'fill', known:'grow', unknown:'first', breath:'settle', build:'still', gap:'gframe', reveal:'sweep'}},
   {id:'plan', name:'上一版計畫', k:{start:'tap', pace:'fill', known:'grow', unknown:'blank', breath:'over', build:'still', gap:'gframe', reveal:'sweep'}},
-  {id:'instant', name:'骨架一開始就在', k:{start:'tap', pace:'fill', known:'instant', unknown:'blank', breath:'over', build:'still', gap:'gframe', reveal:'sweep'}},
+  {id:'instant', name:'記得就直接畫好', k:{start:'tap', pace:'fill', known:'instant', unknown:'blank', breath:'over', build:'still', gap:'gframe', reveal:'sweep'}},
   {id:'none', name:'不畫骨架', k:{start:'tap', pace:'fill', known:'none', unknown:'blank', breath:'over', build:'still', gap:'gframe', reveal:'sweep'}},
   {id:'nonefade', name:'不畫骨架・淡入', k:{start:'tap', pace:'fill', known:'none', unknown:'blank', breath:'over', build:'still', gap:'gframe', reveal:'fade'}},
   {id:'asap', name:'字好了馬上建', k:{start:'tap', pace:'fill', known:'grow', unknown:'first', breath:'over', build:'asap', gap:'gframe', reveal:'sweep'}},
@@ -409,7 +409,10 @@ function simulate(env, steps, M, S){
   r.R = R;
   r.firstPage = firstPage != null ? firstPage : R;
   const hasLayout = inc.some(s => s.id === 'layout');
-  const knownEff = env.known || !hasLayout;
+  // 上次那一頁的紀錄只在書架開書時用；跳章一律等目標那頁排出第一頁（reader_text_view.dart 的
+  // _coverText 把開書的紀錄清掉）。那頁已經排好在記憶體裡時，不用等排版就知道長什麼樣子。
+  const knownEff = (entry === 'shelf' && env.known) || !hasLayout;
+  if (entry === 'inplace' && env.known && hasLayout) r.notes.push('閱讀器裡跳章不用上次那一頁的紀錄：「記得」在這裡不起作用，照不記得算。');
   const mode = knownEff ? S.known : (S.unknown === 'first' ? 'first' : 'none');
   const hasSk = mode !== 'none';
   Object.assign(r, {knownEff, mode, hasSk});
@@ -426,12 +429,13 @@ function simulate(env, steps, M, S){
   const after = S.gap === 'g100' ? M.gap : f;
   const waitBase = Math.max(lead, hasSk ? grown : 0);
   const C = M.cycle, lag = M.lag;
-  const settleMode = hasSk && S.breath === 'settle';
+  const breathOn = hasSk && S.breath !== 'none';
+  const settleMode = breathOn && S.breath === 'settle';
   let bs = null, settleReq = null, settleEnd = null, sBuild, buildStart, rs;
   // 字一好就不再開始呼吸（loading_veil.dart 的 settleBreath 先擋下停著後的計時）：
-  // 只有字好時已經在呼吸，才有「等呼吸收完」或「疊在呼吸上換場」。
+  // 只有字好時已經在呼吸，才有「等呼吸收完」或「疊在呼吸上換場」。不呼吸時骨架長好就一直停著。
   const req = hasSk ? Math.max(R, grown) : null;
-  const breathing = hasSk && req > restEnd;
+  const breathing = breathOn && req > restEnd;
   const settle = () => { bs = restEnd; settleReq = req; settleEnd = req + C * restLength((req - bs) / C, lag); };
   if (S.build === 'still') {
     sBuild = Math.max(R, waitBase);
@@ -503,6 +507,8 @@ function finish(r){
   r.waitBreath = r.settleEnd != null ? r.settleEnd - r.settleReq : 0;
   r.waitGrow = (r.hasSk && r.growAnim && r.grown > Math.max(r.R, lead) + 1e-6) ? r.grown - Math.max(r.R, lead) : 0;
   r.skelShown = (r.hasSk && !r.onScreen) ? r.rs - r.grown : null;
+  // 骨架長好之後、換場之前，最長一段骨架完全不動（不呼吸、也沒有別的動畫）的時間。
+  r.skelStill = (r.hasSk && !r.onScreen) ? longestGap(r.motion, r.grown, r.rs) : 0;
   const F = r.flags, s2 = x => x.toFixed(2);
   const animName = entry === 'shelf' ? '換頁' : '紙蓋上';
   if (!r.onScreen) {
@@ -511,6 +517,7 @@ function finish(r){
     for (const h of r.hitches) F.push(['warn', `推算：${h.name}那一幀約 ${Math.round(h.cost * 1000)} 毫秒，落在${h.during}途中，會掉幀（待手機確認）。`]);
     if (r.waitBreath > 0.005) F.push(['warn', `字好了還在等呼吸收完 ${s2(r.waitBreath)} 秒。`]);
     if (r.waitGrow > 0.005) F.push(['warn', `字好了還在等骨架長完 ${s2(r.waitGrow)} 秒。`]);
+    if (r.skelStill > 0.8) F.push(['warn', `骨架靜止 ${s2(r.skelStill)} 秒，網路慢時看起來像當掉（ADR 0037：停 1 秒才呼吸就嫌太久）。`]);
     if (r.blankStill > 0.8) F.push(['warn', `紙空著 ${s2(r.blankStill)} 秒，看起來像沒反應。`]);
     else if (r.blankStill > 0.3) F.push(['info', `紙空著 ${s2(r.blankStill)} 秒。`]);
     if (r.skelShown != null && r.skelShown < 0.3) F.push(['info', `骨架長好 ${s2(Math.max(0, r.skelShown))} 秒就換成字。`]);
@@ -523,9 +530,9 @@ function finish(r){
 }
 
 // 畫面上每個位置的骨架、字的透明度（給手機畫面用）
+// 照 SkeletonReveal.incomingOpacityAt：每個位置在自己那一半的時間裡淡入，左緣在前一半、右緣在後一半。
 function sweepAt(p, u){
-  const e = 0.28;
-  return clamp01((easeInOut(clamp01(p)) * (1 + e) - u) / e);
+  return easeInOut(clamp01(2 * clamp01(p) - u));
 }
 function depthAt(r, u, t){
   if (r.bs == null || t < r.bs) return 1;
@@ -1363,7 +1370,8 @@ function renderGrid(){
 // ---------- 校準列 ----------
 function renderCalib(){
   const now = PRESETS[0].k;
-  const base = Object.assign({}, DEFAULT_ENV);
+  // 電腦上量 1.71 秒時離開閱讀器記下的那一頁對得上：校準固定用「記得」，不跟預設情境走。
+  const base = Object.assign({}, DEFAULT_ENV, {state:'db', entry:'shelf', known:true});
   const a = simulate(Object.assign({}, base, {hz:120, cpu:1}), ST.steps, ST.motion, now).readable;
   const b = simulate(Object.assign({}, base, {hz:60, cpu:2}), ST.steps, ST.motion, now).readable;
   $('#calib').innerHTML = '';
