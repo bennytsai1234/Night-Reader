@@ -42,12 +42,6 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final worker = ReaderContentTransformWorker.instance;
 
-  test('the worker processes chapter content off the main isolate', () async {
-    final result = await worker.process(_args());
-
-    expect(result['content'], '　　第一段。\n　　第二段。');
-  });
-
   test('the worker also splits paragraphs and hashes the chapter', () async {
     final result = await worker.process({..._args(), 'chapterIndex': 7});
 

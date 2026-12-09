@@ -6,13 +6,13 @@
 # 例：bash tool/frame_budget_compare.sh origin/beta test/frame_budget/reader_interactions_frame_budget_test.dart
 #
 # 把 <改前的提交> 開在暫時的 worktree，和目前的工作目錄（含還沒 commit 的改動）各跑一次，
-# 印出一張 Markdown 表：每個情境動畫在動的時候，排版切片照實算後還超過上限（電腦 4.2ms）
-# 的幀數（ADR 0036）、主執行緒時間合計、最忙一幀（judged）、重建元件數（合計／單幀最多），
-# FRAME_GC=1 時再加上動畫中舊生區回收停頓次數。點下去的那一幀與預留停頓不算進幀數；
-# 表只比工作量與找原因，不判卡不卡（ADR 0036）。重建元件數和舊生區回收停頓跟機器快慢
-# 無關：動畫自己的 AnimatedBuilder 每幀一～十幾個是預期，上百個才是動畫中在重建整頁
-# 或整組內容。表可以直接貼進 commit message。測試檔路徑相對於 repo 根目錄；改前沒有的
-# 測試檔只跑改後，改前的量測工具還不會印這個數字時那一格是「—」。測試沒有全過就停下來，
+# 印出一張 Markdown 表：每個情境動畫在動的時候超過上限（電腦 8ms）的幀數（ADR 0036）、
+# 主執行緒時間合計、最忙一幀、重建元件數（合計／單幀最多），FRAME_GC=1 時再加上動畫中
+# 舊生區回收停頓次數。動畫中量到多少就和 8ms 比，不換算成手機；點下去的那一幀與預留停頓
+# 不算進幀數；最大一幀降了但還超過，一樣是掉幀，表上不列。重建元件數和舊生區回收停頓跟
+# 機器快慢無關：動畫自己的 AnimatedBuilder 每幀一～十幾個是預期，上百個才是動畫中在重建
+# 整頁或整組內容。表可以直接貼進 commit message。測試檔路徑相對於 repo 根目錄；改前沒有
+# 的測試檔只跑改後，改前的量測工具還不會印這個數字時那一格是「—」。測試沒有全過就停下來，
 # 不印表。
 #
 # 第一次量測時（Linux）測試會讀 CPU 的頻率上限與加速，受限時印一行 FRAME_ENV；這裡
@@ -46,10 +46,11 @@
 set -euo pipefail
 
 # 從 describeFrames 的摘要（「<情境>：N 幀，…，主執行緒合計 Tms」與下一行「  動畫中…
-# （排版切片照實算後 K 幀）、最忙一幀（judged）Jms、重建元件合計 R 個、最多 M 個…」）
-# 收集兩邊的 K、T、J、R／M 與舊生區回收停頓次數，印成對照表。改前的量測工具把測試的
-# 資料庫開在主執行緒、印的是「扣掉資料庫、排版切片照實算後 K 幀」，一樣讀得懂；還沒印的
-# 欄位是「—」。
+# 最大 Jms（第 n 幀）、超過 8ms 的 K 幀、重建元件合計 R 個、最多 M 個…」）收集兩邊的
+# K、T、J、R／M 與舊生區回收停頓次數，印成對照表。改前的量測工具還是舊格式（印的是
+# 「超過 4.2ms 的 N 幀（排版切片照實算後 K 幀）」、「最忙一幀（judged）」）時，超過幀數
+# 那一格是「—」，不把 4.2ms 的數字當成 8ms 的；主執行緒合計、最忙一幀、重建元件數與
+# 舊生區回收停頓照常讀。還沒印的欄位是「—」。
 summarize() {
   local dir=$1 logs=() side log i fallback=""
   # 改前沒有這些測試檔時只有改後的 log；一份都沒有時 awk 會改讀標準輸入，先擋下來。
@@ -96,15 +97,24 @@ summarize() {
       }
       next
     }
-    label != "" && match($0, /排版切片照實算後 [0-9]+ 幀/) {
-      v = substr($0, RSTART, RLENGTH)
-      gsub(/[^0-9]+/, "", v)
-      put(side, label, v)
-    }
-    label != "" && match($0, /最忙一幀（judged）[0-9.]+ms/) {
-      v = substr($0, RSTART, RLENGTH)
-      gsub(/[^0-9.]+/, "", v)
-      if ((side, label) in peak) peak[side, label] = peak[side, label] "、" v; else peak[side, label] = v
+    label != "" && /^  動畫中/ {
+      # 只看「動畫中」這一段：最忙一幀與超過上限的幀數都從這裡取，靜止時的不算。
+      line = $0
+      sub(/；靜止時.*/, "", line)
+      if (match(line, /最大 [0-9.]+ms/)) {
+        v = substr(line, RSTART, RLENGTH)
+        sub(/^最大 /, "", v)
+        sub(/ms$/, "", v)
+        if ((side, label) in peak) peak[side, label] = peak[side, label] "、" v; else peak[side, label] = v
+      }
+      if (match(line, /超過 8(\.0)?ms 的 [0-9]+ 幀/)) {
+        v = substr(line, RSTART, RLENGTH)
+        sub(/^超過 8(\.0)?ms 的 /, "", v)
+        sub(/ 幀$/, "", v)
+        put(side, label, v)
+      }
+      # 整段沒有動畫在動的幀時，摘要只印「0 幀」。
+      if (line ~ /（不含點下去後的第 0 幀） 0 幀$/) put(side, label, 0)
     }
     label != "" && match($0, /重建元件合計 [0-9]+ 個、最多 [0-9]+ 個/) {
       s = substr($0, RSTART, RLENGTH)
@@ -123,14 +133,12 @@ summarize() {
       if ((side, label) in oldgc) oldgc[side, label] = oldgc[side, label] "、" v; else oldgc[side, label] = v
       gcColumn = 1
     }
-    # 整段沒有動畫在動的幀時，摘要只印「0 幀」。
-    label != "" && /^  動畫中（不含點下去後的第 0 幀） 0 幀；/ { put(side, label, 0) }
     END {
       if (!count) { print "輸出裡沒有 describeFrames 的摘要行" > "/dev/stderr"; exit 1 }
       if (!("base" in env) && base_env != "") env["base"] = base_env
       if ("base" in env) print "改前 " env["base"]
       if ("head" in env) print "改後 " env["head"]
-      header = "| 情境 | 動畫中超過 4.2ms 的幀（判定） 改前 → 改後 | 主執行緒合計（ms） 改前 → 改後 | 動畫中最忙一幀（judged，ms） 改前 → 改後 | 動畫中重建元件數（合計／單幀最多） 改前 → 改後 |"
+      header = "| 情境 | 動畫中超過 8ms 的幀 改前 → 改後 | 主執行緒合計（ms） 改前 → 改後 | 動畫中最忙一幀（ms） 改前 → 改後 | 動畫中重建元件數（合計／單幀最多） 改前 → 改後 |"
       separator = "|---|---|---|---|---|"
       if (gcColumn) {
         header = header " 動畫中舊生區回收停頓（次） 改前 → 改後 |"
@@ -216,7 +224,7 @@ frame_env_line() {
   # 頻率有上限或加速關閉才印；只有加速開啟不是受限。
   [ "$limited" -eq 1 ] || return 0
   local IFS='、'
-  echo "FRAME_ENV ${parts[*]}：超過 4.2ms 的幀數會偏高，只比同一時段的改前改後"
+  echo "FRAME_ENV ${parts[*]}：超過 8ms 的幀數會偏高，只比同一時段的改前改後"
 }
 frame_env_line > "$out/frame-env"
 

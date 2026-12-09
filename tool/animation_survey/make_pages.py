@@ -90,6 +90,16 @@ def timed_out():
     return out
 
 
+def page_limit(page, steps):
+    """頁面的上限：取一段錄影 meta.json 記的 `limitMs`，沒有時用 8（電腦上，ADR 0036）。"""
+    for s in steps:
+        path = os.path.join(page, f"{s['key']}-light", 'meta.json')
+        if os.path.isfile(path):
+            with open(path, encoding='utf-8') as f:
+                return json.load(f).get('limitMs', 8.0)
+    return 8.0
+
+
 def build_area(area, steps):
     chunks = [steps[i:i + PER_PAGE] for i in range(0, len(steps), PER_PAGE)]
     for n, chunk in enumerate(chunks, 1):
@@ -111,8 +121,7 @@ def build_area(area, steps):
             'designs': [{'key': s['key'], 'name': s['label']} for s in chunk],
             'phases': PHASES,
             'notes': NOTES,
-            'limitMs': 4.2,
-            'gcPhoneRatio': 2,
+            'limitMs': page_limit(page, chunk),
         }
         cfg = os.path.join(page, 'config.json')
         with open(cfg, 'w', encoding='utf-8', newline='\n') as f:
@@ -159,7 +168,7 @@ def overview():
                 if os.path.isfile(meta_path):
                     with open(meta_path, encoding='utf-8') as f:
                         meta = json.load(f)
-                    row[mode] = {'costs': meta['costs'], 'slice': meta.get('slice', []),
+                    row[mode] = {'costs': meta['costs'],
                                  'phases': meta['phases'], 'moving': meta.get('moving')}
                     jumps_path = os.path.join(PAGES, page, f"{d['key']}-{mode}", 'jumps.json')
                     if os.path.isfile(jumps_path):
@@ -178,7 +187,7 @@ def overview():
                 if os.path.isfile(meta_path):
                     with open(meta_path, encoding='utf-8') as f:
                         meta = json.load(f)
-                    row[mode] = {'costs': meta['costs'], 'slice': meta.get('slice', []),
+                    row[mode] = {'costs': meta['costs'],
                                  'phases': meta['phases'], 'moving': meta.get('moving')}
             rows.append(row)
     out =os.path.join(PAGES, 'overview.json')

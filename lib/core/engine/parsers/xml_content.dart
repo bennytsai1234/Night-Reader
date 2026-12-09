@@ -28,7 +28,7 @@ abstract final class XmlContent {
   ///
   /// XML 寫壞了（標籤沒配對）時 Legado 的 Jsoup XML 解析器照樣讀下去；`xml`
   /// 套件會丟錯，這時改用網頁的解析器讀，但先把 `<page/>` 這種自己結束的標籤
-  /// 展開成一對，結構才不會走樣。
+  /// 展開成一對，結構才不會走樣；內容有 `<html>` 時整棵樹留著。
   static Element? parse(String text, {bool lowerCaseNames = false}) {
     if (!looksLikeXml(text)) return null;
     final document = Element.tag(documentTag);
@@ -40,20 +40,23 @@ abstract final class XmlContent {
       }
     } on XmlException {
       final body = text.trimLeft().replaceFirst(_declaration, '');
-      document.nodes.addAll(
-        html_parser
-            .parseFragment(
-              body.replaceAllMapped(_selfClosing, (m) {
-                return '<${m[1]}${m[2]}></${m[1]}>';
-              }),
-            )
-            .nodes,
-      );
+      final expanded = body.replaceAllMapped(_selfClosing, (m) {
+        return '<${m[1]}${m[2]}></${m[1]}>';
+      });
+      if (_hasHtmlTag.hasMatch(expanded)) {
+        // 寫壞的網頁：整棵樹留著（根是 `<html>`，`head`、`body` 都在），同
+        // Jsoup 的 XML 解析器；片段解析會丟掉它們，頂層變成並列的節點。
+        final root = html_parser.parse(expanded).documentElement;
+        if (root != null) document.append(root);
+      } else {
+        document.nodes.addAll(html_parser.parseFragment(expanded).nodes);
+      }
     }
     return document;
   }
 
   static final RegExp _declaration = RegExp(r'^<\?xml[^>]*\?>');
+  static final RegExp _hasHtmlTag = RegExp(r'<html[\s>]', caseSensitive: false);
   static final RegExp _selfClosing = RegExp(
     r'<([A-Za-z_][\w:.-]*)([^<>]*?)\s*/>',
   );

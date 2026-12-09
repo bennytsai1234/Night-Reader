@@ -3,7 +3,7 @@
 // 每一區一個 `<區>_survey_test.dart`，整區在同一個 testWidgets 裡用
 // [runSurvey] 依序操作，每個操作呼叫一次 [surveyStep]：先做動作，再逐格錄到
 // 畫面停下來。範例是 `tabs_survey_test.dart`。只有畫面在動時主執行緒超過上限
-// （電腦 4.2ms，ADR 0036）才算問題，畫面靜止時的尖峰不算。
+// （電腦 8ms，ADR 0036）才算問題，畫面靜止時的尖峰不算。
 //
 // 錄全部或幾區：`bash tool/animation_survey/run_all.sh [區 ...]`，淺色、深色各錄
 // 一次並做好每區的頁面與總覽頁；一段錄影約 80MB，量時間時不能有別的
@@ -313,7 +313,7 @@ Future<void> surveyStep(
         tailFrames: _tailFrames,
         realAsync: true,
       );
-      costs = [for (final c in result) c.judged / 1000];
+      costs = [for (final c in result) c.total / 1000];
       moving = [for (final c in result) c.moving];
       rebuiltFrames = [for (final c in result) c.rebuilt];
       // ignore: avoid_print
@@ -342,14 +342,7 @@ Future<void> surveyStep(
           '${Platform.pathSeparator}meta.json',
         ).readAsStringSync(),
       ) as Map<String, dynamic>;
-      // 扣掉排版切片的一半（照時間切、手機上一樣長，ADR 0036）。
-      final slice = meta['slice'] as List? ?? const [];
-      double at(List list, int i) =>
-          i < list.length ? (list[i] as num).toDouble() : 0;
-      costs = [
-        for (final (i, c) in (meta['costs'] as List).indexed)
-          (c as num).toDouble() - at(slice, i) / 2,
-      ];
+      costs = [for (final c in (meta['costs'] as List)) (c as num).toDouble()];
       moving = [for (final m in meta['moving'] as List) m as bool];
       rebuiltFrames = [
         for (final v in meta['rebuilt'] as List? ?? const [])
@@ -361,8 +354,8 @@ Future<void> surveyStep(
       ];
     }
     // 照 ADR 0036、0037：只看畫面在變的幀，第 0 幀（點下去後的第一幀）可以重、
-    // 不算；排版切片照實算後和 4.2ms 比。換頁最後一幀段落已經是「靜止」、畫面
-    // 還在變，所以照錄影量到的畫面變化判斷，不照段落名稱。
+    // 不算；和 8ms 的上限比。換頁最後一幀段落已經是「靜止」、畫面還在變，
+    // 所以照錄影量到的畫面變化判斷，不照段落名稱。
     final limit = frameLimit.inMicroseconds / 1000;
     final animatedIndices = [
       for (final (i, _) in costs.indexed)

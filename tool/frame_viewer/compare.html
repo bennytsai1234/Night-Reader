@@ -180,7 +180,7 @@ let HZ = 0;
 function fromRecording(side) {
   if (!side) return null;
   let over = 0, peak = 0, rebuilt = 0;
-  side.judged.forEach((ms, i) => {
+  side.costs.forEach((ms, i) => {
     if (i === 0 || !side.moving[i]) return; // 第一幀算在點下去那一下（診斷另列）
     if (ms > side.limitMs) over++;
     peak = Math.max(peak, ms);
@@ -478,7 +478,7 @@ function draw() {
     g.fillRect(LEFT, top, width - LEFT, ROW);
     if (!side) { g.fillStyle = C.text; g.fillText('沒有這段', LEFT + 12, top + ROW / 2); return; }
     const cap = side.limitMs * 4;
-    side.judged.forEach((ms, i) => {
+    side.costs.forEach((ms, i) => {
       const x = LEFT + i * step;
       const bh = Math.max(2, Math.min(ms, cap) / cap * (ROW - 4));
       g.fillStyle = !side.moving[i] ? C.still : (i > 0 && ms > side.limitMs ? C.over : C.ok);
@@ -521,9 +521,9 @@ function draw() {
   for (const [key, side] of [['base', scene.base], ['head', scene.head]]) {
     const box = player.querySelector(`.info [data-side=${key}]`);
     if (!side) { box.textContent = ''; continue; }
-    const i = Math.min(frame, side.judged.length - 1);
-    const ms = side.judged[i], over = i > 0 && side.moving[i] && ms > side.limitMs;
-    box.innerHTML = `<b>第 <span class="num">${i}</span> 格</b>${frame >= side.judged.length ? '（已播完）' : ''}　${esc(side.phases[i] || '')}<br>`
+    const i = Math.min(frame, side.costs.length - 1);
+    const ms = side.costs[i], over = i > 0 && side.moving[i] && ms > side.limitMs;
+    box.innerHTML = `<b>第 <span class="num">${i}</span> 格</b>${frame >= side.costs.length ? '（已播完）' : ''}　${esc(side.phases[i] || '')}<br>`
       + `<span class="${over ? 'over' : ''}"><span class="num">${ms.toFixed(1)}</span> ms・${side.moving[i] ? (over ? '在動、超過上限' : '在動') : '靜止'}</span>・重建 <span class="num">${side.rebuilt[i]}</span> 個`;
   }
 }

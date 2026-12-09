@@ -61,8 +61,8 @@ String describeWriteFrames(String label, List<FrameCost> costs) {
   ];
   final worst = moving.isEmpty
       ? 0
-      : moving.map((c) => c.judged).reduce((a, b) => a > b ? a : b);
-  final over = moving.where((c) => c.judged > frameLimit.inMicroseconds).length;
+      : moving.map((c) => c.total).reduce((a, b) => a > b ? a : b);
+  final over = moving.where((c) => c.total > frameLimit.inMicroseconds).length;
   return '$label：寫進度 ${written.length} 次（第 ${written.join('、')} 幀），'
       '那幾幀與其後兩幀畫面在動的 ${moving.length} 幀最重 '
       '${(worst / 1000).toStringAsFixed(1)}ms，超過上限 $over 幀';
