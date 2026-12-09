@@ -59,10 +59,6 @@ AiServicePreset? aiServicePresetOf(String baseUrl) {
   return null;
 }
 
-/// 這個服務的這個模型夜讀實測過（工具呼叫、思考放回對話都驗過）。
-bool aiModelTested(String baseUrl, String model) =>
-    aiServicePresetOf(baseUrl)?.model == model;
-
 /// 整批修復同時交給 AI 修幾個網站：讀者接的服務能同時接幾個請求不一定，
 /// 預設取保守的值，在 AI 服務頁可以調（使用者 2026-11-14 要的）。
 const List<int> aiConcurrencyChoices = [1, 2, 3, 4, 6, 8];
