@@ -7,23 +7,40 @@ import 'package:flutter_test/flutter_test.dart';
 /// 動畫的時長、曲線與預留停頓都寫在 `AppMotion`（`lib/shared/theme/app_tokens.dart`），
 /// 畫面只引用表上的名字；要改節奏改表、不改畫面（ADR 0095，`docs/design/rhythm.md`）。
 ///
-/// 兩條檢查：
+/// 三條檢查：
 /// 1. 動畫參數（`duration`、`curve`、`transitionDuration` 這類）的值裡出現
 ///    `Duration(…)`、`Curves.`、`Easing.`、`Cubic(`、`Interval(` 這類寫死的值。
 ///    `Duration.zero`（關掉動畫）不算。
 /// 2. 曲線不論傳給誰，都不在表以外直接寫。
+/// 3. 動畫參數引用表以外宣告成 `const Duration 名字 = Duration(…)` 的常數
+///    （先寫成常數再拿來當動畫時長，等於繞過第 1 條）。
 ///
 /// 不在範圍：`Timer`、`Future.delayed`、網路逾時、防抖、重試這類不是動畫的等待。
 void main() {
   test('畫面程式不直接寫動畫的快慢與曲線', () {
     final violations = <String>[];
     final hardCodedFiles = <String>{};
-    for (final file in _dartFiles()) {
-      final path = _libRelative(file);
-      if (path == 'shared/theme/app_tokens.dart') continue;
-      final source = _blankComments(file.readAsStringSync());
+    final sources = {
+      for (final file in _dartFiles())
+        if (_libRelative(file) != 'shared/theme/app_tokens.dart')
+          _libRelative(file): _blankComments(file.readAsStringSync()),
+    };
+    final constants = {
+      for (final MapEntry(key: path, value: source) in sources.entries)
+        if (!_exceptions.containsKey(path) &&
+            !_exceptionConstants.containsKey(path))
+          for (final match in _durationConstant.allMatches(source)) match[1]!,
+    };
+    final staleConstants = [
+      for (final path in _exceptionConstants.keys)
+        if (!_durationConstant.hasMatch(sources[path] ?? '')) path,
+    ];
+    final constantUse = RegExp(
+      r'(?<!\w)(?:' + constants.join('|') + r')(?!\w)',
+    );
+    for (final MapEntry(key: path, value: source) in sources.entries) {
       final lines = <int>{
-        ..._parameterViolations(source),
+        ..._parameterViolations(source, constantUse),
         ..._curveViolations(source),
       };
       if (lines.isEmpty) continue;
@@ -37,6 +54,7 @@ void main() {
     final stale = [
       for (final path in _exceptions.keys)
         if (!hardCodedFiles.contains(path)) path,
+      ...staleConstants,
     ];
 
     expect(
@@ -67,6 +85,13 @@ const _exceptions = <String, String>{
   'shared/widgets/text/drag_overflow_text.dart': '拖曳溢出文字放開後的甩動照 Mihon',
 };
 
+/// 宣告照來源 App 的時長常數、給別的檔案拿去當動畫參數的檔案（相對 `lib/`）
+/// → 原因。這裡宣告的常數不算第 3 條的違規；檔案裡已經沒有時長常數時，
+/// 測試會要求刪掉那一項。
+const _exceptionConstants = <String, String>{
+  'shared/navigation/back_swipe.dart': '拖曳返回取消時滑回的時長照 Telegram',
+};
+
 /// 動畫參數名：`duration`、`curve`，和所有以 `Duration`、`Curve` 結尾的名字
 /// （`reverseDuration`、`switchInCurve`、`transitionDuration`、`pageTurnDuration`、
 /// `sizeCurve`、`firstCurve` 這類，含 `Duration get transitionDuration =>`）。
@@ -84,6 +109,12 @@ const _displayTimeCalls = {'SnackBar', '_showNotice'};
 final _hardCoded = RegExp(
   r'\bDuration\((?!\s*\))|\bCurves\.|\bEasing\.|\bCubic\(|\bInterval\(|'
   r'\bElastic(?:In|Out|InOut)Curve\b|\bSawTooth\(|\bThreshold\(',
+);
+
+/// 表以外宣告的時長常數：`const Duration 名字 = Duration(…)`（含 `static`）。
+/// 多半是計時與逾時，只有被拿去當動畫參數時才算違規。
+final _durationConstant = RegExp(
+  r'\bconst\s+Duration\s+(\w+)\s*=\s*Duration\(',
 );
 
 /// 曲線不論傳給誰都不在表以外直接寫。
@@ -113,7 +144,7 @@ String _blankComments(String source) {
 int _lineOf(String source, int offset) =>
     '\n'.allMatches(source.substring(0, offset)).length + 1;
 
-Set<int> _parameterViolations(String source) {
+Set<int> _parameterViolations(String source, RegExp constantUse) {
   final lines = <int>{};
   for (final match in _parameterName.allMatches(source)) {
     final name = match[1]!;
@@ -125,7 +156,7 @@ Set<int> _parameterViolations(String source) {
       continue;
     }
     final value = _value(source, match.end);
-    if (_hardCoded.hasMatch(value)) {
+    if (_hardCoded.hasMatch(value) || constantUse.hasMatch(value)) {
       lines.add(_lineOf(source, match.start));
     }
   }
