@@ -590,7 +590,6 @@ class _SearchViewState extends State<SearchView> {
       return AppStateView(
         icon: Icons.source_outlined,
         title: scoped ? '目前範圍沒有可搜尋的$sources' : '尚未加入可搜尋的書源',
-        description: scoped ? '切換搜尋範圍或類別，或到書源管理調整書源。' : '先加入書源，再回來搜尋書籍。',
         primaryAction: scoped
             ? AppStateAction(
                 label: '切換至全部書源',
@@ -621,19 +620,21 @@ class _SearchViewState extends State<SearchView> {
         onPressed: () =>
             provider.updateSearchScope(provider.searchScope..updateAll()),
       );
+      final primaryAction = provider.precisionSearch
+          ? AppStateAction(
+              label: '關閉精準搜尋並重試',
+              icon: Icons.tune,
+              onPressed: provider.togglePrecisionSearch,
+            )
+          : provider.searchScope.isAll
+          ? null
+          : broadenScopeAction;
       return AppStateView(
         icon: Icons.search_off,
         title: '找不到相關書籍',
-        description: '放寬搜尋條件或搜尋範圍後再試一次。',
-        primaryAction: provider.precisionSearch
-            ? AppStateAction(
-                label: '關閉精準搜尋並重試',
-                icon: Icons.tune,
-                onPressed: provider.togglePrecisionSearch,
-              )
-            : provider.searchScope.isAll
-            ? null
-            : broadenScopeAction,
+        // 有按鈕就是按鈕說下一步；沒有按鈕時才寫（ADR 0009）。
+        description: primaryAction == null ? '放寬搜尋條件或搜尋範圍後再試一次。' : null,
+        primaryAction: primaryAction,
         secondaryAction: provider.precisionSearch && !provider.searchScope.isAll
             ? broadenScopeAction
             : null,

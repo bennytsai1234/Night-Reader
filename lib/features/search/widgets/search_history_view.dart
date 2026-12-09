@@ -119,21 +119,11 @@ class SearchHistoryView extends StatelessWidget {
         else if (provider.historyLoaded && provider.pastFinds.isEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 80),
-            child: Column(
-              children: [
-                Icon(
-                  Icons.search_rounded,
-                  size: 64,
-                  color: chrome.sectionText.withValues(alpha: 0.35),
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                UiText(
-                  '開始搜尋你想看的書吧',
-                  style: AppTextStyles.bodyBase.copyWith(
-                    color: chrome.sectionText,
-                  ),
-                ),
-              ],
+            child: Icon(
+              Icons.search_rounded,
+              key: const ValueKey('emptyHistory'),
+              size: 64,
+              color: chrome.sectionText.withValues(alpha: 0.35),
             ),
           ),
       ]),

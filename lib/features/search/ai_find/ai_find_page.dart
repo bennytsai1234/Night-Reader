@@ -560,7 +560,6 @@ class _AiFindPageState extends State<AiFindPage> {
             GroupedRow(
               leading: aiInfoIcon(context, Icons.pause_circle_rounded),
               title: '已暫停',
-              subtitle: '按「繼續」接著問',
               showChevron: false,
             )
           else

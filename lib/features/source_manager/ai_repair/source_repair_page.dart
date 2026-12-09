@@ -284,7 +284,6 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
                     GroupedRow(
                       leading: aiInfoIcon(context, Icons.pause_circle_rounded),
                       title: '已暫停',
-                      subtitle: '按「繼續」接著修，已經有結果的書源不再處理',
                       showChevron: false,
                     ),
                   GroupedRow(

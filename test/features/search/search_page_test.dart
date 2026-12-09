@@ -138,13 +138,13 @@ void main() {
     );
     expect(provider().historyLoaded, isFalse);
     // 還不知道有沒有紀錄時，不畫「沒有紀錄」的空頁。
-    expect(find.text('開始搜尋你想看的書吧'), findsNothing);
+    expect(find.byKey(const ValueKey('emptyHistory')), findsNothing);
 
     await tester.pumpAndSettle();
     await tester.runAsync(() => provider().ready);
     await tester.pump();
     expect(provider().historyLoaded, isTrue);
-    expect(find.text('開始搜尋你想看的書吧'), findsOneWidget);
+    expect(find.byKey(const ValueKey('emptyHistory')), findsOneWidget);
   });
 
   testWidgets('search history read before shows from the first frame', (
@@ -160,7 +160,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
     expect(find.text('夜雨'), findsOneWidget);
-    expect(find.text('開始搜尋你想看的書吧'), findsNothing);
+    expect(find.byKey(const ValueKey('emptyHistory')), findsNothing);
 
     await tester.pumpAndSettle();
     await tester.runAsync(() => provider().ready);
@@ -216,7 +216,7 @@ void main() {
 
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
-    expect(find.text('開始搜尋你想看的書吧'), findsNothing);
+    expect(find.byKey(const ValueKey('emptyHistory')), findsNothing);
     expect(find.text('想看很刺激的'), findsOneWidget);
     await tester.pumpAndSettle();
   });
