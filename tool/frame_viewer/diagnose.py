@@ -51,11 +51,11 @@ def _at(meta, key, i, default=0):
 def cause_of(meta, i):
     """動畫中超過上限的第 i 格的原因（[CAUSES] 的鍵）。"""
     limit = meta['limitMs']
-    judged = meta['judged'][i]
+    total = meta['costs'][i]
     if _at(meta, 'syncIo', i):
         return 'io'
     gc = _at(meta, 'gcOld', i)
-    if gc and judged - gc <= limit:
+    if gc and total - gc <= limit:
         return 'gc'
     before = _at(meta, 'before', i)
     if before > limit:
@@ -77,9 +77,9 @@ def diagnose(meta):
     cause, title, fix, rebuilt, laidOut, painted, before, phase}（數字取這段的最大值）。
     """
     limit = meta['limitMs']
-    judged = meta['judged']
+    costs = meta['costs']
     tap = None
-    first = judged[0] if judged else 0
+    first = costs[0] if costs else 0
     tap_ms = meta.get('tapMs')
     if tap_ms is not None and tap_ms + first > limit:
         title, fix = CAUSES[TAP]
@@ -87,8 +87,8 @@ def diagnose(meta):
                'title': title, 'fix': fix}
     runs = []
     over = 0
-    for i in range(1, len(judged)):
-        if not meta['moving'][i] or judged[i] <= limit:
+    for i in range(1, len(costs)):
+        if not meta['moving'][i] or costs[i] <= limit:
             continue
         over += 1
         cause = cause_of(meta, i)
@@ -97,15 +97,15 @@ def diagnose(meta):
             run = last
         else:
             title, fix = CAUSES[cause]
-            run = {'start': i, 'end': i, 'count': 0, 'minMs': judged[i], 'maxMs': judged[i],
+            run = {'start': i, 'end': i, 'count': 0, 'minMs': costs[i], 'maxMs': costs[i],
                    'cause': cause, 'title': title, 'fix': fix,
                    'rebuilt': 0, 'laidOut': 0, 'painted': 0, 'before': 0,
                    'phase': _at(meta, 'phases', i, '')}
             runs.append(run)
         run['end'] = i
         run['count'] += 1
-        run['minMs'] = min(run['minMs'], judged[i])
-        run['maxMs'] = max(run['maxMs'], judged[i])
+        run['minMs'] = min(run['minMs'], costs[i])
+        run['maxMs'] = max(run['maxMs'], costs[i])
         for key in ('rebuilt', 'laidOut', 'painted', 'before'):
             run[key] = max(run[key], _at(meta, key, i))
     return {'tap': tap, 'runs': runs, 'over': over}

@@ -16,7 +16,7 @@ import 'work_limits.dart';
 void main() {
   workGateTests();
 
-  test('摘要列出動畫中的重建元件數與最忙一幀（judged）', () {
+  test('摘要列出動畫中的重建元件數與最忙一幀', () {
     FrameCost frame(
       int index, {
       bool moving = true,
@@ -41,7 +41,8 @@ void main() {
       frame(1, rebuilt: 201, oldCollections: 2),
       frame(2, rebuilt: 3),
     ]);
-    expect(text, contains('最忙一幀（judged）'));
+    expect(text, contains('最大 3.1ms（第 1 幀）'));
+    expect(text, contains('超過 8.0ms 的 0 幀'));
     expect(text, contains('重建元件合計 204 個、最多 201 個（第 1 幀）'));
   });
 

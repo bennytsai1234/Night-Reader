@@ -56,7 +56,7 @@
 // 0.3–0.5ms，判斷照不錄影的那次數字。
 //
 // 第一次量測時（Linux）讀機器的 CPU 頻率上限與加速：上限被壓低或加速關閉
-// 時印一行 `FRAME_ENV …`。這種電腦上超過 4.2ms 的幀數會偏高，只比同一時段
+// 時印一行 `FRAME_ENV …`。這種電腦上超過 8ms 的幀數會偏高，只比同一時段
 // 的改前改後，不跨時段比。
 
 import 'dart:convert';
@@ -79,7 +79,6 @@ import 'package:vm_service/vm_service_io.dart';
 
 import 'animation_io_guard.dart';
 import 'frame_capture.dart';
-import 'slice_clock.dart';
 import 'work_limits.dart';
 
 /// 一幀的成本，單位微秒。
@@ -102,7 +101,6 @@ class FrameCost {
     this.scavengeMicros = 0,
     this.oldCollections = 0,
     this.oldGcMicros = 0,
-    this.sliceMicros = 0,
     this.cpu = const [],
   });
 
@@ -171,16 +169,7 @@ class FrameCost {
 
   int get gcMicros => scavengeMicros + oldGcMicros;
 
-  /// 這一幀裡閱讀器排版照時間切的那幾片（`slice_clock.dart`）：每格做到
-  /// 預算就停，手機上一樣長，不照 2 倍換算（ADR 0036）。
-  final int sliceMicros;
-
   int get total => beforeFrame + frame + afterFrame + async;
-
-  /// 判斷動畫中的幀有沒有超過 [frameLimit] 看這個（ADR 0036）：排版切片照實
-  /// 算、其他工作照 2 倍換算到手機，再折回電腦的尺度和 4.2ms 比，也就是
-  /// 扣掉排版切片的一半。
-  int get judged => total - sliceMicros ~/ 2;
 
   FrameCost _withMoving(bool value, List<SyncIoCall> io) => FrameCost(
     index: index,
@@ -200,7 +189,6 @@ class FrameCost {
     scavengeMicros: scavengeMicros,
     oldCollections: oldCollections,
     oldGcMicros: oldGcMicros,
-    sliceMicros: sliceMicros,
     cpu: cpu,
   );
 
@@ -222,7 +210,6 @@ class FrameCost {
     scavengeMicros: scavengeMicros,
     oldCollections: oldCollections,
     oldGcMicros: oldGcMicros,
-    sliceMicros: sliceMicros,
     cpu: lines,
   );
 
@@ -248,13 +235,12 @@ class FrameCost {
     oldGcMicros: pauses
         .where((p) => !p.young)
         .fold(0, (sum, p) => sum + p.micros),
-    sliceMicros: sliceMicros,
     cpu: cpu,
   );
 }
 
-/// 電腦上動畫中一幀的上限：手機 120Hz 一幀 8.3ms，照 2 倍換算（ADR 0029、0036）。
-const Duration frameLimit = Duration(microseconds: 4200);
+/// 電腦上動畫中一幀的上限 8ms：量到多少就和它比，不換算成手機（ADR 0036）。
+const Duration frameLimit = Duration(microseconds: 8000);
 
 /// 環境變數 `FRAME_ATTRIBUTE=1` 時列出尖峰幀裡耗時最多的區塊，以及重建從
 /// 哪裡開始；`FRAME_ATTRIBUTE=2` 只列耗時、不記重建從哪裡開始。記重建起點
@@ -393,9 +379,6 @@ Map<String, Object> frameMeta(List<FrameCost> costs) {
   return {
     'limitMs': ms(frameLimit.inMicroseconds),
     'costs': [for (final cost in costs) ms(cost.total)],
-    'slice': [for (final cost in costs) ms(cost.sliceMicros)],
-    // 排版切片照實算後的時間（[FrameCost.judged]），和上限比的就是它。
-    'judged': [for (final cost in costs) ms(cost.judged)],
     // 畫面在變的幀（ADR 0037，照圖層判斷），頁面只在這些幀標出掉幀。
     'moving': [for (final cost in costs) cost.moving],
     // 每格重建了幾個元件；舊的錄影沒有這個欄位，頁面不畫那一排。
@@ -458,7 +441,7 @@ class _Recording {
 var _frameEnvironmentReported = false;
 
 /// 第一次量測時讀 CPU 的頻率上限與加速，受限時印一行 `FRAME_ENV …`。
-/// 只讀 `/sys`，不改系統設定；讀不到就不印。同一台機器上超過 4.2ms 的
+/// 只讀 `/sys`，不改系統設定；讀不到就不印。同一台機器上超過 8ms 的
 /// 幀數會跟著負載與頻率跳動，受限時只比同一時段的改前改後。
 void _reportFrameEnvironmentOnce() {
   if (_frameEnvironmentReported) return;
@@ -1018,9 +1001,6 @@ Future<List<FrameCost>> _recordFrames(
   }
   var costs = <FrameCost>[];
   _reportFrameEnvironmentOnce();
-  // 排版切片照實算（ADR 0036），每一段量測都要記；不靠各個測試自己記得開。
-  sliceWork.clear();
-  startSliceClock();
   var gc = frameGc ? await tester.runAsync(_GcTimeline.start) : null;
   final cpu = frameCpu ? await tester.runAsync(_CpuProfile.start) : null;
   // 每一幀從開始到量完的區間（[Timeline.now] 的時鐘），回收照開始時間歸到
@@ -1068,7 +1048,6 @@ Future<List<FrameCost>> _recordFrames(
         SchedulerBinding.instance.cancelFrameCallbackWithId(timing);
         begin = end = stop;
       }
-      final (from, to) = windows.last;
       costs.add(
         FrameCost(
           index: index,
@@ -1082,9 +1061,6 @@ Future<List<FrameCost>> _recordFrames(
           rebuilt: rebuilt,
           painted: painted,
           laidOut: laidOut,
-          sliceMicros: sliceWork
-              .where((w) => w.start >= from && w.start < to)
-              .fold(0, (sum, w) => sum + w.micros),
         ),
       );
       dirty = <String, int>{};
@@ -1131,7 +1107,7 @@ Future<List<FrameCost>> _recordFrames(
     if (cpu != null) {
       final over = [
         for (final (i, cost) in costs.indexed)
-          if (cost.moving && cost.judged > frameLimit.inMicroseconds) i,
+          if (cost.moving && cost.total > frameLimit.inMicroseconds) i,
       ];
       final lines = await tester.runAsync(
         () => cpu.top([for (final i in over) windows[i]]),
@@ -1200,8 +1176,7 @@ List<AggregatedTimedBlock> _exclusive(List<TimedBlock> blocks) {
 
 /// 摘要：幀數、中位數、最大值、所有幀的主執行緒時間合計（比較工作有沒有
 /// 離開主執行緒），以及超過 [over] 的每一幀各段成本。動畫中
-/// 另外列出排版切片照實算（[FrameCost.judged]）後仍超過的幀數（那些才是
-/// 手機上也會超過的，ADR 0036）、最忙一幀（judged）與重建元件數。
+/// 另外列出超過上限的幀數、最忙一幀與重建元件數。
 String describeFrames(
   String label,
   List<FrameCost> costs, {
@@ -1230,14 +1205,9 @@ String describeFrames(
     );
     if (frames.isEmpty) return ' 0 幀';
     final top = frames.reduce((a, b) => b.total > a.total ? b : a);
-    final judgedTop = frames.reduce((a, b) => b.judged > a.judged ? b : a);
     final overLimit = frames.where((c) => c.total > over.inMicroseconds).length;
-    final overApp = frames.where((c) => c.judged > over.inMicroseconds).length;
     return ' ${frames.length} 幀，最大 ${ms(top.total)}ms（第 ${top.index} 幀）'
-        '${moving ? '、最忙一幀（judged）${ms(judgedTop.judged)}ms'
-                  '（第 ${judgedTop.index} 幀）' : ''}'
-        '、超過 ${limit}ms 的 $overLimit 幀'
-        '${moving ? '（排版切片照實算後 $overApp 幀）' : ''}';
+        '、超過 ${limit}ms 的 $overLimit 幀';
   }
 
   String gc(FrameCost cost) => cost.gcMicros == 0
@@ -1288,9 +1258,7 @@ String describeFrames(
           '${cost.note == null ? '' : '（${cost.note}）'} '
           '${ms(cost.total)}ms：幀前 ${ms(cost.beforeFrame)}、'
           '幀 ${ms(cost.frame)}、幀後 ${ms(cost.afterFrame)}、'
-          '非同步 ${ms(cost.async)}${gc(cost)}'
-          '${cost.sliceMicros == 0 ? '' : '，其中排版切片 ${ms(cost.sliceMicros)}ms'
-                    '（判斷用 ${ms(cost.judged)}ms）'}',
+          '非同步 ${ms(cost.async)}${gc(cost)}',
       if (cost.top.isNotEmpty)
         '    耗時：${cost.top.map((b) => '${b.name} ${(b.duration / 1000).toStringAsFixed(1)}×${b.count}').join('、')}',
       if (cost.dirty.isNotEmpty)

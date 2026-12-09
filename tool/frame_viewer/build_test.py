@@ -20,7 +20,7 @@ def write_recording(root, name, phases, costs, **extra):
     """一段錄影的 meta.json；頁面資料只讀這個檔。"""
     path = os.path.join(root, name)
     os.makedirs(path)
-    meta = {'width': 30, 'height': 60, 'phases': phases, 'costs': costs, **extra}
+    meta = {'limitMs': 8.0, 'width': 30, 'height': 60, 'phases': phases, 'costs': costs, **extra}
     with open(os.path.join(path, 'meta.json'), 'w', encoding='utf-8') as f:
         json.dump(meta, f)
     return path

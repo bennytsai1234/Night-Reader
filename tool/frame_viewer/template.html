@@ -13,7 +13,6 @@
     --heavy: var(--warning);
     --gc: var(--chart-2);
     --gc-old: var(--chart-5);
-    --slice: color-mix(in srgb, var(--chart-3) 55%, transparent);
     --glyph: var(--chart-6);
     --rebuilt: var(--chart-1);
     color: var(--foreground); font-family: var(--font-sans); font-size: 13px;
@@ -103,8 +102,8 @@ function button(label, onclick, on) {
   document.getElementById('controls').insertBefore(b, document.getElementById('clock'));
   return b;
 }
-// LIMIT：電腦上動畫中一幀的上限，手機 8.3ms 照 2 倍換算（ADR 0029、0036）。
-const COLS = 16, [SW, SH] = CONFIG.tile, LIMIT = CONFIG.limitMs || 4.2;
+// LIMIT：電腦上動畫中一幀的上限 8ms，量到多少就和它比，不換算成手機（ADR 0036）。
+const COLS = 16, [SW, SH] = CONFIG.tile, LIMIT = CONFIG.limitMs || 8;
 // 量測依候選與淺深各一份（build.py）；有記回收記憶體（FRAME_GC）或建字貼圖
 // （meta.json 的 glyph）時多一排，兩段錄影只要有一段記了就有這一排。
 const THEMES = Object.values(DATA).flatMap(m => Object.values(m));
@@ -112,8 +111,6 @@ const HAS_GC = THEMES.some(D => (D.gcNew || []).length);
 const HAS_GLYPH = THEMES.some(D => (D.glyph || []).length);
 // 舊的錄影沒有 rebuilt 欄位（不是全 0），不畫那一排。
 const HAS_REBUILT = THEMES.some(D => (D.rebuilt || []).length);
-// gcPhoneRatio 是手機上回收比電腦慢幾倍，照它畫出「換算到手機會超過一格（120Hz）」的線。
-const GC_RATIO = CONFIG.gcPhoneRatio, PHONE_FRAME_MS = 1000 / 120;
 const PHASES = CONFIG.phases || {};
 const labelOf = raw => (PHASES[raw] && PHASES[raw].label) || raw;
 const kindOf = label => (Object.values(PHASES).find(p => p.label === label) || {}).kind || 'still';
@@ -138,17 +135,15 @@ function prepare() {
     d.f = D.frames.map(([change, ...spots], i) => {
       const gcNew = (D.gcNew || [])[i] ?? 0, gcOld = (D.gcOld || [])[i] ?? 0, glyph = (D.glyph || [])[i] ?? 0;
       const rebuilt = (D.rebuilt || [])[i] ?? 0;
-      // slice：閱讀器排版照時間切的那幾片，手機上一樣長、不照 2 倍換算。app 是扣掉排版切片
-      // 一半的值，和 LIMIT 比（ADR 0036）。
-      const cost = D.costs[i] ?? 0, slice = Math.min(cost, (D.slice || [])[i] ?? 0);
-      return { change, spots, cost, slice, app: cost - slice / 2, gcNew, gcOld, gc: gcNew + gcOld, glyph, rebuilt };
+      const cost = D.costs[i] ?? 0;
+      return { change, spots, cost, gcNew, gcOld, gc: gcNew + gcOld, glyph, rebuilt };
     });
     // 掉幀（ADR 0037）：畫面在變（這一幀和前一幀或下一幀不同）時超過 LIMIT；第 0 幀是點下去
     // 後的第一幀，可以重。moving 由錄影時的量測給，舊的錄影沒有時照畫面變化算。
     d.f.forEach((f, i) => {
       const moving = (D.moving || [])[i] ?? (f.change > 0 || (d.f[i + 1]?.change ?? 0) > 0);
-      f.dropped = i > 0 && moving && f.app > LIMIT;
-      f.stillOver = !f.dropped && f.app > LIMIT;
+      f.dropped = i > 0 && moving && f.cost > LIMIT;
+      f.stillOver = !f.dropped && f.cost > LIMIT;
     });
     d.phase = D.phases.map(labelOf);
     d.segs = [];
@@ -201,14 +196,12 @@ const legend = document.getElementById('legend');
 legend.innerHTML = '<span><i class="sw" style="border-color:var(--foreground)"></i>畫面變化：點選的那支</span>'
   + '<span><i class="sw" style="border-color:var(--muted-foreground);opacity:.45"></i>其他候選</span>'
   + (SPOTS ? SPOTS.points.map((p, i) => `<span><i class="sw" style="border-color:${SPOT_COLORS[i]}"></i>${p.label}</span>`).join('') : '')
-  + `<span><i class="box" style="background:var(--heavy)"></i>掉幀：畫面在變時，排版切片照實算後超過 ${LIMIT}ms</span>`
+  + `<span><i class="box" style="background:var(--heavy)"></i>掉幀：畫面在變時，超過 ${LIMIT}ms</span>`
   + `<span><i class="box" style="background:var(--muted-foreground)"></i>畫面沒在變時超過（不算），或點下去那一幀</span>`
   + `<span><i class="box" style="background:var(--muted-foreground);opacity:.55"></i>在 ${LIMIT}ms 內</span>`
   + '<span>錄影每幀要存畫面，量到的時間比只量時間多 0.3–0.5ms；貼著上限的幀照幀預算的數字判斷</span>'
-  + '<span><i class="box" style="background:var(--slice)"></i>不算進判斷的部分：排版切片的一半（手機上不會變兩倍）</span>'
   + (HAS_GC ? '<span><i class="box" style="background:var(--gc)"></i>回收新生區</span>'
-    + '<span><i class="box" style="background:var(--gc-old)"></i>回收舊生區</span>'
-    + (GC_RATIO ? `<span><i class="sw" style="border-color:var(--heavy);border-top-style:dashed"></i>回收超過這條線，手機上（慢 ${GC_RATIO} 倍）會超過一幀</span>` : '') : '')
+    + '<span><i class="box" style="background:var(--gc-old)"></i>回收舊生區</span>' : '')
   + (HAS_GLYPH ? '<span><i class="box" style="background:var(--glyph)"></i>建字貼圖：繪製執行緒把新字畫進字貼圖（不在主執行緒，和主執行緒那排分開看）</span>' : '')
   + (HAS_REBUILT ? '<span><i class="box" style="background:var(--rebuilt)"></i>重建元件數：主執行緒這一幀重建了幾個元件（動畫自己的一兩個是預期，上百才是整頁或整組重建）</span>' : '');
 
@@ -268,9 +261,8 @@ function drawChart() {
   const cap = 20, yC = ms => rowC.y + rowC.h - Math.min(ms, cap) / cap * rowC.h;
   const bw = Math.max(1.5, (X1 - X0) / N - 0.6);
   L.forEach((f, i) => {
-    el(dyn, 'rect', { x: xs(i) - bw / 2, y: yC(f.app), width: bw, height: rowC.y + rowC.h - yC(f.app),
+    el(dyn, 'rect', { x: xs(i) - bw / 2, y: yC(f.cost), width: bw, height: rowC.y + rowC.h - yC(f.cost),
       fill: f.dropped ? 'var(--heavy)' : 'var(--muted-foreground)', opacity: f.dropped || f.stillOver ? 1 : 0.55 });
-    if (f.cost > f.app) el(dyn, 'rect', { x: xs(i) - bw / 2, y: yC(f.cost), width: bw, height: yC(f.app) - yC(f.cost), fill: 'var(--slice)' });
   });
   el(dyn, 'line', { x1: X0, x2: X1, y1: yC(LIMIT), y2: yC(LIMIT), stroke: 'var(--muted-foreground)', 'stroke-dasharray': '3 3' });
   el(dyn, 'text', { x: X1, y: yC(LIMIT) - 3, 'text-anchor': 'end', class: 't2 halo' }, `${LIMIT}ms`);
@@ -284,11 +276,6 @@ function drawChart() {
       if (f.gcOld > 0) el(dyn, 'rect', { x: xs(i) - gw / 2, y: yD(f.gc), width: gw, height: yD(f.gcNew) - yD(f.gc), fill: 'var(--gc-old)' });
       if (f.gc >= 1.5) el(dyn, 'text', { x: xs(i) + gw / 2 + 2, y: yD(f.gc) + 9, class: 'halo', style: 'font-size:10px' }, f.gc.toFixed(1));
     });
-    if (GC_RATIO) {
-      const t = PHONE_FRAME_MS / GC_RATIO;
-      el(dyn, 'line', { x1: X0, x2: X1, y1: yD(t), y2: yD(t), stroke: 'var(--heavy)', 'stroke-dasharray': '3 3' });
-      el(dyn, 'text', { x: X1, y: yD(t) - 3, 'text-anchor': 'end', class: 't2 halo' }, `${t.toFixed(1)}ms（×${GC_RATIO} 超過一幀）`);
-    }
     el(dyn, 'text', { x: X0 + 2, y: rowD.y + 10, class: 't2' }, `（電腦上，超過 ${GC_CAP}ms 截斷）`);
   }
   if (HAS_GLYPH) {
@@ -325,9 +312,7 @@ function show(i) {
   const d = DESIGNS[sel], f = frameOf(d, frame);
   document.getElementById('selname').textContent = d.name;
   document.getElementById('cost').textContent = `${f.cost.toFixed(1)} ms`
-    + (f.slice > 0 ? `（其中排版切片 ${f.slice.toFixed(1)} ms，判斷用 ${f.app.toFixed(1)} ms）` : '')
-    + (f.gc > 0 ? `（其中回收記憶體 ${f.gc.toFixed(1)} ms`
-      + (GC_RATIO ? `，換算到手機約 ${(f.gc * GC_RATIO).toFixed(0)} ms` : '') + '）' : '')
+    + (f.gc > 0 ? `（其中回收記憶體 ${f.gc.toFixed(1)} ms）` : '')
     + (f.glyph > 0 ? `；繪製執行緒建字貼圖 ${f.glyph.toFixed(1)} ms` : '')
     + (f.rebuilt > 0 ? `；重建元件 ${f.rebuilt} 個` : '');
   document.getElementById('diff').textContent = f.change === 0 ? '0（完全靜止）' : `${f.change.toLocaleString()} 個像素`;

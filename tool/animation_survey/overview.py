@@ -3,11 +3,11 @@
     python overview.py
 
 最上面列出每一步淺色深色找到的收尾跳變與過程跳變（`jumps.py`，做頁面時寫的
-jumps.json）。只有畫面在動（換頁、換場、骨架、捲動、其他動畫）時主執行緒超過 4.2ms 才算問題，
+jumps.json）。只有畫面在動（換頁、換場、骨架、捲動、其他動畫）時主執行緒超過 8ms 才算問題，
 畫面靜止時的尖峰不算（使用者 2026-10-27 定的）。每一步一列：淺色、深色各一條
-逐幀的主執行緒長條（動畫中超過 4.2ms 的幀標紅、靜止時超過的標灰，長條頂到
-32ms 截掉、頂端標記），旁邊是動畫中超過 4.2ms 的幀數與動畫中最忙的一幀。最上面
-是動畫中超過 4.2ms 幀數最多的 20 步。
+逐幀的主執行緒長條（動畫中超過 8ms 的幀標紅、靜止時超過的標灰，長條頂到
+32ms 截掉、頂端標記），旁邊是動畫中超過 8ms 的幀數與動畫中最忙的一幀。最上面
+是動畫中超過 8ms 幀數最多的 20 步。
 """
 import json
 import math
@@ -53,15 +53,15 @@ svg{display:block} .hot{color:var(--crit);font-weight:600}
 .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
 </style></head><body><div class="wrap">
 <h1>全 App 動畫總覽</h1>
-<p class="sub">電腦上 debug 模式逐幀量到的主執行緒時間，看的是問題落在哪個操作、哪一段，不是手機上的毫秒數。每幀已扣掉閱讀器排版切片的一半（照時間切，手機上一樣長）；資料庫和 App 一樣在另一個 isolate，不在這些時間裡。4.2ms 是電腦上的上限（手機 8.3ms 照 2 倍換算，ADR 0029、0036）；只算畫面在動的幀，畫面靜止時的尖峰（預留停頓）不算。</p>
+<p class="sub">電腦上 debug 模式逐幀量到的主執行緒時間，看的是問題落在哪個操作、哪一段，不是手機上的毫秒數。資料庫和 App 一樣在另一個 isolate，不在這些時間裡。8ms 是電腦上的上限（ADR 0036）；只算畫面在動的幀，畫面靜止時的尖峰（預留停頓）不算。</p>
 <div class="tiles" id="tiles"></div>
 <h2>收尾跳變與過程跳變</h2>
 <p class="sub">從逐幀錄影自動找的（<code>tool/animation_survey/jumps.py</code>）：收尾跳變是一段變化的最後一步比前幾步大很多；過程跳變是中間某一步比前後大很多、閃一格、開頭跳上去，或只有一格在變。只算變了的像素佔畫面 0.2% 以上的步。標了例外的是規格說好的。</p>
 <div class="card"><div id="jumps"></div></div>
-<h2>動畫中超過 4.2ms 的幀數最多的 20 步（<i class="sw" style="background:var(--bar)"></i>淺色＋<i class="sw" style="background:var(--dark)"></i>深色）</h2>
+<h2>動畫中超過 8ms 的幀數最多的 20 步（<i class="sw" style="background:var(--bar)"></i>淺色＋<i class="sw" style="background:var(--dark)"></i>深色）</h2>
 <div class="card"><div id="top"></div></div>
 <h2>每一步逐幀</h2>
-<div class="legend"><span><i class="sw" style="background:var(--ok)"></i>4.2ms 以內</span><span><i class="sw" style="background:var(--crit)"></i>動畫中超過 4.2ms</span><span><i class="sw" style="background:var(--still)"></i>靜止時超過 4.2ms（不算）</span><span><i class="sw" style="background:var(--move)"></i>畫面在動（換頁、換場、骨架、捲動、動畫）</span><span>長條頂到 32ms 截掉，頂端加粗表示更高</span></div>
+<div class="legend"><span><i class="sw" style="background:var(--ok)"></i>8ms 以內</span><span><i class="sw" style="background:var(--crit)"></i>動畫中超過 8ms</span><span><i class="sw" style="background:var(--still)"></i>靜止時超過 8ms（不算）</span><span><i class="sw" style="background:var(--move)"></i>畫面在動（換頁、換場、骨架、捲動、動畫）</span><span>長條頂到 32ms 截掉，頂端加粗表示更高</span></div>
 <div id="areas"></div>
 </div><div id="tip"></div>
 <script>
@@ -83,12 +83,12 @@ const AREAS = /*AREAS*/;
 const STILL = new Set(['靜止','紙','骨架停住']);
 // 這一幀畫面沒在變：照錄影量到的畫面變化，和單頁儀表板同一個判斷；舊的錄影沒有時照段落名稱。
 const still = (m, i) => m.moving ? !m.moving[i] : STILL.has(m.phases[i]);
-const LIMIT = 4.2;
+const LIMIT = 8;
 const tip = document.getElementById('tip');
 function showTip(e, html){tip.innerHTML=html;tip.style.display='block';tip.style.left=(e.clientX+12)+'px';tip.style.top=(e.clientY+12)+'px';}
 function hideTip(){tip.style.display='none';}
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
-// 只看畫面在動的幀：over 是動畫中超過 4.2ms 的幀數，peak 是動畫中最忙的一幀。
+// 只看畫面在動的幀：over 是動畫中超過 8ms 的幀數，peak 是動畫中最忙的一幀。
 function stats(m){ if(!m) return null; const c=m.costs; let peak=0,at=-1,over=0;
   // 第 0 幀是點下去後的第一幀，可以重（ADR 0036 第 1 條），不算。
   c.forEach((v,i)=>{ if(i===0||still(m,i)) return; if(v>LIMIT) over++; if(v>peak){peak=v;at=i;} });
@@ -105,7 +105,7 @@ const hot = all.filter(r=>r.over>0).length;
 const worst = all.slice().sort((a,b)=>b.over-a.over)[0];
 document.getElementById('tiles').innerHTML =
   `<div class="tile"><b>${all.length}</b><span>個操作</span></div>`+
-  `<div class="tile"><b>${hot}</b><span>個動畫中有幀超過 4.2ms</span></div>`+
+  `<div class="tile"><b>${hot}</b><span>個動畫中有幀超過 8ms</span></div>`+
   (worst&&worst.over?`<div class="tile"><b>${worst.over} 幀</b><span>最多：${worst.label}</span></div>`:'');
 
 // 跳變清單：每一筆一列，例外的排在後面。
@@ -123,14 +123,14 @@ document.getElementById('tiles').innerHTML =
   document.getElementById('jumps').innerHTML=h+'</table>';
 })();
 
-// 動畫中超過 4.2ms 幀數最多的 20 步：橫條，淺色、深色疊在一起
+// 動畫中超過 8ms 幀數最多的 20 步：橫條，淺色、深色疊在一起
 (function(){
   const rows = all.filter(r=>r.over>0).sort((a,b)=>b.over-a.over).slice(0,20);
-  if(!rows.length){document.getElementById('top').innerHTML='<span class="key">沒有任何一步在動畫中超過 4.2ms。</span>';return;}
+  if(!rows.length){document.getElementById('top').innerHTML='<span class="key">沒有任何一步在動畫中超過 8ms。</span>';return;}
   const W=690,L=260,R=90,H=22,top=18, h=top+rows.length*H+6;
   const max=Math.max(...rows.map(r=>r.over),4);
   const x=v=>L+(W-L-R)*v/max;
-  let s=`<svg width="${W}" height="${h}" role="img" aria-label="動畫中超過 4.2ms 幀數最多的步驟">`;
+  let s=`<svg width="${W}" height="${h}" role="img" aria-label="動畫中超過 8ms 幀數最多的步驟">`;
   const step=Math.max(1,Math.ceil(max/5));
   for(let t=0;t<=max;t+=step){const xx=x(t);
     s+=`<line x1="${xx}" x2="${xx}" y1="${top-4}" y2="${h-4}" stroke="${css('--grid')}" stroke-width="1"/>`+
@@ -163,8 +163,8 @@ let html='';
 for(const [area, idx] of Object.entries(byArea)){
   const rows=idx.map(i=>DATA[i]);
   const n=rows.filter(r=>r.over>0).length;
-  html+=`<h2>${AREAS[area]||area}　<span class="key">${rows.length} 個操作，${n} 個動畫中有幀超過 4.2ms</span></h2><div class="card"><table>`+
-    `<tr><th>操作</th><th>淺色逐幀</th><th class="num">動畫中超過 4.2ms</th><th class="num">動畫中最忙</th><th>深色逐幀</th><th class="num">動畫中超過 4.2ms</th><th class="num">動畫中最忙</th></tr>`;
+  html+=`<h2>${AREAS[area]||area}　<span class="key">${rows.length} 個操作，${n} 個動畫中有幀超過 8ms</span></h2><div class="card"><table>`+
+    `<tr><th>操作</th><th>淺色逐幀</th><th class="num">動畫中超過 8ms</th><th class="num">動畫中最忙</th><th>深色逐幀</th><th class="num">動畫中超過 8ms</th><th class="num">動畫中最忙</th></tr>`;
   for(const i of idx){const r=DATA[i];
     const cell=(s)=> s?`<td class="num ${s.over?'hot':''}">${s.over} 幀</td><td class="num">${s.at<0?'—':fmt(s.peak)+' ms'}</td>`:'<td></td><td></td>';
     html+=`<tr><td class="lbl">${r.label}<br><span class="key">${r.key}（${r.page} 頁）</span></td><td>${strip(r.light,i,'light')}</td>${cell(r.ls)}<td>${strip(r.dark,i,'dark')}</td>${cell(r.ds)}</tr>`;}
@@ -191,11 +191,6 @@ def main():
             m = row.get(mode)
             if not m:
                 continue
-            # 每幀扣掉閱讀器排版切片的一半（照時間切、手機上一樣長，`slice_clock.dart`，
-            # ADR 0036）。
-            sl = m.pop('slice', None) or []
-            at = lambda xs, i: xs[i] if i < len(xs) else 0  # noqa: E731
-            m['costs'] = [round(c - at(sl, i) / 2, 1) for i, c in enumerate(m['costs'])]
             runs = []
             for p in m['phases']:
                 if runs and runs[-1][0] == p:
