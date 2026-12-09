@@ -1,0 +1,1485 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>夜讀・開書做法比較台</title>
+<style>
+:root{
+  color-scheme:light;
+  --page:#f6f6f4;--surface:#ffffff;--surface-2:#f1f1ee;--surface-3:#e6e6e2;
+  --ink:#191919;--ink-2:#666666;--ink-3:#8c8c8c;
+  --grid:#e7e7e7;--axis:#c2c2c2;--ring:rgba(11,11,11,.10);--ring-2:rgba(11,11,11,.20);
+  --net:#257de0;--main:#f47230;--bgw:#00b894;--skel:#6a4ce2;--txt:#008a17;--neutral:#9a9a9a;
+  --warn:#fbb315;--crit:#dc3c3d;--warn-ink:#8a5a00;--crit-ink:#b3261e;
+  --wash:.22;--wash-2:.42;
+  --ph-frame:#d4d4cf;--ph-shelf:#f4f4f1;--ph-bar:#e7e7e3;--ph-paper:#fbfaf6;--ph-ink:#262626;--ph-ink2:#7a7a7a;--ph-skel:rgba(38,38,38,.11);
+  --ph-c1:#cfcfca;--ph-c2:#bcbcb6;--ph-c3:#dadad5;--ph-c4:#c4c4be;--ph-c5:#b2b2ac;--ph-c6:#d3d3ce;--ph-dim:rgba(0,0,0,.10);--ph-title:rgba(38,38,38,.22);
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --page:#0b0b0b;--surface:#191919;--surface-2:#212121;--surface-3:#2b2b2b;
+  --ink:#efefef;--ink-2:#9c9c9c;--ink-3:#767676;
+  --grid:#303030;--axis:#474747;--ring:rgba(255,255,255,.10);--ring-2:rgba(255,255,255,.22);
+  --net:#338ced;--main:#e76624;--bgw:#00a888;--skel:#9887ef;--txt:#0aac23;--neutral:#6f6f6f;
+  --warn-ink:#fbb315;--crit-ink:#eb6263;
+  --wash:.30;--wash-2:.52;
+  --ph-frame:#3a3a3a;--ph-shelf:#000000;--ph-bar:#131313;--ph-paper:#000000;--ph-ink:#cfcfcf;--ph-ink2:#858585;--ph-skel:rgba(207,207,207,.17);
+  --ph-c1:#2b2b2b;--ph-c2:#363636;--ph-c3:#262626;--ph-c4:#303030;--ph-c5:#3c3c3c;--ph-c6:#232323;--ph-dim:rgba(0,0,0,.40);--ph-title:rgba(207,207,207,.22);
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--page);color:var(--ink);font:13px/1.5 system-ui,-apple-system,"Segoe UI","Microsoft JhengHei",sans-serif}
+button,select,input{font:inherit;color:inherit}
+select,input[type=number],input[type=text]{background:var(--surface);border:1px solid var(--ring-2);border-radius:6px;padding:2px 6px}
+input[type=range]{accent-color:var(--ink-2)}
+.top{display:flex;align-items:center;gap:12px;padding:9px 18px;border-bottom:1px solid var(--ring);background:var(--surface);position:sticky;top:0;z-index:30;height:50px}
+.top h1{font-size:16px;margin:0;font-weight:650;white-space:nowrap}
+.top .sub{color:var(--ink-2);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.top .sp{flex:1}
+.layout{display:grid;grid-template-columns:380px minmax(0,1fr);align-items:start}
+.side{position:sticky;top:50px;height:calc(100vh - 50px);overflow-y:auto;overflow-x:hidden;padding:4px 14px 60px;border-right:1px solid var(--ring);background:var(--surface)}
+.main{padding:0 18px 80px;min-width:0}
+.sec{border-bottom:1px solid var(--ring);padding:12px 0 14px}
+.sec:last-child{border-bottom:0}
+h2{font-size:14px;margin:0 0 6px;font-weight:650;display:flex;align-items:center;gap:8px}
+h2 .sp{flex:1}
+.muted{color:var(--ink-2)}
+.small{font-size:12px}
+.tiny{font-size:11px}
+.seg{display:inline-flex;background:var(--surface-2);border-radius:8px;padding:2px;gap:2px;flex-wrap:wrap}
+.seg button{border:0;background:transparent;padding:3px 9px;border-radius:6px;cursor:pointer;color:var(--ink-2)}
+.seg button.on{background:var(--surface);color:var(--ink);box-shadow:0 0 0 1px var(--ring-2);font-weight:600}
+.btn{border:1px solid var(--ring-2);background:var(--surface);border-radius:7px;padding:3px 10px;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--surface-2)}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--ink-2);padding:2px 6px}
+.btn.ghost:hover{background:var(--surface-2);color:var(--ink)}
+.kv{display:grid;grid-template-columns:96px minmax(0,1fr);gap:6px 10px;align-items:center;margin-top:6px}
+.kv > .k{color:var(--ink-2);font-size:12px}
+.note{font-size:12px;color:var(--ink-2);margin:6px 0 0}
+/* 資料狀態 */
+.states{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.state{border:1px solid var(--ring);border-radius:9px;padding:6px 9px;cursor:pointer;background:var(--surface)}
+.state:hover{border-color:var(--ring-2)}
+.state.on{box-shadow:0 0 0 2px var(--ink) inset;border-color:transparent}
+.state .nm{font-weight:600}
+.state .ds{font-size:11px;color:var(--ink-2);margin-left:6px}
+.chips{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px}
+.chip{font-size:11px;border-radius:5px;padding:0 6px 0 5px;border:1px dashed var(--ring-2);color:var(--ink-3);cursor:pointer;display:inline-flex;align-items:center;gap:4px;line-height:18px;background:transparent}
+.chip i{width:7px;height:7px;border-radius:2px;display:inline-block;opacity:.35}
+.chip.on{border-style:solid;color:var(--ink);background:var(--surface-2)}
+.chip.on i{opacity:1}
+.chip:hover{border-color:var(--ink-3)}
+.chip.fixed{cursor:inherit}
+.chip.fixed:hover{border-color:var(--ring-2)}
+/* 步驟編輯 */
+.steps{display:flex;flex-direction:column;gap:6px;margin-top:6px}
+.step{border:1px solid var(--ring);border-radius:9px;padding:6px 8px;background:var(--surface);position:relative}
+.step.drag-over-top::before,.step.drag-over-bot::after{content:"";position:absolute;left:6px;right:6px;height:3px;border-radius:2px;background:var(--ink)}
+.step.drag-over-top::before{top:-5px}
+.step.drag-over-bot::after{bottom:-5px}
+.step.dragging{opacity:.4}
+.step .l1,.step .l2{display:flex;align-items:center;gap:6px}
+.step .l2{margin-top:4px}
+.step .handle{cursor:grab;color:var(--ink-3);font-size:14px;width:14px;text-align:center;user-select:none}
+.step .handle.off{cursor:default;opacity:.3}
+.step .sw{width:10px;height:10px;border-radius:3px;flex:none}
+.step input.sname{width:72px;font-weight:600}
+.step select.swhere{font-size:12px;max-width:112px;min-width:0}
+.step .l1 .btn.ghost{padding:3px 5px;line-height:0}
+.step .l1 .btn.ghost:disabled{opacity:.3;cursor:default}
+.step input[type=range]{flex:1;min-width:60px}
+.step input.snum{width:64px;text-align:right}
+.step select.slink{font-size:12px}
+.step .hint{font-size:11px;color:var(--ink-2);margin-top:3px}
+.warnline{font-size:12px;color:var(--warn-ink);margin-top:6px;display:flex;gap:6px}
+/* 動畫時間 */
+.mrow{display:grid;grid-template-columns:118px minmax(0,1fr) 64px;gap:8px;align-items:center;margin:3px 0}
+.mrow .k{font-size:12px;color:var(--ink-2)}
+.mrow .v{font-size:12px;text-align:right;font-variant-numeric:tabular-nums}
+.mrow .v.chg{color:var(--ink);font-weight:650}
+/* 播放列 */
+.playbar{position:sticky;top:50px;z-index:20;background:var(--page);padding:10px 0 8px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--ring)}
+.playbar .time{font-variant-numeric:tabular-nums;min-width:74px;font-weight:600}
+.playbar input[type=range]{flex:1;min-width:160px}
+.calib{font-size:12px;color:var(--ink-2);margin:10px 0 0;padding:7px 10px;border-radius:8px;background:var(--surface-2)}
+.calib b{color:var(--ink)}
+/* 做法欄 */
+.cols{display:grid;gap:12px;margin-top:12px;align-items:start}
+.col{background:var(--surface);border:1px solid var(--ring);border-radius:12px;padding:10px;min-width:0}
+.col .hd{display:flex;align-items:center;gap:6px}
+.badge{width:20px;height:20px;border-radius:50%;background:var(--ink);color:var(--surface);font-size:12px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex:none}
+.col .hd select{flex:1;min-width:0;font-weight:600}
+details.knobs{margin-top:6px}
+details.knobs summary{cursor:pointer;font-size:12px;color:var(--ink-2);user-select:none}
+.knob{display:grid;grid-template-columns:74px minmax(0,1fr);gap:6px;align-items:center;margin:3px 0}
+.knob .k{font-size:11px;color:var(--ink-2)}
+.knob select{font-size:12px;width:100%;padding:1px 4px}
+.knob select.chg{box-shadow:0 0 0 1px var(--ink) inset}
+.phone-wrap{display:flex;justify-content:center;margin:10px 0 4px;position:relative}
+.phone{border-radius:18px;padding:5px;background:var(--ph-frame);display:inline-block;position:relative;cursor:pointer}
+.phone canvas{display:block;border-radius:13px}
+.jank{position:absolute;top:12px;left:50%;transform:translateX(-50%);background:var(--warn);color:#0b0b0b;font-size:11px;font-weight:700;padding:1px 8px;border-radius:10px;opacity:0;transition:opacity .08s;pointer-events:none;white-space:nowrap}
+.phase{text-align:center;font-size:12px;color:var(--ink-2);min-height:18px}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:4px 10px;margin-top:6px;padding-top:6px;border-top:1px solid var(--ring)}
+.metric .k{font-size:11px;color:var(--ink-2)}
+.metric .v{font-size:15px;font-weight:650;font-variant-numeric:tabular-nums}
+.metric.big .v{font-size:22px}
+.metric .d{display:block;font-size:11px;color:var(--ink-2);font-weight:400;line-height:1.3}
+.flags{margin:8px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px}
+.flags li{font-size:12px;display:flex;gap:6px;align-items:flex-start;line-height:1.45}
+.ico{flex:none;width:16px;height:16px;border-radius:50%;font-size:10px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;margin-top:1px}
+.ico.bad{background:var(--crit);color:#fff}
+.ico.warn{background:var(--warn);color:#0b0b0b}
+.ico.info{background:var(--surface-3);color:var(--ink-2)}
+.addcol{border:1px dashed var(--ring-2);border-radius:12px;min-height:120px;display:flex;align-items:center;justify-content:center;color:var(--ink-2);cursor:pointer;background:transparent}
+.addcol:hover{color:var(--ink);border-color:var(--ink-3)}
+/* 時間軸 */
+.tlwrap{margin-top:18px;background:var(--surface);border:1px solid var(--ring);border-radius:12px;padding:10px 12px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;color:var(--ink-2);margin:2px 0 6px}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.legend i{width:12px;height:10px;border-radius:2px;display:inline-block}
+.tlblock{margin-top:10px}
+.tlhead{display:flex;align-items:baseline;gap:8px;font-size:13px}
+.tlhead b{font-weight:650}
+svg text{font-family:system-ui,-apple-system,"Segoe UI","Microsoft JhengHei",sans-serif}
+.tl svg{display:block;cursor:crosshair;user-select:none}
+.tl svg .rz{cursor:ew-resize}
+body.resizing,body.resizing *{cursor:ew-resize !important;user-select:none}
+.tip{position:fixed;z-index:50;pointer-events:none;background:var(--surface);color:var(--ink);border:1px solid var(--ring-2);border-radius:8px;padding:6px 9px;font-size:12px;box-shadow:0 4px 16px rgba(0,0,0,.14);max-width:300px;display:none}
+.tip .t{font-weight:650}
+/* 總覽 */
+.gridwrap{margin-top:18px;background:var(--surface);border:1px solid var(--ring);border-radius:12px;padding:10px 12px;overflow:auto}
+table.ov{border-collapse:separate;border-spacing:0;width:100%;font-size:12px}
+table.ov th{font-weight:600;text-align:left;color:var(--ink-2);padding:5px 8px;border-bottom:1px solid var(--ring);white-space:nowrap}
+table.ov td{padding:5px 8px;border-bottom:1px solid var(--grid);vertical-align:middle;white-space:nowrap}
+table.ov tr.r{cursor:pointer}
+table.ov tr.r:hover td{background:var(--surface-2)}
+table.ov tr.cur td{background:var(--surface-2);box-shadow:inset 0 1px 0 var(--ink-3),inset 0 -1px 0 var(--ink-3)}
+table.ov td.st{font-weight:600;color:var(--ink)}
+.cell{display:flex;align-items:center;gap:6px}
+.cell .n{font-variant-numeric:tabular-nums;font-weight:600;min-width:40px}
+.cell .n.best{text-decoration:underline;text-underline-offset:3px;text-decoration-thickness:2px}
+.cell .bar{height:6px;border-radius:0 3px 3px 0;background:var(--ink-3);opacity:.55}
+.cell .ic{display:inline-flex;gap:2px}
+.cell .ic .ico{width:14px;height:14px;font-size:9px;margin:0}
+.cell .dl{font-size:11px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+/* 說明 */
+.howto{margin-top:18px;background:var(--surface);border:1px solid var(--ring);border-radius:12px;padding:10px 14px;font-size:12px;color:var(--ink-2)}
+.howto h2{color:var(--ink)}
+.howto ul{margin:4px 0 8px;padding-left:18px}
+.howto li{margin:2px 0}
+.toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--surface);padding:6px 14px;border-radius:8px;font-size:12px;opacity:0;transition:opacity .2s;z-index:60;pointer-events:none}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>開書做法比較台</h1>
+  <span class="sub">抽象情境推算，不是實測；改任何設定，手機、時間軸、總覽立刻重算</span>
+  <span class="sp"></span>
+  <span class="seg" id="themeSeg"></span>
+  <button class="btn" id="copyBtn" title="把目前的情境、步驟與各做法的結果複製成一段文字，貼回對話">複製給 Claude</button>
+  <button class="btn ghost" id="resetAll">全部重設</button>
+</header>
+<div class="layout">
+  <aside class="side">
+    <div class="sec">
+      <h2>資料在哪</h2>
+      <div class="note" style="margin-top:0">點一張卡片選情境；卡片下的小方塊是這個情境要做的步驟，選中的那張卡片上，點小方塊可以把那一步加進來或拿掉。</div>
+      <div class="states" id="states"></div>
+    </div>
+    <div class="sec">
+      <h2>手機與進來的方式</h2>
+      <div class="kv">
+        <span class="k">怎麼進來</span><span class="seg" id="entrySeg"></span>
+        <span class="k">那頁的樣子</span><span class="seg" id="knownSeg"></span>
+        <span class="k">螢幕</span><span class="seg" id="hzSeg"></span>
+        <span class="k">手機慢幾倍</span><span style="display:flex;align-items:center;gap:8px"><input type="range" id="cpu" min="1" max="3" step="0.1" style="flex:1"><span id="cpuV" class="small" style="width:62px;text-align:right"></span></span>
+      </div>
+      <div class="note">「記得」是骨架紀錄命中：上次離開時那一頁的位置與版面都對得上，開書就能照它畫骨架；閱讀器裡跳章時，目標那頁通常不記得。手機慢幾倍會乘在讀資料庫、轉換、排版、建畫面上，網路步驟不乘。</div>
+    </div>
+    <div class="sec">
+      <h2>工作步驟<span class="sp"></span><button class="btn ghost small" id="addStep">＋ 加一步</button><button class="btn ghost small" id="resetSteps">重設</button></h2>
+      <div class="note" style="margin-top:0">拖左邊的 ⠿ 或按 ↑↓ 排順序；滑桿調時間。「和前一步同時開始」的步驟跟前一步一起起跑，下一個「接在前一步後」的步驟等這一組全部做完。主執行緒一次只能做一件，排在一起的主執行緒步驟會自動排隊。</div>
+      <div class="steps" id="steps"></div>
+      <div id="orderWarn"></div>
+    </div>
+    <div class="sec">
+      <h2>動畫與節奏<span class="sp"></span><button class="btn ghost small" id="resetMotion">重設</button></h2>
+      <div id="motion"></div>
+      <div class="note">改過的數字會加粗；預設值照程式現在的設定。</div>
+    </div>
+  </aside>
+  <main class="main">
+    <div class="playbar">
+      <button class="btn" id="playBtn" style="min-width:56px">暫停</button>
+      <button class="btn" id="restartBtn">從頭播</button>
+      <span class="seg" id="speedSeg"></span>
+      <label class="small muted" style="display:inline-flex;align-items:center;gap:4px"><input type="checkbox" id="loopChk" checked>循環</label>
+      <span class="time" id="timeV">0.00 秒</span>
+      <input type="range" id="scrub" min="-0.3" max="3" step="0.001">
+    </div>
+    <div class="calib" id="calib"></div>
+    <div class="cols" id="cols"></div>
+    <div class="tlwrap">
+      <h2>時間軸<span class="sp"></span><span class="small muted" style="font-weight:400">共用同一條時間尺；點或拖空白處跳到那一刻；拖色塊右端的小把手，直接改那一步（或那段動畫）要多久，全部立刻重算</span></h2>
+      <div class="legend" id="legend"></div>
+      <div class="tl" id="tlAxis"></div>
+      <div class="tl" id="timelines"></div>
+    </div>
+    <div class="gridwrap">
+      <h2>總覽：每種情境各做法要多久<span class="sp"></span><span class="small muted" style="font-weight:400">比</span><span class="seg" id="metricSeg"></span><span class="small muted" style="font-weight:400;margin-left:8px">第二層分</span><span class="seg" id="splitSeg"></span></h2>
+      <div class="note" style="margin:0 0 6px">每格是選的那個時間（秒），底線標出這一列最快的；後面的小字是和第 1 個做法差多少；圖示是這一格的注意事項，滑過去看內容。點一列就把上面的情境換成那一列。其他設定照左邊目前的選擇。比「能讀」時，由左而右換場（0.6 秒）天生比淡入（0.25 秒）慢 0.35 秒；比「開始看到字」就沒有這個差。</div>
+      <div id="grid"></div>
+    </div>
+    <div class="howto">
+      <h2>怎麼算的</h2>
+      <ul>
+        <li><b>能讀</b>：字完整出現、換場播完的那一刻，所以換場本身多長也算在裡面：由左而右換場 0.6 秒、淡入 0.25 秒、直接換上 0 秒。只想比「多快開始出字」時看<b>開始看到字</b>：換場開始。<b>字好了之後</b>：從排版做完到能讀還要多久，全是畫面節奏造成的等待。<b>畫面靜止最久</b>：點下去到能讀之間，最長一段畫面完全不動的時間。</li>
+        <li><b>什麼時候開始準備</b>：「換頁播完才開始」是現在開書的做法，所有步驟等換頁（或紙蓋滿）才起跑；「點下去就開始」第一步在點下去後兩幀起跑。閱讀器裡跳章時，主執行緒的步驟一律等紙蓋滿才開始（舊字要先蓋住才能拿掉）。</li>
+        <li><b>排版</b>：滑桿是工作量；實際花多久看每幀給多少。「固定一小段」每幀給 3.6 毫秒；「剩多少用多少」每幀給「一幀的時間減掉留給動畫的 3.2 毫秒」。所以 60Hz 的手機一幀能做的比 120Hz 多。第一頁的骨架在排版做到「第一頁佔排版工作」那個比例時出來。</li>
+        <li><b>骨架</b>：記得那頁時，骨架跟換頁一起由左而右長出（或一開始就在）；不記得時，先排出第一頁，照它長出骨架。長好後先停 0.5 秒，字還沒好才開始呼吸。</li>
+        <li><b>等呼吸收完</b>：照程式的規則，每個位置把這一口呼完、停在最深；還沒輪到的右邊位置要呼完第一口才停，所以字剛好在呼吸開始後不久才好時，最多要等一輪半（預設 2.4 秒）。</li>
+        <li><b>建正文</b>：「等換頁、骨架長完才建」照現在的程式：可以開始後下一幀建正文，建好再停 0.1 秒（或一幀）才換場。「字好了馬上建」字一好就在紙底下建，換場仍等換頁和骨架長完。</li>
+        <li><b>掉幀（推算）</b>：建正文是一次做完的重工作，那一幀超過一幀的時間、又落在畫面正在動的時候（換頁、骨架長出、呼吸、換場），才會看到頓一下；畫面靜止時再重也看不出來。建正文要多久是估的，手機上的實際結果要上手機確認。播放時手機會在那一刻停住，上方亮「掉幀（推算）」。</li>
+        <li><b>校準</b>：預設的步驟時間是用兩個已知的結果湊出來的，見最上面的校準列。換成別的情境時，數字只能拿來比較做法之間的差別，不能當成手機上的真實秒數。</li>
+      </ul>
+    </div>
+  </main>
+</div>
+<div class="tip" id="tip"></div>
+<div class="toast" id="toast"></div>
+
+<script id="model">
+'use strict';
+// ===== 模型：純計算，不碰畫面（可以在 node 裡單獨跑） =====
+const STATES = [
+  {id:'built', name:'畫面還在', desc:'這一頁的畫面已經建好，直接拿來用'},
+  {id:'laid', name:'排好的頁在記憶體', desc:'字已經排好，只差建畫面'},
+  {id:'text', name:'正文在記憶體', desc:'轉換好的字在記憶體，要排版'},
+  {id:'db', name:'正文在資料庫', desc:'要從資料庫讀出、轉換、排版'},
+  {id:'net', name:'正文要下載', desc:'目錄已經有，正文要先下載'},
+  {id:'net2', name:'目錄和正文都要下載', desc:'先取目錄，再下載正文'},
+];
+const WHERE = {
+  net: {label:'網路', lane:'net'},
+  bg: {label:'背景', lane:'bg'},
+  split: {label:'主執行緒・分幀', lane:'main'},
+  once: {label:'主執行緒・一次做完', lane:'main'},
+};
+const DEFAULT_STEPS = [
+  {id:'toc', name:'取目錄', where:'net', dur:0.6, link:'after', states:['net2']},
+  {id:'download', name:'下載正文', where:'net', dur:1.5, link:'after', states:['net','net2']},
+  {id:'read', name:'讀資料庫', where:'bg', dur:0.08, link:'after', states:['db']},
+  {id:'transform', name:'轉換', where:'bg', dur:0.07, link:'after', states:['db','net','net2']},
+  {id:'layout', name:'排版', where:'split', dur:0.12, link:'after', states:['text','db','net','net2']},
+  {id:'build', name:'建畫面', where:'once', dur:0.03, link:'after', states:['laid','text','db','net','net2'], pinned:true},
+];
+// 預設值照程式，程式改了這些數字要跟著改：slide 換頁動畫（平移）；cover、fade 是 AppMotion.fade；
+// grow、sweep 是 SkeletonReveal.defaultDuration；rest 是 LoadingVeilController.restBeforeBreath；
+// cycle 是 Skeleton.breathCycle；lag 是 SkeletonBreath.gentleSweep；gap 是 AppMotion.stillGap。
+// 估的：firstFrac、reserveMs。sliceMs 和 DEFAULT_STEPS 的讀資料庫、轉換、排版、建畫面一起校準到電腦上
+// 量到的 1.71 秒（排版載入時每幀上限是 BudgetGovernor 的 4 毫秒）；取目錄、下載正文是隨手估的。
+const DEFAULT_MOTION = {slide:0.5, cover:0.25, grow:0.6, rest:0.5, cycle:1.6, lag:0.5, sweep:0.6, fade:0.25, gap:0.1, firstFrac:0.4, sliceMs:3.6, reserveMs:3.2};
+const DEFAULT_ENV = {state:'db', entry:'shelf', known:true, hz:120, cpu:1};
+const KNOBS = [
+  {key:'start', label:'開始準備', full:'什麼時候開始準備', opts:[['after','換頁播完才開始'],['tap','點下去就開始']]},
+  {key:'pace', label:'排版每幀', full:'排版每幀做多少', opts:[['slice','固定一小段'],['fill','剩多少用多少']]},
+  {key:'known', label:'記得那頁時', full:'記得那頁的樣子時（骨架紀錄命中）', opts:[['grow','骨架跟著長出來'],['instant','骨架一開始就在'],['none','不畫骨架']]},
+  {key:'unknown', label:'不記得時', full:'不記得那頁的樣子時', opts:[['first','排出第一頁再長骨架'],['blank','不畫骨架']]},
+  {key:'breath', label:'碰上呼吸', full:'字好了時骨架正在呼吸', opts:[['settle','等呼吸收完'],['over','不等，直接換']]},
+  {key:'build', label:'建正文', full:'什麼時候在紙底下建正文', opts:[['still','等換頁、骨架長完才建'],['asap','字好了馬上建']]},
+  {key:'gap', label:'建好後停', full:'建好正文後停多久才換場', opts:[['g100','停 0.1 秒'],['gframe','只停一幀']]},
+  {key:'reveal', label:'字怎麼出現', full:'字怎麼出現', opts:[['sweep','由左而右換場'],['fade','整頁淡入'],['cut','直接換上']]},
+];
+const PRESETS = [
+  {id:'now', name:'現在的做法', k:{start:'after', pace:'slice', known:'grow', unknown:'first', breath:'settle', build:'still', gap:'g100', reveal:'sweep'}},
+  {id:'same', name:'外觀不變的部分', k:{start:'tap', pace:'fill', known:'grow', unknown:'first', breath:'settle', build:'still', gap:'gframe', reveal:'sweep'}},
+  {id:'plan', name:'上一版計畫', k:{start:'tap', pace:'fill', known:'grow', unknown:'blank', breath:'over', build:'still', gap:'gframe', reveal:'sweep'}},
+  {id:'instant', name:'骨架一開始就在', k:{start:'tap', pace:'fill', known:'instant', unknown:'blank', breath:'over', build:'still', gap:'gframe', reveal:'sweep'}},
+  {id:'none', name:'不畫骨架', k:{start:'tap', pace:'fill', known:'none', unknown:'blank', breath:'over', build:'still', gap:'gframe', reveal:'sweep'}},
+  {id:'nonefade', name:'不畫骨架・淡入', k:{start:'tap', pace:'fill', known:'none', unknown:'blank', breath:'over', build:'still', gap:'gframe', reveal:'fade'}},
+  {id:'asap', name:'字好了馬上建', k:{start:'tap', pace:'fill', known:'grow', unknown:'first', breath:'over', build:'asap', gap:'gframe', reveal:'sweep'}},
+];
+const PULSE_FLOOR = 0.55; // Skeleton._pulseFloor
+
+function clamp01(x){ return x < 0 ? 0 : x > 1 ? 1 : x; }
+function mod1(x){ return ((x % 1) + 1) % 1; }
+function cubicBezier(x1, y1, x2, y2){
+  const cx = 3 * x1, bx = 3 * (x2 - x1) - cx, ax = 1 - cx - bx;
+  const cy = 3 * y1, by = 3 * (y2 - y1) - cy, ay = 1 - cy - by;
+  const sx = t => ((ax * t + bx) * t + cx) * t;
+  const sy = t => ((ay * t + by) * t + cy) * t;
+  const dx = t => (3 * ax * t + 2 * bx) * t + cx;
+  return x => {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    let t = x;
+    for (let i = 0; i < 8; i++) {
+      const e = sx(t) - x;
+      if (Math.abs(e) < 1e-6) return sy(t);
+      const d = dx(t);
+      if (Math.abs(d) < 1e-6) break;
+      t -= e / d;
+    }
+    let lo = 0, hi = 1;
+    t = x;
+    for (let i = 0; i < 40; i++) {
+      const v = sx(t);
+      if (Math.abs(v - x) < 1e-6) break;
+      if (v < x) lo = t; else hi = t;
+      t = (lo + hi) / 2;
+    }
+    return sy(t);
+  };
+}
+const slideCurve = cubicBezier(0.23, 1, 0.32, 1);
+const easeInOut = cubicBezier(0.42, 0, 0.58, 1); // AppMotion.fadeCurve（Curves.easeInOut）
+
+// 呼吸收住：照 skeleton.dart 的 _stopAfter / _restLength（單位是「輪」）。
+function stopAfter(from, u, lag){
+  const start = lag * u;
+  if (from < start) return start + 1 - from;
+  return mod1(start - from);
+}
+function restLength(from, lag){
+  if (from < lag) return lag + 1 - from;
+  const first = mod1(-from);
+  const last = first + lag;
+  return last < 1 ? last : 1;
+}
+function breathAt(phase, u, lag){
+  const p = mod1(phase - lag * u);
+  const tf = p < 0.5 ? 2 * p : 2 - 2 * p;
+  return 1 - (1 - PULSE_FLOOR) * easeInOut(tf);
+}
+
+function simulate(env, steps, M, S){
+  const f = 1 / env.hz, cpu = env.cpu, entry = env.entry;
+  const lead = entry === 'shelf' ? M.slide : M.cover;
+  const r = {env, S, M, f, lead, entry, notes:[], sched:[], hitches:[], flags:[], onScreen:false};
+  r.blankFrom = entry === 'shelf' ? 0 : lead;
+  r.pageSegs = [[0, lead, entry === 'shelf' ? '換頁' : '紙蓋上', 'slide']];
+  let inc = steps.filter(s => s.states.includes(env.state));
+  if (entry === 'inplace' && inc.length === 0) {
+    const b = steps.find(s => s.pinned);
+    if (b) inc = [b];
+    r.notes.push('閱讀器裡跳章一定要換掉舊字：「畫面還在」在這裡當作只差建畫面。');
+  }
+  if (inc.length === 0) {
+    Object.assign(r, {onScreen:true, hasSk:false, mode:'onscreen', R:0, t0:0, firstPage:0, rs:0, revealDur:0,
+      readable:lead, firstText:0, bs:null, settleReq:null, settleEnd:null, gs:null, grown:null, restEnd:null,
+      growAnim:false, sBuild:null, buildStart:null, bd:0, bCost:0, hasBuild:false,
+      paperSegs:[[0, lead, '字已經在頁上', 'text']], motion:[[0, lead, '換頁']]});
+    return finish(r);
+  }
+  const t0 = S.start === 'tap' ? 2 * f : lead;
+  r.t0 = t0;
+  const pipe = inc.filter(s => !s.pinned);
+  let gStart = t0, gEnd = t0, mainFree = t0, firstPage = null;
+  pipe.forEach((s, i) => {
+    let cand;
+    if (i === 0 || s.link !== 'with') { cand = i === 0 ? t0 : gEnd; gStart = cand; gEnd = cand; }
+    else cand = gStart;
+    const isMain = s.where === 'split' || s.where === 'once';
+    let start = cand;
+    if (isMain) start = Math.max(start, mainFree, entry === 'inplace' ? lead : 0);
+    const it = {step:s, start, lane:WHERE[s.where].lane};
+    if (s.where === 'net') it.end = start + s.dur;
+    else if (s.where === 'bg') it.end = start + s.dur * cpu;
+    else if (s.where === 'split') {
+      const work = s.dur * cpu * 1000;
+      const cap = S.pace === 'slice' ? M.sliceMs : Math.max(0.5, 1000 * f - M.reserveMs);
+      const n = Math.max(1, Math.ceil(work / cap - 1e-9));
+      it.frames = n; it.cap = cap; it.work = work; it.end = start + n * f;
+      if (s.id === 'layout' && firstPage == null) {
+        const nf = Math.min(n, Math.max(1, Math.ceil(work * M.firstFrac / cap - 1e-9)));
+        firstPage = start + nf * f;
+        it.first = firstPage;
+      }
+    } else {
+      const cost = s.dur * cpu;
+      it.cost = cost;
+      it.end = start + Math.max(f, Math.ceil(cost / f - 1e-9) * f);
+    }
+    if (isMain) mainFree = it.end;
+    gEnd = Math.max(gEnd, it.end);
+    r.sched.push(it);
+  });
+  const R = r.sched.length ? Math.max(...r.sched.map(x => x.end)) : t0;
+  r.R = R;
+  r.firstPage = firstPage != null ? firstPage : R;
+  const hasLayout = inc.some(s => s.id === 'layout');
+  const knownEff = env.known || !hasLayout;
+  const mode = knownEff ? S.known : (S.unknown === 'first' ? 'first' : 'none');
+  const hasSk = mode !== 'none';
+  Object.assign(r, {knownEff, mode, hasSk});
+  let gs = null, grown = null, growAnim = false;
+  if (mode === 'grow') { gs = entry === 'shelf' ? 0 : lead; grown = gs + M.grow; growAnim = true; }
+  else if (mode === 'instant') { gs = 0; grown = entry === 'shelf' ? 0 : lead; }
+  else if (mode === 'first') { gs = Math.max(r.firstPage + f, entry === 'inplace' ? lead : 0); grown = gs + M.grow; growAnim = true; }
+  const restEnd = hasSk ? grown + M.rest : null;
+  Object.assign(r, {gs, grown, growAnim, restEnd});
+  const b = inc.find(s => s.pinned);
+  const bCost = b ? b.dur * cpu : 0;
+  const bd = b ? Math.max(f, Math.ceil(bCost / f - 1e-9) * f) : 0;
+  Object.assign(r, {bCost, bd, hasBuild:!!b});
+  const after = S.gap === 'g100' ? M.gap : f;
+  const waitBase = Math.max(lead, hasSk ? grown : 0);
+  const C = M.cycle, lag = M.lag;
+  const settleMode = hasSk && S.breath === 'settle';
+  let bs = null, settleReq = null, settleEnd = null, sBuild, buildStart, rs;
+  // 字一好就不再開始呼吸（loading_veil.dart 的 settleBreath 先擋下停著後的計時）：
+  // 只有字好時已經在呼吸，才有「等呼吸收完」或「疊在呼吸上換場」。
+  const req = hasSk ? Math.max(R, grown) : null;
+  const breathing = hasSk && req > restEnd;
+  const settle = () => { bs = restEnd; settleReq = req; settleEnd = req + C * restLength((req - bs) / C, lag); };
+  if (S.build === 'still') {
+    sBuild = Math.max(R, waitBase);
+    if (settleMode && breathing) { settle(); sBuild = Math.max(sBuild, settleEnd); }
+    buildStart = sBuild + (b ? f : 0);
+    rs = buildStart + bd + after;
+  } else {
+    sBuild = R;
+    buildStart = R + (b ? f : 0);
+    rs = Math.max(buildStart + bd + after, waitBase);
+    if (settleMode && breathing) { settle(); rs = Math.max(rs, settleEnd + f); }
+  }
+  if (!settleMode && breathing) bs = restEnd;
+  const revealDur = S.reveal === 'sweep' ? M.sweep : S.reveal === 'fade' ? M.fade : 0;
+  Object.assign(r, {bs, settleReq, settleEnd, sBuild, buildStart, rs, revealDur, readable:rs + revealDur, firstText:rs});
+  if (b) r.sched.push({step:b, start:buildStart, end:buildStart + bd, cost:bCost, lane:'main', isBuild:true});
+
+  const P = [];
+  const add = (a, z, l, k) => { if (z - a > 1e-4) P.push([a, z, l, k]); };
+  const stillLabel = b ? '建正文、停一下' : '停一下';
+  if (!hasSk) {
+    if (S.build === 'still') { add(r.blankFrom, sBuild, '紙空著', 'blank'); add(sBuild, rs, stillLabel, 'static'); }
+    else add(r.blankFrom, rs, '紙空著', 'blank');
+  } else {
+    if (mode === 'first') add(r.blankFrom, gs, '紙空著', 'blank');
+    if (growAnim) add(gs, grown, '骨架長出', 'grow');
+    if (bs != null) {
+      add(grown, bs, '骨架停著', 'rest');
+      if (settleReq != null) {
+        add(bs, settleReq, '呼吸', 'breath');
+        add(settleReq, settleEnd, '等呼吸收完', 'wait');
+        add(settleEnd, rs, S.build === 'still' ? stillLabel : '停一下', 'static');
+      } else add(bs, rs, '呼吸', 'breath');
+    } else if (S.build === 'still') { add(grown, sBuild, '骨架停著', 'rest'); add(sBuild, rs, stillLabel, 'static'); }
+    else add(grown, rs, '骨架停著', 'rest');
+  }
+  if (revealDur > 0) add(rs, r.readable, S.reveal === 'sweep' ? '換場' : '淡入', 'reveal');
+  r.paperSegs = P;
+
+  const mo = [[0, lead, entry === 'shelf' ? '換頁' : '紙蓋上']];
+  if (growAnim) mo.push([gs, grown, '骨架長出']);
+  if (bs != null) mo.push([bs, settleEnd != null ? settleEnd : r.readable, '呼吸']);
+  if (revealDur > 0) mo.push([rs, r.readable, S.reveal === 'sweep' ? '換場' : '淡入']);
+  r.motion = mo;
+  for (const it of r.sched) {
+    if (it.cost == null || it.cost <= f + 1e-9) continue;
+    const a = it.start, z = it.start + it.cost;
+    const m = mo.find(([ma, mz]) => a < mz - 1e-6 && z > ma + 1e-6);
+    if (m) r.hitches.push({name:it.step.name, start:a, end:z, cost:it.cost, during:m[2]});
+  }
+  return finish(r);
+}
+
+function longestGap(intervals, a, z){
+  const iv = intervals.map(([s, e]) => [Math.max(a, s), Math.min(z, e)]).filter(([s, e]) => e > s).sort((p, q) => p[0] - q[0]);
+  let cur = a, best = 0;
+  for (const [s, e] of iv) { if (s > cur) best = Math.max(best, s - cur); cur = Math.max(cur, e); }
+  if (z > cur) best = Math.max(best, z - cur);
+  return best;
+}
+
+function finish(r){
+  const {S, M, lead, entry} = r;
+  r.afterReady = r.onScreen ? 0 : r.readable - r.R;
+  r.staticMax = longestGap(r.motion, 0, r.readable);
+  let blank = 0;
+  for (const [a, z, , k] of r.paperSegs) if (k === 'blank') blank = Math.max(blank, z - Math.max(a, lead));
+  r.blankStill = Math.max(0, blank);
+  r.waitBreath = r.settleEnd != null ? r.settleEnd - r.settleReq : 0;
+  r.waitGrow = (r.hasSk && r.growAnim && r.grown > Math.max(r.R, lead) + 1e-6) ? r.grown - Math.max(r.R, lead) : 0;
+  r.skelShown = (r.hasSk && !r.onScreen) ? r.rs - r.grown : null;
+  const F = r.flags, s2 = x => x.toFixed(2);
+  const animName = entry === 'shelf' ? '換頁' : '紙蓋上';
+  if (!r.onScreen) {
+    if (S.reveal === 'cut') F.push(['bad', '直接換上：沒有過渡，一幀就換成另一個畫面，設計原則不允許（ADR 0022、0029）。']);
+    if (S.reveal === 'fade') F.push(['info', '整頁淡入：骨架換場原本選的是由左而右（ADR 0024）。']);
+    for (const h of r.hitches) F.push(['warn', `推算：${h.name}那一幀約 ${Math.round(h.cost * 1000)} 毫秒，落在${h.during}途中，會掉幀（待手機確認）。`]);
+    if (r.waitBreath > 0.005) F.push(['warn', `字好了還在等呼吸收完 ${s2(r.waitBreath)} 秒。`]);
+    if (r.waitGrow > 0.005) F.push(['warn', `字好了還在等骨架長完 ${s2(r.waitGrow)} 秒。`]);
+    if (r.blankStill > 0.8) F.push(['warn', `紙空著 ${s2(r.blankStill)} 秒，看起來像沒反應。`]);
+    else if (r.blankStill > 0.3) F.push(['info', `紙空著 ${s2(r.blankStill)} 秒。`]);
+    if (r.skelShown != null && r.skelShown < 0.3) F.push(['info', `骨架長好 ${s2(Math.max(0, r.skelShown))} 秒就換成字。`]);
+    if (r.sched.some(it => it.step.where === 'split' && it.start < lead - 1e-6)) F.push(['info', `排版和${animName}同時跑：假設每幀留 ${M.reserveMs} 毫秒給動畫，不會因此掉幀（待手機確認）。`]);
+    if (S.start === 'after' && r.sched.some(it => !it.isBuild)) F.push(['info', `等${animName}播完才開始準備，前 ${s2(lead)} 秒步驟都沒在做。`]);
+    if (r.bs != null && r.settleReq == null && S.reveal !== 'cut') F.push(['info', '換場疊在呼吸上（待手機確認看起來順不順）。']);
+  }
+  for (const n of r.notes) F.push(['info', n]);
+  return r;
+}
+
+// 畫面上每個位置的骨架、字的透明度（給手機畫面用）
+function sweepAt(p, u){
+  const e = 0.28;
+  return clamp01((easeInOut(clamp01(p)) * (1 + e) - u) / e);
+}
+function depthAt(r, u, t){
+  if (r.bs == null || t < r.bs) return 1;
+  const phase = (t - r.bs) / r.M.cycle, lag = r.M.lag;
+  if (r.settleReq != null && t >= r.settleReq) {
+    const from = (r.settleReq - r.bs) / r.M.cycle;
+    if (phase - from >= stopAfter(from, u, lag)) return 1;
+  }
+  if (phase < lag * u) return 1;
+  return breathAt(phase, u, lag);
+}
+function skelAlpha(r, u, t, body){
+  if (!r.hasSk || r.onScreen) return 0;
+  let a = 1;
+  if (body || r.mode !== 'first') {
+    if (t < r.gs) return 0;
+    if (r.growAnim && t < r.grown) a = sweepAt((t - r.gs) / (r.grown - r.gs), u);
+  } else if (t < r.blankFrom) return 0;
+  return a * depthAt(r, u, t);
+}
+function textAlpha(r, u, t){
+  if (r.onScreen) return 1;
+  if (t < r.rs) return 0;
+  if (r.S.reveal === 'cut') return 1;
+  if (r.S.reveal === 'fade') return easeInOut(clamp01((t - r.rs) / r.revealDur));
+  return sweepAt((t - r.rs) / r.revealDur, u);
+}
+function displayTime(r, t){
+  for (const h of r.hitches) if (t >= h.start && t < h.end) return h.start;
+  return t;
+}
+function phaseAt(r, t){
+  if (t < 0) return r.entry === 'shelf' ? '點書前' : '跳章前';
+  if (t >= r.readable) return '能讀';
+  let label = '';
+  for (const [a, z, l] of r.paperSegs) if (t >= a && t < z) label = l;
+  if (t < r.lead && !label) label = r.pageSegs[0][2];
+  return label;
+}
+</script>
+
+<script id="ui">
+'use strict';
+// ===== 畫面 =====
+const $ = s => document.querySelector(s);
+const STORE_KEY = 'nightreader-open-lab-v1';
+const clone = o => JSON.parse(JSON.stringify(o));
+const SPLITS = {
+  hz: {label:'螢幕', key:'hz', vals:[[120, '120Hz'], [60, '60Hz']]},
+  known: {label:'那頁的樣子', key:'known', vals:[[true, '記得'], [false, '不記得']]},
+  cpu: {label:'手機', key:'cpu', vals:[[1, '快 ×1'], [2, '慢 ×2']]},
+  entry: {label:'怎麼進來', key:'entry', vals:[['shelf', '書架開書'], ['inplace', '閱讀器跳章']]},
+};
+const MOTION_FIELDS = [
+  ['slide', '換頁動畫', '秒', 0.2, 1.0, 0.05],
+  ['cover', '紙蓋上（跳章）', '秒', 0.1, 0.6, 0.05],
+  ['grow', '骨架長出', '秒', 0.2, 1.2, 0.05],
+  ['rest', '長好後先停', '秒', 0, 1.0, 0.05],
+  ['cycle', '呼吸一輪', '秒', 0.8, 3.0, 0.1],
+  ['lag', '最右邊晚幾輪', '輪', 0, 1, 0.05],
+  ['sweep', '換場', '秒', 0.2, 1.2, 0.05],
+  ['fade', '淡入', '秒', 0.1, 0.6, 0.05],
+  ['gap', '建好後停', '秒', 0, 0.3, 0.01],
+  ['firstFrac', '第一頁佔排版工作', '%', 0.1, 1, 0.05],
+  ['sliceMs', '固定一小段每幀', '毫秒', 1, 8, 0.1],
+  ['reserveMs', '每幀留給動畫', '毫秒', 1, 8, 0.1],
+];
+const LANE_COLOR = {net:'var(--net)', bg:'var(--bgw)', main:'var(--main)'};
+
+function defaultState(){
+  const pick = id => ({preset:id, k:clone(PRESETS.find(p => p.id === id).k)});
+  return {v:1, env:clone(DEFAULT_ENV), steps:clone(DEFAULT_STEPS), motion:clone(DEFAULT_MOTION),
+    cols:[pick('now'), pick('plan'), pick('instant'), pick('none')], split:'hz', metric:'readable', theme:'system'};
+}
+function loadState(){
+  try {
+    const s = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+    if (!s || s.v !== 1 || !Array.isArray(s.steps) || !Array.isArray(s.cols) || !s.env || !s.motion) return defaultState();
+    const d = defaultState();
+    s.env = Object.assign(d.env, s.env);
+    s.motion = Object.assign(d.motion, s.motion);
+    if (!s.steps.some(x => x.pinned)) s.steps.push(clone(DEFAULT_STEPS.find(x => x.pinned)));
+    s.cols = s.cols.filter(c => c && c.k).map(c => ({preset:c.preset, k:Object.assign(clone(PRESETS[0].k), c.k)})).slice(0, 4);
+    if (!s.cols.length) s.cols = d.cols;
+    if (!SPLITS[s.split]) s.split = 'hz';
+    if (!['readable', 'firstText'].includes(s.metric)) s.metric = 'readable';
+    if (!['system', 'light', 'dark'].includes(s.theme)) s.theme = 'system';
+    return s;
+  } catch (e) { return defaultState(); }
+}
+let ST = loadState();
+let saveTimer = null;
+function save(){ clearTimeout(saveTimer); saveTimer = setTimeout(() => { try { localStorage.setItem(STORE_KEY, JSON.stringify(ST)); } catch (e) {} }, 200); }
+
+const fmt = x => (Math.round(x * 100) / 100).toFixed(2);
+const fmtDur = d => d >= 1 ? d.toFixed(2) : d >= 0.1 ? d.toFixed(2) : d.toFixed(3);
+function presetOf(k){ const p = PRESETS.find(p => KNOBS.every(kn => p.k[kn.key] === k[kn.key])); return p ? p.id : 'custom'; }
+function colName(c){ const p = PRESETS.find(p => p.id === presetOf(c.k)); return p ? p.name : '自訂做法'; }
+function el(tag, attrs, ...kids){
+  const e = document.createElement(tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') e.className = v; else if (k === 'style') e.style.cssText = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (v !== null && v !== undefined && v !== false) e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat()) if (kid !== null && kid !== undefined && kid !== false) e.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return e;
+}
+function segControl(host, opts, get, set){
+  host.innerHTML = '';
+  for (const [v, label] of opts) {
+    const b = el('button', {type:'button'}, label);
+    b.classList.toggle('on', get() === v);
+    b.addEventListener('click', () => { set(v); [...host.children].forEach((c, i) => c.classList.toggle('on', opts[i][0] === get())); });
+    host.append(b);
+  }
+}
+function toast(msg){ const t = $('#toast'); t.textContent = msg; t.style.opacity = 1; clearTimeout(t._h); t._h = setTimeout(() => t.style.opacity = 0, 1600); }
+
+// ---------- 主題 ----------
+const mq = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(){
+  const dark = ST.theme === 'dark' || (ST.theme === 'system' && mq.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  buildTextures();
+  renderTimelines();
+}
+mq.addEventListener('change', () => { if (ST.theme === 'system') applyTheme(); });
+
+// ---------- 左側：情境 ----------
+function renderStates(){
+  const host = $('#states');
+  host.innerHTML = '';
+  const order = ST.steps;
+  for (const s of STATES) {
+    const card = el('div', {class:'state' + (ST.env.state === s.id ? ' on' : '')},
+      el('div', null, el('span', {class:'nm'}, s.name), el('span', {class:'ds'}, s.desc)));
+    const chips = el('div', {class:'chips'});
+    const selected = ST.env.state === s.id;
+    for (const st of order) {
+      const on = st.states.includes(s.id);
+      const chip = el('button', {type:'button', class:'chip' + (on ? ' on' : '') + (selected ? '' : ' fixed'),
+        title:selected ? (on ? '點一下拿掉：' : '點一下加進來：') + st.name : '先選這個情境，才能加減步驟'},
+        el('i', {style:'background:' + LANE_COLOR[WHERE[st.where].lane]}), st.name);
+      chip.addEventListener('click', ev => {
+        // 沒選中的卡片：點到小方塊也只是選這個情境，不會誤改步驟
+        if (!selected) return;
+        ev.stopPropagation();
+        const i = st.states.indexOf(s.id);
+        if (i >= 0) st.states.splice(i, 1); else st.states.push(s.id);
+        renderStates(); recompute();
+      });
+      chips.append(chip);
+    }
+    if (!order.some(st => st.states.includes(s.id))) chips.append(el('span', {class:'tiny muted'}, '不用做任何步驟：頁面跟著換頁直接進來'));
+    card.append(chips);
+    card.addEventListener('click', () => { ST.env.state = s.id; renderStates(); recompute(); });
+    host.append(card);
+  }
+}
+function renderEnv(){
+  segControl($('#entrySeg'), [['shelf', '從書架點書'], ['inplace', '閱讀器裡跳章']], () => ST.env.entry, v => { ST.env.entry = v; recompute(); });
+  segControl($('#knownSeg'), [[true, '記得'], [false, '不記得']], () => ST.env.known, v => { ST.env.known = v; recompute(); });
+  segControl($('#hzSeg'), [[120, '120Hz'], [90, '90Hz'], [60, '60Hz']], () => ST.env.hz, v => { ST.env.hz = v; recompute(); });
+  const cpu = $('#cpu');
+  cpu.value = ST.env.cpu;
+  const show = () => { $('#cpuV').textContent = '×' + Number(ST.env.cpu).toFixed(1) + (ST.env.cpu <= 1.05 ? '（快）' : ST.env.cpu >= 1.95 ? '（慢）' : ''); };
+  show();
+  cpu.oninput = () => { ST.env.cpu = parseFloat(cpu.value); show(); recompute(); };
+}
+
+// ---------- 左側：步驟 ----------
+const LOG_MIN = 0.005, LOG_MAX = 5;
+const toSlider = d => Math.round(1000 * Math.log(Math.max(LOG_MIN, Math.min(LOG_MAX, d)) / LOG_MIN) / Math.log(LOG_MAX / LOG_MIN));
+const fromSlider = v => LOG_MIN * Math.pow(LOG_MAX / LOG_MIN, v / 1000);
+const roundDur = d => d >= 1 ? Math.round(d * 100) / 100 : d >= 0.1 ? Math.round(d * 1000) / 1000 : Math.round(d * 10000) / 10000;
+let dragId = null;
+function movableSteps(){ return ST.steps.filter(s => !s.pinned); }
+function normalizeSteps(){
+  const pinned = ST.steps.filter(s => s.pinned);
+  ST.steps = [...movableSteps(), ...pinned];
+}
+function renderSteps(){
+  normalizeSteps();
+  const host = $('#steps');
+  host.innerHTML = '';
+  const mov = movableSteps();
+  ST.steps.forEach(s => {
+    const idx = mov.indexOf(s);
+    const row = el('div', {class:'step', 'data-id':s.id});
+    const handle = el('span', {class:'handle' + (s.pinned ? ' off' : ''), title:s.pinned ? '建畫面固定在最後：什麼時候建由做法決定' : '拖拉排序'}, '⠿');
+    const sw = el('span', {class:'sw', style:'background:' + LANE_COLOR[WHERE[s.where].lane]});
+    const name = el('input', {type:'text', class:'sname', value:s.name});
+    name.addEventListener('input', () => { s.name = name.value || '未命名'; recompute(); });
+    name.addEventListener('change', () => renderStates());
+    const l1 = el('div', {class:'l1'}, handle, sw, name);
+    if (s.pinned) {
+      l1.append(el('span', {class:'tiny muted'}, '主執行緒・一次做完'));
+    } else {
+      const where = el('select', {class:'swhere', title:'這一步在哪裡做'});
+      for (const [k, w] of Object.entries(WHERE)) where.append(el('option', {value:k, selected:s.where === k}, w.label));
+      where.addEventListener('change', () => { s.where = where.value; renderSteps(); renderStates(); recompute(); });
+      l1.append(where);
+      l1.append(el('span', {style:'flex:1'}));
+      const ic = d => { const g = svgEl('svg', {width:12, height:12, viewBox:'0 0 12 12', fill:'none', stroke:'currentColor', 'stroke-width':1.6, 'stroke-linecap':'round', 'stroke-linejoin':'round'}); g.append(svgEl('path', {d})); return g; };
+      const up = el('button', {type:'button', class:'btn ghost', title:'往前移', disabled:idx === 0}, ic('M6 10.5V1.5M2.5 5 6 1.5 9.5 5'));
+      const dn = el('button', {type:'button', class:'btn ghost', title:'往後移', disabled:idx === mov.length - 1}, ic('M6 1.5v9M2.5 7 6 10.5 9.5 7'));
+      const del = el('button', {type:'button', class:'btn ghost', title:'刪掉這一步'}, ic('M3 3l6 6M9 3 3 9'));
+      up.addEventListener('click', () => moveStep(s.id, idx - 1));
+      dn.addEventListener('click', () => moveStep(s.id, idx + 1));
+      del.addEventListener('click', () => { ST.steps = ST.steps.filter(x => x !== s); renderSteps(); renderStates(); recompute(); });
+      l1.append(up, dn, del);
+    }
+    const range = el('input', {type:'range', min:0, max:1000, step:1});
+    range.value = toSlider(s.dur);
+    const num = el('input', {type:'number', class:'snum', min:LOG_MIN, max:LOG_MAX, step:0.005});
+    num.value = s.dur;
+    range.addEventListener('input', () => { s.dur = roundDur(fromSlider(+range.value)); num.value = s.dur; recompute(); });
+    num.addEventListener('input', () => { const v = parseFloat(num.value); if (v > 0) { s.dur = Math.min(LOG_MAX, v); range.value = toSlider(s.dur); recompute(); } });
+    const l2 = el('div', {class:'l2'}, range, num, el('span', {class:'small muted'}, '秒'));
+    if (!s.pinned) {
+      const link = el('select', {class:'slink', title:'和前一步的關係', disabled:idx === 0});
+      link.append(el('option', {value:'after', selected:s.link !== 'with'}, '接在前一步後'), el('option', {value:'with', selected:s.link === 'with'}, '和前一步同時開始'));
+      link.addEventListener('change', () => { s.link = link.value; recompute(); });
+      l2.append(link);
+    }
+    row.append(l1, l2);
+    const hint = s.where === 'split' ? '這是工作量：要花幾幀看做法每幀給排版多少時間。'
+      : s.pinned ? '固定在最後：什麼時候建由做法決定（等換頁、骨架、呼吸）。超過一幀又碰上畫面在動就會掉幀（推算）。'
+      : s.where === 'once' ? '一次做完：超過一幀又碰上畫面在動就會掉幀（推算）。'
+      : s.where === 'net' ? '網路等待，手機快慢不影響。' : '';
+    if (hint) row.append(el('div', {class:'hint'}, hint));
+    if (!s.pinned) {
+      handle.addEventListener('mousedown', () => {
+        row.draggable = true;
+        document.addEventListener('mouseup', () => { if (!dragId) row.draggable = false; }, {once:true});
+      });
+      row.addEventListener('dragstart', ev => { dragId = s.id; row.classList.add('dragging'); ev.dataTransfer.effectAllowed = 'move'; ev.dataTransfer.setData('text/plain', s.id); });
+      row.addEventListener('dragend', () => { row.draggable = false; dragId = null; document.querySelectorAll('.step').forEach(x => x.classList.remove('dragging', 'drag-over-top', 'drag-over-bot')); });
+    }
+    row.addEventListener('dragover', ev => {
+      if (!dragId || s.id === dragId) return;
+      ev.preventDefault();
+      const rect = row.getBoundingClientRect();
+      const top = s.pinned ? true : ev.clientY < rect.top + rect.height / 2;
+      row.classList.toggle('drag-over-top', top);
+      row.classList.toggle('drag-over-bot', !top);
+    });
+    row.addEventListener('dragleave', () => row.classList.remove('drag-over-top', 'drag-over-bot'));
+    row.addEventListener('drop', ev => {
+      ev.preventDefault();
+      if (!dragId || s.id === dragId) return;
+      const top = row.classList.contains('drag-over-top');
+      const list = movableSteps();
+      const from = list.findIndex(x => x.id === dragId);
+      let to = s.pinned ? list.length : list.indexOf(s) + (top ? 0 : 1);
+      if (from < to) to -= 1;
+      moveStep(dragId, to);
+    });
+    host.append(row);
+  });
+  renderOrderWarn();
+}
+function moveStep(id, to){
+  const list = movableSteps();
+  const from = list.findIndex(x => x.id === id);
+  if (from < 0) return;
+  to = Math.max(0, Math.min(list.length - 1, to));
+  const [s] = list.splice(from, 1);
+  list.splice(to, 0, s);
+  ST.steps = [...list, ...ST.steps.filter(x => x.pinned)];
+  renderSteps(); renderStates(); recompute();
+}
+function renderOrderWarn(){
+  const host = $('#orderWarn');
+  host.innerHTML = '';
+  const ids = movableSteps().map(s => s.id);
+  const lay = ids.indexOf('layout');
+  const msgs = [];
+  if (lay >= 0) {
+    for (const [id, nm] of [['download', '下載正文'], ['read', '讀資料庫'], ['transform', '轉換']]) {
+      const i = ids.indexOf(id);
+      if (i > lay) msgs.push(`排版排在「${nm}」前面：要先有轉換好的字才能排版，這個順序實際做不到（照樣算給你看）。`);
+    }
+  }
+  const tr = ids.indexOf('transform');
+  for (const [id, nm] of [['download', '下載正文'], ['read', '讀資料庫']]) {
+    const i = ids.indexOf(id);
+    if (tr >= 0 && i > tr) msgs.push(`轉換排在「${nm}」前面：字還沒拿到就轉換，實際做不到（照樣算給你看）。`);
+  }
+  const layout = ST.steps.find(s => s.id === 'layout');
+  if (layout && layout.where !== 'split' && layout.where !== 'once') {
+    msgs.push(`排版改到${WHERE[layout.where].label}：排版要用畫字的引擎，只能在主執行緒做，實際做不到（照樣算給你看）。`);
+  }
+  for (const m of msgs) host.append(el('div', {class:'warnline'}, el('span', {class:'ico warn'}, '!'), el('span', null, m)));
+}
+function addStep(){
+  const id = 'c' + Date.now().toString(36);
+  const list = movableSteps();
+  list.push({id, name:'新步驟', where:'bg', dur:0.1, link:'after', states:[ST.env.state]});
+  ST.steps = [...list, ...ST.steps.filter(x => x.pinned)];
+  renderSteps(); renderStates(); recompute();
+}
+
+// ---------- 左側：動畫時間 ----------
+function renderMotion(){
+  const host = $('#motion');
+  host.innerHTML = '';
+  for (const [key, label, unit, min, max, step] of MOTION_FIELDS) {
+    const range = el('input', {type:'range', min, max, step});
+    range.value = ST.motion[key];
+    const v = el('span', {class:'v'});
+    const show = () => {
+      const x = ST.motion[key];
+      v.textContent = unit === '%' ? Math.round(x * 100) + '%' : unit === '輪' ? x.toFixed(2) + ' 輪' : unit === '毫秒' ? x.toFixed(1) + ' 毫秒' : x.toFixed(2) + ' 秒';
+      if (key === 'lag') v.title = '約 ' + (x * ST.motion.cycle).toFixed(2) + ' 秒';
+      v.classList.toggle('chg', Math.abs(x - DEFAULT_MOTION[key]) > 1e-9);
+    };
+    show();
+    range.addEventListener('input', () => { ST.motion[key] = parseFloat(range.value); show(); recompute(); });
+    host.append(el('div', {class:'mrow'}, el('span', {class:'k'}, label), range, v));
+  }
+}
+
+// ---------- 做法欄 ----------
+const PH_W = 150, PH_H = 300;
+let colEls = [];
+function renderCols(){
+  const host = $('#cols');
+  host.innerHTML = '';
+  colEls = [];
+  const n = ST.cols.length;
+  host.style.gridTemplateColumns = `repeat(${n + (n < 4 ? 1 : 0)}, minmax(0, 1fr))`;
+  ST.cols.forEach((c, ci) => {
+    const pre = el('select', {title:'換成預設的做法'});
+    for (const p of PRESETS) pre.append(el('option', {value:p.id}, p.name));
+    pre.append(el('option', {value:'custom'}, '自訂做法'));
+    pre.value = presetOf(c.k);
+    pre.addEventListener('change', () => {
+      const p = PRESETS.find(p => p.id === pre.value);
+      if (p) { c.k = clone(p.k); renderCols(); recompute(); }
+    });
+    const rm = el('button', {type:'button', class:'btn ghost', title:'拿掉這個做法', disabled:n <= 1}, '✕');
+    rm.addEventListener('click', () => { ST.cols.splice(ci, 1); renderCols(); recompute(); });
+    const knobs = el('details', {class:'knobs', open:true}, el('summary', null, '調整這個做法'));
+    for (const kn of KNOBS) {
+      const sel = el('select', {title:kn.full});
+      for (const [v, l] of kn.opts) sel.append(el('option', {value:v, selected:c.k[kn.key] === v}, l));
+      const mark = () => sel.classList.toggle('chg', c.k[kn.key] !== PRESETS[0].k[kn.key]);
+      mark();
+      sel.addEventListener('change', () => { c.k[kn.key] = sel.value; pre.value = presetOf(c.k); mark(); recompute(); });
+      knobs.append(el('div', {class:'knob'}, el('span', {class:'k', title:kn.full}, kn.label), sel));
+    }
+    const canvas = el('canvas');
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(PH_W * dpr); canvas.height = Math.round(PH_H * dpr);
+    canvas.style.width = PH_W + 'px'; canvas.style.height = PH_H + 'px';
+    const jank = el('div', {class:'jank'}, '掉幀（推算）');
+    const phone = el('div', {class:'phone', title:'點一下暫停或播放'}, canvas, jank);
+    phone.addEventListener('click', togglePlay);
+    const phase = el('div', {class:'phase'});
+    const metrics = el('div', {class:'metrics'});
+    const flags = el('ul', {class:'flags'});
+    const col = el('div', {class:'col'},
+      el('div', {class:'hd'}, el('span', {class:'badge'}, String(ci + 1)), pre, rm),
+      knobs, el('div', {class:'phone-wrap'}, phone), phase, metrics, flags);
+    host.append(col);
+    colEls.push({canvas, ctx:canvas.getContext('2d'), jank, phase, metrics, flags});
+  });
+  if (n < 4) {
+    const add = el('button', {type:'button', class:'addcol'}, '＋ 加一個做法');
+    add.addEventListener('click', () => { ST.cols.push({preset:'same', k:clone(PRESETS.find(p => p.id === 'same').k)}); renderCols(); recompute(); });
+    host.append(add);
+  }
+}
+function updateCols(){
+  RESULTS.forEach((r, ci) => {
+    const E = colEls[ci];
+    if (!E) return;
+    const best = Math.min(...RESULTS.map(x => x.readable));
+    const d0 = ci === 0 ? '' : (r.readable - RESULTS[0].readable);
+    E.metrics.innerHTML = '';
+    const m = (k, v, d, big) => el('div', {class:'metric' + (big ? ' big' : '')}, el('div', {class:'k'}, k), el('div', {class:'v'}, v, d ? el('span', {class:'d'}, d) : null));
+    E.metrics.append(
+      m('能讀', fmt(r.readable) + ' 秒', ci === 0 ? (r.readable <= best + 1e-9 && RESULTS.length > 1 ? '最快' : '') : ((d0 > 0 ? '比①慢 ' : '比①快 ') + fmt(Math.abs(d0))), true),
+      m('開始看到字', fmt(r.firstText) + ' 秒'),
+      m('字好了之後', r.onScreen ? '—' : '+' + fmt(r.afterReady) + ' 秒'),
+      m('畫面靜止最久', fmt(r.staticMax) + ' 秒'),
+      m('掉幀（推算）', r.hitches.length ? r.hitches.length + ' 次' : '無'),
+    );
+    E.flags.innerHTML = '';
+    const order = {bad:0, warn:1, info:2};
+    [...r.flags].sort((a, b) => order[a[0]] - order[b[0]]).forEach(([lv, text]) => {
+      E.flags.append(el('li', null, el('span', {class:'ico ' + lv, title:lv === 'bad' ? '違反設計原則' : lv === 'warn' ? '注意' : '說明'}, lv === 'bad' ? '✕' : lv === 'warn' ? '!' : 'i'), el('span', null, text)));
+    });
+  });
+}
+
+// ---------- 手機畫面 ----------
+const TEX = {};
+let PAL = {};
+const CHARS = '的一是在不了有和人這中大為上個國我以要他時來用們生到作地於出就分對成會可主發年動同工也能下過子說產種面而方後多定行學法所民得經十三之進著等部度家電力裡如水化高自二理起小物現實加量都兩體制機當使點從業本去把性好應開它合還因由其些然前外天政四日那社義事平形相全表間樣與關各重新線內數正心反你明看原又麼利比或但質氣第向道命此變條只沒結解問意建月公無系軍很情者最立代想已通並提直題黨程展五果料象員革位入常文總次品式活設及管特件長求老頭基資邊流路級少圖山統接知較將組見計別她手角期根論運農指幾九區強放決西被幹做必戰先回則任取據處隊南給色光門即保治北造百規熱領七海口東導器壓志世金增爭濟階油思術極交受聯什認六共權收證改清美再採轉更單風切打白教速花帶安場身車例真務具萬每目至達走積示議聲報鬥完類八離華名確才科張信馬節話米整空元況今集溫傳土許步群廣石記需段研界拉林律叫且究觀越織裝影算低持音眾書布容兒須際商非驗連斷深難近礦千週委素技備半辦青省列習響約支般史感勞便團往酸歷市克何除消構府稱太準精值號率族維劃選標寫存候毛親快效斯院查江型眼王按格養易置派層片始卻專狀育廠京識適屬圓包火住調滿縣局照參紅細引聽該鐵價嚴';
+function rng(seed){ return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const PG = {x0:12, top:31, lh:13, fs:7.6, cols:16, lines:19};
+PG.adv = (PH_W - 2 * PG.x0) / PG.cols;
+function makeLines(seed){
+  const R = rng(seed), out = [];
+  while (out.length < PG.lines) {
+    let left = 22 + Math.floor(R() * 52);
+    // 最後一行不要只剩一個句號（避頭尾）
+    if ((left - (PG.cols - 2)) % PG.cols === 1) left += 1;
+    let first = true;
+    while (left > 0 && out.length < PG.lines) {
+      const ind = first ? 2 : 0;
+      const cap = PG.cols - ind;
+      const n = Math.min(cap, left);
+      const chars = [];
+      for (let i = 0; i < n; i++) {
+        const isEnd = left - i === 1;
+        chars.push(isEnd ? '。' : (R() < 0.09 && i > 2 && i < n - 2) ? '，' : CHARS[Math.floor(R() * CHARS.length)]);
+      }
+      out.push({ind, chars});
+      left -= n; first = false;
+    }
+  }
+  return out;
+}
+const NEW_LINES = makeLines(7), OLD_LINES = makeLines(23);
+function mkCanvas(){
+  const dpr = window.devicePixelRatio || 1;
+  const c = document.createElement('canvas');
+  c.width = Math.round(PH_W * dpr); c.height = Math.round(PH_H * dpr);
+  const x = c.getContext('2d');
+  x.scale(c.width / PH_W, c.height / PH_H);
+  return [c, x];
+}
+function rr(x, X, Y, W, H, r){ x.beginPath(); if (x.roundRect) x.roundRect(X, Y, W, H, r); else x.rect(X, Y, W, H); x.fill(); }
+const FONT = '"Microsoft JhengHei","PingFang TC","Noto Sans TC",sans-serif';
+const HEADER = '第十二章　夜雨', FOOTER = '3 / 10';
+function drawTextLayer(x, lines, withPaper){
+  if (withPaper) { x.fillStyle = PAL.paper; x.fillRect(0, 0, PH_W, PH_H); }
+  x.textBaseline = 'middle';
+  x.fillStyle = PAL.ink2;
+  x.font = `6.4px ${FONT}`;
+  x.fillText(HEADER, PG.x0, 18);
+  x.textAlign = 'right'; x.fillText(FOOTER, PH_W - PG.x0, PH_H - 11); x.textAlign = 'left';
+  x.fillStyle = PAL.ink;
+  x.font = `${PG.fs}px ${FONT}`;
+  lines.forEach((ln, i) => {
+    const y = PG.top + i * PG.lh + PG.lh / 2;
+    ln.chars.forEach((ch, j) => x.fillText(ch, PG.x0 + (ln.ind + j) * PG.adv + (PG.adv - PG.fs) / 2, y));
+  });
+}
+function drawSkelLayer(x, body, hf){
+  x.fillStyle = PAL.skel;
+  if (hf) {
+    x.font = `6.4px ${FONT}`;
+    rr(x, PG.x0, 18 - 3.2, x.measureText(HEADER).width, 6.4, 1.5);
+    const w = x.measureText(FOOTER).width;
+    rr(x, PH_W - PG.x0 - w, PH_H - 11 - 3.2, w, 6.4, 1.5);
+  }
+  if (body) NEW_LINES.forEach((ln, i) => {
+    const y = PG.top + i * PG.lh + (PG.lh - PG.fs) / 2;
+    rr(x, PG.x0 + ln.ind * PG.adv, y, ln.chars.length * PG.adv - (PG.adv - PG.fs), PG.fs, 1.6);
+  });
+}
+function drawShelfLayer(x){
+  x.fillStyle = PAL.shelf; x.fillRect(0, 0, PH_W, PH_H);
+  x.fillStyle = PAL.bar; x.fillRect(0, 0, PH_W, 30);
+  x.fillStyle = PAL.ink; x.font = `bold 9px ${FONT}`; x.textBaseline = 'middle'; x.fillText('書架', 12, 18);
+  const covers = PAL.covers;
+  for (let k = 0; k < 9; k++) {
+    const cx = 12 + (k % 3) * 45, cy = 42 + Math.floor(k / 3) * 76;
+    x.fillStyle = covers[k % covers.length]; rr(x, cx, cy, 36, 50, 3);
+    x.fillStyle = PAL.title; rr(x, cx, cy + 55, k % 2 ? 24 : 32, 4, 2); rr(x, cx, cy + 62, 18, 3, 1.5);
+  }
+  x.fillStyle = PAL.bar; x.fillRect(0, PH_H - 26, PH_W, 26);
+  x.fillStyle = PAL.title; for (let k = 0; k < 3; k++) rr(x, 24 + k * 45, PH_H - 17, 12, 8, 3);
+}
+function buildTextures(){
+  const cs = getComputedStyle(document.documentElement);
+  const v = n => cs.getPropertyValue(n).trim();
+  PAL = {shelf:v('--ph-shelf'), bar:v('--ph-bar'), paper:v('--ph-paper'), ink:v('--ph-ink'), ink2:v('--ph-ink2'), skel:v('--ph-skel'),
+    covers:['--ph-c1', '--ph-c2', '--ph-c3', '--ph-c4', '--ph-c5', '--ph-c6'].map(v), dim:v('--ph-dim'), title:v('--ph-title')};
+  let c, x;
+  [c, x] = mkCanvas(); drawTextLayer(x, NEW_LINES, false); TEX.text = c;
+  [c, x] = mkCanvas(); drawTextLayer(x, OLD_LINES, true); TEX.old = c;
+  [c, x] = mkCanvas(); drawSkelLayer(x, true, true); TEX.skel = c;
+  [c, x] = mkCanvas(); drawSkelLayer(x, true, false); TEX.skelBody = c;
+  [c, x] = mkCanvas(); drawSkelLayer(x, false, true); TEX.skelHF = c;
+  [c, x] = mkCanvas(); drawShelfLayer(x); TEX.shelf = c;
+}
+const STRIPS = 48;
+function drawPage(ctx, r, t, ox, base){
+  const Wd = ctx.canvas.width, Hd = ctx.canvas.height;
+  ctx.globalAlpha = base;
+  ctx.fillStyle = PAL.paper;
+  ctx.fillRect(ox, 0, Wd, Hd);
+  if (r.onScreen) { ctx.drawImage(TEX.text, ox, 0); ctx.globalAlpha = 1; return; }
+  const split = r.mode === 'first';
+  for (let i = 0; i < STRIPS; i++) {
+    const sx = Math.round(i * Wd / STRIPS), ex = Math.round((i + 1) * Wd / STRIPS), sw = ex - sx;
+    if (sw <= 0) continue;
+    const u = clamp01((ox + (sx + ex) / 2) / Wd);
+    const tx = textAlpha(r, u, t);
+    if (r.hasSk && tx < 1) {
+      if (split) {
+        const a1 = skelAlpha(r, u, t, false) * (1 - tx), a2 = skelAlpha(r, u, t, true) * (1 - tx);
+        if (a1 > 0.002) { ctx.globalAlpha = base * a1; ctx.drawImage(TEX.skelHF, sx, 0, sw, Hd, ox + sx, 0, sw, Hd); }
+        if (a2 > 0.002) { ctx.globalAlpha = base * a2; ctx.drawImage(TEX.skelBody, sx, 0, sw, Hd, ox + sx, 0, sw, Hd); }
+      } else {
+        const a = skelAlpha(r, u, t, true) * (1 - tx);
+        if (a > 0.002) { ctx.globalAlpha = base * a; ctx.drawImage(TEX.skel, sx, 0, sw, Hd, ox + sx, 0, sw, Hd); }
+      }
+    }
+    if (tx > 0.002) { ctx.globalAlpha = base * tx; ctx.drawImage(TEX.text, sx, 0, sw, Hd, ox + sx, 0, sw, Hd); }
+  }
+  ctx.globalAlpha = 1;
+}
+function drawPhone(E, r, tRaw){
+  const ctx = E.ctx, Wd = ctx.canvas.width, Hd = ctx.canvas.height, k = Wd / PH_W;
+  const t = displayTime(r, tRaw);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.clearRect(0, 0, Wd, Hd);
+  if (r.entry === 'shelf') {
+    const p = t < 0 ? 0 : t < r.lead ? slideCurve(t / r.lead) : 1;
+    if (p < 1) {
+      ctx.drawImage(TEX.shelf, Math.round(-0.3 * Wd * p), 0);
+      if (p > 0) { ctx.fillStyle = PAL.dim; ctx.globalAlpha = p; ctx.fillRect(0, 0, Wd, Hd); ctx.globalAlpha = 1; }
+      if (tRaw > -0.3 && tRaw < 0.15) {
+        const q = (tRaw + 0.3) / 0.45;
+        ctx.strokeStyle = PAL.ink; ctx.globalAlpha = 0.5 * (1 - q); ctx.lineWidth = 2 * k;
+        ctx.beginPath(); ctx.arc((12 + 18) * k + Math.round(-0.3 * Wd * p), (42 + 25) * k, (8 + 18 * q) * k, 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1;
+      }
+    }
+    if (t >= 0) {
+      const ox = Math.round(Wd * (1 - p));
+      if (p < 1) {
+        const g = ctx.createLinearGradient(ox - 10 * k, 0, ox, 0);
+        g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.16)');
+        ctx.fillStyle = g; ctx.fillRect(ox - 10 * k, 0, 10 * k, Hd);
+      }
+      drawPage(ctx, r, t, ox, 1);
+    }
+  } else {
+    if (t < r.lead) ctx.drawImage(TEX.old, 0, 0);
+    if (t >= 0) drawPage(ctx, r, t, 0, t < r.lead ? easeInOut(t / r.lead) : 1);
+  }
+  const jank = r.hitches.some(h => tRaw >= h.start && tRaw < h.end + 0.25);
+  E.jank.style.opacity = jank ? 1 : 0;
+}
+
+// ---------- 時間軸 ----------
+const PAPER_STYLE = {
+  slide:{c:'var(--neutral)', a:'wash'}, blank:{c:'var(--neutral)', a:'hatch'}, grow:{c:'var(--skel)', a:'wash2'},
+  rest:{c:'var(--skel)', a:'wash'}, breath:{c:'var(--skel)', a:'wash', wave:true}, wait:{c:'var(--skel)', a:'wash', warn:true},
+  static:{c:'var(--neutral)', a:'wash'}, reveal:{c:'var(--txt)', a:'wash2'}, text:{c:'var(--txt)', a:'wash'},
+};
+let TL = {tMin:-0.3, tMax:3, playheads:[], svgs:[]};
+function niceMax(x){ return Math.max(2, Math.ceil((x + 0.25) / 0.5) * 0.5); }
+function renderLegend(){
+  const items = [['var(--net)', '網路'], ['var(--bgw)', '背景'], ['var(--main)', '主執行緒'], ['var(--neutral)', '換頁、停住'], ['var(--skel)', '骨架'], ['var(--txt)', '字出現']];
+  $('#legend').innerHTML = '';
+  for (const [c, l] of items) $('#legend').append(el('span', null, el('i', {style:`background:${c};opacity:.75`}), l));
+  $('#legend').append(el('span', null, el('i', {style:'background:repeating-linear-gradient(135deg,var(--neutral) 0 2px,transparent 2px 5px)'}), '紙空著'));
+  $('#legend').append(el('span', null, el('span', {class:'ico warn', style:'width:14px;height:14px;font-size:9px'}, '!'), '掉幀（推算）'));
+}
+function svgEl(tag, attrs, text){
+  const e = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  return e;
+}
+function defs(svg, id){
+  const d = svgEl('defs');
+  const p = svgEl('pattern', {id:'hatch' + id, width:5, height:5, patternUnits:'userSpaceOnUse', patternTransform:'rotate(45)'});
+  p.append(svgEl('rect', {width:5, height:5, fill:'var(--surface)'}), svgEl('rect', {width:1.6, height:5, fill:'var(--neutral)', opacity:.55}));
+  const q = svgEl('pattern', {id:'frames' + id, width:4, height:4, patternUnits:'userSpaceOnUse', patternTransform:'rotate(135)'});
+  q.append(svgEl('rect', {width:1.4, height:4, fill:'var(--main)', opacity:.55}));
+  d.append(p, q);
+  svg.append(d);
+}
+function renderTimelines(){
+  if (!RESULTS.length) return;
+  const host = $('#timelines'), axisHost = $('#tlAxis');
+  const W = Math.max(520, host.clientWidth || 800);
+  const LW = 104, RP = 14, PW = W - LW - RP;
+  // 拖把手改時間時時間尺先不動，放開才重排
+  const tMin = -0.3, tMax = RZ ? RZ.tMax : niceMax(Math.max(...RESULTS.map(r => r.readable)));
+  const X = t => LW + (t - tMin) / (tMax - tMin) * PW;
+  TL = {tMin, tMax, X, playheads:[], svgs:[], W, LW, PW};
+  const step = tMax > 6 ? 1 : 0.5;
+  const ticks = [];
+  for (let t = 0; t <= tMax + 1e-9; t += step) ticks.push(Math.round(t * 100) / 100);
+  // 軸
+  axisHost.innerHTML = '';
+  const ax = svgEl('svg', {width:W, height:22});
+  ax.append(svgEl('line', {x1:LW, x2:W - RP, y1:20, y2:20, stroke:'var(--axis)', 'stroke-width':1}));
+  for (const t of ticks) {
+    ax.append(svgEl('line', {x1:X(t), x2:X(t), y1:15, y2:20, stroke:'var(--axis)'}));
+    ax.append(svgEl('text', {x:X(t), y:11, 'text-anchor':'middle', 'font-size':11, fill:'var(--ink-2)'}, t === 0 ? '點下去' : t + ' 秒'));
+  }
+  const ph0 = svgEl('line', {x1:0, x2:0, y1:0, y2:22, stroke:'var(--ink)', 'stroke-width':2});
+  ax.append(ph0); TL.playheads.push(ph0);
+  attachScrub(ax);
+  axisHost.append(ax);
+  // 每個做法一塊
+  host.innerHTML = '';
+  RESULTS.forEach((r, ci) => {
+    const rows = [];
+    rows.push({label:r.entry === 'shelf' ? '頁面' : '頁面', kind:'page', segs:r.pageSegs});
+    rows.push({label:'紙上', kind:'paper', segs:r.paperSegs});
+    for (const it of r.sched) rows.push({label:it.step.name, kind:'step', it});
+    const RH = 20, GAP = 5, TOP = 30;
+    const H = TOP + rows.length * (RH + GAP) + 4;
+    const block = el('div', {class:'tlblock'});
+    const head = el('div', {class:'tlhead'}, el('span', {class:'badge'}, String(ci + 1)), el('b', null, colName(ST.cols[ci])),
+      el('span', {class:'muted small'}, `能讀 ${fmt(r.readable)} 秒・開始看到字 ${fmt(r.firstText)} 秒` + (r.onScreen ? '' : `・字好了 ${fmt(r.R)} 秒`)));
+    const svg = svgEl('svg', {width:W, height:H});
+    defs(svg, ci);
+    // 格線
+    for (const t of ticks) svg.append(svgEl('line', {x1:X(t), x2:X(t), y1:TOP - 4, y2:H, stroke:'var(--grid)', 'stroke-width':1}));
+    // 標記
+    const marks = [];
+    marks.push([r.lead, r.entry === 'shelf' ? '換頁播完' : '紙蓋滿', 'var(--ink-3)', 1]);
+    if (!r.onScreen) marks.push([r.R, '字好了', 'var(--ink-2)', 1]);
+    marks.push([r.readable, '能讀 ' + fmt(r.readable), 'var(--ink)', 2]);
+    marks.sort((a, b) => a[0] - b[0]);
+    let lastEnd = [-1e9, -1e9];
+    for (const [t, l, c, w] of marks) {
+      const x = X(t);
+      svg.append(svgEl('line', {x1:x, x2:x, y1:TOP - 4, y2:H, stroke:c, 'stroke-width':w}));
+      const tw = l.length * 11 + 6;
+      const line = x - tw / 2 > lastEnd[0] ? 0 : 1;
+      lastEnd[line] = x + tw / 2;
+      svg.append(svgEl('text', {x, y:line === 0 ? 10 : 22, 'text-anchor':'middle', 'font-size':11, fill:'var(--ink-2)', 'font-weight':w > 1 ? 700 : 400}, l));
+    }
+    rows.forEach((row, ri) => {
+      const y = TOP + ri * (RH + GAP);
+      svg.append(svgEl('text', {x:4, y:y + RH / 2 + 4, 'font-size':12, fill:'var(--ink)'}, row.label));
+      if (row.kind === 'step') {
+        const it = row.it, lane = it.lane, c = LANE_COLOR[lane];
+        svg.append(svgEl('rect', {x:LW - 12, y:y + 6, width:8, height:8, rx:2, fill:c}));
+        const x1 = X(it.start), x2 = Math.max(X(it.end), x1 + 2);
+        const g = svgEl('g');
+        g.append(svgEl('rect', {x:x1 + 1, y, width:Math.max(1, x2 - x1 - 2), height:RH, rx:3, fill:c, opacity:it.isBuild ? 'var(--wash-2)' : 'var(--wash)'}));
+        if (it.frames) g.append(svgEl('rect', {x:x1 + 1, y, width:Math.max(1, x2 - x1 - 2), height:RH, rx:3, fill:`url(#frames${ci})`}));
+        g.append(svgEl('rect', {x:x1 + 1, y, width:Math.min(3, Math.max(1, x2 - x1 - 2)), height:RH, fill:c}));
+        let label = it.step.name, tip;
+        const dur = it.end - it.start;
+        if (it.frames) { label = `${it.frames} 幀`; tip = `每幀 ${it.cap.toFixed(1)} 毫秒 × ${it.frames} 幀（工作量 ${Math.round(it.work)} 毫秒）`; }
+        else if (it.cost != null) { label = `${Math.round(it.cost * 1000)} 毫秒`; tip = `一次做完 ${Math.round(it.cost * 1000)} 毫秒（一幀是 ${(r.f * 1000).toFixed(1)} 毫秒）`; }
+        else tip = WHERE[it.step.where].label;
+        const tw = label.length * 7 + 10;
+        if (x2 - x1 > tw) g.append(svgEl('text', {x:x1 + 7, y:y + RH / 2 + 4, 'font-size':11, fill:'var(--ink)'}, label));
+        g.dataset.tip = JSON.stringify([it.step.name, it.start, it.end, tip + '；拖右端改時間']);
+        svg.append(g);
+        addGrip(svg, x2, y, RH, {kind:'step', id:it.step.id, ci, a:it.start});
+        if (it.first != null && r.mode === 'first') {
+          const fx = X(it.first);
+          svg.append(svgEl('line', {x1:fx, x2:fx, y1:y - 2, y2:y + RH + 2, stroke:'var(--skel)', 'stroke-width':2}));
+        }
+        const h = r.hitches.find(h => h.name === it.step.name && Math.abs(h.start - it.start) < 1e-6);
+        if (h) {
+          const hx = X(h.start);
+          const hg = svgEl('g');
+          hg.append(svgEl('circle', {cx:hx, cy:y - 1, r:7, fill:'var(--warn)', stroke:'var(--surface)', 'stroke-width':2}));
+          hg.append(svgEl('text', {x:hx, y:y + 2.5, 'text-anchor':'middle', 'font-size':10, 'font-weight':800, fill:'#0b0b0b'}, '!'));
+          hg.dataset.tip = JSON.stringify(['掉幀（推算）', h.start, h.end, `${h.name}那一幀約 ${Math.round(h.cost * 1000)} 毫秒，落在${h.during}途中；待手機確認`]);
+          svg.append(hg);
+        }
+      } else {
+        for (const [a, z, l, k] of row.segs) {
+          const st = PAPER_STYLE[k] || PAPER_STYLE.static;
+          const x1 = X(a), x2 = Math.max(X(z), x1 + 2);
+          const g = svgEl('g');
+          const w = Math.max(1, x2 - x1 - 2);
+          if (st.a === 'hatch') g.append(svgEl('rect', {x:x1 + 1, y, width:w, height:RH, rx:3, fill:`url(#hatch${ci})`}));
+          else g.append(svgEl('rect', {x:x1 + 1, y, width:w, height:RH, rx:3, fill:st.c, opacity:st.a === 'wash2' ? 'var(--wash-2)' : 'var(--wash)'}));
+          if (st.wave) {
+            const per = (r.M.cycle / (tMax - tMin)) * PW;
+            let d = '';
+            for (let px = 0; px <= w; px += 2) d += (px ? 'L' : 'M') + (x1 + 1 + px).toFixed(1) + ' ' + (y + RH / 2 + 4 * Math.cos((px / per) * Math.PI * 2)).toFixed(1);
+            g.append(svgEl('path', {d, fill:'none', stroke:'var(--skel)', 'stroke-width':1.5, opacity:.8}));
+          }
+          if (st.warn) g.append(svgEl('rect', {x:x1 + 1, y:y + RH - 3, width:w, height:3, fill:'var(--warn)'}));
+          const tw = l.length * 11 + 8;
+          if (w > tw) g.append(svgEl('text', {x:x1 + 5, y:y + RH / 2 + 4, 'font-size':11, fill:'var(--ink)'}, l));
+          const field = k === 'slide' ? (r.entry === 'shelf' ? 'slide' : 'cover') : k === 'grow' ? 'grow' : k === 'reveal' ? (r.S.reveal === 'fade' ? 'fade' : 'sweep') : null;
+          g.dataset.tip = JSON.stringify([l, a, z, field ? '拖右端改這段動畫多久' : null]);
+          svg.append(g);
+          if (field) addGrip(svg, x2, y, RH, {kind:'motion', field, ci, a});
+        }
+        if (row.kind === 'paper' && !r.onScreen && r.revealDur === 0) {
+          const x = X(r.rs);
+          svg.append(svgEl('rect', {x:x - 1.5, y, width:3, height:RH, fill:'var(--txt)'}));
+        }
+      }
+    });
+    const ph = svgEl('line', {x1:0, x2:0, y1:0, y2:H, stroke:'var(--ink)', 'stroke-width':2, opacity:.85});
+    svg.append(ph); TL.playheads.push(ph);
+    attachScrub(svg);
+    attachTips(svg);
+    block.append(head, svg);
+    host.append(block);
+  });
+  const sc = $('#scrub');
+  sc.min = tMin; sc.max = tMax;
+  movePlayheads();
+}
+function addGrip(svg, x2, y, RH, d){
+  svg.append(svgEl('rect', {x:x2 - 4, y:y + 5, width:2, height:RH - 10, rx:1, fill:'var(--ink-2)', opacity:.6, 'pointer-events':'none'}));
+  const h = svgEl('rect', {x:x2 - 7, y:y - 1, width:12, height:RH + 2, fill:'transparent', class:'rz'});
+  h.dataset.rz = JSON.stringify(d);
+  svg.append(h);
+}
+// 拖時間軸上色塊的右端：改那一步的時間（或那段動畫多久），每動一下全部重算
+let RZ = null;
+function startResize(ev, svg, d){
+  ev.preventDefault();
+  const rect = svg.getBoundingClientRect();
+  RZ = Object.assign({}, d, {left:rect.left, tMin:TL.tMin, tMax:TL.tMax, LW:TL.LW, PW:TL.PW});
+  document.body.classList.add('resizing');
+  $('#tip').style.display = 'none';
+  const move = e => applyResize(RZ.tMin + (e.clientX - RZ.left - RZ.LW) / RZ.PW * (RZ.tMax - RZ.tMin));
+  const up = () => {
+    window.removeEventListener('pointermove', move);
+    RZ = null;
+    document.body.classList.remove('resizing');
+    renderTimelines();
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', up, {once:true});
+}
+function applyResize(t){
+  const r = RESULTS[RZ.ci];
+  if (!r) return;
+  if (RZ.kind === 'step') {
+    const s = ST.steps.find(x => x.id === RZ.id);
+    const it = r.sched.find(x => x.step.id === RZ.id);
+    if (!s || !it) return;
+    const wall = Math.max(0.002, t - it.start);
+    const d = s.where === 'net' ? wall : s.where === 'split' ? (wall / r.f) * it.cap / 1000 / r.env.cpu : wall / r.env.cpu;
+    s.dur = roundDur(Math.max(LOG_MIN, Math.min(LOG_MAX, d)));
+    const row = document.querySelector(`.step[data-id="${CSS.escape(s.id)}"]`);
+    if (row) { row.querySelector('input[type=range]').value = toSlider(s.dur); row.querySelector('input.snum').value = s.dur; }
+  } else {
+    const fdef = MOTION_FIELDS.find(f => f[0] === RZ.field);
+    if (!fdef) return;
+    const [, , , min, max, step] = fdef;
+    const v = Math.round((t - RZ.a) / step) * step;
+    ST.motion[RZ.field] = +Math.max(min, Math.min(max, v)).toFixed(3);
+    renderMotion();
+  }
+  recompute();
+}
+function attachScrub(svg){
+  let down = false;
+  const go = ev => { const rect = svg.getBoundingClientRect(); const x = ev.clientX - rect.left; const t = TL.tMin + (x - TL.LW) / TL.PW * (TL.tMax - TL.tMin); setTime(Math.max(TL.tMin, Math.min(TL.tMax, t)), true); };
+  svg.addEventListener('pointerdown', ev => {
+    const h = ev.target.closest && ev.target.closest('.rz');
+    if (h) { startResize(ev, svg, JSON.parse(h.dataset.rz)); return; }
+    down = true; svg.setPointerCapture(ev.pointerId); go(ev);
+  });
+  svg.addEventListener('pointermove', ev => { if (down) go(ev); });
+  svg.addEventListener('pointerup', () => { down = false; });
+}
+function attachTips(svg){
+  const tip = $('#tip');
+  svg.addEventListener('mousemove', ev => {
+    const g = ev.target.closest('g[data-tip]');
+    if (!g) { tip.style.display = 'none'; return; }
+    const [name, a, z, extra] = JSON.parse(g.dataset.tip);
+    tip.innerHTML = '';
+    tip.append(el('div', {class:'t'}, name), el('div', null, `${fmt(a)} – ${fmt(z)} 秒（${fmt(z - a)} 秒）`));
+    if (extra) tip.append(el('div', {class:'muted'}, extra));
+    tip.style.display = 'block';
+    const x = Math.min(ev.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
+    tip.style.left = x + 'px'; tip.style.top = (ev.clientY + 14) + 'px';
+  });
+  svg.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+}
+function movePlayheads(){
+  if (!TL.X) return;
+  const x = TL.X(Math.max(TL.tMin, Math.min(TL.tMax, T)));
+  for (const p of TL.playheads) { p.setAttribute('x1', x); p.setAttribute('x2', x); }
+}
+
+// ---------- 總覽 ----------
+function renderSplit(){
+  segControl($('#metricSeg'), [['readable', '能讀'], ['firstText', '開始看到字']], () => ST.metric, v => { ST.metric = v; renderGrid(); save(); });
+  segControl($('#splitSeg'), Object.entries(SPLITS).map(([k, s]) => [k, s.label]), () => ST.split, v => { ST.split = v; renderGrid(); save(); });
+}
+function renderGrid(){
+  const pick = r => ST.metric === 'firstText' ? r.firstText : r.readable;
+  const sp = SPLITS[ST.split];
+  const host = $('#grid');
+  host.innerHTML = '';
+  const tbl = el('table', {class:'ov'});
+  const hr = el('tr', null, el('th', null, '資料在哪'), el('th', null, sp.label));
+  ST.cols.forEach((c, ci) => hr.append(el('th', null, el('span', {class:'badge', style:'width:16px;height:16px;font-size:10px;margin-right:5px'}, String(ci + 1)), colName(c))));
+  tbl.append(el('thead', null, hr));
+  const body = el('tbody');
+  const rowsData = [];
+  for (const s of STATES) for (const [val, vl] of sp.vals) {
+    const env = Object.assign({}, ST.env, {state:s.id, [sp.key]:val});
+    const res = ST.cols.map(c => simulate(env, ST.steps, ST.motion, c.k));
+    rowsData.push({s, val, vl, res});
+  }
+  const gmax = Math.max(0.01, ...rowsData.flatMap(d => d.res.map(r => pick(r))));
+  rowsData.forEach(({s, val, vl, res}, i) => {
+    const cur = ST.env.state === s.id && ST.env[sp.key] === val;
+    const tr = el('tr', {class:'r' + (cur ? ' cur' : '')});
+    tr.append(el('td', {class:'st'}, i % sp.vals.length === 0 ? s.name : ''), el('td', {class:'muted'}, vl));
+    const best = Math.min(...res.map(r => pick(r)));
+    res.forEach((r, ci) => {
+      const nb = r.flags.filter(f => f[0] === 'bad').length, nw = r.flags.filter(f => f[0] === 'warn').length;
+      const ic = el('span', {class:'ic'});
+      if (nb) ic.append(el('span', {class:'ico bad', title:r.flags.filter(f => f[0] === 'bad').map(f => f[1]).join('\n')}, '✕'));
+      if (nw) ic.append(el('span', {class:'ico warn', title:r.flags.filter(f => f[0] === 'warn').map(f => f[1]).join('\n')}, nw > 1 ? String(nw) : '!'));
+      const d = ci === 0 ? null : pick(r) - pick(res[0]);
+      tr.append(el('td', null, el('div', {class:'cell'},
+        el('span', {class:'n' + (pick(r) <= best + 1e-9 && res.length > 1 ? ' best' : '')}, fmt(pick(r))),
+        el('span', {class:'bar', style:`width:${Math.round(56 * pick(r) / gmax)}px`}),
+        d == null ? null : el('span', {class:'dl'}, (d > 0 ? '+' : d < 0 ? '−' : '±') + fmt(Math.abs(d))),
+        ic)));
+    });
+    tr.addEventListener('click', () => { ST.env.state = s.id; ST.env[sp.key] = val; renderStates(); renderEnv(); recompute(); });
+    body.append(tr);
+  });
+  tbl.append(body);
+  host.append(tbl);
+}
+
+// ---------- 校準列 ----------
+function renderCalib(){
+  const now = PRESETS[0].k;
+  const base = Object.assign({}, DEFAULT_ENV);
+  const a = simulate(Object.assign({}, base, {hz:120, cpu:1}), ST.steps, ST.motion, now).readable;
+  const b = simulate(Object.assign({}, base, {hz:60, cpu:2}), ST.steps, ST.motion, now).readable;
+  $('#calib').innerHTML = '';
+  $('#calib').append('推算，不是實測。預設的步驟時間用兩個已知結果校準：現在的做法・正文在資料庫・記得・書架開書，120Hz 快手機推 ',
+    el('b', null, fmt(a) + ' 秒'), '（電腦上量到 1.71 秒）；60Hz 慢兩倍推 ', el('b', null, fmt(b) + ' 秒'), '（動畫節奏分支畫的時間軸估 4.3 秒）。改了步驟或動畫時間，這兩個數字會跟著變。');
+}
+
+// ---------- 播放 ----------
+let T = -0.3, playing = true, speed = 1, lastTs = null, RESULTS = [];
+function setTime(t, pause){ T = t; if (pause) { playing = false; $('#playBtn').textContent = '播放'; } }
+function togglePlay(){ playing = !playing; $('#playBtn').textContent = playing ? '暫停' : '播放'; lastTs = null; }
+function frame(ts){
+  if (playing) {
+    if (lastTs != null) T += Math.min(0.1, (ts - lastTs) / 1000) * speed;
+    const end = TL.tMax != null ? Math.max(...RESULTS.map(r => r.readable)) + 0.8 : 3;
+    if (T > end) { if ($('#loopChk').checked) T = -0.3; else { T = end; playing = false; $('#playBtn').textContent = '播放'; } }
+  }
+  lastTs = ts;
+  $('#timeV').textContent = (T < 0 ? '−' : '') + fmt(Math.abs(T)) + ' 秒';
+  const sc = $('#scrub');
+  if (document.activeElement !== sc) sc.value = T;
+  RESULTS.forEach((r, i) => {
+    const E = colEls[i];
+    if (!E) return;
+    drawPhone(E, r, T);
+    E.phase.textContent = phaseAt(r, displayTime(r, T));
+  });
+  movePlayheads();
+  requestAnimationFrame(frame);
+}
+
+// ---------- 重算 ----------
+function recompute(){
+  RESULTS = ST.cols.map(c => simulate(ST.env, ST.steps, ST.motion, c.k));
+  updateCols();
+  renderTimelines();
+  renderGrid();
+  renderCalib();
+  save();
+}
+
+// ---------- 複製給 Claude ----------
+function summaryText(){
+  const L = [];
+  const st = STATES.find(s => s.id === ST.env.state);
+  L.push('開書做法比較台：目前的選擇');
+  L.push(`情境：${st.name}；${ST.env.entry === 'shelf' ? '從書架點書' : '閱讀器裡跳章'}；${ST.env.known ? '記得' : '不記得'}那頁的樣子；${ST.env.hz}Hz；手機 ×${Number(ST.env.cpu).toFixed(1)}`);
+  const inc = ST.steps.filter(s => s.states.includes(ST.env.state));
+  L.push('這個情境的步驟：' + (inc.length ? inc.map((s, i) => (i && s.link === 'with' && !s.pinned ? '∥ ' : '') + `${s.name} ${s.dur} 秒（${WHERE[s.where].label}）`).join(' → ') : '不用做任何步驟'));
+  const chgSteps = [];
+  for (const s of ST.steps) {
+    const d = DEFAULT_STEPS.find(x => x.id === s.id);
+    if (!d) chgSteps.push(`新增「${s.name}」${s.dur} 秒（${WHERE[s.where].label}），用在：${s.states.map(id => STATES.find(x => x.id === id).name).join('、') || '無'}`);
+    else {
+      const diffs = [];
+      if (d.dur !== s.dur) diffs.push(`${d.dur}→${s.dur} 秒`);
+      if (d.where !== s.where) diffs.push(`改在${WHERE[s.where].label}`);
+      if ((d.link || 'after') !== (s.link || 'after')) diffs.push(s.link === 'with' ? '改成和前一步同時開始' : '改成接在前一步後');
+      if (d.name !== s.name) diffs.push(`改名「${s.name}」`);
+      if ([...d.states].sort().join() !== [...s.states].sort().join()) diffs.push(`用在：${s.states.map(id => STATES.find(x => x.id === id).name).join('、') || '無'}`);
+      if (diffs.length) chgSteps.push(`${d.name}：${diffs.join('，')}`);
+    }
+  }
+  for (const d of DEFAULT_STEPS) if (!ST.steps.some(s => s.id === d.id)) chgSteps.push(`刪掉「${d.name}」`);
+  const defOrder = DEFAULT_STEPS.filter(s => ST.steps.some(x => x.id === s.id)).map(s => s.id).join();
+  const curOrder = ST.steps.filter(s => DEFAULT_STEPS.some(x => x.id === s.id)).map(s => s.id).join();
+  if (defOrder !== curOrder) chgSteps.push('步驟順序：' + ST.steps.map(s => s.name).join(' → '));
+  if (chgSteps.length) L.push('改過的步驟：' + chgSteps.join('；'));
+  const chgM = MOTION_FIELDS.filter(([k]) => Math.abs(ST.motion[k] - DEFAULT_MOTION[k]) > 1e-9).map(([k, l]) => `${l} ${DEFAULT_MOTION[k]}→${ST.motion[k]}`);
+  if (chgM.length) L.push('改過的動畫與節奏：' + chgM.join('；'));
+  L.push('做法：');
+  ST.cols.forEach((c, i) => {
+    const r = RESULTS[i];
+    const knobs = KNOBS.map(kn => `${kn.label}「${(kn.opts.find(o => o[0] === c.k[kn.key]) || ['', c.k[kn.key]])[1]}」`).join('、');
+    L.push(`${i + 1}. ${colName(c)}：${knobs} → 能讀 ${fmt(r.readable)} 秒，開始看到字 ${fmt(r.firstText)} 秒，畫面靜止最久 ${fmt(r.staticMax)} 秒` + (r.hitches.length ? `，掉幀（推算）${r.hitches.length} 次` : ''));
+  });
+  return L.join('\n');
+}
+async function copySummary(){
+  const text = summaryText();
+  try { await navigator.clipboard.writeText(text); toast('已複製，貼回對話就好'); }
+  catch (e) {
+    const ta = el('textarea', {style:'position:fixed;left:-9999px'}); ta.value = text; document.body.append(ta); ta.select();
+    try { document.execCommand('copy'); toast('已複製，貼回對話就好'); } catch (e2) { toast('複製失敗'); }
+    ta.remove();
+  }
+}
+
+// ---------- 開始 ----------
+function init(){
+  segControl($('#themeSeg'), [['system', '跟系統'], ['light', '淺色'], ['dark', '深色']], () => ST.theme, v => { ST.theme = v; applyTheme(); save(); });
+  segControl($('#speedSeg'), [[1, '原速'], [0.5, '慢一半'], [0.25, '慢四倍']], () => speed, v => { speed = v; });
+  $('#playBtn').addEventListener('click', togglePlay);
+  $('#restartBtn').addEventListener('click', () => { T = -0.3; playing = true; $('#playBtn').textContent = '暫停'; });
+  $('#scrub').addEventListener('input', ev => setTime(parseFloat(ev.target.value), true));
+  $('#copyBtn').addEventListener('click', copySummary);
+  $('#addStep').addEventListener('click', addStep);
+  $('#resetSteps').addEventListener('click', () => { ST.steps = clone(DEFAULT_STEPS); renderSteps(); renderStates(); recompute(); });
+  $('#resetMotion').addEventListener('click', () => { ST.motion = clone(DEFAULT_MOTION); renderMotion(); recompute(); });
+  $('#resetAll').addEventListener('click', () => { if (!confirm('把情境、步驟、動畫時間與做法全部改回預設？')) return; ST = defaultState(); boot(); });
+  document.addEventListener('keydown', ev => { if (ev.code === 'Space' && !/INPUT|SELECT|TEXTAREA|BUTTON/.test(document.activeElement.tagName)) { ev.preventDefault(); togglePlay(); } });
+  let rz = null;
+  window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(renderTimelines, 120); });
+  renderLegend();
+  boot();
+  requestAnimationFrame(frame);
+}
+function boot(){
+  const dark = ST.theme === 'dark' || (ST.theme === 'system' && mq.matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  segControl($('#themeSeg'), [['system', '跟系統'], ['light', '淺色'], ['dark', '深色']], () => ST.theme, v => { ST.theme = v; applyTheme(); save(); });
+  buildTextures();
+  renderStates(); renderEnv(); renderSteps(); renderMotion(); renderSplit(); renderCols();
+  recompute();
+}
+init();
+</script>
+</body>
+</html>
