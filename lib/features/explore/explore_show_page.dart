@@ -161,7 +161,6 @@ class _ExploreShowViewState extends State<ExploreShowView> {
         AppStateView(
           icon: Icons.inbox_outlined,
           title: '這個分類目前沒有內容',
-          description: '書源可能尚未提供資料，也可以稍後再試。',
           primaryAction: AppStateAction(
             label: '重新整理',
             icon: Icons.refresh,
