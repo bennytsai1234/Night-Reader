@@ -366,7 +366,7 @@ class _BookshelfPageState extends State<BookshelfPage>
                   child: AnimatedSwitcher(
                     duration: AppMotion.menu,
                     switchInCurve: AppMotion.menuCurve,
-                    switchOutCurve: Curves.easeInCubic,
+                    switchOutCurve: AppMotion.exitCurve,
                     // 跟分頁列一樣從畫面外滑上來，不淡（ADR 0022）。
                     transitionBuilder: (child, animation) => AnimatedBuilder(
                       animation: animation,
@@ -545,7 +545,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     // 選單正在收起；等它收完、畫面靜止一段時間，才換排序與重讀。重的工作
     // （整份清單換成新順序）這時做完，交叉淡化接著在靜止的畫面上開始
     // （ADR 0037 策略一）。
-    await Future<void>.delayed(glassMenuExitDuration + AppMotion.stillGap);
+    await Future<void>.delayed(AppMotion.viewSwitchWait);
     if (!mounted) return;
     await _onShelfMenuSelected(provider, value);
   }
@@ -796,11 +796,6 @@ class _BookshelfPageState extends State<BookshelfPage>
     }
     // 編輯工具列佔用分頁列的位置，清單底部讓出的高度不變。
     final bottom = insets.bottom + _bottomGap(grid);
-    // 新清單先在畫面上建好、靜止 AppMotion.stillGap，再照原本的時長交叉
-    // 淡化：建整份清單的重工作落在畫面不動的那幾幀，動畫中不再重建
-    // （ADR 0037 策略一）。
-    final crossFade = AppMotion.fade + AppMotion.stillGap;
-    final hold = AppMotion.stillGap.inMicroseconds / crossFade.inMicroseconds;
     // 下拉在背景檢查更新：不轉圈，檢查期間不會重複觸發；結果只在書卡角標
     // 上顯示 5 秒。
     return RefreshIndicator.noSpinner(
@@ -810,11 +805,13 @@ class _BookshelfPageState extends State<BookshelfPage>
       // 對不上畫面外的書（只看得到畫面上的那幾本會突然消失）。整頁淡化
       // 較穩，也和 App 其他淡入淡出一致。
       child: AnimatedSwitcher(
-        duration: animate ? crossFade : Duration.zero,
-        // 前面那段靜止時新清單已經建好、透明度還是 0；兩邊都等這段過了
-        // 才淡，看得見的淡化時長仍是 AppMotion.fade。
-        switchInCurve: Interval(hold, 1, curve: AppMotion.fadeCurve),
-        switchOutCurve: Interval(0, 1 - hold, curve: AppMotion.fadeCurve),
+        // 新清單先在畫面上建好、靜止一段，再照原本的時長交叉淡化：建整份
+        // 清單的重工作落在畫面不動的那幾幀，動畫中不再重建（ADR 0037
+        // 策略一）。前面那段靜止時新清單的透明度還是 0，兩邊都等這段過了
+        // 才淡（`AppMotion.viewSwitchFade`）。
+        duration: animate ? AppMotion.viewSwitchFade : Duration.zero,
+        switchInCurve: AppMotion.viewSwitchInCurve,
+        switchOutCurve: AppMotion.viewSwitchOutCurve,
         // 淡出中的舊版面不該再接點擊或被讀屏念到。每一份都包同一層、用
         // 自己的 key：換成淡出中的那一份時只改開關，整份清單不因為換了
         // 外層或換了位置而重建（建新清單的那一幀不順便重畫舊的）。淡化

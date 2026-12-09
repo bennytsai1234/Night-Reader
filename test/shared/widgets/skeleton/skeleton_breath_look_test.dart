@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 
 const _size = Size(400, 200);
 const _tolerance = 2;
@@ -171,7 +172,7 @@ void main() {
                 (1 -
                     Skeleton.breathAt(
                       elapsed.inMicroseconds /
-                          Skeleton.breathCycle.inMicroseconds,
+                          AppMotion.skeletonBreathCycle.inMicroseconds,
                       (x + 0.5) / _size.width,
                       SkeletonBreath.gentleSweep,
                     )))
@@ -264,7 +265,8 @@ void main() {
         final step = Duration(milliseconds: at) - elapsed;
         elapsed += step;
         phase.value =
-            elapsed.inMicroseconds / Skeleton.breathCycle.inMicroseconds;
+            elapsed.inMicroseconds /
+            AppMotion.skeletonBreathCycle.inMicroseconds;
         await tester.pump(step);
         final actual = await pixels(skeleton);
         final expected = await pixels(reference);

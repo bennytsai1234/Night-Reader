@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/features/reader/features/auto_page/reader_auto_page_controller.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import 'comic_chapter_transition.dart';
@@ -830,8 +831,8 @@ class _ComicStripViewState extends State<ComicStripView>
     unawaited(
       position.animateTo(
         target,
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOutCubic,
+        duration: AppMotion.scroll,
+        curve: AppMotion.scrollCurve,
       ),
     );
   }

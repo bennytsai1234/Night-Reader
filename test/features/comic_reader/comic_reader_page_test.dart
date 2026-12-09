@@ -27,6 +27,7 @@ import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart'
 import 'package:night_reader/features/reader/features/settings/comic_paper_tint.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -535,7 +536,7 @@ void main() {
         (_) {},
       );
       await tester.pump(const Duration(milliseconds: 300));
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(AppMotion.scroll + const Duration(milliseconds: 40));
     }
 
     testWidgets('選單收著時捲四分之三屏；選單、目錄開著時照常調音量', (tester) async {

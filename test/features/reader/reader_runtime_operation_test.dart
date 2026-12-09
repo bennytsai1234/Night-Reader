@@ -83,6 +83,7 @@ void main() {
     List<BookChapter> chapters, {
     ReaderTestContentLoader? contentLoader,
     ReaderLayoutSpec? initialLayoutSpec,
+    String origin = 'local',
     ReaderLocation initialLocation = const ReaderLocation(
       chapterIndex: 0,
       charOffset: 0,
@@ -92,7 +93,7 @@ void main() {
       bookUrl: 'http://book.test',
       name: '測試書',
       author: '作者',
-      origin: 'local',
+      origin: origin,
       originName: '本地',
     );
     final bookDao = _FakeBookDao();
@@ -145,6 +146,93 @@ void main() {
 
     expect(restores.last.chapterIndex, 2);
     expect(restores.last.charOffset, 2);
+  });
+
+  group('reading ahead on tap (ADR 0097)', () {
+    late List<int> loads;
+    late Map<int, Completer<String?>> pending;
+    setUp(() {
+      loads = <int>[];
+      pending = <int, Completer<String?>>{};
+    });
+
+    Future<String?> loader(int index, BookChapter chapter) {
+      loads.add(index);
+      return (pending[index] = Completer<String?>()).future;
+    }
+
+    ReaderRuntime networkBook(List<BookChapter> chapters) {
+      final runtime = makeRuntime(
+        chapters,
+        contentLoader: loader,
+        origin: 'http://source.test',
+      );
+      addTearDown(runtime.dispose);
+      return runtime;
+    }
+
+    test('the chapter read ahead is the one the layout gets', () async {
+      final runtime = networkBook([chapter(0), chapter(1)]);
+      runtime.prefetchChapter(1);
+      runtime.prefetchChapter(1);
+      await pumpEventQueue();
+      final read = runtime.repository.loadContent(1);
+      await pumpEventQueue();
+      pending[1]!.complete('第 1 章內容。');
+      expect((await read).chapterIndex, 1);
+      expect(loads, [1], reason: '只抓一次');
+    });
+
+    test('a failed read ahead leaves the chapter to load again', () async {
+      final runtime = networkBook([chapter(0), chapter(1)]);
+      runtime.prefetchChapter(1);
+      await pumpEventQueue();
+      pending[1]!.completeError(
+        const ReaderContentUnavailableException('網站沒回應'),
+      );
+      await pumpEventQueue();
+      final read = runtime.repository.loadContent(1);
+      await pumpEventQueue();
+      pending[1]!.complete('第 1 章內容。');
+      expect((await read).chapterIndex, 1);
+      expect(loads, [1, 1]);
+    });
+
+    test('paid chapters and local books are not read ahead', () async {
+      final runtime = networkBook([chapter(0), chapter(1)..isVip = true]);
+      runtime.prefetchChapter(1);
+      await pumpEventQueue();
+      expect(loads, isEmpty);
+
+      final local = makeRuntime([chapter(0)], contentLoader: loader);
+      addTearDown(local.dispose);
+      local.prefetchChapter(0);
+      await pumpEventQueue();
+      expect(loads, isEmpty);
+    });
+
+    test('a jump before the book has opened reads its chapter ahead', () async {
+      final runtime = networkBook([chapter(0), chapter(1), chapter(2)]);
+      unawaited(runtime.jumpToChapter(2));
+      await pumpEventQueue();
+      expect(loads, contains(2));
+    });
+
+    test(
+      'opening at a paid chapter reads ahead the chapter it opens at',
+      () async {
+        final runtime = makeRuntime(
+          [chapter(0), chapter(1)..isVip = true, chapter(2)],
+          contentLoader: loader,
+          origin: 'http://source.test',
+          initialLocation: const ReaderLocation(chapterIndex: 1, charOffset: 0),
+        );
+        addTearDown(runtime.dispose);
+        runtime.prefetchOpening();
+        await pumpEventQueue();
+        expect(loads, [2]);
+      },
+    );
   });
 
   group('opening at a paid chapter (ADR 0057)', () {

@@ -431,10 +431,8 @@ class _PressScaleState extends State<PressScale> {
       child: RepaintBoundary(
         child: AnimatedScale(
           scale: _pressed ? widget.scale : 1,
-          duration: _pressed
-              ? const Duration(milliseconds: 90)
-              : AppMotion.spring,
-          curve: _pressed ? Curves.easeOut : AppMotion.springCurve,
+          duration: _pressed ? AppMotion.pressDown : AppMotion.spring,
+          curve: _pressed ? AppMotion.pressDownCurve : AppMotion.springCurve,
           child: widget.child,
         ),
       ),

@@ -3,6 +3,7 @@ import 'dart:ui' show CheckedState;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 
@@ -266,7 +267,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
     expect(shadow().color.a, inExclusiveRange(0, full));
-    await tester.pump(const Duration(milliseconds: 75));
+    // 收起的最後 5ms。
+    await tester.pump(
+      AppMotion.glassMenuExit - const Duration(milliseconds: 85),
+    );
     expect(shadow().color.a, lessThan(full * 0.1));
     await tester.pumpAndSettle();
     expect(find.text('刪除'), findsNothing);

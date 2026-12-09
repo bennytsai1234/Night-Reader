@@ -354,7 +354,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     return AnimatedSwitcher(
       duration: duration,
       switchInCurve: AppMotion.menuCurve,
-      switchOutCurve: Curves.easeInCubic,
+      switchOutCurve: AppMotion.exitCurve,
       transitionBuilder: (child, animation) => AnimatedBuilder(
         animation: animation,
         child: child,

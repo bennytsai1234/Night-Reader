@@ -218,37 +218,155 @@ class AppGlass {
   static const double menuRowHeight = 44.0;
 }
 
-/// 動態參數。
+/// 動畫節奏表：全 App 的動畫時長、動畫曲線與預留停頓都在這裡，每一種動作
+/// 一個名字；每一處動畫只引用這裡的名字，不自己寫數字或曲線（ADR 0095，
+/// `docs/design/rhythm.md`）。新動畫先從這裡挑，沒有合用的先在這裡加。
+///
+/// 按用途分七類（換頁、骨架、等資料、動畫中不回收記憶體、換場、面板、捲動）
+/// 加按下回饋。兩段動作串在一起、靠長短關係成立的，在各自的說明寫誰要比誰長、
+/// 為什麼，能由另一個名字推出來的就推出來；`test/shared/theme/app_motion_test.dart` 逐項核對
+/// 數字與這些關係。
+///
+/// 刻意照來源 App、不放進這張表的（改它們要改各自的檔案）：
+/// - 七種換頁的時長與曲線照來源 App（`AppPageTransition`，
+///   `lib/shared/navigation/app_page_transition.dart`、`transition_poses.dart`，
+///   ADR 0020）。
+/// - 拖曳返回送完 0.05–0.2 秒、彈回 0.1 秒，照 Telegram（`BackSwipe`，
+///   `lib/shared/navigation/back_swipe.dart`）。
+/// - 閱讀器翻頁的「快」「慢」是讀者選的翻頁速度
+///   （`lib/features/reader/features/settings/reader_page_turn_speed.dart`）；
+///   「標準」是 [readerPageTurnNormal]。
+/// - 跟著手指速度的甩動照 Mihon、用 `Curves.decelerate`：拖曳溢出文字放開後
+///   300ms（`lib/shared/widgets/text/drag_overflow_text.dart`）、漫畫放大時
+///   左右甩 400ms 與縮放 200ms（`lib/features/comic_reader/comic_strip_view.dart`）。
 class AppMotion {
   AppMotion._();
 
-  /// 淡入淡出（Telegram 0.25s easeInOut）。
-  static const Duration fade = Duration(milliseconds: 250);
-  static const Curve fadeCurve = Curves.easeInOut;
+  // ─── 換頁 ───────────────────────────────────────────────────────────
+  // 時長與曲線由所選的換頁動畫決定（見上面的例外）；這裡只有換頁前的停頓：
+  // 分頁切換第一次進這個分頁停 [stillGap]，之後不停（#268）。分頁列膠囊用
+  // [spring]，和頁面各走各的時間線。
+
+  // ─── 骨架 ───────────────────────────────────────────────────────────
+
+  /// 骨架長出與骨架換場：由左而右，每個位置照 [fadeCurve]（ADR 0024、0025）。
+  /// 開 App 的定格換場、閱讀器掀紙、一般頁面骨架換成內容都用這一格。
+  static const Duration skeletonReveal = Duration(milliseconds: 600);
+
+  /// 骨架載入的呼吸脈動：一次由深到淺（往返一輪 [skeletonBreathCycle]）。比
+  /// [fade] 慢六倍以上，讀起來是安靜的等待，不像閃爍。
+  static const Duration skeletonPulse = Duration(milliseconds: 800);
+
+  /// 骨架呼吸一輪：由深到淺、再由淺到深各一段 [skeletonPulse]。一般頁面與
+  /// 閱讀器紙上的骨架用。
+  static final Duration skeletonBreathCycle = skeletonPulse * 2;
+
+  /// 開 App 的骨架呼吸由深到淺一次的時間；一口氣是它的兩倍（[launchBreathCycle]）。
+  /// 和長出對稱：長出時每個位置花 0.3 秒長好、右邊晚 0.3 秒，呼吸也是每個
+  /// 位置 0.3 秒變淺、右邊晚 0.3 秒。使用者 2026-10-24 定的（ADR 0025）。
+  static const Duration launchBreath = Duration(milliseconds: 300);
+
+  /// 開 App 的骨架呼吸一輪。
+  static final Duration launchBreathCycle = launchBreath * 2;
+
+  /// 開始呼吸後多久開始收住：呼吸半輪，收住時每個位置再把這一口氣呼完，
+  /// 每個位置剛好呼一口（使用者 2026-10-23 選「固定停一口氣」）。
+  static const Duration launchBreathPause = launchBreath;
+
+  /// 會呼吸的紙（[VeilRhythm.breathes]，漫畫閱讀器）上的骨架長完先停在最深
+  /// 多久：內容在這段內好就不呼吸、直接掀紙，超過才呼吸（ADR 0037 補充）。
+  /// 比 [stillGap] 長，讓內容有時間好。
+  static const Duration readerVeilRest = Duration(milliseconds: 500);
+
+  // ─── 閱讀器開書與跳章（乙） ─────────────────────────────────────────
+  // 書架開書與閱讀器裡跳章用同一套做法，全部在這一格（使用者 2026-12-09
+  // 在開書比較台 `docs/workbench/open-book.html` 挑定「乙」，ADR 0097）。
+
+  /// 閱讀器開書與跳章的做法，見 [ReaderOpening]。
+  static const ReaderOpening readerOpening = ReaderOpening(
+    prefetchOnTap: true,
+    loadingFillsFrame: true,
+    veil: VeilRhythm(skeletonGrows: false, breathes: false),
+    framesBeforeReveal: 1,
+  );
+
+  /// 漫畫閱讀器的紙：骨架由左長出，長完停 [readerVeilRest] 還沒好才呼吸。
+  static const VeilRhythm comicVeil = VeilRhythm(
+    skeletonGrows: true,
+    breathes: true,
+  );
+
+  // ─── 等資料 ─────────────────────────────────────────────────────────
 
   /// 換場前最多等封面解碼多久（`CoverWait.brief`：發現的書單等頁面）。等待時
   /// 骨架照常呼吸；再久就寧可讓還沒好的封面晚點各自淡入，不讓整頁卡在
   /// 骨架。開 App 的書架不設上限（ADR 0031）。
   static const Duration revealCoverWait = Duration(milliseconds: 300);
 
-  /// 選單、面板滑入。
-  static const Duration menu = Duration(milliseconds: 200);
-  static const Curve menuCurve = Curves.easeOutCubic;
+  /// 預留停頓：主執行緒的一段重工作在靜止的畫面上做完後，隔這麼久才播下一段
+  /// 動畫，動畫的每一幀都不和工作擠在一起（ADR 0036 第 2 條、ADR 0037 策略一）。
+  /// 要比 [latencySettle] 短：兩段動畫之間的停頓不能讓動畫中不回收記憶體的開關
+  /// 放開。
+  static const Duration stillGap = Duration(milliseconds: 100);
 
-  /// 閱讀選單（上、下、亮度條）進場：只滑入，比 [menu] 長，蓋在正文
-  /// 上的大塊選單看得出從邊緣進來；收起比進場短、改用加速曲線（Material
-  /// 動態「離場比進場快」）。亮度條晚 [readerMenuStagger] 出發，三塊錯開。
-  static const Duration readerMenuIn = Duration(milliseconds: 320);
-  static const Duration readerMenuOut = Duration(milliseconds: 200);
-  static const Duration readerMenuStagger = Duration(milliseconds: 60);
+  // ─── 動畫中不回收記憶體 ─────────────────────────────────────────────
+  // 有動畫在播（或手指拖著畫面在動）時，Dart 先不做舊生區的記憶體回收，靜止後
+  // 才補做，回收的一次停頓就不會落在動畫裡（`AnimationLatency`，ADR 0036）。
+  // 全 App 只有這一個開關，開 App 的進場也經它。
 
-  /// 分頁選取指示、按壓回彈等彈簧動畫（Telegram spring 0.4s）。
+  /// 畫面靜止多久才放開：動畫停了之後再過這麼久，Dart 才補做延後的回收。要比
+  /// [stillGap] 長，兩段動畫之間的預留停頓才不會讓開關放開、又在下一段動畫前
+  /// 開始標記；也要夠短，使用者停手後回收很快補上。
+  static const Duration latencySettle = Duration(milliseconds: 500);
+
+  /// 連續開著最多多久：Dart 說這個模式不能一直開，開著時舊生區只長不收。
+  /// 一直在播的動畫（網路慢時的骨架呼吸、漫畫自動捲動）開滿就放開，之後直到
+  /// 畫面靜止滿 [latencySettle] 才再開。
+  static const Duration latencyMaxHold = Duration(seconds: 5);
+
+  // ─── 換場 ───────────────────────────────────────────────────────────
+
+  /// 淡入淡出（Telegram 0.25s easeInOut）：內容、封面、角標、空態、玻璃與提示框
+  /// 的淡，原地換內容整片淡。
+  static const Duration fade = Duration(milliseconds: 250);
+  static const Curve fadeCurve = Curves.easeInOut;
+
+  /// 分頁選取指示、按壓回彈、書卡移位等彈簧動畫（Telegram spring 0.4s）。
   static const Duration spring = Duration(milliseconds: 400);
   static const Curve springCurve = AppSpringCurve();
 
-  /// 頁首字樣的淡墨流光掃過一次。標題只有兩個字，掃太快像在閃爍警示；
-  /// 1.6 秒約是 [fade] 的六倍，看得出在動又不搶眼。
-  static const Duration sheen = Duration(milliseconds: 1600);
+  /// 書卡移位時淡入的曲線：淡入（[fade]）比移位的彈簧（[spring]）短，在移位的
+  /// 前段完成，新書淡入與移動同時到位。要 [fade] 不比 [spring] 長。
+  static final Curve cardShiftFadeCurve = Interval(
+    0,
+    fade.inMicroseconds / spring.inMicroseconds,
+    curve: fadeCurve,
+  );
+
+  /// 書架網格與列表互換、換排序：先停 [stillGap] 讓新清單在靜止的畫面上建好，
+  /// 再淡 [fade]，總長是兩者相加（ADR 0037 策略一）。
+  static final Duration viewSwitchFade = fade + stillGap;
+
+  /// 交叉淡化前面那段靜止佔總長的比例。
+  static final double _viewSwitchHold =
+      stillGap.inMicroseconds / viewSwitchFade.inMicroseconds;
+
+  /// 交叉淡化兩邊的曲線：都等前面那段靜止過了才淡，看得見的淡化仍是 [fade]。
+  static final Curve viewSwitchInCurve = Interval(
+    _viewSwitchHold,
+    1,
+    curve: fadeCurve,
+  );
+  static final Curve viewSwitchOutCurve = Interval(
+    0,
+    1 - _viewSwitchHold,
+    curve: fadeCurve,
+  );
+
+  /// 從玻璃選單選了換排序之後，等選單收完（[glassMenuExit]）再靜止 [stillGap]，
+  /// 才開始換內容；重的工作在這段靜止裡做完，接著的 [viewSwitchFade] 才不被
+  /// 打斷。
+  static final Duration viewSwitchWait = glassMenuExit + stillGap;
 
   /// 切換深淺或風格時新配色從觸發點暈開（`ThemeRevealScope`）。比 [spring]
   /// 長一點：圓要從一點擴到螢幕最遠的角，400ms 以內在大螢幕上顯得急；超過
@@ -256,13 +374,88 @@ class AppMotion {
   static const Duration themeReveal = Duration(milliseconds: 450);
   static const Curve themeRevealCurve = Curves.easeInOutCubic;
 
-  /// 骨架載入的呼吸脈動：一次由深到淺（往返一輪 1.6 秒）。比 [fade] 慢
-  /// 六倍以上，讀起來是安靜的等待，不像閃爍。
-  static const Duration skeletonPulse = Duration(milliseconds: 800);
+  /// 頁首字樣的淡墨流光掃過一次。標題只有兩個字，掃太快像在閃爍警示；
+  /// 1.6 秒約是 [fade] 的六倍，看得出在動又不搶眼。
+  static const Duration sheen = Duration(milliseconds: 1600);
 
-  /// 預留停頓：主執行緒的一段重工作在靜止的畫面上做完後，隔這麼久才播下一段
-  /// 動畫，動畫的每一幀都不和工作擠在一起（ADR 0036 第 2 條、ADR 0037 策略一）。
-  static const Duration stillGap = Duration(milliseconds: 100);
+  // ─── 面板 ───────────────────────────────────────────────────────────
+
+  /// 選單、面板、小元件滑入或放大。
+  static const Duration menu = Duration(milliseconds: 200);
+  static const Curve menuCurve = Curves.easeOutCubic;
+
+  /// 收起、退場的加速曲線（Material 動態「離場比進場快」）：分頁列、迷你鈕、
+  /// 閱讀按鈕與多選工具列滑出時用；[exitReverseCurve] 給「收起就是控制器倒著
+  /// 播」的元件當 `reverseCurve`。
+  static const Curve exitCurve = Curves.easeInCubic;
+  static final Curve exitReverseCurve = exitCurve.flipped;
+
+  /// 玻璃彈出選單與章名泡泡收起：和其他收起（[readerMenuOut]、[sheetOut]）
+  /// 一樣 0.2 秒（ADR 0095）。選了項目後，畫面要等它收完才做會重建內容的工作，
+  /// 工作不疊在收起動畫上（ADR 0037 策略一）。
+  static const Duration glassMenuExit = Duration(milliseconds: 200);
+
+  /// 閱讀選單（上、下、亮度條）進場：只滑入，比 [menu] 長，蓋在正文上的大塊
+  /// 選單看得出從邊緣進來；收起比進場短、改用加速曲線。亮度條晚
+  /// [readerMenuStagger] 出發，三塊錯開。
+  static const Duration readerMenuIn = Duration(milliseconds: 320);
+  static const Duration readerMenuOut = Duration(milliseconds: 200);
+  static const Duration readerMenuStagger = Duration(milliseconds: 60);
+
+  /// 閱讀選單進場的曲線：晚 [delay]（[readerMenuStagger] 或 0）出發的那塊，
+  /// 控制器前段 [delay] 不動，之後照 [menuCurve] 滑入。控制器總長是
+  /// [readerMenuIn] + [delay]。
+  static Curve readerMenuInCurve(Duration delay) => Interval(
+    delay.inMicroseconds / (readerMenuIn + delay).inMicroseconds,
+    1,
+    curve: menuCurve,
+  );
+
+  /// 底部面板（`pushAppSheet`，含動作表、閱讀器的外觀與排版／朗讀／替換規則面板、
+  /// 有聲書定時面板）：開比閱讀選單收起 [readerMenuOut] 長，滑到位時選單已收完、
+  /// 畫面靜止，才在骨架底下建內容；兩者同時結束，建內容那一幀會落在選單收起的
+  /// 最後一幀，動畫中單幀重建超過 CI 的工作量上限（ADR 0095）。數字與曲線
+  /// 同 Flutter 預設。
+  static const Duration sheetIn = Duration(milliseconds: 250);
+  static const Duration sheetOut = Duration(milliseconds: 200);
+  static const Curve sheetCurve = Easing.legacyDecelerate;
+
+  /// 選字選單展開（工具列寬度變化）：比 [menu] 短，改成 [menu] 會變慢；曲線同
+  /// [menuCurve]（ADR 0095）。
+  static const Duration selectionMenuExpand = Duration(milliseconds: 140);
+
+  /// 目錄面板（`ReaderSidePanel`）收放的基準時間，照 Flutter 抽屜的
+  /// `_kBaseSettleDuration`，用彈簧收放（沒有曲線）。
+  static const Duration sidePanelSettle = Duration(milliseconds: 246);
+
+  // ─── 捲動 ───────────────────────────────────────────────────────────
+
+  /// 程式自己捲到某處（不是接手指速度的甩動）的時長與曲線：書籍詳情捲到目錄與
+  /// 定位目前章、發現展開書源、分組列捲到選中項、漫畫上下一屏、書源除錯捲到底，
+  /// 統一 0.4 秒（ADR 0095）。
+  static const Duration scroll = Duration(milliseconds: 400);
+  static const Curve scrollCurve = Curves.easeOutCubic;
+
+  /// 閱讀器翻頁速度「標準」的時長；「快」「慢」是讀者選項，留在
+  /// `reader_page_turn_speed.dart`。
+  static const Duration readerPageTurnNormal = Duration(milliseconds: 260);
+
+  /// 閱讀器翻頁的曲線（讀者選的翻頁速度不改曲線）。
+  static const Curve readerPageTurnCurve = Curves.easeOutCubic;
+
+  /// 閱讀器把某個字或選取範圍捲進可見區：自己一格，和 [scroll] 分開；數字與
+  /// 曲線同翻頁速度「標準」。
+  static const Duration readerLocate = readerPageTurnNormal;
+  static const Curve readerLocateCurve = readerPageTurnCurve;
+
+  // ─── 按下回饋 ───────────────────────────────────────────────────────
+
+  /// 玻璃按鈕按下縮小的時長與曲線；放開的回彈用 [spring] + [springCurve]。
+  static const Duration pressDown = Duration(milliseconds: 90);
+  static const Curve pressDownCurve = Curves.easeOut;
+
+  /// 列按下的淡墨（`PressInk`）淡掉的時長。
+  static const Duration inkFade = Duration(milliseconds: 200);
 }
 
 /// 以臨界阻尼附近的彈簧模擬產生的曲線；用於 [AnimationController] 等只接受
@@ -292,4 +485,44 @@ class AppSpringCurve extends Curve {
             (math.cos(omegaD) + (zeta * omega / omegaD) * math.sin(omegaD));
     return value / end;
   }
+}
+
+/// 閱讀器開書與跳章的做法（[AppMotion.readerOpening]）。字一律由左而右換場
+/// （[AppMotion.skeletonReveal]），不在這裡選。
+@immutable
+class ReaderOpening {
+  const ReaderOpening({
+    required this.prefetchOnTap,
+    required this.loadingFillsFrame,
+    required this.veil,
+    required this.framesBeforeReveal,
+  });
+
+  /// 點下去就開始讀正文（資料庫、下載、轉換都不在主執行緒）；false 時等換頁
+  /// 播完（跳章等紙蓋滿）才開始。排版與建正文一律等換頁播完、紙蓋滿。
+  final bool prefetchOnTap;
+
+  /// 載入時排版每幀用掉這一幀剩下的時間；false 時和甩動捲動一樣每幀最多
+  /// 4ms（`BudgetGovernor`）。
+  final bool loadingFillsFrame;
+
+  /// 紙上骨架怎麼出現、等字時呼不呼吸。正文區的骨架只在記得那一頁的樣子
+  /// 時畫（`ReaderSkeletonPageStore`），其他時候只有紙，骨架只在頁首頁尾。
+  final VeilRhythm veil;
+
+  /// 正文在紙底下建好、畫出後再隔幾幀掀紙。
+  final int framesBeforeReveal;
+}
+
+/// 載入時那張紙上的骨架（`LoadingVeilController`）。
+@immutable
+class VeilRhythm {
+  const VeilRhythm({required this.skeletonGrows, required this.breathes});
+
+  /// 骨架照骨架換場由左長出；false 時一出現就畫好。
+  final bool skeletonGrows;
+
+  /// 骨架長好、內容還沒好時，停 [AppMotion.readerVeilRest] 後開始呼吸；false
+  /// 時骨架靜止到內容好。
+  final bool breathes;
 }

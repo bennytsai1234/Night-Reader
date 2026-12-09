@@ -22,6 +22,7 @@ import 'package:night_reader/features/reader/session/reader_progress_controller.
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
 import 'package:night_reader/features/replace_rule/replace_rule_deadline.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 
 /// 排版設定送出的一筆：送出時用的 Runtime 與版面。
 typedef _PresentationJob = ({ReaderRuntime runtime, ReaderLayoutSpec spec});
@@ -467,6 +468,7 @@ class ReaderControllerHost {
   void _openRuntimeAfterEntrance(ReaderRuntime runtime) {
     if (_opening) return;
     _opening = true;
+    if (AppMotion.readerOpening.prefetchOnTap) runtime.prefetchOpening();
     unawaited(
       _entrance.then((_) async {
         if (!_isMounted() || runtime.disposed) return;

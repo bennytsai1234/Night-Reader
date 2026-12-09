@@ -850,8 +850,8 @@ class _BookDetailPageState extends State<BookDetailPage>
             .clamp(position.minScrollExtent, position.maxScrollExtent);
     _scrollController.animateTo(
       offset,
-      duration: AppMotion.spring,
-      curve: Curves.easeOutCubic,
+      duration: AppMotion.scroll,
+      curve: AppMotion.scrollCurve,
     );
   }
 
@@ -1255,8 +1255,8 @@ class _BookDetailPageState extends State<BookDetailPage>
         index: index,
         scrollController: _scrollController,
         alignment: alignment,
-        duration: (_) => const Duration(milliseconds: 320),
-        curve: (_) => Curves.easeOutCubic,
+        duration: (_) => AppMotion.scroll,
+        curve: (_) => AppMotion.scrollCurve,
       );
     } else {
       _chapterListController.jumpToItem(

@@ -81,7 +81,7 @@ class ReaderTextView extends StatefulWidget {
     this.enableDiskCache = true,
     this.paragraphCacheCapacity = 512,
     this.pageTurnOverlap = 1,
-    this.pageTurnDuration = const Duration(milliseconds: 260),
+    this.pageTurnDuration = AppMotion.readerPageTurnNormal,
     this.skeletonBreath,
   });
 
@@ -244,6 +244,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
   late final LoadingVeilController _veil = LoadingVeilController(
     vsync: this,
     breath: widget.skeletonBreath,
+    rhythm: AppMotion.readerOpening.veil,
     onHidden: () {
       // 紙掀完了；下一次蓋紙另外決定照什麼畫骨架。
       _openingPage = null;
@@ -259,8 +260,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
   /// 開書的位置與版面都和上次記下的那一頁相同時，開書的紙照它畫骨架。
   ReaderSkeletonPage? _openingPage;
 
-  /// 紙上的骨架照這一頁畫：開書時的紀錄，或這次排好的第一頁。紙重新
-  /// 蓋上時留著，畫著的骨架照原樣淡完才換（見 [_fadeInPageSkeleton]）。
+  /// 紙上的骨架照這一頁畫：開書時上次記下的那一頁。紙重新蓋上時留著，
+  /// 畫著的骨架照原樣淡完。
   PageLines? _veilPage;
 
   /// App 切到背景時記下目前這一頁（之後可能被系統關掉，不會再走到
@@ -413,7 +414,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
     _admission.dispose();
     _scrollController?.dispose();
     _touch.dispose();
-    if (_stage case _AwaitingReveal(:final stillGap)) stillGap?.cancel();
     _veil.dispose();
     super.dispose();
   }
@@ -434,12 +434,11 @@ class _ReaderTextViewState extends State<ReaderTextView>
     }
   }
 
-  /// 正文排好、要掀紙，照開 App 換場的順序（ADR 0035、0037 策略一、二）：
-  /// 骨架的呼吸先收住（每個位置把這一口呼完、停在最深），畫面靜止後才在
-  /// 整張蓋著的紙底下建好、畫出正文，畫完再停 [AppMotion.stillGap] 才掀紙；
-  /// 掀紙時骨架停在最深不再呼吸，掀紙的每一幀都不做重的工作。建正文那一幀
-  /// 很重（第一次畫整頁字），不能落在呼吸途中：把呼吸凍在半淺看起來就是
-  /// 呼吸播到一半頓住。
+  /// 正文排好、要掀紙（ADR 0037 策略一、二、ADR 0097）：骨架還在呼吸時先
+  /// 收住（每個位置把這一口呼完、停在最深；閱讀器的紙不呼吸時立即完成），
+  /// 畫面靜止後才在整張蓋著的紙底下建好、畫出正文，畫完再隔
+  /// [ReaderOpening.framesBeforeReveal] 幀才掀紙；掀紙的每一幀都不做重的
+  /// 工作。建正文那一幀很重（第一次畫整頁字），不能落在動畫途中。
   ///
   /// 從排版中來時正文還沒建在紙底下（開書、跳章、重排後第一次排好）：收住
   /// 的這段期間正文先不建，重建也只畫紙；從在畫面上來時（蓋紙的操作結束、
@@ -452,23 +451,29 @@ class _ReaderTextViewState extends State<ReaderTextView>
     unawaited(() async {
       await _veil.settleBreath();
       if (!current()) return;
+      // 開書的紀錄和正文對不上：舊骨架淡完才掀，舊的長條不和正文一起露出。
+      while (_veil.isSkeletonFading) {
+        await WidgetsBinding.instance.endOfFrame;
+        if (!current()) return;
+      }
       if (!awaiting.buildsText) {
         awaiting.buildsText = true;
         _scheduleRebuild();
       }
       // 排好的重建在這一幀結束時才 setState，正文在下一幀才建好、畫出：
-      // 停頓從那一幀之後才算，不讓建正文的時間吃掉它。
+      // 隔的幀從那一幀之後才算，不讓建正文的時間吃掉它。
       await WidgetsBinding.instance.endOfFrame;
       if (!current()) return;
       await WidgetsBinding.instance.endOfFrame;
-      if (!current()) return;
-      awaiting.stillGap = Timer(AppMotion.stillGap, () {
+      for (var i = 1; i < AppMotion.readerOpening.framesBeforeReveal; i++) {
         if (!current()) return;
-        _stage = const _Shown();
-        _veil.reveal(reveal);
-        // 掀開中的紙不攔觸控：紙上那層的攔不攔照重建時的狀態。
-        _scheduleRebuild();
-      });
+        await WidgetsBinding.instance.endOfFrame;
+      }
+      if (!current()) return;
+      _stage = const _Shown();
+      _veil.reveal(reveal);
+      // 掀開中的紙不攔觸控：紙上那層的攔不攔照重建時的狀態。
+      _scheduleRebuild();
     }());
   }
 
@@ -477,7 +482,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
   void _cancelPendingReveal() {
     final awaiting = _stage;
     if (awaiting is! _AwaitingReveal) return;
-    awaiting.stillGap?.cancel();
     _stage = const _Shown();
     if (!awaiting.buildsText) _scheduleRebuild();
     _veil.resumeBreath();
@@ -651,10 +655,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
       _setRestoreBudget(isCurrent, PumpState.loading);
       _scheduleRebuild();
       pipeline.resetDocument(anchor.blockKey);
-      if (!keepsOpeningPage &&
-          !await _showFirstPage(anchor, blocks, isCurrent: isCurrent)) {
-        return false;
-      }
       Future<bool> layOut() async {
         final target = await _layOutAround(
           anchor,
@@ -1383,8 +1383,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     );
   }
 
-  /// 蓋上紙，中間先空著（頁首頁尾照樣畫成骨架），等第一頁排好才照它淡入
-  /// 骨架（ADR 0016）。畫著的骨架照原樣淡掉。開書照紀錄畫時不走這裡。
+  /// 蓋上紙，中間空著到掀紙，只有頁首頁尾畫成骨架（ADR 0097）。畫著的
+  /// 骨架照原樣淡掉。開書照紀錄畫時不走這裡。
   void _coverUntilFirstPage() {
     _cancelPendingReveal();
     _openingPage = null;
@@ -1431,44 +1431,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
       if (!mounted) return false;
     }
     return mounted && (!_textLaidOut || _veil.isCovered);
-  }
-
-  /// 先只排第一頁、照它長出骨架，接著排前後其他頁（ADR 0016）。第一頁照
-  /// 捲動停住的位置（[_restingOffset]）排，和掀開後的正文一致。
-  Future<bool> _showFirstPage(
-    ScrollAnchor anchor,
-    ChapterBlocks blocks, {
-    required bool Function() isCurrent,
-  }) async {
-    final page = await _layOutAround(
-      anchor,
-      blocks,
-      withLead: false,
-      isCurrent: isCurrent,
-    );
-    if (!isCurrent()) return false;
-    // 一行都沒排進來：沒有骨架可畫，交給後面的還原。
-    if (page == null) return true;
-    return _fadeInPageSkeleton(page, isCurrent);
-  }
-
-  /// 紙上的骨架換成捲動位置在 [offset] 時的那一頁：畫著的骨架先淡完，
-  /// 再長出新的；開始長就回來。
-  Future<bool> _fadeInPageSkeleton(
-    double offset,
-    bool Function() isCurrent,
-  ) async {
-    _veil.hideSkeleton();
-    while (_veil.hasSkeleton) {
-      await _nextFrame();
-      if (!isCurrent()) return false;
-    }
-    setState(() => _veilPage = _pageLinesAt(offset));
-    // 骨架長出的同時接著排前後其他頁（每幀限量，ADR 0037 補充）：長完時
-    // 正文多半已經排好，不用呼吸就掀紙。長完前排好的，掀紙等它長完
-    // （[LoadingVeilController.settleBreath]）。
-    _veil.showSkeleton();
-    return isCurrent();
   }
 
   PageLines _pageLinesAt(double offset) => pageLinesAt(
@@ -1728,9 +1690,6 @@ final class _AwaitingReveal extends _TextStage {
   /// 畫面在紙底下建正文（設成 true 時排一次重建，下一幀才建好）。false 時
   /// 骨架的呼吸還沒收住，正文先不建、只畫紙。
   bool buildsText;
-
-  /// 正文建好、畫出之後再停 [AppMotion.stillGap] 的計時。
-  Timer? stillGap;
 }
 
 /// 正文建在畫面上：紙掀開中、已掀完，或跳章、改排版時又淡入蓋住。

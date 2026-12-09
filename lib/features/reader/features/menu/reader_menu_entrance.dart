@@ -52,16 +52,11 @@ class _ReaderMenuEntranceState extends State<ReaderMenuEntrance>
 
   late final CurvedAnimation _progress = CurvedAnimation(
     parent: _controller,
-    curve: Interval(_delayFraction, 1, curve: Curves.easeOutCubic),
-    reverseCurve: Curves.easeInCubic.flipped,
+    curve: AppMotion.readerMenuInCurve(widget.delay),
+    reverseCurve: AppMotion.exitReverseCurve,
   );
 
   bool _reduceMotion = false;
-
-  double get _delayFraction {
-    final total = AppMotion.readerMenuIn + widget.delay;
-    return widget.delay.inMicroseconds / total.inMicroseconds;
-  }
 
   @override
   void initState() {

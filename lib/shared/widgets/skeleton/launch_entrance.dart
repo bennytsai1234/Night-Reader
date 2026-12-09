@@ -13,18 +13,18 @@ import 'snapshot_sweep.dart';
 
 /// 開 App 的進場（ADR 0025）：系統啟動畫面只有底色，Flutter 第一幀也只畫
 /// 底色；開 App 的準備工作（[prepared]）做完、畫面畫完，先清掉開 App 留下
-/// 的記憶體（[_collectGarbage]），再隔 [LaunchEntranceMotion.idle]，
+/// 的記憶體（[_collectGarbage]），再隔 [AppMotion.stillGap]，
 /// 整個畫面才照骨架換場（[SkeletonReveal]）的方式與時長長出骨架：書架、頁首
 /// 的標題與兩側按鈕、底部分頁列（書架以外用 [LaunchSkeleton]）。長出時骨架
 /// 不呼吸、長到最深；長完、書也讀到了，就在靜止的畫面上一次準備好書架與
 /// 封面，把骨架畫面與換好的畫面各畫成一張圖、換回骨架，清掉建書架留下的
-/// 記憶體，再停 [LaunchEntranceMotion.idle] 就換場，不呼吸（ADR 0035）：換場
+/// 記憶體，再停 [AppMotion.stillGap] 就換場，不呼吸（ADR 0035）：換場
 /// 的 0.6 秒只把兩張圖照每個像素的橫向位置混合（[SnapshotSweep]，ADR
 /// 0031），頁首、分頁列與書架照同一條曲線由左而右換過去。長完時書還沒讀到
-/// （或準備到一半放棄），停 [LaunchEntranceMotion.idle] 後由左而右呼吸一口
+/// （或準備到一半放棄），停 [AppMotion.stillGap] 後由左而右呼吸一口
 /// 等它（[Skeleton] 底下的呼吸看這裡的 [LaunchEntranceMotion.breathing]）；
 /// 呼吸時底下不做事，收住、停在最深後才準備、拍圖，再隔
-/// [LaunchEntranceMotion.idle] 換場。動畫在動的每一格，主執行緒都不做別的事。
+/// [AppMotion.stillGap] 換場。動畫在動的每一格，主執行緒都不做別的事。
 ///
 /// 包在主頁面外面；底下的頁首（`GlassNavHeader`）、分頁列與書架用
 /// [maybeOf] 取得進場的狀態。從主頁面推出去的頁面不在底下，不受影響。
@@ -58,16 +58,16 @@ class LaunchEntrance extends StatefulWidget {
 
 /// 開 App 的骨架走到哪（`docs/state-machines.md`「進場」）。
 enum _Timeline {
-  /// 第一幀只畫底色：等開 App 的準備工作、清記憶體、停 idle。
+  /// 第一幀只畫底色：等開 App 的準備工作、清記憶體、停 [AppMotion.stillGap]。
   background,
 
   /// 骨架長出，不呼吸、長到最深。
   growing,
 
-  /// 長完那一格畫完起：骨架靜止，書架到了就在底下準備、拍圖，再停 idle。
+  /// 長完那一格畫完起：骨架靜止，書架到了就在底下準備、拍圖，再停 [AppMotion.stillGap]。
   grown,
 
-  /// 由左而右呼吸一口；停滿 [LaunchEntranceMotion.pause] 才收得住。書架在
+  /// 由左而右呼吸一口；停滿 [AppMotion.launchBreathPause] 才收得住。書架在
   /// 長完時已經準備好就不經過這一段。
   breathing,
 
@@ -123,32 +123,12 @@ class LaunchEntranceMotion {
   _Timeline _timeline = _Timeline.background;
   _Reveal _reveal = _Reveal.none;
 
-  /// 開 App 的骨架呼吸由深到淺一次的時間；一口氣是它的兩倍（0.6 秒）。和
-  /// 長出對稱：長出時每個位置花 0.3 秒長好、右邊晚 0.3 秒，呼吸也是每個
-  /// 位置 0.3 秒變淺、右邊晚 0.3 秒（由左而右・緩的延遲是半輪）。使用者
-  /// 2026-10-24 定的；閱讀器紙上與重新載入時的骨架照舊用
-  /// [AppMotion.skeletonPulse]。
-  static const Duration breath = Duration(milliseconds: 300);
-
-  /// 開 App 的骨架呼吸一輪的時長。
-  static Duration get breathCycle => breath * 2;
-
-  /// 開始呼吸後多久開始收住：呼吸半輪，收住時每個位置再把這一口氣呼完，
-  /// 每個位置剛好呼一口（使用者 2026-10-23 選「固定停一口氣」）。
-  static const Duration pause = breath;
-
-  /// 主執行緒的一段工作做完後，隔多久才播下一段動畫：開 App 的準備工作
-  /// 之後才長骨架、長完的重建之後才呼吸、拍完兩張定格畫面之後才換場。
-  /// 動畫的每一格都不和工作擠在一起，手機慢的時候工作拖長，間隔照樣在
-  /// （使用者 2026-10-24 定的，原本是從開始拍起至少停 0.15 秒）。
-  static const Duration idle = AppMotion.stillGap;
-
   /// 換場前收住骨架的呼吸（[reveal]）：拍定格畫面的那幾格畫面一定停住，
   /// 呼吸到一半定住就是頓一下（使用者 2026-10-23 在手機上看到的）；先讓
   /// 每個位置把這一口氣呼完、停在最深，再在靜止的畫面上拍。
   final SkeletonRest rest = SkeletonRest();
 
-  /// 骨架長完、停過 [idle] 後開始呼吸（[Skeleton] 聽它）；一旦開始就一直是
+  /// 骨架長完、停過 [AppMotion.stillGap] 後開始呼吸（[Skeleton] 聽它）；一旦開始就一直是
   /// true。長完那一格要把骨架從長出換成呼吸、整片重建一次，停一下讓這次
   /// 重建落在靜止的畫面上，呼吸的第一格才不會跟著重。
   ValueListenable<bool> get breathing => _breathing;
@@ -157,7 +137,7 @@ class LaunchEntranceMotion {
   /// 整段進場已經結束：之後才建的骨架照一般的節奏呼吸。
   bool get isFinished => _reveal == _Reveal.done;
 
-  /// 開始呼吸、停過 [pause] 時完成；書架在長完時已經準備好（不呼吸）或系統
+  /// 開始呼吸、停過 [AppMotion.launchBreathPause] 時完成；書架在長完時已經準備好（不呼吸）或系統
   /// 要求減少動態時不停。
   Future<void> get _paused => _pauseOver.future;
   final Completer<void> _pauseOver = Completer<void>();
@@ -173,7 +153,7 @@ class LaunchEntranceMotion {
   final Completer<void> _preparationDone = Completer<void>();
 
   /// 骨架長完時書架的資料已經到了：長完那一格畫完就在靜止的畫面上建好書架、
-  /// 等封面、拍好兩張定格畫面（[capture]），清掉記憶體再隔 [idle] 就換場，
+  /// 等封面、拍好兩張定格畫面（[capture]），清掉記憶體再隔 [AppMotion.stillGap] 就換場，
   /// 不呼吸；換場前不再做重的工作（ADR 0035）。回傳開始準備的時刻；太晚（已經排好呼吸）時回傳 null，
   /// 照呼吸收住後再準備（[settleBreath]）。重複呼叫回傳同一個。
   Future<void>? requestPreparation() {
@@ -219,11 +199,11 @@ class LaunchEntranceMotion {
     }
   }
 
-  /// 書架第一次換成內容：呼吸停過 [pause]、收住（[rest]）後，[change] 把
+  /// 書架第一次換成內容：呼吸停過 [AppMotion.launchBreathPause]、收住（[rest]）後，[change] 把
   /// 書架換成內容，頁首按鈕、標題與分頁列同時換成真的，照 [screen] 換場
   /// （[sweep] 時由左而右）；播完才算整段進場結束。兩張定格畫面長完停時已經
   /// 拍好（[capture]）時，換上「之前」那張圖的下一格就開始換場；還沒拍時
-  /// 這時才拍，拍好、清掉記憶體再隔 [idle] 才換場。之後再呼叫（書架重新
+  /// 這時才拍，拍好、清掉記憶體再隔 [AppMotion.stillGap] 才換場。之後再呼叫（書架重新
   /// 載入）只做 [change]。
   Future<void> reveal({
     required VoidCallback change,
@@ -243,7 +223,7 @@ class LaunchEntranceMotion {
     await screen.play(
       duration: duration,
       sweep: sweep,
-      gap: captured ? Duration.zero : idle,
+      gap: captured ? Duration.zero : AppMotion.stillGap,
       // 換場前畫面停著時清掉建書架留下的記憶體：不清的話，換場開始後約
       // 0.15 秒 Dart 趁兩格之間的空檔回收一次，手機上一次 12～13ms，超過
       // 一格（120Hz 是 8.3ms），換場途中掉一格（2026-10-25 量到）。長完停
@@ -385,7 +365,7 @@ class _LaunchEntranceState extends State<LaunchEntrance>
     }
     // 骨架長完，這一格整片重建：等它畫完，書架的資料已經到了就先準備書架、
     // 拍好兩張定格畫面（[LaunchEntranceMotion.requestPreparation]），清掉
-    // 留下的記憶體，再停 idle 才開始呼吸（長完的通知在這一格建畫面之前，從
+    // 留下的記憶體，再停 [AppMotion.stillGap] 才開始呼吸（長完的通知在這一格建畫面之前，從
     // 那時就算的話，這一格越重、停得越短），開始呼吸才算停頓。
     void onStatus(AnimationStatus status) {
       if (!status.isCompleted) return;
@@ -400,7 +380,7 @@ class _LaunchEntranceState extends State<LaunchEntrance>
           if (!mounted) return;
           _collectGarbage();
         }
-        _timer = Timer(LaunchEntranceMotion.idle, () {
+        _timer = Timer(AppMotion.stillGap, () {
           // 書架已經在底下建好、兩張定格畫面也拍好：不呼吸，停完就換場
           // （ADR 0035）。
           if (motion.screen.captured) {
@@ -408,7 +388,7 @@ class _LaunchEntranceState extends State<LaunchEntrance>
             return;
           }
           motion._breathe();
-          _timer = Timer(LaunchEntranceMotion.pause, () {
+          _timer = Timer(AppMotion.launchBreathPause, () {
             if (!motion._pauseOver.isCompleted) motion._pauseOver.complete();
           });
         });
@@ -417,7 +397,7 @@ class _LaunchEntranceState extends State<LaunchEntrance>
 
     _controller.addStatusListener(onStatus);
     // 第一幀只畫底色、和系統啟動畫面一樣；畫完、準備工作也做完，清掉開 App
-    // 留下的記憶體，再隔 idle 才開始長骨架。
+    // 留下的記憶體，再隔 [AppMotion.stillGap] 才開始長骨架。
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
         await widget.prepared?.call();
@@ -436,7 +416,7 @@ class _LaunchEntranceState extends State<LaunchEntrance>
       await SchedulerBinding.instance.endOfFrame;
       if (!mounted) return;
       _collectGarbage();
-      _timer = Timer(LaunchEntranceMotion.idle, () {
+      _timer = Timer(AppMotion.stillGap, () {
         if (!mounted) return;
         _motion!._timeline = _Timeline.growing;
         _controller.forward();

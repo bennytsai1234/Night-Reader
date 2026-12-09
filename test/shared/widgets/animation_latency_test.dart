@@ -1,8 +1,9 @@
-import 'dart:ui' show DartPerformanceMode;
+import 'dart:ui' show DartPerformanceMode, PointerDeviceKind;
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/animation_latency.dart';
 
 /// 一個由測試控制的動畫，包在 [AnimationLatency] 底下。
@@ -70,7 +71,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(_mode(), DartPerformanceMode.latency);
 
-    await tester.pump(AnimationLatency.settle * 2);
+    await tester.pump(AppMotion.latencySettle * 2);
     expect(_mode(), isNull);
   });
 
@@ -83,7 +84,7 @@ void main() {
 
     for (
       var t = Duration.zero;
-      t <= AnimationLatency.maxHold;
+      t <= AppMotion.latencyMaxHold;
       t += const Duration(milliseconds: 100)
     ) {
       await tester.pump(const Duration(milliseconds: 100));
@@ -97,7 +98,7 @@ void main() {
 
     // 在幀外停掉、之後沒有再畫：照樣算靜止。
     controller.stop();
-    await tester.pump(AnimationLatency.settle * 2);
+    await tester.pump(AppMotion.latencySettle * 2);
     controller.forward(from: 0);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
@@ -113,6 +114,30 @@ void main() {
     expect(_mode(), DartPerformanceMode.latency);
 
     await tester.pumpWidget(const SizedBox());
+    expect(_mode(), isNull);
+  });
+
+  testWidgets('滑鼠懸停移動不算手指拖著，按著的移動才算', (tester) async {
+    await mount(tester);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    await mouse.moveTo(const Offset(5, 5));
+    tester.binding.scheduleFrame();
+    await tester.pump(const Duration(milliseconds: 16));
+    await mouse.moveTo(const Offset(9, 9));
+    tester.binding.scheduleFrame();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(_mode(), isNull);
+
+    await mouse.down(const Offset(9, 9));
+    await mouse.moveTo(const Offset(20, 20));
+    // 這棵樹沒有東西跟著移動重畫，自己排一幀；真的拖動會讓畫面重畫。
+    tester.binding.scheduleFrame();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(_mode(), DartPerformanceMode.latency);
+    await mouse.up();
+    await tester.pump(AppMotion.latencySettle * 2);
     expect(_mode(), isNull);
   });
 }

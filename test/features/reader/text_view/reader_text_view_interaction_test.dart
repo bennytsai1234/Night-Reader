@@ -31,18 +31,16 @@ import 'package:night_reader/features/reader/session/reader_progress_controller.
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
-import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
-import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 正文排好到紙掀完：骨架長完後停著等正文（[LoadingVeilController
-/// .restBeforeBreath]），超過才開始呼吸、收住時呼完這一口（從最深起步的
+/// .AppMotion.readerVeilRest]），超過才開始呼吸、收住時呼完這一口（從最深起步的
 /// 第一口最多一輪半），紙底下建好、畫出正文後停 [AppMotion.stillGap]，
 /// 再照骨架換場的預設時長掀紙。
 final Duration _revealTime =
-    LoadingVeilController.restBeforeBreath +
-    Skeleton.breathCycle * 1.5 +
-    SkeletonReveal.defaultDuration +
+    AppMotion.readerVeilRest +
+    AppMotion.skeletonBreathCycle * 1.5 +
+    AppMotion.skeletonReveal +
     AppMotion.stillGap;
 
 /// 正文排好後一幀一幀推進到紙開始掀（或已經沒有紙）：呼吸收住，正文在紙
@@ -68,7 +66,7 @@ Future<void> _pumpUntilRevealing(WidgetTester tester) async {
 /// 正文排好後推進到紙掀完。
 Future<void> _pumpReveal(WidgetTester tester) async {
   await _pumpUntilRevealing(tester);
-  await tester.pump(SkeletonReveal.defaultDuration);
+  await tester.pump(AppMotion.skeletonReveal);
   await tester.pump(const Duration(milliseconds: 16));
 }
 
@@ -1254,44 +1252,88 @@ void main() {
     }
     expect(find.byType(LoadingVeil), findsOneWidget, reason: '紙還在正文上');
 
-    // 正文在整張紙底下建好、畫出來，停過預留停頓才開始掀。
+    // 正文在整張紙底下建好、畫出來，隔一幀才開始掀。
     await _pumpUntilRevealing(tester);
     expect(find.byType(LoadingVeil), findsOneWidget, reason: '紙還在正文上淡出');
     await tester.tapAt(const Offset(200, 300));
     await tester.pump();
     expect(taps, hasLength(1), reason: '淡出中的紙不攔點擊');
 
-    await tester.pump(SkeletonReveal.defaultDuration);
+    // 掀紙從正文畫出後的下一幀開始算。
+    await tester.pump(
+      AppMotion.skeletonReveal + const Duration(milliseconds: 16),
+    );
     expect(find.byType(LoadingVeil), findsNothing);
   });
 
-  testWidgets(
-    'the pause before the paper lifts starts after the text is drawn',
-    (tester) async {
-      // 停頓從正文在紙底下建好、畫出之後才算，建正文的時間不吃掉停頓。
-      await pumpReader(tester, waitForOpen: false);
-      const frame = Duration(milliseconds: 16);
-      Duration elapsed = Duration.zero;
-      Duration? built;
-      for (var i = 0; i < 2000; i++) {
-        await tester.pump(frame);
-        elapsed += frame;
-        built ??= find.byType(CustomScrollView).evaluate().isNotEmpty
-            ? elapsed
-            : null;
-        final veil = find.byType(LoadingVeil);
-        if (veil.evaluate().isNotEmpty &&
-            tester.widget<LoadingVeil>(veil).controller.isRevealing) {
-          break;
-        }
+  testWidgets('the paper starts lifting the set number of frames after the '
+      'text is drawn under it', (tester) async {
+    // 建正文那一幀很重：紙整張蓋著時建好、畫出，隔
+    // AppMotion.readerOpening.framesBeforeReveal 幀才開始掀。
+    await pumpReader(tester, waitForOpen: false);
+    var watching = true;
+    addTearDown(() => watching = false);
+    var frame = 0;
+    int? builtAt;
+    int? liftedAt;
+    var coveredWhenBuilt = false;
+    // 每一幀建好、畫完之後看一次：這一幀畫的是什麼。
+    tester.binding.addPersistentFrameCallback((_) {
+      if (!watching) return;
+      frame++;
+      final veil = find.byType(LoadingVeil);
+      if (veil.evaluate().isEmpty) return;
+      final controller = tester.widget<LoadingVeil>(veil).controller;
+      if (builtAt == null &&
+          find.byType(CustomScrollView).evaluate().isNotEmpty) {
+        builtAt = frame;
+        coveredWhenBuilt = controller.isCovered;
       }
-      expect(built, isNotNull);
-      expect(elapsed - built!, greaterThanOrEqualTo(AppMotion.stillGap));
-      await settle(tester);
-    },
-  );
+      if (liftedAt == null && controller.isRevealing) liftedAt = frame;
+    });
+    for (var i = 0; i < 2000 && liftedAt == null; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(coveredWhenBuilt, isTrue, reason: '建正文那一幀紙還整張蓋著');
+    expect(liftedAt! - builtAt!, AppMotion.readerOpening.framesBeforeReveal);
+    await settle(tester);
+  });
 
-  testWidgets('auto-scroll waits while the paper rests after a jump', (
+  testWidgets('opening inside a chapter whose previous chapter arrives late '
+      'stays in that chapter', (tester) async {
+    final previous = Completer<String?>();
+    final neverLoaded = Completer<String?>();
+    await pumpReader(
+      tester,
+      waitForOpen: false,
+      customRuntime: _makeRuntime(
+        paragraphs: 400,
+        // 第一頁在這一章裡，往前的領先量跨進前一章。
+        initialLocation: const ReaderLocation(chapterIndex: 1, charOffset: 600),
+        contentLoader: (index, chapter) => switch (index) {
+          0 => previous.future,
+          1 => Future.value(chapter.content),
+          _ => neverLoaded.future,
+        },
+      ),
+    );
+    for (var frame = 0; frame < 60; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    previous.complete(_chapter(0, paragraphs: 40).content);
+    await settle(tester);
+    expect(runtime.state.hasStableWorld, isTrue, reason: '開書做完');
+    expect(runtime.pendingLocation, isNull);
+    final position = scrollPosition(tester);
+    expect(
+      position.pixels - position.minScrollExtent,
+      greaterThan(0),
+      reason: '停在第 1 章裡、前一章接在上面',
+    );
+    expect(runtime.state.visibleLocation.chapterIndex, 1);
+  });
+
+  testWidgets('auto-scroll keeps running while the paper lifts after a jump', (
     tester,
   ) async {
     await pumpReader(tester);
@@ -1316,14 +1358,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
     expect(jumped, isTrue);
-    expect(
-      tester
-          .widget<LoadingVeil>(find.byType(LoadingVeil))
-          .controller
-          .isRevealing,
-      isFalse,
-      reason: '跳章排好了，紙還在掀紙前的預留停頓',
-    );
+    expect(find.byType(LoadingVeil), findsOneWidget, reason: '跳章排好了，紙還在');
 
     // 紙蓋著正文時這一步跳過，不當成到了書尾而停下。
     tick!(const Duration(milliseconds: 16));
@@ -1724,7 +1759,7 @@ void main() {
         sentenceEnd: offset + 4,
       ),
     );
-    await tester.pump(SkeletonReveal.defaultDuration);
+    await tester.pump(AppMotion.skeletonReveal);
     await tester.pump(const Duration(milliseconds: 16));
     expect(find.byType(LoadingVeil), findsNothing);
     List<LineBox> boxes() => tester
@@ -2541,69 +2576,7 @@ void main() {
     });
   });
 
-  testWidgets('text laid out while the skeleton breathes waits for the '
-      'breath to settle before it is built', (tester) async {
-    final previous = Completer<String?>();
-    final neverLoaded = Completer<String?>();
-    await pumpReader(
-      tester,
-      waitForOpen: false,
-      customRuntime: _makeRuntime(
-        paragraphs: 400,
-        // 第一頁在這一章裡，往前的領先量跨進前一章。
-        initialLocation: const ReaderLocation(chapterIndex: 1, charOffset: 600),
-        contentLoader: (index, chapter) => switch (index) {
-          0 => previous.future,
-          1 => Future.value(chapter.content),
-          _ => neverLoaded.future,
-        },
-      ),
-    );
-    LoadingVeilController veil() =>
-        tester.widget<LoadingVeil>(find.byType(LoadingVeil)).controller;
-    // 第一頁排好、骨架長完，前一章還沒到：停過 restBeforeBreath 就開始呼吸。
-    for (
-      var frame = 0;
-      frame < 2000 && !(veil().hasSkeleton && !veil().isSkeletonFading);
-      frame++
-    ) {
-      await tester.pump(const Duration(milliseconds: 16));
-    }
-    expect(veil().hasSkeleton, isTrue);
-    await tester.pump(
-      LoadingVeilController.restBeforeBreath +
-          const Duration(milliseconds: 200),
-    );
-
-    // 前一章很短、幾幀就排好：之後等的是呼吸。
-    previous.complete(_chapter(0, paragraphs: 40).content);
-    var waited = Duration.zero;
-    while (waited < const Duration(seconds: 10) &&
-        find.byType(CustomScrollView).evaluate().isEmpty) {
-      await tester.pump(const Duration(milliseconds: 16));
-      waited += const Duration(milliseconds: 16);
-    }
-    expect(find.byType(CustomScrollView), findsOneWidget);
-    // 呼吸剛開始 0.2 秒：等這一口呼完、停回最深才建正文，不在半淺時凍住。
-    expect(
-      waited,
-      greaterThanOrEqualTo(
-        Skeleton.breathCycle - const Duration(milliseconds: 300),
-      ),
-    );
-    await settle(tester);
-    expect(runtime.state.hasStableWorld, isTrue, reason: '開書做完');
-    expect(runtime.pendingLocation, isNull);
-    final position = scrollPosition(tester);
-    expect(
-      position.pixels - position.minScrollExtent,
-      greaterThan(0),
-      reason: '停在第 1 章裡、前一章接在上面',
-    );
-    expect(runtime.state.visibleLocation.chapterIndex, 1);
-  });
-
-  group('沒有可用的紀錄時，骨架照排好的第一頁畫', () {
+  group('沒有可用的紀錄時，正文區只有紙', () {
     const bookUrl = 'http://interaction.test';
     late ReaderSkeletonPageStore store;
     setUp(() async {
@@ -2611,47 +2584,48 @@ void main() {
       store = ReaderSkeletonPageStore(await SharedPreferences.getInstance());
     });
 
-    List<Rect>? veilLines(WidgetTester tester) {
+    LoadingVeil? veilWidget(WidgetTester tester) {
       final veil = find.byType(LoadingVeil);
-      return veil.evaluate().isEmpty
-          ? null
-          : tester.widget<LoadingVeil>(veil).lines;
+      return veil.evaluate().isEmpty ? null : tester.widget<LoadingVeil>(veil);
     }
 
-    /// 一幀一幀推進，直到紙上的骨架照 [accept] 認可的行畫；回傳那張紙。
-    Future<LoadingVeil> untilVeilLines(
-      WidgetTester tester, {
-      bool Function(List<Rect> lines)? accept,
-    }) async {
-      for (var frame = 0; frame < 2000; frame++) {
-        final lines = veilLines(tester);
-        if (lines != null && (accept?.call(lines) ?? true)) {
-          return tester.widget<LoadingVeil>(find.byType(LoadingVeil));
-        }
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      fail('紙上一直沒有畫出骨架');
-    }
-
-    Future<void> untilVeilGone(WidgetTester tester) async {
-      for (
-        var frame = 0;
-        frame < 2000 && find.byType(LoadingVeil).evaluate().isNotEmpty;
-        frame++
-      ) {
+    /// 一幀一幀推進到紙掀完；回傳途中紙上有沒有畫過正文骨架。
+    Future<bool> bodySkeletonUntilVeilGone(WidgetTester tester) async {
+      var drawn = false;
+      for (var frame = 0; frame < 2000 && veilWidget(tester) != null; frame++) {
+        final veil = veilWidget(tester)!;
+        drawn = drawn || (veil.lines != null && veil.controller.hasSkeleton);
         await tester.pump(const Duration(milliseconds: 16));
       }
       expect(find.byType(LoadingVeil), findsNothing);
+      return drawn;
     }
 
-    /// 離開閱讀器，回傳記下的那一頁每一行字的位置。
-    Future<List<Rect>> linesOnLeaving(WidgetTester tester) async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      return store.read(bookUrl)!.lines;
-    }
+    /// 開書時紙上照 [lines] 畫骨架的紀錄。
+    Future<void> remember(
+      List<Rect> lines, {
+      required ReaderRuntime runtime,
+      required String contentHash,
+    }) => store.write(
+      bookUrl,
+      ReaderSkeletonPage(
+        chapterIndex: 0,
+        charOffset: 0,
+        visualOffsetPx: 0,
+        layout: ReaderSkeletonPage.layoutKeyOf(runtime.state.layoutSpec),
+        contentHash: contentHash,
+        lines: lines,
+      ),
+    );
 
-    testWidgets('a jump leaves the middle empty until its first page is laid '
-        'out, then the bars become the text', (tester) async {
+    testWidgets('opening without a record draws no text skeleton', (
+      tester,
+    ) async {
+      await pumpReader(tester, skeletonPages: store, waitForOpen: false);
+      expect(await bodySkeletonUntilVeilGone(tester), isFalse);
+    });
+
+    testWidgets('a jump draws no text skeleton', (tester) async {
       final target = Completer<String?>();
       await pumpReader(
         tester,
@@ -2662,61 +2636,42 @@ void main() {
         ),
         skeletonPages: store,
       );
-      await untilVeilGone(tester);
+      await bodySkeletonUntilVeilGone(tester);
 
       final jump = runtime.jumpToChapter(7);
       await paperFalls(tester);
       await tester.pump(const Duration(milliseconds: 500));
-      expect(veilLines(tester), isNull, reason: '正文還沒到，中間空著');
-
       target.complete(_chapter(7).content);
-      final veil = await untilVeilLines(tester);
-      expect(veil.titleLines, contains(0), reason: '跳到章首，第一行是章名');
-      await finishJump(tester, jump);
+      expect(await bodySkeletonUntilVeilGone(tester), isFalse);
+      await jump;
       expect(runtime.state.visibleLocation.chapterIndex, 7);
-      _expectSameLines(await linesOnLeaving(tester), veil.lines!);
     });
 
-    testWidgets('opening without a record waits for the first page too', (
-      tester,
-    ) async {
-      await pumpReader(tester, skeletonPages: store, waitForOpen: false);
-      expect(veilLines(tester), isNull);
-      final veil = await untilVeilLines(tester);
-      await untilVeilGone(tester);
-      _expectSameLines(await linesOnLeaving(tester), veil.lines!);
-    });
-
-    testWidgets('a record of different text is dropped for the first page', (
-      tester,
-    ) async {
-      final custom = _makeRuntime();
+    testWidgets('a record of different text fades out before the paper '
+        'lifts', (tester) async {
+      // 正文很短，排好比舊骨架淡完還快。
+      final custom = _makeRuntime(paragraphs: 1);
       const stale = [Rect.fromLTRB(12, 10, 200, 28)];
-      await store.write(
-        bookUrl,
-        ReaderSkeletonPage(
-          chapterIndex: 0,
-          charOffset: 0,
-          visualOffsetPx: 0,
-          layout: ReaderSkeletonPage.layoutKeyOf(custom.state.layoutSpec),
-          contentHash: '替換規則改過之前的正文',
-          lines: stale,
-        ),
-      );
+      await remember(stale, runtime: custom, contentHash: '替換規則改過之前的正文');
       await pumpReader(
         tester,
         customRuntime: custom,
         skeletonPages: store,
         waitForOpen: false,
       );
-      expect(veilLines(tester), stale, reason: '開書時還不知道正文換過');
+      expect(veilWidget(tester)!.lines, stale, reason: '開書時還不知道正文換過');
 
-      final veil = await untilVeilLines(
-        tester,
-        accept: (lines) => !listEquals(lines, stale),
-      );
-      await untilVeilGone(tester);
-      _expectSameLines(await linesOnLeaving(tester), veil.lines!);
+      bool? skeletonWhenLifting;
+      for (var frame = 0; frame < 2000 && veilWidget(tester) != null; frame++) {
+        final veil = veilWidget(tester)!.controller;
+        if (skeletonWhenLifting == null && veil.isRevealing) {
+          skeletonWhenLifting = veil.hasSkeleton;
+        }
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(skeletonWhenLifting, isFalse, reason: '舊骨架在紙掀開前淡完');
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(store.read(bookUrl)!.lines, isNot(stale), reason: '離開時記下新的一頁');
     });
 
     testWidgets('jumping while the opening reveal plays drops the record', (
@@ -2727,161 +2682,23 @@ void main() {
       await pumpReader(tester, customRuntime: custom);
       final contentHash = (await custom.repository.loadContent(0)).contentHash;
       await tester.pumpWidget(const SizedBox.shrink());
-      await store.write(
-        bookUrl,
-        ReaderSkeletonPage(
-          chapterIndex: 0,
-          charOffset: 0,
-          visualOffsetPx: 0,
-          layout: ReaderSkeletonPage.layoutKeyOf(
-            _makeRuntime().state.layoutSpec,
-          ),
-          contentHash: contentHash,
-          lines: remembered,
-        ),
+      await remember(
+        remembered,
+        runtime: _makeRuntime(),
+        contentHash: contentHash,
       );
 
       await pumpReader(tester, skeletonPages: store);
-      expect(veilLines(tester), remembered, reason: '開書換場還在播，照紀錄畫');
+      expect(veilWidget(tester)!.lines, remembered, reason: '開書換場還在播，照紀錄畫');
       final jump = runtime.jumpToChapter(1);
-      final veil = await untilVeilLines(
-        tester,
-        accept: (lines) => !listEquals(lines, remembered),
-      );
-      await finishJump(tester, jump);
-      expect(runtime.state.visibleLocation.chapterIndex, 1);
-      _expectSameLines(await linesOnLeaving(tester), veil.lines!);
-    });
-
-    /// 一幀一幀推進到紙掀完，回傳紙上最後畫的那組行。
-    Future<List<Rect>> lastLinesUntilVeilGone(WidgetTester tester) async {
-      List<Rect>? last;
-      for (
-        var frame = 0;
-        frame < 2000 && find.byType(LoadingVeil).evaluate().isNotEmpty;
-        frame++
-      ) {
-        last = veilLines(tester) ?? last;
+      var dropped = false;
+      for (var frame = 0; frame < 2000 && veilWidget(tester) != null; frame++) {
+        dropped = dropped || !veilWidget(tester)!.controller.hasSkeleton;
         await tester.pump(const Duration(milliseconds: 16));
       }
-      expect(find.byType(LoadingVeil), findsNothing);
-      return last!;
-    }
-
-    testWidgets('a jump during the first-page fade-in gets its own page', (
-      tester,
-    ) async {
-      await pumpReader(tester, skeletonPages: store, waitForOpen: false);
-      await untilVeilLines(tester);
-      unawaited(runtime.jumpToChapter(1));
-      final last = await lastLinesUntilVeilGone(tester);
+      expect(dropped, isTrue, reason: '跳章不照開書的紀錄畫');
+      await jump;
       expect(runtime.state.visibleLocation.chapterIndex, 1);
-      _expectSameLines(await linesOnLeaving(tester), last);
-    });
-
-    testWidgets('a layout change during the fade-in measures the page again', (
-      tester,
-    ) async {
-      await pumpReader(tester, skeletonPages: store, waitForOpen: false);
-      final first = (await untilVeilLines(tester)).lines!;
-      final larger = ReaderLayoutSpec.fromViewport(
-        viewportSize: _viewport,
-        style: ReaderLayoutStyle(
-          fontSize: 26,
-          lineHeight: _style.lineHeight,
-          letterSpacing: _style.letterSpacing,
-          paragraphSpacing: _style.paragraphSpacing,
-          paddingTop: _style.paddingTop,
-          paddingBottom: _style.paddingBottom,
-          paddingLeft: _style.paddingLeft,
-          paddingRight: _style.paddingRight,
-          textIndent: _style.textIndent,
-        ),
-      );
-      unawaited(runtime.applyPresentation(spec: larger));
-      final last = await lastLinesUntilVeilGone(tester);
-      expect(last, isNot(first));
-      _expectSameLines(await linesOnLeaving(tester), last);
-    });
-
-    testWidgets('an old skeleton fades out completely before it is replaced', (
-      tester,
-    ) async {
-      // 舊骨架完整淡入後正文才到；正文很短，第一頁比舊骨架淡完還快排好。
-      final text = Completer<String?>();
-      final custom = _makeRuntime(
-        paragraphs: 1,
-        contentLoader: (index, chapter) =>
-            index == 0 ? text.future : Future.value(chapter.content),
-      );
-      const stale = [Rect.fromLTRB(12, 10, 200, 28)];
-      await store.write(
-        bookUrl,
-        ReaderSkeletonPage(
-          chapterIndex: 0,
-          charOffset: 0,
-          visualOffsetPx: 0,
-          layout: ReaderSkeletonPage.layoutKeyOf(custom.state.layoutSpec),
-          contentHash: '替換規則改過之前的正文',
-          lines: stale,
-        ),
-      );
-      await pumpReader(
-        tester,
-        customRuntime: custom,
-        skeletonPages: store,
-        waitForOpen: false,
-      );
-      await _pumpReveal(tester);
-      text.complete(_chapter(0, paragraphs: 1).content);
-      final noBars = paintsExactlyCountTimes(#drawRRect, 0);
-      var paintedBars = true;
-      for (
-        var frame = 0;
-        frame < 2000 && listEquals(veilLines(tester), stale);
-        frame++
-      ) {
-        paintedBars = !noBars.matches(find.byType(LoadingVeil), {});
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      expect(veilLines(tester), isNot(stale));
-      expect(paintedBars, isFalse, reason: '換成新的行之前，舊骨架已經淡完');
-      await untilVeilGone(tester);
-    });
-
-    testWidgets('at a short last chapter the skeleton sits where it stops', (
-      tester,
-    ) async {
-      await pumpReader(
-        tester,
-        customRuntime: _makeRuntime(
-          paragraphs: 1,
-          initialLocation: const ReaderLocation(chapterIndex: 2, charOffset: 0),
-        ),
-        skeletonPages: store,
-        waitForOpen: false,
-      );
-      final last = await lastLinesUntilVeilGone(tester);
-      _expectSameLines(await linesOnLeaving(tester), last);
-    });
-
-    testWidgets('with the previous chapter unavailable the skeleton sits '
-        'where the scroll stops', (tester) async {
-      await pumpReader(
-        tester,
-        customRuntime: _makeRuntime(
-          initialLocation: const ReaderLocation(chapterIndex: 1, charOffset: 0),
-          contentLoader: (index, chapter) => index == 0
-              ? Future.error(
-                  const ReaderContentUnavailableException('第 0 章暫時取不到'),
-                )
-              : Future.value(chapter.content),
-        ),
-        skeletonPages: store,
-        waitForOpen: false,
-      );
-      final last = await lastLinesUntilVeilGone(tester);
-      _expectSameLines(await linesOnLeaving(tester), last);
     });
   });
 }

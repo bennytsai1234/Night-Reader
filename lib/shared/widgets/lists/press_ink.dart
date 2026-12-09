@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 
 /// 點擊區：按下時在所在的 [Material] 上畫一層高亮，點了呼叫 [onTap]。
 ///
@@ -66,7 +67,7 @@ class _PressInkState extends State<PressInk>
         updateKeepAlive();
       },
       textDirection: Directionality.of(context),
-      fadeDuration: const Duration(milliseconds: 200),
+      fadeDuration: AppMotion.inkFade,
     );
     updateKeepAlive();
   }

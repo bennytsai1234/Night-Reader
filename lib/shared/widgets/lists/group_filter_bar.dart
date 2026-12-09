@@ -85,8 +85,8 @@ class _GroupFilterBarState<T> extends State<GroupFilterBar<T>> {
       Scrollable.ensureVisible(
         chipContext,
         alignment: 0.5,
-        duration: animate ? AppMotion.spring : Duration.zero,
-        curve: Curves.easeOutCubic,
+        duration: animate ? AppMotion.scroll : Duration.zero,
+        curve: AppMotion.scrollCurve,
       );
     });
   }

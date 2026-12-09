@@ -7,8 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
-import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
-import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 
 void main() {
   final spec = ReaderLayoutSpec(
@@ -29,7 +27,7 @@ void main() {
   );
   const frame = Duration(milliseconds: 16);
   // 骨架出現與掀紙都照骨架換場的預設時長。
-  const revealTime = SkeletonReveal.defaultDuration;
+  const revealTime = AppMotion.skeletonReveal;
   final noSkeleton = paintsExactlyCountTimes(#drawRRect, 0);
   // 一頁的兩行正文。
   const twoLines = [
@@ -120,7 +118,7 @@ void main() {
         ..rrect(),
     );
     expect(tester.hasRunningAnimations, isFalse, reason: '長完先停在最深');
-    await advance(tester, LoadingVeilController.restBeforeBreath + frame);
+    await advance(tester, AppMotion.readerVeilRest + frame);
     expect(tester.hasRunningAnimations, isTrue, reason: '正文還沒好，開始呼吸');
     await finish(tester);
   });
@@ -197,8 +195,7 @@ void main() {
     final deepest = await pixels(tester);
     await advance(
       tester,
-      LoadingVeilController.restBeforeBreath +
-          const Duration(milliseconds: 300),
+      AppMotion.readerVeilRest + const Duration(milliseconds: 300),
     );
     expect(tester.hasRunningAnimations, isTrue, reason: '正文還沒好，開始呼吸');
 
@@ -209,7 +206,7 @@ void main() {
     expect(settled, isFalse, reason: '呼吸還在走完這一口');
     expect(tester.hasRunningAnimations, isTrue);
     // 骨架長完才從最深起步：第一口的右緣晚半輪，收住最多一輪半。
-    await advance(tester, Skeleton.breathCycle * 1.5);
+    await advance(tester, AppMotion.skeletonBreathCycle * 1.5);
     expect(settled, isTrue);
     expect(tester.hasRunningAnimations, isFalse, reason: '收住後畫面靜止');
     expect(await pixels(tester), deepest, reason: '整片停在最深，和長完時一樣');
@@ -218,7 +215,7 @@ void main() {
     veil.cover();
     await tester.pump(frame);
     expect(tester.hasRunningAnimations, isFalse);
-    await advance(tester, LoadingVeilController.restBeforeBreath);
+    await advance(tester, AppMotion.readerVeilRest);
     expect(tester.hasRunningAnimations, isTrue);
     await finish(tester);
   });
@@ -275,16 +272,16 @@ void main() {
   ) async {
     makeVeil(tester);
     await pumpVeil(tester);
-    await advance(tester, revealTime + LoadingVeilController.restBeforeBreath);
+    await advance(tester, revealTime + AppMotion.readerVeilRest);
     await advance(tester, const Duration(milliseconds: 300));
     expect(tester.hasRunningAnimations, isTrue, reason: '正文還沒好，在呼吸');
 
     // 呼吸中又跳章：舊骨架淡掉的同時把這一口呼完。
     veil.cover(skeleton: false);
-    await advance(tester, Skeleton.breathCycle * 1.5);
+    await advance(tester, AppMotion.skeletonBreathCycle * 1.5);
     expect(tester.hasRunningAnimations, isFalse, reason: '淡完也收住了');
 
-    // 新骨架長出時不呼吸，長完在 restBeforeBreath 內排好就直接收住。
+    // 新骨架長出時不呼吸，長完在 AppMotion.readerVeilRest 內排好就直接收住。
     veil.showSkeleton();
     await tester.pump();
     await advance(tester, revealTime);
@@ -311,6 +308,25 @@ void main() {
     await tester.pump(frame);
     expect(settled, isTrue, reason: '拆掉時等待結束');
     expect(tester.binding.hasScheduledFrame, isFalse, reason: '不再要畫面');
+  });
+
+  testWidgets('a paper that neither grows nor breathes draws its skeleton '
+      'at once and stays still', (tester) async {
+    veil = LoadingVeilController(
+      vsync: tester,
+      rhythm: const VeilRhythm(skeletonGrows: false, breathes: false),
+    )..cover();
+    await pumpVeil(tester);
+    expect(veil.hasSkeleton, isTrue);
+    expect(veil.isSkeletonFading, isFalse, reason: '不長出，一出現就畫好');
+    await advance(tester, AppMotion.readerVeilRest + revealTime * 2);
+    expect(tester.hasRunningAnimations, isFalse, reason: '等字時不呼吸');
+
+    var settled = false;
+    unawaited(veil.settleBreath().then((_) => settled = true));
+    await tester.pump(frame);
+    expect(settled, isTrue, reason: '沒有要收的呼吸');
+    await finish(tester);
   });
 
   testWidgets('the skeleton only breathes while a veil is on screen', (
@@ -596,14 +612,14 @@ void main() {
       unawaited(veil.settleBreath().then((_) => settled = true));
       await tester.pump(frame);
       expect(settled, isTrue, reason: '本來就靜止，不用等');
-      await advance(tester, LoadingVeilController.restBeforeBreath * 2);
+      await advance(tester, AppMotion.readerVeilRest * 2);
       expect(tester.hasRunningAnimations, isFalse, reason: '不開始呼吸');
       await finish(tester);
     });
 
     /// 從現在起推到停完前一幀還靜止，停完就開始呼吸。
     Future<void> expectWholeRest(WidgetTester tester) async {
-      await advance(tester, LoadingVeilController.restBeforeBreath - frame);
+      await advance(tester, AppMotion.readerVeilRest - frame);
       expect(tester.hasRunningAnimations, isFalse, reason: '還在停');
       await advance(tester, frame * 3);
       expect(tester.hasRunningAnimations, isTrue, reason: '停完正文還沒好，呼吸');

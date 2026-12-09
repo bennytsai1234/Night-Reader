@@ -24,6 +24,8 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 
 import '../../support/skeleton_handoff.dart';
 
+import 'package:night_reader/shared/theme/app_tokens.dart';
+
 /// 書籍資料要等 [gate] 打開才回來，用來停在載入中。
 class _FakeBookDao extends Fake implements BookDao {
   _FakeBookDao(this.book);
@@ -223,7 +225,7 @@ void main() {
 
       // 下一幀才開始換場，照設定由左而右（預設）。
       await tester.pump();
-      await tester.pump(SkeletonReveal.defaultDuration ~/ 2);
+      await tester.pump(AppMotion.skeletonReveal ~/ 2);
       expect(skeletonLayer(tester).sweep, isTrue);
       expect(skeletonLayer(tester).presence.value, inExclusiveRange(0, 1));
 

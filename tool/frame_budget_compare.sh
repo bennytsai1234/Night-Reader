@@ -27,7 +27,7 @@
 #   flutter_tester 在跑（別人直接跑 flutter test）時只提醒，數字可能偏高；不結束任何程序。
 # - FRAME_ATTRIBUTE=1 照樣傳下去，但歸因本身會讓數字變大，只拿來找是誰，不拿來比前後。
 # - FRAME_GC=1、FRAME_CPU=1 照樣傳下去，並替 flutter test 加上它們要的 --enable-vmservice。
-# - FRAME_SIZE 等其他環境變數照樣傳給測試。
+# - FRAME_SIZE、FRAME_THEME（dark 時用深色跑，`app_harness.dart`）等其他環境變數照樣傳給測試。
 # - FRAME_BASE_TESTS=head 時改前也用目前的 test/support/ 與這幾個測試檔（見下面）。
 # - FRAME_VIEW=1 時量完再各錄一次影（FRAME_RECORD，`test/support/frame_budget.dart`），
 #   做成改前改後並排的頁面 `view.html`（`tool/frame_viewer/compare.py`）放在最後印出的資料夾，

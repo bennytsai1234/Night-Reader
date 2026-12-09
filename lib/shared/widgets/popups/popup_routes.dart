@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
 /// 從外層主題算出一層自己的主題：底部面板墊高一階（[sheetThemeOf]）、
@@ -107,7 +108,8 @@ Widget _liveBarrier(
 );
 
 /// 底部面板與動作表的路由：遮罩跟著當下主題（[_liveBarrier]），其餘照
-/// [showModalBottomSheet]。
+/// [showModalBottomSheet]。時長與曲線照節奏表的 [AppMotion.sheetIn]、
+/// [AppMotion.sheetOut]、[AppMotion.sheetCurve]（數字同 Flutter 預設）。
 class _AppSheetRoute<T> extends ModalBottomSheetRoute<T> {
   _AppSheetRoute({
     required super.builder,
@@ -127,7 +129,14 @@ class _AppSheetRoute<T> extends ModalBottomSheetRoute<T> {
     required this._barrier,
     required this.liveBarrier,
     required this.derive,
-  });
+  }) : super(
+         sheetAnimationStyle: const AnimationStyle(
+           duration: AppMotion.sheetIn,
+           reverseDuration: AppMotion.sheetOut,
+           curve: AppMotion.sheetCurve,
+           reverseCurve: AppMotion.sheetCurve,
+         ),
+       );
 
   /// 打開處那一層主題（[PopupOrigin.derive]）。
   final ThemeDerivation? derive;

@@ -431,12 +431,6 @@ class ReaderChapterRepository {
     }
   }
 
-  Future<ReaderContent?> preloadContent(int chapterIndex) async {
-    await ensureChapters();
-    if (!_isValidChapterIndex(chapterIndex)) return null;
-    return loadContent(chapterIndex);
-  }
-
   ReaderContent? cachedContent(int chapterIndex) => _contentCache[chapterIndex];
 
   /// 排出第 [chapterIndex] 章、身分是 [contentHash] 的那份正文時用的原文
@@ -817,10 +811,6 @@ class ReaderChapterRepository {
       );
     }
     onReplaceRuleDisabled?.call(rule);
-  }
-
-  bool _isValidChapterIndex(int chapterIndex) {
-    return chapterIndex >= 0 && chapterIndex < _chapters.length;
   }
 
   int _normalizeChapterIndex(int chapterIndex) {

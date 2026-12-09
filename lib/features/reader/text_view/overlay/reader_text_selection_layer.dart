@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_generator.dart'
     show aiReplaceRuleTitle;
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -761,7 +762,6 @@ class _SelectionToolbarWithMoreState extends State<_SelectionToolbarWithMore> {
   static const double _toolbarHeight = 44;
   static const double _contentDistance = 8;
   static const double _screenPadding = 8;
-  static const Duration _expand = Duration(milliseconds: 140);
 
   final GlobalKey _toolbarKey = GlobalKey();
   bool _open = false;
@@ -934,7 +934,8 @@ class _SelectionToolbarWithMoreState extends State<_SelectionToolbarWithMore> {
         child: AnimatedSize(
           duration: MediaQuery.disableAnimationsOf(context)
               ? Duration.zero
-              : _expand,
+              : AppMotion.selectionMenuExpand,
+          curve: AppMotion.menuCurve,
           child: switch (_closedWidth) {
             final width? => ConstrainedBox(
               constraints: BoxConstraints(minWidth: width),

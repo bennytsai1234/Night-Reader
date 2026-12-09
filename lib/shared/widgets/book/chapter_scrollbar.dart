@@ -68,15 +68,15 @@ class _ChapterScrollbarState extends State<ChapterScrollbar>
       AnimationController(
         vsync: this,
         duration: AppMotion.menu,
-        reverseDuration: const Duration(milliseconds: 160),
+        reverseDuration: AppMotion.glassMenuExit,
       )..addStatusListener((status) {
         // 縮完才拿掉泡泡。
         if (status == AnimationStatus.dismissed && mounted) setState(() {});
       });
   late final Animation<double> _bubbleScale = CurvedAnimation(
     parent: _bubble,
-    curve: AppMotion.springCurve,
-    reverseCurve: Curves.easeInCubic.flipped,
+    curve: AppMotion.menuCurve,
+    reverseCurve: AppMotion.exitReverseCurve,
   );
 
   /// 目錄換了（檢查更新拿掉了後面的章）時，按著或收回中的泡泡還照舊的

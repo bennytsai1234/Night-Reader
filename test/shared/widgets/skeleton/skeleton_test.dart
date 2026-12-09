@@ -49,7 +49,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
       expect(settled, isFalse, reason: '還在呼完這一口');
       // 從最深起步的第一口：右緣晚半輪才開始，收住最多一輪半。
-      await tester.pump(Skeleton.breathCycle * 1.5);
+      await tester.pump(AppMotion.skeletonBreathCycle * 1.5);
       expect(settled, isTrue);
       expect(tester.hasRunningAnimations, isFalse, reason: '收住後畫面靜止');
       expect(breath.isBreathing, isFalse);
@@ -187,7 +187,7 @@ void main() {
       await tester.pump(frame);
       var settled = false;
       unawaited(breath.settle().then((_) => settled = true));
-      await tester.pump(Skeleton.breathCycle * 2);
+      await tester.pump(AppMotion.skeletonBreathCycle * 2);
       expect(settled, isTrue);
       expect(depths(breath), everyElement(1), reason: '後來的收住蓋過等著的開始');
       expect(breath.isBreathing, isFalse);
@@ -367,15 +367,15 @@ void main() {
     const frame = Duration(milliseconds: 16);
     // 開 App 進場一輪呼吸的格數，加一格捨入：收住最多再呼一輪。
     final cycleFrames =
-        (LaunchEntranceMotion.breathCycle.inMicroseconds / frame.inMicroseconds)
+        (AppMotion.launchBreathCycle.inMicroseconds / frame.inMicroseconds)
             .ceil() +
         1;
     // 黑色骨架照一般節奏呼吸時，一格最多變約 4/255（曲線最陡處）；開 App
     // 的呼吸快幾倍，一格就多變幾倍，再加一的捨入。
     final maxStep =
         (4 *
-                Skeleton.breathCycle.inMicroseconds /
-                LaunchEntranceMotion.breathCycle.inMicroseconds)
+                AppMotion.skeletonBreathCycle.inMicroseconds /
+                AppMotion.launchBreathCycle.inMicroseconds)
             .ceil() +
         1;
     final boundary = GlobalKey();
@@ -897,7 +897,7 @@ void main() {
       decoded.value = true;
       await tester.pump();
       await tester.pump();
-      await tester.pump(SkeletonReveal.defaultDuration ~/ 2);
+      await tester.pump(AppMotion.skeletonReveal ~/ 2);
       expect(contentOpacity(tester), inExclusiveRange(0, 1));
       expect(find.byType(SkeletonBox), findsOneWidget);
 
@@ -936,7 +936,7 @@ void main() {
       decoded.value = true;
       await tester.pump();
       await tester.pump();
-      await tester.pump(SkeletonReveal.defaultDuration ~/ 2);
+      await tester.pump(AppMotion.skeletonReveal ~/ 2);
       expect(contentOpacity(tester), inExclusiveRange(0, 1));
       await tester.pumpAndSettle();
       expect(find.byType(SkeletonBox), findsNothing);
