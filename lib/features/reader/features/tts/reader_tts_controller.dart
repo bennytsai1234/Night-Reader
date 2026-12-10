@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/widgets.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -112,10 +113,12 @@ class ReaderTtsController extends ChangeNotifier
     required this.runtime,
     ReaderTtsEngine? tts,
     SystemPlayback? playback,
+    bool Function()? followsReading,
     @visibleForTesting DateTime Function()? now,
   }) : _tts = tts ?? ReaderSystemTtsEngine(),
        _ownsTtsEngine = tts == null,
-       _playback = playback ?? SystemPlayback.instance {
+       _playback = playback ?? SystemPlayback.instance,
+       _followsReading = followsReading ?? _alwaysFollows {
     sleepTimer = SleepTimer(onExpired: _pause, now: now);
     _observedContentGeneration = runtime.state.contentGeneration;
     runtime.addListener(_handleRuntimeChanged);
@@ -125,7 +128,10 @@ class ReaderTtsController extends ChangeNotifier
     _audioFocusSubscription = _tts.audioFocusChanges.listen(
       _handleAudioFocusChange,
     );
+    _lifecycle = AppLifecycleListener(onShow: _handleAppShown);
   }
+
+  static bool _alwaysFollows() => true;
 
   final ReaderRuntime runtime;
   final ReaderTtsEngine _tts;
@@ -134,6 +140,13 @@ class ReaderTtsController extends ChangeNotifier
   late final StreamSubscription<int> _completionSubscription;
   late final StreamSubscription<TtsFailure> _failureSubscription;
   late final StreamSubscription<AudioFocusChange> _audioFocusSubscription;
+  late final AppLifecycleListener _lifecycle;
+
+  /// 「畫面跟著朗讀捲動」開著沒有；關著時閱讀進度照舊只跟著畫面。
+  final bool Function() _followsReading;
+
+  /// 看不到畫面的這段期間最後記下的進度（念到的那一句）；回到畫面時清掉。
+  ReaderLocation? _savedWhileUnseen;
 
   /// 念過的章節顯示的章名（含繁簡轉換與替換規則），系統播放資訊的標題用。
   final Map<int, String> _chapterTitles = <int, String>{};
@@ -460,6 +473,7 @@ class ReaderTtsController extends ChangeNotifier
       speechId: speechId,
     );
     _state = current;
+    _saveProgressWhileUnseen(current.segment);
     // 從載入換到念一句時倒數才開始走；面板看起來都是朗讀中，不用通知。
     _syncSleepTimer();
     try {
@@ -543,6 +557,30 @@ class ReaderTtsController extends ChangeNotifier
   }
 
   bool _isCurrent(_TtsState state) => !_disposed && identical(_state, state);
+
+  /// 看不到畫面時（關螢幕、切到別的 App）系統不畫畫面，畫面跟著朗讀捲動
+  /// 捲不動，只看畫面的閱讀進度會停在離開那一刻；這時每念一句就把進度記
+  /// 在這一句（同 Legado 朗讀翻頁就存進度）。
+  void _saveProgressWhileUnseen(ReaderTtsSegment segment) {
+    if (SchedulerBinding.instance.framesEnabled || !_followsReading()) return;
+    final location = ReaderLocation(
+      chapterIndex: segment.chapterIndex,
+      charOffset: segment.startCharOffset,
+      visualOffsetPx: runtime.state.layoutSpec.anchorOffsetInViewport,
+    );
+    _savedWhileUnseen = location;
+    unawaited(runtime.saveProgress(location: location, immediate: false));
+  }
+
+  /// 回到畫面：還在念或暫停時，畫面跟隨自己補捲到那一句；已經停了（通知
+  /// 欄按了停止、念到書尾）畫面不會再跟，跳到最後記下的那一句，畫面才和
+  /// 存下的進度一致。
+  void _handleAppShown() {
+    final location = _savedWhileUnseen;
+    _savedWhileUnseen = null;
+    if (location == null || _disposed || phase != ReaderTtsPhase.idle) return;
+    unawaited(runtime.jumpToLocation(location));
+  }
 
   /// 換到 [loading] 並通知：要載入的那一章馬上算朗讀中，系統播放資訊換到它。
   void _enter(_Loading loading) {
@@ -800,6 +838,7 @@ class ReaderTtsController extends ChangeNotifier
   @override
   void dispose() {
     _disposed = true;
+    _lifecycle.dispose();
     runtime.removeListener(_handleRuntimeChanged);
     _state = const _Idle();
     _playback.release(this);

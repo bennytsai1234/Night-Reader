@@ -241,8 +241,10 @@ class ReaderControllerHost {
         unawaited(nextRuntime.reloadContentPreservingLocation());
       }
     };
-    final nextTts = ReaderTtsController(runtime: nextRuntime)
-      ..addListener(_onTtsChanged);
+    final nextTts = ReaderTtsController(
+      runtime: nextRuntime,
+      followsReading: () => settings.ttsFollow,
+    )..addListener(_onTtsChanged);
     final nextAutoPage = ReaderAutoPageController(
       runtime: nextRuntime,
       viewportController: viewportController,
