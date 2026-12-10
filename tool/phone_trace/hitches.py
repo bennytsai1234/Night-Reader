@@ -1,8 +1,14 @@
-"""從 Perfetto 追蹤找出夜讀「動畫播放中」的掉幀。
+"""從 Perfetto 追蹤找出夜讀動畫播放中「卡一下」的地方（ADR 0096）。
 
-一幀和上一幀的間隔超過 1.5 拍，而且前後幾幀都是連續的（畫面在動），才算掉幀；
-畫面靜止時沒有幀，不算（ADR 0036、0037）。也列出主執行緒或繪製執行緒單幀超過
-8.3ms 的幀。每一處列出那段時間主執行緒上幀以外的工作、觸控事件，方便對到操作。
+看實際換上螢幕的相鄰兩幀（`Trace.shown`）：動畫中某個間隔比一拍長，螢幕上的上一張
+多停了幾拍，就列出來。畫面靜止時沒有幀，不算：間隔超過 400ms，或間隔裡主執行緒幾乎
+沒在跑（沒人要求畫新的一幀），是兩段動畫之間。手指按下後的第一幀是點下去的反應，
+也不算。間隔長多少才算卡由使用者定，這裡先把每一處多停一拍以上的都列出來。
+
+原因常在兩三幀之前：系統手上還有排隊的畫面時，主執行緒或繪製晚了一次換畫面還頂得住，
+排隊的用完，螢幕才多停（最多排三幀）。所以每一處列出晚到的這一幀（`Trace.frame_map`），
+和它之前排隊的三幀裡主執行緒、繪製執行緒各自最久的一幀，那段時間主執行緒上幀以外的工作
+與觸控事件，方便對到操作。
 
 用法：python tool/phone_trace/hitches.py trace.pftrace
 """
@@ -11,51 +17,62 @@ import sys
 from trace_common import BEAT_MS, Trace
 
 t = Trace(sys.argv[1])
-begin = t.begin_frames()
-draw = t.draws()
+begins = t.begin_frames()
+draws = t.draws()
+shown = t.shown()
 inputs = t.q(f"""select s.ts, s.name from slice s join thread_track tt on s.track_id=tt.id
- where tt.utid={t.main} and s.depth=0 and s.name like 'dispatchInputEvent MotionEvent ACTION_%' order by s.ts""")
+ where tt.utid={t.main} and s.depth=0 and (s.name like 'dispatchInputEvent MotionEvent ACTION_DOWN%'
+   or s.name like 'dispatchInputEvent MotionEvent ACTION_UP%') order by s.ts""")
 other = t.q(f"""select s.ts, s.dur, s.name from slice s join thread_track tt on s.track_id=tt.id
  where tt.utid={t.main} and s.depth=0 and s.dur > 2000000
    and s.name not in ('VsyncProcessCallback','AChoreographer_frameCallback64') order by s.ts""")
 
-frames = []
-di = 0
-for b in begin:
-    while di < len(draw) and draw[di].ts < b.ts:
-        di += 1
-    d = draw[di] if di < len(draw) else None
-    frames.append((b.ts, b.dur / 1e6, d.dur / 1e6 if d else 0.0))
+made = t.frame_map(shown, begins, draws)
+frames = [(s,) + made[s.at] for s in shown]
+gaps = [None] + [(b[0].at - a[0].at) / 1e6 for a, b in zip(frames, frames[1:])]
+
+
+def moving(j):
+    return gaps[j] is not None and gaps[j] < BEAT_MS * 1.5
+
+
+def times(begin, draw):
+    ui = f'{begin.dur / 1e6:4.1f}' if begin else '  - '
+    ra = f'{draw.dur / 1e6:4.1f}' if draw else '  - '
+    return f'主 {ui} 繪 {ra}'
+
 
 print('觸控：', ', '.join(f"{t.ms(i.ts):.0f}ms {i.name.split('ACTION_')[1].split()[0]}" for i in inputs))
 issues = 0
 for i in range(1, len(frames)):
-    ts, ui, ra = frames[i]
-    gap = (ts - frames[i - 1][0]) / 1e6
-    # 前後各兩幀是不是連續的（畫面在動）。
-    before = i >= 3 and all(
-        (frames[j][0] - frames[j - 1][0]) / 1e6 < BEAT_MS * 1.5 for j in range(max(1, i - 2), i)
-    )
-    after = any(
-        (frames[j][0] - frames[j - 1][0]) / 1e6 < BEAT_MS * 1.5
-        for j in range(i + 1, min(len(frames), i + 4))
-    )
-    lo = frames[i - 1][0]
-    # 間隔裡手指按下：這一幀是點下去的反應（ADR 0036 第 1 條不算掉幀）。
-    pressed = any(lo <= x.ts < ts and 'ACTION_DOWN' in x.name for x in inputs)
-    # 超過 400ms 沒有幀是畫面靜止（兩段動畫之間），不是卡住；間隔裡主執行緒
-    # 幾乎沒在跑也是畫面靜止（沒有人要求畫新的一幀）。
-    stalled = BEAT_MS * 1.5 < gap < 400 and before and after and not pressed
-    if stalled and gap > 25:
-        busy = t.q(f"""select sum(min(ts+dur,{ts}) - max(ts,{lo})) as d from sched
-         where utid={t.main} and ts < {ts} and ts+dur > {lo}""")[0].d or 0
-        stalled = busy / 1e6 > gap * 0.3
-    heavy = (ui > BEAT_MS or ra > BEAT_MS) and (before or after)
-    if not (stalled or heavy):
+    s, begin, draw = frames[i]
+    prev_begin = frames[i - 1][1]
+    gap = gaps[i]
+    if not BEAT_MS * 1.5 < gap < 400:
         continue
+    # 前兩個間隔、後三個間隔裡有連續的，畫面才是在動。
+    if not (i >= 3 and moving(i - 1) and moving(i - 2)):
+        continue
+    if not any(moving(j) for j in range(i + 1, min(len(frames), i + 4))):
+        continue
+    lo = prev_begin.ts if prev_begin else frames[i - 1][0].at - 50e6
+    hi = begin.ts if begin else s.latch
+    # 往前看排隊的三幀：原因可能在那裡。
+    back = next((f[1].ts for f in frames[max(0, i - 3):i] if f[1]), lo)
+    # 間隔裡手指按下：這一幀是點下去的反應（ADR 0036 第 1 條不算）。
+    if any(lo <= x.ts < hi and 'ACTION_DOWN' in x.name for x in inputs):
+        continue
+    if gap > 25:
+        # 間隔裡主執行緒幾乎沒在跑：沒有人要求畫新的一幀，是畫面靜止。
+        busy = t.q(f"""select sum(min(ts+dur,{s.at}) - max(ts,{lo})) as d from sched
+         where utid={t.main} and ts < {s.at} and ts+dur > {lo}""")[0].d or 0
+        if busy / 1e6 < (s.at - lo) / 1e6 * 0.3:
+            continue
     issues += 1
-    notes = [f"{o.name[:70]} {o.dur/1e6:.1f}ms" for o in other if lo <= o.ts < ts + 1]
-    touch = [f"{x.name.split('ACTION_')[1].split()[0]}@{t.ms(x.ts):.0f}" for x in inputs if lo - 50e6 <= x.ts < ts]
-    tag = f"漏 {round(gap / BEAT_MS) - 1} 拍" if stalled else ('點下去' if pressed else '單幀超過')
-    print(f"{t.ms(ts):8.0f}ms {tag:6} 間隔 {gap:5.1f}  主 {ui:5.1f}  繪 {ra:5.1f}  {' '.join(touch)}  {'; '.join(notes)}")
-print(f'共 {issues} 處；總幀數 {len(frames)}')
+    notes = [f"{o.name[:70]} {o.dur/1e6:.1f}ms" for o in other if back <= o.ts < hi]
+    ui = max((b.dur for b in begins if back <= b.ts < hi), default=0) / 1e6
+    ra = max((d.dur for d in draws if back <= d.ts < hi), default=0) / 1e6
+    touch = [f"{x.name.split('ACTION_')[1].split()[0]}@{t.ms(x.ts):.0f}" for x in inputs if lo - 50e6 <= x.ts < hi]
+    print(f"{t.ms(s.at):8.0f}ms 多停 {round(gap / BEAT_MS) - 1} 拍  間隔 {gap:5.1f}  "
+          f"這幀 {times(begin, draw)}  前三幀最久 主 {ui:4.1f} 繪 {ra:4.1f}  {' '.join(touch)}  {'; '.join(notes)}")
+print(f'共 {issues} 處；換上螢幕 {len(frames)} 幀，主執行緒 {len(begins)} 幀')

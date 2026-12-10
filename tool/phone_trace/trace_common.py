@@ -3,10 +3,21 @@
 時間一律是「追蹤起點起算的毫秒」，和 hitches.py 印出來的一樣，可以直接拿來當
 frames.py、window.py 的起訖。
 """
+import bisect
+from dataclasses import dataclass
+
 from perfetto.trace_processor import TraceProcessor
 
 PACKAGE = 'com.inkpage.reader'
 BEAT_MS = 1000 / 120
+
+
+@dataclass
+class Shown:
+    at: int
+    """換上螢幕的時刻（ns）。"""
+    latch: int
+    """系統收下這一幀的時刻（ns）。"""
 
 
 class Trace:
@@ -40,3 +51,90 @@ class Trace:
     def draws(self):
         """繪製執行緒每一幀（Rasterizer::DrawToSurfaces）。"""
         return self.slices(self.raster, 'Rasterizer::DrawToSurfaces')
+
+    def _sf(self):
+        sf = self.q("select upid from process where name like '%surfaceflinger' limit 1")
+        return sf[0].upid if sf else None
+
+    def _latches(self):
+        """系統收下夜讀 SurfaceView 那層每一幀的時刻（ns）。"""
+        sf = self._sf()
+        if sf is None:
+            return []
+        return [r.ts for r in self.q(f"""select s.ts from slice s join thread_track tt on s.track_id=tt.id
+         join thread th using(utid) where th.upid={sf}
+           and s.name like 'latched buffer %SurfaceView[{PACKAGE}/%' order by s.ts""")]
+
+    def shown(self):
+        """夜讀每一幀換上螢幕的時刻，依時間排。
+
+        Flutter 畫在 SurfaceView 上，系統的幀時間軸記的是 Activity 那層，不含這些幀。
+        改取系統收下 SurfaceView 那層畫面的時刻（`latched buffer`），對到收下它的那一次
+        合成；那次合成畫面亮出來的時刻就是換上螢幕的時刻。同一次合成收下兩幀時，前一幀
+        沒上螢幕，只留後一幀。
+        """
+        latches = self._latches()
+        if not latches:
+            return []
+        shows = self.q(f"""select ts, dur from actual_frame_timeline_slice
+         where upid={self._sf()} and layer_name is null order by ts""")
+        starts = [r.ts for r in shows]
+        out = {}
+        for latch in latches:
+            i = bisect.bisect_right(starts, latch) - 1
+            if i >= 0 and latch <= shows[i].ts + shows[i].dur:
+                at = shows[i].ts + shows[i].dur
+                out[at] = Shown(at=at, latch=latch)
+        return sorted(out.values(), key=lambda s: s.at)
+
+    def frame_map(self, shown, begins, draws):
+        """每一幀換上螢幕的是主執行緒與繪製執行緒上的哪一幀：{Shown.at: (begin, draw)}。
+
+        配對照系統記的「這一層還有幾幀待收」（`BufferTX` 計數）：交來一幀加一、收下
+        一幀減一，系統先來先收，照加減的先後一一配對。系統手上同時有兩幀時收的是先到
+        的那一幀，不一定是最後畫完的；同一拍交出兩幀時前一幀會被丟掉、不收，所以不能
+        拿繪製的先後直接對收下的先後，會整串錯開。交來的那一幀是它之前繪製執行緒最後
+        一次交出畫面（外層的 `queueBuffer`，在繪製中途）的那一幀；主執行緒那一幀是
+        繪製開始前最後開始的那一幀（主執行緒交出這一幀後還在收尾，繪製就開始了，
+        不能用做完的時刻對）。`begins`、`draws` 是 begin_frames()、draws() 的
+        結果。
+        """
+        queued = [r.ts for r in self.q(f"""select s.ts from slice s join thread_track tt on s.track_id=tt.id
+         left join slice parent on parent.id=s.parent_id
+         where tt.utid={self.raster} and s.name='queueBuffer'
+           and (parent.name is null or parent.name != 'queueBuffer') order by s.ts""")]
+        pending = self.q(f"""select c.ts, c.value from counter c join counter_track t on c.track_id=t.id
+         where t.name like 'BufferTX - %SurfaceView[{PACKAGE}/%' order by c.ts""")
+        arrived, taken = [], []
+        last = 0
+        for r in pending:
+            arrived += [r.ts] * max(0, int(r.value - last))
+            taken += [r.ts] * max(0, int(last - r.value))
+            last = r.value
+        latches = self._latches()
+        by_latch = {}
+        for got, at in zip(arrived, taken):
+            # 收下的那一刻緊接在 latched buffer 之後。
+            i = bisect.bisect_right(latches, at) - 1
+            if i < 0 or at - latches[i] > 1e6:
+                continue
+            q = bisect.bisect_right(queued, got) - 1
+            if q >= 0:
+                by_latch[latches[i]] = _last_before(draws, queued[q], lambda r: r.ts)
+        out = {}
+        for s in shown:
+            draw = by_latch.get(s.latch)
+            begin = _last_before(begins, draw.ts, lambda r: r.ts) if draw else None
+            out[s.at] = (begin, draw)
+        return out
+
+def _last_before(rows, ts, end):
+    """rows 裡 end(row) <= ts 的最後一列；rows 照 end 排好。"""
+    lo, hi = 0, len(rows)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if end(rows[mid]) <= ts:
+            lo = mid + 1
+        else:
+            hi = mid
+    return rows[lo - 1] if lo else None
