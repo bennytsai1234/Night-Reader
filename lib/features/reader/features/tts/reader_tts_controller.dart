@@ -812,6 +812,7 @@ class ReaderTtsController extends ChangeNotifier
     // 與念完跟著作廢，舊正文的座標與章名一起丟掉。
     _state = const _Idle();
     _chapterTitles.clear();
+    _savedWhileUnseen = null;
     unawaited(_tts.stop());
     notifyListeners();
   }

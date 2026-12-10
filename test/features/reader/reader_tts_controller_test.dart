@@ -1785,5 +1785,20 @@ void main() {
         expect(bookDao.progress, (1, 0));
       },
     );
+
+    test('text reloaded while away, coming back does not jump to the old '
+        'text\'s place', () async {
+      await open({0: '甲。', 1: '乙。'});
+      await tts.startFromVisibleLocation();
+      hide();
+      engine.complete();
+      await pumpEventQueue();
+      await runtime.reloadContentPreservingLocation();
+      expect(tts.phase, ReaderTtsPhase.idle);
+
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await pumpEventQueue();
+      expect(runtime.state.visibleLocation.chapterIndex, 0);
+    });
   });
 }
