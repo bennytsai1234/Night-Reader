@@ -28,7 +28,23 @@ import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _FakeBookDao extends Fake implements BookDao {}
+class _FakeBookDao extends Fake implements BookDao {
+  /// 最後寫進資料庫的閱讀進度：第幾章、章內第幾個字。
+  (int, int)? progress;
+
+  @override
+  Future<int?> updateProgress(
+    String bookUrl,
+    int chapterIndex,
+    String chapterTitle,
+    int pos, {
+    double visualOffsetPx = 0.0,
+    String? readerAnchorJson,
+  }) async {
+    progress = (chapterIndex, pos);
+    return null;
+  }
+}
 
 class _FakeChapterDao extends Fake implements ChapterDao {
   @override
@@ -230,6 +246,7 @@ class _FakeTtsEngine extends ReaderTtsEngine {
 
 void main() {
   late ReaderRuntime runtime;
+  late _FakeBookDao bookDao;
   late _FakeTtsEngine engine;
   late ReaderTtsController tts;
   var now = DateTime(2026, 10, 15, 23);
@@ -260,6 +277,7 @@ void main() {
     Map<int, String> titles = const {},
     Map<int, Completer<void>> gates = const {},
     Set<int> paid = const {},
+    bool follows = true,
   }) async {
     final book = Book(
       bookUrl: 'http://tts.test',
@@ -268,7 +286,7 @@ void main() {
       origin: 'local',
       originName: '本地',
     );
-    final bookDao = _FakeBookDao();
+    bookDao = _FakeBookDao();
     final repository = ReaderChapterRepository(
       book: book,
       initialChapters: [
@@ -324,6 +342,7 @@ void main() {
       runtime: runtime,
       tts: engine,
       playback: playback,
+      followsReading: () => follows,
       now: () => now,
     );
   }
@@ -1690,6 +1709,96 @@ void main() {
 
       expect(tts.isPlaying, isFalse);
       expect(system.title, isNull);
+    });
+  });
+
+  group('while the reader cannot be seen', () {
+    final binding = TestWidgetsFlutterBinding.instance;
+
+    void hide() {
+      binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    }
+
+    tearDown(() {
+      binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    });
+
+    test('the reading progress follows each sentence read aloud', () async {
+      await open({0: '甲。乙。', 1: '丙。'});
+      await tts.startFromVisibleLocation();
+      hide();
+
+      engine.complete();
+      await pumpEventQueue();
+      await runtime.progressController.flush();
+      expect(bookDao.progress, (0, '甲。'.length));
+
+      engine.complete();
+      await pumpEventQueue();
+      await runtime.progressController.flush();
+      expect(engine.spoken.last, '丙。');
+      expect(bookDao.progress, (1, 0));
+    });
+
+    test('progress stays with the screen while it can be seen', () async {
+      await open({0: '甲。乙。'});
+      await tts.startFromVisibleLocation();
+
+      engine.complete();
+      await pumpEventQueue();
+      await runtime.progressController.flush();
+      expect(engine.spoken.last, '乙。');
+      expect(bookDao.progress, isNull);
+    });
+
+    test('with the screen not following reading, progress stays with the '
+        'screen', () async {
+      await open({0: '甲。乙。'}, follows: false);
+      await tts.startFromVisibleLocation();
+      hide();
+
+      engine.complete();
+      await pumpEventQueue();
+      await runtime.progressController.flush();
+      expect(engine.spoken.last, '乙。');
+      expect(bookDao.progress, isNull);
+    });
+
+    test(
+      'stopped while away, coming back shows the last sentence read',
+      () async {
+        await open({0: '甲。', 1: '乙。'});
+        await tts.startFromVisibleLocation();
+        hide();
+        engine.complete();
+        await pumpEventQueue();
+        await tts.stop();
+        expect(runtime.state.visibleLocation.chapterIndex, 0);
+
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        await pumpEventQueue();
+        expect(runtime.state.visibleLocation.chapterIndex, 1);
+        expect(bookDao.progress, (1, 0));
+      },
+    );
+
+    test('text reloaded while away, coming back does not jump to the old '
+        'text\'s place', () async {
+      await open({0: '甲。', 1: '乙。'});
+      await tts.startFromVisibleLocation();
+      hide();
+      engine.complete();
+      await pumpEventQueue();
+      await runtime.reloadContentPreservingLocation();
+      expect(tts.phase, ReaderTtsPhase.idle);
+
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await pumpEventQueue();
+      expect(runtime.state.visibleLocation.chapterIndex, 0);
     });
   });
 }
