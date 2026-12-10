@@ -1,9 +1,9 @@
 """從 Perfetto 追蹤找出夜讀動畫播放中「卡一下」的地方（ADR 0096）。
 
 看實際換上螢幕的相鄰兩幀（`Trace.shown`）：動畫中某個間隔比一拍長，螢幕上的上一張
-多停了幾拍，就列出來。畫面靜止時沒有幀，不算：間隔超過 400ms，或間隔裡主執行緒幾乎
+多停了幾拍，就列出來：多停 2 拍以上是「明顯」，只多停 1 拍是「輕微」（ADR 0096）。畫面靜止時沒有幀，不算：間隔超過 400ms，或間隔裡主執行緒幾乎
 沒在跑（沒人要求畫新的一幀），是兩段動畫之間。手指按下後的第一幀是點下去的反應，
-也不算。間隔長多少才算卡由使用者定，這裡先把每一處多停一拍以上的都列出來。
+也不算。
 
 原因常在兩三幀之前：系統手上還有排隊的畫面時，主執行緒或繪製晚了一次換畫面還頂得住，
 排隊的用完，螢幕才多停（最多排三幀）。所以每一處列出晚到的這一幀（`Trace.frame_map`），
@@ -43,7 +43,7 @@ def times(begin, draw):
 
 
 print('觸控：', ', '.join(f"{t.ms(i.ts):.0f}ms {i.name.split('ACTION_')[1].split()[0]}" for i in inputs))
-issues = 0
+found = []
 for i in range(1, len(frames)):
     s, begin, draw = frames[i]
     prev_begin = frames[i - 1][1]
@@ -68,11 +68,16 @@ for i in range(1, len(frames)):
          where utid={t.main} and ts < {s.at} and ts+dur > {lo}""")[0].d or 0
         if busy / 1e6 < (s.at - lo) / 1e6 * 0.3:
             continue
-    issues += 1
     notes = [f"{o.name[:70]} {o.dur/1e6:.1f}ms" for o in other if back <= o.ts < hi]
     ui = max((b.dur for b in begins if back <= b.ts < hi), default=0) / 1e6
     ra = max((d.dur for d in draws if back <= d.ts < hi), default=0) / 1e6
     touch = [f"{x.name.split('ACTION_')[1].split()[0]}@{t.ms(x.ts):.0f}" for x in inputs if lo - 50e6 <= x.ts < hi]
-    print(f"{t.ms(s.at):8.0f}ms 多停 {round(gap / BEAT_MS) - 1} 拍  間隔 {gap:5.1f}  "
-          f"這幀 {times(begin, draw)}  前三幀最久 主 {ui:4.1f} 繪 {ra:4.1f}  {' '.join(touch)}  {'; '.join(notes)}")
-print(f'共 {issues} 處；換上螢幕 {len(frames)} 幀，主執行緒 {len(begins)} 幀')
+    extra = round(gap / BEAT_MS) - 1
+    found.append((extra, f"{t.ms(s.at):8.0f}ms 多停 {extra} 拍  間隔 {gap:5.1f}  "
+                  f"這幀 {times(begin, draw)}  前三幀最久 主 {ui:4.1f} 繪 {ra:4.1f}  {' '.join(touch)}  {'; '.join(notes)}"))
+for title, pick in (('明顯（多停 2 拍以上）', lambda n: n >= 2), ('輕微（多停 1 拍）', lambda n: n == 1)):
+    rows = [line for n, line in found if pick(n)]
+    print(f'{title}：{len(rows)} 處')
+    for line in rows:
+        print(line)
+print(f'換上螢幕 {len(frames)} 幀，主執行緒 {len(begins)} 幀')
