@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# 把模擬器限速成一支約比使用者的手機慢一倍的手機（ADR 0096，docs/agents/emulator.md「找卡頓」）：
+# 模擬器的 4 個處理器釘在 cpu 4-7（四個實體核），這四核鎖在最低頻率，同一實體核的另一半
+# （cpu 12-15）各跑一個空轉迴圈分走一半。要 sudo；只在家裡的 Linux 筆電（AMD，amd-pstate）用過。
+#
+# 用法：tool/phone_trace/emulator_throttle.sh on｜off
+set -e
+state="${TMPDIR:-/tmp}/night-reader-throttle"
+pid=$(pgrep -f qemu-system-x86_64 | head -1)
+cpus="4 5 6 7 12 13 14 15"
+if [ "$1" = on ]; then
+  [ -n "$pid" ] || { echo '模擬器沒在跑'; exit 1; }
+  mkdir -p "$state"
+  [ -f "$state/cpufreq" ] || for c in $cpus; do d=/sys/devices/system/cpu/cpu$c/cpufreq
+    echo "$c $(cat $d/scaling_min_freq) $(cat $d/scaling_max_freq) $(cat $d/energy_performance_preference)"
+  done > "$state/cpufreq"
+  for c in $cpus; do d=/sys/devices/system/cpu/cpu$c/cpufreq
+    echo performance | sudo tee $d/energy_performance_preference >/dev/null
+    low=600000  # 這台實際停在約 1.2GHz（amd-pstate 的最低線性頻率），校正時就是這樣
+    echo "$low" | sudo tee $d/scaling_min_freq >/dev/null; echo "$low" | sudo tee $d/scaling_max_freq >/dev/null
+  done
+  taskset -a -cp 4-7 "$pid" >/dev/null
+  if [ ! -f "$state/burn" ]; then
+    for c in 12 13 14 15; do taskset -c $c sh -c 'while :; do :; done' & echo $! >> "$state/burn"; done
+  fi
+  echo "限速中：cpu4 $(cat /sys/devices/system/cpu/cpu4/cpufreq/scaling_cur_freq) kHz"
+elif [ "$1" = off ]; then
+  [ -f "$state/burn" ] && { kill $(cat "$state/burn") 2>/dev/null || true; rm "$state/burn"; }
+  if [ -f "$state/cpufreq" ]; then
+    while read c mn mx epp; do d=/sys/devices/system/cpu/cpu$c/cpufreq
+      echo "$mx" | sudo tee $d/scaling_max_freq >/dev/null; echo "$mn" | sudo tee $d/scaling_min_freq >/dev/null
+      echo "$epp" | sudo tee $d/energy_performance_preference >/dev/null
+    done < "$state/cpufreq"; rm "$state/cpufreq"
+  fi
+  [ -n "$pid" ] && taskset -a -cp 0-15 "$pid" >/dev/null
+  echo 已還原
+else
+  echo '用法：emulator_throttle.sh on｜off'; exit 1
+fi

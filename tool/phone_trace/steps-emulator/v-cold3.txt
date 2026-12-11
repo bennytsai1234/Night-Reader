@@ -1,6 +1,0 @@
-am force-stop PKG
-sleep 1
-am start -n PKG/com.inkpage.reader.MainActivity
-sleep 3
-input tap 540 401
-sleep 6

@@ -1,15 +1,16 @@
 # 模擬器
 
-有 Android 模擬器的電腦上（公司電腦沒裝），agent 自己開、自己用，不必等使用者帶手機。用在兩種情況（發測試版前的基本功能檢查改在 GitHub 的模擬器上跑，`docs/agents/release.md`）：
+有 Android 模擬器的電腦上（公司電腦沒裝），agent 自己開、自己用，不必等使用者帶手機。用在三種情況（發測試版前的基本功能檢查改在 GitHub 的模擬器上跑，`docs/agents/release.md`）：
 
 - **給使用者看小調整**：用開發模式跑分支，改了就熱重載（下面「開發模式」）。
 - **只有正式版才出錯**：測試全過、手機上卻壞了，在模擬器上裝那版 APK 重現、讀崩潰日誌。元件測試都在一幀之中建畫面，碰不到正式版開 App 時第一幀之前的那一刻；一開 App 整個畫面「這部分無法顯示」就是這樣查到的。
+- **找卡頓**：限速成一支比使用者的手機慢的手機（ADR 0096），下面「找卡頓」。
 
 ## 開機與關機
 
 - AVD 是 `pixel_9`（Android 16、x86_64，能跑 `arm64-v8a` 的 APK；螢幕 120Hz、記憶體 4 GB、用顯示卡畫）。`medium_phone` 沒有螢幕圓角與挖孔的設定，T3 裝置面板的外框會切掉狀態列的時間與圖示，不用它。
 - 用顯示卡開：T3 的 `device_open` 自己開機時帶 `-gpu auto`，沒有視窗時會選到 SwiftShader（處理器模擬顯示卡，畫面很頓）。所以先在背景自己開 `C:/Android/Sdk/emulator/emulator -avd pixel_9 -no-audio -no-window -no-metrics -gpu host -no-boot-anim -port 5554`，`adb -s emulator-5554 shell dumpsys SurfaceFlinger | grep ^GLES` 看到 NVIDIA 才對；開好再 `device_list`，用 `device_open` 接上序號 `emulator-5554`，使用者在裝置面板看得到。點畫面、截圖用它給的 `agent-device` 指令；不在 T3 時用下面的 `adb` 做法。面板的圓角外框是 T3 畫的，不是機型。
-- 家裡的 Linux 筆電：SDK 在 `~/Android/Sdk`，同一行指令改用 `~/Android/Sdk/emulator/emulator`，`GLES` 看到 AMD Radeon 才對。
+- 家裡的 Linux 筆電：SDK 在 `~/Android/Sdk`，同一行指令改用 `~/Android/Sdk/emulator/emulator`，`GLES` 看到 AMD Radeon 才對。agent 的 shell 沒有 `DISPLAY`，不帶的話報「Failed to get EGL display」、退回處理器畫：前面加 `DISPLAY=:0 XAUTHORITY=$(ls /run/user/1000/.mutter-Xwaylandauth.*)`。
 - 電腦上常有別的模擬器在跑，那些不是你的。開機前後各看一次 `adb devices`，新出現的那個序號才是你開的；之後每個指令都加 `adb -s <序號>`。等 `adb -s <序號> shell getprop sys.boot_completed` 回 `1` 才算開好。
 - 用完 `adb -s <序號> emu kill`。
 
@@ -33,3 +34,16 @@
 - 用 Monitor 看 log 裡的 `Flutter run key commands|Reloaded|Error|FAILURE|Exception|Lost connection`，出現 `Flutter run key commands` 就是裝好了。
 - 改完程式 `echo r >> <指令檔>` 熱重載（約 1 秒，log 出現 `Reloaded`）；改到 `initState`、常數或啟動流程時送 `R` 熱重啟。用完送 `q` 結束，再關模擬器。
 - 開發模式比正式版慢很多，模擬器又不走 Vulkan：只看版面、文字與圖示；動畫與效能照 `AGENTS.md`「驗證」量。
+
+## 找卡頓
+
+照 ADR 0096 在模擬器上找主執行緒造成的卡一下。只在家裡的 Linux 筆電做過（AMD Ryzen 7 7840HS）。
+
+- **裝 profile 建置、不經轉譯**：`flutter build apk --profile --target-platform android-x64`，裝成 `com.inkpage.reader.debug`，不動另一個套件的資料。手機的 ARM 版在模擬器上要轉譯，慢的地方和手機不同。
+- **120Hz**：AVD 的 `config.ini` 要 `hw.lcd.vsync=120`，`dumpsys display` 看到 `fps=120` 才對。
+- **資料**：書架放幾本本地書（Project Gutenberg 的中文古典小說 TXT，`adb push` 到 Download 再從「加入本地書籍」多選）與幾本網路書，書源匯入主資料夾 `.local/ai-repair/export_589_sources.json`（使用者手機上的書源）。書架第一本是閱讀器場景要開的書；錄之前先讀它一次讓它排第一。
+- **限速**：`tool/phone_trace/emulator_throttle.sh on`，錄完 `off`。校正：書籍詳情點「目錄」捲到目錄那段，不限速時主執行緒每幀中位數 3.9ms，和使用者手機的 3～4ms 一樣；限速後 7.1ms，約慢一倍。只降頻率不夠（這台最低停在約 1.2GHz，只慢 1.5 倍），所以同一實體核的另一半跑空轉迴圈分走一半。不用 cgroup 的配額：它整段整段停住處理器，會造出 App 本身沒有的卡一下。錄的時候這台電腦不建置、不跑測試。
+- **錄與合併**：`ANDROID_SERIAL`、`NR_PACKAGE=com.inkpage.reader.debug`、`PY`（裝了 perfetto 的 python）、`OUT` 設好，停在書架，`tool/phone_trace/emulator_round.sh 輪次` 跑一輪（場景與座標在 `steps-emulator/`，1080×2424），跑三輪後 `emu_report.py $OUT` 合併：同一刻至少兩輪、對得到主執行緒超過一拍的才算。
+- **模擬器的雜訊**：換上螢幕的間隔會在 12～15ms 晃（主執行緒、繪製都閒著），`hitches.py` 會列成輕微，`emu_report.py` 因為對不到主執行緒而濾掉。限速後繪製也變慢（模擬器的繪製在處理器上轉送給電腦的顯示卡），只對得到繪製的不修，留到手機上看。
+- **系統不記 `latched buffer`**：模擬器的系統畫面合成不記這一項，`trace_common.py` 改用待收畫面數（`BufferTX`）每次減少的時刻當收下的時刻。
+

@@ -1,6 +1,4 @@
 input tap 954 2256
 sleep 1.8
 input keyevent BACK
-sleep 1.0
-input keyevent BACK
 sleep 1.5

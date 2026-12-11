@@ -3,7 +3,7 @@
 # 開始前停在書架、書架第一本是要讀的書；每個場景存成 $OUT/scene-名稱-輪次.pftrace。
 #
 # 用法：tool/phone_trace/emulator_round.sh 輪次 [場景…]（不給場景就全錄）
-# 要先設好 ANDROID_SERIAL、NR_PACKAGE、PY、OUT（見 scene.sh）。
+# 要先設好 ANDROID_SERIAL、NR_PACKAGE、PY、OUT（見 scene.sh）；NR_STEPS 換步驟檔資料夾。
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 round="$1"; shift
@@ -12,11 +12,11 @@ scene() {
   local name="$1" dur="$2"
   if [ "$want" != "  " ] && [[ "$want" != *" $name "* ]]; then return; fi
   echo "[$(date +%H:%M:%S)] 第 $round 輪 $name"
-  "$here/scene.sh" "$name-$round" "$here/steps-emulator/$name.txt" "$dur" 2>&1 | grep -E '^(明顯|輕微)'
+  "$here/scene.sh" "$name-$round" "${NR_STEPS:-$here/steps-emulator}/$name.txt" "$dur" 2>&1 | grep -E '^(明顯|輕微)'
 }
 move() { adb shell "$1" < /dev/null; sleep "${2:-1.5}"; }
 
-scene v-cold3 14000
+scene v-cold8 14000
 scene r-menu 8000
 scene r-toc 8000
 scene r-layout 8000
@@ -36,6 +36,4 @@ scene m-sources 8000
 scene m-sources-scroll 12000
 move 'input tap 184 2256'
 scene v-tabs 14000
-move 'input keyevent BACK' 2
-scene v-cold8 14000
 move 'input keyevent BACK' 2

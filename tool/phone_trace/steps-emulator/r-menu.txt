@@ -2,5 +2,3 @@ input tap 540 1212
 sleep 1.2
 input tap 540 1212
 sleep 1.2
-input tap 540 1212
-sleep 1.2

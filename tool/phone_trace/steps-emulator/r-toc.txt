@@ -4,3 +4,5 @@ input tap 162 2322
 sleep 1.6
 input keyevent BACK
 sleep 1.4
+input tap 540 1212
+sleep 1.2
