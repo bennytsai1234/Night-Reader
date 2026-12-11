@@ -1,4 +1,5 @@
 /// @docImport 'package:flutter/rendering.dart';
+/// @docImport 'sliver_skeleton_switcher.dart';
 library;
 
 import 'dart:math' as math;
@@ -150,15 +151,70 @@ class GroupedItemShape {
     final defaults = DefaultTextStyle.of(context);
     final scaler = MediaQuery.textScalerOf(context);
     final maxWidth = math.max(0.0, width);
+    final direction = Directionality.of(context);
+    final locale = Localizations.maybeLocaleOf(context);
+    final key = (
+      root,
+      maxWidth,
+      maxLines,
+      textAlign,
+      strutStyle,
+      fill,
+      ellipsized,
+      scaler,
+      direction,
+      defaults.textHeightBehavior,
+      locale,
+    );
+    return _ParagraphShapes.instance.get(key) ??
+        _ParagraphShapes.instance.put(
+          key,
+          _layoutParagraph(
+            root,
+            maxWidth: maxWidth,
+            maxLines: maxLines,
+            textAlign: textAlign,
+            strutStyle: strutStyle,
+            fill: fill,
+            ellipsized: ellipsized,
+            scaler: scaler,
+            direction: direction,
+            textHeightBehavior: defaults.textHeightBehavior,
+            locale: locale,
+          ),
+        );
+  }
+
+  /// 測試用：實際排過幾段字（沒有取用記住的樣子的次數）。只在 debug 計。
+  @visibleForTesting
+  static int debugParagraphLayouts = 0;
+
+  static GroupedItemShape _layoutParagraph(
+    TextSpan root, {
+    required double maxWidth,
+    required int? maxLines,
+    required TextAlign textAlign,
+    required StrutStyle? strutStyle,
+    required bool fill,
+    required bool ellipsized,
+    required TextScaler scaler,
+    required TextDirection direction,
+    required TextHeightBehavior? textHeightBehavior,
+    required Locale? locale,
+  }) {
+    assert(() {
+      debugParagraphLayouts++;
+      return true;
+    }());
     final painter =
         TextPainter(
           text: root,
           textAlign: textAlign,
           strutStyle: strutStyle,
           textScaler: scaler,
-          textDirection: Directionality.of(context),
-          textHeightBehavior: defaults.textHeightBehavior,
-          locale: Localizations.maybeLocaleOf(context),
+          textDirection: direction,
+          textHeightBehavior: textHeightBehavior,
+          locale: locale,
           maxLines: maxLines,
           ellipsis: maxLines == null ? null : '…',
         )..layout(
@@ -173,10 +229,12 @@ class GroupedItemShape {
     final shape = GroupedItemShape(
       painter.height,
       width: shownWidth,
-      marks: _lineMarks(
-        painter,
-        scaler.scale(root.style?.fontSize ?? 14),
-        maxWidth: dragged ? maxWidth : null,
+      marks: List.unmodifiable(
+        _lineMarks(
+          painter,
+          scaler.scale(root.style?.fontSize ?? 14),
+          maxWidth: dragged ? maxWidth : null,
+        ),
       ),
     );
     painter.dispose();
@@ -498,6 +556,34 @@ class GroupedListSkeleton extends StatelessWidget {
         return out;
       },
     );
+  }
+}
+
+/// 排過的字的樣子（[GroupedItemShape._paragraph]），照排的條件記住最近用過的
+/// 幾百段：同一段字在同一頁的骨架、佔位高度裡常排好幾次，資料到之前先排好
+/// （[SliverSkeletonSwitcher.prepare]）的那一次也在這裡等著被用。系統字型換了
+/// （裝好下載的字型）全部作廢。
+class _ParagraphShapes {
+  _ParagraphShapes._() {
+    PaintingBinding.instance.systemFonts.addListener(_shapes.clear);
+  }
+
+  static final _ParagraphShapes instance = _ParagraphShapes._();
+
+  static const int _capacity = 256;
+
+  final Map<Object, GroupedItemShape> _shapes = {};
+
+  GroupedItemShape? get(Object key) {
+    final shape = _shapes.remove(key);
+    if (shape != null) _shapes[key] = shape;
+    return shape;
+  }
+
+  GroupedItemShape put(Object key, GroupedItemShape shape) {
+    _shapes[key] = shape;
+    if (_shapes.length > _capacity) _shapes.remove(_shapes.keys.first);
+    return shape;
   }
 }
 

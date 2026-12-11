@@ -458,6 +458,8 @@ class _BookDetailPageState extends State<BookDetailPage>
             loaded: shape.loading ? null : provider,
           ),
           builder: (context) => _buildLoadedSlivers(context),
+          prepare: (context, width) =>
+              BookDetailSkeleton.prepare(context, provider, width),
         );
       },
     );

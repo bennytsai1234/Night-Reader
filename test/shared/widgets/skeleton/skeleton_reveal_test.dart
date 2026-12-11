@@ -258,6 +258,78 @@ void main() {
       await tester.pump();
     }
 
+    testWidgets('with prepare, the old skeleton stays until the work is done, '
+        'a few milliseconds of it per frame', (tester) async {
+      const reveal = SkeletonReveal(style: SkeletonRevealStyle.fade);
+      const units = 6;
+      var done = 0;
+      double? preparedWidth;
+      Widget prepared({required bool loading}) => MaterialApp(
+        theme: themeWith(AppStyle.paper, Brightness.light, [reveal]),
+        home: Scaffold(
+          body: CustomScrollView(
+            slivers: [
+              SliverSkeletonSwitcher(
+                loading: loading,
+                skeleton: SkeletonBox(
+                  key: Key(loading ? 'guessed' : 'known'),
+                  width: 80,
+                  height: 20,
+                ),
+                prepare: (_, width) sync* {
+                  preparedWidth = width;
+                  for (var i = 0; i < units; i++) {
+                    yield () {
+                      // 每件 2ms：每幀 3ms 的額度做得下兩件。
+                      final clock = Stopwatch()..start();
+                      while (clock.elapsedMicroseconds < 2000) {}
+                      done++;
+                    };
+                  }
+                },
+                builder: (_) => [const SliverToBoxAdapter(child: Text('內容'))],
+              ),
+            ],
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(prepared(loading: true));
+      await tester.pumpWidget(prepared(loading: false));
+      // 資料到的這一幀畫完就開始做。
+      final perFrame = <int>[done];
+      while (done < units) {
+        // 還沒做完：照舊畫原本的骨架，不變形、不建內容。
+        expect(find.byKey(const Key('guessed')), findsOneWidget);
+        expect(find.byKey(const Key('known')), findsNothing);
+        expect(find.text('內容'), findsNothing);
+        final before = done;
+        await tester.pump();
+        perFrame.add(done - before);
+      }
+      expect(preparedWidth, 800);
+      expect(perFrame.every((n) => n <= 2), isTrue, reason: '$perFrame');
+      expect(perFrame.length, greaterThanOrEqualTo(units ~/ 2));
+
+      // 做完之後才換上新骨架（最後一件剛好用完額度時多等一幀），再下一幀起
+      // 照常建內容、換場。
+      for (
+        var i = 0;
+        i < 2 && find.byKey(const Key('known')).evaluate().isEmpty;
+        i++
+      ) {
+        expect(find.byKey(const Key('guessed')), findsOneWidget);
+        await tester.pump();
+      }
+      expect(find.byKey(const Key('known')), findsOneWidget);
+      expect(find.byKey(const Key('guessed')), findsNothing);
+      expect(find.text('內容'), findsNothing);
+      await tester.pumpAndSettle();
+      expect(find.text('內容'), findsOneWidget);
+      expect(find.byKey(const Key('known')), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('the skeleton stays on top of the laid-out content, then '
         'fades into it', (tester) async {
       const reveal = SkeletonReveal(style: SkeletonRevealStyle.fade);
