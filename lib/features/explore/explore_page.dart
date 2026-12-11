@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -52,12 +54,29 @@ class _ExplorePageContent extends StatefulWidget {
 
 enum _SourceAction { edit, top, login, search, refresh, delete }
 
+typedef _ExploreKindWidthKey = ({
+  String label,
+  TextScaler textScaler,
+  TextStyle inheritedStyle,
+  Locale? locale,
+  TextDirection direction,
+  bool boldText,
+  double? lineHeightScale,
+  double? letterSpacing,
+  double? wordSpacing,
+});
+
 /// 分組選單裡「全部」的值；分組名稱都是字串，不會和它撞在一起。
 const Object _allGroups = Object();
 
 /// 類型鈕與它的選單上，每一類書源的圖示：漫畫、有聲同搜尋結果封面上的
 /// 類別記號，小說是文字頁。
 class _ExplorePageContentState extends State<_ExplorePageContent> {
+  static final _twoHanCharacters = RegExp(
+    r'^\p{Script=Han}{2}$',
+    unicode: true,
+  );
+
   final _scrollController = ScrollController();
 
   /// 沒有發現書源時用到：連一個書源都沒有時改成帶去匯入。
@@ -66,6 +85,8 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
       : Stream<bool>.value(true);
   final Map<String, GlobalKey> _itemKeys = <String, GlobalKey>{};
   final Map<String, GlobalKey> _kindsKeys = <String, GlobalKey>{};
+  final LinkedHashMap<_ExploreKindWidthKey, double> _kindWidthCache =
+      LinkedHashMap<_ExploreKindWidthKey, double>();
 
   /// 直接展開下一個書源時，上方被收合的書源；它這一幀立即收合，不播動畫。
   String? _snapCollapseUrl;
@@ -398,16 +419,31 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
     final kinds = provider.expandedKinds;
     final chrome = AppChrome.of(context);
     final error = Theme.of(context).colorScheme.error;
+    // 漢字的筆畫比文字行框中心低約 1/16 字級，依目前字級挪回中線。
+    final shortHanRise =
+        (MediaQuery.textScalerOf(context).scale(AppTextStyles.uiSm.fontSize!) /
+                16)
+            .clamp(0.0, GlassCapsule.verticalPadding);
 
     return LegadoExploreKindFlow(
       styles: kinds.map((kind) => kind.effectiveStyle).toList(),
+      minimumWidths: [
+        for (final kind in kinds)
+          if (kind.title.characters.length == 2)
+            _minimumKindCapsuleWidth(kind.title)
+          else
+            null,
+      ],
       children: kinds.map((kind) {
         final isError = kind.title.startsWith('ERROR:');
         final hasUrl = kind.url != null && kind.url!.isNotEmpty;
         return GlassCapsule(
           label: isError ? '分類載入失敗' : kind.title,
           translate: isError,
-          maxLines: 2,
+          maxLines: kind.title.characters.length == 2 ? 1 : 2,
+          contentRise: _twoHanCharacters.hasMatch(kind.title)
+              ? shortHanRise
+              : 0,
           blur: false,
           tint: chrome.groupedBackground,
           foregroundColor: isError ? error : null,
@@ -419,6 +455,32 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
         );
       }).toList(),
     );
+  }
+
+  double _minimumKindCapsuleWidth(String label) {
+    final key = (
+      label: label,
+      textScaler: MediaQuery.textScalerOf(context),
+      inheritedStyle: DefaultTextStyle.of(context).style,
+      locale: Localizations.maybeLocaleOf(context),
+      direction: Directionality.of(context),
+      boldText: MediaQuery.boldTextOf(context),
+      lineHeightScale: MediaQuery.maybeLineHeightScaleFactorOverrideOf(context),
+      letterSpacing: MediaQuery.maybeLetterSpacingOverrideOf(context),
+      wordSpacing: MediaQuery.maybeWordSpacingOverrideOf(context),
+    );
+    final cachedWidth = _kindWidthCache.remove(key);
+    if (cachedWidth != null) {
+      _kindWidthCache[key] = cachedWidth;
+      return cachedWidth;
+    }
+
+    final width = GlassCapsule.preferredLabelWidth(context, label);
+    _kindWidthCache[key] = width;
+    if (_kindWidthCache.length > 128) {
+      _kindWidthCache.remove(_kindWidthCache.keys.first);
+    }
+    return width;
   }
 
   void _showKindError(BuildContext context, ExploreKind kind) {

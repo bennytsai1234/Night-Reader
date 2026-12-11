@@ -17,6 +17,7 @@ import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/context_ext.dart';
 import '../skeleton/launch_entrance.dart';
+import '../skeleton/skeleton_text.dart';
 
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
@@ -742,6 +743,7 @@ class GlassCapsule extends StatelessWidget {
     this.blur = true,
     this.tint,
     this.maxLines = 1,
+    this.contentRise = 0,
     this.tooltip,
     this.count,
     this.translate = true,
@@ -749,8 +751,44 @@ class GlassCapsule extends StatelessWidget {
 
   static const double height = 34.0;
 
+  /// 膠囊文字左右各留的空間。
+  static const double horizontalPadding = AppSpacing.md + 2;
+
   /// 膠囊上下的內距。
   static const double verticalPadding = AppSpacing.xs + 2;
+
+  /// 量出一般膠囊標籤在目前字型、粗體與系統字級下完整顯示所需的寬度，
+  /// 包含膠囊內距。發現分類用它保留短詞，不必另猜一套字型樣式。
+  static double preferredLabelWidth(
+    BuildContext context,
+    String label, {
+    bool selected = false,
+  }) {
+    final painter = TextPainter(
+      text: skeletonTextSpan(
+        context,
+        text: label,
+        style: _labelStyle(selected: selected),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      locale: Localizations.maybeLocaleOf(context),
+    );
+    try {
+      painter.layout();
+      // RenderParagraph can otherwise wrap at the exact floating point edge
+      // returned by TextPainter (for example 39.0 measured vs. 39.5 laid out).
+      return painter.width + horizontalPadding * 2 + 1;
+    } finally {
+      painter.dispose();
+    }
+  }
+
+  static TextStyle _labelStyle({required bool selected, Color? color}) =>
+      AppTextStyles.uiSm.copyWith(
+        color: color,
+        fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+      );
 
   /// 選取中的淡主色底。字也是主色，主色比例壓低才維持 4.5:1 的文字對比。
   /// [opacity] 是底色的不透明度：有模糊時略透，沒有模糊時完全不透明。
@@ -775,6 +813,9 @@ class GlassCapsule extends StatelessWidget {
   /// 覆寫未選取時的底色（例如放在卡片上時改用分組底色，與卡片區隔）。
   final Color? tint;
   final int maxLines;
+
+  /// 文字筆畫向下偏時，讓內容上移，膠囊高度照舊。
+  final double contentRise;
   final String? tooltip;
 
   /// 標籤後方的小字數量（例如分組內的書源數）。
@@ -792,10 +833,7 @@ class GlassCapsule extends StatelessWidget {
       foregroundColor ?? (selected ? scheme.primary : scheme.onSurface),
       enabled: enabled,
     );
-    final style = AppTextStyles.uiSm.copyWith(
-      color: color,
-      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-    );
+    final style = _labelStyle(color: color, selected: selected);
 
     Widget capsule = ConstrainedBox(
       constraints: const BoxConstraints(minHeight: height),
@@ -814,10 +852,17 @@ class GlassCapsule extends StatelessWidget {
               )
             : tint,
         child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md + 2,
-            vertical: verticalPadding,
-          ),
+          padding: contentRise == 0
+              ? const EdgeInsets.symmetric(
+                  horizontal: horizontalPadding,
+                  vertical: verticalPadding,
+                )
+              : EdgeInsets.fromLTRB(
+                  horizontalPadding,
+                  verticalPadding - contentRise,
+                  horizontalPadding,
+                  verticalPadding + contentRise,
+                ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
