@@ -1,0 +1,4 @@
+input tap 540 467
+sleep 1.8
+input keyevent BACK
+sleep 1.6
