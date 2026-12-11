@@ -13,8 +13,6 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../support/screenshot.dart';
-
 class _ExploreSourceDao extends Fake implements BookSourceDao {
   @override
   Stream<List<BookSource>> watchDiscoveryPart() => Stream.value([
@@ -27,8 +25,6 @@ class _ExploreSourceDao extends Fake implements BookSourceDao {
 }
 
 void main() {
-  setUpAll(loadScreenshotFonts);
-
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     getIt.registerSingleton<SharedPreferences>(
@@ -52,7 +48,9 @@ void main() {
     WidgetTester tester, {
     required double textScale,
   }) async {
-    setUpScreenshot(tester, size: const Size(384, 844), devicePixelRatio: 1);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(384, 844);
+    addTearDown(tester.view.reset);
     final provider = ExploreProvider(
       sourceDao: _ExploreSourceDao(),
       kindsLoader: (_, {source}) async => kinds,
