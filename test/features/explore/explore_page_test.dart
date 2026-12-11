@@ -176,20 +176,23 @@ void main() {
       const ExploreKind(title: '分類甲', url: 'https://k.example'),
     ]);
     await tester.pump();
-    final chip = find.text('分類甲');
-    expect(chip, findsOneWidget);
+    final flow = find.byType(LazyLegadoExploreKindFlow);
     final reveal = find
-        .ancestor(of: chip, matching: find.byType(SizeTransition))
+        .ancestor(of: flow, matching: find.byType(SizeTransition))
         .first;
     final firstFrameProgress = tester
         .widget<SizeTransition>(reveal)
         .sizeFactor
         .value;
     expect(firstFrameProgress, 0);
+    expect(find.text('分類甲'), findsNothing);
 
-    // 第一個動畫 tick 建立起始時間；接著才量真正前進的進度。
+    // 第一個動畫 tick 仍是零高度，分類元件要到正高度幀才建立。
     await tester.pump();
+    expect(find.text('分類甲'), findsNothing);
     await tester.pump(const Duration(milliseconds: 80));
+    final chip = find.text('分類甲');
+    expect(chip, findsOneWidget);
     final startedProgress = tester
         .widget<SizeTransition>(reveal)
         .sizeFactor
@@ -466,9 +469,12 @@ void main() {
 
     await tester.tap(find.text('書源甲'));
     await tester.pump();
+    expect(builtCategoryIndices(), isEmpty);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
     final builtInFirstFrame = builtCategoryIndices().length;
     expect(builtInFirstFrame, greaterThan(0));
-    expect(builtInFirstFrame, lessThan(30));
+    expect(builtInFirstFrame, lessThan(60));
     expect(find.text('分類0'), findsOneWidget);
     await tester.pumpAndSettle();
 
@@ -477,12 +483,159 @@ void main() {
     expect(builtBeforeScroll.length, lessThan(500));
     expect(find.text('分類499'), findsNothing);
 
+    Set<int> visibleCategoryIndices() {
+      final viewport = tester.getRect(find.byType(ListView));
+      return {
+        for (final index in builtCategoryIndices())
+          if (tester.getRect(find.text('分類$index')).overlaps(viewport)) index,
+      };
+    }
+
+    final visibleBeforeFling = visibleCategoryIndices();
     await tester.fling(find.byType(ListView), const Offset(0, -900), 8000);
+    await tester.pump();
+    final visibleOnFirstFlingFrame = visibleCategoryIndices();
+    expect(visibleOnFirstFlingFrame, isNotEmpty);
+    expect(visibleOnFirstFlingFrame.difference(visibleBeforeFling), isNotEmpty);
     await tester.pumpAndSettle();
     final builtAfterScroll = builtCategoryIndices();
     expect(builtAfterScroll.difference(builtBeforeScroll), isNotEmpty);
     expect(builtAfterScroll.length, lessThan(500));
     expect(find.text('分類499'), findsNothing);
+  });
+
+  testWidgets('first reveal builds rows with its visible height', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(390, 844);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const labels = [
+      '全 部',
+      '男点击',
+      '女点击',
+      '收藏榜',
+      '推荐榜',
+      '玄幻奇幻',
+      '武侠仙侠',
+      '都市生活',
+      '历史军事',
+      '网游竞技',
+      '科幻未来',
+      '恐怖悬疑',
+      '二次元',
+      '古代言情',
+      '现代言情',
+      '幻想奇缘',
+      '浪漫青春',
+      '网络情缘',
+      '科幻空间',
+      '鬼怪灵异',
+      'N次元',
+      '言情美女',
+      '其他类型',
+    ];
+    final provider = ExploreProvider(
+      sourceDao: _FakeSourceDao([
+        BookSource(
+          bookSourceUrl: 'https://s.example',
+          bookSourceName: '書源甲',
+          exploreUrl: 'https://s.example/explore',
+        ),
+      ]),
+      kindsLoader: (_, {source}) async => [
+        for (final label in labels)
+          ExploreKind(title: label, url: 'https://k.example/$label'),
+      ],
+    );
+    addTearDown(provider.dispose);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ExploreProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const ExplorePage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    int builtCount() =>
+        tester.widgetList<GlassCapsule>(find.byType(GlassCapsule)).length;
+
+    await tester.tap(find.text('書源甲'));
+    await tester.pump();
+    final flow = find.byType(LazyLegadoExploreKindFlow);
+    final reveal = find
+        .ancestor(of: flow, matching: find.byType(SizeTransition))
+        .first;
+    expect(tester.getSize(reveal).height, 0);
+    expect(builtCount(), 0);
+
+    await tester.pump();
+    expect(tester.getSize(reveal).height, 0);
+    expect(builtCount(), 0);
+
+    final frames = <String>[];
+    final samples = <({double height, int count, double factor})>[];
+    double? firstVisibleExtent;
+    var firstVisibleCount = 0;
+    var previousHeight = 0.0;
+    for (var frame = 0; frame < 20; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final height = tester.getSize(reveal).height;
+      final count = builtCount();
+      final factor = tester.widget<SizeTransition>(reveal).sizeFactor.value;
+      frames.add(
+        'frame=$frame height=${height.toStringAsFixed(2)} '
+        'factor=${factor.toStringAsFixed(3)} built=$count',
+      );
+      samples.add((height: height, count: count, factor: factor));
+      if (height <= 0.1) {
+        expect(count, 0, reason: frames.join('\n'));
+        continue;
+      }
+      expect(height, greaterThanOrEqualTo(previousHeight - 0.1));
+      previousHeight = height;
+      firstVisibleExtent ??= tester.getSize(flow).height;
+      if (firstVisibleCount == 0) firstVisibleCount = count;
+      expect(count, greaterThan(0), reason: frames.join('\n'));
+      if (factor < 1) {
+        expect(
+          tester.getSize(flow).height,
+          closeTo(firstVisibleExtent, 0.5),
+          reason: frames.join('\n'),
+        );
+      }
+    }
+    await tester.pumpAndSettle();
+    expect(firstVisibleCount, greaterThan(0), reason: frames.join('\n'));
+    expect(firstVisibleCount, lessThan(10), reason: frames.join('\n'));
+    expect(builtCount(), 23, reason: frames.join('\n'));
+
+    final flowTop = tester.getTopLeft(flow).dy;
+    final rowTops = [
+      for (final label in labels)
+        tester
+                .getTopLeft(
+                  find
+                      .ancestor(
+                        of: find.text(label),
+                        matching: find.byType(GlassCapsule),
+                      )
+                      .first,
+                )
+                .dy -
+            flowTop,
+    ];
+    for (final sample in samples) {
+      final expectedBuilt = rowTops.where((top) => top < sample.height).length;
+      expect(sample.count, expectedBuilt, reason: frames.join('\n'));
+    }
   });
 
   testWidgets('lazy category rows keep the measured Legado line breaks', (
@@ -589,6 +742,17 @@ void main() {
 
     final baseline = await categoryLayout(lazy: false);
     final lazy = await categoryLayout(lazy: true);
+    final baselineRows = <int>[];
+    var previousRowTop = double.negativeInfinity;
+    for (final top in baseline.positions) {
+      if ((top - previousRowTop).abs() > 0.5) {
+        baselineRows.add(1);
+        previousRowTop = top;
+      } else {
+        baselineRows[baselineRows.length - 1]++;
+      }
+    }
+    expect(baselineRows, [5, 4, 4, 4, 4, 2]);
     expect(baseline.positions.take(5), everyElement(0));
     expect(baseline.positions[5], greaterThan(0));
     expect(lazy.height, closeTo(baseline.height, 0.5));

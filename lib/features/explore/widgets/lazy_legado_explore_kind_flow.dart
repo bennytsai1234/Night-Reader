@@ -26,6 +26,8 @@ class LazyLegadoExploreKindFlow extends StatefulWidget {
     super.key,
     required this.kinds,
     required this.scrollController,
+    this.revealProgress,
+    this.trailingRevealExtent = 0,
     required this.tint,
     required this.errorColor,
     required this.measureLabelWidth,
@@ -35,6 +37,8 @@ class LazyLegadoExploreKindFlow extends StatefulWidget {
 
   final List<ExploreKind> kinds;
   final ScrollController scrollController;
+  final Animation<double>? revealProgress;
+  final double trailingRevealExtent;
   final Color tint;
   final Color errorColor;
   final double Function(String label) measureLabelWidth;
@@ -66,7 +70,8 @@ class _KindMeasure {
 class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
   static const double _horizontalSpacing = 8;
   static const double _verticalSpacing = 8;
-  static const double _rowCacheExtent = GlassCapsule.height * 2;
+  static const double _geometryCacheExtent = GlassCapsule.height * 3;
+  static const double _widgetCacheExtent = GlassCapsule.height;
   static const int _maximumRowsPerFrame = 2;
 
   final GlobalKey _flowKey = GlobalKey();
@@ -77,21 +82,28 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
   int _windowStart = 0;
   int _windowEnd = 0;
   _KindLayoutSignature? _signature;
+  Animation<double>? _listenedRevealProgress;
+  double? _frozenRevealExtent;
   bool _checkScheduled = false;
   bool _heightCheckScheduled = false;
 
   @override
   void initState() {
     super.initState();
-    widget.scrollController.addListener(_scheduleMoreRowsCheck);
+    widget.scrollController.addListener(_onScroll);
+    _listenToRevealProgress(widget.revealProgress);
   }
 
   @override
   void didUpdateWidget(LazyLegadoExploreKindFlow oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.scrollController, widget.scrollController)) {
-      oldWidget.scrollController.removeListener(_scheduleMoreRowsCheck);
-      widget.scrollController.addListener(_scheduleMoreRowsCheck);
+      oldWidget.scrollController.removeListener(_onScroll);
+      widget.scrollController.addListener(_onScroll);
+    }
+    if (!identical(oldWidget.revealProgress, widget.revealProgress)) {
+      _listenToRevealProgress(widget.revealProgress);
+      _frozenRevealExtent = null;
     }
     if (!identical(oldWidget.kinds, widget.kinds)) {
       _resetRows();
@@ -103,8 +115,15 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
 
   @override
   void dispose() {
-    widget.scrollController.removeListener(_scheduleMoreRowsCheck);
+    widget.scrollController.removeListener(_onScroll);
+    _listenedRevealProgress?.removeListener(_onRevealProgressChanged);
     super.dispose();
+  }
+
+  void _listenToRevealProgress(Animation<double>? progress) {
+    _listenedRevealProgress?.removeListener(_onRevealProgressChanged);
+    _listenedRevealProgress = progress;
+    _listenedRevealProgress?.addListener(_onRevealProgressChanged);
   }
 
   void _resetRows() {
@@ -115,6 +134,7 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
     _windowStart = 0;
     _windowEnd = 0;
     _signature = null;
+    _frozenRevealExtent = null;
   }
 
   @override
@@ -134,30 +154,17 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
 
         final createdFirstRow = _rows.isEmpty && widget.kinds.isNotEmpty;
         if (createdFirstRow) {
-          // 先完成一列，讓第一個動畫幀有實際分類可露出；後續列依頁面
-          // 可見範圍準備，零高度時不先排版整批分類。
+          // 先排第一列的幾何資料；零高度時不建立膠囊，第一個正高度幀
+          // 再建立真正會露出的列。
           _appendRows(width, 1);
         }
 
         final viewportRange = _visibleRange(context);
-        if (!createdFirstRow) {
-          _ensureRowsThrough(
-            width,
-            math.max(
-              0,
-              math.max(viewportRange.start, viewportRange.end) +
-                  _rowCacheExtent,
-            ),
-          );
-        } else {
-          _scheduleMoreRowsCheck();
-        }
-        _updateWindow(viewportRange);
+        _ensureGeometryForViewport(context, width, viewportRange);
+        final extentHeight = _extentHeightForReveal;
+        _updateWindow(_widgetRange(viewportRange, extentHeight));
         _scheduleRowsHeightCheck();
 
-        final extentHeight = math
-            .max(_knownHeight, _estimatedHeight)
-            .toDouble();
         final beforeHeight =
             _heightThrough(_windowStart) +
             (_windowStart == 0 || _windowStart == _rows.length
@@ -334,6 +341,98 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
     }
   }
 
+  void _onScroll() {
+    if (!mounted) return;
+    final width = _signature?.width;
+    if (width != null) {
+      final viewportRange = _visibleRange(context);
+      final extentHeight = _extentHeightForReveal;
+      final widgetRange = _widgetRange(viewportRange, extentHeight);
+      final window = _windowFor(widgetRange);
+      final needsGeometry =
+          _nextKind < widget.kinds.length &&
+          _knownHeight < _geometryTarget(viewportRange);
+      if (window.start != _windowStart ||
+          window.end != _windowEnd ||
+          needsGeometry) {
+        setState(() {
+          _ensureGeometryForViewport(context, width, viewportRange);
+          _updateWindow(_widgetRange(viewportRange, _extentHeightForReveal));
+        });
+      }
+    }
+    _scheduleMoreRowsCheck();
+  }
+
+  void _onRevealProgressChanged() {
+    if (!mounted) return;
+    final progress = widget.revealProgress;
+    if (progress != null && progress.value >= 1) {
+      _frozenRevealExtent = null;
+    }
+    final viewportRange = _visibleRange(context);
+    final widgetRange = _widgetRange(viewportRange, _extentHeightForReveal);
+    final window = _windowFor(widgetRange);
+    if (window.start != _windowStart || window.end != _windowEnd) {
+      setState(() => _updateWindow(widgetRange));
+    }
+    _scheduleMoreRowsCheck();
+  }
+
+  double get _extentHeightForReveal {
+    final calculated = math.max(_knownHeight, _estimatedHeight).toDouble();
+    final progress = widget.revealProgress;
+    if (progress == null || progress.value >= 1) return calculated;
+    if (progress.value > 0) return _frozenRevealExtent ??= calculated;
+    return _frozenRevealExtent ?? calculated;
+  }
+
+  double get _revealedContentEnd {
+    final extent = _extentHeightForReveal;
+    final progress = widget.revealProgress;
+    if (progress == null) return extent;
+    final visibleHeight =
+        progress.value * (extent + widget.trailingRevealExtent);
+    return visibleHeight.clamp(0, extent).toDouble();
+  }
+
+  ({double start, double end}) _widgetRange(
+    ({double start, double end}) viewportRange,
+    double extentHeight,
+  ) {
+    final progress = widget.revealProgress;
+    if (progress == null || progress.value >= 1) {
+      return (
+        start: math.max(0, viewportRange.start - _widgetCacheExtent).toDouble(),
+        end: math
+            .min(extentHeight, viewportRange.end + _widgetCacheExtent)
+            .toDouble(),
+      );
+    }
+
+    final start = math.max(0, viewportRange.start).toDouble();
+    final end = math
+        .min(extentHeight, math.min(viewportRange.end, _revealedContentEnd))
+        .toDouble();
+    return (start: start, end: math.max(start, end).toDouble());
+  }
+
+  double _geometryTarget(({double start, double end}) viewportRange) {
+    final progress = widget.revealProgress;
+    final visibleEnd = progress == null || progress.value >= 1
+        ? viewportRange.end
+        : math.min(viewportRange.end, _revealedContentEnd);
+    return math.max(0, visibleEnd + _geometryCacheExtent).toDouble();
+  }
+
+  void _ensureGeometryForViewport(
+    BuildContext context,
+    double width,
+    ({double start, double end}) viewportRange,
+  ) {
+    _ensureRowsThrough(width, _geometryTarget(viewportRange));
+  }
+
   ({double start, double end}) _visibleRange(BuildContext context) {
     if (!widget.scrollController.hasClients) {
       return (start: 0, end: MediaQuery.sizeOf(context).height);
@@ -353,7 +452,7 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
     final localStart = position.pixels - flowTop;
     final localEnd = localStart + position.viewportDimension;
     return (
-      start: math.max(0, localStart - _rowCacheExtent).toDouble(),
+      start: math.max(0, localStart).toDouble(),
       end: math.max(0, localEnd).toDouble(),
     );
   }
@@ -382,6 +481,9 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
   }
 
   ({int start, int end}) _windowFor(({double start, double end}) range) {
+    if (range.end <= range.start || _rows.isEmpty) {
+      return (start: 0, end: 0);
+    }
     final tops = <double>[];
     var nextTop = 0.0;
     for (final row in _rows) {
@@ -391,15 +493,12 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
 
     var start = 0;
     while (start < _rows.length &&
-        tops[start] + _rows[start].height < range.start) {
+        tops[start] + _rows[start].height <= range.start) {
       start++;
     }
     var end = start;
-    while (end < _rows.length && tops[end] <= range.end + _rowCacheExtent) {
+    while (end < _rows.length && tops[end] < range.end) {
       end++;
-    }
-    if (_rows.isNotEmpty && end == start) {
-      end = math.min(start + 1, _rows.length);
     }
     return (start: start, end: end);
   }
@@ -476,16 +575,17 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
       final before = _rows.length;
       final oldStart = _windowStart;
       final oldEnd = _windowEnd;
-      final targetOffset = math.max(range.start, range.end) + _rowCacheExtent;
+      final targetOffset = _geometryTarget(range);
       final needsRows =
           _nextKind < widget.kinds.length && _knownHeight < targetOffset;
-      final needsWindow = _windowWouldChange(range);
+      final widgetRange = _widgetRange(range, _extentHeightForReveal);
+      final needsWindow = _windowWouldChange(widgetRange);
       if (!needsRows && !needsWindow) {
         return;
       }
       setState(() {
         _ensureRowsThrough(width, targetOffset);
-        _updateWindow(range);
+        _updateWindow(_widgetRange(range, _extentHeightForReveal));
       });
       if (_rows.length == before &&
           oldStart == _windowStart &&

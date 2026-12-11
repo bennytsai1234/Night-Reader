@@ -67,6 +67,52 @@ typedef _ExploreKindWidthKey = ({
   double? wordSpacing,
 });
 
+typedef _ExplorePageSelection = ({
+  bool isLoadingSources,
+  String? sourceLoadError,
+  int? skeletonSourceCount,
+  List<BookSource> sources,
+  List<String> groups,
+  Map<String, int> groupCounts,
+  Map<BookSourceKind, int> kindCounts,
+  BookSourceKind kind,
+  int totalSourceCount,
+  int allGroupCount,
+  String searchQuery,
+  String? selectedGroup,
+});
+
+typedef _ExploreSourceSelection = ({
+  bool isExpanded,
+  bool isLoadingKinds,
+  List<ExploreKind> kinds,
+});
+
+bool _explorePageSelectionChanged(
+  _ExplorePageSelection previous,
+  _ExplorePageSelection next,
+) =>
+    previous.isLoadingSources != next.isLoadingSources ||
+    previous.sourceLoadError != next.sourceLoadError ||
+    previous.skeletonSourceCount != next.skeletonSourceCount ||
+    !identical(previous.sources, next.sources) ||
+    !identical(previous.groups, next.groups) ||
+    !identical(previous.groupCounts, next.groupCounts) ||
+    !identical(previous.kindCounts, next.kindCounts) ||
+    previous.kind != next.kind ||
+    previous.totalSourceCount != next.totalSourceCount ||
+    previous.allGroupCount != next.allGroupCount ||
+    previous.searchQuery != next.searchQuery ||
+    previous.selectedGroup != next.selectedGroup;
+
+bool _exploreSourceSelectionChanged(
+  _ExploreSourceSelection previous,
+  _ExploreSourceSelection next,
+) =>
+    previous.isExpanded != next.isExpanded ||
+    previous.isLoadingKinds != next.isLoadingKinds ||
+    !identical(previous.kinds, next.kinds);
+
 /// 分組選單裡「全部」的值；分組名稱都是字串，不會和它撞在一起。
 const Object _allGroups = Object();
 
@@ -167,30 +213,49 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
 
   @override
   Widget build(BuildContext context) {
-    final provider = context.watch<ExploreProvider>();
-    // 內距要從 Scaffold 內取得：延伸到頁首下方時 top 才包含頁首高度。
-    final body = Builder(
-      builder: (bodyContext) {
-        _bodyPadding = MediaQuery.paddingOf(bodyContext);
-        return SkeletonSwitcher(
-          loading: provider.isLoadingSources,
-          skeleton: ExploreSourceListSkeleton(
-            padding: _listPadding,
-            count: provider.skeletonSourceCount,
-            names: [
-              for (final source in provider.sources) source.bookSourceName,
-            ],
-          ),
-          builder: (_) => _buildSourceList(provider),
+    return Selector<ExploreProvider, _ExplorePageSelection>(
+      selector: (_, provider) => (
+        isLoadingSources: provider.isLoadingSources,
+        sourceLoadError: provider.sourceLoadError,
+        skeletonSourceCount: provider.skeletonSourceCount,
+        sources: provider.sources,
+        groups: provider.groups,
+        groupCounts: provider.groupCounts,
+        kindCounts: provider.kindCounts,
+        kind: provider.kind,
+        totalSourceCount: provider.totalSourceCount,
+        allGroupCount: provider.allGroupCount,
+        searchQuery: provider.searchQuery,
+        selectedGroup: provider.selectedGroup,
+      ),
+      shouldRebuild: _explorePageSelectionChanged,
+      builder: (context, selection, _) {
+        final provider = context.read<ExploreProvider>();
+        // 內距要從 Scaffold 內取得：延伸到頁首下方時 top 才包含頁首高度。
+        final body = Builder(
+          builder: (bodyContext) {
+            _bodyPadding = MediaQuery.paddingOf(bodyContext);
+            return SkeletonSwitcher(
+              loading: provider.isLoadingSources,
+              skeleton: ExploreSourceListSkeleton(
+                padding: _listPadding,
+                count: provider.skeletonSourceCount,
+                names: [
+                  for (final source in provider.sources) source.bookSourceName,
+                ],
+              ),
+              builder: (_) => _buildSourceList(provider),
+            );
+          },
+        );
+
+        return Scaffold(
+          extendBodyBehindAppBar: true,
+          backgroundColor: AppChrome.of(context).groupedBackground,
+          appBar: _buildHeader(provider),
+          body: body,
         );
       },
-    );
-
-    return Scaffold(
-      extendBodyBehindAppBar: true,
-      backgroundColor: AppChrome.of(context).groupedBackground,
-      appBar: _buildHeader(provider),
-      body: body,
     );
   }
 
@@ -382,13 +447,40 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
         controller: _scrollController,
         padding: _listPadding,
         itemCount: count,
+        findChildIndexCallback: (key) {
+          if (key is! ValueKey<String>) return null;
+          final index = provider.sources.indexWhere(
+            (source) => source.bookSourceUrl == key.value,
+          );
+          return index < 0 ? null : index;
+        },
         itemBuilder: (context, index) {
           final source = provider.sources[index];
-          final isExpanded = provider.expandedIndex == index;
           return GroupedSliceItem(
+            key: ValueKey(source.bookSourceUrl),
             index: index,
             count: count,
-            child: _buildSourceItem(provider, source, index, isExpanded),
+            child: Selector<ExploreProvider, _ExploreSourceSelection>(
+              selector: (_, provider) {
+                final isExpanded = provider.expandedIndex == index;
+                return (
+                  isExpanded: isExpanded,
+                  isLoadingKinds: isExpanded && provider.isLoadingKinds,
+                  kinds: isExpanded
+                      ? provider.expandedKinds
+                      : const <ExploreKind>[],
+                );
+              },
+              shouldRebuild: _exploreSourceSelectionChanged,
+              builder: (context, selection, _) => _buildSourceItem(
+                provider,
+                source,
+                index,
+                isExpanded: selection.isExpanded,
+                isLoadingKinds: selection.isLoadingKinds,
+                kinds: selection.kinds,
+              ),
+            ),
           );
         },
       ),
@@ -398,13 +490,15 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   Widget _buildSourceItem(
     ExploreProvider provider,
     BookSource source,
-    int index,
-    bool isExpanded,
-  ) {
+    int index, {
+    required bool isExpanded,
+    required bool isLoadingKinds,
+    required List<ExploreKind> kinds,
+  }) {
     final hasMotion =
         isExpanded &&
         _activeMotion?.sourceUrl == source.bookSourceUrl &&
-        !provider.isLoadingKinds;
+        !isLoadingKinds;
     final motionGeneration = _motionGeneration;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -429,7 +523,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
               child: _SourceRow(
                 name: source.bookSourceName,
                 expanded: isExpanded,
-                loading: isExpanded && provider.isLoadingKinds,
+                loading: isExpanded && isLoadingKinds,
               ),
             ),
           ),
@@ -437,7 +531,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
         KeyedSubtree(
           key: _kindsKeys.putIfAbsent(source.bookSourceUrl, GlobalKey.new),
           child: _KindsReveal(
-            open: isExpanded && !provider.isLoadingKinds,
+            open: isExpanded && !isLoadingKinds,
             snap: source.bookSourceUrl == _snapCollapseUrl,
             progress: hasMotion ? _activeMotion!.progress : null,
             onReady: hasMotion
@@ -446,7 +540,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
                     motionGeneration,
                   )
                 : null,
-            child: isExpanded && !provider.isLoadingKinds
+            child: isExpanded && !isLoadingKinds
                 ? Padding(
                     padding: const EdgeInsets.fromLTRB(
                       AppGrouped.rowPadding,
@@ -454,14 +548,20 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
                       AppGrouped.rowPadding,
                       AppSpacing.lg,
                     ),
-                    child: provider.expandedKinds.isEmpty
+                    child: kinds.isEmpty
                         ? UiText(
                             '沒有分類',
                             style: AppTextStyles.bodySm.copyWith(
                               color: AppChrome.of(context).sectionText,
                             ),
                           )
-                        : _buildKindTags(provider, source),
+                        : _buildKindTags(
+                            source,
+                            kinds: kinds,
+                            revealProgress: hasMotion
+                                ? _activeMotion!.progress
+                                : null,
+                          ),
                   )
                 : null,
           ),
@@ -470,12 +570,18 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     );
   }
 
-  Widget _buildKindTags(ExploreProvider provider, BookSource source) {
+  Widget _buildKindTags(
+    BookSource source, {
+    required List<ExploreKind> kinds,
+    required Animation<double>? revealProgress,
+  }) {
     final chrome = AppChrome.of(context);
     final error = Theme.of(context).colorScheme.error;
     return LazyLegadoExploreKindFlow(
-      kinds: provider.expandedKinds,
+      kinds: kinds,
       scrollController: _scrollController,
+      revealProgress: revealProgress,
+      trailingRevealExtent: AppSpacing.lg,
       tint: chrome.groupedBackground,
       errorColor: error,
       measureLabelWidth: _measureKindLabelWidth,
@@ -1060,9 +1166,10 @@ class _KindsRevealState extends State<_KindsReveal>
       ..duration = AppMotion.menu
       ..value = 0;
     _setInternalShown(
-      Tween<double>(begin: start, end: target).animate(
-        CurvedAnimation(parent: _controller, curve: AppMotion.menuCurve),
-      ),
+      Tween<double>(
+        begin: start,
+        end: target,
+      ).chain(CurveTween(curve: AppMotion.menuCurve)).animate(_controller),
     );
     _controller.forward(from: 0);
   }
@@ -1109,7 +1216,9 @@ class _KindsRevealState extends State<_KindsReveal>
     return SizeTransition(
       sizeFactor: shown,
       alignment: Alignment.topCenter,
-      child: FadeTransition(opacity: shown, child: child),
+      child: widget.progress == null
+          ? FadeTransition(opacity: shown, child: child)
+          : child,
     );
   }
 }

@@ -329,5 +329,9 @@
     "第二輪 發現→書架（第 2 次）": {"rebuilt": 39, "painted": 140, "laidOut": 19},
     "我的→發現後立刻→書架": {"rebuilt": 39, "painted": 140, "laidOut": 19},
     "拖著膠囊 書架→發現→我的": {"rebuilt": 23, "painted": 140, "laidOut": 15}
+  },
+  "書源在畫面下方時點開 23 個分類": {
+    "暖機": {"rebuilt": 99, "painted": 342, "laidOut": 188},
+    "首次展開分類與置頂": {"rebuilt": 99, "painted": 342, "laidOut": 188}
   }
 }
