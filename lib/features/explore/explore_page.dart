@@ -72,6 +72,11 @@ const Object _allGroups = Object();
 /// 類型鈕與它的選單上，每一類書源的圖示：漫畫、有聲同搜尋結果封面上的
 /// 類別記號，小說是文字頁。
 class _ExplorePageContentState extends State<_ExplorePageContent> {
+  static final _twoHanCharacters = RegExp(
+    r'^\p{Script=Han}{2}$',
+    unicode: true,
+  );
+
   final _scrollController = ScrollController();
 
   /// 沒有發現書源時用到：連一個書源都沒有時改成帶去匯入。
@@ -414,6 +419,11 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
     final kinds = provider.expandedKinds;
     final chrome = AppChrome.of(context);
     final error = Theme.of(context).colorScheme.error;
+    // 漢字的筆畫比文字行框中心低約 1/16 字級，依目前字級挪回中線。
+    final shortHanRise =
+        (MediaQuery.textScalerOf(context).scale(AppTextStyles.uiSm.fontSize!) /
+                16)
+            .clamp(0.0, GlassCapsule.verticalPadding);
 
     return LegadoExploreKindFlow(
       styles: kinds.map((kind) => kind.effectiveStyle).toList(),
@@ -431,6 +441,9 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
           label: isError ? '分類載入失敗' : kind.title,
           translate: isError,
           maxLines: kind.title.characters.length == 2 ? 1 : 2,
+          contentRise: _twoHanCharacters.hasMatch(kind.title)
+              ? shortHanRise
+              : 0,
           blur: false,
           tint: chrome.groupedBackground,
           foregroundColor: isError ? error : null,

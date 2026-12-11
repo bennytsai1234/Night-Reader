@@ -743,6 +743,7 @@ class GlassCapsule extends StatelessWidget {
     this.blur = true,
     this.tint,
     this.maxLines = 1,
+    this.contentRise = 0,
     this.tooltip,
     this.count,
     this.translate = true,
@@ -812,6 +813,9 @@ class GlassCapsule extends StatelessWidget {
   /// 覆寫未選取時的底色（例如放在卡片上時改用分組底色，與卡片區隔）。
   final Color? tint;
   final int maxLines;
+
+  /// 文字筆畫向下偏時，讓內容上移，膠囊高度照舊。
+  final double contentRise;
   final String? tooltip;
 
   /// 標籤後方的小字數量（例如分組內的書源數）。
@@ -848,10 +852,17 @@ class GlassCapsule extends StatelessWidget {
               )
             : tint,
         child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: horizontalPadding,
-            vertical: verticalPadding,
-          ),
+          padding: contentRise == 0
+              ? const EdgeInsets.symmetric(
+                  horizontal: horizontalPadding,
+                  vertical: verticalPadding,
+                )
+              : EdgeInsets.fromLTRB(
+                  horizontalPadding,
+                  verticalPadding - contentRise,
+                  horizontalPadding,
+                  verticalPadding + contentRise,
+                ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
