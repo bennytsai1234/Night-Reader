@@ -92,10 +92,11 @@ Future<void> main(List<String> args) async {
     if (line.startsWith('sleep')) {
       planned += double.parse(line.split(RegExp(r'\s+'))[1]) * 1000;
       final wait = planned - clock.elapsedMicroseconds / 1000;
-      if (wait > 0)
+      if (wait > 0) {
         await Future<void>.delayed(
           Duration(microseconds: (wait * 1000).round()),
         );
+      }
       continue;
     }
     if (line.startsWith('input')) touches.add(clock.elapsedMicroseconds / 1000);
