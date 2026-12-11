@@ -92,6 +92,7 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
     final round = ++_round;
     if (widget.loading) {
       _built = null;
+      _waiting = null;
       return;
     }
     if (MediaQuery.disableAnimationsOf(context)) {

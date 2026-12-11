@@ -166,23 +166,50 @@ class GroupedItemShape {
       defaults.textHeightBehavior,
       locale,
     );
-    return _ParagraphShapes.instance.get(key) ??
-        _ParagraphShapes.instance.put(
-          key,
-          _layoutParagraph(
-            root,
-            maxWidth: maxWidth,
-            maxLines: maxLines,
-            textAlign: textAlign,
-            strutStyle: strutStyle,
-            fill: fill,
-            ellipsized: ellipsized,
-            scaler: scaler,
-            direction: direction,
-            textHeightBehavior: defaults.textHeightBehavior,
-            locale: locale,
-          ),
-        );
+    final shapes = _ParagraphShapes.instance;
+    if (shapes.get(key) case final shape?) return shape;
+    GroupedItemShape layout() => _layoutParagraph(
+      root,
+      maxWidth: maxWidth,
+      maxLines: maxLines,
+      textAlign: textAlign,
+      strutStyle: strutStyle,
+      fill: fill,
+      ellipsized: ellipsized,
+      scaler: scaler,
+      direction: direction,
+      textHeightBehavior: defaults.textHeightBehavior,
+      locale: locale,
+    );
+    if (_collecting case final work?) {
+      // 只收集要排的字（[paragraphsOf]）：這一段先當成空的，之後再排。
+      work.add(() {
+        if (shapes.get(key) == null) shapes.put(key, layout());
+      });
+      return const GroupedItemShape(0, width: 0);
+    }
+    return shapes.put(key, layout());
+  }
+
+  static List<VoidCallback>? _collecting;
+
+  /// [shape] 這次要排、還沒排過的每一段字，一段一件工作，由呼叫端分幾幀做完
+  /// （[SliverSkeletonSwitcher.prepare]），之後再算同一個樣子就直接取用。
+  /// 先空跑 [shape]（沒排過的字當成空的）收集要排的字；一段字的寬度要看
+  /// 旁邊的字多大時，空跑收到的寬度不對，所以排完再空跑一次，直到沒有新的。
+  /// 每件工作要做完才取下一件，下一輪空跑才看得到排好的字。
+  static Iterable<VoidCallback> paragraphsOf(void Function() shape) sync* {
+    for (var round = 0; round < 3; round++) {
+      final outer = _collecting;
+      final work = _collecting = <VoidCallback>[];
+      try {
+        shape();
+      } finally {
+        _collecting = outer;
+      }
+      if (work.isEmpty) return;
+      yield* work;
+    }
   }
 
   /// 測試用：實際排過幾段字（沒有取用記住的樣子的次數）。只在 debug 計。

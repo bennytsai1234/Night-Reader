@@ -109,7 +109,7 @@ class BookDetailSkeleton extends StatelessWidget {
     }
   }
 
-  /// 資料到了、換上 [_known] 前先把每一塊要排的字排好（一塊一件，
+  /// 資料到了、換上 [_known] 前先把每一塊要排的字排好（一段字一件，
   /// [SliverSkeletonSwitcher.prepare]），換上的那一幀只取用排好的結果。
   /// [width] 是骨架的寬度；目錄列在分組卡片裡，左右各讓出卡片的外距。
   static Iterable<VoidCallback> prepare(
@@ -119,10 +119,12 @@ class BookDetailSkeleton extends StatelessWidget {
   ) sync* {
     for (final (item, row) in _knownItems(context, loaded)) {
       if (item == null) continue;
-      yield () => GroupedItemShape.of(
-        item,
-        context: context,
-        width: row == null ? width : width - AppGrouped.margin * 2,
+      yield* GroupedItemShape.paragraphsOf(
+        () => GroupedItemShape.of(
+          item,
+          context: context,
+          width: row == null ? width : width - AppGrouped.margin * 2,
+        ),
       );
     }
   }

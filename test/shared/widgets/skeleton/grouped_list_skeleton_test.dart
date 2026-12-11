@@ -216,6 +216,41 @@ void main() {
     );
   });
 
+  testWidgets('要先排的字一段一件工作，寬度看旁邊的字的那段也先排好', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) {
+            const item = _LabelValue('作者', '一段要看標籤多寬才知道能用多寬的字');
+            GroupedItemShape shape() =>
+                GroupedItemShape.of(item, context: context, width: 393);
+            var units = 0;
+            for (final unit in GroupedItemShape.paragraphsOf(shape)) {
+              final before = GroupedItemShape.debugParagraphLayouts;
+              unit();
+              units++;
+              expect(
+                GroupedItemShape.debugParagraphLayouts - before,
+                1,
+                reason: '一件工作排一段字',
+              );
+            }
+            expect(units, 3, reason: '標籤、空跑時寬度不對的值，排完標籤再收到的值');
+            final before = GroupedItemShape.debugParagraphLayouts;
+            shape();
+            expect(
+              GroupedItemShape.debugParagraphLayouts,
+              before,
+              reason: '真正算的時候全部取用排好的',
+            );
+            expect(GroupedItemShape.paragraphsOf(shape), isEmpty);
+            return const SizedBox();
+          },
+        ),
+      ),
+    );
+  });
+
   testWidgets('算不出骨架的元件會被抓出來', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -235,4 +270,36 @@ void main() {
       ),
     );
   });
+}
+
+/// 左邊標籤、右邊的字佔剩下的寬度。
+class _LabelValue extends StatelessWidget implements GroupedSkeletonItem {
+  const _LabelValue(this.label, this.value);
+
+  final String label;
+  final String value;
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) {
+    const style = TextStyle(fontSize: 15);
+    final labelWidth = GroupedItemShape.text(
+      context,
+      label,
+      style: style,
+      width: width,
+    ).width!;
+    final shape = GroupedItemShape.text(
+      context,
+      value,
+      style: style,
+      width: width - labelWidth,
+    );
+    return GroupedItemShape(shape.height);
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox();
 }
