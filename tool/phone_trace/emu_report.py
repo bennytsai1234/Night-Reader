@@ -25,7 +25,7 @@ for path in sorted(glob.glob(os.path.join(folder, 'scene-*-*.pftrace'))):
 
 report = []
 for name, items in sorted(runs.items()):
-    seen = []  # 每一處：{key, rounds, hits}
+    seen = []  # 依觸控次數與相對時間合併各輪的間隔。
     for rnd, path in sorted(items):
         t = Trace(path)
         inputs, found, _, _ = find(t)
@@ -36,20 +36,23 @@ for name, items in sorted(runs.items()):
             main = max(h.this_ui, h.ui, h.other) > BEAT_MS
             spot = next((s for s in seen if s['touch'] == k and abs(s['offset'] - off) < 80), None)
             if spot is None:
-                spot = {'touch': k, 'offset': off, 'rounds': set(), 'hits': []}
+                spot = {'touch': k, 'offset': off, 'hits': []}
                 seen.append(spot)
-            spot['rounds'].add(rnd)
-            spot['hits'].append({'round': rnd, 'at': round(h.at), 'extra': h.extra, 'gap': round(h.gap, 1),
+            spot['hits'].append({'round': rnd, 'at': round(h.at), 'offset': round(off),
+                                 'extra': h.extra, 'gap': round(h.gap, 1),
                                  'this_ui': round(h.this_ui, 1), 'ui': round(h.ui, 1), 'ra': round(h.ra, 1),
                                  'other': round(h.other, 1), 'main': main, 'notes': h.notes})
     for s in sorted(seen, key=lambda s: (s['touch'], s['offset'])):
         hits = s['hits']
-        main_runs = {h['round'] for h in hits if h['main']}
-        kind = ('主執行緒' if len(main_runs) >= 2 else
-                '偶發' if main_runs else '只有繪製')
-        report.append({'scene': name, 'touch': s['touch'], 'offset': round(s['offset']),
-                       'rounds': sorted(s['rounds']), 'of': len(items), 'kind': kind,
-                       'extra': max(h['extra'] for h in hits), 'hits': hits})
+        main_hits = [h for h in hits if h['main']]
+        attributed = main_hits or hits
+        rounds = sorted({h['round'] for h in attributed})
+        kind = ('只有繪製' if not main_hits else
+                '主執行緒' if len(rounds) >= 2 else '偶發')
+        worst = max(attributed, key=lambda h: (h['extra'], h['gap']))
+        report.append({'scene': name, 'touch': s['touch'], 'offset': worst['offset'],
+                       'rounds': rounds, 'of': len(items), 'kind': kind,
+                       'extra': worst['extra'], 'worst': worst, 'hits': hits})
 
 order = {'主執行緒': 0, '偶發': 1, '只有繪製': 2}
 report.sort(key=lambda r: (order[r['kind']], -r['extra'], r['scene'], r['offset']))
@@ -57,7 +60,7 @@ for kind in order:
     rows = [r for r in report if r['kind'] == kind]
     print(f'== {kind}：{len(rows)} 處')
     for r in rows:
-        worst = max(r['hits'], key=lambda h: h['gap'])
+        worst = r['worst']
         print(f"  {r['scene']:<17} 第{r['touch']}下後 {r['offset']:5d}ms  {len(r['rounds'])}/{r['of']} 輪  "
               f"多停 {r['extra']} 拍  最長間隔 {worst['gap']}  這幀主 {worst['this_ui']}  前三幀主 {worst['ui']}  "
               f"繪 {worst['ra']}  其他 {worst['other']}  {'; '.join(worst['notes'])[:90]}")
