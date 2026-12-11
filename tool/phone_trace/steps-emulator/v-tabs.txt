@@ -1,0 +1,12 @@
+am force-stop PKG
+sleep 1
+am start -n PKG/com.inkpage.reader.MainActivity
+sleep 6
+input tap 446 2256
+sleep 1.3
+input tap 708 2256
+sleep 1.3
+input tap 184 2256
+sleep 1.3
+input tap 954 2256
+sleep 2

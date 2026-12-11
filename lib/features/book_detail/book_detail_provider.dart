@@ -989,7 +989,13 @@ class BookDetailProvider extends ChangeNotifier {
         _resolvedDownloadService.keepShelfBookDownloaded(_book.bookUrl),
       );
     }
-    return BookDetailOperationResult.success(value ? '已加入書架' : '已移出書架');
+    if (!value) return BookDetailOperationResult.success('已移出書架');
+    // 照樣加進書架（同 Legado），但目錄還是空的、而且是抓目錄失敗（含要登入
+    // 才抓得到）時，不能只說「已加入書架」。
+    final tocMissing = _allChapters.isEmpty && _shownFetchIssue.isToc;
+    return BookDetailOperationResult.success(
+      tocMissing ? '已加入書架，目錄沒抓到' : '已加入書架',
+    );
   }
 
   Future<BookDetailOperationResult> updateBookInfo(

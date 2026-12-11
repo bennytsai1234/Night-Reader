@@ -15,6 +15,8 @@ import 'package:night_reader/core/models/book/chapter_alignment.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/backup/bookmark_highlight_export.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.dart';
 import 'package:night_reader/features/reader/features/highlight/reader_highlights.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
@@ -22,6 +24,7 @@ import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_open_target.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
+import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
@@ -40,35 +43,25 @@ import 'package:night_reader/core/models/reading/excerpt_text.dart';
 /// 照在書裡的先後排。點了開那本書、跳過去；書不在手機上時用書名搜尋。往左
 /// 滑刪除，提示可「復原」。標註可以匯出。
 ///
-/// 書籤、標註、每本書在這台的目錄與統計在推入前讀好（[open]），骨架照真的
-/// 內容畫、排序照這台目錄的章（ADR 0029、0042），打開時直接畫出統計；
-/// 之後資料表一變（閱讀器裡新增、另一台同步過來）就跟著更新。
+/// 點下去馬上推入（[open]），頁首與分段先畫出來，統計先是骨架；換頁動畫
+/// 播完才開始讀書籤、標註、每本書在這台的目錄與統計（ADR 0018），讀好照骨架
+/// 換場換上，排序照這台目錄的章（ADR 0029、0042）。之後資料表一變（閱讀器裡
+/// 新增、另一台同步過來）就跟著更新。
 class BookmarksPage extends StatefulWidget {
-  const BookmarksPage({
-    super.key,
-    required this.initial,
-    this.initialHighlights = const [],
-    this.tocs = const {},
-    this.stats,
-  });
-
-  final List<Bookmark> initial;
-  final List<Highlight> initialHighlights;
-
-  /// 每本書（[keyOf]）在這台的目錄與它反轉了沒；手機上沒有這本書或還沒
-  /// 抓目錄時沒有，那本書的書籤與標註照記下的章節序號排。
-  final Map<String, BookmarksToc> tocs;
-
-  /// 推入前讀好的統計；沒給時點「統計」才讀。
-  final ReadingStatsMemory? stats;
+  const BookmarksPage({super.key});
 
   static String keyOf(String bookName, String bookAuthor) =>
       '$bookName\t$bookAuthor';
 
-  /// 讀好書籤、標註、各本書的目錄與統計再推入這一頁。
-  static Future<void> open(BuildContext context) async {
-    final stats = ReadingStatsMemory();
-    final statsLoaded = stats.load();
+  /// 推入這一頁；資料在頁面裡、換頁動畫播完才讀。
+  static Future<void> open(BuildContext context) => Navigator.push(
+    context,
+    MaterialPageRoute<void>(builder: (_) => const BookmarksPage()),
+  );
+
+  /// 讀書籤、標註與每本書（[keyOf]）在這台的目錄與它反轉了沒；手機上沒有
+  /// 這本書或還沒抓目錄時，那本書的書籤與標註照記下的章節序號排。
+  static Future<_Marks> _read() async {
     final items = await getIt<BookmarkDao>().getAll();
     final highlights = await getIt<HighlightDao>().getAll();
     final tocs = <String, BookmarksToc>{};
@@ -87,19 +80,7 @@ class BookmarksPage extends StatefulWidget {
               reversed: book.getReverseToc(),
             );
     }
-    await statsLoaded;
-    if (!context.mounted) return;
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(
-        builder: (_) => BookmarksPage(
-          initial: items,
-          initialHighlights: highlights,
-          tocs: tocs,
-          stats: stats,
-        ),
-      ),
-    );
+    return (items: items, highlights: highlights, tocs: tocs);
   }
 
   /// 書籤與標註跟著書名加作者（ADR 0042）：手機上的這本書，書架上的優先，
@@ -125,6 +106,16 @@ class BookmarksPage extends StatefulWidget {
 
 enum _Tab { stats, bookmarks, highlights }
 
+/// 書籤與標註這兩段要的資料：記錄與每本書的目錄。
+typedef _Marks = ({
+  List<Bookmark> items,
+  List<Highlight> highlights,
+  Map<String, BookmarksToc> tocs,
+});
+
+/// 書籤與標註這兩段讀到哪了。
+enum _MarksPhase { loading, loaded, failed }
+
 /// 一列要的東西：書籤與標註共用分組、排序與開書。
 typedef _Entry = ({
   int id,
@@ -142,22 +133,68 @@ typedef BookmarksToc = ({List<BookChapter> chapters, bool reversed});
 class _BookmarksPageState extends State<BookmarksPage> {
   static const double _tabsHeight = GlassSegmented.trackHeight;
 
-  late List<Bookmark> _items = widget.initial;
-  late List<Highlight> _highlights = widget.initialHighlights;
+  List<Bookmark> _items = const [];
+  List<Highlight> _highlights = const [];
+  Map<String, BookmarksToc> _tocs = const {};
+  _MarksPhase _marks = _MarksPhase.loading;
+  Object? _marksError;
+
+  /// 載入失敗後按了「重試」、還在讀：錯誤畫面留著，按鈕寫「重新載入中…」。
+  bool _retrying = false;
   StreamSubscription<List<Bookmark>>? _subscription;
   StreamSubscription<List<Highlight>>? _highlightSubscription;
   _Tab _tab = _Tab.stats;
-  late final _stats = widget.stats ?? ReadingStatsMemory();
+  final _stats = ReadingStatsMemory();
+
+  /// 進場動畫播完時完成；書籤、標註與目錄等它才讀（ADR 0018）。
+  Future<void>? _entrance;
 
   @override
-  void initState() {
-    super.initState();
-    _subscription = getIt<BookmarkDao>().watchAll().listen((items) {
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_entrance != null) return;
+    _entrance = TransitionSettled.entered(context);
+    unawaited(_loadMarks());
+  }
+
+  /// 換頁動畫播完才讀；讀好才開始監看資料表（監看的第一次查詢也算在讀）。
+  Future<void> _loadMarks() async {
+    await _entrance;
+    if (!mounted) return;
+    try {
+      final marks = await BookmarksPage._read();
+      if (!mounted) return;
+      setState(() {
+        _items = marks.items;
+        _highlights = marks.highlights;
+        _tocs = marks.tocs;
+        _marks = _MarksPhase.loaded;
+        _retrying = false;
+      });
+      _watch();
+    } catch (error, stackTrace) {
+      AppLog.e('讀取書籤與標註失敗', error: error, stackTrace: stackTrace);
+      if (!mounted) return;
+      setState(() {
+        _marks = _MarksPhase.failed;
+        _marksError = error;
+        _retrying = false;
+      });
+    }
+  }
+
+  void _watch() {
+    _subscription ??= getIt<BookmarkDao>().watchAll().listen((items) {
       if (mounted) setState(() => _items = items);
     });
-    _highlightSubscription = getIt<HighlightDao>().watchAll().listen((items) {
+    _highlightSubscription ??= getIt<HighlightDao>().watchAll().listen((items) {
       if (mounted) setState(() => _highlights = items);
     });
+  }
+
+  void _retryMarks() {
+    setState(() => _retrying = true);
+    unawaited(_loadMarks());
   }
 
   @override
@@ -204,7 +241,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
       for (final MapEntry(:key, value: group) in books.entries)
         _inReadingOrder(
           group,
-          widget.tocs[key] ?? (chapters: const [], reversed: false),
+          _tocs[key] ?? (chapters: const [], reversed: false),
           entryOf,
         ),
     ]..sort((a, b) => latest(b).compareTo(latest(a)));
@@ -362,8 +399,8 @@ class _BookmarksPageState extends State<BookmarksPage> {
       items: bookmarkHighlightExportItems(
         bookmarks: bookmarks,
         highlights: highlights,
-        toc: widget.tocs[key]?.chapters ?? const [],
-        reversed: widget.tocs[key]?.reversed ?? false,
+        toc: _tocs[key]?.chapters ?? const [],
+        reversed: _tocs[key]?.reversed ?? false,
       ),
     );
   }
@@ -399,12 +436,34 @@ class _BookmarksPageState extends State<BookmarksPage> {
         ),
       ),
       body: switch (_tab) {
-        _Tab.bookmarks => _buildBookmarks(context),
-        _Tab.highlights => _buildHighlights(context),
+        _Tab.bookmarks => _whenRead(context, _buildBookmarks),
+        _Tab.highlights => _whenRead(context, _buildHighlights),
         _Tab.stats => ReadingStatsView(memory: _stats),
       },
     );
   }
+
+  /// 書籤與標註還沒讀好時不畫（點得比換頁動畫播完還早才會碰到）；讀失敗時
+  /// 畫錯誤與「重試」，統計那一段照常。
+  Widget _whenRead(BuildContext context, Widget Function(BuildContext) build) =>
+      switch (_marks) {
+        _MarksPhase.loading => const SizedBox.shrink(),
+        _MarksPhase.failed => Padding(
+          padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
+          child: AppStateView(
+            icon: Icons.error_outline,
+            title: '書籤與標註載入失敗',
+            description: userErrorReason(_marksError!),
+            tone: AppStateTone.error,
+            primaryAction: AppStateAction(
+              label: _retrying ? '重新載入中…' : '重試',
+              icon: Icons.refresh,
+              onPressed: _retrying ? null : _retryMarks,
+            ),
+          ),
+        ),
+        _MarksPhase.loaded => build(context),
+      };
 
   Widget _empty(BuildContext context, IconData icon, String title) => Padding(
     padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),

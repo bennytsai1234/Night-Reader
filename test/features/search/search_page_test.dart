@@ -709,6 +709,79 @@ void main() {
     expect(pages, [2, 3]);
   }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
 
+  /// 用真的搜尋搜 [sources]（網址到 loader 的對照：回書單或丟錯），畫出
+  /// 搜尋頁並等結果出來。
+  Future<void> searchWith(
+    WidgetTester tester,
+    Map<String, List<SearchBook>?> sources,
+  ) async {
+    Future<List<SearchBook>> loader(
+      BookSource source,
+      String key, {
+      CancelToken? cancelToken,
+      int page = 1,
+    }) async => sources[source.bookSourceUrl] ?? (throw Exception('連不上'));
+
+    late SearchProvider provider;
+    await tester.runAsync(() async {
+      for (final url in sources.keys) {
+        await GetIt.instance<BookSourceDao>().upsert(
+          BookSource(bookSourceUrl: url, bookSourceName: url),
+        );
+      }
+      provider = SearchProvider(
+        entrance: Future<void>.value(),
+        searchLoader: loader,
+      );
+      await provider.ready;
+      await provider.search('夜');
+    });
+    await tester.pumpWidget(
+      ChangeNotifierProvider<SearchProvider>(
+        create: (_) => provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const SearchView(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('every source failed: only the failure bar says so', (
+    tester,
+  ) async {
+    await searchWith(tester, {
+      'https://a.example': null,
+      'https://b.example': null,
+    });
+
+    expect(find.text('2 個書源搜尋失敗（共 2 個）'), findsOneWidget);
+    expect(find.text('重試失敗'), findsOneWidget);
+    expect(find.text('找不到相關書籍'), findsNothing);
+    expect(find.text('放寬搜尋條件或搜尋範圍後再試一次。'), findsNothing);
+  });
+
+  testWidgets('some sources failed and the rest found nothing: both lines '
+      'stay', (tester) async {
+    await searchWith(tester, {
+      'https://a.example': null,
+      'https://b.example': const [],
+    });
+
+    expect(find.text('1 個書源搜尋失敗（共 2 個）'), findsOneWidget);
+    expect(find.text('找不到相關書籍'), findsOneWidget);
+  });
+
+  testWidgets('no source failed and nothing found says so without the bar', (
+    tester,
+  ) async {
+    await searchWith(tester, {'https://a.example': const []});
+
+    expect(find.textContaining('個書源搜尋失敗'), findsNothing);
+    expect(find.text('找不到相關書籍'), findsOneWidget);
+  });
+
   testWidgets('typing suggests matching history in either script', (
     tester,
   ) async {

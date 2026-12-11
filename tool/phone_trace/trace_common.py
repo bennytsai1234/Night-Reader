@@ -4,11 +4,13 @@
 frames.py、window.py 的起訖。
 """
 import bisect
+import os
 from dataclasses import dataclass
 
 from perfetto.trace_processor import TraceProcessor
 
-PACKAGE = 'com.inkpage.reader'
+# 模擬器上量的是 profile 建置（com.inkpage.reader.debug），由 scene.sh 經 NR_PACKAGE 傳進來。
+PACKAGE = os.environ.get('NR_PACKAGE', 'com.inkpage.reader')
 BEAT_MS = 1000 / 120
 
 
@@ -22,13 +24,17 @@ class Shown:
 
 class Trace:
     def __init__(self, path):
+        self.path = path
         self.tp = TraceProcessor(trace=path)
         p = self.q(f"select upid, pid from process where name='{PACKAGE}' order by upid desc limit 1")
         if not p:
             raise SystemExit('追蹤裡沒有夜讀的程序')
         self.upid, self.pid = p[0].upid, p[0].pid
         self.main = self.q(f"select utid from thread where tid={self.pid}")[0].utid
-        self.raster = self.q(f"select utid from thread where upid={self.upid} and name='1.raster'")[0].utid
+        raster = self.q(f"select utid from thread where upid={self.upid} and name='1.raster'")
+        if not raster:
+            raise SystemExit(f'{path}：追蹤裡沒有夜讀的繪製執行緒，夜讀要在錄製中冷啟動（scene.sh 錄 v-cold8）後再錄')
+        self.raster = raster[0].utid
         self.t0 = self.q("select start_ts from trace_bounds")[0].start_ts
 
     def q(self, sql):
@@ -61,9 +67,22 @@ class Trace:
         sf = self._sf()
         if sf is None:
             return []
-        return [r.ts for r in self.q(f"""select s.ts from slice s join thread_track tt on s.track_id=tt.id
+        latched = [r.ts for r in self.q(f"""select s.ts from slice s join thread_track tt on s.track_id=tt.id
          join thread th using(utid) where th.upid={sf}
            and s.name like 'latched buffer %SurfaceView[{PACKAGE}/%' order by s.ts""")]
+        if latched:
+            return latched
+        # 模擬器的系統不記 `latched buffer`：改取待收畫面數（`BufferTX`）每次減少的時刻，
+        # 就是系統收下一幀的時刻。
+        out, last = [], {}
+        for r in self._pending():
+            out += [r.ts] * max(0, int(last.get(r.track_id, 0) - r.value))
+            last[r.track_id] = r.value
+        return sorted(out)
+
+    def _pending(self):
+        return self.q(f"""select c.ts, c.value, c.track_id from counter c join counter_track t on c.track_id=t.id
+         where t.name like 'BufferTX - %SurfaceView[{PACKAGE}/%' order by c.ts""")
 
     def shown(self):
         """夜讀每一幀換上螢幕的時刻，依時間排。
@@ -103,14 +122,17 @@ class Trace:
          left join slice parent on parent.id=s.parent_id
          where tt.utid={self.raster} and s.name='queueBuffer'
            and (parent.name is null or parent.name != 'queueBuffer') order by s.ts""")]
-        pending = self.q(f"""select c.ts, c.value from counter c join counter_track t on c.track_id=t.id
-         where t.name like 'BufferTX - %SurfaceView[{PACKAGE}/%' order by c.ts""")
+        pending = self._pending()
+        # 一層換過一次 SurfaceView 就有兩條計數，各自加減。
         arrived, taken = [], []
-        last = 0
-        for r in pending:
-            arrived += [r.ts] * max(0, int(r.value - last))
-            taken += [r.ts] * max(0, int(last - r.value))
-            last = r.value
+        for track in sorted({r.track_id for r in pending}):
+            last = 0
+            for r in pending:
+                if r.track_id != track:
+                    continue
+                arrived += [r.ts] * max(0, int(r.value - last))
+                taken += [r.ts] * max(0, int(last - r.value))
+                last = r.value
         latches = self._latches()
         by_latch = {}
         for got, at in zip(arrived, taken):

@@ -614,6 +614,12 @@ class _SearchViewState extends State<SearchView> {
     }
 
     if (provider.lastSearchKey.isNotEmpty && provider.results.isEmpty) {
+      // 這次搜的書源全部失敗：沒有結果是因為沒搜成，不是搜不到，只留上方的
+      // 失敗提示條（查看、重試失敗），不叫讀者去放寬條件。
+      final searched = provider.searchedSourceCount;
+      if (searched > 0 && provider.failedSources >= searched) {
+        return const SizedBox.shrink();
+      }
       final broadenScopeAction = AppStateAction(
         label: '切換至全部書源',
         icon: Icons.public,
