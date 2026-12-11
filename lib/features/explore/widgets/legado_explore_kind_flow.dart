@@ -13,6 +13,9 @@ import 'package:night_reader/core/models/source/explore_kind.dart';
 /// closer to how mature Legado sources expect category buttons to flow.
 class LegadoExploreKindFlow extends MultiChildRenderObjectWidget {
   final List<FlexChildStyle> styles;
+
+  /// Optional width floors for children with short labels.
+  final List<double?> minimumWidths;
   final double horizontalSpacing;
   final double verticalSpacing;
 
@@ -20,6 +23,7 @@ class LegadoExploreKindFlow extends MultiChildRenderObjectWidget {
     super.key,
     required this.styles,
     required super.children,
+    this.minimumWidths = const [],
     this.horizontalSpacing = 8,
     this.verticalSpacing = 8,
   });
@@ -28,6 +32,7 @@ class LegadoExploreKindFlow extends MultiChildRenderObjectWidget {
   RenderObject createRenderObject(BuildContext context) {
     return _RenderLegadoExploreKindFlow(
       styles: styles,
+      minimumWidths: minimumWidths,
       horizontalSpacing: horizontalSpacing,
       verticalSpacing: verticalSpacing,
     );
@@ -38,6 +43,7 @@ class LegadoExploreKindFlow extends MultiChildRenderObjectWidget {
     final flowRenderObject = renderObject as _RenderLegadoExploreKindFlow;
     flowRenderObject
       ..styles = styles
+      ..minimumWidths = minimumWidths
       ..horizontalSpacing = horizontalSpacing
       ..verticalSpacing = verticalSpacing;
   }
@@ -50,11 +56,13 @@ class _FlexItemLayout {
     required this.child,
     required this.style,
     required this.baseWidth,
+    required this.minimumWidth,
   });
 
   final RenderBox child;
   final FlexChildStyle style;
   final double baseWidth;
+  final double? minimumWidth;
   double allocatedWidth = 0;
   double actualWidth = 0;
   double actualHeight = 0;
@@ -69,11 +77,13 @@ class _RenderLegadoExploreKindFlow extends RenderBox
         > {
   _RenderLegadoExploreKindFlow({
     required this._styles,
+    required this._minimumWidths,
     required this._horizontalSpacing,
     required this._verticalSpacing,
   });
 
   List<FlexChildStyle> _styles;
+  List<double?> _minimumWidths;
   double _horizontalSpacing;
   double _verticalSpacing;
 
@@ -83,6 +93,15 @@ class _RenderLegadoExploreKindFlow extends RenderBox
       return;
     }
     _styles = value;
+    markNeedsLayout();
+  }
+
+  List<double?> get minimumWidths => _minimumWidths;
+  set minimumWidths(List<double?> value) {
+    if (_minimumWidths == value) {
+      return;
+    }
+    _minimumWidths = value;
     markNeedsLayout();
   }
 
@@ -144,6 +163,9 @@ class _RenderLegadoExploreKindFlow extends RenderBox
     return FlexChildStyle.defaultStyle;
   }
 
+  double? _minimumWidthAt(int index) =>
+      index >= 0 && index < minimumWidths.length ? minimumWidths[index] : null;
+
   List<List<_FlexItemLayout>> _buildRows(double maxWidth) {
     final rows = <List<_FlexItemLayout>>[];
     var currentRow = <_FlexItemLayout>[];
@@ -154,7 +176,10 @@ class _RenderLegadoExploreKindFlow extends RenderBox
     while (child != null) {
       final parentData = child.parentData! as _LegadoExploreKindParentData;
       final style = _styleAt(index);
-      final baseWidth = _measureBaseWidth(child, style, maxWidth);
+      final minimumWidth = _minimumWidthAt(index)
+          ?.clamp(0, maxWidth)
+          .toDouble();
+      final baseWidth = _measureBaseWidth(child, style, maxWidth, minimumWidth);
       final nextWidth =
           currentRowWidth +
           (currentRow.isEmpty ? 0 : horizontalSpacing) +
@@ -171,7 +196,12 @@ class _RenderLegadoExploreKindFlow extends RenderBox
       }
 
       currentRow.add(
-        _FlexItemLayout(child: child, style: style, baseWidth: baseWidth),
+        _FlexItemLayout(
+          child: child,
+          style: style,
+          baseWidth: baseWidth,
+          minimumWidth: minimumWidth,
+        ),
       );
       currentRowWidth +=
           (currentRow.length == 1 ? 0 : horizontalSpacing) + baseWidth;
@@ -191,18 +221,23 @@ class _RenderLegadoExploreKindFlow extends RenderBox
     RenderBox child,
     FlexChildStyle style,
     double maxWidth,
+    double? minimumWidth,
   ) {
     final basisPercent = style.layoutFlexBasisPercent;
     if (basisPercent >= 0) {
       final normalizedBasis = basisPercent.clamp(0, 1).toDouble();
       final compensatedGap = horizontalSpacing * (1 - normalizedBasis);
-      return (maxWidth * normalizedBasis - compensatedGap)
+      final basisWidth = (maxWidth * normalizedBasis - compensatedGap)
           .clamp(0, maxWidth)
           .toDouble();
+      return math.max(basisWidth, minimumWidth ?? 0);
     }
 
     child.layout(BoxConstraints(maxWidth: maxWidth), parentUsesSize: true);
-    return child.size.width.clamp(0, maxWidth).toDouble();
+    return math.max(
+      child.size.width.clamp(0, maxWidth).toDouble(),
+      minimumWidth ?? 0,
+    );
   }
 
   double _layoutRow(List<_FlexItemLayout> row, double maxWidth, double y) {
@@ -232,7 +267,7 @@ class _RenderLegadoExploreKindFlow extends RenderBox
       for (final item in row) {
         final shrink = math.max(0, item.style.layoutFlexShrink);
         item.allocatedWidth = math.max(
-          0,
+          item.minimumWidth ?? 0,
           item.baseWidth +
               (shrinkTotal > 0 ? remainingWidth * shrink / shrinkTotal : 0),
         );
