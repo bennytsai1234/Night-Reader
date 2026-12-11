@@ -427,6 +427,45 @@ void main() {
     });
   });
 
+  group('加入書架時目錄沒抓到', () {
+    for (final (name, toc, login) in [
+      ('failed', _Toc.fails, false),
+      ('was behind a login', _Toc.needsLogin, true),
+    ]) {
+      test('a TOC that $name still adds the book and says the TOC is '
+          'missing', () async {
+        await storeSource(login: login);
+        service.toc = toc;
+        final provider = await open();
+
+        final result = await provider.setInBookshelf(true);
+        expect(result.success, isTrue);
+        expect(provider.isInBookshelf, isTrue);
+        expect(result.message, '已加入書架，目錄沒抓到');
+      });
+    }
+
+    test('a TOC the phone already has is not reported missing', () async {
+      await storeSource();
+      service.toc = _Toc.fails;
+      final provider = await open();
+
+      await db.chapterDao.insertChapters(chaptersOf(_bookUrl, 3));
+      final result = await provider.setInBookshelf(true);
+      expect(result.message, '已加入書架');
+    });
+
+    test('a TOC that comes in when adding is not reported missing', () async {
+      await storeSource();
+      service.toc = _Toc.fails;
+      final provider = await open();
+
+      service.toc = _Toc.ok;
+      final result = await provider.setInBookshelf(true);
+      expect(result.message, '已加入書架');
+    });
+  });
+
   group('目錄後來抓到了', () {
     for (final (name, toc, login) in [
       ('failed', _Toc.fails, false),

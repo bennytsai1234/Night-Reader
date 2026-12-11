@@ -107,6 +107,23 @@ class _HangsOnTraditionalName extends _SingleScriptSites {
   }
 }
 
+/// 每個書源的搜尋都停著，等測試放行（回沒有結果）。
+class _GatedSites extends BookSourceService with ChapterListSites {
+  final gates = <String, Completer<List<SearchBook>>>{};
+
+  @override
+  Future<List<SearchBook>> searchBooks(
+    BookSource source,
+    String key, {
+    int page = 1,
+    bool Function(String name, String author)? filter,
+    bool Function(int size)? shouldBreak,
+    CancelToken? cancelToken,
+  }) => gates
+      .putIfAbsent(source.bookSourceUrl, Completer<List<SearchBook>>.new)
+      .future;
+}
+
 /// 搜尋快取讀不出來（資料庫出錯）。
 class _BrokenSearchBookDao extends SearchBookDao {
   _BrokenSearchBookDao(super.db);
@@ -236,6 +253,41 @@ void main() {
       expect(provider.status, startsWith('搜尋失敗'));
     },
   );
+
+  test('the panel counts sources the way the search page does', () async {
+    final service = _GatedSites();
+    final provider = BookDetailChangeSourceProvider(
+      Book(
+        bookUrl: 'https://mine.example/book',
+        origin: 'https://mine.example',
+        name: '劍來',
+        author: '烽火戲諸侯',
+      ),
+      service: service,
+      sourceDao: sourceDao,
+      searchBookDao: searchBookDao,
+      autoStart: false,
+    );
+    addTearDown(provider.dispose);
+
+    Future<void> until(bool Function() condition) async {
+      for (var i = 0; i < 200 && !condition(); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(condition(), isTrue);
+    }
+
+    final searching = provider.startSearch();
+    await until(() => provider.isSearching && service.gates.length == 2);
+    expect(provider.status, '正在搜尋 0/2');
+
+    service.gates[_twSite]!.complete(const []);
+    await until(() => provider.status == '正在搜尋 1/2');
+
+    service.gates[_cnSite]!.complete(const []);
+    await searching;
+    expect(provider.isSearching, isFalse);
+  });
 
   test('one name timing out keeps what the other name found', () async {
     final provider = BookDetailChangeSourceProvider(
