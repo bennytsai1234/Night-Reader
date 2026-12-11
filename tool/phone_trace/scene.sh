@@ -7,7 +7,7 @@
 # 先照 docs/agents/phone.md 連上手機；steps/ 的座標是使用者那支手機（1260×2800）的。
 # 模擬器（docs/agents/emulator.md「找卡頓」）：ANDROID_SERIAL 選裝置、NR_PACKAGE 給套件名、
 # PY 給裝了 perfetto 的 python，步驟檔用 steps-emulator/（1080×2424）。
-# 步驟檔裡的 PKG 換成 NR_PACKAGE。
+# 步驟檔裡的 PKG 換成 NR_PACKAGE。NR_CPU=1 時同時錄 Dart CPU 取樣（cpu_scene.dart、cpu_frames.py）。
 set -e
 export MSYS_NO_PATHCONV=1
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -23,14 +23,20 @@ dev="/data/misc/perfetto-traces/scene-$name.pftrace"
 adb shell rm -f "$dev"
 sed -e "s/duration_ms: 14000/duration_ms: $dur/" -e "s/atrace_apps: \"com.inkpage.reader\"/atrace_apps: \"$pkg\"/" "$here/trace.cfg" | adb shell perfetto --background --txt -c - -o "$dev" >/dev/null
 sleep 1
-while IFS= read -r line; do
-  [ -z "$line" ] && continue
-  line="${line//PKG/$pkg}"
-  case "$line" in
-    sleep*) eval "$line" ;;
-    *) adb shell "$line" < /dev/null ;;
-  esac
-done < "$steps"
+if [ -n "$NR_CPU" ]; then
+  # 同時開 Dart CPU 取樣，由 cpu_scene.dart 照步驟檔操作（profile 版才有）。
+  (cd "$here/../.." && dart --packages=.dart_tool/package_config.json tool/phone_trace/cpu_scene.dart \
+    "$steps" "$pkg" "$out/scene-$name.cpu.json" > "$out/scene-$name.cpu.txt")
+else
+  while IFS= read -r line; do
+    [ -z "$line" ] && continue
+    line="${line//PKG/$pkg}"
+    case "$line" in
+      sleep*) eval "$line" ;;
+      *) adb shell "$line" < /dev/null ;;
+    esac
+  done < "$steps"
+fi
 # 等追蹤寫完。
 for _ in $(seq 1 40); do
   if ! adb shell pidof perfetto >/dev/null 2>&1; then break; fi

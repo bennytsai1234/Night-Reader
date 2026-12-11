@@ -36,6 +36,8 @@ class Hitch:
     """同一段主執行緒上幀以外最久的一件工作（ms）。"""
     line: str
     notes: list = field(default_factory=list)
+    window: tuple = (0, 0)
+    """原因可能在的那段時間（ns）：前面排隊三幀的主執行緒開始，到晚到這一幀開始。"""
 
 
 def find(t):
@@ -96,6 +98,7 @@ def find(t):
         found.append(Hitch(
             at=t.ms(s.at), extra=extra, gap=gap, this_ui=begin.dur / 1e6 if begin else 0, ui=ui, ra=ra,
             other=max((o.dur for o in near), default=0) / 1e6, notes=notes,
+            window=(back, (begin.ts + begin.dur) if begin else hi),
             line=f"{t.ms(s.at):8.0f}ms 多停 {extra} 拍  間隔 {gap:5.1f}  "
                  f"這幀 {times(begin, draw)}  前三幀最久 主 {ui:4.1f} 繪 {ra:4.1f}  {' '.join(touch)}  {'; '.join(notes)}"))
     return inputs, found, len(frames), len(begins)
