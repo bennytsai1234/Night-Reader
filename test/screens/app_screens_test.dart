@@ -6,12 +6,15 @@
 //   SHOT_STYLE=plain flutter test --run-skipped -t screens test/screens
 //   SHOT_PURE_BLACK=off SHOT_MODE=dark flutter test --run-skipped -t screens test/screens
 //   SHOT_SIZE=1280x880 flutter test --run-skipped -t screens test/screens
+//   SHOT_GLASS=glass flutter test --run-skipped -t screens test/screens
 //
 // SHOT_SIZE 是畫面的寬x高（邏輯像素），給平板這類其他尺寸用，預設是手機。
 //
 // SHOT_STYLE 是 `AppStyle` 的名稱（plain、paper、tea、kraft、bamboo、bean），
 // 淺色與深色都用它；不給時照 App 的預設（淺色牛皮、深色素色）。SHOT_PURE_BLACK=off 關掉
-// 「深色用純黑」（預設開）。
+// 「深色用純黑」（預設開）。SHOT_GLASS 是玻璃效果（`GlassStrength` 的名稱：solid、
+// frosted、clear、glass），不給時是截圖環境的霧面（`test/support/app_harness.dart`）；
+// 要照 App 預設的樣子拍給 solid。
 //
 // 圖檔寫在 [screenshotDir]，檔名是「情境_深淺.png」。這組測試帶 `screens`
 // 標籤，`dart_test.yaml` 讓它平常跳過，pre-push 與 CI 的全套測試不會跑。
@@ -668,6 +671,7 @@ void main() {
   final only = Platform.environment['SHOT_ONLY']?.split(',');
   final style = Platform.environment['SHOT_STYLE'];
   final pureBlack = Platform.environment['SHOT_PURE_BLACK'];
+  final glass = Platform.environment['SHOT_GLASS'];
   final size = switch (Platform.environment['SHOT_SIZE']?.split('x')) {
     [final w, final h] => Size(double.parse(w), double.parse(h)),
     _ => null,
@@ -694,6 +698,7 @@ void main() {
           PreferKey.lightStyle: ?style,
           PreferKey.darkStyle: ?style,
           if (pureBlack != null) PreferKey.pureBlack: pureBlack != 'off',
+          PreferKey.glassStrength: ?glass,
           ...prefs,
         }),
       );
