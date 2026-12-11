@@ -105,7 +105,10 @@ class BookChapter implements RuleDataInterface {
   }
 
   /// 獲取緩存文件名 (原 Android getFileName)
-  String getFileName({String suffix = 'nb'}) {
+  String getFileName({String suffix = 'nb'}) =>
+      fileNameFor(index, title, suffix: suffix);
+
+  static String fileNameFor(int index, String title, {String suffix = 'nb'}) {
     final titleMD5 = md5
         .convert(utf8.encode(title))
         .toString()

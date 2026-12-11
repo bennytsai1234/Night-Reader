@@ -491,17 +491,11 @@ class WebBook {
   static Future<void> _fillWordCount(List<BookChapter> list, Book book) async {
     try {
       final dao = getIt<ChapterDao>();
-      final existing = await dao.getByBook(book.bookUrl);
-      if (existing.isEmpty) return;
-      final wordCountMap = <String, String?>{
-        for (final e in existing)
-          if (e.wordCount != null && e.wordCount!.isNotEmpty)
-            e.getFileName(): e.wordCount,
-      };
+      final wordCountMap = await dao.wordCountsByBook(book.bookUrl);
       if (wordCountMap.isEmpty) return;
       for (var i = 0; i < list.length; i++) {
         final wc = wordCountMap[list[i].getFileName()];
-        if (wc != null && wc.isNotEmpty && list[i].wordCount == null) {
+        if (wc != null && list[i].wordCount == null) {
           list[i] = list[i].copyWith(wordCount: wc);
         }
       }
