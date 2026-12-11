@@ -223,6 +223,23 @@ final class ReaderSourceRemedy {
     await runtime.reloadContentPreservingLocation();
   }
 
+  /// 某一章取不到的提示旁沒有登入、驗證可給時的動作：能借這一章就是別的
+  /// 書源借這一章（ADR 0080）；不能借（付費章節、沒有正文可借）而且不是本地
+  /// 書就是「換源」，同錯誤頁的「換源」；本地書沒有換源（ADR 0059）。不是
+  /// 哪一章取不到的提示（[chapterIndex] 是 null）沒有動作。
+  ReaderNoticeAction? _failedChapterAction(int? chapterIndex) {
+    final runtime = _host.runtime;
+    if (chapterIndex == null || runtime == null) return null;
+    if (_canBorrow(runtime, chapterIndex)) {
+      return (
+        label: '借源',
+        onPressed: () => unawaited(_borrowFailed(chapterIndex)),
+      );
+    }
+    if (_book.isLocal) return null;
+    return (label: '換源', onPressed: _changeSource.show);
+  }
+
   void drainNotice() {
     final notice = _host.runtime?.takeUserNotice();
     if (!_mounted() || notice == null || notice.message.isEmpty) return;
@@ -240,20 +257,7 @@ final class ReaderSourceRemedy {
       return;
     }
     if (!LoginCheckException.describes(message)) {
-      final runtime = _host.runtime;
-      // 別的書源借這一章（ADR 0080）。
-      _showNotice(
-        message,
-        action:
-            chapterIndex != null &&
-                runtime != null &&
-                _canBorrow(runtime, chapterIndex)
-            ? (
-                label: '借源',
-                onPressed: () => unawaited(_borrowFailed(chapterIndex)),
-              )
-            : null,
-      );
+      _showNotice(message, action: _failedChapterAction(chapterIndex));
       return;
     }
     // 要登入才讀得到：提示旁給「登入」，登入完重抓取不到的那一章（ADR 0038）。

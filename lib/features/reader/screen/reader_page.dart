@@ -330,22 +330,44 @@ class _ReaderPageState extends State<ReaderPage>
   /// 問要不要跳到另一台的進度時，畫面停在的位置；一翻頁、捲動就收起提示。
   ReaderLocation? _syncHintAt;
 
-  static const String _syncHintMessage = '另一台讀到較新的地方';
+  /// 還要問的那一則：提示的字與「跳過去」的動作。被別的提示蓋掉後，位置
+  /// 還沒動（[_syncHintAt]）就在那則收起時補回來。
+  ({String message, Future<void> Function() jump})? _syncHint;
 
-  void _showSyncHint(Future<void> Function() jump) {
+  /// 畫面上（或剛被蓋掉的）問要不要跳的那則提示；它自己收起就不再問。
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _syncHintNotice;
+
+  static const String _syncHintFallback = '另一台讀到較新的地方';
+
+  void _showSyncHint(Future<void> Function() jump, String? chapterTitle) {
     final runtime = _host.runtime;
     if (!mounted || runtime == null) return;
+    final title = chapterTitle?.trim() ?? '';
     _syncHintAt = runtime.state.visibleLocation;
+    _syncHint = (
+      message: title.isEmpty ? _syncHintFallback : '另一台讀到：$title',
+      jump: jump,
+    );
+    _showSyncHintNotice();
+  }
+
+  void _showSyncHintNotice() {
+    final hint = _syncHint;
+    if (hint == null) return;
     _showNotice(
-      _syncHintMessage,
-      action: (label: '跳過去', onPressed: () => unawaited(jump())),
+      hint.message,
+      action: (label: '跳過去', onPressed: () => unawaited(hint.jump())),
       duration: const Duration(seconds: 6),
     );
+    _syncHintNotice = _visibleNotice;
   }
 
   void _dismissSyncHint() {
+    final message = _syncHint?.message;
     _syncHintAt = null;
-    if (_visibleNoticeMessage != _syncHintMessage) return;
+    _syncHint = null;
+    _syncHintNotice = null;
+    if (message == null || _visibleNoticeMessage != message) return;
     ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
   }
 
@@ -961,6 +983,15 @@ class _ReaderPageState extends State<ReaderPage>
         if (!identical(_visibleNotice, controller)) return;
         _visibleNotice = null;
         _visibleNoticeMessage = null;
+        if (identical(controller, _syncHintNotice)) {
+          // 問要不要跳的那則自己收起（6 秒到了、按了「跳過去」）：不再問。
+          _syncHint = null;
+          _syncHintAt = null;
+          _syncHintNotice = null;
+        } else if (mounted && _syncHintAt != null) {
+          // 蓋掉它的這則收起了、讀者還沒動：補回問要不要跳的那則。
+          _showSyncHintNotice();
+        }
       }),
     );
   }

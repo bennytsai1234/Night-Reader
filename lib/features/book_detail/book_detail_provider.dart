@@ -94,6 +94,13 @@ bool _sameChapterList(List<BookChapter> a, List<BookChapter> b) {
   return true;
 }
 
+/// 換源換好後的提示：換到 [sourceName]，並寫出換過去後落在的那一章
+/// [chapterTitle]（ADR 0080：換錯了讀者看得到）；章名取不到或是空的只寫書源。
+String sourceSwitchedNotice(String sourceName, String? chapterTitle) {
+  final title = chapterTitle?.trim() ?? '';
+  return title.isEmpty ? '已切換到 $sourceName' : '已切換到 $sourceName：$title';
+}
+
 class BookDetailOperationResult {
   const BookDetailOperationResult({
     required this.success,
@@ -907,7 +914,9 @@ class BookDetailProvider extends ChangeNotifier {
       unawaited(_storeDisplayCover());
       _applyFilter();
       AppEventBus().fire(AppEventBus.upBookshelf);
-      return BookDetailOperationResult.success('已切換到 ${_book.originName}');
+      return BookDetailOperationResult.success(
+        sourceSwitchedNotice(_book.originName, prepared.targetChapter.title),
+      );
     } catch (error, stackTrace) {
       if (!isSourceSwitchUnavailable(error)) {
         Error.throwWithStackTrace(error, stackTrace);

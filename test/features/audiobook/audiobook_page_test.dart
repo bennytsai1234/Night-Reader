@@ -471,7 +471,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
 
-    expect(find.text('另一台聽到較新的地方'), findsOneWidget);
+    expect(find.text('另一台聽到：第 4 集'), findsOneWidget);
     expect(find.widgetWithText(SnackBarAction, '跳過去'), findsOneWidget);
     expect(world.player.chapterIndex, 0, reason: '還沒按，不自己跳');
 

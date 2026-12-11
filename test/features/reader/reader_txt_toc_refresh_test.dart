@@ -188,7 +188,7 @@ void main() {
       final progressSync = ReaderProgressSync(
         book: book,
         runtime: () => runtime,
-        onProgressSuggestion: (_) => fail('開書前就抓到了，不用問'),
+        onProgressSuggestion: (_, _) => fail('開書前就抓到了，不用問'),
         bookDao: bookDao,
         sync: sync,
       )..start();

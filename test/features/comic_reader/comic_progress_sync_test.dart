@@ -84,7 +84,7 @@ void main() {
           jumps.add((chapter, page));
           return true;
         },
-        onProgressSuggestion: suggestions.add,
+        onProgressSuggestion: (jump, _) => suggestions.add(jump),
         resumes: false,
         sync: sync,
       )..start();
@@ -126,6 +126,9 @@ void main() {
     late ComicLocation here;
     late List<(int, int)> jumps;
     late List<Future<void> Function()> suggestions;
+
+    /// 每則提示附的、另一台那一話的話名。
+    late List<String?> titles;
     late bool lands;
     var commits = 0;
 
@@ -135,6 +138,7 @@ void main() {
       here = const ComicLocation(0, 0, fraction: 0.1);
       jumps = [];
       suggestions = [];
+      titles = [];
       lands = true;
       commits = 0;
     });
@@ -158,7 +162,10 @@ void main() {
           if (lands) here = ComicLocation(chapter, page);
           return lands;
         },
-        onProgressSuggestion: suggestions.add,
+        onProgressSuggestion: (jump, title) {
+          suggestions.add(jump);
+          titles.add(title);
+        },
         resumes: resumes,
         sync: sync,
       )..start();
@@ -174,6 +181,7 @@ void main() {
 
       expect(jumps, isEmpty);
       expect(suggestions, hasLength(1));
+      expect(titles, ['第2話'], reason: '提示寫雲端那一筆要跳去的話名');
       await suggestions.single();
 
       expect(jumps, [(1, 3)]);

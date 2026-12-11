@@ -119,6 +119,26 @@ void main() {
     expect((await outcome).success, isTrue);
   });
 
+  testWidgets('換好的提示寫出落在的那一章；章名是空的就只寫書源', (tester) async {
+    final shown = await open(tester, (_, _) async => prepared);
+    expect((await select(tester)).message, '已切換到 新書源：第一章');
+    await dismiss(tester);
+    await shown;
+
+    final untitled = PreparedSourceSwitch(
+      searchBook: candidate,
+      source: prepared.source,
+      migratedBook: prepared.migratedBook,
+      chapters: [BookChapter(title: '  ', bookUrl: candidate.bookUrl)],
+      targetChapterIndex: 0,
+      validatedContent: prepared.validatedContent,
+    );
+    final again = await open(tester, (_, _) async => untitled);
+    expect((await select(tester)).message, '已切換到 新書源');
+    await dismiss(tester);
+    await again;
+  });
+
   testWidgets('網站抓不到時清單留著寫原因，關掉後交回 null', (tester) async {
     final failure = ContentEmptyException('正文是空的');
     final shown = await open(tester, (_, _) async => throw failure);

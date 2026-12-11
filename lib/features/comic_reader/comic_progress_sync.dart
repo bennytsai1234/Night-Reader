@@ -57,8 +57,10 @@ class ComicProgressSync {
   final Future<bool> Function(int chapterIndex, int pageIndex) jumpTo;
 
   /// 正文已經在畫面上之後才抓到比這台新的進度：交給頁面問要不要跳過去，
-  /// 按了才執行傳進去的動作（會再確認讀者沒動過、還是同一筆）。
-  final void Function(Future<void> Function() jump) onProgressSuggestion;
+  /// 按了才執行傳進去的動作（會再確認讀者沒動過、還是同一筆）；
+  /// `chapterTitle` 是雲端那一筆在這台目錄裡的話名，頁面寫進提示。
+  final void Function(Future<void> Function() jump, String? chapterTitle)
+  onProgressSuggestion;
 
   /// 接著上次讀的地方開書（不是從目錄或詳情點了某一話）。
   final bool resumes;
@@ -208,11 +210,12 @@ class ComicProgressSync {
     final page = pulled.progress.charOffset;
     if (shouldJump(now, index, page)) {
       final suggestion = ++_suggestions;
+      final all = titles();
       onProgressSuggestion(() async {
         // 換過一則提示（讀者又動了、回到前景又抓到）：前一個按鈕不再有用。
         if (suggestion != _suggestions) return;
         await _jumpIfStill(pulled, since);
-      });
+      }, index >= 0 && index < all.length ? all[index] : null);
       return;
     }
     await _jumpIfStill(pulled, since);

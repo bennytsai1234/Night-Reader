@@ -177,7 +177,10 @@ class ChangeSourceSheet extends StatelessWidget {
           return switching.then(
             (prepared) => (
               success: true,
-              message: '已切換到 ${prepared.source.bookSourceName}',
+              message: sourceSwitchedNotice(
+                prepared.source.bookSourceName,
+                prepared.targetChapter.title,
+              ),
             ),
             onError: (Object error, StackTrace stackTrace) {
               if (!isSourceSwitchUnavailable(error)) {
