@@ -6,12 +6,15 @@
 //   SHOT_STYLE=plain flutter test --run-skipped -t screens test/screens
 //   SHOT_PURE_BLACK=off SHOT_MODE=dark flutter test --run-skipped -t screens test/screens
 //   SHOT_SIZE=1280x880 flutter test --run-skipped -t screens test/screens
+//   SHOT_GLASS=glass flutter test --run-skipped -t screens test/screens
 //
 // SHOT_SIZE 是畫面的寬x高（邏輯像素），給平板這類其他尺寸用，預設是手機。
 //
 // SHOT_STYLE 是 `AppStyle` 的名稱（plain、paper、tea、kraft、bamboo、bean），
 // 淺色與深色都用它；不給時照 App 的預設（淺色牛皮、深色素色）。SHOT_PURE_BLACK=off 關掉
-// 「深色用純黑」（預設開）。
+// 「深色用純黑」（預設開）。SHOT_GLASS 是玻璃效果（`GlassStrength` 的名稱：solid、
+// frosted、clear、glass），不給時是截圖環境的霧面（`test/support/app_harness.dart`）；
+// 要照 App 預設的樣子拍給 solid。
 //
 // 圖檔寫在 [screenshotDir]，檔名是「情境_深淺.png」。這組測試帶 `screens`
 // 標籤，`dart_test.yaml` 讓它平常跳過，pre-push 與 CI 的全套測試不會跑。
@@ -21,9 +24,13 @@
 @Tags(['screens'])
 library;
 
+import 'dart:async';
 import 'dart:io';
 
+import 'package:dio/dio.dart';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
@@ -32,10 +39,25 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/search_keyword_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/search/ai_find_record.dart';
+import 'package:night_reader/core/database/dao/book_group_dao.dart';
+import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_group.dart';
+import 'package:night_reader/core/models/reading/highlight.dart';
+import 'package:night_reader/core/models/search/search_book.dart';
+import 'package:night_reader/features/audiobook/audiobook_page.dart';
+import 'package:night_reader/features/audiobook/audiobook_player.dart';
+import 'package:night_reader/features/search/search_model.dart';
+import 'package:night_reader/features/search/search_page.dart';
+import 'package:night_reader/features/search/search_provider.dart';
+import 'package:night_reader/shared/navigation/book_open_route.dart';
+import 'package:night_reader/shared/navigation/transition_settled.dart';
+import 'package:provider/provider.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import '../support/app_harness.dart';
+import '../support/layout_dump.dart';
+import '../support/media_seeds.dart';
 import '../support/screenshot.dart';
 
 typedef Steps = Future<void> Function(WidgetTester tester);
@@ -340,9 +362,287 @@ final scenarios = <String, (Map<String, Object>, Steps)>{
       await tapTooltip(t, '更多');
     },
   ),
+  // 設計語言盤點補的畫面（c 開頭）：放最後，前面的圖不受影響。會改資料庫的
+  // 依序排好：先是不動資料的，接著加書的（漫畫、有聲書、讀不到的書），最後
+  // 清空書架。
+  'c01_shelf_skeleton': (const {}, (t) async {}),
+  'c02_shelf_select': (
+    const {},
+    (t) async {
+      await t.longPress(find.text('夜雨聽書').first);
+      await settle(t, const Duration(milliseconds: 900));
+      await tapText(t, '選取');
+      await tapText(t, '山海經異聞錄');
+    },
+  ),
+  'c03_confirm_remove': (
+    const {},
+    (t) async {
+      await t.longPress(find.text('夜雨聽書').first);
+      await settle(t, const Duration(milliseconds: 900));
+      await tapText(t, '移出書架');
+    },
+  ),
+  'c04_confirm_delete_group': (
+    const {},
+    (t) async {
+      await t.runAsync(
+        () => getIt<BookGroupDao>().upsert(
+          BookGroup(groupId: 1, groupName: '睡前讀', order: 0, syncId: 'shot'),
+        ),
+      );
+      await _rebuildApp(t);
+      await tapTooltip(t, '整理書架');
+      await tapText(t, '分組');
+      await tapText(t, '管理分組');
+      await tapIcon(t, Icons.more_horiz_rounded);
+      await tapText(t, '刪除分組');
+    },
+  ),
+  // 開書時蓋在正文區的紙（骨架已長出、正文還沒排好）：點了書只推畫面的
+  // 幀、不讓出真實時間，排版的結果就一直收不到，紙停在蓋著的樣子。
+  'c05_reader_veil': (
+    const {},
+    (t) async {
+      await t.tap(find.text('夜雨聽書').first);
+      for (var i = 0; i < 40; i++) {
+        await t.pump(const Duration(milliseconds: 50));
+      }
+    },
+  ),
+  // 長按正文選字：手指一直按著，選字選單才留在畫面上（情境結束時才放開）。
+  'c06_selection_toolbar': (
+    const {},
+    (t) async {
+      _mockWordSegmenter();
+      await openReader(t);
+      _held = await t.startGesture(const Offset(200, 203));
+      await settle(t, const Duration(milliseconds: 1400));
+    },
+  ),
+  'c07_highlight_panel': (
+    const {},
+    (t) async {
+      await t.runAsync(_seedHighlight);
+      await openReader(t);
+      await t.tapAt(_highlightAt);
+      await settle(t, const Duration(milliseconds: 1200));
+    },
+  ),
+  'c08_search_no_result': (
+    const {},
+    (t) async => _searchWith(t, (source, key, {cancelToken, page = 1}) async {
+      return const <SearchBook>[];
+    }),
+  ),
+  'c09_search_source_failed': (
+    const {},
+    (t) async => _searchWith(t, (source, key, {cancelToken, page = 1}) async {
+      throw DioException(
+        requestOptions: RequestOptions(path: source.bookSourceUrl),
+        type: DioExceptionType.connectionError,
+      );
+    }),
+  ),
+  // 書的書源已經刪掉、目錄也沒存：讀不到，在閱讀器與書籍詳情各看一次。
+  'c10_reader_unavailable': (
+    const {},
+    (t) async {
+      await _addOrphanBook(t);
+      await t.tap(find.text(_orphanName).first);
+      await settle(t, const Duration(milliseconds: 1500));
+      await waitForText(t);
+    },
+  ),
+  'c11_detail_unavailable': (
+    const {},
+    (t) async {
+      await _addOrphanBook(t);
+      await t.longPress(find.text(_orphanName).first);
+      await settle(t, const Duration(milliseconds: 900));
+      await tapText(t, '書籍詳情');
+    },
+  ),
+  'c12_comic': (
+    const {},
+    (t) async {
+      final book = await t.runAsync(seedComic);
+      _push(t, BookOpenRoute(book: book!));
+      await settle(t, const Duration(milliseconds: 1500));
+      await _passRealTime(t, 20, const Duration(milliseconds: 50));
+    },
+  ),
+  'c13_audiobook': (
+    const {},
+    (t) async {
+      final (book, player, engine) = (await t.runAsync(seedAudiobook))!;
+      _bubblePlayer = player;
+      _push(
+        t,
+        MaterialPageRoute<void>(
+          builder: (_) => AudiobookPage(book: book, player: player),
+        ),
+      );
+      await settle(t, const Duration(milliseconds: 1200));
+      await _passRealTime(t, 10, const Duration(milliseconds: 50));
+      engine.advance(const Duration(minutes: 8, seconds: 12));
+      await settle(t, const Duration(milliseconds: 1500));
+    },
+  ),
+  // 離開播放器還在播時書架上的收聽圓鈕：App 用的播放器換成假引擎的那一個。
+  'c14_listen_bubble': (
+    const {},
+    (t) async {
+      final (book, player, engine) = (await t.runAsync(seedAudiobook))!;
+      AudiobookPlayer.instance = player;
+      _bubblePlayer = player;
+      // 在測試的假時鐘裡開：前一個有聲書情境在假時鐘裡開過，播放用到的單例
+      // 綁在那裡，換到真實時間裡開會一直等。
+      unawaited(player.open(book));
+      await settle(t, const Duration(milliseconds: 1500));
+      // 圓鈕在 App 建好時就取了播放器單例，換好播放器再重建。
+      await _rebuildApp(t);
+      engine.advance(const Duration(minutes: 8, seconds: 12));
+      await settle(t, const Duration(milliseconds: 2500));
+    },
+  ),
+  'c15_shelf_empty': (
+    const {},
+    (t) async {
+      await t.runAsync(() async {
+        final dao = getIt<BookDao>();
+        for (final book in await dao.getInBookshelf()) {
+          await dao.deleteByUrl(book.bookUrl);
+        }
+      });
+      await _rebuildApp(t);
+    },
+  ),
 };
 
 const _localBookName = '本地藏書';
+
+/// 要從開 App 的第一幀看起、不等進場播完的情境（書架還是骨架時）。
+const _startOnly = {'c01_shelf_skeleton'};
+
+/// 不再多等就拍的情境：多等會讓骨架換成內容。
+const _noSettle = {'c01_shelf_skeleton', 'c05_reader_veil'};
+
+/// 情境一直按著的手指，拍完才放開。
+TestGesture? _held;
+
+/// 情境開著的有聲書播放器，拍完停掉：沒停的話，下一個情境再開有聲書會一直等。
+AudiobookPlayer? _bubblePlayer;
+
+void _push(WidgetTester tester, Route<void> route) => unawaited(
+  tester.state<NavigatorState>(find.byType(Navigator).first).push(route),
+);
+
+/// 讓真的時間過 [count] 次（每次 [gap]）：圖片解碼與背景工作要等真的時間。
+Future<void> _passRealTime(WidgetTester tester, int count, Duration gap) async {
+  for (var i = 0; i < count; i++) {
+    await tester.runAsync(() => Future<void>.delayed(gap));
+    await settle(tester, const Duration(milliseconds: 100));
+  }
+}
+
+/// 搜尋頁換成 [loader] 的回應（不向真的網站搜尋）：打好「夜」、按搜尋。
+Future<void> _searchWith(WidgetTester tester, SearchBookLoader loader) async {
+  _push(
+    tester,
+    MaterialPageRoute<void>(
+      builder: (_) => ChangeNotifierProvider(
+        create: (context) => SearchProvider(
+          entrance: TransitionSettled.entered(context),
+          searchLoader: loader,
+        ),
+        child: const SearchView(),
+      ),
+    ),
+  );
+  await settle(tester, const Duration(milliseconds: 900));
+  final provider = Provider.of<SearchProvider>(
+    tester.element(find.byType(SearchView)),
+    listen: false,
+  );
+  await tester.runAsync(() => provider.ready);
+  await tester.enterText(find.byType(TextField), '夜');
+  await settle(tester, const Duration(milliseconds: 300));
+  await tester.testTextInput.receiveAction(TextInputAction.search);
+  FocusManager.instance.primaryFocus?.unfocus();
+  await settle(tester, const Duration(milliseconds: 1500));
+  await _passRealTime(tester, 10, const Duration(milliseconds: 50));
+}
+
+const _orphanName = '失落的書';
+
+/// 書架上插一本書源已經刪掉、也沒存目錄的書，再重建 App 讓書架讀到。
+Future<void> _addOrphanBook(WidgetTester tester) async {
+  await tester.runAsync(
+    () => getIt<BookDao>().upsert(
+      Book(
+        bookUrl: 'https://gone.example.com/book/9',
+        origin: 'https://gone.example.com',
+        originName: '已刪除的書源',
+        name: _orphanName,
+        author: '佚名',
+        totalChapterNum: 30,
+        durChapterTitle: '第 3 章',
+        chapterIndex: 2,
+        durChapterTime: DateTime(2026, 10, 15, 23).millisecondsSinceEpoch,
+        isInBookshelf: true,
+      ),
+    ),
+  );
+  await _rebuildApp(tester);
+}
+
+/// 資料庫改了之後重建整個 App，書架才讀得到。
+Future<void> _rebuildApp(WidgetTester tester) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  await settle(tester, const Duration(milliseconds: 300));
+  await pumpApp(tester);
+}
+
+/// 第三章開頭的第一段裡畫一條標註，閱讀器開在第三章開頭。
+Future<void> _seedHighlight() async {
+  final book = (await getIt<BookDao>().getByUrl(kBookUrl))!.copyWith(
+    chapterIndex: 2,
+    charOffset: 0,
+    visualOffsetPx: 0,
+  )..readerAnchorJson = null;
+  await getIt<BookDao>().upsertAll([book]);
+  const quote = '沈知秋撐著一把舊油紙傘';
+  await getIt<HighlightDao>().upsertAll([
+    Highlight(
+      id: 1,
+      bookName: '夜雨聽書',
+      bookAuthor: '沈知秋',
+      chapterIndex: 2,
+      chapterTitle: kChapterTitles[2],
+      charOffset: chapterText(2).indexOf(quote) + 3,
+      quote: quote,
+      note: '傘是舊的，後面還會出現。',
+    ),
+  ]);
+}
+
+/// 長按選字時原生的斷詞：測試裡沒有，換成從按到的字起算選三個字。
+void _mockWordSegmenter() {
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+      .setMockMethodCallHandler(
+        const MethodChannel('com.inkpage.reader/word_segmenter'),
+        (call) async {
+          final args = call.arguments as Map;
+          final offset = args['offset'] as int;
+          final length = (args['text'] as String).length;
+          return [offset, offset + 3 > length ? length : offset + 3];
+        },
+      );
+}
+
+/// 標註在畫面上的位置（第三章開頭、預設排版，看 `c07` 的圖校對）。
+const _highlightAt = Offset(300, 203);
 
 /// 書架上插一本本地 TXT（重複呼叫只會覆寫同一本），再重建 App 讓書架讀到。
 Future<void> addLocalBook(WidgetTester tester) async {
@@ -371,6 +671,7 @@ void main() {
   final only = Platform.environment['SHOT_ONLY']?.split(',');
   final style = Platform.environment['SHOT_STYLE'];
   final pureBlack = Platform.environment['SHOT_PURE_BLACK'];
+  final glass = Platform.environment['SHOT_GLASS'];
   final size = switch (Platform.environment['SHOT_SIZE']?.split('x')) {
     [final w, final h] => Size(double.parse(w), double.parse(h)),
     _ => null,
@@ -397,21 +698,45 @@ void main() {
           PreferKey.lightStyle: ?style,
           PreferKey.darkStyle: ?style,
           if (pureBlack != null) PreferKey.pureBlack: pureBlack != 'off',
+          PreferKey.glassStrength: ?glass,
           ...prefs,
         }),
       );
-      await pumpApp(tester);
+      if (_startOnly.contains(name)) {
+        await startApp(tester);
+        await settle(tester, const Duration(milliseconds: 1000));
+      } else {
+        await pumpApp(tester);
+      }
       await steps(tester);
       if (name.startsWith('r')) await waitForText(tester);
       // 等骨架換成內容再拍：書籍詳情、書源管理等封面（真實時間）再換場。
-      for (var i = 0; i < 30; i++) {
+      for (var i = 0; i < (_noSettle.contains(name) ? 0 : 30); i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 30)),
         );
         await settle(tester, const Duration(milliseconds: 100));
       }
+      await writeLayoutDump(
+        tester,
+        '${name}_$suffix',
+        meta: {
+          'scenario': name,
+          'mode': mode,
+          'style': style ?? 'default',
+          'pureBlack': pureBlack != 'off',
+        },
+      );
       await shot(tester, '${name}_$suffix');
-      // 拆掉整個 App，下一個情境從頭建。
+      // 放開情境按著的手指、停掉它留下的播放，再拆掉整個 App，下一個情境從頭建。
+      await _held?.cancel();
+      _held = null;
+      if (_bubblePlayer case final player?) {
+        // 收聽時間的寫入排在測試的假時鐘裡，照假時鐘推進，不等真實時間。
+        unawaited(player.stop());
+        await settle(tester, const Duration(milliseconds: 500));
+        _bubblePlayer = null;
+      }
       await tester.pumpWidget(const SizedBox.shrink());
       await settle(tester, const Duration(milliseconds: 300));
     }
