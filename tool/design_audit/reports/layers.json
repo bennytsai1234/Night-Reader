@@ -1,0 +1,145 @@
+[
+ {
+  "set": "default-dark",
+  "page": "#000000",
+  "card": "#262626",
+  "glass": "#323232",
+  "L_page": 0.0,
+  "L_card": 15.2,
+  "L_glass": 20.8,
+  "dL_card": 15.2,
+  "dL_glass": 20.8
+ },
+ {
+  "set": "default-light",
+  "page": "#D7C59B",
+  "card": "#F4E7CC",
+  "glass": "#F4E7CC",
+  "L_page": 80.0,
+  "L_card": 92.0,
+  "L_glass": 92.0,
+  "dL_card": 12.0,
+  "dL_glass": 12.0
+ },
+ {
+  "set": "style-bamboo-dark",
+  "page": "#000000",
+  "card": "#242623",
+  "glass": "#31332F",
+  "L_page": 0.0,
+  "L_card": 14.9,
+  "L_glass": 20.9,
+  "dL_card": 14.9,
+  "dL_glass": 20.9
+ },
+ {
+  "set": "style-bamboo-light",
+  "page": "#D3D8CA",
+  "card": "#F6F9F0",
+  "glass": "#F6F9F0",
+  "L_page": 85.6,
+  "L_card": 97.5,
+  "L_glass": 97.5,
+  "dL_card": 11.9,
+  "dL_glass": 11.9
+ },
+ {
+  "set": "style-bean-light",
+  "page": "#C3D7C6",
+  "card": "#EAF7EC",
+  "glass": "#EAF7EC",
+  "L_page": 84.1,
+  "L_card": 96.0,
+  "L_glass": 96.0,
+  "dL_card": 11.9,
+  "dL_glass": 11.9
+ },
+ {
+  "set": "style-kraft-dark",
+  "page": "#000000",
+  "card": "#282520",
+  "glass": "#36322A",
+  "L_page": 0.0,
+  "L_card": 14.8,
+  "L_glass": 21.0,
+  "dL_card": 14.8,
+  "dL_glass": 21.0
+ },
+ {
+  "set": "style-kraft-light",
+  "page": "#D7C59B",
+  "card": "#F4E7CC",
+  "glass": "#F4E7CC",
+  "L_page": 80.0,
+  "L_card": 92.0,
+  "L_glass": 92.0,
+  "dL_card": 12.0,
+  "dL_glass": 12.0
+ },
+ {
+  "set": "style-paper-dark",
+  "page": "#000000",
+  "card": "#272622",
+  "glass": "#34322E",
+  "L_page": 0.0,
+  "L_card": 15.1,
+  "L_glass": 20.9,
+  "dL_card": 15.1,
+  "dL_glass": 20.9
+ },
+ {
+  "set": "style-paper-light",
+  "page": "#DFD9CB",
+  "card": "#FFFBF2",
+  "glass": "#FFFBF2",
+  "L_page": 86.8,
+  "L_card": 98.7,
+  "L_glass": 98.7,
+  "dL_card": 11.9,
+  "dL_glass": 11.9
+ },
+ {
+  "set": "style-plain-dark",
+  "page": "#000000",
+  "card": "#262626",
+  "glass": "#323232",
+  "L_page": 0.0,
+  "L_card": 15.2,
+  "L_glass": 20.8,
+  "dL_card": 15.2,
+  "dL_glass": 20.8
+ },
+ {
+  "set": "style-plain-light",
+  "page": "#DDDDDD",
+  "card": "#FFFFFF",
+  "glass": "#FFFFFF",
+  "L_page": 88.1,
+  "L_card": 100.0,
+  "L_glass": 100.0,
+  "dL_card": 11.9,
+  "dL_glass": 11.9
+ },
+ {
+  "set": "style-tea-dark",
+  "page": "#000000",
+  "card": "#282521",
+  "glass": "#35322C",
+  "L_page": 0.0,
+  "L_card": 14.9,
+  "L_glass": 20.9,
+  "dL_card": 14.9,
+  "dL_glass": 20.9
+ },
+ {
+  "set": "style-tea-light",
+  "page": "#D8CCB1",
+  "card": "#F6EEDD",
+  "glass": "#F6EEDD",
+  "L_page": 82.4,
+  "L_card": 94.3,
+  "L_glass": 94.3,
+  "dL_card": 11.9,
+  "dL_glass": 11.9
+ }
+]

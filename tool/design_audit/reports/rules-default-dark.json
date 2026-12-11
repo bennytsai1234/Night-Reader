@@ -1,0 +1,1339 @@
+{
+ "files": 60,
+ "findings": {
+  "type": [
+   {
+    "scene": "c01_shelf_skeleton",
+    "text": "夜雨聽書",
+    "fontSize": 15.0,
+    "fontWeight": 600,
+    "src": "lib/features/bookshelf/widgets/bookshelf_book_tiles.dart:442",
+    "scenes": [
+     "c01_shelf_skeleton",
+     "c02_shelf_select",
+     "c03_confirm_remove",
+     "c04_confirm_delete_group",
+     "c14_listen_bubble",
+     "m08_local_longpress",
+     "s02_shelf_list",
+     "s03_shelf_organize",
+     "s04_shelf_add",
+     "s05_shelf_longpress"
+    ],
+    "count": 69
+   },
+   {
+    "scene": "c01_shelf_skeleton",
+    "text": "書架",
+    "fontSize": 10.0,
+    "fontWeight": 600,
+    "src": "lib/shared/widgets/glass/floating_tab_bar.dart:531",
+    "scenes": [
+     "c01_shelf_skeleton",
+     "c03_confirm_remove",
+     "c04_confirm_delete_group",
+     "c14_listen_bubble",
+     "c15_shelf_empty",
+     "m07_explore_kind",
+     "m08_local_longpress",
+     "s01_shelf_grid",
+     "s02_shelf_list",
+     "s03_shelf_organize",
+     "s04_shelf_add",
+     "s05_shelf_longpress",
+     "s06_explore",
+     "s07_mine"
+    ],
+    "count": 42
+   },
+   {
+    "scene": "m02_sources_more",
+    "text": "暫停",
+    "fontSize": 13.0,
+    "fontWeight": 600,
+    "src": "lib/features/source_manager/widgets/source_check_status_bar.dart:171",
+    "scenes": [
+     "m02_sources_more",
+     "m03_sources_filter",
+     "m04_source_longpress",
+     "m05_sources_batch_more",
+     "m10_sources_delete",
+     "s12_sources"
+    ],
+    "count": 12
+   },
+   {
+    "scene": "s15_appearance",
+    "text": "素色",
+    "fontSize": 12.0,
+    "fontWeight": 500,
+    "src": "lib/features/settings/appearance_settings_page.dart:508",
+    "scenes": [
+     "s15_appearance"
+    ],
+    "count": 10
+   },
+   {
+    "scene": "s10_stats",
+    "text": "統計",
+    "fontSize": 13.0,
+    "fontWeight": 600,
+    "src": "lib/shared/widgets/glass/glass_segmented.dart:377",
+    "scenes": [
+     "s10_stats",
+     "s11_reading_prefs",
+     "s14_bookmarks",
+     "s15_appearance"
+    ],
+    "count": 7
+   },
+   {
+    "scene": "s01_shelf_grid",
+    "text": "夜雨聽書",
+    "fontSize": 11.0,
+    "fontWeight": 600,
+    "src": "lib/features/bookshelf/widgets/bookshelf_book_tiles.dart:872",
+    "scenes": [
+     "s01_shelf_grid"
+    ],
+    "count": 6
+   },
+   {
+    "scene": "c11_detail_unavailable",
+    "text": "目錄（共 0 章）",
+    "fontSize": 15.0,
+    "fontWeight": 600,
+    "src": "lib/features/book_detail/widgets/book_info_toc_bar.dart:69",
+    "scenes": [
+     "c11_detail_unavailable",
+     "m01_detail_more",
+     "m09_local_detail_more",
+     "s09_detail"
+    ],
+    "count": 4
+   },
+   {
+    "scene": "c11_detail_unavailable",
+    "text": "繼續閱讀",
+    "fontSize": 15.0,
+    "fontWeight": 600,
+    "src": "lib/features/book_detail/widgets/book_read_capsule.dart:96",
+    "scenes": [
+     "c11_detail_unavailable",
+     "m01_detail_more",
+     "m09_local_detail_more",
+     "s09_detail"
+    ],
+    "count": 4
+   },
+   {
+    "scene": "c02_shelf_select",
+    "text": "完成",
+    "fontSize": 15.0,
+    "fontWeight": 600,
+    "src": "lib/shared/widgets/glass/glass.dart:622",
+    "scenes": [
+     "c02_shelf_select",
+     "m05_sources_batch_more",
+     "m10_sources_delete"
+    ],
+    "count": 3
+   },
+   {
+    "scene": "c11_detail_unavailable",
+    "text": "找不到書源",
+    "fontSize": 11.0,
+    "fontWeight": 600,
+    "src": "lib/features/book_detail/widgets/book_info_header.dart:320",
+    "scenes": [
+     "c11_detail_unavailable",
+     "m01_detail_more",
+     "s09_detail"
+    ],
+    "count": 3
+   },
+   {
+    "scene": "m01_detail_more",
+    "text": "第三章 松煙墨",
+    "fontSize": 15.0,
+    "fontWeight": 600,
+    "src": "lib/features/book_detail/widgets/book_toc_chapter_row.dart:82",
+    "scenes": [
+     "m01_detail_more",
+     "s09_detail"
+    ],
+    "count": 2
+   },
+   {
+    "scene": "s15_appearance",
+    "text": "牛皮",
+    "fontSize": 12.0,
+    "fontWeight": 600,
+    "src": "lib/features/settings/appearance_settings_page.dart:508",
+    "scenes": [
+     "s15_appearance"
+    ],
+    "count": 2
+   },
+   {
+    "scene": "c13_audiobook",
+    "text": "第一卷 山城",
+    "fontSize": 15.0,
+    "fontWeight": 600,
+    "src": "lib/shared/widgets/book/toc_volume_row.dart:55",
+    "scenes": [
+     "c13_audiobook"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "c13_audiobook",
+    "text": "第 4 集 雨夜來客",
+    "fontSize": 15.0,
+    "fontWeight": 600,
+    "src": "lib/features/audiobook/audiobook_page.dart:922",
+    "scenes": [
+     "c13_audiobook"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "c13_audiobook",
+    "text": "1×",
+    "fontSize": 13.0,
+    "fontWeight": 600,
+    "src": "lib/shared/widgets/glass/glass.dart:532",
+    "scenes": [
+     "c13_audiobook"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "c13_audiobook",
+    "text": "第 4 集 雨夜來客",
+    "fontSize": 15.0,
+    "fontWeight": 600,
+    "src": "lib/features/audiobook/audiobook_page.dart:1039",
+    "scenes": [
+     "c13_audiobook"
+    ],
+    "count": 1
+   }
+  ],
+  "border": [
+   {
+    "scene": "c02_shelf_select",
+    "border": {
+     "width": 1.5,
+     "color": "#8C999999"
+    },
+    "size": [
+     22.0,
+     22.0
+    ],
+    "src": "lib/features/bookshelf/widgets/bookshelf_book_tiles.dart:107",
+    "scenes": [
+     "c02_shelf_select"
+    ],
+    "count": 7
+   },
+   {
+    "scene": "r04_layout",
+    "border": {
+     "width": 1.0,
+     "color": "#FF515151"
+    },
+    "size": [
+     52.0,
+     52.0
+    ],
+    "src": "lib/features/reader/features/settings/reader_settings_sheets.dart:230",
+    "scenes": [
+     "r04_layout"
+    ],
+    "count": 5
+   },
+   {
+    "scene": "r07_tts",
+    "border": {
+     "width": 1.0,
+     "color": "#FF515151"
+    },
+    "size": [
+     30.0,
+     30.0
+    ],
+    "src": "lib/features/reader/features/tts/reader_tts_sheet.dart:370",
+    "scenes": [
+     "r07_tts"
+    ],
+    "count": 5
+   },
+   {
+    "scene": "c07_highlight_panel",
+    "border": {
+     "width": 1.0,
+     "color": "#FF515151"
+    },
+    "size": [
+     30.0,
+     30.0
+    ],
+    "src": "lib/features/reader/features/highlight/reader_highlight_sheet.dart:227",
+    "scenes": [
+     "c07_highlight_panel"
+    ],
+    "count": 4
+   },
+   {
+    "scene": "c02_shelf_select",
+    "border": {
+     "width": 1.5,
+     "color": "#FFD9B061"
+    },
+    "size": [
+     22.0,
+     22.0
+    ],
+    "src": "lib/features/bookshelf/widgets/bookshelf_book_tiles.dart:127",
+    "scenes": [
+     "c02_shelf_select"
+    ],
+    "count": 2
+   },
+   {
+    "scene": "m05_sources_batch_more",
+    "border": {
+     "width": 1.5,
+     "color": "#FF999999"
+    },
+    "size": [
+     22.0,
+     22.0
+    ],
+    "src": "lib/shared/widgets/lists/selection_circle.dart:65",
+    "scenes": [
+     "m05_sources_batch_more"
+    ],
+    "count": 2
+   },
+   {
+    "scene": "c07_highlight_panel",
+    "border": {
+     "width": 2.5,
+     "color": "#FFD9B061"
+    },
+    "size": [
+     30.0,
+     30.0
+    ],
+    "src": "lib/features/reader/features/highlight/reader_highlight_sheet.dart:227",
+    "scenes": [
+     "c07_highlight_panel"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "c10_reader_unavailable",
+    "border": {
+     "width": 1.0,
+     "color": "#FFD9B061"
+    },
+    "size": [
+     92.2,
+     40.0
+    ],
+    "src": "lib/features/reader/screen/reader_source_remedy.dart:128",
+    "scenes": [
+     "c10_reader_unavailable"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "c10_reader_unavailable",
+    "border": {
+     "width": 1.0,
+     "color": "#FFD9B061"
+    },
+    "size": [
+     118.4,
+     40.0
+    ],
+    "src": "lib/features/reader/screen/reader_source_remedy.dart:134",
+    "scenes": [
+     "c10_reader_unavailable"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "m05_sources_batch_more",
+    "border": {
+     "width": 1.5,
+     "color": "#FFD9B061"
+    },
+    "size": [
+     22.0,
+     22.0
+    ],
+    "src": "lib/shared/widgets/lists/selection_circle.dart:74",
+    "scenes": [
+     "m05_sources_batch_more"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "r04_layout",
+    "border": {
+     "width": 3.0,
+     "color": "#FFD9B061"
+    },
+    "size": [
+     52.0,
+     52.0
+    ],
+    "src": "lib/features/reader/features/settings/reader_settings_sheets.dart:230",
+    "scenes": [
+     "r04_layout"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "r07_tts",
+    "border": {
+     "width": 2.5,
+     "color": "#FFD9B061"
+    },
+    "size": [
+     30.0,
+     30.0
+    ],
+    "src": "lib/features/reader/features/tts/reader_tts_sheet.dart:370",
+    "scenes": [
+     "r07_tts"
+    ],
+    "count": 1
+   }
+  ],
+  "tap44": [
+   {
+    "scene": "c14_listen_bubble",
+    "label": "書架",
+    "size": [
+     93.7,
+     38.0
+    ],
+    "src": "lib/shared/widgets/glass/floating_tab_bar.dart:491",
+    "scenes": [
+     "c14_listen_bubble",
+     "c15_shelf_empty",
+     "m07_explore_kind",
+     "s01_shelf_grid",
+     "s02_shelf_list",
+     "s06_explore",
+     "s07_mine"
+    ],
+    "count": 21
+   },
+   {
+    "scene": "r03_toc",
+    "label": "目錄",
+    "size": [
+     46.5,
+     32.0
+    ],
+    "src": "lib/shared/widgets/glass/glass_segmented.dart:385",
+    "scenes": [
+     "r03_toc",
+     "r06_advanced",
+     "s11_reading_prefs",
+     "s15_appearance"
+    ],
+    "count": 19
+   },
+   {
+    "scene": "c08_search_no_result",
+    "label": "返回",
+    "size": [
+     28.0,
+     44.0
+    ],
+    "src": "lib/features/search/widgets/search_app_bar.dart:221",
+    "scenes": [
+     "c08_search_no_result",
+     "c09_search_source_failed",
+     "s08_search",
+     "s08b_search_past_finds",
+     "s08c_search_history"
+    ],
+    "count": 10
+   },
+   {
+    "scene": "c08_search_no_result",
+    "label": "搜尋的類別：小說源 小說",
+    "size": [
+     87.5,
+     34.0
+    ],
+    "src": "lib/shared/widgets/glass/glass.dart:868",
+    "scenes": [
+     "c08_search_no_result",
+     "c09_search_source_failed",
+     "s08_search",
+     "s08b_search_past_finds",
+     "s08c_search_history"
+    ],
+    "count": 10
+   },
+   {
+    "scene": "c08_search_no_result",
+    "label": "精準搜尋 精準",
+    "size": [
+     69.5,
+     34.0
+    ],
+    "src": "lib/shared/widgets/glass/glass.dart:868",
+    "scenes": [
+     "c08_search_no_result",
+     "c09_search_source_failed",
+     "s08_search",
+     "s08b_search_past_finds",
+     "s08c_search_history"
+    ],
+    "count": 10
+   },
+   {
+    "scene": "r07_tts",
+    "label": "關閉",
+    "size": [
+     46.4,
+     32.0
+    ],
+    "src": "lib/shared/widgets/glass/glass_segmented.dart:385",
+    "scenes": [
+     "r07_tts"
+    ],
+    "count": 7
+   },
+   {
+    "scene": "c05_reader_veil",
+    "label": "",
+    "size": [
+     393.0,
+     32.0
+    ],
+    "src": "lib/features/reader/screen/reader_page_shell.dart:1326",
+    "scenes": [
+     "c05_reader_veil",
+     "c06_selection_toolbar",
+     "c10_reader_unavailable",
+     "r01_reader",
+     "r10_header_hidden_bar",
+     "r12_reader_margins"
+    ],
+    "count": 6
+   },
+   {
+    "scene": "c05_reader_veil",
+    "label": "",
+    "size": [
+     393.0,
+     20.0
+    ],
+    "src": "lib/features/reader/screen/reader_page_shell.dart:1326",
+    "scenes": [
+     "c05_reader_veil",
+     "c06_selection_toolbar",
+     "c10_reader_unavailable",
+     "r01_reader",
+     "r10_header_hidden_bar",
+     "r12_reader_margins"
+    ],
+    "count": 6
+   },
+   {
+    "scene": "c11_detail_unavailable",
+    "label": "搜尋目錄",
+    "size": [
+     34.0,
+     34.0
+    ],
+    "src": "lib/shared/widgets/glass/glass.dart:555",
+    "scenes": [
+     "c11_detail_unavailable",
+     "s09_detail"
+    ],
+    "count": 6
+   },
+   {
+    "scene": "s10_stats",
+    "label": "統計",
+    "size": [
+     119.0,
+     32.0
+    ],
+    "src": "lib/shared/widgets/glass/glass_segmented.dart:385",
+    "scenes": [
+     "s10_stats",
+     "s14_bookmarks"
+    ],
+    "count": 6
+   },
+   {
+    "scene": "c07_highlight_panel",
+    "label": "黃",
+    "size": [
+     30.0,
+     30.0
+    ],
+    "src": "lib/features/reader/features/highlight/reader_highlight_sheet.dart:218",
+    "scenes": [
+     "c07_highlight_panel"
+    ],
+    "count": 5
+   },
+   {
+    "scene": "r07_tts",
+    "label": "琥珀",
+    "size": [
+     30.0,
+     48.0
+    ],
+    "src": "lib/features/reader/features/tts/reader_tts_sheet.dart:356",
+    "scenes": [
+     "r07_tts"
+    ],
+    "count": 5
+   },
+   {
+    "scene": "s15_appearance",
+    "label": "實色",
+    "size": [
+     81.2,
+     32.0
+    ],
+    "src": "lib/shared/widgets/glass/glass_segmented.dart:385",
+    "scenes": [
+     "s15_appearance"
+    ],
+    "count": 4
+   },
+   {
+    "scene": "c02_shelf_select",
+    "label": "檢查更新",
+    "size": [
+     116.3,
+     38.0
+    ],
+    "src": "lib/features/bookshelf/widgets/bookshelf_book_tiles.dart:938",
+    "scenes": [
+     "c02_shelf_select"
+    ],
+    "count": 3
+   },
+   {
+    "scene": "s08_search",
+    "label": "搜尋書名或作者",
+    "size": [
+     275.0,
+     36.0
+    ],
+    "src": "lib/shared/widgets/lists/search_field.dart:53",
+    "scenes": [
+     "s08_search",
+     "s08b_search_past_finds",
+     "s08c_search_history"
+    ],
+    "count": 3
+   },
+   {
+    "scene": "c08_search_no_result",
+    "label": "",
+    "size": [
+     249.0,
+     36.0
+    ],
+    "src": "lib/shared/widgets/lists/search_field.dart:53",
+    "scenes": [
+     "c08_search_no_result",
+     "c09_search_source_failed"
+    ],
+    "count": 2
+   },
+   {
+    "scene": "c08_search_no_result",
+    "label": "清除",
+    "size": [
+     36.0,
+     36.0
+    ],
+    "src": "lib/shared/widgets/lists/search_field.dart:96",
+    "scenes": [
+     "c08_search_no_result",
+     "c09_search_source_failed"
+    ],
+    "count": 2
+   },
+   {
+    "scene": "r02_menu",
+    "label": "筆趣閣",
+    "size": [
+     50.8,
+     16.0
+    ],
+    "src": "lib/features/reader/features/menu/reader_top_menu.dart:202",
+    "scenes": [
+     "r02_menu",
+     "r11_menu_hidden_bar"
+    ],
+    "count": 2
+   },
+   {
+    "scene": "r06_advanced",
+    "label": "左右對齊",
+    "size": [
+     361.0,
+     14.5
+    ],
+    "src": "lib/shared/widgets/lists/grouped_row.dart:489",
+    "scenes": [
+     "r06_advanced",
+     "s11_reading_prefs"
+    ],
+    "count": 2
+   },
+   {
+    "scene": "s12_sources",
+    "label": "筆趣閣 啟用",
+    "size": [
+     40.0,
+     24.0
+    ],
+    "src": "lib/features/source_manager/widgets/source_item_tile.dart:289",
+    "scenes": [
+     "s12_sources"
+    ],
+    "count": 2
+   },
+   {
+    "scene": "c09_search_source_failed",
+    "label": "查看",
+    "size": [
+     26.5,
+     28.0
+    ],
+    "src": "lib/shared/widgets/glass/glass.dart:708",
+    "scenes": [
+     "c09_search_source_failed"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "c09_search_source_failed",
+    "label": "重試失敗",
+    "size": [
+     53.0,
+     28.0
+    ],
+    "src": "lib/shared/widgets/glass/glass.dart:708",
+    "scenes": [
+     "c09_search_source_failed"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "c13_audiobook",
+    "label": "第 12 集 天明",
+    "size": [
+     393.0,
+     1.2
+    ],
+    "src": "lib/features/audiobook/audiobook_page.dart:522",
+    "scenes": [
+     "c13_audiobook"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "r03_toc",
+    "label": "",
+    "size": [
+     40.0,
+     40.0
+    ],
+    "src": "lib/features/reader/screen/reader_chapters_drawer.dart:497",
+    "scenes": [
+     "r03_toc"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "r03_toc",
+    "label": "第14章 書頁之間（14）",
+    "size": [
+     304.0,
+     27.5
+    ],
+    "src": "lib/features/reader/screen/reader_chapters_drawer.dart:764",
+    "scenes": [
+     "r03_toc"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "s09_detail",
+    "label": "第三章 松煙墨 目前",
+    "size": [
+     393.0,
+     35.0
+    ],
+    "src": "lib/features/book_detail/book_detail_page.dart:639",
+    "scenes": [
+     "s09_detail"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "s12_sources",
+    "label": "搜尋書源名稱、網址",
+    "size": [
+     351.0,
+     36.0
+    ],
+    "src": "lib/shared/widgets/lists/search_field.dart:53",
+    "scenes": [
+     "s12_sources"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "s15_appearance",
+    "label": "分頁列 撐滿，加高",
+    "size": [
+     361.0,
+     37.2
+    ],
+    "src": "lib/shared/widgets/lists/press_ink.dart:118",
+    "scenes": [
+     "s15_appearance"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "s18_about",
+    "label": "接收測試版更新",
+    "size": [
+     361.0,
+     20.5
+    ],
+    "src": "lib/shared/widgets/lists/grouped_row.dart:489",
+    "scenes": [
+     "s18_about"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "s18b_ai_service",
+    "label": "https://api.openai.com/v1",
+    "size": [
+     233.0,
+     40.0
+    ],
+    "src": "lib/shared/widgets/lists/grouped_text_field_row.dart:212",
+    "scenes": [
+     "s18b_ai_service"
+    ],
+    "count": 1
+   }
+  ],
+  "small_outside": [
+   {
+    "scene": "s01_shelf_grid",
+    "text": "夜雨聽書",
+    "fontSize": 11.0,
+    "rect": [
+     16.0,
+     253.17,
+     45.0,
+     27.5
+    ],
+    "src": "lib/features/bookshelf/widgets/bookshelf_book_tiles.dart:872",
+    "scenes": [
+     "s01_shelf_grid"
+    ],
+    "count": 6
+   }
+  ]
+ },
+ "stats": {
+  "icon": [
+   [
+    "22.0",
+    152
+   ],
+   [
+    "18.0",
+    145
+   ],
+   [
+    "20.0",
+    119
+   ],
+   [
+    "24.0",
+    67
+   ],
+   [
+    "15.0",
+    24
+   ],
+   [
+    "16.0",
+    23
+   ],
+   [
+    "26.0",
+    15
+   ],
+   [
+    "19.0",
+    12
+   ],
+   [
+    "40.0",
+    8
+   ],
+   [
+    "28.0",
+    4
+   ],
+   [
+    "17.0",
+    2
+   ],
+   [
+    "32.0",
+    1
+   ],
+   [
+    "64.0",
+    1
+   ]
+  ],
+  "type": [
+   [
+    "(15, 400)",
+    320
+   ],
+   [
+    "(13, 400)",
+    103
+   ],
+   [
+    "(15, 600)",
+    86
+   ],
+   [
+    "(13, 500)",
+    79
+   ],
+   [
+    "(15, 500)",
+    66
+   ],
+   [
+    "(18, 600)",
+    57
+   ],
+   [
+    "(11, 400)",
+    56
+   ],
+   [
+    "(10, 600)",
+    46
+   ],
+   [
+    "(11, 500)",
+    35
+   ],
+   [
+    "(13, 600)",
+    25
+   ],
+   [
+    "(12, 400)",
+    22
+   ],
+   [
+    "(17, 600)",
+    16
+   ],
+   [
+    "(12, 500)",
+    10
+   ],
+   [
+    "(11, 600)",
+    9
+   ],
+   [
+    "(20, 600)",
+    7
+   ],
+   [
+    "(17, 400)",
+    5
+   ],
+   [
+    "(14, 400)",
+    5
+   ],
+   [
+    "(24, 600)",
+    4
+   ],
+   [
+    "(12, 600)",
+    3
+   ]
+  ],
+  "radius": [
+   [
+    "999.0",
+    551
+   ],
+   [
+    "14.0",
+    160
+   ],
+   [
+    "4.0",
+    158
+   ],
+   [
+    "20.0",
+    70
+   ],
+   [
+    "7.0",
+    52
+   ],
+   [
+    "10.0",
+    25
+   ],
+   [
+    "22.0",
+    1
+   ],
+   [
+    "6.0",
+    1
+   ]
+  ],
+  "text_color": [
+   [
+    "#FFEDEDED",
+    579
+   ],
+   [
+    "#FF999999",
+    191
+   ],
+   [
+    "#FFD9B061",
+    52
+   ],
+   [
+    "#FF808080",
+    50
+   ],
+   [
+    "#FFD98B7E",
+    17
+   ],
+   [
+    "#66EDEDED",
+    17
+   ],
+   [
+    "#CC999999",
+    10
+   ],
+   [
+    "#FFB9B9B9",
+    7
+   ],
+   [
+    "#FF100D0A",
+    5
+   ],
+   [
+    "#FFC4C4C4",
+    4
+   ],
+   [
+    "#FF9DB38F",
+    2
+   ],
+   [
+    "#FFCFC6B2",
+    2
+   ],
+   [
+    "#FFCDB892",
+    2
+   ],
+   [
+    "#FFD6BF91",
+    2
+   ],
+   [
+    "#FFB9D7C2",
+    2
+   ],
+   [
+    "#FFADADAD",
+    2
+   ],
+   [
+    "#61EDEDED",
+    1
+   ],
+   [
+    "#FFC7A867",
+    1
+   ],
+   [
+    "#FFA8A8A8",
+    1
+   ],
+   [
+    "#FF1A1A1A",
+    1
+   ],
+   [
+    "#FF2A241C",
+    1
+   ],
+   [
+    "#FF33241A",
+    1
+   ],
+   [
+    "#FF3E3422",
+    1
+   ],
+   [
+    "#FF202D21",
+    1
+   ],
+   [
+    "#FF0B0B0B",
+    1
+   ],
+   [
+    "#B3999999",
+    1
+   ]
+  ],
+  "box_color": [
+   [
+    "#FF323232",
+    170
+   ],
+   [
+    "#E6363636",
+    108
+   ],
+   [
+    "#FFD9B061",
+    96
+   ],
+   [
+    "#FF262626",
+    89
+   ],
+   [
+    "#80363636",
+    75
+   ],
+   [
+    "#E6434343",
+    68
+   ],
+   [
+    "#FF000000",
+    67
+   ],
+   [
+    "#12EDEDED",
+    50
+   ],
+   [
+    "#FF404040",
+    47
+   ],
+   [
+    "#FFFFFBF2",
+    19
+   ],
+   [
+    "#73434343",
+    17
+   ],
+   [
+    "#FF4B6E8C",
+    17
+   ],
+   [
+    "#FF5F5A4D",
+    16
+   ],
+   [
+    "#AB564B36",
+    14
+   ],
+   [
+    "#E6515151",
+    14
+   ],
+   [
+    "#66000000",
+    12
+   ],
+   [
+    "#E6606060",
+    8
+   ],
+   [
+    "#45000000",
+    8
+   ],
+   [
+    "#1AEDEDED",
+    6
+   ],
+   [
+    "#1A999999",
+    6
+   ],
+   [
+    "#FF999999",
+    6
+   ],
+   [
+    "#FF9A7A3C",
+    5
+   ],
+   [
+    "#FF8A6F3A",
+    5
+   ],
+   [
+    "#1FD9B061",
+    5
+   ],
+   [
+    "#FF3F3F3F",
+    4
+   ],
+   [
+    "#2ED9B061",
+    4
+   ],
+   [
+    "#FF5C5446",
+    4
+   ],
+   [
+    "#4DEDEDED",
+    4
+   ],
+   [
+    "#99B9B9B9",
+    4
+   ],
+   [
+    "#0FD9B061",
+    3
+   ],
+   [
+    "#59A8A8A8",
+    3
+   ],
+   [
+    "#59B9B9B9",
+    3
+   ],
+   [
+    "#FF4E4E4E",
+    3
+   ],
+   [
+    "#FFFFC857",
+    3
+   ],
+   [
+    "#FF5F7355",
+    3
+   ],
+   [
+    "#FF6B5570",
+    3
+   ],
+   [
+    "#FF6CCB7A",
+    2
+   ],
+   [
+    "#FF5AA9FF",
+    2
+   ],
+   [
+    "#FFFF7FAF",
+    2
+   ],
+   [
+    "#1F9DB38F",
+    2
+   ],
+   [
+    "#FF7E2E2A",
+    2
+   ],
+   [
+    "#66999999",
+    2
+   ],
+   [
+    "#FFB38CFF",
+    1
+   ],
+   [
+    "#1AD98B7E",
+    1
+   ],
+   [
+    "#1FC7A867",
+    1
+   ],
+   [
+    "#8A000000",
+    1
+   ],
+   [
+    "#FFB0463A",
+    1
+   ],
+   [
+    "#FF9E9E9E",
+    1
+   ],
+   [
+    "#66A8A8A8",
+    1
+   ]
+  ]
+ }
+}

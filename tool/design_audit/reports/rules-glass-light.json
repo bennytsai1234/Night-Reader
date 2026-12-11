@@ -1,0 +1,395 @@
+{
+ "files": 6,
+ "findings": {
+  "type": [
+   {
+    "scene": "s01_shelf_grid",
+    "text": "書架",
+    "fontSize": 10.0,
+    "fontWeight": 600,
+    "src": "lib/shared/widgets/glass/floating_tab_bar.dart:531",
+    "scenes": [
+     "s01_shelf_grid",
+     "s05_shelf_longpress",
+     "s07_mine"
+    ],
+    "count": 9
+   },
+   {
+    "scene": "s05_shelf_longpress",
+    "text": "夜雨聽書",
+    "fontSize": 15.0,
+    "fontWeight": 600,
+    "src": "lib/features/bookshelf/widgets/bookshelf_book_tiles.dart:442",
+    "scenes": [
+     "s05_shelf_longpress"
+    ],
+    "count": 7
+   },
+   {
+    "scene": "s01_shelf_grid",
+    "text": "夜雨聽書",
+    "fontSize": 11.0,
+    "fontWeight": 600,
+    "src": "lib/features/bookshelf/widgets/bookshelf_book_tiles.dart:872",
+    "scenes": [
+     "s01_shelf_grid"
+    ],
+    "count": 6
+   },
+   {
+    "scene": "m01_detail_more",
+    "text": "可用",
+    "fontSize": 11.0,
+    "fontWeight": 600,
+    "src": "lib/features/book_detail/widgets/book_info_header.dart:320",
+    "scenes": [
+     "m01_detail_more",
+     "s09_detail"
+    ],
+    "count": 2
+   },
+   {
+    "scene": "m01_detail_more",
+    "text": "目錄（共 120 章）",
+    "fontSize": 15.0,
+    "fontWeight": 600,
+    "src": "lib/features/book_detail/widgets/book_info_toc_bar.dart:69",
+    "scenes": [
+     "m01_detail_more",
+     "s09_detail"
+    ],
+    "count": 2
+   },
+   {
+    "scene": "m01_detail_more",
+    "text": "第三章 松煙墨",
+    "fontSize": 15.0,
+    "fontWeight": 600,
+    "src": "lib/features/book_detail/widgets/book_toc_chapter_row.dart:82",
+    "scenes": [
+     "m01_detail_more",
+     "s09_detail"
+    ],
+    "count": 2
+   },
+   {
+    "scene": "m01_detail_more",
+    "text": "繼續閱讀",
+    "fontSize": 15.0,
+    "fontWeight": 600,
+    "src": "lib/features/book_detail/widgets/book_read_capsule.dart:96",
+    "scenes": [
+     "m01_detail_more",
+     "s09_detail"
+    ],
+    "count": 2
+   }
+  ],
+  "tap44": [
+   {
+    "scene": "s01_shelf_grid",
+    "label": "書架",
+    "size": [
+     93.7,
+     38.0
+    ],
+    "src": "lib/shared/widgets/glass/floating_tab_bar.dart:491",
+    "scenes": [
+     "s01_shelf_grid",
+     "s07_mine"
+    ],
+    "count": 6
+   },
+   {
+    "scene": "s09_detail",
+    "label": "搜尋目錄",
+    "size": [
+     34.0,
+     34.0
+    ],
+    "src": "lib/shared/widgets/glass/glass.dart:555",
+    "scenes": [
+     "s09_detail"
+    ],
+    "count": 3
+   },
+   {
+    "scene": "r02_menu",
+    "label": "筆趣閣",
+    "size": [
+     50.8,
+     16.0
+    ],
+    "src": "lib/features/reader/features/menu/reader_top_menu.dart:202",
+    "scenes": [
+     "r02_menu"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "s09_detail",
+    "label": "第三章 松煙墨 目前",
+    "size": [
+     393.0,
+     35.0
+    ],
+    "src": "lib/features/book_detail/book_detail_page.dart:639",
+    "scenes": [
+     "s09_detail"
+    ],
+    "count": 1
+   }
+  ],
+  "small_outside": [
+   {
+    "scene": "s01_shelf_grid",
+    "text": "夜雨聽書",
+    "fontSize": 11.0,
+    "rect": [
+     16.0,
+     253.17,
+     45.0,
+     27.5
+    ],
+    "src": "lib/features/bookshelf/widgets/bookshelf_book_tiles.dart:872",
+    "scenes": [
+     "s01_shelf_grid"
+    ],
+    "count": 6
+   }
+  ]
+ },
+ "stats": {
+  "icon": [
+   [
+    "22.0",
+    32
+   ],
+   [
+    "18.0",
+    17
+   ],
+   [
+    "20.0",
+    16
+   ],
+   [
+    "24.0",
+    13
+   ],
+   [
+    "26.0",
+    3
+   ]
+  ],
+  "type": [
+   [
+    "(15, 400)",
+    46
+   ],
+   [
+    "(15, 600)",
+    13
+   ],
+   [
+    "(11, 500)",
+    10
+   ],
+   [
+    "(10, 600)",
+    10
+   ],
+   [
+    "(11, 600)",
+    8
+   ],
+   [
+    "(13, 400)",
+    7
+   ],
+   [
+    "(11, 400)",
+    4
+   ],
+   [
+    "(18, 600)",
+    4
+   ],
+   [
+    "(12, 400)",
+    3
+   ],
+   [
+    "(24, 600)",
+    2
+   ],
+   [
+    "(13, 500)",
+    2
+   ]
+  ],
+  "radius": [
+   [
+    "999.0",
+    67
+   ],
+   [
+    "4.0",
+    30
+   ],
+   [
+    "14.0",
+    18
+   ],
+   [
+    "10.0",
+    12
+   ],
+   [
+    "20.0",
+    10
+   ],
+   [
+    "7.0",
+    9
+   ]
+  ],
+  "text_color": [
+   [
+    "#FF2E2416",
+    63
+   ],
+   [
+    "#FF6F5D40",
+    23
+   ],
+   [
+    "#FF8F6A1E",
+    13
+   ],
+   [
+    "#FF55462D",
+    4
+   ],
+   [
+    "#FF5F7355",
+    2
+   ],
+   [
+    "#FF4C3300",
+    2
+   ],
+   [
+    "#FFB0463A",
+    2
+   ]
+  ],
+  "box_color": [
+   [
+    "#BFDDD0B7",
+    25
+   ],
+   [
+    "#80F4E7CC",
+    20
+   ],
+   [
+    "#FFF4E7CC",
+    13
+   ],
+   [
+    "#80DDD0B7",
+    13
+   ],
+   [
+    "#FF8F6A1E",
+    13
+   ],
+   [
+    "#80B8A077",
+    10
+   ],
+   [
+    "#FFDDC090",
+    3
+   ],
+   [
+    "#A5E1D0AC",
+    3
+   ],
+   [
+    "#1F5F7355",
+    2
+   ],
+   [
+    "#FFBBA37A",
+    2
+   ],
+   [
+    "#E6F4E7CC",
+    2
+   ],
+   [
+    "#60DDD0B7",
+    2
+   ],
+   [
+    "#FF5F7355",
+    2
+   ],
+   [
+    "#FF4B6E8C",
+    2
+   ],
+   [
+    "#1F2E2416",
+    1
+   ],
+   [
+    "#2E8F6A1E",
+    1
+   ],
+   [
+    "#96AB905C",
+    1
+   ],
+   [
+    "#4D2E2416",
+    1
+   ],
+   [
+    "#992F2517",
+    1
+   ],
+   [
+    "#2E2E2416",
+    1
+   ],
+   [
+    "#FFD7C59B",
+    1
+   ],
+   [
+    "#FF7E2E2A",
+    1
+   ],
+   [
+    "#FF6B5570",
+    1
+   ],
+   [
+    "#FF9A7A3C",
+    1
+   ],
+   [
+    "#FF8A6F3A",
+    1
+   ],
+   [
+    "#FF5F5A4D",
+    1
+   ]
+  ]
+ }
+}

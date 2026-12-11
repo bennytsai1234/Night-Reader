@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>夜讀設計語言盤點看板</title>
+<style>
+:root{--bg:#f6f3ec;--fg:#2a251c;--mut:#6f6553;--card:#fffdf8;--line:#e3dccb;--acc:#8f6a1e;--warn:#b0463a;--ok:#5f7355}
+@media (prefers-color-scheme:dark){:root{--bg:#121110;--fg:#ece4d2;--mut:#a39a86;--card:#1e1c19;--line:#34302a;--acc:#d9b061;--warn:#d98b7e;--ok:#9db38f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.6 system-ui,"Microsoft JhengHei",sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 24px;display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+header h1{font-size:17px;margin:0 12px 0 0}
+header a{color:var(--acc);text-decoration:none;font-size:14px}
+main{max-width:1180px;margin:0 auto;padding:16px 24px 80px}
+h2{font-size:19px;margin:36px 0 6px}
+h3{font-size:16px;margin:22px 0 6px}
+p.lead{color:var(--mut);margin:4px 0 12px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin:10px 0}
+.item{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:10px 0}
+.item .t{font-weight:600;display:flex;justify-content:space-between;gap:12px;align-items:flex-start}
+.tri{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:8px 0;font-size:14px}
+.tri div{background:var(--bg);border-radius:8px;padding:6px 10px}
+.tri b{display:block;font-size:12px;color:var(--mut);font-weight:600}
+.src{font:12px/1.5 ui-monospace,Consolas,monospace;color:var(--mut);word-break:break-all}
+.shots{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+.shots a{display:block;font-size:11px;color:var(--mut);text-align:center;text-decoration:none}
+.shots img{height:220px;border-radius:8px;border:1px solid var(--line);display:block}
+select{font:inherit;font-size:13px;padding:2px 6px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+select.k-keep{border-color:var(--ok);color:var(--ok)}select.k-unify{border-color:var(--acc);color:var(--acc)}select.k-fix{border-color:var(--warn);color:var(--warn)}select.k-spec{border-color:#4b6e8c;color:#4b6e8c}
+.sug{font-size:12px;color:var(--mut);font-weight:400}
+.note{font-size:13px;color:var(--mut)}
+.pend{display:inline-block;font-size:11px;padding:0 6px;border-radius:999px;background:var(--line);color:var(--mut);margin-left:6px}
+.swatches{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.sw{font-size:11px;text-align:center;width:92px}
+.sw i{display:block;height:34px;border-radius:6px;border:1px solid var(--line)}
+table{border-collapse:collapse;font-size:13px;width:100%}
+td,th{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left}
+#export{position:fixed;right:20px;bottom:20px;background:var(--acc);color:var(--bg);border:0;border-radius:999px;padding:10px 18px;font:inherit;font-weight:600;cursor:pointer}
+.cnt{font-size:13px;color:var(--mut)}
+</style>
+</head>
+<body>
+<header><h1>夜讀設計語言盤點</h1>
+<a href="#who">現在的夜讀</a><a href="#look">長相十維度</a><a href="#rules">規範檢查</a><a href="#behave">行為</a><a href="#decide">要你裁定</a><span class="cnt" id="cnt"></span></header>
+<main>
+<p class="lead">讀的版本：beta ab827341（程式）、截圖 2026-12-11 照 App 預設拍（淺色牛皮、深色素色加純黑、玻璃實色、強調色茶金）。每一項右上的選單是建議分類，改了會記在這台電腦的瀏覽器裡，按右下「匯出我的分類」複製給我。圖點了開大圖。</p>
+
+<h2 id="who">現在的夜讀長什麼樣（只描述，不取名）</h2>
+<div class="box">
+<p><b>淺色</b>是一張溫暖的牛皮紙：頁面 #D7C59B、卡片 #F4E7CC，字是深咖啡；<b>深色</b>是純黑底，卡片從黑往上提亮一階。兩邊都用同一個茶金色當強調色。</p>
+<p><b>結構</b>照 Telegram iOS：浮動的圓角分頁列加一顆獨立的搜尋圓鈕、置中小標題的頁首、左右各一顆圓鈕、分組卡片清單、右邊帶圖示的情境選單、長按浮起的預覽。</p>
+<p><b>最有記憶點的畫面</b>是書架上的預設封面：一格一格的天空、雲、山丘和太陽，排成從白天到黃昏的漸層；深色時換成紫色夜空與月亮。App 圖示也是月亮與書。</p>
+<p><b>閱讀器</b>是整片紙色、字格對齊的正文，選單浮在紙上；朗讀、替換規則面板裡又出現「我的」那種彩色圖示方塊。</p>
+<p class="note">對照文件：DESIGN.md 開頭說視覺基線是「紙墨相生」、精神識別是硃砂與點金。實際預設畫面裡看不到硃砂與點金（只剩「紙墨」這一個風格的主色是硃砂），預設的是牛皮與茶金；「紙墨」同時也是六種風格之一的名字。</p>
+<div class="shots" id="hero"></div>
+</div>
+
+<h2 id="look">長相十維度</h2>
+<p class="lead">每項三欄：畫面上量到的、程式裡的值、文件寫的。三者對不上的就是發現。</p>
+<div id="dims"></div>
+
+<h2 id="rules">規範檢查（用元件數據對全部 120 張預設畫面量）</h2>
+<p class="lead">可點範圍取自無障礙資訊的範圍，可能比手指實際點得到的小，每筆都要再對圖或程式確認；「已通過」的規則列在最後。</p>
+<div id="rulesList"></div>
+
+<h2 id="behave">行為（操作與元件行為）</h2>
+<p class="lead">完整清單在 repo 的 docs/proposals/baseline-interaction.md（每筆附檔案:行號）。這裡列最值得先定的，分類一樣在這裡選。</p>
+<div id="behaveList"></div>
+
+<h2 id="decide">要你裁定的衝突（文件與決定紀錄互相矛盾）</h2>
+<div id="decideList"></div>
+</main>
+<button id="export">匯出我的分類</button>
+<script>
+const S='../shots/';
+const img=(set,name,mode)=>`${S}${set}/${name}_${mode}.png`;
+const KINDS=[['','（未分類）'],['keep','特色保留'],['unify','通用統一'],['fix','遺留修正'],['spec','缺規範補上'],['done','已拍板，不動']];
+
+const hero=[['default-light','s01_shelf_grid','light','書架網格 淺'],['default-dark','s01_shelf_grid','dark','書架網格 深'],['default-light','s07_mine','light','我的 淺'],['default-dark','s07_mine','dark','我的 深'],['default-light','r02_menu','light','閱讀選單 淺'],['default-dark','r02_menu','dark','閱讀選單 深'],['default-light','s09_detail','light','書籍詳情'],['default-light','c13_audiobook','light','有聲書']];
+
+const dims=[
+{dim:'色彩',items:[
+ {id:'c1',t:'頁面、卡片、玻璃靠明度差分層',m:'六種風格淺色頁面到卡片都是 ΔL* 12，深色都是 15；深色玻璃鈕再亮約 6（素色深：#000→#262626→#323232）',c:'AppLayers：淺 12、深 15、深色玻璃 +6',d:'appearance.md「層次」同樣數字',sug:'done',n:'三方完全一致，是已經統一、有紀錄的做法。'},
+ {id:'c2',t:'預設配色：牛皮紙＋純黑夜',m:'淺 #D7C59B／#F4E7CC，深 #000000／#262626，強調色茶金 #8F6A1E／#D9B061',c:'ThemeSettingsProvider 預設 kraft／plain，AppAccent 預設 tea',d:'DESIGN.md 寫「紙墨相生」、精神識別硃砂與點金',sug:'keep',n:'實際的品牌色是牛皮與茶金；文件的定位句與精神識別色過時，要不要把「牛皮紙＋純黑夜＋茶金」當成新的定位，是第 ④ 步你的決定。',shots:[['default-light','s02_shelf_list','light'],['default-dark','s02_shelf_list','dark']]},
+ {id:'c3',t:'「我的」與閱讀器面板的彩色圖示方塊',m:'「我的」一列一個顏色（硃砂、石青、苔綠、茶、紫…）；朗讀面板「開始朗讀」藍、「結束朗讀」紅；替換規則面板也有',c:'AppTint 8 色、列首方塊 29、圓角 7',d:'components.md 有列首圖示規格',sug:'unify',n:'Telegram 借來的通用做法；在閱讀器面板裡用彩色方塊是否合適，可以一起看。',shots:[['default-light','s07_mine','light'],['default-light','r07_tts','light'],['default-light','r09_replace','light']]},
+ {id:'c4',t:'危險動作的紅色',m:'「移出書架」「刪除書源」「清除已下載的正文」字與圖示用赭紅；確認框的危險鈕紅字不加粗',c:'error＝rust B0463A／D98B7E',d:'appearance.md 狀態色赭石＝危險',sug:'done'},
+ {id:'c5',t:'寫死的顏色與透明度',m:'—',c:'直接用 Colors.* 37 處、AppPalette.* 39 處；透明度 0.06–0.96 十幾種值寫死約 59 行；陰影 8 處、模糊值 6 種',d:'appearance.md：一般元件取 colorScheme',sug:'fix',n:'清單在 D:/nr-design-audit/reports/code-values.md 附錄 B。'},
+]},
+{dim:'形狀',items:[
+ {id:'s1',t:'圓角用得很整齊',m:'畫面上出現的圓角：膠囊 551 次、14（卡片）160、4（封面）158、20（面板）70、7（列首方塊）52、10（輸入框）25；另 22、6 各一次',c:'AppRadius 4／6／10／14／20／膠囊；列首 7',d:'appearance.md 間距與圓角',sug:'done'},
+ {id:'s2',t:'少數不在階梯上的圓角',m:'—',c:'漫畫換章分隔提示條 12、書的類別角標 5、發現骨架 5.5',d:'沒寫',sug:'fix'},
+ {id:'s3',t:'框線出現的地方',m:'多選的選取圈 1.5 框；閱讀器紙色、朗讀與標註色票 1 框（選中 2.5–3 強調色）；「書源已刪」閱讀器畫面的「換源」「重新取得」是外框按鈕（全 App 只有這裡）',c:'selection_circle.dart、reader_settings_sheets.dart:230、reader_source_remedy.dart:128,134',d:'卡片與玻璃不畫框線（否決過的方向）；狀態視圖次要動作是文字按鈕',sug:'fix',n:'色票、選取圈的框是控制項，可能算例外；外框按鈕和狀態視圖規格不合。',shots:[['default-light','c10_reader_unavailable','light'],['default-light','c02_shelf_select','light'],['default-light','r04_layout','light']]},
+ {id:'s4',t:'底部面板把手兩種尺寸',m:'—',c:'app_bottom_sheet.dart 36×5 與 32×4；閱讀器選單面板、換封面各自手寫 36×5',d:'沒寫',sug:'fix'},
+]},
+{dim:'排版',items:[
+ {id:'t1',t:'實際用到的字級與字重',m:'15/400 320 次、13/400 103、15/600 86、13/500 79、15/500 66、18/600 57、11/400 56、10/600 46、11/500 35、13/600 25、12/400 22、17/600 16…',c:'AppTextStyles 19 個；字重與行高沒集中：fontWeight 寫死 47 處、行高 1.3 寫死 50 處',d:'UI 11／13／15 w500，標題 17–24 w600，卡片第一列 w600，極小 10',sug:'spec',n:'字級守得住，字重靠各處自己寫；規格沒寫「哪裡用 400、哪裡用 500」。'},
+ {id:'t2',t:'12 號舊字級還在用',m:'12 號出現 35 次（外觀設定的風格名、選單…）',c:'labelSm 12 號，舊別名，19 處',d:'規格只有 11、13、15',sug:'fix'},
+ {id:'t3',t:'沒用到的字階',m:'—',c:'display、title4Xl、title3Xl、title2Xl、bodyLg 全 App 0 處',d:'—',sug:'fix'},
+ {id:'t4',t:'「字距微緊」只寫在文件',m:'畫面字距 0（只有書卡書名 0.25）',c:'字階與共用元件沒有任何 letterSpacing',d:'appearance.md「UI 資訊與標籤…字距微緊」',sug:'fix',n:'改文件或改程式擇一。'},
+ {id:'t5',t:'頁首標題',m:'全部畫面的頁首標題都是 18、w600、置中',c:'NavHeaderTitle；主題的 AppBar 標題另寫死 18/w600',d:'ADR 0011',sug:'done'},
+ {id:'t6',t:'分頁列名稱 10 號加粗',m:'10/600，46 次',c:'floating_tab_bar.dart:531',d:'極小 10，沒寫字重',sug:'spec'},
+]},
+{dim:'空間',items:[
+ {id:'p1',t:'清單組與組之間 14',m:'設定各頁、我的、書籍詳情量到 14（±0.3）',c:'AppGrouped.sectionGap 14＝headerGap',d:'ADR 0075 一頁一種間距',sug:'done'},
+ {id:'p2',t:'卡片內上下對稱',m:'分組卡片內第一列上方與最後一列下方都是 10',c:'rowPadding、列高 44／60',d:'ADR 0075 上下一樣',sug:'done'},
+ {id:'p3',t:'頁首到第一項的距離各頁不同',m:'從頁首標題字到第一張卡：設定各頁約 13、「我的」27、搜尋與書籍詳情 25、關於夜讀 20、關於的工具頁 2',c:'GroupedListView.topOf',d:'ADR 0075：第一項接在頁首淡出下面',sug:'',n:'量的是字的筆畫，頁首多一列（搜尋框、圓鈕）會拉開；要對圖確認哪幾頁真的不一致。',pend:'待看圖確認',shots:[['default-light','s07_mine','light'],['default-light','s11_reading_prefs','light'],['default-light','s18_about','light'],['default-light','s18c_about_tools','light']]},
+ {id:'p4',t:'書架列表卡片間距 6',m:'列表一本一張小紙卡，卡與卡之間 6',c:'AppSpacing.sm',d:'screens.md 只寫一本一張小紙卡',sug:'spec'},
+ {id:'p5',t:'平板內容欄 640 置中',m:'平板（1280 寬）清單頁的卡片最寬 608、置中（640 減左右 16）',c:'內容欄 640',d:'appearance.md 平板的內容欄',sug:'done',shots:[['tablet-light','s07_mine_1280x880','light']]},
+]},
+{dim:'圖示',items:[
+ {id:'i1',t:'圖示大小 13 種',m:'22（152 次）、18（145）、20（119）、24（67）、15、16、26、19、40、28、17、32、64',c:'沒有集中設定，size 寫死約 63 處',d:'沒寫',sug:'spec',n:'頁首圓鈕 22、選單 18、列首 18、分頁 22／24 各自有理由，但沒有一張表。'},
+ {id:'i2',t:'線條圖示、選中不換實心',m:'Material 描邊圖示；分頁選中只換顏色',c:'—',d:'否決過「分頁圖示選中換實心」',sug:'done'},
+ {id:'i3',t:'圓形狀態圖示與方形列首圖示並存',m:'下載頁任務列是圓形色底，其他列首是 29 方塊',c:'download_manager_page.dart:905',d:'components.md 列首 29 方塊、圓角 7',sug:'fix'},
+]},
+{dim:'材質',items:[
+ {id:'m1',t:'預設玻璃是實色，不透不模糊',m:'預設畫面的分頁列、頁首鈕、選單都是不透明的卡片色；只有長按預覽、彈出選單後面的頁面會模糊',c:'GlassStrength 預設 solid；另有霧面 12、通透 20、玻璃 28',d:'DESIGN.md 寫「浮動玻璃列」；components.md 寫玻璃效果預設實色',sug:'',n:'「玻璃」是結構與名稱，預設看起來是實色浮動卡片。定位時要不要把「玻璃」留在描述裡，是你的決定。',shots:[['default-light','s05_shelf_longpress','light'],['glass-light','s01_shelf_grid','light'],['glass-light','s05_shelf_longpress','light']]},
+ {id:'m2',t:'陰影與透明度沒有集中',m:'封面陰影 blur 5＋2，玻璃漫射 24，選單 30',c:'BoxShadow 8 處、blur 6 種；透明度 59 行寫死',d:'只寫了貼邊陰影',sug:'spec'},
+]},
+{dim:'互動',items:[
+ {id:'x1',t:'按壓縮放五種比例',m:'—',c:'PressScale 預設 0.92，另 0.9、0.95、0.96、0.97 共 8 處',d:'motion.md：同一類元件只有一種按壓回饋',sug:'fix'},
+ {id:'x2',t:'可點範圍 44 與 48 混用',m:'—',c:'步進列、目錄搜尋等用 Flutter 的 48；其他 44',d:'components.md 觸控 44',sug:'unify'},
+ {id:'x3',t:'其餘行為見「行為」一節',m:'',c:'',d:'',sug:'',n:'手勢、返回、刪除、確認框、面板、提示的對照都在下面。'},
+]},
+{dim:'動效',items:[
+ {id:'a1',t:'動畫節奏集中在一張表',m:'—',c:'AppMotion（ADR 0095），有自動檢查擋寫死',d:'rhythm.md',sug:'done'},
+ {id:'a2',t:'全 App 動畫逐格錄影',m:'12 區錄完 5 區（換分頁、開 App 進場兩種、書架、書籍詳情），閱讀器錄到一半停下；儀表板頁在 D:/nr-design-audit/survey/pages/',c:'',d:'',sug:'',pend:'暫停，剩 7 區'},
+ {id:'a3',t:'動畫盤點沒涵蓋漫畫與有聲書',m:'—',c:'animation_survey 12 區沒有漫畫閱讀器與播放器',d:'—',sug:'spec'},
+ {id:'a4',t:'數字輸入與更新提示的淡入不在表上',m:'—',c:'showAppDialog 用 Flutter 預設 150ms',d:'其他提示框 200ms',sug:'fix'},
+]},
+{dim:'狀態',items:[
+ {id:'z1',t:'空狀態三種組法',m:'搜尋沒結果：圖示＋標題＋一句說明；空書架：圖示＋標題＋實心按鈕；書籤、閱讀紀錄：只有圖示＋標題；閱讀器書源已刪：圖示＋一句＋底部三顆按鈕',c:'AppStateView（17 檔用）與閱讀器自畫',d:'components.md 狀態視圖',sug:'unify',shots:[['default-light','c08_search_no_result','light'],['default-light','c15_shelf_empty','light'],['default-light','s10_stats','light'],['default-light','c10_reader_unavailable','light']]},
+ {id:'z2',t:'錯誤畫面 4 處自己做',m:'漫畫的頁錯誤、閱讀器載入錯誤、換章分隔、閱讀器書源補救',c:'comic_page_view.dart:219 等',d:'components.md 狀態視圖',sug:'fix',shots:[['default-light','s19_release_notes','light'],['default-light','c10_reader_unavailable','light']]},
+ {id:'z3',t:'載入：骨架與紙',m:'書架、書籍詳情、設定各頁都是骨架；閱讀器載入是紙蓋著、只有頁首頁尾骨架',c:'骨架 3 份書源列表、2 份書列',d:'loading.md、ADR 0097',sug:'done',shots:[['default-light','c01_shelf_skeleton','light'],['default-light','c05_reader_veil','light']]},
+ {id:'z4',t:'置中轉圈的例外',m:'漫畫換章分隔載入時置中轉圈；書籍詳情剛打開用進度條',c:'comic_chapter_transition.dart:265、cover_header.dart:76',d:'ADR 0009 不放置中轉圈',sug:'fix'},
+]},
+{dim:'辨識度',items:[
+ {id:'b1',t:'天空與月亮的預設封面',m:'淺色白天到黃昏的天空、雲、山、太陽；深色紫色夜空與月亮；照書架順序排',c:'DefaultBookCover、_SkyPainter',d:'components.md「預設封面」',sug:'keep',shots:[['default-light','s01_shelf_grid','light'],['default-dark','s01_shelf_grid','dark']]},
+ {id:'b2',t:'牛皮紙的暖色日間',m:'見色彩 c2',c:'',d:'',sug:'keep'},
+ {id:'b3',t:'骨架由左而右長出、呼吸、換場',m:'0.6 秒由左而右；1.6 秒一輪的明暗',c:'ADR 0017、0024、0025、0031',d:'loading.md',sug:'keep'},
+ {id:'b4',t:'正文字格對齊與避頭尾',m:'漢字一格、英數半格、左右切齊',c:'ADR 0005、0007、0019、0026',d:'reader.md',sug:'keep'},
+ {id:'b5',t:'浮動分頁列＋獨立搜尋圓鈕',m:'底部浮動膠囊三個分頁，右邊另一顆搜尋圓鈕；聽書時上方多一顆收聽圓鈕',c:'TabBarLook 四種樣子',d:'ADR 0074',sug:'',n:'結構取自 Telegram，屬通用；收聽圓鈕是夜讀自己的。'},
+ {id:'b6',t:'「紙墨」這個詞',m:'畫面上只在風格卡出現「紙墨」',c:'AppStyle.paper',d:'DESIGN.md 定位句、components.md 標題「紙墨玻璃元件」',sug:'',n:'改後可以只留作一個風格的名字，不再當整個產品的理念。'},
+]},
+];
+
+const rules=[
+ {id:'r1',t:'可點範圍小於 44',sug:'fix',rows:[
+  ['搜尋頁的返回鈕','28×44','search_app_bar.dart:221','s08_search'],
+  ['搜尋頁的類別、精準膠囊','高 34','glass.dart:868（GlassCapsule）','s08_search'],
+  ['搜尋框、清除鈕','高 36','search_field.dart:53、:96','s08_search'],
+  ['書籍詳情「搜尋目錄」等三顆','34×34','glass.dart:555','s09_detail'],
+  ['閱讀器目錄「搜尋目錄」','40×40','reader_chapters_drawer.dart:497','r03_toc'],
+  ['標註色票','30×30','reader_highlight_sheet.dart:218','c07_highlight_panel'],
+  ['書源失敗列的「查看」「重試失敗」','高 28','glass.dart:708（PlainTextAction small）','c09_search_source_failed'],
+  ['閱讀選單書名旁的書源膠囊','高 16','reader_top_menu.dart:202','r02_menu'],
+  ['分段控制每一段','高 32','glass_segmented.dart:385','s10_stats'],
+  ['書架多選工具列','高 38','bookshelf_book_tiles.dart:938','c02_shelf_select'],
+  ['分頁列每一格','高 38','floating_tab_bar.dart:491','s01_shelf_grid'],
+ ]},
+ {id:'r2',t:'卡片外的 11 號以下小字',sug:'',rows:[['書架網格的書名 11 號','11/600','bookshelf_book_tiles.dart:872','s01_shelf_grid']],n:'網格書名在頁面上、不在卡片裡；ADR 0076 是否涵蓋書架網格要你定。'},
+ {id:'r3',t:'選單或頁首的鈕整個藏起來（應灰掉）',sug:'fix',rows:[['失敗書源面板「重試失敗」','—','search_page.dart:939-944',''],['AI 找書看紀錄時右上的鈕','—','ai_find_page.dart:396',''],['AI 服務選單「同修書源」','—','ai_repair_settings_page.dart:248','']]},
+ {id:'r4',t:'已通過的規則',sug:'done',rows:[['頁首置中 18／w600（ADR 0011）','全部通過','',''],['分層明度差 12／15（appearance.md）','六風格全部通過','',''],['平板內容欄 640 置中','通過','',''],['組距 14、卡內上下對稱（ADR 0075）','通過','',''],['換頁全部走同一種（ADR 0020）','通過','',''],['彈出層全走共用函式','通過','','']]},
+];
+
+const behave=[
+ {id:'h1',t:'左滑刪除的後果沒有判準',n:'先問不能復原（替換規則、書源、分組）／立即刪加復原（書籤標註）／立即刪加提示（下載）／立即刪不提示（不想看的、登入標頭）。可選原則：能復原的立即刪加復原，不能復原的先問。',sug:'unify'},
+ {id:'h2',t:'改到一半離開',n:'書源編輯問「放棄？」；書籍資訊擋點外卻放返回；替換規則編輯、分組勾選、搜尋範圍直接丟。',sug:'unify'},
+ {id:'h3',t:'移出書架與刪除 N 本書是同一件事、兩種說法',n:'單本只有本地書標無法復原，批次一律標。',sug:'unify'},
+ {id:'h4',t:'文字與漫畫閱讀器的選單行為',n:'開目錄收不收選單、滑動收不收、「更多」去詳情回來選單回不回來，兩邊相反。',sug:'unify'},
+ {id:'h5',t:'底部提示排隊與進行中換字',n:'大多數不先收舊的，新提示等最多 4 秒；進行中到結果只有書架單本檢查更新照規格淡換。',sug:'fix'},
+ {id:'h6',t:'觸感與規格不符',n:'列長按連震兩次；多選勾選與書源拖曳排序沒有觸感；替換規則長按不是預覽選單。',sug:'fix'},
+ {id:'h7',t:'完成才存與改了就存並存',n:'規格沒寫哪一類面板用哪種。',sug:'spec'},
+ {id:'h8',t:'「更多」與「挑一個」用彈出選單還是動作表',n:'閱讀器、漫畫用動作表，有聲書、書籍詳情用彈出選單；外觀設定用彈出選單、閱讀器設定與字型用動作表。',sug:'spec'},
+ {id:'h9',t:'輸入框空白送出與鍵盤完成鍵',n:'貼網址空白直接關沒回饋；提示框裡的輸入框按完成鍵不送出。',sug:'unify'},
+ {id:'h10',t:'失敗提示格式與開源許可證沒有重試',n:'約 12 處失敗沒寫原因或不寫日誌；開源許可證載入失敗沒有重試。',sug:'fix'},
+ {id:'h11',t:'停到一半的字',n:'背景工作「結束→正在結束…」，前景進度框「取消→正在停下…」。',sug:'spec'},
+ {id:'h12',t:'閱讀器左緣右拖是開目錄、其他頁是返回',n:'規格只寫了閱讀器不能右滑返回。',sug:'spec'},
+];
+
+const decide=[
+ {id:'d1',t:'閱讀器「更多」的「設定編碼」只給本地 TXT',n:'reader.md 寫只有本地 TXT；ADR 0059 規定選單項目一律畫出、不能用的灰掉。預設照 ADR 0059 改成一律畫出、非本地 TXT 灰掉。'},
+ {id:'d2',t:'漫畫閱讀器「深色時的紙色」組標題',n:'comics.md 還寫這一組；ADR 0076 規定卡片外不放組標題。預設照 ADR 0076 拿掉組標題。'},
+ {id:'d3',t:'定位：「紙墨」還當不當上位理念',n:'看完上面「現在的夜讀」與辨識度，第 ④ 步由你定新的描述；「紙墨」可以只留作風格名。'},
+];
+
+const store=JSON.parse(localStorage.getItem('nr-audit')||'{}');
+const sel=(id,sug)=>{const v=store[id]??sug??'';return `<select data-id="${id}" class="k-${v}">${KINDS.map(([k,l])=>`<option value="${k}"${k===v?' selected':''}>${l}${k&&k===sug?'（建議）':''}</option>`).join('')}</select>`};
+const shotsHtml=a=>a&&a.length?`<div class="shots">${a.map(([set,n,m])=>`<a href="${img(set,n,m)}" target="_blank"><img loading="lazy" src="${img(set,n,m)}">${n}</a>`).join('')}</div>`:'';
+
+document.getElementById('hero').innerHTML=hero.map(([set,n,m,l])=>`<a href="${img(set,n,m)}" target="_blank"><img loading="lazy" src="${img(set,n,m)}">${l}</a>`).join('');
+document.getElementById('dims').innerHTML=dims.map(g=>`<h3>${g.dim}</h3>`+g.items.map(it=>`<div class="item"><div class="t"><span>${it.t}${it.pend?`<span class="pend">${it.pend}</span>`:''}</span>${it.m===''&&!it.c?'':sel(it.id,it.sug)}</div>${it.m===''&&!it.c?'':`<div class="tri"><div><b>畫面量到的</b>${it.m||'—'}</div><div><b>程式裡的值</b>${it.c||'—'}</div><div><b>文件寫的</b>${it.d||'—'}</div></div>`}${it.n?`<div class="note">${it.n}</div>`:''}${shotsHtml(it.shots)}</div>`).join('')).join('');
+document.getElementById('rulesList').innerHTML=rules.map(r=>`<div class="item"><div class="t"><span>${r.t}</span>${sel(r.id,r.sug)}</div><table><tr><th>哪裡</th><th>量到</th><th>程式位置</th><th>畫面</th></tr>${r.rows.map(([a,b,c,d])=>`<tr><td>${a}</td><td>${b}</td><td class="src">${c}</td><td>${d?`<a href="${img('default-light',d,'light')}" target="_blank">${d}</a>`:''}</td></tr>`).join('')}</table>${r.n?`<div class="note">${r.n}</div>`:''}</div>`).join('');
+document.getElementById('behaveList').innerHTML=behave.map(b=>`<div class="item"><div class="t"><span>${b.t}</span>${sel(b.id,b.sug)}</div><div class="note">${b.n}</div></div>`).join('');
+document.getElementById('decideList').innerHTML=decide.map(b=>`<div class="item"><div class="t"><span>${b.t}</span></div><div class="note">${b.n}</div></div>`).join('');
+
+const count=()=>{const all=[...document.querySelectorAll('select')];document.getElementById('cnt').textContent=`已選 ${all.filter(s=>s.value).length}／${all.length} 項`};
+document.addEventListener('change',e=>{if(e.target.dataset.id){store[e.target.dataset.id]=e.target.value;e.target.className='k-'+e.target.value;localStorage.setItem('nr-audit',JSON.stringify(store));count()}});
+count();
+document.getElementById('export').onclick=()=>{const lines=[...document.querySelectorAll('select')].map(s=>{const t=s.closest('.item').querySelector('.t span').textContent;const l=KINDS.find(k=>k[0]===s.value)[1];return `${s.dataset.id}｜${t}｜${l}`});navigator.clipboard.writeText(lines.join('\n')).then(()=>alert('已複製，貼回對話即可'))};
+</script>
+</body>
+</html>

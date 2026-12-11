@@ -1,0 +1,597 @@
+{
+ "files": 10,
+ "findings": {
+  "type": [
+   {
+    "scene": "s01_shelf_grid",
+    "text": "書架",
+    "fontSize": 10.0,
+    "fontWeight": 600,
+    "src": "lib/shared/widgets/glass/floating_tab_bar.dart:531",
+    "scenes": [
+     "s01_shelf_grid",
+     "s02_shelf_list",
+     "s06_explore",
+     "s07_mine"
+    ],
+    "count": 12
+   },
+   {
+    "scene": "s15_appearance",
+    "text": "素色",
+    "fontSize": 12.0,
+    "fontWeight": 500,
+    "src": "lib/features/settings/appearance_settings_page.dart:508",
+    "scenes": [
+     "s15_appearance"
+    ],
+    "count": 10
+   },
+   {
+    "scene": "s01_shelf_grid",
+    "text": "夜雨聽書",
+    "fontSize": 11.0,
+    "fontWeight": 600,
+    "src": "lib/features/bookshelf/widgets/bookshelf_book_tiles.dart:872",
+    "scenes": [
+     "s01_shelf_grid"
+    ],
+    "count": 6
+   },
+   {
+    "scene": "s02_shelf_list",
+    "text": "夜雨聽書",
+    "fontSize": 15.0,
+    "fontWeight": 600,
+    "src": "lib/features/bookshelf/widgets/bookshelf_book_tiles.dart:442",
+    "scenes": [
+     "s02_shelf_list"
+    ],
+    "count": 6
+   },
+   {
+    "scene": "s12_sources",
+    "text": "暫停",
+    "fontSize": 13.0,
+    "fontWeight": 600,
+    "src": "lib/features/source_manager/widgets/source_check_status_bar.dart:171",
+    "scenes": [
+     "s12_sources"
+    ],
+    "count": 2
+   },
+   {
+    "scene": "s15_appearance",
+    "text": "牛皮",
+    "fontSize": 12.0,
+    "fontWeight": 600,
+    "src": "lib/features/settings/appearance_settings_page.dart:508",
+    "scenes": [
+     "s15_appearance"
+    ],
+    "count": 2
+   },
+   {
+    "scene": "s15_appearance",
+    "text": "標準",
+    "fontSize": 13.0,
+    "fontWeight": 600,
+    "src": "lib/shared/widgets/glass/glass_segmented.dart:377",
+    "scenes": [
+     "s15_appearance"
+    ],
+    "count": 2
+   },
+   {
+    "scene": "s09_detail",
+    "text": "可用",
+    "fontSize": 11.0,
+    "fontWeight": 600,
+    "src": "lib/features/book_detail/widgets/book_info_header.dart:320",
+    "scenes": [
+     "s09_detail"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "s09_detail",
+    "text": "目錄（共 120 章）",
+    "fontSize": 15.0,
+    "fontWeight": 600,
+    "src": "lib/features/book_detail/widgets/book_info_toc_bar.dart:69",
+    "scenes": [
+     "s09_detail"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "s09_detail",
+    "text": "第三章 松煙墨",
+    "fontSize": 15.0,
+    "fontWeight": 600,
+    "src": "lib/features/book_detail/widgets/book_toc_chapter_row.dart:82",
+    "scenes": [
+     "s09_detail"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "s09_detail",
+    "text": "繼續閱讀",
+    "fontSize": 15.0,
+    "fontWeight": 600,
+    "src": "lib/features/book_detail/widgets/book_read_capsule.dart:96",
+    "scenes": [
+     "s09_detail"
+    ],
+    "count": 1
+   }
+  ],
+  "small_outside": [
+   {
+    "scene": "s01_shelf_grid",
+    "text": "夜雨聽書",
+    "fontSize": 11.0,
+    "rect": [
+     336.0,
+     295.53,
+     53.8,
+     33.0
+    ],
+    "src": "lib/features/bookshelf/widgets/bookshelf_book_tiles.dart:872",
+    "scenes": [
+     "s01_shelf_grid"
+    ],
+    "count": 6
+   }
+  ],
+  "tap44": [
+   {
+    "scene": "s01_shelf_grid",
+    "label": "書架",
+    "size": [
+     176.0,
+     40.0
+    ],
+    "src": "lib/shared/widgets/glass/floating_tab_bar.dart:491",
+    "scenes": [
+     "s01_shelf_grid",
+     "s02_shelf_list",
+     "s06_explore",
+     "s07_mine"
+    ],
+    "count": 12
+   },
+   {
+    "scene": "s08_search",
+    "label": "返回",
+    "size": [
+     28.0,
+     44.0
+    ],
+    "src": "lib/features/search/widgets/search_app_bar.dart:221",
+    "scenes": [
+     "s08_search",
+     "s08b_search_past_finds",
+     "s08c_search_history"
+    ],
+    "count": 6
+   },
+   {
+    "scene": "s08_search",
+    "label": "搜尋的類別：小說源 小說",
+    "size": [
+     92.7,
+     34.0
+    ],
+    "src": "lib/shared/widgets/glass/glass.dart:868",
+    "scenes": [
+     "s08_search",
+     "s08b_search_past_finds",
+     "s08c_search_history"
+    ],
+    "count": 6
+   },
+   {
+    "scene": "s08_search",
+    "label": "精準搜尋 精準",
+    "size": [
+     74.7,
+     34.0
+    ],
+    "src": "lib/shared/widgets/glass/glass.dart:868",
+    "scenes": [
+     "s08_search",
+     "s08b_search_past_finds",
+     "s08c_search_history"
+    ],
+    "count": 6
+   },
+   {
+    "scene": "s15_appearance",
+    "label": "低",
+    "size": [
+     51.7,
+     32.0
+    ],
+    "src": "lib/shared/widgets/glass/glass_segmented.dart:385",
+    "scenes": [
+     "s15_appearance"
+    ],
+    "count": 4
+   },
+   {
+    "scene": "s15_appearance",
+    "label": "實色",
+    "size": [
+     143.0,
+     32.0
+    ],
+    "src": "lib/shared/widgets/glass/glass_segmented.dart:385",
+    "scenes": [
+     "s15_appearance"
+    ],
+    "count": 4
+   },
+   {
+    "scene": "s08_search",
+    "label": "搜尋書名或作者",
+    "size": [
+     522.0,
+     36.0
+    ],
+    "src": "lib/shared/widgets/lists/search_field.dart:53",
+    "scenes": [
+     "s08_search",
+     "s08b_search_past_finds",
+     "s08c_search_history"
+    ],
+    "count": 3
+   },
+   {
+    "scene": "s09_detail",
+    "label": "搜尋目錄",
+    "size": [
+     34.0,
+     34.0
+    ],
+    "src": "lib/shared/widgets/glass/glass.dart:555",
+    "scenes": [
+     "s09_detail"
+    ],
+    "count": 3
+   },
+   {
+    "scene": "s12_sources",
+    "label": "筆趣閣 啟用",
+    "size": [
+     40.0,
+     24.0
+    ],
+    "src": "lib/features/source_manager/widgets/source_item_tile.dart:289",
+    "scenes": [
+     "s12_sources"
+    ],
+    "count": 2
+   },
+   {
+    "scene": "s09_detail",
+    "label": "第四章 頁腳的月亮",
+    "size": [
+     640.0,
+     27.5
+    ],
+    "src": "lib/features/book_detail/book_detail_page.dart:639",
+    "scenes": [
+     "s09_detail"
+    ],
+    "count": 1
+   },
+   {
+    "scene": "s12_sources",
+    "label": "搜尋書源名稱、網址",
+    "size": [
+     598.0,
+     36.0
+    ],
+    "src": "lib/shared/widgets/lists/search_field.dart:53",
+    "scenes": [
+     "s12_sources"
+    ],
+    "count": 1
+   }
+  ]
+ },
+ "stats": {
+  "icon": [
+   [
+    "22.0",
+    26
+   ],
+   [
+    "24.0",
+    15
+   ],
+   [
+    "18.0",
+    15
+   ],
+   [
+    "20.0",
+    12
+   ],
+   [
+    "15.0",
+    12
+   ],
+   [
+    "16.0",
+    7
+   ],
+   [
+    "26.0",
+    4
+   ],
+   [
+    "19.0",
+    4
+   ],
+   [
+    "40.0",
+    1
+   ],
+   [
+    "64.0",
+    1
+   ]
+  ],
+  "type": [
+   [
+    "(15, 400)",
+    44
+   ],
+   [
+    "(13, 500)",
+    22
+   ],
+   [
+    "(18, 600)",
+    18
+   ],
+   [
+    "(10, 600)",
+    12
+   ],
+   [
+    "(12, 500)",
+    10
+   ],
+   [
+    "(15, 600)",
+    9
+   ],
+   [
+    "(13, 400)",
+    8
+   ],
+   [
+    "(11, 600)",
+    7
+   ],
+   [
+    "(15, 500)",
+    5
+   ],
+   [
+    "(13, 600)",
+    4
+   ],
+   [
+    "(11, 500)",
+    3
+   ],
+   [
+    "(12, 600)",
+    2
+   ],
+   [
+    "(17, 600)",
+    1
+   ],
+   [
+    "(24, 600)",
+    1
+   ],
+   [
+    "(12, 400)",
+    1
+   ],
+   [
+    "(11, 400)",
+    1
+   ]
+  ],
+  "radius": [
+   [
+    "999.0",
+    108
+   ],
+   [
+    "4.0",
+    26
+   ],
+   [
+    "14.0",
+    24
+   ],
+   [
+    "7.0",
+    9
+   ],
+   [
+    "10.0",
+    6
+   ]
+  ],
+  "text_color": [
+   [
+    "#FF2E2416",
+    80
+   ],
+   [
+    "#FF6F5D40",
+    35
+   ],
+   [
+    "#FF8F6A1E",
+    11
+   ],
+   [
+    "#CC6F5D40",
+    4
+   ],
+   [
+    "#662E2416",
+    3
+   ],
+   [
+    "#FFFFFBF2",
+    1
+   ],
+   [
+    "#FF5F7355",
+    1
+   ],
+   [
+    "#FF4C3300",
+    1
+   ],
+   [
+    "#FF1A1A1A",
+    1
+   ],
+   [
+    "#FF2A241C",
+    1
+   ],
+   [
+    "#FF33241A",
+    1
+   ],
+   [
+    "#FF3E3422",
+    1
+   ],
+   [
+    "#FF202D21",
+    1
+   ],
+   [
+    "#FF0B0B0B",
+    1
+   ],
+   [
+    "#FFC4C4C4",
+    1
+   ],
+   [
+    "#FFCFC6B2",
+    1
+   ],
+   [
+    "#FFCDB892",
+    1
+   ],
+   [
+    "#FFD6BF91",
+    1
+   ],
+   [
+    "#FFB9D7C2",
+    1
+   ],
+   [
+    "#FFADADAD",
+    1
+   ]
+  ],
+  "box_color": [
+   [
+    "#FFF4E7CC",
+    46
+   ],
+   [
+    "#BFDDD0B7",
+    19
+   ],
+   [
+    "#FF8F6A1E",
+    16
+   ],
+   [
+    "#80DDD0B7",
+    12
+   ],
+   [
+    "#A5E1D0AC",
+    4
+   ],
+   [
+    "#FFD7C59B",
+    3
+   ],
+   [
+    "#122E2416",
+    3
+   ],
+   [
+    "#FFFFFBF2",
+    3
+   ],
+   [
+    "#FF5F7355",
+    2
+   ],
+   [
+    "#FF4B6E8C",
+    2
+   ],
+   [
+    "#FF7E2E2A",
+    1
+   ],
+   [
+    "#FF6B5570",
+    1
+   ],
+   [
+    "#FF9A7A3C",
+    1
+   ],
+   [
+    "#FF8A6F3A",
+    1
+   ],
+   [
+    "#FF5F5A4D",
+    1
+   ],
+   [
+    "#1F5F7355",
+    1
+   ],
+   [
+    "#FFBBA37A",
+    1
+   ],
+   [
+    "#1A6F5D40",
+    1
+   ],
+   [
+    "#FF6F5D40",
+    1
+   ]
+  ]
+ }
+}
