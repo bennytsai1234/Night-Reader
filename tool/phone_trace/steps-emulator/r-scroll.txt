@@ -1,0 +1,6 @@
+input swipe 540 1900 540 600 90
+sleep 1.5
+input swipe 540 1900 540 600 90
+sleep 1.5
+input swipe 540 600 540 1900 90
+sleep 1.5
