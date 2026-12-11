@@ -44,9 +44,9 @@ class SliverSkeletonSwitcher extends StatefulWidget {
   final Iterable<VoidCallback> Function(BuildContext context, double width)?
   prepare;
 
-  /// [prepare] 每幀最多做多久：骨架呼吸一幀的工作約 3ms（電腦），加上這些
-  /// 還在一幀的上限（8.3ms）內。
-  static const Duration prepareBudget = Duration(milliseconds: 3);
+  /// [prepare] 每幀最多做多久：限速的模擬器上骨架呼吸一幀的工作約 4～5ms
+  /// （ADR 0096），加上這些還在一幀的上限（8.3ms）內。
+  static const Duration prepareBudget = Duration(milliseconds: 2);
 
   @override
   State<SliverSkeletonSwitcher> createState() => _SliverSkeletonSwitcherState();
@@ -112,19 +112,30 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
   }
 
   /// 每幀做 [SliverSkeletonSwitcher.prepareBudget] 的工作，做完換上新骨架。
-  void _prepareNext(int round, Iterator<VoidCallback> work) {
+  /// 做下一件前先看：照目前最久的一件估，做了會超過就留到下一幀（每幀至少
+  /// 做一件）。
+  void _prepareNext(
+    int round,
+    Iterator<VoidCallback> work, [
+    Duration longest = Duration.zero,
+  ]) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || round != _round || widget.loading) return;
       final clock = Stopwatch()..start();
-      while (clock.elapsed < SliverSkeletonSwitcher.prepareBudget) {
+      var longestSoFar = longest;
+      do {
+        final start = clock.elapsed;
         if (!work.moveNext()) {
           setState(() => _waiting = null);
           _morph(round);
           return;
         }
         work.current();
-      }
-      _prepareNext(round, work);
+        final took = clock.elapsed - start;
+        if (took > longestSoFar) longestSoFar = took;
+      } while (clock.elapsed + longestSoFar <
+          SliverSkeletonSwitcher.prepareBudget);
+      _prepareNext(round, work, longestSoFar);
     });
     // 骨架呼吸停了（開滿 5 秒，ADR 0036）也要有下一幀接著做。
     WidgetsBinding.instance.scheduleFrame();

@@ -261,7 +261,7 @@ void main() {
     testWidgets('with prepare, the old skeleton stays until the work is done, '
         'a few milliseconds of it per frame', (tester) async {
       const reveal = SkeletonReveal(style: SkeletonRevealStyle.fade);
-      const units = 6;
+      const units = 9;
       var done = 0;
       double? preparedWidth;
       Widget prepared({required bool loading}) => MaterialApp(
@@ -280,9 +280,9 @@ void main() {
                   preparedWidth = width;
                   for (var i = 0; i < units; i++) {
                     yield () {
-                      // 每件 2ms：每幀 3ms 的額度做得下兩件。
+                      // 每件 0.6ms：每幀 2ms 的額度做三件，第四件估計會超過就留到下一幀。
                       final clock = Stopwatch()..start();
-                      while (clock.elapsedMicroseconds < 2000) {}
+                      while (clock.elapsedMicroseconds < 600) {}
                       done++;
                     };
                   }
@@ -308,8 +308,8 @@ void main() {
         perFrame.add(done - before);
       }
       expect(preparedWidth, 800);
-      expect(perFrame.every((n) => n <= 2), isTrue, reason: '$perFrame');
-      expect(perFrame.length, greaterThanOrEqualTo(units ~/ 2));
+      expect(perFrame.every((n) => n <= 3), isTrue, reason: '$perFrame');
+      expect(perFrame.length, greaterThanOrEqualTo(units ~/ 3));
 
       // 做完之後才換上新骨架（最後一件剛好用完額度時多等一幀），再下一幀起
       // 照常建內容、換場。
