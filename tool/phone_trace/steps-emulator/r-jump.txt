@@ -1,0 +1,8 @@
+input tap 540 1212
+sleep 1.2
+input tap 965 2177
+sleep 2.5
+input tap 114 2177
+sleep 2.5
+input tap 540 1212
+sleep 1.2

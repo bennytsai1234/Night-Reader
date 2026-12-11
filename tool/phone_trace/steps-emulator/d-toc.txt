@@ -1,0 +1,8 @@
+input swipe 540 401 540 401 700
+sleep 1.2
+input tap 370 598
+sleep 2.5
+input tap 877 984
+sleep 2
+input keyevent BACK
+sleep 1.5

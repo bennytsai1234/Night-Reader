@@ -17,6 +17,8 @@ import 'package:night_reader/core/source_switch/source_switch_service.dart';
 import 'package:night_reader/core/utils/string_utils.dart';
 import 'package:pool/pool.dart';
 import 'package:night_reader/core/constant/source_wait.dart';
+import 'package:night_reader/features/search/search_run.dart'
+    show searchProgressText;
 
 class BookDetailChangeSourceProvider extends ChangeNotifier {
   BookDetailChangeSourceProvider(
@@ -171,7 +173,9 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     _rebuildFilteredResults();
 
     isSearching = true;
-    status = enabledSources.isEmpty ? '目前範圍沒有可用書源' : '正在搜尋可用書源...';
+    status = enabledSources.isEmpty
+        ? '目前範圍沒有可用書源'
+        : _searchingText(0, enabledSources.length);
     _notifySafely();
 
     if (enabledSources.isEmpty) {
@@ -464,13 +468,12 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     );
   }
 
+  /// 進度寫法同搜尋頁（[searchProgressText]）；這裡不列還在等哪幾個。
+  static String _searchingText(int completed, int total) =>
+      searchProgressText(completed: completed, total: total, waiting: const []);
+
   void _updateSearchingStatus(int completedSources, int totalSources) {
-    if (allResults.isEmpty) {
-      status = '正在搜尋可用書源... ($completedSources/$totalSources)';
-    } else {
-      status =
-          '已找到 ${allResults.length} 個來源，仍在搜尋... ($completedSources/$totalSources)';
-    }
+    status = _searchingText(completedSources, totalSources);
     _notifySafely();
   }
 
