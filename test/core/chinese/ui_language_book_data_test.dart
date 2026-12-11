@@ -6,8 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
@@ -69,7 +71,9 @@ void main() {
       GetIt.instance
         ..registerSingleton<BookmarkDao>(BookmarkDao(db))
         ..registerSingleton<HighlightDao>(HighlightDao(db))
-        ..registerSingleton<ReadRecordDao>(ReadRecordDao(db));
+        ..registerSingleton<ReadRecordDao>(ReadRecordDao(db))
+        ..registerSingleton<BookDao>(BookDao(db))
+        ..registerSingleton<ChapterDao>(ChapterDao(db));
     });
 
     tearDown(() async {
@@ -92,9 +96,7 @@ void main() {
         await tester.runAsync(
           () => GetIt.instance<BookmarkDao>().upsertAll([bookmark]),
         );
-        await tester.pumpWidget(
-          simplifiedApp(BookmarksPage(initial: [bookmark])),
-        );
+        await tester.pumpWidget(simplifiedApp(const BookmarksPage()));
         for (var i = 0; i < 10; i++) {
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 5)),

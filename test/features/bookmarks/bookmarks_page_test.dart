@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
@@ -13,20 +15,62 @@ import 'package:night_reader/features/bookmarks/bookmarks_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
+
+/// 數有沒有人來讀、也能讓讀取失敗的書籤資料。
+class _ProbeBookmarkDao extends BookmarkDao {
+  _ProbeBookmarkDao(super.db);
+
+  Object? failure;
+  int reads = 0;
+  int watches = 0;
+
+  @override
+  Stream<List<Bookmark>> watchAll() {
+    watches++;
+    return super.watchAll();
+  }
+
+  @override
+  Future<List<Bookmark>> getAll() {
+    reads++;
+    if (failure case final failure?) return Future.error(failure);
+    return super.getAll();
+  }
+}
+
+/// 數有沒有人來讀、也能讓讀取失敗的閱讀統計資料。
+class _ProbeReadRecordDao extends ReadRecordDao {
+  _ProbeReadRecordDao(super.db);
+
+  Object? failure;
+  int reads = 0;
+
+  @override
+  Future<List<ReadRecord>> getAllShow() {
+    reads++;
+    if (failure case final failure?) return Future.error(failure);
+    return super.getAllShow();
+  }
+}
 
 void main() {
   late AppDatabase db;
-  late BookmarkDao dao;
+  late _ProbeBookmarkDao dao;
   late HighlightDao highlightDao;
+  late _ProbeReadRecordDao readRecordDao;
 
   setUp(() async {
     await GetIt.instance.reset();
     db = AppDatabase.forTesting(NativeDatabase.memory());
-    dao = BookmarkDao(db);
+    dao = _ProbeBookmarkDao(db);
     GetIt.instance.registerSingleton<BookmarkDao>(dao);
     highlightDao = HighlightDao(db);
     GetIt.instance.registerSingleton<HighlightDao>(highlightDao);
-    GetIt.instance.registerSingleton<ReadRecordDao>(ReadRecordDao(db));
+    readRecordDao = _ProbeReadRecordDao(db);
+    GetIt.instance.registerSingleton<ReadRecordDao>(readRecordDao);
+    GetIt.instance.registerSingleton<BookDao>(BookDao(db));
+    GetIt.instance.registerSingleton<ChapterDao>(ChapterDao(db));
   });
 
   tearDown(() async {
@@ -96,7 +140,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: BookmarksPage(initial: items, initialHighlights: highlights),
+        home: const BookmarksPage(),
       ),
     );
     await settle(tester);
@@ -180,42 +224,6 @@ void main() {
     await closePage(tester);
   });
 
-  testWidgets('統計在推入前讀好：打開時直接畫出統計，不閃載入圈', (tester) async {
-    await tester.runAsync(
-      () => GetIt.instance<ReadRecordDao>().upsert(
-        ReadRecord(
-          id: 1,
-          bookName: '夜雨聽書',
-          readTime: 1234,
-          lastRead: DateTime.now().millisecondsSinceEpoch,
-        ),
-      ),
-    );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => BookmarksPage.open(context),
-            child: const Text('打開'),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('打開'));
-    // 換頁的每一幀都不閃載入圈；統計一畫出來就是讀好的那份。
-    for (var i = 0; i < 100 && find.text('夜雨聽書').evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 5)),
-      );
-      await tester.pump(const Duration(milliseconds: 16));
-      expect(find.byType(CircularProgressIndicator), findsNothing);
-    }
-    expect(find.text('夜雨聽書'), findsOneWidget);
-    await settle(tester);
-    await closePage(tester);
-  });
-
   testWidgets('切回「統計」先畫上一次的統計，不閃載入圈', (tester) async {
     await tester.runAsync(
       () => GetIt.instance<ReadRecordDao>().upsert(
@@ -260,6 +268,141 @@ void main() {
     await settle(tester);
     expect((await tester.runAsync(highlightDao.getAll))!.single.id, 10);
     expect(find.text('燈下畫的字'), findsOneWidget);
+    await closePage(tester);
+  });
+
+  /// 從「我的」點進來那樣：一個按鈕推 [BookmarksPage.open]。
+  Future<void> pumpOpener(WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => BookmarksPage.open(context),
+            child: const Text('打開'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打開'));
+  }
+
+  /// 資料庫在真的非同步裡回覆；換頁動畫走的是假時間，兩邊各推一小步。
+  Future<void> step(WidgetTester tester, [int millis = 16]) async {
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 5)),
+    );
+    await tester.pump(Duration(milliseconds: millis));
+  }
+
+  /// 讀好、骨架換場播完（一格建一列、再 0.6 秒換場）：[shown] 出現、骨架
+  /// 不在了。
+  Future<void> untilShown(WidgetTester tester, Finder shown) async {
+    for (var i = 0; i < 100; i++) {
+      await step(tester, 100);
+      if (shown.evaluate().isNotEmpty &&
+          find.byType(SkeletonShapes).evaluate().isEmpty) {
+        return;
+      }
+    }
+  }
+
+  testWidgets('點下去下一幀頁面就推上來，先畫骨架，不轉圈', (tester) async {
+    await pumpOpener(tester);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+
+    expect(find.byType(BookmarksPage), findsOneWidget);
+    expect(find.text('閱讀紀錄'), findsOneWidget);
+    expect(find.text('統計'), findsOneWidget);
+    expect(find.byType(SkeletonShapes), findsWidgets);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    await settle(tester);
+    await closePage(tester);
+  });
+
+  testWidgets('換頁動畫播完才開始讀；讀好照骨架換場換成統計', (tester) async {
+    await tester.runAsync(
+      () => readRecordDao.upsert(
+        ReadRecord(
+          id: 1,
+          bookName: '夜雨聽書',
+          readTime: 1234,
+          lastRead: DateTime.now().millisecondsSinceEpoch,
+        ),
+      ),
+    );
+    await pumpOpener(tester);
+    // 換頁動畫還在播：資料庫沒人讀，畫面是骨架。
+    for (var i = 0; i < 4; i++) {
+      await step(tester, 50);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+    }
+    expect(readRecordDao.reads, 0);
+    expect(dao.reads, 0);
+    expect(dao.watches, 0);
+    expect(find.text('夜雨聽書'), findsNothing);
+
+    await untilShown(tester, find.text('夜雨聽書'));
+    expect(readRecordDao.reads, greaterThan(0));
+    expect(find.text('夜雨聽書'), findsOneWidget);
+    expect(find.byType(SkeletonShapes), findsNothing);
+    await closePage(tester);
+  });
+
+  testWidgets('什麼紀錄都沒有時，骨架換成「沒有閱讀紀錄」，不停在骨架', (tester) async {
+    await pumpOpener(tester);
+    await untilShown(tester, find.text('沒有閱讀紀錄'));
+
+    expect(find.text('沒有閱讀紀錄'), findsOneWidget);
+    expect(find.byType(SkeletonShapes), findsNothing);
+    await closePage(tester);
+  });
+
+  testWidgets('統計讀不出來時顯示載入失敗與「重試」，重試後讀到', (tester) async {
+    await tester.runAsync(
+      () => readRecordDao.upsert(
+        ReadRecord(
+          id: 1,
+          bookName: '夜雨聽書',
+          readTime: 1234,
+          lastRead: DateTime.now().millisecondsSinceEpoch,
+        ),
+      ),
+    );
+    readRecordDao.failure = StateError('壞了');
+    await pumpOpener(tester);
+    await untilShown(tester, find.text('閱讀統計載入失敗'));
+
+    expect(find.text('閱讀統計載入失敗'), findsOneWidget);
+    expect(find.byType(SkeletonShapes), findsNothing);
+
+    readRecordDao.failure = null;
+    await tester.tap(find.text('重試'));
+    await settle(tester);
+    expect(find.text('閱讀統計載入失敗'), findsNothing);
+    expect(find.text('夜雨聽書'), findsOneWidget);
+    await closePage(tester);
+  });
+
+  testWidgets('書籤讀不出來時顯示載入失敗與「重試」，重試後讀到', (tester) async {
+    await tester.runAsync(
+      () => dao.upsertAll([mark(1, '夜雨聽書', excerpt: '燈下的字句')]),
+    );
+    dao.failure = StateError('壞了');
+    await pumpOpener(tester);
+    await settle(tester);
+    await tester.tap(find.text('書籤'));
+    await settle(tester);
+
+    expect(find.text('書籤與標註載入失敗'), findsOneWidget);
+    expect(find.byType(SkeletonShapes), findsNothing);
+
+    dao.failure = null;
+    await tester.tap(find.text('重試'));
+    await settle(tester);
+    expect(find.text('書籤與標註載入失敗'), findsNothing);
+    expect(find.text('燈下的字句'), findsOneWidget);
     await closePage(tester);
   });
 }

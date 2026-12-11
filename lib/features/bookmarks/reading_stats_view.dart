@@ -15,6 +15,7 @@ import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/search/search_page.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -29,8 +30,9 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 class ReadingStatsView extends StatefulWidget {
   const ReadingStatsView({super.key, required this.memory});
 
-  /// 讀好的統計：閱讀紀錄頁推入前就讀好（[ReadingStatsMemory.load]），點
-  /// 「統計」直接畫出來；每次顯示時再安靜地重讀一次，讀完才換上。
+  /// 最近一次讀好的統計，由放它的頁面留著。第一次顯示時換頁動畫播完才讀，
+  /// 讀好照骨架換場換上（ADR 0018）；之後切回來先畫上一次的，同時安靜地
+  /// 重讀一次，讀完才換上。
   final ReadingStatsMemory memory;
 
   @override
@@ -44,17 +46,12 @@ class ReadingStatsMemory {
   _Stats? _stats;
   Object? _error;
 
-  /// 剛讀好、還沒有統計畫面用過：推入前讀好的那份，頁面打開時直接用，不在
-  /// 換頁動畫中再讀一次（ADR 0018）。
-  bool _fresh = false;
-
   /// 讀一次統計記下來；讀不到時記下錯誤，畫面顯示載入失敗。[keepLast] 時
   /// 已經有統計就留著上一次的，只記日誌（同步後的重讀）。
   Future<void> load({bool keepLast = false}) async {
     try {
       _stats = await _loadStats();
       _error = null;
-      _fresh = true;
     } catch (error, stackTrace) {
       AppLog.e('讀取閱讀統計失敗', error: error, stackTrace: stackTrace);
       if (!keepLast || _stats == null) _error = error;
@@ -110,16 +107,40 @@ class ReadingStatsMemory {
 typedef _BookTime = ({String bookName, int readTime, int lastRead});
 
 class _ReadingStatsViewState extends State<ReadingStatsView> {
+  /// 這一段是在換頁進場中掛上的：還沒讀好時先畫骨架，讀好照骨架換場換上
+  /// （[GroupedListView.ready]）。切過來才掛上的沒有進場骨架可以接，讀好前
+  /// 什麼都不畫。
+  bool _entering = false;
+
+  bool _started = false;
+
   @override
   void initState() {
     super.initState();
-    // 推入前剛讀好的直接用；切回這一段時重讀，讀完才換上。
-    if (widget.memory._fresh) {
-      widget.memory._fresh = false;
+    ReadStatsSync.applied.addListener(_othersSynced);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    final route = pageRouteOf(context);
+    _entering =
+        route != null &&
+        (route.offstage || !(route.animation?.isCompleted ?? true));
+    final memory = widget.memory;
+    if (memory._stats == null && memory._error == null) {
+      // 第一次讀：換頁動畫播完才開始（ADR 0018）。
+      unawaited(
+        TransitionSettled.entered(context).then((_) {
+          if (mounted) return _reload();
+        }),
+      );
     } else {
+      // 切回這一段：先畫上一次的，重讀，讀完才換上。
       unawaited(_reload());
     }
-    ReadStatsSync.applied.addListener(_othersSynced);
   }
 
   @override
@@ -131,11 +152,10 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
   /// 重讀統計，讀完才換上（不閃載入圈）。
   Future<void> _reload({bool keepLast = false}) async {
     await widget.memory.load(keepLast: keepLast);
-    widget.memory._fresh = false;
     if (mounted) setState(() => _retrying = false);
   }
 
-  /// 載入失敗後按了「重新載入」、還在讀：錯誤畫面留著，按鈕寫「重新載入中…」。
+  /// 載入失敗後按了「重試」、還在讀：錯誤畫面留著，按鈕寫「重新載入中…」。
   bool _retrying = false;
 
   bool _syncReloadPending = false;
@@ -202,7 +222,7 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
           description: userErrorReason(error),
           tone: AppStateTone.error,
           primaryAction: AppStateAction(
-            label: _retrying ? '重新載入中…' : '重新載入',
+            label: _retrying ? '重新載入中…' : '重試',
             icon: Icons.refresh,
             onPressed: _retrying
                 ? null
@@ -215,9 +235,16 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
       );
     }
 
-    // 推入前沒有先讀（只有直接放這個元件時）：讀完才畫。
+    // 還沒讀好：進場中掛上的畫骨架（和讀好的是同一個清單，換場換上）。
     final stats = widget.memory._stats;
-    if (stats == null) return const SizedBox.shrink();
+    if (stats == null) {
+      if (!_entering) return const SizedBox.shrink();
+      return GroupedListView(
+        ready: false,
+        loadingLabel: '正在載入閱讀統計',
+        children: _placeholder(),
+      );
+    }
     final records = stats.records;
     if (records.isEmpty) {
       return _state(
@@ -275,6 +302,33 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
       ],
     );
   }
+
+  /// 骨架照的樣子：頂端三格，下面一組書，每列書名配時間、右側箭頭；還不知道
+  /// 有幾本、書名多長，輪流用幾種長度。只給骨架量形狀，不會顯示出來。
+  List<Widget> _placeholder() => [
+    GroupedSection(
+      children: [
+        GroupedContent(
+          child: _StatTiles(const [
+            _StatTile(label: '今天', seconds: 0),
+            _StatTile(label: '本週', seconds: 0),
+            _StatTile(label: '總計', seconds: 0),
+          ]),
+        ),
+      ],
+    ),
+    GroupedSection(
+      children: [
+        for (var i = 0; i < 12; i++)
+          GroupedRow(
+            translateTitle: false,
+            title: const ['夜雨聽書', '松煙墨影', '長夜將盡終有曙光', '山海經'][i % 4],
+            value: '00 分鐘',
+            showChevron: true,
+          ),
+      ],
+    ),
+  ];
 
   /// 一本書一列：顯示時做繁簡轉換，和書架一致；找書仍用原文。同名的
   /// 漫畫、有聲書書名後面帶記號（ADR 0053）。
