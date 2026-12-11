@@ -1,4 +1,5 @@
 import 'dart:collection';
+import 'dart:math' as math;
 
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
@@ -31,7 +32,7 @@ import 'explore_show_page.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import 'widgets/explore_skeletons.dart';
-import 'widgets/legado_explore_kind_flow.dart';
+import 'widgets/lazy_legado_explore_kind_flow.dart';
 
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -69,14 +70,36 @@ typedef _ExploreKindWidthKey = ({
 /// 分組選單裡「全部」的值；分組名稱都是字串，不會和它撞在一起。
 const Object _allGroups = Object();
 
+class _ExploreExpansionMotion {
+  _ExploreExpansionMotion({
+    required this.sourceUrl,
+    required this.generation,
+    required TickerProvider vsync,
+  }) : controller = AnimationController(
+         vsync: vsync,
+         duration: AppMotion.menu,
+       ) {
+    progress = CurvedAnimation(
+      parent: controller,
+      curve: AppMotion.scrollCurve,
+    );
+  }
+
+  final String sourceUrl;
+  final int generation;
+  final AnimationController controller;
+  late final CurvedAnimation progress;
+
+  void dispose() {
+    progress.dispose();
+    controller.dispose();
+  }
+}
+
 /// 類型鈕與它的選單上，每一類書源的圖示：漫畫、有聲同搜尋結果封面上的
 /// 類別記號，小說是文字頁。
-class _ExplorePageContentState extends State<_ExplorePageContent> {
-  static final _twoHanCharacters = RegExp(
-    r'^\p{Script=Han}{2}$',
-    unicode: true,
-  );
-
+class _ExplorePageContentState extends State<_ExplorePageContent>
+    with TickerProviderStateMixin {
   final _scrollController = ScrollController();
 
   /// 沒有發現書源時用到：連一個書源都沒有時改成帶去匯入。
@@ -87,6 +110,17 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
   final Map<String, GlobalKey> _kindsKeys = <String, GlobalKey>{};
   final LinkedHashMap<_ExploreKindWidthKey, double> _kindWidthCache =
       LinkedHashMap<_ExploreKindWidthKey, double>();
+
+  /// 目前唯一可以帶動書源列置頂的展開意圖。快速連點會讓舊意圖失效。
+  _ExploreExpansionMotion? _activeMotion;
+  final Set<_ExploreExpansionMotion> _retiringMotions = {};
+  int _motionGeneration = 0;
+  int _manualScrollGeneration = 0;
+  int _intentManualScrollGeneration = 0;
+  bool _followExpansionScroll = false;
+  bool _scrollCorrectionScheduled = false;
+  double _scrollStartOffset = 0;
+  double _scrollTargetOffset = 0;
 
   /// 直接展開下一個書源時，上方被收合的書源；它這一幀立即收合，不播動畫。
   String? _snapCollapseUrl;
@@ -114,6 +148,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
     final kind = _provider!.kind;
     if (kind == _shownKind) return;
     _shownKind = kind;
+    _cancelExpansionMotion();
     // 換了一整份清單，從頂端開始看。
     if (_scrollController.hasClients) _scrollController.jumpTo(0);
   }
@@ -121,6 +156,11 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
   @override
   void dispose() {
     _provider?.removeListener(_scrollToTopOnKindChange);
+    _activeMotion?.dispose();
+    for (final motion in _retiringMotions) {
+      motion.dispose();
+    }
+    _retiringMotions.clear();
     _scrollController.dispose();
     super.dispose();
   }
@@ -336,19 +376,22 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
     }
 
     final count = provider.sources.length;
-    return ListView.builder(
-      controller: _scrollController,
-      padding: _listPadding,
-      itemCount: count,
-      itemBuilder: (context, index) {
-        final source = provider.sources[index];
-        final isExpanded = provider.expandedIndex == index;
-        return GroupedSliceItem(
-          index: index,
-          count: count,
-          child: _buildSourceItem(provider, source, index, isExpanded),
-        );
-      },
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onScrollNotification,
+      child: ListView.builder(
+        controller: _scrollController,
+        padding: _listPadding,
+        itemCount: count,
+        itemBuilder: (context, index) {
+          final source = provider.sources[index];
+          final isExpanded = provider.expandedIndex == index;
+          return GroupedSliceItem(
+            index: index,
+            count: count,
+            child: _buildSourceItem(provider, source, index, isExpanded),
+          );
+        },
+      ),
     );
   }
 
@@ -358,6 +401,11 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
     int index,
     bool isExpanded,
   ) {
+    final hasMotion =
+        isExpanded &&
+        _activeMotion?.sourceUrl == source.bookSourceUrl &&
+        !provider.isLoadingKinds;
+    final motionGeneration = _motionGeneration;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -369,13 +417,13 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
             child: InkWell(
               key: _itemKeys.putIfAbsent(source.bookSourceUrl, GlobalKey.new),
               onTap: () {
-                if (!isExpanded) _collapseExpandedAbove(provider, index);
-                provider.toggleExpand(index);
                 if (!isExpanded) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    _ensureSourceVisible(source.bookSourceUrl);
-                  });
+                  _collapseExpandedAbove(provider, index);
+                  _beginExpansionMotion(source.bookSourceUrl);
+                } else {
+                  _cancelExpansionMotion();
                 }
+                provider.toggleExpand(index);
               },
               onLongPress: () => _showSourceMenu(rowContext, provider, source),
               child: _SourceRow(
@@ -391,6 +439,13 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
           child: _KindsReveal(
             open: isExpanded && !provider.isLoadingKinds,
             snap: source.bookSourceUrl == _snapCollapseUrl,
+            progress: hasMotion ? _activeMotion!.progress : null,
+            onReady: hasMotion
+                ? () => _startExpansionMotion(
+                    source.bookSourceUrl,
+                    motionGeneration,
+                  )
+                : null,
             child: isExpanded && !provider.isLoadingKinds
                 ? Padding(
                     padding: const EdgeInsets.fromLTRB(
@@ -416,48 +471,20 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
   }
 
   Widget _buildKindTags(ExploreProvider provider, BookSource source) {
-    final kinds = provider.expandedKinds;
     final chrome = AppChrome.of(context);
     final error = Theme.of(context).colorScheme.error;
-    // 漢字的筆畫比文字行框中心低約 1/16 字級，依目前字級挪回中線。
-    final shortHanRise =
-        (MediaQuery.textScalerOf(context).scale(AppTextStyles.uiSm.fontSize!) /
-                16)
-            .clamp(0.0, GlassCapsule.verticalPadding);
-
-    return LegadoExploreKindFlow(
-      styles: kinds.map((kind) => kind.effectiveStyle).toList(),
-      minimumWidths: [
-        for (final kind in kinds)
-          if (kind.title.characters.length == 2)
-            _minimumKindCapsuleWidth(kind.title)
-          else
-            null,
-      ],
-      children: kinds.map((kind) {
-        final isError = kind.title.startsWith('ERROR:');
-        final hasUrl = kind.url != null && kind.url!.isNotEmpty;
-        return GlassCapsule(
-          label: isError ? '分類載入失敗' : kind.title,
-          translate: isError,
-          maxLines: kind.title.characters.length == 2 ? 1 : 2,
-          contentRise: _twoHanCharacters.hasMatch(kind.title)
-              ? shortHanRise
-              : 0,
-          blur: false,
-          tint: chrome.groupedBackground,
-          foregroundColor: isError ? error : null,
-          onTap: isError
-              ? () => _showKindError(context, kind)
-              : hasUrl
-              ? () => _navigateToExploreShow(source, kind)
-              : null,
-        );
-      }).toList(),
+    return LazyLegadoExploreKindFlow(
+      kinds: provider.expandedKinds,
+      scrollController: _scrollController,
+      tint: chrome.groupedBackground,
+      errorColor: error,
+      measureLabelWidth: _measureKindLabelWidth,
+      onError: (kind) => _showKindError(context, kind),
+      onOpen: (kind) => _navigateToExploreShow(source, kind),
     );
   }
 
-  double _minimumKindCapsuleWidth(String label) {
+  double _measureKindLabelWidth(String label) {
     final key = (
       label: label,
       textScaler: MediaQuery.textScalerOf(context),
@@ -475,7 +502,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
       return cachedWidth;
     }
 
-    final width = GlassCapsule.preferredLabelWidth(context, label);
+    final width = GlassCapsule.measuredLabelWidth(context, label);
     _kindWidthCache[key] = width;
     if (_kindWidthCache.length > 128) {
       _kindWidthCache.remove(_kindWidthCache.keys.first);
@@ -633,7 +660,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
 
   /// 不先收起就展開 [index] 時，若展開中的書源在它上方，該書源的分類區
   /// 會收掉、把下面整段往上拉。這裡讓它立即收合並同步扣掉捲動位置，
-  /// 被點的書源留在原處；之後的 [_ensureSourceVisible] 才量得到正確位置。
+  /// 被點的書源留在原處，再由這次展開流程決定是否要一起捲到頁首。
   void _collapseExpandedAbove(ExploreProvider provider, int index) {
     final previous = provider.expandedIndex;
     if (previous < 0 || previous >= index) return;
@@ -655,23 +682,172 @@ class _ExplorePageContentState extends State<_ExplorePageContent> {
     );
   }
 
-  Future<void> _ensureSourceVisible(String sourceUrl) async {
+  void _beginExpansionMotion(String sourceUrl) {
+    _cancelExpansionMotion();
+    final generation = ++_motionGeneration;
+    final motion = _ExploreExpansionMotion(
+      sourceUrl: sourceUrl,
+      generation: generation,
+      vsync: this,
+    );
+    motion.progress.addListener(() => _syncExpansionScroll(motion));
+    motion.controller.addStatusListener(
+      (status) => _onExpansionStatus(motion, status),
+    );
+    _activeMotion = motion;
+    _intentManualScrollGeneration = _manualScrollGeneration;
+    _followExpansionScroll = false;
+  }
+
+  void _cancelExpansionMotion() {
+    _motionGeneration++;
+    _followExpansionScroll = false;
+    final motion = _activeMotion;
+    _activeMotion = null;
+    if (motion != null) _retireExpansionMotion(motion);
+  }
+
+  void _retireExpansionMotion(_ExploreExpansionMotion motion) {
+    motion.controller.stop();
+    if (!mounted) {
+      motion.dispose();
+      return;
+    }
+    _retiringMotions.add(motion);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_retiringMotions.remove(motion)) motion.dispose();
+    });
+  }
+
+  bool _onScrollNotification(ScrollNotification notification) {
+    if (notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      _manualScrollGeneration++;
+      _followExpansionScroll = false;
+    }
+    return false;
+  }
+
+  void _startExpansionMotion(String sourceUrl, int generation) {
+    final motion = _activeMotion;
+    if (!mounted ||
+        generation != _motionGeneration ||
+        motion == null ||
+        motion.generation != generation ||
+        motion.sourceUrl != sourceUrl ||
+        !_scrollController.hasClients) {
+      return;
+    }
+
     final itemContext = _itemKeys[sourceUrl]?.currentContext;
-    if (itemContext == null || !_scrollController.hasClients) return;
+    if (itemContext == null) return;
     final target = itemContext.findRenderObject();
     if (target == null) return;
     final viewport = RenderAbstractViewport.maybeOf(target);
     if (viewport == null) return;
     // 展開的書源捲到玻璃頁首下方，而不是被頁首蓋住。
-    final headerExtent = _bodyPadding.top;
     final position = _scrollController.position;
-    final offset = (viewport.getOffsetToReveal(target, 0).offset - headerExtent)
-        .clamp(position.minScrollExtent, position.maxScrollExtent);
-    await _scrollController.animateTo(
-      offset,
-      duration: AppMotion.scroll,
-      curve: AppMotion.scrollCurve,
-    );
+    final offset = math
+        .max(
+          position.minScrollExtent,
+          viewport.getOffsetToReveal(target, 0).offset - _bodyPadding.top,
+        )
+        .toDouble();
+    _scrollStartOffset = position.pixels;
+    _scrollTargetOffset = offset;
+    final needsScroll = (offset - position.pixels).abs() > 0.5;
+    _followExpansionScroll =
+        needsScroll && _intentManualScrollGeneration == _manualScrollGeneration;
+    motion.controller.duration = needsScroll
+        ? AppMotion.scroll
+        : AppMotion.menu;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      motion.controller.value = 1;
+    } else {
+      motion.controller.forward(from: 0);
+    }
+  }
+
+  void _syncExpansionScroll(_ExploreExpansionMotion motion) {
+    if (!identical(_activeMotion, motion) ||
+        !_followExpansionScroll ||
+        !_scrollController.hasClients) {
+      return;
+    }
+    final position = _scrollController.position;
+    final progress = motion.progress.value;
+    final requested =
+        _scrollStartOffset +
+        (_scrollTargetOffset - _scrollStartOffset) * progress;
+    final bounded = requested
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    if ((bounded - position.pixels).abs() > 0.5) {
+      position.jumpTo(bounded);
+    }
+
+    // 若清單在底部，展開內容會逐格增加可捲範圍；在每格排版完成後再套用
+    // 同一進度，讓這段自動捲動不會因當下的 maxScrollExtent 提早停住。
+    if ((bounded - requested).abs() > 0.5) {
+      _scheduleExpansionScrollCorrection(motion);
+    }
+  }
+
+  void _scheduleExpansionScrollCorrection(_ExploreExpansionMotion motion) {
+    if (_scrollCorrectionScheduled) return;
+    _scrollCorrectionScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scrollCorrectionScheduled = false;
+      if (!mounted ||
+          !identical(_activeMotion, motion) ||
+          !_followExpansionScroll ||
+          !_scrollController.hasClients) {
+        return;
+      }
+      final position = _scrollController.position;
+      final requested =
+          _scrollStartOffset +
+          (_scrollTargetOffset - _scrollStartOffset) * motion.progress.value;
+      final bounded = requested
+          .clamp(position.minScrollExtent, position.maxScrollExtent)
+          .toDouble();
+      if ((bounded - position.pixels).abs() > 0.5) {
+        position.jumpTo(bounded);
+      }
+    });
+  }
+
+  void _onExpansionStatus(
+    _ExploreExpansionMotion motion,
+    AnimationStatus status,
+  ) {
+    if (status != AnimationStatus.completed ||
+        !identical(_activeMotion, motion)) {
+      return;
+    }
+    _settleExpansionScroll(motion.generation);
+    _followExpansionScroll = false;
+    // 保留已完成的進度動畫作為靜止值。清除它需要頁面層 setState，會讓
+    // 清單中的整批書源與已展開分類一起重建；下一次切換或離頁時再回收。
+  }
+
+  void _settleExpansionScroll(int generation) {
+    if (!_followExpansionScroll) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          generation != _motionGeneration ||
+          _manualScrollGeneration != _intentManualScrollGeneration ||
+          !_scrollController.hasClients) {
+        return;
+      }
+      final position = _scrollController.position;
+      final offset = _scrollTargetOffset
+          .clamp(position.minScrollExtent, position.maxScrollExtent)
+          .toDouble();
+      if ((offset - position.pixels).abs() > 0.5) {
+        position.jumpTo(offset);
+      }
+    });
   }
 }
 
@@ -769,6 +945,8 @@ class _KindsReveal extends StatefulWidget {
   const _KindsReveal({
     required this.open,
     required this.snap,
+    this.progress,
+    this.onReady,
     required this.child,
   });
 
@@ -776,6 +954,10 @@ class _KindsReveal extends StatefulWidget {
 
   /// 這一次切換直接到位、不播動畫（見 `_collapseExpandedAbove`）。
   final bool snap;
+
+  /// 展開與書源置頂共用的進度；收合仍由本元件完成。
+  final Animation<double>? progress;
+  final VoidCallback? onReady;
 
   /// 展開時的內容；收合時可以是 null，沿用上一次的。
   final Widget? child;
@@ -789,32 +971,130 @@ class _KindsRevealState extends State<_KindsReveal>
   late final AnimationController _controller = AnimationController(
     vsync: this,
     duration: AppMotion.menu,
-    value: widget.open ? 1 : 0,
-  )..addStatusListener((_) => setState(() {}));
-  // 收合也是先快後慢，和展開同一條曲線。
-  late final Animation<double> _shown = CurvedAnimation(
-    parent: _controller,
-    curve: AppMotion.menuCurve,
-    reverseCurve: AppMotion.menuCurve.flipped,
-  );
-  late Widget? _last = widget.open ? widget.child : null;
+  )..addStatusListener(_onStatus);
+  Animation<double> _internalShown = const AlwaysStoppedAnimation(0);
+  Animation<double>? _listenedProgress;
+  Widget? _last;
+  double _lastShownValue = 0;
+  double _targetShown = 0;
+  int _readyGeneration = 0;
+  bool _settingShownDirectly = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _last = widget.open ? widget.child : null;
+    _targetShown = widget.open ? 1 : 0;
+    _controller.value = widget.open && widget.progress == null ? 1 : 0;
+    _setInternalShown(AlwaysStoppedAnimation(_targetShown));
+    _listenToProgress(widget.progress);
+    if (widget.open && widget.progress != null) _scheduleReady();
+  }
 
   @override
   void didUpdateWidget(_KindsReveal oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.open) _last = widget.child;
-    if (widget.open == oldWidget.open) return;
-    if (widget.snap || MediaQuery.disableAnimationsOf(context)) {
-      _controller.value = widget.open ? 1 : 0;
-    } else if (widget.open) {
-      _controller.forward();
-    } else {
-      _controller.reverse();
+    if (!identical(oldWidget.progress, widget.progress)) {
+      _listenToProgress(widget.progress);
     }
+    if (widget.open) _last = widget.child;
+
+    final leftSharedProgress =
+        oldWidget.progress != null && widget.progress == null;
+    if (widget.progress != null) {
+      if (!oldWidget.open && widget.open) _scheduleReady();
+      return;
+    }
+    if (leftSharedProgress) {
+      _animateShownTo(widget.open ? 1 : 0, snap: widget.open || widget.snap);
+      return;
+    }
+    if (widget.open != oldWidget.open) {
+      if (widget.open) {
+        _animateShownTo(1, snap: widget.snap);
+      } else {
+        _animateShownTo(0, snap: widget.snap);
+      }
+    }
+  }
+
+  void _listenToProgress(Animation<double>? progress) {
+    _listenedProgress?.removeListener(_rememberProgress);
+    _listenedProgress = progress;
+    _listenedProgress?.addListener(_rememberProgress);
+    if (progress != null) _lastShownValue = progress.value;
+  }
+
+  void _rememberProgress() {
+    final progress = _listenedProgress;
+    if (progress != null) _lastShownValue = progress.value;
+  }
+
+  void _setInternalShown(Animation<double> shown) {
+    _internalShown.removeListener(_rememberInternalProgress);
+    _internalShown = shown;
+    _internalShown.addListener(_rememberInternalProgress);
+    _lastShownValue = shown.value;
+  }
+
+  void _rememberInternalProgress() {
+    _lastShownValue = _internalShown.value;
+  }
+
+  void _animateShownTo(double target, {required bool snap}) {
+    _targetShown = target;
+    if (target == 1) _last = widget.child;
+    if (snap || MediaQuery.disableAnimationsOf(context)) {
+      _controller.stop();
+      _settingShownDirectly = true;
+      _controller.value = 1;
+      _settingShownDirectly = false;
+      _setInternalShown(AlwaysStoppedAnimation(target));
+      if (target == 0) _last = null;
+      return;
+    }
+
+    final start = _lastShownValue;
+    _controller
+      ..stop()
+      ..duration = AppMotion.menu
+      ..value = 0;
+    _setInternalShown(
+      Tween<double>(begin: start, end: target).animate(
+        CurvedAnimation(parent: _controller, curve: AppMotion.menuCurve),
+      ),
+    );
+    _controller.forward(from: 0);
+  }
+
+  void _scheduleReady() {
+    final generation = ++_readyGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          generation != _readyGeneration ||
+          !widget.open ||
+          widget.progress == null) {
+        return;
+      }
+      widget.onReady?.call();
+    });
+  }
+
+  void _onStatus(AnimationStatus status) {
+    if (_settingShownDirectly ||
+        status != AnimationStatus.completed ||
+        _targetShown != 0) {
+      return;
+    }
+    _last = null;
+    _setInternalShown(const AlwaysStoppedAnimation(0));
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
+    _listenedProgress?.removeListener(_rememberProgress);
+    _internalShown.removeListener(_rememberInternalProgress);
     _controller.dispose();
     super.dispose();
   }
@@ -822,13 +1102,14 @@ class _KindsRevealState extends State<_KindsReveal>
   @override
   Widget build(BuildContext context) {
     final child = _last;
-    if (_controller.isDismissed || child == null) {
+    final shown = widget.progress ?? _internalShown;
+    if (child == null) {
       return const SizedBox(width: double.infinity);
     }
     return SizeTransition(
-      sizeFactor: _shown,
+      sizeFactor: shown,
       alignment: Alignment.topCenter,
-      child: FadeTransition(opacity: _shown, child: child),
+      child: FadeTransition(opacity: shown, child: child),
     );
   }
 }

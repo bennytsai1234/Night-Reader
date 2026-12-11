@@ -764,6 +764,18 @@ class GlassCapsule extends StatelessWidget {
     String label, {
     bool selected = false,
   }) {
+    // RenderParagraph can otherwise wrap at the exact floating point edge
+    // returned by TextPainter (for example 39.0 measured vs. 39.5 laid out).
+    return measuredLabelWidth(context, label, selected: selected) + 1;
+  }
+
+  /// 量出膠囊文字自然排版的精確寬度，包含左右內距，不加防止邊界換行的
+  /// 額外餘量。用於需要和實際膠囊保持相同換列位置的分類排版。
+  static double measuredLabelWidth(
+    BuildContext context,
+    String label, {
+    bool selected = false,
+  }) {
     final painter = TextPainter(
       text: skeletonTextSpan(
         context,
@@ -776,9 +788,7 @@ class GlassCapsule extends StatelessWidget {
     );
     try {
       painter.layout();
-      // RenderParagraph can otherwise wrap at the exact floating point edge
-      // returned by TextPainter (for example 39.0 measured vs. 39.5 laid out).
-      return painter.width + horizontalPadding * 2 + 1;
+      return painter.width + horizontalPadding * 2;
     } finally {
       painter.dispose();
     }

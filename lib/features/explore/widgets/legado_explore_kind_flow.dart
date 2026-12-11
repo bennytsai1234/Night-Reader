@@ -5,6 +5,39 @@ import 'package:flutter/rendering.dart';
 
 import 'package:night_reader/core/models/source/explore_kind.dart';
 
+/// 共用 Legado 分類換列的寬度與斷列規則。既有流程用膠囊實際排版寬度，
+/// 懶建流程用同一文字樣式量出的自然寬度。
+abstract final class LegadoExploreKindFlowMetrics {
+  static double baseWidth({
+    required FlexChildStyle style,
+    required double maxWidth,
+    required double horizontalSpacing,
+    required double? naturalWidth,
+    required double? minimumWidth,
+  }) {
+    final basisPercent = style.layoutFlexBasisPercent;
+    if (basisPercent >= 0) {
+      final normalizedBasis = basisPercent.clamp(0, 1).toDouble();
+      final compensatedGap = horizontalSpacing * (1 - normalizedBasis);
+      final basisWidth = (maxWidth * normalizedBasis - compensatedGap)
+          .clamp(0, maxWidth)
+          .toDouble();
+      return math.max(basisWidth, minimumWidth ?? 0);
+    }
+    return math.max(
+      (naturalWidth ?? 0).clamp(0, maxWidth).toDouble(),
+      minimumWidth ?? 0,
+    );
+  }
+
+  static bool wrapsBefore({
+    required bool rowIsEmpty,
+    required double nextWidth,
+    required double maxWidth,
+    required FlexChildStyle style,
+  }) => !rowIsEmpty && (style.layoutWrapBefore || nextWidth > maxWidth);
+}
+
 /// A Flutter-side flexbox approximation for Legado discover categories.
 ///
 /// Flutter's `Wrap` cannot represent `layout_wrapBefore`,
@@ -185,11 +218,12 @@ class _RenderLegadoExploreKindFlow extends RenderBox
           (currentRow.isEmpty ? 0 : horizontalSpacing) +
           baseWidth;
 
-      if (style.layoutWrapBefore && currentRow.isNotEmpty) {
-        rows.add(currentRow);
-        currentRow = <_FlexItemLayout>[];
-        currentRowWidth = 0;
-      } else if (currentRow.isNotEmpty && nextWidth > maxWidth) {
+      if (LegadoExploreKindFlowMetrics.wrapsBefore(
+        rowIsEmpty: currentRow.isEmpty,
+        nextWidth: nextWidth,
+        maxWidth: maxWidth,
+        style: style,
+      )) {
         rows.add(currentRow);
         currentRow = <_FlexItemLayout>[];
         currentRowWidth = 0;
@@ -223,20 +257,21 @@ class _RenderLegadoExploreKindFlow extends RenderBox
     double maxWidth,
     double? minimumWidth,
   ) {
-    final basisPercent = style.layoutFlexBasisPercent;
-    if (basisPercent >= 0) {
-      final normalizedBasis = basisPercent.clamp(0, 1).toDouble();
-      final compensatedGap = horizontalSpacing * (1 - normalizedBasis);
-      final basisWidth = (maxWidth * normalizedBasis - compensatedGap)
-          .clamp(0, maxWidth)
-          .toDouble();
-      return math.max(basisWidth, minimumWidth ?? 0);
-    }
-
-    child.layout(BoxConstraints(maxWidth: maxWidth), parentUsesSize: true);
-    return math.max(
-      child.size.width.clamp(0, maxWidth).toDouble(),
-      minimumWidth ?? 0,
+    final naturalWidth = style.layoutFlexBasisPercent >= 0
+        ? null
+        : () {
+            child.layout(
+              BoxConstraints(maxWidth: maxWidth),
+              parentUsesSize: true,
+            );
+            return child.size.width;
+          }();
+    return LegadoExploreKindFlowMetrics.baseWidth(
+      style: style,
+      maxWidth: maxWidth,
+      horizontalSpacing: horizontalSpacing,
+      naturalWidth: naturalWidth,
+      minimumWidth: minimumWidth,
     );
   }
 
