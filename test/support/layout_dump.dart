@@ -1,0 +1,741 @@
+// 拍畫面時順便輸出畫面上每個元件的實際位置與樣式，給設計語言盤點對照程式裡
+// 的值、設計文件寫的值，並檢查按鈕大小與間距有沒有照規範。
+//
+// 用法：`writeLayoutDump(tester, '<名稱>')` 寫出 [screenshotDir] 的
+// `<名稱>.json`，放在同名 PNG 旁邊；`app_screens_test.dart` 每拍一張就呼叫一次，
+// 網站的畫面不輸出。
+//
+// 檔案格式（座標與尺寸都是邏輯像素，原點在螢幕左上角，矩形是 [左, 上, 寬, 高]）：
+//
+//   meta   這張畫面的環境：scenario（情境名）、mode、style、pureBlack（由呼叫端
+//          給）、size（邏輯寬高）、devicePixelRatio、textScaler（字級倍率）、
+//          brightness（畫面實際用的深淺）、padding（系統區的上下左右）、counts
+//          （每種節點各幾筆）、limits（這份數據看不到什麼）。
+//   nodes  畫面上看得見的元件（沒有值的欄位不寫），依元件樹的順序（大致是由底往上畫）。跳過
+//          Offstage、尺寸為 0、整個在螢幕或捲動範圍外、透明度 0 的。
+//          共同欄位：kind、rect；opacity（祖先的透明度乘積，小於 1 才有）；
+//          clip（元件超出所在的捲動或裁切範圍時，被框住的那一塊，才有）；
+//          src（最近一個在 lib/ 建立的 widget 的「檔案:行號」）與 srcWidget（那個
+//          widget 的型別）；拿不到 src 時改記 via（往上 6 層的 widget 型別，由近到遠）。
+//
+//   kind=text      文字（RenderParagraph、輸入框）：text（前 60 字）、fontSize、
+//                  scaledFontSize（乘上字級倍率後）、fontWeight（100~900）、
+//                  letterSpacing、height、color（#AARRGGBB）、fontFamily、
+//                  fontStyle、decoration、maxLines；一段文字裡樣式不只一種時，
+//                  runs 列出每一種樣式的第一段（最多 6 種）。field=true 是輸入框。
+//   kind=icon      圖示字型（Material Icons 等）：codePoint、size、color、family。
+//   kind=box       底色與框（DecoratedBox、Container 的底色、ColoredBox）：color、
+//                  radius（四角一樣是一個數字，不同是 [左上, 右上, 右下, 左下]）、
+//                  shape（circle、stadium 等，矩形不寫）、border（每邊的寬、色、
+//                  樣式，四邊一樣時是 {width, color}）、shadows、gradient、image
+//                  （有背景圖）、position（foreground 才寫）。
+//   kind=material  Material／PhysicalModel 畫出的底：color、shadowColor、elevation、
+//                  radius、shape、border（形狀的框線）。
+//   kind=clip      有開的圓角、橢圓、路徑裁切（ClipRRect、ClipOval、ClipPath）：
+//                  shape、radius、behavior；一般的矩形裁切（捲動區）不記。
+//   kind=image     圖片（RawImage）：只有位置與大小。
+//   kind=custom    CustomPaint：painter（畫的人的型別）。畫在裡面的內容（例如閱讀器
+//                  的正文）這份數據看不到。
+//   kind=backdropFilter  BackdropFilter（玻璃）：只記它佔的位置與 filter 的型別。
+//   kind=tappable  可點的：從語意樹取，rect 是語意節點的範圍（可點範圍，不是
+//                  畫出來的大小，畫出來的大小看同位置的 box／icon／text）。label、
+//                  value、hint、tooltip、actions（tap、longPress）、flags（語意旗標）。
+//
+// 看不到的：玻璃的模糊、元件之間的遮擋、CustomPaint 自己畫的內容、
+// 圖片的內容；框的顏色是元件設定的顏色，不是畫面上混出來的顏色。
+//
+// 位置來自 flutter test 預設開的「記下 widget 在哪裡建立」；沒開時全部改記 via。
+
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'screenshot.dart';
+
+/// 把目前畫面的元件數據寫成 [dir]（預設 [screenshotDir]）裡的 `<name>.json`，
+/// [meta] 併進 JSON 的 `meta`。回傳檔案。
+Future<File> writeLayoutDump(
+  WidgetTester tester,
+  String name, {
+  Map<String, Object?> meta = const {},
+  Directory? dir,
+}) async {
+  // 語意樹要先打開、排一格才有；拍完就關，不影響情境本身的進行。
+  final handle = tester.ensureSemantics();
+  final _Collector collector;
+  try {
+    await tester.pump();
+    collector = _Collector(tester)..collect();
+  } finally {
+    handle.dispose();
+  }
+  final folder = dir ?? screenshotDir;
+  folder.createSync(recursive: true);
+  final file = File('${folder.path}${Platform.pathSeparator}$name.json');
+  final header = <String, Object?>{
+    ...collector.meta(),
+    ...meta,
+    'counts': collector.counts,
+    'limits': _limits,
+  };
+  final out = StringBuffer('{\n"meta": ${jsonEncode(header)},\n"nodes": [\n')
+    ..writeAll(collector.nodes.map(jsonEncode), ',\n')
+    ..write('\n]\n}\n');
+  file.writeAsStringSync(out.toString());
+  return file;
+}
+
+const _limits = [
+  '玻璃的模糊與元件之間的遮擋看不出來',
+  'CustomPaint 自己畫的內容（含閱讀器正文）只有位置',
+  'color 是元件設定的顏色，不是畫面混出來的顏色',
+  'tappable 的 rect 是語意範圍，不是畫出來的大小',
+];
+
+String _hex(Color c) =>
+    '#${c.toARGB32().toRadixString(16).padLeft(8, '0').toUpperCase()}';
+
+double? _n(double v) => v.isFinite ? double.parse(v.toStringAsFixed(2)) : null;
+
+List<double?> _rectList(Rect r) => [
+  _n(r.left),
+  _n(r.top),
+  _n(r.width),
+  _n(r.height),
+];
+
+class _Collector {
+  _Collector(this.tester) : _root = _projectRoot();
+
+  final WidgetTester tester;
+  final String _root;
+  final nodes = <Map<String, Object?>>[];
+  final counts = <String, int>{};
+  final _path = <Element>[];
+  final _creation = <Element, String?>{};
+  final _owners = <SemanticsNode, Element>{};
+  late final Rect _screen;
+  late final double _ratio;
+
+  static String _projectRoot() =>
+      Directory.current.absolute.path.replaceAll('\\', '/').toLowerCase();
+
+  Map<String, Object?> meta() {
+    final context = _anyContext();
+    final padding = tester.view.padding;
+    return {
+      'size': [_n(_screen.width), _n(_screen.height)],
+      'devicePixelRatio': _ratio,
+      'textScaler': context == null
+          ? null
+          : _n(MediaQuery.textScalerOf(context).scale(100) / 100),
+      'brightness': context == null ? null : Theme.of(context).brightness.name,
+      'padding': {
+        'top': _n(padding.top / _ratio),
+        'bottom': _n(padding.bottom / _ratio),
+        'left': _n(padding.left / _ratio),
+        'right': _n(padding.right / _ratio),
+      },
+    };
+  }
+
+  BuildContext? _anyContext() {
+    final navigators = find.byType(Navigator).evaluate();
+    return navigators.isEmpty ? null : navigators.first;
+  }
+
+  void collect() {
+    _ratio = tester.view.devicePixelRatio;
+    _screen = Offset.zero & (tester.view.physicalSize / _ratio);
+    final root = tester.binding.rootElement;
+    if (root != null) _visit(root, _screen, 1);
+    final semantics = tester
+        .binding
+        .renderViews
+        .first
+        .owner
+        ?.semanticsOwner
+        ?.rootSemanticsNode;
+    if (semantics != null) _semantics(semantics);
+  }
+
+  void _add(Map<String, Object?> node) {
+    final kind = node['kind']! as String;
+    counts[kind] = (counts[kind] ?? 0) + 1;
+    nodes.add(node);
+  }
+
+  // ---- 元件樹 ----
+
+  void _visit(Element element, Rect clip, double opacity) {
+    _path.add(element);
+    try {
+      var childClip = clip;
+      var childOpacity = opacity;
+      if (element is RenderObjectElement) {
+        final ro = element.renderObject;
+        if (ro is RenderOffstage && ro.offstage) return;
+        final alpha = switch (ro) {
+          final RenderOpacity o => o.opacity,
+          final RenderAnimatedOpacity o => o.opacity.value,
+          _ => 1.0,
+        };
+        if (alpha <= 0) return;
+        childOpacity *= alpha;
+        final semantics = ro.debugSemantics;
+        if (semantics != null) _owners[semantics] = element;
+        if (ro is RenderBox && ro.hasSize && ro.attached) {
+          final rect = _rect(ro);
+          if (rect != null) {
+            _emit(element, ro, rect, clip, childOpacity);
+            final own = _clipOf(ro, rect);
+            if (own != null) childClip = childClip.intersect(own);
+          }
+        }
+      }
+      // 沒有交集就整棵不看：看不見的子樹不可能有看得見的元件。
+      if (childClip.isEmpty) return;
+      // ignore: invalid_use_of_protected_member
+      element.debugVisitOnstageChildren(
+        (child) => _visit(child, childClip, childOpacity),
+      );
+    } finally {
+      _path.removeLast();
+    }
+  }
+
+  Rect? _rect(RenderBox ro) {
+    try {
+      final rect = MatrixUtils.transformRect(
+        ro.getTransformTo(null),
+        Offset.zero & ro.size,
+      );
+      return rect.isFinite ? rect : null;
+    } on Object {
+      return null;
+    }
+  }
+
+  /// 這個元件讓子孫被框在哪一塊裡（捲動區、有裁切的元件）；沒有就是 null。
+  Rect? _clipOf(RenderBox ro, Rect rect) {
+    if (ro is RenderViewportBase) return rect;
+    final Clip? behavior = switch (ro) {
+      final RenderClipRect o => o.clipBehavior,
+      final RenderClipRRect o => o.clipBehavior,
+      final RenderClipOval o => o.clipBehavior,
+      final RenderClipPath o => o.clipBehavior,
+      _ => null,
+    };
+    if (behavior == null || behavior == Clip.none) return null;
+    if (ro is RenderClipRect && ro.clipper != null) {
+      final clipRect = ro.clipper!.getClip(ro.size);
+      return MatrixUtils.transformRect(ro.getTransformTo(null), clipRect);
+    }
+    return rect;
+  }
+
+  void _emit(
+    RenderObjectElement element,
+    RenderBox ro,
+    Rect rect,
+    Rect clip,
+    double opacity,
+  ) {
+    if (rect.width <= 0 || rect.height <= 0) return;
+    // 整個在螢幕外或框住它的範圍外。
+    if (!rect.overlaps(_screen) || !rect.overlaps(clip)) return;
+    final fields = _describe(element, ro)?..removeWhere((_, v) => v == null);
+    if (fields == null) return;
+    final cut = clip.intersect(_screen);
+    final node = <String, Object?>{
+      'kind': fields.remove('kind'),
+      'rect': _rectList(rect),
+      'opacity': ?(opacity < 0.999 ? _n(opacity) : null),
+      if (rect.left < cut.left - 0.5 ||
+          rect.top < cut.top - 0.5 ||
+          rect.right > cut.right + 0.5 ||
+          rect.bottom > cut.bottom + 0.5)
+        'clip': _rectList(cut),
+      ...fields,
+      ..._where(),
+    };
+    _add(node);
+  }
+
+  Map<String, Object?>? _describe(RenderObjectElement element, RenderBox ro) {
+    return switch (ro) {
+      final RenderParagraph p => _text(p),
+      final RenderEditable e => _editable(e),
+      final RenderDecoratedBox d => _decorated(d),
+      final RenderPhysicalModel m => _physicalModel(m),
+      final RenderPhysicalShape s => _physicalShape(s),
+      // 一般的矩形裁切（捲動區）到處都有，不記；其他裁切沒開才不記。
+      final RenderClipRRect c when c.clipBehavior != Clip.none => {
+        'kind': 'clip',
+        'shape': 'rrect',
+        'radius': _radius(c.borderRadius),
+        'behavior': c.clipBehavior.name,
+      },
+      final RenderClipOval c when c.clipBehavior != Clip.none => {
+        'kind': 'clip',
+        'shape': 'oval',
+        'behavior': c.clipBehavior.name,
+      },
+      final RenderClipPath c when c.clipBehavior != Clip.none => {
+        'kind': 'clip',
+        'shape': c.clipper is ShapeBorderClipper
+            ? _shape((c.clipper! as ShapeBorderClipper).shape)['shape']
+            : 'path',
+        'behavior': c.clipBehavior.name,
+      },
+      RenderImage() => {'kind': 'image'},
+      final RenderBackdropFilter b => {
+        'kind': 'backdropFilter',
+        'filter': b.filterConfig.toString(),
+      },
+      final RenderCustomPaint c => {
+        'kind': 'custom',
+        'painter': c.painter?.runtimeType.toString(),
+        'foregroundPainter': c.foregroundPainter?.runtimeType.toString(),
+      },
+      _ when element.widget is ColoredBox => _coloredBox(
+        element.widget as ColoredBox,
+      ),
+      _ => null,
+    };
+  }
+
+  // ---- 文字 ----
+
+  Map<String, Object?>? _text(RenderParagraph p) {
+    final runs = <(String, TextStyle)>[];
+    void walk(InlineSpan span, TextStyle? inherited) {
+      if (span is! TextSpan) return;
+      final style = inherited == null
+          ? span.style
+          : (span.style == null ? inherited : inherited.merge(span.style));
+      final text = span.text;
+      if (text != null && text.isNotEmpty) {
+        runs.add((text, style ?? const TextStyle()));
+      }
+      for (final child in span.children ?? const <InlineSpan>[]) {
+        walk(child, style);
+      }
+    }
+
+    walk(p.text, null);
+    if (runs.isEmpty) return null;
+    final plain = runs.map((r) => r.$1).join();
+    final first = runs.first.$2;
+    if ((first.color?.a ?? 1) == 0) return null;
+    final scaler = p.textScaler;
+    final family = first.fontFamily;
+    final isIcon =
+        (family?.contains('Icons') ?? false) ||
+        (plain.runes.length == 1 && _isPrivateUse(plain.runes.first));
+    if (isIcon) {
+      return {
+        'kind': 'icon',
+        'codePoint': 'U+${plain.runes.first.toRadixString(16).toUpperCase()}',
+        'size': _n(first.fontSize ?? 14),
+        'color': first.color == null ? null : _hex(first.color!),
+        'family': family,
+      };
+    }
+    final seen = <String>{};
+    final extra = <Map<String, Object?>>[];
+    for (final (text, style) in runs) {
+      final fields = _styleFields(style, scaler);
+      if (seen.add(jsonEncode(fields)) && seen.length > 1 && extra.length < 6) {
+        extra.add({'text': _clip(text, 20), ...fields});
+      }
+    }
+    return {
+      'kind': 'text',
+      'text': _clip(plain, 60),
+      ..._styleFields(first, scaler),
+      'maxLines': p.maxLines,
+      if (extra.isNotEmpty) 'runs': extra,
+    };
+  }
+
+  Map<String, Object?> _editable(RenderEditable e) {
+    final style = e.text?.style ?? const TextStyle();
+    return {
+      'kind': 'text',
+      'field': true,
+      'text': _clip(e.text?.toPlainText() ?? '', 60),
+      ..._styleFields(style, e.textScaler),
+    };
+  }
+
+  Map<String, Object?> _styleFields(TextStyle s, TextScaler scaler) {
+    final size = s.fontSize ?? 14;
+    return {
+      'fontSize': _n(size),
+      'scaledFontSize': _n(scaler.scale(size)),
+      'fontWeight': s.fontWeight?.value ?? 400,
+      'letterSpacing': s.letterSpacing == null ? null : _n(s.letterSpacing!),
+      'height': s.height == null ? null : _n(s.height!),
+      'color': s.color == null ? null : _hex(s.color!),
+      'fontFamily': s.fontFamily,
+      'fontStyle': s.fontStyle == FontStyle.italic ? 'italic' : null,
+      'decoration': s.decoration == null || s.decoration == TextDecoration.none
+          ? null
+          : s.decoration.toString(),
+    };
+  }
+
+  bool _isPrivateUse(int rune) => rune >= 0xE000 && rune <= 0xF8FF;
+
+  String _clip(String s, int max) {
+    final flat = s.replaceAll('\n', ' ');
+    final runes = flat.runes.toList();
+    return runes.length <= max ? flat : String.fromCharCodes(runes.take(max));
+  }
+
+  // ---- 底色與框 ----
+
+  Map<String, Object?>? _decorated(RenderDecoratedBox d) {
+    final decoration = d.decoration;
+    final fields = <String, Object?>{'kind': 'box'};
+    if (d.position == DecorationPosition.foreground) {
+      fields['position'] = 'foreground';
+    }
+    var visible = false;
+    if (decoration is BoxDecoration) {
+      if (decoration.color != null && decoration.color!.a > 0) {
+        fields['color'] = _hex(decoration.color!);
+        visible = true;
+      }
+      if (decoration.shape == BoxShape.circle) {
+        fields['shape'] = 'circle';
+      }
+      final radius = _radius(decoration.borderRadius);
+      if (radius != null) fields['radius'] = radius;
+      final border = _border(decoration.border);
+      if (border != null) {
+        fields['border'] = border;
+        visible = true;
+      }
+      final shadows = _shadows(decoration.boxShadow);
+      if (shadows != null) {
+        fields['shadows'] = shadows;
+        visible = true;
+      }
+      if (decoration.gradient != null) {
+        fields['gradient'] = _gradient(decoration.gradient!);
+        visible = true;
+      }
+      if (decoration.image != null) {
+        fields['image'] = true;
+        visible = true;
+      }
+    } else if (decoration is ShapeDecoration) {
+      if (decoration.color != null && decoration.color!.a > 0) {
+        fields['color'] = _hex(decoration.color!);
+        visible = true;
+      }
+      final shape = _shape(decoration.shape);
+      fields.addAll({
+        for (final MapEntry(:key, :value) in shape.entries)
+          if (key != 'side') key: value,
+      });
+      if (shape['side'] != null) {
+        fields['border'] = shape['side'];
+        visible = true;
+      }
+      final shadows = _shadows(decoration.shadows);
+      if (shadows != null) {
+        fields['shadows'] = shadows;
+        visible = true;
+      }
+      if (decoration.gradient != null) {
+        fields['gradient'] = _gradient(decoration.gradient!);
+        visible = true;
+      }
+      if (decoration.image != null) {
+        fields['image'] = true;
+        visible = true;
+      }
+    } else {
+      // 其他裝飾（分頁指示條之類）：只記是誰畫的。
+      fields['decoration'] = decoration.runtimeType.toString();
+      visible = true;
+    }
+    return visible ? fields : null;
+  }
+
+  Map<String, Object?>? _coloredBox(ColoredBox box) {
+    if (box.color.a == 0) return null;
+    return {'kind': 'box', 'color': _hex(box.color)};
+  }
+
+  Map<String, Object?> _physicalModel(RenderPhysicalModel m) => {
+    'kind': 'material',
+    'color': _hex(m.color),
+    'shadowColor': _hex(m.shadowColor),
+    'elevation': _n(m.elevation),
+    if (m.shape == BoxShape.circle) 'shape': 'circle',
+    'radius': _radius(m.borderRadius),
+  };
+
+  Map<String, Object?> _physicalShape(RenderPhysicalShape s) {
+    final clipper = s.clipper;
+    final shape = clipper is ShapeBorderClipper ? _shape(clipper.shape) : null;
+    return {
+      'kind': 'material',
+      'color': _hex(s.color),
+      'shadowColor': _hex(s.shadowColor),
+      'elevation': _n(s.elevation),
+      if (shape != null) ...{
+        for (final MapEntry(:key, :value) in shape.entries)
+          key == 'side' ? 'border' : key: value,
+      } else
+        'shape': 'path',
+    };
+  }
+
+  /// ShapeBorder 的形狀、圓角與框線。
+  Map<String, Object?> _shape(ShapeBorder shape) {
+    final fields = <String, Object?>{};
+    BorderSide? side;
+    switch (shape) {
+      case final RoundedRectangleBorder s:
+        fields['shape'] = 'rrect';
+        fields['radius'] = _radius(s.borderRadius);
+        side = s.side;
+      case final ContinuousRectangleBorder s:
+        fields['shape'] = 'continuous';
+        fields['radius'] = _radius(s.borderRadius);
+        side = s.side;
+      case final BeveledRectangleBorder s:
+        fields['shape'] = 'beveled';
+        fields['radius'] = _radius(s.borderRadius);
+        side = s.side;
+      case final StadiumBorder s:
+        fields['shape'] = 'stadium';
+        side = s.side;
+      case final CircleBorder s:
+        fields['shape'] = 'circle';
+        side = s.side;
+      case final OutlinedBorder s:
+        fields['shape'] = s.runtimeType.toString();
+        side = s.side;
+      default:
+        fields['shape'] = shape.runtimeType.toString();
+    }
+    if (side != null && side.style != BorderStyle.none && side.width > 0) {
+      fields['side'] = _side(side);
+    }
+    return fields;
+  }
+
+  Object? _radius(BorderRadiusGeometry? geometry) {
+    if (geometry == null) return null;
+    final r = geometry.resolve(TextDirection.ltr);
+    List<Object?> corner(Radius c) => [_n(c.x), _n(c.y)];
+    Object? one(Radius c) => c.x == c.y ? _n(c.x) : corner(c);
+    final all = [r.topLeft, r.topRight, r.bottomRight, r.bottomLeft];
+    if (all.every((c) => c == r.topLeft)) {
+      return r.topLeft == Radius.zero ? null : one(r.topLeft);
+    }
+    return [for (final c in all) one(c)];
+  }
+
+  Map<String, Object?> _side(BorderSide s) => {
+    'width': _n(s.width),
+    'color': _hex(s.color),
+    if (s.style != BorderStyle.solid) 'style': s.style.name,
+  };
+
+  Map<String, Object?>? _border(BoxBorder? border) {
+    if (border == null) return null;
+    final sides = <String, BorderSide>{
+      if (border is Border) ...{
+        'top': border.top,
+        'right': border.right,
+        'bottom': border.bottom,
+        'left': border.left,
+      } else if (border is BorderDirectional) ...{
+        'top': border.top,
+        'right': border.end,
+        'bottom': border.bottom,
+        'left': border.start,
+      },
+    };
+    final drawn = {
+      for (final e in sides.entries)
+        if (e.value.style != BorderStyle.none && e.value.width > 0)
+          e.key: e.value,
+    };
+    if (drawn.isEmpty) return null;
+    final values = drawn.values.toList();
+    if (drawn.length == 4 &&
+        values.every(
+          (s) => s.width == values.first.width && s.color == values.first.color,
+        )) {
+      return _side(values.first);
+    }
+    return {for (final e in drawn.entries) e.key: _side(e.value)};
+  }
+
+  List<Map<String, Object?>>? _shadows(List<BoxShadow>? shadows) {
+    if (shadows == null || shadows.isEmpty) return null;
+    return [
+      for (final s in shadows)
+        {
+          'color': _hex(s.color),
+          'blur': _n(s.blurRadius),
+          'spread': _n(s.spreadRadius),
+          'dx': _n(s.offset.dx),
+          'dy': _n(s.offset.dy),
+        },
+    ];
+  }
+
+  Map<String, Object?> _gradient(Gradient g) => {
+    'type': g.runtimeType.toString(),
+    'colors': switch (g) {
+      final LinearGradient l => [for (final c in l.colors) _hex(c)],
+      final RadialGradient r => [for (final c in r.colors) _hex(c)],
+      final SweepGradient s => [for (final c in s.colors) _hex(c)],
+      _ => const <String>[],
+    },
+  };
+
+  // ---- 程式位置 ----
+
+  /// 目前這個元件往上最近一個在 lib/ 建立的 widget，沒有就記往上 6 層的型別。
+  Map<String, Object?> _where() {
+    for (var i = _path.length - 1; i >= 0; i--) {
+      final src = _creationOf(_path[i]);
+      if (src != null) {
+        return {
+          'src': src,
+          'srcWidget': _path[i].widget.runtimeType.toString(),
+        };
+      }
+    }
+    return {
+      'via': [
+        for (var i = _path.length - 1; i >= 0 && i >= _path.length - 6; i--)
+          _path[i].widget.runtimeType.toString(),
+      ],
+    };
+  }
+
+  String? _creationOf(Element element) {
+    if (_creation.containsKey(element)) return _creation[element];
+    String? result;
+    try {
+      final json = element.widget.toDiagnosticsNode().toJsonMap(
+        InspectorSerializationDelegate(
+          service: WidgetInspectorService.instance,
+          includeProperties: false,
+          subtreeDepth: 0,
+        ),
+      );
+      final location = json['creationLocation'];
+      if (location is Map && location['file'] is String) {
+        result = _libPath(location['file'] as String, location['line']);
+      }
+    } on Object {
+      result = null;
+    }
+    return _creation[element] = result;
+  }
+
+  /// 在本專案 lib/ 底下才算；回傳 `lib/…:行`。
+  String? _libPath(String file, Object? line) {
+    var path = file;
+    if (path.startsWith('package:night_reader/')) {
+      return 'lib/${path.substring('package:night_reader/'.length)}:$line';
+    }
+    if (path.startsWith('file:')) path = Uri.parse(path).toFilePath();
+    path = path.replaceAll('\\', '/');
+    final lower = path.toLowerCase();
+    final prefix = '$_root/lib/';
+    return lower.startsWith(prefix)
+        ? 'lib/${path.substring(prefix.length)}:$line'
+        : null;
+  }
+
+  // ---- 語意樹：可點範圍 ----
+
+  void _semantics(SemanticsNode root) {
+    final identity = Matrix4.identity();
+    // 根節點的座標單位若是實體像素，換成邏輯像素。
+    final rootRect = MatrixUtils.transformRect(
+      root.transform ?? identity,
+      root.rect,
+    );
+    final scale = rootRect.width > 0 ? rootRect.width / _screen.width : 1.0;
+    _walkSemantics(root, Matrix4.identity(), scale);
+  }
+
+  void _walkSemantics(SemanticsNode node, Matrix4 parent, double scale) {
+    if (node.isInvisible) return;
+    final matrix = parent.multiplied(node.transform ?? Matrix4.identity());
+    if (!node.isMergedIntoParent) {
+      final data = node.getSemanticsData();
+      final tap = data.hasAction(SemanticsAction.tap);
+      final longPress = data.hasAction(SemanticsAction.longPress);
+      if ((tap || longPress) && !data.flagsCollection.isHidden) {
+        final box = MatrixUtils.transformRect(matrix, node.rect);
+        final rect = Rect.fromLTRB(
+          box.left / scale,
+          box.top / scale,
+          box.right / scale,
+          box.bottom / scale,
+        );
+        if (rect.width > 0 && rect.height > 0 && rect.overlaps(_screen)) {
+          _addTappable(node, data, rect, tap, longPress);
+        }
+      }
+    }
+    node.visitChildren((child) {
+      _walkSemantics(child, matrix, scale);
+      return true;
+    });
+  }
+
+  void _addTappable(
+    SemanticsNode node,
+    SemanticsData data,
+    Rect rect,
+    bool tap,
+    bool longPress,
+  ) {
+    Element? owner;
+    for (SemanticsNode? n = node; n != null && owner == null; n = n.parent) {
+      owner = _owners[n];
+    }
+    _path
+      ..clear()
+      ..addAll(owner == null ? const [] : _ancestry(owner));
+    _add({
+      'kind': 'tappable',
+      'rect': _rectList(rect),
+      'label': data.label.replaceAll('\n', ' '),
+      if (data.value.isNotEmpty) 'value': data.value,
+      if (data.hint.isNotEmpty) 'hint': data.hint,
+      if (data.tooltip.isNotEmpty) 'tooltip': data.tooltip,
+      'actions': [if (tap) 'tap', if (longPress) 'longPress'],
+      'flags': data.flagsCollection.toStrings(),
+      ..._where(),
+    });
+  }
+
+  List<Element> _ancestry(Element leaf) {
+    final chain = <Element>[leaf];
+    leaf.visitAncestorElements((e) {
+      chain.add(e);
+      return true;
+    });
+    return chain.reversed.toList();
+  }
+}
