@@ -1,3 +1,6 @@
+/// @docImport 'package:night_reader/shared/widgets/skeleton/sliver_skeleton_switcher.dart';
+library;
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -71,22 +74,59 @@ class BookDetailSkeleton extends StatelessWidget {
   List<Widget> _known(BuildContext context, BookDetailProvider loaded) {
     final rows = loaded.filteredChapters.length;
     return [
-      if (BookSourceIssue.of(loaded) case final issue?) _Shaped(issue),
-      _Shaped(
-        BookInfoDetails(
-          book: loaded.book,
-          statusChip: SourceStatusChip.of(loaded),
-        ),
-      ),
-      _Shaped(BookInfoIntro(book: loaded.book)),
-      _tocBar('目錄（共 ${loaded.tocVolumes.chapterCount} 章）'),
-      for (var i = 0; i < math.min(rows, _maxChapterRows); i++)
-        GroupedSliceItem(
-          index: i,
-          count: rows,
-          child: _Shaped(bookTocRow(context, loaded, i)),
-        ),
+      for (final (item, row) in _knownItems(context, loaded))
+        switch ((item, row)) {
+          (null, _) => _tocBar('目錄（共 ${loaded.tocVolumes.chapterCount} 章）'),
+          (final item?, null) => _Shaped(item),
+          (final item?, final row?) => GroupedSliceItem(
+            index: row,
+            count: rows,
+            child: _Shaped(item),
+          ),
+        },
     ];
+  }
+
+  /// [_known] 的每一塊：元件與它是目錄的第幾列（不是目錄列時 null）；
+  /// 元件是 null 的那一塊是目錄標題列。
+  static Iterable<(Widget?, int?)> _knownItems(
+    BuildContext context,
+    BookDetailProvider loaded,
+  ) sync* {
+    if (BookSourceIssue.of(loaded) case final issue?) yield (issue, null);
+    yield (
+      BookInfoDetails(
+        book: loaded.book,
+        statusChip: SourceStatusChip.of(loaded),
+      ),
+      null,
+    );
+    yield (BookInfoIntro(book: loaded.book), null);
+    yield (null, null);
+    final rows = loaded.filteredChapters.length;
+    for (var i = 0; i < math.min(rows, _maxChapterRows); i++) {
+      yield (bookTocRow(context, loaded, i), i);
+    }
+  }
+
+  /// 資料到了、換上 [_known] 前先把每一塊要排的字排好（一段字一件，
+  /// [SliverSkeletonSwitcher.prepare]），換上的那一幀只取用排好的結果。
+  /// [width] 是骨架的寬度；目錄列在分組卡片裡，左右各讓出卡片的外距。
+  static Iterable<VoidCallback> prepare(
+    BuildContext context,
+    BookDetailProvider loaded,
+    double width,
+  ) sync* {
+    for (final (item, row) in _knownItems(context, loaded)) {
+      if (item == null) continue;
+      yield* GroupedItemShape.paragraphsOf(
+        () => GroupedItemShape.of(
+          item,
+          context: context,
+          width: row == null ? width : width - AppGrouped.margin * 2,
+        ),
+      );
+    }
   }
 
   /// 資料還沒到：照進頁時手上的書。

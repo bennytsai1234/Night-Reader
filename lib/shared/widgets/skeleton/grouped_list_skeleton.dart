@@ -1,4 +1,5 @@
 /// @docImport 'package:flutter/rendering.dart';
+/// @docImport 'sliver_skeleton_switcher.dart';
 library;
 
 import 'dart:math' as math;
@@ -150,15 +151,97 @@ class GroupedItemShape {
     final defaults = DefaultTextStyle.of(context);
     final scaler = MediaQuery.textScalerOf(context);
     final maxWidth = math.max(0.0, width);
+    final direction = Directionality.of(context);
+    final locale = Localizations.maybeLocaleOf(context);
+    final key = (
+      root,
+      maxWidth,
+      maxLines,
+      textAlign,
+      strutStyle,
+      fill,
+      ellipsized,
+      scaler,
+      direction,
+      defaults.textHeightBehavior,
+      locale,
+    );
+    final shapes = _ParagraphShapes.instance;
+    if (shapes.get(key) case final shape?) return shape;
+    GroupedItemShape layout() => _layoutParagraph(
+      root,
+      maxWidth: maxWidth,
+      maxLines: maxLines,
+      textAlign: textAlign,
+      strutStyle: strutStyle,
+      fill: fill,
+      ellipsized: ellipsized,
+      scaler: scaler,
+      direction: direction,
+      textHeightBehavior: defaults.textHeightBehavior,
+      locale: locale,
+    );
+    if (_collecting case final work?) {
+      // 只收集要排的字（[paragraphsOf]）：這一段先當成空的，之後再排。
+      work.add(() {
+        if (shapes.get(key) == null) shapes.put(key, layout());
+      });
+      return const GroupedItemShape(0, width: 0);
+    }
+    return shapes.put(key, layout());
+  }
+
+  static List<VoidCallback>? _collecting;
+
+  /// [shape] 這次要排、還沒排過的每一段字，一段一件工作，由呼叫端分幾幀做完
+  /// （[SliverSkeletonSwitcher.prepare]），之後再算同一個樣子就直接取用。
+  /// 先空跑 [shape]（沒排過的字當成空的）收集要排的字；一段字的寬度要看
+  /// 旁邊的字多大時，空跑收到的寬度不對，所以排完再空跑一次，直到沒有新的。
+  /// 每件工作要做完才取下一件，下一輪空跑才看得到排好的字。
+  static Iterable<VoidCallback> paragraphsOf(void Function() shape) sync* {
+    for (var round = 0; round < 3; round++) {
+      final outer = _collecting;
+      final work = _collecting = <VoidCallback>[];
+      try {
+        shape();
+      } finally {
+        _collecting = outer;
+      }
+      if (work.isEmpty) return;
+      yield* work;
+    }
+  }
+
+  /// 測試用：實際排過幾段字（沒有取用記住的樣子的次數）。只在 debug 計。
+  @visibleForTesting
+  static int debugParagraphLayouts = 0;
+
+  static GroupedItemShape _layoutParagraph(
+    TextSpan root, {
+    required double maxWidth,
+    required int? maxLines,
+    required TextAlign textAlign,
+    required StrutStyle? strutStyle,
+    required bool fill,
+    required bool ellipsized,
+    required TextScaler scaler,
+    required TextDirection direction,
+    required TextHeightBehavior? textHeightBehavior,
+    required Locale? locale,
+  }) {
+    assert(() {
+      debugParagraphLayouts++;
+      return true;
+    }());
     final painter =
         TextPainter(
           text: root,
           textAlign: textAlign,
           strutStyle: strutStyle,
           textScaler: scaler,
-          textDirection: Directionality.of(context),
-          textHeightBehavior: defaults.textHeightBehavior,
-          locale: Localizations.maybeLocaleOf(context),
+          textDirection: direction,
+          textHeightBehavior: textHeightBehavior,
+          locale: locale,
           maxLines: maxLines,
           ellipsis: maxLines == null ? null : '…',
         )..layout(
@@ -173,10 +256,12 @@ class GroupedItemShape {
     final shape = GroupedItemShape(
       painter.height,
       width: shownWidth,
-      marks: _lineMarks(
-        painter,
-        scaler.scale(root.style?.fontSize ?? 14),
-        maxWidth: dragged ? maxWidth : null,
+      marks: List.unmodifiable(
+        _lineMarks(
+          painter,
+          scaler.scale(root.style?.fontSize ?? 14),
+          maxWidth: dragged ? maxWidth : null,
+        ),
       ),
     );
     painter.dispose();
@@ -498,6 +583,34 @@ class GroupedListSkeleton extends StatelessWidget {
         return out;
       },
     );
+  }
+}
+
+/// 排過的字的樣子（[GroupedItemShape._paragraph]），照排的條件記住最近用過的
+/// 幾百段：同一段字在同一頁的骨架、佔位高度裡常排好幾次，資料到之前先排好
+/// （[SliverSkeletonSwitcher.prepare]）的那一次也在這裡等著被用。系統字型換了
+/// （裝好下載的字型）全部作廢。
+class _ParagraphShapes {
+  _ParagraphShapes._() {
+    PaintingBinding.instance.systemFonts.addListener(_shapes.clear);
+  }
+
+  static final _ParagraphShapes instance = _ParagraphShapes._();
+
+  static const int _capacity = 256;
+
+  final Map<Object, GroupedItemShape> _shapes = {};
+
+  GroupedItemShape? get(Object key) {
+    final shape = _shapes.remove(key);
+    if (shape != null) _shapes[key] = shape;
+    return shape;
+  }
+
+  GroupedItemShape put(Object key, GroupedItemShape shape) {
+    _shapes[key] = shape;
+    if (_shapes.length > _capacity) _shapes.remove(_shapes.keys.first);
+    return shape;
   }
 }
 

@@ -21,17 +21,32 @@ import 'skeleton_reveal.dart';
 /// 範圍至少還是骨架的長度，全部建好後就是內容的。
 /// [builder] 只在載入完成後才呼叫；載入完成後再回到載入中時直接換回骨架
 /// （目前沒有這種用法）。
+///
+/// 給了 [prepare] 時，資料到了先不變形：原本的骨架照常呼吸，[prepare] 給的
+/// 工作每幀做幾毫秒（新骨架要排的字先排好記住，[GroupedItemShape]），做完
+/// 下一幀才換上新骨架，那一幀只取用排好的結果（ADR 0095「由骨架層裡面
+/// 自己換上內容」）。
 class SliverSkeletonSwitcher extends StatefulWidget {
   const SliverSkeletonSwitcher({
     super.key,
     required this.loading,
     required this.skeleton,
     required this.builder,
+    this.prepare,
   });
 
   final bool loading;
   final Widget skeleton;
   final List<Widget> Function(BuildContext context) builder;
+
+  /// 資料到了、換上新骨架前要先做的工作，每一件要小（排一段字）；`width`
+  /// 是骨架排版時的寬度。
+  final Iterable<VoidCallback> Function(BuildContext context, double width)?
+  prepare;
+
+  /// [prepare] 每幀最多做多久：限速的模擬器上骨架呼吸一幀的工作約 4～5ms
+  /// （ADR 0096），加上這些還在一幀的上限（8.3ms）內。
+  static const Duration prepareBudget = Duration(milliseconds: 2);
 
   @override
   State<SliverSkeletonSwitcher> createState() => _SliverSkeletonSwitcherState();
@@ -60,6 +75,10 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
   /// 骨架在清單裡的位置與高度，建內容期間撐住捲動範圍（[_SliverHold]）。
   final _SkeletonExtent _extent = _SkeletonExtent();
 
+  /// 資料到了、[SliverSkeletonSwitcher.prepare] 還沒做完時，照舊畫的骨架；
+  /// 這段期間和載入中一樣。
+  Widget? _waiting;
+
   void _onStatus(AnimationStatus status) {
     // 換場播完，骨架移出畫面（呼吸跟著停）。
     if (status.isCompleted && mounted) setState(() {});
@@ -73,6 +92,7 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
     final round = ++_round;
     if (widget.loading) {
       _built = null;
+      _waiting = null;
       return;
     }
     if (MediaQuery.disableAnimationsOf(context)) {
@@ -82,6 +102,46 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
       });
       return;
     }
+    final prepare = widget.prepare;
+    if (prepare != null && _extent.width > 0) {
+      _waiting = oldWidget.skeleton;
+      _prepareNext(round, prepare(context, _extent.width).iterator);
+      return;
+    }
+    _morph(round);
+  }
+
+  /// 每幀做 [SliverSkeletonSwitcher.prepareBudget] 的工作，做完換上新骨架。
+  /// 做下一件前先看：照目前最久的一件估，做了會超過就留到下一幀（每幀至少
+  /// 做一件）。
+  void _prepareNext(
+    int round,
+    Iterator<VoidCallback> work, [
+    Duration longest = Duration.zero,
+  ]) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || round != _round || widget.loading) return;
+      final clock = Stopwatch()..start();
+      var longestSoFar = longest;
+      do {
+        final start = clock.elapsed;
+        if (!work.moveNext()) {
+          setState(() => _waiting = null);
+          _morph(round);
+          return;
+        }
+        work.current();
+        final took = clock.elapsed - start;
+        if (took > longestSoFar) longestSoFar = took;
+      } while (clock.elapsed + longestSoFar <
+          SliverSkeletonSwitcher.prepareBudget);
+      _prepareNext(round, work, longestSoFar);
+    });
+    // 骨架呼吸停了（開滿 5 秒，ADR 0036）也要有下一幀接著做。
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _morph(int round) {
     // 資料到的這一幀只讓骨架照新資料變形（呼叫端給的 [skeleton]），下一幀
     // 起內容在骨架底下一幀建一個 sliver，全部建好下一幀才開始換場：原本一幀
     // 建完整頁內容（書籍詳情在電腦 debug 模式約 50–100ms），骨架的呼吸在那
@@ -119,7 +179,9 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
     presence: _skeleton,
     side: SkeletonRevealSide.skeleton,
     sweep: _sweep,
-    child: ExcludeSemantics(child: Skeleton(child: widget.skeleton)),
+    child: ExcludeSemantics(
+      child: Skeleton(child: _waiting ?? widget.skeleton),
+    ),
   );
 
   Widget? _builtContent;
@@ -156,7 +218,7 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
 
   @override
   Widget build(BuildContext context) {
-    final loading = widget.loading;
+    final loading = widget.loading || _waiting != null;
     final revealing = !loading && !_controller.isCompleted;
     // 兩層各有 key：骨架移出時內容不會被錯配、重建。骨架從載入中到換場一直
     // 是同一個 sliver，只從佔位改成疊在內容上：原本載入中與換場時包在不同
@@ -245,6 +307,9 @@ class _SliverOverlay extends SingleChildRenderObjectWidget {
 class _SkeletonExtent {
   double top = 0;
   double height = 0;
+
+  /// 骨架排版時的寬度（[SliverSkeletonSwitcher.prepare]）。
+  double width = 0;
 }
 
 class _RenderSliverOverlay extends RenderSliver
@@ -283,7 +348,8 @@ class _RenderSliverOverlay extends RenderSliver
     final height = child.size.height;
     extent
       ..top = constraints.precedingScrollExtent
-      ..height = height;
+      ..height = height
+      ..width = constraints.crossAxisExtent;
     if (!_takesSpace) {
       geometry = const SliverGeometry(visible: true);
       return;
