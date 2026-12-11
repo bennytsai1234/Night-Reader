@@ -49,8 +49,10 @@ class ReaderProgressSync {
   final ReaderRuntime? Function() _runtime;
 
   /// 正文已經在畫面上之後才抓到比這台新的進度：交給頁面問要不要跳過去，
-  /// 按了才執行傳進去的動作（會再確認讀者沒動過、還是同一筆）。
-  final void Function(Future<void> Function() jump) _onProgressSuggestion;
+  /// 按了才執行傳進去的動作（會再確認讀者沒動過、還是同一筆）；
+  /// `chapterTitle` 是雲端那一筆在這台目錄裡的章名，頁面寫進提示。
+  final void Function(Future<void> Function() jump, String? chapterTitle)
+  _onProgressSuggestion;
   final BookDao _bookDao;
   final SyncService _sync;
 
@@ -332,7 +334,7 @@ class ReaderProgressSync {
       // 換過一則提示（讀者又動了、回到前景又抓到）：前一個按鈕不再有用。
       if (suggestion != _suggestions) return;
       await _jumpIfStill(pulled, since);
-    });
+    }, runtime.titleFor(target.chapterIndex));
   }
 
   /// 按了「跳過去」：讀者從 [since] 之後沒翻過頁、還是同一筆、同一個同步

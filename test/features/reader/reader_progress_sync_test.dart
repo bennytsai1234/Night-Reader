@@ -140,7 +140,11 @@ void main() {
   /// 取不到內容的章節。
   late Set<int> unavailable;
 
+  /// 每則「要不要跳過去」附的、另一台那一章在這台目錄裡的章名。
+  final suggestedTitles = <String?>[];
+
   setUp(() {
+    suggestedTitles.clear();
     // 前面有測試停在背景（hidden），先回到前景，免得回到前景的流程多跑一次。
     final binding = TestWidgetsFlutterBinding.instance;
     binding
@@ -207,9 +211,10 @@ void main() {
     final progressSync = ReaderProgressSync(
       book: book,
       runtime: () => runtime,
-      onProgressSuggestion: (jump) {
+      onProgressSuggestion: (jump, chapterTitle) {
         if (suggestions == null) fail('沒有要問要不要跳');
         suggestions.add(jump);
+        suggestedTitles.add(chapterTitle);
       },
       bookDao: bookDao,
       openTarget: openTarget,
@@ -329,7 +334,7 @@ void main() {
     final progressSync = ReaderProgressSync(
       book: book,
       runtime: () => runtime,
-      onProgressSuggestion: (_) {},
+      onProgressSuggestion: (_, _) {},
       bookDao: bookDao,
       sync: sync,
     )..start();
@@ -376,7 +381,7 @@ void main() {
     final progressSync = ReaderProgressSync(
       book: book,
       runtime: () => runtime,
-      onProgressSuggestion: (_) {},
+      onProgressSuggestion: (_, _) {},
       bookDao: bookDao,
       sync: sync,
     )..start();
@@ -397,7 +402,7 @@ void main() {
       final progressSync = ReaderProgressSync(
         book: book,
         runtime: () => runtime,
-        onProgressSuggestion: (_) {},
+        onProgressSuggestion: (_, _) {},
         bookDao: bookDao,
         sync: sync,
       )..start();
@@ -466,6 +471,7 @@ void main() {
       expect(runtime.state.visibleLocation.chapterIndex, 1);
       expect(runtime.state.visibleLocation.charOffset, 10);
       expect(suggestions, hasLength(1), reason: '正文已經在畫面上，先問');
+      expect(suggestedTitles, ['第 3 章'], reason: '提示寫雲端那一筆要跳去的章名');
       expect(commits, 0);
       expect(bookDao.synced, isEmpty);
 

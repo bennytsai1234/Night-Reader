@@ -79,7 +79,8 @@ enum AudiobookPhase {
 /// 要不到音訊焦點（例如通話中）時不播，提示這一句。
 const String audiobookNoAudioFocusNotice = '通話中或其他聲音正在播放，有聲書已暫停';
 
-/// 正文已經在畫面上之後才抓到另一台較新的進度，提示這一句。
+/// 正文已經在畫面上之後才抓到另一台較新的進度，提示「另一台聽到：集名」；
+/// 取不到集名時提示這一句。
 const String audiobookNewerProgressNotice = '另一台聽到較新的地方';
 
 /// 播放器頁開著時，抓到另一台較新的進度就交給它問要不要跳過去。頁面沒
@@ -1116,9 +1117,12 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       return;
     }
     final serial = ++_suggestionSerial;
+    final title = index >= 0 && index < _chapters.length
+        ? _chapters[index].title.trim()
+        : '';
     _progressSuggestions.add(
       AudiobookProgressSuggestion(
-        message: audiobookNewerProgressNotice,
+        message: title.isEmpty ? audiobookNewerProgressNotice : '另一台聽到：$title',
         jump: () async {
           // 按下時再確認：沒被下一則取代、提示出現後沒按過什麼、還是這本與
           // 同一個同步空間，播著的話還沒聽過另一台停的地方（不倒回去）。

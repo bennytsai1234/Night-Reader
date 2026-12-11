@@ -1315,7 +1315,7 @@ void main() {
     await pumpEventQueue();
 
     expect(suggestions, hasLength(1));
-    expect(suggestions.single.message, '另一台聽到較新的地方');
+    expect(suggestions.single.message, '另一台聽到：第 3 集', reason: '寫雲端那一筆要跳去的那一集');
     expect(player.chapterIndex, 2, reason: '正文已經在畫面上，先問');
     expect(sync.commits, 0);
 

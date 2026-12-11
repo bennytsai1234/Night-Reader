@@ -18,6 +18,8 @@ import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/storage/moved_chapters.dart';
+import 'package:night_reader/core/sync/progress_sync.dart';
+import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/features/comic_reader/comic_reader_page.dart';
 import 'package:night_reader/features/comic_reader/comic_reader_menu.dart';
 import 'package:night_reader/features/comic_reader/comic_strip_view.dart';
@@ -32,6 +34,14 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'comic_test_pages.dart';
+
+/// 開著的書抓到另一台的進度：照 [pulled] 給。
+class _CloudSync extends SyncService {
+  PulledProgress? pulled;
+
+  @override
+  Future<PulledProgress?> pullProgress(String bookUrl) async => pulled;
+}
 
 void main() {
   late AppDatabase db;
@@ -85,6 +95,7 @@ void main() {
     List<BookChapter>? toc,
     FakeComicSource? source,
     bool untilPaperOpens = true,
+    Book? initial,
   }) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
@@ -93,7 +104,7 @@ void main() {
       MaterialApp(
         theme: ThemeData(brightness: brightness),
         home: ComicReaderPage(
-          book: book.copyWith(),
+          book: (initial ?? book).copyWith(),
           initialChapters: toc ?? chapters,
           pageSource: source ?? FakeComicSource(),
         ),
@@ -470,6 +481,66 @@ void main() {
     await settle(tester);
     expect(find.text('漫畫偏好').hitTestable(), findsOneWidget);
     expect(menuAt(tester, 1), isTrue);
+  });
+
+  group('另一台讀到較新的地方', () {
+    final hint = '另一台讀到：第3話';
+
+    /// 開在第 1 話，雲端那一筆在第 3 話；上一章那一格按了只提示「已經是
+    /// 第一話」，位置不動。
+    Future<void> openAtFirst(WidgetTester tester) async {
+      final previous = SyncService.instance;
+      final cloud = _CloudSync();
+      SyncService.instance = cloud;
+      addTearDown(() => SyncService.instance = previous);
+      await setClickActions({0: ReaderTapAction.prevChapter});
+      await tester.runAsync(
+        () => getIt<BookDao>().upsert(
+          book.copyWith(chapterIndex: 0, charOffset: 0),
+        ),
+      );
+      await open(
+        tester,
+        initial: book.copyWith(chapterIndex: 0, charOffset: 0),
+      );
+      cloud.pulled = PulledProgress(
+        const SyncedProgress(
+          chapterIndex: 2,
+          charOffset: 0,
+          chapterTitle: '第3話',
+          time: 5,
+        ),
+        (_) async {},
+      );
+      TestWidgetsFlutterBinding.instance
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await settle(tester);
+    }
+
+    testWidgets('提示寫出要跳去的話名', (tester) async {
+      await openAtFirst(tester);
+      expect(find.text(hint), findsOneWidget);
+      expect(find.widgetWithText(SnackBarAction, '跳過去'), findsOneWidget);
+    });
+
+    testWidgets('被別的提示蓋掉：那則收起後補回來', (tester) async {
+      await openAtFirst(tester);
+      await tester.tapAt(const Offset(40, 40));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('已經是第一話'), findsOneWidget);
+      expect(find.text(hint), findsNothing);
+
+      await settle(tester);
+      await settle(tester);
+      expect(find.text('已經是第一話'), findsNothing, reason: '那則已經收起');
+      expect(find.text(hint), findsOneWidget);
+      expect(find.widgetWithText(SnackBarAction, '跳過去'), findsOneWidget);
+    });
   });
 
   testWidgets('改了一格就照那一格做：下一頁捲四分之三屏，上一章到頭時提示', (tester) async {

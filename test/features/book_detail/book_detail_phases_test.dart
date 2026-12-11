@@ -397,6 +397,7 @@ void main() {
         SearchBook(bookUrl: _newUrl, origin: _newOrigin, name: '測試書'),
       );
       expect(result.success, isTrue);
+      expect(result.message, '已切換到 新書源：第1章', reason: '提示寫出換過去後落在的那一章');
       expect(provider.book.bookUrl, _newUrl);
       expect(row(provider), (null, false));
     });

@@ -200,7 +200,14 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   /// 問要不要跳到另一台進度時畫面停在的位置；一捲動、打開選單就收起提示。
   ComicLocation? _syncHintAt;
 
-  static const String _syncHintMessage = '另一台讀到較新的地方';
+  /// 還要問的那一則：提示的字與「跳過去」的動作。被別的提示蓋掉後，位置
+  /// 還沒動（[_syncHintAt]）就在那則收起時補回來。
+  ({String message, Future<void> Function() jump})? _syncHint;
+
+  /// 畫面上（或剛被蓋掉的）問要不要跳的那則提示；它自己收起就不再問。
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _syncHintNotice;
+
+  static const String _syncHintFallback = '另一台讀到較新的地方';
 
   /// 畫面上那則提示；收起時只清自己的（被下一則換掉的不清）。
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _visibleNotice;
@@ -688,21 +695,35 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   }
 
   /// 正文已經在畫面上之後才抓到另一台較新的進度：先問要不要跳過去。
-  void _showSyncHint(Future<void> Function() jump) {
+  void _showSyncHint(Future<void> Function() jump, String? chapterTitle) {
     final at = _sync.current();
     if (!mounted || at == null) return;
+    final title = chapterTitle?.trim() ?? '';
     _syncHintAt = at;
+    _syncHint = (
+      message: title.isEmpty ? _syncHintFallback : '另一台讀到：$title',
+      jump: jump,
+    );
+    _showSyncHintNotice();
+  }
+
+  void _showSyncHintNotice() {
+    final hint = _syncHint;
+    if (hint == null) return;
     _showNotice(
-      _syncHintMessage,
-      action: (label: '跳過去', onPressed: () => unawaited(jump())),
+      hint.message,
+      action: (label: '跳過去', onPressed: () => unawaited(hint.jump())),
       duration: const Duration(seconds: 6),
     );
+    _syncHintNotice = _visibleNotice;
   }
 
   void _dismissSyncHint() {
-    final hintAt = _syncHintAt;
+    final message = _syncHint?.message;
     _syncHintAt = null;
-    if (hintAt == null || _visibleNoticeMessage != _syncHintMessage) return;
+    _syncHint = null;
+    _syncHintNotice = null;
+    if (message == null || _visibleNoticeMessage != message) return;
     ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
   }
 
@@ -746,6 +767,15 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         if (!identical(_visibleNotice, notice)) return;
         _visibleNotice = null;
         _visibleNoticeMessage = null;
+        if (identical(notice, _syncHintNotice)) {
+          // 問要不要跳的那則自己收起（6 秒到了、按了「跳過去」）：不再問。
+          _syncHint = null;
+          _syncHintAt = null;
+          _syncHintNotice = null;
+        } else if (mounted && _syncHintAt != null) {
+          // 蓋掉它的這則收起了、讀者還沒動：補回問要不要跳的那則。
+          _showSyncHintNotice();
+        }
       }),
     );
   }
