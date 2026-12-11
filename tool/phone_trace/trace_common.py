@@ -24,13 +24,17 @@ class Shown:
 
 class Trace:
     def __init__(self, path):
+        self.path = path
         self.tp = TraceProcessor(trace=path)
         p = self.q(f"select upid, pid from process where name='{PACKAGE}' order by upid desc limit 1")
         if not p:
             raise SystemExit('追蹤裡沒有夜讀的程序')
         self.upid, self.pid = p[0].upid, p[0].pid
         self.main = self.q(f"select utid from thread where tid={self.pid}")[0].utid
-        self.raster = self.q(f"select utid from thread where upid={self.upid} and name='1.raster'")[0].utid
+        raster = self.q(f"select utid from thread where upid={self.upid} and name='1.raster'")
+        if not raster:
+            raise SystemExit(f'{path}：追蹤裡沒有夜讀的繪製執行緒，夜讀要在錄製中冷啟動（scene.sh 錄 v-cold8）後再錄')
+        self.raster = raster[0].utid
         self.t0 = self.q("select start_ts from trace_bounds")[0].start_ts
 
     def q(self, sql):

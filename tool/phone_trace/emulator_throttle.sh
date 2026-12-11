@@ -3,7 +3,8 @@
 # 模擬器的 4 個處理器釘在 cpu 4-7（四個實體核），這四核鎖在最低頻率，同一實體核的另一半
 # （cpu 12-15）各跑一個空轉迴圈分走一半。要 sudo；只在家裡的 Linux 筆電（AMD，amd-pstate）用過。
 #
-# 用法：tool/phone_trace/emulator_throttle.sh on｜off
+# 用法：tool/phone_trace/emulator_throttle.sh on｜off｜check
+# check：限速、120Hz、用顯示卡畫、無障礙服務連著，都對才回 0（emulator_round.sh 每輪先跑）。
 set -e
 state="${TMPDIR:-/tmp}/night-reader-throttle"
 pid=$(pgrep -f qemu-system-x86_64 | head -1)
@@ -34,6 +35,21 @@ elif [ "$1" = off ]; then
   fi
   [ -n "$pid" ] && taskset -a -cp 0-15 "$pid" >/dev/null
   echo 已還原
+elif [ "$1" = check ]; then
+  bad=
+  [ -n "$pid" ] || { echo '模擬器沒在跑'; exit 1; }
+  for c in 4 5 6 7; do
+    [ "$(cat /sys/devices/system/cpu/cpu$c/cpufreq/scaling_max_freq)" = 600000 ] || bad="$bad cpu$c 沒鎖頻率;"
+  done
+  LC_ALL=C taskset -cp "$pid" | grep -q ': 4-7$' || bad="$bad 模擬器沒釘在 cpu4-7;"
+  n=0; [ -f "$state/burn" ] && for b in $(cat "$state/burn"); do kill -0 "$b" 2>/dev/null && n=$((n + 1)); done
+  [ "$n" = 4 ] || bad="$bad 空轉迴圈只剩 $n 個;"
+  adb shell dumpsys display | grep -q 'fps=120' || bad="$bad 螢幕不是 120Hz;"
+  adb shell dumpsys SurfaceFlinger | grep '^GLES' | grep -qiE 'AMD|NVIDIA' || bad="$bad 沒用顯示卡畫;"
+  # 讀者手機常開著無障礙服務（GKD、隨選朗讀），App 會多做畫面描述；agent-device 連著時也一樣。
+  adb shell dumpsys accessibility | grep -q 'Ui Automation\|Bound services:{Service' || bad="$bad 無障礙服務沒連著（先用 agent-device 截一次圖）;"
+  if [ -n "$bad" ]; then echo "限速環境不對：$bad"; exit 1; fi
+  echo 限速環境正常
 else
-  echo '用法：emulator_throttle.sh on｜off'; exit 1
+  echo '用法：emulator_throttle.sh on｜off｜check'; exit 1
 fi

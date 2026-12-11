@@ -37,12 +37,16 @@ class Hitch:
     line: str
     notes: list = field(default_factory=list)
     window: tuple = (0, 0)
-    """原因可能在的那段時間（ns）：前面排隊三幀的主執行緒開始，到晚到這一幀開始。"""
+    """原因可能在的那段時間（ns）：前面排隊三幀的主執行緒開始，到晚到這一幀的主執行緒做完。"""
 
 
 def find(t):
     """回傳 (觸控事件, [Hitch], 換上螢幕幀數, 主執行緒幀數)。"""
     begins = t.begin_frames()
+    if not begins:
+        # 夜讀在沒有系統追蹤時啟動的，整個程序都不會把每一幀交給系統追蹤（logcat 沒有
+        # 「ATrace was enabled at startup」）：主執行緒全是 0，每一處都會被當成繪製造成的。
+        raise SystemExit(f'{t.path}：追蹤裡沒有主執行緒的幀，夜讀要在錄製中冷啟動（scene.sh 錄 v-cold8）後再錄')
     draws = t.draws()
     shown = t.shown()
     inputs = t.q(f"""select s.ts, s.name from slice s join thread_track tt on s.track_id=tt.id

@@ -8,11 +8,12 @@ set -e
 here="$(cd "$(dirname "$0")" && pwd)"
 round="$1"; shift
 want=" $* "
+"$here/emulator_throttle.sh" check
 scene() {
   local name="$1" dur="$2"
   if [ "$want" != "  " ] && [[ "$want" != *" $name "* ]]; then return; fi
   echo "[$(date +%H:%M:%S)] 第 $round 輪 $name"
-  "$here/scene.sh" "$name-$round" "${NR_STEPS:-$here/steps-emulator}/$name.txt" "$dur" 2>&1 | grep -E '^(明顯|輕微)'
+  "$here/scene.sh" "$name-$round" "${NR_STEPS:-$here/steps-emulator}/$name.txt" "$dur" 2>&1 | grep -E '^(明顯|輕微)|追蹤裡沒有'
 }
 move() { adb shell "$1" < /dev/null; sleep "${2:-1.5}"; }
 

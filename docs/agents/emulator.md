@@ -43,7 +43,10 @@
 - **120Hz**：AVD 的 `config.ini` 要 `hw.lcd.vsync=120`，`dumpsys display` 看到 `fps=120` 才對。
 - **資料**：書架放幾本本地書（Project Gutenberg 的中文古典小說 TXT，`adb push` 到 Download 再從「加入本地書籍」多選）與幾本網路書，書源匯入主資料夾 `.local/ai-repair/export_589_sources.json`（使用者手機上的書源）。書架第一本是閱讀器場景要開的書；錄之前先讀它一次讓它排第一。
 - **限速**：`tool/phone_trace/emulator_throttle.sh on`，錄完 `off`。校正：書籍詳情點「目錄」捲到目錄那段，不限速時主執行緒每幀中位數 3.9ms，和使用者手機的 3～4ms 一樣；限速後 7.1ms，約慢一倍。只降頻率不夠（這台最低停在約 1.2GHz，只慢 1.5 倍），所以同一實體核的另一半跑空轉迴圈分走一半。不用 cgroup 的配額：它整段整段停住處理器，會造出 App 本身沒有的卡一下。錄的時候這台電腦不建置、不跑測試。
-- **錄與合併**：`ANDROID_SERIAL`、`NR_PACKAGE=com.inkpage.reader.debug`、`PY`（裝了 perfetto 的 python）、`OUT` 設好，停在書架，`tool/phone_trace/emulator_round.sh 輪次` 跑一輪（場景與座標在 `steps-emulator/`，1080×2424），跑三輪後 `emu_report.py $OUT` 合併：同一刻至少兩輪、對得到主執行緒超過一拍的才算。
+- **無障礙服務開著錄**：讀者手機常開著 GKD、隨選朗讀，App 每幀多做一份給無障礙服務的畫面描述；用 `agent-device` 截過一次圖它就連著，和讀者一樣。
+- **夜讀要在錄製中冷啟動**：沒有系統追蹤時啟動的夜讀，整個程序都不把每一幀交給追蹤（logcat 沒有「ATrace was enabled at startup」），主執行緒全是 0、每一處都像繪製造成的。所以每輪從 `v-cold8` 開始，只重錄幾個場景時也先錄一次 `v-cold8`；`hitches.py` 找不到主執行緒的幀會直接報錯。冷啟動後要等 8 秒再點書：限速時書架進場要那麼久，早點的那一下會被吃掉。
+- **錄與合併**：`ANDROID_SERIAL`、`NR_PACKAGE=com.inkpage.reader.debug`、`PY`（裝了 perfetto 的 python）、`OUT` 設好，停在書架，`tool/phone_trace/emulator_round.sh 輪次` 跑一輪（開頭先 `emulator_throttle.sh check`，限速、120Hz、顯示卡、無障礙服務有一項不對就停）（場景與座標在 `steps-emulator/`，1080×2424），跑三輪後 `emu_report.py $OUT` 合併：同一刻至少兩輪、對得到主執行緒超過一拍的才算。
+- **對到函式**：錄的時候設 `NR_CPU=1`，同時開 Dart CPU 取樣（`cpu_scene.dart` 照步驟檔操作），`cpu_frames.py 追蹤 取樣JSON` 列出每一處卡一下那段時間在跑哪些函式。限速時取樣器自己也搶不到處理器，取樣數只有實際的三分之一左右，看比例不看毫秒；取樣會讓 App 變慢，這樣錄的不拿來算卡幾處。
 - **模擬器的雜訊**：換上螢幕的間隔會在 12～15ms 晃（主執行緒、繪製都閒著），`hitches.py` 會列成輕微，`emu_report.py` 因為對不到主執行緒而濾掉。限速後繪製也變慢（模擬器的繪製在處理器上轉送給電腦的顯示卡），只對得到繪製的不修，留到手機上看。
 - **系統不記 `latched buffer`**：模擬器的系統畫面合成不記這一項，`trace_common.py` 改用待收畫面數（`BufferTX`）每次減少的時刻當收下的時刻。
 
