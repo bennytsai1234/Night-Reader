@@ -1,4 +1,3 @@
-import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
@@ -28,16 +27,15 @@ typedef BookmarkHighlightExportBook = ({
 List<BookmarkHighlightExportItem> bookmarkHighlightExportItems({
   required Iterable<Bookmark> bookmarks,
   required Iterable<Highlight> highlights,
-  required List<BookChapter> toc,
+  required ChapterMatcher toc,
   required bool reversed,
 }) {
   int chapterOf(int chapterIndex, String chapterTitle, bool? tocReversed) =>
-      chapterIndexByTitle(
+      toc.recordedIndex(
         chapterIndex: chapterIndex,
         chapterTitle: chapterTitle,
         countedReversed: tocReversed,
         reversed: reversed,
-        chapters: toc,
       );
   final items = [
     for (final bookmark in bookmarks)

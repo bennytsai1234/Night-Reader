@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/backup/bookmark_highlight_export.dart';
-import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/book/chapter_alignment.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 
@@ -89,11 +89,7 @@ void main() {
   });
 
   test('bookmarks and highlights are lined up with this phone\'s chapters', () {
-    final toc = [
-      BookChapter(url: '/c/0', title: '第一章'),
-      BookChapter(url: '/c/1', title: '第二章'),
-      BookChapter(url: '/c/2', title: '第三章'),
-    ];
+    final toc = ChapterMatcher.fromTitles(['第一章', '第二章', '第三章']);
     final items = bookmarkHighlightExportItems(
       bookmarks: [mark('第三章', '書籤那一句', offset: 5, chapterIndex: 9)],
       highlights: [paint('第一章', '標註的字', offset: 3)],

@@ -31,19 +31,12 @@ int chapterIndexByTitle({
   required bool? countedReversed,
   required bool reversed,
   required List<BookChapter> chapters,
-}) {
-  final flipped =
-      countedReversed != null &&
-      countedReversed != reversed &&
-      chapterIndex >= 0 &&
-      chapterIndex < chapters.length;
-  return alignChapterIndex(
-    oldIndex: flipped ? chapters.length - 1 - chapterIndex : chapterIndex,
-    oldTitle: chapterTitle,
-    oldTotalCount: 0,
-    newChapters: chapters,
-  );
-}
+}) => ChapterMatcher(chapters).recordedIndex(
+  chapterIndex: chapterIndex,
+  chapterTitle: chapterTitle,
+  countedReversed: countedReversed,
+  reversed: reversed,
+);
 
 /// 同 [alignChapterIndex]，另說這一章是不是真的找到（同名、去掉章號的章名
 /// 或章號）；都不是、只照比例估時 `matched` 是 false。書籤與標註換目錄時
@@ -75,24 +68,55 @@ int chapterIndexByTitle({
 /// 估位置照整份 [chapters] 的序號與章數，和舊目錄同一個方向數，反轉目錄時
 /// 也估得準。
 class ChapterMatcher {
-  ChapterMatcher(this.chapters, {bool Function(BookChapter chapter)? among})
-    : _candidates = [
-        for (final (i, chapter) in chapters.indexed)
-          if (among == null || among(chapter)) i,
-      ];
+  ChapterMatcher(
+    List<BookChapter> chapters, {
+    bool Function(BookChapter chapter)? among,
+  }) : _length = chapters.length,
+       _titleAt = ((i) => chapters[i].title),
+       _candidates = [
+         for (final (i, chapter) in chapters.indexed)
+           if (among == null || among(chapter)) i,
+       ];
 
-  final List<BookChapter> chapters;
+  ChapterMatcher.fromTitles(List<String> titles)
+    : _length = titles.length,
+      _titleAt = titles.elementAt,
+      _candidates = List.generate(titles.length, (i) => i, growable: false);
+
+  final int _length;
+  final String Function(int) _titleAt;
+
+  /// 書籤與標註沿用同一份章名索引，包含目錄反轉和同名章的定位。
+  int recordedIndex({
+    required int chapterIndex,
+    required String chapterTitle,
+    required bool? countedReversed,
+    required bool reversed,
+  }) {
+    final flipped =
+        countedReversed != null &&
+        countedReversed != reversed &&
+        chapterIndex >= 0 &&
+        chapterIndex < _length;
+    final index = flipped ? _length - 1 - chapterIndex : chapterIndex;
+    return sameChapter(
+          oldIndex: index,
+          oldTitle: chapterTitle,
+          oldTotalCount: 0,
+        ) ??
+        estimate(oldIndex: index, oldTotalCount: 0);
+  }
 
   /// 可以被認成同一章的序號，由小到大。
   final List<int> _candidates;
 
   late final Set<int> _candidateSet = _candidates.toSet();
-  late final Map<String, List<int>> _byTitle = _group((i) => chapters[i].title);
+  late final Map<String, List<int>> _byTitle = _group(_titleAt);
   late final Map<String, List<int>> _byKey = _group(
-    (i) => _titleKey(chapters[i].title),
+    (i) => _titleKey(_titleAt(i)),
   );
   late final Map<String, List<int>> _byFullKey = _group(
-    (i) => _fullChapterKey(chapters[i].title),
+    (i) => _fullChapterKey(_titleAt(i)),
   );
   late final Map<int, List<int>> _byNumber = _group(_numberAt);
   final Map<int, int?> _numbers = {};
@@ -109,19 +133,19 @@ class ChapterMatcher {
 
   int? _numberAt(int index) => _numbers.containsKey(index)
       ? _numbers[index]
-      : _numbers[index] = _extractChapterNumber(chapters[index].title);
+      : _numbers[index] = _extractChapterNumber(_titleAt(index));
 
   String _pureAt(int index) =>
-      _pureNames[index] ??= _pureChapterName(chapters[index].title);
+      _pureNames[index] ??= _pureChapterName(_titleAt(index));
 
   /// 照章數比例估的位置。
   int estimate({required int oldIndex, required int oldTotalCount}) {
-    if (chapters.isEmpty) return oldIndex;
+    if (_length == 0) return oldIndex;
     var estimated = oldIndex;
     if (oldTotalCount > 0) {
-      estimated = (oldIndex * chapters.length / oldTotalCount).round();
+      estimated = (oldIndex * _length / oldTotalCount).round();
     }
-    return estimated.clamp(0, chapters.length - 1);
+    return estimated.clamp(0, _length - 1);
   }
 
   /// 舊目錄第 [oldIndex] 章（章名 [oldTitle]）在這份目錄裡的同一章，沒有
@@ -143,7 +167,7 @@ class ChapterMatcher {
     bool approximate = true,
   }) {
     if (_candidates.isEmpty) return null;
-    final newSize = chapters.length;
+    final newSize = _length;
     var estimatedIndex = oldIndex;
     if (oldTotalCount > 0) {
       estimatedIndex = (oldIndex * newSize / oldTotalCount).round();
