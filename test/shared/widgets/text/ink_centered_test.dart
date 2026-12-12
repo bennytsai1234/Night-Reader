@@ -39,7 +39,7 @@ void main() {
     );
     final baseline = paragraph.computeDistanceToActualBaseline(
       TextBaseline.alphabetic,
-    )!;
+    );
     final line = paragraph
         .getBoxesForSelection(
           const TextSelection(baseOffset: 0, extentOffset: 1),
