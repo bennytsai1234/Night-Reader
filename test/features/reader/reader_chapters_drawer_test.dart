@@ -456,6 +456,18 @@ void main() {
       expect(drawer.tapped, [31]);
     });
 
+    testWidgets('搜尋框按鍵盤完成鍵：框收起、搜尋留著、結果直接露出', (tester) async {
+      await pump(tester);
+      await tester.tap(find.byTooltip('搜尋目錄'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '風起');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      expect(find.text('搜尋目錄'), findsNothing);
+      expect(find.text('2/40 章'), findsOneWidget);
+    });
+
     testWidgets('搜尋字清空回到整份目錄；重新打開面板時搜尋也清掉', (tester) async {
       final drawer = await pump(tester);
       await search(tester, '風起');

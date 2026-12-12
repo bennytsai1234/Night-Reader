@@ -25,6 +25,7 @@ import 'package:night_reader/features/search/widgets/search_suggestion_view.dart
 import 'package:night_reader/features/search/widgets/search_result_item.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -780,6 +781,33 @@ void main() {
 
     expect(find.textContaining('個書源搜尋失敗'), findsNothing);
     expect(find.text('找不到相關書籍'), findsOneWidget);
+  });
+
+  testWidgets('搜尋框沒有字時「搜尋」灰著，有字才能按', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: const SearchPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    VoidCallback? searchTap() => tester
+        .widget<GlassCapsule>(find.widgetWithText(GlassCapsule, '搜尋'))
+        .onTap;
+    expect(searchTap(), isNull);
+
+    await tester.enterText(find.byType(TextField), '   ');
+    await tester.pump();
+    expect(searchTap(), isNull);
+
+    await tester.enterText(find.byType(TextField), '斗破');
+    await tester.pump();
+    expect(searchTap(), isNotNull);
+
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+    expect(searchTap(), isNull);
   });
 
   testWidgets('typing suggests matching history in either script', (

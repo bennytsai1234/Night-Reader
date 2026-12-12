@@ -34,21 +34,24 @@ class _AiFindAvoidPageState extends State<AiFindAvoidPage> {
     final typed = await showStatefulAppAlert<String>(
       context: context,
       fieldTexts: [if (index != null) _items[index] else ''],
-      builder: (dialogContext, _, fields) => AppAlert<bool>(
-        title: index == null ? '新增不想看的' : '修改',
-        content: AlertTextField(
-          controller: fields.single,
-          autofocus: true,
-          hintText: '例如：女頻、後宮',
-        ),
-        actions: const [
-          AppAlertAction(label: '取消', value: false),
-          AppAlertAction(label: '確定', value: true, isDefault: true),
-        ],
-        onAction: (confirmed) => confirmed
-            ? Navigator.of(dialogContext).pop(fields.single.text)
-            : Navigator.of(dialogContext).pop(),
-      ),
+      builder: (dialogContext, _, fields) {
+        void submit() => Navigator.of(dialogContext).pop(fields.single.text);
+        return AppAlert<bool>(
+          title: index == null ? '新增不想看的' : '修改',
+          content: AlertTextField(
+            controller: fields.single,
+            autofocus: true,
+            hintText: '例如：女頻、後宮',
+            onSubmitted: (_) => submit(),
+          ),
+          actions: const [
+            AppAlertAction(label: '取消', value: false),
+            AppAlertAction(label: '確定', value: true, isDefault: true),
+          ],
+          onAction: (confirmed) =>
+              confirmed ? submit() : Navigator.of(dialogContext).pop(),
+        );
+      },
     );
     if (typed == null || !mounted) return;
     final others = [

@@ -74,8 +74,12 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel('新增分組').first);
     await tester.pumpAndSettle();
+    // 空的完成鍵照「確定」：提示、框留著。
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('請輸入分組名稱'), findsOneWidget);
     await tester.enterText(find.byType(TextField), '🔥 精選');
-    await tester.tap(find.text('確定'));
+    await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
 
     expect(find.text('加入「🔥 精選」'), findsOneWidget);

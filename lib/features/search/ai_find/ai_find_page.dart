@@ -323,35 +323,37 @@ class _AiFindPageState extends State<AiFindPage> {
     final typed = await showStatefulAppAlert<int>(
       context: context,
       fieldTexts: ['$_count'],
-      builder: (dialogContext, setDialogState, fields) => AppAlert<bool>(
-        title: '要找幾本',
-        content: AlertTextField(
-          controller: fields.single,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          errorText: error,
-          onChanged: (_) {
-            if (error != null) setDialogState(() => error = null);
-          },
-        ),
-        actions: const [
-          AppAlertAction(label: '取消', value: false),
-          AppAlertAction(label: '確定', value: true, isDefault: true),
-        ],
-        onAction: (confirmed) {
-          if (!confirmed) {
-            Navigator.of(dialogContext).pop();
-            return;
-          }
+      builder: (dialogContext, setDialogState, fields) {
+        void confirm() {
           final count = int.tryParse(fields.single.text.trim());
           if (count == null || count < 1 || count > aiFindMaxCount) {
             setDialogState(() => error = '請輸入 1 到 $aiFindMaxCount');
             return;
           }
           Navigator.of(dialogContext).pop(count);
-        },
-      ),
+        }
+
+        return AppAlert<bool>(
+          title: '要找幾本',
+          content: AlertTextField(
+            controller: fields.single,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            errorText: error,
+            onChanged: (_) {
+              if (error != null) setDialogState(() => error = null);
+            },
+            onSubmitted: (_) => confirm(),
+          ),
+          actions: const [
+            AppAlertAction(label: '取消', value: false),
+            AppAlertAction(label: '確定', value: true, isDefault: true),
+          ],
+          onAction: (confirmed) =>
+              confirmed ? confirm() : Navigator.of(dialogContext).pop(),
+        );
+      },
     );
     if (typed != null && mounted) setState(() => _count = typed);
   }

@@ -526,4 +526,34 @@ void main() {
     expect(find.text('自訂標籤'), findsNothing);
     expect(find.text('分類'), findsOneWidget);
   });
+
+  testWidgets('編輯資訊：書名清空時「儲存」灰著，填回去就能按', (tester) async {
+    await pumpDetail(tester, bookWith());
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('編輯資訊'));
+    await tester.pumpAndSettle();
+
+    VoidCallback? savePressed() => tester
+        .widget<GlassTextButton>(find.widgetWithText(GlassTextButton, '儲存'))
+        .onPressed;
+    expect(savePressed(), isNotNull);
+
+    final nameField = find.byType(TextField).first;
+    await tester.enterText(nameField, '');
+    await tester.pump();
+    expect(savePressed(), isNull);
+
+    // 只有空白也算沒填。
+    await tester.enterText(nameField, '  ');
+    await tester.pump();
+    expect(savePressed(), isNull);
+
+    await tester.enterText(nameField, '新書名');
+    await tester.pump();
+    expect(savePressed(), isNotNull);
+  });
 }

@@ -404,8 +404,9 @@ class _SearchViewState extends State<SearchView> {
     super.dispose();
   }
 
+  /// 沒有字（或只有空白）不搜：「搜尋」鈕這時是灰的，鍵盤的搜尋鍵也不送出。
   void _onSearch(String value) {
-    if (value.isNotEmpty) {
+    if (value.trim().isNotEmpty) {
       FocusScope.of(context, createDependency: false).unfocus();
       context.read<SearchProvider>().search(value);
     }

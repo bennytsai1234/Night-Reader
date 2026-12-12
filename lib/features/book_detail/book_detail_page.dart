@@ -39,6 +39,7 @@ import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/book/toc_search_dialog.dart';
 import 'package:night_reader/shared/widgets/text/clause_text.dart';
+import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
@@ -1100,33 +1101,8 @@ class _BookDetailPageState extends State<BookDetailPage>
         '${provider.book.chapterIndex + 1}',
         '${provider.totalChapterCount}',
       ],
-      builder: (ctx, setDialogState, fields) => AppAlert<bool>(
-        title: '指定下載範圍',
-        // 錯誤寫在對話框裡；頁面的 SnackBar 會被對話框的遮罩蓋住。
-        message: errorMessage,
-        content: AlertGroupedCard(
-          rows: [
-            GroupedTextFieldRow(
-              label: '從第幾集',
-              controller: fields[0],
-              keyboardType: TextInputType.number,
-            ),
-            GroupedTextFieldRow(
-              label: '到第幾集',
-              controller: fields[1],
-              keyboardType: TextInputType.number,
-            ),
-          ],
-        ),
-        actions: const [
-          AppAlertAction(label: '取消', value: false),
-          AppAlertAction(label: '加入佇列', value: true, isDefault: true),
-        ],
-        onAction: (confirmed) {
-          if (!confirmed) {
-            Navigator.pop(ctx);
-            return;
-          }
+      builder: (ctx, setDialogState, fields) {
+        void confirm() {
           final startValue = int.tryParse(fields[0].text.trim());
           final endValue = int.tryParse(fields[1].text.trim());
           if (startValue == null ||
@@ -1141,8 +1117,37 @@ class _BookDetailPageState extends State<BookDetailPage>
             context,
             provider.queueDownloadRange(startValue - 1, endValue - 1),
           );
-        },
-      ),
+        }
+
+        return AppAlert<bool>(
+          title: '指定下載範圍',
+          // 錯誤寫在對話框裡；頁面的 SnackBar 會被對話框的遮罩蓋住。
+          message: errorMessage,
+          // 第一格的完成鍵跳到下一格，最後一格的完成鍵就是「加入佇列」。
+          content: AlertGroupedCard(
+            rows: [
+              GroupedTextFieldRow(
+                label: '從第幾集',
+                controller: fields[0],
+                keyboardType: TextInputType.number,
+                textInputAction: TextInputAction.next,
+              ),
+              GroupedTextFieldRow(
+                label: '到第幾集',
+                controller: fields[1],
+                keyboardType: TextInputType.number,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => confirm(),
+              ),
+            ],
+          ),
+          actions: const [
+            AppAlertAction(label: '取消', value: false),
+            AppAlertAction(label: '加入佇列', value: true, isDefault: true),
+          ],
+          onAction: (confirmed) => confirmed ? confirm() : Navigator.pop(ctx),
+        );
+      },
     );
   }
 
@@ -1477,10 +1482,14 @@ class _BookDetailPageState extends State<BookDetailPage>
                 child: AppBottomSheet(
                   title: '編輯書籍資訊',
                   showDragHandle: false,
-                  trailing: GlassTextButton(
-                    label: saving ? '儲存中…' : '儲存',
-                    emphasized: true,
-                    onPressed: saving ? null : save,
+                  // 書名沒有字時存不了，按鈕先灰著。
+                  trailing: FilledTextBuilder(
+                    controller: n,
+                    builder: (context, filled) => GlassTextButton(
+                      label: saving ? '儲存中…' : '儲存',
+                      emphasized: true,
+                      onPressed: saving || !filled ? null : save,
+                    ),
                   ),
                   children: [
                     GroupedSection(

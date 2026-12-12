@@ -592,6 +592,7 @@ class AlertTextField extends StatelessWidget {
     this.hintText,
     this.errorText,
     this.onChanged,
+    this.onSubmitted,
     this.autofocus = false,
     this.maxLines = 1,
     this.keyboardType,
@@ -602,6 +603,10 @@ class AlertTextField extends StatelessWidget {
   final String? hintText;
   final String? errorText;
   final ValueChanged<String>? onChanged;
+
+  /// 單行框按鍵盤的完成鍵：等於按提示框的預設按鈕，各呼叫處把那顆按鈕的
+  /// 做法傳進來。多行框（[maxLines] 不是 1）完成鍵是換行，不傳。
+  final ValueChanged<String>? onSubmitted;
   final bool autofocus;
   final int maxLines;
   final TextInputType? keyboardType;
@@ -622,6 +627,7 @@ class AlertTextField extends StatelessWidget {
       keyboardType: keyboardType,
       inputFormatters: inputFormatters,
       onChanged: onChanged,
+      onSubmitted: onSubmitted,
       style: AppTextStyles.bodyBase.copyWith(
         height: 1.3,
         color: scheme.onSurface,

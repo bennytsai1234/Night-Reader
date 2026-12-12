@@ -230,35 +230,37 @@ Future<String?> _askGroupName(
   return showStatefulAppAlert<String>(
     context: context,
     fieldTexts: [initial ?? ''],
-    builder: (dialogContext, setDialogState, fields) => AppAlert<bool>(
-      title: title,
-      onAction: (confirmed) {
-        if (!confirmed) {
-          Navigator.pop(dialogContext);
-          return;
-        }
+    builder: (dialogContext, setDialogState, fields) {
+      void confirm() {
         final name = fields.single.text.trim();
         if (name.isEmpty) {
           setDialogState(() => inputError = '請輸入分組名稱');
           return;
         }
         Navigator.pop(dialogContext, name);
-      },
-      content: AlertTextField(
-        controller: fields.single,
-        autofocus: true,
-        errorText: inputError,
-        onChanged: (_) {
-          if (inputError != null) {
-            setDialogState(() => inputError = null);
-          }
-        },
-      ),
-      actions: const [
-        AppAlertAction(label: '取消', value: false),
-        AppAlertAction(label: '確定', value: true, isDefault: true),
-      ],
-    ),
+      }
+
+      return AppAlert<bool>(
+        title: title,
+        onAction: (confirmed) =>
+            confirmed ? confirm() : Navigator.pop(dialogContext),
+        content: AlertTextField(
+          controller: fields.single,
+          autofocus: true,
+          errorText: inputError,
+          onChanged: (_) {
+            if (inputError != null) {
+              setDialogState(() => inputError = null);
+            }
+          },
+          onSubmitted: (_) => confirm(),
+        ),
+        actions: const [
+          AppAlertAction(label: '取消', value: false),
+          AppAlertAction(label: '確定', value: true, isDefault: true),
+        ],
+      );
+    },
   );
 }
 

@@ -377,6 +377,29 @@ void main() {
     expect(await bookDao.getInBookshelf(), hasLength(2));
   });
 
+  testWidgets('分組名按鍵盤完成鍵就是按「確定」；空的照樣提示、框留著', (tester) async {
+    await setUpShelf([book('甲')]);
+    await pumpShelf(tester);
+
+    await openGroupsMenu(tester);
+    await tester.tap(find.text('管理分組'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('新增分組'));
+    await tester.pumpAndSettle();
+
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('請輸入分組名稱'), findsOneWidget);
+    expect(provider.groups, isEmpty);
+
+    await tester.enterText(find.byType(TextField).last, '武俠');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('請輸入分組名稱'), findsNothing);
+    expect(find.text('確定'), findsNothing);
+    expect(provider.groups.map((group) => group.groupName), ['武俠']);
+  });
+
   testWidgets('長按書加入分組：勾了按完成才寫進資料庫', (tester) async {
     await setUpShelf([book('甲'), book('乙')]);
     await groupDao.upsert(BookGroup(groupId: 1, groupName: '武俠'));

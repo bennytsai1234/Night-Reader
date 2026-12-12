@@ -9,6 +9,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import '../search_provider.dart';
 
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
+import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 
 /// SearchAppBar - 搜尋頁面頂部欄
@@ -178,18 +179,20 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
               ),
             ),
             const SizedBox(width: AppSpacing.sm),
-            GlassCapsule(
-              label: unfinished ? '結束' : '搜尋',
-              icon: unfinished ? Icons.stop_rounded : Icons.search_rounded,
-              foregroundColor: unfinished ? scheme.error : null,
-              tooltip: unfinished ? '結束搜尋' : '搜尋',
-              onTap: () {
-                if (unfinished) {
-                  provider.stopSearch();
-                } else {
-                  onSearch(controller.text);
-                }
-              },
+            // 搜尋框沒有字時「搜尋」灰著；搜尋中的「結束」不看框裡的字。
+            FilledTextBuilder(
+              controller: controller,
+              builder: (context, filled) => GlassCapsule(
+                label: unfinished ? '結束' : '搜尋',
+                icon: unfinished ? Icons.stop_rounded : Icons.search_rounded,
+                foregroundColor: unfinished ? scheme.error : null,
+                tooltip: unfinished ? '結束搜尋' : '搜尋',
+                onTap: unfinished
+                    ? provider.stopSearch
+                    : filled
+                    ? () => onSearch(controller.text)
+                    : null,
+              ),
             ),
           ],
         ),

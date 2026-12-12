@@ -76,6 +76,39 @@ void main() {
     expect(find.text('無法復原'), findsOneWidget);
   });
 
+  testWidgets('單行輸入框按鍵盤完成鍵就是送出；多行框的完成鍵是換行', (tester) async {
+    final submitted = <String>[];
+    await _open(
+      tester,
+      (context) => showStatefulAppAlert<void>(
+        context: context,
+        fieldTexts: const ['', ''],
+        builder: (context, _, fields) => AppAlert<bool>(
+          title: '輸入',
+          content: Column(
+            children: [
+              AlertTextField(
+                controller: fields[0],
+                onSubmitted: (text) => submitted.add('單行:$text'),
+              ),
+              AlertTextField(controller: fields[1], maxLines: 5),
+            ],
+          ),
+          actions: const [AppAlertAction(label: '確定', value: true)],
+        ),
+      ),
+    );
+
+    await tester.enterText(find.byType(TextField).first, '甲');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump();
+    expect(submitted, ['單行:甲']);
+
+    final multi = tester.widget<TextField>(find.byType(TextField).last);
+    expect(multi.onSubmitted, isNull);
+    expect(multi.maxLines, 5);
+  });
+
   testWidgets('不是無法復原的提示不畫那一行', (tester) async {
     await _open(
       tester,
