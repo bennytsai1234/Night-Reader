@@ -86,11 +86,11 @@ Future<List<SearchBook>> _loader(
   () => _answer(source),
 );
 
-/// 搜到的書存進搜尋快取（`SearchModel.persist`）：App 裡寫庫在另一個 isolate，
-/// 搜尋流程不等寫庫的結果。測試的假時間不等真實時間，若照樣等，每個書源回來
-/// 的那一幀就跟著寫庫的真實快慢（CI 上忽快忽慢）挪動，最後一批結果有時剛好
-/// 和搜尋結束落在同一幀，那一幀多排版近 100 個。這裡照樣把批次送去寫（主執行緒
-/// 送出的成本照算），但不等它回來。
+/// 搜到的書存進搜尋快取（`SearchModel.persist`）：App 等寫庫回來才把這批結果
+/// 交給頁面，寫庫在另一個 isolate、走真實時間。測試的書源回應走假時間，若照樣
+/// 等，每批結果到頁面的那一幀就跟著跑測試那台機器的寫庫快慢（CI 上忽快忽慢）
+/// 挪動，最後一批有時剛好和搜尋結束落在同一幀，那一幀多排版近 100 個。這裡照樣
+/// 把批次送去寫（主執行緒送出的成本照算），但不等它回來，讓結果到達只跟假時間走。
 class _UnawaitedWriteSearchBookDao extends SearchBookDao {
   _UnawaitedWriteSearchBookDao(super.db);
 
