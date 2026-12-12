@@ -1,9 +1,43 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
 import 'package:night_reader/core/models/source/explore_kind.dart';
+
+/// 共用 Legado 分類換列的寬度與斷列規則。既有流程用膠囊實際排版寬度，
+/// 懶建流程用同一文字樣式量出的自然寬度。
+abstract final class LegadoExploreKindFlowMetrics {
+  static double baseWidth({
+    required FlexChildStyle style,
+    required double maxWidth,
+    required double horizontalSpacing,
+    required double? naturalWidth,
+    required double? minimumWidth,
+  }) {
+    final basisPercent = style.layoutFlexBasisPercent;
+    if (basisPercent >= 0) {
+      final normalizedBasis = basisPercent.clamp(0, 1).toDouble();
+      final compensatedGap = horizontalSpacing * (1 - normalizedBasis);
+      final basisWidth = (maxWidth * normalizedBasis - compensatedGap)
+          .clamp(0, maxWidth)
+          .toDouble();
+      return math.max(basisWidth, minimumWidth ?? 0);
+    }
+    return math.max(
+      (naturalWidth ?? 0).clamp(0, maxWidth).toDouble(),
+      minimumWidth ?? 0,
+    );
+  }
+
+  static bool wrapsBefore({
+    required bool rowIsEmpty,
+    required double nextWidth,
+    required double maxWidth,
+    required FlexChildStyle style,
+  }) => !rowIsEmpty && (style.layoutWrapBefore || nextWidth > maxWidth);
+}
 
 /// A Flutter-side flexbox approximation for Legado discover categories.
 ///
@@ -89,7 +123,7 @@ class _RenderLegadoExploreKindFlow extends RenderBox
 
   List<FlexChildStyle> get styles => _styles;
   set styles(List<FlexChildStyle> value) {
-    if (_styles == value) {
+    if (listEquals(_styles, value)) {
       return;
     }
     _styles = value;
@@ -98,7 +132,7 @@ class _RenderLegadoExploreKindFlow extends RenderBox
 
   List<double?> get minimumWidths => _minimumWidths;
   set minimumWidths(List<double?> value) {
-    if (_minimumWidths == value) {
+    if (listEquals(_minimumWidths, value)) {
       return;
     }
     _minimumWidths = value;
@@ -185,11 +219,12 @@ class _RenderLegadoExploreKindFlow extends RenderBox
           (currentRow.isEmpty ? 0 : horizontalSpacing) +
           baseWidth;
 
-      if (style.layoutWrapBefore && currentRow.isNotEmpty) {
-        rows.add(currentRow);
-        currentRow = <_FlexItemLayout>[];
-        currentRowWidth = 0;
-      } else if (currentRow.isNotEmpty && nextWidth > maxWidth) {
+      if (LegadoExploreKindFlowMetrics.wrapsBefore(
+        rowIsEmpty: currentRow.isEmpty,
+        nextWidth: nextWidth,
+        maxWidth: maxWidth,
+        style: style,
+      )) {
         rows.add(currentRow);
         currentRow = <_FlexItemLayout>[];
         currentRowWidth = 0;
@@ -223,20 +258,21 @@ class _RenderLegadoExploreKindFlow extends RenderBox
     double maxWidth,
     double? minimumWidth,
   ) {
-    final basisPercent = style.layoutFlexBasisPercent;
-    if (basisPercent >= 0) {
-      final normalizedBasis = basisPercent.clamp(0, 1).toDouble();
-      final compensatedGap = horizontalSpacing * (1 - normalizedBasis);
-      final basisWidth = (maxWidth * normalizedBasis - compensatedGap)
-          .clamp(0, maxWidth)
-          .toDouble();
-      return math.max(basisWidth, minimumWidth ?? 0);
-    }
-
-    child.layout(BoxConstraints(maxWidth: maxWidth), parentUsesSize: true);
-    return math.max(
-      child.size.width.clamp(0, maxWidth).toDouble(),
-      minimumWidth ?? 0,
+    final naturalWidth = style.layoutFlexBasisPercent >= 0
+        ? null
+        : () {
+            child.layout(
+              BoxConstraints(maxWidth: maxWidth),
+              parentUsesSize: true,
+            );
+            return child.size.width;
+          }();
+    return LegadoExploreKindFlowMetrics.baseWidth(
+      style: style,
+      maxWidth: maxWidth,
+      horizontalSpacing: horizontalSpacing,
+      naturalWidth: naturalWidth,
+      minimumWidth: minimumWidth,
     );
   }
 
@@ -284,10 +320,14 @@ class _RenderLegadoExploreKindFlow extends RenderBox
           item.style.layoutFlexBasisPercent >= 0 ||
           item.style.layoutFlexGrow > 0 ||
           remainingWidth < 0;
-      final childConstraints = shouldConstrainWidth
-          ? BoxConstraints.tightFor(width: item.allocatedWidth)
-          : BoxConstraints(maxWidth: item.allocatedWidth);
-      item.child.layout(childConstraints, parentUsesSize: true);
+      // 自然寬的按鈕在決定換列時已照實際大小排好，只有分到不同
+      // 寬度或要求固定寬度的按鈕才需要重新排版。
+      if (shouldConstrainWidth) {
+        item.child.layout(
+          BoxConstraints.tightFor(width: item.allocatedWidth),
+          parentUsesSize: true,
+        );
+      }
       item.actualWidth = shouldConstrainWidth
           ? item.allocatedWidth
           : item.child.size.width;

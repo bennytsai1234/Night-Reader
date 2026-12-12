@@ -72,17 +72,17 @@
   },
   "explore categories and books": {
     "點「最新」進書單": {"rebuilt": 472, "painted": 730, "laidOut": 320},
-    "「最新」書單點書進詳情": {"rebuilt": 373, "painted": 718, "laidOut": 319},
-    "詳情返回「最新」書單": {"rebuilt": 40, "painted": 57, "laidOut": 11},
-    "「最新」書單返回發現": {"rebuilt": 36, "painted": 72, "laidOut": 12},
+    "「最新」書單點書進詳情": {"rebuilt": 245, "painted": 623, "laidOut": 220},
+    "詳情返回「最新」書單": {"rebuilt": 39, "painted": 55, "laidOut": 11},
+    "「最新」書單返回發現": {"rebuilt": 34, "painted": 70, "laidOut": 26},
     "點「熱門」進書單": {"rebuilt": 472, "painted": 730, "laidOut": 320},
-    "「熱門」書單點書進詳情": {"rebuilt": 373, "painted": 718, "laidOut": 319},
-    "詳情返回「熱門」書單": {"rebuilt": 40, "painted": 57, "laidOut": 11},
-    "「熱門」書單返回發現": {"rebuilt": 36, "painted": 72, "laidOut": 12},
+    "「熱門」書單點書進詳情": {"rebuilt": 259, "painted": 718, "laidOut": 229},
+    "詳情返回「熱門」書單": {"rebuilt": 39, "painted": 55, "laidOut": 11},
+    "「熱門」書單返回發現": {"rebuilt": 34, "painted": 70, "laidOut": 26},
     "點「完本」進書單": {"rebuilt": 472, "painted": 730, "laidOut": 320},
-    "「完本」書單點書進詳情": {"rebuilt": 373, "painted": 718, "laidOut": 319},
-    "詳情返回「完本」書單": {"rebuilt": 40, "painted": 57, "laidOut": 11},
-    "「完本」書單返回發現": {"rebuilt": 36, "painted": 72, "laidOut": 12}
+    "「完本」書單點書進詳情": {"rebuilt": 259, "painted": 718, "laidOut": 229},
+    "詳情返回「完本」書單": {"rebuilt": 39, "painted": 55, "laidOut": 11},
+    "「完本」書單返回發現": {"rebuilt": 34, "painted": 70, "laidOut": 26}
   },
   "jumping to a chapter until its text shows": {
     "跳到第 20 章": {"rebuilt": 28, "painted": 53, "laidOut": 84},
@@ -329,5 +329,9 @@
     "第二輪 發現→書架（第 2 次）": {"rebuilt": 39, "painted": 140, "laidOut": 19},
     "我的→發現後立刻→書架": {"rebuilt": 39, "painted": 140, "laidOut": 19},
     "拖著膠囊 書架→發現→我的": {"rebuilt": 23, "painted": 140, "laidOut": 15}
+  },
+  "書源在畫面下方時點開 23 個分類": {
+    "暖機": {"rebuilt": 99, "painted": 342, "laidOut": 188},
+    "首次展開分類與置頂": {"rebuilt": 99, "painted": 342, "laidOut": 188}
   }
 }
