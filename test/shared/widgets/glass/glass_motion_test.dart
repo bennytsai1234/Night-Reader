@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -283,9 +282,7 @@ void main() {
     expect(tester.getRect(find.text('項目')), label);
   });
 
-  testWidgets('the glass menu shadow follows the revealed frame', (
-    tester,
-  ) async {
+  testWidgets('the glass menu is drawn without a shadow', (tester) async {
     await tester.pumpWidget(
       app(
         Builder(
@@ -304,26 +301,38 @@ void main() {
       ),
     );
     await tester.tap(find.text('開'));
+    await tester.pump(AppMotion.menu ~/ 2);
+    expect(shadowedBoxes(tester), isEmpty, reason: '展開中');
     await tester.pumpAndSettle();
-
-    // 展開完：漫射陰影（下移 6）與貼邊陰影（下移 1）都畫在選單外框外，
-    // 沒有被展開的裁切切掉。
-    final shadowed = find
-        .ancestor(of: find.text('項目'), matching: find.byType(CustomPaint))
-        .evaluate()
-        .map((e) => e.renderObject! as RenderCustomPaint)
-        .firstWhere((r) => r.painter != null);
-    final frame = RRect.fromRectAndRadius(
-      Offset.zero & shadowed.size,
-      AppRadius.cardXl.topLeft,
-    );
+    expect(shadowedBoxes(tester), isEmpty, reason: '展開完');
     expect(
-      shadowed,
-      paints
-        ..rrect(rrect: frame.shift(const Offset(0, 6)))
-        ..rrect(rrect: frame.shift(const Offset(0, 1))),
+      find.ancestor(of: find.text('項目'), matching: find.byType(CustomPaint)),
+      findsWidgets,
     );
   });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('glass surfaces draw no shadow in ${brightness.name}', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.kraft, brightness),
+          home: const Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                GlassSurface(child: SizedBox(width: 80, height: 40)),
+                GlassIconButton(icon: Icons.add, onPressed: null),
+                GlassTextButton(label: '完成', onPressed: null),
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(shadowedBoxes(tester), isEmpty);
+    });
+  }
 
   testWidgets('rows the reveal has not reached stay hidden from a screen '
       'reader', (tester) async {

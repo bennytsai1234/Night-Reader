@@ -17,7 +17,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
     required this.sectionText,
     required this.pressedHighlight,
     required this.glassTint,
-    required this.glassShadow,
     required this.selectionLens,
     required this.popupSurface,
     required this.popupSeparator,
@@ -46,9 +45,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
 
   /// 玻璃材質的紙／墨色調（已含透明度）。
   final Color glassTint;
-
-  /// 浮動玻璃元件的漫射陰影。
-  final Color glassShadow;
 
   /// 分頁列的選取膠囊。
   final Color selectionLens;
@@ -87,6 +83,7 @@ class AppChrome extends ThemeExtension<AppChrome> {
     required Color textSecondary,
     required Color border,
     required Color inversePrimary,
+    Color? selectedPill,
     GlassStrength glassStrength = GlassStrength.unspecified,
   }) {
     final isLight = brightness == Brightness.light;
@@ -115,13 +112,12 @@ class AppChrome extends ThemeExtension<AppChrome> {
       sectionText: textSecondary,
       pressedHighlight: textPrimary.withValues(alpha: isLight ? 0.06 : 0.08),
       glassTint: bar.withValues(alpha: glassStrength.opacity(dark: !isLight)),
-      glassShadow: isLight
-          ? textPrimary.withValues(alpha: 0.1)
-          : const Color(0x59000000),
-      selectionLens: Color.alphaBlend(
-        primary.withValues(alpha: isLight ? 0.12 : 0.18),
-        surface.withValues(alpha: 0.6),
-      ),
+      selectionLens:
+          selectedPill ??
+          Color.alphaBlend(
+            primary.withValues(alpha: isLight ? 0.12 : 0.18),
+            surface.withValues(alpha: 0.6),
+          ),
       popupSurface: popupSurface,
       popupSeparator: popupBorder.withValues(alpha: separatorAlpha),
       barrier: barrier,
@@ -146,6 +142,15 @@ class AppChrome extends ThemeExtension<AppChrome> {
   /// （[GlassStrength.overBlur]）。
   Color popupTint(double blurred) =>
       popupSurface.withValues(alpha: glassStrength.overBlur(blurred));
+
+  /// 被拿起來的東西（長按預覽、拖曳排序中的列）底下的陰影色。玻璃不畫陰影，
+  /// 這兩處的陰影是「拿起來了」的回饋，不屬於玻璃。
+  static Color liftShadowOf(BuildContext context) {
+    final theme = Theme.of(context);
+    return theme.brightness == Brightness.light
+        ? theme.colorScheme.onSurface.withValues(alpha: 0.1)
+        : const Color(0x59000000);
+  }
 
   /// 讀取目前主題的衍生色；主題沒有掛擴充時依 [ColorScheme] 推導。
   static AppChrome of(BuildContext context) {
@@ -174,7 +179,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
     Color? sectionText,
     Color? pressedHighlight,
     Color? glassTint,
-    Color? glassShadow,
     Color? selectionLens,
     Color? popupSurface,
     Color? popupSeparator,
@@ -192,7 +196,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
       sectionText: sectionText ?? this.sectionText,
       pressedHighlight: pressedHighlight ?? this.pressedHighlight,
       glassTint: glassTint ?? this.glassTint,
-      glassShadow: glassShadow ?? this.glassShadow,
       selectionLens: selectionLens ?? this.selectionLens,
       popupSurface: popupSurface ?? this.popupSurface,
       popupSeparator: popupSeparator ?? this.popupSeparator,
@@ -217,7 +220,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
       other.sectionText == sectionText &&
       other.pressedHighlight == pressedHighlight &&
       other.glassTint == glassTint &&
-      other.glassShadow == glassShadow &&
       other.selectionLens == selectionLens &&
       other.popupSurface == popupSurface &&
       other.popupSeparator == popupSeparator &&
@@ -236,7 +238,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
     sectionText,
     pressedHighlight,
     glassTint,
-    glassShadow,
     selectionLens,
     popupSurface,
     popupSeparator,
@@ -266,7 +267,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
         t,
       )!,
       glassTint: Color.lerp(glassTint, other.glassTint, t)!,
-      glassShadow: Color.lerp(glassShadow, other.glassShadow, t)!,
       selectionLens: Color.lerp(selectionLens, other.selectionLens, t)!,
       popupSurface: Color.lerp(popupSurface, other.popupSurface, t)!,
       popupSeparator: Color.lerp(popupSeparator, other.popupSeparator, t)!,

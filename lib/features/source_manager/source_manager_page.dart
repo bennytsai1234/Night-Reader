@@ -814,7 +814,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
                               decoration: BoxDecoration(
                                 boxShadow: [
                                   BoxShadow(
-                                    color: chrome.glassShadow,
+                                    color: AppChrome.liftShadowOf(context),
                                     blurRadius: 16,
                                     offset: const Offset(0, 4),
                                   ),

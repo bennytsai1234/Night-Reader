@@ -53,11 +53,19 @@ class ReaderMenuStyle {
           .toSheetTheme(base, cards: true);
 
   factory ReaderMenuStyle.fromPalette(StylePalette palette) {
-    final background = palette.readerMenu.withValues(alpha: 0.96);
-    final foreground = palette.text;
+    // 牛皮、紙墨淺色用共用的定色：選單底、面板卡片、字、次要文字與分隔線
+    // 都取 [FixedMenuColors]，不照紙推算；次要文字與分隔線仍照 App 的規則
+    // 對著這一組的卡片調。
+    final fixed = palette.fixedMenu;
+    final menu = palette.readerMenu;
+    final background = menu.withValues(alpha: 0.96);
+    final foreground = fixed?.text ?? palette.text;
+    final surface = fixed?.card ?? palette.surface;
     // 面板裡的卡片照分層：淺色的面板比紙暗，卡片往紙的顏色亮回一階（到
     // 紙色就停）；深色的面板比紙亮，卡片再亮一階。
-    final card = palette.brightness == Brightness.light
+    final card = fixed != null
+        ? fixed.card
+        : palette.brightness == Brightness.light
         ? AppLayers.step(
             palette.readerMenu,
             palette.readerBackground,
@@ -69,8 +77,8 @@ class ReaderMenuStyle {
             AppLayers.floatGapDark * palette.contrast,
           );
     final lineGap =
-        (AppLayers.lightness(palette.border) -
-                AppLayers.lightness(palette.surface))
+        (AppLayers.lightness(fixed?.border ?? palette.border) -
+                AppLayers.lightness(surface))
             .abs();
     return ReaderMenuStyle(
       brightness: palette.brightness,
@@ -79,12 +87,12 @@ class ReaderMenuStyle {
       foreground: foreground,
       // 次要文字是照卡片調的；閱讀選單淺色比卡片暗，跟著加深。
       mutedForeground: AppLayers.keepGap(
-        palette.textMuted,
+        fixed?.textMuted ?? palette.textMuted,
         foreground,
-        from: palette.surface,
-        to: palette.readerMenu,
+        from: surface,
+        to: menu,
       ),
-      outline: AppLayers.step(palette.readerMenu, foreground, lineGap),
+      outline: AppLayers.step(menu, foreground, lineGap),
       cardOutline: AppLayers.step(card, foreground, lineGap),
       accent: palette.primary,
       onAccent: palette.onPrimary,

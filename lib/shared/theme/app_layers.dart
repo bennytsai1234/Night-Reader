@@ -2,12 +2,14 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-/// 頁面、卡片與浮動元件的分層規則，所有風格、淺色與深色共用。
+/// 頁面、卡片與浮動元件的分層規則，各風格的淺色與深色共用；牛皮淺色的
+/// 頁面、卡片與玻璃，紙墨淺色的卡片與玻璃，牛皮、紙墨淺色的閱讀選單照定好的
+/// 色碼（`StylePalette` 的選用欄位），不照這組數字。
 ///
 /// 差距以 CIELAB 明度差（ΔL*，人眼感受到的明暗差）表示。淺色卡片多已近白，
 /// 頁面以卡片為準：明度低 [cardGapLight]、彩度乘 [pageChromaLight]、色相不變；
 /// 深色頁面已近黑，卡片由頁面往文字色提亮。`StylePalette` 的底色照這組數字
-/// 算好寫死，`app_style_test` 檢查每個風格都符合。
+/// 算好寫死，`app_style_test` 檢查每個風格都符合（定色的除外，另有定色的測試）。
 class AppLayers {
   AppLayers._();
 
@@ -18,14 +20,13 @@ class AppLayers {
   static const double cardGapLight = 12;
   static const double cardGapDark = 15;
 
-  /// 深色的玻璃列（頁首、分頁列）比卡片再亮一階；淺色玻璃與卡片同色，
-  /// 靠貼邊陰影浮起來。
+  /// 深色的玻璃列（頁首、分頁列）比卡片再亮一階；淺色玻璃與卡片同色（牛皮
+  /// 淺色的玻璃是定色）。玻璃不畫陰影。
   static const double floatGapDark = 6;
 
-  /// 深色的閱讀選單比紙亮多少；淺色比紙暗 [cardGapLight]。使用者
-  /// 2026-11-22 在候選圖上選：「選單要和紙分得出來，對比要夠。淺色就選
-  /// 比較暗的，深色就選比較亮的。」原本深色同頁面到卡片的 15，選單看起來
-  /// 比 App 的彈出選單還暗。
+  /// 深色的閱讀選單比紙亮多少；淺色比紙暗 [cardGapLight]，牛皮、紙墨淺色
+  /// 的選單是共用的定色（`StylePalette.fixedMenu`）。深色同頁面到卡片的 15
+  /// 時，選單看起來比 App 的彈出選單還暗，所以再亮一階。
   static const double readerMenuGapDark = 27;
 
   /// 對比調高時字色不動，底色往字的方向移；選單與面板卡片的底和選單上的
@@ -134,13 +135,4 @@ class AppLayers {
     final lost = (l - lightness(from)).abs() - (l - lightness(to)).abs();
     return lost > 0 ? step(color, toward, lost) : color;
   }
-
-  /// 浮動玻璃貼著邊的那一圈陰影，補上散開的漫射陰影畫不出的邊界；深色
-  /// 同樣的透明度看不出來，疊多一些。[shown] 0→1 是玻璃進出場的程度。
-  static BoxShadow contactShadow({required bool dark, double shown = 1}) =>
-      BoxShadow(
-        color: Color.fromRGBO(0, 0, 0, (dark ? 0.5 : 0.12) * shown),
-        blurRadius: 3,
-        offset: const Offset(0, 1),
-      );
 }

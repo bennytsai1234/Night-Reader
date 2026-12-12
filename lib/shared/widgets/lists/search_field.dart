@@ -116,11 +116,7 @@ class SearchField extends StatelessWidget {
     return SizedBox(
       height: height,
       child: glass
-          ? GlassSurface(
-              borderRadius: AppRadius.pillShape,
-              shadow: false,
-              child: field,
-            )
+          ? GlassSurface(borderRadius: AppRadius.pillShape, child: field)
           : DecoratedBox(
               decoration: BoxDecoration(
                 color: scheme.onSurface.withValues(

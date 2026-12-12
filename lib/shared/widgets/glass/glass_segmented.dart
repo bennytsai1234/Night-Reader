@@ -6,6 +6,7 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 import '../../theme/app_chrome.dart';
 import '../../theme/app_haptics.dart';
+import '../../theme/app_style.dart';
 import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/context_ext.dart';
@@ -243,7 +244,7 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
       chrome.groupedSurface,
     );
     final thumb = isLight
-        ? chrome.groupedSurface
+        ? StylePalette.of(context).selectedPill ?? chrome.groupedSurface
         : Color.alphaBlend(
             scheme.onSurface.withValues(alpha: 0.14),
             chrome.groupedSurface,
@@ -315,7 +316,6 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
             pressed: _dragPosition != null,
             trackColor: track,
             thumbColor: thumb,
-            shadowColor: chrome.glassShadow,
           ),
           child: Padding(
             padding: const EdgeInsets.all(_kThumbInset),
@@ -416,7 +416,6 @@ class _TrackPainter extends CustomPainter {
     required this.pressed,
     required this.trackColor,
     required this.thumbColor,
-    required this.shadowColor,
   }) : super(repaint: position);
 
   final Animation<double> position;
@@ -425,7 +424,6 @@ class _TrackPainter extends CustomPainter {
   final bool pressed;
   final Color trackColor;
   final Color thumbColor;
-  final Color shadowColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -450,8 +448,6 @@ class _TrackPainter extends CustomPainter {
       rect,
       Radius.circular(rect.height / 2),
     );
-    final shadow = BoxShadow(color: shadowColor, blurRadius: 6).toPaint();
-    canvas.drawRRect(thumb.shift(const Offset(0, 2)), shadow);
     canvas.drawRRect(thumb, Paint()..color = thumbColor);
   }
 
@@ -462,6 +458,5 @@ class _TrackPainter extends CustomPainter {
       oldDelegate.visible != visible ||
       oldDelegate.pressed != pressed ||
       oldDelegate.trackColor != trackColor ||
-      oldDelegate.thumbColor != thumbColor ||
-      oldDelegate.shadowColor != shadowColor;
+      oldDelegate.thumbColor != thumbColor;
 }

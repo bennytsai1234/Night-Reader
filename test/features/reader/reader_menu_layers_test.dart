@@ -34,7 +34,11 @@ void main() {
           final line = AppLayers.lightness(menu.cardOutline);
 
           expect(menu.backgroundElevated.a, 1.0, reason: reason);
-          if (brightness == Brightness.light) {
+          final fixed = palette.fixedMenu;
+          if (fixed != null) {
+            // 牛皮、紙墨淺色：面板卡片是共用的定色，不照紙推算。
+            expect(menu.backgroundElevated, fixed.card, reason: reason);
+          } else if (brightness == Brightness.light) {
             expect(
               card - panel,
               closeTo(AppLayers.cardGapLight, 0.6),
@@ -48,8 +52,8 @@ void main() {
             );
           }
           final appGap =
-              (AppLayers.lightness(palette.border) -
-                      AppLayers.lightness(palette.surface))
+              (AppLayers.lightness(fixed?.border ?? palette.border) -
+                      AppLayers.lightness(fixed?.card ?? palette.surface))
                   .abs();
           expect((line - card).abs(), closeTo(appGap, 0.6), reason: reason);
           expect(

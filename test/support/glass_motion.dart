@@ -4,6 +4,15 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+/// 畫面上帶陰影的方框。玻璃與浮起的預覽不畫陰影（docs/design/appearance.md
+/// 「層次」），所以應該一個也沒有。
+List<DecoratedBox> shadowedBoxes(WidgetTester tester) => [
+  for (final box in tester.widgetList<DecoratedBox>(find.byType(DecoratedBox)))
+    if (box.decoration case final BoxDecoration d
+        when d.boxShadow?.isNotEmpty ?? false)
+      box,
+];
+
 /// 畫面上每一塊玻璃（[BackdropFilter]）上方都沒有半透明的圖層。
 ///
 /// 透明度不到 1 時，模糊取樣的是那一層自己的空白畫布、不是底下的畫面，
