@@ -10,6 +10,7 @@ import '../../theme/app_style.dart';
 import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/context_ext.dart';
+import '../hit_slop.dart';
 import '../skeleton/grouped_list_skeleton.dart';
 import '../skeleton/skeleton.dart';
 
@@ -295,6 +296,20 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
       );
     }
 
+    // 軌道高 36，可點的範圍上下各補到 44。
+    return HitSlop.toMinSize(
+      const Size(0, AppGlass.buttonSize),
+      child: _buildTrack(context, row, selectedIndex, track, thumb),
+    );
+  }
+
+  Widget _buildTrack(
+    BuildContext context,
+    Widget row,
+    int? selectedIndex,
+    Color track,
+    Color thumb,
+  ) {
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       // 語意由各分段提供，外層不再暴露一個整體的點擊動作。

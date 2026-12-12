@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -72,25 +73,29 @@ class GroupedLabeledRow extends StatelessWidget implements GroupedSkeletonItem {
   Widget build(BuildContext context) {
     return GroupedContent(
       padding: _padding,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: _minHeight),
-        child: Row(
-          children: [
-            UiText(
-              label,
-              style: _labelStyle.copyWith(
-                color: Theme.of(context).colorScheme.onSurface,
+      // 控件（36 高的分段）上下的內距也算它的點擊範圍，整列 44 高都點得到。
+      child: HitSlop(
+        inflate: EdgeInsets.symmetric(vertical: _padding.vertical / 2),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: _minHeight),
+          child: Row(
+            children: [
+              UiText(
+                label,
+                style: _labelStyle.copyWith(
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
               ),
-            ),
-            const SizedBox(width: AppSpacing.md),
-            // 窄螢幕放不下時整個控件等比縮小，不溢出卡片。
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: FittedBox(fit: BoxFit.scaleDown, child: child),
+              const SizedBox(width: AppSpacing.md),
+              // 窄螢幕放不下時整個控件等比縮小，不溢出卡片。
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: FittedBox(fit: BoxFit.scaleDown, child: child),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

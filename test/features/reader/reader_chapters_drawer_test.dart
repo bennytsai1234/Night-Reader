@@ -5,6 +5,9 @@ import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
+
+import '../../support/tap_reach.dart';
+
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/shared/widgets/book/locked_chapter_icon.dart';
@@ -492,5 +495,32 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('共 40 章'), findsOneWidget);
     });
+  });
+
+  testWidgets('the tab switch reaches 44 tall around its 36 tall track', (
+    tester,
+  ) async {
+    final chapters = [BookChapter(url: '/c/1', title: '第一章')];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReaderChaptersDrawer(
+            chapters: chapters,
+            currentChapter: ValueNotifier(0),
+            titleFor: (index) => chapters[index].title,
+            onChapterTap: (_) {},
+            bookmarks: ValueNotifier<List<Bookmark>>([]),
+            highlights: ValueNotifier<List<Highlight>>([]),
+          ),
+        ),
+      ),
+    );
+    final tabs = find.byWidgetPredicate((w) => w is GlassSegmented);
+    final track = tester.getRect(tabs);
+    expect(track.height, GlassSegmented.trackHeight);
+
+    final far = reach(tester, track, tabs, max: 12);
+    expect(far.top, closeTo(4, 0.5));
+    expect(far.bottom, closeTo(4, 0.5));
   });
 }
