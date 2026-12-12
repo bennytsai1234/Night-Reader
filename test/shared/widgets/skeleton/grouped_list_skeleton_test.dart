@@ -235,7 +235,7 @@ void main() {
                 reason: '一件工作排一段字',
               );
             }
-            expect(units, 3, reason: '標籤、空跑時寬度不對的值，排完標籤再收到的值');
+            expect(units, 2, reason: '標籤與剩餘寬度的值各排一次');
             final before = GroupedItemShape.debugParagraphLayouts;
             shape();
             expect(

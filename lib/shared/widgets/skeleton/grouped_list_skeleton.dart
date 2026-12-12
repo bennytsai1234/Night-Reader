@@ -182,8 +182,8 @@ class GroupedItemShape {
       locale: locale,
     );
     if (_collecting case final work?) {
-      // 只收集要排的字（[paragraphsOf]）：這一段先當成空的，之後再排。
-      work.add(() {
+      // 同一個區塊只取第一段沒排過的字，後面的寬度可能取決於這一段。
+      work(() {
         if (shapes.get(key) == null) shapes.put(key, layout());
       });
       return const GroupedItemShape(0, width: 0);
@@ -191,24 +191,23 @@ class GroupedItemShape {
     return shapes.put(key, layout());
   }
 
-  static List<VoidCallback>? _collecting;
+  static void Function(VoidCallback)? _collecting;
 
-  /// [shape] 這次要排、還沒排過的每一段字，一段一件工作，由呼叫端分幾幀做完
-  /// （[SliverSkeletonSwitcher.prepare]），之後再算同一個樣子就直接取用。
-  /// 先空跑 [shape]（沒排過的字當成空的）收集要排的字；一段字的寬度要看
-  /// 旁邊的字多大時，空跑收到的寬度不對，所以排完再空跑一次，直到沒有新的。
-  /// 每件工作要做完才取下一件，下一輪空跑才看得到排好的字。
+  /// 每次取出一段有確定寬度的字。前一段排好後，才知道下一段能用多寬。
+  /// 一個區塊超過快取容量時留給正式排版，避免反覆排已經被擠掉的字。
   static Iterable<VoidCallback> paragraphsOf(void Function() shape) sync* {
-    for (var round = 0; round < 3; round++) {
+    for (var i = 0; i < _ParagraphShapes._capacity; i++) {
+      VoidCallback? next;
       final outer = _collecting;
-      final work = _collecting = <VoidCallback>[];
+      _collecting = (work) => next ??= work;
       try {
         shape();
       } finally {
         _collecting = outer;
       }
-      if (work.isEmpty) return;
-      yield* work;
+      final work = next;
+      if (work == null) return;
+      yield work;
     }
   }
 
