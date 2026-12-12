@@ -295,8 +295,8 @@ class _SheetSurface extends StatelessWidget {
 
 /// 照 Material 3 底部面板的把手畫（`showDragHandle`）：32×4 的圓角條，
 /// 置中在 48 見方的觸控範圍裡；讀螢幕軟體點了關閉面板。拖曳由整個面板
-/// 接（`enableDrag`）；Material 在面板不能拉掉時還讓把手自己拉得動、滑鼠
-/// 停在上面時換色，夜讀沒有這樣的面板，不照做。
+/// 接（`pushAppSheet` 的往下拉）；Material 在面板不能拉掉時還讓把手自己
+/// 拉得動、滑鼠停在上面時換色，夜讀沒有這樣的面板，不照做。
 class _SheetDragHandle extends StatelessWidget {
   const _SheetDragHandle();
 
