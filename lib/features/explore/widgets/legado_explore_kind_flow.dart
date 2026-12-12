@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -122,7 +123,7 @@ class _RenderLegadoExploreKindFlow extends RenderBox
 
   List<FlexChildStyle> get styles => _styles;
   set styles(List<FlexChildStyle> value) {
-    if (_styles == value) {
+    if (listEquals(_styles, value)) {
       return;
     }
     _styles = value;
@@ -131,7 +132,7 @@ class _RenderLegadoExploreKindFlow extends RenderBox
 
   List<double?> get minimumWidths => _minimumWidths;
   set minimumWidths(List<double?> value) {
-    if (_minimumWidths == value) {
+    if (listEquals(_minimumWidths, value)) {
       return;
     }
     _minimumWidths = value;
@@ -319,10 +320,14 @@ class _RenderLegadoExploreKindFlow extends RenderBox
           item.style.layoutFlexBasisPercent >= 0 ||
           item.style.layoutFlexGrow > 0 ||
           remainingWidth < 0;
-      final childConstraints = shouldConstrainWidth
-          ? BoxConstraints.tightFor(width: item.allocatedWidth)
-          : BoxConstraints(maxWidth: item.allocatedWidth);
-      item.child.layout(childConstraints, parentUsesSize: true);
+      // 自然寬的按鈕在決定換列時已照實際大小排好，只有分到不同
+      // 寬度或要求固定寬度的按鈕才需要重新排版。
+      if (shouldConstrainWidth) {
+        item.child.layout(
+          BoxConstraints.tightFor(width: item.allocatedWidth),
+          parentUsesSize: true,
+        );
+      }
       item.actualWidth = shouldConstrainWidth
           ? item.allocatedWidth
           : item.child.size.width;

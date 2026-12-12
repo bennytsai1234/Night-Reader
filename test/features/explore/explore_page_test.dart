@@ -218,12 +218,23 @@ void main() {
     );
     addTearDown(provider.dispose);
 
+    var starts = 0;
+    var ends = 0;
     await tester.pumpWidget(
       ChangeNotifierProvider<ExploreProvider>.value(
         value: provider,
         child: MaterialApp(
           theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: const ExplorePage(),
+          home: NotificationListener<ScrollNotification>(
+            onNotification: (n) {
+              if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+                if (n is ScrollStartNotification) starts++;
+                if (n is ScrollEndNotification) ends++;
+              }
+              return false;
+            },
+            child: const ExplorePage(),
+          ),
         ),
       ),
     );
@@ -240,6 +251,7 @@ void main() {
 
     final headerBottom = tester.getBottomLeft(find.byType(GlassNavHeader)).dy;
     final source = find.text('書源10');
+    starts = ends = 0;
     await tester.tap(source);
     await tester.pump();
     final startTop = tester.getTopLeft(source).dy;
@@ -263,6 +275,25 @@ void main() {
     final endTop = tester.getTopLeft(source).dy;
     final scrollProgress = (startTop - middleTop) / (startTop - endTop);
     expect(scrollProgress, closeTo(sharedProgress, 0.08));
+    expect(starts, 1);
+    expect(ends, 1);
+
+    await tester.tap(source);
+    await tester.pumpAndSettle();
+    await tester.drag(list, const Offset(0, 220));
+    await tester.pumpAndSettle();
+    await tester.tap(source);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final drag = await tester.startGesture(const Offset(300, 300));
+    await drag.moveBy(const Offset(0, 90));
+    await tester.pump();
+    final draggedTop = tester.getTopLeft(source).dy;
+    await tester.pump(const Duration(milliseconds: 450));
+    expect(tester.getTopLeft(source).dy, closeTo(draggedTop, 1));
+    await drag.up();
+    await tester.pumpAndSettle();
   });
 
   testWidgets(
@@ -491,6 +522,34 @@ void main() {
       };
     }
 
+    final scrollable = tester.state<ScrollableState>(
+      find.byType(Scrollable).first,
+    );
+    final visibleHeight =
+        tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    final gesture = await tester.startGesture(Offset(330, visibleHeight - 50));
+    for (int step = 0; step < 6; step++) {
+      await gesture.moveBy(const Offset(0, -78));
+      await tester.pump(const Duration(milliseconds: 10));
+      final boxes =
+          tester
+              .elementList(find.byType(GlassCapsule))
+              .where((e) => (e.widget as GlassCapsule).label.startsWith('分類'))
+              .map((e) {
+                final render = e.findRenderObject()! as RenderBox;
+                return render.localToGlobal(Offset(0, render.size.height)).dy;
+              })
+              .toList()
+            ..sort();
+      expect(boxes, isNotEmpty);
+      expect(
+        boxes.last,
+        greaterThanOrEqualTo(visibleHeight - 42),
+        reason: '手指快速滑動第 $step 張，捲到 ${scrollable.position.pixels}，畫面下方尚有未畫分類',
+      );
+    }
+    await gesture.up();
+    await tester.pumpAndSettle();
     final visibleBeforeFling = visibleCategoryIndices();
     await tester.fling(find.byType(ListView), const Offset(0, -900), 8000);
     await tester.pump();

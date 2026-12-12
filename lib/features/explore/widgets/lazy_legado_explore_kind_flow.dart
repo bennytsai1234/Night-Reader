@@ -229,8 +229,10 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
   ) {
     return _rowWidgets.putIfAbsent(rowIndex, () {
       final rowKinds = widget.kinds.sublist(row.start, row.end);
-      return SizedBox(
+      return Semantics(
         key: row.key,
+        container: true,
+        explicitChildNodes: true,
         child: LegadoExploreKindFlow(
           styles: rowKinds.map((kind) => kind.effectiveStyle).toList(),
           minimumWidths: row.minimumWidths,
