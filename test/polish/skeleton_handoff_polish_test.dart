@@ -4,14 +4,12 @@
 //   flutter test --run-skipped -t polish test/polish
 //   POLISH_ONLY=open-a flutter test --run-skipped -t polish test/polish
 //   POLISH_MODES=light flutter test --run-skipped -t polish test/polish
-//   POLISH_GATE=1 flutter test --run-skipped -t polish test/polish   （CI 跑的）
-//   POLISH_SHARD=2/3 …   只跑挑出來的情境裡第 2、5、8… 個（CI 分幾台同時跑）
 //
 // 結果印在輸出裡（`POLISH` 開頭的行），截圖與資料寫在 [polishDir]
 // （系統暫存區，不在 repo 裡），`tool/polish_viewer/` 拿它做成總覽頁。這組測試
-// 帶 `polish` 標籤，`dart_test.yaml` 讓一般的測試跳過它；CI 另開三台照
-// `POLISH_GATE=1` 與 `POLISH_SHARD` 分著跑。有情境對不上、沒看到骨架或操作失敗就失敗，規格說好的
-// 例外標在情境的 `exempt`。
+// 帶 `polish` 標籤，`dart_test.yaml` 讓一般的測試跳過它，要看時手動跑。
+// 有情境對不上、沒看到骨架或操作失敗就失敗，規格說好的例外標在情境的
+// `exempt`，結果照印。
 //
 // 每一次執行前都把書的閱讀位置、偏好與快取重設成同一個起點，所以淺色、深色
 // 條件一樣，情境之間互不影響。
@@ -102,8 +100,7 @@ class _Scenario {
   final bool launch;
 
   /// 規格說好這裡沒有骨架，或骨架和內容本來就不一樣（`docs/design/loading.md`
-  /// 「骨架換場」）：寫理由。這種情境的結果照印，不算失敗；`POLISH_GATE=1`
-  /// 時不跑。
+  /// 「骨架換場」）：寫理由。這種情境的結果照印，不算失敗。
   final String? exempt;
 }
 
@@ -659,16 +656,9 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 void main() {
   setUpAll(loadScreenshotFonts);
   final only = Platform.environment['POLISH_ONLY']?.split(',');
-  // CI 用：只跑淺色（比的是位置與長度，深色的結果和淺色一樣），說好的例外
-  // 不跑。
-  final gate = Platform.environment['POLISH_GATE'] == '1';
   final modes =
       Platform.environment['POLISH_MODES']?.split(',') ??
-      (gate ? const ['light'] : const ['light', 'dark']);
-  final shard = Platform.environment['POLISH_SHARD']
-      ?.split('/')
-      .map(int.parse)
-      .toList();
+      const ['light', 'dark'];
 
   // 全部情境在同一個測試裡依序跑，理由同 `test/screens/app_screens_test.dart`。
   testWidgets('skeleton handoff', (tester) async {
@@ -687,13 +677,8 @@ void main() {
     // 不是說好的例外卻有問題的情境，最後一起列出來讓測試失敗。
     final failures = <String>[];
     final selected = [
-      for (final (i, name) in [
-        for (final MapEntry(key: name, value: scenario) in scenarios.entries)
-          if ((only == null || only.any(name.startsWith)) &&
-              !(gate && scenario.exempt != null))
-            name,
-      ].indexed)
-        if (shard == null || i % shard[1] == shard[0] - 1) name,
+      for (final name in scenarios.keys)
+        if (only == null || only.any(name.startsWith)) name,
     ];
     var done = 0;
     for (final name in selected) {

@@ -174,7 +174,7 @@ Map<String, Object> _harnessPrefs(Map<String, Object> values) => {
   PreferKey.glassStrength: GlassStrength.frosted.name,
   // 量幀（資料庫在另一個 isolate 的就是量幀的測試）時頁首不放時間：時鐘照
   // 真實時間的整分更新，假時鐘下那一跳落在哪一幀看測試開跑時是幾秒，整頁
-  // 重畫落進動畫中時工作量檢查時過時不過。
+  // 重畫落進動畫中時，量到的重建與重畫數時多時少。
   if (_databaseInIsolate)
     PreferKey.readerHeaderInfo: const ReaderInfoSlots(
       left: ReaderInfoItem.none,

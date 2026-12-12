@@ -1,5 +1,5 @@
 #!/bin/sh
-# tool/frame_budget_compare.sh 對照表的測試：用假的測試輸出檢查彙整，ci.yml 會執行。
+# tool/frame_budget_compare.sh 對照表的測試：用假的測試輸出檢查彙整，手動跑。
 # 執行：sh tool/frame_budget_compare_test.sh
 set -eu
 
