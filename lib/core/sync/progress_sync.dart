@@ -192,7 +192,7 @@ class ProgressSync extends SyncKind {
     Book book,
     ChapterDao chapterDao,
   ) async => book.isLocal && book.bookKind == BookSourceKind.comic
-      ? [for (final c in await chapterDao.getByBook(book.bookUrl)) c.url]
+      ? await chapterDao.urlsByBook(book.bookUrl)
       : null;
 
   /// 雲端那筆 [remote] 是否在 [book] 讀到的地方之後（閱讀順序）：章在後面，
