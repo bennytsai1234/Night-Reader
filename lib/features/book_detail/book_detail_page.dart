@@ -45,6 +45,7 @@ import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/zoomable_image_viewer.dart';
 import 'package:night_reader/shared/widgets/book/chapter_scrollbar.dart';
 import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -1276,33 +1277,17 @@ class _BookDetailPageState extends State<BookDetailPage>
   }
 
   void _showPhotoView(BuildContext context, String url, String origin) {
-    final isLocal = url.startsWith('local://') || url.startsWith('file://');
+    final ImageProvider image;
+    if (url.startsWith('local://')) {
+      image = FileImage(File(url.replaceFirst('local://', '')));
+    } else if (url.startsWith('file://')) {
+      image = FileImage(File(Uri.parse(url).toFilePath()));
+    } else {
+      image = SourceCoverImage(url, origin);
+    }
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (ctx) => Scaffold(
-          backgroundColor: Colors.black,
-          extendBodyBehindAppBar: true,
-          appBar: const GlassNavHeader(
-            readable: false,
-            backgroundColor: Colors.black,
-            foregroundColor: Colors.white,
-          ),
-          body: Center(
-            child: isLocal
-                ? Image.file(
-                    url.startsWith('local://')
-                        ? File(url.replaceFirst('local://', ''))
-                        : File(Uri.parse(url).toFilePath()),
-                  )
-                : Image(
-                    image: SourceCoverImage(url, origin),
-                    errorBuilder: (context, error, stackTrace) =>
-                        const SizedBox.shrink(),
-                  ),
-          ),
-        ),
-      ),
+      ZoomableImageViewer.route(image, showBackButton: true),
     );
   }
 

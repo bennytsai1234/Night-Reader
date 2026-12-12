@@ -2,6 +2,7 @@
 // 的書卡重建，其他書卡與整頁不動（ADR 0029）。整個 App（記憶體資料庫）
 // 跑一次。
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -207,6 +208,42 @@ void main() {
     await tester.longPress(find.text('夜雨聽書').last);
     await settle(tester, const Duration(milliseconds: 600));
     expect(find.text('書籍詳情'), findsOneWidget, reason: '長按打開選單，不是拖曳');
+    await close(tester);
+  });
+  testWidgets('in custom order a long press that does not move opens the menu '
+      'and one that is dragged moves the book instead', (tester) async {
+    final provider = await launch(tester);
+    provider.setGridView(false);
+    await tester.runAsync(() => provider.setSortMode(BookshelfSortMode.custom));
+    await settle(tester, const Duration(milliseconds: 600));
+    expect(find.byType(ReorderableListView), findsOneWidget);
+
+    // 放開沒動：開選單，順序不變。
+    final before = provider.shownBooks.map((book) => book.bookUrl).toList();
+    final card = find.text(provider.shownBooks.first.name).last;
+    final hold = await tester.startGesture(tester.getCenter(card));
+    await tester.pump(kLongPressTimeout + const Duration(milliseconds: 100));
+    await hold.up();
+    await settle(tester, const Duration(milliseconds: 600));
+    expect(find.text('書籍詳情'), findsOneWidget, reason: '長按放開沒動，開選單');
+    expect(provider.shownBooks.map((book) => book.bookUrl), before);
+    await tester.tapAt(const Offset(2, 2));
+    await settle(tester, const Duration(milliseconds: 600));
+    expect(find.text('書籍詳情'), findsNothing);
+
+    // 長按後拖到下面：換位置，不開選單。
+    final drag = await tester.startGesture(tester.getCenter(card));
+    await tester.pump(kLongPressTimeout + const Duration(milliseconds: 100));
+    await drag.moveBy(const Offset(0, 220));
+    await tester.pump(const Duration(milliseconds: 100));
+    await drag.up();
+    await settle(tester, const Duration(milliseconds: 600));
+    expect(find.text('書籍詳情'), findsNothing, reason: '拖動過就不開選單');
+    expect(
+      provider.shownBooks.map((book) => book.bookUrl).toList(),
+      isNot(before),
+      reason: '拖到下面，順序換了',
+    );
     await close(tester);
   });
 }

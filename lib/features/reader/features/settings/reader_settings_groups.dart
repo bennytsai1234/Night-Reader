@@ -1199,15 +1199,22 @@ class _ClickActionGrid extends StatelessWidget implements GroupedSkeletonItem {
 
   Future<void> _showActionPicker(BuildContext context, int zone) async {
     final current = actions[zone];
+    // 最後一格喚起選單不能換掉：九格都換掉就再也叫不出選單。其他功能灰著，
+    // 選項表上說明原因。
+    final lastMenu =
+        current == ReaderTapAction.menu.code &&
+        actions.where((code) => code == ReaderTapAction.menu.code).length == 1;
     final picked = await showAppActionSheet<ReaderTapAction>(
       context: context,
       title: '選擇點擊功能',
+      message: lastMenu ? '至少要留一格「喚起選單」' : null,
       actions: [
         for (final action in ReaderTapAction.values)
           AppSheetAction(
             label: action.label,
             value: action,
             selected: current == action.code,
+            enabled: !lastMenu || action == ReaderTapAction.menu,
           ),
       ],
     );

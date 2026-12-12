@@ -1,8 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
-
-import 'package:night_reader/features/reader/features/illustration/reader_illustration_viewer.dart';
+import 'package:night_reader/shared/widgets/zoomable_image_viewer.dart';
 
 import '../core/text_view_types.dart';
 import '../measure/document_index.dart';
@@ -212,8 +212,9 @@ final class ReaderTextTouch {
       final context = _context();
       unawaited(Feedback.forLongPress(context));
       unawaited(
-        Navigator.of(context)
-            .push(ReaderIllustrationViewer.route(illustration.path)),
+        Navigator.of(
+          context,
+        ).push(ZoomableImageViewer.route(FileImage(File(illustration.path)))),
       );
       return;
     }

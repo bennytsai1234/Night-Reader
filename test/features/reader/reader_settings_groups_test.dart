@@ -244,6 +244,45 @@ void main() {
     expect(resetRow().enabled, isFalse);
   });
 
+  testWidgets('點擊區域：最後一格喚起選單換不掉，還有別格喚起選單時照換', (tester) async {
+    final settings = ReaderSettingsController();
+    final groups = ReaderSettingsGroups(settings);
+    addTearDown(groups.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: groups.clickActions()),
+        ),
+      ),
+    );
+
+    // 只剩正中間一格喚起選單：選項表上其他功能灰著、說明原因，點了不換。
+    for (var zone = 0; zone < 9; zone++) {
+      if (zone != 4) {
+        settings.setClickAction(zone, ReaderTapAction.nextPage.code);
+      }
+    }
+    await tester.pump();
+    await tester.tap(find.text('喚起選單'));
+    await tester.pumpAndSettle();
+    expect(find.text('至少要留一格「喚起選單」'), findsOneWidget);
+    await tester.tap(find.text('上一頁').last);
+    await tester.pumpAndSettle();
+    expect(settings.clickActions[4], ReaderTapAction.menu.code);
+
+    // 另外留一格喚起選單，正中間那格就能換掉。
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    settings.setClickAction(0, ReaderTapAction.menu.code);
+    await tester.pump();
+    await tester.tap(find.text('喚起選單').last);
+    await tester.pumpAndSettle();
+    expect(find.text('至少要留一格「喚起選單」'), findsNothing);
+    await tester.tap(find.text('上一頁').last);
+    await tester.pumpAndSettle();
+    expect(settings.clickActions[4], ReaderTapAction.prevPage.code);
+  });
+
   test('menu sheet theme follows menu palette colors', () {
     const foreground = Color(0xFFE0DACC);
     final style = ReaderMenuStyle(
