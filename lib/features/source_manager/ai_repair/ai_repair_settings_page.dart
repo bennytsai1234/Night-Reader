@@ -270,7 +270,11 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
         void submit() => Navigator.of(dialogContext).pop(fields.single.text);
         return AppAlert<bool>(
           title: '模型名稱',
-          content: AlertTextField(controller: fields.single, autofocus: true),
+          content: AlertTextField(
+            controller: fields.single,
+            autofocus: true,
+            onSubmitted: (_) => submit(),
+          ),
           actions: const [
             AppAlertAction(label: '取消', value: false),
             AppAlertAction(label: '確定', value: true, isDefault: true),

@@ -310,6 +310,7 @@ void main() {
       );
       await tester.runAsync(() => searching.ready);
       await tester.enterText(find.byType(TextField), '夜');
+      await tester.pump();
       await tester.tap(searchButton);
       for (var i = 0; i < 100 && searching.results.length <= 10; i++) {
         await settle(tester, const Duration(milliseconds: 50));

@@ -413,20 +413,19 @@ class SourceManagerDialogs {
           );
         }
 
+        void confirm() {
+          final debugKey = fields.single.text.trim();
+          if (debugKey.isEmpty) {
+            setDialogState(() => inputError = '請輸入除錯關鍵字或 URL');
+            return;
+          }
+          start(debugKey);
+        }
+
         return AppAlert<bool>(
           title: '輸入除錯關鍵字',
-          onAction: (confirmed) {
-            if (!confirmed) {
-              Navigator.pop(dialogContext);
-              return;
-            }
-            final debugKey = fields.single.text.trim();
-            if (debugKey.isEmpty) {
-              setDialogState(() => inputError = '請輸入除錯關鍵字或 URL');
-              return;
-            }
-            start(debugKey);
-          },
+          onAction: (confirmed) =>
+              confirmed ? confirm() : Navigator.pop(dialogContext),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -441,6 +440,7 @@ class SourceManagerDialogs {
                     setDialogState(() => inputError = null);
                   }
                 },
+                onSubmitted: (_) => confirm(),
               ),
               _DebugKeyShortcuts(
                 checkKey: checkKey,

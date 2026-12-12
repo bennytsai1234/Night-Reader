@@ -25,7 +25,7 @@ mixin BookshelfImportMixin on BookshelfProviderBase {
     isLoading = true;
     notifyListeners();
     try {
-      if (!await _importOne(path, askUpdate)) return false;
+      if (await _importOne(path, askUpdate) == null) return false;
       await loadBooks();
       return true;
     } finally {
@@ -36,9 +36,11 @@ mixin BookshelfImportMixin on BookshelfProviderBase {
 
   /// 一次加入選好的好幾個檔（書架「加入本地書」的多選）。其中一個失敗不
   /// 影響其他：每一本各自匯入，最後只重讀一次書架。傳回成功的本數與失敗的
-  /// 檔名（不含副檔名）和原因（`檔名：原因`）。[onProgress] 每做完一本
-  /// （含失敗的）呼叫一次。
-  Future<({int added, List<String> failed})> importLocalBookPaths(
+  /// 檔名（不含副檔名）和原因（`檔名：原因`）；書架上本來就有同一個檔的
+  /// 不算新加的，列在 `existing`（書名）。[onProgress] 每做完一本（含失敗的）
+  /// 呼叫一次。
+  Future<({int added, List<String> failed, List<String> existing})>
+  importLocalBookPaths(
     List<String> paths, {
     void Function(int done, int total)? onProgress,
     AskLocalBookUpdate? askUpdate,
@@ -48,14 +50,28 @@ mixin BookshelfImportMixin on BookshelfProviderBase {
     var added = 0;
     var done = 0;
     final failed = <String>[];
+    final existing = <String>[];
+    // 匯入前書架上每本書的原檔指紋：傳回的書本來就在、指紋沒變，就是同一個
+    // 檔（更新同名的那本時指紋會換）。
+    final shelfFingerprints = {
+      for (final book in await bookDao.getInBookshelf())
+        book.bookUrl: book.fileFingerprint,
+    };
     onProgress?.call(done, paths.length);
     try {
       for (final path in paths) {
         try {
-          if (await _importOne(path, askUpdate)) {
-            added += 1;
-          } else {
+          final book = await _importOne(path, askUpdate);
+          if (book == null) {
             failed.add('${p.basenameWithoutExtension(path)}：讀不出書的內容');
+          } else if (shelfFingerprints.containsKey(book.bookUrl) &&
+              !ComicChapterFiles.isArchive(path) &&
+              (shelfFingerprints[book.bookUrl] == null ||
+                  shelfFingerprints[book.bookUrl] == book.fileFingerprint)) {
+            existing.add(book.name);
+          } else {
+            added += 1;
+            shelfFingerprints[book.bookUrl] = book.fileFingerprint;
           }
         } catch (error, stackTrace) {
           AppLog.e('匯入本地書失敗: $error', error: error, stackTrace: stackTrace);
@@ -72,17 +88,15 @@ mixin BookshelfImportMixin on BookshelfProviderBase {
       isLoading = false;
       notifyListeners();
     }
-    return (added: added, failed: failed);
+    return (added: added, failed: failed, existing: existing);
   }
 
   /// 一個檔加入書架：單一個 CBZ／ZIP 是只有一話的本地漫畫（ADR 0052），
-  /// 其他照 TXT／EPUB 匯入。成功（包含書架上已經有同一個檔、選了更新同名
-  /// 的那本）回傳 true。
-  Future<bool> _importOne(String path, AskLocalBookUpdate? askUpdate) async {
-    if (ComicChapterFiles.isArchive(path)) {
-      return await importLocalComic(path) != null;
-    }
-    final book = await LocalBookService().addToShelf(
+  /// 其他照 TXT／EPUB 匯入。成功傳回書架上的那本（包含書架上已經有同一個
+  /// 檔、選了更新同名的那本），讀不出內容傳回 null。
+  Future<Book?> _importOne(String path, AskLocalBookUpdate? askUpdate) async {
+    if (ComicChapterFiles.isArchive(path)) return importLocalComic(path);
+    return LocalBookService().addToShelf(
       path,
       bookDao: bookDao,
       chapterDao: chapterDao,
@@ -91,7 +105,6 @@ mixin BookshelfImportMixin on BookshelfProviderBase {
           : null,
       askUpdate: askUpdate,
     );
-    return book != null;
   }
 
   /// 匯入本地漫畫（作品資料夾或單一個 CBZ／ZIP），傳回書架上的那本；裡面

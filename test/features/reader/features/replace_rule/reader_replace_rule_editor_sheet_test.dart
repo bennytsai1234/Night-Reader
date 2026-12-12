@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_editor_sheet.dart';
+import 'package:night_reader/features/reader/features/replace_rule/replace_rule_drafts.dart';
 import 'package:night_reader/features/replace_rule/widgets/replace_edit_test_panel.dart';
 import 'package:night_reader/shared/localization/app_localizations.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
@@ -27,6 +28,8 @@ Future<void> settleWithFirstPreview(WidgetTester tester) async {
 }
 
 void main() {
+  setUp(ReplaceRuleDrafts.instance.clear);
+
   testWidgets('打開時試跑還沒跑完：結果區畫骨架、不寫「(無結果)」；跑完才換上結果', (tester) async {
     tester.view.physicalSize = const Size(1080, 2400);
     tester.view.devicePixelRatio = 3;
@@ -425,6 +428,154 @@ void main() {
       await tester.tap(find.text('儲存'));
       await tester.pumpAndSettle();
       expect(saved?.name, '原本的');
+    });
+  });
+
+  group('沒存的內容留成草稿', () {
+    Future<void> open(
+      WidgetTester tester, {
+      ReplaceRule? rule,
+      Future<void> Function(ReplaceRule rule)? onSave,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => ReaderReplaceRuleEditorSheet.show(
+                  context,
+                  rule: rule,
+                  onSave: onSave ?? (_) async {},
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await settleWithFirstPreview(tester);
+    }
+
+    String textOf(WidgetTester tester, int index) => tester
+        .widget<TextField>(find.byType(TextField).at(index))
+        .controller!
+        .text;
+
+    void bigScreen(WidgetTester tester) {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 3;
+      addTearDown(tester.view.reset);
+    }
+
+    testWidgets('新增規則寫到一半收起來，再開「新增規則」還在', (tester) async {
+      bigScreen(tester);
+      await open(tester);
+      await tester.enterText(find.byType(TextField).at(0), '去廣告測試');
+      await tester.enterText(find.byType(TextField).at(3), '本章完');
+      await tester.pump();
+
+      // 點遮罩收起：不問、不擋。
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(find.text('新增規則'), findsNothing);
+
+      await tester.tap(find.text('open'));
+      await settleWithFirstPreview(tester);
+      expect(textOf(tester, 0), '去廣告測試');
+      expect(textOf(tester, 3), '本章完');
+    });
+
+    testWidgets('返回與往下拉收起也留住', (tester) async {
+      bigScreen(tester);
+      await open(tester);
+      await tester.enterText(find.byType(TextField).at(3), '本章完');
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('open'));
+      await settleWithFirstPreview(tester);
+      expect(textOf(tester, 3), '本章完');
+
+      await tester.enterText(find.byType(TextField).at(0), '甲');
+      await tester.pump();
+      await tester.fling(find.text('新增規則'), const Offset(0, 600), 2000);
+      await tester.pumpAndSettle();
+      expect(find.text('新增規則'), findsNothing);
+      await tester.tap(find.text('open'));
+      await settleWithFirstPreview(tester);
+      expect(textOf(tester, 0), '甲');
+      expect(textOf(tester, 3), '本章完');
+    });
+
+    testWidgets('存好之後草稿清掉，下次開是空的', (tester) async {
+      bigScreen(tester);
+      ReplaceRule? saved;
+      await open(tester, onSave: (rule) async => saved = rule);
+      await tester.enterText(find.byType(TextField).at(0), '去廣告測試');
+      await tester.enterText(find.byType(TextField).at(3), '本章完');
+      await tester.pump();
+      await tester.tap(find.text('儲存'));
+      await tester.pumpAndSettle();
+      expect(saved?.pattern, '本章完');
+
+      await tester.tap(find.text('open'));
+      await settleWithFirstPreview(tester);
+      expect(textOf(tester, 0), '');
+      expect(textOf(tester, 3), '');
+    });
+
+    testWidgets('改回原樣就不留；打開時的內容不同（選字替換）也不套草稿', (tester) async {
+      bigScreen(tester);
+      await open(tester);
+      await tester.enterText(find.byType(TextField).at(3), '本章完');
+      await tester.pump();
+      await tester.enterText(find.byType(TextField).at(3), '');
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('open'));
+      await settleWithFirstPreview(tester);
+      expect(textOf(tester, 3), '');
+      await tester.enterText(find.byType(TextField).at(3), '本章完');
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      // 同一個編號 0，但這次是選字替換先填好的另一條：不拿上一份草稿蓋它。
+      await open(
+        tester,
+        rule: ReplaceRule(name: '城門', pattern: '城門', isRegex: false),
+      );
+      expect(textOf(tester, 0), '城門');
+      expect(textOf(tester, 3), '城門');
+    });
+
+    testWidgets('修改既有規則的草稿各留各的', (tester) async {
+      bigScreen(tester);
+      final rule = ReplaceRule(id: 7, name: '甲', pattern: 'a');
+      await open(tester, rule: rule);
+      await tester.enterText(find.byType(TextField).at(0), '甲改');
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('open'));
+      await settleWithFirstPreview(tester);
+      expect(textOf(tester, 0), '甲改');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      // 另一條規則、新增規則都不受影響。
+      await open(
+        tester,
+        rule: ReplaceRule(id: 8, name: '乙', pattern: 'b'),
+      );
+      expect(textOf(tester, 0), '乙');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await open(tester);
+      expect(textOf(tester, 0), '');
     });
   });
 }

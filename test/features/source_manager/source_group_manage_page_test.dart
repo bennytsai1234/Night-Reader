@@ -74,8 +74,12 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel('新增分組').first);
     await tester.pumpAndSettle();
+    // 空的完成鍵照「確定」：提示、框留著。
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('請輸入分組名稱'), findsOneWidget);
     await tester.enterText(find.byType(TextField), '🔥 精選');
-    await tester.tap(find.text('確定'));
+    await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
 
     expect(find.text('加入「🔥 精選」'), findsOneWidget);
@@ -90,5 +94,45 @@ void main() {
     expect(saved!.groupTags, {'🔥 精選'});
     expect(provider.allGroups, ['🔥 精選']);
     expect(find.text('🔥 精選'), findsOneWidget);
+  });
+
+  testWidgets('leaving the picker without a source says no group was made', (
+    tester,
+  ) async {
+    await tester.runAsync(
+      () => dao.upsert(
+        BookSource(bookSourceUrl: 'https://s0.example', bookSourceName: '書源0'),
+      ),
+    );
+    final provider = SourceManagerProvider(entrance: Future<void>.value());
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<SourceManagerProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const SourceGroupManagePage(),
+        ),
+      ),
+    );
+    await settle(tester);
+
+    await tester.tap(find.bySemanticsLabel('新增分組').first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'ZZ組');
+    await tester.tap(find.text('確定'));
+    await tester.pumpAndSettle();
+    expect(find.text('加入「ZZ組」'), findsOneWidget);
+
+    // 點了一列又取消、再按返回：還是沒有書源，不建立，並且說一聲。
+    await tester.tap(find.text('書源0'));
+    await tester.pump();
+    await tester.tap(find.text('書源0'));
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(find.text('沒選書源，沒有建立「ZZ組」'), findsOneWidget);
+    expect(provider.allGroups, isEmpty);
   });
 }

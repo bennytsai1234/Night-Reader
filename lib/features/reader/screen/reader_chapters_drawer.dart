@@ -18,6 +18,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/book/chapter_scrollbar.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 import 'package:night_reader/shared/widgets/book/locked_chapter_icon.dart';
@@ -436,41 +437,45 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   /// 頂端分段切換目錄、書籤與標註，右側寫這一頁有幾章、幾個書籤或標註；
   /// 標註頁另有「匯出」。
   Widget _buildTabs(ThemeData theme) {
-    return Row(
-      children: [
-        GlassSegmented<_DrawerTab>(
-          // 每次打開換一份：選取塊直接停在目錄，不從上次的分頁滑回來、和
-          // 面板滑出疊在一起。同一次打開裡切分頁照常滑過去。
-          key: ValueKey(('tabs', _opening)),
-          expand: false,
-          segments: [
-            for (final tab in _tabs)
-              GlassSegment(tab, tab.label, enabled: _tabEnabled(tab)),
-          ],
-          selected: _tab,
-          onChanged: (tab) {
-            setState(() => _tab = tab);
-            if (tab == _DrawerTab.chapters) _scheduleScrollToCurrentChapter();
-          },
-        ),
-        // 右側在分段之後剩下的寬度裡靠右；字放不下時拖著看（過長文字）。
-        Expanded(
-          child: Align(
-            alignment: Alignment.centerRight,
-            child: switch (_tab) {
-              _DrawerTab.chapters => _buildChapterActions(theme),
-              _DrawerTab.bookmarks => _buildMarksActions<Bookmark>(
-                theme,
-                valueListenable: widget.bookmarks!,
-              ),
-              _DrawerTab.highlights => _buildMarksActions<Highlight>(
-                theme,
-                valueListenable: widget.highlights!,
-              ),
+    // 這一列 40 高，分段（36）和右側的鈕上下各補到 44 的點擊範圍，內距接得住。
+    return HitSlop.toMinSize(
+      const Size(0, AppGlass.buttonSize),
+      child: Row(
+        children: [
+          GlassSegmented<_DrawerTab>(
+            // 每次打開換一份：選取塊直接停在目錄，不從上次的分頁滑回來、和
+            // 面板滑出疊在一起。同一次打開裡切分頁照常滑過去。
+            key: ValueKey(('tabs', _opening)),
+            expand: false,
+            segments: [
+              for (final tab in _tabs)
+                GlassSegment(tab, tab.label, enabled: _tabEnabled(tab)),
+            ],
+            selected: _tab,
+            onChanged: (tab) {
+              setState(() => _tab = tab);
+              if (tab == _DrawerTab.chapters) _scheduleScrollToCurrentChapter();
             },
           ),
-        ),
-      ],
+          // 右側在分段之後剩下的寬度裡靠右；字放不下時拖著看（過長文字）。
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: switch (_tab) {
+                _DrawerTab.chapters => _buildChapterActions(theme),
+                _DrawerTab.bookmarks => _buildMarksActions<Bookmark>(
+                  theme,
+                  valueListenable: widget.bookmarks!,
+                ),
+                _DrawerTab.highlights => _buildMarksActions<Highlight>(
+                  theme,
+                  valueListenable: widget.highlights!,
+                ),
+              },
+            ),
+          ),
+        ],
+      ),
     );
   }
 

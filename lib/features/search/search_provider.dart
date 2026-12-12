@@ -1035,6 +1035,13 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     await loadHistory();
   }
 
+  /// 「復原」刪掉的一筆：照原本的使用次數與時間放回去。
+  Future<void> restoreHistoryKeyword(SearchKeyword keyword) async {
+    await _keywordDao.upsert(keyword);
+    if (_disposed) return;
+    await loadHistory();
+  }
+
   // ═══════════════════════════════════════════
   // SearchModelCallback 實現
   // ═══════════════════════════════════════════

@@ -16,6 +16,7 @@ import 'package:night_reader/features/reader/layout/reader_layout_constants.dart
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
+import 'package:night_reader/shared/widgets/popups/undo_notice.dart';
 import 'package:night_reader/shared/widgets/lists/app_font_picker_row.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_labeled_row.dart';
@@ -39,11 +40,15 @@ import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 /// 閱讀設定的各組與它們的暫存值。所在頁面的 State 在 initState 建立、
 /// dispose 時呼叫 [dispose]（還沒提交的步進在這時提交）。
 class ReaderSettingsGroups {
-  ReaderSettingsGroups(this.settings, {this.margin}) {
+  ReaderSettingsGroups(this.settings, {this.margin, this.undoNotice}) {
     settings.addListener(_onSettingsChanged);
   }
 
   final ReaderSettingsController settings;
+
+  /// 「恢復預設」之後跳「復原」提示用的；沒給就不跳（卡片放在提示條被
+  /// 蓋住的面板裡時）。
+  final UndoNotice? undoNotice;
 
   /// 各組卡片的外距；null 時是分組清單的預設（左右 [AppGrouped.margin]）。
   /// 閱讀器面板自己有左右內距，傳 [EdgeInsets.zero]。
@@ -115,10 +120,11 @@ class ReaderSettingsGroups {
     return settings.isTypographyChoicesDefault;
   }
 
-  void _resetTypography() {
-    // 丟棄尚未提交的步進，避免延遲提交把預設值覆蓋回去。
-    _typography.discard();
-    settings.resetTypography();
+  void _resetTypography(BuildContext context) {
+    // 還沒提交的步進先提交：算進「重設前」的值，也不讓延遲提交把預設值
+    // 覆蓋回去。
+    _typography.commitNow();
+    _showResetNotice(undoNotice, context, settings.resetTypography());
   }
 
   /// 排版：字號、標題、行高、字距、段距與縮排。[compact] 是閱讀器面板的精簡版：
@@ -244,8 +250,9 @@ class ReaderSettingsGroups {
           _Watch<bool>(
             listenable: Listenable.merge([_typography, settings]),
             select: () => _typographyIsDefault,
-            builder: (context, isDefault) =>
-                _ResetRow(onPressed: isDefault ? null : _resetTypography),
+            builder: (context, isDefault) => _ResetRow(
+              onPressed: isDefault ? null : () => _resetTypography(context),
+            ),
           ),
       ],
     );
@@ -276,10 +283,9 @@ class ReaderSettingsGroups {
 
   static const _paddingStep = 2.0;
 
-  void _resetPageLayout() {
-    // 丟棄尚未提交的步進，避免延遲提交把預設值覆蓋回去。
-    _padding.discard();
-    settings.resetPageLayout();
+  void _resetPageLayout(BuildContext context) {
+    _padding.commitNow();
+    _showResetNotice(undoNotice, context, settings.resetPageLayout());
   }
 
   Widget _paddingStepper(_PaddingField field, String label) => _StagedStepper(
@@ -367,8 +373,9 @@ class ReaderSettingsGroups {
           _Watch<bool>(
             listenable: Listenable.merge([_padding, settings]),
             select: () => settings.isPageLayoutDefault && !_padding.hasPending,
-            builder: (context, isDefault) =>
-                _ResetRow(onPressed: isDefault ? null : _resetPageLayout),
+            builder: (context, isDefault) => _ResetRow(
+              onPressed: isDefault ? null : () => _resetPageLayout(context),
+            ),
           ),
         ],
       ),
@@ -638,13 +645,15 @@ class ReaderSettingsGroups {
   );
 
   /// 九宮格點擊區域，見 [clickActionsOf]。
-  GroupedSection clickActions() => clickActionsOf(settings, margin: margin);
+  GroupedSection clickActions() =>
+      clickActionsOf(settings, margin: margin, undoNotice: undoNotice);
 
   /// 九宮格點擊區域與最後一列「恢復預設」。閱讀偏好與漫畫閱讀器的「漫畫
   /// 偏好」共用，改的是同一個值。
   static GroupedSection clickActionsOf(
     ReaderSettingsController settings, {
     EdgeInsetsGeometry? margin,
+    UndoNotice? undoNotice,
   }) {
     bool isDefault() =>
         listEquals(settings.clickActions, ReaderTapAction.defaultGrid());
@@ -666,7 +675,13 @@ class ReaderSettingsGroups {
           listenable: settings,
           select: isDefault,
           builder: (context, isDefault) => _ResetRow(
-            onPressed: isDefault ? null : settings.resetClickActions,
+            onPressed: isDefault
+                ? null
+                : () => _showResetNotice(
+                    undoNotice,
+                    context,
+                    settings.resetClickActions(),
+                  ),
           ),
         ),
       ],
@@ -1009,6 +1024,13 @@ class _WatchState<T> extends State<_Watch<T>> {
   Widget build(BuildContext context) => widget.builder(context, _value);
 }
 
+/// 「恢復預設」做完後跳提示，「復原」把重設前的值寫回（ADR 0076）。
+void _showResetNotice(
+  UndoNotice? notice,
+  BuildContext context,
+  VoidCallback undo,
+) => notice?.show(context, message: (_) => '已恢復預設', undo: undo);
+
 /// 卡片最後一列的「恢復預設」（ADR 0076）；已經是預設值時灰掉。
 class _ResetRow extends StatelessWidget implements GroupedSkeletonItem {
   const _ResetRow({required this.onPressed});
@@ -1177,15 +1199,22 @@ class _ClickActionGrid extends StatelessWidget implements GroupedSkeletonItem {
 
   Future<void> _showActionPicker(BuildContext context, int zone) async {
     final current = actions[zone];
+    // 最後一格喚起選單不能換掉：九格都換掉就再也叫不出選單。其他功能灰著，
+    // 選項表上說明原因。
+    final lastMenu =
+        current == ReaderTapAction.menu.code &&
+        actions.where((code) => code == ReaderTapAction.menu.code).length == 1;
     final picked = await showAppActionSheet<ReaderTapAction>(
       context: context,
       title: '選擇點擊功能',
+      message: lastMenu ? '至少要留一格「喚起選單」' : null,
       actions: [
         for (final action in ReaderTapAction.values)
           AppSheetAction(
             label: action.label,
             value: action,
             selected: current == action.code,
+            enabled: !lastMenu || action == ReaderTapAction.menu,
           ),
       ],
     );

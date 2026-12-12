@@ -3,10 +3,12 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 
 import '../../change_cover_sheet.dart';
 
 /// 換封面面板底部：手動輸入網址（分組輸入列）＋「確定」與從相簿選取。
+/// 網址欄沒有字時「確定」灰著，鍵盤完成鍵也不送出。
 class CoverManualInput extends StatelessWidget {
   final TextEditingController urlController;
   final Future<void> Function() onPickImage;
@@ -18,9 +20,8 @@ class CoverManualInput extends StatelessWidget {
   });
 
   Future<void> _submit(BuildContext context) async {
-    final url = urlController.text.trim();
-    if (url.isEmpty) return;
-    await applyCoverFromSheet(context, url);
+    if (!urlController.isFilled) return;
+    await applyCoverFromSheet(context, urlController.text.trim());
   }
 
   @override
@@ -50,10 +51,13 @@ class CoverManualInput extends StatelessWidget {
             ),
           ),
           const SizedBox(width: AppSpacing.sm),
-          GlassTextButton(
-            label: '確定',
-            emphasized: true,
-            onPressed: () => _submit(context),
+          FilledTextBuilder(
+            controller: urlController,
+            builder: (context, filled) => GlassTextButton(
+              label: '確定',
+              emphasized: true,
+              onPressed: filled ? () => _submit(context) : null,
+            ),
           ),
           const SizedBox(width: AppSpacing.sm),
           GlassIconButton(

@@ -47,6 +47,10 @@ const String aiFindDepthKey = 'ai_find.depth';
 /// 上次輸入的本數：同深度，只存這台手機、不同步。
 const String aiFindCountKey = 'ai_find.count';
 
+/// 還沒送出的描述：打一個字存一次，按「開始找書」送出才清掉；只存這台
+/// 手機、不同步。
+const String aiFindDescriptionKey = 'ai_find.description';
+
 /// 搜尋頁的 ✦：有一次找書在跑、暫停中，或做完還沒看過結果時推回那一頁；
 /// 不然推開始前的頁面（docs/design/screens.md「AI 找書」）。[scope] 是搜尋頁
 /// 現在的範圍（ADR 0060：照搜尋頁的範圍膠囊）：從「在此書源中搜尋」進來的
@@ -131,6 +135,9 @@ class _AiFindPageState extends State<AiFindPage> {
   AiService? _service;
   bool _starting = false;
 
+  /// 還沒送出的描述讀回來了：在這之前輸入框裡的字不存，免得把存著的蓋掉。
+  bool _draftLoaded = false;
+
   /// 「經過」展開著：每次進這一頁都是收起的。
   bool _historyOpen = false;
 
@@ -141,7 +148,9 @@ class _AiFindPageState extends State<AiFindPage> {
   void initState() {
     super.initState();
     _run = widget.run;
-    _description.addListener(_redraw);
+    _description
+      ..addListener(_redraw)
+      ..addListener(_saveDescription);
     BackgroundWork.instance.addListener(_redraw);
     final run = _run;
     if (run != null) {
@@ -158,6 +167,11 @@ class _AiFindPageState extends State<AiFindPage> {
     final prefs = await _prefs();
     final service = await widget.settings.findService();
     if (!mounted) return;
+    // 讀的時候使用者已經打了字就留著他打的。
+    if (_description.text.isEmpty) {
+      _description.text = prefs.getString(aiFindDescriptionKey) ?? '';
+    }
+    _draftLoaded = true;
     setState(() {
       _depth = AiFindDepth.fromName(prefs.getString(aiFindDepthKey));
       _count = (prefs.getInt(aiFindCountKey) ?? aiFindDefaultCount).clamp(
@@ -171,6 +185,20 @@ class _AiFindPageState extends State<AiFindPage> {
 
   void _redraw() {
     if (mounted) setState(() {});
+  }
+
+  /// 描述打一個字存一次：退出再進來還在；清空就是沒有。
+  void _saveDescription() {
+    if (!_draftLoaded) return;
+    final text = _description.text;
+    unawaited(() async {
+      final prefs = await _prefs();
+      if (text.isEmpty) {
+        await prefs.remove(aiFindDescriptionKey);
+      } else {
+        await prefs.setString(aiFindDescriptionKey, text);
+      }
+    }());
   }
 
   /// 頁面看著這一次：通知點了不再推一頁；推入動畫播完才開始（ADR 0018）。
@@ -237,7 +265,6 @@ class _AiFindPageState extends State<AiFindPage> {
       // 讀設定的時候別的工作可能開始了。
       if (!_slotFree) return;
       final prefs = await _prefs();
-      await prefs.setString(aiFindDepthKey, _depth.name);
       await prefs.setInt(aiFindCountKey, _count);
       final scope = widget.scope ?? SearchScope.fromPrefs(prefs);
       final description = _description.text.trim();
@@ -255,6 +282,9 @@ class _AiFindPageState extends State<AiFindPage> {
           ..dispose();
         return;
       }
+      // 描述交給這一次了，下次進來從空白開始。
+      _draftLoaded = false;
+      await prefs.remove(aiFindDescriptionKey);
       setState(() => _run = run);
       _attach(run);
     } finally {
@@ -274,6 +304,14 @@ class _AiFindPageState extends State<AiFindPage> {
       ],
     );
     if (choice == 'settings' && mounted) await _openSettings();
+  }
+
+  /// 選了深度就存：退出再進來停在這一個。
+  void _pickDepth(AiFindDepth depth) {
+    setState(() => _depth = depth);
+    unawaited(
+      _prefs().then((prefs) => prefs.setString(aiFindDepthKey, depth.name)),
+    );
   }
 
   /// 暫停中按了繼續：照現在的 AI 服務設定，從存的那一輪接著問。
@@ -323,35 +361,37 @@ class _AiFindPageState extends State<AiFindPage> {
     final typed = await showStatefulAppAlert<int>(
       context: context,
       fieldTexts: ['$_count'],
-      builder: (dialogContext, setDialogState, fields) => AppAlert<bool>(
-        title: '要找幾本',
-        content: AlertTextField(
-          controller: fields.single,
-          autofocus: true,
-          keyboardType: TextInputType.number,
-          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-          errorText: error,
-          onChanged: (_) {
-            if (error != null) setDialogState(() => error = null);
-          },
-        ),
-        actions: const [
-          AppAlertAction(label: '取消', value: false),
-          AppAlertAction(label: '確定', value: true, isDefault: true),
-        ],
-        onAction: (confirmed) {
-          if (!confirmed) {
-            Navigator.of(dialogContext).pop();
-            return;
-          }
+      builder: (dialogContext, setDialogState, fields) {
+        void confirm() {
           final count = int.tryParse(fields.single.text.trim());
           if (count == null || count < 1 || count > aiFindMaxCount) {
             setDialogState(() => error = '請輸入 1 到 $aiFindMaxCount');
             return;
           }
           Navigator.of(dialogContext).pop(count);
-        },
-      ),
+        }
+
+        return AppAlert<bool>(
+          title: '要找幾本',
+          content: AlertTextField(
+            controller: fields.single,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            errorText: error,
+            onChanged: (_) {
+              if (error != null) setDialogState(() => error = null);
+            },
+            onSubmitted: (_) => confirm(),
+          ),
+          actions: const [
+            AppAlertAction(label: '取消', value: false),
+            AppAlertAction(label: '確定', value: true, isDefault: true),
+          ],
+          onAction: (confirmed) =>
+              confirmed ? confirm() : Navigator.of(dialogContext).pop(),
+        );
+      },
     );
     if (typed != null && mounted) setState(() => _count = typed);
   }
@@ -483,7 +523,7 @@ class _AiFindPageState extends State<AiFindPage> {
                 GlassSegment(depth, depth.label),
             ],
             selected: _depth,
-            onChanged: (depth) => setState(() => _depth = depth),
+            onChanged: _pickDepth,
           ),
         ),
         GroupedHelpRow(

@@ -15,6 +15,7 @@ class _FakeTts extends ChangeNotifier implements ReaderTtsSheetController {
 
   int previous = 0;
   int next = 0;
+  int stopped = 0;
 
   @override
   late final SleepTimer sleepTimer = SleepTimer(onExpired: () {});
@@ -33,7 +34,7 @@ class _FakeTts extends ChangeNotifier implements ReaderTtsSheetController {
   Future<void> toggle() async {}
 
   @override
-  Future<void> stop() async {}
+  Future<void> stop() async => stopped++;
 
   @override
   Future<void> setRate(double value) async {}
@@ -138,5 +139,23 @@ void main() {
 
     expect(tts.previous, 0);
     expect(tts.next, 0);
+  });
+
+  testWidgets('沒在朗讀時結束朗讀灰著，朗讀中與暫停中按了交給控制器', (tester) async {
+    final idle = _FakeTts(ReaderTtsPhase.idle);
+    addTearDown(idle.dispose);
+    await pumpPanel(tester, idle);
+    await tester.tap(find.text('結束朗讀'));
+    await tester.pump();
+    expect(idle.stopped, 0);
+
+    for (final phase in [ReaderTtsPhase.reading, ReaderTtsPhase.paused]) {
+      final tts = _FakeTts(phase);
+      addTearDown(tts.dispose);
+      await pumpPanel(tester, tts);
+      await tester.tap(find.text('結束朗讀'));
+      await tester.pump();
+      expect(tts.stopped, 1, reason: '$phase');
+    }
   });
 }

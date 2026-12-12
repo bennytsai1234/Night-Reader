@@ -9,7 +9,9 @@ import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/features/settings/sync_status_text.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
@@ -52,17 +54,28 @@ import 'package:night_reader/core/chinese/chinese_display.dart';
 
 enum _BookshelfBatchAction { checkUpdate, delete }
 
-/// 一次加入好幾個本地書的結果，寫給讀者看：全成功、部分失敗或全失敗。
-/// [failed] 是失敗的檔名（不含副檔名）和原因（`檔名：原因`）。
+/// 一次加入好幾個本地書的結果，寫給讀者看：全成功、部分失敗或全失敗，書架上
+/// 本來就有的另外說「已在書架」。
+/// [failed] 是失敗的檔名（不含副檔名）和原因（`檔名：原因`），[existing]
+/// 是本來就在書架上的書名。
 @visibleForTesting
 String localBookImportMessage({
   required int added,
   required List<String> failed,
+  List<String> existing = const [],
 }) {
-  if (failed.isEmpty) return added == 1 ? '匯入成功' : '已加入 $added 本';
+  final already = existing.isEmpty
+      ? null
+      : '${existing.map((name) => '《$name》').join('、')}已在書架';
+  if (failed.isEmpty) {
+    if (already == null) return added == 1 ? '匯入成功' : '已加入 $added 本';
+    return added == 0 ? already : '已加入 $added 本，$already';
+  }
   final names = failed.join('、');
-  if (added == 0) return '匯入失敗：$names';
-  return '已加入 $added 本，${failed.length} 本失敗：$names';
+  final lead = added == 0
+      ? '匯入失敗：$names'
+      : '已加入 $added 本，${failed.length} 本失敗：$names';
+  return already == null ? lead : '$lead；$already';
 }
 
 /// 頁首兩個選單的非排序項目；排序項目直接用 [BookshelfSortMode]。
@@ -189,6 +202,13 @@ class _BookshelfPageState extends State<BookshelfPage>
 
   final Set<String> _selectedUrls = {};
   _BookshelfBatchAction? _batchAction;
+
+  // 自訂排序的列表：長按拿起一本書，放開時手指沒移動就開選單、有拖動才換位置。
+  // 拖曳的起點只在拿起與放下時通知，手指移動了多遠自己從按下開始量。
+  Book? _pickedBook;
+  Offset? _pressOrigin;
+  Rect? _pressRect;
+  double _pressTravel = 0;
 
   /// 書移到最前面這類順序改變時書卡平滑換位（換排序方式整頁交叉淡化），新加入的書淡入。
   /// 移出的書淡完時重建一次，清單才真的拿掉它們、其他書卡補位。
@@ -944,6 +964,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       message = localBookImportMessage(
         added: result.added,
         failed: [...rejected, ...result.failed],
+        existing: result.existing,
       );
     } catch (e) {
       message = failureMessage('匯入', e);
@@ -955,33 +976,56 @@ class _BookshelfPageState extends State<BookshelfPage>
     messenger.showSnackBar(SnackBar(content: UiText(message)));
   }
 
-  /// 貼一本書的詳情頁網址：夜讀用對得上這個網站的書源抓詳情，找到後打開
-  /// 書籍詳情，加不加入由讀者在詳情頁決定（同外部連結，ADR 0086、0090）。
-  Future<void> _showAddBookUrlDialog(BuildContext context) async {
-    final url = await showStatefulAppAlert<String>(
+  /// 問一個網址的提示框：框裡沒有字時送出鈕灰著、鍵盤完成鍵不送出。傳回
+  /// 填的網址；取消或點框外是 null。
+  Future<String?> _askUrl(
+    BuildContext context, {
+    required String title,
+    required String submitLabel,
+  }) {
+    // 確認時把網址作為結果帶回；輸入框控制器由提示框擁有。
+    return showStatefulAppAlert<String>(
       context: context,
       fieldTexts: const [''],
       builder: (dialogContext, _, fields) {
-        void submit() => Navigator.of(dialogContext).pop(fields.single.text);
-        return AppAlert<bool>(
-          title: '貼上書的網址',
-          content: TextField(
-            controller: fields.single,
-            autofocus: true,
-            keyboardType: TextInputType.url,
-            textInputAction: TextInputAction.done,
-            decoration: const InputDecoration(hintText: 'https://'),
-            onSubmitted: (_) => submit(),
+        final field = fields.single;
+        void submit() {
+          if (field.isFilled) Navigator.of(dialogContext).pop(field.text);
+        }
+
+        return FilledTextBuilder(
+          controller: field,
+          builder: (context, filled) => AppAlert<bool>(
+            title: title,
+            content: TextField(
+              controller: field,
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              textInputAction: TextInputAction.done,
+              decoration: const InputDecoration(hintText: 'https://'),
+              onSubmitted: (_) => submit(),
+            ),
+            actions: [
+              const AppAlertAction(label: '取消', value: false),
+              AppAlertAction(
+                label: submitLabel,
+                value: true,
+                isDefault: true,
+                enabled: filled,
+              ),
+            ],
+            onAction: (confirmed) =>
+                confirmed ? submit() : Navigator.of(dialogContext).pop(),
           ),
-          actions: const [
-            AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '加入', value: true, isDefault: true),
-          ],
-          onAction: (confirmed) =>
-              confirmed ? submit() : Navigator.of(dialogContext).pop(),
         );
       },
     );
+  }
+
+  /// 貼一本書的詳情頁網址：夜讀用對得上這個網站的書源抓詳情，找到後打開
+  /// 書籍詳情，加不加入由讀者在詳情頁決定（同外部連結，ADR 0086、0090）。
+  Future<void> _showAddBookUrlDialog(BuildContext context) async {
+    final url = await _askUrl(context, title: '貼上書的網址', submitLabel: '加入');
     final link = url?.trim() ?? '';
     if (link.isEmpty || !context.mounted) return;
     await AssociationHandlerService().addBookFromPaste(context, link);
@@ -991,31 +1035,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     BuildContext context,
     BookshelfProvider provider,
   ) async {
-    // 確認時把網址作為結果帶回；輸入框控制器由提示框擁有。
-    final url = await showStatefulAppAlert<String>(
-      context: context,
-      fieldTexts: const [''],
-      builder: (dialogContext, _, fields) {
-        void submit() => Navigator.of(dialogContext).pop(fields.single.text);
-        return AppAlert<bool>(
-          title: '從網址匯入書架',
-          content: TextField(
-            controller: fields.single,
-            autofocus: true,
-            keyboardType: TextInputType.url,
-            textInputAction: TextInputAction.done,
-            decoration: const InputDecoration(hintText: 'https://'),
-            onSubmitted: (_) => submit(),
-          ),
-          actions: const [
-            AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '匯入', value: true, isDefault: true),
-          ],
-          onAction: (confirmed) =>
-              confirmed ? submit() : Navigator.of(dialogContext).pop(),
-        );
-      },
-    );
+    final url = await _askUrl(context, title: '從網址匯入書架', submitLabel: '匯入');
     final trimmed = url?.trim() ?? '';
     if (trimmed.isEmpty || !context.mounted) return;
     try {
@@ -1137,9 +1157,9 @@ class _BookshelfPageState extends State<BookshelfPage>
   ) {
     final padding = ReadableWidth.cardInsetOf(context)
         .copyWith(top: topInset, bottom: bottomInset);
-    // 自訂排序時長按拖曳換位置，不開情境選單；其餘操作走「選取」。多選時
-    // 仍是同一個清單、只關掉拖曳：換成另一種清單會丟掉捲動位置，書卡也會
-    // 重建，勾選圈直接冒出來而不是滑進來。
+    // 自訂排序時長按拿起一本書：放開時沒移動開情境選單，有拖動就換位置。
+    // 多選時仍是同一個清單、只關掉拖曳：換成另一種清單會丟掉捲動位置，書卡
+    // 也會重建，勾選圈直接冒出來而不是滑進來。
     if (provider.sortMode == BookshelfSortMode.custom) {
       return ReorderableListView.builder(
         padding: padding,
@@ -1147,8 +1167,14 @@ class _BookshelfPageState extends State<BookshelfPage>
         // 拖曳的起點自己包（見下面），多選時關掉；預設的會依開關換外層
         // 元件，書卡跟著重建。
         buildDefaultDragHandles: false,
-        onReorderStart: (_) => AppHaptics.lift(),
-        onReorderEnd: (_) => AppHaptics.snap(),
+        onReorderStart: (index) {
+          _pickedBook = books[index];
+          AppHaptics.lift();
+        },
+        onReorderEnd: (_) {
+          AppHaptics.snap();
+          _openMenuIfNotMoved(provider);
+        },
         onReorderItem: (oldIndex, newIndex) {
           // 清單裡可能還有淡出中的書（已不在書架上）：照書換算成書架上的
           // 位置。
@@ -1219,6 +1245,39 @@ class _BookshelfPageState extends State<BookshelfPage>
     );
   }
 
+  /// 放開被拿起的書時，手指從按下到現在沒有移動超過觸控容差：當成長按，開
+  /// 情境選單。
+  void _openMenuIfNotMoved(BookshelfProvider provider) {
+    final book = _pickedBook;
+    final rect = _pressRect;
+    _pickedBook = null;
+    if (book == null || rect == null) return;
+    final slop =
+        MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ?? kTouchSlop;
+    if (_pressTravel > slop) return;
+    unawaited(
+      _showBookMenu(provider, provider.current(book), rect, grid: false),
+    );
+  }
+
+  /// 自訂排序的書卡：記下手指按下的位置與書卡的範圍，放開時判斷有沒有拖動。
+  Widget _trackPress(Widget card) => Builder(
+    builder: (context) => Listener(
+      onPointerDown: (event) {
+        _pressOrigin = event.position;
+        _pressTravel = 0;
+        _pressRect = globalRectOf(context);
+      },
+      onPointerMove: (event) {
+        final origin = _pressOrigin;
+        if (origin == null) return;
+        final travel = (event.position - origin).distance;
+        if (travel > _pressTravel) _pressTravel = travel;
+      },
+      child: card,
+    ),
+  );
+
   Widget _buildListCard(
     BookshelfProvider provider,
     Book shown, {
@@ -1240,26 +1299,30 @@ class _BookshelfPageState extends State<BookshelfPage>
         builder: (context, book, _) => _UpdateBadgeOf(
           badges: provider.updateBadges,
           bookUrl: book.bookUrl,
-          builder: (badge) => BookshelfListCard(
-            book: book,
-            radius: merged
-                ? BookshelfListCard.mergedRadius(index: index, count: count)
-                : null,
-            updateBadge: selecting ? null : badge,
-            selecting: selecting,
-            selected: _selectedUrls.contains(book.bookUrl),
-            onTap: () => selecting
-                ? _toggleSelected(book)
-                : _openBook(provider.current(book)),
-            onLongPress: selecting || reorderable
-                ? null
-                : (rect) => _showBookMenu(
-                    provider,
-                    provider.current(book),
-                    rect,
-                    grid: false,
-                  ),
-          ),
+          builder: (badge) {
+            final listCard = BookshelfListCard(
+              book: book,
+              radius: merged
+                  ? BookshelfListCard.mergedRadius(index: index, count: count)
+                  : null,
+              updateBadge: selecting ? null : badge,
+              selecting: selecting,
+              selected: _selectedUrls.contains(book.bookUrl),
+              onTap: () => selecting
+                  ? _toggleSelected(book)
+                  : _openBook(provider.current(book)),
+              // 自訂排序的長按交給拖曳的起點：放開沒動才開選單。
+              onLongPress: selecting || reorderable
+                  ? null
+                  : (rect) => _showBookMenu(
+                      provider,
+                      provider.current(book),
+                      rect,
+                      grid: false,
+                    ),
+            );
+            return reorderable ? _trackPress(listCard) : listCard;
+          },
         ),
       ),
     );

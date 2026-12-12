@@ -5,6 +5,9 @@ import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
+
+import '../../support/tap_reach.dart';
+
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/shared/widgets/book/locked_chapter_icon.dart';
@@ -456,6 +459,18 @@ void main() {
       expect(drawer.tapped, [31]);
     });
 
+    testWidgets('搜尋框按鍵盤完成鍵：框收起、搜尋留著、結果直接露出', (tester) async {
+      await pump(tester);
+      await tester.tap(find.byTooltip('搜尋目錄'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '風起');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      expect(find.text('搜尋目錄'), findsNothing);
+      expect(find.text('2/40 章'), findsOneWidget);
+    });
+
     testWidgets('搜尋字清空回到整份目錄；重新打開面板時搜尋也清掉', (tester) async {
       final drawer = await pump(tester);
       await search(tester, '風起');
@@ -480,5 +495,32 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('共 40 章'), findsOneWidget);
     });
+  });
+
+  testWidgets('the tab switch reaches 44 tall around its 36 tall track', (
+    tester,
+  ) async {
+    final chapters = [BookChapter(url: '/c/1', title: '第一章')];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReaderChaptersDrawer(
+            chapters: chapters,
+            currentChapter: ValueNotifier(0),
+            titleFor: (index) => chapters[index].title,
+            onChapterTap: (_) {},
+            bookmarks: ValueNotifier<List<Bookmark>>([]),
+            highlights: ValueNotifier<List<Highlight>>([]),
+          ),
+        ),
+      ),
+    );
+    final tabs = find.byWidgetPredicate((w) => w is GlassSegmented);
+    final track = tester.getRect(tabs);
+    expect(track.height, GlassSegmented.trackHeight);
+
+    final far = reach(tester, track, tabs, max: 12);
+    expect(far.top, closeTo(4, 0.5));
+    expect(far.bottom, closeTo(4, 0.5));
   });
 }

@@ -5,6 +5,7 @@ import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
+import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/features/settings/reader_prefs_repository.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_groups.dart';
@@ -14,6 +15,7 @@ import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/features/settings/theme_settings_provider.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/popups/undo_notice.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -75,6 +77,118 @@ void main() {
     });
   });
 
+  group('恢復預設的復原', () {
+    test('排版：連看不到的項目一起寫回重設前的值，也存進偏好', () async {
+      final settings = ReaderSettingsController();
+      settings
+        ..setBodyBold(true)
+        ..setTitleCenter(true)
+        ..setTypography(fontSize: 30, lineHeight: 2.4, textIndent: 4);
+      await pumpEventQueue();
+
+      final undo = settings.resetTypography();
+      await pumpEventQueue();
+      final defaults = ReaderPrefsSnapshot.defaults();
+      expect(settings.fontSize, defaults.fontSize);
+      expect(settings.bodyBold, defaults.bodyBold);
+
+      undo();
+      await pumpEventQueue();
+      expect(settings.fontSize, 30);
+      expect(settings.lineHeight, 2.4);
+      expect(settings.textIndent, 4);
+      expect(settings.bodyBold, isTrue);
+      expect(settings.titleCenter, isTrue);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getDouble(PreferKey.readerFontSize), 30);
+      expect(prefs.getInt(PreferKey.readerTextIndent), 4);
+    });
+
+    test('版面：頁首頁尾與時間格式也寫回', () async {
+      final settings = ReaderSettingsController();
+      settings
+        ..setLineChars(40)
+        ..setJustifyText(!settings.justifyText)
+        ..setUse24HourClock(!settings.use24HourClock)
+        ..setHeaderInfo(
+          const ReaderInfoSlots(
+            left: ReaderInfoItem.none,
+            right: ReaderInfoItem.none,
+          ),
+        );
+      await pumpEventQueue();
+      final changed = (
+        lineChars: settings.lineChars,
+        justify: settings.justifyText,
+        clock: settings.use24HourClock,
+        header: settings.headerInfo,
+      );
+      expect(settings.isPageLayoutDefault, isFalse);
+
+      final undo = settings.resetPageLayout();
+      await pumpEventQueue();
+      expect(settings.isPageLayoutDefault, isTrue);
+
+      undo();
+      await pumpEventQueue();
+      expect(settings.lineChars, changed.lineChars);
+      expect(settings.justifyText, changed.justify);
+      expect(settings.use24HourClock, changed.clock);
+      expect(settings.headerInfo, changed.header);
+      expect(settings.isPageLayoutDefault, isFalse);
+    });
+
+    test('點擊區域寫回；控制器釋放後再按什麼都不做', () async {
+      final settings = ReaderSettingsController();
+      settings.setClickAction(0, ReaderTapAction.values.last.code);
+      final before = List<int>.of(settings.clickActions);
+      await pumpEventQueue();
+
+      final undo = settings.resetClickActions();
+      await pumpEventQueue();
+      expect(settings.clickActions, ReaderTapAction.defaultGrid());
+      undo();
+      await pumpEventQueue();
+      expect(settings.clickActions, before);
+
+      final other = ReaderSettingsController();
+      final lateUndo = other.resetClickActions();
+      other.dispose();
+      expect(lateUndo, returnsNormally);
+    });
+
+    testWidgets('排版卡：按「恢復預設」跳提示，「復原」把調過的字號收回來', (tester) async {
+      final settings = ReaderSettingsController();
+      final undoNotice = UndoNotice();
+      final groups = ReaderSettingsGroups(settings, undoNotice: undoNotice);
+      addTearDown(groups.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(child: groups.typography()),
+          ),
+        ),
+      );
+      // 還在暫存的步進也算進重設前的值。
+      await tester.tap(find.byIcon(Icons.add_rounded).first);
+      await tester.tap(find.byIcon(Icons.add_rounded).first);
+      await tester.pump();
+      final adjusted = ReaderPrefsSnapshot.defaults().fontSize + 1;
+
+      await tester.ensureVisible(find.widgetWithText(GroupedRow, '恢復預設'));
+      await tester.tap(find.widgetWithText(GroupedRow, '恢復預設'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(settings.fontSize, ReaderPrefsSnapshot.defaults().fontSize);
+      expect(find.text('已恢復預設'), findsOneWidget);
+
+      await tester.tap(find.text('復原'));
+      await tester.pumpAndSettle();
+      expect(settings.fontSize, adjusted);
+    });
+  });
+
   Future<ReaderSettingsController> pumpSection(WidgetTester tester) async {
     final settings = ReaderSettingsController();
     final groups = ReaderSettingsGroups(settings);
@@ -128,6 +242,45 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     expect(settings.fontSize, ReaderPrefsSnapshot.defaults().fontSize);
     expect(resetRow().enabled, isFalse);
+  });
+
+  testWidgets('點擊區域：最後一格喚起選單換不掉，還有別格喚起選單時照換', (tester) async {
+    final settings = ReaderSettingsController();
+    final groups = ReaderSettingsGroups(settings);
+    addTearDown(groups.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: groups.clickActions()),
+        ),
+      ),
+    );
+
+    // 只剩正中間一格喚起選單：選項表上其他功能灰著、說明原因，點了不換。
+    for (var zone = 0; zone < 9; zone++) {
+      if (zone != 4) {
+        settings.setClickAction(zone, ReaderTapAction.nextPage.code);
+      }
+    }
+    await tester.pump();
+    await tester.tap(find.text('喚起選單'));
+    await tester.pumpAndSettle();
+    expect(find.text('至少要留一格「喚起選單」'), findsOneWidget);
+    await tester.tap(find.text('上一頁').last);
+    await tester.pumpAndSettle();
+    expect(settings.clickActions[4], ReaderTapAction.menu.code);
+
+    // 另外留一格喚起選單，正中間那格就能換掉。
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    settings.setClickAction(0, ReaderTapAction.menu.code);
+    await tester.pump();
+    await tester.tap(find.text('喚起選單').last);
+    await tester.pumpAndSettle();
+    expect(find.text('至少要留一格「喚起選單」'), findsNothing);
+    await tester.tap(find.text('上一頁').last);
+    await tester.pumpAndSettle();
+    expect(settings.clickActions[4], ReaderTapAction.prevPage.code);
   });
 
   test('menu sheet theme follows menu palette colors', () {

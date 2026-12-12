@@ -32,6 +32,7 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
@@ -417,9 +418,14 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
           onChanged: provider.setSearchQuery,
         ),
       ),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
-        child: _buildCheckStatusBar(context, provider),
+      // 狀態列 40 高，「暫停」「結束」緊鄰：可點的高度上下補到 44，左右不動；
+      // 上面接圓角的搜尋框、下面接頁首的淡出，空白接得住。
+      HitSlop.toMinSize(
+        const Size(0, AppGlass.buttonSize),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
+          child: _buildCheckStatusBar(context, provider),
+        ),
       ),
       if (_isImporting)
         Padding(
@@ -466,6 +472,8 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         ],
         bottom: bottom,
         bottomHeight: bottomHeight,
+        // 最下面的校驗狀態列 40 高，下緣補到 44。
+        bottomHitSlop: _statusBarHitSlop,
       );
     }
 
@@ -511,8 +519,14 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       ],
       bottom: bottom,
       bottomHeight: bottomHeight,
+      // 最下面的校驗狀態列 40 高，下緣補到 44。
+      bottomHitSlop: _statusBarHitSlop,
     );
   }
+
+  static const EdgeInsets _statusBarHitSlop = EdgeInsets.only(
+    bottom: (AppGlass.buttonSize - SourceCheckStatusBar.height) / 2,
+  );
 
   /// 校驗狀態列只聽自己顯示的進度與摘要，校驗跑著時不重建整頁。
   Widget _buildCheckStatusBar(

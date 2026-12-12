@@ -6,6 +6,8 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 
+import '../../../support/tap_reach.dart';
+
 void main() {
   const segments = [
     GlassSegment(0, '不轉換'),
@@ -193,5 +195,42 @@ void main() {
           ..rrect(color: chrome.groupedSurface),
       );
     });
+  });
+
+  testWidgets('the track stays 36 tall but taps reach 44 tall', (tester) async {
+    final changes = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            // 上層要有地方收：一個剛好和軌道一樣高的框收不到多出來的那一圈。
+            child: SizedBox(
+              width: 300,
+              height: 80,
+              child: Center(
+                child: GlassSegmented<int>(
+                  segments: segments,
+                  selected: 0,
+                  onChanged: changes.add,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final finder = find.byType(GlassSegmented<int>);
+    final track = tester.getRect(finder);
+    expect(track.height, GlassSegmented.trackHeight);
+
+    final far = reach(tester, track, finder, max: 12);
+    expect(far.top, closeTo(4, 0.5));
+    expect(far.bottom, closeTo(4, 0.5));
+    expect(far.left, 0, reason: '左右不補，分段之間緊鄰');
+
+    // 點在軌道上緣外 3dp，選到那個位置的分段。
+    await tester.tapAt(track.topCenter + const Offset(0, -3));
+    await tester.pumpAndSettle();
+    expect(changes, [1]);
   });
 }

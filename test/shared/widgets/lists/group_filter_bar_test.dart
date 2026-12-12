@@ -5,6 +5,8 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/group_filter_bar.dart';
 
+import '../../../support/tap_reach.dart';
+
 void main() {
   Future<List<String?>> pumpBar(
     WidgetTester tester, {
@@ -178,6 +180,24 @@ void main() {
     await tester.pumpAndSettle();
 
     expectSelectedChipVisible(tester, '分組19');
+  });
+
+  testWidgets('the capsules and the grid button stay 34 tall but reach 44', (
+    tester,
+  ) async {
+    await pumpBar(tester);
+    final bar = find.byType(GroupFilterBar<String?>);
+    final grid = find.byIcon(Icons.grid_view_rounded);
+    final button = find.ancestor(
+      of: grid,
+      matching: find.byType(GlassIconButton),
+    );
+    final rect = tester.getRect(button);
+    expect(rect.size, const Size.square(GroupFilterBar.height));
+
+    final far = reach(tester, rect, bar, max: 12);
+    expect(far.top, closeTo(5, 0.5));
+    expect(far.bottom, closeTo(5, 0.5));
   });
 }
 

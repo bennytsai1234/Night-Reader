@@ -570,7 +570,11 @@ class _SourceLoginPageState extends State<SourceLoginPage>
                 ),
               ),
               const SizedBox(height: AppSpacing.md),
-              AlertTextField(controller: fields.single, autofocus: true),
+              AlertTextField(
+                controller: fields.single,
+                autofocus: true,
+                onSubmitted: (_) => submit(),
+              ),
             ],
           ),
           actions: const [

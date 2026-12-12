@@ -9,6 +9,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import '../search_provider.dart';
 
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
+import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 
 /// SearchAppBar - 搜尋頁面頂部欄
@@ -91,13 +92,11 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
         // NavigationToolbar 兩側已有 middleSpacing，補到與分組卡片對齊；
         // 平板上跟著內容欄（[ReadableWidth]）。
         padding: EdgeInsets.symmetric(
-          horizontal:
-              AppGrouped.margin -
-              AppSpacing.md +
-              ReadableWidth.sideOf(MediaQuery.sizeOf(context).width),
+          horizontal: ReadableWidth.sideOf(MediaQuery.sizeOf(context).width),
         ),
         // 左右各一顆（docs/design/components.md）：只有圖示、和搜尋框同高，
-        // 搜尋框在標題的位置。
+        // 搜尋框在標題的位置。兩顆鈕的 44 寬把圖示到搜尋框的間隔與圖示外側
+        // 到卡片邊的內距算在裡面，圖示的位置不變。
         child: Row(
           children: [
             _BareAction(
@@ -105,8 +104,8 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
               iconSize: 20,
               tooltip: '返回',
               onPressed: onBack,
+              outerSide: _BareActionSide.start,
             ),
-            const SizedBox(width: AppSpacing.md),
             Expanded(
               child: SearchField(
                 controller: controller,
@@ -115,13 +114,13 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
                 onSubmitted: onSearch,
               ),
             ),
-            const SizedBox(width: AppSpacing.md),
             _BareAction(
               icon: Icons.auto_awesome_outlined,
               iconSize: 24,
               tooltip: 'AI 找書',
               accent: true,
               onPressed: onAiFind,
+              outerSide: _BareActionSide.end,
             ),
           ],
         ),
@@ -178,18 +177,20 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
               ),
             ),
             const SizedBox(width: AppSpacing.sm),
-            GlassCapsule(
-              label: unfinished ? '結束' : '搜尋',
-              icon: unfinished ? Icons.stop_rounded : Icons.search_rounded,
-              foregroundColor: unfinished ? scheme.error : null,
-              tooltip: unfinished ? '結束搜尋' : '搜尋',
-              onTap: () {
-                if (unfinished) {
-                  provider.stopSearch();
-                } else {
-                  onSearch(controller.text);
-                }
-              },
+            // 搜尋框沒有字時「搜尋」灰著；搜尋中的「結束」不看框裡的字。
+            FilledTextBuilder(
+              controller: controller,
+              builder: (context, filled) => GlassCapsule(
+                label: unfinished ? '結束' : '搜尋',
+                icon: unfinished ? Icons.stop_rounded : Icons.search_rounded,
+                foregroundColor: unfinished ? scheme.error : null,
+                tooltip: unfinished ? '結束搜尋' : '搜尋',
+                onTap: unfinished
+                    ? provider.stopSearch
+                    : filled
+                    ? () => onSearch(controller.text)
+                    : null,
+              ),
             ),
           ],
         ),
@@ -198,14 +199,22 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
+/// 鈕靠螢幕邊的那一側。
+enum _BareActionSide { start, end }
+
 /// 搜尋頁首兩側的鈕：只有圖示、不加底，和搜尋框同寬高的一格
 /// （docs/design/screens.md「搜尋」）。✦ 是 24 的強調色，有沒有設定 AI 服務都在。
+///
+/// 點擊範圍 44×44：圖示外側到卡片邊的內距（[AppGrouped.margin] −
+/// [AppSpacing.md]）與圖示到搜尋框的間隔（[AppSpacing.md]）都算在鈕裡，圖示
+/// 離螢幕邊與搜尋框的距離沒變。
 class _BareAction extends StatelessWidget {
   const _BareAction({
     required this.icon,
     required this.iconSize,
     required this.tooltip,
     required this.onPressed,
+    required this.outerSide,
     this.accent = false,
   });
 
@@ -213,11 +222,18 @@ class _BareAction extends StatelessWidget {
   final double iconSize;
   final String tooltip;
   final VoidCallback onPressed;
+  final _BareActionSide outerSide;
   final bool accent;
+
+  /// 圖示所在的那一格的寬度。
+  static const double _iconCell = 28;
+  static const double _outer = AppGrouped.margin - AppSpacing.md;
+  static const double _inner = AppSpacing.md;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final start = outerSide == _BareActionSide.start;
     return Tooltip(
       message: context.ui(tooltip),
       excludeFromSemantics: true,
@@ -228,13 +244,19 @@ class _BareAction extends StatelessWidget {
           scale: 0.9,
           onTap: onPressed,
           child: SizedBox(
-            width: _width,
+            width: _outer + _iconCell + _inner,
             height: AppGlass.buttonSize,
-            child: Center(
-              child: Icon(
-                icon,
-                size: iconSize,
-                color: accent ? scheme.primary : scheme.onSurface,
+            child: Padding(
+              padding: EdgeInsetsDirectional.only(
+                start: start ? _outer : _inner,
+                end: start ? _inner : _outer,
+              ),
+              child: Center(
+                child: Icon(
+                  icon,
+                  size: iconSize,
+                  color: accent ? scheme.primary : scheme.onSurface,
+                ),
               ),
             ),
           ),
@@ -242,6 +264,4 @@ class _BareAction extends StatelessWidget {
       ),
     );
   }
-
-  static const double _width = 28;
 }

@@ -793,4 +793,92 @@ void main() {
       expect(stored.where((t) => t.bookUrl == book.bookUrl), isEmpty);
     });
   });
+
+  group('刪掉任務的「復原」', () {
+    DownloadTask task(String name, int status, {int successCount = 0}) =>
+        DownloadTask(
+          bookUrl: 'https://undo.example/$name',
+          bookName: name,
+          totalCount: 10,
+          successCount: successCount,
+          status: status,
+        );
+
+    late DownloadService service;
+
+    setUp(() async {
+      service = DownloadService();
+      // 載入完成前不動佇列；排程不要真的開跑。
+      await service.resumeRestoredDownloads();
+      service.isDownloading = true;
+      service.tasks.clear();
+      // 同一個資料庫前面的測試留下的任務列。
+      for (final t in await db.downloadDao.getAll()) {
+        await db.downloadDao.deleteByUrl(t.bookUrl);
+      }
+      for (final t in [
+        task('甲', DownloadTask.statusPaused, successCount: 2),
+        task('乙', DownloadTask.statusDownloading, successCount: 4),
+        task('丙', DownloadTask.statusFailed, successCount: 5)
+          ..setFailure(reason: 'timeout', message: '逾時', chapterIndex: 5),
+      ]) {
+        await db.downloadDao.upsert(t);
+        service.tasks.add(t);
+      }
+    });
+
+    tearDown(() async {
+      service.isDownloading = false;
+      service.tasks.clear();
+      for (final t in await db.downloadDao.getAll()) {
+        await db.downloadDao.deleteByUrl(t.bookUrl);
+      }
+    });
+
+    test('放回原本的位置，進度與失敗原因照刪掉前', () async {
+      final removal = service.removeTask('https://undo.example/丙')!;
+      expect(service.tasks.map((t) => t.bookName), ['甲', '乙']);
+
+      await service.restoreTask(removal);
+
+      expect(service.tasks.map((t) => t.bookName), ['甲', '乙', '丙']);
+      final restored = service.tasks.last;
+      expect(restored.isFailed, isTrue);
+      expect(restored.successCount, 5);
+      expect(restored.lastErrorMessage, '逾時');
+      final stored = await db.downloadDao.getAll();
+      expect(stored.map((t) => t.bookName), ['甲', '乙', '丙']);
+      expect(stored.last.lastErrorMessage, '逾時');
+    });
+
+    test('刪掉時正在下載的，放回來排隊重抓；暫停的照舊暫停', () async {
+      final downloading = service.removeTask('https://undo.example/乙')!;
+      final paused = service.removeTask('https://undo.example/甲')!;
+      // 刪掉時任務物件被標成暫停，復原不能拿那個狀態。
+      await service.restoreTask(paused);
+      await service.restoreTask(downloading);
+
+      expect(service.tasks.map((t) => t.bookName), ['甲', '乙', '丙']);
+      expect(service.tasks[0].isPaused, isTrue);
+      expect(service.tasks[1].isWaiting, isTrue);
+      expect(service.tasks[1].successCount, 4);
+    });
+
+    test('同一本書已經重新排進佇列時不重複放回', () async {
+      final removal = service.removeTask('https://undo.example/乙')!;
+      service.tasks.add(task('乙', DownloadTask.statusWaiting));
+
+      await service.restoreTask(removal);
+
+      expect(service.tasks.where((t) => t.bookName == '乙'), hasLength(1));
+      expect(
+        service.tasks.firstWhere((t) => t.bookName == '乙').isWaiting,
+        isTrue,
+      );
+    });
+
+    test('佇列裡沒有的任務刪不出紀錄', () {
+      expect(service.removeTask('https://undo.example/沒有'), isNull);
+    });
+  });
 }

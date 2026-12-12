@@ -25,6 +25,7 @@ import 'package:night_reader/features/search/widgets/search_suggestion_view.dart
 import 'package:night_reader/features/search/widgets/search_result_item.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -166,6 +167,44 @@ void main() {
     await tester.runAsync(() => provider().ready);
     await tester.pump();
     expect(find.text('夜雨'), findsOneWidget);
+  });
+
+  testWidgets('長按一筆搜尋紀錄直接刪、不先問，提示的「復原」放回原本的次數', (tester) async {
+    final keywords = GetIt.instance<SearchKeywordDao>();
+    await tester.runAsync(() async {
+      await keywords.saveKeyword('夜雨');
+      await keywords.saveKeyword('夜雨');
+      await keywords.saveKeyword('星河');
+      await SearchProvider.prefetchHistory();
+    });
+    final provider = await pushSearch(tester);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => provider().ready);
+    await tester.pump();
+
+    await tester.longPress(find.text('夜雨'));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    // 沒有確認框，列已經沒了，提示給「復原」。
+    expect(find.text('刪除'), findsNothing);
+    expect(find.text('夜雨'), findsNothing);
+    expect(find.text('已刪除搜尋紀錄'), findsOneWidget);
+    expect(await tester.runAsync(() => keywords.getByWord('夜雨')), isNull);
+
+    await tester.tap(find.text('復原'));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump();
+    expect(find.text('夜雨'), findsOneWidget);
+    final restored = await tester.runAsync(() => keywords.getByWord('夜雨'));
+    expect(restored?.usage, 2);
+    await tester.pumpAndSettle();
   });
 
   /// 資料表寫入提交後，資料層在背景重讀；等它讀到這一筆。
@@ -780,6 +819,33 @@ void main() {
 
     expect(find.textContaining('個書源搜尋失敗'), findsNothing);
     expect(find.text('找不到相關書籍'), findsOneWidget);
+  });
+
+  testWidgets('搜尋框沒有字時「搜尋」灰著，有字才能按', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: const SearchPage(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    VoidCallback? searchTap() => tester
+        .widget<GlassCapsule>(find.widgetWithText(GlassCapsule, '搜尋'))
+        .onTap;
+    expect(searchTap(), isNull);
+
+    await tester.enterText(find.byType(TextField), '   ');
+    await tester.pump();
+    expect(searchTap(), isNull);
+
+    await tester.enterText(find.byType(TextField), '斗破');
+    await tester.pump();
+    expect(searchTap(), isNotNull);
+
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+    expect(searchTap(), isNull);
   });
 
   testWidgets('typing suggests matching history in either script', (

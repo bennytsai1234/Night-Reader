@@ -98,6 +98,7 @@ class ReaderTtsPanel extends StatelessWidget {
                   ),
                   title: '結束朗讀',
                   showChevron: false,
+                  enabled: tts.phase != ReaderTtsPhase.idle,
                   onTap: () => unawaited(tts.stop()),
                 ),
               ],

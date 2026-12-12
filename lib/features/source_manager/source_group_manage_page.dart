@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -184,13 +186,8 @@ class SourceGroupManagePage extends StatelessWidget {
     await showStatefulAppAlert<void>(
       context: context,
       fieldTexts: [oldName ?? ''],
-      builder: (dialogContext, setDialogState, fields) => AppAlert<bool>(
-        title: oldName == null ? '新增分組' : '重新命名分組',
-        onAction: (confirmed) async {
-          if (!confirmed) {
-            Navigator.pop(dialogContext);
-            return;
-          }
+      builder: (dialogContext, setDialogState, fields) {
+        Future<void> confirm() async {
           final name = fields.single.text.trim();
           if (name.isEmpty) {
             setDialogState(() => inputError = '請輸入分組名稱');
@@ -209,7 +206,16 @@ class SourceGroupManagePage extends StatelessWidget {
                   ),
                 ),
               );
-              if (urls == null || urls.isEmpty) return;
+              if (urls == null || urls.isEmpty) {
+                // 分組由書源組成，沒選書源就不建立；離開時說一聲，名字不是
+                // 悄悄白打。
+                if (pageContext.mounted) {
+                  ScaffoldMessenger.of(
+                    pageContext,
+                  ).showSnackBar(SnackBar(content: UiText('沒選書源，沒有建立「$name」')));
+                }
+                return;
+              }
               await provider.selectionAddToGroups(urls, name);
             } else {
               await provider.renameGroup(oldName, name);
@@ -221,22 +227,29 @@ class SourceGroupManagePage extends StatelessWidget {
               );
             }
           }
-        },
-        content: AlertTextField(
-          controller: fields.single,
-          autofocus: true,
-          errorText: inputError,
-          onChanged: (_) {
-            if (inputError != null) {
-              setDialogState(() => inputError = null);
-            }
-          },
-        ),
-        actions: const [
-          AppAlertAction(label: '取消', value: false),
-          AppAlertAction(label: '確定', value: true, isDefault: true),
-        ],
-      ),
+        }
+
+        return AppAlert<bool>(
+          title: oldName == null ? '新增分組' : '重新命名分組',
+          onAction: (confirmed) =>
+              confirmed ? confirm() : Navigator.pop(dialogContext),
+          content: AlertTextField(
+            controller: fields.single,
+            autofocus: true,
+            errorText: inputError,
+            onChanged: (_) {
+              if (inputError != null) {
+                setDialogState(() => inputError = null);
+              }
+            },
+            onSubmitted: (_) => unawaited(confirm()),
+          ),
+          actions: const [
+            AppAlertAction(label: '取消', value: false),
+            AppAlertAction(label: '確定', value: true, isDefault: true),
+          ],
+        );
+      },
     );
   }
 

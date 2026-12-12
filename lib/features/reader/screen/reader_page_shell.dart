@@ -397,14 +397,15 @@ class ReaderPageShell extends StatelessWidget {
         }
         onSystemBack();
       },
-      // 目錄蓋在整個 Scaffold 上：提示（SnackBar）在暗幕底下，和系統抽屜一樣。
-      child: ReaderSidePanel(
-        controller: chapterPanelController,
-        panel: chapterPanel,
-        onOpenChanged: onChapterPanelChanged,
-        onClosed: onChapterPanelClosed,
-        child: Scaffold(
-          body: Container(
+      // 目錄蓋在 Scaffold 的內容上、不蓋 Scaffold 自己：提示（SnackBar）畫在
+      // 暗幕與目錄上面，目錄裡左滑刪書籤、標註的「復原」點得到。
+      child: Scaffold(
+        body: ReaderSidePanel(
+          controller: chapterPanelController,
+          panel: chapterPanel,
+          onOpenChanged: onChapterPanelChanged,
+          onClosed: onChapterPanelClosed,
+          child: Container(
             color: backgroundColor,
             child: Stack(
               children: [

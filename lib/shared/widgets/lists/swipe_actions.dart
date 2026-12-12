@@ -53,7 +53,9 @@ const double _kFullSwipeFraction = 0.6;
 ///
 /// 水平拖動露出列尾（[trailing]，向左滑）或列首（[leading]，向右滑）的
 /// 動作按鈕；拖過一半露出寬度放開會停在展開狀態，滑過列寬約 60% 會觸發
-/// 最外側動作（列尾為最後一個、列首為第一個）。展開時點列本身只會收合。
+/// 最外側動作（列尾為最後一個、列首為第一個）。展開時點列本身只會收合，
+/// 按在列以外的任何地方（清單空白、頁首、別的列）也收合，那一下點擊照樣
+/// 送到被點的東西。
 /// 只使用水平拖動手勢，不攔截清單的垂直捲動；清單捲動時自動收合。
 /// 觸控門檻取裝置的（`MediaQuery.gestureSettingsOf`），和清單捲動、
 /// [PageView] 一樣；斜著拖時偏橫向才由列接走。放在可左右滑動的容器裡時，
@@ -224,6 +226,12 @@ class _SwipeActionsState extends State<SwipeActions>
     if (_offset.value != 0) _animateOffset(0);
   }
 
+  /// 按在列以外的地方：展開著就收合。拖動中與已經觸發動作的不理。
+  void _closeOnOutsideTap() {
+    if (_dragging || _fired || _offset.value == 0) return;
+    _close();
+  }
+
   void _setArmed(bool armed, {bool haptic = true}) {
     if (_armed == armed) return;
     _armed = armed;
@@ -382,6 +390,9 @@ class _SwipeActionsState extends State<SwipeActions>
           },
           child: row,
         );
+        // 展開時按在列以外的任何地方（清單空白、頁首、別的列）就收合；
+        // 按下那一刻就收，那一下點擊照樣送到被點的東西。
+        row = TapRegion(onTapOutside: (_) => _closeOnOutsideTap(), child: row);
         // 無障礙：不靠滑動也能從列的自訂動作選單執行。停用時也包同一層
         // Semantics，只是不給動作：開關 [enabled] 時樹的形狀不變，列裡的
         // 元件（例如書源列進出選取時的勾選圈與列尾）才不會被整個重建、

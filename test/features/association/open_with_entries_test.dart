@@ -597,5 +597,54 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(minutes: 1));
     });
+
+    // 兩個貼網址的框：框裡沒有字時送出鈕灰著、鍵盤完成鍵不送出、框留著。
+    for (final (menuLabel, submitLabel) in const [
+      ('貼上書的網址', '加入'),
+      ('從網址匯入書架', '匯入'),
+    ]) {
+      testWidgets('「$menuLabel」框沒有字時「$submitLabel」灰著、完成鍵不送出', (tester) async {
+        setUpPhone(tester);
+        await tester.runAsync(() async {
+          await setUpApp();
+          await seedLibrary();
+        });
+        await pumpApp(tester);
+
+        await tester.tap(find.byTooltip('加入書籍'));
+        await settle(tester, const Duration(milliseconds: 600));
+        await tester.tap(find.text(menuLabel));
+        await settle(tester, const Duration(milliseconds: 600));
+
+        VoidCallback? submitTap() => tester
+            .widget<InkWell>(
+              find.ancestor(
+                of: find.text(submitLabel),
+                matching: find.byType(InkWell),
+              ),
+            )
+            .onTap;
+        expect(submitTap(), isNull);
+
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await settle(tester, const Duration(milliseconds: 600));
+        expect(find.byType(TextField), findsOneWidget);
+
+        // 只有空白也算沒填。
+        await tester.enterText(find.byType(TextField), '   ');
+        await tester.pump();
+        expect(submitTap(), isNull);
+
+        await tester.enterText(find.byType(TextField), 'https://a.example/1');
+        await tester.pump();
+        expect(submitTap(), isNotNull);
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await settle(tester, const Duration(milliseconds: 600));
+        expect(find.byType(TextField), findsNothing);
+
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pump(const Duration(minutes: 1));
+      });
+    }
   });
 }

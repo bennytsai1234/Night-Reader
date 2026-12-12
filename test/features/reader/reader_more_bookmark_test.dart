@@ -59,6 +59,20 @@ void main() {
     expect(saved.excerpt, selected.excerpt);
     expect(saved.anchor, jsonEncode(selected.location.toJson()));
     expect(find.text('已加入書籤'), findsOneWidget);
+
+    // 同一句再按一次：不再存，說已經有了。
+    await showReaderMenu(tester);
+    await tester.tap(find.byTooltip('更多').last);
+    await settle(tester, const Duration(milliseconds: 600));
+    await tester.tap(find.text('書籤'));
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(await tester.runAsync(getIt<BookmarkDao>().getAll), hasLength(1));
+    expect(find.text('這一句已經有書籤'), findsOneWidget);
     await tearDownApp(tester);
   });
 }

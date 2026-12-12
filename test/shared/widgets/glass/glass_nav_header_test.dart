@@ -174,4 +174,101 @@ void main() {
     expect(left, right, reason: '同樣兩個字的鈕，左右一樣大');
     expect(left.height, AppGlass.buttonSize, reason: '不被工具列拉高');
   });
+
+  group('tap targets', () {
+    Widget tall({required double statusBar, required GlassNavHeader header}) {
+      return MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: MediaQuery(
+          data: MediaQueryData(
+            size: const Size(400, 800),
+            padding: EdgeInsets.only(top: statusBar),
+          ),
+          child: Scaffold(
+            extendBodyBehindAppBar: true,
+            appBar: header,
+            body: const SizedBox.expand(),
+          ),
+        ),
+      );
+    }
+
+    // Android 的狀態列視窗收走它那一條的觸控，頁首的鈕往上收進狀態列的那一段
+    // （ADR 0075）點不到；鈕往下補同樣多，可點的高度才還是 44。
+    testWidgets('buttons under a tall status bar reach as far below as the '
+        'status bar covers', (tester) async {
+      AppGlass.statusBarSlack = AppGlass.statusBarSlackOf(54);
+      addTearDown(() => AppGlass.statusBarSlack = 0);
+      var taps = 0;
+      await tester.pumpWidget(
+        tall(
+          statusBar: 54,
+          header: GlassNavHeader(
+            title: '書源管理',
+            leading: GlassIconButton(icon: Icons.sort, onPressed: () => taps++),
+          ),
+        ),
+      );
+      final button = tester.getRect(find.byType(GlassIconButton));
+      // 圓鈕上緣 46、狀態列下緣 54：蓋住 8。
+      expect(button.top, 46);
+
+      await tester.tapAt(button.bottomCenter + const Offset(0, 6));
+      expect(taps, 1);
+      await tester.tapAt(button.bottomCenter + const Offset(0, 9));
+      expect(taps, 1, reason: '只補被狀態列蓋住的那 8');
+      expect(
+        tester.getRect(find.byType(GlassIconButton)),
+        button,
+        reason: '看得到的圓鈕不動',
+      );
+    });
+
+    testWidgets('a header that clears the status bar adds nothing', (
+      tester,
+    ) async {
+      var taps = 0;
+      await tester.pumpWidget(
+        tall(
+          statusBar: 24,
+          header: GlassNavHeader(
+            title: '書源管理',
+            leading: GlassIconButton(icon: Icons.sort, onPressed: () => taps++),
+          ),
+        ),
+      );
+      final button = tester.getRect(find.byType(GlassIconButton));
+      await tester.tapAt(button.bottomCenter + const Offset(0, 2));
+      expect(taps, 0);
+    });
+
+    testWidgets('the row under the title reaches 44 tall around a 34 tall '
+        'capsule row', (tester) async {
+      var taps = 0;
+      await tester.pumpWidget(
+        tall(
+          statusBar: 24,
+          header: GlassNavHeader(
+            title: '搜尋',
+            bottomHeight: GlassCapsule.height,
+            bottom: Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(left: 16),
+                child: GlassCapsule(label: '搜尋', onTap: () => taps++),
+              ),
+            ),
+          ),
+        ),
+      );
+      final capsule = tester.getRect(find.byType(GlassCapsule));
+      expect(capsule.height, GlassCapsule.height, reason: '看得到的高度不動');
+
+      await tester.tapAt(capsule.topCenter + const Offset(0, -4));
+      await tester.tapAt(capsule.bottomCenter + const Offset(0, 4));
+      expect(taps, 2);
+      await tester.tapAt(capsule.topCenter + const Offset(0, -6));
+      expect(taps, 2);
+    });
+  });
 }

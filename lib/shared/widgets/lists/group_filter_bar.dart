@@ -8,6 +8,7 @@ import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
 import '../popups/app_bottom_sheet.dart';
 import '../glass/glass.dart';
+import '../hit_slop.dart';
 import 'search_field.dart';
 
 /// [GroupFilterBar] 的單一選項：分組值、顯示名稱與其中的書源數。
@@ -127,45 +128,49 @@ class _GroupFilterBarState<T> extends State<GroupFilterBar<T>> {
     _chipKeys.removeWhere((value, _) => !values.contains(value));
 
     final height = GroupFilterBar.heightOf(context);
-    return SizedBox(
-      height: height,
-      child: Row(
-        children: [
-          _chip(widget.all),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            // 一次建立所有膠囊，不隨捲動才建：選到遠處的分組時（包括從
-            // 「全部分組」面板選的），_revealSelected 要靠每一顆的
-            // GlobalKey.currentContext 才找得到目標。這是拿建立成本換任意
-            // 位置都能可靠定位；分組很多時整列建立的工作量跟著增加，需要
-            // 時再改成支援按索引定位的捲動方式。
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              physics: const BouncingScrollPhysics(),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final (index, group) in widget.groups.indexed) ...[
-                    if (index > 0) const SizedBox(width: AppSpacing.sm),
-                    _chip(
-                      group,
-                      key: _chipKeys.putIfAbsent(group.value, GlobalKey.new),
-                    ),
+    // 膠囊與右邊的鈕 34 高：這一列可點的高度上下補到 44。
+    return HitSlop.toMinSize(
+      const Size(0, AppGlass.buttonSize),
+      child: SizedBox(
+        height: height,
+        child: Row(
+          children: [
+            _chip(widget.all),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              // 一次建立所有膠囊，不隨捲動才建：選到遠處的分組時（包括從
+              // 「全部分組」面板選的），_revealSelected 要靠每一顆的
+              // GlobalKey.currentContext 才找得到目標。這是拿建立成本換任意
+              // 位置都能可靠定位；分組很多時整列建立的工作量跟著增加，需要
+              // 時再改成支援按索引定位的捲動方式。
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final (index, group) in widget.groups.indexed) ...[
+                      if (index > 0) const SizedBox(width: AppSpacing.sm),
+                      _chip(
+                        group,
+                        key: _chipKeys.putIfAbsent(group.value, GlobalKey.new),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: AppSpacing.sm),
-          GlassIconButton(
-            icon: Icons.grid_view_rounded,
-            tooltip: '全部分組',
-            size: height,
-            iconSize: 17,
-            // 沒有分組時灰掉（ADR 0059）。
-            onPressed: widget.groups.isEmpty ? null : _openPicker,
-          ),
-        ],
+            const SizedBox(width: AppSpacing.sm),
+            GlassIconButton(
+              icon: Icons.grid_view_rounded,
+              tooltip: '全部分組',
+              size: height,
+              iconSize: 17,
+              // 沒有分組時灰掉（ADR 0059）。
+              onPressed: widget.groups.isEmpty ? null : _openPicker,
+            ),
+          ],
+        ),
       ),
     );
   }

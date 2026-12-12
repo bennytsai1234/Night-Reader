@@ -7,6 +7,7 @@ import '../../theme/app_chrome.dart';
 import '../../theme/app_haptics.dart';
 import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
+import '../hit_slop.dart';
 import '../skeleton/grouped_list_skeleton.dart';
 import '../text/drag_overflow_text.dart';
 import '../text/ui_text.dart';
@@ -424,19 +425,24 @@ class GroupedSwitch extends StatelessWidget {
       ),
     );
 
-    return Semantics(
-      toggled: value,
-      enabled: enabled,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: enabled ? () => toggle(value, onChanged!) : null,
-        // 開關的開或關是狀態，停用時軌道顏色留著，只降透明度；所在的列
-        // 已經整列灰掉時不再降。
-        child: Opacity(
-          opacity: enabled || DisabledDim.covers(context)
-              ? 1
-              : AppDisabled.opacity,
-          child: track,
+    // 軌道 40×24，可點的範圍四周補到 44×44：點在開關旁邊是切換，不是開出
+    // 整列的編輯。
+    return HitSlop.toMinSize(
+      const Size.square(AppGlass.buttonSize),
+      child: Semantics(
+        toggled: value,
+        enabled: enabled,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: enabled ? () => toggle(value, onChanged!) : null,
+          // 開關的開或關是狀態，停用時軌道顏色留著，只降透明度；所在的列
+          // 已經整列灰掉時不再降。
+          child: Opacity(
+            opacity: enabled || DisabledDim.covers(context)
+                ? 1
+                : AppDisabled.opacity,
+            child: track,
+          ),
         ),
       ),
     );
