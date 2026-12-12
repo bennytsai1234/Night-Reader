@@ -120,28 +120,37 @@ class _ExploreExpansionMotion {
   _ExploreExpansionMotion({
     required this.sourceUrl,
     required TickerProvider vsync,
-  }) : controller = AnimationController(
-         vsync: vsync,
-         duration: AppMotion.menu,
-       ) {
-    progress = CurvedAnimation(
-      parent: controller,
-      curve: AppMotion.scrollCurve,
-    );
-  }
+    required this.measureThrough,
+  }) : scroll = AnimationController(vsync: vsync, duration: AppMotion.scroll),
+       reveal = AnimationController(vsync: vsync, duration: AppMotion.menu);
 
   final String sourceUrl;
+  final double measureThrough;
+  final contentKey = GlobalKey();
+  final AnimationController scroll;
+  final AnimationController reveal;
+  late final scrollProgress = CurvedAnimation(
+    parent: scroll,
+    curve: AppMotion.scrollCurve,
+  );
+  late final progress = CurvedAnimation(
+    parent: reveal,
+    curve: AppMotion.menuCurve,
+  );
   bool interrupted = false;
-  final AnimationController controller;
-  late final CurvedAnimation progress;
+  bool scrollCompleted = false;
+  bool kindsReady = false;
+  bool waitingForHeight = false;
 
   void dispose() {
+    scrollProgress.dispose();
     progress.dispose();
-    controller.dispose();
+    scroll.dispose();
+    reveal.dispose();
   }
 }
 
-/// 清單跟著展開進度捲一次。手指接手時 Flutter 會直接結束這次捲動。
+/// 展開分類前，先把書源捲到頁首下方。手指接手時 Flutter 會直接結束這次捲動。
 class _PinSource extends ScrollActivity {
   _PinSource(_SourcePosition super.position, this.progress, this.target)
     : start = position.pixels {
@@ -193,7 +202,7 @@ class _SourcePosition extends ScrollPositionWithSingleContext {
     if (pin is _PinSource && identical(pin.progress, progress)) goIdle();
   }
 
-  // 最後一列展開時可捲範圍會變長。排版時直接按新範圍決定位置，
+  // 切換書源時，上一個分類區收合會改變可捲範圍。排版時直接按新範圍決定位置，
   // 同一張畫面就能到位，不必等畫完再發起另一段捲動。
   @override
   bool correctForNewDimensions(
@@ -240,12 +249,15 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   final LinkedHashMap<_ExploreKindWidthKey, double> _kindWidthCache =
       LinkedHashMap<_ExploreKindWidthKey, double>();
 
-  /// 目前唯一可以帶動書源列置頂的展開意圖。快速連點會讓舊意圖失效。
+  /// 目前唯一的書源展開流程，依序負責定位和揭露分類。
   _ExploreExpansionMotion? _activeMotion;
   final Set<_ExploreExpansionMotion> _retiringMotions = {};
 
   /// 直接展開下一個書源時，上方被收合的書源；它這一幀立即收合，不播動畫。
   String? _snapCollapseUrl;
+
+  /// 靠近清單底部時，只在末尾預留定位需要的捲動空間。
+  double _trailingScrollExtent = 0;
 
   /// Scaffold 內容區的系統內距（含玻璃頁首與底部浮動分頁列）。
   EdgeInsets _bodyPadding = EdgeInsets.zero;
@@ -271,6 +283,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     if (kind == _shownKind) return;
     _shownKind = kind;
     _cancelExpansionMotion();
+    _trailingScrollExtent = 0;
     // 換了一整份清單，從頂端開始看。
     if (_scrollController.hasClients) _scrollController.jumpTo(0);
   }
@@ -522,7 +535,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       child: ListView.builder(
         controller: _scrollController,
         padding: _listPadding,
-        itemCount: count,
+        itemCount: count + (_trailingScrollExtent > 0 ? 1 : 0),
         findChildIndexCallback: (key) {
           if (key is! ValueKey<String>) return null;
           final index = provider.sources.indexWhere(
@@ -531,6 +544,9 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
           return index < 0 ? null : index;
         },
         itemBuilder: (context, index) {
+          if (index == count) {
+            return SizedBox(height: _trailingScrollExtent);
+          }
           final source = provider.sources[index];
           return GroupedSliceItem(
             key: ValueKey(source.bookSourceUrl),
@@ -571,11 +587,10 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     required bool isLoadingKinds,
     required List<ExploreKind> kinds,
   }) {
-    final hasMotion =
-        isExpanded &&
-        _activeMotion?.sourceUrl == source.bookSourceUrl &&
-        !isLoadingKinds;
-    final motion = hasMotion ? _activeMotion : null;
+    final isOpen = isExpanded && !isLoadingKinds;
+    final motion = isOpen && _activeMotion?.sourceUrl == source.bookSourceUrl
+        ? _activeMotion
+        : null;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -589,11 +604,15 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
               onTap: () {
                 if (!isExpanded) {
                   _collapseExpandedAbove(provider, index);
-                  _beginExpansionMotion(source.bookSourceUrl);
+                  final motion = _beginExpansionMotion(source.bookSourceUrl);
+                  provider.toggleExpand(index);
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    _prepareExpansionScroll(motion);
+                  });
                 } else {
                   _cancelExpansionMotion();
+                  provider.toggleExpand(index);
                 }
-                provider.toggleExpand(index);
               },
               onLongPress: () => _showSourceMenu(rowContext, provider, source),
               child: _SourceRow(
@@ -607,14 +626,23 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
         KeyedSubtree(
           key: _kindsKeys.putIfAbsent(source.bookSourceUrl, GlobalKey.new),
           child: _KindsReveal(
-            open: isExpanded && !isLoadingKinds,
+            open: isOpen,
             snap: source.bookSourceUrl == _snapCollapseUrl,
             progress: motion?.progress,
             onReady: motion == null
                 ? null
-                : () => _startExpansionMotion(motion),
-            child: isExpanded && !isLoadingKinds
+                : () {
+                    if (!identical(motion, _activeMotion)) return;
+                    motion.kindsReady = true;
+                    if (motion.waitingForHeight) {
+                      motion.waitingForHeight = false;
+                      _prepareExpansionScroll(motion);
+                    }
+                    _maybeStartReveal(motion);
+                  },
+            child: isOpen
                 ? Padding(
+                    key: motion?.contentKey,
                     padding: const EdgeInsets.fromLTRB(
                       AppGrouped.rowPadding,
                       0,
@@ -632,6 +660,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
                             source,
                             kinds: kinds,
                             revealProgress: motion?.progress,
+                            measureThrough: motion?.measureThrough ?? 0,
                           ),
                   )
                 : null,
@@ -645,6 +674,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     BookSource source, {
     required List<ExploreKind> kinds,
     required Animation<double>? revealProgress,
+    required double measureThrough,
   }) {
     final chrome = AppChrome.of(context);
     final error = Theme.of(context).colorScheme.error;
@@ -652,6 +682,8 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       kinds: kinds,
       scrollController: _scrollController,
       revealProgress: revealProgress,
+      scrollProgress: revealProgress == null ? null : _activeMotion?.scroll,
+      measureThrough: measureThrough,
       trailingRevealExtent: AppSpacing.lg,
       tint: chrome.groupedBackground,
       errorColor: error,
@@ -859,9 +891,29 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     );
   }
 
-  void _beginExpansionMotion(String sourceUrl) {
+  double? _sourceOffset(String url) {
+    final target = _itemKeys[url]?.currentContext?.findRenderObject();
+    if (target == null || !_scrollController.hasClients) return null;
+    final viewport = RenderAbstractViewport.maybeOf(target);
+    if (viewport == null) return null;
+    return math.max(
+      _scrollController.position.minScrollExtent,
+      viewport.getOffsetToReveal(target, 0).offset - _bodyPadding.top,
+    );
+  }
+
+  _ExploreExpansionMotion _beginExpansionMotion(String sourceUrl) {
     _cancelExpansionMotion();
-    _activeMotion = _ExploreExpansionMotion(sourceUrl: sourceUrl, vsync: this);
+    final offset = _sourceOffset(sourceUrl);
+    final motion = _ExploreExpansionMotion(
+      sourceUrl: sourceUrl,
+      vsync: this,
+      measureThrough: offset == null
+          ? 0
+          : math.max(0, offset - _scrollController.position.maxScrollExtent),
+    );
+    _activeMotion = motion;
+    return motion;
   }
 
   void _cancelExpansionMotion() {
@@ -869,13 +921,15 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     _activeMotion = null;
     if (motion == null) return;
     if (_scrollController.hasClients) {
-      _scrollController.position.stopFollowing(motion.progress);
+      _scrollController.position.stopFollowing(motion.scrollProgress);
     }
+    if (_trailingScrollExtent > 0) setState(() => _trailingScrollExtent = 0);
     _retireExpansionMotion(motion);
   }
 
   void _retireExpansionMotion(_ExploreExpansionMotion motion) {
-    motion.controller.stop();
+    motion.scroll.stop();
+    motion.reveal.stop();
     if (!mounted) {
       motion.dispose();
       return;
@@ -887,55 +941,106 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   }
 
   bool _onScrollNotification(ScrollNotification notification) {
+    final motion = _activeMotion;
+    if (motion == null || motion.scrollCompleted || notification.depth != 0) {
+      return false;
+    }
     if (notification is ScrollStartNotification &&
         notification.dragDetails != null) {
-      _activeMotion?.interrupted = true;
+      motion.interrupted = true;
+      motion.scroll.stop();
+    }
+    if (notification is ScrollEndNotification && motion.interrupted) {
+      motion.scrollCompleted = true;
+      _maybeStartReveal(motion);
     }
     return false;
   }
 
-  void _startExpansionMotion(_ExploreExpansionMotion motion) {
+  void _maybeStartReveal(_ExploreExpansionMotion motion) {
     if (!mounted ||
         !identical(motion, _activeMotion) ||
-        !_scrollController.hasClients) {
+        !motion.scrollCompleted ||
+        !motion.kindsReady ||
+        motion.reveal.status != AnimationStatus.dismissed) {
       return;
     }
-    final sourceUrl = motion.sourceUrl;
-    final itemContext = _itemKeys[sourceUrl]?.currentContext;
-    if (itemContext == null) return;
-    final target = itemContext.findRenderObject();
-    if (target == null) return;
-    final viewport = RenderAbstractViewport.maybeOf(target);
-    if (viewport == null) return;
-    // 展開的書源捲到玻璃頁首下方，而不是被頁首蓋住。
-    final position = _scrollController.position;
-    final offset = math
-        .max(
-          position.minScrollExtent,
-          viewport.getOffsetToReveal(target, 0).offset - _bodyPadding.top,
-        )
-        .toDouble();
-    final needsScroll =
-        (offset - position.pixels).abs() > 0.5 && !motion.interrupted;
-    motion.controller.duration = needsScroll
-        ? AppMotion.scroll
-        : AppMotion.menu;
-    if (needsScroll) {
-      position.follow(motion.progress, offset);
-      motion.controller.addStatusListener((status) {
+    if (_trailingScrollExtent > 0) {
+      motion.reveal.addStatusListener((status) {
         if (status != AnimationStatus.completed) return;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _scrollController.hasClients) {
-            _scrollController.position.stopFollowing(motion.progress);
+          if (mounted && identical(motion, _activeMotion)) {
+            setState(() => _trailingScrollExtent = 0);
           }
         });
       });
     }
     if (MediaQuery.disableAnimationsOf(context)) {
-      motion.controller.value = 1;
+      motion.reveal.value = 1;
     } else {
-      motion.controller.forward(from: 0);
+      motion.reveal.forward();
     }
+  }
+
+  void _prepareExpansionScroll(_ExploreExpansionMotion motion) {
+    if (!mounted || !identical(motion, _activeMotion) || motion.interrupted) {
+      return;
+    }
+    final offset = _sourceOffset(motion.sourceUrl);
+    if (offset == null) {
+      motion.scrollCompleted = true;
+      _maybeStartReveal(motion);
+      return;
+    }
+    final position = _scrollController.position;
+    final missing = offset - position.maxScrollExtent;
+    if (missing > 0.5) {
+      // 底部只借用分類即將佔的高度，避免把最後一列硬推到頁首，留下整頁空白。
+      final height = motion.contentKey.currentContext?.size?.height;
+      if (height == null) {
+        motion.waitingForHeight = true;
+        return;
+      }
+      final reserve = math.min(missing, height);
+      final target = position.maxScrollExtent + reserve;
+      setState(() => _trailingScrollExtent = reserve);
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _startExpansionScroll(motion, target),
+      );
+      return;
+    }
+    _startExpansionScroll(motion, offset);
+  }
+
+  void _startExpansionScroll(_ExploreExpansionMotion motion, double target) {
+    if (!mounted ||
+        !identical(motion, _activeMotion) ||
+        motion.interrupted ||
+        !_scrollController.hasClients) {
+      return;
+    }
+    final position = _scrollController.position;
+    final offset = target
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    if ((offset - position.pixels).abs() <= 0.5 ||
+        MediaQuery.disableAnimationsOf(context)) {
+      if ((offset - position.pixels).abs() > 0.5) position.jumpTo(offset);
+      motion.scrollCompleted = true;
+      _maybeStartReveal(motion);
+      return;
+    }
+    position.follow(motion.scrollProgress, offset);
+    motion.scroll.addStatusListener((status) {
+      if (status != AnimationStatus.completed) return;
+      if (!mounted || !identical(motion, _activeMotion)) return;
+      if (_scrollController.hasClients) {
+        _scrollController.position.stopFollowing(motion.scrollProgress);
+      }
+      motion.scrollCompleted = true;
+      _maybeStartReveal(motion);
+    });
+    motion.scroll.forward();
   }
 }
 
@@ -1043,7 +1148,7 @@ class _KindsReveal extends StatefulWidget {
   /// 這一次切換直接到位、不播動畫（見 `_collapseExpandedAbove`）。
   final bool snap;
 
-  /// 展開與書源置頂共用的進度；收合仍由本元件完成。
+  /// 分類展開進度；收合仍由本元件完成。
   final Animation<double>? progress;
   final VoidCallback? onReady;
 

@@ -28,6 +28,8 @@ class LazyLegadoExploreKindFlow extends StatefulWidget {
     required this.scrollController,
     this.revealProgress,
     this.trailingRevealExtent = 0,
+    this.measureThrough = 0,
+    this.scrollProgress,
     required this.tint,
     required this.errorColor,
     required this.measureLabelWidth,
@@ -39,6 +41,10 @@ class LazyLegadoExploreKindFlow extends StatefulWidget {
   final ScrollController scrollController;
   final Animation<double>? revealProgress;
   final double trailingRevealExtent;
+
+  /// 清單底部定位需要的高度。只量到足夠的列，不提早建立按鈕。
+  final double measureThrough;
+  final Animation<double>? scrollProgress;
   final Color tint;
   final Color errorColor;
   final double Function(String label) measureLabelWidth;
@@ -157,6 +163,10 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
           // 先排第一列的幾何資料；零高度時不建立膠囊，第一個正高度幀
           // 再建立真正會露出的列。
           _appendRows(width, 1);
+          while (_nextKind < widget.kinds.length &&
+              _knownHeight < widget.measureThrough) {
+            _appendRows(width, 1);
+          }
         }
 
         final viewportRange = _visibleRange(context);
@@ -395,7 +405,13 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
     if (progress == null) return extent;
     final visibleHeight =
         progress.value * (extent + widget.trailingRevealExtent);
-    return visibleHeight.clamp(0, extent).toDouble();
+    // 自動捲動減速後，逐列準備展開時最先出現的按鈕。
+    // 外層仍裁成零高度，沒有自動捲動時照原本可見的高度建立。
+    final scroll = widget.scrollProgress?.value ?? 0;
+    final rows = ((scroll - 0.4) * 6).floor().clamp(0, 3);
+    final prepared =
+        rows * (GlassCapsule.height + _verticalSpacing) - _verticalSpacing;
+    return math.max(visibleHeight, prepared).clamp(0, extent).toDouble();
   }
 
   ({double start, double end}) _widgetRange(

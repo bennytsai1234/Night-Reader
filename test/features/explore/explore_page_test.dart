@@ -176,6 +176,7 @@ void main() {
       const ExploreKind(title: '分類甲', url: 'https://k.example'),
     ]);
     await tester.pump();
+    await tester.pump();
     final flow = find.byType(LazyLegadoExploreKindFlow);
     final reveal = find
         .ancestor(of: flow, matching: find.byType(SizeTransition))
@@ -200,7 +201,94 @@ void main() {
     expect(startedProgress, inExclusiveRange(0.7, 0.9));
   });
 
-  testWidgets('the scroll and reveal use the same progress', (tester) async {
+  testWidgets('disabled animations still reach the source and reveal it', (
+    tester,
+  ) async {
+    final provider = ExploreProvider(
+      sourceDao: _FakeSourceDao([
+        for (var i = 0; i < 24; i++)
+          BookSource(
+            bookSourceUrl: 'https://s$i.example',
+            bookSourceName: '書源$i',
+            exploreUrl: 'https://s$i.example/explore',
+            customOrder: i,
+          ),
+      ]),
+      kindsLoader: (_, {source}) async => [
+        const ExploreKind(title: '分類甲', url: 'https://k.example'),
+      ],
+    );
+    addTearDown(provider.dispose);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ExploreProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: true),
+              child: const ExplorePage(),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('書源10'),
+      140,
+      scrollable: find.byType(Scrollable).first,
+    );
+    final source = find.text('書源10');
+    await tester.tap(source);
+    await tester.pumpAndSettle();
+
+    final headerBottom = tester.getBottomLeft(find.byType(GlassNavHeader)).dy;
+    final sourceTop = tester.getTopLeft(source).dy;
+    expect(sourceTop, greaterThanOrEqualTo(headerBottom));
+    expect(sourceTop, lessThan(headerBottom + 24));
+    expect(find.text('分類甲'), findsOneWidget);
+    expect(provider.expandedIndex, 10);
+  });
+
+  testWidgets('an empty category result still reveals its empty label', (
+    tester,
+  ) async {
+    final provider = ExploreProvider(
+      sourceDao: _FakeSourceDao([
+        BookSource(
+          bookSourceUrl: 'https://s.example',
+          bookSourceName: '書源甲',
+          exploreUrl: 'https://s.example/explore',
+        ),
+      ]),
+      kindsLoader: (_, {source}) async => const [],
+    );
+    addTearDown(provider.dispose);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ExploreProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const ExplorePage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('書源甲'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('沒有分類'), findsOneWidget);
+    expect(find.byType(LazyLegadoExploreKindFlow), findsNothing);
+  });
+
+  testWidgets('scrolls first, then reveals categories without moving', (
+    tester,
+  ) async {
     final provider = ExploreProvider(
       sourceDao: _FakeSourceDao([
         for (var i = 0; i < 24; i++)
@@ -259,24 +347,42 @@ void main() {
 
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 160));
-    final middleTop = tester.getTopLeft(source).dy;
+    final scrollTop = tester.getTopLeft(source).dy;
+    expect(scrollTop, lessThan(startTop));
+    expect(find.text('分類0'), findsNothing);
+    expect(starts, 1);
+    expect(ends, 0);
+
+    await tester.pump(const Duration(milliseconds: 160));
     final chip = find.text('分類0');
+    expect(chip, findsOneWidget);
+    expect(chip.hitTestable(), findsNothing);
     final reveal = find
         .ancestor(of: chip, matching: find.byType(SizeTransition))
         .first;
-    final sharedProgress = tester
-        .widget<SizeTransition>(reveal)
-        .sizeFactor
-        .value;
-    expect(sharedProgress, greaterThan(0));
-    expect(sharedProgress, inExclusiveRange(0.7, 0.9));
+    expect(tester.getSize(reveal).height, 0);
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(tester.getSize(reveal).height, 0);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 1));
+    expect(ends, 1);
+    final pinnedTop = tester.getTopLeft(source).dy;
+    expect(pinnedTop, lessThan(scrollTop));
+    await tester.pump();
+    expect(find.byType(LazyLegadoExploreKindFlow), findsOneWidget);
+    final revealStart = tester.widget<SizeTransition>(reveal).sizeFactor.value;
+    expect(revealStart, 0);
 
-    await tester.pumpAndSettle();
-    final endTop = tester.getTopLeft(source).dy;
-    final scrollProgress = (startTop - middleTop) / (startTop - endTop);
-    expect(scrollProgress, closeTo(sharedProgress, 0.08));
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(chip, findsOneWidget);
+    final revealMiddle = tester.widget<SizeTransition>(reveal).sizeFactor.value;
+    expect(revealMiddle, inExclusiveRange(0.7, 0.95));
+    expect(tester.getTopLeft(source).dy, closeTo(pinnedTop, 1));
     expect(starts, 1);
     expect(ends, 1);
+
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(source).dy, closeTo(pinnedTop, 1));
 
     await tester.tap(source);
     await tester.pumpAndSettle();
@@ -294,56 +400,78 @@ void main() {
     expect(tester.getTopLeft(source).dy, closeTo(draggedTop, 1));
     await drag.up();
     await tester.pumpAndSettle();
+    expect(tester.getTopLeft(source).dy, closeTo(draggedTop, 1));
   });
 
-  testWidgets(
-    'the last source and its categories stay visible when pinning is limited',
-    (tester) async {
-      final provider = ExploreProvider(
-        sourceDao: _FakeSourceDao([
-          for (var i = 0; i < 12; i++)
-            BookSource(
-              bookSourceUrl: 'https://s$i.example',
-              bookSourceName: '書源$i',
-              exploreUrl: 'https://s$i.example/explore',
-              customOrder: i,
-            ),
-        ]),
-        kindsLoader: (_, {source}) async => [
-          const ExploreKind(title: '末列分類', url: 'https://last.example'),
-        ],
-      );
-      addTearDown(provider.dispose);
-
-      await tester.pumpWidget(
-        ChangeNotifierProvider<ExploreProvider>.value(
-          value: provider,
-          child: MaterialApp(
-            theme: buildAppTheme(AppStyle.paper, Brightness.light),
-            home: const ExplorePage(),
+  testWidgets('the last source stays still while its categories reveal', (
+    tester,
+  ) async {
+    final provider = ExploreProvider(
+      sourceDao: _FakeSourceDao([
+        for (var i = 0; i < 12; i++)
+          BookSource(
+            bookSourceUrl: 'https://s$i.example',
+            bookSourceName: '書源$i',
+            exploreUrl: 'https://s$i.example/explore',
+            customOrder: i,
           ),
+      ]),
+      kindsLoader: (_, {source}) async => [
+        const ExploreKind(title: '末列分類', url: 'https://last.example'),
+      ],
+    );
+    addTearDown(provider.dispose);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ExploreProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const ExplorePage(),
         ),
-      );
-      await tester.pumpAndSettle();
+      ),
+    );
+    await tester.pumpAndSettle();
 
-      final scrollable = tester.state<ScrollableState>(
-        find.byType(Scrollable).first,
-      );
-      scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
-      await tester.pumpAndSettle();
+    final scrollable = tester.state<ScrollableState>(
+      find.byType(Scrollable).first,
+    );
+    scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+    await tester.pumpAndSettle();
 
-      await tester.tap(find.text('書源11'));
-      await tester.pumpAndSettle();
-      final height =
-          tester.view.physicalSize.height / tester.view.devicePixelRatio;
-      final headerBottom = tester.getBottomLeft(find.byType(GlassNavHeader)).dy;
-      final sourceTop = tester.getTopLeft(find.text('書源11')).dy;
-      final categoryTop = tester.getTopLeft(find.text('末列分類')).dy;
-      expect(sourceTop, greaterThanOrEqualTo(headerBottom - 1));
-      expect(sourceTop, lessThan(height));
-      expect(categoryTop, lessThan(height));
-    },
-  );
+    final initialTop = tester.getTopLeft(find.text('書源11')).dy;
+    await tester.tap(find.text('書源11'));
+    for (
+      var frame = 0;
+      frame < 40 && find.text('末列分類').hitTestable().evaluate().isEmpty;
+      frame++
+    ) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(find.byType(LazyLegadoExploreKindFlow), findsOneWidget);
+    final height =
+        tester.view.physicalSize.height / tester.view.devicePixelRatio;
+    final headerBottom = tester.getBottomLeft(find.byType(GlassNavHeader)).dy;
+    final source = find.text('書源11');
+    final pinnedTop = tester.getTopLeft(source).dy;
+    expect(pinnedTop, greaterThanOrEqualTo(headerBottom));
+    expect(pinnedTop, lessThan(initialTop));
+
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(tester.getTopLeft(source).dy, closeTo(pinnedTop, 1));
+    expect(find.text('末列分類'), findsOneWidget);
+    final categoryTop = tester.getTopLeft(find.text('末列分類')).dy;
+    expect(categoryTop, greaterThan(pinnedTop));
+    expect(categoryTop, lessThan(height));
+
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(source).dy, closeTo(pinnedTop, 1));
+    final reveal = find
+        .ancestor(of: find.text('末列分類'), matching: find.byType(SizeTransition))
+        .first;
+    expect(initialTop - pinnedTop, closeTo(tester.getSize(reveal).height, 1));
+    expect(scrollable.position.extentAfter, closeTo(0, 1));
+  });
 
   testWidgets('a late result from an earlier tap cannot take over the reveal', (
     tester,
@@ -400,9 +528,7 @@ void main() {
     expect(provider.expandedIndex, 1);
   });
 
-  testWidgets('closing during the shared reveal keeps visible categories', (
-    tester,
-  ) async {
+  testWidgets('closing during reveal keeps visible categories', (tester) async {
     final provider = ExploreProvider(
       sourceDao: _FakeSourceDao([
         for (var i = 0; i < 16; i++)
@@ -438,8 +564,14 @@ void main() {
     );
     final source = find.text('書源8');
     await tester.tap(source);
-    await tester.pump();
-    await tester.pump();
+    for (
+      var frame = 0;
+      frame < 40 && find.text('分類0').hitTestable().evaluate().isEmpty;
+      frame++
+    ) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(find.byType(LazyLegadoExploreKindFlow), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 100));
     final chip = find.text('分類0');
     expect(chip, findsOneWidget);
@@ -627,6 +759,7 @@ void main() {
         tester.widgetList<GlassCapsule>(find.byType(GlassCapsule)).length;
 
     await tester.tap(find.text('書源甲'));
+    await tester.pump();
     await tester.pump();
     final flow = find.byType(LazyLegadoExploreKindFlow);
     final reveal = find
