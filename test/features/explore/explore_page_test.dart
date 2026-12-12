@@ -22,6 +22,8 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/tap_reach.dart';
+
 class _FakeSourceDao extends Fake implements BookSourceDao {
   _FakeSourceDao(List<BookSource> sources)
     : _all = sources,
@@ -1721,5 +1723,56 @@ void main() {
       expect(find.byType(SourceLoginPage), findsOneWidget);
       expect(find.text('登入 · 書源甲'), findsOneWidget);
     });
+  });
+
+  testWidgets('category capsules stay 34 tall and reach 42, half the gap '
+      'between two rows each', (tester) async {
+    final kinds = [
+      for (var index = 0; index < 40; index++)
+        ExploreKind(title: '分類${index + 10}', url: 'https://k$index.example'),
+    ];
+    final opened = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Builder(
+                builder: (context) => LazyLegadoExploreKindFlow(
+                  kinds: kinds,
+                  scrollController: ScrollController(),
+                  tint: Colors.black,
+                  errorColor: Colors.red,
+                  measureLabelWidth: (label) =>
+                      GlassCapsule.measuredLabelWidth(context, label),
+                  onOpen: (kind) => opened.add(kind.title),
+                  onError: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    // 第二列的第一顆：上面隔 8、下面也隔 8（有第三列）。
+    final capsules = find.byType(GlassCapsule);
+    final rows = <double>{
+      for (final element in capsules.evaluate())
+        tester.getTopLeft(find.byWidget(element.widget)).dy,
+    }.toList()..sort();
+    expect(rows.length, greaterThan(2));
+    final second = capsules.evaluate().firstWhere(
+      (e) => tester.getTopLeft(find.byWidget(e.widget)).dy == rows[1],
+    );
+    final capsule = find.byWidget(second.widget);
+    final rect = tester.getRect(capsule);
+    expect(rect.height, GlassCapsule.height, reason: '看得到的高度不動');
+
+    final far = reach(tester, rect, capsule, max: 8);
+    expect(far.top, closeTo(4, 0.5));
+    expect(far.bottom, closeTo(4, 0.5));
   });
 }

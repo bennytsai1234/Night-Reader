@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart';
@@ -15,6 +16,7 @@ import '../../theme/app_chrome.dart';
 import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/context_ext.dart';
+import '../hit_slop.dart';
 import '../skeleton/launch_entrance.dart';
 import '../skeleton/skeleton_text.dart';
 
@@ -980,6 +982,7 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
     this.automaticallyImplyLeading = true,
     this.bottom,
     this.bottomHeight = 0,
+    this.bottomHitSlop,
     this.backgroundColor,
     this.foregroundColor,
     this.systemOverlayStyle,
@@ -1015,6 +1018,10 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
   /// 標題列下方附加的內容（例如分段控制、搜尋框、橫向分頁）。
   final Widget? bottom;
   final double bottomHeight;
+
+  /// 附加列可點的範圍往外多出多少。不給時，比 44 矮的附加列上下各補到 44；
+  /// 附加列由好幾列疊成、最後一列比 44 矮時（書源管理的校驗狀態列）給它。
+  final EdgeInsets? bottomHitSlop;
 
   /// 漸隱底色；預設為 scaffold 背景色。
   final Color? backgroundColor;
@@ -1087,6 +1094,13 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
     // 第一個內容接在淡出的下面。
     final barHeight = topPadding + _toolbarHeight + _bottomExtent;
     final totalHeight = barHeight + AppGlass.headerFadeHeight;
+    final toolbarTop = topPadding + AppGlass.headerGap;
+    // 附加列比 44 矮時，上下各補到 44 的點擊範圍；夾在圓鈕列與它之間的
+    // [AppGlass.headerGap] 兩邊補的加起來不能超過這一段。
+    final bottomSlop = math.max(
+      (AppGlass.buttonSize - bottomHeight) / 2,
+      bottomHitSlop?.top ?? 0,
+    );
     final brightness = ThemeData.estimateBrightnessForColor(bg);
     // 開 App 的進場：標題與按鈕先是骨架，跟書架一起換成真的。
     // 左側位置的高度是撐滿工具列的；置中讓玻璃照按鈕自己的大小，不被拉高，
@@ -1152,45 +1166,61 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
             ),
             if (_hasToolbar)
               Positioned(
-                top: topPadding + AppGlass.headerGap,
+                top: toolbarTop,
                 left: 0,
                 right: 0,
                 height: AppGlass.buttonSize,
-                child: NavigationToolbar(
-                  middleSpacing: AppSpacing.md,
-                  leading: !hasLeading
-                      ? null
-                      : Padding(
-                          padding: EdgeInsets.only(left: buttonInset),
-                          child: IconTheme.merge(
-                            data: IconThemeData(color: fg),
-                            child: slot(effectiveLeading),
-                          ),
-                        ),
-                  middle: middle == null
-                      ? null
-                      : LaunchSkeleton.text(
-                          textStyle: AppTextStyles.titleSm,
-                          child: middle,
-                        ),
-                  trailing: trailing.isEmpty
-                      ? null
-                      : Padding(
-                          padding: EdgeInsets.only(right: buttonInset),
-                          child: IconTheme.merge(
-                            data: IconThemeData(color: fg),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                for (var i = 0; i < trailing.length; i++) ...[
-                                  if (i > 0)
-                                    const SizedBox(width: AppSpacing.sm),
-                                  slot(trailing[i]),
-                                ],
-                              ],
+                // 頁首往狀態列拉上去（ADR 0075），圓鈕上緣有一段在狀態列裡，
+                // 那一條的觸控被系統的狀態列收走、App 收不到；往下補同樣多，
+                // 可點的高度才還是 44。
+                child: HitSlop(
+                  inflate: EdgeInsets.only(
+                    bottom: math.min(
+                      math.max(
+                        0.0,
+                        MediaQuery.paddingOf(context).top - toolbarTop,
+                      ),
+                      bottom == null
+                          ? double.infinity
+                          : AppGlass.headerGap - bottomSlop,
+                    ),
+                  ),
+                  child: NavigationToolbar(
+                    middleSpacing: AppSpacing.md,
+                    leading: !hasLeading
+                        ? null
+                        : Padding(
+                            padding: EdgeInsets.only(left: buttonInset),
+                            child: IconTheme.merge(
+                              data: IconThemeData(color: fg),
+                              child: slot(effectiveLeading),
                             ),
                           ),
-                        ),
+                    middle: middle == null
+                        ? null
+                        : LaunchSkeleton.text(
+                            textStyle: AppTextStyles.titleSm,
+                            child: middle,
+                          ),
+                    trailing: trailing.isEmpty
+                        ? null
+                        : Padding(
+                            padding: EdgeInsets.only(right: buttonInset),
+                            child: IconTheme.merge(
+                              data: IconThemeData(color: fg),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  for (var i = 0; i < trailing.length; i++) ...[
+                                    if (i > 0)
+                                      const SizedBox(width: AppSpacing.sm),
+                                    slot(trailing[i]),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                  ),
                 ),
               ),
             if (bottom != null)
@@ -1199,7 +1229,11 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
                 left: contentSide,
                 right: contentSide,
                 height: bottomHeight,
-                child: bottom!,
+                child: HitSlop(
+                  inflate: bottomHitSlop ?? EdgeInsets.zero,
+                  minSize: const Size(0, AppGlass.buttonSize),
+                  child: bottom!,
+                ),
               ),
           ],
         ),

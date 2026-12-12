@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 
 import 'legado_explore_kind_flow.dart';
 
@@ -229,19 +230,24 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
   ) {
     return _rowWidgets.putIfAbsent(rowIndex, () {
       final rowKinds = widget.kinds.sublist(row.start, row.end);
-      return Semantics(
-        key: row.key,
-        container: true,
-        explicitChildNodes: true,
-        child: LegadoExploreKindFlow(
-          styles: rowKinds.map((kind) => kind.effectiveStyle).toList(),
-          minimumWidths: row.minimumWidths,
-          horizontalSpacing: _horizontalSpacing,
-          verticalSpacing: _verticalSpacing,
-          children: [
-            for (final kind in rowKinds)
-              _buildKind(context, kind, shortHanRise),
-          ],
+      // 膠囊 34 高、列與列隔 8：每一列上下各補隔開距離的一半，兩列各管各的
+      // （共 42）。
+      return HitSlop(
+        inflate: const EdgeInsets.symmetric(vertical: _verticalSpacing / 2),
+        child: Semantics(
+          key: row.key,
+          container: true,
+          explicitChildNodes: true,
+          child: LegadoExploreKindFlow(
+            styles: rowKinds.map((kind) => kind.effectiveStyle).toList(),
+            minimumWidths: row.minimumWidths,
+            horizontalSpacing: _horizontalSpacing,
+            verticalSpacing: _verticalSpacing,
+            children: [
+              for (final kind in rowKinds)
+                _buildKind(context, kind, shortHanRise),
+            ],
+          ),
         ),
       );
     });

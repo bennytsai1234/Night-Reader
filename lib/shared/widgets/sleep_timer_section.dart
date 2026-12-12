@@ -7,6 +7,7 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -99,31 +100,36 @@ class _SleepTimerSectionState extends State<SleepTimerSection> {
       builder: (context, _) {
         final timer = widget.timer;
         final status = _status(timer);
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            GlassSegmented<SleepTimerOption>(
-              dense: true,
-              segments: [
-                for (final option in SleepTimerOption.values)
-                  GlassSegment(option, option.label),
-              ],
-              selected: timer.option,
-              onChanged: (option) => unawaited(timer.choose(option)),
-            ),
-            if (timer.option == SleepTimerOption.custom) _customStepper(timer),
-            if (status != null)
-              Padding(
-                padding: const EdgeInsets.only(top: statusGap),
-                child: UiText(
-                  status,
-                  textAlign: TextAlign.center,
-                  style: statusStyle.copyWith(
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+        // 分段（36 高）上下各補到 44 的點擊範圍，上層的內距接得住。
+        return HitSlop(
+          inflate: const EdgeInsets.symmetric(vertical: 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              GlassSegmented<SleepTimerOption>(
+                dense: true,
+                segments: [
+                  for (final option in SleepTimerOption.values)
+                    GlassSegment(option, option.label),
+                ],
+                selected: timer.option,
+                onChanged: (option) => unawaited(timer.choose(option)),
+              ),
+              if (timer.option == SleepTimerOption.custom)
+                _customStepper(timer),
+              if (status != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: statusGap),
+                  child: UiText(
+                    status,
+                    textAlign: TextAlign.center,
+                    style: statusStyle.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   ),
                 ),
-              ),
-          ],
+            ],
+          ),
         );
       },
     );

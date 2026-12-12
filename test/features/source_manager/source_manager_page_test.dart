@@ -20,6 +20,7 @@ import 'package:night_reader/features/source_manager/source_editor_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:night_reader/features/source_manager/widgets/select_action_bar.dart';
+import 'package:night_reader/features/source_manager/widgets/source_check_status_bar.dart';
 import 'package:night_reader/features/source_manager/widgets/source_item_tile.dart';
 import 'package:night_reader/features/source_manager/widgets/source_list_skeleton.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
@@ -35,6 +36,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/glass_motion.dart';
+import '../../support/tap_reach.dart';
 
 class _OwnPathProvider extends PathProviderPlatform {
   _OwnPathProvider(this.path);
@@ -916,6 +918,39 @@ void main() {
     expect(find.text('3/3'), findsOneWidget);
     expect(find.text('已選 3 項'), findsOneWidget);
     expect(find.text('反選'), findsOneWidget);
+  });
+
+  testWidgets('the check status bar is 40 tall but reaches 44, the pause and '
+      'end buttons included', (tester) async {
+    await pumpPage(tester);
+    final bar = find.byType(SourceCheckStatusBar);
+    final rect = tester.getRect(bar);
+    expect(rect.height, SourceCheckStatusBar.height);
+
+    final far = reach(tester, rect, bar, max: 8);
+    expect(far.top, closeTo(2, 0.5));
+    expect(far.bottom, closeTo(2, 0.5));
+  });
+
+  testWidgets('a tap up to 22 from the middle of a row switch is the switch, '
+      'further out is the row', (tester) async {
+    await pumpPage(tester);
+    final target = find.byType(GroupedSwitch).first;
+    final rect = tester.getRect(target);
+    expect(rect.size, const Size(40, 24));
+
+    expect(
+      tapReaches(tester, rect.center - const Offset(0, 21), target),
+      isTrue,
+    );
+    expect(
+      tapReaches(tester, rect.center + const Offset(0, 21), target),
+      isTrue,
+    );
+    expect(
+      tapReaches(tester, rect.center - const Offset(0, 23), target),
+      isFalse,
+    );
   });
 
   testWidgets('toggling one source leaves the other rows usable', (

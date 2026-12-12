@@ -5,6 +5,7 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 
 import 'reader_bottom_menu.dart' show ReaderChapterNavigationState;
 import 'reader_menu_entrance.dart';
@@ -130,66 +131,82 @@ class ReaderTopMenu extends StatelessWidget {
   }
 
   Widget _buildAdditionInfo(BuildContext context, ReaderMenuStyle menuStyle) {
+    // 卡片只有 35 高、書源膠囊更矮：卡片上緣補到 44 的點擊範圍，卡片裡
+    // 上下的內距（[_additionPadding]）也算膠囊的。
+    return HitSlop.toMinSize(
+      const Size(0, AppGlass.buttonSize),
+      child: _additionCard(context, menuStyle),
+    );
+  }
+
+  static const EdgeInsets _additionPadding = EdgeInsets.symmetric(
+    horizontal: AppSpacing.lg,
+    vertical: AppSpacing.md,
+  );
+
+  Widget _additionCard(BuildContext context, ReaderMenuStyle menuStyle) {
     return GlassSurface(
       borderRadius: AppRadius.cardXl,
       tint: menuStyle.glassTintOf(context),
       grouped: false,
       child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.lg,
-          vertical: AppSpacing.md,
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              // 只有章名聽換章（捲動途中換章不重建選單）。
-              child: ListenableBuilder(
-                listenable: navigation.currentTitleChanges,
-                builder: (context, _) => DragOverflowText(
-                  child: UiText(
-                    navigation.currentTitle,
-                    translate: false,
-                    style: AppTextStyles.labelSm.copyWith(
-                      color: menuStyle.foreground,
+        padding: _additionPadding,
+        child: HitSlop(
+          inflate: EdgeInsets.symmetric(
+            vertical: _additionPadding.vertical / 2,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                // 只有章名聽換章（捲動途中換章不重建選單）。
+                child: ListenableBuilder(
+                  listenable: navigation.currentTitleChanges,
+                  builder: (context, _) => DragOverflowText(
+                    child: UiText(
+                      navigation.currentTitle,
+                      translate: false,
+                      style: AppTextStyles.labelSm.copyWith(
+                        color: menuStyle.foreground,
+                      ),
+                      maxLines: 1,
                     ),
-                    maxLines: 1,
                   ),
                 ),
               ),
-            ),
-            if (originName.isNotEmpty) ...[
-              const SizedBox(width: AppSpacing.md),
-              // 書源名稱可能很長；膠囊限寬（360 寬的畫面約四成），章節名稱
-              // 才不會被擠掉。
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 140),
-                child: _originTap(
-                  context,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md,
-                      vertical: AppSpacing.xs / 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: menuStyle.accentMuted,
-                      borderRadius: AppRadius.pillShape,
-                    ),
-                    child: DragOverflowText(
-                      child: UiText(
-                        originName,
-                        translate: false,
-                        maxLines: 1,
-                        style: AppTextStyles.micro.copyWith(
-                          color: menuStyle.foreground,
-                          fontWeight: FontWeight.w600,
+              if (originName.isNotEmpty) ...[
+                const SizedBox(width: AppSpacing.md),
+                // 書源名稱可能很長；膠囊限寬（360 寬的畫面約四成），章節名稱
+                // 才不會被擠掉。
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 140),
+                  child: _originTap(
+                    context,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.xs / 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: menuStyle.accentMuted,
+                        borderRadius: AppRadius.pillShape,
+                      ),
+                      child: DragOverflowText(
+                        child: UiText(
+                          originName,
+                          translate: false,
+                          maxLines: 1,
+                          style: AppTextStyles.micro.copyWith(
+                            color: menuStyle.foreground,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
+              ],
             ],
-          ],
+          ),
         ),
       ),
     );
