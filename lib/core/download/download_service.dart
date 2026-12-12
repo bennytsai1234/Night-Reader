@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -107,6 +108,15 @@ Future<ShelfDownloadNeed?> _shelfDownloadNeed(String bookUrl) async {
     bookName: book.name,
     totalCount: chapters.where(chapterIsDownloadable).length,
   );
+}
+
+/// 從佇列刪掉的任務（刪掉前的樣子與位置），交給 [DownloadService.restoreTask]
+/// 放回去。
+class DownloadTaskRemoval {
+  DownloadTaskRemoval._(this.task, this.index);
+
+  final DownloadTask task;
+  final int index;
 }
 
 /// DownloadService - 書籍章節背景下載服務
@@ -300,7 +310,16 @@ class DownloadService extends DownloadBase
     }
   }
 
-  void removeTask(String bookUrl) {
+  /// 從佇列刪掉 [bookUrl] 的任務；傳回刪掉前的樣子，交給 [restoreTask] 就能
+  /// 放回原本的位置（「復原」用）。佇列裡沒有這個任務時傳回 null。
+  DownloadTaskRemoval? removeTask(String bookUrl) {
+    final index = tasks.indexWhere((t) => t.bookUrl == bookUrl);
+    final removal = index < 0
+        ? null
+        : DownloadTaskRemoval._(
+            DownloadTask.fromJson(tasks[index].toJson()),
+            index,
+          );
     for (final task in tasks.where((t) => t.bookUrl == bookUrl)) {
       task.status = DownloadTask.statusPaused;
     }
@@ -308,6 +327,32 @@ class DownloadService extends DownloadBase
     cancelRun(bookUrl);
     downloadDao.deleteByUrl(bookUrl);
     update();
+    return removal;
+  }
+
+  /// 「復原」刪掉的任務：放回原本的位置，進度、失敗原因與下載範圍照刪掉前
+  /// 的樣子；刪掉時正在下載的改回排隊，重新開一輪（已下載好的章節不重抓）。
+  /// 刪掉時那一輪還在收尾就等它收完；這段期間同一本書已經重新排進佇列
+  /// （書架自動下載、使用者重新加入）或正在退役時，不放回去。
+  Future<void> restoreTask(DownloadTaskRemoval removal) async {
+    await _initialization;
+    final bookUrl = removal.task.bookUrl;
+    if (isTaskRetiring(bookUrl)) return;
+    await waitForTaskIdle(bookUrl);
+    if (isTaskRetiring(bookUrl) || tasks.any((t) => t.bookUrl == bookUrl)) {
+      return;
+    }
+    final task = DownloadTask.fromJson(removal.task.toJson());
+    if (task.isDownloading) task.status = DownloadTask.statusWaiting;
+    tasks.insert(math.min(removal.index, tasks.length), task);
+    for (var i = 0; i < tasks.length; i++) {
+      tasks[i].sortOrder = i;
+    }
+    await downloadDao.upsert(task);
+    await downloadDao.saveOrder([for (final t in tasks) t.bookUrl]);
+    await rememberKind(bookUrl);
+    update();
+    if (task.isWaiting && !isDownloading) unawaited(startDownloads());
   }
 
   /// 跑完後要再補一次的書：排進來時這本書的任務正在跑，這一輪要下載的

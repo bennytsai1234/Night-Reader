@@ -96,6 +96,92 @@ void main() {
     expect(log, ['row0:tap']);
   });
 
+  group('點旁邊收回', () {
+    // 頁首在清單外面，點它也要收：列表外的地方都算旁邊。
+    Future<void> pumpPage(WidgetTester tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            appBar: AppBar(
+              title: const Text('標題'),
+              actions: [
+                IconButton(
+                  onPressed: () => log.add('header:tap'),
+                  icon: const Icon(Icons.more_horiz),
+                ),
+              ],
+            ),
+            body: SwipeActionsGroup(
+              child: ListView(
+                children: [for (var i = 0; i < 2; i++) row('row$i')],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    testWidgets('點清單下方的空白收回，展開的動作不再接得到點擊', (tester) async {
+      await pumpPage(tester);
+      await swipe(tester, 'row0', -120);
+      expect(find.text('刪除'), findsOneWidget);
+
+      await tester.tapAt(const Offset(400, 500));
+      await tester.pumpAndSettle();
+      expect(find.text('刪除'), findsNothing);
+      expect(log, isEmpty);
+    });
+
+    testWidgets('點頁首收回，而且頁首的按鈕照樣收到這一下點擊', (tester) async {
+      await pumpPage(tester);
+      await swipe(tester, 'row0', -120);
+
+      await tester.tap(find.byIcon(Icons.more_horiz));
+      await tester.pumpAndSettle();
+      expect(find.text('刪除'), findsNothing);
+      expect(log, ['header:tap']);
+    });
+
+    testWidgets('點另一列收回，那一列照樣收到點擊', (tester) async {
+      await pumpPage(tester);
+      await swipe(tester, 'row0', -120);
+
+      await tester.tap(find.text('row1'));
+      await tester.pumpAndSettle();
+      expect(find.text('刪除'), findsNothing);
+      expect(log, ['row1:tap']);
+    });
+
+    testWidgets('點展開的動作仍然執行，不被當成點旁邊', (tester) async {
+      await pumpPage(tester);
+      await swipe(tester, 'row0', -120);
+
+      await tester.tap(find.text('刪除'));
+      await tester.pumpAndSettle();
+      expect(log, ['row0:delete']);
+    });
+
+    testWidgets('沒有展開的列，點旁邊什麼也不發生', (tester) async {
+      await pumpPage(tester);
+      await tester.tapAt(const Offset(400, 500));
+      await tester.pumpAndSettle();
+      expect(log, isEmpty);
+    });
+
+    testWidgets('不在 SwipeActionsGroup 裡的列一樣點旁邊收回', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: Align(child: row('row0'))),
+        ),
+      );
+      await swipe(tester, 'row0', -120);
+      expect(find.text('刪除'), findsOneWidget);
+      await tester.tapAt(const Offset(400, 20));
+      await tester.pumpAndSettle();
+      expect(find.text('刪除'), findsNothing);
+    });
+  });
+
   testWidgets('完整滑動觸發最外側動作', (tester) async {
     await pumpList(tester);
     await swipe(tester, 'row0', -600);

@@ -169,6 +169,44 @@ void main() {
     expect(find.text('夜雨'), findsOneWidget);
   });
 
+  testWidgets('長按一筆搜尋紀錄直接刪、不先問，提示的「復原」放回原本的次數', (tester) async {
+    final keywords = GetIt.instance<SearchKeywordDao>();
+    await tester.runAsync(() async {
+      await keywords.saveKeyword('夜雨');
+      await keywords.saveKeyword('夜雨');
+      await keywords.saveKeyword('星河');
+      await SearchProvider.prefetchHistory();
+    });
+    final provider = await pushSearch(tester);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => provider().ready);
+    await tester.pump();
+
+    await tester.longPress(find.text('夜雨'));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    // 沒有確認框，列已經沒了，提示給「復原」。
+    expect(find.text('刪除'), findsNothing);
+    expect(find.text('夜雨'), findsNothing);
+    expect(find.text('已刪除搜尋紀錄'), findsOneWidget);
+    expect(await tester.runAsync(() => keywords.getByWord('夜雨')), isNull);
+
+    await tester.tap(find.text('復原'));
+    await tester.pump();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    await tester.pump();
+    expect(find.text('夜雨'), findsOneWidget);
+    final restored = await tester.runAsync(() => keywords.getByWord('夜雨'));
+    expect(restored?.usage, 2);
+    await tester.pumpAndSettle();
+  });
+
   /// 資料表寫入提交後，資料層在背景重讀；等它讀到這一筆。
   Future<void> refreshed(AiFindDao dao, String id) async {
     for (var i = 0; i < 200; i++) {

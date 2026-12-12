@@ -7,6 +7,7 @@ import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
+import 'package:night_reader/shared/widgets/popups/undo_notice.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
 import '../ai_find/ai_find_page.dart';
@@ -17,9 +18,10 @@ import '../search_provider.dart';
 ///
 /// 功能：
 /// - 搜尋歷史關鍵字分組列（按最後使用時間排序）
-/// - 長按單條刪除（對標 Legado HistoryKeyAdapter 長按刪除）
+/// - 長按單條直接刪除（對標 Legado HistoryKeyAdapter 長按刪除），提示可
+///   「復原」；搜尋紀錄重搜就回來，不先問
 /// - 組標題旁「清除」清空全部歷史
-class SearchHistoryView extends StatelessWidget {
+class SearchHistoryView extends StatefulWidget {
   final SearchProvider provider;
   final TextEditingController controller;
   final Function(String) onSearch;
@@ -35,9 +37,18 @@ class SearchHistoryView extends StatelessWidget {
     this.leading = const [],
   });
 
+  @override
+  State<SearchHistoryView> createState() => _SearchHistoryViewState();
+}
+
+class _SearchHistoryViewState extends State<SearchHistoryView> {
   /// 列首圖示寬度 20，文字從 16 + 20 + 14 開始。
   static const double _separatorIndent =
       AppGrouped.rowPadding + 20 + AppGrouped.iconGap;
+
+  final UndoNotice _undoNotice = UndoNotice();
+
+  SearchProvider get provider => widget.provider;
 
   @override
   Widget build(BuildContext context) {
@@ -53,7 +64,7 @@ class SearchHistoryView extends StatelessWidget {
           ) +
           ReadableWidth.insetOf(context),
       children: GroupedListView.itemsOf([
-        ...leading,
+        ...widget.leading,
         if (provider.pastFinds.isNotEmpty)
           GroupedSection(
             separatorIndent: _separatorIndent,
@@ -95,10 +106,10 @@ class SearchHistoryView extends StatelessWidget {
                   ),
                   showChevron: false,
                   onTap: () {
-                    controller.text = keyword.word;
-                    onSearch(keyword.word);
+                    widget.controller.text = keyword.word;
+                    widget.onSearch(keyword.word);
                   },
-                  onLongPress: () => _confirmDeleteKeyword(context, keyword),
+                  onLongPress: () => _deleteKeyword(context, keyword),
                 ),
               GroupedRow(
                 leading: Icon(
@@ -128,17 +139,15 @@ class SearchHistoryView extends StatelessWidget {
     );
   }
 
-  Future<void> _confirmDeleteKeyword(
-    BuildContext context,
-    SearchKeyword keyword,
-  ) async {
-    final confirmed = await showAppConfirm(
-      context: context,
-      title: '刪除搜尋紀錄「${keyword.word}」？',
-      confirmLabel: '刪除',
-      destructive: true,
+  /// 長按一筆：直接刪，提示可「復原」（連使用次數與時間一起放回）。
+  void _deleteKeyword(BuildContext context, SearchKeyword keyword) {
+    final provider = this.provider;
+    unawaited(provider.deleteHistoryKeyword(keyword));
+    _undoNotice.show(
+      context,
+      message: (count) => count == 1 ? '已刪除搜尋紀錄' : '已刪除 $count 筆搜尋紀錄',
+      undo: () => unawaited(provider.restoreHistoryKeyword(keyword)),
     );
-    if (confirmed) unawaited(provider.deleteHistoryKeyword(keyword));
   }
 
   Future<void> _confirmDeleteFind(
