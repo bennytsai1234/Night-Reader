@@ -241,6 +241,7 @@ class ReaderPageShell extends StatelessWidget {
     required this.onOpenDrawer,
     required this.onTts,
     required this.onTimedTts,
+    required this.onStopTts,
     required this.onInterface,
     required this.onSettings,
     required this.onAutoPage,
@@ -248,7 +249,6 @@ class ReaderPageShell extends StatelessWidget {
     required this.onReplaceRule,
     this.onAutoPageSettings,
     this.onReplaceRuleSettings,
-    this.onStopTts,
     this.onDayNightSettings,
     required this.onShowControls,
     required this.onDismissControls,
@@ -333,6 +333,7 @@ class ReaderPageShell extends StatelessWidget {
 
   final VoidCallback onTts;
   final VoidCallback onTimedTts;
+  final VoidCallback onStopTts;
   final VoidCallback onInterface;
   final VoidCallback onSettings;
   final VoidCallback onAutoPage;
@@ -342,7 +343,6 @@ class ReaderPageShell extends StatelessWidget {
   /// 圓鈕長按（見 [ReaderBottomMenu.onAutoPageSettings]）。
   final VoidCallback? onAutoPageSettings;
   final VoidCallback? onReplaceRuleSettings;
-  final VoidCallback? onStopTts;
   final VoidCallback? onDayNightSettings;
   final VoidCallback onShowControls;
   final VoidCallback onDismissControls;

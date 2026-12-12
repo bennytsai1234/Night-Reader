@@ -160,6 +160,7 @@ class SleepTimerButton extends StatefulWidget {
     required this.accentMuted,
     required this.onPressed,
     this.onLongPress,
+    this.longPressLabel,
   });
 
   final SleepTimer timer;
@@ -172,6 +173,9 @@ class SleepTimerButton extends StatefulWidget {
   final Color accentMuted;
   final VoidCallback onPressed;
   final VoidCallback? onLongPress;
+
+  /// 長按做的事的名稱，見 [GlassIconButton.longPressLabel]。
+  final String? longPressLabel;
 
   @override
   State<SleepTimerButton> createState() => _SleepTimerButtonState();
@@ -241,6 +245,7 @@ class _SleepTimerButtonState extends State<SleepTimerButton> {
       color: label != null ? widget.accent : widget.color,
       onPressed: widget.onPressed,
       onLongPress: widget.onLongPress,
+      longPressLabel: widget.longPressLabel,
     );
   }
 

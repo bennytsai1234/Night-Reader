@@ -66,6 +66,7 @@ class ReaderBottomMenu extends StatelessWidget {
     required this.onOpenDrawer,
     required this.onTts,
     required this.onTimedTts,
+    required this.onStopTts,
     required this.onInterface,
     required this.onSettings,
     required this.onAutoPage,
@@ -83,7 +84,6 @@ class ReaderBottomMenu extends StatelessWidget {
     this.horizontalInset = AppGrouped.margin,
     this.onAutoPageSettings,
     this.onReplaceRuleSettings,
-    this.onStopTts,
     this.onDayNightSettings,
   });
 
@@ -105,7 +105,8 @@ class ReaderBottomMenu extends StatelessWidget {
   final VoidCallback onOpenDrawer;
   final VoidCallback onTts;
 
-  /// 定時鍵：正在念就停止，否則照記住的定時開始朗讀。
+  /// 定時鍵：沒在朗讀時點一下，照記住的定時開始朗讀；朗讀中或暫停中長按，
+  /// 暫停或繼續（和朗讀面板的播放列同一個切換）。
   final VoidCallback onTimedTts;
   final VoidCallback onInterface;
   final VoidCallback onSettings;
@@ -114,12 +115,12 @@ class ReaderBottomMenu extends StatelessWidget {
   final VoidCallback onReplaceRule;
 
   /// 圓鈕長按：開那顆鈕的完整設定頁（自動翻頁→閱讀偏好、替換規則→規則
-  /// 管理、日夜切換→外觀與主題）；定時朗讀鈕長按是結束朗讀（[onStopTts]）。
+  /// 管理、日夜切換→外觀與主題）；定時朗讀鈕長按是暫停或繼續（[onTimedTts]）。
   final VoidCallback? onAutoPageSettings;
   final VoidCallback? onReplaceRuleSettings;
 
-  /// 定時朗讀鈕長按：結束朗讀。沒在朗讀時長按不做事。
-  final VoidCallback? onStopTts;
+  /// 定時朗讀鈕在朗讀中或暫停中點一下：結束朗讀。
+  final VoidCallback onStopTts;
   final VoidCallback? onDayNightSettings;
   final VoidCallback onPrevChapter;
   final VoidCallback onNextChapter;
@@ -221,17 +222,19 @@ class ReaderBottomMenu extends StatelessWidget {
       if (sleepTimer case final timer?)
         SleepTimerButton(
           timer: timer,
-          tooltip: switch (ttsPhase) {
-            ReaderTtsPhase.idle => '定時朗讀',
-            ReaderTtsPhase.reading => '暫停朗讀',
-            ReaderTtsPhase.paused => '繼續朗讀',
-          },
+          tooltip: ttsPhase == ReaderTtsPhase.idle ? '定時朗讀' : '結束朗讀',
           tint: tint,
           color: menuStyle.foreground,
           accent: menuStyle.accent,
           accentMuted: menuStyle.accentMuted,
-          onPressed: onTimedTts,
-          onLongPress: ttsPhase == ReaderTtsPhase.idle ? null : onStopTts,
+          // 沒在朗讀：點一下開始；朗讀中或暫停中：點一下結束，長按暫停或繼續。
+          onPressed: ttsPhase == ReaderTtsPhase.idle ? onTimedTts : onStopTts,
+          onLongPress: ttsPhase == ReaderTtsPhase.idle ? null : onTimedTts,
+          longPressLabel: switch (ttsPhase) {
+            ReaderTtsPhase.idle => null,
+            ReaderTtsPhase.reading => '暫停朗讀',
+            ReaderTtsPhase.paused => '繼續朗讀',
+          },
         )
       else
         GlassIconButton(

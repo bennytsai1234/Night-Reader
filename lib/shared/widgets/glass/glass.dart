@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:flutter/scheduler.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 
 import '../../layout/readable_width.dart';
@@ -429,6 +430,7 @@ class GlassIconButton extends StatelessWidget {
     this.size,
     this.iconSize,
     this.onLongPress,
+    this.longPressLabel,
     this.label,
     this.blur = true,
   });
@@ -443,6 +445,9 @@ class GlassIconButton extends StatelessWidget {
   final String? label;
   final VoidCallback? onPressed;
   final VoidCallback? onLongPress;
+
+  /// 長按做的事的名稱；讀屏的自訂動作列出它，只用讀屏的人不必找長按手勢。
+  final String? longPressLabel;
   final String? tooltip;
   final Color? color;
   final Color? tint;
@@ -495,6 +500,13 @@ class GlassIconButton extends StatelessWidget {
       button: true,
       enabled: enabled,
       label: UiLanguageText.convertNullable(context, tooltip),
+      customSemanticsActions: switch ((longPressLabel, onLongPress)) {
+        (final name?, final action?) => {
+          CustomSemanticsAction(label: UiLanguageText.convert(context, name)):
+              action,
+        },
+        _ => null,
+      },
       child: button,
     );
     if (tooltip == null) return button;
