@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -6,6 +7,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
@@ -651,6 +653,12 @@ class _ReaderTextViewState extends State<ReaderTextView>
           opening != null &&
           opening.contentHash == blocks.contentHash &&
           opening.layout == ReaderSkeletonPage.layoutKeyOf(pipeline.layoutSpec);
+      if (opening != null) {
+        AppLog.i(
+          '正文骨架／載入：保留=$keepsOpeningPage，'
+          '內容相同=${opening.contentHash == blocks.contentHash}',
+        );
+      }
       if (!keepsOpeningPage) _coverUntilFirstPage();
       _setRestoreBudget(isCurrent, PumpState.loading);
       _scheduleRebuild();
@@ -1446,9 +1454,34 @@ class _ReaderTextViewState extends State<ReaderTextView>
   ReaderSkeletonPage? _rememberedPageForOpening() {
     final store = widget.skeletonPages;
     final bookUrl = widget.bookUrl;
-    if (store == null || bookUrl == null) return null;
+    if (store == null || bookUrl == null) {
+      AppLog.i('正文骨架／重開：缺少頁面儲存或書籍識別');
+      return null;
+    }
     final state = widget.runtime.state;
     final page = store.read(bookUrl);
+    if (page == null) {
+      AppLog.i('正文骨架／重開：沒有頁面紀錄');
+    } else {
+      final location = state.visibleLocation;
+      final saved = jsonDecode(page.layout) as List<dynamic>;
+      final current = jsonDecode(
+        ReaderSkeletonPage.layoutKeyOf(state.layoutSpec),
+      ) as List<dynamic>;
+      final layoutChanges = [
+        for (var i = 0; i < current.length; i++)
+          if (i >= saved.length ||
+              jsonEncode(saved[i]) != jsonEncode(current[i]))
+            i,
+      ];
+      AppLog.i(
+        '正文骨架／重開：採用=${page.matches(location, state.layoutSpec)}，'
+        '章相同=${page.chapterIndex == location.chapterIndex}，'
+        '字相同=${page.charOffset == location.charOffset}，'
+        '高度差=${(page.visualOffsetPx - location.visualOffsetPx).abs()}，'
+        '版面差異=$layoutChanges，記下 ${page.lines.length} 行',
+      );
+    }
     if (page == null ||
         !page.matches(state.visibleLocation, state.layoutSpec)) {
       return null;
@@ -1471,13 +1504,25 @@ class _ReaderTextViewState extends State<ReaderTextView>
     final store = widget.skeletonPages;
     final bookUrl = widget.bookUrl;
     if (store == null || bookUrl == null) return;
-    if (!_textLaidOut || _paper.holdsTextForJump) return;
+    if (!_textLaidOut || _paper.holdsTextForJump) {
+      AppLog.i(
+        '正文骨架／存頁：跳過，正文已排=$_textLaidOut，'
+        '跳轉中=${_paper.holdsTextForJump}',
+      );
+      return;
+    }
     final location = _captureVisibleLocation();
     final offset = _effectiveScrollOffset();
-    if (location == null || offset == null) return;
+    if (location == null || offset == null) {
+      AppLog.i('正文骨架／存頁：跳過，沒有畫面位置');
+      return;
+    }
     final contentHash = _pipeline.blocksOf(location.chapterIndex)?.contentHash;
     final (:lines, :titleLines, :blockLines, :spec) = _pageLinesAt(offset);
-    if (lines.isEmpty || contentHash == null) return;
+    if (lines.isEmpty || contentHash == null) {
+      AppLog.i('正文骨架／存頁：跳過，行數=${lines.length}，正文已知=${contentHash != null}');
+      return;
+    }
     unawaited(
       store.write(
         bookUrl,

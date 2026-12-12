@@ -194,7 +194,8 @@ final class ReaderSkeletonPageStore {
       all.remove(all.keys.first);
     }
     try {
-      await _prefs.setString(key, jsonEncode(all));
+      final written = await _prefs.setString(key, jsonEncode(all));
+      AppLog.i('正文骨架／存頁：寫入=$written，記下 ${page.lines.length} 行');
     } catch (error, stackTrace) {
       AppLog.e('閱讀器骨架寫入失敗: $error', error: error, stackTrace: stackTrace);
     }
