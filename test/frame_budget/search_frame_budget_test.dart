@@ -10,12 +10,15 @@
 @Tags(['frame_budget'])
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
+import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
@@ -83,6 +86,32 @@ Future<List<SearchBook>> _loader(
   () => _answer(source),
 );
 
+/// 搜到的書存進搜尋快取（`SearchModel.persist`）：App 裡寫庫在另一個 isolate，
+/// 搜尋流程不等寫庫的結果。測試的假時間不等真實時間，若照樣等，每個書源回來
+/// 的那一幀就跟著寫庫的真實快慢（CI 上忽快忽慢）挪動，最後一批結果有時剛好
+/// 和搜尋結束落在同一幀，那一幀多排版近 100 個。這裡照樣把批次送去寫（主執行緒
+/// 送出的成本照算），但不等它回來。
+class _UnawaitedWriteSearchBookDao extends SearchBookDao {
+  _UnawaitedWriteSearchBookDao(super.db);
+
+  @override
+  Future<void> insertList(List<SearchBook> books) {
+    unawaited(super.insertList(books).catchError((Object _) {}));
+    return Future.value();
+  }
+}
+
+/// 搜尋量每個書源回得多快（`Stopwatch`，真實時間）存回書源，下一次搜尋照它排
+/// 送出的順序。假時間裡每個書源都「晚 0.1–0.6 秒回來」，量到的只是跑測試那台
+/// 機器的真實快慢，排出來的順序每次不同，結果到達的幀跟著挪。不存，順序就照
+/// 使用者排的（`customOrder`），每次一樣。
+class _FixedOrderBookSourceDao extends BookSourceDao {
+  _FixedOrderBookSourceDao(super.db);
+
+  @override
+  Future<void> updateRespondTimes(Map<String, int> respondTimes) async {}
+}
+
 void main() {
   setUpAll(loadScreenshotFonts);
 
@@ -91,6 +120,14 @@ void main() {
     await tester.runAsync(() async {
       await setUpApp(databaseInIsolate: true);
       await seedLibrary();
+      await getIt.unregister<BookSourceDao>();
+      getIt.registerSingleton<BookSourceDao>(
+        _FixedOrderBookSourceDao(getIt<AppDatabase>()),
+      );
+      await getIt.unregister<SearchBookDao>();
+      getIt.registerSingleton<SearchBookDao>(
+        _UnawaitedWriteSearchBookDao(getIt<AppDatabase>()),
+      );
       await getIt<BookSourceDao>().deleteByUrls([
         kOrigin,
         'https://www.sample.org',
