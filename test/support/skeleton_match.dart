@@ -10,6 +10,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'layout_position.dart';
+
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -86,7 +89,7 @@ SkeletonLayout contentLayoutOf(WidgetTester tester, Finder content) {
     }
     if (object is RenderBox && object.hasSize && !object.size.isEmpty) {
       final rect = MatrixUtils.transformRect(
-        object.getTransformTo(null),
+        layoutTransformTo(object),
         Offset.zero & object.size,
       );
       if (segmented.any((track) => _near(track, rect))) {
@@ -165,7 +168,7 @@ Rect horizontallyClippedPaintRect(RenderObject object, Rect line) {
     final localClip = parent.describeApproximatePaintClip(current);
     if (localClip != null) {
       final globalClip = MatrixUtils.transformRect(
-        parent.getTransformTo(null),
+        layoutTransformTo(parent),
         localClip,
       );
       horizontalClip = horizontalClip == null
@@ -215,7 +218,7 @@ List<Rect> _lines(RenderParagraph paragraph) {
       );
     }
   }
-  final transform = paragraph.getTransformTo(null);
+  final transform = layoutTransformTo(paragraph);
   return [
     for (final (:all, :widest) in lines)
       MatrixUtils.transformRect(transform, () {

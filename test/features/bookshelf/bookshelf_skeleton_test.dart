@@ -11,6 +11,7 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
+import '../../support/layout_position.dart';
 import '../../support/skeleton_match.dart';
 
 void main() {
@@ -293,7 +294,10 @@ List<Rect> textLines(WidgetTester tester, String text) {
   }).evaluate()) {
     final paragraph = element.renderObject! as RenderParagraph;
     final shown = paragraph.text.toPlainText();
-    final origin = paragraph.localToGlobal(Offset.zero);
+    final origin = MatrixUtils.transformPoint(
+      layoutTransformTo(paragraph),
+      Offset.zero,
+    );
     final lines = <double, Rect>{};
     for (final box in paragraph.getBoxesForSelection(
       TextSelection(baseOffset: 0, extentOffset: shown.length),

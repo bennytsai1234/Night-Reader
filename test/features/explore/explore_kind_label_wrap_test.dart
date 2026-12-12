@@ -99,7 +99,9 @@ void main() {
       for (final label in labels) tester.getRect(capsuleFor(label)),
     ];
     for (final label in labels) {
-      final paragraph = tester.renderObject<RenderParagraph>(find.text(label));
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text(label), matching: find.byType(RichText)),
+      );
       final firstGrapheme = paragraph
           .getBoxesForSelection(
             const TextSelection(baseOffset: 0, extentOffset: 1),

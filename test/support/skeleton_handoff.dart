@@ -16,6 +16,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'layout_position.dart';
+
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 
@@ -530,7 +533,7 @@ List<HandoffMark> _marksUnder(WidgetTester tester, Element layer) {
     if (object is RenderParagraph && object.hasSize) {
       paragraphs.add((
         MatrixUtils.transformRect(
-          object.getTransformTo(null),
+          layoutTransformTo(object),
           Offset.zero & object.size,
         ),
         object.text.toPlainText(includeSemanticsLabels: false),

@@ -81,7 +81,9 @@ void main() {
       ),
     );
     for (final name in ['切換線路', '登入', 'Get token']) {
-      final paragraph = tester.renderObject<RenderParagraph>(find.text(name));
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text(name), matching: find.byType(RichText)),
+      );
       expect(paragraph.didExceedMaxLines, isFalse, reason: name);
     }
   });
