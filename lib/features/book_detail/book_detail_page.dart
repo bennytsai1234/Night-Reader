@@ -37,6 +37,7 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
+import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/shared/widgets/book/toc_search_dialog.dart';
 import 'package:night_reader/shared/widgets/text/clause_text.dart';
 import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
@@ -1416,26 +1417,27 @@ class _BookDetailPageState extends State<BookDetailPage>
     );
   }
 
-  /// 編輯書籍資訊：底部面板裡三組欄位，頁首右邊「儲存」。點面板外面或往下
-  /// 拉不會關掉，免得改到一半的內容不見；儲存中連返回也擋住。儲存失敗的
+  /// 編輯書籍資訊：底部面板裡三組欄位，頁首右邊「儲存」。沒改任何欄位時
+  /// 返回、叉叉、點面板外面、往下拉都直接收起；改過就先問「放棄這次的
+  /// 修改？」（[DiscardChangesScope]）；儲存中連返回也擋住。儲存失敗的
   /// 原因用提示框說，捲到哪裡都看得到。
   void _showEditBookInfoDialog(BuildContext context, BookDetailProvider p) {
     var saving = false;
+    final initialTexts = [
+      p.book.name,
+      p.book.author,
+      // 預填畫面上看到的內容（使用者改過的優先）。
+      p.book.getShownIntro(),
+      p.book.customCoverUrl ?? p.book.coverUrl ?? '',
+      p.book.kind ?? '',
+      p.book.originName,
+      p.book.tocUrl,
+    ];
     AppBottomSheet.showCustom<void>(
       context: context,
       isScrollControlled: true,
-      isDismissible: false,
       builder: (ctx) => TextControllersScope(
-        initialTexts: [
-          p.book.name,
-          p.book.author,
-          // 預填畫面上看到的內容（使用者改過的優先）。
-          p.book.getShownIntro(),
-          p.book.customCoverUrl ?? p.book.coverUrl ?? '',
-          p.book.kind ?? '',
-          p.book.originName,
-          p.book.tocUrl,
-        ],
+        initialTexts: initialTexts,
         builder: (ctx, fields) => StatefulBuilder(
           builder: (ctx, setSheetState) {
             final [n, a, i, c, k, sourceName, toc] = fields;
@@ -1475,13 +1477,13 @@ class _BookDetailPageState extends State<BookDetailPage>
               );
             }
 
-            return PopScope(
-              canPop: !saving,
+            // 改到哪個欄位都重算有沒有改過；面板本體不跟著重畫。
+            return ListenableBuilder(
+              listenable: Listenable.merge(fields),
               child: IgnorePointer(
                 ignoring: saving,
                 child: AppBottomSheet(
                   title: '編輯書籍資訊',
-                  showDragHandle: false,
                   // 書名沒有字時存不了，按鈕先灰著。
                   trailing: FilledTextBuilder(
                     controller: n,
@@ -1522,6 +1524,13 @@ class _BookDetailPageState extends State<BookDetailPage>
                     ),
                   ],
                 ),
+              ),
+              builder: (ctx, sheet) => DiscardChangesScope(
+                dirty: fields.indexed.any(
+                  (entry) => entry.$2.text != initialTexts[entry.$1],
+                ),
+                blocked: saving,
+                child: sheet!,
               ),
             );
           },

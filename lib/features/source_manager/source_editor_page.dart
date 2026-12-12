@@ -22,6 +22,7 @@ import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
@@ -100,19 +101,6 @@ class _SourceEditorPageState extends State<SourceEditorPage>
           (entry) => entry.value.text != _initialTexts[entry.key],
         );
     if (dirty != _dirty) setState(() => _dirty = dirty);
-  }
-
-  Future<void> _confirmDiscard() async {
-    final discard = await showAppConfirm(
-      context: context,
-      title: '放棄這次的修改？',
-      confirmLabel: '放棄',
-      destructive: true,
-      irreversible: true,
-      // 這個框是按返回跳出來的：再按一次返回就是真的要離開。
-      backConfirms: true,
-    );
-    if (discard && mounted) Navigator.pop(context);
   }
 
   void _initControllers() {
@@ -521,13 +509,7 @@ class _SourceEditorPageState extends State<SourceEditorPage>
 
   @override
   Widget build(BuildContext context) {
-    return PopScope<Object?>(
-      canPop: !_dirty,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _confirmDiscard();
-      },
-      child: _buildScaffold(context),
-    );
+    return DiscardChangesScope(dirty: _dirty, child: _buildScaffold(context));
   }
 
   Widget _buildScaffold(BuildContext context) {
