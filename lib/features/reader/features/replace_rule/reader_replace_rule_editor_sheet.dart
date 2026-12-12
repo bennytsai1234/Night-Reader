@@ -6,7 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
-import 'package:night_reader/features/reader/features/replace_rule/replace_rule_draft.dart';
+import 'package:night_reader/features/reader/features/replace_rule/replace_rule_drafts.dart';
 import 'package:night_reader/features/replace_rule/replace_rule_exchange.dart';
 import 'package:night_reader/features/replace_rule/replace_rule_preview.dart';
 import 'package:night_reader/features/replace_rule/widgets/replace_edit_form.dart';
