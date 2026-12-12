@@ -209,7 +209,16 @@ class SourceGroupManagePage extends StatelessWidget {
                   ),
                 ),
               );
-              if (urls == null || urls.isEmpty) return;
+              if (urls == null || urls.isEmpty) {
+                // 分組由書源組成，沒選書源就不建立；離開時說一聲，名字不是
+                // 悄悄白打。
+                if (pageContext.mounted) {
+                  ScaffoldMessenger.of(
+                    pageContext,
+                  ).showSnackBar(SnackBar(content: UiText('沒選書源，沒有建立「$name」')));
+                }
+                return;
+              }
               await provider.selectionAddToGroups(urls, name);
             } else {
               await provider.renameGroup(oldName, name);

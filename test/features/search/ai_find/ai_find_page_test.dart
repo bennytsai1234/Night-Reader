@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/core/ai_find/ai_find_avoid.dart';
@@ -197,6 +198,78 @@ void main() {
 
   // ADR 0060：AI 找書照搜尋頁的範圍。從「在此書源中搜尋」進來時範圍只有
   // 那一個書源（不存進設定），不能改用存著的範圍。
+  testWidgets('寫了描述、選了深度就退出：回來還在，開始找書送出後才清掉', (tester) async {
+    final settings = await prefs();
+    await show(tester, AiFindPage(prefs: settings));
+    await tester.enterText(find.byType(TextField), '爽文、穿越');
+    await tester.tap(find.text('深入'));
+    await tester.pumpAndSettle();
+
+    // 退出再進來（返回、被系統收掉都一樣）。
+    await tester.pumpWidget(const SizedBox.shrink());
+    await show(tester, AiFindPage(prefs: settings));
+    expect(find.text('爽文、穿越'), findsOneWidget);
+    expect(
+      tester
+          .widget<GlassSegmented<AiFindDepth>>(
+            find.byType(GlassSegmented<AiFindDepth>),
+          )
+          .selected,
+      AiFindDepth.deep,
+    );
+
+    // 全部清空就是沒有草稿。
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pumpAndSettle();
+    expect(settings.getString(aiFindDescriptionKey), isNull);
+  });
+
+  testWidgets('開始找書送出後，描述草稿清掉；深度停在上次選的', (tester) async {
+    final settings = await prefs();
+    await show(
+      tester,
+      AiFindPage(
+        prefs: settings,
+        startRun:
+            ({
+              required description,
+              required depth,
+              required count,
+              required avoid,
+              required service,
+              required scope,
+            }) => AiFindRun(
+              AiFindSession(
+                description: description,
+                depth: depth,
+                library: _Library(),
+                ask: (_, _) async =>
+                    _call('submit', {'books': <Object>[], 'summary': '沒有'}),
+                log: AiRepairLog.find(
+                  description: description,
+                  directory: () async => logs,
+                ),
+              ),
+              save: (_) async {},
+              progress: _MemoryFile(),
+              work: BackgroundWork(platform: _Platform()),
+            ),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), '穿越');
+    await tester.tap(find.text('深入'));
+    await tester.pumpAndSettle();
+    expect(settings.getString(aiFindDescriptionKey), '穿越');
+    expect(settings.getString(aiFindDepthKey), 'deep', reason: '一選就存');
+
+    await tester.tap(find.text('開始找書'));
+    await tester.pump();
+    await tester.pump();
+    expect(settings.getString(aiFindDescriptionKey), isNull);
+    expect(settings.getString(aiFindDepthKey), 'deep');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('starting from a page that searches one source uses that '
       'source, not the saved scope', (tester) async {
     final settings = await prefs();

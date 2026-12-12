@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
+import 'package:night_reader/features/reader/features/replace_rule/replace_rule_draft.dart';
 import 'package:night_reader/features/replace_rule/replace_rule_exchange.dart';
 import 'package:night_reader/features/replace_rule/replace_rule_preview.dart';
 import 'package:night_reader/features/replace_rule/widgets/replace_edit_form.dart';
@@ -88,23 +89,56 @@ class _ReaderReplaceRuleEditorSheetState
   bool _scopeContent = true;
   bool _saving = false;
 
+  /// 這條規則（新增是 0）在草稿裡的編號。
+  int get _draftId => widget.rule?.id ?? 0;
+
+  /// 打開時的欄位；草稿記著它是從哪份改出來的。
+  late final ReplaceRuleForm _baseline = _formOf(widget.rule);
+
+  static ReplaceRuleForm _formOf(ReplaceRule? rule) => (
+    name: rule?.name ?? '',
+    group: rule?.group ?? '',
+    timeout: (rule?.timeoutMillisecond ?? 3000).toString(),
+    pattern: rule?.pattern ?? '',
+    replacement: rule?.replacement ?? '',
+    scope: rule?.scope ?? '',
+    excludeScope: rule?.excludeScope ?? '',
+    isEnabled: rule?.isEnabled ?? true,
+    isRegex: rule?.isRegex ?? true,
+    scopeTitle: rule?.scopeTitle ?? false,
+    scopeContent: rule?.scopeContent ?? true,
+  );
+
+  ReplaceRuleForm get _currentForm => (
+    name: _nameCtrl.text,
+    group: _groupCtrl.text,
+    timeout: _timeoutCtrl.text,
+    pattern: _patternCtrl.text,
+    replacement: _replacementCtrl.text,
+    scope: _scopeCtrl.text,
+    excludeScope: _excludeScopeCtrl.text,
+    isEnabled: _isEnabled,
+    isRegex: _isRegex,
+    scopeTitle: _scopeTitle,
+    scopeContent: _scopeContent,
+  );
+
   @override
   void initState() {
     super.initState();
-    final rule = widget.rule;
-    _nameCtrl = TextEditingController(text: rule?.name ?? '');
-    _groupCtrl = TextEditingController(text: rule?.group ?? '');
-    _timeoutCtrl = TextEditingController(
-      text: (rule?.timeoutMillisecond ?? 3000).toString(),
-    );
-    _patternCtrl = TextEditingController(text: rule?.pattern ?? '');
-    _replacementCtrl = TextEditingController(text: rule?.replacement ?? '');
-    _scopeCtrl = TextEditingController(text: rule?.scope ?? '');
-    _excludeScopeCtrl = TextEditingController(text: rule?.excludeScope ?? '');
-    _isEnabled = rule?.isEnabled ?? true;
-    _isRegex = rule?.isRegex ?? true;
-    _scopeTitle = rule?.scopeTitle ?? false;
-    _scopeContent = rule?.scopeContent ?? true;
+    final form =
+        ReplaceRuleDrafts.instance.restore(_draftId, _baseline) ?? _baseline;
+    _nameCtrl = TextEditingController(text: form.name);
+    _groupCtrl = TextEditingController(text: form.group);
+    _timeoutCtrl = TextEditingController(text: form.timeout);
+    _patternCtrl = TextEditingController(text: form.pattern);
+    _replacementCtrl = TextEditingController(text: form.replacement);
+    _scopeCtrl = TextEditingController(text: form.scope);
+    _excludeScopeCtrl = TextEditingController(text: form.excludeScope);
+    _isEnabled = form.isEnabled;
+    _isRegex = form.isRegex;
+    _scopeTitle = form.scopeTitle;
+    _scopeContent = form.scopeContent;
     // 名稱與逾時也會進試跑（逾時的期限、停下時的說明）。
     for (final controller in [
       _nameCtrl,
@@ -120,6 +154,12 @@ class _ReaderReplaceRuleEditorSheetState
 
   @override
   void dispose() {
+    // 收起時沒存的留成草稿；按了儲存（存好了或還在存）就不留。
+    if (_saving) {
+      ReplaceRuleDrafts.instance.discard(_draftId);
+    } else {
+      ReplaceRuleDrafts.instance.keep(_draftId, _baseline, _currentForm);
+    }
     _preview.cancel();
     for (final controller in [
       _nameCtrl,

@@ -526,4 +526,80 @@ void main() {
     expect(find.text('自訂標籤'), findsNothing);
     expect(find.text('分類'), findsOneWidget);
   });
+
+  group('編輯書籍資訊離開', () {
+    Future<void> openSheet(WidgetTester tester) async {
+      await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('編輯資訊'));
+      await tester.pumpAndSettle();
+      expect(find.text('編輯書籍資訊'), findsOneWidget);
+    }
+
+    Future<void> openEdit(WidgetTester tester) async {
+      await pumpDetail(tester, bookWith());
+      bookDao.gate.complete();
+      await tester.pumpAndSettle();
+      await openSheet(tester);
+    }
+
+    Future<void> rename(WidgetTester tester) async {
+      await tester.enterText(find.widgetWithText(TextField, '夜讀測試書'), '改過的書名');
+      await tester.pump();
+    }
+
+    testWidgets('沒改任何欄位：返回、點外面、往下拉都直接收起', (tester) async {
+      await openEdit(tester);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('編輯書籍資訊'), findsNothing);
+
+      await openSheet(tester);
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(find.text('編輯書籍資訊'), findsNothing);
+      expect(find.text('放棄這次的修改？'), findsNothing);
+    });
+
+    testWidgets('改過：返回、叉叉、點外面、往下拉都先問「放棄這次的修改？」', (tester) async {
+      await openEdit(tester);
+      await rename(tester);
+
+      Future<void> expectAsked(Future<void> Function() leave) async {
+        await leave();
+        await tester.pumpAndSettle();
+        expect(find.text('放棄這次的修改？'), findsOneWidget);
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+        expect(find.text('編輯書籍資訊'), findsOneWidget);
+        expect(find.text('改過的書名'), findsOneWidget, reason: '取消後改的字還在');
+      }
+
+      await expectAsked(() => tester.binding.handlePopRoute());
+      await expectAsked(() => tester.tap(find.byTooltip('關閉')));
+      await expectAsked(() => tester.tapAt(const Offset(10, 10)));
+      await expectAsked(
+        () => tester.fling(find.text('編輯書籍資訊'), const Offset(0, 600), 2000),
+      );
+
+      // 問的框是按返回跳出來的：再按一次返回就放棄。
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('放棄這次的修改？'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('編輯書籍資訊'), findsNothing);
+    });
+
+    testWidgets('改了又改回原樣：不問', (tester) async {
+      await openEdit(tester);
+      await rename(tester);
+      await tester.enterText(find.widgetWithText(TextField, '改過的書名'), '夜讀測試書');
+      await tester.pump();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('放棄這次的修改？'), findsNothing);
+      expect(find.text('編輯書籍資訊'), findsNothing);
+    });
+  });
 }
