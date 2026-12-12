@@ -1,7 +1,9 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 
@@ -12,6 +14,26 @@ import '../../support/navigation_budget.dart';
 void main() {
   testWidgets('開書、關掉、再開好幾次，進度停在同一個字，不會一點一點跑掉', (tester) async {
     setUpPhone(tester);
+    tester.view.padding = const FakeViewPadding(top: 100);
+    tester.view.viewPadding = const FakeViewPadding(top: 100);
+    addTearDown(tester.view.resetPadding);
+    addTearDown(tester.view.resetViewPadding);
+    const systemBars = MethodChannel('night_reader/system_bars');
+    const readerDevice = MethodChannel('night_reader/reader_device');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      systemBars,
+      (call) async => call.method == 'topCutoutExtent' ? 20.0 : 50.0,
+    );
+    messenger.setMockMethodCallHandler(readerDevice, (call) async {
+      if (call.method != 'topCutoutExtent') return null;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      return 20.0;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(systemBars, null);
+      messenger.setMockMethodCallHandler(readerDevice, null);
+    });
     await tester.runAsync(() async {
       await setUpApp();
       await seedLibrary();
@@ -38,7 +60,20 @@ void main() {
     // 就關掉，存的還是原本那個字，不會變成行首。
     ReaderLocation? first;
     for (var round = 0; round < 3; round++) {
-      await openReader(tester);
+      if (round == 1) {
+        await tester.tap(find.text('夜雨聽書').first);
+        final paper = find.byType(LoadingVeil);
+        for (var frame = 0; frame < 120 && paper.evaluate().isEmpty; frame++) {
+          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        final veil = tester.widget<LoadingVeil>(paper);
+        expect(veil.lines, isNotEmpty, reason: '第一幀就要照上次那一頁畫正文骨架');
+        expect(veil.controller.hasSkeleton, isTrue);
+        await waitForText(tester);
+      } else {
+        await openReader(tester);
+      }
       await rest(tester);
       final location = visible();
       first ??= location;
