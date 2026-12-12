@@ -2,6 +2,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
@@ -28,6 +29,7 @@ class _ProbeBookmarkDao extends BookmarkDao {
   @override
   Stream<List<Bookmark>> watchAll() {
     watches++;
+    if (failure case final failure?) return Stream.error(failure);
     return super.watchAll();
   }
 
@@ -62,6 +64,10 @@ void main() {
 
   setUp(() async {
     await GetIt.instance.reset();
+    SharedPreferences.setMockInitialValues({});
+    GetIt.instance.registerSingleton<SharedPreferences>(
+      await SharedPreferences.getInstance(),
+    );
     db = AppDatabase.forTesting(NativeDatabase.memory());
     dao = _ProbeBookmarkDao(db);
     GetIt.instance.registerSingleton<BookmarkDao>(dao);
@@ -159,10 +165,23 @@ void main() {
       mark(3, '松煙墨', excerpt: '另一本書'),
     ]);
 
+    expect(dao.reads, 0);
+    expect(dao.watches, 1);
     double top(String text) => tester.getTopLeft(find.text(text)).dy;
     expect(top('松煙墨'), lessThan(top('夜雨聽書')));
     expect(top('前面的一句'), lessThan(top('後面的一句')));
     expect(find.text('第2章'), findsOneWidget);
+    await closePage(tester);
+  });
+
+  testWidgets('停留在書籤時收到另一本書的書籤，不用重進頁面', (tester) async {
+    await pumpPage(tester, [mark(1, '舊書', excerpt: '舊句')]);
+    await tester.runAsync(() => dao.upsertAll([mark(2, '新書', excerpt: '新句')]));
+    await settle(tester);
+    expect(find.text('新句'), findsOneWidget);
+    expect(find.text('舊句'), findsOneWidget);
+    expect(dao.reads, 0);
+    expect(dao.watches, 1);
     await closePage(tester);
   });
 

@@ -10,7 +10,6 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
-import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
@@ -59,28 +58,54 @@ class BookmarksPage extends StatefulWidget {
     MaterialPageRoute<void>(builder: (_) => const BookmarksPage()),
   );
 
-  /// 讀書籤、標註與每本書（[keyOf]）在這台的目錄與它反轉了沒；手機上沒有
-  /// 這本書或還沒抓目錄時，那本書的書籤與標註照記下的章節序號排。
-  static Future<_Marks> _read() async {
-    final items = await getIt<BookmarkDao>().getAll();
-    final highlights = await getIt<HighlightDao>().getAll();
-    final tocs = <String, BookmarksToc>{};
-    for (final (name, author) in [
-      for (final bookmark in items) (bookmark.bookName, bookmark.bookAuthor),
-      for (final highlight in highlights)
-        (highlight.bookName, highlight.bookAuthor),
-    ]) {
-      final key = keyOf(name, author);
-      if (tocs.containsKey(key)) continue;
-      final book = await _findBook(name, author);
-      tocs[key] = book == null
-          ? (chapters: const [], reversed: false)
-          : (
-              chapters: await getIt<ChapterDao>().getByBook(book.bookUrl),
-              reversed: book.getReverseToc(),
-            );
-    }
-    return (items: items, highlights: highlights, tocs: tocs);
+  /// 兩份清單的第一次通知就是初始資料。後續只為新出現的書讀章名。
+  static Stream<_Marks> _watchMarks() {
+    final cache = <String, BookmarksToc>{};
+    return Stream<(List<Bookmark>, List<Highlight>)>.multi((out) {
+      List<Bookmark>? items;
+      List<Highlight>? highlights;
+      void emit() {
+        if (items != null && highlights != null) out.add((items!, highlights!));
+      }
+
+      final marks = getIt<BookmarkDao>().watchAll();
+      final notes = getIt<HighlightDao>().watchAll();
+      final a = marks.listen((value) {
+        items = value;
+        emit();
+      }, onError: out.addError);
+      final b = notes.listen((value) {
+        highlights = value;
+        emit();
+      }, onError: out.addError);
+      out.onCancel = () => Future.wait([a.cancel(), b.cancel()]);
+    }).asyncMap((pair) async {
+      final (items, highlights) = pair;
+      final tocs = <String, BookmarksToc>{};
+      for (final (name, author) in {
+        for (final bookmark in items) (bookmark.bookName, bookmark.bookAuthor),
+        for (final highlight in highlights)
+          (highlight.bookName, highlight.bookAuthor),
+      }) {
+        final key = keyOf(name, author);
+        tocs[key] = cache[key] ?? await _readToc(name, author);
+      }
+      cache
+        ..clear()
+        ..addAll(tocs);
+      return (items: items, highlights: highlights, tocs: tocs);
+    });
+  }
+
+  static Future<BookmarksToc> _readToc(String name, String author) async {
+    final book = await _findBook(name, author);
+    final titles = book == null
+        ? const <String>[]
+        : await getIt<ChapterDao>().titlesByBook(book.bookUrl);
+    return (
+      matcher: ChapterMatcher.fromTitles(titles),
+      reversed: book?.getReverseToc() ?? false,
+    );
   }
 
   /// 書籤與標註跟著書名加作者（ADR 0042）：手機上的這本書，書架上的優先，
@@ -128,7 +153,7 @@ typedef _Entry = ({
 });
 
 /// 一本書在這台的目錄，與這本書反轉了沒（反轉目錄，ADR 0085）。
-typedef BookmarksToc = ({List<BookChapter> chapters, bool reversed});
+typedef BookmarksToc = ({ChapterMatcher matcher, bool reversed});
 
 class _BookmarksPageState extends State<BookmarksPage> {
   static const double _tabsHeight = GlassSegmented.trackHeight;
@@ -141,8 +166,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
 
   /// 載入失敗後按了「重試」、還在讀：錯誤畫面留著，按鈕寫「重新載入中…」。
   bool _retrying = false;
-  StreamSubscription<List<Bookmark>>? _subscription;
-  StreamSubscription<List<Highlight>>? _highlightSubscription;
+  StreamSubscription<_Marks>? _subscription;
   _Tab _tab = _Tab.stats;
   final _stats = ReadingStatsMemory();
 
@@ -157,39 +181,31 @@ class _BookmarksPageState extends State<BookmarksPage> {
     unawaited(_loadMarks());
   }
 
-  /// 換頁動畫播完才讀；讀好才開始監看資料表（監看的第一次查詢也算在讀）。
   Future<void> _loadMarks() async {
     await _entrance;
     if (!mounted) return;
-    try {
-      final marks = await BookmarksPage._read();
-      if (!mounted) return;
-      setState(() {
-        _items = marks.items;
-        _highlights = marks.highlights;
-        _tocs = marks.tocs;
-        _marks = _MarksPhase.loaded;
-        _retrying = false;
-      });
-      _watch();
-    } catch (error, stackTrace) {
-      AppLog.e('讀取書籤與標註失敗', error: error, stackTrace: stackTrace);
-      if (!mounted) return;
-      setState(() {
-        _marks = _MarksPhase.failed;
-        _marksError = error;
-        _retrying = false;
-      });
-    }
-  }
-
-  void _watch() {
-    _subscription ??= getIt<BookmarkDao>().watchAll().listen((items) {
-      if (mounted) setState(() => _items = items);
-    });
-    _highlightSubscription ??= getIt<HighlightDao>().watchAll().listen((items) {
-      if (mounted) setState(() => _highlights = items);
-    });
+    _subscription = BookmarksPage._watchMarks().listen(
+      (marks) {
+        if (!mounted) return;
+        setState(() {
+          _items = marks.items;
+          _highlights = marks.highlights;
+          _tocs = marks.tocs;
+          _marks = _MarksPhase.loaded;
+          _retrying = false;
+        });
+      },
+      onError: (Object error, StackTrace stackTrace) {
+        AppLog.e('讀取書籤與標註失敗', error: error, stackTrace: stackTrace);
+        if (!mounted) return;
+        setState(() {
+          _marks = _MarksPhase.failed;
+          _marksError = error;
+          _retrying = false;
+        });
+      },
+      cancelOnError: true,
+    );
   }
 
   void _retryMarks() {
@@ -200,7 +216,6 @@ class _BookmarksPageState extends State<BookmarksPage> {
   @override
   void dispose() {
     unawaited(_subscription?.cancel());
-    unawaited(_highlightSubscription?.cancel());
     super.dispose();
   }
 
@@ -239,11 +254,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
         group.map((item) => entryOf(item).id).reduce((a, b) => a > b ? a : b);
     return [
       for (final MapEntry(:key, value: group) in books.entries)
-        _inReadingOrder(
-          group,
-          _tocs[key] ?? (chapters: const [], reversed: false),
-          entryOf,
-        ),
+        _inReadingOrder(group, _tocs[key]!, entryOf),
     ]..sort((a, b) => latest(b).compareTo(latest(a)));
   }
 
@@ -254,12 +265,11 @@ class _BookmarksPageState extends State<BookmarksPage> {
   ) {
     final chapterOf = {
       for (final item in group)
-        entryOf(item).id: chapterIndexByTitle(
+        entryOf(item).id: toc.matcher.recordedIndex(
           chapterIndex: entryOf(item).chapterIndex,
           chapterTitle: entryOf(item).chapterTitle,
           countedReversed: entryOf(item).tocReversed,
           reversed: toc.reversed,
-          chapters: toc.chapters,
         ),
     };
     return group..sort((x, y) {
@@ -399,8 +409,8 @@ class _BookmarksPageState extends State<BookmarksPage> {
       items: bookmarkHighlightExportItems(
         bookmarks: bookmarks,
         highlights: highlights,
-        toc: _tocs[key]?.chapters ?? const [],
-        reversed: _tocs[key]?.reversed ?? false,
+        toc: _tocs[key]!.matcher,
+        reversed: _tocs[key]!.reversed,
       ),
     );
   }

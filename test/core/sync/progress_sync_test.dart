@@ -31,6 +31,22 @@ void main() {
     await dir.delete(recursive: true);
   });
 
+  test('本地漫畫只取這本的章節識別，章序相同時依網址排列', () async {
+    final comic = Book(bookUrl: 'a', origin: 'loc_comic', type: 2);
+    await chapterDao.insertChapters([
+      BookChapter(bookUrl: 'b', url: 'other'),
+      BookChapter(bookUrl: 'a', url: 'z', index: 1, title: '同名'),
+      BookChapter(bookUrl: 'a', url: 'a', index: 1, title: '同名'),
+      BookChapter(bookUrl: 'a', url: 'b', index: 0, title: '開始'),
+    ]);
+    expect(await chapterDao.titlesByBook('a'), ['開始', '同名', '同名']);
+    expect(await ProgressSync.chapterIdsOf(comic, chapterDao), ['b', 'a', 'z']);
+    expect(
+      await ProgressSync.chapterIdsOf(Book(bookUrl: 'a'), chapterDao),
+      isNull,
+    );
+  });
+
   String body(String marker) => '　　$marker${'正文內容。' * 60}\n';
   final text = '第１章 開始\n${body('甲')}第２章 中間\n${body('乙')}第３章 結尾\n${body('丙')}';
 
