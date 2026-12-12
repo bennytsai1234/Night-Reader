@@ -4,6 +4,7 @@
 frames.py、window.py 的起訖。
 """
 import bisect
+from collections import deque
 import os
 from dataclasses import dataclass
 
@@ -113,10 +114,8 @@ class Trace:
         一幀減一，系統先來先收，照加減的先後一一配對。系統手上同時有兩幀時收的是先到
         的那一幀，不一定是最後畫完的；同一拍交出兩幀時前一幀會被丟掉、不收，所以不能
         拿繪製的先後直接對收下的先後，會整串錯開。交來的那一幀是它之前繪製執行緒最後
-        一次交出畫面（外層的 `queueBuffer`，在繪製中途）的那一幀；主執行緒那一幀是
-        繪製開始前最後開始的那一幀（主執行緒交出這一幀後還在收尾，繪製就開始了，
-        不能用做完的時刻對）。`begins`、`draws` 是 begin_frames()、draws() 的
-        結果。
+        一次交出畫面（外層的 `queueBuffer`，在繪製中途）的那一幀；主執行緒照交出畫面的先後配對，繪製開始時
+        下一幀可能已經在算。沒有交付紀錄時不推測是哪一幀。
         """
         queued = [r.ts for r in self.q(f"""select s.ts from slice s join thread_track tt on s.track_id=tt.id
          left join slice parent on parent.id=s.parent_id
@@ -143,10 +142,22 @@ class Trace:
             q = bisect.bisect_right(queued, got) - 1
             if q >= 0:
                 by_latch[latches[i]] = _last_before(draws, queued[q], lambda r: r.ts)
+        # 繪製依序取用已提交的畫面；追蹤可能從一段動畫中間開始。
+        submits = iter(self.slices(self.main, 'Animator::Render'))
+        submit = next(submits, None)
+        ready = deque()
+        by_draw = {}
+        for draw in draws:
+            while submit is not None and submit.ts <= draw.ts:
+                begin = _last_before(begins, submit.ts, lambda r: r.ts)
+                ready.append(begin if begin and submit.ts <= begin.ts + begin.dur else None)
+                submit = next(submits, None)
+            if ready:
+                by_draw[draw.ts] = ready.popleft()
         out = {}
         for s in shown:
             draw = by_latch.get(s.latch)
-            begin = _last_before(begins, draw.ts, lambda r: r.ts) if draw else None
+            begin = by_draw.get(draw.ts) if draw else None
             out[s.at] = (begin, draw)
         return out
 
