@@ -160,7 +160,6 @@ class MainActivity : AudioServiceFragmentActivity() {
                     volumeKeyPaging = call.arguments as? Boolean ?: false
                     result.success(null)
                 }
-                "topCutoutExtent" -> result.success(topCutoutExtent())
                 "setKeepScreenOn" -> {
                     setKeepScreenOn(call.arguments as? Boolean ?: false)
                     result.success(null)
@@ -199,6 +198,7 @@ class MainActivity : AudioServiceFragmentActivity() {
         MethodChannel(messenger, "night_reader/system_bars").setMethodCallHandler { call, result ->
             when (call.method) {
                 "statusBarExtent" -> result.success(statusBarExtent())
+                "topCutoutExtent" -> result.success(topCutoutExtent())
                 "screenCornerRadius" -> result.success(screenCornerRadius())
                 else -> result.notImplemented()
             }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' show FlutterView;
 
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -214,6 +215,10 @@ class StatusBarStableInset extends StatefulWidget {
 
   final Widget child;
 
+  /// 閱讀器隱藏狀態列時使用，在書架上就先量好。
+  static double? topCutoutExtentOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_TopCutoutExtent>()?.extent;
+
   @override
   State<StatusBarStableInset> createState() => _StatusBarStableInsetState();
 }
@@ -224,19 +229,30 @@ class _StatusBarStableInsetState extends State<StatusBarStableInset>
     'night_reader/system_bars',
   );
 
-  /// 原生端量到的狀態列高度與量測時的視窗尺寸；尺寸變了（旋轉、分割畫面）
-  /// 就先不套用，等重新量到為止。
-  ({Size size, double extent})? _measured;
+  FlutterView? _view;
+  ({Size size, double ratio, double? statusBar, double? cutout})? _measured;
+  int _measurement = 0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(_refresh());
   }
 
   @override
-  void didChangeMetrics() => unawaited(_refresh());
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final view = View.of(context);
+    if (identical(view, _view)) return;
+    _view = view;
+    _measured = null;
+    unawaited(_refresh(view));
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (_view case final view?) unawaited(_refresh(view));
+  }
 
   @override
   void dispose() {
@@ -244,20 +260,32 @@ class _StatusBarStableInsetState extends State<StatusBarStableInset>
     super.dispose();
   }
 
-  Future<void> _refresh() async {
-    final double? extent;
+  Future<double?> _measure(String method) async {
     try {
-      extent = await _systemBars.invokeMethod<double>('statusBarExtent');
+      return await _systemBars.invokeMethod<double>(method);
     } on MissingPluginException {
-      return;
+      return null;
     } on PlatformException {
-      return;
+      return null;
     }
-    if (!mounted || extent == null) return;
-    final view = View.of(context);
+  }
+
+  Future<void> _refresh(FlutterView view) async {
+    final measurement = ++_measurement;
+    final ratio = view.devicePixelRatio;
+    final size = view.physicalSize / ratio;
+    final [statusBar, cutout] = await Future.wait([
+      _measure('statusBarExtent'),
+      _measure('topCutoutExtent'),
+    ]);
+    if (!mounted || measurement != _measurement) return;
+    final previous = _measured;
+    final sameWindow = previous?.size == size && previous?.ratio == ratio;
     final measured = (
-      size: view.physicalSize / view.devicePixelRatio,
-      extent: extent,
+      size: size,
+      ratio: ratio,
+      statusBar: statusBar ?? (sameWindow ? previous?.statusBar : null),
+      cutout: cutout ?? (sameWindow ? previous?.cutout : null),
     );
     if (measured == _measured) return;
     setState(() => _measured = measured);
@@ -266,10 +294,13 @@ class _StatusBarStableInsetState extends State<StatusBarStableInset>
   @override
   Widget build(BuildContext context) {
     final media = MediaQuery.of(context);
-    final measured = _measured;
-    final extent = measured != null && measured.size == media.size
-        ? measured.extent
-        : 0.0;
+    final snapshot = _measured;
+    final measured =
+        snapshot?.size == media.size &&
+            snapshot?.ratio == media.devicePixelRatio
+        ? snapshot
+        : null;
+    final extent = measured?.statusBar ?? 0.0;
     final top = math.max(media.padding.top, extent);
     // 頁首從狀態列的字下面量起；頁首的高度在沒有 context 的地方也要用到。
     AppGlass.statusBarSlack = AppGlass.statusBarSlackOf(top);
@@ -280,7 +311,17 @@ class _StatusBarStableInsetState extends State<StatusBarStableInset>
           top: math.max(media.viewPadding.top, extent),
         ),
       ),
-      child: widget.child,
+      child: _TopCutoutExtent(extent: measured?.cutout, child: widget.child),
     );
   }
+}
+
+class _TopCutoutExtent extends InheritedWidget {
+  const _TopCutoutExtent({required this.extent, required super.child});
+
+  final double? extent;
+
+  @override
+  bool updateShouldNotify(_TopCutoutExtent oldWidget) =>
+      extent != oldWidget.extent;
 }

@@ -77,7 +77,7 @@ class ReaderPage extends StatefulWidget {
 }
 
 class _ReaderPageState extends State<ReaderPage>
-    with WidgetsBindingObserver, TickerProviderStateMixin
+    with TickerProviderStateMixin
     implements ReaderExitFlowDelegate {
   static const ReaderSessionFacade _sessionFacade = ReaderSessionFacade();
 
@@ -202,9 +202,6 @@ class _ReaderPageState extends State<ReaderPage>
   StreamSubscription<String>? _settingsSaveFailures;
   StreamSubscription<String>? _hostNotices;
 
-  /// 鏡頭挖孔與曲面邊緣佔掉的上緣高度；隱藏狀態列時頁首只依它決定。
-  double? _topCutoutExtent;
-
   /// 開書的換頁動畫與骨架淡入都播完時完成；載入等它（ADR 0018）。
   final Completer<void> _entrance = Completer<void>();
 
@@ -261,8 +258,6 @@ class _ReaderPageState extends State<ReaderPage>
     unawaited(_host.opened.then((_) => _progressSync.bookOpened()));
     _host.menu.controlsVisible.addListener(_dismissSyncHintOnMenu);
     _progress.addListener(_dismissSyncHintIfMoved);
-    WidgetsBinding.instance.addObserver(this);
-    unawaited(_refreshTopCutoutExtent());
   }
 
   @override
@@ -289,22 +284,8 @@ class _ReaderPageState extends State<ReaderPage>
   }
 
   @override
-  void didChangeMetrics() {
-    // 旋轉或折疊會改變挖孔位置；狀態列顯示與否不影響查到的值。
-    unawaited(_refreshTopCutoutExtent());
-  }
-
-  Future<void> _refreshTopCutoutExtent() async {
-    final extent = await ReaderDeviceChannel.topCutoutExtent();
-    // 取不到時保留上一次的值，避免頁首在暫態中跳回系統內距。
-    if (!mounted || extent == null || extent == _topCutoutExtent) return;
-    setState(() => _topCutoutExtent = extent);
-  }
-
-  @override
   void dispose() {
     _disposing = true;
-    WidgetsBinding.instance.removeObserver(this);
     _drawerOpen.dispose();
     _chapterPanel.dispose();
     _skeletonBreath.dispose();
@@ -625,7 +606,7 @@ class _ReaderPageState extends State<ReaderPage>
         footerOffset: input.footerOffset,
         infoFontSize: input.infoFontSize,
         edgeFade: input.edgeFade,
-        topCutoutExtent: _topCutoutExtent,
+        topCutoutExtent: StatusBarStableInset.topCutoutExtentOf(context),
         dayNightIcon: isDarkBackground
             ? Icons.light_mode_rounded
             : Icons.dark_mode_rounded,

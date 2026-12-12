@@ -29,19 +29,6 @@ abstract final class ReaderDeviceChannel {
   );
   static const EventChannel _battery = EventChannel('night_reader/battery');
 
-  /// 畫面上緣被鏡頭挖孔或曲面邊緣佔掉的高度（邏輯像素）。
-  ///
-  /// 與狀態列是否顯示無關；取不到時回傳 null。
-  static Future<double?> topCutoutExtent() async {
-    try {
-      return await _device.invokeMethod<double>('topCutoutExtent');
-    } on MissingPluginException {
-      return null;
-    } on PlatformException {
-      return null;
-    }
-  }
-
   /// 閱讀器開著時保持螢幕常亮；離開閱讀器時傳 false。
   static Future<void> setKeepScreenOn(bool on) =>
       _invokeIgnoringMissing('setKeepScreenOn', on);
