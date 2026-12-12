@@ -1,4 +1,7 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 
@@ -97,6 +100,70 @@ class UiText extends Text {
   @override
   Widget build(BuildContext context) {
     final displayed = displayText(context);
-    return identical(displayed, this) ? super.build(context) : displayed;
+    return InkCentered(
+      child: identical(displayed, this) ? super.build(context) : displayed,
+    );
+  }
+}
+
+/// 把文字畫到「字墨」在行框正中間：字型的上下留白不對稱（思源黑體：行框中線在
+/// 基線上方 0.436 個字高、方塊字的字墨中心在基線上方約 0.38 個字高），不修的話
+/// 置中的按鈕、圓形、膠囊與清單列裡的字會偏低約 0.06 個字高。
+/// 只改畫的位置，版面大小不變；位移照這一行實際用到的字型量，換字型也成立。
+///
+/// [UiText] 自己已經包了；不走 [UiText] 的 `Text`（含 [UiText.displayText] 轉出來的）
+/// 要自己包一層，同一段文字不要包兩次。
+class InkCentered extends SingleChildRenderObjectWidget {
+  const InkCentered({super.key, required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => RenderInkCentered();
+}
+
+/// [InkCentered] 的渲染物件。
+class RenderInkCentered extends RenderShiftedBox {
+  RenderInkCentered() : super(null);
+
+  /// 方塊字與數字的字墨中心在基線上方幾個字高。
+  static const double _inkCenter = 0.38;
+
+  @override
+  Size computeDryLayout(BoxConstraints constraints) =>
+      child?.getDryLayout(constraints) ?? constraints.smallest;
+
+  @override
+  void performLayout() {
+    final child = this.child;
+    if (child == null) {
+      size = constraints.smallest;
+      return;
+    }
+    child.layout(constraints, parentUsesSize: true);
+    size = child.size;
+    (child.parentData! as BoxParentData).offset = Offset(0, -_shift(child));
+  }
+
+  double _shift(RenderBox child) {
+    final paragraph = _firstParagraph(child);
+    // 基線要問直接的子節點（版面進行中只能問自己的子節點），裡面包了幾層都一樣。
+    final baseline = child.getDistanceToBaseline(TextBaseline.alphabetic);
+    if (paragraph == null || baseline == null) return 0;
+    final boxes = paragraph.getBoxesForSelection(
+      const TextSelection(baseOffset: 0, extentOffset: 1),
+      boxHeightStyle: ui.BoxHeightStyle.max,
+    );
+    if (boxes.isEmpty) return 0;
+    final line = boxes.first;
+    final fontSize = paragraph.textScaler.scale(
+      paragraph.text.style?.fontSize ?? 14,
+    );
+    return baseline - (line.top + line.bottom) / 2 - _inkCenter * fontSize;
+  }
+
+  static RenderParagraph? _firstParagraph(RenderObject node) {
+    if (node is RenderParagraph) return node;
+    RenderParagraph? found;
+    node.visitChildren((child) => found ??= _firstParagraph(child));
+    return found;
   }
 }

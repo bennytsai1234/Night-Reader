@@ -119,14 +119,14 @@ class _ReaderStyleSelector extends StatelessWidget
     ];
     // 每一格和 Row 裡的 Column 一樣寬：色票與名稱取較寬的（字級放大時
     // 「牛皮紙」比色票寬），色票與名稱在格裡置中；格與格之間照
-    // spaceBetween 平分剩下的寬度，至少隔 md。
+    // spaceBetween 平分剩下的寬度，至少隔 sm。
     final columns = [
       for (final label in labels) math.max(_swatchSize, label.width!),
     ];
     final content = columns.fold<double>(0, (sum, column) => sum + column);
     final rowWidth = math.max(
       width,
-      content + (columns.length - 1) * AppSpacing.md,
+      content + (columns.length - 1) * AppSpacing.sm,
     );
     final gap = (rowWidth - content) / (columns.length - 1);
     final marks = <SkeletonShape>[];
@@ -173,7 +173,7 @@ class _ReaderStyleSelector extends StatelessWidget
           constraints: BoxConstraints(minWidth: constraints.maxWidth),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            spacing: AppSpacing.md,
+            spacing: AppSpacing.sm,
             children: [
               for (final style in AppStyle.values)
                 _swatch(

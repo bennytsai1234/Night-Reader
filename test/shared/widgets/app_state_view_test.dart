@@ -27,7 +27,10 @@ void main() {
       ),
     );
     final paragraph = tester.renderObject<RenderParagraph>(
-      find.text(description),
+      find.descendant(
+        of: find.text(description),
+        matching: find.byType(RichText),
+      ),
     );
     final lines = paragraph.getBoxesForSelection(
       const TextSelection(baseOffset: 0, extentOffset: description.length),

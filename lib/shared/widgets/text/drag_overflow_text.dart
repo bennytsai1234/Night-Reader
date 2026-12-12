@@ -24,15 +24,21 @@ class DragOverflowText extends StatelessWidget {
     final child = this.child is UiText
         ? (this.child as UiText).displayText(context)
         : this.child;
+    // 介面文字（UiText）要把字墨置中：原樣回傳時 UiText 自己會做，轉成簡體的與拖曳版
+    // 在這裡包。一般 Text（閱讀器頁首頁尾的資訊列，骨架條對著畫出來的字）不動。
+    final centersInk = this.child is UiText;
+    final centersItself = identical(child, this.child);
+    Widget centered(Widget widget) =>
+        centersInk && !centersItself ? InkCentered(child: widget) : widget;
     return LayoutBuilder(
       builder: (context, constraints) {
         if (!constraints.hasBoundedWidth || constraints.maxWidth <= 0) {
-          return child;
+          return centered(child);
         }
 
         final defaults = DefaultTextStyle.of(context);
         final maxLines = child.maxLines ?? defaults.maxLines;
-        if (maxLines == null) return child;
+        if (maxLines == null) return centered(child);
         final textAlign =
             child.textAlign ?? defaults.textAlign ?? TextAlign.start;
         final painter = TextPainter(
@@ -58,7 +64,7 @@ class DragOverflowText extends StatelessWidget {
         final data = child.data;
         final cut = exceeds && data != null ? dragOverflowCut(painter) : 0;
         painter.dispose();
-        if (!exceeds) return child;
+        if (!exceeds) return centered(child);
 
         Text text(InlineSpan span, {int? maxLines, bool softWrap = true}) =>
             Text.rich(
@@ -82,7 +88,7 @@ class DragOverflowText extends StatelessWidget {
         );
         // 高度維持原本幾行的高，書卡、分組清單與漫畫換章分隔的上下內容
         // 不移位；行高取整差的零點幾像素裁掉。
-        return Semantics(
+        final dragText = Semantics(
           label: child.semanticsLabel ?? data ?? child.textSpan!.toPlainText(),
           excludeSemantics: true,
           child: SizedBox(
@@ -112,6 +118,7 @@ class DragOverflowText extends StatelessWidget {
             ),
           ),
         );
+        return centersInk ? InkCentered(child: dragText) : dragText;
       },
     );
   }
