@@ -11,6 +11,7 @@ import 'package:night_reader/features/settings/theme_settings_provider.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_layers.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -45,6 +46,10 @@ void main() {
         final gap = AppLayers.cardGap(brightness);
         // 寫死的色碼取整到 8 位元，允許半階的誤差。
         const tolerance = 0.6;
+        // 牛皮、紙墨淺色的頁面、卡片、玻璃與閱讀選單是定色，不照這組數字，
+        // 見下面「牛皮、紙墨淺色的定色」。
+        final fixed = palette.fixedMenu != null;
+        if (fixed) return;
         expect(
           l(palette.surface) - l(palette.background),
           closeTo(gap, tolerance),
@@ -158,7 +163,7 @@ void main() {
         expect(theme.colorScheme.primary, expected.primary);
         expect(theme.colorScheme.onPrimary, expected.onPrimary);
         expect(menu.brightness, brightness);
-        expect(menu.foreground, expected.text);
+        expect(menu.foreground, expected.fixedMenu?.text ?? expected.text);
         expect(menu.accent, expected.primary);
         expect(menu.onAccent, expected.onPrimary);
         expect(ReaderHighlightColor.theme.resolve(palette), expected.highlight);
@@ -255,15 +260,144 @@ void main() {
           expect(palette.text, base.text, reason: reason);
           expect(palette.primary, base.primary, reason: reason);
           final gap = l(palette.readerMenu) - l(palette.readerBackground);
-          expect(
-            brightness == Brightness.dark ? gap : -gap,
-            closeTo(AppLayers.readerMenuGap(brightness), 0.6),
-            reason: '$reason：淺色選單比紙暗、深色比紙亮',
-          );
+          if (base.fixedMenu != null) {
+            expect(
+              palette.readerMenu,
+              base.readerMenu,
+              reason: '$reason：定色的選單不對著紙重算',
+            );
+          } else {
+            expect(
+              brightness == Brightness.dark ? gap : -gap,
+              closeTo(AppLayers.readerMenuGap(brightness), 0.6),
+              reason: '$reason：淺色選單比紙暗、深色比紙亮',
+            );
+          }
           if (ui == text) expect(palette, same(base), reason: reason);
         }
       }
     }
+  });
+
+  group('牛皮、紙墨淺色的定色', () {
+    test('牛皮淺色的 App 介面照參考圖定色', () {
+      final kraft = AppStyle.kraft.light;
+      expect(kraft.background, const Color(0xFFF6E5C8));
+      expect(kraft.surface, const Color(0xFFFCF3E6));
+      expect(kraft.bar, const Color(0xFFFDF1DC));
+      expect(kraft.text, const Color(0xFF22150A));
+      expect(kraft.textMuted, const Color(0xFF6B5230));
+      expect(kraft.border, const Color(0xFFECE2D1));
+      expect(kraft.primary, const Color(0xFF7A5230));
+      expect(kraft.selectedPill, const Color(0xFFDEBC8F));
+      expect(kraft.progressTrack, const Color(0xFFE8D5B4));
+      expect(kraft.readerBackground, const Color(0xFFDDC090));
+      expect(kraft.readerText, const Color(0xFF3E3422));
+    });
+
+    test('紙墨淺色：卡片與玻璃是白色，頁面、閱讀紙、字與主色不動', () {
+      final paper = AppStyle.paper.light;
+      expect(paper.surface, const Color(0xFFFFFFFF));
+      expect(paper.bar, const Color(0xFFFFFFFF));
+      expect(paper.background, const Color(0xFFDFD9CB));
+      expect(paper.readerBackground, AppPalette.paper100);
+      expect(paper.readerText, const Color(0xFF2A241C));
+      expect(paper.text, AppPalette.ink700);
+      expect(paper.primary, AppPalette.cinnabar);
+      expect(paper.selectedPill, isNull);
+      expect(paper.progressTrack, isNull);
+    });
+
+    test('兩個風格的表指向同一組選單常數', () {
+      final kraft = AppStyle.kraft.light;
+      final paper = AppStyle.paper.light;
+      expect(kraft.fixedMenu, isNotNull);
+      expect(identical(kraft.fixedMenu, paper.fixedMenu), isTrue);
+      expect(identical(kraft.fixedMenu, FixedMenuColors.warm), isTrue);
+      expect(kraft.readerMenu, FixedMenuColors.menuBackground);
+      expect(paper.readerMenu, FixedMenuColors.menuBackground);
+      expect(FixedMenuColors.menuBackground, const Color(0xFFEFE3C7));
+      expect(FixedMenuColors.menuCard, const Color(0xFFF9F4E6));
+      expect(FixedMenuColors.warm.capsuleFill, const Color(0xFF7A5230));
+      expect(FixedMenuColors.warm.capsuleText, const Color(0xFFF9F4E6));
+      expect(FixedMenuColors.warm.brightnessUnreached, const Color(0xFFD8D3C8));
+      expect(kraft.brightnessColors, (
+        reached: const Color(0xFFF9F4E6),
+        unreached: const Color(0xFFD8D3C8),
+      ));
+      expect(paper.brightnessColors, (
+        reached: const Color(0xFFEFE3C7),
+        unreached: const Color(0xFFD8D3C8),
+      ));
+    });
+
+    test('其他風格與深色沒有定色欄位，照原本的算法', () {
+      for (final style in AppStyle.values) {
+        for (final brightness in Brightness.values) {
+          final palette = style.of(brightness);
+          final fixed =
+              brightness == Brightness.light &&
+              (style == AppStyle.kraft || style == AppStyle.paper);
+          final reason = '${style.label}・${brightness.name}';
+          expect(palette.fixedMenu != null, fixed, reason: reason);
+          expect(palette.brightnessColors != null, fixed, reason: reason);
+          if (style != AppStyle.kraft || brightness == Brightness.dark) {
+            expect(palette.selectedPill, isNull, reason: reason);
+            expect(palette.progressTrack, isNull, reason: reason);
+          }
+        }
+      }
+    });
+
+    test('閱讀選單取共用的定色：底、卡片、字、次要字與分隔線', () {
+      final kraft = ReaderMenuStyle.fromPalette(AppStyle.kraft.light);
+      final paper = ReaderMenuStyle.fromPalette(AppStyle.paper.light);
+      expect(
+        kraft.background,
+        FixedMenuColors.menuBackground.withValues(alpha: 0.96),
+      );
+      expect(kraft.backgroundElevated, FixedMenuColors.menuCard);
+      expect(kraft.foreground, FixedMenuColors.warm.text);
+      for (final (name, a, b) in [
+        ('底', kraft.background, paper.background),
+        ('卡片', kraft.backgroundElevated, paper.backgroundElevated),
+        ('字', kraft.foreground, paper.foreground),
+        ('次要字', kraft.mutedForeground, paper.mutedForeground),
+        ('選單分隔線', kraft.outline, paper.outline),
+        ('卡片分隔線', kraft.cardOutline, paper.cardOutline),
+      ]) {
+        expect(a, b, reason: '兩個風格的選單$name一樣');
+      }
+      expect(kraft.accent, AppStyle.kraft.light.primary);
+      expect(paper.accent, AppStyle.paper.light.primary);
+    });
+
+    test('強調色、正文風格與對比不改選單、膠囊與亮度條的定色', () {
+      for (final style in [AppStyle.kraft, AppStyle.paper]) {
+        for (final contrast in AppContrast.values) {
+          final palette = StylePalette.ofTheme(
+            buildAppTheme(
+              style,
+              Brightness.light,
+              accent: AppAccent.sky,
+              textStyle: AppStyle.bamboo,
+              contrast: contrast,
+            ),
+          );
+          final reason = '${style.label}・${contrast.label}';
+          expect(palette.primary, AppAccent.sky.light, reason: reason);
+          expect(identical(palette.fixedMenu, FixedMenuColors.warm), isTrue);
+          expect(palette.readerMenu, FixedMenuColors.menuBackground);
+          expect(
+            palette.brightnessColors,
+            style.light.brightnessColors,
+            reason: reason,
+          );
+          expect(palette.selectedPill, style.light.selectedPill);
+          expect(palette.progressTrack, style.light.progressTrack);
+        }
+      }
+    });
   });
 
   test('對比四段：分層差距乘倍數，選單和紙分得開，字和底色留得夠', () {
@@ -317,27 +451,37 @@ void main() {
                 reason: '$reason：玻璃比卡片亮',
               );
             }
+            if (base.fixedMenu != null) {
+              expect(
+                palette.readerMenu,
+                base.readerMenu,
+                reason: '$reason：定色的選單不隨對比移動',
+              );
+              expect(menu.background, base.readerMenu.withValues(alpha: 0.96));
+            }
             // 選單和紙：照倍數拉開，只在字的距離到底時停下，仍至少有「低」的差距。
             final menuGap = dark
                 ? l(palette.readerMenu) - l(palette.readerBackground)
                 : l(palette.readerBackground) - l(palette.readerMenu);
             final target = AppLayers.readerMenuGap(brightness) * k;
-            expect(
-              menuGap,
-              lessThanOrEqualTo(target + tolerance),
-              reason: reason,
-            );
-            expect(
-              menuGap,
-              greaterThanOrEqualTo(
-                AppLayers.readerMenuGap(brightness) * AppContrast.low.factor -
-                    tolerance,
-              ),
-              reason: '$reason：選單和紙分得開',
-            );
+            if (base.fixedMenu == null) {
+              expect(
+                menuGap,
+                lessThanOrEqualTo(target + tolerance),
+                reason: reason,
+              );
+              expect(
+                menuGap,
+                greaterThanOrEqualTo(
+                  AppLayers.readerMenuGap(brightness) * AppContrast.low.factor -
+                      tolerance,
+                ),
+                reason: '$reason：選單和紙分得開',
+              );
+            }
             final textOnMenu = (l(menu.foreground) - l(palette.readerMenu))
                 .abs();
-            if (menuGap < target - tolerance) {
+            if (base.fixedMenu == null && menuGap < target - tolerance) {
               expect(
                 textOnMenu,
                 closeTo(

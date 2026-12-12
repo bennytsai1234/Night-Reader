@@ -12,7 +12,6 @@ import '../../layout/readable_width.dart';
 import '../../navigation/app_page_transition.dart';
 import '../../navigation/transition_settled.dart';
 import '../../theme/app_chrome.dart';
-import '../../theme/app_layers.dart';
 import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/context_ext.dart';
@@ -21,7 +20,7 @@ import '../skeleton/skeleton_text.dart';
 
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
-/// 霧面紙材質：紙／墨色調、輕度背景模糊、貼邊陰影與漫射陰影。
+/// 霧面紙材質：紙／墨色調加輕度背景模糊，不畫陰影，靠底色與頁面分開。
 ///
 /// 色調本身約 84% 不透明，即使模糊被降級仍像一張紙面，不會變成透明。
 /// 模糊走 [BackdropFilter.grouped]，同一 [BackdropGroup] 下的多塊玻璃共用
@@ -37,8 +36,6 @@ class GlassSurface extends StatelessWidget {
     this.borderRadius,
     this.shape = BoxShape.rectangle,
     this.tint,
-    this.shadow = true,
-    this.floating = true,
     this.blur = true,
     this.grouped = true,
   });
@@ -50,12 +47,6 @@ class GlassSurface extends StatelessWidget {
   /// 覆寫色調（例如閱讀器選單用選單主題色）；需自帶透明度。
   final Color? tint;
 
-  /// 散開的漫射陰影；頁首按鈕這類小玻璃不畫。
-  final bool shadow;
-
-  /// 浮在內容上（頁首、選單、浮動按鈕）：畫貼邊陰影。放在卡片或頁面裡的
-  /// 玻璃（卡片上的膠囊）設為 false。
-  final bool floating;
   final bool blur;
 
   /// 與同一頁的其他玻璃共用背景取樣。疊在其他玻璃上方的元件（選單、
@@ -70,9 +61,8 @@ class GlassSurface extends StatelessWidget {
     }
     final reveal = GlassReveal._of(context);
     final chrome = AppChrome.of(context);
-    final dark = Theme.of(context).brightness == Brightness.dark;
     // 裡面的玻璃不再跟著淡：內容已經整塊淡入，再淡一次會變成平方。
-    if (reveal == null) return _build(chrome, dark, 1, child);
+    if (reveal == null) return _build(chrome, 1, child);
     final inner = GlassReveal._reset(child: child);
     return AnimatedBuilder(
       animation: reveal,
@@ -80,16 +70,15 @@ class GlassSurface extends StatelessWidget {
       // 圖層，平常的玻璃不必付這個成本。
       builder: (context, _) => _build(
         chrome,
-        dark,
         reveal.value,
         Opacity(opacity: reveal.value, child: inner),
       ),
     );
   }
 
-  /// [shown] 0→1：色調、模糊強度與陰影一起從無到有；每個 [shown]
+  /// [shown] 0→1：色調與模糊強度一起從無到有；每個 [shown]
   /// 建出的元件樹相同，進出場中內容的狀態不會丟。
-  Widget _build(AppChrome chrome, bool dark, double shown, Widget child) {
+  Widget _build(AppChrome chrome, double shown, Widget child) {
     final radius = shape == BoxShape.circle ? null : borderRadius;
     final color = tint ?? chrome.glassTint;
     final decoration = BoxDecoration(
@@ -105,50 +94,14 @@ class GlassSurface extends StatelessWidget {
           ? BackdropFilter.grouped(filter: filter, child: content)
           : BackdropFilter(filter: filter, child: content);
     }
-    content = shape == BoxShape.circle
+    return shape == BoxShape.circle
         ? ClipOval(child: content)
         : ClipRRect(borderRadius: radius ?? BorderRadius.zero, child: content);
-    if (!shadow && !floating) return content;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        shape: shape,
-        borderRadius: radius,
-        boxShadow: shadows(
-          chrome,
-          dark: dark,
-          shown: shown,
-          diffuse: shadow,
-          contact: floating,
-        ),
-      ),
-      child: content,
-    );
   }
-
-  /// 玻璃的陰影：[diffuse] 是散開的漫射陰影、[contact] 是貼邊陰影，
-  /// [shown] 0→1 從無到有。玻璃外框會變的地方（選單展開）關掉玻璃自己的
-  /// 陰影，照這一份沿著變動的外框畫。
-  static List<BoxShadow> shadows(
-    AppChrome chrome, {
-    required bool dark,
-    double shown = 1,
-    bool diffuse = true,
-    bool contact = true,
-  }) => [
-    if (diffuse)
-      BoxShadow(
-        color: chrome.glassShadow.withValues(
-          alpha: chrome.glassShadow.a * shown,
-        ),
-        blurRadius: 24,
-        offset: const Offset(0, 6),
-      ),
-    if (contact) AppLayers.contactShadow(dark: dark, shown: shown),
-  ];
 }
 
 /// 讓底下最近的一塊 [GlassSurface] 隨 [animation]（0→1）淡入淡出：色調、
-/// 亮邊、模糊強度與陰影一起變，內容跟著淡，最後一幀就是靜止的玻璃
+/// 亮邊與模糊強度一起變，內容跟著淡，最後一幀就是靜止的玻璃
 /// （ADR 0022）。用在原地出現、不從畫面外滑進來的玻璃（提示框）。
 class GlassReveal extends InheritedWidget {
   const GlassReveal({
@@ -208,7 +161,6 @@ class GlassMorph extends StatelessWidget {
         : AppMotion.fade;
     return GlassSurface(
       borderRadius: AppRadius.pillShape,
-      shadow: false,
       child: AnimatedSize(
         duration: duration,
         curve: AppMotion.fadeCurve,
@@ -269,7 +221,7 @@ class _GlassMorphContent extends InheritedWidget {
 /// 玻璃從畫面 [edge] 那一側滑進滑出，不淡（ADR 0022）。
 ///
 /// [shown] 為 0 時完全在畫面外：移開自身大小，再加上離螢幕邊緣的 [gap] 與
-/// 陰影伸出的 [AppGlass.shadowReach]；這時不畫、不接點擊也不進讀屏，
+/// [AppGlass.shadowReach]；這時不畫、不接點擊也不進讀屏，
 /// 裡面的動畫也停著（[TickerMode]）：收起的選單仍留在元件樹裡，按鈕從
 /// 停用變成可按這類漸變不在畫面外每格重算。推動 [shown] 的動畫要放在
 /// 這一層外面。
@@ -442,8 +394,7 @@ class _PressScaleState extends State<PressScale> {
 }
 
 /// 面板頁首裡的玻璃鈕（圓鈕、文字鈕、選單鈕）照這一層畫：看得到的大小 32、
-/// 觸控範圍維持 44；面板不透明，所以不取樣背景、底色不透明，也不畫貼邊
-/// 陰影（它長在面板上，不是浮在內容上）。面板頁首包這一層，呼叫的地方照
+/// 觸控範圍維持 44；面板不透明，所以不取樣背景、底色不透明。面板頁首包這一層，呼叫的地方照
 /// 平常的寫法放按鈕，不各自傳大小（docs/design/components.md「面板頁首」）。
 class PanelButtons extends InheritedWidget {
   const PanelButtons({super.key, required super.child});
@@ -478,14 +429,9 @@ class GlassIconButton extends StatelessWidget {
     this.onLongPress,
     this.label,
     this.blur = true,
-    this.floating = true,
   });
 
   final IconData icon;
-
-  /// 見 [GlassSurface.floating]：列裡的一顆鈕（篩選列的格狀鈕）給 false，
-  /// 不畫貼邊陰影。
-  final bool floating;
 
   /// 放在不透明底上、跟著內容淡入時傳 false：不取樣背景，淡入中也沒有
   /// 模糊會在最後一幀才糊上（ADR 0022）。
@@ -525,8 +471,6 @@ class GlassIconButton extends StatelessWidget {
           child: GlassSurface(
             shape: BoxShape.circle,
             tint: tint ?? (inPanel ? PanelButtons.tintOf(context) : null),
-            shadow: false,
-            floating: floating && !inPanel,
             blur: blur && !inPanel,
             child: Center(
               child: switch (label) {
@@ -612,8 +556,6 @@ class GlassTextButton extends StatelessWidget {
             child: GlassSurface(
               borderRadius: AppRadius.pillShape,
               tint: inPanel ? PanelButtons.tintOf(context) : null,
-              shadow: false,
-              floating: !inPanel,
               blur: blur && !inPanel,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
@@ -849,9 +791,6 @@ class GlassCapsule extends StatelessWidget {
       constraints: const BoxConstraints(minHeight: height),
       child: GlassSurface(
         borderRadius: AppRadius.pillShape,
-        shadow: false,
-        // 篩選列與卡片上的膠囊是列裡的一顆按鈕，不是浮層。
-        floating: false,
         blur: blur,
         tint: selected
             ? selectedTintOf(

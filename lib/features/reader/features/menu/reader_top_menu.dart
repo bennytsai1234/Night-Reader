@@ -97,7 +97,6 @@ class ReaderTopMenu extends StatelessWidget {
             child: GlassSurface(
               borderRadius: AppRadius.pillShape,
               tint: tint,
-              shadow: false,
               grouped: false,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),

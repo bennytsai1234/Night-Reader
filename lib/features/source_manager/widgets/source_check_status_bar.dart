@@ -53,7 +53,6 @@ class SourceCheckStatusBar extends StatelessWidget {
       height: height,
       child: GlassSurface(
         borderRadius: AppRadius.pillShape,
-        shadow: false,
         child: Material(
           type: MaterialType.transparency,
           child: Row(

@@ -101,6 +101,7 @@ ThemeData buildAppTheme(
     textSecondary: colors.textMuted,
     border: colors.border,
     inversePrimary: inversePrimary,
+    selectedPill: colors.selectedPill,
     glassStrength: glassStrength,
   );
 

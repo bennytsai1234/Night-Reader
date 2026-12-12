@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 
 void main() {
@@ -122,5 +125,73 @@ void main() {
     await tester.pumpAndSettle();
     expect(changes, [2]);
     handle.dispose();
+  });
+
+  group('選取塊的顏色', () {
+    Future<RenderCustomPaint> pumpTrack(
+      WidgetTester tester,
+      AppStyle style,
+      Brightness brightness,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(style, brightness),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 300,
+                child: GlassSegmented<int>(
+                  segments: segments,
+                  selected: 0,
+                  onChanged: (_) {},
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return find
+          .descendant(
+            of: find.byType(GlassSegmented<int>),
+            matching: find.byType(CustomPaint),
+          )
+          .evaluate()
+          .map((e) => e.renderObject!)
+          .whereType<RenderCustomPaint>()
+          .firstWhere((r) => r.painter != null);
+    }
+
+    testWidgets('牛皮淺色是駝色，沒有陰影', (tester) async {
+      final track = await pumpTrack(tester, AppStyle.kraft, Brightness.light);
+      expect(
+        track,
+        paints
+          ..rrect()
+          ..rrect(color: const Color(0xFFDEBC8F)),
+      );
+      // 軌道一塊、選取塊一塊，沒有第三塊陰影。
+      var rrects = 0;
+      expect(
+        track,
+        paints..everything((method, arguments) {
+          if (method == #drawRRect) rrects++;
+          return true;
+        }),
+      );
+      expect(rrects, 2);
+    });
+
+    testWidgets('其他風格的淺色是卡片色', (tester) async {
+      final track = await pumpTrack(tester, AppStyle.paper, Brightness.light);
+      final chrome = Theme.of(tester.element(find.byType(GlassSegmented<int>)))
+          .extension<AppChrome>()!;
+      expect(
+        track,
+        paints
+          ..rrect()
+          ..rrect(color: chrome.groupedSurface),
+      );
+    });
   });
 }

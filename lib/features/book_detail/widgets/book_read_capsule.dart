@@ -14,6 +14,8 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 /// 色調，淺色比頁面暗、深色比頁面亮（[AppLayers.readerMenuGap]），和底下的
 /// 卡片分得開；字與圖示用強調色的色調，和底色至少差
 /// [AppLayers.minTextGap]（同閱讀選單上的字，[capsuleForeground]）。
+/// 牛皮、紙墨淺色改用共用的定色（[FixedMenuColors]）：胡桃棕填滿、象牙白字，
+/// 不跟強調色。
 ///
 /// 放在 [Scaffold.bottomNavigationBar] 並搭配 `extendBody: true`：位置照
 /// 浮動分頁列（[FloatingTabBar.slotOf]：左右和卡片切齊、避開底部系統區），
@@ -44,16 +46,17 @@ class BookReadCapsule extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final tint = capsuleTint(
-      AppChrome.of(context),
-      StylePalette.of(context),
-      theme.brightness,
-    );
-    final primary = capsuleForeground(
-      theme.colorScheme.primary,
-      tint,
-      theme.brightness,
-    );
+    final fixed = StylePalette.of(context).fixedMenu;
+    final tint =
+        fixed?.capsuleFill ??
+        capsuleTint(
+          AppChrome.of(context),
+          StylePalette.of(context),
+          theme.brightness,
+        );
+    final primary =
+        fixed?.capsuleText ??
+        capsuleForeground(theme.colorScheme.primary, tint, theme.brightness);
     final slot = FloatingTabBar.slotOf(context);
     final verb = listen ? '收聽' : '閱讀';
     final label = started ? '繼續$verb' : '開始$verb';

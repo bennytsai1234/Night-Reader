@@ -213,8 +213,6 @@ class _ActionButton extends StatelessWidget {
           height: height,
           child: GlassSurface(
             borderRadius: AppRadius.cardMd,
-            shadow: false,
-            floating: false,
             blur: false,
             tint: AppChrome.of(context).groupedSurface,
             child: Column(
