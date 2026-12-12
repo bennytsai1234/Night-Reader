@@ -1,7 +1,7 @@
 """從 Perfetto 追蹤找出夜讀動畫播放中「卡一下」的地方（ADR 0096）。
 
 看實際換上螢幕的相鄰兩幀（`Trace.shown`）：動畫中某個間隔比一拍長，螢幕上的上一張
-多停了幾拍，就列出來：多停 2 拍以上是「明顯」，只多停 1 拍是「輕微」（ADR 0096）。畫面靜止時沒有幀，不算：間隔超過 400ms，或間隔裡主執行緒幾乎
+多停了幾拍，就列出來：多停 2 拍以上是「明顯」，只多停 1 拍是「輕微」（ADR 0096）。畫面靜止時沒有幀，不算：間隔超過 400ms，或孤立長間隔裡主執行緒幾乎
 沒在跑（沒人要求畫新的一幀），是兩段動畫之間。手指按下後的第一幀是點下去的反應，
 也不算。
 
@@ -31,13 +31,34 @@ class Hitch:
     ui: float
     """前面排隊三幀裡主執行緒最久的一幀（ms）。"""
     ra: float
-    """前面排隊三幀裡繪製執行緒最久的一幀（ms）。"""
+    """當前與前面排隊三幀裡繪製執行緒最久的一幀（ms）。"""
     other: float
     """同一段主執行緒上幀以外最久的一件工作（ms）。"""
     line: str
     notes: list = field(default_factory=list)
+    pattern: str = '單次停頓'
+    matched: bool = True
     window: tuple = (0, 0)
     """原因可能在的那段時間（ns）：前面排隊三幀的主執行緒開始，到晚到這一幀的主執行緒做完。"""
+
+
+def _motion_patterns(gaps):
+    """連續三段以上有畫面更新才判斷節奏，長時間靜止切斷前後兩段。"""
+    patterns = {}
+    start = 1
+    for end in range(1, len(gaps) + 1):
+        if end < len(gaps) and gaps[end] < 8 * BEAT_MS:
+            continue
+        if end - start >= 3:
+            slow = [i for i in range(start, end) if gaps[i] > 1.5 * BEAT_MS]
+            for i in slow:
+                # 只看前後各兩個間隔，免得遠處一次停頓改變整段分類。
+                nearby = range(max(start, i - 2), min(end, i + 3))
+                beats = [max(1, round(gaps[j] / BEAT_MS)) for j in nearby]
+                if sum(b > 1 for b in beats) >= 2:
+                    patterns[i] = '持續偏慢' if len(set(beats)) == 1 else '忽快忽慢'
+        start = end + 1
+    return patterns
 
 
 def find(t):
@@ -68,6 +89,8 @@ def find(t):
         ra = f'{draw.dur / 1e6:4.1f}' if draw else '  - '
         return f'主 {ui} 繪 {ra}'
 
+    # 兩次操作之間的空白不和前後的動畫一起判斷。
+    patterns = _motion_patterns(gaps)
     found = []
     for i in range(1, len(frames)):
         s, begin, draw = frames[i]
@@ -75,11 +98,11 @@ def find(t):
         gap = gaps[i]
         if not BEAT_MS * 1.5 < gap < 400:
             continue
-        # 前兩個間隔、後三個間隔裡有連續的，畫面才是在動。
-        if not (i >= 3 and moving(i - 1) and moving(i - 2)):
+        isolated = (i >= 3 and moving(i - 1) and moving(i - 2)
+                    and any(moving(j) for j in range(i + 1, min(len(frames), i + 4))))
+        if i not in patterns and not isolated:
             continue
-        if not any(moving(j) for j in range(i + 1, min(len(frames), i + 4))):
-            continue
+        pattern = patterns.get(i, '單次停頓')
         lo = prev_begin.ts if prev_begin else frames[i - 1][0].at - 50e6
         hi = begin.ts if begin else s.latch
         # 往前看排隊的三幀：原因可能在那裡。
@@ -87,7 +110,7 @@ def find(t):
         # 間隔裡手指按下：這一幀是點下去的反應（ADR 0036 第 1 條不算）。
         if any(lo <= x.ts < hi and 'ACTION_DOWN' in x.name for x in inputs):
             continue
-        if gap > 25:
+        if gap > 25 and i not in patterns:
             # 間隔裡主執行緒幾乎沒在跑：沒有人要求畫新的一幀，是畫面靜止。
             busy = t.q(f"""select sum(min(ts+dur,{s.at}) - max(ts,{lo})) as d from sched
              where utid={t.main} and ts < {s.at} and ts+dur > {lo}""")[0].d or 0
@@ -97,13 +120,16 @@ def find(t):
         notes = [f"{o.name[:70]} {o.dur/1e6:.1f}ms" for o in near]
         ui = max((b.dur for b in begins if back <= b.ts < hi), default=0) / 1e6
         ra = max((d.dur for d in draws if back <= d.ts < hi), default=0) / 1e6
+        if draw:
+            ra = max(ra, draw.dur / 1e6)
         touch = [f"{x.name.split('ACTION_')[1].split()[0]}@{t.ms(x.ts):.0f}" for x in inputs if lo - 50e6 <= x.ts < hi]
         extra = round(gap / BEAT_MS) - 1
         found.append(Hitch(
+            pattern=pattern, matched=begin is not None and prev_begin is not None,
             at=t.ms(s.at), extra=extra, gap=gap, this_ui=begin.dur / 1e6 if begin else 0, ui=ui, ra=ra,
             other=max((o.dur for o in near), default=0) / 1e6, notes=notes,
             window=(back, (begin.ts + begin.dur) if begin else hi),
-            line=f"{t.ms(s.at):8.0f}ms 多停 {extra} 拍  間隔 {gap:5.1f}  "
+            line=f"{t.ms(s.at):8.0f}ms {pattern} 多停 {extra} 拍  間隔 {gap:5.1f}  "
                  f"這幀 {times(begin, draw)}  前三幀最久 主 {ui:4.1f} 繪 {ra:4.1f}  {' '.join(touch)}  {'; '.join(notes)}"))
     return inputs, found, len(frames), len(begins)
 
