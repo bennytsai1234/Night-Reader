@@ -684,13 +684,49 @@ void main() {
       expect(find.text('14分'), findsNothing);
     });
 
-    testWidgets('a long press ends the reading aloud, only while it reads or '
-        'is paused', (tester) async {
+    testWidgets('a tap ends the reading aloud while it reads or is paused', (
+      tester,
+    ) async {
+      for (final phase in [ReaderTtsPhase.reading, ReaderTtsPhase.paused]) {
+        await pumpShell(
+          tester,
+          controlsVisible: true,
+          sleepTimer: timer,
+          ttsPhase: phase,
+        );
+        expect(find.byTooltip('定時朗讀'), findsNothing, reason: '$phase');
+        await tester.tap(find.byTooltip('結束朗讀'));
+        expect(stopTtsCalls, 1, reason: '$phase 點一下結束朗讀');
+        expect(timedTtsTaps, 0, reason: '$phase 點一下不算開始或暫停');
+      }
+    });
+
+    testWidgets('a long press pauses or resumes, and does nothing while idle', (
+      tester,
+    ) async {
       await pumpShell(tester, controlsVisible: true, sleepTimer: timer);
       await tester.longPress(find.byTooltip('定時朗讀'));
-      expect(stopTtsCalls, 0, reason: '沒在朗讀時長按不做事');
+      expect(timedTtsTaps, 0, reason: '沒在朗讀時長按不做事');
+      expect(stopTtsCalls, 0);
 
-      for (final (phase, tooltip) in const [
+      for (final phase in [ReaderTtsPhase.reading, ReaderTtsPhase.paused]) {
+        await pumpShell(
+          tester,
+          controlsVisible: true,
+          sleepTimer: timer,
+          ttsPhase: phase,
+        );
+        await tester.longPress(find.byTooltip('結束朗讀'));
+        expect(timedTtsTaps, 1, reason: '$phase 長按切換暫停與繼續');
+        expect(stopTtsCalls, 0, reason: '$phase 長按不結束朗讀');
+      }
+    });
+
+    testWidgets('a screen reader lists the long press as a custom action', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      for (final (phase, action) in const [
         (ReaderTtsPhase.reading, '暫停朗讀'),
         (ReaderTtsPhase.paused, '繼續朗讀'),
       ]) {
@@ -700,10 +736,23 @@ void main() {
           sleepTimer: timer,
           ttsPhase: phase,
         );
-        await tester.longPress(find.byTooltip(tooltip));
-        expect(stopTtsCalls, 1, reason: '$phase 長按結束朗讀');
-        expect(timedTtsTaps, 0, reason: '長按不算一次點按');
+        final data = tester
+            .getSemantics(find.bySemanticsLabel('結束朗讀'))
+            .getSemanticsData();
+        final labels = [
+          for (final id in data.customSemanticsActionIds ?? <int>[])
+            CustomSemanticsAction.getAction(id)!.label,
+        ];
+        expect(labels, [action], reason: '$phase');
+        expect(data.label, '結束朗讀');
       }
+
+      await pumpShell(tester, controlsVisible: true, sleepTimer: timer);
+      final idle = tester
+          .getSemantics(find.bySemanticsLabel('定時朗讀'))
+          .getSemanticsData();
+      expect(idle.customSemanticsActionIds ?? const <int>[], isEmpty);
+      semantics.dispose();
     });
   });
 

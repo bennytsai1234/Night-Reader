@@ -33,6 +33,7 @@ void main() {
               onOpenDrawer: noop,
               onTts: noop,
               onTimedTts: noop,
+              onStopTts: noop,
               onInterface: noop,
               onSettings: noop,
               onAutoPage: noop,
