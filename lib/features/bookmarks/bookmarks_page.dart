@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
@@ -31,10 +30,10 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
+import 'package:night_reader/shared/widgets/popups/undo_notice.dart';
 
 import 'reading_stats_view.dart';
 
-import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/models/reading/excerpt_text.dart';
 
 /// 「我的 → 閱讀紀錄」：頂端分段切換統計、書籤與標註，打開時在統計（見
@@ -330,29 +329,26 @@ class _BookmarksPageState extends State<BookmarksPage> {
     );
   }
 
-  void _showUndo(String message, VoidCallback undo) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: UiText(message),
-          action: SnackBarAction(label: context.ui('復原'), onPressed: undo),
-          // 帶按鈕的提示預設不會自己收起。
-          persist: false,
-        ),
-      );
-  }
+  final UndoNotice _undoNotice = UndoNotice();
 
   void _delete(Bookmark bookmark) {
     final dao = getIt<BookmarkDao>();
     unawaited(dao.deleteByIds([bookmark.id]));
-    _showUndo('已刪除書籤', () => unawaited(dao.upsertAll([bookmark])));
+    _undoNotice.show(
+      context,
+      message: (count) => count == 1 ? '已刪除書籤' : '已刪除 $count 個書籤',
+      undo: () => unawaited(dao.upsertAll([bookmark])),
+    );
   }
 
   void _deleteHighlight(Highlight highlight) {
     final dao = getIt<HighlightDao>();
     unawaited(dao.deleteByIds([highlight.id]));
-    _showUndo('已刪除標註', () => unawaited(dao.upsertAll([highlight])));
+    _undoNotice.show(
+      context,
+      message: (count) => count == 1 ? '已刪除標註' : '已刪除 $count 個標註',
+      undo: () => unawaited(dao.upsertAll([highlight])),
+    );
   }
 
   /// 所有書的書籤與標註匯出成一個檔：一本書一組，最近留過的書在上。

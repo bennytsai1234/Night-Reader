@@ -160,4 +160,57 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     service.tasks.clear();
   });
+  testWidgets('往左滑過六成刪掉任務，提示可「復原」，任務回到原本的位置', (tester) async {
+    setUpScreenshot(tester);
+    final service = await loadService(tester);
+    service.isDownloading = true;
+    DownloadTask task(String name, int status) => DownloadTask(
+      bookUrl: 'https://books.example/$name',
+      bookName: name,
+      totalCount: 10,
+      successCount: status == DownloadTask.statusCompleted ? 10 : 3,
+      status: status,
+    );
+    service.tasks
+      ..clear()
+      ..addAll([
+        task('甲書', DownloadTask.statusPaused),
+        task('乙書', DownloadTask.statusCompleted),
+        task('丙書', DownloadTask.statusPaused),
+      ]);
+    service.update();
+    await tester.pumpWidget(
+      ChangeNotifierProvider<DownloadService>.value(
+        value: service,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const DownloadManagerPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // 已完成的任務以前刪了什麼都不說；現在也有提示與「復原」。
+    await tester.drag(find.text('乙書'), const Offset(-700, 0));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('乙書'), findsNothing);
+    expect(service.tasks.map((t) => t.bookName), ['甲書', '丙書']);
+    expect(find.text('已刪除任務'), findsOneWidget);
+
+    await tester.tap(find.text('復原'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pumpAndSettle();
+    expect(service.tasks.map((t) => t.bookName), ['甲書', '乙書', '丙書']);
+    expect(service.tasks[1].isCompleted, isTrue);
+    expect(service.tasks[1].successCount, 10);
+    expect(find.text('乙書'), findsOneWidget);
+
+    service.isDownloading = false;
+    await tester.pumpWidget(const SizedBox.shrink());
+    service.tasks.clear();
+  });
 }

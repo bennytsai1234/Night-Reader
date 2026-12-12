@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -16,6 +17,7 @@ import 'package:night_reader/shared/theme/context_ext.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
+import 'package:night_reader/shared/widgets/popups/undo_notice.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
@@ -61,8 +63,15 @@ extension _CountWords on BookSourceKind {
 }
 
 /// DownloadManagerPage - 全域背景下載管理頁面
-class DownloadManagerPage extends StatelessWidget {
+class DownloadManagerPage extends StatefulWidget {
   const DownloadManagerPage({super.key});
+
+  @override
+  State<DownloadManagerPage> createState() => _DownloadManagerPageState();
+}
+
+class _DownloadManagerPageState extends State<DownloadManagerPage> {
+  final UndoNotice _undoNotice = UndoNotice();
 
   @override
   Widget build(BuildContext context) {
@@ -405,27 +414,35 @@ class DownloadManagerPage extends StatelessWidget {
     }
   }
 
-  /// 刪除任務。書架上的書（本地書、有聲書除外）沒下載完的章，下次開 App
-  /// 書架自動下載會再排回來（ADR 0008），不想下載要按暫停，所以刪的時候說
-  /// 一聲留下什麼。
+  /// 刪除任務，提示可「復原」（放回原本的位置）。書架上的書（本地書、有聲書
+  /// 除外）沒下載完的章，下次開 App 書架自動下載會再排回來（ADR 0008），
+  /// 不想下載要按暫停，所以刪的時候說一聲留下什麼。
   Future<void> _removeTask(
     BuildContext context,
     DownloadService service,
     DownloadTask task,
   ) async {
-    final messenger = ScaffoldMessenger.of(context);
-    service.removeTask(task.bookUrl);
-    if (task.isCompleted) return;
-    final book = await getIt<BookDao>().getByUrl(task.bookUrl);
-    if (book == null ||
-        !book.isInBookshelf ||
-        book.isLocal ||
-        book.bookKind == BookSourceKind.audio) {
-      return;
-    }
-    messenger.showSnackBar(
-      const SnackBar(content: UiText('已刪除。書架上的書下次開 App 會再排回下載，不想下載請改按暫停')),
+    final removal = service.removeTask(task.bookUrl);
+    final shelfNote = !task.isCompleted && await _requeuedOnLaunch(task);
+    if (removal == null || !mounted) return;
+    _undoNotice.show(
+      this.context,
+      message: (count) => count > 1
+          ? '已刪除 $count 個任務'
+          : shelfNote
+          ? '已刪除。書架上的書下次開 App 會再排回下載，不想下載請改按暫停'
+          : '已刪除任務',
+      undo: () => unawaited(service.restoreTask(removal)),
     );
+  }
+
+  /// 這個沒下載完的任務刪掉後，下次開 App 會不會被書架自動下載排回來。
+  Future<bool> _requeuedOnLaunch(DownloadTask task) async {
+    final book = await getIt<BookDao>().getByUrl(task.bookUrl);
+    return book != null &&
+        book.isInBookshelf &&
+        !book.isLocal &&
+        book.bookKind != BookSourceKind.audio;
   }
 
   void _showFailureDetails(

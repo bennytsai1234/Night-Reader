@@ -598,6 +598,34 @@ void main() {
     expect(exitIntents, 0);
   });
 
+  testWidgets('目錄開著時跳出的提示在暗幕上面，點「復原」不會把目錄關掉', (tester) async {
+    await pumpShell(tester, controlsVisible: false);
+    panel.open();
+    await tester.pump();
+    await tester.pump(AppMotion.stillGap);
+    await tester.pumpAndSettle();
+    expect(panel.isOpen, isTrue);
+
+    // 左滑刪書籤的提示和閱讀器其他提示一樣，跳在閱讀頁的 Scaffold 上。
+    var undone = 0;
+    ScaffoldMessenger.of(tester.element(find.byType(Drawer))).showSnackBar(
+      SnackBar(
+        content: const Text('已刪除書籤'),
+        action: SnackBarAction(label: '復原', onPressed: () => undone++),
+        persist: false,
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    await tester.tap(find.text('復原'));
+    await tester.pump();
+    expect(undone, 1);
+    expect(panel.isOpen, isTrue, reason: '點的是提示，不是暗幕');
+    await tester.pumpAndSettle();
+    expect(find.byType(Drawer), findsOneWidget);
+  });
+
   testWidgets('system back while the finger is pulling the list out from the '
       'edge closes the list, not the reader', (tester) async {
     await pumpShell(tester, controlsVisible: false);
