@@ -36,6 +36,31 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
     });
   }
 
+  /// 背景更新目錄時按章節檔名沿用已存的字數。一次查出需要的欄位，
+  /// 讓書源處理資料期間，閱讀器仍可寫入進度。
+  Future<Map<String, String>> wordCountsByBook(String bookUrl) async {
+    final query = selectOnly(chapters)
+      ..addColumns([chapters.index, chapters.title, chapters.wordCount])
+      ..where(
+        chapters.bookUrl.equals(bookUrl) &
+            chapters.wordCount.isNotNull() &
+            chapters.wordCount.equals('').not(),
+      )
+      ..orderBy([
+        OrderingTerm(expression: chapters.index),
+        OrderingTerm(expression: chapters.url),
+      ]);
+    return {
+      for (final row in await query.get())
+        BookChapter.fileNameFor(
+          row.read(chapters.index)!,
+          row.read(chapters.title)!,
+        ): row.read(
+          chapters.wordCount,
+        )!,
+    };
+  }
+
   Stream<List<BookChapter>> watchByBook(String bookUrl) {
     return (select(chapters)
           ..where((t) => t.bookUrl.equals(bookUrl))
