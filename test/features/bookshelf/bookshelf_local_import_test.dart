@@ -92,6 +92,30 @@ void main() {
     expect(shelf, hasLength(2));
   });
 
+  test('加入書架上已經有的檔：不算新加的，說是已在書架', () async {
+    final path = await pick('甲.txt', '第一章 開始\n內容');
+    final other = await pick('丙.txt', '第一章 開始\n另一本');
+    await provider.importLocalBookPaths([path]);
+
+    final again = await provider.importLocalBookPaths([path]);
+    expect(again.added, 0);
+    expect(again.existing, ['甲']);
+    expect(again.failed, isEmpty);
+    expect(
+      localBookImportMessage(
+        added: again.added,
+        failed: again.failed,
+        existing: again.existing,
+      ),
+      '《甲》已在書架',
+    );
+
+    final mixed = await provider.importLocalBookPaths([path, other]);
+    expect(mixed.added, 1);
+    expect(mixed.existing, ['甲']);
+    expect(await bookDao.getInBookshelf(), hasLength(2));
+  });
+
   test('多選匯入失敗的檔名後面帶原因', () async {
     final path = await pick('太大.txt', '第一章 開始\n${'字' * 1000}');
     final previous = TxtParser.debugMaxFileBytes;
@@ -174,7 +198,7 @@ void main() {
     expect(answers, [true, false]);
   });
 
-  test('匯入結果的說法：全成功、部分失敗、全失敗', () {
+  test('匯入結果的說法：全成功、部分失敗、全失敗、已在書架', () {
     expect(localBookImportMessage(added: 1, failed: const []), '匯入成功');
     expect(localBookImportMessage(added: 3, failed: const []), '已加入 3 本');
     expect(
@@ -184,6 +208,30 @@ void main() {
     expect(
       localBookImportMessage(added: 0, failed: const ['乙', '丙']),
       '匯入失敗：乙、丙',
+    );
+    expect(
+      localBookImportMessage(added: 0, failed: const [], existing: const ['甲']),
+      '《甲》已在書架',
+    );
+    expect(
+      localBookImportMessage(
+        added: 0,
+        failed: const [],
+        existing: const ['甲', '乙'],
+      ),
+      '《甲》、《乙》已在書架',
+    );
+    expect(
+      localBookImportMessage(added: 2, failed: const [], existing: const ['甲']),
+      '已加入 2 本，《甲》已在書架',
+    );
+    expect(
+      localBookImportMessage(
+        added: 1,
+        failed: const ['乙'],
+        existing: const ['甲'],
+      ),
+      '已加入 1 本，1 本失敗：乙；《甲》已在書架',
     );
   });
 }

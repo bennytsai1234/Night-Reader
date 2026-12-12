@@ -60,6 +60,21 @@ class ReaderBookmarks extends ValueNotifier<List<Bookmark>> {
 
   bool get available => _dao != null;
 
+  /// 已經留在 [location] 這一句的書籤（同一章、同一個章內位置），沒有就是
+  /// null。
+  Bookmark? existingAt(ReaderLocation location) {
+    final chapters = _chapters();
+    final reversed = _book.getReverseToc();
+    for (final bookmark in value) {
+      if (bookmark.charOffset == location.charOffset &&
+          chapterIndexIn(bookmark, chapters, reversed: reversed) ==
+              location.chapterIndex) {
+        return bookmark;
+      }
+    }
+    return null;
+  }
+
   /// 在 [location]（已綁好那一章正文的錨點）留一個書籤。
   Future<Bookmark?> add({
     required ReaderLocation location,

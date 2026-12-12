@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/features/reader/chapter/reader_content.dart';
@@ -141,4 +142,32 @@ void main() {
       expect(after.substring(offset), startsWith(before.substring(15)));
     },
   );
+
+  group('a sentence that already has a bookmark', () {
+    final chapters = toc(['楔子', '第一章', '第二章', '第三章']);
+    ReaderBookmarks bookmarks() => ReaderBookmarks(
+      book: Book(bookUrl: 'u', name: '書'),
+      dao: null,
+      chapters: () => chapters,
+    )..value = [mark()];
+
+    test('is found by chapter and position', () {
+      final found = bookmarks().existingAt(
+        const ReaderLocation(chapterIndex: 3, charOffset: 5),
+      );
+      expect(found?.id, 1);
+    });
+
+    test('another position or another chapter is a different sentence', () {
+      final list = bookmarks();
+      expect(
+        list.existingAt(const ReaderLocation(chapterIndex: 3, charOffset: 6)),
+        isNull,
+      );
+      expect(
+        list.existingAt(const ReaderLocation(chapterIndex: 2, charOffset: 5)),
+        isNull,
+      );
+    });
+  });
 }

@@ -536,9 +536,14 @@ class ReaderPageCoordinator {
     _showNotice(reloaded ? done : notReloaded, action: undo);
   }
 
-  /// 選字選單的「書籤」：在選到的字那一句留一個書籤，提示可「復原」。
+  /// 選字選單的「書籤」：在選到的字那一句留一個書籤，提示可「復原」；那一句
+  /// 已經有書籤就不再存，提示說已經有了。
   Future<void> addBookmark(SelectionBookmark selection) async {
     final bookmarks = _host.bookmarks;
+    if (bookmarks.existingAt(selection.location) != null) {
+      _showNotice('這一句已經有書籤');
+      return;
+    }
     final Bookmark? saved;
     try {
       saved = await bookmarks.add(

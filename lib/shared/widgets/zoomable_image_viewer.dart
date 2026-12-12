@@ -1,25 +1,34 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 
-/// 長按插圖打開的大圖（ADR 0050）：黑底、照原圖畫，可以雙指縮放；沒有
-/// 放大時往下拖超過一段距離或按返回就關掉，拖的途中圖跟著手指、底色
-/// 跟著變淡。
-class ReaderIllustrationViewer extends StatefulWidget {
-  const ReaderIllustrationViewer({super.key, required this.path});
+/// 全螢幕看大圖（正文插圖 ADR 0050、書籍詳情的封面）：黑底、照原圖畫，
+/// 可以雙指縮放；沒有放大時點一下、往下拖超過一段距離或按返回就關掉，
+/// 拖的途中圖跟著手指、底色跟著變淡。
+///
+/// [showBackButton] 在左上角多放一顆返回鈕（封面大圖用，插圖大圖沒有）。
+class ZoomableImageViewer extends StatefulWidget {
+  const ZoomableImageViewer({
+    super.key,
+    required this.image,
+    this.showBackButton = false,
+  });
 
-  final String path;
+  final ImageProvider image;
+  final bool showBackButton;
 
-  static Route<void> route(String path) => MaterialPageRoute<void>(
-    builder: (_) => ReaderIllustrationViewer(path: path),
+  static Route<void> route(
+    ImageProvider image, {
+    bool showBackButton = false,
+  }) => MaterialPageRoute<void>(
+    builder: (_) =>
+        ZoomableImageViewer(image: image, showBackButton: showBackButton),
   );
 
   @override
-  State<ReaderIllustrationViewer> createState() =>
-      _ReaderIllustrationViewerState();
+  State<ZoomableImageViewer> createState() => _ZoomableImageViewerState();
 }
 
-class _ReaderIllustrationViewerState extends State<ReaderIllustrationViewer> {
+class _ZoomableImageViewerState extends State<ZoomableImageViewer> {
   final TransformationController _transform = TransformationController();
   bool _zoomed = false;
   double _drag = 0;
@@ -57,9 +66,19 @@ class _ReaderIllustrationViewerState extends State<ReaderIllustrationViewer> {
   Widget build(BuildContext context) {
     final height = MediaQuery.sizeOf(context).height;
     final progress = height <= 0 ? 0.0 : (_drag / height).clamp(0.0, 1.0);
+    final background = Colors.black.withValues(alpha: 1 - progress);
     return Scaffold(
-      backgroundColor: Colors.black.withValues(alpha: 1 - progress),
+      backgroundColor: background,
+      extendBodyBehindAppBar: true,
+      appBar: widget.showBackButton
+          ? GlassNavHeader(
+              readable: false,
+              backgroundColor: background,
+              foregroundColor: Colors.white,
+            )
+          : null,
       body: GestureDetector(
+        onTap: () => Navigator.of(context).maybePop(),
         onVerticalDragUpdate: _zoomed ? null : _onDragUpdate,
         onVerticalDragEnd: _zoomed
             ? null
@@ -73,10 +92,12 @@ class _ReaderIllustrationViewerState extends State<ReaderIllustrationViewer> {
             panEnabled: _zoomed,
             onInteractionEnd: _onInteractionEnd,
             child: SizedBox.expand(
-              child: Image.file(
-                File(widget.path),
+              child: Image(
+                image: widget.image,
                 fit: BoxFit.contain,
                 filterQuality: FilterQuality.medium,
+                errorBuilder: (context, error, stackTrace) =>
+                    const SizedBox.shrink(),
               ),
             ),
           ),
