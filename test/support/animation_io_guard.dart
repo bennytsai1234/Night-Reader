@@ -1,4 +1,4 @@
-// 幀預算量測中的同步讀寫檔（ADR 0037「CI 怎麼擋」）：主執行緒上同步讀寫檔
+// 幀預算量測中的同步讀寫檔（ADR 0037）：主執行緒上同步讀寫檔
 // 會讓那一幀停住等磁碟，落在動畫中就是掉幀的來源，和機器快慢無關。
 //
 // 量測跑在 [IOOverrides] 的 zone 裡：`measureNavigation`、`measureActivity`
@@ -8,7 +8,7 @@
 // 整個測試程序共用一個，前一段量測裡建立、存起來的檔案物件在後面的量測裡
 // 也記得到。[FileStat.statSync]、[FileSystemEntity.typeSync] 這類靜態的同步
 // 查詢也記。量完由 [recordFrames] 照每一幀記進 [FrameCost.syncIo]，動畫中
-// （`moving && index > 0`）的才算違規（[expectWorkWithin]）。測試框架代替
+// （`moving && index > 0`）的由 [describeFrames] 列在摘要裡。測試框架代替
 // 平台讀素材（`rootBundle`）的同步讀檔不算：App 裡素材經平台通道非同步讀。
 //
 // 抓不到的：沒在任何一段量測的 zone 裡建立的檔案物件（測試開頭、量測之間
@@ -388,7 +388,3 @@ class _GuardedDirectory implements Directory {
   @override
   String toString() => _directory.toString();
 }
-
-/// 明列放行的動畫中同步讀寫檔：`<測試名稱>／<摘要名稱>` →（路徑要符合的
-/// 樣式，理由）。每一條都要有理由與對應的 `PLAN.md` 條目；修好就拿掉。
-final Map<String, (RegExp, String)> syncIoExceptions = {};

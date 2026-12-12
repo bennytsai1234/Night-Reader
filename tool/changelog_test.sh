@@ -1,5 +1,5 @@
 #!/bin/sh
-# tool/changelog.sh 的測試：在暫存的 Git repo 裡模擬各種提交，ci.yml 會執行。
+# tool/changelog.sh 的測試：在暫存的 Git repo 裡模擬各種提交，手動跑。
 # 執行：sh tool/changelog_test.sh
 set -eu
 

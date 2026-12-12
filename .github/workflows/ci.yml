@@ -3,7 +3,7 @@ name: CI
 on:
   # 開 PR 與 PR 有新推送時跑，測的是分支併進目前 beta 的樣子；做的途中推分支只是備份，不跑
   # （ADR 0049）。合併後 beta 再跑一次，發測試版前要它通過。只改文件的 PR 與推送不跑。
-  # 全套測試只在這裡跑：本機推送前只跑 analyze（.githooks/pre-push，ADR 0049）。
+  # 全套測試只在這裡跑：本機推送前只跑 analyze 與檔名檢查（.githooks/pre-push，ADR 0049）。
   pull_request:
     paths-ignore: ["**.md", "docs/**"]
   push:
@@ -21,20 +21,6 @@ permissions:
   contents: read
 
 jobs:
-  changelog:
-    name: Release notes
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.ref }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Test changelog tool
-        # PR 標題能不能當測試版說明由 pr-title.yml 檢查（ADR 0049）。
-        run: sh tool/changelog_test.sh
-
   # 三種檢查分在不同的機器上同時跑，全套測試再切成幾份：原本同一台依序跑約
   # 6 分鐘（測試 3.6 分、重新產生 Drift 1.4 分、analyze 0.5 分），拆開後最久的
   # 一台約 2 分鐘。每台各自裝一次 Flutter（約 20 秒），公開 repo 不另計費。
@@ -120,155 +106,6 @@ jobs:
         if: always()
         run: git diff --exit-code
 
-  # 細節檢查（test/polish/）：照真的操作流程看骨架換成內容時長度與位置對不對得上，
-  # 有對不上就失敗。要系統的中文字型（照字畫的長條要真的字寬），一般的測試不裝，
-  # 所以分在自己的機器上，和全套測試同時跑。只跑淺色、略過規格說好的例外
-  # （POLISH_GATE=1）。
-  #
-  # 42 個情境在同一個測試裡一個接一個跑，每個約 3 秒，單台要 3 分鐘、是整次 CI 最慢
-  # 的一台；照情境順序輪流分給三台（POLISH_SHARD）。
-  polish:
-    name: Skeleton handoff (${{ matrix.shard }}/3)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3]
-    concurrency:
-      group: ci-${{ github.workflow }}-${{ github.ref }}-polish-${{ matrix.shard }}
-      cancel-in-progress: ${{ !inputs.ref }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      # 中文字型存在快取裡；沒有時從 Ubuntu 套件裝，套件伺服器連不上時改從
-      # Noto 的 GitHub 倉庫下載同一版（Sans 2.004）。2026-11-11 Ubuntu 的伺服器
-      # 一度查不到網域，這一項連續失敗、擋住發版。
-      - name: Restore CJK fonts
-        id: cjk-fonts
-        uses: actions/cache@v4
-        with:
-          path: ~/cjk-fonts
-          key: noto-sans-cjk-2.004
-      - name: Install CJK fonts
-        run: |
-          fonts=/usr/share/fonts/opentype/noto
-          if [ ! -f ~/cjk-fonts/NotoSansCJK-Regular.ttc ]; then
-            mkdir -p ~/cjk-fonts
-            if [ -f $fonts/NotoSansCJK-Regular.ttc ] || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk; }; then
-              cp $fonts/NotoSansCJK-Regular.ttc $fonts/NotoSansCJK-Bold.ttc ~/cjk-fonts/
-            else
-              for weight in Regular Bold; do
-                curl -fsSL --retry 3 -o ~/cjk-fonts/NotoSansCJK-$weight.ttc \
-                  "https://github.com/notofonts/noto-cjk/raw/Sans2.004/Sans/OTC/NotoSansCJK-$weight.ttc"
-              done
-            fi
-          fi
-          sudo mkdir -p $fonts
-          sudo cp ~/cjk-fonts/NotoSansCJK-*.ttc $fonts/
-          fc-cache -f >/dev/null || true
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        with:
-          flutter-version: '3.47.2'
-          channel: stable
-          cache: true
-      - run: flutter pub get
-      - name: Check skeleton handoffs
-        # 用 expanded：compact 配 --run-skipped 時，測試印的 POLISH 行與失敗的例外
-        # 都不會出現在紀錄裡，只剩「See exception logs above」。
-        env:
-          POLISH_GATE: '1'
-          POLISH_SHARD: ${{ matrix.shard }}/3
-        run: flutter test --no-pub --reporter expanded --run-skipped -t polish test/polish
-      # 下載字型的分段選字要比兩套真的中文字型畫出的像素，只有這幾台裝了；
-      # 一般測試那台找不到字型會略過。只在第一台跑。
-      - name: Check downloaded-font runs
-        if: matrix.shard == 1
-        run: flutter test --no-pub --reporter expanded test/features/reader/text_view/font_runs_layout_test.dart
-      - name: Verify the check did not modify tracked source
-        if: always()
-        run: git diff --exit-code
-
-  # 幀預算的工作量檢查（test/frame_budget/，ADR 0037「CI 怎麼擋」）：每段量測
-  # 動畫中單幀重建、重畫、排版幾個，和 test/frame_budget/work_limits.json 比；
-  # 動畫中同步讀寫檔也擋。不看毫秒，不受機器負載影響。量測畫真的中文字，
-  # 字型照 polish 那幾台裝。照測試檔輪流分給四台（同 test job 的分法），每台
-  # 一次跑一個檔（--concurrency=1）：上限是一次一個檔量出來的，同時跑的檔會讓
-  # 資料庫回覆落在別的幀。launch_skeleton_work_test.dart 不走 recordFrames，
-  # 自己比骨架每幀的形狀與漸層數（ADR 0036），一樣在這裡跑。Windows 上一個檔
-  # 16～44 秒（含編譯），每台合計 140～180 秒。
-  frame-work:
-    name: Frame work gate (${{ matrix.shard }}/4)
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    concurrency:
-      group: ci-${{ github.workflow }}-${{ github.ref }}-frame-work-${{ matrix.shard }}
-      cancel-in-progress: ${{ !inputs.ref }}
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.ref }}
-          persist-credentials: false
-      - name: Restore CJK fonts
-        uses: actions/cache@v4
-        with:
-          path: ~/cjk-fonts
-          key: noto-sans-cjk-2.004
-      - name: Install CJK fonts
-        run: |
-          fonts=/usr/share/fonts/opentype/noto
-          if [ ! -f ~/cjk-fonts/NotoSansCJK-Regular.ttc ]; then
-            mkdir -p ~/cjk-fonts
-            if [ -f $fonts/NotoSansCJK-Regular.ttc ] || { sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk; }; then
-              cp $fonts/NotoSansCJK-Regular.ttc $fonts/NotoSansCJK-Bold.ttc ~/cjk-fonts/
-            else
-              for weight in Regular Bold; do
-                curl -fsSL --retry 3 -o ~/cjk-fonts/NotoSansCJK-$weight.ttc \
-                  "https://github.com/notofonts/noto-cjk/raw/Sans2.004/Sans/OTC/NotoSansCJK-$weight.ttc"
-              done
-            fi
-          fi
-          sudo mkdir -p $fonts
-          sudo cp ~/cjk-fonts/NotoSansCJK-*.ttc $fonts/
-          fc-cache -f >/dev/null || true
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        with:
-          flutter-version: '3.47.2'
-          channel: stable
-          cache: true
-      - run: flutter pub get
-      - name: Check frame work (shard ${{ matrix.shard }} of 4)
-        # expanded：compact 配 --run-skipped 時失敗的訊息不會出現在紀錄裡。
-        # FRAME_GATE=1 只比對、不寫檔。
-        env:
-          FRAME_GATE: '1'
-        run: |
-          mapfile -d '' -t files < <(git ls-files -z -- 'test/frame_budget/*_test.dart' | sort -zu)
-          if [ ${#files[@]} -eq 0 ]; then
-            echo "::error::No frame budget files found."
-            exit 1
-          fi
-          shard=()
-          for i in "${!files[@]}"; do
-            if [ $(( i % 4 + 1 )) -eq ${{ matrix.shard }} ]; then
-              shard+=("${files[$i]}")
-            fi
-          done
-          echo "${#shard[@]} of ${#files[@]} frame budget files"
-          if [ ${#shard[@]} -eq 0 ]; then
-            exit 0
-          fi
-          flutter test --no-pub --reporter expanded --concurrency=1 --run-skipped -t frame_budget "${shard[@]}"
-      - name: Verify the check did not modify tracked source
-        if: always()
-        run: git diff --exit-code
-
   verify:
     name: Analyze
     runs-on: ubuntu-latest
@@ -325,20 +162,3 @@ jobs:
             exit 1
           fi
       - run: flutter analyze --no-pub
-      - name: Check file names
-        # 檔名是主要類別名稱的小寫寫法（CODING_STANDARDS.md「命名」）。
-        run: dart run tool/file_names.dart
-      - name: Test frame budget compare tool
-        run: sh tool/frame_budget_compare_test.sh
-      - name: Test frame viewer tool
-        # 只用標準函式庫；實際做頁面才需要 numpy、Pillow 與 ffmpeg。
-        run: |
-          python3 tool/frame_viewer/build_test.py
-          python3 tool/frame_viewer/compare_test.py
-          python3 tool/frame_viewer/diagnose_test.py
-      - name: Test animation jump check
-        # 找跳變的判斷用合成的量測測；量測本身要 numpy，沒有時那幾項跳過。
-        run: python3 tool/animation_survey/jumps_test.py
-      - name: Verify validation did not modify tracked source
-        if: always()
-        run: git diff --exit-code

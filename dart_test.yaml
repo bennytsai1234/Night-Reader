@@ -5,18 +5,16 @@ tags:
     skip: "截圖用，平常不跑"
   # 動畫期間每一幀的成本（test/frame_budget/），要量時才跑：
   # flutter test --run-skipped -t frame_budget test/frame_budget
-  # CI 另開四台照 FRAME_GATE=1 比工作量上限（ci.yml 的 frame-work）。
   frame_budget:
     skip: "量測用，平常不跑"
   # 整個 App 一區一區錄成動畫儀表板（test/animation_survey/），要錄時才跑：
   # bash tool/animation_survey/run_all.sh [區 ...]
   animation_survey:
     skip: "錄影用，平常不跑"
-  # 細節檢查（test/polish/）要系統的中文字型，CI 另開三台照 POLISH_GATE=1 分著跑（ci.yml）。
-  # 本機淺色、深色都跑：
+  # 細節檢查（test/polish/）要系統的中文字型，要看時手動跑，淺色、深色都跑：
   # flutter test --run-skipped -t polish test/polish
   polish:
-    skip: "要中文字型，CI 另開三台跑"
+    skip: "要中文字型，手動跑"
   # 用真的網站校驗書源（test/live/），用法寫在檔頭：
   # NR_SOURCES=<書源 JSON> flutter test --run-skipped -t live test/live
   live:

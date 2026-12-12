@@ -4,13 +4,13 @@
 
 ## Git 與 worktree
 
-- **Git hook 要自己啟用**：clone 後 `git config core.hooksPath .githooks`。commit 前檢查暫存 Dart 檔的格式；push 前跑 `flutter analyze`，只改 `.md` 與 `docs/`、或推的提交已在本機的 `origin/beta` 上時略過，套件設定檔不存在或比 `pubspec.yaml`、`pubspec.lock` 舊時先裝好套件。
+- **Git hook 要自己啟用**：clone 後 `git config core.hooksPath .githooks`。commit 前檢查暫存 Dart 檔的格式；push 前跑 `flutter analyze` 與檔名檢查（`dart run tool/file_names.dart`），只改 `.md` 與 `docs/`、或推的提交已在本機的 `origin/beta` 上時略過，套件設定檔不存在或比 `pubspec.yaml`、`pubspec.lock` 舊時先裝好套件。
 - **Claude Code 子代理的 worktree**（`isolation: "worktree"`）放在主資料夾的 `.claude/worktrees/`，起點是主資料夾目前的 commit（通常是 `beta`），不是呼叫端所在的分支；要疊在別的分支上，合併時得自己解衝突，或先把那條分支併進 `beta`。
 - **T3 的自動拉取與 worktree 都認 `origin/HEAD`**，`git fetch` 不會更新它。資料夾還停在 `main` 的電腦開工前先 `git fetch`、`git switch beta`、`git remote set-head origin -a`。家裡這台已經是 `beta`，`core.hooksPath` 是相對的 `.githooks`（每個 worktree 跑自己那份 hook）。`main` 收到不在 `beta` 上的提交就讓 Android Release 失敗的檢查，要等 `main` 第一次快轉到 `beta` 才生效。
 
 ## 測試
 
-- **Linux（雲端 session）跑要字型的測試**（`test/screens`、`test/frame_budget`、`test/polish`）：先 `apt-get install fonts-noto-cjk`。一般測試（含打開真的閱讀器的）用測試預設字型，CI 只在跑細節檢查與工作量檢查的那幾台裝中文字型。雲端機器比 Windows 那台慢約一倍，frame budget 的數字只能同一台交錯比；幀預算量不到手機上的繪製（raster）成本（其中建字貼圖用 `test/support/glyph_atlas.dart` 量），書源解析在主執行緒，「幀前」數字比手機上重。
+- **Linux（雲端 session）跑要字型的測試**（`test/screens`、`test/frame_budget`、`test/polish`）：先 `apt-get install fonts-noto-cjk`。一般測試（含打開真的閱讀器的）用測試預設字型，CI 不裝中文字型，要字型的檢查（細節檢查、下載字型的分段選字）手動跑。雲端機器比 Windows 那台慢約一倍，frame budget 的數字只能同一台交錯比；幀預算量不到手機上的繪製（raster）成本（其中建字貼圖用 `test/support/glyph_atlas.dart` 量），書源解析在主執行緒，「幀前」數字比手機上重。
 - **測試字型每個字一樣寬**，量不出英數字補半格；用 `test/fixtures/fonts/mixed_width_test.ttf`（以 `FontLoader(AppTextStyles.punctuationFontFamily)` 載入，範例在 `test/features/reader/text_view/half_cell_layout_test.dart`）。
 - **介面字樣的字族清單第一個是標點字型**（`buildAppTheme`）：測試沒載入它時，後面的介面字型也不會用到，整串照測試預設字型排。要測介面字型的寬度時，標點字型（`assets/fonts/NightReaderPunct-Regular.ttf`）也一起載入，範例在 `test/features/audiobook/audiobook_page_test.dart`。
 - **`download_service_test` 的「`_dio` 尚未初始化」日誌**不是警告：測試沒準備網路層，只檢查排隊與範圍。
