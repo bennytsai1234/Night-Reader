@@ -213,6 +213,27 @@ class _SyncRun {
   late final Future<void> done;
 }
 
+/// 閱讀器或播放器把一本書登記成開著的一筆（[SyncService.openBook]），關掉
+/// 時放掉自己這一筆（[release]）。同一本書可能同時有兩筆：目錄改了從詳情
+/// 點章節、換源、反轉目錄都是新閱讀器先開、舊的才關，舊的放掉自己那筆，
+/// 新的那筆照樣算開著。放兩次只算一次。
+final class OpenBookHold {
+  OpenBookHold(this.key, [this._onRelease]);
+
+  /// 書名加作者（[ProgressSync.keyOf]），登記當下算好：之後書改名或換了
+  /// 指紋，放掉的還是登記的那一筆。
+  final String key;
+
+  final void Function(OpenBookHold hold)? _onRelease;
+  bool _released = false;
+
+  void release() {
+    if (_released) return;
+    _released = true;
+    _onRelease?.call(this);
+  }
+}
+
 /// 多台手機同步（ADR 0039）：每種資料（[SyncKind]）讀雲端、每筆合併、
 /// 寫回。日常只同步閱讀進度（[syncProgress]），全部種類要使用者按「立即
 /// 全面同步」（[syncAll]，ADR 0046）。同一時間只跑一次；跑的途中又有人要
@@ -285,8 +306,9 @@ class SyncService {
   final ValueNotifier<SyncStatus> status = ValueNotifier(const SyncStatus());
 
   /// 閱讀器開著的書：全部同步時不改這幾本（進度由閱讀器自己跳，移出書架
-  /// 與使用者改的資料等關掉後下次同步）。
-  final Set<String> _openBooks = {};
+  /// 與使用者改的資料等關掉後下次同步）。每個閱讀器、播放器各登記一筆，
+  /// 同一本書還有一筆沒放掉就算開著。
+  final Set<OpenBookHold> _openBooks = {};
 
   /// 退到背景時自己存好進度再送的閱讀器與播放器（[uploadsOnHide]）。
   final Set<Object> _hideUploaders = {};
@@ -352,7 +374,7 @@ class SyncService {
   }
 
   /// 書名加作者是 [key] 的書正開在閱讀器裡（[openBook]）。
-  bool isBookOpen(String key) => _openBooks.contains(key);
+  bool isBookOpen(String key) => _openBooks.any((hold) => hold.key == key);
 
   /// 全面同步的順序：閱讀進度最先。書源先到，書架上新加的書才
   /// 找得到書源；書先加進書架，進度才套用得上，所以書架之後再同步一次進度
@@ -504,9 +526,13 @@ class SyncService {
     }
   }
 
-  void openBook(Book book) => _openBooks.add(ProgressSync.keyOf(book));
-
-  void closeBook(Book book) => _openBooks.remove(ProgressSync.keyOf(book));
+  /// 把 [book] 登記成開著：背景的同步不改它，由閱讀器自己跳。關掉時放掉
+  /// 傳回的這一筆（[OpenBookHold.release]），不影響同一本書的其他閱讀器。
+  OpenBookHold openBook(Book book) {
+    final hold = OpenBookHold(ProgressSync.keyOf(book), _openBooks.remove);
+    _openBooks.add(hold);
+    return hold;
+  }
 
   /// 日常的同步（開 App、回到前景、退到背景、離開閱讀器、讀書途中畫面停住
   /// 時）：只同步閱讀進度，不等結果。其他資料在主執行緒上比對很重，開書時

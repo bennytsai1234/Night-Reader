@@ -84,7 +84,10 @@ class ComicProgressSync {
 
   /// 問過幾次要不要跳：換下一則之後，前一個按鈕按了也不動。
   int _suggestions = 0;
-  bool _marked = false;
+
+  /// 這個閱讀器登記成開著的那一筆（[SyncService.openBook]）；還沒登記時是
+  /// null。關掉時只放這一筆，換源後新開的閱讀器那筆照樣算開著。
+  OpenBookHold? _openHold;
   bool _opened = false;
   bool _disposed = false;
   bool _foreground = true;
@@ -110,9 +113,8 @@ class ComicProgressSync {
   }
 
   void _markOpen() {
-    if (_marked || _disposed) return;
-    _marked = true;
-    _sync.openBook(book);
+    if (_openHold != null || _disposed) return;
+    _openHold = _sync.openBook(book);
   }
 
   /// 開書前呼叫：要開在哪裡（這台資料庫裡的位置，抓得到比這台新的雲端
@@ -298,7 +300,8 @@ class ComicProgressSync {
     _pacer.dispose();
     _lifecycle?.dispose();
     _sync.uploadsOnHide(this, false);
-    if (_marked) _sync.closeBook(book);
+    _openHold?.release();
+    _openHold = null;
     _upload();
   }
 }

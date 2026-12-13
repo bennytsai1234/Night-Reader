@@ -72,7 +72,10 @@ class ReaderProgressSync {
 
   /// 問過幾次要不要跳：換下一則之後，前一個按鈕按了也不動。
   int _suggestions = 0;
-  bool _marked = false;
+
+  /// 這個閱讀器登記成開著的那一筆（[SyncService.openBook]）；還沒登記時是
+  /// null。關掉時只放這一筆。
+  OpenBookHold? _openHold;
   bool _opened = false;
   bool _disposed = false;
   bool _foreground = true;
@@ -142,9 +145,8 @@ class ReaderProgressSync {
 
   /// 記成開著：之後的同步不在背景改這本書，由閱讀器自己跳。
   void _markOpen() {
-    if (_marked || _disposed) return;
-    _marked = true;
-    _sync.openBook(book);
+    if (_openHold != null || _disposed) return;
+    _openHold = _sync.openBook(book);
   }
 
   /// 換頁動畫播完、開書之前呼叫：要開在哪裡。null 就照原本要開的位置。
@@ -453,9 +455,11 @@ class ReaderProgressSync {
         ..onMoved = null;
     }
     _sync.uploadsOnHide(this, false);
-    // 換目錄（改編碼）時是由新的閱讀器接手，舊的不能再把這本書記成關掉，
-    // 否則新閱讀器開著、背景同步卻會改它。
-    if (_marked && !_retired) _sync.closeBook(book);
+    // 只放這個閱讀器自己登記的那一筆：換目錄（改編碼、反轉目錄）、換源、
+    // 從詳情點章節時新的閱讀器另有一筆，照樣算開著；換到一半頁面就關掉
+    // （退休了還沒接手）也要放，不然這本書一直算開著。
+    _openHold?.release();
+    _openHold = null;
     if (!_retired) _upload(_runtime());
   }
 }

@@ -250,7 +250,10 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 播著時上次送進度的時間（[uploadInterval]）；暫停、停止時清掉，再播時
   /// 重新數。
   DateTime? _lastSent;
-  bool _markedOpen = false;
+
+  /// 播著的書登記成開著的那一筆（[SyncService.openBook]）；停止、開了別本時
+  /// 只放這一筆，同一本書在閱讀器裡開著的那筆照樣算開著。
+  OpenBookHold? _openHold;
 
   /// 這一集的音訊請求（網址與標頭）；還沒解析好時是 null。
   AudioRequest? _request;
@@ -826,8 +829,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   }
 
   Future<void> _close() async {
-    final book = _book;
-    if (book == null) return;
+    if (_book == null) return;
     _generation++;
     await _saveProgress();
     await _listenTime?.stop();
@@ -847,10 +849,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     _failure = null;
     sleepTimer.sync(active: false, running: false);
     _playback.release(this);
-    if (_markedOpen) {
-      _sync.closeBook(book);
-      _markedOpen = false;
-    }
+    _openHold?.release();
+    _openHold = null;
     _sync.uploadsOnHide(this, false);
     _sync.requestSyncProgressFirst();
   }
@@ -1032,10 +1032,9 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   }
 
   void _markOpen(Book book) {
-    if (_markedOpen) return;
-    _sync.openBook(book);
+    if (_openHold != null) return;
+    _openHold = _sync.openBook(book);
     _sync.uploadsOnHide(this, true);
-    _markedOpen = true;
   }
 
   void _ensureLifecycle() {
@@ -1295,6 +1294,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     }
     unawaited(_engine?.dispose());
     _inUse?.release();
+    _openHold?.release();
     sleepTimer.dispose();
     position.dispose();
     unawaited(_notices.close());
