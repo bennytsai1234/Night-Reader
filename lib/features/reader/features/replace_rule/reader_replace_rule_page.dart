@@ -779,96 +779,98 @@ class _RuleRow extends StatelessWidget implements GroupedSkeletonItem {
                   : Colors.transparent,
               child: Padding(
                 padding: _padding,
-                child: Row(
-                  children: [
-                    // 多選的勾選圈從左側滑入，收合時由外層裁切（同書源列）。
-                    ClipRect(
-                      child: AnimatedSize(
-                        duration: AppMotion.spring,
-                        curve: AppMotion.springCurve,
-                        alignment: Alignment.centerLeft,
-                        child: SizedBox(
-                          width: editing ? checkSlotWidth : 0,
-                          child: OverflowBox(
-                            fit: OverflowBoxFit.deferToChild,
-                            alignment: Alignment.centerLeft,
-                            minWidth: checkSlotWidth,
-                            maxWidth: checkSlotWidth,
-                            child: SelectionCircle(selected: isSelected),
+                child: TrailingSwap.rowEnd(
+                  child: Row(
+                    children: [
+                      // 多選的勾選圈從左側滑入，收合時由外層裁切（同書源列）。
+                      ClipRect(
+                        child: AnimatedSize(
+                          duration: AppMotion.spring,
+                          curve: AppMotion.springCurve,
+                          alignment: Alignment.centerLeft,
+                          child: SizedBox(
+                            width: editing ? checkSlotWidth : 0,
+                            child: OverflowBox(
+                              fit: OverflowBoxFit.deferToChild,
+                              alignment: Alignment.centerLeft,
+                              minWidth: checkSlotWidth,
+                              maxWidth: checkSlotWidth,
+                              child: SelectionCircle(selected: isSelected),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          DragOverflowText(
-                            child: UiText(
-                              rule.name.isEmpty ? context.ui(_name) : _name,
-                              translate: false,
-                              maxLines: 1,
-                              style: _nameStyle.copyWith(
-                                color: scheme.onSurface,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: _patternGap),
-                          DragOverflowText(
-                            child: UiText(
-                              _pattern,
-                              translate: false,
-                              maxLines: 2,
-                              style: _patternStyle.copyWith(
-                                color: chrome.sectionText,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: _chipGap),
-                          Wrap(
-                            spacing: _chipGap,
-                            runSpacing: _chipGap,
-                            children: [
-                              for (final label in _chips)
-                                Container(
-                                  padding: _chipPadding,
-                                  decoration: BoxDecoration(
-                                    color: chrome.sectionText.withValues(
-                                      alpha: 0.1,
-                                    ),
-                                    borderRadius: AppRadius.cardXs,
-                                  ),
-                                  child: UiText(
-                                    label,
-                                    style: _chipStyle.copyWith(
-                                      color: chrome.sectionText,
-                                    ),
-                                  ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            DragOverflowText(
+                              child: UiText(
+                                rule.name.isEmpty ? context.ui(_name) : _name,
+                                translate: false,
+                                maxLines: 1,
+                                style: _nameStyle.copyWith(
+                                  color: scheme.onSurface,
                                 ),
-                            ],
-                          ),
-                        ],
+                              ),
+                            ),
+                            const SizedBox(height: _patternGap),
+                            DragOverflowText(
+                              child: UiText(
+                                _pattern,
+                                translate: false,
+                                maxLines: 2,
+                                style: _patternStyle.copyWith(
+                                  color: chrome.sectionText,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: _chipGap),
+                            Wrap(
+                              spacing: _chipGap,
+                              runSpacing: _chipGap,
+                              children: [
+                                for (final label in _chips)
+                                  Container(
+                                    padding: _chipPadding,
+                                    decoration: BoxDecoration(
+                                      color: chrome.sectionText.withValues(
+                                        alpha: 0.1,
+                                      ),
+                                      borderRadius: AppRadius.cardXs,
+                                    ),
+                                    child: UiText(
+                                      label,
+                                      style: _chipStyle.copyWith(
+                                        color: chrome.sectionText,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    TrailingSwap(
-                      child: editing
-                          ? const SizedBox.shrink()
-                          : Padding(
-                              key: const ValueKey('enabled'),
-                              padding: const EdgeInsets.only(
-                                left: AppSpacing.md,
-                              ),
-                              child: Semantics(
-                                label: '${context.ui('啟用')} ${rule.name}',
-                                child: GroupedSwitch(
-                                  value: rule.isEnabled,
-                                  onChanged: onToggle,
+                      TrailingSwap(
+                        child: editing
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                key: const ValueKey('enabled'),
+                                padding: const EdgeInsets.only(
+                                  left: AppSpacing.md,
+                                ),
+                                child: Semantics(
+                                  label: '${context.ui('啟用')} ${rule.name}',
+                                  child: GroupedSwitch(
+                                    value: rule.isEnabled,
+                                    onChanged: onToggle,
+                                  ),
                                 ),
                               ),
-                            ),
-                    ),
-                  ],
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

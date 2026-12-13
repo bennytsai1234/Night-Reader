@@ -231,6 +231,10 @@ Future<T?> pushAppSheet<T>({
 ///   （[OverscrollNotification]）才帶動面板；往上拉不動面板。拉下去之後把
 ///   手指往回收，內容照常捲、面板留在原處，放開時照那刻的位置決定。
 ///
+/// 「一半」是看得到的那一半：鍵盤開著時，面板在鍵盤後面的那一截（有輸入框
+/// 的面板為了鍵盤墊高的部分）不算進去。照整個面板的高度算的話，看得到的
+/// 部分拉過一半放開還會彈回（例如替換規則面板打著字往下拉）。
+///
 /// 收起走 [Navigator.maybePop]：用 [PopScope] 擋住返回的面板（例如儲存中）
 /// 拉過一半放開也會彈回，不會被關掉。
 ///
@@ -258,6 +262,10 @@ class _SheetDragRelayState extends State<_SheetDragRelay> {
   bool _dragging = false;
   BottomSheet? _sheet;
   double _height = 0;
+
+  /// 放開時面板的位置（動畫控制器的值）低於這個就收起：看得到的部分只剩
+  /// 不到一半（[_closeProgressThreshold]），鍵盤後面的那一截不算。
+  double _closeBelow = _closeProgressThreshold;
 
   /// 手指的速度，放開時內容區沒送出結束通知（內容往上滑出去）也有值可用。
   VelocityTracker? _tracker;
@@ -359,6 +367,12 @@ class _SheetDragRelayState extends State<_SheetDragRelay> {
     }
     _sheet = sheet;
     _height = box.size.height;
+    // 面板底下被鍵盤蓋住的那一截看不到，門檻只照鍵盤上面看得到的高度算。
+    final hidden = MediaQuery.viewInsetsOf(context).bottom;
+    final visible = _height - hidden;
+    _closeBelow = hidden > 0 && visible > 0
+        ? 1 - (1 - _closeProgressThreshold) * visible / _height
+        : _closeProgressThreshold;
     _dragging = true;
     sheet.onDragStart?.call(details);
   }
@@ -382,7 +396,7 @@ class _SheetDragRelayState extends State<_SheetDragRelay> {
     if (controller.status == AnimationStatus.reverse) return;
     final closing =
         velocity.pixelsPerSecond.dy > _minFlingVelocity ||
-        controller.value < _closeProgressThreshold;
+        controller.value < _closeBelow;
     if (!closing) controller.forward();
     final dy = velocity.pixelsPerSecond.dy;
     sheet.onDragEnd?.call(

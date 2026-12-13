@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../theme/app_tokens.dart';
 import '../hit_slop.dart';
+import 'grouped_row.dart';
 
 /// 列尾的內容互換：兩者交叉淡換，佔的寬度跟著同一段時間與曲線連續變化。
 /// 原本 [AnimatedSwitcher] 淡換期間佔兩者中較寬的那個，淡完那一幀才縮成新的
@@ -39,6 +40,20 @@ class TrailingSwap extends StatelessWidget {
   /// 列尾的開關、排序把手比一列矮：上下補到 44 的點擊範圍，列的高度接得住。
   static Widget _reach(Widget child) =>
       HitSlop.toMinSize(const Size(0, AppGlass.buttonSize), child: child);
+
+  /// 開關（[GroupedSwitch]，40 寬）左右各補到 44 的點擊範圍時，右邊那一截在
+  /// 列尾外面。
+  static const double _rowEndSlop =
+      (AppGlass.buttonSize - GroupedSwitch.trackWidth) / 2;
+
+  /// 包住列尾放 [TrailingSwap] 的那一排（[Row]）：點在這一排右緣外面一點
+  /// （列的右內距裡）等於點在右緣，貼著右緣的開關左右都補到 44。[HitSlop]
+  /// 收不到上層範圍外的點擊，這一截要由整排接；整列可點時，旁邊沒有開關的
+  /// 地方照舊是整列的點擊。
+  static Widget rowEnd({required Widget child}) => HitSlop(
+    inflate: const EdgeInsets.only(right: _rowEndSlop),
+    child: child,
+  );
 
   /// 大小只取新的那個，寬度由外層 [AnimatedSize] 從舊寬度接續；淡出中的
   /// 靠右對齊疊在上面，不撐大版面。

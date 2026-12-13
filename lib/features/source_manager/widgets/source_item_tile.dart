@@ -332,90 +332,92 @@ class SourceRowContent extends StatelessWidget {
         horizontal: AppGrouped.rowPadding,
         vertical: AppSpacing.md,
       ),
-      child: Row(
-        children: [
-          // 編輯模式的勾選圈從左側滑入。
-          // 彈簧收回時會越過寬度 0；AnimatedSize 在排版時照約束定出尺寸，
-          // 越過的部分自然停在 0，展開那側的回彈照舊。AnimatedSize 只在
-          // 自己比子元件小時裁切，收合時子元件寬 0、勾選圈從 OverflowBox
-          // 溢出，所以裁切由外層 ClipRect 照槽目前的寬度負責。
-          ClipRect(
-            child: AnimatedSize(
-              duration: AppMotion.spring,
-              curve: AppMotion.springCurve,
-              alignment: Alignment.centerLeft,
-              child: SizedBox(
-                width: editing ? _kCheckSlotWidth : 0,
-                child: OverflowBox(
-                  // 列表列的高度不設上限，預設的 max 會把高度撐成無限大。
-                  fit: OverflowBoxFit.deferToChild,
-                  alignment: Alignment.centerLeft,
-                  minWidth: _kCheckSlotWidth,
-                  maxWidth: _kCheckSlotWidth,
-                  child: SelectionCircle(selected: isSelected),
+      child: TrailingSwap.rowEnd(
+        child: Row(
+          children: [
+            // 編輯模式的勾選圈從左側滑入。
+            // 彈簧收回時會越過寬度 0；AnimatedSize 在排版時照約束定出尺寸，
+            // 越過的部分自然停在 0，展開那側的回彈照舊。AnimatedSize 只在
+            // 自己比子元件小時裁切，收合時子元件寬 0、勾選圈從 OverflowBox
+            // 溢出，所以裁切由外層 ClipRect 照槽目前的寬度負責。
+            ClipRect(
+              child: AnimatedSize(
+                duration: AppMotion.spring,
+                curve: AppMotion.springCurve,
+                alignment: Alignment.centerLeft,
+                child: SizedBox(
+                  width: editing ? _kCheckSlotWidth : 0,
+                  child: OverflowBox(
+                    // 列表列的高度不設上限，預設的 max 會把高度撐成無限大。
+                    fit: OverflowBoxFit.deferToChild,
+                    alignment: Alignment.centerLeft,
+                    minWidth: _kCheckSlotWidth,
+                    maxWidth: _kCheckSlotWidth,
+                    child: SelectionCircle(selected: isSelected),
+                  ),
                 ),
               ),
             ),
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Flexible(
-                      child: DragOverflowText(
-                        child: UiText(
-                          source.bookSourceName,
-                          translate: false,
-                          style: AppTextStyles.bodyBase.copyWith(
-                            height: 1.3,
-                            fontWeight: FontWeight.w500,
-                            color: scheme.onSurface,
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Flexible(
+                        child: DragOverflowText(
+                          child: UiText(
+                            source.bookSourceName,
+                            translate: false,
+                            style: AppTextStyles.bodyBase.copyWith(
+                              height: 1.3,
+                              fontWeight: FontWeight.w500,
+                              color: scheme.onSurface,
+                            ),
+                            maxLines: 1,
                           ),
-                          maxLines: 1,
                         ),
                       ),
-                    ),
-                    if (sourceGroupLabel(source) case final group?)
-                      Padding(
-                        padding: const EdgeInsets.only(left: AppSpacing.sm),
-                        child: _GroupCapsule(group),
-                      ),
-                    exploreDot,
-                    if (source.runtimeHealth.category !=
-                        SourceHealthCategory.healthy)
-                      Padding(
-                        padding: const EdgeInsets.only(left: AppSpacing.sm),
-                        child: _buildStatusTag(context, source.runtimeHealth),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 2),
-                DragOverflowText(
-                  child: UiText(
-                    source.bookSourceUrl,
-                    translate: false,
-                    style: AppTextStyles.bodySm.copyWith(
-                      height: 1.3,
-                      color: chrome.sectionText,
-                    ),
-                    maxLines: 1,
+                      if (sourceGroupLabel(source) case final group?)
+                        Padding(
+                          padding: const EdgeInsets.only(left: AppSpacing.sm),
+                          child: _GroupCapsule(group),
+                        ),
+                      exploreDot,
+                      if (source.runtimeHealth.category !=
+                          SourceHealthCategory.healthy)
+                        Padding(
+                          padding: const EdgeInsets.only(left: AppSpacing.sm),
+                          child: _buildStatusTag(context, source.runtimeHealth),
+                        ),
+                    ],
                   ),
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                tags,
-                _SourceCheckLine(
-                  checkService: checkService,
-                  sourceUrl: source.bookSourceUrl,
-                  errorLine: _errorLine,
-                ),
-              ],
+                  const SizedBox(height: 2),
+                  DragOverflowText(
+                    child: UiText(
+                      source.bookSourceUrl,
+                      translate: false,
+                      style: AppTextStyles.bodySm.copyWith(
+                        height: 1.3,
+                        color: chrome.sectionText,
+                      ),
+                      maxLines: 1,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  tags,
+                  _SourceCheckLine(
+                    checkService: checkService,
+                    sourceUrl: source.bookSourceUrl,
+                    errorLine: _errorLine,
+                  ),
+                ],
+              ),
             ),
-          ),
-          trailing,
-        ],
+            trailing,
+          ],
+        ),
       ),
     );
 

@@ -13,6 +13,9 @@ import 'package:night_reader/features/reader/features/replace_rule/reader_replac
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+
+import '../../../../support/tap_reach.dart';
 
 void main() {
   late AppDatabase db;
@@ -84,6 +87,19 @@ void main() {
     await tester.tap(find.text('置底'));
     await settle(tester);
     expect(await namesInOrder(tester), ['去空白', '修標點', '去廣告']);
+  });
+
+  testWidgets('規則列尾的開關左右都多 2 點得到（列尾外面那 2 也算），補到 44 寬', (tester) async {
+    await addRules(tester);
+    await openPage(tester);
+    await settle(tester);
+    final target = find.byType(GroupedSwitch).first;
+    final rect = tester.getRect(target);
+    expect(rect.size, const Size(40, 24));
+
+    final far = reach(tester, rect, target, max: 8);
+    expect(far.left, closeTo(2, 0.5));
+    expect(far.right, closeTo(2, 0.5));
   });
 
   testWidgets('搜尋框比對規則名稱與分組，找不到時可以清除', (tester) async {

@@ -65,13 +65,15 @@ void main() {
   ];
 
   /// [reader] 是閱讀器的面板，否則是一般面板；[rowCount] 小的內容不用捲。
-  /// [canPop] 為 false 時面板用 [PopScope] 擋住返回。
+  /// [canPop] 為 false 時面板用 [PopScope] 擋住返回；[withField] 時一般面板
+  /// 最後多一張放輸入框的卡片。
   Future<void> open(
     WidgetTester tester, {
     required bool reader,
     required int rowCount,
     bool isDismissible = true,
     bool canPop = true,
+    bool withField = false,
   }) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
@@ -104,7 +106,13 @@ void main() {
                       canPop: canPop,
                       child: AppBottomSheet(
                         title: '面板',
-                        children: rows(rowCount),
+                        children: [
+                          ...rows(rowCount),
+                          if (withField)
+                            const GroupedSection(
+                              children: [GroupedTextFieldRow(hintText: '輸入')],
+                            ),
+                        ],
                       ),
                     ),
                   );
@@ -340,6 +348,58 @@ void main() {
       tester.state<ScrollableState>(contentScrollable).position.physics,
       isA<ClampingScrollPhysics>(),
     );
+  });
+
+  group('一般面板：鍵盤開著，面板墊高到鍵盤上面', () {
+    /// 鍵盤的高度：面板墊高這麼多，墊高的那一截在鍵盤後面看不到。
+    const keyboard = 300.0;
+
+    /// 打開有輸入框的面板、點輸入框叫出鍵盤；回傳鍵盤上面看得到的面板高度。
+    Future<double> openWithKeyboard(WidgetTester tester) async {
+      await open(tester, reader: false, rowCount: 2, withField: true);
+      await tester.showKeyboard(find.byType(TextField));
+      tester.view.viewInsets = const FakeViewPadding(bottom: keyboard);
+      await tester.pumpAndSettle();
+      final visible = 800 - keyboard - top(tester);
+      expect(visible, greaterThan(100));
+      expect(tester.getSize(sheet).height, closeTo(visible + keyboard, 1));
+      return visible;
+    }
+
+    testWidgets('看得到的部分慢慢拉過一半就收起，不用連鍵盤後面的一起算', (tester) async {
+      final visible = await openWithKeyboard(tester);
+      final start = top(tester);
+
+      // 過了看得到的一半，還沒過整個面板（連墊高的那截）的一半。
+      final distance = visible / 2 + keyboard / 4;
+      final gesture = await pull(
+        tester,
+        tester.getCenter(find.text('列 0')),
+        distance + slop,
+      );
+      final moved = top(tester) - start;
+      expect(moved, greaterThan(visible / 2));
+      expect(moved, lessThan((visible + keyboard) / 2));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+    });
+
+    testWidgets('看得到的部分拉不到一半就放開，彈回原位', (tester) async {
+      final visible = await openWithKeyboard(tester);
+      final start = top(tester);
+
+      final gesture = await pull(
+        tester,
+        tester.getCenter(find.text('列 0')),
+        visible / 2 - 40 + slop,
+      );
+      expect(top(tester), greaterThan(start + 20));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(sheet, findsOneWidget);
+      expect(top(tester), start);
+    });
   });
 
   testWidgets('動作表：從選項中間往下拉也能收起', (tester) async {

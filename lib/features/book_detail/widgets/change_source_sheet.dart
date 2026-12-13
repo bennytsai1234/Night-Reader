@@ -28,6 +28,7 @@ import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 
 /// 換源面板選源後的處理結果（成功/失敗 + 提示訊息）。
 typedef ChangeSourceOutcome = ({bool success, String message});
@@ -528,8 +529,13 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
     }
   }
 
+  /// 提示條的動作字最短兩個字（約 28 寬）：貼著列尾，右邊補到 44 的那一截
+  /// 在這一行外面（列的內距裡）。
+  static const double _noticeSlop = (AppGlass.buttonSize - 28) / 2;
+
   /// 夾在目前來源卡與清單中間的那一行：狀態與來源數是資料，用粗字（ADR
-  /// 0076），上下一樣。
+  /// 0076），上下一樣。列尾的動作字（[_noticeAction]）上下補到 44 時超出
+  /// 這一行的那一截由整行接，[HitSlop] 收不到上層範圍外的點擊。
   Widget _statusRow(String text, {Widget? trailing}) => Padding(
     padding: const EdgeInsets.fromLTRB(
       AppGrouped.margin + AppGrouped.rowPadding,
@@ -543,24 +549,32 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
         height: 1.3,
         color: Theme.of(context).colorScheme.onSurface,
       ),
-      child: Row(
-        children: [
-          Expanded(child: UiText(text)),
-          ?trailing,
-        ],
+      child: HitSlop(
+        inflate: const EdgeInsets.only(right: _noticeSlop),
+        minSize: const Size(0, AppGlass.buttonSize),
+        child: Row(
+          children: [
+            Expanded(child: UiText(text)),
+            ?trailing,
+          ],
+        ),
       ),
     ),
   );
 
   Widget? _noticeAction(_Notice? notice) => switch (notice?.action) {
-    final action? => TextButton(
-      style: TextButton.styleFrom(
-        padding: EdgeInsets.zero,
-        minimumSize: Size.zero,
-        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    // 字多寬就畫多寬，點擊範圍上下左右補到 44。
+    final action? => HitSlop.toMinSize(
+      const Size.square(AppGlass.buttonSize),
+      child: TextButton(
+        style: TextButton.styleFrom(
+          padding: EdgeInsets.zero,
+          minimumSize: Size.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        onPressed: action.onPressed,
+        child: UiText(action.label),
       ),
-      onPressed: action.onPressed,
-      child: UiText(action.label),
     ),
     null => null,
   };

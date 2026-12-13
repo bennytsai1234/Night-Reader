@@ -21,6 +21,8 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/book/locked_chapter_icon.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
+import '../../support/tap_reach.dart';
+
 /// 借的書源：書源管理裡只有它。
 class _SourceDao extends Fake implements BookSourceDao {
   _SourceDao(this.source);
@@ -188,6 +190,25 @@ void main() {
         find.widgetWithText(TextButton, '登入').hitTestable(),
         findsOneWidget,
       );
+      await dismiss(tester);
+      expect(await shown, isNull);
+    });
+
+    testWidgets('提示條的「登入」字多寬畫多寬，點擊範圍上下左右補到 44', (tester) async {
+      final shown = await pickChapter(
+        tester,
+        (_, _, _, _) async => throw LoginCheckException('正文需要登入後閱讀'),
+      );
+      await tester.pump();
+
+      final login = find.widgetWithText(TextButton, '登入');
+      final rect = tester.getRect(login);
+      expect(rect.width, lessThan(44));
+      expect(rect.height, lessThan(44));
+      final r = reach(tester, rect, login);
+      // 一次量半格、右下兩邊範圍不含邊上，量到的最多少一格。
+      expect(rect.width + r.left + r.right, greaterThanOrEqualTo(43));
+      expect(rect.height + r.top + r.bottom, greaterThanOrEqualTo(43));
       await dismiss(tester);
       expect(await shown, isNull);
     });

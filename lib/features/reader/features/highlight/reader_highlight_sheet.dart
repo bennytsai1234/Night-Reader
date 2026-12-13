@@ -6,6 +6,7 @@ import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -181,6 +182,9 @@ class HighlightColorRow extends StatelessWidget implements GroupedSkeletonItem {
   final ValueChanged<HighlightColor> onSelected;
 
   static const double _swatchSize = 30;
+
+  /// 色票（30）四邊各補到 44 的點擊範圍。
+  static const double _swatchSlop = (AppGlass.buttonSize - _swatchSize) / 2;
   static const EdgeInsets _padding = EdgeInsets.symmetric(
     horizontal: AppGrouped.rowPadding,
     vertical: AppSpacing.md,
@@ -211,43 +215,52 @@ class HighlightColorRow extends StatelessWidget implements GroupedSkeletonItem {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: _padding,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          for (final color in HighlightColor.values)
-            Semantics(
-              button: true,
-              selected: color == selected,
-              label: context.ui(color.label),
-              excludeSemantics: true,
-              onTap: () => onSelected(color),
-              child: InkResponse(
-                onTap: () => onSelected(color),
-                radius: _swatchSize,
-                child: Container(
-                  width: _swatchSize,
-                  height: _swatchSize,
-                  decoration: BoxDecoration(
-                    color: color.value,
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: color == selected
-                          ? scheme.primary
-                          : scheme.outlineVariant,
-                      width: color == selected ? 2.5 : 1,
+      // 色票上下左右各補到 44 的點擊範圍：色票之間由各自的 [HitSlop] 接，
+      // 這一排外面（列的內距裡）的那一截由整排接，[HitSlop] 收不到上層範圍
+      // 外的點擊。
+      child: HitSlop(
+        inflate: const EdgeInsets.all(_swatchSlop),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            for (final color in HighlightColor.values)
+              HitSlop.toMinSize(
+                const Size.square(AppGlass.buttonSize),
+                child: Semantics(
+                  button: true,
+                  selected: color == selected,
+                  label: context.ui(color.label),
+                  excludeSemantics: true,
+                  onTap: () => onSelected(color),
+                  child: InkResponse(
+                    onTap: () => onSelected(color),
+                    radius: _swatchSize,
+                    child: Container(
+                      width: _swatchSize,
+                      height: _swatchSize,
+                      decoration: BoxDecoration(
+                        color: color.value,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: color == selected
+                              ? scheme.primary
+                              : scheme.outlineVariant,
+                          width: color == selected ? 2.5 : 1,
+                        ),
+                      ),
+                      child: color == selected
+                          ? Icon(
+                              Icons.check_rounded,
+                              size: 18,
+                              color: Colors.black.withValues(alpha: 0.7),
+                            )
+                          : null,
                     ),
                   ),
-                  child: color == selected
-                      ? Icon(
-                          Icons.check_rounded,
-                          size: 18,
-                          color: Colors.black.withValues(alpha: 0.7),
-                        )
-                      : null,
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
