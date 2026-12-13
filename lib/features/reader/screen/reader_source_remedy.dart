@@ -215,10 +215,20 @@ final class ReaderSourceRemedy {
     return !runtime.disposed;
   }
 
+  /// 開書失敗頁的「重試」，登入、驗證回來也走這裡：照開書要開的那一處
+  /// （[ReaderRuntime.unavailableLocation]）重開。畫面上的位置這時還是建立
+  /// 閱讀器時給的，開書前才拿到的較新位置（例如剛同步來的）不在那裡；照它
+  /// 重開會退回舊的那一章，讀到之後存進度就蓋掉較新的。
   Future<void> _retryReader(ReaderRuntime runtime) async {
     if (runtime.chapterCount <= 0) {
       await runtime.openBook();
       return;
+    }
+    if (runtime.state.lifecycle == ReaderLifecycle.unavailable) {
+      if (runtime.unavailableLocation case final failed?) {
+        await runtime.openBook(at: failed);
+        return;
+      }
     }
     await runtime.reloadContentPreservingLocation();
   }

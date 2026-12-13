@@ -630,6 +630,15 @@ class ReaderRuntime extends ChangeNotifier {
   ReaderLocation? get unavailableLocation => _unavailableLocation;
   ReaderLocation? _unavailableLocation;
 
+  /// 讀者在這本書讀到的位置：開書取不到正文時是要開的那一處
+  /// （[unavailableLocation]），否則是畫面上的位置。開書取不到時畫面上的
+  /// 位置還是建立閱讀器時給的，開書前才拿到的較新位置（例如剛同步來的）
+  /// 只在要開的那一處；失敗頁的重試、換源照這裡，不退回舊的位置。
+  ReaderLocation get readingLocation =>
+      state.lifecycle == ReaderLifecycle.unavailable
+      ? _unavailableLocation ?? state.visibleLocation
+      : state.visibleLocation;
+
   bool _targetsAnotherChapterThanOpen(ReaderOperationToken token) {
     final count = repository.chapterCount;
     return token.targetLocation.normalized(chapterCount: count).chapterIndex !=

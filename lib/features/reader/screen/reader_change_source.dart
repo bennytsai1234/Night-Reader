@@ -55,9 +55,12 @@ final class ReaderChangeSource {
     // Use that snapshot for source alignment; reading runtime state after
     // the await would allow a scroll/TTS update during the DAO write to
     // disagree with the progress that is authoritative for this switch.
+    // 開書取不到正文時沒有排好的畫面可存（傳回 null），照開書要開的那一處
+    // 對（[ReaderRuntime.readingLocation]）：畫面上的位置是建立閱讀器時給
+    // 的，可能比同步來的舊，照它換過去會蓋掉較新的進度。
     final flushedLocation = await _host.flushProgress();
     final runtime = _host.runtime;
-    final currentLocation = flushedLocation ?? runtime?.state.visibleLocation;
+    final currentLocation = flushedLocation ?? runtime?.readingLocation;
     final currentIndex =
         currentLocation?.chapterIndex ?? _info.currentChapterIndex(runtime);
     final currentTitle = _info.chapterTitleAt(currentIndex);

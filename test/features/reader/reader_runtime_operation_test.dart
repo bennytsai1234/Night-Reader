@@ -859,6 +859,62 @@ void main() {
     expect(runtime.state.unavailableMessage, isNull);
   });
 
+  group('開書取不到正文時讀到的位置', () {
+    // 開書前才拿到較新的位置（例如同步來的第 3 章），那一章取不到：畫面上
+    // 的位置還是建立閱讀器時給的第 1 章。失敗頁的重試與換源照讀到的位置，
+    // 退回第 1 章的話，讀到之後存進度就蓋掉同步來的。
+    late bool targetReadable;
+    late ReaderRuntime runtime;
+    final restores = <ReaderLocation>[];
+    const synced = ReaderLocation(chapterIndex: 2, charOffset: 4);
+
+    setUp(() async {
+      targetReadable = false;
+      restores.clear();
+      runtime = makeRuntime(
+        [chapter(0), chapter(1), chapter(2)],
+        contentLoader: (index, chapter) async {
+          if (index == 2 && !targetReadable) {
+            throw const ReaderContentUnavailableException('網站沒回應');
+          }
+          return chapter.content;
+        },
+      );
+      runtime.registerViewportRestore(Object(), (location) async {
+        restores.add(location);
+        return true;
+      });
+      await runtime.openBook(at: synced);
+    });
+
+    tearDown(() => runtime.dispose());
+
+    test('is where it was opening, not where the reader was created', () {
+      expect(runtime.state.lifecycle, ReaderLifecycle.unavailable);
+      expect(runtime.state.visibleLocation.chapterIndex, 0);
+      expect(runtime.readingLocation.chapterIndex, 2);
+      expect(runtime.readingLocation.charOffset, 4);
+    });
+
+    test('reopening there lands on the synced chapter', () async {
+      targetReadable = true;
+      await runtime.openBook(at: runtime.unavailableLocation);
+
+      expect(runtime.state.lifecycle, ReaderLifecycle.ready);
+      expect(restores.last.chapterIndex, 2);
+      expect(runtime.state.visibleLocation.chapterIndex, 2);
+      expect(runtime.readingLocation.chapterIndex, 2);
+    });
+
+    test('once the book reads, it follows the screen again', () async {
+      targetReadable = true;
+      await runtime.openBook(at: runtime.unavailableLocation);
+      await runtime.jumpToChapter(1);
+
+      expect(runtime.readingLocation.chapterIndex, 1);
+    });
+  });
+
   test(
     'a failed jump that replaced the first open reopens the book instead',
     () async {
