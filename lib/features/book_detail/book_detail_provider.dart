@@ -56,6 +56,20 @@ class StorageDownloadQueueResult {
     );
   }
 
+  /// 這本書正在下載：這次選的章節等這一輪結束後再排。
+  factory StorageDownloadQueueResult.afterCurrentRun(
+    int count, {
+    bool joinedShelf = false,
+    String unit = '章',
+  }) {
+    return StorageDownloadQueueResult._(
+      queuedChapterCount: count,
+      message: joinedShelf
+          ? '已加入書架；這本書正在下載，這一輪結束後接著下載這 $count $unit'
+          : '這本書正在下載，這一輪結束後接著下載這 $count $unit',
+    );
+  }
+
   factory StorageDownloadQueueResult.blocked(String message) {
     return StorageDownloadQueueResult._(
       queuedChapterCount: 0,
@@ -726,16 +740,37 @@ class BookDetailProvider extends ChangeNotifier {
 
     final joinsShelf = !_book.isInBookshelf;
     if (joinsShelf) await _joinShelfForDownload();
-    await _resolvedDownloadService.addDownloadTask(
+    final outcome = await _resolvedDownloadService.addDownloadTask(
       _book,
       fromFirstResolved || toLastResolved ? chapters : _allChapters,
       from: fromFirstResolved ? chapters.first : null,
       to: toLastResolved ? chapters.last : null,
     );
+    // 加入書架的書整本下載（ADR 0008，有聲書不在此列，ADR 0055）：排在
+    // 使用者選的範圍之後，這個範圍先下載，整本等它這輪結束再補。
+    if (joinsShelf) {
+      unawaited(
+        _resolvedDownloadService.keepShelfBookDownloaded(_book.bookUrl),
+      );
+    }
+    if (outcome == DownloadRequestOutcome.dropped) {
+      return StorageDownloadQueueResult.blocked(
+        joinsShelf ? '已加入書架，但沒有排進下載，稍後再試一次' : '沒有排進下載，稍後再試一次',
+      );
+    }
+    final unit = _book.bookKind == BookSourceKind.audio ? '集' : '章';
+    if (outcome == DownloadRequestOutcome.afterCurrentRun) {
+      return StorageDownloadQueueResult.afterCurrentRun(
+        chapters.length,
+        joinedShelf: joinsShelf,
+        unit: unit,
+      );
+    }
+    // 排進佇列，或併進這本書排隊中的任務：這些章節都在佇列裡了。
     return StorageDownloadQueueResult.queued(
       chapters.length,
       joinedShelf: joinsShelf,
-      unit: _book.bookKind == BookSourceKind.audio ? '集' : '章',
+      unit: unit,
     );
   }
 
@@ -771,7 +806,8 @@ class BookDetailProvider extends ChangeNotifier {
 
   /// 要下載的書加入書架：書架以外的書只是打開詳情或閱讀器時的暫存，離開
   /// 閱讀器、開 App 時會清掉（`BookStorageService.discardUnshelvedBooks`）。
-  /// 加入後照書架自動下載補齊整本（ADR 0008），這裡只排使用者選的範圍。
+  /// 加入後照書架自動下載補齊整本（ADR 0008），由呼叫端在排好使用者選的
+  /// 範圍之後觸發（[_queueStorageDownload]）。
   Future<void> _joinShelfForDownload() async {
     _book.isInBookshelf = true;
     if (_book.syncTime == 0) {
