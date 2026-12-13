@@ -55,10 +55,8 @@ class _FakeSourceDao extends Fake implements BookSourceDao {}
 /// 這本書的書源還在。
 class _OneSourceDao extends Fake implements BookSourceDao {
   @override
-  Future<BookSource?> getByUrl(String url) async => BookSource.fromJson({
-    'bookSourceName': '測試',
-    'bookSourceUrl': url,
-  });
+  Future<BookSource?> getByUrl(String url) async =>
+      BookSource.fromJson({'bookSourceName': '測試', 'bookSourceUrl': url});
 }
 
 /// 規則等網站等過這一段的時限，目錄抓不到（[RuleJsStageTimeoutException]）。
@@ -817,28 +815,25 @@ void main() {
     expect(runtime.state.unavailableMessage, '章節目錄載入失敗: 連線逾時');
   });
 
-  test(
-    'an unexpected failure before the first readable world marks the Reader '
-    'unavailable instead of leaving the skeleton up',
-    () async {
-      final runtime = makeRuntime(
-        [chapter(0)],
-        contentLoader: (_, _) async {
-          throw TimeoutException('等網站回應超過這一段的時限');
-        },
-      );
-      addTearDown(runtime.dispose);
-      runtime.registerViewportRestore(Object(), (_) async => true);
+  test('an unexpected failure before the first readable world marks the Reader '
+      'unavailable instead of leaving the skeleton up', () async {
+    final runtime = makeRuntime(
+      [chapter(0)],
+      contentLoader: (_, _) async {
+        throw TimeoutException('等網站回應超過這一段的時限');
+      },
+    );
+    addTearDown(runtime.dispose);
+    runtime.registerViewportRestore(Object(), (_) async => true);
 
-      await runtime.openBook();
+    await runtime.openBook();
 
-      expect(runtime.state.lifecycle, ReaderLifecycle.unavailable);
-      expect(runtime.state.hasStableWorld, isFalse);
-      expect(runtime.pendingLocation, isNull);
-      expect(runtime.state.unavailableMessage, contains('連線逾時'));
-      expect(runtime.takeUserNotice()?.message, isNull);
-    },
-  );
+    expect(runtime.state.lifecycle, ReaderLifecycle.unavailable);
+    expect(runtime.state.hasStableWorld, isFalse);
+    expect(runtime.pendingLocation, isNull);
+    expect(runtime.state.unavailableMessage, contains('連線逾時'));
+    expect(runtime.takeUserNotice()?.message, isNull);
+  });
 
   test('a cancelled first open is not shown as unavailable', () async {
     final runtime = makeRuntime(
