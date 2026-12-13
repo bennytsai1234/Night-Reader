@@ -63,7 +63,12 @@ class ProgressWriteQueue<T extends Object> {
     _cancelTimers();
     final active = _active;
     if (active != null) {
-      return active.then((_) => _flush(drain: drain));
+      // 正在寫的那筆失敗由它的呼叫端處理；這裡等它結束就接著寫較新的位置，
+      // 不因為舊位置失敗就不寫（離開時正好碰上定期寫入失敗，最新位置也要試）。
+      return active.then(
+        (_) => _flush(drain: drain),
+        onError: (Object _) => _flush(drain: drain),
+      );
     }
     final pending = _pending;
     if (pending == null) return Future<void>.value();
@@ -73,7 +78,19 @@ class ProgressWriteQueue<T extends Object> {
       _active = null;
     });
     _active = saving;
-    return drain ? saving.then((_) => _flush(drain: true)) : saving;
+    if (!drain) return saving;
+    return saving.then(
+      (_) => _flush(drain: true),
+      onError: (Object error, StackTrace stackTrace) {
+        // 寫入途中排了較新的位置：照樣寫它，寫成了就不必再寫失敗的舊位置。
+        // 待寫的還是失敗的這筆時不重試，免得一直失敗一直寫。
+        final next = _pending;
+        if (next == null || identical(next, pending)) {
+          Error.throwWithStackTrace(error, stackTrace);
+        }
+        return _flush(drain: true);
+      },
+    );
   }
 
   Future<void> _writeOne(T value, int generation) async {

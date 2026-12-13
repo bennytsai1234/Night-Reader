@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 
@@ -40,11 +41,11 @@ class ReaderPageExitCoordinator {
     _isHandlingExit = true;
     try {
       final shouldPrompt = provider.shouldPromptAddToBookshelfOnExit();
-      await provider.persistExitProgress();
+      await _persistProgress(provider);
       if (!context.mounted) return;
       if (!shouldPrompt) {
         if (!provider.book.isInBookshelf) {
-          await provider.discardUnkeptBookStorage();
+          await _discardStorage(provider);
           if (!context.mounted) return;
         }
         popNavigator();
@@ -59,12 +60,31 @@ class ReaderPageExitCoordinator {
         case ReaderExitChoice.addToBookshelf:
           await provider.addCurrentBookToBookshelf();
         case ReaderExitChoice.leave:
-          await provider.discardUnkeptBookStorage();
+          await _discardStorage(provider);
       }
       if (!context.mounted) return;
       popNavigator();
     } finally {
       _isHandlingExit = false;
+    }
+  }
+
+  /// 存不進去（磁碟滿、讀寫錯誤）也照樣離開：留在閱讀器一樣存不了，
+  /// 退不出去更糟。失敗記進 App 日誌。
+  static Future<void> _persistProgress(ReaderExitFlowDelegate provider) async {
+    try {
+      await provider.persistExitProgress();
+    } catch (error, stackTrace) {
+      AppLog.e('離開閱讀器時存進度失敗', error: error, stackTrace: stackTrace);
+    }
+  }
+
+  /// 清不掉不留的書也照樣離開：留下的目錄與暫存下次開 App 還會再清。
+  static Future<void> _discardStorage(ReaderExitFlowDelegate provider) async {
+    try {
+      await provider.discardUnkeptBookStorage();
+    } catch (error, stackTrace) {
+      AppLog.e('離開閱讀器時清掉不留的書失敗', error: error, stackTrace: stackTrace);
     }
   }
 
