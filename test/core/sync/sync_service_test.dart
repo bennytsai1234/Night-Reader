@@ -1694,6 +1694,39 @@ void main() {
       expect(b.discarded, ['a-src']);
     });
 
+    test('a book taken off and added back after the other phone removed it '
+        'stays, and goes up', () async {
+      await a.addBook('a-src', toc: toc, time: 200);
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+      expect(await b.books.getByUrl('a-src'), isNotNull);
+      await a.books.deleteByUrl('a-src');
+      await a.sync.syncAll();
+      final removed = SyncDocument.decode(store.files['bookshelf.json']!.$1)
+          .records['夜航\t某人']!;
+      expect(removed.deleted, isTrue);
+
+      // B 還沒同步，自己把這本移出書架又加回來：內容和上次同步時一樣，
+      // 只有加入書架的時間比 A 移出的時間晚。
+      await b.books.deleteByUrl('a-src');
+      await b.addBook(
+        'a-src',
+        toc: toc,
+        time: 50,
+        addedTime: removed.time + 1000,
+      );
+      await b.sync.syncAll();
+      await a.sync.syncAll();
+
+      expect(b.discarded, isEmpty);
+      expect((await b.book('a-src')).isInBookshelf, isTrue);
+      final cloud = SyncDocument.decode(store.files['bookshelf.json']!.$1)
+          .records['夜航\t某人']!;
+      expect(cloud.deleted, isFalse);
+      expect(cloud.time, removed.time + 1000);
+      expect(await a.books.getByUrl('a-src'), isNotNull);
+    });
+
     test('a book removed from one shelf leaves the other shelf too', () async {
       await a.addBook('a-src', toc: toc, time: 200);
       await a.sync.syncAll();
