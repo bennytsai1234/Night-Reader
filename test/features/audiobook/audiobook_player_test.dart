@@ -1722,6 +1722,19 @@ void main() {
     expect(sync.commits, 0);
   });
 
+  test('系統一直不建好播放工作階段：等一下就照樣出聲', () async {
+    playback.startGate = Completer<void>();
+
+    unawaited(player.open(book, chapterIndex: 2));
+    await Future<void>.delayed(
+      SystemPlayback.launchWait + const Duration(milliseconds: 500),
+    );
+    await pumpEventQueue();
+
+    expect(engine.playing, isTrue);
+    expect(player.playing, isTrue);
+  });
+
   group('系統播放資訊', () {
     test('開始播就接手：原本在播的暫停，交出集名、副標、總長與五顆按鈕', () async {
       final other = OtherPlaybackOwner();
