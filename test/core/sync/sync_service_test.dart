@@ -2972,6 +2972,34 @@ void main() {
       expect(service.status.value.lastSyncAt, syncedAt);
     });
 
+    test('a daily sync that succeeds does not clear why the full sync '
+        'failed', () async {
+      failing.failing['first.json'] = const SyncStoreException.file('單一檔案拒絕存取');
+      await service.syncAll();
+
+      service.syncProgress();
+      await _settled(service);
+
+      expect(service.status.value.error, '單一檔案拒絕存取');
+    });
+
+    test('a kind that failed before the full sync was cancelled is still '
+        'reported', () async {
+      failing.beforeNextRead = (name) {
+        if (name != 'first.json') return null;
+        // 讀第一種時使用者按了取消，這一種接著被拒絕。
+        service.cancelSync();
+        return Future<void>.error(const SyncStoreException.file('單一檔案拒絕存取'));
+      };
+
+      final result = await service.syncAll();
+
+      expect(result, isA<FullSyncStopped>());
+      expect((result as FullSyncStopped).failure, '單一檔案拒絕存取');
+      expect(service.status.value.error, '單一檔案拒絕存取');
+      expect(failing.files['second.json'], isNull, reason: '下一種不再跑');
+    });
+
     test('the first error is the one reported', () async {
       failing.failing['first.json'] = const SyncStoreException.file('第一個');
       failing.failing['second.json'] = const SyncStoreException.file('第二個');

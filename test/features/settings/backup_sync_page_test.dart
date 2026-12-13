@@ -240,6 +240,26 @@ void main() {
         await settle(tester);
 
         expect(find.text('全面同步失敗：拒絕存取'), findsOneWidget);
+        // 補跑的進度同步成功，不把全面同步失敗的原因從副標清掉。
+        expect(find.text('上次同步失敗：拒絕存取'), findsOneWidget);
+      });
+
+      testWidgets('a kind that failed before cancelling is reported', (
+        tester,
+      ) async {
+        await pump(tester);
+        store.refused.add('sources.json');
+
+        await tester.tap(find.text('立即全面同步'));
+        await settle(tester);
+        await tester.tap(find.text('取消'));
+        await tester.pump();
+        store.gate.complete();
+        await settle(tester);
+
+        expect(find.text('已停下，同步失敗：拒絕存取'), findsOneWidget);
+        expect(find.text('上次同步失敗：拒絕存取'), findsOneWidget);
+        expect(store.reads, ['sources.json']);
       });
 
       testWidgets('a progress round asked for during it that fails does not '

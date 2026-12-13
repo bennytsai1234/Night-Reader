@@ -55,7 +55,8 @@ class SyncStatus {
   /// 目前正在處理的資料及順序；不是傳輸百分比。
   final ({String kind, int step, int total})? progress;
 
-  /// 上次同步失敗的原因；成功一次就清掉。
+  /// 上次同步失敗的原因；成功一次就清掉。全面同步失敗的原因只有下一次
+  /// 全面同步成功才清：之後日常同步成功，仍寫著全面同步沒做完的原因。
   final String? error;
 
   bool get enabled => space != SyncSpace.none;
@@ -173,9 +174,12 @@ final class FullSyncDone extends FullSyncResult {
   const FullSyncDone();
 }
 
-/// 按了取消，在兩種資料之間停下；寫完的留著。
+/// 按了取消，在兩種資料之間停下；寫完的留著。[failure] 是停下之前就失敗
+/// 的那一種給讀者看的原因，都成功是 null。
 final class FullSyncStopped extends FullSyncResult {
-  const FullSyncStopped();
+  const FullSyncStopped({this.failure});
+
+  final String? failure;
 }
 
 /// 那一輪失敗：[message] 是給讀者看的原因。
@@ -304,6 +308,10 @@ class SyncService {
   static const int _maxAttempts = 3;
 
   final ValueNotifier<SyncStatus> status = ValueNotifier(const SyncStatus());
+
+  /// 上次全面同步失敗（含取消前就失敗）的原因，下一次全面同步成功才清。
+  /// 日常同步成功時 [SyncStatus.error] 退回這個，不把全面同步的原因清掉。
+  String? _fullSyncError;
 
   /// 閱讀器開著的書：全部同步時不改這幾本（進度由閱讀器自己跳，移出書架
   /// 與使用者改的資料等關掉後下次同步）。每個閱讀器、播放器各登記一筆，
@@ -466,6 +474,7 @@ class SyncService {
   /// 沒有）；換了空間時上一個空間的錯誤也不留。
   Future<void> _showSpace(SyncSpace space, {required bool changed}) async {
     final lastSyncAt = await _settings.lastSyncAt();
+    if (changed) _fullSyncError = null;
     status.value = status.value.copyWith(
       space: space,
       lastSyncAt: lastSyncAt,
@@ -516,6 +525,7 @@ class SyncService {
       _cachedStore = null;
       _cachedStoreIdentity = null;
     });
+    _fullSyncError = null;
     status.value = const SyncStatus();
     if (wasGoogle) {
       try {
@@ -744,8 +754,13 @@ class SyncService {
             ? _kinds(this)
             : _kinds(this).whereType<ProgressSync>().take(1).toList();
         for (final (index, kind) in kinds.indexed) {
-          // 取消在種類之間停：寫到一半的那一種做完，已經寫完的留著。
-          if (run.round == SyncPhase.stopping) return const FullSyncStopped();
+          // 取消在種類之間停：寫到一半的那一種做完，已經寫完的留著。按取消
+          // 之前就失敗的那一種照樣記下、告訴讀者。
+          if (run.round == SyncPhase.stopping) {
+            return FullSyncStopped(
+              failure: failure == null ? null : _recordFailure(failure, full),
+            );
+          }
           if (appliedAfter[kind.name] == false) continue;
           appliedAfter[kind.name] = false;
           // 這一種讀這台資料的時候，要求優先送出的進度已經存好了。
@@ -786,21 +801,24 @@ class SyncService {
           Error.throwWithStackTrace(failure, failureStack!);
         }
         if (!full) {
-          status.value = status.value.copyWith(clearError: true);
+          // 日常同步只清自己的錯，全面同步失敗的原因留著。
+          status.value = status.value.copyWith(
+            error: _fullSyncError,
+            clearError: _fullSyncError == null,
+          );
           return const FullSyncDone();
         }
         // 「上次全面同步」只記全面同步：其他資料到這時才算同步過。最後一種
         // 做著時按了取消的，也是全部做完了。
         final now = _clock();
         await _settings.setLastSyncAt(now);
+        _fullSyncError = null;
         status.value = status.value.copyWith(lastSyncAt: now, clearError: true);
         return const FullSyncDone();
       });
     } catch (error, stackTrace) {
       AppLog.e('同步失敗', error: error, stackTrace: stackTrace);
-      final message = _messageOf(error);
-      status.value = status.value.copyWith(error: message);
-      return FullSyncFailed(message);
+      return FullSyncFailed(_recordFailure(error, full));
     } finally {
       if (kindTimes.values.any((ms) => ms >= 500)) {
         AppLog.i(
@@ -820,6 +838,15 @@ class SyncService {
     } catch (error, stackTrace) {
       AppLog.e('優先同步閱讀進度失敗', error: error, stackTrace: stackTrace);
     }
+  }
+
+  /// 把這一輪的失敗寫進 [status]，傳回給讀者看的原因；[full] 是全面同步
+  /// 的那一輪，原因留到下一次全面同步成功（[_fullSyncError]）。
+  String _recordFailure(Object error, bool full) {
+    final message = _messageOf(error);
+    if (full) _fullSyncError = message;
+    status.value = status.value.copyWith(error: message);
+    return message;
   }
 
   static String _messageOf(Object error) => switch (error) {
