@@ -373,7 +373,12 @@ class GroupedIconTile extends StatelessWidget {
 /// 尺寸與 44 高的列、17 號字相稱：軌道高約是列高的一半、比 17 號字的行高
 /// 略高，寬高比沿用 iOS 開關（51×31）的 5:3。
 class GroupedSwitch extends StatelessWidget {
-  const GroupedSwitch({super.key, required this.value, this.onChanged});
+  const GroupedSwitch({
+    super.key,
+    required this.value,
+    this.onChanged,
+    this.semanticLabel,
+  });
 
   static const double trackWidth = 40;
   static const double trackHeight = 24;
@@ -382,6 +387,10 @@ class GroupedSwitch extends StatelessWidget {
 
   final bool value;
   final ValueChanged<bool>? onChanged;
+
+  /// 給讀屏念的名字。放在補過點擊範圍的裡面：在外面另包一層 [Semantics]
+  /// 時，那一層只有軌道大，補出去的範圍點不到。
+  final String? semanticLabel;
 
   /// 切換開關並給一聲選擇回饋；[GroupedSwitchRow] 點整列時也走這裡。
   static void toggle(bool value, ValueChanged<bool> onChanged) {
@@ -430,6 +439,7 @@ class GroupedSwitch extends StatelessWidget {
     return HitSlop.toMinSize(
       const Size.square(AppGlass.buttonSize),
       child: Semantics(
+        label: semanticLabel,
         toggled: value,
         enabled: enabled,
         child: GestureDetector(

@@ -523,4 +523,60 @@ void main() {
     expect(far.top, closeTo(4, 0.5));
     expect(far.bottom, closeTo(4, 0.5));
   });
+
+  testWidgets('the search and export buttons reach 44 square around their '
+      '40 square hit box', (tester) async {
+    final chapters = [BookChapter(url: '/c/1', title: '第一章')];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: ReaderChaptersDrawer(
+            chapters: chapters,
+            currentChapter: ValueNotifier(0),
+            titleFor: (index) => chapters[index].title,
+            onChapterTap: (_) {},
+            bookmarks: ValueNotifier<List<Bookmark>>([]),
+            bookmarkChapter: (bookmark) => bookmark.chapterIndex,
+            highlights: ValueNotifier<List<Highlight>>([
+              Highlight(
+                id: 1,
+                bookName: '書',
+                chapterIndex: 0,
+                chapterTitle: '第一章',
+                quote: '畫的字',
+              ),
+            ]),
+            highlightChapter: (highlight) => highlight.chapterIndex,
+            onExport: (_) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    void expectReach44(Finder button) {
+      final box = tester.getRect(button);
+      expect(box.size, const Size(40, 40), reason: '看得到的大小不變');
+      final far = reach(tester, box, button, max: 12);
+      expect(far.left, closeTo(2, 0.5));
+      expect(far.right, closeTo(2, 0.5));
+      expect(far.top, closeTo(2, 0.5));
+      expect(far.bottom, closeTo(2, 0.5));
+    }
+
+    // 目錄頁：「共 1 章」後面的搜尋鈕。
+    expectReach44(find.widgetWithIcon(IconButton, Icons.search_rounded));
+
+    // 書籤頁沒有書籤、標註頁有：右上只有「匯出」，前面沒有字。
+    await tester.tap(find.text('書籤'));
+    await tester.pumpAndSettle();
+    expect(find.text('沒有書籤'), findsOneWidget);
+    expectReach44(find.widgetWithIcon(IconButton, Icons.ios_share_rounded));
+
+    // 標註頁：「1 個」後面的匯出鈕。
+    await tester.tap(find.text('標註'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 個'), findsOneWidget);
+    expectReach44(find.widgetWithIcon(IconButton, Icons.ios_share_rounded));
+  });
 }

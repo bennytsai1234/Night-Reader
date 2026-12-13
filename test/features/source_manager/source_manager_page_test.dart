@@ -953,6 +953,18 @@ void main() {
     );
   });
 
+  testWidgets('a row switch reaches 2 past the track on both sides, the row '
+      'end included, so it is 44 wide', (tester) async {
+    await pumpPage(tester);
+    final target = find.byType(GroupedSwitch).first;
+    final rect = tester.getRect(target);
+    expect(rect.size, const Size(40, 24));
+
+    final far = reach(tester, rect, target, max: 8);
+    expect(far.left, closeTo(2, 0.5));
+    expect(far.right, closeTo(2, 0.5));
+  });
+
   testWidgets('toggling one source leaves the other rows usable', (
     tester,
   ) async {

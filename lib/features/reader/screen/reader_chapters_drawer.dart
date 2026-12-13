@@ -438,8 +438,10 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   /// 標註頁另有「匯出」。
   Widget _buildTabs(ThemeData theme) {
     // 這一列 40 高，分段（36）和右側的鈕上下各補到 44 的點擊範圍，內距接得住。
-    return HitSlop.toMinSize(
-      const Size(0, AppGlass.buttonSize),
+    // 右側的圖示鈕貼著列尾：列尾外面那 2 也算點到它（[_iconAction]）。
+    return HitSlop(
+      inflate: const EdgeInsets.only(right: _iconSlop),
+      minSize: const Size(0, AppGlass.buttonSize),
       child: Row(
         children: [
           GlassSegmented<_DrawerTab>(
@@ -479,6 +481,22 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     );
   }
 
+  /// 右上圖示鈕（緊湊的 [IconButton]）的點擊範圍是 40 見方：左右各補這麼多
+  /// 到 44。
+  static const double _iconSlop = (AppGlass.buttonSize - 40) / 2;
+
+  /// 右上的圖示鈕：看得到的大小與位置不變，左右各補到 44 的點擊範圍。右邊
+  /// 那一截在這一排外面，由整列接（[_buildTabs]）；左邊緊貼著字時由這裡接，
+  /// 前面沒有字時由外面這一排接（[_actions]）。
+  static Widget _iconAction(IconButton button) =>
+      HitSlop.toMinSize(const Size(AppGlass.buttonSize, 0), child: button);
+
+  /// 右上那一排：左邊多出 [_iconSlop]，只有一顆圖示鈕時它的左側也點得到。
+  static Widget _actions(List<Widget> children) => HitSlop(
+    inflate: const EdgeInsets.only(left: _iconSlop),
+    child: Row(mainAxisSize: MainAxisSize.min, children: children),
+  );
+
   /// 目錄頁右上：共幾章（搜尋時寫找到幾章）與「搜尋目錄」，和書籤頁的
   /// 幾個加「匯出」同樣大小；搜尋中圖示用強調色，點了在提示框裡改字或
   /// 清空（面板窄，不另放清除鈕）。
@@ -488,17 +506,16 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     final found = searching
         ? _rows.where((index) => !widget.chapters[index].isVolume).length
         : total;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(
-          child: DragOverflowText(
-            child: _countLabel(
-              theme,
-              searching ? '$found/$total 章' : '共 $total 章',
-            ),
+    return _actions([
+      Flexible(
+        child: DragOverflowText(
+          child: _countLabel(
+            theme,
+            searching ? '$found/$total 章' : '共 $total 章',
           ),
         ),
+      ),
+      _iconAction(
         IconButton(
           tooltip: context.ui('搜尋目錄'),
           visualDensity: VisualDensity.compact,
@@ -509,8 +526,8 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
           ),
           onPressed: _openSearch,
         ),
-      ],
-    );
+      ),
+    ]);
   }
 
   /// 書籤與標註頁右上：這頁有幾個，以及「匯出」（兩頁都匯出同一個檔）。
@@ -527,19 +544,18 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
             (widget.bookmarks?.value.isNotEmpty ?? false) ||
             (widget.highlights?.value.isNotEmpty ?? false);
         if (!hasAny) return const SizedBox.shrink();
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (items.isNotEmpty) _countLabel(theme, '${items.length} 個'),
-            if (widget.onExport case final onExport?)
+        return _actions([
+          if (items.isNotEmpty) _countLabel(theme, '${items.length} 個'),
+          if (widget.onExport case final onExport?)
+            _iconAction(
               IconButton(
                 tooltip: context.ui('匯出'),
                 visualDensity: VisualDensity.compact,
                 icon: const Icon(Icons.ios_share_rounded, size: 20),
                 onPressed: () => onExport(_exportItems()),
               ),
-          ],
-        );
+            ),
+        ]);
       },
     );
   }

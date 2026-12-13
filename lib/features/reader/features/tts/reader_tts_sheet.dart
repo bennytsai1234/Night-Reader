@@ -12,6 +12,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
@@ -325,56 +326,61 @@ class _HighlightColorRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final palette = StylePalette.of(context);
+    // 只有色票寬（30）的格子左右各補到 44；格子已經比 44 高，上下不用補。
+    // 最右邊那格的右側在卡片的內距裡、這一欄外面，[HitSlop] 收不到。
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
         for (final option in ReaderHighlightColor.values)
-          Semantics(
-            button: true,
-            selected: option == settings.highlightColor,
-            label: context.ui(option.label),
-            // 色票下方的文字和這個標籤相同，排除子樹才不會念兩次；點擊動作
-            // 也跟著被排除，要在這裡補上。
-            excludeSemantics: true,
-            onTap: () => settings.setHighlightColor(option),
-            child: InkResponse(
+          HitSlop.toMinSize(
+            const Size.square(AppGlass.buttonSize),
+            child: Semantics(
+              button: true,
+              selected: option == settings.highlightColor,
+              label: context.ui(option.label),
+              // 色票下方的文字和這個標籤相同，排除子樹才不會念兩次；點擊動作
+              // 也跟著被排除，要在這裡補上。
+              excludeSemantics: true,
               onTap: () => settings.setHighlightColor(option),
-              radius: _swatchSize,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    width: _swatchSize,
-                    height: _swatchSize,
-                    decoration: BoxDecoration(
-                      color: option.resolve(palette),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: option == settings.highlightColor
-                            ? scheme.primary
-                            : scheme.outlineVariant,
-                        width: option == settings.highlightColor ? 2.5 : 1,
+              child: InkResponse(
+                onTap: () => settings.setHighlightColor(option),
+                radius: _swatchSize,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: _swatchSize,
+                      height: _swatchSize,
+                      decoration: BoxDecoration(
+                        color: option.resolve(palette),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: option == settings.highlightColor
+                              ? scheme.primary
+                              : scheme.outlineVariant,
+                          width: option == settings.highlightColor ? 2.5 : 1,
+                        ),
                       ),
+                      // 「跟隨主題」在有些風格剛好和某個固定色同色，沒選時也畫
+                      // 一個調色盤，看得出它不是單一顏色。
+                      child: option == settings.highlightColor
+                          ? Icon(
+                              Icons.check_rounded,
+                              size: 18,
+                              color: Colors.black.withValues(alpha: 0.7),
+                            )
+                          : option == ReaderHighlightColor.theme
+                          ? Icon(
+                              Icons.palette_outlined,
+                              size: 16,
+                              color: Colors.black.withValues(alpha: 0.55),
+                            )
+                          : null,
                     ),
-                    // 「跟隨主題」在有些風格剛好和某個固定色同色，沒選時也畫
-                    // 一個調色盤，看得出它不是單一顏色。
-                    child: option == settings.highlightColor
-                        ? Icon(
-                            Icons.check_rounded,
-                            size: 18,
-                            color: Colors.black.withValues(alpha: 0.7),
-                          )
-                        : option == ReaderHighlightColor.theme
-                        ? Icon(
-                            Icons.palette_outlined,
-                            size: 16,
-                            color: Colors.black.withValues(alpha: 0.55),
-                          )
-                        : null,
-                  ),
-                  const SizedBox(height: labelGap),
-                  UiText(option.label, style: labelStyle),
-                ],
+                    const SizedBox(height: labelGap),
+                    UiText(option.label, style: labelStyle),
+                  ],
+                ),
               ),
             ),
           ),

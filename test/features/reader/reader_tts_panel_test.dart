@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/playback/sleep_timer.dart';
+import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_phase.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/tap_reach.dart';
 
 class _FakeTts extends ChangeNotifier implements ReaderTtsSheetController {
   _FakeTts(this.phase);
@@ -113,5 +116,30 @@ void main() {
       await tester.pump();
       expect(tts.stopped, 1, reason: '$phase');
     }
+  });
+
+  testWidgets('高亮色票只有色票寬的格子，色票之間左右各多 7 點得到（補到 44 寬）', (tester) async {
+    final tts = _FakeTts(ReaderTtsPhase.idle);
+    addTearDown(tts.dispose);
+    await pumpPanel(tester, tts);
+    await tester.ensureVisible(find.bySemanticsLabel('灰'));
+    await tester.pump();
+
+    for (final label in ['琥珀', '藍', '綠', '粉']) {
+      final cell = find.bySemanticsLabel(label);
+      final rect = tester.getRect(cell);
+      expect(rect.width, 30, reason: label);
+      final r = reach(tester, rect, cell);
+      expect(r.left, closeTo(7, 0.5), reason: label);
+      expect(r.right, closeTo(7, 0.5), reason: label);
+    }
+    // 最右邊那格的右側在卡片的內距裡，只補得到左邊。
+    final last = find.bySemanticsLabel('灰');
+    expect(reach(tester, tester.getRect(last), last).left, closeTo(7, 0.5));
+
+    final blue = tester.getRect(find.bySemanticsLabel('藍'));
+    await tester.tapAt(blue.centerLeft - const Offset(6, 0));
+    await tester.pump();
+    expect(settings.highlightColor, ReaderHighlightColor.blue);
   });
 }

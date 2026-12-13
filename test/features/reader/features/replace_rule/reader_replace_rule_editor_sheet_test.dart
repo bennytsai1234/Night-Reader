@@ -578,4 +578,53 @@ void main() {
       expect(textOf(tester, 0), '');
     });
   });
+
+  testWidgets('打著字（鍵盤開著）慢慢往下拉，看得到的部分過一半就收起', (tester) async {
+    tester.view.physicalSize = const Size(1080, 2400);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => ReaderReplaceRuleEditorSheet.show(
+                context,
+                onSave: (_) async {},
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await settleWithFirstPreview(tester);
+
+    // 點名稱欄打字，鍵盤升起，面板墊高到鍵盤上面（墊高的那截在鍵盤後面）。
+    const keyboard = 300.0;
+    await tester.showKeyboard(find.byType(TextField).first);
+    tester.view.viewInsets = const FakeViewPadding(bottom: keyboard * 3);
+    await tester.pumpAndSettle();
+    final start = tester.getTopLeft(find.byType(BottomSheet)).dy;
+    final visible = 800 - keyboard - start;
+    expect(visible, greaterThan(200));
+
+    // 從標題慢慢往下拉：過了看得到的一半，還沒過整個面板（連鍵盤後面那截）
+    // 的一半。手指越過拖曳門檻的那一段面板不動，多拉一點補上。
+    final distance = 18 + visible / 2 + keyboard / 4;
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.text('新增規則')),
+    );
+    for (var i = 0; i < 10; i++) {
+      await gesture.moveBy(Offset(0, distance / 10));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    final moved = tester.getTopLeft(find.byType(BottomSheet)).dy - start;
+    expect(moved, greaterThan(visible / 2));
+    expect(moved, lessThan((visible + keyboard) / 2));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.text('新增規則'), findsNothing);
+  });
 }

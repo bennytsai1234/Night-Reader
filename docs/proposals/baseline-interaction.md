@@ -103,7 +103,7 @@
 
 - 選單或頁首的鈕條件不符時整個藏起來、不是灰掉（`search_page.dart:939-944`；`features/search/ai_find/ai_find_page.dart:396`；`ai_repair_settings_page.dart:248`；`reader_menu_pages.dart:132`）。其中「設定編碼只給本地 TXT」是 `docs/design/reader.md` 與 ADR 0059 互相衝突，要使用者裁定。
 - 底部提示 141 處各自呼叫、沒有共用函式；骨架有好幾份（書源列表 3 份、書列 2 份）。
-- 可點範圍不足：目錄面板的「搜尋目錄」「匯出」40（`features/reader/screen/reader_chapters_drawer.dart:499、532`）、標註色票 30（`reader_highlight_sheet.dart:224`）、換源面板提示條的文字鈕縮到字寬（`features/book_detail/widgets/change_source_sheet.dart:556`）。
+- 可點範圍不足，要動版面才補得到 44：書籍詳情目錄列的圓鈕 34、兩顆之間隔 6，各自只到 40 寬（`features/book_detail/widgets/book_info_toc_bar.dart`）；搜尋頁提示條與進度列的小字鈕（`PlainTextAction(small: true)`）28 高、結果工具列的膠囊 34 高，那一排上下留的空間不夠補（膠囊在橫向捲動列裡，上 8 下 4，`features/search/search_page.dart`）；朗讀面板高亮色票最右邊那格的右側在卡片內距裡，只有 37 寬（`features/reader/features/tts/reader_tts_sheet.dart`，要把內距移進那一欄、骨架一起改）。
 - 按下去縮小的比例有五種（預設 0.92，另有 0.9、0.95、0.96、0.97）。
 
 ## 程式偏離已拍板規格
