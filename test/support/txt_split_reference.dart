@@ -138,6 +138,8 @@ abstract final class TxtSplitReference {
         ? const <RegExpMatch>[]
         : rule.allMatches(content).toList();
     if (matches.isEmpty) {
+      // 只有空白：沒有可讀的內容，分不出章。
+      if (content.trim().isEmpty) return result;
       _appendChunks(
         result,
         content,

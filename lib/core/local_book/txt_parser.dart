@@ -473,6 +473,8 @@ class TxtParser {
         ? const <RegExpMatch>[]
         : rule.allMatches(content).toList();
     if (matches.isEmpty) {
+      // 只有空白：沒有可讀的內容，分不出章。
+      if (content.trim().isEmpty) return result;
       _appendChunks(
         result,
         content,
@@ -930,7 +932,9 @@ class _ChapterSplitter {
     _scan(last: true);
     final end = length;
     if (_title == null) {
-      _emit('正文', _cutter, end);
+      // 整份沒有章名又只有空白（空檔、只有 BOM 或換行）：沒有可讀的內容，
+      // 不切出一章空白的「正文」，呼叫端照分不出章處理。
+      if (!_blank) _emit('正文', _cutter, end);
     } else {
       _closeChapter(end);
     }
