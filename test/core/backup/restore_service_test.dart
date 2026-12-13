@@ -1163,6 +1163,85 @@ void main() {
     });
   });
 
+  group('這台存著的目錄編號和備份那台不同', () {
+    Future<void> shelve(String bookUrl, List<String> titles) async {
+      await BookDao(db).upsert(
+        Book(
+          bookUrl: bookUrl,
+          origin: 'https://here.example',
+          name: bookUrl,
+          author: '作者',
+          isInBookshelf: true,
+        ),
+      );
+      await ChapterDao(db).replaceByBook(bookUrl, [
+        for (final (i, title) in titles.indexed)
+          BookChapter(
+            url: '$bookUrl/c/$i',
+            title: title,
+            bookUrl: bookUrl,
+            index: i,
+          ),
+      ]);
+    }
+
+    Future<File> backupOf(
+      String name,
+      String bookUrl, {
+      required int chapterIndex,
+      required String title,
+    }) {
+      final book = Book(
+        bookUrl: bookUrl,
+        origin: 'https://here.example',
+        name: bookUrl,
+        author: '作者',
+        isInBookshelf: true,
+        chapterIndex: chapterIndex,
+        charOffset: 120,
+        durChapterTitle: title,
+        readerAnchorJson: jsonEncode({
+          'chapterIndex': chapterIndex,
+          'charOffset': 120,
+        }),
+      );
+      return writeZip(name, {
+        'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+        'bookshelf.json': jsonEncode([book.toJson()]),
+      });
+    }
+
+    test('進度照章名對到這台目錄裡的同一章，章內位置不變', () async {
+      const url = 'https://here.example/b/shifted';
+      // 這台的目錄前面多一章「序章」，備份那台的第 2 章是這台的第 3 章。
+      await shelve(url, ['序章', '第1章', '第2章', '第3章']);
+
+      await RestoreService().restoreFromZip(
+        await backupOf('shifted.zip', url, chapterIndex: 2, title: '第3章'),
+      );
+
+      final book = (await BookDao(db).getByUrl(url))!;
+      expect(book.chapterIndex, 3);
+      expect(book.durChapterTitle, '第3章');
+      expect(book.charOffset, 120);
+      expect(book.readerAnchorJson, isNull);
+    });
+
+    test('章名對不到時序號照備份的', () async {
+      const url = 'https://here.example/b/unknown';
+      await shelve(url, ['序章', '第1章', '第2章']);
+
+      await RestoreService().restoreFromZip(
+        await backupOf('unknown.zip', url, chapterIndex: 5, title: '第9章'),
+      );
+
+      final book = (await BookDao(db).getByUrl(url))!;
+      expect(book.chapterIndex, 5);
+      expect(book.durChapterTitle, '第9章');
+      expect(book.charOffset, 120);
+    });
+  });
+
   group('設定也還原：不勾時設定保留這台的，資料照樣還原', () {
     /// 另一台手機的備份：設定與各種資料都有。[tag] 讓每個測試的資料各自
     /// 分得開（整個檔共用一個資料庫）。
