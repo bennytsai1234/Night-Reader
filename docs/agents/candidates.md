@@ -4,6 +4,7 @@
 
 ## App 畫得出來的畫面
 
+- 候選一律拍真的 App 頁面，情境裡用 DAO 或偏好設定塞真實資料；不另畫只有標題與幾張卡的簡化原型。
 - 原型寫在 `test/_screens/`（git 忽略），選定後移到資源回收筒。這個資料夾在本機 `flutter analyze` 看得到，留著的話未用到的類別會讓推送前的檢查出警告。
 - 要畫在真畫面上（例如浮在書架上的元件）：先用 `test/screens/app_screens_test.dart` 拍真畫面（`SHOT_ONLY=s01`，淺色、深色各跑一次），再在原型測試裡把那張 PNG 當底圖（`runAsync` 裡 `instantiateImageCodec`、`RawImage`），只把候選元件疊上去。
 - 候選照 App 的預設畫，使用者平常看到的就是這樣：淺色牛皮、深色素色加純黑、玻璃實色（預設值在 `ThemeSettingsProvider`）。拍整個 App 時，截圖環境的玻璃是霧面，偏好設定蓋上 `PreferKey.glassStrength: 'solid'`；只畫元件的原型自己建主題，淺色 `buildAppTheme(AppStyle.kraft, Brightness.light, glassStrength: GlassStrength.solid)`，深色 `buildAppTheme(AppStyle.plain, Brightness.dark, pureBlack: true, glassStrength: GlassStrength.solid)`。
