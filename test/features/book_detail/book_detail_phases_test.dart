@@ -93,12 +93,15 @@ class _Updates extends BookUpdateService {
 }
 
 /// 換源到 [_newOrigin]：照換源服務寫進資料庫的結果，換源事件也照發；
-/// [gate] 給了就等它才寫。
+/// [gate] 給了就等它才準備，[commitGate] 給了就等它才寫（[committing] 是
+/// 正在等）。
 class _Switch implements SourceSwitchService {
   _Switch(this.db);
 
   final AppDatabase db;
   Completer<void>? gate;
+  Completer<void>? commitGate;
+  bool committing = false;
 
   @override
   Future<PreparedSourceSwitch> prepareSwitch(
@@ -132,6 +135,9 @@ class _Switch implements SourceSwitchService {
     dynamic chapterDao,
     dynamic refresh,
   }) async {
+    committing = true;
+    await commitGate?.future;
+    committing = false;
     await db.bookDao.deleteByUrl(oldBook.bookUrl);
     await db.bookDao.upsert(prepared.migratedBook);
     await db.chapterDao.insertChapters(prepared.chapters);
@@ -536,6 +542,62 @@ void main() {
       expect(provider.totalChapterCount, 4);
       expect(row(provider), (null, false));
     });
+  });
+
+  // 加入書架時目錄還沒有，向舊書源抓；抓的途中換了源。舊書源的目錄晚回來
+  // 時不算：不蓋掉換好的目錄，也不寫進已經刪掉的舊書。
+  test('a TOC for the old source that comes back after switching source is '
+      'dropped', () async {
+    await storeSource();
+    service.toc = _Toc.fails;
+    final provider = await open(switcher: _Switch(db));
+    expect(provider.totalChapterCount, 0);
+
+    service
+      ..toc = _Toc.ok
+      ..tocGate = Completer<void>();
+    final adding = provider.setInBookshelf(true);
+    await until(() => service.chapterListCalls == 2);
+
+    final switched = await provider.changeSource(
+      SearchBook(bookUrl: _newUrl, origin: _newOrigin, name: '測試書'),
+    );
+    expect(switched.success, isTrue);
+
+    service.tocGate!.complete();
+    expect((await adding).success, isTrue);
+
+    expect(provider.book.bookUrl, _newUrl);
+    expect(provider.totalChapterCount, 5);
+    expect(provider.allChapters.first.bookUrl, _newUrl);
+    expect(await db.chapterDao.getByBook(_bookUrl), isEmpty);
+    expect(await db.bookDao.getByUrl(_bookUrl), isNull);
+    expect((await db.bookDao.getByUrl(_newUrl))?.isInBookshelf, isTrue);
+  });
+
+  // 換源正在寫時按了加入書架：等換源寫完，加入的是換好的那本；換源是照
+  // 按下之前還不在書架上的書準備的，也要記上在書架上。
+  test('adding to the shelf while a switch is being written adds the '
+      'switched book', () async {
+    await storeSource();
+    final switcher = _Switch(db)..commitGate = Completer<void>();
+    final provider = await open(switcher: switcher);
+
+    final switching = provider.changeSource(
+      SearchBook(bookUrl: _newUrl, origin: _newOrigin, name: '測試書'),
+    );
+    await until(() => switcher.committing);
+    final adding = provider.setInBookshelf(true);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    switcher.commitGate!.complete();
+    expect((await switching).success, isTrue);
+    expect((await adding).message, '已加入書架');
+
+    expect(provider.book.bookUrl, _newUrl);
+    expect(provider.isInBookshelf, isTrue);
+    expect(await db.bookDao.getByUrl(_bookUrl), isNull);
+    expect((await db.bookDao.getByUrl(_newUrl))?.isInBookshelf, isTrue);
   });
 
   group('從書源編輯或除錯頁回來', () {

@@ -239,6 +239,15 @@ class BookDetailProvider extends ChangeNotifier {
   BookDetailCacheStatus _cacheStatus = BookDetailCacheStatus.empty;
   final Set<BookDetailAction> _running = {};
 
+  /// 這頁換了一本書（換源，這頁自己換的或從閱讀器回來時發現的）就加一。
+  /// 等網路或資料庫的結果是照換之前那本抓的：回來時這個數字變了就不算，
+  /// 不蓋掉換好的目錄、不把舊書的章節寫進已經刪掉的書。
+  int _bookEpoch = 0;
+
+  /// 換源正在寫進資料庫（[_changeSource]）時，寫完（成不成都算）才完成。
+  /// 加入書架抓目錄回來時換源還在寫，等它寫完再照換好的書存。
+  Future<void>? _switchCommitting;
+
   Book get book => _book;
 
   /// 這一輪載入中的骨架照哪本書排（docs/design/screens.md「書籍詳情」：照
@@ -421,8 +430,10 @@ class BookDetailProvider extends ChangeNotifier {
     if (_disposed || !hasReadyWorld) return;
     final switchedUrl = _switchedBookUrl;
     _switchedBookUrl = null;
+    final epoch = _bookEpoch;
     final stored = await _bookDao.getByUrl(switchedUrl ?? _book.bookUrl);
-    if (_disposed) return;
+    // 讀的途中這頁自己換了源：照換好的，不拿讀到的舊書蓋回去。
+    if (_disposed || epoch != _bookEpoch) return;
     if (stored == null) {
       _book.isInBookshelf = false;
       notifyListeners();
@@ -430,14 +441,16 @@ class BookDetailProvider extends ChangeNotifier {
     }
     final switched =
         stored.bookUrl != _book.bookUrl || stored.origin != _book.origin;
+    // 換了書源：上一個書源抓的結果不算了，還在等的也是。
+    if (switched) _bookEpoch++;
+    final current = _bookEpoch;
     _book = stored;
     if (switched) {
-      // 換了書源：上一個書源抓的結果不算了。
       _fetchIssue = _FetchIssue.none;
       await _loadSource();
     }
     final chapters = await _chapterDao.getByBook(_book.bookUrl);
-    if (_disposed) return;
+    if (_disposed || current != _bookEpoch) return;
     // 章節沒變（只是進度往前）就不換目錄：整份目錄沿用手上的，畫面只換
     // 目前這章的標記。
     if ((chapters.isNotEmpty || switched) &&
@@ -519,8 +532,10 @@ class BookDetailProvider extends ChangeNotifier {
   Future<void> reloadSource() async {
     if (_disposed) return;
     // 編輯頁可能改了書源網址：資料庫裡的書已經改記新網址，照它找書源。
+    final epoch = _bookEpoch;
     final stored = await _bookDao.getByUrl(_book.bookUrl);
-    if (_disposed) return;
+    // 讀的途中換了源：讀到的是舊的那本，換好的書源不拿它蓋。
+    if (_disposed || epoch != _bookEpoch) return;
     if (stored != null) {
       // 書本資料夾跟著搬了，存好的封面路徑一起換。
       _book
@@ -532,7 +547,7 @@ class BookDetailProvider extends ChangeNotifier {
     final previousSource = _currentSource?.bookSourceUrl;
     // 只重讀書源，書籍資訊與目錄沒有重抓：抓書源的結果照舊。
     await _loadSource();
-    if (_disposed) return;
+    if (_disposed || epoch != _bookEpoch) return;
     final source = _currentSource;
     // 換了網址：顯示新書源的名字，已下載的正文與檔案照新網址算。
     final moved = source != null && source.bookSourceUrl != previousSource;
@@ -551,8 +566,12 @@ class BookDetailProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 讀這本書的書源；讀的途中換了源（[_bookEpoch]）就不拿讀到的舊書源蓋掉
+  /// 換好的。
   Future<void> _loadSource() async {
-    _currentSource = await _sourceDao.getByUrl(_book.origin);
+    final epoch = _bookEpoch;
+    final source = await _sourceDao.getByUrl(_book.origin);
+    if (epoch == _bookEpoch) _currentSource = source;
   }
 
   Future<void> _loadBookInfo() async {
@@ -586,18 +605,28 @@ class BookDetailProvider extends ChangeNotifier {
     }
   }
 
+  /// 讀這本書存著的目錄，沒有就向書源抓。等的途中換了源（[_bookEpoch]）
+  /// 就不要這次的結果：換源已經換上新書源的目錄，舊書的網址也刪掉了。
   Future<void> _loadChapters() async {
-    _allChapters = await _chapterDao.getByBook(_book.bookUrl);
+    final epoch = _bookEpoch;
+    final book = _book;
+    final stored = await _chapterDao.getByBook(book.bookUrl);
+    if (epoch != _bookEpoch) return;
+    _allChapters = stored;
 
-    if (_allChapters.isEmpty && _currentSource != null) {
-      if (!_currentSource!.isReadingEnabledByRuntime) {
+    final source = _currentSource;
+    if (_allChapters.isEmpty && source != null) {
+      if (!source.isReadingEnabledByRuntime) {
         _applyFilter();
         return;
       }
       try {
-        _allChapters = await _service.getChapterList(_currentSource!, _book);
-        await _chapterDao.insertChapters(_allChapters);
+        final fetched = await _service.getChapterList(source, book);
+        if (epoch != _bookEpoch) return;
+        _allChapters = fetched;
+        await _chapterDao.insertChapters(fetched);
       } catch (e) {
+        if (epoch != _bookEpoch) return;
         final needsLogin =
             e is LoginCheckException || LoginCheckException.describes('$e');
         _fetchIssue = needsLogin
@@ -897,13 +926,26 @@ class BookDetailProvider extends ChangeNotifier {
         targetChapterTitle: oldBook.durChapterTitle,
         toc: toc,
       );
-      await _sourceSwitchService.commitSwitch(
-        oldBook,
-        prepared,
-        bookDao: _bookDao,
-        chapterDao: _chapterDao,
-      );
+      // 還在等的目錄、快取狀態照的是舊的這本，回來就不算；寫換源要先等舊
+      // 書源的下載收尾，這段時間才開始等的也照舊的這本，換好再加一次。
+      _bookEpoch++;
+      final committed = Completer<void>();
+      _switchCommitting = committed.future;
+      try {
+        await _sourceSwitchService.commitSwitch(
+          oldBook,
+          prepared,
+          bookDao: _bookDao,
+          chapterDao: _chapterDao,
+        );
+      } finally {
+        committed.complete();
+        if (identical(_switchCommitting, committed.future)) {
+          _switchCommitting = null;
+        }
+      }
 
+      _bookEpoch++;
       _book = prepared.migratedBook;
       _currentSource = prepared.source;
       _allChapters = prepared.chapters;
@@ -952,12 +994,18 @@ class BookDetailProvider extends ChangeNotifier {
     notifyListeners();
 
     if (value) {
-      if (_book.syncTime == 0) {
-        _book.syncTime = DateTime.now().millisecondsSinceEpoch;
-      }
       try {
         if (_allChapters.isEmpty) {
           await _loadChapters();
+        }
+        // 換源正在寫（例如抓目錄的途中換了源）：等它寫完，下面存的是換好
+        // 的那本，不把已經刪掉的舊的那本寫回書架。
+        if (_switchCommitting case final committing?) await committing;
+        // 換好的那本可能是按下之前就照還不在書架上的書準備的：存之前照這次
+        // 的要求記上。
+        _book.isInBookshelf = true;
+        if (_book.syncTime == 0) {
+          _book.syncTime = DateTime.now().millisecondsSinceEpoch;
         }
         _book.fillChapterTitle(_allChapters);
         await _bookDao.saveJoinedShelf(_book);
@@ -1175,9 +1223,11 @@ class BookDetailProvider extends ChangeNotifier {
 
       // 和書架的檢查共用：書架正在查這本時接上同一次。寫回由共用的檢查
       // 負責，這裡從資料庫重新讀出來顯示。
+      final epoch = _bookEpoch;
       final result = await _updates.check(_book.copyWith());
       final saved = await _bookDao.getByUrl(_book.bookUrl);
-      if (saved != null) _book = saved;
+      // 查的途中換了源：讀到的可能是舊的那本，不拿它蓋掉換好的書。
+      if (saved != null && epoch == _bookEpoch) _book = saved;
       if (result.failed) throw result.error!;
       final chapters = await _chapterDao.getByBook(_book.bookUrl);
       if (!_sameChapterList(_allChapters, chapters)) _allChapters = chapters;
@@ -1269,6 +1319,7 @@ class BookDetailProvider extends ChangeNotifier {
   }
 
   Future<void> _refreshCacheStatus({bool notify = true}) async {
+    final epoch = _bookEpoch;
     final chapterContentDao = _chapterContentDao;
     final entries = chapterContentDao == null
         ? const <ReaderChapterContentEntry>[]
@@ -1306,6 +1357,8 @@ class BookDetailProvider extends ChangeNotifier {
       storedUrls.addAll(await _downloadedAudioUrls());
       contentBytes += await BookChapterFiles.sizeOf(_book);
     }
+    // 算的途中換了源：算的是舊的那本，換源自己會再算一次。
+    if (epoch != _bookEpoch) return;
     _cacheStatus = BookDetailCacheStatus(
       storedChapterCount: storedUrls.length,
       totalChapterCount: readableUrls.length,
