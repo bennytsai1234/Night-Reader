@@ -140,7 +140,13 @@ class ProgressSync extends SyncKind {
         if (!await isAheadOn(book, record)) continue;
         // 還沒重新分章的 TXT 這次不套、不記成同步過，留給開書時那一次。
         if (!await _currentChapters(book)) continue;
-        applied[key] = await applyTo(book, record);
+        // 比對與讀目錄的這段時間剛被打開的，同樣留給閱讀器：寫入前再看一次。
+        final written = await _applyTo(
+          book,
+          record,
+          unless: () => _isOpen(key) || _isOpen(nameKeyOf(book)),
+        );
+        if (written != null) applied[key] = written;
       }
     }
     // 書卡的進度線與書架的順序跟著換。
@@ -260,13 +266,23 @@ class ProgressSync extends SyncKind {
 
   /// 把 [remote] 套用到 [book]，傳回套用後這台的紀錄（章節序號照這台的
   /// 目錄對過）。
-  Future<SyncRecord> applyTo(Book book, SyncRecord remote) async {
+  Future<SyncRecord> applyTo(Book book, SyncRecord remote) async =>
+      (await _applyTo(book, remote))!;
+
+  /// [applyTo]；[unless] 在寫進資料庫之前才問（中間沒有 await），成立就不
+  /// 寫、傳回 null：背景同步讀目錄的途中書被打開了，不在閱讀器底下改位置。
+  Future<SyncRecord?> _applyTo(
+    Book book,
+    SyncRecord remote, {
+    bool Function()? unless,
+  }) async {
     final position = SyncedProgress.fromRecord(remote);
     final titles = await chapterDao.titlesByBook(book.bookUrl);
     final ids = await chapterIdsOf(book, chapterDao);
     final reversed = book.getReverseToc();
     final index = position.chapterIndexIn(titles, ids: ids, reversed: reversed);
     final title = titles.isEmpty ? position.chapterTitle : titles[index];
+    if (unless != null && unless()) return null;
     await bookDao.applySyncedProgress(
       book.bookUrl,
       chapterIndex: index,
