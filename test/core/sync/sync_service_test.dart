@@ -820,6 +820,28 @@ void main() {
     expect((await b.book('b-src')).chapterIndex, 2);
   });
 
+  test('reading on to the chapter of the same name in the next volume, at '
+      'the same place in it, lands on the other phone', () async {
+    // 兩卷各有一個「第一章」。
+    const volumes = ['第一卷', '第一章', '第二卷', '第一章'];
+    await a.addBook('a-src', toc: volumes, chapterIndex: 1, time: 100);
+    await b.addBook('b-src', toc: volumes, chapterIndex: 1, time: 100);
+    await a.sync.syncAll();
+    await b.sync.syncAll();
+
+    // A 從第一卷的第一章讀到第二卷的第一章，停在章首：章名與字的位置都沒變。
+    expect(await a.books.updateProgress('a-src', 3, '第一章', 0), isNotNull);
+    await a.sync.syncAll();
+    await b.sync.syncAll();
+
+    expect((await b.book('b-src')).chapterIndex, 3);
+    final writes = store.writes;
+    await a.sync.syncAll();
+    await b.sync.syncAll();
+    expect(store.writes, writes);
+    expect((await a.book('a-src')).chapterIndex, 3);
+  });
+
   test('opening a book that never synced does not beat newer progress from '
       'the other phone', () async {
     await a.addBook('a-src', toc: toc, chapterIndex: 3, time: 200);
@@ -1670,6 +1692,39 @@ void main() {
       await b.sync.syncAll();
 
       expect(b.discarded, ['a-src']);
+    });
+
+    test('a book taken off and added back after the other phone removed it '
+        'stays, and goes up', () async {
+      await a.addBook('a-src', toc: toc, time: 200);
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+      expect(await b.books.getByUrl('a-src'), isNotNull);
+      await a.books.deleteByUrl('a-src');
+      await a.sync.syncAll();
+      final removed = SyncDocument.decode(store.files['bookshelf.json']!.$1)
+          .records['夜航\t某人']!;
+      expect(removed.deleted, isTrue);
+
+      // B 還沒同步，自己把這本移出書架又加回來：內容和上次同步時一樣，
+      // 只有加入書架的時間比 A 移出的時間晚。
+      await b.books.deleteByUrl('a-src');
+      await b.addBook(
+        'a-src',
+        toc: toc,
+        time: 50,
+        addedTime: removed.time + 1000,
+      );
+      await b.sync.syncAll();
+      await a.sync.syncAll();
+
+      expect(b.discarded, isEmpty);
+      expect((await b.book('a-src')).isInBookshelf, isTrue);
+      final cloud = SyncDocument.decode(store.files['bookshelf.json']!.$1)
+          .records['夜航\t某人']!;
+      expect(cloud.deleted, isFalse);
+      expect(cloud.time, removed.time + 1000);
+      expect(await a.books.getByUrl('a-src'), isNotNull);
     });
 
     test('a book removed from one shelf leaves the other shelf too', () async {
@@ -2915,6 +2970,34 @@ void main() {
       expect(failing.files['first.json'], isNotNull);
       expect(service.status.value.error, isNull);
       expect(service.status.value.lastSyncAt, syncedAt);
+    });
+
+    test('a daily sync that succeeds does not clear why the full sync '
+        'failed', () async {
+      failing.failing['first.json'] = const SyncStoreException.file('單一檔案拒絕存取');
+      await service.syncAll();
+
+      service.syncProgress();
+      await _settled(service);
+
+      expect(service.status.value.error, '單一檔案拒絕存取');
+    });
+
+    test('a kind that failed before the full sync was cancelled is still '
+        'reported', () async {
+      failing.beforeNextRead = (name) {
+        if (name != 'first.json') return null;
+        // 讀第一種時使用者按了取消，這一種接著被拒絕。
+        service.cancelSync();
+        return Future<void>.error(const SyncStoreException.file('單一檔案拒絕存取'));
+      };
+
+      final result = await service.syncAll();
+
+      expect(result, isA<FullSyncStopped>());
+      expect((result as FullSyncStopped).failure, '單一檔案拒絕存取');
+      expect(service.status.value.error, '單一檔案拒絕存取');
+      expect(failing.files['second.json'], isNull, reason: '下一種不再跑');
     });
 
     test('the first error is the one reported', () async {

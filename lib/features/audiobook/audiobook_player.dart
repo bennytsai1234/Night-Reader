@@ -1201,7 +1201,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 要不到音訊焦點（通話中、別的 App 正在出聲）不播，留在暫停並說一聲。
   Future<void> _startPlaying(AudioEngine engine) async {
     final generation = _generation;
-    await _playback.start();
+    // 系統一直不建好工作階段時最多等一下就播，只少了系統播放資訊。
+    await _playback.ready();
     // 等系統播放控制的這段時間按了暫停、換了集或停了：不出聲。
     bool ready() =>
         _wantPlay &&

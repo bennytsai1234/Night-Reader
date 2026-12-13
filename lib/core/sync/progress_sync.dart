@@ -79,14 +79,42 @@ class ProgressSync extends SyncKind {
   @override
   Future<Map<String, SyncRecord>> local() async => {
     for (final entry in (await shelfBooks()).entries)
-      entry.key: recordOf(
-        entry.value,
-        chapterId: chapterIdOf(
-          entry.value,
-          await chapterIdsOf(entry.value, chapterDao) ?? const [],
-        ),
-      ),
+      entry.key: await recordOn(entry.value, chapterDao),
   };
+
+  /// [recordOf] 的這台版本：讀這本書的目錄，補上本地漫畫那一話的章指紋與
+  /// 章名是否重複（[markRepeatedTitle]）。
+  static Future<SyncRecord> recordOn(Book book, ChapterDao chapterDao) async {
+    final ids = await chapterIdsOf(book, chapterDao) ?? const <String>[];
+    return markRepeatedTitle(
+      recordOf(book, chapterId: chapterIdOf(book, ids)),
+      book.bookUrl,
+      chapterDao,
+    );
+  }
+
+  /// 讀到的章名在這本書（[bookUrl]）的目錄裡不只一章時，[record] 記下
+  /// `titleRepeats`：同名的章（兩卷各有「第一章」、好幾個「番外」）只看章名
+  /// 認不出是哪一章，[fingerprintOf] 要連章節序號一起看。章名不重複的照舊，
+  /// 和舊版送的一樣。
+  static Future<SyncRecord> markRepeatedTitle(
+    SyncRecord record,
+    String bookUrl,
+    ChapterDao chapterDao,
+  ) async {
+    final title = record.data['chapterTitle'];
+    if (record.deleted ||
+        record.data['titleRepeats'] == true ||
+        title is! String ||
+        title.trim().isEmpty ||
+        !await chapterDao.titleRepeats(bookUrl, title)) {
+      return record;
+    }
+    return SyncRecord(
+      time: record.time,
+      data: {...record.data, 'titleRepeats': true},
+    );
+  }
 
   /// 本地漫畫讀到的那一話的章指紋：兩台的章名、排序可以不同，同一話的
   /// 指紋一樣（ADR 0052）。[ids] 是這本的 [chapterIdsOf]；其他書是 null。
@@ -171,8 +199,11 @@ class ProgressSync extends SyncKind {
 
   /// 進度的內容是「哪一章（章名）的第幾個字」。章節序號只是這台目錄裡的
   /// 座標：書源在前面插一章、序號跟著變，讀到的地方沒變，不算改過；沒有
-  /// 章名時才看序號。目錄反轉了的也算進去：同名的章（好幾個「番外」）要靠
-  /// 方向和序號分，切了反轉目錄一定送出（ADR 0085）；沒反轉的和舊版的一樣。
+  /// 章名、或章名在目錄裡不只一章（`titleRepeats`，[markRepeatedTitle]）時
+  /// 才看序號：從第一卷的「第一章」讀到第二卷的「第一章」，章名和字的位置
+  /// 都沒變，只有序號看得出移動了（和 `BookDao.updateProgress` 算不算移動
+  /// 一致）。目錄反轉了的也算進去：同名的章（好幾個「番外」）要靠方向和序號
+  /// 分，切了反轉目錄一定送出（ADR 0085）；沒反轉的和舊版的一樣。
   static String fingerprintOf(SyncRecord record) {
     if (record.deleted) return record.fingerprint;
     // 本地漫畫照章指紋：兩台的章名可以不同。
@@ -185,9 +216,10 @@ class ProgressSync extends SyncKind {
     }
     final title = record.data['chapterTitle'];
     final hasTitle = title is String && title.trim().isNotEmpty;
+    final repeats = record.data['titleRepeats'] == true;
     return SyncRecord.fingerprintOf({
       if (hasTitle) 'chapterTitle': title.trim(),
-      if (!hasTitle) 'chapterIndex': record.data['chapterIndex'],
+      if (!hasTitle || repeats) 'chapterIndex': record.data['chapterIndex'],
       if (record.data['tocReversed'] == true) 'tocReversed': true,
       'charOffset': record.data['charOffset'],
     });
@@ -282,6 +314,9 @@ class ProgressSync extends SyncKind {
     final reversed = book.getReverseToc();
     final index = position.chapterIndexIn(titles, ids: ids, reversed: reversed);
     final title = titles.isEmpty ? position.chapterTitle : titles[index];
+    final repeats =
+        title.trim().isNotEmpty &&
+        titles.where((each) => each == title).length > 1;
     if (unless != null && unless()) return null;
     await bookDao.applySyncedProgress(
       book.bookUrl,
@@ -298,6 +333,7 @@ class ProgressSync extends SyncKind {
         'chapterTitle': title,
         if (ids != null && ids.isNotEmpty) 'chapterId': ids[index],
         'tocReversed': reversed,
+        if (repeats) 'titleRepeats': true,
       },
     );
   }

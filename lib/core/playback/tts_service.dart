@@ -42,7 +42,8 @@ class TTSService extends ChangeNotifier {
   bool _initAttempted = false;
 
   /// 上次初始化逾時或失敗了，開不起來：下次念直接回報「沒有可用的朗讀引擎」，
-  /// 不再等一次。使用者換引擎或再開一次時清掉（[init]）。
+  /// 不再等一次。使用者換引擎或再開一次時清掉（[init]）；逾時的那次之後
+  /// 才開好也清掉。
   bool _engineUnavailable = false;
 
   /// 現在送去引擎的那一句的序號；念完的通知帶著它，閱讀器只認自己這一句的。
@@ -254,27 +255,41 @@ class TTSService extends ChangeNotifier {
     _engineUnavailable = false;
     await _loadSavedSpeechParams();
     notifyListeners();
+    Future<void>? setup;
     try {
       // 媒體工作階段和朗讀引擎各開各的：系統一直不回應工作階段時，朗讀照樣
       // 能念（工作階段開好時會補上播放資訊）。
       unawaited(SystemPlayback.instance.start());
-      await _initTts().timeout(_engineReplyWait);
-      _isInitialized = true;
-      // 引擎、音色清單與保存的選擇都載好了：設定頁跟著更新。
-      notifyListeners();
+      setup = _initTts();
+      await setup.timeout(_engineReplyWait);
+      _markInitialized();
     } catch (e, stackTrace) {
       // Android 沒有可用 TTS engine 或 platform channel 異常時，
       // 朗讀功能降級，但書架與閱讀器仍可正常啟動。記住開不起來，
       // 下次按朗讀不再等一次逾時。
-      _engineUnavailable = true;
+      if (!_isInitialized) _engineUnavailable = true;
       AppLog.e(
         'TTSService initialization failed; TTS is unavailable: $e',
         error: e,
         stackTrace: stackTrace,
       );
+      // 只是等太久：外掛把呼叫排著等系統的朗讀服務（開機後第一次、引擎剛
+      // 更新時常要十幾秒），之後連上了照樣開好。那時就算開好，不讓這次開
+      // App 每按一次朗讀都說沒有引擎。
+      if (e is TimeoutException && setup != null) {
+        unawaited(setup.then((_) => _markInitialized(), onError: (_) {}));
+      }
     } finally {
       _initializationFuture = null;
     }
+  }
+
+  /// 引擎、音色清單與保存的選擇都載好了：之後念不用再等，設定頁跟著更新。
+  void _markInitialized() {
+    if (_isInitialized) return;
+    _isInitialized = true;
+    _engineUnavailable = false;
+    notifyListeners();
   }
 
   /// iOS 的音訊類別不在這裡設：要焦點時由 `audio_session` 設成和有聲書
@@ -348,7 +363,9 @@ class TTSService extends ChangeNotifier {
         if (!_notificationPermissionChecked) {
           _notificationPermissionChecked = true;
           await _permissionService.requestNotification();
-          await SystemPlayback.instance.start();
+          // 系統一直不建好工作階段時最多等一下就念：少的只是系統播放資訊，
+          // 建好時才交給系統（[SystemPlayback.show] 記著最後一次）。
+          await SystemPlayback.instance.ready();
         }
         // 每次開始念先要音訊焦點，要不到不念（同 Legado）：別的 App 的聲音
         // 停下或壓低，來電與拔耳機時才收得到消息。

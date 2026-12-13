@@ -137,6 +137,17 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
   Future<List<String>> urlsByBook(String bookUrl) =>
       _orderedColumn(bookUrl, chapters.url);
 
+  /// 這本書的目錄裡不只一章叫 [title]（分卷各有「第一章」、好幾個「番外」）：
+  /// 只看章名認不出是哪一章，閱讀進度要連章節序號一起看。
+  Future<bool> titleRepeats(String bookUrl, String title) async {
+    final count = chapters.url.count();
+    final query = selectOnly(chapters)
+      ..addColumns([count])
+      ..where(chapters.bookUrl.equals(bookUrl) & chapters.title.equals(title));
+    final row = await query.getSingle();
+    return (row.read(count) ?? 0) > 1;
+  }
+
   /// 和完整目錄相同的順序，讓章名和本地漫畫每一話的識別對得上。
   Future<List<String>> _orderedColumn(
     String bookUrl,

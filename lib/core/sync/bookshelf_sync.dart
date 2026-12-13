@@ -131,9 +131,10 @@ class BookshelfSync extends SyncKind {
     });
   }
 
-  /// 從沒同步過這一筆、雲端那筆是刪除紀錄時，比書上「加進書架的時間」
-  /// （[Book.syncTime]）和雲端刪掉的時間：之後才加的是這台才有的，送上去；
-  /// 先加的照雲端刪掉（同「同步本地書」，ADR 0039）。
+  /// 從沒同步過這一筆（或上次同步之後才加回書架，[reconcile]）、雲端那筆是
+  /// 刪除紀錄時，比書上「加進書架的時間」（[Book.syncTime]）和雲端刪掉的
+  /// 時間：之後才加的是這台才有的，送上去；先加的照雲端刪掉（同「同步本地
+  /// 書」，ADR 0039）。
   @override
   SyncAddedTime get addedTimeOf => _addedTimeOf;
 
@@ -210,6 +211,22 @@ class BookshelfSync extends SyncKind {
       if (sentLocalBook ||
           (cloud != null && _isLocalRecord(cloud)) ||
           _heldUnderAnotherKey(key, cloud, local)) {
+        base.remove(key);
+      }
+    }
+    // 上次同步之後移出書架又加回來的：加入書架的時間比上次同步那筆的時間
+    // 晚，內容卻可能和上次一樣，照常比會當成沒改過；雲端那筆是別台在這之前
+    // 送的刪除紀錄時，加回來的書（連同下載好的正文）會被刪掉。這種照從沒
+    // 同步過這一筆合併，比加入的時間和刪掉的時間（[addedTimeOf]）：之後才
+    // 加的送上去，先加的照雲端刪。雲端那筆還在的照舊比內容。
+    for (final MapEntry(:key, value: record) in local.entries) {
+      final last = base[key];
+      final added = _addedTimeOf(record);
+      if (last != null &&
+          remote[key]?.deleted == true &&
+          added != null &&
+          added > last.time &&
+          _fingerprintOf(record) == last.local) {
         base.remove(key);
       }
     }

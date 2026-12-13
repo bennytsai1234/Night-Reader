@@ -5,7 +5,9 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
 
 import 'legacy_download_tasks_table.dart';
 
@@ -66,6 +68,38 @@ void main() {
     final moved = await dao.updateProgress('u', 2, '第一章', 40);
     expect(moved, isNotNull);
     expect((await dao.getByUrl('u'))!.progressTime, moved);
+  });
+
+  test('moving to another chapter of the same name, or between untitled '
+      'chapters, moves the progress time', () async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final dao = BookDao(db);
+    // 兩卷各有一個「第一章」，還有兩章沒有章名。
+    const toc = ['第一卷', '第一章', '第二卷', '第一章', '', ''];
+    await ChapterDao(db).insertChapters([
+      for (final (i, title) in toc.indexed)
+        BookChapter(url: 'u/$i', title: title, bookUrl: 'u', index: i),
+    ]);
+    await dao.upsert(
+      Book(
+        bookUrl: 'u',
+        name: '夜航',
+        chapterIndex: 1,
+        durChapterTitle: '第一章',
+        progressTime: 100,
+      ),
+    );
+
+    // 從第一卷的第一章讀到第二卷的第一章，都停在章首。
+    final volumeTwo = await dao.updateProgress('u', 3, '第一章', 0);
+    expect(volumeTwo, isNotNull);
+    expect((await dao.getByUrl('u'))!.progressTime, volumeTwo);
+
+    await dao.updateProgress('u', 4, '', 0);
+    final untitled = await dao.updateProgress('u', 5, '', 0);
+    expect(untitled, isNotNull);
+    expect((await dao.getByUrl('u'))!.progressTime, untitled);
   });
 
   group('progress time only moves forward', () {
