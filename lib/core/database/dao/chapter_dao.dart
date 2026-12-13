@@ -143,9 +143,7 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
     final count = chapters.url.count();
     final query = selectOnly(chapters)
       ..addColumns([count])
-      ..where(
-        chapters.bookUrl.equals(bookUrl) & chapters.title.equals(title),
-      );
+      ..where(chapters.bookUrl.equals(bookUrl) & chapters.title.equals(title));
     final row = await query.getSingle();
     return (row.read(count) ?? 0) > 1;
   }
