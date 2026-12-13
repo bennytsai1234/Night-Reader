@@ -820,6 +820,28 @@ void main() {
     expect((await b.book('b-src')).chapterIndex, 2);
   });
 
+  test('reading on to the chapter of the same name in the next volume, at '
+      'the same place in it, lands on the other phone', () async {
+    // 兩卷各有一個「第一章」。
+    const volumes = ['第一卷', '第一章', '第二卷', '第一章'];
+    await a.addBook('a-src', toc: volumes, chapterIndex: 1, time: 100);
+    await b.addBook('b-src', toc: volumes, chapterIndex: 1, time: 100);
+    await a.sync.syncAll();
+    await b.sync.syncAll();
+
+    // A 從第一卷的第一章讀到第二卷的第一章，停在章首：章名與字的位置都沒變。
+    expect(await a.books.updateProgress('a-src', 3, '第一章', 0), isNotNull);
+    await a.sync.syncAll();
+    await b.sync.syncAll();
+
+    expect((await b.book('b-src')).chapterIndex, 3);
+    final writes = store.writes;
+    await a.sync.syncAll();
+    await b.sync.syncAll();
+    expect(store.writes, writes);
+    expect((await a.book('a-src')).chapterIndex, 3);
+  });
+
   test('opening a book that never synced does not beat newer progress from '
       'the other phone', () async {
     await a.addBook('a-src', toc: toc, chapterIndex: 3, time: 200);

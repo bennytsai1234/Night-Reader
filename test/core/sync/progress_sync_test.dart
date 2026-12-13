@@ -60,6 +60,30 @@ void main() {
     );
   });
 
+  test('the chapter number counts only for a title that appears more than '
+      'once in the TOC', () async {
+    const toc = ['第一卷', '第一章', '第二卷', '第一章', '尾聲'];
+    await chapterDao.insertChapters([
+      for (final (i, title) in toc.indexed)
+        BookChapter(url: 'c$i', title: title, bookUrl: 'u', index: i),
+    ]);
+    Book at(int i) {
+      return Book(bookUrl: 'u', chapterIndex: i, durChapterTitle: toc[i]);
+    }
+
+    Future<String> on(int i) async {
+      final record = await ProgressSync.recordOn(at(i), chapterDao);
+      return ProgressSync.fingerprintOf(record);
+    }
+
+    expect(await on(1), isNot(await on(3)));
+    // 章名不重複的照舊：和沒讀目錄時（舊版）的指紋一樣。
+    expect(
+      await on(4),
+      ProgressSync.fingerprintOf(ProgressSync.recordOf(at(4))),
+    );
+  });
+
   test('a book opened while the cloud progress is being compared is left '
       'to the reader', () async {
     final book = Book(

@@ -970,7 +970,10 @@ class SyncService {
       final base = owned
           ? await _bases.read(ProgressSync.kind)
           : const <String, SyncBaseEntry>{};
-      final mine = ProgressSync.recordOf(book);
+      final chapterDao = _chapterDao ?? getIt<ChapterDao>();
+      // 和整次同步一樣讀目錄補上章指紋與章名重複，指紋才和上次同步的紀錄
+      // 對得上。
+      final mine = await ProgressSync.recordOn(book, chapterDao);
       final decision = decideSync(
         local: mine,
         remote: theirs,
@@ -989,7 +992,6 @@ class SyncService {
       // 雲端比較新還不夠：讀到的位置也要在這台後面才接。兩台螢幕大小不同，
       // 開書對齊行首存下的位置常差幾行；只看誰新會往回跳（使用者
       // 2026-11-26）。
-      final chapterDao = _chapterDao ?? getIt<ChapterDao>();
       if (!ProgressSync.isAhead(
         book: book,
         remote: theirs,
@@ -1000,7 +1002,16 @@ class SyncService {
       }
       return PulledProgress(
         SyncedProgress.fromRecord(theirs),
-        (applied) => _commitPulled(key, theirs, applied, generation),
+        (applied) async {
+          // 閱讀器給的是記憶體裡的書（[ProgressSync.recordOf]），沒讀目錄：
+          // 補上章名重複，指紋才和之後整次同步算的一樣。
+          final marked = await ProgressSync.markRepeatedTitle(
+            applied,
+            bookUrl,
+            chapterDao,
+          );
+          await _commitPulled(key, theirs, marked, generation);
+        },
         isCurrent: () => generation == _generation,
         applyStored: () async {
           final current = await bookDao.getByUrl(bookUrl);

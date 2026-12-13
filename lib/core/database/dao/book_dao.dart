@@ -341,7 +341,9 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
 
   /// 存閱讀器的位置；最近閱讀時間一律更新（書架照它排）。位置真的移動了
   /// （換了章名或字的位置）才更新 [Book.progressTime] 並傳回它，否則傳回
-  /// null：開書沒翻頁、目錄重新編號只改了章節序號，都不算移動。
+  /// null：開書沒翻頁、目錄重新編號只改了章節序號，都不算移動。章名認不出
+  /// 是哪一章時（空的，或目錄裡不只一章同名：兩卷各有「第一章」），換了
+  /// 章節序號也算移動，和同步的內容指紋（`ProgressSync.fingerprintOf`）一致。
   ///
   /// [Book.progressTime] 只往後走（[_later]）：接過另一台的進度後它可能是
   /// 那台的時間，這台時鐘比較慢的話，照這台的現在寫會比它早，另一台會把
@@ -360,7 +362,9 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
       final moved =
           current != null &&
           (current.charOffset != pos ||
-              (current.durChapterTitle ?? '') != chapterTitle);
+              (current.durChapterTitle ?? '') != chapterTitle ||
+              (current.chapterIndex != chapterIndex &&
+                  await _titleIsAmbiguous(bookUrl, chapterTitle)));
       await (update(books)..where((t) => t.bookUrl.equals(bookUrl))).write(
         BooksCompanion(
           chapterIndex: Value(chapterIndex),
@@ -377,6 +381,11 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
       return moved ? _later(now, current.progressTime) : null;
     });
   }
+
+  /// [title] 認不出是這本書的哪一章：空的，或目錄裡不只一章同名。
+  Future<bool> _titleIsAmbiguous(String bookUrl, String title) async =>
+      title.trim().isEmpty ||
+      await attachedDatabase.chapterDao.titleRepeats(bookUrl, title);
 
   /// 位置移動的時間：這台的現在，但至少比上一次晚 1 毫秒。
   static int _later(int now, int previous) =>
