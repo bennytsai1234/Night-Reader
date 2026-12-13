@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart' show CancelToken, DioException;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -396,6 +398,20 @@ class ReaderRuntime extends ChangeNotifier {
     } on ReaderContentUnavailableException catch (error) {
       await _finishContentUnavailable(token, error);
     } catch (error, stackTrace) {
+      // 漏接的錯誤（例如規則等網站逾時）：還沒有排好的正文時只放下這次操作，
+      // 開書會停在骨架、沒有說明也沒有重試；改成取不到正文，給重試與換源。
+      // 取消照舊只放下這次操作。
+      final cancelled = error is DioException && CancelToken.isCancel(error);
+      if (!cancelled &&
+          !state.hasStableWorld &&
+          isCurrentOperationToken(token)) {
+        AppLog.e('開書失敗', error: error, stackTrace: stackTrace);
+        await _finishContentUnavailable(
+          token,
+          ReaderContentUnavailableException('開書失敗: ${userErrorReason(error)}'),
+        );
+        return;
+      }
       _rethrowOperationFailure(token, error, stackTrace);
     }
   }
