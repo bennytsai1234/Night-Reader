@@ -13,6 +13,7 @@ import 'package:night_reader/core/backup/backup_service.dart';
 import 'package:night_reader/core/backup/login_data_backup.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/ai_find_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
@@ -38,6 +39,7 @@ import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/sync/progress_sync.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
 import 'package:path/path.dart' as p;
 
@@ -562,6 +564,35 @@ class RestoreService {
 
   static const Set<String> _bookFiles = {'books.json', 'bookshelf.json'};
 
+  /// 備份裡 [book] 的閱讀進度是另一台目錄的章節序號；目錄不在備份裡，這台
+  /// 存著的目錄（書源版本不同、插過章）同一個序號可能是別章，開書時就停在
+  /// 錯的那一章（續讀不帶章名再對）。照同步的做法
+  /// （[SyncedProgress.chapterIndexIn]）先找同名、離原序號最近的章；章名對
+  /// 不到時序號照備份的，等開書讀到目錄再說。目錄已照備份的方向翻好，序號
+  /// 不用再換方向。
+  Future<void> _alignToStoredToc(Book book) async {
+    final wanted = book.durChapterTitle?.trim() ?? '';
+    if (wanted.isEmpty) return;
+    final titles = await getIt<ChapterDao>().titlesByBook(book.bookUrl);
+    if (titles.isEmpty) return;
+    final position = SyncedProgress(
+      chapterIndex: book.chapterIndex,
+      charOffset: book.charOffset,
+      chapterTitle: wanted,
+      time: 0,
+    );
+    final index = position.chapterIndexIn(
+      titles,
+      reversed: book.getReverseToc(),
+    );
+    if (index == book.chapterIndex || titles[index].trim() != wanted) return;
+    // 錨點記的是另一個序號，開書時本來就不會採用；同步套進度時也清掉。
+    book
+      ..chapterIndex = index
+      ..durChapterTitle = titles[index]
+      ..readerAnchorJson = null;
+  }
+
   /// Legado 的書：沒有「在不在書架上」這欄，記在類型的位元裡
   /// （`BookType.notShelf`）；閱讀進度叫 `durChapterIndex`、`durChapterPos`。
   static Map<String, dynamic> _fromLegadoBook(Map<String, dynamic> item) => {
@@ -623,7 +654,8 @@ class RestoreService {
               await BookCoverStorageService.dropMissingCoverFiles(book);
               // 這台存著的目錄照這台的反轉開關排：和備份的不同時先照備份的
               // 翻過來（這台沒記方向的書籤與標註記下翻之前的），開書時上一章、
-              // 下一章才不會反了。進度照備份的寫進來。
+              // 下一章才不會反了。進度照備份的寫進來，章節序號照章名對到這台
+              // 的目錄（[_alignToStoredToc]）。
               final existing = await _bookDao.getByUrl(book.bookUrl);
               if (existing != null &&
                   existing.getReverseToc() != book.getReverseToc()) {
@@ -632,6 +664,7 @@ class RestoreService {
                   book.getReverseToc(),
                 );
               }
+              if (existing != null) await _alignToStoredToc(book);
               await _bookDao.upsert(book);
             }
             break;

@@ -108,6 +108,68 @@ void main() {
     expect(saved, [1]);
   });
 
+  // 磁碟滿、讀寫錯誤：舊位置寫失敗，不擋離開時寫最新的位置。
+  test('flush writes the newer position after a failed write that was '
+      'already in flight', () async {
+    final gate = Completer<void>();
+    final saved = <int>[];
+    final queue = ProgressWriteQueue<int>(
+      write: (value) async {
+        if (value == 1) {
+          await gate.future;
+          throw StateError('database or disk is full');
+        }
+        saved.add(value);
+      },
+    );
+    final first = queue.saveImmediately(1);
+    queue.schedule(2);
+    final flushing = queue.flush();
+    gate.complete();
+    await expectLater(first, throwsStateError);
+    await flushing;
+    expect(saved, [2]);
+    expect(queue.hasPending, isFalse);
+  });
+
+  test('flush goes on to a position scheduled while its own write was '
+      'failing', () async {
+    final gate = Completer<void>();
+    final saved = <int>[];
+    final queue = ProgressWriteQueue<int>(
+      write: (value) async {
+        if (value == 1) {
+          await gate.future;
+          throw StateError('database or disk is full');
+        }
+        saved.add(value);
+      },
+    );
+    queue.schedule(1);
+    final flushing = queue.flush();
+    await pumpEventQueue();
+    queue.schedule(2);
+    gate.complete();
+    await flushing;
+    expect(saved, [2]);
+    expect(queue.hasPending, isFalse);
+  });
+
+  test('flush reports a failure with nothing newer to write, without '
+      'retrying it endlessly', () async {
+    var attempts = 0;
+    final queue = ProgressWriteQueue<int>(
+      write: (value) async {
+        attempts++;
+        throw StateError('database or disk is full');
+      },
+    );
+    queue.schedule(1);
+    await expectLater(queue.flush(), throwsStateError);
+    expect(attempts, 1);
+    expect(queue.hasPending, isTrue);
+  });
+
   testWidgets('slow writes during nonstop movement neither overlap nor pile '
       'up, and leaving writes the latest position', (tester) async {
     var inFlight = 0;

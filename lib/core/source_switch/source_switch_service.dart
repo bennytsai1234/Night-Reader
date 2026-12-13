@@ -131,12 +131,16 @@ class _AlignedSwitch {
   final BookChapter targetChapter;
 }
 
+/// 排書架自動下載（`DownloadService.keepShelfBookDownloaded`，ADR 0008）。
+typedef SourceSwitchShelfDownload = Future<void> Function(String bookUrl);
+
 class SourceSwitchService {
   SourceSwitchService({
     BookSourceService? service,
     BookSourceDao? sourceDao,
     this._operationQuiescer,
     this._assetRetirer,
+    this._keepShelfDownloaded,
   }) : _service = service ?? BookSourceService(),
        _sourceDao = sourceDao ?? getIt<BookSourceDao>();
 
@@ -146,6 +150,11 @@ class SourceSwitchService {
   final BookSourceDao _sourceDao;
   final SourceSwitchOperationQuiescer? _operationQuiescer;
   final SourceSwitchAssetRetirer? _assetRetirer;
+
+  /// 換好之後，書架上的網路書照新書源整本重抓（ADR 0008、0069）：舊書源的
+  /// 正文換源時刪掉了，只剩新書源讀到的那一章。手動換源（書籍詳情、閱讀器、
+  /// 漫畫、有聲書）與自動換源都經 [commitSwitch]，在這裡排一次。
+  final SourceSwitchShelfDownload? _keepShelfDownloaded;
 
   /// 自動換源（ADR 0069）：在書源被刪掉的 [book] 之外，從啟用、同一類、
   /// 沒有狀態標記與「AI 修不好」的書源（[autoSwitchCandidateSource]）裡找
@@ -597,6 +606,14 @@ class SourceSwitchService {
           stackTrace: stackTrace,
         );
       }
+    }
+
+    // 書架上的書照新書源整本重抓（[_keepShelfDownloaded]）。
+    final keepDownloaded = _keepShelfDownloaded;
+    if (keepDownloaded != null &&
+        migratedBook.isInBookshelf &&
+        !migratedBook.isLocal) {
+      unawaited(keepDownloaded(migratedBook.bookUrl));
     }
 
     // 從別頁開的閱讀器換源時，那一頁手上還是舊的書（例如書籍詳情）。

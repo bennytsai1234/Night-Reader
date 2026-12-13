@@ -1,13 +1,17 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart' show CancelToken, DioException, RequestOptions;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/engine/js/rule_js_budget.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/features/reader/features/auto_page/reader_auto_page_controller.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
@@ -47,6 +51,26 @@ class _FakeChapterDao extends Fake implements ChapterDao {
 }
 
 class _FakeSourceDao extends Fake implements BookSourceDao {}
+
+/// 這本書的書源還在。
+class _OneSourceDao extends Fake implements BookSourceDao {
+  @override
+  Future<BookSource?> getByUrl(String url) async =>
+      BookSource.fromJson({'bookSourceName': '測試', 'bookSourceUrl': url});
+}
+
+/// 規則等網站等過這一段的時限，目錄抓不到（[RuleJsStageTimeoutException]）。
+class _SlowTocSite extends BookSourceService {
+  @override
+  Future<List<BookChapter>> getChapterList(
+    BookSource source,
+    Book book, {
+    int? chapterLimit,
+    int? pageConcurrency,
+    CancelToken? cancelToken,
+    bool requireComplete = false,
+  }) async => throw RuleJsStageTimeoutException();
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -749,6 +773,142 @@ void main() {
       expect(runtime.takeUserNotice()?.message, isNull);
     },
   );
+
+  // 網站太慢（規則等網站逾時）不是 AppException：漏接的話開書停在骨架，
+  // 沒有說明、沒有重試與換源。
+  test('a site too slow for the chapter list marks the Reader '
+      'unavailable', () async {
+    final book = Book(
+      bookUrl: 'http://book.test',
+      name: '測試書',
+      author: '作者',
+      origin: 'http://source.test',
+      originName: '測試',
+    );
+    final bookDao = _FakeBookDao();
+    final repository = ReaderChapterRepository(
+      book: book,
+      bookDao: bookDao,
+      chapterDao: _FakeChapterDao(),
+      sourceDao: _OneSourceDao(),
+      service: _SlowTocSite(),
+    );
+    final runtime = ReaderRuntime(
+      book: book,
+      repository: repository,
+      progressController: ReaderProgressController(
+        book: book,
+        repository: repository,
+        bookDao: bookDao,
+      ),
+      initialLayoutSpec: specWithFontSize(18),
+      initialLocation: const ReaderLocation(chapterIndex: 0, charOffset: 0),
+    );
+    addTearDown(runtime.dispose);
+    runtime.registerViewportRestore(Object(), (_) async => true);
+
+    await runtime.openBook();
+
+    expect(runtime.state.lifecycle, ReaderLifecycle.unavailable);
+    expect(runtime.state.hasStableWorld, isFalse);
+    expect(runtime.pendingLocation, isNull);
+    expect(runtime.state.unavailableMessage, '章節目錄載入失敗: 連線逾時');
+  });
+
+  test('an unexpected failure before the first readable world marks the Reader '
+      'unavailable instead of leaving the skeleton up', () async {
+    final runtime = makeRuntime(
+      [chapter(0)],
+      contentLoader: (_, _) async {
+        throw TimeoutException('等網站回應超過這一段的時限');
+      },
+    );
+    addTearDown(runtime.dispose);
+    runtime.registerViewportRestore(Object(), (_) async => true);
+
+    await runtime.openBook();
+
+    expect(runtime.state.lifecycle, ReaderLifecycle.unavailable);
+    expect(runtime.state.hasStableWorld, isFalse);
+    expect(runtime.pendingLocation, isNull);
+    expect(runtime.state.unavailableMessage, contains('連線逾時'));
+    expect(runtime.takeUserNotice()?.message, isNull);
+  });
+
+  test('a cancelled first open is not shown as unavailable', () async {
+    final runtime = makeRuntime(
+      [chapter(0)],
+      contentLoader: (_, _) async {
+        throw DioException.requestCancelled(
+          requestOptions: RequestOptions(),
+          reason: '已取消',
+        );
+      },
+    );
+    addTearDown(runtime.dispose);
+    runtime.registerViewportRestore(Object(), (_) async => true);
+
+    await expectLater(runtime.openBook(), throwsA(isA<DioException>()));
+
+    expect(runtime.state.lifecycle, isNot(ReaderLifecycle.unavailable));
+    expect(runtime.state.unavailableMessage, isNull);
+  });
+
+  group('開書取不到正文時讀到的位置', () {
+    // 開書前才拿到較新的位置（例如同步來的第 3 章），那一章取不到：畫面上
+    // 的位置還是建立閱讀器時給的第 1 章。失敗頁的重試與換源照讀到的位置，
+    // 退回第 1 章的話，讀到之後存進度就蓋掉同步來的。
+    late bool targetReadable;
+    late ReaderRuntime runtime;
+    final restores = <ReaderLocation>[];
+    const synced = ReaderLocation(chapterIndex: 2, charOffset: 4);
+
+    setUp(() async {
+      targetReadable = false;
+      restores.clear();
+      runtime = makeRuntime(
+        [chapter(0), chapter(1), chapter(2)],
+        contentLoader: (index, chapter) async {
+          if (index == 2 && !targetReadable) {
+            throw const ReaderContentUnavailableException('網站沒回應');
+          }
+          return chapter.content;
+        },
+      );
+      runtime.registerViewportRestore(Object(), (location) async {
+        restores.add(location);
+        return true;
+      });
+      await runtime.openBook(at: synced);
+    });
+
+    tearDown(() => runtime.dispose());
+
+    test('is where it was opening, not where the reader was created', () {
+      expect(runtime.state.lifecycle, ReaderLifecycle.unavailable);
+      expect(runtime.state.visibleLocation.chapterIndex, 0);
+      expect(runtime.readingLocation.chapterIndex, 2);
+      expect(runtime.readingLocation.charOffset, 4);
+    });
+
+    test('reopening there lands on the synced chapter', () async {
+      targetReadable = true;
+      await runtime.openBook(at: runtime.unavailableLocation);
+
+      expect(runtime.state.lifecycle, ReaderLifecycle.ready);
+      expect(restores.last.chapterIndex, 2);
+      expect(runtime.state.visibleLocation.chapterIndex, 2);
+      expect(runtime.readingLocation.chapterIndex, 2);
+    });
+
+    test('once the book reads, it follows the screen again', () async {
+      targetReadable = true;
+      await runtime.openBook(at: runtime.unavailableLocation);
+      await runtime.jumpToChapter(1);
+
+      expect(runtime.readingLocation.chapterIndex, 1);
+    });
+  });
 
   test(
     'a failed jump that replaced the first open reopens the book instead',

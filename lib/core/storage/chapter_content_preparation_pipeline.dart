@@ -355,6 +355,13 @@ class ChapterContentPreparationPipeline {
         '加載章節失敗: ${error.message}',
         cause: error,
       );
+    } on TimeoutException catch (error) {
+      // 規則等網站等過時限（RuleJsStageTimeoutException）：網站太慢，和
+      // 連線逾時一樣算這一章抓不到。
+      return ChapterContentPreparationResult.failed(
+        '加載章節失敗: 連線逾時',
+        cause: error,
+      );
     }
   }
 

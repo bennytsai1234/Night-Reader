@@ -642,7 +642,7 @@ void main() {
       await a.sync.syncAll();
 
       final opened = await b.book('b-src');
-      b.sync.openBook(opened);
+      final openHold = b.sync.openBook(opened);
       await b.sync.syncAll();
       expect((await b.book('b-src')).chapterIndex, 0, reason: '開著的書不在背景改');
 
@@ -653,13 +653,36 @@ void main() {
       // 閱讀器跳過去、存好位置後記成已同步；之後同步不再把它當新改動上傳。
       await b.books.updateProgress('b-src', 3, '第三章', 7);
       await pulled.commit(ProgressSync.recordOf(await b.book('b-src')));
-      b.sync.closeBook(opened);
+      openHold.release();
       final writes = store.writes;
       await b.sync.syncAll();
       expect(store.writes, writes);
       expect(await b.sync.pullProgress('b-src'), isNull);
     },
   );
+
+  test('a book open in two readers stays open until the last one '
+      'closes', () async {
+    await a.addBook('a-src', toc: toc, chapterIndex: 3, time: 200);
+    await b.addBook('b-src', toc: toc, time: 100);
+    await a.sync.syncAll();
+
+    // 從詳情點章節、換源都是新閱讀器先開、舊的才關。
+    final opened = await b.book('b-src');
+    final key = ProgressSync.keyOf(opened);
+    final older = b.sync.openBook(opened);
+    final newer = b.sync.openBook(opened);
+    older.release();
+    older.release();
+    expect(b.sync.isBookOpen(key), isTrue, reason: '舊的關掉不放掉新的那筆');
+    await b.sync.syncAll();
+    expect((await b.book('b-src')).chapterIndex, 0, reason: '新閱讀器開著，不在背景改');
+
+    newer.release();
+    expect(b.sync.isBookOpen(key), isFalse);
+    await b.sync.syncAll();
+    expect((await b.book('b-src')).chapterIndex, 3);
+  });
 
   test('progress pulled before the book opens is written here and recorded '
       'as synced', () async {
@@ -722,7 +745,7 @@ void main() {
 
       // B 開著這本，接到 A 的進度、跳過去存好（存檔記的是 B 的時間）。
       final opened = await b.book('b-src');
-      b.sync.openBook(opened);
+      final openHold = b.sync.openBook(opened);
       final pulled = await b.sync.pullProgress('b-src');
       expect(await b.books.updateProgress('b-src', 2, '第二章', 0), isNotNull);
       final time = await b.books.markProgressSynced(
@@ -735,7 +758,7 @@ void main() {
       // B 接著往前讀，再同步。
       final moved = await b.books.updateProgress('b-src', 3, '第三章', 50);
       expect(moved, greaterThan(ahead), reason: '時間只往後走');
-      b.sync.closeBook(opened);
+      openHold.release();
       await b.sync.syncAll();
       expect((await b.book('b-src')).durChapterTitle, '第三章', reason: '沒被拉回去');
 
@@ -1670,11 +1693,11 @@ void main() {
       await a.sync.syncAll();
 
       final open = await b.book('a-src');
-      b.sync.openBook(open);
+      final openHold = b.sync.openBook(open);
       await b.sync.syncAll();
       expect(await b.books.getByUrl('a-src'), isNotNull);
 
-      b.sync.closeBook(open);
+      openHold.release();
       await b.sync.syncAll();
       expect(await b.books.getByUrl('a-src'), isNull);
     });
@@ -1823,7 +1846,7 @@ void main() {
 
         // B 開著這本書：書架不套用開關，書籤與標註先到。
         final opened = await b.book('x');
-        b.sync.openBook(opened);
+        final openHold = b.sync.openBook(opened);
         await b.sync.syncAll();
         expect((await b.book('x')).getReverseToc(), isFalse);
         // A 翻目錄時記下的方向送過來了（序號沒變，只多了方向）。
@@ -1833,7 +1856,7 @@ void main() {
         expect(await highlightOn(b), 'x/0');
 
         // 關掉之後開關才到。
-        b.sync.closeBook(opened);
+        openHold.release();
         await b.sync.syncAll();
         expect((await b.book('x')).getReverseToc(), isTrue);
         expect(await bookmarkOn(b), 'x/4');
@@ -1870,10 +1893,10 @@ void main() {
         await a.sync.syncAll();
 
         final opened = await b.book('x');
-        b.sync.openBook(opened);
+        final openHold = b.sync.openBook(opened);
         await b.sync.syncAll();
         expect(await bookmarkOn(b), 'x/4');
-        b.sync.closeBook(opened);
+        openHold.release();
         await b.sync.syncAll();
         expect(await bookmarkOn(b), 'x/4');
       });
@@ -2106,12 +2129,12 @@ void main() {
         await rename(a, 'src', name: '新夜航');
         await a.sync.syncAll();
         final open = await b.book('src');
-        b.sync.openBook(open);
+        final openHold = b.sync.openBook(open);
         await b.sync.syncAll();
         expect((await b.book('src')).name, '夜航');
         expect(b.discarded, isEmpty);
 
-        b.sync.closeBook(open);
+        openHold.release();
         await b.sync.syncAll();
         expect((await b.book('src')).name, '新夜航');
         expect(b.discarded, isEmpty);
@@ -2128,14 +2151,14 @@ void main() {
           // B 另外用別的書源加過這本書的新名字，正開著讀。
           await b.addBook('other', toc: toc, time: 50, name: '新夜航');
           final open = await b.book('other');
-          b.sync.openBook(open);
+          final openHold = b.sync.openBook(open);
           await rename(a, 'src', name: '新夜航');
           await a.sync.syncAll();
           await b.sync.syncAll();
           expect(b.discarded, isEmpty, reason: '舊名字的書要等新名字的書關掉再改名');
           expect((await b.book('src')).name, '夜航');
 
-          b.sync.closeBook(open);
+          openHold.release();
           await b.sync.syncAll();
           expect((await b.book('src')).name, '新夜航');
           expect(await b.chapters.titlesByBook('src'), toc);
@@ -2208,14 +2231,14 @@ void main() {
         await b.addBook('src', toc: toc, time: 100);
         await b.books.updateInBookshelf('src', false);
         final open = await b.book('src');
-        b.sync.openBook(open);
+        final openHold = b.sync.openBook(open);
 
         await a.sync.syncAll();
         await b.sync.syncAll();
         expect((await b.book('src')).name, '夜航');
         expect((await b.book('src')).isInBookshelf, isFalse);
 
-        b.sync.closeBook(open);
+        openHold.release();
         await b.sync.syncAll();
         expect((await b.book('src')).name, '新夜航');
         expect((await b.book('src')).isInBookshelf, isTrue);
@@ -2675,14 +2698,14 @@ void main() {
       await a.addBook('a-src', toc: toc, group: group.groupId);
       await b.addBook('b-src', toc: toc);
       final open = await b.book('b-src');
-      b.sync.openBook(open);
+      final openHold = b.sync.openBook(open);
 
       await a.sync.syncAll();
       await b.sync.syncAll();
       expect((await b.book('b-src')).group, 0);
       expect((await b.groupsByName()).containsKey('待讀'), isTrue);
 
-      b.sync.closeBook(open);
+      openHold.release();
       await b.sync.syncAll();
       expect(
         (await b.book('b-src')).group,

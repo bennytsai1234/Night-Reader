@@ -297,10 +297,10 @@ class FakeSync extends Fake implements SyncService {
   final List<String> closed = [];
 
   @override
-  void openBook(Book book) => opened.add(book.bookUrl);
-
-  @override
-  void closeBook(Book book) => closed.add(book.bookUrl);
+  OpenBookHold openBook(Book book) {
+    opened.add(book.bookUrl);
+    return OpenBookHold(book.bookUrl, (_) => closed.add(book.bookUrl));
+  }
 
   /// 要求進度優先送出的次數。
   int progressFirstRequests = 0;

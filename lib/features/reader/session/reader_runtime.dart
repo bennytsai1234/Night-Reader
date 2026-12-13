@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart' show CancelToken, DioException;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/widgets.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -396,6 +398,22 @@ class ReaderRuntime extends ChangeNotifier {
     } on ReaderContentUnavailableException catch (error) {
       await _finishContentUnavailable(token, error);
     } catch (error, stackTrace) {
+      // 漏接的錯誤（例如規則等網站逾時）：還沒有排好的正文時只放下這次操作，
+      // 開書會停在骨架、沒有說明也沒有重試；改成取不到正文，給重試與換源。
+      // 取消照舊只放下這次操作；程式錯誤（Error）照舊拋出去讓它被回報，換源
+      // 修不好。
+      final cancelled = error is DioException && CancelToken.isCancel(error);
+      if (error is Exception &&
+          !cancelled &&
+          !state.hasStableWorld &&
+          isCurrentOperationToken(token)) {
+        AppLog.e('開書失敗', error: error, stackTrace: stackTrace);
+        await _finishContentUnavailable(
+          token,
+          ReaderContentUnavailableException('開書失敗: ${userErrorReason(error)}'),
+        );
+        return;
+      }
       _rethrowOperationFailure(token, error, stackTrace);
     }
   }
@@ -613,6 +631,15 @@ class ReaderRuntime extends ChangeNotifier {
   /// 章名、付費章節改過，不一定是建立時給的。
   ReaderLocation? get unavailableLocation => _unavailableLocation;
   ReaderLocation? _unavailableLocation;
+
+  /// 讀者在這本書讀到的位置：開書取不到正文時是要開的那一處
+  /// （[unavailableLocation]），否則是畫面上的位置。開書取不到時畫面上的
+  /// 位置還是建立閱讀器時給的，開書前才拿到的較新位置（例如剛同步來的）
+  /// 只在要開的那一處；失敗頁的重試、換源照這裡，不退回舊的位置。
+  ReaderLocation get readingLocation =>
+      state.lifecycle == ReaderLifecycle.unavailable
+      ? _unavailableLocation ?? state.visibleLocation
+      : state.visibleLocation;
 
   bool _targetsAnotherChapterThanOpen(ReaderOperationToken token) {
     final count = repository.chapterCount;

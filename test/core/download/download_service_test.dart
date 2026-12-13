@@ -881,4 +881,170 @@ void main() {
       expect(service.removeTask('https://undo.example/沒有'), isNull);
     });
   });
+
+  // 有聲書的「下載音訊」選範圍（ADR 0055）：這本書已經有任務時，這次要的
+  // 範圍不能被當成已經在下載丟掉，也不能多出第二個任務。
+  group('使用者要的範圍碰到這本書已經有任務', () {
+    const bookUrl = 'https://range.example/book';
+    late DownloadService service;
+    late List<BookChapter> chapters;
+
+    setUp(() async {
+      service = DownloadService();
+      await service.resumeRestoredDownloads();
+      service.isDownloading = true;
+      service.tasks.clear();
+      for (final t in await db.downloadDao.getAll()) {
+        await db.downloadDao.deleteByUrl(t.bookUrl);
+      }
+      await GetIt.instance<BookDao>().upsert(
+        Book(
+          bookUrl: bookUrl,
+          origin: 'https://range.example',
+          name: '範圍',
+          isInBookshelf: true,
+        ),
+      );
+      chapters = [
+        for (var i = 0; i < 10; i++)
+          BookChapter(
+            url: '$bookUrl/$i',
+            title: '第 ${i + 1} 集',
+            index: i,
+            bookUrl: bookUrl,
+          ),
+      ];
+      await GetIt.instance<ChapterDao>().replaceByBook(bookUrl, chapters);
+    });
+
+    tearDown(() async {
+      service.isDownloading = false;
+      service.activeTaskUrls.remove(bookUrl);
+      service.tasks.clear();
+      for (final t in await db.downloadDao.getAll()) {
+        await db.downloadDao.deleteByUrl(t.bookUrl);
+      }
+    });
+
+    Future<DownloadRequestOutcome> request(int from, int to) =>
+        service.addDownloadTask(
+          Book(bookUrl: bookUrl, origin: 'https://range.example', name: '範圍'),
+          chapters.sublist(from, to + 1),
+          from: chapters[from],
+          to: chapters[to],
+        );
+
+    DownloadTask only() {
+      return service.tasks.singleWhere((t) => t.bookUrl == bookUrl);
+    }
+
+    // 不和排隊中的範圍合併：第 3–4 集加第 7–9 集合起來會連沒要的第 5、6 集
+    // 一起下載。
+    test('排隊中的任務：範圍不動，等它這一輪結束再排這次要的', () async {
+      expect(await request(2, 3), DownloadRequestOutcome.queued);
+
+      expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);
+
+      final waiting = only();
+      expect(waiting.isWaiting, isTrue);
+      expect(waiting.startChapterUrl, '$bookUrl/2');
+      expect(waiting.endChapterUrl, '$bookUrl/3');
+
+      waiting.status = DownloadTask.statusCompleted;
+      service.onTaskFinished(waiting);
+      for (var i = 0; i < 50 && !only().isWaiting; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      final task = only();
+      expect(task.isWaiting, isTrue);
+      expect(task.startChapterUrl, '$bookUrl/6');
+      expect(task.endChapterUrl, '$bookUrl/8');
+    });
+
+    test('這一輪被讀者暫停的，照樣停著，不排這次要的', () async {
+      final running = DownloadTask(
+        bookUrl: bookUrl,
+        bookName: '範圍',
+        startChapterUrl: '$bookUrl/0',
+        endChapterUrl: '$bookUrl/1',
+        totalCount: 2,
+        status: DownloadTask.statusDownloading,
+      );
+      service.tasks.add(running);
+      service.activeTaskUrls.add(bookUrl);
+      expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);
+
+      running.status = DownloadTask.statusPaused;
+      service.activeTaskUrls.remove(bookUrl);
+      service.onTaskFinished(running);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      final task = only();
+      expect(task.isPaused, isTrue);
+      expect(task.startChapterUrl, '$bookUrl/0');
+    });
+
+    test('正在跑的任務：這一輪結束後排這次要的範圍', () async {
+      final running = DownloadTask(
+        bookUrl: bookUrl,
+        bookName: '範圍',
+        startChapterUrl: '$bookUrl/0',
+        endChapterUrl: '$bookUrl/1',
+        totalCount: 2,
+        status: DownloadTask.statusDownloading,
+      );
+      await db.downloadDao.upsert(running);
+      service.tasks.add(running);
+      service.activeTaskUrls.add(bookUrl);
+
+      expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);
+      expect(only().startChapterUrl, '$bookUrl/0', reason: '這一輪的範圍不變');
+
+      running.status = DownloadTask.statusCompleted;
+      service.activeTaskUrls.remove(bookUrl);
+      service.onTaskFinished(running);
+      for (var i = 0; i < 50 && !only().isWaiting; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      final task = only();
+      expect(task.isWaiting, isTrue);
+      expect(task.startChapterUrl, '$bookUrl/6');
+      expect(task.endChapterUrl, '$bookUrl/8');
+    });
+
+    test('這一輪結束前從佇列刪掉的，結束後不再排回去', () async {
+      final running = DownloadTask(
+        bookUrl: bookUrl,
+        bookName: '範圍',
+        totalCount: 10,
+        status: DownloadTask.statusDownloading,
+      );
+      service.tasks.add(running);
+      service.activeTaskUrls.add(bookUrl);
+      expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);
+
+      service.removeTask(bookUrl);
+      service.activeTaskUrls.remove(bookUrl);
+      service.onTaskFinished(running);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(service.tasks.where((t) => t.bookUrl == bookUrl), isEmpty);
+    });
+
+    test('書架自動下載碰到排隊中的任務不另排、不改範圍', () async {
+      await request(2, 3);
+
+      final queued = await service.queueShelfDownload(
+        bookUrl: bookUrl,
+        bookName: '範圍',
+        totalCount: 10,
+      );
+
+      expect(queued, isFalse);
+      expect(only().startChapterUrl, '$bookUrl/2');
+      expect(only().endChapterUrl, '$bookUrl/3');
+    });
+  });
 }

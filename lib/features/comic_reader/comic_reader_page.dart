@@ -908,6 +908,8 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       operationQuiescer: (oldBook) =>
           DownloadService().quiesceForSourceSwitch(oldBook),
       assetRetirer: BookCoverStorageService().handoffSourceSwitchAssets,
+      keepShelfDownloaded: (bookUrl) =>
+          DownloadService().keepShelfBookDownloaded(bookUrl),
     );
     await _flush();
     final location = _readingLocation;

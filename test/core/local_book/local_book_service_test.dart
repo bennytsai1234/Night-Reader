@@ -111,6 +111,45 @@ void main() {
     expect(await add('第一章 乙\n內容'), 'The Hobbit (2)／Tolkien');
   });
 
+  test('空檔、只有 BOM 或空白的 TXT 匯入失敗，書架不多一本、不留複本', () async {
+    final library = Directory(p.join(documents.path, 'InkpageBooks'));
+    for (final (name, bytes) in [
+      ('空的.txt', <int>[]),
+      ('只有BOM.txt', <int>[0xEF, 0xBB, 0xBF]),
+      ('只有空白.txt', utf8.encode('\n\n　　\n  \t\n')),
+    ]) {
+      final file = File(p.join(picked.path, name));
+      await file.writeAsBytes(bytes);
+
+      await expectLater(
+        LocalBookService().addToShelf(
+          file.path,
+          bookDao: bookDao,
+          chapterDao: chapterDao,
+        ),
+        throwsA(isA<LocalBookContentException>()),
+        reason: name,
+      );
+      expect(await bookDao.getInBookshelf(), isEmpty, reason: name);
+      expect(
+        await library.exists() ? await library.list().toList() : [],
+        isEmpty,
+        reason: name,
+      );
+    }
+
+    // 同一個空檔再匯入一次也不會認成書架上已經有的書。
+    await expectLater(
+      LocalBookService().addToShelf(
+        p.join(picked.path, '空的.txt'),
+        bookDao: bookDao,
+        chapterDao: chapterDao,
+      ),
+      throwsA(isA<LocalBookContentException>()),
+    );
+    expect(await bookDao.getInBookshelf(), isEmpty);
+  });
+
   group('再匯入同名、同格式、內容不同的檔（L12）', () {
     String body(String marker) => '　　$marker${'正文內容。' * 300}\n';
     final v1 = '第一章 開始\n${body('甲')}第二章 中間\n${body('乙')}';

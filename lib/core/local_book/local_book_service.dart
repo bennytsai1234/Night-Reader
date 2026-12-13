@@ -939,7 +939,7 @@ class LocalBookService {
   /// 解析本地書籍並回傳 Book + chapters（不做持久化）。書名與作者從
   /// [pickedName]（使用者選的檔名，不含副檔名；沒給時用 [path] 的）拆，見
   /// [_localBook]。[charset] 是另一台同步來的編碼（只有 TXT 用得到），沒給時
-  /// 照偵測。
+  /// 照偵測。TXT 分不出章（空檔、只有空白）時丟 [LocalBookContentException]。
   Future<LocalBookImportResult?> importBook(
     String path, {
     String? pickedName,
@@ -964,6 +964,9 @@ class LocalBookService {
     String? charset,
   ) async {
     final result = await _splitTxt(file, charset: charset);
+    // 空檔、只有 BOM 或空白的檔分不出章：不加一本開不了的書（開書時找不到
+    // 目錄，再匯入又照指紋認成同一本），同更新原檔與換編碼。
+    if (result.chapters.isEmpty) throw LocalBookContentException('分不出章節');
     final book = _localBook(file.path, pickedName)
       ..charset = result.charset
       ..intro = result.intro

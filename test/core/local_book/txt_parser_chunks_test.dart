@@ -138,6 +138,17 @@ void main() {
       expect(result.intro, isNull);
     });
 
+    test('只有空白的檔也分不出章', () async {
+      final blank = '\n\n　　\r\n \t\n' * 3000;
+      for (final (charset, bom) in encodings) {
+        await same(encode(blank, charset, bom: bom), reason: charset);
+        final file = File('${dir.path}/${serial++}.txt')
+          ..writeAsBytesSync(encode(blank, charset, bom: bom));
+        final result = await TxtParser(file).splitChapters(charset: charset);
+        expect(result.chapters, isEmpty, reason: charset);
+      }
+    });
+
     test('檔案中間的 U+FEFF 是正文裡的字', () async {
       final text = titled.replaceAll('\n第', '\n﻿第').replaceFirst('他說', '﻿他說');
       for (final (charset, bom) in encodings) {

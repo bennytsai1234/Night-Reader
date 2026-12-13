@@ -390,6 +390,10 @@ class ReaderChapterRepository {
       );
     } on AppException catch (error) {
       throw ReaderContentUnavailableException('章節目錄載入失敗: ${error.message}');
+    } on TimeoutException {
+      // 規則等網站等過時限（RuleJsStageTimeoutException）：網站太慢，和
+      // 連線逾時一樣給重試、換源，不讓開書停在骨架。
+      throw const ReaderContentUnavailableException('章節目錄載入失敗: 連線逾時');
     }
   }
 

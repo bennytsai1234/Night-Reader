@@ -406,6 +406,8 @@ class DownloadService extends DownloadBase
 
   @override
   void onTaskFinished(DownloadTask task) {
+    // 這輪在跑時使用者要的範圍（[DownloadScheduler.addDownloadTask]）。
+    super.onTaskFinished(task);
     final hasNewChapters = _keepAfterRun.remove(task.bookUrl);
     if (hasNewChapters == null) return;
     // 完成了就補這輪之後的新章節；失敗了照重試規則，期間抓到新章節就馬上

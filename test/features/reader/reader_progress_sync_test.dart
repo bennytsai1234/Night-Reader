@@ -102,11 +102,16 @@ class _Sync extends Fake implements SyncService {
   void uploadsOnHide(Object owner, bool on) =>
       on ? hideUploaders.add(owner) : hideUploaders.remove(owner);
 
-  @override
-  void openBook(Book book) => opened.add(book.bookUrl);
+  /// 還沒放掉的「開著」登記。
+  final Set<OpenBookHold> held = {};
 
   @override
-  void closeBook(Book book) {}
+  OpenBookHold openBook(Book book) {
+    opened.add(book.bookUrl);
+    final hold = OpenBookHold(book.bookUrl, held.remove);
+    held.add(hold);
+    return hold;
+  }
 
   /// 離開閱讀器、退到背景時要求進度優先同步的次數。
   int progressFirstRequests = 0;
@@ -327,6 +332,33 @@ void main() {
     expect(await progressSync.openLocation(runtime), isNull);
     expect(sync.pulls, 0);
     expect(bookDao.reads, 0);
+  });
+
+  test('an old reader closing after a new one opened the same book leaves '
+      'the new one marked open', () async {
+    // 從詳情點章節、換源：新閱讀器先開，舊的換頁動畫播完才關。
+    final older = start(openTarget: ReaderOpenTarget.chapterStart(2));
+    final newer = start(openTarget: ReaderOpenTarget.chapterStart(4));
+    expect(sync.held, hasLength(2));
+
+    older.dispose();
+    expect(sync.held, hasLength(1), reason: '只放舊閱讀器自己那一筆');
+
+    newer.dispose();
+    expect(sync.held, isEmpty);
+  });
+
+  test('a reader closed while it is retired still lets go of the '
+      'book', () async {
+    // 反轉目錄、改編碼途中頁面被關掉：退休了、沒有新閱讀器接手。
+    final progressSync = start(openTarget: ReaderOpenTarget.chapterStart(4));
+    expect(sync.held, hasLength(1));
+
+    progressSync
+      ..retire()
+      ..dispose();
+
+    expect(sync.held, isEmpty);
   });
 
   test('closing the reader while waiting ends the wait at once', () async {

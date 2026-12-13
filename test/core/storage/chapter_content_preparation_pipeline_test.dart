@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -9,6 +10,7 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/engine/js/rule_js_budget.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -109,6 +111,19 @@ class _BorrowedMeanwhile extends BookSourceService {
     if (fail) throw DioException(requestOptions: RequestOptions());
     return reply;
   }
+}
+
+/// 規則等網站等過這一段的時限（[RuleJsStageTimeoutException]）。
+class _SlowSite extends BookSourceService {
+  @override
+  Future<String> getContent(
+    BookSource source,
+    Book book,
+    BookChapter chapter, {
+    String? nextChapterUrl,
+    int? pageConcurrency,
+    CancelToken? cancelToken,
+  }) async => throw RuleJsStageTimeoutException();
 }
 
 /// 記下被要了幾次正文；拿假網址去抓時網站回一般頁面的字。
@@ -261,6 +276,29 @@ void main() {
         '主書源修好的正文',
       );
     });
+  });
+
+  // 逾時不是 AppException：漏接的話一路丟到閱讀器開書，停在骨架沒有說明。
+  test('a site too slow for the rule is a failed chapter like a connection '
+      'timeout', () async {
+    final chapter = BookChapter(
+      url: 'https://s.example/c/3.html',
+      title: '第三章',
+      bookUrl: book.bookUrl,
+      index: 2,
+    );
+    await ChapterDao(db).insertChapters([chapter]);
+    final result = await ChapterContentPreparationPipeline(
+      book: book,
+      contentStore: store,
+      sourceDao: BookSourceDao(db),
+      service: _SlowSite(),
+      getSource: () => source,
+    ).prepare(chapterIndex: 2, chapter: chapter);
+
+    expect(result.isFailed, isTrue);
+    expect(result.failureMessage, '加載章節失敗: 連線逾時');
+    expect(result.failureCause, isA<TimeoutException>());
   });
 
   test('a paid chapter not bought yet is not fetched nor stored', () async {

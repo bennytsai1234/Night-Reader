@@ -38,10 +38,7 @@ class _Sync extends Fake implements SyncService {
   void uploadsOnHide(Object owner, bool on) {}
 
   @override
-  void openBook(Book book) {}
-
-  @override
-  void closeBook(Book book) {}
+  OpenBookHold openBook(Book book) => OpenBookHold(book.bookUrl);
 
   @override
   void requestSyncProgressFirst() {}

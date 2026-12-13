@@ -39,25 +39,37 @@ class _Source extends BookSourceService {
   }) async => toc;
 }
 
-/// 只記下排了哪本書的下載。
+/// 只記下排了哪本書的下載；使用者要的範圍照 [outcome] 回答。
 class _Downloads implements DownloadService {
   final List<String> queued = [];
 
   final List<String> kept = [];
 
+  /// 依序記下呼叫：`add` 是使用者要的範圍，`keep` 是書架自動下載。
+  final List<String> calls = [];
+
+  DownloadRequestOutcome outcome = DownloadRequestOutcome.queued;
+
   @override
   Future<void> keepShelfBookDownloaded(
     String bookUrl, {
     bool hasNewChapters = false,
-  }) async => kept.add(bookUrl);
+  }) async {
+    kept.add(bookUrl);
+    calls.add('keep');
+  }
 
   @override
-  Future<void> addDownloadTask(
+  Future<DownloadRequestOutcome> addDownloadTask(
     Book book,
     List<BookChapter> chapters, {
     BookChapter? from,
     BookChapter? to,
-  }) async => queued.add(book.bookUrl);
+  }) async {
+    queued.add(book.bookUrl);
+    calls.add('add');
+    return outcome;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -128,6 +140,93 @@ void main() {
     expect(provider.isInBookshelf, isTrue);
     expect((await db.bookDao.getByUrl(bookUrl))!.isInBookshelf, isTrue);
     expect(await db.chapterDao.getByBook(bookUrl), hasLength(3));
+  });
+
+  Future<BookDetailProvider> openDetail(
+    _Downloads downloads, {
+    int type = BookType.text,
+    bool inShelf = false,
+  }) async {
+    final book = Book(
+      bookUrl: bookUrl,
+      origin: origin,
+      originName: '書源',
+      name: '測試書',
+      author: '作者',
+      type: type,
+      isInBookshelf: inShelf,
+    );
+    if (inShelf) await db.bookDao.upsert(book);
+    final provider = BookDetailProvider(
+      AggregatedSearchBook(book: book, sources: []),
+      entrance: Future<void>.value(),
+      bookDao: db.bookDao,
+      chapterDao: db.chapterDao,
+      sourceDao: db.bookSourceDao,
+      chapterContentDao: db.readerChapterContentDao,
+      service: _Source(chapters),
+      downloadService: downloads,
+    );
+    addTearDown(provider.dispose);
+    final deadline = DateTime.now().add(const Duration(seconds: 2));
+    while (!provider.hasReadyWorld) {
+      if (DateTime.now().isAfter(deadline)) fail('詳情頁沒載入完');
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    return provider;
+  }
+
+  // 下載時一起加入書架的書，和按「加入書架」一樣整本自動下載（ADR 0008）；
+  // 排在使用者選的範圍之後，這個範圍先下載。
+  test('downloading a range of a novel off the shelf also keeps the whole '
+      'book downloaded, after the range is queued', () async {
+    final downloads = _Downloads();
+    final provider = await openDetail(downloads);
+
+    final result = await provider.queueDownloadRange(0, 1);
+
+    expect(result.message, '已加入書架與背景下載佇列，共 2 章');
+    expect(provider.isInBookshelf, isTrue);
+    expect(downloads.kept, [bookUrl]);
+    expect(downloads.calls, ['add', 'keep']);
+  });
+
+  test('a book already on the shelf is not queued for the shelf download '
+      'again', () async {
+    final downloads = _Downloads();
+    final provider = await openDetail(downloads);
+    await provider.queueDownloadRange(0, 0);
+    downloads.calls.clear();
+
+    await provider.queueDownloadRange(1, 2);
+
+    expect(downloads.calls, ['add']);
+  });
+
+  // 有聲書正在下載時再選一段：不能說「已加入佇列」，那段要等這一輪結束。
+  test('says the range waits for the current run when the book is '
+      'downloading', () async {
+    final downloads = _Downloads()
+      ..outcome = DownloadRequestOutcome.afterCurrentRun;
+    final provider = await openDetail(
+      downloads,
+      type: BookType.audio,
+      inShelf: true,
+    );
+
+    final result = await provider.queueDownloadRange(1, 2);
+
+    expect(result.message, '這本書已經在下載，這一輪結束後接著下載這 2 集');
+  });
+
+  test('says nothing was queued when the request was dropped', () async {
+    final downloads = _Downloads()..outcome = DownloadRequestOutcome.dropped;
+    final provider = await openDetail(downloads, type: BookType.audio);
+
+    final result = await provider.queueDownloadRange(1, 2);
+
+    expect(result.queuedChapterCount, 0);
+    expect(result.message, '已加入書架，但沒有排進下載，稍後再試一次');
   });
 }
 
