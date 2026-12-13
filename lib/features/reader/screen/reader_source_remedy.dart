@@ -235,7 +235,7 @@ final class ReaderSourceRemedy {
 
   /// 某一章取不到的提示旁沒有登入、驗證可給時的動作：能借這一章就是別的
   /// 書源借這一章（ADR 0080）；不能借（付費章節、沒有正文可借）而且不是本地
-  /// 書就是「換源」，同錯誤頁的「換源」；本地書沒有換源（ADR 0059）。不是
+  /// 書就是「換源」，換到取不到的那一章；本地書沒有換源（ADR 0059）。不是
   /// 哪一章取不到的提示（[chapterIndex] 是 null）沒有動作。
   ReaderNoticeAction? _failedChapterAction(int? chapterIndex) {
     final runtime = _host.runtime;
@@ -247,7 +247,13 @@ final class ReaderSourceRemedy {
       );
     }
     if (_book.isLocal) return null;
-    return (label: '換源', onPressed: _changeSource.show);
+    // 換過去停在取不到的那一章，不是目前讀到的位置（例如捲到下一章是付費
+    // 章節時，畫面還停在上一章）。
+    return (
+      label: '換源',
+      onPressed: () =>
+          unawaited(_changeSource.show(chapterIndex: chapterIndex)),
+    );
   }
 
   void drainNotice() {
