@@ -529,9 +529,9 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
     }
   }
 
-  /// 提示條的動作字最短兩個字（約 28 寬）：貼著列尾，右邊補到 44 的那一截
-  /// 在這一行外面（列的內距裡）。
-  static const double _noticeSlop = (AppGlass.buttonSize - 28) / 2;
+  /// 提示條的動作字最短兩個字（約 24～28 寬，看字型）：貼著列尾，右邊補到
+  /// 44 的那一截在這一行外面（列的內距裡），照最窄的 24 算。
+  static const double _noticeSlop = (AppGlass.buttonSize - 24) / 2;
 
   /// 夾在目前來源卡與清單中間的那一行：狀態與來源數是資料，用粗字（ADR
   /// 0076），上下一樣。列尾的動作字（[_noticeAction]）上下補到 44 時超出

@@ -118,9 +118,7 @@ void main() {
     }
   });
 
-  testWidgets('高亮色票只有色票寬的格子，色票之間左右各多 7 點得到（補到 44 寬）', (
-    tester,
-  ) async {
+  testWidgets('高亮色票只有色票寬的格子，色票之間左右各多 7 點得到（補到 44 寬）', (tester) async {
     final tts = _FakeTts(ReaderTtsPhase.idle);
     addTearDown(tts.dispose);
     await pumpPanel(tester, tts);
