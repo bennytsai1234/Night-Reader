@@ -938,45 +938,51 @@ void main() {
       return service.tasks.singleWhere((t) => t.bookUrl == bookUrl);
     }
 
-    test('排隊中的任務放寬範圍把這次要的包進去', () async {
+    // 不和排隊中的範圍合併：第 3–4 集加第 7–9 集合起來會連沒要的第 5、6 集
+    // 一起下載。
+    test('排隊中的任務：範圍不動，等它這一輪結束再排這次要的', () async {
       expect(await request(2, 3), DownloadRequestOutcome.queued);
 
-      expect(await request(6, 8), DownloadRequestOutcome.merged);
+      expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);
+
+      final waiting = only();
+      expect(waiting.isWaiting, isTrue);
+      expect(waiting.startChapterUrl, '$bookUrl/2');
+      expect(waiting.endChapterUrl, '$bookUrl/3');
+
+      waiting.status = DownloadTask.statusCompleted;
+      service.onTaskFinished(waiting);
+      for (var i = 0; i < 50 && !only().isWaiting; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
 
       final task = only();
       expect(task.isWaiting, isTrue);
-      expect(task.startChapterUrl, '$bookUrl/2');
-      expect(task.endChapterUrl, '$bookUrl/8');
-      expect(task.totalCount, 7);
-      final stored = await db.downloadDao.getAll();
-      final row = stored.singleWhere((t) => t.bookUrl == bookUrl);
-      expect(row.startChapterUrl, '$bookUrl/2');
-      expect(row.endChapterUrl, '$bookUrl/8');
-    });
-
-    test('已經包含在排隊中的範圍裡就不動', () async {
-      await request(2, 8);
-
-      expect(await request(4, 5), DownloadRequestOutcome.merged);
-
-      final task = only();
-      expect(task.startChapterUrl, '$bookUrl/2');
+      expect(task.startChapterUrl, '$bookUrl/6');
       expect(task.endChapterUrl, '$bookUrl/8');
     });
 
-    test('排隊中的整本任務照樣是整本', () async {
-      final whole = DownloadTask(
+    test('這一輪被讀者暫停的，照樣停著，不排這次要的', () async {
+      final running = DownloadTask(
         bookUrl: bookUrl,
         bookName: '範圍',
-        totalCount: 10,
+        startChapterUrl: '$bookUrl/0',
+        endChapterUrl: '$bookUrl/1',
+        totalCount: 2,
+        status: DownloadTask.statusDownloading,
       );
-      await db.downloadDao.upsert(whole);
-      service.tasks.add(whole);
+      service.tasks.add(running);
+      service.activeTaskUrls.add(bookUrl);
+      expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);
 
-      expect(await request(6, 8), DownloadRequestOutcome.merged);
+      running.status = DownloadTask.statusPaused;
+      service.activeTaskUrls.remove(bookUrl);
+      service.onTaskFinished(running);
+      await Future<void>.delayed(const Duration(milliseconds: 100));
 
-      expect(only().startChapterUrl, isNull);
-      expect(only().endChapterUrl, isNull);
+      final task = only();
+      expect(task.isPaused, isTrue);
+      expect(task.startChapterUrl, '$bookUrl/0');
     });
 
     test('正在跑的任務：這一輪結束後排這次要的範圍', () async {

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 
@@ -101,8 +100,8 @@ mixin DownloadScheduler on DownloadBase {
     );
   }
 
-  /// 這本書的任務正在跑（或按了暫停、那一輪還在收尾）時使用者要下載的
-  /// 範圍：這一輪要下載的章節開跑時就定了，等這輪結束再排（同書架自動
+  /// 這本書已經有排隊中或在跑的任務（或按了暫停、那一輪還在收尾）時使用者
+  /// 要下載的範圍：那一輪要下載的章節開跑時就定了，等它結束再排（同書架自動
   /// 下載的 `_keepAfterRun`，ADR 0008）。
   final Map<String, List<_DownloadRequest>> _requestsAfterRun =
       <String, List<_DownloadRequest>>{};
@@ -112,18 +111,27 @@ mixin DownloadScheduler on DownloadBase {
     super.onTaskFinished(task);
     final requests = _requestsAfterRun.remove(task.bookUrl);
     if (requests == null) return;
+    // 讀者按了暫停的：照讀者的意思停著，等繼續後這輪真的結束再排。
+    if (task.isPaused) {
+      _requestsAfterRun[task.bookUrl] = requests;
+      return;
+    }
     // 這輪結束前讀者從佇列刪掉、移出書架或換源的，不再排回去。
     if (!tasks.any((t) => t.bookUrl == task.bookUrl)) return;
     unawaited(() async {
-      for (final request in requests) {
-        await _admitDownloadTask(
-          bookUrl: task.bookUrl,
-          bookName: request.bookName,
-          totalCount: request.totalCount,
-          fromUrl: request.fromUrl,
-          toUrl: request.toUrl,
-          intent: _DownloadTaskAdmissionIntent.userRequested,
-        );
+      try {
+        for (final request in requests) {
+          await _admitDownloadTask(
+            bookUrl: task.bookUrl,
+            bookName: request.bookName,
+            totalCount: request.totalCount,
+            fromUrl: request.fromUrl,
+            toUrl: request.toUrl,
+            intent: _DownloadTaskAdmissionIntent.userRequested,
+          );
+        }
+      } catch (error) {
+        AppLog.e('這輪下載結束後排使用者選的範圍失敗: $error');
       }
     }());
   }
@@ -149,8 +157,9 @@ mixin DownloadScheduler on DownloadBase {
   }
 
   /// 同一本書同時只有一個任務：書架自動下載碰到這本書已經在排隊或在跑就
-  /// 不排（由呼叫端照 ADR 0008 等這輪結束）。使用者要的範圍不丟：已經在
-  /// 排隊的任務放寬範圍把它包進去，在跑的等這輪結束再排。
+  /// 不排（由呼叫端照 ADR 0008 等這輪結束）。使用者要的範圍不丟：這本書
+  /// 已經有排隊中或在跑的任務時記下來，等那一輪結束再排（不和那一輪的範圍
+  /// 合併：兩段中間沒要的章節不該跟著下載）。
   Future<DownloadRequestOutcome> _admitDownloadTask({
     required String bookUrl,
     required String bookName,
@@ -191,30 +200,7 @@ mixin DownloadScheduler on DownloadBase {
       if (existingIndex != -1) {
         final existing = tasks[existingIndex];
         if (existing.isWaiting || existing.isDownloading) {
-          if (!userRequested) return dropped;
-          final widened = await _widened(existing, fromUrl, toUrl);
-          // 讀目錄的這段時間排程可能已經讓它開跑：照在跑的處理。
-          if (activeTaskUrls.contains(bookUrl)) return remember();
-          final index = tasks.indexOf(existing);
-          if (index == -1 || isTaskRetiring(bookUrl)) return dropped;
-          if (widened.from != existing.startChapterUrl ||
-              widened.to != existing.endChapterUrl) {
-            final task = DownloadTask(
-              bookUrl: bookUrl,
-              bookName: existing.bookName,
-              startChapterUrl: widened.from,
-              endChapterUrl: widened.to,
-              totalCount: widened.totalCount ?? existing.totalCount,
-              status: existing.status,
-              lastUpdateTime: DateTime.now().millisecondsSinceEpoch,
-              sortOrder: existing.sortOrder,
-            );
-            // 先換掉佇列裡的那一筆再寫資料庫：中間排程開跑的就是新範圍。
-            tasks[index] = task;
-            update();
-            await downloadDao.upsert(task);
-          }
-          return DownloadRequestOutcome.merged;
+          return userRequested ? remember() : dropped;
         }
         if (!userRequested && existing.isPaused) return dropped;
       }
@@ -252,71 +238,6 @@ mixin DownloadScheduler on DownloadBase {
       _addingTaskUrls.remove(bookUrl);
       completeTaskActivity(bookUrl);
     }
-  }
-
-  /// 排隊中的任務 [existing] 和這次要的範圍（[fromUrl]／[toUrl]，null 是
-  /// 從第一章／到最後一章）合起來的範圍：照這台存著的目錄取兩段的頭尾，
-  /// 一段的那一端沒有界限時合起來也沒有。[totalCount] 是合起來要下載的章
-  /// 數，開跑時照當下的目錄再算一次；目錄裡找不到的那一端（排隊後書源刪了
-  /// 那章，任務本來就會失敗）不算，只照另一段。這台沒有目錄時比不出先後，
-  /// 照這次要的範圍，有一段沒有界限的那一端放開。
-  Future<({String? from, String? to, int? totalCount})> _widened(
-    DownloadTask existing,
-    String? fromUrl,
-    String? toUrl,
-  ) async {
-    final chapters = await chapterDao.getByBook(existing.bookUrl);
-    if (chapters.isEmpty) {
-      return (
-        from: existing.startChapterUrl == null ? null : fromUrl,
-        to: existing.endChapterUrl == null ? null : toUrl,
-        totalCount: null,
-      );
-    }
-    final last = chapters.length - 1;
-    int? at(String? url, int open) {
-      if (url == null) return open;
-      final index = chapters.indexWhere((c) => c.url == url);
-      return index < 0 ? null : index;
-    }
-
-    // 一段的頭尾（反轉目錄後起點可能在終點後面，照 [chaptersInDownloadScope]
-    // 取兩者之間）與兩端有沒有界限；目錄裡找不到時是 null。
-    ({int low, int high, bool openStart, bool openEnd})? span(
-      String? from,
-      String? to,
-    ) {
-      final start = at(from, 0);
-      final end = at(to, last);
-      if (start == null || end == null) return null;
-      return (
-        low: math.min(start, end),
-        high: math.max(start, end),
-        openStart: from == null,
-        openEnd: to == null,
-      );
-    }
-
-    final spans = [
-      ?span(existing.startChapterUrl, existing.endChapterUrl),
-      ?span(fromUrl, toUrl),
-    ];
-    if (spans.isEmpty) {
-      return (from: fromUrl, to: toUrl, totalCount: null);
-    }
-    final low = spans.map((s) => s.low).reduce(math.min);
-    final high = spans.map((s) => s.high).reduce(math.max);
-    final openStart = spans.any((s) => s.openStart);
-    final openEnd = spans.any((s) => s.openEnd);
-    var count = 0;
-    for (var i = low; i <= high; i++) {
-      if (chapterIsDownloadable(chapters[i])) count++;
-    }
-    return (
-      from: openStart ? null : chapters[low].url,
-      to: openEnd ? null : chapters[high].url,
-      totalCount: count,
-    );
   }
 
   Future<void> startDownloads() async {
@@ -364,10 +285,8 @@ enum DownloadRequestOutcome {
   /// 排進佇列：新的任務，或取代這本書已經停下（完成、失敗、暫停）的任務。
   queued,
 
-  /// 這本書已經有排隊中的任務：放寬它的範圍，把這次要的章節包進去。
-  merged,
-
-  /// 這本書的任務正在跑（或按了暫停、那一輪還在收尾）：這輪結束後再排。
+  /// 這本書已經有排隊中或在跑的任務（或按了暫停、那一輪還在收尾）：那一輪
+  /// 結束後再排。
   afterCurrentRun,
 
   /// 沒排：這本書正在移出書架或換源，或同一本書的另一個要求正在排。

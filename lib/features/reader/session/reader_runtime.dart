@@ -400,9 +400,11 @@ class ReaderRuntime extends ChangeNotifier {
     } catch (error, stackTrace) {
       // 漏接的錯誤（例如規則等網站逾時）：還沒有排好的正文時只放下這次操作，
       // 開書會停在骨架、沒有說明也沒有重試；改成取不到正文，給重試與換源。
-      // 取消照舊只放下這次操作。
+      // 取消照舊只放下這次操作；程式錯誤（Error）照舊拋出去讓它被回報，換源
+      // 修不好。
       final cancelled = error is DioException && CancelToken.isCancel(error);
-      if (!cancelled &&
+      if (error is Exception &&
+          !cancelled &&
           !state.hasStableWorld &&
           isCurrentOperationToken(token)) {
         AppLog.e('開書失敗', error: error, stackTrace: stackTrace);

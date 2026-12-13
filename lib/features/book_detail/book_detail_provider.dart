@@ -56,7 +56,7 @@ class StorageDownloadQueueResult {
     );
   }
 
-  /// 這本書正在下載：這次選的章節等這一輪結束後再排。
+  /// 這本書已經在下載（排隊中或在跑）：這次選的章節等這一輪結束後再排。
   factory StorageDownloadQueueResult.afterCurrentRun(
     int count, {
     bool joinedShelf = false,
@@ -65,8 +65,8 @@ class StorageDownloadQueueResult {
     return StorageDownloadQueueResult._(
       queuedChapterCount: count,
       message: joinedShelf
-          ? '已加入書架；這本書正在下載，這一輪結束後接著下載這 $count $unit'
-          : '這本書正在下載，這一輪結束後接著下載這 $count $unit',
+          ? '已加入書架；這本書已經在下載，這一輪結束後接著下載這 $count $unit'
+          : '這本書已經在下載，這一輪結束後接著下載這 $count $unit',
     );
   }
 
@@ -766,7 +766,7 @@ class BookDetailProvider extends ChangeNotifier {
         unit: unit,
       );
     }
-    // 排進佇列，或併進這本書排隊中的任務：這些章節都在佇列裡了。
+    // 排進佇列：這些章節都在佇列裡了。
     return StorageDownloadQueueResult.queued(
       chapters.length,
       joinedShelf: joinsShelf,
@@ -974,6 +974,18 @@ class BookDetailProvider extends ChangeNotifier {
           bookDao: _bookDao,
           chapterDao: _chapterDao,
         );
+      } catch (_) {
+        // 沒換成：書還是舊的這本，剛才因為換源放下的目錄要重讀，不然頁面
+        // 留著空目錄也沒有錯誤說明。
+        _bookEpoch++;
+        if (_allChapters.isEmpty) {
+          unawaited(
+            _loadChapters().catchError((Object e) {
+              AppLog.e('換源沒成功後重讀目錄失敗: $e', error: e);
+            }),
+          );
+        }
+        rethrow;
       } finally {
         committed.complete();
         if (identical(_switchCommitting, committed.future)) {

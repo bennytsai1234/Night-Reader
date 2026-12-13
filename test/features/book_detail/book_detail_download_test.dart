@@ -216,7 +216,7 @@ void main() {
 
     final result = await provider.queueDownloadRange(1, 2);
 
-    expect(result.message, '這本書正在下載，這一輪結束後接著下載這 2 集');
+    expect(result.message, '這本書已經在下載，這一輪結束後接著下載這 2 集');
   });
 
   test('says nothing was queued when the request was dropped', () async {
