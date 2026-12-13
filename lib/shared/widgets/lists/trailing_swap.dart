@@ -37,13 +37,9 @@ class TrailingSwap extends StatelessWidget {
     );
   }
 
-  /// 列尾的開關、排序把手比 44 小：上下左右補到 44 的點擊範圍，列的高度接
-  /// 得住。要放在左右裁切的外面：開關自己補的左右那一截落在裁切範圍外，點不
-  /// 到。
-  static Widget _reach(Widget child) => HitSlop.toMinSize(
-    const Size(AppGlass.buttonSize, AppGlass.buttonSize),
-    child: child,
-  );
+  /// 列尾的開關、排序把手比一列矮：上下補到 44 的點擊範圍，列的高度接得住。
+  static Widget _reach(Widget child) =>
+      HitSlop.toMinSize(const Size(0, AppGlass.buttonSize), child: child);
 
   /// 開關（[GroupedSwitch]，40 寬）左右各補到 44 的點擊範圍時，右邊那一截在
   /// 列尾外面。

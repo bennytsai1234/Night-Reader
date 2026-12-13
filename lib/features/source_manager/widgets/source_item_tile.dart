@@ -286,9 +286,10 @@ class SourceEnabledSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      label: '$sourceName ${context.ui('啟用')}',
-      child: GroupedSwitch(value: value, onChanged: onChanged),
+    return GroupedSwitch(
+      value: value,
+      onChanged: onChanged,
+      semanticLabel: '$sourceName ${context.ui('啟用')}',
     );
   }
 }

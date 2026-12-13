@@ -860,12 +860,11 @@ class _RuleRow extends StatelessWidget implements GroupedSkeletonItem {
                                 padding: const EdgeInsets.only(
                                   left: AppSpacing.md,
                                 ),
-                                child: Semantics(
-                                  label: '${context.ui('啟用')} ${rule.name}',
-                                  child: GroupedSwitch(
-                                    value: rule.isEnabled,
-                                    onChanged: onToggle,
-                                  ),
+                                child: GroupedSwitch(
+                                  value: rule.isEnabled,
+                                  onChanged: onToggle,
+                                  semanticLabel:
+                                      '${context.ui('啟用')} ${rule.name}',
                                 ),
                               ),
                       ),
