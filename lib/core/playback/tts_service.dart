@@ -363,7 +363,9 @@ class TTSService extends ChangeNotifier {
         if (!_notificationPermissionChecked) {
           _notificationPermissionChecked = true;
           await _permissionService.requestNotification();
-          await SystemPlayback.instance.start();
+          // 系統一直不建好工作階段時最多等一下就念：少的只是系統播放資訊，
+          // 建好時才交給系統（[SystemPlayback.show] 記著最後一次）。
+          await SystemPlayback.instance.ready();
         }
         // 每次開始念先要音訊焦點，要不到不念（同 Legado）：別的 App 的聲音
         // 停下或壓低，來電與拔耳機時才收得到消息。
