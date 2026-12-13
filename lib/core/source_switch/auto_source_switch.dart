@@ -34,13 +34,9 @@ class AutoSourceSwitch implements BackgroundJob {
     this._switcher,
     Set<String> Function()? booksInUse,
     Stream<String>? releasedBooks,
-    Future<void> Function(String bookUrl)? keepDownloaded,
   }) : _work = work ?? BackgroundWork.instance,
        _booksInUse = booksInUse ?? (() => BooksInUse.bookUrls),
-       _releasedBooks = releasedBooks ?? BooksInUse.released,
-       _keepDownloaded =
-           keepDownloaded ??
-           ((bookUrl) => DownloadService().keepShelfBookDownloaded(bookUrl));
+       _releasedBooks = releasedBooks ?? BooksInUse.released;
 
   static final AutoSourceSwitch instance = AutoSourceSwitch();
 
@@ -54,7 +50,6 @@ class AutoSourceSwitch implements BackgroundJob {
   final SourceSwitchService? _switcher;
   final Set<String> Function() _booksInUse;
   final Stream<String> _releasedBooks;
-  final Future<void> Function(String bookUrl) _keepDownloaded;
 
   BookDao get _books => _bookDao ?? getIt<BookDao>();
   BookSourceDao get _sources => _sourceDao ?? getIt<BookSourceDao>();
@@ -66,6 +61,9 @@ class AutoSourceSwitch implements BackgroundJob {
         operationQuiescer: (oldBook) =>
             DownloadService().quiesceForSourceSwitch(oldBook),
         assetRetirer: BookCoverStorageService().handoffSourceSwitchAssets,
+        // 換好的書照新書源整本重抓（ADR 0008）。
+        keepShelfDownloaded: (bookUrl) =>
+            DownloadService().keepShelfBookDownloaded(bookUrl),
       );
 
   StreamSubscription<AppEvent>? _deletions;
@@ -265,9 +263,8 @@ class AutoSourceSwitch implements BackgroundJob {
         book = current;
         continue;
       }
+      // 書架上的書照新書源整本重抓（ADR 0008）由 commitSwitch 排。
       AppEventBus().fire(AppEventBus.upBookshelf);
-      // 書架上的書照新書源整本重抓（ADR 0008）。
-      unawaited(_keepDownloaded(target));
       return;
     }
   }

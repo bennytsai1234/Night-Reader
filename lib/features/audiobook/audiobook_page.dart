@@ -395,6 +395,8 @@ class _AudiobookPageState extends State<AudiobookPage> {
       operationQuiescer: (oldBook) =>
           DownloadService().quiesceForSourceSwitch(oldBook),
       assetRetirer: BookCoverStorageService().handoffSourceSwitchAssets,
+      keepShelfDownloaded: (bookUrl) =>
+          DownloadService().keepShelfBookDownloaded(bookUrl),
     );
     final prepared = await ChangeSourceSheet.showForSwitch(
       context: context,

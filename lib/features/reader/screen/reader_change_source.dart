@@ -34,6 +34,8 @@ final class ReaderChangeSource {
     operationQuiescer: (oldBook) =>
         DownloadService().quiesceForSourceSwitch(oldBook),
     assetRetirer: BookCoverStorageService().handoffSourceSwitchAssets,
+    keepShelfDownloaded: (bookUrl) =>
+        DownloadService().keepShelfBookDownloaded(bookUrl),
   );
 
   /// 打開換源清單。[chapterIndex] 是取不到的那一章（付費章節提示旁的

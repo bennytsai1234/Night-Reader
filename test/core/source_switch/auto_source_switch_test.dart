@@ -148,10 +148,10 @@ void main() {
       switcher: SourceSwitchService(
         service: sites,
         sourceDao: db.bookSourceDao,
+        keepShelfDownloaded: (bookUrl) async => downloads.add(bookUrl),
       ),
       booksInUse: () => inUse,
       releasedBooks: released.stream,
-      keepDownloaded: (bookUrl) async => downloads.add(bookUrl),
     )..listen();
     await db.bookSourceDao.upsertAll([
       BookSource(bookSourceUrl: 'old', bookSourceName: 'old'),
@@ -283,10 +283,10 @@ void main() {
           }
           return _Lease();
         },
+        keepShelfDownloaded: (bookUrl) async => downloads.add(bookUrl),
       ),
       booksInUse: () => inUse,
       releasedBooks: released.stream,
-      keepDownloaded: (bookUrl) async => downloads.add(bookUrl),
     )..listen();
     return lease;
   }

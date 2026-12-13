@@ -1077,6 +1077,39 @@ void main() {
       );
     });
 
+    // 舊書源的正文換源時刪掉了，只剩新書源讀到的那一章：書架上的書照新書源
+    // 整本重抓（ADR 0008、0069）。手動換源（書籍詳情、閱讀器）與自動換源都
+    // 經 commitSwitch，在這裡排一次。
+    for (final (name, shelf, expected) in [
+      ('書架上的書換好照新書源整本重抓', true, ['new-origin/book/1']),
+      ('不在書架上的書（只是打開來看）不排下載', false, <String>[]),
+    ]) {
+      test(name, () async {
+        final oldBook = _currentBook()..isInBookshelf = shelf;
+        await db.bookDao.upsert(oldBook);
+        await db.chapterDao.insertChapters(_chapters(oldBook.bookUrl, 3));
+        final downloads = <String>[];
+        final candidate = _candidate('new-origin');
+        final service = SourceSwitchService(
+          service: _FakeBookSourceService(
+            chapters: _chapters(candidate.bookUrl, 4),
+          ),
+          sourceDao: db.bookSourceDao,
+          keepShelfDownloaded: (bookUrl) async => downloads.add(bookUrl),
+        );
+        final prepared = await service.prepareSwitch(oldBook, candidate);
+
+        await service.commitSwitch(
+          oldBook,
+          prepared,
+          bookDao: db.bookDao,
+          chapterDao: db.chapterDao,
+        );
+
+        expect(downloads, expected);
+      });
+    }
+
     test('PreparedSourceSwitch 不接受不可讀正文', () {
       final migratedBook = _currentBook().copyWith(
         bookUrl: 'new-origin/book/1',

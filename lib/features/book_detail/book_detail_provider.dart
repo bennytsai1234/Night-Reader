@@ -331,6 +331,8 @@ class BookDetailProvider extends ChangeNotifier {
           operationQuiescer: (oldBook) =>
               _resolvedDownloadService.quiesceForSourceSwitch(oldBook),
           assetRetirer: _coverStorage.handoffSourceSwitchAssets,
+          keepShelfDownloaded: (bookUrl) =>
+              _resolvedDownloadService.keepShelfBookDownloaded(bookUrl),
         );
     _updates =
         updates ??
