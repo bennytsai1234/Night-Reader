@@ -8,6 +8,8 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/core/engine/explore_url_parser.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/features/explore/explore_group_order.dart';
+import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -23,6 +25,7 @@ typedef ExploreKindsLoader = Future<List<ExploreKind>> Function(
 class ExploreProvider extends ChangeNotifier {
   final BookSourceDao _sourceDao;
   final ExploreKindsLoader _kindsLoader;
+  final CheckSourceService? _checkService;
   StreamSubscription<List<BookSource>>? _sourceSubscription;
   final Completer<void> _firstSources = Completer<void>();
 
@@ -48,6 +51,10 @@ class ExploreProvider extends ChangeNotifier {
   List<String> _groups = [];
   Map<String, int> _groupCounts = {};
   String? _selectedGroup;
+  int _groupOrderSaveFailureCount = 0;
+  bool _groupMutationInProgress = false;
+  bool _checking = false;
+  bool _disposed = false;
 
   /// 各類別的發現書源數；還沒讀到書源時是上次記下的。
   Map<BookSourceKind, int> _kindCounts = {};
@@ -71,6 +78,34 @@ class ExploreProvider extends ChangeNotifier {
 
   List<BookSource> get sources => _filteredSources;
   List<String> get groups => _groups;
+  List<BookSource> get sourcesForGroupEditing =>
+      List<BookSource>.unmodifiable(_allSources);
+  List<String> get orderedUserGroups {
+    final present = _userGroups.toSet();
+    final saved = ExploreGroupOrder.read(kind);
+    return List<String>.unmodifiable([
+      for (final group in saved)
+        if (present.remove(group)) group,
+      ...present,
+    ]);
+  }
+
+  List<String> get validationGroups => [
+    for (final group in _groups)
+      if (isSourceStatusGroup(group)) group,
+  ];
+  int get groupOrderSaveFailureCount => _groupOrderSaveFailureCount;
+  bool get canManageGroups =>
+      !_isLoadingSources &&
+      _sourceLoadError == null &&
+      !_groupMutationInProgress &&
+      _allSources.isNotEmpty &&
+      !_checking;
+
+  List<String> get _userGroups => [
+    for (final group in _groups)
+      if (!isSourceStatusGroup(group)) group,
+  ];
 
   /// 清單列的是哪一類書源：選的那一類有發現書源就是它，否則是第一個有的。
   BookSourceKind get kind {
@@ -78,7 +113,7 @@ class ExploreProvider extends ChangeNotifier {
     return kinds.firstOrNull ?? _chosenKind;
   }
 
-  /// 有發現書源的類別；不只一類時頁首才有類型鈕。
+  /// 類型選單只啟用有發現書源的類別。
   List<BookSourceKind> get kinds => [
     for (final kind in switchableKinds)
       if ((_kindCounts[kind] ?? 0) > 0) kind,
@@ -106,8 +141,8 @@ class ExploreProvider extends ChangeNotifier {
   /// 上次讀完時的版面：目前這一類「全部」的書源數與各分組的名稱、書源數，
   /// 以及各類別的書源數，JSON `{"all": n, "groups": [[分組, 書源數], ...],
   /// "kinds": [[類別, 書源數], ...]}`（類別是 [BookSourceKind.name]）。開 App
-  /// 建立時同步讀出，第一次讀到書源前照它決定頁首有沒有分組鈕與類型鈕，
-  /// 不會讀完才長出來。沒有 `kinds` 的舊紀錄照樣用，類型鈕等書源讀完。鍵名
+  /// 建立時同步讀出，第一次讀到書源前照它決定骨架列數與可選類別。
+  /// 沒有 `kinds` 的舊紀錄照樣用，類型鈕等書源讀完。鍵名
   /// 沿用分組還是一排膠囊時的名字。
   static const String _groupRecordKey = 'explore_filter_bar';
 
@@ -126,9 +161,14 @@ class ExploreProvider extends ChangeNotifier {
 
   ExploreProvider({BookSourceDao? sourceDao, ExploreKindsLoader? kindsLoader})
     : _sourceDao = sourceDao ?? getIt<BookSourceDao>(),
-      _kindsLoader = kindsLoader ?? BookSourceService().exploreKinds {
+      _kindsLoader = kindsLoader ?? BookSourceService().exploreKinds,
+      _checkService = getIt.isRegistered<CheckSourceService>()
+          ? getIt<CheckSourceService>()
+          : null {
     _readChosenKind();
     _readGroupRecord();
+    _checking = _checkService?.isChecking ?? false;
+    _checkService?.addListener(_onCheckServiceChanged);
     _bindSources();
   }
 
@@ -212,6 +252,24 @@ class ExploreProvider extends ChangeNotifier {
     if (!saved && _savedGroupRecord == encoded) _savedGroupRecord = null;
   }
 
+  Future<bool> reorderUserGroups(List<String> order) async {
+    final current = orderedUserGroups;
+    if (!canManageGroups ||
+        order.length != current.length ||
+        !order.toSet().containsAll(current)) {
+      return false;
+    }
+    if (listEquals(current, order)) return true;
+    final saving = ExploreGroupOrder.save(kind, order);
+    notifyListeners();
+    final saved = await saving;
+    if (!saved && !_disposed) {
+      _groupOrderSaveFailureCount++;
+      notifyListeners();
+    }
+    return saved;
+  }
+
   void _bindSources() {
     _sourceSubscription = _sourceDao.watchDiscoveryPart().listen(
       (sources) {
@@ -260,7 +318,6 @@ class ExploreProvider extends ChangeNotifier {
         ? null
         : _cacheKeyForSource(expandedSource);
     final previousKind = kind;
-
     _discoverable =
         sources.where((source) => source.canParticipateInDiscovery).toList()
           ..sort((a, b) => a.customOrder.compareTo(b.customOrder));
@@ -322,6 +379,7 @@ class ExploreProvider extends ChangeNotifier {
     }
     _groupCounts = counts;
     _groups = counts.keys.toList()..sort();
+    if (_allSources.isEmpty) _searchQuery = '';
     _rememberGroupRecord();
     // 選中的分組已不存在（書源被刪除、改分組或換了類別）時回到「全部」。
     if (_selectedGroup != null && !counts.containsKey(_selectedGroup)) {
@@ -376,7 +434,9 @@ class ExploreProvider extends ChangeNotifier {
   }
 
   void setSearchQuery(String query) {
-    _searchQuery = query;
+    final normalized = query.trim();
+    if (_searchQuery == normalized) return;
+    _searchQuery = normalized;
     _invalidateKindsRequest();
     _expandedIndex = -1;
     _expandedKinds = [];
@@ -388,12 +448,8 @@ class ExploreProvider extends ChangeNotifier {
     // 選單開著時書源可能剛讀完、這個分組已經不在：不接受，免得整個清單被
     // 濾空。重讀書源時也會把不存在的分組清掉（見上面）。
     if (group != null && !_groupCounts.containsKey(group)) return;
-    if (_selectedGroup == group) {
-      _selectedGroup = null;
-    } else {
-      _selectedGroup = group;
-    }
-    _searchQuery = '';
+    if (_selectedGroup == group) return;
+    _selectedGroup = group;
     _invalidateKindsRequest();
     _expandedIndex = -1;
     _expandedKinds = [];
@@ -401,24 +457,67 @@ class ExploreProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _applyFilter() {
-    if (_selectedGroup != null) {
-      _filteredSources = _allSources
-          .where(
-            (source) =>
-                splitSourceGroups(source.bookSourceGroup)
-                    .contains(_selectedGroup),
-          )
-          .toList();
-    } else if (_searchQuery.isNotEmpty) {
-      final key = _searchQuery.toLowerCase();
-      _filteredSources = _allSources.where((source) {
-        return source.bookSourceName.toLowerCase().contains(key) ||
-            (source.bookSourceGroup?.toLowerCase().contains(key) ?? false);
-      }).toList();
-    } else {
-      _filteredSources = List.from(_allSources);
+  /// 以開啟選取器時的類型、勾選為準，只更動讀者親自勾選或取消的書源。
+  Future<void> saveGroupMembers({
+    required BookSourceKind kind,
+    required String group,
+    required Set<String> original,
+    required Set<String> selected,
+  }) async {
+    if (!canManageGroups) throw StateError('書源正忙，等它做完再編輯分組');
+    if (this.kind != kind || selected.isEmpty) {
+      throw StateError('可用書源已變更，請重新選擇');
     }
+    _groupMutationInProgress = true;
+    notifyListeners();
+    try {
+      await _sourceDao.updateGroupMembershipByUrls(
+        discoveryKind: kind,
+        group: group,
+        addUrls: selected.difference(original),
+        removeUrls: original.difference(selected),
+        selectedUrls: selected,
+      );
+      final latest = await _sourceDao.getDiscoveryPart();
+      if (_disposed) return;
+      _reloadFromSnapshot(latest);
+      if (this.kind != kind || !_groupCounts.containsKey(group)) {
+        throw StateError('可用書源已變更，請重新選擇');
+      }
+      if (original.isEmpty && ExploreGroupOrder.read(kind).isNotEmpty) {
+        final order = List.of(orderedUserGroups)..remove(group);
+        order.add(group);
+        if (!await ExploreGroupOrder.save(kind, order)) {
+          _groupOrderSaveFailureCount++;
+        }
+        if (_disposed) return;
+      }
+      // 新成員不能被先前的搜尋字詞藏起來。
+      _searchQuery = '';
+      _selectedGroup = group;
+      _invalidateKindsRequest();
+      _expandedIndex = -1;
+      _expandedKinds = [];
+      _applyFilter();
+    } finally {
+      _groupMutationInProgress = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  void _applyFilter() {
+    final key = _searchQuery.toLowerCase();
+    _filteredSources = _allSources.where((source) {
+      final matchesName =
+          key.isEmpty || source.bookSourceName.toLowerCase().contains(key);
+      if (_selectedGroup == null && matchesName) return true;
+      final groups = source.groupTags;
+      if (_selectedGroup != null && !groups.contains(_selectedGroup)) {
+        return false;
+      }
+      return matchesName ||
+          groups.any((name) => name.toLowerCase().contains(key));
+    }).toList();
   }
 
   Future<void> toggleExpand(int index) async {
@@ -543,10 +642,19 @@ class ExploreProvider extends ChangeNotifier {
     await _loadSources();
   }
 
+  void _onCheckServiceChanged() {
+    final checking = _checkService?.isChecking ?? false;
+    if (_checking == checking) return;
+    _checking = checking;
+    notifyListeners();
+  }
+
   @override
   void dispose() {
+    _disposed = true;
     _kindsRequestGeneration++;
     _sourceSubscription?.cancel();
+    _checkService?.removeListener(_onCheckServiceChanged);
     super.dispose();
   }
 }

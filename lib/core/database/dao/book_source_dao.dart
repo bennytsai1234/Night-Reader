@@ -235,6 +235,61 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
         .write(BookSourcesCompanion(enabled: Value(enabled)));
   }
 
+  /// 只套用勾選有變動的成員。從最新資料確認類別、發現資格與其他分組，
+  /// 寫入時只改分組欄，保留書源規則和同時更新的資料。
+  Future<void> updateGroupMembershipByUrls({
+    required String group,
+    Set<String> addUrls = const {},
+    Set<String> removeUrls = const {},
+    BookSourceKind? discoveryKind,
+    Set<String>? selectedUrls,
+  }) async {
+    final nameError = sourceGroupNameError(group);
+    if (nameError != null) throw ArgumentError.value(group, 'group', nameError);
+    if (addUrls.isEmpty && removeUrls.isEmpty) return;
+    final name = group.trim();
+    await transaction(() async {
+      final sources = discoveryKind == null
+          ? await getAllPart()
+          : await getDiscoveryPart();
+      final changes = <(String, String?)>[];
+      var hasSelection = selectedUrls == null;
+      for (final source in sources) {
+        final url = source.bookSourceUrl;
+        final add = addUrls.contains(url);
+        final remove = removeUrls.contains(url);
+        final selected = selectedUrls?.contains(url) ?? false;
+        if (!add && !remove && !selected) continue;
+        if (discoveryKind != null &&
+            (source.sourceKind != discoveryKind ||
+                !source.canParticipateInDiscovery)) {
+          continue;
+        }
+        final groups = source.groupTags;
+        if ((add && groups.add(name)) || (remove && groups.remove(name))) {
+          changes.add((url, groups.isEmpty ? null : groups.join(',')));
+        }
+        if (selected && groups.contains(name)) hasSelection = true;
+      }
+      // 編輯途中勾選的書源已經全部不可用，不能只寫入取消勾選的部分。
+      if (!hasSelection) throw StateError('可用書源已變更，請重新選擇');
+      await _writeGroupChanges(changes);
+    });
+  }
+
+  Future<void> _writeGroupChanges(List<(String, String?)> changes) async {
+    if (changes.isEmpty) return;
+    await batch((updates) {
+      for (final (url, groupValue) in changes) {
+        updates.update(
+          bookSources,
+          BookSourcesCompanion(bookSourceGroup: Value(groupValue)),
+          where: (source) => source.bookSourceUrl.equals(url),
+        );
+      }
+    });
+  }
+
   Future<void> updateEnabledExploreByUrls(
     List<String> urls,
     bool enabledExplore,
@@ -333,16 +388,30 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
   }
 
   Future<void> renameGroup(String oldName, String newName) async {
-    final all = await getAll();
-    for (final s in all) {
-      final groups = splitSourceGroups(s.bookSourceGroup);
-      if (groups.contains(oldName)) {
-        final updated = groups.map((g) => g == oldName ? newName : g).join(',');
-        await (update(bookSources)
-              ..where((t) => t.bookSourceUrl.equals(s.bookSourceUrl)))
-            .write(BookSourcesCompanion(bookSourceGroup: Value(updated)));
-      }
+    final nameError = sourceGroupNameError(newName);
+    if (nameError != null) {
+      throw ArgumentError.value(newName, 'newName', nameError);
     }
+    final normalizedName = newName.trim();
+    if (oldName == normalizedName) return;
+    await transaction(() async {
+      final all = await getAllPart();
+      final changes = <(String, String?)>[];
+      for (final source in all) {
+        final groups = splitSourceGroups(source.bookSourceGroup).toList();
+        final oldIndex = groups.indexOf(oldName);
+        if (oldIndex < 0) continue;
+        groups.removeAt(oldIndex);
+        if (!groups.contains(normalizedName)) {
+          groups.insert(oldIndex, normalizedName);
+        }
+        changes.add((
+          source.bookSourceUrl,
+          groups.isEmpty ? null : groups.join(','),
+        ));
+      }
+      await _writeGroupChanges(changes);
+    });
   }
 
   Future<void> removeGroupLabel(String name) async {

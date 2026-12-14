@@ -19,6 +19,7 @@ import 'package:night_reader/core/network/source_tls.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/sync/source_sync.dart';
+import 'package:night_reader/features/explore/explore_group_order.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'ai_repair/repair_runs.dart';
@@ -675,21 +676,24 @@ class SourceManagerProvider with ChangeNotifier {
       if (_sources.any((s) => s.sourceKind == kind)) label,
   ];
 
-  /// 書源上出現的校驗結果標記，照 [sourceRuntimeStatusTags] 的順序
-  /// （「異常」在最前）；篩選選單把它們和使用者自己的分組分開列。
+  /// 校驗結果依 [sourceRuntimeStatusTags] 排列，其他系統標記接在後面。
   List<String> get checkResultTags => [
     for (final tag in sourceRuntimeStatusTags)
       if (_allGroups.contains(tag)) tag,
+    for (final tag in _allGroups)
+      if (!sourceRuntimeStatusTags.contains(tag) && isSourceStatusGroup(tag))
+        tag,
   ];
 
   /// 有沒有書源校驗過（有校驗時間或校驗標記）：「沒有異常」篩選據此能不能選。
   bool get anySourceChecked =>
-      checkResultTags.isNotEmpty || _sources.any((s) => s.lastCheckTime > 0);
+      sourceRuntimeStatusTags.any(_allGroups.contains) ||
+      _sources.any((s) => s.lastCheckTime > 0);
 
   /// 使用者自己的分組，不含校驗結果標記。
   List<String> get userGroups => [
     for (final group in _allGroups)
-      if (!sourceRuntimeStatusTags.contains(group)) group,
+      if (!isSourceStatusGroup(group)) group,
   ];
 
   /// [entrance] 是書源管理頁的進場動畫；播完才讀書源（ADR 0018）。
@@ -1391,6 +1395,7 @@ class SourceManagerProvider with ChangeNotifier {
     if (!_beginBatchOperation()) return;
     try {
       await _dao.renameGroup(normalizedOldName, normalizedNewName);
+      await ExploreGroupOrder.replace(normalizedOldName, normalizedNewName);
       if (filterGroup == groupFilter(normalizedOldName)) {
         filterGroup = groupFilter(normalizedNewName);
       }
@@ -1404,6 +1409,7 @@ class SourceManagerProvider with ChangeNotifier {
     if (!_beginBatchOperation()) return;
     try {
       await _dao.removeGroupLabel(name);
+      await ExploreGroupOrder.replace(name, null);
       if (filterGroup == groupFilter(name)) filterGroup = '全部';
       await loadSources();
     } finally {
@@ -1460,13 +1466,10 @@ class SourceManagerProvider with ChangeNotifier {
     final selectedUrls = urls.toSet();
     if (selectedUrls.isEmpty || !_beginBatchOperation()) return;
     try {
-      for (var url in selectedUrls) {
-        final s = await _dao.getByUrl(url);
-        if (s != null) {
-          s.addGroup(normalizedGroup);
-          await _dao.upsert(s);
-        }
-      }
+      await _dao.updateGroupMembershipByUrls(
+        addUrls: selectedUrls,
+        group: normalizedGroup,
+      );
       _selectedUrls.removeAll(selectedUrls);
       await loadSources();
     } finally {
@@ -1480,13 +1483,10 @@ class SourceManagerProvider with ChangeNotifier {
     final selectedUrls = urls.toSet();
     if (selectedUrls.isEmpty || !_beginBatchOperation()) return;
     try {
-      for (var url in selectedUrls) {
-        final s = await _dao.getByUrl(url);
-        if (s != null) {
-          s.removeGroup(normalizedGroup);
-          await _dao.upsert(s);
-        }
-      }
+      await _dao.updateGroupMembershipByUrls(
+        removeUrls: selectedUrls,
+        group: normalizedGroup,
+      );
       _selectedUrls.removeAll(selectedUrls);
       await loadSources();
     } finally {

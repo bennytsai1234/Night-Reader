@@ -49,6 +49,20 @@ void main() {
     expect(provider.anySourceChecked, isFalse);
   });
 
+  test('修復標記可以篩選，不當成讀者分組或校驗紀錄', () async {
+    await dao.upsert(
+      BookSource(
+        bookSourceUrl: 'https://a.test',
+        bookSourceName: '甲',
+        bookSourceGroup: '常用,AI 修不好',
+      ),
+    );
+    final provider = await loadedProvider();
+    expect(provider.userGroups, ['常用']);
+    expect(provider.checkResultTags, ['AI 修不好']);
+    expect(provider.anySourceChecked, isFalse);
+  });
+
   test('校驗過、全部正常沒有標記時「沒有異常」也能選', () async {
     await dao.upsert(
       BookSource(

@@ -39,6 +39,10 @@ class PreferKey {
   /// 書架列表併成一面（`ShelfLook.mergedList`）。名稱是試用時取的，沿用下來，
   /// 開著的手機升級後照樣開著。
   static const String shelfMergedList = 'trial_shelf_merged_list';
+
+  /// 發現頁小說、漫畫與有聲分組順序鍵名的前綴；偏好會進完整備份，不加入
+  /// 跨裝置設定同步。
+  static const String exploreGroupOrderPrefix = 'explore_group_order_';
   static const String userAgent = 'userAgent';
   static const String showUnread = 'showUnread';
   static const String bookGroupStyle = 'bookGroupStyle';
