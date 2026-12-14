@@ -1,0 +1,338 @@
+import 'package:drift/native.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/features/explore/explore_page.dart';
+import 'package:night_reader/features/explore/explore_provider.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/search_field.dart';
+import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  late AppDatabase db;
+  late BookSourceDao dao;
+
+  setUp(() async {
+    await GetIt.instance.reset();
+    SharedPreferences.setMockInitialValues({});
+    getIt.registerSingleton<SharedPreferences>(
+      await SharedPreferences.getInstance(),
+    );
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    dao = BookSourceDao(db);
+    getIt.registerSingleton<BookSourceDao>(dao);
+  });
+
+  tearDown(() async {
+    await db.close();
+    await GetIt.instance.reset();
+  });
+
+  BookSource source(
+    String url,
+    String name, {
+    String? group,
+    int type = 0,
+    bool discoverable = true,
+  }) => BookSource(
+    bookSourceUrl: 'https://$url.example',
+    bookSourceName: name,
+    bookSourceGroup: group,
+    bookSourceType: type,
+    exploreUrl: discoverable ? '/explore' : null,
+    enabledExplore: discoverable,
+    jsLib: 'function preserve() {}',
+    ruleSearch: SearchRule(bookList: '.books', name: '.name'),
+  );
+
+  Future<ExploreProvider> openPage(
+    WidgetTester tester,
+    List<BookSource> sources,
+  ) async {
+    await tester.runAsync(() => dao.upsertAll(sources));
+    final provider = ExploreProvider(sourceDao: dao);
+    await tester.runAsync(() => provider.firstSources);
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ExploreProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const ExplorePage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    return provider;
+  }
+
+  Future<void> settle(WidgetTester tester) async {
+    for (var i = 0; i < 5; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pumpAndSettle();
+    }
+  }
+
+  Future<void> openGroupSheet(WidgetTester tester) async {
+    await tester.tap(find.byTooltip('分組'));
+    await tester.pumpAndSettle();
+    expect(find.text('書源分組'), findsOneWidget);
+  }
+
+  Future<void> beginCreate(WidgetTester tester, String name) async {
+    await tester.tap(find.byTooltip('新增分組'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, name);
+    await tester.tap(find.text('確定'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'fixed search filters by name and group without opening keyboard',
+    (tester) async {
+      final provider = await openPage(tester, [
+        source('a', 'Common novels', group: '常用'),
+        source('b', 'Other novels', group: '常用,備用'),
+        source('c', '漫畫來源', type: 2, group: '常用'),
+      ]);
+
+      final field = find.byType(SearchField);
+      expect(field, findsOneWidget);
+      expect(tester.widget<SearchField>(field).autofocus, isFalse);
+      expect(tester.testTextInput.isVisible, isFalse);
+
+      await tester.enterText(find.byType(TextField).first, '  COMMON  ');
+      await tester.pumpAndSettle();
+      expect(provider.searchQuery, 'COMMON');
+      expect(find.text('Common novels'), findsOneWidget);
+      expect(find.text('Other novels'), findsNothing);
+
+      await openGroupSheet(tester);
+      await tester.tap(find.text('常用').last);
+      await tester.pumpAndSettle();
+      expect(provider.selectedGroup, '常用');
+      expect(provider.searchQuery, 'COMMON');
+      expect(find.text('Common novels'), findsOneWidget);
+
+      await tester.tap(find.bySemanticsLabel('清除'));
+      await tester.pumpAndSettle();
+      expect(provider.searchQuery, isEmpty);
+      expect(provider.selectedGroup, '常用');
+      expect(find.text('Common novels'), findsOneWidget);
+      expect(find.text('Other novels'), findsOneWidget);
+      expect(find.text('漫畫來源'), findsNothing);
+    },
+  );
+
+  testWidgets('cancelling member selection writes no group membership', (
+    tester,
+  ) async {
+    await openPage(tester, [source('a', '未分組書源')]);
+    await openGroupSheet(tester);
+    await beginCreate(tester, '常用');
+    expect(find.text('加入「常用」'), findsOneWidget);
+
+    await tester.tap(find.text('未分組書源'));
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await settle(tester);
+
+    expect((await dao.getByUrl('https://a.example'))!.groupTags, isEmpty);
+    expect(find.text('常用'), findsNothing);
+  });
+
+  testWidgets('invalid names stay in the dialog and internal spaces are kept', (
+    tester,
+  ) async {
+    await openPage(tester, [source('a', '未分組書源')]);
+    await openGroupSheet(tester);
+    await tester.tap(find.byTooltip('新增分組'));
+    await tester.pumpAndSettle();
+    final nameField = find.byType(TextField).last;
+
+    await tester.enterText(nameField, '   ');
+    await tester.tap(find.text('確定'));
+    await tester.pumpAndSettle();
+    expect(find.text('請輸入分組名稱'), findsOneWidget);
+
+    await tester.enterText(nameField, '甲,乙');
+    await tester.tap(find.text('確定'));
+    await tester.pumpAndSettle();
+    expect(find.text('分組名稱不能包含分隔符'), findsOneWidget);
+
+    await tester.enterText(nameField, '異常');
+    await tester.tap(find.text('確定'));
+    await tester.pumpAndSettle();
+    expect(find.text('這是校驗狀態，不能作為分組名稱'), findsOneWidget);
+
+    await tester.enterText(nameField, '  常用 書源  ');
+    await tester.tap(find.text('確定'));
+    await tester.pumpAndSettle();
+    expect(find.text('加入「常用 書源」'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect((await dao.getByUrl('https://a.example'))!.groupTags, isEmpty);
+  });
+
+  testWidgets('adding to an existing name preserves other groups and spaces', (
+    tester,
+  ) async {
+    final provider = await openPage(tester, [
+      source('a', '甲書源', group: '常用 書源,別組'),
+      source('b', '乙書源', group: '常用 書源'),
+      source('c', '未分組書源'),
+    ]);
+    await openGroupSheet(tester);
+    await beginCreate(tester, '常用 書源');
+    expect(find.text('加入「常用 書源」'), findsOneWidget);
+
+    final search = find.byType(TextField).last;
+    await tester.enterText(search, '未分組');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('未分組書源').first);
+    await tester.pump();
+    await tester.tap(find.text('完成（3）'));
+    await tester.pumpAndSettle();
+    await settle(tester);
+
+    expect(provider.selectedGroup, '常用 書源');
+    expect((await dao.getByUrl('https://a.example'))!.groupTags, {
+      '常用 書源',
+      '別組',
+    });
+    expect((await dao.getByUrl('https://b.example'))!.groupTags, {'常用 書源'});
+    expect((await dao.getByUrl('https://c.example'))!.groupTags, {'常用 書源'});
+  });
+
+  testWidgets(
+    'creating and editing a group changes real selected members only',
+    (tester) async {
+      final provider = await openPage(tester, [
+        source('a', '甲書源'),
+        source('b', '乙書源', group: '別組'),
+        source('hidden', '隱藏書源', group: '常用', discoverable: false),
+        source('comic', '漫畫書源', group: '常用', type: 2),
+      ]);
+
+      // 舊搜尋不應蓋住新建分組的成員結果。
+      await tester.enterText(find.byType(TextField).first, '不會符合');
+      await tester.pumpAndSettle();
+      expect(provider.isEmpty, isTrue);
+      await openGroupSheet(tester);
+      await beginCreate(tester, '常用');
+
+      final pickerSearch = find.byType(TextField).last;
+      await tester.enterText(pickerSearch, '甲書源');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('甲書源').first);
+      await tester.pump();
+      await tester.enterText(pickerSearch, '乙書源');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('乙書源').first);
+      await tester.pump();
+      await tester.tap(find.text('完成（2）'));
+      await tester.pumpAndSettle();
+      await settle(tester);
+
+      expect(provider.selectedGroup, '常用');
+      expect(provider.searchQuery, isEmpty);
+      final first = (await dao.getByUrl('https://a.example'))!;
+      final second = (await dao.getByUrl('https://b.example'))!;
+      expect(first.groupTags, {'常用'});
+      expect(second.groupTags, {'別組', '常用'});
+      expect(first.ruleSearch?.bookList, '.books');
+      expect(second.jsLib, 'function preserve() {}');
+      expect((await dao.getByUrl('https://hidden.example'))!.groupTags, {'常用'});
+      expect((await dao.getByUrl('https://comic.example'))!.groupTags, {'常用'});
+
+      // 長按使用者分組開成員編輯，搜尋隱藏的已勾選成員仍保留；只取消甲。
+      await openGroupSheet(tester);
+      await tester.longPress(find.text('常用').last);
+      await tester.pumpAndSettle();
+      expect(find.text('編輯「常用」'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, '甲書源');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('甲書源').first);
+      await tester.pump();
+      await tester.enterText(find.byType(TextField).last, '乙書源');
+      await tester.pumpAndSettle();
+      expect(find.text('乙書源').first, findsOneWidget);
+      expect(find.byIcon(Icons.check_rounded), findsWidgets);
+      await tester.tap(find.text('完成（1）'));
+      await tester.pumpAndSettle();
+      await settle(tester);
+
+      expect((await dao.getByUrl('https://a.example'))!.groupTags, isEmpty);
+      expect((await dao.getByUrl('https://b.example'))!.groupTags, {
+        '別組',
+        '常用',
+      });
+      expect((await dao.getByUrl('https://hidden.example'))!.groupTags, {'常用'});
+      expect((await dao.getByUrl('https://comic.example'))!.groupTags, {'常用'});
+    },
+  );
+
+  testWidgets(
+    'the validation mark named 全部 remains distinct from all sources',
+    (tester) async {
+      final provider = await openPage(tester, [
+        source('a', '來源甲', group: '全部'),
+        source('b', '來源乙', group: '常用'),
+      ]);
+      await openGroupSheet(tester);
+
+      expect(find.text('全部・小說源'), findsOneWidget);
+      expect(find.text('全部').last, findsOneWidget);
+      await tester.tap(find.text('全部').last);
+      await tester.pumpAndSettle();
+      expect(provider.selectedGroup, '全部');
+      expect(provider.sources.map((source) => source.bookSourceName), ['來源甲']);
+    },
+  );
+
+  testWidgets('validation marks can filter but do not open member editing', (
+    tester,
+  ) async {
+    final provider = await openPage(tester, [source('a', '狀態書源', group: '異常')]);
+    await openGroupSheet(tester);
+
+    expect(find.text('異常'), findsOneWidget);
+    expect(find.byIcon(Icons.drag_handle_rounded), findsNothing);
+    expect(find.text('編輯「異常」'), findsNothing);
+
+    await tester.tap(find.text('異常'));
+    await tester.pumpAndSettle();
+    expect(provider.selectedGroup, '異常');
+    expect(provider.sources.map((source) => source.bookSourceName), ['狀態書源']);
+  });
+
+  testWidgets('dragging groups updates the saved order', (tester) async {
+    final provider = await openPage(tester, [
+      source('a', '甲書源', group: 'A'),
+      source('b', '乙書源', group: 'B'),
+    ]);
+    await openGroupSheet(tester);
+    expect(provider.orderedUserGroups, ['A', 'B']);
+
+    final handles = find.byIcon(Icons.drag_handle_rounded);
+    expect(handles, findsNWidgets(2));
+    await tester.drag(handles.last, const Offset(0, -90));
+    await tester.pumpAndSettle();
+
+    expect(provider.orderedUserGroups, ['B', 'A']);
+    expect(
+      getIt<SharedPreferences>().getString('explore_group_order_novel'),
+      '["B","A"]',
+    );
+  });
+}

@@ -19,6 +19,7 @@ import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/book/book_kind_mark.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -32,6 +33,7 @@ import 'explore_show_page.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import 'widgets/explore_skeletons.dart';
+import 'widgets/explore_source_groups_sheet.dart';
 import 'widgets/lazy_legado_explore_kind_flow.dart';
 
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
@@ -78,6 +80,7 @@ typedef _ExplorePageSelection = ({
   BookSourceKind kind,
   int totalSourceCount,
   int allGroupCount,
+  bool canManageGroups,
   String searchQuery,
   String? selectedGroup,
 });
@@ -102,6 +105,7 @@ bool _explorePageSelectionChanged(
     previous.kind != next.kind ||
     previous.totalSourceCount != next.totalSourceCount ||
     previous.allGroupCount != next.allGroupCount ||
+    previous.canManageGroups != next.canManageGroups ||
     previous.searchQuery != next.searchQuery ||
     previous.selectedGroup != next.selectedGroup;
 
@@ -112,9 +116,6 @@ bool _exploreSourceSelectionChanged(
     previous.isExpanded != next.isExpanded ||
     previous.isLoadingKinds != next.isLoadingKinds ||
     !identical(previous.kinds, next.kinds);
-
-/// 分組選單裡「全部」的值；分組名稱都是字串，不會和它撞在一起。
-const Object _allGroups = Object();
 
 class _ExploreExpansionMotion {
   _ExploreExpansionMotion({
@@ -230,6 +231,7 @@ class _SourceScrollController extends ScrollController {
 class _ExplorePageContentState extends State<_ExplorePageContent>
     with TickerProviderStateMixin {
   final _scrollController = _SourceScrollController();
+  final _searchController = TextEditingController();
 
   /// 沒有發現書源時用到：連一個書源都沒有時改成帶去匯入。
   late final Stream<bool> _hasSources = getIt.isRegistered<BookSourceDao>()
@@ -250,7 +252,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   /// 直接展開下一個書源時，上方被收合的書源；它這一幀立即收合，不播動畫。
   String? _snapCollapseUrl;
 
-  /// Scaffold 內容區的系統內距（含玻璃頁首與底部浮動分頁列）。
+  /// Scaffold 給的內容內距；發現頁再補固定搜尋列的高度與間距。
   EdgeInsets _bodyPadding = EdgeInsets.zero;
 
   /// 監聽的 provider 與上次列的類別：類別一換（從類型鈕，或書源變動跟著
@@ -258,6 +260,9 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   /// 頂端。
   ExploreProvider? _provider;
   BookSourceKind? _shownKind;
+  String? _shownSearchQuery;
+  String? _shownGroup;
+  int _seenGroupOrderSaveFailureCount = 0;
 
   @override
   void didChangeDependencies() {
@@ -270,6 +275,9 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       ..addListener(_scrollToTopOnKindChange)
       ..addListener(_restartRevealOnReload);
     _shownKind = provider.kind;
+    _shownSearchQuery = provider.searchQuery;
+    _shownGroup = provider.selectedGroup;
+    _seenGroupOrderSaveFailureCount = provider.groupOrderSaveFailureCount;
   }
 
   /// 展開中或展開後的書源重新讀分類（重新整理分類、書源的發現網址改了）：
@@ -292,11 +300,32 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
 
   void _scrollToTopOnKindChange() {
     final kind = _provider!.kind;
-    if (kind == _shownKind) return;
+    final kindChanged = kind != _shownKind;
+    final filtersChanged =
+        _provider!.searchQuery != _shownSearchQuery ||
+        _provider!.selectedGroup != _shownGroup;
+    final orderSaveFailed =
+        _provider!.groupOrderSaveFailureCount > _seenGroupOrderSaveFailureCount;
+    if (!kindChanged && !filtersChanged && !orderSaveFailed) return;
     _shownKind = kind;
-    _cancelExpansionMotion();
-    // 換了一整份清單，從頂端開始看。
-    if (_scrollController.hasClients) _scrollController.jumpTo(0);
+    _shownSearchQuery = _provider!.searchQuery;
+    _shownGroup = _provider!.selectedGroup;
+    if (kindChanged) {
+      _cancelExpansionMotion();
+      _searchController.clear();
+    }
+    // 類型或篩選結果改變時從新清單頂端開始看。
+    if ((kindChanged || filtersChanged) && _scrollController.hasClients) {
+      _scrollController.jumpTo(0);
+    }
+    if (orderSaveFailed) {
+      _seenGroupOrderSaveFailureCount = _provider!.groupOrderSaveFailureCount;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: UiText('分組順序沒有儲存')));
+      });
+    }
   }
 
   @override
@@ -309,6 +338,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     }
     _retiringMotions.clear();
     _scrollController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -326,6 +356,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
         kind: provider.kind,
         totalSourceCount: provider.totalSourceCount,
         allGroupCount: provider.allGroupCount,
+        canManageGroups: provider.canManageGroups,
         searchQuery: provider.searchQuery,
         selectedGroup: provider.selectedGroup,
       ),
@@ -360,44 +391,45 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     );
   }
 
-  /// 頁首和書架一樣是「圓鈕＋置中標題」，清單從頁首下方同一條線開始。
-  /// 左側分組鈕、右側類型鈕一直在（ADR 0059）：沒有分組或書源讀取失敗時
-  /// 分組鈕灰掉；類型選單裡沒有發現書源的那一類灰掉。
+  /// 頁首和書架一樣是「圓鈕＋置中標題」，搜尋框固定在附加列。
   GlassNavHeader _buildHeader(ExploreProvider provider) {
-    final hasGroups =
-        provider.sourceLoadError == null && provider.groups.isNotEmpty;
+    final hasGroupSources =
+        provider.sourceLoadError == null && provider.totalSourceCount > 0;
     final kinds = provider.sourceLoadError == null
         ? provider.kinds
         : const <BookSourceKind>[];
     return GlassNavHeader(
       morph: true,
-      title: '發現',
+      title: provider.selectedGroup == null ? '發現' : null,
+      titleWidget: provider.selectedGroup == null
+          ? null
+          : KeyedSubtree(
+              key: ValueKey('發現・${provider.selectedGroup}'),
+              child: Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(text: context.ui('發現')),
+                    TextSpan(text: '・${provider.selectedGroup}'),
+                  ],
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTextStyles.titleSm.copyWith(
+                  color: Theme.of(context).colorScheme.onSurface,
+                ),
+              ),
+            ),
       backgroundColor: AppChrome.of(context).groupedBackground,
-      leading: GlassMenuButton<Object>(
+      leading: GlassIconButton(
         icon: Icons.filter_list_rounded,
         tooltip: '分組',
-        enabled: hasGroups,
-        entriesBuilder: (_) => [
-          GlassMenuItem(
-            value: _allGroups,
-            label: '全部　${provider.allGroupCount}',
-            checked: provider.selectedGroup == null,
-          ),
-          for (final group in provider.groups)
-            GlassMenuItem(
-              translate: false,
-              value: group,
-              label: '$group　${provider.groupCounts[group] ?? 0}',
-              checked: provider.selectedGroup == group,
-            ),
-        ],
-        onSelected: (value) {
-          final group = value == _allGroups ? null : value as String;
-          // provider 對同一分組是切換語意；再點一次已選的分組不取消。
-          if (group != provider.selectedGroup) {
-            provider.setGroupFilter(group);
-          }
-        },
+        onPressed: hasGroupSources && provider.canManageGroups
+            ? () => showExploreSourceGroupsSheet(
+                context,
+                provider,
+                searchController: _searchController,
+              )
+            : null,
       ),
       actions: [
         GlassMenuButton<BookSourceKind>(
@@ -418,6 +450,15 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
           onSelected: provider.setKind,
         ),
       ],
+      bottom: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
+        child: SearchField(
+          controller: _searchController,
+          hintText: '搜尋書源名稱或分組',
+          onChanged: provider.setSearchQuery,
+        ),
+      ),
+      bottomHeight: SearchField.height,
     );
   }
 
@@ -425,16 +466,20 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   Widget _padState(Widget child) {
     final padding = _bodyPadding;
     return Padding(
-      padding: EdgeInsets.only(top: padding.top, bottom: padding.bottom),
+      padding: EdgeInsets.only(top: _contentTopPadding, bottom: padding.bottom),
       child: child,
     );
   }
+
+  /// 固定 SearchField 多出的那列與列間距，讓清單和空狀態從頁首淡出下方開始。
+  double get _contentTopPadding =>
+      _bodyPadding.top + AppGlass.headerGap + SearchField.height;
 
   /// 書源清單讓出頁首與底部浮動分頁列。
   EdgeInsets get _listPadding =>
       EdgeInsets.only(
         // 和書架、我的一樣從頁首下方同一條線開始。
-        top: _bodyPadding.top,
+        top: _contentTopPadding,
         bottom: _bodyPadding.bottom + AppGrouped.sectionGap,
       ) +
       ReadableWidth.insetOf(context);
@@ -522,15 +567,11 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
           icon: Icons.search_off,
           title: '找不到符合條件的書源',
           primaryAction: AppStateAction(
-            label: '清除條件',
+            label: provider.searchQuery.isNotEmpty ? '清除搜尋' : '清除分組',
             icon: Icons.clear,
-            onPressed: () {
-              if (provider.selectedGroup != null) {
-                provider.setGroupFilter(null);
-              } else {
-                provider.setSearchQuery('');
-              }
-            },
+            onPressed: provider.searchQuery.isNotEmpty
+                ? () => provider.setSearchQuery('')
+                : () => provider.setGroupFilter(null),
           ),
           secondaryAction: AppStateAction(
             label: '重新整理',

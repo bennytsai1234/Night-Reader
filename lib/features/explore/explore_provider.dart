@@ -8,6 +8,8 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/core/engine/explore_url_parser.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -23,6 +25,7 @@ typedef ExploreKindsLoader = Future<List<ExploreKind>> Function(
 class ExploreProvider extends ChangeNotifier {
   final BookSourceDao _sourceDao;
   final ExploreKindsLoader _kindsLoader;
+  final CheckSourceService? _checkService;
   StreamSubscription<List<BookSource>>? _sourceSubscription;
   final Completer<void> _firstSources = Completer<void>();
 
@@ -48,6 +51,10 @@ class ExploreProvider extends ChangeNotifier {
   List<String> _groups = [];
   Map<String, int> _groupCounts = {};
   String? _selectedGroup;
+  final Map<BookSourceKind, List<String>> _orderedGroupsByKind = {};
+  final Map<BookSourceKind, int> _groupOrderWriteGenerations = {};
+  int _groupOrderSaveFailureCount = 0;
+  bool _groupMutationInProgress = false;
 
   /// 各類別的發現書源數；還沒讀到書源時是上次記下的。
   Map<BookSourceKind, int> _kindCounts = {};
@@ -71,6 +78,33 @@ class ExploreProvider extends ChangeNotifier {
 
   List<BookSource> get sources => _filteredSources;
   List<String> get groups => _groups;
+  List<BookSource> get sourcesForGroupEditing =>
+      List<BookSource>.unmodifiable(_allSources);
+  List<String> get orderedUserGroups {
+    final present = _userGroups.toSet();
+    final saved = _orderedGroupsByKind[kind] ?? _userGroups;
+    return List<String>.unmodifiable([
+      for (final group in saved)
+        if (present.remove(group)) group,
+      ...present.toList()..sort(),
+    ]);
+  }
+
+  List<String> get validationGroups => [
+    for (final group in _groups)
+      if (_isValidationGroup(group)) group,
+  ];
+  int get groupOrderSaveFailureCount => _groupOrderSaveFailureCount;
+  bool get canManageGroups =>
+      !_isLoadingSources &&
+      _sourceLoadError == null &&
+      !_groupMutationInProgress &&
+      !(_checkService?.isChecking ?? false);
+
+  List<String> get _userGroups => [
+    for (final group in _groups)
+      if (!_isValidationGroup(group)) group,
+  ];
 
   /// 清單列的是哪一類書源：選的那一類有發現書源就是它，否則是第一個有的。
   BookSourceKind get kind {
@@ -126,11 +160,21 @@ class ExploreProvider extends ChangeNotifier {
 
   ExploreProvider({BookSourceDao? sourceDao, ExploreKindsLoader? kindsLoader})
     : _sourceDao = sourceDao ?? getIt<BookSourceDao>(),
-      _kindsLoader = kindsLoader ?? BookSourceService().exploreKinds {
+      _kindsLoader = kindsLoader ?? BookSourceService().exploreKinds,
+      _checkService = getIt.isRegistered<CheckSourceService>()
+          ? getIt<CheckSourceService>()
+          : null {
     _readChosenKind();
     _readGroupRecord();
+    _checkService?.addListener(_onCheckServiceChanged);
     _bindSources();
   }
+
+  static bool _isValidationGroup(String group) =>
+      sourceRuntimeStatusTags.contains(group) || isForeignCheckMarkGroup(group);
+
+  String _groupOrderKey(BookSourceKind kind) =>
+      '${PreferKey.exploreGroupOrderPrefix}${kind.name}';
 
   void _readChosenKind() {
     final stored = getIt<SharedPreferences>().get(_kindKey);
@@ -212,6 +256,226 @@ class ExploreProvider extends ChangeNotifier {
     if (!saved && _savedGroupRecord == encoded) _savedGroupRecord = null;
   }
 
+  Map<BookSourceKind, Map<String, Set<String>>> _groupMembersByKind(
+    List<BookSource> sources,
+  ) {
+    final result = <BookSourceKind, Map<String, Set<String>>>{
+      for (final kind in switchableKinds) kind: <String, Set<String>>{},
+    };
+    for (final source in sources) {
+      final members = result[source.sourceKind];
+      if (members == null) continue;
+      for (final group in source.groupTags) {
+        if (_isValidationGroup(group)) continue;
+        members.putIfAbsent(group, () => <String>{}).add(source.bookSourceUrl);
+      }
+    }
+    return result;
+  }
+
+  bool _sameMembers(Set<String> a, Set<String> b) =>
+      a.length == b.length && a.containsAll(b);
+
+  Map<String, String> _renamedGroups(
+    Map<String, Set<String>> oldGroups,
+    Map<String, Set<String>> newGroups,
+  ) {
+    final removed = oldGroups.keys.toSet().difference(newGroups.keys.toSet());
+    final added = newGroups.keys.toSet().difference(oldGroups.keys.toSet());
+    final renamed = <String, String>{};
+    for (final oldName in removed) {
+      final sameMembers = added.where(
+        (newName) => _sameMembers(oldGroups[oldName]!, newGroups[newName]!),
+      );
+      if (sameMembers.length == 1) renamed[oldName] = sameMembers.single;
+    }
+    return renamed;
+  }
+
+  void _reconcileGroupOrders(
+    List<BookSource> previousSources,
+    List<BookSource> nextSources,
+  ) {
+    final prefs = getIt<SharedPreferences>();
+    final previousMembers = _groupMembersByKind(previousSources);
+    final nextMembers = _groupMembersByKind(nextSources);
+    for (final kind in switchableKinds) {
+      final key = _groupOrderKey(kind);
+      final storedValue = prefs.get(key);
+      List<String>? storedOrder;
+      if (storedValue is String) {
+        try {
+          final decoded = jsonDecode(storedValue);
+          if (decoded is List && decoded.every((item) => item is String)) {
+            final values = decoded.cast<String>().toList();
+            if (values.toSet().length != values.length) {
+              throw const FormatException('分組順序有重複名稱');
+            }
+            storedOrder = values;
+          } else {
+            throw const FormatException('分組順序格式不正確');
+          }
+        } catch (error) {
+          AppLog.w('發現分組順序讀不懂，改按名稱排列: $error');
+        }
+      } else if (storedValue != null) {
+        AppLog.w('發現分組順序型別不正確，改按名稱排列');
+      }
+
+      final previous = List<String>.of(
+        _orderedGroupsByKind[kind] ??
+            storedOrder ??
+            (previousMembers[kind]!.keys.toList()..sort()),
+      );
+      final renames = _renamedGroups(
+        previousMembers[kind]!,
+        nextMembers[kind]!,
+      );
+      for (final entry in renames.entries) {
+        final oldIndex = previous.indexOf(entry.key);
+        if (oldIndex < 0 || previous.contains(entry.value)) continue;
+        previous[oldIndex] = entry.value;
+      }
+
+      final actual = nextMembers[kind]!.keys.toSet();
+      // 空快照可能只是讀取或重整時的暫時狀態。畫面照真實清單顯示空組別，
+      // 但保留已記下的順序，等下一份非空資料再對齊，避免清空排序偏好。
+      if (actual.isEmpty) continue;
+      final base = previous;
+      final order = <String>[
+        for (final group in base)
+          if (actual.contains(group)) group,
+      ];
+      final appended = actual.difference(order.toSet()).toList()..sort();
+      order.addAll(appended);
+      _orderedGroupsByKind[kind] = order;
+
+      final encoded = jsonEncode(order);
+      if (storedValue != encoded) {
+        final generation = (_groupOrderWriteGenerations[kind] ?? 0) + 1;
+        _groupOrderWriteGenerations[kind] = generation;
+        unawaited(
+          _saveReconciledGroupOrder(
+            kind,
+            order,
+            fallback: List<String>.of(order),
+            previousStoredValue: storedValue,
+            generation: generation,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _saveReconciledGroupOrder(
+    BookSourceKind kind,
+    List<String> order, {
+    required List<String> fallback,
+    required Object? previousStoredValue,
+    required int generation,
+  }) async {
+    var saved = false;
+    final key = _groupOrderKey(kind);
+    try {
+      saved = await getIt<SharedPreferences>().setString(
+        key,
+        jsonEncode(order),
+      );
+    } catch (error, stackTrace) {
+      AppLog.e('發現分組順序寫入失敗: $error', error: error, stackTrace: stackTrace);
+    }
+    if (_groupOrderWriteGenerations[kind] != generation) {
+      final latestOrder = _orderedGroupsByKind[kind];
+      if (latestOrder != null) {
+        try {
+          final restored = await getIt<SharedPreferences>().setString(
+            key,
+            jsonEncode(latestOrder),
+          );
+          if (!restored) throw StateError('偏好設定拒絕寫入最新分組順序');
+        } catch (error, stackTrace) {
+          AppLog.e(
+            '發現分組順序競態後無法保存最新順序: $error',
+            error: error,
+            stackTrace: stackTrace,
+          );
+          _groupOrderSaveFailureCount++;
+          notifyListeners();
+        }
+      }
+      return;
+    }
+    if (saved) return;
+    try {
+      if (previousStoredValue is String) {
+        await getIt<SharedPreferences>().setString(key, previousStoredValue);
+      } else {
+        await getIt<SharedPreferences>().remove(key);
+      }
+    } catch (error, stackTrace) {
+      AppLog.e(
+        '發現分組順序失敗後無法還原原設定: $error',
+        error: error,
+        stackTrace: stackTrace,
+      );
+    }
+    _orderedGroupsByKind[kind] = fallback;
+    _groupOrderSaveFailureCount++;
+    notifyListeners();
+  }
+
+  Future<bool> reorderUserGroups(List<String> order) async {
+    final kind = this.kind;
+    final current = orderedUserGroups;
+    if (!canManageGroups ||
+        order.length != current.length ||
+        order.toSet().length != current.length ||
+        !order.toSet().containsAll(current)) {
+      return false;
+    }
+    if (listEquals(current, order)) return true;
+
+    final previous = List<String>.of(current);
+    final key = _groupOrderKey(kind);
+    final previousStoredValue = getIt<SharedPreferences>().get(key);
+    final generation = (_groupOrderWriteGenerations[kind] ?? 0) + 1;
+    _groupOrderWriteGenerations[kind] = generation;
+    _orderedGroupsByKind[kind] = List<String>.of(order);
+    var saved = false;
+    try {
+      saved = await getIt<SharedPreferences>().setString(
+        key,
+        jsonEncode(order),
+      );
+    } catch (error, stackTrace) {
+      AppLog.e('發現分組順序寫入失敗: $error', error: error, stackTrace: stackTrace);
+    }
+    if (!saved && _groupOrderWriteGenerations[kind] == generation) {
+      final prefs = getIt<SharedPreferences>();
+      try {
+        if (previousStoredValue is String) {
+          await prefs.setString(key, previousStoredValue);
+        } else {
+          await prefs.remove(key);
+        }
+      } catch (error, stackTrace) {
+        AppLog.e(
+          '發現分組順序失敗後無法還原原設定: $error',
+          error: error,
+          stackTrace: stackTrace,
+        );
+      }
+      _orderedGroupsByKind[kind] = previous;
+      _groupOrderSaveFailureCount++;
+      notifyListeners();
+      return false;
+    }
+    if (!saved) return false;
+    _orderedGroupsByKind[kind] = List<String>.of(order);
+    notifyListeners();
+    return true;
+  }
+
   void _bindSources() {
     _sourceSubscription = _sourceDao.watchDiscoveryPart().listen(
       (sources) {
@@ -260,10 +524,12 @@ class ExploreProvider extends ChangeNotifier {
         ? null
         : _cacheKeyForSource(expandedSource);
     final previousKind = kind;
-
-    _discoverable =
+    final previousDiscoverable = _discoverable;
+    final nextDiscoverable =
         sources.where((source) => source.canParticipateInDiscovery).toList()
           ..sort((a, b) => a.customOrder.compareTo(b.customOrder));
+    _reconcileGroupOrders(previousDiscoverable, nextDiscoverable);
+    _discoverable = nextDiscoverable;
     final kindCounts = <BookSourceKind, int>{};
     for (final source in _discoverable) {
       final kind = source.sourceKind;
@@ -376,7 +642,9 @@ class ExploreProvider extends ChangeNotifier {
   }
 
   void setSearchQuery(String query) {
-    _searchQuery = query;
+    final normalized = query.trim();
+    if (_searchQuery == normalized) return;
+    _searchQuery = normalized;
     _invalidateKindsRequest();
     _expandedIndex = -1;
     _expandedKinds = [];
@@ -388,12 +656,8 @@ class ExploreProvider extends ChangeNotifier {
     // 選單開著時書源可能剛讀完、這個分組已經不在：不接受，免得整個清單被
     // 濾空。重讀書源時也會把不存在的分組清掉（見上面）。
     if (group != null && !_groupCounts.containsKey(group)) return;
-    if (_selectedGroup == group) {
-      _selectedGroup = null;
-    } else {
-      _selectedGroup = group;
-    }
-    _searchQuery = '';
+    if (_selectedGroup == group) return;
+    _selectedGroup = group;
     _invalidateKindsRequest();
     _expandedIndex = -1;
     _expandedKinds = [];
@@ -401,24 +665,65 @@ class ExploreProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _applyFilter() {
-    if (_selectedGroup != null) {
-      _filteredSources = _allSources
-          .where(
-            (source) =>
-                splitSourceGroups(source.bookSourceGroup)
-                    .contains(_selectedGroup),
-          )
-          .toList();
-    } else if (_searchQuery.isNotEmpty) {
-      final key = _searchQuery.toLowerCase();
-      _filteredSources = _allSources.where((source) {
-        return source.bookSourceName.toLowerCase().contains(key) ||
-            (source.bookSourceGroup?.toLowerCase().contains(key) ?? false);
-      }).toList();
-    } else {
-      _filteredSources = List.from(_allSources);
+  /// 新增或編輯完成後切到該組，並清除先前搜尋文字，避免新成員被舊字詞隱藏。
+  void selectGroupAndClearSearch(String group) {
+    _searchQuery = '';
+    _selectedGroup = _groupCounts.containsKey(group) ? group : null;
+    _invalidateKindsRequest();
+    _expandedIndex = -1;
+    _expandedKinds = [];
+    _applyFilter();
+    notifyListeners();
+  }
+
+  Future<void> saveGroupMembers({
+    required String group,
+    required Set<String> candidateUrls,
+    required Set<String> selectedUrls,
+    bool addOnly = false,
+  }) async {
+    final nameError = sourceGroupNameError(group);
+    if (nameError != null) throw ArgumentError.value(group, 'group', nameError);
+    if (!canManageGroups) throw StateError('書源正忙，等它做完再編輯分組');
+    _groupMutationInProgress = true;
+    notifyListeners();
+    try {
+      if (addOnly) {
+        await _sourceDao.addDiscoverableGroupMembers(
+          kind: kind,
+          group: group,
+          candidateUrls: candidateUrls,
+          selectedUrls: selectedUrls,
+        );
+      } else {
+        await _sourceDao.setDiscoverableGroupMembers(
+          kind: kind,
+          group: group,
+          candidateUrls: candidateUrls,
+          selectedUrls: selectedUrls,
+        );
+      }
+      _reloadFromSnapshot(await _sourceDao.getDiscoveryPart());
+    } finally {
+      _groupMutationInProgress = false;
+      notifyListeners();
     }
+  }
+
+  void _applyFilter() {
+    final key = _searchQuery.toLowerCase();
+    _filteredSources = _allSources.where((source) {
+      if (_selectedGroup != null &&
+          !splitSourceGroups(source.bookSourceGroup).contains(_selectedGroup)) {
+        return false;
+      }
+      if (key.isNotEmpty &&
+          !source.bookSourceName.toLowerCase().contains(key) &&
+          !(source.bookSourceGroup?.toLowerCase().contains(key) ?? false)) {
+        return false;
+      }
+      return true;
+    }).toList();
   }
 
   Future<void> toggleExpand(int index) async {
@@ -543,10 +848,13 @@ class ExploreProvider extends ChangeNotifier {
     await _loadSources();
   }
 
+  void _onCheckServiceChanged() => notifyListeners();
+
   @override
   void dispose() {
     _kindsRequestGeneration++;
     _sourceSubscription?.cancel();
+    _checkService?.removeListener(_onCheckServiceChanged);
     super.dispose();
   }
 }

@@ -1460,13 +1460,11 @@ class SourceManagerProvider with ChangeNotifier {
     final selectedUrls = urls.toSet();
     if (selectedUrls.isEmpty || !_beginBatchOperation()) return;
     try {
-      for (var url in selectedUrls) {
-        final s = await _dao.getByUrl(url);
-        if (s != null) {
-          s.addGroup(normalizedGroup);
-          await _dao.upsert(s);
-        }
-      }
+      await _dao.updateGroupMembershipByUrls(
+        urls: selectedUrls,
+        group: normalizedGroup,
+        add: true,
+      );
       _selectedUrls.removeAll(selectedUrls);
       await loadSources();
     } finally {
@@ -1480,13 +1478,11 @@ class SourceManagerProvider with ChangeNotifier {
     final selectedUrls = urls.toSet();
     if (selectedUrls.isEmpty || !_beginBatchOperation()) return;
     try {
-      for (var url in selectedUrls) {
-        final s = await _dao.getByUrl(url);
-        if (s != null) {
-          s.removeGroup(normalizedGroup);
-          await _dao.upsert(s);
-        }
-      }
+      await _dao.updateGroupMembershipByUrls(
+        urls: selectedUrls,
+        group: normalizedGroup,
+        add: false,
+      );
       _selectedUrls.removeAll(selectedUrls);
       await loadSources();
     } finally {

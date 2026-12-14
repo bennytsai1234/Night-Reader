@@ -20,6 +20,7 @@ class AppBottomSheet extends StatelessWidget {
   /// 舊版標題旁的圖示；新版面板只顯示置中標題，保留參數讓既有呼叫端相容。
   final IconData? icon;
   final List<Widget> children;
+  final Widget? scrollableContent;
 
   /// 滑入時內容先畫骨架，滑到位才在骨架底下逐列建立、再換成內容
   /// （[GroupedSheetContent]，ADR 0029）。骨架照分組卡片的樣子畫，只放
@@ -39,6 +40,7 @@ class AppBottomSheet extends StatelessWidget {
     required this.title,
     this.icon,
     required this.children,
+    this.scrollableContent,
     this.skeletonEntrance = false,
     this.trailing,
     this.showDragHandle = true,
@@ -151,20 +153,22 @@ class AppBottomSheet extends StatelessWidget {
 
             // 可捲動的內容區域
             Flexible(
-              child: skeletonEntrance
-                  ? GroupedSheetContent(
-                      padding: _contentPadding,
-                      background: chrome.groupedBackground,
-                      children: children,
-                    )
-                  : SingleChildScrollView(
-                      padding: _contentPadding,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: GroupedListView.itemsOf(children),
-                      ),
-                    ),
+              child:
+                  scrollableContent ??
+                  (skeletonEntrance
+                      ? GroupedSheetContent(
+                          padding: _contentPadding,
+                          background: chrome.groupedBackground,
+                          children: children,
+                        )
+                      : SingleChildScrollView(
+                          padding: _contentPadding,
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: GroupedListView.itemsOf(children),
+                          ),
+                        )),
             ),
           ],
         ),
