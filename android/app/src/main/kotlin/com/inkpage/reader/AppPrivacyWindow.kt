@@ -35,6 +35,7 @@ internal class AppPrivacyWindow(private val activity: Activity) {
     private var pageColor = Color.BLACK
     private var cover: FrameLayout? = null
     private var coverId = 0L
+    private var previousAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
     private lateinit var channel: MethodChannel
 
     fun install(messenger: BinaryMessenger) {
@@ -95,6 +96,10 @@ internal class AppPrivacyWindow(private val activity: Activity) {
             return
         }
         val decor = activity.window.decorView as ViewGroup
+        activity.findViewById<View>(android.R.id.content)?.let { content ->
+            previousAccessibility = content.importantForAccessibility
+            content.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        }
         val view = FrameLayout(activity).apply {
             setBackgroundColor(pageColor)
             isClickable = true
@@ -107,7 +112,10 @@ internal class AppPrivacyWindow(private val activity: Activity) {
     private fun removeCover() {
         val view = cover ?: return
         (view.parent as? ViewGroup)?.removeView(view)
+        activity.findViewById<View>(android.R.id.content)?.importantForAccessibility =
+            previousAccessibility
         cover = null
+        if (foreground) allowScreenshots()
     }
 
     /** 重試仍由 Dart 核對鎖頁，逾時和點擊都不能自行揭開。 */
@@ -138,18 +146,22 @@ internal class AppPrivacyWindow(private val activity: Activity) {
             activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
         // 分割畫面點另一邊時仍看得到夜讀，等視窗真的消失才蓋。
-        if (!activity.isInMultiWindowMode) showCover()
+        if (!activity.isInMultiWindowMode || cover != null) showCover()
     }
 
     fun onResume() {
         foreground = true
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-        cover?.let(::offerRetry)
+        // 有實底時先等安全畫面，別在系統交接的空檔解除防截圖。
+        cover?.let(::offerRetry) ?: allowScreenshots()
         // 沒用掉的記號不留給下一次離開。
         ownExcursionAt = 0L
         leaveReason = null
+    }
+
+    private fun allowScreenshots() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
     }
 
     /** 在 Flutter 收到「離開」之前呼叫，Dart 收到時問得到原因。 */

@@ -222,17 +222,18 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
     if (choice == null || !mounted) return;
 
     final file = File(path);
+    // 還原途中退出這一頁，寫入的設定仍要套用到下次啟動。
+    final navigator = Navigator.of(context, rootNavigator: true);
     setState(() => _running = _ArchiveAction.restore);
     try {
       final result = await RestoreService().restoreFromZip(
         file,
         restoreSettings: choice.restoreSettings,
       );
-      if (!mounted) return;
-      if (choice.restoreSettings && result.restoredAny) {
-        await LaunchScreenThemeSync.prepareNextLaunch(context);
-        if (!mounted) return;
+      if (choice.restoreSettings && result.restoredAny && navigator.mounted) {
+        await LaunchScreenThemeSync.prepareNextLaunch(navigator.context);
       }
+      if (!mounted) return;
       final failed = result.failedFiles.join('、');
       final message = result.invalidArchive
           ? '還原失敗，這不是可用的夜讀備份檔'
