@@ -37,8 +37,15 @@ import 'image_find/image_find_page.dart';
 import 'widgets/search_app_bar.dart';
 
 import 'package:night_reader/core/ai_extract/title_extractor.dart';
+import 'package:night_reader/core/ai_extract/image_find_service.dart';
+import 'package:night_reader/core/ai_extract/found_book.dart';
+import 'package:night_reader/core/ai_extract/auto_match.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/source/book_source_service.dart';
 
 import 'widgets/search_history_view.dart';
 import 'widgets/search_result_item.dart';
@@ -430,12 +437,10 @@ class _SearchViewState extends State<SearchView> {
     );
   }
 
-  /// 以圖／文字搜書（ADR 0095）：用「找書模型」抽書名，推入確認／結果頁。
-  /// 搜尋與加入先行為：搜尋送進既有搜尋框，加入書架與不自動下載標記由頁面
-  /// 的回調完成（見 ImageFindPage.onSearch / onAdd）。
+  /// 以圖／文字搜書（ADR 0095）：用「找書模型」抽書名，推入確認／結果頁；
+  /// 搜尋、自動加入與不自動下載標記都由 ImageFindPage 的回調接真服務完成。
   void _onImageFind() {
     _inputFocus.unfocus();
-    final provider = context.read<SearchProvider>();
     unawaited(
       Navigator.of(context).push(
         MaterialPageRoute<void>(
@@ -452,11 +457,53 @@ class _SearchViewState extends State<SearchView> {
                     client.complete(messages, cancelToken: cancel),
               );
             },
-            onSearch: (title) async {
-              // 交給既有搜尋流程；結果是否完全匹配由自動加入規則判定（後續接 DAO）。
-              _controller.text = title;
-              await provider.search(title);
-              return false;
+            extractImages: (images) async {
+              final service = await AiRepairSettings().findService();
+              if (service == null) {
+                throw const AiServiceException('還沒設定 AI 服務（找書模型）');
+              }
+              final client = AiChatClient(service);
+              return extractTitles(
+                images: images,
+                ask: (messages, cancel) =>
+                    client.complete(messages, cancelToken: cancel),
+              );
+            },
+            onSearch: (extracted) async {
+              // 沿用搜尋頁目前的範圍與類別（D4）：只搜範圍內、書籍類型的書源。
+              final scope = _provider.searchScope;
+              final allSources = await scope.getBookSources();
+              final kind = _provider.kind;
+              final sources = allSources
+                  .where((s) => s.bookSourceType == kind.bookType)
+                  .toList();
+              final dao = getIt<BookDao>();
+              final shelfKeys = {
+                for (final book in await dao.getInBookshelf())
+                  autoShelfKey(
+                    SearchBook(
+                      bookUrl: book.bookUrl,
+                      name: book.name,
+                      author: book.author,
+                      origin: book.origin,
+                      type: book.type,
+                    ),
+                  ),
+              };
+              final sourceService = BookSourceService();
+              final finder = ImageFindService(
+                sourceSearch: (source, key) =>
+                    sourceService.searchBooks(source, key),
+                shelfKeys: shelfKeys,
+                kind: kind,
+              );
+              final found = await finder.searchOne(extracted, sources: sources);
+              return found.match;
+            },
+            onAdd: (book) async {
+              final prepared = prepareFoundBook(book);
+              await writeFoundBookToShelf(getIt<BookDao>(), prepared);
+              AppEventBus().fire(AppEventBus.upBookshelf);
             },
           ),
         ),

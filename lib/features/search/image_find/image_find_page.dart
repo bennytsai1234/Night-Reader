@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/core/ai_extract/find_state.dart';
 import 'package:night_reader/core/ai_extract/title_normalizer.dart';
 import 'package:night_reader/core/ai_extract/image_input.dart';
+import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/models/search/search_book.dart';
 
 /// 以圖／文字搜書頁（ADR 0095）：貼文字或選圖 → 抽出書名 → 確認 → 逐本搜 →
 /// 結果。事實與狀態由 [FindState] 驅動；抽取、搜尋、加入都注入回調，便於測試，
@@ -15,6 +18,7 @@ class ImageFindPage extends StatefulWidget {
     super.key,
     this.initialText = '',
     required this.extract,
+    this.extractImages,
     this.onSearch,
     this.onAdd,
   });
@@ -25,11 +29,17 @@ class ImageFindPage extends StatefulWidget {
   /// 抽書名：給文字（圖片輸入時呼叫端先把圖轉成文字提示也可）。回傳書名清單。
   final Future<List<ExtractedTitle>> Function(String text) extract;
 
-  /// 逐本搜尋：回傳是否找到完全匹配；測試可注入固定結果。App 裡接書源搜尋。
-  final Future<bool> Function(String title)? onSearch;
+  /// 逐本搜尋：回傳找到的完全匹配那一本（沒有就 null）。收整筆 [ExtractedTitle]
+  /// 好讓「作者對得上」的規則也能用上。App 裡接書源搜尋 + [pickBestAutoMatch] 判定。
+  final Future<SearchBook?> Function(ExtractedTitle title)? onSearch;
 
-  /// 自動加入書架並打上不自動下載標記；測試可注入。
-  final Future<void> Function(String title)? onAdd;
+  /// 自動加入書架並打上不自動下載標記（收到 [onSearch] 回傳的那一本）。
+  final Future<void> Function(SearchBook book)? onAdd;
+
+  /// 選圖後的抽取：把圖片送給模型抽書名（與文字分開，因為图片要多模態訊息）。
+  /// App 裡用同一個「找書模型」+ `extractTitles(images:)`。
+  final Future<List<ExtractedTitle>> Function(List<AiImage> images)?
+  extractImages;
 
   @override
   State<ImageFindPage> createState() => _ImageFindPageState();
@@ -69,20 +79,34 @@ class _ImageFindPageState extends State<ImageFindPage> {
   Future<void> _runSearch() async {
     var state = _state.start();
     setState(() => _state = state);
-    final search = widget.onSearch ?? (_) async => false;
-    final add = widget.onAdd ?? (_) async {};
+    final search = widget.onSearch;
+    final add = widget.onAdd;
     // 照狀態機佇列順序逐本搜，隨時可停止（停止時已完成的保留）。
+    // 沒注入 onSearch 時（測試／預覽）照舊標為需確認，不自動加入。
     while (state.phase == FindPhase.searching && state.queue.isNotEmpty) {
       final title = state.queue.first;
-      bool found = false;
+      SearchBook? match;
       try {
-        found = await search(title);
-      } catch (_) {
-        found = false;
+        final extracted = _state.titles.firstWhere(
+          (item) => item.title == title,
+          orElse: () => (title: title, author: '', confidence: 'certain'),
+        );
+        match = await search?.call(extracted);
+      } catch (error) {
+        AppLog.w('ImageFindPage: 搜尋 $title 失敗：$error');
       }
       if (!mounted) return;
-      if (found) await add(title);
-      state = state.markDone(title, added: found);
+      if (match != null && add != null) {
+        try {
+          await add(match);
+        } catch (error) {
+          // 加入失敗時不當成「已加入」，留在結果頁給讀者自己挑。
+          AppLog.w('ImageFindPage: 加入 $title 失敗：$error');
+          match = null;
+        }
+      }
+      if (!mounted) return;
+      state = state.markDone(title, added: match != null);
       setState(() => _state = state);
     }
   }
@@ -90,8 +114,24 @@ class _ImageFindPageState extends State<ImageFindPage> {
   Future<void> _pickImage() async {
     final image = await pickSearchImage();
     if (image == null || !mounted) return;
-    // 圖片交給抽取回調：呼叫端把它轉成帶圖片的模型請求。
+    final extractImages = widget.extractImages;
+    if (extractImages == null) return;
     setState(() => _extracting = true);
+    try {
+      final titles = await extractImages([image]);
+      if (!mounted) return;
+      setState(() {
+        _state = FindState.confirming(titles);
+        _extracting = false;
+        _error = null;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _error = '$error';
+        _extracting = false;
+      });
+    }
   }
 
   @override

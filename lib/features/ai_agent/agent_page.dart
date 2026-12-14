@@ -113,10 +113,16 @@ class _AgentPageState extends State<AgentPage> {
                   Card(
                     child: ListTile(
                       title: Text('確認：${card.preview}'),
-                      trailing: FilledButton(
-                        onPressed: () => _confirm(card),
-                        child: const Text('允許'),
-                      ),
+                      // 沒接寫入執行時不顯示可按的「允許」，避免讀者按了沒反應。
+                      trailing: widget.executor == null
+                          ? const Text(
+                              '尚未開放寫入',
+                              style: TextStyle(color: Colors.grey),
+                            )
+                          : FilledButton(
+                              onPressed: () => _confirm(card),
+                              child: const Text('允許'),
+                            ),
                     ),
                   ),
                 if (_error != null)

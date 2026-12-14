@@ -24,6 +24,7 @@ const _reviewed = {
   'lib/core/ai_agent/confirmation.dart': '寫入確認卡的狀態、批量與執行開關一組小型別',
   'lib/core/ai_agent/agent_tools.dart': 'Agent 工具組的註冊與唯讀／寫入分類',
   'lib/core/ai_agent/skills.dart': 'P3 技能是一組「開場提示＋工具組」的定義',
+  'lib/features/ai_agent/agent_host.dart': '浮動按鈕的導航觀察器與根層宿主兩個類別',
   'lib/core/ai_extract/title_normalizer.dart': '抽書名的資料型別與正規化函式',
   'lib/core/ai_extract/title_extractor.dart': '抽書名的工具定義、解析與請求',
   'lib/core/ai_extract/text_segmenter.dart': '長文本分段函式',

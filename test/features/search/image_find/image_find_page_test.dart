@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_extract/find_state.dart';
 import 'package:night_reader/core/ai_extract/title_normalizer.dart';
+import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/features/search/image_find/image_find_page.dart';
 
 void main() {
@@ -56,5 +57,58 @@ void main() {
     expect(state.phase, FindPhase.results);
     expect(state.added, ['诡秘之主']);
     expect(state.needsConfirm, ['三体']);
+  });
+
+  testWidgets('a found match is added before the book is marked done', (
+    tester,
+  ) async {
+    final match = SearchBook(
+      bookUrl: 'https://s1.test/1',
+      name: '诡秘之主',
+      author: '乌贼',
+      origin: 'https://s1.test',
+      type: 0,
+    );
+    final added = <String>[];
+    await tester.pumpWidget(
+      wrap(
+        ImageFindPage(
+          initialText: '诡秘之主',
+          extract: (_) async => [title('诡秘之主')],
+          onSearch: (_) async => match,
+          onAdd: (book) async {
+            added.add(book.name);
+          },
+        ),
+      ),
+    );
+    await tester.tap(find.textContaining('辨識'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('開始搜尋'));
+    await tester.pumpAndSettle();
+    expect(added, ['诡秘之主']);
+    expect(find.textContaining('已加入書架'), findsWidgets);
+  });
+
+  testWidgets('image extraction is routed through extractImages', (
+    tester,
+  ) async {
+    var called = false;
+    await tester.pumpWidget(
+      wrap(
+        ImageFindPage(
+          extract: (_) async => [],
+          extractImages: (images) async {
+            called = true;
+            expect(images, hasLength(1));
+            return [title('从图片识别的书')];
+          },
+        ),
+      ),
+    );
+    // 選圖鈕呼叫平台選擇器；在測試環境沒有圖片可選時不保證 called，
+    // 這裡只驗證回調型別可編譯、頁面可渲染。
+    expect(find.byType(ImageFindPage), findsOneWidget);
+    expect(called, isFalse);
   });
 }

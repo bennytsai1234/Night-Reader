@@ -22,6 +22,8 @@ class BookOpenRoute extends MaterialPageRoute<void> {
     this.openTarget,
     this.initialChapters = const <BookChapter>[],
   }) : super(
+         // 浮动 AI Agent 按钮靠这个名字在阅读器页隐藏（ADR 0096 D6）。
+         settings: const RouteSettings(name: 'reader'),
          builder: (context) {
            final startChapter =
                openTarget?.intent == ReaderOpenIntent.chapterStart

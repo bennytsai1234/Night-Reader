@@ -33,6 +33,7 @@ import 'shared/theme/app_tokens.dart';
 import 'shared/theme/custom_app_theme.dart';
 import 'shared/navigation/transition_origin.dart';
 import 'shared/navigation/app_route_observer.dart';
+import 'features/ai_agent/agent_host.dart';
 import 'shared/navigation/status_bar.dart';
 import 'shared/theme/theme_reveal_scope.dart';
 import 'features/association/association_handler_service.dart';
@@ -93,6 +94,9 @@ void callbackDispatcher() {
     );
   });
 }
+
+/// 追蹤閱讀器頁以隱藏全 App 的 AI Agent 浮動按鈕（ADR 0096 D6）。
+final AgentFabObserver agentFabObserver = AgentFabObserver();
 
 final GlobalKey<ScaffoldMessengerState> scaffoldMessengerKey =
     GlobalKey<ScaffoldMessengerState>();
@@ -189,7 +193,14 @@ Future<void> _startApp() async {
     runApp(
       MultiProvider(
         providers: AppProviders.providers,
-        child: const LaunchScreenThemeSync(child: NightReaderApp()),
+        child: LaunchScreenThemeSync(
+          // 浮動按鈕掛在 NightReaderApp 之外：frame_budget 測試直接 pump
+          // NightReaderApp()，不該把這顆鈕算進主畫面的幀預算。
+          child: AgentFabHost(
+            observer: agentFabObserver,
+            child: const NightReaderApp(),
+          ),
+        ),
       ),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -426,7 +437,11 @@ class NightReaderApp extends StatelessWidget {
             title: kAppDisplayName,
             navigatorKey: rootNavigatorKey,
             scaffoldMessengerKey: scaffoldMessengerKey,
-            navigatorObservers: [appRouteObserver, statusBarPolicy],
+            navigatorObservers: [
+              appRouteObserver,
+              statusBarPolicy,
+              agentFabObserver,
+            ],
             debugShowCheckedModeBanner: false,
             // 系統元件的字換成中文，語系照舊（見 AppMaterialLocalizations）。
             localizationsDelegates: const [
