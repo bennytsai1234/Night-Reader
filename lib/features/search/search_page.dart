@@ -38,6 +38,7 @@ import 'widgets/search_app_bar.dart';
 
 import 'package:night_reader/core/ai_extract/title_extractor.dart';
 import 'package:night_reader/core/ai_extract/image_find_service.dart';
+import 'package:night_reader/core/ai_extract/find_state.dart';
 import 'package:night_reader/core/ai_extract/found_book.dart';
 import 'package:night_reader/core/ai_extract/auto_match.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
@@ -504,7 +505,10 @@ class _SearchViewState extends State<SearchView> {
                 kind: kind,
               );
               final found = await finder.searchOne(extracted, sources: sources);
-              return found.match;
+              return FindSearchOutcome(
+                match: found.match,
+                candidates: found.all,
+              );
             },
             onAdd: (book) async {
               final prepared = prepareFoundBook(book);
