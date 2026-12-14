@@ -24,11 +24,6 @@ void main() {
     );
   }
 
-  final sheenMask = find.descendant(
-    of: find.byType(GlassNavHeader),
-    matching: find.byType(ShaderMask),
-  );
-
   testWidgets('the title stays a single centred title', (tester) async {
     await tester.pumpWidget(page(const GlassNavHeader(title: '書架')));
 
@@ -85,43 +80,6 @@ void main() {
     final button = tester.getRect(find.byType(GlassIconButton));
     expect(button.top - 32, AppGlass.headerGap);
     expect(contentTop - button.bottom, AppGlass.headerGap);
-  });
-
-  testWidgets('the sheen finishes its sweep after checking ends', (
-    tester,
-  ) async {
-    final checking = ValueNotifier(true);
-    addTearDown(checking.dispose);
-    await tester.pumpWidget(
-      page(GlassNavHeader(title: '書架', titleSheen: checking)),
-    );
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(sheenMask, findsOneWidget);
-
-    // 一輪掃完會重新開始。
-    await tester.pump(AppMotion.sheen);
-    expect(sheenMask, findsOneWidget);
-
-    // 檢查結束：這一輪還在掃，掃完才停。
-    checking.value = false;
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    expect(sheenMask, findsOneWidget);
-    await tester.pump(AppMotion.sheen);
-    expect(sheenMask, findsNothing);
-    expect(tester.hasRunningAnimations, isFalse);
-  });
-
-  testWidgets('no sheen when the system turns animations off', (tester) async {
-    await tester.pumpWidget(
-      page(
-        GlassNavHeader(title: '書架', titleSheen: ValueNotifier(true)),
-        disableAnimations: true,
-      ),
-    );
-    await tester.pump(const Duration(milliseconds: 100));
-
-    expect(sheenMask, findsNothing);
   });
 
   testWidgets('a morphing slot without a button grows its glass from a point', (

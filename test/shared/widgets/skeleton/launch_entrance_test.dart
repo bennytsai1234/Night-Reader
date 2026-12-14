@@ -27,13 +27,16 @@ void main() {
   /// 像主頁：頁首左右各一顆玻璃按鈕，內容是書架的骨架換場。
   Widget host({
     required bool loading,
+    Brightness brightness = Brightness.light,
+    bool extendBody = false,
     Widget? later,
     CoverWait? waitForCovers,
   }) => MaterialApp(
-    theme: buildAppTheme(AppStyle.paper, Brightness.light),
+    theme: buildAppTheme(AppStyle.paper, brightness),
     home: LaunchEntrance(
       onFinished: () => finished++,
       child: Scaffold(
+        extendBody: extendBody,
         appBar: GlassNavHeader(
           morph: true,
           title: '書架',
@@ -178,6 +181,85 @@ void main() {
     expect(buttonSkeleton(tester, Icons.menu), 0);
     expect(paintedGlass(tester), 0, reason: '玻璃還沒畫、不取樣背景');
   });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('進場時分頁列與搜尋鈕的骨架不透底，換好後照玻璃設定（${brightness.name}）', (
+      tester,
+    ) async {
+      tester.view
+        ..devicePixelRatio = 1
+        ..physicalSize = const Size(393, 852);
+      addTearDown(tester.view.reset);
+      final under = ValueNotifier<Color>(Colors.black);
+      addTearDown(under.dispose);
+      await tester.pumpWidget(
+        host(
+          loading: true,
+          brightness: brightness,
+          extendBody: true,
+          later: ValueListenableBuilder<Color>(
+            valueListenable: under,
+            builder: (_, color, _) =>
+                SizedBox.expand(child: ColoredBox(color: color)),
+          ),
+        ),
+      );
+      final buttons = find.descendant(
+        of: find.byType(FloatingTabBar),
+        matching: find.byType(LaunchSkeleton),
+      );
+      final bar = tester.getRect(buttons.first);
+      final search = tester.getRect(buttons.last);
+
+      // 同一格只換下面的書卡顏色，取兩個輪廓內與中間的縫。避開搜尋圖示。
+      Future<List<int>> sample(Color color) async {
+        under.value = color;
+        await tester.pump();
+        final view = tester.binding.renderViews.first;
+        final layer = view.debugLayer! as OffsetLayer;
+        final pixels = await tester.runAsync(() async {
+          final image = await layer.toImage(Offset.zero & view.size);
+          final bytes = await image.toByteData();
+          image.dispose();
+          return bytes!;
+        });
+        int at(Offset p) => pixels!.getUint32(
+          (p.dy.floor() * view.size.width.toInt() + p.dx.floor()) * 4,
+        );
+        return [
+          at(bar.center),
+          at(search.centerRight - const Offset(8, 0)),
+          at((bar.centerRight + search.centerLeft) / 2),
+        ];
+      }
+
+      Future<List<int>> checkSkeleton() async {
+        final black = await sample(Colors.black);
+        final white = await sample(Colors.white);
+        expect(black.last, isNot(white.last), reason: '縫隙仍看得到下面的書架');
+        expect(black.take(2), white.take(2), reason: '分頁列與搜尋鈕的骨架不能透出書卡');
+        return black;
+      }
+
+      await startGrowing(tester);
+      await tester.pump(AppMotion.skeletonReveal ~/ 2);
+      final growing = await checkSkeleton();
+      await tester.pump(AppMotion.skeletonReveal ~/ 2);
+      final grown = await checkSkeleton();
+      expect(growing.first, isNot(grown.first), reason: '骨架仍會長出來');
+      await tester.pump(AppMotion.stillGap);
+      await tester.pump(AppMotion.launchBreathPause);
+      final breathing = await checkSkeleton();
+      expect(breathing.first, isNot(grown.first), reason: '骨架仍會呼吸');
+
+      motionOf(tester).revealNow();
+      await tester.pump();
+      final black = await sample(Colors.black);
+      final white = await sample(Colors.white);
+      expect(black[0], isNot(white[0]), reason: '換好後分頁列恢復霧面');
+      expect(black[1], isNot(white[1]), reason: '換好後搜尋鈕恢復霧面');
+    });
+  }
 
   testWidgets('starts growing only once the startup work is done, the frame '
       'after it is drawn and idle has passed', (tester) async {

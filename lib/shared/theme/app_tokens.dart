@@ -216,6 +216,8 @@ class AppGlass {
   /// 情境選單寬度與列高。
   static const double menuWidth = 250.0;
   static const double menuRowHeight = 44.0;
+  static const double menuShortcutHeight = 40.0;
+  static const double menuShortcutInset = 24.0;
 }
 
 /// 動畫節奏表：全 App 的動畫時長、動畫曲線與預留停頓都在這裡，每一種動作
@@ -373,10 +375,6 @@ class AppMotion {
   /// 500ms 則換色後要等太久才看得到全貌。前後放緩，起點與收尾都不突兀。
   static const Duration themeReveal = Duration(milliseconds: 450);
   static const Curve themeRevealCurve = Curves.easeInOutCubic;
-
-  /// 頁首字樣的淡墨流光掃過一次。標題只有兩個字，掃太快像在閃爍警示；
-  /// 1.6 秒約是 [fade] 的六倍，看得出在動又不搶眼。
-  static const Duration sheen = Duration(milliseconds: 1600);
 
   // ─── 面板 ───────────────────────────────────────────────────────────
 

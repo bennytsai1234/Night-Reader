@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -998,7 +997,6 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
     this.backgroundColor,
     this.foregroundColor,
     this.systemOverlayStyle,
-    this.titleSheen,
     this.morph = false,
     this.readable = true,
     this.translateTitle = true,
@@ -1039,11 +1037,6 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
   final Color? backgroundColor;
   final Color? foregroundColor;
   final SystemUiOverlayStyle? systemOverlayStyle;
-
-  /// 為 true 時標題字樣上掃過淡墨流光，表示背景作業進行中（見 [InkSheen]）。
-  /// 給一個訊號而不是 bool：作業開始與結束只重建標題，不必讓整頁重建
-  /// （ADR 0018）。
-  final ValueListenable<bool>? titleSheen;
 
   bool get _hasToolbar =>
       title != null ||
@@ -1128,24 +1121,12 @@ class GlassNavHeader extends StatelessWidget implements PreferredSizeWidget {
         titleWidget ??
         (title == null
             ? null
-            : switch (titleSheen) {
-                null => NavHeaderTitle(
-                  title!,
-                  key: morph ? ValueKey(title) : null,
-                  color: fg,
-                  translate: translateTitle,
-                ),
-                final sheen => ValueListenableBuilder<bool>(
-                  key: morph ? ValueKey(title) : null,
-                  valueListenable: sheen,
-                  builder: (_, active, _) => NavHeaderTitle(
-                    title!,
-                    color: fg,
-                    sheen: active,
-                    translate: translateTitle,
-                  ),
-                ),
-              });
+            : NavHeaderTitle(
+                title!,
+                key: morph ? ValueKey(title) : null,
+                color: fg,
+                translate: translateTitle,
+              ));
     if (morph && middle != null) {
       final duration = MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
@@ -1265,7 +1246,6 @@ class NavHeaderTitle extends StatelessWidget {
     super.key,
     this.visible = true,
     this.color,
-    this.sheen = false,
     this.translate = true,
   });
 
@@ -1278,9 +1258,6 @@ class NavHeaderTitle extends StatelessWidget {
   /// 預設為主要文字色。
   final Color? color;
 
-  /// 見 [InkSheen]。
-  final bool sheen;
-
   @override
   Widget build(BuildContext context) {
     return ExcludeSemantics(
@@ -1291,113 +1268,19 @@ class NavHeaderTitle extends StatelessWidget {
           opacity: visible ? 1 : 0,
           duration: AppMotion.fade,
           curve: AppMotion.fadeCurve,
-          child: InkSheen(
-            active: sheen,
-            child: DragOverflowText(
-              child: UiText(
-                title,
-                translate: translate,
-                maxLines: 1,
-                style: AppTextStyles.titleSm.copyWith(
-                  fontWeight: FontWeight.w600,
-                  color: color ?? Theme.of(context).colorScheme.onSurface,
-                ),
+          child: DragOverflowText(
+            child: UiText(
+              title,
+              translate: translate,
+              maxLines: 1,
+              style: AppTextStyles.titleSm.copyWith(
+                fontWeight: FontWeight.w600,
+                color: color ?? Theme.of(context).colorScheme.onSurface,
               ),
             ),
           ),
         ),
       ),
-    );
-  }
-}
-
-/// 背景作業進行中時，從左到右反覆掃過文字的一道淡墨流光（書架檢查更新時
-/// 的「書架」字樣）。
-///
-/// [active] 轉為 false 後把正在掃的這一輪掃完才停；系統關閉動畫時不播。
-/// 只在掃動時包一層 [ShaderMask]（範圍只有這段文字），平時就是原本的文字。
-class InkSheen extends StatefulWidget {
-  const InkSheen({super.key, required this.active, required this.child});
-
-  final bool active;
-  final Widget child;
-
-  @override
-  State<InkSheen> createState() => _InkSheenState();
-}
-
-class _InkSheenState extends State<InkSheen>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: AppMotion.sheen,
-  )..addStatusListener(_onStatus);
-
-  bool _animationsDisabled = false;
-
-  bool get _shouldRun => widget.active && !_animationsDisabled;
-
-  void _onStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed && _shouldRun) {
-      _controller.forward(from: 0);
-    }
-  }
-
-  void _sync() {
-    if (_animationsDisabled) {
-      _controller.stop();
-      return;
-    }
-    // 停用時不打斷：這一輪掃完後 [_onStatus] 不再重新開始。
-    if (_shouldRun && !_controller.isAnimating) _controller.forward(from: 0);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _animationsDisabled = MediaQuery.disableAnimationsOf(context);
-    _sync();
-  }
-
-  @override
-  void didUpdateWidget(InkSheen oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.active != widget.active) _sync();
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final sheen = Theme.of(context).colorScheme.onSurfaceVariant
-        .withValues(alpha: 0.7);
-    return AnimatedBuilder(
-      animation: _controller,
-      child: widget.child,
-      builder: (context, child) {
-        if (!_controller.isAnimating) return child!;
-        // 光帶寬約字樣的一半，中心從左緣外掃到右緣外，頭尾都看不到光帶。
-        const halfBand = 0.5;
-        final center =
-            -1 - halfBand * 2 + _controller.value * (2 + halfBand * 4);
-        return ShaderMask(
-          blendMode: BlendMode.srcATop,
-          shaderCallback: (bounds) => LinearGradient(
-            begin: Alignment(center - halfBand * 2, 0),
-            end: Alignment(center + halfBand * 2, 0),
-            colors: [
-              sheen.withValues(alpha: 0),
-              sheen,
-              sheen.withValues(alpha: 0),
-            ],
-          ).createShader(bounds),
-          child: child,
-        );
-      },
     );
   }
 }

@@ -29,16 +29,12 @@ abstract class SettingsProviderBase extends ChangeNotifier {
     update();
   }
 
-  ThemeMode parseThemeMode(String mode) {
-    switch (mode) {
-      case 'light':
-        return ThemeMode.light;
-      case 'dark':
-        return ThemeMode.dark;
-      default:
-        return ThemeMode.system;
-    }
-  }
+  ThemeMode parseThemeMode(Object? mode) => switch (mode) {
+    'light' => ThemeMode.light,
+    'dark' => ThemeMode.dark,
+    String() => ThemeMode.system,
+    _ => defaultThemeMode,
+  };
 
   Locale? parseLocale(String lang) {
     if (lang == 'system') {
