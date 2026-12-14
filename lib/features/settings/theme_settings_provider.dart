@@ -25,18 +25,21 @@ typedef PageAppearance = ({
 /// （閱讀紙與字）可以另選風格，沒選時跟介面風格。
 class ThemeSettingsProvider extends ChangeNotifier {
   ThemeSettingsProvider() : _prefs = getIt<SharedPreferences>() {
-    final shared = _prefs.get(PreferKey.sharedStyle);
-    if (shared is String) {
-      // 淺深共用一個風格時選的：升級後兩邊都沿用，畫面不變。讀完就刪，
-      // 之後只會在還原舊版備份時再出現，那時以備份為準蓋過兩邊。
-      _prefs.setString(PreferKey.lightStyle, shared);
-      _prefs.setString(PreferKey.darkStyle, shared);
-      _prefs.remove(PreferKey.sharedStyle);
-    }
+    _splitSharedStyle();
     _load();
     SettingsSync.applied.addListener(_reload);
     _shownUiFontFamily = uiFontFamily;
     FontLibrary.instance.changes.addListener(_onFontsChanged);
+  }
+
+  // 還原舊備份後，先把共用風格分給兩邊，再寫讀者新選的那一邊。
+  void _splitSharedStyle() {
+    final shared = _prefs.get(PreferKey.sharedStyle);
+    if (shared is String) {
+      _prefs.setString(PreferKey.lightStyle, shared);
+      _prefs.setString(PreferKey.darkStyle, shared);
+      _prefs.remove(PreferKey.sharedStyle);
+    }
   }
 
   /// 主題目前用的介面字族；有字型下載好時只在它變了才重建整個 App（正文字型
@@ -181,6 +184,7 @@ class ThemeSettingsProvider extends ChangeNotifier {
 
   void setStyle(Brightness brightness, AppStyle value) {
     if (styleFor(brightness) == value) return;
+    _splitSharedStyle();
     if (brightness == Brightness.dark) {
       darkStyle = value;
       _prefs.setString(PreferKey.darkStyle, value.name);

@@ -216,6 +216,20 @@ void main() {
       expect(calls, hasLength(2));
     });
 
+    testWidgets('還原共用風格後再換淺色，下次開啟保留新淺色與還原的深色', (tester) async {
+      await pumpSync(tester, {PreferKey.pureBlack: false});
+      await prefs.setString(PreferKey.sharedStyle, 'paper');
+      await prepare(tester);
+      themeSettings.setStyle(Brightness.light, AppStyle.bamboo);
+      await tester.pump();
+      expect(calls.last['light'], 'bamboo');
+      expect(calls.last['dark'], 'paper');
+      final reopened = ThemeSettingsProvider();
+      addTearDown(reopened.dispose);
+      expect(reopened.lightStyle, AppStyle.bamboo);
+      expect(reopened.darkStyle, AppStyle.paper);
+    });
+
     testWidgets('還原新設定失敗後補送，下次開啟也包含讀者還原後的變更', (tester) async {
       await pumpSync(tester);
       await prepare(tester);
