@@ -60,7 +60,7 @@ Future<Set<String>?> showSourceGroupMemberPicker(
 }) => Navigator.push<Set<String>>(
   context,
   MaterialPageRoute(
-    builder: (_) => SourceGroupMemberPickerPage(
+    builder: (_) => _SourceGroupMemberPickerPage(
       actionLabel: actionLabel,
       group: group,
       sources: sources,
@@ -69,13 +69,12 @@ Future<Set<String>?> showSourceGroupMemberPicker(
   ),
 );
 
-class SourceGroupMemberPickerPage extends StatefulWidget {
-  const SourceGroupMemberPickerPage({
-    super.key,
+class _SourceGroupMemberPickerPage extends StatefulWidget {
+  const _SourceGroupMemberPickerPage({
     required this.actionLabel,
     required this.group,
     required this.sources,
-    this.selectedUrls = const <String>{},
+    required this.selectedUrls,
   });
 
   final String actionLabel;
@@ -84,12 +83,12 @@ class SourceGroupMemberPickerPage extends StatefulWidget {
   final Set<String> selectedUrls;
 
   @override
-  State<SourceGroupMemberPickerPage> createState() =>
+  State<_SourceGroupMemberPickerPage> createState() =>
       _SourceGroupMemberPickerPageState();
 }
 
 class _SourceGroupMemberPickerPageState
-    extends State<SourceGroupMemberPickerPage> {
+    extends State<_SourceGroupMemberPickerPage> {
   final _searchController = TextEditingController();
   late final Set<String> _selected = Set<String>.of(widget.selectedUrls);
   String _query = '';
