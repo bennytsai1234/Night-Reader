@@ -337,6 +337,70 @@ void main() {
       expect(page.progress, isNotNull);
     });
 
+    /// 離開前記下（[ReaderViewportController.rememberPage]），再把紀錄換成只有
+    /// 一行：拆掉時又量了一次，就會被蓋回整頁。
+    Future<void> rememberThenShrink(WidgetTester tester) async {
+      viewport.rememberPage!();
+      final page = store.read('http://interaction.test')!;
+      expect(page.lines.length, greaterThan(1));
+      await store.write(
+        'http://interaction.test',
+        ReaderSkeletonPage(
+          chapterIndex: page.chapterIndex,
+          charOffset: page.charOffset,
+          visualOffsetPx: page.visualOffsetPx,
+          layout: page.layout,
+          contentHash: page.contentHash,
+          lines: page.lines.take(1).toList(),
+        ),
+      );
+    }
+
+    testWidgets('a page remembered before leaving is not measured again when '
+        'the reader is torn down', (tester) async {
+      await pumpReader(tester, skeletonPages: store, progress: progress);
+      await settleReveal(tester);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -437));
+      await settleReveal(tester);
+      await rememberThenShrink(tester);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(
+        store.read('http://interaction.test')!.lines,
+        hasLength(1),
+        reason: '拆閱讀頁那一幀不再量同一頁',
+      );
+    });
+
+    testWidgets('moving after the page was remembered remembers it again '
+        'when torn down', (tester) async {
+      await pumpReader(tester, skeletonPages: store, progress: progress);
+      await settleReveal(tester);
+      await rememberThenShrink(tester);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -437));
+      await settleReveal(tester);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(
+        store.read('http://interaction.test')!.lines.length,
+        greaterThan(1),
+        reason: '動過就照拆掉時的那一頁記',
+      );
+    });
+
+    testWidgets('a taller text area after the page was remembered remembers '
+        'it again when torn down', (tester) async {
+      await pumpReader(tester, skeletonPages: store, progress: progress);
+      await settleReveal(tester);
+      await rememberThenShrink(tester);
+      tester.view.physicalSize = Size(_viewport.width, _viewport.height + 80);
+      await settleReveal(tester);
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect(
+        store.read('http://interaction.test')!.lines.length,
+        greaterThan(1),
+        reason: '正文區高度變了就照拆掉時的那一頁記',
+      );
+    });
+
     testWidgets('reopening there draws those lines, where the text lands', (
       tester,
     ) async {
@@ -1267,8 +1331,9 @@ void main() {
   });
 
   testWidgets('the paper starts lifting the set number of frames after the '
-      'text is drawn under it', (tester) async {
-    // 建正文那一幀很重：紙整張蓋著時建好、畫出，隔
+      'text frame has been rasterized', (tester) async {
+    // 建正文那一幀很重：紙整張蓋著時建好、畫出。繪製執行緒畫那一幀（第一次
+    // 建字的貼圖）時主執行緒還能多走一幀，再隔一幀才確定畫完；之後隔
     // AppMotion.readerOpening.framesBeforeReveal 幀才開始掀。
     await pumpReader(tester, waitForOpen: false);
     var watching = true;
@@ -1295,7 +1360,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
     expect(coveredWhenBuilt, isTrue, reason: '建正文那一幀紙還整張蓋著');
-    expect(liftedAt! - builtAt!, AppMotion.readerOpening.framesBeforeReveal);
+    expect(
+      liftedAt! - builtAt!,
+      AppMotion.readerOpening.framesBeforeReveal + 1,
+      reason: '建正文那一幀交給繪製後主執行緒多走的一幀不算',
+    );
     await settle(tester);
   });
 

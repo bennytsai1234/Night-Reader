@@ -215,6 +215,7 @@ class ReaderPageShell extends StatelessWidget {
     required this.infoColor,
     required this.textColor,
     required this.controlsVisible,
+    required this.menusReady,
     required this.showReadTitleAddition,
     required this.info,
     required this.originName,
@@ -280,6 +281,11 @@ class ReaderPageShell extends StatelessWidget {
   /// 閱讀選單開著。只有選單的滑動、收起手勢與頁首頁尾的點擊層聽它，選單
   /// 開關時這個框架與選單內容都不重建（ADR 0029 做法 3）。
   final ValueListenable<bool> controlsVisible;
+
+  /// 上下選單與亮度條可以建了：開書的第一幀只建頁首頁尾、紙與骨架，選單等
+  /// 正文掀開、畫面停下才建（ADR 0037 策略一）。這之前叫出選單時當下就
+  /// 建，建好的下一幀才開始滑入。
+  final ValueListenable<bool> menusReady;
   final bool showReadTitleAddition;
 
   /// 頁首頁尾資訊列的狀態與樣子；只有它變了，資訊列才重建。
@@ -519,65 +525,12 @@ class ReaderPageShell extends StatelessWidget {
                     canRequestFocus: false,
                     skipTraversal: true,
                     includeSemantics: false,
-                    child: ValueListenableBuilder<double>(
-                      valueListenable: menuInset,
-                      builder: (context, inset, _) {
-                        // 亮度條和上下選單的左緣對齊，但最多離邊 16：正文欄
-                        // 收窄、選單收到畫面中間時，亮度條留在畫面左邊，不壓
-                        // 到正文。
-                        final brightnessSide = math.min(
-                          inset,
-                          AppGrouped.margin,
-                        );
-                        return ReaderMenuLayout(
-                          controlsVisible: controlsVisible,
-                          brightnessSide: brightnessSide,
-                          top: ReaderTopMenu(
-                            horizontalInset: inset,
-                            controlsVisible: controlsVisible,
-                            bookName: context.zh(book.name),
-                            navigation: navigation,
-                            originName: originName,
-                            onOpenOrigin: onOpenOrigin,
-                            showReadTitleAddition: showReadTitleAddition,
-                            onBack: onExitIntent,
-                            onMore: onMore,
-                          ),
-                          bottom: ValueListenableBuilder<ReaderMenuStatus>(
-                            valueListenable: menuStatus,
-                            builder: (context, status, _) => ReaderBottomMenu(
-                              horizontalInset: inset,
-                              controlsVisible: controlsVisible,
-                              navigation: navigation,
-                              isAutoPaging: status.isAutoPaging,
-                              dayNightIcon: dayNightIcon,
-                              dayNightTooltip: dayNightTooltip,
-                              onOpenDrawer: onOpenDrawer,
-                              onTts: onTts,
-                              onTimedTts: onTimedTts,
-                              onInterface: onInterface,
-                              onSettings: onSettings,
-                              onAutoPage: onAutoPage,
-                              onToggleDayNight: onToggleDayNight,
-                              onReplaceRule: onReplaceRule,
-                              onAutoPageSettings: onAutoPageSettings,
-                              onReplaceRuleSettings: onReplaceRuleSettings,
-                              onStopTts: onStopTts,
-                              onDayNightSettings: onDayNightSettings,
-                              onPrevChapter: onPrevChapter,
-                              onNextChapter: onNextChapter,
-                              onScrubStart: onScrubStart,
-                              onScrubbing: onScrubbing,
-                              onScrubEnd: onScrubEnd,
-                              progressListenable: progressListenable,
-                              sleepTimer: status.sleepTimer,
-                              ttsPhase: status.ttsPhase,
-                              onHidden: onMenuHidden,
-                            ),
-                          ),
-                          brightness: brightnessControl,
-                        );
-                      },
+                    child: _DeferredMenus(
+                      ready: menusReady,
+                      controlsVisible: controlsVisible,
+                      builder: (controlsVisible) =>
+                          _buildMenus(controlsVisible),
+                      onHidden: onMenuHidden,
                     ),
                   ),
                 ),
@@ -587,6 +540,173 @@ class ReaderPageShell extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// 上下選單與亮度條；[controlsVisible] 是它們自己聽的開關
+  /// （[_DeferredMenus]）。
+  Widget _buildMenus(ValueListenable<bool> controlsVisible) {
+    return ValueListenableBuilder<double>(
+      valueListenable: menuInset,
+      builder: (context, inset, _) {
+        // 亮度條和上下選單的左緣對齊，但最多離邊 16：正文欄
+        // 收窄、選單收到畫面中間時，亮度條留在畫面左邊，不壓
+        // 到正文。
+        final brightnessSide = math.min(inset, AppGrouped.margin);
+        return ReaderMenuLayout(
+          controlsVisible: controlsVisible,
+          brightnessSide: brightnessSide,
+          top: ReaderTopMenu(
+            horizontalInset: inset,
+            controlsVisible: controlsVisible,
+            bookName: context.zh(book.name),
+            navigation: navigation,
+            originName: originName,
+            onOpenOrigin: onOpenOrigin,
+            showReadTitleAddition: showReadTitleAddition,
+            onBack: onExitIntent,
+            onMore: onMore,
+          ),
+          bottom: ValueListenableBuilder<ReaderMenuStatus>(
+            valueListenable: menuStatus,
+            builder: (context, status, _) => ReaderBottomMenu(
+              horizontalInset: inset,
+              controlsVisible: controlsVisible,
+              navigation: navigation,
+              isAutoPaging: status.isAutoPaging,
+              dayNightIcon: dayNightIcon,
+              dayNightTooltip: dayNightTooltip,
+              onOpenDrawer: onOpenDrawer,
+              onTts: onTts,
+              onTimedTts: onTimedTts,
+              onInterface: onInterface,
+              onSettings: onSettings,
+              onAutoPage: onAutoPage,
+              onToggleDayNight: onToggleDayNight,
+              onReplaceRule: onReplaceRule,
+              onAutoPageSettings: onAutoPageSettings,
+              onReplaceRuleSettings: onReplaceRuleSettings,
+              onStopTts: onStopTts,
+              onDayNightSettings: onDayNightSettings,
+              onPrevChapter: onPrevChapter,
+              onNextChapter: onNextChapter,
+              onScrubStart: onScrubStart,
+              onScrubbing: onScrubbing,
+              onScrubEnd: onScrubEnd,
+              progressListenable: progressListenable,
+              sleepTimer: status.sleepTimer,
+              ttsPhase: status.ttsPhase,
+              onHidden: onMenuHidden,
+            ),
+          ),
+          brightness: brightnessControl,
+        );
+      },
+    );
+  }
+}
+
+/// 上下選單與亮度條等 [ready] 才建；還沒建好就叫出選單（[controlsVisible]
+/// 變成開著）時當下建。選單的滑入照建好時的開關起步，所以交給選單的開關
+/// （[builder] 的參數）在當下建的那一幀還是收著，下一幀才打開，照常滑入。
+class _DeferredMenus extends StatefulWidget {
+  const _DeferredMenus({
+    required this.ready,
+    required this.controlsVisible,
+    required this.builder,
+    this.onHidden,
+  });
+
+  final ValueListenable<bool> ready;
+  final ValueListenable<bool> controlsVisible;
+  final Widget Function(ValueListenable<bool> controlsVisible) builder;
+
+  /// 當下建的選單在打開前又收起：選單沒滑進來，不會有收起動畫播完的那一下，
+  /// 這裡代為通知（[ReaderPageShell.onMenuHidden]）。
+  final VoidCallback? onHidden;
+
+  @override
+  State<_DeferredMenus> createState() => _DeferredMenusState();
+}
+
+class _DeferredMenusState extends State<_DeferredMenus> {
+  /// 選單自己聽的開關：建好後跟著 [_DeferredMenus.controlsVisible]。
+  late final ValueNotifier<bool> _visible = ValueNotifier(false);
+
+  bool _built = false;
+
+  /// 當下建的選單還等著下一幀才打開。
+  bool _opening = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.ready.addListener(_onChanged);
+    widget.controlsVisible.addListener(_onChanged);
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(_DeferredMenus oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.ready != widget.ready) {
+      oldWidget.ready.removeListener(_onChanged);
+      widget.ready.addListener(_onChanged);
+    }
+    if (oldWidget.controlsVisible != widget.controlsVisible) {
+      oldWidget.controlsVisible.removeListener(_onChanged);
+      widget.controlsVisible.addListener(_onChanged);
+    }
+    _sync();
+  }
+
+  @override
+  void dispose() {
+    widget.ready.removeListener(_onChanged);
+    widget.controlsVisible.removeListener(_onChanged);
+    _visible.dispose();
+    super.dispose();
+  }
+
+  void _onChanged() {
+    if (_sync()) setState(() {});
+  }
+
+  /// 照兩個開關更新；回傳這一次是不是剛決定要建（要重建）。
+  bool _sync() {
+    final visible = widget.controlsVisible.value;
+    if (!_built) {
+      final ready = widget.ready.value;
+      if (!ready && !visible) return false;
+      _built = true;
+      if (ready) {
+        _visible.value = visible;
+      } else {
+        _openNextFrame();
+      }
+      return true;
+    }
+    if (!_opening) _visible.value = visible;
+    return false;
+  }
+
+  /// 選單在這一幀收著建好，下一幀才照開關打開、開始滑入。
+  void _openNextFrame() {
+    _opening = true;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        _opening = false;
+        if (!mounted) return;
+        final visible = widget.controlsVisible.value;
+        _visible.value = visible;
+        if (!visible) widget.onHidden?.call();
+      })
+      ..ensureVisualUpdate();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_built) return const SizedBox.shrink();
+    return widget.builder(_visible);
   }
 }
 

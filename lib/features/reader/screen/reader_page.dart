@@ -272,6 +272,10 @@ class _ReaderPageState extends State<ReaderPage>
 
   /// 開書的換頁動畫與骨架淡入都播完才放行載入：載入在主執行緒上的工作
   /// 不和這兩段動畫搶同一幀。系統關閉動畫時骨架直接到位，只等換頁。
+  ///
+  /// 上下選單與亮度條不是進場要畫的：換頁的第一幀只建頁首頁尾、紙與骨架，
+  /// 選單在正文掀開、畫面停下後才建（[_buildMenusWhenStill]，ADR 0037 策略
+  /// 一）。這之前叫出選單時當下就建（[ReaderPageShell.menusReady]）。
   Future<void> _awaitEntrance() async {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     if (!reduceMotion) unawaited(_skeletonFadeIn.forward());
@@ -280,13 +284,45 @@ class _ReaderPageState extends State<ReaderPage>
       if (!reduceMotion)
         TransitionSettled.until(_skeletonFadeIn, (s) => s.isCompleted),
     ]);
-    if (mounted && !_entrance.isCompleted) _entrance.complete();
+    if (!mounted || _disposing) return;
+    if (!_entrance.isCompleted) _entrance.complete();
+    _buildMenusWhenStill();
   }
+
+  /// 選單等正文掀開、畫面完全停下才建：每一幀畫完時看，正文還在排或紙還
+  /// 蓋著、有動畫要跑（換頁、掀紙），或已經排了下一幀，就等下一幀畫完再看；
+  /// 都沒有才在下一幀建，那一幀只建選單、畫面不動。開始載入與排版的那幾幀
+  /// 閱讀頁與選單的配色都還會變，選單建在之後不必跟著重建。等的期間不另外
+  /// 排幀。
+  void _buildMenusWhenStill() {
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => _buildMenusIfStill())
+      ..ensureVisualUpdate();
+  }
+
+  void _buildMenusIfStill() {
+    if (!mounted || _disposing || _menusReady.value) return;
+    final binding = WidgetsBinding.instance;
+    final busy =
+        _info.value.state == ReaderInfoState.loading ||
+        (_host.viewportController.isTextCovered?.call() ?? false) ||
+        binding.transientCallbackCount > 0 ||
+        binding.hasScheduledFrame;
+    if (busy) {
+      binding.addPostFrameCallback((_) => _buildMenusIfStill());
+    } else {
+      _menusReady.value = true;
+    }
+  }
+
+  /// 上下選單與亮度條建好了沒（[_awaitEntrance]）。
+  final ValueNotifier<bool> _menusReady = ValueNotifier(false);
 
   @override
   void dispose() {
     _disposing = true;
     _drawerOpen.dispose();
+    _menusReady.dispose();
     _chapterPanel.dispose();
     _skeletonBreath.dispose();
     unawaited(_settingsSaveFailures?.cancel());
@@ -589,6 +625,7 @@ class _ReaderPageState extends State<ReaderPage>
         infoColor: palette.readerInfo,
         textColor: palette.readerText,
         controlsVisible: menu.controlsVisible,
+        menusReady: _menusReady,
         showReadTitleAddition: settings.showReadTitleAddition,
         info: _info,
         originName: widget.book.originName,
@@ -1015,8 +1052,11 @@ class _ReaderPageState extends State<ReaderPage>
     return !widget.book.isInBookshelf && _host.settings.showAddToShelfAlert;
   }
 
+  /// 離開前（返回動畫還沒開始、畫面靜止）存好進度，也記下畫面上這一頁給
+  /// 下次開書的骨架；拆閱讀頁落在返回動畫的最後一幀，那時只剩拆元件。
   @override
   Future<void> persistExitProgress() async {
+    _host.viewportController.rememberPage?.call();
     await _host.flushProgress();
   }
 

@@ -38,6 +38,7 @@ void main() {
     WidgetTester tester, {
     bool controlsVisible = false,
     ValueListenable<bool>? controls,
+    ValueListenable<bool> menusReady = const AlwaysStoppedAnimation(true),
     ValueListenable<ReaderInfoState>? infoStates,
     ValueListenable<int>? chapters,
     ReaderInfoSlots headerInfo = const ReaderInfoSlots(
@@ -124,6 +125,7 @@ void main() {
           infoColor: Colors.black,
           textColor: Colors.black,
           controlsVisible: visibility,
+          menusReady: menusReady,
           showReadTitleAddition: true,
           info: info,
           originName: '本地',
@@ -475,6 +477,27 @@ void main() {
 
     controls.value = true;
     await tester.pumpAndSettle();
+    expect(hidden, 1);
+  });
+
+  testWidgets('選單還沒建時叫出又在同一幀收起：照樣通知選單已不在畫面上', (tester) async {
+    final controls = ValueNotifier(false);
+    addTearDown(controls.dispose);
+    var hidden = 0;
+    await pumpShell(
+      tester,
+      controls: controls,
+      menusReady: const AlwaysStoppedAnimation(false),
+      onMenuHidden: () => hidden += 1,
+    );
+    expect(find.byType(ReaderBottomMenu), findsNothing);
+
+    // 當下建的選單等下一幀才打開；打開前又收起，選單沒滑進來，也就沒有
+    // 收起動畫播完的那一下。
+    controls.value = true;
+    controls.value = false;
+    await tester.pump();
+    expect(find.byType(ReaderBottomMenu), findsOneWidget);
     expect(hidden, 1);
   });
 

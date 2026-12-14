@@ -393,8 +393,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (_controlsVisible) _touch.clear();
   }
 
-  /// 離開閱讀器時記下目前這一頁。在 [dispose] 時正文的捲動位置已經拆掉，
-  /// 這裡子樹都還在。
+  /// 拆掉前記下目前這一頁（離開閱讀器時多半已經在返回動畫前記過，沒動過
+  /// 就不再量）。在 [dispose] 時正文的捲動位置已經拆掉，這裡子樹都還在。
   @override
   void deactivate() {
     _rememberPage();
@@ -463,6 +463,13 @@ class _ReaderTextViewState extends State<ReaderTextView>
       // 排好的重建在這一幀結束時才 setState，正文在下一幀才建好、畫出：
       // 隔的幀從那一幀之後才算，不讓建正文的時間吃掉它。
       await WidgetsBinding.instance.endOfFrame;
+      if (!current()) return;
+      await WidgetsBinding.instance.endOfFrame;
+      // 建正文那一幀交出去後，繪製執行緒才第一次畫這些字、建字的貼圖（手機
+      // 上 20–28ms）。主執行緒最多只能比繪製多走一幀（引擎的幀管線兩格），
+      // 再等一幀，這一幀結束後的下一幀要等建正文那一幀畫完才開始：掀紙從
+      // 那一幀起算，不在繪製還塞著時起步、一開始就跳掉好幾格。繪製很快時只
+      // 多一幀。
       if (!current()) return;
       await WidgetsBinding.instance.endOfFrame;
       for (var i = 1; i < AppMotion.readerOpening.framesBeforeReveal; i++) {
@@ -1295,7 +1302,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     _viewportCommands.attach(widget.viewportController);
     widget.viewportController
       ?..dismissSelection = _dismissSelection
-      ..isTextCovered = _isTextCovered;
+      ..isTextCovered = _isTextCovered
+      ..rememberPage = _rememberPage;
   }
 
   bool _isTextCovered() => _veilHoldsText;
@@ -1318,6 +1326,9 @@ class _ReaderTextViewState extends State<ReaderTextView>
     }
     if (controller.isTextCovered == _isTextCovered) {
       controller.isTextCovered = null;
+    }
+    if (controller.rememberPage == _rememberPage) {
+      controller.rememberPage = null;
     }
   }
 
@@ -1465,6 +1476,17 @@ class _ReaderTextViewState extends State<ReaderTextView>
     return page;
   }
 
+  /// 上一次記下的那一頁在哪裡、照哪一代的排版與多大的正文區（系統列出現
+  /// 或收起時排版不換代，一頁的行數照正文區的高度算）。
+  ({
+    ReaderLocation location,
+    double offset,
+    LayoutPipeline pipeline,
+    LayoutEpoch epoch,
+    Size viewport,
+  })?
+  _rememberedPage;
+
   /// 記下畫面上這一頁每一行字的位置與進度，下次從這裡開書時骨架照它畫。
   /// 正文還沒排好、紙還蓋著（跳章中）時不記：畫面上不是要記的那一頁。
   void _rememberPage() {
@@ -1475,9 +1497,20 @@ class _ReaderTextViewState extends State<ReaderTextView>
     final location = _captureVisibleLocation();
     final offset = _effectiveScrollOffset();
     if (location == null || offset == null) return;
+    // 離開時已經在返回動畫開始前記過（[ReaderViewportController.rememberPage]）、
+    // 之後沒動過：拆閱讀頁時不再量一次。
+    final remembered = (
+      location: location,
+      offset: offset,
+      pipeline: _pipeline,
+      epoch: _pipeline.epoch,
+      viewport: _viewportSize,
+    );
+    if (remembered == _rememberedPage) return;
     final contentHash = _pipeline.blocksOf(location.chapterIndex)?.contentHash;
     final (:lines, :titleLines, :blockLines, :spec) = _pageLinesAt(offset);
     if (lines.isEmpty || contentHash == null) return;
+    _rememberedPage = remembered;
     unawaited(
       store.write(
         bookUrl,
