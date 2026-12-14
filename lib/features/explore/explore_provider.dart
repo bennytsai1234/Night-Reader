@@ -24,6 +24,11 @@ class ExploreProvider extends ChangeNotifier {
   final BookSourceDao _sourceDao;
   final ExploreKindsLoader _kindsLoader;
   StreamSubscription<List<BookSource>>? _sourceSubscription;
+  final Completer<void> _firstSources = Completer<void>();
+
+  /// 第一次讀到書源（或讀取失敗）時完成：發現頁這時建起來就直接是內容，
+  /// 不經過骨架。
+  Future<void> get firstSources => _firstSources.future;
 
   /// 所有參與發現的書源，不分類別。
   List<BookSource> _discoverable = [];
@@ -213,12 +218,14 @@ class ExploreProvider extends ChangeNotifier {
         _isLoadingSources = false;
         _sourceLoadError = null;
         _reloadFromSnapshot(sources);
+        if (!_firstSources.isCompleted) _firstSources.complete();
       },
       onError: (Object error, StackTrace stackTrace) {
         AppLog.e('載入發現書源失敗', error: error, stackTrace: stackTrace);
         _isLoadingSources = false;
         _sourceLoadError = '發現書源載入失敗';
         notifyListeners();
+        if (!_firstSources.isCompleted) _firstSources.complete();
       },
     );
   }

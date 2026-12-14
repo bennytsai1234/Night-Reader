@@ -240,6 +240,9 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   final LinkedHashMap<_ExploreKindWidthKey, double> _kindWidthCache =
       LinkedHashMap<_ExploreKindWidthKey, double>();
 
+  /// 各書源分類排好的列；再展開同一個書源時直接用。
+  final ExploreKindLayouts _kindLayouts = ExploreKindLayouts();
+
   /// 目前唯一可以帶動書源列置頂的展開意圖。快速連點會讓舊意圖失效。
   _ExploreExpansionMotion? _activeMotion;
   final Set<_ExploreExpansionMotion> _retiringMotions = {};
@@ -262,8 +265,29 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     final provider = context.read<ExploreProvider>();
     if (identical(provider, _provider)) return;
     _provider?.removeListener(_scrollToTopOnKindChange);
-    _provider = provider..addListener(_scrollToTopOnKindChange);
+    _provider?.removeListener(_restartRevealOnReload);
+    _provider = provider
+      ..addListener(_scrollToTopOnKindChange)
+      ..addListener(_restartRevealOnReload);
     _shownKind = provider.kind;
+  }
+
+  /// 展開中或展開後的書源重新讀分類（重新整理分類、書源的發現網址改了）：
+  /// 換一段新的展開，新的一份分類的第一屏建好、量好才從頭播，不在播到
+  /// 一半時才建。
+  void _restartRevealOnReload() {
+    final motion = _activeMotion;
+    final provider = _provider!;
+    if (motion == null || !provider.isLoadingKinds) return;
+    final index = provider.expandedIndex;
+    if (index < 0 ||
+        index >= provider.sources.length ||
+        provider.sources[index].bookSourceUrl != motion.sourceUrl) {
+      return;
+    }
+    // 第一次點開、還在等分類：這一段還沒開始播。
+    if (motion.controller.value == 0 && !motion.controller.isAnimating) return;
+    _beginExpansionMotion(motion.sourceUrl);
   }
 
   void _scrollToTopOnKindChange() {
@@ -278,6 +302,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   @override
   void dispose() {
     _provider?.removeListener(_scrollToTopOnKindChange);
+    _provider?.removeListener(_restartRevealOnReload);
     _activeMotion?.dispose();
     for (final motion in _retiringMotions) {
       motion.dispose();
@@ -610,7 +635,8 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
             open: isExpanded && !isLoadingKinds,
             snap: source.bookSourceUrl == _snapCollapseUrl,
             progress: motion?.progress,
-            onReady: motion == null
+            // 有分類時等分類的第一屏建好、量好才開始（見 [_buildKindTags]）。
+            onReady: motion == null || kinds.isNotEmpty
                 ? null
                 : () => _startExpansionMotion(motion),
             child: isExpanded && !isLoadingKinds
@@ -632,6 +658,9 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
                             source,
                             kinds: kinds,
                             revealProgress: motion?.progress,
+                            onReady: motion == null
+                                ? null
+                                : () => _startExpansionMotion(motion),
                           ),
                   )
                 : null,
@@ -641,10 +670,13 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     );
   }
 
+  /// 分類膠囊。展開時分類回來，展開完會露出的那一屏先建好、量好，才開始
+  /// 播（[onReady]）：播的過程只畫已經建好的膠囊。
   Widget _buildKindTags(
     BookSource source, {
     required List<ExploreKind> kinds,
     required Animation<double>? revealProgress,
+    required VoidCallback? onReady,
   }) {
     final chrome = AppChrome.of(context);
     final error = Theme.of(context).colorScheme.error;
@@ -652,7 +684,9 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       kinds: kinds,
       scrollController: _scrollController,
       revealProgress: revealProgress,
-      trailingRevealExtent: AppSpacing.lg,
+      onReady: onReady,
+      layouts: _kindLayouts,
+      layoutKey: source.bookSourceUrl,
       tint: chrome.groupedBackground,
       errorColor: error,
       measureLabelWidth: _measureKindLabelWidth,

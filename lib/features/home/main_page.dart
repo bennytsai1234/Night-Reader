@@ -20,6 +20,7 @@ import 'package:night_reader/features/audiobook/audiobook_mini_button.dart';
 import 'package:night_reader/features/about/update_check_runner.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/explore/explore_page.dart';
+import 'package:night_reader/features/explore/explore_provider.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/settings/settings_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
@@ -35,6 +36,9 @@ import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 Color _groupedBackground(BuildContext context) =>
     AppChrome.of(context).groupedBackground;
 
+Future<void> _exploreSourcesRead(BuildContext context) =>
+    context.read<ExploreProvider>().firstSources;
+
 const List<MainDestination> _defaultDestinations = [
   MainDestination(
     icon: Icons.auto_stories_outlined,
@@ -46,6 +50,7 @@ const List<MainDestination> _defaultDestinations = [
     label: '發現',
     page: ExplorePage(),
     background: _groupedBackground,
+    prebuild: _exploreSourcesRead,
   ),
   MainDestination(
     icon: Icons.person_outline,
@@ -278,6 +283,7 @@ class _MainPageState extends State<MainPage>
     }
     _backTicker.dispose();
     _holdTimer?.cancel();
+    _prebuildTimer?.cancel();
     _disposeRetiring();
     final outgoing = _scene.outgoing;
     _scene.dispose();
@@ -317,7 +323,9 @@ class _MainPageState extends State<MainPage>
     // 真正的主頁面等開 App 的進場播完才開始背景工作（[_onLaunchSettled]）。
     if (widget.destinations != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_initDeferredStartupData());
+        if (!mounted) return;
+        _startPrebuilds();
+        unawaited(_initDeferredStartupData());
       });
     }
   }
@@ -332,7 +340,13 @@ class _MainPageState extends State<MainPage>
   /// 主執行緒的同步部分落在不同的格，不會全擠在換場結束的那一格（ADR
   /// 0029）。不用 [Priority.idle] 的閒置工作：只要畫面上還有動畫（別的
   /// 分頁的骨架呼吸）就一直輪不到，等這些工作的資料的骨架會永遠停著。
-  void _onLaunchSettled() => unawaited(_startLaunchWork());
+  ///
+  /// 要預先建好的分頁（[MainDestination.prebuild]）也在這時開始，和這串
+  /// 工作並行，不排在它們後面。
+  void _onLaunchSettled() {
+    _startPrebuilds();
+    unawaited(_startLaunchWork());
+  }
 
   static const Duration _launchWorkGap = Duration(milliseconds: 16);
 
@@ -371,6 +385,8 @@ class _MainPageState extends State<MainPage>
           controller: _pageController,
           physics: hidden ? const NeverScrollableScrollPhysics() : null,
           onPageChanged: (idx) {
+            // 預先建分頁時頁面借去那一頁一幀，目前的分頁沒有換。
+            if (_prebuilding != null) return;
             setState(() => _currentIndex = idx);
           },
           children: List.generate(_destinations.length, (index) {
@@ -381,6 +397,14 @@ class _MainPageState extends State<MainPage>
             final scroll = _scrollToTopControllers[index];
             if (scroll != null) {
               page = PrimaryScrollController(controller: scroll, child: page);
+            }
+            if (_destinations[index].prebuild != null) {
+              page = _TicksWhenShown(
+                controller: _pageController,
+                index: index,
+                fallbackIndex: () => _currentIndex,
+                child: page,
+              );
             }
             return _KeepAliveWrapper(child: page);
           }),
@@ -542,10 +566,12 @@ class _MainPageState extends State<MainPage>
   ///
   /// 新分頁的字第一次上螢幕時才建字的貼圖：平移這類換頁的頭幾幀新分頁還在
   /// 畫面外，2026-11-05 手機上第一次切到「發現」，貼圖的 20ms 落在第二幀。
-  /// 第一次切到某個分頁時，停著的這段新分頁原樣畫在舊頁的快照底下
+  /// 預先建好的分頁（[MainDestination.prebuild]）進場播完就畫過了，和畫過
+  /// 的分頁一樣畫完第一幀就開始。還沒畫過的分頁（別的分頁，或預先建好之前
+  /// 就切過來），停著的這段新分頁原樣畫在舊頁的快照底下
   /// （[AppTransitionSwitch.held]），貼圖這時就建好，再停 [AppMotion.stillGap]
-  /// 才開始換；之後再切到它，貼圖已經在，畫完第一幀就開始。分頁要真的畫過
-  /// 這一幀才算去過：還沒畫出來就改去別頁，下次來還是第一次。
+  /// 才開始換。分頁要真的畫過這一幀才算去過：還沒畫出來就改去別頁，下次來
+  /// 還是第一次。
   void _startSwitch() {
     _scene.hold(true);
     final trip = _scene.trip;
@@ -569,6 +595,151 @@ class _MainPageState extends State<MainPage>
   /// 畫面上已經畫過的分頁（字的貼圖已經建好）；一開始在書架。
   final Set<int> _visited = {0};
 
+  /// 正在預先建的分頁（[_prebuildNow]）：頁面借去那一頁畫一幀。
+  int? _prebuilding;
+
+  /// 預先建分頁時畫面不靜止（換頁中、手指正在左右滑、被別的頁蓋住、整頁
+  /// 編輯中）就隔這麼久再看一次。
+  static const Duration _prebuildRetry = Duration(milliseconds: 250);
+  Timer? _prebuildTimer;
+
+  /// 等各個要預先建的分頁讀好資料（[MainDestination.prebuild]），再在畫面
+  /// 靜止時建好。
+  void _startPrebuilds() {
+    for (var index = 0; index < _destinations.length; index++) {
+      final ready = _destinations[index].prebuild;
+      if (ready == null || _visited.contains(index)) continue;
+      unawaited(
+        ready(context).then(
+          (_) => _prebuildWhenStill(index),
+          onError: (Object error, StackTrace stack) => AppLog.e(
+            'Tab prebuild failed: $error',
+            error: error,
+            stackTrace: stack,
+          ),
+        ),
+      );
+    }
+  }
+
+  /// 在下一幀畫完時預先建 [index]：那時頁面剛畫好，拍下的快照就是螢幕上
+  /// 的樣子。
+  void _prebuildWhenStill(int index, {bool retake = false}) {
+    if (!mounted || _visited.contains(index)) return;
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => _prebuildNow(index, retake: retake))
+      ..scheduleFrame();
+  }
+
+  /// 預先建分頁：和第一次切過去停著的那一幀一樣（[_startSwitch]），把
+  /// 目前的分頁拍成圖整張蓋著，頁面借去 [index] 畫一幀——分頁建起來、
+  /// 排好版、字的貼圖也建好；畫完就換回原本的分頁、拿掉這張圖。螢幕上一直
+  /// 是同一個畫面，分頁列的膠囊不動；這一兩幀裡點分頁以外的地方不算。之後
+  /// 第一次切到它，和第二次一樣不再停 [AppMotion.stillGap]。
+  ///
+  /// 圖用一般畫畫面的方式拍（[RenderRepaintBoundary.toImage]），和螢幕上
+  /// 一模一樣：`toImageSync` 拍的半透明處差 1 階，蓋上、拿掉時整片跳一下
+  /// （ADR 0035）。圖要等一下才拿得到，這段時間畫了新的一幀，圖就不是螢幕
+  /// 上的樣子，丟掉馬上重拍一次；重拍的那張照用：畫面一直在動（書架標題的
+  /// 流光、封面淡入）時圖只差幾幀，這一兩幀本來就停在建分頁上，等它靜下來
+  /// 反而可能一直輪不到。
+  ///
+  /// 畫面不靜止時隔 [_prebuildRetry] 再看：不用 [Priority.idle] 的閒置工作，
+  /// 書架上有動畫時會一直輪不到（ADR 0029）。這一幀裡點了別的分頁，就照
+  /// 一般換頁接著換過去（[_retarget]），這次預先建作廢。
+  void _prebuildNow(int index, {bool retake = false}) {
+    _prebuildTimer?.cancel();
+    _prebuildTimer = null;
+    if (!_needsPrebuild(index)) return;
+    final boundary = _pagesKey.currentContext?.findRenderObject();
+    if (!_canPrebuild() || boundary is! RenderRepaintBoundary) {
+      _retryPrebuild(index);
+      return;
+    }
+    var drawn = false;
+    WidgetsBinding.instance.addPostFrameCallback((_) => drawn = true);
+    boundary.toImage(pixelRatio: MediaQuery.devicePixelRatioOf(context)).then(
+      (image) {
+        if (!_needsPrebuild(index)) {
+          image.dispose();
+        } else if (!_canPrebuild()) {
+          image.dispose();
+          _retryPrebuild(index);
+        } else if (drawn && !retake) {
+          image.dispose();
+          _prebuildWhenStill(index, retake: true);
+        } else {
+          _drawAhead(index, image);
+        }
+      },
+      onError: (Object error, StackTrace stack) => AppLog.e(
+        'Tab prebuild snapshot failed: $error',
+        error: error,
+        stackTrace: stack,
+      ),
+    );
+  }
+
+  bool _needsPrebuild(int index) =>
+      mounted && !_visited.contains(index) && _currentIndex != index;
+
+  /// 畫面靜止、停在某個分頁上：沒在換頁、手指沒在左右滑、沒被別的頁蓋住、
+  /// 不在整頁編輯中。
+  bool _canPrebuild() {
+    final boundary = _pagesKey.currentContext?.findRenderObject();
+    return _scene.outgoing == null &&
+        _follow == _Follow.none &&
+        !_tabBarHidden.value &&
+        boundary is RenderRepaintBoundary &&
+        boundary.hasSize &&
+        _pageController.hasClients &&
+        !_pageController.position.isScrollingNotifier.value &&
+        _pagePosition() == _currentIndex &&
+        (pageRouteOf(context)?.isCurrent ?? true) &&
+        // 別的頁返回的轉場還在播時也算蓋著。
+        (pageRouteOf(context)?.secondaryAnimation?.isDismissed ?? true);
+  }
+
+  /// 隔 [_prebuildRetry] 再看；畫面還不靜止就再等，不為了看而多畫一幀
+  /// （例如開 App 後馬上開書，讀書的整段時間都不必多畫）。
+  void _retryPrebuild(int index) {
+    _prebuildTimer?.cancel();
+    _prebuildTimer = Timer(_prebuildRetry, () {
+      _prebuildTimer = null;
+      if (!_needsPrebuild(index)) return;
+      if (!_canPrebuild()) {
+        _retryPrebuild(index);
+        return;
+      }
+      _prebuildWhenStill(index);
+    });
+  }
+
+  /// 蓋上 [cover]（目前分頁的樣子），頁面借去 [index] 畫一幀再換回來。
+  void _drawAhead(int index, ui.Image cover) {
+    final from = _currentIndex;
+    _prebuilding = index;
+    _tabBarDirect.value = true;
+    _scene
+      ..start(
+        outgoing: cover,
+        outgoingIndex: from,
+        outgoingBackground: _destinations[from].backgroundOf(context),
+        outgoingFade: _fadeColor(context),
+        forward: index > from,
+      )
+      ..hold(true);
+    final trip = _scene.trip;
+    _pageController.jumpToPage(index);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _prebuilding != index || _scene.trip != trip) return;
+      _visited.add(index);
+      _pageController.jumpToPage(from);
+      _prebuilding = null;
+      _endSwitch();
+    });
+  }
+
   /// 換頁中改去 [index]。還停在起點準備時，螢幕上仍是舊頁的快照，只換掉
   /// 要去的分頁。已經在播時，把螢幕上換到一半的樣子原樣拍成一張圖，當作
   /// 新一趟的舊頁：不跳到這段的終點（原本跳過去，連點時畫面閃一下），也不
@@ -578,6 +749,7 @@ class _MainPageState extends State<MainPage>
   /// 「展開」這類起點就露出一小塊新頁的動畫也不例外。
   void _retarget(int index) {
     if (index == _currentIndex) return;
+    _prebuilding = null;
     _holdTimer?.cancel();
     _holdTimer = null;
     if (_scene.held) {
@@ -826,8 +998,9 @@ class _MainPageState extends State<MainPage>
 
   /// 分頁完全滑出畫面後才捲回頂端：下次滑進來就從頂端開始，跳動不會被看到。
   void _scrollLeftTabsToTop() {
-    // 返回手勢可能取消、回到原分頁，結束前不動它的捲動位置。
-    if (_follow != _Follow.none) return;
+    // 返回手勢可能取消、回到原分頁，結束前不動它的捲動位置；預先建分頁時
+    // 頁面只是借去一幀，目前的分頁沒有離開。
+    if (_follow != _Follow.none || _prebuilding != null) return;
     final position = _pagePosition();
     _scrollToTopControllers.forEach((index, controller) {
       if ((position - index).abs() >= 1 &&
@@ -946,11 +1119,18 @@ class MainDestination {
     required this.page,
     this.background,
     this.scrollsToTopWhenLeft = false,
+    this.prebuild,
   });
 
   final IconData icon;
   final String label;
   final Widget page;
+
+  /// 不等第一次切過來，開 App 的進場播完就在畫面靜止時建好這個分頁、畫過
+  /// 一幀，第一次切過來和第二次一樣直接開始換。回傳的 future 完成（分頁要
+  /// 的資料讀好）才建，建起來就是內容、不是骨架。建好之後分頁不在畫面上時
+  /// 動畫停著（[TickerMode]）。
+  final Future<void> Function(BuildContext context)? prebuild;
 
   /// 離開這個分頁後捲回頂端，每次來到都從頂端開始。分頁裡沒有指定
   /// controller 的直向清單會接上主頁提供的 [PrimaryScrollController]。
@@ -961,6 +1141,37 @@ class MainDestination {
 
   Color backgroundOf(BuildContext context) =>
       background?.call(context) ?? Theme.of(context).scaffoldBackgroundColor;
+}
+
+/// 分頁不在畫面上時停住它的動畫（骨架呼吸之類），不在看不見的地方重畫；
+/// 手指滑動換頁時只要露出一點就照常動。只重建 [TickerMode] 這一層。
+class _TicksWhenShown extends StatelessWidget {
+  const _TicksWhenShown({
+    required this.controller,
+    required this.index,
+    required this.fallbackIndex,
+    required this.child,
+  });
+
+  final PageController controller;
+  final int index;
+
+  /// 頁面還沒排版、量不到位置時的分頁。
+  final int Function() fallbackIndex;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    child: child,
+    builder: (context, child) {
+      final page =
+          controller.hasClients && controller.position.hasContentDimensions
+          ? controller.page ?? fallbackIndex().toDouble()
+          : fallbackIndex().toDouble();
+      return TickerMode(enabled: (page - index).abs() < 1, child: child!);
+    },
+  );
 }
 
 class _KeepAliveWrapper extends StatefulWidget {

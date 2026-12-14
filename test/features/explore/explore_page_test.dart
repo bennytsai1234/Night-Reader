@@ -141,9 +141,8 @@ void main() {
     expect(find.text('分類0'), findsOneWidget);
   });
 
-  testWidgets('the reveal waits for category data, then starts from zero', (
-    tester,
-  ) async {
+  testWidgets('the reveal waits for category data, builds them, then starts '
+      'from zero', (tester) async {
     final result = Completer<List<ExploreKind>>();
     final provider = ExploreProvider(
       sourceDao: _FakeSourceDao([
@@ -187,11 +186,10 @@ void main() {
         .sizeFactor
         .value;
     expect(firstFrameProgress, 0);
-    expect(find.text('分類甲'), findsNothing);
+    // 分類在零高度時就建好，播的時候只是露出來。
+    expect(find.text('分類甲'), findsOneWidget);
 
-    // 第一個動畫 tick 仍是零高度，分類元件要到正高度幀才建立。
     await tester.pump();
-    expect(find.text('分類甲'), findsNothing);
     await tester.pump(const Duration(milliseconds: 80));
     final chip = find.text('分類甲');
     expect(chip, findsOneWidget);
@@ -502,12 +500,11 @@ void main() {
 
     await tester.tap(find.text('書源甲'));
     await tester.pump();
-    expect(builtCategoryIndices(), isEmpty);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 16));
-    final builtInFirstFrame = builtCategoryIndices().length;
-    expect(builtInFirstFrame, greaterThan(0));
-    expect(builtInFirstFrame, lessThan(60));
+    // 展開前只建展開完看得到的那一屏，不是五百個全建。
+    final builtBeforeReveal = builtCategoryIndices().length;
+    expect(builtBeforeReveal, greaterThan(0));
+    expect(builtBeforeReveal, lessThan(200));
     expect(find.text('分類0'), findsOneWidget);
     await tester.pumpAndSettle();
 
@@ -565,9 +562,8 @@ void main() {
     expect(find.text('分類499'), findsNothing);
   });
 
-  testWidgets('first reveal builds rows with its visible height', (
-    tester,
-  ) async {
+  testWidgets('the first screen of categories is built before the reveal; '
+      'none while it plays', (tester) async {
     tester.view
       ..devicePixelRatio = 1
       ..physicalSize = const Size(390, 844);
@@ -625,8 +621,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    int builtCount() =>
-        tester.widgetList<GlassCapsule>(find.byType(GlassCapsule)).length;
+    Set<Element> capsules() => {
+      for (final element in find.byType(GlassCapsule).evaluate())
+        if (labels.contains((element.widget as GlassCapsule).label)) element,
+    };
 
     await tester.tap(find.text('書源甲'));
     await tester.pump();
@@ -634,37 +632,30 @@ void main() {
     final reveal = find
         .ancestor(of: flow, matching: find.byType(SizeTransition))
         .first;
+    // 分類一回來、還是零高度時，展開完露出的那一屏（這裡是全部）就建好。
     expect(tester.getSize(reveal).height, 0);
-    expect(builtCount(), 0);
-
-    await tester.pump();
-    expect(tester.getSize(reveal).height, 0);
-    expect(builtCount(), 0);
+    final built = capsules();
+    expect(built, hasLength(labels.length));
 
     final frames = <String>[];
-    final samples = <({double height, int count, double factor})>[];
     double? firstVisibleExtent;
-    var firstVisibleCount = 0;
     var previousHeight = 0.0;
-    for (var frame = 0; frame < 20; frame++) {
+    var played = false;
+    for (var frame = 0; frame < 30; frame++) {
       await tester.pump(const Duration(milliseconds: 16));
       final height = tester.getSize(reveal).height;
-      final count = builtCount();
       final factor = tester.widget<SizeTransition>(reveal).sizeFactor.value;
       frames.add(
         'frame=$frame height=${height.toStringAsFixed(2)} '
-        'factor=${factor.toStringAsFixed(3)} built=$count',
+        'factor=${factor.toStringAsFixed(3)}',
       );
-      samples.add((height: height, count: count, factor: factor));
-      if (height <= 0.1) {
-        expect(count, 0, reason: frames.join('\n'));
-        continue;
-      }
+      // 播的每一幀都是同一批膠囊，沒有新建、沒有拿掉。
+      expect(capsules(), built, reason: frames.join('\n'));
       expect(height, greaterThanOrEqualTo(previousHeight - 0.1));
       previousHeight = height;
+      if (height <= 0.1) continue;
+      played = true;
       firstVisibleExtent ??= tester.getSize(flow).height;
-      if (firstVisibleCount == 0) firstVisibleCount = count;
-      expect(count, greaterThan(0), reason: frames.join('\n'));
       if (factor < 1) {
         expect(
           tester.getSize(flow).height,
@@ -673,30 +664,76 @@ void main() {
         );
       }
     }
+    expect(played, isTrue, reason: frames.join('\n'));
     await tester.pumpAndSettle();
-    expect(firstVisibleCount, greaterThan(0), reason: frames.join('\n'));
-    expect(firstVisibleCount, lessThan(10), reason: frames.join('\n'));
-    expect(builtCount(), 23, reason: frames.join('\n'));
+    expect(capsules(), built);
+  });
 
-    final flowTop = tester.getTopLeft(flow).dy;
-    final rowTops = [
-      for (final label in labels)
-        tester
-                .getTopLeft(
-                  find
-                      .ancestor(
-                        of: find.text(label),
-                        matching: find.byType(GlassCapsule),
-                      )
-                      .first,
-                )
-                .dy -
-            flowTop,
-    ];
-    for (final sample in samples) {
-      final expectedBuilt = rowTops.where((top) => top < sample.height).length;
-      expect(sample.count, expectedBuilt, reason: frames.join('\n'));
+  testWidgets('categories read again while expanded are built before the '
+      'reveal plays again', (tester) async {
+    final sources = StreamController<List<BookSource>>();
+    addTearDown(sources.close);
+    BookSource source(String explore) => BookSource(
+      bookSourceUrl: 'https://s.example',
+      bookSourceName: '書源甲',
+      exploreUrl: explore,
+    );
+    final provider = ExploreProvider(
+      sourceDao: _FakeSourceDao.stream(sources.stream),
+      kindsLoader: (url, {source}) async => [
+        for (var i = 0; i < 12; i++)
+          ExploreKind(
+            title: url == 'https://s.example/new' ? '新分類$i' : '分類$i',
+            url: '$url/$i',
+          ),
+      ],
+    );
+    addTearDown(provider.dispose);
+    sources.add([source('https://s.example/explore')]);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ExploreProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const ExplorePage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('書源甲'));
+    await tester.pumpAndSettle();
+    expect(find.text('分類0'), findsOneWidget);
+
+    // 書源的發現網址改了：分類重新讀，新的一份第一屏建好才從頭播。
+    sources.add([source('https://s.example/new')]);
+    Set<Element> capsules() => {
+      for (final element in find.byType(GlassCapsule).evaluate())
+        if ((element.widget as GlassCapsule).label.startsWith('新分類')) element,
+    };
+    final frames = <String>[];
+    Set<Element>? built;
+    for (var frame = 0; frame < 40; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final now = capsules();
+      if (now.isEmpty) continue;
+      final reveal = find
+          .ancestor(
+            of: find.byType(LazyLegadoExploreKindFlow),
+            matching: find.byType(SizeTransition),
+          )
+          .first;
+      final factor = tester.widget<SizeTransition>(reveal).sizeFactor.value;
+      frames.add('frame=$frame factor=$factor built=${now.length}');
+      if (built == null) {
+        expect(factor, 0, reason: frames.join('\n'));
+        built = now;
+      }
+      expect(now, built, reason: frames.join('\n'));
     }
+    expect(built, hasLength(12), reason: frames.join('\n'));
+    await tester.pumpAndSettle();
+    expect(find.text('新分類0'), findsOneWidget);
+    expect(find.text('分類0'), findsNothing);
   });
 
   testWidgets('lazy category rows keep the measured Legado line breaks', (
@@ -1774,5 +1811,73 @@ void main() {
     final far = reach(tester, rect, capsule, max: 8);
     expect(far.top, closeTo(4, 0.5));
     expect(far.bottom, closeTo(4, 0.5));
+  });
+
+  testWidgets('expanding the same categories again reuses their rows', (
+    tester,
+  ) async {
+    final kinds = [
+      for (var index = 0; index < 40; index++)
+        ExploreKind(title: '分類${index + 10}', url: 'https://k$index.example'),
+    ];
+    final layouts = ExploreKindLayouts();
+    var measured = 0;
+    Future<void> expand(List<ExploreKind> kinds, {double width = 360}) async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Center(
+                child: SizedBox(
+                  width: width,
+                  child: Builder(
+                    builder: (context) => LazyLegadoExploreKindFlow(
+                      kinds: kinds,
+                      scrollController: ScrollController(),
+                      layouts: layouts,
+                      layoutKey: 'https://s.example',
+                      tint: Colors.black,
+                      errorColor: Colors.red,
+                      measureLabelWidth: (label) {
+                        measured++;
+                        return GlassCapsule.measuredLabelWidth(context, label);
+                      },
+                      onOpen: (_) {},
+                      onError: (_) {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await expand(kinds);
+    final first = measured;
+    expect(first, greaterThan(0));
+    final rows = <double>{
+      for (final element in find.byType(GlassCapsule).evaluate())
+        tester.getTopLeft(find.byWidget(element.widget)).dy,
+    };
+
+    // 同一份分類、同樣的寬度：直接用排好的列，不再量字、分列。
+    await expand(kinds);
+    expect(measured, first);
+    expect({
+      for (final element in find.byType(GlassCapsule).evaluate())
+        tester.getTopLeft(find.byWidget(element.widget)).dy,
+    }, rows);
+
+    // 寬度變了、或分類重新整理成另一份清單，就重排。
+    await expand(kinds, width: 300);
+    final narrower = measured;
+    expect(narrower, greaterThan(first));
+    await expand([...kinds], width: 300);
+    expect(measured, greaterThan(narrower));
   });
 }
