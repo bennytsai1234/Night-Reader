@@ -73,6 +73,22 @@ void main() {
     expect(shown(provider), unorderedEquals(['甲', '乙', '丙']));
   });
 
+  test('未開啟發現頁時改名與刪除也會更新各類的分組位置', () async {
+    final prefs = GetIt.instance<SharedPreferences>();
+    final provider = await loaded();
+    for (final kind in ['novel', 'comic', 'audio']) {
+      await prefs.setString('explore_group_order_$kind', '["已停用","全部"]');
+    }
+    await provider.renameGroup('已停用', '收藏');
+    for (final kind in ['novel', 'comic', 'audio']) {
+      expect(prefs.getString('explore_group_order_$kind'), '["收藏","全部"]');
+    }
+    await provider.deleteGroup('收藏');
+    for (final kind in ['novel', 'comic', 'audio']) {
+      expect(prefs.getString('explore_group_order_$kind'), '["全部"]');
+    }
+  });
+
   test('改名、刪掉篩著的分組時篩選跟著換', () async {
     final provider = await loaded();
     provider.setFilterGroup(SourceManagerProvider.groupFilter('已停用'));

@@ -235,99 +235,44 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
         .write(BookSourcesCompanion(enabled: Value(enabled)));
   }
 
-  /// 只改指定書源的使用者分組。重新讀完整書源並只更新分組欄，避免把發現頁
-  /// 的精簡資料或面板開啟時的舊規則寫回資料庫。
+  /// 只套用勾選有變動的成員。從最新資料確認類別、發現資格與其他分組，
+  /// 寫入時只改分組欄，保留書源規則和同時更新的資料。
   Future<void> updateGroupMembershipByUrls({
-    required Set<String> urls,
     required String group,
-    required bool add,
+    Set<String> addUrls = const {},
+    Set<String> removeUrls = const {},
+    BookSourceKind? discoveryKind,
+    Set<String>? selectedUrls,
   }) async {
     final nameError = sourceGroupNameError(group);
     if (nameError != null) throw ArgumentError.value(group, 'group', nameError);
-    if (urls.isEmpty) return;
-    final normalizedGroup = group.trim();
+    if (addUrls.isEmpty && removeUrls.isEmpty) return;
+    final name = group.trim();
     await transaction(() async {
+      final sources = discoveryKind == null
+          ? await getAllPart()
+          : await getDiscoveryPart();
       final changes = <(String, String?)>[];
-      for (final url in urls) {
-        final source = await getByUrl(url);
-        if (source == null) continue;
-        final groups = splitSourceGroups(source.bookSourceGroup);
-        final hadGroup = groups.contains(normalizedGroup);
-        if (add == hadGroup) continue;
-        if (add) {
-          groups.add(normalizedGroup);
-        } else {
-          groups.remove(normalizedGroup);
-        }
-        changes.add((url, groups.isEmpty ? null : groups.join(',')));
-      }
-      await _writeGroupChanges(changes);
-    });
-  }
-
-  /// 編輯發現頁分組：只處理開啟面板時該類型的可發現書源，搜尋隱藏的勾選由
-  /// 呼叫端保留；面板開啟後新增、改類型或不再可發現的書源不受影響。
-  Future<void> setDiscoverableGroupMembers({
-    required BookSourceKind kind,
-    required String group,
-    required Set<String> candidateUrls,
-    required Set<String> selectedUrls,
-  }) async {
-    final nameError = sourceGroupNameError(group);
-    if (nameError != null) throw ArgumentError.value(group, 'group', nameError);
-    if (candidateUrls.isEmpty) return;
-    final normalizedGroup = group.trim();
-    await transaction(() async {
-      final changes = <(String, String?)>[];
-      for (final source in await getAll()) {
-        if (!candidateUrls.contains(source.bookSourceUrl) ||
-            source.sourceKind != kind ||
-            !source.canParticipateInDiscovery) {
+      var hasSelection = selectedUrls == null;
+      for (final source in sources) {
+        final url = source.bookSourceUrl;
+        final add = addUrls.contains(url);
+        final remove = removeUrls.contains(url);
+        final selected = selectedUrls?.contains(url) ?? false;
+        if (!add && !remove && !selected) continue;
+        if (discoveryKind != null &&
+            (source.sourceKind != discoveryKind ||
+                !source.canParticipateInDiscovery)) {
           continue;
         }
-        final groups = splitSourceGroups(source.bookSourceGroup);
-        final hadGroup = groups.contains(normalizedGroup);
-        final shouldHaveGroup = selectedUrls.contains(source.bookSourceUrl);
-        if (hadGroup == shouldHaveGroup) continue;
-        if (shouldHaveGroup) {
-          groups.add(normalizedGroup);
-        } else {
-          groups.remove(normalizedGroup);
+        final groups = source.groupTags;
+        if ((add && groups.add(name)) || (remove && groups.remove(name))) {
+          changes.add((url, groups.isEmpty ? null : groups.join(',')));
         }
-        changes.add((
-          source.bookSourceUrl,
-          groups.isEmpty ? null : groups.join(','),
-        ));
+        if (selected && groups.contains(name)) hasSelection = true;
       }
-      await _writeGroupChanges(changes);
-    });
-  }
-
-  /// 新增發現頁分組時，只把它加到開啟選取器時該類可見的書源；提交前重讀
-  /// 完整資料並再次確認類型與可發現狀態，避免面板開著時資料改變而誤寫。
-  Future<void> addDiscoverableGroupMembers({
-    required BookSourceKind kind,
-    required String group,
-    required Set<String> candidateUrls,
-    required Set<String> selectedUrls,
-  }) async {
-    final nameError = sourceGroupNameError(group);
-    if (nameError != null) throw ArgumentError.value(group, 'group', nameError);
-    if (candidateUrls.isEmpty || selectedUrls.isEmpty) return;
-    final normalizedGroup = group.trim();
-    await transaction(() async {
-      final changes = <(String, String?)>[];
-      for (final source in await getAll()) {
-        if (!candidateUrls.contains(source.bookSourceUrl) ||
-            !selectedUrls.contains(source.bookSourceUrl) ||
-            source.sourceKind != kind ||
-            !source.canParticipateInDiscovery) {
-          continue;
-        }
-        final groups = splitSourceGroups(source.bookSourceGroup);
-        if (!groups.add(normalizedGroup)) continue;
-        changes.add((source.bookSourceUrl, groups.join(',')));
-      }
+      // 編輯途中勾選的書源已經全部不可用，不能只寫入取消勾選的部分。
+      if (!hasSelection) throw StateError('可用書源已變更，請重新選擇');
       await _writeGroupChanges(changes);
     });
   }
@@ -450,7 +395,7 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     final normalizedName = newName.trim();
     if (oldName == normalizedName) return;
     await transaction(() async {
-      final all = await getAll();
+      final all = await getAllPart();
       final changes = <(String, String?)>[];
       for (final source in all) {
         final groups = splitSourceGroups(source.bookSourceGroup).toList();
@@ -458,10 +403,7 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
         if (oldIndex < 0) continue;
         groups.removeAt(oldIndex);
         if (!groups.contains(normalizedName)) {
-          groups.insert(
-            oldIndex < groups.length ? oldIndex : groups.length,
-            normalizedName,
-          );
+          groups.insert(oldIndex, normalizedName);
         }
         changes.add((
           source.bookSourceUrl,

@@ -14,25 +14,17 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 Future<void> showExploreSourceGroupsSheet(
   BuildContext context,
-  ExploreProvider provider, {
-  required TextEditingController searchController,
-}) => AppBottomSheet.showCustom<void>(
+  ExploreProvider provider,
+) => AppBottomSheet.showCustom<void>(
   context: context,
   isScrollControlled: true,
-  builder: (_) => _ExploreSourceGroupsSheet(
-    provider: provider,
-    searchController: searchController,
-  ),
+  builder: (_) => _ExploreSourceGroupsSheet(provider),
 );
 
 class _ExploreSourceGroupsSheet extends StatelessWidget {
-  const _ExploreSourceGroupsSheet({
-    required this.provider,
-    required this.searchController,
-  });
+  const _ExploreSourceGroupsSheet(this.provider);
 
   final ExploreProvider provider;
-  final TextEditingController searchController;
 
   @override
   Widget build(BuildContext context) {
@@ -55,6 +47,7 @@ class _ExploreSourceGroupsSheet extends StatelessWidget {
                 : null,
           ),
           scrollableContent: ReorderableListView.builder(
+            shrinkWrap: true,
             buildDefaultDragHandles: false,
             padding: const EdgeInsets.only(bottom: AppGrouped.sectionGap),
             itemCount: itemCount,
@@ -123,66 +116,33 @@ class _ExploreSourceGroupsSheet extends StatelessWidget {
   Future<void> _createGroup(BuildContext context) async {
     final name = await showSourceGroupNameDialog(context, title: '新增分組');
     if (name == null || !context.mounted) return;
-    final sources = provider.sourcesForGroupEditing;
-    final existingMembers = {
-      for (final source in sources)
-        if (source.groupTags.contains(name)) source.bookSourceUrl,
-    };
-    final selectedUrls = await showSourceGroupMemberPicker(
-      context,
-      actionLabel: '加入',
-      group: name,
-      sources: sources,
-      selectedUrls: existingMembers,
-    );
-    if (selectedUrls == null || selectedUrls.isEmpty || !context.mounted) {
-      return;
-    }
-    try {
-      final candidateUrls = sources
-          .map((source) => source.bookSourceUrl)
-          .toSet();
-      await provider.saveGroupMembers(
-        group: name,
-        candidateUrls: candidateUrls,
-        selectedUrls: selectedUrls,
-        addOnly: true,
-      );
-      if (!context.mounted) return;
-      searchController.clear();
-      provider.selectGroupAndClearSearch(name);
-      Navigator.pop(context);
-    } catch (error) {
-      if (context.mounted) _showFailure(context, error);
-    }
+    await _editGroup(context, name);
   }
 
   Future<void> _editGroup(BuildContext context, String group) async {
     if (!provider.canManageGroups) return;
+    final kind = provider.kind;
     final sources = provider.sourcesForGroupEditing;
-    final candidateUrls = {for (final source in sources) source.bookSourceUrl};
-    final selectedUrls = {
+    final original = {
       for (final source in sources)
         if (source.groupTags.contains(group)) source.bookSourceUrl,
     };
-    final updatedUrls = await showSourceGroupMemberPicker(
+    final selected = await showSourceGroupMemberPicker(
       context,
-      actionLabel: '編輯',
+      actionLabel: original.isEmpty ? '加入' : '編輯',
       group: group,
       sources: sources,
-      selectedUrls: selectedUrls,
+      selectedUrls: original,
     );
-    if (updatedUrls == null || !context.mounted) return;
+    if (selected == null || selected.isEmpty || !context.mounted) return;
     try {
       await provider.saveGroupMembers(
+        kind: kind,
         group: group,
-        candidateUrls: candidateUrls,
-        selectedUrls: updatedUrls,
+        original: original,
+        selected: selected,
       );
-      if (!context.mounted) return;
-      searchController.clear();
-      provider.selectGroupAndClearSearch(group);
-      Navigator.pop(context);
+      if (context.mounted) Navigator.pop(context);
     } catch (error) {
       if (context.mounted) _showFailure(context, error);
     }
@@ -194,14 +154,11 @@ class _ExploreSourceGroupsSheet extends StatelessWidget {
     int oldIndex,
     int newIndex,
   ) async {
-    if (oldIndex <= 0 ||
-        oldIndex >= primaryCount ||
-        newIndex <= 0 ||
-        newIndex >= primaryCount) {
+    if (oldIndex <= 0 || oldIndex >= primaryCount || primaryCount < 3) {
       return;
     }
     final oldGroupIndex = oldIndex - 1;
-    final newGroupIndex = newIndex - 1;
+    final newGroupIndex = newIndex.clamp(1, primaryCount - 1) - 1;
     final reordered = List<String>.of(userGroups);
     final group = reordered.removeAt(oldGroupIndex);
     reordered.insert(newGroupIndex, group);

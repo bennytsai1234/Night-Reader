@@ -349,13 +349,19 @@ Set<String> splitSourceGroups(String? value) {
       .toSet();
 }
 
+/// 系統用來判斷書源狀態的標記，在分組面板只能用來篩選。
+bool isSourceStatusGroup(String name) =>
+    sourceRuntimeStatusTags.contains(name) ||
+    isForeignCheckMarkGroup(name) ||
+    name == aiUnfixableSourceGroupTag;
+
 /// 使用者建立或重新命名分組時的驗證錯誤；分組欄位用逗號、分號分隔，校驗
 /// 狀態也由同一欄位辨識，因此這些名稱不能當作使用者分組。
 String? sourceGroupNameError(String value) {
   final name = value.trim();
   if (name.isEmpty) return '請輸入分組名稱';
   if (RegExp(r'[,;，；]').hasMatch(name)) return '分組名稱不能包含分隔符';
-  if (sourceRuntimeStatusTags.contains(name) || isForeignCheckMarkGroup(name)) {
+  if (isSourceStatusGroup(name)) {
     return '這是校驗狀態，不能作為分組名稱';
   }
   return null;

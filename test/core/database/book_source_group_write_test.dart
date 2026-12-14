@@ -38,9 +38,8 @@ void main() {
       await dao.upsert(original);
 
       await dao.updateGroupMembershipByUrls(
-        urls: {original.bookSourceUrl},
+        addUrls: {original.bookSourceUrl},
         group: '常用 書源',
-        add: true,
       );
 
       final saved = (await dao.getByUrl(original.bookSourceUrl))!;
@@ -64,11 +63,14 @@ void main() {
       final outsideSnapshot = source('https://late.example', group: '常用');
       await dao.upsertAll([novel, comic, hidden, outsideSnapshot]);
 
-      await dao.setDiscoverableGroupMembers(
-        kind: BookSourceKind.novel,
+      await dao.updateGroupMembershipByUrls(
+        discoveryKind: BookSourceKind.novel,
         group: '常用',
-        candidateUrls: {novel.bookSourceUrl},
-        selectedUrls: const {},
+        removeUrls: {
+          novel.bookSourceUrl,
+          comic.bookSourceUrl,
+          hidden.bookSourceUrl,
+        },
       );
 
       expect((await dao.getByUrl(novel.bookSourceUrl))!.groupTags, {'別組'});
@@ -78,11 +80,10 @@ void main() {
         '常用',
       });
 
-      await dao.setDiscoverableGroupMembers(
-        kind: BookSourceKind.novel,
+      await dao.updateGroupMembershipByUrls(
+        discoveryKind: BookSourceKind.novel,
         group: '常用',
-        candidateUrls: {novel.bookSourceUrl},
-        selectedUrls: {novel.bookSourceUrl},
+        addUrls: {novel.bookSourceUrl},
       );
       expect((await dao.getByUrl(novel.bookSourceUrl))!.groupTags, {
         '別組',
@@ -97,23 +98,32 @@ void main() {
     final hidden = source('https://hidden.example', discoverable: false);
     await dao.upsertAll([novel, comic, hidden]);
 
-    await dao.addDiscoverableGroupMembers(
-      kind: BookSourceKind.novel,
+    await dao.updateGroupMembershipByUrls(
+      discoveryKind: BookSourceKind.novel,
       group: '新組',
-      candidateUrls: {
-        novel.bookSourceUrl,
-        comic.bookSourceUrl,
-        hidden.bookSourceUrl,
-      },
-      selectedUrls: {
-        novel.bookSourceUrl,
-        comic.bookSourceUrl,
-        hidden.bookSourceUrl,
-      },
+      addUrls: {novel.bookSourceUrl, comic.bookSourceUrl, hidden.bookSourceUrl},
     );
 
     expect((await dao.getByUrl(novel.bookSourceUrl))!.groupTags, {'原有', '新組'});
     expect((await dao.getByUrl(comic.bookSourceUrl))!.groupTags, isEmpty);
+    expect((await dao.getByUrl(hidden.bookSourceUrl))!.groupTags, isEmpty);
+  });
+
+  test('a lost replacement does not remove the last original member', () async {
+    final original = source('https://a.example', group: '常用');
+    final hidden = source('https://b.example', discoverable: false);
+    await dao.upsertAll([original, hidden]);
+    await expectLater(
+      dao.updateGroupMembershipByUrls(
+        group: '常用',
+        discoveryKind: BookSourceKind.novel,
+        removeUrls: {original.bookSourceUrl},
+        addUrls: {hidden.bookSourceUrl},
+        selectedUrls: {hidden.bookSourceUrl},
+      ),
+      throwsStateError,
+    );
+    expect((await dao.getByUrl(original.bookSourceUrl))!.groupTags, {'常用'});
     expect((await dao.getByUrl(hidden.bookSourceUrl))!.groupTags, isEmpty);
   });
 
@@ -123,13 +133,19 @@ void main() {
 
     await expectLater(
       dao.updateGroupMembershipByUrls(
-        urls: {original.bookSourceUrl},
+        addUrls: {original.bookSourceUrl},
         group: '異常',
-        add: true,
       ),
       throwsArgumentError,
     );
     expect((await dao.getByUrl(original.bookSourceUrl))!.groupTags, isEmpty);
+  });
+
+  test('automatic labels cannot be used for user groups', () {
+    for (final name in ['AI 修不好', '搜尋失效', '校验超时', '異常', '需要登入']) {
+      expect(sourceGroupNameError(name), isNotNull);
+    }
+    expect(sourceGroupNameError('科幻 小說'), isNull);
   });
 
   test('renaming a group keeps other labels and their order', () async {

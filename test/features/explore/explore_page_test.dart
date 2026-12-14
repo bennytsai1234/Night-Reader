@@ -189,21 +189,14 @@ void main() {
     expect(find.text('分類甲'), findsOneWidget);
 
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
     final chip = find.text('分類甲');
     expect(chip, findsOneWidget);
-    var startedProgress = tester
+    final startedProgress = tester
         .widget<SizeTransition>(reveal)
         .sizeFactor
         .value;
-    for (
-      var elapsed = 0;
-      startedProgress <= 0.7 && elapsed < 200;
-      elapsed += 10
-    ) {
-      await tester.pump(const Duration(milliseconds: 10));
-      startedProgress = tester.widget<SizeTransition>(reveal).sizeFactor.value;
-    }
-    expect(startedProgress, inExclusiveRange(0.7, 0.95));
+    expect(startedProgress, inExclusiveRange(0.7, 0.9));
   });
 
   testWidgets('the scroll and reveal use the same progress', (tester) async {

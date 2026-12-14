@@ -6,6 +6,7 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/features/explore/explore_page.dart';
 import 'package:night_reader/features/explore/explore_provider.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
@@ -13,6 +14,11 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _BusyCheck extends CheckSourceService {
+  @override
+  bool get isChecking => true;
+}
 
 void main() {
   late AppDatabase db;
@@ -132,6 +138,72 @@ void main() {
     },
   );
 
+  testWidgets('search and groups keep the first row below the fixed header', (
+    tester,
+  ) async {
+    await openPage(tester, [source('a', '甲書源', group: '常用')]);
+    final gap =
+        tester.getTopLeft(find.widgetWithText(InkWell, '甲書源')).dy -
+        tester.getBottomLeft(find.byType(SearchField)).dy;
+    expect(gap, inInclusiveRange(0, 24));
+    await openGroupSheet(tester);
+    expect(tester.getTopLeft(find.text('書源分組')).dy, greaterThan(300));
+  });
+
+  testWidgets('an empty result can broaden the group or clear only the words', (
+    tester,
+  ) async {
+    final provider = await openPage(tester, [
+      source('a', '甲書源', group: '常用'),
+      source('b', '乙書源', group: '其他'),
+    ]);
+    await openGroupSheet(tester);
+    await tester.tap(find.text('常用'));
+    await tester.pumpAndSettle();
+    final field = find.byType(TextField);
+    await tester.enterText(field, '乙');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清除搜尋'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    expect(provider.selectedGroup, '常用');
+    expect(find.text('甲書源'), findsOneWidget);
+    await tester.enterText(field, '乙');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('搜尋全部分組'));
+    await tester.pumpAndSettle();
+    expect(provider.selectedGroup, isNull);
+    expect(tester.widget<TextField>(field).controller!.text, '乙');
+    expect(find.text('乙書源'), findsOneWidget);
+  });
+
+  testWidgets('editing keeps unrelated membership changes made while open', (
+    tester,
+  ) async {
+    await openPage(tester, [
+      source('a', '甲書源', group: '常用'),
+      source('b', '乙書源'),
+      source('c', '丙書源'),
+    ]);
+    await openGroupSheet(tester);
+    await tester.longPress(find.text('常用'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('乙書源'));
+    await tester.pump();
+    await tester.runAsync(
+      () => dao.upsertAll([
+        source('a', '甲書源', group: '備用'),
+        source('c', '丙書源', group: '常用'),
+      ]),
+    );
+    await tester.tap(find.text('完成（2）'));
+    await tester.pumpAndSettle();
+    await settle(tester);
+    expect((await dao.getByUrl('https://a.example'))!.groupTags, {'備用'});
+    expect((await dao.getByUrl('https://b.example'))!.groupTags, {'常用'});
+    expect((await dao.getByUrl('https://c.example'))!.groupTags, {'常用'});
+  });
+
   testWidgets('cancelling member selection writes no group membership', (
     tester,
   ) async {
@@ -194,7 +266,7 @@ void main() {
     ]);
     await openGroupSheet(tester);
     await beginCreate(tester, '常用 書源');
-    expect(find.text('加入「常用 書源」'), findsOneWidget);
+    expect(find.text('編輯「常用 書源」'), findsOneWidget);
 
     final search = find.byType(TextField).last;
     await tester.enterText(search, '未分組');
@@ -314,6 +386,67 @@ void main() {
     await tester.pumpAndSettle();
     expect(provider.selectedGroup, '異常');
     expect(provider.sources.map((source) => source.bookSourceName), ['狀態書源']);
+  });
+
+  testWidgets('while checking, groups may be filtered but not edited', (
+    tester,
+  ) async {
+    final check = _BusyCheck();
+    getIt.registerSingleton<CheckSourceService>(check);
+    addTearDown(check.dispose);
+    final provider = await openPage(tester, [
+      source('a', '甲書源', group: '常用'),
+      source('b', '乙書源'),
+    ]);
+    await openGroupSheet(tester);
+    await tester.tap(find.byTooltip('新增分組'));
+    await tester.pumpAndSettle();
+    expect(find.text('確定'), findsNothing);
+    await tester.longPress(find.text('常用'));
+    await tester.pumpAndSettle();
+    expect(find.text('編輯「常用」'), findsNothing);
+    if (provider.selectedGroup == null) {
+      await tester.tap(find.text('常用'));
+      await tester.pumpAndSettle();
+    }
+    expect(provider.selectedGroup, '常用');
+    expect(find.text('甲書源'), findsOneWidget);
+    expect(find.text('乙書源'), findsNothing);
+  });
+
+  testWidgets('dragging past several groups leaves all sources pinned', (
+    tester,
+  ) async {
+    final provider = await openPage(tester, [
+      source('a', '甲書源', group: 'A,B,C,D,異常'),
+    ]);
+    await openGroupSheet(tester);
+    final handles = find.byIcon(Icons.drag_handle_rounded);
+    expect(handles, findsNWidgets(4));
+    final offset =
+        tester.getCenter(handles.first) - tester.getCenter(handles.last);
+    await tester.timedDrag(
+      handles.last,
+      offset - const Offset(0, 30),
+      const Duration(milliseconds: 650),
+    );
+    await tester.pumpAndSettle();
+    expect(provider.orderedUserGroups, ['D', 'A', 'B', 'C']);
+    expect(
+      tester.getCenter(find.text('全部・小說源')).dy,
+      lessThan(tester.getCenter(handles.first).dy),
+    );
+    await tester.timedDrag(
+      handles.first,
+      -offset + const Offset(0, 30),
+      const Duration(milliseconds: 650),
+    );
+    await tester.pumpAndSettle();
+    expect(provider.orderedUserGroups, ['A', 'B', 'C', 'D']);
+    expect(
+      tester.getCenter(find.text('異常')).dy,
+      greaterThan(tester.getCenter(handles.last).dy),
+    );
   });
 
   testWidgets('dragging groups updates the saved order', (tester) async {

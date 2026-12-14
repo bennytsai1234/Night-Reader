@@ -80,7 +80,6 @@ typedef _ExplorePageSelection = ({
   BookSourceKind kind,
   int totalSourceCount,
   int allGroupCount,
-  bool canManageGroups,
   String searchQuery,
   String? selectedGroup,
 });
@@ -105,7 +104,6 @@ bool _explorePageSelectionChanged(
     previous.kind != next.kind ||
     previous.totalSourceCount != next.totalSourceCount ||
     previous.allGroupCount != next.allGroupCount ||
-    previous.canManageGroups != next.canManageGroups ||
     previous.searchQuery != next.searchQuery ||
     previous.selectedGroup != next.selectedGroup;
 
@@ -252,7 +250,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   /// 直接展開下一個書源時，上方被收合的書源；它這一幀立即收合，不播動畫。
   String? _snapCollapseUrl;
 
-  /// Scaffold 給的內容內距；發現頁再補固定搜尋列的高度與間距。
+  /// Scaffold 已把搜尋列計入頁首高度，清單、骨架與空狀態共用同一份內距。
   EdgeInsets _bodyPadding = EdgeInsets.zero;
 
   /// 監聽的 provider 與上次列的類別：類別一換（從類型鈕，或書源變動跟著
@@ -269,13 +267,14 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     super.didChangeDependencies();
     final provider = context.read<ExploreProvider>();
     if (identical(provider, _provider)) return;
-    _provider?.removeListener(_scrollToTopOnKindChange);
+    _provider?.removeListener(_onFilterChanged);
     _provider?.removeListener(_restartRevealOnReload);
     _provider = provider
-      ..addListener(_scrollToTopOnKindChange)
+      ..addListener(_onFilterChanged)
       ..addListener(_restartRevealOnReload);
     _shownKind = provider.kind;
     _shownSearchQuery = provider.searchQuery;
+    _searchController.text = provider.searchQuery;
     _shownGroup = provider.selectedGroup;
     _seenGroupOrderSaveFailureCount = provider.groupOrderSaveFailureCount;
   }
@@ -298,7 +297,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     _beginExpansionMotion(motion.sourceUrl);
   }
 
-  void _scrollToTopOnKindChange() {
+  void _onFilterChanged() {
     final kind = _provider!.kind;
     final kindChanged = kind != _shownKind;
     final filtersChanged =
@@ -310,9 +309,9 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     _shownKind = kind;
     _shownSearchQuery = _provider!.searchQuery;
     _shownGroup = _provider!.selectedGroup;
-    if (kindChanged) {
-      _cancelExpansionMotion();
-      _searchController.clear();
+    if (kindChanged || filtersChanged) _cancelExpansionMotion();
+    if (kindChanged || _searchController.text.trim() != _shownSearchQuery) {
+      _searchController.text = _shownSearchQuery!;
     }
     // 類型或篩選結果改變時從新清單頂端開始看。
     if ((kindChanged || filtersChanged) && _scrollController.hasClients) {
@@ -330,7 +329,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
 
   @override
   void dispose() {
-    _provider?.removeListener(_scrollToTopOnKindChange);
+    _provider?.removeListener(_onFilterChanged);
     _provider?.removeListener(_restartRevealOnReload);
     _activeMotion?.dispose();
     for (final motion in _retiringMotions) {
@@ -356,7 +355,6 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
         kind: provider.kind,
         totalSourceCount: provider.totalSourceCount,
         allGroupCount: provider.allGroupCount,
-        canManageGroups: provider.canManageGroups,
         searchQuery: provider.searchQuery,
         selectedGroup: provider.selectedGroup,
       ),
@@ -423,12 +421,8 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       leading: GlassIconButton(
         icon: Icons.filter_list_rounded,
         tooltip: '分組',
-        onPressed: hasGroupSources && provider.canManageGroups
-            ? () => showExploreSourceGroupsSheet(
-                context,
-                provider,
-                searchController: _searchController,
-              )
+        onPressed: hasGroupSources && !provider.isLoadingSources
+            ? () => showExploreSourceGroupsSheet(context, provider)
             : null,
       ),
       actions: [
@@ -455,6 +449,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
         child: SearchField(
           controller: _searchController,
           hintText: '搜尋書源名稱或分組',
+          enabled: hasGroupSources && !provider.isLoadingSources,
           onChanged: provider.setSearchQuery,
         ),
       ),
@@ -466,20 +461,15 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
   Widget _padState(Widget child) {
     final padding = _bodyPadding;
     return Padding(
-      padding: EdgeInsets.only(top: _contentTopPadding, bottom: padding.bottom),
+      padding: EdgeInsets.only(top: padding.top, bottom: padding.bottom),
       child: child,
     );
   }
 
-  /// 固定 SearchField 多出的那列與列間距，讓清單和空狀態從頁首淡出下方開始。
-  double get _contentTopPadding =>
-      _bodyPadding.top + AppGlass.headerGap + SearchField.height;
-
   /// 書源清單讓出頁首與底部浮動分頁列。
   EdgeInsets get _listPadding =>
       EdgeInsets.only(
-        // 和書架、我的一樣從頁首下方同一條線開始。
-        top: _contentTopPadding,
+        top: _bodyPadding.top,
         bottom: _bodyPadding.bottom + AppGrouped.sectionGap,
       ) +
       ReadableWidth.insetOf(context);
@@ -573,11 +563,13 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
                 ? () => provider.setSearchQuery('')
                 : () => provider.setGroupFilter(null),
           ),
-          secondaryAction: AppStateAction(
-            label: '重新整理',
-            icon: Icons.refresh,
-            onPressed: provider.refresh,
-          ),
+          secondaryAction: provider.selectedGroup == null
+              ? null
+              : AppStateAction(
+                  label: '搜尋全部分組',
+                  icon: Icons.filter_list_off_rounded,
+                  onPressed: () => provider.setGroupFilter(null),
+                ),
         ),
       );
     }

@@ -8,6 +8,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/explore_kind.dart';
 import 'package:night_reader/features/explore/explore_provider.dart';
+import 'package:night_reader/features/explore/explore_group_order.dart';
 import 'package:night_reader/features/explore/explore_show_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -22,8 +23,8 @@ class _FailingGroupOrderPrefs extends Fake implements SharedPreferences {
 
   @override
   Future<bool> setString(String key, String value) async {
-    if (key.startsWith('explore_group_order_')) return false;
     values[key] = value;
+    if (key.startsWith('explore_group_order_')) return false;
     return true;
   }
 
@@ -142,6 +143,9 @@ void main() {
       '別的小說',
     ]);
 
+    provider.setSearchQuery('甲,共用');
+    expect(provider.sources, isEmpty);
+
     provider.setSearchQuery('  cOmMoN  ');
     expect(provider.searchQuery, 'cOmMoN');
     expect(provider.sources.map((source) => source.bookSourceName), ['常用小說']);
@@ -219,19 +223,55 @@ void main() {
       await provider.firstSources;
       expect(provider.orderedUserGroups, ['乙組', '甲組']);
 
-      expect(await provider.reorderUserGroups(['乙組', '甲組']), isTrue);
+      expect(await provider.reorderUserGroups(['甲組', '乙組']), isTrue);
       provider.setKind(BookSourceKind.comic);
       expect(provider.orderedUserGroups, ['漫畫乙', '漫畫甲']);
-      expect(await provider.reorderUserGroups(['漫畫乙', '漫畫甲']), isTrue);
+      expect(await provider.reorderUserGroups(['漫畫甲', '漫畫乙']), isTrue);
       provider.dispose();
 
       final reopened = ExploreProvider(sourceDao: dao);
       addTearDown(reopened.dispose);
       await reopened.firstSources;
       expect(reopened.kind, BookSourceKind.comic);
-      expect(reopened.orderedUserGroups, ['漫畫乙', '漫畫甲']);
+      expect(reopened.orderedUserGroups, ['漫畫甲', '漫畫乙']);
       reopened.setKind(BookSourceKind.novel);
-      expect(reopened.orderedUserGroups, ['乙組', '甲組']);
+      expect(reopened.orderedUserGroups, ['甲組', '乙組']);
+    },
+  );
+
+  test(
+    'a new group is sorted by name before dragging and appended afterwards',
+    () async {
+      await dao.upsertAll([
+        BookSource(
+          bookSourceUrl: 'https://audio.example',
+          bookSourceName: '有聲書源',
+          bookSourceType: 1,
+          bookSourceGroup: 'B,C',
+          exploreUrl: '/audio',
+        ),
+      ]);
+      final provider = ExploreProvider(sourceDao: dao);
+      addTearDown(provider.dispose);
+      await provider.firstSources;
+      provider.setKind(BookSourceKind.audio);
+      Future<void> create(String group) => provider.saveGroupMembers(
+        kind: BookSourceKind.audio,
+        group: group,
+        original: {},
+        selected: {'https://audio.example'},
+      );
+      await create('A');
+      expect(provider.orderedUserGroups, ['A', 'B', 'C']);
+      expect(await provider.reorderUserGroups(['C', 'A', 'B']), isTrue);
+      await create('1');
+      expect(provider.orderedUserGroups, ['C', 'A', 'B', '1']);
+      expect(
+        GetIt.instance<SharedPreferences>().getString(
+          'explore_group_order_audio',
+        ),
+        '["C","A","B","1"]',
+      );
     },
   );
 
@@ -265,13 +305,13 @@ void main() {
       expect(await provider.reorderUserGroups(['乙組', '丙組', '甲組']), isTrue);
 
       await dao.renameGroup('丙組', '中組');
+      await ExploreGroupOrder.replace('丙組', '中組');
       await Future<void>.delayed(const Duration(milliseconds: 30));
       expect(provider.orderedUserGroups, ['乙組', '中組', '甲組']);
 
       await dao.updateGroupMembershipByUrls(
-        urls: {'https://a.example'},
+        addUrls: {'https://a.example'},
         group: '新組',
-        add: true,
       );
       await Future<void>.delayed(const Duration(milliseconds: 30));
       expect(provider.orderedUserGroups, ['乙組', '中組', '甲組', '新組']);
@@ -297,7 +337,7 @@ void main() {
       final provider = ExploreProvider(sourceDao: dao);
       addTearDown(provider.dispose);
       await provider.firstSources;
-      expect(await provider.reorderUserGroups(['乙組', '甲組']), isTrue);
+      expect(await provider.reorderUserGroups(['甲組', '乙組']), isTrue);
 
       await dao.deleteByUrls([first.bookSourceUrl, second.bookSourceUrl]);
       await idle();
@@ -306,12 +346,12 @@ void main() {
         GetIt.instance<SharedPreferences>().getString(
           'explore_group_order_novel',
         ),
-        '["乙組","甲組"]',
+        '["甲組","乙組"]',
       );
 
       await dao.upsertAll([first, second]);
       await idle();
-      expect(provider.orderedUserGroups, ['乙組', '甲組']);
+      expect(provider.orderedUserGroups, ['甲組', '乙組']);
     },
   );
 
@@ -341,10 +381,10 @@ void main() {
       await idle();
 
       expect(provider.orderedUserGroups, ['A', 'B']);
-      expect(provider.groupOrderSaveFailureCount, 1);
+      expect(provider.groupOrderSaveFailureCount, 0);
       expect(await provider.reorderUserGroups(['B', 'A']), isFalse);
       expect(provider.orderedUserGroups, ['A', 'B']);
-      expect(provider.groupOrderSaveFailureCount, 2);
+      expect(provider.groupOrderSaveFailureCount, 1);
     },
   );
 
@@ -371,7 +411,8 @@ void main() {
     await idle();
 
     expect(provider.orderedUserGroups, ['A', 'B']);
-    expect(prefs.getString('explore_group_order_novel'), '["A","B"]');
+    expect(await provider.reorderUserGroups(['B', 'A']), isTrue);
+    expect(prefs.getString('explore_group_order_novel'), '["B","A"]');
   });
 
   test('a category without paging stops after the first repeat', () async {
