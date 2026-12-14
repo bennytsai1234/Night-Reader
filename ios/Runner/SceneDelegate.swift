@@ -23,6 +23,6 @@ class SceneDelegate: FlutterSceneDelegate {
 
   override func sceneDidBecomeActive(_ scene: UIScene) {
     super.sceneDidBecomeActive(scene)
-    AppWindow.shared.retryIfNeeded()
+    AppWindow.shared.didBecomeActive()
   }
 }

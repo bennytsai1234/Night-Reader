@@ -167,6 +167,16 @@ private struct LaunchTheme: Codable, Equatable {
   }
 }
 
+// 全螢幕選擇器關閉時，Flutter 的根視圖才會連同遮罩一起回到視窗。
+private final class WindowCover: UIView {
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    if window != nil, !(superview is UIWindow) {
+      AppWindow.shared.offerRetry()
+    }
+  }
+}
+
 final class AppWindow {
   static let shared = AppWindow()
 
@@ -174,7 +184,8 @@ final class AppWindow {
   private var savedTheme: LaunchTheme?
   private var background: UIColor
   private var lockChannel: FlutterMethodChannel?
-  private var coverEnabled = false
+  // Flutter 送來這台手機的隱私設定前，若先切出去也要蓋住。
+  private var coverEnabled = true
   private var cover: UIView?
   private var generation = 0
 
@@ -231,9 +242,9 @@ final class AppWindow {
         if self.window?.windowScene?.activationState == .background { self.coverOnLeave() }
         result(nil)
       case "coverId":
-        result(self.activeCoverId)
+        result(self.flutterCoverId)
       case "uncover":
-        if let id = call.arguments as? Int, id == self.activeCoverId {
+        if let id = call.arguments as? Int, id == self.flutterCoverId {
           self.cover?.removeFromSuperview()
           self.cover = nil
         }
@@ -252,7 +263,7 @@ final class AppWindow {
   func coverOnLeave() {
     guard coverEnabled || cover != nil, let window else { return }
     generation += 1
-    let view = cover ?? UIView()
+    let view = cover ?? WindowCover()
     view.frame = window.bounds
     view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     view.backgroundColor = background
@@ -263,21 +274,53 @@ final class AppWindow {
   }
 
   private var activeCoverId: Int? {
-    guard cover != nil, window?.windowScene?.activationState == .foregroundActive else { return nil }
+    guard let window, window.windowScene?.activationState == .foregroundActive,
+      cover?.window === window
+    else { return nil }
     return generation
   }
 
-  // 超時只給重試。何時能顯示鎖或內容，仍由這一趟回到前景後的安全畫面決定。
-  func retryIfNeeded() {
-    guard cover != nil else { return }
+  private var flutterCoverId: Int? {
+    guard let window, window.rootViewController?.viewIfLoaded?.window === window else { return nil }
+    return activeCoverId
+  }
+
+  // 系統全螢幕選檔或選圖時，Flutter 視圖會離開視窗，關閉選擇器才會收到 resumed。
+  // 確認原生頁確實在同一個視窗，才把實底移到 Flutter 上，讓讀者能操作選擇器。
+  private func keepPickerAccessible() -> Bool {
+    guard let window, window.windowScene?.activationState == .foregroundActive,
+      let cover, cover.superview === window,
+      let root = window.rootViewController as? FlutterViewController,
+      let flutter = root.viewIfLoaded, flutter.window == nil,
+      var presented = root.presentedViewController
+    else { return false }
+    while let next = presented.presentedViewController { presented = next }
+    guard !(presented is FlutterViewController), !presented.isBeingPresented,
+      !presented.isBeingDismissed, let front = presented.viewIfLoaded, front.window === window,
+      !front.isHidden, front.alpha == 1, !front.bounds.isEmpty
+    else { return false }
+    cover.subviews.forEach { $0.removeFromSuperview() }
+    cover.frame = flutter.bounds
+    flutter.addSubview(cover)
+    return true
+  }
+
+  func didBecomeActive() {
+    guard cover != nil, !keepPickerAccessible() else { return }
+    offerRetry()
+  }
+
+  // 超時只給重試。若回到前景時原生頁還在轉場，顯示和點擊按鈕前再確認一次。
+  fileprivate func offerRetry() {
     let id = generation
     DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-      guard let self, id == self.activeCoverId, let view = self.cover, view.subviews.isEmpty
+      guard let self, id == self.activeCoverId, !self.keepPickerAccessible(),
+        let view = self.cover, view.subviews.isEmpty
       else { return }
       let button = UIButton(configuration: .filled())
       button.setTitle("重試", for: .normal)
       button.addAction(UIAction { [weak self] _ in
-        guard let self, id == self.activeCoverId else { return }
+        guard let self, id == self.activeCoverId, !self.keepPickerAccessible() else { return }
         self.lockChannel?.invokeMethod("retryUncover", arguments: nil)
       }, for: .touchUpInside)
       button.sizeToFit()
