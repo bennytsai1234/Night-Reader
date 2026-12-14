@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -21,14 +22,60 @@ typedef _KindLayoutSignature = ({
   double? wordSpacing,
 });
 
+/// 各書源分類的排版：每一列放哪幾個分類、最小寬度與高度。以書源網址存，
+/// 再展開同一個書源時分類（同一份清單）與排版條件（寬度、字級等）都沒變就
+/// 直接用，不再量字、分列；分類重新整理、書源的發現網址改了（換一份清單）
+/// 或排版條件變了就重排。
+class ExploreKindLayouts {
+  ExploreKindLayouts({this.capacity = 32});
+
+  /// 最多記幾個書源，最久沒展開的先丟。
+  final int capacity;
+  final LinkedHashMap<String, _KindLayout> _entries =
+      LinkedHashMap<String, _KindLayout>();
+
+  _KindLayout _take(
+    String key,
+    List<ExploreKind> kinds,
+    _KindLayoutSignature signature,
+  ) {
+    final saved = _entries.remove(key);
+    final layout =
+        saved != null &&
+            identical(saved.kinds, kinds) &&
+            saved.signature == signature
+        ? saved
+        : _KindLayout(kinds, signature);
+    _entries[key] = layout;
+    if (_entries.length > capacity) _entries.remove(_entries.keys.first);
+    return layout;
+  }
+}
+
+/// 一份分類在一種排版條件下排好的列；只排到看得到的地方，往下捲再接著排。
+class _KindLayout {
+  _KindLayout(this.kinds, this.signature);
+
+  final List<ExploreKind> kinds;
+  final _KindLayoutSignature signature;
+  final List<_KindRow> rows = [];
+  final Map<int, _KindMeasure> measures = {};
+  int nextKind = 0;
+}
+
 /// 依照頁面可見範圍逐列建立分類，畫面外的列只保留輕量排版資料。
+///
+/// 展開時（[revealProgress] 還沒到 1）展開完會露出的那一屏在進度還是 0 時
+/// 就排好、建好、量好高度，才呼叫 [onReady] 開始播；播的過程不再建列。
 class LazyLegadoExploreKindFlow extends StatefulWidget {
   const LazyLegadoExploreKindFlow({
     super.key,
     required this.kinds,
     required this.scrollController,
     this.revealProgress,
-    this.trailingRevealExtent = 0,
+    this.onReady,
+    this.layouts,
+    this.layoutKey,
     required this.tint,
     required this.errorColor,
     required this.measureLabelWidth,
@@ -39,7 +86,13 @@ class LazyLegadoExploreKindFlow extends StatefulWidget {
   final List<ExploreKind> kinds;
   final ScrollController scrollController;
   final Animation<double>? revealProgress;
-  final double trailingRevealExtent;
+
+  /// 展開的第一屏建好、量好高度時呼叫一次（每個 [revealProgress] 一次）。
+  final VoidCallback? onReady;
+
+  /// 排好的列存在這裡，以 [layoutKey] 為鍵；沒給時只留在這個元件裡。
+  final ExploreKindLayouts? layouts;
+  final String? layoutKey;
   final Color tint;
   final Color errorColor;
   final double Function(String label) measureLabelWidth;
@@ -57,7 +110,6 @@ class _KindRow {
   final int start;
   final int end;
   final List<double?> minimumWidths;
-  final GlobalKey key = GlobalKey();
   double height = GlassCapsule.height;
 }
 
@@ -76,10 +128,9 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
   static const int _maximumRowsPerFrame = 2;
 
   final GlobalKey _flowKey = GlobalKey();
-  final List<_KindRow> _rows = [];
-  final Map<int, _KindMeasure> _measures = {};
+  _KindLayout? _layout;
   final Map<int, Widget> _rowWidgets = {};
-  int _nextKind = 0;
+  final Map<int, GlobalKey> _rowKeys = {};
   int _windowStart = 0;
   int _windowEnd = 0;
   _KindLayoutSignature? _signature;
@@ -87,6 +138,10 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
   double? _frozenRevealExtent;
   bool _checkScheduled = false;
   bool _heightCheckScheduled = false;
+  bool _readySent = false;
+
+  List<_KindRow> get _rows => _layout?.rows ?? const [];
+  int get _nextKind => _layout?.nextKind ?? 0;
 
   @override
   void initState() {
@@ -105,6 +160,7 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
     if (!identical(oldWidget.revealProgress, widget.revealProgress)) {
       _listenToRevealProgress(widget.revealProgress);
       _frozenRevealExtent = null;
+      _readySent = false;
     }
     if (!identical(oldWidget.kinds, widget.kinds)) {
       _resetRows();
@@ -128,10 +184,9 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
   }
 
   void _resetRows() {
-    _rows.clear();
-    _measures.clear();
+    _layout = null;
     _rowWidgets.clear();
-    _nextKind = 0;
+    _rowKeys.clear();
     _windowStart = 0;
     _windowEnd = 0;
     _signature = null;
@@ -148,17 +203,16 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
             ? constraints.minWidth
             : 320.0;
         final signature = _layoutSignature(context, width);
-        if (_signature != signature) {
+        if (_signature != signature || _layout == null) {
           _resetRows();
           _signature = signature;
+          final key = widget.layoutKey;
+          _layout =
+              widget.layouts?._take(key ?? '', widget.kinds, signature) ??
+              _KindLayout(widget.kinds, signature);
         }
 
-        final createdFirstRow = _rows.isEmpty && widget.kinds.isNotEmpty;
-        if (createdFirstRow) {
-          // 先排第一列的幾何資料；零高度時不建立膠囊，第一個正高度幀
-          // 再建立真正會露出的列。
-          _appendRows(width, 1);
-        }
+        if (_rows.isEmpty && widget.kinds.isNotEmpty) _appendRows(width, 1);
 
         final viewportRange = _visibleRange(context);
         _ensureGeometryForViewport(context, width, viewportRange);
@@ -189,7 +243,7 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
           ) ...[
             if (rowIndex > _windowStart)
               const SizedBox(height: _verticalSpacing),
-            _rowWidget(context, _rows[rowIndex], rowIndex, shortHanRise),
+            _rowWidget(context, rowIndex, shortHanRise),
           ],
           if (afterHeight > 0) SizedBox(height: afterHeight),
         ];
@@ -222,20 +276,16 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
     wordSpacing: MediaQuery.maybeWordSpacingOverrideOf(context),
   );
 
-  Widget _rowWidget(
-    BuildContext context,
-    _KindRow row,
-    int rowIndex,
-    double shortHanRise,
-  ) {
+  Widget _rowWidget(BuildContext context, int rowIndex, double shortHanRise) {
     return _rowWidgets.putIfAbsent(rowIndex, () {
+      final row = _rows[rowIndex];
       final rowKinds = widget.kinds.sublist(row.start, row.end);
       // 膠囊 34 高、列與列隔 8：每一列上下各補隔開距離的一半，兩列各管各的
       // （共 42）。
       return HitSlop(
         inflate: const EdgeInsets.symmetric(vertical: _verticalSpacing / 2),
         child: Semantics(
-          key: row.key,
+          key: _rowKeys.putIfAbsent(rowIndex, GlobalKey.new),
           container: true,
           explicitChildNodes: true,
           child: LegadoExploreKindFlow(
@@ -278,7 +328,7 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
   );
 
   _KindMeasure _measureKind(int index, double width) {
-    return _measures.putIfAbsent(index, () {
+    return _layout!.measures.putIfAbsent(index, () {
       final kind = widget.kinds[index];
       final style = kind.effectiveStyle;
       final hasTwoCharacters = kind.title.characters.length == 2;
@@ -306,20 +356,21 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
   }
 
   void _appendRows(double width, int maxRows) {
+    final layout = _layout!;
     for (
       var rowIndex = 0;
-      rowIndex < maxRows && _nextKind < widget.kinds.length;
+      rowIndex < maxRows && layout.nextKind < widget.kinds.length;
       rowIndex++
     ) {
-      final start = _nextKind;
+      final start = layout.nextKind;
       final minimumWidths = <double?>[];
       var rowWidth = 0.0;
       var itemCount = 0;
 
-      while (_nextKind < widget.kinds.length) {
-        final kind = widget.kinds[_nextKind];
+      while (layout.nextKind < widget.kinds.length) {
+        final kind = widget.kinds[layout.nextKind];
         final style = kind.effectiveStyle;
-        final measured = _measureKind(_nextKind, width);
+        final measured = _measureKind(layout.nextKind, width);
         final baseWidth = LegadoExploreKindFlowMetrics.baseWidth(
           style: style,
           maxWidth: width,
@@ -342,27 +393,24 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
         minimumWidths.add(measured.minimumWidth);
         rowWidth = nextWidth;
         itemCount++;
-        _nextKind++;
+        layout.nextKind++;
       }
 
-      _rows.add(_KindRow(start, _nextKind, minimumWidths));
+      layout.rows.add(_KindRow(start, layout.nextKind, minimumWidths));
     }
   }
 
   void _onScroll() {
     if (!mounted) return;
     final width = _signature?.width;
-    if (width != null) {
+    if (width != null && _layout != null) {
       final viewportRange = _visibleRange(context);
       final extentHeight = _extentHeightForReveal;
       final widgetRange = _widgetRange(viewportRange, extentHeight);
-      final window = _windowFor(widgetRange);
       final needsGeometry =
           _nextKind < widget.kinds.length &&
           _knownHeight < _geometryTarget(viewportRange);
-      if (window.start != _windowStart ||
-          window.end != _windowEnd ||
-          needsGeometry) {
+      if (_windowWouldChange(widgetRange) || needsGeometry) {
         setState(() {
           _ensureGeometryForViewport(context, width, viewportRange);
           _updateWindow(_widgetRange(viewportRange, _extentHeightForReveal));
@@ -378,13 +426,34 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
     if (progress != null && progress.value >= 1) {
       _frozenRevealExtent = null;
     }
+    if (_layout == null) return;
     final viewportRange = _visibleRange(context);
     final widgetRange = _widgetRange(viewportRange, _extentHeightForReveal);
-    final window = _windowFor(widgetRange);
-    if (window.start != _windowStart || window.end != _windowEnd) {
+    if (_windowWouldChange(widgetRange)) {
       setState(() => _updateWindow(widgetRange));
     }
     _scheduleMoreRowsCheck();
+  }
+
+  /// 正在展開：進度還沒到 1。
+  bool get _revealing {
+    final progress = widget.revealProgress;
+    return progress != null && progress.value < 1;
+  }
+
+  /// 展開完最多露出到哪裡（以分類區頂端為 0）：清單的一整個可見高度；手指
+  /// 在展開中把清單往下拉得更遠時照拉到的地方。
+  double _revealEnd(({double start, double end}) viewportRange) {
+    final position = widget.scrollController.hasClients
+        ? widget.scrollController.position
+        : null;
+    final viewportHeight =
+        position != null &&
+            position.hasViewportDimension &&
+            position.viewportDimension > 0
+        ? position.viewportDimension
+        : MediaQuery.sizeOf(context).height;
+    return math.max(viewportHeight, viewportRange.end);
   }
 
   double get _extentHeightForReveal {
@@ -395,50 +464,48 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
     return _frozenRevealExtent ?? calculated;
   }
 
-  double get _revealedContentEnd {
-    final extent = _extentHeightForReveal;
-    final progress = widget.revealProgress;
-    if (progress == null) return extent;
-    final visibleHeight =
-        progress.value * (extent + widget.trailingRevealExtent);
-    return visibleHeight.clamp(0, extent).toDouble();
-  }
-
+  /// 要建成元件的範圍。展開中是展開完會露出的那一整屏，進度還是 0 時就
+  /// 全部建好，播的過程（含清單跟著捲到頁首）範圍不變、不再建列；播完後
+  /// 照可見範圍前後各多留一點。
   ({double start, double end}) _widgetRange(
     ({double start, double end}) viewportRange,
     double extentHeight,
   ) {
-    final progress = widget.revealProgress;
-    if (progress == null || progress.value >= 1) {
+    if (_revealing) {
       return (
-        start: math.max(0, viewportRange.start - _widgetCacheExtent).toDouble(),
+        start: 0,
         end: math
-            .min(extentHeight, viewportRange.end + _widgetCacheExtent)
+            .min(extentHeight, _revealEnd(viewportRange) + _widgetCacheExtent)
             .toDouble(),
       );
     }
-
-    final start = math.max(0, viewportRange.start).toDouble();
-    final end = math
-        .min(extentHeight, math.min(viewportRange.end, _revealedContentEnd))
-        .toDouble();
-    return (start: start, end: math.max(start, end).toDouble());
+    return (
+      start: math.max(0, viewportRange.start - _widgetCacheExtent).toDouble(),
+      end: math
+          .min(extentHeight, viewportRange.end + _widgetCacheExtent)
+          .toDouble(),
+    );
   }
 
   double _geometryTarget(({double start, double end}) viewportRange) {
-    final progress = widget.revealProgress;
-    final visibleEnd = progress == null || progress.value >= 1
-        ? viewportRange.end
-        : math.min(viewportRange.end, _revealedContentEnd);
+    final visibleEnd = _revealing
+        ? _revealEnd(viewportRange)
+        : viewportRange.end;
     return math.max(0, visibleEnd + _geometryCacheExtent).toDouble();
   }
 
+  /// 排好到 [_geometryTarget]。捲動中每幀最多排 [_maximumRowsPerFrame] 列；
+  /// 展開前一次排完整屏，播的時候就不必再排。
   void _ensureGeometryForViewport(
     BuildContext context,
     double width,
     ({double start, double end}) viewportRange,
   ) {
-    _ensureRowsThrough(width, _geometryTarget(viewportRange));
+    _ensureRowsThrough(
+      width,
+      _geometryTarget(viewportRange),
+      maxRows: _revealing ? null : _maximumRowsPerFrame,
+    );
   }
 
   ({double start, double end}) _visibleRange(BuildContext context) {
@@ -465,11 +532,15 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
     );
   }
 
-  void _ensureRowsThrough(double width, double targetOffset) {
+  void _ensureRowsThrough(
+    double width,
+    double targetOffset, {
+    int? maxRows = _maximumRowsPerFrame,
+  }) {
     var appended = 0;
     while (_nextKind < widget.kinds.length &&
         _knownHeight < targetOffset &&
-        appended < _maximumRowsPerFrame) {
+        (maxRows == null || appended < maxRows)) {
       _appendRows(width, 1);
       appended++;
     }
@@ -478,9 +549,11 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
     }
   }
 
+  /// 要建的列已經都在目前建好的範圍裡就不動，只在要多建時才換（順便拿掉
+  /// 範圍外的）：展開播完、清單停下時不為了少留幾列重建一次。
   void _updateWindow(({double start, double end}) range) {
+    if (!_windowWouldChange(range)) return;
     final window = _windowFor(range);
-    if (window.start == _windowStart && window.end == _windowEnd) return;
     _windowStart = window.start;
     _windowEnd = window.end;
     _rowWidgets.removeWhere(
@@ -513,7 +586,7 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
 
   bool _windowWouldChange(({double start, double end}) range) {
     final window = _windowFor(range);
-    return window.start != _windowStart || window.end != _windowEnd;
+    return window.start < _windowStart || window.end > _windowEnd;
   }
 
   double get _knownHeight => _heightThrough(_rows.length);
@@ -552,22 +625,34 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
     return height;
   }
 
+  bool get _readyPending => widget.onReady != null && !_readySent && _revealing;
+
+  /// 畫完後量建好的列的高度，和排的時候估的不同就照量到的重排一次；高度都
+  /// 對了，展開的第一屏就準備好了（[LazyLegadoExploreKindFlow.onReady]）。
   void _scheduleRowsHeightCheck() {
-    if (_heightCheckScheduled || _windowStart >= _windowEnd) return;
+    if (_heightCheckScheduled) return;
+    if (_windowStart >= _windowEnd && !_readyPending) return;
     _heightCheckScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _heightCheckScheduled = false;
       if (!mounted) return;
       var changed = false;
       for (var index = _windowStart; index < _windowEnd; index++) {
-        final height = _rows[index].key.currentContext?.size?.height;
+        final height = _rowKeys[index]?.currentContext?.size?.height;
         if (height == null || (_rows[index].height - height).abs() < 0.5) {
           continue;
         }
         _rows[index].height = height;
         changed = true;
       }
-      if (changed) setState(() {});
+      if (changed) {
+        setState(() {});
+        return;
+      }
+      if (_readyPending) {
+        _readySent = true;
+        widget.onReady!();
+      }
     });
   }
 
@@ -578,7 +663,7 @@ class _LazyLegadoExploreKindFlowState extends State<LazyLegadoExploreKindFlow> {
       _checkScheduled = false;
       if (!mounted) return;
       final width = _signature?.width;
-      if (width == null) return;
+      if (width == null || _layout == null) return;
       final range = _visibleRange(context);
       final before = _rows.length;
       final oldStart = _windowStart;
