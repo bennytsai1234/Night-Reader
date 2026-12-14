@@ -64,9 +64,8 @@
 | `viewSwitchInCurve`、`viewSwitchOutCurve` | 都等前面那段靜止過了才淡 | 上述交叉淡化兩邊的曲線 |
 | `viewSwitchWait` | 300ms（= `glassMenuExit` + `stillGap`） | 玻璃選單選了換排序後，等選單收完再靜止，才開始換內容 |
 | `themeReveal` + `themeRevealCurve`（easeInOutCubic） | 450ms | 深淺與風格切換時新配色從觸發點暈開 |
-| `sheen` | 1600ms | 頁首字樣的淡墨流光掃過一次 |
 
-- 長短關係：`fade` 不比 `spring` 長（書卡淡入在移位前段完成）；`themeReveal` 比 `spring` 長——圓要擴到螢幕最遠角，400ms 以內在大螢幕上急、超過 500ms 又要等太久；`sheen` 約是 `fade` 的六倍，看得出在動又不搶眼。
+- 長短關係：`fade` 不比 `spring` 長（書卡淡入在移位前段完成）；`themeReveal` 比 `spring` 長——圓要擴到螢幕最遠角，400ms 以內在大螢幕上急、超過 500ms 又要等太久。
 - 搜尋結果移位用 `fade`，和新列淡入同時完成（`motion.md`）。
 - 書籍詳情定位目前章要蓋住時，頁底色蓋上、掀開各 `fade`，跳轉不帶動畫（ADR 0037 場景表）。
 

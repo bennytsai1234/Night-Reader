@@ -376,10 +376,6 @@ class AppMotion {
   static const Duration themeReveal = Duration(milliseconds: 450);
   static const Curve themeRevealCurve = Curves.easeInOutCubic;
 
-  /// 頁首字樣的淡墨流光掃過一次。標題只有兩個字，掃太快像在閃爍警示；
-  /// 1.6 秒約是 [fade] 的六倍，看得出在動又不搶眼。
-  static const Duration sheen = Duration(milliseconds: 1600);
-
   // ─── 面板 ───────────────────────────────────────────────────────────
 
   /// 選單、面板、小元件滑入或放大。

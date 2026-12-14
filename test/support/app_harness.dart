@@ -50,7 +50,6 @@ import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/reader/chapter/reader_content_transformer.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
-import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/main.dart';
@@ -430,9 +429,9 @@ Future<Uint8List> _encodeCover(int seed) async {
 /// 換場 0.6 秒，換場播完前畫面不接點擊（ADR 0031）。收住、拍圖都要等某一格
 /// 畫完，一格一格推進（16ms）直到進場真的播完，不照固定的時間等。
 ///
-/// 進場播完後 App 開始背景工作，其中書架補下載、接著檢查書架更新（書架標題
-/// 播流光）最久。資料庫在另一個 isolate 時（量幀的測試）它們要等真實時間，
-/// 等這兩件做完、流光掃完這一輪才交回，接下來的量測不和它們疊在一起；要量
+/// 進場播完後 App 開始背景工作，其中書架補下載、接著檢查書架更新最久。資料庫
+/// 在另一個 isolate 時（量幀的測試）它們要等真實時間，等這兩件做完才交回，
+/// 接下來的量測不和它們疊在一起；要量
 /// 開 App 後馬上操作的（例如同步還在跑時點書）給 [waitForBackgroundWork]
 /// false。資料庫在主執行緒時只再推 0.5 秒：同一個檔的第二項測試起，補下載
 /// 等的是上一項留下、綁在上一項假時鐘上的下載服務，檢查不會開始。
@@ -487,7 +486,6 @@ Future<void> pumpApp(
     if (!checked) fail('開 App 後的書架檢查更新等了 30 秒（真實時間）仍沒做完');
   }
   await waitForDownloads(tester);
-  await settle(tester, AppMotion.sheen);
 }
 
 /// 掛上整個 App（同 `main.dart` 的 runApp）就交回，不等進場；要從開 App
@@ -517,7 +515,7 @@ Future<void> startApp(WidgetTester tester) async {
   });
 }
 
-/// App 有常駐的計時器（時鐘、流光），`pumpAndSettle` 等不完；改成推進
+/// App 有常駐的計時器（時鐘），`pumpAndSettle` 等不完；改成推進
 /// 一段固定時間。每一步讓出真實時間給真的 isolate（內容轉換、書源，量幀
 /// 時還有資料庫）。
 Future<void> settle(

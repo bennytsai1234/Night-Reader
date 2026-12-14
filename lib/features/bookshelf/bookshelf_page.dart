@@ -140,8 +140,7 @@ enum _BookMenuAction {
 }
 
 /// 書架頁首會跟著變的書架狀態：多選時左邊的「全選／全不選」看目前畫面上
-/// 有幾本。整理與加入選單的項目在打開時才讀書架，檢查中的流光自己聽
-/// [BookshelfProvider.checkingShelf]，都不必隨書架通知重建頁首。
+/// 有幾本。整理與加入選單的項目在打開時才讀書架，不必隨書架通知重建頁首。
 typedef _ShelfHeaderState = ({int shownCount});
 
 /// 書架主體看起來會變的狀態：書卡內容由書卡自己聽（[bookListenable]），
@@ -446,7 +445,6 @@ class _BookshelfPageState extends State<BookshelfPage>
     return GlassNavHeader(
       morph: true,
       title: '書架',
-      titleSheen: provider.checkingShelf,
       leading: Builder(
         builder: (buttonContext) => GlassMenuButton<Object>(
           icon: Icons.swap_vert_rounded,
