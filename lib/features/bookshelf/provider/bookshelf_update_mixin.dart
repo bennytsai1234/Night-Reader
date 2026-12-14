@@ -35,10 +35,8 @@ mixin BookshelfUpdateMixin on BookshelfProviderBase {
   BookUpdateCheckResult? updateBadgeOf(String bookUrl) =>
       updateBadges.value[bookUrl];
 
-  /// 下拉或開 App 的書架檢查正在進行；書架頁首的「書架」字樣這時掃過淡墨
-  /// 流光。多選的「檢查更新」看 [updatingCount]，不算在這裡。只有頁首標題
-  /// 聽它：檢查在開 App 的換場一結束就開始，通知整個書架會讓剛換好的書架
-  /// 整頁重建一次。
+  /// 下拉或開 App 的書架檢查是否進行中；多選的「檢查更新」看
+  /// [updatingCount]。測試以此確認真正的書架檢查已完成。
   final ValueNotifier<bool> checkingShelf = ValueNotifier(false);
 
   /// 開 App 後在背景做的事：先把書架上還沒下載完整的書排進下載（ADR

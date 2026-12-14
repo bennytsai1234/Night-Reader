@@ -81,7 +81,7 @@
 
 - **通用統一**｜往右滑：書源列是編輯（已拍板），書源分組列是分享（`source_group_manage_page.dart:71-81`）。
 - **通用統一**｜看大圖：封面大圖不能縮放、不能下拉關（`book_detail_page.dart:1270-1295`），插圖大圖可以（`features/reader/features/illustration/reader_illustration_viewer.dart:47-73`）。
-- **通用統一**｜下拉重新整理：書架不轉圈只有流光（已拍板），發現的書單一般轉圈（`features/explore/explore_show_page.dart:190-193`）；其他列表沒有下拉。
+- **通用統一**｜下拉重新整理：書架在背景檢查、不轉圈，標題保持靜止（已拍板）；發現的書單一般轉圈（`features/explore/explore_show_page.dart:190-193`）；其他列表沒有下拉。
 - **缺規範補上**｜書架第一層按返回「再按一次退出」（`features/home/main_page.dart:917-928`）；書架分頁 300ms 內點兩下重讀書架（`main_page.dart:480-483、846-851`）。
 - **拿不準**｜被擋的頁左緣拖曳完全不動，系統預測返回仍會跳提示（推測）；列按下有 Android 的點擊音、格沒有（`shared/widgets/lists/press_ink.dart:79`）；書源列在校驗或匯入中點、長按、滑都沒反應，列也沒灰（`source_manager_page.dart:953、985-995`）。
 
