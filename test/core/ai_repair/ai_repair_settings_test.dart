@@ -93,7 +93,24 @@ void main() {
 
   test('a preset is recognised by its address, and only the tested model is '
       'marked', () {
-    final go = aiServicePresets.first;
+    expect(
+      defaultAiServicePreset.baseUrl,
+      'https://tokenhub.tencentmaas.com/plan/v3',
+    );
+    expect(defaultAiServicePreset.model, 'deepseek/deepseek-flash');
+    expect(
+      aiServicePresetOf('${defaultAiServicePreset.baseUrl}/')?.name,
+      defaultAiServicePreset.name,
+    );
+    expect(
+      aiModelTested(
+        defaultAiServicePreset.baseUrl,
+        defaultAiServicePreset.model!,
+      ),
+      isTrue,
+    );
+
+    final go = aiServicePresets.firstWhere((p) => p.name == 'OpenCode Go');
     expect(aiServicePresetOf('${go.baseUrl}/')?.name, go.name);
     expect(aiServicePresetOf('https://my.example/v1'), isNull);
     expect(aiModelTested(go.baseUrl, go.model!), isTrue);

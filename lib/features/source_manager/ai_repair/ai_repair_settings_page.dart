@@ -117,10 +117,15 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
   Future<void> _load() async {
     try {
       final saved = await _settings.read();
-      _url.text = saved.baseUrl;
-      _key.text = saved.apiKey;
-      _model = saved.model;
       _findModel = await _settings.findModel();
+      final isFresh =
+          saved.baseUrl.isEmpty &&
+          saved.apiKey.isEmpty &&
+          saved.model.isEmpty &&
+          _findModel.isEmpty;
+      _url.text = isFresh ? defaultAiServicePreset.baseUrl : saved.baseUrl;
+      _key.text = saved.apiKey;
+      _model = isFresh ? (defaultAiServicePreset.model ?? '') : saved.model;
       _effort = saved.effort;
       _concurrency = await _settings.concurrency();
     } catch (error, stack) {

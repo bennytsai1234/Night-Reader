@@ -111,4 +111,13 @@ void main() {
     expect(find.byType(ImageFindPage), findsOneWidget);
     expect(called, isFalse);
   });
+
+  testWidgets('shows a message when no titles are extracted', (tester) async {
+    await tester.pumpWidget(
+      wrap(ImageFindPage(initialText: '這段沒有書名', extract: (_) async => [])),
+    );
+    await tester.tap(find.textContaining('辨識'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('沒有認出任何書名'), findsOneWidget);
+  });
 }

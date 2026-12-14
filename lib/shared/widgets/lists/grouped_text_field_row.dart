@@ -8,6 +8,7 @@ import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
 import '../skeleton/grouped_list_skeleton.dart';
 import '../skeleton/skeleton.dart';
+import '../skeleton/skeleton_text.dart';
 import '../text/ui_text.dart';
 
 /// 分組卡片內的單行輸入列（Telegram ItemListSingleLineInputItem）。
@@ -364,14 +365,12 @@ GroupedItemShape groupedTextFieldShape(
   // 照框裡會顯示的字畫：有字畫字，沒字畫提示字（提示字的行高不同，置中在
   // 輸入的那一行上）。
   final shown = switch ((text, hint)) {
-    (final text, _) when text.isNotEmpty => GroupedItemShape.text(
+    (final text, _) when text.isNotEmpty => _fieldTextShape(
       context,
       text,
       style: style,
       width: width,
       maxLines: maxLines,
-      strutStyle: StrutStyle.fromTextStyle(style, forceStrutHeight: true),
-      ellipsized: true,
     ),
     (_, final hint?) when hint.isNotEmpty => () {
       final shape = GroupedItemShape.text(
@@ -390,6 +389,66 @@ GroupedItemShape groupedTextFieldShape(
     _ => null,
   };
   return GroupedItemShape(height, marks: shown?.marks ?? const []);
+}
+
+/// 輸入框裡已有的字 [text]：單行框不在字尾加刪節號，字太長時照框邊截掉
+/// （[EditableText] 單行是整行排開、捲動裁切），所以照單行排好再裁到框寬；
+/// 多行框照原本的字樣排。
+GroupedItemShape _fieldTextShape(
+  BuildContext context,
+  String text, {
+  required TextStyle style,
+  required double width,
+  int? maxLines,
+}) {
+  final strutStyle = StrutStyle.fromTextStyle(style, forceStrutHeight: true);
+  if (maxLines != 1) {
+    return GroupedItemShape.text(
+      context,
+      text,
+      style: style,
+      width: width,
+      maxLines: maxLines,
+      strutStyle: strutStyle,
+      ellipsized: true,
+    );
+  }
+  final defaults = DefaultTextStyle.of(context);
+  final scaler = MediaQuery.textScalerOf(context);
+  final span = skeletonTextSpan(context, text: text, style: style);
+  final painter = TextPainter(
+    text: span,
+    strutStyle: strutStyle,
+    textScaler: scaler,
+    textDirection: Directionality.of(context),
+    textHeightBehavior: defaults.textHeightBehavior,
+    locale: Localizations.maybeLocaleOf(context),
+    maxLines: 1,
+  )..layout(maxWidth: double.infinity);
+  try {
+    final fontSize = scaler.scale(span.style?.fontSize ?? 14);
+    final maxWidth = math.max(0.0, width);
+    final marks = <SkeletonShape>[];
+    for (final line in skeletonTextLines(painter)) {
+      final left = math.max(0.0, line.left);
+      final right = math.min(maxWidth, line.right);
+      if (right <= left) continue;
+      final height = math.min(fontSize, line.height);
+      final barWidth = math.min(
+        math.max(right - left, height),
+        maxWidth - left,
+      );
+      marks.add(
+        SkeletonShape(
+          Rect.fromLTWH(left, line.center.dy - height / 2, barWidth, height),
+          radius: BorderRadius.circular(height / 4),
+        ),
+      );
+    }
+    return GroupedItemShape(painter.preferredLineHeight, marks: marks);
+  } finally {
+    painter.dispose();
+  }
 }
 
 /// 輸入框右側的 [suffix]（[InputDecoration.suffixIcon]）佔的見方：至少

@@ -57,15 +57,28 @@ class _ImageFindPageState extends State<ImageFindPage> {
     _text.text = widget.initialText;
   }
 
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
   Future<void> _runExtract() async {
-    if (_text.text.trim().isEmpty) return;
-    setState(() => _extracting = true);
+    final input = _text.text.trim();
+    if (input.isEmpty || _extracting) return;
+    setState(() {
+      _extracting = true;
+      _error = null;
+    });
     try {
-      final titles = await widget.extract(_text.text.trim());
+      final titles = await widget.extract(input);
       if (!mounted) return;
       setState(() {
         _state = FindState.confirming(titles);
         _extracting = false;
+        if (titles.isEmpty) {
+          _error = '沒有認出任何書名，請換段文字再試';
+        }
       });
     } catch (error) {
       if (!mounted) return;
@@ -112,18 +125,27 @@ class _ImageFindPageState extends State<ImageFindPage> {
   }
 
   Future<void> _pickImage() async {
-    final image = await pickSearchImage();
-    if (image == null || !mounted) return;
+    if (_extracting) return;
     final extractImages = widget.extractImages;
-    if (extractImages == null) return;
-    setState(() => _extracting = true);
+    if (extractImages == null) {
+      setState(() => _error = '目前不支援圖片辨識');
+      return;
+    }
     try {
+      final image = await pickSearchImage();
+      if (image == null || !mounted) return;
+      setState(() {
+        _extracting = true;
+        _error = null;
+      });
       final titles = await extractImages([image]);
       if (!mounted) return;
       setState(() {
         _state = FindState.confirming(titles);
         _extracting = false;
-        _error = null;
+        if (titles.isEmpty) {
+          _error = '沒有從圖片認出書名，請確認圖片清晰度或模型是否支援識圖';
+        }
       });
     } catch (error) {
       if (!mounted) return;
@@ -168,12 +190,16 @@ class _ImageFindPageState extends State<ImageFindPage> {
           ),
           const SizedBox(width: 12),
           OutlinedButton.icon(
-            onPressed: _pickImage,
+            onPressed: _extracting ? null : _pickImage,
             icon: const Icon(Icons.image_outlined),
             label: const Text('選圖片'),
           ),
         ],
       ),
+      if (_extracting) ...[
+        const SizedBox(height: 12),
+        const LinearProgressIndicator(),
+      ],
       if (_error != null) ...[
         const SizedBox(height: 12),
         Text(_error!, style: const TextStyle(color: Colors.red)),

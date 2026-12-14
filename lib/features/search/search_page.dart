@@ -453,8 +453,11 @@ class _SearchViewState extends State<SearchView> {
               final client = AiChatClient(service);
               return extractTitles(
                 text: text,
-                ask: (messages, cancel) =>
-                    client.complete(messages, cancelToken: cancel),
+                ask: (messages, cancel) => client.complete(
+                  messages,
+                  tools: [submitTitlesTool],
+                  cancelToken: cancel,
+                ),
               );
             },
             extractImages: (images) async {
@@ -465,8 +468,11 @@ class _SearchViewState extends State<SearchView> {
               final client = AiChatClient(service);
               return extractTitles(
                 images: images,
-                ask: (messages, cancel) =>
-                    client.complete(messages, cancelToken: cancel),
+                ask: (messages, cancel) => client.complete(
+                  messages,
+                  tools: [submitTitlesTool],
+                  cancelToken: cancel,
+                ),
               );
             },
             onSearch: (extracted) async {

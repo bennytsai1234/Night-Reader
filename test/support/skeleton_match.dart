@@ -100,6 +100,18 @@ SkeletonLayout contentLayoutOf(WidgetTester tester, Finder content) {
             if (!clipped.isEmpty) marks.add(clipped);
           }
           return;
+        case RenderEditable() when object.text != null:
+          for (final line in _editableLines(object)) {
+            final own = Rect.fromLTRB(
+              math.max(line.left, rect.left),
+              line.top,
+              math.min(line.right, rect.right),
+              line.bottom,
+            );
+            final clipped = horizontallyClippedPaintRect(object, own);
+            if (!clipped.isEmpty) marks.add(clipped);
+          }
+          return;
         case RenderImage():
           marks.add(rect);
           return;
@@ -190,18 +202,86 @@ bool _near(Rect a, Rect b, [double tolerance = 0.5]) =>
 List<Rect> _lines(RenderParagraph paragraph) {
   final text = paragraph.text.toPlainText(includeSemanticsLabels: false);
   if (text.trim().isEmpty) return const [];
-  final fontSize = paragraph.textScaler.scale(
-    paragraph.text.style?.fontSize ?? 14,
+  return _spanLines(
+    paragraph,
+    span: paragraph.text,
+    textScaler: paragraph.textScaler,
+    boxes: [
+      for (final box in paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: 0, extentOffset: text.length),
+      ))
+        box.toRect(),
+    ],
   );
+}
+
+/// 輸入框裡的字。RenderEditable 沒有公開它排字用的 TextPainter，自己排一份
+/// 相同的（字樣、縮放、語系、強制行高都照它），用緊貼字形的框量；它公開的
+/// getBoxesForSelection 預設用 includeLineSpacingMiddle，行框的中線和字不同。
+List<Rect> _editableLines(RenderEditable editable) {
+  final span = editable.text;
+  if (span == null) return const [];
+  final text = span.toPlainText(includeSemanticsLabels: false);
+  if (text.trim().isEmpty) return const [];
+  final multiline = editable.maxLines != 1;
+  // 排版寬度同 RenderEditable：單行框不換行、在框邊截掉，多行框在框寬扣掉
+  // 游標兩側留白（RenderEditable._kCaretGap + cursorWidth）裡換行。
+  const caretGap = 1.0;
+  final availableMaxWidth = math.max(
+    0.0,
+    editable.constraints.maxWidth - caretGap - editable.cursorWidth,
+  );
+  final availableMinWidth = math.min(
+    editable.constraints.minWidth,
+    availableMaxWidth,
+  );
+  final painter = TextPainter(
+    text: span,
+    textAlign: editable.textAlign,
+    textDirection: editable.textDirection,
+    textScaler: editable.textScaler,
+    locale: editable.locale,
+    maxLines: editable.maxLines == 1 ? 1 : null,
+    strutStyle: editable.strutStyle,
+    textHeightBehavior: editable.textHeightBehavior,
+    textWidthBasis: editable.textWidthBasis,
+  );
+  try {
+    painter.layout(
+      minWidth: editable.forceLine ? availableMaxWidth : availableMinWidth,
+      maxWidth: multiline ? availableMaxWidth : double.infinity,
+    );
+    final scrolledBy = editable.offset.pixels;
+    final offset = multiline ? Offset(0, -scrolledBy) : Offset(-scrolledBy, 0);
+    return _spanLines(
+      editable,
+      span: span,
+      textScaler: editable.textScaler,
+      boxes: [
+        for (final box in painter.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: text.length),
+        ))
+          box.toRect().shift(offset),
+      ],
+    );
+  } finally {
+    painter.dispose();
+  }
+}
+
+List<Rect> _spanLines(
+  RenderBox boxObject, {
+  required InlineSpan span,
+  required TextScaler textScaler,
+  required List<Rect> boxes,
+}) {
+  final fontSize = textScaler.scale(span.style?.fontSize ?? 14);
   // 每一行：左右取所有字的範圍，上下取最寬的那一段字。一行裡換了字型的
   // 那一小段（例如刪節號「…」來自另一個字型）字框比較高，併進去會把整行
   // 的中線拉偏，但畫面上的字並沒有跟著動。
   final lines = <({Rect all, Rect widest})>[];
-  for (final box in paragraph.getBoxesForSelection(
-    TextSelection(baseOffset: 0, extentOffset: text.length),
-  )) {
-    final rect = box.toRect();
-    if (rect.top >= paragraph.size.height || rect.width <= 0) continue;
+  for (final rect in boxes) {
+    if (rect.top >= boxObject.size.height || rect.width <= 0) continue;
     final index = lines.indexWhere(
       (line) => (line.all.center.dy - rect.center.dy).abs() < rect.height / 2,
     );
@@ -215,14 +295,14 @@ List<Rect> _lines(RenderParagraph paragraph) {
       );
     }
   }
-  final transform = paragraph.getTransformTo(null);
+  final transform = boxObject.getTransformTo(null);
   return [
     for (final (:all, :widest) in lines)
       MatrixUtils.transformRect(transform, () {
         final height = math.min(fontSize, widest.height);
         final width = math.min(
           math.max(all.width, height),
-          paragraph.size.width,
+          boxObject.size.width,
         );
         return Rect.fromLTWH(
           all.left,

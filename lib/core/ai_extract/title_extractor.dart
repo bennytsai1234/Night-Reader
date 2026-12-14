@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
+import 'package:night_reader/core/ai_extract/text_segmenter.dart';
 import 'package:night_reader/core/ai_extract/title_normalizer.dart';
 import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
@@ -83,8 +84,48 @@ List<ExtractedTitle> parseSubmitTitles(AiToolCall call) {
   }
 }
 
-/// 問模型一次，抽出書名。[text] 是濕文字輸入；[images] 是圖片輸入
-/// （兩者可同時給，文字是圖片前的說明）。
+/// 單次貼上文字上限（PRIVACY.md「AI 搜書」）。
+const int maxExtractTextChars = 50000;
+
+/// 嘗試從模型純文字回覆裡擷取 JSON（部分服務或視覺模型偶爾沒走 tool_calls 而直接輸出 JSON）。
+List<ExtractedTitle> _parseTitlesFromContent(String content) {
+  final trimmed = content.trim();
+  if (trimmed.isEmpty) return const [];
+  final fenceMatch = RegExp(r'```(?:json)?\s*([\s\S]*?)```')
+      .firstMatch(trimmed);
+  final candidate = (fenceMatch?.group(1) ?? trimmed).trim();
+  final start = candidate.indexOf('{');
+  final end = candidate.lastIndexOf('}');
+  if (start < 0 || end <= start) return const [];
+  final jsonSlice = candidate.substring(start, end + 1);
+  return parseSubmitTitles(
+    AiToolCall(id: '', name: submitTitlesToolName, arguments: jsonSlice),
+  );
+}
+
+List<ExtractedTitle> _extractFromReply(AiReply reply) {
+  final toolMatches = [
+    for (final call in reply.toolCalls)
+      if (call.name == submitTitlesToolName) ...parseSubmitTitles(call),
+  ];
+  final hasToolCall = reply.toolCalls.any(
+    (call) => call.name == submitTitlesToolName,
+  );
+  if (hasToolCall) return toolMatches;
+
+  final fromContent = _parseTitlesFromContent(reply.content);
+  if (fromContent.isNotEmpty) return fromContent;
+
+  final text = reply.content.trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (text.isNotEmpty) {
+    final short = text.length > 120 ? '${text.substring(0, 120)}…' : text;
+    throw AiServiceException('模型沒有回傳書名清單：$short');
+  }
+  return const [];
+}
+
+/// 問模型抽出書名。[text] 是純文字輸入（超過 2 萬字自動依段落切分，最多 5 萬字）；
+/// [images] 是圖片輸入（兩者可同時給，文字是圖片前的說明）。
 Future<List<ExtractedTitle>> extractTitles({
   String text = '',
   List<AiImage> images = const [],
@@ -92,14 +133,21 @@ Future<List<ExtractedTitle>> extractTitles({
   CancelToken? cancelToken,
 }) async {
   final cancel = cancelToken ?? CancelToken();
-  final messages = <AiMessage>[
-    AiMessage.system(titleExtractSystemPrompt),
-    AiMessage.user(text, images: images),
-  ];
-  final reply = await ask(messages, cancel);
-  final call = reply.toolCalls.firstWhere(
-    (call) => call.name == submitTitlesToolName,
-    orElse: () => const AiToolCall(id: '', name: '', arguments: '{}'),
-  );
-  return dedupeTitles(parseSubmitTitles(call));
+  final trimmed = text.trim();
+  if (images.isEmpty && trimmed.length > maxExtractTextChars) {
+    throw const AiServiceException('文字一次最多 50,000 字，請縮短或分段貼上');
+  }
+  final segments = images.isEmpty && trimmed.isNotEmpty
+      ? segmentText(trimmed)
+      : [trimmed];
+  final collected = <ExtractedTitle>[];
+  for (final segment in segments) {
+    final messages = <AiMessage>[
+      AiMessage.system(titleExtractSystemPrompt),
+      AiMessage.user(segment, images: images),
+    ];
+    final reply = await ask(messages, cancel);
+    collected.addAll(_extractFromReply(reply));
+  }
+  return dedupeTitles(collected);
 }

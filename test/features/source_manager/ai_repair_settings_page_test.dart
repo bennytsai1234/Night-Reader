@@ -61,11 +61,31 @@ void main() {
     await tester.pumpAndSettle();
     await leave(tester);
 
-    final go = aiServicePresets.first;
+    final go = aiServicePresets.firstWhere((p) => p.name == 'OpenCode Go');
     final saved = await settings.read();
     expect(saved.baseUrl, go.baseUrl);
     expect(saved.model, go.model);
     expect(saved.apiKey, 'sk-1');
+  });
+
+  testWidgets('opening fresh settings pre-fills Tencent TOKENPLAN and saves '
+      'when only the API key is entered', (tester) async {
+    final settings = await open(tester, '');
+    expect(find.text(defaultAiServicePreset.name), findsOneWidget);
+    expect(find.text(defaultAiServicePreset.baseUrl), findsOneWidget);
+    expect(find.text(defaultAiServicePreset.model!), findsOneWidget);
+    // 還沒輸入金鑰前不寫入設定，維持「還沒設定 AI 服務」狀態。
+    expect(await settings.service(), isNull);
+
+    await tester.enterText(find.byType(TextField).at(1), 'sk-tencent-test');
+    await tester.pump();
+    await leave(tester);
+
+    final saved = await settings.service();
+    expect(saved, isNotNull);
+    expect(saved!.baseUrl, defaultAiServicePreset.baseUrl);
+    expect(saved.model, defaultAiServicePreset.model);
+    expect(saved.apiKey, 'sk-tencent-test');
   });
 
   testWidgets('a service without a tested model leaves the model to pick', (

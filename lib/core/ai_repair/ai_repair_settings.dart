@@ -24,7 +24,15 @@ const Map<String, String> aiEfforts = {
 /// 選了一併填上；沒有的讓使用者從服務列出的模型選。
 typedef AiServicePreset = ({String name, String baseUrl, String? model});
 
+/// 初次設定 AI 服務時預設填入的常用服務：只需要貼入金鑰就能用。
+const AiServicePreset defaultAiServicePreset = (
+  name: '騰訊 TOKENPLAN 企業版',
+  baseUrl: 'https://tokenhub.tencentmaas.com/plan/v3',
+  model: 'deepseek/deepseek-flash',
+);
+
 const List<AiServicePreset> aiServicePresets = [
+  defaultAiServicePreset,
   (
     name: 'OpenCode Go',
     baseUrl: 'https://opencode.ai/inference/go/openai/v1',

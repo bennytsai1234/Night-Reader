@@ -535,6 +535,16 @@ List<HandoffMark> _marksUnder(WidgetTester tester, Element layer) {
         ),
         object.text.toPlainText(includeSemanticsLabels: false),
       ));
+    } else if (object is RenderEditable &&
+        object.hasSize &&
+        object.text != null) {
+      paragraphs.add((
+        MatrixUtils.transformRect(
+          object.getTransformTo(null),
+          Offset.zero & object.size,
+        ),
+        object.text!.toPlainText(includeSemanticsLabels: false),
+      ));
     }
     object.visitChildren(collect);
   }
