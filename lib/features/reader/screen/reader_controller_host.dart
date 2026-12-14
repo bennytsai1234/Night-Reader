@@ -394,7 +394,22 @@ class ReaderControllerHost {
     );
   }
 
+  /// 上一次算出的排版規格與它的版面、尺寸：每次建正文都要對一次排版，
+  /// 版面與尺寸沒變時沿用，不重算（開書第一次建畫面時建 runtime 與對排版
+  /// 各要一次）。
+  ({Size size, ReaderStylePreferences style, ReaderLayoutSpec spec})? _spec;
+
   ReaderLayoutSpec specFromStyle(Size size, ReaderStylePreferences style) {
+    final cached = _spec;
+    if (cached != null && cached.size == size && cached.style == style) {
+      return cached.spec;
+    }
+    final spec = _computeSpec(size, style);
+    _spec = (size: size, style: style, spec: spec);
+    return spec;
+  }
+
+  ReaderLayoutSpec _computeSpec(Size size, ReaderStylePreferences style) {
     // cellWidth 只描述全形字 advance 的 typography metric。
     // ReaderLayoutSpec 可用它推導置中的內部 text frame，但不得用它
     // 裁切或重定義 viewport 擁有的實體 contentWidth。
