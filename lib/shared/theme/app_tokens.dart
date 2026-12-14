@@ -216,6 +216,8 @@ class AppGlass {
   /// 情境選單寬度與列高。
   static const double menuWidth = 250.0;
   static const double menuRowHeight = 44.0;
+  static const double menuShortcutHeight = 40.0;
+  static const double menuShortcutInset = 24.0;
 }
 
 /// 動畫節奏表：全 App 的動畫時長、動畫曲線與預留停頓都在這裡，每一種動作
