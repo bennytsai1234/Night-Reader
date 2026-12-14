@@ -28,6 +28,7 @@ import 'package:night_reader/features/association/association_handler_service.da
 import 'package:night_reader/features/bookshelf/local_book_update_prompt.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_group_sheets.dart';
+import 'package:night_reader/features/bookshelf/widgets/bookshelf_menu_shortcuts.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_motion.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_skeleton.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
@@ -118,7 +119,7 @@ enum _ShelfMenuAction {
   importFile,
 }
 
-/// 「整理」第二層的分組選項；[groupId] 是 null 時是全部。
+/// [groupId] 是 null 時顯示全部分組。
 class _GroupChoice {
   const _GroupChoice(this.groupId);
 
@@ -502,15 +503,31 @@ class _BookshelfPageState extends State<BookshelfPage>
         enabled: !provider.isGridView,
       ),
       const GlassMenuDivider(),
-      const GlassMenuItem(
+      GlassMenuItem(
         value: _ShelfMenuAction.sortFilter,
         label: '排序與篩選',
         submenu: true,
+        shortcuts: BookshelfMenuShortcuts(
+          choices: [
+            for (final mode in const [
+              BookshelfSortMode.recentRead,
+              BookshelfSortMode.updateTime,
+              BookshelfSortMode.bookName,
+            ])
+              _sortItem(provider, mode),
+          ],
+        ),
       ),
-      const GlassMenuItem(
+      GlassMenuItem(
         value: _ShelfMenuAction.groups,
         label: '分組',
         submenu: true,
+        shortcuts: provider.groups.isEmpty
+            ? null
+            : BookshelfMenuShortcuts(
+                choices: _groupItems(provider),
+                pinFirst: true,
+              ),
       ),
       const GlassMenuDivider(),
       GlassMenuItem(
@@ -527,16 +544,19 @@ class _BookshelfPageState extends State<BookshelfPage>
     ];
   }
 
-  /// 「整理」第二層：排序與篩選收在同一個選單，第一層才不會長到半個螢幕
-  /// 以上（使用者選的，見 docs/design/screens.md「書架」）。
+  GlassMenuItem<BookshelfSortMode> _sortItem(
+    BookshelfProvider provider,
+    BookshelfSortMode mode,
+  ) => GlassMenuItem(
+    value: mode,
+    label: mode.label,
+    checked: provider.sortMode == mode,
+  );
+
+  /// 第二層保留完整排序和類別篩選。
   List<GlassMenuEntry<Object>> _sortFilterEntries(BookshelfProvider provider) {
     return [
-      for (final mode in BookshelfSortMode.values)
-        GlassMenuItem(
-          value: mode,
-          label: mode.label,
-          checked: provider.sortMode == mode,
-        ),
+      for (final mode in BookshelfSortMode.values) _sortItem(provider, mode),
       // 篩選一直在；書架上沒有的那一類、或書架上只有一種書時灰掉（ADR 0059）。
       const GlassMenuDivider(),
       for (final choice in _KindFilterChoice.all)
@@ -562,32 +582,33 @@ class _BookshelfPageState extends State<BookshelfPage>
       _sortFilterEntries(provider),
     );
     if (value == null || !mounted) return;
-    // 選單正在收起；等它收完、畫面靜止一段時間，才換排序與重讀。重的工作
-    // （整份清單換成新順序）這時做完，交叉淡化接著在靜止的畫面上開始
-    // （ADR 0037 策略一）。
-    await Future<void>.delayed(AppMotion.viewSwitchWait);
-    if (!mounted) return;
     await _onShelfMenuSelected(provider, value);
   }
 
-  /// 「整理」第二層：切換書架看哪一組，最後一項打開分組管理。
-  Future<void> _openGroupsMenu(
-    BuildContext buttonContext,
-    BookshelfProvider provider,
-  ) async {
-    final value = await showGlassSubmenu<Object>(buttonContext, [
+  List<GlassMenuItem<_GroupChoice>> _groupItems(BookshelfProvider provider) {
+    final active = provider.activeGroupId;
+    return [
       GlassMenuItem(
         value: const _GroupChoice(null),
         label: '全部',
-        checked: provider.activeGroupId == null,
+        checked: active == null,
       ),
       for (final group in provider.groups)
         GlassMenuItem(
           value: _GroupChoice(group.groupId),
           label: group.groupName,
           translate: false,
-          checked: provider.activeGroupId == group.groupId,
+          checked: active == group.groupId,
         ),
+    ];
+  }
+
+  Future<void> _openGroupsMenu(
+    BuildContext buttonContext,
+    BookshelfProvider provider,
+  ) async {
+    final value = await showGlassSubmenu<Object>(buttonContext, [
+      ..._groupItems(provider),
       const GlassMenuDivider(),
       const GlassMenuItem(
         value: _GroupMenuAction.manage,
@@ -596,12 +617,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       ),
     ]);
     if (!mounted || value == null) return;
-    switch (value) {
-      case _GroupChoice(:final groupId):
-        provider.setGroupFilter(groupId);
-      case _GroupMenuAction.manage:
-        await showShelfGroupsSheet(context, provider);
-    }
+    await _onShelfMenuSelected(provider, value);
   }
 
   static const List<GlassMenuEntry<Object>> _addMenuEntries = [
@@ -642,7 +658,16 @@ class _BookshelfPageState extends State<BookshelfPage>
     BookshelfProvider provider,
     Object value,
   ) async {
+    // 捷徑與完整清單都等選單收完再換排序或類別，讓書架靜止後才重排（ADR 0037）。
+    if (value is BookshelfSortMode || value is _KindFilterChoice) {
+      await Future<void>.delayed(AppMotion.viewSwitchWait);
+    }
+    if (!mounted) return;
     switch (value) {
+      case _GroupChoice(:final groupId):
+        provider.setGroupFilter(groupId);
+      case _GroupMenuAction.manage:
+        await showShelfGroupsSheet(context, provider);
       case BookshelfSortMode mode:
         await provider.setSortMode(mode);
       case _KindFilterChoice choice:
