@@ -463,12 +463,13 @@ class NightReaderApp extends StatelessWidget {
             // 玻璃元件以 BackdropFilter.grouped 共用這裡的背景取樣。
             builder: (context, child) => TabletTextScale(
               child: TransitionOriginRecorder(
-                child: ThemeRevealScope(
-                  child: StatusBarStableInset(
-                    child: BackdropGroup(
-                      child: UiLanguageScope(
-                        locale: locale,
-                        child: AppLockScope(
+                child: StatusBarStableInset(
+                  child: BackdropGroup(
+                    child: UiLanguageScope(
+                      locale: locale,
+                      // 切色時暫存的舊畫面也要留在鎖頁下方。
+                      child: AppLockScope(
+                        child: ThemeRevealScope(
                           child: ChineseDisplayScope(
                             child: AppLocalizationsScope(
                               child: HiddenWebViews(

@@ -11,6 +11,7 @@ import 'package:night_reader/core/backup/restore_service.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
 import 'package:night_reader/features/settings/full_sync_dialog.dart';
+import 'package:night_reader/features/settings/launch_screen_theme_sync.dart';
 import 'package:night_reader/features/settings/local_book_sync_dialog.dart';
 import 'package:night_reader/features/settings/restore_confirm_dialog.dart';
 import 'package:night_reader/features/settings/sync_space_page.dart';
@@ -228,6 +229,10 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
         restoreSettings: choice.restoreSettings,
       );
       if (!mounted) return;
+      if (choice.restoreSettings && result.restoredAny) {
+        await LaunchScreenThemeSync.prepareNextLaunch(context);
+        if (!mounted) return;
+      }
       final failed = result.failedFiles.join('、');
       final message = result.invalidArchive
           ? '還原失敗，這不是可用的夜讀備份檔'

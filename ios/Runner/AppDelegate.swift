@@ -114,84 +114,179 @@ private enum UserAgentReader {
         }
         result(screenCornerRadius())
       }
-    AppPrivacyCover.shared.install(messenger: messenger)
+    AppWindow.shared.install(messenger: messenger)
   }
 }
 
-// 離開時蓋住畫面（ADR 0083）：離開夜讀的那一刻由系統畫一層模糊，不等 Flutter
-// 的一幀，多工畫面拍到的就是模糊的。回來後 Dart 畫好那一幀（鎖的畫面或內容）
-// 才拿掉；Dart 沒說時 1 秒後自己拿掉。鎖住時鎖的畫面已經蓋著，不再疊模糊。
-private final class AppPrivacyCover {
-  static let shared = AppPrivacyCover()
+// 系統開場之後的第一個視窗與離開時的遮罩都用書架底色。只快取模式和兩個色值，
+// 不進夜讀的設定、同步或裝置備份。快取被系統清掉時沿用新安裝的純黑底。
+private struct LaunchTheme: Codable, Equatable {
+  enum Mode: String, Codable { case light, dark, system }
 
-  private var cover = false
-  private var locked = false
-  private var blurView: UIVisualEffectView?
-  private var fallback: DispatchWorkItem?
+  let mode: Mode
+  let lightColor: UInt32
+  let darkColor: UInt32
 
-  func install(messenger: FlutterBinaryMessenger) {
-    FlutterMethodChannel(name: "night_reader/app_lock", binaryMessenger: messenger)
-      .setMethodCallHandler { [weak self] call, result in
-        guard let self else { return result(nil) }
-        switch call.method {
-        case "configure":
-          let args = call.arguments as? [String: Any]
-          self.cover = args?["cover"] as? Bool ?? false
-          self.locked = args?["locked"] as? Bool ?? false
-          result(nil)
-        case "uncover":
-          self.uncover()
-          result(nil)
-        case "supported":
-          result(true)
-        case "faceIdStatus":
-          result(Self.faceIdStatus())
-        default:
-          result(FlutterMethodNotImplemented)
-        }
-      }
-    let center = NotificationCenter.default
-    center.addObserver(
-      forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
-    ) { [weak self] _ in self?.show() }
-    center.addObserver(
-      forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
-    ) { [weak self] _ in self?.scheduleFallback() }
+  init?(_ args: [String: Any]) {
+    guard let name = args["mode"] as? String, let mode = Mode(rawValue: name),
+      let light = args["lightColor"] as? UInt32, let dark = args["darkColor"] as? UInt32
+    else { return nil }
+    self.mode = mode
+    lightColor = light
+    darkColor = dark
   }
 
-  private func show() {
-    guard cover, !locked, blurView == nil, let window = Self.keyWindow() else { return }
-    fallback?.cancel()
-    let view = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
-    view.frame = window.bounds
-    view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-    window.addSubview(view)
-    blurView = view
+  private static let file = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("night-reader-launch.json")
+
+  static func load() -> LaunchTheme? {
+    guard let data = try? Data(contentsOf: file) else { return nil }
+    return try? JSONDecoder().decode(LaunchTheme.self, from: data)
   }
 
-  private func uncover() {
-    fallback?.cancel()
-    fallback = nil
-    guard let view = blurView else { return }
-    blurView = nil
-    UIView.animate(withDuration: 0.25, animations: { view.alpha = 0 }) { _ in
-      view.removeFromSuperview()
+  func save() throws {
+    try JSONEncoder().encode(self).write(to: Self.file, options: .atomic)
+  }
+
+  var background: UIColor {
+    func opaque(_ value: UInt32) -> UIColor {
+      UIColor(
+        red: CGFloat((value >> 16) & 255) / 255,
+        green: CGFloat((value >> 8) & 255) / 255,
+        blue: CGFloat(value & 255) / 255,
+        alpha: 1)
+    }
+    switch mode {
+    case .light: return opaque(lightColor)
+    case .dark: return opaque(darkColor)
+    case .system:
+      let light = opaque(lightColor)
+      let dark = opaque(darkColor)
+      return UIColor { $0.userInterfaceStyle == .dark ? dark : light }
+    }
+  }
+}
+
+final class AppWindow {
+  static let shared = AppWindow()
+
+  private weak var window: UIWindow?
+  private var savedTheme: LaunchTheme?
+  private var background: UIColor
+  private var lockChannel: FlutterMethodChannel?
+  private var coverEnabled = false
+  private var cover: UIView?
+  private var generation = 0
+
+  private init() {
+    let theme = LaunchTheme.load()
+    savedTheme = theme
+    background = theme?.background ?? .black
+  }
+
+  func attach(_ window: UIWindow) {
+    self.window = window
+    applyBackground()
+    if cover != nil { coverOnLeave() }
+  }
+
+  private func applyBackground() {
+    window?.backgroundColor = background
+    let controller = window?.rootViewController as? FlutterViewController
+    controller?.splashScreenView?.backgroundColor = background
+    controller?.viewIfLoaded?.backgroundColor = background
+    cover?.backgroundColor = background
+  }
+
+  private func setTheme(_ arguments: Any?) -> Bool {
+    guard let args = arguments as? [String: Any], let theme = LaunchTheme(args) else { return false }
+    if args["nextLaunchOnly"] as? Bool != true {
+      background = theme.background
+      applyBackground()
+    }
+    if theme == savedTheme { return true }
+    do {
+      try theme.save()
+      savedTheme = theme
+      return true
+    } catch {
+      return false
     }
   }
 
-  private func scheduleFallback() {
-    guard blurView != nil else { return }
-    fallback?.cancel()
-    let work = DispatchWorkItem { [weak self] in self?.uncover() }
-    fallback = work
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
+  func install(messenger: FlutterBinaryMessenger) {
+    FlutterMethodChannel(name: "night_reader/launch_screen", binaryMessenger: messenger)
+      .setMethodCallHandler { [weak self] call, result in
+        guard call.method == "setTheme" else { return result(FlutterMethodNotImplemented) }
+        result(self?.setTheme(call.arguments) ?? false)
+      }
+    let channel = FlutterMethodChannel(name: "night_reader/app_lock", binaryMessenger: messenger)
+    lockChannel = channel
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { return result(nil) }
+      switch call.method {
+      case "configure":
+        let args = call.arguments as? [String: Any]
+        self.coverEnabled = args?["cover"] as? Bool == true
+        if self.window?.windowScene?.activationState == .background { self.coverOnLeave() }
+        result(nil)
+      case "coverId":
+        result(self.activeCoverId)
+      case "uncover":
+        if let id = call.arguments as? Int, id == self.activeCoverId {
+          self.cover?.removeFromSuperview()
+          self.cover = nil
+        }
+        result(nil)
+      case "supported":
+        result(true)
+      case "faceIdStatus":
+        result(Self.faceIdStatus())
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
   }
 
-  private static func keyWindow() -> UIWindow? {
-    UIApplication.shared.connectedScenes
-      .compactMap { $0 as? UIWindowScene }
-      .flatMap { $0.windows }
-      .first { $0.isKeyWindow }
+  // 鎖的畫面也要蓋住。每次失焦都換序號，上一趟延遲送來的回覆不能掀開這次的遮罩。
+  func coverOnLeave() {
+    guard coverEnabled || cover != nil, let window else { return }
+    generation += 1
+    let view = cover ?? UIView()
+    view.frame = window.bounds
+    view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    view.backgroundColor = background
+    view.accessibilityViewIsModal = true
+    view.subviews.forEach { $0.removeFromSuperview() }
+    window.addSubview(view)
+    cover = view
+  }
+
+  private var activeCoverId: Int? {
+    guard cover != nil, window?.windowScene?.activationState == .foregroundActive else { return nil }
+    return generation
+  }
+
+  // 超時只給重試。何時能顯示鎖或內容，仍由這一趟回到前景後的安全畫面決定。
+  func retryIfNeeded() {
+    guard cover != nil else { return }
+    let id = generation
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+      guard let self, id == self.activeCoverId, let view = self.cover, view.subviews.isEmpty
+      else { return }
+      let button = UIButton(configuration: .filled())
+      button.setTitle("重試", for: .normal)
+      button.addAction(UIAction { [weak self] _ in
+        guard let self, id == self.activeCoverId else { return }
+        self.lockChannel?.invokeMethod("retryUncover", arguments: nil)
+      }, for: .touchUpInside)
+      button.sizeToFit()
+      button.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+      button.autoresizingMask = [
+        .flexibleTopMargin, .flexibleBottomMargin, .flexibleLeftMargin, .flexibleRightMargin,
+      ]
+      view.addSubview(button)
+    }
   }
 
   // 「權限」頁的 Face ID：none（這台不是 Face ID）、available、denied（使用者

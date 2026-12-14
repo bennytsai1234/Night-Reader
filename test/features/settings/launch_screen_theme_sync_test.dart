@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/core/sync/settings_sync.dart';
 import 'package:night_reader/features/settings/launch_screen_theme_sync.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/features/settings/theme_settings_provider.dart';
@@ -30,14 +33,20 @@ Map<String, Color> _darkBackgrounds() => {
 void main() {
   group('LaunchScreenThemeSync', () {
     const channel = MethodChannel('night_reader/launch_screen');
-    late List<Object?> calls;
+    late List<Map<Object?, Object?>> calls;
+    late Future<bool> Function() reply;
+    late ThemeSettingsProvider themeSettings;
+    late SettingsProvider settings;
+    late SharedPreferences prefs;
 
     setUp(() {
       calls = [];
+      reply = () async => true;
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (call) async {
-            calls.add(call.arguments);
-            return null;
+            if (call.method != 'setTheme') throw MissingPluginException();
+            calls.add(call.arguments as Map<Object?, Object?>);
+            return reply();
           });
     });
 
@@ -46,14 +55,18 @@ void main() {
           .setMockMethodCallHandler(channel, null);
     });
 
-    testWidgets('啟動時送一次，風格、純黑或深淺改了再送，其他設定改了不送', (tester) async {
-      SharedPreferences.setMockInitialValues(<String, Object>{});
-      GetIt.instance.registerSingleton<SharedPreferences>(
-        await SharedPreferences.getInstance(),
-      );
+    Future<void> pumpSync(
+      WidgetTester tester, [
+      Map<String, Object> stored = const {},
+    ]) async {
+      SharedPreferences.setMockInitialValues(stored);
+      prefs = await SharedPreferences.getInstance();
+      GetIt.instance.registerSingleton<SharedPreferences>(prefs);
       addTearDown(GetIt.instance.reset);
-      final themeSettings = ThemeSettingsProvider();
-      final settings = SettingsProvider();
+      themeSettings = ThemeSettingsProvider();
+      settings = SettingsProvider();
+      addTearDown(themeSettings.dispose);
+      addTearDown(settings.dispose);
 
       await tester.pumpWidget(
         MultiProvider(
@@ -64,39 +77,184 @@ void main() {
           child: const LaunchScreenThemeSync(child: SizedBox()),
         ),
       );
-      expect(calls, [
-        {'light': 'kraft', 'dark': 'black', 'mode': 'dark'},
-      ]);
+    }
+
+    Future<void> resume(WidgetTester tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+    }
+
+    testWidgets('啟動時送一次，風格、純黑或深淺改了再送，其他設定改了不送', (tester) async {
+      await pumpSync(tester);
+      expect(calls.single, {
+        'light': 'kraft',
+        'dark': 'black',
+        'mode': 'dark',
+        'lightColor': 0xFFF6E5C8,
+        'darkColor': 0xFF000000,
+      });
 
       themeSettings.setStyle(Brightness.light, AppStyle.paper);
-      themeSettings.setStyle(Brightness.dark, AppStyle.tea);
-      themeSettings.setPureBlack(false);
-      settings.setThemeMode(ThemeMode.system);
-      themeSettings.setGlassStrength(GlassStrength.values.last);
       await tester.pump();
-      expect(calls.skip(1), [
-        {'light': 'paper', 'dark': 'black', 'mode': 'dark'},
-        {'light': 'paper', 'dark': 'tea', 'mode': 'dark'},
-        {'light': 'paper', 'dark': 'tea', 'mode': 'system'},
-      ], reason: '純黑開著時換深色風格，深色底仍是純黑，不用再送');
+      expect(calls.last['light'], 'paper');
+      expect(calls.last['lightColor'], 0xFFDFD9CB);
+      themeSettings.setStyle(Brightness.dark, AppStyle.tea);
+      await tester.pump();
+      expect(calls, hasLength(2), reason: '純黑開著時換深色風格，深色底仍是純黑');
+      themeSettings.setPureBlack(false);
+      await tester.pump();
+      expect(calls.last['dark'], 'tea');
+      expect(calls.last['darkColor'], 0xFF1B140D);
+      settings.setThemeMode(ThemeMode.system);
+      await tester.pump();
+      expect(calls.last['mode'], 'system');
+      themeSettings.setContrast(AppContrast.higher);
+      await tester.pump();
+      expect(
+        calls.last['lightColor'],
+        themeSettings.paletteFor(Brightness.light).background.toARGB32(),
+      );
+      expect(calls.last['lightColor'], isNot(0xFFDFD9CB));
+      themeSettings.setGlassStrength(GlassStrength.values.last);
+      themeSettings.setTextStyle(Brightness.light, AppStyle.tea);
+      await resume(tester);
+      expect(calls, hasLength(5));
     });
 
-    test('深色底照實際的書架底色：純黑、或深色風格自己的底色', () async {
-      SharedPreferences.setMockInitialValues(<String, Object>{});
-      GetIt.instance.registerSingleton<SharedPreferences>(
-        await SharedPreferences.getInstance(),
-      );
-      addTearDown(GetIt.instance.reset);
-      final themeSettings = ThemeSettingsProvider()..setPureBlack(false);
+    testWidgets('另一台同步深淺與風格時，一次送出完整的新配色', (tester) async {
+      await pumpSync(tester, {PreferKey.themeMode: 'light'});
+      expect(calls.single['mode'], 'light');
+      await prefs.setString(PreferKey.themeMode, 'system');
+      await prefs.setString(PreferKey.lightStyle, 'paper');
+      await prefs.setString(PreferKey.darkStyle, 'tea');
+      await prefs.setBool(PreferKey.pureBlack, false);
+      SettingsSync.applied.value++;
+      await tester.pump();
+      expect(calls, hasLength(2));
+      expect(calls.last, {
+        'light': 'paper',
+        'dark': 'tea',
+        'mode': 'system',
+        'lightColor': 0xFFDFD9CB,
+        'darkColor': 0xFF1B140D,
+      });
+    });
+
+    testWidgets('送色失敗時回前景補送，成功後不重送', (tester) async {
+      reply = () async => false;
+      await pumpSync(tester);
+      expect(calls, hasLength(1));
+      reply = () async => throw PlatformException(code: 'failed');
+      await resume(tester);
+      reply = () async => throw MissingPluginException();
+      await resume(tester);
+      reply = () async => true;
+      await resume(tester);
+      await resume(tester);
+      expect(calls, hasLength(4));
+      expect(calls, everyElement(equals(calls.first)));
+    });
+
+    testWidgets('手機尚未回覆時連續換色，只接著送最後選的顏色', (tester) async {
+      final gate = Completer<bool>();
+      reply = () => gate.future;
+      await pumpSync(tester);
+      themeSettings.setStyle(Brightness.light, AppStyle.tea);
+      await tester.pump();
+      themeSettings.setStyle(Brightness.light, AppStyle.paper);
+      settings.setThemeMode(ThemeMode.light);
+      await tester.pump();
+      expect(calls, hasLength(1));
+      gate.complete(true);
+      await tester.pump();
+      expect(calls, hasLength(2));
+      expect(calls.last['light'], 'paper');
+      expect(calls.last['mode'], 'light');
+    });
+
+    Future<void> prepare(WidgetTester tester) =>
+        LaunchScreenThemeSync.prepareNextLaunch(
+          tester.element(find.byType(SizedBox)),
+        );
+
+    testWidgets('還原舊版共用風格時只替下次開啟備色，等手機回覆才完成', (tester) async {
+      await pumpSync(tester, {
+        PreferKey.lightStyle: 'tea',
+        PreferKey.darkStyle: 'bamboo',
+      });
+      await prefs.setString(PreferKey.sharedStyle, 'paper');
+      await prefs.setBool(PreferKey.pureBlack, false);
+      await prefs.setString(PreferKey.themeMode, 'light');
+      await prefs.setString(PreferKey.layerContrast, 'high');
+      final gate = Completer<bool>();
+      reply = () => gate.future;
+      bool done = false;
+      final prepared = prepare(tester).then((_) => done = true);
+      await tester.pump();
+      expect(done, isFalse);
+      expect(calls.last, {
+        'light': 'paper',
+        'dark': 'paper',
+        'mode': 'light',
+        'lightColor': AppStyle.paper.light
+            .withContrast(AppContrast.high.factor)
+            .background
+            .toARGB32(),
+        'darkColor': AppStyle.paper.dark.background.toARGB32(),
+        'nextLaunchOnly': true,
+      });
+      gate.complete(true);
+      await prepared;
+      expect(done, isTrue);
+      expect(themeSettings.lightStyle, AppStyle.tea);
+      expect(themeSettings.darkStyle, AppStyle.bamboo);
+      expect(settings.themeMode, ThemeMode.dark);
+      expect(prefs.getString(PreferKey.sharedStyle), 'paper');
+      themeSettings.setTextStyle(Brightness.light, AppStyle.bean);
+      await resume(tester);
+      expect(calls, hasLength(2));
+    });
+
+    testWidgets('還原新設定失敗後補送，下次開啟也包含讀者還原後的變更', (tester) async {
+      await pumpSync(tester);
+      await prepare(tester);
+      expect(calls, hasLength(1), reason: '還原未改外觀時不用重送');
+      await prefs.setString(PreferKey.lightStyle, 'bamboo');
+      reply = () async => false;
+      await prepare(tester);
+      expect(calls.last['nextLaunchOnly'], isTrue);
+      reply = () async => true;
+      await resume(tester);
+      expect(calls, hasLength(3));
+      expect(calls.last, calls[1]);
+      settings.setThemeMode(ThemeMode.light);
+      await tester.pump();
+      expect(calls[3]['light'], 'kraft');
+      expect(calls[3]['mode'], 'light');
+      expect(calls[3]['nextLaunchOnly'], isNull);
+      expect(calls.last['light'], 'bamboo');
+      expect(calls.last['mode'], 'light');
+      expect(calls.last['nextLaunchOnly'], isTrue);
+      await prefs.setString(PreferKey.lightStyle, 'kraft');
+      await prepare(tester);
+      expect(calls.last['light'], 'kraft');
+      expect(calls.last['nextLaunchOnly'], isTrue);
+    });
+
+    testWidgets('深色底照實際的書架底色：純黑、或深色風格自己的底色', (tester) async {
+      await pumpSync(tester, {PreferKey.pureBlack: false});
       final backgrounds = _darkBackgrounds();
       for (final style in AppStyle.values) {
         themeSettings.setStyle(Brightness.dark, style);
-        final key = LaunchScreenThemeSync.darkKey(themeSettings);
+        await tester.pump();
+        final key = calls.last['dark'];
         expect(
           backgrounds[key],
           themeSettings.paletteFor(Brightness.dark).background,
           reason: style.name,
         );
+        expect(calls.last['darkColor'], backgrounds[key]!.toARGB32());
       }
     });
   });

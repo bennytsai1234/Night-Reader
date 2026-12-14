@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 系統啟動畫面（Android 13 起由 MainActivity.setLaunchTheme 選用）：
+    <!-- 系統啟動畫面（Android 12 起由 MainActivity.setLaunchTheme 選用）：
          LaunchTheme.System.<淺色風格><深色底> 跟隨系統深淺，LaunchTheme.Light.<淺色風格>、
          LaunchTheme.Dark.<深色底> 給 App 內固定深淺時用。深色底是純黑（Black）或
          深色風格的名稱。圖示與其他屬性繼承 LaunchTheme。 -->

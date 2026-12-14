@@ -479,6 +479,7 @@ class _LaunchEntranceScope extends InheritedWidget {
 class LaunchSkeleton extends StatefulWidget {
   const LaunchSkeleton({
     super.key,
+    this.backdrop,
     this.borderRadius = AppRadius.pillShape,
     required this.child,
   }) : textStyle = null;
@@ -487,7 +488,11 @@ class LaunchSkeleton extends StatefulWidget {
     super.key,
     required TextStyle this.textStyle,
     required this.child,
-  }) : borderRadius = AppRadius.cardXs;
+  }) : borderRadius = AppRadius.cardXs,
+       backdrop = null;
+
+  /// 墊在骨架輪廓內的底色。底下有書卡時，只有骨架隨進場與呼吸變淡。
+  final Color? backdrop;
 
   final BorderRadius borderRadius;
 
@@ -560,6 +565,17 @@ class _LaunchSkeletonState extends State<LaunchSkeleton> {
                 child: ExcludeSemantics(excluding: hidden, child: child),
               ),
             ),
+            if (hidden && widget.backdrop != null)
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: widget.backdrop,
+                      borderRadius: widget.borderRadius,
+                    ),
+                  ),
+                ),
+              ),
             if (hidden)
               Positioned.fill(
                 child: IgnorePointer(

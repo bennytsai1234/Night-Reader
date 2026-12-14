@@ -12,13 +12,21 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// 會改變介面頁面底色的設定。正文風格與強調色不影響底色。
+typedef PageAppearance = ({
+  AppStyle light,
+  AppStyle dark,
+  bool pureBlack,
+  AppContrast contrast,
+});
+
 /// 外觀風格、強調色、玻璃強度與換頁動畫；深淺模式由
 /// [SettingsProvider.themeMode] 決定，淺色與深色各用自己選的風格。正文
 /// （閱讀紙與字）可以另選風格，沒選時跟介面風格。
 class ThemeSettingsProvider extends ChangeNotifier {
   ThemeSettingsProvider() : _prefs = getIt<SharedPreferences>() {
-    final shared = _prefs.getString(PreferKey.sharedStyle);
-    if (shared != null) {
+    final shared = _prefs.get(PreferKey.sharedStyle);
+    if (shared is String) {
       // 淺深共用一個風格時選的：升級後兩邊都沿用，畫面不變。讀完就刪，
       // 之後只會在還原舊版備份時再出現，那時以備份為準蓋過兩邊。
       _prefs.setString(PreferKey.lightStyle, shared);
@@ -42,21 +50,43 @@ class ThemeSettingsProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  PageAppearance get pageAppearance => (
+    light: lightStyle,
+    dark: darkStyle,
+    pureBlack: pureBlack,
+    contrast: contrast,
+  );
+
+  /// 手動還原後先讀下次開啟的配色，不改動正在顯示的介面。
+  PageAppearance readPageAppearance() {
+    String? stored(String key) => switch (_prefs.get(key)) {
+      final String name => name,
+      _ => null,
+    };
+    final shared = stored(PreferKey.sharedStyle);
+    final black = _prefs.get(PreferKey.pureBlack);
+    return (
+      light: AppStyle.fromStorage(
+        shared ?? stored(PreferKey.lightStyle),
+        fallback: defaultLightStyle,
+      ),
+      dark: AppStyle.fromStorage(
+        shared ?? stored(PreferKey.darkStyle),
+        fallback: defaultDarkStyle,
+      ),
+      pureBlack: black is bool ? black : defaultPureBlack,
+      contrast: AppContrast.fromStorage(stored(PreferKey.layerContrast)),
+    );
+  }
+
   void _load() {
-    lightStyle = AppStyle.fromStorage(
-      _prefs.getString(PreferKey.lightStyle),
-      fallback: defaultLightStyle,
-    );
-    darkStyle = AppStyle.fromStorage(
-      _prefs.getString(PreferKey.darkStyle),
-      fallback: defaultDarkStyle,
-    );
+    final appearance = readPageAppearance();
+    lightStyle = appearance.light;
+    darkStyle = appearance.dark;
+    pureBlack = appearance.pureBlack;
+    contrast = appearance.contrast;
     lightTextStyle = _textStyleFromStorage(PreferKey.lightTextStyle);
     darkTextStyle = _textStyleFromStorage(PreferKey.darkTextStyle);
-    pureBlack = _prefs.getBool(PreferKey.pureBlack) ?? defaultPureBlack;
-    contrast = AppContrast.fromStorage(
-      _prefs.getString(PreferKey.layerContrast),
-    );
     accent = AppAccent.fromStorage(_prefs.getString(PreferKey.appAccent));
     glassStrength = GlassStrength.fromStorage(
       _prefs.getString(PreferKey.glassStrength),

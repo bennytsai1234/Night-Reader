@@ -34,7 +34,13 @@ class _FakePlatform implements AppLockPlatform {
   Future<void> configure({required bool cover, required bool locked}) async {}
 
   @override
-  Future<void> uncover() async {}
+  Future<int?> coverId() async => null;
+
+  @override
+  Future<void> uncover(int id) async {}
+
+  @override
+  void onRetryUncover(VoidCallback? retry) {}
 }
 
 void main() {
