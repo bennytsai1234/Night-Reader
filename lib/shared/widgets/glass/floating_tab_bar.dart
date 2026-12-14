@@ -260,6 +260,7 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
       search: widget.onSearch != null,
     );
 
+    final backdrop = Theme.of(context).scaffoldBackgroundColor;
     final bar = Padding(
       padding: EdgeInsets.fromLTRB(
         side,
@@ -272,6 +273,7 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
         children: [
           // 開 App 時先是骨架，跟書架一起換成玻璃（LaunchEntrance）。
           LaunchSkeleton(
+            backdrop: backdrop,
             child: SizedBox(
               width: barWidth,
               height: look.barHeight,
@@ -281,6 +283,7 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
           if (widget.onSearch != null) ...[
             const SizedBox(width: AppGlass.tabBarGap),
             LaunchSkeleton(
+              backdrop: backdrop,
               child: Semantics(
                 button: true,
                 label: UiLanguageText.convertNullable(

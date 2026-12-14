@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show FrameTiming, TimingsCallback;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -118,8 +119,10 @@ abstract interface class AppLockPlatform {
 
   Future<void> configure({required bool cover, required bool locked});
 
-  /// 回來那一幀畫好了，拿掉系統畫的模糊（iPhone）。
-  Future<void> uncover();
+  /// 視窗每次蓋上都有新的序號。只能拿掉這一趟回來時看到的那一層。
+  Future<int?> coverId();
+  Future<void> uncover(int id);
+  void onRetryUncover(VoidCallback? retry);
 }
 
 /// 「離開時」的四種（ADR 0083）。設定是這台手機自己的：不同步、不進備份。
@@ -182,6 +185,10 @@ class AppLock with WidgetsBindingObserver {
   /// 第幾趟出去：問離開原因的途中又出去、回來了，舊的結果就不用。
   int _trip = 0;
 
+  // 只拉下控制中心也會蓋住，這時沒有經過 hidden，不能沿用 _trip。
+  int _returnRequest = 0;
+  TimingsCallback? _waitingForLock;
+
   bool get cover => _cover;
   AppLockMode get mode => _mode;
   AppLeaveChoice get leaveChoice =>
@@ -199,6 +206,7 @@ class AppLock with WidgetsBindingObserver {
     _cover = prefs.getBool(PreferKey.appCoverOnLeave) ?? false;
     _mode = AppLockMode.fromStorage(prefs.getString(PreferKey.appLockMode));
     WidgetsBinding.instance.addObserver(this);
+    _platform.onRetryUncover(_uncoverAfterFrame);
     if (_mode != AppLockMode.off) {
       // 開 App 一定要解鎖；第一幀就是鎖的畫面。
       _setState(const AppLockState(AppLockPhase.locked));
@@ -213,7 +221,11 @@ class AppLock with WidgetsBindingObserver {
 
   /// 測試用：拿掉 [start] 註冊的監聽。
   @visibleForTesting
-  void dispose() => WidgetsBinding.instance.removeObserver(this);
+  void dispose() {
+    _cancelUncover();
+    _platform.onRetryUncover(null);
+    WidgetsBinding.instance.removeObserver(this);
+  }
 
   /// 鎖的畫面收掉了（沒蓋著時馬上完成）：開 App 的進場與從外面打開的檔案、
   /// 連結等它。
@@ -286,6 +298,7 @@ class AppLock with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _cancelUncover();
     switch (state) {
       // 離開時依序經過 hidden、paused，回來時也從 paused 經過 hidden：
       // 只有這一趟第一次的才算離開。
@@ -504,15 +517,61 @@ class AppLock with WidgetsBindingObserver {
     );
   }
 
+  void _cancelUncover() {
+    _returnRequest++;
+    if (_waitingForLock case final callback?) {
+      WidgetsBinding.instance.removeTimingsCallback(callback);
+      _waitingForLock = null;
+    }
+  }
+
   void _uncoverAfterFrame() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(
-        _platform.uncover().catchError((Object error) {
-          AppLog.w('解鎖：拿掉模糊失敗：$error');
-        }),
-      );
-    });
-    WidgetsBinding.instance.scheduleFrame();
+    if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _cancelUncover();
+    unawaited(_prepareUncover(_returnRequest));
+  }
+
+  Future<void> _prepareUncover(int request) async {
+    try {
+      final id = await _platform.coverId();
+      if (id == null || request != _returnRequest) return;
+      final binding = WidgetsBinding.instance;
+      // endOfFrame 只表示這幀已交給引擎。鎖還蓋著時，要等引擎確實畫出鎖頁，
+      // 才能撤掉視窗上的實底，避免露出上次留在螢幕上的那一幀。
+      int? lockFrame;
+      if (lockState.value.covering) {
+        void onDrawn(List<FrameTiming> frames) {
+          final target = lockFrame;
+          if (target == null || request != _returnRequest) return;
+          if (!frames.any((frame) => frame.frameNumber >= target)) return;
+          _cancelUncover();
+          unawaited(_uncover(id));
+        }
+
+        _waitingForLock = onDrawn;
+        binding.addTimingsCallback(onDrawn);
+      }
+      await binding.endOfFrame;
+      if (request != _returnRequest) return;
+      if (_waitingForLock != null && lockState.value.covering) {
+        lockFrame = binding.platformDispatcher.frameData.frameNumber;
+        return;
+      }
+      _cancelUncover();
+      await _uncover(id);
+    } catch (error) {
+      AppLog.w('解鎖：讀不到視窗遮罩：$error');
+    }
+  }
+
+  Future<void> _uncover(int id) async {
+    try {
+      await _platform.uncover(id);
+    } catch (error) {
+      AppLog.w('解鎖：移除視窗遮罩失敗：$error');
+    }
   }
 }
 
@@ -579,8 +638,26 @@ class MethodChannelAppLockPlatform implements AppLockPlatform {
   }
 
   @override
-  Future<void> uncover() async {
-    if (!Platform.isIOS) return;
-    await _channel.invokeMethod<void>('uncover');
+  Future<int?> coverId() async {
+    if (!_mobile) return null;
+    return _channel.invokeMethod<int>('coverId');
+  }
+
+  @override
+  Future<void> uncover(int id) async {
+    await _channel.invokeMethod<void>('uncover', id);
+  }
+
+  @override
+  void onRetryUncover(VoidCallback? retry) {
+    if (!_mobile) return;
+    _channel.setMethodCallHandler(
+      retry == null
+          ? null
+          : (call) async {
+              if (call.method != 'retryUncover') throw MissingPluginException();
+              retry();
+            },
+    );
   }
 }
