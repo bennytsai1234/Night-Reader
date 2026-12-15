@@ -17,6 +17,10 @@ import 'package:night_reader/core/storage/book_chapter_files.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/core/storage/book_storage_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/waiting_book_source_dao.dart';
 
 /// 第一次寫進度就丟錯（儲存空間滿、資料庫寫入失敗）。
 class _FailsFirstProgressWrite extends DownloadDao {
@@ -59,6 +63,7 @@ void main() {
   late Directory root;
 
   setUpAll(() async {
+    SharedPreferences.setMockInitialValues({});
     // 下載排程會看書本資料夾裡有沒有還原留下的插圖記號（ADR 0050）。
     root = await Directory.systemTemp.createTemp('download_service_test');
     AppStoragePaths.useRoots((
@@ -641,6 +646,40 @@ void main() {
       }
     }
 
+    for (final rejoin in [false, true]) {
+      test(rejoin ? '查缺章期間移出又加入，舊要求不替新書排隊' : '查缺章期間移出書架不再排隊', () async {
+        final book = await seed('book/remove-$rejoin', inShelf: true);
+        final service = DownloadService();
+        final sources = WaitingBookSourceDao.install(db);
+        service.isDownloading = true;
+        addTearDown(() async {
+          service.isDownloading = false;
+          await service.retireBook(book.bookUrl);
+        });
+        final pending = service.keepShelfBookDownloaded(book.bookUrl);
+        await sources.began.future;
+        await BookStorageService().discardBook(book);
+        expect(await db.bookDao.getByUrl(book.bookUrl), isNull);
+        if (rejoin) await db.bookDao.upsert(book);
+        sources.finish.complete();
+        await pending;
+        expect(service.tasks.where((t) => t.bookUrl == book.bookUrl), isEmpty);
+        expect(
+          (await db.downloadDao.getAll()).where(
+            (t) => t.bookUrl == book.bookUrl,
+          ),
+          isEmpty,
+        );
+        if (rejoin) {
+          await service.keepShelfBookDownloaded(book.bookUrl);
+          expect(
+            service.tasks.where((t) => t.bookUrl == book.bookUrl),
+            hasLength(1),
+          );
+        }
+      });
+    }
+
     test('queues the missing chapters of a shelf book', () async {
       final book = await seed('book/on-shelf', inShelf: true);
       final service = DownloadService();
@@ -1033,11 +1072,23 @@ void main() {
       expect(service.tasks.where((t) => t.bookUrl == bookUrl), isEmpty);
     });
 
+    test('移出又加回的書不沿用之前排著的下載範圍', () async {
+      await request(0, 1);
+      await request(6, 8);
+      await service.retireBook(bookUrl);
+      await request(2, 3);
+      final fresh = only()..status = DownloadTask.statusCompleted;
+      service.onTaskFinished(fresh);
+      await pumpEventQueue();
+      expect(only().startChapterUrl, '$bookUrl/2');
+      expect(only().isCompleted, isTrue);
+    });
+
     test('書架自動下載碰到排隊中的任務不另排、不改範圍', () async {
       await request(2, 3);
 
       final queued = await service.queueShelfDownload(
-        bookUrl: bookUrl,
+        revision: await db.bookDao.revisionOf(bookUrl),
         bookName: '範圍',
         totalCount: 10,
       );

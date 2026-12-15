@@ -20,6 +20,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/storage/moved_chapters.dart';
 import 'package:night_reader/core/sync/progress_sync.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
+import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/comic_reader/comic_reader_page.dart';
 import 'package:night_reader/features/comic_reader/comic_reader_menu.dart';
 import 'package:night_reader/features/comic_reader/comic_strip_view.dart';
@@ -215,7 +216,8 @@ void main() {
       await open(tester, toc: const []);
       await settle(tester);
       expect(find.byType(LoadingVeil), findsNothing);
-      expect(find.textContaining('打不開這本漫畫').hitTestable(), findsOneWidget);
+      expect(find.text('打不開這本漫畫').hitTestable(), findsOneWidget);
+      expect(find.text('目錄是空的'), findsOneWidget);
       expect(find.text('重試').hitTestable(), findsOneWidget);
     });
   });
@@ -474,6 +476,58 @@ void main() {
         [for (var i = 0; i < 9; i++) (zones[i] ?? ReaderTapAction.menu).code]
             .join(','),
       );
+
+  testWidgets('滑動畫面收起選單，同一次手勢仍捲動條漫', (tester) async {
+    await open(tester);
+    await tester.tapAt(const Offset(200, 400));
+    await settle(tester);
+    expect(menuAt(tester, 1), isTrue);
+    final before = scrollPixels(tester);
+    await tester.dragFrom(const Offset(200, 415), const Offset(0, -175));
+    await settle(tester);
+    expect(scrollPixels(tester), greaterThan(before));
+    expect(menuAt(tester, 0), isTrue);
+  });
+
+  for (final target in ['全域系統設定', '書籍詳情']) {
+    testWidgets('更多開啟$target，返回動畫結束才復原選單', (tester) async {
+      await open(tester);
+      await tester.tapAt(const Offset(200, 400));
+      await settle(tester);
+      await tester.tap(find.byTooltip('更多').hitTestable());
+      await settle(tester);
+      final visible = tester
+          .widget<ReaderTopMenu>(find.byType(ReaderTopMenu))
+          .controlsVisible;
+      await tester.tap(find.text(target));
+      await settle(tester);
+      expect(find.byType(ComicStripView), findsNothing);
+      expect(visible.value, isFalse);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(visible.value, isFalse);
+      await settle(tester);
+      expect(find.byType(ComicStripView), findsOneWidget);
+      expect(menuAt(tester, 1), isTrue);
+    });
+  }
+
+  testWidgets('從詳情點一話，回到那一話直接閱讀', (tester) async {
+    await open(tester);
+    await tester.tapAt(const Offset(200, 400));
+    await settle(tester);
+    await tester.tap(find.byTooltip('更多').hitTestable());
+    await settle(tester);
+    await tester.tap(find.text('書籍詳情'));
+    await settle(tester);
+    Navigator.of(tester.element(find.byType(BookDetailPage)))
+        .pop<String>(chapters[2].url);
+    await settle(tester);
+    await settle(tester);
+    final top = tester.widget<ReaderTopMenu>(find.byType(ReaderTopMenu));
+    expect(top.navigation.current.value, 2);
+    expect(menuAt(tester, 0), isTrue);
+  });
 
   testWidgets('點擊區域照閱讀偏好的九格：預設點邊角也叫出選單', (tester) async {
     await open(tester);

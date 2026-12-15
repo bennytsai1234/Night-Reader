@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:night_reader/core/app_lock/app_lock.dart';
+import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/widgets/app_lock_scope.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -217,8 +218,9 @@ Widget buildFlutterErrorWidget(FlutterErrorDetails details) {
           child: Padding(
             padding: const EdgeInsets.all(AppSpacing.md),
             child: DragOverflowText(
-              child: Text(
+              child: UiText(
                 kDebugMode ? '這部分無法顯示：${details.exception}' : '這部分無法顯示',
+                translate: false,
                 maxLines: 4,
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: AppPalette.ink50, fontSize: 13),

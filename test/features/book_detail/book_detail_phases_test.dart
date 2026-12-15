@@ -273,6 +273,19 @@ void main() {
     return (message, provider.loginRequired);
   }
 
+  test('詳情回來前移出書架，舊詳情和目錄都不寫回', () async {
+    await storeSource();
+    await db.bookDao.upsert(searchResult()..isInBookshelf = true);
+    service.infoGate = Completer<void>();
+    final provider = await open(waitReady: false);
+    await until(() => service.infoCalls == 1);
+    await db.bookDao.deleteByUrl(_bookUrl);
+    service.infoGate!.complete();
+    await until(() => !provider.isLoading);
+    expect(await db.bookDao.getByUrl(_bookUrl), isNull);
+    expect(await db.chapterDao.getByBook(_bookUrl), isEmpty);
+  });
+
   test('fetching the book info keeps what an update check and sync wrote '
       'meanwhile', () async {
     await storeSource();
@@ -513,6 +526,21 @@ void main() {
       await provider.setInBookshelf(true);
       expect(provider.totalChapterCount, 3);
       expect(row(provider), (null, false));
+    });
+
+    test('空目錄補抓晚於檢查更新，畫面和資料庫都沿用新目錄', () async {
+      await storeSource();
+      service.toc = _Toc.fails;
+      final provider = await open(updates: _Updates(db));
+      service.toc = _Toc.ok;
+      service.tocGate = Completer<void>();
+      final adding = provider.setInBookshelf(true);
+      await until(() => service.chapterListCalls == 2);
+      expect((await provider.checkForUpdates()).success, isTrue);
+      service.tocGate!.complete();
+      await adding;
+      expect(provider.totalChapterCount, 4);
+      expect(await db.chapterDao.getByBook(_bookUrl), hasLength(4));
     });
 
     test('a refetch that fails after an update check brought the TOC keeps '

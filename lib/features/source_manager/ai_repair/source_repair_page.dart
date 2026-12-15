@@ -3,12 +3,12 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_repair/repair_batch_export.dart';
 import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -18,6 +18,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'ai_repair_page.dart';
@@ -463,7 +464,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
               showChevron: false,
               onTap: _batch.isEditing
                   ? null
-                  : () => unawaited(_delete(goneLeft.length)),
+                  : () => unawaited(_delete(goneLeft)),
             ),
           ],
         ),
@@ -497,8 +498,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
               showChevron: false,
               onTap: _batch.isEditing
                   ? null
-                  : () =>
-                        unawaited(_delete(unstableLeft.length, unstable: true)),
+                  : () => unawaited(_delete(unstableLeft, unstable: true)),
             ),
           ],
         ),
@@ -549,7 +549,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
         translateTitle: false,
         message: item.detail ?? '',
         actions: const [
-          AppAlertAction(label: '知道了', value: null, isDefault: true),
+          AppAlertAction(label: '關閉', value: null, isDefault: true),
         ],
       ),
     ),
@@ -567,24 +567,25 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
     );
   }
 
-  Future<void> _delete(int count, {bool unstable = false}) async {
-    final ok = await showAppAlert<bool>(
+  Future<void> _delete(List<RepairItem> items, {bool unstable = false}) async {
+    final urls = {for (final item in items) item.source.bookSourceUrl};
+    final ok = await showAppConfirm(
       context: context,
-      title: '刪除 $count 個書源？',
+      title: '刪除 ${urls.length} 個書源？',
       message: unstable ? '網站不穩定，已判定修不好。' : '網站已經不在了。',
       irreversible: true,
-      actions: const [
-        AppAlertAction(label: '刪除', value: true, destructive: true),
-        AppAlertAction(label: '取消', value: false),
-      ],
+      confirmLabel: '刪除',
+      destructive: true,
     );
-    if (ok != true) return;
-    if (unstable) {
-      await _batch.deleteUnstable();
-    } else {
-      await _batch.deleteGone();
+    if (!ok || !mounted) return;
+    try {
+      final count = unstable
+          ? await _batch.deleteUnstable(urls)
+          : await _batch.deleteGone(urls);
+      if (mounted) _say('已刪除 $count 個書源');
+    } catch (error, stackTrace) {
+      if (mounted) _say(failureMessage('刪除', error, stackTrace));
     }
-    if (mounted) _say('已刪除 $count 個書源');
   }
 
   static bool _hasResult(RepairItem item) =>
@@ -606,17 +607,15 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
           subject: '${_run.title}：全部紀錄',
         ),
       );
-    } catch (error) {
-      if (mounted) _say('打包紀錄失敗：$error');
+    } catch (error, stackTrace) {
+      if (mounted) _say(failureMessage('打包紀錄', error, stackTrace));
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 }
 

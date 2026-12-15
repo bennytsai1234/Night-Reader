@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
+import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/features/reader/screen/dependencies/reader_dependencies.dart';
 import 'package:night_reader/features/reader/screen/latest_only_scheduler.dart';
 import 'package:night_reader/features/reader/features/auto_page/reader_auto_page_controller.dart';
@@ -30,15 +32,18 @@ typedef _PresentationJob = ({ReaderRuntime runtime, ReaderLayoutSpec spec});
 class ReaderControllerHost {
   ReaderControllerHost({
     required this.book,
+    this.inUse,
     required this.initialChapters,
     required this.openTarget,
     required this._entrance,
     required this._onChanged,
     required this._isMounted,
     this._openLocation,
+    this._chapterPanelShown,
   }) {
     settings.addListener(_onSettingsChanged);
     menu.controlsVisible.addListener(_onMenuChanged);
+    _chapterPanelShown?.addListener(_syncAutoPagePause);
     dependencies = ReaderDependencies(
       book: book,
       initialChapters: initialChapters,
@@ -70,6 +75,7 @@ class ReaderControllerHost {
   late final AppLifecycleListener _lifecycleListener;
 
   final Book book;
+  final BookInUse? inUse;
   final List<BookChapter> initialChapters;
   final ReaderOpenTarget? openTarget;
 
@@ -174,8 +180,14 @@ class ReaderControllerHost {
     _syncAutoPagePause();
   }
 
-  void _syncAutoPagePause() =>
-      autoPage?.setPaused(menu.controlsVisible.value || _awayOverMenu);
+  /// 目錄從開始拖出到完全收起前，正文維持在同一處。
+  final ValueListenable<bool>? _chapterPanelShown;
+
+  void _syncAutoPagePause() => autoPage?.setPaused(
+    menu.controlsVisible.value ||
+        _awayOverMenu ||
+        (_chapterPanelShown?.value ?? false),
+  );
 
   /// 選單開關只改自動捲動的暫停，不通知閱讀頁：選單、收起手勢與正文的
   /// 點擊層各自聽 [ReaderMenuController.controlsVisible]。
@@ -214,6 +226,7 @@ class ReaderControllerHost {
     // 開書時已經套用目前的繁簡轉換，不必再為設定重載一次正文。
     _appliedContentSettingsGeneration = settings.contentSettingsGeneration;
     final repository = dependencies.createChapterRepository(
+      inUse: inUse,
       // 閱讀器關掉時先關 repository 才關提示，關掉之後 repository 不再停用
       // 規則；runtime 還沒接上就關掉時 repository 沒被關，這裡也不送。
       onReplaceRuleDisabled: (rule) {
@@ -257,6 +270,7 @@ class ReaderControllerHost {
     runtime = nextRuntime;
     tts = nextTts;
     autoPage = nextAutoPage;
+    _syncAutoPagePause();
     unawaited(nextTts.loadSettings());
     _openRuntimeAfterEntrance(nextRuntime);
     return nextRuntime;
@@ -521,6 +535,7 @@ class ReaderControllerHost {
     _lifecycleListener.dispose();
     settings.removeListener(_onSettingsChanged);
     menu.controlsVisible.removeListener(_onMenuChanged);
+    _chapterPanelShown?.removeListener(_syncAutoPagePause);
     autoPage?.removeListener(_onControllerChanged);
     tts?.removeListener(_onTtsChanged);
     runtime?.removeListener(_onControllerChanged);

@@ -1,8 +1,10 @@
 import 'dart:collection';
 import 'dart:math' as math;
 
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:provider/provider.dart';
@@ -321,8 +323,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       _seenGroupOrderSaveFailureCount = _provider!.groupOrderSaveFailureCount;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: UiText('分組順序沒有儲存')));
+        AppNotice.of(context).show(failureMessage('儲存分組順序', '未能寫入設定'));
       });
     }
   }
@@ -401,21 +402,10 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       title: provider.selectedGroup == null ? '發現' : null,
       titleWidget: provider.selectedGroup == null
           ? null
-          : KeyedSubtree(
+          : NavHeaderTitle(
+              "${context.ui('發現')}・${provider.selectedGroup}",
               key: ValueKey('發現・${provider.selectedGroup}'),
-              child: Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(text: context.ui('發現')),
-                    TextSpan(text: '・${provider.selectedGroup}'),
-                  ],
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTextStyles.titleSm.copyWith(
-                  color: Theme.of(context).colorScheme.onSurface,
-                ),
-              ),
+              translate: false,
             ),
       backgroundColor: AppChrome.of(context).groupedBackground,
       leading: GlassIconButton(
@@ -642,7 +632,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
           builder: (rowContext) => Semantics(
             // 讀屏才知道分類已展開或收合。
             expanded: isExpanded,
-            child: InkWell(
+            child: PressInk(
               key: _itemKeys.putIfAbsent(source.bookSourceUrl, GlobalKey.new),
               onTap: () {
                 if (!isExpanded) {
@@ -874,9 +864,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       }
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: UiText(failureMessage('書源操作', error))));
+      AppNotice.of(context).show(failureMessage('書源操作', error));
     }
   }
 
@@ -896,9 +884,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       await provider.deleteSource(source);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: UiText(failureMessage('刪除書源', error))));
+      AppNotice.of(context).show(failureMessage('刪除書源', error));
     }
   }
 

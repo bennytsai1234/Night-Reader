@@ -1,7 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:drift/native.dart';
+import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/source/source_site.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_backups.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
@@ -159,7 +164,10 @@ void main() {
       save: (repaired, original) async => saved.add(repaired),
       markGone: (source, site) async => gone.add(source.bookSourceUrl),
       markUnfixable: (source, _) async => unfixable.add(source.bookSourceUrl),
-      delete: (urls) async => deleted.add(urls),
+      delete: (urls, _) async {
+        deleted.add(urls.toList());
+        return urls;
+      },
       session: (source, item) {
         final answers = replies?.call(source.bookSourceUrl) ?? [_fix];
         var next = 0;
@@ -334,8 +342,10 @@ void main() {
         'https://site.example#a',
         'https://site.example#b',
       ]);
-      await b.deleteUnstable();
-      await b.deleteUnstable();
+      final confirmed = {'https://site.example#a', 'https://site.example#b'};
+      expect(await b.deleteUnstable({'https://other.example'}), 0);
+      expect(await b.deleteUnstable(confirmed), 2);
+      expect(await b.deleteUnstable(confirmed), 0);
       expect(deleted, [
         ['https://site.example#a', 'https://site.example#b'],
       ]);
@@ -696,6 +706,50 @@ void main() {
     expect([for (final o in originals) o.bookSourceType], [2]);
   });
 
+  for (final unstable in [false, true]) {
+    test('只刪除仍標為${unstable ? '網站不穩定' : '網站失效'}的書源，保留同網址已修好者', () async {
+      SharedPreferences.setMockInitialValues({});
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      final dao = BookSourceDao(db);
+      final di = GetIt.instance..pushNewScope();
+      addTearDown(() async {
+        await di.popScope();
+        await db.close();
+      });
+      di.registerSingleton<SharedPreferences>(
+        await SharedPreferences.getInstance(),
+      );
+      di.registerSingleton<BookSourceDao>(dao);
+      final sources = [
+        for (final name in ['broken', 'fixed', 'absent'])
+          _source('https://$name.example')..addGroup(
+            unstable ? unstableSourceGroupTag : siteBrokenSourceGroupTag,
+          ),
+      ];
+      await dao.upsertAll(sources);
+      final b = SourceRepairBatch(sources: sources, service: _service);
+      for (final item in b.items) {
+        item.outcome = unstable
+            ? RepairOutcome.notFixed
+            : RepairOutcome.siteGone;
+      }
+      final confirmed = {for (final source in sources) source.bookSourceUrl};
+      await dao.upsert(_source(sources[1].bookSourceUrl));
+      await dao.deleteByUrl(sources[2].bookSourceUrl);
+      expect(
+        await (unstable
+            ? b.deleteUnstable(confirmed)
+            : b.deleteGone(confirmed)),
+        1,
+      );
+      expect(
+        (await dao.getAll()).single.bookSourceUrl,
+        sources[1].bookSourceUrl,
+      );
+      expect(b.items.map((item) => item.deleted), [true, false, false]);
+    });
+  }
+
   test('the sources whose site is gone are deleted in one go', () async {
     final b = batch(
       [_source('https://gone.example#a'), _source('https://gone.example#b')],
@@ -703,8 +757,9 @@ void main() {
     );
     await b.start();
 
-    await b.deleteGone();
-    await b.deleteGone();
+    final confirmed = {'https://gone.example#a', 'https://gone.example#b'};
+    expect(await b.deleteGone(confirmed), 2);
+    expect(await b.deleteGone(confirmed), 0);
 
     expect(deleted, [
       ['https://gone.example#a', 'https://gone.example#b'],
@@ -720,12 +775,13 @@ void main() {
       sites: {'gone.example': const SiteCheck(SiteVerdict.gone, '網域查不到')},
     );
     await b.start();
-    await b.deleteGone();
+    await b.deleteGone({'https://gone.example'});
     // 修到一半就刪了；之後才判定網站不在了的那一個。
     b.items[1].outcome = RepairOutcome.siteGone;
 
     expect(b.goneLeft, [b.items[1]]);
-    await b.deleteGone();
+    expect(await b.deleteGone({'https://gone.example'}), 0);
+    await b.deleteGone({'https://later.example'});
 
     expect(deleted, [
       ['https://gone.example'],

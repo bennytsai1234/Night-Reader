@@ -23,6 +23,7 @@ import 'package:night_reader/features/source_manager/ai_repair/ai_repair_setting
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/app_harness.dart';
+import '../../support/haptics.dart';
 
 const _ad = '【閒話區】今天有雙倍積分，留言即可領取';
 const _bonus = '【閒話區·加更】留言滿 500 則，加更一章';
@@ -217,6 +218,15 @@ void main() {
     expect(boxes.map((box) => box.value), [true, false, false]);
     expect(boxes[1].onChanged, isNull);
     expect(boxes[2].onChanged, isNotNull);
+    final vibrations = recordHaptics(tester);
+    final option = find.byType(Checkbox).first;
+    await tester.ensureVisible(option);
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Checkbox>(option).value, isFalse);
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+    expect(vibrations, List.filled(2, 'HapticFeedbackType.selectionClick'));
     expect(find.textContaining('可能誤刪正文'), findsOneWidget);
     expect(await tester.runAsync(getIt<ReplaceRuleDao>().getAll), isEmpty);
 
@@ -403,6 +413,8 @@ void main() {
       expect(find.text('所有書'), findsOneWidget);
       expect(find.text('儲存 2 條'), findsOneWidget);
       await tap('取消');
+      expect(find.text('放棄這次的修改？'), findsOneWidget);
+      await tap('放棄');
       expect(find.byType(AiReplaceRuleSheet), findsNothing);
       expect(saved, hasLength(1));
 

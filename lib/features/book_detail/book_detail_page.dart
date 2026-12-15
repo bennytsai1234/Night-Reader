@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/features/replace_rule/replace_rule_deadline.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
@@ -8,8 +9,8 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/features/reader/chapter/reader_content_transformer.dart';
 
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:provider/provider.dart';
@@ -36,6 +37,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
+import 'package:night_reader/shared/widgets/book/remove_from_shelf.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/shared/widgets/book/toc_search_dialog.dart';
@@ -668,9 +670,7 @@ class _BookDetailPageState extends State<BookDetailPage>
     BookChapter chapter,
   ) {
     if (chapter.isLocked) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(const SnackBar(content: UiText(lockedChapterNotice)));
+      AppNotice.of(context).show(lockedChapterNotice);
     } else if (widget.fromReader) {
       Navigator.of(context).pop(chapter.url);
     } else {
@@ -825,9 +825,7 @@ class _BookDetailPageState extends State<BookDetailPage>
       case _MenuAction.autoUpdate:
         final result = await provider.setCanUpdate(!provider.book.canUpdate);
         if (!context.mounted) return;
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: UiText(result.message)));
+        AppNotice.of(context).show(result.message);
       case _MenuAction.download:
         unawaited(_showDownloadSheet(context, provider));
       case _MenuAction.export:
@@ -864,24 +862,15 @@ class _BookDetailPageState extends State<BookDetailPage>
     BuildContext context,
     BookDetailProvider provider,
   ) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     // 加入或移出還在進行時，不再跳出反向操作的確認框。
     if (provider.isRunning(BookDetailAction.updateBookshelf)) return;
     if (provider.isInBookshelf) {
-      final confirmed = await showAppConfirm(
-        context: context,
-        title: '把《${provider.book.name}》移出書架？',
-        // 本地書在夜讀資料夾裡的那份原檔也會刪掉（BookStorageService）。
-        message: provider.book.isLocal ? '夜讀裡的這份原檔與封面一起刪除。' : '下載的正文與封面一起刪除。',
-        confirmLabel: '移出',
-        destructive: true,
-        irreversible: provider.book.isLocal,
-      );
+      final confirmed = await confirmRemoveFromShelf(context, [provider.book]);
       if (!confirmed || !context.mounted) return;
       final result = await provider.setInBookshelf(false);
       if (!context.mounted) return;
-      messenger.clearSnackBars();
-      messenger.showSnackBar(SnackBar(content: UiText(result.message)));
+      notices.show(result.message);
       if (result.success && context.mounted) {
         Navigator.of(context).pop();
       }
@@ -890,7 +879,7 @@ class _BookDetailPageState extends State<BookDetailPage>
 
     final result = await provider.setInBookshelf(true);
     if (!context.mounted) return;
-    messenger.showSnackBar(SnackBar(content: UiText(result.message)));
+    notices.show(result.message);
   }
 
   Future<void> _handleCheckUpdate(
@@ -899,8 +888,7 @@ class _BookDetailPageState extends State<BookDetailPage>
   ) async {
     final result = await provider.checkForUpdates();
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: UiText(result.message)));
+    AppNotice.of(context).show(result.message);
   }
 
   Future<void> _handleExport(
@@ -908,8 +896,7 @@ class _BookDetailPageState extends State<BookDetailPage>
     BookDetailProvider provider,
   ) async {
     if (provider.totalChapterCount == 0) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: UiText('沒有可匯出的章節')));
+      AppNotice.of(context).show('沒有可匯出的章節');
       return;
     }
     await provider.refreshCacheStatus();
@@ -934,8 +921,7 @@ class _BookDetailPageState extends State<BookDetailPage>
       if (decision == 'download') {
         final result = await provider.queueDownloadMissing();
         if (!context.mounted) return;
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: UiText(result.message)));
+        AppNotice.of(context).show(result.message);
         return;
       }
       fetchMissingRemote = decision == 'export';
@@ -971,20 +957,15 @@ class _BookDetailPageState extends State<BookDetailPage>
         },
       );
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: UiText(
-            [
-              '已建立匯出檔案',
-              for (final rule in disabled) replaceRuleDisabledNotice(rule),
-            ].join('\n'),
-          ),
-        ),
+      AppNotice.of(context).show(
+        [
+          '已建立匯出檔案',
+          for (final rule in disabled) replaceRuleDisabledNotice(rule),
+        ].join('\n'),
       );
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(failureMessage('匯出', e))));
+      AppNotice.of(context).show(failureMessage('匯出', e));
     } finally {
       if (mounted) _exportProgress.value = null;
       // 本地 EPUB 匯出前可能重轉、換了目錄與進度（匯出失敗也可能已經換
@@ -1052,16 +1033,14 @@ class _BookDetailPageState extends State<BookDetailPage>
     BuildContext context,
     BookDetailProvider provider,
   ) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     await provider.refreshCacheStatus();
     if (!context.mounted) return;
     final status = provider.cacheStatus;
     // 有聲書的音訊由使用者自己下載，清掉不會自動抓回來（ADR 0055）。
     final audio = provider.book.bookKind == BookSourceKind.audio;
     if (!status.hasContentCache) {
-      messenger.showSnackBar(
-        SnackBar(content: UiText(audio ? '這本書還沒有下載的音訊' : '這本書還沒有下載的正文')),
-      );
+      notices.show(audio ? '這本書還沒有下載的音訊' : '這本書還沒有下載的正文');
       return;
     }
     final size = formatMegabytes(status.contentBytes);
@@ -1079,7 +1058,7 @@ class _BookDetailPageState extends State<BookDetailPage>
     if (!confirmed || !context.mounted) return;
     final result = await provider.clearStoredContent();
     if (!context.mounted) return;
-    messenger.showSnackBar(SnackBar(content: UiText(result.message)));
+    notices.show(result.message);
   }
 
   Future<void> _queueDownload(
@@ -1088,8 +1067,7 @@ class _BookDetailPageState extends State<BookDetailPage>
   ) async {
     final result = await task;
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: UiText(result.message)));
+    AppNotice.of(context).show(result.message);
   }
 
   void _showDownloadRangeDialog(
@@ -1249,8 +1227,7 @@ class _BookDetailPageState extends State<BookDetailPage>
     if (!_scrollController.hasClients) return;
     final index = provider.displayIndexForChapter(provider.book.chapterIndex);
     if (index < 0) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: UiText('目前閱讀章節不在目錄中')));
+      AppNotice.of(context).show('目前閱讀章節不在目錄中');
       return;
     }
     if (!_chapterListController.isAttached) return;
@@ -1457,7 +1434,7 @@ class _BookDetailPageState extends State<BookDetailPage>
                 context: ctx,
                 title: result.message,
                 actions: const [
-                  AppAlertAction(label: '知道了', value: null, isDefault: true),
+                  AppAlertAction(label: '關閉', value: null, isDefault: true),
                 ],
               );
             }

@@ -342,6 +342,9 @@ class SourceImportService {
 /// 兩者擇一。
 typedef SourceTag = ({BookSourceKind? kind, String? group});
 
+/// 確認框上的數量與稍後刪除的上限來自同一批書源。
+typedef SourceTagDeletion = ({Set<SourceTag> tags, Set<String> urls});
+
 /// 整份書源清單現在被誰占著（`docs/state-machines.md`「書源管理」）。占著的
 /// 由自己收：第一次讀與重讀由最新一次讀清單收尾時收；匯入與批次作業做完收，
 /// 這時最新一次讀清單還沒讀完就換成重讀、交給它收。批次作業裡的重讀不碰階段。
@@ -1516,9 +1519,13 @@ class SourceManagerProvider with ChangeNotifier {
     ];
   }
 
-  /// 帶 [tags] 任一個標籤的書源有幾個。
-  int countSourcesWithTags(Set<SourceTag> tags) =>
-      _sources.where((source) => _hasAnyTag(source, tags)).length;
+  SourceTagDeletion previewTagDeletion(Set<SourceTag> tags) => (
+    tags: Set.unmodifiable(tags),
+    urls: {
+      for (final source in _sources)
+        if (_hasAnyTag(source, tags)) source.bookSourceUrl,
+    },
+  );
 
   bool _hasAnyTag(BookSource source, Set<SourceTag> tags) => tags.any(
     (tag) => tag.kind != null
@@ -1526,19 +1533,16 @@ class SourceManagerProvider with ChangeNotifier {
         : _hasGroup(source.bookSourceGroup, tag.group!),
   );
 
-  /// 刪掉帶 [tags] 任一個標籤的書源，回傳刪了幾個。
-  Future<int> deleteSourcesWithTags(Set<SourceTag> tags) async {
-    if (tags.isEmpty || !_beginBatchOperation()) return 0;
+  /// 確認期間新增的書源與已移除標籤的書源都留下。
+  Future<int> deleteSourcesWithTags(SourceTagDeletion confirmed) async {
+    if (confirmed.urls.isEmpty || !_beginBatchOperation()) return 0;
     try {
-      final urlsToDelete = [
-        for (final source in await _dao.getAllPart())
-          if (_hasAnyTag(source, tags)) source.bookSourceUrl,
-      ];
-      if (urlsToDelete.isNotEmpty) {
-        await _dao.deleteByUrls(urlsToDelete);
-        await loadSources();
-      }
-      return urlsToDelete.length;
+      final deleted = await _dao.deleteMatching(
+        confirmed.urls,
+        (source) => _hasAnyTag(source, confirmed.tags),
+      );
+      if (deleted.isNotEmpty) await loadSources();
+      return deleted.length;
     } finally {
       _endBatchOperation();
     }

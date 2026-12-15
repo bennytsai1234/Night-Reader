@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 import '../../theme/app_chrome.dart';
@@ -106,8 +107,10 @@ Future<T?> showContextPreviewMenu<T>({
   required Widget preview,
   required List<GlassMenuEntry<T>> entries,
   BorderRadius previewRadius = AppRadius.cardLg,
+  // 自訂排序時長按放開會接著開選單，拿起那一刻已經震過。
+  bool alreadyLifted = false,
 }) {
-  AppHaptics.lift();
+  if (!alreadyLifted) AppHaptics.lift();
   final origin = PopupOrigin.of(context);
   return Navigator.of(origin.context, rootNavigator: true).push<T>(
     _GlassMenuRoute<T>(
@@ -197,7 +200,8 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
     required PopupOrigin origin,
     this.preview,
     this.previewRadius = AppRadius.cardLg,
-  }) : _origin = origin,
+  }) : barrierLabel = UiLanguageText.convert(origin.context, '關閉選單'),
+       _origin = origin,
        capturedThemes = InheritedTheme.capture(
          from: origin.context,
          to: Navigator.of(origin.context, rootNavigator: true).context,
@@ -220,7 +224,7 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
   bool get barrierDismissible => true;
 
   @override
-  String? get barrierLabel => '關閉選單';
+  final String barrierLabel;
 
   @override
   Duration get transitionDuration => AppMotion.menu;
@@ -531,7 +535,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
               enabled: entry.enabled,
               checked: entry.checked,
               inMutuallyExclusiveGroup: entry.checked != null && !entry.toggle,
-              child: InkWell(
+              child: PressInk(
                 onTap: entry.enabled
                     ? () => Navigator.of(context).pop(entry.value)
                     : null,

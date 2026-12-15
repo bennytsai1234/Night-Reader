@@ -4,7 +4,9 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_generator.dart'
     show aiReplaceRuleTitle;
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -708,10 +710,9 @@ class _ReaderTextSelectionLayerState extends State<ReaderTextSelectionLayer>
     try {
       await widget.shareText(text);
     } catch (error, stackTrace) {
-      AppLog.e('分享選字失敗', error: error, stackTrace: stackTrace);
+      final message = failureMessage('分享選到的字', error, stackTrace);
       if (mounted) {
-        ScaffoldMessenger.maybeOf(context)
-            ?.showSnackBar(const SnackBar(content: UiText('無法分享選到的字')));
+        AppNotice.maybeOf(context)?.show(message);
       }
     }
   }

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -64,11 +65,17 @@ enum _ScopeMode { groups, source }
 
 class _SearchScopeSheetState extends State<SearchScopeSheet> {
   late _ScopeMode _mode;
-  final Set<String> _selectedGroups = {};
+  late final Set<String> _initialGroups = widget.currentScope.isSource
+      ? <String>{}
+      : widget.currentScope.displayNames.toSet();
+  late final Set<String> _selectedGroups = {..._initialGroups};
+  String? _initialSourceUrl;
   BookSource? _selectedSource;
   List<BookSource> _allSources = [];
   List<BookSource> _filteredSources = [];
   final TextEditingController _searchController = TextEditingController();
+  // 鍵盤升起後若整段改為可捲動，沿用原本的搜尋欄與焦點。
+  final _contentKey = GlobalKey();
   bool _sourcesLoading = true;
   Object? _sourcesLoadError;
 
@@ -78,9 +85,6 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
     _mode = widget.currentScope.isSource
         ? _ScopeMode.source
         : _ScopeMode.groups;
-    if (!widget.currentScope.isAll && !widget.currentScope.isSource) {
-      _selectedGroups.addAll(widget.currentScope.displayNames);
-    }
     _loadSources();
   }
 
@@ -109,6 +113,7 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
         _selectedSource = _allSources
             .where((s) => s.bookSourceUrl == url)
             .firstOrNull;
+        _initialSourceUrl = _selectedSource?.bookSourceUrl;
       }
     } catch (error) {
       if (!mounted) return;
@@ -141,58 +146,70 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
 
   @override
   Widget build(BuildContext context) {
-    return DraggableScrollableSheet(
-      initialChildSize: 0.75,
-      minChildSize: 0.5,
-      maxChildSize: 0.95,
-      expand: false,
-      builder: (context, scrollController) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SheetHeader(
-              title: '搜尋範圍',
-              leading: PlainTextAction(
-                label: '全部書源',
-                onPressed: () {
-                  widget.onScopeChanged(SearchScope());
-                  Navigator.pop(context);
-                },
+    return AppBottomSheet(
+      title: '搜尋範圍',
+      maxHeightFactor: 0.75,
+      dirty:
+          !setEquals(_selectedGroups, _initialGroups) ||
+          _selectedSource?.bookSourceUrl != _initialSourceUrl,
+      leading: GlassTextButton(
+        label: '全部書源',
+        onPressed: () {
+          widget.onScopeChanged(SearchScope());
+          Navigator.pop(context);
+        },
+      ),
+      trailing: GlassTextButton(
+        label: '確定',
+        emphasized: true,
+        onPressed: _onConfirm,
+      ),
+      scrollableContent: LayoutBuilder(
+        builder: (context, constraints) {
+          final content = Column(
+            key: _contentKey,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(
+                  left: AppGrouped.margin,
+                  right: AppGrouped.margin,
+                  bottom: AppGlass.headerGap,
+                ),
+                child: GlassSegmented<_ScopeMode>(
+                  segments: const [
+                    GlassSegment(_ScopeMode.groups, '分組'),
+                    GlassSegment(_ScopeMode.source, '書源'),
+                  ],
+                  selected: _mode,
+                  onChanged: (mode) => setState(() => _mode = mode),
+                ),
               ),
-              trailing: PlainTextAction(
-                label: '確定',
-                emphasized: true,
-                onPressed: _onConfirm,
+              Expanded(
+                child: KeyedSubtree(
+                  key: ValueKey(_mode),
+                  child: _mode == _ScopeMode.groups
+                      ? _buildGroupTab()
+                      : _buildSourceTab(),
+                ),
               ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppGrouped.margin,
-                AppSpacing.xs,
-                AppGrouped.margin,
-                AppSpacing.sm,
-              ),
-              child: GlassSegmented<_ScopeMode>(
-                segments: const [
-                  GlassSegment(_ScopeMode.groups, '分組'),
-                  GlassSegment(_ScopeMode.source, '書源'),
-                ],
-                selected: _mode,
-                onChanged: (mode) => setState(() => _mode = mode),
-              ),
-            ),
-            // 兩種清單共用面板的捲動控制器，不做交叉淡入，避免同時掛上兩個清單。
-            Expanded(
-              child: KeyedSubtree(
-                key: ValueKey(_mode),
-                child: _mode == _ScopeMode.groups
-                    ? _buildGroupTab(scrollController)
-                    : _buildSourceTab(scrollController),
-              ),
-            ),
-          ],
-        );
-      },
+            ],
+          );
+          const tabs = GlassSegmented.trackHeight + AppGlass.headerGap;
+          const search = SearchField.height + AppGlass.headerGap;
+          final minHeight =
+              tabs +
+              (_mode == _ScopeMode.source ? search : 0) +
+              AppGrouped.rowTallMinHeight +
+              AppGrouped.sectionGap;
+          if (constraints.maxHeight >= minHeight) return content;
+          return SingleChildScrollView(
+            primary: false,
+            child: SizedBox(height: minHeight, child: content),
+          );
+        },
+      ),
+      children: const [],
     );
   }
 
@@ -207,11 +224,9 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
     );
   }
 
-  EdgeInsets _listPadding() => EdgeInsets.only(
-    bottom: MediaQuery.paddingOf(context).bottom + AppGrouped.sectionGap,
-  );
+  static const _listPadding = EdgeInsets.only(bottom: AppGrouped.sectionGap);
 
-  Widget _buildGroupTab(ScrollController scrollController) {
+  Widget _buildGroupTab() {
     if (widget.groups.isEmpty) {
       return _emptyHint('沒有分組');
     }
@@ -219,8 +234,7 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
     final primary = Theme.of(context).colorScheme.primary;
     final count = widget.groups.length;
     return ListView.builder(
-      controller: scrollController,
-      padding: _listPadding(),
+      padding: _listPadding,
       itemCount: count,
       itemBuilder: (context, index) {
         final group = widget.groups[index];
@@ -257,7 +271,7 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
     );
   }
 
-  Widget _buildSourceTab(ScrollController scrollController) {
+  Widget _buildSourceTab() {
     if (_sourcesLoadError != null && !_sourcesLoading) {
       return Center(
         child: Column(
@@ -280,11 +294,10 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppGrouped.margin,
-            AppSpacing.xs,
-            AppGrouped.margin,
-            AppSpacing.xs,
+          padding: const EdgeInsets.only(
+            left: AppGrouped.margin,
+            right: AppGrouped.margin,
+            bottom: AppGlass.headerGap,
           ),
           child: SearchField(
             controller: _searchController,
@@ -299,22 +312,21 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
             loading: _sourcesLoading,
             backdrop: AppChrome.of(context).groupedBackground,
             skeleton: const _SourceListSkeleton(),
-            builder: (context) => _buildSourceList(scrollController),
+            builder: (context) => _buildSourceList(),
           ),
         ),
       ],
     );
   }
 
-  Widget _buildSourceList(ScrollController scrollController) {
+  Widget _buildSourceList() {
     final count = _filteredSources.length;
     if (count == 0) {
       return _emptyHint(_allSources.isEmpty ? '目前沒有可搜尋的書源' : '找不到符合條件的書源');
     }
     return ListView.builder(
-      controller: scrollController,
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      padding: _listPadding(),
+      padding: _listPadding,
       itemCount: count,
       itemBuilder: (context, index) {
         final source = _filteredSources[index];

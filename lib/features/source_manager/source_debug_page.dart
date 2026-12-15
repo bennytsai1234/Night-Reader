@@ -1,5 +1,6 @@
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -55,13 +56,10 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
       final writeClipboard = widget.writeClipboard ?? Clipboard.setData;
       await writeClipboard(ClipboardData(text: fullLog));
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: UiText('已複製完整日誌至剪貼簿')));
+      AppNotice.of(context).show('已複製完整日誌');
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: UiText(failureMessage('複製日誌', error))));
+      AppNotice.of(context).show(failureMessage('複製日誌', error));
     }
   }
 

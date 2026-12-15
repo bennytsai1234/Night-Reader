@@ -28,6 +28,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -36,6 +37,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/glass_motion.dart';
+import '../../support/haptics.dart';
 import '../../support/tap_reach.dart';
 
 class _OwnPathProvider extends PathProviderPlatform {
@@ -251,10 +253,10 @@ void main() {
     await tester.pumpAndSettle();
     bool enabled(String label) =>
         tester
-            .widget<InkWell>(
+            .widget<PressInk>(
               find.ancestor(
                 of: find.text(label),
-                matching: find.byType(InkWell),
+                matching: find.byType(PressInk),
               ),
             )
             .onTap !=
@@ -287,6 +289,51 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('停用選中'), findsOneWidget);
     expect(find.text('停用發現'), findsOneWidget);
+  });
+
+  testWidgets('長按預覽、選取與反選各震一次', (tester) async {
+    await pumpPage(tester);
+    await tester.pumpAndSettle();
+    final vibrations = recordHaptics(tester);
+    await tester.longPress(find.text('書源0'));
+    await tester.pumpAndSettle();
+    expect(vibrations, ['HapticFeedbackType.mediumImpact']);
+    vibrations.clear();
+    for (final label in ['選取', '書源2', '反選', '全選', '全不選']) {
+      await tester.tap(find.text(label).first);
+      await tester.pumpAndSettle();
+      expect(vibrations, ['HapticFeedbackType.selectionClick'], reason: label);
+      vibrations.clear();
+    }
+  });
+
+  testWidgets('拖曳書源時拿起與放下各震一次，放下後清單和儲存的順序一致', (tester) async {
+    await pumpPage(tester);
+    await tester.tap(find.text('全選'));
+    await tester.pumpAndSettle();
+    final vibrations = recordHaptics(tester);
+    final handles = find.byIcon(Icons.drag_handle_rounded);
+    final offset =
+        tester.getCenter(handles.at(1)) - tester.getCenter(handles.first);
+    await tester.timedDrag(
+      handles.first,
+      offset + const Offset(0, 20),
+      const Duration(milliseconds: 650),
+    );
+    await tester.pumpAndSettle();
+    await settleQueries(tester);
+    await tester.pumpAndSettle();
+    final saved = (await tester.runAsync(gatedDao.getAllPart))!
+      ..sort((a, b) => a.customOrder.compareTo(b.customOrder));
+    expect(saved.map((s) => s.bookSourceName), ['書源1', '書源0', '書源2']);
+    expect(
+      tester.getTopLeft(find.text('書源0')).dy,
+      greaterThan(tester.getTopLeft(find.text('書源1')).dy),
+    );
+    expect(vibrations, [
+      'HapticFeedbackType.mediumImpact',
+      'HapticFeedbackType.lightImpact',
+    ]);
   });
 
   testWidgets('rows stay laid out in selection mode', (tester) async {

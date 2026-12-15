@@ -47,10 +47,37 @@ class BookStorageService {
   final BookCoverStorageService _coverStorage;
 
   Future<void> discardBook(Book book) async {
-    await _retireDownload(book.bookUrl);
-    await _contentDao?.deleteByBook(book.origin, book.bookUrl);
-    await _chapterDao.deleteByBook(book.bookUrl);
-    await _bookDao.deleteByUrl(book.bookUrl);
+    final url = book.bookUrl;
+    final revision = await _bookDao.revisionOf(url);
+    // 下載收尾可能還要寫資料庫，先在交易外等。等到刪書提交才放行新任務。
+    final lease = await _downloadService?.quiesceForSourceSwitch(book);
+    try {
+      final removed = await _bookDao.writeIfCurrent(revision, () async {
+        final stored = await _bookDao.getByUrl(url);
+        if (stored != null &&
+            (stored.origin != book.origin ||
+                stored.isInBookshelf && !book.isInBookshelf)) {
+          return false;
+        }
+        if (lease != null) {
+          await lease.retireInTransaction(_bookDao.appDatabase);
+        } else {
+          await _downloadDao?.deleteByUrl(url);
+        }
+        await _contentDao?.deleteByBook(book.origin, url);
+        await _chapterDao.deleteByBook(url);
+        await _bookDao.deleteByUrl(url);
+        return true;
+      });
+      if (removed != true) {
+        lease?.rolledBack();
+        return;
+      }
+      lease?.committed();
+    } catch (_) {
+      lease?.rolledBack();
+      rethrow;
+    }
     await _discardFiles(book);
   }
 

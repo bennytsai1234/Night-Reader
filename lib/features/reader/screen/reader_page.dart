@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
@@ -47,6 +46,7 @@ import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
 import 'package:night_reader/features/reader/screen/reader_window_settings.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/theme_reveal_scope.dart';
@@ -191,10 +191,8 @@ class _ReaderPageState extends State<ReaderPage>
   /// 內容設定，不必為此整頁重建。
   ReaderStylePreferences? _layoutStyle;
   Size? _lastViewportSize;
-  String? _visibleNoticeMessage;
-
-  /// 畫面上那則提示；收起時只清自己的（被下一則換掉的不清）。
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _visibleNotice;
+  NoticeHandle? _visibleNotice;
+  final _undo = <ReaderUndoKind, UndoNotice>{};
   bool _rebuildQueued = false;
 
   /// 正在拆閱讀頁：runtime 拆掉時還會通知一次，那時不要再更新畫面或排重建。
@@ -235,17 +233,24 @@ class _ReaderPageState extends State<ReaderPage>
     _inUse = BooksInUse.hold(widget.book.bookUrl);
     _host = ReaderControllerHost(
       book: widget.book,
+      inUse: _inUse,
       initialChapters: widget.initialChapters,
       openTarget: widget.openTarget,
       entrance: _entrance.future,
+      chapterPanelShown: _chapterPanel.shown,
       onChanged: _handleControllerChanged,
       isMounted: () => mounted,
       openLocation: (runtime) => _progressSync.openLocation(runtime),
     );
     _info = ValueNotifier<ReaderInfoSnapshot>(_infoSnapshot());
-    _coordinator = ReaderPageCoordinator(host: _host, showNotice: _showNotice)
-      ..openChapters = _openChapters
-      ..toggleDayNight = _toggleDayNight;
+    _coordinator =
+        ReaderPageCoordinator(
+            host: _host,
+            showNotice: _showNotice,
+            showUndo: _showUndo,
+          )
+          ..openChapters = _openChapters
+          ..toggleDayNight = _toggleDayNight;
     _settingsSaveFailures = _host.settings.saveFailures.listen(_showNotice);
     _hostNotices = _host.notices.listen(_showNotice);
     _progressSync = ReaderProgressSync(
@@ -320,10 +325,12 @@ class _ReaderPageState extends State<ReaderPage>
 
   @override
   void dispose() {
+    _syncHintNotice?.close();
+    _visibleNotice?.close();
+    _remedy.dispose();
     _disposing = true;
     _drawerOpen.dispose();
     _menusReady.dispose();
-    _chapterPanel.dispose();
     _skeletonBreath.dispose();
     unawaited(_settingsSaveFailures?.cancel());
     unawaited(_hostNotices?.cancel());
@@ -339,6 +346,7 @@ class _ReaderPageState extends State<ReaderPage>
     // 在 runtime 釋放前：存好最後的位置再上傳。
     _progressSync.dispose();
     _host.dispose();
+    _chapterPanel.dispose();
     _skeletonFadeIn.dispose();
     _inUse.release();
     super.dispose();
@@ -347,12 +355,7 @@ class _ReaderPageState extends State<ReaderPage>
   /// 問要不要跳到另一台的進度時，畫面停在的位置；一翻頁、捲動就收起提示。
   ReaderLocation? _syncHintAt;
 
-  /// 還要問的那一則：提示的字與「跳過去」的動作。被別的提示蓋掉後，位置
-  /// 還沒動（[_syncHintAt]）就在那則收起時補回來。
-  ({String message, Future<void> Function() jump})? _syncHint;
-
-  /// 畫面上（或剛被蓋掉的）問要不要跳的那則提示；它自己收起就不再問。
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _syncHintNotice;
+  NoticeHandle? _syncHintNotice;
 
   static const String _syncHintFallback = '另一台讀到較新的地方';
 
@@ -361,31 +364,18 @@ class _ReaderPageState extends State<ReaderPage>
     if (!mounted || runtime == null) return;
     final title = chapterTitle?.trim() ?? '';
     _syncHintAt = runtime.state.visibleLocation;
-    _syncHint = (
-      message: title.isEmpty ? _syncHintFallback : '另一台讀到：$title',
-      jump: jump,
+    _syncHintNotice?.close();
+    _syncHintNotice = AppNotice.maybeOf(context)?.syncHint(
+      title.isEmpty ? _syncHintFallback : '另一台讀到：$title',
+      action: (label: context.ui('跳過去'), onPressed: () => unawaited(jump())),
+      resume: true,
     );
-    _showSyncHintNotice();
-  }
-
-  void _showSyncHintNotice() {
-    final hint = _syncHint;
-    if (hint == null) return;
-    _showNotice(
-      hint.message,
-      action: (label: '跳過去', onPressed: () => unawaited(hint.jump())),
-      duration: const Duration(seconds: 6),
-    );
-    _syncHintNotice = _visibleNotice;
   }
 
   void _dismissSyncHint() {
-    final message = _syncHint?.message;
     _syncHintAt = null;
-    _syncHint = null;
+    _syncHintNotice?.close();
     _syncHintNotice = null;
-    if (message == null || _visibleNoticeMessage != message) return;
-    ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
   }
 
   void _dismissSyncHintOnMenu() {
@@ -687,7 +677,10 @@ class _ReaderPageState extends State<ReaderPage>
             ? _ReaderBrightnessBar(settings: settings)
             : null,
         onMenuHidden: _menuPages.menusHidden,
-        onChapterPanelChanged: (open) => _drawerOpen.value = open,
+        onChapterPanelChanged: (open) {
+          _drawerOpen.value = open;
+          if (open) menu.dismissControls();
+        },
         onChapterPanelClosed: _handleDrawerClosed,
       ),
     );
@@ -954,12 +947,11 @@ class _ReaderPageState extends State<ReaderPage>
   void _deleteBookmark(Bookmark bookmark) {
     final bookmarks = _host.bookmarks;
     unawaited(bookmarks.remove(bookmark));
-    _showNotice(
+    _showUndo(
+      ReaderUndoKind.deleteBookmark,
       '已刪除書籤',
-      action: (
-        label: '復原',
-        onPressed: () => unawaited(bookmarks.restore(bookmark)),
-      ),
+      (count) => '已刪除 $count 個書籤',
+      () => bookmarks.restore(bookmark),
     );
   }
 
@@ -968,49 +960,41 @@ class _ReaderPageState extends State<ReaderPage>
     _drawerClosed = null;
   }
 
-  void _showNotice(
-    String message, {
-    ReaderNoticeAction? action,
-    Duration duration = const Duration(milliseconds: 4000),
-  }) {
+  void _showUndo(
+    ReaderUndoKind kind,
+    String message,
+    String Function(int) plural,
+    Future<void> Function() undo,
+  ) {
     if (!mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    // 同樣的字還在畫面上就不再跳（同一個錯一直重複時）；帶按鈕的提示（例如
-    // 「復原」）每一則綁著不同的資料，照樣換上這一則。
-    if (action == null && _visibleNoticeMessage == message) return;
-    _visibleNoticeMessage = message;
-    messenger.hideCurrentSnackBar();
-    final controller = messenger.showSnackBar(
-      SnackBar(
-        content: UiText(message),
-        action: action == null
-            ? null
-            : SnackBarAction(
-                label: context.ui(action.label),
-                onPressed: action.onPressed,
-              ),
-        // 帶按鈕的提示預設不會自己收起，會一直蓋在正文上。
-        persist: false,
-        duration: duration,
-      ),
-    );
-    _visibleNotice = controller;
-    unawaited(
-      controller.closed.then<void>((_) {
-        if (!identical(_visibleNotice, controller)) return;
-        _visibleNotice = null;
-        _visibleNoticeMessage = null;
-        if (identical(controller, _syncHintNotice)) {
-          // 問要不要跳的那則自己收起（6 秒到了、按了「跳過去」）：不再問。
-          _syncHint = null;
-          _syncHintAt = null;
-          _syncHintNotice = null;
-        } else if (mounted && _syncHintAt != null) {
-          // 蓋掉它的這則收起了、讀者還沒動：補回問要不要跳的那則。
-          _showSyncHintNotice();
-        }
-      }),
+    _undo
+        .putIfAbsent(kind, UndoNotice.new)
+        .show(
+          context,
+          message: (count) => count == 1 ? message : plural(count),
+          undo: undo,
+        );
+  }
+
+  void _showNotice(String message, {NoticeAction? action}) {
+    if (!mounted) return;
+    final current = _visibleNotice;
+    if (action == null &&
+        current != null &&
+        current.visible &&
+        current.message == message) {
+      return;
+    }
+    _visibleNotice = AppNotice.maybeOf(context)?.show(
+      message,
+      action: action == null
+          ? null
+          : (
+              label: context.ui(action.label),
+              onPressed: () {
+                if (mounted) action.onPressed();
+              },
+            ),
     );
   }
 

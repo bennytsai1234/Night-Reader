@@ -2,8 +2,10 @@ import 'dart:async';
 
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/storage/import_text_file.dart';
-import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/theme/app_haptics.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/platform/app_file_selection_service.dart';
@@ -32,7 +34,6 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
-import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
@@ -187,9 +188,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   void _sayMerged() {
     if (!mounted) return;
     final count = context.read<SourceManagerProvider>().lastMergedDuplicates;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText('已合併 $count 個同網站重複的書源')));
+    AppNotice.of(context).show('已合併 $count 個同網站重複的書源');
   }
 
   @override
@@ -205,6 +204,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   void _enterEditMode(SourceManagerProvider p, {String? selectUrl}) {
     setState(() => _editMode = true);
     if (selectUrl != null && !p.selectedUrls.contains(selectUrl)) {
+      AppHaptics.select();
       p.toggleSelect(selectUrl);
     }
   }
@@ -283,11 +283,11 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
           externallyBusy: _isImporting,
           onEnable: () => _runAction(
             () => provider.batchSetEnabled(true),
-            errorPrefix: '啟用書源失敗',
+            actionName: '啟用書源',
           ),
           onDisable: () => _runAction(
             () => provider.batchSetEnabled(false),
-            errorPrefix: '停用書源失敗',
+            actionName: '停用書源',
           ),
           onAddGroup: () =>
               _showSelectionGroupDialog(context, provider, remove: false),
@@ -295,37 +295,35 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
               _showSelectionGroupDialog(context, provider, remove: true),
           onEnableExplore: () => _runAction(
             () => provider.batchSetEnabledExplore(true),
-            errorPrefix: '啟用發現失敗',
+            actionName: '啟用發現',
           ),
           onDisableExplore: () => _runAction(
             () => provider.batchSetEnabledExplore(false),
-            errorPrefix: '停用發現失敗',
+            actionName: '停用發現',
           ),
-          onSelectInterval: provider.checkSelectedInterval,
+          onSelectInterval: () {
+            final before = provider.selectedSourceCount;
+            provider.checkSelectedInterval();
+            if (provider.selectedSourceCount != before) AppHaptics.select();
+          },
           onMoveToTop: () =>
-              _runAction(provider.moveSelectedToTop, errorPrefix: '移動書源失敗'),
+              _runAction(provider.moveSelectedToTop, actionName: '移動書源'),
           onMoveToBottom: () =>
-              _runAction(provider.moveSelectedToBottom, errorPrefix: '移動書源失敗'),
+              _runAction(provider.moveSelectedToBottom, actionName: '移動書源'),
           onExport: () => _runAction(() async {
-            final messenger = ScaffoldMessenger.of(context);
+            final notices = AppNotice.of(context);
             final copiedToClipboard = await provider.exportSelected();
             if (!mounted) return;
-            messenger.showSnackBar(
-              SnackBar(
-                content: UiText(
-                  copiedToClipboard ? '已複製至剪貼簿' : '書源過多，已改用分享方式匯出',
-                ),
-              ),
-            );
-          }, errorPrefix: '匯出書源失敗'),
+            notices.show(copiedToClipboard ? '已複製書源' : '書源過多，已改用分享方式匯出');
+          }, actionName: '匯出書源'),
           onShare: () =>
-              _runAction(provider.shareSelectedSources, errorPrefix: '分享書源失敗'),
+              _runAction(provider.shareSelectedSources, actionName: '分享書源'),
           onCheckSource: () {
             SourceManagerDialogs.showCheckConfigDialog(context, provider);
           },
           onAiRepair: () => _runAction(
             () => _aiRepair(provider, provider.selectedUrls.toList()),
-            errorPrefix: 'AI 修復失敗',
+            actionName: 'AI 修復',
           ),
           onClearCheckMarks: () => SourceManagerDialogs.clearCheckMarks(
             context,
@@ -460,7 +458,10 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         leading: GlassTextButton(
           label: shape.allSelected ? '全不選' : '全選',
           onPressed: shape.hasVisibleSources && !busy
-              ? provider.selectAll
+              ? () {
+                  AppHaptics.select();
+                  provider.selectAll();
+                }
               : null,
         ),
         actions: [
@@ -504,7 +505,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
               provider.abnormalSourceUrls,
               title: '修復異常書源',
             ),
-            errorPrefix: '修復異常書源失敗',
+            actionName: '修復異常書源',
           ),
           onAiRepairSettings: () => nav.push(
             MaterialPageRoute<void>(
@@ -820,9 +821,11 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
                     sliver: canReorder
                         ? SliverReorderableList(
                             itemCount: list.length,
+                            onReorderStart: (_) => AppHaptics.lift(),
+                            onReorderEnd: (_) => AppHaptics.snap(),
                             onReorderItem: (oldIndex, newIndex) => _runAction(
                               () => p.reorderSource(oldIndex, newIndex),
-                              errorPrefix: '調整書源排序失敗',
+                              actionName: '調整書源排序',
                             ),
                             proxyDecorator: (child, _, _) => DecoratedBox(
                               decoration: BoxDecoration(
@@ -834,7 +837,11 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
                                   ),
                                 ],
                               ),
-                              child: child,
+                              // 拖曳中的列在 Overlay 裡，沿用這一頁的書源狀態。
+                              child: ChangeNotifierProvider.value(
+                                value: p,
+                                child: child,
+                              ),
                             ),
                             itemBuilder: (ctx, i) => itemAt(i),
                           )
@@ -904,7 +911,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
                     ? null
                     : (_) => _runAction(
                         () => p.toggleEnabled(source),
-                        errorPrefix: '更新書源狀態失敗',
+                        actionName: '更新書源狀態',
                       ),
               ),
       ),
@@ -992,13 +999,14 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
             sourceName: s.bookSourceName,
             value: s.enabled,
             onChanged: (_) =>
-                _runAction(() => p.toggleEnabled(s), errorPrefix: '更新書源狀態失敗'),
+                _runAction(() => p.toggleEnabled(s), actionName: '更新書源狀態'),
           ),
         ),
       ),
       onTap: () async {
         if (locked()) return;
         if (_isEditing(p)) {
+          AppHaptics.select();
           p.toggleSelect(s.bookSourceUrl);
           return;
         }
@@ -1014,7 +1022,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       },
       onMoveToTop: () {
         if (locked()) return;
-        _runAction(() => p.moveToTop(s.bookSourceUrl), errorPrefix: '移動書源失敗');
+        _runAction(() => p.moveToTop(s.bookSourceUrl), actionName: '移動書源');
       },
       onDelete: () {
         if (locked()) return;
@@ -1132,24 +1140,21 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       case 'ai_repair':
         await _runAction(
           () => _aiRepair(p, [s.bookSourceUrl]),
-          errorPrefix: 'AI 修復失敗',
+          actionName: 'AI 修復',
         );
       case 'ai_restore':
         await _confirmAiRestore(p, s);
       case 'explore':
-        await _runAction(
-          () => p.toggleEnabledExplore(s),
-          errorPrefix: '更新發現狀態失敗',
-        );
+        await _runAction(() => p.toggleEnabledExplore(s), actionName: '更新發現狀態');
       case 'top':
         await _runAction(
           () => p.moveToTop(s.bookSourceUrl),
-          errorPrefix: '移動書源失敗',
+          actionName: '移動書源',
         );
       case 'bottom':
         await _runAction(
           () => p.moveToBottom(s.bookSourceUrl),
-          errorPrefix: '移動書源失敗',
+          actionName: '移動書源',
         );
       case 'select':
         _enterEditMode(p, selectUrl: s.bookSourceUrl);
@@ -1196,7 +1201,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     await _runAction(() async {
       await restoreAiRepair(s.bookSourceUrl);
       await p.loadSources();
-    }, errorPrefix: '還原書源失敗');
+    }, actionName: '還原書源');
   }
 
   Future<void> _confirmDeleteSource(
@@ -1211,7 +1216,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       irreversible: true,
     );
     if (!confirmed || !mounted) return;
-    await _runAction(() => p.deleteSource(s), errorPrefix: '刪除書源失敗');
+    await _runAction(() => p.deleteSource(s), actionName: '刪除書源');
   }
 
   Future<void> _confirmDeleteSelected(
@@ -1220,7 +1225,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   ) async {
     final count = p.selectedUrls.length;
     if (count == 0) return;
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     final confirmed = await showAppConfirm(
       context: context,
       title: '刪除 $count 個書源？',
@@ -1232,12 +1237,10 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     try {
       await p.deleteSelected();
       if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: UiText('已刪除 $count 個書源')));
+      notices.show('已刪除 $count 個書源');
     } catch (error) {
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('刪除書源', error))),
-      );
+      notices.show(failureMessage('刪除書源', error));
     }
   }
 
@@ -1280,17 +1283,15 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
                 }
               } catch (error) {
                 if (pageContext.mounted) {
-                  ScaffoldMessenger.of(pageContext).showSnackBar(
-                    SnackBar(
-                      content: UiText(failureMessage('$action分組', error)),
-                    ),
-                  );
+                  AppNotice.of(pageContext)
+                      .show(failureMessage('$action分組', error));
                 }
               }
             }
 
             return AppBottomSheet(
               title: '$action分組',
+              dirty: ctrl.text.isNotEmpty,
               trailing: GlassTextButton(
                 label: action,
                 emphasized: true,
@@ -1341,7 +1342,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
 
   Future<void> _importWithPreview(BuildContext context, String jsonStr) async {
     final p = context.read<SourceManagerProvider>();
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     try {
       await importSourcesWithPreview(
         context,
@@ -1350,9 +1351,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       );
     } catch (e) {
       if (context.mounted) {
-        messenger.showSnackBar(
-          SnackBar(content: UiText(failureMessage('匯入', e))),
-        );
+        notices.show(failureMessage('匯入', e));
       }
     }
   }
@@ -1385,7 +1384,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
             } else if (pageContext.mounted) {
               await _importWithPreview(pageContext, input);
             }
-          }, errorPrefix: isUrl ? '網路匯入失敗' : '文本匯入失敗');
+          }, actionName: isUrl ? '網路匯入' : '文本匯入');
         },
         content: AlertTextField(
           controller: fields.single,
@@ -1413,7 +1412,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       if (path == null) return;
       final content = await readImportTextFile(path);
       if (context.mounted) await _importWithPreview(context, content);
-    }, errorPrefix: '讀取匯入檔案失敗');
+    }, actionName: '讀取匯入檔案');
   }
 
   Future<void> _importFromClipboard(BuildContext context) async {
@@ -1422,28 +1421,25 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       final text = data?.text;
       if (!context.mounted) return;
       if (text == null || text.trim().isEmpty) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: UiText('剪貼簿沒有可匯入的內容')));
+        AppNotice.of(context).show('剪貼簿沒有可匯入的內容');
         return;
       }
       await _importWithPreview(context, text);
-    }, errorPrefix: '讀取剪貼簿失敗');
+    }, actionName: '讀取剪貼簿');
   }
 
   Future<void> _runImportFlow(
     Future<void> Function() operation, {
-    required String errorPrefix,
+    required String actionName,
   }) async {
     if (_isImporting) return;
     setState(() => _isImporting = true);
     try {
       await operation();
     } catch (error, stackTrace) {
-      AppLog.e('$errorPrefix: $error', error: error, stackTrace: stackTrace);
+      final message = failureMessage(actionName, error, stackTrace);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: UiText('$errorPrefix：${userErrorReason(error)}')),
-        );
+        AppNotice.of(context).show(message);
       }
     } finally {
       if (mounted) setState(() => _isImporting = false);
@@ -1491,16 +1487,14 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
 
   Future<void> _runAction(
     Future<void> Function() operation, {
-    required String errorPrefix,
+    required String actionName,
   }) async {
     try {
       await operation();
     } catch (error, stackTrace) {
-      AppLog.e('$errorPrefix: $error', error: error, stackTrace: stackTrace);
+      final message = failureMessage(actionName, error, stackTrace);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: UiText('$errorPrefix：${userErrorReason(error)}')),
-      );
+      AppNotice.of(context).show(message);
     }
   }
 }

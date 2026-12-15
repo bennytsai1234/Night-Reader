@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:night_reader/shared/shelf_look.dart';
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/shelf_look.dart';
 import 'package:night_reader/core/storage/import_text_file.dart';
 import 'package:night_reader/core/comic/comic_folder_picker.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
@@ -11,8 +11,9 @@ import 'package:path/path.dart' as p;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/theme/app_haptics.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -38,6 +39,7 @@ import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/app_route_observer.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
+import 'package:night_reader/shared/widgets/book/remove_from_shelf.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
@@ -48,7 +50,6 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 import 'package:night_reader/core/platform/app_file_selection_service.dart';
-import 'package:night_reader/shared/theme/app_haptics.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
@@ -925,11 +926,11 @@ class _BookshelfPageState extends State<BookshelfPage>
                   : null,
             ),
             BookshelfToolbarAction(
-              label: '刪除',
+              label: '移出書架',
               icon: Icons.delete_outline,
               destructive: true,
               onPressed: enabled
-                  ? () => _showDeleteConfirm(context, provider)
+                  ? () => _confirmRemoveSelected(context, provider)
                   : null,
             ),
           ],
@@ -944,14 +945,10 @@ class _BookshelfPageState extends State<BookshelfPage>
     List<String> paths, {
     List<String> rejected = const [],
   }) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     if (paths.isEmpty) {
       // 選到的檔都被副檔名篩掉：什麼都沒匯入，還是要告訴讀者少了哪幾本。
-      messenger.showSnackBar(
-        SnackBar(
-          content: UiText(localBookImportMessage(added: 0, failed: rejected)),
-        ),
-      );
+      notices.show(localBookImportMessage(added: 0, failed: rejected));
       return;
     }
     final progress = ValueNotifier<({String label, double? value})>((
@@ -996,7 +993,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       await dialog.closed;
       progress.dispose();
     }
-    messenger.showSnackBar(SnackBar(content: UiText(message)));
+    notices.show(message);
   }
 
   /// 問一個網址的提示框：框裡沒有字時送出鈕灰著、鍵盤完成鍵不送出。傳回
@@ -1069,12 +1066,10 @@ class _BookshelfPageState extends State<BookshelfPage>
       final message = await importBookshelfFile(context, file);
       await provider.loadBooks();
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(message)));
+      AppNotice.of(context).show(message);
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(failureMessage('書架網址匯入', e))));
+      AppNotice.of(context).show(failureMessage('書架網址匯入', e));
     }
   }
 
@@ -1090,12 +1085,10 @@ class _BookshelfPageState extends State<BookshelfPage>
       final message = await importBookshelfFile(context, file);
       if (!context.mounted) return;
       unawaited(context.read<BookshelfProvider>().loadBooks());
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(message)));
+      AppNotice.of(context).show(message);
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(failureMessage('匯入', e))));
+      AppNotice.of(context).show(failureMessage('匯入', e));
     }
   }
 
@@ -1106,12 +1099,10 @@ class _BookshelfPageState extends State<BookshelfPage>
     try {
       await BookshelfExchangeService().shareBookshelf(books: provider.books);
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: UiText('書架已匯出')));
+      AppNotice.of(context).show('書架已匯出');
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(failureMessage('匯出', e))));
+      AppNotice.of(context).show(failureMessage('匯出', e));
     }
   }
 
@@ -1132,25 +1123,22 @@ class _BookshelfPageState extends State<BookshelfPage>
       );
       final failed = results.where((result) => result.failed).length;
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: UiText('檢查完成：$updated 本有更新、$chapters 個新章節、$failed 本失敗'),
-        ),
-      );
+      AppNotice.of(context)
+          .show('檢查完成：$updated 本有更新、$chapters 個新章節、$failed 本失敗');
       _exitEditMode();
     } catch (e) {
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(failureMessage('批次檢查更新', e))));
+      AppNotice.of(context).show(failureMessage('批次檢查更新', e));
     }
   }
 
   Future<T?> _runBatchAction<T>(
     _BookshelfBatchAction action,
-    Future<T> Function(Set<String> urls) operation,
-  ) async {
+    Future<T> Function(Set<String> urls) operation, {
+    Set<String>? confirmedUrls,
+  }) async {
     if (_batchAction != null || _selectedUrls.isEmpty) return null;
-    final selectedUrls = Set<String>.from(_selectedUrls);
+    final selectedUrls = confirmedUrls ?? Set<String>.from(_selectedUrls);
     setState(() => _batchAction = action);
     try {
       return await operation(selectedUrls);
@@ -1167,7 +1155,7 @@ class _BookshelfPageState extends State<BookshelfPage>
         provider.updatingCount > 0
             ? '正在檢查更新（剩 ${provider.updatingCount} 本）'
             : '正在整理更新結果…',
-      _BookshelfBatchAction.delete => '正在刪除…',
+      _BookshelfBatchAction.delete => '正在移出…',
       null => '已選擇 ${_selectedUrls.length} 本',
     };
   }
@@ -1194,10 +1182,7 @@ class _BookshelfPageState extends State<BookshelfPage>
           _pickedBook = books[index];
           AppHaptics.lift();
         },
-        onReorderEnd: (_) {
-          AppHaptics.snap();
-          _openMenuIfNotMoved(provider);
-        },
+        onReorderEnd: (_) => _finishBookDrag(provider),
         onReorderItem: (oldIndex, newIndex) {
           // 清單裡可能還有淡出中的書（已不在書架上）：照書換算成書架上的
           // 位置。
@@ -1270,16 +1255,25 @@ class _BookshelfPageState extends State<BookshelfPage>
 
   /// 放開被拿起的書時，手指從按下到現在沒有移動超過觸控容差：當成長按，開
   /// 情境選單。
-  void _openMenuIfNotMoved(BookshelfProvider provider) {
+  void _finishBookDrag(BookshelfProvider provider) {
     final book = _pickedBook;
     final rect = _pressRect;
     _pickedBook = null;
     if (book == null || rect == null) return;
     final slop =
         MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ?? kTouchSlop;
-    if (_pressTravel > slop) return;
+    if (_pressTravel > slop) {
+      AppHaptics.snap();
+      return;
+    }
     unawaited(
-      _showBookMenu(provider, provider.current(book), rect, grid: false),
+      _showBookMenu(
+        provider,
+        provider.current(book),
+        rect,
+        grid: false,
+        alreadyLifted: true,
+      ),
     );
   }
 
@@ -1444,6 +1438,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     Book book,
     Rect sourceRect, {
     required bool grid,
+    bool alreadyLifted = false,
   }) async {
     final busy = _batchAction != null;
     final preview = grid
@@ -1462,6 +1457,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     final action = await showContextPreviewMenu<_BookMenuAction>(
       context: context,
       sourceRect: sourceRect,
+      alreadyLifted: alreadyLifted,
       preview: preview,
       previewRadius: grid ? AppRadius.cardXs : AppGrouped.cardRadius,
       entries: [
@@ -1527,109 +1523,51 @@ class _BookshelfPageState extends State<BookshelfPage>
 
   Future<void> _checkUpdateOne(BookshelfProvider provider, Book book) async {
     if (_batchAction != null || !_singleBookBusy.add(book.bookUrl)) return;
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     final name = context.zh(book.name);
-    // 書源慢時要好幾秒才有結果，先告訴使用者已經開始。同一條提示在結果
-    // 回來時換字（淡換，AppMotion.fade），不收起再開一條：兩條各自的
-    // 出場、入場在 Material 的 50ms 淡入淡出裡是最後一大步，看起來是閃
-    // 一下。檢查很久時提示先自己收起，結果回來再開一條新的。
-    final status = ValueNotifier<String>('正在檢查《$name》…');
-    final toast = messenger.showSnackBar(
-      SnackBar(
-        duration: const Duration(seconds: 30),
-        content: ValueListenableBuilder<String>(
-          valueListenable: status,
-          builder: (_, text, _) => AnimatedSwitcher(
-            duration: AppMotion.fade,
-            switchInCurve: AppMotion.fadeCurve,
-            switchOutCurve: AppMotion.fadeCurve,
-            child: KeyedSubtree(key: ValueKey(text), child: UiText(text)),
-          ),
-        ),
-      ),
-    );
-    var closed = false;
-    Timer? hideTimer;
-    unawaited(
-      toast.closed.whenComplete(() {
-        closed = true;
-        hideTimer?.cancel();
-        status.dispose();
-      }),
-    );
-    void finish(String message) {
-      if (closed) {
-        messenger.showSnackBar(SnackBar(content: UiText(message)));
-        return;
-      }
-      status.value = message;
-      // 結果看 4 秒就收（`docs/design/components.md`「提示」）。提示若先
-      // 被別條換掉或自己收起，收掉的是別條，所以關掉時取消這個計時器。
-      hideTimer = Timer(const Duration(seconds: 4), () {
-        if (!closed && messenger.mounted) messenger.hideCurrentSnackBar();
-      });
-    }
-
+    final progress = notices.progress('正在檢查《$name》…');
     try {
       // 單本檢查不佔多選工具列的進度（那是批次才有），也不通知整頁；
       // 目錄寫回資料庫後重讀，讓書卡換上新的章節數與進度線。
       final result = await provider.checkBookUpdate(book);
       await provider.loadBooks();
-      finish(
+      progress.finish(
         result.failed
-            ? '《$name》檢查更新失敗'
+            ? failureMessage('《$name》檢查更新', result.error!)
             : result.hasUpdate
             ? '《$name》有 ${result.newChapterCount} 個新章節'
             : '《$name》沒有新章節',
       );
     } catch (e) {
-      finish(failureMessage('檢查更新', e));
+      progress.finish(failureMessage('檢查更新', e));
     } finally {
       _singleBookBusy.remove(book.bookUrl);
     }
   }
 
   Future<void> _toggleAutoUpdate(BookshelfProvider provider, Book book) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     final name = context.zh(book.name);
     final enable = !book.canUpdate;
     try {
       await provider.setBookCanUpdate(book, enable);
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          SnackBar(
-            content: UiText(enable ? '《$name》恢復自動檢查更新' : '《$name》不再自動檢查更新'),
-          ),
-        );
+      notices.show(enable ? '《$name》恢復自動檢查更新' : '《$name》不再自動檢查更新');
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('設定', e))),
-      );
+      notices.show(failureMessage('設定', e));
     }
   }
 
   Future<void> _confirmRemoveOne(BookshelfProvider provider, Book book) async {
-    final confirmed = await showAppConfirm(
-      context: context,
-      title: '把《${book.name}》移出書架？',
-      // 本地書在夜讀資料夾裡的那份原檔也會刪掉（BookStorageService）。
-      message: book.isLocal ? '夜讀裡的這份原檔與封面一起刪除。' : '下載的正文與封面一起刪除。',
-      confirmLabel: '移出',
-      destructive: true,
-      irreversible: book.isLocal,
-    );
+    final confirmed = await confirmRemoveFromShelf(context, [book]);
     if (!confirmed || !mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     try {
       await provider.deleteBook(book.bookUrl);
       if (!mounted) return;
       setState(() => _selectedUrls.remove(book.bookUrl));
-      messenger.showSnackBar(const SnackBar(content: UiText('已移出書架')));
+      notices.show('已移出書架');
     } catch (e) {
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('移出書架', e))),
-      );
+      notices.show(failureMessage('移出書架', e));
     }
   }
 
@@ -1656,7 +1594,7 @@ class _BookshelfPageState extends State<BookshelfPage>
   /// 加入本地漫畫（ADR 0052）：選一個作品資料夾，複製進 App、每話整理成
   /// 一個 CBZ。進度框點外面、按返回都關不掉，寫著複製或整理到第幾個。
   Future<void> _pickLocalComic(BookshelfProvider provider) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     final temp = await AppStoragePaths.temporaryDir();
     final staging = p.join(
       temp.path,
@@ -1713,7 +1651,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       if (await dir.exists()) await dir.delete(recursive: true);
     }
     if (message.isNotEmpty) {
-      messenger.showSnackBar(SnackBar(content: UiText(message)));
+      notices.show(message);
     }
   }
 
@@ -1743,40 +1681,41 @@ class _BookshelfPageState extends State<BookshelfPage>
     );
   }
 
-  Future<void> _showDeleteConfirm(
+  Future<void> _confirmRemoveSelected(
     BuildContext context,
     BookshelfProvider p,
   ) async {
-    final selectedUrls = Set<String>.from(_selectedUrls);
-    final confirmed = await showAppConfirm(
-      context: context,
-      title: '刪除 ${selectedUrls.length} 本書？',
-      // 本地書在夜讀資料夾裡的那份原檔也會刪掉（BookStorageService）。
-      message: p.books.any((b) => selectedUrls.contains(b.bookUrl) && b.isLocal)
-          ? '下載的正文、封面與本地書在夜讀裡的原檔一起刪除。'
-          : '下載的正文與封面一起刪除。',
-      confirmLabel: '刪除',
-      destructive: true,
-      irreversible: true,
-    );
-    if (!confirmed || !mounted) return;
-    final messenger = ScaffoldMessenger.of(this.context);
+    final books = [
+      for (final book in p.books)
+        if (_selectedUrls.contains(book.bookUrl)) book,
+    ];
+    final selectedUrls = {for (final book in books) book.bookUrl};
+    // 同步可能已把部分勾選的書移出。確認數量、頁首與實際移出用同一份名單。
+    if (selectedUrls.length != _selectedUrls.length) {
+      setState(() => _selectedUrls.retainAll(selectedUrls));
+    }
+    if (selectedUrls.isEmpty) return;
+    final confirmed = await confirmRemoveFromShelf(context, books);
+    if (!confirmed || !mounted || !setEquals(_selectedUrls, selectedUrls)) {
+      return;
+    }
+    final notices = AppNotice.of(this.context);
     try {
       // 走批次作業：工具列顯示進度、期間停用，不能再按刪除或下載。
-      await _runBatchAction(_BookshelfBatchAction.delete, p.deleteBooks);
+      await _runBatchAction(
+        _BookshelfBatchAction.delete,
+        p.deleteBooks,
+        confirmedUrls: selectedUrls,
+      );
       if (!mounted) return;
       _exitEditMode();
-      messenger.showSnackBar(
-        SnackBar(content: UiText('已刪除 ${selectedUrls.length} 本書')),
-      );
+      notices.show('已從書架移出 ${selectedUrls.length} 本書');
     } catch (e) {
       if (!mounted) return;
       // 中途失敗時，已刪掉的書不再留在選取裡。
       final remaining = p.books.map((book) => book.bookUrl).toSet();
       setState(() => _selectedUrls.retainAll(remaining));
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('刪除', e))),
-      );
+      notices.show(failureMessage('移出書架', e));
     }
   }
 }

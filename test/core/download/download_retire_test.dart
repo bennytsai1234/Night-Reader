@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:archive/archive.dart';
 
@@ -59,6 +60,24 @@ class _EmptyContentService extends BookSourceService {
     return '';
   }
 }
+
+Future<(bool?, bool?)> _workerWrites(
+  SendPort port,
+  BookRevision old,
+  BookRevision current,
+) => Isolate.run(() async {
+  final worker = AppDatabase.connected(
+    await DriftIsolate.fromConnectPort(port).connect(),
+  );
+  try {
+    return (
+      await worker.bookDao.writeIfCurrent(old, () async => true),
+      await worker.bookDao.writeIfCurrent(current, () async => true),
+    );
+  } finally {
+    await worker.close();
+  }
+});
 
 /// 網路差時移出書架或換源：這本書正在下載的請求一直不回，不能讓移出等到
 /// 它自己逾時。
@@ -143,6 +162,35 @@ void main() {
     expect(task.lastErrorMessage, isNull);
     return stopwatch.elapsed;
   }
+
+  test('前景和書源工作共用書庫，刪除再加回後拒絕舊工作', () async {
+    final port = databaseIsolate.connectPort;
+    const url = 'shared';
+    final book = Book(
+      bookUrl: url,
+      name: '同一本',
+      origin: base,
+      isInBookshelf: true,
+    );
+    await db.bookDao.upsert(book);
+    final old = await db.bookDao.revisionOf(url);
+    await db.bookDao.deleteByUrl(url);
+    await db.bookDao.upsert(book);
+    final current = await db.bookDao.revisionOf(url);
+    final results = await _workerWrites(port, old, current);
+    expect(results, (null, true));
+  });
+
+  test('換源與還原同時等下載收尾，兩邊放行後才能重新排隊', () async {
+    SharedPreferences.setMockInitialValues({});
+    final service = DownloadService();
+    final release = await service.holdBooks(['held']);
+    final restore = await service.holdForRestore(['held']);
+    release();
+    expect(service.isTaskRetiring('held'), isTrue);
+    await restore();
+    expect(service.isTaskRetiring('held'), isFalse);
+  });
 
   test('removing a book stops its stalled downloads at once', () async {
     final book = Book(
@@ -407,95 +455,109 @@ void main() {
 
   // 還原備份時這本書正在下載：舊的那一輪不能在還原之後把備份裡的狀態蓋掉
   // （備份裡是暫停的，蓋成完成的話重開後書架自動下載會接著抓）。
-  test('restoring a backup while the book is downloading keeps the backup\'s '
-      'task', () async {
-    SharedPreferences.setMockInitialValues({});
-    final book = Book(
-      bookUrl: '$base/book/restored',
-      origin: '$base/source/restored',
-      name: '還原時正在下載的書',
-      isInBookshelf: true,
-    );
-    final chapters = [
-      for (var i = 0; i < 2; i++)
-        BookChapter(
-          url: '$base/stall/restored/$i',
-          title: '第 $i 章',
-          index: i,
+  for (final replaceTask in [true, false]) {
+    test(
+      replaceTask ? '還原下載任務時保留備份的暫停與範圍' : '只還原書籍也要停住舊下載，保留這台的下載範圍',
+      () async {
+        final id = replaceTask ? 'restored' : 'book-only';
+        SharedPreferences.setMockInitialValues({});
+        final book = Book(
+          bookUrl: '$base/book/$id',
+          origin: '$base/source/$id',
+          name: '還原時正在下載的書',
+          isInBookshelf: true,
+        );
+        final chapters = [
+          for (var i = 0; i < 2; i++)
+            BookChapter(
+              url: '$base/stall/$id/$i',
+              title: '第 $i 章',
+              index: i,
+              bookUrl: book.bookUrl,
+            ),
+        ];
+        await getIt<BookSourceDao>().upsert(
+          BookSource.fromJson({
+            'bookSourceName': '還原',
+            'bookSourceUrl': book.origin,
+            // 正文規則空白時不抓網頁（同 Legado），要有規則才會發出請求。
+            'ruleContent': {'content': 'tag.body@text'},
+          }),
+        );
+        await getIt<BookDao>().upsert(book);
+        await getIt<ChapterDao>().insertChapters(chapters);
+        final service = DownloadService();
+        final running = DownloadTask(
           bookUrl: book.bookUrl,
-        ),
-    ];
-    await getIt<BookSourceDao>().upsert(
-      BookSource.fromJson({
-        'bookSourceName': '還原',
-        'bookSourceUrl': book.origin,
-        // 正文規則空白時不抓網頁（同 Legado），要有規則才會發出請求。
-        'ruleContent': {'content': 'tag.body@text'},
-      }),
-    );
-    await getIt<BookDao>().upsert(book);
-    await getIt<ChapterDao>().insertChapters(chapters);
-    final service = DownloadService();
-    final running = DownloadTask(
-      bookUrl: book.bookUrl,
-      bookName: book.name,
-      totalCount: 1,
-      startChapterUrl: chapters.first.url,
-      endChapterUrl: chapters.first.url,
-    );
-    service.tasks.add(running);
-    service.isDownloading = true;
-    addTearDown(() {
-      service.isDownloading = false;
-      service.tasks.removeWhere((t) => t.bookUrl == book.bookUrl);
-    });
-    final run = service.processTask(running);
-    await until(() => arrived.contains('/stall/restored/0'), '卡住的請求');
+          bookName: book.name,
+          totalCount: 1,
+          startChapterUrl: chapters.first.url,
+          endChapterUrl: chapters.first.url,
+        );
+        await db.downloadDao.upsert(running);
+        service.tasks.add(running);
+        service.isDownloading = true;
+        addTearDown(() {
+          service.isDownloading = false;
+          service.tasks.removeWhere((t) => t.bookUrl == book.bookUrl);
+        });
+        final run = service.processTask(running);
+        await until(() => arrived.contains('/stall/$id/0'), '卡住的請求');
 
-    final archive = Archive();
-    void add(String name, Object json) {
-      final bytes = utf8.encode(jsonEncode(json));
-      archive.addFile(ArchiveFile(name, bytes.length, bytes));
-    }
+        final archive = Archive();
+        void add(String name, Object json) {
+          final bytes = utf8.encode(jsonEncode(json));
+          archive.addFile(ArchiveFile(name, bytes.length, bytes));
+        }
 
-    add('manifest.json', {'schemaVersion': db.schemaVersion});
-    add('downloadTasks.json', [
-      DownloadTask(
-        bookUrl: book.bookUrl,
-        bookName: book.name,
-        totalCount: 2,
-        status: DownloadTask.statusPaused,
-      ).toJson(),
-    ]);
-    final zip = File(
-      '${(await Directory.systemTemp.createTemp('restore_running')).path}'
-      '/backup.zip',
-    );
-    await zip.writeAsBytes(ZipEncoder().encode(archive));
+        add('manifest.json', {'schemaVersion': db.schemaVersion});
+        if (!replaceTask) {
+          add('books.json', [book.toJson()]);
+        } else {
+          add('downloadTasks.json', [
+            DownloadTask(
+              bookUrl: book.bookUrl,
+              bookName: book.name,
+              totalCount: 2,
+              status: DownloadTask.statusPaused,
+            ).toJson(),
+          ]);
+        }
+        final zip = File(
+          '${(await Directory.systemTemp.createTemp('restore_running')).path}'
+          '/backup.zip',
+        );
+        addTearDown(() => zip.parent.delete(recursive: true));
+        await zip.writeAsBytes(ZipEncoder().encode(archive));
 
-    await RestoreService().restoreFromZip(zip);
-    await run.timeout(
-      const Duration(seconds: 2),
-      onTimeout: () => fail('還原後舊的那一輪還在跑'),
-    );
+        await RestoreService().restoreFromZip(zip);
+        await run.timeout(
+          const Duration(seconds: 2),
+          onTimeout: () => fail('還原後舊的那一輪還在跑'),
+        );
 
-    final stored = (await getIt<DownloadDao>().getAll()).singleWhere(
-      (t) => t.bookUrl == book.bookUrl,
+        final stored = (await getIt<DownloadDao>().getAll()).singleWhere(
+          (t) => t.bookUrl == book.bookUrl,
+        );
+        final status = replaceTask
+            ? DownloadTask.statusPaused
+            : DownloadTask.statusWaiting;
+        expect(stored.status, status);
+        expect(stored.totalCount, replaceTask ? 2 : 1);
+        expect(stored.startChapterUrl, replaceTask ? null : chapters.first.url);
+        final inMemory = service.tasks.singleWhere(
+          (t) => t.bookUrl == book.bookUrl,
+        );
+        expect(inMemory.status, status);
+        expect(inMemory.totalCount, replaceTask ? 2 : 1);
+        expect(
+          service.isTaskRetiring(book.bookUrl),
+          isFalse,
+          reason: '還原完要放行，不然按繼續也排不進下一輪',
+        );
+      },
     );
-    expect(stored.status, DownloadTask.statusPaused);
-    expect(stored.totalCount, 2);
-    expect(stored.startChapterUrl, isNull, reason: '照備份是整本的任務');
-    final inMemory = service.tasks.singleWhere(
-      (t) => t.bookUrl == book.bookUrl,
-    );
-    expect(inMemory.status, DownloadTask.statusPaused);
-    expect(inMemory.totalCount, 2);
-    expect(
-      service.isTaskRetiring(book.bookUrl),
-      isFalse,
-      reason: '還原完要放行，不然按繼續也排不進下一輪',
-    );
-  });
+  }
 
   test('a chapter waiting to retry stops when cancelled', () async {
     final book = Book(

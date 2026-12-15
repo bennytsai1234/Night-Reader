@@ -179,6 +179,29 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
 
   Future<void> deleteByUrls(List<String> urls) async {
     await _deleteRows(urls);
+    await _afterDelete(urls);
+  }
+
+  /// 在同一筆交易內重讀書源摘要、核對標籤並刪除。只回傳真正刪掉的網址。
+  Future<Set<String>> deleteMatching(
+    Set<String> confirmedUrls,
+    bool Function(BookSource summary) matches,
+  ) async {
+    if (confirmedUrls.isEmpty) return {};
+    final deleted = await transaction(() async {
+      final urls = [
+        for (final source in await getAllPart())
+          if (confirmedUrls.contains(source.bookSourceUrl) && matches(source))
+            source.bookSourceUrl,
+      ];
+      if (urls.isNotEmpty) await _deleteRows(urls);
+      return urls;
+    });
+    if (deleted.isNotEmpty) await _afterDelete(deleted);
+    return deleted.toSet();
+  }
+
+  Future<void> _afterDelete(List<String> urls) async {
     await _forgetIdentities(urls);
     if (urls.isNotEmpty) {
       AppEventBus().fire(AppEventBus.sourcesDeleted, data: [...urls]);

@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/fonts/app_font.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness.dart';
@@ -16,7 +18,6 @@ import 'package:night_reader/features/reader/layout/reader_layout_constants.dart
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
-import 'package:night_reader/shared/widgets/popups/undo_notice.dart';
 import 'package:night_reader/shared/widgets/lists/app_font_picker_row.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_labeled_row.dart';
@@ -1029,7 +1030,11 @@ void _showResetNotice(
   UndoNotice? notice,
   BuildContext context,
   VoidCallback undo,
-) => notice?.show(context, message: (_) => '已恢復預設', undo: undo);
+) => notice?.show(
+  context,
+  message: (count) => count == 1 ? '已恢復預設' : '已恢復 $count 組預設值',
+  undo: undo,
+);
 
 /// 卡片最後一列的「恢復預設」（ADR 0076）；已經是預設值時灰掉。
 class _ResetRow extends StatelessWidget implements GroupedSkeletonItem {
@@ -1168,7 +1173,7 @@ class _ClickActionGrid extends StatelessWidget implements GroupedSkeletonItem {
                   )
                 : BorderSide.none,
           ),
-          child: InkWell(
+          child: PressInk(
             customBorder: const RoundedRectangleBorder(
               borderRadius: AppRadius.cardMd,
             ),

@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
+import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
@@ -56,6 +59,34 @@ Set<double> _fontSizes(WidgetTester tester) {
 }
 
 void main() {
+  testWidgets('提示框、數字輸入與更新用的對話框、選單共用淡入時間', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Text('開'))));
+    final context = tester.element(find.text('開'));
+    for (final show in <VoidCallback>[
+      () => showAppAlert<void>(
+        context: context,
+        title: '標題',
+        actions: const [AppAlertAction(label: '返回', value: null)],
+      ),
+      () => showAppDialog<void>(
+        context: context,
+        builder: (_) => const Dialog(child: Text('標題')),
+      ),
+      () => showGlassMenu<String>(
+        context: context,
+        anchor: const Rect.fromLTWH(40, 70, 44, 44),
+        entries: const [GlassMenuItem(label: '標題', value: 'test')],
+      ),
+    ]) {
+      show();
+      await tester.pumpAndSettle();
+      final route = ModalRoute.of(tester.element(find.text('標題')))!;
+      expect(route.transitionDuration, AppMotion.menu);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+  });
+
   testWidgets('提示框只有兩種字級：標題與按鈕 17，其餘 15', (tester) async {
     await _open(
       tester,

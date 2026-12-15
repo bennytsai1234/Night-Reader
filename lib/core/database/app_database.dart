@@ -266,6 +266,13 @@ class AppDatabase extends _$AppDatabase {
     },
     beforeOpen: (_) async {
       if (_separateConnection) return;
+      // 閱讀器與書源工作共用這條連線。只記這次執行中被換掉的書，交易
+      // 失敗時和書籍一起回復，關閉連線時自動清掉。
+      await customStatement('''
+        CREATE TEMP TABLE IF NOT EXISTS book_revisions (
+          url TEXT PRIMARY KEY, revision INTEGER NOT NULL
+        ) WITHOUT ROWID
+      ''');
       await customStatement('PRAGMA optimize');
     },
   );

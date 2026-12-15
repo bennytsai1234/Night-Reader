@@ -78,6 +78,7 @@ class ComicStripView extends StatefulWidget {
     required this.accent,
     required this.onLocation,
     required this.onTap,
+    this.onDragStart,
     required this.titleOf,
     required this.gapBetween,
     this.controller,
@@ -99,6 +100,9 @@ class ComicStripView extends StatefulWidget {
   /// 點了一下（已扣掉點兩下），參數是點在三乘三九格的哪一格（左上 0、
   /// 右下 8，照文字閱讀器的切法）。那一格做什麼由呼叫端照點擊區域決定。
   final ValueChanged<int> onTap;
+
+  /// 只在手指開始拖動條漫時收閱讀選單，進度條定位、慣性與載圖不觸發。
+  final VoidCallback? onDragStart;
 
   /// 第幾話的章名。
   final String Function(int chapterIndex) titleOf;
@@ -667,6 +671,7 @@ class _ComicStripViewState extends State<ComicStripView>
   }
 
   void _onScaleStart(ScaleStartDetails details) {
+    if (details.pointerCount == 1) widget.onDragStart?.call();
     _zoomAnimation?.stop();
     _panAnimation?.stop();
     _pointers = details.pointerCount;

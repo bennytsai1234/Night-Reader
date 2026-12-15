@@ -45,7 +45,7 @@ abstract class DownloadBase extends ChangeNotifier {
   Completer<void>? pauseCompleter;
   bool isScheduling = false;
   final Set<String> activeTaskUrls = <String>{};
-  final Set<String> retiringTaskUrls = <String>{};
+  final Map<String, int> _holds = {};
   final Map<String, int> _taskActivityCounts = <String, int>{};
   final Map<String, Completer<void>> _taskIdleSignals =
       <String, Completer<void>>{};
@@ -72,13 +72,13 @@ abstract class DownloadBase extends ChangeNotifier {
 
   void update() => notifyListeners();
 
-  bool isTaskRetiring(String bookUrl) => retiringTaskUrls.contains(bookUrl);
+  bool isTaskRetiring(String bookUrl) => _holds.containsKey(bookUrl);
 
   Future<void> retirementSignal(String bookUrl) =>
       _retirementSignals.putIfAbsent(bookUrl, () => Completer<void>()).future;
 
   void markTaskRetiring(String bookUrl) {
-    retiringTaskUrls.add(bookUrl);
+    _holds.update(bookUrl, (count) => count + 1, ifAbsent: () => 1);
     final signal = _retirementSignals.putIfAbsent(
       bookUrl,
       () => Completer<void>(),
@@ -105,7 +105,12 @@ abstract class DownloadBase extends ChangeNotifier {
   }
 
   void clearTaskRetiring(String bookUrl) {
-    retiringTaskUrls.remove(bookUrl);
+    final remaining = (_holds[bookUrl] ?? 0) - 1;
+    if (remaining > 0) {
+      _holds[bookUrl] = remaining;
+      return;
+    }
+    _holds.remove(bookUrl);
     _retirementSignals.remove(bookUrl);
   }
 

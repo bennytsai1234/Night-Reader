@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:flutter/widgets.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
+
 import 'reader_menu_controller.dart';
 
 /// 從閱讀選單推一整頁（書籍詳情、全域系統設定）前，等上下選單與亮度條
@@ -39,14 +42,18 @@ class ReaderMenuDeparture {
     if (!_menu.controlsVisible.value) return;
     // 選單又打開（含滑出途中被叫回來）：還沒推出去的請求作廢。
     _offScreen = false;
+    cancel();
+  }
+
+  /// 已經改做別的操作，不沿用前一次收起選單的請求。
+  void cancel() {
     _current?._settle(false);
     _current = null;
   }
 
   void dispose() {
     _menu.controlsVisible.removeListener(_onMenuChanged);
-    _current?._settle(false);
-    _current = null;
+    cancel();
   }
 }
 
@@ -66,6 +73,17 @@ class ReaderMenuDepartureTicket {
   /// 推頁前再看一次。
   bool get canDepart =>
       !_cancelled && identical(_owner._current, this) && _owner._offScreen;
+
+  /// 收完才推頁。沒推回傳 null，推成功則保留該頁的回傳值，包含直接返回的 null。
+  Future<(T?,)?> push<T>(BuildContext context, Route<T> route) async {
+    if (!await menusGone ||
+        !context.mounted ||
+        !canDepart ||
+        !(pageRouteOf(context)?.isCurrent ?? false)) {
+      return null;
+    }
+    return (await Navigator.of(context).push(route),);
+  }
 
   void _settle(bool gone) {
     if (!gone) _cancelled = true;

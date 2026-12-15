@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -145,7 +146,7 @@ class SourceItemTile extends StatelessWidget {
       builder: (rowContext) {
         return Material(
           color: chrome.groupedSurface,
-          child: InkWell(
+          child: PressInk(
             onTap: onTap,
             onLongPress: editing
                 ? null

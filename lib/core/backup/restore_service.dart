@@ -158,18 +158,41 @@ class RestoreService {
         }
       }
     }
-    final releaseDownloads = downloadBooks.isEmpty
-        ? () async {}
-        : await DownloadService().holdForRestore(downloadBooks);
-    try {
-      return await _restore(
-        outline,
-        reader: reader,
+    // 書的檔先讀一次算目錄方向：書籤與標註可能排在書的前面。真正還原到
+    // 那個檔時再讀一次，書的內容不一直留在記憶體裡。
+    final restoredBooks = <String>{};
+    final tocDirections = <(String, String), bool>{};
+    for (final file in outline.files) {
+      if (!_bookFiles.contains(file.fileName)) continue;
+      _mergeTocDirections(
+        tocDirections,
+        restoredBooks,
+        await reader.read(file),
         fromLegado: fromLegado,
-        restoreSettings: restoreSettings,
       );
+    }
+    // 書籍檔沒有附下載清單時，停住舊工作，保留這台的下載範圍與暫停狀態。
+    final keepTasks = restoredBooks.difference(downloadBooks);
+    final resume = keepTasks.isEmpty || !getIt.isRegistered<DownloadDao>()
+        ? null
+        : await DownloadService().holdBooks(keepTasks);
+    try {
+      final releaseDownloads = downloadBooks.isEmpty
+          ? null
+          : await DownloadService().holdForRestore(downloadBooks);
+      try {
+        return await _restore(
+          outline,
+          reader: reader,
+          tocDirections: tocDirections,
+          fromLegado: fromLegado,
+          restoreSettings: restoreSettings,
+        );
+      } finally {
+        await releaseDownloads?.call();
+      }
     } finally {
-      await releaseDownloads();
+      resume?.call();
     }
   }
 
@@ -181,22 +204,12 @@ class RestoreService {
   Future<RestoreResult> _restore(
     _BackupOutline backup, {
     required _BackupReader reader,
+    required Map<(String, String), bool> tocDirections,
     required bool fromLegado,
     required bool restoreSettings,
   }) async {
     var restoredAny = false;
     final failedFiles = <String>[];
-    // 書的檔先讀一次算目錄方向：書籤與標註可能排在書的前面。真正還原到
-    // 那個檔時再讀一次，書的內容不一直留在記憶體裡。
-    final tocDirections = <(String, String), bool>{};
-    for (final file in backup.files) {
-      if (!_bookFiles.contains(file.fileName)) continue;
-      _mergeTocDirections(
-        tocDirections,
-        await reader.read(file),
-        fromLegado: fromLegado,
-      );
-    }
     // 閱讀紀錄的累計與每日秒數要一起還原，不受 ZIP 裡的檔案順序影響；
     // 先收起來，其他檔案還原完再讀、再一起寫。
     final readStatsFiles = <_BackupFile>[];
@@ -536,6 +549,7 @@ class RestoreService {
   /// （ADR 0085）。同名同作者有好幾本時，書架上的優先。
   static void _mergeTocDirections(
     Map<(String, String), bool> directions,
+    Set<String> restoredBooks,
     _DecodedFile file, {
     required bool fromLegado,
   }) {
@@ -549,6 +563,7 @@ class RestoreService {
       } catch (_) {
         continue;
       }
+      if (book.isInBookshelf) restoredBooks.add(book.bookUrl);
       final reversed = book.getReverseToc();
       // 書籤記的書名是 `recordName`（Legado 的是書名）。
       for (final name in {book.name, book.recordName}) {
@@ -665,6 +680,7 @@ class RestoreService {
                 );
               }
               if (existing != null) await _alignToStoredToc(book);
+              await _bookDao.invalidateWrites(book.bookUrl);
               await _bookDao.upsert(book);
             }
             break;

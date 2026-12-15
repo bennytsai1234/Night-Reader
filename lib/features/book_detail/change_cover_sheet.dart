@@ -1,5 +1,7 @@
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
@@ -25,8 +27,7 @@ Future<void> applyCoverFromSheet(BuildContext context, String url) async {
     if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context);
     return;
   }
-  ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: UiText(outcome.message)));
+  AppNotice.of(context).show(outcome.message);
 }
 
 class ChangeCoverSheet extends StatelessWidget {
@@ -72,9 +73,7 @@ class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
       final allowed = await _permissionService.requestPhotoLibraryIfNeeded();
       if (!allowed) {
         if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: UiText('未取得相簿權限，無法選取封面圖片')));
+          AppNotice.of(context).show('未取得相簿權限，無法選取封面圖片');
         }
         return;
       }
@@ -83,8 +82,7 @@ class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
       await applyCoverFromSheet(context, 'file://${image.path}');
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: UiText(failureMessage('選取圖片', e))));
+        AppNotice.of(context).show(failureMessage('選取圖片', e));
       }
     }
   }
@@ -92,34 +90,34 @@ class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
   @override
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
-    // 鍵盤出現時整個面板墊高，封面格線縮小，底部的網址輸入框留在鍵盤上方。
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-    return Padding(
-      padding: EdgeInsets.only(bottom: keyboard),
-      child: _buildSheet(context, chrome, keyboard),
-    );
-  }
-
-  Widget _buildSheet(BuildContext context, AppChrome chrome, double keyboard) {
-    return Container(
-      height: (MediaQuery.sizeOf(context).height - keyboard) * 0.8,
-      decoration: BoxDecoration(
-        color: chrome.groupedBackground,
-        borderRadius: AppRadius.topSheetXl,
+    return ValueListenableBuilder(
+      valueListenable: _urlController,
+      builder: (context, value, child) => DiscardChangesScope(
+        dirty: value.text.isNotEmpty,
+        blocked: context.select<ChangeCoverProvider, bool>((p) => p.isApplying),
+        child: child!,
       ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _buildHandle(chrome),
-            CoverHeader(bookName: widget.bookName, author: widget.author),
-            Expanded(child: _buildCoverGrid()),
-            CoverManualInput(
-              urlController: _urlController,
-              onPickImage: _pickImage,
-            ),
-          ],
+      child: Container(
+        height: (MediaQuery.sizeOf(context).height - keyboard) * 0.8,
+        decoration: BoxDecoration(
+          color: chrome.groupedBackground,
+          borderRadius: AppRadius.topSheetXl,
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _buildHandle(chrome),
+              CoverHeader(bookName: widget.bookName, author: widget.author),
+              Expanded(child: _buildCoverGrid()),
+              CoverManualInput(
+                urlController: _urlController,
+                onPickImage: _pickImage,
+              ),
+            ],
+          ),
         ),
       ),
     );

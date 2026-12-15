@@ -15,6 +15,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
+import '../../../../support/haptics.dart';
 import '../../../../support/tap_reach.dart';
 
 void main() {
@@ -189,6 +190,7 @@ void main() {
 
     await tester.longPress(find.text('去廣告'));
     await tester.pumpAndSettle();
+    final vibrations = recordHaptics(tester);
     await tester.tap(find.text('選取'));
     await tester.pumpAndSettle();
     expect(find.text('已選 1 項'), findsOneWidget);
@@ -196,6 +198,7 @@ void main() {
     await tester.tap(find.text('去空白'));
     await settle(tester);
     expect(find.text('已選 2 項'), findsOneWidget);
+    expect(vibrations, List.filled(2, 'HapticFeedbackType.selectionClick'));
     expect(find.text('編輯規則'), findsNothing);
 
     await tester.tap(find.text('停用'));
@@ -282,6 +285,6 @@ void main() {
     );
     expect((exported.first as Map)['isEnabled'], isTrue);
     expect((exported.first as Map)['isRegex'], isTrue);
-    expect(find.text('已複製至剪貼簿'), findsOneWidget);
+    expect(find.text('已複製替換規則'), findsOneWidget);
   });
 }

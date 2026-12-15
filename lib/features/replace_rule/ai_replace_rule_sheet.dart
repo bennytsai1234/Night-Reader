@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
@@ -13,6 +14,7 @@ import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_haptics.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -122,9 +124,10 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
   String? _saveError;
   bool _saving = false;
   final _checked = <int>{};
-  late _RuleScope _scope = widget.request.isLocal
-      ? _RuleScope.book
-      : _RuleScope.source;
+  final _initialChecked = <int>{};
+  late _RuleScope _scope = _initialScope;
+  _RuleScope get _initialScope =>
+      widget.request.isLocal ? _RuleScope.book : _RuleScope.source;
   final _savePreview = ReplaceRulePreview();
   AiReplaceRuleSuggestion? _preview;
   static final _han = RegExp(r'\p{Script=Han}', unicode: true);
@@ -153,8 +156,11 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
         _result = result;
         for (var i = 0; i < result.suggestions.length; i++) {
           final suggestion = result.suggestions[i];
-          if (suggestion.canSave && suggestion.warning == null) _checked.add(i);
+          if (suggestion.canSave && suggestion.warning == null) {
+            _initialChecked.add(i);
+          }
         }
+        _checked.addAll(_initialChecked);
       });
     } catch (error) {
       if (!mounted || widget.cancelToken.isCancelled) return;
@@ -257,6 +263,8 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
     final error = _error;
     return AppBottomSheet(
       key: const PageStorageKey('ai-rule-list'),
+      dirty: _scope != _initialScope || !setEquals(_checked, _initialChecked),
+      saving: _saving,
       title: aiReplaceRuleTitle,
       leading: result == null
           ? null
@@ -353,13 +361,16 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
           value: _checked.contains(index),
           onChanged: _saving || !suggestion.canSave
               ? null
-              : (checked) => setState(() {
-                  if (checked == true) {
-                    _checked.add(index);
-                  } else {
-                    _checked.remove(index);
-                  }
-                }),
+              : (checked) {
+                  AppHaptics.select();
+                  setState(() {
+                    if (checked == true) {
+                      _checked.add(index);
+                    } else {
+                      _checked.remove(index);
+                    }
+                  });
+                },
         ),
       ),
     );

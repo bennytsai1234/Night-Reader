@@ -188,6 +188,26 @@ final class ReaderMenuPages {
           MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
         );
         if (!_mounted() || pushed == null) return;
+        final restored = await _host.inUse?.replacement(
+          _host.dependencies.bookDao,
+        );
+        if (!_mounted()) return;
+        if (restored != null) {
+          await TransitionSettled.uncovered(_context());
+          if (!_mounted() || ModalRoute.of(_context())?.isCurrent != true) {
+            return;
+          }
+          _retire();
+          unawaited(
+            Navigator.of(_context()).pushReplacement(
+              BookOpenRoute(
+                book: restored,
+                openTarget: ReaderOpenTarget.resume(restored),
+              ),
+            ),
+          );
+          return;
+        }
         // 「閱讀偏好」頁以自己的 controller 寫入同一組偏好設定；
         // 回到閱讀器時重新載入，正文才會反映在那裡做的調整。等返回動畫
         // 播完才載入：設定變了會重排正文，不和返回動畫疊在一起（ADR 0018）。
@@ -231,7 +251,7 @@ final class ReaderMenuPages {
   Future<void> openReplaceRulePage() async {
     final replaceDao = _host.dependencies.replaceDao;
     if (replaceDao == null) {
-      _showNotice('替換規則資料庫不可用');
+      _showNotice(failureMessage('開啟替換規則', '替換規則資料庫不可用'));
       return;
     }
     Future<String?> snapshot() async {
@@ -269,8 +289,8 @@ final class ReaderMenuPages {
     try {
       await runtime.reloadContentPreservingLocation();
     } catch (error, stackTrace) {
-      AppLog.e('套用替換規則失敗', error: error, stackTrace: stackTrace);
-      _showNotice(failureMessage('套用替換規則', error));
+      final message = failureMessage('套用替換規則', error, stackTrace);
+      _showNotice(message);
     }
   }
 
@@ -285,7 +305,7 @@ final class ReaderMenuPages {
       await _host.dependencies.bookDao.saveReadConfig(book);
       await _host.runtime?.reloadContentPreservingLocation();
     } catch (error, stackTrace) {
-      AppLog.e('更新重新分段設定失敗', error: error, stackTrace: stackTrace);
+      final message = failureMessage('更新重新分段設定', error, stackTrace);
       config.reSegment = !enabled;
       try {
         await _host.dependencies.bookDao.saveReadConfig(book);
@@ -296,7 +316,7 @@ final class ReaderMenuPages {
           stackTrace: rollbackStack,
         );
       }
-      if (_mounted()) _showNotice(failureMessage('更新重新分段設定', error));
+      if (_mounted()) _showNotice(message);
       return;
     }
     if (_mounted()) _showNotice(enabled ? '已打開重新分段' : '已關閉重新分段');
@@ -324,9 +344,9 @@ final class ReaderMenuPages {
         highlightDao: _host.dependencies.highlightDao,
       ).setReversed(_host.book, reversed);
     } catch (error, stackTrace) {
-      AppLog.e('反轉目錄失敗', error: error, stackTrace: stackTrace);
+      final message = failureMessage('反轉目錄', error, stackTrace);
       _resume();
-      if (_mounted()) _showNotice(failureMessage('反轉目錄', error));
+      if (_mounted()) _showNotice(message);
       return;
     }
     if (!_mounted()) return;
@@ -390,8 +410,7 @@ final class ReaderMenuPages {
         contentDao: _host.dependencies.readerChapterContentDao,
       );
     } catch (error, stackTrace) {
-      AppLog.e('設定編碼失敗', error: error, stackTrace: stackTrace);
-      failure = failureMessage('設定編碼', error);
+      failure = failureMessage('設定編碼', error, stackTrace);
     } finally {
       dialog.close();
       await dialog.closed;
@@ -399,7 +418,7 @@ final class ReaderMenuPages {
     if (!_mounted()) return;
     if (updated == null) {
       _resume();
-      _showNotice(failure ?? '設定編碼失敗');
+      _showNotice(failure ?? failureMessage('設定編碼', '沒有取得重新解碼後的書籍'));
       return;
     }
     unawaited(
@@ -459,14 +478,9 @@ final class ReaderMenuPages {
     ReaderMenuDepartureTicket ticket,
     Route<T> route,
   ) async {
-    if (!await ticket.menusGone ||
-        !_mounted() ||
-        !ticket.canDepart ||
-        !(pageRouteOf(_context())?.isCurrent ?? false)) {
-      if (_mounted()) _host.releaseAutoPage();
-      return null;
-    }
-    return (await Navigator.of(_context()).push(route),);
+    final pushed = await ticket.push(_context(), route);
+    if (pushed == null && _mounted()) _host.releaseAutoPage();
+    return pushed;
   }
 
   /// 推上去的頁關掉後，等返回動畫播完再把選單滑回來，回到打開選單的

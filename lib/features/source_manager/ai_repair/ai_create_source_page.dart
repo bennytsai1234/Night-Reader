@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/core/ai_repair/ai_create_prompt.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
@@ -13,7 +14,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 import 'ai_repair_page.dart';
 import 'ai_repair_settings_page.dart';
@@ -84,6 +85,7 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
   void initState() {
     super.initState();
     _url.addListener(_redraw);
+    _title.addListener(_redraw);
     BackgroundWork.instance.addListener(_redraw);
     unawaited(_loadService());
   }
@@ -106,9 +108,7 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 
   /// 背景工作的位置空著、也沒有還沒看過結果的那一件（ADR 0058）。
@@ -204,6 +204,14 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
 
   @override
   Widget build(BuildContext context) {
+    return DiscardChangesScope(
+      dirty: _url.text.isNotEmpty || _title.text.isNotEmpty,
+      blocked: _starting,
+      child: _buildPage(context),
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     final service = _service;
     return Scaffold(
       extendBodyBehindAppBar: true,

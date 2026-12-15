@@ -2,6 +2,9 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
+import 'package:night_reader/features/reader/features/tts/tts_settings_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/playback/tts_service.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
@@ -12,7 +15,6 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
-import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
@@ -98,7 +100,7 @@ class ReaderTtsPanel extends StatelessWidget {
                     fractionDigits: 1,
                     unit: '倍',
                     onChanged: (value) =>
-                        _reportSaveFailure(context, tts.setRate(value)),
+                        reportTtsSaveFailure(context, tts.setRate(value)),
                   ),
                 ),
                 // 音調是挑聲音時才調的，和引擎、音色一起放在「我的 → 朗讀與
@@ -108,7 +110,10 @@ class ReaderTtsPanel extends StatelessWidget {
             GroupedSection(
               margin: EdgeInsets.zero,
               children: [
-                GroupedContent(child: _HighlightSection(settings: settings)),
+                GroupedContent(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+                  child: _HighlightSection(settings: settings),
+                ),
               ],
             ),
           ],
@@ -131,11 +136,14 @@ class _HighlightSection extends StatefulWidget implements GroupedSkeletonItem {
 
   final ReaderSettingsController settings;
 
+  static const _inset = EdgeInsets.symmetric(horizontal: AppGrouped.rowPadding);
+
   @override
   GroupedItemShape skeletonShape(
     BuildContext context, {
     required double width,
   }) {
+    width -= _inset.horizontal;
     // 預覽的字（底色太大，不畫）。
     final text = GroupedItemShape.rich(
       context,
@@ -198,7 +206,10 @@ class _HighlightSection extends StatefulWidget implements GroupedSkeletonItem {
         Offset(0, strengthTop + (_strengthRowHeight - strength.height) / 2),
       ),
     );
-    return GroupedItemShape(strengthTop + _strengthRowHeight, marks: marks);
+    return GroupedItemShape(
+      strengthTop + _strengthRowHeight,
+      marks: marks,
+    ).padded(_inset);
   }
 
   static const String _strengthLabel = '深淺';
@@ -224,10 +235,23 @@ class _HighlightSectionState extends State<_HighlightSection> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _HighlightPreview(settings: settings, strength: strength),
+        Padding(
+          padding: _HighlightSection._inset,
+          child: _HighlightPreview(settings: settings, strength: strength),
+        ),
         const SizedBox(height: _HighlightSection._previewGap),
-        _HighlightColorRow(settings: settings),
-        SizedBox(
+        Padding(
+          padding: _HighlightSection._inset,
+          // 最右一格延伸進卡片內距的部分交給整排接。
+          child: HitSlop(
+            inflate: const EdgeInsets.only(
+              right: (AppGlass.buttonSize - _HighlightColorRow._swatchSize) / 2,
+            ),
+            child: _HighlightColorRow(settings: settings),
+          ),
+        ),
+        Container(
+          padding: _HighlightSection._inset,
           height: _HighlightSection._strengthRowHeight,
           child: Row(
             children: [
@@ -327,7 +351,6 @@ class _HighlightColorRow extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final palette = StylePalette.of(context);
     // 只有色票寬（30）的格子左右各補到 44；格子已經比 44 高，上下不用補。
-    // 最右邊那格的右側在卡片的內距裡、這一欄外面，[HitSlop] 收不到。
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
@@ -342,9 +365,8 @@ class _HighlightColorRow extends StatelessWidget {
               // 也跟著被排除，要在這裡補上。
               excludeSemantics: true,
               onTap: () => settings.setHighlightColor(option),
-              child: InkResponse(
+              child: PressScale(
                 onTap: () => settings.setHighlightColor(option),
-                radius: _swatchSize,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
@@ -387,15 +409,4 @@ class _HighlightColorRow extends StatelessWidget {
       ],
     );
   }
-}
-
-/// 參數保存失敗時 TTSService 已把數值還原；這裡只負責告知使用者。
-void _reportSaveFailure(BuildContext context, Future<void> save) {
-  unawaited(
-    save.catchError((Object _) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(const SnackBar(content: UiText('朗讀設定儲存失敗，已恢復原本的值')));
-    }),
-  );
 }

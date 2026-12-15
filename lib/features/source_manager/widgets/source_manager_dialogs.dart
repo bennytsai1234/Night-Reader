@@ -1,5 +1,6 @@
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -132,19 +133,17 @@ class SourceManagerDialogs {
     BuildContext context,
     CheckSourceService checkService,
   ) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     try {
       final text = await checkService.diagnostics.read();
       if (text.isEmpty) {
-        messenger.showSnackBar(const SnackBar(content: UiText('這次校驗沒有診斷')));
+        notices.show('這次校驗沒有診斷');
         return;
       }
       await Clipboard.setData(ClipboardData(text: text));
-      messenger.showSnackBar(const SnackBar(content: UiText('已複製校驗診斷')));
-    } catch (error) {
-      messenger.showSnackBar(
-        SnackBar(content: UiText('複製校驗診斷失敗：${userErrorReason(error)}')),
-      );
+      notices.show('已複製校驗診斷');
+    } catch (error, stackTrace) {
+      notices.show(failureMessage('複製校驗診斷', error, stackTrace));
     }
   }
 
@@ -201,9 +200,7 @@ class SourceManagerDialogs {
         }
       } catch (error) {
         if (pageContext.mounted) {
-          ScaffoldMessenger.of(pageContext).showSnackBar(
-            SnackBar(content: UiText(failureMessage('校驗啟動', error))),
-          );
+          AppNotice.of(pageContext).show(failureMessage('校驗啟動', error));
         }
       }
     }
@@ -228,6 +225,14 @@ class SourceManagerDialogs {
               checkContent: checkContent,
             ).normalized().summary;
             return AppBottomSheet(
+              dirty:
+                  keywordController.text != initial.keyword ||
+                  timeoutController.text != initial.timeoutSeconds.toString() ||
+                  checkSearch != initial.checkSearch ||
+                  checkDiscovery != initial.checkDiscovery ||
+                  checkInfo != initial.checkInfo ||
+                  checkCategory != initial.checkCategory ||
+                  checkContent != initial.checkContent,
               title: checkAll
                   ? '校驗全部 $targetCount 個書源'
                   : '校驗選中的 $targetCount 個書源',
@@ -349,14 +354,11 @@ class SourceManagerDialogs {
     try {
       final affected = await provider.clearCheckMarks(urls);
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: UiText('已清除 $affected 個書源的校驗標記')));
+        AppNotice.of(context).show('已清除 $affected 個書源的校驗標記');
       }
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: UiText(failureMessage('清除校驗標記', error))),
-        );
+        AppNotice.of(context).show(failureMessage('清除校驗標記', error));
       }
     }
   }
@@ -367,18 +369,15 @@ class SourceManagerDialogs {
     SourceManagerProvider provider,
   ) async {
     final chosen = await pickSourceTagsToDelete(context, provider);
-    if (chosen == null || chosen.isEmpty) return;
+    if (chosen == null || chosen.urls.isEmpty) return;
     try {
       final affected = await provider.deleteSourcesWithTags(chosen);
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: UiText('已刪除 $affected 個書源')));
+        AppNotice.of(context).show('已刪除 $affected 個書源');
       }
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: UiText(failureMessage('刪除', error))));
+        AppNotice.of(context).show(failureMessage('刪除', error));
       }
     }
   }
@@ -534,8 +533,8 @@ class _DebugKeyShortcuts extends StatelessWidget {
 
 /// 問要刪帶哪些標籤的書源：底部面板裡類別、校驗標記、自己的分組各一組，
 /// 每個標籤寫有幾個書源，預設都不勾；按頁首的「刪除 N 個」再確認一次。
-/// 回傳勾選的標籤，取消時是 null。
-Future<Set<SourceTag>?> pickSourceTagsToDelete(
+/// 回傳確認的標籤和當時列入計數的網址，取消時是 null。
+Future<SourceTagDeletion?> pickSourceTagsToDelete(
   BuildContext context,
   SourceManagerProvider provider,
 ) {
@@ -565,12 +564,13 @@ Future<Set<SourceTag>?> pickSourceTagsToDelete(
     ),
   ];
   final selected = <SourceTag>{};
-  return AppBottomSheet.showCustom<Set<SourceTag>>(
+  return AppBottomSheet.showCustom<SourceTagDeletion>(
     context: context,
     isScrollControlled: true,
     builder: (sheetContext) => StatefulBuilder(
       builder: (sheetContext, setState) {
-        final count = provider.countSourcesWithTags(selected);
+        final preview = provider.previewTagDeletion(selected);
+        final count = preview.urls.length;
         Future<void> confirm() async {
           final ok = await showAppConfirm(
             context: sheetContext,
@@ -581,12 +581,13 @@ Future<Set<SourceTag>?> pickSourceTagsToDelete(
             irreversible: true,
           );
           if (ok && sheetContext.mounted) {
-            Navigator.pop(sheetContext, Set<SourceTag>.of(selected));
+            Navigator.pop(sheetContext, preview);
           }
         }
 
         return AppBottomSheet(
           title: '按標籤刪除',
+          dirty: selected.isNotEmpty,
           trailing: GlassTextButton(
             label: count == 0 ? '刪除' : '刪除 $count 個',
             destructive: true,

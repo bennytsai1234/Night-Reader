@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
@@ -79,93 +80,86 @@ class _ReaderHighlightSheetState extends State<ReaderHighlightSheet> {
 
   @override
   Widget build(BuildContext context) {
-    // 面板不會自己避開鍵盤：寫備忘時整個面板墊高鍵盤的高度。
-    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
-    return Padding(
-      padding: EdgeInsets.only(bottom: keyboard),
-      child: ReaderSheetScaffold(
-        title: '標註',
-        // 看得到面板上方那一段正文，換顏色時就看得到效果。
-        maxHeightFactor: 0.7,
-        children: [
-          GroupedSection(
-            children: [
+    return ReaderSheetScaffold(
+      title: '標註',
+      // 看得到面板上方那一段正文，換顏色時就看得到效果。
+      maxHeightFactor: 0.7,
+      children: [
+        GroupedSection(
+          children: [
+            GroupedRow(
+              // 摘錄與章名是書的資料，照閱讀偏好（ADR 0066）。
+              translateTitle: false,
+              title: context.zh(withSingleLineBreaks(_highlight.quote)),
+              maxTitleLines: 4,
+              translateSubtitle: false,
+              subtitle: context.zh(_highlight.chapterTitle),
+              maxSubtitleLines: 1,
+            ),
+          ],
+        ),
+        GroupedSection(
+          children: [
+            HighlightColorRow(
+              selected: _highlight.color,
+              onSelected: (color) => _update(_current.copyWith(color: color)),
+            ),
+          ],
+        ),
+        GroupedSection(
+          children: [
+            for (final style in HighlightStyle.values)
               GroupedRow(
-                // 摘錄與章名是書的資料，照閱讀偏好（ADR 0066）。
-                translateTitle: false,
-                title: context.zh(withSingleLineBreaks(_highlight.quote)),
-                maxTitleLines: 4,
-                translateSubtitle: false,
-                subtitle: context.zh(_highlight.chapterTitle),
-                maxSubtitleLines: 1,
-              ),
-            ],
-          ),
-          GroupedSection(
-            children: [
-              HighlightColorRow(
-                selected: _highlight.color,
-                onSelected: (color) => _update(_current.copyWith(color: color)),
-              ),
-            ],
-          ),
-          GroupedSection(
-            children: [
-              for (final style in HighlightStyle.values)
-                GroupedRow(
-                  title: style.label,
-                  showChevron: false,
-                  trailing: style == _highlight.style
-                      ? Icon(
-                          Icons.check_rounded,
-                          color: Theme.of(context).colorScheme.primary,
-                        )
-                      : null,
-                  onTap: () => _update(_current.copyWith(style: style)),
-                ),
-            ],
-          ),
-          GroupedSection(
-            children: [
-              GroupedRow(title: '備忘', showChevron: false),
-              GroupedTextFieldRow(
-                controller: _note,
-                minLines: 2,
-                maxLines: 6,
-                keyboardType: TextInputType.multiline,
-              ),
-            ],
-          ),
-          GroupedSection(
-            children: [
-              GroupedRow(
-                title: '複製',
+                title: style.label,
                 showChevron: false,
-                onTap: () {
-                  unawaited(
-                    Clipboard.setData(
-                      ClipboardData(
-                        text: withSingleLineBreaks(_highlight.quote),
-                      ),
-                    ),
-                  );
-                  Navigator.of(context).pop();
-                },
+                trailing: style == _highlight.style
+                    ? Icon(
+                        Icons.check_rounded,
+                        color: Theme.of(context).colorScheme.primary,
+                      )
+                    : null,
+                onTap: () => _update(_current.copyWith(style: style)),
               ),
-              GroupedRow(
-                title: '刪除',
-                destructive: true,
-                showChevron: false,
-                onTap: () {
-                  _deleted = true;
-                  Navigator.of(context).pop();
-                  widget.onDelete(_current);
-                },
-              ),
-            ],
-          ),
-        ],
-      ),
+          ],
+        ),
+        GroupedSection(
+          children: [
+            GroupedRow(title: '備忘', showChevron: false),
+            GroupedTextFieldRow(
+              controller: _note,
+              minLines: 2,
+              maxLines: 6,
+              keyboardType: TextInputType.multiline,
+            ),
+          ],
+        ),
+        GroupedSection(
+          children: [
+            GroupedRow(
+              title: '複製',
+              showChevron: false,
+              onTap: () {
+                unawaited(
+                  Clipboard.setData(
+                    ClipboardData(text: withSingleLineBreaks(_highlight.quote)),
+                  ),
+                );
+                Navigator.of(context).pop();
+              },
+            ),
+            GroupedRow(
+              title: '刪除',
+              destructive: true,
+              showChevron: false,
+              onTap: () {
+                _deleted = true;
+                Navigator.of(context).pop();
+                widget.onDelete(_current);
+              },
+            ),
+          ],
+        ),
+      ],
     );
   }
 }
@@ -232,9 +226,8 @@ class HighlightColorRow extends StatelessWidget implements GroupedSkeletonItem {
                   label: context.ui(color.label),
                   excludeSemantics: true,
                   onTap: () => onSelected(color),
-                  child: InkResponse(
+                  child: PressScale(
                     onTap: () => onSelected(color),
-                    radius: _swatchSize,
                     child: Container(
                       width: _swatchSize,
                       height: _swatchSize,

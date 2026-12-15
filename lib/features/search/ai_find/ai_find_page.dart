@@ -3,6 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/ai_find/ai_find_avoid.dart';
@@ -240,9 +242,7 @@ class _AiFindPageState extends State<AiFindPage> {
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 
   /// 背景工作的位置空著、也沒有還沒看過結果的那一次（ADR 0058）。
@@ -844,7 +844,7 @@ class _AiFindPickRow extends StatelessWidget implements GroupedSkeletonItem {
   @override
   Widget build(BuildContext context) {
     final book = pick.book;
-    return InkWell(
+    return PressInk(
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute<void>(
           builder: (_) => bookPage(

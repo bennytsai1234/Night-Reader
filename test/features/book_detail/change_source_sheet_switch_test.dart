@@ -11,9 +11,11 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source_switch/source_switch_service.dart';
+import 'package:night_reader/features/book_detail/widgets/book_detail_change_source_item.dart';
 import 'package:night_reader/features/book_detail/widgets/change_source_sheet.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
 /// 換源清單一打開就搜尋；這裡不給結果，讀書源一直等著，清單留在搜尋中。
 class _PendingSourceDao extends Fake implements BookSourceDao {
@@ -102,6 +104,39 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     expect(find.byType(ChangeSourceSheet), findsNothing);
   }
+
+  testWidgets('字級放大時換源列可拖看完整章數，拖曳不會切換書源', (tester) async {
+    var switched = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Scaffold(
+          body: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: SizedBox(
+              width: 316,
+              child: BookDetailChangeSourceItem(
+                searchBook: candidate,
+                chapterCount: 123456,
+                onTap: () => switched = true,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    final count = find.byWidgetPredicate(
+      (w) => w is DragOverflowText && w.child.data == '共 123456 章',
+    );
+    final scroll = tester.state<ScrollableState>(
+      find.descendant(of: count, matching: find.byType(Scrollable)),
+    );
+    await tester.drag(count, const Offset(-180, 0));
+    await tester.pumpAndSettle();
+    expect(scroll.position.pixels, greaterThan(0));
+    expect(switched, isFalse);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('換源途中關掉清單，換完照樣交回換好的書源', (tester) async {
     final switching = Completer<PreparedSourceSwitch>();

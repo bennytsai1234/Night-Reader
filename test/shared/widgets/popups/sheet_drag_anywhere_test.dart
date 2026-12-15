@@ -437,7 +437,7 @@ void main() {
     expect(sheet, findsNothing);
   });
 
-  testWidgets('搜尋範圍面板：自己的拖曳照舊，從頁首往下拉收起一次', (tester) async {
+  testWidgets('搜尋範圍面板：沒有改過選取，從頁首往下拉收起一次', (tester) async {
     GetIt.instance.registerSingleton<BookSourceDao>(_NoSources());
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;

@@ -518,6 +518,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   }
 
   Future<List<BookChapter>> _loadChapters(BookSource source, Book book) async {
+    final inUse = _inUse;
     final stored = await _chapterStore.getByBook(book.bookUrl);
     if (stored.isNotEmpty) return stored;
     final fetched = await _sourceService.getChapterList(source, book);
@@ -527,8 +528,11 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         ..index = i
         ..bookUrl = book.bookUrl;
     }
-    await _chapterStore.insertChapters(fetched);
-    return fetched;
+    return _chapterStore.fillMissingChapters(
+      book.bookUrl,
+      fetched,
+      revision: await inUse?.revision,
+    );
   }
 
   /// 接著上次聽的地方：抓這本書的雲端進度，最多等 [openGrace]，等到了而且
@@ -1004,7 +1008,9 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       // （`ReaderProgressController`）與漫畫閱讀器。
       final chapters = _chapterStore;
       int? moved;
-      await chapters.transaction(() async {
+      final inUse = _inUse;
+      final saved = await chapters.transaction(() async {
+        if (await inUse?.isCurrent(_books) == false) return false;
         // 手上的書照舊記播放器目錄的序號：換源照這份目錄估位置。
         final index =
             await MovedChapters.indexOf(
@@ -1022,7 +1028,9 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
           chapter.title,
           ms,
         );
+        return true;
       });
+      if (!saved) return false;
       if (moved case final time?) book.progressTime = time;
       return true;
     } catch (error, stackTrace) {

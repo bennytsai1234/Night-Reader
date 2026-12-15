@@ -15,7 +15,7 @@ class LicensesPage extends StatefulWidget {
   const LicensesPage({super.key, this.licenses});
 
   /// 測試用；正式頁面讀 [LicenseRegistry.licenses]。
-  final Stream<LicenseEntry>? licenses;
+  final Stream<LicenseEntry> Function()? licenses;
 
   @override
   State<LicensesPage> createState() => _LicensesPageState();
@@ -35,7 +35,8 @@ class _LicensesPageState extends State<LicensesPage> {
   Future<void> _load() async {
     try {
       final packages = <String, List<LicenseEntry>>{};
-      await for (final entry in widget.licenses ?? LicenseRegistry.licenses) {
+      await for (final entry
+          in widget.licenses?.call() ?? LicenseRegistry.licenses) {
         for (final package in entry.packages) {
           packages.putIfAbsent(package, () => []).add(entry);
         }
@@ -63,9 +64,17 @@ class _LicensesPageState extends State<LicensesPage> {
 
   Widget _buildBody(BuildContext context) {
     if (_failed) {
-      return const AppStateView(
+      return AppStateView(
         icon: Icons.description_outlined,
         title: '開源許可證載入失敗',
+        primaryAction: AppStateAction(
+          label: '重試',
+          onPressed: () {
+            if (!_failed) return;
+            setState(() => _failed = false);
+            _load();
+          },
+        ),
         tone: AppStateTone.error,
       );
     }

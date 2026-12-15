@@ -205,9 +205,13 @@ class BookDetailSkeleton extends StatelessWidget {
           ),
         ),
         for (var i = 0; i < 3; i++)
-          const Padding(
-            padding: EdgeInsets.only(left: AppSpacing.sm),
-            child: SkeletonBox(
+          Padding(
+            padding: EdgeInsets.only(
+              left: i == 0
+                  ? BookInfoTocBar.buttonGap / 2
+                  : BookInfoTocBar.buttonGap,
+            ),
+            child: const SkeletonBox(
               width: BookInfoTocBar.buttonSize,
               height: BookInfoTocBar.buttonSize,
               borderRadius: BorderRadius.all(

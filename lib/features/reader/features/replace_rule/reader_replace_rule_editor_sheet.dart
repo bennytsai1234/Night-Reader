@@ -1,10 +1,9 @@
 import 'dart:async';
 
 import 'package:night_reader/core/chinese/chinese_display.dart';
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/features/reader/features/replace_rule/replace_rule_drafts.dart';
 import 'package:night_reader/features/replace_rule/replace_rule_exchange.dart';
@@ -16,6 +15,7 @@ import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 class ReaderReplaceRuleEditorSheet extends StatefulWidget {
   const ReaderReplaceRuleEditorSheet({
@@ -239,8 +239,7 @@ class _ReaderReplaceRuleEditorSheetState
     if (!_formKey.currentState!.validate()) return;
     final rule = _ruleFromForm();
     if (!rule.isValid()) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: UiText('規則格式無效，請檢查正則內容')));
+      AppNotice.of(context).show('規則格式無效，請檢查正則內容');
       return;
     }
     setState(() => _saving = true);
@@ -250,9 +249,7 @@ class _ReaderReplaceRuleEditorSheetState
       Navigator.pop(context);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: UiText(failureMessage('儲存規則', error))));
+      AppNotice.of(context).show(failureMessage('儲存規則', error));
       setState(() => _saving = false);
     }
   }
@@ -260,36 +257,32 @@ class _ReaderReplaceRuleEditorSheetState
   /// 把畫面上的這條規則複製成 JSON（Legado 讀得懂，同 Legado 編輯頁的
   /// 「複製規則」）。
   Future<void> _copyRule() async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     try {
       await Clipboard.setData(
         ClipboardData(text: encodeReplaceRule(_ruleFromForm())),
       );
-      messenger.showSnackBar(const SnackBar(content: UiText('已複製至剪貼簿')));
+      notices.show('已複製替換規則');
     } catch (error) {
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('複製規則', error))),
-      );
+      notices.show(failureMessage('複製規則', error));
     }
   }
 
   /// 從剪貼簿貼一條規則進來：欄位換成那一條的，編號與順序留著這一條的
   /// （同 Legado）；按「儲存」才存。剪貼簿裡不是規則時欄位不動。
   Future<void> _pasteRule() async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     final ClipboardData? data;
     try {
       data = await Clipboard.getData(Clipboard.kTextPlain);
     } catch (error) {
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('貼上規則', error))),
-      );
+      notices.show(failureMessage('貼上規則', error));
       return;
     }
     if (!mounted) return;
     final rule = decodeOneReplaceRule(data?.text);
     if (rule == null) {
-      messenger.showSnackBar(const SnackBar(content: UiText('剪貼簿裡不是替換規則')));
+      notices.show('剪貼簿裡不是替換規則');
       return;
     }
     setState(() {

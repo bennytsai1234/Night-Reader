@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/rendering.dart'
     show BoxHitTestResult, PipelineOwner, RenderProxyBox, RenderSliver;
@@ -669,36 +670,46 @@ class _SearchViewState extends State<SearchView> {
         AppGrouped.margin,
         AppSpacing.sm,
         AppGrouped.margin,
-        0,
+        2,
       ),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.1),
-          borderRadius: AppGrouped.cardRadius,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppGrouped.rowPadding,
-            vertical: AppSpacing.xs,
+      // 提示底色原高 36，上方留白 6，底下只補缺少的 2。
+      child: HitSlop(
+        inflate: const EdgeInsets.only(top: AppSpacing.sm, bottom: 2),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.1),
+            borderRadius: AppGrouped.cardRadius,
           ),
-          child: Row(
-            children: [
-              Icon(icon, size: 16, color: color),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: UiText(
-                  text,
-                  style: AppTextStyles.labelSm.copyWith(
-                    height: 1.3,
-                    color: color,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppGrouped.rowPadding,
+              vertical: AppSpacing.xs,
+            ),
+            child: HitSlop.toMinSize(
+              const Size(0, AppGlass.buttonSize),
+              child: Row(
+                children: [
+                  Icon(icon, size: 16, color: color),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: UiText(
+                      text,
+                      style: AppTextStyles.labelSm.copyWith(
+                        height: 1.3,
+                        color: color,
+                      ),
+                    ),
                   ),
-                ),
+                  for (final action in actions) ...[
+                    const SizedBox(width: AppSpacing.md),
+                    HitSlop.toMinSize(
+                      const Size.square(AppGlass.buttonSize),
+                      child: action,
+                    ),
+                  ],
+                ],
               ),
-              for (final action in actions) ...[
-                const SizedBox(width: AppSpacing.md),
-                action,
-              ],
-            ],
+            ),
           ),
         ),
       ),
@@ -734,10 +745,9 @@ class _SearchViewState extends State<SearchView> {
       AppGrouped.margin,
       AppSpacing.xs,
     ),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: GlassCapsule.height),
-      // 搜尋結束時進度字樣與工具列在同一格交叉淡換；工具列的膠囊都是
-      // blur: false，可以跟著淡。
+    // 進度與結果共用上下的留白。從留白起手橫滑也交給膠囊的捲動列。
+    child: HitSlop(
+      inflate: const EdgeInsets.only(top: AppSpacing.sm, bottom: AppSpacing.xs),
       child: _FadeSwap(
         alignment: AlignmentDirectional.centerStart,
         child: p.stage.unfinished
@@ -795,28 +805,32 @@ class _SearchViewState extends State<SearchView> {
     };
     return Padding(
       padding: const EdgeInsets.only(left: AppGrouped.rowPadding),
-      child: Row(
-        children: [
-          Expanded(
-            child: DragOverflowText(
-              child: UiText(
-                text,
-                style: AppTextStyles.labelXs.copyWith(
-                  height: 1.3,
-                  color: AppChrome.of(context).sectionText,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: GlassCapsule.height),
+        child: Row(
+          children: [
+            Expanded(
+              child: DragOverflowText(
+                child: UiText(
+                  text,
+                  style: AppTextStyles.labelXs.copyWith(
+                    height: 1.3,
+                    color: AppChrome.of(context).sectionText,
+                  ),
+                  maxLines: 1,
                 ),
-                maxLines: 1,
               ),
             ),
-          ),
-          if (action != null) ...[
-            const SizedBox(width: AppSpacing.md),
-            Padding(
-              padding: const EdgeInsets.only(right: AppGrouped.rowPadding),
-              child: action,
-            ),
+            if (action != null) ...[
+              const SizedBox(width: AppSpacing.md),
+              HitSlop.toMinSize(
+                const Size.square(AppGlass.buttonSize),
+                child: action,
+              ),
+              const SizedBox(width: AppGrouped.rowPadding),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -1008,7 +1022,7 @@ class _SearchViewState extends State<SearchView> {
       isScrollControlled: true,
       showDragHandle: true,
       // 輸入框控制器由面板擁有，退場動畫結束後才釋放。
-      builder: (sheetContext) => TextControllersScope(
+      builder: (_) => TextControllersScope(
         initialTexts: [provider.authorFilter, provider.blockedWords],
         // 面板在另一條路由上，拿不到頁面的 provider；用會跟著通知重建的
         // ChangeNotifierProvider.value 接過來，不是 Provider.value。
@@ -1020,109 +1034,100 @@ class _SearchViewState extends State<SearchView> {
               final sources = p.availableSourceFilters;
               final primary = Theme.of(context).colorScheme.primary;
               return SafeArea(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.85,
                   ),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SheetHeader(
-                          title: '篩選搜尋結果',
-                          trailing: PlainTextAction(
-                            label: '清除',
-                            onPressed: () {
-                              authorController.clear();
-                              p.clearResultFilters();
-                            },
-                          ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SheetHeader(
+                        title: '篩選搜尋結果',
+                        trailing: PlainTextAction(
+                          label: '清除',
+                          onPressed: () {
+                            authorController.clear();
+                            p.clearResultFilters();
+                          },
                         ),
-                        Flexible(
-                          child: SingleChildScrollView(
-                            padding: const EdgeInsets.only(
-                              bottom: AppSpacing.xl,
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                // 「只看有封面」「分類包含」拿掉了：封面
-                                // 是書源給不給的事，分類字樣各書源寫法不
-                                // 一（ADR 0030）。
+                      ),
+                      Flexible(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.only(bottom: AppSpacing.xl),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              // 「只看有封面」「分類包含」拿掉了：封面
+                              // 是書源給不給的事，分類字樣各書源寫法不
+                              // 一（ADR 0030）。
+                              GroupedSection(
+                                topGap: AppSpacing.sm,
+                                children: [
+                                  GroupedSwitchRow(
+                                    title: '只看已加入書架',
+                                    value: p.onlyInBookshelf,
+                                    onChanged: p.setOnlyInBookshelf,
+                                  ),
+                                  GroupedTextFieldRow(
+                                    label: '作者包含',
+                                    controller: authorController,
+                                    hintText: '不限',
+                                    onChanged: p.setAuthorFilter,
+                                  ),
+                                ],
+                              ),
+                              // 屏蔽詞記在手機上、每次搜尋都套用，「清除」
+                              // 不清它：清的是這次搜尋的篩選。
+                              GroupedSection(
+                                children: [
+                                  GroupedTextFieldRow(
+                                    label: '屏蔽詞',
+                                    controller: blockedController,
+                                    hintText: '不屏蔽',
+                                    onChanged: p.setBlockedWords,
+                                  ),
+                                ],
+                              ),
+                              if (sources.isEmpty)
+                                const GroupedSection(
+                                  children: [GroupedRow(title: '目前沒有可篩選的書源')],
+                                )
+                              else
                                 GroupedSection(
-                                  topGap: AppSpacing.sm,
                                   children: [
-                                    GroupedSwitchRow(
-                                      title: '只看已加入書架',
-                                      value: p.onlyInBookshelf,
-                                      onChanged: p.setOnlyInBookshelf,
-                                    ),
-                                    GroupedTextFieldRow(
-                                      label: '作者包含',
-                                      controller: authorController,
-                                      hintText: '不限',
-                                      onChanged: p.setAuthorFilter,
-                                    ),
-                                  ],
-                                ),
-                                // 屏蔽詞記在手機上、每次搜尋都套用，「清除」
-                                // 不清它：清的是這次搜尋的篩選。
-                                GroupedSection(
-                                  children: [
-                                    GroupedTextFieldRow(
-                                      label: '屏蔽詞',
-                                      controller: blockedController,
-                                      hintText: '不屏蔽',
-                                      onChanged: p.setBlockedWords,
-                                    ),
-                                  ],
-                                ),
-                                if (sources.isEmpty)
-                                  const GroupedSection(
-                                    children: [GroupedRow(title: '目前沒有可篩選的書源')],
-                                  )
-                                else
-                                  GroupedSection(
-                                    children: [
-                                      for (final source in sources)
-                                        Semantics(
-                                          checked: p.sourceFilters.contains(
-                                            source,
-                                          ),
-                                          child: GroupedRow(
-                                            translateTitle: false,
-                                            title: source,
-                                            showChevron: false,
-                                            onTap: () =>
-                                                p.toggleSourceFilter(source),
-                                            trailing: SizedBox(
-                                              width: 22,
-                                              child:
-                                                  p.sourceFilters.contains(
-                                                    source,
+                                    for (final source in sources)
+                                      Semantics(
+                                        checked: p.sourceFilters.contains(
+                                          source,
+                                        ),
+                                        child: GroupedRow(
+                                          translateTitle: false,
+                                          title: source,
+                                          showChevron: false,
+                                          onTap: () =>
+                                              p.toggleSourceFilter(source),
+                                          trailing: SizedBox(
+                                            width: 22,
+                                            child:
+                                                p.sourceFilters.contains(source)
+                                                ? Icon(
+                                                    Icons.check_rounded,
+                                                    size: 22,
+                                                    color: primary,
                                                   )
-                                                  ? Icon(
-                                                      Icons.check_rounded,
-                                                      size: 22,
-                                                      color: primary,
-                                                    )
-                                                  : null,
-                                            ),
+                                                : null,
                                           ),
                                         ),
-                                    ],
-                                  ),
-                              ],
-                            ),
+                                      ),
+                                  ],
+                                ),
+                            ],
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               );

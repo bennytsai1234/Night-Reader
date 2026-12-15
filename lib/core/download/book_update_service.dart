@@ -49,28 +49,32 @@ class BookUpdateService {
   final BookDao _bookDao;
 
   /// 進行中的檢查。書架與書籍詳情各自建立實例，所以放在 static 上共用。
-  static final Map<(String, String), Future<BookUpdateCheckResult>> _checking =
-      {};
+  static final Map<(BookRevision, String), Future<BookUpdateCheckResult>>
+  _checking = {};
 
-  Future<BookUpdateCheckResult> check(Book book) {
+  Future<BookUpdateCheckResult> check(Book book) async {
     if (book.isLocal) {
-      return Future.value(
-        BookUpdateCheckResult(bookUrl: book.bookUrl, newChapterCount: 0),
-      );
+      return BookUpdateCheckResult(bookUrl: book.bookUrl, newChapterCount: 0);
     }
-    final key = (book.bookUrl, book.origin);
+    final revision = await _bookDao.revisionOf(book.bookUrl);
+    final key = (revision, book.origin);
     // 不能寫成 `=> _checking.remove(...)`：remove 回傳的就是這個 Future，
     // whenComplete 會等它，變成自己等自己。
-    return _checking[key] ??= _check(book).whenComplete(() {
+    return _checking[key] ??= _check(book, revision).whenComplete(() {
       _checking.remove(key);
     });
   }
 
-  Future<BookUpdateCheckResult> _check(Book book) async {
+  Future<BookUpdateCheckResult> _check(Book book, BookRevision revision) async {
     final checkedAt = DateTime.now().millisecondsSinceEpoch;
     try {
-      final refreshed = await _refreshInSourceIsolate(book, checkedAt);
-      if (refreshed == null) {
+      final refreshed = await _refreshInSourceIsolate(
+        book,
+        checkedAt,
+        revision,
+      );
+      if (refreshed == null ||
+          await _bookDao.revisionOf(book.bookUrl) != revision) {
         return BookUpdateCheckResult(bookUrl: book.bookUrl, newChapterCount: 0);
       }
       final (:newCount, :moved) = refreshed;
@@ -89,7 +93,12 @@ class BookUpdateService {
       );
     } catch (e) {
       AppLog.w('檢查書籍更新失敗 ${book.name}: $e');
-      await _bookDao.updateLastCheckTime(book.bookUrl, checkedAt);
+      await _bookDao.writeIfCurrent(revision, () async {
+        final current = await _bookDao.getByUrl(book.bookUrl);
+        if (current?.origin == book.origin) {
+          await _bookDao.updateLastCheckTime(book.bookUrl, checkedAt);
+        }
+      });
       return BookUpdateCheckResult(
         bookUrl: book.bookUrl,
         newChapterCount: 0,
@@ -102,11 +111,14 @@ class BookUpdateService {
 /// 在書源 isolate 抓詳情與目錄並寫回資料庫，只把新章節數與換了網址的章
 /// 傳回來：上千章的目錄不必複製回畫面執行緒，比對與寫入也不在畫面執行緒
 /// 上做。工作會送進書源 isolate，所以在頂層函式裡建立，只捕捉書與時間。
-Future<_Refreshed?> _refreshInSourceIsolate(Book book, int checkedAt) =>
-    SourceIsolate.run(
-      (cancelToken) => _refreshFromSource(book, checkedAt),
-      affinity: book.origin,
-    );
+Future<_Refreshed?> _refreshInSourceIsolate(
+  Book book,
+  int checkedAt,
+  BookRevision revision,
+) => SourceIsolate.run(
+  (cancelToken) => _refreshFromSource(book, checkedAt, revision),
+  affinity: book.origin,
+);
 
 /// 寫回資料庫並回傳新章節數與換了網址的章（舊網址 → 新網址，
 /// [BookTocReplacer.replace]）；檢查期間書被移出書架或換了書源時不寫，回傳
@@ -114,7 +126,11 @@ Future<_Refreshed?> _refreshInSourceIsolate(Book book, int checkedAt) =>
 ///
 /// 網路請求期間使用者可能在讀這本書、改了設定或把它移出書架，所以寫回時
 /// 以資料庫裡最新的一筆為準，只換掉書源給的欄位。
-Future<_Refreshed?> _refreshFromSource(Book book, int checkedAt) async {
+Future<_Refreshed?> _refreshFromSource(
+  Book book,
+  int checkedAt,
+  BookRevision revision,
+) async {
   final bookDao = getIt<BookDao>();
   final tocReplacer = BookTocReplacer(
     chapterDao: getIt<ChapterDao>(),
@@ -127,7 +143,10 @@ Future<_Refreshed?> _refreshFromSource(Book book, int checkedAt) async {
   if (source == null || !source.isReadingEnabledByRuntime) {
     throw StateError('找不到可閱讀書源');
   }
-  final info = await sourceService.getBookInfo(source, book);
+  final request = book.copyWith()
+    ..infoHtml = book.infoHtml
+    ..tocHtml = book.tocHtml;
+  final info = await sourceService.getBookInfo(source, request);
   // 下面會用它換掉已存的目錄，所以目錄分頁要全部抓到；漏一頁或抓到空
   // 目錄就當這次檢查失敗，舊目錄不動。
   final chapters = await sourceService.getChapterList(
@@ -137,11 +156,10 @@ Future<_Refreshed?> _refreshFromSource(Book book, int checkedAt) async {
   );
   info.bookUrl = book.bookUrl;
   info.origin = book.origin;
-  info.originName = book.originName;
   if (info.tocUrl.isEmpty) {
     info.tocUrl = book.tocUrl;
   }
-  return bookDao.transaction<_Refreshed?>(() async {
+  return bookDao.writeIfCurrent<_Refreshed?>(revision, () async {
     final stored = await bookDao.getByUrl(book.bookUrl);
     // 檢查期間移出書架或換了書源：不寫回，免得書又回到書架上。不在
     // 書架上的書（從搜尋或發現打開的詳情）照樣寫回。
@@ -150,6 +168,15 @@ Future<_Refreshed?> _refreshFromSource(Book book, int checkedAt) async {
       return null;
     }
     final current = stored ?? book;
+    // 詳情也可能被讀者編輯。等書源回覆時改過的欄位，以這台的編輯為準。
+    if (current.name != book.name) info.name = current.name;
+    if (current.author != book.author) info.author = current.author;
+    if (current.kind != book.kind) info.kind = current.kind;
+    if (current.tocUrl != book.tocUrl) info.tocUrl = current.tocUrl;
+    info.originName = current.originName;
+    info.coverLocalPath = current.coverUrl == info.coverUrl
+        ? current.coverLocalPath
+        : null;
     info.isInBookshelf = current.isInBookshelf;
     info.group = current.group;
     info.order = current.order;
