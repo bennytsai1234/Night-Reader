@@ -134,7 +134,9 @@ ThemeData buildAppTheme(
       contentTextStyle: AppTextStyles.uiMd
           .copyWith(color: chrome.toastForeground, fontWeight: FontWeight.w400)
           .merge(fonts.bodyMedium),
-      shape: const RoundedRectangleBorder(borderRadius: AppRadius.cardLg),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(12)),
+      ),
       insetPadding: const EdgeInsets.fromLTRB(
         AppGrouped.margin,
         AppSpacing.sm,

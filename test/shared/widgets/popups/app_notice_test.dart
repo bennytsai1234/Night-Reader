@@ -1,15 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 void main() {
   late BuildContext context;
   late AppNotice notices;
   final bar = find.byType(SnackBar);
-  Future<void> open(WidgetTester tester) async {
+  Future<void> open(WidgetTester tester, {ThemeData? theme}) async {
     await tester.pumpWidget(
       MaterialApp(
+        theme: theme,
         home: Scaffold(
           body: Builder(
             builder: (c) {
@@ -206,6 +210,122 @@ void main() {
     expect(find.text('復原'), findsOneWidget);
     await tester.tap(find.text('復原'));
     await tester.pumpAndSettle();
+    expect(bar, findsNothing);
+  });
+
+  Finder surface() =>
+      find.descendant(of: bar, matching: find.byType(Material)).first;
+  Finder divider() => find.descendant(
+    of: bar,
+    matching: find.byWidgetPredicate(
+      (w) => w is SizedBox && w.width == 1 && w.height == 18,
+    ),
+  );
+
+  for (final (style, brightness) in [
+    (AppStyle.kraft, Brightness.light),
+    (AppStyle.paper, Brightness.light),
+    (AppStyle.plain, Brightness.dark),
+  ]) {
+    testWidgets('${style.name} 提示保留原本寬度、底距和顏色，只有按鈕前有分隔線', (tester) async {
+      final theme = buildAppTheme(style, brightness, pureBlack: true);
+      final chrome = theme.extension<AppChrome>()!;
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.reset);
+      await open(tester, theme: theme);
+      notices.show('已複製完整日誌');
+      await tester.pumpAndSettle();
+      final original = tester.getRect(surface());
+      expect(original, const Rect.fromLTWH(16, 796, 361, 46));
+      expect(divider(), findsNothing);
+
+      UndoNotice().show(context, message: (_) => '已刪除 2 個書籤', undo: () {});
+      await tester.pumpAndSettle();
+      expect(tester.getRect(surface()), original);
+      final material = tester.widget<Material>(surface());
+      expect(material.color, chrome.toastBackground);
+      expect(material.elevation, 0);
+      expect(
+        (material.shape! as RoundedRectangleBorder).borderRadius,
+        BorderRadius.circular(12),
+      );
+      expect(tester.getRect(divider()).center.dy, original.center.dy);
+      expect(tester.getSize(find.byType(SnackBarAction)), const Size(56, 44));
+      expect(
+        tester.getCenter(find.byType(SnackBarAction)).dy,
+        original.center.dy,
+      );
+      expect(
+        tester.getCenter(find.text('復原')).dy,
+        closeTo(original.center.dy, 2),
+      );
+      expect(
+        tester.getRect(find.byType(SnackBarAction)).left,
+        tester.getRect(divider()).right,
+      );
+      expect(tester.getTopLeft(find.text('已刪除 2 個書籤')).dx, original.left + 16);
+      final button = DefaultTextStyle.of(tester.element(find.text('復原'))).style;
+      expect(button.fontSize, 14);
+      expect(button.fontWeight, FontWeight.w600);
+      expect(button.height, 1.25);
+      expect(button.color, chrome.toastAction);
+      final body = DefaultTextStyle.of(tester.element(find.text('已刪除 2 個書籤')))
+          .style;
+      expect(body.color, chrome.toastForeground);
+      expect(body.fontSize, 15);
+    });
+  }
+
+  testWidgets('混排只縮小英文字母，保留中文與計數的字級', (tester) async {
+    await open(tester, theme: buildAppTheme(AppStyle.kraft, Brightness.light));
+    const message = '連線 WebDAV 失敗：已重試 2 次';
+    notices.show(message);
+    await tester.pumpAndSettle();
+    final text = tester.widget<Text>(find.text(message));
+    final spans = (text.textSpan! as TextSpan).children!.cast<TextSpan>();
+    expect(spans.map((s) => s.text).join(), message);
+    expect(spans.singleWhere((s) => s.text == 'WebDAV').style!.fontSize, 14);
+    expect(spans.last.style?.fontSize, isNull);
+    expect(divider(), findsNothing);
+  });
+
+  testWidgets('小螢幕放大字級，結果按鈕與長訊息能換行，位置仍避開鍵盤', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 780);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await open(
+      tester,
+      theme: buildAppTheme(AppStyle.plain, Brightness.dark, pureBlack: true),
+    );
+    final progress = notices.progress('正在重新取得本章…');
+    await tester.pumpAndSettle();
+    final original = tester.getRect(surface());
+    expect(original.bottom, 490);
+    expect(divider(), findsNothing);
+    var tapped = false;
+    progress.finish(
+      '重新取得本章失敗：請先登入書源，再回來讀取本章內容',
+      action: (
+        label: '前往驗證',
+        onPressed: () {
+          tapped = true;
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    final result = tester.getRect(surface());
+    expect(result.bottom, original.bottom);
+    expect(result.height, greaterThan(original.height));
+    expect(tester.getRect(find.text('前往驗證')).right, lessThan(result.right));
+    expect(divider(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('前往驗證'));
+    await tester.pumpAndSettle();
+    expect(tapped, isTrue);
     expect(bar, findsNothing);
   });
 }
