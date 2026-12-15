@@ -7,7 +7,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 
 import '../book_detail_provider.dart';
 
-/// 目錄分組的組標題：章數與搜尋、清除搜尋、定位、排序四個小圓鈕。
+/// 目錄分組的組標題：章數與清除搜尋、搜尋、定位、排序四個小圓鈕。
 class BookInfoTocBar extends StatelessWidget {
   final BookDetailProvider provider;
   final VoidCallback onSearch;
@@ -46,6 +46,7 @@ class BookInfoTocBar extends StatelessWidget {
       required VoidCallback onPressed,
       Color? color,
     }) => SizedBox.square(
+      key: ValueKey(icon),
       dimension: AppGlass.buttonSize,
       child: Center(
         child: HitSlop.toMinSize(
@@ -91,18 +92,19 @@ class BookInfoTocBar extends StatelessWidget {
                   ),
                 ),
               ),
-              button(
-                icon: Icons.search_rounded,
-                tooltip: '搜尋目錄',
-                onPressed: onSearch,
-                color: isSearching ? primary : null,
-              ),
+              // 清除鈕從左側增減，右邊三顆常駐按鈕的位置不變。
               if (isSearching)
                 button(
                   icon: Icons.close_rounded,
                   tooltip: '清除目錄搜尋',
                   onPressed: provider.clearTocSearch,
                 ),
+              button(
+                icon: Icons.search_rounded,
+                tooltip: '搜尋目錄',
+                onPressed: onSearch,
+                color: isSearching ? primary : null,
+              ),
               button(
                 icon: Icons.my_location_rounded,
                 tooltip: '定位目前閱讀章節',
