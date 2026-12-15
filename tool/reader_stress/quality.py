@@ -135,9 +135,14 @@ def inspect(folder):
         # 以手勢目標為獨立依據。半像素邊界兩側都合法，不以每步取整累加。
         if abs(target - position) > 0.001:
             issues.append(dict(kind='捲動未跟手', requested=target, position=position))
-        y = snap(position)
+        # 手勢決定預期位移，實測繪製座標只用來還原段落間距與定位異常。
+        painted = record.get('painted', position)
+        checked(math.isfinite(painted), '繪製位置無效')
+        y = snap(painted)
+        if 'painted' in record and y != snap(target):
+            issues.append(dict(kind='繪製偏離手勢', expected=snap(target), observed=y))
         if previous is not None:
-            defect = movement(previous, frame, y-last_y)
+            defect = movement(previous, frame, snap(target)-snap(targets[-2]))
             if defect:
                 issues.append(defect)
             elif y != last_y and target == targets[-2]:

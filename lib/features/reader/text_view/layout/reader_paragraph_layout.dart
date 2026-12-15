@@ -21,12 +21,11 @@ final class ShapedGrapheme {
 
 /// 每份章節工作獨佔一個量字中的段落。暫停時保留已量好的字形，取消時直接釋放。
 final class ParagraphProbe {
-  ParagraphProbe({this.slice});
+  ParagraphProbe({this.shouldYield});
 
-  final Duration? slice;
+  final bool Function()? shouldYield;
   ui.Paragraph? _paragraph;
   final glyphs = <ShapedGrapheme>[];
-  final _watch = Stopwatch();
 
   void begin(ui.Paragraph paragraph) {
     assert(_paragraph == null);
@@ -36,12 +35,6 @@ final class ParagraphProbe {
   /// 先讀完一小批完整字形再看時間，確保每次恢復都能往前。
   bool advance(int length) {
     final paragraph = _paragraph!;
-    final budget = slice?.inMicroseconds;
-    if (budget != null) {
-      _watch
-        ..reset()
-        ..start();
-    }
     var offset = glyphs.isEmpty ? 0 : glyphs.last.end;
     while (offset < length) {
       final glyph = paragraph.getGlyphInfoAt(offset);
@@ -72,10 +65,7 @@ final class ParagraphProbe {
         ),
       );
       offset = range.end;
-      if (budget != null &&
-          glyphs.length % 8 == 0 &&
-          _watch.elapsedMicroseconds >= budget) {
-        _watch.stop();
+      if (glyphs.length % 8 == 0 && (shouldYield?.call() ?? false)) {
         return false;
       }
     }
@@ -86,7 +76,6 @@ final class ParagraphProbe {
       _paragraph!.getWordBoundary(ui.TextPosition(offset: offset));
 
   void dispose() {
-    _watch.stop();
     _paragraph?.dispose();
     _paragraph = null;
     glyphs.clear();

@@ -41,14 +41,15 @@ final class LayoutPump {
   PumpState _state = PumpState.idle;
   ({int first, int last})? _demand;
   int? _scheduledFrame;
-  int _spentThisFrame = 0;
+  final _frameWork = Stopwatch();
+  int _sliceEndMicros = 0;
   int _discardedWorkCount = 0;
   bool _draining = false;
   bool _disposed = false;
 
   int get queueDepth => _queue.length;
   int get discardedWorkCount => _discardedWorkCount;
-  int get frameWorkMicros => _spentThisFrame;
+  int get frameWorkMicros => _frameWork.elapsedMicroseconds;
   int maxCharsForBudget(Duration budget) => _costModel.maxCharsFor(budget);
 
   Stream<BlockReady> get completed => _completed.stream;
@@ -113,7 +114,9 @@ final class LayoutPump {
       }
     }
     invalidateChapter(source.chapterIndex);
-    final probe = ParagraphProbe(slice: _governor.ballisticSliceBudget);
+    final probe = ParagraphProbe(
+      shouldYield: () => frameWorkMicros >= _sliceEndMicros,
+    );
     final work = _ChapterWork(
       source,
       priority.index,
@@ -172,7 +175,7 @@ final class LayoutPump {
     _scheduledFrame = SchedulerBinding.instance.scheduleFrameCallback((_) {
       _scheduledFrame = null;
       if (_disposed) return;
-      _spentThisFrame = 0;
+      _frameWork.reset();
       _drain();
       _scheduleFrame();
     });
@@ -188,28 +191,32 @@ final class LayoutPump {
 
   int _drain() {
     if (_disposed || _draining) return 0;
+    final start = frameWorkMicros;
+    final budget = _governor.frameBudgetMicros(_state);
+    if (_queue.isEmpty || start >= budget) return 0;
     _draining = true;
+    _frameWork.start();
     var completed = 0;
     try {
-      final budget = _governor.frameBudgetMicros(_state);
-      while (!_disposed && _queue.isNotEmpty && _spentThisFrame < budget) {
+      final slice = _governor.ballisticSliceBudget.inMicroseconds;
+      // 第一筆必須往前。可中斷的章節工作沿用本幀時鐘，量字與斷行
+      // 都能在安全邊界交還，不會因為換了步驟就重新拿到一整份時間。
+      var spent = start;
+      while (!_disposed && _queue.isNotEmpty && spent < budget) {
         final work = _queue.reduce((a, b) => a.priority <= b.priority ? a : b);
-        final predicted = work is _LayoutWork
-            ? _costModel.predict(work.task).inMicroseconds
-            : _governor.ballisticSliceBudget.inMicroseconds;
-        if (_spentThisFrame > 0 && _spentThisFrame + predicted > budget) break;
+        if (spent > 0 &&
+            work is _LayoutWork &&
+            spent + _costModel.predict(work.task).inMicroseconds > budget) {
+          break;
+        }
+        _sliceEndMicros = math.min(budget, spent + slice);
         _queue.remove(work);
-        final watch = Stopwatch()..start();
         bool done;
         try {
           done = work.step(this);
         } catch (error, stack) {
           work.fail(error, stack);
           rethrow;
-        } finally {
-          final elapsed = watch.elapsed;
-          _spentThisFrame += math.max(1, elapsed.inMicroseconds);
-          _governor.recordPumpWork(elapsed);
         }
         if (done) {
           completed += 1;
@@ -218,8 +225,23 @@ final class LayoutPump {
         } else {
           work.cancel();
         }
+        spent = frameWorkMicros;
       }
     } finally {
+      _frameWork.stop();
+      final binding = SchedulerBinding.instance;
+      if (binding.schedulerPhase == SchedulerPhase.transientCallbacks ||
+          binding.schedulerPhase == SchedulerPhase.midFrameMicrotasks ||
+          binding.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+        // 引擎在 beginFrame 返回後才更新幀號。先結束計時，畫面送出後再配對。
+        final elapsed = frameWorkMicros - start;
+        binding.addPostFrameCallback((_) {
+          _governor.recordPumpWork(
+            binding.platformDispatcher.frameData.frameNumber,
+            elapsed,
+          );
+        });
+      }
       _draining = false;
     }
     return completed;

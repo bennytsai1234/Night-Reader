@@ -35,7 +35,9 @@ void main() {
     await reader.settle(tester);
     final position = reader.scrollPosition(tester);
     // 整個正文（含標註、選字與遮罩），不含 Flutter 置頂的除錯標籤。
-    final root = tester.renderObject(find.byType(ReaderPixelAlignment));
+    final root = tester.renderObject<RenderReaderPixelAlignment>(
+      find.byType(ReaderPixelAlignment),
+    );
     final rect = Offset.zero & readerTestSize;
     final gesture = await tester.startGesture(const Offset(160, 510));
     var tick = 0;
@@ -74,9 +76,15 @@ void main() {
       } finally {
         image.dispose();
       }
-      file.writeStringSync(
-        '${jsonEncode({'frame': index, 'target': (origin + target) * scale, 'position': position.pixels * scale, 'blocks': blocks})}\n',
-      );
+      final shift = root.child!.localToGlobal(Offset.zero, ancestor: root).dy;
+      final record = {
+        'frame': index,
+        'target': (origin + target) * scale,
+        'position': position.pixels * scale,
+        'painted': (position.pixels - shift) * scale,
+        'blocks': blocks,
+      };
+      file.writeStringSync('${jsonEncode(record)}\n');
       if (index % 50 == 0) {
         debugPrintSynchronously(
           '品質檢測 第 $index 幀，捲動 ${position.pixels.toStringAsFixed(2)}',

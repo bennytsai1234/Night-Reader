@@ -1,5 +1,6 @@
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/features/reader/text_view/view/admission_controller.dart';
+import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 import 'package:night_reader/features/reader/text_view/measure/chapter_plan_disk_cache.dart';
 import 'package:night_reader/features/reader/text_view/measure/metrics_disk_cache.dart';
 import 'package:night_reader/features/reader/text_view/measure/document_index.dart';
@@ -21,6 +22,54 @@ import 'package:night_reader/features/reader/text_view/overlay/selection_service
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('同一半像素的相鄰浮點值在長捲、回捲和負座標共用落點', () {
+    const align = RenderReaderPixelAlignment.alignedPhysicalOffset;
+    for (final sign in [1.0, -1.0]) {
+      for (final (value, below) in [
+        (7973.5, 7973.499999999999),
+        (1048576.5, 1048576.4999999998),
+      ]) {
+        expect(align(sign * below), sign * value.ceil());
+        expect(align(sign * value), sign * value.ceil());
+        expect(align(sign * (value - 0.000001)), sign * value.floor());
+        expect(align(sign * (value + 0.000001)), sign * value.ceil());
+      }
+    }
+  });
+
+  test('排版按幀結算，分段、回報延遲和無工作幀不改變其他工作耗時', () {
+    ui.FrameTiming timing(int id, int build, int raster) {
+      final start = 8333 * id;
+      return ui.FrameTiming(
+        frameNumber: id,
+        vsyncStart: start,
+        buildStart: start,
+        buildFinish: start + build,
+        rasterStart: start + build,
+        rasterFinish: start + build + raster,
+        rasterFinishWallTime: start + build + raster,
+      );
+    }
+
+    for (final parts in [1, 4]) {
+      final governor = BudgetGovernor();
+      for (var i = 0; i < parts; i++) {
+        governor.recordPumpWork(7, 2000 ~/ parts);
+      }
+      governor.recordPumpWork(8, 100);
+      governor.recordFrameTimings([
+        timing(7, 7000, 2000),
+        timing(8, 5100, 4000),
+      ]);
+      expect(governor.averageWorkMicros, 5000);
+      governor.recordFrameTimings([timing(9, 5000, 2000)]);
+      expect(governor.averageWorkMicros, 5000);
+      governor.recordPumpWork(10, 4000);
+      governor.recordFrameTimings([timing(10, 6000, 7000)]);
+      expect(governor.averageWorkMicros, 5200);
+    }
+  });
 
   group('ParagraphCache', () {
     test('滑過多章後只保留最近的段落，已在畫面的段落直到釋放才消失', () {

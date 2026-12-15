@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -71,16 +72,28 @@ final class RenderReaderPixelAlignment extends RenderProxyBox {
     markNeedsSemanticsUpdate();
   }
 
+  static double alignedPhysicalOffset(double physical) {
+    // 捲動保留原始精度。繪製、點選和座標轉換共用這個絕對位置，
+    // 正負半像素都向遠離零的一側取整，來回累加的浮點誤差不改變落點。
+    const relativePrecision = 1 / (1 << 52);
+    final magnitude = physical.abs();
+    final tolerance = precisionErrorTolerance + magnitude * relativePrecision;
+    final lower = magnitude.truncateToDouble();
+    final fraction = magnitude - lower;
+    if (fraction > 0 && (fraction - 0.5).abs() <= tolerance) {
+      return physical.sign * (lower + 1);
+    }
+    return physical.roundToDouble();
+  }
+
   Offset get _shift {
     if (!_scroll.hasClients) return Offset.zero;
     final pixels = _scroll.offset;
+    final aligned = alignedPhysicalOffset(pixels * _ratio);
     // 繪製端用單精度座標。行基線正好在半像素時，浮點誤差可能讓同一行
     // 在兩側交替取整，固定往同一側偏一個 8192 像素座標的單精度間距。
     const tieBreak = 1 / 1024;
-    return Offset(
-      0,
-      pixels - ((pixels * _ratio).roundToDouble() - tieBreak) / _ratio,
-    );
+    return Offset(0, pixels - (aligned - tieBreak) / _ratio);
   }
 
   @override

@@ -95,7 +95,7 @@ void main() {
   test('量字讓出幀後接續原字形，中英換行與補白和一次量完一致', () {
     const text = '一二三四五六七😀八九一二 three four 五六七八九，甲乙丙丁';
     final expected = _plan(text, 100);
-    final probe = ParagraphProbe(slice: Duration.zero);
+    final probe = ParagraphProbe(shouldYield: () => true);
     addTearDown(probe.dispose);
     final steps = _engine.planBlockSteps(
       probe: probe,
@@ -116,7 +116,12 @@ void main() {
         plans.add(step);
       }
     }
-    expect(offsets, [9, 17, 25, 33]);
+    expect(offsets.take(4), [9, 17, 25, 33]);
+    // 量完後，每行結束都能接續，過程不重新量字。
+    expect(
+      offsets.skip(4),
+      List.filled(expected.visualLineBreakOffsets.length, text.length),
+    );
     expect(plans.single.end, expected.end);
     expect(
       plans.single.visualLineBreakOffsets,
@@ -127,7 +132,7 @@ void main() {
   });
 
   test('跳章時可以直接釋放讀到一半的段落', () {
-    final probe = ParagraphProbe(slice: Duration.zero);
+    final probe = ParagraphProbe(shouldYield: () => true);
     const text = '一二三四五六七八九十';
     final paragraph = _layout.layoutProbe(text: text, textStyle: _style);
     probe.begin(paragraph);

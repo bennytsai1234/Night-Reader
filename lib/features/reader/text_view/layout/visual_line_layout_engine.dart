@@ -46,7 +46,7 @@ final class VisualLineBreakPolicy {
     required ShapedGrapheme overflowing,
     required ParagraphProbe probe,
     required int lineStart,
-    required Set<int> graphemeStarts,
+    required Map<int, int> graphemeIndexByStart,
   }) {
     final range = probe.wordAt(overflowing.start);
     final wordStart = range.start.clamp(0, text.length);
@@ -57,7 +57,7 @@ final class VisualLineBreakPolicy {
         wordEnd > text.length) {
       return null;
     }
-    if (!graphemeStarts.contains(wordStart)) return null;
+    if (!graphemeIndexByStart.containsKey(wordStart)) return null;
     if (!_isLatinWordSpan(text, wordStart, wordEnd)) return null;
     return wordStart;
   }
@@ -228,7 +228,7 @@ final class VisualLineLayoutEngine {
       if (indent >= contentWidth - _fitEpsilon) {
         throw StateError('Paragraph indent consumes the content width.');
       }
-      final List<_LineRange> lines;
+      final lines = <_LineRange>[];
       probe.begin(
         paragraphLayout.layoutProbe(text: window, textStyle: textStyle),
       );
@@ -236,8 +236,9 @@ final class VisualLineLayoutEngine {
         while (!probe.advance(window.length)) {
           yield null;
         }
-        lines = _breakLines(
+        yield* _breakLines(
           probe,
+          lines: lines,
           text: window,
           windowLength: window.length,
           contentWidth: contentWidth,
@@ -297,19 +298,20 @@ final class VisualLineLayoutEngine {
     );
   }
 
-  List<_LineRange> _breakLines(
+  Iterable<VisualLineBlockPlan?> _breakLines(
     ParagraphProbe probe, {
+    required List<_LineRange> lines,
     required String text,
     required int windowLength,
     required double contentWidth,
     required double firstLineIndent,
     required double cell,
-  }) {
+  }) sync* {
     final shaped = probe.glyphs;
-    final graphemeIndexByStart = <int, int>{
+    // 只有跨行的非整格字段需要查回字形，整格正文不必建立索引。
+    late final graphemeIndexByStart = <int, int>{
       for (var i = 0; i < shaped.length; i += 1) shaped[i].start: i,
     };
-    final graphemeStarts = graphemeIndexByStart.keys.toSet();
     final half = cell / 2;
     final minimumGap = cell / 8;
     bool isCell(int index) {
@@ -340,7 +342,6 @@ final class VisualLineLayoutEngine {
           : (padding / 2).clamp(gapLeft, upper).toDouble();
     }
 
-    final lines = <_LineRange>[];
     var lineStart = shaped.first.start;
     var lineStartIndex = 0;
     var spacers = <LineSpacer>[];
@@ -456,6 +457,11 @@ final class VisualLineLayoutEngine {
     }
 
     while (index < shaped.length) {
+      if (index > 0 &&
+          index == lineStartIndex &&
+          (probe.shouldYield?.call() ?? false)) {
+        yield null;
+      }
       final grapheme = shaped[index];
       if (isCell(index)) {
         final advance = grapheme.right - grapheme.left;
@@ -534,7 +540,7 @@ final class VisualLineLayoutEngine {
               overflowing: overflowing,
               probe: probe,
               lineStart: lineStart,
-              graphemeStarts: graphemeStarts,
+              graphemeIndexByStart: graphemeIndexByStart,
             ) ??
             overflowing.start;
         if (breakOffset <= runStart) {
@@ -584,7 +590,6 @@ final class VisualLineLayoutEngine {
       }
       lines.add(_LineRange(lineStart, windowLength, spacers));
     }
-    return lines;
   }
 
   /// [from, to) 這段字的寬度；行尾的空白不算。
