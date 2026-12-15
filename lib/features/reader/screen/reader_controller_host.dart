@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -36,9 +37,11 @@ class ReaderControllerHost {
     required this._onChanged,
     required this._isMounted,
     this._openLocation,
+    this._chapterPanelShown,
   }) {
     settings.addListener(_onSettingsChanged);
     menu.controlsVisible.addListener(_onMenuChanged);
+    _chapterPanelShown?.addListener(_syncAutoPagePause);
     dependencies = ReaderDependencies(
       book: book,
       initialChapters: initialChapters,
@@ -174,8 +177,14 @@ class ReaderControllerHost {
     _syncAutoPagePause();
   }
 
-  void _syncAutoPagePause() =>
-      autoPage?.setPaused(menu.controlsVisible.value || _awayOverMenu);
+  /// 目錄從開始拖出到完全收起前，正文維持在同一處。
+  final ValueListenable<bool>? _chapterPanelShown;
+
+  void _syncAutoPagePause() => autoPage?.setPaused(
+    menu.controlsVisible.value ||
+        _awayOverMenu ||
+        (_chapterPanelShown?.value ?? false),
+  );
 
   /// 選單開關只改自動捲動的暫停，不通知閱讀頁：選單、收起手勢與正文的
   /// 點擊層各自聽 [ReaderMenuController.controlsVisible]。
@@ -257,6 +266,7 @@ class ReaderControllerHost {
     runtime = nextRuntime;
     tts = nextTts;
     autoPage = nextAutoPage;
+    _syncAutoPagePause();
     unawaited(nextTts.loadSettings());
     _openRuntimeAfterEntrance(nextRuntime);
     return nextRuntime;
@@ -521,6 +531,7 @@ class ReaderControllerHost {
     _lifecycleListener.dispose();
     settings.removeListener(_onSettingsChanged);
     menu.controlsVisible.removeListener(_onMenuChanged);
+    _chapterPanelShown?.removeListener(_syncAutoPagePause);
     autoPage?.removeListener(_onControllerChanged);
     tts?.removeListener(_onTtsChanged);
     runtime?.removeListener(_onControllerChanged);

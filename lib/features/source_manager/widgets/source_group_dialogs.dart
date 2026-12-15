@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
-import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -116,21 +115,9 @@ class _SourceGroupMemberPickerPageState
     return Scaffold(
       extendBodyBehindAppBar: true,
       appBar: GlassNavHeader(
-        titleWidget: KeyedSubtree(
-          key: ValueKey('${widget.actionLabel}:${widget.group}'),
-          child: Text.rich(
-            TextSpan(
-              children: [
-                TextSpan(text: context.ui(widget.actionLabel)),
-                TextSpan(text: '「${widget.group}」'),
-              ],
-            ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppTextStyles.titleSm.copyWith(
-              color: Theme.of(context).colorScheme.onSurface,
-            ),
-          ),
+        titleWidget: NavHeaderTitle(
+          '${context.ui(widget.actionLabel)}「${widget.group}」',
+          translate: false,
         ),
         actions: [
           GlassTextButton(

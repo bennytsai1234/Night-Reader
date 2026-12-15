@@ -9,10 +9,13 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/features/explore/explore_page.dart';
 import 'package:night_reader/features/explore/explore_provider.dart';
+import 'package:night_reader/features/source_manager/widgets/source_group_dialogs.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
+import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
+import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -101,6 +104,52 @@ void main() {
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('超長分組名稱在發現和分組成員頁首都能左右拖看全文', (tester) async {
+    tester.view
+      ..physicalSize = const Size(393, 852)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const group = '每個星期五晚上更新的科幻小說與短篇故事精選';
+    final item = source('light', '山海書屋', group: group);
+    final provider = await openPage(tester, [item]);
+    provider.setGroupFilter(group);
+    await tester.pumpAndSettle();
+    Future<void> checkTitle(String title) async {
+      final label = find.bySemanticsLabel(title);
+      expect(label, findsOneWidget);
+      final heading = find.byWidgetPredicate(
+        (widget) => widget is DragOverflowText && widget.child.data == title,
+      );
+      expect(heading, findsOneWidget);
+      final scroll = find.descendant(
+        of: heading,
+        matching: find.byType(Scrollable),
+      );
+      final position = tester.state<ScrollableState>(scroll).position;
+      expect(position.pixels, 0);
+      await tester.drag(heading, const Offset(-280, 0));
+      await tester.pumpAndSettle();
+      expect(position.pixels, greaterThan(0));
+      expect(
+        find.descendant(of: heading, matching: find.byType(InkCentered)),
+        findsOneWidget,
+      );
+    }
+
+    await checkTitle('發現・$group');
+    final selection = showSourceGroupMemberPicker(
+      tester.element(find.byType(ExplorePage)),
+      actionLabel: '加入分組',
+      group: group,
+      sources: [item],
+    );
+    await tester.pumpAndSettle();
+    await checkTitle('加入分組「$group」');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(await selection, isNull);
+  });
 
   testWidgets(
     'fixed search filters by name and group without opening keyboard',

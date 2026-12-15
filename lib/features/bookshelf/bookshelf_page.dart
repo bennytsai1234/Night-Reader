@@ -39,6 +39,7 @@ import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/app_route_observer.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
+import 'package:night_reader/shared/widgets/book/remove_from_shelf.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
@@ -925,11 +926,11 @@ class _BookshelfPageState extends State<BookshelfPage>
                   : null,
             ),
             BookshelfToolbarAction(
-              label: '刪除',
+              label: '移出書架',
               icon: Icons.delete_outline,
               destructive: true,
               onPressed: enabled
-                  ? () => _showDeleteConfirm(context, provider)
+                  ? () => _confirmRemoveSelected(context, provider)
                   : null,
             ),
           ],
@@ -1133,10 +1134,11 @@ class _BookshelfPageState extends State<BookshelfPage>
 
   Future<T?> _runBatchAction<T>(
     _BookshelfBatchAction action,
-    Future<T> Function(Set<String> urls) operation,
-  ) async {
+    Future<T> Function(Set<String> urls) operation, {
+    Set<String>? confirmedUrls,
+  }) async {
     if (_batchAction != null || _selectedUrls.isEmpty) return null;
-    final selectedUrls = Set<String>.from(_selectedUrls);
+    final selectedUrls = confirmedUrls ?? Set<String>.from(_selectedUrls);
     setState(() => _batchAction = action);
     try {
       return await operation(selectedUrls);
@@ -1153,7 +1155,7 @@ class _BookshelfPageState extends State<BookshelfPage>
         provider.updatingCount > 0
             ? '正在檢查更新（剩 ${provider.updatingCount} 本）'
             : '正在整理更新結果…',
-      _BookshelfBatchAction.delete => '正在刪除…',
+      _BookshelfBatchAction.delete => '正在移出…',
       null => '已選擇 ${_selectedUrls.length} 本',
     };
   }
@@ -1556,15 +1558,7 @@ class _BookshelfPageState extends State<BookshelfPage>
   }
 
   Future<void> _confirmRemoveOne(BookshelfProvider provider, Book book) async {
-    final confirmed = await showAppConfirm(
-      context: context,
-      title: '把《${book.name}》移出書架？',
-      // 本地書在夜讀資料夾裡的那份原檔也會刪掉（BookStorageService）。
-      message: book.isLocal ? '夜讀裡的這份原檔與封面一起刪除。' : '下載的正文與封面一起刪除。',
-      confirmLabel: '移出',
-      destructive: true,
-      irreversible: book.isLocal,
-    );
+    final confirmed = await confirmRemoveFromShelf(context, [book]);
     if (!confirmed || !mounted) return;
     final notices = AppNotice.of(context);
     try {
@@ -1687,36 +1681,41 @@ class _BookshelfPageState extends State<BookshelfPage>
     );
   }
 
-  Future<void> _showDeleteConfirm(
+  Future<void> _confirmRemoveSelected(
     BuildContext context,
     BookshelfProvider p,
   ) async {
-    final selectedUrls = Set<String>.from(_selectedUrls);
-    final confirmed = await showAppConfirm(
-      context: context,
-      title: '刪除 ${selectedUrls.length} 本書？',
-      // 本地書在夜讀資料夾裡的那份原檔也會刪掉（BookStorageService）。
-      message: p.books.any((b) => selectedUrls.contains(b.bookUrl) && b.isLocal)
-          ? '下載的正文、封面與本地書在夜讀裡的原檔一起刪除。'
-          : '下載的正文與封面一起刪除。',
-      confirmLabel: '刪除',
-      destructive: true,
-      irreversible: true,
-    );
-    if (!confirmed || !mounted) return;
+    final books = [
+      for (final book in p.books)
+        if (_selectedUrls.contains(book.bookUrl)) book,
+    ];
+    final selectedUrls = {for (final book in books) book.bookUrl};
+    // 同步可能已把部分勾選的書移出。確認數量、頁首與實際移出用同一份名單。
+    if (selectedUrls.length != _selectedUrls.length) {
+      setState(() => _selectedUrls.retainAll(selectedUrls));
+    }
+    if (selectedUrls.isEmpty) return;
+    final confirmed = await confirmRemoveFromShelf(context, books);
+    if (!confirmed || !mounted || !setEquals(_selectedUrls, selectedUrls)) {
+      return;
+    }
     final notices = AppNotice.of(this.context);
     try {
       // 走批次作業：工具列顯示進度、期間停用，不能再按刪除或下載。
-      await _runBatchAction(_BookshelfBatchAction.delete, p.deleteBooks);
+      await _runBatchAction(
+        _BookshelfBatchAction.delete,
+        p.deleteBooks,
+        confirmedUrls: selectedUrls,
+      );
       if (!mounted) return;
       _exitEditMode();
-      notices.show('已刪除 ${selectedUrls.length} 本書');
+      notices.show('已從書架移出 ${selectedUrls.length} 本書');
     } catch (e) {
       if (!mounted) return;
       // 中途失敗時，已刪掉的書不再留在選取裡。
       final remaining = p.books.map((book) => book.bookUrl).toSet();
       setState(() => _selectedUrls.retainAll(remaining));
-      notices.show(failureMessage('刪除', e));
+      notices.show(failureMessage('移出書架', e));
     }
   }
 }

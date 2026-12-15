@@ -402,21 +402,10 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       title: provider.selectedGroup == null ? '發現' : null,
       titleWidget: provider.selectedGroup == null
           ? null
-          : KeyedSubtree(
+          : NavHeaderTitle(
+              "${context.ui('發現')}・${provider.selectedGroup}",
               key: ValueKey('發現・${provider.selectedGroup}'),
-              child: Text.rich(
-                TextSpan(
-                  children: [
-                    TextSpan(text: context.ui('發現')),
-                    TextSpan(text: '・${provider.selectedGroup}'),
-                  ],
-                ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: AppTextStyles.titleSm.copyWith(
-                  color: Theme.of(context).colorScheme.onSurface,
-                ),
-              ),
+              translate: false,
             ),
       backgroundColor: AppChrome.of(context).groupedBackground,
       leading: GlassIconButton(

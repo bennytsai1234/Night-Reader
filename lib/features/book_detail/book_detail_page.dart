@@ -37,6 +37,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
+import 'package:night_reader/shared/widgets/book/remove_from_shelf.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/shared/widgets/book/toc_search_dialog.dart';
@@ -865,15 +866,7 @@ class _BookDetailPageState extends State<BookDetailPage>
     // 加入或移出還在進行時，不再跳出反向操作的確認框。
     if (provider.isRunning(BookDetailAction.updateBookshelf)) return;
     if (provider.isInBookshelf) {
-      final confirmed = await showAppConfirm(
-        context: context,
-        title: '把《${provider.book.name}》移出書架？',
-        // 本地書在夜讀資料夾裡的那份原檔也會刪掉（BookStorageService）。
-        message: provider.book.isLocal ? '夜讀裡的這份原檔與封面一起刪除。' : '下載的正文與封面一起刪除。',
-        confirmLabel: '移出',
-        destructive: true,
-        irreversible: provider.book.isLocal,
-      );
+      final confirmed = await confirmRemoveFromShelf(context, [provider.book]);
       if (!confirmed || !context.mounted) return;
       final result = await provider.setInBookshelf(false);
       if (!context.mounted) return;

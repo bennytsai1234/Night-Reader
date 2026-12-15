@@ -458,14 +458,9 @@ final class ReaderMenuPages {
     ReaderMenuDepartureTicket ticket,
     Route<T> route,
   ) async {
-    if (!await ticket.menusGone ||
-        !_mounted() ||
-        !ticket.canDepart ||
-        !(pageRouteOf(_context())?.isCurrent ?? false)) {
-      if (_mounted()) _host.releaseAutoPage();
-      return null;
-    }
-    return (await Navigator.of(_context()).push(route),);
+    final pushed = await ticket.push(_context(), route);
+    if (pushed == null && _mounted()) _host.releaseAutoPage();
+    return pushed;
   }
 
   /// 推上去的頁關掉後，等返回動畫播完再把選單滑回來，回到打開選單的

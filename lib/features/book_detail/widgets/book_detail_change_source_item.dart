@@ -56,81 +56,90 @@ class BookDetailChangeSourceItem extends StatelessWidget {
               horizontal: AppGrouped.rowPadding,
               vertical: AppSpacing.md,
             ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Flexible(
-                            child: DragOverflowText(
-                              child: UiText(
-                                searchBook.originName ?? '未知來源',
-                                translate: searchBook.originName == null,
-                                maxLines: 1,
-                                style: AppTextStyles.bodyBase.copyWith(
-                                  height: 1.3,
-                                  color: scheme.onSurface,
-                                  fontWeight: FontWeight.w600,
+            child: LayoutBuilder(
+              builder: (context, constraints) => Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Flexible(
+                              child: DragOverflowText(
+                                child: UiText(
+                                  searchBook.originName ?? '未知來源',
+                                  translate: searchBook.originName == null,
+                                  maxLines: 1,
+                                  style: AppTextStyles.bodyBase.copyWith(
+                                    height: 1.3,
+                                    color: scheme.onSurface,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          // 勾勾跟著書源名稱，右邊只留章數：和下面清單的章數
-                          // 對齊，上下比得出來。
-                          if (isCurrent) ...[
-                            const SizedBox(width: AppSpacing.xs),
-                            Icon(
-                              Icons.check_rounded,
-                              size: 18,
-                              color: scheme.primary,
-                            ),
+                            // 勾勾跟著書源名稱，右邊只留章數：和下面清單的章數
+                            // 對齊，上下比得出來。
+                            if (isCurrent) ...[
+                              const SizedBox(width: AppSpacing.xs),
+                              Icon(
+                                Icons.check_rounded,
+                                size: 18,
+                                color: scheme.primary,
+                              ),
+                            ],
                           ],
+                        ),
+                        if (meta.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          DragOverflowText(
+                            child: UiText(
+                              meta,
+                              translate: false,
+                              maxLines: 1,
+                              style: secondaryStyle,
+                            ),
+                          ),
                         ],
-                      ),
-                      if (meta.isNotEmpty) ...[
                         const SizedBox(height: 2),
                         DragOverflowText(
                           child: UiText(
-                            meta,
+                            latestChapterLine(
+                              context,
+                              searchBook.latestChapterTitle,
+                              fallback: '沒有最新章節',
+                            ),
                             translate: false,
                             maxLines: 1,
                             style: secondaryStyle,
                           ),
                         ),
                       ],
-                      const SizedBox(height: 2),
-                      DragOverflowText(
-                        child: UiText(
-                          latestChapterLine(
-                            context,
-                            searchBook.latestChapterTitle,
-                            fallback: '沒有最新章節',
-                          ),
-                          translate: false,
-                          maxLines: 1,
-                          style: secondaryStyle,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (chapterCount case final count?) ...[
-                  const SizedBox(width: AppSpacing.md),
-                  UiText(
-                    context.ui('共 $count 章'),
-                    translate: false,
-                    maxLines: 1,
-                    style: AppTextStyles.bodyBase.copyWith(
-                      height: 1.3,
-                      color: scheme.onSurface,
-                      fontWeight: FontWeight.w600,
                     ),
                   ),
+                  if (chapterCount case final count?) ...[
+                    const SizedBox(width: AppSpacing.md),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: constraints.maxWidth / 2,
+                      ),
+                      child: DragOverflowText(
+                        child: UiText(
+                          context.ui('共 $count 章'),
+                          translate: false,
+                          maxLines: 1,
+                          style: AppTextStyles.bodyBase.copyWith(
+                            height: 1.3,
+                            color: scheme.onSurface,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
         ),
