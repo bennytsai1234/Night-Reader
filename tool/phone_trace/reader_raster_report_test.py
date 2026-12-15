@@ -78,16 +78,21 @@ class RasterTest(unittest.TestCase):
             folder = Path(directory)
 
             def status(name, hz=120, late=0, multi=0):
-                analyse.return_value = ['scene', hz, 30, late, multi, 30, 0, 0, 0]
+                analyse.return_value = (['scene', hz, 30, late, multi, 30, 0, 0, 0],
+                                        [6_000_000] * 29 + [7_000_000])
                 return main([directory, str(folder / name)])
 
             for scene in ('r-forward', 'r-scroll'):
                 for n in range(1, 4):
                     (folder / f'scene-{scene}-{n}.pftrace').touch()
             self.assertEqual(status('ok'), 0)
+            report = (folder / 'ok' / 'phases.tsv').read_text(encoding='utf-8')
+            for direction in ('r-forward', 'r-scroll'):
+                self.assertIn(f'{direction}\t畫面間隔\t90\t0\t0\t6.0\t6.0\t7.0', report)
             self.assertEqual(status('time', late=1), 1)
             self.assertEqual(status('signal', multi=1), 1)
             self.assertEqual(status('hz', hz=60), 2)
+            self.assertNotIn('畫面間隔', (folder / 'hz' / 'phases.tsv').read_text(encoding='utf-8'))
             trace.side_effect = SystemExit('追蹤資料缺漏')
             self.assertEqual(status('bad'), 2)
             trace.side_effect = None

@@ -72,7 +72,11 @@ def intervals(shown, starts, ticks):
 
 
 def phase_summary(spans, start, end):
-    durations = sorted(s.dur for s in spans if start <= s.ts <= end and s.dur > 0)
+    return duration_summary(s.dur for s in spans if start <= s.ts <= end and s.dur > 0)
+
+
+def duration_summary(times):
+    durations = sorted(times)
     n = len(durations)
     if not n:
         return [0, 0, 0, '', '', '', 0]
@@ -135,12 +139,12 @@ def analyse(trace, name, draws_out, edges_out, gestures_out, phases_out):
         phases_out.writerow([name, kind, *phase_summary(spans, starts[0], seen[-1])])
     # 依系統收下的畫面配對。取不到時保留原間隔，不以時間最近的一幀代替。
     frame_map = trace.frame_map(shown, begins, draws)
-    gaps = late = multiple = 0
+    gaps = []
+    multiple = 0
     for i, kind, a, b in intervals(seen, starts, ticks):
         count = bisect_right(ticks, b) - bisect_right(ticks, a)
         if kind == '畫面間隔':
-            gaps += 1
-            late += b-a > BEAT_NS
+            gaps.append(b-a)
             multiple += count >= 2
         begin, draw = frame_map[b]
         edges_out.writerow([name, i, kind, trace.ms(a), trace.ms(b), (b-a)/1e6,
@@ -172,7 +176,9 @@ def analyse(trace, name, draws_out, edges_out, gestures_out, phases_out):
         over += outside > BEAT_NS
     if not n or not scheduled:
         raise ValueError('缺少繪製或排程資料')
-    return [name, hz, gaps, late, multiple, n, slow, glyph_heavy, over]
+    distribution = duration_summary(gaps)
+    phases_out.writerow([name, '畫面間隔', *distribution])
+    return [name, hz, *distribution[:2], multiple, n, slow, glyph_heavy, over], gaps
 
 
 def main(argv=None):
@@ -198,6 +204,8 @@ def main(argv=None):
                         'during_raster_cpu_outside_draw_ms').split())
         summary.writerow('scene hz intervals late multiple_signals draws over_four_beats glyph_majority cpu_outside_over'.split())
         for scene in ('r-forward', 'r-scroll'):
+            displayed = []
+            valid = 0
             paths = sorted(args.folder.glob(f'scene-{scene}-*.pftrace'))
             if len(paths) < 3:
                 print(f'{scene} 少於三輪', file=sys.stderr)
@@ -206,21 +214,27 @@ def main(argv=None):
                 trace = None
                 try:
                     trace = Trace(str(p))
-                    row = analyse(trace, p.stem, draws, edges, gestures, phases)
+                    row, times = analyse(trace, p.stem, draws, edges, gestures, phases)
                     summary.writerow(row)
                     _, hz, gaps, late, multi, *_ = row
                     print(f'{p.stem} {hz:.3f} Hz，{gaps} 個間隔有 {late} 個超過一拍，'
                           f'{multi} 個橫跨至少兩次更新訊號', flush=True)
                     if round(hz) != 120:
                         status = 2
-                    elif late or multi:
-                        status = max(status, 1)
+                    else:
+                        valid += 1
+                        displayed.extend(times)
+                        if late or multi:
+                            status = max(status, 1)
                 except (ValueError, OSError, SystemExit, TraceProcessorException) as error:
                     print(f'{p.stem} 無法判讀：{error}', file=sys.stderr)
                     status = 2
                 finally:
                     if trace is not None:
                         trace.tp.close()
+            # 直接合併逐張間隔。缺場或更新頻率不合時只保留各場的原始結果。
+            if valid == len(paths) and valid >= 3:
+                phases.writerow([scene, '畫面間隔', *duration_summary(displayed)])
     return status
 
 

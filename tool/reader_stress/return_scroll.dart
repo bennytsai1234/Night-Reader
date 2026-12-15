@@ -2,6 +2,7 @@
 import 'dart:developer' show Service;
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,6 +20,24 @@ void main() {
       const directory = String.fromEnvironment('STRESS_OUTPUT');
       if (directory.isEmpty) throw ArgumentError('請指定 STRESS_OUTPUT');
       final reader = ReaderInteractionHarness();
+      // 此書只有文字。統計重播中產生及釋放的影像控制代碼，
+      // 不把 Dart 端已釋放當成裝置的繪製記憶體也已回收。
+      final onCreate = ui.Image.onCreate;
+      final onDispose = ui.Image.onDispose;
+      var created = 0;
+      var disposed = 0;
+      ui.Image.onCreate = (image) {
+        created++;
+        onCreate?.call(image);
+      };
+      ui.Image.onDispose = (image) {
+        disposed++;
+        onDispose?.call(image);
+      };
+      addTearDown(() {
+        ui.Image.onCreate = onCreate;
+        ui.Image.onDispose = onDispose;
+      });
       await reader.pumpReader(
         tester,
         customRuntime: makeReaderRuntime(chapterCount: 12, paragraphs: 80),
@@ -43,7 +62,7 @@ void main() {
       final path = File('$prefix-path.tsv').openSync(mode: FileMode.write);
       addTearDown(path.closeSync);
       path.writeStringSync(
-        'phase\tstep\toffset\tcache\tmeasured\tfirst\tlast\n',
+        'phase\tstep\toffset\tcache\tmeasured\tfirst\tlast\timages_created\timages_disposed\n',
       );
       final objects = File('$prefix-live.tsv').openSync(mode: FileMode.write);
       addTearDown(objects.closeSync);
@@ -69,7 +88,7 @@ void main() {
         expect(keys, isNotEmpty);
         final count = view.measurementStore.count(view.namespace);
         path.writeStringSync(
-          '$phase\t$step\t${pos.pixels}\t${cache.length}\t$count\t${key(keys.first)}\t${key(keys.last)}\n',
+          '$phase\t$step\t${pos.pixels}\t${cache.length}\t$count\t${key(keys.first)}\t${key(keys.last)}\t$created\t$disposed\n',
         );
       }
 
@@ -94,11 +113,12 @@ void main() {
             .singleWhere((c) => c.classRef?.name == '_SharedParagraph')
             .instancesCurrent!;
         debugPrint(
-          'RETURN distance=$distance phase=$phase capacity=${cache.capacity} cache=${cache.length} live=$live',
+          'RETURN distance=$distance phase=$phase capacity=${cache.capacity} cache=${cache.length} live=$live images=$created disposed=$disposed',
         );
         if (phase == 'disposed') {
           expect(cache.length, 0);
           expect(live, 0);
+          expect(disposed, created);
           return;
         }
         expect(live, greaterThan(0));
