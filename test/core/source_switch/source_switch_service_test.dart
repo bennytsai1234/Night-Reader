@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:night_reader/core/storage/app_storage_paths.dart';
@@ -752,6 +753,48 @@ void main() {
     tearDown(() async {
       await db.close();
     });
+
+    for (final remove in [false, true]) {
+      test(remove ? '換源搬封面時刪書不會寫回' : '換源搬封面時保留剛存的進度', () async {
+        final old = _currentBook();
+        await db.bookDao.upsert(old);
+        await db.chapterDao.insertChapters(_chapters(old.bookUrl, 100));
+        final candidate = _candidate('new-origin');
+        final url = candidate.bookUrl;
+        final began = Completer<void>();
+        final finish = Completer<void>();
+        final service = SourceSwitchService(
+          service: _FakeBookSourceService(chapters: _chapters(url, 100)),
+          sourceDao: db.bookSourceDao,
+          assetRetirer: (previous, next) async {
+            began.complete();
+            await finish.future;
+            next.customCoverLocalPath = 'moved.jpg';
+          },
+        );
+        final prepared = await service.prepareSwitch(old, candidate);
+        final commit = service.commitSwitch(old, prepared, bookDao: db.bookDao);
+        await began.future;
+        expect((await db.bookDao.getByUrl(url))!.chapterIndex, 5);
+        if (remove) {
+          await db.bookDao.deleteByUrl(url);
+        } else {
+          await db.bookDao.updateProgress(url, 8, '第9章', 36);
+        }
+        final during = await db.bookDao.getByUrl(url);
+        finish.complete();
+        expect(await commit, isTrue);
+        final after = await db.bookDao.getByUrl(url);
+        if (remove) {
+          expect(during, isNull);
+          expect(after, isNull);
+        } else {
+          expect((during!.chapterIndex, during.charOffset), (8, 36));
+          expect((after!.chapterIndex, after.charOffset), (8, 36));
+          expect(after.customCoverLocalPath, 'moved.jpg');
+        }
+      });
+    }
 
     test('遷移到不同 bookUrl 時原子寫入目標正文並刪除舊來源資料', () async {
       final oldBook = _currentBook();
