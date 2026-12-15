@@ -138,7 +138,7 @@ void main() {
     }
 
     await checkTitle('發現・$group');
-    showSourceGroupMemberPicker(
+    final selection = showSourceGroupMemberPicker(
       tester.element(find.byType(ExplorePage)),
       actionLabel: '加入分組',
       group: group,
@@ -146,6 +146,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     await checkTitle('加入分組「$group」');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(await selection, isNull);
   });
 
   testWidgets(
