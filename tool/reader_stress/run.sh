@@ -4,7 +4,9 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 # quality 另跑淺深色逐幀重播和同一版本錄好的 Android 快滑追蹤。
 traces=
-if [[ ${1:-} == quality ]]; then
+if [[ $# == 1 && $1 == visual ]]; then
+  set -- quality-light quality-dark
+elif [[ ${1:-} == quality ]]; then
   if [[ $# != 2 || ! -d "$2" ]]; then
     echo '用法：tool/reader_stress/run.sh quality <包含向前及往返各三輪的追蹤目錄>' >&2
     exit 2
@@ -17,9 +19,8 @@ if (( $# == 0 )); then set -- all; fi
 if [[ "$1" == all && $# == 1 ]]; then set -- "${all[@]}"; fi
 for group in "$@"; do
   case "$group" in
-    fixed|close|ctrl|edge|light|dark|soak|gc|continuous) ;;
-    quality-light|quality-dark) [[ -n ${traces:-} ]] || exit 2 ;;
-    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge light dark soak gc continuous | quality <追蹤目錄>]" >&2; exit 2 ;;
+    fixed|close|ctrl|edge|light|dark|soak|gc|continuous|return|quality-light|quality-dark) ;;
+    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge light dark soak gc continuous return | visual | quality <追蹤目錄>]" >&2; exit 2 ;;
   esac
 done
 
@@ -36,6 +37,7 @@ for group in "$@"; do
   frame_gc=0
   case "$group" in
     close|ctrl) target=reopen ;;
+    return) target=return_scroll; flags+=(--enable-vmservice) ;;
     gc|continuous) target=latency; frame_gc=1; flags+=(--enable-vmservice) ;;
     light) mode=pixels ;;
     dark) mode=pixels; flags+=(--dart-define=DARK=true) ;;
@@ -68,7 +70,7 @@ for group in "$@"; do
     echo "$group 失敗，耗時 $elapsed 秒" >&2
     if (( status > failed )); then failed=$status; fi
   else
-    grep -E 'All tests passed!|^SOAK DONE |^EXIT SUMMARY |^GC |^PIXELS ' "$out/$group.log" || true
+    grep -E 'All tests passed!|^SOAK DONE |^EXIT SUMMARY |^GC |^RETURN |^PIXELS ' "$out/$group.log" || true
     echo "$group 通過，耗時 $elapsed 秒"
   fi
 done
