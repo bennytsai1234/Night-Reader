@@ -152,14 +152,7 @@ class _Collector {
     _screen = Offset.zero & (tester.view.physicalSize / _ratio);
     final root = tester.binding.rootElement;
     if (root != null) _visit(root, _screen, 1);
-    final semantics = tester
-        .binding
-        .renderViews
-        .first
-        .owner
-        ?.semanticsOwner
-        ?.rootSemanticsNode;
-    if (semantics != null) _semantics(semantics);
+    visitTappables(tester, _addTappable);
   }
 
   void _add(Map<String, Object?> node) {
@@ -666,43 +659,6 @@ class _Collector {
 
   // ---- 語意樹：可點範圍 ----
 
-  void _semantics(SemanticsNode root) {
-    final identity = Matrix4.identity();
-    // 根節點的座標單位若是實體像素，換成邏輯像素。
-    final rootRect = MatrixUtils.transformRect(
-      root.transform ?? identity,
-      root.rect,
-    );
-    final scale = rootRect.width > 0 ? rootRect.width / _screen.width : 1.0;
-    _walkSemantics(root, Matrix4.identity(), scale);
-  }
-
-  void _walkSemantics(SemanticsNode node, Matrix4 parent, double scale) {
-    if (node.isInvisible) return;
-    final matrix = parent.multiplied(node.transform ?? Matrix4.identity());
-    if (!node.isMergedIntoParent) {
-      final data = node.getSemanticsData();
-      final tap = data.hasAction(SemanticsAction.tap);
-      final longPress = data.hasAction(SemanticsAction.longPress);
-      if ((tap || longPress) && !data.flagsCollection.isHidden) {
-        final box = MatrixUtils.transformRect(matrix, node.rect);
-        final rect = Rect.fromLTRB(
-          box.left / scale,
-          box.top / scale,
-          box.right / scale,
-          box.bottom / scale,
-        );
-        if (rect.width > 0 && rect.height > 0 && rect.overlaps(_screen)) {
-          _addTappable(node, data, rect, tap, longPress);
-        }
-      }
-    }
-    node.visitChildren((child) {
-      _walkSemantics(child, matrix, scale);
-      return true;
-    });
-  }
-
   void _addTappable(
     SemanticsNode node,
     SemanticsData data,
@@ -738,4 +694,51 @@ class _Collector {
     });
     return chain.reversed.toList();
   }
+}
+
+/// 只讀已畫好的這一格，不推進動畫。座標和畫面位置匯出共用。
+void visitTappables(
+  WidgetTester tester,
+  void Function(SemanticsNode, SemanticsData, Rect, bool, bool) visit,
+) {
+  final screen =
+      Offset.zero & (tester.view.physicalSize / tester.view.devicePixelRatio);
+  final root =
+      tester.binding.renderViews.first.owner?.semanticsOwner?.rootSemanticsNode;
+  if (root == null) return;
+  final identity = Matrix4.identity();
+  // 根節點的座標單位若是實體像素，換成邏輯像素。
+  final rootRect = MatrixUtils.transformRect(
+    root.transform ?? identity,
+    root.rect,
+  );
+  final scale = rootRect.width > 0 ? rootRect.width / screen.width : 1.0;
+
+  void walk(SemanticsNode node, Matrix4 parent) {
+    if (node.isInvisible) return;
+    final matrix = parent.multiplied(node.transform ?? Matrix4.identity());
+    if (!node.isMergedIntoParent) {
+      final data = node.getSemanticsData();
+      final tap = data.hasAction(SemanticsAction.tap);
+      final longPress = data.hasAction(SemanticsAction.longPress);
+      if ((tap || longPress) && !data.flagsCollection.isHidden) {
+        final box = MatrixUtils.transformRect(matrix, node.rect);
+        final rect = Rect.fromLTRB(
+          box.left / scale,
+          box.top / scale,
+          box.right / scale,
+          box.bottom / scale,
+        );
+        if (rect.width > 0 && rect.height > 0 && rect.overlaps(screen)) {
+          visit(node, data, rect, tap, longPress);
+        }
+      }
+    }
+    node.visitChildren((child) {
+      walk(child, matrix);
+      return true;
+    });
+  }
+
+  walk(root, identity);
 }

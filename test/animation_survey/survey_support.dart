@@ -41,6 +41,7 @@ import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:provider/provider.dart';
 
+import '../../tool/button_shift/measure.dart';
 import '../support/app_harness.dart';
 import '../support/frame_budget.dart';
 import '../support/frame_recording.dart';
@@ -117,6 +118,7 @@ Future<void> runSurvey(
     await seedSiteSource();
     await installFakeSite();
     await seed?.call();
+    if (measureButtons) await seedMarks();
   });
   // SURVEY_WARM=1：乾跑也先暖身（只量時間、不錄影時，要和錄影一樣先暖身）。
   // 量字貼圖時不暖身：暖身會把同一段動畫先畫過一次，正式錄就量不到新字。
@@ -266,6 +268,21 @@ Future<void> surveyStep(
     if (done()) return true;
     if (frames >= surveyMaxFrames) return timedOut = true;
     return false;
+  }
+
+  if (measureButtons) {
+    await measureStep(
+      tester,
+      area: area,
+      key: key,
+      label: label,
+      action: action,
+      until: done,
+      onFrame: onFrame,
+      minFrames: minFrames,
+      quiet: surveyQuiet,
+    );
+    return;
   }
 
   final recording = !_warming && (_only?.contains(key) ?? true);
@@ -443,6 +460,12 @@ Future<void> surveyLaunchStep(
     return LaunchEntrance.maybeOf(shelf.first)?.isFinished ?? false;
   },
 );
+
+/// 把即將點到的列捲離浮動頁首，等位置更新完再按。
+Future<void> showSurveyTarget(WidgetTester tester, Finder target) async {
+  await Scrollable.ensureVisible(tester.element(target), alignment: 0.5);
+  await tester.pump();
+}
 
 /// 拖動手勢：從 [from] 開始，在 [frames] 格內等速移動 [delta] 後放開，一格
 /// 送一步，交給 [surveyStep] 的 `onFrame`。動作本身（`action`）傳空函式，

@@ -34,8 +34,7 @@ Future<void> _show(WidgetTester tester, Finder target) async {
           .first,
     );
   }
-  await tester.ensureVisible(target.first);
-  await tester.pump();
+  await showSurveyTarget(tester, target.first);
 }
 
 Future<void> _tap(WidgetTester tester, Finder target) async {
