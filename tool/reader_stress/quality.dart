@@ -5,13 +5,34 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show OffsetLayer;
-import 'package:flutter/widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
+import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
 import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 
 import '../../test/support/reader_interaction.dart';
 import '../../test/support/screenshot.dart' show loadScreenshotFonts;
+
+Future<Uint8List> _pixels(
+  WidgetTester tester,
+  RenderReaderPixelAlignment root,
+  double scale,
+) async {
+  final image = (root.debugLayer! as OffsetLayer).toImageSync(
+    Offset.zero & readerTestSize,
+    pixelRatio: scale,
+  );
+  try {
+    final data = await tester.runAsync(
+      () => image.toByteData(format: ui.ImageByteFormat.png),
+    );
+    return data!.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  } finally {
+    image.dispose();
+  }
+}
 
 void main() {
   setUpAll(loadScreenshotFonts);
@@ -38,7 +59,6 @@ void main() {
     final root = tester.renderObject<RenderReaderPixelAlignment>(
       find.byType(ReaderPixelAlignment),
     );
-    final rect = Offset.zero & readerTestSize;
     final gesture = await tester.startGesture(const Offset(160, 510));
     var tick = 0;
     Duration time(int n) => Duration(microseconds: (n * 1000000 / 120).round());
@@ -62,20 +82,8 @@ void main() {
         if (y >= tester.view.physicalSize.height || end <= 0) continue;
         blocks.add([w.blockKey.chapterIndex, w.blockKey.blockIndex, y, end]);
       }
-      final image = (root.debugLayer! as OffsetLayer).toImageSync(
-        rect,
-        pixelRatio: scale,
-      );
-      try {
-        final bytes = await tester.runAsync(
-          () => image.toByteData(format: ui.ImageByteFormat.png),
-        );
-        File('${directory.path}/$index.png').writeAsBytesSync(
-          bytes!.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
-        );
-      } finally {
-        image.dispose();
-      }
+      File('${directory.path}/$index.png')
+          .writeAsBytesSync(await _pixels(tester, root, scale));
       final shift = root.child!.localToGlobal(Offset.zero, ancestor: root).dy;
       final record = {
         'frame': index,
@@ -149,4 +157,56 @@ void main() {
       }),
     );
   }, timeout: const Timeout(Duration(minutes: 8)));
+
+  testWidgets('同一頁切換主題與螢幕解析度後重新繪製', (tester) async {
+    final page = ReaderInteractionHarness(scale: scale, dark: dark);
+    await page.pumpReader(tester);
+    await page.settle(tester);
+    final finder = find.byType(ReaderPixelAlignment);
+    final root = tester.renderObject<RenderReaderPixelAlignment>(finder);
+    final original = await _pixels(tester, root, scale);
+    Future<Uint8List> show(bool night, double ratio) async {
+      tester.view.physicalSize = readerTestSize * ratio;
+      tester.view.devicePixelRatio = ratio;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReaderRuntimeOwner(
+            runtime: page.runtime,
+            child: ReaderTextView(
+              runtime: page.runtime,
+              backgroundColor: night ? Colors.black : Colors.white,
+              textColor: night ? Colors.white : Colors.black,
+              style: readerTestStyle,
+              viewportController: page.viewport,
+              enableDiskCache: false,
+              preprocessor: const TextPreprocessor(useIsolate: false),
+            ),
+          ),
+        ),
+      );
+      await page.settle(tester);
+      expect(tester.renderObject(finder), same(root));
+      return _pixels(tester, root, ratio);
+    }
+
+    final opposite = await show(!dark, scale);
+    expect(listEquals(original, opposite), isFalse);
+    final denser = await show(!dark, 3);
+    expect(listEquals(await show(!dark, scale), opposite), isTrue);
+    expect(listEquals(await show(dark, scale), original), isTrue);
+
+    // 和同一解析度、同一主題下重新開啟的正文比，避免只驗到畫面尺寸有變。
+    for (final (ratio, changed) in [(scale, opposite), (3.0, denser)]) {
+      await tester.pumpWidget(const SizedBox.shrink());
+      final fresh = ReaderInteractionHarness(scale: ratio, dark: !dark);
+      await fresh.pumpReader(tester);
+      await fresh.settle(tester);
+      final actual = await _pixels(tester, tester.renderObject(finder), ratio);
+      expect(
+        listEquals(actual, changed),
+        isTrue,
+        reason: '切換後與新開啟的正文應一致，倍率 $ratio',
+      );
+    }
+  });
 }
