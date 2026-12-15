@@ -40,6 +40,10 @@ class GlassSegmented<T> extends StatefulWidget implements GroupedSkeletonItem {
   /// Telegram 分段控制的軌道高度，載入形狀與實際控制共用。
   static const double trackHeight = 36;
 
+  /// 另一列單獨一格時，連軌道內距一起算，讓選取塊對齊這一列的第一格。
+  static double singleTrackWidth(double width, int count) =>
+      (width - _kThumbInset * 2) / count + _kThumbInset * 2;
+
   /// 骨架整條軌道畫一塊膠囊：撐滿時和 [width] 一樣寬；不撐滿時和 build
   /// 一樣，每段照最寬的標籤（含左右留白）等寬。
   @override

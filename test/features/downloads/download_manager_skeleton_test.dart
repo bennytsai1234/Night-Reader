@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/download/download_failure.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/features/downloads/download_manager_page.dart';
@@ -45,6 +46,16 @@ void main() {
         totalCount: 100,
         successCount: 5,
         status: DownloadTask.statusPaused,
+      ),
+      DownloadTask(
+        bookUrl: 'https://books.example/3',
+        bookName: '已移除的書',
+        totalCount: 120,
+        successCount: 12,
+        status: DownloadTask.statusFailed,
+      )..setFailure(
+        reason: DownloadFailure.bookRemoved.reason,
+        message: DownloadFailure.bookRemoved.message,
       ),
     ]);
     service.update();

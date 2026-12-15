@@ -22,10 +22,9 @@ enum DownloadPart {
   final String label;
 }
 
-/// 下載失敗給讀者看的說法：[reason] 是失敗類型（「查看失敗原因」的第一列），
-/// [message] 是一句「發生了什麼，可以怎麼處理」，寫在下載佇列那一列的紅字
-/// （docs/design/components.md「失敗提示」）。原始錯誤寫進 App 日誌，不印在
-/// 畫面上。
+/// [reason] 是下載佇列顯示的短原因，[message] 是「查看失敗原因」裡的
+/// 完整說明與處理方式（docs/design/components.md「失敗提示」）。
+/// 原始錯誤只寫進 App 日誌。
 ///
 /// 在書源 isolate 裡、錯誤還保有型別時用 [DownloadFailure.of] 判斷；判斷好
 /// 的可以直接丟出（它是 [Exception]，只帶字串，送得回主 isolate）。
