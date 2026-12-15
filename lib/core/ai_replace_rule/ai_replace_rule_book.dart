@@ -27,6 +27,8 @@ typedef AiReplaceRuleCurrentTrial = ({int count, int removed, int length});
 typedef AiReplaceRuleLoadProgress = ({int checked, int available});
 
 class AiReplaceRuleBookReview {
+  static const proseWarning = '可能誤刪正文';
+
   const AiReplaceRuleBookReview({
     required this.available,
     required this.checked,
@@ -443,7 +445,7 @@ Future<AiReplaceRuleBookReview> _reviewBook(
     feedback.add(warning);
   }
   if (possibleProse.isNotEmpty) {
-    warnings.add('可能誤刪正文，請查看刪除內容');
+    warnings.add(AiReplaceRuleBookReview.proseWarning);
     final examples = possibleProse
         .take(_maxSuspectExamples)
         .map((row) => '第 ${row.firstChapter} 章「${row.first.sample}」')
