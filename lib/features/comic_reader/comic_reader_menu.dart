@@ -55,6 +55,7 @@ class ComicReaderBottomMenu extends StatefulWidget {
     required this.onSeekPage,
     required this.onOpenChapters,
     required this.onPreferences,
+    this.onHidden,
   });
 
   final ValueListenable<bool> controlsVisible;
@@ -72,6 +73,7 @@ class ComicReaderBottomMenu extends StatefulWidget {
   final ValueChanged<int> onSeekPage;
   final VoidCallback onOpenChapters;
   final VoidCallback onPreferences;
+  final VoidCallback? onHidden;
 
   @override
   State<ComicReaderBottomMenu> createState() => _ComicReaderBottomMenuState();
@@ -88,6 +90,7 @@ class _ComicReaderBottomMenuState extends State<ComicReaderBottomMenu> {
     final tint = menuStyle.glassTintOf(context);
     return ReaderMenuEntrance(
       visible: widget.controlsVisible,
+      onHidden: widget.onHidden,
       edge: AxisDirection.down,
       child: DerivedTheme(
         derive: ReaderMenuStyle.menuThemeOf,

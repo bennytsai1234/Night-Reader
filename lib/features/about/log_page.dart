@@ -14,6 +14,7 @@ import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -358,10 +359,16 @@ class _LogChunkState extends State<_LogChunk> {
   @override
   Widget build(BuildContext context) {
     final chunk = widget.chunk;
-    if (!chunk.endsWith('\n')) return Text(chunk, style: widget.style);
+    if (!chunk.endsWith('\n')) {
+      return UiText(chunk, translate: false, style: widget.style);
+    }
     return SelectionContainer(
       delegate: _selection,
-      child: Text(chunk.substring(0, chunk.length - 1), style: widget.style),
+      child: UiText(
+        chunk.substring(0, chunk.length - 1),
+        translate: false,
+        style: widget.style,
+      ),
     );
   }
 }

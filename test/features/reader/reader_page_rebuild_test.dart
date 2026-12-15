@@ -80,6 +80,39 @@ void main() {
     await tearDownApp(tester);
   });
 
+  testWidgets('開目錄就收選單，期間自動翻頁不動，收回才接著讀', (tester) async {
+    await openAppAndReader(tester);
+    try {
+      await showReaderMenu(tester);
+      await tester.tap(find.byTooltip('開始自動翻頁'));
+      await rest(tester);
+      await showReaderMenu(tester);
+      final menu = tester.widget<ReaderTopMenu>(find.byType(ReaderTopMenu));
+      final view = tester.widget<CustomScrollView>(
+        find.descendant(
+          of: find.byType(ReaderTextView),
+          matching: find.byType(CustomScrollView),
+        ),
+      );
+      final position = view.controller!.position;
+      expect(menu.controlsVisible.value, isTrue);
+      await tester.tap(find.text('目錄'));
+      await settle(tester, const Duration(milliseconds: 800));
+      expect(find.byType(ReaderChaptersDrawer), findsOneWidget);
+      expect(menu.controlsVisible.value, isFalse);
+      final paused = position.pixels;
+      await settle(tester, const Duration(seconds: 1));
+      expect(position.pixels, paused, reason: '目錄蓋著時不能往前捲');
+      await tester.binding.handlePopRoute();
+      await settle(tester, const Duration(seconds: 1));
+      expect(menu.controlsVisible.value, isFalse);
+      expect(position.pixels, greaterThan(paused));
+      expect(find.byType(ReaderPage), findsOneWidget);
+    } finally {
+      await tearDownApp(tester);
+    }
+  });
+
   testWidgets('目錄點一章不重建上下選單、章節按鈕與進度條', (tester) async {
     await openAppAndReader(tester);
     await showReaderMenu(tester);

@@ -171,11 +171,10 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppGrouped.margin,
-                  AppSpacing.xs,
-                  AppGrouped.margin,
-                  AppSpacing.sm,
+                padding: const EdgeInsets.only(
+                  left: AppGrouped.margin,
+                  right: AppGrouped.margin,
+                  bottom: AppGlass.headerGap,
                 ),
                 child: GlassSegmented<_ScopeMode>(
                   segments: const [
@@ -196,9 +195,8 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
               ),
             ],
           );
-          const tabs =
-              GlassSegmented.trackHeight + AppSpacing.xs + AppSpacing.sm;
-          const search = SearchField.height + AppSpacing.xs * 2;
+          const tabs = GlassSegmented.trackHeight + AppGlass.headerGap;
+          const search = SearchField.height + AppGlass.headerGap;
           final minHeight =
               tabs +
               (_mode == _ScopeMode.source ? search : 0) +
@@ -296,11 +294,10 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppGrouped.margin,
-            AppSpacing.xs,
-            AppGrouped.margin,
-            AppSpacing.xs,
+          padding: const EdgeInsets.only(
+            left: AppGrouped.margin,
+            right: AppGrouped.margin,
+            bottom: AppGlass.headerGap,
           ),
           child: SearchField(
             controller: _searchController,

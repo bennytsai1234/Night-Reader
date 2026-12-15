@@ -285,10 +285,7 @@ void main() {
         note: () => '目錄收起',
       );
       await rest(tester);
-      // 從選單開的目錄收起後選單還在，收掉再往下。
-      await tester.tapAt(centre);
-      await settle(tester, const Duration(milliseconds: 800));
-      expect(_menuHidden(), isTrue);
+      expect(_menuHidden(), isTrue, reason: '收回目錄後直接閱讀');
 
       // 從選單開面板：選單滑出與面板滑入同時；面板裡步進字號；關面板。
       await tester.tapAt(centre);

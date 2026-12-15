@@ -7,10 +7,14 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:night_reader/features/search/widgets/search_scope_sheet.dart';
-import 'package:night_reader/shared/widgets/skeleton/skeleton_shapes.dart';
-import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/search_field.dart';
+import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton_shapes.dart';
 
 /// 讀書源要等測試放行（[load]）。
 class _HeldSourceDao extends Fake implements BookSourceDao {
@@ -124,6 +128,26 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(SearchScopeSheet), findsNothing);
     expect(applied, isEmpty);
+  });
+
+  testWidgets('搜尋書源的輸入欄上下間隔相同，開鍵盤也維持頁首間距', (tester) async {
+    await showScope(tester);
+    await tester.tap(find.text('書源'));
+    await tester.pumpAndSettle();
+    void checkGaps() {
+      final tabs = find.byWidgetPredicate((w) => w is GlassSegmented);
+      final field = tester.getRect(find.byType(SearchField));
+      final first = tester.getRect(find.byType(GroupedSliceItem).first);
+      expect(field.top - tester.getBottomLeft(tabs).dy, AppGlass.headerGap);
+      expect(first.top - field.bottom, AppGlass.headerGap);
+    }
+
+    checkGaps();
+    await tester.showKeyboard(find.byType(TextField));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    checkGaps();
   });
 
   testWidgets('鍵盤只避讓一次，選取書源後下拉先問，取消後確定才套用', (tester) async {

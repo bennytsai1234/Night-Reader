@@ -236,6 +236,7 @@ class _ReaderPageState extends State<ReaderPage>
       initialChapters: widget.initialChapters,
       openTarget: widget.openTarget,
       entrance: _entrance.future,
+      chapterPanelShown: _chapterPanel.shown,
       onChanged: _handleControllerChanged,
       isMounted: () => mounted,
       openLocation: (runtime) => _progressSync.openLocation(runtime),
@@ -329,7 +330,6 @@ class _ReaderPageState extends State<ReaderPage>
     _disposing = true;
     _drawerOpen.dispose();
     _menusReady.dispose();
-    _chapterPanel.dispose();
     _skeletonBreath.dispose();
     unawaited(_settingsSaveFailures?.cancel());
     unawaited(_hostNotices?.cancel());
@@ -345,6 +345,7 @@ class _ReaderPageState extends State<ReaderPage>
     // 在 runtime 釋放前：存好最後的位置再上傳。
     _progressSync.dispose();
     _host.dispose();
+    _chapterPanel.dispose();
     _skeletonFadeIn.dispose();
     _inUse.release();
     super.dispose();
@@ -675,7 +676,10 @@ class _ReaderPageState extends State<ReaderPage>
             ? _ReaderBrightnessBar(settings: settings)
             : null,
         onMenuHidden: _menuPages.menusHidden,
-        onChapterPanelChanged: (open) => _drawerOpen.value = open,
+        onChapterPanelChanged: (open) {
+          _drawerOpen.value = open;
+          if (open) menu.dismissControls();
+        },
         onChapterPanelClosed: _handleDrawerClosed,
       ),
     );
