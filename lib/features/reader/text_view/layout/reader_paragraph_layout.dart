@@ -337,7 +337,12 @@ final class ReaderParagraphLayout {
     bool cjk = false,
   }) {
     return ui.TextStyle(
-      color: color,
+      // Impeller 對有著色器的文字畫輪廓。兩端同色，維持正文色。
+      foreground: ui.Paint()
+        ..shader = ui.Gradient.linear(ui.Offset.zero, const ui.Offset(1, 0), [
+          color,
+          color,
+        ]),
       fontSize: style.fontSize * fontScale,
       height: style.lineHeight,
       letterSpacing: style.letterSpacing,
