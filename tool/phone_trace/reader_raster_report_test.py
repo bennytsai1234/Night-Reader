@@ -7,10 +7,17 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from reader_raster_report import BEAT_NS, Intervals, gesture_rows, intervals, main, phase_summary
+from reader_raster_report import BEAT_NS, Intervals, during, gesture_rows, intervals, main, phase_summary
 
 
 class RasterTest(unittest.TestCase):
+    def test_offscreen_glyphs_are_not_lost_or_added_twice(self):
+        groups = [Intervals(rows) for rows in (
+            [(12, 20)], [(2, 10), (4, 8)], [(4, 9), (13, 17)],
+            [(4, 7)], [(1, 20)])]
+        self.assertEqual(during(3, 18, *groups),
+                         [7e-6, 9e-6, 5e-6, 3e-6, 15e-6, 9e-6])
+
     def test_gesture_extent_preserves_short_glide_and_long_tail(self):
         t = SimpleNamespace(ms=lambda ts: ts)
         events = [SimpleNamespace(ts=ts) for ts in [0, 2, 10, 12]]

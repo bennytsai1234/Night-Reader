@@ -3,6 +3,8 @@
 NR_PACKAGE=com.inkpage.reader.debug python reader_raster_report.py <追蹤目錄> <新輸出目錄>
 回傳 0 代表時序通過，1 是有超時，2 是資料不足。排程時間來自 Android 客體，
 不等於顯示卡工作時間，不能從繪製次數推算停頓次數。
+edges.tsv 的 during 欄是該區間內的實際工作，包含尚未上螢幕的工作。
+離屏成像與字形準備有重疊，不能相加。draw_start_ms 才是換上該張的繪製配對。
 """
 import argparse
 from bisect import bisect_left, bisect_right
@@ -79,6 +81,13 @@ def phase_summary(spans, start, end):
             durations[int(.95*n)]/1e6, durations[-1]/1e6, sum(durations)/1e6]
 
 
+def during(a, b, on_screen, snapshot, atlas, bulk, scheduled):
+    """相鄰呈現之間的工作，保留整幀繪製以外的字形與排程時間。"""
+    return [v / 1e6 for v in (snapshot.duration(a, b), atlas.duration(a, b),
+                               atlas.outside(a, b, on_screen), bulk.duration(a, b),
+                               scheduled.duration(a, b), scheduled.outside(a, b, on_screen))]
+
+
 def gesture_rows(trace, events, seen):
     """保留尾段畫面時間。短滑行和可能已停穩的空檔都能追溯。"""
     for i, (down, up) in enumerate(zip(events[::2], events[1::2])):
@@ -108,10 +117,21 @@ def analyse(trace, name, draws_out, edges_out, gestures_out, phases_out):
     begins, draws = trace.begin_frames(), trace.draws()
     if not begins:
         raise ValueError('缺少主執行緒幀，請在追蹤中冷啟動夜讀')
+    cpu = Intervals((r.ts, r.ts+r.dur) for r in trace.q(
+        f'select ts,dur from sched where utid={trace.raster} and dur>0'))
+    raster = {kind: trace.slices(trace.raster, kind) for kind in NAMES}
+    snapshots = trace.slices(trace.raster, 'SnapshotDisplayList (impeller)')
+
+    def spans_of(rows):
+        return Intervals((r.ts, r.ts+r.dur) for r in rows)
+
+    phases = [spans_of(rows) for rows in raster.values()]
+    draw_spans, snapshot_spans = spans_of(draws), spans_of(snapshots)
     for row in gesture_rows(trace, events, seen):
         gestures_out.writerow([name, *row])
     for kind, spans in [('Animator::BeginFrame', begins), *trace.ui_phases(),
-                        ('Rasterizer::DrawToSurfaces', draws)]:
+                        ('Rasterizer::DrawToSurfaces', draws),
+                        ('SnapshotDisplayList (impeller)', snapshots), *raster.items()]:
         phases_out.writerow([name, kind, *phase_summary(spans, starts[0], seen[-1])])
     # 依系統收下的畫面配對。取不到時保留原間隔，不以時間最近的一幀代替。
     frame_map = trace.frame_map(shown, begins, draws)
@@ -126,13 +146,10 @@ def analyse(trace, name, draws_out, edges_out, gestures_out, phases_out):
         edges_out.writerow([name, i, kind, trace.ms(a), trace.ms(b), (b-a)/1e6,
                             int(b-a > BEAT_NS), count,
                             begin.dur/1e6 if begin else '',
-                            trace.ms(draw.ts) if draw else ''])
+                            trace.ms(draw.ts) if draw else '',
+                            *during(a, b, draw_spans, snapshot_spans, phases[0], phases[1], cpu)])
     lo, hi = bisect_right(ticks, starts[0])-1, bisect_left(ticks, seen[-1])
     hz = (hi-lo)*1e9 / (ticks[hi]-ticks[lo])
-    cpu = Intervals((r.ts, r.ts+r.dur) for r in trace.q(
-        f'select ts,dur from sched where utid={trace.raster} and dur>0'))
-    phases = [Intervals((r.ts, r.ts+r.dur)
-                        for r in trace.slices(trace.raster, kind)) for kind in NAMES]
     excluded = Intervals(phases[0].spans + phases[-1].spans)
     n = slow = glyph_heavy = over = scheduled = 0
     for draw in draws:
@@ -175,7 +192,10 @@ def main(argv=None):
         gestures.writerow('scene gesture down_ms up_ms last_display_ms presentations max_gap_ms'.split())
         phases.writerow('scene phase n over_one over_four mid_ms p95_ms max_ms sum_ms'.split())
         draws.writerow('scene gesture start_ms draw_ms atlas_ms bulk_ms append_ms render_ms swap_ms cpu_outside_atlas_ms cpu_outside_atlas_swap_ms'.split())
-        edges.writerow('scene gesture kind start_ms end_ms gap_ms over_budget refresh_signals main_ms draw_start_ms'.split())
+        edges.writerow(('scene gesture kind start_ms end_ms gap_ms over_budget refresh_signals '
+                        'main_ms draw_start_ms during_snapshot_ms during_atlas_ms '
+                        'during_atlas_outside_draw_ms during_bulk_ms during_raster_cpu_ms '
+                        'during_raster_cpu_outside_draw_ms').split())
         summary.writerow('scene hz intervals late multiple_signals draws over_four_beats glyph_majority cpu_outside_over'.split())
         for scene in ('r-forward', 'r-scroll'):
             paths = sorted(args.folder.glob(f'scene-{scene}-*.pftrace'))
