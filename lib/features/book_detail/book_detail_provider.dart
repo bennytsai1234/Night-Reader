@@ -521,10 +521,13 @@ class BookDetailProvider extends ChangeNotifier {
         _announceCover();
         _applyFilter();
       } else {
-        await _loadBookInfo();
+        final revision = _currentSource == null
+            ? null
+            : await _bookDao.revisionOf(_book.bookUrl);
+        if (revision != null) await _loadBookInfo(revision);
         // 封面一拿到就告訴搜尋頁，不等目錄。
         _announceCover();
-        await _loadChapters();
+        await _loadChapters(revision: revision);
       }
       _worldState = BookDetailWorldState.ready;
       unawaited(_storeDisplayCover());
@@ -588,7 +591,7 @@ class BookDetailProvider extends ChangeNotifier {
     if (epoch == _bookEpoch) _currentSource = source;
   }
 
-  Future<void> _loadBookInfo() async {
+  Future<void> _loadBookInfo(BookRevision revision) async {
     if (_currentSource == null) return;
     if (!_currentSource!.isReadingEnabledByRuntime) {
       return;
@@ -606,7 +609,10 @@ class BookDetailProvider extends ChangeNotifier {
       updatedBook.customCoverLocalPath = customCoverLocalPath;
       _book = updatedBook;
       if (_fetchIssue == _FetchIssue.staleInfo) _fetchIssue = _FetchIssue.none;
-      await _bookDao.saveFetchedInfo(_book, before: before);
+      await _bookDao.writeIfCurrent(
+        revision,
+        () => _bookDao.saveFetchedInfo(_book, before: before),
+      );
     } catch (e) {
       AppLog.e('加載書籍詳情失敗: $e', error: e);
       if (_fetchIssue == _FetchIssue.none) _fetchIssue = _FetchIssue.staleInfo;
@@ -615,13 +621,16 @@ class BookDetailProvider extends ChangeNotifier {
       if (_book.tocUrl.isEmpty) {
         _book.tocUrl = _book.bookUrl;
       }
-      await _bookDao.saveFetchedInfo(_book, before: before);
+      await _bookDao.writeIfCurrent(
+        revision,
+        () => _bookDao.saveFetchedInfo(_book, before: before),
+      );
     }
   }
 
   /// 讀這本書存著的目錄，沒有就向書源抓。等的途中換了源（[_bookEpoch]）
   /// 就不要這次的結果：換源已經換上新書源的目錄，舊書的網址也刪掉了。
-  Future<void> _loadChapters() async {
+  Future<void> _loadChapters({BookRevision? revision}) async {
     final epoch = _bookEpoch;
     final book = _book;
     final stored = await _chapterDao.getByBook(book.bookUrl);
@@ -635,10 +644,16 @@ class BookDetailProvider extends ChangeNotifier {
         return;
       }
       try {
+        revision ??= await _bookDao.revisionOf(book.bookUrl);
         final fetched = await _service.getChapterList(source, book);
         if (epoch != _bookEpoch) return;
-        _allChapters = fetched;
-        await _chapterDao.insertChapters(fetched);
+        final chapters = await _chapterDao.fillMissingChapters(
+          book.bookUrl,
+          fetched,
+          revision: revision,
+        );
+        if (epoch != _bookEpoch) return;
+        _allChapters = chapters;
       } catch (e) {
         if (epoch != _bookEpoch) return;
         final needsLogin =
@@ -1064,7 +1079,9 @@ class BookDetailProvider extends ChangeNotifier {
       }
     } else {
       try {
-        await _bookStorageService.discardBook(_book);
+        await _bookStorageService.discardBook(
+          _book.copyWith(isInBookshelf: previous),
+        );
       } catch (e) {
         _book.isInBookshelf = previous;
         notifyListeners();

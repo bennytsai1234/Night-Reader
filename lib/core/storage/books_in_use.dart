@@ -1,6 +1,10 @@
 import 'dart:async';
 
+import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/models/book/book.dart';
 
 /// 正開著的書：書籍詳情與閱讀器開著時各登記一筆，關掉時放掉。清掉書架以外
 /// 的書時跳過這些（`BookStorageService.discardUnshelvedBooks`）：開 App 後
@@ -41,9 +45,30 @@ class BooksInUse {
 
 /// [BooksInUse.hold] 登記的一筆。
 final class BookInUse {
-  BookInUse._(this.bookUrl);
+  BookInUse._(this.bookUrl)
+    : revision = getIt.isRegistered<AppDatabase>()
+          ? getIt<AppDatabase>().bookDao.revisionOf(bookUrl)
+          : null {
+    // 頁面可能在第一次寫入前關掉；真正要寫的呼叫端仍會等到查詢結果或錯誤。
+    revision?.ignore();
+  }
 
   String bookUrl;
+
+  /// 清理用的網址跟著換源，已經開始的讀寫仍屬於開書時的那一本。
+  final Future<BookRevision>? revision;
+
+  /// 在寫入的交易中檢查。關閉後仍要讓最後一筆進度寫完。
+  Future<bool> isCurrent(BookDao books) async {
+    final opened = await revision;
+    return opened == null || await books.revisionOf(opened.url) == opened;
+  }
+
+  /// 從設定回到閱讀器時，已還原的書要用還原後的進度重新開啟。
+  Future<Book?> replacement(BookDao books) async {
+    if (await isCurrent(books)) return null;
+    return books.getByUrl(bookUrl);
+  }
 
   void release() {
     if (!BooksInUse._held.remove(this)) return;

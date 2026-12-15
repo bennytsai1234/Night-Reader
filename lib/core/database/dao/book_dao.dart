@@ -10,6 +10,55 @@ import '../app_database.dart';
 
 part 'book_dao.g.dart';
 
+/// 同一網址刪除重加、換源或還原後，舊工作不能再寫。翻頁、更新目錄和
+/// 編輯資料仍屬同一本，寫入各自負責的欄位。
+typedef BookRevision = ({String url, int revision});
+
+extension BookWrites on BookDao {
+  Future<BookRevision> revisionOf(String url) async {
+    final row = await customSelect(
+      'SELECT revision FROM temp.book_revisions WHERE url = ?',
+      variables: [Variable.withString(url)],
+    ).getSingleOrNull();
+    return (url: url, revision: row?.read<int>('revision') ?? 0);
+  }
+
+  /// 背景工作排隊時記住當下的書。整批讀取，避免為每本書各查一次。
+  Future<List<BookRevision>> shelfRevisions(bool Function(Book) include) =>
+      transaction(() async {
+        final changed = await customSelect(
+          'SELECT url, revision FROM temp.book_revisions',
+        ).get();
+        final revisions = {
+          for (final row in changed)
+            row.read<String>('url'): row.read<int>('revision'),
+        };
+        return [
+          for (final book in await getInBookshelf())
+            if (include(book))
+              (url: book.bookUrl, revision: revisions[book.bookUrl] ?? 0),
+        ];
+      });
+
+  /// 在取代或移除書籍的交易內呼叫。
+  Future<void> invalidateWrites(String url) => customStatement(
+    '''
+    INSERT INTO temp.book_revisions (url, revision) VALUES (?, 1)
+    ON CONFLICT(url) DO UPDATE SET revision = revision + 1
+  ''',
+    [url],
+  );
+
+  /// 檢查與寫入是同一個交易，等網路或搬檔都放在外面。
+  Future<T?> writeIfCurrent<T>(
+    BookRevision revision,
+    Future<T> Function() write,
+  ) => transaction(() async {
+    if (await revisionOf(revision.url) != revision) return null;
+    return write();
+  });
+}
+
 @DriftAccessor(tables: [Books])
 class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   BookDao(super.db);
@@ -139,21 +188,39 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   /// 封面下載完、存進手機之後補上檔案位置。只改封面檔的兩欄，而且只在這本
   /// 書還在、自訂封面網址還是下載時那一個的時候寫：下載的期間讀者可能換了
   /// 封面，或把書移出書架。
-  Future<void> saveStoredCover(Book book) {
+  Future<void> saveStoredCover(Book book) => _saveCoverPaths(
+    book,
+    BooksCompanion(
+      coverLocalPath: Value(book.coverLocalPath),
+      customCoverLocalPath: Value(book.customCoverLocalPath),
+    ),
+  );
+
+  /// 換源只搬自訂封面。搬檔時新書源的封面可能已經存好。
+  Future<void> saveMovedCover(
+    Book book, {
+    required BookRevision revision,
+    required String? previousPath,
+  }) => writeIfCurrent(revision, () async {
+    final stored = await getByUrl(revision.url);
+    if (stored == null || stored.customCoverLocalPath != previousPath) return;
+    await _saveCoverPaths(
+      book,
+      BooksCompanion(customCoverLocalPath: Value(book.customCoverLocalPath)),
+    );
+  });
+
+  Future<void> _saveCoverPaths(Book book, BooksCompanion paths) {
     final custom = book.customCoverUrl;
     return (update(books)..where(
           (t) =>
               t.bookUrl.equals(book.bookUrl) &
+              t.origin.equals(book.origin) &
               (custom == null
                   ? t.customCoverUrl.isNull()
                   : t.customCoverUrl.equals(custom)),
         ))
-        .write(
-          BooksCompanion(
-            coverLocalPath: Value(book.coverLocalPath),
-            customCoverLocalPath: Value(book.customCoverLocalPath),
-          ),
-        );
+        .write(paths);
   }
 
   /// 存封面：自訂封面網址與存在這台的封面檔。
@@ -265,9 +332,10 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
     return book.fileFingerprint == null ? _KeepFingerprint(row) : row;
   }
 
-  Future<void> deleteByUrl(String url) {
-    return (delete(books)..where((t) => t.bookUrl.equals(url))).go();
-  }
+  Future<void> deleteByUrl(String url) => transaction(() async {
+    await invalidateWrites(url);
+    await (delete(books)..where((t) => t.bookUrl.equals(url))).go();
+  });
 
   Future<List<Book>> getInGroup(int groupId) {
     if (groupId == BookGroup.idAll) return getInBookshelf();

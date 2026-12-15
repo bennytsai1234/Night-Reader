@@ -36,6 +36,10 @@ import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/backup/restore_service.dart';
+import 'package:night_reader/core/storage/books_in_use.dart';
+import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
+import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/features/reader/session/reader_progress_controller.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1210,6 +1214,72 @@ void main() {
         'bookshelf.json': jsonEncode([book.toJson()]),
       });
     }
+
+    Future<ReaderProgressController> openReader(String url) async {
+      final book = (await db.bookDao.getByUrl(url))!;
+      final held = BooksInUse.hold(url);
+      addTearDown(held.release);
+      final repo = ReaderChapterRepository(
+        book: book,
+        inUse: held,
+        initialChapters: await db.chapterDao.getByBook(url),
+      );
+      addTearDown(repo.dispose);
+      final writer = ReaderProgressController(
+        book: book,
+        repository: repo,
+        bookDao: db.bookDao,
+      );
+      addTearDown(writer.dispose);
+      return writer;
+    }
+
+    test('還原書籍寫入失敗，原閱讀器仍能繼續存進度', () async {
+      const url = 'https://here.example/b/failed';
+      await shelve(url, ['第1章', '第2章']);
+      final reader = await openReader(url);
+      await db.customStatement('''
+        CREATE TEMP TRIGGER fail_restore BEFORE INSERT ON books
+        BEGIN SELECT RAISE(ABORT, 'fail_restore'); END
+      ''');
+      addTearDown(() => db.customStatement('DROP TRIGGER fail_restore'));
+      final result = await RestoreService().restoreFromZip(
+        await backupOf('failed.zip', url, chapterIndex: 1, title: '第2章'),
+      );
+      expect(result.failedFiles, contains('bookshelf.json'));
+      expect(await reader.repository.inUse!.replacement(db.bookDao), isNull);
+      await reader.saveImmediately(
+        const ReaderLocation(chapterIndex: 0, charOffset: 52),
+      );
+      expect((await db.bookDao.getByUrl(url))!.charOffset, 52);
+    });
+
+    test('開著書還原後，舊閱讀器收尾不會蓋掉還原的進度，重開可以繼續存', () async {
+      const url = 'https://here.example/b/open';
+      await shelve(url, ['第1章', '第2章', '第3章']);
+      final old = await openReader(url);
+      expect(await old.repository.inUse!.replacement(db.bookDao), isNull);
+      await old.saveImmediately(
+        const ReaderLocation(chapterIndex: 0, charOffset: 2),
+      );
+      await RestoreService().restoreFromZip(
+        await backupOf('open.zip', url, chapterIndex: 2, title: '第3章'),
+      );
+      expect((await db.bookDao.getByUrl(url))!.charOffset, 120);
+      final reopened = await old.repository.inUse!.replacement(db.bookDao);
+      expect((reopened!.chapterIndex, reopened.charOffset), (2, 120));
+      await old.saveImmediately(
+        const ReaderLocation(chapterIndex: 0, charOffset: 2),
+      );
+      final restored = (await db.bookDao.getByUrl(url))!;
+      expect((restored.chapterIndex, restored.charOffset), (2, 120));
+      final fresh = await openReader(url);
+      await fresh.saveImmediately(
+        const ReaderLocation(chapterIndex: 2, charOffset: 128),
+      );
+      await old.flush();
+      expect((await db.bookDao.getByUrl(url))!.charOffset, 128);
+    });
 
     test('進度照章名對到這台目錄裡的同一章，章內位置不變', () async {
       const url = 'https://here.example/b/shifted';

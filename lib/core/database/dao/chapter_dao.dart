@@ -3,6 +3,7 @@ import 'package:drift/drift.dart';
 import '../../models/book/book_chapter.dart';
 import '../tables/app_tables.dart';
 import '../app_database.dart';
+import 'book_dao.dart';
 
 part 'chapter_dao.g.dart';
 
@@ -84,6 +85,20 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
     if (existing.isNotEmpty) return false;
     await insertChapters(chapterList);
     return true;
+  });
+
+  /// 開書時發現缺目錄才抓取。等書源回覆期間已經補上的，以庫內那份為準。
+  Future<List<BookChapter>> fillMissingChapters(
+    String bookUrl,
+    List<BookChapter> fetched, {
+    BookRevision? revision,
+  }) => transaction(() async {
+    if (revision != null &&
+        await attachedDatabase.bookDao.revisionOf(bookUrl) != revision) {
+      return <BookChapter>[];
+    }
+    if (await insertChaptersIfNone(bookUrl, fetched)) return fetched;
+    return getByBook(bookUrl);
   });
 
   Future<void> insertChapters(List<BookChapter> chapterList) async {

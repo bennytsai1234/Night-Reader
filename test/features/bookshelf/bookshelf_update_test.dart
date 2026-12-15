@@ -19,6 +19,7 @@ import 'package:night_reader/core/download/book_update_service.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/waiting_book_source_dao.dart';
 import '../../test_helper.dart';
 
 void main() {
@@ -883,6 +884,46 @@ void main() {
       expect(saved.totalChapterNum, 3);
       expect(saved.latestChapterTitle, '第三章');
     });
+
+    test('等目錄時編輯書名、封面和閱讀進度，更新仍可補章且保留三者', () async {
+      final book = onlineBook();
+      await bookDao.upsert(book);
+      final sources = WaitingBookSourceDao.install(db);
+      final run = provider.checkBookUpdate(book);
+      await sources.began.future;
+      await bookDao.upsertEditedBookInfo(
+        book,
+        book.copyWith(name: '剛改的書名', customCoverUrl: 'new.jpg'),
+      );
+      await bookDao.updateProgress(book.bookUrl, 1, '第二章', 36);
+      sources.finish.complete();
+      await run;
+      final saved = (await bookDao.getByUrl(book.bookUrl))!;
+      expect(saved.name, '剛改的書名');
+      expect(saved.customCoverUrl, 'new.jpg');
+      expect((saved.chapterIndex, saved.charOffset), (1, 36));
+      expect(await db.chapterDao.getByBook(book.bookUrl), hasLength(3));
+    });
+
+    for (final fail in [false, true]) {
+      test('檢查中刪掉又加回同網址的書，晚到的${fail ? '失敗' : '目錄'}不更新新書', () async {
+        final stale = onlineBook();
+        if (fail) stale.origin = missingOrigin;
+        await bookDao.upsert(stale);
+        final sources = WaitingBookSourceDao.install(db);
+        final run = provider.checkBookUpdate(stale);
+        await sources.began.future;
+        await bookDao.deleteByUrl(stale.bookUrl);
+        await bookDao.upsert(stale.copyWith(name: '新加入的書'));
+        sources.finish.complete();
+        await run;
+        final saved = (await bookDao.getByUrl(stale.bookUrl))!;
+        expect(saved.lastCheckTime, 0);
+        expect(saved.name, '新加入的書');
+        expect(await db.chapterDao.getByBook(stale.bookUrl), isEmpty);
+        expect(downloads, isEmpty);
+      });
+    }
 
     test('does not bring back a book removed during the check', () async {
       final stale = onlineBook();

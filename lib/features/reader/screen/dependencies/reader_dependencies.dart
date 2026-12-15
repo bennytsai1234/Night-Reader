@@ -1,4 +1,5 @@
 import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
@@ -75,9 +76,11 @@ class ReaderDependencies {
   final ReaderSkeletonPageStore? skeletonPages;
 
   ReaderChapterRepository createChapterRepository({
+    BookInUse? inUse,
     void Function(ReplaceRule rule)? onReplaceRuleDisabled,
   }) {
     return ReaderChapterRepository(
+      inUse: inUse,
       book: book,
       initialChapters: initialChapters,
       bookDao: bookDao,

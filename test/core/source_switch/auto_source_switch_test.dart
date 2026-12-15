@@ -261,6 +261,23 @@ void main() {
     expect((await shelf()).single.origin, 'new');
   });
 
+  test('等關書時已移出又用同網址加回，舊的換源要求到此為止', () async {
+    await launched();
+    final book = _book('old');
+    await shelve(book);
+    inUse = {book.bookUrl};
+    await db.bookSourceDao.deleteByUrl('old');
+    await settled();
+    await db.bookDao.deleteByUrl(book.bookUrl);
+    await shelve(book);
+    inUse = {};
+    released.add(book.bookUrl);
+    await settled();
+    expect((await shelf()).single.origin, 'old');
+    expect(sites.searches, isEmpty);
+    expect(downloads, isEmpty);
+  });
+
   /// 換源收尾要先等舊的下載收尾（可能等很久）：[duringWait] 是這段時間
   /// 發生的事，只在第一次等的時候發生。
   _Lease waitWith(Future<void> Function(Book oldBook) duringWait) {

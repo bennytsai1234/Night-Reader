@@ -85,6 +85,8 @@ class PreparedSourceSwitch {
   final SearchBook searchBook;
   final BookSource source;
   final Book migratedBook;
+  final BookRevision? fromRevision;
+  final BookRevision? toRevision;
   final List<BookChapter> chapters;
   final int targetChapterIndex;
   final BookChapter targetChapter;
@@ -97,6 +99,8 @@ class PreparedSourceSwitch {
     required this.chapters,
     required this.targetChapterIndex,
     required this.validatedContent,
+    this.fromRevision,
+    this.toRevision,
   }) : targetChapter = chapters[targetChapterIndex] {
     if (!chapterContentUsable(migratedBook.bookKind, validatedContent)) {
       throw ArgumentError.value(
@@ -319,6 +323,8 @@ class SourceSwitchService {
     }
     return PreparedSourceSwitch(
       searchBook: prepared.searchBook,
+      fromRevision: prepared.fromRevision,
+      toRevision: prepared.toRevision,
       source: prepared.source,
       migratedBook: migrated.book,
       chapters: chapters,
@@ -358,15 +364,24 @@ class SourceSwitchService {
     int? targetChapterIndex,
     String? targetChapterTitle,
     SourceToc? toc,
-  }) async => _validate(
-    await _align(
+  }) async {
+    final books = _sourceDao.attachedDatabase.bookDao;
+    final from = await books.revisionOf(currentBook.bookUrl);
+    final to = await books.revisionOf(candidate.bookUrl);
+    final aligned = await _align(
       currentBook,
       candidate,
       targetChapterIndex: targetChapterIndex,
       targetChapterTitle: targetChapterTitle,
       toc: toc,
-    ),
-  );
+    );
+    final target = aligned.migratedBook.bookUrl;
+    return _validate(
+      aligned,
+      from: from,
+      to: target == to.url ? to : await books.revisionOf(target),
+    );
+  }
 
   /// 換源的前一半：新書源的詳情與目錄，進度照章名對到新目錄
   /// （[Book.migrateTo]）。
@@ -422,6 +437,8 @@ class SourceSwitchService {
   Future<PreparedSourceSwitch> _validate(
     _AlignedSwitch aligned, {
     CancelToken? cancelToken,
+    BookRevision? from,
+    BookRevision? to,
   }) async {
     final _AlignedSwitch(
       :source,
@@ -467,6 +484,8 @@ class SourceSwitchService {
 
     return PreparedSourceSwitch(
       searchBook: aligned.searchBook,
+      fromRevision: from,
+      toRevision: to,
       source: source,
       migratedBook: migratedBook,
       chapters: chapters,
@@ -503,36 +522,77 @@ class SourceSwitchService {
     final sourceIdentityChanged =
         oldBook.origin != prepared.migratedBook.origin ||
         oldBook.bookUrl != prepared.migratedBook.bookUrl;
+    final from =
+        prepared.fromRevision ?? await books.revisionOf(oldBook.bookUrl);
+    final targetUrl = prepared.migratedBook.bookUrl;
+    final to = prepared.toRevision ?? await books.revisionOf(targetUrl);
     final operationLease = sourceIdentityChanged
         ? await _operationQuiescer?.call(oldBook)
         : null;
-    if (refresh != null) {
-      final ({Book book, PreparedSourceSwitch prepared})? current;
-      try {
-        current = await refresh();
-      } catch (_) {
-        operationLease?.rolledBack();
-        rethrow;
-      }
-      // 等的是這本書、這個新書源的工作，換了別本就不算數。
-      if (current == null ||
-          current.book.bookUrl != oldBook.bookUrl ||
-          current.book.origin != oldBook.origin ||
-          current.prepared.migratedBook.bookUrl !=
-              prepared.migratedBook.bookUrl ||
-          current.prepared.migratedBook.origin !=
-              prepared.migratedBook.origin) {
-        operationLease?.rolledBack();
-        return false;
-      }
-      (oldBook, prepared) = (current.book, current.prepared);
-    }
-    final migratedBook = prepared.migratedBook;
-
+    late final BookRevision published;
     try {
-      await db.transaction(() async {
+      final committed = await books.writeIfCurrent(from, () async {
+        if (from.url != oldBook.bookUrl ||
+            await books.revisionOf(targetUrl) != to) {
+          return false;
+        }
+        // 新來源的同一本書已經在書架上：兩本各有自己的進度，都要留著。
+        if (targetUrl != oldBook.bookUrl &&
+            (await books.getByUrl(targetUrl))?.isInBookshelf == true) {
+          return false;
+        }
+        if (refresh != null) {
+          final current = await refresh();
+          if (current == null ||
+              current.book.bookUrl != oldBook.bookUrl ||
+              current.book.origin != oldBook.origin ||
+              current.prepared.migratedBook.bookUrl != targetUrl ||
+              current.prepared.migratedBook.origin !=
+                  prepared.migratedBook.origin) {
+            return false;
+          }
+          (oldBook, prepared) = (current.book, current.prepared);
+        } else {
+          final stored = await books.getByUrl(oldBook.bookUrl);
+          if (stored == null
+              ? oldBook.isInBookshelf
+              : stored.origin != oldBook.origin) {
+            return false;
+          }
+          if (stored != null) {
+            final next = prepared.migratedBook;
+            // 目錄的章號可能變了。進度真的移動時，只能交給已驗過正文的那一章。
+            if (stored.progressTime != next.progressTime) {
+              final latest = rebase(prepared, stored);
+              if (latest == null ||
+                  latest.targetChapter.url != prepared.targetChapter.url) {
+                return false;
+              }
+              next
+                ..charOffset = latest.migratedBook.charOffset
+                ..visualOffsetPx = latest.migratedBook.visualOffsetPx
+                ..readerAnchorJson = latest.migratedBook.readerAnchorJson
+                ..progressTime = stored.progressTime;
+            }
+            if (stored.getReverseToc() != oldBook.getReverseToc()) return false;
+            oldBook = stored;
+            next
+              ..group = stored.group
+              ..order = stored.order
+              ..syncTime = stored.syncTime
+              ..durChapterTime = stored.durChapterTime
+              ..isInBookshelf = stored.isInBookshelf
+              ..canUpdate = stored.canUpdate
+              ..customCoverUrl = stored.customCoverUrl
+              ..customIntro = stored.customIntro
+              ..customTag = stored.customTag
+              ..readConfig = stored.readConfig ?? next.readConfig;
+          }
+        }
+        final migratedBook = prepared.migratedBook;
         await operationLease?.retireInTransaction(db);
-
+        await books.invalidateWrites(targetUrl);
+        published = await books.revisionOf(targetUrl);
         await chaptersDao.deleteByBook(migratedBook.bookUrl);
         await books.upsert(migratedBook);
         await chaptersDao.insertChapters(prepared.chapters);
@@ -583,21 +643,35 @@ class SourceSwitchService {
           await chaptersDao.deleteByBook(oldBook.bookUrl);
           await books.deleteByUrl(oldBook.bookUrl);
         }
+        return true;
       });
+      if (committed != true) {
+        if (refresh == null) throw SourceException('書籍已變更，請重新換源');
+        operationLease?.rolledBack();
+        return false;
+      }
     } catch (_) {
       operationLease?.rolledBack();
       rethrow;
     }
 
     operationLease?.committed();
+    final migratedBook = prepared.migratedBook;
 
     // Cover files are derived storage, not part of database-world validity.
     // Retire them only after the authoritative handoff has committed.
     final retireAssets = _assetRetirer;
     if (sourceIdentityChanged && retireAssets != null) {
       try {
+        final previousPath = migratedBook.customCoverLocalPath;
         await retireAssets(oldBook, migratedBook);
-        await books.upsert(migratedBook);
+        if (previousPath != migratedBook.customCoverLocalPath) {
+          await books.saveMovedCover(
+            migratedBook,
+            revision: published,
+            previousPath: previousPath,
+          );
+        }
       } catch (error, stackTrace) {
         AppLog.e(
           'Source switch committed but old source assets could not be retired: '
@@ -608,6 +682,7 @@ class SourceSwitchService {
       }
     }
 
+    if (await books.revisionOf(targetUrl) != published) return true;
     // 書架上的書照新書源整本重抓（[_keepShelfDownloaded]）。
     final keepDownloaded = _keepShelfDownloaded;
     if (keepDownloaded != null &&

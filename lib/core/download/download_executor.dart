@@ -171,6 +171,7 @@ Future<DownloadPlan> _planDownload(
   if (chapters.isEmpty) {
     // 本地書的目錄在加入時就建好，沒有就是檔案讀不出章節。
     if (source == null) throw DownloadFailure.sourceBroken(DownloadPart.toc);
+    final revision = await getIt<BookDao>().revisionOf(task.bookUrl);
     try {
       chapters = await BookSourceService().getChapterList(
         source,
@@ -186,7 +187,13 @@ Future<DownloadPlan> _planDownload(
     // 抓不到目錄就記為失敗，書架自動下載照重試規則隔一天再試，不會
     // 每次開 App 都打一次書源（ADR 0008）。
     if (chapters.isEmpty) throw DownloadFailure.sourceBroken(DownloadPart.toc);
-    await chapterDao.insertChapters(chapters);
+    if (cancelToken.cancelError case final cancelled?) throw cancelled;
+    chapters = await chapterDao.fillMissingChapters(
+      task.bookUrl,
+      chapters,
+      revision: revision,
+    );
+    if (chapters.isEmpty) throw DownloadFailure.bookRemoved;
   }
   // 範圍用章節網址記，這時才對照目前的目錄換算（ADR 0008），排隊或
   // 暫停期間書源插章、刪章都不會選到別章。

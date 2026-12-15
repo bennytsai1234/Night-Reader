@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 
 import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -103,21 +104,19 @@ mixin DownloadScheduler on DownloadBase {
   /// 這本書已經有排隊中或在跑的任務（或按了暫停、那一輪還在收尾）時使用者
   /// 要下載的範圍：那一輪要下載的章節開跑時就定了，等它結束再排（同書架自動
   /// 下載的 `_keepAfterRun`，ADR 0008）。
-  final Map<String, List<_DownloadRequest>> _requestsAfterRun =
-      <String, List<_DownloadRequest>>{};
+  /// 要求跟著這一筆任務。暫停後繼續仍是同一筆，刪掉重加則是新的。
+  final _requestsAfterRun = Expando<List<_DownloadRequest>>();
 
   @override
   void onTaskFinished(DownloadTask task) {
     super.onTaskFinished(task);
-    final requests = _requestsAfterRun.remove(task.bookUrl);
+    final requests = _requestsAfterRun[task];
     if (requests == null) return;
     // 讀者按了暫停的：照讀者的意思停著，等繼續後這輪真的結束再排。
-    if (task.isPaused) {
-      _requestsAfterRun[task.bookUrl] = requests;
-      return;
-    }
+    if (task.isPaused) return;
+    _requestsAfterRun[task] = null;
     // 這輪結束前讀者從佇列刪掉、移出書架或換源的，不再排回去。
-    if (!tasks.any((t) => t.bookUrl == task.bookUrl)) return;
+    if (!tasks.contains(task)) return;
     unawaited(() async {
       try {
         for (final request in requests) {
@@ -141,17 +140,18 @@ mixin DownloadScheduler on DownloadBase {
   /// 目錄裡要下載的章數，0 表示這本書還沒有目錄（例如匯入時沒附），任務
   /// 開跑時先抓目錄。
   ///
-  /// Returns true only when a new waiting task was actually admitted.
+  /// 確實排入新任務才回傳 true。
   Future<bool> queueShelfDownload({
-    required String bookUrl,
+    required BookRevision revision,
     required String bookName,
     required int totalCount,
   }) async {
     final outcome = await _admitDownloadTask(
-      bookUrl: bookUrl,
+      bookUrl: revision.url,
       bookName: bookName,
       totalCount: totalCount,
       intent: _DownloadTaskAdmissionIntent.shelfAuto,
+      revision: revision,
     );
     return outcome == DownloadRequestOutcome.queued;
   }
@@ -167,6 +167,7 @@ mixin DownloadScheduler on DownloadBase {
     String? fromUrl,
     String? toUrl,
     required _DownloadTaskAdmissionIntent intent,
+    BookRevision? revision,
   }) async {
     const dropped = DownloadRequestOutcome.dropped;
     final userRequested = intent == _DownloadTaskAdmissionIntent.userRequested;
@@ -181,26 +182,24 @@ mixin DownloadScheduler on DownloadBase {
     if (!_addingTaskUrls.add(bookUrl)) return dropped;
     beginTaskActivity(bookUrl);
     try {
-      DownloadRequestOutcome remember() {
+      DownloadRequestOutcome remember(DownloadTask owner) {
         final request = (
           bookName: bookName,
           totalCount: totalCount,
           fromUrl: fromUrl,
           toUrl: toUrl,
         );
-        _requestsAfterRun.putIfAbsent(bookUrl, () => []).add(request);
+        (_requestsAfterRun[owner] ??= []).add(request);
         return DownloadRequestOutcome.afterCurrentRun;
-      }
-
-      if (activeTaskUrls.contains(bookUrl)) {
-        return userRequested ? remember() : dropped;
       }
 
       var existingIndex = tasks.indexWhere((t) => t.bookUrl == bookUrl);
       if (existingIndex != -1) {
         final existing = tasks[existingIndex];
-        if (existing.isWaiting || existing.isDownloading) {
-          return userRequested ? remember() : dropped;
+        if (existing.isWaiting ||
+            existing.isDownloading ||
+            activeTaskUrls.contains(bookUrl)) {
+          return userRequested ? remember(existing) : dropped;
         }
         if (!userRequested && existing.isPaused) return dropped;
       }
@@ -220,7 +219,21 @@ mixin DownloadScheduler on DownloadBase {
         lastUpdateTime: DateTime.now().millisecondsSinceEpoch,
         sortOrder: sortOrder,
       );
-      await downloadDao.upsert(task);
+      if (revision != null) {
+        final added = await bookDao.writeIfCurrent(revision, () async {
+          final stored = await bookDao.getByUrl(bookUrl);
+          if (stored == null ||
+              !stored.isInBookshelf ||
+              isTaskRetiring(bookUrl)) {
+            return false;
+          }
+          await downloadDao.upsert(task);
+          return true;
+        });
+        if (added != true) return dropped;
+      } else {
+        await downloadDao.upsert(task);
+      }
       await rememberKind(bookUrl);
 
       existingIndex = tasks.indexWhere((t) => t.bookUrl == bookUrl);

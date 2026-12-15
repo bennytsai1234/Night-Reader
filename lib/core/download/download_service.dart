@@ -221,16 +221,16 @@ class DownloadService extends DownloadBase
     return () {
       for (final bookUrl in held) {
         clearTaskRetiring(bookUrl);
-        for (final task in tasks.where((t) => t.bookUrl == bookUrl)) {
-          if (!task.isDownloading) continue;
-          task.status = DownloadTask.statusWaiting;
-          unawaited(
-            downloadDao.updateProgress(
-              bookUrl,
-              status: DownloadTask.statusWaiting,
-            ),
-          );
-        }
+      }
+      for (final task in tasks) {
+        if (!held.contains(task.bookUrl) || !task.isDownloading) continue;
+        task.status = DownloadTask.statusWaiting;
+        unawaited(
+          downloadDao.updateProgress(
+            task.bookUrl,
+            status: DownloadTask.statusWaiting,
+          ),
+        );
       }
       update();
       if (tasks.any((t) => t.isWaiting) && !isDownloading) {
@@ -358,7 +358,7 @@ class DownloadService extends DownloadBase
   /// 跑完後要再補一次的書：排進來時這本書的任務正在跑，這一輪要下載的
   /// 章節在開跑時就定了，新章節要等這輪結束再排。值是這段期間有沒有從書源
   /// 抓到新章節，結束後照樣交給重試規則判斷。
-  final Map<String, bool> _keepAfterRun = <String, bool>{};
+  final _keepAfterRun = Expando<bool>();
 
   /// 書架上的網路書整本下載好（ADR 0008）：把目錄裡還沒有正文的章節排進
   /// 背景下載。[hasNewChapters] 表示剛從書源抓到新章節，書源此刻是好的，
@@ -368,9 +368,15 @@ class DownloadService extends DownloadBase
     bool hasNewChapters = false,
   }) async {
     try {
+      final revision = await bookDao.revisionOf(bookUrl);
       await _initialization;
+      if (isTaskRetiring(bookUrl)) return;
       final need = await _shelfDownloadNeedInSourceIsolate(bookUrl);
-      if (need == null) return;
+      if (need == null ||
+          isTaskRetiring(bookUrl) ||
+          await bookDao.revisionOf(bookUrl) != revision) {
+        return;
+      }
 
       final task = tasks.cast<DownloadTask?>().firstWhere(
         (candidate) => candidate?.bookUrl == bookUrl,
@@ -385,13 +391,15 @@ class DownloadService extends DownloadBase
       switch (decision) {
         case ShelfDownloadDecision.queue:
           await queueShelfDownload(
-            bookUrl: bookUrl,
             bookName: need.bookName,
             totalCount: need.totalCount,
+            revision: revision,
           );
         case ShelfDownloadDecision.afterCurrentRun:
-          _keepAfterRun[bookUrl] =
-              (_keepAfterRun[bookUrl] ?? false) || hasNewChapters;
+          if (task != null) {
+            _keepAfterRun[task] =
+                (_keepAfterRun[task] ?? false) || hasNewChapters;
+          }
         case ShelfDownloadDecision.leave:
           break;
       }
@@ -408,11 +416,12 @@ class DownloadService extends DownloadBase
   void onTaskFinished(DownloadTask task) {
     // 這輪在跑時使用者要的範圍（[DownloadScheduler.addDownloadTask]）。
     super.onTaskFinished(task);
-    final hasNewChapters = _keepAfterRun.remove(task.bookUrl);
+    final hasNewChapters = _keepAfterRun[task];
+    _keepAfterRun[task] = null;
     if (hasNewChapters == null) return;
     // 完成了就補這輪之後的新章節；失敗了照重試規則，期間抓到新章節就馬上
     // 再試。被暫停或中途停下的不接著排。
-    if (task.isCompleted || task.isFailed) {
+    if (tasks.contains(task) && (task.isCompleted || task.isFailed)) {
       unawaited(
         keepShelfBookDownloaded(task.bookUrl, hasNewChapters: hasNewChapters),
       );

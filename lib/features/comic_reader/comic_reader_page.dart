@@ -314,7 +314,11 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         if (chapters.isEmpty) {
           chapters = await BookSourceService().getChapterList(source, _book);
           if (_book.isInBookshelf) {
-            await getIt<ChapterDao>().insertChapters(chapters);
+            chapters = await getIt<ChapterDao>().fillMissingChapters(
+              _book.bookUrl,
+              chapters,
+              revision: await _inUse.revision,
+            );
           }
         }
       }
@@ -541,7 +545,8 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     // （`ReaderProgressController`）。
     final chapterDao = getIt<ChapterDao>();
     int? movedAt;
-    await chapterDao.transaction(() async {
+    final saved = await chapterDao.transaction(() async {
+      if (!await _inUse.isCurrent(getIt<BookDao>())) return false;
       final stored = chapter == null
           ? null
           : await MovedChapters.indexOf(
@@ -559,7 +564,9 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         location.pageIndex,
         visualOffsetPx: location.fraction,
       );
+      return true;
     });
+    if (!saved) return;
     _book
       ..chapterIndex = location.chapterIndex
       ..charOffset = location.pageIndex
@@ -835,6 +842,16 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         if (!mounted || pushed == null) return;
         await TransitionSettled.uncovered(context);
         if (!mounted) return;
+        final restored = await _inUse.replacement(getIt<BookDao>());
+        if (!mounted) return;
+        if (restored != null) {
+          if (ModalRoute.of(context)?.isCurrent != true) return;
+          unawaited(
+            Navigator.of(context)
+                .pushReplacement(BookOpenRoute(book: restored)),
+          );
+          return;
+        }
         unawaited(_settings.loadSettings());
         _restoreMenu(ticket);
     }

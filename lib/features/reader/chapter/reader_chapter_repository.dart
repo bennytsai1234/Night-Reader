@@ -21,6 +21,7 @@ import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/network/response_limits.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
+import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_storage.dart';
@@ -58,6 +59,7 @@ final class ReaderContentUnavailableException implements Exception {
 class ReaderChapterRepository {
   ReaderChapterRepository({
     required this.book,
+    this.inUse,
     List<BookChapter> initialChapters = const <BookChapter>[],
     BookDao? bookDao,
     ChapterDao? chapterDao,
@@ -104,6 +106,7 @@ class ReaderChapterRepository {
   }
 
   final Book book;
+  final BookInUse? inUse;
   final BookDao bookDao;
   final ChapterDao chapterDao;
   final ReplaceRuleDao? replaceDao;
@@ -230,8 +233,13 @@ class ReaderChapterRepository {
       fetched[i].index = i;
       fetched[i].bookUrl = book.bookUrl;
     }
-    await chapterDao.insertChapters(fetched);
-    _replaceChapters(fetched);
+    _replaceChapters(
+      await chapterDao.fillMissingChapters(
+        book.bookUrl,
+        fetched,
+        revision: await inUse?.revision,
+      ),
+    );
     return chapters;
   }
 
@@ -687,6 +695,7 @@ class ReaderChapterRepository {
     return ReaderChapterContentStorage.withMaterializer(
       book: book,
       contentStore: ReaderChapterContentStore(
+        inUse: inUse,
         chapterDao: chapterDao,
         contentDao: contentDao,
       ),
