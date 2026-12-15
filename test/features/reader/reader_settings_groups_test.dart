@@ -5,6 +5,7 @@ import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
+import 'package:night_reader/features/reader/features/settings/reader_page_turn_effect.dart';
 import 'package:night_reader/features/reader/features/settings/reader_prefs_repository.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_groups.dart';
@@ -239,6 +240,32 @@ void main() {
       themeSettings.textStyleFor(Brightness.light),
       ThemeSettingsProvider.defaultLightStyle,
     );
+  });
+
+  testWidgets('翻頁效果預設仿真，切到覆蓋後存下來', (tester) async {
+    final settings = ReaderSettingsController();
+    final groups = ReaderSettingsGroups(settings);
+    addTearDown(() {
+      groups.dispose();
+      settings.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: SingleChildScrollView(child: groups.pageTurn())),
+      ),
+    );
+
+    expect(find.text('翻頁效果'), findsOneWidget);
+    expect(find.text('仿真'), findsOneWidget);
+    expect(find.text('覆蓋'), findsOneWidget);
+    expect(settings.pageTurnEffect, ReaderPageTurnEffect.simulated);
+
+    await tester.tap(find.text('覆蓋'));
+    await tester.pump();
+    expect(settings.pageTurnEffect, ReaderPageTurnEffect.cover);
+    await tester.pump();
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString(PreferKey.readerPageTurnEffect), 'cover');
   });
 
   testWidgets('外觀與排版面板只放常調的幾項，更多排版設定進閱讀偏好，關掉後閱讀器才重讀', (tester) async {

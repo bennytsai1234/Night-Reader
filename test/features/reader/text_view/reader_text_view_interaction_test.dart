@@ -24,6 +24,7 @@ import 'package:night_reader/features/reader/text_view/overlay/reader_text_selec
 import 'package:night_reader/features/reader/text_view/overlay/selection_service.dart';
 import 'package:night_reader/features/reader/text_view/overlay/tts_highlight_overlay.dart';
 import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
+import 'package:night_reader/features/reader/text_view/view/reader_page_flip.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/layout/reader_style_preferences.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
@@ -495,19 +496,23 @@ void main() {
     final turn = viewport.moveToNextPage!();
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(milliseconds: 16));
-    final beforeTap = position.pixels;
-    expect(beforeTap, greaterThan(start));
+    expect(find.byType(ReaderPageFlipOverlay), findsOneWidget);
     await tester.tapAt(const Offset(200, 300));
     await tester.pump(const Duration(milliseconds: 16));
-    expect(position.pixels, greaterThan(beforeTap), reason: '按下不會停住翻頁動畫');
+    expect(
+      find.byType(ReaderPageFlipOverlay),
+      findsOneWidget,
+      reason: '按下不會停住翻頁動畫',
+    );
     await settle(tester);
 
     expect(await turn, isTrue);
     expect(position.pixels - start, closeTo(pageDistance, 0.5));
+    expect(find.byType(ReaderPageFlipOverlay), findsNothing);
     expect(taps, hasLength(1), reason: '翻頁動畫不是使用者甩動，點擊照常生效');
   });
 
-  testWidgets('rapid page taps keep scrolling instead of snapping', (
+  testWidgets('rapid page taps queue up and land on each page in order', (
     tester,
   ) async {
     await pumpReader(tester);
@@ -527,7 +532,7 @@ void main() {
     await frame();
     await frame();
     await tester.tapAt(const Offset(200, 300));
-    for (var i = 0; i < 30; i++) {
+    for (var i = 0; i < 70; i++) {
       await frame();
     }
 
@@ -537,12 +542,104 @@ void main() {
     for (var i = 1; i < samples.length; i++) {
       final step = samples[i] - samples[i - 1];
       expect(step, greaterThanOrEqualTo(0), reason: '第 $i 幀倒退');
-      expect(
-        step,
-        lessThan(pageDistance * 0.5),
-        reason: '第 $i 幀一次跳了 $step px，翻頁應連續捲動',
+      if (step > 0.5) {
+        expect(
+          step,
+          closeTo(pageDistance, 0.5),
+          reason: '第 $i 幀只落在完整的一頁，翻頁途中不捲動位置',
+        );
+      }
+    }
+  });
+
+  testWidgets('ten rapid page taps turn exactly ten pages without losing any', (
+    tester,
+  ) async {
+    await pumpReader(tester, customRuntime: _makeRuntime(paragraphs: 200));
+    await settle(tester);
+    final position = scrollPosition(tester);
+    final start = position.pixels;
+    final pageDistance = position.viewportDimension - 8;
+
+    var completed = 0;
+    final turns = <Future<bool>>[];
+    for (var i = 0; i < 10; i++) {
+      turns.add(
+        viewport.moveToNextPage!().then((value) {
+          completed += 1;
+          return value;
+        }),
       );
     }
+    for (var frame = 0; frame < 500 && completed < 10; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+
+    expect(completed, 10, reason: '十下都翻完');
+    expect(await Future.wait(turns), everyElement(isTrue));
+    expect(position.pixels - start, closeTo(pageDistance * 10, 0.5));
+    expect(find.byType(ReaderPageFlipOverlay), findsNothing);
+  });
+
+  testWidgets('a page flip saves progress when it lands, not while playing', (
+    tester,
+  ) async {
+    await pumpReader(tester);
+    await settle(tester);
+    final position = scrollPosition(tester);
+    final start = position.pixels;
+    final visibleBefore = runtime.state.visibleLocation;
+    _savedProgress = null;
+
+    final turn = viewport.moveToNextPage!();
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(find.byType(ReaderPageFlipOverlay), findsOneWidget);
+    expect(
+      (
+        runtime.state.visibleLocation.chapterIndex,
+        runtime.state.visibleLocation.charOffset,
+      ),
+      (visibleBefore.chapterIndex, visibleBefore.charOffset),
+      reason: '翻頁途中閱讀位置還在舊頁',
+    );
+    expect(_savedProgress, isNull, reason: '翻頁途中不寫進度');
+
+    var done = false;
+    var result = false;
+    unawaited(
+      turn.then((value) {
+        done = true;
+        result = value;
+      }),
+    );
+    for (var frame = 0; frame < 60 && !done; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(done, isTrue);
+    expect(result, isTrue);
+    expect(
+      position.pixels - start,
+      closeTo(position.viewportDimension - 8, 0.5),
+    );
+    expect(_savedProgress, isNotNull, reason: '翻完才記下新位置');
+  });
+
+  testWidgets('closing the reader during a page flip cancels cleanly', (
+    tester,
+  ) async {
+    await pumpReader(tester);
+    final turn = viewport.moveToNextPage!();
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(find.byType(ReaderPageFlipOverlay), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+
+    expect(tester.takeException(), isNull);
+    expect(await turn, isFalse);
   });
 
   testWidgets('a reverse tap queued behind a turn keeps the tap order', (

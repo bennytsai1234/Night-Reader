@@ -53,7 +53,8 @@
 | [0073](0073-repair-source-paragraph-breaks.md) | 正文排版前修復有明確線索的錯誤換行，保留真正的段落邊界 |
 | [0078](0078-per-book-re-segment.md) | 每本書可以打開「重新分段」（預設關），照 Legado 重排正文：長段用固定亂數拆、英文空格留著、插圖是邊界 |
 | [0084](0084-replace-rules-match-the-displayed-script.md) | 正文先轉繁簡再套替換規則（同 Legado），規則照字面與轉成顯示的寫法各比一次、替換成的字照字面放；選字「隱藏」「替換」照畫面上的字建規則 |
-| [0006](0006-tap-page-turn-scrolls-one-screen.md) | 點擊翻頁就是捲動一屏，不做分頁模式 |
+| [0006](0006-tap-page-turn-scrolls-one-screen.md) | 點擊翻頁就是捲動一屏，不做分頁模式（已由 0100 取代） |
+| [0100](0100-reader-page-flip-snapshots.md) | 正文保留連續捲動，翻頁改拍視口雙頁快照播仿真（預設）或覆蓋動畫 |
 | [0043](0043-reader-weight-title-and-info-size-are-settings.md) | 正文粗細、章節標題粗細與對齊、頁首頁尾字級是閱讀設定（使用者點名要調） |
 | [0045](0045-fonts-downloaded-on-pick.md) | 正文與介面字型可選（系統、思源宋體、霞鶩文楷），選了才下載、核對 SHA-256；英數字照舊用系統字型 |
 | [0074](0074-tab-bar-look-is-a-setting.md) | 主頁分頁列與搜尋鈕的樣子是外觀設定：撐滿、置中、置中加大搜尋鈕、撐滿加高四選一（使用者點名要選） |

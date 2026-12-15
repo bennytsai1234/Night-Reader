@@ -41,9 +41,19 @@ final class ReaderScrollPosition extends ScrollPositionWithSingleContext {
   });
 
   ScrollActivity? _pageTurn;
+  bool _snapshotPageTurn = false;
 
-  /// 目前是否正在跑 [animatePageTo] 開始的動畫。
-  bool get isPageTurning => activity != null && identical(activity, _pageTurn);
+  /// 目前是否正在跑翻頁動畫：舊的捲動翻頁，或視口快照翻頁。
+  ///
+  /// 兩者期間都讓按下不停住、第一次真的移動才開始拖動（見 [hold]、[drag]）。
+  bool get isPageTurning =>
+      _snapshotPageTurn || (activity != null && identical(activity, _pageTurn));
+
+  /// 標記視口快照翻頁正在播；位置已到目標、被快照蓋著，手指拖動才接手。
+  void setSnapshotPageTurnActive(bool active) {
+    if (_snapshotPageTurn == active) return;
+    _snapshotPageTurn = active;
+  }
 
   /// 翻頁動畫；動畫進行中再呼叫一次會從目前位置改捲到新的目標。
   Future<void> animatePageTo(

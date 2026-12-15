@@ -4,12 +4,14 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
+import 'package:night_reader/features/reader/features/settings/reader_page_turn_effect.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_highlight.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/layout/reader_style_preferences.dart';
@@ -44,6 +46,7 @@ import '../use_cases/coordinators/reader_chapter_navigation_resolver.dart';
 import 'text/chapter_text_window.dart';
 import 'text/text_preprocessor.dart';
 import 'view/admission_controller.dart';
+import 'view/reader_page_flip.dart';
 import 'view/reader_scroll_controller.dart';
 import 'view/reader_scroll_view.dart';
 import 'view/viewport_commands.dart';
@@ -81,7 +84,8 @@ class ReaderTextView extends StatefulWidget {
     this.enableDiskCache = true,
     this.paragraphCacheCapacity = 512,
     this.pageTurnOverlap = 1,
-    this.pageTurnDuration = const Duration(milliseconds: 260),
+    this.pageTurnDuration = const Duration(milliseconds: 220),
+    this.pageTurnEffect = ReaderPageTurnEffect.defaultEffect,
     this.skeletonBreath,
   });
 
@@ -154,9 +158,10 @@ class ReaderTextView extends StatefulWidget {
   final bool enableDiskCache;
   final int paragraphCacheCapacity;
 
-  /// 翻頁時上一屏留在畫面上的行數，與捲過一屏要多久。
+  /// 翻頁時上一屏留在畫面上的行數（舊捲動路徑）、翻頁動畫時長與效果。
   final int pageTurnOverlap;
   final Duration pageTurnDuration;
+  final ReaderPageTurnEffect pageTurnEffect;
 
   @override
   State<ReaderTextView> createState() => _ReaderTextViewState();
@@ -182,6 +187,23 @@ class _ReaderTextViewState extends State<ReaderTextView>
   StreamSubscription<ChapterEvent>? _chapterEventsSub;
   ReaderScrollController? _scrollController;
   Size _viewportSize = Size.zero;
+
+  /// 視口快照翻頁：拍的是正文區（含紙色與標註）這一層。
+  final GlobalKey _pageFlipBoundaryKey = GlobalKey(
+    debugLabel: 'reader-page-flip-boundary',
+  );
+  late final AnimationController _pageFlipAnimation = AnimationController(
+    vsync: this,
+  );
+  final ValueNotifier<ReaderPageFlipScene?> _pageFlipScene =
+      ValueNotifier<ReaderPageFlipScene?>(null);
+  ui.Image? _pageFlipFrom;
+  ui.Image? _pageFlipTo;
+  Completer<void>? _pageFlipDone;
+  bool _pageFlipCancelled = false;
+
+  /// 拍新頁與翻頁途中：程式自己跳位置不觸發進度儲存，等翻完一次處理。
+  bool _pageFlipHolding = false;
 
   /// 書籤記號、標註與朗讀高亮的行框，照目前這一代排版管線算。
   late final ReaderMarkGeometry _marks = ReaderMarkGeometry(
@@ -411,6 +433,10 @@ class _ReaderTextViewState extends State<ReaderTextView>
     _pipeline.dispose();
     unawaited(_chapterRepo.dispose());
     _admission.dispose();
+    _cancelActivePageFlip();
+    _pageFlipAnimation.dispose();
+    _disposePageFlipImages();
+    _pageFlipScene.dispose();
     _scrollController?.dispose();
     _touch.dispose();
     if (_stage case _AwaitingReveal(:final stillGap)) stillGap?.cancel();
@@ -799,6 +825,208 @@ class _ReaderTextViewState extends State<ReaderTextView>
     return WidgetsBinding.instance.endOfFrame;
   }
 
+  void _setPageFlipActive(bool active) {
+    final controller = _scrollController;
+    if (controller != null && controller.hasClients) {
+      controller.position.setSnapshotPageTurnActive(active);
+    }
+  }
+
+  RenderRepaintBoundary? _pageFlipBoundary() {
+    final object = _pageFlipBoundaryKey.currentContext?.findRenderObject();
+    return object is RenderRepaintBoundary && object.hasSize ? object : null;
+  }
+
+  /// 除錯模式下這一層還等著畫時，這裡拍到的會是上一幀；等這一幀畫完再拍。
+  bool _pageFlipReadyToCapture(RenderRepaintBoundary boundary) {
+    var dirty = false;
+    assert(() {
+      dirty = boundary.debugNeedsPaint;
+      return true;
+    }());
+    return !dirty;
+  }
+
+  void _disposePageFlipImages() {
+    _pageFlipFrom?.dispose();
+    _pageFlipFrom = null;
+    _pageFlipTo?.dispose();
+    _pageFlipTo = null;
+  }
+
+  void _clearPageFlipOverlay() {
+    _pageFlipHolding = false;
+    _setPageFlipActive(false);
+    if (!mounted) return;
+    if (_pageFlipScene.value != null) _pageFlipScene.value = null;
+    _disposePageFlipImages();
+  }
+
+  void _cancelActivePageFlip() {
+    if (_pageFlipScene.value == null && _pageFlipDone == null) return;
+    _pageFlipCancelled = true;
+    final done = _pageFlipDone;
+    if (done != null && !done.isCompleted) done.complete();
+    _pageFlipAnimation.stop();
+  }
+
+  /// 拍下目前視口，跳到目標（目標頁已在覆蓋層底下排好）拍下新頁，再用
+  /// 兩張圖播翻頁動畫；播完直接露出底下的目標頁。中途中斷（手指拖動、
+  /// 換章、關頁）就把位置留給接手的人。
+  Future<ReaderPageFlipResult> _playPageFlip({
+    required bool forward,
+    required double target,
+    required Duration duration,
+    required ReaderPageTurnEffect effect,
+    required bool Function() isCurrent,
+  }) async {
+    if (!mounted) return ReaderPageFlipResult.cancelled;
+    final controller = _scrollController;
+    if (controller == null || !controller.hasClients) {
+      return ReaderPageFlipResult.unavailable;
+    }
+    final position = controller.position;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pageFlipHolding = true;
+      try {
+        position.jumpTo(target);
+      } finally {
+        _pageFlipHolding = false;
+      }
+      return isCurrent() && mounted
+          ? ReaderPageFlipResult.completed
+          : ReaderPageFlipResult.cancelled;
+    }
+    var boundary = _pageFlipBoundary();
+    if (boundary == null || boundary.size.isEmpty) {
+      return ReaderPageFlipResult.unavailable;
+    }
+    if (!_pageFlipReadyToCapture(boundary)) {
+      await _nextFrame();
+      if (!mounted) return ReaderPageFlipResult.cancelled;
+      if (!isCurrent()) return ReaderPageFlipResult.cancelled;
+      boundary = _pageFlipBoundary();
+      if (boundary == null ||
+          boundary.size.isEmpty ||
+          !_pageFlipReadyToCapture(boundary)) {
+        return ReaderPageFlipResult.unavailable;
+      }
+    }
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    ui.Image? from;
+    try {
+      from = boundary.toImageSync(pixelRatio: ratio);
+    } catch (_) {
+      from = null;
+    }
+    if (from == null) return ReaderPageFlipResult.unavailable;
+
+    final oldOffset = position.pixels;
+    _pageFlipCancelled = false;
+    _setPageFlipActive(true);
+    _pageFlipHolding = true;
+    _pageFlipFrom = from;
+    _pageFlipTo = null;
+    _pageFlipAnimation.value = 0;
+    _pageFlipScene.value = ReaderPageFlipScene(
+      from: from,
+      to: null,
+      effect: effect,
+      forward: forward,
+    );
+
+    var scratchJumped = false;
+    var animating = false;
+    ui.Image? toImage;
+    try {
+      position.jumpTo(target);
+      scratchJumped = true;
+      await _nextFrame();
+      if (!mounted) return ReaderPageFlipResult.cancelled;
+      if (!isCurrent() || _pageFlipCancelled) {
+        return ReaderPageFlipResult.cancelled;
+      }
+      boundary = _pageFlipBoundary();
+      if (boundary == null || boundary.size.isEmpty) {
+        return ReaderPageFlipResult.unavailable;
+      }
+      if (!_pageFlipReadyToCapture(boundary)) {
+        await _nextFrame();
+        if (!mounted) return ReaderPageFlipResult.cancelled;
+        if (!isCurrent() || _pageFlipCancelled) {
+          return ReaderPageFlipResult.cancelled;
+        }
+        boundary = _pageFlipBoundary();
+        if (boundary == null ||
+            boundary.size.isEmpty ||
+            !_pageFlipReadyToCapture(boundary)) {
+          return ReaderPageFlipResult.unavailable;
+        }
+      }
+      try {
+        toImage = boundary.toImageSync(pixelRatio: ratio);
+      } catch (_) {
+        toImage = null;
+      }
+      if (toImage == null) return ReaderPageFlipResult.unavailable;
+      if (!isCurrent() || _pageFlipCancelled) {
+        return ReaderPageFlipResult.cancelled;
+      }
+      // 目標頁已經排在覆蓋層底下，播完直接掀開就是新頁；手指拖動接手時
+      // 也是從這個新位置接著捲。
+      _pageFlipTo = toImage;
+      toImage = null;
+      _pageFlipScene.value = ReaderPageFlipScene(
+        from: from,
+        to: _pageFlipTo,
+        effect: effect,
+        forward: forward,
+      );
+      animating = true;
+
+      _pageFlipAnimation.duration = duration;
+      final done = Completer<void>();
+      _pageFlipDone = done;
+      void onTick() {
+        if (_pageFlipCancelled || !isCurrent() || !mounted) {
+          _cancelActivePageFlip();
+        }
+      }
+
+      void onStatus(AnimationStatus status) {
+        if (status == AnimationStatus.completed && !done.isCompleted) {
+          done.complete();
+        }
+      }
+
+      _pageFlipAnimation.addListener(onTick);
+      _pageFlipAnimation.addStatusListener(onStatus);
+      _pageFlipAnimation.forward(from: 0);
+      try {
+        await done.future;
+      } finally {
+        _pageFlipAnimation.removeListener(onTick);
+        _pageFlipAnimation.removeStatusListener(onStatus);
+        if (identical(_pageFlipDone, done)) _pageFlipDone = null;
+      }
+      if (!mounted) return ReaderPageFlipResult.cancelled;
+      final aborted = _pageFlipCancelled || !isCurrent();
+      return aborted
+          ? ReaderPageFlipResult.cancelled
+          : ReaderPageFlipResult.completed;
+    } finally {
+      if (mounted) {
+        if (scratchJumped && !animating && controller.hasClients) {
+          position.jumpTo(oldOffset);
+        }
+        toImage?.dispose();
+        _clearPageFlipOverlay();
+      } else {
+        toImage?.dispose();
+      }
+    }
+  }
+
   void _onChapterEvent(ChapterEvent event) {
     if (!mounted) return;
     if (_pipeline.handleChapterEvent(event)) _scheduleRebuild();
@@ -825,6 +1053,15 @@ class _ReaderTextViewState extends State<ReaderTextView>
         scheduleMicrotask(_holdScrollUnderVeilAgain);
       }
       return false;
+    }
+    if (_pageFlipHolding) {
+      if (_isDragNotification(notification)) {
+        // 手指真的拖動：翻頁動畫讓位，位置交給手指。
+        _cancelActivePageFlip();
+      } else if (_finger == _FingerScroll.none) {
+        // 拍新頁與翻完跳目標是自己跳的位置，不記進度、不觸發自動捲動。
+        return false;
+      }
     }
     if (notification is ScrollUpdateNotification) {
       // 拖動真的推動正文才算使用者接手捲動。正文上只有捲動手勢時，
@@ -915,6 +1152,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
       if (!mounted || !_textLaidOut || revision != _runtimeLocationRevision) {
         return;
       }
+      if (_pageFlipHolding) return;
       if (widget.runtime.pendingLocation != null) return;
       final previous = _lastReportedLocation;
       final location = _captureAndReport();
@@ -961,6 +1199,13 @@ class _ReaderTextViewState extends State<ReaderTextView>
     _syncJumpVeil(operation);
     final layoutChanged = _lastLayoutGeneration != state.layoutGeneration;
     final contentChanged = _lastContentGeneration != state.contentGeneration;
+    if (_pageFlipScene.value != null &&
+        (operation != null ||
+            runtime.pendingLocation != null ||
+            layoutChanged ||
+            contentChanged)) {
+      _cancelActivePageFlip();
+    }
     if (layoutChanged || contentChanged) {
       _lastLayoutGeneration = state.layoutGeneration;
       _lastContentGeneration = state.contentGeneration;
@@ -1278,6 +1523,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     isResident: (chapter) => _chapterRepo.isResident(chapter),
     pageTurnOverlap: () => widget.pageTurnOverlap,
     pageTurnDuration: () => widget.pageTurnDuration,
+    pageTurnEffect: () => widget.pageTurnEffect,
+    pageFlip: _playPageFlip,
     captureOwner: _captureCommandOwner,
     userScrolling: () => _finger != _FingerScroll.none,
     onStop: () => _runtimeLocationRevision += 1,
@@ -1398,6 +1645,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
   /// （開書、排版中）時不動，紙由排版流程管。
   void _coverText() {
     if (!_textLaidOut) return;
+    _cancelActivePageFlip();
     _cancelPendingReveal();
     if (_veil.isCovered && _covering == null) {
       _coverUntilFirstPage();
@@ -1604,21 +1852,53 @@ class _ReaderTextViewState extends State<ReaderTextView>
             clipBehavior: Clip.none,
           ),
         );
+        // 翻頁截圖的範圍是正文與標註、含紙色；頁首頁尾在外面不跟著翻。
+        final pageContent = RepaintBoundary(
+          key: _pageFlipBoundaryKey,
+          child: ColoredBox(
+            color: widget.backgroundColor,
+            child: Stack(
+              fit: StackFit.expand,
+              clipBehavior: Clip.none,
+              children: <Widget>[
+                visualContent,
+                Positioned.fill(
+                  child: ReaderMarkLayers(
+                    geometry: _marks,
+                    scroll: controller,
+                    textLeft: textSpec.textPaddingLeft,
+                    highlightColor: widget.highlightColor,
+                    highlightStrength: widget.highlightStrength,
+                    highlights: widget.highlights,
+                    marks: widget.marks,
+                    ttsHighlight: widget.ttsHighlight,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
         final readerStack = Stack(
           fit: StackFit.expand,
           clipBehavior: Clip.none,
           children: <Widget>[
-            visualContent,
+            pageContent,
             Positioned.fill(
-              child: ReaderMarkLayers(
-                geometry: _marks,
-                scroll: controller,
-                textLeft: textSpec.textPaddingLeft,
-                highlightColor: widget.highlightColor,
-                highlightStrength: widget.highlightStrength,
-                highlights: widget.highlights,
-                marks: widget.marks,
-                ttsHighlight: widget.ttsHighlight,
+              child: ValueListenableBuilder<ReaderPageFlipScene?>(
+                valueListenable: _pageFlipScene,
+                builder: (context, scene, _) {
+                  if (scene == null) return const SizedBox.shrink();
+                  return IgnorePointer(
+                    child: ReaderPageFlipOverlay(
+                      from: scene.from,
+                      to: scene.to,
+                      progress: _pageFlipAnimation,
+                      effect: scene.effect,
+                      forward: scene.forward,
+                      backgroundColor: widget.backgroundColor,
+                    ),
+                  );
+                },
               ),
             ),
             // 正文剛排好時，蓋著的紙在上面淡出；等跳章的正文時紙攔下捲動。

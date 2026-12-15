@@ -12,6 +12,7 @@ import 'package:night_reader/features/reader/features/settings/comic_paper_tint.
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
+import 'package:night_reader/features/reader/features/settings/reader_page_turn_effect.dart';
 import 'package:night_reader/features/reader/features/settings/reader_page_turn_speed.dart';
 import 'package:night_reader/features/reader/text_view/layout/reader_paragraph_layout.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
@@ -103,6 +104,8 @@ class ReaderSettingsController extends ChangeNotifier {
   int pageTurnOverlap = ReaderPrefsSnapshot.defaults().pageTurnOverlap;
   ReaderPageTurnSpeed pageTurnSpeed =
       ReaderPrefsSnapshot.defaults().pageTurnSpeed;
+  ReaderPageTurnEffect pageTurnEffect =
+      ReaderPrefsSnapshot.defaults().pageTurnEffect;
   bool use24HourClock = ReaderPrefsSnapshot.defaults().use24HourClock;
   int progressFractionDigits =
       ReaderPrefsSnapshot.defaults().progressFractionDigits;
@@ -184,6 +187,7 @@ class ReaderSettingsController extends ChangeNotifier {
     hideNavigationBar = snapshot.hideNavigationBar;
     pageTurnOverlap = snapshot.pageTurnOverlap;
     pageTurnSpeed = snapshot.pageTurnSpeed;
+    pageTurnEffect = snapshot.pageTurnEffect;
     use24HourClock = snapshot.use24HourClock;
     progressFractionDigits = snapshot.progressFractionDigits;
     maxDim = snapshot.maxDim;
@@ -653,6 +657,13 @@ class ReaderSettingsController extends ChangeNotifier {
     value,
     current: pageTurnSpeed,
     put: (v) => pageTurnSpeed = v,
+  );
+
+  void setPageTurnEffect(ReaderPageTurnEffect value) => _set(
+    ReaderSettings.pageTurnEffect,
+    value,
+    current: pageTurnEffect,
+    put: (v) => pageTurnEffect = v,
   );
 
   void setUse24HourClock(bool value, {bool force = false}) => _set(

@@ -1,8 +1,10 @@
-/// 點擊、音量鍵與選單翻頁時捲過一屏要多久。
+/// 點擊、音量鍵與選單翻頁時，翻頁動畫要播多久。
+///
+/// 預設慢是 280 毫秒：整屏快照翻頁在這段時間內看起來滑順，再慢就有等待感。
 enum ReaderPageTurnSpeed {
   fast('快', Duration(milliseconds: 160)),
-  normal('標準', Duration(milliseconds: 260)),
-  slow('慢', Duration(milliseconds: 400));
+  normal('標準', Duration(milliseconds: 220)),
+  slow('慢', Duration(milliseconds: 280));
 
   const ReaderPageTurnSpeed(this.label, this.duration);
 

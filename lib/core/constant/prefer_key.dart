@@ -271,11 +271,14 @@ class PreferKey {
   /// 章節標題與正文之間的空白（行）。
   static const String readerTitleSpacing = 'reader_title_spacing';
 
-  /// 翻頁時上一屏留在畫面上的行數。
+  /// 舊捲動翻頁時上一屏留在畫面上的行數（拍不到快照時退回才用）。
   static const String readerPageTurnOverlap = 'reader_page_turn_overlap';
 
-  /// 翻頁捲動的快慢（`ReaderPageTurnSpeed.name`）。
+  /// 翻頁動畫的快慢（`ReaderPageTurnSpeed.name`）。
   static const String readerPageTurnSpeed = 'reader_page_turn_speed';
+
+  /// 翻頁效果（`ReaderPageTurnEffect.name`）。
+  static const String readerPageTurnEffect = 'reader_page_turn_effect';
   static const String readerUse24HourClock = 'reader_use_24_hour_clock';
 
   /// 全書進度顯示到小數第幾位。

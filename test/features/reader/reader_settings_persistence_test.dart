@@ -9,9 +9,11 @@ import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/fonts/app_font.dart';
 import 'package:night_reader/core/fonts/font_library.dart';
+import 'package:night_reader/core/sync/settings_sync.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness.dart';
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
+import 'package:night_reader/features/reader/features/settings/reader_page_turn_effect.dart';
 import 'package:night_reader/features/reader/features/settings/reader_prefs_repository.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -128,7 +130,8 @@ void main() {
       expect(readStyle.titleSpacing, 0.5);
       expect(settings.keepScreenOn, isTrue);
       expect(settings.pageTurnOverlap, 1);
-      expect(settings.pageTurnSpeed.duration.inMilliseconds, 400);
+      expect(settings.pageTurnSpeed.duration.inMilliseconds, 280);
+      expect(settings.pageTurnEffect, ReaderPageTurnEffect.simulated);
       expect(settings.use24HourClock, isTrue);
       expect(settings.progressFractionDigits, 1);
       expect(settings.maxDim, 0.6);
@@ -144,12 +147,36 @@ void main() {
     });
 
     test('an unreadable saved value opens with the defaults', () async {
-      await usePrefs(<String, Object>{PreferKey.readerFontSize: '24'});
+      await usePrefs(<String, Object>{
+        PreferKey.readerFontSize: '24',
+        PreferKey.readerPageTurnEffect: 'scroll',
+      });
 
       final settings = ReaderSettingsController();
 
       expect(settings.fontSize, ReaderPrefsSnapshot.defaults().fontSize);
+      expect(settings.pageTurnEffect, ReaderPageTurnEffect.simulated);
       settings.dispose();
+    });
+
+    test('page turn effect defaults to simulated and stores cover', () async {
+      final settings = ReaderSettingsController();
+      expect(settings.pageTurnEffect, ReaderPageTurnEffect.simulated);
+
+      settings.setPageTurnEffect(ReaderPageTurnEffect.cover);
+      await pumpEventQueue();
+
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString(PreferKey.readerPageTurnEffect), 'cover');
+      expect(
+        (await const ReaderPrefsRepository().load()).pageTurnEffect,
+        ReaderPageTurnEffect.cover,
+      );
+      final reopened = ReaderSettingsController();
+      expect(reopened.pageTurnEffect, ReaderPageTurnEffect.cover);
+      expect(SettingsSync.keys, contains(PreferKey.readerPageTurnEffect));
+      settings.dispose();
+      reopened.dispose();
     });
 
     test('a failed reload keeps the current settings', () async {

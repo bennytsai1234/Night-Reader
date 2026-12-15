@@ -10,6 +10,7 @@ import 'package:night_reader/features/reader/features/settings/comic_paper_tint.
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
+import 'package:night_reader/features/reader/features/settings/reader_page_turn_effect.dart';
 import 'package:night_reader/features/reader/features/settings/reader_page_turn_speed.dart';
 import 'package:night_reader/features/reader/layout/reader_typography.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -410,6 +411,12 @@ abstract final class ReaderSettings {
     parse: ReaderPageTurnSpeed.parse,
     encode: (value) => value.name,
   );
+  static final pageTurnEffect = _text<ReaderPageTurnEffect>(
+    PreferKey.readerPageTurnEffect,
+    () => ReaderPageTurnEffect.defaultEffect,
+    parse: ReaderPageTurnEffect.parse,
+    encode: (value) => value.name,
+  );
 
   /// 頁首頁尾的時間用 24 小時制；全書進度顯示到小數第幾位。
   static final use24HourClock = _bool(PreferKey.readerUse24HourClock, true);
@@ -494,6 +501,7 @@ abstract final class ReaderSettings {
     hideNavigationBar,
     pageTurnOverlap,
     pageTurnSpeed,
+    pageTurnEffect,
     use24HourClock,
     progressFractionDigits,
     maxDim,
@@ -566,6 +574,8 @@ class ReaderPrefsSnapshot {
   int get pageTurnOverlap => valueOf(ReaderSettings.pageTurnOverlap);
   ReaderPageTurnSpeed get pageTurnSpeed =>
       valueOf(ReaderSettings.pageTurnSpeed);
+  ReaderPageTurnEffect get pageTurnEffect =>
+      valueOf(ReaderSettings.pageTurnEffect);
   bool get use24HourClock => valueOf(ReaderSettings.use24HourClock);
   int get progressFractionDigits =>
       valueOf(ReaderSettings.progressFractionDigits);

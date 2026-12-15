@@ -41,6 +41,7 @@ import 'package:night_reader/features/reader/features/settings/reader_settings_s
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
+import 'package:night_reader/features/reader/features/settings/reader_page_turn_effect.dart';
 import 'package:night_reader/features/reader/layout/reader_style_preferences.dart';
 import 'package:night_reader/features/reader/screen/reader_device_channel.dart';
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
@@ -518,6 +519,7 @@ class _ReaderPageState extends State<ReaderPage>
           highlightStrength: settings.highlightStrength,
           pageTurnOverlap: settings.pageTurnOverlap,
           pageTurnDuration: settings.pageTurnSpeed.duration,
+          pageTurnEffect: settings.pageTurnEffect,
           contentSettingsGeneration: settings.contentSettingsGeneration,
           ttsPlaying: _host.tts?.isPlaying ?? false,
           autoPaging: _host.autoPage?.isRunning ?? false,
@@ -797,6 +799,7 @@ class _ReaderPageState extends State<ReaderPage>
               skeletonPages: _host.dependencies.skeletonPages,
               pageTurnOverlap: signals.pageTurnOverlap,
               pageTurnDuration: signals.pageTurnDuration,
+              pageTurnEffect: signals.pageTurnEffect,
             ),
             // 取不到正文的按鈕列只淡入、不移動（docs/design/motion.md）；
             // 直接插進去的話，紙掀開的那一幀會突然多出一整排按鈕。
@@ -1147,6 +1150,7 @@ typedef _ContentSignals = ({
   double highlightStrength,
   int pageTurnOverlap,
   Duration pageTurnDuration,
+  ReaderPageTurnEffect pageTurnEffect,
   int contentSettingsGeneration,
   bool ttsPlaying,
   bool autoPaging,

@@ -9,6 +9,7 @@ import 'package:night_reader/features/reader/features/brightness/reader_brightne
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
+import 'package:night_reader/features/reader/features/settings/reader_page_turn_effect.dart';
 import 'package:night_reader/features/reader/features/settings/reader_page_turn_speed.dart';
 import 'package:night_reader/features/reader/features/settings/reader_prefs_repository.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
@@ -484,10 +485,42 @@ class ReaderSettingsGroups {
 
   // ---------- 翻頁 ----------
 
-  /// 點擊、音量鍵與選單翻頁：上一屏留幾行在畫面上、捲過一屏的快慢。
+  /// 點擊、音量鍵與選單翻頁：翻頁效果、動畫快慢，以及舊捲動路徑的保留行數。
   GroupedSection pageTurn() => GroupedSection(
     margin: margin,
     children: [
+      _Watch<ReaderPageTurnEffect>(
+        listenable: settings,
+        select: () => settings.pageTurnEffect,
+        builder: (context, effect) => GroupedLabeledRow(
+          label: '翻頁效果',
+          child: GlassSegmented<ReaderPageTurnEffect>(
+            expand: false,
+            segments: [
+              for (final option in ReaderPageTurnEffect.values)
+                GlassSegment(option, option.label),
+            ],
+            selected: effect,
+            onChanged: settings.setPageTurnEffect,
+          ),
+        ),
+      ),
+      _Watch<ReaderPageTurnSpeed>(
+        listenable: settings,
+        select: () => settings.pageTurnSpeed,
+        builder: (context, speed) => GroupedLabeledRow(
+          label: '翻頁速度',
+          child: GlassSegmented<ReaderPageTurnSpeed>(
+            expand: false,
+            segments: [
+              for (final option in ReaderPageTurnSpeed.values)
+                GlassSegment(option, option.label),
+            ],
+            selected: speed,
+            onChanged: settings.setPageTurnSpeed,
+          ),
+        ),
+      ),
       _StepperRow(
         _Watch<int>(
           listenable: settings,
@@ -500,22 +533,6 @@ class ReaderSettingsGroups {
             step: 1,
             unit: '行',
             onChanged: (value) => settings.setPageTurnOverlap(value.round()),
-          ),
-        ),
-      ),
-      _Watch<ReaderPageTurnSpeed>(
-        listenable: settings,
-        select: () => settings.pageTurnSpeed,
-        builder: (context, speed) => GroupedLabeledRow(
-          label: '捲動速度',
-          child: GlassSegmented<ReaderPageTurnSpeed>(
-            expand: false,
-            segments: [
-              for (final option in ReaderPageTurnSpeed.values)
-                GlassSegment(option, option.label),
-            ],
-            selected: speed,
-            onChanged: settings.setPageTurnSpeed,
           ),
         ),
       ),
