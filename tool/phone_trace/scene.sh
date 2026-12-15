@@ -29,6 +29,7 @@ if [ -n "$NR_CPU" ]; then
     "$steps" "$pkg" "$out/scene-$name.cpu.json" > "$out/scene-$name.cpu.txt")
 else
   while IFS= read -r line; do
+    line="${line%$'\r'}"
     [ -z "$line" ] && continue
     line="${line//PKG/$pkg}"
     case "$line" in

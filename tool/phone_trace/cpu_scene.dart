@@ -39,11 +39,16 @@ Future<int> _serviceCount() async {
   return RegExp('Dart VM service is listening').allMatches(log).length;
 }
 
-Future<VmService> _connect(String http) async {
-  final port = RegExp(r':(\d+)/').firstMatch(http)!.group(1)!;
-  await _adb(['forward', 'tcp:$port', 'tcp:$port']);
-  final ws = '${http.replaceFirst('http://', 'ws://')}ws';
-  return vmServiceConnectUri(ws);
+Future<VmService> _connect(String http, List<int> ports) async {
+  final uri = Uri.parse(http);
+  final result = await _adb(['forward', 'tcp:0', 'tcp:${uri.port}']);
+  final port = int.tryParse(result.stdout.toString().trim());
+  if (result.exitCode != 0 || port == null || port <= 0) {
+    throw StateError('無法連到模擬器的效能取樣服務：${result.stderr}');
+  }
+  ports.add(port);
+  final ws = uri.replace(scheme: 'ws', port: port, path: '${uri.path}ws');
+  return vmServiceConnectUri(ws.toString());
 }
 
 Future<String> _mainIsolate(VmService svc) async {
@@ -57,6 +62,17 @@ Future<String> _mainIsolate(VmService svc) async {
 }
 
 Future<void> main(List<String> args) async {
+  final ports = <int>[];
+  try {
+    await _run(args, ports);
+  } finally {
+    for (final port in ports) {
+      await _adb(['forward', '--remove', 'tcp:$port']);
+    }
+  }
+}
+
+Future<void> _run(List<String> args, List<int> ports) async {
   final pkg = args.length > 1 ? args[1] : 'com.inkpage.reader.debug';
   final steps = File(args[0])
       .readAsLinesSync()
@@ -72,7 +88,7 @@ Future<void> main(List<String> args) async {
   var wallAt = 0.0;
 
   Future<void> attach(String http) async {
-    svc = await _connect(http);
+    svc = await _connect(http, ports);
     iso = await _mainIsolate(svc!);
     await svc!.setFlag('profiler', 'true');
     await svc!.setFlag('profile_period', '250');
