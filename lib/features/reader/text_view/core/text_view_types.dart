@@ -375,6 +375,50 @@ final class ChapterBlock {
 
   int get chapterIndex => key.chapterIndex;
   int get blockIndex => key.blockIndex;
+
+  /// 原生段落一旦開始排版或繪製就不能暫停。沿用已決定的換行和補白，
+  /// 每次只交付少量完整行。新排版和從磁碟還原都在這裡決定繪製單位。
+  Iterable<ChapterBlock> get drawableParts sync* {
+    const linesPerPart = 4;
+    final breaks = visualLineBreakOffsets;
+    if (breaks.length < linesPerPart) {
+      yield this;
+      return;
+    }
+    var start = 0;
+    var spacerIndex = 0;
+    for (var line = 0; line <= breaks.length; line += linesPerPart) {
+      final next = line + linesPerPart;
+      final end = next <= breaks.length ? breaks[next - 1] : text.length;
+      final spacers = <LineSpacer>[];
+      while (spacerIndex < visualLineSpacers.length &&
+          visualLineSpacers[spacerIndex].offset < end) {
+        final spacer = visualLineSpacers[spacerIndex++];
+        spacers.add(LineSpacer(spacer.offset - start, spacer.width));
+      }
+      yield ChapterBlock(
+        key: BlockKey(
+          chapterIndex: chapterIndex,
+          blockIndex: blockIndex + line ~/ linesPerPart,
+        ),
+        text: text.substring(start, end),
+        charRange: ChapterTextRange(
+          charRange.start + start,
+          charRange.start + end,
+        ),
+        sourceParagraphIndex: sourceParagraphIndex,
+        isTitle: isTitle,
+        isContinuation: isContinuation || start > 0,
+        layoutBreakBefore: layoutBreakBefore || start > 0,
+        visualLineBreakOffsets: [
+          for (var i = line; i < next - 1 && i < breaks.length; i++)
+            breaks[i] - start,
+        ],
+        visualLineSpacers: spacers,
+      );
+      start = end;
+    }
+  }
 }
 
 /// 已排好的區塊只能向後追加。章首和整章共用同一份正文，選取中的字

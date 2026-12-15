@@ -1675,6 +1675,49 @@ void main() {
       return temp;
     }
 
+    test('舊計畫沿用換行和補白，拆分後重編後續區塊，重讀不再切分', () async {
+      final cache = ChapterPlanDiskCache(
+        baseDirectory: await tempDir(),
+        buildSignature: '1.0.0+1',
+      );
+      var source = ChapterBlocks(
+        chapterIndex: 3,
+        title: text.title,
+        displayText: text.displayText,
+        contentHash: text.contentHash,
+        blocks: [
+          blocks.blocks.first,
+          block(
+            1,
+            5,
+            12,
+            paragraph: 0,
+            breaks: const [1, 2, 3, 4, 6],
+            spacers: const [LineSpacer(5, 2.5)],
+          ),
+          ...blocks.blocks.skip(2),
+        ],
+      );
+      for (var i = 0; i < 2; i++) {
+        await cache.write(
+          bookUrl: 'book://plans',
+          fingerprint: _fingerprint(),
+          blocks: source,
+        );
+        source = (await cache.read(
+          bookUrl: 'book://plans',
+          fingerprint: _fingerprint(),
+          text: text,
+        ))!;
+        expect(source.blocks.map((b) => b.blockIndex), [0, 1, 2, 3, 4]);
+        expect(source.blocks[1].visualLineBreakOffsets, [1, 2, 3]);
+        expect(source.blocks[2].visualLineBreakOffsets, [2]);
+        expect(source.blocks[2].visualLineSpacers, [const LineSpacer(1, 2.5)]);
+        expect(source.blocks[2].charRange, const ChapterTextRange(9, 12));
+        expect(source.blocks[3].text, blocks.blocks[2].text);
+      }
+    });
+
     test('round-trips the exact segmentation for identical content', () async {
       final cache = ChapterPlanDiskCache(
         baseDirectory: await tempDir(),

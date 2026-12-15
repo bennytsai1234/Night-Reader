@@ -401,10 +401,10 @@ final class LayoutPump {
           );
         }
 
-        yield ChapterBlock(
+        final planned = ChapterBlock(
           key: BlockKey(
             chapterIndex: source.chapterIndex,
-            blockIndex: blockIndex++,
+            blockIndex: blockIndex,
           ),
           text: text.substring(cursor, plan.end),
           charRange: ChapterTextRange(
@@ -418,6 +418,10 @@ final class LayoutPump {
           visualLineBreakOffsets: plan.visualLineBreakOffsets,
           visualLineSpacers: plan.spacers,
         );
+        for (final part in planned.drawableParts) {
+          yield part;
+          blockIndex++;
+        }
         cursor = plan.end;
         transactionIndex += 1;
       }

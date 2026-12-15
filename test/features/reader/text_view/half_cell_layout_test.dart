@@ -92,6 +92,60 @@ void main() {
     await loader.load();
   });
 
+  test('長段依既有換行交付，各字的位置、補白、縮排及總高與整段相同', () {
+    final text = '一二三四五六七😀八九一二 three four 五六七八九，甲乙丙丁' * 4;
+    const width = 140.0;
+    final plan = _plan(text, width, indent: 2);
+    final whole = _draw(text, plan, width, indent: 2);
+    addTearDown(whole.paragraph.dispose);
+    final source = ChapterBlock(
+      key: const BlockKey(chapterIndex: 3, blockIndex: 5),
+      text: text,
+      charRange: ChapterTextRange(30, 30 + text.length),
+      sourceParagraphIndex: 2,
+      visualLineBreakOffsets: plan.visualLineBreakOffsets,
+      visualLineSpacers: plan.spacers,
+    );
+    final parts = source.drawableParts.toList();
+    expect(parts.length, greaterThan(2));
+    expect(parts.map((b) => b.text).join(), text);
+    var height = 0.0;
+    var offset = 0;
+    for (final (index, part) in parts.indexed) {
+      expect(part.visualLineBreakOffsets.length, lessThan(4));
+      expect(part.blockIndex, 5 + index);
+      expect(part.sourceParagraphIndex, 2);
+      expect(part.isContinuation, index > 0);
+      expect(part.layoutBreakBefore, index > 0);
+      expect(part.charRange.start, 30 + offset);
+      expect(part.drawableParts.single, same(part));
+      final drawn = _draw(
+        part.text,
+        VisualLineBlockPlan(
+          end: part.text.length,
+          visualLineBreakOffsets: part.visualLineBreakOffsets,
+          spacers: part.visualLineSpacers,
+        ),
+        width,
+        indent: index == 0 ? 2 : 0,
+      );
+      addTearDown(drawn.paragraph.dispose);
+      var local = 0;
+      for (final rune in part.text.runes) {
+        final length = rune > 0xffff ? 2 : 1;
+        final expected = _box(whole, offset + local, length: length);
+        final actual = _box(drawn, local, length: length);
+        expect(actual.left, closeTo(expected.left, 0.001));
+        expect(actual.top + height, closeTo(expected.top, 0.001));
+        local += length;
+      }
+      height += drawn.paragraph.height;
+      offset += part.text.length;
+      expect(part.charRange.end, 30 + offset);
+    }
+    expect(height, closeTo(whole.paragraph.height, 0.001));
+  });
+
   test('量字讓出幀後接續原字形，中英換行與補白和一次量完一致', () {
     const text = '一二三四五六七😀八九一二 three four 五六七八九，甲乙丙丁';
     final expected = _plan(text, 100);
