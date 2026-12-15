@@ -1,4 +1,5 @@
 import 'package:night_reader/core/ai_extract/title_normalizer.dart';
+import 'package:night_reader/core/ai_extract/title_relevance.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 
 enum FindPhase { confirming, searching, results }
@@ -35,6 +36,7 @@ final class FindResultEntry {
     this.candidates = const [],
     this.addedBook,
     this.manual = false,
+    this.searchedSources = 0,
   });
 
   final String title;
@@ -47,18 +49,23 @@ final class FindResultEntry {
   /// 使用者自己從候選挑的（不是自動加入）。
   final bool manual;
 
+  /// 這本書已嘗試過的書源數（「沒找到（已搜 N 個書源）」用）。
+  final int searchedSources;
+
   FindResultEntry copyWith({
     String? title,
     FindResultStatus? status,
     List<SearchBook>? candidates,
     SearchBook? addedBook,
     bool? manual,
+    int? searchedSources,
   }) => FindResultEntry(
     title: title ?? this.title,
     status: status ?? this.status,
     candidates: candidates ?? this.candidates,
     addedBook: addedBook ?? this.addedBook,
     manual: manual ?? this.manual,
+    searchedSources: searchedSources ?? this.searchedSources,
   );
 }
 
@@ -66,8 +73,9 @@ final class FindResultEntry {
 /// 保留不可變，方便測試與 UI 重建。
 ///
 /// - 確認頁：每本可改可刪可加；「可能是書名」（likely）照樣列出但預設不勾選。
-/// - 搜尋：最多 [start] 的 limit 本；每本最多 50 秒、同時 2 本，由 UI 層照
-///   [parallel] / [perBookTimeout] 調度（這裡只管狀態與進度）。
+/// - 搜尋：最多 [start] 的 limit 本；全批共用 [maxConcurrentSources] 個書源
+///   並發槽，每本最多 [perBookTimeout]，由批次調度器計時並逐本回報（這裡
+///   只管狀態與進度）。
 /// - 隨時可 [stop]；已完成的仍陳列，未搜的標為 [FindResultStatus.notSearched]。
 final class FindState {
   FindState._({
@@ -123,9 +131,9 @@ final class FindState {
       if (entry.status == FindResultStatus.notFound) entry.title,
   ];
 
-  /// 每本最多等 50 秒、同時 2 本（ADR 0095 上限，UI 調度用）。
-  static const Duration perBookTimeout = Duration(seconds: 50);
-  static const int parallel = 2;
+  /// 每本書的 8 秒硬預算（含排隊等待）與全局 24 個書源並發槽（ADR 0099）。
+  static const Duration perBookTimeout = Duration(seconds: 8);
+  static const int maxConcurrentSources = 24;
   static const int defaultLimit = 30;
 
   /// 相近結果最多留 20 本（方案建議值）；結果頁每組先顯示前 3 本。
@@ -187,6 +195,7 @@ final class FindState {
     required bool added,
     SearchBook? book,
     List<SearchBook> candidates = const [],
+    int searchedSources = 0,
   }) {
     if (phase != FindPhase.searching) return this;
     final queue = [...this.queue]..remove(title);
@@ -200,6 +209,7 @@ final class FindState {
                 : FindResultStatus.needsConfirm),
       candidates: capped,
       addedBook: added ? book : null,
+      searchedSources: searchedSources,
     );
     final finished = queue.isEmpty;
     return _copy(
@@ -234,6 +244,7 @@ final class FindState {
     required FindSearchOutcome outcome,
     bool added = false,
     SearchBook? book,
+    int searchedSources = 0,
   }) {
     if (phase == FindPhase.confirming) return this;
     final capped = _capCandidates(outcome.candidates);
@@ -246,6 +257,7 @@ final class FindState {
                 : FindResultStatus.needsConfirm),
       candidates: capped,
       addedBook: added ? book : null,
+      searchedSources: searchedSources,
     );
     final index = entries.indexWhere((item) => item.title == oldTitle);
     final next = [...entries];
@@ -262,6 +274,35 @@ final class FindState {
           item,
     ];
     return _copy(titles: nextTitles, entries: next);
+  }
+
+  /// 手動「徹底搜」完成（或停止）後更新那一本：狀態照自動加入規則，
+  /// 只換那一本的結果與候選，順序不動。
+  FindState updateEntry(
+    String title, {
+    required FindSearchOutcome outcome,
+    bool added = false,
+    SearchBook? book,
+    int searchedSources = 0,
+  }) {
+    if (phase == FindPhase.confirming) return this;
+    final index = entries.indexWhere((item) => item.title == title);
+    if (index < 0) return this;
+    final capped = _capCandidates(outcome.candidates);
+    final entry = FindResultEntry(
+      title: title,
+      status: added
+          ? FindResultStatus.added
+          : (capped.isEmpty
+                ? FindResultStatus.notFound
+                : FindResultStatus.needsConfirm),
+      candidates: capped,
+      addedBook: added ? book : null,
+      searchedSources: searchedSources,
+    );
+    final next = [...entries];
+    next[index] = entry;
+    return _copy(entries: next);
   }
 
   FindState stop() {
@@ -287,7 +328,7 @@ final class FindState {
     for (final book in input) {
       if (result.length >= maxCandidates) break;
       final key =
-          '${book.origin}|${book.bookUrl}|${normalizeTitle(book.name)}|'
+          '${book.origin}|${book.bookUrl}|${canonicalTitleKey(book.name)}|'
           '${normalizeTitle(book.author ?? '')}|${book.type}';
       if (seen.add(key)) result.add(book);
     }

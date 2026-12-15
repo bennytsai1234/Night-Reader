@@ -37,13 +37,13 @@ import 'image_find/image_find_page.dart';
 import 'widgets/search_app_bar.dart';
 
 import 'package:night_reader/core/ai_extract/title_extractor.dart';
-import 'package:night_reader/core/ai_extract/image_find_service.dart';
-import 'package:night_reader/core/ai_extract/find_state.dart';
+import 'package:night_reader/core/ai_extract/image_find_batch_search.dart';
 import 'package:night_reader/core/ai_extract/found_book.dart';
 import 'package:night_reader/core/ai_extract/auto_match.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
@@ -476,7 +476,7 @@ class _SearchViewState extends State<SearchView> {
                 ),
               );
             },
-            onSearch: (extracted) async {
+            createSearch: () async {
               // 沿用搜尋頁目前的範圍與類別（D4）：只搜範圍內、書籍類型的書源。
               final scope = _provider.searchScope;
               final allSources = await scope.getBookSources();
@@ -498,16 +498,14 @@ class _SearchViewState extends State<SearchView> {
                   ),
               };
               final sourceService = BookSourceService();
-              final finder = ImageFindService(
-                sourceSearch: (source, key) =>
-                    sourceService.searchBooks(source, key),
+              return ImageFindBatchSearch(
+                sources: sources,
                 shelfKeys: shelfKeys,
                 kind: kind,
-              );
-              final found = await finder.searchOne(extracted, sources: sources);
-              return FindSearchOutcome(
-                match: found.match,
-                candidates: found.all,
+                sourceSearch: (source, key, {cancelToken}) => sourceService
+                    .searchBooks(source, key, cancelToken: cancelToken),
+                onRespondTimes: (times) =>
+                    unawaited(getIt<BookSourceDao>().updateRespondTimes(times)),
               );
             },
             onAdd: (book) async {

@@ -1,6 +1,9 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
 import 'package:night_reader/core/ai_extract/auto_match.dart';
+import 'package:night_reader/core/ai_extract/image_find_batch_search.dart';
 import 'package:night_reader/core/ai_extract/title_normalizer.dart';
-import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 
@@ -12,8 +15,9 @@ typedef OneBookFindResult = ({
   List<SearchBook> all,
 });
 
-/// 以圖／文字搜書的搜尋服務（ADR 0095）：把一本書的書名送到目前類別的書源，
-/// 聚合同名結果，用 [pickBestAutoMatch] 挑最佳完全匹配。不寫搜尋歷史、不寫快取。
+/// 以圖／文字搜書的單本搜尋介面（ADR 0095）。App 的批次頁直接使用
+/// [ImageFindBatchSearch] 以取得逐本事件與取消；這裡保留給單本重搜或
+/// 外部呼叫，內部同樣走批次調度器的時間限制與並發（ADR 0099）。
 ///
 /// 書源搜尋與寫入都注入回調：App 裡接 `BookSourceService.searchBooks` 與
 /// `BookDao`；測試注入假實作。這樣核心判定（加得準）可獨立驗證。
@@ -22,6 +26,7 @@ class ImageFindService {
     required this.sourceSearch,
     this.shelfKeys = const {},
     this.kind = BookSourceKind.novel,
+    this.config = const ImageFindBatchConfig(),
   });
 
   /// 對單一書源搜尋；回傳原始結果。App 裡是 `BookSourceService.searchBooks`。
@@ -31,32 +36,40 @@ class ImageFindService {
   /// 書架既有書的 [autoShelfKey]，用來跳過已在書架的書。
   final Set<String> shelfKeys;
   final BookSourceKind kind;
+  final ImageFindBatchConfig config;
 
-  /// 搜一本書：依序問每個書源（最多 [parallel] 本同時是上層的事；這裡一本一源順序
-  /// 問，第一個源搜到完全匹配就停，其餘源略過，省請求）。單一源失敗不影響其他源。
+  /// 搜一本書：交給批次調度器，照快源優先、8 秒硬預算、單源逾時與命中即停
+  /// 執行；單一源失敗不影響其他源。
   Future<OneBookFindResult> searchOne(
     ExtractedTitle title, {
     required List<BookSource> sources,
+    CancelToken? cancelToken,
   }) async {
-    final all = <SearchBook>[];
-    for (final source in sources) {
-      if (BookSourceKind.ofBookType(source.bookSourceType) != kind) continue;
-      try {
-        final found = await sourceSearch(source, title.title);
-        all.addAll(found);
-      } catch (error) {
-        // 單一書源失敗照下一源，不中斷這一批（與既有搜尋一致）。
-        AppLog.w('ImageFindService: 搜尋 ${source.bookSourceName} 失敗：$error');
-      }
-      final match = pickBestAutoMatch(title, all, shelfKeys, kind: kind);
-      if (match != null) {
-        return (title: title.title, match: match, all: all);
-      }
+    final engine = ImageFindBatchSearch(
+      sources: sources,
+      shelfKeys: shelfKeys,
+      kind: kind,
+      config: config,
+      sourceSearch: (source, key, {cancelToken}) {
+        if (cancelToken?.isCancelled ?? false) {
+          throw cancelToken!.cancelError!;
+        }
+        return sourceSearch(source, key);
+      },
+    );
+    final session = engine.startRun([title], onBookDone: (_) {});
+    if (cancelToken != null) {
+      unawaited(cancelToken.whenCancel.then((_) => session.cancel()));
     }
+    final results = await session.done;
+    if (results.isEmpty) {
+      return (title: title.title, match: null, all: const <SearchBook>[]);
+    }
+    final found = results.first;
     return (
       title: title.title,
-      match: pickBestAutoMatch(title, all, shelfKeys, kind: kind),
-      all: all,
+      match: found.outcome.match,
+      all: found.outcome.candidates,
     );
   }
 }

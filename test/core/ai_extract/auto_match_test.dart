@@ -6,7 +6,12 @@ import 'package:night_reader/core/models/search/search_book.dart';
 
 void main() {
   setUpAll(() {
-    ChineseUtils.initializeFromDictionaryData(['', '', '', '後\t后\n']);
+    ChineseUtils.initializeFromDictionaryData([
+      '',
+      '',
+      '',
+      '後\t后\n詭\t诡\n祕\t秘\n烏\t乌\n賊\t贼\n',
+    ]);
   });
 
   SearchBook book(
@@ -39,6 +44,23 @@ void main() {
       expect(
         pickBestAutoMatch(wanted('诡秘之主', author: '乌贼'), [
           book('诡秘之主', '别人'),
+        ], const {}),
+        isNull,
+      );
+    });
+
+    test('exact normalization (brackets, traditional, volume label) still auto-adds', () {
+      final result = pickBestAutoMatch(wanted('诡秘之主', author: '乌贼'), [
+        book('《詭祕之主》第一卷', '烏賊'),
+      ], const {});
+      expect(result, isNotNull);
+      expect(result!.name, '《詭祕之主》第一卷');
+    });
+
+    test('approximate title is never auto-added', () {
+      expect(
+        pickBestAutoMatch(wanted('诡秘之主', author: '乌贼'), [
+          book('诡秘之主同人', '乌贼'),
         ], const {}),
         isNull,
       );

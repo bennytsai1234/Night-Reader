@@ -32,17 +32,39 @@ void main() {
       expect(result.match!.name, '诡秘之主');
     });
 
-    test('returns null when nothing matches exactly', () async {
+    test(
+      'returns null when nothing matches exactly, keeping approximate',
+      () async {
+        final service = ImageFindService(
+          sourceSearch: (source, key) async => [book('诡秘之主同人', '别人')],
+        );
+        final result = await service.searchOne(
+          (title: '诡秘之主', author: '乌贼', confidence: 'certain'),
+          sources: [
+            BookSource(bookSourceUrl: 'https://s1.test', bookSourceName: 'S1'),
+          ],
+        );
+        expect(result.match, isNull);
+        expect(result.all.map((item) => item.name), ['诡秘之主同人']);
+      },
+    );
+
+    test('drops completely unrelated site results', () async {
       final service = ImageFindService(
-        sourceSearch: (source, key) async => [book('诡秘之主同人', '别人')],
+        sourceSearch: (source, key) async => [
+          book('战神殿', '甲'),
+          book('前妻当婚', '乙'),
+          book('圣皇传', '丙'),
+        ],
       );
       final result = await service.searchOne(
-        (title: '诡秘之主', author: '乌贼', confidence: 'certain'),
+        (title: '我不是戏神', author: '', confidence: 'certain'),
         sources: [
           BookSource(bookSourceUrl: 'https://s1.test', bookSourceName: 'S1'),
         ],
       );
       expect(result.match, isNull);
+      expect(result.all, isEmpty);
     });
   });
 
@@ -51,6 +73,10 @@ void main() {
       expect(
         autoShelfKey(book('诡秘之主', '乌贼')),
         autoShelfKey(book('  诡秘之主  ', '乌贼')),
+      );
+      expect(
+        autoShelfKey(book('《诡秘之主》', '乌贼')),
+        autoShelfKey(book('诡秘之主', '乌贼')),
       );
     });
   });

@@ -110,6 +110,25 @@ void main() {
       expect(state.needsConfirm, isEmpty);
     });
 
+    test(
+      'manual exhaustive search updates the entry and searched source count',
+      () {
+        var state = FindState.confirming([title('甲')]).start();
+        state = state.markDone('甲', added: false, searchedSources: 2);
+        expect(state.entries.single.status, FindResultStatus.notFound);
+        expect(state.entries.single.searchedSources, 2);
+        state = state.updateEntry(
+          '甲',
+          outcome: FindSearchOutcome(candidates: [book('甲')]),
+          searchedSources: 5,
+        );
+        expect(state.entries.single.status, FindResultStatus.needsConfirm);
+        expect(state.entries.single.searchedSources, 5);
+        expect(state.entries.single.candidates, hasLength(1));
+        expect(state.total, 1);
+      },
+    );
+
     test('改書名重搜 replaces the entry in place', () {
       var state = FindState.confirming([title('甲')]).start();
       state = state.markDone('甲', added: false);

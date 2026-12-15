@@ -112,6 +112,7 @@
 | [0096](0096-ai-agent-floating-entry.md) | AI Agent 用全 App 浮動按鈕，把既有 AI 能力整合成一個 Agent；核心閱讀不經模型、寫入先確認 |
 | [0097](0097-ai-agent-p0-conversation-budget-and-storage.md) | Agent P0 底座：對話本機存 30 天、不同步、不進備份、可手動刪；對話 24 輪、技能任務維持 36 輪，上限沿用既有旋鈕 |
 | [0098](0098-ai-agent-write-confirmation-and-animation-rhythm.md) | D1–D7 定案：寫入每次一張確認卡、差異很大才全部允許；動畫節奏沿用既有標準只補交叉引用 |
+| [0099](0099-image-book-search-batch-search-limits.md) | 以圖／文字搜書批次搜尋：全局 24 並發、每本 8 秒硬預算、單源 1.5–4 秒逾時（第 1 波 3 秒）、前 40 快源 + 後 160 源分批、源熔斷、手動徹底搜 40 秒；自動加入與不自動下載不變 |
 
 ## 工程與流程
 

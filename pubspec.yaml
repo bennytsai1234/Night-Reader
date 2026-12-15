@@ -137,6 +137,7 @@ dependency_overrides:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  fake_async: ^1.3.3
   # iPhone 模擬器上的最小自動檢查（integration_test/ios_smoke_test.dart，ADR 0003）。
   integration_test:
     sdk: flutter

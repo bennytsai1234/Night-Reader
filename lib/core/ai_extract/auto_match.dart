@@ -1,10 +1,11 @@
 import 'package:night_reader/core/ai_extract/title_normalizer.dart';
+import 'package:night_reader/core/ai_extract/title_relevance.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 
 /// 書架去重鍵（ADR 0095 第 5 條）：正規化後同書名＋同作者視為同一本。
 String autoShelfKey(SearchBook book) =>
-    '${normalizeTitle(book.name)}|${normalizeTitle(book.author ?? '')}';
+    '${canonicalTitleKey(book.name)}|${normalizeTitle(book.author ?? '')}';
 
 /// 從一批搜尋結果裡挑「最佳完全匹配」自動加入書架（ADR 0095 四條規則）。
 /// 任一條不成立就回 null，留給讀者在結果頁自己挑。
@@ -21,12 +22,12 @@ SearchBook? pickBestAutoMatch(
   BookSourceKind kind = BookSourceKind.novel,
 }) {
   final sameKind = candidates.where((book) => book.bookKind == kind).toList();
-  final title = normalizeTitle(wanted.title);
   final author = normalizeTitle(wanted.author);
 
   final matched = <SearchBook>[];
   for (final book in sameKind) {
-    if (normalizeTitle(book.name) != title) continue;
+    // 只有完全匹配才自動加入；近似匹配留在結果頁的「需確認」候選。
+    if (!isExactTitleMatch(wanted.title, book.name)) continue;
     if (shelfKeys.contains(autoShelfKey(book))) continue;
     if (author.isNotEmpty) {
       // 識別到作者：結果作者正規化後要相等。

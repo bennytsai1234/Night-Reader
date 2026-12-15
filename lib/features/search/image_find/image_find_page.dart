@@ -1,16 +1,20 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:night_reader/core/ai_extract/find_state.dart';
+import 'package:night_reader/core/ai_extract/image_find_batch_search.dart';
 import 'package:night_reader/core/ai_extract/title_normalizer.dart';
+import 'package:night_reader/core/ai_extract/title_relevance.dart';
 import 'package:night_reader/core/ai_extract/image_input.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 
-/// 以圖／文字搜書頁（ADR 0095）：貼文字或選圖 → 抽出書名 → 確認 → 逐本搜 →
-/// 結果。事實與狀態由 [FindState] 驅動；抽取、搜尋、加入都注入回調，便於測試，
-/// App 裡由 SearchPage 傳入接真服務的實作。
+/// 以圖／文字搜書頁（ADR 0095、ADR 0099）：貼文字或選圖 → 抽出書名 → 確認 →
+/// 批次搜尋 → 結果。事實與狀態由 [FindState] 驅動；抽取、建立批次搜尋引擎、
+/// 加入都注入回調，便於測試，App 裡由 SearchPage 傳入接真服務的實作。
 ///
 /// 視覺沿用既有玻璃元件與配色（docs/design/screens.md，ADR 0030 最克制）；
 /// 全新頁面的候選圖在 `docs/proposals/image-book-search/`。
@@ -20,7 +24,7 @@ class ImageFindPage extends StatefulWidget {
     this.initialText = '',
     required this.extract,
     this.extractImages,
-    this.onSearch,
+    this.createSearch,
     this.onAdd,
   });
 
@@ -30,9 +34,9 @@ class ImageFindPage extends StatefulWidget {
   /// 抽書名：給文字（圖片輸入時呼叫端先把圖轉成文字提示也可）。回傳書名清單。
   final Future<List<ExtractedTitle>> Function(String text) extract;
 
-  /// 逐本搜尋：回傳最佳完全匹配與所有候選。收整筆 [ExtractedTitle] 好讓
-  /// 「作者對得上」的規則也能用上。App 裡接書源搜尋 + [pickBestAutoMatch]。
-  final Future<FindSearchOutcome> Function(ExtractedTitle title)? onSearch;
+  /// 建立這次搜尋的批次引擎：App 裡接目前範圍與類別的書源、書架既有書、
+  /// `BookSourceService.searchBooks` 與回應時間寫回；測試注入假書源與時鐘。
+  final Future<ImageFindBatchSearch> Function()? createSearch;
 
   /// 加入書架並打上不自動下載標記（自動加入與從候選手動加入共用）。
   final Future<void> Function(SearchBook book)? onAdd;
@@ -62,6 +66,16 @@ class _ImageFindPageState extends State<ImageFindPage> {
   /// 手動加入失敗或重搜提示，照書名／候選鍵記。
   final Map<String, String> _addErrors = {};
 
+  ImageFindBatchSearch? _engine;
+  ImageFindBatchSession? _batchSession;
+  final Map<String, ImageFindBatchSession> _retrySessions = {};
+  ImageFindBatchSession? _exhaustiveSession;
+  String? _exhaustiveTitle;
+  final Set<Future<void>> _pendingResults = {};
+  int _activeSources = 0;
+  int _elapsedSeconds = 0;
+  Timer? _elapsedTimer;
+
   @override
   void initState() {
     super.initState();
@@ -70,6 +84,12 @@ class _ImageFindPageState extends State<ImageFindPage> {
 
   @override
   void dispose() {
+    _batchSession?.cancel();
+    for (final session in _retrySessions.values) {
+      session.cancel();
+    }
+    _exhaustiveSession?.cancel();
+    _elapsedTimer?.cancel();
     _text.dispose();
     super.dispose();
   }
@@ -105,6 +125,25 @@ class _ImageFindPageState extends State<ImageFindPage> {
     orElse: () => (title: title, author: '', confidence: 'certain'),
   );
 
+  /// 邊界層再擋一次：只保留與查詢書名相關的結果，只有完全匹配能自動加入。
+  FindSearchOutcome _relevantOutcome(
+    ExtractedTitle extracted,
+    FindSearchOutcome outcome,
+  ) {
+    final match = outcome.match;
+    final relevantMatch =
+        match != null && isExactTitleMatch(extracted.title, match.name)
+        ? match
+        : null;
+    return FindSearchOutcome(
+      match: relevantMatch,
+      candidates: [
+        for (final book in outcome.candidates)
+          if (isRelevantTitleMatch(extracted.title, book.name)) book,
+      ],
+    );
+  }
+
   List<SearchBook> _candidatesFor(
     FindSearchOutcome outcome, {
     required bool includeMatch,
@@ -125,18 +164,12 @@ class _ImageFindPageState extends State<ImageFindPage> {
     return list;
   }
 
-  /// 搜一本並照規則加入最佳完全匹配：成功回傳 true；其餘留在結果頁給讀者挑。
-  Future<({bool added, FindSearchOutcome outcome})> _searchAndAutoAdd(
-    ExtractedTitle extracted, {
+  /// 照規則加入最佳完全匹配：成功回傳 added=true；其餘留在結果頁給讀者挑。
+  Future<({bool added, FindSearchOutcome outcome})> _autoAdd(
+    ExtractedTitle extracted,
+    FindSearchOutcome outcome, {
     bool Function()? cancelled,
   }) async {
-    FindSearchOutcome outcome = const FindSearchOutcome();
-    try {
-      outcome =
-          await widget.onSearch?.call(extracted) ?? const FindSearchOutcome();
-    } catch (error) {
-      AppLog.w('ImageFindPage: 搜尋 ${extracted.title} 失敗：$error');
-    }
     if (cancelled?.call() == true) {
       return (added: false, outcome: outcome);
     }
@@ -154,35 +187,155 @@ class _ImageFindPageState extends State<ImageFindPage> {
     return (added: false, outcome: outcome);
   }
 
+  Future<ImageFindBatchSearch?> _ensureEngine() async {
+    final existing = _engine;
+    if (existing != null) return existing;
+    final create = widget.createSearch;
+    if (create == null) return null;
+    try {
+      final engine = await create();
+      _engine = engine;
+      return engine;
+    } catch (error) {
+      AppLog.w('ImageFindPage: 建立批次搜尋失敗：$error');
+      return null;
+    }
+  }
+
+  void _startElapsedTimer() {
+    _elapsedTimer?.cancel();
+    _elapsedSeconds = 0;
+    _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) {
+        _elapsedTimer?.cancel();
+        return;
+      }
+      if (_state.phase != FindPhase.searching) return;
+      setState(() => _elapsedSeconds++);
+    });
+  }
+
+  void _stopElapsedTimer() {
+    _elapsedTimer?.cancel();
+    _elapsedTimer = null;
+  }
+
   Future<void> _runSearch() async {
-    setState(() => _state = _state.start());
-    // 照狀態機佇列順序逐本搜，隨時可停止（停止時已完成的保留）。
-    while (mounted &&
-        _state.phase == FindPhase.searching &&
-        _state.queue.isNotEmpty) {
-      final title = _state.queue.first;
-      final extracted = _extractedFor(title);
-      final result = await _searchAndAutoAdd(
-        extracted,
-        cancelled: () =>
-            !mounted ||
-            _state.phase != FindPhase.searching ||
-            !_state.queue.contains(title),
-      );
-      if (!mounted || _state.phase != FindPhase.searching) return;
-      final candidates = _candidatesFor(
-        result.outcome,
-        includeMatch: !result.added,
-      );
+    setState(() {
+      _state = _state.start();
+      _activeSources = 0;
+    });
+    _startElapsedTimer();
+    final engine = await _ensureEngine();
+    if (!mounted || _state.phase != FindPhase.searching) return;
+    if (engine == null) {
+      _finishWithoutEngine();
+      return;
+    }
+    final books = [for (final title in _state.queue) _extractedFor(title)];
+    final session = engine.startRun(
+      books,
+      onBookDone: _onBookDone,
+      onProgress: (progress) {
+        if (!mounted || _state.phase != FindPhase.searching) return;
+        if (progress.activeSources == _activeSources) return;
+        setState(() => _activeSources = progress.activeSources);
+      },
+    );
+    _batchSession = session;
+    await session.done;
+    await _drainPendingResults();
+    if (!mounted) return;
+    _stopElapsedTimer();
+    if (_state.phase == FindPhase.searching && !session.isCancelled) {
+      // 引擎沒有回報任何結果時仍要把未完成標為沒找到，不留頁面卡在搜尋中。
       setState(() {
-        _state = _state.markDone(
-          title,
-          added: result.added,
-          book: result.added ? result.outcome.match : null,
-          candidates: candidates,
-        );
+        var next = _state;
+        for (final title in [..._state.queue]) {
+          next = next.markDone(title, added: false);
+        }
+        _state = next;
+        _activeSources = 0;
       });
     }
+  }
+
+  void _finishWithoutEngine() {
+    _stopElapsedTimer();
+    setState(() {
+      var next = _state;
+      for (final title in [..._state.queue]) {
+        next = next.markDone(title, added: false);
+      }
+      _state = next;
+      _activeSources = 0;
+    });
+  }
+
+  void _onBookDone(ImageFindBookResult result) {
+    if (!mounted ||
+        _state.phase != FindPhase.searching ||
+        (_batchSession?.isCancelled ?? false)) {
+      return;
+    }
+    late final Future<void> future;
+    future = _handleBatchResult(result).whenComplete(() {
+      _pendingResults.remove(future);
+    });
+    _pendingResults.add(future);
+  }
+
+  Future<void> _handleBatchResult(ImageFindBookResult result) async {
+    final extracted = result.book;
+    final relevantOutcome = _relevantOutcome(extracted, result.outcome);
+    final processed = await _autoAdd(
+      extracted,
+      relevantOutcome,
+      cancelled: () =>
+          !mounted ||
+          _state.phase != FindPhase.searching ||
+          (_batchSession?.isCancelled ?? false),
+    );
+    if (!mounted ||
+        _state.phase != FindPhase.searching ||
+        (_batchSession?.isCancelled ?? false)) {
+      return;
+    }
+    final candidates = _candidatesFor(
+      processed.outcome,
+      includeMatch: !processed.added,
+    );
+    setState(() {
+      var next = _state;
+      for (final title in result.titles.map((item) => item.title)) {
+        if (!next.queue.contains(title)) continue;
+        next = next.markDone(
+          title,
+          added: processed.added,
+          book: processed.added ? processed.outcome.match : null,
+          candidates: candidates,
+          searchedSources: result.searchedSources,
+        );
+      }
+      _state = next;
+      if (_state.phase == FindPhase.results) _activeSources = 0;
+    });
+    if (_state.phase == FindPhase.results) _stopElapsedTimer();
+  }
+
+  Future<void> _drainPendingResults() async {
+    while (_pendingResults.isNotEmpty) {
+      await Future.wait(List<Future<void>>.of(_pendingResults));
+    }
+  }
+
+  void _stopBatchSearch() {
+    _batchSession?.cancel();
+    _stopElapsedTimer();
+    setState(() {
+      _activeSources = 0;
+      _state = _state.stop();
+    });
   }
 
   Future<void> _pickImage() async {
@@ -291,6 +444,12 @@ class _ImageFindPageState extends State<ImageFindPage> {
   }
 
   Future<void> _research(String oldTitle, String newTitle) async {
+    if (_exhaustiveTitle == oldTitle) {
+      final session = _exhaustiveSession;
+      _exhaustiveSession = null;
+      _exhaustiveTitle = null;
+      session?.cancel();
+    }
     final old = _extractedFor(oldTitle);
     final extracted = (
       title: newTitle,
@@ -301,11 +460,26 @@ class _ImageFindPageState extends State<ImageFindPage> {
       _researching.add(oldTitle);
       _addErrors.removeWhere((key, _) => key.startsWith('$oldTitle\u0000'));
     });
-    final result = await _searchAndAutoAdd(extracted);
+    final engine = await _ensureEngine();
+    if (!mounted) return;
+    ImageFindBookResult? result;
+    if (engine != null) {
+      final session = engine.startRun([extracted], onBookDone: (_) {});
+      _retrySessions[oldTitle] = session;
+      final results = await session.done;
+      _retrySessions.remove(oldTitle);
+      if (!mounted) return;
+      if (results.isNotEmpty) result = results.first;
+    }
+    final outcome = _relevantOutcome(
+      extracted,
+      result?.outcome ?? const FindSearchOutcome(),
+    );
+    final processed = await _autoAdd(extracted, outcome);
     if (!mounted) return;
     final candidates = _candidatesFor(
-      result.outcome,
-      includeMatch: !result.added,
+      processed.outcome,
+      includeMatch: !processed.added,
     );
     setState(() {
       _researching.remove(oldTitle);
@@ -314,13 +488,69 @@ class _ImageFindPageState extends State<ImageFindPage> {
         oldTitle,
         newTitle,
         outcome: FindSearchOutcome(
-          match: result.outcome.match,
+          match: processed.outcome.match,
           candidates: candidates,
         ),
-        added: result.added,
-        book: result.added ? result.outcome.match : null,
+        added: processed.added,
+        book: processed.added ? processed.outcome.match : null,
+        searchedSources: result?.searchedSources ?? 0,
       );
     });
+  }
+
+  Future<void> _runExhaustive(FindResultEntry entry) async {
+    if (_exhaustiveTitle != null) return;
+    final engine = _engine;
+    if (engine == null) return;
+    final title = entry.title;
+    final extracted = _extractedFor(title);
+    setState(() {
+      _exhaustiveTitle = title;
+      _activeSources = 0;
+    });
+    final session = engine.startExhaustive(
+      extracted,
+      onProgress: (progress) {
+        if (!mounted || _exhaustiveTitle != title) return;
+        if (progress.activeSources == _activeSources) return;
+        setState(() => _activeSources = progress.activeSources);
+      },
+    );
+    _exhaustiveSession = session;
+    final results = await session.done;
+    if (!mounted) return;
+    if (_exhaustiveTitle == title) {
+      setState(() {
+        _exhaustiveTitle = null;
+        _exhaustiveSession = null;
+        _activeSources = 0;
+      });
+    }
+    if (results.isEmpty) return;
+    final result = results.first;
+    final relevantOutcome = _relevantOutcome(extracted, result.outcome);
+    final processed = await _autoAdd(extracted, relevantOutcome);
+    if (!mounted) return;
+    final candidates = _candidatesFor(
+      processed.outcome,
+      includeMatch: !processed.added,
+    );
+    setState(() {
+      _state = _state.updateEntry(
+        title,
+        outcome: FindSearchOutcome(
+          match: processed.outcome.match,
+          candidates: candidates,
+        ),
+        added: processed.added,
+        book: processed.added ? processed.outcome.match : null,
+        searchedSources: result.searchedSources,
+      );
+    });
+  }
+
+  void _stopExhaustive() {
+    _exhaustiveSession?.cancel();
   }
 
   @override
@@ -330,10 +560,7 @@ class _ImageFindPageState extends State<ImageFindPage> {
         title: const Text('以圖搜書'),
         actions: [
           if (_state.phase == FindPhase.searching)
-            TextButton(
-              onPressed: () => setState(() => _state = _state.stop()),
-              child: const Text('結束'),
-            ),
+            TextButton(onPressed: _stopBatchSearch, child: const Text('結束')),
         ],
       ),
       body: switch (_state.phase) {
@@ -439,7 +666,12 @@ class _ImageFindPageState extends State<ImageFindPage> {
       key: const PageStorageKey<String>('image-find-results'),
       padding: const EdgeInsets.all(16),
       children: [
-        Text('已完成 ${_state.done}／${_state.total} 本'),
+        Text(
+          searching
+              ? '已完成 ${_state.done}／${_state.total} 本 · '
+                    '已用 $_elapsedSeconds 秒 · 正在搜 $_activeSources 個書源'
+              : '已完成 ${_state.done}／${_state.total} 本',
+        ),
         if (searching) ...[
           const SizedBox(height: 4),
           Text(
@@ -449,14 +681,12 @@ class _ImageFindPageState extends State<ImageFindPage> {
         ],
         const SizedBox(height: 12),
         for (final entry in _state.entries) _entryTile(entry),
-        for (final (index, title) in _state.queue.indexed)
+        for (final title in _state.queue)
           ListTile(
             key: ValueKey('pending-$title'),
-            leading: Icon(
-              index == 0 ? Icons.hourglass_top : Icons.hourglass_empty,
-            ),
+            leading: const Icon(Icons.hourglass_top),
             title: Text(title),
-            subtitle: Text(index == 0 ? '搜尋中…' : '等待搜尋'),
+            subtitle: const Text('搜尋中…'),
           ),
       ],
     );
@@ -469,6 +699,15 @@ class _ImageFindPageState extends State<ImageFindPage> {
         : entry.candidates.take(FindState.visibleCandidates).toList();
     final hasMore = entry.candidates.length > FindState.visibleCandidates;
     final retrying = _researching.contains(entry.title);
+    final exhaustiveRunning = _exhaustiveTitle == entry.title;
+    final exhaustiveBusy =
+        _exhaustiveTitle != null && _exhaustiveTitle != entry.title;
+    final canExhaustive =
+        _engine != null &&
+        _state.phase == FindPhase.results &&
+        !exhaustiveRunning &&
+        !exhaustiveBusy &&
+        !retrying;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -489,13 +728,20 @@ class _ImageFindPageState extends State<ImageFindPage> {
           subtitle: Text(switch (entry.status) {
             FindResultStatus.added => '已加入書架（不下載）',
             FindResultStatus.needsConfirm => '需確認：請自己挑一本加入',
-            FindResultStatus.notFound => '沒找到：可改書名重搜',
+            FindResultStatus.notFound =>
+              '沒找到（已搜 ${entry.searchedSources} 個書源）：可改書名重搜',
             FindResultStatus.notSearched => '未搜尋：按了結束前還沒搜這本',
           }),
-          trailing:
-              entry.status == FindResultStatus.notFound ||
-                  entry.status == FindResultStatus.notSearched
-              ? TextButton(
+        ),
+        if (entry.status == FindResultStatus.notFound ||
+            entry.status == FindResultStatus.notSearched)
+          Padding(
+            padding: const EdgeInsets.only(left: 24),
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 4,
+              children: [
+                TextButton(
                   onPressed: retrying ? null : () => _editAndResearch(entry),
                   child: Text(
                     retrying
@@ -504,9 +750,22 @@ class _ImageFindPageState extends State<ImageFindPage> {
                         ? '改書名重搜'
                         : '搜尋這本',
                   ),
-                )
-              : null,
-        ),
+                ),
+                if (entry.status == FindResultStatus.notFound)
+                  exhaustiveRunning
+                      ? TextButton(
+                          onPressed: _stopExhaustive,
+                          child: const Text('停止'),
+                        )
+                      : TextButton(
+                          onPressed: canExhaustive
+                              ? () => _runExhaustive(entry)
+                              : null,
+                          child: const Text('徹底搜'),
+                        ),
+              ],
+            ),
+          ),
         if (entry.status == FindResultStatus.needsConfirm &&
             entry.candidates.isNotEmpty) ...[
           for (final book in visibleCandidates)
