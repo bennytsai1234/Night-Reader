@@ -92,7 +92,9 @@ def record(reference, out, package, python, cpu):
     pid = shell(f'pidof {package}')
     if not pid.isdigit():
         raise RuntimeError('找不到唯一的夜讀程序')
+    boot = shell('cat /proc/sys/kernel/random/boot_id')
     conditions = dict(apk_sha256=apk, body_sha256=reference, pid=pid,
+                      boot_sha256=hashlib.sha256(boot.encode()).hexdigest(),
                       sdk=shell('getprop ro.build.version.sdk'),
                       display=shell('dumpsys display | grep mActiveSfDisplayMode'),
                       gpu=shell('dumpsys SurfaceFlinger | grep "^GLES"'),
@@ -105,8 +107,8 @@ def record(reference, out, package, python, cpu):
         scene(kind, name, duration, sample=cpu)
         check_process(package, pid)
     check()
-    if version(package) != apk:
-        raise RuntimeError('錄製期間 APK 已變更')
+    if version(package) != apk or shell('cat /proc/sys/kernel/random/boot_id') != boot:
+        raise RuntimeError('錄製期間 APK 已變更或裝置已重新啟動')
     if cpu:
         with (out / 'slow-steps.tsv').open('x') as output:
             subprocess.run([python, HERE / 'cpu_frames.py', out / 'scene-r-forward.pftrace',
