@@ -834,7 +834,11 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
                                   ),
                                 ],
                               ),
-                              child: child,
+                              // 拖曳中的列在 Overlay 裡，沿用這一頁的書源狀態。
+                              child: ChangeNotifierProvider.value(
+                                value: p,
+                                child: child,
+                              ),
                             ),
                             itemBuilder: (ctx, i) => itemAt(i),
                           )

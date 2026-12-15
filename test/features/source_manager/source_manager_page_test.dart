@@ -289,6 +289,30 @@ void main() {
     expect(find.text('停用發現'), findsOneWidget);
   });
 
+  testWidgets('拖曳書源時放下後清單和儲存的順序一致', (tester) async {
+    await pumpPage(tester);
+    await tester.tap(find.text('全選'));
+    await tester.pumpAndSettle();
+    final handles = find.byIcon(Icons.drag_handle_rounded);
+    final offset =
+        tester.getCenter(handles.at(1)) - tester.getCenter(handles.first);
+    await tester.timedDrag(
+      handles.first,
+      offset + const Offset(0, 20),
+      const Duration(milliseconds: 650),
+    );
+    await tester.pumpAndSettle();
+    await settleQueries(tester);
+    await tester.pumpAndSettle();
+    final saved = (await tester.runAsync(gatedDao.getAllPart))!
+      ..sort((a, b) => a.customOrder.compareTo(b.customOrder));
+    expect(saved.map((s) => s.bookSourceName), ['書源1', '書源0', '書源2']);
+    expect(
+      tester.getTopLeft(find.text('書源0')).dy,
+      greaterThan(tester.getTopLeft(find.text('書源1')).dy),
+    );
+  });
+
   testWidgets('rows stay laid out in selection mode', (tester) async {
     await pumpPage(tester);
 
