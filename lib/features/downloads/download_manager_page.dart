@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:provider/provider.dart';
@@ -777,7 +778,7 @@ class _TaskRow extends StatelessWidget implements GroupedSkeletonItem {
     return Material(
       color: chrome.groupedSurface,
       child: Builder(
-        builder: (rowContext) => InkWell(
+        builder: (rowContext) => PressInk(
           onTap: () => onMenu(rowContext),
           onLongPress: () => onMenu(rowContext),
           child: Padding(

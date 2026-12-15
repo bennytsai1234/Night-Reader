@@ -12,6 +12,7 @@ import 'package:night_reader/core/models/reading/read_record.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 
 import '../support/navigation_budget.dart';
 import '../support/screenshot.dart';
@@ -72,7 +73,7 @@ Future<void> _tapCell(WidgetTester tester, int cell) async {
   final grid = find.byType(GridView).last;
   await _show(tester, grid);
   await tester.tap(
-    find.descendant(of: grid, matching: find.byType(InkWell)).at(cell),
+    find.descendant(of: grid, matching: find.byType(PressInk)).at(cell),
   );
 }
 

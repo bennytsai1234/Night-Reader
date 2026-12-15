@@ -131,7 +131,8 @@ void main() {
     expect(find.text('放到背景'), findsNothing);
     expect(find.text('暫停'), findsOneWidget);
 
-    await tester.tap(find.text('暫停'));
+    final pause = find.widgetWithText(PlainTextAction, '暫停');
+    await tester.tapAt(tester.getCenter(pause) + const Offset(21.9, -22.9));
     // 停好要等結果檔寫完（真的寫檔）。
     for (var i = 0; i < 200 && find.text('已暫停 0/1').evaluate().isEmpty; i++) {
       await tester.runAsync(

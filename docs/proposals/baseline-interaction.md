@@ -13,14 +13,19 @@
   - **缺規範補上**：程式在做、`docs/design/` 與 ADR 沒寫。
 - 已有 ADR、寫在 `DESIGN.md`「否決過的方向」或 `docs/design/` 的標「已拍板」，不列成候選，只在最後一節列出處。出現次數多不等於特色。
 
-## 最值得先定的六件
+## 已核對的操作
+
+- 按壓依 `docs/design/motion.md`。清單列與列內操作維持淡墨，動作表獨立的取消卡片、標註與朗讀色票微縮回彈。
+- 書架列表、書源管理與發現的書源列長按開預覽只震一次。自訂排序的書卡長按放開仍開選單，拖動才排序。書源與替換規則勾選時輕震，書源排序拿起、放下各震一次。
+- 可點範圍定為 44。書籍詳情目錄列、搜尋提示條與進度列、搜尋結果工具列、朗讀高亮色票已核對到邊界。
+
+## 優先待定的操作
 
 1. **左滑刪除的後果沒有判準**：同一個手勢，有的先問且不能復原、有的立即刪加「復原」、有的立即刪加提示、有的立即刪什麼都不說（「刪除」第 1 筆）。
 2. **改到一半離開會怎樣**：書源編輯問「放棄？」，編輯書籍資訊擋點外與下拉卻放返回，替換規則編輯、分組勾選、搜尋範圍直接丟（「確認與離開」第 1 筆）。
 3. **同一件事兩種說法**：單本「移出書架」與批次「刪除 N 本書」是同一段刪除，字、按鈕與「無法復原」標示都不同（「刪除」第 2 筆）。
 4. **文字閱讀器與漫畫閱讀器的選單行為不同**：開目錄收不收選單、滑動收不收、「更多」去詳情回來後選單回不回來（「閱讀器」三筆）。
 5. **提示訊息排隊**：大多數底部提示不先收舊的，新的要等舊的收掉（最多 4 秒）；進行中到結果，規格要淡換，只有書架單本檢查更新照做（「提示」前兩筆）。
-6. **觸感與規格不符**：列的長按先發系統震動再發 App 的觸感，可能連震兩次；多選勾選與書源拖曳排序沒有規格要的觸感（「程式偏離已拍板規格」）。
 
 ## 刪除
 
@@ -39,7 +44,6 @@
 - **缺規範補上**｜書源管理頁首「全選／全不選」與底部「全選→反選」並存（`features/source_manager/widgets/select_action_bar.dart:91-99`），`docs/design/screens.md` 寫底部是全選；反選照 Legado。
 - **缺規範補上**｜排序記不記：書架存偏好並同步（`features/bookshelf/provider/bookshelf_logic_mixin.dart:32-37、302-311`），書源管理與搜尋結果只在這次（`features/source_manager/source_manager_provider.dart:388-390、891-893`；`features/search/search_provider.dart:143`）；規格只寫了書架的篩選與分組。
 - **缺規範補上**（書架拖曳可能是特色）｜改順序四種做法：書架長按整卡拖（只有列表，`bookshelf_page.dart:1143-1152`）、書源多選時拖把手加置頂置底、替換規則只有置頂置底、分組與下載上移下移（`bookshelf_group_sheets.dart:137-145`；`download_manager_page.dart:355-363`）。
-- **通用統一**｜列表加自訂排序時長按書卡不開選單（拖曳取代），移出書架、加入分組、書籍詳情都進不去；網格照開選單但不能拖（`bookshelf_page.dart:1200、1254、1300-1310、1338-1341`）；`DESIGN.md` 要求移出書架走長按選單。
 
 ## 確認與離開
 
@@ -83,7 +87,7 @@
 - **通用統一**｜看大圖：封面大圖不能縮放、不能下拉關（`book_detail_page.dart:1270-1295`），插圖大圖可以（`features/reader/features/illustration/reader_illustration_viewer.dart:47-73`）。
 - **通用統一**｜下拉重新整理：書架在背景檢查、不轉圈，標題保持靜止（已拍板）；發現的書單一般轉圈（`features/explore/explore_show_page.dart:190-193`）；其他列表沒有下拉。
 - **缺規範補上**｜書架第一層按返回「再按一次退出」（`features/home/main_page.dart:917-928`）；書架分頁 300ms 內點兩下重讀書架（`main_page.dart:480-483、846-851`）。
-- **拿不準**｜被擋的頁左緣拖曳完全不動，系統預測返回仍會跳提示（推測）；列按下有 Android 的點擊音、格沒有（`shared/widgets/lists/press_ink.dart:79`）；書源列在校驗或匯入中點、長按、滑都沒反應，列也沒灰（`source_manager_page.dart:953、985-995`）。
+- **拿不準**｜被擋的頁左緣拖曳完全不動，系統預測返回仍會跳提示（推測）；書源列在校驗或匯入中點、長按、滑都沒反應，列也沒灰（`source_manager_page.dart:953、985-995`）。
 
 ## 提示、載入與錯誤
 
@@ -103,16 +107,12 @@
 
 - 選單或頁首的鈕條件不符時整個藏起來、不是灰掉（`search_page.dart:939-944`；`features/search/ai_find/ai_find_page.dart:396`；`ai_repair_settings_page.dart:248`；`reader_menu_pages.dart:132`）。其中「設定編碼只給本地 TXT」是 `docs/design/reader.md` 與 ADR 0059 互相衝突，要使用者裁定。
 - 底部提示 141 處各自呼叫、沒有共用函式；骨架有好幾份（書源列表 3 份、書列 2 份）。
-- 可點範圍不足，要動版面才補得到 44：書籍詳情目錄列的圓鈕 34、兩顆之間隔 6，各自只到 40 寬（`features/book_detail/widgets/book_info_toc_bar.dart`）；搜尋頁提示條與進度列的小字鈕（`PlainTextAction(small: true)`）28 高、結果工具列的膠囊 34 高，那一排上下留的空間不夠補（膠囊在橫向捲動列裡，上 8 下 4，`features/search/search_page.dart`）；朗讀面板高亮色票最右邊那格的右側在卡片內距裡，只有 37 寬（`features/reader/features/tts/reader_tts_sheet.dart`，要把內距移進那一欄、骨架一起改）。
 - 按下去縮小的比例有五種（預設 0.92，另有 0.9、0.95、0.96、0.97）。
 
 ## 程式偏離已拍板規格
 
 規格寫了、程式沒照做。修程式或改規格，由使用者定。
 
-- **長按連震兩次**：`docs/design/motion.md` 規定閱讀器以外的觸感一律經 App 的觸感；列的長按先發系統的長按震動、預覽選單再發一次「拿起」（`features/bookshelf/widgets/bookshelf_book_tiles.dart:496-500`；`features/source_manager/widgets/source_item_tile.dart:148-152`；`explore_page.dart:348-359`；`press_ink.dart:84-87`），網格書卡只有一次。
-- **多選勾選沒有觸感**：規格要求勾選時輕震，只有書架有（`bookshelf_page.dart:255-257`）；書源、替換規則、AI 替換規則沒有（`source_item_tile.dart:355`；`reader_replace_rule_page.dart:163-167`；`features/replace_rule/ai_replace_rule_sheet.dart:301`）。
-- **書源拖曳排序沒有觸感**：規格要求拿起與放下各震一次，書架有、書源管理沒有（`source_manager_page.dart:807-812`）。
 - **替換規則長按不是預覽選單**：規格要求長按項目用預覽選單，替換規則開一般選單（`reader_replace_rule_page.dart:552`）。
 - **文件互相不一致**：ADR 0030 寫書架排序 5 種，程式與 `screens.md` 是 6 種（`features/bookshelf/provider/bookshelf_provider_base.dart:17-25`）。
 

@@ -840,14 +840,15 @@ class _AppActionSheet<T> extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.sm),
-          GlassSurface(
-            borderRadius: AppRadius.cardXl,
-            grouped: false,
-            tint: chrome.popupTint(0.94),
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                onTap: () => Navigator.of(context).pop(),
+          PressScale(
+            scale: 0.95,
+            onTap: () => Navigator.of(context).pop(),
+            child: GlassSurface(
+              borderRadius: AppRadius.cardXl,
+              grouped: false,
+              tint: chrome.popupTint(0.94),
+              child: Material(
+                type: MaterialType.transparency,
                 child: SizedBox(
                   height: AppGrouped.rowMinHeight + AppSpacing.md,
                   child: Center(

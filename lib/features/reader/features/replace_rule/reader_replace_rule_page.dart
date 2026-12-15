@@ -1,10 +1,12 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:night_reader/shared/theme/app_haptics.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/services.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
@@ -146,6 +148,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   }
 
   void _enterEditMode(ReplaceRule rule) {
+    AppHaptics.select();
     setState(() {
       _editMode = true;
       _selectedIds.add(rule.id);
@@ -161,6 +164,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   }
 
   void _toggleSelected(ReplaceRule rule) {
+    AppHaptics.select();
     setState(() {
       if (!_selectedIds.remove(rule.id)) _selectedIds.add(rule.id);
     });
@@ -170,6 +174,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   void _toggleSelectAll() {
     final visible = _visibleRules;
     if (visible.isEmpty) return;
+    AppHaptics.select();
     final allSelected = visible.every((rule) => _selectedIds.contains(rule.id));
     setState(() {
       if (allSelected) {
@@ -768,7 +773,7 @@ class _RuleRow extends StatelessWidget implements GroupedSkeletonItem {
     return Material(
       color: chrome.groupedSurface,
       child: Builder(
-        builder: (rowContext) => InkWell(
+        builder: (rowContext) => PressInk(
           onTap: onTap,
           onLongPress: editing ? null : () => onMenu(rowContext),
           child: Semantics(

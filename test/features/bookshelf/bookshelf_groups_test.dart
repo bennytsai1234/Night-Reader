@@ -2,6 +2,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -19,6 +20,7 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/haptics.dart';
 import '../../test_helper.dart';
 
 /// 書架分組：自己建分組、把書分進去，書架照分組切換（同 Legado 的位元
@@ -312,7 +314,7 @@ void main() {
     expect(style('武俠').fontWeight, FontWeight.w400);
     final view = find.text(provider.isGridView ? '網格' : '列表');
     final check = find.descendant(
-      of: find.ancestor(of: view, matching: find.byType(InkWell)),
+      of: find.ancestor(of: view, matching: find.byType(PressInk)),
       matching: find.byIcon(Icons.check_rounded),
     );
     expect(
@@ -543,7 +545,9 @@ void main() {
     await provider.loadBooks();
     await pumpShelf(tester);
 
+    final vibrations = recordHaptics(tester);
     await tester.longPress(find.text('甲').first);
+    expect(vibrations, ['HapticFeedbackType.mediumImpact']);
     await tester.pumpAndSettle();
     await tester.tap(find.text('加入分組'));
     await tester.pumpAndSettle();

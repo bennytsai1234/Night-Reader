@@ -10,6 +10,7 @@ import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -72,8 +73,11 @@ void main() {
 
   bool enabled(WidgetTester tester, String label) =>
       tester
-          .widget<InkWell>(
-            find.ancestor(of: find.text(label), matching: find.byType(InkWell)),
+          .widget<PressInk>(
+            find.ancestor(
+              of: find.text(label),
+              matching: find.byType(PressInk),
+            ),
           )
           .onTap !=
       null;

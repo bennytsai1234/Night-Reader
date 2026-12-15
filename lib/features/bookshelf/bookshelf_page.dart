@@ -11,6 +11,7 @@ import 'package:path/path.dart' as p;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/theme/app_haptics.dart';
 import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
@@ -48,7 +49,6 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 import 'package:night_reader/core/platform/app_file_selection_service.dart';
-import 'package:night_reader/shared/theme/app_haptics.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
@@ -1194,10 +1194,7 @@ class _BookshelfPageState extends State<BookshelfPage>
           _pickedBook = books[index];
           AppHaptics.lift();
         },
-        onReorderEnd: (_) {
-          AppHaptics.snap();
-          _openMenuIfNotMoved(provider);
-        },
+        onReorderEnd: (_) => _finishBookDrag(provider),
         onReorderItem: (oldIndex, newIndex) {
           // 清單裡可能還有淡出中的書（已不在書架上）：照書換算成書架上的
           // 位置。
@@ -1270,16 +1267,25 @@ class _BookshelfPageState extends State<BookshelfPage>
 
   /// 放開被拿起的書時，手指從按下到現在沒有移動超過觸控容差：當成長按，開
   /// 情境選單。
-  void _openMenuIfNotMoved(BookshelfProvider provider) {
+  void _finishBookDrag(BookshelfProvider provider) {
     final book = _pickedBook;
     final rect = _pressRect;
     _pickedBook = null;
     if (book == null || rect == null) return;
     final slop =
         MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ?? kTouchSlop;
-    if (_pressTravel > slop) return;
+    if (_pressTravel > slop) {
+      AppHaptics.snap();
+      return;
+    }
     unawaited(
-      _showBookMenu(provider, provider.current(book), rect, grid: false),
+      _showBookMenu(
+        provider,
+        provider.current(book),
+        rect,
+        grid: false,
+        alreadyLifted: true,
+      ),
     );
   }
 
@@ -1444,6 +1450,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     Book book,
     Rect sourceRect, {
     required bool grid,
+    bool alreadyLifted = false,
   }) async {
     final busy = _batchAction != null;
     final preview = grid
@@ -1462,6 +1469,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     final action = await showContextPreviewMenu<_BookMenuAction>(
       context: context,
       sourceRect: sourceRect,
+      alreadyLifted: alreadyLifted,
       preview: preview,
       previewRadius: grid ? AppRadius.cardXs : AppGrouped.cardRadius,
       entries: [

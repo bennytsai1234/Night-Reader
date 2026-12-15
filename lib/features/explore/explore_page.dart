@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:provider/provider.dart';
@@ -642,7 +643,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
           builder: (rowContext) => Semantics(
             // 讀屏才知道分類已展開或收合。
             expanded: isExpanded,
-            child: InkWell(
+            child: PressInk(
               key: _itemKeys.putIfAbsent(source.bookSourceUrl, GlobalKey.new),
               onTap: () {
                 if (!isExpanded) {

@@ -4,6 +4,8 @@ import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/storage/import_text_file.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/theme/app_haptics.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/platform/app_file_selection_service.dart';
@@ -32,7 +34,6 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
-import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
@@ -205,6 +206,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   void _enterEditMode(SourceManagerProvider p, {String? selectUrl}) {
     setState(() => _editMode = true);
     if (selectUrl != null && !p.selectedUrls.contains(selectUrl)) {
+      AppHaptics.select();
       p.toggleSelect(selectUrl);
     }
   }
@@ -301,7 +303,11 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
             () => provider.batchSetEnabledExplore(false),
             errorPrefix: '停用發現失敗',
           ),
-          onSelectInterval: provider.checkSelectedInterval,
+          onSelectInterval: () {
+            final before = provider.selectedSourceCount;
+            provider.checkSelectedInterval();
+            if (provider.selectedSourceCount != before) AppHaptics.select();
+          },
           onMoveToTop: () =>
               _runAction(provider.moveSelectedToTop, errorPrefix: '移動書源失敗'),
           onMoveToBottom: () =>
@@ -460,7 +466,10 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         leading: GlassTextButton(
           label: shape.allSelected ? '全不選' : '全選',
           onPressed: shape.hasVisibleSources && !busy
-              ? provider.selectAll
+              ? () {
+                  AppHaptics.select();
+                  provider.selectAll();
+                }
               : null,
         ),
         actions: [
@@ -820,6 +829,8 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
                     sliver: canReorder
                         ? SliverReorderableList(
                             itemCount: list.length,
+                            onReorderStart: (_) => AppHaptics.lift(),
+                            onReorderEnd: (_) => AppHaptics.snap(),
                             onReorderItem: (oldIndex, newIndex) => _runAction(
                               () => p.reorderSource(oldIndex, newIndex),
                               errorPrefix: '調整書源排序失敗',
@@ -1003,6 +1014,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       onTap: () async {
         if (locked()) return;
         if (_isEditing(p)) {
+          AppHaptics.select();
           p.toggleSelect(s.bookSourceUrl);
           return;
         }
