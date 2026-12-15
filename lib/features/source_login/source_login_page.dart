@@ -3,11 +3,12 @@ import 'dart:async';
 import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/source/source_login_ui.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -465,11 +466,7 @@ class _SourceLoginPageState extends State<SourceLoginPage>
       translateMessage: header.isEmpty,
       actions: [
         if (header.isNotEmpty) const AppAlertAction(label: '複製', value: true),
-        AppAlertAction(
-          label: header.isEmpty ? '好' : '關閉',
-          value: false,
-          isDefault: header.isEmpty,
-        ),
+        AppAlertAction(label: '關閉', value: false, isDefault: header.isEmpty),
       ],
     );
     if (copy == true) {
@@ -517,11 +514,9 @@ class _SourceLoginPageState extends State<SourceLoginPage>
   }
 
   void _showNotice(String message) {
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    final notices = AppNotice.maybeOf(context);
+    if (notices == null) return;
+    notices.show(message);
   }
 
   // ── 書源要使用者做的事（SourceInteractionHandler） ─────────────────
@@ -601,7 +596,7 @@ class _SourceLoginPageState extends State<SourceLoginPage>
         message: text,
         translateMessage: false,
         actions: const [
-          AppAlertAction(label: '好', value: null, isDefault: true),
+          AppAlertAction(label: '關閉', value: null, isDefault: true),
         ],
       );
       _openMessages.add(shown);

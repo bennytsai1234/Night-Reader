@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
+import 'package:night_reader/features/reader/features/tts/tts_settings_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/playback/tts_service.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
@@ -99,7 +100,7 @@ class ReaderTtsPanel extends StatelessWidget {
                     fractionDigits: 1,
                     unit: '倍',
                     onChanged: (value) =>
-                        _reportSaveFailure(context, tts.setRate(value)),
+                        reportTtsSaveFailure(context, tts.setRate(value)),
                   ),
                 ),
                 // 音調是挑聲音時才調的，和引擎、音色一起放在「我的 → 朗讀與
@@ -408,15 +409,4 @@ class _HighlightColorRow extends StatelessWidget {
       ],
     );
   }
-}
-
-/// 參數保存失敗時 TTSService 已把數值還原；這裡只負責告知使用者。
-void _reportSaveFailure(BuildContext context, Future<void> save) {
-  unawaited(
-    save.catchError((Object _) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(const SnackBar(content: UiText('朗讀設定儲存失敗，已恢復原本的值')));
-    }),
-  );
 }

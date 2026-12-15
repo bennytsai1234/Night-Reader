@@ -3,12 +3,12 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_repair/repair_batch_export.dart';
 import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -18,6 +18,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'ai_repair_page.dart';
@@ -549,7 +550,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
         translateTitle: false,
         message: item.detail ?? '',
         actions: const [
-          AppAlertAction(label: '知道了', value: null, isDefault: true),
+          AppAlertAction(label: '關閉', value: null, isDefault: true),
         ],
       ),
     ),
@@ -606,17 +607,15 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
           subject: '${_run.title}：全部紀錄',
         ),
       );
-    } catch (error) {
-      if (mounted) _say('打包紀錄失敗：$error');
+    } catch (error, stackTrace) {
+      if (mounted) _say(failureMessage('打包紀錄', error, stackTrace));
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 }
 

@@ -2,11 +2,12 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:night_reader/shared/theme/app_haptics.dart';
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/services.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
@@ -206,9 +207,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       await _refreshRules();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: UiText(failureMessage('刪除規則', error))));
+      AppNotice.of(context).show(failureMessage('刪除規則', error));
     }
   }
 
@@ -218,9 +217,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       await _refreshRules();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: UiText(failureMessage('更新規則狀態', error))),
-      );
+      AppNotice.of(context).show(failureMessage('更新規則狀態', error));
     }
   }
 
@@ -234,9 +231,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       await _refreshRules();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: UiText(failureMessage('移動規則', error))));
+      AppNotice.of(context).show(failureMessage('移動規則', error));
     }
   }
 
@@ -248,11 +243,8 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       await _refreshRules();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: UiText(failureMessage(enabled ? '啟用規則' : '停用規則', error)),
-        ),
-      );
+      AppNotice.of(context)
+          .show(failureMessage(enabled ? '啟用規則' : '停用規則', error));
     }
   }
 
@@ -267,26 +259,22 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   Future<void> _exportSelected() async {
     final rules = _selectedRules;
     if (rules.isEmpty) return;
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     final json = encodeReplaceRules(rules);
     try {
       // Android Binder IPC 上限約 1 MB；超過時改走檔案分享。
       if (utf8.encode(json).length > 512 * 1024) {
         await _shareJson(json, rules);
         if (!mounted) return;
-        messenger.showSnackBar(
-          const SnackBar(content: UiText('規則過多，已改用分享方式匯出')),
-        );
+        notices.show('規則過多，已改用分享方式匯出');
         return;
       }
       await Clipboard.setData(ClipboardData(text: json));
       if (!mounted) return;
-      messenger.showSnackBar(const SnackBar(content: UiText('已複製至剪貼簿')));
+      notices.show('已複製替換規則');
     } catch (error) {
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('匯出規則', error))),
-      );
+      notices.show(failureMessage('匯出規則', error));
     }
   }
 
@@ -294,14 +282,12 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   Future<void> _shareSelected() async {
     final rules = _selectedRules;
     if (rules.isEmpty) return;
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     try {
       await _shareJson(encodeReplaceRules(rules), rules);
     } catch (error) {
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('分享規則', error))),
-      );
+      notices.show(failureMessage('分享規則', error));
     }
   }
 
@@ -613,7 +599,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   Future<void> _confirmDeleteSelected() async {
     final count = _selectedIds.length;
     if (count == 0) return;
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     final confirmed = await showAppConfirm(
       context: context,
       title: '刪除 $count 個規則？',
@@ -630,12 +616,10 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       setState(() => _selectedIds.clear());
       await _refreshRules();
       if (!mounted) return;
-      messenger.showSnackBar(SnackBar(content: UiText('已刪除 $count 個規則')));
+      notices.show('已刪除 $count 個規則');
     } catch (error) {
       if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(content: UiText(failureMessage('刪除規則', error))),
-      );
+      notices.show(failureMessage('刪除規則', error));
     }
   }
 }

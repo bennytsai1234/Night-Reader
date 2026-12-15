@@ -1,5 +1,6 @@
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 import 'package:image_picker/image_picker.dart';
@@ -25,8 +26,7 @@ Future<void> applyCoverFromSheet(BuildContext context, String url) async {
     if (ModalRoute.of(context)?.isCurrent ?? false) Navigator.pop(context);
     return;
   }
-  ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: UiText(outcome.message)));
+  AppNotice.of(context).show(outcome.message);
 }
 
 class ChangeCoverSheet extends StatelessWidget {
@@ -72,9 +72,7 @@ class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
       final allowed = await _permissionService.requestPhotoLibraryIfNeeded();
       if (!allowed) {
         if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: UiText('未取得相簿權限，無法選取封面圖片')));
+          AppNotice.of(context).show('未取得相簿權限，無法選取封面圖片');
         }
         return;
       }
@@ -83,8 +81,7 @@ class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
       await applyCoverFromSheet(context, 'file://${image.path}');
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: UiText(failureMessage('選取圖片', e))));
+        AppNotice.of(context).show(failureMessage('選取圖片', e));
       }
     }
   }

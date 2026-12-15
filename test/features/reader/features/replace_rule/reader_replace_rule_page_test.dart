@@ -285,6 +285,6 @@ void main() {
     );
     expect((exported.first as Map)['isEnabled'], isTrue);
     expect((exported.first as Map)['isRegex'], isTrue);
-    expect(find.text('已複製至剪貼簿'), findsOneWidget);
+    expect(find.text('已複製替換規則'), findsOneWidget);
   });
 }

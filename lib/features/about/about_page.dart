@@ -1,8 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/app_lock/app_lock.dart';
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/app_update/app_version.dart';
 import 'package:night_reader/core/app_update/update_preferences.dart';
@@ -191,14 +192,12 @@ class _AboutPageState extends State<AboutPage> {
   Future<void> _clearCache() async {
     if (_clearingCache) return;
     setState(() => _clearingCache = true);
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     try {
       final usage = await _cacheCleaner.measure();
       if (!mounted) return;
       if (usage.bytes <= 0) {
-        messenger
-          ..hideCurrentSnackBar()
-          ..showSnackBar(const SnackBar(content: UiText('沒有可以清除的快取')));
+        notices.show('沒有可以清除的快取');
         return;
       }
       final confirmed = await showAppConfirm(
@@ -213,9 +212,7 @@ class _AboutPageState extends State<AboutPage> {
       if (!confirmed || !mounted) return;
       final result = await _cacheCleaner.clear();
       if (!mounted) return;
-      messenger
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: UiText(_cacheResultText(result))));
+      notices.show(_cacheResultText(result));
     } finally {
       if (mounted) setState(() => _clearingCache = false);
     }
@@ -241,7 +238,7 @@ class _AboutPageState extends State<AboutPage> {
     );
     if (!confirmed || !mounted) return;
     setState(() => _clearingWebData = true);
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     final service = WebViewDataService();
     // 三種互不依賴：一種失敗照樣清其他的，最後說哪幾種沒清掉。
     final failures = <String>[];
@@ -260,14 +257,10 @@ class _AboutPageState extends State<AboutPage> {
       }
     }
     if (mounted) setState(() => _clearingWebData = false);
-    messenger.showSnackBar(
-      SnackBar(
-        content: UiText(
-          failures.isEmpty
-              ? '已清除網頁資料'
-              : failureMessage('清除${failures.join('、')}', firstError!),
-        ),
-      ),
+    notices.show(
+      failures.isEmpty
+          ? '已清除網頁資料'
+          : failureMessage('清除${failures.join('、')}', firstError!),
     );
   }
 

@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
 import 'package:night_reader/core/sync/sync_store.dart';
@@ -13,6 +13,7 @@ import 'package:night_reader/features/settings/sync_status_text.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 選這台手機的同步空間（ADR 0039）：Google 雲端硬碟或 WebDAV，每台自己選。
 /// Google 雲端硬碟只在 Android：iOS 版是使用者自己重新簽章安裝的，Google
@@ -73,9 +74,7 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 
   Future<void> _useGoogleDrive() async {
@@ -87,8 +86,11 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
       // 登入好了就收起「登入中…」，接著開進度框全面同步。
       setState(() => _connecting = false);
       await runFullSync(context, _sync);
-    } on SyncStoreException catch (error) {
-      if (mounted) _say(error.message);
+    } on SyncStoreException catch (error, stackTrace) {
+      final message = error.message == '沒有登入 Google 帳號'
+          ? error.message
+          : failureMessage('連線同步空間', error, stackTrace);
+      if (mounted) _say(message);
     } finally {
       if (mounted) setState(() => _connecting = false);
     }

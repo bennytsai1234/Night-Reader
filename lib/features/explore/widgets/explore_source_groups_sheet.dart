@@ -10,7 +10,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 Future<void> showExploreSourceGroupsSheet(
   BuildContext context,
@@ -166,8 +166,7 @@ class _ExploreSourceGroupsSheet extends StatelessWidget {
   }
 
   void _showFailure(BuildContext context, Object error) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: UiText(failureMessage('儲存分組', error))));
+    AppNotice.of(context).show(failureMessage('儲存分組', error));
   }
 
   void _selectGroup(BuildContext context, String? group) {

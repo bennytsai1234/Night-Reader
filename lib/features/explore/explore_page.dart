@@ -1,9 +1,10 @@
 import 'dart:collection';
 import 'dart:math' as math;
 
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:provider/provider.dart';
@@ -322,8 +323,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       _seenGroupOrderSaveFailureCount = _provider!.groupOrderSaveFailureCount;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: UiText('分組順序沒有儲存')));
+        AppNotice.of(context).show(failureMessage('儲存分組順序', '未能寫入設定'));
       });
     }
   }
@@ -875,9 +875,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       }
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: UiText(failureMessage('書源操作', error))));
+      AppNotice.of(context).show(failureMessage('書源操作', error));
     }
   }
 
@@ -897,9 +895,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       await provider.deleteSource(source);
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: UiText(failureMessage('刪除書源', error))));
+      AppNotice.of(context).show(failureMessage('刪除書源', error));
     }
   }
 

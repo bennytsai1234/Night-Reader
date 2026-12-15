@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
@@ -91,7 +92,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
 
   /// 這一頁跳出、還在畫面上的失敗提示；提示掛在整個 App 共用的那一層，
   /// 離開這一頁時要自己收掉。
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _notice;
+  NoticeHandle? _notice;
 
   /// 播放器不影響階段的提示（例如通話中按播放沒出聲）。
   late final StreamSubscription<String> _notices;
@@ -101,7 +102,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
 
   /// 畫面上那則問要不要跳的提示，與彈出時按過的次數；按了播放、暫停、
   /// 拖動或換集就收起。
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _suggestionNotice;
+  NoticeHandle? _suggestionNotice;
   int? _suggestionInteractions;
 
   @override
@@ -122,15 +123,14 @@ class _AudiobookPageState extends State<AudiobookPage> {
     if (!mounted) return;
     _hideProgressSuggestion();
     _suggestionInteractions = _player.interactions;
-    _showNotice(
+    _suggestionNotice = AppNotice.of(context).syncHint(
       suggestion.message,
-      action: SnackBarAction(
+      action: (
         label: context.ui('跳過去'),
         onPressed: () => unawaited(suggestion.jump()),
       ),
-      duration: const Duration(seconds: 6),
+      resume: false,
     );
-    _suggestionNotice = _notice;
   }
 
   void _hideProgressSuggestion() {
@@ -162,7 +162,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
       error,
       action: remedy == null
           ? null
-          : SnackBarAction(
+          : (
               label: context.ui(remedy.label),
               onPressed: () {
                 if (mounted) unawaited(_runRemedy(context, remedy));
@@ -171,32 +171,8 @@ class _AudiobookPageState extends State<AudiobookPage> {
     );
   }
 
-  /// 跳一則提示；新的蓋掉還在畫面上的那一則。
-  void _showNotice(
-    String message, {
-    SnackBarAction? action,
-    Duration duration = const Duration(seconds: 4),
-  }) {
-    if (!mounted) return;
-    final messenger = ScaffoldMessenger.of(context)..hideCurrentSnackBar();
-    final notice = messenger.showSnackBar(
-      SnackBar(
-        content: UiText(message),
-        persist: false,
-        duration: duration,
-        action: action,
-      ),
-    );
-    _notice = notice;
-    unawaited(
-      notice.closed.then<void>((_) {
-        if (identical(_notice, notice)) _notice = null;
-        if (identical(_suggestionNotice, notice)) {
-          _suggestionNotice = null;
-          _suggestionInteractions = null;
-        }
-      }),
-    );
+  void _showNotice(String message, {NoticeAction? action}) {
+    if (mounted) _notice = AppNotice.of(context).show(message, action: action);
   }
 
   /// 這本書某一集播不出來的原因；整本打不開由狀態畫面顯示，不算在這裡。
@@ -370,9 +346,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
         if (url == null) return;
         await Clipboard.setData(ClipboardData(text: url));
         if (!context.mounted) return;
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(const SnackBar(content: UiText('已複製音訊網址')));
+        AppNotice.of(context).show('已複製音訊網址');
       case _MoreAction.editSource:
         if (source == null) return;
         await Navigator.of(context).push<bool>(
@@ -543,13 +517,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
                     ),
                     // 付費章節不放，只提示（ADR 0057）。
                     onTap: chapter.isLocked
-                        ? () => ScaffoldMessenger.of(context)
-                            ..hideCurrentSnackBar()
-                            ..showSnackBar(
-                              const SnackBar(
-                                content: UiText(lockedChapterNotice),
-                              ),
-                            )
+                        ? () => AppNotice.of(context).show(lockedChapterNotice)
                         : () => unawaited(_player.playChapter(i)),
                   ),
           );

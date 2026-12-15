@@ -1,13 +1,13 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/features/reader/features/tts/tts_settings_notice.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/core/playback/tts_service.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 class TtsSettingsPage extends StatefulWidget {
   const TtsSettingsPage({super.key});
@@ -76,7 +76,7 @@ class _TtsSettingsPageState extends State<TtsSettingsPage> {
                       fractionDigits: 1,
                       unit: '倍',
                       onChanged: (value) =>
-                          _reportSaveFailure(context, tts.setRate(value)),
+                          reportTtsSaveFailure(context, tts.setRate(value)),
                     ),
                   ),
                   _stepper(
@@ -88,7 +88,7 @@ class _TtsSettingsPageState extends State<TtsSettingsPage> {
                       step: TTSService.pitchStep,
                       fractionDigits: 1,
                       onChanged: (value) =>
-                          _reportSaveFailure(context, tts.setPitch(value)),
+                          reportTtsSaveFailure(context, tts.setPitch(value)),
                     ),
                   ),
                 ],
@@ -108,10 +108,10 @@ class _TtsSettingsPageState extends State<TtsSettingsPage> {
                       if (value == null) return;
                       try {
                         await tts.setEngine(value.isEmpty ? null : value);
-                      } catch (_) {
+                      } catch (error, stack) {
                         if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: UiText('語音引擎切換失敗，已維持原設定')),
+                        AppNotice.of(context).show(
+                          '${failureMessage('切換語音引擎', error, stack)}，已維持原設定',
                         );
                       }
                     },
@@ -134,12 +134,10 @@ class _TtsSettingsPageState extends State<TtsSettingsPage> {
                               await tts.setVoiceByKey(
                                 value.isEmpty ? null : value,
                               );
-                            } catch (_) {
+                            } catch (error, stack) {
                               if (!context.mounted) return;
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                  content: UiText('音色無法套用，請改選其他音色'),
-                                ),
+                              AppNotice.of(context).show(
+                                '${failureMessage('套用音色', error, stack)}，請改選其他音色',
                               );
                             }
                           },
@@ -225,15 +223,4 @@ class _ChoicePage extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 參數保存失敗時 TTSService 已把數值還原；這裡只負責告知使用者。
-void _reportSaveFailure(BuildContext context, Future<void> save) {
-  unawaited(
-    save.catchError((Object _) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(const SnackBar(content: UiText('朗讀設定儲存失敗，已恢復原本的值')));
-    }),
-  );
 }

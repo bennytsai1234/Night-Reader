@@ -718,6 +718,29 @@ void main() {
     },
   );
 
+  test('重新取得本章失敗時把原因與章號交給原提示，不重複通知', () async {
+    var refresh = false;
+    final runtime = makeRuntime(
+      [chapter(0)],
+      contentLoader: (_, chapter) async {
+        if (refresh) throw const ReaderContentUnavailableException('請登入');
+        return chapter.content;
+      },
+    );
+    addTearDown(runtime.dispose);
+    runtime.registerViewportRestore(Object(), (_) async => true);
+    await runtime.openBook();
+    refresh = true;
+    final reports = <(String, int)>[];
+    final succeeded = await runtime.reloadContentPreservingLocation(
+      onUnavailable: (error, index) => reports.add((error.message, index)),
+    );
+    expect(succeeded, isFalse);
+    expect(reports, [('請登入', 0)]);
+    expect(runtime.takeUserNotice(), isNull);
+    expect(runtime.state.hasStableWorld, isTrue);
+  });
+
   test(
     'unknown content failure is exposed without replacing the stable world',
     () async {

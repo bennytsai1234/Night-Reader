@@ -1,11 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
-import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/sync/local_book_sync.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
-import 'package:night_reader/core/sync/sync_store.dart';
 import 'package:night_reader/features/settings/sync_status_text.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 「同步本地書」（ADR 0039）：先比對出要做的事（比對時開一個進度框），
 /// 顯示要上傳、下載幾本、各多少 MB、要移出與刪掉幾本，使用者確定才開始。
@@ -13,10 +12,8 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 /// 一次一本，可以取消，取消在兩本之間停，傳好的留著。做完用一行提示說結果；
 /// 有沒做成的，列出哪本、為什麼，下次按的時候重做。
 Future<void> runLocalBookSync(BuildContext context, SyncService sync) async {
-  final messenger = ScaffoldMessenger.of(context);
-  void tell(String text) => messenger
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: UiText(text)));
+  final notices = AppNotice.of(context);
+  void tell(String text) => notices.show(text);
 
   // 比對要補算舊書的指紋、讀雲端的小紀錄，通常一下子；取消就不等它。
   final prepared = _prepare(sync);
@@ -42,7 +39,7 @@ Future<void> runLocalBookSync(BuildContext context, SyncService sync) async {
   comparing.close();
   await comparing.closed;
   if (gaveUp || !context.mounted) return;
-  if (error != null) return tell('同步本地書失敗：$error');
+  if (error != null) return tell(error);
   if (session == null || plan == null) return;
   if (plan.isEmpty) return tell('本地書都同步好了');
 
@@ -108,7 +105,7 @@ Future<void> runLocalBookSync(BuildContext context, SyncService sync) async {
       '',
       '下次按「同步本地書」會再試。',
     ].join('\n'),
-    actions: const [AppAlertAction(label: '知道了', value: null)],
+    actions: const [AppAlertAction(label: '關閉', value: null)],
   );
 }
 
@@ -119,15 +116,13 @@ _prepare(SyncService sync) async {
     if (session == null) return (session: null, plan: null, error: null);
     return (session: session, plan: await session.plan(), error: null);
   } catch (error, stackTrace) {
-    AppLog.e('比對本地書失敗', error: error, stackTrace: stackTrace);
+    final message = failureMessage('同步本地書', error, stackTrace);
     return (
       session: null,
       plan: null,
-      error: switch (error) {
-        SyncStoreException(:final message) => message,
-        FormatException() => '同步空間裡的紀錄不是夜讀寫的，沒有動它',
-        _ => '比對失敗',
-      },
+      error: error is FormatException
+          ? '$message。同步空間裡的紀錄不是夜讀寫的，沒有動它'
+          : message,
     );
   }
 }
