@@ -55,8 +55,7 @@ Future<void> _show(WidgetTester tester, Finder target) async {
   if (target.evaluate().isEmpty) {
     await tester.scrollUntilVisible(target, 100, scrollable: _list);
   }
-  await tester.ensureVisible(target.first);
-  await tester.pump();
+  await showSurveyTarget(tester, target.first);
 }
 
 /// 點選單、動作表、確認框裡的一項。浮在最上層，取最後一個。

@@ -435,7 +435,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   };
 
   /// 頂端分段切換目錄、書籤與標註，右側寫這一頁有幾章、幾個書籤或標註；
-  /// 標註頁另有「匯出」。
+  /// 書籤與標註有內容時另有「匯出」。
   Widget _buildTabs(ThemeData theme) {
     // 這一列 40 高，分段（36）和右側的鈕上下各補到 44 的點擊範圍，內距接得住。
     // 右側的圖示鈕貼著列尾：列尾外面那 2 也算點到它（[_iconAction]）。
@@ -461,19 +461,23 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
           ),
           // 右側在分段之後剩下的寬度裡靠右；字放不下時拖著看（過長文字）。
           Expanded(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: switch (_tab) {
-                _DrawerTab.chapters => _buildChapterActions(theme),
-                _DrawerTab.bookmarks => _buildMarksActions<Bookmark>(
-                  theme,
-                  valueListenable: widget.bookmarks!,
-                ),
-                _DrawerTab.highlights => _buildMarksActions<Highlight>(
-                  theme,
-                  valueListenable: widget.highlights!,
-                ),
-              },
+            // 書籤和標註都空白時沒有匯出鈕，保留搜尋鈕的高度，分段才不會跳。
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: _actionSize),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: switch (_tab) {
+                  _DrawerTab.chapters => _buildChapterActions(theme),
+                  _DrawerTab.bookmarks => _buildMarksActions<Bookmark>(
+                    theme,
+                    valueListenable: widget.bookmarks!,
+                  ),
+                  _DrawerTab.highlights => _buildMarksActions<Highlight>(
+                    theme,
+                    valueListenable: widget.highlights!,
+                  ),
+                },
+              ),
             ),
           ),
         ],
@@ -481,9 +485,9 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     );
   }
 
-  /// 右上圖示鈕（緊湊的 [IconButton]）的點擊範圍是 40 見方：左右各補這麼多
-  /// 到 44。
-  static const double _iconSlop = (AppGlass.buttonSize - 40) / 2;
+  /// 緊湊的 [IconButton] 佔 40 見方。點擊範圍左右各補一半差額到 44。
+  static const double _actionSize = 40;
+  static const double _iconSlop = (AppGlass.buttonSize - _actionSize) / 2;
 
   /// 右上的圖示鈕：看得到的大小與位置不變，左右各補到 44 的點擊範圍。右邊
   /// 那一截在這一排外面，由整列接（[_buildTabs]）；左邊緊貼著字時由這裡接，

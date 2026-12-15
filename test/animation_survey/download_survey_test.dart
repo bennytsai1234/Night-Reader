@@ -102,8 +102,7 @@ void main() {
           label: '點「背景下載佇列」，進佇列',
           action: () async {
             final row = find.text('背景下載佇列');
-            await tester.ensureVisible(row);
-            await tester.pump();
+            await showSurveyTarget(tester, row);
             await tester.tap(row);
           },
         );
