@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/download/book_update_service.dart';
@@ -476,7 +477,7 @@ class BookshelfListCard extends StatelessWidget {
       child: TransitionSource(
         radius: AppGrouped.radius,
         // 選取的淡主色底與勾選圓圈的填色同時、同速漸變。淡的是底色那一層的
-        // 透明度，卡片內容與 InkWell 的顏料留在另一層：一幀只換圖層透明度，
+        // 透明度，卡片內容與按壓高亮留在另一層：一幀只換圖層透明度，
         // 不重建、不重畫整張卡（ADR 0037 策略二）。換深淺或風格時底色直接
         // 換成新配色，不另外慢慢過渡。
         child: ClipRRect(
@@ -496,7 +497,7 @@ class BookshelfListCard extends StatelessWidget {
               ),
               Material(
                 type: MaterialType.transparency,
-                child: InkWell(
+                child: PressInk(
                   onTap: onTap,
                   onLongPress: onLongPress == null
                       ? null

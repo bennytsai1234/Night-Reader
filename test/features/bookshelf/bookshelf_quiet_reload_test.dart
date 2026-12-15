@@ -15,6 +15,7 @@ import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:provider/provider.dart';
 
 import '../../support/app_harness.dart';
+import '../../support/haptics.dart';
 
 void main() {
   testWidgets('reloading the shelf rebuilds only the cards whose book looks '
@@ -218,6 +219,7 @@ void main() {
     await settle(tester, const Duration(milliseconds: 600));
     expect(find.byType(ReorderableListView), findsOneWidget);
 
+    final vibrations = recordHaptics(tester);
     // 放開沒動：開選單，順序不變。
     final before = provider.shownBooks.map((book) => book.bookUrl).toList();
     final card = find.text(provider.shownBooks.first.name).last;
@@ -227,6 +229,8 @@ void main() {
     await settle(tester, const Duration(milliseconds: 600));
     expect(find.text('書籍詳情'), findsOneWidget, reason: '長按放開沒動，開選單');
     expect(provider.shownBooks.map((book) => book.bookUrl), before);
+    expect(vibrations, ['HapticFeedbackType.mediumImpact']);
+    vibrations.clear();
     await tester.tapAt(const Offset(2, 2));
     await settle(tester, const Duration(milliseconds: 600));
     expect(find.text('書籍詳情'), findsNothing);
@@ -239,6 +243,10 @@ void main() {
     await drag.up();
     await settle(tester, const Duration(milliseconds: 600));
     expect(find.text('書籍詳情'), findsNothing, reason: '拖動過就不開選單');
+    expect(vibrations, [
+      'HapticFeedbackType.mediumImpact',
+      'HapticFeedbackType.lightImpact',
+    ]);
     expect(
       provider.shownBooks.map((book) => book.bookUrl).toList(),
       isNot(before),

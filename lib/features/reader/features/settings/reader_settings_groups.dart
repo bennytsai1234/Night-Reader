@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/fonts/app_font.dart';
@@ -1172,7 +1173,7 @@ class _ClickActionGrid extends StatelessWidget implements GroupedSkeletonItem {
                   )
                 : BorderSide.none,
           ),
-          child: InkWell(
+          child: PressInk(
             customBorder: const RoundedRectangleBorder(
               borderRadius: AppRadius.cardMd,
             ),

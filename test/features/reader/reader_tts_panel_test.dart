@@ -125,7 +125,7 @@ void main() {
     await tester.ensureVisible(find.bySemanticsLabel('灰'));
     await tester.pump();
 
-    for (final label in ['琥珀', '藍', '綠', '粉']) {
+    for (final label in ['琥珀', '藍', '綠', '粉', '灰']) {
       final cell = find.bySemanticsLabel(label);
       final rect = tester.getRect(cell);
       expect(rect.width, 30, reason: label);
@@ -133,13 +133,15 @@ void main() {
       expect(r.left, closeTo(7, 0.5), reason: label);
       expect(r.right, closeTo(7, 0.5), reason: label);
     }
-    // 最右邊那格的右側在卡片的內距裡，只補得到左邊。
-    final last = find.bySemanticsLabel('灰');
-    expect(reach(tester, tester.getRect(last), last).left, closeTo(7, 0.5));
 
     final blue = tester.getRect(find.bySemanticsLabel('藍'));
     await tester.tapAt(blue.centerLeft - const Offset(6, 0));
     await tester.pump();
     expect(settings.highlightColor, ReaderHighlightColor.blue);
+
+    final gray = tester.getRect(find.bySemanticsLabel('灰'));
+    await tester.tapAt(gray.centerRight + const Offset(6.9, 0));
+    await tester.pump();
+    expect(settings.highlightColor, ReaderHighlightColor.gray);
   });
 }

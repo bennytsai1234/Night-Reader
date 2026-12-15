@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/rendering.dart'
     show BoxHitTestResult, PipelineOwner, RenderProxyBox, RenderSliver;
@@ -669,36 +670,46 @@ class _SearchViewState extends State<SearchView> {
         AppGrouped.margin,
         AppSpacing.sm,
         AppGrouped.margin,
-        0,
+        2,
       ),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.1),
-          borderRadius: AppGrouped.cardRadius,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppGrouped.rowPadding,
-            vertical: AppSpacing.xs,
+      // 提示底色原高 36，上方留白 6，底下只補缺少的 2。
+      child: HitSlop(
+        inflate: const EdgeInsets.only(top: AppSpacing.sm, bottom: 2),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.1),
+            borderRadius: AppGrouped.cardRadius,
           ),
-          child: Row(
-            children: [
-              Icon(icon, size: 16, color: color),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: UiText(
-                  text,
-                  style: AppTextStyles.labelSm.copyWith(
-                    height: 1.3,
-                    color: color,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppGrouped.rowPadding,
+              vertical: AppSpacing.xs,
+            ),
+            child: HitSlop.toMinSize(
+              const Size(0, AppGlass.buttonSize),
+              child: Row(
+                children: [
+                  Icon(icon, size: 16, color: color),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: UiText(
+                      text,
+                      style: AppTextStyles.labelSm.copyWith(
+                        height: 1.3,
+                        color: color,
+                      ),
+                    ),
                   ),
-                ),
+                  for (final action in actions) ...[
+                    const SizedBox(width: AppSpacing.md),
+                    HitSlop.toMinSize(
+                      const Size.square(AppGlass.buttonSize),
+                      child: action,
+                    ),
+                  ],
+                ],
               ),
-              for (final action in actions) ...[
-                const SizedBox(width: AppSpacing.md),
-                action,
-              ],
-            ],
+            ),
           ),
         ),
       ),
@@ -734,10 +745,9 @@ class _SearchViewState extends State<SearchView> {
       AppGrouped.margin,
       AppSpacing.xs,
     ),
-    child: ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: GlassCapsule.height),
-      // 搜尋結束時進度字樣與工具列在同一格交叉淡換；工具列的膠囊都是
-      // blur: false，可以跟著淡。
+    // 進度與結果共用上下的留白。從留白起手橫滑也交給膠囊的捲動列。
+    child: HitSlop(
+      inflate: const EdgeInsets.only(top: AppSpacing.sm, bottom: AppSpacing.xs),
       child: _FadeSwap(
         alignment: AlignmentDirectional.centerStart,
         child: p.stage.unfinished
@@ -795,28 +805,32 @@ class _SearchViewState extends State<SearchView> {
     };
     return Padding(
       padding: const EdgeInsets.only(left: AppGrouped.rowPadding),
-      child: Row(
-        children: [
-          Expanded(
-            child: DragOverflowText(
-              child: UiText(
-                text,
-                style: AppTextStyles.labelXs.copyWith(
-                  height: 1.3,
-                  color: AppChrome.of(context).sectionText,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: GlassCapsule.height),
+        child: Row(
+          children: [
+            Expanded(
+              child: DragOverflowText(
+                child: UiText(
+                  text,
+                  style: AppTextStyles.labelXs.copyWith(
+                    height: 1.3,
+                    color: AppChrome.of(context).sectionText,
+                  ),
+                  maxLines: 1,
                 ),
-                maxLines: 1,
               ),
             ),
-          ),
-          if (action != null) ...[
-            const SizedBox(width: AppSpacing.md),
-            Padding(
-              padding: const EdgeInsets.only(right: AppGrouped.rowPadding),
-              child: action,
-            ),
+            if (action != null) ...[
+              const SizedBox(width: AppSpacing.md),
+              HitSlop.toMinSize(
+                const Size.square(AppGlass.buttonSize),
+                child: action,
+              ),
+              const SizedBox(width: AppGrouped.rowPadding),
+            ],
           ],
-        ],
+        ),
       ),
     );
   }

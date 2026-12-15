@@ -17,6 +17,7 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -243,7 +244,7 @@ void main() {
     final listScrollable = find
         .descendant(of: list, matching: find.byType(Scrollable))
         .first;
-    final source = find.widgetWithText(InkWell, '書源10');
+    final source = find.widgetWithText(PressInk, '書源10');
     await tester.scrollUntilVisible(source, 140, scrollable: listScrollable);
     final headerBottom = tester.getBottomLeft(find.byType(GlassNavHeader)).dy;
     expect(source, findsOneWidget);
@@ -1395,10 +1396,10 @@ void main() {
       await tester.pumpAndSettle();
       bool row(String label) =>
           tester
-              .widget<InkWell>(
+              .widget<PressInk>(
                 find.ancestor(
                   of: find.textContaining(label),
-                  matching: find.byType(InkWell),
+                  matching: find.byType(PressInk),
                 ),
               )
               .onTap !=
@@ -1710,10 +1711,10 @@ void main() {
 
     bool enabled(WidgetTester tester, String label) =>
         tester
-            .widget<InkWell>(
+            .widget<PressInk>(
               find.ancestor(
                 of: find.text(label),
-                matching: find.byType(InkWell),
+                matching: find.byType(PressInk),
               ),
             )
             .onTap !=

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 import '../../theme/app_chrome.dart';
@@ -106,8 +107,10 @@ Future<T?> showContextPreviewMenu<T>({
   required Widget preview,
   required List<GlassMenuEntry<T>> entries,
   BorderRadius previewRadius = AppRadius.cardLg,
+  // 自訂排序時長按放開會接著開選單，拿起那一刻已經震過。
+  bool alreadyLifted = false,
 }) {
-  AppHaptics.lift();
+  if (!alreadyLifted) AppHaptics.lift();
   final origin = PopupOrigin.of(context);
   return Navigator.of(origin.context, rootNavigator: true).push<T>(
     _GlassMenuRoute<T>(
@@ -531,7 +534,7 @@ class _GlassMenuOverlay<T> extends StatelessWidget {
               enabled: entry.enabled,
               checked: entry.checked,
               inMutuallyExclusiveGroup: entry.checked != null && !entry.toggle,
-              child: InkWell(
+              child: PressInk(
                 onTap: entry.enabled
                     ? () => Navigator.of(context).pop(entry.value)
                     : null,
