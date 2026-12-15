@@ -587,6 +587,7 @@ class _LaunchSkeletonState extends State<LaunchSkeleton> {
                           motion.skeleton.value,
                           _u,
                           sweep: motion.sweep,
+                          incoming: SkeletonRevealSide.skeleton,
                         );
                         final base = Skeleton.colorOf(context);
                         return Skeleton(

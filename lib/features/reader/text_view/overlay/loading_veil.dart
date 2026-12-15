@@ -536,7 +536,11 @@ class _LoadingVeilPainter extends CustomPainter {
     double layerAt(double u) {
       if (growing) {
         return coverStrength *
-            SkeletonReveal.incomingOpacityAt(skeleton.value, u);
+            SkeletonReveal.incomingOpacityAt(
+              skeleton.value,
+              u,
+              incoming: SkeletonRevealSide.skeleton,
+            );
       }
       if (sweeping) {
         return strength * (1 - SkeletonReveal.incomingOpacityAt(1 - cover, u));
@@ -556,7 +560,11 @@ class _LoadingVeilPainter extends CustomPainter {
     final breathSweeps = breathing && look.breath.lag > 0;
     final points = <double>{0, 1};
     if (growing) {
-      points.addAll(SkeletonReveal.sweepStops(skeleton.value).map((s) => s.$1));
+      final growth = SkeletonReveal.sweepStops(
+        skeleton.value,
+        incoming: SkeletonRevealSide.skeleton,
+      );
+      points.addAll(growth.map((s) => s.$1));
     }
     if (sweeping) points.addAll(stops.map((s) => s.$1));
     if (breathSweeps) {

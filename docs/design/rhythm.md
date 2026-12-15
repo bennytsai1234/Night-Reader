@@ -20,6 +20,8 @@
 | 名字 | 數值 | 用在 |
 |---|---|---|
 | `skeletonReveal` | 600ms，由左而右、每個位置套 `fadeCurve` | 骨架長出與骨架換場：開 App 的定格換場、閱讀器掀紙、一般頁面骨架換成內容 |
+| `skeletonContentLag` | 總長的 30%（180ms） | 骨架換成內容時右緣比左緣晚多久開始，每個位置淡換 420ms |
+| `skeletonGrowthLag` | 總長的 50%（300ms） | 骨架長出時右緣比左緣晚多久開始，每個位置長 300ms |
 | `skeletonPulse` | 800ms | 骨架呼吸由深到淺一次；一般頁面與閱讀器紙上的骨架 |
 | `skeletonBreathCycle` | 1600ms（= `skeletonPulse` × 2） | 上述骨架呼吸一輪 |
 | `launchBreath` | 300ms | 開 App 的骨架呼吸由深到淺一次，和長出對稱（每個位置 0.3 秒長好、右邊晚 0.3 秒） |

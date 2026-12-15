@@ -255,6 +255,11 @@ class AppMotion {
   /// 開 App 的定格換場、閱讀器掀紙、一般頁面骨架換成內容都用這一格。
   static const Duration skeletonReveal = Duration(milliseconds: 600);
 
+  /// 右緣比左緣晚開始的時間，佔 [skeletonReveal] 的比例。
+  /// 換成內容時每處淡換 420ms，長出骨架時每處長 300ms。
+  static const double skeletonContentLag = 0.3;
+  static const double skeletonGrowthLag = 0.5;
+
   /// 骨架載入的呼吸脈動：一次由深到淺（往返一輪 [skeletonBreathCycle]）。比
   /// [fade] 慢六倍以上，讀起來是安靜的等待，不像閃爍。
   static const Duration skeletonPulse = Duration(milliseconds: 800);
