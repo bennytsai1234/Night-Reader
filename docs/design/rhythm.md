@@ -1,6 +1,6 @@
 # 動畫節奏
 
-全 App 動畫的快慢、曲線、預留停頓，與動畫中不回收記憶體的兩個時間，都集中在 `lib/shared/theme/app_tokens.dart` 的 `AppMotion`，這份文件說明那張表。數字以表為準；畫面只引用表上的名字，不自己寫（守門測試 `test/shared/theme/app_motion_guard_test.dart` 擋）。節奏由使用者挑定，為什麼這樣定在 ADR 0095。動畫的外觀（誰動、誰淡）在 `motion.md`，載入與骨架的外觀在 `loading.md`，流暢策略在 ADR 0037。
+全 App 動畫的快慢、曲線、預留停頓，與延後回收記憶體的靜止時間，都集中在 `lib/shared/theme/app_tokens.dart` 的 `AppMotion`，這份文件說明那張表。數字以表為準；畫面只引用表上的名字，不自己寫（守門測試 `test/shared/theme/app_motion_guard_test.dart` 擋）。節奏由使用者挑定，為什麼這樣定在 ADR 0095。動畫的外觀（誰動、誰淡）在 `motion.md`，載入與骨架的外觀在 `loading.md`，流暢策略在 ADR 0037。
 
 ## 怎麼改
 
@@ -49,9 +49,8 @@
 | 名字 | 數值 | 用在 |
 |---|---|---|
 | `latencySettle` | 500ms | 畫面靜止多久才放開，放開後 Dart 補做延後的回收 |
-| `latencyMaxHold` | 5 秒 | 連續最多開多久：一直在動的畫面（網路慢時的骨架呼吸、漫畫自動捲動）開滿就放開，畫面靜止滿 `latencySettle` 才再開 |
 
-- 長短關係：`latencyMaxHold` 比 `latencySettle` 長。
+長拖、滑行和循環動畫都等停穩才放開。切到背景或系統通知記憶體不足時立即放開，記憶體不足時等畫面靜止過才再開。
 
 ## 換場
 
@@ -120,4 +119,4 @@
 | 漫畫放大時左右甩動 400ms、縮放 200ms | 照 Mihon，跟著手指速度，曲線 `Curves.decelerate` | `features/comic_reader/comic_strip_view.dart` |
 | 拖曳溢出文字放開後甩動 300ms | 同上 | `shared/widgets/text/drag_overflow_text.dart` |
 
-漫畫自動捲動與選字拖到邊緣的自動捲動沒有固定時長，每幀依經過時間走；動畫中不回收記憶體的開關最多開 `latencyMaxHold`（見「動畫中不回收記憶體」）。
+漫畫自動捲動與選字拖到邊緣的自動捲動沒有固定時長，每幀依經過時間走，停穩後才放開延後回收的要求。

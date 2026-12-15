@@ -16,10 +16,8 @@ void main() {
   });
 
   group('動畫中不回收記憶體', () {
-    test('畫面靜止 500ms 才放開、連續最多開 5 秒', () {
+    test('畫面靜止 500ms 才放開', () {
       expect(AppMotion.latencySettle, ms(500));
-      expect(AppMotion.latencyMaxHold, const Duration(seconds: 5));
-      expect(AppMotion.latencyMaxHold, greaterThan(AppMotion.latencySettle));
     });
   });
 
