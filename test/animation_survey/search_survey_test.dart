@@ -218,7 +218,7 @@ void main() {
           area: _area,
           key: 'search15',
           label: '範圍：改回「全部書源」並關閉',
-          action: () => tester.tap(inSheetHeader('全部書源')),
+          action: () => tester.tap(find.text('全部書源').hitTestable()),
         );
         await surveyStep(
           tester,

@@ -28,8 +28,7 @@ Future<void> _tapInList(WidgetTester tester, String text) async {
           .first,
     );
   }
-  await tester.ensureVisible(row.first);
-  await tester.pump();
+  await showSurveyTarget(tester, row.first);
   await tester.tap(row.first);
 }
 
@@ -42,8 +41,7 @@ Future<void> _tapStyle(
   final list = find.byType(GroupedListView).last;
   final cells = find.descendant(of: list, matching: find.text(name));
   final cell = dark ? cells.last : cells.first;
-  await tester.ensureVisible(cell);
-  await tester.pump();
+  await showSurveyTarget(tester, cell);
   await tester.tap(cell);
 }
 

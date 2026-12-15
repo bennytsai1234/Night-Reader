@@ -154,12 +154,12 @@ Future<void> _steps(WidgetTester tester) async {
     until: () => surveyQuiet() && !_singleCheckBusy(),
   );
 
-  // 多選（從長按選單進入，夜雨聽書已選）：點星河彼岸、刪除開確認框再取消、
+  // 多選（從長按選單進入，夜雨聽書已選）：點星河彼岸、移出書架開確認框再取消、
   // 全選、全不選、各點一本、工具列檢查更新（批次結束時自動退出多選）。
   await step('長按書籍：開選單', openBookMenu);
   await step('書籍選單：選取', () => _text(tester, '選取'));
   await step('多選：點星河彼岸', () => _tapBook(tester, '星河彼岸'));
-  await step('工具列：刪除，開確認框', () => _text(tester, '刪除'));
+  await step('工具列：移出書架，開確認框', () => _text(tester, '移出書架'));
   await step('確認框：取消', () => _text(tester, '取消'));
   await step('多選：全選', () => _text(tester, '全選'));
   await step('多選：全不選', () => _text(tester, '全不選'));

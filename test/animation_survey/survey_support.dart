@@ -444,6 +444,12 @@ Future<void> surveyLaunchStep(
   },
 );
 
+/// 把即將點到的列捲離浮動頁首，等位置更新完再按。
+Future<void> showSurveyTarget(WidgetTester tester, Finder target) async {
+  await Scrollable.ensureVisible(tester.element(target), alignment: 0.5);
+  await tester.pump();
+}
+
 /// 拖動手勢：從 [from] 開始，在 [frames] 格內等速移動 [delta] 後放開，一格
 /// 送一步，交給 [surveyStep] 的 `onFrame`。動作本身（`action`）傳空函式，
 /// `minFrames` 給 `frames + 2`，不然手勢還沒開始畫面就被當成停了。
