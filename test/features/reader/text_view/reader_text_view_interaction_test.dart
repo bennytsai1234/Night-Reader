@@ -1,14 +1,9 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/core/database/dao/book_dao.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
-import 'package:night_reader/core/database/dao/chapter_dao.dart';
-import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
@@ -24,273 +19,25 @@ import 'package:night_reader/features/reader/text_view/overlay/reader_text_selec
 import 'package:night_reader/features/reader/text_view/overlay/selection_service.dart';
 import 'package:night_reader/features/reader/text_view/overlay/tts_highlight_overlay.dart';
 import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
+import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
-import 'package:night_reader/features/reader/layout/reader_style_preferences.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
-import 'package:night_reader/features/reader/session/reader_progress_controller.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
-import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 正文排好到紙掀完：骨架長完後停著等正文（[LoadingVeilController
-/// .AppMotion.readerVeilRest]），超過才開始呼吸、收住時呼完這一口（從最深起步的
-/// 第一口最多一輪半），紙底下建好、畫出正文後停 [AppMotion.stillGap]，
-/// 再照骨架換場的預設時長掀紙。
-final Duration _revealTime =
-    AppMotion.readerVeilRest +
-    AppMotion.skeletonBreathCycle * 1.5 +
-    AppMotion.skeletonReveal +
-    AppMotion.stillGap;
+import '../../../support/reader_interaction.dart';
 
-/// 正文排好後一幀一幀推進到紙開始掀（或已經沒有紙）：呼吸收住，正文在紙
-/// 底下建好、畫出，再停 [AppMotion.stillGap]。
 /// 同一章的選取在章內的範圍。
 extension on ReaderTextSelection {
   ChapterTextRange get range => ChapterTextRange(start.offset, end.offset);
 }
 
-Future<void> _pumpUntilRevealing(WidgetTester tester) async {
-  for (var frame = 0; frame < 200; frame++) {
-    final veil = find.byType(LoadingVeil);
-    if (veil.evaluate().isEmpty ||
-        tester.widget<LoadingVeil>(veil).controller.isRevealing) {
-      // 開始掀的那一幀排了重建，紙上那層下一幀才不攔觸控。
-      await tester.pump(const Duration(milliseconds: 16));
-      return;
-    }
-    await tester.pump(const Duration(milliseconds: 16));
-  }
-}
-
-/// 正文排好後推進到紙掀完。
-Future<void> _pumpReveal(WidgetTester tester) async {
-  await _pumpUntilRevealing(tester);
-  await tester.pump(AppMotion.skeletonReveal);
-  await tester.pump(const Duration(milliseconds: 16));
-}
-
-/// 最後一次寫進資料庫的閱讀進度（章、字）。
-({int chapter, int pos})? _savedProgress;
-
-class _FakeBookDao extends Fake implements BookDao {
-  @override
-  Future<int?> updateProgress(
-    String bookUrl,
-    int chapterIndex,
-    String chapterTitle,
-    int pos, {
-    double visualOffsetPx = 0.0,
-    String? readerAnchorJson,
-  }) async {
-    _savedProgress = (chapter: chapterIndex, pos: pos);
-    return null;
-  }
-}
-
-class _FakeChapterDao extends Fake implements ChapterDao {
-  @override
-  Future<int?> indexOfUrl(String bookUrl, String url) async => null;
-
-  @override
-  Future<List<BookChapter>> getByBook(String bookUrl) async => const [];
-
-  @override
-  Future<T> transaction<T>(
-    Future<T> Function() action, {
-    bool requireNew = false,
-  }) => action();
-}
-
-class _FakeSourceDao extends Fake implements BookSourceDao {}
-
-/// 釋放 [runtime]；已經釋放過就不再釋放。
-void _disposeRuntime(ReaderRuntime runtime) {
-  if (!runtime.disposed) runtime.dispose();
-}
-
-/// 跟閱讀頁一樣由畫面擁有 runtime：樹拆掉時釋放，排著的進度在測試框架
-/// 檢查有沒有剩下的計時器之前寫完。測試中途失敗時框架不拆樹，另外在
-/// teardown 補釋放一次。
-class _RuntimeOwner extends StatefulWidget {
-  const _RuntimeOwner({required this.runtime, required this.child});
-
-  final ReaderRuntime runtime;
-  final Widget child;
-
-  @override
-  State<_RuntimeOwner> createState() => _RuntimeOwnerState();
-}
-
-class _RuntimeOwnerState extends State<_RuntimeOwner> {
-  @override
-  void dispose() {
-    _disposeRuntime(widget.runtime);
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
-}
-
-const Size _viewport = Size(400, 600);
-
-const ReaderStylePreferences _style = ReaderStylePreferences(
-  fontSize: 18,
-  lineHeight: 1.5,
-  letterSpacing: 0,
-  paragraphSpacing: 0.8,
-  paddingTop: 12,
-  paddingBottom: 12,
-  paddingLeft: 12,
-  paddingRight: 12,
-  textIndent: 2,
-);
-
-BookChapter _chapter(int index, {int paragraphs = 80}) => BookChapter(
-  url: 'chapter_$index',
-  title: '第 $index 章',
-  bookUrl: 'http://interaction.test',
-  index: index,
-  content: List<String>.generate(
-    paragraphs,
-    (paragraph) => '第 $index 章第 $paragraph 段，夜深人靜時翻開書頁，字句在燈下慢慢展開。',
-  ).join('\n'),
-);
-
-ReaderRuntime _makeRuntime({
-  int chapterCount = 3,
-  int paragraphs = 80,
-  ReaderLocation initialLocation = const ReaderLocation(
-    chapterIndex: 0,
-    charOffset: 0,
-  ),
-  ReaderTestContentLoader? contentLoader,
-  Set<int> locked = const <int>{},
-}) {
-  final book = Book(
-    bookUrl: 'http://interaction.test',
-    name: '互動測試書',
-    author: '作者',
-    origin: 'local',
-    originName: '本地',
-  );
-  final bookDao = _FakeBookDao();
-  final repository = ReaderChapterRepository(
-    book: book,
-    initialChapters: List<BookChapter>.generate(
-      chapterCount,
-      (index) =>
-          _chapter(index, paragraphs: paragraphs)
-            ..isVip = locked.contains(index),
-    ),
-    contentLoader:
-        contentLoader ?? (_, chapter) => Future<String?>.value(chapter.content),
-    bookDao: bookDao,
-    chapterDao: _FakeChapterDao(),
-    sourceDao: _FakeSourceDao(),
-  );
-  return ReaderRuntime(
-    book: book,
-    repository: repository,
-    progressController: ReaderProgressController(
-      book: book,
-      repository: repository,
-      bookDao: bookDao,
-    ),
-    initialLayoutSpec: ReaderLayoutSpec.fromViewport(
-      viewportSize: _viewport,
-      style: ReaderLayoutStyle(
-        fontSize: _style.fontSize,
-        lineHeight: _style.lineHeight,
-        letterSpacing: _style.letterSpacing,
-        paragraphSpacing: _style.paragraphSpacing,
-        paddingTop: _style.paddingTop,
-        paddingBottom: _style.paddingBottom,
-        paddingLeft: _style.paddingLeft,
-        paddingRight: _style.paddingRight,
-        textIndent: _style.textIndent,
-      ),
-    ),
-    initialLocation: initialLocation,
-  );
-}
-
 void main() {
-  late ReaderRuntime runtime;
-  late ReaderViewportController viewport;
-  late List<TapUpDetails> taps;
-  GestureTapUpCallback? onTap;
-
-  Future<void> pumpReader(
-    WidgetTester tester, {
-    ReaderRuntime? customRuntime,
-    bool waitForOpen = true,
-    ReaderTtsHighlight? ttsHighlight,
-    ReaderSkeletonPageStore? skeletonPages,
-    ValueNotifier<ProgressSnapshot?>? progress,
-    bool textSelectionEnabled = false,
-    VoidCallback? onSelectionBlocked,
-    ValueListenable<List<ReaderHighlightMark>>? highlights,
-  }) async {
-    tester.view.physicalSize = _viewport;
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final owned = runtime = customRuntime ?? _makeRuntime();
-    addTearDown(() => _disposeRuntime(owned));
-    viewport = ReaderViewportController();
-    taps = <TapUpDetails>[];
-    onTap = null;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: _RuntimeOwner(
-          runtime: runtime,
-          child: ReaderTextView(
-            runtime: runtime,
-            backgroundColor: Colors.white,
-            textColor: Colors.black,
-            style: _style,
-            viewportController: viewport,
-            ttsHighlight: ttsHighlight,
-            textSelectionEnabled: textSelectionEnabled,
-            onSelectionBlocked: onSelectionBlocked,
-            highlights: highlights,
-            bookUrl: skeletonPages == null ? null : 'http://interaction.test',
-            skeletonPages: skeletonPages,
-            progressListenable: progress,
-            enableDiskCache: false,
-            preprocessor: const TextPreprocessor(useIsolate: false),
-            onContentTapUp: (details) {
-              taps.add(details);
-              onTap?.call(details);
-            },
-          ),
-        ),
-      ),
-    );
-    unawaited(runtime.openBook());
-    if (!waitForOpen) return;
-    for (
-      var frame = 0;
-      frame < 2000 &&
-          !(runtime.state.hasStableWorld &&
-              find.byType(CustomScrollView).evaluate().isNotEmpty);
-      frame++
-    ) {
-      await tester.pump(const Duration(milliseconds: 16));
-    }
-    await tester.pump(const Duration(milliseconds: 16));
-    expect(runtime.state.hasStableWorld, isTrue);
-    expect(find.byType(CustomScrollView), findsOneWidget);
-    // 紙停過預留停頓、開始掀（掀開中的紙不攔觸控）。
-    await _pumpUntilRevealing(tester);
-  }
-
-  ScrollPosition scrollPosition(WidgetTester tester) {
-    return tester
-        .state<ScrollableState>(find.byType(Scrollable).first)
-        .position;
-  }
+  final reader = ReaderInteractionHarness();
+  final pumpReader = reader.pumpReader;
+  final scrollPosition = reader.scrollPosition;
+  final settle = reader.settle;
 
   group('開書骨架照上次那一頁畫', () {
     late ReaderSkeletonPageStore store;
@@ -303,7 +50,7 @@ void main() {
 
     /// 推進到骨架換場播完（同 [settle]，它定義在後面）。
     Future<void> settleReveal(WidgetTester tester) async {
-      final frames = _revealTime.inMilliseconds ~/ 16 + 12;
+      final frames = readerRevealTime.inMilliseconds ~/ 16 + 12;
       for (var frame = 0; frame < frames; frame++) {
         await tester.pump(const Duration(milliseconds: 16));
       }
@@ -318,7 +65,7 @@ void main() {
       return store.read('http://interaction.test')!;
     }
 
-    ReaderRuntime reopenAt(ReaderSkeletonPage page) => _makeRuntime(
+    ReaderRuntime reopenAt(ReaderSkeletonPage page) => makeReaderRuntime(
       initialLocation: ReaderLocation(
         chapterIndex: page.chapterIndex,
         charOffset: page.charOffset,
@@ -331,16 +78,16 @@ void main() {
       expect(page.lines.length, greaterThan(10));
       for (final line in page.lines) {
         expect(line.bottom, greaterThan(0));
-        expect(line.top, lessThan(_viewport.height));
-        expect(line.left, greaterThanOrEqualTo(_style.paddingLeft));
+        expect(line.top, lessThan(readerTestSize.height));
+        expect(line.left, greaterThanOrEqualTo(readerTestStyle.paddingLeft));
       }
       expect(page.progress, isNotNull);
     });
 
-    /// 離開前記下（[ReaderViewportController.rememberPage]），再把紀錄換成只有
+    /// 離開前記下（[ReaderViewportController.prepareForExit]），再把紀錄換成只有
     /// 一行：拆掉時又量了一次，就會被蓋回整頁。
     Future<void> rememberThenShrink(WidgetTester tester) async {
-      viewport.rememberPage!();
+      reader.viewport.prepareForExit!();
       final page = store.read('http://interaction.test')!;
       expect(page.lines.length, greaterThan(1));
       await store.write(
@@ -391,7 +138,10 @@ void main() {
       await pumpReader(tester, skeletonPages: store, progress: progress);
       await settleReveal(tester);
       await rememberThenShrink(tester);
-      tester.view.physicalSize = Size(_viewport.width, _viewport.height + 80);
+      tester.view.physicalSize = Size(
+        readerTestSize.width,
+        readerTestSize.height + 80,
+      );
       await settleReveal(tester);
       await tester.pumpWidget(const SizedBox.shrink());
       expect(
@@ -447,7 +197,7 @@ void main() {
       final page = await leaveMidChapter(tester);
       await pumpReader(
         tester,
-        customRuntime: _makeRuntime(
+        customRuntime: makeReaderRuntime(
           initialLocation: ReaderLocation(
             chapterIndex: page.chapterIndex,
             charOffset: page.charOffset + 40,
@@ -466,22 +216,22 @@ void main() {
         'old layout with the old lines', (tester) async {
       await pumpReader(tester, skeletonPages: store, progress: progress);
       await settleReveal(tester);
-      final oldSpec = runtime.state.layoutSpec;
+      final oldSpec = reader.runtime.state.layoutSpec;
       final larger = ReaderLayoutSpec.fromViewport(
-        viewportSize: _viewport,
+        viewportSize: readerTestSize,
         style: ReaderLayoutStyle(
           fontSize: 26,
-          lineHeight: _style.lineHeight,
-          letterSpacing: _style.letterSpacing,
-          paragraphSpacing: _style.paragraphSpacing,
-          paddingTop: _style.paddingTop,
-          paddingBottom: _style.paddingBottom,
-          paddingLeft: _style.paddingLeft,
-          paddingRight: _style.paddingRight,
-          textIndent: _style.textIndent,
+          lineHeight: readerTestStyle.lineHeight,
+          letterSpacing: readerTestStyle.letterSpacing,
+          paragraphSpacing: readerTestStyle.paragraphSpacing,
+          paddingTop: readerTestStyle.paddingTop,
+          paddingBottom: readerTestStyle.paddingBottom,
+          paddingLeft: readerTestStyle.paddingLeft,
+          paddingRight: readerTestStyle.paddingRight,
+          textIndent: readerTestStyle.textIndent,
         ),
       );
-      unawaited(runtime.applyPresentation(spec: larger));
+      unawaited(reader.runtime.applyPresentation(spec: larger));
       for (
         var frame = 0;
         frame < 200 && find.byType(LoadingVeil).evaluate().isEmpty;
@@ -491,7 +241,7 @@ void main() {
       }
       final veil = tester.widget<LoadingVeil>(find.byType(LoadingVeil));
       expect(veil.controller.isCovered, isFalse, reason: '紙還在淡入');
-      expect(runtime.state.layoutSpec.style.fontSize, 26);
+      expect(reader.runtime.state.layoutSpec.style.fontSize, 26);
 
       await tester.pumpWidget(const SizedBox.shrink());
       final page = store.read('http://interaction.test')!;
@@ -519,26 +269,17 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(position.pixels, stoppedAt);
-    expect(taps, isEmpty);
+    expect(reader.taps, isEmpty);
 
     await tester.tapAt(const Offset(200, 300));
     await tester.pump();
-    expect(taps, hasLength(1), reason: '停住之後的下一次點擊照常生效');
+    expect(reader.taps, hasLength(1), reason: '停住之後的下一次點擊照常生效');
   });
-
-  /// 推進到骨架換場（預設時長）播完再多幾幀。
-  Future<void> settle(WidgetTester tester) async {
-    // 跳章時紙先淡入蓋滿。
-    final frames = (_revealTime + AppMotion.fade).inMilliseconds ~/ 16 + 12;
-    for (var frame = 0; frame < frames; frame++) {
-      await tester.pump(const Duration(milliseconds: 16));
-    }
-  }
 
   Future<double> plainPageDistance(WidgetTester tester) async {
     final position = scrollPosition(tester);
     final before = position.pixels;
-    final turn = viewport.moveToNextPage!();
+    final turn = reader.viewport.moveToNextPage!();
     await settle(tester);
     expect(await turn, isTrue);
     final distance = position.pixels - before;
@@ -554,7 +295,7 @@ void main() {
     final pageDistance = await plainPageDistance(tester);
 
     final start = position.pixels;
-    final turn = viewport.moveToNextPage!();
+    final turn = reader.viewport.moveToNextPage!();
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(milliseconds: 16));
     final beforeTap = position.pixels;
@@ -566,7 +307,7 @@ void main() {
 
     expect(await turn, isTrue);
     expect(position.pixels - start, closeTo(pageDistance, 0.5));
-    expect(taps, hasLength(1), reason: '翻頁動畫不是使用者甩動，點擊照常生效');
+    expect(reader.taps, hasLength(1), reason: '翻頁動畫不是使用者甩動，點擊照常生效');
   });
 
   testWidgets('rapid page taps keep scrolling instead of snapping', (
@@ -578,7 +319,7 @@ void main() {
 
     final start = position.pixels;
     final turns = <Future<bool>>[];
-    onTap = (_) => turns.add(viewport.moveToNextPage!());
+    reader.onTap = (_) => turns.add(reader.viewport.moveToNextPage!());
     final samples = <double>[start];
     Future<void> frame() async {
       await tester.pump(const Duration(milliseconds: 16));
@@ -616,10 +357,10 @@ void main() {
 
     final start = position.pixels;
     final finished = <String>[];
-    final a = viewport.moveToNextPage!().then((_) => finished.add('A'));
+    final a = reader.viewport.moveToNextPage!().then((_) => finished.add('A'));
     await tester.pump(const Duration(milliseconds: 16));
-    final b = viewport.moveToPrevPage!().then((_) => finished.add('B'));
-    final c = viewport.moveToNextPage!().then((_) => finished.add('C'));
+    final b = reader.viewport.moveToPrevPage!().then((_) => finished.add('B'));
+    final c = reader.viewport.moveToNextPage!().then((_) => finished.add('C'));
     var highest = position.pixels;
     for (var frame = 0; frame < 90; frame++) {
       await tester.pump(const Duration(milliseconds: 16));
@@ -643,7 +384,7 @@ void main() {
     final position = scrollPosition(tester);
     await plainPageDistance(tester);
 
-    final turn = viewport.moveToNextPage!();
+    final turn = reader.viewport.moveToNextPage!();
     await tester.pump(const Duration(milliseconds: 16));
     final gesture = await tester.startGesture(const Offset(200, 400));
     await gesture.moveBy(const Offset(0, -40));
@@ -665,7 +406,7 @@ void main() {
     final target = Completer<String?>();
     await pumpReader(
       tester,
-      customRuntime: _makeRuntime(
+      customRuntime: makeReaderRuntime(
         chapterCount: 8,
         contentLoader: (index, chapter) =>
             index == 7 ? target.future : Future.value(chapter.content),
@@ -674,7 +415,7 @@ void main() {
     final position = scrollPosition(tester);
     final start = position.pixels;
 
-    final jump = runtime.jumpToChapter(7);
+    final jump = reader.runtime.jumpToChapter(7);
     await tester.pump();
     expect(find.byType(LoadingVeil), findsOneWidget, reason: '正文還在取得就蓋紙');
     await tester.drag(
@@ -684,22 +425,22 @@ void main() {
     );
     await tester.pump();
     expect(position.pixels, start, reason: '紙蓋著時不能捲動');
-    expect(runtime.stateMachine.currentOperation, isNotNull);
+    expect(reader.runtime.stateMachine.currentOperation, isNotNull);
 
-    target.complete(_chapter(7).content);
+    target.complete(readerTestChapter(7).content);
     for (
       var frame = 0;
-      frame < 2000 && runtime.stateMachine.currentOperation != null;
+      frame < 2000 && reader.runtime.stateMachine.currentOperation != null;
       frame++
     ) {
       await tester.pump(const Duration(milliseconds: 16));
     }
     await jump;
     await settle(tester);
-    await _pumpReveal(tester);
+    await pumpReaderReveal(tester);
 
     expect(tester.takeException(), isNull);
-    expect(runtime.state.visibleLocation.chapterIndex, 7);
+    expect(reader.runtime.state.visibleLocation.chapterIndex, 7);
     expect(find.byType(LoadingVeil), findsNothing);
   });
 
@@ -709,7 +450,7 @@ void main() {
     final target = Completer<String?>();
     await pumpReader(
       tester,
-      customRuntime: _makeRuntime(
+      customRuntime: makeReaderRuntime(
         chapterCount: 8,
         contentLoader: (index, chapter) =>
             index == 7 ? target.future : Future.value(chapter.content),
@@ -720,7 +461,7 @@ void main() {
     await settle(tester);
     final start = position.pixels;
 
-    final jump = runtime.jumpToChapter(7);
+    final jump = reader.runtime.jumpToChapter(7);
     await tester.pump();
     await tester.pump();
     expect(find.byType(LoadingVeil), findsOneWidget);
@@ -729,11 +470,11 @@ void main() {
     await jump;
     await settle(tester);
 
-    expect(runtime.takeUserNotice()?.message, '第 7 章暫時取不到');
+    expect(reader.runtime.takeUserNotice()?.message, '第 7 章暫時取不到');
     expect(find.byType(LoadingVeil), findsNothing);
     expect(identical(scrollPosition(tester), position), isTrue);
     expect(position.pixels, start);
-    expect(runtime.state.visibleLocation.chapterIndex, 0);
+    expect(reader.runtime.state.visibleLocation.chapterIndex, 0);
   });
 
   group('the paper fades in over the old text before the relayout', () {
@@ -771,23 +512,26 @@ void main() {
     testWidgets('a jump keeps the old text until the paper covers it', (
       tester,
     ) async {
-      await pumpReader(tester, customRuntime: _makeRuntime(chapterCount: 8));
+      await pumpReader(
+        tester,
+        customRuntime: makeReaderRuntime(chapterCount: 8),
+      );
       await settle(tester);
 
-      final jump = runtime.jumpToChapter(5);
+      final jump = reader.runtime.jumpToChapter(5);
       final fading = await expectOldTextUntilCovered(tester);
       expect(fading, greaterThan(5), reason: '紙是淡入的，不是一幀蓋上');
 
       for (
         var frame = 0;
-        frame < 2000 && runtime.stateMachine.currentOperation != null;
+        frame < 2000 && reader.runtime.stateMachine.currentOperation != null;
         frame++
       ) {
         await tester.pump(const Duration(milliseconds: 16));
       }
       await jump;
       await settle(tester);
-      expect(runtime.state.visibleLocation.chapterIndex, 5);
+      expect(reader.runtime.state.visibleLocation.chapterIndex, 5);
       expect(find.byType(LoadingVeil), findsNothing);
     });
 
@@ -797,27 +541,27 @@ void main() {
       await pumpReader(tester);
       await settle(tester);
       final larger = ReaderLayoutSpec.fromViewport(
-        viewportSize: _viewport,
+        viewportSize: readerTestSize,
         style: ReaderLayoutStyle(
           fontSize: 26,
-          lineHeight: _style.lineHeight,
-          letterSpacing: _style.letterSpacing,
-          paragraphSpacing: _style.paragraphSpacing,
-          paddingTop: _style.paddingTop,
-          paddingBottom: _style.paddingBottom,
-          paddingLeft: _style.paddingLeft,
-          paddingRight: _style.paddingRight,
-          textIndent: _style.textIndent,
+          lineHeight: readerTestStyle.lineHeight,
+          letterSpacing: readerTestStyle.letterSpacing,
+          paragraphSpacing: readerTestStyle.paragraphSpacing,
+          paddingTop: readerTestStyle.paddingTop,
+          paddingBottom: readerTestStyle.paddingBottom,
+          paddingLeft: readerTestStyle.paddingLeft,
+          paddingRight: readerTestStyle.paddingRight,
+          textIndent: readerTestStyle.textIndent,
         ),
       );
 
-      final applied = runtime.applyPresentation(spec: larger);
+      final applied = reader.runtime.applyPresentation(spec: larger);
       final fading = await expectOldTextUntilCovered(tester);
       expect(fading, greaterThan(5), reason: '紙是淡入的，不是一幀蓋上');
 
       for (
         var frame = 0;
-        frame < 2000 && runtime.stateMachine.currentOperation != null;
+        frame < 2000 && reader.runtime.stateMachine.currentOperation != null;
         frame++
       ) {
         await tester.pump(const Duration(milliseconds: 16));
@@ -825,7 +569,7 @@ void main() {
       await applied;
       await settle(tester);
       expect(tester.takeException(), isNull);
-      expect(runtime.state.layoutSpec.style.fontSize, 26);
+      expect(reader.runtime.state.layoutSpec.style.fontSize, 26);
       expect(find.byType(LoadingVeil), findsNothing);
       expect(find.byType(CustomScrollView), findsOneWidget);
     });
@@ -838,7 +582,7 @@ void main() {
           index == 0 && rewritten ? '改過的第 0 章。\n只剩兩段。' : chapter.content;
       await pumpReader(
         tester,
-        customRuntime: _makeRuntime(
+        customRuntime: makeReaderRuntime(
           chapterCount: chapterCount,
           paragraphs: 4,
           contentLoader: (index, chapter) =>
@@ -851,25 +595,25 @@ void main() {
       // 快取，只剩它的換行計畫。
       for (
         var step = 0;
-        step < 400 && runtime.state.visibleLocation.chapterIndex < 22;
+        step < 400 && reader.runtime.state.visibleLocation.chapterIndex < 22;
         step++
       ) {
         await tester.drag(find.byType(CustomScrollView), const Offset(0, -500));
         await settle(tester);
       }
-      expect(runtime.state.visibleLocation.chapterIndex, 22);
-      final generation = runtime.state.contentGeneration;
+      expect(reader.runtime.state.visibleLocation.chapterIndex, 22);
+      final generation = reader.runtime.state.contentGeneration;
 
       // 下載把第 0 章換成新的正文，閱讀器沒有收到重新載入。
       rewritten = true;
       for (
         var step = 0;
         step < 400 &&
-            (runtime.state.visibleLocation.chapterIndex > 0 ||
-                runtime.state.contentGeneration == generation);
+            (reader.runtime.state.visibleLocation.chapterIndex > 0 ||
+                reader.runtime.state.contentGeneration == generation);
         step++
       ) {
-        if (runtime.state.hasStableWorld &&
+        if (reader.runtime.state.hasStableWorld &&
             find.byType(CustomScrollView).evaluate().isNotEmpty) {
           await tester.drag(
             find.byType(CustomScrollView),
@@ -886,13 +630,13 @@ void main() {
         await tester.pump(const Duration(milliseconds: 16));
       }
       expect(tester.takeException(), isNull);
-      expect(runtime.state.contentGeneration, greaterThan(generation));
-      expect(runtime.state.visibleLocation.chapterIndex, 0);
-      expect(runtime.stateMachine.currentOperation, isNull);
+      expect(reader.runtime.state.contentGeneration, greaterThan(generation));
+      expect(reader.runtime.state.visibleLocation.chapterIndex, 0);
+      expect(reader.runtime.stateMachine.currentOperation, isNull);
       expect(find.byType(LoadingVeil), findsNothing, reason: '紙掀開了');
       expect(find.byType(CustomScrollView), findsOneWidget);
       expect(
-        (await runtime.repository.loadContent(0)).displayText,
+        (await reader.runtime.repository.loadContent(0)).displayText,
         contains('改過的第 0 章'),
         reason: '排的是新的正文',
       );
@@ -905,12 +649,13 @@ void main() {
       var holdChapter1 = false;
       // 開在長長的第 0 章中間：開書不等相鄰的章，第 1 章在背景取，被擋住。
       const paragraphs = 300;
-      final custom = _makeRuntime(
+      final custom = makeReaderRuntime(
         chapterCount: chapterCount,
         paragraphs: paragraphs,
         initialLocation: ReaderLocation(
           chapterIndex: 0,
-          charOffset: _chapter(0, paragraphs: paragraphs).content!.length ~/ 2,
+          charOffset:
+              readerTestChapter(0, paragraphs: paragraphs).content!.length ~/ 2,
         ),
         contentLoader: (index, chapter) => index == 1 && holdChapter1
             ? rewritten.future
@@ -924,7 +669,7 @@ void main() {
       holdChapter1 = true;
       await pumpReader(tester, customRuntime: custom);
       await settle(tester);
-      final generation = runtime.state.contentGeneration;
+      final generation = reader.runtime.state.contentGeneration;
 
       // 捲到已經排好的盡頭（第 0 章結尾），再翻下一頁就要等第 1 章。
       final position = scrollPosition(tester);
@@ -935,7 +680,7 @@ void main() {
         if (position.pixels == before) break;
       }
       expect(position.pixels, position.maxScrollExtent);
-      final turn = viewport.moveToNextPage!();
+      final turn = reader.viewport.moveToNextPage!();
       await settle(tester);
       rewritten.complete('改過的第 1 章。\n只剩兩段。');
       var turned = false;
@@ -947,7 +692,7 @@ void main() {
         var frame = 0;
         frame < 2000 &&
             (!turned ||
-                runtime.stateMachine.currentOperation != null ||
+                reader.runtime.stateMachine.currentOperation != null ||
                 find.byType(LoadingVeil).evaluate().isNotEmpty);
         frame++
       ) {
@@ -956,7 +701,7 @@ void main() {
       expect(failed, isFalse, reason: '翻頁作廢，不丟出錯誤');
       expect(turned, isTrue);
       expect(tester.takeException(), isNull);
-      expect(runtime.state.contentGeneration, greaterThan(generation));
+      expect(reader.runtime.state.contentGeneration, greaterThan(generation));
       expect(find.byType(LoadingVeil), findsNothing);
       expect(find.byType(CustomScrollView), findsOneWidget);
     });
@@ -968,7 +713,7 @@ void main() {
     Completer<String?> target,
   ) => pumpReader(
     tester,
-    customRuntime: _makeRuntime(
+    customRuntime: makeReaderRuntime(
       chapterCount: 8,
       contentLoader: (index, chapter) =>
           index == 7 ? target.future : Future.value(chapter.content),
@@ -986,30 +731,30 @@ void main() {
   Future<void> finishJump(WidgetTester tester, Future<void> jump) async {
     for (
       var frame = 0;
-      frame < 2000 && runtime.stateMachine.currentOperation != null;
+      frame < 2000 && reader.runtime.stateMachine.currentOperation != null;
       frame++
     ) {
       await tester.pump(const Duration(milliseconds: 16));
     }
     await jump;
     await settle(tester);
-    await _pumpReveal(tester);
+    await pumpReaderReveal(tester);
   }
 
   group('a paper whose owner gives up never leaves the reader blank', () {
     ReaderLayoutSpec specWithFont(double fontSize) =>
         ReaderLayoutSpec.fromViewport(
-          viewportSize: _viewport,
+          viewportSize: readerTestSize,
           style: ReaderLayoutStyle(
             fontSize: fontSize,
-            lineHeight: _style.lineHeight,
-            letterSpacing: _style.letterSpacing,
-            paragraphSpacing: _style.paragraphSpacing,
-            paddingTop: _style.paddingTop,
-            paddingBottom: _style.paddingBottom,
-            paddingLeft: _style.paddingLeft,
-            paddingRight: _style.paddingRight,
-            textIndent: _style.textIndent,
+            lineHeight: readerTestStyle.lineHeight,
+            letterSpacing: readerTestStyle.letterSpacing,
+            paragraphSpacing: readerTestStyle.paragraphSpacing,
+            paddingTop: readerTestStyle.paddingTop,
+            paddingBottom: readerTestStyle.paddingBottom,
+            paddingLeft: readerTestStyle.paddingLeft,
+            paddingRight: readerTestStyle.paddingRight,
+            textIndent: readerTestStyle.textIndent,
           ),
         );
 
@@ -1025,7 +770,7 @@ void main() {
       for (
         var frame = 0;
         frame < 2000 &&
-            (runtime.stateMachine.currentOperation != null ||
+            (reader.runtime.stateMachine.currentOperation != null ||
                 find.byType(LoadingVeil).evaluate().isNotEmpty ||
                 find.byType(CustomScrollView).evaluate().isEmpty);
         frame++
@@ -1037,9 +782,9 @@ void main() {
     void expectTextBack({required double fontSize, int chapter = 0}) {
       expect(find.byType(CustomScrollView), findsOneWidget, reason: '正文回來');
       expect(find.byType(LoadingVeil), findsNothing, reason: '紙掀掉');
-      expect(runtime.stateMachine.currentOperation, isNull);
-      expect(runtime.state.visibleLocation.chapterIndex, chapter);
-      expect(runtime.state.layoutSpec.style.fontSize, fontSize);
+      expect(reader.runtime.stateMachine.currentOperation, isNull);
+      expect(reader.runtime.state.visibleLocation.chapterIndex, chapter);
+      expect(reader.runtime.state.layoutSpec.style.fontSize, fontSize);
     }
 
     testWidgets('a jump that fails while a font change fades the paper in', (
@@ -1049,19 +794,19 @@ void main() {
       await pumpReaderWaitingForChapter7(tester, target);
       await settle(tester);
 
-      final applied = runtime.applyPresentation(spec: specWithFont(26));
+      final applied = reader.runtime.applyPresentation(spec: specWithFont(26));
       for (
         var frame = 0;
-        frame < 200 && runtime.state.layoutGeneration == 0;
+        frame < 200 && reader.runtime.state.layoutGeneration == 0;
         frame++
       ) {
         await tester.pump(const Duration(milliseconds: 16));
       }
-      expect(runtime.state.layoutGeneration, 1, reason: '新版面已經生效');
+      expect(reader.runtime.state.layoutGeneration, 1, reason: '新版面已經生效');
       await tester.pump(const Duration(milliseconds: 16));
       expect(veilOf(tester)!.isCovered, isFalse, reason: '紙還在淡入');
 
-      final jump = runtime.jumpToChapter(7);
+      final jump = reader.runtime.jumpToChapter(7);
       await tester.pump(const Duration(milliseconds: 16));
       target.completeError(
         const ReaderContentUnavailableException('第 7 章暫時取不到'),
@@ -1071,7 +816,7 @@ void main() {
       await applied;
 
       expect(tester.takeException(), isNull);
-      expect(runtime.takeUserNotice()?.message, '第 7 章暫時取不到');
+      expect(reader.runtime.takeUserNotice()?.message, '第 7 章暫時取不到');
       expectTextBack(fontSize: 26);
     });
 
@@ -1082,15 +827,15 @@ void main() {
       await pumpReaderWaitingForChapter7(tester, target);
       await settle(tester);
 
-      final applied = runtime.applyPresentation(spec: specWithFont(26));
+      final applied = reader.runtime.applyPresentation(spec: specWithFont(26));
       for (
         var frame = 0;
-        frame < 200 && runtime.state.layoutGeneration == 0;
+        frame < 200 && reader.runtime.state.layoutGeneration == 0;
         frame++
       ) {
         await tester.pump(const Duration(milliseconds: 16));
       }
-      final jump = runtime.jumpToChapter(7);
+      final jump = reader.runtime.jumpToChapter(7);
       for (
         var frame = 0;
         frame < 200 && find.byType(CustomScrollView).evaluate().isNotEmpty;
@@ -1115,17 +860,17 @@ void main() {
       await pumpReader(tester);
       await settle(tester);
 
-      final first = runtime.applyPresentation(spec: specWithFont(26));
+      final first = reader.runtime.applyPresentation(spec: specWithFont(26));
       for (
         var frame = 0;
-        frame < 200 && runtime.state.layoutGeneration == 0;
+        frame < 200 && reader.runtime.state.layoutGeneration == 0;
         frame++
       ) {
         await tester.pump(const Duration(milliseconds: 16));
       }
       await tester.pump(const Duration(milliseconds: 16));
       expect(veilOf(tester)!.isCovered, isFalse);
-      final second = runtime.applyPresentation(spec: specWithFont(30));
+      final second = reader.runtime.applyPresentation(spec: specWithFont(30));
       await untilSettled(tester);
       await first;
       await second;
@@ -1136,13 +881,16 @@ void main() {
 
     testWidgets('a finger already down cannot drag the text under a '
         'speech-follow paper', (tester) async {
-      await pumpReader(tester, customRuntime: _makeRuntime(chapterCount: 8));
+      await pumpReader(
+        tester,
+        customRuntime: makeReaderRuntime(chapterCount: 8),
+      );
       await settle(tester);
       final position = scrollPosition(tester);
       final start = position.pixels;
       final gesture = await tester.startGesture(const Offset(200, 300));
 
-      final followed = viewport.ensureCharRangeVisible!(
+      final followed = reader.viewport.ensureCharRangeVisible!(
         chapterIndex: 7,
         startCharOffset: 0,
         endCharOffset: 4,
@@ -1164,17 +912,20 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(await followed, isTrue, reason: '拖動不取消朗讀跟隨');
       expect(find.byType(LoadingVeil), findsNothing);
-      expect(runtime.state.visibleLocation.chapterIndex, 7);
+      expect(reader.runtime.state.visibleLocation.chapterIndex, 7);
     });
 
     testWidgets('a speech-follow paper cancelled mid-fade lifts off the old '
         'text', (tester) async {
-      await pumpReader(tester, customRuntime: _makeRuntime(chapterCount: 8));
+      await pumpReader(
+        tester,
+        customRuntime: makeReaderRuntime(chapterCount: 8),
+      );
       await settle(tester);
       final position = scrollPosition(tester);
       final start = position.pixels;
 
-      final followed = viewport.ensureCharRangeVisible!(
+      final followed = reader.viewport.ensureCharRangeVisible!(
         chapterIndex: 7,
         startCharOffset: 0,
         endCharOffset: 4,
@@ -1184,7 +935,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
       expect(veilOf(tester)!.isCovered, isFalse, reason: '紙還在淡入');
       // 停止自動捲動這類「停在原處」的要求讓這次跟隨作廢，沒有別的操作接手。
-      unawaited(viewport.settleScroll!());
+      unawaited(reader.viewport.settleScroll!());
       await untilSettled(tester);
 
       expect(tester.takeException(), isNull);
@@ -1192,7 +943,7 @@ void main() {
       expect(find.byType(LoadingVeil), findsNothing, reason: '紙掀回舊正文');
       expect(identical(scrollPosition(tester), position), isTrue);
       expect(position.pixels, start);
-      expect(runtime.state.visibleLocation.chapterIndex, 0);
+      expect(reader.runtime.state.visibleLocation.chapterIndex, 0);
     });
   });
 
@@ -1210,27 +961,30 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     expect(position.isScrollingNotifier.value, isTrue);
 
-    final jump = runtime.jumpToChapter(7);
+    final jump = reader.runtime.jumpToChapter(7);
     await paperFalls(tester);
     final coveredAt = position.pixels;
     await tester.pump(const Duration(milliseconds: 200));
     expect(position.pixels, coveredAt, reason: '甩動的慣性不在紙下繼續跑');
-    final operation = runtime.stateMachine.currentOperation;
+    final operation = reader.runtime.stateMachine.currentOperation;
     expect(operation, isNotNull);
 
     await tester.tapAt(const Offset(200, 300));
     await tester.pump();
-    expect(taps, hasLength(1), reason: '點紙不會被當成停住甩動而吞掉');
-    expect(identical(runtime.stateMachine.currentOperation, operation), isTrue);
+    expect(reader.taps, hasLength(1), reason: '點紙不會被當成停住甩動而吞掉');
+    expect(
+      identical(reader.runtime.stateMachine.currentOperation, operation),
+      isTrue,
+    );
 
     target.completeError(const ReaderContentUnavailableException('第 7 章暫時取不到'));
     await jump;
     await settle(tester);
 
-    expect(runtime.takeUserNotice()?.message, '第 7 章暫時取不到');
+    expect(reader.runtime.takeUserNotice()?.message, '第 7 章暫時取不到');
     expect(find.byType(LoadingVeil), findsNothing);
     expect(position.pixels, coveredAt, reason: '掀紙回到蓋紙那一刻的位置');
-    expect(runtime.state.visibleLocation.chapterIndex, 0);
+    expect(reader.runtime.state.visibleLocation.chapterIndex, 0);
   });
 
   testWidgets('a finger down before the paper falls cannot drag under it', (
@@ -1242,9 +996,9 @@ void main() {
     final start = position.pixels;
     final gesture = await tester.startGesture(const Offset(200, 300));
 
-    final jump = runtime.jumpToChapter(7);
+    final jump = reader.runtime.jumpToChapter(7);
     await paperFalls(tester);
-    final operation = runtime.stateMachine.currentOperation;
+    final operation = reader.runtime.stateMachine.currentOperation;
     for (var step = 0; step < 6; step++) {
       await gesture.moveBy(const Offset(0, -30));
       await tester.pump();
@@ -1254,15 +1008,15 @@ void main() {
 
     expect(position.pixels, start, reason: '紙下的拖動作廢');
     expect(
-      identical(runtime.stateMachine.currentOperation, operation),
+      identical(reader.runtime.stateMachine.currentOperation, operation),
       isTrue,
       reason: '拖動不取消跳章',
     );
 
-    target.complete(_chapter(7).content);
+    target.complete(readerTestChapter(7).content);
     await finishJump(tester, jump);
     expect(tester.takeException(), isNull);
-    expect(runtime.state.visibleLocation.chapterIndex, 7);
+    expect(reader.runtime.state.visibleLocation.chapterIndex, 7);
     expect(find.byType(LoadingVeil), findsNothing);
   });
 
@@ -1271,17 +1025,17 @@ void main() {
     await pumpReaderWaitingForChapter7(tester, target);
     final position = scrollPosition(tester);
     final start = position.pixels;
-    final jump = runtime.jumpToChapter(7);
+    final jump = reader.runtime.jumpToChapter(7);
     await paperFalls(tester);
-    final operation = runtime.stateMachine.currentOperation;
+    final operation = reader.runtime.stateMachine.currentOperation;
 
-    final scrolled = viewport.continuousScrollBy!(60);
+    final scrolled = reader.viewport.continuousScrollBy!(60);
     await tester.pump();
     expect(await scrolled, isFalse, reason: '自動捲動不推動紙下的正文');
-    final turned = viewport.moveToNextPage!();
+    final turned = reader.viewport.moveToNextPage!();
     await settle(tester);
     expect(await turned, isFalse, reason: '翻頁不推動紙下的正文');
-    final followed = viewport.ensureCharRangeVisible!(
+    final followed = reader.viewport.ensureCharRangeVisible!(
       chapterIndex: 3,
       startCharOffset: 0,
       endCharOffset: 4,
@@ -1291,11 +1045,14 @@ void main() {
 
     expect(position.pixels, start);
     expect(find.byType(LoadingVeil), findsOneWidget, reason: '紙不會被提早掀開');
-    expect(identical(runtime.stateMachine.currentOperation, operation), isTrue);
+    expect(
+      identical(reader.runtime.stateMachine.currentOperation, operation),
+      isTrue,
+    );
 
-    target.complete(_chapter(7).content);
+    target.complete(readerTestChapter(7).content);
     await finishJump(tester, jump);
-    expect(runtime.state.visibleLocation.chapterIndex, 7);
+    expect(reader.runtime.state.visibleLocation.chapterIndex, 7);
     expect(find.byType(LoadingVeil), findsNothing);
   });
 
@@ -1317,11 +1074,11 @@ void main() {
     expect(find.byType(LoadingVeil), findsOneWidget, reason: '紙還在正文上');
 
     // 正文在整張紙底下建好、畫出來，隔一幀才開始掀。
-    await _pumpUntilRevealing(tester);
+    await pumpReaderUntilRevealing(tester);
     expect(find.byType(LoadingVeil), findsOneWidget, reason: '紙還在正文上淡出');
     await tester.tapAt(const Offset(200, 300));
     await tester.pump();
-    expect(taps, hasLength(1), reason: '淡出中的紙不攔點擊');
+    expect(reader.taps, hasLength(1), reason: '淡出中的紙不攔點擊');
 
     // 掀紙從正文畫出後的下一幀開始算。
     await tester.pump(
@@ -1375,7 +1132,7 @@ void main() {
     await pumpReader(
       tester,
       waitForOpen: false,
-      customRuntime: _makeRuntime(
+      customRuntime: makeReaderRuntime(
         paragraphs: 400,
         // 第一頁在這一章裡，往前的領先量跨進前一章。
         initialLocation: const ReaderLocation(chapterIndex: 1, charOffset: 600),
@@ -1389,17 +1146,17 @@ void main() {
     for (var frame = 0; frame < 60; frame++) {
       await tester.pump(const Duration(milliseconds: 16));
     }
-    previous.complete(_chapter(0, paragraphs: 40).content);
+    previous.complete(readerTestChapter(0, paragraphs: 40).content);
     await settle(tester);
-    expect(runtime.state.hasStableWorld, isTrue, reason: '開書做完');
-    expect(runtime.pendingLocation, isNull);
+    expect(reader.runtime.state.hasStableWorld, isTrue, reason: '開書做完');
+    expect(reader.runtime.pendingLocation, isNull);
     final position = scrollPosition(tester);
     expect(
       position.pixels - position.minScrollExtent,
       greaterThan(0),
       reason: '停在第 1 章裡、前一章接在上面',
     );
-    expect(runtime.state.visibleLocation.chapterIndex, 1);
+    expect(reader.runtime.state.visibleLocation.chapterIndex, 1);
   });
 
   testWidgets('auto-scroll keeps running while the paper lifts after a jump', (
@@ -1409,9 +1166,9 @@ void main() {
     await settle(tester);
     ReaderFrameCallback? tick;
     final auto = ReaderAutoPageController(
-      runtime: runtime,
-      viewportController: viewport,
-      viewportExtent: () => _viewport.height,
+      runtime: reader.runtime,
+      viewportController: reader.viewport,
+      viewportExtent: () => readerTestSize.height,
       frameSource: (callback) {
         tick = callback;
         return () => tick = null;
@@ -1422,7 +1179,7 @@ void main() {
     tick!(Duration.zero);
 
     var jumped = false;
-    unawaited(runtime.jumpToChapter(1).then((_) => jumped = true));
+    unawaited(reader.runtime.jumpToChapter(1).then((_) => jumped = true));
     for (var i = 0; i < 2000 && !jumped; i++) {
       await tester.pump(const Duration(milliseconds: 16));
     }
@@ -1434,56 +1191,94 @@ void main() {
     await tester.pump();
     expect(auto.isRunning, isTrue);
     auto.stop();
-    await _pumpReveal(tester);
+    await pumpReaderReveal(tester);
   });
 
-  // 自動翻頁捲到排好的正文盡頭、下一章還在抓：翻頁在等下一章。這時打開
-  // 選單暫停，等的那一下不能在下一章到了之後自己翻過去。
-  testWidgets('auto-scroll paused while its page turn waits for the next '
-      'chapter does not turn when the chapter arrives', (tester) async {
+  testWidgets('短章當頁可讀就開書，拖回後翻上一頁不用等下一章', (tester) async {
     final next = Completer<String?>();
     await pumpReader(
       tester,
-      customRuntime: _makeRuntime(
+      waitForOpen: false,
+      customRuntime: makeReaderRuntime(
+        paragraphs: 40,
         chapterCount: 2,
-        contentLoader: (index, chapter) =>
-            index == 1 ? next.future : Future.value(chapter.content),
+        contentLoader: (i, c) => i == 1 ? next.future : Future.value(c.content),
       ),
     );
     await settle(tester);
+    expect(reader.runtime.state.hasStableWorld, isTrue);
+    expect(find.byType(LoadingVeil), findsNothing);
     final position = scrollPosition(tester);
-    // 捲到第一章排好的盡頭：盡頭跟著排版往後長，捲到不再長為止。
-    for (var i = 0; i < 20; i++) {
-      final end = position.maxScrollExtent;
-      position.jumpTo(end);
-      await settle(tester);
-      if (position.maxScrollExtent == end) break;
-    }
-    ReaderFrameCallback? tick;
-    final auto = ReaderAutoPageController(
-      runtime: runtime,
-      viewportController: viewport,
-      viewportExtent: () => _viewport.height,
-      frameSource: (callback) {
-        tick = callback;
-        return () => tick = null;
-      },
-    );
-    addTearDown(auto.dispose);
-    auto.start();
-    tick!(Duration.zero);
-    tick!(const Duration(milliseconds: 16));
-    await tester.pump();
-    final paused = position.pixels;
-
-    auto.setPaused(true);
-    next.complete(_chapter(1).content);
+    position.jumpTo(position.maxScrollExtent);
     await settle(tester);
-
-    expect(auto.isRunning, isTrue, reason: '只是暫停，還在自動翻頁');
-    expect(position.pixels, closeTo(paused, 0.5), reason: '暫停中不自己翻');
-    auto.stop();
+    final turn = reader.viewport.moveToNextPage!();
+    await tester.pump(const Duration(milliseconds: 32));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 150));
+    await settle(tester);
+    final held = position.pixels;
+    final back = reader.viewport.moveToPrevPage!();
+    await settle(tester);
+    final returned = position.pixels;
+    next.complete(readerTestChapter(1).content);
+    await settle(tester);
+    expect(await turn, isFalse);
+    expect(await back, isTrue);
+    expect(returned, lessThan(held));
+    expect(position.pixels, closeTo(returned, 0.01));
   });
+
+  for (final pause in [false, true]) {
+    testWidgets('等到下一章保留自動捲動速度，暫停=$pause', (tester) async {
+      final next = Completer<String?>();
+      await pumpReader(
+        tester,
+        customRuntime: makeReaderRuntime(
+          chapterCount: 2,
+          contentLoader: (index, chapter) =>
+              index == 1 ? next.future : Future.value(chapter.content),
+        ),
+      );
+      await settle(tester);
+      final position = scrollPosition(tester);
+      // 捲到第一章排好的盡頭：盡頭跟著排版往後長，捲到不再長為止。
+      for (var i = 0; i < 20; i++) {
+        final end = position.maxScrollExtent;
+        position.jumpTo(end);
+        await settle(tester);
+        if (position.maxScrollExtent == end) break;
+      }
+      ReaderFrameCallback? tick;
+      final auto = ReaderAutoPageController(
+        runtime: reader.runtime,
+        viewportController: reader.viewport,
+        viewportExtent: () => readerTestSize.height,
+        frameSource: (callback) {
+          tick = callback;
+          return () => tick = null;
+        },
+      );
+      addTearDown(auto.dispose);
+      auto.start();
+      tick!(Duration.zero);
+      tick!(const Duration(milliseconds: 16));
+      await tester.pump();
+      final paused = position.pixels;
+
+      if (pause) auto.setPaused(true);
+      next.complete(readerTestChapter(1).content);
+      await settle(tester);
+
+      expect(auto.isRunning, isTrue);
+      expect(position.pixels, closeTo(paused, 0.01), reason: '正文到達時不補翻一頁');
+      if (!pause) {
+        tick!(const Duration(milliseconds: 32));
+        await tester.pump();
+        expect(position.pixels - paused, greaterThan(0));
+        expect(position.pixels - paused, lessThan(4));
+      }
+      auto.stop();
+    });
+  }
 
   // 轉螢幕、分割畫面這類改了正文寬度的重排：紙蓋著、正文在排版中，自動
   // 捲動等它排好，不當成到了書尾而停下。
@@ -1492,9 +1287,9 @@ void main() {
     await settle(tester);
     ReaderFrameCallback? tick;
     final auto = ReaderAutoPageController(
-      runtime: runtime,
-      viewportController: viewport,
-      viewportExtent: () => _viewport.height,
+      runtime: reader.runtime,
+      viewportController: reader.viewport,
+      viewportExtent: () => readerTestSize.height,
       frameSource: (callback) {
         tick = callback;
         return () => tick = null;
@@ -1507,23 +1302,23 @@ void main() {
 
     // 正文欄變窄（同轉螢幕、分割畫面改了寬度）：排版簽章跟著變。
     final narrower = ReaderLayoutSpec.fromViewport(
-      viewportSize: _viewport,
+      viewportSize: readerTestSize,
       style: ReaderLayoutStyle(
-        fontSize: _style.fontSize,
-        lineHeight: _style.lineHeight,
-        letterSpacing: _style.letterSpacing,
-        paragraphSpacing: _style.paragraphSpacing,
-        paddingTop: _style.paddingTop,
-        paddingBottom: _style.paddingBottom,
-        paddingLeft: _style.paddingLeft + 40,
-        paddingRight: _style.paddingRight + 40,
-        textIndent: _style.textIndent,
+        fontSize: readerTestStyle.fontSize,
+        lineHeight: readerTestStyle.lineHeight,
+        letterSpacing: readerTestStyle.letterSpacing,
+        paragraphSpacing: readerTestStyle.paragraphSpacing,
+        paddingTop: readerTestStyle.paddingTop,
+        paddingBottom: readerTestStyle.paddingBottom,
+        paddingLeft: readerTestStyle.paddingLeft + 40,
+        paddingRight: readerTestStyle.paddingRight + 40,
+        textIndent: readerTestStyle.textIndent,
       ),
     );
-    final applied = runtime.applyPresentation(spec: narrower);
+    final applied = reader.runtime.applyPresentation(spec: narrower);
     for (
       var frame = 0;
-      frame < 2000 && runtime.stateMachine.currentOperation != null;
+      frame < 2000 && reader.runtime.stateMachine.currentOperation != null;
       frame++
     ) {
       elapsed += const Duration(milliseconds: 16);
@@ -1542,7 +1337,7 @@ void main() {
     final neverLoaded = Completer<String?>();
     await pumpReader(
       tester,
-      customRuntime: _makeRuntime(
+      customRuntime: makeReaderRuntime(
         // Long enough that both 3000px leads stay inside chapter 1.
         paragraphs: 400,
         initialLocation: const ReaderLocation(
@@ -1554,8 +1349,8 @@ void main() {
       ),
     );
 
-    expect(runtime.state.visibleLocation.chapterIndex, 1);
-    expect(runtime.pendingLocation, isNull);
+    expect(reader.runtime.state.visibleLocation.chapterIndex, 1);
+    expect(reader.runtime.pendingLocation, isNull);
   });
 
   testWidgets('opening at a chapter start still waits for the previous one', (
@@ -1566,7 +1361,7 @@ void main() {
     await pumpReader(
       tester,
       waitForOpen: false,
-      customRuntime: _makeRuntime(
+      customRuntime: makeReaderRuntime(
         paragraphs: 400,
         initialLocation: const ReaderLocation(chapterIndex: 1, charOffset: 0),
         contentLoader: (index, chapter) => switch (index) {
@@ -1580,23 +1375,23 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
     expect(
-      runtime.state.hasStableWorld,
+      reader.runtime.state.hasStableWorld,
       isFalse,
       reason: 'The backward lead crosses into chapter 0.',
     );
 
-    previous.complete(_chapter(0, paragraphs: 400).content);
+    previous.complete(readerTestChapter(0, paragraphs: 400).content);
     for (
       var frame = 0;
       frame < 2000 &&
-          !(runtime.state.hasStableWorld &&
+          !(reader.runtime.state.hasStableWorld &&
               find.byType(CustomScrollView).evaluate().isNotEmpty);
       frame++
     ) {
       await tester.pump(const Duration(milliseconds: 16));
     }
-    expect(runtime.state.hasStableWorld, isTrue);
-    expect(runtime.state.visibleLocation.chapterIndex, 1);
+    expect(reader.runtime.state.hasStableWorld, isTrue);
+    expect(reader.runtime.state.visibleLocation.chapterIndex, 1);
     final position = scrollPosition(tester);
     expect(
       position.pixels - position.minScrollExtent,
@@ -1610,7 +1405,7 @@ void main() {
     await pumpReader(
       tester,
       waitForOpen: false,
-      customRuntime: _makeRuntime(
+      customRuntime: makeReaderRuntime(
         initialLocation: const ReaderLocation(chapterIndex: 1, charOffset: 0),
         contentLoader: (index, chapter) => index == 0
             ? Future.error(
@@ -1622,12 +1417,12 @@ void main() {
     // 開書一完成就量：之後捲動位置附近的補排會把差距補上。
     for (
       var frame = 0;
-      frame < 2000 && !runtime.state.hasStableWorld;
+      frame < 2000 && !reader.runtime.state.hasStableWorld;
       frame++
     ) {
       await tester.pump(const Duration(milliseconds: 16));
     }
-    expect(runtime.state.hasStableWorld, isTrue);
+    expect(reader.runtime.state.hasStableWorld, isTrue);
     final position = scrollPosition(tester);
     expect(
       position.pixels,
@@ -1649,7 +1444,7 @@ void main() {
     tester.view.physicalSize = const Size(400, 100);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    runtime = _makeRuntime(
+    reader.runtime = makeReaderRuntime(
       chapterCount: 1,
       paragraphs: 5,
       initialLocation: const ReaderLocation(
@@ -1658,13 +1453,13 @@ void main() {
         visualOffsetPx: 120,
       ),
     );
-    final owned = runtime;
-    addTearDown(() => _disposeRuntime(owned));
+    final owned = reader.runtime;
+    addTearDown(() => disposeReaderRuntime(owned));
     final outside = <double>[];
     await tester.pumpWidget(
       MaterialApp(
-        home: _RuntimeOwner(
-          runtime: runtime,
+        home: ReaderRuntimeOwner(
+          runtime: reader.runtime,
           child: NotificationListener<ScrollNotification>(
             onNotification: (notification) {
               if (notification.metrics.outOfRange) {
@@ -1673,10 +1468,10 @@ void main() {
               return false;
             },
             child: ReaderTextView(
-              runtime: runtime,
+              runtime: reader.runtime,
               backgroundColor: Colors.white,
               textColor: Colors.black,
-              style: _style,
+              style: readerTestStyle,
               enableDiskCache: false,
               preprocessor: const TextPreprocessor(useIsolate: false),
             ),
@@ -1684,11 +1479,11 @@ void main() {
         ),
       ),
     );
-    unawaited(runtime.openBook());
+    unawaited(reader.runtime.openBook());
     var resized = false;
     for (
       var frame = 0;
-      frame < 2000 && !runtime.state.hasStableWorld;
+      frame < 2000 && !reader.runtime.state.hasStableWorld;
       frame++
     ) {
       // 正文剛在紙底下建好（紙停過預留停頓才掀）：停住的位置已經算好，正文
@@ -1696,13 +1491,13 @@ void main() {
       if (!resized &&
           find.byType(LoadingVeil).evaluate().isNotEmpty &&
           find.byType(CustomScrollView).evaluate().isNotEmpty) {
-        tester.view.physicalSize = _viewport;
+        tester.view.physicalSize = readerTestSize;
         resized = true;
       }
       await tester.pump(const Duration(milliseconds: 16));
     }
     expect(resized, isTrue);
-    expect(runtime.state.hasStableWorld, isTrue);
+    expect(reader.runtime.state.hasStableWorld, isTrue);
     expect(outside, isEmpty, reason: '還原不會跳到捲不到的位置');
     final position = scrollPosition(tester);
     expect(position.pixels, closeTo(position.maxScrollExtent, 0.5));
@@ -1714,7 +1509,7 @@ void main() {
     var available = false;
     await pumpReader(
       tester,
-      customRuntime: _makeRuntime(
+      customRuntime: makeReaderRuntime(
         chapterCount: 2,
         initialLocation: const ReaderLocation(chapterIndex: 1, charOffset: 0),
         contentLoader: (index, chapter) async {
@@ -1734,7 +1529,7 @@ void main() {
     available = true;
     await tester.drag(find.byType(CustomScrollView), const Offset(0, 200));
     await settle(tester);
-    expect(runtime.takeUserNotice()?.message, '第 0 章暫時取不到');
+    expect(reader.runtime.takeUserNotice()?.message, '第 0 章暫時取不到');
     expect(requests, afterOpen + 1, reason: '停在上緣時重試一次');
     for (var frame = 0; frame < 200; frame++) {
       await tester.pump(const Duration(milliseconds: 16));
@@ -1748,7 +1543,7 @@ void main() {
     var available = false;
     await pumpReader(
       tester,
-      customRuntime: _makeRuntime(
+      customRuntime: makeReaderRuntime(
         chapterCount: 2,
         paragraphs: 20,
         contentLoader: (index, chapter) async {
@@ -1777,7 +1572,10 @@ void main() {
     final edge = position.maxScrollExtent;
     expect(position.pixels, closeTo(edge, 0.5));
     // 提示帶著取不到的那一章：登入或前往驗證回來後跳過去。
-    expect(runtime.takeUserNotice(), (message: '第 1 章暫時取不到', chapterIndex: 1));
+    expect(reader.runtime.takeUserNotice(), (
+      message: '第 1 章暫時取不到',
+      chapterIndex: 1,
+    ));
     expect(requests, afterOpen + 1, reason: '停在邊緣時重試一次');
 
     available = true;
@@ -1790,7 +1588,7 @@ void main() {
     expect(position.maxScrollExtent, greaterThan(edge), reason: '重試成功後正文接上');
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -900));
     await settle(tester);
-    expect(runtime.state.visibleLocation.chapterIndex, 1);
+    expect(reader.runtime.state.visibleLocation.chapterIndex, 1);
   });
 
   testWidgets('paging past the first or last page says the book ends there', (
@@ -1798,20 +1596,20 @@ void main() {
   ) async {
     await pumpReader(
       tester,
-      customRuntime: _makeRuntime(chapterCount: 1, paragraphs: 30),
+      customRuntime: makeReaderRuntime(chapterCount: 1, paragraphs: 30),
     );
     final position = scrollPosition(tester);
-    expect(await viewport.moveToPrevPage!(), isFalse);
-    expect(runtime.takeUserNotice()?.message, '已到書首');
+    expect(await reader.viewport.moveToPrevPage!(), isFalse);
+    expect(reader.runtime.takeUserNotice()?.message, '已到書首');
 
     for (var i = 0; i < 5 && position.pixels < position.maxScrollExtent; i++) {
       position.jumpTo(position.maxScrollExtent);
       await settle(tester);
     }
-    final turn = viewport.moveToNextPage!();
+    final turn = reader.viewport.moveToNextPage!();
     await settle(tester);
     expect(await turn, isFalse);
-    expect(runtime.takeUserNotice()?.message, '已到書尾');
+    expect(reader.runtime.takeUserNotice()?.message, '已到書尾');
   });
 
   testWidgets('speech follow scrolls to laid-out text below the screen', (
@@ -1819,7 +1617,7 @@ void main() {
   ) async {
     // 第 0 章第 40 段：已經排好、在畫面下方。朗讀高亮標在同一段，看它在
     // 畫面上的位置。
-    final offset = _chapter(0).content!.indexOf('第 0 章第 40 段');
+    final offset = readerTestChapter(0).content!.indexOf('第 0 章第 40 段');
     await pumpReader(
       tester,
       ttsHighlight: ReaderTtsHighlight(
@@ -1835,9 +1633,13 @@ void main() {
         .widget<TtsHighlightOverlay>(find.byType(TtsHighlightOverlay))
         .sentence;
     expect(boxes(), isNotEmpty, reason: '跟隨前那一段已經排好');
-    expect(boxes().first.top, greaterThan(_viewport.height), reason: '在畫面下方');
+    expect(
+      boxes().first.top,
+      greaterThan(readerTestSize.height),
+      reason: '在畫面下方',
+    );
 
-    final followed = viewport.ensureCharRangeVisible!(
+    final followed = reader.viewport.ensureCharRangeVisible!(
       chapterIndex: 0,
       startCharOffset: offset,
       endCharOffset: offset + 4,
@@ -1854,13 +1656,13 @@ void main() {
     final after = boxes();
     expect(after, isNotEmpty);
     expect(after.first.top, greaterThanOrEqualTo(0));
-    expect(after.last.bottom, lessThanOrEqualTo(_viewport.height));
+    expect(after.last.bottom, lessThanOrEqualTo(readerTestSize.height));
   });
 
   testWidgets('paging into a paid chapter jumps past it', (tester) async {
     await pumpReader(
       tester,
-      customRuntime: _makeRuntime(
+      customRuntime: makeReaderRuntime(
         paragraphs: 20,
         locked: const {1},
         contentLoader: (index, chapter) async {
@@ -1876,11 +1678,15 @@ void main() {
       position.jumpTo(position.maxScrollExtent);
       await settle(tester);
     }
-    final turn = viewport.moveToNextPage!();
+    final turn = reader.viewport.moveToNextPage!();
     await settle(tester);
     await settle(tester);
     expect(await turn, isFalse);
-    expect(runtime.state.visibleLocation.chapterIndex, 2, reason: '跳過付費的第 1 章');
+    expect(
+      reader.runtime.state.visibleLocation.chapterIndex,
+      2,
+      reason: '跳過付費的第 1 章',
+    );
   });
 
   testWidgets('the speech highlight follows the text while scrolling', (
@@ -1913,6 +1719,23 @@ void main() {
         expect(after[i].left, previous[i].left);
         expect(after[i].right, previous[i].right);
       }
+    }
+    // 四次各四分之一像素，捲動距離如實累加，正文和朗讀反白一起跨過整個像素。
+    final paragraph = find.byType(CachedBlockWidget).first;
+    double textTop() => tester.getTopLeft(paragraph).dy;
+    double highlightTop() =>
+        tester.getTopLeft(find.byType(TtsHighlightOverlay)).dy +
+        boxes().first.top;
+    final start = position.pixels;
+    final text = textTop();
+    final highlight = highlightTop();
+    for (final delta in [0.25, 0.5, 0.75, 1.0]) {
+      position.jumpTo(start + delta);
+      await tester.pump();
+      expect(position.pixels, closeTo(start + delta, 1e-6));
+      final painted = (start + delta).round() - start.round();
+      expect(text - textTop(), closeTo(painted, 0.001));
+      expect(highlight - highlightTop(), closeTo(painted, 0.001));
     }
   });
 
@@ -2063,13 +1886,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('分享'), findsOneWidget);
 
-    expect(viewport.dismissSelection!(), isTrue);
+    expect(reader.viewport.dismissSelection!(), isTrue);
     await tester.pumpAndSettle();
     expect(find.text('分享'), findsNothing);
     expect(find.text('複製'), findsOneWidget, reason: '收回第一層，選取還在');
     expect(layer.selection.selection, isNotNull);
 
-    expect(viewport.dismissSelection!(), isTrue);
+    expect(reader.viewport.dismissSelection!(), isTrue);
     await tester.pump();
     expect(layer.selection.selection, isNull);
   });
@@ -2262,7 +2085,7 @@ void main() {
     await pumpReader(
       tester,
       // 章末是兩個單位的字（表情符號）。
-      customRuntime: _makeRuntime(
+      customRuntime: makeReaderRuntime(
         paragraphs: 30,
         contentLoader: (index, chapter) async {
           if (index == 1) {
@@ -2355,7 +2178,7 @@ void main() {
     await pumpReader(
       tester,
       // 章末是兩個單位的字（表情符號）。
-      customRuntime: _makeRuntime(
+      customRuntime: makeReaderRuntime(
         paragraphs: 12,
         contentLoader: (_, chapter) =>
             Future<String?>.value('${chapter.content}😀'),
@@ -2503,7 +2326,7 @@ void main() {
 
     // 音量鍵翻頁，翻到一半放開把手。
     final start = position.pixels;
-    final turn = viewport.moveToNextPage!();
+    final turn = reader.viewport.moveToNextPage!();
     await tester.pump(const Duration(milliseconds: 16));
     await tester.pump(const Duration(milliseconds: 16));
     await gesture.up();
@@ -2558,7 +2381,7 @@ void main() {
     await gesture.moveBy(const Offset(0, -40));
     await tester.pump();
 
-    await viewport.settleScroll!();
+    await reader.viewport.settleScroll!();
     final afterSettle = position.pixels;
     await gesture.moveBy(const Offset(0, -60));
     await tester.pump();
@@ -2582,19 +2405,19 @@ void main() {
     testWidgets('a fling saves where it comes to rest', (tester) async {
       await pumpReader(tester);
       await settle(tester);
-      final before = runtime.state.visibleLocation;
-      _savedProgress = null;
+      final before = reader.runtime.state.visibleLocation;
+      savedReaderProgress = null;
 
       await flingUp(tester);
       await settle(tester);
 
-      final rest = runtime.state.visibleLocation;
+      final rest = reader.runtime.state.visibleLocation;
       expect(scrollPosition(tester).isScrollingNotifier.value, isFalse);
       expect((
         rest.chapterIndex,
         rest.charOffset,
       ), isNot((before.chapterIndex, before.charOffset)));
-      expect(_savedProgress, (
+      expect(savedReaderProgress, (
         chapter: rest.chapterIndex,
         pos: rest.charOffset,
       ));
@@ -2607,12 +2430,12 @@ void main() {
       await settle(tester);
       await flingUp(tester);
 
-      final turn = viewport.moveToNextPage!();
+      final turn = reader.viewport.moveToNextPage!();
       await settle(tester);
       expect(await turn, isFalse, reason: '甩動中的捲動歸手指，翻頁不接');
 
       final rest = scrollPosition(tester).pixels;
-      final next = viewport.moveToNextPage!();
+      final next = reader.viewport.moveToNextPage!();
       await settle(tester);
       expect(await next, isTrue, reason: '停下之後照常翻頁');
       expect(scrollPosition(tester).pixels, greaterThan(rest));
@@ -2633,13 +2456,13 @@ void main() {
         await tester.pump(const Duration(milliseconds: 16));
       }
       expect(position.pixels, closeTo(position.minScrollExtent, 0.5));
-      final turn = viewport.moveToNextPage!();
+      final turn = reader.viewport.moveToNextPage!();
       await tester.pump(const Duration(milliseconds: 16));
       await gesture.up();
       await settle(tester);
       expect(await turn, isFalse, reason: '手指按著時捲動歸手指');
 
-      final next = viewport.moveToNextPage!();
+      final next = reader.viewport.moveToNextPage!();
       await settle(tester);
       expect(await next, isTrue, reason: '放開之後照常翻頁');
     });
@@ -2698,7 +2521,7 @@ void main() {
       final target = Completer<String?>();
       await pumpReader(
         tester,
-        customRuntime: _makeRuntime(
+        customRuntime: makeReaderRuntime(
           chapterCount: 8,
           contentLoader: (index, chapter) =>
               index == 7 ? target.future : Future.value(chapter.content),
@@ -2707,19 +2530,19 @@ void main() {
       );
       await bodySkeletonUntilVeilGone(tester);
 
-      final jump = runtime.jumpToChapter(7);
+      final jump = reader.runtime.jumpToChapter(7);
       await paperFalls(tester);
       await tester.pump(const Duration(milliseconds: 500));
-      target.complete(_chapter(7).content);
+      target.complete(readerTestChapter(7).content);
       expect(await bodySkeletonUntilVeilGone(tester), isFalse);
       await jump;
-      expect(runtime.state.visibleLocation.chapterIndex, 7);
+      expect(reader.runtime.state.visibleLocation.chapterIndex, 7);
     });
 
     testWidgets('a record of different text fades out before the paper '
         'lifts', (tester) async {
       // 正文很短，排好比舊骨架淡完還快。
-      final custom = _makeRuntime(paragraphs: 1);
+      final custom = makeReaderRuntime(paragraphs: 1);
       const stale = [Rect.fromLTRB(12, 10, 200, 28)];
       await remember(stale, runtime: custom, contentHash: '替換規則改過之前的正文');
       await pumpReader(
@@ -2746,20 +2569,20 @@ void main() {
     testWidgets('jumping while the opening reveal plays drops the record', (
       tester,
     ) async {
-      final custom = _makeRuntime();
+      final custom = makeReaderRuntime();
       const remembered = [Rect.fromLTRB(12, 10, 200, 28)];
       await pumpReader(tester, customRuntime: custom);
       final contentHash = (await custom.repository.loadContent(0)).contentHash;
       await tester.pumpWidget(const SizedBox.shrink());
       await remember(
         remembered,
-        runtime: _makeRuntime(),
+        runtime: makeReaderRuntime(),
         contentHash: contentHash,
       );
 
       await pumpReader(tester, skeletonPages: store);
       expect(veilWidget(tester)!.lines, remembered, reason: '開書換場還在播，照紀錄畫');
-      final jump = runtime.jumpToChapter(1);
+      final jump = reader.runtime.jumpToChapter(1);
       var dropped = false;
       for (var frame = 0; frame < 2000 && veilWidget(tester) != null; frame++) {
         dropped = dropped || !veilWidget(tester)!.controller.hasSkeleton;
@@ -2767,7 +2590,7 @@ void main() {
       }
       expect(dropped, isTrue, reason: '跳章不照開書的紀錄畫');
       await jump;
-      expect(runtime.state.visibleLocation.chapterIndex, 1);
+      expect(reader.runtime.state.visibleLocation.chapterIndex, 1);
     });
   });
 }

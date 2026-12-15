@@ -35,7 +35,8 @@ final class BudgetGovernor {
 
   double _framePeriodMicros = 0;
   double _averageWorkMicros = 0;
-  double _averagePumpMicros = 0;
+  // 引擎會一批一批交付幀時間。只保留尚未收到對應回報的排版耗時。
+  final _pumpMicros = <int, int>{};
   int? _lastVsyncStartMicros;
 
   double get averageWorkMicros => _averageWorkMicros;
@@ -45,10 +46,13 @@ final class BudgetGovernor {
 
   void recordFrameTimings(List<ui.FrameTiming> timings) {
     for (final timing in timings) {
-      // 用 UI+raster 工作時間，不用 totalSpan：totalSpan 含 vsync 對齊
-      // 等待，健康幀也會被灌成整個幀週期。
-      final micros = (timing.buildDuration + timing.rasterDuration)
-          .inMicroseconds
+      final layout = _pumpMicros.remove(timing.frameNumber) ?? 0;
+      // UI 和繪製可同時處理前後幀。排版只佔 UI，不能拿來抵扣繪製耗時。
+      final micros = math
+          .max(
+            timing.buildDuration.inMicroseconds - layout,
+            timing.rasterDuration.inMicroseconds,
+          )
           .toDouble();
       _averageWorkMicros = _averageWorkMicros == 0
           ? micros
@@ -69,6 +73,10 @@ final class BudgetGovernor {
         }
       }
     }
+    if (timings.isNotEmpty && _pumpMicros.isNotEmpty) {
+      // 沒有送去繪製的幀不會收到回報。
+      _pumpMicros.removeWhere((frame, _) => frame <= timings.last.frameNumber);
+    }
   }
 
   bool _isSingleFramePeriod(double delta) {
@@ -81,11 +89,11 @@ final class BudgetGovernor {
     return multiple == 1 && (delta - expected).abs() <= tolerance;
   }
 
-  /// pump 每次執行後自報耗時（含空轉 0），供預算扣除「非 pump 工作量」
-  /// ——pump 自己造成的幀成本不應反過來擠壓自己的預算。
-  void recordPumpWork(Duration elapsed) {
-    _averagePumpMicros =
-        _averagePumpMicros * 0.8 + elapsed.inMicroseconds * 0.2;
+  /// 同一幀可由排程或手動接續多次，收到該幀的時間後才結算一次。
+  void recordPumpWork(int frameNumber, int micros) {
+    _pumpMicros[frameNumber] = (_pumpMicros[frameNumber] ?? 0) + micros;
+    // 引擎暫停回報時也不能無限累積。超過兩秒的 120 Hz 歷史只少扣預算。
+    if (_pumpMicros.length > 240) _pumpMicros.remove(_pumpMicros.keys.first);
   }
 
   /// Input state adjusts available credit, never content validity. A loaded
@@ -108,8 +116,8 @@ final class BudgetGovernor {
   }
 
   int _headroomMicros({required int capMicros}) {
-    final nonPumpWork = math.max(0.0, _averageWorkMicros - _averagePumpMicros);
-    final headroom = framePeriodMicros - safetyMarginMicros - nonPumpWork;
+    final headroom =
+        framePeriodMicros - safetyMarginMicros - _averageWorkMicros;
     if (!headroom.isFinite || headroom <= 0) return 0;
     return math.min(headroom, capMicros.toDouble()).round();
   }

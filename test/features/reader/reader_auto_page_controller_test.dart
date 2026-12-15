@@ -141,11 +141,7 @@ void main() {
       var fallbackMoves = 0;
       viewport
         ..continuousScrollBy = ((_) => pending.future)
-        ..scrollBy = (_) async {
-          fallbackMoves += 1;
-          return true;
-        }
-        ..moveToNextPage = ({isWanted}) async {
+        ..moveToNextPage = () async {
           fallbackMoves += 1;
           return true;
         };
@@ -165,8 +161,7 @@ void main() {
     final pending = Completer<bool>();
     viewport
       ..continuousScrollBy = ((_) => pending.future)
-      ..scrollBy = ((_) async => false)
-      ..moveToNextPage = (({isWanted}) async => false);
+      ..moveToNextPage = (() async => false);
     // 另開一個，拆掉它不影響 tearDown 拆共用的那個。
     final closing = ReaderAutoPageController(
       runtime: runtime,
@@ -194,8 +189,7 @@ void main() {
     final pending = Completer<bool>();
     viewport
       ..continuousScrollBy = ((_) => pending.future)
-      ..scrollBy = ((_) async => false)
-      ..moveToNextPage = (({isWanted}) async => false);
+      ..moveToNextPage = (() async => false);
     autoPage.start();
     tick();
     autoPage
@@ -233,8 +227,7 @@ void main() {
     final pending = Completer<bool>();
     viewport
       ..continuousScrollBy = ((_) => pending.future)
-      ..scrollBy = ((_) async => false)
-      ..moveToNextPage = (({isWanted}) async => false);
+      ..moveToNextPage = (() async => false);
     autoPage.start();
     tick();
     autoPage.setPaused(true);
@@ -260,8 +253,7 @@ void main() {
         moves += 1;
         return true;
       }
-      ..scrollBy = ((_) async => false)
-      ..moveToNextPage = (({isWanted}) async => false);
+      ..moveToNextPage = (() async => false);
 
     restoring = Completer<bool>();
     final jump = runtime.jumpToLocation(
@@ -304,6 +296,35 @@ void main() {
     for (final delta in deltas) {
       expect(delta, closeTo(600 * speed * 0.008333, 1e-6));
     }
+  });
+
+  test('等待正文時略過的時間不會累加到下一次位移', () async {
+    final pending = Completer<bool>();
+    final deltas = <double>[];
+    viewport.continuousScrollBy = (delta) async {
+      deltas.add(delta);
+      return deltas.length == 1 ? pending.future : true;
+    };
+    autoPage.start();
+    tick();
+    for (int i = 0; i < 120; i++) {
+      tick();
+    }
+    pending.complete(true);
+    await pumpEventQueue();
+    tick();
+    await pumpEventQueue();
+    expect(deltas, hasLength(2));
+    expect(deltas.last, closeTo(deltas.first, 1e-6));
+  });
+
+  test('到了書尾便停止，不再翻整頁', () async {
+    viewport.continuousScrollBy = (_) async => false;
+    viewport.moveToNextPage = () async => fail('書尾不應再翻頁');
+    autoPage.start();
+    tick();
+    await pumpEventQueue();
+    expect(autoPage.isRunning, isFalse);
   });
 
   test('stopping releases the frame source', () {

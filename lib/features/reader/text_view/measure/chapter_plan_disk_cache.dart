@@ -222,9 +222,9 @@ final class ChapterPlanDiskCache {
           previous = spacer.offset;
         }
         final source = isTitle ? text.title : text.displayText;
-        blocks.add(
+        blocks.addAll(
           ChapterBlock(
-            key: BlockKey(chapterIndex: text.id, blockIndex: next),
+            key: BlockKey(chapterIndex: text.id, blockIndex: blocks.length),
             text: source.substring(start, end),
             charRange: ChapterTextRange(start, end),
             sourceParagraphIndex: paragraph,
@@ -233,7 +233,7 @@ final class ChapterPlanDiskCache {
             layoutBreakBefore: layoutBreakBefore,
             visualLineBreakOffsets: List<int>.unmodifiable(offsets),
             visualLineSpacers: List<LineSpacer>.unmodifiable(spacers),
-          ),
+          ).drawableParts,
         );
         next += 1;
         cursor = end;

@@ -14,8 +14,8 @@ final class AdmissionController extends ChangeNotifier {
 
   final DocumentIndex documentIndex;
 
-  /// 視窗下緣之後／上緣之前必須已排版的距離（px）；捲動中與開書、跳章
-  /// 提交都以同一組領先量為準。
+  /// 視窗下緣之後／上緣之前預先排版的距離。開書與跳章時若只剩視窗外的
+  /// 章節還在取得，當頁先顯示，正文到達後再補足領先量。
   ///
   /// LayoutPump 在拖動與慣性捲動期間仍持續取得每幀時間片補足領先量，
   /// 領先量只需吸收短暫的速度尖峰，不必預先囤積大量正文；前後對稱即可，
@@ -56,7 +56,7 @@ final class AdmissionController extends ChangeNotifier {
   }
 
   void registerChapter(ChapterBlocks blocks) {
-    _chapterBlockCounts[blocks.chapterIndex] = blocks.blocks.length;
+    _chapterBlockCounts[blocks.chapterIndex] = blocks.finalBlockCount!;
     _flushPending();
   }
 
@@ -99,11 +99,11 @@ final class AdmissionController extends ChangeNotifier {
       if (documentIndex.metricsFor(center) == null) {
         admittedThisRound = _admitIfReady(center);
       } else {
-        final forward = _nextForwardKey();
+        final forward = nextForwardKey;
         if (forward != null) {
           admittedThisRound = _admitIfReady(forward) || admittedThisRound;
         }
-        final backward = _nextBackwardKey();
+        final backward = nextBackwardKey;
         if (backward != null) {
           admittedThisRound = _admitIfReady(backward) || admittedThisRound;
         }
@@ -150,25 +150,24 @@ final class AdmissionController extends ChangeNotifier {
     return true;
   }
 
-  BlockKey? _nextForwardKey() {
+  /// 往後只接緊鄰的下一塊。整章排完才知道總數，在那之前不能
+  /// 跳到下一章，也不能把剛交出的最後一塊當成書尾。
+  BlockKey? get nextForwardKey {
     final edge = documentIndex.forwardEdgeKey ?? documentIndex.centerKey;
     final count = _chapterBlockCounts[edge.chapterIndex];
-    if (count == null) return null;
-    if (edge.blockIndex + 1 < count) {
+    if (count == null || edge.blockIndex + 1 < count) {
       return BlockKey(
         chapterIndex: edge.chapterIndex,
         blockIndex: edge.blockIndex + 1,
       );
     }
     final nextChapter = edge.chapterIndex + 1;
-    if (nextChapter >= _chapterCount ||
-        !_chapterBlockCounts.containsKey(nextChapter)) {
-      return null;
-    }
+    if (nextChapter >= _chapterCount) return null;
     return BlockKey(chapterIndex: nextChapter, blockIndex: 0);
   }
 
-  BlockKey? _nextBackwardKey() {
+  /// 反向跨章需要前一章真正的最後一塊。
+  BlockKey? get nextBackwardKey {
     final edge = documentIndex.backwardEdgeKey ?? documentIndex.centerKey;
     if (edge.blockIndex > 0) {
       return BlockKey(

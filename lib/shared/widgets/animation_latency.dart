@@ -30,30 +30,15 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 /// （畫面停了之後 [AppMotion.latencySettle] 到兩倍之間）。動畫在幀外被停掉、
 /// 之後沒有再畫，照樣放得開。兩段動畫之間的預留停頓（[AppMotion.stillGap]）比
 /// [AppMotion.latencySettle] 短，放開不落在那裡：放開時開始的標記要在下一段
-/// 動畫前收尾。一直在動的畫面（網路慢時的骨架呼吸、漫畫自動捲動）開著最多
-/// [AppMotion.latencyMaxHold] 就放開，之後直到畫面靜止滿
-/// [AppMotion.latencySettle] 都不再開：Dart 說這個模式不能一直開，開著時舊生區
-/// 只長不收。
+/// 動畫前收尾。持續的動作等停穩才放開。畫面隱藏或有記憶體壓力時立即放開。
 class AnimationLatency extends StatefulWidget {
   const AnimationLatency({super.key, required this.child});
 
   final Widget child;
 
-  /// 開低延遲模式，放掉回傳的那一個才算不要了；別人要了別的模式時回傳 null。
-  static PerformanceModeRequestHandle? request() {
-    final handle = SchedulerBinding.instance.requestPerformanceMode(
-      DartPerformanceMode.latency,
-    );
-    if (handle != null) {
-      PlatformDispatcher.instance.requestDartPerformanceMode(
-        DartPerformanceMode.latency,
-      );
-    }
-    return handle;
-  }
+  /// 進場的靜止準備也共用同一份要求，回傳結束這段準備的函式。
+  static VoidCallback? request() => _AnimationLatencyState._active?._begin();
 
-  /// 這個開關現在是不是開著（自己拿著記數）。框架的記數也含別人要的（換頁的路由），
-  /// 看不出 Dart 有沒有被通知。
   @visibleForTesting
   static bool get debugHolding =>
       _AnimationLatencyState._active?._handle != null;
@@ -62,30 +47,29 @@ class AnimationLatency extends StatefulWidget {
   State<AnimationLatency> createState() => _AnimationLatencyState();
 }
 
-class _AnimationLatencyState extends State<AnimationLatency> {
-  /// 每一幀畫的時候通知的那一個；持續的幀回呼登記了就拿不掉，換成 null。
+class _AnimationLatencyState extends State<AnimationLatency>
+    with WidgetsBindingObserver {
+  // 持續的幀回呼無法移除，只登記一次，拆掉時清空接收端。
   static _AnimationLatencyState? _active;
   static bool _registered = false;
 
   PerformanceModeRequestHandle? _handle;
-
-  /// 開著或剛開滿 [AppMotion.latencyMaxHold] 時，每隔
-  /// [AppMotion.latencySettle] 看一次這段時間畫面有沒有在動的幀（[_animated]）。
   Timer? _check;
+  int _preparing = 0;
   bool _animated = false;
-  Timer? _cap;
-
-  /// 開滿 [AppMotion.latencyMaxHold] 放開過，靜止滿一段
-  /// [AppMotion.latencySettle] 前不再開。
-  bool _capped = false;
-
-  /// 上一幀之後手指按著移動過；下一幀畫的時候看過就清掉。
   bool _fingerMoved = false;
+  bool _underPressure = false;
+
+  static bool _visible(AppLifecycleState? state) =>
+      state == null ||
+      state == AppLifecycleState.resumed ||
+      state == AppLifecycleState.inactive;
 
   @override
   void initState() {
     super.initState();
     _active = this;
+    WidgetsBinding.instance.addObserver(this);
     GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
     if (!_registered) {
       _registered = true;
@@ -95,7 +79,12 @@ class _AnimationLatencyState extends State<AnimationLatency> {
     }
   }
 
-  /// 只看按著的移動；滑鼠懸停是 [PointerHoverEvent]，不算。
+  VoidCallback _begin() {
+    _preparing++;
+    _hold();
+    return () => _preparing--;
+  }
+
   void _onPointer(PointerEvent event) {
     if (event is PointerMoveEvent) _fingerMoved = true;
   }
@@ -107,13 +96,23 @@ class _AnimationLatencyState extends State<AnimationLatency> {
       return;
     }
     _animated = true;
-    if (_handle != null || _capped) return;
-    _handle = AnimationLatency.request();
-    _cap = Timer(AppMotion.latencyMaxHold, () {
-      _capped = true;
-      _drop();
-    });
-    _check?.cancel();
+    _hold();
+  }
+
+  void _hold() {
+    if (_handle != null ||
+        _underPressure ||
+        !_visible(WidgetsBinding.instance.lifecycleState)) {
+      return;
+    }
+    final handle = SchedulerBinding.instance.requestPerformanceMode(
+      DartPerformanceMode.latency,
+    );
+    if (handle == null) return;
+    _handle = handle;
+    PlatformDispatcher.instance.requestDartPerformanceMode(
+      DartPerformanceMode.latency,
+    );
     _armCheck();
   }
 
@@ -123,29 +122,52 @@ class _AnimationLatencyState extends State<AnimationLatency> {
   }
 
   void _onCheck() {
-    if (_animated) {
+    if (_animated || _preparing > 0) {
       _armCheck();
       return;
     }
     _check = null;
-    _capped = false;
+    _underPressure = false;
     _drop();
   }
 
-  /// 放開：Dart 當場補做延後的回收（開始標記）。
+  @override
+  void didHaveMemoryPressure() {
+    if (_handle == null) return;
+    // 保留靜止檢查，持續播放期間不在下一幀重新要求延後回收。
+    _underPressure = true;
+    _drop();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_visible(state)) {
+      _reset();
+    } else if (_preparing > 0) {
+      _hold();
+    }
+  }
+
   void _drop() {
-    _cap?.cancel();
-    _cap = null;
     _handle?.dispose();
     _handle = null;
   }
 
+  void _reset() {
+    _check?.cancel();
+    _check = null;
+    _fingerMoved = false;
+    _animated = false;
+    _underPressure = false;
+    _drop();
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
     if (identical(_active, this)) _active = null;
-    _check?.cancel();
-    _drop();
+    _reset();
     super.dispose();
   }
 

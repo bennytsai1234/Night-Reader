@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show precisionErrorTolerance;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -8,6 +9,112 @@ import 'package:night_reader/features/reader/text_view/paragraph/paragraph_cache
 
 import 'cached_block_widget.dart';
 import 'block_sliver.dart';
+import 'text_paint_batch.dart';
+
+/// 原生捲動保留小數。只在繪製和命中測試時對齊最近的實體像素，
+/// 讓所有字行、標註與選字把手一起移動。每次由絕對位置算，慢滑不丟距離。
+final class ReaderPixelAlignment extends SingleChildRenderObjectWidget {
+  const ReaderPixelAlignment({
+    super.key,
+    required this.scroll,
+    required super.child,
+  });
+
+  final ScrollController scroll;
+
+  @override
+  RenderReaderPixelAlignment createRenderObject(BuildContext context) =>
+      RenderReaderPixelAlignment(
+        scroll,
+        MediaQuery.devicePixelRatioOf(context),
+      );
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant RenderReaderPixelAlignment renderObject,
+  ) {
+    renderObject.update(scroll, MediaQuery.devicePixelRatioOf(context));
+  }
+}
+
+final class RenderReaderPixelAlignment extends RenderProxyBox {
+  RenderReaderPixelAlignment(this._scroll, this._ratio);
+
+  ScrollController _scroll;
+  double _ratio;
+
+  @override
+  bool get isRepaintBoundary => true;
+
+  void update(ScrollController scroll, double ratio) {
+    if (scroll == _scroll && ratio == _ratio) return;
+    if (attached) _scroll.removeListener(_moved);
+    _scroll = scroll;
+    _ratio = ratio;
+    if (attached) _scroll.addListener(_moved);
+    _moved();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _scroll.addListener(_moved);
+  }
+
+  @override
+  void detach() {
+    _scroll.removeListener(_moved);
+    super.detach();
+  }
+
+  void _moved() {
+    markNeedsPaint();
+    markNeedsSemanticsUpdate();
+  }
+
+  static double alignedPhysicalOffset(double physical) {
+    // 捲動保留原始精度。繪製、點選和座標轉換共用這個絕對位置，
+    // 正負半像素都向遠離零的一側取整，來回累加的浮點誤差不改變落點。
+    const relativePrecision = 1 / (1 << 52);
+    final magnitude = physical.abs();
+    final tolerance = precisionErrorTolerance + magnitude * relativePrecision;
+    final lower = magnitude.truncateToDouble();
+    final fraction = magnitude - lower;
+    if (fraction > 0 && (fraction - 0.5).abs() <= tolerance) {
+      return physical.sign * (lower + 1);
+    }
+    return physical.roundToDouble();
+  }
+
+  Offset get _shift {
+    if (!_scroll.hasClients) return Offset.zero;
+    final pixels = _scroll.offset;
+    final aligned = alignedPhysicalOffset(pixels * _ratio);
+    // 繪製端用單精度座標。行基線正好在半像素時，浮點誤差可能讓同一行
+    // 在兩側交替取整，固定往同一側偏一個 8192 像素座標的單精度間距。
+    const tieBreak = 1 / 1024;
+    return Offset(0, pixels - (aligned - tieBreak) / _ratio);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) =>
+      super.paint(context, offset + _shift);
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) =>
+      result.addWithPaintOffset(
+        offset: _shift,
+        position: position,
+        hitTest: (result, point) =>
+            super.hitTestChildren(result, position: point),
+      );
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    transform.translateByDouble(0, _shift.dy, 0, 1);
+  }
+}
 
 final class ReaderScrollView extends StatelessWidget {
   /// Flutter's RenderSliverFixedExtentBoxAdaptor force-unwraps the result of
@@ -27,6 +134,7 @@ final class ReaderScrollView extends StatelessWidget {
     super.key,
     required this.centerKey,
     required this.documentIndex,
+    required this.textPaint,
     required this.namespace,
     required this.measurementStore,
     required this.paragraphCache,
@@ -43,6 +151,7 @@ final class ReaderScrollView extends StatelessWidget {
   /// 每次 build 換 key 會讓 CustomScrollView 整個 sliver 重掛。
   final GlobalKey centerKey;
   final DocumentIndex documentIndex;
+  final TextPaintBatch textPaint;
   final MeasurementNamespace namespace;
   final MeasurementStore measurementStore;
   final ParagraphCache paragraphCache;
@@ -88,6 +197,7 @@ final class ReaderScrollView extends StatelessWidget {
       documentIndex: documentIndex,
       beforeCenter: beforeCenter,
       delegate: BlockSliverChildDelegate(
+        textPaint: textPaint,
         documentIndex: documentIndex,
         beforeCenter: beforeCenter,
         resetGeneration: documentIndex.resetGeneration,
@@ -134,6 +244,7 @@ final class ReaderScrollView extends StatelessWidget {
 final class BlockSliverChildDelegate extends SliverChildDelegate {
   const BlockSliverChildDelegate({
     required this.documentIndex,
+    required this.textPaint,
     required this.beforeCenter,
     required this.resetGeneration,
     required this.namespace,
@@ -145,6 +256,7 @@ final class BlockSliverChildDelegate extends SliverChildDelegate {
   });
 
   final DocumentIndex documentIndex;
+  final TextPaintBatch textPaint;
   final bool beforeCenter;
   final int resetGeneration;
   final MeasurementNamespace namespace;
@@ -164,6 +276,7 @@ final class BlockSliverChildDelegate extends SliverChildDelegate {
     return Padding(
       padding: horizontalPadding,
       child: CachedBlockWidget(
+        textPaint: textPaint,
         blockKey: key,
         epoch: epoch,
         namespace: namespace,
@@ -181,7 +294,8 @@ final class BlockSliverChildDelegate extends SliverChildDelegate {
 
   @override
   bool shouldRebuild(covariant BlockSliverChildDelegate oldDelegate) {
-    return !identical(documentIndex, oldDelegate.documentIndex) ||
+    return !identical(textPaint, oldDelegate.textPaint) ||
+        !identical(documentIndex, oldDelegate.documentIndex) ||
         beforeCenter != oldDelegate.beforeCenter ||
         resetGeneration != oldDelegate.resetGeneration ||
         namespace != oldDelegate.namespace ||

@@ -323,11 +323,6 @@ class AppMotion {
   /// 開始標記；也要夠短，使用者停手後回收很快補上。
   static const Duration latencySettle = Duration(milliseconds: 500);
 
-  /// 連續開著最多多久：Dart 說這個模式不能一直開，開著時舊生區只長不收。
-  /// 一直在播的動畫（網路慢時的骨架呼吸、漫畫自動捲動）開滿就放開，之後直到
-  /// 畫面靜止滿 [latencySettle] 才再開。
-  static const Duration latencyMaxHold = Duration(seconds: 5);
-
   // ─── 換場 ───────────────────────────────────────────────────────────
 
   /// 淡入淡出（Telegram 0.25s easeInOut）：內容、封面、角標、空態、玻璃與提示框

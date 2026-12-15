@@ -7,7 +7,30 @@
 # check：限速、120Hz、用顯示卡畫、無障礙服務連著，都對才回 0（emulator_round.sh 每輪先跑）。
 set -e
 state="${TMPDIR:-/tmp}/night-reader-throttle"
-pid=$(pgrep -f qemu-system-x86_64 | head -1)
+# 同機可能另有虛擬機。只認指定 Android 模擬器的啟動參數。
+emulator_pid() {
+  local serial="${ANDROID_SERIAL:-$(adb get-serialno 2>/dev/null)}" avd candidate arg found
+  local -a argv
+  [[ "$serial" =~ ^emulator-[0-9]+$ ]] || return 0
+  avd=$(adb -s "$serial" emu avd name 2>/dev/null | tr -d '\r' | sed -n '1p')
+  [ -n "$avd" ] || return 0
+  found=
+  for candidate in $(pgrep -f '^([^ ]*/)?qemu-system-x86_64(-headless)? '); do
+    mapfile -d '' -t argv < "/proc/$candidate/cmdline" || continue
+    local name= port=
+    for ((arg=1; arg<${#argv[@]}; arg++)); do
+      case "${argv[arg]}" in
+        -avd) name=${argv[arg+1]} ;;
+        -port|-ports) port=${argv[arg+1]%%,*} ;;
+      esac
+    done
+    [[ "$name" = "$avd" && ( -z "$port" || "$port" = "${serial#emulator-}" ) ]] || continue
+    [ -z "$found" ] || return 0
+    found="$candidate"
+  done
+  echo "$found"
+}
+pid=$(emulator_pid)
 cpus="4 5 6 7 12 13 14 15"
 if [ "$1" = on ]; then
   [ -n "$pid" ] || { echo '模擬器沒在跑'; exit 1; }

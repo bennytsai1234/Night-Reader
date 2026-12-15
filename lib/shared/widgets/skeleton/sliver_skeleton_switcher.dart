@@ -137,7 +137,7 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
           SliverSkeletonSwitcher.prepareBudget);
       _prepareNext(round, work, longestSoFar);
     });
-    // 骨架呼吸停了（開滿 5 秒，ADR 0036）也要有下一幀接著做。
+    // 骨架呼吸停了也要有下一幀接著做。
     WidgetsBinding.instance.scheduleFrame();
   }
 

@@ -100,11 +100,10 @@ class ReaderAutoPageController extends ChangeNotifier {
   }
 
   void _onFrame(Duration elapsed) {
-    // 上一步還沒做完時不更新時鐘，下一步的位移會涵蓋這段時間。
-    if (_stepping) return;
     final last = _lastFrame;
     _lastFrame = elapsed;
-    if (last == null) return;
+    // 上一步仍在等正文時只更新時鐘，下一步不補走等待的距離。
+    if (last == null || _stepping) return;
     final seconds =
         (elapsed - last).inMicroseconds / Duration.microsecondsPerSecond;
     unawaited(_stepAsync(seconds));
@@ -115,7 +114,7 @@ class ReaderAutoPageController extends ChangeNotifier {
     _stepping = true;
     final run = _run;
     try {
-      final moved = await _step(run, seconds);
+      final moved = await _step(seconds);
       if (!moved && run == _run && !_paused) stop();
       return moved;
     } catch (error, stackTrace) {
@@ -128,8 +127,7 @@ class ReaderAutoPageController extends ChangeNotifier {
     }
   }
 
-  Future<bool> _step(int run, double seconds) async {
-    bool current() => run == _run && !_paused;
+  Future<bool> _step(double seconds) async {
     // 等跳章正文、正文照新的排版或內容重排（轉螢幕、分割畫面之後），或紙
     // 還蓋著正文（排好後掀紙前的預留停頓）時紙下的正文不動；這一步跳過，
     // 不當成到了書尾而停下。
@@ -140,23 +138,10 @@ class ReaderAutoPageController extends ChangeNotifier {
       return true;
     }
     final delta = _scrollDelta(seconds);
-    if (delta > 0) {
-      final continuousScrollBy = _viewportController?.continuousScrollBy;
-      if (continuousScrollBy != null && await continuousScrollBy(delta)) {
-        return true;
-      }
-      if (!current()) return false;
-      final scrollBy = _viewportController?.scrollBy;
-      if (scrollBy != null && await scrollBy(delta)) return true;
-    }
-    if (!current()) return false;
-    // 翻頁可能要等下一章排好：等的期間暫停或停了就不翻（選單打開時的位置
-    // 不被等到的這一下帶走）。
-    final moveToNextPage = _viewportController?.moveToNextPage;
-    if (moveToNextPage != null && await moveToNextPage(isWanted: current)) {
-      return true;
-    }
-    return false;
+    if (delta <= 0) return true;
+    final advance = _viewportController?.continuousScrollBy;
+    if (advance == null) return false;
+    return advance(delta);
   }
 
   double _scrollDelta(double seconds) {

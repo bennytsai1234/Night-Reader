@@ -39,11 +39,16 @@ Future<int> _serviceCount() async {
   return RegExp('Dart VM service is listening').allMatches(log).length;
 }
 
-Future<VmService> _connect(String http) async {
-  final port = RegExp(r':(\d+)/').firstMatch(http)!.group(1)!;
-  await _adb(['forward', 'tcp:$port', 'tcp:$port']);
-  final ws = '${http.replaceFirst('http://', 'ws://')}ws';
-  return vmServiceConnectUri(ws);
+Future<VmService> _connect(String http, List<int> ports) async {
+  final uri = Uri.parse(http);
+  final result = await _adb(['forward', 'tcp:0', 'tcp:${uri.port}']);
+  final port = int.tryParse(result.stdout.toString().trim());
+  if (result.exitCode != 0 || port == null || port <= 0) {
+    throw StateError('無法連到模擬器的效能取樣服務：${result.stderr}');
+  }
+  ports.add(port);
+  final ws = uri.replace(scheme: 'ws', port: port, path: '${uri.path}ws');
+  return vmServiceConnectUri(ws.toString());
 }
 
 Future<String> _mainIsolate(VmService svc) async {
@@ -57,6 +62,49 @@ Future<String> _mainIsolate(VmService svc) async {
 }
 
 Future<void> main(List<String> args) async {
+  final ports = <int>[];
+  try {
+    await _run(args, ports);
+  } finally {
+    for (final port in ports) {
+      await _adb(['forward', '--remove', 'tcp:$port']);
+    }
+  }
+}
+
+/// 取樣只在本次追蹤期間生效。關閉連線本身不會停止 VM 的取樣器。
+final class CpuSampling {
+  CpuSampling(this.service);
+
+  final VmService service;
+  final _previous = <String, String>{};
+
+  Future<void> start() async {
+    const requested = {'profiler': 'true', 'profile_period': '250'};
+    final flags = (await service.getFlagList()).flags!;
+    for (final entry in requested.entries) {
+      final original = flags
+          .firstWhere((f) => f.name == entry.key)
+          .valueAsString!;
+      if (original == entry.value) continue;
+      _previous[entry.key] = original;
+      await service.setFlag(entry.key, entry.value);
+    }
+  }
+
+  Future<void> close() async {
+    try {
+      await Future.wait([
+        for (final name in _previous.keys.toList().reversed)
+          service.setFlag(name, _previous[name]!),
+      ]);
+    } finally {
+      await service.dispose();
+    }
+  }
+}
+
+Future<void> _run(List<String> args, List<int> ports) async {
   final pkg = args.length > 1 ? args[1] : 'com.inkpage.reader.debug';
   final steps = File(args[0])
       .readAsLinesSync()
@@ -65,53 +113,64 @@ Future<void> main(List<String> args) async {
       .toList();
   final clock = Stopwatch()..start();
   final touches = <double>[];
-  VmService? svc;
+  CpuSampling? sampling;
   String? iso;
   // VM 的時鐘（微秒）對到這支程式的時鐘（毫秒）。
   var vmAt = 0;
   var wallAt = 0.0;
 
   Future<void> attach(String http) async {
-    svc = await _connect(http);
-    iso = await _mainIsolate(svc!);
-    await svc!.setFlag('profiler', 'true');
-    await svc!.setFlag('profile_period', '250');
-    await svc!.clearCpuSamples(iso!);
-    vmAt = (await svc!.getVMTimelineMicros()).timestamp!;
+    final svc = await _connect(http, ports);
+    sampling = CpuSampling(svc);
+    iso = await _mainIsolate(svc);
+    await sampling!.start();
+    await svc.clearCpuSamples(iso!);
+    vmAt = (await svc.getVMTimelineMicros()).timestamp!;
     wallAt = clock.elapsedMicroseconds / 1000;
   }
 
-  // 沒有冷啟動的場景：先連上正在跑的那一個程序，再開始操作。
-  if (!steps.any((l) => l.startsWith('am start'))) {
-    await attach(await _waitForService(since: 0));
-    clock.reset();
-    wallAt = 0;
-  }
-  var planned = 0.0; // 步驟檔排定的時刻（毫秒），sleep 照這個走，不累積延遲。
-  for (final line in steps) {
-    if (line.startsWith('sleep')) {
-      planned += double.parse(line.split(RegExp(r'\s+'))[1]) * 1000;
-      final wait = planned - clock.elapsedMicroseconds / 1000;
-      if (wait > 0) {
-        await Future<void>.delayed(
-          Duration(microseconds: (wait * 1000).round()),
-        );
+  late final CpuSamples s;
+  try {
+    // 沒有冷啟動的場景：先連上正在跑的那一個程序，再開始操作。
+    if (!steps.any((l) => l.startsWith('am start'))) {
+      await attach(await _waitForService(since: 0));
+      clock.reset();
+      wallAt = 0;
+    }
+    var planned = 0.0; // 步驟檔排定的時刻（毫秒），sleep 照這個走，不累積延遲。
+    for (final line in steps) {
+      if (line.startsWith('sleep')) {
+        planned += double.parse(line.split(RegExp(r'\s+'))[1]) * 1000;
+        final wait = planned - clock.elapsedMicroseconds / 1000;
+        if (wait > 0) {
+          await Future<void>.delayed(
+            Duration(microseconds: (wait * 1000).round()),
+          );
+        }
+        continue;
       }
-      continue;
-    }
-    if (line.startsWith('input')) touches.add(clock.elapsedMicroseconds / 1000);
-    if (line.startsWith('am start')) {
-      final before = await _serviceCount();
-      await svc?.dispose();
-      svc = null;
+      if (line.startsWith('input')) {
+        touches.add(clock.elapsedMicroseconds / 1000);
+      }
+      if (line.startsWith('am force-stop') || line.startsWith('am start')) {
+        final previous = sampling;
+        sampling = null;
+        await previous?.close();
+      }
+      if (line.startsWith('am start')) {
+        final before = await _serviceCount();
+        await _adb(['shell', line]);
+        await attach(await _waitForService(since: before));
+        continue;
+      }
       await _adb(['shell', line]);
-      await attach(await _waitForService(since: before));
-      continue;
     }
-    await _adb(['shell', line]);
+    final svc = sampling!.service;
+    final end = (await svc.getVMTimelineMicros()).timestamp!;
+    s = await svc.getCpuSamples(iso!, vmAt, end - vmAt);
+  } finally {
+    await sampling?.close();
   }
-  final end = (await svc!.getVMTimelineMicros()).timestamp!;
-  final s = await svc!.getCpuSamples(iso!, vmAt, end - vmAt);
   final fns = s.functions!;
   final period = s.samplePeriod! / 1000.0;
 
@@ -188,5 +247,4 @@ Future<void> main(List<String> args) async {
     stdout.writeln('  自己：${top(self, 5)}');
     stdout.writeln('  App：${top(incl, 8)}');
   }
-  await svc!.dispose();
 }

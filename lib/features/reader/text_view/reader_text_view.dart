@@ -36,6 +36,7 @@ import 'overlay/reader_unavailable_message.dart';
 import 'overlay/selection_service.dart';
 import 'overlay/reader_text_selection_layer.dart';
 import 'overlay/reader_text_touch.dart';
+import 'paragraph/paragraph_cache.dart';
 import 'pipeline/layout_disk_cache.dart';
 import 'pipeline/layout_pipeline.dart';
 import 'progress/progress_calculator.dart';
@@ -46,6 +47,7 @@ import 'text/text_preprocessor.dart';
 import 'view/admission_controller.dart';
 import 'view/reader_scroll_controller.dart';
 import 'view/reader_scroll_view.dart';
+import 'view/text_paint_batch.dart';
 import 'view/viewport_commands.dart';
 
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -79,7 +81,7 @@ class ReaderTextView extends StatefulWidget {
     this.skeletonPages,
     this.preprocessor = const TextPreprocessor(),
     this.enableDiskCache = true,
-    this.paragraphCacheCapacity = 512,
+    this.paragraphCacheCapacity = ParagraphCache.defaultCapacity,
     this.pageTurnOverlap = 1,
     this.pageTurnDuration = AppMotion.readerPageTurnNormal,
     this.skeletonBreath,
@@ -165,6 +167,7 @@ class ReaderTextView extends StatefulWidget {
 class _ReaderTextViewState extends State<ReaderTextView>
     with TickerProviderStateMixin {
   static const String _friendlyErrorMessage = '閱讀內容暫時無法顯示，請稍後再試';
+  final _textPaint = TextPaintBatch();
   final GlobalKey _centerKey = GlobalKey(debugLabel: 'text-view-center-sliver');
   final MeasurementStore _measurementStore = MeasurementStore();
   final DocumentIndex _documentIndex = DocumentIndex(
@@ -403,6 +406,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
 
   @override
   void dispose() {
+    _invalidateMotion();
     _lifecycle.dispose();
     widget.controlsVisible?.removeListener(_onControlsVisibleChanged);
     _unregisterRuntime(widget.runtime);
@@ -571,8 +575,13 @@ class _ReaderTextViewState extends State<ReaderTextView>
         epoch.contentGeneration != state.contentGeneration;
   }
 
-  void _handleEpochRebuild() {
+  void _invalidateMotion() {
     _runtimeLocationRevision += 1;
+    _viewportCommands.cancelPageWait();
+  }
+
+  void _handleEpochRebuild() {
+    _invalidateMotion();
     _restoreRevision += 1;
     _setTextLaidOut(false);
     // 舊世代的還原跟著作廢，它要的預算不留到新的排版管線。
@@ -638,9 +647,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
       if (blocks == null || !isCurrent()) return false;
       _windowCenter = chapter;
 
-      // Open and jump wait for the steady-state lead in both directions, but
-      // only as far as that distance reaches: the window loop below pulls in
-      // an adjacent chapter exactly when the lead crosses into it.
+      // 開書、跳章都先排前後的領先量。只有視窗外還在等章節時，先交出當頁。
       final operationOwnsReadyWorld =
           operationKind == ReaderOperationKind.open ||
           operationKind == ReaderOperationKind.jump;
@@ -735,9 +742,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     return result;
   }
 
-  /// 捲動停在 [resting] 時還原完成前要排好的範圍：那一屏；[withLead] 時
-  /// 再加上前後的領先量（開書與跳章，和平常捲動時相同，第一個能操作的
-  /// 畫面不用等手勢再補）。正文不會再變多的一側只到排好的邊緣為止。
+  /// 停在 [resting] 時需要的那一屏。[withLead] 另包含預先排版的範圍，
+  /// 正文不會再變多的一側只到排好的邊緣為止。
   ({double top, double bottom}) _readyWindow(
     double resting, {
     required bool withLead,
@@ -783,6 +789,10 @@ class _ReaderTextViewState extends State<ReaderTextView>
       if (resting != null) {
         final ready = _readyWindow(resting, withLead: withLead);
         if (pipeline.windowReady(ready.top, ready.bottom)) return resting;
+        if (withLead && pipeline.waitingOnlyForChapter) {
+          final visible = _readyWindow(resting, withLead: false);
+          if (pipeline.windowReady(visible.top, visible.bottom)) return resting;
+        }
       }
       // Cached exact metrics may advance admission synchronously, without
       // creating a layout task. Re-evaluate that progress before waiting.
@@ -841,7 +851,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
         // 先記成拖動：收掉選取、取消跳轉時同步通知的監聽者看到的就是手指在捲。
         _setFinger(_FingerScroll.dragging);
         _touch.clear();
-        _runtimeLocationRevision += 1;
+        _invalidateMotion();
         widget.runtime.cancelJumpForUserScroll();
       } else if (!byFinger && _finger == _FingerScroll.dragging) {
         _setFinger(_FingerScroll.flinging);
@@ -1020,15 +1030,15 @@ class _ReaderTextViewState extends State<ReaderTextView>
   bool get _veilHoldsText =>
       _textLaidOut && _veil.isVisible && !_veil.isRevealing;
 
-  /// 停住紙下正在跑的捲動（甩動的慣性、已經開始的拖動），固定在蓋紙那一刻
-  /// 的位置。`jumpTo` 會結束目前的捲動活動，進行中的拖動也一併作廢。
-  void _holdScrollUnderVeil() {
+  /// 蓋紙或離開前終止慣性和拖動。先交還捲動權，避免同步發出的結束通知
+  /// 觸發邊界重試或另存一次進度。
+  double? _stopAtCurrentOffset() {
     final controller = _scrollController;
-    if (controller == null || !controller.hasClients) return;
+    if (controller == null || !controller.hasClients) return null;
     final position = controller.position;
-    _veilHoldOffset = position.pixels;
-    position.jumpTo(position.pixels);
     _setFinger(_FingerScroll.none);
+    position.jumpTo(position.pixels);
+    return position.pixels;
   }
 
   void _holdScrollUnderVeilAgain() {
@@ -1205,7 +1215,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (!await _awaitCovered()) return false;
     if (!identical(widget.runtime, runtime) || !owned()) return false;
     final pipeline = _pipeline;
-    _runtimeLocationRevision += 1;
+    _invalidateMotion();
     final revision = ++_restoreRevision;
     bool current() =>
         mounted &&
@@ -1287,7 +1297,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     pageTurnDuration: () => widget.pageTurnDuration,
     captureOwner: _captureCommandOwner,
     userScrolling: () => _finger != _FingerScroll.none,
-    onStop: () => _runtimeLocationRevision += 1,
+    onStop: _invalidateMotion,
     onSettled: _handleScrollSettled,
     onScrolled: () {
       _scheduleMotionCapture();
@@ -1303,7 +1313,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     widget.viewportController
       ?..dismissSelection = _dismissSelection
       ..isTextCovered = _isTextCovered
-      ..rememberPage = _rememberPage;
+      ..prepareForExit = _prepareForExit;
   }
 
   bool _isTextCovered() => _veilHoldsText;
@@ -1327,8 +1337,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (controller.isTextCovered == _isTextCovered) {
       controller.isTextCovered = null;
     }
-    if (controller.rememberPage == _rememberPage) {
-      controller.rememberPage = null;
+    if (controller.prepareForExit == _prepareForExit) {
+      controller.prepareForExit = null;
     }
   }
 
@@ -1420,7 +1430,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (!wasHolding) {
       // 紙從這一幀開始畫在正文上、攔下觸控。
       _touch.clear();
-      _holdScrollUnderVeil();
+      _veilHoldOffset = _stopAtCurrentOffset();
       _scheduleRebuild();
     }
     if (_veil.isCovered || _covering != null) return;
@@ -1487,6 +1497,12 @@ class _ReaderTextViewState extends State<ReaderTextView>
   })?
   _rememberedPage;
 
+  void _prepareForExit() {
+    _invalidateMotion();
+    _stopAtCurrentOffset();
+    _rememberPage();
+  }
+
   /// 記下畫面上這一頁每一行字的位置與進度，下次從這裡開書時骨架照它畫。
   /// 正文還沒排好、紙還蓋著（跳章中）時不記：畫面上不是要記的那一頁。
   void _rememberPage() {
@@ -1497,7 +1513,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     final location = _captureVisibleLocation();
     final offset = _effectiveScrollOffset();
     if (location == null || offset == null) return;
-    // 離開時已經在返回動畫開始前記過（[ReaderViewportController.rememberPage]）、
+    // 離開時已經在返回動畫開始前記過（[ReaderViewportController.prepareForExit]）、
     // 之後沒動過：拆閱讀頁時不再量一次。
     final remembered = (
       location: location,
@@ -1580,6 +1596,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
         final visualContent = NotificationListener<ScrollNotification>(
           onNotification: _handleScrollNotification,
           child: ReaderScrollView(
+            textPaint: _textPaint,
             centerKey: _centerKey,
             documentIndex: _documentIndex,
             namespace: _pipeline.namespace,
@@ -1630,56 +1647,59 @@ class _ReaderTextViewState extends State<ReaderTextView>
         );
         // 長按與捲動在同一個手勢競技場：先拖動就是捲動，按住不動才選字。
         // 選取層在點擊層之外，按把手與選單不會被當成點正文。
+        final selectableText = ReaderTextSelectionLayer(
+          selection: _touch.selection,
+          repaint: controller,
+          paintFor: _touch.paintFor,
+          caretAt: _touch.caretAt,
+          autoScrollBy: _viewportCommands.selectionScrollBy,
+          onAutoScrollEnd: () =>
+              unawaited(_viewportCommands.settleAfterSelectionScroll()),
+          onHide: widget.onHideText == null
+              ? null
+              : (selection) => widget.onHideText!(selection.inParagraphs),
+          onReplace: widget.onReplaceText == null
+              ? null
+              : (selection) => widget.onReplaceText!(selection.inParagraphs),
+          onAiReplace: widget.onAiReplaceText == null
+              ? null
+              : (selection) => widget.onAiReplaceText!(selection.inParagraphs),
+          onBookmark: widget.onBookmarkText == null
+              ? null
+              : (selection) => widget.onBookmarkText!(selection.asBookmark),
+          onHighlight: widget.onHighlightText == null
+              ? null
+              : (selection) => widget.onHighlightText!(selection.asHighlight),
+          onReadAloud: widget.onReadAloudText,
+          highlightColor: widget.highlightColor,
+          child: _whileControls(
+            (controlsVisible, child) => ReaderPointerTapLayer(
+              onTapUp: widget.onContentTapUp == null || controlsVisible
+                  ? null
+                  : _touch.handleTapUp,
+              suppressTapAtPointerDown: _isUserFlingInProgress,
+              child: GestureDetector(
+                // 不能選字時長按只提示原因（朗讀、自動翻頁）；閱讀選單開著
+                // 與紙蓋著時不提示。
+                onLongPressStart: controlsVisible || _veilHoldsText
+                    ? null
+                    : widget.textSelectionEnabled
+                    ? (details) =>
+                          unawaited(_touch.handleLongPressStart(details))
+                    : widget.onSelectionBlocked == null
+                    ? null
+                    : (_) => widget.onSelectionBlocked!(),
+                child: child,
+              ),
+            ),
+            child: readerStack,
+          ),
+        );
         return ColoredBox(
           color: widget.backgroundColor,
-          child: ReaderTextSelectionLayer(
-            selection: _touch.selection,
-            repaint: controller,
-            paintFor: _touch.paintFor,
-            caretAt: _touch.caretAt,
-            autoScrollBy: _viewportCommands.selectionScrollBy,
-            onAutoScrollEnd: () =>
-                unawaited(_viewportCommands.settleAfterSelectionScroll()),
-            onHide: widget.onHideText == null
-                ? null
-                : (selection) => widget.onHideText!(selection.inParagraphs),
-            onReplace: widget.onReplaceText == null
-                ? null
-                : (selection) => widget.onReplaceText!(selection.inParagraphs),
-            onAiReplace: widget.onAiReplaceText == null
-                ? null
-                : (selection) =>
-                      widget.onAiReplaceText!(selection.inParagraphs),
-            onBookmark: widget.onBookmarkText == null
-                ? null
-                : (selection) => widget.onBookmarkText!(selection.asBookmark),
-            onHighlight: widget.onHighlightText == null
-                ? null
-                : (selection) => widget.onHighlightText!(selection.asHighlight),
-            onReadAloud: widget.onReadAloudText,
-            highlightColor: widget.highlightColor,
-            child: _whileControls(
-              (controlsVisible, child) => ReaderPointerTapLayer(
-                onTapUp: widget.onContentTapUp == null || controlsVisible
-                    ? null
-                    : _touch.handleTapUp,
-                suppressTapAtPointerDown: _isUserFlingInProgress,
-                child: GestureDetector(
-                  // 不能選字時長按只提示原因（朗讀、自動翻頁）；閱讀選單開著
-                  // 與紙蓋著時不提示。
-                  onLongPressStart: controlsVisible || _veilHoldsText
-                      ? null
-                      : widget.textSelectionEnabled
-                      ? (details) =>
-                            unawaited(_touch.handleLongPressStart(details))
-                      : widget.onSelectionBlocked == null
-                      ? null
-                      : (_) => widget.onSelectionBlocked!(),
-                  child: child,
-                ),
-              ),
-              child: readerStack,
-            ),
+          child: ReaderPixelAlignment(
+            scroll: controller,
+            child: selectableText,
           ),
         );
       },

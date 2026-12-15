@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# 閱讀器離線壓力測試。預設七組。回收診斷另用 gc 或 continuous。
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+# quality 另跑淺深色逐幀重播和同一版本錄好的 Android 快滑追蹤。
+traces=
+if [[ $# == 1 && $1 == visual ]]; then
+  set -- quality-light quality-dark
+elif [[ ${1:-} == quality ]]; then
+  if [[ $# != 2 || ! -d "$2" ]]; then
+    echo '用法：tool/reader_stress/run.sh quality <包含向前及往返各三輪的追蹤目錄>' >&2
+    exit 2
+  fi
+  traces=$2
+  set -- quality-light quality-dark
+fi
+all=(fixed close ctrl edge light dark soak)
+if (( $# == 0 )); then set -- all; fi
+if [[ "$1" == all && $# == 1 ]]; then set -- "${all[@]}"; fi
+for group in "$@"; do
+  case "$group" in
+    fixed|close|ctrl|edge|light|dark|soak|gc|continuous|return|quality-light|quality-dark) ;;
+    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge light dark soak gc continuous return | visual | quality <追蹤目錄>]" >&2; exit 2 ;;
+  esac
+done
+
+out=".local/reader-stress/$(date +%Y%m%d-%H%M%S)-$$"
+mkdir -p "$out"
+echo "結果寫入 $out"
+printf 'group\tseconds\tstatus\n' > "$out/times.tsv"
+total=$SECONDS
+failed=0
+for group in "$@"; do
+  mode=$group
+  target=scroll
+  flags=()
+  frame_gc=0
+  case "$group" in
+    close|ctrl) target=reopen ;;
+    return) target=return_scroll; flags+=(--enable-vmservice) ;;
+    gc|continuous) target=latency; frame_gc=1; flags+=(--enable-vmservice) ;;
+    light) mode=pixels ;;
+    dark) mode=pixels; flags+=(--dart-define=DARK=true) ;;
+    quality-light|quality-dark)
+      target=quality
+      if [[ "$group" == quality-dark ]]; then flags+=(--dart-define=DARK=true); fi
+      ;;
+  esac
+  echo "執行 $group"
+  start=$SECONDS
+  status=0
+  dest=$out
+  if [[ $target == quality ]]; then dest="$out/$group"; fi
+  FRAME_GC=$frame_gc bash tool/flutter_test.sh --no-pub "tool/reader_stress/$target.dart" \
+    "--dart-define=READER_STRESS=$mode" "--dart-define=STRESS_OUTPUT=$dest" \
+    "${flags[@]}" > "$out/$group.log" 2>&1 || status=$?
+  if [[ $target == quality ]]; then
+    if (( status )); then
+      cat "$out/$group.log"
+      status=2
+    else
+      python3 tool/reader_stress/quality.py "$dest" > "$dest.json" || status=$?
+      echo "逐幀結果 $dest.json"
+    fi
+  fi
+  elapsed=$((SECONDS-start))
+  printf '%s\t%s\t%s\n' "$group" "$elapsed" "$status" >> "$out/times.tsv"
+  if (( status )); then
+    if [[ $target != quality ]]; then cat "$out/$group.log"; status=1; fi
+    echo "$group 失敗，耗時 $elapsed 秒" >&2
+    if (( status > failed )); then failed=$status; fi
+  else
+    grep -E 'All tests passed!|^SOAK DONE |^EXIT SUMMARY |^GC |^RETURN |^PIXELS ' "$out/$group.log" || true
+    echo "$group 通過，耗時 $elapsed 秒"
+  fi
+done
+if [[ -n ${traces:-} ]]; then
+  status=0
+  "${PY:-python3}" tool/phone_trace/reader_raster_report.py "$traces" "$out/android" || status=$?
+  if (( status > failed )); then failed=$status; fi
+  echo "裝置結果 $out/android"
+fi
+echo "總共 $((SECONDS-total)) 秒，逐組耗時見 $out/times.tsv"
+exit "$failed"

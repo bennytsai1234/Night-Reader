@@ -1,5 +1,6 @@
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/features/reader/text_view/view/admission_controller.dart';
+import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 import 'package:night_reader/features/reader/text_view/measure/chapter_plan_disk_cache.dart';
 import 'package:night_reader/features/reader/text_view/measure/metrics_disk_cache.dart';
 import 'package:night_reader/features/reader/text_view/measure/document_index.dart';
@@ -17,11 +18,79 @@ import 'package:night_reader/features/reader/text_view/core/text_view_types.dart
 import 'package:night_reader/features/reader/text_view/measure/measurement_store.dart';
 import 'package:night_reader/features/reader/text_view/paragraph/paragraph_cache.dart';
 import 'package:night_reader/features/reader/text_view/pump/layout_pump.dart';
+import 'package:night_reader/features/reader/text_view/overlay/selection_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('同一半像素的相鄰浮點值在長捲、回捲和負座標共用落點', () {
+    const align = RenderReaderPixelAlignment.alignedPhysicalOffset;
+    for (final sign in [1.0, -1.0]) {
+      for (final (value, below) in [
+        (7973.5, 7973.499999999999),
+        (1048576.5, 1048576.4999999998),
+      ]) {
+        expect(align(sign * below), sign * value.ceil());
+        expect(align(sign * value), sign * value.ceil());
+        expect(align(sign * (value - 0.000001)), sign * value.floor());
+        expect(align(sign * (value + 0.000001)), sign * value.ceil());
+      }
+    }
+  });
+
+  test('排版按幀結算，分段、回報延遲和無工作幀不改變其他工作耗時', () {
+    ui.FrameTiming timing(int id, int build, int raster) {
+      final start = 8333 * id;
+      return ui.FrameTiming(
+        frameNumber: id,
+        vsyncStart: start,
+        buildStart: start,
+        buildFinish: start + build,
+        rasterStart: start + build,
+        rasterFinish: start + build + raster,
+        rasterFinishWallTime: start + build + raster,
+      );
+    }
+
+    for (final parts in [1, 4]) {
+      final governor = BudgetGovernor();
+      for (var i = 0; i < parts; i++) {
+        governor.recordPumpWork(7, 2000 ~/ parts);
+      }
+      governor.recordPumpWork(8, 100);
+      governor.recordFrameTimings([
+        timing(7, 7000, 2000),
+        timing(8, 5100, 4000),
+      ]);
+      expect(governor.averageWorkMicros, 5000);
+      governor.recordFrameTimings([timing(9, 5000, 2000)]);
+      expect(governor.averageWorkMicros, 5000);
+      governor.recordPumpWork(10, 4000);
+      governor.recordFrameTimings([timing(10, 6000, 7000)]);
+      expect(governor.averageWorkMicros, 5200);
+    }
+  });
+
   group('ParagraphCache', () {
+    test('滑過多章後只保留最近的段落，已在畫面的段落直到釋放才消失', () {
+      final cache = ParagraphCache();
+      const epoch = LayoutEpoch.initial;
+      BlockKey key(int chapter) =>
+          BlockKey(chapterIndex: chapter, blockIndex: 0);
+      final held = cache.retain(key(0), epoch);
+      for (var i = 0; i < 512; i++) {
+        cache.put(key(i), epoch, _paragraph('第$i章'));
+      }
+      expect(cache.length, 128);
+      expect(cache.contains(key(383), epoch), isFalse);
+      expect(cache.contains(key(384), epoch), isTrue);
+      expect(cache.contains(key(511), epoch), isTrue);
+      expect(held.entry!.paragraph.height, greaterThan(0));
+      held.release();
+      expect(cache.contains(key(0), epoch), isFalse);
+      cache.dispose();
+    });
+
     test('live consumer survives LRU eviction until its lease is released', () {
       final cache = ParagraphCache(capacity: 1);
       const epoch = LayoutEpoch.initial;
@@ -103,6 +172,60 @@ void main() {
   });
 
   group('LayoutPump', () {
+    testWidgets('回捲重排沿用同一區塊的尺寸，尺寸改變時才替換', (tester) async {
+      final cache = ParagraphCache(capacity: 1);
+      final store = MeasurementStore();
+      final ns = MeasurementNamespace(
+        epoch: LayoutEpoch.initial,
+        fingerprint: _fingerprint(),
+      );
+      final pump = LayoutPump(
+        paragraphCache: cache,
+        measurementStore: store,
+        namespace: ns,
+      );
+      final ready = <BlockReady>[];
+      final events = pump.completed.listen(ready.add);
+      addTearDown(() async {
+        await events.cancel();
+        pump.dispose();
+        cache.dispose();
+      });
+      final task = _ownedTask(0, ns);
+      final key = task.block.key;
+      pump.submit(task);
+      await tester.pump();
+      final first = ready.single.metrics;
+      expect(store.get(ns, key), same(first));
+      pump.submit(_ownedTask(1, ns));
+      await tester.pump();
+      expect(cache.contains(key, ns.epoch), isFalse);
+      pump.submit(task);
+      await tester.pump();
+      expect(ready, hasLength(3));
+      expect(ready.last.metrics, same(first));
+      expect(store.get(ns, key), same(first));
+
+      void image(double height) => pump.completeIllustration(
+        block: task.block,
+        epoch: ns.epoch,
+        paint: null,
+        height: height,
+        textColor: task.textColor,
+      );
+      image(50);
+      final replaced = ready.last.metrics;
+      expect(replaced.height, 50);
+      expect(replaced.lineCount, 0);
+      expect(replaced, isNot(same(first)));
+      image(50);
+      expect(ready.last.metrics, same(replaced));
+      expect(store.get(ns, key), same(replaced));
+      image(60);
+      expect(store.get(ns, key)!.height, 60);
+      expect(ready.last.metrics, same(store.get(ns, key)));
+    });
+
     testWidgets(
       'pending group identity is deduplicated but a completed group can repaint',
       (tester) async {
@@ -422,6 +545,70 @@ void main() {
         expect(await firstPrefetch, isNull);
       },
     );
+
+    testWidgets('章首與章尾共用拖動預算，已交付的文字不因後續排版而改變', (tester) async {
+      final cache = ParagraphCache();
+      final pump = LayoutPump(
+        paragraphCache: cache,
+        measurementStore: MeasurementStore(),
+        namespace: MeasurementNamespace(
+          epoch: LayoutEpoch.initial,
+          fingerprint: _fingerprint(),
+        ),
+        governor: BudgetGovernor(
+          ballisticSliceBudget: const Duration(microseconds: 1),
+        ),
+      )..onScrollStateChanged(PumpState.dragging);
+      addTearDown(() {
+        pump.dispose();
+        cache.dispose();
+      });
+      const style = BlockTextStyle(
+        fontSize: 18,
+        lineHeight: 1.5,
+        letterSpacing: 0,
+      );
+      final published = <ChapterBlocks>[];
+      Future<ChapterBlocks?> plan(int chapter) => pump.planChapterVisualLines(
+        _chapterBlocks(chapter, 4),
+        maxBlockChars: 40,
+        bodyStyle: style,
+        titleStyle: style,
+        contentWidth: 1000,
+        cellWidth: null,
+        textIndent: 0,
+        onProgress: published.add,
+      );
+      final result = plan(0);
+      await pump.pumpPending();
+      await pump.pumpPending();
+      final prefix = published.single;
+      expect(prefix.drawableBlockCount, 0);
+      expect(prefix.finalBlockCount, isNull);
+      expect(() => prefix.layoutIdentity, throwsStateError);
+      await tester.pump();
+      expect(prefix.drawableBlockCount, 1);
+      expect(ReaderTextSelection.bodyOf(prefix), const ChapterTextRange(0, 4));
+      final first = prefix.blocks.first;
+      await tester.pumpAndSettle();
+      expect(await result, same(prefix));
+      expect(prefix.blocks.first, same(first));
+      expect(prefix.finalBlockCount, 4);
+      expect(prefix.drawableBlockCount, 4);
+      expect(prefix.layoutIdentity, isNotEmpty);
+      expect(published, hasLength(4));
+
+      final cancelled = plan(1);
+      await tester.pump();
+      await tester.pump();
+      final incomplete = published.last;
+      expect(incomplete.drawableBlockCount, 1);
+      pump.setDemandRange(3, 5);
+      expect(await cancelled, isNull);
+      await tester.pumpAndSettle();
+      expect(incomplete.finalBlockCount, isNull);
+      expect(published, hasLength(6));
+    });
 
     test('loading under a still veil uses what the frame has left', () {
       final governor = BudgetGovernor();
@@ -1136,6 +1323,46 @@ void main() {
   });
 
   group('AdmissionController', () {
+    test('長度未定的章節只接連續的段落，不能越過章尾或誤認已到書尾', () {
+      final index = DocumentIndex(centerKey: _ready(0, 0).key);
+      final admission = AdmissionController(documentIndex: index)
+        ..reset(epoch: LayoutEpoch.initial, chapterCount: 3)
+        ..registerChapter(_chapterBlocks(0, 1))
+        ..registerChapter(_chapterBlocks(2, 1))
+        ..offer(_ready(0, 0))
+        ..offer(_ready(2, 0))
+        ..offer(_ready(1, 1));
+      addTearDown(admission.dispose);
+      expect(index.admittedCount, 1);
+      admission.offer(_ready(1, 0));
+      expect(index.admittedCount, 3);
+      expect(admission.nextForwardKey, _ready(1, 2).key);
+      expect(admission.atForwardBookBoundary, isFalse);
+      admission.registerChapter(_chapterBlocks(1, 2));
+      expect(index.admittedCount, 4);
+      expect(admission.atForwardBookBoundary, isTrue);
+    });
+
+    test('反向跨章等到前章最後一段接上，不能把先排出的章首當成章尾', () {
+      final index = DocumentIndex(centerKey: _ready(1, 0).key);
+      final admission = AdmissionController(documentIndex: index)
+        ..reset(epoch: LayoutEpoch.initial, chapterCount: 2)
+        ..registerChapter(_chapterBlocks(1, 1))
+        ..offer(_ready(1, 0))
+        ..offer(_ready(0, 0))
+        ..offer(_ready(0, 1));
+      addTearDown(admission.dispose);
+      expect(admission.nextBackwardKey, isNull);
+      expect(index.beforeCount, 0);
+      admission.registerChapter(_chapterBlocks(0, 3));
+      expect(admission.nextBackwardKey, _ready(0, 2).key);
+      expect(index.beforeCount, 0);
+      admission.offer(_ready(0, 2));
+      expect(index.beforeCount, 3);
+      expect(index.topOf(_ready(1, 0).key), 0);
+      expect(admission.atBackwardBookBoundary, isTrue);
+    });
+
     test('holds out-of-order ready blocks until both sides are contiguous', () {
       final index = DocumentIndex(
         centerKey: const BlockKey(chapterIndex: 0, blockIndex: 1),
@@ -1447,6 +1674,49 @@ void main() {
       addTearDown(() => temp.delete(recursive: true));
       return temp;
     }
+
+    test('舊計畫沿用換行和補白，拆分後重編後續區塊，重讀不再切分', () async {
+      final cache = ChapterPlanDiskCache(
+        baseDirectory: await tempDir(),
+        buildSignature: '1.0.0+1',
+      );
+      var source = ChapterBlocks(
+        chapterIndex: 3,
+        title: text.title,
+        displayText: text.displayText,
+        contentHash: text.contentHash,
+        blocks: [
+          blocks.blocks.first,
+          block(
+            1,
+            5,
+            12,
+            paragraph: 0,
+            breaks: const [1, 2, 3, 4, 6],
+            spacers: const [LineSpacer(5, 2.5)],
+          ),
+          ...blocks.blocks.skip(2),
+        ],
+      );
+      for (var i = 0; i < 2; i++) {
+        await cache.write(
+          bookUrl: 'book://plans',
+          fingerprint: _fingerprint(),
+          blocks: source,
+        );
+        source = (await cache.read(
+          bookUrl: 'book://plans',
+          fingerprint: _fingerprint(),
+          text: text,
+        ))!;
+        expect(source.blocks.map((b) => b.blockIndex), [0, 1, 2, 3, 4]);
+        expect(source.blocks[1].visualLineBreakOffsets, [1, 2, 3]);
+        expect(source.blocks[2].visualLineBreakOffsets, [2]);
+        expect(source.blocks[2].visualLineSpacers, [const LineSpacer(1, 2.5)]);
+        expect(source.blocks[2].charRange, const ChapterTextRange(9, 12));
+        expect(source.blocks[3].text, blocks.blocks[2].text);
+      }
+    });
 
     test('round-trips the exact segmentation for identical content', () async {
       final cache = ChapterPlanDiskCache(

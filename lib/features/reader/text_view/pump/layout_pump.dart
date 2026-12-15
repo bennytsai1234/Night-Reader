@@ -41,14 +41,15 @@ final class LayoutPump {
   PumpState _state = PumpState.idle;
   ({int first, int last})? _demand;
   int? _scheduledFrame;
-  int _spentThisFrame = 0;
+  final _frameWork = Stopwatch();
+  int _sliceEndMicros = 0;
   int _discardedWorkCount = 0;
   bool _draining = false;
   bool _disposed = false;
 
   int get queueDepth => _queue.length;
   int get discardedWorkCount => _discardedWorkCount;
-  int get frameWorkMicros => _spentThisFrame;
+  int get frameWorkMicros => _frameWork.elapsedMicroseconds;
   int maxCharsForBudget(Duration budget) => _costModel.maxCharsFor(budget);
 
   Stream<BlockReady> get completed => _completed.stream;
@@ -97,13 +98,15 @@ final class LayoutPump {
     required double? cellWidth,
     required int textIndent,
     LayoutTaskPriority priority = LayoutTaskPriority.visible,
+    void Function(ChapterBlocks chapter)? onProgress,
   }) {
     if (_disposed || !_wantsChapter(source.chapterIndex)) {
       return Future<ChapterBlocks?>.value();
     }
     for (final work in _queue.whereType<_ChapterWork>()) {
       if (work.chapter == source.chapterIndex &&
-          work.sourceIdentity == source.layoutIdentity) {
+          (identical(work.source, source) ||
+              work.source.layoutIdentity == source.layoutIdentity)) {
         // Priority belongs to current demand, not to the moment this reusable
         // chapter plan happened to enter the queue.
         work.promote(priority.index);
@@ -111,12 +114,17 @@ final class LayoutPump {
       }
     }
     invalidateChapter(source.chapterIndex);
+    final probe = ParagraphProbe(
+      shouldYield: () => frameWorkMicros >= _sliceEndMicros,
+    );
     final work = _ChapterWork(
-      source.chapterIndex,
+      source,
       priority.index,
-      source.layoutIdentity,
+      probe,
+      onProgress,
       _alignmentSteps(
         source,
+        probe: probe,
         maxBlockChars: math.max(1, maxBlockChars),
         bodyStyle: bodyStyle,
         titleStyle: titleStyle,
@@ -167,7 +175,7 @@ final class LayoutPump {
     _scheduledFrame = SchedulerBinding.instance.scheduleFrameCallback((_) {
       _scheduledFrame = null;
       if (_disposed) return;
-      _spentThisFrame = 0;
+      _frameWork.reset();
       _drain();
       _scheduleFrame();
     });
@@ -183,28 +191,32 @@ final class LayoutPump {
 
   int _drain() {
     if (_disposed || _draining) return 0;
+    final start = frameWorkMicros;
+    final budget = _governor.frameBudgetMicros(_state);
+    if (_queue.isEmpty || start >= budget) return 0;
     _draining = true;
+    _frameWork.start();
     var completed = 0;
     try {
-      final budget = _governor.frameBudgetMicros(_state);
-      while (!_disposed && _queue.isNotEmpty && _spentThisFrame < budget) {
+      final slice = _governor.ballisticSliceBudget.inMicroseconds;
+      // 第一筆必須往前。可中斷的章節工作沿用本幀時鐘，量字與斷行
+      // 都能在安全邊界交還，不會因為換了步驟就重新拿到一整份時間。
+      var spent = start;
+      while (!_disposed && _queue.isNotEmpty && spent < budget) {
         final work = _queue.reduce((a, b) => a.priority <= b.priority ? a : b);
-        final predicted = work is _LayoutWork
-            ? _costModel.predict(work.task).inMicroseconds
-            : _governor.ballisticSliceBudget.inMicroseconds;
-        if (_spentThisFrame > 0 && _spentThisFrame + predicted > budget) break;
+        if (spent > 0 &&
+            work is _LayoutWork &&
+            spent + _costModel.predict(work.task).inMicroseconds > budget) {
+          break;
+        }
+        _sliceEndMicros = math.min(budget, spent + slice);
         _queue.remove(work);
-        final watch = Stopwatch()..start();
         bool done;
         try {
           done = work.step(this);
         } catch (error, stack) {
           work.fail(error, stack);
           rethrow;
-        } finally {
-          final elapsed = watch.elapsed;
-          _spentThisFrame += math.max(1, elapsed.inMicroseconds);
-          _governor.recordPumpWork(elapsed);
         }
         if (done) {
           completed += 1;
@@ -213,8 +225,23 @@ final class LayoutPump {
         } else {
           work.cancel();
         }
+        spent = frameWorkMicros;
       }
     } finally {
+      _frameWork.stop();
+      final binding = SchedulerBinding.instance;
+      if (binding.schedulerPhase == SchedulerPhase.transientCallbacks ||
+          binding.schedulerPhase == SchedulerPhase.midFrameMicrotasks ||
+          binding.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+        // 引擎在 beginFrame 返回後才更新幀號。先結束計時，畫面送出後再配對。
+        final elapsed = frameWorkMicros - start;
+        binding.addPostFrameCallback((_) {
+          _governor.recordPumpWork(
+            binding.platformDispatcher.frameData.frameNumber,
+            elapsed,
+          );
+        });
+      }
       _draining = false;
     }
     return completed;
@@ -253,7 +280,11 @@ final class LayoutPump {
       bakedColor: task.textColor,
     );
     for (var i = 0; i < keys.length; i += 1) {
-      _measurementStore.put(_namespace, keys[i], metricsList[i]);
+      metricsList[i] = _measurementStore.put(
+        _namespace,
+        keys[i],
+        metricsList[i],
+      );
     }
     final elapsed = started.elapsed;
     _costModel.record(charCount: task.layoutText.length, elapsed: elapsed);
@@ -282,7 +313,6 @@ final class LayoutPump {
     final paragraph =
         (ui.ParagraphBuilder(ui.ParagraphStyle())..addText('')).build()
           ..layout(ui.ParagraphConstraints(width: paint?.box.rect.right ?? 1));
-    final metrics = BlockMetrics(height: height, lineCount: 0);
     _paragraphCache.putGroup(
       [block.key],
       const [0.0],
@@ -291,7 +321,11 @@ final class LayoutPump {
       bakedColor: textColor,
       illustration: paint,
     );
-    _measurementStore.put(_namespace, block.key, metrics);
+    final metrics = _measurementStore.put(
+      _namespace,
+      block.key,
+      BlockMetrics(height: height, lineCount: 0),
+    );
     _completed.add(BlockReady(key: block.key, epoch: epoch, metrics: metrics));
   }
 
@@ -302,8 +336,9 @@ final class LayoutPump {
     unawaited(_completed.close());
   }
 
-  Iterable<ChapterBlocks?> _alignmentSteps(
+  Iterable<ChapterBlock?> _alignmentSteps(
     ChapterBlocks source, {
+    required ParagraphProbe probe,
     required int maxBlockChars,
     required BlockTextStyle bodyStyle,
     required BlockTextStyle titleStyle,
@@ -311,7 +346,6 @@ final class LayoutPump {
     required double? cellWidth,
     required int textIndent,
   }) sync* {
-    final result = <ChapterBlock>[];
     var blockIndex = 0;
 
     for (final semanticGroup in source.paragraphGroups()) {
@@ -321,22 +355,19 @@ final class LayoutPump {
       final textStyle = head.isTitle ? titleStyle : bodyStyle;
 
       if (text.isEmpty) {
-        result.add(
-          ChapterBlock(
-            key: BlockKey(
-              chapterIndex: source.chapterIndex,
-              blockIndex: blockIndex++,
-            ),
-            text: text,
-            charRange: ChapterTextRange(groupStart, groupStart),
-            sourceParagraphIndex: head.sourceParagraphIndex,
-            isTitle: head.isTitle,
-            isContinuation: head.isContinuation,
-            layoutBreakBefore: head.layoutBreakBefore,
-            illustration: head.illustration,
+        yield ChapterBlock(
+          key: BlockKey(
+            chapterIndex: source.chapterIndex,
+            blockIndex: blockIndex++,
           ),
+          text: text,
+          charRange: ChapterTextRange(groupStart, groupStart),
+          sourceParagraphIndex: head.sourceParagraphIndex,
+          isTitle: head.isTitle,
+          isContinuation: head.isContinuation,
+          layoutBreakBefore: head.layoutBreakBefore,
+          illustration: head.illustration,
         );
-        yield null;
         continue;
       }
 
@@ -347,7 +378,9 @@ final class LayoutPump {
             head.isTitle || head.isContinuation || transactionIndex > 0
             ? 0
             : textIndent;
-        final plan = _lineLayoutEngine.planBlock(
+        late final VisualLineBlockPlan plan;
+        for (final step in _lineLayoutEngine.planBlockSteps(
+          probe: probe,
           text: text,
           start: cursor,
           maxBlockChars: maxBlockChars,
@@ -355,45 +388,44 @@ final class LayoutPump {
           contentWidth: contentWidth,
           cellWidth: cellWidth,
           indentChars: indentChars,
-        );
+        )) {
+          if (step == null) {
+            yield null;
+          } else {
+            plan = step;
+          }
+        }
         if (plan.end <= cursor || plan.end > text.length) {
           throw StateError(
             'VisualLineLayoutEngine returned a non-advancing transaction.',
           );
         }
 
-        result.add(
-          ChapterBlock(
-            key: BlockKey(
-              chapterIndex: source.chapterIndex,
-              blockIndex: blockIndex++,
-            ),
-            text: text.substring(cursor, plan.end),
-            charRange: ChapterTextRange(
-              groupStart + cursor,
-              groupStart + plan.end,
-            ),
-            sourceParagraphIndex: head.sourceParagraphIndex,
-            isTitle: head.isTitle,
-            isContinuation: head.isContinuation || transactionIndex > 0,
-            layoutBreakBefore: head.layoutBreakBefore || transactionIndex > 0,
-            visualLineBreakOffsets: plan.visualLineBreakOffsets,
-            visualLineSpacers: plan.spacers,
+        final planned = ChapterBlock(
+          key: BlockKey(
+            chapterIndex: source.chapterIndex,
+            blockIndex: blockIndex,
           ),
+          text: text.substring(cursor, plan.end),
+          charRange: ChapterTextRange(
+            groupStart + cursor,
+            groupStart + plan.end,
+          ),
+          sourceParagraphIndex: head.sourceParagraphIndex,
+          isTitle: head.isTitle,
+          isContinuation: head.isContinuation || transactionIndex > 0,
+          layoutBreakBefore: head.layoutBreakBefore || transactionIndex > 0,
+          visualLineBreakOffsets: plan.visualLineBreakOffsets,
+          visualLineSpacers: plan.spacers,
         );
+        for (final part in planned.drawableParts) {
+          yield part;
+          blockIndex++;
+        }
         cursor = plan.end;
         transactionIndex += 1;
-        yield null;
       }
     }
-
-    yield ChapterBlocks(
-      chapterIndex: source.chapterIndex,
-      title: source.title,
-      displayText: source.displayText,
-      contentHash: source.contentHash,
-      blocks: result,
-    );
   }
 
   ui.Paragraph _buildParagraph(LayoutTask task) {
@@ -561,16 +593,25 @@ final class _LayoutWork extends _PumpWork {
 }
 
 final class _ChapterWork extends _PumpWork {
-  _ChapterWork(this.chapter, int priority, this.sourceIdentity, this.steps)
-    : _priority = priority;
+  _ChapterWork(
+    this.source,
+    int priority,
+    this.probe,
+    this.onProgress,
+    this.steps,
+  ) : builder = ChapterBlockBuilder(source),
+      _priority = priority;
 
   @override
-  final int chapter;
+  int get chapter => source.chapterIndex;
+  final ChapterBlocks source;
+  final ChapterBlockBuilder builder;
   int _priority;
   @override
   int get priority => _priority;
-  final String sourceIdentity;
-  final Iterator<ChapterBlocks?> steps;
+  final ParagraphProbe probe;
+  final void Function(ChapterBlocks chapter)? onProgress;
+  final Iterator<ChapterBlock?> steps;
   final Completer<ChapterBlocks?> result = Completer<ChapterBlocks?>();
 
   void promote(int priority) {
@@ -580,17 +621,21 @@ final class _ChapterWork extends _PumpWork {
   @override
   bool step(LayoutPump pump) {
     if (!steps.moveNext()) {
-      if (!result.isCompleted) result.complete();
+      result.complete(builder.finish());
       return true;
     }
     final value = steps.current;
-    if (value == null) return false;
-    result.complete(value);
-    return true;
+    if (value != null) {
+      builder.add(value);
+      onProgress?.call(builder.chapter);
+    }
+    return false;
   }
 
   @override
   void cancel() {
+    // sync* 留在 yield 時不會自行執行 finally。
+    probe.dispose();
     if (!result.isCompleted) result.complete();
   }
 

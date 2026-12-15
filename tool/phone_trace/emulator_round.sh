@@ -4,8 +4,13 @@
 #
 # 用法：tool/phone_trace/emulator_round.sh 輪次 [場景…]（不給場景就全錄）
 # 要先設好 ANDROID_SERIAL、NR_PACKAGE、PY、OUT（見 scene.sh）；NR_STEPS 換步驟檔資料夾。
+# reader <書首參考圖> 在新目錄交錯錄向前、往返各三輪。NR_CPU=1 只錄一場診斷。
 set -e
 here="$(cd "$(dirname "$0")" && pwd)"
+if [ "${1:-}" = reader ]; then
+  shift
+  exec python3 "$here/reader_capture.py" "$@"
+fi
 round="$1"; shift
 want=" $* "
 "$here/emulator_throttle.sh" check

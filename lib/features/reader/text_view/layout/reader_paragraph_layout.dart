@@ -11,20 +11,75 @@ final class ShapedGrapheme {
     required this.end,
     required this.left,
     required this.right,
-    required this.wordStart,
-    required this.wordEnd,
   });
 
   final int start;
   final int end;
   final double left;
   final double right;
+}
 
-  /// Unicode word boundary reported by the same native Paragraph that shaped
-  /// this grapheme. VisualLineLayoutEngine may prefer this boundary for Latin
-  /// words, but the final break decision remains Reader-owned.
-  final int wordStart;
-  final int wordEnd;
+/// 每份章節工作獨佔一個量字中的段落。暫停時保留已量好的字形，取消時直接釋放。
+final class ParagraphProbe {
+  ParagraphProbe({this.shouldYield});
+
+  final bool Function()? shouldYield;
+  ui.Paragraph? _paragraph;
+  final glyphs = <ShapedGrapheme>[];
+
+  void begin(ui.Paragraph paragraph) {
+    assert(_paragraph == null);
+    _paragraph = paragraph;
+  }
+
+  /// 先讀完一小批完整字形再看時間，確保每次恢復都能往前。
+  bool advance(int length) {
+    final paragraph = _paragraph!;
+    var offset = glyphs.isEmpty ? 0 : glyphs.last.end;
+    while (offset < length) {
+      final glyph = paragraph.getGlyphInfoAt(offset);
+      if (glyph == null) {
+        throw StateError(
+          'Native shaper returned no grapheme at UTF-16 offset $offset.',
+        );
+      }
+      final range = glyph.graphemeClusterCodeUnitRange;
+      if (range.start > offset || range.end <= offset || range.end > length) {
+        throw StateError(
+          'Native shaper returned invalid grapheme range '
+          '[${range.start}, ${range.end}) for offset $offset.',
+        );
+      }
+      final bounds = glyph.graphemeClusterLayoutBounds;
+      if (!bounds.left.isFinite ||
+          !bounds.right.isFinite ||
+          bounds.right < bounds.left) {
+        throw StateError('Native shaper returned invalid glyph geometry.');
+      }
+      glyphs.add(
+        ShapedGrapheme(
+          start: range.start,
+          end: range.end,
+          left: bounds.left,
+          right: bounds.right,
+        ),
+      );
+      offset = range.end;
+      if (glyphs.length % 8 == 0 && (shouldYield?.call() ?? false)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  ui.TextRange wordAt(int offset) =>
+      _paragraph!.getWordBoundary(ui.TextPosition(offset: offset));
+
+  void dispose() {
+    _paragraph?.dispose();
+    _paragraph = null;
+    glyphs.clear();
+  }
 }
 
 final class ReaderParagraphLayout {
@@ -84,12 +139,10 @@ final class ReaderParagraphLayout {
     return indentChars.clamp(0, 8) * cell;
   }
 
-  List<ShapedGrapheme> shapeGraphemes({
+  ui.Paragraph layoutProbe({
     required String text,
     required BlockTextStyle textStyle,
   }) {
-    if (text.isEmpty) return const <ShapedGrapheme>[];
-
     final paragraph = _nativeParagraph(
       text: text,
       textStyle: textStyle,
@@ -97,57 +150,9 @@ final class ReaderParagraphLayout {
     );
     final unitWidth =
         textStyle.fontSize.abs() * 3 + textStyle.letterSpacing.abs() + 1;
-    paragraph.layout(
+    return paragraph..layout(
       ui.ParagraphConstraints(width: math.max(1.0, text.length * unitWidth)),
     );
-
-    final result = <ShapedGrapheme>[];
-    var offset = 0;
-    try {
-      while (offset < text.length) {
-        final glyph = paragraph.getGlyphInfoAt(offset);
-        if (glyph == null) {
-          throw StateError(
-            'Native shaper returned no grapheme at UTF-16 offset $offset.',
-          );
-        }
-        final range = glyph.graphemeClusterCodeUnitRange;
-        if (range.start > offset ||
-            range.end <= offset ||
-            range.end > text.length) {
-          throw StateError(
-            'Native shaper returned invalid grapheme range '
-            '[${range.start}, ${range.end}) for offset $offset.',
-          );
-        }
-        final bounds = glyph.graphemeClusterLayoutBounds;
-        if (!bounds.left.isFinite ||
-            !bounds.right.isFinite ||
-            bounds.right < bounds.left) {
-          throw StateError('Native shaper returned invalid glyph geometry.');
-        }
-        final word = paragraph.getWordBoundary(
-          ui.TextPosition(
-            offset: range.start,
-            affinity: ui.TextAffinity.downstream,
-          ),
-        );
-        result.add(
-          ShapedGrapheme(
-            start: range.start,
-            end: range.end,
-            left: bounds.left,
-            right: bounds.right,
-            wordStart: word.start.clamp(0, text.length).toInt(),
-            wordEnd: word.end.clamp(0, text.length).toInt(),
-          ),
-        );
-        offset = range.end;
-      }
-    } finally {
-      paragraph.dispose();
-    }
-    return result;
   }
 
   ui.Paragraph build({

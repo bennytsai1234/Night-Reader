@@ -75,32 +75,50 @@ void main() {
     expect(_mode(), isNull);
   });
 
-  testWidgets('一直在播的動畫開滿 maxHold 就放開，靜止過才再開', (tester) async {
+  testWidgets('循環動畫持續一分鐘，停穩前不放開', (tester) async {
     await mount(tester);
     controller.repeat();
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 16));
-    expect(_mode(), DartPerformanceMode.latency);
-
-    for (
-      var t = Duration.zero;
-      t <= AppMotion.latencyMaxHold;
-      t += const Duration(milliseconds: 100)
-    ) {
-      await tester.pump(const Duration(milliseconds: 100));
+    for (var i = 0; i < 240; i++) {
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(AnimationLatency.debugHolding, isTrue);
+      expect(_mode(), DartPerformanceMode.latency);
     }
+    controller.stop();
+    await tester.pump(AppMotion.latencySettle * 2);
     expect(_mode(), isNull);
-    // 還在播（一幀接一幀）：不再開。
+  });
+
+  testWidgets('記憶體不足時立即放開，動畫停穩前不再要求', (tester) async {
+    await mount(tester);
+    final finish = AnimationLatency.request()!;
+    controller.repeat();
+    await tester.pump();
+    expect(_mode(), DartPerformanceMode.latency);
+    tester.binding.handleMemoryPressure();
+    expect(_mode(), isNull);
+    finish();
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
+      expect(_mode(), isNull);
     }
-    expect(_mode(), isNull);
-
-    // 在幀外停掉、之後沒有再畫：照樣算靜止。
     controller.stop();
     await tester.pump(AppMotion.latencySettle * 2);
     controller.forward(from: 0);
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(_mode(), DartPerformanceMode.latency);
+    controller.stop();
+  });
+
+  testWidgets('退到背景即釋放，回前景仍有動畫再開啟', (tester) async {
+    await mount(tester);
+    controller.repeat();
+    await tester.pump();
+    expect(_mode(), DartPerformanceMode.latency);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    expect(_mode(), isNull);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pump(const Duration(milliseconds: 16));
     expect(_mode(), DartPerformanceMode.latency);
     controller.stop();

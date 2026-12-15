@@ -1040,7 +1040,8 @@ class _ReaderPageState extends State<ReaderPage>
   /// 下次開書的骨架；拆閱讀頁落在返回動畫的最後一幀，那時只剩拆元件。
   @override
   Future<void> persistExitProgress() async {
-    _host.viewportController.rememberPage?.call();
+    _host.autoPage?.stop();
+    _host.viewportController.prepareForExit?.call();
     await _host.flushProgress();
   }
 

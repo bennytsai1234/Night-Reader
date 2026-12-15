@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:ui' as ui;
 
@@ -374,6 +375,74 @@ final class ChapterBlock {
 
   int get chapterIndex => key.chapterIndex;
   int get blockIndex => key.blockIndex;
+
+  /// 原生段落一旦開始排版或繪製就不能暫停。沿用已決定的換行和補白，
+  /// 每次只交付少量完整行。新排版和從磁碟還原都在這裡決定繪製單位。
+  Iterable<ChapterBlock> get drawableParts sync* {
+    const linesPerPart = 4;
+    final breaks = visualLineBreakOffsets;
+    if (breaks.length < linesPerPart) {
+      yield this;
+      return;
+    }
+    var start = 0;
+    var spacerIndex = 0;
+    for (var line = 0; line <= breaks.length; line += linesPerPart) {
+      final next = line + linesPerPart;
+      final end = next <= breaks.length ? breaks[next - 1] : text.length;
+      final spacers = <LineSpacer>[];
+      while (spacerIndex < visualLineSpacers.length &&
+          visualLineSpacers[spacerIndex].offset < end) {
+        final spacer = visualLineSpacers[spacerIndex++];
+        spacers.add(LineSpacer(spacer.offset - start, spacer.width));
+      }
+      yield ChapterBlock(
+        key: BlockKey(
+          chapterIndex: chapterIndex,
+          blockIndex: blockIndex + line ~/ linesPerPart,
+        ),
+        text: text.substring(start, end),
+        charRange: ChapterTextRange(
+          charRange.start + start,
+          charRange.start + end,
+        ),
+        sourceParagraphIndex: sourceParagraphIndex,
+        isTitle: isTitle,
+        isContinuation: isContinuation || start > 0,
+        layoutBreakBefore: layoutBreakBefore || start > 0,
+        visualLineBreakOffsets: [
+          for (var i = line; i < next - 1 && i < breaks.length; i++)
+            breaks[i] - start,
+        ],
+        visualLineSpacers: spacers,
+      );
+      start = end;
+    }
+  }
+}
+
+/// 已排好的區塊只能向後追加。章首和整章共用同一份正文，選取中的字
+/// 不會因為後面的區塊排好就失去所屬的章節。
+final class ChapterBlockBuilder {
+  ChapterBlockBuilder(ChapterBlocks source) {
+    chapter = ChapterBlocks._planning(source, _blocks);
+  }
+
+  final _blocks = <ChapterBlock>[];
+  late final ChapterBlocks chapter;
+
+  void add(ChapterBlock block) {
+    assert(chapter._source != null);
+    assert(block.chapterIndex == chapter.chapterIndex);
+    assert(block.blockIndex == _blocks.length);
+    _blocks.add(block);
+  }
+
+  ChapterBlocks finish() {
+    assert(_blocks.isNotEmpty);
+    chapter._source = null;
+    return chapter;
+  }
 }
 
 final class ChapterBlocks {
@@ -394,13 +463,35 @@ final class ChapterBlocks {
     }(), 'ChapterBlocks must be sorted by BlockKey');
   }
 
+  ChapterBlocks._planning(ChapterBlocks source, List<ChapterBlock> planned)
+    : chapterIndex = source.chapterIndex,
+      title = source.title,
+      displayText = source.displayText,
+      contentHash = source.contentHash,
+      blocks = UnmodifiableListView(planned),
+      _source = source;
+
+  /// 排版途中只看得到已定案的換行，正文範圍仍照整章原文算。
+  ChapterBlocks? _source;
+  List<ChapterBlock> get sourceBlocks => _source?.blocks ?? blocks;
+  int? get finalBlockCount => _source == null ? blocks.length : null;
+
+  /// 段距要看下一塊是否接續同一段，最後一塊要等整章結束才能確定。
+  int get drawableBlockCount =>
+      finalBlockCount ?? (blocks.isEmpty ? 0 : blocks.length - 1);
+
   final int chapterIndex;
   final String title;
   final String displayText;
   final String contentHash;
   final List<ChapterBlock> blocks;
 
-  late final String layoutIdentity = jsonEncode([
+  String get layoutIdentity {
+    if (_source != null) throw StateError('Chapter layout is not complete.');
+    return _identity;
+  }
+
+  late final String _identity = jsonEncode([
     contentHash,
     title,
     for (final block in blocks)
@@ -495,6 +586,12 @@ final class ChapterBlocks {
     if (index < 0) return null;
     final block = blocks[index];
     if (block.isTitle || block.sourceParagraphIndex < 0) return null;
+    final source = _source;
+    if (source != null) {
+      return source.sourceParagraphRange(
+        source.blockForCharOffset(block.charRange.start).key,
+      );
+    }
     final sourceParagraphIndex = block.sourceParagraphIndex;
     var start = index;
     while (start > 0 &&
@@ -512,8 +609,7 @@ final class ChapterBlocks {
     );
   }
 
-  List<List<ChapterBlock>> paragraphGroups() {
-    final groups = <List<ChapterBlock>>[];
+  Iterable<List<ChapterBlock>> paragraphGroups() sync* {
     var i = 0;
     while (i < blocks.length) {
       final sourceParagraphIndex = blocks[i].sourceParagraphIndex;
@@ -524,10 +620,9 @@ final class ChapterBlocks {
           blocks[j].sourceParagraphIndex == sourceParagraphIndex) {
         j += 1;
       }
-      groups.add(blocks.sublist(i, j));
+      yield blocks.sublist(i, j);
       i = j;
     }
-    return groups;
   }
 }
 

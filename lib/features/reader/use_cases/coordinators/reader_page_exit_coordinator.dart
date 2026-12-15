@@ -41,26 +41,17 @@ class ReaderPageExitCoordinator {
     _isHandlingExit = true;
     try {
       final shouldPrompt = provider.shouldPromptAddToBookshelfOnExit();
+      final choice = shouldPrompt
+          ? await _promptAddToBookshelf(context, provider.book)
+          : ReaderExitChoice.leave;
+      if (choice == null || !context.mounted) return;
       await _persistProgress(provider);
       if (!context.mounted) return;
-      if (!shouldPrompt) {
-        if (!provider.book.isInBookshelf) {
-          await _discardStorage(provider);
-          if (!context.mounted) return;
-        }
-        popNavigator();
-        return;
-      }
-
-      final choice = await _promptAddToBookshelf(context, provider.book);
-      if (!context.mounted) return;
       switch (choice) {
-        case null:
-          return;
         case ReaderExitChoice.addToBookshelf:
           await provider.addCurrentBookToBookshelf();
         case ReaderExitChoice.leave:
-          await _discardStorage(provider);
+          if (!provider.book.isInBookshelf) await _discardStorage(provider);
       }
       if (!context.mounted) return;
       popNavigator();

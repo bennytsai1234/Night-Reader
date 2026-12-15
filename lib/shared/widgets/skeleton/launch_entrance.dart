@@ -428,10 +428,10 @@ class _LaunchEntranceState extends State<LaunchEntrance>
   Timer? _timer;
 
   /// 進場期間的低延遲模式。
-  PerformanceModeRequestHandle? _latency;
+  VoidCallback? _latency;
 
   void _releaseLatency() {
-    _latency?.dispose();
+    _latency?.call();
     _latency = null;
   }
 

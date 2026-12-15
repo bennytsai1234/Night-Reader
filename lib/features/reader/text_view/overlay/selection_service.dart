@@ -211,7 +211,7 @@ final class ReaderTextSelection {
   static ChapterTextRange bodyRangeOf(ChapterBlocks blocks) {
     int? start;
     var end = 0;
-    for (final block in blocks.blocks) {
+    for (final block in blocks.sourceBlocks) {
       if (block.isTitle || block.isIllustration) continue;
       start ??= block.charRange.start;
       end = block.charRange.end;
