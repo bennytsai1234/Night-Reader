@@ -57,10 +57,8 @@ class DownloadTask {
   bool get endedWithFailures =>
       isFailed || (errorCount > 0 && !isDownloading && !isWaiting);
 
-  /// 下載佇列那一列的紅字：哪一章（[unit] 是這本書的單位：章、話、集）與
-  /// 原因，例如「第 3 章：連不上網站，檢查網路後重試或換源」
-  /// （`DownloadFailure`）。原因那句已經說了發生什麼，失敗類型
-  /// （[lastErrorReason]）只在「查看失敗原因」裡寫。沒有記錄原因時為 null。
+  /// 完整的失敗說明，包含章節位置（[unit] 是章、話或集）與處理方式。
+  /// 沒有記錄說明時為 null。佇列的短提示使用 [lastErrorReason]。
   String? failureSummary({String unit = '章'}) {
     final message = lastErrorMessage ?? '';
     if (message.isEmpty) return null;

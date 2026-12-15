@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -19,44 +20,59 @@ class SleepTimerSection extends StatefulWidget implements GroupedSkeletonItem {
 
   final SleepTimer timer;
 
+  static const valueWidthSample = '${SleepTimer.maxCustomMinutes} 分鐘';
+  static final _presets = [
+    for (final option in SleepTimerOption.values)
+      if (option != SleepTimerOption.custom) GlassSegment(option, option.label),
+  ];
+
+  void _useCustom() {
+    if (timer.option != SleepTimerOption.custom) {
+      unawaited(timer.choose(SleepTimerOption.custom));
+    }
+  }
+
+  NumberStepperRow _minutes(double width) => NumberStepperRow(
+    label: '分鐘',
+    value: timer.customMinutes.toDouble(),
+    min: SleepTimer.minCustomMinutes.toDouble(),
+    max: SleepTimer.maxCustomMinutes.toDouble(),
+    step: 1,
+    unit: '分鐘',
+    valueWidthSample: valueWidthSample,
+    leading: _CustomTimerLabel(
+      timer: timer,
+      onTap: _useCustom,
+      optionWidth: math.max(
+        AppGlass.buttonSize,
+        GlassSegmented.singleTrackWidth(width, _presets.length),
+      ),
+    ),
+    onReselected: _useCustom,
+    onChanged: (value) {
+      // 設定值會同步更新兩個播放器，接著選用才會從新分鐘數倒數。
+      unawaited(timer.setCustomMinutes(value.round()));
+      _useCustom();
+    },
+  );
+
   @override
   GroupedItemShape skeletonShape(
     BuildContext context, {
     required double width,
   }) {
-    // 分段控制的軌道、自訂分鐘的步進列與倒數文字，各自照元件本身的高度。
-    var height = GlassSegmented.trackHeight;
-    final marks = <SkeletonShape>[
-      SkeletonShape(
-        Rect.fromLTWH(0, 0, width, height),
-        radius: AppRadius.pillShape,
-      ),
-    ];
-    if (timer.option == SleepTimerOption.custom) {
-      final stepper = _SleepTimerSectionState._customStepper(timer)
-          .skeletonShape(context, width: width);
-      marks.addAll(stepper.marksAt(Offset(0, height)));
-      height += stepper.height;
-    }
-    final status = _SleepTimerSectionState._status(timer);
-    if (status != null) {
-      final text = GroupedItemShape.text(
-        context,
-        status,
-        style: _SleepTimerSectionState.statusStyle,
-        width: width,
-      );
-      height += _SleepTimerSectionState.statusGap;
-      for (final mark in text.marks) {
-        marks.add(
-          SkeletonShape(
-            mark.rect.shift(Offset((width - mark.rect.width) / 2, height)),
-          ),
-        );
-      }
-      height += text.height;
-    }
-    return GroupedItemShape(height, marks: marks);
+    const track = GlassSegmented.trackHeight;
+    final minutes = _minutes(width).skeletonShape(context, width: width);
+    return GroupedItemShape(
+      track + minutes.height,
+      marks: [
+        SkeletonShape(
+          Rect.fromLTWH(0, 0, width, track),
+          radius: AppRadius.pillShape,
+        ),
+        ...minutes.marksAt(const Offset(0, track)),
+      ],
+    );
   }
 
   @override
@@ -64,19 +80,6 @@ class SleepTimerSection extends StatefulWidget implements GroupedSkeletonItem {
 }
 
 class _SleepTimerSectionState extends State<SleepTimerSection> {
-  /// 倒數文字的字樣與上方間距；骨架照同一份排。
-  static const TextStyle statusStyle = AppTextStyles.labelSm;
-  static const double statusGap = AppSpacing.sm;
-
-  static NumberStepperRow _customStepper(SleepTimer timer) => NumberStepperRow(
-    label: '分鐘',
-    value: timer.customMinutes.toDouble(),
-    min: SleepTimer.minCustomMinutes.toDouble(),
-    max: SleepTimer.maxCustomMinutes.toDouble(),
-    step: 1,
-    onChanged: (value) => unawaited(timer.setCustomMinutes(value.round())),
-  );
-
   late final Timer _ticker;
 
   @override
@@ -94,56 +97,114 @@ class _SleepTimerSectionState extends State<SleepTimerSection> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: widget.timer,
-      builder: (context, _) {
-        final timer = widget.timer;
-        final status = _status(timer);
-        // 分段（36 高）上下各補到 44 的點擊範圍，上層的內距接得住。
-        return HitSlop(
-          inflate: const EdgeInsets.symmetric(vertical: 4),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              GlassSegmented<SleepTimerOption>(
-                dense: true,
-                segments: [
-                  for (final option in SleepTimerOption.values)
-                    GlassSegment(option, option.label),
-                ],
-                selected: timer.option,
-                onChanged: (option) => unawaited(timer.choose(option)),
-              ),
-              if (timer.option == SleepTimerOption.custom)
-                _customStepper(timer),
-              if (status != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: statusGap),
-                  child: UiText(
-                    status,
-                    textAlign: TextAlign.center,
-                    style: statusStyle.copyWith(
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-            ],
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.timer,
+    builder: (context, _) => HitSlop(
+      inflate: const EdgeInsets.only(top: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          GlassSegmented<SleepTimerOption>(
+            dense: true,
+            segments: SleepTimerSection._presets,
+            selected: widget.timer.option,
+            onChanged: (option) => unawaited(widget.timer.choose(option)),
           ),
-        );
-      },
-    );
-  }
+          LayoutBuilder(builder: (_, box) => widget._minutes(box.maxWidth)),
+        ],
+      ),
+    ),
+  );
+}
 
-  static String? _status(SleepTimer timer) {
+/// 自訂與第一個固定選項對齊。倒數只佔這一列的剩餘寬度。
+class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
+  const _CustomTimerLabel({
+    required this.timer,
+    required this.onTap,
+    required this.optionWidth,
+  });
+
+  final SleepTimer timer;
+  final VoidCallback onTap;
+  final double optionWidth;
+
+  static const _height = AppGlass.buttonSize;
+  static const _style = AppTextStyles.labelSm;
+
+  String? get _status {
     final remaining = timer.remaining;
     if (remaining == null) return null;
-    // 無條件進位到秒，剛開始倒數時顯示整數分鐘。
     final seconds = (remaining.inMilliseconds + 999) ~/ 1000;
     final mm = (seconds ~/ 60).toString().padLeft(2, '0');
     final ss = (seconds % 60).toString().padLeft(2, '0');
-    return '$mm:$ss 後暫停';
+    return '$mm:$ss';
   }
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) {
+    final w = math.min(optionWidth, width);
+    const track = GlassSegmented.trackHeight;
+    final status = _status;
+    final text = status == null || width <= w
+        ? null
+        : GroupedItemShape.text(
+            context,
+            status,
+            style: _style,
+            width: width - w,
+            maxLines: 1,
+          );
+    return GroupedItemShape(
+      _height,
+      marks: [
+        SkeletonShape(
+          Rect.fromLTWH(0, (_height - track) / 2, w, track),
+          radius: AppRadius.pillShape,
+        ),
+        if (text != null)
+          ...text.marksAt(
+            Offset((width + w - text.width!) / 2, (_height - text.height) / 2),
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: _height,
+    child: LayoutBuilder(
+      builder: (context, box) => Row(
+        children: [
+          SizedBox(
+            width: math.min(optionWidth, box.maxWidth),
+            child: GlassSegmented<bool>(
+              dense: true,
+              segments: const [GlassSegment(true, '自訂')],
+              selected: timer.option == SleepTimerOption.custom,
+              onChanged: (_) => onTap(),
+            ),
+          ),
+          if (_status case final status?)
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: UiText(
+                  status,
+                  semanticsLabel: '$status 後暫停',
+                  style: _style.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    ),
+  );
 }
 
 /// 定時鍵（閱讀選單的定時朗讀、有聲書播放器的定時）：倒數中以 [accent] 顯示

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart' show Icons;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -14,6 +15,7 @@ import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_labeled_row.dart';
+import 'package:night_reader/shared/widgets/sleep_timer_section.dart';
 
 import '../../test/support/app_harness.dart';
 import '../../test/support/layout_dump.dart';
@@ -73,6 +75,9 @@ Future<void> measureStep(
     minFrames: minFrames,
   );
   await _visitSegments(tester, area, key, quiet);
+  if (key == 'reader21') {
+    await _visitCustomTimer(tester, area, quiet);
+  }
   // 搜尋頁右上的找書深度只切選項，留在草稿。
   if (key == 'search02') {
     await _record(
@@ -93,6 +98,50 @@ Future<void> measureStep(
       quiet,
     );
   }
+}
+
+// 自訂在固定選項的下一列。包含直接調整、跨到三位數與還原。
+Future<void> _visitCustomTimer(
+  WidgetTester tester,
+  String area,
+  bool Function() quiet,
+) async {
+  final section = find.byType(SleepTimerSection);
+  final timer = tester.widget<SleepTimerSection>(section).timer;
+  final initial = timer.option.label;
+  final minutes = timer.customMinutes;
+  Future<void> tap(String key, String label, Finder target) => _record(
+    tester,
+    area,
+    'timer$key',
+    label,
+    () => tester.tap(target),
+    quiet,
+    save: true,
+  );
+  Finder button(String label) =>
+      find.descendant(of: section, matching: find.text(label));
+  Future<void> enter(String key, int value) async {
+    await tap('${key}Open', '點分鐘數', button('${timer.customMinutes} 分鐘'));
+    await tester.enterText(find.byType(EditableText), '$value');
+    await tap(key, '輸入 $value 分鐘', find.text('確定'));
+  }
+
+  await tap('Custom', '選自訂', button('自訂'));
+  await tap('Off', '關閉定時', button('關閉'));
+  await tap(
+    'Plus',
+    '加一分鐘',
+    find.descendant(of: section, matching: find.byIcon(Icons.add_rounded)),
+  );
+  await tap(
+    'Minus',
+    '減一分鐘',
+    find.descendant(of: section, matching: find.byIcon(Icons.remove_rounded)),
+  );
+  await enter('Long', 180);
+  await enter('Restore', minutes);
+  await tap('Back', '定時切回$initial', button(initial));
 }
 
 Future<void> _record(

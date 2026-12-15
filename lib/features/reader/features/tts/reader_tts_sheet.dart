@@ -93,6 +93,7 @@ class ReaderTtsPanel extends StatelessWidget {
                 _stepperRow(
                   NumberStepperRow(
                     label: '語速',
+                    valueWidthSample: SleepTimerSection.valueWidthSample,
                     value: tts.rate,
                     min: TTSService.minRate,
                     max: TTSService.maxRate,

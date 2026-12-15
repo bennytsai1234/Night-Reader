@@ -11,6 +11,7 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:provider/provider.dart';
 
 import '../../support/app_harness.dart';
@@ -89,12 +90,22 @@ void main() {
     expect(rebuilt.whereType<GlassNavHeader>(), isEmpty);
     expect(rebuilt.whereType<DownloadManagerPage>(), isEmpty);
     debugOnRebuildDirtyWidget = previous;
+    downloading
+      ..errorCount = 1
+      ..setFailure(
+        reason: DownloadFailure.unreachable.reason,
+        message: DownloadFailure.unreachable.message,
+      );
+    service.update();
+    await tester.pumpAndSettle();
+    expect(find.text('2 / 100 章  1 章失敗 · 連不上網站'), findsOneWidget);
+    expect(find.text('正在下載…'), findsOneWidget);
+    expect(find.byTooltip('重試'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     service.tasks.clear();
   });
 
-  testWidgets('a failed task reads progress in the plain colour, the reason '
-      'in danger, and 「重試失敗的」 queues every failed task again', (tester) async {
+  testWidgets('進度與短原因同列，批次重試略過已移除的書，刪除任務可復原', (tester) async {
     setUpScreenshot(tester);
     final service = await loadService(tester);
     // 重試會叫排程開跑；這個測試只看排回佇列，不真的下載。
@@ -112,8 +123,18 @@ void main() {
           message: DownloadFailure.unreachable.message,
           chapterIndex: 26,
         );
+    final removed =
+        DownloadTask(
+          bookUrl: 'https://books.example/removed',
+          bookName: '已移除的書',
+          status: DownloadTask.statusFailed,
+        )..setFailure(
+          reason: DownloadFailure.bookRemoved.reason,
+          message: DownloadFailure.bookRemoved.message,
+        );
     service.tasks.addAll([
       failed('https://books.example/a', '甲書'),
+      removed,
       failed('https://books.example/b', '乙書'),
     ]);
     service.update();
@@ -126,17 +147,33 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    Color colorOf(String text) =>
-        tester.widget<Text>(find.text(text).first).style!.color!;
+    final line = tester
+        .widget<DragOverflowText>(
+          find.ancestor(
+            of: find.text('12 / 120 章  下載失敗 · 連不上網站').first,
+            matching: find.byType(DragOverflowText),
+          ),
+        )
+        .child;
+    expect(line.maxLines, 1);
+    final span = line.textSpan! as TextSpan;
     expect(
-      colorOf('下載失敗：已下載 12/120 章，15 章失敗'),
+      span.style!.color,
       AppChrome.of(tester.element(find.byType(DownloadManagerPage)))
           .sectionText,
     );
-    expect(
-      colorOf('第 27 章：${DownloadFailure.unreachable.message}'),
-      AppPalette.rust,
-    );
+    expect(span.children!.last.style!.color, AppPalette.rust);
+    expect(find.text('下載失敗 · 書已移除'), findsOneWidget);
+    expect(find.byTooltip('刪除任務'), findsOneWidget);
+    expect(find.byTooltip('重試'), findsNWidgets(2));
+    await tester.tap(find.text('甲書'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('查看失敗原因'));
+    await tester.pumpAndSettle();
+    expect(find.text(DownloadFailure.unreachable.message), findsOneWidget);
+    expect(find.text('第 27 章'), findsOneWidget);
+    await tester.tap(find.text('關閉'));
+    await tester.pumpAndSettle();
 
     // 讀屏聚焦到列上的重試鈕也點得了。
     final semantics = tester.ensureSemantics();
@@ -151,11 +188,31 @@ void main() {
     await tester.tap(find.text('重試失敗的'));
     await tester.pumpAndSettle();
 
-    expect(service.tasks.every((task) => task.isWaiting), isTrue);
+    expect(service.tasks.where((t) => t.isWaiting).length, 2);
     expect(
-      service.tasks.every((task) => task.failureSummary() == null),
+      service.tasks
+          .where((t) => t.isWaiting)
+          .every((t) => t.failureSummary() == null),
       isTrue,
     );
+    expect(removed.isFailed, isTrue);
+    await tester.tap(find.byTooltip('刪除任務'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pumpAndSettle();
+    expect(service.tasks.map((t) => t.bookName), ['甲書', '乙書']);
+    expect(find.text('已刪除任務'), findsOneWidget);
+    await tester.tap(find.text('復原'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      service.tasks[1].lastErrorReason,
+      DownloadFailure.bookRemoved.reason,
+    );
+    expect(find.byTooltip('刪除任務'), findsOneWidget);
     service.isDownloading = false;
     await tester.pumpWidget(const SizedBox.shrink());
     service.tasks.clear();

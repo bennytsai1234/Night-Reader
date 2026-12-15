@@ -11,6 +11,7 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book_extensions.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
+import 'package:night_reader/core/download/download_failure.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
@@ -28,6 +29,24 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+
+enum _FailureAction { retry, delete }
+
+// 清單與頁首批次重試共用同一個判斷。已移除的書無法靠重試恢復。
+extension _QueueControls on DownloadService {
+  _FailureAction? failureAction(DownloadTask task) {
+    if (!canRetry(task)) return null;
+    return task.lastErrorReason == DownloadFailure.bookRemoved.reason
+        ? _FailureAction.delete
+        : _FailureAction.retry;
+  }
+
+  bool canRetryInQueue(DownloadTask task) =>
+      failureAction(task) == _FailureAction.retry;
+
+  bool get hasActiveTasks =>
+      tasks.any((task) => !task.isCompleted && !task.endedWithFailures);
+}
 
 enum _QueueAction { pauseAll, resumeAll, retryFailed, clearCompleted }
 
@@ -81,8 +100,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       selector: (_, service) => (
         tasks: List<DownloadTask>.of(service.tasks),
         paused: service.isPaused,
-        hasActive: service.tasks.any((task) => !task.isCompleted),
-        hasRetryable: service.tasks.any(service.canRetry),
+        hasActive: service.hasActiveTasks,
+        hasRetryable: service.tasks.any(service.canRetryInQueue),
         hasCompleted: service.tasks.any((task) => task.isCompleted),
       ),
       // 任務會原地更新進度，清單只看身分與順序；進度由對應的列訂閱。
@@ -112,7 +131,10 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
           // 「左右各一顆」）；每一項都不能按時整顆停用（ADR 0059）。
           GlassMenuButton<_QueueAction>(
             enabled:
-                queue.hasActive || queue.hasRetryable || queue.hasCompleted,
+                queue.paused ||
+                queue.hasActive ||
+                queue.hasRetryable ||
+                queue.hasCompleted,
             entriesBuilder: (_) => [
               GlassMenuItem(
                 value: service.isPaused
@@ -122,7 +144,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                 icon: service.isPaused
                     ? Icons.play_arrow_rounded
                     : Icons.pause_rounded,
-                enabled: queue.hasActive,
+                enabled: queue.paused || queue.hasActive,
               ),
               GlassMenuItem(
                 value: _QueueAction.retryFailed,
@@ -143,14 +165,13 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
               final current = List<DownloadTask>.of(service.tasks);
               switch (action) {
                 case _QueueAction.pauseAll:
-                  if (!service.isPaused &&
-                      current.any((task) => !task.isCompleted)) {
+                  if (!service.isPaused && service.hasActiveTasks) {
                     service.togglePause();
                   }
                 case _QueueAction.resumeAll:
                   if (service.isPaused) service.togglePause();
                 case _QueueAction.retryFailed:
-                  for (final task in current.where(service.canRetry)) {
+                  for (final task in current.where(service.canRetryInQueue)) {
                     service.retryTask(task.bookUrl);
                   }
                 case _QueueAction.clearCompleted:
@@ -265,8 +286,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       task.successCount,
       task.errorCount,
       task.status,
-      task.failureSummary(unit: service.kindOf(task.bookUrl).unit),
-      // 按了暫停的那一輪收尾完，鈕才換成重試。
+      task.lastErrorReason,
+      // 按了暫停的那一輪收尾完，鈕才換成失敗時的動作。
       service.canRetry(task),
     ),
     builder: (context, _) =>
@@ -289,17 +310,28 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         ? 1.0
         : rawProgress;
     final active = task.isDownloading || task.isWaiting;
-    // 下載中有章節失敗時照樣可以暫停；停下來之後才換成重試。
-    final canRetry = service.canRetry(task);
+    final unit = service.kindOf(task.bookUrl).unit;
     // 「暫停全部」時進行中的任務其實停著，單本的暫停／繼續交給頁首的恢復全部。
     final globallyPaused = service.isPaused && active;
-    final failureSummary = task.failureSummary(
-      unit: service.kindOf(task.bookUrl).unit,
-    );
+    final reason = task.lastErrorReason;
+    final failure = task.endedWithFailures
+        ? '下載失敗'
+        : task.errorCount > 0
+        ? '${task.errorCount} $unit失敗'
+        : null;
 
-    // 控制鈕一直在（ADR 0059）：全部暫停中、已完成時灰掉。
+    // 仍在下載時保留暫停鈕，等這輪結束才提供重試或刪除。
     final Widget control;
-    if (canRetry && !globallyPaused) {
+    final action = service.failureAction(task);
+    if (action == _FailureAction.delete) {
+      control = _TaskControlButton(
+        key: const ValueKey('delete'),
+        icon: Icons.delete_outline_rounded,
+        tooltip: '刪除任務',
+        destructive: true,
+        onPressed: () => _removeTask(context, service, task),
+      );
+    } else if (action == _FailureAction.retry) {
       control = _TaskControlButton(
         icon: Icons.refresh_rounded,
         tooltip: '重試',
@@ -331,18 +363,16 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       child: _TaskRow(
         title: task.bookName,
         progress: progress,
-        status: _statusText(
-          task,
-          service.kindOf(task.bookUrl).unit,
-          globallyPaused: globallyPaused,
-        ),
+        status: _statusText(task, unit, globallyPaused: globallyPaused),
         statusColor: _statusColor(
           context,
           task,
           globallyPaused: globallyPaused,
         ),
         downloading: task.isDownloading && !globallyPaused,
-        failure: failureSummary,
+        failure: failure == null || reason == null || reason.isEmpty
+            ? failure
+            : '$failure · $reason',
         control: control,
         onMenu: (rowContext) =>
             _showTaskMenu(rowContext, service, task, index, taskCount),
@@ -377,7 +407,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
           value: 'details',
           label: '查看失敗原因',
           icon: Icons.info_outline_rounded,
-          enabled: task.failureSummary() != null,
+          enabled: task.hasFailures || task.failureSummary() != null,
         ),
         const GlassMenuDivider(),
         const GlassMenuItem(
@@ -504,10 +534,9 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       return '下載完成';
     }
     if (task.endedWithFailures) {
-      // 還沒有目錄（例如抓目錄就失敗）時總數是 0，不寫「0/0 章」。
-      if (task.totalCount <= 0) return '下載失敗';
-      final failed = task.errorCount > 0 ? '，${task.errorCount} $unit失敗' : '';
-      return '下載失敗：已下載 ${task.successCount}/${task.totalCount} $unit$failed';
+      return task.totalCount > 0
+          ? '${task.successCount} / ${task.totalCount} $unit'
+          : '';
     }
     if (globallyPaused) {
       return '已暫停全部 ${task.successCount}/${task.totalCount} $unit';
@@ -526,7 +555,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     DownloadTask task, {
     required bool globallyPaused,
   }) {
-    // 失敗時這一行只寫進度，用一般字色；危險色只給下一行的原因。
+    // 進度保留一般字色，只有失敗提示用危險色。
     if (task.endedWithFailures) return AppChrome.of(context).sectionText;
     if (task.isPaused || globallyPaused) return context.warning;
     if (task.isCompleted) return context.success;
@@ -692,6 +721,17 @@ class _TaskRow extends StatelessWidget implements GroupedSkeletonItem {
     height: 1.3,
   );
 
+  TextSpan _progressAndFailure(BuildContext context) => TextSpan(
+    style: _smallStyle.copyWith(color: statusColor),
+    children: [
+      if (status.isNotEmpty) TextSpan(text: '$status  '),
+      TextSpan(
+        text: failure,
+        style: TextStyle(color: context.danger),
+      ),
+    ],
+  );
+
   /// 書名、狀態與失敗原因照字排（進度條很細，骨架不畫），控制鈕一塊；
   /// 左邊一欄與控制鈕垂直置中。
   @override
@@ -723,34 +763,26 @@ class _TaskRow extends StatelessWidget implements GroupedSkeletonItem {
             width: double.infinity,
           )
         : null;
-    final status = GroupedItemShape.text(
-      context,
-      this.status,
-      style: _smallStyle,
-      width: switch (downloading) {
-        final shape? => textWidth - AppSpacing.md - shape.width!,
-        null => textWidth,
-      },
-      maxLines: 2,
-    );
-    final failure = switch (this.failure) {
-      final text? => GroupedItemShape.text(
-        context,
-        text,
-        style: _smallStyle,
-        width: textWidth,
-        maxLines: 2,
-      ),
-      null => null,
-    };
+    final status = failure == null
+        ? GroupedItemShape.text(
+            context,
+            this.status,
+            style: _smallStyle,
+            width: downloading == null
+                ? textWidth
+                : textWidth - AppSpacing.md - downloading.width!,
+            maxLines: 1,
+          )
+        : GroupedItemShape.rich(
+            context,
+            _progressAndFailure(context),
+            width: textWidth,
+            maxLines: 1,
+          );
     final statusTop =
         title.height + AppSpacing.sm + _progressHeight + AppSpacing.sm;
     final statusHeight = math.max(status.height, downloading?.height ?? 0);
-    final failureTop = statusTop + statusHeight + AppSpacing.xs;
-    final column = switch (failure) {
-      final shape? => failureTop + shape.height,
-      null => statusTop + statusHeight,
-    };
+    final column = statusTop + statusHeight;
     final row = math.max(column, controlShape?.height ?? 0);
     final columnTop = (row - column) / 2;
     return GroupedItemShape(
@@ -761,7 +793,6 @@ class _TaskRow extends StatelessWidget implements GroupedSkeletonItem {
         ...?downloading?.marksAt(
           Offset(textWidth - downloading.width!, columnTop + statusTop),
         ),
-        ...?failure?.marksAt(Offset(0, columnTop + failureTop)),
         ...?controlShape?.marksAt(
           Offset(inner - controlShape.width!, (row - controlShape.height) / 2),
         ),
@@ -814,11 +845,18 @@ class _TaskRow extends StatelessWidget implements GroupedSkeletonItem {
                         children: [
                           Expanded(
                             child: DragOverflowText(
-                              child: UiText(
-                                status,
-                                maxLines: 2,
-                                style: _smallStyle.copyWith(color: statusColor),
-                              ),
+                              child: failure == null
+                                  ? UiText(
+                                      status,
+                                      maxLines: 1,
+                                      style: _smallStyle.copyWith(
+                                        color: statusColor,
+                                      ),
+                                    )
+                                  : UiText.rich(
+                                      _progressAndFailure(context),
+                                      maxLines: 1,
+                                    ),
                             ),
                           ),
                           if (downloading) ...[
@@ -832,16 +870,6 @@ class _TaskRow extends StatelessWidget implements GroupedSkeletonItem {
                           ],
                         ],
                       ),
-                      if (failure != null) ...[
-                        const SizedBox(height: AppSpacing.xs),
-                        DragOverflowText(
-                          child: UiText(
-                            failure,
-                            maxLines: 2,
-                            style: _smallStyle.copyWith(color: context.danger),
-                          ),
-                        ),
-                      ],
                     ],
                   ),
                 ),
@@ -858,10 +886,12 @@ class _TaskRow extends StatelessWidget implements GroupedSkeletonItem {
   }
 }
 
-/// 任務列右側的圓形控制鈕（暫停、繼續、重試）。
+/// 任務列右側的圓形控制鈕（暫停、繼續、重試、刪除任務）。
 class _TaskControlButton extends StatelessWidget
     implements GroupedSkeletonItem {
   const _TaskControlButton({
+    super.key,
+    this.destructive = false,
     required this.icon,
     required this.tooltip,
     required this.onPressed,
@@ -869,6 +899,7 @@ class _TaskControlButton extends StatelessWidget
 
   final IconData icon;
   final String tooltip;
+  final bool destructive;
 
   /// null 時灰掉、點了沒反應。
   final VoidCallback? onPressed;
@@ -898,7 +929,11 @@ class _TaskControlButton extends StatelessWidget
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     // 停用時強調色換回一般字色，整顆再降透明度（[AppDisabled]）。
-    final tone = onPressed == null ? scheme.onSurface : scheme.primary;
+    final tone = onPressed == null
+        ? scheme.onSurface
+        : destructive
+        ? context.danger
+        : scheme.primary;
     final label = context.ui(tooltip);
     return Tooltip(
       message: label,

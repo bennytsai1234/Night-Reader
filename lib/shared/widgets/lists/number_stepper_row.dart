@@ -39,6 +39,9 @@ class NumberStepperRow extends StatefulWidget implements GroupedSkeletonItem {
     this.displayScale = 1,
     this.unit = '',
     this.trimZeroFraction = false,
+    this.leading,
+    this.valueWidthSample,
+    this.onReselected,
   }) : assert(min < max),
        assert(step > 0),
        assert(displayScale > 0);
@@ -49,6 +52,15 @@ class NumberStepperRow extends StatefulWidget implements GroupedSkeletonItem {
   final double max;
   final double step;
   final ValueChanged<double> onChanged;
+
+  /// 用可操作的列首取代文字，標籤仍用於讀屏、加減鈕和輸入框。
+  final Widget? leading;
+
+  /// 一組步進列以同一段文字預留數值寬度。
+  final String? valueWidthSample;
+
+  /// 在輸入框確認原值時，讓未選用的選項也能套用。
+  final VoidCallback? onReselected;
 
   /// 顯示與輸入時保留的小數位數（以顯示單位計）。
   final int fractionDigits;
@@ -75,6 +87,22 @@ class NumberStepperRow extends StatefulWidget implements GroupedSkeletonItem {
 
   String displayTextOf(double value) => withUnit(_format(value), unit);
 
+  // 有對齊需求的列保留最長數字的寬度，窄螢幕仍留兩個觸控寬給列首。
+  double? _alignedWidth(BuildContext context, double width) {
+    final sample = valueWidthSample;
+    if (sample == null) return null;
+    final ideal =
+        GroupedItemShape.textSize(
+          context,
+          sample,
+          style: _valueStyle,
+          maxWidth: double.infinity,
+        ).width.ceilToDouble() +
+        _kValuePadding * 2;
+    final available = width - 4 * _kStepperTapTarget - 2 * _kValueMargin;
+    return math.max(_kValueMinWidth, math.min(ideal, available));
+  }
+
   String _format(double value) {
     final scaled = value * displayScale;
     if (trimZeroFraction && scaled == scaled.roundToDouble()) {
@@ -97,17 +125,27 @@ class NumberStepperRow extends StatefulWidget implements GroupedSkeletonItem {
       style: _valueStyle,
       width: double.infinity,
     );
-    final valueWidth = math.max(
-      _kValueMinWidth,
-      value.width! + _kValuePadding * 2,
-    );
-    final valueHeight = math.max(_kStepperControlHeight, value.height);
-    final label = GroupedItemShape.text(
-      context,
-      this.label,
-      style: _labelStyle,
-      width: width - _kStepperTapTarget * 2 - valueWidth - _kValueMargin * 2,
-    );
+    final valueWidth =
+        _alignedWidth(context, width) ??
+        math.max(_kValueMinWidth, value.width! + _kValuePadding * 2);
+    final valueHeight = valueWidthSample == null
+        ? math.max(_kStepperControlHeight, value.height)
+        : _kStepperControlHeight;
+    final labelWidth =
+        width - _kStepperTapTarget * 2 - valueWidth - _kValueMargin * 2;
+    final label = switch (leading) {
+      final widget? => GroupedItemShape.of(
+        widget,
+        context: context,
+        width: labelWidth,
+      ),
+      null => GroupedItemShape.text(
+        context,
+        this.label,
+        style: _labelStyle,
+        width: labelWidth,
+      ),
+    };
     final row = math.max(
       _kStepperTapTarget,
       math.max(label.height, valueHeight),
@@ -270,34 +308,52 @@ class _NumberStepperRowState extends State<NumberStepperRow> {
         format: _format,
       ),
     );
-    if (result != null && mounted) _setValue(result);
+    if (result == null || !mounted) return;
+    if (_normalized(result) == _value) {
+      widget.onReselected?.call();
+    } else {
+      _setValue(result);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    if (widget.valueWidthSample == null) return _row(context, null);
+    return LayoutBuilder(
+      builder: (context, box) =>
+          _row(context, widget._alignedWidth(context, box.maxWidth)),
+    );
+  }
+
+  Widget _row(BuildContext context, double? alignedWidth) {
     final colorScheme = Theme.of(context).colorScheme;
     final increased = _normalized(_value + widget.step);
     final decreased = _normalized(_value - widget.step);
     return Semantics(
+      container: widget.leading != null,
+      explicitChildNodes: widget.leading != null,
       label: UiLanguageText.convert(context, widget.label),
       value: UiLanguageText.convert(context, _displayText),
       increasedValue: _canIncrease ? _withUnit(_format(increased)) : null,
       decreasedValue: _canDecrease ? _withUnit(_format(decreased)) : null,
       onIncrease: _canIncrease ? () => _stepBy(1) : null,
       onDecrease: _canDecrease ? () => _stepBy(-1) : null,
+      onTap: widget.leading == null ? null : _editValue,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: _kRowPadding),
         child: Row(
           children: [
             Expanded(
-              child: ExcludeSemantics(
-                child: UiText(
-                  widget.label,
-                  style: NumberStepperRow._labelStyle.copyWith(
-                    color: colorScheme.onSurface,
+              child:
+                  widget.leading ??
+                  ExcludeSemantics(
+                    child: UiText(
+                      widget.label,
+                      style: NumberStepperRow._labelStyle.copyWith(
+                        color: colorScheme.onSurface,
+                      ),
+                    ),
                   ),
-                ),
-              ),
             ),
             _StepButton(
               icon: Icons.remove_rounded,
@@ -308,7 +364,11 @@ class _NumberStepperRowState extends State<NumberStepperRow> {
               onLongPressEnd: _stopRepeat,
             ),
             ExcludeSemantics(
-              child: _ValueButton(text: _displayText, onTap: _editValue),
+              child: _ValueButton(
+                text: _displayText,
+                onTap: _editValue,
+                alignedWidth: alignedWidth,
+              ),
             ),
             _StepButton(
               icon: Icons.add_rounded,
@@ -437,14 +497,24 @@ Color _controlFill(BuildContext context) =>
     Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.07);
 
 class _ValueButton extends StatelessWidget {
-  const _ValueButton({required this.text, required this.onTap});
+  const _ValueButton({
+    required this.text,
+    required this.onTap,
+    required this.alignedWidth,
+  });
 
   final String text;
   final VoidCallback onTap;
+  final double? alignedWidth;
 
   @override
   Widget build(BuildContext context) {
-    final colorScheme = Theme.of(context).colorScheme;
+    final label = UiText(
+      text,
+      style: NumberStepperRow._valueStyle.copyWith(
+        color: Theme.of(context).colorScheme.onSurface,
+      ),
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: _kValueMargin),
       child: Material(
@@ -454,21 +524,19 @@ class _ValueButton extends StatelessWidget {
           onTap: onTap,
           borderRadius: AppRadius.pillShape,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(
-              minWidth: _kValueMinWidth,
+            constraints: BoxConstraints(
+              minWidth: alignedWidth ?? _kValueMinWidth,
+              maxWidth: alignedWidth ?? double.infinity,
               minHeight: _kStepperControlHeight,
+              maxHeight: alignedWidth == null
+                  ? double.infinity
+                  : _kStepperControlHeight,
             ),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: _kValuePadding),
-              child: Center(
-                widthFactor: 1,
-                child: UiText(
-                  text,
-                  style: NumberStepperRow._valueStyle.copyWith(
-                    color: colorScheme.onSurface,
-                  ),
-                ),
-              ),
+              child: alignedWidth == null
+                  ? Center(widthFactor: 1, child: label)
+                  : FittedBox(fit: BoxFit.scaleDown, child: label),
             ),
           ),
         ),
