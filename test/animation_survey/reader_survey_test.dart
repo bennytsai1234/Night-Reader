@@ -276,6 +276,12 @@ void main() {
           await _menu(tester, shown: true);
           await tester.tap(find.text('進階'));
         }, until: _steady(() => pageSettled(find.byType(ReadingSettingsPage))));
+        // 首屏下緣只排到了這一列的一部分，先把點擊位置捲進畫面。
+        await Scrollable.ensureVisible(
+          tester.element(find.text('左右對齊')),
+          alignment: 0.5,
+        );
+        await tester.pump();
         await step(
           'reader17',
           '閱讀偏好：左右對齊開',
