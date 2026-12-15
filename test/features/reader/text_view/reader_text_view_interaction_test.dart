@@ -368,10 +368,10 @@ void main() {
       expect(page.progress, isNotNull);
     });
 
-    /// 離開前記下（[ReaderViewportController.rememberPage]），再把紀錄換成只有
+    /// 離開前記下（[ReaderViewportController.prepareForExit]），再把紀錄換成只有
     /// 一行：拆掉時又量了一次，就會被蓋回整頁。
     Future<void> rememberThenShrink(WidgetTester tester) async {
-      viewport.rememberPage!();
+      viewport.prepareForExit!();
       final page = store.read('http://interaction.test')!;
       expect(page.lines.length, greaterThan(1));
       await store.write(
@@ -1459,53 +1459,91 @@ void main() {
     await _pumpReveal(tester);
   });
 
-  // 自動翻頁捲到排好的正文盡頭、下一章還在抓：翻頁在等下一章。這時打開
-  // 選單暫停，等的那一下不能在下一章到了之後自己翻過去。
-  testWidgets('auto-scroll paused while its page turn waits for the next '
-      'chapter does not turn when the chapter arrives', (tester) async {
+  testWidgets('短章當頁可讀就開書，拖回後翻上一頁不用等下一章', (tester) async {
     final next = Completer<String?>();
     await pumpReader(
       tester,
+      waitForOpen: false,
       customRuntime: _makeRuntime(
+        paragraphs: 40,
         chapterCount: 2,
-        contentLoader: (index, chapter) =>
-            index == 1 ? next.future : Future.value(chapter.content),
+        contentLoader: (i, c) => i == 1 ? next.future : Future.value(c.content),
       ),
     );
     await settle(tester);
+    expect(runtime.state.hasStableWorld, isTrue);
+    expect(find.byType(LoadingVeil), findsNothing);
     final position = scrollPosition(tester);
-    // 捲到第一章排好的盡頭：盡頭跟著排版往後長，捲到不再長為止。
-    for (var i = 0; i < 20; i++) {
-      final end = position.maxScrollExtent;
-      position.jumpTo(end);
-      await settle(tester);
-      if (position.maxScrollExtent == end) break;
-    }
-    ReaderFrameCallback? tick;
-    final auto = ReaderAutoPageController(
-      runtime: runtime,
-      viewportController: viewport,
-      viewportExtent: () => _viewport.height,
-      frameSource: (callback) {
-        tick = callback;
-        return () => tick = null;
-      },
-    );
-    addTearDown(auto.dispose);
-    auto.start();
-    tick!(Duration.zero);
-    tick!(const Duration(milliseconds: 16));
-    await tester.pump();
-    final paused = position.pixels;
-
-    auto.setPaused(true);
+    position.jumpTo(position.maxScrollExtent);
+    await settle(tester);
+    final turn = viewport.moveToNextPage!();
+    await tester.pump(const Duration(milliseconds: 32));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 150));
+    await settle(tester);
+    final held = position.pixels;
+    final back = viewport.moveToPrevPage!();
+    await settle(tester);
+    final returned = position.pixels;
     next.complete(_chapter(1).content);
     await settle(tester);
-
-    expect(auto.isRunning, isTrue, reason: '只是暫停，還在自動翻頁');
-    expect(position.pixels, closeTo(paused, 0.5), reason: '暫停中不自己翻');
-    auto.stop();
+    expect(await turn, isFalse);
+    expect(await back, isTrue);
+    expect(returned, lessThan(held));
+    expect(position.pixels, closeTo(returned, 0.01));
   });
+
+  for (final pause in [false, true]) {
+    testWidgets('等到下一章保留自動捲動速度，暫停=$pause', (tester) async {
+      final next = Completer<String?>();
+      await pumpReader(
+        tester,
+        customRuntime: _makeRuntime(
+          chapterCount: 2,
+          contentLoader: (index, chapter) =>
+              index == 1 ? next.future : Future.value(chapter.content),
+        ),
+      );
+      await settle(tester);
+      final position = scrollPosition(tester);
+      // 捲到第一章排好的盡頭：盡頭跟著排版往後長，捲到不再長為止。
+      for (var i = 0; i < 20; i++) {
+        final end = position.maxScrollExtent;
+        position.jumpTo(end);
+        await settle(tester);
+        if (position.maxScrollExtent == end) break;
+      }
+      ReaderFrameCallback? tick;
+      final auto = ReaderAutoPageController(
+        runtime: runtime,
+        viewportController: viewport,
+        viewportExtent: () => _viewport.height,
+        frameSource: (callback) {
+          tick = callback;
+          return () => tick = null;
+        },
+      );
+      addTearDown(auto.dispose);
+      auto.start();
+      tick!(Duration.zero);
+      tick!(const Duration(milliseconds: 16));
+      await tester.pump();
+      final paused = position.pixels;
+
+      if (pause) auto.setPaused(true);
+      next.complete(_chapter(1).content);
+      await settle(tester);
+
+      expect(auto.isRunning, isTrue);
+      expect(position.pixels, closeTo(paused, 0.01), reason: '正文到達時不補翻一頁');
+      if (!pause) {
+        tick!(const Duration(milliseconds: 32));
+        await tester.pump();
+        expect(position.pixels - paused, greaterThan(0));
+        expect(position.pixels - paused, lessThan(4));
+      }
+      auto.stop();
+    });
+  }
 
   // 轉螢幕、分割畫面這類改了正文寬度的重排：紙蓋著、正文在排版中，自動
   // 捲動等它排好，不當成到了書尾而停下。
@@ -1935,6 +1973,23 @@ void main() {
         expect(after[i].left, previous[i].left);
         expect(after[i].right, previous[i].right);
       }
+    }
+    // 四次各四分之一像素，捲動距離如實累加，正文和朗讀反白一起跨過整個像素。
+    final paragraph = find.byType(CachedBlockWidget).first;
+    double textTop() => tester.getTopLeft(paragraph).dy;
+    double highlightTop() =>
+        tester.getTopLeft(find.byType(TtsHighlightOverlay)).dy +
+        boxes().first.top;
+    final start = position.pixels;
+    final text = textTop();
+    final highlight = highlightTop();
+    for (final delta in [0.25, 0.5, 0.75, 1.0]) {
+      position.jumpTo(start + delta);
+      await tester.pump();
+      expect(position.pixels, closeTo(start + delta, 1e-6));
+      final painted = (start + delta).round() - start.round();
+      expect(text - textTop(), closeTo(painted, 0.001));
+      expect(highlight - highlightTop(), closeTo(painted, 0.001));
     }
   });
 

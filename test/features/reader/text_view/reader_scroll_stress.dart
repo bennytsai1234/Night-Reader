@@ -164,13 +164,19 @@ void _registerReaderStress(
           gate.complete(_chapter(1).content);
           await drain(t);
           final motion = p.pixels - before;
+          if (!pause) {
+            tick!(step * 2);
+            await t.pump(step);
+          }
+          final resumed = p.pixels - before - motion;
           // 只送一次 8.333ms 的移動。即使把這步放寬到 80ms，最多也只該走 4.8。
           final ok =
               auto.isRunning &&
               motion.abs() <= (pause ? 0.01 : 4.81) &&
+              (resumed - (pause ? 0 : 0.5)).abs() <= 0.01 &&
               p.maxScrollExtent > before;
           debugPrintSynchronously(
-            'OBS B $seed $ok paused=$pause delta=$motion available=${p.maxScrollExtent - before}',
+            'OBS B $seed $ok paused=$pause delta=$motion resumed=$resumed available=${p.maxScrollExtent - before}',
           );
           auto.stop();
           await t.pump();
@@ -346,6 +352,9 @@ void _registerReaderStress(
           );
           expect(held, lessThan(edge));
           expect(early, isTrue, reason: '上一頁已排好，使用者接手後不必等下一章');
+          expect(lag, lessThan(0));
+          expect(pos.pixels - held, closeTo(lag, 0.01));
+          if (pending) expect(abandoned, isFalse);
         });
       }
       for (final count in [20, 40, 60, 80]) {
@@ -367,12 +376,15 @@ void _registerReaderStress(
           final ready =
               runtime.state.hasStableWorld &&
               find.byType(LoadingVeil).evaluate().isEmpty;
+          final before = runtime.state.visibleLocation;
           gate.complete(_chapter(1).content);
           await settle(t);
           debugPrintSynchronously(
             'OPEN count=$count ready3s=$ready final=${runtime.state.hasStableWorld} extent=${scrollPosition(t).maxScrollExtent}',
           );
+          expect(ready, isTrue, reason: '當頁已排好，背景預載不應蓋住正文');
           expect(runtime.state.hasStableWorld, isTrue);
+          expect(runtime.state.visibleLocation, before);
         });
       }
       testWidgets('捲動時標註數量成本', (t) async {
@@ -472,8 +484,11 @@ void _registerReaderStress(
             auto = 0;
         var next = 30;
         int ms() => t.binding.clock.now().difference(begin).inMilliseconds;
-        final actionLog = File('.local/soak-actions.tsv')
-            .openSync(mode: FileMode.write);
+        const logPath = String.fromEnvironment(
+          'SOAK_LOG',
+          defaultValue: '.local/soak-actions.tsv',
+        );
+        final actionLog = File(logPath).openSync(mode: FileMode.write);
         addTearDown(actionLog.closeSync);
         const maxSeconds = int.fromEnvironment('DURATION', defaultValue: 1800);
         final chapters = <int>{};
@@ -676,6 +691,9 @@ void _registerReaderStress(
             debugPrintSynchronously(
               'PIXELS px/frame=$speed snapped=$snap changed=$changed/32 maxMismatch=$maxDiff checked=${(h - 572) * (w ~/ 2)} still=$steps reverse=$fluctuate worst=$worst ink=$ink moves=$shifts',
             );
+            expect(changed, 0, reason: '扣除位移後，字行和筆畫應與原圖相同');
+            expect(fluctuate, 0);
+            expect(worst, lessThanOrEqualTo(0.501));
           }
         }
       }, timeout: const Timeout(Duration(minutes: 5)));

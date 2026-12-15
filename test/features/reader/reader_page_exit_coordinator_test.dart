@@ -88,7 +88,7 @@ void main() {
       () => tester.tapAt(const Offset(4, 4)),
     ]) {
       final delegate = await leave(tester, answer);
-      expect(delegate.calls, ['persist']);
+      expect(delegate.calls, isEmpty, reason: '取消離開不打斷閱讀中的動作');
     }
   });
 

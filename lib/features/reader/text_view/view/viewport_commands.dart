@@ -173,12 +173,19 @@ final class ViewportCommands {
 
   final ViewportCommandQueue _commands = ViewportCommandQueue();
   PageTurn? _pageTurn;
+  Completer<MaterializationWait>? _pageWait;
+
+  /// 原操作已失效。只放掉這次翻頁的等待，背景取得的正文仍可供新操作使用。
+  void cancelPageWait() {
+    final wait = _pageWait;
+    _pageWait = null;
+    wait?.complete(MaterializationWait.cancelled);
+  }
 
   /// 接上閱讀器下命令的那一端。
   void attach(ReaderViewportController? controller) {
     controller
-      ?..scrollBy = _scrollBy
-      ..continuousScrollBy = _continuousScrollBy
+      ?..continuousScrollBy = _continuousScrollBy
       ..moveToNextPage = _moveToNextPage
       ..moveToPrevPage = _moveToPrevPage
       ..settleScroll = _settleScroll
@@ -204,7 +211,6 @@ final class ViewportCommands {
   /// 拆掉 [attach] 接上的；別人已經換上的不動。
   void detach(ReaderViewportController? controller) {
     if (controller == null) return;
-    if (controller.scrollBy == _scrollBy) controller.scrollBy = null;
     if (controller.continuousScrollBy == _continuousScrollBy) {
       controller.continuousScrollBy = null;
     }
@@ -235,37 +241,29 @@ final class ViewportCommands {
     );
   }
 
-  Future<bool> _scrollBy(double delta) =>
-      _enqueueCommand((current) => _scrollByNow(delta, current));
+  Future<bool> _continuousScrollBy(double delta) => _enqueueCommand(
+    (current) => _continuousScrollByNow(delta, current, resumeAtFrontier: true),
+  );
 
-  Future<bool> _continuousScrollBy(double delta) =>
-      _enqueueCommand((current) => _continuousScrollByNow(delta, current));
+  Future<bool> _moveToNextPage() => _movePage(forward: true);
 
-  Future<bool> _moveToNextPage({bool Function()? isWanted}) =>
-      _movePage(forward: true, isWanted: isWanted);
-
-  Future<bool> _moveToPrevPage({bool Function()? isWanted}) =>
-      _movePage(forward: false, isWanted: isWanted);
+  Future<bool> _moveToPrevPage() => _movePage(forward: false);
 
   /// 同方向的翻頁動畫還在跑時，這一下直接把目標再往後推一頁、從目前
   /// 位置接著捲，不等前一下停下來；推不了（正文還沒排好）才排隊。
   /// 翻頁後面已經有排隊的命令（例如反方向的一下）時也排隊，照點擊順序
   /// 執行。
-  Future<bool> _movePage({required bool forward, bool Function()? isWanted}) {
+  Future<bool> _movePage({required bool forward}) {
     final turn = _pageTurn;
     if (turn != null &&
         turn.forward == forward &&
         _commands.queued <= 1 &&
         turn.isCurrent() &&
-        (isWanted?.call() ?? true) &&
         _extendPageTurn(turn)) {
       return turn.finished.future;
     }
     return _enqueueCommand(
-      (current) => _movePageNow(
-        forward: forward,
-        isCurrent: isWanted == null ? current : () => current() && isWanted(),
-      ),
+      (current) => _movePageNow(forward: forward, isCurrent: current),
     );
   }
 
@@ -298,19 +296,27 @@ final class ViewportCommands {
     return true;
   }
 
-  Future<bool> _scrollByNow(double delta, bool Function() isCurrent) async {
-    if (!isCurrent() || !_jumpBy(delta)) return false;
-    await _onSettled();
-    return isCurrent();
-  }
-
   Future<bool> _continuousScrollByNow(
     double delta,
-    bool Function() isCurrent,
-  ) async {
-    if (!isCurrent() || !_jumpBy(delta)) return false;
-    _onScrolled();
-    return isCurrent();
+    bool Function() isCurrent, {
+    bool resumeAtFrontier = false,
+  }) async {
+    if (!isCurrent()) return false;
+    if (_jumpBy(delta)) {
+      _onScrolled();
+      return isCurrent();
+    }
+    if (!resumeAtFrontier || delta <= 0 || !(_scroll()?.hasClients ?? false)) {
+      return false;
+    }
+    // 只嘗試當幀的距離。等下一章時留在原處，不占著命令佇列等下載。
+    if (!_pipeline().edgeFinal(forward: true)) return true;
+    if (_admission.atForwardBookBoundary) {
+      _emitBookBoundaryNotice(forward: true);
+    } else {
+      _onUnreachable(forward: true);
+    }
+    return false;
   }
 
   double? _pageTurnDistance() {
@@ -376,7 +382,16 @@ final class ViewportCommands {
         }
         return isCurrent();
       }
-      final wait = await pipeline.waitForProgress(isCurrent);
+      final cancelled = _pageWait = Completer<MaterializationWait>();
+      final MaterializationWait wait;
+      try {
+        wait = await Future.any([
+          pipeline.waitForProgress(isCurrent),
+          cancelled.future,
+        ]);
+      } finally {
+        _pageWait = null;
+      }
       switch (wait) {
         case MaterializationWait.progressed:
           continue;

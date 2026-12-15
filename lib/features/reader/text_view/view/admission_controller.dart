@@ -14,8 +14,8 @@ final class AdmissionController extends ChangeNotifier {
 
   final DocumentIndex documentIndex;
 
-  /// 視窗下緣之後／上緣之前必須已排版的距離（px）；捲動中與開書、跳章
-  /// 提交都以同一組領先量為準。
+  /// 視窗下緣之後／上緣之前預先排版的距離。開書與跳章時若只剩視窗外的
+  /// 章節還在取得，當頁先顯示，正文到達後再補足領先量。
   ///
   /// LayoutPump 在拖動與慣性捲動期間仍持續取得每幀時間片補足領先量，
   /// 領先量只需吸收短暫的速度尖峰，不必預先囤積大量正文；前後對稱即可，

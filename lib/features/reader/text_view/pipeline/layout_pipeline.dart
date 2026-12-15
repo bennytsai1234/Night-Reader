@@ -388,6 +388,12 @@ final class LayoutPipeline {
         .every((key) => _paragraphCache.contains(key, _epoch));
   }
 
+  /// 本機可以排的內容已排完，剩下的範圍要等相鄰章節。
+  bool get waitingOnlyForChapter =>
+      _pump.queueDepth == 0 &&
+      _illustrationsInFlight.isEmpty &&
+      _blocksInFlight.isNotEmpty;
+
   /// 等到下一個進展：還有排版工作就等一幀，否則等任一章取得完成。完全
   /// 沒有工作在跑時代表呼叫端的等待永遠不會結束，直接丟出錯誤。這一份
   /// 不再是 Runtime 這一代（[isCurrentGeneration]）時和呼叫端作廢一樣，

@@ -205,6 +205,28 @@ void main() {
     await tester.binding.handlePopRoute();
     await rest(tester);
     expect(await saved(), (0, 0), reason: '書首開書沒捲動，存的還是書首');
+    await openReader(tester);
+    await rest(tester);
+    final list = find
+        .descendant(
+          of: find.byType(ReaderTextView),
+          matching: find.byType(CustomScrollView),
+        )
+        .first;
+    await tester.fling(list, const Offset(0, -370), 4700);
+    await tester.pump(const Duration(milliseconds: 70));
+    final atExit = visible();
+    expect(atExit.charOffset, greaterThan(0));
+    await tester.binding.handlePopRoute();
+    await rest(tester);
+    expect(await saved(), (atExit.chapterIndex, atExit.charOffset));
+    await openReader(tester);
+    await rest(tester);
+    expect(visible().chapterIndex, atExit.chapterIndex);
+    expect(visible().charOffset, atExit.charOffset);
+    expect(visible().visualOffsetPx, closeTo(atExit.visualOffsetPx, 0.5));
+    await tester.binding.handlePopRoute();
+    await rest(tester);
     await tearDownApp(tester);
   });
 }

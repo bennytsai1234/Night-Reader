@@ -2,11 +2,7 @@ import 'package:flutter/foundation.dart' show VoidCallback;
 
 typedef ReaderViewportDeltaCommand = Future<bool> Function(double delta);
 
-/// 翻一頁。[isWanted] 是下命令的一方還要不要這一下（自動翻頁暫停、停了
-/// 就不要）：翻頁要等正文排好時，等的期間不成立就不翻。
-typedef ReaderViewportPageCommand = Future<bool> Function({
-  bool Function()? isWanted,
-});
+typedef ReaderViewportPageCommand = Future<bool> Function();
 typedef ReaderViewportSettleCommand = Future<void> Function();
 
 /// 回傳是否真的取消了什麼。
@@ -19,7 +15,7 @@ typedef ReaderViewportEnsureRangeCommand = Future<bool> Function({
 });
 
 class ReaderViewportController {
-  ReaderViewportDeltaCommand? scrollBy;
+  /// 回傳是否繼續捲動。等待下一章時本幀停在原處，後續幀依原速續捲。
   ReaderViewportDeltaCommand? continuousScrollBy;
   ReaderViewportPageCommand? moveToNextPage;
   ReaderViewportPageCommand? moveToPrevPage;
@@ -27,9 +23,8 @@ class ReaderViewportController {
   ReaderViewportEnsureRangeCommand? ensureCharRangeVisible;
   ReaderViewportDismissCommand? dismissSelection;
 
-  /// 記下畫面上這一頁，下次開這本書時骨架照它畫。離開閱讀器時在返回動畫
-  /// 開始前呼叫，不留到返回動畫最後一幀拆閱讀頁時才做。
-  VoidCallback? rememberPage;
+  /// 確定離開時先停住正文，記下這一頁供下次開書使用，再由閱讀頁存進度。
+  VoidCallback? prepareForExit;
 
   /// 紙正蓋著正文（淡入中、蓋滿，或排好後掀紙前的預留停頓）：這時正文不接
   /// 移動命令，自動捲動等紙掀開，不當成到了書尾。
