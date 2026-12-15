@@ -203,11 +203,15 @@ void _write(Map<String, Object?> data) {
 
 List<double> _xy(Offset p) => [p.dx, p.dy];
 
+String _name(SemanticsData data) =>
+    (data.label.isEmpty ? data.tooltip : data.label).replaceAll('\n', ' ');
+
 class _Probe {
   _Probe(this.tester, this.key);
   final WidgetTester tester;
   final String key;
   final controls = <int, _Track>{};
+  final byName = <String, _Track?>{};
   final labels = <RenderParagraph, _Track>{};
   final frames = <int, ui.Scene>{};
   int frame = 0;
@@ -230,6 +234,7 @@ class _Probe {
     if (event is! PointerDownEvent) return;
     dispose();
     controls.clear();
+    byName.clear();
     labels.clear();
     presses++;
     frame = 0;
@@ -238,11 +243,11 @@ class _Probe {
     var smallest = double.infinity;
     _Track? target;
     visitTappables(tester, (node, data, rect, tap, longPress) {
-      final name = (data.label.isEmpty ? data.tooltip : data.label).replaceAll(
-        '\n',
-        ' ',
-      );
+      final name = _name(data);
       final item = controls[node.id] = _Track(name, rect.center);
+      if (name.isNotEmpty) {
+        byName.update(name, (_) => null, ifAbsent: () => item);
+      }
       final area = rect.width * rect.height;
       if (rect.contains(event.position) && area < smallest) {
         smallest = area;
@@ -287,16 +292,28 @@ class _Probe {
 
   void _sample() {
     frame++;
-    final seen = <int>{};
+    for (final item in controls.values) {
+      item.current = null;
+    }
+    // 同列少一顆時，後面的按鈕可能接手前一顆的節點。
+    // 先配原節點，再用前後都唯一的名稱找回換了節點的按鈕。
+    final moved = <_Track, Offset?>{};
     visitTappables(tester, (node, data, rect, tap, longPress) {
       final item = controls[node.id];
       if (item == null) return;
-      seen.add(node.id);
-      item.update(frame, rect.center);
+      final name = _name(data);
+      if (item.name == name || !byName.containsKey(name)) {
+        item.update(frame, rect.center);
+      } else {
+        final previous = byName[name];
+        if (previous != null) {
+          moved.update(previous, (_) => null, ifAbsent: () => rect.center);
+        }
+      }
     });
-    for (final entry in controls.entries) {
-      if (!seen.contains(entry.key)) entry.value.current = null;
-    }
+    moved.forEach((item, center) {
+      if (item.current == null && center != null) item.update(frame, center);
+    });
     labels.forEach((p, item) {
       if (item.control!.current == null ||
           !p.attached ||
