@@ -7,19 +7,17 @@ NR_PACKAGE=com.inkpage.reader.debug python reader_raster_report.py <追蹤目錄
 import argparse
 from bisect import bisect_left, bisect_right
 import csv
-import math
 import os
 from pathlib import Path
 import sys
+from statistics import median
 
 from perfetto.trace_processor import TraceProcessorException
 
 os.environ.setdefault('NR_PACKAGE', 'com.inkpage.reader.debug')
 
-from trace_common import BEAT_MS, Trace
+from trace_common import BEAT_MS, BEAT_NS, Trace
 
-# 120 Hz 每拍是 8,333,333 又 1/3 奈秒，容許時間戳整數化的最後一奈秒。
-BEAT_NS = math.ceil(BEAT_MS * 1e6)
 NAMES = ('CreateGlyphAtlas', 'BulkUpdateAtlasBitmap', 'UpdateAtlasBitmap',
          'RenderPassGLES::EncodeCommandsInReactor', 'eglSwapBuffers')
 
@@ -71,7 +69,29 @@ def intervals(shown, starts, ticks):
         yield bisect_right(starts, b), '畫面間隔', a, b
 
 
-def analyse(trace, name, draws_out, edges_out):
+def phase_summary(spans, start, end):
+    durations = sorted(s.dur for s in spans if start <= s.ts <= end and s.dur > 0)
+    n = len(durations)
+    if not n:
+        return [0, 0, 0, '', '', '', 0]
+    return [n, sum(t > BEAT_NS for t in durations),
+            sum(t > 4*BEAT_MS*1e6 for t in durations), median(durations)/1e6,
+            durations[int(.95*n)]/1e6, durations[-1]/1e6, sum(durations)/1e6]
+
+
+def gesture_rows(trace, events, seen):
+    """保留尾段畫面時間。短滑行和可能已停穩的空檔都能追溯。"""
+    for i, (down, up) in enumerate(zip(events[::2], events[1::2])):
+        start = bisect_left(seen, down.ts)
+        end = bisect_left(seen, events[i*2+2].ts) if i*2+2 < len(events) else len(seen)
+        points = seen[start:end]
+        if len(points) < 2 or points[-1] <= up.ts:
+            raise ValueError(f'第 {i+1} 次手勢缺少滑行畫面')
+        yield [i+1, trace.ms(down.ts), trace.ms(up.ts), trace.ms(points[-1]),
+               len(points), max(b-a for a, b in zip(points, points[1:]))/1e6]
+
+
+def analyse(trace, name, draws_out, edges_out, gestures_out, phases_out):
     events = trace.q(f"""select s.ts,s.name from slice s join thread_track t
       on t.id=s.track_id where t.utid={trace.main} and s.depth=0 and
       (s.name like 'dispatchInputEvent MotionEvent ACTION_DOWN%' or
@@ -85,9 +105,16 @@ def analyse(trace, name, draws_out, edges_out):
         raise ValueError('最後一次放開後缺少畫面')
     ticks = [r.ts for r in trace.q(
         "select ts from slice where name like 'onComposerHalVsync %' order by ts")]
-    draws = trace.draws()
+    begins, draws = trace.begin_frames(), trace.draws()
+    if not begins:
+        raise ValueError('缺少主執行緒幀，請在追蹤中冷啟動夜讀')
+    for row in gesture_rows(trace, events, seen):
+        gestures_out.writerow([name, *row])
+    for kind, spans in [('Animator::BeginFrame', begins), *trace.ui_phases(),
+                        ('Rasterizer::DrawToSurfaces', draws)]:
+        phases_out.writerow([name, kind, *phase_summary(spans, starts[0], seen[-1])])
     # 依系統收下的畫面配對。取不到時保留原間隔，不以時間最近的一幀代替。
-    frame_map = trace.frame_map(shown, trace.begin_frames(), draws)
+    frame_map = trace.frame_map(shown, begins, draws)
     gaps = late = multiple = 0
     for i, kind, a, b in intervals(seen, starts, ticks):
         count = bisect_right(ticks, b) - bisect_right(ticks, a)
@@ -140,9 +167,13 @@ def main(argv=None):
     status = 0
     with (args.out/'draws.tsv').open('x', encoding='utf-8', newline='') as d, \
          (args.out/'edges.tsv').open('x', encoding='utf-8', newline='') as e, \
+         (args.out/'gestures.tsv').open('x', encoding='utf-8', newline='') as g, \
+         (args.out/'phases.tsv').open('x', encoding='utf-8', newline='') as pfile, \
          (args.out/'summary.tsv').open('x', encoding='utf-8', newline='') as s:
-        draws, edges, summary = [csv.writer(f, delimiter='\t', lineterminator='\n')
-                                 for f in (d, e, s)]
+        draws, edges, gestures, phases, summary = [
+            csv.writer(f, delimiter='\t', lineterminator='\n') for f in (d, e, g, pfile, s)]
+        gestures.writerow('scene gesture down_ms up_ms last_display_ms presentations max_gap_ms'.split())
+        phases.writerow('scene phase n over_one over_four mid_ms p95_ms max_ms sum_ms'.split())
         draws.writerow('scene gesture start_ms draw_ms atlas_ms bulk_ms append_ms render_ms swap_ms cpu_outside_atlas_ms cpu_outside_atlas_swap_ms'.split())
         edges.writerow('scene gesture kind start_ms end_ms gap_ms over_budget refresh_signals main_ms draw_start_ms'.split())
         summary.writerow('scene hz intervals late multiple_signals draws over_four_beats glyph_majority cpu_outside_over'.split())
@@ -155,7 +186,7 @@ def main(argv=None):
                 trace = None
                 try:
                     trace = Trace(str(p))
-                    row = analyse(trace, p.stem, draws, edges)
+                    row = analyse(trace, p.stem, draws, edges, gestures, phases)
                     summary.writerow(row)
                     _, hz, gaps, late, multi, *_ = row
                     print(f'{p.stem} {hz:.3f} Hz，{gaps} 個間隔有 {late} 個超過一拍，'
