@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
+import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 
 import '../../../support/reader_interaction.dart';
 
@@ -79,6 +80,15 @@ void main() {
   });
 
   testWidgets('讀到還在排版的章首就跳到遠章，再定位回原字，段落仍在原位', (tester) async {
+    double paintOffset() {
+      final alignment = tester.renderObject<RenderReaderPixelAlignment>(
+        find.byType(ReaderPixelAlignment),
+      );
+      return alignment.child!
+          .localToGlobal(Offset.zero, ancestor: alignment)
+          .dy;
+    }
+
     final (reader, position, next) = await _atFrontier(tester, chapterCount: 8);
     final (move, release) = await _dragToEdge(tester, position);
     next.complete([for (var i = 0; i < 500; i++) _paragraph(i, 80)].join('\n'));
@@ -91,6 +101,7 @@ void main() {
     expect(location.chapterIndex, 1);
     expect(location.charOffset, greaterThan(0));
     final before = _visible();
+    final beforePaint = paintOffset();
     final jump = reader.runtime.jumpToChapter(7);
     await tester.pumpAndSettle(_step);
     await jump;
@@ -107,10 +118,40 @@ void main() {
     final after = _visible();
     expect(after.keys, unorderedEquals(before.keys));
     final shift = after[before.keys.first]! - before.values.first;
+    final afterPaint = paintOffset();
+    expect(shift, closeTo(afterPaint - beforePaint, 0.001));
     expect(shift.abs(), lessThanOrEqualTo(0.5));
     for (final entry in before.entries) {
       expect(after[entry.key]! - entry.value, closeTo(shift, 0.001));
     }
+    // 每次沿用上次讀到的位置，不能用第一筆位置覆寫可能累積的偏差。
+    var last = restored;
+    final shifts = <double>[shift];
+    for (var round = 0; round < 10; round++) {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await reader.pumpReader(
+        tester,
+        customRuntime: makeReaderRuntime(
+          chapterCount: 8,
+          paragraphs: 76,
+          initialLocation: last,
+          contentLoader: (i, chapter) =>
+              i == 1 ? next.future : Future.value(chapter.content),
+        ),
+      );
+      await tester.pumpAndSettle(_step);
+      last = reader.runtime.state.visibleLocation;
+      expect(last.chapterIndex, location.chapterIndex);
+      expect(last.charOffset, location.charOffset);
+      expect(last.visualOffsetPx, closeTo(restored.visualOffsetPx, 0.001));
+      final current = _visible();
+      expect(current.keys, unorderedEquals(after.keys));
+      for (final entry in after.entries) {
+        expect(current[entry.key], closeTo(entry.value, 0.001));
+      }
+      shifts.add(current[before.keys.first]! - before.values.first);
+    }
+    debugPrint('整頁繪製位移 $beforePaint → $afterPaint，定位後重建 10 次的差距 $shifts');
   });
 }
 

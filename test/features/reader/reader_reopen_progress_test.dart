@@ -3,8 +3,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
+import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 
 import '../../support/app_harness.dart';
@@ -87,13 +89,38 @@ void main() {
     await reader.back();
     await rest(tester);
     expect(await saved(), (atExit.chapterIndex, atExit.charOffset));
-    await openReader(tester);
-    await rest(tester);
-    expect(visible().chapterIndex, atExit.chapterIndex);
-    expect(visible().charOffset, atExit.charOffset);
-    expect(visible().visualOffsetPx, closeTo(atExit.visualOffsetPx, 0.5));
-    await reader.back();
-    await rest(tester);
+    final tops = <double>[];
+    BlockKey? middle;
+    double? firstOffset;
+    for (var round = 0; round < 10; round++) {
+      await openReader(tester);
+      await rest(tester);
+      final location = visible();
+      expect(location.chapterIndex, atExit.chapterIndex);
+      expect(location.charOffset, atExit.charOffset);
+      expect(location.visualOffsetPx, closeTo(atExit.visualOffsetPx, 0.5));
+      firstOffset ??= location.visualOffsetPx;
+      expect(location.visualOffsetPx, closeTo(firstOffset, 0.001));
+      final centerY = tester.getCenter(find.byType(ReaderTextView)).dy;
+      final block = find.byType(CachedBlockWidget).evaluate().singleWhere((
+        element,
+      ) {
+        final box = element.renderObject! as RenderBox;
+        final top = box.localToGlobal(Offset.zero).dy;
+        return top <= centerY && centerY < top + box.size.height;
+      });
+      final current = block.widget as CachedBlockWidget;
+      middle ??= current.blockKey;
+      expect(current.blockKey, middle);
+      tops.add(
+        (block.renderObject! as RenderBox).localToGlobal(Offset.zero).dy,
+      );
+      expect(tops.last, closeTo(tops.first, 0.001));
+      await reader.back();
+      await rest(tester);
+      expect(await saved(), (atExit.chapterIndex, atExit.charOffset));
+    }
+    debugPrint('重開 10 次，畫面中央同一段的頂端 $tops');
     await tearDownApp(tester);
   });
 }
