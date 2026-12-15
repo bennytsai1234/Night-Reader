@@ -58,6 +58,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('開源許可證載入失敗'), findsOneWidget);
     await tester.tap(find.text('重試'));
+    await tester.tap(find.text('重試'));
     await tester.pump();
     expect(find.bySemanticsLabel('正在載入開源許可證'), findsOneWidget);
     expect(find.text('重試'), findsNothing);

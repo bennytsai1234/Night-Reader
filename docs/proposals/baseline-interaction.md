@@ -18,14 +18,17 @@
 - 按壓依 `docs/design/motion.md`。清單列與列內操作維持淡墨，動作表獨立的取消卡片、標註與朗讀色票微縮回彈。
 - 書架列表、書源管理與發現的書源列長按開預覽只震一次。自訂排序的書卡長按放開仍開選單，拖動才排序。書源與替換規則勾選時輕震，書源排序拿起、放下各震一次。
 - 可點範圍定為 44。書籍詳情目錄列、搜尋提示條與進度列、搜尋結果工具列、朗讀高亮色票已核對到邊界。
+- 漫畫單張與整本載入失敗共用狀態畫面，登入或驗證排在重試前面。換章提示與文字閱讀器的補救動作保留在原處。開源許可證載入失敗能重試。
+- 確認框左取消、右確認。修復結果與按標籤刪除只處理確認時列出、刪除時仍符合條件的書源。
+- 搜尋範圍沿用底部面板的標題與把手。所有面板共用鍵盤避讓，提示框、數字輸入與選單共用淡入時間，選單遮罩的讀屏文字隨介面語言切換。
+- 提示框的單行輸入按鍵盤完成鍵送出，多行輸入保留換行。按確認才套用的表單離開前詢問是否放棄，改回原樣直接離開。自動存草稿與即時套用的欄位維持原行為。
 
 ## 優先待定的操作
 
 1. **左滑刪除的後果沒有判準**：同一個手勢，有的先問且不能復原、有的立即刪加「復原」、有的立即刪加提示、有的立即刪什麼都不說（「刪除」第 1 筆）。
-2. **改到一半離開會怎樣**：書源編輯問「放棄？」，編輯書籍資訊擋點外與下拉卻放返回，替換規則編輯、分組勾選、搜尋範圍直接丟（「確認與離開」第 1 筆）。
-3. **同一件事兩種說法**：單本「移出書架」與批次「刪除 N 本書」是同一段刪除，字、按鈕與「無法復原」標示都不同（「刪除」第 2 筆）。
-4. **文字閱讀器與漫畫閱讀器的選單行為不同**：開目錄收不收選單、滑動收不收、「更多」去詳情回來後選單回不回來（「閱讀器」三筆）。
-5. **提示訊息排隊**：大多數底部提示不先收舊的，新的要等舊的收掉（最多 4 秒）；進行中到結果，規格要淡換，只有書架單本檢查更新照做（「提示」前兩筆）。
+2. **同一件事兩種說法**：單本「移出書架」與批次「刪除 N 本書」是同一段刪除，字、按鈕與「無法復原」標示都不同（「刪除」第 2 筆）。
+3. **文字閱讀器與漫畫閱讀器的選單行為不同**：開目錄收不收選單、滑動收不收、「更多」去詳情回來後選單回不回來（「閱讀器」三筆）。
+4. **提示訊息排隊**：大多數底部提示不先收舊的，新的要等舊的收掉（最多 4 秒）；進行中到結果，規格要淡換，只有書架單本檢查更新照做（「提示」前兩筆）。
 
 ## 刪除
 
@@ -33,7 +36,6 @@
 - **通用統一**｜移出書架與刪除 N 本書：單本「把《書名》移出書架？」按「移出」，只有本地書標無法復原（`features/bookshelf/bookshelf_page.dart:1527-1535`；`features/book_detail/book_detail_page.dart:866-874`）；批次「刪除 N 本書？」按「刪除」，一律標無法復原、網路書也標（`bookshelf_page.dart:1665-1676`）；兩者走同一段刪除。
 - **通用統一**｜刪完的提示：單筆刪書源、替換規則、分組、發現頁書源、搜尋紀錄沒有提示（`source_manager_page.dart:1200`；`reader_replace_rule_page.dart:198-206`；`features/bookshelf/widgets/bookshelf_group_sheets.dart:216-221`；`features/explore/explore_page.dart:562-568`；`features/search/widgets/search_history_view.dart:135-142`），批次都有「已刪除 N 個」；單本移出書架有「已移出書架」但不帶書名，同頁的開關提示帶書名（`bookshelf_page.dart:1515、1542`）。
 - **通用統一**｜登入頁兩個紅字清除都清網站 Cookie，「刪除登入標頭」不問、「清除登入資料」先問（`source_login_page.dart:652-667`）；書源編輯的「清除 Cookie」也不問（`features/source_manager/source_editor_page.dart:417-424`）。
-- **遺留修正**｜「刪除 N 個書源？」兩處排法不同：修復結果頁刪除在左、取消在右，自己組提示框（`features/source_manager/ai_repair/source_repair_page.dart:571-580`）；書源管理取消在左（`source_manager_page.dart:1210-1216`）。
 - **通用統一**｜「全部清掉」的動詞：搜尋紀錄用「清空」（`search_history_view.dart:162`），其他都用「清除」。
 - **缺規範補上**｜搜尋歷史長按直接跳刪除確認（`search_history_view.dart:101、131-141`），規格只寫了過去的找書。
 
@@ -47,9 +49,7 @@
 
 ## 確認與離開
 
-- **通用統一**｜改到一半離開：書源編輯問「放棄這次的修改？」（`source_editor_page.dart:102-118、524-527`）；編輯書籍資訊點外與下拉不關、返回直接丟，和它自己的註解矛盾（`book_detail_page.dart:1413-1420、1472`）；替換規則編輯、分組加入移出、搜尋範圍直接丟（`features/reader/features/replace_rule/reader_replace_rule_editor_sheet.dart:46-56`；`bookshelf_group_sheets.dart:38-44`；`features/search/widgets/search_scope_sheet.dart:336-349`）；登入表單離開就存（已拍板）。
 - **缺規範補上**｜按完成才套用與改了就存並存，規格沒寫哪一類用哪種：完成才套用（搜尋範圍、分組加入移出、書籍資訊、替換規則編輯、AI 替換規則）；即時（搜尋結果篩選 `features/search/search_page.dart:1056-1074`、分組管理 `bookshelf_group_sheets.dart:121-150`、倍速、標註、外觀與排版）；搜尋範圍的「全部書源」在同一個面板裡立即套用（`search_scope_sheet.dart:157-159`）。
-- **缺規範補上**｜按鈕順序沒有通則：確認框取消在左、選項型提示框取消在最後（`shared/widgets/popups/app_dialogs.dart:295-325`），規格只在個別畫面寫了。
 - **通用統一**｜只告知結果的提示框收尾字：「關閉」8 處、「知道了」3 處、「好」1 處，同一檔也混用（`book_detail_page.dart:1343` 對 `:1466`）。
 - **通用統一**｜返回被擋時：備份頁跳「處理中，完成後才能離開」（`features/settings/backup_sync_page.dart:70-77`）；進度框與書籍資訊儲存中完全不理（`features/settings/full_sync_dialog.dart:18-20`；`bookshelf_page.dart:920-922`；`book_detail_page.dart:1471-1472`）。
 - **缺規範補上**｜進度框能不能取消：同步可以；設定編碼、本地書匯入、本地漫畫匯入不行（`features/reader/screen/reader_menu_pages.dart:368-376`；`bookshelf_page.dart:918-935、1585-1600`）。
@@ -58,7 +58,6 @@
 ## 輸入框
 
 - **通用統一**｜空白送出：「貼上書的網址」「從網址匯入書架」直接關、沒有回饋（`bookshelf_page.dart:986、1020`）；分組名、書源匯入、除錯、AI 數量、數字輸入在欄位下提示不關；下載範圍寫在框內（`book_detail_page.dart:1134`）；不想看的、模型名不檢查。
-- **通用統一**｜鍵盤完成鍵：一般輸入框按了會送出（`bookshelf_page.dart:966-976`；`shared/widgets/lists/number_stepper_row.dart:561-565`），提示框裡的輸入框只收鍵盤（`app_dialogs.dart:588-608` 沒有送出參數）。
 - **拿不準**｜不想看的「改成空＝刪掉」不問（`ai_find_avoid_page.dart:33-60`）；書源匯入提示框不自動開鍵盤，可能是多行貼上刻意的（`source_manager_page.dart:1371-1378`）。
 
 ## 彈出層與面板
@@ -68,10 +67,6 @@
 - **通用統一**｜第二層的返回：選字「⋮」按返回先回第一層（`features/reader/text_view/reader_text_view.dart:1302-1311`），彈出選單的第二層按返回整組收起（`bookshelf_page.dart:535-575`；`shared/widgets/glass/glass_menu.dart:189-236`）。
 - **缺規範補上**｜選單裡的勾選項點了就收、面板裡的開關不收：程式一致，規格沒寫。
 - **缺規範補上**｜底部面板往下拖收起的門檻用 Flutter 預設（剩不到一半或甩 700 px/s），拖曳返回用 Telegram 的 20%。
-- **遺留修正**｜數字輸入與更新提示的淡入是 Flutter 預設 150ms，其他提示框 200ms，不在動畫節奏表上（`shared/widgets/popups/popup_routes.dart:242-282`；`app_dialogs.dart:218-225`）。
-- **遺留修正**（拿不準）｜搜尋範圍是唯一能往上拖展開、沒有把手、自己排標題的面板（`search_scope_sheet.dart:46-50、144-149`）。
-- **通用統一**｜面板讓鍵盤四種寫法（`shared/widgets/popups/app_bottom_sheet.dart:70-76`；`features/reader/features/highlight/reader_highlight_sheet.dart:81-86`；`search_page.dart:1017-1019`；閱讀器面板不讓）；閱讀器面板與一般面板是兩套骨架。
-- **通用統一**｜彈出選單遮罩的讀屏名稱寫死「關閉選單」，簡體介面時不轉（`glass_menu.dart:219`）。
 
 ## 閱讀器
 
@@ -94,8 +89,8 @@
 - **遺留修正**｜進行中到結果：規格要同一條提示淡換，只有書架單本檢查更新照做（`bookshelf_page.dart:1443-1480`）；閱讀器「重新取得本章」收起再開（`features/reader/screen/reader_source_remedy.dart:366-370`）；批次與書籍詳情用工具列字或按鈕字，結果另跳一條。
 - **遺留修正**｜提示排隊：大多數底部提示不先收舊的，新的排在後面等舊的收掉（`bookshelf_page.dart` 19 次只收 2 次；`reader_replace_rule_page.dart`、`source_manager_dialogs.dart`、`association_dialog_helper.dart` 等都沒收）；只有少數先收舊的。
 - **遺留修正**｜失敗提示沒照「某某失敗：白話原因」或沒寫日誌：「建立備份失敗」（`backup_sync_page.dart:202`）、「儲存失敗，請稍後再試」（`source_editor_page.dart:374`）、朗讀設定（`features/settings/tts_settings_page.dart:114、140、236`）、「設定編碼失敗」（`reader_menu_pages.dart:402`）、「複製連結失敗」（`features/about/external_url_launcher.dart:51`）；書源管理的匯入、分組排序失敗同格式但不寫日誌（`source_manager_page.dart:1426、1483`）。
-- **遺留修正**｜開源許可證載入失敗沒有重試、沒有原因（`features/about/licenses_page.dart:66-70`），ADR 0009 要求留重試。
-- **通用統一**｜錯誤畫面的主按鈕：9 處「重試」、閱讀統計「重新載入」（`features/bookmarks/reading_stats_view.dart:205`）；按了寫「重新載入中…」只有兩處。錯誤畫面有 4 處沒走共用的狀態畫面（`features/comic_reader/comic_page_view.dart:219`、`comic_reader_page.dart:1204`、`features/comic_reader/comic_chapter_transition.dart:293`、`reader_source_remedy.dart:100`）。
+- **遺留修正**｜開源許可證載入失敗沒有原因（`features/about/licenses_page.dart:66-70`）。
+- **通用統一**｜錯誤畫面的主按鈕：9 處「重試」、閱讀統計「重新載入」（`features/bookmarks/reading_stats_view.dart:205`）；按了寫「重新載入中…」只有兩處。
 - **通用統一**｜成功與複製的用詞：「已複製至剪貼簿」「已複製連結」「已複製錯誤詳情」「已複製完整日誌至剪貼簿」「已複製校驗診斷」「已複製音訊網址」；匯出「書架已匯出」與「已建立匯出檔案」。
 - **缺規範補上**｜「跳過去」的提示三處都 6 秒（`reader_page.dart:342`；`comic_reader_page.dart:698`；`audiobook_page.dart:131`），規格寫預設 4 秒、沒寫例外。
 - **缺規範補上**｜另一件事在跑時再按：按鈕停用 12 處、靜默不理 11 處、跳「正在換源，請稍候」（`features/book_detail/book_detail_provider.dart:874、930`）；送出鈕換「儲存中…」這類字只在部分頁面。
@@ -122,7 +117,7 @@
 - 貼網址找書與匯入書架名單兩種找書進度框，取消行為不同（`features/association/handlers/association_dialog_helper.dart:44-72`；`bookshelf_import_flow.dart:27-44`）。
 - 書架批次檢查更新不能取消或暫停，其他長批次都能結束（`bookshelf_page.dart:858-902、1075-1098`）。
 - 清除選中書源的校驗標記不問，清除全部會問（`features/source_manager/widgets/source_manager_dialogs.dart:333-353`）；下載「清除已完成」不問也不提示（`download_manager_page.dart:146-149`）。
-- 搜尋範圍面板拖到 50% 以下會不會收；漫畫「更多」到書籍詳情會不會和換頁疊在一起；文字閱讀器目錄開著時選單看不看得到；紙蓋著時按音量鍵會不會翻頁（`reader_page.dart:676-683`）；面板裡用底部提示報錯會不會被蓋住（`reader_replace_rule_editor_sheet.dart:198-216`）。
+- 漫畫「更多」到書籍詳情會不會和換頁疊在一起；文字閱讀器目錄開著時選單看不看得到；紙蓋著時按音量鍵會不會翻頁（`reader_page.dart:676-683`）；面板裡用底部提示報錯會不會被蓋住（`reader_replace_rule_editor_sheet.dart:198-216`）。
 - 閱讀器「同一句提示不重跳」只在閱讀器有（`reader_page.dart:938-942`）。
 
 ## 已拍板（不列候選）
