@@ -83,16 +83,9 @@ void main() {
       List<BlockKey> visible() => view.documentIndex
           .keysInRange(pos.pixels, pos.pixels + pos.viewportDimension)
           .toList();
-      var lastCount = 0;
-      var peak = 0;
       void sample(String phase, int step) {
         final keys = visible();
         expect(keys, isNotEmpty);
-        if (step > 0) {
-          final count = created - lastCount;
-          if (count > peak) peak = count;
-        }
-        lastCount = created;
         final count = view.measurementStore.count(view.namespace);
         path.writeStringSync(
           '$phase\t$step\t${pos.pixels}\t${cache.length}\t$count\t${key(keys.first)}\t${key(keys.last)}\t$created\t$disposed\n',
@@ -120,14 +113,13 @@ void main() {
             .singleWhere((c) => c.classRef?.name == '_SharedParagraph')
             .instancesCurrent!;
         debugPrint(
-          'RETURN distance=$distance stride=$stride phase=$phase capacity=${cache.capacity} cache=${cache.length} live=$live images=$created disposed=$disposed peak=$peak',
+          'RETURN distance=$distance stride=$stride phase=$phase capacity=${cache.capacity} cache=${cache.length} live=$live images=$created disposed=$disposed',
         );
         if (phase == 'disposed') {
           expect(cache.length, 0);
           expect(live, 0);
           expect(disposed, created);
-          // 合成書只往第一章以後捲動，同一次更新只涉及一個正文清單。
-          expect(peak, 1, reason: '同一次更新露出的多塊文字應一起製圖');
+          expect(created, 0, reason: '純文字往返捲動應直接繪製段落');
           return;
         }
         expect(live, greaterThan(0));
