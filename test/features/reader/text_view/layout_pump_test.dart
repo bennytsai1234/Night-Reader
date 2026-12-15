@@ -78,13 +78,14 @@ void main() {
       BlockKey key(int chapter) =>
           BlockKey(chapterIndex: chapter, blockIndex: 0);
       final held = cache.retain(key(0), epoch);
-      for (var i = 0; i < 512; i++) {
+      const capacity = 512;
+      for (var i = 0; i < capacity + 2; i++) {
         cache.put(key(i), epoch, _paragraph('第$i章'));
       }
-      expect(cache.length, 128);
-      expect(cache.contains(key(383), epoch), isFalse);
-      expect(cache.contains(key(384), epoch), isTrue);
-      expect(cache.contains(key(511), epoch), isTrue);
+      expect(cache.length, capacity);
+      expect(cache.contains(key(1), epoch), isFalse);
+      expect(cache.contains(key(2), epoch), isTrue);
+      expect(cache.contains(key(capacity + 1), epoch), isTrue);
       expect(held.entry!.paragraph.height, greaterThan(0));
       held.release();
       expect(cache.contains(key(0), epoch), isFalse);
