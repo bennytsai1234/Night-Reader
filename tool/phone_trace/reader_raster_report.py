@@ -85,6 +85,14 @@ def duration_summary(times):
             durations[int(.95*n)]/1e6, durations[-1]/1e6, sum(durations)/1e6]
 
 
+def snapshots(trace):
+    # 同步製圖的外層包含實際成像，非同步則直接進入成像。取時間聯集，
+    # 同一段工作只記一次，兩種提交方式交錯時也保留完整成本。
+    return Intervals((row.ts, row.ts + row.dur)
+                     for kind in ('SnapshotDisplayList (impeller)', 'DoMakeRasterSnapshot')
+                     for row in trace.slices(trace.raster, kind))
+
+
 def during(a, b, on_screen, snapshot, atlas, bulk, scheduled):
     """相鄰呈現之間的工作，保留整幀繪製以外的字形與排程時間。"""
     return [v / 1e6 for v in (snapshot.duration(a, b), atlas.duration(a, b),
@@ -124,19 +132,19 @@ def analyse(trace, name, draws_out, edges_out, gestures_out, phases_out):
     cpu = Intervals((r.ts, r.ts+r.dur) for r in trace.q(
         f'select ts,dur from sched where utid={trace.raster} and dur>0'))
     raster = {kind: trace.slices(trace.raster, kind) for kind in NAMES}
-    snapshots = trace.slices(trace.raster, 'SnapshotDisplayList (impeller)')
 
     def spans_of(rows):
         return Intervals((r.ts, r.ts+r.dur) for r in rows)
 
     phases = [spans_of(rows) for rows in raster.values()]
-    draw_spans, snapshot_spans = spans_of(draws), spans_of(snapshots)
+    draw_spans, snapshot_spans = spans_of(draws), snapshots(trace)
     for row in gesture_rows(trace, events, seen):
         gestures_out.writerow([name, *row])
     for kind, spans in [('Animator::BeginFrame', begins), *trace.ui_phases(),
-                        ('Rasterizer::DrawToSurfaces', draws),
-                        ('SnapshotDisplayList (impeller)', snapshots), *raster.items()]:
+                        ('Rasterizer::DrawToSurfaces', draws), *raster.items()]:
         phases_out.writerow([name, kind, *phase_summary(spans, starts[0], seen[-1])])
+    phases_out.writerow([name, '離屏製圖', *duration_summary(
+        b-a for a, b in snapshot_spans.spans if starts[0] <= a <= seen[-1])])
     # 依系統收下的畫面配對。取不到時保留原間隔，不以時間最近的一幀代替。
     frame_map = trace.frame_map(shown, begins, draws)
     gaps = []

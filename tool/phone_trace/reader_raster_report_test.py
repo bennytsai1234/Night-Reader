@@ -7,10 +7,26 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from reader_raster_report import BEAT_NS, Intervals, during, gesture_rows, intervals, main, phase_summary
+from reader_raster_report import (
+    BEAT_NS, Intervals, during, gesture_rows, intervals, main, phase_summary, snapshots,
+)
 
 
 class RasterTest(unittest.TestCase):
+    def test_sync_and_async_snapshot_work_is_counted_once(self):
+        rows = {
+            'SnapshotDisplayList (impeller)': [(10, 20)],
+            'DoMakeRasterSnapshot': [(11, 18), (36, 12), (55, -1)],
+        }
+
+        def slices(thread, name):
+            self.assertEqual(thread, 4)
+            return [SimpleNamespace(ts=ts, dur=dur) for ts, dur in rows[name]]
+
+        spans = snapshots(SimpleNamespace(raster=4, slices=slices))
+        self.assertEqual(spans.spans, [[10, 30], [36, 48]])
+        self.assertEqual(spans.duration(20, 40), 14)
+
     def test_offscreen_glyphs_are_not_lost_or_added_twice(self):
         groups = [Intervals(rows) for rows in (
             [(12, 20)], [(2, 10), (4, 8)], [(4, 9), (13, 17)],
