@@ -15,8 +15,8 @@ import '../../test/support/reader_interaction.dart';
 const _step = Duration(microseconds: 8333);
 
 void main() {
-  for (final distance in [2400, 14400]) {
-    testWidgets('連續捲動 $distance 再原路回到第一頁', (tester) async {
+  for (final (distance, stride) in [(2400, 40), (14400, 40), (14400, 320)]) {
+    testWidgets('每步 $stride，連續捲動 $distance 再原路回到第一頁', (tester) async {
       const directory = String.fromEnvironment('STRESS_OUTPUT');
       if (directory.isEmpty) throw ArgumentError('請指定 STRESS_OUTPUT');
       final reader = ReaderInteractionHarness();
@@ -58,7 +58,7 @@ void main() {
       final cache = view.paragraphCache;
       final pos = reader.scrollPosition(tester);
       final origin = pos.pixels;
-      final prefix = '$directory/return-${cache.capacity}-$distance';
+      final prefix = '$directory/return-${cache.capacity}-$distance-$stride';
       final path = File('$prefix-path.tsv').openSync(mode: FileMode.write);
       addTearDown(path.closeSync);
       path.writeStringSync(
@@ -83,9 +83,16 @@ void main() {
       List<BlockKey> visible() => view.documentIndex
           .keysInRange(pos.pixels, pos.pixels + pos.viewportDimension)
           .toList();
+      var lastCount = 0;
+      var peak = 0;
       void sample(String phase, int step) {
         final keys = visible();
         expect(keys, isNotEmpty);
+        if (step > 0) {
+          final count = created - lastCount;
+          if (count > peak) peak = count;
+        }
+        lastCount = created;
         final count = view.measurementStore.count(view.namespace);
         path.writeStringSync(
           '$phase\t$step\t${pos.pixels}\t${cache.length}\t$count\t${key(keys.first)}\t${key(keys.last)}\t$created\t$disposed\n',
@@ -113,12 +120,14 @@ void main() {
             .singleWhere((c) => c.classRef?.name == '_SharedParagraph')
             .instancesCurrent!;
         debugPrint(
-          'RETURN distance=$distance phase=$phase capacity=${cache.capacity} cache=${cache.length} live=$live images=$created disposed=$disposed',
+          'RETURN distance=$distance stride=$stride phase=$phase capacity=${cache.capacity} cache=${cache.length} live=$live images=$created disposed=$disposed peak=$peak',
         );
         if (phase == 'disposed') {
           expect(cache.length, 0);
           expect(live, 0);
           expect(disposed, created);
+          // 合成書只往第一章以後捲動，同一次更新只涉及一個正文清單。
+          expect(peak, 1, reason: '同一次更新露出的多塊文字應一起製圖');
           return;
         }
         expect(live, greaterThan(0));
@@ -144,7 +153,10 @@ void main() {
           var step = 0;
           while ((target - pos.pixels).abs() > .01 && step < 1500) {
             await reader.viewport.continuousScrollBy!(
-              (target - pos.pixels).clamp(-40.0, 40.0),
+              (target - pos.pixels).clamp(
+                -stride.toDouble(),
+                stride.toDouble(),
+              ),
             );
             await tester.pump(_step);
             sample(phase, ++step);
