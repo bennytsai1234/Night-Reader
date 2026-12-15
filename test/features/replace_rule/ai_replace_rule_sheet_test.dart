@@ -30,13 +30,13 @@ const _bonus = '【閒話區·加更】留言滿 500 則，加更一章';
 const _author = '【作者閒話區】明天晚上八點公布活動名單';
 const _prose = '天還亮著，村口的人一盞盞點起燈來，照著遠道而來的客人踏過泥地。';
 
-AiReplaceRuleRequest _requestFor(String chapter) => (
+AiReplaceRuleRequest _requestFor(String chapter, {bool isLocal = false}) => (
   chapter: chapter,
   selection: (start: 0, end: chapter.length),
   bookName: '夜雨聽書',
-  sourceName: '小說站',
-  scope: kOrigin,
-  isLocal: false,
+  sourceName: isLocal ? '本地書' : '小說站',
+  scope: isLocal ? '夜雨聽書' : kOrigin,
+  isLocal: isLocal,
   chineseConvertType: 0,
 );
 
@@ -138,7 +138,11 @@ Future<void> openAiRuleFixture(
       await store.saveRawContent(
         book: book,
         chapter: (await chapters.getChapter(kBookUrl, index))!,
-        content: [ad, ...kParagraphs].join('\n'),
+        content: [
+          if (index == 1) ...['窗外的雨聲漸漸小了。', '書鋪的燈剛熄。'],
+          ad,
+          ...kParagraphs,
+        ].join('\n'),
         saveChapterMetadata: false,
       );
     }
@@ -189,7 +193,7 @@ Future<void> openAiRuleSuggestions(
 }
 
 void main() {
-  testWidgets('選字後看本章差異，只有儲存勾選的規則才重排本章', (tester) async {
+  testWidgets('單獨看一筆刪除內容，只有儲存勾選的規則才重排本章', (tester) async {
     final inputs = <Map<String, dynamic>>[];
     await openAiRuleFixture(tester, inputs: inputs, includeUnsafe: true);
     final runtime = tester
@@ -200,14 +204,16 @@ void main() {
     final gesture = await openAiRuleMenu(tester);
     await openAiRuleSuggestions(tester, gesture);
 
-    expect(find.text('檢查了 5 章，會改到 4 處，涉及 4 章'), findsOneWidget);
+    for (final label in ['4 章 · 4 處', '無法儲存', '可能誤刪正文']) {
+      expect(tester.widget<Text>(find.text(label)).maxLines, 1);
+    }
+    expect(find.text('儲存 1 條'), findsOneWidget);
     expect(inputs.first['已檢查的其他本機章節數'], 4);
     expect(inputs.first['其他章的相似處數'], 3);
     expect(inputs.first['其他章的相似例子'], [
       {'第幾章': 2, '文字': _bonus},
       {'第幾章': 4, '文字': _author},
     ]);
-    expect(find.textContaining('會清空本章'), findsOneWidget);
     final boxes = tester.widgetList<Checkbox>(find.byType(Checkbox)).toList();
     expect(boxes.map((box) => box.value), [true, false, false]);
     expect(boxes[1].onChanged, isNull);
@@ -224,38 +230,86 @@ void main() {
     expect(find.textContaining('可能誤刪正文'), findsOneWidget);
     expect(await tester.runAsync(getIt<ReplaceRuleDao>().getAll), isEmpty);
 
-    await tester.tap(find.text('較寬的清理範圍'));
-    await settle(tester, const Duration(milliseconds: 300));
-    expect(find.text('可能是正文'), findsOneWidget);
-    expect(find.text('第 5 章'), findsOneWidget);
-    // 疑似正文只列在「可能是正文」底下，下面的清單不重複。
-    expect(find.text(_prose), findsOneWidget);
-    await tester.ensureVisible(find.text('移除閒話區'));
-    await tester.tap(find.text('移除閒話區'));
-    await settle(tester, const Duration(milliseconds: 300));
-    expect(find.text('替換前'), findsOneWidget);
-    final marked = tester.widget<Text>(
-      find.byWidgetPredicate(
+    final calls = inputs.length;
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await settle(tester, const Duration(milliseconds: 300));
+    }
+
+    // 每次只畫一段，刪除線只落在要移除的文字上。
+    String preview(String removed) {
+      final marked = find.byWidgetPredicate(
         (widget) =>
             widget is Text &&
             widget.textSpan is TextSpan &&
             (widget.textSpan! as TextSpan).children?.whereType<TextSpan>().any(
                   (span) =>
-                      span.text?.contains(_ad) == true &&
                       span.style?.decoration == TextDecoration.lineThrough,
                 ) ==
                 true,
-      ),
-    );
-    expect(marked.textSpan!.toPlainText(), contains(_ad));
-    await tester.ensureVisible(find.text('替換後'));
-    expect(find.text('會刪掉的內容'), findsOneWidget);
-    expect(find.text(_ad), findsOneWidget);
-    expect(find.text('2 次 · 首次出現在第 1 章'), findsOneWidget);
-    expect(find.text(_bonus), findsOneWidget);
-    expect(find.text(_author), findsOneWidget);
+      );
+      expect(marked, findsOneWidget);
+      final span = tester.widget<Text>(marked).textSpan! as TextSpan;
+      expect(
+        span.children!
+            .whereType<TextSpan>()
+            .where((s) => s.style?.decoration == TextDecoration.lineThrough)
+            .map((s) => s.text),
+        [removed],
+      );
+      return span.toPlainText();
+    }
 
-    await tester.tap(find.text('儲存'));
+    await tap(find.text('較寬的清理範圍'));
+    // 即使另有可能誤刪的正文，第一筆仍是出現兩次的廣告。
+    expect(find.text('首見第 1 章 · 2 次'), findsOneWidget);
+    expect(find.text('1 / 2'), findsOneWidget);
+    expect(find.text(aiReplaceRuleTitle), findsNothing);
+    expect(find.byType(Checkbox), findsNothing);
+    expect(find.textContaining('儲存'), findsNothing);
+    expect(preview(_ad), isNot(contains(_prose)));
+    await tap(find.byTooltip('下一筆'));
+    expect(find.text('2 / 2'), findsOneWidget);
+    expect(find.text('可能是正文 · 第 5 章'), findsOneWidget);
+    expect(preview(_prose), contains('$_prose\n${kParagraphs.first}'));
+    await tester.binding.handlePopRoute();
+    await settle(tester);
+    expect(find.text(aiReplaceRuleTitle), findsOneWidget);
+    await tap(find.text('清空本章'));
+    expect(find.text('會清空本章'), findsOneWidget);
+    expect(find.byTooltip('下一筆'), findsNothing);
+    expect(find.textContaining(_ad, findRichText: true), findsOneWidget);
+    await tap(find.text('返回'));
+    await tap(find.text('移除閒話區'));
+    expect(find.text('已試套 5 章'), findsOneWidget);
+    expect(find.text('影響 4 章 · 4 處'), findsOneWidget);
+    expect(find.text('首見第 1 章 · 2 次'), findsOneWidget);
+    expect(find.text('1 / 3'), findsOneWidget);
+    expect(find.text('替換前'), findsNothing);
+    expect(find.text('替換後'), findsNothing);
+    expect(preview(_ad), isNot(contains(_bonus)));
+    expect(
+      tester.widget<IconButton>(find.byType(IconButton).first).onPressed,
+      isNull,
+    );
+    await tap(find.byTooltip('下一筆'));
+    expect(find.text('第 2 章'), findsOneWidget);
+    expect(preview(_bonus), contains('書鋪的燈剛熄。\n$_bonus\n${kParagraphs.first}'));
+    await tap(find.byTooltip('下一筆'));
+    expect(find.text('第 4 章'), findsOneWidget);
+    expect(preview(_author), isNot(contains(_bonus)));
+    expect(
+      tester.widget<IconButton>(find.byType(IconButton).last).onPressed,
+      isNull,
+    );
+    await tap(find.byTooltip('上一筆'));
+    expect(preview(_bonus), isNot(contains(_author)));
+    await tap(find.text('返回'));
+    expect(inputs, hasLength(calls));
+    expect(await tester.runAsync(getIt<ReplaceRuleDao>().getAll), isEmpty);
+
+    await tester.tap(find.text('儲存 1 條'));
     final repo = runtime.repository;
     for (
       var i = 0;
@@ -276,6 +330,112 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await settle(tester);
   });
+
+  for (final local in [false, true]) {
+    testWidgets('${local ? '本地書' : '網路書'}選擇套用範圍只影響本次勾選的規則', (tester) async {
+      final request = _requestFor(_ad, isLocal: local);
+      final rules = [
+        for (final word in ['閒話區', '留言'])
+          ReplaceRule(name: word, pattern: word, scope: request.scope),
+      ];
+      final saved = <ReplaceRule>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => AiReplaceRuleSheet.show(
+                  context,
+                  request: request,
+                  generate: (_, _) async => (
+                    suggestions: [
+                      for (final rule in rules)
+                        AiReplaceRuleSuggestion(
+                          rule: rule,
+                          changedCount: 1,
+                          before: _ad,
+                          after: rule.apply(_ad),
+                        ),
+                    ],
+                    failures: <String>[],
+                  ),
+                  onSave: (checked) async => saved.addAll(checked),
+                ),
+                child: const Text('開始'),
+              ),
+            ),
+          ),
+        ),
+      );
+      Future<void> tap(String label) async {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+
+      const book = '同名書「夜雨聽書」';
+      final initial = local ? book : '書源「小說站」';
+      await tap('開始');
+      await tap(initial);
+      expect(find.text('同一書源'), local ? findsNothing : findsOneWidget);
+      await tester.tap(find.text('取消').last);
+      await tester.pumpAndSettle();
+      await tap(initial);
+      await tap('所有書');
+      expect(find.text('只在這本書試套'), findsOneWidget);
+      expect(saved, isEmpty);
+      await tester.tap(find.byType(Checkbox).last);
+      await tester.pumpAndSettle();
+      expect(find.text('儲存 1 條'), findsOneWidget);
+      await tap('閒話區');
+      expect(saved, isEmpty);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('所有書'), findsOneWidget);
+      expect(
+        tester.widgetList<Checkbox>(find.byType(Checkbox)).map((b) => b.value),
+        [true, false],
+      );
+      await tap('儲存 1 條');
+      expect(saved.single.name, rules.first.name);
+      expect(saved.single.scope, isNull);
+      expect(
+        saved.single.appliesToContent(bookName: '春日', bookOrigin: '另一書源'),
+        isTrue,
+      );
+      expect(rules.map((r) => r.scope), everyElement(request.scope));
+
+      await tap('開始');
+      await tap(initial);
+      await tap('所有書');
+      await tap('閒話區');
+      await tester.fling(find.text('返回'), const Offset(0, 450), 1200);
+      await tester.pumpAndSettle();
+      expect(find.text('所有書'), findsOneWidget);
+      expect(find.text('儲存 2 條'), findsOneWidget);
+      await tap('取消');
+      expect(find.byType(AiReplaceRuleSheet), findsNothing);
+      expect(saved, hasLength(1));
+
+      await tap('開始');
+      expect(find.text(initial), findsOneWidget);
+      if (!local) {
+        await tap(initial);
+        await tap('同名書');
+        expect(find.text(book), findsOneWidget);
+      }
+      await tester.tap(find.byType(Checkbox).first);
+      await tester.pumpAndSettle();
+      await tap('儲存 1 條');
+      expect(saved, hasLength(2));
+      expect(saved.last.name, rules.last.name);
+      expect(saved.last.scope, request.bookName);
+      expect(
+        saved.last.appliesToContent(bookName: '春日', bookOrigin: kOrigin),
+        isFalse,
+      );
+      expect(rules.map((r) => r.scope), everyElement(request.scope));
+    });
+  }
 
   testWidgets('多條勾選規則合起來會清空整章時不儲存', (tester) async {
     const text = '甲乙丙丁戊己庚辛';
@@ -314,7 +474,7 @@ void main() {
     );
     await tester.tap(find.text('開始'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('儲存'));
+    await tester.tap(find.text('儲存 4 條'));
     final warning = find.text('勾選的規則一起套用會清空本章');
     for (var i = 0; i < 30 && warning.evaluate().isEmpty; i++) {
       await settle(tester, const Duration(milliseconds: 100));
@@ -376,8 +536,16 @@ void main() {
     );
     await tester.tap(find.text('開始'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('檢查了 1 章，會改到 1 處，涉及 1 章'), findsOneWidget);
-    expect(find.textContaining('其他章未計入既有的 JavaScript 規則'), findsOneWidget);
+    expect(find.text('1 章 · 1 處'), findsOneWidget);
+    expect(find.textContaining('JavaScript'), findsNothing);
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+    await tester.tap(find.text('去廣告'));
+    await tester.pumpAndSettle();
+    expect(find.text('檢查了這一章前後的 1 章'), findsOneWidget);
+    expect(find.text('其他章未計入既有的 JavaScript 規則'), findsOneWidget);
+    expect(find.byTooltip('下一筆'), findsNothing);
+    await tester.tap(find.text('返回'));
+    await tester.pumpAndSettle();
     expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
   });
 

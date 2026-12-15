@@ -39,6 +39,35 @@ final _prose = RegExp(
 
 typedef AiReplaceRuleEdit = ({int start, int end, String replacement});
 
+/// 取刪除範圍兩側各兩行，長行限制字數。保留原換行，插圖記號不進預覽。
+({String before, String after}) aiReplaceRuleContext(
+  String body,
+  int start,
+  int end,
+) {
+  const limit = 120;
+  var left = math.max(0, start - limit);
+  var right = math.min(body.length, end + limit);
+  if (left > 0 && _lowSurrogate(body.codeUnitAt(left))) left++;
+  if (right < body.length && _lowSurrogate(body.codeUnitAt(right))) right--;
+  final prefix = body.substring(left, start);
+  final suffix = body.substring(end, right);
+  final breaks = _lineBreak.allMatches(prefix).toList();
+  final first = breaks.length > 2 ? breaks[breaks.length - 3].end : 0;
+  final last =
+      _lineBreak.allMatches(suffix).skip(2).firstOrNull?.start ?? suffix.length;
+  return (
+    before:
+        (left + first > 0 ? '…' : '') +
+        withoutAiReplaceRuleIllustrations(prefix.substring(first)),
+    after:
+        withoutAiReplaceRuleIllustrations(suffix.substring(0, last)) +
+        (end + last < body.length ? '…' : ''),
+  );
+}
+
+bool _lowSurrogate(int unit) => unit >= 0xDC00 && unit <= 0xDFFF;
+
 /// 最多取焦點前後各兩行，長行再按字數截短。
 ReplaceRuleSelection aiReplaceRuleExcerpt(String text, int focus) {
   focus = focus.clamp(0, text.length);

@@ -12,6 +12,7 @@ import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_ai_replace_rule_book.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late AppDatabase db;
   late ReaderChapterContentStore store;
   final book = Book(
@@ -44,6 +45,37 @@ void main() {
     }
   });
   tearDown(() => db.close());
+
+  test('其他章與閱讀器共用分段前的文字，已套用的規則只跑一次', () async {
+    final loaded = <AiReplaceRuleChapter>[];
+    final reading = Book(
+      bookUrl: book.bookUrl,
+      origin: book.origin,
+      name: '測試書',
+    )..readConfig = ReadConfig(useReplaceRule: true, reSegment: true);
+    expect(
+      await store.saveRawContent(
+        book: reading,
+        chapter: chapters[1],
+        content: '【閒話區】留言領取\n正文仍在。',
+        saveChapterMetadata: false,
+        replaceStored: true,
+      ),
+      isTrue,
+    );
+    await loadAiReplaceRuleChapters(
+      book: reading,
+      chapters: chapters,
+      current: current,
+      store: store,
+      enabledRules: [ReplaceRule(pattern: '正文', replacement: '這句正文')],
+      chineseConvertType: 0,
+      cancelToken: CancelToken(),
+      addChapter: loaded.add,
+      onProgress: (_) {},
+    );
+    expect(loaded.first, (number: 2, text: '【閒話區】留言領取\n這句正文仍在。'));
+  });
 
   test('從本章往前後讀，字量達上限停下，逾時規則只遇到一次', () async {
     final loaded = <AiReplaceRuleChapter>[];
