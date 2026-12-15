@@ -44,11 +44,13 @@ final class VisualLineBreakPolicy {
   int? preferredWordBreak({
     required String text,
     required ShapedGrapheme overflowing,
+    required ParagraphProbe probe,
     required int lineStart,
     required Set<int> graphemeStarts,
   }) {
-    final wordStart = overflowing.wordStart;
-    final wordEnd = overflowing.wordEnd;
+    final range = probe.wordAt(overflowing.start);
+    final wordStart = range.start.clamp(0, text.length);
+    final wordEnd = range.end.clamp(0, text.length);
     if (wordStart <= lineStart ||
         wordStart >= overflowing.end ||
         wordEnd <= wordStart ||
@@ -152,15 +154,37 @@ final class VisualLineLayoutEngine {
     required double contentWidth,
     required double? cellWidth,
     required int indentChars,
-  }) {
+  }) => planBlockSteps(
+    text: text,
+    start: start,
+    maxBlockChars: maxBlockChars,
+    textStyle: textStyle,
+    contentWidth: contentWidth,
+    cellWidth: cellWidth,
+    indentChars: indentChars,
+    probe: ParagraphProbe(),
+  ).last!;
+
+  /// 量字中途只交還時間，整段斷行和補白都定案後才交出結果。
+  Iterable<VisualLineBlockPlan?> planBlockSteps({
+    required ParagraphProbe probe,
+    required String text,
+    required int start,
+    required int maxBlockChars,
+    required BlockTextStyle textStyle,
+    required double contentWidth,
+    required double? cellWidth,
+    required int indentChars,
+  }) sync* {
     if (start < 0 || start > text.length) {
       throw RangeError.range(start, 0, text.length, 'start');
     }
     if (start == text.length) {
-      return VisualLineBlockPlan(
+      yield VisualLineBlockPlan(
         end: start,
         visualLineBreakOffsets: const <int>[],
       );
+      return;
     }
     if (!contentWidth.isFinite || contentWidth <= 0) {
       throw StateError('Visual line width must be finite and positive.');
@@ -196,14 +220,6 @@ final class VisualLineLayoutEngine {
         );
       }
 
-      final shaped = paragraphLayout.shapeGraphemes(
-        text: window,
-        textStyle: textStyle,
-      );
-      if (shaped.isEmpty) {
-        throw StateError('Native shaping produced no graphemes.');
-      }
-
       final indent = paragraphLayout.indentWidth(
         indentChars: indentChars,
         fontSize: textStyle.fontSize,
@@ -212,18 +228,29 @@ final class VisualLineLayoutEngine {
       if (indent >= contentWidth - _fitEpsilon) {
         throw StateError('Paragraph indent consumes the content width.');
       }
-
-      final lines = _breakLines(
-        shaped,
-        text: window,
-        windowLength: window.length,
-        contentWidth: contentWidth,
-        firstLineIndent: indent,
-        cell: cell,
+      final List<_LineRange> lines;
+      probe.begin(
+        paragraphLayout.layoutProbe(text: window, textStyle: textStyle),
       );
+      try {
+        while (!probe.advance(window.length)) {
+          yield null;
+        }
+        lines = _breakLines(
+          probe,
+          text: window,
+          windowLength: window.length,
+          contentWidth: contentWidth,
+          firstLineIndent: indent,
+          cell: cell,
+        );
+      } finally {
+        probe.dispose();
+      }
 
       if (probeEnd == text.length && window.length <= targetRelative) {
-        return _planFor(lines, end: text.length - start, start: start);
+        yield _planFor(lines, end: text.length - start, start: start);
+        return;
       }
 
       final complete = probeEnd == text.length
@@ -241,7 +268,7 @@ final class VisualLineLayoutEngine {
       }
       chosen ??= complete.isEmpty ? null : complete.first;
       if (chosen != null) {
-        return _planFor(
+        yield _planFor(
           [
             for (final line in complete)
               if (line.start < chosen.end) line,
@@ -249,6 +276,7 @@ final class VisualLineLayoutEngine {
           end: chosen.end,
           start: start,
         );
+        return;
       }
 
       lookahead *= 2;
@@ -270,13 +298,14 @@ final class VisualLineLayoutEngine {
   }
 
   List<_LineRange> _breakLines(
-    List<ShapedGrapheme> shaped, {
+    ParagraphProbe probe, {
     required String text,
     required int windowLength,
     required double contentWidth,
     required double firstLineIndent,
     required double cell,
   }) {
+    final shaped = probe.glyphs;
     final graphemeIndexByStart = <int, int>{
       for (var i = 0; i < shaped.length; i += 1) shaped[i].start: i,
     };
@@ -503,6 +532,7 @@ final class VisualLineLayoutEngine {
             breakPolicy.preferredWordBreak(
               text: text,
               overflowing: overflowing,
+              probe: probe,
               lineStart: lineStart,
               graphemeStarts: graphemeStarts,
             ) ??

@@ -92,6 +92,52 @@ void main() {
     await loader.load();
   });
 
+  test('量字讓出幀後接續原字形，中英換行與補白和一次量完一致', () {
+    const text = '一二三四五六七😀八九一二 three four 五六七八九，甲乙丙丁';
+    final expected = _plan(text, 100);
+    final probe = ParagraphProbe(slice: Duration.zero);
+    addTearDown(probe.dispose);
+    final steps = _engine.planBlockSteps(
+      probe: probe,
+      text: text,
+      start: 0,
+      maxBlockChars: 10000,
+      textStyle: _style,
+      contentWidth: 100,
+      cellWidth: _cell,
+      indentChars: 0,
+    );
+    final offsets = <int>[];
+    final plans = <VisualLineBlockPlan>[];
+    for (final step in steps) {
+      if (step == null) {
+        offsets.add(probe.glyphs.last.end);
+      } else {
+        plans.add(step);
+      }
+    }
+    expect(offsets, [9, 17, 25, 33]);
+    expect(plans.single.end, expected.end);
+    expect(
+      plans.single.visualLineBreakOffsets,
+      expected.visualLineBreakOffsets,
+    );
+    expect(plans.single.spacers, _spacers(expected.spacers));
+    expect(probe.glyphs, isEmpty);
+  });
+
+  test('跳章時可以直接釋放讀到一半的段落', () {
+    final probe = ParagraphProbe(slice: Duration.zero);
+    const text = '一二三四五六七八九十';
+    final paragraph = _layout.layoutProbe(text: text, textStyle: _style);
+    probe.begin(paragraph);
+    expect(probe.advance(text.length), isFalse);
+    expect(paragraph.debugDisposed, isFalse);
+    probe.dispose();
+    expect(paragraph.debugDisposed, isTrue);
+    expect(probe.glyphs, isEmpty);
+  });
+
   test('英數字段夾在漢字中間時補到半格，補白平分兩側', () {
     const text = '一二abc三四';
     final plan = _plan(text, 200);

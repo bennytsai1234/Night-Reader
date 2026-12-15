@@ -111,12 +111,15 @@ final class LayoutPump {
       }
     }
     invalidateChapter(source.chapterIndex);
+    final probe = ParagraphProbe(slice: _governor.ballisticSliceBudget);
     final work = _ChapterWork(
       source.chapterIndex,
       priority.index,
       source.layoutIdentity,
+      probe,
       _alignmentSteps(
         source,
+        probe: probe,
         maxBlockChars: math.max(1, maxBlockChars),
         bodyStyle: bodyStyle,
         titleStyle: titleStyle,
@@ -304,6 +307,7 @@ final class LayoutPump {
 
   Iterable<ChapterBlocks?> _alignmentSteps(
     ChapterBlocks source, {
+    required ParagraphProbe probe,
     required int maxBlockChars,
     required BlockTextStyle bodyStyle,
     required BlockTextStyle titleStyle,
@@ -347,7 +351,9 @@ final class LayoutPump {
             head.isTitle || head.isContinuation || transactionIndex > 0
             ? 0
             : textIndent;
-        final plan = _lineLayoutEngine.planBlock(
+        late final VisualLineBlockPlan plan;
+        for (final step in _lineLayoutEngine.planBlockSteps(
+          probe: probe,
           text: text,
           start: cursor,
           maxBlockChars: maxBlockChars,
@@ -355,7 +361,13 @@ final class LayoutPump {
           contentWidth: contentWidth,
           cellWidth: cellWidth,
           indentChars: indentChars,
-        );
+        )) {
+          if (step == null) {
+            yield null;
+          } else {
+            plan = step;
+          }
+        }
         if (plan.end <= cursor || plan.end > text.length) {
           throw StateError(
             'VisualLineLayoutEngine returned a non-advancing transaction.',
@@ -561,8 +573,13 @@ final class _LayoutWork extends _PumpWork {
 }
 
 final class _ChapterWork extends _PumpWork {
-  _ChapterWork(this.chapter, int priority, this.sourceIdentity, this.steps)
-    : _priority = priority;
+  _ChapterWork(
+    this.chapter,
+    int priority,
+    this.sourceIdentity,
+    this.probe,
+    this.steps,
+  ) : _priority = priority;
 
   @override
   final int chapter;
@@ -570,6 +587,7 @@ final class _ChapterWork extends _PumpWork {
   @override
   int get priority => _priority;
   final String sourceIdentity;
+  final ParagraphProbe probe;
   final Iterator<ChapterBlocks?> steps;
   final Completer<ChapterBlocks?> result = Completer<ChapterBlocks?>();
 
@@ -591,6 +609,8 @@ final class _ChapterWork extends _PumpWork {
 
   @override
   void cancel() {
+    // sync* 留在 yield 時不會自行執行 finally。
+    probe.dispose();
     if (!result.isCompleted) result.complete();
   }
 
