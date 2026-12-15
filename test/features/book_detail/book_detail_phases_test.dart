@@ -273,6 +273,19 @@ void main() {
     return (message, provider.loginRequired);
   }
 
+  test('詳情回來前移出書架，舊詳情和目錄都不寫回', () async {
+    await storeSource();
+    await db.bookDao.upsert(searchResult()..isInBookshelf = true);
+    service.infoGate = Completer<void>();
+    final provider = await open(waitReady: false);
+    await until(() => service.infoCalls == 1);
+    await db.bookDao.deleteByUrl(_bookUrl);
+    service.infoGate!.complete();
+    await until(() => !provider.isLoading);
+    expect(await db.bookDao.getByUrl(_bookUrl), isNull);
+    expect(await db.chapterDao.getByBook(_bookUrl), isEmpty);
+  });
+
   test('fetching the book info keeps what an update check and sync wrote '
       'meanwhile', () async {
     await storeSource();

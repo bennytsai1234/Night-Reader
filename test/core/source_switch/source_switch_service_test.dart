@@ -8,6 +8,7 @@ import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
@@ -775,9 +776,10 @@ void main() {
       expect(await db.bookDao.getByUrl(candidate.bookUrl), isNull);
     });
 
-    for (final remove in [false, true]) {
-      test(remove ? '換源搬封面時刪書不會寫回' : '換源搬封面時保留剛存的進度', () async {
-        final old = _currentBook();
+    for (final action in ['刪書', '同網址重加', '更新進度', '先存好新封面']) {
+      test('換源搬封面時$action，保留最新資料', () async {
+        final old = _currentBook()
+          ..customCoverUrl = 'https://cover.example/1.jpg';
         await db.bookDao.upsert(old);
         await db.chapterDao.insertChapters(_chapters(old.bookUrl, 100));
         final candidate = _candidate('new-origin');
@@ -797,8 +799,17 @@ void main() {
         final commit = service.commitSwitch(old, prepared, bookDao: db.bookDao);
         await began.future;
         expect((await db.bookDao.getByUrl(url))!.chapterIndex, 5);
-        if (remove) {
+        if (action == '先存好新封面') {
+          await db.bookDao.saveStoredCover(
+            prepared.migratedBook.copyWith(customCoverLocalPath: 'fresh.jpg'),
+          );
+        } else if (action != '更新進度') {
           await db.bookDao.deleteByUrl(url);
+          if (action == '同網址重加') {
+            await db.bookDao.upsert(
+              prepared.migratedBook.copyWith(name: '新加入'),
+            );
+          }
         } else {
           await db.bookDao.updateProgress(url, 8, '第9章', 36);
         }
@@ -806,7 +817,12 @@ void main() {
         finish.complete();
         expect(await commit, isTrue);
         final after = await db.bookDao.getByUrl(url);
-        if (remove) {
+        if (action == '先存好新封面') {
+          expect(after!.customCoverLocalPath, 'fresh.jpg');
+        } else if (action == '同網址重加') {
+          expect(after!.name, '新加入');
+          expect(after.customCoverLocalPath, isNull);
+        } else if (action == '刪書') {
           expect(during, isNull);
           expect(after, isNull);
         } else {
@@ -816,6 +832,33 @@ void main() {
         }
       });
     }
+
+    test('等待換源時目標已加入書架，不蓋掉另一本的進度', () async {
+      final old = _currentBook();
+      await db.bookDao.upsert(old);
+      final candidate = _candidate('new-origin');
+      final service = SourceSwitchService(
+        service: _FakeBookSourceService(
+          chapters: _chapters(candidate.bookUrl, 100),
+        ),
+        sourceDao: db.bookSourceDao,
+      );
+      final prepared = await service.prepareSwitch(old, candidate);
+      await db.bookDao.upsert(
+        prepared.migratedBook.copyWith(
+          isInBookshelf: true,
+          chapterIndex: 8,
+          charOffset: 36,
+        ),
+      );
+      await expectLater(
+        service.commitSwitch(old, prepared, bookDao: db.bookDao),
+        throwsA(isA<SourceException>()),
+      );
+      expect(await db.bookDao.getByUrl(old.bookUrl), isNotNull);
+      final target = (await db.bookDao.getByUrl(candidate.bookUrl))!;
+      expect((target.chapterIndex, target.charOffset), (8, 36));
+    });
 
     test('遷移到不同 bookUrl 時原子寫入目標正文並刪除舊來源資料', () async {
       final oldBook = _currentBook();
@@ -1335,6 +1378,14 @@ void main() {
         throwsA(anything),
       );
 
+      expect(
+        await db.bookDao.revisionOf(oldBook.bookUrl),
+        resolution.fromRevision,
+      );
+      expect(
+        await db.bookDao.revisionOf(candidate.bookUrl),
+        resolution.toRevision,
+      );
       expect(await db.bookDao.getByUrl(oldBook.bookUrl), isNotNull);
       expect(await db.chapterDao.getByBook(oldBook.bookUrl), hasLength(3));
       expect(

@@ -1215,28 +1215,50 @@ void main() {
       });
     }
 
+    Future<ReaderProgressController> openReader(String url) async {
+      final book = (await db.bookDao.getByUrl(url))!;
+      final held = BooksInUse.hold(url);
+      addTearDown(held.release);
+      final repo = ReaderChapterRepository(
+        book: book,
+        inUse: held,
+        initialChapters: await db.chapterDao.getByBook(url),
+      );
+      addTearDown(repo.dispose);
+      final writer = ReaderProgressController(
+        book: book,
+        repository: repo,
+        bookDao: db.bookDao,
+      );
+      addTearDown(writer.dispose);
+      return writer;
+    }
+
+    test('還原書籍寫入失敗，原閱讀器仍能繼續存進度', () async {
+      const url = 'https://here.example/b/failed';
+      await shelve(url, ['第1章', '第2章']);
+      final reader = await openReader(url);
+      await db.customStatement('''
+        CREATE TEMP TRIGGER fail_restore BEFORE INSERT ON books
+        BEGIN SELECT RAISE(ABORT, 'fail_restore'); END
+      ''');
+      addTearDown(() => db.customStatement('DROP TRIGGER fail_restore'));
+      final result = await RestoreService().restoreFromZip(
+        await backupOf('failed.zip', url, chapterIndex: 1, title: '第2章'),
+      );
+      expect(result.failedFiles, contains('bookshelf.json'));
+      expect(await reader.repository.inUse!.replacement(db.bookDao), isNull);
+      await reader.saveImmediately(
+        const ReaderLocation(chapterIndex: 0, charOffset: 52),
+      );
+      expect((await db.bookDao.getByUrl(url))!.charOffset, 52);
+    });
+
     test('開著書還原後，舊閱讀器收尾不會蓋掉還原的進度，重開可以繼續存', () async {
       const url = 'https://here.example/b/open';
       await shelve(url, ['第1章', '第2章', '第3章']);
-      Future<ReaderProgressController> open() async {
-        final book = (await db.bookDao.getByUrl(url))!;
-        final held = BooksInUse.hold(url);
-        addTearDown(held.release);
-        final repo = ReaderChapterRepository(
-          book: book,
-          initialChapters: await db.chapterDao.getByBook(url),
-        );
-        addTearDown(repo.dispose);
-        final writer = ReaderProgressController(
-          book: book,
-          repository: repo,
-          bookDao: db.bookDao,
-        );
-        addTearDown(writer.dispose);
-        return writer;
-      }
-
-      final old = await open();
+      final old = await openReader(url);
+      expect(await old.repository.inUse!.replacement(db.bookDao), isNull);
       await old.saveImmediately(
         const ReaderLocation(chapterIndex: 0, charOffset: 2),
       );
@@ -1244,12 +1266,14 @@ void main() {
         await backupOf('open.zip', url, chapterIndex: 2, title: '第3章'),
       );
       expect((await db.bookDao.getByUrl(url))!.charOffset, 120);
+      final reopened = await old.repository.inUse!.replacement(db.bookDao);
+      expect((reopened!.chapterIndex, reopened.charOffset), (2, 120));
       await old.saveImmediately(
         const ReaderLocation(chapterIndex: 0, charOffset: 2),
       );
       final restored = (await db.bookDao.getByUrl(url))!;
       expect((restored.chapterIndex, restored.charOffset), (2, 120));
-      final fresh = await open();
+      final fresh = await openReader(url);
       await fresh.saveImmediately(
         const ReaderLocation(chapterIndex: 2, charOffset: 128),
       );

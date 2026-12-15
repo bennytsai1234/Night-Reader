@@ -188,6 +188,26 @@ final class ReaderMenuPages {
           MaterialPageRoute<void>(builder: (_) => const SettingsPage()),
         );
         if (!_mounted() || pushed == null) return;
+        final restored = await _host.inUse?.replacement(
+          _host.dependencies.bookDao,
+        );
+        if (!_mounted()) return;
+        if (restored != null) {
+          await TransitionSettled.uncovered(_context());
+          if (!_mounted() || ModalRoute.of(_context())?.isCurrent != true) {
+            return;
+          }
+          _retire();
+          unawaited(
+            Navigator.of(_context()).pushReplacement(
+              BookOpenRoute(
+                book: restored,
+                openTarget: ReaderOpenTarget.resume(restored),
+              ),
+            ),
+          );
+          return;
+        }
         // 「閱讀偏好」頁以自己的 controller 寫入同一組偏好設定；
         // 回到閱讀器時重新載入，正文才會反映在那裡做的調整。等返回動畫
         // 播完才載入：設定變了會重排正文，不和返回動畫疊在一起（ADR 0018）。

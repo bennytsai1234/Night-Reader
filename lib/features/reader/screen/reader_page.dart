@@ -233,6 +233,7 @@ class _ReaderPageState extends State<ReaderPage>
     _inUse = BooksInUse.hold(widget.book.bookUrl);
     _host = ReaderControllerHost(
       book: widget.book,
+      inUse: _inUse,
       initialChapters: widget.initialChapters,
       openTarget: widget.openTarget,
       entrance: _entrance.future,

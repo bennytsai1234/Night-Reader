@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -18,6 +17,10 @@ import 'package:night_reader/core/storage/book_chapter_files.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/core/storage/book_storage_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/waiting_book_source_dao.dart';
 
 /// 第一次寫進度就丟錯（儲存空間滿、資料庫寫入失敗）。
 class _FailsFirstProgressWrite extends DownloadDao {
@@ -51,21 +54,6 @@ class _FailsFirstProgressWrite extends DownloadDao {
   }
 }
 
-class _WaitingSource extends BookSourceDao {
-  _WaitingSource(super.db);
-  final began = Completer<void>();
-  final finish = Completer<void>();
-
-  @override
-  Future<BookSource?> getByUrl(String url) async {
-    if (!began.isCompleted) {
-      began.complete();
-      await finish.future;
-    }
-    return super.getByUrl(url);
-  }
-}
-
 /// 正文規則空白時不抓網頁（同 Legado `WebBook.getContentAwait`），測試的書源要有
 /// 規則才會發出請求。
 const _contentRule = {'content': 'tag.body@text'};
@@ -75,6 +63,7 @@ void main() {
   late Directory root;
 
   setUpAll(() async {
+    SharedPreferences.setMockInitialValues({});
     // 下載排程會看書本資料夾裡有沒有還原留下的插圖記號（ADR 0050）。
     root = await Directory.systemTemp.createTemp('download_service_test');
     AppStoragePaths.useRoots((
@@ -661,24 +650,16 @@ void main() {
       test(rejoin ? '查缺章期間移出又加入，舊要求不替新書排隊' : '查缺章期間移出書架不再排隊', () async {
         final book = await seed('book/remove-$rejoin', inShelf: true);
         final service = DownloadService();
-        final sources = _WaitingSource(db);
-        final di = GetIt.instance;
-        final original = di<BookSourceDao>();
-        di
-          ..unregister<BookSourceDao>()
-          ..registerSingleton<BookSourceDao>(sources);
+        final sources = WaitingBookSourceDao.install(db);
         service.isDownloading = true;
         addTearDown(() async {
-          di
-            ..unregister<BookSourceDao>()
-            ..registerSingleton<BookSourceDao>(original);
           service.isDownloading = false;
           await service.retireBook(book.bookUrl);
         });
         final pending = service.keepShelfBookDownloaded(book.bookUrl);
         await sources.began.future;
-        await service.retireBook(book.bookUrl);
-        await db.bookDao.deleteByUrl(book.bookUrl);
+        await BookStorageService().discardBook(book);
+        expect(await db.bookDao.getByUrl(book.bookUrl), isNull);
         if (rejoin) await db.bookDao.upsert(book);
         sources.finish.complete();
         await pending;
@@ -1107,7 +1088,7 @@ void main() {
       await request(2, 3);
 
       final queued = await service.queueShelfDownload(
-        bookUrl: bookUrl,
+        revision: await db.bookDao.revisionOf(bookUrl),
         bookName: '範圍',
         totalCount: 10,
       );

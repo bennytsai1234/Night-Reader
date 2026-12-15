@@ -94,6 +94,39 @@ void main() {
       '${row.origin} ${row.bookUrl}',
   ];
 
+  test('刪書最後一步失敗，原來的書、目錄、正文、下載和已開始的讀寫都保留', () async {
+    const url = 'kept';
+    await addBook(url, onShelf: true);
+    await addChapter(url);
+    await downloads.upsert(DownloadTask(bookUrl: url, bookName: '保留'));
+    final before = await books.revisionOf(url);
+    final book = (await books.getByUrl(url))!;
+    await db.customStatement("""
+      CREATE TRIGGER deny_delete BEFORE DELETE ON books
+      BEGIN SELECT RAISE(ABORT, 'deny_delete'); END
+    """);
+    final storage = BookStorageService(
+      bookDao: books,
+      chapterDao: chapters,
+      contentDao: contents,
+      downloadDao: downloads,
+    );
+    await expectLater(
+      storage.discardBook(book),
+      throwsA(predicate((e) => '$e'.contains('deny_delete'))),
+    );
+    expect(await books.getByUrl(url), isNotNull);
+    expect(await chapters.getByBook(url), hasLength(1));
+    expect(await contentBooks(), ['https://source.example kept']);
+    expect((await downloads.getAll()).single.bookUrl, url);
+    expect(await books.revisionOf(url), before);
+    await books.writeIfCurrent(
+      before,
+      () => books.updateProgress(url, 0, '第一章', 31),
+    );
+    expect((await books.getByUrl(url))!.charOffset, 31);
+  });
+
   test('books off the shelf are discarded with their chapters, content and '
       'downloads; data of no shelf book goes too, open books stay', () async {
     await addBook('shelf', onShelf: true);

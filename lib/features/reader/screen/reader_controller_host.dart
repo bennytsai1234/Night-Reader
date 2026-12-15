@@ -6,6 +6,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
+import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/features/reader/screen/dependencies/reader_dependencies.dart';
 import 'package:night_reader/features/reader/screen/latest_only_scheduler.dart';
 import 'package:night_reader/features/reader/features/auto_page/reader_auto_page_controller.dart';
@@ -31,6 +32,7 @@ typedef _PresentationJob = ({ReaderRuntime runtime, ReaderLayoutSpec spec});
 class ReaderControllerHost {
   ReaderControllerHost({
     required this.book,
+    this.inUse,
     required this.initialChapters,
     required this.openTarget,
     required this._entrance,
@@ -73,6 +75,7 @@ class ReaderControllerHost {
   late final AppLifecycleListener _lifecycleListener;
 
   final Book book;
+  final BookInUse? inUse;
   final List<BookChapter> initialChapters;
   final ReaderOpenTarget? openTarget;
 
@@ -223,6 +226,7 @@ class ReaderControllerHost {
     // 開書時已經套用目前的繁簡轉換，不必再為設定重載一次正文。
     _appliedContentSettingsGeneration = settings.contentSettingsGeneration;
     final repository = dependencies.createChapterRepository(
+      inUse: inUse,
       // 閱讀器關掉時先關 repository 才關提示，關掉之後 repository 不再停用
       // 規則；runtime 還沒接上就關掉時 repository 沒被關，這裡也不送。
       onReplaceRuleDisabled: (rule) {

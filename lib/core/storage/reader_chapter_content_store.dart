@@ -4,6 +4,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/reader_chapter_content.dart';
+import 'package:night_reader/core/storage/books_in_use.dart';
 
 /// 有正文可下載的章節：分卷標題與沒有網址的章節沒有正文。
 bool chapterHasContent(BookChapter chapter) =>
@@ -23,12 +24,14 @@ List<BookChapter> chaptersMissingContent(
 
 class ReaderChapterContentStore {
   ReaderChapterContentStore({
+    this.inUse,
     required this.chapterDao,
     required this.contentDao,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
   final ChapterDao chapterDao;
+  final BookInUse? inUse;
   final ReaderChapterContentDao contentDao;
   final DateTime Function() _now;
 
@@ -144,6 +147,10 @@ class ReaderChapterContentStore {
     Future<bool> Function() save,
   ) {
     return chapterDao.transaction(() async {
+      if (await inUse?.isCurrent(chapterDao.attachedDatabase.bookDao) ==
+          false) {
+        return false;
+      }
       final current = await chapterDao.getByUrl(chapter.bookUrl, chapter.url);
       if ((current ?? chapter).isLocked) return false;
       return save();

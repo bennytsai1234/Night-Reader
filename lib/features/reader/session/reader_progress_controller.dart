@@ -100,7 +100,8 @@ class ReaderProgressController {
     final chapter = repository.chapterAt(normalized.chapterIndex);
     final chapterDao = repository.chapterDao;
     int? movedAt;
-    await chapterDao.transaction(() async {
+    final saved = await chapterDao.transaction(() async {
+      if (await repository.inUse?.isCurrent(bookDao) == false) return false;
       final storedIndex = chapter == null
           ? null
           : await MovedChapters.indexOf(
@@ -124,7 +125,9 @@ class ReaderProgressController {
                 persisted.copyWith(chapterIndex: persistedIndex).toJson(),
               ),
       );
+      return true;
     });
+    if (!saved) return;
     // The DAO write is the commit point for "started reading". Keep the
     // in-memory model behind that boundary so a failed persistence cannot
     // create a second, contradictory truth.
