@@ -1,5 +1,6 @@
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -132,19 +133,17 @@ class SourceManagerDialogs {
     BuildContext context,
     CheckSourceService checkService,
   ) async {
-    final messenger = ScaffoldMessenger.of(context);
+    final notices = AppNotice.of(context);
     try {
       final text = await checkService.diagnostics.read();
       if (text.isEmpty) {
-        messenger.showSnackBar(const SnackBar(content: UiText('這次校驗沒有診斷')));
+        notices.show('這次校驗沒有診斷');
         return;
       }
       await Clipboard.setData(ClipboardData(text: text));
-      messenger.showSnackBar(const SnackBar(content: UiText('已複製校驗診斷')));
-    } catch (error) {
-      messenger.showSnackBar(
-        SnackBar(content: UiText('複製校驗診斷失敗：${userErrorReason(error)}')),
-      );
+      notices.show('已複製校驗診斷');
+    } catch (error, stackTrace) {
+      notices.show(failureMessage('複製校驗診斷', error, stackTrace));
     }
   }
 
@@ -201,9 +200,7 @@ class SourceManagerDialogs {
         }
       } catch (error) {
         if (pageContext.mounted) {
-          ScaffoldMessenger.of(pageContext).showSnackBar(
-            SnackBar(content: UiText(failureMessage('校驗啟動', error))),
-          );
+          AppNotice.of(pageContext).show(failureMessage('校驗啟動', error));
         }
       }
     }
@@ -349,14 +346,11 @@ class SourceManagerDialogs {
     try {
       final affected = await provider.clearCheckMarks(urls);
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: UiText('已清除 $affected 個書源的校驗標記')));
+        AppNotice.of(context).show('已清除 $affected 個書源的校驗標記');
       }
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: UiText(failureMessage('清除校驗標記', error))),
-        );
+        AppNotice.of(context).show(failureMessage('清除校驗標記', error));
       }
     }
   }
@@ -371,14 +365,11 @@ class SourceManagerDialogs {
     try {
       final affected = await provider.deleteSourcesWithTags(chosen);
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: UiText('已刪除 $affected 個書源')));
+        AppNotice.of(context).show('已刪除 $affected 個書源');
       }
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: UiText(failureMessage('刪除', error))));
+        AppNotice.of(context).show(failureMessage('刪除', error));
       }
     }
   }

@@ -134,7 +134,7 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();
 
-    expect(find.text('帳號或密碼不對'), findsOneWidget);
+    expect(find.text('連線 WebDAV 失敗：帳號或密碼不對'), findsOneWidget);
     expect(await SyncSettings().space(), SyncSpace.none);
   });
 

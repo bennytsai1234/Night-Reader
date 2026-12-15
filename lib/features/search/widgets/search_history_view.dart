@@ -7,8 +7,8 @@ import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
-import 'package:night_reader/shared/widgets/popups/undo_notice.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 import '../ai_find/ai_find_page.dart';
 import '../search_provider.dart';
@@ -146,7 +146,7 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
     _undoNotice.show(
       context,
       message: (count) => count == 1 ? '已刪除搜尋紀錄' : '已刪除 $count 筆搜尋紀錄',
-      undo: () => unawaited(provider.restoreHistoryKeyword(keyword)),
+      undo: () => provider.restoreHistoryKeyword(keyword),
     );
   }
 
@@ -168,8 +168,8 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
   Future<void> _confirmClearHistory(BuildContext context) async {
     final confirmed = await showAppConfirm(
       context: context,
-      title: '清空所有搜尋紀錄？',
-      confirmLabel: '清空',
+      title: '清除所有搜尋紀錄？',
+      confirmLabel: '清除',
       destructive: true,
     );
     if (confirmed) unawaited(provider.clearHistory());

@@ -493,7 +493,11 @@ class ReaderRuntime extends ChangeNotifier {
   /// 重新整理目前這一章並停在原位。[refetch] 先向書源重抓（見
   /// [ReaderChapterRepository.reloadContent]）；抓不到時保留原本的正文，
   /// 並把原因交給頁面顯示。
-  Future<bool> reloadContentPreservingLocation({bool refetch = false}) async {
+  Future<bool> reloadContentPreservingLocation({
+    bool refetch = false,
+    void Function(ReaderContentUnavailableException error, int chapterIndex)?
+    onUnavailable,
+  }) async {
     final location =
         pendingLocation ??
         viewportBridge.captureVisibleLocation() ??
@@ -512,7 +516,11 @@ class ReaderRuntime extends ChangeNotifier {
       await _positionViewport(location: remappedLocation, token: token);
       return true;
     } on ReaderContentUnavailableException catch (error) {
-      await _finishContentUnavailable(token, error);
+      await _finishContentUnavailable(
+        token,
+        error,
+        onUnavailable: onUnavailable,
+      );
       return false;
     } catch (error, stackTrace) {
       _rethrowOperationFailure(token, error, stackTrace);
@@ -594,8 +602,10 @@ class ReaderRuntime extends ChangeNotifier {
 
   Future<void> _finishContentUnavailable(
     ReaderOperationToken token,
-    ReaderContentUnavailableException error,
-  ) async {
+    ReaderContentUnavailableException error, {
+    void Function(ReaderContentUnavailableException error, int chapterIndex)?
+    onUnavailable,
+  }) async {
     if (!isCurrentOperationToken(token)) return;
     // 取不到的那一章：頁面給登入或前往驗證的路時，回來重抓的是它。
     final notice = (
@@ -616,7 +626,11 @@ class ReaderRuntime extends ChangeNotifier {
     }
     if (state.hasStableWorld) {
       if (!stateMachine.abandonOperation(token)) return;
-      _pendingUserNotice = notice;
+      if (onUnavailable == null) {
+        _pendingUserNotice = notice;
+      } else {
+        onUnavailable(error, notice.chapterIndex);
+      }
     } else {
       if (!stateMachine.markUnavailable(token, error)) return;
       _unavailableLocation = token.targetLocation.normalized(
