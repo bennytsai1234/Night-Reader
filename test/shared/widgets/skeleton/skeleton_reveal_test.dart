@@ -46,40 +46,28 @@ void main() {
       expect(middle, lessThan(0.3));
     });
 
-    for (final incoming in SkeletonRevealSide.values) {
-      test('漸層在換入 ${incoming.name} 時貼合每處淡入曲線', () {
-        for (final progress in [0.1, 0.25, 0.5, 0.75, 0.9]) {
-          final stops = SkeletonReveal.sweepStops(progress, incoming: incoming);
-          expect(stops.first.$1, 0);
-          expect(stops.last.$1, 1);
-          // 停點之間畫成直線，和每個位置真正的濃度幾乎一樣。
-          for (var i = 0; i < stops.length - 1; i++) {
-            final (u0, a0) = stops[i];
-            final (u1, a1) = stops[i + 1];
-            for (var k = 1; k < 8; k++) {
-              final u = u0 + (u1 - u0) * k / 8;
-              final drawn = a0 + (a1 - a0) * k / 8;
-              expect(
-                drawn,
-                closeTo(
-                  SkeletonReveal.incomingOpacityAt(
-                    progress,
-                    u,
-                    incoming: incoming,
-                  ),
-                  0.005,
-                ),
-                reason: '$progress $u',
-              );
-            }
+    test('the gradient stops trace the curve across the moving part', () {
+      for (final progress in [0.1, 0.25, 0.5, 0.75, 0.9]) {
+        final stops = SkeletonReveal.sweepStops(progress);
+        expect(stops.first.$1, 0);
+        expect(stops.last.$1, 1);
+        // 停點之間畫成直線，和每個位置真正的濃度幾乎一樣。
+        for (var i = 0; i < stops.length - 1; i++) {
+          final (u0, a0) = stops[i];
+          final (u1, a1) = stops[i + 1];
+          for (var k = 1; k < 8; k++) {
+            final u = u0 + (u1 - u0) * k / 8;
+            final drawn = a0 + (a1 - a0) * k / 8;
+            expect(
+              drawn,
+              closeTo(at(progress, u), 0.005),
+              reason: '$progress $u',
+            );
           }
         }
-        expect(SkeletonReveal.sweepStops(1, incoming: incoming), [
-          (0.0, 1.0),
-          (1.0, 1.0),
-        ]);
-      });
-    }
+      }
+      expect(SkeletonReveal.sweepStops(1), [(0.0, 1.0), (1.0, 1.0)]);
+    });
   });
 
   group('SkeletonSwitcher', () {
@@ -138,10 +126,14 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       final skeleton = skeletonLayer(tester);
-      expect(skeleton.alphaAt(0), 1);
-      expect(skeleton.alphaAt(1), 0, reason: '骨架長出時右緣仍在半程才起步');
-      expect(contentLayer(tester).alphaAt(0), 0);
-      expect(contentLayer(tester).alphaAt(1), 1);
+      expect(skeleton.alphaAt(0), inExclusiveRange(0.8, 0.9));
+      expect(skeleton.alphaAt(1), inExclusiveRange(0.1, 0.2));
+      for (final u in [0.0, 0.5, 1.0]) {
+        expect(
+          contentLayer(tester).alphaAt(u),
+          closeTo(1 - skeleton.alphaAt(u), 0.001),
+        );
+      }
       await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('內容'), findsOneWidget, reason: '照選的時長，還沒換完');
       // 骨架會一直呼吸，等不到 pumpAndSettle。

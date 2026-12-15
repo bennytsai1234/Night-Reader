@@ -40,26 +40,22 @@ class SkeletonReveal extends ThemeExtension<SkeletonReveal> {
   /// [u]（0 左緣、1 右緣）的濃度：[progress] 是整段換場經過的時間比例（不套
   /// 曲線），0 還沒開始、1 完全換好。
   ///
-  /// [incoming] 決定右緣晚多久開始。每一處在剩下的時長各自走完一次
-  /// [AppMotion.fadeCurve]，讓左右兩端都能緩起、緩停。
+  /// 越往右越晚開始，每一處用相同的時長各自走完一次 [AppMotion.fadeCurve]，
+  /// 讓左右兩端都能緩起、緩停。
   static double incomingOpacityAt(
     double progress,
     double u, {
     bool sweep = true,
-    SkeletonRevealSide incoming = SkeletonRevealSide.content,
   }) {
-    final lag = incoming.lag;
+    const lag = AppMotion.skeletonSweepLag;
     final local = sweep ? (progress - u * lag) / (1 - lag) : progress;
     return AppMotion.fadeCurve.transform(local.clamp(0.0, 1.0));
   }
 
   /// 由左而右時，畫成漸層用的停點（位置、換進來那一層的濃度），依位置排好。
   /// 正在變的那一段取 [_rampSegments] 段直線，兩側已經到底的部分只要兩端。
-  static List<(double, double)> sweepStops(
-    double progress, {
-    SkeletonRevealSide incoming = SkeletonRevealSide.content,
-  }) {
-    final lag = incoming.lag;
+  static List<(double, double)> sweepStops(double progress) {
+    const lag = AppMotion.skeletonSweepLag;
     final points = <double>{0, 1};
     for (var i = 0; i <= _rampSegments; i++) {
       // 將每一段的局部進度反推成橫向位置。
@@ -68,7 +64,7 @@ class SkeletonReveal extends ThemeExtension<SkeletonReveal> {
     }
     return [
       for (final u in points.toList()..sort())
-        (u, incomingOpacityAt(progress, u, incoming: incoming)),
+        (u, incomingOpacityAt(progress, u)),
     ];
   }
 
@@ -98,15 +94,7 @@ class SkeletonReveal extends ThemeExtension<SkeletonReveal> {
 }
 
 /// 換場時的哪一層：骨架或內容。
-enum SkeletonRevealSide {
-  content(AppMotion.skeletonContentLag),
-  skeleton(AppMotion.skeletonGrowthLag);
-
-  const SkeletonRevealSide(this.lag);
-
-  /// 這一層換進來時，右緣比左緣晚開始的時間比例。
-  final double lag;
-}
+enum SkeletonRevealSide { content, skeleton }
 
 /// 骨架換場的一層：照 [presence] 淡入淡出；[sweep] 時改成換進來的那一層
 /// 左邊先、右邊後出現（[SkeletonReveal.incomingOpacityAt]），換出去的那一層
@@ -206,9 +194,6 @@ class RenderSkeletonRevealLayer extends RenderProxyBox
   bool get revealSweep => _sweep;
 
   @override
-  SkeletonRevealSide get revealIncoming => _incoming;
-
-  @override
   double revealAlphaFor(double incoming) =>
       _isIncoming ? incoming : 1 - incoming;
 
@@ -253,21 +238,13 @@ mixin SkeletonRevealPainting on RenderObject {
   /// 這一次換場是不是由左而右。
   bool get revealSweep;
 
-  /// 兩層跟著同一個換入方向，途中倒播也沿用這一輪的節奏。
-  SkeletonRevealSide get revealIncoming => SkeletonRevealSide.content;
-
   /// 換進來那一層的濃度換算成這一層的濃度；這一層就是換進來的那一層時
   /// 不變。
   double revealAlphaFor(double incoming) => incoming;
 
   /// 這一層在橫向位置 [u]（0 左緣、1 右緣）的濃度。
   double alphaAt(double u) => revealAlphaFor(
-    SkeletonReveal.incomingOpacityAt(
-      revealProgress,
-      u,
-      sweep: revealSweep,
-      incoming: revealIncoming,
-    ),
+    SkeletonReveal.incomingOpacityAt(revealProgress, u, sweep: revealSweep),
   );
 
   bool get _fullyOpaque => alphaAt(0) >= 1 && alphaAt(1) >= 1;
@@ -336,10 +313,7 @@ mixin SkeletonRevealPainting on RenderObject {
       return;
     }
     _opacityLayer.layer = null;
-    final stops = SkeletonReveal.sweepStops(
-      revealProgress,
-      incoming: revealIncoming,
-    );
+    final stops = SkeletonReveal.sweepStops(revealProgress);
     // 與 RenderShaderMask 相同：漸層用這一層自己的座標，遮罩範圍用畫面座標。
     final local = Offset.zero & size;
     final shader = ui.Gradient.linear(

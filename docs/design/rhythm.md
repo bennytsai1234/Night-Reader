@@ -20,11 +20,10 @@
 | 名字 | 數值 | 用在 |
 |---|---|---|
 | `skeletonReveal` | 600ms，由左而右、每個位置套 `fadeCurve` | 骨架長出與骨架換場：開 App 的定格換場、閱讀器掀紙、一般頁面骨架換成內容 |
-| `skeletonContentLag` | 總長的 30%（180ms） | 骨架換成內容時右緣比左緣晚多久開始，每個位置淡換 420ms |
-| `skeletonGrowthLag` | 總長的 50%（300ms） | 骨架長出時右緣比左緣晚多久開始，每個位置長 300ms |
+| `skeletonSweepLag` | 總長的 30%（180ms） | 骨架長出與換成內容時右緣都比左緣晚 180ms 開始，每個位置淡換 420ms |
 | `skeletonPulse` | 800ms | 骨架呼吸由深到淺一次；一般頁面與閱讀器紙上的骨架 |
 | `skeletonBreathCycle` | 1600ms（= `skeletonPulse` × 2） | 上述骨架呼吸一輪 |
-| `launchBreath` | 300ms | 開 App 的骨架呼吸由深到淺一次，和長出對稱（每個位置 0.3 秒長好、右邊晚 0.3 秒） |
+| `launchBreath` | 300ms | 開 App 的骨架呼吸由深到淺一次 |
 | `launchBreathCycle` | 600ms（= `launchBreath` × 2） | 開 App 的骨架呼吸一輪 |
 | `launchBreathPause` | 300ms（= `launchBreath`） | 開 App 開始呼吸後多久收住，每個位置剛好呼一口 |
 | `readerVeilRest` | 500ms | 閱讀器紙上的骨架長完先停在最深多久；正文在這段內排好就不呼吸、直接掀紙，超過才呼吸 |

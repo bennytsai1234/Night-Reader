@@ -24,10 +24,9 @@ void main() {
   });
 
   group('骨架', () {
-    test('總長 600ms，換成內容右緣晚 180ms，長出骨架晚 300ms', () {
+    test('骨架長出與換場都是 600ms，右緣晚 180ms', () {
       expect(AppMotion.skeletonReveal, ms(600));
-      expect(AppMotion.skeletonReveal * AppMotion.skeletonContentLag, ms(180));
-      expect(AppMotion.skeletonReveal * AppMotion.skeletonGrowthLag, ms(300));
+      expect(AppMotion.skeletonReveal * AppMotion.skeletonSweepLag, ms(180));
     });
 
     test('呼吸半輪 800ms、一輪 1600ms', () {
