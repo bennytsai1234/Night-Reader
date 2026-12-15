@@ -1,18 +1,15 @@
-import 'package:flutter/rendering.dart' show PipelineOwner;
 import 'package:flutter/widgets.dart';
+import 'package:flutter/rendering.dart' show PipelineOwner;
 
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/illustration/illustration_images.dart';
 import 'package:night_reader/features/reader/text_view/measure/measurement_store.dart';
 import 'package:night_reader/features/reader/text_view/paragraph/paragraph_cache.dart';
 
-import 'text_paint_batch.dart';
-
 final class CachedBlockWidget extends LeafRenderObjectWidget {
   const CachedBlockWidget({
     super.key,
     required this.blockKey,
-    required this.textPaint,
     required this.epoch,
     required this.namespace,
     required this.measurementStore,
@@ -21,13 +18,14 @@ final class CachedBlockWidget extends LeafRenderObjectWidget {
   });
 
   final BlockKey blockKey;
-  final TextPaintBatch textPaint;
   final LayoutEpoch epoch;
   final MeasurementNamespace namespace;
   final MeasurementStore measurementStore;
   final ParagraphCache paragraphCache;
 
-  /// 主題切換時先替舊段落換色，等新色段落到達。換色不影響排版。
+  /// 期望的文字色。烘色一致時 paint 直繪（零離屏）；主題切換的過渡幀
+  /// 以 colorFilter tint 舊 Paragraph，待 pump 以新色重建後收斂。
+  /// 色不影響幾何——metrics 與 epoch 皆不失效。
   final Color textColor;
 
   @override
@@ -39,8 +37,6 @@ final class CachedBlockWidget extends LeafRenderObjectWidget {
       measurementStore: measurementStore,
       paragraphCache: paragraphCache,
       textColor: textColor,
-      devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
-      textPaint: textPaint,
     );
   }
 
@@ -55,9 +51,7 @@ final class CachedBlockWidget extends LeafRenderObjectWidget {
       ..namespace = namespace
       ..measurementStore = measurementStore
       ..paragraphCache = paragraphCache
-      ..textColor = textColor
-      ..devicePixelRatio = MediaQuery.devicePixelRatioOf(context)
-      ..textPaint = textPaint;
+      ..textColor = textColor;
   }
 }
 
@@ -69,8 +63,6 @@ final class RenderCachedBlock extends RenderBox {
     required this._measurementStore,
     required this._paragraphCache,
     required this._textColor,
-    required this._devicePixelRatio,
-    required this.textPaint,
   });
 
   BlockKey _blockKey;
@@ -79,14 +71,6 @@ final class RenderCachedBlock extends RenderBox {
   MeasurementStore _measurementStore;
   ParagraphCache _paragraphCache;
   Color _textColor;
-  double _devicePixelRatio;
-  TextPaintBatch textPaint;
-
-  set devicePixelRatio(double value) {
-    if (_devicePixelRatio == value) return;
-    _devicePixelRatio = value;
-    markNeedsPaint();
-  }
 
   set blockKey(BlockKey value) {
     if (_blockKey == value) return;
@@ -185,33 +169,28 @@ final class RenderCachedBlock extends RenderBox {
   void paint(PaintingContext context, Offset offset) {
     final entry = _paragraph?.entry;
     if (entry == null || size.isEmpty) return;
+    final canvas = context.canvas;
     final illustration = entry.illustration;
     if (illustration != null) {
-      _paintIllustration(context.canvas, offset, illustration);
+      _paintIllustration(canvas, offset, illustration);
       return;
     }
 
-    if (entry.bakedColor == _textColor) {
-      textPaint.paint(
-        context,
-        offset,
-        size,
-        localToGlobal(Offset.zero) * _devicePixelRatio,
-        _devicePixelRatio,
-        entry.paragraph,
-        entry.localTop,
-      );
-      return;
-    }
-    final canvas = context.canvas;
-    // 換色中的舊段落只暫時顯示，沿用原段落套色。
+    // 相鄰區塊可共用同一段落，只畫出索引分配給本區塊的範圍。
+    final paragraphOffset = offset - Offset(0, entry.localTop);
     canvas.save();
     canvas.clipRect(offset & size);
+    if (entry.bakedColor == _textColor) {
+      canvas.drawParagraph(entry.paragraph, paragraphOffset);
+      canvas.restore();
+      return;
+    }
+    // 只在換色過渡時暫時替舊段落套色。
     canvas.saveLayer(
       offset & size,
       Paint()..colorFilter = ColorFilter.mode(_textColor, BlendMode.srcIn),
     );
-    canvas.drawParagraph(entry.paragraph, offset - Offset(0, entry.localTop));
+    canvas.drawParagraph(entry.paragraph, paragraphOffset);
     canvas.restore();
     canvas.restore();
   }

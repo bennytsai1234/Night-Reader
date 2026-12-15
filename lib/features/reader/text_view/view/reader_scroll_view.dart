@@ -9,7 +9,6 @@ import 'package:night_reader/features/reader/text_view/paragraph/paragraph_cache
 
 import 'cached_block_widget.dart';
 import 'block_sliver.dart';
-import 'text_paint_batch.dart';
 
 /// 原生捲動保留小數。只在繪製和命中測試時對齊最近的實體像素，
 /// 讓所有字行、標註與選字把手一起移動。每次由絕對位置算，慢滑不丟距離。
@@ -134,7 +133,6 @@ final class ReaderScrollView extends StatelessWidget {
     super.key,
     required this.centerKey,
     required this.documentIndex,
-    required this.textPaint,
     required this.namespace,
     required this.measurementStore,
     required this.paragraphCache,
@@ -151,7 +149,6 @@ final class ReaderScrollView extends StatelessWidget {
   /// 每次 build 換 key 會讓 CustomScrollView 整個 sliver 重掛。
   final GlobalKey centerKey;
   final DocumentIndex documentIndex;
-  final TextPaintBatch textPaint;
   final MeasurementNamespace namespace;
   final MeasurementStore measurementStore;
   final ParagraphCache paragraphCache;
@@ -197,7 +194,6 @@ final class ReaderScrollView extends StatelessWidget {
       documentIndex: documentIndex,
       beforeCenter: beforeCenter,
       delegate: BlockSliverChildDelegate(
-        textPaint: textPaint,
         documentIndex: documentIndex,
         beforeCenter: beforeCenter,
         resetGeneration: documentIndex.resetGeneration,
@@ -244,7 +240,6 @@ final class ReaderScrollView extends StatelessWidget {
 final class BlockSliverChildDelegate extends SliverChildDelegate {
   const BlockSliverChildDelegate({
     required this.documentIndex,
-    required this.textPaint,
     required this.beforeCenter,
     required this.resetGeneration,
     required this.namespace,
@@ -256,7 +251,6 @@ final class BlockSliverChildDelegate extends SliverChildDelegate {
   });
 
   final DocumentIndex documentIndex;
-  final TextPaintBatch textPaint;
   final bool beforeCenter;
   final int resetGeneration;
   final MeasurementNamespace namespace;
@@ -276,7 +270,6 @@ final class BlockSliverChildDelegate extends SliverChildDelegate {
     return Padding(
       padding: horizontalPadding,
       child: CachedBlockWidget(
-        textPaint: textPaint,
         blockKey: key,
         epoch: epoch,
         namespace: namespace,
@@ -294,8 +287,7 @@ final class BlockSliverChildDelegate extends SliverChildDelegate {
 
   @override
   bool shouldRebuild(covariant BlockSliverChildDelegate oldDelegate) {
-    return !identical(textPaint, oldDelegate.textPaint) ||
-        !identical(documentIndex, oldDelegate.documentIndex) ||
+    return !identical(documentIndex, oldDelegate.documentIndex) ||
         beforeCenter != oldDelegate.beforeCenter ||
         resetGeneration != oldDelegate.resetGeneration ||
         namespace != oldDelegate.namespace ||
