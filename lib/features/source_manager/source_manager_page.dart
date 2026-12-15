@@ -1265,6 +1265,11 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
                 setSheetState(() => inputError = '輸入或選一個分組');
                 return;
               }
+              final error = sourceGroupNameError(text);
+              if (error != null) {
+                setSheetState(() => inputError = error);
+                return;
+              }
               final selected = p.selectedUrls;
               Navigator.pop(sheetContext);
               try {
@@ -1305,11 +1310,11 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
                     ),
                   ],
                 ),
-                if (p.allGroups.isNotEmpty)
+                if (p.userGroups.isNotEmpty)
                   GroupedSection(
                     margin: EdgeInsets.zero,
                     children: [
-                      for (final g in p.allGroups)
+                      for (final g in p.userGroups)
                         GroupedCheckRow(
                           title: g,
                           translate: false,

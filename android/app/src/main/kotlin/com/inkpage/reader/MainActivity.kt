@@ -5,6 +5,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
 import android.net.Uri
 import android.icu.text.BreakIterator
 import android.net.ConnectivityManager
@@ -22,6 +23,7 @@ import android.content.IntentSender
 import com.ryanheise.audioservice.AudioServiceFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.Locale
@@ -31,6 +33,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     // 音量鍵翻頁：由閱讀器在狀態變化時設定（reader_volume_keys.dart）；
     // 新的 Activity 從不攔開始。
     private var volumeKeyPaging = false
+    private val privacyWindow = AppPrivacyWindow(this)
     private var readerDevice: MethodChannel? = null
 
     // 本地漫畫的作品資料夾（ComicFolderCopy）：等系統的選資料夾畫面回來。
@@ -46,24 +49,29 @@ class MainActivity : AudioServiceFragmentActivity() {
             processTextAsShare(intent)?.let(::setIntent)
         }
         super.onCreate(savedInstanceState)
-        AppPrivacyWindow.apply(this)
+        privacyWindow.attach()
         requestHighestRefreshRate()
         openBackgroundWorkIfAsked(this.intent)
         deleteRetiredNotificationChannels()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        privacyWindow.applyColors()
+    }
+
     override fun onPause() {
-        AppPrivacyWindow.onPause(this)
+        privacyWindow.onPause()
         super.onPause()
     }
 
     override fun onResume() {
-        AppPrivacyWindow.onResume(this)
+        privacyWindow.onResume()
         super.onResume()
     }
 
     override fun onStop() {
-        AppPrivacyWindow.onStop(this)
+        privacyWindow.onStop()
         super.onStop()
     }
 
@@ -72,7 +80,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     @Deprecated("Deprecated in Java")
     @Suppress("DEPRECATION")
     override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
-        AppPrivacyWindow.markOwnExcursion()
+        privacyWindow.markOwnExcursion()
         super.startActivityForResult(intent, requestCode, options)
     }
 
@@ -87,7 +95,7 @@ class MainActivity : AudioServiceFragmentActivity() {
         extraFlags: Int,
         options: Bundle?,
     ) {
-        AppPrivacyWindow.markOwnExcursion()
+        privacyWindow.markOwnExcursion()
         super.startIntentSenderForResult(
             intent, requestCode, fillInIntent, flagsMask, flagsValues, extraFlags, options,
         )
@@ -151,7 +159,7 @@ class MainActivity : AudioServiceFragmentActivity() {
         BackgroundWork.install(this, flutterEngine.dartExecutor.binaryMessenger)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         ProcessExits.install(this, messenger)
-        AppPrivacyWindow.install(this, messenger)
+        privacyWindow.install(messenger)
         val readerDevice = MethodChannel(messenger, "night_reader/reader_device")
         this.readerDevice = readerDevice
         readerDevice.setMethodCallHandler { call, result ->
@@ -229,12 +237,7 @@ class MainActivity : AudioServiceFragmentActivity() {
                 result.notImplemented()
                 return@setMethodCallHandler
             }
-            setLaunchTheme(
-                call.argument<String>("light"),
-                call.argument<String>("dark"),
-                call.argument<String>("mode"),
-            )
-            result.success(null)
+            result.success(setLaunchTheme(call))
         }
         // 背景瀏覽器通過 Cloudflare 檢查後，夜讀要帶著同樣的 Cookie 與瀏覽器
         // 標識去抓網頁。通行 Cookie 設成網頁程式讀不到（HttpOnly），只能從
@@ -316,17 +319,25 @@ class MainActivity : AudioServiceFragmentActivity() {
         }
     }
 
-    // 下次冷啟動時系統啟動畫面用哪個底色；系統會記住，Android 13 起才有。
-    // light 是淺色風格，dark 是深色底（black 或深色風格）；mode 是 App 的
-    // 深淺設定：light／dark 固定，其他跟隨系統。
-    private fun setLaunchTheme(light: String?, dark: String?, mode: String?) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val theme = when (mode) {
+    // 還原要到重開時才生效，這一趟的遮罩和視窗仍用目前畫面的顏色。
+    private fun setLaunchTheme(call: MethodCall): Boolean {
+        val colors = WindowColors.from(call) ?: return false
+        val light = call.argument<String>("light")
+        val dark = call.argument<String>("dark")
+        val theme = when (colors.mode) {
             "light" -> launchLightThemes[light]
             "dark" -> launchDarkThemes[dark]
-            else -> launchSystemThemes["$light/$dark"]
-        } ?: return
-        splashScreen.setSplashScreenTheme(theme)
+            "system" -> launchSystemThemes["$light/$dark"]
+            else -> null
+        } ?: return false
+        colors.save(this)
+        if (call.argument<Boolean>("nextLaunchOnly") != true) {
+            privacyWindow.applyColors(colors)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            splashScreen.setSplashScreenTheme(theme)
+        }
+        return true
     }
 
     // App 內更新：開系統安裝程式安裝 APK。Android 一律要使用者在系統畫面
@@ -430,7 +441,7 @@ class MainActivity : AudioServiceFragmentActivity() {
             else -> return super.dispatchKeyEvent(event)
         }
         // 鎖住時底下的閱讀器不翻頁，音量鍵照常調音量。
-        if (!volumeKeyPaging || AppPrivacyWindow.locked) return super.dispatchKeyEvent(event)
+        if (!volumeKeyPaging || privacyWindow.locked) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) {
             readerDevice?.invokeMethod("volumeKey", forward)
         }

@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -240,17 +239,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final list = find.byType(ListView);
-    await tester.scrollUntilVisible(
-      find.text('書源10'),
-      140,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.drag(list, const Offset(0, 120));
+    final list = find.byType(ListView).first;
+    final listScrollable = find
+        .descendant(of: list, matching: find.byType(Scrollable))
+        .first;
+    final source = find.widgetWithText(InkWell, '書源10');
+    await tester.scrollUntilVisible(source, 140, scrollable: listScrollable);
+    final headerBottom = tester.getBottomLeft(find.byType(GlassNavHeader)).dy;
+    expect(source, findsOneWidget);
+    await Scrollable.ensureVisible(tester.element(source), alignment: 0.5);
     await tester.pumpAndSettle();
 
-    final headerBottom = tester.getBottomLeft(find.byType(GlassNavHeader)).dy;
-    final source = find.text('書源10');
     starts = ends = 0;
     await tester.tap(source);
     await tester.pump();
@@ -280,7 +279,7 @@ void main() {
 
     await tester.tap(source);
     await tester.pumpAndSettle();
-    await tester.drag(list, const Offset(0, 220));
+    await tester.drag(listScrollable, const Offset(0, 220));
     await tester.pumpAndSettle();
     await tester.tap(source);
     await tester.pump();
@@ -1185,14 +1184,13 @@ void main() {
   final groupButton = find.byTooltip('分組');
 
   /// 頁首的鈕一直在，沒有東西可選時灰掉（ADR 0059）。
-  bool enabled(WidgetTester tester, Finder button) => tester
-      .widget<GlassMenuButton<dynamic>>(
-        find.ancestor(
-          of: button,
-          matching: find.byWidgetPredicate((w) => w is GlassMenuButton),
-        ),
-      )
-      .enabled;
+  bool enabled(WidgetTester tester, Finder button) =>
+      tester
+          .widget<GlassIconButton>(
+            find.ancestor(of: button, matching: find.byType(GlassIconButton)),
+          )
+          .onPressed !=
+      null;
 
   group('group button', () {
     testWidgets('is in place from the first frame when groups were seen', (
@@ -1311,16 +1309,16 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await pick('乙　1');
+      await pick('乙');
       expect(provider.selectedGroup, '乙');
       expect(find.text('書源乙'), findsOneWidget);
       expect(find.text('書源0'), findsNothing);
 
-      // 分組在 provider 裡是切換語意；從選單再點一次已選的不會取消。
-      await pick('乙　1');
+      // 面板再點一次已選的分組後關閉，篩選仍保留。
+      await pick('乙');
       expect(provider.selectedGroup, '乙');
 
-      await pick('全部　4');
+      await pick('全部・小說源');
       expect(provider.selectedGroup, isNull);
       expect(find.text('書源0'), findsOneWidget);
     });
@@ -1348,12 +1346,11 @@ void main() {
 
       await tester.tap(groupButton);
       await tester.pumpAndSettle();
-      // 選單開著時書源讀完，「乙」已經沒有了；選單裡還留著舊的那一項。
+      // 面板開著時書源讀完，「乙」已經沒有了；面板跟著最新資料更新。
       sources.add(groupedSources());
       await tester.pumpAndSettle();
-      await tester.tap(find.text('乙　1'));
-      await tester.pumpAndSettle();
 
+      expect(find.text('乙'), findsNothing);
       expect(provider.selectedGroup, isNull);
       expect(find.text('書源0'), findsOneWidget);
     });

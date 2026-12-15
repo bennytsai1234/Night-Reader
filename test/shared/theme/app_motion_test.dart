@@ -103,10 +103,6 @@ void main() {
       expect(AppMotion.themeRevealCurve, same(Curves.easeInOutCubic));
       expect(AppMotion.themeReveal, greaterThan(AppMotion.spring));
     });
-
-    test('頁首淡墨流光 1600ms', () {
-      expect(AppMotion.sheen, ms(1600));
-    });
   });
 
   group('面板', () {

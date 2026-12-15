@@ -11,6 +11,7 @@ import 'package:night_reader/core/backup/restore_service.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
 import 'package:night_reader/features/settings/full_sync_dialog.dart';
+import 'package:night_reader/features/settings/launch_screen_theme_sync.dart';
 import 'package:night_reader/features/settings/local_book_sync_dialog.dart';
 import 'package:night_reader/features/settings/restore_confirm_dialog.dart';
 import 'package:night_reader/features/settings/sync_space_page.dart';
@@ -221,12 +222,17 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
     if (choice == null || !mounted) return;
 
     final file = File(path);
+    // 還原途中退出這一頁，寫入的設定仍要套用到下次啟動。
+    final navigator = Navigator.of(context, rootNavigator: true);
     setState(() => _running = _ArchiveAction.restore);
     try {
       final result = await RestoreService().restoreFromZip(
         file,
         restoreSettings: choice.restoreSettings,
       );
+      if (choice.restoreSettings && result.restoredAny && navigator.mounted) {
+        await LaunchScreenThemeSync.prepareNextLaunch(navigator.context);
+      }
       if (!mounted) return;
       final failed = result.failedFiles.join('、');
       final message = result.invalidArchive

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- 系統啟動畫面：書架的底色，不放圖示。這是第一次開啟與 Android 12 的樣子
-         （預設深淺是深色、深色用純黑，系統淺色時也是純黑）；Android 13 起由
+    <!-- 系統啟動畫面：書架的底色，不放圖示。這是第一次開啟的樣子
+         （預設深淺是深色、深色用純黑，系統淺色時也是純黑）；Android 12 起由
          MainActivity.setLaunchTheme 換成使用者風格的 LaunchTheme.*（launch_themes.xml）。 -->
     <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:forceDarkAllowed">false</item>

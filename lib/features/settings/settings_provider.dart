@@ -108,10 +108,7 @@ class SettingsProvider extends SettingsProviderBase {
   /// 從已預載的 SharedPreferences 同步讀取所有設定，在建構子第一幀前完成，消除啟動閃爍。
   void _loadFromPrefs(SharedPreferences prefs) {
     // --- 核心設定 ---
-    final storedThemeMode = prefs.getString(PreferKey.themeMode);
-    themeMode = storedThemeMode == null
-        ? SettingsProviderBase.defaultThemeMode
-        : parseThemeMode(storedThemeMode);
+    themeMode = parseThemeMode(prefs.get(PreferKey.themeMode));
     locale = parseLocale(prefs.getString(PreferKey.language) ?? 'system');
     userAgent = prefs.getString(PreferKey.userAgent) ?? '';
     recordLog = prefs.getBool(PreferKey.recordLog) ?? false;

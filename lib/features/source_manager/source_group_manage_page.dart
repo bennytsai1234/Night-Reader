@@ -1,25 +1,18 @@
-import 'dart:async';
-
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
-import 'package:night_reader/core/models/source/book_source.dart';
-import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
-import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
-import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 
 import 'source_manager_provider.dart';
-
-import 'package:night_reader/core/chinese/ui_language.dart';
+import 'widgets/source_group_dialogs.dart';
 
 class SourceGroupManagePage extends StatelessWidget {
   const SourceGroupManagePage({super.key});
@@ -181,76 +174,39 @@ class SourceGroupManagePage extends StatelessWidget {
 
   Future<void> _showEditDialog(BuildContext context, {String? oldName}) async {
     final provider = context.read<SourceManagerProvider>();
-    final pageContext = context;
-    String? inputError;
-    await showStatefulAppAlert<void>(
-      context: context,
-      fieldTexts: [oldName ?? ''],
-      builder: (dialogContext, setDialogState, fields) {
-        Future<void> confirm() async {
-          final name = fields.single.text.trim();
-          if (name.isEmpty) {
-            setDialogState(() => inputError = '請輸入分組名稱');
-            return;
-          }
-          Navigator.pop(dialogContext);
-          try {
-            if (oldName == null) {
-              // 分組由書源組成：接著選要放進這個分組的書源，沒選就不建立。
-              final urls = await Navigator.push<Set<String>>(
-                pageContext,
-                MaterialPageRoute(
-                  builder: (_) => _GroupSourcePickerPage(
-                    group: name,
-                    sources: provider.allSources,
-                  ),
-                ),
-              );
-              if (urls == null || urls.isEmpty) {
-                // 分組由書源組成，沒選書源就不建立；離開時說一聲，名字不是
-                // 悄悄白打。
-                if (pageContext.mounted) {
-                  ScaffoldMessenger.of(
-                    pageContext,
-                  ).showSnackBar(SnackBar(content: UiText('沒選書源，沒有建立「$name」')));
-                }
-                return;
-              }
-              await provider.selectionAddToGroups(urls, name);
-            } else {
-              await provider.renameGroup(oldName, name);
-            }
-          } catch (error) {
-            if (pageContext.mounted) {
-              ScaffoldMessenger.of(pageContext).showSnackBar(
-                SnackBar(content: UiText(failureMessage('儲存分組', error))),
-              );
-            }
-          }
-        }
-
-        return AppAlert<bool>(
-          title: oldName == null ? '新增分組' : '重新命名分組',
-          onAction: (confirmed) =>
-              confirmed ? confirm() : Navigator.pop(dialogContext),
-          content: AlertTextField(
-            controller: fields.single,
-            autofocus: true,
-            errorText: inputError,
-            onChanged: (_) {
-              if (inputError != null) {
-                setDialogState(() => inputError = null);
-              }
-            },
-            onSubmitted: (_) => unawaited(confirm()),
-          ),
-          actions: const [
-            AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '確定', value: true, isDefault: true),
-          ],
-        );
-      },
+    final name = await showSourceGroupNameDialog(
+      context,
+      title: oldName == null ? '新增分組' : '重新命名分組',
+      initial: oldName,
     );
+    if (name == null || !context.mounted || name == oldName) return;
+    try {
+      if (oldName == null) {
+        // 分組由書源組成：選完至少一個成員才寫入資料庫。
+        final urls = await showSourceGroupMemberPicker(
+          context,
+          actionLabel: '加入',
+          group: name,
+          sources: provider.allSources,
+        );
+        if (urls == null || urls.isEmpty) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: UiText('沒選書源，沒有建立「$name」')));
+          }
+          return;
+        }
+        await provider.selectionAddToGroups(urls, name);
+      } else {
+        await provider.renameGroup(oldName, name);
+      }
+    } catch (error) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: UiText(failureMessage('儲存分組', error))),
+        );
+      }
+    }
   }
 
   Future<void> _confirmDelete(
@@ -315,102 +271,6 @@ class _GroupRow extends StatelessWidget
     return ColoredBox(
       color: AppChrome.of(context).groupedSurface,
       child: _row(context),
-    );
-  }
-}
-
-/// 新增分組時選擇要加入的書源；回傳選中的書源網址。
-class _GroupSourcePickerPage extends StatefulWidget {
-  const _GroupSourcePickerPage({required this.group, required this.sources});
-
-  final String group;
-  final List<BookSource> sources;
-
-  @override
-  State<_GroupSourcePickerPage> createState() => _GroupSourcePickerPageState();
-}
-
-class _GroupSourcePickerPageState extends State<_GroupSourcePickerPage> {
-  final _searchController = TextEditingController();
-  final Set<String> _selected = <String>{};
-  String _query = '';
-
-  @override
-  void dispose() {
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final query = _query.toLowerCase();
-    final sources = query.isEmpty
-        ? widget.sources
-        : widget.sources
-              .where(
-                (s) =>
-                    s.bookSourceName.toLowerCase().contains(query) ||
-                    s.bookSourceUrl.toLowerCase().contains(query),
-              )
-              .toList();
-    final padding = MediaQuery.paddingOf(context);
-
-    return Scaffold(
-      extendBodyBehindAppBar: true,
-      appBar: GlassNavHeader(
-        title: '${context.ui('加入')}「${widget.group}」',
-        translateTitle: false,
-        actions: [
-          GlassTextButton(
-            label: _selected.isEmpty ? '完成' : '完成（${_selected.length}）',
-            emphasized: true,
-            onPressed: _selected.isEmpty
-                ? null
-                : () => Navigator.pop(context, Set<String>.of(_selected)),
-          ),
-        ],
-        bottom: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
-          child: SearchField(
-            controller: _searchController,
-            hintText: '搜尋書源名稱、網址',
-            glass: true,
-            onChanged: (value) => setState(() => _query = value.trim()),
-          ),
-        ),
-        bottomHeight: SearchField.height,
-      ),
-      body: Builder(
-        builder: (bodyContext) {
-          final bodyPadding = MediaQuery.paddingOf(bodyContext);
-          return ListView.builder(
-            padding:
-                EdgeInsets.only(
-                  top: bodyPadding.top,
-                  bottom: padding.bottom + AppGrouped.sectionGap,
-                ) +
-                ReadableWidth.insetOf(context),
-            itemCount: sources.length,
-            itemBuilder: (context, index) {
-              final source = sources[index];
-              final url = source.bookSourceUrl;
-              return GroupedSliceItem(
-                index: index,
-                count: sources.length,
-                child: GroupedCheckRow(
-                  translate: false,
-                  title: source.bookSourceName,
-                  subtitle: url,
-                  selected: _selected.contains(url),
-                  onTap: () => setState(() {
-                    if (!_selected.remove(url)) _selected.add(url);
-                  }),
-                ),
-              );
-            },
-          );
-        },
-      ),
     );
   }
 }
