@@ -99,7 +99,7 @@ void main() {
       ),
   ];
 
-  group('清除已下載的正文', clearContentTests);
+  group('清除已下載的正文', () => clearContentTests(() => db));
 
   // 只有有聲書手動下載（ADR 0055），文字書與漫畫在書架上整本自動下載。
   test('downloading an audiobook off the shelf adds it to the shelf, so the '
@@ -230,7 +230,7 @@ void main() {
   });
 }
 
-void clearContentTests() {
+void clearContentTests(AppDatabase Function() database) {
   late AppDatabase db;
   late Directory root;
 
@@ -241,13 +241,9 @@ void clearContentTests() {
       support: root.path,
       temporary: root.path,
     ));
-    db = AppDatabase.forTesting(NativeDatabase.memory());
-    await db.bookSourceDao.upsert(
-      BookSource(bookSourceUrl: origin, bookSourceName: '書源'),
-    );
+    db = database();
   });
   tearDown(() async {
-    await db.close();
     await root.delete(recursive: true);
   });
 

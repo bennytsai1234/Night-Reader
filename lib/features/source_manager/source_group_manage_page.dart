@@ -1,13 +1,13 @@
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 
@@ -156,8 +156,7 @@ class SourceGroupManagePage extends StatelessWidget {
     final urls = p.sourceUrlsInGroup(groupName);
 
     if (urls.isEmpty) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: UiText('該分組下無書源')));
+      AppNotice.of(context).show('該分組下無書源');
       return;
     }
 
@@ -165,9 +164,7 @@ class SourceGroupManagePage extends StatelessWidget {
       await p.shareSourcesByUrls(urls, fileName: '$groupName.legado');
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: UiText(failureMessage('分享分組', error))),
-        );
+        AppNotice.of(context).show(failureMessage('分享分組', error));
       }
     }
   }
@@ -191,8 +188,7 @@ class SourceGroupManagePage extends StatelessWidget {
         );
         if (urls == null || urls.isEmpty) {
           if (context.mounted) {
-            ScaffoldMessenger.of(context)
-                .showSnackBar(SnackBar(content: UiText('沒選書源，沒有建立「$name」')));
+            AppNotice.of(context).show('沒選書源，沒有建立「$name」');
           }
           return;
         }
@@ -202,9 +198,7 @@ class SourceGroupManagePage extends StatelessWidget {
       }
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: UiText(failureMessage('儲存分組', error))),
-        );
+        AppNotice.of(context).show(failureMessage('儲存分組', error));
       }
     }
   }
@@ -226,9 +220,7 @@ class SourceGroupManagePage extends StatelessWidget {
       await provider.deleteGroup(name);
     } catch (error) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: UiText(failureMessage('刪除分組', error))),
-        );
+        AppNotice.of(context).show(failureMessage('刪除分組', error));
       }
     }
   }

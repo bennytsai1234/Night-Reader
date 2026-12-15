@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/shared/widgets/popups/undo_notice.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 void main() {
   late UndoNotice notice;
@@ -79,5 +79,25 @@ void main() {
     await tester.tap(find.text('復原'));
     await tester.pumpAndSettle();
     expect(log, ['undo B']);
+  });
+  testWidgets('一次復原多筆，等後一筆還原結束再做前一筆，失敗也繼續', (tester) async {
+    await pumpHost(tester);
+    delete('A');
+    notice.show(
+      context,
+      message: (count) => '已刪除 $count 項',
+      undo: () async {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        log.add('undo B');
+        throw StateError('儲存空間不足');
+      },
+    );
+    await settleIn(tester);
+    await tester.tap(find.text('復原'));
+    await tester.pump();
+    expect(log, isEmpty);
+    await tester.pumpAndSettle();
+    expect(log, ['undo B', 'undo A']);
+    expect(find.text('復原失敗：儲存空間不足'), findsOneWidget);
   });
 }

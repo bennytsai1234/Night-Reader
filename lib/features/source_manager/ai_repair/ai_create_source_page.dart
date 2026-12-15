@@ -13,7 +13,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 import 'ai_repair_page.dart';
 import 'ai_repair_settings_page.dart';
@@ -106,9 +106,7 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 
   /// 背景工作的位置空著、也沒有還沒看過結果的那一件（ADR 0058）。

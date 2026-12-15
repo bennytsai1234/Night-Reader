@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:provider/provider.dart';
@@ -17,7 +18,6 @@ import 'package:night_reader/shared/theme/context_ext.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
-import 'package:night_reader/shared/widgets/popups/undo_notice.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
@@ -432,7 +432,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
           : shelfNote
           ? '已刪除。書架上的書下次開 App 會再排回下載，不想下載請改按暫停'
           : '已刪除任務',
-      undo: () => unawaited(service.restoreTask(removal)),
+      undo: () => service.restoreTask(removal),
     );
   }
 

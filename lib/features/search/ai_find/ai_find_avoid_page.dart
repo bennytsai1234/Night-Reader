@@ -5,10 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/core/ai_find/ai_find_avoid.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
-import 'package:night_reader/shared/widgets/popups/undo_notice.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// AI 找書「不想看的」清單（docs/design/screens.md「AI 找書」）：一項一列，
@@ -40,7 +40,7 @@ class _AiFindAvoidPageState extends State<AiFindAvoidPage> {
     _undoNotice.show(
       context,
       message: (count) => count == 1 ? '已刪除' : '已刪除 $count 項',
-      undo: () => unawaited(_restore(item, index)),
+      undo: () => _restore(item, index),
     );
   }
 

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
@@ -200,18 +201,9 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   /// 問要不要跳到另一台進度時畫面停在的位置；一捲動、打開選單就收起提示。
   ComicLocation? _syncHintAt;
 
-  /// 還要問的那一則：提示的字與「跳過去」的動作。被別的提示蓋掉後，位置
-  /// 還沒動（[_syncHintAt]）就在那則收起時補回來。
-  ({String message, Future<void> Function() jump})? _syncHint;
-
-  /// 畫面上（或剛被蓋掉的）問要不要跳的那則提示；它自己收起就不再問。
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _syncHintNotice;
+  NoticeHandle? _syncHintNotice;
 
   static const String _syncHintFallback = '另一台讀到較新的地方';
-
-  /// 畫面上那則提示；收起時只清自己的（被下一則換掉的不清）。
-  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _visibleNotice;
-  String? _visibleNoticeMessage;
 
   ComicLocation get _readingLocation {
     final model = _model;
@@ -285,6 +277,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
 
   @override
   void dispose() {
+    _syncHintNotice?.close();
     // 存好最後的位置再上傳（[ComicProgressSync.dispose] 會先 flush）。
     _sync.dispose();
     _inUse.release();
@@ -700,31 +693,18 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     if (!mounted || at == null) return;
     final title = chapterTitle?.trim() ?? '';
     _syncHintAt = at;
-    _syncHint = (
-      message: title.isEmpty ? _syncHintFallback : '另一台讀到：$title',
-      jump: jump,
+    _syncHintNotice?.close();
+    _syncHintNotice = AppNotice.maybeOf(context)?.syncHint(
+      title.isEmpty ? _syncHintFallback : '另一台讀到：$title',
+      action: (label: context.ui('跳過去'), onPressed: () => unawaited(jump())),
+      resume: true,
     );
-    _showSyncHintNotice();
-  }
-
-  void _showSyncHintNotice() {
-    final hint = _syncHint;
-    if (hint == null) return;
-    _showNotice(
-      hint.message,
-      action: (label: '跳過去', onPressed: () => unawaited(hint.jump())),
-      duration: const Duration(seconds: 6),
-    );
-    _syncHintNotice = _visibleNotice;
   }
 
   void _dismissSyncHint() {
-    final message = _syncHint?.message;
     _syncHintAt = null;
-    _syncHint = null;
+    _syncHintNotice?.close();
     _syncHintNotice = null;
-    if (message == null || _visibleNoticeMessage != message) return;
-    ScaffoldMessenger.maybeOf(context)?.hideCurrentSnackBar();
   }
 
   void _dismissSyncHintIfMoved() {
@@ -737,47 +717,8 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     }
   }
 
-  void _showNotice(
-    String message, {
-    ({String label, VoidCallback onPressed})? action,
-    Duration duration = const Duration(milliseconds: 4000),
-  }) {
-    if (!mounted) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return;
-    _visibleNoticeMessage = message;
-    messenger.hideCurrentSnackBar();
-    final notice = messenger.showSnackBar(
-      SnackBar(
-        content: UiText(message),
-        action: action == null
-            ? null
-            : SnackBarAction(
-                label: context.ui(action.label),
-                onPressed: action.onPressed,
-              ),
-        // 帶按鈕的提示預設不會自己收起，會一直蓋在正文上。
-        persist: false,
-        duration: duration,
-      ),
-    );
-    _visibleNotice = notice;
-    unawaited(
-      notice.closed.then<void>((_) {
-        if (!identical(_visibleNotice, notice)) return;
-        _visibleNotice = null;
-        _visibleNoticeMessage = null;
-        if (identical(notice, _syncHintNotice)) {
-          // 問要不要跳的那則自己收起（6 秒到了、按了「跳過去」）：不再問。
-          _syncHint = null;
-          _syncHintAt = null;
-          _syncHintNotice = null;
-        } else if (mounted && _syncHintAt != null) {
-          // 蓋掉它的這則收起了、讀者還沒動：補回問要不要跳的那則。
-          _showSyncHintNotice();
-        }
-      }),
-    );
+  void _showNotice(String message) {
+    if (mounted) AppNotice.maybeOf(context)?.show(message);
   }
 
   void _toggleAutoScroll() {
@@ -1101,8 +1042,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         ? _chapters[index].webPageUrl
         : null;
     if (url == null) {
-      ScaffoldMessenger.maybeOf(context)
-          ?.showSnackBar(const SnackBar(content: UiText('這一話沒有網頁可以開')));
+      AppNotice.maybeOf(context)?.show('這一話沒有網頁可以開');
       return;
     }
     unawaited(_openWeb(url));

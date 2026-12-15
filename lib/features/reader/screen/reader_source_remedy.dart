@@ -1,7 +1,9 @@
 import 'dart:async';
 
+import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
@@ -14,11 +16,11 @@ import 'package:night_reader/features/reader/screen/reader_change_source.dart';
 import 'package:night_reader/features/reader/screen/reader_controller_host.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
-import 'package:night_reader/features/reader/use_cases/reader_page_coordinator.dart';
 import 'package:night_reader/features/reader/session/reader_state.dart';
 import 'package:night_reader/features/source_login/source_browser_page.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 /// 讀不到正文時的補救（ADR 0038）：開書失敗時正文底下的按鈕列（前往驗證、
@@ -48,7 +50,7 @@ final class ReaderSourceRemedy {
   final ReaderChapterInfo _info;
   final ReaderChangeSource _changeSource;
   final ReaderBorrowChapter _borrowChapter;
-  final void Function(String message, {ReaderNoticeAction? action}) _showNotice;
+  final void Function(String message, {NoticeAction? action}) _showNotice;
 
   /// 跳到別章，同從目錄點一章（取不到的是別章時）。
   final void Function(int index) _jumpToChapter;
@@ -237,7 +239,7 @@ final class ReaderSourceRemedy {
   /// 書源借這一章（ADR 0080）；不能借（付費章節、沒有正文可借）而且不是本地
   /// 書就是「換源」，換到取不到的那一章；本地書沒有換源（ADR 0059）。不是
   /// 哪一章取不到的提示（[chapterIndex] 是 null）沒有動作。
-  ReaderNoticeAction? _failedChapterAction(int? chapterIndex) {
+  NoticeAction? _failedChapterAction(int? chapterIndex) {
     final runtime = _host.runtime;
     if (chapterIndex == null || runtime == null) return null;
     if (_canBorrow(runtime, chapterIndex)) {
@@ -259,10 +261,17 @@ final class ReaderSourceRemedy {
   void drainNotice() {
     final notice = _host.runtime?.takeUserNotice();
     if (!_mounted() || notice == null || notice.message.isEmpty) return;
-    final (:message, :chapterIndex) = notice;
+    _reportFailure(notice.message, notice.chapterIndex, _showNotice);
+  }
+
+  void _reportFailure(
+    String message,
+    int? chapterIndex,
+    void Function(String message, {NoticeAction? action}) report,
+  ) {
     if (_verificationFor(message) case final request?) {
       // 書源要在網頁上驗證：提示旁給「前往驗證」，關掉就重抓取不到的那一章。
-      _showNotice(
+      report(
         message,
         action: (
           label: '前往驗證',
@@ -273,14 +282,14 @@ final class ReaderSourceRemedy {
       return;
     }
     if (!LoginCheckException.describes(message)) {
-      _showNotice(message, action: _failedChapterAction(chapterIndex));
+      report(message, action: _failedChapterAction(chapterIndex));
       return;
     }
     // 要登入才讀得到：提示旁給「登入」，登入完重抓取不到的那一章（ADR 0038）。
     unawaited(
       loginSource().then((source) {
         if (!_mounted()) return;
-        _showNotice(
+        report(
           message,
           action: source == null
               ? null
@@ -378,15 +387,53 @@ final class ReaderSourceRemedy {
     }
   }
 
+  ProgressNotice? _refetch;
+
+  void dispose() => _refetch?.close();
+
   /// 書源回了擋爬蟲頁或不完整的正文時，向書源重抓這一章、停在原位；
   /// 抓不到時保留原本的正文並顯示原因。
   Future<void> refetchCurrentChapter() async {
     final runtime = _host.runtime;
     if (runtime == null || !runtime.state.hasStableWorld) return;
-    _showNotice('正在重新取得本章…');
-    final succeeded = await runtime.reloadContentPreservingLocation(
-      refetch: true,
-    );
-    if (_mounted() && succeeded) _showNotice('已重新取得本章');
+    _refetch?.close();
+    final progress = _refetch = AppNotice.of(_context()).progress('正在重新取得本章…');
+    bool active() => _mounted() && _refetch == progress;
+    var reported = false;
+    try {
+      final succeeded = await runtime.reloadContentPreservingLocation(
+        refetch: true,
+        onUnavailable: (error, chapter) {
+          if (!active()) return;
+          reported = true;
+          _reportFailure(error.message, chapter, (_, {action}) {
+            if (!active()) return;
+            progress.finish(
+              failureMessage('重新取得本章', error),
+              action: action == null
+                  ? null
+                  : (
+                      label: _context().ui(action.label),
+                      onPressed: () {
+                        if (active()) action.onPressed();
+                      },
+                    ),
+            );
+          });
+        },
+      );
+      if (!active() || (!succeeded && !reported)) {
+        progress.close();
+      } else if (succeeded) {
+        progress.finish('已重新取得本章');
+      }
+    } catch (error, stackTrace) {
+      final message = failureMessage('重新取得本章', error, stackTrace);
+      if (active()) {
+        progress.finish(message);
+      } else {
+        progress.close();
+      }
+    }
   }
 }

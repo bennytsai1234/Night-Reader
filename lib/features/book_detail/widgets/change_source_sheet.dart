@@ -3,9 +3,10 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/chapter_alignment.dart';
@@ -405,8 +406,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
       }
       if (!context.mounted) return;
       if (outcome.success) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: UiText(outcome.message)));
+        AppNotice.of(context).show(outcome.message);
         Navigator.pop(context);
       } else {
         setState(() => _notice = (message: outcome.message, action: null));

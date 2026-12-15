@@ -7,6 +7,7 @@ import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/features/book_detail/widgets/change_source_sheet.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
@@ -53,6 +54,26 @@ void main() {
   Finder action(String label) => find.widgetWithText(SnackBarAction, label);
 
   group('讀到一半抓不到正文的提示旁的動作', () {
+    testWidgets('離開閱讀器保留復原，取消等候的換源提示', (tester) async {
+      final runtime = await openBook(tester);
+      UndoNotice().show(
+        tester.element(find.byType(ReaderTextView)),
+        message: (_) => '已刪除書籤',
+        undo: () {},
+      );
+      await settle(tester, const Duration(milliseconds: 450));
+      await emit(tester, runtime, '付費章節', chapterIndex: 7);
+      expect(action('復原'), findsOneWidget);
+      expect(action('換源'), findsNothing);
+      await tester.binding.handlePopRoute();
+      await settle(tester, const Duration(milliseconds: 1100));
+      expect(find.byType(ReaderTextView), findsNothing);
+      await tester.tap(action('復原'));
+      await settle(tester, const Duration(milliseconds: 700));
+      expect(action('換源'), findsNothing);
+      await tearDownApp(tester);
+    });
+
     testWidgets('能借這一章：借源', (tester) async {
       final runtime = await openBook(tester);
       await emit(tester, runtime, '第 7 章暫時取不到', chapterIndex: 6);

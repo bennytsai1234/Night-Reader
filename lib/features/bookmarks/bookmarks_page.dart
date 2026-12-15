@@ -6,6 +6,7 @@ import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
@@ -14,7 +15,6 @@ import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/backup/bookmark_highlight_export.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.dart';
 import 'package:night_reader/features/reader/features/highlight/reader_highlights.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
@@ -30,11 +30,11 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
-import 'package:night_reader/shared/widgets/popups/undo_notice.dart';
 
 import 'reading_stats_view.dart';
 
 import 'package:night_reader/core/models/reading/excerpt_text.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 「我的 → 閱讀紀錄」：頂端分段切換統計、書籤與標註，打開時在統計（見
 /// [ReadingStatsView]）。書籤與標註都是一本書一組（最近留過的書在上），組裡
@@ -329,25 +329,26 @@ class _BookmarksPageState extends State<BookmarksPage> {
     );
   }
 
-  final UndoNotice _undoNotice = UndoNotice();
+  final _bookmarkUndo = UndoNotice();
+  final _highlightUndo = UndoNotice();
 
   void _delete(Bookmark bookmark) {
     final dao = getIt<BookmarkDao>();
     unawaited(dao.deleteByIds([bookmark.id]));
-    _undoNotice.show(
+    _bookmarkUndo.show(
       context,
       message: (count) => count == 1 ? '已刪除書籤' : '已刪除 $count 個書籤',
-      undo: () => unawaited(dao.upsertAll([bookmark])),
+      undo: () => dao.upsertAll([bookmark]),
     );
   }
 
   void _deleteHighlight(Highlight highlight) {
     final dao = getIt<HighlightDao>();
     unawaited(dao.deleteByIds([highlight.id]));
-    _undoNotice.show(
+    _highlightUndo.show(
       context,
       message: (count) => count == 1 ? '已刪除標註' : '已刪除 $count 個標註',
-      undo: () => unawaited(dao.upsertAll([highlight])),
+      undo: () => dao.upsertAll([highlight]),
     );
   }
 

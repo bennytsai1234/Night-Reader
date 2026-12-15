@@ -1,14 +1,15 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
 import 'package:night_reader/core/sync/sync_store.dart';
 import 'package:night_reader/features/settings/full_sync_dialog.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 用 WebDAV 當同步空間（ADR 0039）：填網址、帳號、密碼，連得上才存起來。
 class WebDavSettingsPage extends StatefulWidget {
@@ -65,9 +66,7 @@ class _WebDavSettingsPageState extends State<WebDavSettingsPage> {
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 
   Future<void> _connect() async {
@@ -97,8 +96,8 @@ class _WebDavSettingsPageState extends State<WebDavSettingsPage> {
       navigator.pop();
       if (!host.mounted) return;
       await runFullSync(host, _sync);
-    } on SyncStoreException catch (error) {
-      if (mounted) _say(error.message);
+    } on SyncStoreException catch (error, stackTrace) {
+      if (mounted) _say(failureMessage('連線 WebDAV ', error, stackTrace));
     } finally {
       if (mounted) setState(() => _connecting = false);
     }

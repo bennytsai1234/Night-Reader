@@ -1,15 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/ai_repair/ai_connection_check.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 「會送出什麼」面板：與 `PRIVACY.md`、App 的「隱私說明」同一件事
 /// （ADR 0054、0060、0082、0091），依 AI 功能說明。
@@ -144,9 +145,7 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 
   /// 思考程度：低的回得快、可能比較常走錯方向；服務預設不送這個參數。
@@ -224,10 +223,8 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
     List<String> models = const [];
     try {
       models = await (widget.listModels ?? _listModels)(service);
-    } on AiServiceException catch (error) {
-      if (mounted) _say('列不出模型：${error.message}');
-    } catch (error) {
-      if (mounted) _say('列不出模型：$error');
+    } catch (error, stackTrace) {
+      if (mounted) _say(failureMessage('取得模型清單', error, stackTrace));
     } finally {
       if (mounted) setState(() => _listing = false);
     }
@@ -337,10 +334,8 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
         );
       }
       if (mounted) _say('連線與工具呼叫正常：${models.join('、')}');
-    } on AiServiceException catch (error) {
-      if (mounted) _say(error.message);
-    } catch (error) {
-      if (mounted) _say('連不上：$error');
+    } catch (error, stackTrace) {
+      if (mounted) _say(failureMessage('測試連線', error, stackTrace));
     } finally {
       if (mounted) setState(() => _testing = false);
     }

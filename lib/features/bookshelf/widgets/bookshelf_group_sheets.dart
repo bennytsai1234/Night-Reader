@@ -9,7 +9,7 @@ import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 書架分組管理：新增、改名、調整順序、刪除。刪除只拿掉分組與書的歸屬，
 /// 不會刪書。
@@ -385,8 +385,7 @@ class _BookGroupsSheetState extends State<_BookGroupsSheet> {
 }
 
 void _showMessage(BuildContext context, String message) {
-  ScaffoldMessenger.of(context)
-      .showSnackBar(SnackBar(content: UiText(message)));
+  AppNotice.of(context).show(message);
 }
 
 void _showFailure(BuildContext context, String action, Object error) {

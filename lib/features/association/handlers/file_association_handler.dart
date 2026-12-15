@@ -4,7 +4,6 @@ import 'dart:io';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/storage/import_text_file.dart';
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/local_book/local_book_formats.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:path/path.dart' as p;
@@ -16,6 +15,7 @@ import '../shared_text.dart';
 
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/bookshelf/local_book_update_prompt.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// AssociationHandlerService 的檔案分享與解析邏輯擴展
 mixin FileAssociationHandler on AssociationBase {
@@ -94,8 +94,7 @@ mixin FileAssociationHandler on AssociationBase {
     } on FileSystemException catch (error, stackTrace) {
       final message = failureMessage('讀取檔案', error, stackTrace);
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(message)));
+      AppNotice.of(context).show(message);
     } finally {
       try {
         if (await target.exists()) await target.delete();
@@ -107,9 +106,7 @@ mixin FileAssociationHandler on AssociationBase {
 
   void _showUnsupportedFile(BuildContext context, String path) {
     if (!context.mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: UiText('夜讀不能開啟這個檔案：${p.basename(path)}')));
+    AppNotice.of(context).show('夜讀不能開啟這個檔案：${p.basename(path)}');
   }
 
   Future<void> handleSharedBook(BuildContext context, String path) async {
@@ -122,17 +119,15 @@ mixin FileAssociationHandler on AssociationBase {
             askUpdate: (existing) => askLocalBookUpdate(context, existing),
           );
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: UiText(imported ? '已將書籍加入書架：$fileName' : '加入書架失敗：$fileName'),
-        ),
+      AppNotice.of(context).show(
+        imported
+            ? '已將書籍加入書架：$fileName'
+            : failureMessage('加入書架', '無法匯入 $fileName'),
       );
     } catch (e) {
-      AppLog.e('匯入分享的書籍失敗: $e', error: e);
+      final message = failureMessage('匯入書籍', e);
       if (!context.mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: UiText('匯入書籍失敗：${userErrorReason(e)}')));
+      AppNotice.of(context).show(message);
     }
   }
 
@@ -171,8 +166,7 @@ mixin FileAssociationHandler on AssociationBase {
     } catch (error, stackTrace) {
       final message = failureMessage('讀取檔案', error, stackTrace);
       if (!context.mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(message)));
+      AppNotice.of(context).show(message);
       return;
     }
     if (!context.mounted) return;

@@ -231,7 +231,7 @@ final class ReaderMenuPages {
   Future<void> openReplaceRulePage() async {
     final replaceDao = _host.dependencies.replaceDao;
     if (replaceDao == null) {
-      _showNotice('替換規則資料庫不可用');
+      _showNotice(failureMessage('開啟替換規則', '替換規則資料庫不可用'));
       return;
     }
     Future<String?> snapshot() async {
@@ -269,8 +269,8 @@ final class ReaderMenuPages {
     try {
       await runtime.reloadContentPreservingLocation();
     } catch (error, stackTrace) {
-      AppLog.e('套用替換規則失敗', error: error, stackTrace: stackTrace);
-      _showNotice(failureMessage('套用替換規則', error));
+      final message = failureMessage('套用替換規則', error, stackTrace);
+      _showNotice(message);
     }
   }
 
@@ -285,7 +285,7 @@ final class ReaderMenuPages {
       await _host.dependencies.bookDao.saveReadConfig(book);
       await _host.runtime?.reloadContentPreservingLocation();
     } catch (error, stackTrace) {
-      AppLog.e('更新重新分段設定失敗', error: error, stackTrace: stackTrace);
+      final message = failureMessage('更新重新分段設定', error, stackTrace);
       config.reSegment = !enabled;
       try {
         await _host.dependencies.bookDao.saveReadConfig(book);
@@ -296,7 +296,7 @@ final class ReaderMenuPages {
           stackTrace: rollbackStack,
         );
       }
-      if (_mounted()) _showNotice(failureMessage('更新重新分段設定', error));
+      if (_mounted()) _showNotice(message);
       return;
     }
     if (_mounted()) _showNotice(enabled ? '已打開重新分段' : '已關閉重新分段');
@@ -324,9 +324,9 @@ final class ReaderMenuPages {
         highlightDao: _host.dependencies.highlightDao,
       ).setReversed(_host.book, reversed);
     } catch (error, stackTrace) {
-      AppLog.e('反轉目錄失敗', error: error, stackTrace: stackTrace);
+      final message = failureMessage('反轉目錄', error, stackTrace);
       _resume();
-      if (_mounted()) _showNotice(failureMessage('反轉目錄', error));
+      if (_mounted()) _showNotice(message);
       return;
     }
     if (!_mounted()) return;
@@ -390,8 +390,7 @@ final class ReaderMenuPages {
         contentDao: _host.dependencies.readerChapterContentDao,
       );
     } catch (error, stackTrace) {
-      AppLog.e('設定編碼失敗', error: error, stackTrace: stackTrace);
-      failure = failureMessage('設定編碼', error);
+      failure = failureMessage('設定編碼', error, stackTrace);
     } finally {
       dialog.close();
       await dialog.closed;
@@ -399,7 +398,7 @@ final class ReaderMenuPages {
     if (!_mounted()) return;
     if (updated == null) {
       _resume();
-      _showNotice(failure ?? '設定編碼失敗');
+      _showNotice(failure ?? failureMessage('設定編碼', '沒有取得重新解碼後的書籍'));
       return;
     }
     unawaited(
