@@ -4,6 +4,7 @@
 frames.py、window.py 的起訖。
 """
 import bisect
+import math
 from collections import deque
 import os
 from dataclasses import dataclass
@@ -13,6 +14,8 @@ from perfetto.trace_processor import TraceProcessor
 # 模擬器上量的是 profile 建置（com.inkpage.reader.debug），由 scene.sh 經 NR_PACKAGE 傳進來。
 PACKAGE = os.environ.get('NR_PACKAGE', 'com.inkpage.reader')
 BEAT_MS = 1000 / 120
+# 每拍 8,333,333 又 1/3 奈秒，時間戳只容許最後一奈秒的整數化。
+BEAT_NS = math.ceil(BEAT_MS * 1e6)
 
 
 @dataclass
@@ -60,6 +63,17 @@ class Trace:
     def draws(self):
         """繪製執行緒每一幀（Rasterizer::DrawToSurfaces）。"""
         return self.slices(self.raster, 'Rasterizer::DrawToSurfaces')
+
+    def ui_phases(self):
+        """第一個 Dart 回呼含捲動和排版等工作，不能全算成排版。"""
+        yield 'Animate', self.q(f"""select s.ts,s.dur from slice s
+            join slice parent on parent.id=s.parent_id
+            join thread_track tt on tt.id=s.track_id
+            where tt.utid={self.main} and parent.name='Animator::BeginFrame'
+              and s.id in (select min(id) from slice where name='Dart_InvokeClosure'
+                           group by parent_id) order by s.ts""")
+        for name in ('LAYOUT', 'PAINT', 'SEMANTICS'):
+            yield name, self.slices(self.main, name)
 
     def _sf(self):
         sf = self.q("select upid from process where name like '%surfaceflinger' limit 1")

@@ -3,13 +3,28 @@ from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from reader_raster_report import BEAT_NS, Intervals, intervals, main
+from reader_raster_report import BEAT_NS, Intervals, gesture_rows, intervals, main, phase_summary
 
 
 class RasterTest(unittest.TestCase):
+    def test_gesture_extent_preserves_short_glide_and_long_tail(self):
+        t = SimpleNamespace(ms=lambda ts: ts)
+        events = [SimpleNamespace(ts=ts) for ts in [0, 2, 10, 12]]
+        self.assertEqual(list(gesture_rows(t, events, [1, 3, 10, 18, 3000])),
+                         [[1, 0, 2, 3, 2, 2e-6], [2, 10, 12, 3000, 3, 2982e-6]])
+        with self.assertRaises(ValueError):
+            list(gesture_rows(t, events, [1, 2, 10, 18]))
+
+    def test_phase_summary_excludes_outside_and_incomplete_work(self):
+        spans = [SimpleNamespace(ts=i, dur=d) for i, d in
+                 enumerate([10**9, -1, 8333334, 8333335, 40000000, 10**9])]
+        self.assertEqual(phase_summary(spans, 1, 4)[:6], [3, 2, 1, 8.333335, 40, 40])
+        self.assertEqual(phase_summary([], 1, 2)[3:6], ['', '', ''])
+
     def test_clips_nested_and_disjoint_slices(self):
         spans = Intervals([(28, 34), (1, 8), (4, 7), (6, 20), (34, 43)])
         self.assertEqual(list(spans.overlap(7, 36)), [(7, 20), (28, 36)])
