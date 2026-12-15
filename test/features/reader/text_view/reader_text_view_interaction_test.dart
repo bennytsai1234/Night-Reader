@@ -1,8 +1,10 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show OffsetLayer;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -24,6 +26,7 @@ import 'package:night_reader/features/reader/text_view/overlay/reader_text_selec
 import 'package:night_reader/features/reader/text_view/overlay/selection_service.dart';
 import 'package:night_reader/features/reader/text_view/overlay/tts_highlight_overlay.dart';
 import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
+import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/layout/reader_style_preferences.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
@@ -32,6 +35,10 @@ import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../../support/screenshot.dart' show loadScreenshotFonts;
+
+part 'reader_scroll_stress.dart';
 
 /// 正文排好到紙掀完：骨架長完後停著等正文（[LoadingVeilController
 /// .AppMotion.readerVeilRest]），超過才開始呼吸、收住時呼完這一口（從最深起步的
@@ -217,6 +224,7 @@ ReaderRuntime _makeRuntime({
 }
 
 void main() {
+  const stress = String.fromEnvironment('READER_STRESS');
   late ReaderRuntime runtime;
   late ReaderViewportController viewport;
   late List<TapUpDetails> taps;
@@ -233,8 +241,10 @@ void main() {
     VoidCallback? onSelectionBlocked,
     ValueListenable<List<ReaderHighlightMark>>? highlights,
   }) async {
-    tester.view.physicalSize = _viewport;
-    tester.view.devicePixelRatio = 1;
+    const scale = stress == 'pixels' ? 2.625 : 1.0;
+    const dark = stress == 'pixels' && bool.fromEnvironment('DARK');
+    tester.view.physicalSize = _viewport * scale;
+    tester.view.devicePixelRatio = scale;
     addTearDown(tester.view.reset);
     final owned = runtime = customRuntime ?? _makeRuntime();
     addTearDown(() => _disposeRuntime(owned));
@@ -247,8 +257,8 @@ void main() {
           runtime: runtime,
           child: ReaderTextView(
             runtime: runtime,
-            backgroundColor: Colors.white,
-            textColor: Colors.black,
+            backgroundColor: dark ? Colors.black : Colors.white,
+            textColor: dark ? Colors.white : Colors.black,
             style: _style,
             viewportController: viewport,
             ttsHighlight: ttsHighlight,
@@ -290,6 +300,27 @@ void main() {
     return tester
         .state<ScrollableState>(find.byType(Scrollable).first)
         .position;
+  }
+
+  /// 推進到骨架換場（預設時長）播完再多幾幀。
+  Future<void> settle(WidgetTester tester) async {
+    // 跳章時紙先淡入蓋滿。
+    final frames = (_revealTime + AppMotion.fade).inMilliseconds ~/ 16 + 12;
+    for (var frame = 0; frame < frames; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+  }
+
+  if (stress.isNotEmpty) {
+    _registerReaderStress(
+      stress,
+      pumpReader,
+      () => runtime,
+      () => viewport,
+      scrollPosition,
+      settle,
+    );
+    return;
   }
 
   group('開書骨架照上次那一頁畫', () {
@@ -525,15 +556,6 @@ void main() {
     await tester.pump();
     expect(taps, hasLength(1), reason: '停住之後的下一次點擊照常生效');
   });
-
-  /// 推進到骨架換場（預設時長）播完再多幾幀。
-  Future<void> settle(WidgetTester tester) async {
-    // 跳章時紙先淡入蓋滿。
-    final frames = (_revealTime + AppMotion.fade).inMilliseconds ~/ 16 + 12;
-    for (var frame = 0; frame < frames; frame++) {
-      await tester.pump(const Duration(milliseconds: 16));
-    }
-  }
 
   Future<double> plainPageDistance(WidgetTester tester) async {
     final position = scrollPosition(tester);

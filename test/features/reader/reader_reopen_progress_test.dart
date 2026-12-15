@@ -1,4 +1,8 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart' show debugPrintSynchronously;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -12,7 +16,12 @@ import '../../support/navigation_budget.dart';
 
 // 整個 App 一個檔案只開一次（setUpApp）。
 void main() {
-  testWidgets('開書、關掉、再開好幾次，進度停在同一個字，不會一點一點跑掉', (tester) async {
+  const stress = String.fromEnvironment('READER_STRESS');
+  const measureExit = stress == 'close' || stress == 'ctrl';
+  const name = measureExit
+      ? '甩動途中返回，重開後停在離開時看見的字（$stress）'
+      : '開書、關掉、再開好幾次，進度停在同一個字，不會一點一點跑掉';
+  testWidgets(name, (tester) async {
     setUpPhone(tester);
     tester.view.padding = const FakeViewPadding(top: 100);
     tester.view.viewPadding = const FakeViewPadding(top: 100);
@@ -54,6 +63,92 @@ void main() {
         () => getIt<BookDao>().getByUrl(kBookUrl),
       ))!;
       return (book.chapterIndex, book.charOffset);
+    }
+
+    if (measureExit) {
+      const paired = stress == 'ctrl';
+      await openReader(tester);
+      final errors = <int>[];
+      final view = find.byType(ReaderTextView);
+      final scroll = find
+          .descendant(of: view, matching: find.byType(Scrollable))
+          .first;
+      final obs = <String, int>{};
+      // 固定組連續關書重開，對照組在不同章節各做兩次相同手勢，只改離開前是否先停住。
+      for (var round = 0; round < (paired ? 24 : 100); round++) {
+        final pair = round ~/ 2;
+        final stop = paired && round.isOdd;
+        final r = math.Random(64510 + (paired ? pair : round));
+        final runtime = tester.widget<ReaderTextView>(view).runtime;
+        if (paired) {
+          final dest = ReaderLocation(chapterIndex: 5 + pair, charOffset: 790);
+          final jump = runtime.jumpToLocation(dest);
+          await rest(tester);
+          await waitForText(tester);
+          await rest(tester);
+          expect(await jump, isTrue);
+          expect(visible().chapterIndex, dest.chapterIndex);
+        }
+        final f = find
+            .descendant(of: view, matching: find.byType(CustomScrollView))
+            .first;
+        final speed = 3500 + r.nextDouble() * 4000;
+        await tester.fling(f, const Offset(0, -370), speed);
+        await tester.pump(Duration(milliseconds: 45 + r.nextInt(120)));
+        await tester.fling(
+          f,
+          const Offset(0, 270),
+          2200 + r.nextDouble() * 2800,
+        );
+        await tester.pump(Duration(milliseconds: 12 + r.nextInt(100)));
+        final p = tester.state<ScrollableState>(scroll).position;
+        if (stop) {
+          p.jumpTo(p.pixels);
+          await tester.pump();
+        }
+        final wasMoving = p.isScrollingNotifier.value;
+        final before = p.pixels;
+        final loc = visible();
+        final trail = <String>[];
+        final back = tester.binding.handlePopRoute();
+        if (paired) {
+          for (int k = 0; k < 68; k++) {
+            await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+            await tester.pump(const Duration(microseconds: 8333));
+            if (runtime.disposed) break;
+            if (k % 4 == 0) {
+              final x = runtime.state.visibleLocation;
+              trail.add(
+                '$k/${p.pixels.toStringAsFixed(1)}/${x.chapterIndex}.${x.charOffset}',
+              );
+            }
+          }
+        }
+        await back;
+        await rest(tester);
+        final db = await saved();
+        await openReader(tester);
+        await rest(tester);
+        final reopened = visible();
+        final ok =
+            db == (loc.chapterIndex, loc.charOffset) &&
+            db == (reopened.chapterIndex, reopened.charOffset) &&
+            (loc.visualOffsetPx - reopened.visualOffsetPx).abs() <= 0.5;
+        if (!ok) errors.add(round);
+        final key = 'stop=$stop ok=$ok';
+        obs[key] = (obs[key] ?? 0) + 1;
+        debugPrintSynchronously(
+          'OBS F $round $ok $key moving=$wasMoving before=$before '
+          'visible=${loc.chapterIndex}/${loc.charOffset}/${loc.visualOffsetPx} saved=$db '
+          'reopened=${reopened.chapterIndex}/${reopened.charOffset}/${reopened.visualOffsetPx} trail=$trail',
+        );
+      }
+      await tester.binding.handlePopRoute();
+      await rest(tester);
+      await tearDownApp(tester);
+      debugPrintSynchronously('EXIT SUMMARY $obs');
+      expect(errors, isEmpty, reason: '按下返回時看見的章、字和高度要與重開時相同');
+      return;
     }
 
     // 從畫面量位置記的是錨線上那一行的行首；存的位置在行中間時，沒捲動
