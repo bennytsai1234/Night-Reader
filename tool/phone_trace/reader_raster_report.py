@@ -112,7 +112,22 @@ def gesture_rows(trace, events, seen):
                len(points), max(b-a for a, b in zip(points, points[1:]))/1e6]
 
 
-def analyse(trace, name, draws_out, edges_out, gestures_out, phases_out):
+def queue_summary(draws, snapshots, full, start, end):
+    """從第一張到最後一張，按相鄰兩次整幀繪製起點統計其間啟動的製圖。"""
+    frames = [row.ts for row in draws if start <= row.ts < end]
+    work = [(a, b) for a, b in snapshots.spans if start <= a < end]
+    starts = [a for a, _ in work]
+    boundaries = [bisect_left(starts, ts) for ts in frames]
+    peak = repeated = longest = 0
+    for left, right in zip(boundaries, boundaries[1:]):
+        peak = max(peak, right - left)
+        repeated += right - left > 1
+        longest = max(longest, sum(b-a for a, b in work[left:right]))
+    return [len(frames), len(work), peak, repeated, longest/1e6,
+            sum(start <= item.ts < end for item in full)]
+
+
+def analyse(trace, name, draws_out, edges_out, gestures_out, phases_out, queue_out):
     events = trace.q(f"""select s.ts,s.name from slice s join thread_track t
       on t.id=s.track_id where t.utid={trace.main} and s.depth=0 and
       (s.name like 'dispatchInputEvent MotionEvent ACTION_DOWN%' or
@@ -186,6 +201,9 @@ def analyse(trace, name, draws_out, edges_out, gestures_out, phases_out):
         raise ValueError('缺少繪製或排程資料')
     distribution = duration_summary(gaps)
     phases_out.writerow([name, '畫面間隔', *distribution])
+    first = seen[bisect_left(seen, starts[0])]
+    full = trace.slices(trace.main, 'PipelineFull')
+    queue_out.writerow([name, hz, *queue_summary(draws, snapshot_spans, full, first, seen[-1])])
     return [name, hz, *distribution[:2], multiple, n, slow, glyph_heavy, over], gaps
 
 
@@ -200,9 +218,12 @@ def main(argv=None):
          (args.out/'edges.tsv').open('x', encoding='utf-8', newline='') as e, \
          (args.out/'gestures.tsv').open('x', encoding='utf-8', newline='') as g, \
          (args.out/'phases.tsv').open('x', encoding='utf-8', newline='') as pfile, \
+         (args.out/'queue.tsv').open('x', encoding='utf-8', newline='') as q, \
          (args.out/'summary.tsv').open('x', encoding='utf-8', newline='') as s:
-        draws, edges, gestures, phases, summary = [
-            csv.writer(f, delimiter='\t', lineterminator='\n') for f in (d, e, g, pfile, s)]
+        draws, edges, gestures, phases, queue, summary = [
+            csv.writer(f, delimiter='\t', lineterminator='\n') for f in (d, e, g, pfile, q, s)]
+        queue.writerow(('scene hz draws snapshots max_between_draws pairs_with_two_or_more '
+                        'max_sum_ms full_pipeline').split())
         gestures.writerow('scene gesture down_ms up_ms last_display_ms presentations max_gap_ms'.split())
         phases.writerow('scene phase n over_one over_four mid_ms p95_ms max_ms sum_ms'.split())
         draws.writerow('scene gesture start_ms draw_ms atlas_ms bulk_ms append_ms render_ms swap_ms cpu_outside_atlas_ms cpu_outside_atlas_swap_ms'.split())
@@ -222,7 +243,7 @@ def main(argv=None):
                 trace = None
                 try:
                     trace = Trace(str(p))
-                    row, times = analyse(trace, p.stem, draws, edges, gestures, phases)
+                    row, times = analyse(trace, p.stem, draws, edges, gestures, phases, queue)
                     summary.writerow(row)
                     _, hz, gaps, late, multi, *_ = row
                     print(f'{p.stem} {hz:.3f} Hz，{gaps} 個間隔有 {late} 個超過一拍，'

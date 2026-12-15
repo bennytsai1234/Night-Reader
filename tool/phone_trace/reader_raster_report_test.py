@@ -8,11 +8,18 @@ import unittest
 from unittest.mock import patch
 
 from reader_raster_report import (
-    BEAT_NS, Intervals, during, gesture_rows, intervals, main, phase_summary, snapshots,
+    BEAT_NS, Intervals, during, gesture_rows, intervals, main, phase_summary, queue_summary, snapshots,
 )
 
 
 class RasterTest(unittest.TestCase):
+    def test_counts_work_started_between_consecutive_draws(self):
+        frames = [SimpleNamespace(ts=ts) for ts in [1, 10, 30, 48, 60]]
+        work = Intervals([(2, 4), (8, 9), (12, 14), (16, 25), (30, 35), (58, 59), (60, 66)])
+        full = [SimpleNamespace(ts=ts) for ts in [4, 8, 10, 35, 60]]
+        self.assertEqual(queue_summary(frames, work, full, 8, 60), [3, 5, 2, 1, 11e-6, 3])
+        self.assertEqual(queue_summary(frames, Intervals([]), [], 8, 60), [3, 0, 0, 0, 0, 0])
+
     def test_sync_and_async_snapshot_work_is_counted_once(self):
         rows = {
             'SnapshotDisplayList (impeller)': [(10, 20)],
