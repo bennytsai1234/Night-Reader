@@ -14,7 +14,7 @@ import 'reader_menu_style.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 
-/// 閱讀器上方選單：浮在狀態列下方的玻璃列——兩側圓形玻璃按鈕、中間書名膠囊，
+/// 閱讀器上方選單：浮在頁首或狀態列下方的玻璃列——兩側圓形玻璃按鈕、中間書名膠囊，
 /// 開啟「標題附加資訊」時下方再浮一張章節資訊卡。
 class ReaderTopMenu extends StatelessWidget {
   const ReaderTopMenu({
@@ -28,10 +28,14 @@ class ReaderTopMenu extends StatelessWidget {
     required this.onMore,
     this.onOpenOrigin,
     this.horizontalInset = AppGrouped.margin,
+    this.topInset,
   });
 
   /// 左右離畫面邊的距離；正文欄照每行字數收窄時對齊正文的左右邊。
   final double horizontalInset;
+
+  /// 螢幕頂端到按鈕上緣的距離，未指定時沿用系統狀態列下方的間距。
+  final double? topInset;
 
   /// 選單開著；只有滑動那一層聽它（見 [ReaderMenuEntrance]）。
   final ValueListenable<bool> controlsVisible;
@@ -50,7 +54,6 @@ class ReaderTopMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final menuStyle = ReaderMenuStyle.of(context);
-    final topInset = MediaQuery.paddingOf(context).top;
     return ReaderMenuEntrance(
       visible: controlsVisible,
       edge: AxisDirection.up,
@@ -60,7 +63,7 @@ class ReaderTopMenu extends StatelessWidget {
         child: Padding(
           padding: EdgeInsets.fromLTRB(
             horizontalInset,
-            topInset + AppSpacing.xs,
+            topInset ?? MediaQuery.paddingOf(context).top + AppSpacing.xs,
             horizontalInset,
             0,
           ),

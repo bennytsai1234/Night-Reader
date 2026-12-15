@@ -49,6 +49,8 @@ void main() {
     SleepTimer? sleepTimer,
     double paddingHorizontal = 12,
     double menuInset = AppGrouped.margin,
+    double? topCutoutExtent = 40,
+    bool hideStatusBar = true,
     VoidCallback? onDrawerClosed,
     VoidCallback? onMenuHidden,
     ReaderInfoTarget? loadingTarget,
@@ -137,8 +139,8 @@ void main() {
             titles: titleChanges,
           ),
           menuStatus: status,
-          hideStatusBar: true,
-          topCutoutExtent: 40,
+          hideStatusBar: hideStatusBar,
+          topCutoutExtent: topCutoutExtent,
           headerInfo: headerInfo,
           footerInfo: const ReaderInfoSlots(
             left: ReaderInfoItem.bookName,
@@ -542,6 +544,65 @@ void main() {
 
     expect(dismissControls, 1);
     expect(showControls, 0);
+  });
+
+  const timeAndBattery = ReaderInfoSlots(
+    left: ReaderInfoItem.time,
+    right: ReaderInfoItem.battery,
+  );
+  for (final (size, ratio, systemTop, cutout) in const [
+    (Size(1260, 2800), 3.85, 154.0, 104.0),
+    (Size(1170, 2532), 3.0, 150.0, 135.0),
+    (Size(1080, 2340), 2.625, 63.0, 0.0),
+    (Size(828, 1792), 2.0, 88.0, null),
+  ]) {
+    testWidgets('隱藏狀態列時選單與頁首重疊一個實體像素（密度 $ratio、挖孔高 $cutout）', (tester) async {
+      tester.view.devicePixelRatio = ratio;
+      tester.view.physicalSize = size;
+      tester.view.padding = FakeViewPadding(top: systemTop);
+      addTearDown(tester.view.reset);
+
+      await pumpShell(
+        tester,
+        controlsVisible: true,
+        topCutoutExtent: cutout == null ? null : cutout / ratio,
+        headerInfo: timeAndBattery,
+      );
+      await tester.pumpAndSettle();
+
+      // 正文上邊距為零，正文頂就是實際頁首底。
+      final headerBottom = tester.getTopLeft(find.byKey(contentKey)).dy;
+      final title = find.ancestor(
+        of: find.text('殼層測試書'),
+        matching: find.byType(GlassSurface),
+      );
+      for (final item in [find.byTooltip('返回'), title, find.byTooltip('更多')]) {
+        final top = tester.getTopLeft(item).dy;
+        expect((headerBottom - top) * ratio, closeTo(1, 0.001));
+      }
+    });
+  }
+
+  testWidgets('顯示系統狀態列或關閉頁首資訊時，選單保留系統頂端間距', (tester) async {
+    tester.view.devicePixelRatio = 2;
+    tester.view.padding = const FakeViewPadding(top: 80);
+    addTearDown(tester.view.reset);
+    for (final hideStatusBar in [false, true]) {
+      await pumpShell(
+        tester,
+        controlsVisible: true,
+        hideStatusBar: hideStatusBar,
+        topCutoutExtent: 28,
+        headerInfo: hideStatusBar
+            ? const ReaderInfoSlots(
+                left: ReaderInfoItem.none,
+                right: ReaderInfoItem.none,
+              )
+            : timeAndBattery,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(find.byTooltip('返回')).dy, 40 + AppSpacing.xs);
+    }
   });
 
   testWidgets('the brightness bar fills the gap between the menus, centred', (
