@@ -1,5 +1,7 @@
-import 'package:flutter/widgets.dart';
+import 'dart:ui' as ui;
+
 import 'package:flutter/rendering.dart' show PipelineOwner;
+import 'package:flutter/widgets.dart';
 
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/illustration/illustration_images.dart';
@@ -23,9 +25,7 @@ final class CachedBlockWidget extends LeafRenderObjectWidget {
   final MeasurementStore measurementStore;
   final ParagraphCache paragraphCache;
 
-  /// 期望的文字色。烘色一致時 paint 直繪（零離屏）；主題切換的過渡幀
-  /// 以 colorFilter tint 舊 Paragraph，待 pump 以新色重建後收斂。
-  /// 色不影響幾何——metrics 與 epoch 皆不失效。
+  /// 主題切換時先替舊段落換色，等新色段落到達。換色不影響排版。
   final Color textColor;
 
   @override
@@ -37,6 +37,7 @@ final class CachedBlockWidget extends LeafRenderObjectWidget {
       measurementStore: measurementStore,
       paragraphCache: paragraphCache,
       textColor: textColor,
+      devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
     );
   }
 
@@ -51,7 +52,8 @@ final class CachedBlockWidget extends LeafRenderObjectWidget {
       ..namespace = namespace
       ..measurementStore = measurementStore
       ..paragraphCache = paragraphCache
-      ..textColor = textColor;
+      ..textColor = textColor
+      ..devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
   }
 }
 
@@ -63,6 +65,7 @@ final class RenderCachedBlock extends RenderBox {
     required this._measurementStore,
     required this._paragraphCache,
     required this._textColor,
+    required this._devicePixelRatio,
   });
 
   BlockKey _blockKey;
@@ -71,6 +74,13 @@ final class RenderCachedBlock extends RenderBox {
   MeasurementStore _measurementStore;
   ParagraphCache _paragraphCache;
   Color _textColor;
+  double _devicePixelRatio;
+
+  set devicePixelRatio(double value) {
+    if (_devicePixelRatio == value) return;
+    _devicePixelRatio = value;
+    markNeedsPaint();
+  }
 
   set blockKey(BlockKey value) {
     if (_blockKey == value) return;
@@ -168,7 +178,7 @@ final class RenderCachedBlock extends RenderBox {
   @override
   void paint(PaintingContext context, Offset offset) {
     final entry = _paragraph?.entry;
-    if (entry == null) return;
+    if (entry == null || size.isEmpty) return;
     final canvas = context.canvas;
     final illustration = entry.illustration;
     if (illustration != null) {
@@ -176,31 +186,58 @@ final class RenderCachedBlock extends RenderBox {
       return;
     }
 
-    // 同一個連續排版 group 的多個 block 共用一個 ui.Paragraph；本 block
-    // 只是那個 Paragraph 裡 [entry.localTop, entry.localTop + size.height)
-    // 這一段的視窗，往上平移 localTop 再貼齊 clip 邊界即可，group 內其他
-    // block 的內容自然落在 clip 之外不會被畫出。
-    final paragraphOffset = offset - Offset(0, entry.localTop);
-
-    // Paragraph 的實際像素永遠限制在 DocumentIndex 配給這個 block 的
-    // extent 內。即使快取重建期間幾何短暫失配，也不能把文字畫進下一塊。
-    canvas.save();
-    canvas.clipRect(offset & size);
     if (entry.bakedColor == _textColor) {
-      // 熱路徑：色已烘進 Paragraph，直繪零離屏。
-      canvas.drawParagraph(entry.paragraph, paragraphOffset);
-      canvas.restore();
+      _paintText(canvas, offset, entry);
       return;
     }
-    // 換色過渡幀：pump 尚未以新色重建本 block，暫以 tint 維持視覺正確。
-    // saveLayer 極昂貴，僅允許出現在這條收斂中的路徑。
+    // 換色中的舊段落只暫時顯示，沿用原段落套色。
+    canvas.save();
+    canvas.clipRect(offset & size);
     canvas.saveLayer(
       offset & size,
       Paint()..colorFilter = ColorFilter.mode(_textColor, BlendMode.srcIn),
     );
-    canvas.drawParagraph(entry.paragraph, paragraphOffset);
+    canvas.drawParagraph(entry.paragraph, offset - Offset(0, entry.localTop));
     canvas.restore();
     canvas.restore();
+  }
+
+  static final _pixelPaint = Paint()
+    ..filterQuality = FilterQuality.none
+    ..isAntiAlias = false;
+
+  // 捲動整頁只移動整數個實體像素。保留區塊原點的小數部分，讓字形
+  // 落在直接畫到螢幕時的同一位置，合成時再一比一貼回原點。
+  void _paintText(Canvas canvas, Offset offset, ParagraphEntry entry) {
+    final ratio = _devicePixelRatio;
+    final origin = localToGlobal(Offset.zero) * ratio;
+    final phase = Offset(origin.dx % 1, origin.dy % 1);
+    final recorder = ui.PictureRecorder();
+    Canvas(recorder)
+      ..translate(phase.dx, phase.dy)
+      ..scale(ratio)
+      ..clipRect(Offset.zero & size)
+      ..drawParagraph(entry.paragraph, Offset(0, -entry.localTop));
+    final picture = recorder.endRecording();
+    try {
+      final image = picture.toImageSync(
+        (size.width * ratio + phase.dx).ceil(),
+        (size.height * ratio + phase.dy).ceil(),
+      );
+      // 既有的獨立繪製層持有影像，段落更新或離開時隨層一併釋放。
+      try {
+        canvas
+          ..save()
+          ..translate(offset.dx, offset.dy)
+          ..scale(1 / ratio)
+          ..drawImage(image, -phase, _pixelPaint)
+          ..restore();
+      } finally {
+        image.dispose();
+      }
+    } finally {
+      picture.dispose();
+    }
   }
 
   /// 插圖塊畫圖，照原色（ADR 0050）。圖在交給排版前已解碼好；被擠出
