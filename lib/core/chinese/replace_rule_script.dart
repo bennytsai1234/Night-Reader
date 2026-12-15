@@ -15,7 +15,13 @@ extension ReplaceRuleScript on ReplaceRule {
     String text,
     Iterable<int> convertTypes, {
     String Function(String code, String matched)? runJs,
-  }) => applyVariants(text, matchVariants(convertTypes), runJs: runJs);
+    void Function(int start, int end, int length)? onEdit,
+  }) => applyVariants(
+    text,
+    matchVariants(convertTypes),
+    runJs: runJs,
+    onEdit: onEdit,
+  );
 
   /// 套這條規則時要比的寫法，重疊時排前面的優先：字面這一條；再來是規則的
   /// 字轉成 [convertTypes]（`ChineseTextConverter` 的轉換方式，0 不轉）各自
@@ -62,12 +68,16 @@ extension ReplaceRuleScript on ReplaceRule {
 /// [ReplaceRule.apply]。長度是零的對法（`^`、`(?=…)`）和同一處的另一種
 /// 對法算重疊。正則寫錯的那一種寫法不比；「替換為」的 `@js:` 出錯時這條
 /// 不套，[text] 照舊（同 [ReplaceRule.apply]）。
+/// [onEdit] 供試跑框追溯原行。只在整條套用成功後交回各處替換的範圍和新長度。
 String applyVariants(
   String text,
   List<ReplaceRule> variants, {
   String Function(String code, String matched)? runJs,
+  void Function(int start, int end, int length)? onEdit,
 }) {
-  if (variants.length == 1) return variants.single.apply(text, runJs: runJs);
+  if (variants.length == 1 && onEdit == null) {
+    return variants.single.apply(text, runJs: runJs);
+  }
   final rule = variants.first;
   if (rule.pattern.isEmpty) return text;
   final js = rule.isRegex && rule.replacement.startsWith('@js:');
@@ -89,22 +99,28 @@ String applyVariants(
   }
   if (accepted.isEmpty) return text;
   final out = StringBuffer();
+  final lengths = onEdit == null ? null : <int>[];
   var cursor = 0;
   try {
     for (final match in accepted) {
+      final value = js
+          ? runJs!(rule.replacement.substring(4), match.matched)
+          : match.replacement;
+      lengths?.add(value.length);
       out
         ..write(text.substring(cursor, match.start))
-        ..write(
-          js
-              ? runJs!(rule.replacement.substring(4), match.matched)
-              : match.replacement,
-        );
+        ..write(value);
       cursor = match.end;
     }
   } on Object {
     return text;
   }
   out.write(text.substring(cursor));
+  if (onEdit != null) {
+    for (final (i, match) in accepted.indexed) {
+      onEdit(match.start, match.end, lengths![i]);
+    }
+  }
   return out.toString();
 }
 

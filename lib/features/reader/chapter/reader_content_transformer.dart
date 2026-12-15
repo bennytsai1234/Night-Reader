@@ -22,6 +22,7 @@ import 'package:night_reader/features/replace_rule/replace_rule_deadline.dart';
 import 'content_re_segmenter.dart';
 import 'page_leftovers.dart';
 import 'reader_content.dart';
+import 'rule_text_positions.dart';
 import 'semantic_paragraph_formatter.dart';
 
 /// 在內容轉換階段執行文字排版正規化。
@@ -663,6 +664,7 @@ bool _isCjkRune(int? rune) {
 /// [ReaderContentTransformer.ruleStageParagraphs]）。
 ///
 /// - [text]：接在既有規則之後的新規則看到的整章字，原樣（插圖記號、換行都在）。
+/// - [sample]：即時測試指定畫面段落時，傳回套第一條規則前的原行。
 /// - [paragraphs]：每一段拿掉插圖記號後的字，和 `ReaderContent.paragraphs`
 ///   一一對應，拿來和畫面上的字逐字對齊。
 /// - [spans]：每一段在 [text] 裡的範圍，與 [paragraphs] 裡每個字在 [text]
@@ -670,6 +672,7 @@ bool _isCjkRune(int? rune) {
 /// - [markers]：插圖記號在 [text] 裡的位置，由小到大。
 typedef RuleStageText = ({
   String text,
+  String? sample,
   List<String> paragraphs,
   List<RuleStageSpan> spans,
   List<int> markers,
@@ -828,11 +831,13 @@ class ReaderContentTransformer {
     required List<ReplaceRule> enabledRules,
     required int chineseConvertType,
     bool includeSelectionAlignment = true,
+    int? sampleParagraph,
     void Function(ReplaceRule rule)? onRuleTimedOut,
   }) async {
     final result = await ReaderContentTransformWorker.instance.process({
       'stage': 'rules',
       'includeSelectionAlignment': includeSelectionAlignment,
+      'sampleParagraph': ?sampleParagraph,
       'bookName': book.name,
       'bookOrigin': book.origin,
       'chapterTitle': chapter.title,
@@ -843,21 +848,6 @@ class ReaderContentTransformer {
       'chineseConvertType': chineseConvertType,
     }, onRuleTimedOut: onRuleTimedOut);
     return result['stage']! as RuleStageText;
-  }
-
-  /// 一章原文的段落（[ReaderContent.sourceParagraphsOf]），照
-  /// [chineseConvertType] 轉過繁簡：替換規則測試框的預設文字，是規則看到
-  /// 的寫法。在處理正文的 worker 裡做。
-  static Future<List<String>> sourceParagraphs({
-    required String rawContent,
-    required int chineseConvertType,
-  }) async {
-    final result = await ReaderContentTransformWorker.instance.process({
-      'stage': 'source',
-      'rawContent': rawContent,
-      'chineseConvertType': chineseConvertType,
-    });
-    return result['paragraphs']! as List<String>;
   }
 
   static RuleStageText _ruleStageParagraphsInBackground(
@@ -880,6 +870,8 @@ class ReaderContentTransformer {
         (unit) => IllustrationMarkers.placeholderIndex(unit, count) == null,
       ),
     );
+    final sampleIndex = args['sampleParagraph'] as int?;
+    final trace = sampleIndex == null ? null : RuleInputTrace();
     final text = _applyRules(
       bookName: bookName,
       bookOrigin: bookOrigin,
@@ -888,27 +880,16 @@ class ReaderContentTransformer {
       rules: rules,
       titleRules: _titleRulesOf(rules, bookName, bookOrigin),
       useReplaceRules: useReplaceRules,
-      reSegmentEnabled: args['reSegmentEnabled'] as bool? ?? true,
+      trace: trace,
       convertType: args['chineseConvertType'] as int? ?? 0,
       onRule: onRule,
     );
     if (args['includeSelectionAlignment'] == false) {
-      return (text: text, paragraphs: [], spans: [], markers: []);
+      return (text: text, sample: null, paragraphs: [], spans: [], markers: []);
     }
-    // 換行統一成 \n 之後的每個位置在 [text] 裡的位置（\r\n 算一個換行）。
-    final normalizedAt = <int>[];
-    for (var i = 0; i < text.length; i += 1) {
-      normalizedAt.add(i);
-      if (text.codeUnitAt(i) == 0x0D &&
-          i + 1 < text.length &&
-          text.codeUnitAt(i + 1) == 0x0A) {
-        i += 1;
-      }
-    }
-    normalizedAt.add(text.length);
-    final repaired = SemanticParagraphFormatter.repairWithSources(
-      text.replaceAll('\r\n', '\n').replaceAll('\r', '\n'),
-    );
+    final segmented = _segment(text, args['reSegmentEnabled'] as bool? ?? true);
+    final positions = RuleTextPositions(text, segmented);
+    final repaired = SemanticParagraphFormatter.repairWithSources(segmented);
     // 排版整理逐行處理、不增減行；整理後是空白或只有插圖的行不成段
     // （[ReaderContent.fromRaw]）。段落修復把各行分組，組與組用一個換行接
     // 回去就是換行統一後的整章字；被接起來的段保留原本的換行。
@@ -928,19 +909,25 @@ class ReaderContentTransformer {
         final unit = source.codeUnitAt(k);
         if (IllustrationMarkers.placeholderIndex(unit, count) != null) continue;
         kept.writeCharCode(unit);
-        charStarts.add(normalizedAt[start + k]);
-        charEnds.add(normalizedAt[start + k + 1]);
+        charStarts.add(positions.starts[start + k]);
+        charEnds.add(positions.ends[start + k]);
       }
       paragraphs.add(kept.toString());
       spans.add((
-        start: normalizedAt[start],
-        end: normalizedAt[start + source.length],
+        start: positions.starts[start],
+        end: positions.ends[start + source.length - 1],
         charStarts: charStarts,
         charEnds: charEnds,
       ));
     }
+    String? sample;
+    if (sampleIndex != null && sampleIndex >= 0 && sampleIndex < spans.length) {
+      final span = spans[sampleIndex];
+      sample = withoutPlaceholders(trace!.lines(span.start, span.end));
+    }
     return (
       text: text,
+      sample: sample,
       paragraphs: paragraphs,
       spans: spans,
       markers: [
@@ -971,6 +958,7 @@ class ReaderContentTransformer {
     Iterable<ReplaceRule> rules,
     List<int> convertTypes, {
     _RuleProgress? onRule,
+    RuleInputTrace? trace,
     bool Function(String next)? keep,
   }) {
     var result = text;
@@ -978,10 +966,12 @@ class ReaderContentTransformer {
     for (final rule in rules) {
       started = true;
       onRule?.call(rule._sourceIndex);
+      trace?.beginRule();
       final next = rule.applyMatchingVariants(
         result,
         convertTypes,
         runJs: runReplacementJs,
+        onEdit: trace?.record,
       );
       if (keep == null || keep(next)) result = next;
     }
@@ -1015,21 +1005,19 @@ class ReaderContentTransformer {
     required int convertType,
     _RuleProgress? onRule,
   }) {
+    final text = _applyRules(
+      bookName: bookName,
+      bookOrigin: bookOrigin,
+      chapterTitle: chapterTitle,
+      rawContent: rawContent,
+      rules: rules,
+      titleRules: titleRules,
+      useReplaceRules: useReplaceRules,
+      convertType: convertType,
+      onRule: onRule,
+    );
     final content = normalizeTypography(
-      SemanticParagraphFormatter.repair(
-        _applyRules(
-          bookName: bookName,
-          bookOrigin: bookOrigin,
-          chapterTitle: chapterTitle,
-          rawContent: rawContent,
-          rules: rules,
-          titleRules: titleRules,
-          useReplaceRules: useReplaceRules,
-          reSegmentEnabled: reSegmentEnabled,
-          convertType: convertType,
-          onRule: onRule,
-        ),
-      ),
+      SemanticParagraphFormatter.repair(_segment(text, reSegmentEnabled)),
     );
 
     final paragraphs = <String>[];
@@ -1044,8 +1032,11 @@ class ReaderContentTransformer {
     return paragraphs.join('\n');
   }
 
-  /// 去掉開頭重複的章名與分頁留下的頁碼（[removePageLeftovers]）、重新分段、
-  /// 繁簡轉換（[convertType]），再每行 trim 並套用替換規則；排版整理之前。
+  static String _segment(String text, bool enabled) => enabled
+      ? ContentReSegmenter.reSegment(text)
+      : text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+
+  /// 去掉重複章名和分頁殘留，轉繁簡、套規則，保留供下一條規則使用的換行。
   /// 先轉再套規則同 Legado（`ContentProcessor.getContent`），規則的字面與
   /// 顯示的寫法都比，每一處只換一次（[ReplaceRuleScript.applyMatchingVariants]，
   /// ADR 0084）。
@@ -1057,7 +1048,7 @@ class ReaderContentTransformer {
     required List<ReplaceRule> rules,
     required List<ReplaceRule> titleRules,
     required bool useReplaceRules,
-    required bool reSegmentEnabled,
+    RuleInputTrace? trace,
     required int convertType,
     _RuleProgress? onRule,
   }) {
@@ -1116,13 +1107,6 @@ class ReaderContentTransformer {
       chapterTitle: chapterTitle,
     );
 
-    if (reSegmentEnabled) {
-      content = ContentReSegmenter.reSegment(
-        content,
-        chapterTitle: chapterTitle,
-      );
-    }
-
     content = const ChineseTextConverter().convert(
       content,
       convertType: convertType,
@@ -1135,15 +1119,20 @@ class ReaderContentTransformer {
         if (i > 0) buffer.write('\n');
         buffer.write(lines[i].trim());
       }
+      content = buffer.toString();
+      trace?.input = content;
       content = _applyEach(
-        buffer.toString(),
+        content,
         rules.where(
           (rule) =>
               rule.appliesToContent(bookName: bookName, bookOrigin: bookOrigin),
         ),
         [convertType],
         onRule: onRule,
+        trace: trace,
       );
+    } else {
+      trace?.input = content;
     }
 
     return content;
@@ -1483,22 +1472,6 @@ class ReaderContentTransformWorker {
                           args,
                           onRule: onRule,
                         ),
-                  },
-                });
-                return;
-              case 'source':
-                const converter = ChineseTextConverter();
-                final convertType = args['chineseConvertType'] as int? ?? 0;
-                replyPort.send(<String, Object?>{
-                  'id': id,
-                  'ok': true,
-                  'result': <String, Object?>{
-                    'paragraphs': [
-                      for (final paragraph in ReaderContent.sourceParagraphsOf(
-                        args['rawContent'] as String? ?? '',
-                      ))
-                        converter.convert(paragraph, convertType: convertType),
-                    ],
                   },
                 });
                 return;

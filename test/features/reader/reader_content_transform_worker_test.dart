@@ -42,6 +42,44 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final worker = ReaderContentTransformWorker.instance;
 
+  test('先套整行規則，廣告不會黏到下一句造成漏刪或誤刪', () async {
+    const raw = '第一章\n雨聲落在巷口。\n【閒話區】留言領取積分\n門外亮起了燈。';
+    for (final pattern in [
+      r'(?m)^【閒話區】[^\n]*(?:\n|$)',
+      r'(?m)^【閒話區】留言領取積分(?:\n|$)',
+    ]) {
+      final args = _args(
+        rawContent: raw,
+        rules: [ReplaceRule(pattern: pattern).toJson()],
+      );
+      for (final reSegment in [true, false]) {
+        final result = await worker.process({
+          ...args,
+          'reSegmentEnabled': reSegment,
+        });
+        expect((result['document']! as ReaderContent).paragraphs, [
+          '雨聲落在巷口。',
+          '門外亮起了燈。',
+        ], reason: pattern);
+      }
+      final off = await worker.process({...args, 'useReplaceRules': false});
+      expect(off['content'], contains('留言領取積分門外亮起了燈。'));
+    }
+  });
+
+  test('重排會接起刪掉獨立廣告後的斷句，不會再刪剛換成章名的首行', () async {
+    final result = await worker.process(
+      _args(
+        rawContent: '開頭\n他走進\n廣告。\n房間。',
+        rules: [
+          ReplaceRule(pattern: '開頭', replacement: '第一章').toJson(),
+          ReplaceRule(pattern: '廣告。').toJson(),
+        ],
+      ),
+    );
+    expect(result['content'], '　　第一章他走進房間。');
+  });
+
   test('the worker also splits paragraphs and hashes the chapter', () async {
     final result = await worker.process({..._args(), 'chapterIndex': 7});
 
@@ -338,11 +376,16 @@ void main() {
       );
       expect(sources.paragraphs, ['她的頭髮很長。']);
       expect(
-        await ReaderContentTransformer.sourceParagraphs(
+        (await ReaderContentTransformer.ruleStageParagraphs(
+          book: Book(bookUrl: 'b', name: '測試書', origin: 'local')
+            ..readConfig = ReadConfig(useReplaceRule: true),
+          chapter: BookChapter(url: 'c', title: '第一章'),
           rawContent: '她的头发很长。\n广告词结束。',
+          enabledRules: [ReplaceRule(pattern: '廣告詞', replacement: '介紹')],
           chineseConvertType: s2t,
-        ),
-        ['她的頭髮很長。', '廣告詞結束。'],
+          sampleParagraph: 1,
+        )).sample,
+        '廣告詞結束。',
       );
     });
 

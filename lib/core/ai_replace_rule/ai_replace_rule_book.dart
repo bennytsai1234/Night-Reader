@@ -15,11 +15,20 @@ typedef AiReplaceRuleBookExamples = ({
   int hitCount,
   List<AiReplaceRuleChapter> examples,
 });
-typedef AiReplaceRuleRemovedText = ({String text, int count, int firstChapter});
+typedef AiReplaceRuleRemovedText = ({
+  String text,
+  int count,
+  int firstChapter,
+  int offset,
+  String before,
+  String after,
+});
 typedef AiReplaceRuleCurrentTrial = ({int count, int removed, int length});
 typedef AiReplaceRuleLoadProgress = ({int checked, int available});
 
 class AiReplaceRuleBookReview {
+  static const proseWarning = '可能誤刪正文';
+
   const AiReplaceRuleBookReview({
     required this.available,
     required this.checked,
@@ -42,7 +51,7 @@ class AiReplaceRuleBookReview {
   final List<String> feedback;
   final List<String> warnings;
   final List<String> notes;
-  final List<AiReplaceRuleChapter> possibleProse;
+  final List<AiReplaceRuleRemovedText> possibleProse;
 }
 
 const _maxExamples = 10;
@@ -244,12 +253,7 @@ void _bookMain((SendPort, AiReplaceRuleChapter) input) {
             worker = _BookTrialWorker(chapters);
           }
           reply.send(
-            await _reviewBook(
-              chapters.length,
-              current.number,
-              worker!,
-              request,
-            ),
+            await _reviewBook(chapters, current.number, worker!, request),
           );
         } catch (_) {
           reply.send(null);
@@ -320,7 +324,15 @@ AiReplaceRuleBookExamples _findExamples(
   );
 }
 
-typedef _Removed = ({String text, int count, int score, String sample});
+typedef _Removed = ({
+  String text,
+  int count,
+  int score,
+  String sample,
+  int start,
+  int end,
+});
+typedef _FirstRemoval = ({int firstChapter, int count, _Removed first});
 typedef _ChapterReview = ({
   int number,
   int count,
@@ -333,14 +345,14 @@ typedef _ChapterReview = ({
 typedef _ReviewInput = (List<ReplaceRule>, String, Set<String>);
 
 Future<AiReplaceRuleBookReview> _reviewBook(
-  int available,
+  List<AiReplaceRuleChapter> chapters,
   int currentNumber,
   _BookTrialWorker worker,
   _TrialRequest request,
 ) async {
   final (variants, selection, secrets, current, timeLimit) = request;
-  final unique = <String, AiReplaceRuleRemovedText>{};
-  final suspects = <String, ({int score, int chapter, String sample})>{};
+  final available = chapters.length;
+  final unique = <String, _FirstRemoval>{};
   String? trialWarning;
   String? trialFeedback;
   // 選段已用閱讀器的同一份正文試套，本章一定算進結果。
@@ -389,23 +401,15 @@ Future<AiReplaceRuleBookReview> _reviewBook(
       for (final value in part.values) {
         final earlier = unique[value.text];
         unique[value.text] = (
-          text: value.text,
+          first: earlier == null || part.number < earlier.firstChapter
+              ? value
+              : earlier.first,
           count: (earlier?.count ?? 0) + value.count,
           firstChapter: math.min(
             earlier?.firstChapter ?? part.number,
             part.number,
           ),
         );
-        if (value.score > 0) {
-          final earlier = suspects[value.text];
-          if (earlier == null || part.number < earlier.chapter) {
-            suspects[value.text] = (
-              score: value.score,
-              chapter: part.number,
-              sample: value.sample,
-            );
-          }
-        }
       }
     },
   );
@@ -414,14 +418,16 @@ Future<AiReplaceRuleBookReview> _reviewBook(
       final byCount = b.count.compareTo(a.count);
       if (byCount != 0) return byCount;
       final byChapter = a.firstChapter.compareTo(b.firstChapter);
-      return byChapter != 0 ? byChapter : a.text.compareTo(b.text);
+      return byChapter != 0 ? byChapter : a.first.text.compareTo(b.first.text);
     });
-  final possibleProse = suspects.values.toList()
+  final possibleProse = ranked.where((row) => row.first.score > 0).toList()
     ..sort((a, b) {
-      final byScore = b.score.compareTo(a.score);
+      final byScore = b.first.score.compareTo(a.first.score);
       if (byScore != 0) return byScore;
-      final byChapter = a.chapter.compareTo(b.chapter);
-      return byChapter != 0 ? byChapter : a.sample.compareTo(b.sample);
+      final byChapter = a.firstChapter.compareTo(b.firstChapter);
+      return byChapter != 0
+          ? byChapter
+          : a.first.sample.compareTo(b.first.sample);
     });
   final feedback = <String>[];
   final warnings = <String>[];
@@ -439,10 +445,10 @@ Future<AiReplaceRuleBookReview> _reviewBook(
     feedback.add(warning);
   }
   if (possibleProse.isNotEmpty) {
-    warnings.add('可能誤刪正文，請查看刪除內容');
+    warnings.add(AiReplaceRuleBookReview.proseWarning);
     final examples = possibleProse
         .take(_maxSuspectExamples)
-        .map((row) => '第 ${row.chapter} 章「${row.sample}」')
+        .map((row) => '第 ${row.firstChapter} 章「${row.first.sample}」')
         .join('、');
     feedback.add('這幾處看起來是正文，請收窄：$examples');
   }
@@ -453,27 +459,36 @@ Future<AiReplaceRuleBookReview> _reviewBook(
   if ((!finished || trialWarning != null) && checked < available) {
     notes.add('試套已停止，完成 $checked 章');
   }
+  // 只為清單裡的項目取前後文。章節依距離載入，先試到的不一定是書中最早的一處。
+  final bodies = {for (final chapter in chapters) chapter.number: chapter.text};
+  AiReplaceRuleRemovedText preview(_FirstRemoval row) {
+    final hit = row.first;
+    final body = bodies[row.firstChapter]!;
+    final original = body.substring(hit.start, hit.end);
+    final start = hit.end - original.trimLeft().length;
+    final end = hit.start + original.trimRight().length;
+    final context = aiReplaceRuleContext(body, start, end);
+    return (
+      text: hit.score > 0 ? hit.sample : _shorten(hit.text),
+      count: row.count,
+      firstChapter: row.firstChapter,
+      offset: hit.start,
+      before: context.before,
+      after: context.after,
+    );
+  }
+
   return AiReplaceRuleBookReview(
     available: available,
     checked: checked,
     changedChapters: changedChapters,
     changedCount: changedCount,
-    removedText: [
-      for (final row in ranked.take(_maxRemovedText))
-        (
-          text: _shorten(row.text),
-          count: row.count,
-          firstChapter: row.firstChapter,
-        ),
-    ],
+    removedText: ranked.take(_maxRemovedText).map(preview).toList(),
     distinctCount: ranked.length,
     feedback: feedback,
     warnings: warnings,
     notes: notes,
-    possibleProse: [
-      for (final row in possibleProse.take(_maxSuspectPreview))
-        (number: row.chapter, text: row.sample),
-    ],
+    possibleProse: possibleProse.take(_maxSuspectPreview).map(preview).toList(),
   );
 }
 
@@ -495,9 +510,13 @@ void _reviewChapters(
           body.substring(edit.start, edit.end),
         ).trim();
         if (text.isEmpty) return;
-        if (values[text] case final existing?) {
+        final existing = values[text];
+        // 字面和繁簡變體分兩輪找，位置未必遞增。
+        if (existing != null && existing.start <= edit.start) {
           values[text] = (
             text: text,
+            start: existing.start,
+            end: existing.end,
             count: existing.count + 1,
             score: existing.score,
             sample: existing.sample,
@@ -507,7 +526,9 @@ void _reviewChapters(
         final score = sample.suspicion(_LineShape(text));
         values[text] = (
           text: text,
-          count: 1,
+          start: edit.start,
+          end: edit.end,
+          count: (existing?.count ?? 0) + 1,
           score: score,
           sample: score == 0
               ? ''
