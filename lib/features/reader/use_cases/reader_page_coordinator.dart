@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_secrets.dart';
 import 'package:night_reader/core/ai_replace_rule/ai_replace_rule_generator.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/features/replace_rule/ai_replace_rule_sheet.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book_extensions.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -32,16 +32,20 @@ import 'package:night_reader/features/reader/features/tts/reader_tts_highlight_f
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_phase.dart';
 
-typedef ReaderNoticeSink = void Function(
-  String message, {
-  ReaderNoticeAction? action,
-});
-
-/// 提示列右側的按鈕，例如「復原」。
-typedef ReaderNoticeAction = ({String label, VoidCallback onPressed});
+enum ReaderUndoKind {
+  addBookmark,
+  deleteBookmark,
+  addHighlight,
+  deleteHighlight,
+  addRules,
+}
 
 class ReaderPageCoordinator {
-  ReaderPageCoordinator({required this._host, required this._showNotice}) {
+  ReaderPageCoordinator({
+    required this._host,
+    required this._showNotice,
+    required this._showUndo,
+  }) {
     _ttsFollower = ReaderTtsHighlightFollower(
       ensureHighlightVisible: (highlight) {
         final ensureVisible = _host.viewportController.ensureCharRangeVisible;
@@ -56,7 +60,14 @@ class ReaderPageCoordinator {
   }
 
   final ReaderControllerHost _host;
-  final ReaderNoticeSink _showNotice;
+  final void Function(String) _showNotice;
+  final void Function(
+    ReaderUndoKind kind,
+    String message,
+    String Function(int) plural,
+    Future<void> Function() undo,
+  )
+  _showUndo;
 
   /// 點擊區域的「目錄」「日夜切換」：要用到頁面的抽屜與主題，由頁面接上，
   /// 和閱讀選單的同名按鈕做同一件事。
@@ -236,7 +247,7 @@ class ReaderPageCoordinator {
   Future<void> openReplaceRule(BuildContext context) async {
     final replaceDao = _host.dependencies.replaceDao;
     if (replaceDao == null) {
-      _showNotice('替換規則資料庫不可用');
+      _showNotice(failureMessage('開啟替換規則', '替換規則資料庫不可用'));
       return;
     }
     // 點下去就開，和選單收起同時；測試文字與規則數由面板打開後自己讀。
@@ -280,8 +291,7 @@ class ReaderPageCoordinator {
         ),
       );
     } catch (error, stackTrace) {
-      AppLog.e('隱藏選字失敗', error: error, stackTrace: stackTrace);
-      _showNotice(failureMessage('隱藏', error));
+      _showNotice(failureMessage('隱藏', error, stackTrace));
       return;
     }
     await _reloadAfterRule(
@@ -452,7 +462,7 @@ class ReaderPageCoordinator {
     final runtime = _host.runtime;
     final chapter = runtime?.chapterAt(selection.chapterIndex);
     if (replaceDao == null || runtime == null || chapter == null) {
-      _showNotice('無法$action這段字');
+      _showNotice(failureMessage(action, '找不到這段字的原文'));
       return null;
     }
     if (!book.getUseReplaceRule()) {
@@ -504,8 +514,7 @@ class ReaderPageCoordinator {
         ],
       );
     } catch (error, stackTrace) {
-      AppLog.e('$action選字時找原文失敗', error: error, stackTrace: stackTrace);
-      _showNotice(failureMessage(action, error));
+      _showNotice(failureMessage(action, error, stackTrace));
       return null;
     }
   }
@@ -522,10 +531,6 @@ class ReaderPageCoordinator {
     required String done,
     required String notReloaded,
   }) async {
-    final undo = (
-      label: '復原',
-      onPressed: () => unawaited(_removeAddedRules(replaceDao, ids)),
-    );
     var reloaded = false;
     try {
       reloaded =
@@ -533,7 +538,12 @@ class ReaderPageCoordinator {
     } catch (error, stackTrace) {
       AppLog.e('新增規則後重排失敗', error: error, stackTrace: stackTrace);
     }
-    _showNotice(reloaded ? done : notReloaded, action: undo);
+    _showUndo(
+      ReaderUndoKind.addRules,
+      reloaded ? done : notReloaded,
+      (count) => '已新增替換規則（$count 次）',
+      () => _removeAddedRules(replaceDao, ids),
+    );
   }
 
   /// 選字選單的「書籤」：在選到的字那一句留一個書籤，提示可「復原」；那一句
@@ -552,20 +562,18 @@ class ReaderPageCoordinator {
         excerpt: selection.excerpt,
       );
     } catch (error, stackTrace) {
-      AppLog.e('加入書籤失敗', error: error, stackTrace: stackTrace);
-      _showNotice(failureMessage('加入書籤', error));
+      _showNotice(failureMessage('加入書籤', error, stackTrace));
       return;
     }
     if (saved case final kept?) {
-      _showNotice(
+      _showUndo(
+        ReaderUndoKind.addBookmark,
         '已加入書籤',
-        action: (
-          label: '復原',
-          onPressed: () => unawaited(bookmarks.remove(kept)),
-        ),
+        (count) => '已加入 $count 個書籤',
+        () => bookmarks.remove(kept),
       );
     } else {
-      _showNotice('無法加入書籤');
+      _showNotice(failureMessage('加入書籤', '書籤資料庫不可用'));
     }
   }
 
@@ -574,7 +582,7 @@ class ReaderPageCoordinator {
   Future<void> addBookmarkAtTop() async {
     final runtime = _host.runtime;
     if (runtime == null) {
-      _showNotice('無法加入書籤');
+      _showNotice(failureMessage('加入書籤', '還沒讀到這一章的正文'));
       return;
     }
     final top =
@@ -582,7 +590,7 @@ class ReaderPageCoordinator {
     final content = runtime.repository.cachedContent(top.chapterIndex);
     final paragraph = content?.paragraphAt(top.charOffset);
     if (content == null || paragraph == null) {
-      _showNotice('無法加入書籤');
+      _showNotice(failureMessage('加入書籤', '還沒讀到這一章的正文'));
       return;
     }
     var start = paragraph.offset;
@@ -639,20 +647,18 @@ class ReaderPageCoordinator {
         quote: selection.quote,
       );
     } catch (error, stackTrace) {
-      AppLog.e('加入標註失敗', error: error, stackTrace: stackTrace);
-      _showNotice(failureMessage('加入標註', error));
+      _showNotice(failureMessage('加入標註', error, stackTrace));
       return;
     }
     if (saved case final kept?) {
-      _showNotice(
+      _showUndo(
+        ReaderUndoKind.addHighlight,
         '已標註',
-        action: (
-          label: '復原',
-          onPressed: () => unawaited(highlights.remove(kept)),
-        ),
+        (count) => '已標註 $count 處',
+        () => highlights.remove(kept),
       );
     } else {
-      _showNotice('無法加入標註');
+      _showNotice(failureMessage('加入標註', '標註資料庫不可用'));
     }
   }
 
@@ -660,12 +666,11 @@ class ReaderPageCoordinator {
   void deleteHighlight(Highlight highlight) {
     final highlights = _host.highlights;
     unawaited(highlights.remove(highlight));
-    _showNotice(
+    _showUndo(
+      ReaderUndoKind.deleteHighlight,
       '已刪除標註',
-      action: (
-        label: '復原',
-        onPressed: () => unawaited(highlights.save(highlight)),
-      ),
+      (count) => '已刪除 $count 個標註',
+      () => highlights.save(highlight),
     );
   }
 
@@ -719,8 +724,7 @@ class ReaderPageCoordinator {
           await _host.runtime?.reloadContentPreservingLocation() ?? false;
       if (!reloaded) _showNotice('已刪除剛新增的規則，但正文沒有更新');
     } catch (error, stackTrace) {
-      AppLog.e('復原新增的規則失敗', error: error, stackTrace: stackTrace);
-      _showNotice(failureMessage('復原', error));
+      _showNotice(failureMessage('復原', error, stackTrace));
     }
   }
 

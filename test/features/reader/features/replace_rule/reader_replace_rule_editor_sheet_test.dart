@@ -376,7 +376,7 @@ void main() {
       expect(copied['pattern'], '廣告');
       expect(copied['scopeTitle'], isTrue);
       expect(copied['isRegex'], isTrue);
-      expect(find.text('已複製至剪貼簿'), findsOneWidget);
+      expect(find.text('已複製替換規則'), findsOneWidget);
     });
 
     testWidgets('貼上規則：欄位換成剪貼簿那一條，編號與順序留著這一條的', (tester) async {

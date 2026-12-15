@@ -72,6 +72,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect(await tester.runAsync(getIt<BookmarkDao>().getAll), hasLength(1));
+    expect(find.text('復原'), findsOneWidget);
+    expect(find.text('這一句已經有書籤'), findsNothing);
+    await settle(tester, const Duration(seconds: 3));
     expect(find.text('這一句已經有書籤'), findsOneWidget);
     await tearDownApp(tester);
   });

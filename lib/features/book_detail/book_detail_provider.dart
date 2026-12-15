@@ -2,9 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -1013,9 +1013,8 @@ class BookDetailProvider extends ChangeNotifier {
       if (!isSourceSwitchUnavailable(error)) {
         Error.throwWithStackTrace(error, stackTrace);
       }
-      AppLog.e('換源失敗: $error', error: error, stackTrace: stackTrace);
       return BookDetailOperationResult.failure(
-        '換源失敗：${userErrorReason(error)}',
+        failureMessage('換源', error, stackTrace),
       );
     }
   }
@@ -1059,23 +1058,17 @@ class BookDetailProvider extends ChangeNotifier {
         await _bookDao.saveJoinedShelf(_book);
         await _saveChapterMetadataIfPossible();
       } catch (e) {
-        AppLog.e('加入書架失敗: $e', error: e);
         _book.isInBookshelf = previous;
         notifyListeners();
-        return BookDetailOperationResult.failure(
-          '加入書架失敗：${userErrorReason(e)}',
-        );
+        return BookDetailOperationResult.failure(failureMessage('加入書架', e));
       }
     } else {
       try {
         await _bookStorageService.discardBook(_book);
       } catch (e) {
-        AppLog.e('移出書架失敗: $e', error: e);
         _book.isInBookshelf = previous;
         notifyListeners();
-        return BookDetailOperationResult.failure(
-          '移出書架失敗：${userErrorReason(e)}',
-        );
+        return BookDetailOperationResult.failure(failureMessage('移出書架', e));
       }
     }
 
@@ -1161,10 +1154,7 @@ class BookDetailProvider extends ChangeNotifier {
       notifyListeners();
       return BookDetailOperationResult.success('書籍資訊已儲存');
     } catch (error) {
-      AppLog.e('儲存書籍資訊失敗: $error', error: error);
-      return BookDetailOperationResult.failure(
-        '儲存書籍資訊失敗：${userErrorReason(error)}',
-      );
+      return BookDetailOperationResult.failure(failureMessage('儲存書籍資訊', error));
     }
   }
 
@@ -1179,10 +1169,7 @@ class BookDetailProvider extends ChangeNotifier {
         value ? '這本書恢復自動檢查更新' : '這本書不再自動檢查更新',
       );
     } catch (error) {
-      AppLog.e('設定自動檢查更新失敗: $error', error: error);
-      return BookDetailOperationResult.failure(
-        '設定失敗：${userErrorReason(error)}',
-      );
+      return BookDetailOperationResult.failure(failureMessage('設定', error));
     }
   }
 
@@ -1210,10 +1197,7 @@ class BookDetailProvider extends ChangeNotifier {
       notifyListeners();
       return BookDetailOperationResult.success('封面已更新');
     } catch (error) {
-      AppLog.e('更新封面失敗: $error', error: error);
-      return BookDetailOperationResult.failure(
-        '更新封面失敗：${userErrorReason(error)}',
-      );
+      return BookDetailOperationResult.failure(failureMessage('更新封面', error));
     }
   }
 
@@ -1222,8 +1206,7 @@ class BookDetailProvider extends ChangeNotifier {
     try {
       await _clearStoredContent();
     } catch (e) {
-      AppLog.e('清除本書正文失敗: $e', error: e);
-      return BookDetailOperationResult.failure('清除失敗：${userErrorReason(e)}');
+      return BookDetailOperationResult.failure(failureMessage('清除', e));
     }
     await _refreshCacheStatus();
     // 有聲書的音訊由使用者自己下載（ADR 0008、0055），不會自動抓回來。
@@ -1292,7 +1275,6 @@ class BookDetailProvider extends ChangeNotifier {
         message: newCount > 0 ? '發現 $newCount 個新章節' : '已是最新，總共 $total 章',
       );
     } catch (e) {
-      AppLog.e('檢查書籍更新失敗: $e', error: e);
       return BookDetailUpdateResult(
         success: false,
         newChapterCount: 0,

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/fonts/app_font.dart';
 import 'package:night_reader/core/fonts/font_library.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
@@ -256,15 +257,11 @@ class ReaderSettingsController extends ChangeNotifier {
       Future<void>.sync(write).then(
         (_) => _persisted = onSaved(_persisted),
         onError: (Object error, StackTrace stack) {
-          AppLog.e(
-            'Reader settings: save $field failed: $error',
-            error: error,
-            stackTrace: stack,
-          );
+          final message = failureMessage('儲存閱讀設定', error, stack);
           if (_disposed || _saveGenerations[field] != generation) return;
           restore(_persisted);
           notifyListeners();
-          _saveFailures.add('設定儲存失敗，已恢復原本的值');
+          _saveFailures.add('$message，已恢復原本的值');
         },
       ),
     );

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/features/about/crash_log_page.dart';
@@ -99,7 +100,6 @@ class StartupFailurePanel extends StatelessWidget {
   Future<void> _copyDetails(BuildContext context) async {
     await Clipboard.setData(ClipboardData(text: details));
     if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(const SnackBar(content: UiText('已複製錯誤詳情')));
+    AppNotice.of(context).show('已複製錯誤詳情');
   }
 }

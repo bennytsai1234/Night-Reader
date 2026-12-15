@@ -1,9 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:night_reader/core/exception/user_error.dart';
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/platform/app_file_selection_service.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/backup/backup_service.dart';
@@ -19,6 +18,7 @@ import 'package:night_reader/features/settings/sync_status_text.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:share_plus/share_plus.dart';
 
 class BackupSyncPage extends StatefulWidget {
@@ -72,9 +72,7 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
       canPop: !_isProcessing,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(const SnackBar(content: UiText('處理中，完成後才能離開')));
+        AppNotice.of(context).show('處理中，完成後才能離開');
       },
       child: _buildScaffold(),
     );
@@ -199,13 +197,11 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
           ShareParams(files: [XFile(file.path)], text: '夜讀備份檔'),
         );
       } else if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: UiText('建立備份失敗')));
+        AppNotice.of(context).show(failureMessage('建立備份', '沒有產生備份檔'));
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: UiText(failureMessage('備份', e))));
+        AppNotice.of(context).show(failureMessage('備份', e));
       }
     } finally {
       if (mounted) setState(() => _running = null);
@@ -236,20 +232,18 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
       if (!mounted) return;
       final failed = result.failedFiles.join('、');
       final message = result.invalidArchive
-          ? '還原失敗，這不是可用的夜讀備份檔'
+          ? failureMessage('還原', '這不是可用的夜讀備份檔')
           : result.failedFiles.isEmpty && result.restoredAny
           ? '還原完成，重新啟動 App 後生效'
           : result.failedFiles.isEmpty
           ? '備份檔裡沒有可還原的資料'
           : result.restoredAny
-          ? '部分資料已還原，$failed 匯入失敗；重新啟動 App 後生效'
-          : '還原失敗，$failed 無法匯入';
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: UiText(message)));
+          ? failureMessage('匯入$failed', '部分資料已還原，重新啟動 App 後生效')
+          : failureMessage('還原', '$failed 無法匯入');
+      AppNotice.of(context).show(message);
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: UiText(failureMessage('還原', e))));
+        AppNotice.of(context).show(failureMessage('還原', e));
       }
     } finally {
       if (mounted) setState(() => _running = null);

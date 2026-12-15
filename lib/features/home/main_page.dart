@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 import 'package:night_reader/core/app_lock/app_lock.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
@@ -31,6 +30,7 @@ import 'package:night_reader/shared/navigation/back_swipe.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 
 Color _groupedBackground(BuildContext context) =>
@@ -230,13 +230,11 @@ class _MainPageState extends State<MainPage>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   int _currentIndex = 0;
   DateTime _lastTapTime = DateTime(0);
-  DateTime? _lastBackPressedAt;
+  NoticeHandle? _exitNotice;
 
   late final PageController _pageController = PageController(
     initialPage: _currentIndex,
   );
-
-  static const _exitBackInterval = Duration(seconds: 2);
 
   /// 分頁的 [PageView]；從這裡拍下換頁前的畫面。
   final GlobalKey _pagesKey = GlobalKey();
@@ -543,6 +541,7 @@ class _MainPageState extends State<MainPage>
   /// 不等這段播完、也不跳到這段的終點。跟著返回手勢時照舊記下最後要去的
   /// 分頁，手勢結束再換（[_finishSwitch]）。
   void _switchTo(int index) {
+    if (index != _currentIndex) _exitNotice?.close();
     if (_follow != _Follow.none) {
       _queuedIndex = index == _currentIndex ? null : index;
       return;
@@ -1086,19 +1085,8 @@ class _MainPageState extends State<MainPage>
       return;
     }
 
-    final now = DateTime.now();
-    if (_lastBackPressedAt == null ||
-        now.difference(_lastBackPressedAt!) > _exitBackInterval) {
-      _lastBackPressedAt = now;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        // 提示和連按的時限一樣長：提示收起之後再按，從頭算。
-        ..showSnackBar(
-          const SnackBar(
-            content: UiText('再按一次退出'),
-            duration: _exitBackInterval,
-          ),
-        );
+    if (_exitNotice?.visible != true) {
+      _exitNotice = AppNotice.of(context).show('再按一次退出');
       return;
     }
 

@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
@@ -187,9 +189,7 @@ class _AiRepairPageState extends State<AiRepairPage> {
   }
 
   void _say(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 
   Future<void> _submitPaste() async {
@@ -207,8 +207,8 @@ class _AiRepairPageState extends State<AiRepairPage> {
             ? '已還原「${_session.job.original.bookSourceName}」'
             : '書源已經不在了，沒有還原',
       );
-    } catch (error) {
-      if (mounted) _say('還原失敗：$error');
+    } catch (error, stackTrace) {
+      if (mounted) _say(failureMessage('還原', error, stackTrace));
     }
   }
 

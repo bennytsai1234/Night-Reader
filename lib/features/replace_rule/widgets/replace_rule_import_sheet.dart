@@ -7,7 +7,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 匯入替換規則都走這一段：解析 [json]、開匯入預覽、匯入勾的、從底部提示
 /// 結果（同書源的 `importSourcesWithPreview`）。解析或寫入出錯照樣丟出，由
@@ -17,17 +17,17 @@ Future<void> importReplaceRulesWithPreview(
   String json, {
   required ReplaceRuleDao dao,
 }) async {
-  final messenger = ScaffoldMessenger.of(context);
+  final notices = AppNotice.of(context);
   final preview = await previewReplaceRuleImport(json, dao);
   if (!context.mounted) return;
   if (preview.items.isEmpty) {
-    messenger.showSnackBar(const SnackBar(content: UiText('未匯入有效替換規則')));
+    notices.show('未匯入有效替換規則');
     return;
   }
   final chosen = await showReplaceRuleImportSheet(context, preview);
   if (chosen == null || chosen.isEmpty) return;
   final count = await importReplaceRules(chosen, dao);
-  messenger.showSnackBar(SnackBar(content: UiText('成功匯入 $count 個替換規則')));
+  notices.show('成功匯入 $count 個替換規則');
 }
 
 /// 匯入前的底部面板：每一條規則一列，寫名稱（與分組）和它與這台的關係

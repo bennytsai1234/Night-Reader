@@ -5,7 +5,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 class ImportPreviewResult {
   final List<BookSource> newSources;
@@ -42,11 +42,11 @@ Future<void> importSourcesWithPreview(
   Future<SourceImportCount> Function(List<BookSource> sources)? importer,
 }) async {
   final importService = service ?? SourceImportService();
-  final messenger = ScaffoldMessenger.of(context);
+  final notices = AppNotice.of(context);
   final parsed = await importService.parseSourcesDetailedAsync(json);
   if (!context.mounted) return;
   if (parsed.allSources.isEmpty) {
-    messenger.showSnackBar(const SnackBar(content: UiText('未解析到有效書源')));
+    notices.show('未解析到有效書源');
     return;
   }
   final preview = await importService.previewImport(parsed.allSources);
@@ -57,11 +57,7 @@ Future<void> importSourcesWithPreview(
   final unsupported = chosen
       .where((source) => source.sourceKind == BookSourceKind.unsupported)
       .length;
-  messenger.showSnackBar(
-    SnackBar(
-      content: UiText(sourceImportMessage(count, unsupported: unsupported)),
-    ),
-  );
+  notices.show(sourceImportMessage(count, unsupported: unsupported));
 }
 
 /// 匯入前的底部面板：新增、覆蓋已有的各一個開關，漫畫源、有聲源各一個，

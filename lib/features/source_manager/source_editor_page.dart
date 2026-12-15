@@ -3,11 +3,8 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:night_reader/core/exception/app_exception.dart';
-import 'package:night_reader/core/exception/user_error.dart';
-import 'package:night_reader/core/diagnostics/app_log_service.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_prompt.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 
 import 'widgets/source_manager_dialogs.dart';
@@ -22,6 +19,7 @@ import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -349,18 +347,9 @@ class _SourceEditorPageState extends State<SourceEditorPage>
         Navigator.pop(context, true);
       }
       return true;
-    } on SourceGoneException catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: UiText(error.message)));
-      }
-      return false;
     } catch (error, stackTrace) {
-      AppLog.e('儲存書源失敗', error: error, stackTrace: stackTrace);
-      if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: UiText('儲存失敗，請稍後再試')));
-      }
+      final message = failureMessage('儲存書源', error, stackTrace);
+      if (mounted) AppNotice.of(context).show(message);
       return false;
     } finally {
       if (mounted) setState(() => _isSaving = false);
@@ -482,9 +471,7 @@ class _SourceEditorPageState extends State<SourceEditorPage>
 
   void _showNotice(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
   }
 
   bool _validateRequiredFields() {
@@ -496,8 +483,7 @@ class _SourceEditorPageState extends State<SourceEditorPage>
     }
     if (message == null) return true;
     _tabController.animateTo(0);
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: UiText(message)));
+    AppNotice.of(context).show(message);
     return false;
   }
 
