@@ -1689,6 +1689,24 @@ void main() {
     );
   });
 
+  testWidgets('捲動前後直接繪製快取中的文字段落', (tester) async {
+    await pumpReader(tester);
+    final block = find.byType(CachedBlockWidget).first;
+    void expectParagraph() {
+      final widget = tester.widget<CachedBlockWidget>(block);
+      final entry = widget.paragraphCache.acquireEntry(
+        widget.blockKey,
+        widget.epoch,
+      )!;
+      expect(block, paints..paragraph(paragraph: entry.paragraph));
+    }
+
+    expectParagraph();
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, -200));
+    await tester.pump();
+    expectParagraph();
+  });
+
   testWidgets('the speech highlight follows the text while scrolling', (
     tester,
   ) async {
