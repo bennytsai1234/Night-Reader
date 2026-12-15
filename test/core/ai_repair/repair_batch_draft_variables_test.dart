@@ -135,7 +135,6 @@ void main() {
     save: (repaired, _) async => saved.add(repaired),
     markGone: (_, _) async {},
     markUnfixable: (_, _) async {},
-    delete: (_) async {},
     session: (s, item) => AiRepairSession(
       source: s,
       service: service,

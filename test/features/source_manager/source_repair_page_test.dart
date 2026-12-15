@@ -56,12 +56,67 @@ Future<void> _pump(WidgetTester tester, SourceRepairBatch batch) async {
 }
 
 void main() {
+  testWidgets('確認期間新增失效書源，仍只刪除開框時列出的那一個', (tester) async {
+    final deleted = <String>[];
+    final batch = SourceRepairBatch(
+      sources: [_s('甲'), _s('乙')],
+      service: _service,
+      delete: (urls, _) async {
+        deleted.addAll(urls);
+        return urls;
+      },
+    )..stage = RepairStage.done;
+    batch.items.first.outcome = RepairOutcome.siteGone;
+    await _pump(tester, batch);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('刪除這 1 個'));
+    await tester.pumpAndSettle();
+    expect(find.text('刪除 1 個書源？'), findsOneWidget);
+    batch.items.last.outcome = RepairOutcome.siteGone;
+    await tester.tap(find.text('刪除'));
+    await tester.pumpAndSettle();
+    expect(deleted, [_s('甲').bookSourceUrl]);
+    expect(batch.goneLeft.single.source.bookSourceName, '乙');
+  });
+
+  testWidgets('刪除失敗保留原項目並可再試', (tester) async {
+    var attempts = 0;
+    final batch = SourceRepairBatch(
+      sources: [_s('甲')],
+      service: _service,
+      delete: (urls, _) async {
+        if (++attempts == 1) throw StateError('寫入失敗');
+        return urls;
+      },
+    )..stage = RepairStage.done;
+    batch.items.single.outcome = RepairOutcome.siteGone;
+    await _pump(tester, batch);
+    await tester.pumpAndSettle();
+    Future<void> confirm() async {
+      await tester.tap(find.text('刪除這 1 個'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('刪除'));
+      await tester.pumpAndSettle();
+    }
+
+    await confirm();
+    expect(find.textContaining('刪除失敗'), findsOneWidget);
+    expect(batch.goneLeft, hasLength(1));
+    expect(batch.isEditing, isFalse);
+    await confirm();
+    expect(attempts, 2);
+    expect(batch.goneLeft, isEmpty);
+  });
+
   testWidgets('修復結果的取消在左、刪除在右，確認才刪除列出的書源', (tester) async {
     final deleted = <String>[];
     final batch = SourceRepairBatch(
       sources: [_s('甲'), _s('乙')],
       service: _service,
-      delete: (urls) async => deleted.addAll(urls),
+      delete: (urls, _) async {
+        deleted.addAll(urls);
+        return urls;
+      },
     )..stage = RepairStage.done;
     batch.items.first.outcome = RepairOutcome.siteGone;
     batch.items.last.outcome = RepairOutcome.healthy;

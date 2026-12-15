@@ -225,6 +225,14 @@ class SourceManagerDialogs {
               checkContent: checkContent,
             ).normalized().summary;
             return AppBottomSheet(
+              dirty:
+                  keywordController.text != initial.keyword ||
+                  timeoutController.text != initial.timeoutSeconds.toString() ||
+                  checkSearch != initial.checkSearch ||
+                  checkDiscovery != initial.checkDiscovery ||
+                  checkInfo != initial.checkInfo ||
+                  checkCategory != initial.checkCategory ||
+                  checkContent != initial.checkContent,
               title: checkAll
                   ? '校驗全部 $targetCount 個書源'
                   : '校驗選中的 $targetCount 個書源',
@@ -361,7 +369,7 @@ class SourceManagerDialogs {
     SourceManagerProvider provider,
   ) async {
     final chosen = await pickSourceTagsToDelete(context, provider);
-    if (chosen == null || chosen.isEmpty) return;
+    if (chosen == null || chosen.urls.isEmpty) return;
     try {
       final affected = await provider.deleteSourcesWithTags(chosen);
       if (context.mounted) {
@@ -525,8 +533,8 @@ class _DebugKeyShortcuts extends StatelessWidget {
 
 /// 問要刪帶哪些標籤的書源：底部面板裡類別、校驗標記、自己的分組各一組，
 /// 每個標籤寫有幾個書源，預設都不勾；按頁首的「刪除 N 個」再確認一次。
-/// 回傳勾選的標籤，取消時是 null。
-Future<Set<SourceTag>?> pickSourceTagsToDelete(
+/// 回傳確認的標籤和當時列入計數的網址，取消時是 null。
+Future<SourceTagDeletion?> pickSourceTagsToDelete(
   BuildContext context,
   SourceManagerProvider provider,
 ) {
@@ -556,12 +564,13 @@ Future<Set<SourceTag>?> pickSourceTagsToDelete(
     ),
   ];
   final selected = <SourceTag>{};
-  return AppBottomSheet.showCustom<Set<SourceTag>>(
+  return AppBottomSheet.showCustom<SourceTagDeletion>(
     context: context,
     isScrollControlled: true,
     builder: (sheetContext) => StatefulBuilder(
       builder: (sheetContext, setState) {
-        final count = provider.countSourcesWithTags(selected);
+        final preview = provider.previewTagDeletion(selected);
+        final count = preview.urls.length;
         Future<void> confirm() async {
           final ok = await showAppConfirm(
             context: sheetContext,
@@ -572,12 +581,13 @@ Future<Set<SourceTag>?> pickSourceTagsToDelete(
             irreversible: true,
           );
           if (ok && sheetContext.mounted) {
-            Navigator.pop(sheetContext, Set<SourceTag>.of(selected));
+            Navigator.pop(sheetContext, preview);
           }
         }
 
         return AppBottomSheet(
           title: '按標籤刪除',
+          dirty: selected.isNotEmpty,
           trailing: GlassTextButton(
             label: count == 0 ? '刪除' : '刪除 $count 個',
             destructive: true,

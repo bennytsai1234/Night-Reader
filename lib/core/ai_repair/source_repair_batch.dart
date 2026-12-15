@@ -142,7 +142,7 @@ class SourceRepairBatch extends ChangeNotifier {
     Future<void> Function(BookSource repaired, BookSource original)? save,
     Future<void> Function(BookSource source, SiteCheck site)? markGone,
     Future<void> Function(BookSource source, String? reason)? markUnfixable,
-    Future<void> Function(List<String> urls)? delete,
+    Future<Set<String>> Function(Set<String> urls, String tag)? delete,
     AiRepairSession Function(BookSource source, RepairItem item)? session,
     DateTime Function()? now,
     Map<String, RepairDone> done = const {},
@@ -194,7 +194,7 @@ class SourceRepairBatch extends ChangeNotifier {
   final Future<void> Function(BookSource repaired, BookSource original) _save;
   final Future<void> Function(BookSource source, SiteCheck site) _markGone;
   final Future<void> Function(BookSource source, String? reason) _markUnfixable;
-  final Future<void> Function(List<String> urls) _delete;
+  final Future<Set<String>> Function(Set<String> urls, String tag) _delete;
   final DateTime Function() _now;
   late final AiRepairSession Function(BookSource source, RepairItem item)
   _session;
@@ -700,9 +700,9 @@ class SourceRepairBatch extends ChangeNotifier {
       if (item.outcome == RepairOutcome.siteGone && !item.deleted) item,
   ];
 
-  /// 網站不在了的書源全部刪掉（使用者 2026-11-13：不停用，直接刪）。修到
-  /// 一半就刪的，之後才判定網站不在了的照樣列著、可以再刪。
-  Future<void> deleteGone() async => _deleteItems(goneLeft);
+  /// 只刪除開啟確認框時列出、確認後仍符合條件的書源。
+  Future<int> deleteGone(Set<String> confirmedUrls) =>
+      _deleteItems(goneLeft, confirmedUrls, siteBrokenSourceGroupTag);
 
   /// AI 已確認網站不穩定、無法修復的書源：列為可移除，不自動刪除。
   /// 同網站的其他書源也在 AI 放棄時一起標記。
@@ -727,16 +727,28 @@ class SourceRepairBatch extends ChangeNotifier {
       if (!item.deleted) item,
   ];
 
-  Future<void> deleteUnstable() async => _deleteItems(unstableLeft);
+  Future<int> deleteUnstable(Set<String> confirmedUrls) =>
+      _deleteItems(unstableLeft, confirmedUrls, unstableSourceGroupTag);
 
-  Future<void> _deleteItems(List<RepairItem> toDelete) async {
-    if (toDelete.isEmpty || _editing) return;
+  Future<int> _deleteItems(
+    List<RepairItem> candidates,
+    Set<String> confirmedUrls,
+    String tag,
+  ) async {
+    final urls = {
+      for (final item in candidates)
+        if (confirmedUrls.contains(item.source.bookSourceUrl))
+          item.source.bookSourceUrl,
+    };
+    if (urls.isEmpty || _editing) return 0;
+    late final Set<String> deleted;
     await _edit(() async {
-      await _delete([for (final item in toDelete) item.source.bookSourceUrl]);
-      for (final item in toDelete) {
-        item.deleted = true;
+      deleted = await _delete(urls, tag);
+      for (final item in candidates) {
+        if (deleted.contains(item.source.bookSourceUrl)) item.deleted = true;
       }
     });
+    return deleted.length;
   }
 
   Future<void> _edit(Future<void> Function() work) async {
@@ -873,8 +885,11 @@ class SourceRepairBatch extends ChangeNotifier {
   static Future<void> _defaultMarkGone(BookSource source, SiteCheck site) =>
       markSiteGone(source, site.detail);
 
-  static Future<void> _defaultDelete(List<String> urls) =>
-      getIt<BookSourceDao>().deleteByUrls(urls);
+  static Future<Set<String>> _defaultDelete(Set<String> urls, String tag) =>
+      getIt<BookSourceDao>().deleteMatching(
+        urls,
+        (source) => source.hasGroupTag(tag),
+      );
 
   AiRepairSession _defaultSession(BookSource source, RepairItem item) =>
       AiRepairSession(

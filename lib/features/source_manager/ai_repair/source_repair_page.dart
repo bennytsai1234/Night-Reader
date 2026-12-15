@@ -464,7 +464,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
               showChevron: false,
               onTap: _batch.isEditing
                   ? null
-                  : () => unawaited(_delete(goneLeft.length)),
+                  : () => unawaited(_delete(goneLeft)),
             ),
           ],
         ),
@@ -498,8 +498,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
               showChevron: false,
               onTap: _batch.isEditing
                   ? null
-                  : () =>
-                        unawaited(_delete(unstableLeft.length, unstable: true)),
+                  : () => unawaited(_delete(unstableLeft, unstable: true)),
             ),
           ],
         ),
@@ -568,22 +567,25 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
     );
   }
 
-  Future<void> _delete(int count, {bool unstable = false}) async {
+  Future<void> _delete(List<RepairItem> items, {bool unstable = false}) async {
+    final urls = {for (final item in items) item.source.bookSourceUrl};
     final ok = await showAppConfirm(
       context: context,
-      title: '刪除 $count 個書源？',
+      title: '刪除 ${urls.length} 個書源？',
       message: unstable ? '網站不穩定，已判定修不好。' : '網站已經不在了。',
       irreversible: true,
       confirmLabel: '刪除',
       destructive: true,
     );
-    if (!ok) return;
-    if (unstable) {
-      await _batch.deleteUnstable();
-    } else {
-      await _batch.deleteGone();
+    if (!ok || !mounted) return;
+    try {
+      final count = unstable
+          ? await _batch.deleteUnstable(urls)
+          : await _batch.deleteGone(urls);
+      if (mounted) _say('已刪除 $count 個書源');
+    } catch (error, stackTrace) {
+      if (mounted) _say(failureMessage('刪除', error, stackTrace));
     }
-    if (mounted) _say('已刪除 $count 個書源');
   }
 
   static bool _hasResult(RepairItem item) =>

@@ -75,12 +75,38 @@ void main() {
       (kind: BookSourceKind.audio, group: null),
       (kind: null, group: abnormalSourceGroupTag),
     };
-    expect(provider.countSourcesWithTags(tags), 2);
+    final preview = provider.previewTagDeletion(tags);
+    expect(preview.urls, hasLength(2));
 
-    expect(await provider.deleteSourcesWithTags(tags), 2);
+    expect(await provider.deleteSourcesWithTags(preview), 2);
     expect((await dao.getAllPart()).map((s) => s.bookSourceName).toSet(), {
       '小說甲',
       '漫畫甲',
+    });
+  });
+
+  test('確認期間同步新增和移出分組的書源都保留', () async {
+    final provider = await loadedProvider();
+    final preview = provider.previewTagDeletion({(kind: null, group: '常用')});
+    expect(preview.urls, {'https://novel-broken.test', 'https://comic.test'});
+    await dao.upsertAll([
+      BookSource(
+        bookSourceUrl: 'https://later.test',
+        bookSourceName: '新來的',
+        bookSourceGroup: '常用',
+      ),
+      BookSource(
+        bookSourceUrl: 'https://comic.test',
+        bookSourceName: '漫畫甲',
+        bookSourceType: 2,
+      ),
+    ]);
+    expect(await provider.deleteSourcesWithTags(preview), 1);
+    expect((await dao.getAllPart()).map((s) => s.bookSourceName).toSet(), {
+      '小說甲',
+      '漫畫甲',
+      '有聲甲',
+      '新來的',
     });
   });
 }
