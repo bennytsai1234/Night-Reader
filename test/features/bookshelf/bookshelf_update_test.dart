@@ -21,6 +21,21 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../test_helper.dart';
 
+class _WaitingSource extends BookSourceDao {
+  _WaitingSource(super.db);
+  final began = Completer<void>();
+  final finish = Completer<void>();
+
+  @override
+  Future<BookSource?> getByUrl(String url) async {
+    if (!began.isCompleted) {
+      began.complete();
+      await finish.future;
+    }
+    return super.getByUrl(url);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -883,6 +898,36 @@ void main() {
       expect(saved.totalChapterNum, 3);
       expect(saved.latestChapterTitle, '第三章');
     });
+
+    for (final fail in [false, true]) {
+      test('檢查中刪掉又加回同網址的書，晚到的${fail ? '失敗' : '目錄'}不更新新書', () async {
+        final stale = onlineBook();
+        if (fail) stale.origin = missingOrigin;
+        await bookDao.upsert(stale);
+        final sources = _WaitingSource(db);
+        final di = GetIt.instance;
+        final original = di<BookSourceDao>();
+        di
+          ..unregister<BookSourceDao>()
+          ..registerSingleton<BookSourceDao>(sources);
+        addTearDown(() {
+          di
+            ..unregister<BookSourceDao>()
+            ..registerSingleton<BookSourceDao>(original);
+        });
+        final run = provider.checkBookUpdate(stale);
+        await sources.began.future;
+        await bookDao.deleteByUrl(stale.bookUrl);
+        await bookDao.upsert(stale.copyWith(name: '新加入的書'));
+        sources.finish.complete();
+        await run;
+        final saved = (await bookDao.getByUrl(stale.bookUrl))!;
+        expect(saved.lastCheckTime, 0);
+        expect(saved.name, '新加入的書');
+        expect(await db.chapterDao.getByBook(stale.bookUrl), isEmpty);
+        expect(downloads, isEmpty);
+      });
+    }
 
     test('does not bring back a book removed during the check', () async {
       final stale = onlineBook();

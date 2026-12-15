@@ -515,6 +515,21 @@ void main() {
       expect(row(provider), (null, false));
     });
 
+    test('空目錄補抓晚於檢查更新，畫面和資料庫都沿用新目錄', () async {
+      await storeSource();
+      service.toc = _Toc.fails;
+      final provider = await open(updates: _Updates(db));
+      service.toc = _Toc.ok;
+      service.tocGate = Completer<void>();
+      final adding = provider.setInBookshelf(true);
+      await until(() => service.chapterListCalls == 2);
+      expect((await provider.checkForUpdates()).success, isTrue);
+      service.tocGate!.complete();
+      await adding;
+      expect(provider.totalChapterCount, 4);
+      expect(await db.chapterDao.getByBook(_bookUrl), hasLength(4));
+    });
+
     test('a refetch that fails after an update check brought the TOC keeps '
         'the row clear', () async {
       await storeSource();

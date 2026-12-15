@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -47,6 +48,21 @@ class _FailsFirstProgressWrite extends DownloadDao {
       totalCount: totalCount,
       failureOf: failureOf,
     );
+  }
+}
+
+class _WaitingSource extends BookSourceDao {
+  _WaitingSource(super.db);
+  final began = Completer<void>();
+  final finish = Completer<void>();
+
+  @override
+  Future<BookSource?> getByUrl(String url) async {
+    if (!began.isCompleted) {
+      began.complete();
+      await finish.future;
+    }
+    return super.getByUrl(url);
   }
 }
 
@@ -641,6 +657,48 @@ void main() {
       }
     }
 
+    for (final rejoin in [false, true]) {
+      test(rejoin ? '查缺章期間移出又加入，舊要求不替新書排隊' : '查缺章期間移出書架不再排隊', () async {
+        final book = await seed('book/remove-$rejoin', inShelf: true);
+        final service = DownloadService();
+        final sources = _WaitingSource(db);
+        final di = GetIt.instance;
+        final original = di<BookSourceDao>();
+        di
+          ..unregister<BookSourceDao>()
+          ..registerSingleton<BookSourceDao>(sources);
+        service.isDownloading = true;
+        addTearDown(() async {
+          di
+            ..unregister<BookSourceDao>()
+            ..registerSingleton<BookSourceDao>(original);
+          service.isDownloading = false;
+          await service.retireBook(book.bookUrl);
+        });
+        final pending = service.keepShelfBookDownloaded(book.bookUrl);
+        await sources.began.future;
+        await service.retireBook(book.bookUrl);
+        await db.bookDao.deleteByUrl(book.bookUrl);
+        if (rejoin) await db.bookDao.upsert(book);
+        sources.finish.complete();
+        await pending;
+        expect(service.tasks.where((t) => t.bookUrl == book.bookUrl), isEmpty);
+        expect(
+          (await db.downloadDao.getAll()).where(
+            (t) => t.bookUrl == book.bookUrl,
+          ),
+          isEmpty,
+        );
+        if (rejoin) {
+          await service.keepShelfBookDownloaded(book.bookUrl);
+          expect(
+            service.tasks.where((t) => t.bookUrl == book.bookUrl),
+            hasLength(1),
+          );
+        }
+      });
+    }
+
     test('queues the missing chapters of a shelf book', () async {
       final book = await seed('book/on-shelf', inShelf: true);
       final service = DownloadService();
@@ -1031,6 +1089,18 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 100));
 
       expect(service.tasks.where((t) => t.bookUrl == bookUrl), isEmpty);
+    });
+
+    test('移出又加回的書不沿用之前排著的下載範圍', () async {
+      await request(0, 1);
+      await request(6, 8);
+      await service.retireBook(bookUrl);
+      await request(2, 3);
+      final fresh = only()..status = DownloadTask.statusCompleted;
+      service.onTaskFinished(fresh);
+      await pumpEventQueue();
+      expect(only().startChapterUrl, '$bookUrl/2');
+      expect(only().isCompleted, isTrue);
     });
 
     test('書架自動下載碰到排隊中的任務不另排、不改範圍', () async {

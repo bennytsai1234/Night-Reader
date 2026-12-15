@@ -754,6 +754,27 @@ void main() {
       await db.close();
     });
 
+    test('換源準備好後移出又加回同網址的書，不能套用舊換源', () async {
+      final old = _currentBook();
+      await db.bookDao.upsert(old);
+      final candidate = _candidate('new-origin');
+      final service = SourceSwitchService(
+        service: _FakeBookSourceService(
+          chapters: _chapters(candidate.bookUrl, 100),
+        ),
+        sourceDao: db.bookSourceDao,
+      );
+      final prepared = await service.prepareSwitch(old, candidate);
+      await db.bookDao.deleteByUrl(old.bookUrl);
+      await db.bookDao.upsert(old);
+      await expectLater(
+        service.commitSwitch(old, prepared, bookDao: db.bookDao),
+        throwsA(isA<SourceException>()),
+      );
+      expect(await db.bookDao.getByUrl(old.bookUrl), isNotNull);
+      expect(await db.bookDao.getByUrl(candidate.bookUrl), isNull);
+    });
+
     for (final remove in [false, true]) {
       test(remove ? '換源搬封面時刪書不會寫回' : '換源搬封面時保留剛存的進度', () async {
         final old = _currentBook();
