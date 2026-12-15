@@ -29,7 +29,7 @@ Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，發布 Android `
 - CI 在開 PR、PR 有新推送、推上 `beta` 時跑；做到一半推分支不會跑。
 - 推送前的 hook 看 `pre-push:` 開頭那一行，Git 會在它後面再印遠端訊息。
 - 給使用者看畫面：小調整用模擬器的開發模式跑分支、改了就熱重載（`docs/agents/emulator.md`「開發模式」）；候選並排、淺深一起看時用 `test/support/screenshot.dart` 畫成 PNG，對照整個 App 時重拍 `test/screens/`。模擬器只看版面；找卡頓例外，照 ADR 0096 用限速的模擬器（`docs/agents/emulator.md`「找卡頓」）。
-- 閱讀器離線壓測按需跑 `tool/reader_stress/run.sh`。預設七組，可指定一組或多組：`fixed` 跨章與操作 500 次、`close` 返回重開 100 次、`ctrl` 先停再返回對照、`edge` 慢章與接手、`light` 與 `dark` 字行比對、`soak` 模擬連讀 30 分鐘。另用 `gc` 量拖動 6 秒、`continuous` 量連拖 60 秒的回收時機。原始記錄與各組耗時在 `.local/reader-stress/`。Android 模擬器逐行截圖比較用 `tool/phone_trace/text_motion.py`。
+- 閱讀器離線壓測按需跑 `tool/reader_stress/run.sh`。預設七組，可指定一組或多組：`fixed` 跨章與操作 500 次、`close` 返回重開 100 次、`ctrl` 先停再返回對照、`edge` 慢章與接手、`light` 與 `dark` 字行比對、`soak` 模擬連讀 30 分鐘。另用 `gc` 量拖動 6 秒、`continuous` 量連拖 60 秒的回收時機。原始記錄與各組耗時在 `.local/reader-stress/`。Android 模擬器逐行截圖比較用 `tool/phone_trace/text_motion.py`。比對 120 Hz 模擬器的正文快滑用 `python tool/phone_trace/reader_scroll_report.py <場景資料夾…>`，每組放 `scene.sh` 錄的 `scene-r-scroll-輪次.pftrace`，一起看停頓與系統更新間隔。
 - 改到轉場、骨架換場、開 App 進場、跳章，或宣稱某段工作已離開主執行緒時，用 `tool/frame_budget_compare.sh` 量前後，表寫進 commit message。工作量不由 CI 擋，怎麼跑、怎麼看 `FRAME_WORK` 照 `docs/agents/main-thread.md`「量測工作量」。
 - 發測試版前的基本功能檢查由發版流程在 GitHub 的 Android 模擬器上用 Maestro 跑（`docs/agents/release.md`）；只有正式版才出錯時，agent 自己開模擬器重現（`docs/agents/emulator.md`）。
 - `third_party/` 是改過的套件，改了記進各自的 `PATCHES.md`。
