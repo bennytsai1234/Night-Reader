@@ -1,5 +1,3 @@
-import 'dart:ui' as ui;
-
 import 'package:flutter/rendering.dart' show PipelineOwner;
 import 'package:flutter/widgets.dart';
 
@@ -7,6 +5,9 @@ import 'package:night_reader/features/reader/text_view/core/text_view_types.dart
 import 'package:night_reader/features/reader/text_view/illustration/illustration_images.dart';
 import 'package:night_reader/features/reader/text_view/measure/measurement_store.dart';
 import 'package:night_reader/features/reader/text_view/paragraph/paragraph_cache.dart';
+
+import 'block_sliver.dart';
+import 'text_paint_batch.dart';
 
 final class CachedBlockWidget extends LeafRenderObjectWidget {
   const CachedBlockWidget({
@@ -38,6 +39,9 @@ final class CachedBlockWidget extends LeafRenderObjectWidget {
       paragraphCache: paragraphCache,
       textColor: textColor,
       devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
+      textPaint: context
+          .findAncestorRenderObjectOfType<RenderBlockSliver>()!
+          .textPaint,
     );
   }
 
@@ -53,7 +57,10 @@ final class CachedBlockWidget extends LeafRenderObjectWidget {
       ..measurementStore = measurementStore
       ..paragraphCache = paragraphCache
       ..textColor = textColor
-      ..devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
+      ..devicePixelRatio = MediaQuery.devicePixelRatioOf(context)
+      ..textPaint = context
+          .findAncestorRenderObjectOfType<RenderBlockSliver>()!
+          .textPaint;
   }
 }
 
@@ -66,6 +73,7 @@ final class RenderCachedBlock extends RenderBox {
     required this._paragraphCache,
     required this._textColor,
     required this._devicePixelRatio,
+    required this.textPaint,
   });
 
   BlockKey _blockKey;
@@ -75,6 +83,7 @@ final class RenderCachedBlock extends RenderBox {
   ParagraphCache _paragraphCache;
   Color _textColor;
   double _devicePixelRatio;
+  TextPaintBatch textPaint;
 
   set devicePixelRatio(double value) {
     if (_devicePixelRatio == value) return;
@@ -179,17 +188,25 @@ final class RenderCachedBlock extends RenderBox {
   void paint(PaintingContext context, Offset offset) {
     final entry = _paragraph?.entry;
     if (entry == null || size.isEmpty) return;
-    final canvas = context.canvas;
     final illustration = entry.illustration;
     if (illustration != null) {
-      _paintIllustration(canvas, offset, illustration);
+      _paintIllustration(context.canvas, offset, illustration);
       return;
     }
 
     if (entry.bakedColor == _textColor) {
-      _paintText(canvas, offset, entry);
+      textPaint.paint(
+        context,
+        offset,
+        size,
+        localToGlobal(Offset.zero) * _devicePixelRatio,
+        _devicePixelRatio,
+        entry.paragraph,
+        entry.localTop,
+      );
       return;
     }
+    final canvas = context.canvas;
     // 換色中的舊段落只暫時顯示，沿用原段落套色。
     canvas.save();
     canvas.clipRect(offset & size);
@@ -200,44 +217,6 @@ final class RenderCachedBlock extends RenderBox {
     canvas.drawParagraph(entry.paragraph, offset - Offset(0, entry.localTop));
     canvas.restore();
     canvas.restore();
-  }
-
-  static final _pixelPaint = Paint()
-    ..filterQuality = FilterQuality.none
-    ..isAntiAlias = false;
-
-  // 捲動整頁只移動整數個實體像素。保留區塊原點的小數部分，讓字形
-  // 落在直接畫到螢幕時的同一位置，合成時再一比一貼回原點。
-  void _paintText(Canvas canvas, Offset offset, ParagraphEntry entry) {
-    final ratio = _devicePixelRatio;
-    final origin = localToGlobal(Offset.zero) * ratio;
-    final phase = Offset(origin.dx % 1, origin.dy % 1);
-    final recorder = ui.PictureRecorder();
-    Canvas(recorder)
-      ..translate(phase.dx, phase.dy)
-      ..scale(ratio)
-      ..clipRect(Offset.zero & size)
-      ..drawParagraph(entry.paragraph, Offset(0, -entry.localTop));
-    final picture = recorder.endRecording();
-    try {
-      final image = picture.toImageSync(
-        (size.width * ratio + phase.dx).ceil(),
-        (size.height * ratio + phase.dy).ceil(),
-      );
-      // 既有的獨立繪製層持有影像，段落更新或離開時隨層一併釋放。
-      try {
-        canvas
-          ..save()
-          ..translate(offset.dx, offset.dy)
-          ..scale(1 / ratio)
-          ..drawImage(image, -phase, _pixelPaint)
-          ..restore();
-      } finally {
-        image.dispose();
-      }
-    } finally {
-      picture.dispose();
-    }
   }
 
   /// 插圖塊畫圖，照原色（ADR 0050）。圖在交給排版前已解碼好；被擠出
