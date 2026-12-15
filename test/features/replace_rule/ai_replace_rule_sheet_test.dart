@@ -29,13 +29,13 @@ const _bonus = '【閒話區·加更】留言滿 500 則，加更一章';
 const _author = '【作者閒話區】明天晚上八點公布活動名單';
 const _prose = '天還亮著，村口的人一盞盞點起燈來，照著遠道而來的客人踏過泥地。';
 
-AiReplaceRuleRequest _requestFor(String chapter) => (
+AiReplaceRuleRequest _requestFor(String chapter, {bool isLocal = false}) => (
   chapter: chapter,
   selection: (start: 0, end: chapter.length),
   bookName: '夜雨聽書',
-  sourceName: '小說站',
-  scope: kOrigin,
-  isLocal: false,
+  sourceName: isLocal ? '本地書' : '小說站',
+  scope: isLocal ? '夜雨聽書' : kOrigin,
+  isLocal: isLocal,
   chineseConvertType: 0,
 );
 
@@ -137,7 +137,11 @@ Future<void> openAiRuleFixture(
       await store.saveRawContent(
         book: book,
         chapter: (await chapters.getChapter(kBookUrl, index))!,
-        content: [ad, ...kParagraphs].join('\n'),
+        content: [
+          if (index == 1) ...['窗外的雨聲漸漸小了。', '書鋪的燈剛熄。'],
+          ad,
+          ...kParagraphs,
+        ].join('\n'),
         saveChapterMetadata: false,
       );
     }
@@ -220,10 +224,25 @@ void main() {
     expect(find.text('第 5 章'), findsOneWidget);
     // 疑似正文只列在「可能是正文」底下，下面的清單不重複。
     expect(find.text(_prose), findsOneWidget);
+    final calls = inputs.length;
+    Future<void> toggleExcerpt(String text) async {
+      await tester.ensureVisible(find.text(text));
+      await settle(tester, const Duration(milliseconds: 300));
+      await tester.tap(find.text(text));
+      await settle(tester, const Duration(milliseconds: 300));
+    }
+
+    await toggleExcerpt(_prose);
+    expect(find.text('前後文'), findsOneWidget);
+    expect(
+      find.textContaining('$_prose\n${kParagraphs.first}', findRichText: true),
+      findsOneWidget,
+    );
     await tester.ensureVisible(find.text('移除閒話區'));
     await tester.tap(find.text('移除閒話區'));
     await settle(tester, const Duration(milliseconds: 300));
     expect(find.text('替換前'), findsOneWidget);
+    expect(find.text('前後文'), findsNothing);
     final marked = tester.widget<Text>(
       find.byWidgetPredicate(
         (widget) =>
@@ -244,6 +263,32 @@ void main() {
     expect(find.text('2 次 · 首次出現在第 1 章'), findsOneWidget);
     expect(find.text(_bonus), findsOneWidget);
     expect(find.text(_author), findsOneWidget);
+    await toggleExcerpt(_bonus);
+    expect(find.text('前後文'), findsOneWidget);
+    final snippet = tester.widget<Text>(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Text &&
+            widget.textSpan?.toPlainText().contains(
+                  '書鋪的燈剛熄。\n$_bonus\n${kParagraphs.first}',
+                ) ==
+                true,
+      ),
+    );
+    final spans = (snippet.textSpan! as TextSpan).children!
+        .whereType<TextSpan>();
+    expect(
+      spans
+          .singleWhere(
+            (span) => span.style?.decoration == TextDecoration.lineThrough,
+          )
+          .text,
+      _bonus,
+    );
+    await toggleExcerpt(_bonus);
+    expect(find.text('前後文'), findsNothing);
+    expect(inputs, hasLength(calls));
+    expect(await tester.runAsync(getIt<ReplaceRuleDao>().getAll), isEmpty);
 
     await tester.tap(find.text('儲存'));
     final repo = runtime.repository;
@@ -266,6 +311,89 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await settle(tester);
   });
+
+  for (final local in [false, true]) {
+    testWidgets('${local ? '本地書' : '網路書'}選擇套用範圍只影響本次勾選的規則', (tester) async {
+      final request = _requestFor(_ad, isLocal: local);
+      final rules = [
+        for (final word in ['閒話區', '留言'])
+          ReplaceRule(name: word, pattern: word, scope: request.scope),
+      ];
+      final saved = <ReplaceRule>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => AiReplaceRuleSheet.show(
+                  context,
+                  request: request,
+                  generate: (_, _) async => (
+                    suggestions: [
+                      for (final rule in rules)
+                        AiReplaceRuleSuggestion(
+                          rule: rule,
+                          changedCount: 1,
+                          before: _ad,
+                          after: rule.apply(_ad),
+                        ),
+                    ],
+                    failures: <String>[],
+                  ),
+                  onSave: (checked) async => saved.addAll(checked),
+                ),
+                child: const Text('開始'),
+              ),
+            ),
+          ),
+        ),
+      );
+      Future<void> tap(String label) async {
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+
+      const book = '套用到同名書「夜雨聽書」';
+      final initial = local ? book : '套用到書源「小說站」';
+      await tap('開始');
+      await tap(initial);
+      expect(find.text('同一書源'), local ? findsNothing : findsOneWidget);
+      await tap('取消');
+      await tap(initial);
+      await tap('所有書');
+      expect(find.text('只在這本書試套'), findsOneWidget);
+      expect(saved, isEmpty);
+      await tester.tap(find.byType(Checkbox).last);
+      await tester.pumpAndSettle();
+      await tap('儲存');
+      expect(saved.single.name, rules.first.name);
+      expect(saved.single.scope, isNull);
+      expect(
+        saved.single.appliesToContent(bookName: '春日', bookOrigin: '另一書源'),
+        isTrue,
+      );
+      expect(rules.map((r) => r.scope), everyElement(request.scope));
+
+      await tap('開始');
+      expect(find.text(initial), findsOneWidget);
+      if (!local) {
+        await tap(initial);
+        await tap('同名書');
+        expect(find.text(book), findsOneWidget);
+      }
+      await tester.tap(find.byType(Checkbox).first);
+      await tester.pumpAndSettle();
+      await tap('儲存');
+      expect(saved, hasLength(2));
+      expect(saved.last.name, rules.last.name);
+      expect(saved.last.scope, request.bookName);
+      expect(
+        saved.last.appliesToContent(bookName: '春日', bookOrigin: kOrigin),
+        isFalse,
+      );
+      expect(rules.map((r) => r.scope), everyElement(request.scope));
+    });
+  }
 
   testWidgets('多條勾選規則合起來會清空整章時不儲存', (tester) async {
     const text = '甲乙丙丁戊己庚辛';

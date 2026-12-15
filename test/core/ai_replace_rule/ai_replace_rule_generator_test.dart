@@ -391,7 +391,7 @@ void main() {
     expect(feedback, contains('已遮蔽'));
     expect(feedback, isNot(contains('fake-cookie-secret')));
     expect(
-      result.suggestions.single.bookReview!.possibleProse.single.number,
+      result.suggestions.single.bookReview!.possibleProse.single.firstChapter,
       3,
     );
   });
@@ -424,7 +424,10 @@ void main() {
     final review = suggestion.bookReview!;
     expect(review.changedChapters, 2);
     expect(review.changedCount, 2);
-    expect(review.removedText.last, (text: prose, count: 1, firstChapter: 2));
+    final item = review.removedText.last;
+    expect((item.text, item.count, item.firstChapter), (prose, 1, 2));
+    expect(item.after, '\n燈亮了。');
+    expect(review.possibleProse.single, item);
   });
 
   test('整行比對只有括號與字元集合時，要求 AI 補固定字樣', () async {
@@ -475,6 +478,50 @@ void main() {
     expect(suggestion.after, '雨聲落在巷口。');
   });
 
+  test('前後文取目錄最早那一章第一處，不跟著試套順序或重複文字跑', () async {
+    const ad = '【閒話區】留言領取積分';
+    final job = await AiReplaceRuleBookJob.open((
+      number: 9,
+      text: '本章。\n$ad\n本章後文。',
+    ), CancelToken());
+    addTearDown(job.close);
+    job.addChapter((number: 10, text: '下一章。\n$ad'));
+    job.addChapter((
+      number: 2,
+      text: '更早。\r\n甲。\r\n乙。\r\n$ad\r\n丙。\r\n丁。\r\n$ad\r\n不該看到的。',
+    ));
+    final review = await job.review(
+      rule: ReplaceRule(pattern: r'(?m)^【閒話區】[^\r\n]*(?:\r?\n|$)'),
+      chineseConvertType: 0,
+      selection: ad,
+      secrets: const {},
+      current: (count: 1, removed: ad.length, length: 24),
+      timeLimit: const Duration(seconds: 10),
+    );
+    final row = review.removedText.single;
+    expect((row.firstChapter, row.count, row.text), (2, 4, ad));
+    expect(row.before, '…甲。\r\n乙。\r\n');
+    expect(row.after, '\r\n丙。\r\n丁。…');
+  });
+
+  test('句內只刪掉的字會被標出，前後文保留群組文字，略過插圖', () async {
+    final job = await AiReplaceRuleBookJob.open((
+      number: 1,
+      text: '雨聲\uE000落在廣告巷口。',
+    ), CancelToken());
+    addTearDown(job.close);
+    final review = await job.review(
+      rule: ReplaceRule(pattern: '(落在)廣告(巷口)', replacement: r'$1$2'),
+      chineseConvertType: 0,
+      selection: '廣告',
+      secrets: const {},
+      current: (count: 1, removed: 2, length: 9),
+      timeLimit: const Duration(seconds: 10),
+    );
+    final row = review.removedText.single;
+    expect((row.before, row.text, row.after), ('雨聲落在', '廣告', '巷口。'));
+  });
+
   test('保留最多二十種刪除文字，按次數、首次章節排序', () async {
     final first = List.generate(22, (i) => '【閒話區】第 $i 則').join('\n');
     final job = await AiReplaceRuleBookJob.open((
@@ -522,7 +569,7 @@ void main() {
     expect(review.possibleProse, hasLength(5));
     expect(
       review.possibleProse.every(
-        (row) => row.number == 2 && prose.contains(row.text),
+        (row) => row.firstChapter == 2 && prose.contains(row.text),
       ),
       isTrue,
     );

@@ -104,6 +104,15 @@ class AiReplaceRuleSheet extends StatefulWidget {
   State<AiReplaceRuleSheet> createState() => _AiReplaceRuleSheetState();
 }
 
+enum _RuleScope {
+  source('同一書源'),
+  book('同名書'),
+  all('所有書');
+
+  const _RuleScope(this.label);
+  final String label;
+}
+
 class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
   AiReplaceRuleResult? _result;
   AiReplaceRuleLoadProgress? _loadProgress;
@@ -111,8 +120,12 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
   String? _saveError;
   bool _saving = false;
   final _checked = <int>{};
+  late _RuleScope _scope = widget.request.isLocal
+      ? _RuleScope.book
+      : _RuleScope.source;
   final _savePreview = ReplaceRulePreview();
   int? _expanded;
+  AiReplaceRuleRemovedText? _openedRemoval;
   static final _han = RegExp(r'\p{Script=Han}', unicode: true);
 
   @override
@@ -154,6 +167,26 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
     }
   }
 
+  Future<void> _selectScope() async {
+    final picked = await showAppActionSheet<_RuleScope>(
+      context: context,
+      title: '套用範圍',
+      actions: [
+        for (final scope in _RuleScope.values)
+          if (scope != _RuleScope.source || !widget.request.isLocal)
+            AppSheetAction(
+              label: scope.label,
+              value: scope,
+              selected: _scope == scope,
+              enabled:
+                  scope != _RuleScope.book ||
+                  widget.request.bookName.trim().isNotEmpty,
+            ),
+      ],
+    );
+    if (mounted && picked != null) setState(() => _scope = picked);
+  }
+
   Future<void> _save() async {
     final result = _result;
     if (result == null || _checked.isEmpty || _saving) return;
@@ -162,10 +195,16 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
       _saveError = null;
     });
     try {
+      final scope = switch (_scope) {
+        _RuleScope.source => widget.request.scope,
+        _RuleScope.book => widget.request.bookName,
+        _RuleScope.all => null,
+      };
       final rules = [
         for (var i = 0; i < result.suggestions.length; i++)
           if (_checked.contains(i) && result.suggestions[i].canSave)
-            result.suggestions[i].rule,
+            ReplaceRule.fromJson(result.suggestions[i].rule.toJson())
+              ..scope = scope,
       ];
       if (rules.length > 1) {
         final combined = await _savePreview.run(
@@ -244,13 +283,19 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
             children: [
               if (result.suggestions.isNotEmpty)
                 GroupedRow(
-                  title: widget.request.isLocal
-                      ? '${context.ui('套用到')}「${widget.request.bookName}」'
-                      : widget.request.sourceName.isEmpty
-                      ? context.ui('套用到目前書源')
-                      : '${context.ui('套用到書源')}「${widget.request.sourceName}」',
+                  title: switch (_scope) {
+                    _RuleScope.source =>
+                      widget.request.sourceName.isEmpty
+                          ? context.ui('套用到目前書源')
+                          : '${context.ui('套用到書源')}「${widget.request.sourceName}」',
+                    _RuleScope.book =>
+                      '${context.ui('套用到同名書')}「${widget.request.bookName}」',
+                    _RuleScope.all => context.ui('套用到所有書'),
+                  },
                   translateTitle: false,
-                  showChevron: false,
+                  subtitle: _scope == _RuleScope.all ? '只在這本書試套' : null,
+                  onTap: _selectScope,
+                  enabled: !_saving,
                 ),
               for (var i = 0; i < result.suggestions.length; i++) ...[
                 _suggestionRow(context, i, result.suggestions[i]),
@@ -294,8 +339,10 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
       subtitle: [count, ...suggestion.notes, ?warning].join('\n'),
       maxSubtitleLines: 7,
       showChevron: true,
-      onTap: () =>
-          setState(() => _expanded = _expanded == index ? null : index),
+      onTap: () => setState(() {
+        _expanded = _expanded == index ? null : index;
+        _openedRemoval = null;
+      }),
       trailing: Semantics(
         label: '${context.ui('選取規則')}「${suggestion.rule.name}」',
         child: Checkbox(
@@ -319,7 +366,7 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
   Iterable<Widget> _removedContent(AiReplaceRuleBookReview book) sync* {
     if (book.removedText.isEmpty) return;
     // 疑似正文的先列、只列一次：下面的清單不重複同一段字。
-    final prose = {for (final excerpt in book.possibleProse) excerpt.text};
+    final prose = book.possibleProse.toSet();
     if (book.possibleProse.isNotEmpty) {
       yield const GroupedRow(
         title: '可能是正文',
@@ -328,18 +375,12 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
         showChevron: false,
       );
       for (final excerpt in book.possibleProse) {
-        yield GroupedRow(
-          title: excerpt.text,
-          translateTitle: false,
-          subtitle: '第 ${_number(excerpt.number)} 章',
-          maxTitleLines: 3,
-          showChevron: false,
-        );
+        yield* _removalRow(excerpt, '第 ${_number(excerpt.firstChapter)} 章');
       }
     }
     final others = [
       for (final item in book.removedText)
-        if (!prose.contains(item.text)) item,
+        if (!prose.contains(item)) item,
     ];
     if (others.isNotEmpty) {
       yield const GroupedRow(
@@ -349,18 +390,41 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
       );
     }
     for (final item in others) {
-      yield GroupedRow(
-        title: item.text,
-        translateTitle: false,
-        subtitle:
-            '${_number(item.count)} 次 · 首次出現在第 ${_number(item.firstChapter)} 章',
-        maxTitleLines: 3,
-        showChevron: false,
+      yield* _removalRow(
+        item,
+        '${_number(item.count)} 次 · 首次出現在第 ${_number(item.firstChapter)} 章',
       );
     }
-    final remaining = book.distinctCount - book.removedText.length;
+    final remaining = book.distinctCount - prose.length - others.length;
     if (remaining > 0) {
       yield GroupedRow(title: '另有 ${_number(remaining)} 種', showChevron: false);
+    }
+  }
+
+  Iterable<Widget> _removalRow(
+    AiReplaceRuleRemovedText item,
+    String subtitle,
+  ) sync* {
+    final isOpen = _openedRemoval == item;
+    yield GroupedRow(
+      title: item.text,
+      translateTitle: false,
+      subtitle: subtitle,
+      maxTitleLines: 3,
+      onTap: () => setState(() => _openedRemoval = isOpen ? null : item),
+    );
+    if (isOpen) {
+      yield _previewText(
+        context,
+        '前後文',
+        item.before + item.text + item.after,
+        removed: [
+          (
+            start: item.before.length,
+            end: item.before.length + item.text.length,
+          ),
+        ],
+      );
     }
   }
 
