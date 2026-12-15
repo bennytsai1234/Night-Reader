@@ -83,20 +83,21 @@ final class AppNotice {
   void _present(NoticeHandle notice) {
     notice._animation = null;
     _current = notice;
-    final action = notice.action;
     final progress = notice is ProgressNotice;
     final controller = _host.showSnackBar(
       SnackBar(
+        padding: EdgeInsets.zero,
         content: Builder(
           builder: (context) {
             // 原生逾時會先退場，closed 要到動畫結束才通知。
             notice._animation = context
                 .findAncestorWidgetOfExactType<SnackBar>()
                 ?.animation;
-            return progress ? _ProgressText(notice) : UiText(notice.message);
+            return progress
+                ? _ProgressText(notice)
+                : _NoticeContent(notice, notice.message, notice.action);
           },
         ),
-        action: action == null ? null : _button(notice, action),
         persist: false,
         dismissDirection: DismissDirection.down,
         // 原生倒數不能在換字時重設。留足最後一刻回來的結果也能看完的時間。
@@ -321,17 +322,109 @@ class _ProgressTextState extends State<_ProgressText> {
       duration: AppMotion.fade,
       switchInCurve: AppMotion.fadeCurve,
       switchOutCurve: AppMotion.fadeCurve,
-      child: KeyedSubtree(
+      child: _NoticeContent(
+        widget.notice,
+        text,
+        result?.action,
         key: ValueKey(result),
-        child: result?.action == null
-            ? UiText(text)
-            : Row(
-                children: [
-                  Expanded(child: UiText(text)),
-                  AppNotice._button(widget.notice, result!.action!),
-                ],
-              ),
       ),
+    );
+  }
+}
+
+/// 一般、進行中與結果共用同一種長條。動作和訊息一起換，只有帶動作才畫分隔線。
+class _NoticeContent extends StatelessWidget {
+  const _NoticeContent(this.notice, this.message, this.action, {super.key});
+
+  final NoticeHandle notice;
+  final String message;
+  final NoticeAction? action;
+
+  static final _latin = RegExp(r'[A-Za-z]+');
+  static final _han = RegExp(r'[㐀-鿿]');
+
+  // 中英混排時把英文字母收小一級，計數和標點沿用中文大小。
+  Widget _message() {
+    if (!_han.hasMatch(message) || !_latin.hasMatch(message)) {
+      return UiText(message);
+    }
+    final spans = <TextSpan>[];
+    var start = 0;
+    for (final word in _latin.allMatches(message)) {
+      if (word.start > start) {
+        spans.add(TextSpan(text: message.substring(start, word.start)));
+      }
+      spans.add(TextSpan(text: word[0], style: const TextStyle(fontSize: 14)));
+      start = word.end;
+    }
+    if (start < message.length) {
+      spans.add(TextSpan(text: message.substring(start)));
+    }
+    return UiText.rich(TextSpan(children: spans));
+  }
+
+  Widget _withAction(BuildContext context, Widget body, NoticeAction button) {
+    final theme = Theme.of(context);
+    final text = DefaultTextStyle.of(context).style;
+    final separator = Color.alphaBlend(
+      (text.color ?? theme.colorScheme.onInverseSurface).withValues(
+        alpha: 0.32,
+      ),
+      theme.snackBarTheme.backgroundColor ?? theme.colorScheme.inverseSurface,
+    );
+    final style = TextButton.styleFrom(
+      minimumSize: const Size(56, 44),
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      visualDensity: VisualDensity.standard,
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      textStyle: text.copyWith(
+        fontSize: 14,
+        height: 1.25,
+        fontWeight: FontWeight.w600,
+      ),
+      // 只校正按鈕裡的字，整個點擊區仍對齊分隔線。
+      foregroundBuilder: (_, _, child) => InkCentered(child: child!),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) => Row(
+        children: [
+          Expanded(child: body),
+          const SizedBox(width: AppSpacing.md),
+          ColoredBox(
+            color: separator,
+            child: const SizedBox(width: 1, height: 18),
+          ),
+          // 放大字級時按鈕最多佔一半，兩邊各自換行。
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: constraints.maxWidth / 2),
+            child: TextButtonTheme(
+              data: TextButtonThemeData(style: style),
+              child: AppNotice._button(notice, button),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final body = Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+      child: _message(),
+    );
+    final button = action;
+    return Container(
+      constraints: const BoxConstraints(minHeight: 46),
+      alignment: AlignmentDirectional.centerStart,
+      padding: EdgeInsetsDirectional.only(
+        start: AppGrouped.margin,
+        end: button == null ? AppGrouped.margin : AppSpacing.sm,
+      ),
+      child: button == null ? body : _withAction(context, body, button),
     );
   }
 }
