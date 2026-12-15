@@ -16,6 +16,7 @@ import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 /// 下方為可捲動內容。
 class AppBottomSheet extends StatelessWidget {
   final String title;
+  final bool translateTitle;
 
   /// 舊版標題旁的圖示；新版面板只顯示置中標題，保留參數讓既有呼叫端相容。
   final IconData? icon;
@@ -27,8 +28,10 @@ class AppBottomSheet extends StatelessWidget {
   /// 分組卡片的面板才開。
   final bool skeletonEntrance;
 
-  /// 頁首右邊的動作；有它時關閉鈕移到左邊（docs/design/components.md
-  /// 「左右各一顆」）。
+  /// 自訂左側的取消或返回，取代預設關閉鈕。
+  final Widget? leading;
+
+  /// 頁首右邊的動作。有它時預設關閉鈕移到左邊。
   final Widget? trailing;
   final bool showDragHandle;
 
@@ -38,10 +41,12 @@ class AppBottomSheet extends StatelessWidget {
   const AppBottomSheet({
     super.key,
     required this.title,
+    this.translateTitle = true,
     this.icon,
     required this.children,
     this.scrollableContent,
     this.skeletonEntrance = false,
+    this.leading,
     this.trailing,
     this.showDragHandle = true,
     this.maxHeightFactor = 0.9,
@@ -121,19 +126,23 @@ class AppBottomSheet extends StatelessWidget {
                   // 左右各一顆：有右側動作時關閉在左邊；沒有時左邊空出和
                   // 關閉鈕一樣寬，長標題也留在正中。兩側照按鈕自己的大小置中，
                   // 不被撐高。
-                  leading: trailing == null
+                  leading: leading == null && trailing == null
                       ? const SizedBox(
                           width: _headerInset + AppGlass.buttonSize,
                         )
                       : Padding(
                           padding: const EdgeInsets.only(left: _headerInset),
-                          child: Center(widthFactor: 1, child: close),
+                          child: Center(
+                            widthFactor: 1,
+                            child: leading ?? close,
+                          ),
                         ),
                   middle: Semantics(
                     header: true,
                     child: DragOverflowText(
                       child: UiText(
                         title,
+                        translate: translateTitle,
                         maxLines: 1,
                         textAlign: TextAlign.center,
                         style: AppTextStyles.titleSm.copyWith(
@@ -143,10 +152,15 @@ class AppBottomSheet extends StatelessWidget {
                       ),
                     ),
                   ),
-                  trailing: Padding(
-                    padding: const EdgeInsets.only(right: _headerInset),
-                    child: Center(widthFactor: 1, child: trailing ?? close),
-                  ),
+                  trailing: leading != null && trailing == null
+                      ? null
+                      : Padding(
+                          padding: const EdgeInsets.only(right: _headerInset),
+                          child: Center(
+                            widthFactor: 1,
+                            child: trailing ?? close,
+                          ),
+                        ),
                 ),
               ),
             ),

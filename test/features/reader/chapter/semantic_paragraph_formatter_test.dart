@@ -71,10 +71,6 @@ void main() {
       );
       expect(repaired.lines, ['「請進。」她說。', '', '下一段。']);
       expect(repaired.sources, ['「請進。\n」她說。', '', '下一段。']);
-      expect(ReaderContent.sourceParagraphsOf('「請進。\n」她說。\n\n下一段。'), [
-        '「請進。\n」她說。',
-        '下一段。',
-      ]);
     });
 
     test('連續對白每段只有開引號，各段照樣分開', () {

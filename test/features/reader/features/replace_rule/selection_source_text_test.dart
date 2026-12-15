@@ -155,6 +155,110 @@ void main() {
     return shown(raw, title: title, rules: [...rules, rule]);
   }
 
+  group('重新分段後仍以規則真正看到的換行為準', () {
+    Future<RuleStageText> stageOf(
+      String raw, {
+      int index = 0,
+      List<ReplaceRule> rules = const [],
+      bool enabled = true,
+    }) => ReaderContentTransformer.ruleStageParagraphs(
+      book: Book(bookUrl: 'b', name: '測試書', origin: 'local')
+        ..readConfig = ReadConfig(useReplaceRule: enabled, reSegment: true),
+      chapter: BookChapter(url: 'c', title: '第一章'),
+      rawContent: raw,
+      enabledRules: rules,
+      chineseConvertType: 0,
+      sampleParagraph: index,
+    );
+    ParagraphPiece piece(String line, int index, String word) => (
+      paragraphIndex: index,
+      paragraph: line,
+      start: line.indexOf(word),
+      end: line.indexOf(word) + word.length,
+    );
+    ParagraphSelection pick(List<ParagraphPiece> pieces) => (
+      chapterIndex: 0,
+      contentHash: 'h',
+      pieces: pieces,
+      crossesIllustration: false,
+    );
+
+    test('合段的接縫只在跨過它時才包含原換行，原文仍能用來隱藏', () async {
+      const raw = '第一章\n  他走進\n\n房間。  \n他走進房間。';
+      final stage = await stageOf(raw);
+      expect(stage.text, '他走進\n\n房間。\n他走進房間。');
+      expect(stage.sample, '他走進\n\n房間。');
+      expect(stage.paragraphs, ['他走進房間。', '他走進房間。']);
+      String selected(String word) => selectionSourceOf(
+        pick([piece(stage.paragraphs.first, 0, word)]),
+        stage,
+      )!.pattern;
+      expect(selected('走進'), '走進');
+      expect(selected('房間'), '房間');
+      expect(selected('走進房間'), '走進\n\n房間');
+      final hidden = await stageOf(
+        raw,
+        rules: [ReplaceRule(pattern: selected('他走進房間。'), isRegex: false)],
+      );
+      expect(hidden.paragraphs, ['他走進房間。']);
+    });
+
+    test('拆段時不把新換行寫進選段，第二段也能試跑原行', () async {
+      const raw = '他說道。她笑了。';
+      final stage = await stageOf(raw, index: 1);
+      expect(stage.paragraphs, ['他說道。', '她笑了。']);
+      expect(stage.sample, raw);
+      final selected = selectionSourceOf(
+        pick([piece('他說道。', 0, '說道。'), piece('她笑了。', 1, '她笑')]),
+        stage,
+      )!;
+      expect(selected.pattern, '說道。她笑');
+    });
+
+    test('隱藏插圖仍是邊界，修正引號不影響後面文字的位置', () async {
+      final stage = await stageOf(
+        '他說：&quot;晚安。&quot;\n<img src="a.png">\n第二\n段廣告。',
+        index: 1,
+      );
+      expect(stage.paragraphs, hasLength(2));
+      final first = stage.paragraphs.first;
+      final second = stage.paragraphs.last;
+      expect(
+        selectionSourceOf(pick([piece(first, 0, first)]), stage)!.pattern,
+        '他說：&quot;晚安。&quot;',
+      );
+      expect(
+        selectionSourceOf(
+          pick([piece(first, 0, '晚安'), piece(second, 1, '第二')]),
+          stage,
+        )!.crossesIllustration,
+        isTrue,
+      );
+      expect(
+        selectionSourceOf(pick([piece(second, 1, '段廣告')]), stage)!.pattern,
+        '段廣告',
+      );
+      expect(stage.sample, '第二\n段廣告。');
+    });
+
+    test('多條規則改字、刪整行、合段後，試跑框仍用替換前的完整原行', () async {
+      const raw = '第一章\n廣告\n甲\n乙。\n末段。';
+      final rules = [
+        ReplaceRule(pattern: r'(?m)^廣告\n', order: 1),
+        ReplaceRule(pattern: '甲', replacement: '很長的開頭', order: 2),
+        ReplaceRule(pattern: '開頭', replacement: '一段', order: 3),
+      ];
+      final stage = await stageOf(raw, rules: rules);
+      expect(stage.sample, '甲\n乙。');
+      expect(stage.paragraphs.first, '很長的一段乙。');
+      expect((await stageOf(raw, rules: rules, index: 1)).sample, '末段。');
+      expect(
+        (await stageOf(raw, rules: rules, enabled: false)).sample,
+        '廣告\n甲\n乙。',
+      );
+    });
+  });
+
   test('跨段選取連段落之間的換行一起比對，選到的幾段整個不見', () async {
     expect(
       await hideAcross(
@@ -380,12 +484,9 @@ void main() {
         rawContent: raw,
         enabledRules: rules,
         chineseConvertType: 0,
+        sampleParagraph: index,
       );
-      return sourceParagraphAt(
-        ReaderContent.sourceParagraphsOf(raw),
-        stage.paragraphs,
-        index,
-      );
+      return stage.sample!;
     }
 
     test('隱藏整段之後，畫面頂端那一段對到它自己的原文', () async {
