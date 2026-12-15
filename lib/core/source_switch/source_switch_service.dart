@@ -596,8 +596,11 @@ class SourceSwitchService {
     final retireAssets = _assetRetirer;
     if (sourceIdentityChanged && retireAssets != null) {
       try {
+        final previousPath = migratedBook.customCoverLocalPath;
         await retireAssets(oldBook, migratedBook);
-        await books.upsert(migratedBook);
+        if (previousPath != migratedBook.customCoverLocalPath) {
+          await books.saveMovedCover(migratedBook);
+        }
       } catch (error, stackTrace) {
         AppLog.e(
           'Source switch committed but old source assets could not be retired: '

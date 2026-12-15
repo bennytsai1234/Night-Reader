@@ -139,21 +139,31 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   /// 封面下載完、存進手機之後補上檔案位置。只改封面檔的兩欄，而且只在這本
   /// 書還在、自訂封面網址還是下載時那一個的時候寫：下載的期間讀者可能換了
   /// 封面，或把書移出書架。
-  Future<void> saveStoredCover(Book book) {
+  Future<void> saveStoredCover(Book book) => _saveCoverPaths(
+    book,
+    BooksCompanion(
+      coverLocalPath: Value(book.coverLocalPath),
+      customCoverLocalPath: Value(book.customCoverLocalPath),
+    ),
+  );
+
+  /// 換源只搬自訂封面。搬檔時新書源的封面可能已經存好。
+  Future<void> saveMovedCover(Book book) => _saveCoverPaths(
+    book,
+    BooksCompanion(customCoverLocalPath: Value(book.customCoverLocalPath)),
+  );
+
+  Future<void> _saveCoverPaths(Book book, BooksCompanion paths) {
     final custom = book.customCoverUrl;
     return (update(books)..where(
           (t) =>
               t.bookUrl.equals(book.bookUrl) &
+              t.origin.equals(book.origin) &
               (custom == null
                   ? t.customCoverUrl.isNull()
                   : t.customCoverUrl.equals(custom)),
         ))
-        .write(
-          BooksCompanion(
-            coverLocalPath: Value(book.coverLocalPath),
-            customCoverLocalPath: Value(book.customCoverLocalPath),
-          ),
-        );
+        .write(paths);
   }
 
   /// 存封面：自訂封面網址與存在這台的封面檔。
