@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/features/comic_reader/comic_page_view.dart';
 import 'package:flutter/services.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -1172,43 +1172,6 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     );
   }
 
-  /// 開書失敗的按鈕：有解法（登入、前往驗證）時排第一，「重試」退成次要。
-  Widget _openFailureActions(Object error) {
-    final remedy = SourceFailureRemedy.of(error.toString(), _source);
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (remedy != null) ...[
-          FilledButton(
-            onPressed: () => unawaited(_runOpenRemedy(remedy)),
-            child: UiText(remedy.label),
-          ),
-          const SizedBox(width: AppSpacing.md),
-          TextButton(onPressed: _retryOpen, child: const UiText('重試')),
-        ] else
-          FilledButton(onPressed: _retryOpen, child: const UiText('重試')),
-      ],
-    );
-  }
-
-  Widget _buildOpenFailure(Object loadError, StylePalette palette) => Center(
-    child: Padding(
-      padding: const EdgeInsets.all(32),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          UiText(
-            '打不開這本漫畫：$loadError',
-            textAlign: TextAlign.center,
-            style: TextStyle(color: palette.readerText),
-          ),
-          const SizedBox(height: 16),
-          _openFailureActions(loadError),
-        ],
-      ),
-    ),
-  );
-
   /// 紙上骨架的方塊：和條漫還不知道寬高時的骨架同大小（寬滿、高是寬的
   /// [ComicStripModel.defaultAspectRatio] 倍），由上往下排滿畫面。
   List<Rect> _paperLines = const [];
@@ -1261,7 +1224,14 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       return Stack(
         fit: StackFit.expand,
         children: [
-          if (loadError != null) _buildOpenFailure(loadError, palette),
+          if (loadError != null)
+            ComicLoadError.view(
+              title: '打不開這本漫畫',
+              error: loadError,
+              onRetry: _retryOpen,
+              remedy: SourceFailureRemedy.of(loadError.toString(), _source),
+              onRemedy: _runOpenRemedy,
+            ),
           _buildPaper(palette),
         ],
       );

@@ -34,6 +34,7 @@ class _Harness {
   Future<void> pump(
     WidgetTester tester, {
     SourceFailureRemedy? Function(Object error)? remedyFor,
+    ValueChanged<String>? webUrlOpener,
     double initialFraction = 0,
     bool started = false,
   }) async {
@@ -53,6 +54,7 @@ class _Harness {
             titleOf: (i) => '第${i + 1}話',
             gapBetween: (a, b) => 0,
             remedyFor: remedyFor,
+            webUrlOpener: webUrlOpener,
             initialFraction: initialFraction,
           ),
         ),
@@ -223,6 +225,48 @@ void main() {
     expect(find.text('已達盡頭'), findsOneWidget);
     expect(find.text('這一章：'), findsOneWidget);
     expect(harness.source.requestedChapters, isNot(contains(-1)));
+  });
+
+  testWidgets('單張失敗仍可開啟網頁、重試後只補回該張', (tester) async {
+    final source = FakeComicSource()..failingPages.add((0, 0));
+    final harness = _Harness(source);
+    final opened = <String>[];
+    await harness.pump(tester, webUrlOpener: opened.add);
+    expect(find.text('這張圖載不到'), findsOneWidget);
+    expect(find.text('圖抓不到'), findsOneWidget);
+    await tester.tap(find.text('用網頁開啟'));
+    await harness.settle(tester);
+    expect(opened, ['https://example.com/0/0-0.png']);
+    source.failingPages.clear();
+    await tester.tap(find.text('重試'));
+    await harness.settle(tester);
+    expect(find.text('這張圖載不到'), findsNothing);
+    expect(harness.last, const ComicLocation(0, 0));
+  });
+
+  testWidgets('單張需要驗證時讓驗證排第一，完成後重試', (tester) async {
+    final source = FakeComicSource()..failingPages.add((0, 0));
+    final harness = _Harness(source);
+    await harness.pump(
+      tester,
+      webUrlOpener: (_) => fail('不應開網頁'),
+      remedyFor: (_) => SourceFailureRemedy(
+        label: '前往驗證',
+        icon: Icons.lock,
+        run: (_) async {
+          source.failingPages.clear();
+          return true;
+        },
+      ),
+    );
+    expect(find.text('用網頁開啟'), findsNothing);
+    expect(
+      tester.getCenter(find.text('前往驗證')).dx,
+      lessThan(tester.getCenter(find.text('重試')).dx),
+    );
+    await tester.tap(find.text('前往驗證'));
+    await harness.settle(tester);
+    expect(find.text('這張圖載不到'), findsNothing);
   });
 
   testWidgets('這一話抓不到時寫原因，重試後照常顯示', (tester) async {

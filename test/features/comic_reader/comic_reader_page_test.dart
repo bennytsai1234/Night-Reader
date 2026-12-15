@@ -215,7 +215,8 @@ void main() {
       await open(tester, toc: const []);
       await settle(tester);
       expect(find.byType(LoadingVeil), findsNothing);
-      expect(find.textContaining('打不開這本漫畫').hitTestable(), findsOneWidget);
+      expect(find.text('打不開這本漫畫').hitTestable(), findsOneWidget);
+      expect(find.text('目錄是空的'), findsOneWidget);
       expect(find.text('重試').hitTestable(), findsOneWidget);
     });
   });

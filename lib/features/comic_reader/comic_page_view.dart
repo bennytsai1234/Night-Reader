@@ -2,15 +2,12 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
+import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
-import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import 'comic_page_images.dart';
-
-import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
 /// 條漫上的一張圖：已經解碼好的直接畫；還沒到時畫骨架（照骨架呼吸），
 /// 到了淡入；載不到時寫原因，下面「重試」與「用網頁開啟」，其他張照常
@@ -140,12 +137,13 @@ class _ComicPageViewState extends State<ComicPageView> {
       final remedy = widget.remedyFor?.call(error);
       return SizedBox.fromSize(
         size: size,
-        child: _PageError(
+        child: ComicLoadError.view(
+          title: '這張圖載不到',
           error: error,
           onRetry: _retry,
           onOpenWeb: widget.onOpenWeb,
           remedy: remedy,
-          onRemedy: remedy == null ? null : () => unawaited(_runRemedy(remedy)),
+          onRemedy: _runRemedy,
         ),
       );
     }
@@ -214,90 +212,43 @@ class _FadeInState extends State<_FadeIn> with SingleTickerProviderStateMixin {
       FadeTransition(opacity: _opacity, child: widget.child);
 }
 
-/// 一張圖載不到：置中寫原因，下面「重試」與「用網頁開啟」（照 Mihon 的
-/// `ReaderPageError`）。
-class _PageError extends StatelessWidget {
-  const _PageError({
-    required this.error,
-    required this.onRetry,
-    this.onOpenWeb,
-    this.remedy,
-    this.onRemedy,
-  });
-
-  final Object error;
-  final VoidCallback onRetry;
-  final VoidCallback? onOpenWeb;
-
-  /// 有解法（登入、前往驗證）時排第一，「用網頁開啟」不顯示。
-  final SourceFailureRemedy? remedy;
-  final VoidCallback? onRemedy;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = DefaultTextStyle.of(context).style.color;
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xl),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(Icons.broken_image_outlined, size: 40, color: color),
-            const SizedBox(height: AppSpacing.md),
-            UiText(
-              '這張圖載不到',
-              style: AppTextStyles.titleSm.copyWith(color: color),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            DragOverflowText(
-              child: UiText(
-                ComicLoadError.describe(error),
-                textAlign: TextAlign.center,
-                maxLines: 3,
-                style: AppTextStyles.labelSm.copyWith(
-                  color: color?.withValues(alpha: 0.7),
-                ),
-              ),
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            if (remedy case final remedy?)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FilledButton(
-                    onPressed: onRemedy,
-                    child: UiText(remedy.label),
-                  ),
-                  const SizedBox(width: AppSpacing.md),
-                  TextButton(onPressed: onRetry, child: const UiText('重試')),
-                ],
-              )
-            else
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  FilledButton(onPressed: onRetry, child: const UiText('重試')),
-                  if (onOpenWeb case final open?) ...[
-                    const SizedBox(width: AppSpacing.md),
-                    TextButton(onPressed: open, child: const UiText('用網頁開啟')),
-                  ],
-                ],
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// 載入失敗時給使用者看的原因。
 abstract final class ComicLoadError {
+  /// 單張與整本的錯誤都先給能解決問題的動作（ADR 0038）。
+  static Widget view({
+    required String title,
+    required Object error,
+    required VoidCallback onRetry,
+    required SourceFailureRemedy? remedy,
+    required Future<void> Function(SourceFailureRemedy) onRemedy,
+    VoidCallback? onOpenWeb,
+  }) {
+    final retry = AppStateAction(label: '重試', onPressed: onRetry);
+    return AppStateView(
+      icon: Icons.broken_image_outlined,
+      title: title,
+      description: describe(error),
+      tone: AppStateTone.error,
+      primaryAction: remedy == null
+          ? retry
+          : AppStateAction(
+              label: remedy.label,
+              onPressed: () => unawaited(onRemedy(remedy)),
+            ),
+      secondaryAction: remedy != null
+          ? retry
+          : onOpenWeb == null
+          ? null
+          : AppStateAction(label: '用網頁開啟', onPressed: onOpenWeb),
+    );
+  }
+
   static String describe(Object error) {
+    if (error is StateError) return error.message;
     final text = error.toString().replaceFirst(
       RegExp(r'^\w*(Exception|Error): '),
       '',
     );
-    // 放不下的部分由顯示的地方讓讀者拖動看完，這裡不截。
     return text;
   }
 }

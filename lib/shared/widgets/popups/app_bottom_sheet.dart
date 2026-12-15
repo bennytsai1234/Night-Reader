@@ -9,6 +9,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
@@ -35,6 +36,10 @@ class AppBottomSheet extends StatelessWidget {
   final Widget? trailing;
   final bool showDragHandle;
 
+  /// 有確認動作的表單才傳入。改回開啟時的值就不再詢問，儲存中暫停離開。
+  final bool? dirty;
+  final bool saving;
+
   /// 底欄最大高度佔螢幕高度的比例；需要同時看到正文的面板使用較小值。
   final double maxHeightFactor;
 
@@ -50,6 +55,8 @@ class AppBottomSheet extends StatelessWidget {
     this.trailing,
     this.showDragHandle = true,
     this.maxHeightFactor = 0.9,
+    this.dirty,
+    this.saving = false,
   });
 
   static const double _handleWidth = 36;
@@ -73,15 +80,12 @@ class AppBottomSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final chrome = AppChrome.of(context);
-    // 底部面板不會自己避開鍵盤：整個面板墊高鍵盤的高度，可捲動區也跟著
-    // 縮小，靠近底部的輸入框才捲得到鍵盤上方。
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final maxHeight =
         (MediaQuery.sizeOf(context).height - keyboard) * maxHeightFactor;
-    return Padding(
-      padding: EdgeInsets.only(bottom: keyboard),
-      child: _buildBody(context, scheme, chrome, maxHeight),
-    );
+    final body = _buildBody(context, scheme, chrome, maxHeight);
+    if (dirty == null) return body;
+    return DiscardChangesScope(dirty: dirty!, blocked: saving, child: body);
   }
 
   Widget _buildBody(

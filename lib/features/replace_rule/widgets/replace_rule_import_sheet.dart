@@ -52,6 +52,9 @@ Future<List<ReplaceRule>?> showReplaceRuleImportSheet(
         final count = selected.where((value) => value).length;
         return AppBottomSheet(
           title: '匯入 ${items.length} 個替換規則',
+          dirty: items.indexed.any(
+            (entry) => selected[entry.$1] != entry.$2.selectedByDefault,
+          ),
           trailing: GlassTextButton(
             label: count == 0 ? '匯入' : '匯入 $count 個',
             emphasized: true,

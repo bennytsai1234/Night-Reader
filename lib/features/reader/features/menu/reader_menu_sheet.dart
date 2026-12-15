@@ -126,7 +126,9 @@ class ReaderSheetScaffold extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final maxHeight = MediaQuery.sizeOf(context).height * maxHeightFactor;
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
+    final maxHeight =
+        (MediaQuery.sizeOf(context).height - keyboard) * maxHeightFactor;
     return SafeArea(
       top: false,
       child: ConstrainedBox(

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -280,24 +281,14 @@ class _BookGroupsSheet extends StatefulWidget {
 }
 
 class _BookGroupsSheetState extends State<_BookGroupsSheet> {
-  late final Set<int> _selected;
-  bool _saving = false;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.addOnly) {
-      // 多選是加入：不預先勾書上現有的分組，按完成只把這次勾的加進去。
-      _selected = <int>{};
-      return;
-    }
-    // 單本：照書上現在的分組勾，取消勾選就是移出。
-    final group = widget.books.isEmpty ? 0 : widget.books.first.group;
-    _selected = {
+  // 多選只加入新分組，單本則能改變已有的歸屬。
+  late final Set<int> _initial = {
+    if (!widget.addOnly && widget.books.isNotEmpty)
       for (final item in widget.provider.groups)
-        if (group & item.groupId != 0) item.groupId,
-    };
-  }
+        if (widget.books.first.group & item.groupId != 0) item.groupId,
+  };
+  late final Set<int> _selected = {..._initial};
+  bool _saving = false;
 
   void _toggle(int groupId) {
     setState(() {
@@ -345,6 +336,8 @@ class _BookGroupsSheetState extends State<_BookGroupsSheet> {
       listenable: widget.provider,
       builder: (context, _) => AppBottomSheet(
         title: '加入分組',
+        dirty: !setEquals(_initial, _selected),
+        saving: _saving,
         trailing: GlassTextButton(
           label: '完成',
           emphasized: true,

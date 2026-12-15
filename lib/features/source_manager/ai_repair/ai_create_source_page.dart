@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/core/ai_repair/ai_create_prompt.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
@@ -84,6 +85,7 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
   void initState() {
     super.initState();
     _url.addListener(_redraw);
+    _title.addListener(_redraw);
     BackgroundWork.instance.addListener(_redraw);
     unawaited(_loadService());
   }
@@ -202,6 +204,14 @@ class _AiCreateSourcePageState extends State<AiCreateSourcePage> {
 
   @override
   Widget build(BuildContext context) {
+    return DiscardChangesScope(
+      dirty: _url.text.isNotEmpty || _title.text.isNotEmpty,
+      blocked: _starting,
+      child: _buildPage(context),
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     final service = _service;
     return Scaffold(
       extendBodyBehindAppBar: true,

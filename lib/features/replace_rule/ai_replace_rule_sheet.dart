@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
@@ -123,9 +124,10 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
   String? _saveError;
   bool _saving = false;
   final _checked = <int>{};
-  late _RuleScope _scope = widget.request.isLocal
-      ? _RuleScope.book
-      : _RuleScope.source;
+  final _initialChecked = <int>{};
+  late _RuleScope _scope = _initialScope;
+  _RuleScope get _initialScope =>
+      widget.request.isLocal ? _RuleScope.book : _RuleScope.source;
   final _savePreview = ReplaceRulePreview();
   AiReplaceRuleSuggestion? _preview;
   static final _han = RegExp(r'\p{Script=Han}', unicode: true);
@@ -154,8 +156,11 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
         _result = result;
         for (var i = 0; i < result.suggestions.length; i++) {
           final suggestion = result.suggestions[i];
-          if (suggestion.canSave && suggestion.warning == null) _checked.add(i);
+          if (suggestion.canSave && suggestion.warning == null) {
+            _initialChecked.add(i);
+          }
         }
+        _checked.addAll(_initialChecked);
       });
     } catch (error) {
       if (!mounted || widget.cancelToken.isCancelled) return;
@@ -258,6 +263,8 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
     final error = _error;
     return AppBottomSheet(
       key: const PageStorageKey('ai-rule-list'),
+      dirty: _scope != _initialScope || !setEquals(_checked, _initialChecked),
+      saving: _saving,
       title: aiReplaceRuleTitle,
       leading: result == null
           ? null

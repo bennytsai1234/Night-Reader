@@ -59,6 +59,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('匯入 2 個'), findsOneWidget);
 
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('放棄這次的修改？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(chosen, isNull);
     await tester.tap(find.text('匯入 2 個'));
     await tester.pumpAndSettle();
     expect([for (final rule in chosen!) rule.id], [5, 6]);

@@ -1291,6 +1291,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
 
             return AppBottomSheet(
               title: '$action分組',
+              dirty: ctrl.text.isNotEmpty,
               trailing: GlassTextButton(
                 label: action,
                 emphasized: true,

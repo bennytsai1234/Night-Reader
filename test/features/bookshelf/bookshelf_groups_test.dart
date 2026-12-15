@@ -555,6 +555,12 @@ void main() {
 
     await tester.tap(find.text('武俠'));
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('關閉').last);
+    await tester.pumpAndSettle();
+    expect(find.text('放棄這次的修改？'), findsOneWidget);
+    expect((await bookDao.getByUrl(book('甲').bookUrl))!.group, 0);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('完成'));
     await tester.pumpAndSettle();
 
