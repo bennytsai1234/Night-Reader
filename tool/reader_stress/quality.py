@@ -1,6 +1,6 @@
 """用固定拖曳的原始畫面核對正文品質。需要 Pillow，搭配 quality.dart 使用。
 
-python3 tool/reader_stress/quality.py <擷取目錄>
+python3 tool/reader_stress/quality.py <擷取目錄> [--reference <改前目錄>]
 回傳 0 表示這條重播沒有異常，1 表示發現異常，2 表示證據不足。
 """
 import argparse
@@ -109,11 +109,42 @@ def inspect_blocks(blocks, ink):
     return errors
 
 
-def inspect(folder):
+def replay(folder):
     meta = json.loads((folder / 'complete.json').read_text(encoding='utf-8'))
     records = (folder / 'frames.jsonl').read_text(encoding='utf-8').splitlines()
     checked(len(records) == meta['frames'] and len(records) > 2, '逐幀記錄不完整')
     checked(type(meta['dark']) is bool and type(meta['settled']) is bool, '缺少主題或停穩狀態')
+    return meta, records
+
+
+def compare(folder, reference):
+    """固定手勢和顯示條件下，逐張核對原始像素（含透明度）。"""
+    checked(folder.resolve() != reference.resolve(), '請使用兩次獨立擷取的畫面')
+    meta, records = replay(folder)
+    baseline, original = replay(reference)
+    for key in ('frames', 'width', 'height', 'scale', 'dark'):
+        checked(meta[key] == baseline[key], f'兩次重播條件不同：{key}')
+    errors = []
+    for index, (before, after) in enumerate(zip(original, records, strict=True)):
+        first, second = json.loads(before), json.loads(after)
+        checked(first['frame'] == second['frame'] == index and
+                first['target'] == second['target'], f'第 {index} 幀手勢不同')
+        old, new = reference / f'{index}.png', folder / f'{index}.png'
+        with Image.open(old) as a, Image.open(new) as b:
+            checked(a.size == b.size == (meta['width'], meta['height']),
+                    f'第 {index} 幀畫面尺寸錯誤')
+            if old.read_bytes() == new.read_bytes():
+                a.verify()
+                continue
+            diff = ImageChops.difference(a.convert('RGBA'), b.convert('RGBA'))
+            bounds = diff.getbbox(alpha_only=False)
+            if bounds:
+                errors.append(dict(frame=index, bounds=bounds))
+    return dict(frames=len(records), errors=errors)
+
+
+def inspect(folder):
+    meta, records = replay(folder)
     width, height = meta['width'], meta['height']
     background = Image.new('RGB', (width, height), 'black' if meta['dark'] else 'white')
     previous = None
@@ -190,9 +221,15 @@ def inspect(folder):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
-    folder = parser.parse_args(argv).folder
+    parser.add_argument('--reference', type=Path, help='只核對同條件兩次重播的原始畫面')
+    args = parser.parse_args(argv)
     try:
-        result = inspect(folder)
+        if args.reference:
+            result = compare(args.folder, args.reference)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            print(f"{result['frames']} 幀，{len(result['errors'])} 幀像素不同", file=sys.stderr)
+            return int(bool(result['errors']))
+        result = inspect(args.folder)
     except (ValueError, KeyError, TypeError, OSError, OverflowError) as error:
         print(f'無法驗收：{error}', file=sys.stderr)
         return 2

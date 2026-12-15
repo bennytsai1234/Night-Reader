@@ -4,12 +4,13 @@ from io import StringIO
 import json
 import math
 from pathlib import Path
+from shutil import copytree
 from tempfile import TemporaryDirectory
 import unittest
 
 from PIL import Image, ImageDraw
 
-from quality import inspect, main, movement, snap
+from quality import compare, inspect, main, movement, snap
 
 
 class QualityTest(unittest.TestCase):
@@ -32,7 +33,7 @@ class QualityTest(unittest.TestCase):
             self.save(i, self.page(offset))
         self.write_records()
         (self.folder / 'complete.json').write_text(json.dumps(
-            dict(frames=len(route), width=48, height=96, dark=False, settled=True,
+            dict(frames=len(route), width=48, height=96, scale=1, dark=False, settled=True,
                  visible=[0, 3], saved=[0, 3])))
 
     def write_records(self):
@@ -55,6 +56,26 @@ class QualityTest(unittest.TestCase):
     def test_subpixel_acceleration_reverse_and_hold(self):
         self.assertEqual(self.codes(), {})
         self.assertEqual(self.status(), 0)
+
+    def test_compare_pixels_including_alpha_across_encodings(self):
+        ref = copytree(self.folder, self.folder / 'original')
+        page = self.page(1).convert('RGBA')
+        self.save(3, page)
+        self.assertEqual(compare(self.folder, ref)['errors'], [])
+        for pixel in [(10, 20, 30, 255), (255, 255, 255, 254)]:
+            page.putpixel((43, 5), pixel)
+            self.save(3, page)
+            self.assertEqual(compare(self.folder, ref)['errors'],
+                             [dict(frame=3, bounds=(43, 5, 44, 6))])
+
+    def test_compare_requires_matching_replays(self):
+        ref = copytree(self.folder, self.folder / 'original')
+        with self.assertRaises(ValueError):
+            compare(self.folder, self.folder)
+        self.rows[3]['target'] += .25
+        self.write_records()
+        with self.assertRaisesRegex(ValueError, '第 3 幀手勢不同'):
+            compare(self.folder, ref)
 
     def test_single_frame_movement_errors(self):
         for y, kind in [(12, '畫面停住'), (10, '違反手勢方向'), (39, '位移突跳')]:
