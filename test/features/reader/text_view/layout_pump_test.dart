@@ -22,6 +22,25 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('ParagraphCache', () {
+    test('滑過多章後只保留最近的段落，已在畫面的段落直到釋放才消失', () {
+      final cache = ParagraphCache();
+      const epoch = LayoutEpoch.initial;
+      BlockKey key(int chapter) =>
+          BlockKey(chapterIndex: chapter, blockIndex: 0);
+      final held = cache.retain(key(0), epoch);
+      for (var i = 0; i < 512; i++) {
+        cache.put(key(i), epoch, _paragraph('第$i章'));
+      }
+      expect(cache.length, 128);
+      expect(cache.contains(key(383), epoch), isFalse);
+      expect(cache.contains(key(384), epoch), isTrue);
+      expect(cache.contains(key(511), epoch), isTrue);
+      expect(held.entry!.paragraph.height, greaterThan(0));
+      held.release();
+      expect(cache.contains(key(0), epoch), isFalse);
+      cache.dispose();
+    });
+
     test('live consumer survives LRU eviction until its lease is released', () {
       final cache = ParagraphCache(capacity: 1);
       const epoch = LayoutEpoch.initial;

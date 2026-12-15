@@ -36,6 +36,7 @@ import 'overlay/reader_unavailable_message.dart';
 import 'overlay/selection_service.dart';
 import 'overlay/reader_text_selection_layer.dart';
 import 'overlay/reader_text_touch.dart';
+import 'paragraph/paragraph_cache.dart';
 import 'pipeline/layout_disk_cache.dart';
 import 'pipeline/layout_pipeline.dart';
 import 'progress/progress_calculator.dart';
@@ -79,7 +80,7 @@ class ReaderTextView extends StatefulWidget {
     this.skeletonPages,
     this.preprocessor = const TextPreprocessor(),
     this.enableDiskCache = true,
-    this.paragraphCacheCapacity = 512,
+    this.paragraphCacheCapacity = ParagraphCache.defaultCapacity,
     this.pageTurnOverlap = 1,
     this.pageTurnDuration = AppMotion.readerPageTurnNormal,
     this.skeletonBreath,

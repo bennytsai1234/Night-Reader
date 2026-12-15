@@ -40,6 +40,9 @@ class Hitch:
     matched: bool = True
     window: tuple = (0, 0)
     """原因可能在的那段時間（ns）：前面排隊三幀的主執行緒開始，到晚到這一幀的主執行緒做完。"""
+    jank_type: str = ''
+    latch_ms: float = 0
+    begin_gap_ms: float | None = None
 
 
 def _motion_patterns(gaps):
@@ -61,7 +64,7 @@ def _motion_patterns(gaps):
     return patterns
 
 
-def find(t):
+def find(t, *, shown=None, motion_window_ns=0):
     """回傳 (觸控事件, [Hitch], 換上螢幕幀數, 主執行緒幀數)。"""
     begins = t.begin_frames()
     if not begins:
@@ -69,7 +72,8 @@ def find(t):
         # 「ATrace was enabled at startup」）：主執行緒全是 0，每一處都會被當成繪製造成的。
         raise SystemExit(f'{t.path}：追蹤裡沒有主執行緒的幀，夜讀要在錄製中冷啟動（scene.sh 錄 v-cold8）後再錄')
     draws = t.draws()
-    shown = t.shown()
+    if shown is None:
+        shown = t.shown()
     inputs = t.q(f"""select s.ts, s.name from slice s join thread_track tt on s.track_id=tt.id
      where tt.utid={t.main} and s.depth=0 and (s.name like 'dispatchInputEvent MotionEvent ACTION_DOWN%'
        or s.name like 'dispatchInputEvent MotionEvent ACTION_UP%') order by s.ts""")
@@ -91,6 +95,10 @@ def find(t):
 
     # 兩次操作之間的空白不和前後的動畫一起判斷。
     patterns = _motion_patterns(gaps)
+    # 固定連甩已知每次按下後會持續移動。只納入前後兩張都在移動期間的間隔，
+    # 保留手指按下前的靜止空檔，並涵蓋開頭還沒有兩幀可比的停頓。
+    windows = [(x.ts, x.ts + motion_window_ns) for x in inputs
+               if motion_window_ns and 'ACTION_DOWN' in x.name]
     found = []
     for i in range(1, len(frames)):
         s, begin, draw = frames[i]
@@ -100,7 +108,9 @@ def find(t):
             continue
         isolated = (i >= 3 and moving(i - 1) and moving(i - 2)
                     and any(moving(j) for j in range(i + 1, min(len(frames), i + 4))))
-        if i not in patterns and not isolated:
+        moving_now = any(start <= frames[i - 1][0].at and s.at <= stop
+                         for start, stop in windows)
+        if not moving_now and i not in patterns and not isolated:
             continue
         pattern = patterns.get(i, '單次停頓')
         lo = prev_begin.ts if prev_begin else frames[i - 1][0].at - 50e6
@@ -108,9 +118,9 @@ def find(t):
         # 往前看排隊的三幀：原因可能在那裡。
         back = next((f[1].ts for f in frames[max(0, i - 3):i] if f[1]), lo)
         # 間隔裡手指按下：這一幀是點下去的反應（ADR 0036 第 1 條不算）。
-        if any(lo <= x.ts < hi and 'ACTION_DOWN' in x.name for x in inputs):
+        if not moving_now and any(lo <= x.ts < hi and 'ACTION_DOWN' in x.name for x in inputs):
             continue
-        if gap > 25 and i not in patterns:
+        if not moving_now and gap > 25 and i not in patterns:
             # 間隔裡主執行緒幾乎沒在跑：沒有人要求畫新的一幀，是畫面靜止。
             busy = t.q(f"""select sum(min(ts+dur,{s.at}) - max(ts,{lo})) as d from sched
              where utid={t.main} and ts < {s.at} and ts+dur > {lo}""")[0].d or 0
@@ -126,6 +136,8 @@ def find(t):
         extra = round(gap / BEAT_MS) - 1
         found.append(Hitch(
             pattern=pattern, matched=begin is not None and prev_begin is not None,
+            jank_type=s.jank_type, latch_ms=(s.at - s.latch) / 1e6,
+            begin_gap_ms=(hi - lo) / 1e6 if begin and prev_begin else None,
             at=t.ms(s.at), extra=extra, gap=gap, this_ui=begin.dur / 1e6 if begin else 0, ui=ui, ra=ra,
             other=max((o.dur for o in near), default=0) / 1e6, notes=notes,
             window=(back, (begin.ts + begin.dur) if begin else hi),

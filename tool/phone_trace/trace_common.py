@@ -21,6 +21,8 @@ class Shown:
     """換上螢幕的時刻（ns）。"""
     latch: int
     """系統收下這一幀的時刻（ns）。"""
+    jank_type: str = ''
+    """收下這一幀的那次系統合成紀錄。同一個顯示時間可能有多筆合成。"""
 
 
 class Trace:
@@ -96,7 +98,7 @@ class Trace:
         latches = self._latches()
         if not latches:
             return []
-        shows = self.q(f"""select ts, dur from actual_frame_timeline_slice
+        shows = self.q(f"""select ts, dur, jank_type from actual_frame_timeline_slice
          where upid={self._sf()} and layer_name is null order by ts""")
         starts = [r.ts for r in shows]
         out = {}
@@ -104,7 +106,7 @@ class Trace:
             i = bisect.bisect_right(starts, latch) - 1
             if i >= 0 and latch <= shows[i].ts + shows[i].dur:
                 at = shows[i].ts + shows[i].dur
-                out[at] = Shown(at=at, latch=latch)
+                out[at] = Shown(at=at, latch=latch, jank_type=shows[i].jank_type or '')
         return sorted(out.values(), key=lambda s: s.at)
 
     def frame_map(self, shown, begins, draws):
