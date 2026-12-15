@@ -569,17 +569,15 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
   }
 
   Future<void> _delete(int count, {bool unstable = false}) async {
-    final ok = await showAppAlert<bool>(
+    final ok = await showAppConfirm(
       context: context,
       title: '刪除 $count 個書源？',
       message: unstable ? '網站不穩定，已判定修不好。' : '網站已經不在了。',
       irreversible: true,
-      actions: const [
-        AppAlertAction(label: '刪除', value: true, destructive: true),
-        AppAlertAction(label: '取消', value: false),
-      ],
+      confirmLabel: '刪除',
+      destructive: true,
     );
-    if (ok != true) return;
+    if (!ok) return;
     if (unstable) {
       await _batch.deleteUnstable();
     } else {
