@@ -164,7 +164,6 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
         emphasized: true,
         onPressed: _onConfirm,
       ),
-      children: const [],
       scrollableContent: LayoutBuilder(
         builder: (context, constraints) {
           final content = Column(
@@ -212,6 +211,7 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
           );
         },
       ),
+      children: const [],
     );
   }
 
