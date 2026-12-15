@@ -47,6 +47,7 @@ import 'text/text_preprocessor.dart';
 import 'view/admission_controller.dart';
 import 'view/reader_scroll_controller.dart';
 import 'view/reader_scroll_view.dart';
+import 'view/text_paint_batch.dart';
 import 'view/viewport_commands.dart';
 
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -166,6 +167,7 @@ class ReaderTextView extends StatefulWidget {
 class _ReaderTextViewState extends State<ReaderTextView>
     with TickerProviderStateMixin {
   static const String _friendlyErrorMessage = '閱讀內容暫時無法顯示，請稍後再試';
+  final _textPaint = TextPaintBatch();
   final GlobalKey _centerKey = GlobalKey(debugLabel: 'text-view-center-sliver');
   final MeasurementStore _measurementStore = MeasurementStore();
   final DocumentIndex _documentIndex = DocumentIndex(
@@ -1594,6 +1596,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
         final visualContent = NotificationListener<ScrollNotification>(
           onNotification: _handleScrollNotification,
           child: ReaderScrollView(
+            textPaint: _textPaint,
             centerKey: _centerKey,
             documentIndex: _documentIndex,
             namespace: _pipeline.namespace,

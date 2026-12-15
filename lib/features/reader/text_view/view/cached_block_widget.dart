@@ -6,13 +6,13 @@ import 'package:night_reader/features/reader/text_view/illustration/illustration
 import 'package:night_reader/features/reader/text_view/measure/measurement_store.dart';
 import 'package:night_reader/features/reader/text_view/paragraph/paragraph_cache.dart';
 
-import 'block_sliver.dart';
 import 'text_paint_batch.dart';
 
 final class CachedBlockWidget extends LeafRenderObjectWidget {
   const CachedBlockWidget({
     super.key,
     required this.blockKey,
+    required this.textPaint,
     required this.epoch,
     required this.namespace,
     required this.measurementStore,
@@ -21,6 +21,7 @@ final class CachedBlockWidget extends LeafRenderObjectWidget {
   });
 
   final BlockKey blockKey;
+  final TextPaintBatch textPaint;
   final LayoutEpoch epoch;
   final MeasurementNamespace namespace;
   final MeasurementStore measurementStore;
@@ -39,9 +40,7 @@ final class CachedBlockWidget extends LeafRenderObjectWidget {
       paragraphCache: paragraphCache,
       textColor: textColor,
       devicePixelRatio: MediaQuery.devicePixelRatioOf(context),
-      textPaint: context
-          .findAncestorRenderObjectOfType<RenderBlockSliver>()!
-          .textPaint,
+      textPaint: textPaint,
     );
   }
 
@@ -58,9 +57,7 @@ final class CachedBlockWidget extends LeafRenderObjectWidget {
       ..paragraphCache = paragraphCache
       ..textColor = textColor
       ..devicePixelRatio = MediaQuery.devicePixelRatioOf(context)
-      ..textPaint = context
-          .findAncestorRenderObjectOfType<RenderBlockSliver>()!
-          .textPaint;
+      ..textPaint = textPaint;
   }
 }
 

@@ -2,7 +2,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 
 import 'package:night_reader/features/reader/text_view/measure/document_index.dart';
-import 'package:night_reader/features/reader/text_view/view/text_paint_batch.dart';
 
 /// [SliverVariedExtentList] 給閱讀器正文用的特化版。
 ///
@@ -48,8 +47,6 @@ final class BlockSliver extends SliverVariedExtentList {
 }
 
 final class RenderBlockSliver extends RenderSliverVariedExtentList {
-  final textPaint = TextPaintBatch();
-
   RenderBlockSliver({
     required super.childManager,
     required super.itemExtentBuilder,
