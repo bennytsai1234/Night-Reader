@@ -80,6 +80,17 @@ class QualityTest(unittest.TestCase):
         self.write_records()
         self.assertIn('停住時漂移', self.codes())
 
+    def test_raw_position_is_not_the_painted_position(self):
+        for row in self.rows:
+            row['painted'] = snap(row['target']) - 1 / 1024
+        self.rows[2]['position'] = math.nextafter(.5, 0)
+        self.write_records()
+        self.assertEqual(self.codes(), {})
+        self.rows[2]['painted'] -= 1
+        self.write_records()
+        self.assertIn('繪製偏離手勢', self.codes())
+        self.assertIn('段落位置改變', self.codes())
+
     def test_missing_line_in_newly_exposed_strip_at_turn(self):
         page = self.page(216)
         page.paste('white', (0, 84, 48, 92))

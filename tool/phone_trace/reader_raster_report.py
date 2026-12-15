@@ -79,11 +79,15 @@ def analyse(trace, name, draws_out, edges_out):
     if ['ACTION_DOWN' in e.name for e in events] != [True, False]*3:
         raise ValueError('需要三次完整手勢')
     starts = [e.ts for e in events[::2]]
-    seen = [frame.at for frame in trace.shown()]
+    shown = trace.shown()
+    seen = [frame.at for frame in shown]
     if not seen or seen[-1] <= events[-1].ts:
         raise ValueError('最後一次放開後缺少畫面')
     ticks = [r.ts for r in trace.q(
         "select ts from slice where name like 'onComposerHalVsync %' order by ts")]
+    draws = trace.draws()
+    # 依系統收下的畫面配對。取不到時保留原間隔，不以時間最近的一幀代替。
+    frame_map = trace.frame_map(shown, trace.begin_frames(), draws)
     gaps = late = multiple = 0
     for i, kind, a, b in intervals(seen, starts, ticks):
         count = bisect_right(ticks, b) - bisect_right(ticks, a)
@@ -91,8 +95,11 @@ def analyse(trace, name, draws_out, edges_out):
             gaps += 1
             late += b-a > BEAT_NS
             multiple += count >= 2
+        begin, draw = frame_map[b]
         edges_out.writerow([name, i, kind, trace.ms(a), trace.ms(b), (b-a)/1e6,
-                            int(b-a > BEAT_NS), count])
+                            int(b-a > BEAT_NS), count,
+                            begin.dur/1e6 if begin else '',
+                            trace.ms(draw.ts) if draw else ''])
     lo, hi = bisect_right(ticks, starts[0])-1, bisect_left(ticks, seen[-1])
     hz = (hi-lo)*1e9 / (ticks[hi]-ticks[lo])
     cpu = Intervals((r.ts, r.ts+r.dur) for r in trace.q(
@@ -101,7 +108,7 @@ def analyse(trace, name, draws_out, edges_out):
                         for r in trace.slices(trace.raster, kind)) for kind in NAMES]
     excluded = Intervals(phases[0].spans + phases[-1].spans)
     n = slow = glyph_heavy = over = scheduled = 0
-    for draw in trace.draws():
+    for draw in draws:
         a, b = draw.ts, draw.ts+draw.dur
         if a < starts[0] or a > seen[-1]:
             continue
@@ -137,7 +144,7 @@ def main(argv=None):
         draws, edges, summary = [csv.writer(f, delimiter='\t', lineterminator='\n')
                                  for f in (d, e, s)]
         draws.writerow('scene gesture start_ms draw_ms atlas_ms bulk_ms append_ms render_ms swap_ms cpu_outside_atlas_ms cpu_outside_atlas_swap_ms'.split())
-        edges.writerow('scene gesture kind start_ms end_ms gap_ms over_budget refresh_signals'.split())
+        edges.writerow('scene gesture kind start_ms end_ms gap_ms over_budget refresh_signals main_ms draw_start_ms'.split())
         summary.writerow('scene hz intervals late multiple_signals draws over_four_beats glyph_majority cpu_outside_over'.split())
         for scene in ('r-forward', 'r-scroll'):
             paths = sorted(args.folder.glob(f'scene-{scene}-*.pftrace'))
