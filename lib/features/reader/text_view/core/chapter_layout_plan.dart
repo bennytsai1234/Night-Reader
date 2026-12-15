@@ -2,10 +2,22 @@ import 'package:night_reader/features/reader/chapter/reader_illustration.dart';
 
 import 'text_view_types.dart';
 
+/// 同一份文件內，已經顯示過的區塊不能因為載入時機不同而改變字元範圍。
+sealed class ChapterLayout {
+  const ChapterLayout();
+}
+
+/// 章尾尚未排完就釋放正文時，保留第一次切段的依據，不保留原文。
+final class ChapterLayoutStart extends ChapterLayout {
+  const ChapterLayoutStart(this.maxBlockChars);
+
+  final int maxBlockChars;
+}
+
 /// Text-free segmentation owned by the active document, not the raw cache.
 /// Reloading evicted text must reuse these exact boundaries: a newer cost-model
 /// estimate is not permission to reinterpret an already admitted BlockKey.
-final class ChapterLayoutPlan {
+final class ChapterLayoutPlan extends ChapterLayout {
   ChapterLayoutPlan(ChapterBlocks source)
     : chapterIndex = source.chapterIndex,
       contentHash = source.contentHash,

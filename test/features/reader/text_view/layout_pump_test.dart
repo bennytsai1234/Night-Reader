@@ -17,6 +17,7 @@ import 'package:night_reader/features/reader/text_view/core/text_view_types.dart
 import 'package:night_reader/features/reader/text_view/measure/measurement_store.dart';
 import 'package:night_reader/features/reader/text_view/paragraph/paragraph_cache.dart';
 import 'package:night_reader/features/reader/text_view/pump/layout_pump.dart';
+import 'package:night_reader/features/reader/text_view/overlay/selection_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -441,6 +442,70 @@ void main() {
         expect(await firstPrefetch, isNull);
       },
     );
+
+    testWidgets('章首與章尾共用拖動預算，已交付的文字不因後續排版而改變', (tester) async {
+      final cache = ParagraphCache();
+      final pump = LayoutPump(
+        paragraphCache: cache,
+        measurementStore: MeasurementStore(),
+        namespace: MeasurementNamespace(
+          epoch: LayoutEpoch.initial,
+          fingerprint: _fingerprint(),
+        ),
+        governor: BudgetGovernor(
+          ballisticSliceBudget: const Duration(microseconds: 1),
+        ),
+      )..onScrollStateChanged(PumpState.dragging);
+      addTearDown(() {
+        pump.dispose();
+        cache.dispose();
+      });
+      const style = BlockTextStyle(
+        fontSize: 18,
+        lineHeight: 1.5,
+        letterSpacing: 0,
+      );
+      final published = <ChapterBlocks>[];
+      Future<ChapterBlocks?> plan(int chapter) => pump.planChapterVisualLines(
+        _chapterBlocks(chapter, 4),
+        maxBlockChars: 40,
+        bodyStyle: style,
+        titleStyle: style,
+        contentWidth: 1000,
+        cellWidth: null,
+        textIndent: 0,
+        onProgress: published.add,
+      );
+      final result = plan(0);
+      await pump.pumpPending();
+      await pump.pumpPending();
+      final prefix = published.single;
+      expect(prefix.drawableBlockCount, 0);
+      expect(prefix.finalBlockCount, isNull);
+      expect(() => prefix.layoutIdentity, throwsStateError);
+      await tester.pump();
+      expect(prefix.drawableBlockCount, 1);
+      expect(ReaderTextSelection.bodyOf(prefix), const ChapterTextRange(0, 4));
+      final first = prefix.blocks.first;
+      await tester.pumpAndSettle();
+      expect(await result, same(prefix));
+      expect(prefix.blocks.first, same(first));
+      expect(prefix.finalBlockCount, 4);
+      expect(prefix.drawableBlockCount, 4);
+      expect(prefix.layoutIdentity, isNotEmpty);
+      expect(published, hasLength(4));
+
+      final cancelled = plan(1);
+      await tester.pump();
+      await tester.pump();
+      final incomplete = published.last;
+      expect(incomplete.drawableBlockCount, 1);
+      pump.setDemandRange(3, 5);
+      expect(await cancelled, isNull);
+      await tester.pumpAndSettle();
+      expect(incomplete.finalBlockCount, isNull);
+      expect(published, hasLength(6));
+    });
 
     test('loading under a still veil uses what the frame has left', () {
       final governor = BudgetGovernor();
@@ -1155,6 +1220,46 @@ void main() {
   });
 
   group('AdmissionController', () {
+    test('長度未定的章節只接連續的段落，不能越過章尾或誤認已到書尾', () {
+      final index = DocumentIndex(centerKey: _ready(0, 0).key);
+      final admission = AdmissionController(documentIndex: index)
+        ..reset(epoch: LayoutEpoch.initial, chapterCount: 3)
+        ..registerChapter(_chapterBlocks(0, 1))
+        ..registerChapter(_chapterBlocks(2, 1))
+        ..offer(_ready(0, 0))
+        ..offer(_ready(2, 0))
+        ..offer(_ready(1, 1));
+      addTearDown(admission.dispose);
+      expect(index.admittedCount, 1);
+      admission.offer(_ready(1, 0));
+      expect(index.admittedCount, 3);
+      expect(admission.nextForwardKey, _ready(1, 2).key);
+      expect(admission.atForwardBookBoundary, isFalse);
+      admission.registerChapter(_chapterBlocks(1, 2));
+      expect(index.admittedCount, 4);
+      expect(admission.atForwardBookBoundary, isTrue);
+    });
+
+    test('反向跨章等到前章最後一段接上，不能把先排出的章首當成章尾', () {
+      final index = DocumentIndex(centerKey: _ready(1, 0).key);
+      final admission = AdmissionController(documentIndex: index)
+        ..reset(epoch: LayoutEpoch.initial, chapterCount: 2)
+        ..registerChapter(_chapterBlocks(1, 1))
+        ..offer(_ready(1, 0))
+        ..offer(_ready(0, 0))
+        ..offer(_ready(0, 1));
+      addTearDown(admission.dispose);
+      expect(admission.nextBackwardKey, isNull);
+      expect(index.beforeCount, 0);
+      admission.registerChapter(_chapterBlocks(0, 3));
+      expect(admission.nextBackwardKey, _ready(0, 2).key);
+      expect(index.beforeCount, 0);
+      admission.offer(_ready(0, 2));
+      expect(index.beforeCount, 3);
+      expect(index.topOf(_ready(1, 0).key), 0);
+      expect(admission.atBackwardBookBoundary, isTrue);
+    });
+
     test('holds out-of-order ready blocks until both sides are contiguous', () {
       final index = DocumentIndex(
         centerKey: const BlockKey(chapterIndex: 0, blockIndex: 1),

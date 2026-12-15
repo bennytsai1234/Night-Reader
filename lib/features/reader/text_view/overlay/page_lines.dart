@@ -36,7 +36,9 @@ PageLines pageLinesAt({
     final blocks = pipeline.blocksOf(key.chapterIndex);
     if (blocks == null) continue;
     final index = key.blockIndex;
-    if (index < blocks.blocks.length && blocks.blocks[index].isIllustration) {
+    // 回到先前看過的章節時，文件座標還在，換行可能才重排到章首。
+    if (index >= blocks.blocks.length) continue;
+    if (blocks.blocks[index].isIllustration) {
       // 插圖的骨架是和圖一樣大的方塊（docs/design/loading.md）。
       final top = documentIndex.topOf(key);
       final paint = pipeline.paragraphCache

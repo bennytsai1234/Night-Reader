@@ -96,9 +96,12 @@ final class TextGeometry {
   double? bodyEdgeOf(ChapterBlocks blocks, {required bool top}) {
     final body = ReaderTextSelection.bodyOf(blocks);
     if (body.isEmpty) return null;
+    final offset = top ? body.start : body.end - 1;
+    final block = blocks.blockForCharOffset(offset);
+    if (!block.charRange.containsOffset(offset)) return null;
     return top
-        ? _documentIndex.topOf(blocks.blockForCharOffset(body.start).key)
-        : _documentIndex.bottomOf(blocks.blockForCharOffset(body.end - 1).key);
+        ? _documentIndex.topOf(block.key)
+        : _documentIndex.bottomOf(block.key);
   }
 
   /// [start, end) 在正文上的字形範圍，每條視覺行一個框。
@@ -129,8 +132,10 @@ final class TextGeometry {
       return (boxes: memo.boxes, complete: true);
     }
     final result = <LineBox>[];
-    var complete = true;
     final blockList = blocks.blocks;
+    var complete =
+        blocks.finalBlockCount != null ||
+        range.end <= blockList.last.charRange.end;
     var low = 0;
     var high = blockList.length;
     while (low < high) {

@@ -1,0 +1,219 @@
+import 'dart:async';
+
+import 'package:flutter/widgets.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
+import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
+
+import '../../../support/reader_interaction.dart';
+
+const _step = Duration(microseconds: 8333);
+
+String _paragraph(int index, int length) =>
+    '第${index.toString().padLeft(3, '0')}段${'文' * (length - 6)}。';
+
+void main() {
+  for (final count in [20, 80, 200]) {
+    testWidgets('章末持續拖動，1600 字分 $count 段時先接上章首', (tester) async {
+      final result = await _crossChapter(tester, [
+        for (var i = 0; i < count; i++) _paragraph(i, 1600 ~/ count),
+      ]);
+      expect(result.motion, lessThanOrEqualTo(10));
+      expect(result.body, lessThanOrEqualTo(14));
+    });
+  }
+
+  testWidgets('相同章首只加長章尾，第一段出現的時間不跟著延長', (tester) async {
+    final prefix = [for (var i = 0; i < 20; i++) _paragraph(i, 80)];
+    final short = await _crossChapter(tester, prefix);
+    await tester.pumpWidget(const SizedBox.shrink());
+    final long = await _crossChapter(tester, [
+      ...prefix,
+      for (var i = 20; i < 200; i++) _paragraph(i, 80),
+    ]);
+    expect(long.motion, lessThanOrEqualTo(short.motion + 2));
+    expect(long.body, lessThanOrEqualTo(short.body + 2));
+  });
+
+  testWidgets('翻頁已經在等下一章，收到正文後只要一屏排好就開始翻', (tester) async {
+    final (reader, position, next) = await _atFrontier(tester);
+    final start = position.pixels;
+    final turn = reader.viewport.moveToNextPage!();
+    await tester.pump(_step);
+    next.complete([for (var i = 0; i < 900; i++) _paragraph(i, 80)].join('\n'));
+    for (var frame = 0; frame < 30 && position.pixels == start; frame++) {
+      await tester.pump(_step);
+    }
+    final began = position.pixels > start;
+    await tester.pumpAndSettle(_step);
+    expect(await turn, isTrue);
+    expect(began, isTrue);
+  });
+
+  testWidgets('章尾仍在排時反向拖回，同一位置的文字不跳動、視窗沒有缺口', (tester) async {
+    final (_, position, next) = await _atFrontier(tester);
+    final edge = position.maxScrollExtent;
+    final (move, release) = await _dragToEdge(tester, position);
+    next.complete([for (var i = 0; i < 500; i++) _paragraph(i, 80)].join('\n'));
+    for (var i = 0; i < 12 && position.pixels <= edge; i++) {
+      await move(-1);
+    }
+    final start = position.pixels;
+    expect(start, greaterThan(edge));
+    final frames = [_visible()];
+    for (var i = 1; i <= 90; i++) {
+      await move(-8);
+      expect(position.pixels, closeTo(start + i * 8, 0.01));
+      frames.add(_visible());
+    }
+    expect(frames.last.keys.every((key) => key.chapterIndex == 1), isTrue);
+    for (var i = 89; i >= 0; i--) {
+      await move(8);
+      expect(position.pixels, closeTo(start + i * 8, 0.01));
+      expect(_visible(), frames[i]);
+    }
+    await move(32);
+    expect(_visible().keys.every((key) => key.chapterIndex == 0), isTrue);
+    await release();
+    await tester.pumpAndSettle(_step);
+  });
+
+  testWidgets('讀到還在排版的章首就跳到遠章，再定位回原字，段落仍在原位', (tester) async {
+    final (reader, position, next) = await _atFrontier(tester, chapterCount: 8);
+    final (move, release) = await _dragToEdge(tester, position);
+    next.complete([for (var i = 0; i < 500; i++) _paragraph(i, 80)].join('\n'));
+    for (var tick = 0; tick < 70; tick++) {
+      await move(-16);
+    }
+    await release(cancel: true);
+    await tester.pump(_step);
+    final location = reader.runtime.state.visibleLocation;
+    expect(location.chapterIndex, 1);
+    expect(location.charOffset, greaterThan(0));
+    final before = _visible();
+    final jump = reader.runtime.jumpToChapter(7);
+    await tester.pumpAndSettle(_step);
+    await jump;
+    expect(reader.runtime.state.visibleLocation.chapterIndex, 7);
+    expect(_visible().keys.every((key) => key.chapterIndex == 7), isTrue);
+    final back = reader.runtime.jumpToLocation(location);
+    await tester.pumpAndSettle(_step);
+    expect(await back, isTrue);
+    final restored = reader.runtime.state.visibleLocation;
+    expect(restored.chapterIndex, location.chapterIndex);
+    expect(restored.charOffset, location.charOffset);
+    expect(restored.visualOffsetPx, closeTo(location.visualOffsetPx, 0.5));
+    // 跳章重設文件原點，整頁對齊實體像素後可差半個像素，段距必須一致。
+    final after = _visible();
+    expect(after.keys, unorderedEquals(before.keys));
+    final shift = after[before.keys.first]! - before.values.first;
+    expect(shift.abs(), lessThanOrEqualTo(0.5));
+    for (final entry in before.entries) {
+      expect(after[entry.key]! - entry.value, closeTo(shift, 0.001));
+    }
+  });
+}
+
+Map<BlockKey, double> _visible() {
+  final visible = <BlockKey, double>{};
+  final boxes = <Rect>[];
+  for (final element in find.byType(CachedBlockWidget).evaluate()) {
+    final widget = element.widget as CachedBlockWidget;
+    final box = element.renderObject! as RenderBox;
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    if (rect.top >= readerTestSize.height || rect.bottom <= 0) continue;
+    expect(
+      widget.paragraphCache.contains(widget.blockKey, widget.epoch),
+      isTrue,
+    );
+    visible[widget.blockKey] = rect.top;
+    boxes.add(rect);
+  }
+  boxes.sort((a, b) => a.top.compareTo(b.top));
+  expect(boxes.first.top, lessThanOrEqualTo(0.01));
+  for (var i = 1; i < boxes.length; i++) {
+    expect(boxes[i].top, closeTo(boxes[i - 1].bottom, 0.01));
+  }
+  expect(boxes.last.bottom, greaterThanOrEqualTo(readerTestSize.height - 0.01));
+  return visible;
+}
+
+Future<(ReaderInteractionHarness, ScrollPosition, Completer<String?>)>
+_atFrontier(WidgetTester tester, {int chapterCount = 2}) async {
+  final reader = ReaderInteractionHarness();
+  final next = Completer<String?>();
+  await reader.pumpReader(
+    tester,
+    customRuntime: makeReaderRuntime(
+      chapterCount: chapterCount,
+      paragraphs: 76,
+      contentLoader: (i, chapter) =>
+          i == 1 ? next.future : Future.value(chapter.content),
+    ),
+  );
+  final position = reader.scrollPosition(tester);
+  for (var i = 0; i < 24; i++) {
+    final end = position.maxScrollExtent;
+    position.jumpTo(end);
+    await tester.pumpAndSettle(_step);
+    if (position.maxScrollExtent == end) break;
+  }
+  return (reader, position, next);
+}
+
+Future<(Future<void> Function(double), Future<void> Function({bool cancel}))>
+_dragToEdge(WidgetTester tester, ScrollPosition position) async {
+  final start = position.maxScrollExtent;
+  position.jumpTo(start - 55);
+  await tester.pump(_step);
+  final gesture = await tester.startGesture(const Offset(165, 520));
+  var tick = 0;
+  Future<void> move(double dy) async {
+    await gesture.moveBy(Offset(0, dy), timeStamp: _step * ++tick);
+    await tester.pump(_step);
+  }
+
+  await move(-32);
+  await move(-68);
+  expect(position.pixels, closeTo(start, 0.01));
+  expect(position.isScrollingNotifier.value, isTrue);
+  Future<void> release({bool cancel = false}) =>
+      cancel ? gesture.cancel() : gesture.up(timeStamp: _step * ++tick);
+  return (move, release);
+}
+
+Future<({int motion, int body})> _crossChapter(
+  WidgetTester tester,
+  List<String> paragraphs,
+) async {
+  final (reader, position, next) = await _atFrontier(tester);
+  final start = position.maxScrollExtent;
+  final (move, release) = await _dragToEdge(tester, position);
+  next.complete(paragraphs.join('\n'));
+  int? motion;
+  int? body;
+  for (var i = 1; i <= 340; i++) {
+    await move(motion == null ? -1 : -32);
+    if (i == 1) {
+      expect(
+        reader.runtime.repository.cachedContent(1)?.paragraphs,
+        paragraphs,
+      );
+    }
+    if (position.pixels > start + 0.01) motion ??= i;
+    if (motion == null) continue;
+    if (_visible().containsKey(
+      const BlockKey(chapterIndex: 1, blockIndex: 1),
+    )) {
+      body = i;
+      break;
+    }
+  }
+  await release();
+  await tester.pumpAndSettle(_step);
+  debugPrint(
+    '跨章 ${paragraphs.length} 段 ${paragraphs.join().length} 字，'
+    '收到正文 1，恢復移動 $motion，首段可見 $body',
+  );
+  return (motion: motion!, body: body!);
+}

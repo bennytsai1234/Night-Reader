@@ -122,7 +122,7 @@ final class LayoutPipeline {
   late final LayoutPump _pump;
   late final TextGeometry _geometry;
   late final StreamSubscription<BlockReady> _pumpEventsSub;
-  final Map<int, ChapterLayoutPlan> _layoutPlans = <int, ChapterLayoutPlan>{};
+  final Map<int, ChapterLayout> _layoutPlans = {};
   final Map<int, ChapterBlocks> _blocks = {};
   final Map<int, _ChapterMaterialization> _blocksInFlight = {};
   final Map<BlockKey, ParagraphLease> _viewportLeases = {};
@@ -150,8 +150,9 @@ final class LayoutPipeline {
   ParagraphCache get paragraphCache => _paragraphCache;
   TextGeometry get geometry => _geometry;
 
-  /// 已排出換行計畫、正文還留在記憶體裡的章節。
-  ChapterBlocks? blocksOf(int chapter) => _blocks[chapter];
+  /// 畫面可以讀已定案的章首。定位、反向跨章和寫快取仍等完整的換行計畫。
+  ChapterBlocks? blocksOf(int chapter) =>
+      _blocks[chapter] ?? _blocksInFlight[chapter]?.prefix;
 
   /// 取得 [chapter] 並排出換行計畫。同一章同時只排一次，後到的請求共用
   /// 結果並可提高優先順序。取不到正文時丟出
@@ -175,9 +176,6 @@ final class LayoutPipeline {
 
     final repository = _chapters;
     final preprocessor = _preprocessor;
-    final maxBlockChars = _pump.maxCharsForBudget(
-      _governor.ballisticSliceBudget,
-    );
     final materialization = _ChapterMaterialization(priority);
     bool current() =>
         isCurrentGeneration &&
@@ -187,7 +185,7 @@ final class LayoutPipeline {
       final text = await repository.load(chapter);
       if (!current()) return null;
       final plan = _layoutPlans[chapter];
-      if (plan != null) {
+      if (plan is ChapterLayoutPlan) {
         final restored = plan.materialize(text);
         _blocks[chapter] = restored;
         _admission.registerChapter(restored);
@@ -195,7 +193,9 @@ final class LayoutPipeline {
       }
       final spec = layoutSpec;
       final fingerprint = _fingerprintFor(spec);
-      final stored = await _diskCache?.readPlan(text, fingerprint);
+      final stored = plan == null
+          ? await _diskCache?.readPlan(text, fingerprint)
+          : null;
       if (!current()) return null;
       if (stored != null) {
         _layoutPlans[chapter] = ChapterLayoutPlan(stored);
@@ -204,6 +204,9 @@ final class LayoutPipeline {
         unawaited(_warmDiskMetricsForChapter(stored));
         return stored;
       }
+      final maxBlockChars = plan is ChapterLayoutStart
+          ? plan.maxBlockChars
+          : _pump.maxCharsForBudget(_governor.ballisticSliceBudget);
       final rough = await preprocessor.process(
         text,
         maxBlockChars: maxBlockChars,
@@ -218,6 +221,17 @@ final class LayoutPipeline {
         cellWidth: spec.cellWidth,
         textIndent: spec.style.textIndent.clamp(0, 8).toInt(),
         priority: materialization.priority,
+        onProgress: (prefix) {
+          if (!current()) return;
+          final count = prefix.drawableBlockCount;
+          if (count <= 0) return;
+          _layoutPlans[chapter] ??= ChapterLayoutStart(maxBlockChars);
+          materialization.publish(prefix);
+          // 只在視窗正等這一塊時通知，章尾排版不反覆掃過已可見的範圍。
+          if (_viewportLeases.containsKey(prefix.blocks[count - 1].key)) {
+            _onProgress();
+          }
+        },
       );
       if (blocks == null || !current()) return null;
       _layoutPlans[chapter] = ChapterLayoutPlan(blocks);
@@ -274,7 +288,8 @@ final class LayoutPipeline {
     }
     // Keep an in-progress frontier load until it supplies this demand. The
     // outermost chapter may not yet have any admitted geometry.
-    if (_documentIndex.afterExtent < bottom && !_isBookEndAdmitted()) {
+    if (_documentIndex.afterExtent < bottom &&
+        !_admission.atForwardBookBoundary) {
       last = math.max(
         last,
         math.min(
@@ -283,7 +298,8 @@ final class LayoutPipeline {
         ),
       );
     }
-    if (-_documentIndex.beforeExtent > top && !_isBookStartAdmitted()) {
+    if (-_documentIndex.beforeExtent > top &&
+        !_admission.atBackwardBookBoundary) {
       first = math.min(
         first,
         math.max(
@@ -312,9 +328,18 @@ final class LayoutPipeline {
       _requestChapter(chapter, priority: priority);
     }
 
+    void retain(BlockKey key) {
+      needed.add(key);
+      _viewportLeases.putIfAbsent(
+        key,
+        () => _paragraphCache.retain(key, _epoch),
+      );
+    }
+
     void request(BlockKey key, {bool anchor = false}) {
-      final blocks = _blocks[key.chapterIndex];
-      if (blocks == null) {
+      final blocks = blocksOf(key.chapterIndex);
+      if (blocks == null || key.blockIndex >= blocks.drawableBlockCount) {
+        retain(key);
         requestChapter(
           key.chapterIndex,
           anchor ? LayoutTaskPriority.anchor : LayoutTaskPriority.visible,
@@ -324,11 +349,7 @@ final class LayoutPipeline {
       final group = blocks.groupContaining(key);
       if (group.isEmpty || !groups.add(group.first.key)) return;
       for (final block in group) {
-        needed.add(block.key);
-        _viewportLeases.putIfAbsent(
-          block.key,
-          () => _paragraphCache.retain(block.key, _epoch),
-        );
+        retain(block.key);
       }
       final ready = group.every(
         (block) =>
@@ -358,13 +379,21 @@ final class LayoutPipeline {
       request(key);
     }
     if (_documentIndex.metricsFor(_documentIndex.centerKey) != null) {
-      if (_documentIndex.afterExtent < bottom && !_isBookEndAdmitted()) {
-        final key = _frontierKey(forward: true);
+      if (_documentIndex.afterExtent < bottom &&
+          !_admission.atForwardBookBoundary) {
+        final key = _admission.nextForwardKey;
         if (key != null) request(key);
       }
-      if (-_documentIndex.beforeExtent > top && !_isBookStartAdmitted()) {
-        final key = _frontierKey(forward: false);
-        if (key != null) request(key);
+      if (-_documentIndex.beforeExtent > top &&
+          !_admission.atBackwardBookBoundary) {
+        final key = _admission.nextBackwardKey;
+        if (key != null) {
+          request(key);
+        } else {
+          final edge =
+              _documentIndex.backwardEdgeKey ?? _documentIndex.centerKey;
+          requestChapter(edge.chapterIndex - 1, LayoutTaskPriority.visible);
+        }
       }
     }
     // New consumers are acquired before old ones release their ownership.
@@ -377,10 +406,12 @@ final class LayoutPipeline {
   /// 書尾的部分不用等。
   bool windowReady(double top, double bottom) {
     if (_documentIndex.admittedCount == 0) return false;
-    if (-_documentIndex.beforeExtent > top + 0.001 && !_isBookStartAdmitted()) {
+    if (-_documentIndex.beforeExtent > top + 0.001 &&
+        !_admission.atBackwardBookBoundary) {
       return false;
     }
-    if (_documentIndex.afterExtent < bottom - 0.001 && !_isBookEndAdmitted()) {
+    if (_documentIndex.afterExtent < bottom - 0.001 &&
+        !_admission.atForwardBookBoundary) {
       return false;
     }
     return _documentIndex
@@ -394,7 +425,7 @@ final class LayoutPipeline {
       _illustrationsInFlight.isEmpty &&
       _blocksInFlight.isNotEmpty;
 
-  /// 等到下一個進展：還有排版工作就等一幀，否則等任一章取得完成。完全
+  /// 還有排版工作就等一幀，否則等任一章可以開始顯示。完全
   /// 沒有工作在跑時代表呼叫端的等待永遠不會結束，直接丟出錯誤。這一份
   /// 不再是 Runtime 這一代（[isCurrentGeneration]）時和呼叫端作廢一樣，
   /// 回傳 [MaterializationWait.cancelled]：它不會再排新的章節。
@@ -421,7 +452,7 @@ final class LayoutPipeline {
       for (final entry in _blocksInFlight.entries)
         entry.key: _observeSpeculativeMaterialization(
           entry.key,
-          entry.value.future,
+          entry.value.nextProgress,
         ),
     };
     if (pending.isEmpty) {
@@ -524,8 +555,10 @@ final class LayoutPipeline {
   /// 停在章節邊緣、相鄰那一章取不到（重試前都不會再接上）。捲動在這一側
   /// 停得住的範圍從此固定。
   bool edgeFinal({required bool forward}) => forward
-      ? _isBookEndAdmitted() || unavailableFrontier(forward: true) != null
-      : _isBookStartAdmitted() || unavailableFrontier(forward: false) != null;
+      ? _admission.atForwardBookBoundary ||
+            unavailableFrontier(forward: true) != null
+      : _admission.atBackwardBookBoundary ||
+            unavailableFrontier(forward: false) != null;
 
   /// 忘掉 [chapter] 上次取不到的紀錄，馬上再取一次。
   void retryChapter(int chapter) {
@@ -587,25 +620,21 @@ final class LayoutPipeline {
     _disposed = true;
     final diskCache = _diskCache;
     if (diskCache != null) {
-      // 有插圖的章節不存尺寸（[LayoutDiskCache.readPlan]）。
-      final withIllustrations = <int>{
-        for (final plan in _layoutPlans.values)
-          if (plan.hasIllustrations) plan.chapterIndex,
+      // 只有已排完、沒有插圖的章節能重用尺寸。
+      final identities = <int, String>{
+        for (final plan in _layoutPlans.values.whereType<ChapterLayoutPlan>())
+          if (!plan.hasIllustrations) plan.chapterIndex: plan.layoutIdentity,
       };
       final snapshot = <BlockKey, BlockMetrics>{
         for (final entry in _measurementStore.snapshot(_namespace).entries)
-          if (!withIllustrations.contains(entry.key.chapterIndex))
+          if (identities.containsKey(entry.key.chapterIndex))
             entry.key: entry.value,
       };
       unawaited(
         diskCache.writeMetrics(
           snapshot,
           fingerprint: _namespace.fingerprint,
-          chapterLayoutIdentities: <int, String>{
-            for (final plan in _layoutPlans.values)
-              if (!plan.hasIllustrations)
-                plan.chapterIndex: plan.layoutIdentity,
-          },
+          chapterLayoutIdentities: identities,
         ),
       );
     }
@@ -690,44 +719,6 @@ final class LayoutPipeline {
       lease.release();
     }
     _viewportLeases.clear();
-  }
-
-  BlockKey? _frontierKey({required bool forward}) {
-    final edge =
-        (forward
-            ? _documentIndex.forwardEdgeKey
-            : _documentIndex.backwardEdgeKey) ??
-        _documentIndex.centerKey;
-    final blocks = _blocks[edge.chapterIndex];
-    if (blocks == null) {
-      _requestChapter(edge.chapterIndex, priority: LayoutTaskPriority.visible);
-      return null;
-    }
-    final index = edge.blockIndex + (forward ? 1 : -1);
-    if (index >= 0 && index < blocks.blocks.length) {
-      return blocks.blocks[index].key;
-    }
-    final chapter = edge.chapterIndex + (forward ? 1 : -1);
-    if (chapter < 0 || chapter >= _chapterCount()) return null;
-    final neighbor = _blocks[chapter];
-    if (neighbor == null) {
-      _requestChapter(chapter, priority: LayoutTaskPriority.visible);
-      return null;
-    }
-    return (forward ? neighbor.blocks.first : neighbor.blocks.last).key;
-  }
-
-  bool _isBookStartAdmitted() {
-    const first = BlockKey(chapterIndex: 0, blockIndex: 0);
-    return _documentIndex.metricsFor(first) != null;
-  }
-
-  bool _isBookEndAdmitted() {
-    final lastChapter = _chapterCount() - 1;
-    if (lastChapter < 0) return true;
-    final blocks = _blocks[lastChapter];
-    if (blocks == null || blocks.blocks.isEmpty) return false;
-    return _documentIndex.metricsFor(blocks.blocks.last.key) != null;
   }
 
   void _submitGroupTask(
@@ -821,6 +812,9 @@ final class LayoutPipeline {
 
   LayoutTaskPriority _priorityFor(BlockKey key, {required bool anchor}) {
     if (anchor) return LayoutTaskPriority.anchor;
+    if (_blocksInFlight[key.chapterIndex]?.prefix != null) {
+      return LayoutTaskPriority.visible;
+    }
     final center = _documentIndex.centerKey;
     if (key.chapterIndex == center.chapterIndex &&
         (key.blockIndex - center.blockIndex).abs() <= 40) {
@@ -889,7 +883,20 @@ final class _ChapterMaterialization {
   _ChapterMaterialization(this.priority);
 
   LayoutTaskPriority priority;
+  ChapterBlocks? prefix;
   late final Future<ChapterBlocks?> future;
+  final _first = Completer<ChapterBlocks?>();
+
+  // 翻頁可能在正文送到之前就已開始等。章首先排好就讓它重查視窗，
+  // 直接定位的命令仍等整章完成。沒有章首可交付時由原任務傳回結果。
+  Future<ChapterBlocks?> get nextProgress =>
+      prefix == null ? Future.any([_first.future, future]) : future;
+
+  void publish(ChapterBlocks blocks) {
+    if (prefix != null) return;
+    prefix = blocks;
+    _first.complete(blocks);
+  }
 
   void attach(Future<ChapterBlocks?> task) {
     future = task;

@@ -97,13 +97,15 @@ final class LayoutPump {
     required double? cellWidth,
     required int textIndent,
     LayoutTaskPriority priority = LayoutTaskPriority.visible,
+    void Function(ChapterBlocks chapter)? onProgress,
   }) {
     if (_disposed || !_wantsChapter(source.chapterIndex)) {
       return Future<ChapterBlocks?>.value();
     }
     for (final work in _queue.whereType<_ChapterWork>()) {
       if (work.chapter == source.chapterIndex &&
-          work.sourceIdentity == source.layoutIdentity) {
+          (identical(work.source, source) ||
+              work.source.layoutIdentity == source.layoutIdentity)) {
         // Priority belongs to current demand, not to the moment this reusable
         // chapter plan happened to enter the queue.
         work.promote(priority.index);
@@ -113,10 +115,10 @@ final class LayoutPump {
     invalidateChapter(source.chapterIndex);
     final probe = ParagraphProbe(slice: _governor.ballisticSliceBudget);
     final work = _ChapterWork(
-      source.chapterIndex,
+      source,
       priority.index,
-      source.layoutIdentity,
       probe,
+      onProgress,
       _alignmentSteps(
         source,
         probe: probe,
@@ -305,7 +307,7 @@ final class LayoutPump {
     unawaited(_completed.close());
   }
 
-  Iterable<ChapterBlocks?> _alignmentSteps(
+  Iterable<ChapterBlock?> _alignmentSteps(
     ChapterBlocks source, {
     required ParagraphProbe probe,
     required int maxBlockChars,
@@ -315,7 +317,6 @@ final class LayoutPump {
     required double? cellWidth,
     required int textIndent,
   }) sync* {
-    final result = <ChapterBlock>[];
     var blockIndex = 0;
 
     for (final semanticGroup in source.paragraphGroups()) {
@@ -325,22 +326,19 @@ final class LayoutPump {
       final textStyle = head.isTitle ? titleStyle : bodyStyle;
 
       if (text.isEmpty) {
-        result.add(
-          ChapterBlock(
-            key: BlockKey(
-              chapterIndex: source.chapterIndex,
-              blockIndex: blockIndex++,
-            ),
-            text: text,
-            charRange: ChapterTextRange(groupStart, groupStart),
-            sourceParagraphIndex: head.sourceParagraphIndex,
-            isTitle: head.isTitle,
-            isContinuation: head.isContinuation,
-            layoutBreakBefore: head.layoutBreakBefore,
-            illustration: head.illustration,
+        yield ChapterBlock(
+          key: BlockKey(
+            chapterIndex: source.chapterIndex,
+            blockIndex: blockIndex++,
           ),
+          text: text,
+          charRange: ChapterTextRange(groupStart, groupStart),
+          sourceParagraphIndex: head.sourceParagraphIndex,
+          isTitle: head.isTitle,
+          isContinuation: head.isContinuation,
+          layoutBreakBefore: head.layoutBreakBefore,
+          illustration: head.illustration,
         );
-        yield null;
         continue;
       }
 
@@ -374,38 +372,27 @@ final class LayoutPump {
           );
         }
 
-        result.add(
-          ChapterBlock(
-            key: BlockKey(
-              chapterIndex: source.chapterIndex,
-              blockIndex: blockIndex++,
-            ),
-            text: text.substring(cursor, plan.end),
-            charRange: ChapterTextRange(
-              groupStart + cursor,
-              groupStart + plan.end,
-            ),
-            sourceParagraphIndex: head.sourceParagraphIndex,
-            isTitle: head.isTitle,
-            isContinuation: head.isContinuation || transactionIndex > 0,
-            layoutBreakBefore: head.layoutBreakBefore || transactionIndex > 0,
-            visualLineBreakOffsets: plan.visualLineBreakOffsets,
-            visualLineSpacers: plan.spacers,
+        yield ChapterBlock(
+          key: BlockKey(
+            chapterIndex: source.chapterIndex,
+            blockIndex: blockIndex++,
           ),
+          text: text.substring(cursor, plan.end),
+          charRange: ChapterTextRange(
+            groupStart + cursor,
+            groupStart + plan.end,
+          ),
+          sourceParagraphIndex: head.sourceParagraphIndex,
+          isTitle: head.isTitle,
+          isContinuation: head.isContinuation || transactionIndex > 0,
+          layoutBreakBefore: head.layoutBreakBefore || transactionIndex > 0,
+          visualLineBreakOffsets: plan.visualLineBreakOffsets,
+          visualLineSpacers: plan.spacers,
         );
         cursor = plan.end;
         transactionIndex += 1;
-        yield null;
       }
     }
-
-    yield ChapterBlocks(
-      chapterIndex: source.chapterIndex,
-      title: source.title,
-      displayText: source.displayText,
-      contentHash: source.contentHash,
-      blocks: result,
-    );
   }
 
   ui.Paragraph _buildParagraph(LayoutTask task) {
@@ -574,21 +561,24 @@ final class _LayoutWork extends _PumpWork {
 
 final class _ChapterWork extends _PumpWork {
   _ChapterWork(
-    this.chapter,
+    this.source,
     int priority,
-    this.sourceIdentity,
     this.probe,
+    this.onProgress,
     this.steps,
-  ) : _priority = priority;
+  ) : builder = ChapterBlockBuilder(source),
+      _priority = priority;
 
   @override
-  final int chapter;
+  int get chapter => source.chapterIndex;
+  final ChapterBlocks source;
+  final ChapterBlockBuilder builder;
   int _priority;
   @override
   int get priority => _priority;
-  final String sourceIdentity;
   final ParagraphProbe probe;
-  final Iterator<ChapterBlocks?> steps;
+  final void Function(ChapterBlocks chapter)? onProgress;
+  final Iterator<ChapterBlock?> steps;
   final Completer<ChapterBlocks?> result = Completer<ChapterBlocks?>();
 
   void promote(int priority) {
@@ -598,13 +588,15 @@ final class _ChapterWork extends _PumpWork {
   @override
   bool step(LayoutPump pump) {
     if (!steps.moveNext()) {
-      if (!result.isCompleted) result.complete();
+      result.complete(builder.finish());
       return true;
     }
     final value = steps.current;
-    if (value == null) return false;
-    result.complete(value);
-    return true;
+    if (value != null) {
+      builder.add(value);
+      onProgress?.call(builder.chapter);
+    }
+    return false;
   }
 
   @override

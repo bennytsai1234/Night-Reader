@@ -56,7 +56,7 @@ final class AdmissionController extends ChangeNotifier {
   }
 
   void registerChapter(ChapterBlocks blocks) {
-    _chapterBlockCounts[blocks.chapterIndex] = blocks.blocks.length;
+    _chapterBlockCounts[blocks.chapterIndex] = blocks.finalBlockCount!;
     _flushPending();
   }
 
@@ -99,11 +99,11 @@ final class AdmissionController extends ChangeNotifier {
       if (documentIndex.metricsFor(center) == null) {
         admittedThisRound = _admitIfReady(center);
       } else {
-        final forward = _nextForwardKey();
+        final forward = nextForwardKey;
         if (forward != null) {
           admittedThisRound = _admitIfReady(forward) || admittedThisRound;
         }
-        final backward = _nextBackwardKey();
+        final backward = nextBackwardKey;
         if (backward != null) {
           admittedThisRound = _admitIfReady(backward) || admittedThisRound;
         }
@@ -150,25 +150,24 @@ final class AdmissionController extends ChangeNotifier {
     return true;
   }
 
-  BlockKey? _nextForwardKey() {
+  /// 往後只接緊鄰的下一塊。整章排完才知道總數，在那之前不能
+  /// 跳到下一章，也不能把剛交出的最後一塊當成書尾。
+  BlockKey? get nextForwardKey {
     final edge = documentIndex.forwardEdgeKey ?? documentIndex.centerKey;
     final count = _chapterBlockCounts[edge.chapterIndex];
-    if (count == null) return null;
-    if (edge.blockIndex + 1 < count) {
+    if (count == null || edge.blockIndex + 1 < count) {
       return BlockKey(
         chapterIndex: edge.chapterIndex,
         blockIndex: edge.blockIndex + 1,
       );
     }
     final nextChapter = edge.chapterIndex + 1;
-    if (nextChapter >= _chapterCount ||
-        !_chapterBlockCounts.containsKey(nextChapter)) {
-      return null;
-    }
+    if (nextChapter >= _chapterCount) return null;
     return BlockKey(chapterIndex: nextChapter, blockIndex: 0);
   }
 
-  BlockKey? _nextBackwardKey() {
+  /// 反向跨章需要前一章真正的最後一塊。
+  BlockKey? get nextBackwardKey {
     final edge = documentIndex.backwardEdgeKey ?? documentIndex.centerKey;
     if (edge.blockIndex > 0) {
       return BlockKey(
