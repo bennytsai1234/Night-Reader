@@ -258,7 +258,11 @@ final class LayoutPump {
       bakedColor: task.textColor,
     );
     for (var i = 0; i < keys.length; i += 1) {
-      _measurementStore.put(_namespace, keys[i], metricsList[i]);
+      metricsList[i] = _measurementStore.put(
+        _namespace,
+        keys[i],
+        metricsList[i],
+      );
     }
     final elapsed = started.elapsed;
     _costModel.record(charCount: task.layoutText.length, elapsed: elapsed);
@@ -287,7 +291,6 @@ final class LayoutPump {
     final paragraph =
         (ui.ParagraphBuilder(ui.ParagraphStyle())..addText('')).build()
           ..layout(ui.ParagraphConstraints(width: paint?.box.rect.right ?? 1));
-    final metrics = BlockMetrics(height: height, lineCount: 0);
     _paragraphCache.putGroup(
       [block.key],
       const [0.0],
@@ -296,7 +299,11 @@ final class LayoutPump {
       bakedColor: textColor,
       illustration: paint,
     );
-    _measurementStore.put(_namespace, block.key, metrics);
+    final metrics = _measurementStore.put(
+      _namespace,
+      block.key,
+      BlockMetrics(height: height, lineCount: 0),
+    );
     _completed.add(BlockReady(key: block.key, epoch: epoch, metrics: metrics));
   }
 

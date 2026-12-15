@@ -123,6 +123,60 @@ void main() {
   });
 
   group('LayoutPump', () {
+    testWidgets('回捲重排沿用同一區塊的尺寸，尺寸改變時才替換', (tester) async {
+      final cache = ParagraphCache(capacity: 1);
+      final store = MeasurementStore();
+      final ns = MeasurementNamespace(
+        epoch: LayoutEpoch.initial,
+        fingerprint: _fingerprint(),
+      );
+      final pump = LayoutPump(
+        paragraphCache: cache,
+        measurementStore: store,
+        namespace: ns,
+      );
+      final ready = <BlockReady>[];
+      final events = pump.completed.listen(ready.add);
+      addTearDown(() async {
+        await events.cancel();
+        pump.dispose();
+        cache.dispose();
+      });
+      final task = _ownedTask(0, ns);
+      final key = task.block.key;
+      pump.submit(task);
+      await tester.pump();
+      final first = ready.single.metrics;
+      expect(store.get(ns, key), same(first));
+      pump.submit(_ownedTask(1, ns));
+      await tester.pump();
+      expect(cache.contains(key, ns.epoch), isFalse);
+      pump.submit(task);
+      await tester.pump();
+      expect(ready, hasLength(3));
+      expect(ready.last.metrics, same(first));
+      expect(store.get(ns, key), same(first));
+
+      void image(double height) => pump.completeIllustration(
+        block: task.block,
+        epoch: ns.epoch,
+        paint: null,
+        height: height,
+        textColor: task.textColor,
+      );
+      image(50);
+      final replaced = ready.last.metrics;
+      expect(replaced.height, 50);
+      expect(replaced.lineCount, 0);
+      expect(replaced, isNot(same(first)));
+      image(50);
+      expect(ready.last.metrics, same(replaced));
+      expect(store.get(ns, key), same(replaced));
+      image(60);
+      expect(store.get(ns, key)!.height, 60);
+      expect(ready.last.metrics, same(store.get(ns, key)));
+    });
+
     testWidgets(
       'pending group identity is deduplicated but a completed group can repaint',
       (tester) async {
