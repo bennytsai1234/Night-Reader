@@ -529,7 +529,7 @@ class ReaderPageShell extends StatelessWidget {
                       ready: menusReady,
                       controlsVisible: controlsVisible,
                       builder: (controlsVisible) =>
-                          _buildMenus(controlsVisible),
+                          _buildMenus(controlsVisible, layout),
                       onHidden: onMenuHidden,
                     ),
                   ),
@@ -544,7 +544,10 @@ class ReaderPageShell extends StatelessWidget {
 
   /// 上下選單與亮度條；[controlsVisible] 是它們自己聽的開關
   /// （[_DeferredMenus]）。
-  Widget _buildMenus(ValueListenable<bool> controlsVisible) {
+  Widget _buildMenus(
+    ValueListenable<bool> controlsVisible,
+    ReaderPageChromeLayout layout,
+  ) {
     return ValueListenableBuilder<double>(
       valueListenable: menuInset,
       builder: (context, inset, _) {
@@ -557,6 +560,11 @@ class ReaderPageShell extends StatelessWidget {
           brightnessSide: brightnessSide,
           top: ReaderTopMenu(
             horizontalInset: inset,
+            // 緊貼實際頁首，重疊一個實體像素，避免交界露出正文筆畫。
+            topInset: hideStatusBar && layout.showHeaderInfo
+                ? layout.headerExtent -
+                      1 / MediaQuery.devicePixelRatioOf(context)
+                : null,
             controlsVisible: controlsVisible,
             bookName: context.zh(book.name),
             navigation: navigation,
