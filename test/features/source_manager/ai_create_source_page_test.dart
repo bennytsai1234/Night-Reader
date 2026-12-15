@@ -52,6 +52,18 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('只填書名離開也會詢問，取消會保留內容', (tester) async {
+    await pumpPage(tester, withService: false);
+    await tester.enterText(find.byType(TextField).last, '星夜');
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('放棄這次的修改？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('星夜'), findsOneWidget);
+  });
+
   testWidgets('開始建立 waits for an address and asks for an AI service when '
       'none is set', (tester) async {
     await pumpPage(tester, withService: false);

@@ -56,6 +56,91 @@ Future<void> _pump(WidgetTester tester, SourceRepairBatch batch) async {
 }
 
 void main() {
+  testWidgets('確認期間新增失效書源，仍只刪除開框時列出的那一個', (tester) async {
+    final deleted = <String>[];
+    final batch = SourceRepairBatch(
+      sources: [_s('甲'), _s('乙')],
+      service: _service,
+      delete: (urls, _) async {
+        deleted.addAll(urls);
+        return urls;
+      },
+    )..stage = RepairStage.done;
+    batch.items.first.outcome = RepairOutcome.siteGone;
+    await _pump(tester, batch);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('刪除這 1 個'));
+    await tester.pumpAndSettle();
+    expect(find.text('刪除 1 個書源？'), findsOneWidget);
+    batch.items.last.outcome = RepairOutcome.siteGone;
+    await tester.tap(find.text('刪除'));
+    await tester.pumpAndSettle();
+    expect(deleted, [_s('甲').bookSourceUrl]);
+    expect(batch.goneLeft.single.source.bookSourceName, '乙');
+  });
+
+  testWidgets('刪除失敗保留原項目並可再試', (tester) async {
+    var attempts = 0;
+    final batch = SourceRepairBatch(
+      sources: [_s('甲')],
+      service: _service,
+      delete: (urls, _) async {
+        if (++attempts == 1) throw StateError('寫入失敗');
+        return urls;
+      },
+    )..stage = RepairStage.done;
+    batch.items.single.outcome = RepairOutcome.siteGone;
+    await _pump(tester, batch);
+    await tester.pumpAndSettle();
+    Future<void> confirm() async {
+      await tester.tap(find.text('刪除這 1 個'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('刪除'));
+      await tester.pumpAndSettle();
+    }
+
+    await confirm();
+    expect(find.textContaining('刪除失敗'), findsOneWidget);
+    expect(batch.goneLeft, hasLength(1));
+    expect(batch.isEditing, isFalse);
+    await confirm();
+    expect(attempts, 2);
+    expect(batch.goneLeft, isEmpty);
+  });
+
+  testWidgets('修復結果的取消在左、刪除在右，確認才刪除列出的書源', (tester) async {
+    final deleted = <String>[];
+    final batch = SourceRepairBatch(
+      sources: [_s('甲'), _s('乙')],
+      service: _service,
+      delete: (urls, _) async {
+        deleted.addAll(urls);
+        return urls;
+      },
+    )..stage = RepairStage.done;
+    batch.items.first.outcome = RepairOutcome.siteGone;
+    batch.items.last.outcome = RepairOutcome.healthy;
+    await _pump(tester, batch);
+    await tester.pumpAndSettle();
+    Future<void> tap(String label) async {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+
+    await tap('刪除這 1 個');
+    expect(find.text('無法復原'), findsOneWidget);
+    expect(
+      tester.getCenter(find.text('取消')).dx,
+      lessThan(tester.getCenter(find.text('刪除')).dx),
+    );
+    await tap('取消');
+    expect(deleted, isEmpty);
+    await tap('刪除這 1 個');
+    await tap('刪除');
+    expect(deleted, [_s('甲').bookSourceUrl]);
+    expect(find.text('網站不在了的 1 個已刪除'), findsOneWidget);
+  });
+
   testWidgets('a finished batch groups the sources by what happened', (
     tester,
   ) async {

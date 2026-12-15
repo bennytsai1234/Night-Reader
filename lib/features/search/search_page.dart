@@ -1022,7 +1022,7 @@ class _SearchViewState extends State<SearchView> {
       isScrollControlled: true,
       showDragHandle: true,
       // 輸入框控制器由面板擁有，退場動畫結束後才釋放。
-      builder: (sheetContext) => TextControllersScope(
+      builder: (_) => TextControllersScope(
         initialTexts: [provider.authorFilter, provider.blockedWords],
         // 面板在另一條路由上，拿不到頁面的 provider；用會跟著通知重建的
         // ChangeNotifierProvider.value 接過來，不是 Provider.value。
@@ -1034,109 +1034,100 @@ class _SearchViewState extends State<SearchView> {
               final sources = p.availableSourceFilters;
               final primary = Theme.of(context).colorScheme.primary;
               return SafeArea(
-                child: Padding(
-                  padding: EdgeInsets.only(
-                    bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.85,
                   ),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: MediaQuery.sizeOf(context).height * 0.85,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        SheetHeader(
-                          title: '篩選搜尋結果',
-                          trailing: PlainTextAction(
-                            label: '清除',
-                            onPressed: () {
-                              authorController.clear();
-                              p.clearResultFilters();
-                            },
-                          ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SheetHeader(
+                        title: '篩選搜尋結果',
+                        trailing: PlainTextAction(
+                          label: '清除',
+                          onPressed: () {
+                            authorController.clear();
+                            p.clearResultFilters();
+                          },
                         ),
-                        Flexible(
-                          child: SingleChildScrollView(
-                            padding: const EdgeInsets.only(
-                              bottom: AppSpacing.xl,
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                // 「只看有封面」「分類包含」拿掉了：封面
-                                // 是書源給不給的事，分類字樣各書源寫法不
-                                // 一（ADR 0030）。
+                      ),
+                      Flexible(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.only(bottom: AppSpacing.xl),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              // 「只看有封面」「分類包含」拿掉了：封面
+                              // 是書源給不給的事，分類字樣各書源寫法不
+                              // 一（ADR 0030）。
+                              GroupedSection(
+                                topGap: AppSpacing.sm,
+                                children: [
+                                  GroupedSwitchRow(
+                                    title: '只看已加入書架',
+                                    value: p.onlyInBookshelf,
+                                    onChanged: p.setOnlyInBookshelf,
+                                  ),
+                                  GroupedTextFieldRow(
+                                    label: '作者包含',
+                                    controller: authorController,
+                                    hintText: '不限',
+                                    onChanged: p.setAuthorFilter,
+                                  ),
+                                ],
+                              ),
+                              // 屏蔽詞記在手機上、每次搜尋都套用，「清除」
+                              // 不清它：清的是這次搜尋的篩選。
+                              GroupedSection(
+                                children: [
+                                  GroupedTextFieldRow(
+                                    label: '屏蔽詞',
+                                    controller: blockedController,
+                                    hintText: '不屏蔽',
+                                    onChanged: p.setBlockedWords,
+                                  ),
+                                ],
+                              ),
+                              if (sources.isEmpty)
+                                const GroupedSection(
+                                  children: [GroupedRow(title: '目前沒有可篩選的書源')],
+                                )
+                              else
                                 GroupedSection(
-                                  topGap: AppSpacing.sm,
                                   children: [
-                                    GroupedSwitchRow(
-                                      title: '只看已加入書架',
-                                      value: p.onlyInBookshelf,
-                                      onChanged: p.setOnlyInBookshelf,
-                                    ),
-                                    GroupedTextFieldRow(
-                                      label: '作者包含',
-                                      controller: authorController,
-                                      hintText: '不限',
-                                      onChanged: p.setAuthorFilter,
-                                    ),
-                                  ],
-                                ),
-                                // 屏蔽詞記在手機上、每次搜尋都套用，「清除」
-                                // 不清它：清的是這次搜尋的篩選。
-                                GroupedSection(
-                                  children: [
-                                    GroupedTextFieldRow(
-                                      label: '屏蔽詞',
-                                      controller: blockedController,
-                                      hintText: '不屏蔽',
-                                      onChanged: p.setBlockedWords,
-                                    ),
-                                  ],
-                                ),
-                                if (sources.isEmpty)
-                                  const GroupedSection(
-                                    children: [GroupedRow(title: '目前沒有可篩選的書源')],
-                                  )
-                                else
-                                  GroupedSection(
-                                    children: [
-                                      for (final source in sources)
-                                        Semantics(
-                                          checked: p.sourceFilters.contains(
-                                            source,
-                                          ),
-                                          child: GroupedRow(
-                                            translateTitle: false,
-                                            title: source,
-                                            showChevron: false,
-                                            onTap: () =>
-                                                p.toggleSourceFilter(source),
-                                            trailing: SizedBox(
-                                              width: 22,
-                                              child:
-                                                  p.sourceFilters.contains(
-                                                    source,
+                                    for (final source in sources)
+                                      Semantics(
+                                        checked: p.sourceFilters.contains(
+                                          source,
+                                        ),
+                                        child: GroupedRow(
+                                          translateTitle: false,
+                                          title: source,
+                                          showChevron: false,
+                                          onTap: () =>
+                                              p.toggleSourceFilter(source),
+                                          trailing: SizedBox(
+                                            width: 22,
+                                            child:
+                                                p.sourceFilters.contains(source)
+                                                ? Icon(
+                                                    Icons.check_rounded,
+                                                    size: 22,
+                                                    color: primary,
                                                   )
-                                                  ? Icon(
-                                                      Icons.check_rounded,
-                                                      size: 22,
-                                                      color: primary,
-                                                    )
-                                                  : null,
-                                            ),
+                                                : null,
                                           ),
                                         ),
-                                    ],
-                                  ),
-                              ],
-                            ),
+                                      ),
+                                  ],
+                                ),
+                            ],
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
                 ),
               );

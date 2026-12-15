@@ -14,6 +14,7 @@ import 'package:night_reader/features/book_detail/change_cover_sheet.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
+import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _source = 'https://cover.example';
@@ -54,6 +55,51 @@ void main() {
   tearDown(() async {
     await db.close();
     await GetIt.instance.reset();
+  });
+
+  testWidgets('手動填封面網址後按關閉先問，取消保留網址，改回空白可直接離開', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => AppBottomSheet.showCustom<void>(
+                context: context,
+                isScrollControlled: true,
+                builder: (_) =>
+                    const ChangeCoverSheet(bookName: '甲書', author: '乙作者'),
+              ),
+              child: const Text('選封面'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('選封面'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      while (find.text('正在載入封面…').evaluate().isNotEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+    await tester.pumpAndSettle();
+    const url = 'https://cover.example/typing';
+    await tester.enterText(find.byType(TextField), url);
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pumpAndSettle();
+    expect(find.text('放棄這次的修改？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text(url), findsOneWidget);
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.close_rounded));
+    await tester.pumpAndSettle();
+    expect(find.byType(ChangeCoverSheet), findsNothing);
+    expect(find.text('放棄這次的修改？'), findsNothing);
   });
 
   // 整區載入用骨架、不放置中轉圈；封面載入中鋪骨架底色、到了淡入

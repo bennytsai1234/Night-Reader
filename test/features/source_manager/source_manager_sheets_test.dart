@@ -84,9 +84,17 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> leaveAndStay(WidgetTester tester) async {
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('放棄這次的修改？'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('按標籤刪除：勾了才能刪，按了再確認一次無法復原', (tester) async {
     final provider = await loadedProvider(tester);
-    Set<SourceTag>? picked;
+    SourceTagDeletion? picked;
     await open(tester, (context) async {
       picked = await pickSourceTagsToDelete(context, provider);
     });
@@ -98,6 +106,7 @@ void main() {
 
     await tester.tap(find.text('常用：2 個'));
     await tester.pumpAndSettle();
+    await leaveAndStay(tester);
     await tester.tap(find.text('刪除 2 個'));
     await tester.pumpAndSettle();
     expect(find.text('刪除 2 個書源？'), findsOneWidget);
@@ -105,7 +114,8 @@ void main() {
 
     await tester.tap(find.text('刪除').last);
     await tester.pumpAndSettle();
-    expect(picked, {(kind: null, group: '常用')});
+    expect(picked!.tags, {(kind: null, group: '常用')});
+    expect(picked!.urls, hasLength(2));
   });
 
   testWidgets('校驗設定：詳情關掉時，目錄與正文藏起來', (tester) async {
@@ -123,6 +133,7 @@ void main() {
 
     await tester.tap(find.text('詳情'));
     await tester.pumpAndSettle();
+    await leaveAndStay(tester);
     expect(find.text('目錄'), findsNothing);
     expect(find.text('正文'), findsNothing);
   });
@@ -161,6 +172,7 @@ void main() {
 
     await tester.tap(find.text('漫畫源 1 個'));
     await tester.pumpAndSettle();
+    await leaveAndStay(tester);
     await tester.tap(find.text('匯入 2 個'));
     await tester.pumpAndSettle();
     expect(chosen, [novel, updated]);

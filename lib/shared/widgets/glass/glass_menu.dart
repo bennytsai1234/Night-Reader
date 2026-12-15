@@ -200,7 +200,8 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
     required PopupOrigin origin,
     this.preview,
     this.previewRadius = AppRadius.cardLg,
-  }) : _origin = origin,
+  }) : barrierLabel = UiLanguageText.convert(origin.context, '關閉選單'),
+       _origin = origin,
        capturedThemes = InheritedTheme.capture(
          from: origin.context,
          to: Navigator.of(origin.context, rootNavigator: true).context,
@@ -223,7 +224,7 @@ class _GlassMenuRoute<T> extends PopupRoute<T> {
   bool get barrierDismissible => true;
 
   @override
-  String? get barrierLabel => '關閉選單';
+  final String barrierLabel;
 
   @override
   Duration get transitionDuration => AppMotion.menu;

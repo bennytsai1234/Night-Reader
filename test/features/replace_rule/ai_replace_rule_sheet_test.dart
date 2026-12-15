@@ -413,6 +413,8 @@ void main() {
       expect(find.text('所有書'), findsOneWidget);
       expect(find.text('儲存 2 條'), findsOneWidget);
       await tap('取消');
+      expect(find.text('放棄這次的修改？'), findsOneWidget);
+      await tap('放棄');
       expect(find.byType(AiReplaceRuleSheet), findsNothing);
       expect(saved, hasLength(1));
 

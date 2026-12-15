@@ -193,7 +193,13 @@ Future<T?> pushAppSheet<T>({
     _AppSheetRoute<T>(
       builder: (context) => _SheetDragRelay(
         enabled: isDismissible,
-        child: Builder(builder: builder),
+        // 全部面板只在這一層讓出鍵盤，拖曳仍照看得到的高度判斷。
+        child: Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.viewInsetsOf(context).bottom,
+          ),
+          child: Builder(builder: builder),
+        ),
       ),
       capturedThemes: InheritedTheme.capture(
         from: context,
@@ -485,7 +491,10 @@ class _AppDialogRoute<T> extends DialogRoute<T> with LiveDialogBarrier<T> {
     required this.barrierDerive,
     required Color super.barrierColor,
     required super.barrierDismissible,
-  }) : super(traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop);
+  }) : super(
+         traversalEdgeBehavior: TraversalEdgeBehavior.closedLoop,
+         animationStyle: const AnimationStyle(duration: AppMotion.menu),
+       );
 
   @override
   final CapturedThemes barrierThemes;

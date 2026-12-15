@@ -114,6 +114,12 @@ Future<List<BookSource>?> showImportPreviewSheet(
         ];
         return AppBottomSheet(
           title: '匯入 ${p.total} 個書源',
+          dirty:
+              !importNew ||
+              !importUpdated ||
+              importOlder ||
+              !importComic ||
+              !importAudio,
           trailing: GlassTextButton(
             label: selectedCount == 0 ? '匯入' : '匯入 $selectedCount 個',
             emphasized: true,
