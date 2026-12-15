@@ -1,42 +1,39 @@
-part of 'reader_text_view_interaction_test.dart';
+import 'dart:async';
+import 'dart:io';
+import 'dart:math' as math;
 
-// 只在指定 READER_STRESS 的測試中註冊，沿用互動測試的開書、排版與進度儲存。
-void _registerReaderStress(
-  String mode,
-  Future<void> Function(
-    WidgetTester, {
-    ReaderRuntime? customRuntime,
-    bool waitForOpen,
-    ReaderTtsHighlight? ttsHighlight,
-    ValueListenable<List<ReaderHighlightMark>>? highlights,
-  })
-  mount,
-  ReaderRuntime Function() currentRuntime,
-  ReaderViewportController Function() currentViewport,
-  ScrollPosition Function(WidgetTester) scrollPosition,
-  Future<void> Function(WidgetTester) settle,
-) {
-  late ReaderRuntime runtime;
-  late ReaderViewportController viewport;
-  Future<void> pumpReader(
-    WidgetTester tester, {
-    ReaderRuntime? customRuntime,
-    bool waitForOpen = true,
-    ReaderTtsHighlight? ttsHighlight,
-    ValueListenable<List<ReaderHighlightMark>>? highlights,
-  }) async {
-    await mount(
-      tester,
-      customRuntime: customRuntime,
-      waitForOpen: waitForOpen,
-      ttsHighlight: ttsHighlight,
-      highlights: highlights,
-    );
-    runtime = currentRuntime();
-    viewport = currentViewport();
-  }
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show OffsetLayer;
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
+import 'package:night_reader/core/models/reading/highlight.dart';
+import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
+import 'package:night_reader/features/reader/features/auto_page/reader_auto_page_controller.dart';
+import 'package:night_reader/features/reader/features/tts/reader_tts_highlight.dart';
+import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
+import 'package:night_reader/features/reader/text_view/overlay/tts_highlight_overlay.dart';
+import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
+import 'package:night_reader/features/reader/session/reader_location.dart';
 
-  setUpAll(() => Directory('.local').createSync(recursive: true));
+import '../../test/support/reader_interaction.dart';
+import '../../test/support/screenshot.dart' show loadScreenshotFonts;
+
+void main() {
+  const mode = String.fromEnvironment('READER_STRESS');
+  const output = String.fromEnvironment(
+    'STRESS_OUTPUT',
+    defaultValue: '.local/reader-stress',
+  );
+  final reader = ReaderInteractionHarness(
+    scale: mode == 'pixels' ? 2.625 : 1,
+    dark: mode == 'pixels' && const bool.fromEnvironment('DARK'),
+  );
+  final pumpReader = reader.pumpReader;
+  final scrollPosition = reader.scrollPosition;
+  final settle = reader.settle;
+  setUpAll(() => Directory(output).createSync(recursive: true));
   switch (mode) {
     case 'fixed':
       const step = Duration(microseconds: 8333);
@@ -46,7 +43,7 @@ void _registerReaderStress(
           await t.pump(const Duration(milliseconds: 16));
           if (k >= 3 &&
               !t.binding.hasScheduledFrame &&
-              runtime.pendingLocation == null &&
+              reader.runtime.pendingLocation == null &&
               find.byType(LoadingVeil).evaluate().isEmpty) {
             break;
           }
@@ -60,7 +57,7 @@ void _registerReaderStress(
           final r = math.Random(seed);
           await pumpReader(
             t,
-            customRuntime: _makeRuntime(
+            customRuntime: makeReaderRuntime(
               paragraphs: 18 + r.nextInt(9),
               chapterCount: 18,
               initialLocation: const ReaderLocation(
@@ -94,7 +91,7 @@ void _registerReaderStress(
             scan();
           }
           final low = p.pixels;
-          final seen = runtime.state.visibleLocation.chapterIndex;
+          final seen = reader.runtime.state.visibleLocation.chapterIndex;
           await t.fling(
             list,
             const Offset(0, -410),
@@ -105,13 +102,13 @@ void _registerReaderStress(
             scan();
           }
           await drain(t);
-          final loc = runtime.state.visibleLocation;
+          final loc = reader.runtime.state.visibleLocation;
           final ok =
               low < start &&
               seen < 6 &&
               p.pixels > low &&
               !p.isScrollingNotifier.value &&
-              _savedProgress ==
+              savedReaderProgress ==
                   (chapter: loc.chapterIndex, pos: loc.charOffset) &&
               blanks == 0;
           debugPrintSynchronously(
@@ -124,7 +121,7 @@ void _registerReaderStress(
           final r = math.Random(seed);
           await pumpReader(
             t,
-            customRuntime: _makeRuntime(
+            customRuntime: makeReaderRuntime(
               chapterCount: 2,
               paragraphs: 76 + r.nextInt(8),
               contentLoader: (i, c) =>
@@ -142,8 +139,8 @@ void _registerReaderStress(
           final before = p.pixels;
           ReaderFrameCallback? tick;
           final auto = ReaderAutoPageController(
-            runtime: runtime,
-            viewportController: viewport,
+            runtime: reader.runtime,
+            viewportController: reader.viewport,
             viewportExtent: () => 600,
             autoPageSpeed: () => 0.1,
             frameSource: (cb) {
@@ -161,7 +158,7 @@ void _registerReaderStress(
           final pause = round.isOdd;
           await t.pump(Duration(milliseconds: 50 + r.nextInt(700)));
           if (pause) auto.setPaused(true);
-          gate.complete(_chapter(1).content);
+          gate.complete(readerTestChapter(1).content);
           await drain(t);
           final motion = p.pixels - before;
           if (!pause) {
@@ -186,27 +183,27 @@ void _registerReaderStress(
           final r = math.Random(seed);
           await pumpReader(
             t,
-            customRuntime: _makeRuntime(chapterCount: 10, paragraphs: 42),
+            customRuntime: makeReaderRuntime(chapterCount: 10, paragraphs: 42),
           );
           await drain(t);
-          final first = viewport.moveToNextPage!();
+          final first = reader.viewport.moveToNextPage!();
           await t.pump(step);
           await t.pump(step);
-          final second = viewport.moveToNextPage!();
+          final second = reader.viewport.moveToNextPage!();
           await t.pump(Duration(milliseconds: 8 + r.nextInt(90)));
           final target = 3 + r.nextInt(6);
-          final jump = runtime.jumpToChapter(target);
+          final jump = reader.runtime.jumpToChapter(target);
           await drain(t);
           await jump;
           await drain(t);
           final a = await first;
           final b = await second;
-          final loc = runtime.state.visibleLocation;
+          final loc = reader.runtime.state.visibleLocation;
           final ok =
               !a &&
               !b &&
               loc.chapterIndex == target &&
-              runtime.pendingLocation == null &&
+              reader.runtime.pendingLocation == null &&
               find.byType(LoadingVeil).evaluate().isEmpty;
           debugPrintSynchronously(
             'OBS C $seed $ok turns=$a/$b chapter=${loc.chapterIndex} target=$target',
@@ -218,7 +215,7 @@ void _registerReaderStress(
           var requests = 0;
           await pumpReader(
             t,
-            customRuntime: _makeRuntime(
+            customRuntime: makeReaderRuntime(
               chapterCount: 2,
               paragraphs: 20 + round % 9,
               contentLoader: (i, c) async {
@@ -238,7 +235,7 @@ void _registerReaderStress(
           await t.drag(list, const Offset(0, -2400));
           await drain(t);
           final edge = p.maxScrollExtent;
-          final note = runtime.takeUserNotice();
+          final note = reader.runtime.takeUserNotice();
           available = true;
           await t.drag(list, const Offset(0, -75));
           await drain(t);
@@ -249,9 +246,9 @@ void _registerReaderStress(
               after > edge &&
               requests == before + 2 &&
               note?.chapterIndex == 1 &&
-              runtime.state.visibleLocation.chapterIndex == 1;
+              reader.runtime.state.visibleLocation.chapterIndex == 1;
           debugPrintSynchronously(
-            'OBS D $seed $ok requests=$requests before=$before chapter=${runtime.state.visibleLocation.chapterIndex} edge=$edge after=$after notice=$note',
+            'OBS D $seed $ok requests=$requests before=$before chapter=${reader.runtime.state.visibleLocation.chapterIndex} edge=$edge after=$after notice=$note',
           );
           expect(ok, isTrue);
         });
@@ -316,7 +313,7 @@ void _registerReaderStress(
           final gate = Completer<String?>();
           await pumpReader(
             t,
-            customRuntime: _makeRuntime(
+            customRuntime: makeReaderRuntime(
               chapterCount: 2,
               paragraphs: 80,
               contentLoader: (i, c) =>
@@ -333,19 +330,21 @@ void _registerReaderStress(
           final edge = pos.pixels;
           bool? abandoned, reverse;
           if (pending) {
-            unawaited(viewport.moveToNextPage!().then((v) => abandoned = v));
+            unawaited(
+              reader.viewport.moveToNextPage!().then((v) => abandoned = v),
+            );
             await t.pump(const Duration(milliseconds: 32));
           }
           await t.drag(find.byType(CustomScrollView), const Offset(0, 220));
           await settle(t);
           final held = pos.pixels;
-          unawaited(viewport.moveToPrevPage!().then((v) => reverse = v));
+          unawaited(reader.viewport.moveToPrevPage!().then((v) => reverse = v));
           for (int n = 0; n < 120; n++) {
             await t.pump(const Duration(microseconds: 8333));
           }
           final lag = pos.pixels - held;
           final early = reverse;
-          gate.complete(_chapter(1).content);
+          gate.complete(readerTestChapter(1).content);
           await settle(t);
           debugPrintSynchronously(
             'REVERSE pending=$pending edge=$edge held=$held lag_1s=$lag reverse_1s=$early abandoned=$abandoned final=${pos.pixels - held} reverse=$reverse',
@@ -363,7 +362,7 @@ void _registerReaderStress(
           await pumpReader(
             t,
             waitForOpen: false,
-            customRuntime: _makeRuntime(
+            customRuntime: makeReaderRuntime(
               chapterCount: 2,
               paragraphs: count,
               contentLoader: (i, c) =>
@@ -374,17 +373,17 @@ void _registerReaderStress(
             await t.pump(const Duration(microseconds: 8333));
           }
           final ready =
-              runtime.state.hasStableWorld &&
+              reader.runtime.state.hasStableWorld &&
               find.byType(LoadingVeil).evaluate().isEmpty;
-          final before = runtime.state.visibleLocation;
-          gate.complete(_chapter(1).content);
+          final before = reader.runtime.state.visibleLocation;
+          gate.complete(readerTestChapter(1).content);
           await settle(t);
           debugPrintSynchronously(
-            'OPEN count=$count ready3s=$ready final=${runtime.state.hasStableWorld} extent=${scrollPosition(t).maxScrollExtent}',
+            'OPEN count=$count ready3s=$ready final=${reader.runtime.state.hasStableWorld} extent=${scrollPosition(t).maxScrollExtent}',
           );
           expect(ready, isTrue, reason: '當頁已排好，背景預載不應蓋住正文');
-          expect(runtime.state.hasStableWorld, isTrue);
-          expect(runtime.state.visibleLocation, before);
+          expect(reader.runtime.state.hasStableWorld, isTrue);
+          expect(reader.runtime.state.visibleLocation, before);
         });
       }
       testWidgets('捲動時標註數量成本', (t) async {
@@ -392,7 +391,7 @@ void _registerReaderStress(
         addTearDown(marks.dispose);
         await pumpReader(
           t,
-          customRuntime: _makeRuntime(
+          customRuntime: makeReaderRuntime(
             chapterCount: 5001,
             paragraphs: 18,
             initialLocation: const ReaderLocation(
@@ -450,7 +449,7 @@ void _registerReaderStress(
         addTearDown(marks.dispose);
         await pumpReader(
           t,
-          customRuntime: _makeRuntime(
+          customRuntime: makeReaderRuntime(
             chapterCount: 128,
             paragraphs: 36,
             initialLocation: const ReaderLocation(
@@ -484,10 +483,7 @@ void _registerReaderStress(
             auto = 0;
         var next = 30;
         int ms() => t.binding.clock.now().difference(begin).inMilliseconds;
-        const logPath = String.fromEnvironment(
-          'SOAK_LOG',
-          defaultValue: '.local/soak-actions.tsv',
-        );
+        const logPath = '$output/soak-actions.tsv';
         final actionLog = File(logPath).openSync(mode: FileMode.write);
         addTearDown(actionLog.closeSync);
         const maxSeconds = int.fromEnvironment('DURATION', defaultValue: 1800);
@@ -500,7 +496,7 @@ void _registerReaderStress(
             next += 30;
           }
           final mode = r.nextInt(10), count = 40 + r.nextInt(126);
-          final loc = runtime.state.visibleLocation;
+          final loc = reader.runtime.state.visibleLocation;
           final sign = loc.chapterIndex < 4
               ? 1
               : loc.chapterIndex > 122
@@ -515,10 +511,10 @@ void _registerReaderStress(
           );
           if (mode == 0) {
             jumps++;
-            unawaited(runtime.jumpToChapter(target));
+            unawaited(reader.runtime.jumpToChapter(target));
           } else if (mode <= 3 &&
               view.evaluate().isNotEmpty &&
-              runtime.pendingLocation == null &&
+              reader.runtime.pendingLocation == null &&
               find.byType(LoadingVeil).evaluate().isEmpty) {
             flings++;
             await t.fling(view, Offset(0, -340.0 * sign), speed);
@@ -526,17 +522,17 @@ void _registerReaderStress(
             turns++;
             unawaited(
               sign > 0
-                  ? viewport.moveToNextPage!()
-                  : viewport.moveToPrevPage!(),
+                  ? reader.viewport.moveToNextPage!()
+                  : reader.viewport.moveToPrevPage!(),
             );
           } else {
             auto++;
           }
           actions++;
           for (int k = 0; k < count; k++) {
-            if (mode >= 6 && runtime.pendingLocation == null) {
+            if (mode >= 6 && reader.runtime.pendingLocation == null) {
               unawaited(
-                viewport.continuousScrollBy!(
+                reader.viewport.continuousScrollBy!(
                   sign *
                       (mode == 6
                           ? 0.38
@@ -550,11 +546,11 @@ void _registerReaderStress(
             }
             await t.pump(Duration(microseconds: frames % 3 == 2 ? 8334 : 8333));
             frames++;
-            if (runtime.pendingLocation != null ||
-                !runtime.state.hasStableWorld) {
+            if (reader.runtime.pendingLocation != null ||
+                !reader.runtime.state.hasStableWorld) {
               continue;
             }
-            final chapter = runtime.state.visibleLocation.chapterIndex;
+            final chapter = reader.runtime.state.visibleLocation.chapterIndex;
             chapters.add(chapter);
             if (k % 5 == 0 && find.byType(LoadingVeil).evaluate().isEmpty) {
               int visible = 0;
@@ -578,16 +574,16 @@ void _registerReaderStress(
             }
           }
           if (actions % 12 == 0 &&
-              runtime.pendingLocation == null &&
+              reader.runtime.pendingLocation == null &&
               view.evaluate().isNotEmpty) {
             final p = scrollPosition(t);
             if (!p.isScrollingNotifier.value &&
                 find.byType(LoadingVeil).evaluate().isEmpty) {
-              await viewport.settleScroll!();
+              await reader.viewport.settleScroll!();
               await t.pump();
-              final v = runtime.state.visibleLocation;
+              final v = reader.runtime.state.visibleLocation;
               rests++;
-              if (_savedProgress !=
+              if (savedReaderProgress !=
                   (chapter: v.chapterIndex, pos: v.charOffset)) {
                 badSaves++;
               }
@@ -609,7 +605,7 @@ void _registerReaderStress(
         const ratio = 2.625;
         await pumpReader(
           t,
-          customRuntime: _makeRuntime(chapterCount: 12, paragraphs: 96),
+          customRuntime: makeReaderRuntime(chapterCount: 12, paragraphs: 96),
         );
         await settle(t);
         final p = scrollPosition(t);
@@ -629,7 +625,7 @@ void _registerReaderStress(
 
         expect(t.view.devicePixelRatio, ratio);
         final stats = File(
-          dark ? '.local/glyphs-dark.tsv' : '.local/glyphs.tsv',
+          dark ? '$output/glyphs-dark.tsv' : '$output/glyphs.tsv',
         ).openSync(mode: FileMode.write);
         addTearDown(stats.closeSync);
         for (final speed in [0.25, 1.3125, 6.5625, 17.5]) {
