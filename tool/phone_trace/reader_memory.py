@@ -30,11 +30,15 @@ def shell(cmd):
 def parse_memory(raw, pid):
     if raw.splitlines()[:1] != [pid]:
         raise RuntimeError('測試期間夜讀已結束或重新啟動')
-    totals = re.search(r'TOTAL PSS:\s+(\d+)\s+TOTAL RSS:\s+(\d+)\s+TOTAL SWAP PSS:\s+(\d+)', raw)
+    # 只提供交換總量時，唯有總量為零才能確定分攤量也為零。
+    totals = re.search(
+        r'TOTAL PSS:\s+(\d+)\s+TOTAL RSS:\s+(\d+)\s+'
+        r'TOTAL SWAP (?:PSS:\s+(\d+)|\(KB\):[ \t]+0[ \t]*$)', raw, re.M,
+    )
     native = re.search(r'^\s*Native Heap\s+(?:\d+\s+){6}(\d+)', raw, re.M)
     if not totals or not native:
         raise ValueError('無法讀取 Android 記憶體總量或原生配置量')
-    return (*map(int, totals.groups()), int(native[1]))
+    return (*map(int, totals.groups(default='0')), int(native[1]))
 
 
 def record(folder, seconds, pid, call):
