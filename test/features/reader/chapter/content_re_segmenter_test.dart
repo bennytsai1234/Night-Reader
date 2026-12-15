@@ -1,8 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/chapter/content_re_segmenter.dart';
 
-String reSegment(String content) =>
-    ContentReSegmenter.reSegment(content, chapterTitle: '第一章');
+final reSegment = ContentReSegmenter.reSegment;
 
 void main() {
   group('重新分段', () {

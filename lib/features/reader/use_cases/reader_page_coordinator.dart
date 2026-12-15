@@ -420,10 +420,7 @@ class ReaderPageCoordinator {
       onSave: (rules) async {
         final dao = source.replaceDao;
         final inserted = await dao.transaction(
-          () async => [
-            for (final rule in rules)
-              await dao.append(ReplaceRule.fromJson(rule.toJson())),
-          ],
+          () async => [for (final rule in rules) await dao.append(rule)],
         );
         ids.addAll(inserted);
       },
@@ -745,39 +742,21 @@ class ReaderPageCoordinator {
       shown.contentHash,
     );
     if (raw == null) return null;
-    // 讀到時面板常還在滑入：整章切段落、段落修復與繁簡轉換在另一個
-    // isolate 做，不算整章的雜湊。
-    final convertType = runtime.repository.currentChineseConvert();
-    final paragraphs = await ReaderContentTransformer.sourceParagraphs(
-      rawContent: raw,
-      chineseConvertType: convertType,
-    );
-    if (paragraphs.isEmpty) return null;
-    final index = paragraphIndexAt(shown, location.charOffset);
-    // 畫面上的第幾段是替換規則套用之後的：規則整段刪掉（「隱藏」）、合併或
-    // 拆開段落時，和原文的第幾段對不上，照規則套用後的段落對回原文。
     final book = _host.book;
     final replaceDao = _host.dependencies.replaceDao;
-    if (!book.getUseReplaceRule() || replaceDao == null) {
-      return paragraphs[index.clamp(0, paragraphs.length - 1)];
-    }
-    try {
-      final stage = await ReaderContentTransformer.ruleStageParagraphs(
-        book: book,
-        chapter: chapter,
-        rawContent: raw,
-        enabledRules: await replaceDao.getEnabledForBook(
-          book.name,
-          book.origin,
-        ),
-        chineseConvertType: convertType,
-        onRuleTimedOut: runtime.repository.disableTimedOutRule,
-      );
-      return sourceParagraphAt(paragraphs, stage.paragraphs, index);
-    } catch (error, stack) {
-      AppLog.e('對齊替換規則測試文字失敗: $error', error: error, stackTrace: stack);
-      return paragraphs[index.clamp(0, paragraphs.length - 1)];
-    }
+    final rules = book.getUseReplaceRule() && replaceDao != null
+        ? await replaceDao.getEnabledForBook(book.name, book.origin)
+        : const <ReplaceRule>[];
+    final stage = await ReaderContentTransformer.ruleStageParagraphs(
+      book: book,
+      chapter: chapter,
+      rawContent: raw,
+      enabledRules: rules,
+      chineseConvertType: runtime.repository.currentChineseConvert(),
+      sampleParagraph: paragraphIndexAt(shown, location.charOffset),
+      onRuleTimedOut: runtime.repository.disableTimedOutRule,
+    );
+    return stage.sample;
   }
 
   /// 音量鍵翻頁：音量下是下一頁、音量上是上一頁。
@@ -793,7 +772,7 @@ class ReaderPageCoordinator {
 }
 
 /// [content] 的 `displayText` 位置 [charOffset] 落在第幾段正文；在章節標題上
-/// 時是第一段。替換規則一般不增刪段落，所以這個序號也能拿來找原文的同一段。
+/// 時是第一段。由內容轉換程序負責對回這個畫面段落的原行。
 @visibleForTesting
 int paragraphIndexAt(ReaderContent content, int charOffset) {
   var end = content.bodyStartOffset;

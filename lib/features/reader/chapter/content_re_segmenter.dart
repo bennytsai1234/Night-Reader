@@ -16,18 +16,16 @@ import 'semantic_paragraph_formatter.dart';
 /// - 「」和 “” 一樣當引號；原文只用「」時，重排完換回「」。說話的字與列舉
 ///   的連接詞也認繁體。
 abstract final class ContentReSegmenter {
-  static String reSegment(String content, {required String chapterTitle}) {
+  static String reSegment(String content) {
     final lines = content
         .replaceAll('\r\n', '\n')
         .replaceAll('\r', '\n')
         .split('\n');
     final output = <String>[];
     final block = <String>[];
-    var title = chapterTitle;
     void flush() {
       if (block.any((line) => line.trim().isNotEmpty)) {
-        output.add(_reSegmentBlock(block.join('\n'), title));
-        title = '';
+        output.add(_reSegmentBlock(block.join('\n')));
       }
       block.clear();
     }
@@ -54,7 +52,7 @@ abstract final class ContentReSegmenter {
 
   static bool _isPlaceholder(int unit) => unit >= 0xE000 && unit <= 0xF8FF;
 
-  static String _reSegmentBlock(String source, String chapterTitle) {
+  static String _reSegmentBlock(String source) {
     // 先做有證據的修復：行首落單的收引號這類，Legado 會把它當成新的一段
     // 對白、補成一整對引號。
     final content = SemanticParagraphFormatter.repair(source);
@@ -62,7 +60,6 @@ abstract final class ContentReSegmenter {
     final curly = content.contains('“') || content.contains('”');
     final result = _legadoReSegment(
       content.replaceAll('「', '“').replaceAll('」', '”'),
-      chapterTitle,
     );
     if (corner && !curly) {
       return result.replaceAll('“', '「').replaceAll('”', '」');
@@ -70,7 +67,7 @@ abstract final class ContentReSegmenter {
     return result;
   }
 
-  static String _legadoReSegment(String content, String chapterName) {
+  static String _legadoReSegment(String content) {
     final dict = _makeDict(content);
     var p = content
         .replaceAll('&quot;', '“')
@@ -78,11 +75,8 @@ abstract final class ContentReSegmenter {
         .replaceAll(RegExp('["”“]+\\s*["”“][\\s"”“]*'), '”\n“')
         .split(RegExp(r'\n(\s*)'));
 
-    // 章節格式是章名、空行、首段，所以首行和章名一樣時略過。
-    final buffer = <int>[0x20, 0x20];
-    if (chapterName.trim() != p[0].trim()) {
-      buffer.addAll(_removeSpaces(p[0]).codeUnits);
-    }
+    // 重複章名已在替換前移除，首行可能是規則換出的正文。
+    final buffer = <int>[0x20, 0x20, ..._removeSpaces(p[0]).codeUnits];
     // 原文分段錯了，先把段落接回去。
     for (var i = 1; i < p.length; i++) {
       final last = buffer.last;
