@@ -12,12 +12,17 @@ void main() {
     double at(double progress, double u) =>
         SkeletonReveal.incomingOpacityAt(progress, u);
 
-    test('the left edge starts first and both edges land together', () {
+    test('每處淡換 420ms，右緣比左緣晚 180ms 開始', () {
       expect(at(0, 0), 0);
-      expect(at(0.25, 0), 0.5);
-      expect(at(0.25, 1), 0, reason: '右緣到一半才開始');
-      expect(at(0.5, 0), 1);
-      expect(at(0.75, 1), 0.5);
+      expect(at(180 / 600, 1), 0);
+      expect(at(196 / 600, 1), greaterThan(0));
+      expect(at(210 / 600, 0), closeTo(0.5, 0.001));
+      expect(at(0.5, 0), inExclusiveRange(0.8, 0.9));
+      expect(at(0.5, 0.5), closeTo(0.5, 0.001));
+      expect(at(0.5, 1), inExclusiveRange(0.1, 0.2));
+      expect(at(390 / 600, 1), closeTo(0.5, 0.001));
+      expect(at(404 / 600, 0), lessThan(1));
+      expect(at(420 / 600, 0), 1);
       expect(at(1, 0), 1);
       expect(at(1, 1), 1, reason: '最後一幀整片都是內容');
     });
@@ -26,8 +31,8 @@ void main() {
       // 原本每個位置照進度直線淡入：左緣在最快時急停、右緣一開始就急衝，
       // 一格（16ms，0.6 秒的 1/37）就差 5% 以上，看起來在抖。
       const frame = 16 / 600;
-      expect(at(0.5, 0) - at(0.5 - frame, 0), lessThan(0.01), reason: '左緣停住');
-      expect(at(0.5 + frame, 1) - at(0.5, 1), lessThan(0.01), reason: '右緣開始');
+      expect(at(0.7, 0) - at(0.7 - frame, 0), lessThan(0.01), reason: '左緣停住');
+      expect(at(0.3 + frame, 1) - at(0.3, 1), lessThan(0.01), reason: '右緣開始');
       expect(at(frame, 0), lessThan(0.01), reason: '左緣開始');
       expect(at(1, 1) - at(1 - frame, 1), lessThan(0.01), reason: '右緣停住');
     });
@@ -119,19 +124,38 @@ void main() {
       await tester.pumpAndSettle();
       await tester.pumpWidget(host(reveal, loading: true));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 500));
       final skeleton = skeletonLayer(tester);
-      expect(skeleton.alphaAt(0), greaterThan(skeleton.alphaAt(1)));
-      expect(
-        contentLayer(tester).alphaAt(1),
-        greaterThan(contentLayer(tester).alphaAt(0)),
-        reason: '內容在右邊留得最久',
-      );
-      await tester.pump(const Duration(milliseconds: 600));
+      expect(skeleton.alphaAt(0), inExclusiveRange(0.8, 0.9));
+      expect(skeleton.alphaAt(1), inExclusiveRange(0.1, 0.2));
+      for (final u in [0.0, 0.5, 1.0]) {
+        expect(
+          contentLayer(tester).alphaAt(u),
+          closeTo(1 - skeleton.alphaAt(u), 0.001),
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.text('內容'), findsOneWidget, reason: '照選的時長，還沒換完');
       // 骨架會一直呼吸，等不到 pumpAndSettle。
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.text('內容'), findsNothing);
+    });
+
+    testWidgets('換場中重新載入，兩層從原濃度倒播', (tester) async {
+      const reveal = SkeletonReveal();
+      await tester.pumpWidget(host(reveal, loading: true));
+      await tester.pumpWidget(host(reveal, loading: false));
+      await tester.pump();
+      await tester.pump(reveal.duration ~/ 2);
+      final right = contentLayer(tester).alphaAt(1);
+      expect(right, inExclusiveRange(0.1, 0.2));
+      expect(skeletonLayer(tester).alphaAt(1), closeTo(1 - right, 0.001));
+      await tester.pumpWidget(host(reveal, loading: true));
+      expect(contentLayer(tester).alphaAt(1), right);
+      expect(skeletonLayer(tester).alphaAt(1), closeTo(1 - right, 0.001));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(contentLayer(tester).alphaAt(1), inExclusiveRange(0, right));
+      await tester.pump(reveal.duration);
     });
 
     testWidgets('the sweep masks the content only while it is moving', (

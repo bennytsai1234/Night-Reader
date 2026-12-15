@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
@@ -232,9 +233,8 @@ class HighlightColorRow extends StatelessWidget implements GroupedSkeletonItem {
                   label: context.ui(color.label),
                   excludeSemantics: true,
                   onTap: () => onSelected(color),
-                  child: InkResponse(
+                  child: PressScale(
                     onTap: () => onSelected(color),
-                    radius: _swatchSize,
                     child: Container(
                       width: _swatchSize,
                       height: _swatchSize,

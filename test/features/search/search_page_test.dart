@@ -29,6 +29,8 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/tap_reach.dart';
+
 /// 焦點測試只走畫面的送出回呼，不啟動書源與搜尋紀錄的非同步工作。
 class _IdleSearchProvider extends SearchProvider {
   _IdleSearchProvider() : super(entrance: Future<void>.value());
@@ -787,6 +789,24 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('提示條的查看與重試維持小字，點到上下與兩顆之間的留白能分辨操作', (tester) async {
+    await searchWith(tester, {'https://a.example': null});
+    final view = find.widgetWithText(PlainTextAction, '查看');
+    final retry = find.widgetWithText(PlainTextAction, '重試失敗');
+    for (final target in [view, retry]) {
+      final rect = tester.getRect(target);
+      expect(rect.height, 28);
+      final far = reach(tester, rect, target);
+      expect(rect.height + far.top + far.bottom, closeTo(44, 0.5));
+      expect(rect.width + far.left + far.right, greaterThanOrEqualTo(43.5));
+    }
+    final edge = tester.getCenter(view) + const Offset(21.9, -23.9);
+    expect(tapReaches(tester, edge, retry), isFalse);
+    await tester.tapAt(edge);
+    await tester.pumpAndSettle();
+    expect(find.text('失敗書源'), findsOneWidget);
+  });
+
   testWidgets('every source failed: only the failure bar says so', (
     tester,
   ) async {
@@ -1152,6 +1172,42 @@ void main() {
 
     provider.onSearchFinish(isEmpty: false);
     await tester.pumpAndSettle();
+  });
+
+  testWidgets('進度動作和可橫滑的膠囊補到 44，邊上能點也能橫拖', (tester) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final provider = await pumpSearch(tester);
+    provider.onSearchStart();
+    provider.onSearchSuccess([book('甲書')]);
+    await tester.pumpAndSettle();
+    final progress = find.widgetWithText(PlainTextAction, '放到背景');
+    final button = tester.getRect(progress);
+    final far = reach(tester, button, progress);
+    expect(button.height, 28);
+    expect(button.height + far.top + far.bottom, closeTo(44, 0.5));
+    provider.onSearchFinish(isEmpty: false);
+    await tester.pumpAndSettle();
+
+    final sort = find.widgetWithText(GlassCapsule, '排序：相關度');
+    final rect = tester.getRect(sort);
+    expect(rect.height, 34);
+    final extent = reach(tester, rect, sort);
+    expect(extent.top, closeTo(6, 0.5));
+    expect(extent.bottom, closeTo(4, 0.5));
+    await tester.tapAt(rect.topCenter - const Offset(0, 5.9));
+    await tester.pumpAndSettle();
+    expect(find.text('相關度'), findsOneWidget);
+    await tester.tapAt(const Offset(5, 500));
+    await tester.pumpAndSettle();
+    await tester.dragFrom(
+      rect.bottomCenter + const Offset(0, 3.9),
+      const Offset(-100, 0),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.getRect(sort).left, lessThan(rect.left));
+    expect(find.text('相關度'), findsNothing);
   });
 
   testWidgets('finishing fades the progress out and the toolbar in', (

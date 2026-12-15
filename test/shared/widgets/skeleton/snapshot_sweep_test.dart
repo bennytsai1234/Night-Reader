@@ -284,8 +284,16 @@ void main() {
       await tester.pump(frame);
       expect(await redAt(tester, 200), 0, reason: '先是「之前」那張');
       await tester.pump(duration ~/ 2);
-      expect(await redAt(tester, 5), greaterThan(200), reason: '左邊先換好');
-      expect(await redAt(tester, 395), lessThan(50), reason: '右邊還沒換');
+      expect(
+        await redAt(tester, 5),
+        inExclusiveRange(200, 235),
+        reason: '左邊尚未換完',
+      );
+      expect(
+        await redAt(tester, 395),
+        inExclusiveRange(20, 55),
+        reason: '右邊已開始換',
+      );
       await tester.pumpAndSettle();
       expect(done, isTrue);
       expect(controller.playing, isFalse);

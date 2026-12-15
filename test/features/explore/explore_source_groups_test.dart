@@ -11,6 +11,7 @@ import 'package:night_reader/features/explore/explore_page.dart';
 import 'package:night_reader/features/explore/explore_provider.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -143,7 +144,7 @@ void main() {
   ) async {
     await openPage(tester, [source('a', '甲書源', group: '常用')]);
     final gap =
-        tester.getTopLeft(find.widgetWithText(InkWell, '甲書源')).dy -
+        tester.getTopLeft(find.widgetWithText(PressInk, '甲書源')).dy -
         tester.getBottomLeft(find.byType(SearchField)).dy;
     expect(gap, inInclusiveRange(0, 24));
     await openGroupSheet(tester);

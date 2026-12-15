@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
-import 'package:night_reader/shared/widgets/hit_slop.dart';
 
 import '../book_detail_provider.dart';
 
@@ -24,7 +24,7 @@ class BookInfoTocBar extends StatelessWidget {
   static const double buttonSize = 34;
 
   /// 圓鈕之間的距離。
-  static const double _buttonGap = AppSpacing.sm;
+  static const double buttonGap = AppGlass.buttonSize - buttonSize;
 
   /// 這一列的高度，也是圓鈕可點的高度；上下的間距各減掉多出的部分，看得到
   /// 的位置不變。
@@ -45,16 +45,11 @@ class BookInfoTocBar extends StatelessWidget {
       required String tooltip,
       required VoidCallback onPressed,
       Color? color,
-    }) => HitSlop(
-      // 圓鈕 34：上下補到 44 的點擊範圍。
-      inflate: const EdgeInsets.symmetric(
-        vertical: (_hitHeight - buttonSize) / 2,
-      ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: _buttonGap / 2),
-        // 兩顆之間隔 6：左右各補間隔的一半，兩顆各管各的。
-        child: HitSlop(
-          inflate: const EdgeInsets.symmetric(horizontal: _buttonGap / 2),
+    }) => SizedBox.square(
+      dimension: AppGlass.buttonSize,
+      child: Center(
+        child: HitSlop.toMinSize(
+          const Size.square(AppGlass.buttonSize),
           child: GlassIconButton(
             icon: icon,
             tooltip: tooltip,
@@ -75,7 +70,7 @@ class BookInfoTocBar extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(
         AppGrouped.margin + AppGrouped.rowPadding,
         AppGrouped.sectionGap - (_hitHeight - buttonSize) / 2,
-        AppGrouped.margin - _buttonGap / 2,
+        AppGrouped.margin - buttonGap / 2,
         AppGrouped.sectionGap - (_hitHeight - buttonSize) / 2,
       ),
       sliver: SliverToBoxAdapter(

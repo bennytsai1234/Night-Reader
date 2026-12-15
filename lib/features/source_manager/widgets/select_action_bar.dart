@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/theme/app_haptics.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/shared/layout/readable_width.dart';
@@ -92,9 +93,14 @@ class SelectActionBar extends StatelessWidget {
                 label: hasSelection ? '反選' : '全選',
                 color: scheme.onSurface,
                 onTap: allCount > 0 && !isBusy
-                    ? (hasSelection
-                          ? provider.revertSelection
-                          : provider.selectAll)
+                    ? () {
+                        AppHaptics.select();
+                        if (hasSelection) {
+                          provider.revertSelection();
+                        } else {
+                          provider.selectAll();
+                        }
+                      }
                     : null,
               ),
               Expanded(

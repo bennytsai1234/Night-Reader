@@ -145,9 +145,16 @@ void main() {
     await advance(tester, revealTime);
 
     veil.reveal();
-    await advance(tester, revealTime ~/ 2);
+    await tester.pump();
+    await tester.pump(revealTime ~/ 2);
     expect(veil.isVisible, isTrue);
     expect(hiddenCount, 0);
+
+    // 第一列只有紙，透明度直接反映正文被蓋住多少。
+    final rgba = await pixels(tester);
+    final width = veilKey.currentContext!.size!.width.round();
+    expect(rgba[3], inExclusiveRange(25, 50), reason: '左端尚未掀完');
+    expect(rgba[width * 4 - 1], inExclusiveRange(205, 230), reason: '右端已開始掀');
 
     await advance(tester, revealTime);
     expect(veil.isVisible, isFalse);

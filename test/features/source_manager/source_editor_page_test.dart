@@ -18,6 +18,7 @@ import 'package:night_reader/features/source_manager/source_editor_page.dart';
 import 'package:night_reader/features/source_manager/views/source_edit_basic.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -249,8 +250,8 @@ void main() {
       expect(find.text(label), findsOneWidget, reason: label);
     }
     // 沒有登入網址的書源，登入灰掉、留在原位（ADR 0059）。
-    final login = tester.widget<InkWell>(
-      find.ancestor(of: find.text('登入'), matching: find.byType(InkWell)),
+    final login = tester.widget<PressInk>(
+      find.ancestor(of: find.text('登入'), matching: find.byType(PressInk)),
     );
     expect(login.onTap, isNull);
   });

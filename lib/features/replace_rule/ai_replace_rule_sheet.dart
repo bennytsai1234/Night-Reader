@@ -13,6 +13,7 @@ import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_haptics.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -353,13 +354,16 @@ class _AiReplaceRuleSheetState extends State<AiReplaceRuleSheet> {
           value: _checked.contains(index),
           onChanged: _saving || !suggestion.canSave
               ? null
-              : (checked) => setState(() {
-                  if (checked == true) {
-                    _checked.add(index);
-                  } else {
-                    _checked.remove(index);
-                  }
-                }),
+              : (checked) {
+                  AppHaptics.select();
+                  setState(() {
+                    if (checked == true) {
+                      _checked.add(index);
+                    } else {
+                      _checked.remove(index);
+                    }
+                  });
+                },
         ),
       ),
     );
