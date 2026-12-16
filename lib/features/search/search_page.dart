@@ -701,11 +701,13 @@ class _SearchViewState extends State<SearchView> {
                       padding: const EdgeInsets.symmetric(
                         vertical: AppSpacing.md,
                       ),
-                      child: UiText(
-                        '${p.failedSources} 個書源搜尋失敗',
-                        style: AppTextStyles.bodyBase,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      // 只排一行；放不下時那一行可以拖。
+                      child: DragOverflowText(
+                        child: UiText(
+                          '${p.failedSources} 個書源搜尋失敗',
+                          style: AppTextStyles.bodyBase,
+                          maxLines: 1,
+                        ),
                       ),
                     ),
                   ),
@@ -938,7 +940,7 @@ class _SearchViewState extends State<SearchView> {
                     title: '失敗書源',
                     trailing: failures.isNotEmpty
                         ? PlainTextAction(
-                            label: '重試失敗',
+                            label: '重試',
                             onPressed: provider.retryFailedSources,
                           )
                         : null,

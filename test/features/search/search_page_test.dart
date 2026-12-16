@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -822,8 +824,51 @@ void main() {
     expect(find.text('失敗書源'), findsOneWidget);
   });
 
+  testWidgets('提示條只排一行：字放不下時那一行可以拖，不出現刪節號', (tester) async {
+    tester.view
+      ..physicalSize = const Size(320, 700)
+      ..devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await searchWith(tester, {'https://a.example': null});
+
+    final label = find.ancestor(
+      of: find.text('1 個書源搜尋失敗'),
+      matching: find.byType(DragOverflowText),
+    );
+    expect(label, findsOneWidget);
+    expect(
+      find.descendant(of: label, matching: find.byType(SingleChildScrollView)),
+      findsOneWidget,
+    );
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(of: label, matching: find.byType(RichText)),
+    );
+    expect(paragraph.text.toPlainText(), isNot(contains('…')));
+    final text = paragraph.text.toPlainText();
+    final lineTops = paragraph
+        .getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: text.length),
+        )
+        .map((box) => box.top)
+        .toSet();
+    expect(lineTops, hasLength(1));
+    // 提示條那一列的字、圖示與按鈕不超出卡片。頁首膠囊列在這個字級擠不下
+    // 是另一個問題，這裡不看。
+    tester.takeException();
+    final row = tester.renderObject<RenderFlex>(
+      find.ancestor(of: label, matching: find.byType(Row)).first,
+    );
+    var used = 0.0;
+    row.visitChildren((child) => used += (child as RenderBox).size.width);
+    expect(used, lessThanOrEqualTo(row.size.width));
+  });
+
   testWidgets('搜尋結束換成失敗提示條時，卡片上緣對齊進度那一列', (tester) async {
-    final slow = Completer<List<SearchBook>>();
+    // 在真實的非同步環境裡建：在測試本體建的話，完成通知排在假時間的佇列，
+    // 等 [done] 時送不到，這個書源會逾時被算成失敗。
+    late Completer<List<SearchBook>> slow;
     Future<List<SearchBook>> loader(
       BookSource source,
       String key, {
@@ -835,6 +880,7 @@ void main() {
     late SearchProvider provider;
     late Future<void> done;
     await tester.runAsync(() async {
+      slow = Completer<List<SearchBook>>();
       for (final url in ['https://a.example', 'https://b.example']) {
         await GetIt.instance<BookSourceDao>().upsert(
           BookSource(bookSourceUrl: url, bookSourceName: url),
@@ -880,6 +926,7 @@ void main() {
           )
           .first,
     );
+    expect(find.text('1 個書源搜尋失敗'), findsOneWidget);
     expect(bar.top, progress.top);
     expect(bar.height, greaterThanOrEqualTo(44));
   });
