@@ -76,7 +76,7 @@ final class DownloadFailure implements Exception {
       SqliteException() ||
       DriftWrappedException() => saveFailed,
       // 錯誤從別的 isolate 只帶回文字：先看是不是上面那幾種說法。
-      IsolateTaskError(:final message) => _fromText(message),
+      IsolateTaskError(:final message) => _fromText(message, part),
       _ => appError,
     };
   }
@@ -164,11 +164,17 @@ final class DownloadFailure implements Exception {
           error.errorCode == 112 || // Windows 的 ERROR_DISK_FULL
           error.message.toLowerCase().contains('no space'));
 
-  /// 錯誤只剩文字時，比對夜讀自己的固定說法與系統錯誤的固定字樣。
-  static DownloadFailure _fromText(String text) {
+  /// 錯誤只剩文字時，比對夜讀自己的固定說法與系統錯誤的固定字樣。Dio 的
+  /// 錯誤種類只認開頭：書源規則或 JS 的錯誤訊息引用到同樣的字不算。規則
+  /// 解析錯誤（[ParsingException] 的文字）和保有種類時一樣算書源的問題：
+  /// 它引用的規則、網址與原始錯誤裡的字不看。
+  static DownloadFailure _fromText(String text, DownloadPart part) {
+    if (_parsingDetail.hasMatch(text)) return sourceBroken(part);
     final lower = text.toLowerCase();
+    final head = text.trimLeft();
     for (final MapEntry(key: failure, value: markers) in _markers.entries) {
-      if (markers.any((marker) => lower.contains(marker.toLowerCase()))) {
+      if (markers.any((marker) => lower.contains(marker.toLowerCase())) ||
+          (_dioPrefixes[failure]?.any(head.startsWith) ?? false)) {
         return failure;
       }
     }
@@ -185,22 +191,29 @@ final class DownloadFailure implements Exception {
     noSpace: ['No space left', 'ENOSPC'],
     tooLarge: ['超過夜讀的大小上限'],
     badCertificate: ['HandshakeException', 'CERTIFICATE_VERIFY_FAILED'],
-    slow: [
-      'TimeoutException',
-      'timed out',
-      'DioException [connection timeout]',
-      'DioException [send timeout]',
-      'DioException [receive timeout]',
-      'DioException [transform timeout]',
-    ],
+    slow: ['TimeoutException', 'timed out'],
     unreachable: [
-      'DioException [connection error]',
       'SocketException',
       'Failed host lookup',
       'Connection refused',
       'Connection reset',
       'Network is unreachable',
     ],
+  };
+
+  /// [ParsingException.toString] 第一行之後引用的規則、網址與原始錯誤。
+  static final _parsingDetail = RegExp(r'\n(規則|URL|原始錯誤): ');
+
+  /// Dio 錯誤文字開頭的種類（`DioException [connection error]: …`）。
+  static final Map<DownloadFailure, List<String>> _dioPrefixes = {
+    badCertificate: ['DioException [bad certificate]'],
+    slow: [
+      'DioException [connection timeout]',
+      'DioException [send timeout]',
+      'DioException [receive timeout]',
+      'DioException [transform timeout]',
+    ],
+    unreachable: ['DioException [connection error]'],
   };
 
   @override

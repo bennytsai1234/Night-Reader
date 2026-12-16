@@ -117,13 +117,65 @@ void main() {
       '網站回應太慢',
       '稍後重試',
     ),
+    for (final kind in ['send', 'receive', 'transform'])
+      'a $kind timeout, as text from another isolate': (
+        IsolateTaskError('DioException [$kind timeout]: took too long'),
+        '網站回應太慢',
+        '稍後重試',
+      ),
     'a connection error, as text from another isolate': (
       IsolateTaskError(
         'DioException [connection error]: The connection errored: '
-        'Network is unreachable',
+        'Connection closed before full header was received',
       ),
       '連不上網站',
       '檢查網路',
+    ),
+    'a bad certificate, as text from another isolate': (
+      IsolateTaskError(
+        'DioException [bad certificate]: The certificate of the response '
+        'is not approved.',
+      ),
+      '網站憑證有問題',
+      '換源',
+    ),
+    // 開頭的 Dio 種類不搶先：後面帶著排在前面的原因時照那個原因。
+    'a connection error caused by a handshake, as text': (
+      IsolateTaskError(
+        'DioException [connection error]: The connection errored: '
+        'HandshakeException: Handshake error in client',
+      ),
+      '網站憑證有問題',
+      '換源',
+    ),
+    'a timeout on a response over the size limit, as text': (
+      IsolateTaskError('DioException [receive timeout]: 回應超過夜讀的大小上限'),
+      '內容太大',
+      '大小上限',
+    ),
+    // 書源規則的錯誤訊息引用到 Dio 的字樣：不是連線錯誤。
+    'a JS error quoting a Dio error, as text from another isolate': (
+      IsolateTaskError('throw "DioException [connection error]"'),
+      '夜讀出錯',
+      'App 日誌',
+    ),
+    // 規則解析錯誤只剩文字時和保有種類時一樣：引用的規則與原始錯誤裡有
+    // 連線錯誤的字也算書源的問題。
+    'a parsing error quoting a connection error, as text': (
+      IsolateTaskError(
+        ParsingException(
+          '解析字串失敗',
+          mode: 'js',
+          rule: 'throw "DioException [connection error]"',
+          originalError: DioException(
+            requestOptions: options,
+            type: DioExceptionType.connectionError,
+            error: const SocketException('Network is unreachable'),
+          ),
+        ).toString(),
+      ),
+      '書源抓不到正文',
+      '換源',
     ),
     'a captcha the source wants typed in': (
       SourceVerificationException(null),
