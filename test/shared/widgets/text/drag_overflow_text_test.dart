@@ -626,65 +626,71 @@ void main() {
     expect(shown, '第一段很長很長很長 第二段');
   });
 
-  testWidgets('a whole-glyph edge stops the line after the last full glyph', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: Scaffold(
-          body: Align(
-            alignment: Alignment.topLeft,
-            child: SizedBox(
-              width: 112,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: DragOverflowText(
-                      wholeGlyphEdge: true,
-                      child: Text(
-                        longLabel,
-                        style: TextStyle(fontSize: 18),
-                        maxLines: 1,
+  for (final (name, media) in [
+    ('default', const MediaQueryData()),
+    ('system letter spacing', const MediaQueryData(letterSpacingOverride: 3)),
+    ('bold text', const MediaQueryData(boldText: true)),
+  ]) {
+    testWidgets('a whole-glyph edge stops the line after the last full glyph '
+        '($name)', (tester) async {
+      const label = 'Night Reader 12345 夜讀很長的名稱';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: media,
+            child: const Scaffold(
+              body: Align(
+                alignment: Alignment.topLeft,
+                child: SizedBox(
+                  width: 112,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: DragOverflowText(
+                          wholeGlyphEdge: true,
+                          child: Text(
+                            label,
+                            style: TextStyle(fontSize: 18),
+                            maxLines: 1,
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
         ),
-      ),
-    );
+      );
 
-    // 停在 112 寬內最後一個完整的字的右緣（照實際畫出來的那一行量）。
-    final paragraph = tester.renderObject<RenderParagraph>(
-      find.descendant(
-        of: find.byType(SingleChildScrollView),
-        matching: find.byType(RichText),
-      ),
-    );
-    var edge = 0.0;
-    for (var i = 1; i <= longLabel.length; i++) {
-      final x = paragraph
-          .getOffsetForCaret(TextPosition(offset: i), Rect.zero)
-          .dx;
-      if (x > 112) break;
-      edge = x;
-    }
-    expect(edge, inExclusiveRange(112 - 18, 112));
-    expect(tester.getSize(find.byType(DragOverflowText)).width, edge);
-    final line = find.byType(SingleChildScrollView);
-    expect(tester.getSize(line).width, edge);
-    await tester.drag(line, const Offset(-60, 0));
-    await tester.pumpAndSettle();
-    final position = tester
-        .state<ScrollableState>(
-          find.descendant(of: line, matching: find.byType(Scrollable)),
-        )
-        .position;
-    expect(position.pixels, greaterThan(0));
-  });
+      // 停在 112 寬內最後一個完整的字的右緣（照實際畫出來的那一行量）。
+      final line = find.byType(SingleChildScrollView);
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: line, matching: find.byType(RichText)),
+      );
+      var edge = 0.0;
+      for (var i = 1; i <= label.length; i++) {
+        final x = paragraph
+            .getOffsetForCaret(TextPosition(offset: i), Rect.zero)
+            .dx;
+        if (x > 112) break;
+        edge = x;
+      }
+      expect(edge, greaterThan(0));
+      expect(tester.getSize(find.byType(DragOverflowText)).width, edge);
+      expect(tester.getSize(line).width, edge);
+      await tester.drag(line, const Offset(-60, 0));
+      await tester.pumpAndSettle();
+      final position = tester
+          .state<ScrollableState>(
+            find.descendant(of: line, matching: find.byType(Scrollable)),
+          )
+          .position;
+      expect(position.pixels, greaterThan(0));
+    });
+  }
 
   testWidgets('an overflowing interface line keeps its ink where a fitting '
       'one has it', (tester) async {

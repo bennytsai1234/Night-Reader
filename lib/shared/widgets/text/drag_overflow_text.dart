@@ -148,10 +148,7 @@ class DragOverflowText extends StatelessWidget {
   ) {
     final defaults = DefaultTextStyle.of(context);
     final painter = TextPainter(
-      text: TextSpan(
-        style: defaults.style.merge(child.style),
-        children: [tail],
-      ),
+      text: skeletonTextSpan(context, child: tail, style: child.style),
       textDirection: child.textDirection ?? Directionality.of(context),
       textScaler: child.textScaler ?? MediaQuery.textScalerOf(context),
       locale: child.locale ?? Localizations.maybeLocaleOf(context),
