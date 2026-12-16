@@ -163,9 +163,9 @@ final class VisualLineLayoutEngine {
     cellWidth: cellWidth,
     indentChars: indentChars,
     probe: ParagraphProbe(),
-  ).last!;
+  ).firstWhere((plan) => plan != null)!;
 
-  /// 量字中途只交還時間，整段斷行和補白都定案後才交出結果。
+  /// 量字中途以 null 交還時間。同一視窗已確定的行依序分批交出。
   Iterable<VisualLineBlockPlan?> planBlockSteps({
     required ParagraphProbe probe,
     required String text,
@@ -249,53 +249,49 @@ final class VisualLineLayoutEngine {
         probe.dispose();
       }
 
-      if (probeEnd == text.length && window.length <= targetRelative) {
-        yield _planFor(lines, end: text.length - start, start: start);
-        return;
+      final atEnd = probeEnd == text.length;
+      final complete = atEnd ? lines.length : lines.length - 1;
+      if (complete <= 0) {
+        lookahead *= 2;
+        continue;
       }
-
-      final complete = probeEnd == text.length
-          ? lines
-          : lines.length <= 1
-          ? const <_LineRange>[]
-          : lines.sublist(0, lines.length - 1);
-      _LineRange? chosen;
-      for (final line in complete) {
-        if (line.end <= targetRelative) {
-          chosen = line;
-        } else {
-          break;
+      var first = 0;
+      while (first < complete) {
+        final offset = lines[first].start;
+        final limit =
+            _safeBoundary(
+              text,
+              math.min(
+                text.length,
+                start + offset + math.max(1, maxBlockChars),
+              ),
+            ) -
+            start;
+        // 未量到段尾時，最後一行還可能因下個字、單字或標點而改變。
+        // 留下不夠下一批的尾段，避免視窗邊界改變分批位置。
+        if (!atEnd && first > 0 && limit > lines[complete].start) return;
+        var end = first + 1;
+        while (end < complete && lines[end].end <= limit) {
+          end++;
         }
-      }
-      chosen ??= complete.isEmpty ? null : complete.first;
-      if (chosen != null) {
-        yield _planFor(
-          [
-            for (final line in complete)
-              if (line.start < chosen.end) line,
+        yield VisualLineBlockPlan(
+          end: start + lines[end - 1].end,
+          visualLineBreakOffsets: [
+            for (var i = first + 1; i < end; i++) lines[i].start - offset,
           ],
-          end: chosen.end,
-          start: start,
+          spacers: [
+            for (var i = first; i < end; i++)
+              for (final spacer in lines[i].spacers)
+                if (offset == 0)
+                  spacer
+                else
+                  LineSpacer(spacer.offset - offset, spacer.width),
+          ],
         );
-        return;
+        first = end;
       }
-
-      lookahead *= 2;
+      return;
     }
-  }
-
-  VisualLineBlockPlan _planFor(
-    List<_LineRange> lines, {
-    required int end,
-    required int start,
-  }) {
-    return VisualLineBlockPlan(
-      end: start + end,
-      visualLineBreakOffsets: <int>[
-        for (final line in lines.skip(1)) line.start,
-      ],
-      spacers: <LineSpacer>[for (final line in lines) ...line.spacers],
-    );
   }
 
   Iterable<VisualLineBlockPlan?> _breakLines(

@@ -372,14 +372,9 @@ final class LayoutPump {
       }
 
       var cursor = 0;
-      var transactionIndex = 0;
       while (cursor < text.length) {
-        final indentChars =
-            head.isTitle || head.isContinuation || transactionIndex > 0
-            ? 0
-            : textIndent;
-        late final VisualLineBlockPlan plan;
-        for (final step in _lineLayoutEngine.planBlockSteps(
+        final windowStart = cursor;
+        for (final plan in _lineLayoutEngine.planBlockSteps(
           probe: probe,
           text: text,
           start: cursor,
@@ -387,43 +382,44 @@ final class LayoutPump {
           textStyle: textStyle,
           contentWidth: contentWidth,
           cellWidth: cellWidth,
-          indentChars: indentChars,
+          indentChars: head.isTitle || head.isContinuation || cursor > 0
+              ? 0
+              : textIndent,
         )) {
-          if (step == null) {
+          if (plan == null) {
             yield null;
-          } else {
-            plan = step;
+            continue;
           }
-        }
-        if (plan.end <= cursor || plan.end > text.length) {
-          throw StateError(
-            'VisualLineLayoutEngine returned a non-advancing transaction.',
-          );
-        }
+          if (plan.end <= cursor || plan.end > text.length) {
+            throw StateError('Invalid visual-line boundary.');
+          }
 
-        final planned = ChapterBlock(
-          key: BlockKey(
-            chapterIndex: source.chapterIndex,
-            blockIndex: blockIndex,
-          ),
-          text: text.substring(cursor, plan.end),
-          charRange: ChapterTextRange(
-            groupStart + cursor,
-            groupStart + plan.end,
-          ),
-          sourceParagraphIndex: head.sourceParagraphIndex,
-          isTitle: head.isTitle,
-          isContinuation: head.isContinuation || transactionIndex > 0,
-          layoutBreakBefore: head.layoutBreakBefore || transactionIndex > 0,
-          visualLineBreakOffsets: plan.visualLineBreakOffsets,
-          visualLineSpacers: plan.spacers,
-        );
-        for (final part in planned.drawableParts) {
-          yield part;
-          blockIndex++;
+          final planned = ChapterBlock(
+            key: BlockKey(
+              chapterIndex: source.chapterIndex,
+              blockIndex: blockIndex,
+            ),
+            text: text.substring(cursor, plan.end),
+            charRange: ChapterTextRange(
+              groupStart + cursor,
+              groupStart + plan.end,
+            ),
+            sourceParagraphIndex: head.sourceParagraphIndex,
+            isTitle: head.isTitle,
+            isContinuation: head.isContinuation || cursor > 0,
+            layoutBreakBefore: head.layoutBreakBefore || cursor > 0,
+            visualLineBreakOffsets: plan.visualLineBreakOffsets,
+            visualLineSpacers: plan.spacers,
+          );
+          for (final part in planned.drawableParts) {
+            yield part;
+            blockIndex++;
+          }
+          cursor = plan.end;
         }
-        cursor = plan.end;
-        transactionIndex += 1;
+        if (cursor == windowStart) {
+          throw StateError('Visual-line planning did not advance.');
+        }
       }
     }
   }
