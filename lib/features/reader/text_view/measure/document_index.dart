@@ -23,6 +23,52 @@ final class ChapterOffsetRange {
   double get extent => bottom - top;
 }
 
+/// 中心以上用負數，以下從零起算。兩端接上新章不改變既有位置。
+final class DocumentWindow {
+  DocumentWindow._(this._index, this._start, this._end)
+    : _generation = _index.resetGeneration;
+
+  final DocumentIndex _index;
+  final int _generation;
+  final int _start;
+  final int _end;
+
+  bool get isCurrent => _generation == _index.resetGeneration;
+  bool get isNotEmpty => _start < _end;
+  BlockKey get first => _key(_start);
+  BlockKey get last => _key(_end - 1);
+
+  BlockKey _key(int i) =>
+      i < 0 ? _index._beforeCenter[-i - 1] : _index._centerAndAfter[i];
+
+  bool contains(BlockKey key) =>
+      isNotEmpty &&
+      key >= first &&
+      key <= last &&
+      _index._metrics.containsKey(key);
+
+  bool covers(DocumentWindow other) =>
+      isCurrent && _start <= other._start && _end >= other._end;
+
+  /// 只走訪與上一個範圍沒有重疊的兩端，兩範圍不相交時只讀自己的區塊。
+  Iterable<BlockKey> outside(DocumentWindow? other) sync* {
+    assert(isCurrent);
+    assert(
+      other == null || (other.isCurrent && identical(_index, other._index)),
+    );
+    var i = _start;
+    if (other != null) {
+      while (i < _end && i < other._start) {
+        yield _key(i++);
+      }
+      if (i < other._end) i = other._end;
+    }
+    while (i < _end) {
+      yield _key(i++);
+    }
+  }
+}
+
 /// 增量式雙 Fenwick 文檔索引。
 ///
 /// I2 保證 admission 恆為「由 center 向兩側的連續邊緣」，因此 admit 是
@@ -242,53 +288,26 @@ final class DocumentIndex {
     return _beforeCenter[index];
   }
 
-  /// 與 [top, bottom) 相交的已放行 block，由上而下。
-  /// Fenwick 定位起點 O(log n)，之後只走訪範圍內的 k 個 block。
-  List<BlockKey> keysInRange(double top, double bottom) {
-    final result = <BlockKey>[];
-    if (bottom <= top) return result;
-    // before 側：block i 佔據 [-prefix(i), -prefix(i-1))。
-    if (top < 0 && _beforeCenter.isNotEmpty) {
-      final startDistance = -bottom;
-      final int startIndex;
-      if (startDistance < 0) {
-        startIndex = 0;
-      } else {
-        startIndex =
-            _beforeTree.firstPrefixGreaterThan(startDistance) ??
-            _beforeCenter.length;
-      }
-      // blockBottom 追蹤第 i 個 block 的 bottom（= -prefix(i-1)），
-      // 超出上緣（bottom <= top 查詢值）即停。
-      var blockBottom = -_beforeTree.prefixSum(startIndex - 1);
-      final collected = <BlockKey>[];
-      for (var i = startIndex; i < _beforeCenter.length; i += 1) {
-        if (blockBottom <= top) break;
-        final key = _beforeCenter[i];
-        collected.add(key);
-        blockBottom -= _metrics[key]!.height;
-      }
-      // before 側索引由近而遠（文檔序由下而上），反轉成由上而下。
-      result.addAll(collected.reversed);
+  /// [top, bottom) 只定位兩端。上界正好在分界時，略過在上界結束的區塊。
+  DocumentWindow window(double top, double bottom) {
+    if (bottom <= top) return DocumentWindow._(this, 0, 0);
+    int startOf(_FenwickTree tree, double distance) =>
+        tree.firstPrefixGreaterThan(distance) ?? tree.length;
+    int endOf(_FenwickTree tree, double distance) {
+      final i = tree.firstPrefixGreaterOrEqual(distance);
+      // 逐塊累加的總高和分段加總會有浮點誤差，末端可能剛好落在樹外。
+      return i == null || i >= tree.length ? tree.length : i + 1;
     }
-    // after 側：block j 佔據 [prefix(j-1), prefix(j))。
-    if (bottom > 0 && _centerAndAfter.isNotEmpty) {
-      final lo = top < 0 ? 0.0 : top;
-      final startIndex = _afterTree.firstPrefixGreaterThan(lo);
-      if (startIndex != null) {
-        var blockTop = startIndex == 0
-            ? 0.0
-            : _afterTree.prefixSum(startIndex - 1);
-        for (var j = startIndex; j < _centerAndAfter.length; j += 1) {
-          if (blockTop >= bottom) break;
-          final key = _centerAndAfter[j];
-          result.add(key);
-          blockTop += _metrics[key]!.height;
-        }
-      }
-    }
-    return result;
+
+    return DocumentWindow._(
+      this,
+      top < 0 ? -endOf(_beforeTree, -top) : startOf(_afterTree, top),
+      bottom <= 0 ? -startOf(_beforeTree, -bottom) : endOf(_afterTree, bottom),
+    );
   }
+
+  List<BlockKey> keysInRange(double top, double bottom) =>
+      window(top, bottom).outside(null).toList(growable: false);
 
   double chapterExtent(int chapterIndex) {
     return chapterRange(chapterIndex)?.extent ?? 0.0;

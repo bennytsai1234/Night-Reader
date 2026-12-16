@@ -1191,7 +1191,7 @@ void main() {
         }).toList();
       }
 
-      for (final (top, bottom) in <(double, double)>[
+      final ranges = <(double, double)>[
         (-100, 100),
         (-60, 60),
         (-25, 25),
@@ -1203,13 +1203,41 @@ void main() {
         (-300, -150),
         (150, 300),
         (10, 10),
-      ]) {
+      ];
+      for (final (top, bottom) in ranges) {
         expect(
           index.keysInRange(top, bottom),
           naive(top, bottom),
           reason: 'range [$top, $bottom)',
         );
+        final current = index.window(top, bottom);
+        for (final (from, to) in ranges) {
+          final old = naive(from, to);
+          expect(
+            current.outside(index.window(from, to)),
+            naive(top, bottom).where((key) => !old.contains(key)),
+            reason: '[$from, $to) → [$top, $bottom)',
+          );
+        }
       }
+    });
+
+    test('前後接上新章時原區塊不移位，撤銷章節才讓舊範圍失效', () {
+      const center = BlockKey(chapterIndex: 1, blockIndex: 0);
+      const before = BlockKey(chapterIndex: 0, blockIndex: 0);
+      const after = BlockKey(chapterIndex: 2, blockIndex: 0);
+      const metrics = BlockMetrics(height: 25, lineCount: 1);
+      final index = DocumentIndex(centerKey: center)..admit(center, metrics);
+      final old = index.window(-100, 100);
+      index
+        ..admit(before, metrics)
+        ..admit(after, metrics);
+      final expanded = index.window(-100, 100);
+      expect(expanded.outside(old), [before, after]);
+      expect(old.outside(expanded), isEmpty);
+      index.invalidateChapter(0);
+      expect(expanded.isCurrent, isFalse);
+      expect(index.keysInRange(-100, 100), [center, after]);
     });
 
     test('chapterRange spans both sides when the chapter crosses center', () {
