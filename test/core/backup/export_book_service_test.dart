@@ -339,7 +339,7 @@ void main() {
     );
   });
 
-  // 連續三章補抓失敗（錯誤認不出是連不上網站也一樣，例如背景瀏覽器載入逾
+  // 連續三次補抓失敗（錯誤認不出是連不上網站也一樣，例如背景瀏覽器載入逾
   // 時）：後面沒快取的章不再補抓、直接算缺；已快取的照樣匯出、建檔。
   test('three failed fetches in a row stop fetching the rest', () async {
     final book = Book(
