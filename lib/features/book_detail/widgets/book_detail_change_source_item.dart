@@ -10,13 +10,15 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
 /// 換源清單的一列：來源名稱、作者、最新章節與字數／分類，右邊是目錄共幾章
-/// （比哪個書源的目錄完整）；目前來源在名稱後面打勾且不可點。
+/// （比哪個書源的目錄完整）；目前來源在名稱後面打勾且不可點，同一本已在書架
+/// 上的書源（換不過去）在名稱後面寫「已在書架上」且不可點。
 class BookDetailChangeSourceItem extends StatelessWidget {
   const BookDetailChangeSourceItem({
     super.key,
     required this.searchBook,
     this.chapterCount,
     this.isCurrent = false,
+    this.onShelf = false,
     this.onTap,
   });
 
@@ -25,6 +27,9 @@ class BookDetailChangeSourceItem extends StatelessWidget {
   /// 目錄共幾章；不知道時不寫。
   final int? chapterCount;
   final bool isCurrent;
+
+  /// 這個書源的同一本書已經在書架上，換不過去。
+  final bool onShelf;
   final VoidCallback? onTap;
 
   @override
@@ -46,7 +51,7 @@ class BookDetailChangeSourceItem extends StatelessWidget {
     return Semantics(
       selected: isCurrent,
       child: InkWell(
-        onTap: isCurrent ? null : onTap,
+        onTap: isCurrent || onShelf ? null : onTap,
         child: ConstrainedBox(
           constraints: const BoxConstraints(
             minHeight: AppGrouped.rowTallMinHeight,
@@ -87,6 +92,14 @@ class BookDetailChangeSourceItem extends StatelessWidget {
                                 Icons.check_rounded,
                                 size: 18,
                                 color: scheme.primary,
+                              ),
+                            ],
+                            if (onShelf) ...[
+                              const SizedBox(width: AppSpacing.sm),
+                              UiText(
+                                '已在書架上',
+                                maxLines: 1,
+                                style: secondaryStyle,
                               ),
                             ],
                           ],

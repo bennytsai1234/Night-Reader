@@ -950,6 +950,49 @@ void main() {
       expect((target.chapterIndex, target.charOffset), (8, 36));
     });
 
+    // 重試也換不成，所以書剛好也被改過時，第一次就說明是已在書架上。
+    for (final changed in ['這本書', '書架上那本']) {
+      for (final auto in [false, true]) {
+        test('${auto ? '自動' : '手動'}換源時目標已在書架上、$changed也被改過，'
+            '${auto ? '不換也不丟錯誤' : '第一次就說明已在書架上'}', () async {
+          final old = _currentBook();
+          await db.bookDao.upsert(old);
+          final candidate = _candidate('new-origin');
+          final service = SourceSwitchService(
+            service: _FakeBookSourceService(
+              chapters: _chapters(candidate.bookUrl, 100),
+            ),
+            sourceDao: db.bookSourceDao,
+          );
+          final prepared = await service.prepareSwitch(old, candidate);
+          final onShelf = prepared.migratedBook.copyWith(
+            isInBookshelf: true,
+            chapterIndex: 8,
+            charOffset: 36,
+          );
+          await db.bookDao.upsert(onShelf);
+          // 移出又加回：版本號跟著變。
+          final moved = changed == '這本書' ? old : onShelf;
+          await db.bookDao.deleteByUrl(moved.bookUrl);
+          await db.bookDao.upsert(moved);
+          final commit = service.commitSwitch(
+            old,
+            prepared,
+            bookDao: db.bookDao,
+            refresh: auto ? () async => (book: old, prepared: prepared) : null,
+          );
+          if (auto) {
+            expect(await commit, isFalse);
+          } else {
+            await expectLater(commit, _switchFails('這個書源的同一本書已在書架上'));
+          }
+          expect(await db.bookDao.getByUrl(old.bookUrl), isNotNull);
+          final target = (await db.bookDao.getByUrl(candidate.bookUrl))!;
+          expect((target.chapterIndex, target.charOffset), (8, 36));
+        });
+      }
+    }
+
     test('遷移到不同 bookUrl 時原子寫入目標正文並刪除舊來源資料', () async {
       final oldBook = _currentBook();
       await db.bookDao.upsert(oldBook);

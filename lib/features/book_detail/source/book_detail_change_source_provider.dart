@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -26,6 +27,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     BookSourceService? service,
     BookSourceDao? sourceDao,
     SearchBookDao? searchBookDao,
+    this._bookDao,
     this._sourceSearchTimeout = const Duration(seconds: sourceWaitSeconds),
     bool autoStart = true,
   }) : service = service ?? BookSourceService(),
@@ -49,7 +51,11 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   final BookSourceService service;
   final BookSourceDao _sourceDao;
   final SearchBookDao searchBookDao;
+  final BookDao? _bookDao;
   final Duration _sourceSearchTimeout;
+
+  /// 書架上的書的網址，每輪搜尋重讀。
+  Set<String> _shelfUrls = const {};
 
   List<SearchBook> allResults = <SearchBook>[];
   List<SearchBook> filteredResults = <SearchBook>[];
@@ -128,6 +134,8 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
 
   Future<void> _search(int searchId) async {
     final enabledSources = await _loadEnabledSources();
+    if (!_isSearchActive(searchId)) return;
+    await _loadShelf();
     if (!_isSearchActive(searchId)) return;
 
     // 搜尋把繁簡兩種寫法的同一本書併成一張卡，這本書可能是任一種寫法：
@@ -380,6 +388,21 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
         )
         .toList();
     return enabledSources;
+  }
+
+  /// [result] 這個書源的同一本書已經在書架上：換源換不過去（兩本各有自己
+  /// 的進度，[SourceSwitchService.commitSwitch] 擋下），清單上標出來。
+  bool isOnShelf(SearchBook result) =>
+      result.bookUrl != book.bookUrl && _shelfUrls.contains(result.bookUrl);
+
+  Future<void> _loadShelf() async {
+    try {
+      final shelf = await (_bookDao ?? getIt<BookDao>()).getInBookshelf();
+      _shelfUrls = {for (final book in shelf) book.bookUrl};
+    } catch (error) {
+      // 讀不到只是不標，選了照樣由換源說明原因。
+      AppLog.w('換源清單讀書架失敗，不標已在書架上的書源: $error');
+    }
   }
 
   /// 搜到的 [result] 能不能列：不是現在的書源、書名是同一本。

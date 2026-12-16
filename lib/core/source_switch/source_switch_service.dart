@@ -532,19 +532,17 @@ class SourceSwitchService {
         ? await _operationQuiescer?.call(oldBook)
         : null;
     late final BookRevision published;
-    var targetOnShelf = false;
+    // 新來源的同一本書已經在書架上：兩本各有自己的進度，都要留著。
+    Future<bool> targetOnShelf() async =>
+        targetUrl != oldBook.bookUrl &&
+        (await books.getByUrl(targetUrl))?.isInBookshelf == true;
     try {
       final committed = await books.writeIfCurrent(from, () async {
         if (from.url != oldBook.bookUrl ||
             await books.revisionOf(targetUrl) != to) {
           return false;
         }
-        // 新來源的同一本書已經在書架上：兩本各有自己的進度，都要留著。
-        if (targetUrl != oldBook.bookUrl &&
-            (await books.getByUrl(targetUrl))?.isInBookshelf == true) {
-          targetOnShelf = true;
-          return false;
-        }
+        if (await targetOnShelf()) return false;
         if (refresh != null) {
           final current = await refresh();
           if (current == null ||
@@ -650,9 +648,10 @@ class SourceSwitchService {
         return true;
       });
       if (committed != true) {
+        // 已在書架上時重試也換不成，書同時被改過也先說這個。
         if (refresh == null) {
           throw SourceException(
-            targetOnShelf ? '這個書源的同一本書已在書架上' : '書籍已變更，請重新換源',
+            await targetOnShelf() ? '這個書源的同一本書已在書架上' : '書籍已變更，請重新換源',
           );
         }
         operationLease?.rolledBack();
