@@ -138,8 +138,13 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
 
   static AudiobookPlayer get instance => _instance ??= AudiobookPlayer();
 
+  /// 測試換成自己的播放器；設成 null 回到還沒建立。
   @visibleForTesting
-  static set instance(AudiobookPlayer player) => _instance = player;
+  static set instance(AudiobookPlayer? player) => _instance = player;
+
+  /// 已建立的播放器；還沒建立時是 null，不為了查而建立。
+  @visibleForTesting
+  static AudiobookPlayer? get existing => _instance;
 
   /// 播著時多久存一次進度。
   static const Duration saveInterval = Duration(seconds: 5);
