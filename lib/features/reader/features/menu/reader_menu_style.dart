@@ -41,6 +41,18 @@ class ReaderMenuStyle {
   factory ReaderMenuStyle.of(BuildContext context) =>
       ReaderMenuStyle.fromPalette(StylePalette.of(context));
 
+  /// 淺色時浮在紙上的底部提示：底色同閱讀選單（比紙暗一階，牛皮、紙墨淺色
+  /// 是選單的定色），字是選單的字色、按鈕是主色。深色照 App 的提示，給 null。
+  static NoticeColors? paperNoticeOf(ThemeData theme) {
+    final palette = StylePalette.ofTheme(theme);
+    if (palette.brightness == Brightness.dark) return null;
+    return (
+      background: palette.readerMenu,
+      foreground: palette.fixedMenu?.text ?? palette.text,
+      action: palette.primary,
+    );
+  }
+
   /// 閱讀選單那一層的主題，照外層的主題 [base] 算（[toSheetTheme]）；給
   /// [DerivedTheme]，系統切換深淺時跟著換。
   static ThemeData menuThemeOf(ThemeData base) =>
@@ -171,7 +183,7 @@ class ReaderMenuStyle {
           textPrimary: foreground,
           textSecondary: mutedForeground,
           border: cards ? cardOutline : outline,
-          inversePrimary: base.colorScheme.inversePrimary,
+          contrast: StylePalette.ofTheme(base).contrast,
           glassStrength:
               base.extension<AppChrome>()?.glassStrength ??
               GlassStrength.unspecified,

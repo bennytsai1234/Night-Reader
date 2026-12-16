@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/features/comic_reader/comic_page_view.dart';
 import 'package:flutter/services.dart';
@@ -1159,9 +1160,13 @@ class _ComicReaderPageState extends State<ComicReaderPage>
           unawaited(_exit());
         }
       },
-      child: Scaffold(
-        backgroundColor: palette.readerBackground,
-        body: _buildBody(context, palette, dark),
+      // 提示浮在紙上，淺色照閱讀選單的顏色。
+      child: NoticeSurface(
+        colors: ReaderMenuStyle.paperNoticeOf(Theme.of(context)),
+        child: Scaffold(
+          backgroundColor: palette.readerBackground,
+          body: _buildBody(context, palette, dark),
+        ),
       ),
     );
     return ListenableBuilder(

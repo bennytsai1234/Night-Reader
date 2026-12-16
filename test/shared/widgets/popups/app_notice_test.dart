@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_layers.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 void main() {
@@ -213,6 +217,13 @@ void main() {
     expect(bar, findsNothing);
   });
 
+  Color frameColor(WidgetTester tester) =>
+      (tester.widget(
+            find.byWidgetPredicate(
+              (w) => w.runtimeType.toString() == '_NoticeFramePaint',
+            ),
+          ) as dynamic).color
+          as Color;
   Finder surface() =>
       find.descendant(of: bar, matching: find.byType(Material)).first;
   Finder divider() => find.descendant(
@@ -244,7 +255,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getRect(surface()), original);
       final material = tester.widget<Material>(surface());
-      expect(material.color, chrome.toastBackground);
+      expect(frameColor(tester), chrome.toastBackground);
       expect(material.elevation, 0);
       expect(
         (material.shape! as RoundedRectangleBorder).borderRadius,
@@ -327,5 +338,273 @@ void main() {
     await tester.pumpAndSettle();
     expect(tapped, isTrue);
     expect(bar, findsNothing);
+  });
+
+  group('淺色提示比頁面暗一階，深色照舊', () {
+    for (final style in AppStyle.values) {
+      for (final contrast in AppContrast.values) {
+        test('${style.name} ${contrast.name}', () {
+          final light = buildAppTheme(
+            style,
+            Brightness.light,
+            contrast: contrast,
+          );
+          final chrome = light.extension<AppChrome>()!;
+          final palette = light.extension<StylePalette>()!;
+          expect(
+            AppLayers.lightness(palette.background) -
+                AppLayers.lightness(chrome.toastBackground),
+            closeTo(AppLayers.cardGapLight * contrast.factor, 0.6),
+          );
+          expect(chrome.toastForeground, palette.text);
+          expect(chrome.toastAction, palette.primary);
+          for (final pureBlack in [false, true]) {
+            final dark = buildAppTheme(
+              style,
+              Brightness.dark,
+              contrast: contrast,
+              pureBlack: pureBlack,
+            );
+            final darkChrome = dark.extension<AppChrome>()!;
+            final darkPalette = dark.extension<StylePalette>()!;
+            expect(
+              darkChrome.toastBackground,
+              Color.alphaBlend(
+                darkPalette.text.withValues(alpha: 0.1),
+                darkPalette.surface,
+              ),
+            );
+            expect(darkChrome.toastForeground, darkPalette.text);
+            expect(
+              darkChrome.toastAction,
+              Color.lerp(darkPalette.primary, darkPalette.text, 0.3),
+            );
+          }
+        });
+      }
+    }
+  });
+
+  group('點提示以外的地方', () {
+    late List<String> log;
+    late UndoNotice undo;
+
+    Future<void> page(WidgetTester tester) async {
+      log = [];
+      undo = UndoNotice();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (c) {
+                context = c;
+                return ListView(
+                  children: [
+                    TextButton(
+                      onPressed: () => log.add('其他按鈕'),
+                      child: const Text('其他按鈕'),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        log.add('刪除');
+                        undo.show(
+                          c,
+                          message: (count) => '已刪除 $count 本書',
+                          undo: () => log.add('復原'),
+                        );
+                      },
+                      child: const Text('刪除'),
+                    ),
+                    TextButton(
+                      onPressed: () async {
+                        // 存好才出提示（滑開列按刪除）。
+                        await Future<void>.delayed(
+                          const Duration(milliseconds: 300),
+                        );
+                        log.add('刪除');
+                        if (!c.mounted) return;
+                        undo.show(
+                          c,
+                          message: (count) => '已刪除 $count 本書',
+                          undo: () => log.add('復原'),
+                        );
+                      },
+                      child: const Text('存好才刪'),
+                    ),
+                    for (var i = 0; i < 40; i++)
+                      SizedBox(height: 60, child: Text('第 $i 列')),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      notices = AppNotice.of(context);
+    }
+
+    testWidgets('點了就收起，那一下照樣交給底下的按鈕', (tester) async {
+      await page(tester);
+      notices.show('已複製');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('其他按鈕'));
+      await tester.pumpAndSettle();
+      expect(log, ['其他按鈕']);
+      expect(bar, findsNothing);
+    });
+
+    testWidgets('讓提示出現的那一下不會收掉它，點提示本身也不收', (tester) async {
+      await page(tester);
+      await tester.tap(find.text('刪除'));
+      await tester.pumpAndSettle();
+      expect(find.text('已刪除 1 本書'), findsOneWidget);
+      await tester.tap(find.text('已刪除 1 本書'));
+      await tester.pumpAndSettle();
+      expect(find.text('已刪除 1 本書'), findsOneWidget);
+    });
+
+    testWidgets('捲動與拖動不收', (tester) async {
+      await page(tester);
+      notices.show('已複製');
+      await tester.pumpAndSettle();
+      await tester.drag(find.text('第 3 列'), const Offset(0, -200));
+      await tester.pumpAndSettle();
+      expect(find.text('已複製'), findsOneWidget);
+    });
+
+    testWidgets('連點兩次刪除合併成一則復原，按一次全部收回', (tester) async {
+      await page(tester);
+      await tester.tap(find.text('刪除'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('刪除'));
+      await tester.pumpAndSettle();
+      expect(find.text('已刪除 2 本書'), findsOneWidget);
+      await tester.tap(find.text('復原'));
+      await tester.pumpAndSettle();
+      expect(log, ['刪除', '刪除', '復原', '復原']);
+      expect(bar, findsNothing);
+    });
+
+    testWidgets('存好才出提示的刪除連做兩次，也合併成一則', (tester) async {
+      await page(tester);
+      await tester.tap(find.text('存好才刪'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      expect(find.text('已刪除 1 本書'), findsOneWidget);
+      await tester.tap(find.text('存好才刪'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      expect(find.text('已刪除 2 本書'), findsOneWidget);
+      await tester.tap(find.text('復原'));
+      await tester.pumpAndSettle();
+      expect(log, ['刪除', '刪除', '復原', '復原']);
+    });
+
+    testWidgets('點別處收起後再點一下才刪，另起一則', (tester) async {
+      await page(tester);
+      await tester.tap(find.text('刪除'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('其他按鈕'));
+      await tester.pumpAndSettle();
+      expect(bar, findsNothing);
+      await tester.tap(find.text('刪除'));
+      await tester.pumpAndSettle();
+      expect(find.text('已刪除 1 本書'), findsOneWidget);
+      await tester.tap(find.text('復原'));
+      await tester.pumpAndSettle();
+      expect(log, ['刪除', '其他按鈕', '刪除', '復原']);
+    });
+  });
+
+  group('面板開著時提示浮在面板上面', () {
+    late BuildContext sheet;
+    late bool closed;
+
+    Future<void> openSheet(WidgetTester tester, {bool field = false}) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.reset);
+      await open(
+        tester,
+        theme: buildAppTheme(AppStyle.kraft, Brightness.light),
+      );
+      closed = false;
+      unawaited(
+        AppBottomSheet.showCustom<void>(
+          context: context,
+          isScrollControlled: true,
+          builder: (c) {
+            sheet = c;
+            return SizedBox(
+              height: 400,
+              child: field ? const TextField(autofocus: true) : null,
+            );
+          },
+        ).then((_) => closed = true),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Finder frames({bool onstage = true}) => find.byWidgetPredicate(
+      (w) => w.runtimeType.toString() == '_NoticeFramePaint',
+      skipOffstage: onstage,
+    );
+
+    testWidgets('看得到、按鈕點得到，只露出一份', (tester) async {
+      await openSheet(tester);
+      var acted = false;
+      AppNotice.of(
+        sheet,
+      ).show('套用替換規則失敗', action: (label: '重試', onPressed: () => acted = true));
+      await tester.pumpAndSettle();
+      expect(frames(onstage: false), findsNWidgets(2));
+      expect(frames(), findsOneWidget);
+      final hit = tester.hitTestOnBinding(
+        tester.getCenter(find.text('重試').last),
+      );
+      expect(
+        hit.path.any(
+          (e) => e.target.runtimeType.toString() == '_RenderNoticeFrame',
+        ),
+        isTrue,
+      );
+      await tester.tap(find.text('重試').last);
+      await tester.pumpAndSettle();
+      expect(acted, isTrue);
+      expect(closed, isFalse);
+    });
+
+    testWidgets('點遮罩照樣收起面板，提示也收起', (tester) async {
+      await openSheet(tester);
+      AppNotice.of(sheet).show('已複製');
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(200, 100));
+      await tester.pumpAndSettle();
+      expect(closed, isTrue);
+      expect(bar, findsNothing);
+    });
+
+    testWidgets('面板關掉後提示留在頁面上', (tester) async {
+      await openSheet(tester);
+      AppNotice.of(sheet).show('已複製');
+      await tester.pumpAndSettle();
+      Navigator.pop(sheet);
+      await tester.pumpAndSettle();
+      expect(closed, isTrue);
+      expect(frames(onstage: false), findsOneWidget);
+      expect(frames(), findsOneWidget);
+      expect(find.text('已複製'), findsOneWidget);
+      await tester.pump(AppNotice.duration);
+      await tester.pumpAndSettle();
+      expect(bar, findsNothing);
+    });
+
+    testWidgets('鍵盤打開時離鍵盤上緣 10，面板照舊讓出鍵盤', (tester) async {
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await openSheet(tester, field: true);
+      final sheetBottom = tester.getRect(find.byType(TextField)).bottom;
+      AppNotice.of(sheet).show('已複製');
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(TextField)).bottom, sheetBottom);
+      expect(tester.getRect(frames()).bottom, 852 - 300 - 10);
+    });
   });
 }

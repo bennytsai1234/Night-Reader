@@ -424,7 +424,7 @@ void main() {
     expect(find.text('燈下的字句'), findsOneWidget);
     await closePage(tester);
   });
-  testWidgets('先刪書籤再刪標註，分開顯示和復原', (tester) async {
+  testWidgets('先刪書籤再刪標註：點分頁時書籤的復原收起，標註的照常復原', (tester) async {
     await pumpPage(
       tester,
       [mark(1, '夜雨聽書', excerpt: '書籤那一句')],
@@ -438,15 +438,12 @@ void main() {
     await tester.drag(find.text('燈下畫的字'), const Offset(-500, 0));
     await settle(tester);
     expect(await tester.runAsync(highlightDao.getAll), isEmpty);
-    expect(find.text('已刪除書籤'), findsOneWidget);
-    await tester.tap(find.text('復原'));
-    await settle(tester);
-    expect((await tester.runAsync(dao.getAll))!.single.id, 1);
-    expect(await tester.runAsync(highlightDao.getAll), isEmpty);
+    expect(find.text('已刪除書籤'), findsNothing, reason: '點「標註」分頁時已收起');
     expect(find.text('已刪除標註'), findsOneWidget);
     await tester.tap(find.text('復原'));
     await settle(tester);
     expect((await tester.runAsync(highlightDao.getAll))!.single.id, 10);
+    expect(await tester.runAsync(dao.getAll), isEmpty);
     await closePage(tester);
   });
 }

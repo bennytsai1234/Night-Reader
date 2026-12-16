@@ -72,9 +72,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     }
     expect(await tester.runAsync(getIt<BookmarkDao>().getAll), hasLength(1));
-    expect(find.text('復原'), findsOneWidget);
-    expect(find.text('這一句已經有書籤'), findsNothing);
-    await settle(tester, const Duration(seconds: 3));
+    // 叫出選單那一下點在提示外面，「復原」已經收起，說已經有了的提示直接顯示。
+    expect(find.text('復原'), findsNothing);
     expect(find.text('這一句已經有書籤'), findsOneWidget);
     await tearDownApp(tester);
   });

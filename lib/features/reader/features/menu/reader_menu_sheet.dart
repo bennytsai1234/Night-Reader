@@ -58,6 +58,7 @@ class ReaderMenuSheet {
       // 分層照選單主題，不套一般面板的那一階。
       backgroundColor: Colors.transparent,
       raised: false,
+      noticeTheme: ReaderMenuStyle.cardsMenuThemeOf,
       barrierColor: barrierColor,
       shape: const RoundedRectangleBorder(),
       clipBehavior: Clip.none,
