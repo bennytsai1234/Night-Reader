@@ -4,6 +4,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
 import 'update_check_runner.dart';
 
@@ -27,10 +28,7 @@ class CheckUpdateRow extends StatefulWidget
         // 目前版本寫在「關於夜讀」頁頂，這裡只在檢查時顯示狀態。
         value: checking ? '檢查中…' : null,
         trailing: checking
-            ? const SizedBox.square(
-                dimension: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              )
+            ? const LoadingSpinner(size: 18, strokeWidth: 2)
             : null,
         showChevron: !checking,
         onTap: onTap,

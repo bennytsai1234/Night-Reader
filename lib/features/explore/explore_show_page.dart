@@ -14,6 +14,7 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
 import 'explore_book_details.dart';
 import 'explore_show_provider.dart';
@@ -253,7 +254,7 @@ class _ExploreShowViewState extends State<ExploreShowView> {
                 ),
               ),
             )
-          : const Center(child: CircularProgressIndicator()),
+          : const Center(child: LoadingSpinner()),
     );
   }
 

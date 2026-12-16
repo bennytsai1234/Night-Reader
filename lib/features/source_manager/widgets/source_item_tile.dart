@@ -19,6 +19,7 @@ import 'package:night_reader/shared/layout/readable_width.dart';
 
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
 /// 編輯模式左側勾選圈佔用的寬度（圈 22 + 間距）。
 const double _kCheckSlotWidth = 22 + AppGrouped.iconGap;
@@ -600,14 +601,7 @@ class _SourceCheckLine extends StatelessWidget {
                   size: 14,
                   color: color,
                 )
-              : SizedBox(
-                  width: 12,
-                  height: 12,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: color,
-                  ),
-                ),
+              : LoadingSpinner(size: 12, strokeWidth: 2, color: color),
         ),
         Expanded(
           child: DragOverflowText(

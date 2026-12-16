@@ -13,6 +13,7 @@ import '../source_check_job.dart';
 import '../source_manager_provider.dart';
 
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
 /// 「已暫停，校驗了 37／199 個」：校驗膠囊與校驗詳情用同一句。
 String sourceCheckPausedText(SourceCheckPlan plan) =>
@@ -73,7 +74,8 @@ class SourceCheckStatusBar extends StatelessWidget {
                             width: 16,
                             height: 16,
                             child: isChecking
-                                ? CircularProgressIndicator(
+                                ? LoadingSpinner(
+                                    size: 16,
                                     strokeWidth: 2,
                                     color: accent,
                                   )

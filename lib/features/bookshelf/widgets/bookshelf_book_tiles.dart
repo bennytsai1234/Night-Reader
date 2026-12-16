@@ -22,6 +22,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
 /// 書卡上選取（勾號、圓圈、讓位、卡片底色）與角標的動畫時長：系統關閉動畫
 /// 時一律為 0，這組同步的動畫一起直接到位。
@@ -992,13 +993,7 @@ class BookshelfEditToolbar extends StatelessWidget {
       key: const ValueKey('progress'),
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        SizedBox.square(
-          dimension: 16,
-          child: CircularProgressIndicator(
-            strokeWidth: 2,
-            color: scheme.primary,
-          ),
-        ),
+        LoadingSpinner(size: 16, strokeWidth: 2, color: scheme.primary),
         const SizedBox(width: AppSpacing.md),
         Flexible(
           child: DragOverflowText(

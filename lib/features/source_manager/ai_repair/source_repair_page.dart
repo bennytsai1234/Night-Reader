@@ -19,6 +19,7 @@ import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'ai_repair_page.dart';
@@ -674,13 +675,10 @@ Widget aiRepairStepIcon(BuildContext context, AiRepairStepState state) =>
         size: 22,
         color: context.danger,
       ),
-      AiRepairStepState.running => SizedBox(
-        width: 22,
-        height: 22,
-        child: CircularProgressIndicator(
-          strokeWidth: 2,
-          color: Theme.of(context).colorScheme.primary,
-        ),
+      AiRepairStepState.running => LoadingSpinner(
+        size: 22,
+        strokeWidth: 2,
+        color: Theme.of(context).colorScheme.primary,
       ),
       AiRepairStepState.waiting => Icon(
         Icons.radio_button_unchecked_rounded,
