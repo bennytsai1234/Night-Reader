@@ -123,7 +123,12 @@ void main() {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
       call,
     ) async {
-      opened.add((call.arguments as Map)['url']);
+      final arguments = call.arguments as Map;
+      // 用外部瀏覽器開，不在 App 裡開。
+      expect(call.method, 'launch');
+      expect(arguments['useWebView'], isFalse);
+      expect(arguments['useSafariVC'], isFalse);
+      opened.add(arguments['url']);
       return true;
     });
     addTearDown(

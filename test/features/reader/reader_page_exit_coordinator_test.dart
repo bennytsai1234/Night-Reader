@@ -108,7 +108,10 @@ void main() {
     await pumpBackButton(tester, delegate);
     await tester.tap(find.text('返回'));
     await tester.pumpAndSettle();
-    for (final start in const [Offset(4, 300), Offset(200, 300)]) {
+    for (final start in [
+      const Offset(4, 300),
+      tester.getCenter(find.textContaining('加入書架？')),
+    ]) {
       await tester.dragFrom(start, const Offset(300, 0));
       await tester.pumpAndSettle();
       await tester.dragFrom(start, const Offset(30, 0));

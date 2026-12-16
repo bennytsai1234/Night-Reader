@@ -337,8 +337,14 @@ void clearContentTests(AppDatabase Function() database) {
         index: 1,
         isVip: true,
       );
+      final uncached = BookChapter(
+        url: '$bookUrl/c2',
+        title: '第3章',
+        bookUrl: bookUrl,
+        index: 2,
+      );
       await db.bookDao.upsert(book);
-      await db.chapterDao.insertChapters([free, paid]);
+      await db.chapterDao.insertChapters([free, paid, uncached]);
       await ReaderChapterContentStore(
         chapterDao: db.chapterDao,
         contentDao: db.readerChapterContentDao,
@@ -351,7 +357,7 @@ void clearContentTests(AppDatabase Function() database) {
         chapterDao: db.chapterDao,
         sourceDao: db.bookSourceDao,
         chapterContentDao: db.readerChapterContentDao,
-        service: _Source([free, paid]),
+        service: _Source([free, paid, uncached]),
         downloadService: _Downloads(),
       );
       addTearDown(provider.dispose);
@@ -364,8 +370,8 @@ void clearContentTests(AppDatabase Function() database) {
 
       expect(provider.cacheStatus.storedChapterCount, 1);
       // 匯出框的「已快取 X/Y 章，仍缺 Z 章」同一個口徑：X + Z = Y。
-      expect(provider.cacheStatus.exportableChapterCount, 1);
-      expect(provider.cacheStatus.exportMissingCount, 0);
+      expect(provider.cacheStatus.exportableChapterCount, 2);
+      expect(provider.cacheStatus.exportMissingCount, 1);
     },
   );
 }

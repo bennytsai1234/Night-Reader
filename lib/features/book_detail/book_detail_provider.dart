@@ -151,14 +151,12 @@ class BookDetailUpdateResult {
 class BookDetailCacheStatus {
   const BookDetailCacheStatus({
     required this.storedChapterCount,
-    required this.totalChapterCount,
     required this.contentBytes,
     this.exportableChapterCount = 0,
     this.exportMissingCount = 0,
   });
 
   final int storedChapterCount;
-  final int totalChapterCount;
 
   /// 匯出寫得進檔案的章：付費還沒買的不算（匯出跳過它們）。
   final int exportableChapterCount;
@@ -173,7 +171,6 @@ class BookDetailCacheStatus {
 
   static const empty = BookDetailCacheStatus(
     storedChapterCount: 0,
-    totalChapterCount: 0,
     contentBytes: 0,
   );
 }
@@ -1391,7 +1388,6 @@ class BookDetailProvider extends ChangeNotifier {
     if (epoch != _bookEpoch) return;
     _cacheStatus = BookDetailCacheStatus(
       storedChapterCount: storedUrls.length,
-      totalChapterCount: readableUrls.length,
       contentBytes: contentBytes,
       exportableChapterCount: _allChapters.where(chapterIsDownloadable).length,
       exportMissingCount: chaptersMissingContent(

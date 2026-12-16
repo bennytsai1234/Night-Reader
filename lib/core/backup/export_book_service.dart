@@ -164,56 +164,50 @@ class ExportBookService {
           onProgress?.call((i + 1) / chapters.length);
           continue;
         }
-        final entry = await _chapterContentDao.getEntry(
-          contentKey: ReaderChapterContentDao.contentKey(
-            origin: book.origin,
-            bookUrl: book.bookUrl,
-            chapterUrl: chapters[i].url,
-          ),
+        final key = ReaderChapterContentDao.contentKey(
+          origin: book.origin,
+          bookUrl: book.bookUrl,
+          chapterUrl: chapters[i].url,
         );
+        final entry = await _chapterContentDao.getEntry(contentKey: key);
         var content = entry?.isReady == true ? entry?.content : null;
         if ((content == null || content.isEmpty) && book.isLocal) {
           content = await LocalBookService().getContent(book, chapters[i]);
         }
-        if ((content == null || content.isEmpty) &&
+        if (!book.isLocal &&
+            !_hasText(content) &&
             source != null &&
             chapterHasContent(chapters[i])) {
-          content = await _fetchContent(source, book, chapters, i);
-          if (content != null && content.trim().isNotEmpty) {
-            if (content.contains('<img')) {
-              await _fetchIllustrations(source, book, content);
+          final fetched = await _fetchContent(source, book, chapters, i);
+          if (fetched != null && _hasText(fetched)) {
+            if (fetched.contains('<img')) {
+              await _fetchIllustrations(source, book, fetched);
             }
+            content = fetched;
             // 補抓的期間使用者借來或重新取得的不蓋掉，匯出存著的那一份
             // （ADR 0080）。
             final filled = await _chapterContentDao.fillContent(
-              contentKey: ReaderChapterContentDao.contentKey(
-                origin: book.origin,
-                bookUrl: book.bookUrl,
-                chapterUrl: chapters[i].url,
-              ),
+              contentKey: key,
               origin: book.origin,
               bookUrl: book.bookUrl,
               chapterUrl: chapters[i].url,
               chapterIndex: chapters[i].index,
-              content: content,
+              content: fetched,
               updatedAt: DateTime.now().millisecondsSinceEpoch,
             );
-            if (!filled) {
-              content =
-                  await _chapterContentDao.getContent(
-                    contentKey: ReaderChapterContentDao.contentKey(
-                      origin: book.origin,
-                      bookUrl: book.bookUrl,
-                      chapterUrl: chapters[i].url,
-                    ),
-                  ) ??
-                  content;
-            }
+            if (!filled) content = await _storedText(key) ?? fetched;
+          } else {
+            // 抓不到的期間書架自動下載或借源可能已經存好這一章。
+            content = await _storedText(key) ?? content;
           }
         }
-        // 本地書的空章照樣寫章名；網路書沒抓到字的算缺。
-        if (content != null && (book.isLocal || content.trim().isNotEmpty)) {
-          final chapter = await present(chapters[i], content);
+        // 本地書的空章照樣寫章名；網路書沒有字（抓不到、整理完是空的）的
+        // 算缺。
+        final text = content;
+        final chapter = text != null && (book.isLocal || _hasText(text))
+            ? await present(chapters[i], text)
+            : null;
+        if (chapter != null && (book.isLocal || _hasText(chapter.text))) {
           await out.writeString('\n${chapter.title}\n\n');
           await out.writeString('${chapter.text}\n');
           exported++;
@@ -263,7 +257,7 @@ class ExportBookService {
   /// 同一個 isolate 裡同時匯出兩本時，暫存檔名不互相蓋掉。
   static int _partSerial = 0;
 
-  /// 書源刪了或停用時是 null：缺的章不補抓，略過。
+  /// 書源刪了或校驗結果不給讀時是 null：缺的章不補抓，略過。
   Future<BookSource?> _readableSource(Book book) async {
     final source = await _sourceDao.getByUrl(book.origin);
     if (source == null || !source.isReadingEnabledByRuntime) return null;
@@ -309,8 +303,23 @@ class ExportBookService {
       AppLog.w('匯出時抓《${book.name}》的插圖失敗：$error');
       pending = 1;
     }
-    if (pending > 0) await BookIllustrationStorage.markUnfetched(book);
+    if (pending == 0) return;
+    // 記號寫不進去也不擋正文：閱讀器打開那一章時還是會補抓。
+    try {
+      await BookIllustrationStorage.markUnfetched(book);
+    } on FileSystemException catch (error) {
+      AppLog.w('插圖待抓記號寫入失敗 ${book.bookUrl}: $error');
+    }
   }
+
+  /// 存好、有字的正文；沒有是 null。
+  Future<String?> _storedText(String key) async {
+    final entry = await _chapterContentDao.getEntry(contentKey: key);
+    final content = entry?.isReady == true ? entry?.content : null;
+    return _hasText(content) ? content : null;
+  }
+
+  static bool _hasText(String? text) => text != null && text.trim().isNotEmpty;
 
   String? _nextReadableChapterUrl(
     List<BookChapter> chapters,
