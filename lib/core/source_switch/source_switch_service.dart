@@ -508,6 +508,8 @@ class SourceSwitchService {
   /// 舊資料之前呼叫，傳回要換的那本現在的樣子與照它重新對好的結果，換源
   /// 照這一份寫；傳回 null 就放回原狀、不換，傳回 false。自動換源用：等的
   /// 這段時間讀者可能打開過這本、讀了幾頁，或現在還開著。換成了傳回 true。
+  /// 沒傳 [refresh] 的手動換源沒換成時丟 [SourceException]，訊息說明是換
+  /// 到的書源已有同一本在書架上，還是書被別的操作改過。
   Future<bool> commitSwitch(
     Book oldBook,
     PreparedSourceSwitch prepared, {
@@ -530,6 +532,7 @@ class SourceSwitchService {
         ? await _operationQuiescer?.call(oldBook)
         : null;
     late final BookRevision published;
+    var targetOnShelf = false;
     try {
       final committed = await books.writeIfCurrent(from, () async {
         if (from.url != oldBook.bookUrl ||
@@ -539,6 +542,7 @@ class SourceSwitchService {
         // 新來源的同一本書已經在書架上：兩本各有自己的進度，都要留著。
         if (targetUrl != oldBook.bookUrl &&
             (await books.getByUrl(targetUrl))?.isInBookshelf == true) {
+          targetOnShelf = true;
           return false;
         }
         if (refresh != null) {
@@ -646,7 +650,11 @@ class SourceSwitchService {
         return true;
       });
       if (committed != true) {
-        if (refresh == null) throw SourceException('書籍已變更，請重新換源');
+        if (refresh == null) {
+          throw SourceException(
+            targetOnShelf ? '這個書源的同一本書已在書架上' : '書籍已變更，請重新換源',
+          );
+        }
         operationLease?.rolledBack();
         return false;
       }
