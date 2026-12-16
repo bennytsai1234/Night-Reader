@@ -827,6 +827,46 @@ void main() {
       expect(sync.closed, hasLength(sync.opened.length));
     });
 
+    test('重開正在關掉舊的時開了別本：開的那本算數，不再開回原本那本', () async {
+      final other = Book(
+        bookUrl: 'https://audio.test/book/9',
+        origin: book.origin,
+        name: '別本',
+        author: '沈墨',
+        type: SourceType.audio,
+        chapterIndex: 1,
+        durChapterTitle: '第 1 集',
+      );
+      await bookDao.upsert(other);
+      await ChapterDao(db).insertChapters([
+        BookChapter(
+          url: 'https://audio.test/other/ep1',
+          title: '第 1 集',
+          bookUrl: other.bookUrl,
+          index: 0,
+        ),
+      ]);
+      await player.open(book);
+      await restore();
+      final stopGate = engine.stopGate = Completer<void>();
+      final following = player.followRestore();
+      await pumpEventQueue();
+      final opening = player.open(other);
+      await pumpEventQueue();
+      stopGate.complete();
+      await following;
+      await opening;
+      await pumpEventQueue();
+
+      expect(player.book?.bookUrl, other.bookUrl);
+      expect(engine.opened.map((open) => open.$1.toString()), [
+        'https://audio.test/ep2.mp3',
+        'https://audio.test/other/ep1.mp3',
+      ]);
+      expect(BooksInUse.bookUrls, isNot(contains(book.bookUrl)));
+      await player.stop();
+    });
+
     test('還原頁與存進度同時發現：只重開一次', () async {
       await player.open(book);
       await restore();
