@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_layers.dart';
@@ -304,7 +305,98 @@ void main() {
     expect(divider(), findsNothing);
   });
 
-  testWidgets('小螢幕放大字級，結果按鈕與長訊息能換行，位置仍避開鍵盤', (tester) async {
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('字級 $scale 倍時長訊息只排一行，提示條和短訊息一樣高', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await open(
+        tester,
+        theme: buildAppTheme(AppStyle.plain, Brightness.light),
+      );
+      notices.show('已複製');
+      await tester.pumpAndSettle();
+      final single = tester.getRect(surface());
+      final line = tester.getSize(find.text('已複製')).height;
+
+      Future<void> expectOneLine(String message) async {
+        await tester.pumpAndSettle();
+        expect(tester.getRect(surface()), single, reason: message);
+        expect(
+          tester.getSize(find.text(message).last).height,
+          closeTo(line, 1),
+          reason: message,
+        );
+        expect(tester.takeException(), isNull);
+      }
+
+      const long = '已加入 999 本，999 本失敗：第一本書、第二本書、第三本書、第四本書、第五本書';
+      notices.show(long);
+      await expectOneLine(long);
+      const mixed = '連線 WebDAV 失敗：伺服器回應 HTTP 503，請稍後再試一次，或檢查網址與帳號密碼';
+      var retried = false;
+      notices.show(
+        mixed,
+        action: (label: '重試', onPressed: () => retried = true),
+      );
+      await expectOneLine(mixed);
+      // 放不下的那一行可以拖到結尾，拖動不收起提示、不按到按鈕。
+      final start = tester.getRect(find.text(mixed).last);
+      // 整行比畫面寬，從看得到的開頭拖。
+      await tester.dragFrom(
+        start.centerLeft + const Offset(40, 0),
+        const Offset(-2000, 0),
+      );
+      await tester.pumpAndSettle();
+      final end = tester.getRect(find.text(mixed).last);
+      expect(end.left, lessThan(start.left));
+      // 結尾露出來：停在訊息欄右緣（收到完整的字，最多少一個字寬）。
+      final edge = tester.getRect(divider()).left - AppSpacing.md;
+      expect(end.right, lessThanOrEqualTo(edge + 0.5));
+      expect(end.right, greaterThan(edge - 15 * scale - 1));
+      expect(bar, findsOneWidget);
+      expect(retried, isFalse);
+      expect(tester.takeException(), isNull);
+      UndoNotice().show(context, message: (_) => long, undo: () {});
+      await expectOneLine(long);
+      await tester.tap(find.text('復原'));
+      final progress = notices.progress('$long…');
+      await expectOneLine('$long…');
+      progress.finish(mixed, action: (label: '前往驗證', onPressed: () {}));
+      await expectOneLine(mixed);
+      // 按鈕的字也只排一行，不被擠窄。
+      final button = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text('前往驗證'), matching: find.byType(RichText)),
+      );
+      expect(button.maxLines, 1);
+      expect(button.softWrap, isFalse);
+      expect(
+        tester.getSize(find.text('前往驗證')).height,
+        lessThan(14 * 1.25 * scale * 1.5),
+      );
+      expect(
+        tester.getRect(find.text('前往驗證')).right,
+        lessThan(tester.getRect(surface()).right),
+      );
+      notices.syncHint(
+        long,
+        action: (label: '跳過去', onPressed: () {}),
+        resume: false,
+      );
+      await expectOneLine(long);
+      // 長訊息往下滑一樣收起。
+      await tester.dragFrom(
+        tester.getRect(find.text(long).last).centerLeft + const Offset(40, 0),
+        const Offset(0, 140),
+      );
+      await tester.pumpAndSettle();
+      expect(bar, findsNothing);
+    });
+  }
+
+  testWidgets('小螢幕放大字級，結果按鈕與長訊息都只排一行，位置仍避開鍵盤', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 780);
     tester.view.viewInsets = const FakeViewPadding(bottom: 280);
@@ -333,7 +425,7 @@ void main() {
     await tester.pumpAndSettle();
     final result = tester.getRect(surface());
     expect(result.bottom, original.bottom);
-    expect(result.height, greaterThan(original.height));
+    expect(result.height, original.height);
     expect(tester.getRect(find.text('前往驗證')).right, lessThan(result.right));
     expect(divider(), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -997,6 +1089,144 @@ void main() {
       await tester.pump();
       expect(find.text('登入成功'), findsOneWidget);
       await expectFullLife(tester, progress, AppNotice.duration);
+    });
+
+    const long = '已加入書架：這是一段很長很長的書名，在手機寬度一定放不下，要往左拖才看得完全部的字';
+
+    testWidgets('拖動長訊息時不計時，放手後再完整顯示四秒', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      final notice = AppNotice.of(context).show(long);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 3));
+      final finger = await tester.startGesture(
+        tester.getCenter(find.text(long)),
+      );
+      for (var i = 0; i < 12; i++) {
+        await finger.moveBy(const Offset(-20, 0));
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(notice.visible, isTrue, reason: '拖了六秒');
+      await finger.up();
+      await tester.pump();
+      await expectFullLife(tester, notice, AppNotice.duration);
+    });
+
+    // 開提示框時 Flutter 取消按著的指頭，等於放手；提示暫藏，關掉才重給完整時間。
+    testWidgets('按住提示時開提示框：蓋住期間不計時，關掉後才重給完整時間', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      final notice = AppNotice.of(context).show(long);
+      await tester.pumpAndSettle();
+      await tester.startGesture(tester.getCenter(find.text(long)));
+      await tester.pump(const Duration(seconds: 5));
+      final dialog = await openDialog(tester);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 10));
+      expect(painted(), isEmpty, reason: '提示框開著');
+      Navigator.pop(dialog);
+      await tester.pump();
+      await expectFullLife(tester, notice, AppNotice.duration);
+    });
+
+    testWidgets('進行中提示按住時不因三十秒上限收起，放手後再留三十秒', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      final notice = AppNotice.of(context).progress('正在下載');
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 29));
+      final finger = await tester.startGesture(
+        tester.getCenter(find.text('正在下載')),
+      );
+      await tester.pump(const Duration(seconds: 40));
+      expect(notice.visible, isTrue, reason: '按了四十秒');
+      await finger.up();
+      await tester.pump();
+      await expectFullLife(tester, notice, const Duration(seconds: 30));
+    });
+
+    // 換頁時 Flutter 取消所有按著的指頭，等於放手：從換頁起重給一次完整時間，
+    // 之後真的放開也不再重開。
+    testWidgets('按住提示時推頁：換頁算放手，從換頁起再完整顯示四秒', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      final notice = AppNotice.of(context).show(long);
+      await tester.pumpAndSettle();
+      final finger = await tester.startGesture(
+        tester.getCenter(find.text(long)),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      expect(notice.visible, isTrue, reason: '按了五秒');
+      unawaited(
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (c) => const Scaffold(body: SizedBox.expand()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(notice.visible, isTrue, reason: '換頁完成');
+      await tester.pump(AppNotice.duration);
+      expect(notice.visible, isFalse, reason: '從換頁起四秒');
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
+    testWidgets('兩個視窗各自的提示：按住一邊，另一邊照常收起', (tester) async {
+      tester_ = tester;
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(800, 852);
+      addTearDown(tester.view.reset);
+      final sides = <BuildContext>[];
+      Widget side() => Expanded(
+        child: ScaffoldMessenger(
+          child: Scaffold(
+            body: Builder(
+              builder: (c) {
+                sides.add(c);
+                return const SizedBox.expand();
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.kraft, Brightness.light),
+          home: Row(children: [side(), side()]),
+        ),
+      );
+      final left = AppNotice.of(sides[0]).show('左邊');
+      final right = AppNotice.of(sides[1]).show('右邊');
+      await tester.pumpAndSettle();
+      final finger = await tester.startGesture(
+        tester.getCenter(find.text('左邊')),
+      );
+      await tester.pump(AppNotice.duration);
+      expect(left.visible, isTrue, reason: '按著的那一邊');
+      expect(right.visible, isFalse, reason: '沒按的那一邊');
+      await finger.up();
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('按住提示一陣子再往下推，照樣收起', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      final notice = AppNotice.of(context).show(long);
+      await tester.pumpAndSettle();
+      final finger = await tester.startGesture(
+        tester.getCenter(find.text(long)),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      expect(notice.visible, isTrue, reason: '按了五秒');
+      for (var i = 0; i < 7; i++) {
+        await finger.moveBy(const Offset(0, 20));
+        await tester.pump(step);
+      }
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
     });
 
     testWidgets('提示顯示中推頁、返回、開面板，仍在原本的四秒收起', (tester) async {
