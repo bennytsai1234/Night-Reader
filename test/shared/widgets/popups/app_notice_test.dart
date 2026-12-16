@@ -1091,6 +1091,78 @@ void main() {
       await expectFullLife(tester, progress, AppNotice.duration);
     });
 
+    const long = '已加入書架：這是一段很長很長的書名，在手機寬度一定放不下，要往左拖才看得完全部的字';
+
+    testWidgets('拖動長訊息時不計時，放手後再完整顯示四秒', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      final notice = AppNotice.of(context).show(long);
+      await tester.pumpAndSettle();
+      final finger = await tester.startGesture(
+        tester.getCenter(find.text(long)),
+      );
+      for (var i = 0; i < 12; i++) {
+        await finger.moveBy(const Offset(-20, 0));
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(notice.visible, isTrue, reason: '拖了六秒');
+      await finger.up();
+      await tester.pump();
+      await expectFullLife(tester, notice, AppNotice.duration);
+    });
+
+    testWidgets('按住提示時被提示框蓋住，放手後仍不計時，關掉提示框才重給完整時間', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      final notice = AppNotice.of(context).show(long);
+      await tester.pumpAndSettle();
+      final finger = await tester.startGesture(
+        tester.getCenter(find.text(long)),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      final dialog = await openDialog(tester);
+      await tester.pumpAndSettle();
+      await finger.up();
+      await tester.pump(const Duration(seconds: 10));
+      expect(painted(), isEmpty, reason: '提示框開著');
+      Navigator.pop(dialog);
+      await tester.pump();
+      await expectFullLife(tester, notice, AppNotice.duration);
+    });
+
+    testWidgets('進行中提示按住時不因三十秒上限收起，放手後再留三十秒', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      final notice = AppNotice.of(context).progress('正在下載');
+      await tester.pumpAndSettle();
+      final finger = await tester.startGesture(
+        tester.getCenter(find.text('正在下載')),
+      );
+      await tester.pump(const Duration(seconds: 40));
+      expect(notice.visible, isTrue, reason: '按了四十秒');
+      await finger.up();
+      await tester.pump();
+      await expectFullLife(tester, notice, const Duration(seconds: 30));
+    });
+
+    testWidgets('按住提示一陣子再往下推，照樣收起', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      AppNotice.of(context).show(long);
+      await tester.pumpAndSettle();
+      final finger = await tester.startGesture(
+        tester.getCenter(find.text(long)),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      for (var i = 0; i < 7; i++) {
+        await finger.moveBy(const Offset(0, 20));
+        await tester.pump(step);
+      }
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
     testWidgets('提示顯示中推頁、返回、開面板，仍在原本的四秒收起', (tester) async {
       tester_ = tester;
       await host(tester);

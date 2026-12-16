@@ -36,6 +36,8 @@ final class AppNotice {
   NoticeHandle? _current;
   // 提示顯示後才按下、沒拖動就放開的指頭，放開時收起按下那時的提示。
   final _taps = <int, ({NoticeHandle notice, Offset down, Duration at})>{};
+  // 按在提示上（拖訊息、按住不放）還沒放開的指頭與當時那一則；按著時不計時。
+  final _holds = <int, NoticeHandle>{};
   // 建好的提示有幾份；有才聽指頭，跟著提示元件掛上、拆掉。
   int _frameCount = 0;
   // 不同來源的復原都要能按到。等候中的一般訊息只留最新一則。
@@ -148,14 +150,16 @@ final class AppNotice {
     notice._controller = controller;
   }
 
-  /// 自己收起的倒數：是目前這一則、進場動畫跑完、至少畫出一份時才走。
-  /// 暫藏（被彈出層蓋住）時停下，再露出時重給完整時間。
+  /// 自己收起的倒數：是目前這一則、進場動畫跑完、至少畫出一份、沒有指頭
+  /// 按在上面時才走。暫藏（被彈出層蓋住）或被按住時停下，再露出、放開時重給
+  /// 完整時間。
   void _tick(NoticeHandle notice) {
     final run =
         _current == notice &&
         !notice._closing &&
         (notice._listened?.isCompleted ?? false) &&
-        notice._frames.any((frame) => frame.shown);
+        notice._frames.any((frame) => frame.shown) &&
+        !_holds.containsValue(notice);
     if (!run) {
       notice._stopClock();
     } else {
@@ -175,22 +179,24 @@ final class AppNotice {
   void _frameDetached() {
     if (--_frameCount == 0) {
       _taps.clear();
+      _holds.clear();
       GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
     }
   }
 
   /// 點提示以外的地方就收起。只看原始的指頭事件，那一下照常交給底下的頁面；
   /// 拖動（門檻照裝置）、捲動與長按不算。只算提示已經畫出來之後的按下：讓
-  /// 提示出現的那一下（含按下當刻就叫出的）不會收掉它。
+  /// 提示出現的那一下（含按下當刻就叫出的）不會收掉它。按在提示上的指頭
+  /// 放開前停止倒數。
   void _onPointer(PointerEvent event) {
     switch (event) {
       case PointerDownEvent():
         final notice = _current;
         // 提示框這類彈出層在前景、提示暫藏時，點它們不算點別處。
-        if (notice == null ||
-            !notice.visible ||
-            !notice._onScreen ||
-            _hitsNotice(event)) {
+        if (notice == null || !notice.visible || !notice._onScreen) return;
+        if (_hitsNotice(event)) {
+          _holds[event.pointer] = notice;
+          _tick(notice);
           return;
         }
         _taps[event.pointer] = (
@@ -202,6 +208,7 @@ final class AppNotice {
         final tap = _taps[event.pointer];
         if (tap != null && _moved(event, tap.down)) _taps.remove(event.pointer);
       case PointerUpEvent():
+        _release(event.pointer);
         final tap = _taps.remove(event.pointer);
         if (tap == null ||
             _moved(event, tap.down) ||
@@ -215,9 +222,14 @@ final class AppNotice {
           tap.notice.close();
         });
       case PointerCancelEvent():
+        _release(event.pointer);
         _taps.remove(event.pointer);
       default:
     }
+  }
+
+  void _release(int pointer) {
+    if (_holds.remove(pointer) case final notice?) _tick(notice);
   }
 
   static bool _moved(PointerEvent event, Offset down) {
