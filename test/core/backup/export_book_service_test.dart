@@ -435,32 +435,51 @@ void main() {
     },
   );
 
-  // 網站回的只有章名（整理完沒有正文）：算缺，一章都沒有時不建檔案。
+  // 整理完沒字的章（只有插圖、只有重複的章名）照樣寫章名、不算缺；整本
+  // 都是這樣時沒有正文，不建檔案。
   test(
-    'a chapter with no text left after presenting counts as missing',
+    'chapters with no text after presenting keep their title, not missing',
     () async {
       final book = Book(
         bookUrl: url,
         origin: origin,
-        name: '只有章名',
+        name: '只有圖',
         isInBookshelf: true,
       );
-      final chapter = BookChapter(
-        url: '$url/0',
-        title: '一',
-        bookUrl: url,
-        index: 0,
-      );
-      await ChapterDao(db).insertChapters([chapter]);
-      await cache(chapter, '一');
+      final chapters = [
+        BookChapter(url: '$url/0', title: '一', bookUrl: url, index: 0),
+        BookChapter(url: '$url/1', title: '二', bookUrl: url, index: 1),
+      ];
+      await ChapterDao(db).insertChapters(chapters);
+      await cache(chapters[0], '甲');
+      await cache(chapters[1], '<img src="https://i.example/1.png">');
+      Future<({String title, String text})> dropPictures(
+        BookChapter chapter,
+        String raw,
+      ) async =>
+          (title: chapter.title, text: raw.startsWith('<img') ? '' : raw);
 
       final result = await ExportBookService().exportToTxt(
         book,
-        present: (chapter, raw) async => (title: chapter.title, text: ''),
+        present: dropPictures,
       );
 
-      expect(result.created, isFalse);
-      expect(result.missingChapters, 1);
+      expect(result.exportedChapters, 1);
+      expect(result.missingChapters, 0);
+      expect(
+        await (await AppStoragePaths.shareExportFile('只有圖.txt')).readAsString(),
+        '只有圖\n作者：\n---\n\n一\n\n甲\n\n二\n\n\n',
+      );
+
+      await ChapterDao(db).deleteByBook(url);
+      await ChapterDao(db).insertChapters([chapters[1]]);
+      shared.clear();
+      final empty = await ExportBookService().exportToTxt(
+        book,
+        present: dropPictures,
+      );
+      expect(empty.created, isFalse);
+      expect(empty.missingChapters, 0);
       expect(shared, isEmpty);
     },
   );

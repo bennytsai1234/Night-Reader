@@ -20,14 +20,15 @@ import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
 
-/// 一次匯出寫了多少章、缺多少章。[exportedChapters] 是 0 時沒有建立檔案。
+/// 一次匯出寫出多少章正文、缺多少章。[exportedChapters] 是 0 時沒有建立
+/// 檔案。
 class BookExportResult {
   const BookExportResult({
     required this.exportedChapters,
     required this.missingChapters,
   });
 
-  /// 寫進檔案的章（含有卷首字的分卷）。
+  /// 寫出正文的章（含有卷首字的分卷）；只寫了章名的不算。
   final int exportedChapters;
 
   /// 該有正文、沒快取也補抓不到而略過的章；付費還沒買的不算。
@@ -211,16 +212,14 @@ class ExportBookService {
             content = await _storedText(key) ?? content;
           }
         }
-        // 本地書的空章照樣寫章名；網路書沒有字（抓不到、整理完是空的）的
-        // 算缺。
+        // 拿不到原文的網路章（沒快取也抓不到）算缺。有原文的照樣寫章名；
+        // 整理完沒字的（只有插圖、只有重複的章名）不算缺，也不算寫出正文。
         final text = content;
-        final chapter = text != null && (book.isLocal || _hasText(text))
-            ? await present(chapters[i], text)
-            : null;
-        if (chapter != null && (book.isLocal || _hasText(chapter.text))) {
+        if (text != null && (book.isLocal || _hasText(text))) {
+          final chapter = await present(chapters[i], text);
           await out.writeString('\n${chapter.title}\n\n');
           await out.writeString('${chapter.text}\n');
-          exported++;
+          if (book.isLocal || _hasText(chapter.text)) exported++;
         } else if (chapterHasContent(chapters[i])) {
           missing++;
         }
