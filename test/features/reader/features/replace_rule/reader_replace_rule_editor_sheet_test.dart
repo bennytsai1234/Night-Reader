@@ -376,7 +376,7 @@ void main() {
       expect(copied['pattern'], '廣告');
       expect(copied['scopeTitle'], isTrue);
       expect(copied['isRegex'], isTrue);
-      expect(find.text('已複製替換規則'), findsOneWidget);
+      expect(shownNotices('已複製替換規則'), 1);
     });
 
     testWidgets('貼上規則：欄位換成剪貼簿那一條，編號與順序留著這一條的', (tester) async {
@@ -424,10 +424,10 @@ void main() {
         onSave: (rule) async => saved = rule,
       );
       await tapRow(tester, '貼上規則');
-      expect(find.text('剪貼簿裡不是替換規則'), findsOneWidget);
+      expect(shownNotices('剪貼簿裡不是替換規則'), 1);
       // 提示浮在面板上面，點得到的是提示本身。
       final hit = tester.hitTestOnBinding(
-        tester.getCenter(find.text('剪貼簿裡不是替換規則')),
+        tester.getCenter(find.text('剪貼簿裡不是替換規則').hitTestable()),
       );
       expect(
         hit.path.any(
@@ -638,3 +638,15 @@ void main() {
     expect(find.text('新增規則'), findsNothing);
   });
 }
+
+// 面板上與頁面上各有一份提示，只算實際畫出來的那幾份。
+int shownNotices(String text) => find
+    .ancestor(
+      of: find.text(text),
+      matching: find.byWidgetPredicate(
+        (w) => w.runtimeType.toString() == '_NoticeFramePaint',
+      ),
+    )
+    .evaluate()
+    .where((e) => (e.renderObject! as dynamic).shown as bool)
+    .length;
