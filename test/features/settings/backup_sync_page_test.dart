@@ -1,9 +1,35 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
+import 'package:drift/native.dart';
+import 'package:file_picker/file_picker.dart';
+// ignore: implementation_imports
+import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/ai_find_dao.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/book_group_dao.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
+import 'package:night_reader/core/database/dao/bookmark_dao.dart';
+import 'package:night_reader/core/database/dao/cache_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/database/dao/cookie_dao.dart';
+import 'package:night_reader/core/database/dao/download_dao.dart';
+import 'package:night_reader/core/database/dao/highlight_dao.dart';
+import 'package:night_reader/core/database/dao/read_record_dao.dart';
+import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
+import 'package:night_reader/core/playback/audio_focus.dart';
+import 'package:night_reader/features/audiobook/audiobook_player.dart';
 
 import '../../support/sync_store_blobs.dart';
+import '../audiobook/audiobook_test_doubles.dart';
 
 import 'package:night_reader/core/sync/sync_base_storage.dart';
 import 'package:night_reader/core/sync/sync_kind.dart';
@@ -92,6 +118,48 @@ class _MemoryBases extends SyncBaseStorage {
   Future<void> clear() async => files.clear();
 }
 
+/// 系統選檔器：一律選 [path]。
+class _Picker extends FilePickerPlatform {
+  String path = '';
+
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+    bool cancelUploadOnWindowBlur = true,
+  }) async => FilePickerResult([
+    PlatformFile(path: path, name: path.split('/').last, size: 0),
+  ]);
+}
+
+/// 只記下還原後有沒有被叫去檢查播著的書。
+class _CheckedPlayer extends AudiobookPlayer {
+  _CheckedPlayer()
+    : super(
+        engine: FakeAudioEngine.new,
+        sourceService: FakeAudioSourceService(),
+        sync: FakeSync(),
+        playback: RecordingPlayback(),
+        audioFocus: AudioFocus(platform: FakeAudioFocusSession()),
+      );
+
+  final Completer<void> checked = Completer<void>();
+
+  @override
+  Future<void> followRestore() async {
+    if (!checked.isCompleted) checked.complete();
+  }
+}
+
 void main() {
   late _Store store;
   late _MemoryBases bases;
@@ -127,6 +195,130 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();
   }
+
+  group('從備份檔還原', () {
+    late AppDatabase db;
+    late Directory tempDir;
+    final picker = _Picker();
+    final previousPicker = FilePickerPlatform.instance;
+
+    setUpAll(() async {
+      final getIt = GetIt.instance;
+      await getIt.reset();
+      db = AppDatabase.forTesting(NativeDatabase.memory());
+      getIt
+        ..registerSingleton<AppDatabase>(db)
+        ..registerSingleton<BookDao>(BookDao(db))
+        ..registerSingleton<ChapterDao>(ChapterDao(db))
+        ..registerSingleton<BookSourceDao>(BookSourceDao(db))
+        ..registerSingleton<ReplaceRuleDao>(ReplaceRuleDao(db))
+        ..registerSingleton<BookGroupDao>(BookGroupDao(db))
+        ..registerSingleton<DownloadDao>(DownloadDao(db))
+        ..registerSingleton<ReadRecordDao>(ReadRecordDao(db))
+        ..registerSingleton<BookmarkDao>(BookmarkDao(db))
+        ..registerSingleton<HighlightDao>(HighlightDao(db))
+        ..registerSingleton<AiFindDao>(AiFindDao(db))
+        ..registerSingleton<ReaderChapterContentDao>(
+          ReaderChapterContentDao(db),
+        )
+        ..registerSingleton<CacheDao>(CacheDao(db))
+        ..registerSingleton<CookieDao>(CookieDao(db));
+      tempDir = Directory.systemTemp.createTempSync('backup_page_restore');
+      FilePickerPlatform.instance = picker;
+    });
+
+    tearDownAll(() async {
+      FilePickerPlatform.instance = previousPicker;
+      await db.close();
+      tempDir.deleteSync(recursive: true);
+      await GetIt.instance.reset();
+    });
+
+    tearDown(() => AudiobookPlayer.instance = null);
+
+    String zip(String name, Map<String, String> entries) {
+      final archive = Archive();
+      entries.forEach((fileName, content) {
+        final bytes = utf8.encode(content);
+        archive.addFile(ArchiveFile(fileName, bytes.length, bytes));
+      });
+      final file = File('${tempDir.path}/$name')
+        ..writeAsBytesSync(Uint8List.fromList(ZipEncoder().encode(archive)));
+      return file.path;
+    }
+
+    String sources(String name) => zip(name, {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'bookSources.json': jsonEncode([
+        {'bookSourceUrl': 'https://a.example', 'bookSourceName': '甲'},
+      ]),
+    });
+
+    /// 選 [path] 按「開始還原」，等還原跑完、結果提示出來。
+    Future<void> restore(
+      WidgetTester tester,
+      String path,
+      String notice,
+    ) async {
+      picker.path = path;
+      await pump(tester);
+      await tester.tap(find.text('從備份檔還原'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('開始還原'));
+      for (var i = 0; i < 200 && find.text(notice).evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      expect(find.text(notice), findsOneWidget);
+    }
+
+    // 播著的有聲書被還原換掉時要照還原的進度重開，之後的進度才存得進去；
+    // 播放器整個 App 共用，只有還原這裡叫得到它。
+    testWidgets('還原完成：叫播放器檢查播著的書', (tester) async {
+      final player = _CheckedPlayer();
+      addTearDown(player.dispose);
+      AudiobookPlayer.instance = player;
+
+      await restore(tester, sources('done.zip'), '還原完成，重新啟動 App 後生效');
+
+      expect(player.checked.isCompleted, isTrue);
+    });
+
+    testWidgets('部分檔案失敗：照樣叫播放器檢查', (tester) async {
+      final player = _CheckedPlayer();
+      addTearDown(player.dispose);
+      AudiobookPlayer.instance = player;
+      final path = zip('partial.zip', {
+        'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+        'bookSources.json': jsonEncode([
+          {'bookSourceUrl': 'https://b.example', 'bookSourceName': '乙'},
+        ]),
+        'replaceRules.json': '[{',
+      });
+
+      await restore(tester, path, '匯入replaceRules.json失敗：部分資料已還原，重新啟動 App 後生效');
+
+      expect(player.checked.isCompleted, isTrue);
+    });
+
+    testWidgets('還原途中出錯：照樣叫播放器檢查', (tester) async {
+      final player = _CheckedPlayer();
+      addTearDown(player.dispose);
+      AudiobookPlayer.instance = player;
+
+      await restore(tester, '${tempDir.path}/missing.zip', '還原失敗：讀寫檔案失敗');
+
+      expect(player.checked.isCompleted, isTrue);
+    });
+
+    testWidgets('沒聽過有聲書：還原不建立播放器', (tester) async {
+      await restore(tester, sources('idle.zip'), '還原完成，重新啟動 App 後生效');
+
+      expect(AudiobookPlayer.existing, isNull);
+    });
+  });
 
   testWidgets('a full sync covers the app until it is done; back does not '
       'close it', (tester) async {

@@ -9,6 +9,7 @@ import 'package:night_reader/core/backup/backup_service.dart';
 import 'package:night_reader/core/backup/restore_service.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
+import 'package:night_reader/features/audiobook/audiobook_player.dart';
 import 'package:night_reader/features/settings/full_sync_dialog.dart';
 import 'package:night_reader/features/settings/launch_screen_theme_sync.dart';
 import 'package:night_reader/features/settings/local_book_sync_dialog.dart';
@@ -246,6 +247,9 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
         AppNotice.of(context).show(failureMessage('還原', e));
       }
     } finally {
+      // 播著的有聲書被還原換掉了就照還原的進度重開，之後的進度才存得進去；
+      // 文字與漫畫閱讀器從設定回去時自己重開。部分失敗也可能已換掉。
+      unawaited(AudiobookPlayer.followRestoreIfOpen());
       if (mounted) setState(() => _running = null);
     }
   }
