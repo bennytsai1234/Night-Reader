@@ -952,6 +952,35 @@ void main() {
       });
     }
 
+    testWidgets('進行中提示被提示框蓋住時結果回來，關掉後顯示結果再留四秒', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      late BuildContext dialog;
+      final progress = AppNotice.of(context).progress('正在登入');
+      unawaited(
+        showDialog<void>(
+          context: context,
+          builder: (c) {
+            dialog = c;
+            return const AlertDialog(content: Text('對話框'));
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      progress.finish('登入成功');
+      await tester.pump(const Duration(seconds: 10));
+      expect(painted(), isEmpty, reason: '提示框開著');
+      Navigator.pop(dialog);
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(find.text('登入成功'), findsOneWidget);
+      await tester.pump(AppNotice.duration - const Duration(milliseconds: 500));
+      expect(painted(), hasLength(1));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
     testWidgets('提示顯示中推頁、返回、開面板，仍在原本的四秒收起', (tester) async {
       tester_ = tester;
       await host(tester);

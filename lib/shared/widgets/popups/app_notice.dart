@@ -104,7 +104,7 @@ final class AppNotice {
         clipBehavior: Clip.antiAlias,
         content: Builder(
           builder: (context) {
-            // 原生逾時會先退場，closed 要到動畫結束才通知。
+            // 收起時先退場，closed 要到動畫結束才通知；退場中就不算看得到。
             final animation = context
                 .findAncestorWidgetOfExactType<SnackBar>()
                 ?.animation;
