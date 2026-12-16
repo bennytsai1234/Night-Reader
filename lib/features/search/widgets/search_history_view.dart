@@ -26,7 +26,7 @@ class SearchHistoryView extends StatefulWidget {
   final TextEditingController controller;
   final Function(String) onSearch;
 
-  /// 清單最上方的狀態列（篩選狀態、失敗書源等），跟著清單捲動。
+  /// 清單最上方的狀態列（失敗書源），跟著清單捲動。
   final List<Widget> leading;
 
   const SearchHistoryView({

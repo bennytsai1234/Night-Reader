@@ -835,6 +835,8 @@ class GlassCapsule extends StatelessWidget {
               ],
               Flexible(
                 child: DragOverflowText(
+                  // 名稱放不下時膠囊收到最後一個完整的字，裁切邊不切在半個字上。
+                  wholeGlyphEdge: true,
                   child: UiText(
                     label,
                     translate: translate,

@@ -184,7 +184,8 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     });
   }
 
-  /// 這次搜尋的書源總數；重試失敗書源時不會被縮成重試的數量。
+  /// 這次搜尋的書源總數，失敗數到這麼多就是全部失敗；重試失敗書源時不會被
+  /// 縮成重試的數量。
   int get searchedSourceCount => _run.searchedSourceCount;
 
   /// 畫面上的結果：接回放到背景的那一次時，進場播完才放出來，換頁的那幾幀
@@ -812,7 +813,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     await _run.start(ticket);
   }
 
-  /// 「重試失敗」：普通的搜尋。接回的背景搜尋做完後重試，另開一份帶著它的
+  /// 「重試」：普通的搜尋。接回的背景搜尋做完後重試，另開一份帶著它的
   /// 結果與失敗，背景那件就此收掉（ADR 0070）。
   Future<void> retryFailedSources() async {
     final background = _background;
