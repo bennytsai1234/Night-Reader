@@ -1,7 +1,11 @@
+import 'dart:math' as math;
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_layers.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 
 /// 閱讀選單（上下選單、目錄、閱讀器內面板）的配色，取自目前風格。
@@ -171,7 +175,7 @@ class ReaderMenuStyle {
           textPrimary: foreground,
           textSecondary: mutedForeground,
           border: cards ? cardOutline : outline,
-          inversePrimary: base.colorScheme.inversePrimary,
+          contrast: StylePalette.ofTheme(base).contrast,
           glassStrength:
               base.extension<AppChrome>()?.glassStrength ??
               GlassStrength.unspecified,
@@ -179,4 +183,63 @@ class ReaderMenuStyle {
       ],
     );
   }
+}
+
+/// 閱讀器、漫畫閱讀器的底部提示配色，包在頁面的 [Scaffold] 外面。淺色浮在
+/// 紙上時比實際的紙暗一階（同閱讀選單和紙的差距乘對比），字色照閱讀選單：
+/// 一般風格和閱讀選單同色；牛皮、紙墨淺色的選單是不照紙推算的定色，提示改把
+/// 紙往字色暗一階，換正文風格也分得出來。目錄或上下選單在畫面上（[menus] 有一個是 true）時，比選單和
+/// 紙裡較暗的那一個再暗一階。深色照 App 的提示。
+class ReaderNoticeSurface extends StatelessWidget {
+  const ReaderNoticeSurface({
+    super.key,
+    required this.menus,
+    required this.child,
+  });
+
+  final List<ValueListenable<bool>> menus;
+  final Widget child;
+
+  static NoticeColors? colorsOf(ThemeData theme, {required bool overMenu}) {
+    final palette = StylePalette.ofTheme(theme);
+    if (palette.brightness == Brightness.dark) return null;
+    double l(Color color) => AppLayers.lightness(color);
+    final gap = AppLayers.readerMenuGap(Brightness.light) * palette.contrast;
+    final paper = l(palette.readerBackground);
+    final foreground = palette.fixedMenu?.text ?? palette.text;
+    if (overMenu) {
+      final menu = palette.readerMenu;
+      // 選單比紙亮（定色配上較暗的紙）時多暗一些，也和露出的紙分得開。
+      return (
+        background: AppLayers.step(
+          menu,
+          foreground,
+          gap + math.max(0, l(menu) - paper),
+        ),
+        foreground: foreground,
+        action: palette.primary,
+      );
+    }
+    return (
+      background: palette.fixedMenu == null
+          ? palette.readerMenu
+          // 定色不照紙推算，提示改照 App 提示對頁面的算法：紙往字色暗一階。
+          : AppLayers.step(palette.readerBackground, foreground, gap),
+      foreground: foreground,
+      action: palette.primary,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge(menus),
+    child: child,
+    builder: (context, child) => NoticeSurface(
+      colors: colorsOf(
+        Theme.of(context),
+        overMenu: menus.any((menu) => menu.value),
+      ),
+      child: child!,
+    ),
+  );
 }

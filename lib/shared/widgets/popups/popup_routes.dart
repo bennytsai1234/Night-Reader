@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 從外層主題算出一層自己的主題：底部面板墊高一階（[sheetThemeOf]）、
 /// 閱讀選單的配色。
@@ -129,6 +130,7 @@ class _AppSheetRoute<T> extends ModalBottomSheetRoute<T> {
     required this._barrier,
     required this.liveBarrier,
     required this.derive,
+    required this.noticeTheme,
   }) : super(
          // 往下拉由 [_SheetDragRelay] 接，路由自己的那一份關掉。
          enableDrag: false,
@@ -143,6 +145,9 @@ class _AppSheetRoute<T> extends ModalBottomSheetRoute<T> {
   /// 打開處那一層主題（[PopupOrigin.derive]）。
   final ThemeDerivation? derive;
 
+  /// 面板那一層的主題，底部提示照它浮在面板上（[NoticeLayer]）。
+  final ThemeDerivation? noticeTheme;
+
   /// 遮罩照主題取色（[AppChrome.barrier]）；呼叫端自己指定顏色時是 false，
   /// 一直用那個顏色。
   final bool liveBarrier;
@@ -151,6 +156,20 @@ class _AppSheetRoute<T> extends ModalBottomSheetRoute<T> {
 
   @override
   Color get barrierColor => _barrier;
+
+  // 提示原本畫在頁面的 Scaffold 上，被面板蓋住；面板上再蓋一層提示。
+  @override
+  Widget buildPage(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+  ) => Stack(
+    fit: StackFit.expand,
+    children: [
+      super.buildPage(context, animation, secondaryAnimation),
+      capturedThemes!.wrap(NoticeLayer(surfaceTheme: noticeTheme)),
+    ],
+  );
 
   @override
   Widget buildModalBarrier() {
@@ -185,6 +204,7 @@ Future<T?> pushAppSheet<T>({
   ShapeBorder? shape,
   Clip? clipBehavior,
   BoxConstraints? constraints,
+  ThemeDerivation? noticeTheme,
 }) {
   final context = origin.context;
   final navigator = Navigator.of(context, rootNavigator: useRootNavigator);
@@ -221,6 +241,7 @@ Future<T?> pushAppSheet<T>({
       barrier: barrierColor ?? AppChrome.of(context).barrier,
       liveBarrier: barrierColor == null,
       derive: origin.derive,
+      noticeTheme: noticeTheme ?? origin.derive,
     ),
   );
 }

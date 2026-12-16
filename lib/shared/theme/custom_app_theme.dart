@@ -28,13 +28,6 @@ ThemeData buildAppTheme(
     );
   }
   colors = colors.withContrast(contrast.factor);
-  // 淺色模式的提示訊息是深底，動作字取深色配色的主色才看得清楚。
-  final inversePrimary = style
-      .paletteFor(
-        brightness == Brightness.light ? Brightness.dark : Brightness.light,
-        accent,
-      )
-      .primary;
   final primaryContainer = Color.alphaBlend(
     colors.primary.withValues(
       alpha: brightness == Brightness.light ? 0.14 : 0.24,
@@ -65,7 +58,6 @@ ThemeData buildAppTheme(
         onSurfaceVariant: colors.textMuted,
         outline: colors.border,
         outlineVariant: colors.border.withValues(alpha: 0.72),
-        inversePrimary: inversePrimary,
         // 危險色用設計的赭石（同 context.danger），不用 Material 預設紅。
         error: brightness == Brightness.light
             ? AppPalette.rust
@@ -100,8 +92,8 @@ ThemeData buildAppTheme(
     textPrimary: colors.text,
     textSecondary: colors.textMuted,
     border: colors.border,
-    inversePrimary: inversePrimary,
     selectedPill: colors.selectedPill,
+    contrast: colors.contrast,
     glassStrength: glassStrength,
   );
 
@@ -128,11 +120,9 @@ ThemeData buildAppTheme(
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       elevation: 0,
-      backgroundColor: chrome.toastBackground,
-      actionTextColor: chrome.toastAction,
-      closeIconColor: chrome.toastForeground,
+      // 底色、字色與按鈕色照提示浮在哪一層上，由 `AppNotice` 畫。
       contentTextStyle: AppTextStyles.uiMd
-          .copyWith(color: chrome.toastForeground, fontWeight: FontWeight.w400)
+          .copyWith(fontWeight: FontWeight.w400)
           .merge(fonts.bodyMedium),
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.all(Radius.circular(12)),
@@ -279,7 +269,7 @@ ThemeData sheetThemeOf(ThemeData base) {
         textPrimary: colors.text,
         textSecondary: colors.textMuted,
         border: colors.border,
-        inversePrimary: scheme.inversePrimary,
+        contrast: palette.contrast,
         glassStrength: chrome.glassStrength,
       ),
     ],

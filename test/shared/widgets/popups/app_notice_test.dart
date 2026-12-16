@@ -1,10 +1,17 @@
+import 'dart:async';
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_layers.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+
+late WidgetTester tester_;
 
 void main() {
   late BuildContext context;
@@ -213,6 +220,13 @@ void main() {
     expect(bar, findsNothing);
   });
 
+  Color frameColor(WidgetTester tester) =>
+      (tester.widget(
+            find.byWidgetPredicate(
+              (w) => w.runtimeType.toString() == '_NoticeFramePaint',
+            ),
+          ) as dynamic).color
+          as Color;
   Finder surface() =>
       find.descendant(of: bar, matching: find.byType(Material)).first;
   Finder divider() => find.descendant(
@@ -244,7 +258,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getRect(surface()), original);
       final material = tester.widget<Material>(surface());
-      expect(material.color, chrome.toastBackground);
+      expect(frameColor(tester), chrome.toastBackground);
       expect(material.elevation, 0);
       expect(
         (material.shape! as RoundedRectangleBorder).borderRadius,
@@ -327,5 +341,745 @@ void main() {
     await tester.pumpAndSettle();
     expect(tapped, isTrue);
     expect(bar, findsNothing);
+  });
+
+  group('淺色提示比頁面暗一階，深色照舊', () {
+    for (final style in AppStyle.values) {
+      for (final contrast in AppContrast.values) {
+        test('${style.name} ${contrast.name}', () {
+          final light = buildAppTheme(
+            style,
+            Brightness.light,
+            contrast: contrast,
+          );
+          final chrome = light.extension<AppChrome>()!;
+          final palette = light.extension<StylePalette>()!;
+          expect(
+            AppLayers.lightness(palette.background) -
+                AppLayers.lightness(chrome.toastBackground),
+            closeTo(AppLayers.cardGapLight * contrast.factor, 0.6),
+          );
+          expect(chrome.toastForeground, palette.text);
+          expect(chrome.toastAction, palette.primary);
+          for (final pureBlack in [false, true]) {
+            final dark = buildAppTheme(
+              style,
+              Brightness.dark,
+              contrast: contrast,
+              pureBlack: pureBlack,
+            );
+            final darkChrome = dark.extension<AppChrome>()!;
+            final darkPalette = dark.extension<StylePalette>()!;
+            expect(
+              darkChrome.toastBackground,
+              Color.alphaBlend(
+                darkPalette.text.withValues(alpha: 0.1),
+                darkPalette.surface,
+              ),
+            );
+            expect(darkChrome.toastForeground, darkPalette.text);
+            expect(
+              darkChrome.toastAction,
+              Color.lerp(darkPalette.primary, darkPalette.text, 0.3),
+            );
+          }
+        });
+      }
+    }
+  });
+
+  group('點提示以外的地方', () {
+    late List<String> log;
+    late UndoNotice undo;
+
+    Future<void> page(WidgetTester tester) async {
+      log = [];
+      undo = UndoNotice();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (c) {
+                context = c;
+                return ListView(
+                  children: [
+                    TextButton(
+                      onPressed: () => log.add('其他按鈕'),
+                      child: const Text('其他按鈕'),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        log.add('刪除');
+                        undo.show(
+                          c,
+                          message: (count) => '已刪除 $count 本書',
+                          undo: () => log.add('復原'),
+                        );
+                      },
+                      child: const Text('刪除'),
+                    ),
+                    TextButton(
+                      onPressed: () async {
+                        // 存好才出提示（滑開列按刪除）。
+                        await Future<void>.delayed(
+                          const Duration(milliseconds: 300),
+                        );
+                        log.add('刪除');
+                        if (!c.mounted) return;
+                        undo.show(
+                          c,
+                          message: (count) => '已刪除 $count 本書',
+                          undo: () => log.add('復原'),
+                        );
+                      },
+                      child: const Text('存好才刪'),
+                    ),
+                    Listener(
+                      onPointerDown: (_) {
+                        log.add('按下就提示');
+                        AppNotice.of(c).show('按下就出現');
+                      },
+                      child: const SizedBox(height: 60, child: Text('按下就提示')),
+                    ),
+                    for (var i = 0; i < 40; i++)
+                      SizedBox(height: 60, child: Text('第 $i 列')),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      notices = AppNotice.of(context);
+    }
+
+    testWidgets('點了就收起，那一下照樣交給底下的按鈕', (tester) async {
+      await page(tester);
+      notices.show('已複製');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('其他按鈕'));
+      await tester.pumpAndSettle();
+      expect(log, ['其他按鈕']);
+      expect(bar, findsNothing);
+    });
+
+    testWidgets('讓提示出現的那一下不會收掉它，點提示本身也不收', (tester) async {
+      await page(tester);
+      await tester.tap(find.text('刪除'));
+      await tester.pumpAndSettle();
+      expect(find.text('已刪除 1 本書'), findsOneWidget);
+      await tester.tap(find.text('已刪除 1 本書'));
+      await tester.pumpAndSettle();
+      expect(find.text('已刪除 1 本書'), findsOneWidget);
+    });
+
+    testWidgets('捲動與拖動不收', (tester) async {
+      await page(tester);
+      notices.show('已複製');
+      await tester.pumpAndSettle();
+      await tester.drag(find.text('第 3 列'), const Offset(0, -200));
+      await tester.pumpAndSettle();
+      expect(find.text('已複製'), findsOneWidget);
+    });
+
+    testWidgets('連點兩次刪除合併成一則復原，按一次全部收回', (tester) async {
+      await page(tester);
+      await tester.tap(find.text('刪除'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('刪除'));
+      await tester.pumpAndSettle();
+      expect(find.text('已刪除 2 本書'), findsOneWidget);
+      await tester.tap(find.text('復原'));
+      await tester.pumpAndSettle();
+      expect(log, ['刪除', '刪除', '復原', '復原']);
+      expect(bar, findsNothing);
+    });
+
+    testWidgets('存好才出提示的刪除連做兩次，也合併成一則', (tester) async {
+      await page(tester);
+      await tester.tap(find.text('存好才刪'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      expect(find.text('已刪除 1 本書'), findsOneWidget);
+      await tester.tap(find.text('存好才刪'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      expect(find.text('已刪除 2 本書'), findsOneWidget);
+      await tester.tap(find.text('復原'));
+      await tester.pumpAndSettle();
+      expect(log, ['刪除', '刪除', '復原', '復原']);
+    });
+
+    testWidgets('存好之前捲動或插進別則提示，仍合併成一則', (tester) async {
+      await page(tester);
+      await tester.tap(find.text('存好才刪'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      await tester.tap(find.text('存好才刪'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.drag(find.text('第 3 列'), const Offset(0, -40));
+      notices.show('別的事');
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      expect(find.text('已刪除 2 本書'), findsOneWidget);
+      await tester.tap(find.text('復原'));
+      await tester.pumpAndSettle();
+      expect(log, ['刪除', '刪除', '復原', '復原']);
+    });
+
+    testWidgets('照裝置的拖動門檻：短距離捲動不收', (tester) async {
+      await page(tester);
+      tester.view.gestureSettings = ui.GestureSettings(
+        physicalTouchSlop: 8 * tester.view.devicePixelRatio,
+      );
+      addTearDown(tester.view.resetGestureSettings);
+      notices.show('已複製');
+      await tester.pumpAndSettle();
+      await tester.drag(find.text('第 3 列'), const Offset(0, -16));
+      await tester.pumpAndSettle();
+      expect(find.text('已複製'), findsOneWidget);
+    });
+
+    testWidgets('按下當刻叫出的提示，同一次放開不收', (tester) async {
+      await page(tester);
+      await tester.tap(find.text('按下就提示'));
+      await tester.pumpAndSettle();
+      expect(find.text('按下就出現'), findsOneWidget);
+    });
+
+    testWidgets('點別處收起，過了原本會留著的時間才再刪，另起一則', (tester) async {
+      await page(tester);
+      await tester.tap(find.text('刪除'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('其他按鈕'));
+      await tester.pumpAndSettle();
+      expect(bar, findsNothing);
+      await tester.pump(AppNotice.duration);
+      await tester.tap(find.text('刪除'));
+      await tester.pumpAndSettle();
+      expect(find.text('已刪除 1 本書'), findsOneWidget);
+      await tester.tap(find.text('復原'));
+      await tester.pumpAndSettle();
+      expect(log, ['刪除', '其他按鈕', '刪除', '復原']);
+    });
+  });
+
+  // 畫面上實際畫出來的那幾份提示。
+  List<Element> painted() => find
+      .byWidgetPredicate((w) => w.runtimeType.toString() == '_NoticeFramePaint')
+      .evaluate()
+      .where((e) {
+        final render = e.renderObject!;
+        try {
+          return (render as dynamic).shown as bool;
+        } on NoSuchMethodError {
+          return true;
+        }
+      })
+      .toList();
+
+  Rect rectOf(Element e) {
+    final box = e.renderObject! as RenderBox;
+    return MatrixUtils.transformRect(
+      box.getTransformTo(null),
+      Offset.zero & box.size,
+    );
+  }
+
+  group('面板開著時提示浮在面板上面', () {
+    late BuildContext sheet;
+    late bool closed;
+
+    Future<void> openSheet(WidgetTester tester, {bool field = false}) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.reset);
+      await open(
+        tester,
+        theme: buildAppTheme(AppStyle.kraft, Brightness.light),
+      );
+      closed = false;
+      unawaited(
+        AppBottomSheet.showCustom<void>(
+          context: context,
+          isScrollControlled: true,
+          builder: (c) {
+            sheet = c;
+            return SizedBox(
+              height: 400,
+              child: field ? const TextField(autofocus: true) : null,
+            );
+          },
+        ).then((_) => closed = true),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Finder frames() => find.byWidgetPredicate(
+      (w) => w.runtimeType.toString() == '_NoticeFramePaint',
+    );
+
+    testWidgets('看得到、按鈕點得到，只露出一份', (tester) async {
+      await openSheet(tester);
+      var acted = false;
+      AppNotice.of(
+        sheet,
+      ).show('套用替換規則失敗', action: (label: '重試', onPressed: () => acted = true));
+      await tester.pumpAndSettle();
+      expect(frames(), findsNWidgets(2));
+      expect(painted(), hasLength(1));
+      final hit = tester.hitTestOnBinding(
+        tester.getCenter(find.text('重試').last),
+      );
+      expect(
+        hit.path.any(
+          (e) => e.target.runtimeType.toString() == '_RenderNoticeFrame',
+        ),
+        isTrue,
+      );
+      await tester.tap(find.text('重試').last);
+      await tester.pumpAndSettle();
+      expect(acted, isTrue);
+      expect(closed, isFalse);
+    });
+
+    testWidgets('提示已顯示時打開面板：換到面板上面', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.reset);
+      await open(
+        tester,
+        theme: buildAppTheme(AppStyle.kraft, Brightness.light),
+      );
+      AppNotice.of(context).show('已複製');
+      await tester.pumpAndSettle();
+      unawaited(
+        AppBottomSheet.showCustom<void>(
+          context: context,
+          isScrollControlled: true,
+          builder: (c) => const SizedBox(height: 400),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(frames(), findsNWidgets(2));
+      expect(painted(), hasLength(1));
+      final hit = tester.hitTestOnBinding(rectOf(painted().single).center);
+      expect(
+        hit.path.any(
+          (e) => e.target.runtimeType.toString() == '_RenderNoticeFrame',
+        ),
+        isTrue,
+      );
+    });
+
+    testWidgets('面板收起途中露出的是面板上那一份', (tester) async {
+      await openSheet(tester);
+      AppNotice.of(sheet).show('已複製');
+      await tester.pumpAndSettle();
+      Navigator.pop(sheet);
+      for (final ms in [60, 60]) {
+        await tester.pump(Duration(milliseconds: ms));
+        // 面板上那一份疊在頁面那一份上面，不被滑走的面板蓋住。
+        expect(
+          painted().where(
+            (e) => find
+                .ancestor(
+                  of: find.byElementPredicate((x) => x == e),
+                  matching: find.byType(NoticeLayer),
+                )
+                .evaluate()
+                .isNotEmpty,
+          ),
+          hasLength(1),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(painted(), hasLength(1));
+    });
+
+    testWidgets('面板上再推進整頁：提示畫在那一頁上', (tester) async {
+      await openSheet(tester);
+      late BuildContext pageContext;
+      unawaited(
+        Navigator.of(sheet).push(
+          MaterialPageRoute<void>(
+            builder: (c) {
+              pageContext = c;
+              return const Scaffold(body: SizedBox.expand());
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      AppNotice.of(pageContext).show('已複製');
+      await tester.pumpAndSettle();
+      expect(painted(), hasLength(1));
+      final hit = tester.hitTestOnBinding(rectOf(painted().single).center);
+      expect(
+        hit.path.any(
+          (e) => e.target.runtimeType.toString() == '_RenderNoticeFrame',
+        ),
+        isTrue,
+      );
+    });
+
+    testWidgets('離開頁面途中提示跟著那一頁', (tester) async {
+      await open(tester);
+      late BuildContext pageContext;
+      unawaited(
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (c) {
+              pageContext = c;
+              return const Scaffold(body: SizedBox.expand());
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      AppNotice.of(pageContext).show('已複製');
+      await tester.pumpAndSettle();
+      Navigator.pop(pageContext);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      // 換頁時 Flutter 讓提示飛到下一頁，途中一直看得到一份。
+      expect(painted(), hasLength(1));
+      expect(find.text('已複製'), findsOneWidget);
+    });
+
+    testWidgets('點遮罩照樣收起面板，提示也收起', (tester) async {
+      await openSheet(tester);
+      AppNotice.of(sheet).show('已複製');
+      await tester.pumpAndSettle();
+      await tester.tapAt(const Offset(200, 100));
+      await tester.pumpAndSettle();
+      expect(closed, isTrue);
+      expect(bar, findsNothing);
+    });
+
+    testWidgets('面板關掉後提示留在頁面上', (tester) async {
+      await openSheet(tester);
+      AppNotice.of(sheet).show('已複製');
+      await tester.pumpAndSettle();
+      Navigator.pop(sheet);
+      await tester.pumpAndSettle();
+      expect(closed, isTrue);
+      expect(frames(), findsOneWidget);
+      expect(painted(), hasLength(1));
+      expect(find.text('已複製'), findsOneWidget);
+      await tester.pump(AppNotice.duration);
+      await tester.pumpAndSettle();
+      expect(bar, findsNothing);
+    });
+
+    testWidgets('鍵盤打開時離鍵盤上緣 10，面板照舊讓出鍵盤', (tester) async {
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await openSheet(tester, field: true);
+      final sheetBottom = tester.getRect(find.byType(TextField)).bottom;
+      AppNotice.of(sheet).show('已複製');
+      await tester.pumpAndSettle();
+      expect(tester.getRect(find.byType(TextField)).bottom, sheetBottom);
+      expect(rectOf(painted().single).bottom, 852 - 300 - 10);
+    });
+  });
+
+  group('提示已顯示時切換畫面', () {
+    late BuildContext sheet;
+    late int acted;
+    const step = Duration(milliseconds: 16);
+
+    Future<void> host(WidgetTester tester, {bool bottomBar = false}) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.reset);
+      acted = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.kraft, Brightness.light),
+          home: Scaffold(
+            body: Builder(
+              builder: (c) {
+                context = c;
+                return const SizedBox.expand();
+              },
+            ),
+            bottomNavigationBar: bottomBar
+                ? const SizedBox(
+                    height: 80,
+                    child: ColoredBox(color: Colors.grey),
+                  )
+                : null,
+          ),
+        ),
+      );
+    }
+
+    void openSheet() => unawaited(
+      AppBottomSheet.showCustom<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (c) {
+          sheet = c;
+          return const SizedBox(height: 400);
+        },
+      ),
+    );
+
+    void notify(BuildContext from) =>
+        AppNotice.of(from)
+            .show('套用替換規則失敗', action: (label: '重試', onPressed: () => acted++));
+
+    // 看起來只有一份：畫出來的每一份都疊在同一個位置。
+    void expectOne(Rect at, String when) {
+      final copies = painted();
+      expect(copies, isNotEmpty, reason: '$when：沒有提示');
+      for (final copy in copies) {
+        final rect = rectOf(copy);
+        expect(
+          (rect.topLeft - at.topLeft).distance < 0.5 &&
+              (rect.size - at.size as Offset).distance < 0.5,
+          isTrue,
+          reason: '$when：$rect 不在 $at',
+        );
+      }
+    }
+
+    Offset button() {
+      final copy = painted().first;
+      return tester_.getCenter(
+        find.descendant(
+          of: find.byElementPredicate((e) => e == copy),
+          matching: find.text('重試'),
+        ),
+      );
+    }
+
+    for (final tapAt in [null, 4]) {
+      testWidgets(
+        '關面板：收起途中一直只有一份在原處${tapAt == null ? "，交回頁面不空一幀" : "，按鈕點得到"}',
+        (tester) async {
+          tester_ = tester;
+          await host(tester);
+          openSheet();
+          await tester.pumpAndSettle();
+          notify(sheet);
+          await tester.pumpAndSettle();
+          final at = rectOf(painted().single);
+          final target = button();
+          Navigator.pop(sheet);
+          for (var i = 0; i < 24; i++) {
+            await tester.pump(step);
+            if (i == tapAt) {
+              await tester.tapAt(target);
+              await tester.pump();
+              expect(acted, 1, reason: '第 $i 幀按下按鈕');
+              return;
+            }
+            expectOne(at, '第 $i 幀');
+          }
+          expect(find.byType(NoticeLayer), findsNothing);
+        },
+      );
+    }
+
+    for (final onSheet in [true, false]) {
+      testWidgets('${onSheet ? "面板上" : "頁面上"}開提示框：提示暫藏，點遮罩只關提示框，回來後按鈕可用', (
+        tester,
+      ) async {
+        tester_ = tester;
+        await host(tester);
+        if (onSheet) {
+          openSheet();
+          await tester.pumpAndSettle();
+        }
+        final from = onSheet ? sheet : context;
+        notify(from);
+        await tester.pumpAndSettle();
+        final at = rectOf(painted().single);
+        final target = button();
+        unawaited(
+          showDialog<void>(
+            context: from,
+            builder: (_) => const AlertDialog(content: Text('對話框')),
+          ),
+        );
+        for (var i = 0; i < 12; i++) {
+          await tester.pump(step);
+          expect(painted(), isEmpty, reason: '提示框打開第 $i 幀');
+        }
+        await tester.tapAt(target);
+        await tester.pumpAndSettle();
+        expect(find.text('對話框'), findsNothing);
+        expect(acted, 0);
+        expectOne(at, '提示框關掉後');
+        await tester.tapAt(button());
+        await tester.pump();
+        expect(acted, 1);
+      });
+    }
+
+    testWidgets('從面板推入整頁：推頁一開始就由新頁接手顯示與點擊', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      openSheet();
+      await tester.pumpAndSettle();
+      notify(sheet);
+      await tester.pumpAndSettle();
+      late BuildContext page;
+      unawaited(
+        Navigator.of(sheet).push(
+          MaterialPageRoute<void>(
+            builder: (c) {
+              page = c;
+              return const Scaffold(body: SizedBox.expand());
+            },
+          ),
+        ),
+      );
+      var tapped = false;
+      for (var i = 0; i < 40 && !tapped; i++) {
+        await tester.pump(step);
+        final copies = painted();
+        expect(copies, hasLength(1), reason: '推頁第 $i 幀');
+        expect(
+          ModalRoute.of(copies.single),
+          ModalRoute.of(page),
+          reason: '推頁第 $i 幀畫在新頁上',
+        );
+        // 新頁滑進畫面、按鈕露出來的那一幀就按，換頁還沒播完。
+        final target = button();
+        if (target.dx > 360) continue;
+        expect(
+          (ModalRoute.of(page)! as PageRoute).animation!.isCompleted,
+          isFalse,
+        );
+        await tester.tapAt(target);
+        await tester.pump();
+        expect(acted, 1, reason: '推頁第 $i 幀按下按鈕');
+        tapped = true;
+      }
+      expect(tapped, isTrue);
+    });
+
+    for (final back in [false, true]) {
+      testWidgets('頁面推入整頁${back ? "再返回" : ""}：換頁每一幀都看得到提示', (tester) async {
+        tester_ = tester;
+        await host(tester);
+        notify(context);
+        await tester.pumpAndSettle();
+        late BuildContext page;
+        unawaited(
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (c) {
+                page = c;
+                return const Scaffold(body: SizedBox.expand());
+              },
+            ),
+          ),
+        );
+        if (back) {
+          await tester.pumpAndSettle();
+          Navigator.pop(page);
+        }
+        for (var i = 0; i < 40; i++) {
+          await tester.pump(step);
+          expect(painted(), isNotEmpty, reason: '換頁第 $i 幀');
+        }
+      });
+    }
+
+    testWidgets('整頁換整頁途中點飛行中的提示，不算點別處', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      notify(context);
+      await tester.pumpAndSettle();
+      unawaited(
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: SizedBox.expand()),
+          ),
+        ),
+      );
+      await tester.pump(step);
+      await tester.pump(step);
+      await tester.tapAt(
+        rectOf(painted().single).centerLeft + const Offset(40, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(painted(), hasLength(1));
+      expect(find.text('套用替換規則失敗'), findsWidgets);
+    });
+
+    testWidgets('面板收起途中開提示框：收起中的那一份也藏起來', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      openSheet();
+      await tester.pumpAndSettle();
+      notify(sheet);
+      await tester.pumpAndSettle();
+      Navigator.pop(sheet);
+      await tester.pump(step);
+      await tester.pump(step);
+      unawaited(
+        showDialog<void>(
+          context: context,
+          builder: (_) => const AlertDialog(content: Text('對話框')),
+        ),
+      );
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(step);
+        expect(painted(), isEmpty, reason: '提示框打開第 $i 幀');
+      }
+    });
+
+    testWidgets('整頁返回還開著的面板：每一幀只畫一份', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      openSheet();
+      await tester.pumpAndSettle();
+      notify(sheet);
+      await tester.pumpAndSettle();
+      final at = rectOf(painted().single);
+      late BuildContext page;
+      unawaited(
+        Navigator.of(sheet).push(
+          MaterialPageRoute<void>(
+            builder: (c) {
+              page = c;
+              return const Scaffold(body: SizedBox.expand());
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Navigator.pop(page);
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(step);
+        expect(painted(), hasLength(1), reason: '返回第 $i 幀');
+      }
+      await tester.pumpAndSettle();
+      expectOne(at, '回到面板');
+      await tester.tapAt(button());
+      await tester.pump();
+      expect(acted, 1);
+    });
+
+    testWidgets('有底列的頁面打開面板：第一幀就只有一份在原處', (tester) async {
+      tester_ = tester;
+      await host(tester, bottomBar: true);
+      notify(context);
+      await tester.pumpAndSettle();
+      final at = rectOf(painted().single);
+      expect(at.bottom, lessThan(852 - 80));
+      openSheet();
+      await tester.pump();
+      expectOne(at, '打開面板第一幀');
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(step);
+        expectOne(at, '打開面板第 $i 幀');
+      }
+      await tester.pumpAndSettle();
+      expectOne(at, '面板開好');
+      await tester.tapAt(button());
+      await tester.pump();
+      expect(acted, 1);
+    });
   });
 }

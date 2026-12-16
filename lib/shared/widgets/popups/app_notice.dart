@@ -1,9 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
@@ -30,6 +33,10 @@ final class AppNotice {
 
   final ScaffoldMessengerState _host;
   NoticeHandle? _current;
+  // 提示顯示後才按下、沒拖動就放開的指頭，放開時收起按下那時的提示。
+  final _taps = <int, ({NoticeHandle notice, Offset down, Duration at})>{};
+  // 建好的提示有幾份；有才聽指頭，跟著提示元件掛上、拆掉。
+  int _frameCount = 0;
   // 不同來源的復原都要能按到。等候中的一般訊息只留最新一則。
   final _undos = <NoticeHandle>[];
   NoticeHandle? _waiting;
@@ -87,15 +94,21 @@ final class AppNotice {
     final controller = _host.showSnackBar(
       SnackBar(
         padding: EdgeInsets.zero,
+        // 底色由 [_NoticeFrame] 照提示浮在哪一層上畫，圓角照長條的外形裁。
+        backgroundColor: Colors.transparent,
+        clipBehavior: Clip.antiAlias,
         content: Builder(
           builder: (context) {
             // 原生逾時會先退場，closed 要到動畫結束才通知。
             notice._animation = context
                 .findAncestorWidgetOfExactType<SnackBar>()
                 ?.animation;
-            return progress
-                ? _ProgressText(notice)
-                : _NoticeContent(notice, notice.message, notice.action);
+            return _NoticeFrame(
+              notice: notice,
+              child: progress
+                  ? _ProgressText(notice)
+                  : _NoticeContent(notice, notice.message, notice.action),
+            );
           },
         ),
         persist: false,
@@ -129,16 +142,89 @@ final class AppNotice {
     notice._controller = controller;
   }
 
-  static SnackBarAction _button(NoticeHandle notice, NoticeAction action) =>
-      SnackBarAction(
-        label: action.label,
-        // Flutter 在按鈕回呼之後才收起舊提示。先讓它收，避免誤收回呼開的新提示。
-        onPressed: () {
-          if (!notice.visible) return;
-          notice._closing = true;
-          scheduleMicrotask(action.onPressed);
-        },
-      );
+  void _frameAttached() {
+    if (_frameCount++ == 0) {
+      GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+    }
+  }
+
+  void _frameDetached() {
+    if (--_frameCount == 0) {
+      _taps.clear();
+      GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
+    }
+  }
+
+  /// 點提示以外的地方就收起。只看原始的指頭事件，那一下照常交給底下的頁面；
+  /// 拖動（門檻照裝置）、捲動與長按不算。只算提示已經畫出來之後的按下：讓
+  /// 提示出現的那一下（含按下當刻就叫出的）不會收掉它。
+  void _onPointer(PointerEvent event) {
+    switch (event) {
+      case PointerDownEvent():
+        final notice = _current;
+        // 提示框這類彈出層在前景、提示暫藏時，點它們不算點別處。
+        if (notice == null ||
+            !notice.visible ||
+            !notice._onScreen ||
+            _hitsNotice(event)) {
+          return;
+        }
+        _taps[event.pointer] = (
+          notice: notice,
+          down: event.position,
+          at: event.timeStamp,
+        );
+      case PointerMoveEvent():
+        final tap = _taps[event.pointer];
+        if (tap != null && _moved(event, tap.down)) _taps.remove(event.pointer);
+      case PointerUpEvent():
+        final tap = _taps.remove(event.pointer);
+        if (tap == null ||
+            _moved(event, tap.down) ||
+            event.timeStamp - tap.at >= kLongPressTimeout) {
+          return;
+        }
+        // 等那一下的點擊回呼跑完再收：連續刪除時新的「復原」先接上同一則，
+        // 收掉的是按下時那一則（被換掉、等著補回的也不再補回）。
+        scheduleMicrotask(() {
+          if (_current == tap.notice) tap.notice.undo?._tappedAway(tap.notice);
+          tap.notice.close();
+        });
+      case PointerCancelEvent():
+        _taps.remove(event.pointer);
+      default:
+    }
+  }
+
+  static bool _moved(PointerEvent event, Offset down) {
+    final view = WidgetsBinding.instance.platformDispatcher.view(
+      id: event.viewId,
+    );
+    final settings = view == null ? null : DeviceGestureSettings.fromView(view);
+    return (event.position - down).distance >
+        computeHitSlop(event.kind, settings);
+  }
+
+  static bool _hitsNotice(PointerEvent event) {
+    final result = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(result, event.position, event.viewId);
+    return result.path.any((entry) => entry.target is _RenderNoticeFrame);
+  }
+
+  static SnackBarAction _button(
+    NoticeHandle notice,
+    NoticeAction action,
+    Color color,
+  ) => SnackBarAction(
+    label: action.label,
+    textColor: color,
+    // Flutter 在按鈕回呼之後才收起舊提示。先讓它收，避免誤收回呼開的新提示。
+    onPressed: () {
+      if (!notice.visible) return;
+      notice._closing = true;
+      scheduleMicrotask(action.onPressed);
+    },
+  );
 
   void _close(NoticeHandle notice) {
     if (notice._closing) return;
@@ -182,6 +268,13 @@ class NoticeHandle {
 
   Animation<double>? _animation;
 
+  // 同一則提示排在每個登記的 Scaffold 上（頁面、底部面板上的那一層），由
+  // [_RenderNoticeFrame] 決定哪幾份畫出來、哪一份接得到點擊。
+  final _frames = <_RenderNoticeFrame>{};
+
+  /// 有一份畫在最上層、點得到。
+  bool get _onScreen => _frames.any((frame) => frame.hittable);
+
   bool get visible =>
       !_closing &&
       _owner._current == this &&
@@ -192,6 +285,8 @@ class NoticeHandle {
 /// 同一個來源連續做的動作，一次從最後一筆開始收回。
 final class UndoNotice {
   NoticeHandle? _shown;
+  // 點別處收起後，原本還會留著的那段時間；到期就放掉這一批復原動作。
+  Timer? _merge;
   final _actions = <FutureOr<void> Function()>[];
 
   void show(
@@ -203,9 +298,11 @@ final class UndoNotice {
     if (owner == null) return;
     final previous = _shown;
     final waiting = previous == null ? -1 : owner._undos.indexOf(previous);
-    if (previous == null || (!previous.visible && waiting < 0)) {
-      _actions.clear();
-    }
+    final merging =
+        previous != null &&
+        (previous.visible || waiting >= 0 || (_merge?.isActive ?? false));
+    _stopMerge();
+    if (!merging) _actions.clear();
     _actions.add(undo);
     final next = NoticeHandle._(
       owner,
@@ -227,11 +324,28 @@ final class UndoNotice {
   void dismiss() {
     _shown?.close();
     _shown = null;
+    _stopMerge();
     _actions.clear();
   }
 
-  void _release(NoticeHandle notice) {
+  void _stopMerge() {
+    _merge?.cancel();
+    _merge = null;
+  }
+
+  /// 點別處收起時，原本還會留著的時間內同一個來源再做一次，仍合併進這一則
+  /// 的「復原」（例如滑開下一列按刪除，存好才出提示）。
+  void _tappedAway(NoticeHandle notice) {
     if (_shown != notice) return;
+    _stopMerge();
+    _merge = Timer(AppNotice.duration, () {
+      _merge = null;
+      _release(notice);
+    });
+  }
+
+  void _release(NoticeHandle notice) {
+    if (_shown != notice || _merge != null) return;
     _shown = null;
     _actions.clear();
   }
@@ -239,6 +353,7 @@ final class UndoNotice {
   Future<void> _undo(AppNotice owner) async {
     final actions = _actions.reversed.toList();
     _shown = null;
+    _stopMerge();
     _actions.clear();
     for (final action in actions) {
       try {
@@ -364,13 +479,11 @@ class _NoticeContent extends StatelessWidget {
   }
 
   Widget _withAction(BuildContext context, Widget body, NoticeAction button) {
-    final theme = Theme.of(context);
+    final colors = NoticeSurface.of(context);
     final text = DefaultTextStyle.of(context).style;
     final separator = Color.alphaBlend(
-      (text.color ?? theme.colorScheme.onInverseSurface).withValues(
-        alpha: 0.32,
-      ),
-      theme.snackBarTheme.backgroundColor ?? theme.colorScheme.inverseSurface,
+      colors.foreground.withValues(alpha: 0.32),
+      colors.background,
     );
     final style = TextButton.styleFrom(
       minimumSize: const Size(56, 44),
@@ -402,7 +515,7 @@ class _NoticeContent extends StatelessWidget {
             constraints: BoxConstraints(maxWidth: constraints.maxWidth / 2),
             child: TextButtonTheme(
               data: TextButtonThemeData(style: style),
-              child: AppNotice._button(notice, button),
+              child: AppNotice._button(notice, button, colors.action),
             ),
           ),
         ],
@@ -426,5 +539,360 @@ class _NoticeContent extends StatelessWidget {
       ),
       child: button == null ? body : _withAction(context, body, button),
     );
+  }
+}
+
+/// 底部提示浮在這一層上時的配色；沒有這一層、或 [colors] 是 null 時照 App
+/// 主題（[AppChrome.notice]）。放在 [Scaffold] 外面，只影響這個 Scaffold
+/// 畫的提示，不跟著打開的彈出層複製（不是 [InheritedTheme]）。
+class NoticeSurface extends InheritedWidget {
+  const NoticeSurface({super.key, required this.colors, required super.child});
+
+  final NoticeColors? colors;
+
+  static NoticeColors of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<NoticeSurface>()?.colors ??
+      AppChrome.of(context).notice;
+
+  @override
+  bool updateShouldNotify(NoticeSurface oldWidget) =>
+      colors != oldWidget.colors;
+}
+
+/// 底部面板上面那一層提示：路由裡蓋一個透明的 [Scaffold]，和頁面共用同一個
+/// [ScaffoldMessenger]，提示畫在面板上面。位置對齊頁面上那一份實際排好的
+/// 位置（底列、「繼續閱讀」與避開鍵盤都照頁面），打開面板的第一幀就換到這
+/// 一層。只有提示本身接得到點擊，其他地方穿過去給面板與遮罩。
+///
+/// [surfaceTheme] 是面板那一層的主題怎麼從外面的主題算出來；淺色時提示照它
+/// 的頁面底色暗一階（深色照 App）。
+class NoticeLayer extends StatelessWidget {
+  const NoticeLayer({super.key, this.surfaceTheme});
+
+  final ThemeData Function(ThemeData theme)? surfaceTheme;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final derive = surfaceTheme;
+    final colors = theme.brightness == Brightness.light && derive != null
+        ? AppChrome.ofTheme(derive(theme)).notice
+        : null;
+    return _NoticeLayerBox(
+      child: NoticeSurface(
+        colors: colors,
+        child: const Scaffold(
+          backgroundColor: Colors.transparent,
+          body: SizedBox.shrink(),
+        ),
+      ),
+    );
+  }
+}
+
+class _NoticeLayerBox extends SingleChildRenderObjectWidget {
+  const _NoticeLayerBox({required super.child});
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderNoticeLayer();
+}
+
+/// 面板上那一層：整層平移到頁面上那一份的位置，只讓提示本身接點擊。
+class _RenderNoticeLayer extends RenderProxyBox {
+  Offset _shift = Offset.zero;
+  final _frames = <_RenderNoticeFrame>{};
+
+  // 排版都排好之後才量得到頁面上那一份的位置，所以在畫的時候對齊；點擊
+  // 照最後畫出來的位置。
+  Offset _alignToPage() {
+    for (final frame in _frames) {
+      final anchor = frame._anchor;
+      if (anchor == null) continue;
+      final natural =
+          MatrixUtils.transformPoint(frame.getTransformTo(this), Offset.zero) -
+          _shift;
+      return globalToLocal(anchor.localToGlobal(Offset.zero)) - natural;
+    }
+    return Offset.zero;
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    _shift = _alignToPage();
+    final child = this.child;
+    if (child != null) context.paintChild(child, offset + _shift);
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    transform.translateByDouble(_shift.dx, _shift.dy, 0, 1);
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    final child = this.child;
+    if (child == null) return false;
+    return result.addWithPaintOffset(
+      offset: _shift,
+      position: position,
+      hitTest: (result, position) => child.hitTest(result, position: position),
+    );
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    final probe = BoxHitTestResult();
+    if (!super.hitTest(probe, position: position)) return false;
+    final onNotice = probe.path.any(
+      (entry) => entry.target is _RenderNoticeFrame,
+    );
+    return onNotice && super.hitTest(result, position: position);
+  }
+}
+
+/// 提示長條的底色與字色，照它浮在哪一層上（[NoticeSurface]）。
+class _NoticeFrame extends StatefulWidget {
+  const _NoticeFrame({required this.notice, required this.child});
+
+  final NoticeHandle notice;
+  final Widget child;
+
+  @override
+  State<_NoticeFrame> createState() => _NoticeFrameState();
+}
+
+class _NoticeFrameState extends State<_NoticeFrame> {
+  @override
+  void initState() {
+    super.initState();
+    widget.notice._owner._frameAttached();
+  }
+
+  @override
+  void dispose() {
+    widget.notice._owner._frameDetached();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 推入或關掉路由的那一幀就跟著重建（isCurrent 改變）。
+    final route = ModalRoute.of(context);
+    final colors = NoticeSurface.of(context);
+    return _NoticeFramePaint(
+      notice: widget.notice,
+      route: route,
+      current: route?.isCurrent ?? true,
+      leaving: route != null && !route.isActive,
+      // 被不透明的路由蓋住的那一層停了計時（Overlay 的 TickerMode）；剛推入
+      // 的整頁第一幀在 offstage 給 Hero 量位置。
+      onstage:
+          TickerMode.valuesOf(context).enabled && !(route?.offstage ?? false),
+      color: colors.background,
+      child: DefaultTextStyle.merge(
+        style: TextStyle(color: colors.foreground),
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+class _NoticeFramePaint extends SingleChildRenderObjectWidget {
+  const _NoticeFramePaint({
+    required this.notice,
+    required this.route,
+    required this.current,
+    required this.leaving,
+    required this.onstage,
+    required this.color,
+    required super.child,
+  });
+
+  final NoticeHandle notice;
+  final ModalRoute<Object?>? route;
+  final bool current;
+  final bool leaving;
+  final bool onstage;
+  final Color color;
+
+  @override
+  _RenderNoticeFrame createRenderObject(BuildContext context) =>
+      _RenderNoticeFrame(notice)
+        ..route = route
+        ..current = current
+        ..leaving = leaving
+        ..onstage = onstage
+        ..color = color;
+
+  @override
+  void updateRenderObject(BuildContext context, _RenderNoticeFrame render) {
+    render
+      ..route = route
+      ..current = current
+      ..leaving = leaving
+      ..onstage = onstage
+      ..color = color;
+  }
+}
+
+/// 同一則提示在每個 Scaffold 上各排一份，這裡決定哪幾份畫出來：
+///
+/// - 最上層的路由上那一份畫出來、接點擊；那個路由裡有面板上那一層時讓給它。
+///   面板打開的第一幀就換成面板上那一份。推入整頁的第一幀新頁還在 offstage，
+///   這一幀照畫原本最上層那一份，下一幀起換成新頁那一份。
+/// - 整頁換整頁時 Flutter 讓提示飛到下一頁（SnackBar 的 Hero），飛的那一份
+///   不屬於任何路由，照畫但接不到點擊，點它也不算點別處。
+/// - 面板收起時，面板上那一份照畫到路由拆掉，疊在頁面那一份上面（位置對齊）；
+///   點擊穿過收起中的面板交給頁面那一份，交回不空一幀。其他正在關掉的路由
+///   上的不畫。
+/// - 最上層是提示框、選單這類沒有提示的彈出層時，提示暫藏，計時照走；關掉
+///   後還沒到時間就再出現。
+///
+/// 決定放在畫與點擊的時候，路由狀態當下去讀，同一幀裡每一份看到的是同一組
+/// 狀態；元件傳進來的狀態只用來在改變時通知每一份重畫。
+class _RenderNoticeFrame extends RenderProxyBox {
+  _RenderNoticeFrame(this.notice);
+
+  final NoticeHandle notice;
+  _RenderNoticeLayer? _layer;
+
+  ModalRoute<Object?>? _route;
+  set route(ModalRoute<Object?>? value) {
+    if (_route == value) return;
+    _route = value;
+    _restage();
+  }
+
+  bool _current = true;
+  set current(bool value) {
+    if (_current == value) return;
+    _current = value;
+    _restage();
+  }
+
+  bool _leaving = false;
+  set leaving(bool value) {
+    if (_leaving == value) return;
+    _leaving = value;
+    _restage();
+  }
+
+  bool _onstage = true;
+  set onstage(bool value) {
+    if (_onstage == value) return;
+    _onstage = value;
+    _restage();
+  }
+
+  Color _color = Colors.transparent;
+  set color(Color value) {
+    if (_color == value) return;
+    _color = value;
+    markNeedsPaint();
+  }
+
+  // 關掉路由時底下那一頁先成為最上層，離開的那一頁未必同一幀重建，所以當下
+  // 去讀路由。
+  bool get _top => _route?.isCurrent ?? true;
+  bool get _gone => _route != null && !_route!.isActive;
+  bool get _flying => _route == null;
+
+  /// 最上層、看得到的那一份（含飛行中的）。
+  bool get _front {
+    if (!attached || !_top || !_onstage) return false;
+    if (_layer != null) return true;
+    return !notice._frames.any(
+      (frame) => frame._layer != null && frame._top && frame._route == _route,
+    );
+  }
+
+  /// 接得到點擊的那一份。
+  bool get hittable => _front && !_flying;
+
+  /// 畫出來的那幾份。
+  bool get shown => _front || _handingBack || _standIn;
+
+  // 面板收起途中，面板上那一份疊在接手的頁面那一份上面。
+  bool get _handingBack =>
+      attached &&
+      _gone &&
+      _layer != null &&
+      notice._frames.any((frame) => frame.hittable);
+
+  // 換頁的第一幀，最上層那一份還沒露出來：推入的新頁在 offstage 給 Hero
+  // 量位置，返回時底下那一頁還被離開的那一頁蓋著。這一幀由還看得到的那一份
+  // （面板上那一層優先）照畫，下一幀起 Hero 接手。
+  bool get _standIn {
+    if (!_visibleBelow) return false;
+    final frames = notice._frames;
+    if (!frames.any((frame) => frame._top && !frame._onstage)) return false;
+    return _layer != null ||
+        !frames.any((frame) => frame._visibleBelow && frame._layer != null);
+  }
+
+  bool get _visibleBelow => attached && !_top && _onstage;
+
+  /// 面板上那一份要對齊的頁面那一份：沒被蓋住、還在的頁面上排好的提示。
+  _RenderNoticeFrame? get _anchor => notice._frames
+      .where(
+        (frame) =>
+            frame._layer == null &&
+            frame.attached &&
+            frame._onstage &&
+            !frame._gone &&
+            !frame._flying,
+      )
+      .lastOrNull;
+
+  // 任何一份改變都可能換掉該畫哪一份，每一份與面板那一層都重畫。
+  void _restage() {
+    for (final frame in notice._frames) {
+      frame
+        ..markNeedsPaint()
+        ..markNeedsSemanticsUpdate();
+      frame._layer?.markNeedsPaint();
+    }
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    RenderObject? node = parent;
+    while (node != null && node is! _RenderNoticeLayer) {
+      node = node.parent;
+    }
+    _layer = node as _RenderNoticeLayer?;
+    _layer?._frames.add(this);
+    notice._frames.add(this);
+    _restage();
+  }
+
+  @override
+  void detach() {
+    notice._frames.remove(this);
+    _layer?._frames.remove(this);
+    _layer?.markNeedsPaint();
+    _layer = null;
+    _restage();
+    super.detach();
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) =>
+      hittable && super.hitTest(result, position: position);
+
+  @override
+  bool hitTestSelf(Offset position) => true;
+
+  @override
+  void visitChildrenForSemantics(RenderObjectVisitor visitor) {
+    if (hittable) super.visitChildrenForSemantics(visitor);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (!shown) return;
+    context.canvas.drawRect(offset & size, Paint()..color = _color);
+    super.paint(context, offset);
   }
 }
