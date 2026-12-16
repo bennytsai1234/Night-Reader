@@ -1145,6 +1145,34 @@ void main() {
       await expectFullLife(tester, notice, const Duration(seconds: 30));
     });
 
+    // 換頁時 Flutter 取消所有按著的指頭，等於放手：從換頁起重給一次完整時間，
+    // 之後真的放開也不再重開。
+    testWidgets('按住提示時推頁：換頁算放手，從換頁起再完整顯示四秒', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      final notice = AppNotice.of(context).show(long);
+      await tester.pumpAndSettle();
+      final finger = await tester.startGesture(
+        tester.getCenter(find.text(long)),
+      );
+      await tester.pump(const Duration(seconds: 5));
+      expect(notice.visible, isTrue, reason: '按了五秒');
+      unawaited(
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (c) => const Scaffold(body: SizedBox.expand()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(notice.visible, isTrue, reason: '換頁完成');
+      await tester.pump(AppNotice.duration);
+      expect(notice.visible, isFalse, reason: '從換頁起四秒');
+      await finger.up();
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
     testWidgets('按住提示一陣子再往下推，照樣收起', (tester) async {
       tester_ = tester;
       await host(tester);
