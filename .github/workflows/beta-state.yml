@@ -1,0 +1,34 @@
+name: Beta state
+
+# 進 beta 的內容不能有交接檔、分支待辦、PLAN.md 寫死的測試版號，合併的分支名也不能留在
+# PLAN.md（tool/beta_state.sh，ADR 0049）。PR 檢查的是合併結果（pull_request 預設 checkout 的
+# merge ref），所以 beta 上後來才登記的那一行也看得到；推上 beta 時再查一次。只改文件的 PR 也要
+# 有結果，這一項是合併前的必過檢查，不加 paths-ignore。PR 有衝突時沒有合併結果，這一項跑不起來，
+# 先解衝突。
+on:
+  pull_request:
+    branches: [beta]
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [beta]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: beta-state-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Beta state
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+        run: sh tool/beta_state.sh HEAD "$BRANCH"
