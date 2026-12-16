@@ -47,7 +47,7 @@ Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，發布 Android `
 - `beta` 是預設分支，日常改動都進這裡；`main` 只快轉到 `beta` 上使用者用過沒問題的提交，用來發正式版（ADR 0049）。不改寫歷史：versionCode 靠提交數只增不減。
 - 只改說明文件（`.md`、`docs/`）時，`git pull --ff-only` 後直接在 `beta` 上改、推，不開分支、不審。
 - 程式、測試、CI、hook、`pubspec.yaml`、`website/` 在從 `beta` 開的分支上做，跟著改的文件放同一條分支、一個 PR。發正式版的升版號提交例外（`docs/agents/release.md`）。
-- **主線狀態**：`beta` 上不留 `HANDOFF.md`、`TODO.md`（交接與分支步驟只寫在分支上），`PLAN.md` 不寫測試版號；收尾時在同一個 PR 裡刪掉 `PLAN.md` 那一行，不在合併後另補 `docs(plan)` 提交。推送前的 hook（推上 `beta` 時）、PR 與 `beta` 的 `Beta state` 檢查和發版都跑同一支 `tool/beta_state.sh`，沒過時照它印的檔案與行號改。
+- **主線狀態**：`beta` 上不留 `HANDOFF.md`、`TODO.md`（交接與分支步驟只寫在分支上），`PLAN.md` 不寫測試版號；收尾時在同一個 PR 裡刪掉 `PLAN.md` 那一行，不在合併後另補 `docs(plan)` 提交。推送前的 hook（推上 `beta` 時）、PR 與 `beta` 的 `Beta state` 檢查和發版都跑同一支 `tool/beta_state.sh`，沒過時照它印的檔案與行號改。直推 `beta` 時遠端印 "Bypassed rule violations" 是預期的，擋在推送前的 hook。
 - commit 與 PR 標題用 Conventional Commits 格式（`fix(reader): …`），本文用繁體中文。
 - **收尾**前讀 `docs/agents/finish.md`，CI 通過要**合併**前讀 `docs/agents/merge.md`；使用者說要**發測試版**或**發正式版**時讀 `docs/agents/release.md`。
 
