@@ -170,8 +170,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('查看失敗原因'));
     await tester.pumpAndSettle();
+    // 只寫一句原因，不列書名、章節與章數。
+    expect(find.text('下載失敗原因'), findsOneWidget);
     expect(find.text(DownloadFailure.unreachable.message), findsOneWidget);
-    expect(find.text('第 27 章'), findsOneWidget);
+    expect(find.text('第 27 章'), findsNothing);
+    expect(find.text('甲書'), findsOneWidget, reason: '只有列上那一個');
     await tester.tap(find.text('關閉'));
     await tester.pumpAndSettle();
 

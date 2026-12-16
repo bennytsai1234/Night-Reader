@@ -154,10 +154,14 @@ class BookDetailCacheStatus {
     required this.storedChapterCount,
     required this.totalChapterCount,
     required this.contentBytes,
+    this.fetchableMissingCount = 0,
   });
 
   final int storedChapterCount;
   final int totalChapterCount;
+
+  /// 還沒下載、補抓得到的章：付費還沒買的不算（匯出也跳過它們）。
+  final int fetchableMissingCount;
 
   /// 已下載的正文加上網路書的插圖，共多少位元組。
   final int contentBytes;
@@ -1388,6 +1392,10 @@ class BookDetailProvider extends ChangeNotifier {
       storedChapterCount: storedUrls.length,
       totalChapterCount: readableUrls.length,
       contentBytes: contentBytes,
+      fetchableMissingCount: chaptersMissingContent(
+        _allChapters,
+        storedUrls,
+      ).length,
     );
     if (notify) notifyListeners();
   }

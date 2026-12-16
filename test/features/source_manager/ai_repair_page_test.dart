@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_backups.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/ai_repair/ai_create_prompt.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/site_check.dart';
@@ -12,9 +13,12 @@ import 'package:night_reader/core/ai_repair/source_probe.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_page.dart';
+import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/fake_ai.dart';
 
@@ -262,5 +266,71 @@ void main() {
     expect(find.text('建立好了'), findsOneWidget);
     expect(find.text('分享這個書源'), findsOneWidget);
     expect(find.text('還原改前的版本'), findsNothing);
+  });
+  testWidgets('without a service, setting up offers the clipboard way, and '
+      'the repair counts as done only once that page closes', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = AiRepairSettings(await SharedPreferences.getInstance());
+    final source = BookSource(
+      bookSourceUrl: 'https://site.example',
+      bookSourceName: '筆趣閣',
+      ruleContent: ContentRule(content: 'id.old@text'),
+    );
+    var finished = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async {
+              await openAiRepair(
+                context,
+                source,
+                settings: settings,
+                runs: RepairRuns(),
+                clipboardSession: (source) => AiRepairSession(
+                  source: source,
+                  service: null,
+                  check: (source, _) async => _checked(source),
+                  probe: (_, _, {start}) async => _probe,
+                  apply: (_, _) async {},
+                  secrets: (_) async => const {},
+                  copy: (_) async {},
+                  backups: AiRepairBackups(),
+                ),
+              );
+              finished = true;
+            },
+            child: const Text('AI 修復'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('AI 修復'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('還沒設定 AI 服務。'), findsOneWidget);
+    expect(find.text('複製給 AI'), findsNothing);
+    final cancel = tester.getCenter(find.text('取消'));
+    final configure = tester.getCenter(find.text('設定 AI 服務'));
+    expect(cancel.dy, configure.dy);
+    expect(cancel.dx, lessThan(configure.dx));
+    await tester.tap(find.text('設定 AI 服務'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('改用複製給 AI'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('改用複製給 AI'));
+    await _settle(tester);
+    expect(find.text('已複製給 AI'), findsOneWidget);
+    expect(finished, isFalse, reason: '修復頁開著時還沒結束');
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('AI 修復'), findsOneWidget);
+    expect(finished, isTrue);
   });
 }

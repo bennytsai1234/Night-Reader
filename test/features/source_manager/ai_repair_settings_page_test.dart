@@ -59,7 +59,11 @@ void main() {
 
     var copied = 0;
     await open(tester, '', onCopyToAi: () => copied++);
-    await tester.scrollUntilVisible(find.text('改用複製給 AI'), 200);
+    await tester.scrollUntilVisible(
+      find.text('改用複製給 AI'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.tap(find.text('改用複製給 AI'));
     expect(copied, 1);
     await leave(tester);

@@ -465,7 +465,7 @@ class _SourceLoginPageState extends State<SourceLoginPage>
       message: header.isEmpty ? '這個書源沒有存登入標頭' : header,
       translateMessage: header.isEmpty,
       actions: [
-        const AppAlertAction(label: '關閉', value: false),
+        AppAlertAction(label: header.isEmpty ? '關閉' : '取消', value: false),
         if (header.isNotEmpty) const AppAlertAction(label: '複製', value: true),
       ],
     );

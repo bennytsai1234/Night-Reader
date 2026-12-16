@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -77,7 +79,8 @@ Future<T?> showAppAlert<T>({
 }
 
 /// 返回鍵或手勢傳回 [value]；點框外（[dismissible] 時）只收起、傳回 null。
-class _BackAnswers<T> extends StatelessWidget {
+/// iPhone 沒有系統的返回手勢會送到這裡，從左緣往右滑一段一樣傳回 [value]。
+class _BackAnswers<T> extends StatefulWidget {
   const _BackAnswers({
     required this.value,
     required this.dismissible,
@@ -88,17 +91,38 @@ class _BackAnswers<T> extends StatelessWidget {
   final bool dismissible;
   final Widget child;
 
+  /// 左緣多寬內按下才算返回手勢（同 Cupertino 的返回手勢）。
+  static const double edgeWidth = 20;
+
+  @override
+  State<_BackAnswers<T>> createState() => _BackAnswersState<T>();
+}
+
+class _BackAnswersState<T> extends State<_BackAnswers<T>> {
+  double _dragged = 0;
+
+  void _answer() {
+    final navigator = Navigator.of(context);
+    if (ModalRoute.of(context)?.isCurrent ?? false) {
+      navigator.pop(widget.value);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final platform = Theme.of(context).platform;
+    final edgeSwipe =
+        platform == TargetPlatform.iOS || platform == TargetPlatform.macOS;
+    final width = MediaQuery.sizeOf(context).width;
     return PopScope<T>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) Navigator.of(context).pop(value);
+        if (!didPop) Navigator.of(context).pop(widget.value);
       },
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (dismissible)
+          if (widget.dismissible)
             Positioned.fill(
               child: Semantics(
                 label: UiLanguageText.convert(context, '關閉'),
@@ -109,7 +133,29 @@ class _BackAnswers<T> extends StatelessWidget {
                 ),
               ),
             ),
-          child,
+          widget.child,
+          if (edgeSwipe)
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width:
+                  _BackAnswers.edgeWidth + MediaQuery.paddingOf(context).left,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onHorizontalDragStart: (_) => _dragged = 0,
+                onHorizontalDragUpdate: (details) =>
+                    _dragged += details.delta.dx,
+                // 同頁面的返回手勢：拖過三分之一或往右甩就算。
+                onHorizontalDragEnd: (details) {
+                  final velocity = details.primaryVelocity ?? 0;
+                  if (_dragged > 0 &&
+                      (_dragged > width / 3 || velocity > 1000)) {
+                    _answer();
+                  }
+                },
+              ),
+            ),
         ],
       ),
     );
@@ -429,52 +475,85 @@ class AppAlert<T> extends StatelessWidget {
       );
     }
 
-    final buttons = LayoutBuilder(
-      builder: (context, constraints) {
-        final count = actions.length;
-        if (count == 0) return const SizedBox.shrink();
-        final room =
-            (constraints.maxWidth - AppGlass.hairline * (count - 1)) / count -
-            _labelPadding * 2;
-        final horizontal =
-            count <= 3 &&
-            actions.every(
-              (action) =>
-                  _labelWidth(context, action.label, labelStyle) <= room,
-            );
-        if (horizontal) {
-          return IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < count; i++) ...[
-                  if (i > 0)
-                    Container(
-                      width: AppGlass.hairline,
-                      color: chrome.popupSeparator,
-                    ),
-                  Expanded(child: actionButton(actions[i])),
-                ],
+    final separator = chrome.popupSeparator;
+
+    // 按鈕排得下就橫排，有一顆的字排不下就上下排（照這個寬度與系統字級量）。
+    bool fitsInRow(double width) {
+      final count = actions.length;
+      if (count > 3) return false;
+      final room =
+          (width - AppGlass.hairline * (count - 1)) / count - _labelPadding * 2;
+      return actions.every(
+        (action) => _labelWidth(context, action.label, labelStyle) <= room,
+      );
+    }
+
+    Widget buttons({required bool horizontal}) {
+      if (horizontal) {
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (var i = 0; i < actions.length; i++) ...[
+                if (i > 0)
+                  Container(width: AppGlass.hairline, color: separator),
+                Expanded(child: actionButton(actions[i])),
               ],
-            ),
-          );
-        }
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (var i = 0; i < count; i++) ...[
-              if (i > 0)
-                Container(
-                  height: AppGlass.hairline,
-                  color: chrome.popupSeparator,
-                ),
-              actionButton(actions[i]),
             ],
-          ],
+          ),
         );
-      },
+      }
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < actions.length; i++) ...[
+            if (i > 0) Container(height: AppGlass.hairline, color: separator),
+            actionButton(actions[i]),
+          ],
+        ],
+      );
+    }
+
+    final body = Padding(
+      // 文字區上下一樣，到下面的按鈕分隔線和到頂端同一段。
+      padding: const EdgeInsets.all(AppSpacing.xl),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (title != null)
+            Semantics(
+              header: true,
+              child: UiText(
+                title!,
+                translate: translateTitle,
+                textAlign: TextAlign.center,
+                style: AppTextStyles.titleMd.copyWith(color: scheme.onSurface),
+              ),
+            ),
+          if (message != null) ...[
+            if (title != null) const SizedBox(height: AppSpacing.sm),
+            ClauseText(
+              message!,
+              translate: translateMessage,
+              textAlign: TextAlign.center,
+              style: bodyStyle,
+            ),
+          ],
+          if (irreversible) ...[
+            if (title != null || message != null)
+              const SizedBox(height: AppSpacing.sm),
+            _IrreversibleLine(color: danger),
+          ],
+          if (content != null) ...[
+            const SizedBox(height: AppSpacing.md),
+            DefaultTextStyle.merge(style: bodyStyle, child: content!),
+          ],
+        ],
+      ),
     );
+    final line = Container(height: AppGlass.hairline, color: separator);
 
     return Center(
       child: Padding(
@@ -486,11 +565,13 @@ class AppAlert<T> extends StatelessWidget {
         child: ConstrainedBox(
           constraints: BoxConstraints(
             maxWidth: _width,
-            maxHeight:
-                media.size.height -
-                media.viewInsets.bottom -
-                media.padding.vertical -
-                AppSpacing.xxxl * 2,
+            maxHeight: math.max(
+              0,
+              media.size.height -
+                  media.viewInsets.bottom -
+                  media.padding.vertical -
+                  AppSpacing.xxxl * 2,
+            ),
           ),
           child: GlassSurface(
             borderRadius: AppRadius.cardXl,
@@ -498,62 +579,29 @@ class AppAlert<T> extends StatelessWidget {
             tint: chrome.popupTint(0.94),
             child: Material(
               type: MaterialType.transparency,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Flexible(
-                    child: SingleChildScrollView(
-                      // 文字區上下一樣，到下面的按鈕分隔線和到頂端同一段。
-                      padding: const EdgeInsets.all(AppSpacing.xl),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // 上下排的按鈕可能比鍵盤上方剩的高度還高：連同說明整框一起
+                  // 捲，才不會擠掉說明或按鈕。橫排時按鈕固定在底下。
+                  if (actions.isNotEmpty && !fitsInRow(constraints.maxWidth)) {
+                    return SingleChildScrollView(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (title != null)
-                            Semantics(
-                              header: true,
-                              child: UiText(
-                                title!,
-                                translate: translateTitle,
-                                textAlign: TextAlign.center,
-                                style: AppTextStyles.titleMd.copyWith(
-                                  color: scheme.onSurface,
-                                ),
-                              ),
-                            ),
-                          if (message != null) ...[
-                            if (title != null)
-                              const SizedBox(height: AppSpacing.sm),
-                            ClauseText(
-                              message!,
-                              translate: translateMessage,
-                              textAlign: TextAlign.center,
-                              style: bodyStyle,
-                            ),
-                          ],
-                          if (irreversible) ...[
-                            if (title != null || message != null)
-                              const SizedBox(height: AppSpacing.sm),
-                            _IrreversibleLine(color: danger),
-                          ],
-                          if (content != null) ...[
-                            const SizedBox(height: AppSpacing.md),
-                            DefaultTextStyle.merge(
-                              style: bodyStyle,
-                              child: content!,
-                            ),
-                          ],
-                        ],
+                        children: [body, line, buttons(horizontal: false)],
                       ),
-                    ),
-                  ),
-                  Container(
-                    height: AppGlass.hairline,
-                    color: chrome.popupSeparator,
-                  ),
-                  buttons,
-                ],
+                    );
+                  }
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Flexible(child: SingleChildScrollView(child: body)),
+                      line,
+                      buttons(horizontal: true),
+                    ],
+                  );
+                },
               ),
             ),
           ),

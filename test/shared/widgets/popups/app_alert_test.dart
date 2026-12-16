@@ -163,6 +163,44 @@ void main() {
     expect(ys, hasLength(1));
   });
 
+  testWidgets('鍵盤擠掉高度時上下排的按鈕跟說明一起捲，不溢出', (tester) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    tester.view.padding = const FakeViewPadding(top: 24);
+    addTearDown(tester.view.reset);
+    bool? result;
+    await _open(
+      tester,
+      (context) => showStatefulAppAlert<void>(
+        context: context,
+        fieldTexts: const [''],
+        builder: (context, _, fields) => AppAlert<bool>(
+          title: '指定下載範圍',
+          content: AlertTextField(controller: fields.single),
+          actions: const [
+            AppAlertAction(label: '取消', value: false),
+            AppAlertAction(label: '加入佇列', value: true),
+          ],
+          onAction: (value) {
+            result = value;
+            Navigator.of(context).pop();
+          },
+        ),
+      ),
+      textScale: 2,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.scrollUntilVisible(
+      find.text('加入佇列'),
+      40,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('加入佇列'));
+    await tester.pumpAndSettle();
+    expect(result, isTrue);
+  });
+
   testWidgets('窄畫面放大字級時按鈕改上下排，字不截斷、照樣按得到', (tester) async {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;

@@ -3,6 +3,7 @@
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -75,6 +76,19 @@ void main() {
   testWidgets('再按一次返回：清掉不留的書再離開', (tester) async {
     final delegate = await leave(tester, tester.binding.handlePopRoute);
     expect(delegate.calls, ['persist', 'discard', 'pop']);
+  });
+
+  testWidgets('iPhone 從左緣往右滑就是不加入離開，滑一點點留下', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final delegate = await leave(tester, () async {
+      await tester.dragFrom(const Offset(4, 300), const Offset(30, 0));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('加入書架？'), findsOneWidget);
+      await tester.dragFrom(const Offset(4, 300), const Offset(300, 0));
+    });
+    expect(delegate.calls, ['persist', 'discard', 'pop']);
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('取消、點框外：留在閱讀器，不加也不清', (tester) async {

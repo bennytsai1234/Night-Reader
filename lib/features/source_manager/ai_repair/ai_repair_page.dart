@@ -28,13 +28,16 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 /// 從書源管理開始 AI 修一個書源：這個書源正在修、或修完還沒看過結果時推回
 /// 那一頁（ADR 0058）；有 AI 服務就開始修、推修復頁，返回時照修；沒有時問要
 /// 不要去設定，設定頁最下面可改用複製給 AI（docs/design/screens.md「AI 修書
-/// 源」）。書源管理在
-/// 修完、頁面關掉時重讀。一批書源用 [openSourceRepair]。
+/// 源」）。書源管理在修完、頁面關掉時重讀。一批書源用 [openSourceRepair]。
+///
+/// [clipboardSession] 建改用複製給 AI 的那一件，沒給時用預設的
+/// [AiRepairSession]（測試換掉它）。
 Future<void> openAiRepair(
   BuildContext context,
   BookSource source, {
   AiRepairSettings? settings,
   RepairRuns? runs,
+  AiRepairSession Function(BookSource source)? clipboardSession,
 }) async {
   final navigator = Navigator.of(context);
   final repairs = runs ?? RepairRuns.instance;
@@ -59,20 +62,29 @@ Future<void> openAiRepair(
       confirmLabel: '設定 AI 服務',
     );
     if (!configure) return;
+    // 改用複製給 AI 時修復頁換掉設定頁；修復頁關掉才算結束，書源管理等到
+    // 那時才重讀。
+    Future<void>? clipboardRepair;
     await navigator.push(
       MaterialPageRoute<void>(
         builder: (_) => AiRepairSettingsPage(
-          // 剪貼簿要使用者來回貼，留在修復頁：返回等於結束。
-          onCopyToAi: () => navigator.pushReplacement(
-            MaterialPageRoute<void>(
-              builder: (_) => AiRepairPage(
-                session: AiRepairSession(source: source, service: null),
-              ),
-            ),
-          ),
+          onCopyToAi: () {
+            // 換頁動畫中再點一次不另開一頁。
+            if (clipboardRepair != null) return;
+            // 剪貼簿要使用者來回貼，留在修復頁：返回等於結束。
+            final page = AiRepairPage(
+              session:
+                  clipboardSession?.call(source) ??
+                  AiRepairSession(source: source, service: null),
+            );
+            clipboardRepair = navigator.pushReplacement<void, void>(
+              MaterialPageRoute<void>(builder: (_) => page),
+            );
+          },
         ),
       ),
     );
+    await clipboardRepair;
     return;
   }
   final session = AiRepairSession(source: source, service: service);

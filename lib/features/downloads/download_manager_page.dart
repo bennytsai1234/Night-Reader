@@ -471,12 +471,16 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   }
 
   /// 只寫一句原因：失敗的章與章數不列（docs/design/screens.md「書源管理與
-  /// 下載佇列」）。
+  /// 下載佇列」）。沒記到完整原因的舊任務退回短原因。
   void _showFailureDetails(BuildContext context, DownloadTask task) {
+    final reason = [
+      task.lastErrorMessage?.trim(),
+      task.lastErrorReason?.trim(),
+    ].firstWhere((text) => text != null && text.isNotEmpty, orElse: () => null);
     showAppAlert<void>(
       context: context,
       title: '下載失敗原因',
-      message: task.lastErrorMessage ?? '未記錄詳細原因',
+      message: reason ?? '未記錄詳細原因',
       actions: const [AppAlertAction(label: '關閉', value: null)],
     );
   }

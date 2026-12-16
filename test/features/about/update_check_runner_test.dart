@@ -228,7 +228,7 @@ void main() {
     },
   );
 
-  testWidgets('remind later pressed during the background download sticks', (
+  testWidgets('cancel pressed during the background download sticks', (
     tester,
   ) async {
     final gate = Completer<void>();
@@ -239,7 +239,7 @@ void main() {
 
     unawaited(runnerWith(installer).runManual(context));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('稍後提醒'));
+    await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     gate.complete();
     await tester.pumpAndSettle();

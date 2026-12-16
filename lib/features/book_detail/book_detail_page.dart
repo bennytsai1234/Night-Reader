@@ -900,16 +900,17 @@ class _BookDetailPageState extends State<BookDetailPage>
     await provider.refreshCacheStatus();
     if (!context.mounted) return;
     final status = provider.cacheStatus;
-    // 缺正文時先問，答應了才補抓；不缺的不找書源，書源刪了也照樣匯出。
+    // 缺補抓得到的正文時先問，答應了才補抓；不缺的（付費還沒買的匯出本來
+    // 就跳過）不找書源，書源刪了也照樣匯出。
     final fetchMissingRemote =
-        !provider.book.isLocal && status.missingChapterCount > 0;
+        !provider.book.isLocal && status.fetchableMissingCount > 0;
     if (fetchMissingRemote) {
       final confirmed = await showAppConfirm(
         context: context,
         title: '匯出可能不完整',
         message:
             '目前只快取 ${status.storedChapterCount}/${status.totalChapterCount} 章，'
-            '仍缺 ${status.missingChapterCount} 章正文。',
+            '仍缺 ${status.fetchableMissingCount} 章正文。',
         confirmLabel: '補抓並匯出',
       );
       if (!context.mounted || !confirmed) return;
