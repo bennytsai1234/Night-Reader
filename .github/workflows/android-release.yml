@@ -259,9 +259,10 @@ jobs:
               echo "::error::更新說明沒通過檢查（測試版的說明是 beta 上各提交的標題，正式版是 CHANGELOG.md 的段落），看上面的訊息是哪一行。"
               exit 1
             fi
-            # 發布的提交也要過主線狀態檢查（和推送前、beta-state.yml 同一支，ADR 0049）。只建測試
-            # APK 的分支照常可以有交接檔與分支待辦，不查。
-            if ! sh tool/beta_state.sh "$target_sha"; then
+            # 新發布的提交也要過主線狀態檢查（和推送前、beta-state.yml 同一支，ADR 0049）。只建測試
+            # APK 的分支照常可以有交接檔與分支待辦，不查；補發已打 tag 的版本（tag、recover-*）指到的
+            # 提交改不了，擋下就永遠補不了，也不查。
+            if [[ "$mode" == beta || "$mode" == version-push ]] && ! sh tool/beta_state.sh "$target_sha"; then
               echo "::error::要發布的 $target_sha 沒通過主線狀態檢查，照上面列的檔案與行號在 beta 改好再發。"
               exit 1
             fi

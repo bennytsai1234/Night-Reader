@@ -2,13 +2,13 @@
 
 為什麼見 ADR 0002、0049。
 
-要發布的提交先過 `tool/beta_state.sh`（`android-release.yml` 發布前跑，沒過就不發）：`beta` 上有交接檔、分支待辦或 `PLAN.md` 寫死測試版號時，照它印的檔案與行號在 `beta` 改好再發。升版號與只改文件的提交直接推 `beta`，由推送前的 hook 跑同一支檢查；`beta` 的必過檢查對管理員直推只印 "Bypassed rule violations"，這是預期的。
+新發布的提交先過 `tool/beta_state.sh`（`android-release.yml` 發布前跑，沒過就不發；補發已打 tag 的版本不查）：`beta` 上有交接檔、分支待辦或 `PLAN.md` 寫死測試版號時，照它印的檔案與行號在 `beta` 改好再發。升版號與只改文件的提交直接推 `beta`，由推送前的 hook 跑同一支檢查；`beta` 的必過檢查對管理員直推只印 "Bypassed rule violations"，這是預期的。
 
 ## 發測試版
 
 使用者說「發測試版」才做。
 
-1. `git pull --ff-only`，看 `beta` 最後一次 CI：`gh run list --branch beta --workflow ci.yml -L 1`。還在跑就在同一輪裡前景等（`gh run watch <run> --exit-status`，逾時設 10 分鐘），不放背景，原因見 `plan` 技能「收尾合併清單」第 6 條。
+1. `git pull --ff-only`，看 `beta` 最後一次 CI 與主線狀態：`gh run list --branch beta --workflow ci.yml -L 1`、`gh run list --branch beta --workflow beta-state.yml -L 1`；主線狀態沒過就照它印的檔案與行號在 `beta` 改好推上。還在跑就在同一輪裡前景等（`gh run watch <run> --exit-status`，逾時設 10 分鐘），不放背景，原因見 `plan` 技能「收尾合併清單」第 6 條。
 2. 失敗就先修：開小分支修、開 PR、等 CI、照 `docs/agents/merge.md` 合併，再回到第 1 步；某個 PR 本身的邏輯一時修不好，就 `git revert` 它的合併提交推上 `beta`，告訴使用者它要回去重做。
 3. 通過就 `gh workflow run android-release.yml --ref beta -f channel=test`，等它的 `Android smoke` 那一項：GitHub 的 Android 模擬器先裝最新已發布的測試版開一次，再蓋上這版，用 Maestro 照讀者的操作走過書架、我的、閱讀偏好、發現（`.maestro/smoke.yaml`），每頁沒有「這部分無法顯示」、也沒留下崩潰日誌才算過。沒過就看 artifact `android-smoke` 裡卡住那一步的截圖與畫面上的字，照第 2 步修好再回來。使用者說這次不用就跳過。
 4. `gh workflow run android-release.yml --ref beta -f channel=beta`（沒有 App 改動時照常結束、不發），確認開始建置就走，不等 APK。
