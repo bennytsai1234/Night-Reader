@@ -452,6 +452,67 @@ void main() {
       expect(player.phase, AudiobookPhase.paused);
     });
 
+    test('最後一集播完後還原：照還原的進度重開，停著不出聲', () async {
+      await player.open(book);
+      await player.playChapter(3);
+      engine.finish();
+      await pumpEventQueue();
+      expect(player.phase, AudiobookPhase.ended);
+      await restore();
+
+      await player.followRestore();
+
+      expect(engine.opened.last.$2, const Duration(milliseconds: 40000));
+      expect(player.playing, isFalse);
+      expect(player.phase, AudiobookPhase.paused);
+    });
+
+    test('查還原的途中停止：停止算數，不再重開', () async {
+      await player.open(book);
+      await restore();
+      // 停止的收尾卡在停聲，書還沒放掉時查完還原。
+      final stopGate = engine.stopGate = Completer<void>();
+
+      final following = player.followRestore();
+      final stopped = player.stop();
+      await pumpEventQueue();
+      stopGate.complete();
+      await following;
+      await stopped;
+
+      expect(player.book, isNull);
+      expect(player.phase, AudiobookPhase.idle);
+      expect(engine.opened, hasLength(1));
+    });
+
+    test('定時倒數中還原：重開後照剩下的時間接著倒數', () async {
+      SharedPreferences.setMockInitialValues({PreferKey.ttsTimer: 15});
+      var now = DateTime(2026, 12, 16, 22);
+      final timed = AudiobookPlayer(
+        engine: () => engine,
+        bookDao: bookDao,
+        chapterDao: ChapterDao(db),
+        sourceDao: sourceDao,
+        sourceService: source,
+        sync: sync,
+        playback: playback,
+        audioFocus: focus,
+        random: Random(1),
+        now: () => now,
+      );
+      await timed.open(book);
+      expect(timed.sleepTimer.option, SleepTimerOption.minutes15);
+      now = now.add(const Duration(minutes: 5));
+      await restore();
+
+      await timed.followRestore();
+
+      expect(engine.opened.last.$2, const Duration(milliseconds: 40000));
+      expect(timed.playing, isTrue);
+      expect(timed.sleepTimer.remaining, const Duration(minutes: 10));
+      await timed.stop();
+    });
+
     test('沒還原這本書：不重開，照樣播', () async {
       await player.open(book);
 

@@ -104,8 +104,14 @@ class FakeAudioEngine implements AudioEngine {
   @override
   Future<void> setSpeed(double speed) async => lastSpeed = speed;
 
+  /// 給了就等它才停聲（停止的收尾途中）。
+  Completer<void>? stopGate;
+
   @override
-  Future<void> stop() async => _setPlaying(false);
+  Future<void> stop() async {
+    await stopGate?.future;
+    _setPlaying(false);
+  }
 
   @override
   Future<void> dispose() async {}
