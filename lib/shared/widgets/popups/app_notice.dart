@@ -89,6 +89,11 @@ final class AppNotice {
 
   void _present(NoticeHandle notice) {
     notice._animation = null;
+    notice._life = notice is ProgressNotice
+        ? (notice._result.value == null ? _progressLimit : duration)
+        : notice.sync
+        ? _syncDuration
+        : duration;
     _current = notice;
     final progress = notice is ProgressNotice;
     final controller = _host.showSnackBar(
@@ -100,9 +105,11 @@ final class AppNotice {
         content: Builder(
           builder: (context) {
             // 原生逾時會先退場，closed 要到動畫結束才通知。
-            notice._animation = context
+            final animation = context
                 .findAncestorWidgetOfExactType<SnackBar>()
                 ?.animation;
+            notice._animation = animation;
+            if (animation != null) notice._listen(animation);
             return _NoticeFrame(
               notice: notice,
               child: progress
@@ -111,19 +118,17 @@ final class AppNotice {
             );
           },
         ),
-        persist: false,
+        // 原生倒數停不下來，收起由 [_tick] 的倒數決定。
+        persist: true,
         dismissDirection: DismissDirection.down,
-        // 原生倒數不能在換字時重設。留足最後一刻回來的結果也能看完的時間。
-        duration: progress
-            ? _progressLimit + duration
-            : notice.sync
-            ? _syncDuration
-            : duration,
       ),
     );
     unawaited(
       controller.closed.then((_) {
-        if (_current != notice || notice._controller != controller) return;
+        if (notice._controller != controller) return;
+        notice._unlisten();
+        _tick(notice);
+        if (_current != notice) return;
         _current = null;
         notice._animation = null;
         notice.undo?._release(notice);
@@ -140,6 +145,24 @@ final class AppNotice {
       }),
     );
     notice._controller = controller;
+  }
+
+  /// 自己收起的倒數：是目前這一則、進場動畫跑完、至少畫出一份時才走。
+  /// 暫藏（被彈出層蓋住）時停下，再露出時重給完整時間。
+  void _tick(NoticeHandle notice) {
+    final run =
+        _current == notice &&
+        !notice._closing &&
+        (notice._listened?.isCompleted ?? false) &&
+        notice._frames.any((frame) => frame.shown);
+    if (!run) {
+      notice._stopClock();
+    } else {
+      notice._clock ??= Timer(notice._life, () {
+        notice._clock = null;
+        if (_current == notice) notice.close();
+      });
+    }
   }
 
   void _frameAttached() {
@@ -229,6 +252,7 @@ final class AppNotice {
   void _close(NoticeHandle notice) {
     if (notice._closing) return;
     notice._closing = true;
+    notice._stopClock();
     if (_resume == notice) _resume = null;
     if (_waiting == notice) _waiting = null;
     _undos.remove(notice);
@@ -267,6 +291,43 @@ class NoticeHandle {
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? _controller;
 
   Animation<double>? _animation;
+
+  Duration _life = AppNotice.duration;
+  Timer? _clock;
+  Animation<double>? _listened;
+  bool _checking = false;
+
+  void _stopClock() {
+    _clock?.cancel();
+    _clock = null;
+  }
+
+  /// 畫面上哪幾份畫出來是畫完那一幀才定，整幀排好之後再看要不要計時。
+  void _check() {
+    if (_checking) return;
+    _checking = true;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      _checking = false;
+      _owner._tick(this);
+    });
+  }
+
+  // 進場動畫跑完才開始計時；換掉或收起時立刻停。
+  void _listen(Animation<double> animation) {
+    if (_listened == animation) return;
+    _unlisten();
+    _listened = animation..addStatusListener(_animationChanged);
+  }
+
+  void _unlisten() {
+    _listened?.removeStatusListener(_animationChanged);
+    _listened = null;
+  }
+
+  void _animationChanged(AnimationStatus status) {
+    if (!status.isCompleted) _stopClock();
+    _check();
+  }
 
   // 同一則提示排在每個登記的 Scaffold 上（頁面、底部面板上的那一層），由
   // [_RenderNoticeFrame] 決定哪幾份畫出來、哪一份接得到點擊。
@@ -382,66 +443,37 @@ final class ProgressNotice extends NoticeHandle {
   void finish(String message, {NoticeAction? action}) {
     if (_result.value != null) return;
     _result.value = (message: message, action: action);
+    // 結果在原處換字，從這時起再留一段完整時間。
+    _life = AppNotice.duration;
+    if (_clock != null) {
+      _stopClock();
+      _owner._tick(this);
+    }
     if (visible) return;
     if (_owner._waiting == this) _owner._waiting = null;
     _replacement = _owner.show(message, action: action);
   }
 }
 
-/// 進行中和結果各有自己的倒數。提示被換掉或頁面拆掉時跟著取消。
-class _ProgressText extends StatefulWidget {
+/// 進行中和結果共用同一條，結果回來時原處淡換。
+class _ProgressText extends StatelessWidget {
   const _ProgressText(this.notice);
   final ProgressNotice notice;
 
   @override
-  State<_ProgressText> createState() => _ProgressTextState();
-}
-
-class _ProgressTextState extends State<_ProgressText> {
-  Timer? _timer;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.notice._result.addListener(_finish);
-    _startTimer();
-  }
-
-  void _startTimer() {
-    _timer?.cancel();
-    _timer = Timer(
-      widget.notice._result.value == null
-          ? AppNotice._progressLimit
-          : AppNotice.duration,
-      widget.notice.close,
-    );
-  }
-
-  void _finish() {
-    _startTimer();
-    setState(() {});
-  }
-
-  @override
-  void dispose() {
-    widget.notice._result.removeListener(_finish);
-    _timer?.cancel();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final result = widget.notice._result.value;
-    final text = result?.message ?? widget.notice.message;
-    return AnimatedSwitcher(
-      duration: AppMotion.fade,
-      switchInCurve: AppMotion.fadeCurve,
-      switchOutCurve: AppMotion.fadeCurve,
-      child: _NoticeContent(
-        widget.notice,
-        text,
-        result?.action,
-        key: ValueKey(result),
+    return ValueListenableBuilder(
+      valueListenable: notice._result,
+      builder: (context, result, _) => AnimatedSwitcher(
+        duration: AppMotion.fade,
+        switchInCurve: AppMotion.fadeCurve,
+        switchOutCurve: AppMotion.fadeCurve,
+        child: _NoticeContent(
+          notice,
+          result?.message ?? notice.message,
+          result?.action,
+          key: ValueKey(result),
+        ),
       ),
     );
   }
@@ -745,8 +777,8 @@ class _NoticeFramePaint extends SingleChildRenderObjectWidget {
 /// - 面板收起時，面板上那一份照畫到路由拆掉，疊在頁面那一份上面（位置對齊）；
 ///   點擊穿過收起中的面板交給頁面那一份，交回不空一幀。其他正在關掉的路由
 ///   上的不畫。
-/// - 最上層是提示框、選單這類沒有提示的彈出層時，提示暫藏，計時照走；關掉
-///   後還沒到時間就再出現。
+/// - 最上層是提示框、選單這類沒有提示的彈出層時，提示暫藏，計時停下；關掉
+///   後再出現，重給完整時間（[AppNotice._tick]）。
 ///
 /// 決定放在畫與點擊的時候，路由狀態當下去讀，同一幀裡每一份看到的是同一組
 /// 狀態；元件傳進來的狀態只用來在改變時通知每一份重畫。
@@ -846,6 +878,7 @@ class _RenderNoticeFrame extends RenderProxyBox {
 
   // 任何一份改變都可能換掉該畫哪一份，每一份與面板那一層都重畫。
   void _restage() {
+    notice._check();
     for (final frame in notice._frames) {
       frame
         ..markNeedsPaint()

@@ -914,6 +914,77 @@ void main() {
       });
     }
 
+    for (final progress in [false, true]) {
+      testWidgets('${progress ? "進行中提示" : "提示"}發出後立刻開提示框：暫藏時不計時，關掉後再完整顯示', (
+        tester,
+      ) async {
+        tester_ = tester;
+        await host(tester);
+        late BuildContext dialog;
+        // 和書源登入一樣：發出提示的同一刻就跳出提示框。
+        if (progress) {
+          AppNotice.of(context).progress('正在登入');
+        } else {
+          notify(context);
+        }
+        unawaited(
+          showDialog<void>(
+            context: context,
+            builder: (c) {
+              dialog = c;
+              return const AlertDialog(content: Text('對話框'));
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 40));
+        expect(painted(), isEmpty, reason: '提示框開著');
+        Navigator.pop(dialog);
+        await tester.pump();
+        final life = progress
+            ? const Duration(seconds: 30)
+            : AppNotice.duration;
+        await tester.pump(life - const Duration(milliseconds: 100));
+        expect(painted(), hasLength(1), reason: '關掉提示框後');
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
+        expect(find.byType(SnackBar), findsNothing);
+      });
+    }
+
+    testWidgets('提示顯示中推頁、返回、開面板，仍在原本的四秒收起', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      notify(context);
+      await tester.pumpAndSettle();
+      Future<void> frames() async {
+        for (var i = 0; i < 60; i++) {
+          await tester.pump(step);
+        }
+      }
+
+      late BuildContext page;
+      unawaited(
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (c) {
+              page = c;
+              return const Scaffold(body: SizedBox.expand());
+            },
+          ),
+        ),
+      );
+      await frames();
+      Navigator.pop(page);
+      await frames();
+      openSheet();
+      await frames();
+      expect(painted(), hasLength(1));
+      await tester.pump(AppNotice.duration - step * 180);
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+    });
+
     testWidgets('從面板推入整頁：推頁一開始就由新頁接手顯示與點擊', (tester) async {
       tester_ = tester;
       await host(tester);
