@@ -24,7 +24,7 @@ class DragOverflowText extends StatelessWidget {
   final Text child;
 
   /// 只有一行、放不下時，可拖的那一行收窄到最後一個放得下的完整字：停著時
-  /// 右緣不切在半個字上，外層跟著縮（膠囊）。一個完整的字都放不下時照欄寬。
+  /// 裁切邊不切在半個字上，外層跟著縮（膠囊）。一個完整的字都放不下時照欄寬。
   final bool wholeGlyphEdge;
 
   @override
@@ -139,8 +139,10 @@ class DragOverflowText extends StatelessWidget {
     );
   }
 
-  /// 排成一行的 [tail] 在 [maxWidth] 內最後一個完整的字的右緣；一個完整的
-  /// 字都放不下時是 [maxWidth]。
+  /// 排成一行的 [tail] 停著時露出的寬度：從捲動起點那一側（由左往右是左邊，
+  /// 由右往左是右邊）量到 [maxWidth] 內最後一個完整的字（字素）的外緣；一個
+  /// 完整的字都放不下時是 [maxWidth]。照畫面位置查裁切邊上的那個字，查的次數
+  /// 固定，不隨字數增加；左右混排的字也照畫出來的位置量。
   double _wholeGlyphWidth(
     BuildContext context,
     InlineSpan tail,
@@ -157,16 +159,29 @@ class DragOverflowText extends StatelessWidget {
           child.textHeightBehavior ?? defaults.textHeightBehavior,
     )..layout();
     try {
+      // 可拖那一行的捲動方向跟著外層的書寫方向：由右往左時停著露出右端，
+      // 裁切邊在左邊。
+      final fromLeft = Directionality.of(context) == TextDirection.ltr;
+      final clip = fromLeft ? maxWidth : painter.width - maxWidth;
       final y = painter.height / 2;
-      var offset = painter.getPositionForOffset(Offset(maxWidth, y)).offset;
-      while (offset > 0) {
-        final x = painter
-            .getOffsetForCaret(TextPosition(offset: offset), Rect.zero)
-            .dx;
-        if (x <= maxWidth) return x > 0 ? x : maxWidth;
-        offset--;
+      final glyph = painter.getClosestGlyphForOffset(Offset(clip, y));
+      if (glyph == null) return maxWidth;
+      final bounds = glyph.graphemeClusterLayoutBounds;
+      // 最靠近裁切邊的字沒碰到裁切邊時，它整個看得到。
+      if (fromLeft ? bounds.right <= clip : bounds.left >= clip) {
+        return fromLeft ? bounds.right : painter.width - bounds.left;
       }
-      return maxWidth;
+      // 裁切邊上的字整個收到看不到的那一側；它就是起點那一側的第一個字時，
+      // 一個完整的字都放不下。
+      final first = painter.getClosestGlyphForOffset(
+        Offset(fromLeft ? 0 : painter.width, y),
+      );
+      if (first?.graphemeClusterCodeUnitRange ==
+          glyph.graphemeClusterCodeUnitRange) {
+        return maxWidth;
+      }
+      final edge = fromLeft ? bounds.left : painter.width - bounds.right;
+      return edge > 0 && edge < maxWidth ? edge : maxWidth;
     } finally {
       painter.dispose();
     }

@@ -1,7 +1,10 @@
+import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -629,58 +632,14 @@ void main() {
   for (final (name, media) in [
     ('default', const MediaQueryData()),
     ('system letter spacing', const MediaQueryData(letterSpacingOverride: 3)),
-    ('bold text', const MediaQueryData(boldText: true)),
   ]) {
     testWidgets('a whole-glyph edge stops the line after the last full glyph '
         '($name)', (tester) async {
-      const label = 'Night Reader 12345 夜讀很長的名稱';
       await tester.pumpWidget(
-        MaterialApp(
-          home: MediaQuery(
-            data: media,
-            child: const Scaffold(
-              body: Align(
-                alignment: Alignment.topLeft,
-                child: SizedBox(
-                  width: 112,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: DragOverflowText(
-                          wholeGlyphEdge: true,
-                          child: Text(
-                            label,
-                            style: TextStyle(fontSize: 18),
-                            maxLines: 1,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
+        wholeGlyphPage('Night Reader 12345 夜讀很長的名稱', media: media),
       );
-
-      // 停在 112 寬內最後一個完整的字的右緣（照實際畫出來的那一行量）。
+      expectWholeGlyphLine(tester, maxWidth: 112);
       final line = find.byType(SingleChildScrollView);
-      final paragraph = tester.renderObject<RenderParagraph>(
-        find.descendant(of: line, matching: find.byType(RichText)),
-      );
-      var edge = 0.0;
-      for (var i = 1; i <= label.length; i++) {
-        final x = paragraph
-            .getOffsetForCaret(TextPosition(offset: i), Rect.zero)
-            .dx;
-        if (x > 112) break;
-        edge = x;
-      }
-      expect(edge, greaterThan(0));
-      expect(tester.getSize(find.byType(DragOverflowText)).width, edge);
-      expect(tester.getSize(line).width, edge);
       await tester.drag(line, const Offset(-60, 0));
       await tester.pumpAndSettle();
       final position = tester
@@ -689,6 +648,137 @@ void main() {
           )
           .position;
       expect(position.pixels, greaterThan(0));
+    });
+  }
+
+  for (final (name, label, direction) in [
+    (
+      'right-to-left words in a left-to-right line',
+      'אבגדהוזחטיכלמנסעפצקרשת',
+      TextDirection.ltr,
+    ),
+    ('a right-to-left line', 'אבגדהוזחטיכלמנסעפצקרשת', TextDirection.rtl),
+    ('emoji in a right-to-left line', '😀' * 12, TextDirection.rtl),
+    ('joined emoji', '👨‍👩‍👧' * 6, TextDirection.ltr),
+    ('joined emoji in a right-to-left line', '👨‍👩‍👧' * 6, TextDirection.rtl),
+  ]) {
+    testWidgets('a whole-glyph edge never cuts a character ($name)', (
+      tester,
+    ) async {
+      // 每個寬度都量：裁切邊落在字素中間、或落在由右往左那一段裡時，
+      // 停著的那一行都要收在完整的字上。
+      for (var width = 40.0; width <= 200; width += 7) {
+        await tester.pumpWidget(
+          wholeGlyphPage(label, width: width, direction: direction),
+        );
+        expectWholeGlyphLine(tester, maxWidth: width, reason: 'width $width');
+      }
+    });
+  }
+
+  group('with a font whose bold glyphs are wider', () {
+    setUpAll(loadWeightFont);
+
+    testWidgets('a whole-glyph edge measures the system bold text', (
+      tester,
+    ) async {
+      const label = 'Night Reader keeps the whole name';
+      const style = TextStyle(
+        fontFamily: weightFont,
+        fontSize: 18,
+        letterSpacing: 0,
+      );
+      final regular = lastWholeGlyphEdge(label, style, 112);
+      final bold = lastWholeGlyphEdge(
+        label,
+        style.copyWith(fontWeight: FontWeight.bold),
+        112,
+      );
+      expect(regular, isNot(moreOrLessEquals(bold)), reason: '粗體要換掉最後一個完整的字');
+
+      await tester.pumpWidget(
+        wholeGlyphPage(
+          label,
+          style: style,
+          media: const MediaQueryData(boldText: true),
+        ),
+      );
+      expect(
+        tester.getSize(find.byType(SingleChildScrollView)).width,
+        moreOrLessEquals(bold),
+      );
+      expectWholeGlyphLine(tester, maxWidth: 112);
+    });
+  });
+
+  for (final emoji in ['😀', '👨‍👩‍👧', '👍🏽']) {
+    testWidgets('an overflowing line that starts with $emoji keeps its ink '
+        'where a fitting one has it', (tester) async {
+      const style = TextStyle(fontSize: 18, height: 1.4);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(
+                  key: ValueKey('fits'),
+                  width: 112,
+                  child: DragOverflowText(
+                    child: UiText('日', style: style, maxLines: 1),
+                  ),
+                ),
+                SizedBox(
+                  key: const ValueKey('one'),
+                  width: 112,
+                  child: DragOverflowText(
+                    child: UiText(
+                      '$emoji$longLabel',
+                      style: style,
+                      maxLines: 1,
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  key: const ValueKey('two'),
+                  width: 112,
+                  child: DragOverflowText(
+                    child: UiText(
+                      '一二三四五六$emoji$longLabel',
+                      style: style,
+                      maxLines: 2,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      double inkShift(Finder finder) {
+        final centered = tester.renderObject<RenderInkCentered>(
+          find.descendant(of: finder, matching: find.byType(InkCentered)).last,
+        );
+        return (centered.child!.parentData! as BoxParentData).offset.dy;
+      }
+
+      final fits = inkShift(find.byKey(const ValueKey('fits')));
+      expect(fits, isNot(0));
+      for (final key in ['one', 'two']) {
+        final line = find.descendant(
+          of: find.byKey(ValueKey(key)),
+          matching: find.byType(SingleChildScrollView),
+        );
+        final tail = tester
+            .widget<RichText>(
+              find.descendant(of: line, matching: find.byType(RichText)),
+            )
+            .text
+            .toPlainText();
+        expect(tail, startsWith(emoji), reason: key);
+        expect(inkShift(line), moreOrLessEquals(fits), reason: key);
+      }
     });
   }
 
@@ -729,4 +819,132 @@ void main() {
     );
     expect(inkTop(1), moreOrLessEquals(inkTop(0)));
   });
+}
+
+/// 測試用的字族：一般與粗體的字寬不同（Flutter SDK 內附的 Roboto）。
+const weightFont = 'TestWeightRoboto';
+
+Future<void> loadWeightFont() async {
+  final root = Platform.environment['FLUTTER_ROOT'];
+  if (root == null) throw StateError('沒有 FLUTTER_ROOT，找不到 SDK 內附的字型');
+  final loader = FontLoader(weightFont);
+  for (final name in ['Roboto-Regular.ttf', 'Roboto-Bold.ttf']) {
+    // Windows 的 SDK 是小寫檔名，Linux 的是大寫；Linux 分大小寫。
+    final file = [name, name.toLowerCase()]
+        .map((n) => File('$root/bin/cache/artifacts/material_fonts/$n'))
+        .firstWhere(
+          (file) => file.existsSync(),
+          orElse: () => throw StateError('找不到 SDK 內附的 $name'),
+        );
+    loader.addFont(Future.value(ByteData.sublistView(file.readAsBytesSync())));
+  }
+  await loader.load();
+}
+
+/// 一行放不下、膠囊收到完整的字的頁面。
+Widget wholeGlyphPage(
+  String label, {
+  double width = 112,
+  TextStyle style = const TextStyle(fontSize: 18),
+  MediaQueryData media = const MediaQueryData(),
+  TextDirection direction = TextDirection.ltr,
+}) {
+  return MaterialApp(
+    home: MediaQuery(
+      data: media,
+      child: Directionality(
+        textDirection: direction,
+        child: Scaffold(
+          body: Align(
+            alignment: AlignmentDirectional.topStart,
+            child: SizedBox(
+              width: width,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: DragOverflowText(
+                      wholeGlyphEdge: true,
+                      child: Text(label, style: style, maxLines: 1),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// 每個字素（畫面上的一個完整字）各自的字框。
+List<Rect> graphemeBoxes(
+  String text,
+  List<TextBox> Function(TextSelection) boxesFor,
+) {
+  final boxes = <Rect>[];
+  var start = 0;
+  for (final grapheme in text.characters) {
+    final end = start + grapheme.length;
+    final parts = boxesFor(TextSelection(baseOffset: start, extentOffset: end));
+    start = end;
+    if (parts.isEmpty) continue;
+    boxes.add(
+      parts.map((box) => box.toRect()).reduce((a, b) => a.expandToInclude(b)),
+    );
+  }
+  return boxes;
+}
+
+/// 照一般排版量 [label] 由左起放得進 [maxWidth] 的完整字右緣。
+double lastWholeGlyphEdge(String label, TextStyle style, double maxWidth) {
+  final painter = TextPainter(
+    text: TextSpan(text: label, style: style),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  final boxes = graphemeBoxes(label, painter.getBoxesForSelection);
+  painter.dispose();
+  return boxes
+      .map((box) => box.right)
+      .where((right) => right <= maxWidth)
+      .reduce(math.max);
+}
+
+/// 停著的那一行只露出完整的字：沒有字被裁切邊切到一半，而且從起始邊算起，
+/// 下一個字就放不進 [maxWidth]（一個完整的字都放不下時照 [maxWidth]）。
+void expectWholeGlyphLine(
+  WidgetTester tester, {
+  required double maxWidth,
+  String? reason,
+}) {
+  final line = find.byType(SingleChildScrollView);
+  final paragraph = tester.renderObject<RenderParagraph>(
+    find.descendant(of: line, matching: find.byType(RichText)),
+  );
+  final visible = tester.getRect(line);
+  final transform = paragraph.getTransformTo(null);
+  final boxes = graphemeBoxes(
+    paragraph.text.toPlainText(),
+    paragraph.getBoxesForSelection,
+  ).map((box) => MatrixUtils.transformRect(transform, box)).toList();
+  const epsilon = 0.01;
+
+  // 由左往右排時從左邊算起，由右往左時從右邊算起。
+  final ltr = Directionality.of(tester.element(line)) == TextDirection.ltr;
+  double far(Rect box) =>
+      ltr ? box.right - visible.left : visible.right - box.left;
+  double near(Rect box) =>
+      ltr ? box.left - visible.left : visible.right - box.right;
+  final hidden = boxes.where((box) => far(box) > maxWidth + epsilon);
+  final fits = boxes.any((box) => far(box) <= maxWidth + epsilon);
+  final expected = fits ? hidden.map(near).reduce(math.min) : maxWidth;
+  expect(visible.width, moreOrLessEquals(expected), reason: reason);
+  if (!fits) return;
+  // 起點那一側照字型原本的位置，只看裁切邊。
+  final clip = ltr ? visible.right : visible.left;
+  for (final box in boxes) {
+    final cut = box.left < clip - epsilon && box.right > clip + epsilon;
+    expect(cut, isFalse, reason: '$reason: $box 被裁切邊切到一半');
+  }
 }

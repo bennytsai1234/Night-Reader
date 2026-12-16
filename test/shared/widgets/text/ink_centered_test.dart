@@ -68,4 +68,35 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('以表情符號開頭的字也照第一個完整的字置中字墨', (tester) async {
+    const style = TextStyle(fontSize: 20, height: 1.4);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              UiText('日', key: ValueKey('cjk'), style: style),
+              UiText('😀日', key: ValueKey('emoji'), style: style),
+              UiText('👨‍👩‍👧日', key: ValueKey('joined'), style: style),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    double shift(String key) {
+      final centered = tester.renderObject<RenderInkCentered>(
+        find.descendant(
+          of: find.byKey(ValueKey(key)),
+          matching: find.byType(InkCentered),
+        ),
+      );
+      return (centered.child!.parentData! as BoxParentData).offset.dy;
+    }
+
+    expect(shift('cjk'), isNot(0));
+    expect(shift('emoji'), moreOrLessEquals(shift('cjk')));
+    expect(shift('joined'), moreOrLessEquals(shift('cjk')));
+  });
 }
