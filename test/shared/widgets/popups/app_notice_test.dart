@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_layers.dart';
@@ -311,7 +312,10 @@ void main() {
       tester.platformDispatcher.textScaleFactorTestValue = scale;
       addTearDown(tester.view.reset);
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-      await open(tester);
+      await open(
+        tester,
+        theme: buildAppTheme(AppStyle.plain, Brightness.light),
+      );
       notices.show('已複製');
       await tester.pumpAndSettle();
       final single = tester.getRect(surface());
@@ -332,8 +336,29 @@ void main() {
       notices.show(long);
       await expectOneLine(long);
       const mixed = '連線 WebDAV 失敗：伺服器回應 HTTP 503，請稍後再試一次，或檢查網址與帳號密碼';
-      notices.show(mixed, action: (label: '重試', onPressed: () {}));
+      var retried = false;
+      notices.show(
+        mixed,
+        action: (label: '重試', onPressed: () => retried = true),
+      );
       await expectOneLine(mixed);
+      // 放不下的那一行可以拖到結尾，拖動不收起提示、不按到按鈕。
+      final start = tester.getRect(find.text(mixed).last);
+      // 整行比畫面寬，從看得到的開頭拖。
+      await tester.dragFrom(
+        start.centerLeft + const Offset(40, 0),
+        const Offset(-2000, 0),
+      );
+      await tester.pumpAndSettle();
+      final end = tester.getRect(find.text(mixed).last);
+      expect(end.left, lessThan(start.left));
+      // 結尾露出來：停在訊息欄右緣（收到完整的字，最多少一個字寬）。
+      final edge = tester.getRect(divider()).left - AppSpacing.md;
+      expect(end.right, lessThanOrEqualTo(edge + 0.5));
+      expect(end.right, greaterThan(edge - 15 * scale - 1));
+      expect(bar, findsOneWidget);
+      expect(retried, isFalse);
+      expect(tester.takeException(), isNull);
       UndoNotice().show(context, message: (_) => long, undo: () {});
       await expectOneLine(long);
       await tester.tap(find.text('復原'));
@@ -342,6 +367,11 @@ void main() {
       progress.finish(mixed, action: (label: '前往驗證', onPressed: () {}));
       await expectOneLine(mixed);
       // 按鈕的字也只排一行，不被擠窄。
+      final button = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text('前往驗證'), matching: find.byType(RichText)),
+      );
+      expect(button.maxLines, 1);
+      expect(button.softWrap, isFalse);
       expect(
         tester.getSize(find.text('前往驗證')).height,
         lessThan(14 * 1.25 * scale * 1.5),
@@ -356,6 +386,13 @@ void main() {
         resume: false,
       );
       await expectOneLine(long);
+      // 長訊息往下滑一樣收起。
+      await tester.dragFrom(
+        tester.getRect(find.text(long).last).centerLeft + const Offset(40, 0),
+        const Offset(0, 140),
+      );
+      await tester.pumpAndSettle();
+      expect(bar, findsNothing);
     });
   }
 
