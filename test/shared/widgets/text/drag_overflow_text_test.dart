@@ -682,32 +682,35 @@ void main() {
     testWidgets('a whole-glyph edge measures the system bold text', (
       tester,
     ) async {
+      // 69 寬：一般字重放得下「Night Re」，粗體的「e」放不下，只到「Night R」。
       const label = 'Night Reader keeps the whole name';
+      const width = 69.0;
       const style = TextStyle(
         fontFamily: weightFont,
         fontSize: 18,
         letterSpacing: 0,
       );
-      final regular = lastWholeGlyphEdge(label, style, 112);
-      final bold = lastWholeGlyphEdge(
+      final regular = wholeGlyphsFrom(label, style, width);
+      final bold = wholeGlyphsFrom(
         label,
         style.copyWith(fontWeight: FontWeight.bold),
-        112,
+        width,
       );
-      expect(regular, isNot(moreOrLessEquals(bold)), reason: '粗體要換掉最後一個完整的字');
+      expect(regular.count, isNot(bold.count), reason: '粗體要換掉最後一個完整的字');
 
       await tester.pumpWidget(
         wholeGlyphPage(
           label,
+          width: width,
           style: style,
           media: const MediaQueryData(boldText: true),
         ),
       );
       expect(
         tester.getSize(find.byType(SingleChildScrollView)).width,
-        moreOrLessEquals(bold),
+        moreOrLessEquals(bold.edge),
       );
-      expectWholeGlyphLine(tester, maxWidth: 112);
+      expectWholeGlyphLine(tester, maxWidth: width);
     });
   });
 
@@ -897,18 +900,21 @@ List<Rect> graphemeBoxes(
   return boxes;
 }
 
-/// 照一般排版量 [label] 由左起放得進 [maxWidth] 的完整字右緣。
-double lastWholeGlyphEdge(String label, TextStyle style, double maxWidth) {
+/// 照一般排版量 [label] 由左起放得進 [maxWidth] 的完整字：幾個字、最後
+/// 一個的右緣。
+({int count, double edge}) wholeGlyphsFrom(
+  String label,
+  TextStyle style,
+  double maxWidth,
+) {
   final painter = TextPainter(
     text: TextSpan(text: label, style: style),
     textDirection: TextDirection.ltr,
   )..layout();
   final boxes = graphemeBoxes(label, painter.getBoxesForSelection);
   painter.dispose();
-  return boxes
-      .map((box) => box.right)
-      .where((right) => right <= maxWidth)
-      .reduce(math.max);
+  final rights = boxes.map((box) => box.right).where((r) => r <= maxWidth);
+  return (count: rights.length, edge: rights.reduce(math.max));
 }
 
 /// 停著的那一行只露出完整的字：沒有字被裁切邊切到一半，而且從起始邊算起，
