@@ -97,6 +97,17 @@ class AudiobookProgressSuggestion {
   final Future<void> Function() jump;
 }
 
+/// 存進度的結果（[AudiobookPlayer._store]）。
+enum _Saved {
+  saved,
+
+  /// 開書中、還沒有開好的一集或寫入出錯：這次不存。
+  skipped,
+
+  /// 手上的書被換掉了（[BookInUse.isCurrent]）：存不進去，要照資料庫重開。
+  replaced,
+}
+
 /// 有聲書的播放（ADR 0055）。整個 App 一個，離開播放器畫面照樣在播；
 /// 播放器畫面、離開播放器時的圓鈕、通知與鎖定畫面都看它。
 ///
@@ -244,6 +255,15 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 比不上就是被之後的動作取代了。同一個階段（例如連按兩次下一集都在
   /// 載入這一集）也要分得出是哪一次，所以不收進階段。
   int _generation = 0;
+
+  /// 正在關掉手上的書（[_close]）的次數：這時存進度發現書被換掉也不重開，
+  /// 停止、開了別本算數。開書的關閉途中按了停止或又開別本時會有兩次同時在關。
+  int _closings = 0;
+  bool get _closing => _closings > 0;
+
+  /// 關過幾次書（[_close]）：開書關掉手上那本的途中又有別的關閉（停止、開了
+  /// 別本），這次開書就作廢。換集、接下一集不算，不擋開書。
+  int _closed = 0;
 
   /// 正在換到哪一集：目錄選集、上一集、下一集按下去就記下，存好這一集的
   /// 進度、[_load] 接下它才清掉。等的這段時間上一集播完、回到前景接另一台
@@ -447,38 +467,59 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     await _start(book, chapterIndex: chapterIndex, play: true);
   }
 
-  /// 還原備份換掉了播著的書（[BookInUse.replacement]），之後的進度存不進去：
-  /// 照還原後資料庫裡的進度重開同一本，播著（或開書、載入中要播）的接著播，
-  /// 暫停、播完、播不出來的停著。同文字與漫畫閱讀器從設定回來時重開；播放器
-  /// 整個 App 共用，由還原的地方叫（[followRestoreIfOpen]）。沒換掉、書被刪了
-  /// 或沒在播時不動。定時照剩下的時間接著倒數。
+  /// 還原備份之後叫（[followRestoreIfOpen]）：播著的書被還原換掉了就照還原的
+  /// 進度重開（[_followReplacement]）。存進度時也會發現，但暫停、播完時不存，
+  /// 還原完要馬上照還原的進度顯示，按播放才不會先播一段舊的位置。同文字與
+  /// 漫畫閱讀器從設定回來時重開。
   Future<void> followRestore() async {
-    final book = _book;
     final inUse = _inUse;
-    if (book == null || inUse == null) return;
+    if (inUse != null) await _followReplacement(inUse);
+  }
+
+  /// 手上的書被換掉了（[BookInUse.replacement]：還原備份、在書籍詳情換源、
+  /// 移出書架又加回），之後的進度存不進去：照資料庫裡現在的這本與進度重開
+  /// 同一本，要出聲的（播著、開書或載入中要播）接著播，暫停、播完、播不出來
+  /// 的停著。[chapterIndex] 是讀者剛選的那一集（[_switchTo]）：照它從頭播。
+  /// 查的時候停止、開了別本或又換了集：使用者按的算數。書被刪了不動。定時
+  /// 照剩下的時間接著倒數。傳回有沒有重開。
+  Future<bool> _followReplacement(BookInUse stale, {int? chapterIndex}) async {
+    final book = _book;
+    if (book == null || _closing || !identical(stale, _inUse)) return false;
     final generation = _generation;
     try {
-      final restored = await inUse.replacement(_books);
-      // 查的時候停止、開了別本或換了集：使用者按的算數。
+      final restored = await stale.replacement(_books);
       if (restored == null ||
+          _closing ||
           generation != _generation ||
           !identical(book, _book)) {
-        return;
+        return false;
       }
-      final play = switch (_phase) {
-        AudiobookPhase.playing => true,
-        AudiobookPhase.opening || AudiobookPhase.loading => _wantPlay,
-        _ => false,
-      };
+      final play =
+          _wantPlay &&
+          (chapterIndex != null ||
+              switch (_phase) {
+                AudiobookPhase.playing ||
+                AudiobookPhase.opening ||
+                AudiobookPhase.loading => true,
+                _ => false,
+              });
       // 關掉再開的空檔這本書照樣算開著，不讓自動換源趁隙換掉（ADR 0069）。
       final keep = BooksInUse.hold(restored.bookUrl);
       try {
-        await _start(restored, play: play, keepTimer: true);
+        await _start(
+          restored,
+          // 換了網址（換源）的目錄不同，集數對不上：照資料庫換算好的那集。
+          chapterIndex: restored.bookUrl == book.bookUrl ? chapterIndex : null,
+          play: play,
+          keepTimer: true,
+        );
       } finally {
         keep.release();
       }
+      return true;
     } catch (error, stackTrace) {
-      AppLog.e('還原後重開有聲書失敗', error: error, stackTrace: stackTrace);
+      AppLog.e('書被換掉後重開有聲書失敗', error: error, stackTrace: stackTrace);
+      return false;
     }
   }
 
@@ -493,7 +534,11 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     required bool play,
     bool keepTimer = false,
   }) async {
-    await _close(keepTimer: keepTimer);
+    final closing = _close(keepTimer: keepTimer);
+    final closed = _closed;
+    await closing;
+    // 關掉手上那本的途中停止或又開了別本：之後按的算數，這次不再開。
+    if (closed != _closed) return;
     final generation = ++_generation;
     _book = book;
     _inUse = BooksInUse.hold(book.bookUrl);
@@ -566,7 +611,15 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     final generation = ++_generation;
     _switchingTo = index;
     _wantPlay = true;
-    await _saveProgress();
+    final inUse = _inUse;
+    final saved = await _store();
+    if (generation != _generation) return;
+    // 書被換掉了：照換好的那本重開，播選的這一集。
+    if (saved == _Saved.replaced &&
+        inUse != null &&
+        await _followReplacement(inUse, chapterIndex: index)) {
+      return;
+    }
     if (generation != _generation) return;
     await _load(index, start: Duration.zero);
   }
@@ -886,13 +939,20 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     notifyListeners();
   }
 
-  /// [keepTimer]：馬上重開同一本（[followRestore]），定時只停住倒數、不清掉。
+  /// [keepTimer]：馬上重開同一本（[_followReplacement]），定時只停住倒數、
+  /// 不清掉。
   Future<void> _close({bool keepTimer = false}) async {
     if (_book == null) return;
     _generation++;
-    await _saveProgress();
-    await _listenTime?.stop();
-    await _engine?.stop();
+    _closed++;
+    _closings++;
+    try {
+      await _store();
+      await _listenTime?.stop();
+      await _engine?.stop();
+    } finally {
+      _closings--;
+    }
     _book = null;
     _inUse?.release();
     _inUse = null;
@@ -1041,13 +1101,24 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 現在聽到哪寫進書與資料庫（換源前用：照它對到新書源的同一集）。
   Future<void> saveProgress() => _saveProgress();
 
-  /// 存好這一集聽到哪；傳回有沒有存成。
+  /// 存好這一集聽到哪；傳回有沒有存成。手上的書被換掉了（還原備份、在書籍
+  /// 詳情換源、移出書架又加回）存不進去，照資料庫重開（[_followReplacement]）。
   Future<bool> _saveProgress() async {
-    if (_phase == AudiobookPhase.opening) return false;
+    final inUse = _inUse;
+    final saved = await _store();
+    if (saved == _Saved.replaced && inUse != null) {
+      unawaited(_followReplacement(inUse));
+    }
+    return saved == _Saved.saved;
+  }
+
+  /// 存好這一集聽到哪。
+  Future<_Saved> _store() async {
+    if (_phase == AudiobookPhase.opening) return _Saved.skipped;
     final book = _book;
     final indexAtSave = _index;
     final chapter = this.chapter;
-    if (book == null || chapter == null) return false;
+    if (book == null || chapter == null) return _Saved.skipped;
     final ms = position.value.inMilliseconds;
     _lastSaved = _now();
     book
@@ -1085,12 +1156,12 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         );
         return true;
       });
-      if (!saved) return false;
+      if (!saved) return _Saved.replaced;
       if (moved case final time?) book.progressTime = time;
-      return true;
+      return _Saved.saved;
     } catch (error, stackTrace) {
       AppLog.e('存收聽進度失敗', error: error, stackTrace: stackTrace);
-      return false;
+      return _Saved.skipped;
     }
   }
 
