@@ -736,7 +736,7 @@ void main() {
         },
       );
     }
-  });
+  }, skip: arabicFontPath == null ? '找不到支援阿拉伯文的字型' : false);
 
   group('with a font whose bold glyphs are wider', () {
     setUpAll(loadWeightFont);
@@ -909,21 +909,19 @@ Future<void> loadWeightFont() async {
 /// 測試用的字族：阿拉伯字母會連寫（系統內附、支援阿拉伯文的字型）。
 const arabicFont = 'TestArabicJoined';
 
+/// 這台電腦上第一個支援阿拉伯文的系統字型；CI 不裝字型，找不到時略過。
+final arabicFontPath = [
+  '/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf',
+  '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+  'C:/Windows/Fonts/arial.ttf',
+  '/System/Library/Fonts/Supplemental/Arial.ttf',
+].where((path) => File(path).existsSync()).firstOrNull;
+
 Future<void> loadArabicFont() async {
-  const candidates = [
-    '/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf',
-    '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
-    'C:/Windows/Fonts/arial.ttf',
-    '/System/Library/Fonts/Supplemental/Arial.ttf',
-  ];
-  final file = candidates
-      .map(File.new)
-      .firstWhere(
-        (file) => file.existsSync(),
-        orElse: () => throw StateError('找不到支援阿拉伯文的字型，試過：$candidates'),
-      );
+  final path = arabicFontPath;
+  if (path == null) return;
   final loader = FontLoader(arabicFont)
-    ..addFont(Future.value(ByteData.sublistView(file.readAsBytesSync())));
+    ..addFont(Future.value(ByteData.sublistView(File(path).readAsBytesSync())));
   await loader.load();
 }
 
