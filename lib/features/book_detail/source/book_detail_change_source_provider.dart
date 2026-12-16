@@ -135,8 +135,9 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
   Future<void> _search(int searchId) async {
     final enabledSources = await _loadEnabledSources();
     if (!_isSearchActive(searchId)) return;
-    await _loadShelf();
+    final shelf = await _readShelf();
     if (!_isSearchActive(searchId)) return;
+    _shelfUrls = shelf;
 
     // 搜尋把繁簡兩種寫法的同一本書併成一張卡，這本書可能是任一種寫法：
     // 兩種書名都要搜，比對時繁簡視為相同。字典還在背景載入時先等它，載入
@@ -390,18 +391,22 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     return enabledSources;
   }
 
-  /// [result] 這個書源的同一本書已經在書架上：換源換不過去（兩本各有自己
-  /// 的進度，[SourceSwitchService.commitSwitch] 擋下），清單上標出來。
-  bool isOnShelf(SearchBook result) =>
-      result.bookUrl != book.bookUrl && _shelfUrls.contains(result.bookUrl);
+  /// [result] 這個書源的同一本書（照詳情抓完後的網址）已經在書架上：換源
+  /// 換不過去（兩本各有自己的進度，[SourceSwitchService.commitSwitch] 擋
+  /// 下），清單上標出來。書架照最近一輪還有效的搜尋讀的。
+  bool isOnShelf(SearchBook result) {
+    final url = _tocs[_resultKey(result)]?.bookUrl ?? result.bookUrl;
+    return url != book.bookUrl && _shelfUrls.contains(url);
+  }
 
-  Future<void> _loadShelf() async {
+  /// 書架上的書的網址；讀不到是空的：只是不標，選了照樣由換源說明原因。
+  Future<Set<String>> _readShelf() async {
     try {
       final shelf = await (_bookDao ?? getIt<BookDao>()).getInBookshelf();
-      _shelfUrls = {for (final book in shelf) book.bookUrl};
+      return {for (final book in shelf) book.bookUrl};
     } catch (error) {
-      // 讀不到只是不標，選了照樣由換源說明原因。
       AppLog.w('換源清單讀書架失敗，不標已在書架上的書源: $error');
+      return const {};
     }
   }
 
@@ -427,11 +432,12 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     _rebuildFilteredResults();
   }
 
-  /// 抓到目錄的結果：章數，與留給換源用的詳情、目錄（[SourceToc]）。
+  /// 抓到目錄的結果：章數、詳情抓完後這本書的網址（詳情規則可能改寫，換源
+  /// 寫的是這個網址），與留給換源用的詳情、目錄（[SourceToc]）。
   /// 留著的目錄總共超過 [_maxKeptChapters] 章時只記章數（同 Legado
   /// 換源的上限），選它換源時再抓一次。換分組、切換校驗作者時沿用，按
   /// 「重新搜尋」時清掉（[refreshSearch]）。
-  final Map<String, ({int count, SourceToc? toc})> _tocs = {};
+  final Map<String, ({int count, String bookUrl, SourceToc? toc})> _tocs = {};
   int _keptChapters = 0;
   static const int _maxKeptChapters = 30000;
 
@@ -480,7 +486,11 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
           final count = toc.chapters.length;
           final keep = _keptChapters + count <= _maxKeptChapters;
           if (keep) _keptChapters += count;
-          _tocs[key] = (count: count, toc: keep ? toc : null);
+          _tocs[key] = (
+            count: count,
+            bookUrl: toc.book.bookUrl,
+            toc: keep ? toc : null,
+          );
           return true;
         } catch (_) {
           return false;

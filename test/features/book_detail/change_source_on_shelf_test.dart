@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
@@ -19,8 +21,22 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
 import 'change_source_sites.dart';
 
-/// 每個書源都搜到同一本，網址是 `書源/book`。
+/// 每個書源都搜到同一本，網址是 `書源/book`；[rewrite] 裡的書源的詳情規則
+/// 把網址改成 `書源/real`。
 class _Sites extends BookSourceService with ChapterListSites {
+  _Sites({this.rewrite = const {}});
+
+  final Set<String> rewrite;
+
+  @override
+  Future<Book> getBookInfo(
+    BookSource source,
+    Book book, {
+    CancelToken? cancelToken,
+  }) async => rewrite.contains(source.bookSourceUrl)
+      ? book.copyWith(bookUrl: '${source.bookSourceUrl}/real')
+      : book;
+
   @override
   Future<List<SearchBook>> searchBooks(
     BookSource source,
@@ -40,6 +56,17 @@ class _Sites extends BookSourceService with ChapterListSites {
   ];
 }
 
+/// [shelf] 有值時讀書架改用它（讀不到、讀得慢）。
+class _Books extends BookDao {
+  _Books(super.db);
+
+  Future<List<Book>> Function()? shelf;
+
+  @override
+  Future<List<Book>> getInBookshelf() =>
+      shelf?.call() ?? super.getInBookshelf();
+}
+
 void main() {
   // 換源會載入繁簡字典（asset），要有測試用的 binding。
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -55,9 +82,22 @@ void main() {
   const free = 'https://free.example';
 
   late AppDatabase db;
+  late _Books books;
+
+  Future<void> shelve(String url, String origin) => books.upsert(
+    Book(
+      bookUrl: url,
+      origin: origin,
+      name: '夜雨聽書',
+      author: '沈知秋',
+      isInBookshelf: true,
+    ),
+  );
 
   /// 書架上有這本，和 [shelved] 書源的同一本；搜完回傳清單的資料。
-  Future<BookDetailChangeSourceProvider> search() async {
+  Future<BookDetailChangeSourceProvider> search({
+    Set<String> rewrite = const {},
+  }) async {
     db = AppDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final sourceDao = BookSourceDao(db);
@@ -66,20 +106,12 @@ void main() {
         BookSource(bookSourceUrl: url, bookSourceName: url, customOrder: i),
       );
     }
-    final books = BookDao(db);
+    books = _Books(db);
     await books.upsert(book);
-    await books.upsert(
-      Book(
-        bookUrl: '$shelved/book',
-        origin: shelved,
-        name: '夜雨聽書',
-        author: '沈知秋',
-        isInBookshelf: true,
-      ),
-    );
+    await shelve('$shelved/book', shelved);
     final provider = BookDetailChangeSourceProvider(
       book,
-      service: _Sites(),
+      service: _Sites(rewrite: rewrite),
       sourceDao: sourceDao,
       searchBookDao: SearchBookDao(db),
       bookDao: books,
@@ -100,17 +132,76 @@ void main() {
     // 這本自己（網址相同）不算。
     expect(provider.isOnShelf(book.toSearchBook()), isFalse);
 
-    await BookDao(db).upsert(
-      Book(
-        bookUrl: '$free/book',
-        origin: free,
-        name: '夜雨聽書',
-        author: '沈知秋',
-        isInBookshelf: true,
-      ),
-    );
+    await shelve('$free/book', free);
     await provider.refreshSearch();
     expect(provider.isOnShelf(result(provider, free)), isTrue);
+  });
+
+  test('詳情規則改寫網址時照改寫後的網址判斷（換源寫的是這個）', () async {
+    final provider = await search(rewrite: {shelved, free});
+    addTearDown(provider.dispose);
+    // 書架上的是搜尋結果的網址，換過去寫的是改寫後的網址：換得過去。
+    expect(provider.isOnShelf(result(provider, shelved)), isFalse);
+
+    await shelve('$free/real', free);
+    await provider.startSearch();
+    expect(provider.isOnShelf(result(provider, free)), isTrue);
+  });
+
+  test('重讀書架讀不到時不標，不沿用上一輪', () async {
+    final provider = await search();
+    addTearDown(provider.dispose);
+    expect(provider.isOnShelf(result(provider, shelved)), isTrue);
+
+    books.shelf = () async => throw StateError('讀不到');
+    await provider.startSearch();
+    expect(provider.isOnShelf(result(provider, shelved)), isFalse);
+  });
+
+  test('被新一輪取代的搜尋晚讀完書架，不蓋掉新一輪的', () async {
+    final provider = await search();
+    addTearDown(provider.dispose);
+    final stale = Completer<List<Book>>();
+    books.shelf = () => stale.future;
+    final first = provider.startSearch();
+    await pumpEventQueue();
+
+    books.shelf = null;
+    await provider.startSearch();
+    expect(provider.isOnShelf(result(provider, shelved)), isTrue);
+
+    stale.complete(const []);
+    await first;
+    expect(provider.isOnShelf(result(provider, shelved)), isTrue);
+  });
+
+  testWidgets('字級放大時已在書架上的列不溢出', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Scaffold(
+          body: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: SizedBox(
+              width: 316,
+              child: BookDetailChangeSourceItem(
+                searchBook: SearchBook(
+                  bookUrl: '$shelved/book',
+                  name: '夜雨聽書',
+                  author: '沈知秋',
+                  origin: shelved,
+                  originName: '名字很長很長的一個書源',
+                ),
+                chapterCount: 123456,
+                onShelf: true,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('已在書架上'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   for (final borrow in [false, true]) {
@@ -153,6 +244,10 @@ void main() {
       expect(label(shelved), borrow ? findsNothing : findsOneWidget);
       expect(label(free), findsNothing);
       expect(find.text('已在書架上'), borrow ? findsNothing : findsOneWidget);
+      expect(
+        tester.widget<BookDetailChangeSourceItem>(row(shelved)).onShelf,
+        !borrow,
+      );
       if (borrow) return;
 
       await tester.tap(row(shelved));

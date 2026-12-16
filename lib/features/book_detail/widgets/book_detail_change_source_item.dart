@@ -96,10 +96,15 @@ class BookDetailChangeSourceItem extends StatelessWidget {
                             ],
                             if (onShelf) ...[
                               const SizedBox(width: AppSpacing.sm),
-                              UiText(
-                                '已在書架上',
-                                maxLines: 1,
-                                style: secondaryStyle,
+                              // 字級放大時和名稱一起縮，拖得看完整。
+                              Flexible(
+                                child: DragOverflowText(
+                                  child: UiText(
+                                    '已在書架上',
+                                    maxLines: 1,
+                                    style: secondaryStyle,
+                                  ),
+                                ),
                               ),
                             ],
                           ],
