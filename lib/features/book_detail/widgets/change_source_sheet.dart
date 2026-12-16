@@ -357,6 +357,10 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
                           child: BookDetailChangeSourceItem(
                             searchBook: result,
                             chapterCount: provider.chapterCountOf(result),
+                            // 借源不受書架影響，照樣能借。
+                            onShelf:
+                                widget.borrow == null &&
+                                provider.isOnShelf(result),
                             onTap: () => _handleSelect(
                               context,
                               result,
