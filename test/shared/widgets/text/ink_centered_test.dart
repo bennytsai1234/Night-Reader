@@ -99,4 +99,43 @@ void main() {
     expect(shift('emoji'), moreOrLessEquals(shift('cjk')));
     expect(shift('joined'), moreOrLessEquals(shift('cjk')));
   });
+
+  testWidgets('朗讀用的替代文字不影響字墨置中', (tester) async {
+    const style = TextStyle(fontSize: 20, height: 1.4);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              UiText('日', key: ValueKey('cjk'), style: style),
+              UiText.rich(
+                TextSpan(text: '👨‍👩‍👧日', semanticsLabel: '家庭'),
+                key: ValueKey('shorter'),
+                style: style,
+              ),
+              UiText.rich(
+                TextSpan(text: '日', semanticsLabel: ''),
+                key: ValueKey('empty'),
+                style: style,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    double shift(String key) {
+      final centered = tester.renderObject<RenderInkCentered>(
+        find.descendant(
+          of: find.byKey(ValueKey(key)),
+          matching: find.byType(InkCentered),
+        ),
+      );
+      return (centered.child!.parentData! as BoxParentData).offset.dy;
+    }
+
+    expect(shift('cjk'), isNot(0));
+    expect(shift('shorter'), moreOrLessEquals(shift('cjk')));
+    expect(shift('empty'), moreOrLessEquals(shift('cjk')));
+  });
 }

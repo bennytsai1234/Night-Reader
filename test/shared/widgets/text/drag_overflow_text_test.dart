@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -676,6 +677,67 @@ void main() {
     });
   }
 
+  for (final direction in TextDirection.values) {
+    testWidgets('a centered whole-glyph line with trailing spaces never cuts a '
+        'character ($direction)', (tester) async {
+      // 膠囊的名稱置中：尾端空白讓每個字的位置和靠起點排時不同。
+      for (final label in ['ABCDEFG ', 'ABCDEFG\u3000', 'ABCDEFG\n']) {
+        for (var width = 40.0; width <= 120; width += 7) {
+          await tester.pumpWidget(
+            wholeGlyphPage(
+              label,
+              width: width,
+              direction: direction,
+              textAlign: TextAlign.center,
+            ),
+          );
+          expectWholeGlyphLine(
+            tester,
+            maxWidth: width,
+            reason: '${jsonEncode(label)} at $width',
+          );
+        }
+      }
+    });
+  }
+
+  group('with a font that joins Arabic letters', () {
+    setUpAll(loadArabicFont);
+
+    for (final direction in TextDirection.values) {
+      testWidgets(
+        'a whole-glyph edge never cuts a joined letter ($direction)',
+        (tester) async {
+          const style = TextStyle(
+            fontFamily: arabicFont,
+            fontSize: 18,
+            letterSpacing: 0,
+          );
+          for (final label in [
+            'السلام عليكم ورحمة الله',
+            'ABCالسلام عليكمABC وبركاته',
+          ]) {
+            for (var width = 30.0; width <= 160; width += 1) {
+              await tester.pumpWidget(
+                wholeGlyphPage(
+                  label,
+                  width: width,
+                  style: style,
+                  direction: direction,
+                ),
+              );
+              expectWholeGlyphLine(
+                tester,
+                maxWidth: width,
+                reason: '$label at $width',
+              );
+            }
+          }
+        },
+      );
+    }
+  });
+
   group('with a font whose bold glyphs are wider', () {
     setUpAll(loadWeightFont);
 
@@ -844,6 +906,27 @@ Future<void> loadWeightFont() async {
   await loader.load();
 }
 
+/// 測試用的字族：阿拉伯字母會連寫（系統內附、支援阿拉伯文的字型）。
+const arabicFont = 'TestArabicJoined';
+
+Future<void> loadArabicFont() async {
+  const candidates = [
+    '/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf',
+    '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+    'C:/Windows/Fonts/arial.ttf',
+    '/System/Library/Fonts/Supplemental/Arial.ttf',
+  ];
+  final file = candidates
+      .map(File.new)
+      .firstWhere(
+        (file) => file.existsSync(),
+        orElse: () => throw StateError('找不到支援阿拉伯文的字型，試過：$candidates'),
+      );
+  final loader = FontLoader(arabicFont)
+    ..addFont(Future.value(ByteData.sublistView(file.readAsBytesSync())));
+  await loader.load();
+}
+
 /// 一行放不下、膠囊收到完整的字的頁面。
 Widget wholeGlyphPage(
   String label, {
@@ -851,6 +934,7 @@ Widget wholeGlyphPage(
   TextStyle style = const TextStyle(fontSize: 18),
   MediaQueryData media = const MediaQueryData(),
   TextDirection direction = TextDirection.ltr,
+  TextAlign? textAlign,
 }) {
   return MaterialApp(
     home: MediaQuery(
@@ -868,7 +952,12 @@ Widget wholeGlyphPage(
                   Flexible(
                     child: DragOverflowText(
                       wholeGlyphEdge: true,
-                      child: Text(label, style: style, maxLines: 1),
+                      child: Text(
+                        label,
+                        style: style,
+                        textAlign: textAlign,
+                        maxLines: 1,
+                      ),
                     ),
                   ),
                 ],
@@ -944,7 +1033,10 @@ void expectWholeGlyphLine(
       ltr ? box.left - visible.left : visible.right - box.right;
   final hidden = boxes.where((box) => far(box) > maxWidth + epsilon);
   final fits = boxes.any((box) => far(box) <= maxWidth + epsilon);
-  final expected = fits ? hidden.map(near).reduce(math.min) : maxWidth;
+  // 裁切邊落在兩個字之間的空隙時，整個欄寬都只露出完整的字。
+  final expected = fits
+      ? math.min(hidden.map(near).reduce(math.min), maxWidth)
+      : maxWidth;
   expect(visible.width, moreOrLessEquals(expected), reason: reason);
   if (!fits) return;
   // 起點那一側照字型原本的位置，只看裁切邊。

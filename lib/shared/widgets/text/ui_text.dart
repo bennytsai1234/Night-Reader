@@ -158,11 +158,11 @@ class RenderInkCentered extends RenderShiftedBox {
   }
 
   /// 第一個量得到字框的完整字（字素）：表情符號與組合字由好幾個碼元組成，
-  /// 只量第一個碼元會量不到框。
+  /// 只量第一個碼元會量不到框。只取畫面上開頭的幾個字，不走完整段文字。
   static List<TextBox> _firstGlyphBoxes(RenderParagraph paragraph) {
     var start = 0;
     var tries = 0;
-    for (final glyph in paragraph.text.toPlainText().characters) {
+    for (final glyph in _leadingText(paragraph.text).characters) {
       final end = start + glyph.length;
       final boxes = paragraph.getBoxesForSelection(
         TextSelection(baseOffset: start, extentOffset: end),
@@ -176,6 +176,26 @@ class RenderInkCentered extends RenderShiftedBox {
 
   /// 開頭最多試幾個字（例如只有零寬的字）。
   static const _glyphTries = 4;
+
+  /// 畫面上開頭的字，取到 [_leadingLength] 個碼元為止：照畫出來的字，不用
+  /// 朗讀用的替代文字；內嵌的元件佔一個位置。
+  static String _leadingText(InlineSpan span) {
+    final buffer = StringBuffer();
+    span.visitChildren((child) {
+      if (child is TextSpan) {
+        final text = child.text ?? '';
+        final room = _leadingLength - buffer.length;
+        buffer.write(text.length > room ? text.substring(0, room) : text);
+      } else if (child is PlaceholderSpan) {
+        buffer.writeCharCode(PlaceholderSpan.placeholderCodeUnit);
+      }
+      return buffer.length < _leadingLength;
+    });
+    return buffer.toString();
+  }
+
+  /// 開頭取幾個碼元：夠放 [_glyphTries] 個由好幾個碼元組成的表情符號。
+  static const _leadingLength = 64;
 
   static RenderParagraph? _firstParagraph(RenderObject node) {
     if (node is RenderParagraph) return node;

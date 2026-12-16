@@ -141,22 +141,25 @@ class DragOverflowText extends StatelessWidget {
 
   /// 排成一行的 [tail] 停著時露出的寬度：從捲動起點那一側（由左往右是左邊，
   /// 由右往左是右邊）量到 [maxWidth] 內最後一個完整的字（字素）的外緣；一個
-  /// 完整的字都放不下時是 [maxWidth]。照畫面位置查裁切邊上的那個字，查的次數
-  /// 固定，不隨字數增加；左右混排的字也照畫出來的位置量。
+  /// 完整的字都放不下時是 [maxWidth]。照畫面位置查裁切邊附近固定幾個字，
+  /// 查的次數不隨字數增加；左右混排的字也照畫出來的位置量。
   double _wholeGlyphWidth(
     BuildContext context,
     InlineSpan tail,
     double maxWidth,
   ) {
     final defaults = DefaultTextStyle.of(context);
+    // 和畫出來的那一行同樣的對齊與寬度基準：置中時尾端空白會移動每個字。
     final painter = TextPainter(
       text: skeletonTextSpan(context, child: tail, style: child.style),
+      textAlign: child.textAlign ?? defaults.textAlign ?? TextAlign.start,
       textDirection: child.textDirection ?? Directionality.of(context),
       textScaler: child.textScaler ?? MediaQuery.textScalerOf(context),
       locale: child.locale ?? Localizations.maybeLocaleOf(context),
       strutStyle: child.strutStyle,
       textHeightBehavior:
           child.textHeightBehavior ?? defaults.textHeightBehavior,
+      textWidthBasis: child.textWidthBasis ?? defaults.textWidthBasis,
     )..layout();
     try {
       // 可拖那一行的捲動方向跟著外層的書寫方向：由右往左時停著露出右端，
@@ -164,27 +167,77 @@ class DragOverflowText extends StatelessWidget {
       final fromLeft = Directionality.of(context) == TextDirection.ltr;
       final clip = fromLeft ? maxWidth : painter.width - maxWidth;
       final y = painter.height / 2;
-      final glyph = painter.getClosestGlyphForOffset(Offset(clip, y));
-      if (glyph == null) return maxWidth;
-      final bounds = glyph.graphemeClusterLayoutBounds;
-      // 最靠近裁切邊的字沒碰到裁切邊時，它整個看得到。
-      if (fromLeft ? bounds.right <= clip : bounds.left >= clip) {
-        return fromLeft ? bounds.right : painter.width - bounds.left;
+      final closest = painter.getClosestGlyphForOffset(Offset(clip, y));
+      if (closest == null) return maxWidth;
+
+      // 連字時最靠近的字不一定蓋到裁切邊，壓在邊上的可能是它前後的字，
+      // 或是裁切邊上那個插入點前後的字。
+      final range = closest.graphemeClusterCodeUnitRange;
+      final caret = painter.getPositionForOffset(Offset(clip, y)).offset;
+      final text = painter.plainText;
+      Rect? cut;
+      TextRange? cutRange;
+      for (final candidate in {
+        range,
+        _graphemeBefore(text, range.start),
+        _graphemeAfter(text, range.end),
+        _graphemeBefore(text, caret),
+        _graphemeAfter(text, caret),
+      }) {
+        if (candidate.isCollapsed) continue;
+        final bounds = _bounds(painter, candidate);
+        if (bounds != null &&
+            bounds.left < clip - _edgeTolerance &&
+            bounds.right > clip + _edgeTolerance) {
+          cut = bounds;
+          cutRange = candidate;
+          break;
+        }
       }
-      // 裁切邊上的字整個收到看不到的那一側；它就是起點那一側的第一個字時，
+      // 沒有字壓在裁切邊上：整個欄寬都只露出完整的字。
+      if (cut == null) return maxWidth;
+
+      // 壓在邊上的字整個收到看不到的那一側；它就是起點那一側的第一個字時，
       // 一個完整的字都放不下。
       final first = painter.getClosestGlyphForOffset(
         Offset(fromLeft ? 0 : painter.width, y),
       );
-      if (first?.graphemeClusterCodeUnitRange ==
-          glyph.graphemeClusterCodeUnitRange) {
-        return maxWidth;
-      }
-      final edge = fromLeft ? bounds.left : painter.width - bounds.right;
+      if (first?.graphemeClusterCodeUnitRange == cutRange) return maxWidth;
+      final edge = fromLeft ? cut.left : painter.width - cut.right;
       return edge > 0 && edge < maxWidth ? edge : maxWidth;
     } finally {
       painter.dispose();
     }
+  }
+
+  /// 字框超出裁切邊不到這麼多（遠小於一個實體像素）時當作沒被切到：排版的
+  /// 浮點誤差會讓剛好貼齊的字超出一點點。
+  static const _edgeTolerance = 0.01;
+
+  /// [text] 在 [offset] 前面那一個字（字素）；在開頭時是空的。
+  static TextRange _graphemeBefore(String text, int offset) {
+    final range = CharacterRange.at(text, offset)..moveBack();
+    return TextRange(
+      start: range.stringBeforeLength,
+      end: range.stringBeforeLength + range.current.length,
+    );
+  }
+
+  /// [text] 從 [offset] 起的那一個字（字素）；在結尾時是空的。
+  static TextRange _graphemeAfter(String text, int offset) {
+    final range = CharacterRange.at(text, offset)..moveNext();
+    return TextRange(start: offset, end: offset + range.current.length);
+  }
+
+  /// [range] 那幾個字畫出來的範圍；量不到時是 null。
+  static Rect? _bounds(TextPainter painter, TextRange range) {
+    final boxes = painter.getBoxesForSelection(
+      TextSelection(baseOffset: range.start, extentOffset: range.end),
+    );
+    if (boxes.isEmpty) return null;
+    return boxes
+        .map((box) => box.toRect())
+        .reduce((a, b) => a.expandToInclude(b));
   }
 }
 
