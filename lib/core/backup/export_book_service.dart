@@ -7,16 +7,34 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
+import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/local_book/local_book_formats.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:path/path.dart' as p;
 import 'package:share_plus/share_plus.dart';
+
+/// 一次匯出寫了多少章、缺多少章。[exportedChapters] 是 0 時沒有建立檔案。
+class BookExportResult {
+  const BookExportResult({
+    required this.exportedChapters,
+    required this.missingChapters,
+  });
+
+  /// 寫進檔案的章（含有卷首字的分卷）。
+  final int exportedChapters;
+
+  /// 該有正文、沒快取也補抓不到而略過的章；付費還沒買的不算。
+  final int missingChapters;
+
+  bool get created => exportedChapters > 0;
+}
 
 class ExportBookService {
   ExportBookService({
@@ -50,7 +68,11 @@ class ExportBookService {
   ///
   /// 邊整理邊寫進暫存檔，寫完才改成正式檔名：大書不用把整本的字都留在
   /// 記憶體裡（TXT 原檔上限 800 MiB，ADR 0094）。
-  Future<void> exportToTxt(
+  ///
+  /// [fetchMissingRemote] 時沒快取的章向書源補抓；書源刪了、停用、離線或
+  /// 這一章抓不到就略過，算進 [BookExportResult.missingChapters]，其他章照樣
+  /// 匯出。一章都沒寫進去時不建檔案、不分享。
+  Future<BookExportResult> exportToTxt(
     Book book, {
     required Future<({String title, String text})> Function(
       BookChapter chapter,
@@ -96,10 +118,14 @@ class ExportBookService {
       for (final chapter in stored)
         if (!chapter.isLocked) chapter,
     ];
-    if (chapters.isEmpty) return;
+    if (chapters.isEmpty) {
+      return const BookExportResult(exportedChapters: 0, missingChapters: 0);
+    }
     final source = fetchMissingRemote && !book.isLocal
-        ? await _resolveReadableSource(book)
+        ? await _readableSource(book)
         : null;
+    var exported = 0;
+    var missing = 0;
 
     final fileName =
         '${book.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')}.txt';
@@ -133,6 +159,7 @@ class ExportBookService {
           await out.writeString('\n${volume.title}\n\n');
           if (volume.text.trim().isNotEmpty) {
             await out.writeString('${volume.text}\n');
+            exported++;
           }
           onProgress?.call((i + 1) / chapters.length);
           continue;
@@ -148,25 +175,13 @@ class ExportBookService {
         if ((content == null || content.isEmpty) && book.isLocal) {
           content = await LocalBookService().getContent(book, chapters[i]);
         }
-        if ((content == null || content.isEmpty) && source != null) {
-          content = await _sourceService.getContent(
-            source,
-            book,
-            chapters[i],
-            nextChapterUrl: _nextReadableChapterUrl(chapters, i),
-          );
-          if (content.trim().isNotEmpty) {
+        if ((content == null || content.isEmpty) &&
+            source != null &&
+            chapterHasContent(chapters[i])) {
+          content = await _fetchContent(source, book, chapters, i);
+          if (content != null && content.trim().isNotEmpty) {
             if (content.contains('<img')) {
-              // 暫時連不上的圖留記號，書架自動下載之後再補（同閱讀器抓正文）。
-              final pending = await _sourceService.fetchIllustrations(
-                source,
-                book,
-                content,
-                dir: await BookIllustrationStorage.dirFor(book),
-              );
-              if (pending > 0) {
-                await BookIllustrationStorage.markUnfetched(book);
-              }
+              await _fetchIllustrations(source, book, content);
             }
             // 補抓的期間使用者借來或重新取得的不蓋掉，匯出存著的那一份
             // （ADR 0080）。
@@ -196,10 +211,14 @@ class ExportBookService {
             }
           }
         }
-        if (content != null) {
+        // 本地書的空章照樣寫章名；網路書沒抓到字的算缺。
+        if (content != null && (book.isLocal || content.trim().isNotEmpty)) {
           final chapter = await present(chapters[i], content);
           await out.writeString('\n${chapter.title}\n\n');
           await out.writeString('${chapter.text}\n');
+          exported++;
+        } else if (chapterHasContent(chapters[i])) {
+          missing++;
         }
         if (onProgress != null) {
           onProgress((i + 1) / chapters.length);
@@ -208,8 +227,11 @@ class ExportBookService {
 
       await out.close();
       closed = true;
-      await part.rename(file.path);
-      renamed = true;
+      // 一章都沒有：不建檔案，同名的舊檔留著。
+      if (exported > 0) {
+        await part.rename(file.path);
+        renamed = true;
+      }
     } finally {
       if (!closed) {
         try {
@@ -227,21 +249,67 @@ class ExportBookService {
       }
     }
 
-    // 使用 SharePlus.instance.share
+    final result = BookExportResult(
+      exportedChapters: exported,
+      missingChapters: missing,
+    );
+    if (!result.created) return result;
     await SharePlus.instance.share(
       ShareParams(files: [XFile(file.path)], subject: '匯出書籍: ${book.name}'),
     );
+    return result;
   }
 
   /// 同一個 isolate 裡同時匯出兩本時，暫存檔名不互相蓋掉。
   static int _partSerial = 0;
 
-  Future<BookSource?> _resolveReadableSource(Book book) async {
+  /// 書源刪了或停用時是 null：缺的章不補抓，略過。
+  Future<BookSource?> _readableSource(Book book) async {
     final source = await _sourceDao.getByUrl(book.origin);
-    if (source == null || !source.isReadingEnabledByRuntime) {
-      throw StateError('目前來源無法補抓缺失章節');
-    }
+    if (source == null || !source.isReadingEnabledByRuntime) return null;
     return source;
+  }
+
+  /// 補抓第 [index] 章；離線、網站錯誤這類抓不到的回 null，這章略過。
+  Future<String?> _fetchContent(
+    BookSource source,
+    Book book,
+    List<BookChapter> chapters,
+    int index,
+  ) async {
+    try {
+      return await _sourceService.getContent(
+        source,
+        book,
+        chapters[index],
+        nextChapterUrl: _nextReadableChapterUrl(chapters, index),
+      );
+    } catch (error) {
+      AppLog.w('匯出時補抓《${book.name}》${chapters[index].title}失敗：$error');
+      return null;
+    }
+  }
+
+  /// 暫時連不上的圖留記號，書架自動下載之後再補（同閱讀器抓正文）；抓圖
+  /// 整個失敗也一樣，正文照樣匯出。
+  Future<void> _fetchIllustrations(
+    BookSource source,
+    Book book,
+    String content,
+  ) async {
+    int pending;
+    try {
+      pending = await _sourceService.fetchIllustrations(
+        source,
+        book,
+        content,
+        dir: await BookIllustrationStorage.dirFor(book),
+      );
+    } catch (error) {
+      AppLog.w('匯出時抓《${book.name}》的插圖失敗：$error');
+      pending = 1;
+    }
+    if (pending > 0) await BookIllustrationStorage.markUnfetched(book);
   }
 
   String? _nextReadableChapterUrl(

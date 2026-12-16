@@ -9,6 +9,7 @@ import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/backup/export_book_service.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -72,6 +73,15 @@ void main() {
   }
 
   bool showing(Finder finder) => finder.evaluate().isNotEmpty;
+
+  test('匯出完的提示：缺章寫缺幾章，一章都沒有不說建立了', () {
+    BookExportResult result(int exported, int missing) =>
+        BookExportResult(exportedChapters: exported, missingChapters: missing);
+    expect(exportResultNotice(result(3, 0)), '已建立匯出檔案');
+    expect(exportResultNotice(result(3, 2)), '已建立匯出檔案，缺 2 章');
+    expect(exportResultNotice(result(0, 0)), '沒有可匯出的章節');
+    expect(exportResultNotice(result(0, 4)), '沒有可匯出的章節');
+  });
 
   testWidgets('匯出時重寫了本地書的目錄，詳情接著用新目錄與對好的進度開書', (tester) async {
     setUpPhone(tester);

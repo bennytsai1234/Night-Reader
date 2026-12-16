@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
@@ -154,20 +153,22 @@ class BookDetailCacheStatus {
     required this.storedChapterCount,
     required this.totalChapterCount,
     required this.contentBytes,
-    this.fetchableMissingCount = 0,
+    this.exportableChapterCount = 0,
+    this.exportMissingCount = 0,
   });
 
   final int storedChapterCount;
   final int totalChapterCount;
 
-  /// 還沒下載、補抓得到的章：付費還沒買的不算（匯出也跳過它們）。
-  final int fetchableMissingCount;
+  /// 匯出寫得進檔案的章：付費還沒買的不算（匯出跳過它們）。
+  final int exportableChapterCount;
+
+  /// [exportableChapterCount] 裡還沒下載、要補抓的章。
+  final int exportMissingCount;
 
   /// 已下載的正文加上網路書的插圖，共多少位元組。
   final int contentBytes;
 
-  int get missingChapterCount =>
-      math.max(0, totalChapterCount - storedChapterCount);
   bool get hasContentCache => storedChapterCount > 0 || contentBytes > 0;
 
   static const empty = BookDetailCacheStatus(
@@ -1392,7 +1393,8 @@ class BookDetailProvider extends ChangeNotifier {
       storedChapterCount: storedUrls.length,
       totalChapterCount: readableUrls.length,
       contentBytes: contentBytes,
-      fetchableMissingCount: chaptersMissingContent(
+      exportableChapterCount: _allChapters.where(chapterIsDownloadable).length,
+      exportMissingCount: chaptersMissingContent(
         _allChapters,
         storedUrls,
       ).length,

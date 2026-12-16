@@ -79,8 +79,7 @@ Future<T?> showAppAlert<T>({
 }
 
 /// 返回鍵或手勢傳回 [value]；點框外（[dismissible] 時）只收起、傳回 null。
-/// iPhone 沒有系統的返回手勢會送到這裡，從左緣往右滑一段一樣傳回 [value]。
-class _BackAnswers<T> extends StatefulWidget {
+class _BackAnswers<T> extends StatelessWidget {
   const _BackAnswers({
     required this.value,
     required this.dismissible,
@@ -91,38 +90,17 @@ class _BackAnswers<T> extends StatefulWidget {
   final bool dismissible;
   final Widget child;
 
-  /// 左緣多寬內按下才算返回手勢（同 Cupertino 的返回手勢）。
-  static const double edgeWidth = 20;
-
-  @override
-  State<_BackAnswers<T>> createState() => _BackAnswersState<T>();
-}
-
-class _BackAnswersState<T> extends State<_BackAnswers<T>> {
-  double _dragged = 0;
-
-  void _answer() {
-    final navigator = Navigator.of(context);
-    if (ModalRoute.of(context)?.isCurrent ?? false) {
-      navigator.pop(widget.value);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
-    final platform = Theme.of(context).platform;
-    final edgeSwipe =
-        platform == TargetPlatform.iOS || platform == TargetPlatform.macOS;
-    final width = MediaQuery.sizeOf(context).width;
     return PopScope<T>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) Navigator.of(context).pop(widget.value);
+        if (!didPop) Navigator.of(context).pop(value);
       },
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (widget.dismissible)
+          if (dismissible)
             Positioned.fill(
               child: Semantics(
                 label: UiLanguageText.convert(context, '關閉'),
@@ -133,29 +111,7 @@ class _BackAnswersState<T> extends State<_BackAnswers<T>> {
                 ),
               ),
             ),
-          widget.child,
-          if (edgeSwipe)
-            Positioned(
-              left: 0,
-              top: 0,
-              bottom: 0,
-              width:
-                  _BackAnswers.edgeWidth + MediaQuery.paddingOf(context).left,
-              child: GestureDetector(
-                behavior: HitTestBehavior.translucent,
-                onHorizontalDragStart: (_) => _dragged = 0,
-                onHorizontalDragUpdate: (details) =>
-                    _dragged += details.delta.dx,
-                // 同頁面的返回手勢：拖過三分之一或往右甩就算。
-                onHorizontalDragEnd: (details) {
-                  final velocity = details.primaryVelocity ?? 0;
-                  if (_dragged > 0 &&
-                      (_dragged > width / 3 || velocity > 1000)) {
-                    _answer();
-                  }
-                },
-              ),
-            ),
+          child,
         ],
       ),
     );

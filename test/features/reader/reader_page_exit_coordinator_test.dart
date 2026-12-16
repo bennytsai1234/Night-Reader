@@ -39,13 +39,10 @@ class _Delegate implements ReaderExitFlowDelegate {
 }
 
 void main() {
-  Future<_Delegate> leave(
-    WidgetTester tester,
-    Future<void> Function() answer,
-  ) async {
-    final delegate = _Delegate();
+  /// 一顆「返回」：按了走閱讀器的離開流程，同一個 coordinator 跨幾次按。
+  Future<void> pumpBackButton(WidgetTester tester, _Delegate delegate) {
     final coordinator = ReaderPageExitCoordinator();
-    await tester.pumpWidget(
+    return tester.pumpWidget(
       MaterialApp(
         home: Builder(
           builder: (context) => TextButton(
@@ -59,6 +56,14 @@ void main() {
         ),
       ),
     );
+  }
+
+  Future<_Delegate> leave(
+    WidgetTester tester,
+    Future<void> Function() answer,
+  ) async {
+    final delegate = _Delegate();
+    await pumpBackButton(tester, delegate);
     await tester.tap(find.text('返回'));
     await tester.pumpAndSettle();
     expect(find.textContaining('加入書架？'), findsOneWidget);
@@ -78,16 +83,41 @@ void main() {
     expect(delegate.calls, ['persist', 'discard', 'pop']);
   });
 
-  testWidgets('iPhone 從左緣往右滑就是不加入離開，滑一點點留下', (tester) async {
+  testWidgets('iPhone 按過一次取消，再按返回就不加入直接離開、不再問', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
     addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    final delegate = await leave(tester, () async {
-      await tester.dragFrom(const Offset(4, 300), const Offset(30, 0));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('加入書架？'), findsOneWidget);
-      await tester.dragFrom(const Offset(4, 300), const Offset(300, 0));
-    });
+    final delegate = _Delegate();
+    await pumpBackButton(tester, delegate);
+    await tester.tap(find.text('返回'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(delegate.calls, isEmpty);
+
+    await tester.tap(find.text('返回'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('加入書架？'), findsNothing);
     expect(delegate.calls, ['persist', 'discard', 'pop']);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('橫向拖過提示框（含左緣）不選任何答案', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final delegate = _Delegate();
+    await pumpBackButton(tester, delegate);
+    await tester.tap(find.text('返回'));
+    await tester.pumpAndSettle();
+    for (final start in const [Offset(4, 300), Offset(200, 300)]) {
+      await tester.dragFrom(start, const Offset(300, 0));
+      await tester.pumpAndSettle();
+      await tester.dragFrom(start, const Offset(30, 0));
+      await tester.pumpAndSettle();
+    }
+    expect(find.textContaining('加入書架？'), findsOneWidget);
+    expect(delegate.calls, isEmpty);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
     debugDefaultTargetPlatformOverride = null;
   });
 

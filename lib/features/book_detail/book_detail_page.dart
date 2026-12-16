@@ -64,6 +64,15 @@ import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/features/settings/local_book_sync_dialog.dart'
     show formatMegabytes;
 
+/// 匯出完的提示：補抓不到的章略過、檔案照樣建，寫缺幾章；一章都沒有時
+/// 沒建檔案。
+@visibleForTesting
+String exportResultNotice(BookExportResult result) => switch (result) {
+  BookExportResult(created: false) => '沒有可匯出的章節',
+  BookExportResult(missingChapters: 0) => '已建立匯出檔案',
+  BookExportResult(:final missingChapters) => '已建立匯出檔案，缺 $missingChapters 章',
+};
+
 class BookDetailPage extends StatefulWidget {
   final Book? book;
   final AggregatedSearchBook? searchBook;
@@ -900,17 +909,16 @@ class _BookDetailPageState extends State<BookDetailPage>
     await provider.refreshCacheStatus();
     if (!context.mounted) return;
     final status = provider.cacheStatus;
-    // 缺補抓得到的正文時先問，答應了才補抓；不缺的（付費還沒買的匯出本來
-    // 就跳過）不找書源，書源刪了也照樣匯出。
-    final fetchMissingRemote =
-        !provider.book.isLocal && status.fetchableMissingCount > 0;
+    // 缺正文時先問，答應了才補抓；不缺的不找書源，書源刪了也照樣匯出。
+    // 付費還沒買的匯出跳過，總數與缺的都不算它們。
+    final missing = status.exportMissingCount;
+    final fetchMissingRemote = !provider.book.isLocal && missing > 0;
     if (fetchMissingRemote) {
+      final total = status.exportableChapterCount;
       final confirmed = await showAppConfirm(
         context: context,
         title: '匯出可能不完整',
-        message:
-            '目前只快取 ${status.storedChapterCount}/${status.totalChapterCount} 章，'
-            '仍缺 ${status.fetchableMissingCount} 章正文。',
+        message: '目前只快取 ${total - missing}/$total 章，仍缺 $missing 章正文。',
         confirmLabel: '補抓並匯出',
       );
       if (!context.mounted || !confirmed) return;
@@ -926,7 +934,7 @@ class _BookDetailPageState extends State<BookDetailPage>
         ...await ruleDao.getEnabledForBook(book.name, book.origin),
       ];
       // 跑太久的規則照閱讀器停用，之後的章不再帶它。
-      await ExportBookService().exportToTxt(
+      final result = await ExportBookService().exportToTxt(
         book,
         present: (chapter, raw) => ReaderContentTransformer.exportChapter(
           book: book,
@@ -944,7 +952,7 @@ class _BookDetailPageState extends State<BookDetailPage>
         },
       );
       if (!context.mounted) return;
-      AppNotice.of(context).show('已建立匯出檔案');
+      AppNotice.of(context).show(exportResultNotice(result));
     } catch (e) {
       if (!context.mounted) return;
       AppNotice.of(context).show(failureMessage('匯出', e));
