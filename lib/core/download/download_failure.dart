@@ -185,8 +185,16 @@ final class DownloadFailure implements Exception {
     noSpace: ['No space left', 'ENOSPC'],
     tooLarge: ['超過夜讀的大小上限'],
     badCertificate: ['HandshakeException', 'CERTIFICATE_VERIFY_FAILED'],
-    slow: ['TimeoutException', 'timed out'],
+    slow: [
+      'TimeoutException',
+      'timed out',
+      'DioException [connection timeout]',
+      'DioException [send timeout]',
+      'DioException [receive timeout]',
+      'DioException [transform timeout]',
+    ],
     unreachable: [
+      'DioException [connection error]',
       'SocketException',
       'Failed host lookup',
       'Connection refused',

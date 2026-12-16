@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
@@ -295,14 +296,22 @@ class ExportBookService {
       return (fetched: fetched, unreachable: false);
     } catch (error) {
       AppLog.w('匯出時補抓《${book.name}》${chapter.title}失敗：$error');
-      final failure = DownloadFailure.of(error, part: DownloadPart.content);
-      return (
-        fetched: null,
-        unreachable:
-            identical(failure, DownloadFailure.unreachable) ||
-            identical(failure, DownloadFailure.slow),
-      );
+      return (fetched: null, unreachable: _cannotReachSite(error));
     }
+  }
+
+  /// 連不上網站或網站回應太慢。網路錯誤包著別的錯誤時看包在裡面的：認不出
+  /// 原因的（例如這一章的網址缺主機）只是這一章的問題，不算連不上。
+  static bool _cannotReachSite(Object error) {
+    if (error case DioException(
+      type: DioExceptionType.unknown,
+      error: final Object inner,
+    )) {
+      return _cannotReachSite(inner);
+    }
+    final failure = DownloadFailure.of(error, part: DownloadPart.content);
+    return identical(failure, DownloadFailure.unreachable) ||
+        identical(failure, DownloadFailure.slow);
   }
 
   /// 暫時連不上的圖留記號，書架自動下載之後再補（同閱讀器抓正文）；抓圖

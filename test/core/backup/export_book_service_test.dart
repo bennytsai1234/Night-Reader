@@ -12,6 +12,7 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/engine/source_isolate/isolate_channel.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/local_book_formats.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
@@ -391,36 +392,49 @@ void main() {
     });
   }
 
-  // 一章的規則解析失敗不是連不上網站：只略過那一章，後面照樣補抓。
-  test('a parsing failure only skips that chapter', () async {
-    final book = Book(
-      bookUrl: url,
-      origin: origin,
-      name: '解析錯',
-      isInBookshelf: true,
-    );
-    await BookSourceDao(db).upsert(
-      BookSource.fromJson({'bookSourceName': '解析錯', 'bookSourceUrl': origin}),
-    );
-    final chapters = [
-      BookChapter(url: '$url/0', title: '一', bookUrl: url, index: 0),
-      BookChapter(url: '$url/1', title: '二', bookUrl: url, index: 1),
-      BookChapter(url: '$url/2', title: '三', bookUrl: url, index: 2),
-    ];
-    await ChapterDao(db).insertChapters(chapters);
-    final service = _Scripted(
-      (chapter) async => chapter.index == 0
-          ? throw ParsingException('正文規則解析失敗')
-          : '正文${chapter.index}',
-    );
+  // 一章的規則解析失敗、網址缺主機（網路錯誤包著認不出的原因）都不是連不
+  // 上網站：只略過那一章，後面照樣補抓。
+  for (final (name, broken) in [
+    ('a parsing failure', ParsingException('正文規則解析失敗')),
+    (
+      'a chapter url without a host',
+      DioException(
+        requestOptions: RequestOptions(path: 'https:///chapter1'),
+        error: const IsolateTaskError(
+          'Invalid argument(s): No host specified in URI https:///chapter1',
+        ),
+      ),
+    ),
+  ]) {
+    test('$name only skips that chapter', () async {
+      final book = Book(
+        bookUrl: url,
+        origin: origin,
+        name: '解析錯',
+        isInBookshelf: true,
+      );
+      await BookSourceDao(db).upsert(
+        BookSource.fromJson({'bookSourceName': '解析錯', 'bookSourceUrl': origin}),
+      );
+      final chapters = [
+        BookChapter(url: '$url/0', title: '一', bookUrl: url, index: 0),
+        BookChapter(url: '$url/1', title: '二', bookUrl: url, index: 1),
+        BookChapter(url: '$url/2', title: '三', bookUrl: url, index: 2),
+      ];
+      await ChapterDao(db).insertChapters(chapters);
+      final service = _Scripted(
+        (chapter) async =>
+            chapter.index == 0 ? throw broken : '正文${chapter.index}',
+      );
 
-    final result = await ExportBookService(sourceService: service)
-        .exportToTxt(book, present: present, fetchMissingRemote: true);
+      final result = await ExportBookService(sourceService: service)
+          .exportToTxt(book, present: present, fetchMissingRemote: true);
 
-    expect(service.requested, ['$url/0', '$url/1', '$url/2']);
-    expect(result.exportedChapters, 2);
-    expect(result.missingChapters, 1);
-  });
+      expect(service.requested, ['$url/0', '$url/1', '$url/2']);
+      expect(result.exportedChapters, 2);
+      expect(result.missingChapters, 1);
+    });
+  }
 
   // 免費、付費、免費：補抓第一章時下一章是付費那章，分頁停在它前面，不把
   // 付費頁接進第一章（ADR 0057）。
