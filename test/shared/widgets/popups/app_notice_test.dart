@@ -304,7 +304,62 @@ void main() {
     expect(divider(), findsNothing);
   });
 
-  testWidgets('小螢幕放大字級，結果按鈕與長訊息能換行，位置仍避開鍵盤', (tester) async {
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('字級 $scale 倍時長訊息只排一行，提示條和短訊息一樣高', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await open(tester);
+      notices.show('已複製');
+      await tester.pumpAndSettle();
+      final single = tester.getRect(surface());
+      final line = tester.getSize(find.text('已複製')).height;
+
+      Future<void> expectOneLine(String message) async {
+        await tester.pumpAndSettle();
+        expect(tester.getRect(surface()), single, reason: message);
+        expect(
+          tester.getSize(find.text(message).last).height,
+          closeTo(line, 1),
+          reason: message,
+        );
+        expect(tester.takeException(), isNull);
+      }
+
+      const long = '已加入 999 本，999 本失敗：第一本書、第二本書、第三本書、第四本書、第五本書';
+      notices.show(long);
+      await expectOneLine(long);
+      const mixed = '連線 WebDAV 失敗：伺服器回應 HTTP 503，請稍後再試一次，或檢查網址與帳號密碼';
+      notices.show(mixed, action: (label: '重試', onPressed: () {}));
+      await expectOneLine(mixed);
+      UndoNotice().show(context, message: (_) => long, undo: () {});
+      await expectOneLine(long);
+      await tester.tap(find.text('復原'));
+      final progress = notices.progress('$long…');
+      await expectOneLine('$long…');
+      progress.finish(mixed, action: (label: '前往驗證', onPressed: () {}));
+      await expectOneLine(mixed);
+      // 按鈕的字也只排一行，不被擠窄。
+      expect(
+        tester.getSize(find.text('前往驗證')).height,
+        lessThan(14 * 1.25 * scale * 1.5),
+      );
+      expect(
+        tester.getRect(find.text('前往驗證')).right,
+        lessThan(tester.getRect(surface()).right),
+      );
+      notices.syncHint(
+        long,
+        action: (label: '跳過去', onPressed: () {}),
+        resume: false,
+      );
+      await expectOneLine(long);
+    });
+  }
+
+  testWidgets('小螢幕放大字級，結果按鈕與長訊息都只排一行，位置仍避開鍵盤', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 780);
     tester.view.viewInsets = const FakeViewPadding(bottom: 280);
@@ -333,7 +388,7 @@ void main() {
     await tester.pumpAndSettle();
     final result = tester.getRect(surface());
     expect(result.bottom, original.bottom);
-    expect(result.height, greaterThan(original.height));
+    expect(result.height, original.height);
     expect(tester.getRect(find.text('前往驗證')).right, lessThan(result.right));
     expect(divider(), findsOneWidget);
     expect(tester.takeException(), isNull);

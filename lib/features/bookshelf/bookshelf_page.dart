@@ -1118,8 +1118,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       );
       final failed = results.where((result) => result.failed).length;
       if (!context.mounted) return;
-      AppNotice.of(context)
-          .show('檢查完成：$updated 本有更新、$chapters 個新章節、$failed 本失敗');
+      AppNotice.of(context).show('$updated 本有更新、$chapters 個新章節、$failed 本失敗');
       _exitEditMode();
     } catch (e) {
       if (!context.mounted) return;

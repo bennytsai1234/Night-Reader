@@ -64,8 +64,8 @@ class StorageDownloadQueueResult {
     return StorageDownloadQueueResult._(
       queuedChapterCount: count,
       message: joinedShelf
-          ? '已加入書架；這本書已經在下載，這一輪結束後接著下載這 $count $unit'
-          : '這本書已經在下載，這一輪結束後接著下載這 $count $unit',
+          ? '已加入書架，這輪下載完再下載這 $count $unit'
+          : '這輪下載完再下載這 $count $unit',
     );
   }
 

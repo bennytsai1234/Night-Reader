@@ -8,6 +8,7 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 typedef NoticeAction = ({String label, VoidCallback onPressed});
@@ -490,10 +491,16 @@ class _NoticeContent extends StatelessWidget {
   static final _latin = RegExp(r'[A-Za-z]+');
   static final _han = RegExp(r'[㐀-鿿]');
 
+  // 只排一行，提示條高度固定；放不下時那一行可以拖，停著時不切在半個字上。
+  Widget _message() => Align(
+    alignment: AlignmentDirectional.centerStart,
+    child: DragOverflowText(wholeGlyphEdge: true, child: _text()),
+  );
+
   // 中英混排時把英文字母收小一級，計數和標點沿用中文大小。
-  Widget _message() {
+  Text _text() {
     if (!_han.hasMatch(message) || !_latin.hasMatch(message)) {
-      return UiText(message);
+      return UiText(message, maxLines: 1);
     }
     final spans = <TextSpan>[];
     var start = 0;
@@ -507,7 +514,7 @@ class _NoticeContent extends StatelessWidget {
     if (start < message.length) {
       spans.add(TextSpan(text: message.substring(start)));
     }
-    return UiText.rich(TextSpan(children: spans));
+    return UiText.rich(TextSpan(children: spans), maxLines: 1);
   }
 
   Widget _withAction(BuildContext context, Widget body, NoticeAction button) {
@@ -530,28 +537,27 @@ class _NoticeContent extends StatelessWidget {
         height: 1.25,
         fontWeight: FontWeight.w600,
       ),
-      // 只校正按鈕裡的字，整個點擊區仍對齊分隔線。
-      foregroundBuilder: (_, _, child) => InkCentered(child: child!),
-    );
-    return LayoutBuilder(
-      builder: (context, constraints) => Row(
-        children: [
-          Expanded(child: body),
-          const SizedBox(width: AppSpacing.md),
-          ColoredBox(
-            color: separator,
-            child: const SizedBox(width: 1, height: 18),
-          ),
-          // 放大字級時按鈕最多佔一半，兩邊各自換行。
-          ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: constraints.maxWidth / 2),
-            child: TextButtonTheme(
-              data: TextButtonThemeData(style: style),
-              child: AppNotice._button(notice, button, colors.action),
-            ),
-          ),
-        ],
+      // 只校正按鈕裡的字，整個點擊區仍對齊分隔線。按鈕的字只排一行。
+      foregroundBuilder: (_, _, child) => DefaultTextStyle.merge(
+        maxLines: 1,
+        softWrap: false,
+        child: InkCentered(child: child!),
       ),
+    );
+    // 按鈕照字的寬度排，訊息用剩下的寬度。
+    return Row(
+      children: [
+        Expanded(child: body),
+        const SizedBox(width: AppSpacing.md),
+        ColoredBox(
+          color: separator,
+          child: const SizedBox(width: 1, height: 18),
+        ),
+        TextButtonTheme(
+          data: TextButtonThemeData(style: style),
+          child: AppNotice._button(notice, button, colors.action),
+        ),
+      ],
     );
   }
 

@@ -566,11 +566,7 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(asked, isFalse, reason: url);
-        expect(
-          find.text('加入書架失敗：書的網址在區域網路，夜讀不從網址加入'),
-          findsOneWidget,
-          reason: url,
-        );
+        expect(find.text('加入書架失敗：書的網址在區域網路'), findsOneWidget, reason: url);
         await tester.pumpWidget(const SizedBox());
       }
     });
