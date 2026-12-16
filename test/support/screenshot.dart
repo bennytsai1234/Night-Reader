@@ -11,9 +11,8 @@
 //     await saveScreenshot(tester, 'about_light');
 //   });
 //
-// 用 `flutter test test/_screens/<檔名>_test.dart` 跑，圖檔寫在
-// [screenshotDir]（系統暫存區，不在 repo 裡）。看完把臨時測試刪掉：pre-push
-// hook 跑全套測試時也會跑到這個資料夾。
+// 用 `tool/flutter_test.sh test/_screens/<檔名>_test.dart` 跑，圖檔寫在
+// [screenshotDir]，看完把臨時測試刪掉。
 //
 // 要拍整個 App（記憶體資料庫加假的書與書源）的固定一組畫面、改介面前後
 // 對照，用 `test/screens/app_screens_test.dart`（用法寫在該檔檔頭）。
@@ -30,10 +29,14 @@ import 'package:night_reader/features/reader/layout/reader_typography.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 
-/// 截圖輸出的資料夾。
-final Directory screenshotDir = Directory(
-  '${Directory.systemTemp.path}${Platform.pathSeparator}night-reader-screens',
-);
+import 'frame_capture.dart';
+
+/// Linux 各工作目錄的截圖與網站短片存到專案忽略的硬碟目錄。
+Directory visualOutputDirectory(String name) => Platform.isLinux
+    ? recordingDirectory(Directory('.local/$name').absolute)
+    : Directory('${Directory.systemTemp.path}${Platform.pathSeparator}$name');
+
+final Directory screenshotDir = visualOutputDirectory('night-reader-screens');
 
 const _cjkFontCandidates = <List<String>>[
   ['C:/Windows/Fonts/msjh.ttc', 'C:/Windows/Fonts/msjhbd.ttc'],

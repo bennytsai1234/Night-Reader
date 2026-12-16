@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# 由本機測試入口載入。一次取得整批的名額，每次啟動 Flutter 前重看記憶體。
+nr_disk_dir() {
+  local path=$1 fs
+  mkdir -p -- "$path" || return 1
+  if [[ $OSTYPE == linux* ]]; then
+    fs=$(stat -f -c %T -- "$path") || return 1
+    case $fs in
+      tmpfs|ramfs) echo "夜讀測試需要硬碟，請更換輸出資料夾：$path（$fs）" >&2; return 1 ;;
+    esac
+  fi
+  (cd -- "$path" && pwd -P)
+}
+
+nr_test_slot() {
+  [[ $OSTYPE == linux* ]] || return 0
+  # 不依賴工作目錄或 TMPDIR。最後一個使用者離開時核心自動放鎖。
+  local dir="$HOME/.cache/night-reader"
+  mkdir -p "$dir" || return 1
+  exec 9>>"$dir/flutter-test.lock" || return 1
+  if ! flock -n 9; then
+    echo '夜讀已有測試在跑，等前一批結束。' >&2
+    flock 9 || return 1
+  fi
+  local tmp=${TMPDIR:-/var/tmp}
+  case $(stat -f -c %T -- "$tmp" 2>/dev/null) in
+    ''|tmpfs|ramfs) tmp=/var/tmp ;;
+  esac
+  TMPDIR=$(nr_disk_dir "$tmp") || return 1
+  export TMPDIR
+  if [[ -n ${FRAME_RECORD:-} ]]; then
+    FRAME_RECORD=$(nr_disk_dir "$FRAME_RECORD") || return 1
+    export FRAME_RECORD
+  fi
+}
+
+nr_available_mib() {
+  awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo
+}
+
+nr_wait_memory() {
+  [[ $OSTYPE == linux* ]] || return 0
+  local available waiting=
+  while true; do
+    available=$(nr_available_mib) || return 1
+    if [[ ! $available =~ ^[0-9]+$ ]]; then
+      echo '讀不到可用記憶體，無法開始測試。' >&2
+      return 1
+    fi
+    if (( available >= 4096 )); then
+      if (( available >= 12288 )); then nr_jobs=4
+      elif (( available >= 8192 )); then nr_jobs=2
+      else nr_jobs=1
+      fi
+      return 0
+    fi
+    if [[ -z $waiting ]]; then
+      echo "可用記憶體只剩 $available MiB，等到 4 GiB 再開始夜讀測試。" >&2
+      waiting=1
+    fi
+    sleep 2
+  done
+}
+
+# 允許呼叫端少開，合併成一個 -j，避免後面的參數蓋掉上限。
+nr_test_args() {
+  nr_wait_memory || return 1
+  local requested arg
+  nr_args=()
+  if [[ -n ${FRAME_RECORD:-} || -n ${NR_SURVEY_ROOT:-} || ${FRAME_GC:-} == 1 ||
+        ${FRAME_CPU:-} == 1 || -n ${FRAME_ATTRIBUTE:-} ]]; then
+    nr_jobs=1
+  fi
+  while (( $# )); do
+    arg=$1
+    shift
+    case $arg in
+      -j|--concurrency) requested=${1:-}; if (( $# )); then shift; fi ;;
+      -j?*) requested=${arg#-j} ;;
+      --concurrency=*) requested=${arg#*=} ;;
+      *)
+        case $arg in
+          *animation_survey*|*frame_budget*|*reader_stress*|*screens*|*polish*) nr_jobs=1 ;;
+        esac
+        nr_args+=("$arg")
+        continue ;;
+    esac
+    if [[ ! $requested =~ ^[1-9][0-9]*$ ]]; then
+      echo '測試並行數必須是正整數。' >&2
+      return 2
+    fi
+    if [[ $requested == [1-3] ]] && (( requested < nr_jobs )); then nr_jobs=$requested; fi
+  done
+  nr_args=(-j "$nr_jobs" "${nr_args[@]}")
+}

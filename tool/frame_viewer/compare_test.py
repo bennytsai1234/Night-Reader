@@ -23,6 +23,17 @@ def write(root, name, test, label, frames=3):
 
 
 class PairTest(unittest.TestCase):
+    def test_files_with_identical_segment_numbers_and_labels(self):
+        with tempfile.TemporaryDirectory() as base, tempfile.TemporaryDirectory() as head:
+            for root in (base, head):
+                write(root, 'b.dart/001', 't', '開頁')
+            write(head, 'a.dart/001', 't', '開頁')
+            pairs = compare.pair(compare.segments(base), compare.segments(head))
+            self.assertEqual(len(pairs), 2)
+            self.assertIsNone(pairs[0][1])
+            for side in pairs[1][1:]:
+                self.assertEqual(os.path.basename(os.path.dirname(side[0])), 'b.dart')
+
     def test_pairs_by_test_label_and_occurrence(self):
         with tempfile.TemporaryDirectory() as base, tempfile.TemporaryDirectory() as head:
             # 同一個測試裡同名的兩段照出現順序分開；只有一邊有的照樣列出。

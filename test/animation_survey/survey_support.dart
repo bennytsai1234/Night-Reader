@@ -8,7 +8,7 @@
 // 錄全部或幾區：`bash tool/animation_survey/run_all.sh [區 ...]`，淺色、深色各錄
 // 一次並做好每區的頁面與總覽頁；一段錄影約 80MB，量時間時不能有別的
 // `flutter test` 同時跑。單跑一區：
-// `SURVEY_DRY=1 flutter test --run-skipped -t animation_survey test/animation_survey/tabs_survey_test.dart`
+// `SURVEY_DRY=1 tool/flutter_test.sh --run-skipped -t animation_survey test/animation_survey/tabs_survey_test.dart`
 //
 //   SURVEY_MODE=light|dark   淺色或深色（預設 light）
 //   SURVEY_DRY=1             不存畫面，只把流程跑過、印出每步的結果（寫腳本時用）
@@ -21,9 +21,8 @@
 //                            量不到新字。同一行的主執行緒時間是第一次跑的、
 //                            偏大，只當參考；看補建字貼圖那一項。
 //
-// 錄影寫在 %TEMP%\night-reader-frames\<步驟鍵>-<mode>\；`tool/animation_survey/run_all.sh`
-// 會把 TEMP、TMP 指到 <NR_SURVEY_ROOT>\tmp。每步印一行 `SURVEY <鍵> ...`，並把步驟附加到
-// night-reader-frames\survey-manifest.jsonl。
+// 整批錄影寫到 NR_SURVEY_ROOT 下的 tmp/night-reader-frames，單獨錄影看輸出的資料夾。
+// 每步印一行 SURVEY，並附加到同一份 survey-manifest.jsonl。
 import 'dart:convert';
 import 'dart:io';
 

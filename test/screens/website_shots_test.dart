@@ -1,7 +1,7 @@
 // 網站（website/）用的 App 畫面與短片。
 //
-//   flutter test --run-skipped -t screens test/screens/website_shots_test.dart
-//   SHOT_ONLY=launch,reader-kraft_light flutter test --run-skipped -t screens test/screens/website_shots_test.dart
+//   tool/flutter_test.sh --run-skipped -t screens test/screens/website_shots_test.dart
+//   SHOT_ONLY=launch,reader-kraft_light tool/flutter_test.sh --run-skipped -t screens test/screens/website_shots_test.dart
 //
 // 和 app_screens_test 同一套 App，書架換成像樣的書名與封面，正文畫兩段標註、
 // 留一個書籤，正文照網站的排版（字大、兩側留白）。圖檔寫在

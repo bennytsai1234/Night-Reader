@@ -1,8 +1,8 @@
 // 量動畫期間每一幀主執行緒忙多久（ADR 0018）：宣稱工作已離開主執行緒、
 // 或要拿掉一段等待之前，用 test/frame_budget/ 的情境實際量一次。
 //
-//   flutter test --run-skipped -t frame_budget test/frame_budget
-//   FRAME_ATTRIBUTE=1 flutter test --run-skipped -t frame_budget test/frame_budget
+//   tool/flutter_test.sh --run-skipped -t frame_budget test/frame_budget
+//   FRAME_ATTRIBUTE=1 tool/flutter_test.sh --run-skipped -t frame_budget test/frame_budget
 //
 // 比對改動前後用 `bash tool/frame_budget_compare.sh <改前的提交> <測試檔>`：它把
 // 改前開在暫時的 worktree、兩邊各跑一次，並讓同一台電腦上的量測排隊。
@@ -33,8 +33,8 @@
 // 動畫中的同步讀寫檔記在 [FrameCost.syncIo]，摘要照列。要看排版落在哪一段
 // 用 FRAME_PHASES=1（或 FRAME_ATTRIBUTE=2）。
 //
-//   FRAME_GC=1 flutter test --enable-vmservice …
-//   FRAME_CPU=1 flutter test --enable-vmservice …
+//   FRAME_GC=1 tool/flutter_test.sh --enable-vmservice …
+//   FRAME_CPU=1 tool/flutter_test.sh --enable-vmservice …
 //
 // FRAME_CPU=1 時對動畫中超過上限的幀取 CPU 取樣，列出那一幀裡最花時間的
 // 函式（[frameCpu]），查「幀前」這類不在重建裡的工作。
@@ -416,6 +416,15 @@ Map<String, Object> frameMeta(List<FrameCost> costs) {
 final _recordings = Expando<_Recording>();
 var _recordingCount = 0;
 
+// 每個測試檔都會重設編號，連續寫入同一目錄時接在上一檔之後。
+Directory _nextRecordingDirectory(String root) {
+  while (true) {
+    final number = (++_recordingCount).toString().padLeft(3, '0');
+    final dir = Directory('$root${Platform.pathSeparator}$number');
+    if (!dir.existsSync()) return dir;
+  }
+}
+
 class _Recording {
   _Recording(this.capture, this.test, this.frameMs, this.costs);
   final FrameCapture capture;
@@ -515,7 +524,7 @@ Future<(VmService, String)> _connectVm(String flag) async {
   final http = (await Service.getInfo()).serverUri;
   if (http == null) {
     throw StateError(
-      '$flag=1 要加 --enable-vmservice：flutter test --enable-vmservice …',
+      '$flag=1 要加 --enable-vmservice：tool/flutter_test.sh --enable-vmservice …',
     );
   }
   final path = http.path.endsWith('/') ? http.path : '${http.path}/';
@@ -867,10 +876,7 @@ Future<List<FrameCost>> recordFrames(
   final capture = root == null
       ? null
       : FrameCapture(
-          Directory(
-            '$root${Platform.pathSeparator}'
-            '${(++_recordingCount).toString().padLeft(3, '0')}',
-          ),
+          _nextRecordingDirectory(root),
           scale: frameRecordScale,
           around: _withOthersPaused,
           // 這裡的頁面不逐格比像素，直接照存的大小畫；逐格錄影的儀表板要比。
