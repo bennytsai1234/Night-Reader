@@ -357,6 +357,13 @@ void main() {
         type: DioExceptionType.connectionTimeout,
       ),
     ),
+    (
+      'socket error of unknown kind',
+      DioException(
+        requestOptions: RequestOptions(path: '$url/0'),
+        error: const SocketException('Connection reset by peer'),
+      ),
+    ),
   ]) {
     test('a $name stops fetching the remaining chapters', () async {
       final book = Book(
