@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
@@ -184,8 +186,10 @@ class ReaderMenuStyle {
 }
 
 /// 閱讀器、漫畫閱讀器的底部提示配色，包在頁面的 [Scaffold] 外面。淺色浮在
-/// 紙上時同閱讀選單（比紙暗一階，牛皮、紙墨淺色是選單的定色）；目錄或上下
-/// 選單在畫面上（[menus] 有一個是 true）時比選單再暗一階。深色照 App 的提示。
+/// 紙上時比實際的紙暗一階（同閱讀選單和紙的差距乘對比），字色照閱讀選單：
+/// 一般風格和閱讀選單同色；牛皮、紙墨淺色的選單是不照紙推算的定色，提示改把
+/// 紙往字色暗一階，換正文風格也分得出來。目錄或上下選單在畫面上（[menus] 有一個是 true）時，比選單和
+/// 紙裡較暗的那一個再暗一階。深色照 App 的提示。
 class ReaderNoticeSurface extends StatelessWidget {
   const ReaderNoticeSurface({
     super.key,
@@ -199,12 +203,29 @@ class ReaderNoticeSurface extends StatelessWidget {
   static NoticeColors? colorsOf(ThemeData theme, {required bool overMenu}) {
     final palette = StylePalette.ofTheme(theme);
     if (palette.brightness == Brightness.dark) return null;
+    double l(Color color) => AppLayers.lightness(color);
+    final gap = AppLayers.readerMenuGap(Brightness.light) * palette.contrast;
+    final paper = l(palette.readerBackground);
+    final foreground = palette.fixedMenu?.text ?? palette.text;
     if (overMenu) {
-      return AppChrome.ofTheme(ReaderMenuStyle.menuThemeOf(theme)).notice;
+      final menu = palette.readerMenu;
+      // 選單比紙亮（定色配上較暗的紙）時多暗一些，也和露出的紙分得開。
+      return (
+        background: AppLayers.step(
+          menu,
+          foreground,
+          gap + math.max(0, l(menu) - paper),
+        ),
+        foreground: foreground,
+        action: palette.primary,
+      );
     }
     return (
-      background: palette.readerMenu,
-      foreground: palette.fixedMenu?.text ?? palette.text,
+      background: palette.fixedMenu == null
+          ? palette.readerMenu
+          // 定色不照紙推算，提示改照 App 提示對頁面的算法：紙往字色暗一階。
+          : AppLayers.step(palette.readerBackground, foreground, gap),
+      foreground: foreground,
       action: palette.primary,
     );
   }

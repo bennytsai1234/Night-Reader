@@ -12,7 +12,6 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  clock: ^1.1.1
 
   # === State Management ===
   provider: ^6.1.5+1
