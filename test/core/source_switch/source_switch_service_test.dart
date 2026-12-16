@@ -232,6 +232,10 @@ class _EnabledBookSourceDao extends Fake implements BookSourceDao {
   }
 }
 
+Matcher _switchFails(String message) => throwsA(
+  isA<SourceException>().having((e) => e.message, 'message', message),
+);
+
 BookSource _source(String url, String name) {
   return BookSource(bookSourceUrl: url, bookSourceName: name);
 }
@@ -770,10 +774,96 @@ void main() {
       await db.bookDao.upsert(old);
       await expectLater(
         service.commitSwitch(old, prepared, bookDao: db.bookDao),
-        throwsA(isA<SourceException>()),
+        _switchFails('書籍已變更，請重新換源'),
       );
       expect(await db.bookDao.getByUrl(old.bookUrl), isNotNull);
       expect(await db.bookDao.getByUrl(candidate.bookUrl), isNull);
+    });
+
+    test('自動換源等待時書被移出又加回，不換也不丟錯誤', () async {
+      final old = _currentBook();
+      await db.bookDao.upsert(old);
+      final candidate = _candidate('new-origin');
+      final service = SourceSwitchService(
+        service: _FakeBookSourceService(
+          chapters: _chapters(candidate.bookUrl, 100),
+        ),
+        sourceDao: db.bookSourceDao,
+      );
+      final prepared = await service.prepareSwitch(old, candidate);
+      await db.bookDao.deleteByUrl(old.bookUrl);
+      await db.bookDao.upsert(old);
+      final switched = await service.commitSwitch(
+        old,
+        prepared,
+        bookDao: db.bookDao,
+        refresh: () async => (book: old, prepared: prepared),
+      );
+      expect(switched, isFalse);
+      expect(await db.bookDao.getByUrl(old.bookUrl), isNotNull);
+      expect(await db.bookDao.getByUrl(candidate.bookUrl), isNull);
+    });
+
+    test('換到的書源已有同一本在書架上，告訴讀者，兩本都留著', () async {
+      final old = _currentBook();
+      await db.bookDao.upsert(old);
+      final candidate = _candidate('new-origin');
+      final service = SourceSwitchService(
+        service: _FakeBookSourceService(
+          chapters: _chapters(candidate.bookUrl, 100),
+        ),
+        sourceDao: db.bookSourceDao,
+      );
+      await db.bookDao.upsert(
+        Book(
+          bookUrl: candidate.bookUrl,
+          origin: candidate.origin,
+          originName: '新源',
+          name: '測試書',
+          author: '作者',
+          chapterIndex: 8,
+          charOffset: 36,
+          isInBookshelf: true,
+        ),
+      );
+      final prepared = await service.prepareSwitch(old, candidate);
+      await expectLater(
+        service.commitSwitch(old, prepared, bookDao: db.bookDao),
+        _switchFails('這個書源的同一本書已在書架上'),
+      );
+      expect(await db.bookDao.getByUrl(old.bookUrl), isNotNull);
+      final target = (await db.bookDao.getByUrl(candidate.bookUrl))!;
+      expect((target.chapterIndex, target.charOffset), (8, 36));
+    });
+
+    test('自動換源時目標已有同一本在書架上，不換也不丟錯誤', () async {
+      final old = _currentBook();
+      await db.bookDao.upsert(old);
+      final candidate = _candidate('new-origin');
+      final service = SourceSwitchService(
+        service: _FakeBookSourceService(
+          chapters: _chapters(candidate.bookUrl, 100),
+        ),
+        sourceDao: db.bookSourceDao,
+      );
+      final prepared = await service.prepareSwitch(old, candidate);
+      await db.bookDao.upsert(
+        prepared.migratedBook.copyWith(
+          isInBookshelf: true,
+          chapterIndex: 8,
+          charOffset: 36,
+        ),
+      );
+      final switched = await service.commitSwitch(
+        old,
+        prepared,
+        bookDao: db.bookDao,
+        refresh: () async => (book: old, prepared: prepared),
+      );
+      expect(switched, isFalse);
+      expect(await db.bookDao.getByUrl(old.bookUrl), isNotNull);
+      final target = (await db.bookDao.getByUrl(candidate.bookUrl))!;
+      expect((target.chapterIndex, target.charOffset), (8, 36));
     });
 
     for (final action in ['刪書', '同網址重加', '更新進度', '先存好新封面']) {
@@ -853,7 +943,7 @@ void main() {
       );
       await expectLater(
         service.commitSwitch(old, prepared, bookDao: db.bookDao),
-        throwsA(isA<SourceException>()),
+        _switchFails('這個書源的同一本書已在書架上'),
       );
       expect(await db.bookDao.getByUrl(old.bookUrl), isNotNull);
       final target = (await db.bookDao.getByUrl(candidate.bookUrl))!;
