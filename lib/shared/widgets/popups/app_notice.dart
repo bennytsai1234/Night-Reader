@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:clock/clock.dart';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -35,10 +38,8 @@ final class AppNotice {
   NoticeHandle? _current;
   // 提示顯示後才按下、沒拖動就放開的指頭，放開時收起按下那時的提示。
   final _taps = <int, ({NoticeHandle notice, Offset down, Duration at})>{};
-  bool _listening = false;
-  // 點別處收起的那一則：下一次按下或換上別則提示之前，同一個來源再做一次
-  // 仍合併進它的「復原」（例如滑開下一列按刪除，存好才出提示）。
-  NoticeHandle? _tappedAway;
+  // 畫在畫面上的提示有幾份；有才聽指頭，跟著提示元件掛上、拆掉。
+  int _frameCount = 0;
   // 不同來源的復原都要能按到。等候中的一般訊息只留最新一則。
   final _undos = <NoticeHandle>[];
   NoticeHandle? _waiting;
@@ -90,11 +91,9 @@ final class AppNotice {
   }
 
   void _present(NoticeHandle notice) {
-    _tappedAway = null;
     notice._animation = null;
     _current = notice;
     final progress = notice is ProgressNotice;
-    _listen();
     final controller = _host.showSnackBar(
       SnackBar(
         padding: EdgeInsets.zero,
@@ -131,10 +130,7 @@ final class AppNotice {
         _current = null;
         notice._animation = null;
         notice.undo?._release(notice);
-        if (!_host.mounted) {
-          _stopListening();
-          return;
-        }
+        if (!_host.mounted) return;
         if (_undos.isNotEmpty) {
           _present(_undos.removeAt(0));
         } else if (_waiting case final pending?) {
@@ -143,38 +139,38 @@ final class AppNotice {
         } else if (_resume case final hint?) {
           _resume = null;
           _present(hint);
-        } else if (_tappedAway == null) {
-          _stopListening();
         }
       }),
     );
     notice._controller = controller;
   }
 
-  void _listen() {
-    if (_listening) return;
-    _listening = true;
-    GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+  void _frameAttached() {
+    if (_frameCount++ == 0) {
+      GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+    }
   }
 
-  void _stopListening() {
-    if (!_listening) return;
-    _listening = false;
-    _taps.clear();
-    GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
+  void _frameDetached() {
+    if (--_frameCount == 0) {
+      _taps.clear();
+      GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
+    }
   }
 
   /// 點提示以外的地方就收起。只看原始的指頭事件，那一下照常交給底下的頁面；
-  /// 拖動、捲動與長按不算。讓提示出現的那一下在提示出現前就按下，不會收掉它。
+  /// 拖動（門檻照裝置）、捲動與長按不算。只算提示已經畫出來之後的按下：讓
+  /// 提示出現的那一下（含按下當刻就叫出的）不會收掉它。
   void _onPointer(PointerEvent event) {
     switch (event) {
       case PointerDownEvent():
-        if (_tappedAway != null) {
-          _tappedAway = null;
-          if (_current == null) _stopListening();
-        }
         final notice = _current;
-        if (notice == null || !notice.visible || _hitsNotice(event)) return;
+        if (notice == null ||
+            !notice.visible ||
+            notice._frames.isEmpty ||
+            _hitsNotice(event)) {
+          return;
+        }
         _taps[event.pointer] = (
           notice: notice,
           down: event.position,
@@ -182,28 +178,33 @@ final class AppNotice {
         );
       case PointerMoveEvent():
         final tap = _taps[event.pointer];
-        if (tap != null && (event.position - tap.down).distance > kTouchSlop) {
-          _taps.remove(event.pointer);
-        }
+        if (tap != null && _moved(event, tap.down)) _taps.remove(event.pointer);
       case PointerUpEvent():
         final tap = _taps.remove(event.pointer);
-        if (tap == null || event.timeStamp - tap.at >= kLongPressTimeout) {
+        if (tap == null ||
+            _moved(event, tap.down) ||
+            event.timeStamp - tap.at >= kLongPressTimeout) {
           return;
         }
         // 等那一下的點擊回呼跑完再收：連續刪除時新的「復原」先接上同一則，
         // 收掉的是按下時那一則（被換掉、等著補回的也不再補回）。
         scheduleMicrotask(() {
-          if (_current != tap.notice) {
-            tap.notice.close();
-            return;
-          }
+          if (_current == tap.notice) tap.notice.undo?._tappedAway(tap.notice);
           tap.notice.close();
-          _tappedAway = tap.notice;
         });
       case PointerCancelEvent():
         _taps.remove(event.pointer);
       default:
     }
+  }
+
+  static bool _moved(PointerEvent event, Offset down) {
+    final view = WidgetsBinding.instance.platformDispatcher.view(
+      id: event.viewId,
+    );
+    final settings = view == null ? null : DeviceGestureSettings.fromView(view);
+    return (event.position - down).distance >
+        computeHitSlop(event.kind, settings);
   }
 
   static bool _hitsNotice(PointerEvent event) {
@@ -282,6 +283,7 @@ class NoticeHandle {
 /// 同一個來源連續做的動作，一次從最後一筆開始收回。
 final class UndoNotice {
   NoticeHandle? _shown;
+  DateTime? _mergeUntil;
   final _actions = <FutureOr<void> Function()>[];
 
   void show(
@@ -293,10 +295,13 @@ final class UndoNotice {
     if (owner == null) return;
     final previous = _shown;
     final waiting = previous == null ? -1 : owner._undos.indexOf(previous);
-    if (previous == null ||
-        (!previous.visible && waiting < 0 && owner._tappedAway != previous)) {
-      _actions.clear();
-    }
+    final merging =
+        previous != null &&
+        (previous.visible ||
+            waiting >= 0 ||
+            (_mergeUntil?.isAfter(clock.now()) ?? false));
+    _mergeUntil = null;
+    if (!merging) _actions.clear();
     _actions.add(undo);
     final next = NoticeHandle._(
       owner,
@@ -318,11 +323,18 @@ final class UndoNotice {
   void dismiss() {
     _shown?.close();
     _shown = null;
+    _mergeUntil = null;
     _actions.clear();
   }
 
+  /// 點別處收起時，原本還會留著的時間內同一個來源再做一次，仍合併進這一則
+  /// 的「復原」（例如滑開下一列按刪除，存好才出提示）。
+  void _tappedAway(NoticeHandle notice) {
+    if (_shown == notice) _mergeUntil = clock.now().add(AppNotice.duration);
+  }
+
   void _release(NoticeHandle notice) {
-    if (_shown != notice || notice._owner._tappedAway == notice) return;
+    if (_shown != notice || _mergeUntil != null) return;
     _shown = null;
     _actions.clear();
   }
@@ -330,6 +342,7 @@ final class UndoNotice {
   Future<void> _undo(AppNotice owner) async {
     final actions = _actions.reversed.toList();
     _shown = null;
+    _mergeUntil = null;
     _actions.clear();
     for (final action in actions) {
       try {
@@ -541,28 +554,50 @@ class NoticeSurface extends InheritedWidget {
 ///
 /// [surfaceTheme] 是面板那一層的主題怎麼從外面的主題算出來；淺色時提示照它
 /// 的頁面底色暗一階（深色照 App）。
-class NoticeLayer extends StatelessWidget {
+class NoticeLayer extends StatefulWidget {
   const NoticeLayer({super.key, this.surfaceTheme});
 
   final ThemeData Function(ThemeData theme)? surfaceTheme;
 
   @override
+  State<NoticeLayer> createState() => _NoticeLayerState();
+}
+
+class _NoticeLayerState extends State<NoticeLayer> {
+  // 後開的面板在上面。
+  static int _opened = 0;
+  final int _rank = ++_opened;
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final derive = surfaceTheme;
+    final derive = widget.surfaceTheme;
     final colors = theme.brightness == Brightness.light && derive != null
         ? AppChrome.ofTheme(derive(theme)).notice
         : null;
     return _NoticeHitsOnly(
-      child: NoticeSurface(
-        colors: colors,
-        child: const Scaffold(
-          backgroundColor: Colors.transparent,
-          body: SizedBox.shrink(),
+      child: _NoticeLayerScope(
+        rank: _rank,
+        child: NoticeSurface(
+          colors: colors,
+          child: const Scaffold(
+            backgroundColor: Colors.transparent,
+            body: SizedBox.shrink(),
+          ),
         ),
       ),
     );
   }
+}
+
+class _NoticeLayerScope extends InheritedWidget {
+  const _NoticeLayerScope({required this.rank, required super.child});
+
+  final int rank;
+
+  @override
+  bool updateShouldNotify(_NoticeLayerScope oldWidget) =>
+      rank != oldWidget.rank;
 }
 
 class _NoticeHitsOnly extends SingleChildRenderObjectWidget {
@@ -586,8 +621,10 @@ class _RenderNoticeHitsOnly extends RenderProxyBox {
 }
 
 /// 提示長條的底色與字色，照它浮在哪一層上（[NoticeSurface]）。同一則提示畫在
-/// 每個登記的 Scaffold 上（頁面、面板上的那一層）時，只留路由在最上面的那一
-/// 份；沒有一份在最上面（例如提示框開著）時每一份照舊顯示。
+/// 每個登記的 Scaffold 上（頁面、面板上的那一層）時只留一份：面板開著時是
+/// 最後打開、還沒退場完的那個面板上的（收起途中也是它，不被滑走的面板蓋住；
+/// 上面再開提示框也不變）；沒有面板時是路由在最上面的頁面那份，都不在最上面
+/// （例如提示框開著）時每一份照舊顯示。
 class _NoticeFrame extends StatefulWidget {
   const _NoticeFrame({required this.notice, required this.child});
 
@@ -601,17 +638,22 @@ class _NoticeFrame extends StatefulWidget {
 class _NoticeFrameState extends State<_NoticeFrame> {
   bool _current = false;
 
+  /// 所在面板的先後（[_NoticeLayerState]）；頁面上的是 0。
+  int _rank = 0;
+
   NoticeHandle get _notice => widget.notice;
 
   @override
   void initState() {
     super.initState();
     _notice._frames.add(this);
+    _notice._owner._frameAttached();
   }
 
   @override
   void dispose() {
     _notice._frames.remove(this);
+    _notice._owner._frameDetached();
     _others();
     super.dispose();
   }
@@ -623,17 +665,28 @@ class _NoticeFrameState extends State<_NoticeFrame> {
     }
   });
 
+  bool get _shown {
+    final frames = _notice._frames;
+    final top = frames.fold(0, (top, frame) => math.max(top, frame._rank));
+    if (_rank < top) return false;
+    if (top > 0) return true;
+    return _current || !frames.any((frame) => frame._current);
+  }
+
   @override
   Widget build(BuildContext context) {
     final current = ModalRoute.isCurrentOf(context) ?? true;
-    if (current != _current) {
+    final rank =
+        context.dependOnInheritedWidgetOfExactType<_NoticeLayerScope>()?.rank ??
+        0;
+    if (current != _current || rank != _rank) {
       _current = current;
+      _rank = rank;
       _others();
     }
-    final shown = current || !_notice._frames.any((frame) => frame._current);
     final colors = NoticeSurface.of(context);
     return Offstage(
-      offstage: !shown,
+      offstage: !_shown,
       child: _NoticeFramePaint(
         color: colors.background,
         child: DefaultTextStyle.merge(

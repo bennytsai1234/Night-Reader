@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_layers.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 
 /// 閱讀選單（上下選單、目錄、閱讀器內面板）的配色，取自目前風格。
@@ -40,18 +42,6 @@ class ReaderMenuStyle {
 
   factory ReaderMenuStyle.of(BuildContext context) =>
       ReaderMenuStyle.fromPalette(StylePalette.of(context));
-
-  /// 淺色時浮在紙上的底部提示：底色同閱讀選單（比紙暗一階，牛皮、紙墨淺色
-  /// 是選單的定色），字是選單的字色、按鈕是主色。深色照 App 的提示，給 null。
-  static NoticeColors? paperNoticeOf(ThemeData theme) {
-    final palette = StylePalette.ofTheme(theme);
-    if (palette.brightness == Brightness.dark) return null;
-    return (
-      background: palette.readerMenu,
-      foreground: palette.fixedMenu?.text ?? palette.text,
-      action: palette.primary,
-    );
-  }
 
   /// 閱讀選單那一層的主題，照外層的主題 [base] 算（[toSheetTheme]）；給
   /// [DerivedTheme]，系統切換深淺時跟著換。
@@ -191,4 +181,41 @@ class ReaderMenuStyle {
       ],
     );
   }
+}
+
+/// 閱讀器、漫畫閱讀器的底部提示配色，包在頁面的 [Scaffold] 外面。淺色浮在
+/// 紙上時同閱讀選單（比紙暗一階，牛皮、紙墨淺色是選單的定色）；目錄面板在
+/// 畫面上（[panelShown]）時比面板再暗一階。深色照 App 的提示。
+class ReaderNoticeSurface extends StatelessWidget {
+  const ReaderNoticeSurface({
+    super.key,
+    required this.panelShown,
+    required this.child,
+  });
+
+  final ValueListenable<bool> panelShown;
+  final Widget child;
+
+  static NoticeColors? colorsOf(ThemeData theme, {required bool panel}) {
+    final palette = StylePalette.ofTheme(theme);
+    if (palette.brightness == Brightness.dark) return null;
+    if (panel) {
+      return AppChrome.ofTheme(ReaderMenuStyle.menuThemeOf(theme)).notice;
+    }
+    return (
+      background: palette.readerMenu,
+      foreground: palette.fixedMenu?.text ?? palette.text,
+      action: palette.primary,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: panelShown,
+    child: child,
+    builder: (context, panel, child) => NoticeSurface(
+      colors: colorsOf(Theme.of(context), panel: panel),
+      child: child!,
+    ),
+  );
 }

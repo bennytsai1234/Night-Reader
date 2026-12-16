@@ -425,6 +425,16 @@ void main() {
       );
       await tapRow(tester, '貼上規則');
       expect(find.text('剪貼簿裡不是替換規則'), findsOneWidget);
+      // 提示浮在面板上面，點得到的是提示本身。
+      final hit = tester.hitTestOnBinding(
+        tester.getCenter(find.text('剪貼簿裡不是替換規則')),
+      );
+      expect(
+        hit.path.any(
+          (e) => e.target.runtimeType.toString() == '_RenderNoticeFrame',
+        ),
+        isTrue,
+      );
       await tester.tap(find.text('儲存'));
       await tester.pumpAndSettle();
       expect(saved?.name, '原本的');

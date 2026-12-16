@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -431,6 +432,13 @@ void main() {
                       },
                       child: const Text('存好才刪'),
                     ),
+                    Listener(
+                      onPointerDown: (_) {
+                        log.add('按下就提示');
+                        AppNotice.of(c).show('按下就出現');
+                      },
+                      child: const SizedBox(height: 60, child: Text('按下就提示')),
+                    ),
                     for (var i = 0; i < 40; i++)
                       SizedBox(height: 60, child: Text('第 $i 列')),
                   ],
@@ -498,13 +506,49 @@ void main() {
       expect(log, ['刪除', '刪除', '復原', '復原']);
     });
 
-    testWidgets('點別處收起後再點一下才刪，另起一則', (tester) async {
+    testWidgets('存好之前捲動或插進別則提示，仍合併成一則', (tester) async {
+      await page(tester);
+      await tester.tap(find.text('存好才刪'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      await tester.tap(find.text('存好才刪'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.drag(find.text('第 3 列'), const Offset(0, -40));
+      notices.show('別的事');
+      await tester.pumpAndSettle(const Duration(milliseconds: 100));
+      expect(find.text('已刪除 2 本書'), findsOneWidget);
+      await tester.tap(find.text('復原'));
+      await tester.pumpAndSettle();
+      expect(log, ['刪除', '刪除', '復原', '復原']);
+    });
+
+    testWidgets('照裝置的拖動門檻：短距離捲動不收', (tester) async {
+      await page(tester);
+      tester.view.gestureSettings = ui.GestureSettings(
+        physicalTouchSlop: 8 * tester.view.devicePixelRatio,
+      );
+      addTearDown(tester.view.resetGestureSettings);
+      notices.show('已複製');
+      await tester.pumpAndSettle();
+      await tester.drag(find.text('第 3 列'), const Offset(0, -16));
+      await tester.pumpAndSettle();
+      expect(find.text('已複製'), findsOneWidget);
+    });
+
+    testWidgets('按下當刻叫出的提示，同一次放開不收', (tester) async {
+      await page(tester);
+      await tester.tap(find.text('按下就提示'));
+      await tester.pumpAndSettle();
+      expect(find.text('按下就出現'), findsOneWidget);
+    });
+
+    testWidgets('點別處收起，過了原本會留著的時間才再刪，另起一則', (tester) async {
       await page(tester);
       await tester.tap(find.text('刪除'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('其他按鈕'));
       await tester.pumpAndSettle();
       expect(bar, findsNothing);
+      await tester.pump(AppNotice.duration);
       await tester.tap(find.text('刪除'));
       await tester.pumpAndSettle();
       expect(find.text('已刪除 1 本書'), findsOneWidget);
@@ -570,6 +614,62 @@ void main() {
       await tester.pumpAndSettle();
       expect(acted, isTrue);
       expect(closed, isFalse);
+    });
+
+    testWidgets('提示已顯示時打開面板：換到面板上面', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 852);
+      addTearDown(tester.view.reset);
+      await open(
+        tester,
+        theme: buildAppTheme(AppStyle.kraft, Brightness.light),
+      );
+      AppNotice.of(context).show('已複製');
+      await tester.pumpAndSettle();
+      unawaited(
+        AppBottomSheet.showCustom<void>(
+          context: context,
+          isScrollControlled: true,
+          builder: (c) => const SizedBox(height: 400),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(frames(onstage: false), findsNWidgets(2));
+      expect(frames(), findsOneWidget);
+      final hit = tester.hitTestOnBinding(tester.getCenter(find.text('已複製')));
+      expect(
+        hit.path.any(
+          (e) => e.target.runtimeType.toString() == '_RenderNoticeFrame',
+        ),
+        isTrue,
+      );
+    });
+
+    testWidgets('面板收起途中提示仍在最上面，上面再開提示框也只露出一份', (tester) async {
+      await openSheet(tester);
+      AppNotice.of(sheet).show('已複製');
+      await tester.pumpAndSettle();
+      unawaited(
+        showDialog<void>(
+          context: sheet,
+          builder: (_) => const AlertDialog(content: Text('對話框')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(frames(), findsOneWidget);
+      Navigator.pop(tester.element(find.text('對話框')));
+      await tester.pumpAndSettle();
+      Navigator.pop(sheet);
+      for (final ms in [60, 60]) {
+        await tester.pump(Duration(milliseconds: ms));
+        // 露出的是面板上那一層的，不被滑走的面板蓋住。
+        expect(
+          find.ancestor(of: frames(), matching: find.byType(NoticeLayer)),
+          findsOneWidget,
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(frames(), findsOneWidget);
     });
 
     testWidgets('點遮罩照樣收起面板，提示也收起', (tester) async {

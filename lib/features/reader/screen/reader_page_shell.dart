@@ -7,7 +7,6 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
-import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
@@ -407,9 +406,9 @@ class ReaderPageShell extends StatelessWidget {
       },
       // 目錄蓋在 Scaffold 的內容上、不蓋 Scaffold 自己：提示（SnackBar）畫在
       // 暗幕與目錄上面，目錄裡左滑刪書籤、標註的「復原」點得到。提示浮在
-      // 紙上，淺色照閱讀選單的顏色。
-      child: NoticeSurface(
-        colors: ReaderMenuStyle.paperNoticeOf(Theme.of(context)),
+      // 紙上，淺色照閱讀選單的顏色（目錄開著時比目錄暗一階）。
+      child: ReaderNoticeSurface(
+        panelShown: chapterPanelController.shown,
         child: Scaffold(
           body: ReaderSidePanel(
             controller: chapterPanelController,
