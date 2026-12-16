@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
+import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 void main() {
   const longLabel = '這是一個非常非常長的書籍名稱，需要讓讀者手動拖動查看';
@@ -683,5 +684,43 @@ void main() {
         )
         .position;
     expect(position.pixels, greaterThan(0));
+  });
+
+  testWidgets('an overflowing interface line keeps its ink where a fitting '
+      'one has it', (tester) async {
+    const style = TextStyle(fontSize: 18, height: 1.4);
+    Widget label(String text) => SizedBox(
+      width: 112,
+      child: DragOverflowText(child: UiText(text, style: style, maxLines: 1)),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [label('日'), label(longLabel)],
+          ),
+        ),
+      ),
+    );
+
+    final labels = find.byType(DragOverflowText);
+    double inkTop(int index) {
+      final box = find.byType(DragOverflowText).at(index);
+      final paragraph = find
+          .descendant(of: box, matching: find.byType(RichText))
+          .first;
+      return tester.getTopLeft(paragraph).dy - tester.getTopLeft(box).dy;
+    }
+
+    expect(labels, findsNWidgets(2));
+    expect(
+      find.descendant(
+        of: labels.at(1),
+        matching: find.byType(SingleChildScrollView),
+      ),
+      findsOneWidget,
+    );
+    expect(inkTop(1), moreOrLessEquals(inkTop(0)));
   });
 }

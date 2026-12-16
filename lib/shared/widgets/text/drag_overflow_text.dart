@@ -74,22 +74,26 @@ class DragOverflowText extends StatelessWidget {
         painter.dispose();
         if (!exceeds) return centered(child);
 
-        Text text(InlineSpan span, {int? maxLines, bool softWrap = true}) =>
-            Text.rich(
-              span,
-              style: child.style,
-              strutStyle: child.strutStyle,
-              textAlign: child.textAlign,
-              textDirection: child.textDirection,
-              locale: child.locale,
-              softWrap: softWrap,
-              overflow: TextOverflow.clip,
-              textScaler: child.textScaler,
-              maxLines: maxLines,
-              textWidthBasis: child.textWidthBasis,
-              textHeightBehavior: child.textHeightBehavior,
-              selectionColor: child.selectionColor,
-            );
+        // 介面文字每一段各自置中字墨：可拖的那一行包在捲動裡，從外面量不到
+        // 它的基線（會拿整行高度當基線，字偏高約 0.2 個字高）。
+        Widget text(InlineSpan span, {int? maxLines, bool softWrap = true}) {
+          final text = Text.rich(
+            span,
+            style: child.style,
+            strutStyle: child.strutStyle,
+            textAlign: child.textAlign,
+            textDirection: child.textDirection,
+            locale: child.locale,
+            softWrap: softWrap,
+            overflow: TextOverflow.clip,
+            textScaler: child.textScaler,
+            maxLines: maxLines,
+            textWidthBasis: child.textWidthBasis,
+            textHeightBehavior: child.textHeightBehavior,
+            selectionColor: child.selectionColor,
+          );
+          return centersInk ? InkCentered(child: text) : text;
+        }
 
         final tail = dragOverflowTailSpan(
           data == null ? child.textSpan! : TextSpan(text: data.substring(cut)),
@@ -130,7 +134,7 @@ class DragOverflowText extends StatelessWidget {
             ),
           ),
         );
-        return centersInk ? InkCentered(child: dragText) : dragText;
+        return dragText;
       },
     );
   }
