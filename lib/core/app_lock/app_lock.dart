@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:ui' show FrameTiming, TimingsCallback;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
@@ -187,7 +186,6 @@ class AppLock with WidgetsBindingObserver {
 
   // 只拉下控制中心也會蓋住，這時沒有經過 hidden，不能沿用 _trip。
   int _returnRequest = 0;
-  TimingsCallback? _waitingForLock;
 
   bool get cover => _cover;
   AppLockMode get mode => _mode;
@@ -519,10 +517,6 @@ class AppLock with WidgetsBindingObserver {
 
   void _cancelUncover() {
     _returnRequest++;
-    if (_waitingForLock case final callback?) {
-      WidgetsBinding.instance.removeTimingsCallback(callback);
-      _waitingForLock = null;
-    }
   }
 
   void _uncoverAfterFrame() {
@@ -538,28 +532,16 @@ class AppLock with WidgetsBindingObserver {
       final id = await _platform.coverId();
       if (id == null || request != _returnRequest) return;
       final binding = WidgetsBinding.instance;
-      // endOfFrame 只表示這幀已交給引擎。鎖還蓋著時，要等引擎確實畫出鎖頁，
-      // 才能撤掉視窗上的實底，避免露出上次留在螢幕上的那一幀。
-      int? lockFrame;
-      if (lockState.value.covering) {
-        void onDrawn(List<FrameTiming> frames) {
-          final target = lockFrame;
-          if (target == null || request != _returnRequest) return;
-          if (!frames.any((frame) => frame.frameNumber >= target)) return;
-          _cancelUncover();
-          unawaited(_uncover(id));
-        }
-
-        _waitingForLock = onDrawn;
-        binding.addTimingsCallback(onDrawn);
-      }
+      final locked = lockState.value.covering;
       await binding.endOfFrame;
       if (request != _returnRequest) return;
-      if (_waitingForLock != null && lockState.value.covering) {
-        lockFrame = binding.platformDispatcher.frameData.frameNumber;
-        return;
+      // 撤掉視窗上的實底前，螢幕上不能還是離開前留下的那一幀。endOfFrame 只
+      // 表示鎖頁這幀已交給引擎；再多等一幀，引擎已收下鎖頁那幀去繪製。
+      // 不等引擎回報畫好的時間：正式版一秒才回報一批，撤罩會被拖到一秒後。
+      if (locked && lockState.value.covering) {
+        await binding.endOfFrame;
+        if (request != _returnRequest) return;
       }
-      _cancelUncover();
       await _uncover(id);
     } catch (error) {
       AppLog.w('解鎖：讀不到視窗遮罩：$error');

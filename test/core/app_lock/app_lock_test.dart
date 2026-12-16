@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' show FrameTiming;
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -132,41 +131,58 @@ void main() {
     expect(platform.uncovered, [2]);
   });
 
-  testWidgets('鎖定後等這次鎖頁畫好才撤罩，按重試也不跳過鎖頁', (tester) async {
+  // 只 pump 不送引擎的畫好時間：撤罩不能靠它，正式版一秒才回報一批。
+  Future<void> expectUncoverAfterLockFrame(
+    WidgetTester tester,
+    List<int> uncovered,
+  ) async {
+    await tester.idle();
+    final before = List.of(platform.uncovered);
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    await tester.pump();
+    expect(platform.uncovered, before, reason: '鎖頁那幀剛送出，還不能撤');
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    await tester.pump();
+    expect(platform.uncovered, uncovered);
+  }
+
+  Future<void> resume(WidgetTester tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  }
+
+  testWidgets('鎖定時等鎖頁送出再一幀才撤罩，按重試也不跳過鎖頁', (tester) async {
     platform.results.add(AppLockAuthResult.passed);
     await start(tester, mode: AppLockMode.onLeave);
     await leave(tester);
-    await comeBack(tester, Duration.zero);
-    await tester.pump();
+    await resume(tester);
+    await expectUncoverAfterLockFrame(tester, [1]);
     expect(phase(), AppLockPhase.authenticating);
     platform.pending!.complete(AppLockAuthResult.failed);
     await tester.pump(const Duration(seconds: 2));
-    expect(platform.uncovered, isEmpty);
+    expect(phase(), AppLockPhase.locked);
     platform.retry!();
-    await tester.pump();
-    await tester.pump();
-    final dispatcher = tester.binding.platformDispatcher;
-    void finishDrawing(int number) {
-      dispatcher.onReportTimings!([
-        FrameTiming(
-          frameNumber: number,
-          vsyncStart: 1,
-          buildStart: 2,
-          buildFinish: 3,
-          rasterStart: 4,
-          rasterFinish: 5,
-          rasterFinishWallTime: 6,
-        ),
-      ]);
-    }
-
-    final frame = dispatcher.frameData.frameNumber;
-    finishDrawing(frame - 1);
-    expect(platform.uncovered, isEmpty);
-    finishDrawing(frame);
-    expect(platform.uncovered, [1]);
+    await expectUncoverAfterLockFrame(tester, [1, 1]);
     expect(phase(), AppLockPhase.locked);
     expect(lock.lockState.value.promptFailed, isTrue);
+  });
+
+  testWidgets('鎖頁送出後、撤罩前又離開，不撤新的遮罩', (tester) async {
+    platform.results.add(AppLockAuthResult.passed);
+    await start(tester, mode: AppLockMode.onLeave);
+    await leave(tester);
+    await resume(tester);
+    await tester.idle();
+    await tester.pump();
+    expect(platform.uncovered, isEmpty);
+    platform.currentCover++;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    await tester.pump();
+    expect(platform.uncovered, isEmpty);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await expectUncoverAfterLockFrame(tester, [2]);
   });
 
   testWidgets('opening the app asks to unlock before anything shows', (
