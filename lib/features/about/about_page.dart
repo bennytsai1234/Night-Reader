@@ -207,7 +207,6 @@ class _AboutPageState extends State<AboutPage> {
             '會清掉：${usage.categories.join('、')}，約 ${formatMegabytes(usage.bytes)}。\n\n'
             '不會動：書架、閱讀進度、書籤與標註、已下載的章節與音訊、本地書、書源、設定、登入與同步資料。',
         confirmLabel: '清除',
-        destructive: true,
       );
       if (!confirmed || !mounted) return;
       final result = await _cacheCleaner.clear();
@@ -234,7 +233,6 @@ class _AboutPageState extends State<AboutPage> {
       title: '清除網頁資料？',
       message: '要登入或網頁驗證的書源得重新驗證，書與正文不受影響。',
       confirmLabel: '清除',
-      destructive: true,
     );
     if (!confirmed || !mounted) return;
     setState(() => _clearingWebData = true);
@@ -496,9 +494,7 @@ class _AboutPageState extends State<AboutPage> {
         '2. 使用者應遵守當地法律法規，並對所導入的內容承擔全部法律責任。\n\n'
         '3. 對於使用本軟體產生的任何版權爭議、數據損失，開發者概不負責。',
       ),
-      actions: const [
-        AppAlertAction(label: '我已閱讀並知曉', value: null, isDefault: true),
-      ],
+      actions: const [AppAlertAction(label: '我已閱讀並知曉', value: null)],
     );
   }
 }

@@ -1129,9 +1129,7 @@ class _SearchViewState extends State<SearchView> {
       title: title,
       translateTitle: false,
       content: SelectableText(text),
-      actions: const [
-        AppAlertAction(label: '關閉', value: null, isDefault: true),
-      ],
+      actions: const [AppAlertAction(label: '關閉', value: null)],
     );
   }
 

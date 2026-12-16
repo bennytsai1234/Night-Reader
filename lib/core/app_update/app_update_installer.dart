@@ -119,7 +119,7 @@ class AppUpdateInstaller {
     return metered == false;
   }
 
-  /// 刪除不再需要的 APK：已是最新版時清掉裝完留下的安裝檔、忽略某版時清掉它。
+  /// 刪除不再需要的 APK：已是最新版時清掉裝完留下的安裝檔。
   /// 正在下載的與 [hold] 住的檔案留著。
   Future<void> clearDownloads() async =>
       _deleteUnused(await _directoryLoader());

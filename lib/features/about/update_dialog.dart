@@ -13,10 +13,10 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 
 import 'external_url_launcher.dart';
 
-/// 結果類型：呼叫端用來決定寫入「忽略此版」或「稍後提醒」。
-enum UpdateDialogResult { ignored, later }
+/// 結果類型：按了「取消」，呼叫端記下稍後提醒。
+enum UpdateDialogResult { later }
 
-enum _UpdateAction { update, cancel, install, retry, openPage, later, ignore }
+enum _UpdateAction { update, cancelDownload, install, openPage, later }
 
 /// 對話框所處的階段；下載與安裝都留在對話框內進行。
 enum _Phase { idle, downloading, ready, failed }
@@ -53,7 +53,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
   /// 向 installer [AppUpdateInstaller.hold] 住、還沒放掉的 APK。
   File? _heldApk;
 
-  /// 是否已開過系統安裝程式；背景下載好、還沒按過「安裝」時仍可忽略此版。
+  /// 是否已開過系統安裝程式：狀態說明改請使用者到系統畫面確認。
   bool _installerOpened = false;
 
   @override
@@ -87,7 +87,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
     widget.installer.release(apk);
   }
 
-  /// 關掉視窗前先放掉 APK，呼叫端接著清理（例如忽略此版）時才刪得掉。
+  /// 關掉視窗前先放掉 APK，呼叫端接著清理時才刪得掉。
   void _close(UpdateDialogResult result) {
     _releaseApk();
     Navigator.of(context).pop(result);
@@ -156,55 +156,34 @@ class _UpdateDialogState extends State<UpdateDialog> {
     switch (action) {
       case _UpdateAction.update:
         _download();
-      case _UpdateAction.cancel:
+      case _UpdateAction.cancelDownload:
         _cancelToken?.cancel();
       case _UpdateAction.install:
         _install();
-      case _UpdateAction.retry:
-        _apk == null ? _download() : _install();
       case _UpdateAction.openPage:
         _openReleasePage();
       case _UpdateAction.later:
         _close(UpdateDialogResult.later);
-      case _UpdateAction.ignore:
-        _close(UpdateDialogResult.ignored);
     }
   }
 
+  /// 左邊「取消」（稍後提醒），右邊這一步要做的；下載中只有「取消下載」。
+  /// 下載失敗不重試：到下載頁下載，或之後在「關於」再檢查一次。
   List<AppAlertAction<_UpdateAction>> get _actions => switch (_phase) {
     _Phase.idle => const [
-      AppAlertAction(
-        label: '立即更新',
-        value: _UpdateAction.update,
-        isDefault: true,
-      ),
-      AppAlertAction(label: '稍後提醒', value: _UpdateAction.later),
-      AppAlertAction(label: '忽略此版', value: _UpdateAction.ignore),
+      AppAlertAction(label: '取消', value: _UpdateAction.later),
+      AppAlertAction(label: '立即更新', value: _UpdateAction.update),
     ],
     _Phase.downloading => const [
-      AppAlertAction(label: '取消下載', value: _UpdateAction.cancel),
-    ],
-    _Phase.ready when !_installerOpened => const [
-      AppAlertAction(
-        label: '安裝',
-        value: _UpdateAction.install,
-        isDefault: true,
-      ),
-      AppAlertAction(label: '稍後提醒', value: _UpdateAction.later),
-      AppAlertAction(label: '忽略此版', value: _UpdateAction.ignore),
+      AppAlertAction(label: '取消下載', value: _UpdateAction.cancelDownload),
     ],
     _Phase.ready => const [
-      AppAlertAction(label: '稍後提醒', value: _UpdateAction.later),
-      AppAlertAction(
-        label: '安裝',
-        value: _UpdateAction.install,
-        isDefault: true,
-      ),
+      AppAlertAction(label: '取消', value: _UpdateAction.later),
+      AppAlertAction(label: '安裝', value: _UpdateAction.install),
     ],
     _Phase.failed => const [
-      AppAlertAction(label: '重試', value: _UpdateAction.retry, isDefault: true),
+      AppAlertAction(label: '取消', value: _UpdateAction.later),
       AppAlertAction(label: '前往下載頁', value: _UpdateAction.openPage),
-      AppAlertAction(label: '稍後提醒', value: _UpdateAction.later),
     ],
   };
 
@@ -271,7 +250,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
         );
       case _Phase.failed:
         return UiText(
-          _apk == null ? '下載失敗，請重試或改到下載頁下載。' : '無法開啟系統安裝程式，請重試或改到下載頁下載。',
+          _apk == null ? '下載失敗，請改到下載頁下載。' : '無法開啟系統安裝程式，請改到下載頁下載。',
           textAlign: TextAlign.center,
           style: style,
         );

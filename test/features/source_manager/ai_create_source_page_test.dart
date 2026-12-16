@@ -83,8 +83,8 @@ void main() {
     expect(find.text('設定 AI 服務'), findsOneWidget);
   });
 
-  testWidgets('a site that already has a source asks first, and offers the AI '
-      'repair when that source is marked abnormal', (tester) async {
+  testWidgets('a site that already has a source asks first, with only cancel '
+      'and create even when that source is marked abnormal', (tester) async {
     final same = BookSource(
       bookSourceUrl: 'https://site.example',
       bookSourceName: '舊的站',
@@ -101,7 +101,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('已經有同網站的書源「舊的站」。'), findsOneWidget);
-    expect(find.text('AI 修復它'), findsOneWidget);
+    expect(find.text('AI 修復它'), findsNothing);
     expect(find.text('仍然建立'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();

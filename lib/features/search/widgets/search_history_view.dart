@@ -160,7 +160,6 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
       message: find.description,
       translateMessage: false,
       confirmLabel: '刪除',
-      destructive: true,
     );
     if (confirmed) unawaited(provider.deletePastFind(find));
   }
@@ -170,7 +169,6 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
       context: context,
       title: '清除所有搜尋紀錄？',
       confirmLabel: '清除',
-      destructive: true,
     );
     if (confirmed) unawaited(provider.clearHistory());
   }

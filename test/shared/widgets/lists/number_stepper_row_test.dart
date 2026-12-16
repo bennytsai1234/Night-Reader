@@ -150,12 +150,13 @@ void main() {
       await tester.tap(find.text('18').last);
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), '');
-      await tester.tap(find.text('確定'));
+      // 簡體介面的按鈕字是一個 UiText 包著轉好的 Text，同一個字找得到兩個。
+      await tester.tap(find.text('確定').last);
       await tester.pumpAndSettle();
       expect(find.text('请输入数字'), findsOneWidget);
 
       await tester.enterText(find.byType(TextField), '99');
-      await tester.tap(find.text('確定'));
+      await tester.tap(find.text('確定').last);
       await tester.pumpAndSettle();
       expect(find.text('超出范围 14–40'), findsOneWidget);
       expect(changes, isEmpty);

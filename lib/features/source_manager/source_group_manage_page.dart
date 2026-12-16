@@ -213,7 +213,6 @@ class SourceGroupManagePage extends StatelessWidget {
       title: '刪除分組「$name」？',
       message: '書源不會刪除，只拿掉這個分組。',
       confirmLabel: '刪除',
-      destructive: true,
     );
     if (!confirmed) return;
     try {

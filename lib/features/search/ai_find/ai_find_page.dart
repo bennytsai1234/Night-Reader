@@ -294,16 +294,13 @@ class _AiFindPageState extends State<AiFindPage> {
 
   /// 沒設定 AI 服務：提示框帶去設定頁（開始與繼續都一樣）。
   Future<void> _askForService() async {
-    final choice = await showAppAlert<String>(
+    final configure = await showAppConfirm(
       context: context,
       title: 'AI 找書',
       message: '還沒設定 AI 服務。',
-      actions: const [
-        AppAlertAction(label: '設定 AI 服務', value: 'settings', isDefault: true),
-        AppAlertAction(label: '取消', value: 'cancel'),
-      ],
+      confirmLabel: '設定 AI 服務',
     );
-    if (choice == 'settings' && mounted) await _openSettings();
+    if (configure && mounted) await _openSettings();
   }
 
   /// 選了深度就存：退出再進來停在這一個。
@@ -386,7 +383,7 @@ class _AiFindPageState extends State<AiFindPage> {
           ),
           actions: const [
             AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '確定', value: true, isDefault: true),
+            AppAlertAction(label: '確定', value: true),
           ],
           onAction: (confirmed) =>
               confirmed ? confirm() : Navigator.of(dialogContext).pop(),
