@@ -684,8 +684,10 @@ class _NoticeFrameState extends State<_NoticeFrame> {
       route: route,
       current: route?.isCurrent ?? true,
       leaving: route != null && !route.isActive,
-      // 被不透明的路由蓋住的那一層停了計時（Overlay 的 TickerMode）。
-      onstage: TickerMode.valuesOf(context).enabled,
+      // 被不透明的路由蓋住的那一層停了計時（Overlay 的 TickerMode）；剛推入
+      // 的整頁第一幀在 offstage 給 Hero 量位置。
+      onstage:
+          TickerMode.valuesOf(context).enabled && !(route?.offstage ?? false),
       color: colors.background,
       child: DefaultTextStyle.merge(
         style: TextStyle(color: colors.foreground),
@@ -736,13 +738,18 @@ class _NoticeFramePaint extends SingleChildRenderObjectWidget {
 /// 同一則提示在每個 Scaffold 上各排一份，這裡決定哪幾份畫出來：
 ///
 /// - 最上層的路由上那一份畫出來、接點擊；那個路由裡有面板上那一層時讓給它。
-///   推入整頁的第一幀就換成新頁那一份，面板打開的第一幀就換成面板上那一份。
-/// - 正在關掉的路由上那一份照畫到路由拆掉。面板收起時它疊在頁面那一份上面
-///   （位置對齊），點擊穿過收起中的面板交給頁面那一份，交回不空一幀。
+///   面板打開的第一幀就換成面板上那一份。推入整頁的第一幀新頁還在 offstage，
+///   這一幀照畫原本最上層那一份，下一幀起換成新頁那一份。
+/// - 整頁換整頁時 Flutter 讓提示飛到下一頁（SnackBar 的 Hero），飛的那一份
+///   不屬於任何路由，照畫但接不到點擊，點它也不算點別處。
+/// - 面板收起時，面板上那一份照畫到路由拆掉，疊在頁面那一份上面（位置對齊）；
+///   點擊穿過收起中的面板交給頁面那一份，交回不空一幀。其他正在關掉的路由
+///   上的不畫。
 /// - 最上層是提示框、選單這類沒有提示的彈出層時，提示暫藏，計時照走；關掉
 ///   後還沒到時間就再出現。
 ///
-/// 決定放在畫與點擊的時候，同一幀裡每一份看到的是同一組狀態。
+/// 決定放在畫與點擊的時候，路由狀態當下去讀，同一幀裡每一份看到的是同一組
+/// 狀態；元件傳進來的狀態只用來在改變時通知每一份重畫。
 class _RenderNoticeFrame extends RenderProxyBox {
   _RenderNoticeFrame(this.notice);
 
@@ -784,18 +791,46 @@ class _RenderNoticeFrame extends RenderProxyBox {
     markNeedsPaint();
   }
 
-  /// 接得到點擊的那一份。
-  bool get hittable {
-    if (!attached || !_current) return false;
+  // 關掉路由時底下那一頁先成為最上層，離開的那一頁未必同一幀重建，所以當下
+  // 去讀路由。
+  bool get _top => _route?.isCurrent ?? true;
+  bool get _gone => _route != null && !_route!.isActive;
+  bool get _flying => _route == null;
+
+  /// 最上層、看得到的那一份（含飛行中的）。
+  bool get _front {
+    if (!attached || !_top || !_onstage) return false;
     if (_layer != null) return true;
     return !notice._frames.any(
-      (frame) =>
-          frame._layer != null && frame._current && frame._route == _route,
+      (frame) => frame._layer != null && frame._top && frame._route == _route,
     );
   }
 
-  /// 畫出來的（接點擊的那一份，和正在關掉的路由上的）。
-  bool get shown => attached && (_leaving || hittable);
+  /// 接得到點擊的那一份。
+  bool get hittable => _front && !_flying;
+
+  /// 畫出來的那幾份。
+  bool get shown => _front || _handingBack || _standIn;
+
+  // 面板收起途中，面板上那一份疊在接手的頁面那一份上面。
+  bool get _handingBack =>
+      attached &&
+      _gone &&
+      _layer != null &&
+      notice._frames.any((frame) => frame.hittable);
+
+  // 換頁的第一幀，最上層那一份還沒露出來：推入的新頁在 offstage 給 Hero
+  // 量位置，返回時底下那一頁還被離開的那一頁蓋著。這一幀由還看得到的那一份
+  // （面板上那一層優先）照畫，下一幀起 Hero 接手。
+  bool get _standIn {
+    if (!_visibleBelow) return false;
+    final frames = notice._frames;
+    if (!frames.any((frame) => frame._top && !frame._onstage)) return false;
+    return _layer != null ||
+        !frames.any((frame) => frame._visibleBelow && frame._layer != null);
+  }
+
+  bool get _visibleBelow => attached && !_top && _onstage;
 
   /// 面板上那一份要對齊的頁面那一份：沒被蓋住、還在的頁面上排好的提示。
   _RenderNoticeFrame? get _anchor => notice._frames
@@ -804,8 +839,8 @@ class _RenderNoticeFrame extends RenderProxyBox {
             frame._layer == null &&
             frame.attached &&
             frame._onstage &&
-            !frame._leaving &&
-            frame._route != null,
+            !frame._gone &&
+            !frame._flying,
       )
       .lastOrNull;
 

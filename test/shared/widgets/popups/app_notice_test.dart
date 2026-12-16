@@ -957,6 +957,110 @@ void main() {
       expect(tapped, isTrue);
     });
 
+    for (final back in [false, true]) {
+      testWidgets('頁面推入整頁${back ? "再返回" : ""}：換頁每一幀都看得到提示', (tester) async {
+        tester_ = tester;
+        await host(tester);
+        notify(context);
+        await tester.pumpAndSettle();
+        late BuildContext page;
+        unawaited(
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (c) {
+                page = c;
+                return const Scaffold(body: SizedBox.expand());
+              },
+            ),
+          ),
+        );
+        if (back) {
+          await tester.pumpAndSettle();
+          Navigator.pop(page);
+        }
+        for (var i = 0; i < 40; i++) {
+          await tester.pump(step);
+          expect(painted(), isNotEmpty, reason: '換頁第 $i 幀');
+        }
+      });
+    }
+
+    testWidgets('整頁換整頁途中點飛行中的提示，不算點別處', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      notify(context);
+      await tester.pumpAndSettle();
+      unawaited(
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: SizedBox.expand()),
+          ),
+        ),
+      );
+      await tester.pump(step);
+      await tester.pump(step);
+      await tester.tapAt(
+        rectOf(painted().single).centerLeft + const Offset(40, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(painted(), hasLength(1));
+      expect(find.text('套用替換規則失敗'), findsWidgets);
+    });
+
+    testWidgets('面板收起途中開提示框：收起中的那一份也藏起來', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      openSheet();
+      await tester.pumpAndSettle();
+      notify(sheet);
+      await tester.pumpAndSettle();
+      Navigator.pop(sheet);
+      await tester.pump(step);
+      await tester.pump(step);
+      unawaited(
+        showDialog<void>(
+          context: context,
+          builder: (_) => const AlertDialog(content: Text('對話框')),
+        ),
+      );
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(step);
+        expect(painted(), isEmpty, reason: '提示框打開第 $i 幀');
+      }
+    });
+
+    testWidgets('整頁返回還開著的面板：每一幀只畫一份', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      openSheet();
+      await tester.pumpAndSettle();
+      notify(sheet);
+      await tester.pumpAndSettle();
+      final at = rectOf(painted().single);
+      late BuildContext page;
+      unawaited(
+        Navigator.of(sheet).push(
+          MaterialPageRoute<void>(
+            builder: (c) {
+              page = c;
+              return const Scaffold(body: SizedBox.expand());
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Navigator.pop(page);
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(step);
+        expect(painted(), hasLength(1), reason: '返回第 $i 幀');
+      }
+      await tester.pumpAndSettle();
+      expectOne(at, '回到面板');
+      await tester.tapAt(button());
+      await tester.pump();
+      expect(acted, 1);
+    });
+
     testWidgets('有底列的頁面打開面板：第一幀就只有一份在原處', (tester) async {
       tester_ = tester;
       await host(tester, bottomBar: true);
