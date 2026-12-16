@@ -339,6 +339,114 @@ void main() {
     );
   });
 
+  // 連續三章補抓失敗（錯誤認不出是連不上網站也一樣，例如背景瀏覽器載入逾
+  // 時）：後面沒快取的章不再補抓、直接算缺；已快取的照樣匯出、建檔。
+  test('three failed fetches in a row stop fetching the rest', () async {
+    final book = Book(
+      bookUrl: url,
+      origin: origin,
+      name: '連續失敗',
+      isInBookshelf: true,
+    );
+    await BookSourceDao(db).upsert(
+      BookSource.fromJson({'bookSourceName': '連續失敗', 'bookSourceUrl': origin}),
+    );
+    final chapters = [
+      for (var i = 0; i < 6; i++)
+        BookChapter(url: '$url/$i', title: '第$i章', bookUrl: url, index: i),
+    ];
+    await ChapterDao(db).insertChapters(chapters);
+    // 快取的章夾在失敗之間，不打斷連續失敗的計數。
+    await cache(chapters[1], '乙');
+    await cache(chapters[5], '己');
+    final service = _Scripted((_) async => throw StateError('網頁載入逾時'));
+
+    final result = await ExportBookService(sourceService: service)
+        .exportToTxt(book, present: present, fetchMissingRemote: true);
+
+    expect(service.requested, ['$url/0', '$url/2', '$url/3']);
+    expect(result.exportedChapters, 2);
+    expect(result.missingChapters, 4);
+    expect(
+      await (await AppStoragePaths.shareExportFile('連續失敗.txt')).readAsString(),
+      '連續失敗\n作者：\n---\n\n第1章\n\n乙\n\n第5章\n\n己\n',
+    );
+    expect(shared, hasLength(1));
+  });
+
+  // 抓回空字、只有空白也算失敗；失敗期間書架自動下載存好的那章照樣匯
+  // 出，但那次補抓照算失敗。
+  test('empty fetches count as failures too', () async {
+    final book = Book(
+      bookUrl: url,
+      origin: origin,
+      name: '空字',
+      isInBookshelf: true,
+    );
+    await BookSourceDao(db).upsert(
+      BookSource.fromJson({'bookSourceName': '空字', 'bookSourceUrl': origin}),
+    );
+    final chapters = [
+      for (var i = 0; i < 4; i++)
+        BookChapter(url: '$url/$i', title: '第$i章', bookUrl: url, index: i),
+    ];
+    await ChapterDao(db).insertChapters(chapters);
+    final service = _Scripted((chapter) async {
+      switch (chapter.index) {
+        case 0:
+          throw StateError('書源規則出錯');
+        case 1:
+          return '';
+        case 2:
+          await cache(chapter, '丙');
+          return '  \n';
+        default:
+          return '丁';
+      }
+    });
+
+    final result = await ExportBookService(sourceService: service)
+        .exportToTxt(book, present: present, fetchMissingRemote: true);
+
+    expect(service.requested, ['$url/0', '$url/1', '$url/2']);
+    expect(result.exportedChapters, 1);
+    expect(result.missingChapters, 3);
+    expect(
+      await (await AppStoragePaths.shareExportFile('空字.txt')).readAsString(),
+      '空字\n作者：\n---\n\n第2章\n\n丙\n',
+    );
+  });
+
+  // 失敗與成功交錯：每次抓到就重新算，不提早停。
+  test('failures broken up by successful fetches keep fetching', () async {
+    final book = Book(
+      bookUrl: url,
+      origin: origin,
+      name: '交錯',
+      isInBookshelf: true,
+    );
+    await BookSourceDao(db).upsert(
+      BookSource.fromJson({'bookSourceName': '交錯', 'bookSourceUrl': origin}),
+    );
+    final chapters = [
+      for (var i = 0; i < 8; i++)
+        BookChapter(url: '$url/$i', title: '第$i章', bookUrl: url, index: i),
+    ];
+    await ChapterDao(db).insertChapters(chapters);
+    final service = _Scripted(
+      (chapter) async => chapter.index % 3 == 2
+          ? '正文${chapter.index}'
+          : throw StateError('書源規則出錯'),
+    );
+
+    final result = await ExportBookService(sourceService: service)
+        .exportToTxt(book, present: present, fetchMissingRemote: true);
+
+    expect(service.requested, [for (var i = 0; i < 8; i++) '$url/$i']);
+    expect(result.exportedChapters, 2);
+    expect(result.missingChapters, 6);
+  });
+
   // 連不上網站（離線、連線失敗、逾時）：後面沒快取的章不再補抓、直接算缺，
   // 不逐章等逾時；已快取的照樣匯出、建檔。
   for (final (name, offline) in [
@@ -362,6 +470,13 @@ void main() {
       DioException(
         requestOptions: RequestOptions(path: '$url/0'),
         error: const SocketException('Connection reset by peer'),
+      ),
+    ),
+    (
+      'connection timeout as text from another isolate',
+      const IsolateTaskError(
+        'DioException [connection timeout]: The request connection took '
+        'longer than 0:00:15.000000 and it was aborted.',
       ),
     ),
   ]) {
