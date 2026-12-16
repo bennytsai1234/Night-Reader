@@ -914,49 +914,24 @@ void main() {
       });
     }
 
-    for (final progress in [false, true]) {
-      testWidgets('${progress ? "進行中提示" : "提示"}發出後立刻開提示框：暫藏時不計時，關掉後再完整顯示', (
-        tester,
-      ) async {
-        tester_ = tester;
-        await host(tester);
-        late BuildContext dialog;
-        // 和書源登入一樣：發出提示的同一刻就跳出提示框。
-        if (progress) {
-          AppNotice.of(context).progress('正在登入');
-        } else {
-          notify(context);
-        }
-        unawaited(
-          showDialog<void>(
-            context: context,
-            builder: (c) {
-              dialog = c;
-              return const AlertDialog(content: Text('對話框'));
-            },
-          ),
-        );
-        await tester.pumpAndSettle();
-        await tester.pump(const Duration(seconds: 40));
-        expect(painted(), isEmpty, reason: '提示框開著');
-        Navigator.pop(dialog);
-        await tester.pump();
-        final life = progress
-            ? const Duration(seconds: 30)
-            : AppNotice.duration;
-        await tester.pump(life - const Duration(milliseconds: 100));
-        expect(painted(), hasLength(1), reason: '關掉提示框後');
-        await tester.pump(const Duration(milliseconds: 100));
-        await tester.pumpAndSettle();
-        expect(find.byType(SnackBar), findsNothing);
-      });
+    // 提示框蓋住期間不計時，關掉後從那一幀起重給完整時間：期限前 1 毫秒還
+    // 看得到，到期那一刻開始收起。
+    Future<void> expectFullLife(
+      WidgetTester tester,
+      NoticeHandle notice,
+      Duration life,
+    ) async {
+      await tester.pump(life - const Duration(milliseconds: 1));
+      expect(notice.visible, isTrue, reason: '期限前 1 毫秒');
+      expect(painted(), hasLength(1));
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(notice.visible, isFalse, reason: '到期');
+      await tester.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
     }
 
-    testWidgets('進行中提示被提示框蓋住時結果回來，關掉後顯示結果再留四秒', (tester) async {
-      tester_ = tester;
-      await host(tester);
+    Future<BuildContext> openDialog(WidgetTester tester) async {
       late BuildContext dialog;
-      final progress = AppNotice.of(context).progress('正在登入');
       unawaited(
         showDialog<void>(
           context: context,
@@ -966,32 +941,83 @@ void main() {
           },
         ),
       );
+      await tester.pump();
+      return dialog;
+    }
+
+    for (final progress in [false, true]) {
+      testWidgets('${progress ? "進行中提示" : "提示"}發出後立刻開提示框：暫藏時不計時，關掉後再完整顯示', (
+        tester,
+      ) async {
+        tester_ = tester;
+        await host(tester);
+        // 和書源登入一樣：發出提示的同一刻就跳出提示框。
+        final notice = progress
+            ? AppNotice.of(context).progress('正在登入')
+            : AppNotice.of(context).show('登入訊息');
+        final dialog = await openDialog(tester);
+        await tester.pumpAndSettle();
+        await tester.pump(const Duration(seconds: 40));
+        expect(painted(), isEmpty, reason: '提示框開著');
+        Navigator.pop(dialog);
+        await tester.pump();
+        await expectFullLife(
+          tester,
+          notice,
+          progress ? const Duration(seconds: 30) : AppNotice.duration,
+        );
+      });
+    }
+
+    testWidgets('提示已顯示三秒才被提示框蓋住，關掉後再完整顯示四秒', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      final notice = AppNotice.of(context).show('已更新');
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 3));
+      final dialog = await openDialog(tester);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 5));
+      expect(painted(), isEmpty, reason: '提示框開著');
+      Navigator.pop(dialog);
+      await tester.pump();
+      await expectFullLife(tester, notice, AppNotice.duration);
+    });
+
+    testWidgets('進行中提示被提示框蓋住時結果回來，關掉後顯示結果再留四秒', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      final progress = AppNotice.of(context).progress('正在登入');
+      final dialog = await openDialog(tester);
       await tester.pumpAndSettle();
       progress.finish('登入成功');
       await tester.pump(const Duration(seconds: 10));
       expect(painted(), isEmpty, reason: '提示框開著');
       Navigator.pop(dialog);
       await tester.pump();
-      await tester.pumpAndSettle();
       expect(find.text('登入成功'), findsOneWidget);
-      await tester.pump(AppNotice.duration - const Duration(milliseconds: 500));
-      expect(painted(), hasLength(1));
-      await tester.pump(const Duration(milliseconds: 500));
-      await tester.pumpAndSettle();
-      expect(find.byType(SnackBar), findsNothing);
+      await expectFullLife(tester, progress, AppNotice.duration);
     });
 
     testWidgets('提示顯示中推頁、返回、開面板，仍在原本的四秒收起', (tester) async {
       tester_ = tester;
       await host(tester);
-      notify(context);
+      final notice = AppNotice.of(context).show('已更新');
       await tester.pumpAndSettle();
+      // 倒數在進場動畫跑完時開始，最晚就是上面等到靜止的那一刻。
+      var elapsed = Duration.zero;
+      Future<void> wait(Duration duration) async {
+        await tester.pump(duration);
+        elapsed += duration;
+      }
+
       Future<void> frames() async {
         for (var i = 0; i < 60; i++) {
-          await tester.pump(step);
+          await wait(step);
         }
       }
 
+      await wait(const Duration(milliseconds: 400));
       late BuildContext page;
       unawaited(
         Navigator.of(context).push(
@@ -1009,7 +1035,8 @@ void main() {
       openSheet();
       await frames();
       expect(painted(), hasLength(1));
-      await tester.pump(AppNotice.duration - step * 180);
+      await wait(AppNotice.duration - elapsed);
+      expect(notice.visible, isFalse, reason: '原本的四秒');
       await tester.pumpAndSettle();
       expect(find.byType(SnackBar), findsNothing);
     });
