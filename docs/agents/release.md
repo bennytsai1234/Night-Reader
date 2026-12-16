@@ -2,6 +2,8 @@
 
 為什麼見 ADR 0002、0049。
 
+要發布的提交先過 `tool/beta_state.sh`（`android-release.yml` 發布前跑，沒過就不發）：`beta` 上有交接檔、分支待辦或 `PLAN.md` 寫死測試版號時，照它印的檔案與行號在 `beta` 改好再發。升版號與只改文件的提交直接推 `beta`，由推送前的 hook 跑同一支檢查；`beta` 的必過檢查對管理員直推只印 "Bypassed rule violations"，這是預期的。
+
 ## 發測試版
 
 使用者說「發測試版」才做。
