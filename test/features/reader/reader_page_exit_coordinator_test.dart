@@ -1,8 +1,9 @@
-// 離開閱讀器時「加入書架？」的三個選擇：加入書架、直接退出（再按一次返回
-// 也是）、取消（留在閱讀器）。
+// 離開閱讀器時「加入書架？」：取消（留在閱讀器）、加入書架，再按一次返回
+// 是不加入直接離開。
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -38,13 +39,10 @@ class _Delegate implements ReaderExitFlowDelegate {
 }
 
 void main() {
-  Future<_Delegate> leave(
-    WidgetTester tester,
-    Future<void> Function() answer,
-  ) async {
-    final delegate = _Delegate();
+  /// 一顆「返回」：按了走閱讀器的離開流程，同一個 coordinator 跨幾次按。
+  Future<void> pumpBackButton(WidgetTester tester, _Delegate delegate) {
     final coordinator = ReaderPageExitCoordinator();
-    await tester.pumpWidget(
+    return tester.pumpWidget(
       MaterialApp(
         home: Builder(
           builder: (context) => TextButton(
@@ -58,6 +56,14 @@ void main() {
         ),
       ),
     );
+  }
+
+  Future<_Delegate> leave(
+    WidgetTester tester,
+    Future<void> Function() answer,
+  ) async {
+    final delegate = _Delegate();
+    await pumpBackButton(tester, delegate);
     await tester.tap(find.text('返回'));
     await tester.pumpAndSettle();
     expect(find.textContaining('加入書架？'), findsOneWidget);
@@ -72,14 +78,50 @@ void main() {
     expect(delegate.calls, ['persist', 'add', 'pop']);
   });
 
-  testWidgets('直接退出或再按一次返回：清掉不留的書再離開', (tester) async {
-    for (final answer in <Future<void> Function()>[
-      () => tester.tap(find.text('直接退出')),
-      () => tester.binding.handlePopRoute(),
+  testWidgets('再按一次返回：清掉不留的書再離開', (tester) async {
+    final delegate = await leave(tester, tester.binding.handlePopRoute);
+    expect(delegate.calls, ['persist', 'discard', 'pop']);
+  });
+
+  testWidgets('iPhone 按過一次取消，再按返回就不加入直接離開、不再問', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final delegate = _Delegate();
+    await pumpBackButton(tester, delegate);
+    await tester.tap(find.text('返回'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(delegate.calls, isEmpty);
+
+    await tester.tap(find.text('返回'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('加入書架？'), findsNothing);
+    expect(delegate.calls, ['persist', 'discard', 'pop']);
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  testWidgets('橫向拖過提示框（含左緣）不選任何答案', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    final delegate = _Delegate();
+    await pumpBackButton(tester, delegate);
+    await tester.tap(find.text('返回'));
+    await tester.pumpAndSettle();
+    for (final start in [
+      const Offset(4, 300),
+      tester.getCenter(find.textContaining('加入書架？')),
     ]) {
-      final delegate = await leave(tester, answer);
-      expect(delegate.calls, ['persist', 'discard', 'pop']);
+      await tester.dragFrom(start, const Offset(300, 0));
+      await tester.pumpAndSettle();
+      await tester.dragFrom(start, const Offset(30, 0));
+      await tester.pumpAndSettle();
     }
+    expect(find.textContaining('加入書架？'), findsOneWidget);
+    expect(delegate.calls, isEmpty);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    debugDefaultTargetPlatformOverride = null;
   });
 
   testWidgets('取消、點框外：留在閱讀器，不加也不清', (tester) async {
@@ -92,15 +134,13 @@ void main() {
     }
   });
 
-  testWidgets('三顆按鈕直排，加入書架在最上、取消在最下', (tester) async {
+  testWidgets('兩顆按鈕橫排，左取消、右加入書架', (tester) async {
     await leave(tester, () async {
+      expect(find.text('直接退出'), findsNothing);
       final add = tester.getCenter(find.text('加入書架'));
-      final leaveNow = tester.getCenter(find.text('直接退出'));
       final cancel = tester.getCenter(find.text('取消'));
-      expect(add.dx, leaveNow.dx);
-      expect(leaveNow.dx, cancel.dx);
-      expect(add.dy, lessThan(leaveNow.dy));
-      expect(leaveNow.dy, lessThan(cancel.dy));
+      expect(cancel.dy, add.dy);
+      expect(cancel.dx, lessThan(add.dx));
       // 點在框裡按鈕以外的地方（標題）不收起。
       await tester.tap(find.textContaining('加入書架？'));
       await tester.pumpAndSettle();
@@ -130,7 +170,7 @@ void main() {
       await tester.tap(find.text('返回'));
       await tester.pumpAndSettle();
       if (prompt) {
-        await tester.tap(find.text('直接退出'));
+        await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
       }
       expect(tester.takeException(), isNull);

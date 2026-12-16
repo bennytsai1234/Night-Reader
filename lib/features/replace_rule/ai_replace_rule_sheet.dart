@@ -32,16 +32,13 @@ Future<AiService?> aiReplaceRuleService(
 }) async {
   final service = await (settings ?? AiRepairSettings()).service();
   if (service != null || !context.mounted) return service;
-  final goToSettings = await showAppAlert<bool>(
+  final goToSettings = await showAppConfirm(
     context: context,
     title: aiReplaceRuleTitle,
     message: '還沒設定 AI 服務。',
-    actions: const [
-      AppAlertAction(label: '設定 AI 服務', value: true, isDefault: true),
-      AppAlertAction(label: '取消', value: false),
-    ],
+    confirmLabel: '設定 AI 服務',
   );
-  if (goToSettings == true && context.mounted) {
+  if (goToSettings && context.mounted) {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => const AiRepairSettingsPage()),
     );

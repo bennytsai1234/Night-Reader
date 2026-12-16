@@ -131,7 +131,7 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
         child: Row(
           children: [
             // 範圍膠囊是左半邊唯一能縮的，放得下就照原寬（不和右側留白
-            // 平分空間），範圍名稱太長才截斷。
+            // 平分空間）；範圍名稱放不下時收到最後一個完整的字，其餘拖動看。
             Expanded(
               child: Row(
                 children: [

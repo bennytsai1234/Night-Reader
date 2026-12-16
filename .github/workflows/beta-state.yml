@@ -1,0 +1,51 @@
+name: Beta state
+
+# 進 beta 的內容不能有交接檔、分支待辦、PLAN.md 寫死的測試版號，合併的分支名也不能留在
+# PLAN.md（tool/beta_state.sh，ADR 0049）。PR 檢查的是合併結果（pull_request 預設 checkout 的
+# merge ref），所以 beta 上後來才登記的那一行也看得到；推上 beta 時再查一次。只改文件的 PR 也要
+# 有結果，這一項是合併前的必過檢查，不加 paths-ignore。PR 有衝突時沒有合併結果，這一項跑不起來，
+# 先解衝突。PR 的結果是最後一次 PR 事件當下的合併結果，之後 beta 才登記這條分支就看不到，所以推上
+# beta 的是 PR 的合併提交時，也帶那個 PR 的 head 分支名再查一次（含用 --admin 繞過的合併）。
+on:
+  pull_request:
+    branches: [beta]
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches: [beta]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: beta-state-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Beta state
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Check
+        env:
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          # 推上 beta 的是哪個 PR 的合併提交，從 GitHub 反查（合併提交等於這次的提交才算），直推的
+          # 提交查不到、不帶分支名。標題結尾是「(#編號)」卻還查不到時，可能是 GitHub 剛合併還沒建好
+          # 關聯，等一下再查。查詢失敗讓這一項失敗，不默默略過。
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            for wait in 0 10 20; do
+              sleep "$wait"
+              BRANCH=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+                --jq '[.[] | select(.merge_commit_sha == env.GITHUB_SHA) | .head.ref][0] // ""')
+              [ -z "$BRANCH" ] && git log -1 --format=%s | grep -qE '\(#[0-9]+\)$' || break
+            done
+            [ -z "$BRANCH" ] || echo "這次推上的是 PR 的合併提交，帶分支名 $BRANCH 檢查。"
+          fi
+          sh tool/beta_state.sh HEAD "$BRANCH"

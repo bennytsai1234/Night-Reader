@@ -394,7 +394,7 @@ class UpdateInfo {
   /// 去掉 `v` 前綴的版本字串，例如 `0.2.72` 或 `0.3.4-beta.2`。
   final String versionName;
 
-  /// 原始 tag，例如 `v0.2.72`。用於 `UpdatePreferences` 記住忽略的版本。
+  /// 原始 tag，例如 `v0.2.72`。
   final String tagName;
 
   /// 從目前版本更新到這一版會收到的說明（Markdown），顯示前經 [releaseNotesForDisplay] 整理。

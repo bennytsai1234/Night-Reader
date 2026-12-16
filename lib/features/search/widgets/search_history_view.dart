@@ -26,7 +26,7 @@ class SearchHistoryView extends StatefulWidget {
   final TextEditingController controller;
   final Function(String) onSearch;
 
-  /// 清單最上方的狀態列（篩選狀態、失敗書源等），跟著清單捲動。
+  /// 清單最上方的狀態列（失敗書源），跟著清單捲動。
   final List<Widget> leading;
 
   const SearchHistoryView({
@@ -160,7 +160,6 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
       message: find.description,
       translateMessage: false,
       confirmLabel: '刪除',
-      destructive: true,
     );
     if (confirmed) unawaited(provider.deletePastFind(find));
   }
@@ -170,7 +169,6 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
       context: context,
       title: '清除所有搜尋紀錄？',
       confirmLabel: '清除',
-      destructive: true,
     );
     if (confirmed) unawaited(provider.clearHistory());
   }

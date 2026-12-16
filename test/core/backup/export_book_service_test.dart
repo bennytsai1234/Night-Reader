@@ -47,7 +47,7 @@ class _ImagesDown extends BookSourceService {
   }) async => 1;
 }
 
-/// 補抓正文一律失敗：匯出走到一半才出事。
+/// 補抓正文一律失敗（離線、網站錯誤）。
 class _FetchFails extends BookSourceService {
   @override
   Future<String> getContent(
@@ -58,6 +58,29 @@ class _FetchFails extends BookSourceService {
     int? pageConcurrency,
     CancelToken? cancelToken,
   }) async => throw StateError('補抓失敗');
+}
+
+/// 每一章照 [fetch] 回；記下補抓了哪幾章與各自的下一章網址。
+class _Scripted extends BookSourceService {
+  _Scripted(this.fetch);
+
+  final Future<String> Function(BookChapter chapter) fetch;
+  final requested = <String>[];
+  final nextUrls = <String?>[];
+
+  @override
+  Future<String> getContent(
+    BookSource source,
+    Book book,
+    BookChapter chapter, {
+    String? nextChapterUrl,
+    int? pageConcurrency,
+    CancelToken? cancelToken,
+  }) {
+    requested.add(chapter.url);
+    nextUrls.add(nextChapterUrl);
+    return fetch(chapter);
+  }
 }
 
 void main() {
@@ -221,39 +244,271 @@ void main() {
     );
   });
 
-  // 補抓第 N 章時丟例外：正式檔名不建、暫存檔不留下、不分享，例外照舊
-  // 往上丟。
-  test('a failed chapter fetch leaves no export file or part behind', () async {
+  /// 先存好第 [index] 章的正文（快取）。
+  Future<void> cache(BookChapter chapter, String text) =>
+      ReaderChapterContentDao(db).fillContent(
+        contentKey: ReaderChapterContentDao.contentKey(
+          origin: origin,
+          bookUrl: url,
+          chapterUrl: chapter.url,
+        ),
+        origin: origin,
+        bookUrl: url,
+        chapterUrl: chapter.url,
+        chapterIndex: chapter.index,
+        content: text,
+        updatedAt: 1,
+      );
+
+  // 補抓不到的章（離線、網站錯誤）略過，抓得到或已快取的照樣匯出，回報缺
+  // 幾章。
+  test(
+    'chapters that fail to fetch are skipped and counted as missing',
+    () async {
+      final book = Book(
+        bookUrl: url,
+        origin: origin,
+        name: '缺章',
+        isInBookshelf: true,
+      );
+      await BookSourceDao(db).upsert(
+        BookSource.fromJson({'bookSourceName': '缺章', 'bookSourceUrl': origin}),
+      );
+      final chapters = [
+        BookChapter(url: '$url/0', title: '一', bookUrl: url, index: 0),
+        BookChapter(url: '$url/1', title: '二', bookUrl: url, index: 1),
+        BookChapter(url: '$url/2', title: '三', bookUrl: url, index: 2),
+      ];
+      await ChapterDao(db).insertChapters(chapters);
+      await cache(chapters[0], '甲');
+      await cache(chapters[2], '丙');
+
+      final result = await ExportBookService(sourceService: _FetchFails())
+          .exportToTxt(book, present: present, fetchMissingRemote: true);
+
+      expect(result.exportedChapters, 2);
+      expect(result.missingChapters, 1);
+      final file = await AppStoragePaths.shareExportFile('缺章.txt');
+      expect(await file.readAsString(), '缺章\n作者：\n---\n\n一\n\n甲\n\n三\n\n丙\n');
+      expect(await partFilesInExports(), isEmpty);
+      expect(shared, hasLength(1));
+    },
+  );
+
+  // 中間一章抓不到不停：後面的照樣補抓、存進快取，只缺那一章。
+  test('a failed chapter does not stop fetching the later ones', () async {
     final book = Book(
       bookUrl: url,
       origin: origin,
-      name: '中斷',
+      name: '續抓',
       isInBookshelf: true,
     );
     await BookSourceDao(db).upsert(
-      BookSource.fromJson({'bookSourceName': '中斷', 'bookSourceUrl': origin}),
+      BookSource.fromJson({'bookSourceName': '續抓', 'bookSourceUrl': origin}),
+    );
+    final chapters = [
+      BookChapter(url: '$url/0', title: '一', bookUrl: url, index: 0),
+      BookChapter(url: '$url/1', title: '二', bookUrl: url, index: 1),
+      BookChapter(url: '$url/2', title: '三', bookUrl: url, index: 2),
+    ];
+    await ChapterDao(db).insertChapters(chapters);
+    await cache(chapters[0], '甲');
+    final service = _Scripted(
+      (chapter) async => chapter.index == 1 ? throw StateError('離線') : '丙',
+    );
+
+    final result = await ExportBookService(sourceService: service)
+        .exportToTxt(book, present: present, fetchMissingRemote: true);
+
+    expect(service.requested, ['$url/1', '$url/2']);
+    expect(result.exportedChapters, 2);
+    expect(result.missingChapters, 1);
+    expect(
+      await (await AppStoragePaths.shareExportFile('續抓.txt')).readAsString(),
+      '續抓\n作者：\n---\n\n一\n\n甲\n\n三\n\n丙\n',
+    );
+    expect(
+      await ReaderChapterContentDao(db).getContent(
+        contentKey: ReaderChapterContentDao.contentKey(
+          origin: origin,
+          bookUrl: url,
+          chapterUrl: '$url/2',
+        ),
+      ),
+      '丙',
+    );
+  });
+
+  // 免費、付費、免費：補抓第一章時下一章是付費那章，分頁停在它前面，不把
+  // 付費頁接進第一章（ADR 0057）。
+  test('fetching stops before an unbought paid chapter', () async {
+    final book = Book(
+      bookUrl: url,
+      origin: origin,
+      name: '夾付費',
+      isInBookshelf: true,
+    );
+    await BookSourceDao(db).upsert(
+      BookSource.fromJson({'bookSourceName': '夾', 'bookSourceUrl': origin}),
     );
     await ChapterDao(db).insertChapters([
       BookChapter(url: '$url/0', title: '一', bookUrl: url, index: 0),
-      BookChapter(url: '$url/1', title: '二', bookUrl: url, index: 1),
+      BookChapter(
+        url: '$url/1',
+        title: '二',
+        bookUrl: url,
+        index: 1,
+        isVip: true,
+      ),
+      BookChapter(url: '$url/2', title: '三', bookUrl: url, index: 2),
     ]);
+    final service = _Scripted((chapter) async => '正文${chapter.index}');
 
-    await expectLater(
-      ExportBookService(sourceService: _FetchFails())
-          .exportToTxt(book, present: present, fetchMissingRemote: true),
-      throwsA(isA<StateError>()),
-    );
+    await ExportBookService(sourceService: service)
+        .exportToTxt(book, present: present, fetchMissingRemote: true);
 
-    expect(
-      await (await AppStoragePaths.shareExportFile('中斷.txt')).exists(),
-      isFalse,
-    );
-    expect(await partFilesInExports(), isEmpty);
-    expect(shared, isEmpty);
+    expect(service.requested, ['$url/0', '$url/2']);
+    expect(service.nextUrls, ['$url/1', null]);
   });
 
-  // 同名舊匯出檔在這次失敗時不能被動到。
-  test('a failed export keeps the earlier file with the same name', () async {
+  // 快取只有空白：當成沒存，補抓到的字寫進檔案。
+  test('a cached chapter with only whitespace is fetched again', () async {
+    final book = Book(
+      bookUrl: url,
+      origin: origin,
+      name: '空白',
+      isInBookshelf: true,
+    );
+    await BookSourceDao(db).upsert(
+      BookSource.fromJson({'bookSourceName': '空白', 'bookSourceUrl': origin}),
+    );
+    final chapter = BookChapter(
+      url: '$url/0',
+      title: '一',
+      bookUrl: url,
+      index: 0,
+    );
+    await ChapterDao(db).insertChapters([chapter]);
+    await cache(chapter, ' \u3000\n');
+
+    final result = await ExportBookService(
+      sourceService: _Scripted((_) async => '甲'),
+    ).exportToTxt(book, present: present, fetchMissingRemote: true);
+
+    expect(result.missingChapters, 0);
+    expect(
+      await (await AppStoragePaths.shareExportFile('空白.txt')).readAsString(),
+      '空白\n作者：\n---\n\n一\n\n甲\n',
+    );
+  });
+
+  // 抓不到的期間書架自動下載已經存好這一章：匯出用存好的，不算缺。
+  test(
+    'a chapter stored by another job while fetching fails is exported',
+    () async {
+      final book = Book(
+        bookUrl: url,
+        origin: origin,
+        name: '別人存了',
+        isInBookshelf: true,
+      );
+      await BookSourceDao(db).upsert(
+        BookSource.fromJson({'bookSourceName': '存', 'bookSourceUrl': origin}),
+      );
+      final chapter = BookChapter(
+        url: '$url/0',
+        title: '一',
+        bookUrl: url,
+        index: 0,
+      );
+      await ChapterDao(db).insertChapters([chapter]);
+
+      final result = await ExportBookService(
+        sourceService: _Scripted((chapter) async {
+          await cache(chapter, '甲');
+          throw StateError('逾時');
+        }),
+      ).exportToTxt(book, present: present, fetchMissingRemote: true);
+
+      expect(result.exportedChapters, 1);
+      expect(result.missingChapters, 0);
+    },
+  );
+
+  // 整理完沒字的章（只有插圖、只有重複的章名）照樣寫章名、不算缺；整本
+  // 都是這樣時沒有正文，不建檔案。
+  test(
+    'chapters with no text after presenting keep their title, not missing',
+    () async {
+      final book = Book(
+        bookUrl: url,
+        origin: origin,
+        name: '只有圖',
+        isInBookshelf: true,
+      );
+      final chapters = [
+        BookChapter(url: '$url/0', title: '一', bookUrl: url, index: 0),
+        BookChapter(url: '$url/1', title: '二', bookUrl: url, index: 1),
+      ];
+      await ChapterDao(db).insertChapters(chapters);
+      await cache(chapters[0], '甲');
+      await cache(chapters[1], '<img src="https://i.example/1.png">');
+      Future<({String title, String text})> dropPictures(
+        BookChapter chapter,
+        String raw,
+      ) async =>
+          (title: chapter.title, text: raw.startsWith('<img') ? '' : raw);
+
+      final result = await ExportBookService().exportToTxt(
+        book,
+        present: dropPictures,
+      );
+
+      expect(result.exportedChapters, 1);
+      expect(result.missingChapters, 0);
+      expect(
+        await (await AppStoragePaths.shareExportFile('只有圖.txt')).readAsString(),
+        '只有圖\n作者：\n---\n\n一\n\n甲\n\n二\n\n\n',
+      );
+
+      await ChapterDao(db).deleteByBook(url);
+      await ChapterDao(db).insertChapters([chapters[1]]);
+      shared.clear();
+      final empty = await ExportBookService().exportToTxt(
+        book,
+        present: dropPictures,
+      );
+      expect(empty.created, isFalse);
+      expect(empty.missingChapters, 0);
+      expect(shared, isEmpty);
+    },
+  );
+
+  // 書源刪了：已快取的照樣匯出，沒快取的算缺，不整個失敗。
+  test('a deleted source still exports the cached chapters', () async {
+    final book = Book(
+      bookUrl: url,
+      origin: origin,
+      name: '源沒了',
+      isInBookshelf: true,
+    );
+    final chapters = [
+      BookChapter(url: '$url/0', title: '一', bookUrl: url, index: 0),
+      BookChapter(url: '$url/1', title: '二', bookUrl: url, index: 1),
+    ];
+    await ChapterDao(db).insertChapters(chapters);
+    await cache(chapters[0], '甲');
+
+    final result = await ExportBookService(sourceService: _FetchFails())
+        .exportToTxt(book, present: present, fetchMissingRemote: true);
+
+    expect(result.exportedChapters, 1);
+    expect(result.missingChapters, 1);
+    expect(shared, hasLength(1));
+  });
+
+  // 一章都抓不到、也沒有快取：不建檔案、不留暫存檔、不分享，同名舊檔不動。
+  test('nothing to export leaves no file and keeps the earlier one', () async {
     final book = Book(
       bookUrl: url,
       origin: origin,
@@ -265,20 +520,90 @@ void main() {
     );
     await ChapterDao(db).insertChapters([
       BookChapter(url: '$url/0', title: '一', bookUrl: url, index: 0),
+      BookChapter(url: '$url/1', title: '二', bookUrl: url, index: 1),
     ]);
     final old = await AppStoragePaths.shareExportFile('舊檔.txt');
     await old.writeAsString('上次匯出的內容\n');
 
-    await expectLater(
-      ExportBookService(sourceService: _FetchFails())
-          .exportToTxt(book, present: present, fetchMissingRemote: true),
-      throwsA(isA<StateError>()),
-    );
+    final result = await ExportBookService(sourceService: _FetchFails())
+        .exportToTxt(book, present: present, fetchMissingRemote: true);
 
+    expect(result.created, isFalse);
+    expect(result.missingChapters, 2);
     expect(await old.readAsString(), '上次匯出的內容\n');
     expect(await partFilesInExports(), isEmpty);
     expect(shared, isEmpty);
   });
+
+  // 全是付費還沒買的章：沒有可匯出的，不建檔案，也不算缺。
+  test('only unbought paid chapters exports nothing', () async {
+    final book = Book(
+      bookUrl: url,
+      origin: origin,
+      name: '全付費',
+      isInBookshelf: true,
+    );
+    await ChapterDao(db).insertChapters([
+      BookChapter(
+        url: '$url/0',
+        title: '一',
+        bookUrl: url,
+        index: 0,
+        isVip: true,
+      ),
+    ]);
+
+    final result = await ExportBookService().exportToTxt(
+      book,
+      present: present,
+    );
+
+    expect(result.created, isFalse);
+    expect(result.missingChapters, 0);
+    expect(
+      await (await AppStoragePaths.shareExportFile('全付費.txt')).exists(),
+      isFalse,
+    );
+    expect(shared, isEmpty);
+  });
+
+  // 整理正文時出錯（真的失敗）：正式檔名不建、暫存檔不留下、不分享，同名
+  // 舊檔不動，例外照舊往上丟。
+  test(
+    'a failed export leaves no part behind and keeps the earlier file',
+    () async {
+      final book = Book(
+        bookUrl: url,
+        origin: origin,
+        name: '中斷',
+        isInBookshelf: true,
+      );
+      final chapters = [
+        BookChapter(url: '$url/0', title: '一', bookUrl: url, index: 0),
+        BookChapter(url: '$url/1', title: '二', bookUrl: url, index: 1),
+      ];
+      await ChapterDao(db).insertChapters(chapters);
+      await cache(chapters[0], '甲');
+      await cache(chapters[1], '乙');
+      final old = await AppStoragePaths.shareExportFile('中斷.txt');
+      await old.writeAsString('上次匯出的內容\n');
+
+      await expectLater(
+        ExportBookService().exportToTxt(
+          book,
+          present: (chapter, raw) async {
+            if (chapter.index == 1) throw StateError('整理失敗');
+            return present(chapter, raw);
+          },
+        ),
+        throwsA(isA<StateError>()),
+      );
+
+      expect(await old.readAsString(), '上次匯出的內容\n');
+      expect(await partFilesInExports(), isEmpty);
+      expect(shared, isEmpty);
+    },
+  );
 
   // 本地書的原檔不在這台（例如匯入了別台的書架檔）：匯出要說失敗，不能把
   // 「檔案不存在」當成正文寫進檔案、還說建立好了。

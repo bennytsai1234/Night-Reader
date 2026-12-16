@@ -312,4 +312,66 @@ void clearContentTests(AppDatabase Function() database) {
     expect(provider.cacheStatus.hasContentCache, isFalse);
     expect(downloads.kept, [bookUrl]);
   });
+  // 付費還沒買的章匯出本來就跳過：不算成要補抓的缺章，書源刪了也匯得出來。
+  test(
+    'unbought paid chapters are not counted as missing for export',
+    () async {
+      final book = Book(
+        bookUrl: bookUrl,
+        origin: origin,
+        originName: '書源',
+        name: '測試書',
+        author: '作者',
+        isInBookshelf: true,
+      );
+      final free = BookChapter(
+        url: '$bookUrl/c0',
+        title: '第1章',
+        bookUrl: bookUrl,
+        index: 0,
+      );
+      final paid = BookChapter(
+        url: '$bookUrl/c1',
+        title: '第2章',
+        bookUrl: bookUrl,
+        index: 1,
+        isVip: true,
+      );
+      final uncached = BookChapter(
+        url: '$bookUrl/c2',
+        title: '第3章',
+        bookUrl: bookUrl,
+        index: 2,
+      );
+      await db.bookDao.upsert(book);
+      await db.chapterDao.insertChapters([free, paid, uncached]);
+      await ReaderChapterContentStore(
+        chapterDao: db.chapterDao,
+        contentDao: db.readerChapterContentDao,
+      ).saveRawContent(book: book, chapter: free, content: '正文');
+
+      final provider = BookDetailProvider(
+        AggregatedSearchBook(book: book, sources: []),
+        entrance: Future<void>.value(),
+        bookDao: db.bookDao,
+        chapterDao: db.chapterDao,
+        sourceDao: db.bookSourceDao,
+        chapterContentDao: db.readerChapterContentDao,
+        service: _Source([free, paid, uncached]),
+        downloadService: _Downloads(),
+      );
+      addTearDown(provider.dispose);
+      final deadline = DateTime.now().add(const Duration(seconds: 2));
+      while (!provider.hasReadyWorld) {
+        if (DateTime.now().isAfter(deadline)) fail('詳情頁沒載入完');
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      await provider.refreshCacheStatus();
+
+      expect(provider.cacheStatus.storedChapterCount, 1);
+      // 匯出框的「已快取 X/Y 章，仍缺 Z 章」同一個口徑：X + Z = Y。
+      expect(provider.cacheStatus.exportableChapterCount, 2);
+      expect(provider.cacheStatus.exportMissingCount, 1);
+    },
+  );
 }

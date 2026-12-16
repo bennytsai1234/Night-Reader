@@ -247,9 +247,7 @@ mixin AssociationDialogHelper on AssociationBase {
         context: context,
         title: '無法辨識',
         message: '「$label」不是夜讀能匯入的格式。',
-        actions: const [
-          AppAlertAction(label: '關閉', value: null, isDefault: true),
-        ],
+        actions: const [AppAlertAction(label: '關閉', value: null)],
       ),
     );
   }
@@ -278,13 +276,8 @@ mixin AssociationDialogHelper on AssociationBase {
         title: kind.title,
         message: '$label\n${kind.consequence}',
         actions: [
-          if (action != null)
-            AppAlertAction(label: action, value: true, isDefault: true),
-          AppAlertAction(
-            label: action == null ? '關閉' : '取消',
-            value: false,
-            isDefault: action == null,
-          ),
+          AppAlertAction(label: action == null ? '關閉' : '取消', value: false),
+          if (action != null) AppAlertAction(label: action, value: true),
         ],
       );
       if (confirmed != true || action == null || !context.mounted) return;

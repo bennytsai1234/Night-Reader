@@ -148,10 +148,7 @@ class RenderInkCentered extends RenderShiftedBox {
     // 基線要問直接的子節點（版面進行中只能問自己的子節點），裡面包了幾層都一樣。
     final baseline = child.getDistanceToBaseline(TextBaseline.alphabetic);
     if (paragraph == null || baseline == null) return 0;
-    final boxes = paragraph.getBoxesForSelection(
-      const TextSelection(baseOffset: 0, extentOffset: 1),
-      boxHeightStyle: ui.BoxHeightStyle.max,
-    );
+    final boxes = _firstGlyphBoxes(paragraph);
     if (boxes.isEmpty) return 0;
     final line = boxes.first;
     final fontSize = paragraph.textScaler.scale(
@@ -159,6 +156,46 @@ class RenderInkCentered extends RenderShiftedBox {
     );
     return baseline - (line.top + line.bottom) / 2 - _inkCenter * fontSize;
   }
+
+  /// 第一個量得到字框的完整字（字素）：表情符號與組合字由好幾個碼元組成，
+  /// 只量第一個碼元會量不到框。只取畫面上開頭的幾個字，不走完整段文字。
+  static List<TextBox> _firstGlyphBoxes(RenderParagraph paragraph) {
+    var start = 0;
+    var tries = 0;
+    for (final glyph in _leadingText(paragraph.text).characters) {
+      final end = start + glyph.length;
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: start, extentOffset: end),
+        boxHeightStyle: ui.BoxHeightStyle.max,
+      );
+      if (boxes.isNotEmpty || ++tries >= _glyphTries) return boxes;
+      start = end;
+    }
+    return const [];
+  }
+
+  /// 開頭最多試幾個字（例如只有零寬的字）。
+  static const _glyphTries = 4;
+
+  /// 畫面上開頭的字，取到 [_leadingLength] 個碼元為止：照畫出來的字，不用
+  /// 朗讀用的替代文字；內嵌的元件佔一個位置。
+  static String _leadingText(InlineSpan span) {
+    final buffer = StringBuffer();
+    span.visitChildren((child) {
+      if (child is TextSpan) {
+        final text = child.text ?? '';
+        final room = _leadingLength - buffer.length;
+        buffer.write(text.length > room ? text.substring(0, room) : text);
+      } else if (child is PlaceholderSpan) {
+        buffer.writeCharCode(PlaceholderSpan.placeholderCodeUnit);
+      }
+      return buffer.length < _leadingLength;
+    });
+    return buffer.toString();
+  }
+
+  /// 開頭取幾個碼元：夠放 [_glyphTries] 個由好幾個碼元組成的表情符號。
+  static const _leadingLength = 64;
 
   static RenderParagraph? _firstParagraph(RenderObject node) {
     if (node is RenderParagraph) return node;

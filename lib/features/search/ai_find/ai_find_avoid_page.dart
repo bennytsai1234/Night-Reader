@@ -72,7 +72,7 @@ class _AiFindAvoidPageState extends State<AiFindAvoidPage> {
           ),
           actions: const [
             AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '確定', value: true, isDefault: true),
+            AppAlertAction(label: '確定', value: true),
           ],
           onAction: (confirmed) =>
               confirmed ? submit() : Navigator.of(dialogContext).pop(),
