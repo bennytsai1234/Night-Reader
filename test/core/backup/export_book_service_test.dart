@@ -47,7 +47,7 @@ class _ImagesDown extends BookSourceService {
   }) async => 1;
 }
 
-/// 補抓正文一律失敗（離線、網站錯誤）。
+/// 補抓正文一律失敗（書源規則出錯這類不是連不上網站的錯誤）。
 class _FetchFails extends BookSourceService {
   @override
   Future<String> getContent(
@@ -260,8 +260,7 @@ void main() {
         updatedAt: 1,
       );
 
-  // 補抓不到的章（離線、網站錯誤）略過，抓得到或已快取的照樣匯出，回報缺
-  // 幾章。
+  // 補抓不到的章略過，抓得到或已快取的照樣匯出，回報缺幾章。
   test(
     'chapters that fail to fetch are skipped and counted as missing',
     () async {
@@ -314,7 +313,7 @@ void main() {
     await ChapterDao(db).insertChapters(chapters);
     await cache(chapters[0], '甲');
     final service = _Scripted(
-      (chapter) async => chapter.index == 1 ? throw StateError('離線') : '丙',
+      (chapter) async => chapter.index == 1 ? throw StateError('書源規則出錯') : '丙',
     );
 
     final result = await ExportBookService(sourceService: service)
@@ -337,6 +336,90 @@ void main() {
       ),
       '丙',
     );
+  });
+
+  // 連不上網站（離線、連線失敗、逾時）：後面沒快取的章不再補抓、直接算缺，
+  // 不逐章等逾時；已快取的照樣匯出、建檔。
+  for (final (name, offline) in [
+    (
+      'connection error',
+      DioException(
+        requestOptions: RequestOptions(path: '$url/0'),
+        type: DioExceptionType.connectionError,
+        error: const SocketException('Network is unreachable'),
+      ),
+    ),
+    (
+      'connection timeout',
+      DioException(
+        requestOptions: RequestOptions(path: '$url/0'),
+        type: DioExceptionType.connectionTimeout,
+      ),
+    ),
+  ]) {
+    test('a $name stops fetching the remaining chapters', () async {
+      final book = Book(
+        bookUrl: url,
+        origin: origin,
+        name: '連不上',
+        isInBookshelf: true,
+      );
+      await BookSourceDao(db).upsert(
+        BookSource.fromJson({'bookSourceName': '連不上', 'bookSourceUrl': origin}),
+      );
+      final chapters = [
+        BookChapter(url: '$url/0', title: '一', bookUrl: url, index: 0),
+        BookChapter(url: '$url/1', title: '二', bookUrl: url, index: 1),
+        BookChapter(url: '$url/2', title: '三', bookUrl: url, index: 2),
+        BookChapter(url: '$url/3', title: '四', bookUrl: url, index: 3),
+      ];
+      await ChapterDao(db).insertChapters(chapters);
+      await cache(chapters[2], '丙');
+      final service = _Scripted((_) async => throw offline);
+
+      final result = await ExportBookService(sourceService: service)
+          .exportToTxt(book, present: present, fetchMissingRemote: true);
+
+      expect(service.requested, ['$url/0']);
+      expect(result.exportedChapters, 1);
+      expect(result.missingChapters, 3);
+      expect(
+        await (await AppStoragePaths.shareExportFile('連不上.txt')).readAsString(),
+        '連不上\n作者：\n---\n\n三\n\n丙\n',
+      );
+      expect(shared, hasLength(1));
+    });
+  }
+
+  // 一章的規則解析失敗不是連不上網站：只略過那一章，後面照樣補抓。
+  test('a parsing failure only skips that chapter', () async {
+    final book = Book(
+      bookUrl: url,
+      origin: origin,
+      name: '解析錯',
+      isInBookshelf: true,
+    );
+    await BookSourceDao(db).upsert(
+      BookSource.fromJson({'bookSourceName': '解析錯', 'bookSourceUrl': origin}),
+    );
+    final chapters = [
+      BookChapter(url: '$url/0', title: '一', bookUrl: url, index: 0),
+      BookChapter(url: '$url/1', title: '二', bookUrl: url, index: 1),
+      BookChapter(url: '$url/2', title: '三', bookUrl: url, index: 2),
+    ];
+    await ChapterDao(db).insertChapters(chapters);
+    final service = _Scripted(
+      (chapter) async => chapter.index == 0
+          ? throw ParsingException('正文規則解析失敗')
+          : '正文${chapter.index}',
+    );
+
+    final result = await ExportBookService(sourceService: service)
+        .exportToTxt(book, present: present, fetchMissingRemote: true);
+
+    expect(service.requested, ['$url/0', '$url/1', '$url/2']);
+    expect(result.exportedChapters, 2);
+    expect(result.missingChapters, 1);
   });
 
   // 免費、付費、免費：補抓第一章時下一章是付費那章，分頁停在它前面，不把
@@ -426,7 +509,7 @@ void main() {
       final result = await ExportBookService(
         sourceService: _Scripted((chapter) async {
           await cache(chapter, '甲');
-          throw StateError('逾時');
+          throw StateError('書源規則出錯');
         }),
       ).exportToTxt(book, present: present, fetchMissingRemote: true);
 
