@@ -256,9 +256,10 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 載入這一集）也要分得出是哪一次，所以不收進階段。
   int _generation = 0;
 
-  /// 正在關掉手上的書（[_close]）：這時存進度發現書被換掉也不重開，停止、
-  /// 開了別本算數。
-  bool _closing = false;
+  /// 正在關掉手上的書（[_close]）的次數：這時存進度發現書被換掉也不重開，
+  /// 停止、開了別本算數。重開的關閉途中按了停止時會有兩次同時在關。
+  int _closings = 0;
+  bool get _closing => _closings > 0;
 
   /// 正在換到哪一集：目錄選集、上一集、下一集按下去就記下，存好這一集的
   /// 進度、[_load] 接下它才清掉。等的這段時間上一集播完、回到前景接另一台
@@ -529,7 +530,12 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     required bool play,
     bool keepTimer = false,
   }) async {
-    await _close(keepTimer: keepTimer);
+    final closing = _close(keepTimer: keepTimer);
+    final closed = _generation;
+    await closing;
+    // 重開同一本（[_followReplacement]）的關閉途中停止或開了別本：使用者按的
+    // 算數，不再開。
+    if (keepTimer && (_closing || closed != _generation)) return;
     final generation = ++_generation;
     _book = book;
     _inUse = BooksInUse.hold(book.bookUrl);
@@ -935,13 +941,13 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   Future<void> _close({bool keepTimer = false}) async {
     if (_book == null) return;
     _generation++;
-    _closing = true;
+    _closings++;
     try {
       await _store();
       await _listenTime?.stop();
       await _engine?.stop();
     } finally {
-      _closing = false;
+      _closings--;
     }
     _book = null;
     _inUse?.release();

@@ -757,6 +757,22 @@ void main() {
       expect(player.phase, AudiobookPhase.paused);
     });
 
+    test('暫停還沒停下聲音時發現：照還原的進度重開，不出聲', () async {
+      await player.open(book);
+      await restore();
+      // 按了暫停、引擎還沒停下（階段還是播著）時剛好存進度。
+      final pauseGate = engine.pauseGate = Completer<void>();
+      final pausing = player.pause();
+
+      await reopenedBy(player.saveProgress);
+
+      expect(engine.opened.last.$2, const Duration(milliseconds: 40000));
+      expect(player.playing, isFalse);
+      pauseGate.complete();
+      await pausing;
+      expect(player.playing, isFalse);
+    });
+
     test('還原後停止：停止算數，不重開', () async {
       await player.open(book);
       await restore();
@@ -787,6 +803,28 @@ void main() {
       expect(player.phase, AudiobookPhase.idle);
       expect(player.playing, isFalse);
       expect(engine.opened, hasLength(1));
+    });
+
+    test('重開正在關掉舊的時停止（有聲書頁換好源後停播）：停止算數，不再開', () async {
+      await player.open(book);
+      await restore();
+      // 重開先關掉舊的那本，卡在停聲時按了停止。
+      final stopGate = engine.stopGate = Completer<void>();
+      final following = player.followRestore();
+      await pumpEventQueue();
+      final stopped = player.stop();
+      await pumpEventQueue();
+      stopGate.complete();
+      await following;
+      await stopped;
+      await pumpEventQueue();
+
+      expect(player.book, isNull);
+      expect(player.phase, AudiobookPhase.idle);
+      expect(player.playing, isFalse);
+      expect(engine.opened, hasLength(1));
+      expect(BooksInUse.bookUrls, isNot(contains(book.bookUrl)));
+      expect(sync.closed, hasLength(sync.opened.length));
     });
 
     test('還原頁與存進度同時發現：只重開一次', () async {
