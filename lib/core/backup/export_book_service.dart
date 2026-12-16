@@ -74,8 +74,10 @@ class ExportBookService {
   ///
   /// [fetchMissingRemote] 時沒快取的章向書源補抓；書源刪了、停用或這一章
   /// 抓不到就略過，算進 [BookExportResult.missingChapters]，其他章照樣匯出。
-  /// 連不上網站（離線、連線失敗、逾時）時後面沒快取的章不再補抓、直接算缺：
-  /// 不逐章等逾時。一章都沒寫進去時不建檔案、不分享。
+  /// 連不上網站（離線、連線失敗、逾時），或連續 [_maxFailuresInARow] 次
+  /// 補抓失敗（認不出原因的錯誤也算，例如背景瀏覽器載入逾時）時，後面沒快
+  /// 取的章不再補抓、直接算缺：不逐章等逾時。一章都沒寫進去時不建檔案、不
+  /// 分享。
   Future<BookExportResult> exportToTxt(
     Book book, {
     required Future<({String title, String text})> Function(
@@ -135,6 +137,7 @@ class ExportBookService {
         : null;
     var exported = 0;
     var missing = 0;
+    var failuresInARow = 0;
 
     final fileName =
         '${book.name.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_')}.txt';
@@ -194,6 +197,7 @@ class ExportBookService {
             nextUrls[i],
           );
           if (fetched != null && _hasText(fetched)) {
+            failuresInARow = 0;
             if (fetched.contains('<img')) {
               await _fetchIllustrations(source, book, fetched);
             }
@@ -211,8 +215,12 @@ class ExportBookService {
             );
             if (!filled) content = await _storedText(key) ?? fetched;
           } else {
-            // 連不上網站：後面的章也連不上，不再補抓。
-            if (unreachable) source = null;
+            // 連不上網站，或連續幾次都抓不到：後面的章多半也抓不到，不再
+            // 補抓。
+            failuresInARow++;
+            if (unreachable || failuresInARow >= _maxFailuresInARow) {
+              source = null;
+            }
             // 抓不到的期間書架自動下載或借源可能已經存好這一章。
             content = await _storedText(key) ?? content;
           }
@@ -267,6 +275,9 @@ class ExportBookService {
     );
     return result;
   }
+
+  /// 補抓連續失敗幾次就停。單章偶發的錯誤（中間有抓到的）不會累積到這裡。
+  static const _maxFailuresInARow = 3;
 
   /// 同一個 isolate 裡同時匯出兩本時，暫存檔名不互相蓋掉。
   static int _partSerial = 0;
