@@ -257,29 +257,25 @@ void main() {
   });
 
   group('骨架', () {
-    // 換成共用元件前，呼叫處是「SizedBox 包轉圈」或沒給大小的轉圈。
+    // 期望形狀直接寫出：沒給大小是直徑見方的圓；給了大小時外框是該大小，
+    // 圓照直徑置中。
     for (final size in <double?>[null, 12, 16, 18, 22]) {
-      testWidgets('和原本的寫法算出一樣的骨架（大小 $size）', (tester) async {
+      testWidgets('共用小轉圈算出的骨架（大小 $size）', (tester) async {
         await tester.pumpWidget(_app(const SizedBox()));
         final context = tester.element(find.byType(Scaffold));
-        const before = CircularProgressIndicator(strokeWidth: 2);
-        final old = groupedPartShape(
-          size == null
-              ? before
-              : SizedBox.square(dimension: size, child: before),
-          context,
-        );
         final now = groupedPartShape(
           LoadingSpinner(size: size, strokeWidth: 2),
           context,
         );
-        expect(now.height, old.height);
-        expect(now.width, old.width);
+        const d = LoadingSpinner.defaultSize;
+        final outer = size ?? d;
+        final inset = (outer - d) / 2;
+        expect(now.height, outer);
+        expect(now.width, outer);
         expect(
           [for (final m in now.marks) (m.rect, m.radius)],
-          [for (final m in old.marks) (m.rect, m.radius)],
+          [(Rect.fromLTWH(inset, inset, d, d), BorderRadius.circular(d / 2))],
         );
-        expect(now.marks, isNotEmpty);
       });
     }
   });
