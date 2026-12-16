@@ -624,4 +624,64 @@ void main() {
         .toPlainText();
     expect(shown, '第一段很長很長很長 第二段');
   });
+
+  testWidgets('a whole-glyph edge stops the line after the last full glyph', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 112,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: DragOverflowText(
+                      wholeGlyphEdge: true,
+                      child: Text(
+                        longLabel,
+                        style: TextStyle(fontSize: 18),
+                        maxLines: 1,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // 停在 112 寬內最後一個完整的字的右緣（照實際畫出來的那一行量）。
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(
+        of: find.byType(SingleChildScrollView),
+        matching: find.byType(RichText),
+      ),
+    );
+    var edge = 0.0;
+    for (var i = 1; i <= longLabel.length; i++) {
+      final x = paragraph
+          .getOffsetForCaret(TextPosition(offset: i), Rect.zero)
+          .dx;
+      if (x > 112) break;
+      edge = x;
+    }
+    expect(edge, inExclusiveRange(112 - 18, 112));
+    expect(tester.getSize(find.byType(DragOverflowText)).width, edge);
+    final line = find.byType(SingleChildScrollView);
+    expect(tester.getSize(line).width, edge);
+    await tester.drag(line, const Offset(-60, 0));
+    await tester.pumpAndSettle();
+    final position = tester
+        .state<ScrollableState>(
+          find.descendant(of: line, matching: find.byType(Scrollable)),
+        )
+        .position;
+    expect(position.pixels, greaterThan(0));
+  });
 }

@@ -15,9 +15,17 @@ import 'ui_text.dart';
 /// 外層分頁已經在該方向的邊界時，手勢留在字上，同一次手勢反向可以拉回。
 /// 骨架照同一套排法畫（[dragOverflowCut]、[dragOverflowTailSpan]）。
 class DragOverflowText extends StatelessWidget {
-  const DragOverflowText({super.key, required this.child});
+  const DragOverflowText({
+    super.key,
+    required this.child,
+    this.wholeGlyphEdge = false,
+  });
 
   final Text child;
+
+  /// 只有一行、放不下時，可拖的那一行收窄到最後一個放得下的完整字：停著時
+  /// 右緣不切在半個字上，外層跟著縮（膠囊）。一個完整的字都放不下時照欄寬。
+  final bool wholeGlyphEdge;
 
   @override
   Widget build(BuildContext context) {
@@ -86,12 +94,16 @@ class DragOverflowText extends StatelessWidget {
         final tail = dragOverflowTailSpan(
           data == null ? child.textSpan! : TextSpan(text: data.substring(cut)),
         );
+        final width = wholeGlyphEdge && maxLines == 1
+            ? _wholeGlyphWidth(context, tail, constraints.maxWidth)
+            : constraints.maxWidth;
         // 高度維持原本幾行的高，書卡、分組清單與漫畫換章分隔的上下內容
         // 不移位；行高取整差的零點幾像素裁掉。
         final dragText = Semantics(
           label: child.semanticsLabel ?? data ?? child.textSpan!.toPlainText(),
           excludeSemantics: true,
           child: SizedBox(
+            width: width == constraints.maxWidth ? null : width,
             height: height,
             child: ClipRect(
               child: OverflowBox(
@@ -109,7 +121,7 @@ class DragOverflowText extends StatelessWidget {
                     _DragLine(
                       // 清單重用卡片時，新的字不沿用上一段的橫向位置。
                       key: ValueKey(tail.toPlainText()),
-                      width: constraints.maxWidth,
+                      width: width,
                       child: text(tail, softWrap: false),
                     ),
                   ],
@@ -121,6 +133,42 @@ class DragOverflowText extends StatelessWidget {
         return centersInk ? InkCentered(child: dragText) : dragText;
       },
     );
+  }
+
+  /// 排成一行的 [tail] 在 [maxWidth] 內最後一個完整的字的右緣；一個完整的
+  /// 字都放不下時是 [maxWidth]。
+  double _wholeGlyphWidth(
+    BuildContext context,
+    InlineSpan tail,
+    double maxWidth,
+  ) {
+    final defaults = DefaultTextStyle.of(context);
+    final painter = TextPainter(
+      text: TextSpan(
+        style: defaults.style.merge(child.style),
+        children: [tail],
+      ),
+      textDirection: child.textDirection ?? Directionality.of(context),
+      textScaler: child.textScaler ?? MediaQuery.textScalerOf(context),
+      locale: child.locale ?? Localizations.maybeLocaleOf(context),
+      strutStyle: child.strutStyle,
+      textHeightBehavior:
+          child.textHeightBehavior ?? defaults.textHeightBehavior,
+    )..layout();
+    try {
+      final y = painter.height / 2;
+      var offset = painter.getPositionForOffset(Offset(maxWidth, y)).offset;
+      while (offset > 0) {
+        final x = painter
+            .getOffsetForCaret(TextPosition(offset: offset), Rect.zero)
+            .dx;
+        if (x <= maxWidth) return x > 0 ? x : maxWidth;
+        offset--;
+      }
+      return maxWidth;
+    } finally {
+      painter.dispose();
+    }
   }
 }
 
