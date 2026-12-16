@@ -113,11 +113,16 @@ class ExportBookService {
         contentDao: _chapterContentDao,
       )).chapters;
     }
-    // 付費章節沒有正文，不匯出（ADR 0057）。
-    final chapters = [
-      for (final chapter in stored)
-        if (!chapter.isLocked) chapter,
-    ];
+    // 付費章節沒有正文，不匯出（ADR 0057）。補抓時的下一章照完整目錄找
+    // （含付費章）：分頁停在付費章前，不把付費頁接進前一章。
+    final allNextUrls = _nextChapterUrls(stored);
+    final chapters = <BookChapter>[];
+    final nextUrls = <String?>[];
+    for (var i = 0; i < stored.length; i++) {
+      if (stored[i].isLocked) continue;
+      chapters.add(stored[i]);
+      nextUrls.add(allNextUrls[i]);
+    }
     if (chapters.isEmpty) {
       return const BookExportResult(exportedChapters: 0, missingChapters: 0);
     }
@@ -178,7 +183,12 @@ class ExportBookService {
             !_hasText(content) &&
             source != null &&
             chapterHasContent(chapters[i])) {
-          final fetched = await _fetchContent(source, book, chapters, i);
+          final fetched = await _fetchContent(
+            source,
+            book,
+            chapters[i],
+            nextUrls[i],
+          );
           if (fetched != null && _hasText(fetched)) {
             if (fetched.contains('<img')) {
               await _fetchIllustrations(source, book, fetched);
@@ -264,22 +274,22 @@ class ExportBookService {
     return source;
   }
 
-  /// 補抓第 [index] 章；離線、網站錯誤這類抓不到的回 null，這章略過。
+  /// 補抓 [chapter]；離線、網站錯誤這類抓不到的回 null，這章略過。
   Future<String?> _fetchContent(
     BookSource source,
     Book book,
-    List<BookChapter> chapters,
-    int index,
+    BookChapter chapter,
+    String? nextChapterUrl,
   ) async {
     try {
       return await _sourceService.getContent(
         source,
         book,
-        chapters[index],
-        nextChapterUrl: _nextReadableChapterUrl(chapters, index),
+        chapter,
+        nextChapterUrl: nextChapterUrl,
       );
     } catch (error) {
-      AppLog.w('匯出時補抓《${book.name}》${chapters[index].title}失敗：$error');
+      AppLog.w('匯出時補抓《${book.name}》${chapter.title}失敗：$error');
       return null;
     }
   }
@@ -321,16 +331,14 @@ class ExportBookService {
 
   static bool _hasText(String? text) => text != null && text.trim().isNotEmpty;
 
-  String? _nextReadableChapterUrl(
-    List<BookChapter> chapters,
-    int currentIndex,
-  ) {
-    for (var i = currentIndex + 1; i < chapters.length; i++) {
-      final chapter = chapters[i];
-      if (!chapter.isVolume && chapter.url.isNotEmpty) {
-        return chapter.url;
-      }
+  /// 目錄每一章的下一個有正文的章網址（含付費章）；最後一章是 null。
+  static List<String?> _nextChapterUrls(List<BookChapter> chapters) {
+    final next = List<String?>.filled(chapters.length, null);
+    String? following;
+    for (var i = chapters.length - 1; i >= 0; i--) {
+      next[i] = following;
+      if (chapterHasContent(chapters[i])) following = chapters[i].url;
     }
-    return null;
+    return next;
   }
 }

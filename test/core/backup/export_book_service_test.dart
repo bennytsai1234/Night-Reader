@@ -339,6 +339,38 @@ void main() {
     );
   });
 
+  // 免費、付費、免費：補抓第一章時下一章是付費那章，分頁停在它前面，不把
+  // 付費頁接進第一章（ADR 0057）。
+  test('fetching stops before an unbought paid chapter', () async {
+    final book = Book(
+      bookUrl: url,
+      origin: origin,
+      name: '夾付費',
+      isInBookshelf: true,
+    );
+    await BookSourceDao(db).upsert(
+      BookSource.fromJson({'bookSourceName': '夾', 'bookSourceUrl': origin}),
+    );
+    await ChapterDao(db).insertChapters([
+      BookChapter(url: '$url/0', title: '一', bookUrl: url, index: 0),
+      BookChapter(
+        url: '$url/1',
+        title: '二',
+        bookUrl: url,
+        index: 1,
+        isVip: true,
+      ),
+      BookChapter(url: '$url/2', title: '三', bookUrl: url, index: 2),
+    ]);
+    final service = _Scripted((chapter) async => '正文${chapter.index}');
+
+    await ExportBookService(sourceService: service)
+        .exportToTxt(book, present: present, fetchMissingRemote: true);
+
+    expect(service.requested, ['$url/0', '$url/2']);
+    expect(service.nextUrls, ['$url/1', null]);
+  });
+
   // 快取只有空白：當成沒存，補抓到的字寫進檔案。
   test('a cached chapter with only whitespace is fetched again', () async {
     final book = Book(
