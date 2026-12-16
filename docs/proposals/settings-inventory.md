@@ -258,7 +258,7 @@
 
 - 畫骨架用的上次畫面：`bookshelf_skeleton`、`reader_skeleton_pages`、`source_manager_last_count`、`source_manager_last_rows`、`explore_filter_bar`、`search_source_kinds`、`skeleton_punctuation_ink`（量好的標點寬度，骨架長條照它扣）。
 - 同步：`sync.device_id`（這台手機在同步裡的名字，不進備份）、`sync.last_success_at`、`sync.source_moves`、`sync.restored_stats`。
-- 更新：`update.ignored_version`（按了略過的版本）、`update.remind_later_at`（按了稍後提醒的時間）。
+- 更新：`update.remind_later_at`（在更新視窗按了取消的時間）。
 - 背景工作與書架：`downloads_paused_all`（背景下載佇列按了「暫停全部」，重開 App 也照樣停著）、`orphaned_books_switched`（這台已經替沒有書源的書架網路書找過一次替代書源，ADR 0069）、`default_data_version`（內建資料搬到第幾版）。
 - 診斷：`crash_process_exits_seen_at`（系統的結束紀錄讀到哪個時刻）、`webViewUserAgent`（系統網頁元件的瀏覽器代號，開 App 時記下）。
 - 只給實跑測試換數字：`thread_count`（一次搜尋同時送幾個書源，預設 16，照 Legado）。

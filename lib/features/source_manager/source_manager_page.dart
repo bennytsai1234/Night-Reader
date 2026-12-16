@@ -1194,7 +1194,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       title: '把「${s.bookSourceName}」換回 AI 修改前？',
       message: 'AI 修好之後的改動也會一起換掉。',
       confirmLabel: '還原',
-      destructive: true,
       irreversible: true,
     );
     if (!confirmed || !mounted) return;
@@ -1212,7 +1211,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       context: context,
       title: '刪除「${s.bookSourceName}」？',
       confirmLabel: '刪除',
-      destructive: true,
       irreversible: true,
     );
     if (!confirmed || !mounted) return;
@@ -1230,7 +1228,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       context: context,
       title: '刪除 $count 個書源？',
       confirmLabel: '刪除',
-      destructive: true,
       irreversible: true,
     );
     if (!confirmed) return;
@@ -1399,7 +1396,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         ),
         actions: const [
           AppAlertAction(label: '取消', value: false),
-          AppAlertAction(label: '匯入', value: true, isDefault: true),
+          AppAlertAction(label: '匯入', value: true),
         ],
       ),
     );

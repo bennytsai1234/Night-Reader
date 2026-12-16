@@ -8,8 +8,8 @@ import 'package:night_reader/core/app_update/app_update_service.dart';
 import 'package:night_reader/features/about/update_dialog.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 
-/// 自動 / 手動 更新檢查的入口。集中處理「呼叫 service → 看忽略與稍後提醒 →
-/// 視網路先下載 → 顯示 Dialog → 寫忽略或稍後提醒」。
+/// 自動 / 手動 更新檢查的入口。集中處理「呼叫 service → 看稍後提醒 →
+/// 視網路先下載 → 顯示 Dialog → 寫稍後提醒」。
 class UpdateCheckRunner {
   UpdateCheckRunner({
     AppUpdateService? service,
@@ -27,7 +27,7 @@ class UpdateCheckRunner {
   final bool Function() _isAndroid;
 
   /// 啟動時的背景檢查。非 Android、關閉自動檢查時直接 return；
-  /// 忽略過的版本、「稍後提醒」冷卻期內也不跳視窗。
+  /// 按過「取消」的冷卻期內也不跳視窗。
   ///
   /// 不計流量的網路下會先在背景下載好 APK，視窗直接停在可安裝的狀態；
   /// 背景下載失敗就照原本流程跳視窗，讓使用者手動下載。
@@ -52,25 +52,24 @@ class UpdateCheckRunner {
       await _clearDownloads();
       return;
     }
-    if (!await _shouldPrompt(info)) return;
+    if (!await _shouldPrompt()) return;
     final apk = await _downloadInBackground(info);
     // 到視窗關掉之前，這份 APK 不能被其他清理（例如手動檢查得到已是最新版）刪掉。
     if (apk != null) _installer.hold(apk);
     final UpdateDialogResult? result;
     try {
-      // 下載期間使用者可能已從手動檢查的視窗按了忽略或稍後提醒。
-      if (!await _shouldPrompt(info)) return;
+      // 下載期間使用者可能已從手動檢查的視窗按了取消（稍後提醒）。
+      if (!await _shouldPrompt()) return;
       final context = contextProvider();
       if (context == null || !context.mounted) return;
       result = await _showDialog(context, info, downloadedApk: apk);
     } finally {
       if (apk != null) _installer.release(apk);
     }
-    await _applyResult(info, result);
+    await _applyResult(result);
   }
 
-  Future<bool> _shouldPrompt(UpdateInfo info) async =>
-      !await _preferences.isIgnored(info.tagName) &&
+  Future<bool> _shouldPrompt() async =>
       !await _preferences.inRemindLaterCooldown();
 
   /// 手動觸發。會回 `UpdateCheckOutcome`，呼叫端可顯示 SnackBar 告知結果。
@@ -85,7 +84,7 @@ class UpdateCheckRunner {
         return UpdateCheckOutcome.upToDate;
       }
       if (!context.mounted) return UpdateCheckOutcome.dismissed;
-      await _applyResult(info, await _showDialog(context, info));
+      await _applyResult(await _showDialog(context, info));
       return UpdateCheckOutcome.shown;
     } catch (e, stack) {
       AppLog.e('Manual update check failed: $e', error: e, stackTrace: stack);
@@ -141,17 +140,8 @@ class UpdateCheckRunner {
     }
   }
 
-  Future<void> _applyResult(UpdateInfo info, UpdateDialogResult? result) async {
-    switch (result) {
-      case UpdateDialogResult.ignored:
-        await _preferences.ignore(info.tagName);
-        // 背景先下載好的這版不會再裝，不必留著佔空間。
-        await _clearDownloads();
-      case UpdateDialogResult.later:
-        await _preferences.remindLater();
-      case null:
-        break;
-    }
+  Future<void> _applyResult(UpdateDialogResult? result) async {
+    if (result == UpdateDialogResult.later) await _preferences.remindLater();
   }
 
   /// 已是最新版時，清掉更新後留下的安裝檔；清不掉不影響檢查結果。

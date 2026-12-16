@@ -68,9 +68,18 @@ const String _sameAsRepair = '\u0000same';
 /// 金鑰、模型（從服務列出的清單選）、找書的模型、思考程度、同時修幾個網站，
 /// 一改就存。
 class AiRepairSettingsPage extends StatefulWidget {
-  const AiRepairSettingsPage({super.key, this.settings, this.listModels});
+  const AiRepairSettingsPage({
+    super.key,
+    this.settings,
+    this.listModels,
+    this.onCopyToAi,
+  });
 
   final AiRepairSettings? settings;
+
+  /// 從還沒設定服務的「AI 修復」進來時給：最下面多一列「改用複製給 AI」，
+  /// 點了不設定服務、改用剪貼簿修同一個書源。
+  final VoidCallback? onCopyToAi;
 
   /// 向服務要模型清單；沒給時用 [AiChatClient.listModels]（測試換掉它）。
   final Future<List<String>> Function(AiService service)? listModels;
@@ -274,7 +283,7 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
           ),
           actions: const [
             AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '確定', value: true, isDefault: true),
+            AppAlertAction(label: '確定', value: true),
           ],
           onAction: (confirmed) =>
               confirmed ? submit() : Navigator.of(dialogContext).pop(),
@@ -445,6 +454,17 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
               ),
             ],
           ),
+          if (widget.onCopyToAi case final copyToAi?)
+            GroupedSection(
+              children: [
+                GroupedRow(
+                  title: '改用複製給 AI',
+                  accent: true,
+                  showChevron: false,
+                  onTap: copyToAi,
+                ),
+              ],
+            ),
         ],
       ),
     );

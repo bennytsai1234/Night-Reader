@@ -13,10 +13,16 @@ Future<void> _open(
   WidgetTester tester,
   void Function(BuildContext context) open, {
   Brightness brightness = Brightness.light,
+  double textScale = 1,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
       theme: buildAppTheme(AppStyle.kraft, brightness),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: TextScaler.linear(textScale)),
+        child: child!,
+      ),
       home: Builder(
         builder: (context) => Scaffold(
           body: TextButton(
@@ -100,11 +106,131 @@ void main() {
           errorText: '請輸入名稱',
         ),
         confirmLabel: '刪除',
-        destructive: true,
       ),
     );
     expect(_fontSizes(tester), {17.0, 15.0});
     expect(find.text('無法復原'), findsOneWidget);
+  });
+
+  testWidgets('兩顆按鈕同色同粗：左取消、右動作，刪除也不換色', (tester) async {
+    for (final brightness in Brightness.values) {
+      await _open(
+        tester,
+        (context) => showAppConfirm(
+          context: context,
+          title: '刪除 3 本書？',
+          irreversible: true,
+          confirmLabel: '刪除',
+        ),
+        brightness: brightness,
+      );
+      final cancel = tester.widget<Text>(find.text('取消'));
+      final delete = tester.widget<Text>(find.text('刪除'));
+      final primary = Theme.of(tester.element(find.text('刪除')))
+          .colorScheme
+          .primary;
+      for (final label in [cancel, delete]) {
+        expect(label.style!.color, primary);
+        expect(label.style!.fontWeight, FontWeight.w600);
+        expect(label.style!.fontSize, 17);
+      }
+      final left = tester.getCenter(find.text('取消'));
+      final right = tester.getCenter(find.text('刪除'));
+      expect(left.dy, right.dy);
+      expect(left.dx, lessThan(right.dx));
+      Navigator.of(tester.element(find.text('刪除'))).pop();
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('三顆按鈕也橫排', (tester) async {
+    await _open(
+      tester,
+      (context) => showAppAlert<String>(
+        context: context,
+        title: '書源',
+        actions: const [
+          AppAlertAction(label: '詳情', value: 'detail'),
+          AppAlertAction(label: '除錯', value: 'debug'),
+          AppAlertAction(label: '關閉', value: 'close'),
+        ],
+      ),
+    );
+    final ys = {
+      for (final label in ['詳情', '除錯', '關閉'])
+        tester.getCenter(find.text(label)).dy,
+    };
+    expect(ys, hasLength(1));
+  });
+
+  testWidgets('鍵盤擠掉高度時上下排的按鈕跟說明一起捲，不溢出', (tester) async {
+    tester.view.physicalSize = const Size(320, 480);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    tester.view.padding = const FakeViewPadding(top: 24);
+    addTearDown(tester.view.reset);
+    bool? result;
+    await _open(
+      tester,
+      (context) => showStatefulAppAlert<void>(
+        context: context,
+        fieldTexts: const [''],
+        builder: (context, _, fields) => AppAlert<bool>(
+          title: '指定下載範圍',
+          content: AlertTextField(controller: fields.single),
+          actions: const [
+            AppAlertAction(label: '取消', value: false),
+            AppAlertAction(label: '加入佇列', value: true),
+          ],
+          onAction: (value) {
+            result = value;
+            Navigator.of(context).pop();
+          },
+        ),
+      ),
+      textScale: 2,
+    );
+    expect(tester.takeException(), isNull);
+    await tester.scrollUntilVisible(
+      find.text('加入佇列'),
+      40,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('加入佇列'));
+    await tester.pumpAndSettle();
+    expect(result, isTrue);
+  });
+
+  testWidgets('窄畫面放大字級時按鈕改上下排，字不截斷、照樣按得到', (tester) async {
+    tester.view.physicalSize = const Size(320, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    bool? result;
+    await _open(
+      tester,
+      (context) async => result = await showAppConfirm(
+        context: context,
+        title: 'AI 修復「書源」',
+        message: '還沒設定 AI 服務。',
+        confirmLabel: '設定 AI 服務',
+      ),
+      textScale: 1.6,
+    );
+    final cancel = tester.getRect(find.text('取消'));
+    final configure = tester.getRect(find.text('設定 AI 服務'));
+    expect(configure.top, greaterThan(cancel.bottom));
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(
+        of: find.text('設定 AI 服務'),
+        matching: find.byType(RichText),
+      ),
+    );
+    expect(paragraph.didExceedMaxLines, isFalse);
+    expect(paragraph.size.height, lessThan(17 * 1.6 * 1.2 * 2));
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('設定 AI 服務'));
+    await tester.pumpAndSettle();
+    expect(result, isTrue);
   });
 
   testWidgets('單行輸入框按鍵盤完成鍵就是送出；多行框的完成鍵是換行', (tester) async {

@@ -21,7 +21,6 @@ Future<bool> confirmRemoveFromShelf(BuildContext context, List<Book> books) {
         ? '夜讀裡的原檔與封面一起刪除。'
         : '下載的正文、封面與本地書在夜讀裡的原檔一起刪除。',
     confirmLabel: '移出',
-    destructive: true,
     irreversible: true,
   );
 }
