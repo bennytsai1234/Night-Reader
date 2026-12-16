@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:dio/dio.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
@@ -8,6 +9,7 @@ import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/download/download_failure.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -70,9 +72,10 @@ class ExportBookService {
   /// 邊整理邊寫進暫存檔，寫完才改成正式檔名：大書不用把整本的字都留在
   /// 記憶體裡（TXT 原檔上限 800 MiB，ADR 0094）。
   ///
-  /// [fetchMissingRemote] 時沒快取的章向書源補抓；書源刪了、停用、離線或
-  /// 這一章抓不到就略過，算進 [BookExportResult.missingChapters]，其他章照樣
-  /// 匯出。一章都沒寫進去時不建檔案、不分享。
+  /// [fetchMissingRemote] 時沒快取的章向書源補抓；書源刪了、停用或這一章
+  /// 抓不到就略過，算進 [BookExportResult.missingChapters]，其他章照樣匯出。
+  /// 連不上網站（離線、連線失敗、逾時）時後面沒快取的章不再補抓、直接算缺：
+  /// 不逐章等逾時。一章都沒寫進去時不建檔案、不分享。
   Future<BookExportResult> exportToTxt(
     Book book, {
     required Future<({String title, String text})> Function(
@@ -127,7 +130,7 @@ class ExportBookService {
     if (chapters.isEmpty) {
       return const BookExportResult(exportedChapters: 0, missingChapters: 0);
     }
-    final source = fetchMissingRemote && !book.isLocal
+    var source = fetchMissingRemote && !book.isLocal
         ? await _readableSource(book)
         : null;
     var exported = 0;
@@ -184,7 +187,7 @@ class ExportBookService {
             !_hasText(content) &&
             source != null &&
             chapterHasContent(chapters[i])) {
-          final fetched = await _fetchContent(
+          final (:fetched, :unreachable) = await _fetchContent(
             source,
             book,
             chapters[i],
@@ -208,6 +211,8 @@ class ExportBookService {
             );
             if (!filled) content = await _storedText(key) ?? fetched;
           } else {
+            // 連不上網站：後面的章也連不上，不再補抓。
+            if (unreachable) source = null;
             // 抓不到的期間書架自動下載或借源可能已經存好這一章。
             content = await _storedText(key) ?? content;
           }
@@ -273,24 +278,40 @@ class ExportBookService {
     return source;
   }
 
-  /// 補抓 [chapter]；離線、網站錯誤這類抓不到的回 null，這章略過。
-  Future<String?> _fetchContent(
+  /// 補抓 [chapter]；抓不到的 [fetched] 是 null，這章略過。連不上網站（離
+  /// 線、連線失敗、逾時）時 [unreachable]，照下載判斷錯誤的那一套分。
+  Future<({String? fetched, bool unreachable})> _fetchContent(
     BookSource source,
     Book book,
     BookChapter chapter,
     String? nextChapterUrl,
   ) async {
     try {
-      return await _sourceService.getContent(
+      final fetched = await _sourceService.getContent(
         source,
         book,
         chapter,
         nextChapterUrl: nextChapterUrl,
       );
+      return (fetched: fetched, unreachable: false);
     } catch (error) {
       AppLog.w('匯出時補抓《${book.name}》${chapter.title}失敗：$error');
-      return null;
+      return (fetched: null, unreachable: _cannotReachSite(error));
     }
+  }
+
+  /// 連不上網站或網站回應太慢。網路錯誤包著別的錯誤時看包在裡面的：認不出
+  /// 原因的（例如這一章的網址缺主機）只是這一章的問題，不算連不上。
+  static bool _cannotReachSite(Object error) {
+    if (error case DioException(
+      type: DioExceptionType.unknown,
+      error: final Object inner,
+    )) {
+      return _cannotReachSite(inner);
+    }
+    final failure = DownloadFailure.of(error, part: DownloadPart.content);
+    return identical(failure, DownloadFailure.unreachable) ||
+        identical(failure, DownloadFailure.slow);
   }
 
   /// 暫時連不上的圖留記號，書架自動下載之後再補（同閱讀器抓正文）；抓圖

@@ -109,6 +109,22 @@ void main() {
       '連不上網站',
       '檢查網路',
     ),
+    'a connection timeout, as text from another isolate': (
+      IsolateTaskError(
+        'DioException [connection timeout]: The request connection took '
+        'longer than 0:00:15.000000 and it was aborted.',
+      ),
+      '網站回應太慢',
+      '稍後重試',
+    ),
+    'a connection error, as text from another isolate': (
+      IsolateTaskError(
+        'DioException [connection error]: The connection errored: '
+        'Network is unreachable',
+      ),
+      '連不上網站',
+      '檢查網路',
+    ),
     'a captcha the source wants typed in': (
       SourceVerificationException(null),
       '要輸入驗證碼',
