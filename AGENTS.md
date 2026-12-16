@@ -22,6 +22,7 @@ Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，發布 Android `
 - 合併前檢查：PR 的 CI（`.github/workflows/ci.yml`）
 - 高風險：`lib/core/database/`、`lib/core/backup/`、`lib/core/sync/`、`lib/core/storage/`、`lib/core/local_book/`、`lib/core/background_work/`、`lib/core/download/`、`lib/core/source_check/`、`lib/core/source_switch/`、`lib/core/playback/`、`lib/core/comic/`、`lib/core/engine/`、`lib/core/source/`、`lib/core/network/`、`lib/core/ai_repair/`、`lib/core/ai_find/`、`lib/core/diagnostics/`
 - 不能改：`lib/**/*.g.dart`
+- 記憶體門檻：可用記憶體低於 4GB 時暫停新開模擬器、建置與重測試，唯讀探勘與審查照做
 
 ## 驗證
 
