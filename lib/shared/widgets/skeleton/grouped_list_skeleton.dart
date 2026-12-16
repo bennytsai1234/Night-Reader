@@ -485,13 +485,7 @@ GroupedItemShape groupedPartShape(Widget widget, BuildContext context) {
         width: constraints.maxWidth,
         maxLines: maxLines,
       );
-    case CircularProgressIndicator():
-      return box(
-        const Size.square(_spinnerSize),
-        BorderRadius.circular(_spinnerSize / 2),
-      );
-    // 和原本「SizedBox 包轉圈」算出的骨架一樣：給了大小時照下面 SizedBox 那一
-    // 支，外框是給的大小、轉圈照沒給大小的直徑置中。
+    // 轉圈沒給大小時照直徑畫；給了大小時外框是給的大小、轉圈照直徑置中。
     case LoadingSpinner(:final size):
       final spinner = box(
         const Size.square(_spinnerSize),
@@ -543,7 +537,7 @@ GroupedItemShape groupedPartShape(Widget widget, BuildContext context) {
   return const GroupedItemShape(0, width: 0);
 }
 
-/// [CircularProgressIndicator] 沒給大小時的直徑（Material 的最小尺寸）。
+/// [LoadingSpinner] 沒給大小時的直徑。
 const double _spinnerSize = LoadingSpinner.defaultSize;
 
 /// [Icon] 的骨架：字形撐滿 [size] 見方（[Icon] 的行高是 1），畫成和字條
