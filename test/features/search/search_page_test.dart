@@ -789,22 +789,99 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('提示條的查看與重試維持小字，點到上下與兩顆之間的留白能分辨操作', (tester) async {
+  testWidgets('提示條的查看與重試是 15 號字，各自點得到 44 見方，點兩顆之間分得清', (tester) async {
     await searchWith(tester, {'https://a.example': null});
     final view = find.widgetWithText(PlainTextAction, '查看');
-    final retry = find.widgetWithText(PlainTextAction, '重試失敗');
+    final retry = find.widgetWithText(PlainTextAction, '重試');
     for (final target in [view, retry]) {
+      final label = tester.widget<RichText>(
+        find.descendant(of: target, matching: find.byType(RichText)),
+      );
+      expect(label.text.style?.fontSize, 15);
       final rect = tester.getRect(target);
-      expect(rect.height, 28);
-      final far = reach(tester, rect, target);
-      expect(rect.height + far.top + far.bottom, closeTo(44, 0.5));
-      expect(rect.width + far.left + far.right, greaterThanOrEqualTo(43.5));
+      expect(rect.height, greaterThanOrEqualTo(44));
+      expect(rect.width, greaterThanOrEqualTo(44));
     }
-    final edge = tester.getCenter(view) + const Offset(21.9, -23.9);
-    expect(tapReaches(tester, edge, retry), isFalse);
-    await tester.tapAt(edge);
+    final viewRect = tester.getRect(view);
+    final retryRect = tester.getRect(retry);
+    // 兩顆之間只隔一條短豎線，各自的點擊範圍不重疊。
+    expect(retryRect.left - viewRect.right, lessThanOrEqualTo(1));
+    expect(
+      tapReaches(tester, viewRect.centerRight - const Offset(0.5, 0), retry),
+      isFalse,
+    );
+    expect(
+      tapReaches(tester, retryRect.centerLeft + const Offset(0.5, 0), view),
+      isFalse,
+    );
+    // 條上方的留白也算點在「查看」上。
+    final above = viewRect.topCenter - const Offset(0, 4);
+    expect(tapReaches(tester, above, view), isTrue);
+    await tester.tapAt(above);
     await tester.pumpAndSettle();
     expect(find.text('失敗書源'), findsOneWidget);
+  });
+
+  testWidgets('搜尋結束換成失敗提示條時，卡片上緣對齊進度那一列', (tester) async {
+    final slow = Completer<List<SearchBook>>();
+    Future<List<SearchBook>> loader(
+      BookSource source,
+      String key, {
+      CancelToken? cancelToken,
+      int page = 1,
+    }) => source.bookSourceUrl == 'https://b.example'
+        ? slow.future
+        : Future.error(Exception('連不上'));
+    late SearchProvider provider;
+    late Future<void> done;
+    await tester.runAsync(() async {
+      for (final url in ['https://a.example', 'https://b.example']) {
+        await GetIt.instance<BookSourceDao>().upsert(
+          BookSource(bookSourceUrl: url, bookSourceName: url),
+        );
+      }
+      provider = SearchProvider(
+        entrance: Future<void>.value(),
+        searchLoader: loader,
+      );
+      await provider.ready;
+      done = provider.search('夜');
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pumpWidget(
+      ChangeNotifierProvider<SearchProvider>(
+        create: (_) => provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const SearchView(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    final progress = tester.getRect(
+      find
+          .descendant(
+            of: find.byKey(const ValueKey('progress')),
+            matching: find.byType(Row),
+          )
+          .first,
+    );
+
+    await tester.runAsync(() async {
+      slow.complete(const []);
+      await done;
+    });
+    await tester.pumpAndSettle();
+    final bar = tester.getRect(
+      find
+          .ancestor(
+            of: find.textContaining('個書源搜尋失敗'),
+            matching: find.byType(DecoratedBox),
+          )
+          .first,
+    );
+    expect(bar.top, progress.top);
+    expect(bar.height, greaterThanOrEqualTo(44));
   });
 
   testWidgets('every source failed: only the failure bar says so', (
@@ -815,8 +892,8 @@ void main() {
       'https://b.example': null,
     });
 
-    expect(find.text('2 個書源搜尋失敗（共 2 個）'), findsOneWidget);
-    expect(find.text('重試失敗'), findsOneWidget);
+    expect(find.text('2 個書源搜尋失敗'), findsOneWidget);
+    expect(find.widgetWithText(PlainTextAction, '重試'), findsOneWidget);
     expect(find.text('找不到相關書籍'), findsNothing);
     expect(find.text('放寬搜尋條件或搜尋範圍後再試一次。'), findsNothing);
   });
@@ -828,7 +905,7 @@ void main() {
       'https://b.example': const [],
     });
 
-    expect(find.text('1 個書源搜尋失敗（共 2 個）'), findsOneWidget);
+    expect(find.text('1 個書源搜尋失敗'), findsOneWidget);
     expect(find.text('找不到相關書籍'), findsOneWidget);
   });
 

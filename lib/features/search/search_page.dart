@@ -125,10 +125,7 @@ typedef _TopBarState = ({
 typedef _PanelState = ({
   SearchStage stage,
   bool unfinished,
-  bool precision,
-  String scope,
   int failedSources,
-  int searchedSources,
   int failures,
   bool hasUnfilteredResults,
   bool hasActiveFilters,
@@ -222,10 +219,7 @@ class _SearchViewState extends State<SearchView> {
   static _PanelState _panelStateOf(SearchProvider provider) => (
     stage: provider.stage,
     unfinished: provider.isUnfinished,
-    precision: provider.precisionSearch,
-    scope: provider.searchScope.toString(),
     failedSources: provider.failedSources,
-    searchedSources: provider.searchedSourceCount,
     failures: provider.sourceFailures.length,
     hasUnfilteredResults: provider.hasUnfilteredResults,
     hasActiveFilters: provider.hasActiveResultFilters,
@@ -535,8 +529,6 @@ class _SearchViewState extends State<SearchView> {
   /// 清單頂端的狀態列；跟著結果或歷史一起捲動。
   List<Widget> _buildPanels(SearchProvider provider) {
     return [
-      if (provider.precisionSearch || !provider.searchScope.isAll)
-        _buildFilterStatusPanel(provider),
       if (provider.stage.unfinished || provider.hasUnfilteredResults)
         _buildStatusSlot(context, provider)
       else if (provider.failedSources > 0)
@@ -617,7 +609,7 @@ class _SearchViewState extends State<SearchView> {
 
     if (provider.lastSearchKey.isNotEmpty && provider.results.isEmpty) {
       // 這次搜的書源全部失敗：沒有結果是因為沒搜成，不是搜不到，只留上方的
-      // 失敗提示條（查看、重試失敗），不叫讀者去放寬條件。
+      // 失敗提示條（查看、重試），不叫讀者去放寬條件。
       final searched = provider.searchedSourceCount;
       if (searched > 0 && provider.failedSources >= searched) {
         return const SizedBox.shrink();
@@ -658,53 +650,80 @@ class _SearchViewState extends State<SearchView> {
     );
   }
 
-  /// 清單頂端的提示條：圓角淡色底、圖示、說明與右側文字動作。
-  Widget _noticeBar({
-    required Color color,
-    required IconData icon,
-    required String text,
-    List<Widget> actions = const [],
-  }) {
+  /// 沒有結果時清單頂端的失敗提示條：卡片底色與圓角，左邊危險色圖示、
+  /// 正文色的一行說明，右邊 15 號強調色的文字動作，兩顆之間一條 1 × 18 的
+  /// 短豎線（同底部提示）。上下留白同進度那一格，從留白點到也算點在條上。
+  Widget _buildFailedSourcesPanel(BuildContext context, SearchProvider p) {
+    final actions = [
+      (label: '查看', onPressed: () => _showFailureSheet(context)),
+      if (p.sourceFailures.isNotEmpty)
+        (label: '重試', onPressed: p.retryFailedSources),
+    ];
+    final chrome = AppChrome.of(context);
+    final separator = Color.alphaBlend(
+      Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.32),
+      chrome.groupedSurface,
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppGrouped.margin,
         AppSpacing.sm,
         AppGrouped.margin,
-        2,
+        AppSpacing.xs,
       ),
-      // 提示底色原高 36，上方留白 6，底下只補缺少的 2。
       child: HitSlop(
-        inflate: const EdgeInsets.only(top: AppSpacing.sm, bottom: 2),
+        inflate: const EdgeInsets.only(
+          top: AppSpacing.sm,
+          bottom: AppSpacing.xs,
+        ),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.1),
+            color: chrome.groupedSurface,
             borderRadius: AppGrouped.cardRadius,
           ),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppGrouped.rowPadding,
-              vertical: AppSpacing.xs,
-            ),
-            child: HitSlop.toMinSize(
-              const Size(0, AppGlass.buttonSize),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: AppGlass.buttonSize),
+            child: Padding(
+              padding: const EdgeInsetsDirectional.only(
+                start: AppGrouped.rowPadding,
+                end: AppSpacing.sm,
+              ),
               child: Row(
                 children: [
-                  Icon(icon, size: 16, color: color),
+                  Icon(
+                    Icons.error_outline_rounded,
+                    size: 18,
+                    color: context.danger,
+                  ),
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
-                    child: UiText(
-                      text,
-                      style: AppTextStyles.labelSm.copyWith(
-                        height: 1.3,
-                        color: color,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        vertical: AppSpacing.md,
+                      ),
+                      child: UiText(
+                        '${p.failedSources} 個書源搜尋失敗',
+                        style: AppTextStyles.bodyBase,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                   ),
-                  for (final action in actions) ...[
-                    const SizedBox(width: AppSpacing.md),
-                    HitSlop.toMinSize(
-                      const Size.square(AppGlass.buttonSize),
-                      child: action,
+                  for (final (i, action) in actions.indexed) ...[
+                    if (i > 0)
+                      ColoredBox(
+                        color: separator,
+                        child: const SizedBox(width: 1, height: 18),
+                      ),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(
+                        minWidth: AppGlass.buttonSize,
+                      ),
+                      child: PlainTextAction(
+                        label: action.label,
+                        emphasized: true,
+                        onPressed: action.onPressed,
+                      ),
                     ),
                   ],
                 ],
@@ -715,26 +734,6 @@ class _SearchViewState extends State<SearchView> {
       ),
     );
   }
-
-  Widget _buildFailedSourcesPanel(BuildContext context, SearchProvider p) =>
-      _noticeBar(
-        color: Theme.of(context).colorScheme.error,
-        icon: Icons.warning_amber_rounded,
-        text: '${p.failedSources} 個書源搜尋失敗（共 ${p.searchedSourceCount} 個）',
-        actions: [
-          PlainTextAction(
-            label: '查看',
-            small: true,
-            onPressed: () => _showFailureSheet(context),
-          ),
-          if (p.sourceFailures.isNotEmpty)
-            PlainTextAction(
-              label: '重試失敗',
-              small: true,
-              onPressed: p.retryFailedSources,
-            ),
-        ],
-      );
 
   /// 搜尋中的進度與結束後的結果工具列輪流佔同一格、高度相同，搜尋結束時
   /// 下面的結果不會被推動。
@@ -834,26 +833,6 @@ class _SearchViewState extends State<SearchView> {
       ),
     );
   }
-
-  Widget _buildFilterStatusPanel(SearchProvider p) => _noticeBar(
-    color: context.warning,
-    icon: Icons.filter_alt,
-    text:
-        '已開啟：${[if (p.precisionSearch) '精準搜尋', if (!p.searchScope.isAll) '範圍（${p.searchScope.display}）'].join('、')}',
-    actions: [
-      PlainTextAction(
-        label: '全部重設',
-        small: true,
-        emphasized: true,
-        onPressed: () {
-          if (p.precisionSearch) p.togglePrecisionSearch();
-          if (!p.searchScope.isAll) {
-            unawaited(p.updateSearchScope(SearchScope()));
-          }
-        },
-      ),
-    ],
-  );
 
   Widget _buildResultToolbar(BuildContext context, SearchProvider p) {
     return Align(
@@ -1300,7 +1279,7 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
-/// 結果清單最上面那組面板（篩選狀態、進度或工具列、失敗書源）自己訂閱
+/// 結果清單最上面那組面板（進度或工具列、失敗書源）自己訂閱
 /// provider；換成工具列時不必重建下面的結果列。
 class _ResultPanels extends StatelessWidget {
   const _ResultPanels({required this.buildPanels, required this.select});
