@@ -246,7 +246,6 @@ class _LogPageState extends State<LogPage> {
       context: context,
       title: '清除${widget.title}？',
       confirmLabel: '清除',
-      destructive: true,
       irreversible: true,
     );
     if (!confirmed || !mounted) return;

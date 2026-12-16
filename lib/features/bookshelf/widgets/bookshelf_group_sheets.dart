@@ -212,7 +212,6 @@ Future<void> _deleteGroup(
     title: '刪除分組「${group.groupName}」？',
     message: '書不會刪除，只拿掉這個分組。',
     confirmLabel: '刪除',
-    destructive: true,
   );
   if (!confirmed || !context.mounted) return;
   try {
@@ -258,7 +257,7 @@ Future<String?> _askGroupName(
         ),
         actions: const [
           AppAlertAction(label: '取消', value: false),
-          AppAlertAction(label: '確定', value: true, isDefault: true),
+          AppAlertAction(label: '確定', value: true),
         ],
       );
     },

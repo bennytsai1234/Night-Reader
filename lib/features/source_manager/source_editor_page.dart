@@ -316,7 +316,6 @@ class _SourceEditorPageState extends State<SourceEditorPage>
             title: '覆蓋「${existing.bookSourceName}」？',
             message: '它用的是同一個網址，儲存後換成這次的內容。',
             confirmLabel: '覆蓋',
-            destructive: true,
             irreversible: true,
           );
           if (!overwrite || !mounted) return false;

@@ -136,12 +136,12 @@ void main() {
     expect(find.text('安裝'), findsOneWidget);
     expect(find.text('立即更新'), findsNothing);
 
-    await tester.tap(find.text('忽略此版'));
+    await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     await run.done;
-    expect(await preferences.isIgnored('v0.4.0'), isTrue);
-    // 忽略的這版不會再裝，背景下載好的 APK 一併清掉。
-    expect(installer.clears, 1);
+    expect(await preferences.inRemindLaterCooldown(), isTrue);
+    // 之後可能再裝，背景下載好的 APK 留著。
+    expect(installer.clears, 0);
   });
 
   testWidgets('a metered network leaves the download to the user', (
@@ -178,13 +178,11 @@ void main() {
     expect(find.text('立即更新'), findsOneWidget);
   });
 
-  testWidgets('remind later holds off automatic prompts for a week', (
-    tester,
-  ) async {
+  testWidgets('cancel holds off automatic prompts for a week', (tester) async {
     final installer = _FakeInstaller(unmetered: false);
 
     final run = await startAutomatic(tester, installer);
-    await tester.tap(find.text('稍後提醒'));
+    await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     await run.done;
 
@@ -195,18 +193,6 @@ void main() {
     now = now.add(const Duration(days: 1));
     await startAutomatic(tester, installer);
     expect(find.text('發現新版 0.4.0'), findsOneWidget);
-  });
-
-  testWidgets('an ignored version is neither downloaded nor shown', (
-    tester,
-  ) async {
-    await preferences.ignore('v0.4.0');
-    final installer = _FakeInstaller();
-
-    await (await startAutomatic(tester, installer)).done;
-
-    expect(installer.downloaded, isEmpty);
-    expect(find.text('發現新版 0.4.0'), findsNothing);
   });
 
   testWidgets('a manual check ignores the remind-later cooldown', (

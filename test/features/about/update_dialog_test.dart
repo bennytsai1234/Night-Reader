@@ -69,7 +69,7 @@ void main() {
     expect(installer.installed, hasLength(2));
   });
 
-  testWidgets('a failed download offers retry and the release page', (
+  testWidgets('a failed download offers cancel and the release page', (
     tester,
   ) async {
     await _pumpDialog(tester, _FakeInstaller(failDownload: true));
@@ -77,8 +77,9 @@ void main() {
     await tester.tap(find.text('立即更新'));
     await tester.pumpAndSettle();
 
-    expect(find.text('下載失敗，請重試或改到下載頁下載。'), findsOneWidget);
-    expect(find.text('重試'), findsOneWidget);
+    expect(find.text('下載失敗，請改到下載頁下載。'), findsOneWidget);
+    expect(find.text('重試'), findsNothing);
+    expect(find.text('取消'), findsOneWidget);
     expect(find.text('前往下載頁'), findsOneWidget);
   });
 }

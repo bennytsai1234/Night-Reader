@@ -465,8 +465,8 @@ class _SourceLoginPageState extends State<SourceLoginPage>
       message: header.isEmpty ? '這個書源沒有存登入標頭' : header,
       translateMessage: header.isEmpty,
       actions: [
+        const AppAlertAction(label: '關閉', value: false),
         if (header.isNotEmpty) const AppAlertAction(label: '複製', value: true),
-        AppAlertAction(label: '關閉', value: false, isDefault: header.isEmpty),
       ],
     );
     if (copy == true) {
@@ -481,7 +481,6 @@ class _SourceLoginPageState extends State<SourceLoginPage>
       title: '清除「${widget.source.bookSourceName}」的登入資料？',
       message: '填過的內容、登入標頭與網站的 Cookie 都會清掉，要重新登入。',
       confirmLabel: '清除',
-      destructive: true,
     );
     // 確認框開著時可能已經按了別的動作。
     if (!confirmed || !mounted || _busy) return;
@@ -574,7 +573,7 @@ class _SourceLoginPageState extends State<SourceLoginPage>
           ),
           actions: const [
             AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '確定', value: true, isDefault: true),
+            AppAlertAction(label: '確定', value: true),
           ],
           onAction: (confirmed) =>
               confirmed ? submit() : Navigator.of(dialogContext).pop(),
@@ -595,9 +594,7 @@ class _SourceLoginPageState extends State<SourceLoginPage>
         // 書源程式給的訊息照原文（ADR 0066）。
         message: text,
         translateMessage: false,
-        actions: const [
-          AppAlertAction(label: '關閉', value: null, isDefault: true),
-        ],
+        actions: const [AppAlertAction(label: '關閉', value: null)],
       );
       _openMessages.add(shown);
       unawaited(shown.whenComplete(() => _openMessages.remove(shown)));

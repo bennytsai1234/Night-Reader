@@ -27,18 +27,23 @@ void main() {
 
   bool showing(Finder finder) => finder.evaluate().isNotEmpty;
 
-  /// 按「繼續閱讀」進閱讀器，再按返回鍵離開，在「加入書架？」選 [answer]，
-  /// 等回到詳情、返回動畫播完。
-  Future<void> readAndLeave(WidgetTester tester, String answer) async {
+  /// 按「繼續閱讀」進閱讀器，再按返回鍵離開，在「加入書架？」按「加入書架」
+  /// （[add]）或再按一次返回（不加入），等回到詳情、返回動畫播完。
+  Future<void> readAndLeave(WidgetTester tester, {required bool add}) async {
     await tester.tap(find.text('繼續閱讀'));
     await settleUntil(tester, () => !showing(find.byType(BookDetailPage)));
     await settle(tester);
     // 選單開著時第一次返回只收起選單。
-    for (var i = 0; i < 3 && !showing(find.text(answer)); i++) {
+    for (var i = 0; i < 3 && !showing(find.textContaining('加入書架？')); i++) {
       await tester.binding.handlePopRoute();
       await settle(tester, const Duration(milliseconds: 900));
     }
-    await tester.tap(find.text(answer).last);
+    expect(find.textContaining('加入書架？'), findsOneWidget);
+    if (add) {
+      await tester.tap(find.text('加入書架').last);
+    } else {
+      await tester.binding.handlePopRoute();
+    }
     await settleUntil(tester, () => showing(find.byType(BookInfoHeader)));
     await settle(tester);
   }
@@ -65,10 +70,10 @@ void main() {
     // 等骨架換場與閱讀鈕浮出播完。
     await settle(tester);
 
-    await readAndLeave(tester, '直接退出');
+    await readAndLeave(tester, add: false);
     expect(headerText('加入書架'), findsOneWidget);
 
-    await readAndLeave(tester, '加入書架');
+    await readAndLeave(tester, add: true);
     expect(headerText('已在書架'), findsOneWidget);
     expect((await bookDao.getByUrl(kBookUrl))!.isInBookshelf, isTrue);
 

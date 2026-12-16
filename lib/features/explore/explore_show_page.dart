@@ -262,9 +262,7 @@ class _ExploreShowViewState extends State<ExploreShowView> {
       context: context,
       title: '錯誤原因',
       content: SelectableText(message),
-      actions: const [
-        AppAlertAction(label: '關閉', value: null, isDefault: true),
-      ],
+      actions: const [AppAlertAction(label: '關閉', value: null)],
     );
   }
 }

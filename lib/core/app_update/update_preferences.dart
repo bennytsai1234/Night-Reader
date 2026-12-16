@@ -1,12 +1,11 @@
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// App 更新的使用者選擇：按過「忽略此版」的版本、「稍後提醒」的時間、
+/// App 更新的使用者選擇：在更新視窗按「取消」（稍後提醒）的時間、
 /// 是否接收測試版、是否自動檢查，以及是否在不計流量的網路下先下載好新版。
 class UpdatePreferences {
   UpdatePreferences({this._prefs, DateTime Function()? clock})
     : _clock = clock ?? DateTime.now;
 
-  static const _ignoredKey = 'update.ignored_version';
   static const _betaKey = 'update.beta_channel';
   static const _autoCheckKey = 'update.auto_check';
   static const _autoDownloadKey = 'update.auto_download_unmetered';
@@ -15,7 +14,7 @@ class UpdatePreferences {
   /// 「在 Wi-Fi 下自動下載更新」沒設定過時的值。
   static const defaultAutoDownload = true;
 
-  /// 按「稍後提醒」後，自動檢查多久內不再跳更新視窗。
+  /// 在更新視窗按「取消」後，自動檢查多久內不再跳更新視窗。
   static const remindLaterCooldown = Duration(days: 7);
 
   SharedPreferences? _prefs;
@@ -25,23 +24,13 @@ class UpdatePreferences {
     return _prefs ??= await SharedPreferences.getInstance();
   }
 
-  Future<bool> isIgnored(String version) async {
-    final prefs = await _ensure();
-    return prefs.getString(_ignoredKey) == version;
-  }
-
-  Future<void> ignore(String version) async {
-    final prefs = await _ensure();
-    await prefs.setString(_ignoredKey, version);
-  }
-
-  /// 記下按「稍後提醒」的時間，之後 [remindLaterCooldown] 內自動檢查不跳視窗。
+  /// 記下按「取消」的時間，之後 [remindLaterCooldown] 內自動檢查不跳視窗。
   Future<void> remindLater() async {
     final prefs = await _ensure();
     await prefs.setInt(_remindLaterKey, _clock().millisecondsSinceEpoch);
   }
 
-  /// 是否還在「稍後提醒」的冷卻期內。記下的時間晚於現在（調過系統時間）時
+  /// 是否還在按「取消」後的冷卻期內。記下的時間晚於現在（調過系統時間）時
   /// 視為已過期，免得更新提示被無限期壓住。
   Future<bool> inRemindLaterCooldown() async {
     final prefs = await _ensure();

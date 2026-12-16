@@ -1017,22 +1017,17 @@ class _BookshelfPageState extends State<BookshelfPage>
           controller: field,
           builder: (context, filled) => AppAlert<bool>(
             title: title,
-            content: TextField(
+            content: AlertTextField(
               controller: field,
               autofocus: true,
+              hintText: 'https://',
               keyboardType: TextInputType.url,
               textInputAction: TextInputAction.done,
-              decoration: const InputDecoration(hintText: 'https://'),
               onSubmitted: (_) => submit(),
             ),
             actions: [
               const AppAlertAction(label: '取消', value: false),
-              AppAlertAction(
-                label: submitLabel,
-                value: true,
-                isDefault: true,
-                enabled: filled,
-              ),
+              AppAlertAction(label: submitLabel, value: true, enabled: filled),
             ],
             onAction: (confirmed) =>
                 confirmed ? submit() : Navigator.of(dialogContext).pop(),

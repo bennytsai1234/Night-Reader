@@ -66,7 +66,7 @@ typedef _QueueSummary = ({
   int latestUpdate,
 });
 
-/// 進度與失敗數的用字照書的類別：小說寫章，漫畫寫話，有聲書寫集。
+/// 進度的用字照書的類別：小說寫章，漫畫寫話，有聲書寫集。
 extension _CountWords on BookSourceKind {
   /// 數量後面的單位，例如「3 / 10 話」。
   String get unit => switch (this) {
@@ -74,12 +74,6 @@ extension _CountWords on BookSourceKind {
     BookSourceKind.audio => '集',
     _ => '章',
   };
-
-  /// 失敗原因裡「第 n 章」那一列的名稱。
-  String get entryLabel => this == BookSourceKind.novel ? '章節' : unit;
-
-  /// 失敗原因裡失敗數那一列的名稱。
-  String get failedLabel => this == BookSourceKind.novel ? '失敗章節數' : '失敗$unit數';
 }
 
 /// DownloadManagerPage - 全域背景下載管理頁面
@@ -437,7 +431,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         service.moveTask(task.bookUrl, 1);
         break;
       case 'details':
-        _showFailureDetails(context, task, service.kindOf(task.bookUrl));
+        _showFailureDetails(context, task);
         break;
       case 'delete':
         _removeTask(context, service, task);
@@ -476,51 +470,14 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         book.bookKind != BookSourceKind.audio;
   }
 
-  void _showFailureDetails(
-    BuildContext context,
-    DownloadTask task,
-    BookSourceKind kind,
-  ) {
-    final chrome = AppChrome.of(context);
-    // [translate] 給 false 的是書名這類書的資料：照閱讀偏好轉換（ADR 0066）。
-    Widget detailRow(String label, String value, {bool translate = true}) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // 提示框裡的字一律 15，標籤欄放得下五個字。
-            SizedBox(
-              width: 80,
-              child: UiText(label, style: TextStyle(color: chrome.sectionText)),
-            ),
-            Expanded(child: UiText(value, translate: translate)),
-          ],
-        ),
-      );
-    }
-
+  /// 只寫一句原因：失敗的章與章數不列（docs/design/screens.md「書源管理與
+  /// 下載佇列」）。
+  void _showFailureDetails(BuildContext context, DownloadTask task) {
     showAppAlert<void>(
       context: context,
       title: '下載失敗原因',
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          detailRow('書籍', context.zh(task.bookName), translate: false),
-          detailRow('失敗類型', task.lastErrorReason ?? '下載失敗'),
-          if (task.lastErrorChapterIndex != null)
-            detailRow(
-              kind.entryLabel,
-              '第 ${task.lastErrorChapterIndex! + 1} ${kind.unit}',
-            ),
-          detailRow(kind.failedLabel, '${task.errorCount}'),
-          detailRow('原因', task.lastErrorMessage ?? '未記錄詳細原因'),
-        ],
-      ),
-      actions: const [
-        AppAlertAction(label: '關閉', value: null, isDefault: true),
-      ],
+      message: task.lastErrorMessage ?? '未記錄詳細原因',
+      actions: const [AppAlertAction(label: '關閉', value: null)],
     );
   }
 

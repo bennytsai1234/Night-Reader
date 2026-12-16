@@ -749,9 +749,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       context: context,
       title: '分類載入錯誤',
       content: SelectableText(kind.url ?? kind.title),
-      actions: const [
-        AppAlertAction(label: '關閉', value: null, isDefault: true),
-      ],
+      actions: const [AppAlertAction(label: '關閉', value: null)],
     );
   }
 
@@ -876,7 +874,6 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       context: context,
       title: '刪除「${source.bookSourceName}」？',
       confirmLabel: '刪除',
-      destructive: true,
       irreversible: true,
     );
     if (!confirmed) return;

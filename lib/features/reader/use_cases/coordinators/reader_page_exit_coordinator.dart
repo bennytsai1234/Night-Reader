@@ -4,7 +4,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 
 /// 「加入書架？」的選擇；按取消、點框外是 null，留在閱讀器。這個框是按返回
-/// 跳出來的，再按一次返回就是「直接退出」。
+/// 跳出來的，再按一次返回就是不加入直接離開。
 enum ReaderExitChoice { addToBookshelf, leave }
 
 typedef ReaderExitPrompt = Future<ReaderExitChoice?> Function(
@@ -79,7 +79,7 @@ class ReaderPageExitCoordinator {
     }
   }
 
-  /// 三顆按鈕直排：加入書架、直接退出、取消（留在閱讀器）；返回是直接退出。
+  /// 取消（留在閱讀器）、加入書架；再按一次返回是不加入直接離開。
   static Future<ReaderExitChoice?> _showAddToBookshelfDialog(
     BuildContext context,
     Book book,
@@ -90,13 +90,8 @@ class ReaderPageExitCoordinator {
       message: '加入書架才會留下這次的閱讀進度。',
       backValue: ReaderExitChoice.leave,
       actions: const [
-        AppAlertAction(
-          label: '加入書架',
-          value: ReaderExitChoice.addToBookshelf,
-          isDefault: true,
-        ),
-        AppAlertAction(label: '直接退出', value: ReaderExitChoice.leave),
         AppAlertAction(label: '取消', value: null),
+        AppAlertAction(label: '加入書架', value: ReaderExitChoice.addToBookshelf),
       ],
     );
   }

@@ -2,8 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:night_reader/core/exception/user_error.dart';
-import 'package:night_reader/core/models/replace_rule.dart';
-import 'package:night_reader/features/replace_rule/replace_rule_deadline.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/features/reader/chapter/reader_content_transformer.dart';
@@ -902,29 +900,19 @@ class _BookDetailPageState extends State<BookDetailPage>
     await provider.refreshCacheStatus();
     if (!context.mounted) return;
     final status = provider.cacheStatus;
-    var fetchMissingRemote = false;
-    if (!provider.book.isLocal && status.missingChapterCount > 0) {
-      final decision = await showAppAlert<String>(
+    // 缺正文時先問，答應了才補抓；不缺的不找書源，書源刪了也照樣匯出。
+    final fetchMissingRemote =
+        !provider.book.isLocal && status.missingChapterCount > 0;
+    if (fetchMissingRemote) {
+      final confirmed = await showAppConfirm(
         context: context,
         title: '匯出可能不完整',
         message:
             '目前只快取 ${status.storedChapterCount}/${status.totalChapterCount} 章，'
             '仍缺 ${status.missingChapterCount} 章正文。',
-        actions: const [
-          AppAlertAction(label: '補抓並匯出', value: 'export', isDefault: true),
-          AppAlertAction(label: '只匯出已快取', value: 'cached'),
-          AppAlertAction(label: '先下載缺失章節', value: 'download'),
-          AppAlertAction(label: '取消', value: 'cancel'),
-        ],
+        confirmLabel: '補抓並匯出',
       );
-      if (!context.mounted || decision == null || decision == 'cancel') return;
-      if (decision == 'download') {
-        final result = await provider.queueDownloadMissing();
-        if (!context.mounted) return;
-        AppNotice.of(context).show(result.message);
-        return;
-      }
-      fetchMissingRemote = decision == 'export';
+      if (!context.mounted || !confirmed) return;
     }
 
     // 補抓缺少的正文可能要好幾分鐘：選單顯示進度，期間不能再匯出一次。
@@ -937,7 +925,6 @@ class _BookDetailPageState extends State<BookDetailPage>
         ...await ruleDao.getEnabledForBook(book.name, book.origin),
       ];
       // 跑太久的規則照閱讀器停用，之後的章不再帶它。
-      final disabled = <ReplaceRule>[];
       await ExportBookService().exportToTxt(
         book,
         present: (chapter, raw) => ReaderContentTransformer.exportChapter(
@@ -947,7 +934,6 @@ class _BookDetailPageState extends State<BookDetailPage>
           enabledRules: rules,
           onRuleTimedOut: (rule) {
             rules.removeWhere((candidate) => candidate.id == rule.id);
-            disabled.add(rule);
             unawaited(ruleDao.updateEnabled(rule.id, false));
           },
         ),
@@ -957,12 +943,7 @@ class _BookDetailPageState extends State<BookDetailPage>
         },
       );
       if (!context.mounted) return;
-      AppNotice.of(context).show(
-        [
-          '已建立匯出檔案',
-          for (final rule in disabled) replaceRuleDisabledNotice(rule),
-        ].join('\n'),
-      );
+      AppNotice.of(context).show('已建立匯出檔案');
     } catch (e) {
       if (!context.mounted) return;
       AppNotice.of(context).show(failureMessage('匯出', e));
@@ -1053,7 +1034,6 @@ class _BookDetailPageState extends State<BookDetailPage>
           ? '共 $size，之後線上聽，要離線聽得再下載；收聽進度留著。'
           : '共 $size，連同插圖；書架會自動重新下載，閱讀進度、書籤與標註留著。',
       confirmLabel: '清除',
-      destructive: true,
     );
     if (!confirmed || !context.mounted) return;
     final result = await provider.clearStoredContent();
@@ -1123,7 +1103,7 @@ class _BookDetailPageState extends State<BookDetailPage>
           ),
           actions: const [
             AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '加入佇列', value: true, isDefault: true),
+            AppAlertAction(label: '加入佇列', value: true),
           ],
           onAction: (confirmed) => confirmed ? confirm() : Navigator.pop(ctx),
         );
@@ -1310,7 +1290,7 @@ class _BookDetailPageState extends State<BookDetailPage>
       actions: [
         AppAlertAction(label: '詳情', value: 'detail', enabled: source != null),
         AppAlertAction(label: '除錯', value: 'debug', enabled: source != null),
-        const AppAlertAction(label: '關閉', value: 'close', isDefault: true),
+        const AppAlertAction(label: '關閉', value: 'close'),
       ],
     );
     if (source == null || !context.mounted) return;
@@ -1433,9 +1413,7 @@ class _BookDetailPageState extends State<BookDetailPage>
               await showAppAlert<void>(
                 context: ctx,
                 title: result.message,
-                actions: const [
-                  AppAlertAction(label: '關閉', value: null, isDefault: true),
-                ],
+                actions: const [AppAlertAction(label: '關閉', value: null)],
               );
             }
 
