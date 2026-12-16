@@ -21,6 +21,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:share_plus/share_plus.dart';
 
 /// 「關於夜讀」裡看一份日誌的頁面：讀出來顯示（[LogTextView]），可以複製、
@@ -160,7 +161,7 @@ class _LogPageState extends State<LogPage> {
           child: Semantics(
             liveRegion: true,
             label: context.ui('正在載入${widget.title}'),
-            child: const ExcludeSemantics(child: CircularProgressIndicator()),
+            child: const ExcludeSemantics(child: LoadingSpinner()),
           ),
         );
       case _LogStatus.error:

@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import '../../theme/app_tokens.dart';
 import '../text/drag_overflow_text.dart';
 import '../lists/grouped_list.dart';
+import '../loading_spinner.dart';
 import 'skeleton.dart';
 import 'skeleton_text.dart';
 import '../lists/swipe_actions.dart';
@@ -489,6 +490,20 @@ GroupedItemShape groupedPartShape(Widget widget, BuildContext context) {
         const Size.square(_spinnerSize),
         BorderRadius.circular(_spinnerSize / 2),
       );
+    // 和原本「SizedBox 包轉圈」算出的骨架一樣：給了大小時照下面 SizedBox 那一
+    // 支，外框是給的大小、轉圈照沒給大小的直徑置中。
+    case LoadingSpinner(:final size):
+      final spinner = box(
+        const Size.square(_spinnerSize),
+        BorderRadius.circular(_spinnerSize / 2),
+      );
+      if (size == null) return spinner;
+      final inset = (size - _spinnerSize) / 2;
+      return GroupedItemShape(
+        size,
+        width: size,
+        marks: spinner.marksAt(Offset(inset, inset)),
+      );
     case SizedBox(:final width?, :final height, :final child):
       final inner = switch (child) {
         null => null,
@@ -529,7 +544,7 @@ GroupedItemShape groupedPartShape(Widget widget, BuildContext context) {
 }
 
 /// [CircularProgressIndicator] 沒給大小時的直徑（Material 的最小尺寸）。
-const double _spinnerSize = 36;
+const double _spinnerSize = LoadingSpinner.defaultSize;
 
 /// [Icon] 的骨架：字形撐滿 [size] 見方（[Icon] 的行高是 1），畫成和字條
 /// 一樣圓角的方塊。
