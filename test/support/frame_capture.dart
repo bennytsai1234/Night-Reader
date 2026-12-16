@@ -21,7 +21,7 @@ class FrameCapture {
   /// 縮小（見 [_shoot]）。
   FrameCapture(this.dir, {this.scale = 1, this.around, this.direct = false})
     : _raw = File(
-        '${(dir..createSync(recursive: true)).path}'
+        '${recordingDirectory(dir).path}'
         '${Platform.pathSeparator}frames.rgba',
       ).openSync(mode: FileMode.write);
 
@@ -40,13 +40,13 @@ class FrameCapture {
   /// 最後一格寫出的像素，畫面沒變的格子照抄。
   Uint8List? _last;
 
-  /// 累積到這麼多幀就讀出像素寫進檔案（一幀約 5MB 記憶體）。
-  static const int _flushEvery = 120;
+  /// 依畫面大小分批寫入，2 倍手機畫面一批約 12 幀。
+  static const int _batchBytes = 64 * 1024 * 1024;
 
   /// 拍下目前畫面上的這一幀。拍與讀像素都要花真實時間，這段時間裡資料庫
   /// 這類另一個 isolate 的工作照跑，錄到的就和沒錄影時不同（批次作業的
   /// 結果提早一幀回來，動畫整段不見）。量測情境用 [around] 在拍與讀像素時
-  /// 暫停其他 isolate；拍用同步的 toImageSync，像素累積到 [_flushEvery] 幀
+  /// 暫停其他 isolate；拍用同步的 toImageSync，像素累積到 [_batchBytes]
   /// 或錄完（[flush]）才一次讀出，少暫停幾次。
   ///
   /// [unchanged] 是這一格畫面和前一格一樣（量測照圖層判斷的，只會把沒變
@@ -55,16 +55,17 @@ class FrameCapture {
     if (unchanged && (_pending.isNotEmpty || _last != null)) {
       _pending.add(null);
       frames++;
-      if (_pending.length >= _flushEvery) await flush(tester);
-      return;
-    }
-    final around = this.around;
-    if (around == null) {
-      _shoot(tester);
     } else {
-      await tester.runAsync(() => around(() async => _shoot(tester)));
+      final around = this.around;
+      if (around == null) {
+        _shoot(tester);
+      } else {
+        await tester.runAsync(() => around(() async => _shoot(tester)));
+      }
     }
-    if (_pending.length >= _flushEvery) await flush(tester);
+    if ((_pending.length + 1) * width * height * 4 > _batchBytes) {
+      await flush(tester);
+    }
   }
 
   void _shoot(WidgetTester tester) {
@@ -133,4 +134,17 @@ class FrameCapture {
     _pending.clear();
     _raw.closeSync();
   }
+}
+
+/// 在實際寫入處檢查，涵蓋單獨錄影和指向記憶體檔案系統的連結。
+Directory recordingDirectory(Directory dir) {
+  dir.createSync(recursive: true);
+  if (Platform.isLinux) {
+    final result = Process.runSync('stat', ['-f', '-c', '%T', '--', dir.path]);
+    final type = result.stdout.toString().trim();
+    if (result.exitCode != 0 || type == 'tmpfs' || type == 'ramfs') {
+      throw FileSystemException('錄影需要硬碟，請更換輸出資料夾', dir.path);
+    }
+  }
+  return dir;
 }

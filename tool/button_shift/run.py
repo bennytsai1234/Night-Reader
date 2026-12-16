@@ -21,8 +21,10 @@ def replay(output, areas, dark, marked, shots):
                NR_BUTTON_SHOTS=shots, SURVEY_MODE='dark' if dark else 'light',
                NR_BUTTON_SHIFT=str(output), NR_WITH_MARKS='1' if marked else '0')
     # 沿用動畫錄影裡各區的手勢、離線資料與字型。位移只進報告，沒有斷言。
-    command = ['flutter', 'test', '-r', 'expanded', '-j', '1', '--run-skipped',
-               '-t', 'animation_survey', *(str(AREAS[name]) for name in areas)]
+    command = (['bash', 'tool/flutter_test.sh'] if sys.platform == 'linux'
+               else ['flutter', 'test', '-r', 'expanded'])
+    command.extend(['-j', '1', '--run-skipped', '-t', 'animation_survey',
+                    *(str(AREAS[name]) for name in areas)])
     print(f'錄製 {output}（{"、".join(areas)}）', flush=True)
     with (output / 'replay.log').open('w', encoding='utf-8') as log:
         with subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE,

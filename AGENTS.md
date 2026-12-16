@@ -18,11 +18,13 @@ Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，發布 Android `
 
 ## 開發設定
 
-- 快測：`tool/flutter_test.sh {target}`（`{target}` 是測試檔或資料夾，`--run-skipped -t …` 這類參數照接；錯誤一定印出，輸出整份看）
+- 本機測試一律用 `tool/flutter_test.sh {target}` 或下列專用工具。`{target}` 是測試檔或資料夾，其他參數照接，完整看完錯誤輸出。看到排隊訊息就等原指令完成。
+- Linux 同一帳號的所有工作目錄共用一個測試名額。每次啟動時依可用記憶體決定同時跑幾個檔案，12 GiB 起最多 4 個，8 GiB 起 2 個，4 GiB 起 1 個，低於 4 GiB 自動等待。錄影與效能量測一次 1 個。新增測試入口沿用 `tool/test_resources.sh`，用 `bash tool/test_resources_test.sh` 驗證。
+- 動畫錄影用 `bash tool/animation_survey/run_all.sh [區域…]`，單段用快測指令，版本比對用 `FRAME_VIEW=1 tool/frame_budget_compare.sh`。Linux 預設每輪寫到硬碟的 `/var/tmp`，回放用該輪輸出目錄。自訂錄影位置也要在硬碟上。
 - 合併前檢查：PR 的 CI（`.github/workflows/ci.yml`）
 - 高風險：`lib/core/database/`、`lib/core/backup/`、`lib/core/sync/`、`lib/core/storage/`、`lib/core/local_book/`、`lib/core/background_work/`、`lib/core/download/`、`lib/core/source_check/`、`lib/core/source_switch/`、`lib/core/playback/`、`lib/core/comic/`、`lib/core/engine/`、`lib/core/source/`、`lib/core/network/`、`lib/core/ai_repair/`、`lib/core/ai_find/`、`lib/core/diagnostics/`
 - 不能改：`lib/**/*.g.dart`
-- 記憶體門檻：可用記憶體低於 4GB 時暫停新開模擬器、建置與重測試，唯讀探勘與審查照做
+- 可用記憶體低於 4 GiB 時暫停新開模擬器、建置與重測試，唯讀探勘與審查照做。
 
 ## 驗證
 

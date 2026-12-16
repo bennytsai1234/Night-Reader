@@ -169,9 +169,14 @@ ref=$1
 shift
 files=("$@")
 
+source "$(dirname "$0")/test_resources.sh"
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 base_commit=$(git rev-parse --verify "$ref^{commit}")
+nr_test_slot
+if [[ ${FRAME_VIEW:-} == 1 && -n ${FRAME_VIEW_DIR:-} ]]; then
+  FRAME_VIEW_DIR=$(nr_disk_dir "$FRAME_VIEW_DIR")
+fi
 tmp=${TMPDIR:-/tmp}
 lock="$tmp/night-reader-frame-budget.lock"
 out=$(mktemp -d "$tmp/nr-frame-budget-XXXXXX")
@@ -328,7 +333,8 @@ run() {
   [ "${busy:-0}" -gt 0 ] && echo "  提醒：電腦上還有 $busy 個 flutter_tester 在跑，這次的數字可能偏高" >&2
   echo "  $name" >&2
   # 摘要在測試的檢查之前印出，沒全過的那次數字可能是沒量完的，不算進表。
-  if ! (cd "$dir" && flutter test --run-skipped -t frame_budget ${vm[@]+"${vm[@]}"} "${present[@]}") > "$out/$side.log" 2>&1; then
+  nr_wait_memory
+  if ! (cd "$dir" && flutter test -j 1 --run-skipped -t frame_budget ${vm[@]+"${vm[@]}"} "${present[@]}") > "$out/$side.log" 2>&1; then
     mv "$out/$side.log" "$out/failed-$side.log"
     echo "  $name的測試沒有全過，停下來；看 $out/failed-$side.log" >&2
     exit 1
@@ -369,13 +375,16 @@ view() {
     if [ ! -f "$dir/test/support/frame_capture.dart" ]; then
       cp "$root/test/support/frame_capture.dart" "$root/test/support/frame_budget.dart" "$dir/test/support/"
     fi
-    mkdir -p "$rec/$side"
-    win="$rec/$side"
-    command -v cygpath >/dev/null 2>&1 && win=$(cygpath -m "$win")
     echo "  $name錄影" >&2
-    if ! (cd "$dir" && FRAME_RECORD="$win" flutter test --run-skipped -t frame_budget --enable-vmservice "${present[@]}") > "$out/record-$side.log" 2>&1; then
-      echo "  $name錄影的測試沒有全過，頁面只放錄到的段落；看 $out/record-$side.log" >&2
-    fi
+    # 舊版每個測試檔都從 001 編號，各自寫到獨立資料夾。
+    for f in "${present[@]}"; do
+      win=$(nr_disk_dir "$rec/$side/${f//\//_}")
+      command -v cygpath >/dev/null 2>&1 && win=$(cygpath -m "$win")
+      nr_wait_memory
+      if ! (cd "$dir" && FRAME_RECORD="$win" flutter test -j 1 --run-skipped -t frame_budget --enable-vmservice "$f") >> "$out/record-$side.log" 2>&1; then
+        echo "  $name錄影的測試沒有全過，頁面只放錄到的段落；看 $out/record-$side.log" >&2
+      fi
+    done
   done
   "$py" "$root/tool/frame_viewer/compare.py" "$rec/base" "$rec/head" "$out/view.html" "$out/summary.md" >&2
   if [ "${FRAME_VIEW_KEEP:-}" = 1 ]; then

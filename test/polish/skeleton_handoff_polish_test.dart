@@ -1,12 +1,12 @@
 // 細節檢查：骨架換成內容時長度與位置對不對得上（`test/support/skeleton_handoff.dart`）。
 // 每個情境照真的流程操作，淺色、深色各跑一次。
 //
-//   flutter test --run-skipped -t polish test/polish
-//   POLISH_ONLY=open-a flutter test --run-skipped -t polish test/polish
-//   POLISH_MODES=light flutter test --run-skipped -t polish test/polish
+//   tool/flutter_test.sh --run-skipped -t polish test/polish
+//   POLISH_ONLY=open-a tool/flutter_test.sh --run-skipped -t polish test/polish
+//   POLISH_MODES=light tool/flutter_test.sh --run-skipped -t polish test/polish
 //
 // 結果印在輸出裡（`POLISH` 開頭的行），截圖與資料寫在 [polishDir]
-// （系統暫存區，不在 repo 裡），`tool/polish_viewer/` 拿它做成總覽頁。這組測試
+// ，`tool/polish_viewer/` 拿它做成總覽頁。這組測試
 // 帶 `polish` 標籤，`dart_test.yaml` 讓一般的測試跳過它，要看時手動跑。
 // 有情境對不上、沒看到骨架或操作失敗就失敗，規格說好的例外標在情境的
 // `exempt`，結果照印。
@@ -49,9 +49,7 @@ import '../support/screenshot.dart';
 import '../support/skeleton_handoff.dart';
 
 /// 細節檢查的輸出資料夾。
-final Directory polishDir = Directory(
-  '${Directory.systemTemp.path}${Platform.pathSeparator}night-reader-polish',
-);
+final Directory polishDir = visualOutputDirectory('night-reader-polish');
 
 typedef Steps = Future<void> Function(WidgetTester tester);
 

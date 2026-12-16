@@ -19,7 +19,7 @@
 //     );
 //   });
 //
-// 跑法：`flutter test test/_screens/<檔名>_test.dart`。檔案寫在
+// 跑法：`tool/flutter_test.sh test/_screens/<檔名>_test.dart`。檔案寫在
 // [frameRecordingDir]/<名稱>/：`frames.rgba`（每格原始像素接在一起，手機邏輯
 // 尺寸）與 `meta.json`。量到的是電腦上 debug 模式的時間，看的是尖峰落在哪
 // 一段，不是手機上的毫秒數；存畫面時讓出了真實時間，資料庫回應落在哪一格
@@ -40,10 +40,27 @@ import 'package:flutter_test/flutter_test.dart';
 import 'frame_budget.dart';
 import 'frame_capture.dart';
 
-/// 逐格錄影的輸出資料夾（系統暫存區，不在 repo 裡）。
-final Directory frameRecordingDir = Directory(
-  '${Directory.systemTemp.path}${Platform.pathSeparator}night-reader-frames',
-);
+/// 整批錄影共用當輪清單。Linux 單獨錄影時每次建立新目錄，讓回放工具找到它。
+final Directory frameRecordingDir = _recordingRoot();
+
+Directory _recordingRoot() {
+  if (!Platform.isLinux) {
+    return Directory(
+      '${Directory.systemTemp.path}${Platform.pathSeparator}night-reader-frames',
+    );
+  }
+  final survey = Platform.environment['NR_SURVEY_ROOT'];
+  if (survey != null && survey.isNotEmpty) {
+    return recordingDirectory(Directory('$survey/tmp/night-reader-frames'));
+  }
+  final dir = recordingDirectory(
+    Directory('/var/tmp').createTempSync('night-reader-frames-'),
+  );
+  Directory('.local').createSync(recursive: true);
+  File('.local/last-recording').writeAsStringSync(dir.path);
+  stdout.writeln('逐格錄影寫入 ${dir.path}');
+  return dir;
+}
 
 /// 錄一段動畫，直到 [until] 成立後再多 [tailFrames] 格。[phase] 在每格畫完
 /// 時回答畫面在哪一段（頁面上的色條與說明照它分段）。[onFrame]、

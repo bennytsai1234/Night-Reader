@@ -4,7 +4,11 @@
 set -eu
 
 tool="$(cd "$(dirname "$0")" && pwd)/frame_budget_compare.sh"
-work=$(mktemp -d)
+if [ "$(uname -s)" = Linux ]; then
+  work=$(mktemp -d /var/tmp/nr-compare-test.XXXXXXXX)
+else
+  work=$(mktemp -d)
+fi
 trap 'rm -rf "$work"' EXIT
 
 # 「發現→書架」在同一次輸出裡出現兩次，要分開算；「新情境」只有改後才有；
@@ -142,6 +146,7 @@ repo="$work/repo"
 mkdir -p "$repo/test/frame_budget" "$work/bin" "$work/tmp"
 cat > "$work/bin/flutter" <<'EOF'
 #!/bin/sh
+[ "$1 $2 $3" = 'test -j 1' ] || exit 2
 echo "情境：10 幀，中位數 1.0ms，最大 2.0ms，超過 8.0ms 的 0 幀，主執行緒合計 10.0ms"
 echo "  動畫中（不含點下去後的第 0 幀） 9 幀，最大 2.0ms（第 1 幀）、超過 8.0ms 的 0 幀、重建元件合計 9 個、最多 1 個（第 1 幀）；靜止時 1 幀，最大 1.0ms（第 -1 幀）、超過 8.0ms 的 0 幀"
 case $FAKE_FLUTTER in

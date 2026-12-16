@@ -2,9 +2,9 @@
 
     python -I tool/website_preview/shots.py [名稱 ...]
 
-- `<暫存>/night-reader-screens/web/<名稱>.png` → `website/shots/<名稱>.webp`
+- `<Linux 用 .local，其他平台用系統暫存>/night-reader-screens/web/<名稱>.png` → `website/shots/<名稱>.webp`
   （手機縮成 2/3、寬 786；平板縮成寬 1000）
-- `<暫存>/night-reader-screens/web-clips/<名稱>/f0000.png…` →
+- `<Linux 用 .local，其他平台用系統暫存>/night-reader-screens/web-clips/<名稱>/f0000.png…` →
   `website/clips/<名稱>.mp4`（30 fps、H.264、寬 786）與
   `website/shots/<名稱>.webp`（最後一格，當短片載入前的封面）
 
@@ -20,7 +20,7 @@ from pathlib import Path
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC = Path(tempfile.gettempdir()) / "night-reader-screens"
+SRC = (ROOT / ".local" if sys.platform == "linux" else Path(tempfile.gettempdir())) / "night-reader-screens"
 SHOTS = ROOT / "website" / "shots"
 CLIPS = ROOT / "website" / "clips"
 

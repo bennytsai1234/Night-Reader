@@ -38,6 +38,10 @@ def segments(root):
         return found
     for name in sorted(os.listdir(root)):
         path = os.path.join(root, name)
+        if name.endswith('.dart') and os.path.isdir(path):
+            for key, folder, meta in segments(path):
+                found.append(((*key, name), folder, meta))
+            continue
         meta_path = os.path.join(path, 'meta.json')
         if not os.path.isfile(meta_path):
             continue
@@ -183,7 +187,7 @@ def main():
         sys.exit(1)
     table = parse_summary(summary)
     scenes = []
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(out))) as tmp:
         for n, (key, left, right) in enumerate(pairs):
             video = os.path.join(tmp, f'{n}.mp4')
             count, fps = encode(left, right, video)
