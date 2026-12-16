@@ -194,7 +194,9 @@ final class AppNotice {
         final notice = _current;
         // 提示框這類彈出層在前景、提示暫藏時，點它們不算點別處。
         if (notice == null || !notice.visible || !notice._onScreen) return;
-        if (_hitsNotice(event)) {
+        if (_noticeAt(event) case final hit?) {
+          // 另一個視窗的提示各自計時。
+          if (hit != notice) return;
           _holds[event.pointer] = notice;
           _tick(notice);
           return;
@@ -241,10 +243,13 @@ final class AppNotice {
         computeHitSlop(event.kind, settings);
   }
 
-  static bool _hitsNotice(PointerEvent event) {
+  static NoticeHandle? _noticeAt(PointerEvent event) {
     final result = HitTestResult();
     WidgetsBinding.instance.hitTestInView(result, event.position, event.viewId);
-    return result.path.any((entry) => entry.target is _RenderNoticeFrame);
+    for (final entry in result.path) {
+      if (entry.target case final _RenderNoticeFrame frame) return frame.notice;
+    }
+    return null;
   }
 
   static SnackBarAction _button(

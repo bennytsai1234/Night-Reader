@@ -1098,6 +1098,7 @@ void main() {
       await host(tester);
       final notice = AppNotice.of(context).show(long);
       await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 3));
       final finger = await tester.startGesture(
         tester.getCenter(find.text(long)),
       );
@@ -1111,18 +1112,16 @@ void main() {
       await expectFullLife(tester, notice, AppNotice.duration);
     });
 
-    testWidgets('按住提示時被提示框蓋住，放手後仍不計時，關掉提示框才重給完整時間', (tester) async {
+    // 開提示框時 Flutter 取消按著的指頭，等於放手；提示暫藏，關掉才重給完整時間。
+    testWidgets('按住提示時開提示框：蓋住期間不計時，關掉後才重給完整時間', (tester) async {
       tester_ = tester;
       await host(tester);
       final notice = AppNotice.of(context).show(long);
       await tester.pumpAndSettle();
-      final finger = await tester.startGesture(
-        tester.getCenter(find.text(long)),
-      );
+      await tester.startGesture(tester.getCenter(find.text(long)));
       await tester.pump(const Duration(seconds: 5));
       final dialog = await openDialog(tester);
       await tester.pumpAndSettle();
-      await finger.up();
       await tester.pump(const Duration(seconds: 10));
       expect(painted(), isEmpty, reason: '提示框開著');
       Navigator.pop(dialog);
@@ -1135,6 +1134,7 @@ void main() {
       await host(tester);
       final notice = AppNotice.of(context).progress('正在下載');
       await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 29));
       final finger = await tester.startGesture(
         tester.getCenter(find.text('正在下載')),
       );
@@ -1173,15 +1173,53 @@ void main() {
       expect(find.byType(SnackBar), findsNothing);
     });
 
+    testWidgets('兩個視窗各自的提示：按住一邊，另一邊照常收起', (tester) async {
+      tester_ = tester;
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(800, 852);
+      addTearDown(tester.view.reset);
+      final sides = <BuildContext>[];
+      Widget side() => Expanded(
+        child: ScaffoldMessenger(
+          child: Scaffold(
+            body: Builder(
+              builder: (c) {
+                sides.add(c);
+                return const SizedBox.expand();
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.kraft, Brightness.light),
+          home: Row(children: [side(), side()]),
+        ),
+      );
+      final left = AppNotice.of(sides[0]).show('左邊');
+      final right = AppNotice.of(sides[1]).show('右邊');
+      await tester.pumpAndSettle();
+      final finger = await tester.startGesture(
+        tester.getCenter(find.text('左邊')),
+      );
+      await tester.pump(AppNotice.duration);
+      expect(left.visible, isTrue, reason: '按著的那一邊');
+      expect(right.visible, isFalse, reason: '沒按的那一邊');
+      await finger.up();
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('按住提示一陣子再往下推，照樣收起', (tester) async {
       tester_ = tester;
       await host(tester);
-      AppNotice.of(context).show(long);
+      final notice = AppNotice.of(context).show(long);
       await tester.pumpAndSettle();
       final finger = await tester.startGesture(
         tester.getCenter(find.text(long)),
       );
       await tester.pump(const Duration(seconds: 5));
+      expect(notice.visible, isTrue, reason: '按了五秒');
       for (var i = 0; i < 7; i++) {
         await finger.moveBy(const Offset(0, 20));
         await tester.pump(step);
