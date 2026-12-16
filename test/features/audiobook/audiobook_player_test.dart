@@ -14,6 +14,7 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/engine/web_book/audio_url_resolver.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -390,6 +391,78 @@ void main() {
 
     await player.stop();
     expect(BooksInUse.bookUrls, isNot(contains(book.bookUrl)));
+  });
+
+  group('聽的時候還原備份', () {
+    // 開著的書照資料庫的版本號判斷還是不是開書時那一本（[BooksInUse]）。
+    setUp(() => getIt.registerSingleton<AppDatabase>(db));
+    tearDown(() => getIt.unregister<AppDatabase>());
+
+    /// 照還原備份的做法換掉這本書：同一筆交易裡版本號前進、寫入備份的進度。
+    Future<void> restore() => db.transaction(() async {
+      await bookDao.invalidateWrites(book.bookUrl);
+      await bookDao.upsert(
+        Book(
+          bookUrl: book.bookUrl,
+          origin: book.origin,
+          name: book.name,
+          author: book.author,
+          type: SourceType.audio,
+          isInBookshelf: true,
+          chapterIndex: 3,
+          charOffset: 40000,
+          durChapterTitle: '第 3 集',
+        ),
+      );
+    });
+
+    test('播著時還原：照還原的進度重開接著播，之後的進度存得進去', () async {
+      final released = <String>[];
+      final watching = BooksInUse.released.listen(released.add);
+      addTearDown(watching.cancel);
+      await player.open(book);
+      await restore();
+
+      await player.followRestore();
+
+      expect(engine.opened.last.$1.toString(), 'https://audio.test/ep3.mp3');
+      expect(engine.opened.last.$2, const Duration(milliseconds: 40000));
+      expect(player.chapterIndex, 3);
+      expect(player.playing, isTrue);
+      // 重開途中這本書一直算開著：不讓自動換源趁空檔換掉（ADR 0069）。
+      expect(BooksInUse.bookUrls, contains(book.bookUrl));
+      expect(released, isEmpty);
+
+      engine.advance(const Duration(seconds: 50));
+      await player.pause();
+      final saved = await stored();
+      expect((saved.chapterIndex, saved.charOffset), (3, 50000));
+    });
+
+    test('暫停時還原：照還原的進度重開，停著不出聲', () async {
+      await player.open(book);
+      await player.pause();
+      await restore();
+
+      await player.followRestore();
+
+      expect(engine.opened.last.$1.toString(), 'https://audio.test/ep3.mp3');
+      expect(engine.opened.last.$2, const Duration(milliseconds: 40000));
+      expect(player.playing, isFalse);
+      expect(player.phase, AudiobookPhase.paused);
+    });
+
+    test('沒還原這本書：不重開，照樣播', () async {
+      await player.open(book);
+
+      await player.followRestore();
+
+      expect(engine.opened, hasLength(1));
+      expect(player.playing, isTrue);
+      engine.advance(const Duration(minutes: 2));
+      await player.pause();
+      expect((await stored()).charOffset, 120000);
+    });
   });
 
   test('收聽時間只算出聲的時間，記在有聲書自己的名下（ADR 0055）', () async {

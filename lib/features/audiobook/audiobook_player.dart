@@ -438,6 +438,38 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       if (chapterIndex != null) await playChapter(chapterIndex);
       return;
     }
+    // 開書就是要聽：開好就播，開書中按了暫停才不播。
+    await _start(book, chapterIndex: chapterIndex, play: true);
+  }
+
+  /// 還原備份換掉了播著的書（[BookInUse.replacement]），之後的進度存不進去：
+  /// 照還原後資料庫裡的進度重開同一本，播著的接著播、暫停的停著。同文字與
+  /// 漫畫閱讀器從設定回來時重開；播放器整個 App 共用，由還原的地方叫
+  /// （[followRestoreIfOpen]）。沒換掉、書被刪了或沒在播時不動。
+  Future<void> followRestore() async {
+    final book = _book;
+    final inUse = _inUse;
+    if (book == null || inUse == null) return;
+    final restored = await inUse.replacement(_books);
+    if (restored == null || !identical(book, _book)) return;
+    // 關掉再開的空檔這本書照樣算開著，不讓自動換源趁隙換掉（ADR 0069）。
+    final keep = BooksInUse.hold(restored.bookUrl);
+    try {
+      await _start(restored, play: _wantPlay);
+    } finally {
+      keep.release();
+    }
+  }
+
+  /// 還原備份之後叫：播放器開著時照 [followRestore] 重開；沒建立過就不建立。
+  static Future<void> followRestoreIfOpen() async => _instance?.followRestore();
+
+  /// 關掉手上的書，開 [book]；[play] 是開好要不要出聲。
+  Future<void> _start(
+    Book book, {
+    int? chapterIndex,
+    required bool play,
+  }) async {
     await _close();
     final generation = ++_generation;
     _book = book;
@@ -448,8 +480,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     position.value = chapterIndex == null
         ? Duration(milliseconds: book.charOffset)
         : Duration.zero;
-    // 開書就是要聽：開好就播，開書中按了暫停才不播。
-    _wantPlay = true;
+    _wantPlay = play;
     _moveTo(AudiobookPhase.opening);
     try {
       final source = await _sources.getByUrl(book.origin);
