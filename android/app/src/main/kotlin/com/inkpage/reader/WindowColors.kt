@@ -25,11 +25,15 @@ internal data class WindowColors(val mode: String, val light: Int, val dark: Int
         activity.window.setBackgroundDrawable(ColorDrawable(color))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             // 仍由系統決定是否採用。Flutter 後續更新的是標題和主色，背景另設。
+            // 最近使用的卡片與切回來的那一瞬間由系統照這組顏色畫，狀態列與
+            // 導覽列沒設就用佈景預設的黑色，蓋住畫面時頂端會多一條黑。
             activity.setTaskDescription(
                 ActivityManager.TaskDescription.Builder()
                     .setLabel(activity.applicationInfo.loadLabel(activity.packageManager).toString())
                     .setPrimaryColor(color)
                     .setBackgroundColor(color)
+                    .setStatusBarColor(color)
+                    .setNavigationBarColor(color)
                     .build(),
             )
         }
