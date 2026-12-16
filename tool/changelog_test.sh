@@ -112,7 +112,7 @@ base=$(commit init "pubspec.yaml=version: 0.3.3
 docs=$(commit 'docs: 說明' "README.md=說明" "docs/adr/0001.md=x" "test/a_test.dart=x" "website/index.html=x" "dart_test.yaml=x" "analysis_options.yaml=x")
 expect_output 'app-files: 只改文件、網站、測試時不印' '' app_files "$base" "$docs"
 
-ci=$(commit 'ci: 檢查' ".github/workflows/ci.yml=x" ".github/workflows/pr-title.yml=x" ".github/workflows/website-deploy.yml=x" ".githooks/pre-push=x" "tool/x.sh=x")
+ci=$(commit 'ci: 檢查' ".github/workflows/ci.yml=x" ".github/workflows/pr-title.yml=x" ".github/workflows/beta-state.yml=x" ".github/workflows/website-deploy.yml=x" ".githooks/pre-push=x" "tool/x.sh=x")
 expect_output 'app-files: 只改 CI、hook、工具腳本時不印' '' app_files "$base" "$ci"
 
 g checkout -q -b build "$ci"
