@@ -491,7 +491,7 @@ class _NoticeContent extends StatelessWidget {
   static final _latin = RegExp(r'[A-Za-z]+');
   static final _han = RegExp(r'[㐀-鿿]');
 
-  // 只排一行，提示條高度固定；放不下時那一行可以拖，停著時不切在半個字上。
+  // 只排一行，提示條高度固定；放不下時那一行可以拖，剛出現時不切在半個字上。
   Widget _message() => Align(
     alignment: AlignmentDirectional.centerStart,
     child: DragOverflowText(wholeGlyphEdge: true, child: _text()),
