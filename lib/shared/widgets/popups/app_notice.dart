@@ -620,11 +620,11 @@ class _RenderNoticeHitsOnly extends RenderProxyBox {
   }
 }
 
-/// 提示長條的底色與字色，照它浮在哪一層上（[NoticeSurface]）。同一則提示畫在
-/// 每個登記的 Scaffold 上（頁面、面板上的那一層）時只留一份：面板開著時是
-/// 最後打開、還沒退場完的那個面板上的（收起途中也是它，不被滑走的面板蓋住；
-/// 上面再開提示框也不變）；沒有面板時是路由在最上面的頁面那份，都不在最上面
-/// （例如提示框開著）時每一份照舊顯示。
+/// 提示長條的底色與字色，照它浮在哪一層上（[NoticeSurface]）。面板開著時，
+/// 同一則提示也畫在面板上的那一層，這時只留最後打開、還在畫面上的那個面板上
+/// 的一份：收起途中也是它（不被滑走的面板蓋住），上面再開提示框也不變；面板
+/// 上又推進整頁時，被蓋住的面板不算。沒有面板時照 Flutter 原本的做法，每個
+/// 頁面各畫一份，由頁面彼此遮住。
 class _NoticeFrame extends StatefulWidget {
   const _NoticeFrame({required this.notice, required this.child});
 
@@ -636,9 +636,8 @@ class _NoticeFrame extends StatefulWidget {
 }
 
 class _NoticeFrameState extends State<_NoticeFrame> {
-  bool _current = false;
-
-  /// 所在面板的先後（[_NoticeLayerState]）；頁面上的是 0。
+  /// 所在面板的先後（[_NoticeLayerState]）；頁面上的、被整頁蓋住的面板上的
+  /// 是 0。
   int _rank = 0;
 
   NoticeHandle get _notice => widget.notice;
@@ -665,28 +664,25 @@ class _NoticeFrameState extends State<_NoticeFrame> {
     }
   });
 
-  bool get _shown {
-    final frames = _notice._frames;
-    final top = frames.fold(0, (top, frame) => math.max(top, frame._rank));
-    if (_rank < top) return false;
-    if (top > 0) return true;
-    return _current || !frames.any((frame) => frame._current);
-  }
-
   @override
   Widget build(BuildContext context) {
-    final current = ModalRoute.isCurrentOf(context) ?? true;
-    final rank =
-        context.dependOnInheritedWidgetOfExactType<_NoticeLayerScope>()?.rank ??
-        0;
-    if (current != _current || rank != _rank) {
-      _current = current;
+    // 被不透明的路由蓋住的那一層停了計時（Overlay 的 TickerMode）。
+    final onstage = TickerMode.valuesOf(context).enabled;
+    final layer = context
+        .dependOnInheritedWidgetOfExactType<_NoticeLayerScope>()
+        ?.rank;
+    final rank = onstage ? layer ?? 0 : 0;
+    if (rank != _rank) {
       _rank = rank;
       _others();
     }
+    final top = _notice._frames.fold(
+      0,
+      (top, frame) => math.max(top, frame._rank),
+    );
     final colors = NoticeSurface.of(context);
     return Offstage(
-      offstage: !_shown,
+      offstage: _rank < top,
       child: _NoticeFramePaint(
         color: colors.background,
         child: DefaultTextStyle.merge(

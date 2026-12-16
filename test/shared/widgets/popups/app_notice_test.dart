@@ -672,6 +672,56 @@ void main() {
       expect(frames(), findsOneWidget);
     });
 
+    testWidgets('面板上再推進整頁：提示畫在那一頁上', (tester) async {
+      await openSheet(tester);
+      late BuildContext pageContext;
+      unawaited(
+        Navigator.of(sheet).push(
+          MaterialPageRoute<void>(
+            builder: (c) {
+              pageContext = c;
+              return const Scaffold(body: SizedBox.expand());
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      AppNotice.of(pageContext).show('已複製');
+      await tester.pumpAndSettle();
+      expect(frames(), findsOneWidget);
+      final hit = tester.hitTestOnBinding(tester.getCenter(frames()));
+      expect(
+        hit.path.any(
+          (e) => e.target.runtimeType.toString() == '_RenderNoticeFrame',
+        ),
+        isTrue,
+      );
+    });
+
+    testWidgets('離開頁面途中提示跟著那一頁', (tester) async {
+      await open(tester);
+      late BuildContext pageContext;
+      unawaited(
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (c) {
+              pageContext = c;
+              return const Scaffold(body: SizedBox.expand());
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      AppNotice.of(pageContext).show('已複製');
+      await tester.pumpAndSettle();
+      Navigator.pop(pageContext);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      // 換頁時 Flutter 讓提示飛到下一頁，途中一直看得到一份。
+      expect(frames(), findsOneWidget);
+      expect(find.text('已複製'), findsOneWidget);
+    });
+
     testWidgets('點遮罩照樣收起面板，提示也收起', (tester) async {
       await openSheet(tester);
       AppNotice.of(sheet).show('已複製');

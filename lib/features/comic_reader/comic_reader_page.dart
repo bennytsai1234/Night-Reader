@@ -1160,9 +1160,9 @@ class _ComicReaderPageState extends State<ComicReaderPage>
           unawaited(_exit());
         }
       },
-      // 提示浮在紙上，淺色照閱讀選單的顏色（目錄開著時比目錄暗一階）。
+      // 提示浮在紙上，淺色照閱讀選單的顏色；目錄或選單開著時比它們暗一階。
       child: ReaderNoticeSurface(
-        panelShown: _chapterPanel.shown,
+        menus: [_chapterPanel.shown, _menu.controlsVisible],
         child: Scaffold(
           backgroundColor: palette.readerBackground,
           body: _buildBody(context, palette, dark),

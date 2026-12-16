@@ -184,22 +184,22 @@ class ReaderMenuStyle {
 }
 
 /// 閱讀器、漫畫閱讀器的底部提示配色，包在頁面的 [Scaffold] 外面。淺色浮在
-/// 紙上時同閱讀選單（比紙暗一階，牛皮、紙墨淺色是選單的定色）；目錄面板在
-/// 畫面上（[panelShown]）時比面板再暗一階。深色照 App 的提示。
+/// 紙上時同閱讀選單（比紙暗一階，牛皮、紙墨淺色是選單的定色）；目錄或上下
+/// 選單在畫面上（[menus] 有一個是 true）時比選單再暗一階。深色照 App 的提示。
 class ReaderNoticeSurface extends StatelessWidget {
   const ReaderNoticeSurface({
     super.key,
-    required this.panelShown,
+    required this.menus,
     required this.child,
   });
 
-  final ValueListenable<bool> panelShown;
+  final List<ValueListenable<bool>> menus;
   final Widget child;
 
-  static NoticeColors? colorsOf(ThemeData theme, {required bool panel}) {
+  static NoticeColors? colorsOf(ThemeData theme, {required bool overMenu}) {
     final palette = StylePalette.ofTheme(theme);
     if (palette.brightness == Brightness.dark) return null;
-    if (panel) {
+    if (overMenu) {
       return AppChrome.ofTheme(ReaderMenuStyle.menuThemeOf(theme)).notice;
     }
     return (
@@ -210,11 +210,14 @@ class ReaderNoticeSurface extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
-    valueListenable: panelShown,
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge(menus),
     child: child,
-    builder: (context, panel, child) => NoticeSurface(
-      colors: colorsOf(Theme.of(context), panel: panel),
+    builder: (context, child) => NoticeSurface(
+      colors: colorsOf(
+        Theme.of(context),
+        overMenu: menus.any((menu) => menu.value),
+      ),
       child: child!,
     ),
   );
