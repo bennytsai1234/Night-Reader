@@ -1018,7 +1018,10 @@ void main() {
     );
     expect(suggestion, findsOneWidget);
 
-    await tester.tap(suggestion);
+    final press = await tester.startGesture(tester.getCenter(suggestion));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(suggestion, findsOneWidget);
+    await press.up();
     await tester.pump();
     expect(
       Provider.of<SearchProvider>(

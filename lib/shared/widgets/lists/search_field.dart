@@ -55,6 +55,7 @@ class SearchField extends StatelessWidget {
             focusNode: focusNode,
             enabled: enabled,
             autofocus: autofocus,
+            onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
             textInputAction: textInputAction,
             onChanged: onChanged,
             onSubmitted: onSubmitted,
@@ -112,7 +113,11 @@ class SearchField extends StatelessWidget {
         ),
       ],
     );
-    final field = DisabledDim(disabled: !enabled, child: content);
+    final field = DisabledDim(
+      disabled: !enabled,
+      // 清除鈕也屬於搜尋框，清空後可以直接接著打字。
+      child: TextFieldTapRegion(child: content),
+    );
     return SizedBox(
       height: height,
       child: glass

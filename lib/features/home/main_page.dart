@@ -404,7 +404,13 @@ class _MainPageState extends State<MainPage>
                 child: page,
               );
             }
-            return _KeepAliveWrapper(child: page);
+            // 分頁保留內容，但離開後不能再接收輸入或在返回主頁時取回焦點。
+            return _KeepAliveWrapper(
+              child: ExcludeFocus(
+                excluding: index != _currentIndex,
+                child: page,
+              ),
+            );
           }),
         ),
       ),

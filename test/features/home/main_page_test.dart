@@ -135,6 +135,57 @@ void main() {
     ),
   );
 
+  testWidgets('返回書架後隱藏分頁不再收字，開書再返回也不叫出鍵盤', (tester) async {
+    final focus = FocusNode();
+    addTearDown(focus.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: MainPage(
+          destinations: [
+            const MainDestination(
+              icon: Icons.book_outlined,
+              label: '書架',
+              page: _ListPage('甲', _firstBackground),
+            ),
+            MainDestination(
+              icon: Icons.explore_outlined,
+              label: '發現',
+              page: Scaffold(body: TextField(focusNode: focus)),
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('發現'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '書源');
+    tester.testTextInput.hide();
+    expect(focus.hasFocus, isTrue);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('甲0'), findsOneWidget);
+    expect(focus.hasFocus, isFalse);
+    expect(focus.canRequestFocus, isFalse);
+
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    navigator.push<void>(
+      MaterialPageRoute(builder: (_) => const Scaffold(body: Text('正文'))),
+    );
+    await tester.pumpAndSettle();
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.tap(find.text('發現'));
+    await tester.pumpAndSettle();
+    expect(find.text('書源'), findsOneWidget);
+    expect(focus.hasFocus, isFalse);
+    await tester.tap(find.byType(TextField));
+    await tester.pump();
+    expect(tester.testTextInput.isVisible, isTrue);
+  });
+
   group('tapping a tab', () {
     testWidgets('plays the chosen transition without passing the middle tab', (
       tester,
