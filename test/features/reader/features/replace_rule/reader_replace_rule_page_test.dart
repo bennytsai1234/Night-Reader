@@ -103,6 +103,28 @@ void main() {
     expect(far.right, closeTo(2, 0.5));
   });
 
+  testWidgets('收起規則編輯面板後保留篩選，搜尋框不會再叫出鍵盤', (tester) async {
+    await addRules(tester);
+    await openPage(tester);
+    await settle(tester);
+    await tester.enterText(find.byType(TextField), '廣告');
+    await tester.pumpAndSettle();
+    tester.testTextInput.hide();
+    await tester.tap(find.text('去廣告'));
+    // 只等面板進場，規則試跑還沒完成時也可以返回。
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('編輯規則'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await settle(tester);
+    expect(find.text('編輯規則'), findsNothing);
+    expect(find.text('廣告'), findsOneWidget);
+    expect(find.text('修標點'), findsNothing);
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+    expect(tester.testTextInput.isVisible, isFalse);
+  });
+
   testWidgets('搜尋框比對規則名稱與分組，找不到時可以清除', (tester) async {
     await tester.runAsync(() async {
       await dao.upsert(

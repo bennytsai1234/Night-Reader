@@ -419,6 +419,22 @@ void main() {
     expect(visibleCircleWidth(), 0);
   });
 
+  testWidgets('篩選書源後開啟編輯再返回，不再叫出鍵盤', (tester) async {
+    await pumpPage(tester);
+    await tester.enterText(find.byType(TextField), 's0');
+    await tester.pumpAndSettle();
+    tester.testTextInput.hide();
+    await tester.tap(find.text('書源0'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SourceEditorPage), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('s0'), findsOneWidget);
+    expect(find.text('書源1'), findsNothing);
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+  });
+
   testWidgets('搜尋框只多空白時不重新建立相同的書源清單', (tester) async {
     await pumpPage(tester);
     await tester.pumpAndSettle();

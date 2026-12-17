@@ -5,6 +5,30 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 
 void main() {
+  testWidgets('搜尋框點外面退出輸入並保留內容，點清除仍可接著輸入', (tester) async {
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Scaffold(body: SearchField(controller: controller)),
+      ),
+    );
+    final field = find.byType(TextField);
+    await tester.enterText(field, '書');
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.cancel_rounded));
+    await tester.pump();
+    expect(controller.text, isEmpty);
+    expect(tester.testTextInput.isVisible, isTrue);
+    tester.testTextInput.enterText('書源');
+    await tester.pump();
+    await tester.tapAt(const Offset(200, 200));
+    await tester.pump();
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+    expect(controller.text, '書源');
+  });
+
   testWidgets('tapping anywhere on the capsule focuses the field', (
     tester,
   ) async {
