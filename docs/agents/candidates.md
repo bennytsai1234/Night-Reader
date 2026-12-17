@@ -17,7 +17,7 @@
 
 - 只讓使用者選 App 決定得了的部分：文字、圖片、按鈕的組合；外觀各家不同，在頁面上寫明「樣子由系統決定」。
 - Android 通知欄淺色、深色各畫一張，iPhone 鎖定畫面一張。
-- 圖片（例如封面）先從截圖裁下來（Python `-I` 跑 PIL），頁面裡用本機絕對路徑的 `<img src>`，`html_preview` 與 `html_render` 會把它內嵌。CSS 裡的 `url()` 與 JS 字串裡的路徑不會內嵌：放一個隱藏的 `<img id>`，用頁面裡的 script 讀它的 `src` 再重複使用，同時讓幾個候選共用一份版型。
+- 圖片（例如封面）先從截圖裁下來（Python `-I` 跑 PIL），頁面裡直接在需要的地方放本機絕對路徑的 `<img src>` 搭配 `object-fit: cover`，`html_preview` 與 `html_render` 會自動內嵌（CSS 的 `url()` 與 JS 字串裡的路徑不會內嵌）。
 
 ## 並排比較
 

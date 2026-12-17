@@ -4,9 +4,9 @@
 
 ## Git 與 worktree
 
-- **Git hook 要自己啟用**：clone 後 `git config core.hooksPath .githooks`。commit 前檢查暫存 Dart 檔的格式；push 前跑 `flutter analyze` 與檔名檢查（`dart run tool/file_names.dart`），只改 `.md` 與 `docs/`、或推的提交已在本機的 `origin/beta` 上時略過，套件設定檔不存在或比 `pubspec.yaml`、`pubspec.lock` 舊時先裝好套件。
-- **Claude Code 子代理的 worktree**（`isolation: "worktree"`）放在主資料夾的 `.claude/worktrees/`，起點是主資料夾目前的 commit（通常是 `beta`），不是呼叫端所在的分支；要疊在別的分支上，合併時得自己解衝突，或先把那條分支併進 `beta`。
-- **T3 的自動拉取與 worktree 都認 `origin/HEAD`**，`git fetch` 不會更新它。資料夾還停在 `main` 的電腦開工前先 `git fetch`、`git switch beta`、`git remote set-head origin -a`。家裡這台已經是 `beta`，`core.hooksPath` 是相對的 `.githooks`（每個 worktree 跑自己那份 hook）。`main` 收到不在 `beta` 上的提交就讓 Android Release 失敗的檢查，要等 `main` 第一次快轉到 `beta` 才生效。
+- **Git hook 要自己啟用**：clone 後 `git config core.hooksPath .githooks`。commit 前檢查暫存 Dart 檔的格式；push 前一律檢查技能參照（`tool/skill_refs.sh`）、ADR 索引（`tool/adr_index.sh`），推上 `beta` 時再跑主線狀態檢查（`tool/beta_state.sh`），這三項只改文件也照跑；動到程式的提交再跑 `flutter analyze` 與檔名檢查（`dart run tool/file_names.dart`），套件設定檔不存在或比 `pubspec.yaml`、`pubspec.lock` 舊時先裝好套件。
+- **子代理的 worktree**：經 T3 派工（`isolation: "worktree"`）或自行建立的 worktree 放在 `~/.t3/worktrees/<專案>/<分支名>`；Claude Code 原生子代理的 worktree 放在主資料夾的 `.claude/worktrees/`。兩者起點都是當下基準 commit，要疊在別的分支上需自行對齊基準或合併解衝突。
+- **T3 的自動拉取與 worktree 都認 `origin/HEAD`**，`git fetch` 不會更新它。資料夾還停在 `main` 的電腦開工前先 `git fetch`、`git switch beta`、`git remote set-head origin -a`；`core.hooksPath` 用相對的 `.githooks`（每個 worktree 跑自己那份 hook）。`main` 收到不在 `beta` 上的提交會讓 Android Release 直接失敗。
 
 ## 測試
 
@@ -18,8 +18,8 @@
 
 ## 工具
 
-- **Codex 審查的暫存** `%TEMP%\night-reader-codex-out` 是共用的，收尾只刪自己那一輪（`<tag>-*`）的檔案。公司網路的 McAfee 有時擋掉 Codex 最後一次連線，`codex exec` 回非零但報告通常已經寫好；先看報告檔再決定要不要重跑。
-- **Windows 上用 Python 寫檔**要給 `newline='\n'`，不然會寫成 CRLF。
+- **Codex 審查**：在 T3 內優先經 `delegate_task` 派工審查；改用本機 `codex exec` 時，暫存 `%TEMP%\night-reader-codex-out` 是共用的，收尾只刪自己那一輪（`<tag>-*`）的檔案。公司網路的 McAfee 有時擋掉 Codex 最後一次連線，`codex exec` 回非零但報告通常已經寫好；先看報告檔再決定要不要重跑。
+- **Windows 上的 Python**：`python3` 常指到 Microsoft Store 空殼，改用 `python`（或確認 `where python`）；用 Python 寫檔要給 `newline='\n'`，不然會寫成 CRLF。
 - **改含中文的檔案用編輯工具（Edit）**：在 Bash 用 heredoc 把含中文的比對字串交給 Python 時，常常比對不到、檔案沒改；英文與程式碼的比對不受影響。
 - **家裡這台沒有 `jq`**：查 PR 與 Actions 狀態用 `gh` 內建的 `--jq`（例如 `gh run list --json name,conclusion --jq '.[]'`）；腳本裡接 `| jq` 會靜靜地失敗，監看迴圈永遠等不到結束。
 - **重新產生 `NightReaderPunct`**：思源黑體繁中版從 `https://github.com/notofonts/noto-cjk/raw/Sans2.004/Sans/OTF/TraditionalChinese/NotoSansCJKtc-{Regular,Bold}.otf` 下載，fontTools 用 pip 在 repo 外的 venv 安裝；`assets/fonts/generate_punct_font.py` 產出與 repo 內字型只差 `head` 的時間戳。
