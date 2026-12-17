@@ -13,13 +13,7 @@
 
 1. **跑**：先用 `NR_ONLY` 跑一件、復盤（技能第 3 步），產出給使用者看過再整批。`test/live/source_repair_batch_live_test.dart`，跑法與環境變數寫在檔頭；`NR_SOURCES` 給匯出檔、`NR_CASES` 給案件集，加 `FLUTTER_TEST_WALL=0`（`tool/flutter_test.sh` 預設 20 分鐘就停，整批沒跑完結果檔不會寫出來），放背景。整批只在開頭與終點跑；中間一個改動只重跑出現過那類問題的件：`NR_ONLY=蜘蛛小说网,🎃涨姿势🎃`，名稱照案件集整個寫（含表情符號），對不上的測試直接停下；同名的會一起跑（饿狼小说有兩件）。
 2. **整理成表**：測試開頭與結尾都印出完整修復紀錄的資料夾（在暫存資料夾裡）。整個資料夾複製到主資料夾的 `.local/ai-repair/runs/<日期-名稱>/`，再跑 `dart run tool/ai_repair_table.dart <那個資料夾> --out <那個資料夾>/_table.md`：一件一列的評估表。跟上一輪的表比回合數、耗時、快取命中率。
-3. **讀紀錄**：每一件都讀，照表上的成敗分給子代理。一份紀錄大半是整頁原文，先濾掉再從頭讀：
-
-   ```sh
-   awk '/^### 請求與網站回的原文|^### 工具$|^### 送給 AI（system|^### 送給 AI（tool/{skip=1; print; next} /^## |^### /{skip=0} !skip' <紀錄> | grep -v '^\s*$' | sed '/^## 怎麼查/,/^### 送給 AI（user/{/^### 送給 AI（user/!d}'
-   ```
-
-   要一輪一輪給使用者看某一件時，`dart run tool/ai_repair_view.dart <紀錄.txt> <輸出.html>` 轉成可以點開的頁面，放進對話。
+3. **讀紀錄**：每一件都讀，照表上的成敗分給子代理。一份紀錄大半是系統提示與整頁原文，先用 `dart run tool/ai_repair_view.dart <紀錄.txt> --compact` 輸出精簡文字再從頭讀（濾掉大段原文與系統提示，保留校驗結果、請求狀態、工具錯誤、AI 思考與決策、最終結論）。要一輪一輪給使用者看某一件時，`dart run tool/ai_repair_view.dart <紀錄.txt> <輸出.html>` 轉成可以點開的頁面，放進對話。
 
 ## AI 建立書源
 
