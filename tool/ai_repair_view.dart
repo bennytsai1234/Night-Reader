@@ -1,9 +1,12 @@
-// 把一份 AI 修復的完整紀錄（.txt）轉成可以點開看的 HTML：每一步一張卡片，
-// 每一輪收起來時看得到 AI 呼叫的工具、這輪的耗時與快取命中率（命中快取的
-// 輸入 ÷ 全部輸入；某一輪掉下來，先查前面的對話有沒有被改寫），點開看送給 AI
-// 的話、AI 的思考、回覆、呼叫的工具與夜讀做的事。
+// 把一份 AI 修復的完整紀錄（.txt）轉成可以點開看的 HTML，或輸出濾掉大段原文與
+// 系統提示的精簡文字：
 //
 //   dart run tool/ai_repair_view.dart <紀錄.txt> <輸出.html>
+//   dart run tool/ai_repair_view.dart <紀錄.txt> --compact
+//
+// HTML 模式每一步一張卡片，每一輪收起來時看得到 AI 呼叫的工具、這輪的耗時與快取
+// 命中率（命中快取的輸入 ÷ 全部輸入；某一輪掉下來，先查前面的對話有沒有被改寫），
+// 點開看送給 AI 的話、AI 的思考、回覆、呼叫的工具與夜讀做的事。
 //
 // 紀錄是手機「分享完整紀錄」的檔，或 test/live/source_repair_batch_live_test.dart
 // 跑完印出的 ai-repair/ 資料夾裡的檔。
@@ -11,8 +14,17 @@ import 'dart:convert';
 import 'dart:io';
 
 void main(List<String> args) {
-  if (args.length != 2) {
-    stderr.writeln('用法：dart run tool/ai_repair_view.dart <紀錄.txt> <輸出.html>');
+  if (args.length == 2 && (args[0] == '--compact' || args[1] == '--compact')) {
+    final path = args[0] == '--compact' ? args[1] : args[0];
+    final lines = File(path).readAsLinesSync();
+    stdout.write(compact(lines));
+    return;
+  }
+  if (args.length != 2 || args.contains('--compact')) {
+    stderr.writeln(
+      '用法：dart run tool/ai_repair_view.dart <紀錄.txt> <輸出.html>\n'
+      '　　　dart run tool/ai_repair_view.dart <紀錄.txt> --compact',
+    );
     exitCode = 64;
     return;
   }
@@ -34,6 +46,7 @@ final RegExp _event = RegExp(
 );
 
 const int _rawLimit = 4000;
+const int _compactLineLimit = 200;
 
 /// 紀錄裡的數字有千分位逗號；沒有輸入時是空的。
 String _hitRate(String cached, String prompt) {
@@ -43,11 +56,11 @@ String _hitRate(String cached, String prompt) {
   return '${(hit * 100 / total).toStringAsFixed(0)}%';
 }
 
-String render(List<String> lines) {
-  final title = lines.isEmpty
-      ? ''
-      : lines.first.replaceFirst(RegExp(r'^#\s*'), '');
+_Record _parse(List<String> lines) {
+  final rawTitle = lines.isEmpty ? '' : lines.first;
+  final title = rawTitle.replaceFirst(RegExp(r'^#\s*'), '');
   final meta = lines.length > 1 ? lines[1] : '';
+  final preamble = <String>[];
   final sections = <_Section>[];
   for (final line in lines.skip(2)) {
     final section = _section.firstMatch(line);
@@ -55,7 +68,10 @@ String render(List<String> lines) {
       sections.add(_Section(section.group(1)!));
       continue;
     }
-    if (sections.isEmpty) continue;
+    if (sections.isEmpty) {
+      if (line.trim().isNotEmpty) preamble.add(line);
+      continue;
+    }
     final part = _part.firstMatch(line);
     if (part != null) {
       sections.last.parts.add(_Part(part.group(1)!));
@@ -65,13 +81,72 @@ String render(List<String> lines) {
       sections.last.lead.add(line);
     }
   }
-  final cards = sections.map(_card).join();
+  return _Record(
+    rawTitle: rawTitle,
+    title: title,
+    meta: meta,
+    preamble: preamble,
+    sections: sections,
+  );
+}
+
+String render(List<String> lines) {
+  final record = _parse(lines);
+  final cards = record.sections.map(_card).join();
   return '''<!doctype html><html><head><meta charset="utf-8"><title>AI 修復紀錄</title>
 <style>$_style</style></head><body>
-<div class="head"><h2>${_esc(title)}</h2><div class="dim">${_esc(meta)}</div></div>
+<div class="head"><h2>${_esc(record.title)}</h2><div class="dim">${_esc(record.meta)}</div></div>
 $cards
 </body></html>''';
 }
+
+/// 精簡文字輸出：省略系統提示、工具清單、網站原文與大段工具回傳，保留校驗結果、
+/// 請求狀態摘要、工具錯誤／退件、AI 思考與回覆、工具呼叫、最終結論與統計行。
+String compact(List<String> lines) {
+  final record = _parse(lines);
+  final out = <String>[
+    if (record.rawTitle.trim().isNotEmpty) record.rawTitle,
+    if (record.meta.trim().isNotEmpty) record.meta,
+    ...record.preamble,
+  ];
+  for (final section in record.sections) {
+    out.add('## ${section.title}');
+    for (final line in section.lead) {
+      if (line.trim().isNotEmpty) out.add(line);
+    }
+    for (final part in section.parts) {
+      out.add('### ${part.title}');
+      if (part.title.startsWith('送給 AI（system') || part.title == '工具') {
+        continue;
+      }
+      if (part.title.startsWith('送給 AI（tool')) {
+        for (final line in part.body) {
+          final trimmed = line.trim();
+          if (trimmed.startsWith('# ')) out.add(_clipCompact(line));
+        }
+        continue;
+      }
+      if (part.title.startsWith('請求與網站回的原文')) {
+        for (final line in part.body) {
+          if (line.startsWith('  → ') ||
+              line.startsWith('  ← ') ||
+              line.startsWith('試抓：')) {
+            out.add(_clipCompact(line));
+          }
+        }
+        continue;
+      }
+      for (final line in part.body) {
+        if (line.trim().isNotEmpty) out.add(line);
+      }
+    }
+  }
+  return out.isEmpty ? '' : '${out.join('\n')}\n';
+}
+
+String _clipCompact(String line) => line.length <= _compactLineLimit
+    ? line
+    : '${line.substring(0, _compactLineLimit)}…';
 
 String _card(_Section section) {
   final round = section.title.startsWith('第 ');
@@ -149,6 +224,22 @@ String _esc(String text) => const HtmlEscape(HtmlEscapeMode.element)
       RegExp(r'\.(jpe?g|png|gif|webp|svg|avif|bmp)', caseSensitive: false),
       (m) => '&#46;${m.group(1)}',
     );
+
+final class _Record {
+  _Record({
+    required this.rawTitle,
+    required this.title,
+    required this.meta,
+    required this.preamble,
+    required this.sections,
+  });
+
+  final String rawTitle;
+  final String title;
+  final String meta;
+  final List<String> preamble;
+  final List<_Section> sections;
+}
 
 final class _Section {
   _Section(this.title);

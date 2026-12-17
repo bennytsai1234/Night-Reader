@@ -10,6 +10,7 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
+    - test/_screens/**
 
 linter:
   rules:
