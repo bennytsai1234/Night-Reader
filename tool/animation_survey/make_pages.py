@@ -10,6 +10,7 @@
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -66,16 +67,32 @@ NOTES = {
 
 
 def manifest():
-    steps, seen = [], set()
+    steps = {}
     path = os.path.join(REC, 'survey-manifest.jsonl')
     with open(path, encoding='utf-8') as f:
         for line in f:
-            s = json.loads(line)
-            if s['key'] in seen:
-                continue
-            seen.add(s['key'])
-            steps.append(s)
-    return steps
+            step = json.loads(line)
+            first = steps.setdefault(step['key'], step)
+            if first['label'] != step['label']:
+                first['label'] += '／' + step['label']
+    return list(steps.values())
+
+
+def selected_areas(areas, selection):
+    """只啟動指定步驟所在區域，區域內仍依原順序操作。"""
+    wanted = set()
+    for key in selection.split(','):
+        key = key.strip()
+        if not key:
+            continue
+        prefix = re.split(r'[0-9]', key, maxsplit=1)[0]
+        area = 'launch2' if key == 'launch02' else 'mine2' if prefix == 'minez' else prefix
+        if area not in areas:
+            raise ValueError(f'指定區域沒有步驟 {key}')
+        wanted.add(area)
+    if not wanted:
+        raise ValueError('未指定有效步驟')
+    return [area for area in areas if area in wanted]
 
 
 def timed_out():
@@ -217,7 +234,10 @@ def check_coverage(logs, areas, selection):
         for mode in ('light', 'dark'):
             lines = (logs / f'{area}-{mode}.log').read_text(encoding='utf-8').splitlines()
             prefix = f'SURVEY {area}/'
-            keys.append({line[len(prefix):].split()[0] for line in lines if line.startswith(prefix)})
+            found = [line[len(prefix):].split()[0] for line in lines if line.startswith(prefix)]
+            if len(found) != len(set(found)) or seen.intersection(found):
+                raise ValueError(f'{area} {mode} 步驟重複')
+            keys.append(set(found))
         if keys[0] != keys[1] or (not keys[0] and not expected):
             raise ValueError(f'{area} 淺深色取樣不完整：{sorted(keys[0] ^ keys[1])}')
         seen.update(keys[0])
@@ -226,7 +246,9 @@ def check_coverage(logs, areas, selection):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:2] == ['--coverage']:
+    if sys.argv[1:2] == ['--areas']:
+        print(' '.join(selected_areas(sys.argv[2:], os.environ['SURVEY_ONLY'])), end='')
+    elif sys.argv[1:2] == ['--coverage']:
         check_coverage(Path(ROOT) / 'logs', sys.argv[2:], os.environ.get('SURVEY_ONLY', ''))
     elif sys.argv[1:] == ['--overview']:
         overview()

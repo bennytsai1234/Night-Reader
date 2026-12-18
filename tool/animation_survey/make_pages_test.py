@@ -97,10 +97,11 @@ def check_batch(tmp_path):
     env = dict(PATH=f"{tmp_path}:{os.environ['PATH']}", NR_SURVEY_ROOT=str(tmp_path))
     outputs = []
     for selected, success in [('tabs01', True), ('tabs01,tabs99', False)]:
-        result = subprocess.run(['bash', str(runner / 'run_all.sh'), '--metrics', 'tabs'],
+        result = subprocess.run(['bash', str(runner / 'run_all.sh'), '--metrics'],
                                 env=dict(env, SURVEY_ONLY=selected), capture_output=True,
                                 text=True, timeout=10)
         assert (result.returncode == 0) == success, result
+        assert result.stdout.count(" 開始 ") == 2
         if not success:
             assert 'tabs99' in result.stderr
         outputs.append(Path((tmp_path / '.local/last-survey').read_text().strip()))
@@ -160,3 +161,29 @@ def test_bad_metric_cannot_hide_a_flash(tmp_path, monkeypatch, key, invalid):
     meta.write_text(json.dumps(data))
     with pytest.raises(ValueError, match='像素數值錯誤'):
         pages.jumps.analyze(path)
+
+
+def test_filter_preserves_order_and_separates_shared_prefixes():
+    areas = ['launch', 'launch2', 'download', 'mine', 'mine2']
+    assert pages.selected_areas(areas, 'minez01, launch02,download07b') == [
+        'launch2', 'download', 'mine2']
+    assert pages.selected_areas(areas, 'mine07,mine08,launch01') == ['launch', 'mine']
+    for invalid in ['minez01', ', ', 'x01']:
+        with pytest.raises(ValueError):
+            pages.selected_areas(['mine'], invalid)
+
+
+def test_coverage_rejects_duplicate_steps(tmp_path):
+    for mode in ('light', 'dark'):
+        (tmp_path / f'tabs-{mode}.log').write_text('SURVEY tabs/tabs01 sample\n' * 2)
+    with pytest.raises(ValueError, match='重複'):
+        pages.check_coverage(tmp_path, ['tabs'], '')
+
+
+def test_manifest_keeps_distinct_style_names(tmp_path, monkeypatch):
+    monkeypatch.setattr(pages, 'REC', str(tmp_path))
+    rows = [dict(key='mine07', mode='light', label='淺色風格：選素色'),
+            dict(key='mine07', mode='dark', label='深色風格：選紙墨')]
+    (tmp_path / 'survey-manifest.jsonl').write_text(
+        ''.join(json.dumps(row) + '\n' for row in rows))
+    assert pages.manifest()[0]['label'] == '淺色風格：選素色／深色風格：選紙墨'
