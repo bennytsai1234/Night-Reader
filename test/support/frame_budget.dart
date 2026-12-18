@@ -7,9 +7,8 @@
 // 比對改動前後用 `bash tool/frame_budget_compare.sh <改前的提交> <測試檔>`：它把
 // 改前開在暫時的 worktree、兩邊各跑一次，並讓同一台電腦上的量測排隊。
 //
-// 量到的是電腦上 debug 模式的時間，判斷看動畫在動的每一幀有沒有超過
-// [frameLimit]（ADR 0036、0037）：最大一幀降了但還超過，一樣是掉幀。畫面
-// 有沒有在變，是每一幀量完讀一次畫面的圖層（[_ScreenPrint]）和前一幀比，
+// 桌機 debug 的 [frameLimit] 只用來找工作量尖峰，無法判定裝置掉幀（ADR 0036、0037）。
+// 每幀量完讀圖層（[_ScreenPrint]）和前一幀比，
 // 不拍畫面：拍畫面要對整棵圖層重新組一次、多畫一張整個畫面，之後每一幀
 // 都多花 0.3–0.5ms（2026-10-29 開書量測）。
 // FRAME_ATTRIBUTE=1 時另外列出尖峰幀裡自己耗時最多（扣掉包在
@@ -146,13 +145,8 @@ class FrameCost {
   /// 這一幀裡的同步讀寫檔（`animation_io_guard.dart`）；落在動畫中的，摘要會列出。
   final List<SyncIoCall> syncIo;
 
-  /// 畫面在變（ADR 0037 掉幀的定義）：這一幀畫出來的畫面和前一幀或下一幀
-  /// 不同（[_ScreenPrint]）。這種幀超過上限，畫面上看得到頓一下；
-  /// 下一幀才開始動的那一幀也算，因為它晚了，動畫起步那一下會跳（所以預留
-  /// 停頓做完工作要再隔 0.1 秒才開始動）。前後都沒變的是靜止的一幀，再重
-  /// 也只是畫面晚一點變，有沒有計時器在跑都一樣。預留停頓裡畫面本來就
-  /// 停著（[recordFrames] 的 `visuallyStill`），底下重建再多也看不到，不
-  /// 算。
+  /// 與前一幀或下一幀的圖層不同就列為動畫候選，涵蓋開始移動前的那一幀。
+  /// 相同內容重畫也可能入列。[recordFrames] 的 `visuallyStill` 排除已知靜止段。
   final bool moving;
 
   /// [frameGc] 開著時，這一幀裡回收新生區（新建的物件放的地方，回收時把
@@ -256,7 +250,7 @@ class FrameWork {
             '${peaks.entries.map((e) => '${_workItemNames[e.key]} ${e.value.$1}（第 ${e.value.$2} 幀）').join('、')}';
 }
 
-/// 電腦上動畫中一幀的上限 8ms：量到多少就和它比，不換算成手機（ADR 0036）。
+/// 桌機動畫工作量的觀察門檻 8ms：量到多少就和它比，不換算成手機（ADR 0036）。
 const Duration frameLimit = Duration(microseconds: 8000);
 
 /// 環境變數 `FRAME_ATTRIBUTE=1` 時列出尖峰幀裡耗時最多的區塊，以及重建從
@@ -400,7 +394,7 @@ Map<String, Object> frameMeta(List<FrameCost> costs) {
       for (final cost in costs)
         cost.index == 0 ? cost.total / 1000 : ms(cost.total),
     ],
-    // 畫面在變的幀（ADR 0037，照圖層判斷），頁面只在這些幀標出掉幀。
+    // 畫面在變的幀（ADR 0037，照圖層判斷），頁面只在這些幀標出超時。
     'moving': [for (final cost in costs) cost.moving],
     // 每格重建了幾個元件；舊的錄影沒有這個欄位，頁面不畫那一排。
     'rebuilt': [for (final cost in costs) cost.rebuilt],
