@@ -8,7 +8,7 @@ from unittest.mock import patch
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bombard import check_illustration, change_events, common_shift, displacement, image_delta, reopen, reopen_issues, row_shifts, failures
+from bombard import change, check_illustration, change_events, common_shift, displacement, image_delta, reopen, reopen_issues, row_shifts, failures
 
 
 class BombardTest(unittest.TestCase):
@@ -117,6 +117,28 @@ class BombardTest(unittest.TestCase):
         self.assertEqual(change_events('style', [first, last], 2.625),
                          [[3, '切色偏離慣性'], [3, '慣性截斷']])
         self.assertEqual(change_events('style', [first, dict(last, position=150, done=True)], 2.625), [])
+
+    def test_style_detects_transient_changes(self):
+        before = dict(phase='before', scale=3, tick=0, scrolling=True, done=False,
+                      generation=0, target=100, position=100, color=0xff000000)
+        first = dict(before, tick=1, phase='first', color=0xff3e3422)
+        last = dict(first, tick=3, phase='still', scrolling=False, done=True)
+        for field, value, fault in [('color', before['color'], '切色後字色改變'),
+                                    ('generation', 1, '切色觸發重排')]:
+            with self.subTest(field=field):
+                middle = dict(first, tick=2, phase='during', **{field: value})
+                self.assertIn([2, fault], change_events('style', [before, first, middle, last], 3))
+
+    def test_change_requires_continuous_samples(self):
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / 'jump').mkdir()
+            for ticks in ([1, 2, 4, 4, 4], [1, 2, 2, 2, 2], [1, 2, 3, 4, 4]):
+                rows = [dict(tick=t, phase=p, scale=3) for t, p in zip(
+                    ticks, ('before', 'first', 'during', 'end', 'still'))]
+                (folder / 'jump/change.json').write_text(json.dumps(rows))
+                with self.assertRaisesRegex(ValueError, '取樣'):
+                    change(folder, 'jump')
 
     def test_alpha_change_is_distinct_from_a_missing_stroke(self):
         with TemporaryDirectory() as temp:
