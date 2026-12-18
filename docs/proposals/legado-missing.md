@@ -1,6 +1,6 @@
 # 對照 Legado：夜讀完全沒有的功能
 
-Legado 有、夜讀整個沒有的功能，使用者 2026-12-02 挑過：勾了的排進 `PLAN.md`，沒勾的還沒定。夜讀已有、只差選項的在 `legado-reading.md`、`legado-sources.md`、`settings-inventory.md`；這份只列使用者叫得出名字、自己一件事的功能。勾了的才照 `docs/agents/new-feature.md` 談定開工。
+Legado 有、夜讀整個沒有的功能，使用者 2026-12-02 挑過：勾了的排進 `PLAN.md`，沒勾的還沒定。既有功能的取捨見 [Legado 選項](legado-options.md) 與 `settings-inventory.md`；這份只列使用者叫得出名字、自己一件事的功能。勾了的才照 `docs/agents/new-feature.md` 談定開工。
 
 - 讀的版本：夜讀 `ab18b02f`（`beta`），Legado `2fe3ef80`（使用者的 fork）。
 - 出處：`L:` 是 Legado 的 `app/src/main/java/io/legado/app/` 底下，`N:` 是夜讀的 repo 根目錄。

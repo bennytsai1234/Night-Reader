@@ -70,7 +70,7 @@
 
 | ADR | 一句話 |
 |---|---|
-| [0032](0032-epub-read-as-text-converted-on-import.md) | EPUB 匯入時轉成純文字，之後照 TXT 讀；目錄太粗時照 TXT 的章名規則再切（插圖已由 0050 改成留下） |
+| [0032](0032-epub-read-as-text-converted-on-import.md) | EPUB 匯入時轉成文字，保留插圖和原始章節位置 |
 | [0050](0050-text-illustrations.md) | 網路書與 EPUB 的插圖存的時候一律留下，「顯示插圖」開了才夾在文字中間顯示，預設關；圖不算字 |
 | [0028](0028-source-work-in-a-source-isolate.md) | 書源工作在常駐的書源 isolate 執行；Cookie 與限流留在主 isolate（條數已由 0034 改成四條） |
 | [0034](0034-rule-js-waits-synchronously.md) | 規則 JS 等網路時整條書源 isolate 停住、拿到的就是結果，和 Legado 一樣；書源 isolate 開四條，網路 isolate 替它們做要等的事 |
@@ -107,7 +107,7 @@
 | [0082](0082-ai-creates-a-source-from-a-website.md) | AI 建立書源：貼網址（可填樣本書名），AI 用修書源同一套工具從空白寫出書源，整個通過校驗才加入；付費、要登入一看到就放棄；同網站已有書源先問；沒有 AI 服務不做剪貼簿；結果頁可分享 |
 | [0083](0083-cover-on-leave-and-unlock-to-open.md) | 離開時一列四選一（不蓋／蓋住畫面／蓋住並解鎖才能打開／蓋住，離開 5 分鐘後要解鎖；離開時用頁色蓋住、Android 另保護最近使用的 App 預覽，用手機的指紋、臉或密碼）；夜讀自己打開的系統畫面與關螢幕不算離開；開 App 先解鎖再進場；不同步、不進備份；不做禁止截圖 |
 | [0086](0086-add-to-bookshelf-links-are-untrusted.md) | 加入書架的連結是外來的：網址裡有規則 JS 或反斜線的不抓；網址選項只拿 `origin` 挑書源，其餘不送、存的網址不帶選項；註明的書源要和網址同主機或符合它的詳情頁網址規則，不然不抓 |
-| [0087](0087-deliberate-differences-from-legado.md) | 幾處刻意和 Legado 不同：每個書源等 20 秒；插圖先取懶載入網址；換源面板抓到目錄才列、照速度排、每次重搜；閱讀時目錄缺頁先給抓到的；回應時間只信搜尋；書源程式有時間與記憶體上限；網路回應有大小上限；本地 EPUB 照常套替換規則 |
+| [0087](0087-deliberate-differences-from-legado.md) | 幾處刻意和 Legado 不同：書源預設等 20 秒；插圖保留網址選項，再優先取懶載入網址；換源面板抓到目錄才列、照速度排、每次重搜；閱讀時目錄缺頁先給抓到的；回應時間只信搜尋；書源程式有時間與記憶體上限；網路回應有大小上限；本地 EPUB 照常套替換規則 |
 | [0088](0088-source-files-stay-in-their-own-folder.md) | 書源程式的檔案函式只碰得到暫存資料夾裡的 `source_files`（Legado 放行到上一層，夜讀那裡是設定與資料庫）；`downloadFile` 的 type 不准帶路徑；書源叫出的網頁只開 http、https，Android 關掉讀手機檔案 |
 | [0089](0089-sources-keep-to-their-own-data-and-off-the-home-network.md) | 規則 JS 的 `cache.*` 碰不到書源的登入資料、書源變數與 jsLib（書源自己存的 `v_token` 照 Legado），`java.put` 各書源分開，備份格式不變、不加密；書源網址在本機或區域網路的才連得到區域網路，其他書源每個出口在連線那一層查過位址才連，被擋的寫原因、不重試 |
 | [0091](0091-ai-suggests-replace-rules-from-a-selection.md) | 小說選字後用自己的 AI 服務找替換規則，從已存章節找相似例子並試套，預覽刪除內容並勾選後才存；網路小說限書源，本地小說限書名 |
