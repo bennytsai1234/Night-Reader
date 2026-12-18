@@ -432,6 +432,14 @@ Future<Uint8List> _encodeCover(int seed) async {
   return pictureBytes(recorder, 120, 168);
 }
 
+/// 暖身離開閱讀器會儲存進度。開書架前還原，讓目錄捲動從同一章開始。
+Future<void> pumpAppAtSeedChapter(WidgetTester tester) async {
+  await tester.runAsync(
+    () => getIt<BookDao>().updateProgress(kBookUrl, 2, kChapterTitles[2], 0),
+  );
+  await pumpApp(tester);
+}
+
 /// 整個 App（同 `main.dart` 的 runApp），等開 App 的進場播完：骨架長出
 /// 0.6 秒、至少停 0.8 秒、收住呼吸（最多 1.6 秒）、靜止時準備書架與拍圖、
 /// 換場 0.6 秒，換場播完前畫面不接點擊（ADR 0031）。收住、拍圖都要等某一格
