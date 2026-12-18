@@ -35,6 +35,28 @@ def row_shifts(before, after):
     return dict(sorted(shifts.items()))
 
 
+def reopen_issues(case, before, saved, scale):
+    # 舊記錄沒有行界，仍可重算位移，但不能證明取樣正確。
+    if not {'anchorY', 'firstLine', 'paragraph'} <= before.keys():
+        return ['缺少重開取樣行資訊']
+    y = before['anchorY']
+    block = next((b for b in before['blocks'] if b[2] <= y < b[3]), None)
+    if not block or block[:2] != [3, 1]:
+        return ['取樣未落在章 3 的第 1 段']
+    offset = (y - block[2]) / scale
+    top, bottom = before['firstLine']
+    start, end = before['paragraph']
+    locations = (before['location'], saved)
+    if case == 'indent':
+        if not top <= offset < bottom or any(
+                loc['chapterIndex'] != 3 or loc['charOffset'] != start for loc in locations):
+            return ['段首取樣未落在縮排行']
+    elif offset < bottom or any(
+            loc['chapterIndex'] != 3 or not start < loc['charOffset'] < end for loc in locations):
+        return ['段中取樣未落在同段第一行以下']
+    return []
+
+
 def reopen(folder):
     data = json.loads((folder / 'reopen.json').read_text(encoding='utf-8'))
     scale, records = data['scale'], data['samples']
@@ -58,7 +80,9 @@ def reopen(folder):
                                  ink=defect and defect['observed'],
                                  rows_down=row_shifts(expected, image),
                                  location=current['location'])
-        result[case] = dict(anchor=records[f'{case}-saved'], tops=before['tops'],
+        saved = records[f'{case}-saved']
+        result[case] = dict(anchor=saved, tops=before['tops'],
+                            issues=reopen_issues(case, before, saved, scale),
                             baseline=before['location'], samples=items)
     return result
 
