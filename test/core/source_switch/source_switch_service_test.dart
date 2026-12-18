@@ -133,6 +133,7 @@ class _SitesBookSourceService extends BookSourceService {
   _SitesBookSourceService(
     this.tocs, {
     this.unreadable = const {},
+    this.incomplete = const {},
     this.searchErrors = const {},
     this.listed = ('測試書', '作者'),
     this.content = '這是一段足夠長的章節正文內容，用來通過可讀性檢查。',
@@ -140,6 +141,7 @@ class _SitesBookSourceService extends BookSourceService {
 
   final Map<String, List<String>> tocs;
   final Set<String> unreadable;
+  final Set<String> incomplete;
   final Map<String, Object> searchErrors;
   final (String, String) listed;
   final String content;
@@ -185,15 +187,20 @@ class _SitesBookSourceService extends BookSourceService {
     int? pageConcurrency,
     CancelToken? cancelToken,
     bool requireComplete = false,
-  }) async => [
-    for (final (i, title) in tocs[source.bookSourceUrl]!.indexed)
-      BookChapter(
-        url: '${book.bookUrl}/c$i',
-        title: title,
-        bookUrl: book.bookUrl,
-        index: i,
-      ),
-  ];
+  }) async {
+    if (requireComplete && incomplete.contains(source.bookSourceUrl)) {
+      throw SourceException('目錄分頁失敗', sourceUrl: source.bookSourceUrl);
+    }
+    return [
+      for (final (i, title) in tocs[source.bookSourceUrl]!.indexed)
+        BookChapter(
+          url: '${book.bookUrl}/c$i',
+          title: title,
+          bookUrl: book.bookUrl,
+          index: i,
+        ),
+    ];
+  }
 
   @override
   Future<String> getContent(
@@ -314,6 +321,23 @@ void main() {
         _source(url, url)
           ..customOrder = order
           ..bookSourceGroup = group;
+
+    test('缺頁的書源即使對得上章名、章數更多，也只能換到完整目錄', () async {
+      final sites = _SitesBookSourceService(
+        {'a': _titles(12), 'b': _titles(8)},
+        incomplete: {'a'},
+      );
+      final prepared = await switcher(sites, [
+        ordered('a', 0),
+        ordered('b', 1),
+      ]).prepareAutomaticSwitch(_currentBook(), chapterTitle: '第6章');
+      expect(prepared?.source.bookSourceUrl, 'b');
+      expect(sites.contentFetched, ['b']);
+      final none = await switcher(sites, [
+        ordered('a', 0),
+      ]).prepareAutomaticSwitch(_currentBook(), chapterTitle: '第6章');
+      expect(none, isNull);
+    });
 
     test('讀到的那一章章名對不上的不換：手動換源會照位置換算，自動換源沒人看', () async {
       final sites = _SitesBookSourceService({
@@ -556,6 +580,22 @@ void main() {
 
     tearDown(() async {
       await db.close();
+    });
+
+    test('手動換源重抓目錄時有一頁失敗就不換', () async {
+      final sites = _SitesBookSourceService(
+        {'new-origin': _titles(10)},
+        incomplete: {'new-origin'},
+      );
+      final service = SourceSwitchService(
+        service: sites,
+        sourceDao: db.bookSourceDao,
+      );
+      await expectLater(
+        service.prepareSwitch(_currentBook(), _candidate('new-origin')),
+        _switchFails('目錄分頁失敗'),
+      );
+      expect(sites.contentFetched, isEmpty);
     });
 
     test('換源清單抓好的目錄交進來就不再抓一次', () async {

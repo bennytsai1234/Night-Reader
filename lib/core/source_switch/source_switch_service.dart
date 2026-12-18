@@ -61,7 +61,7 @@ Future<SourceToc> loadSourceToc(
   BookSourceService service,
   BookSource source,
   SearchBook candidate, {
-  bool requireComplete = false,
+  required bool requireComplete,
   CancelToken? cancelToken,
 }) async {
   final book = await service.getBookInfo(
@@ -407,6 +407,8 @@ class SourceSwitchService {
             _service,
             source,
             candidate,
+            // 自動換源或清單未保留目錄時，重抓的結果會取代原書目錄。
+            requireComplete: true,
             cancelToken: cancelToken,
           )
         // 清單留著的那份不改：抓正文時規則會改章節的欄位，換不成再點一次

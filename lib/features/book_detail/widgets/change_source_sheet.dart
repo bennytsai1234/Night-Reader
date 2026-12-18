@@ -486,8 +486,15 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
       if (source == null) {
         throw SourceException('找不到對應書源', sourceUrl: result.origin);
       }
+      // 單章借源只讀取選中的一章，不替換原書目錄。
       final loaded =
-          toc ?? await loadSourceToc(provider.service, source, result);
+          toc ??
+          await loadSourceToc(
+            provider.service,
+            source,
+            result,
+            requireComplete: false,
+          );
       final book = widget.originalBook;
       final lenderBook = loaded.book;
       // 聚合源的書是哪一類抓完詳情才知道；作者兩邊都寫了才比。
