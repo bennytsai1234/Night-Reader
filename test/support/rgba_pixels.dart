@@ -5,6 +5,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'picture_bytes.dart';
+
 /// 直接讀取測試要比對的範圍。沒指定範圍時保留整張圖的逐像素檢查。
 Future<Uint8List> readPixels(
   WidgetTester tester,
@@ -21,15 +23,7 @@ Future<Uint8List> readPixels(
       region ?? box.paintBounds,
       pixelRatio: pixelRatio,
     );
-    try {
-      final bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-      return bytes!.buffer.asUint8List(
-        bytes.offsetInBytes,
-        bytes.lengthInBytes,
-      );
-    } finally {
-      image.dispose();
-    }
+    return imageBytesAndDispose(image, format: ui.ImageByteFormat.rawRgba);
   }))!;
 }
 
