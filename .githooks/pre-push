@@ -16,12 +16,9 @@ dart() { env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX -u GIT_
 # 技能只裝在本機，CI 檢查不到，所以放在這裡，只改說明文件的推送也跑。
 sh tool/skill_refs.sh
 
-# ADR 常只改文件、直接推上 beta，CI 不跑只改文件的推送，所以也放在這裡。
-sh tool/adr_index.sh
-
 # Git 從標準輸入每行給一個要推的 ref：<local ref> <local sha> <remote ref> <remote sha>。
 # 刪除遠端分支時 local sha 全是 0，不必檢查。只改說明文件（任何 .md 與 docs/）
-# 的推送也不檢查：analyze 不讀這些檔，推上去後 CI 照樣會跑。算不出改了哪些檔時
+# 的推送略過 analyze 與 Dart 檔名檢查。算不出改了哪些檔時
 # （遠端那一端本機沒有、新分支找不到和 beta 的分岔點、比對失敗）照跑。
 # 全是 0 用「沒有非 0 的字元」判斷，SHA-256 的 64 個 0 也認得。
 # 已經在 beta 上的提交推進 beta 時就檢查過，CI 也跑過，也不再跑：發正式版時把 main
@@ -38,6 +35,7 @@ while read -r _ local_sha remote_ref remote_sha; do
   if git merge-base --is-ancestor "$local_sha" origin/beta 2>/dev/null; then
     continue
   fi
+  sh tool/adr_index.sh "$local_sha"
   case "$remote_sha" in
     *[!0]*)
       if git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then

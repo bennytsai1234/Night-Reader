@@ -4,7 +4,7 @@
 
 ## Git 與 worktree
 
-- **Git hook 要自己啟用**：clone 後 `git config core.hooksPath .githooks`。commit 前檢查暫存 Dart 檔的格式；push 前一律檢查技能參照（`tool/skill_refs.sh`）、ADR 索引（`tool/adr_index.sh`），推上 `beta` 時再跑主線狀態檢查（`tool/beta_state.sh`），這三項只改文件也照跑；動到程式的提交再跑 `flutter analyze` 與檔名檢查（`dart run tool/file_names.dart`），套件設定檔不存在或比 `pubspec.yaml`、`pubspec.lock` 舊時先裝好套件。
+- **Git hook 要自己啟用**：clone 後 `git config core.hooksPath .githooks`。commit 前檢查暫存 Dart 檔的格式；push 前一律檢查技能參照（`tool/skill_refs.sh`），新提交檢查 ADR 檔名、編號與索引（`tool/adr_index.sh`），推上 `beta` 時再跑主線狀態檢查（`tool/beta_state.sh`），這三項只改文件也照跑；動到程式的提交再跑 `flutter analyze` 與檔名檢查（`dart run tool/file_names.dart`），套件設定檔不存在或比 `pubspec.yaml`、`pubspec.lock` 舊時先裝好套件。
 - **工作區基準**：接續別人的分支時，先核對目前提交和交接進度，避免從錯誤的版本開工。
 - **T3 的自動拉取與 worktree 都認 `origin/HEAD`**，`git fetch` 不會更新它。資料夾還停在 `main` 的電腦開工前先 `git fetch`、`git switch beta`、`git remote set-head origin -a`；`core.hooksPath` 用相對的 `.githooks`（每個 worktree 跑自己那份 hook）。`main` 收到不在 `beta` 上的提交會讓 Android Release 直接失敗。
 
