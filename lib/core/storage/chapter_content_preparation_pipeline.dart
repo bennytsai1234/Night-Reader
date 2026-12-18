@@ -286,7 +286,7 @@ class ChapterContentPreparationPipeline {
       // 目錄給卷名的假網址（卷名＋序號，`ChapterListParser`）的分卷標題
       // 沒有正文，不向書源抓，那一章只有卷名；同 Legado
       // `WebBook.getContentAwait`（正文是目錄的更新時間欄，通常是空的）。
-      if (chapter.isVolume && chapter.url.startsWith(chapter.title)) {
+      if (isTitleOnlyVolume(chapter)) {
         return ChapterContentPreparationResult.ready(chapter.tag ?? '');
       }
 

@@ -261,6 +261,61 @@ void main() {
         updatedAt: 1,
       );
 
+  test('only readable remote volumes export cached text and count', () async {
+    final book = Book(
+      bookUrl: url,
+      origin: origin,
+      name: '網路分卷',
+      author: '作者',
+      isInBookshelf: true,
+    );
+    final chapters = [
+      BookChapter(
+        url: '$url/0',
+        title: '第一卷',
+        bookUrl: url,
+        index: 0,
+        isVolume: true,
+      ),
+      BookChapter(
+        url: '$url/1',
+        title: '未購買',
+        bookUrl: url,
+        index: 1,
+        isVolume: true,
+        isVip: true,
+      ),
+      BookChapter(
+        url: '第二卷2',
+        title: '第二卷',
+        bookUrl: url,
+        index: 2,
+        isVolume: true,
+      ),
+      BookChapter(url: '$url/3', title: '第一章', bookUrl: url, index: 3),
+    ];
+    await ChapterDao(db).insertChapters(chapters);
+    await cache(chapters[0], '卷首語');
+    await cache(chapters[1], '付費內容');
+    await cache(chapters[2], '假卷名不應帶出正文');
+    await cache(chapters[3], '正文');
+
+    final result = await ExportBookService().exportToTxt(
+      book,
+      present: present,
+    );
+    final file = await AppStoragePaths.shareExportFile('網路分卷.txt');
+    expect(
+      await file.readAsString(),
+      '網路分卷\n作者：作者\n---\n'
+      '\n第一卷\n\n卷首語\n'
+      '\n第二卷\n\n'
+      '\n第一章\n\n正文\n',
+    );
+    expect(result.exportedChapters, 2);
+    expect(result.missingChapters, 0);
+  });
+
   // 補抓不到的章略過，抓得到或已快取的照樣匯出，回報缺幾章。
   test(
     'chapters that fail to fetch are skipped and counted as missing',
