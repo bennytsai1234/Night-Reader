@@ -132,17 +132,17 @@ void main() {
         );
 
         // 開關：停用、再啟用最上面那一筆。
-        Future<void> toggleFirst() async {
+        Future<void> toggleFirst(String label) async {
           final sw = find.descendant(
             of: _page,
             matching: find.byType(GroupedSwitch),
           );
           await _show(tester, sw.first);
-          await tester.tap(sw.first);
+          await step(label, () => tester.tap(sw.first));
         }
 
-        await step('書源：停用第一筆', toggleFirst);
-        await step('書源：重新啟用第一筆', toggleFirst);
+        await toggleFirst('書源：停用第一筆');
+        await toggleFirst('書源：重新啟用第一筆');
 
         // 更多選單：按域名分組開與關。
         await step('更多操作：開選單', () => _openMore(tester));
