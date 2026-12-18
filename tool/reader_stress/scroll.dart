@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data' show Uint32List;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -18,6 +19,7 @@ import 'package:night_reader/features/reader/text_view/view/cached_block_widget.
 import 'package:night_reader/features/reader/session/reader_location.dart';
 
 import '../../test/support/reader_interaction.dart';
+import 'glyphs.dart';
 import 'sampling.dart';
 
 void main() {
@@ -651,35 +653,36 @@ void main() {
         final reserved = (speeds.last * 32).ceil() + 2;
         final lastRow = crop.height.toInt() - reserved;
         expect(lastRow, greaterThan(4));
-        Future<Uint8List> capture() async {
+        Future<Uint32List> capture() async {
           final layer = root.debugLayer! as OffsetLayer;
           final image = layer.toImageSync(crop);
-          final bytes = await t.runAsync(() => image.toByteData());
-          image.dispose();
-          return bytes!.buffer.asUint8List();
+          try {
+            final bytes = (await t.runAsync(() => image.toByteData()))!;
+            return Uint32List.sublistView(bytes);
+          } finally {
+            image.dispose();
+          }
         }
 
         expect(t.view.devicePixelRatio, ratio);
-        final stats = File(
-          dark ? '$output/glyphs-dark.tsv' : '$output/glyphs.tsv',
-        ).openSync(mode: FileMode.write);
-        addTearDown(stats.closeSync);
+        final w = crop.width.toInt();
+        const firstRow = 4;
         for (final speed in speeds) {
           for (final snap in [false, true]) {
             p.jumpTo(start / ratio);
             await t.pump();
             await t.pump();
             final reference = await capture();
-            final w = crop.width.toInt(), h = crop.height.toInt();
+            // 取樣區本身必須有筆畫，不能靠移出比較範圍的字通過。
+            final rgba = Uint8List.view(
+              reference.buffer,
+              reference.offsetInBytes,
+            );
             var ink = 0;
-            for (var i = 0; i < reference.length; i += 4) {
-              if (dark ? reference[i] > 75 : reference[i] < 180) ink++;
+            for (int i = firstRow * w * 4; i < lastRow * w * 4; i += 4) {
+              if (dark ? rgba[i] > 75 : rgba[i] < 180) ink++;
             }
-            expect(ink, greaterThan(w * h * .009));
-            var maxDiff = 0, changed = 0, steps = 0, fluctuate = 0;
-            double worst = 0;
-            int last = 0;
-            final shifts = <int>[];
+            expect(ink, greaterThan(w * (lastRow - firstRow) * .009));
             for (int k = 1; k <= 32; k++) {
               final ideal = speed * k;
               final distance = snap ? ideal.roundToDouble() : ideal;
@@ -690,47 +693,18 @@ void main() {
                 closeTo(start + distance, .001),
                 reason: '筆畫取樣未到指定位置',
               );
-              final buf = await capture();
-              int best = -1, delta = 1 << 30, unequal = 0;
-              for (
-                int shift = distance.floor() - 1;
-                shift <= distance.ceil() + 1;
-                shift++
-              ) {
-                int diff = 0, count = 0;
-                for (int y = 4; y < lastRow; y++) {
-                  for (int x = 0; x < w; x += 2) {
-                    final i = (w * y + x) * 4;
-                    final d = (reference[i + shift * w * 4] - buf[i]).abs();
-                    if (d != 0) {
-                      count++;
-                      diff += d;
-                    }
-                  }
-                }
-                if (diff < delta) {
-                  delta = diff;
-                  best = shift;
-                  unequal = count;
-                }
-              }
-              if (unequal != 0) changed++;
-              if (unequal > maxDiff) maxDiff = unequal;
-              if (best == last) steps++;
-              if (best < last) fluctuate++;
-              shifts.add(best - last);
-              last = best;
-              worst = math.max(worst, (ideal - best).abs());
-              stats.writeStringSync(
-                '$speed\t$snap\t$k\t$ideal\t$best\t$unequal\t$delta\n',
+              checkGlyphs(
+                reference,
+                await capture(),
+                width: w,
+                firstRow: firstRow,
+                endRow: lastRow,
+                distance: ideal,
               );
             }
             debugPrintSynchronously(
-              'PIXELS px/frame=$speed snapped=$snap changed=$changed/32 maxMismatch=$maxDiff checked=${(lastRow - 4) * ((w + 1) ~/ 2)} still=$steps reverse=$fluctuate worst=$worst ink=$ink moves=$shifts',
+              'PIXELS px/frame=$speed snapped=$snap frames=32 checked=${(lastRow - firstRow) * w} ink=$ink',
             );
-            expect(changed, 0, reason: '扣除位移後，字行和筆畫應與原圖相同');
-            expect(fluctuate, 0);
-            expect(worst, lessThanOrEqualTo(0.501));
           }
         }
       }, timeout: const Timeout(Duration(minutes: 5)));
