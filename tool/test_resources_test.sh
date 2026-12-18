@@ -115,6 +115,8 @@ echo 'ok   錄影路徑透過連結指向記憶體時也會拒絕'
 # 在隔離的副本走非 Linux 的工作區鎖，不碰實際工作區。
 mkdir -p "$work/local"/{tool,.dart_tool/flutter_test.lock}
 cp tool/{flutter_test,test_resources}.sh "$work/local/tool/"
+mkdir -p "$work/local/tool/animation_survey"
+cp tool/animation_survey/run_all.sh "$work/local/tool/animation_survey/"
 cd "$work/local"
 export TMPDIR="$work"
 lock=.dart_tool/flutter_test.lock
@@ -148,3 +150,20 @@ echo 99999999 > "$lock/pid"
 wait "$waiter"
 [[ ! -e $lock ]]
 echo 'ok   剛建好目錄才寫入的持有人仍受保護，失效 pid 可接手'
+
+# 快測尚未放行時，動畫巡檢不能進入 Flutter。結束後不得留下鎖。
+echo 'import sys; sys.exit(0)' > tool/animation_survey/make_pages.py
+mkdir "$lock"
+echo "$$" > "$lock/pid"
+NR_SURVEY_ROOT="$work" timeout 10s bash -c 'OSTYPE=msys; source "$0" --metrics tabs' \
+  tool/animation_survey/run_all.sh >"$work/survey.log" 2>&1 &
+waiter=$!
+wait_for '等它跑完' "$work/survey.log"
+[[ $(cat "$lock/pid") == "$$" ]]
+grep -q 'test/local' started
+rm "$lock/pid"
+rmdir "$lock"
+wait "$waiter"
+grep -q 'tabs_survey_test.dart' started
+[[ ! -e $lock ]]
+echo 'ok   非 Linux 巡檢與快測共用工作區鎖，完成後釋放'

@@ -15,15 +15,11 @@
 # 只在同一工作區排隊，等待不計入測試時限。
 set -o pipefail
 source "$(dirname "$0")/test_resources.sh" || exit 1
+nr_test_slot || exit 1
 if [[ $OSTYPE == linux* ]]; then
-  nr_test_slot || exit 1
   nr_args=()
   nr_test_args "$@" || exit $?
   set -- "${nr_args[@]}"
-else
-  lock="$(cd "$(dirname "$0")/.." && pwd)/.dart_tool/flutter_test.lock"
-  nr_directory_slot "$lock" || exit 1
-  trap 'nr_release_directory_slot "$lock"' EXIT
 fi
 wall="${FLUTTER_TEST_WALL:-20m}"
 runner=(flutter test -r expanded "$@")
