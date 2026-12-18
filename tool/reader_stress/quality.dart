@@ -64,11 +64,14 @@ String _longChapter(int chapter) => [
     ].join(),
 ].join('\n');
 
-// 從第 3 章開頭起捲。急捲落後時，回程仍有前幾章可捲，不會提早撞到書首。
+// 起捲的章。run.sh 的 ideal-* 從第 3 章起（16 章的書），急捲落後時回程仍有
+// 前幾章可捲，不會提早撞到書首；quality-* 照舊從 12 章的書開頭起捲。
+const _start = int.fromEnvironment('QUALITY_START');
+
 ReaderRuntime _book({
-  ReaderLocation at = const ReaderLocation(chapterIndex: 3, charOffset: 0),
+  ReaderLocation at = const ReaderLocation(chapterIndex: _start, charOffset: 0),
 }) => makeReaderRuntime(
-  chapterCount: 16,
+  chapterCount: _start == 0 ? 12 : 16,
   paragraphs: 80,
   initialLocation: at,
   contentLoader: _longParagraphs
@@ -81,11 +84,12 @@ void main() {
   const scale = 2.625;
   const dark = bool.fromEnvironment('DARK');
   const ideal = bool.fromEnvironment('IDEAL');
-  // 超出預排範圍的急捲：每幀位移與幀數。預排是前後各一個畫面高（600），
-  // 1500 是 2.5 個畫面，每幀都露出上一幀還沒排的文字。
+  // 超出預排範圍的急捲：每幀位移與幀數，預設不加。run.sh 的 ideal-* 用每幀
+  // 1500、24 幀：預排是前後各一個畫面高（600），1500 是 2.5 個畫面，每幀都露出
+  // 上一幀還沒排的文字。
   const fastStep =
       int.fromEnvironment('QUALITY_STEP', defaultValue: 1500) * 1.0;
-  const fastCount = int.fromEnvironment('QUALITY_FAST', defaultValue: 24);
+  const fastCount = int.fromEnvironment('QUALITY_FAST');
   final directory = Directory(const String.fromEnvironment('STRESS_OUTPUT'));
   final reader = ReaderInteractionHarness(scale: scale, dark: dark);
   testWidgets('正文跨章長捲、原路反向、停穩逐幀取樣', (tester) async {

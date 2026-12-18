@@ -53,8 +53,14 @@ for group in "$@"; do
       # 排版時間用固定成本，同一版本每次重播相同；預設每字 2 微秒，同排版成本估算的初值。
       flags+=("--dart-define=READER_FIXED_LAYOUT_COST=${READER_FIXED_LAYOUT_COST:-2}")
       if [[ $group == *-dark ]]; then flags+=(--dart-define=DARK=true); fi
-      if [[ -n ${QUALITY_STEP:-} ]]; then flags+=("--dart-define=QUALITY_STEP=$QUALITY_STEP"); fi
-      if [[ -n ${QUALITY_FAST:-} ]]; then flags+=("--dart-define=QUALITY_FAST=$QUALITY_FAST"); fi
+      step=${QUALITY_STEP:-}
+      fast=${QUALITY_FAST:-}
+      # 驗收加超出預排範圍的急捲：每幀 1500 邏輯像素（2.5 個畫面）、24 幀，從第 3 章起捲。
+      if [[ $group == ideal-* ]]; then
+        step=${step:-1500}; fast=${fast:-24}; flags+=(--dart-define=QUALITY_START=3)
+      fi
+      if [[ -n $step ]]; then flags+=("--dart-define=QUALITY_STEP=$step"); fi
+      if [[ -n $fast ]]; then flags+=("--dart-define=QUALITY_FAST=$fast"); fi
       ;;
   esac
   echo "執行 $group"

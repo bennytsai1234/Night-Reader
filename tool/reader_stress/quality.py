@@ -264,7 +264,9 @@ def against_ideal(folder, ideal):
         if last is not None:
             requested, moved = target - last[0], position - last[1]
             # 前面落後的距離會讓回程提早到書首，到頂後捲不動不算這一步的錯。
-            at_start = 'extent' in record and position <= record['extent'][0] + 0.001
+            # 只有全書第一段在畫面上才是書首；停在上一章還沒接上的上緣仍算停住。
+            at_start = ('extent' in record and position <= record['extent'][0] + 0.001
+                        and any(b[0] == 0 and b[1] == 0 for b in record['blocks']))
             if abs(moved - requested) > 0.001:
                 if at_start and moved > requested:
                     edge.append(index)

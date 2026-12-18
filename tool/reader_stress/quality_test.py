@@ -240,6 +240,16 @@ class QualityTest(unittest.TestCase):
         self.assertEqual(result['failed'], [6])
         self.assertEqual(result['at_book_start'], [18, 19, 20, 21])
 
+    def test_waiting_for_previous_chapter_is_a_stuck_step(self):
+        # 停在已載入內容的上緣，但畫面上不是全書第一段：上一章還沒接上，算停住。
+        for row in self.rows:
+            row['extent'] = [96, 216]
+        for i in range(14, 24):
+            self.move_at(i, 96)
+        result = against_ideal(self.folder, self.ideal())
+        self.assertEqual(result['failed'], list(range(14, 22)))
+        self.assertEqual(result['at_book_start'], [])
+
     def test_ideal_must_be_unique_per_position(self):
         ideal = self.ideal()
         self.page(215).save(ideal / '11.png')
