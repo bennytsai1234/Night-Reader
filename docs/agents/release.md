@@ -24,4 +24,4 @@
 
 `v*` tag 只由 CI 建，本機不建也不推。`channel=test` 的手動執行與 `internal-test/**` 分支只建測試 APK，不打 tag、不發布。
 
-IPA 要先過 iPhone 模擬器上的檢查（ADR 0003）。沒過時那一版只有 APK：看發版紀錄裡 `iOS simulator smoke test` 那一項，它印出卡在哪一步與當時畫面上的字，失敗時另存一張模擬器截圖（artifact `ios-smoke-screenshot`）。
+IPA 要先過 iPhone 模擬器的操作檢查（含 TXT 正文可見）及 JavaScriptCore 逾時後繼續執行的檢查（ADR 0003）。沒過時那一版只有 APK：看發版紀錄裡 `iOS simulator smoke test` 那一項，它印出卡在哪一步與當時畫面上的字，失敗時另存一張模擬器截圖（artifact `ios-smoke-screenshot`）。

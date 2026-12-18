@@ -24,10 +24,11 @@ import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
-import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/settings/reading_settings_page.dart';
 import 'package:night_reader/main.dart' as app;
 import 'package:path/path.dart' as p;
+
+import 'reader_ready.dart';
 
 /// 書名用簡繁同形的字：介面跟著系統語言轉簡體時也找得到。
 const _bookName = '山中月';
@@ -179,13 +180,8 @@ Future<void> _walkThrough(WidgetTester tester) async {
   // 2. 匯入 TXT：書名出現在書架上。
   await _tapWhenReady(tester, '匯入後的書卡', find.text(_bookName));
 
-  // 3. 開書：閱讀器載入的紙掀開，表示第一頁的正文排好了。
-  await _waitFor(
-    tester,
-    '閱讀器',
-    () => find.byType(LoadingVeil).evaluate().isNotEmpty,
-  );
-  await _waitFor(tester, '閱讀器的正文排好', _veilLifted, stable: 5);
+  // 3. 正文已出現且沒有遮罩。快速載入時可能看不到短暫的遮罩。
+  await _waitFor(tester, '閱讀器的正文排好', readerTextReady, stable: 5);
 
   // 4. 返回書架，到「我的」進「閱讀偏好」。
   await tester.binding.handlePopRoute();
@@ -216,11 +212,6 @@ String _chapters() => [
   for (var i = 1; i <= 3; i++)
     '第$i章 月下\n\n${List.filled(12, '山中有月，照見歸人，夜裡讀書的人抬頭看了一眼。').join()}\n',
 ].join('\n');
-
-bool _veilLifted() => find
-    .byType(LoadingVeil)
-    .evaluate()
-    .every((e) => !(e.widget as LoadingVeil).controller.isVisible);
 
 /// 每 100 毫秒畫一幀，等到 [done] 連續 [stable] 次成立；每一步都確認畫面上沒有
 /// 「這部分無法顯示」。等不到時印出畫面上的字，看是停在哪一頁。
