@@ -20,7 +20,34 @@ import 'package:night_reader/features/reader/session/reader_location.dart';
 
 import '../../test/support/reader_interaction.dart';
 import 'glyphs.dart';
+import 'invariants.dart';
 import 'sampling.dart';
+
+// 固定與長讀都使用一倍畫面。核對段落順序、覆蓋範圍以及繪製快取。
+int checkVisible(WidgetTester tester) {
+  final height = screen(tester).height;
+  final blocks = <List<num>>[];
+  for (final e in find.byType(CachedBlockWidget).evaluate()) {
+    final box = e.renderObject! as RenderBox;
+    final top = box.localToGlobal(Offset.zero).dy;
+    final bottom = top + box.size.height;
+    if (bottom <= 0 || top >= height) continue;
+    final w = e.widget as CachedBlockWidget;
+    if (!w.paragraphCache.contains(w.blockKey, w.epoch)) {
+      fail('可見段落沒有快取 ${w.blockKey} top=$top');
+    }
+    blocks.add([w.blockKey.chapterIndex, w.blockKey.blockIndex, top, bottom]);
+  }
+  final issue = ReadingSample.coverage(blocks, height);
+  if (issue != null) fail('$issue $blocks');
+  return blocks.length;
+}
+
+Iterable<double> markTops(WidgetTester tester) => tester
+    .widgetList<HighlightMarksOverlay>(find.byType(HighlightMarksOverlay))
+    .expand((overlay) => overlay.items)
+    .expand((item) => item.boxes)
+    .map((box) => box.top);
 
 void main() {
   const mode = String.fromEnvironment('READER_STRESS');
@@ -39,7 +66,10 @@ void main() {
   switch (mode) {
     case 'fixed':
       const step = Duration(microseconds: 8333);
-      const reps = int.fromEnvironment('RUNS', defaultValue: 100);
+      final seeds = seedRange(
+        const String.fromEnvironment('SEED', defaultValue: '45017'),
+        const String.fromEnvironment('RUNS', defaultValue: '100'),
+      );
       Future<void> drain(WidgetTester t, [int limit = 180]) async {
         for (var k = 0; k < limit; k++) {
           await t.pump(const Duration(milliseconds: 16));
@@ -53,9 +83,10 @@ void main() {
         fail('等不到開書、跳章或捲動完成');
       }
       final list = find.byType(CustomScrollView);
-      for (int round = 0; round < reps; round++) {
-        final seed =
-            round + const int.fromEnvironment('SEED', defaultValue: 45017);
+      final retryLengths = <int>{};
+      for (final seed in seeds.values) {
+        // 保留原本從 45017 起跑的案例，同一種子單跑與整批都相同。
+        final variant = seed - 45017;
         testWidgets('A 跨章急甩後反向 $seed', (t) async {
           final r = math.Random(seed);
           await pumpReader(
@@ -77,26 +108,10 @@ void main() {
             Offset(0, p.viewportDimension * 7 / 12),
             3500 + r.nextDouble() * 4200,
           );
-          var blanks = 0;
-          void scan() {
-            var visible = 0;
-            for (final e in find.byType(CachedBlockWidget).evaluate()) {
-              final box = e.renderObject as RenderBox;
-              final top = box.localToGlobal(Offset.zero).dy;
-              if (top + box.size.height <= 0 || top >= screen(t).height) {
-                continue;
-              }
-              final w = e.widget as CachedBlockWidget;
-              visible++;
-              if (!w.paragraphCache.contains(w.blockKey, w.epoch)) blanks++;
-            }
-            if (visible == 0) blanks++;
-          }
-
           final n = 4 + r.nextInt(25);
           for (var k = 0; k < n; k++) {
             await t.pump(step);
-            scan();
+            checkVisible(t);
           }
           final low = p.pixels;
           final seen = reader.runtime.state.visibleLocation.chapterIndex;
@@ -107,7 +122,7 @@ void main() {
           );
           for (var k = 0; k < 38; k++) {
             await t.pump(step);
-            scan();
+            checkVisible(t);
           }
           await drain(t);
           final loc = reader.runtime.state.visibleLocation;
@@ -117,10 +132,9 @@ void main() {
               p.pixels > low &&
               !p.isScrollingNotifier.value &&
               savedReaderProgress ==
-                  (chapter: loc.chapterIndex, pos: loc.charOffset) &&
-              blanks == 0;
+                  (chapter: loc.chapterIndex, pos: loc.charOffset);
           debugPrintSynchronously(
-            'OBS A $seed $ok before=$start low=$low end=${p.pixels} seen=$seen chapter=${loc.chapterIndex} blanks=$blanks',
+            'OBS A $seed $ok before=$start low=$low end=${p.pixels} seen=$seen chapter=${loc.chapterIndex}',
           );
           expect(ok, isTrue);
         });
@@ -164,23 +178,26 @@ void main() {
           tick!(Duration.zero);
           tick!(step);
           await t.pump(step);
-          final pause = round.isOdd;
+          final pause = variant.isOdd;
           await t.pump(Duration(milliseconds: 50 + r.nextInt(700)));
           if (pause) auto.setPaused(true);
           gate.complete(readerTestChapter(1).content);
           await drain(t);
           final motion = p.pixels - before;
-          if (!pause) {
-            tick!(step * 2);
-            await t.pump(step);
+          if (pause) {
+            expect(tick, isNull);
+            auto.setPaused(false);
+            tick!(Duration.zero);
           }
+          tick!(pause ? step : step * 2);
+          await t.pump(step);
           final resumed = p.pixels - before - motion;
           final speed = p.viewportDimension * .1;
           final resumedStep = speed * step.inMicroseconds / 1e6;
           final ok =
               auto.isRunning &&
               motion.abs() <= (pause ? 0.01 : speed * .08 + .01) &&
-              (resumed - (pause ? 0 : resumedStep)).abs() <= 0.01 &&
+              (resumed - resumedStep).abs() <= 0.01 &&
               p.maxScrollExtent > before;
           debugPrintSynchronously(
             'OBS B $seed $ok paused=$pause delta=$motion resumed=$resumed available=${p.maxScrollExtent - before}',
@@ -220,49 +237,52 @@ void main() {
           );
           expect(ok, isTrue);
         });
-        testWidgets('D 下一章失敗後重試 $seed', (t) async {
-          var available = false;
-          var requests = 0;
-          await pumpReader(
-            t,
-            customRuntime: makeReaderRuntime(
-              chapterCount: 2,
-              paragraphs: 20 + round % 9,
-              contentLoader: (i, c) async {
-                if (i == 1) {
-                  requests++;
-                  if (!available) {
-                    throw const ReaderContentUnavailableException('暫時取不到');
+        final paragraphs = 20 + variant % 9;
+        if (retryLengths.add(paragraphs)) {
+          testWidgets('D 下一章失敗後重試 $seed', (t) async {
+            var available = false;
+            var requests = 0;
+            await pumpReader(
+              t,
+              customRuntime: makeReaderRuntime(
+                chapterCount: 2,
+                paragraphs: paragraphs,
+                contentLoader: (i, c) async {
+                  if (i == 1) {
+                    requests++;
+                    if (!available) {
+                      throw const ReaderContentUnavailableException('暫時取不到');
+                    }
                   }
-                }
-                return c.content;
-              },
-            ),
-          );
-          await drain(t);
-          final p = scrollPosition(t);
-          final before = requests;
-          await t.drag(list, Offset(0, -p.extentAfter - p.viewportDimension));
-          await drain(t);
-          final edge = p.maxScrollExtent;
-          expect(p.extentAfter, closeTo(0, .01), reason: '重試前未到正文下緣');
-          final note = reader.runtime.takeUserNotice();
-          available = true;
-          await t.drag(list, Offset(0, -p.viewportDimension / 8));
-          await drain(t);
-          final after = p.maxScrollExtent;
-          await t.drag(list, Offset(0, -p.viewportDimension * 1.5));
-          await drain(t);
-          final ok =
-              after > edge &&
-              requests == before + 2 &&
-              note?.chapterIndex == 1 &&
-              reader.runtime.state.visibleLocation.chapterIndex == 1;
-          debugPrintSynchronously(
-            'OBS D $seed $ok requests=$requests before=$before chapter=${reader.runtime.state.visibleLocation.chapterIndex} edge=$edge after=$after notice=$note',
-          );
-          expect(ok, isTrue);
-        });
+                  return c.content;
+                },
+              ),
+            );
+            await drain(t);
+            final p = scrollPosition(t);
+            final before = requests;
+            await t.drag(list, Offset(0, -p.extentAfter - p.viewportDimension));
+            await drain(t);
+            final edge = p.maxScrollExtent;
+            expect(p.extentAfter, closeTo(0, .01), reason: '重試前未到正文下緣');
+            final note = reader.runtime.takeUserNotice();
+            available = true;
+            await t.drag(list, Offset(0, -p.viewportDimension / 8));
+            await drain(t);
+            final after = p.maxScrollExtent;
+            await t.drag(list, Offset(0, -p.viewportDimension * 1.5));
+            await drain(t);
+            final ok =
+                after > edge &&
+                requests == before + 2 &&
+                note?.chapterIndex == 1 &&
+                reader.runtime.state.visibleLocation.chapterIndex == 1;
+            debugPrintSynchronously(
+              'OBS D $seed $ok requests=$requests before=$before chapter=${reader.runtime.state.visibleLocation.chapterIndex} edge=$edge after=$after notice=$note',
+            );
+            expect(ok, isTrue);
+          });
+        }
         testWidgets('E 捲動中核對標註和朗讀位置 $seed', (t) async {
           final r = math.Random(seed);
           final marks = ValueNotifier<List<ReaderHighlightMark>>([
@@ -293,6 +313,7 @@ void main() {
               .sentence
               .first
               .top;
+          final mark = markTops(t).firstWhere((y) => y > 42);
           var lost = 0;
           double maxError = 0;
           for (int k = 0; k < 20; k++) {
@@ -303,11 +324,7 @@ void main() {
                 .widget<TtsHighlightOverlay>(find.byType(TtsHighlightOverlay))
                 .sentence;
             if (now.isEmpty ||
-                !t
-                    .widgetList<HighlightMarksOverlay>(
-                      find.byType(HighlightMarksOverlay),
-                    )
-                    .any((w) => w.items.any((item) => item.boxes.isNotEmpty))) {
+                !markTops(t).any((y) => (y + distance - mark).abs() < .01)) {
               lost++;
               continue;
             }
@@ -427,7 +444,7 @@ void main() {
           (id) => (
             id: id,
             location: ReaderLocation(chapterIndex: id, charOffset: 10),
-            length: 45,
+            length: 160,
             unanchoredQuote: null,
             color: HighlightColor.amber,
             style: HighlightStyle.fill,
@@ -436,13 +453,24 @@ void main() {
         for (final n in [10, 1000, 5000, 10, 5000, 1000, 10]) {
           marks.value = model.take(n).toList();
           final times = <int>[];
+          double? mark;
           for (int i = 0; i < 140; i++) {
             final sw = Stopwatch()..start();
             pos.jumpTo(80 + 0.91 * i);
             await t.pump(const Duration(microseconds: 8333));
             sw.stop();
+            // 取整段移動後還在畫面內的那一行，量測結束後才查位置。
+            final tops = markTops(t);
+            mark ??= tops.firstWhere((top) => top > 0.91 * 139);
+            expect(
+              tops,
+              contains(closeTo(mark - 0.91 * i, .01)),
+              reason: '標註 $n 第 $i 拍',
+            );
+
             if (i >= 20) times.add(sw.elapsedMicroseconds);
           }
+          expect(pos.pixels, closeTo(80 + 0.91 * 139, .01));
           times.sort();
           debugPrintSynchronously(
             'MARKS n=$n med=${times[60]} p95=${times[113]} peak=${times.last} visible=${t.widget<HighlightMarksOverlay>(find.byType(HighlightMarksOverlay)).items.length}',
@@ -452,7 +480,10 @@ void main() {
       return;
     case 'soak':
       testWidgets('長時間交錯操作，抽查可見段落和停穩時的進度', (t) async {
-        const seed = int.fromEnvironment('SEED', defaultValue: 15122026);
+        final seed = stressInteger(
+          'SEED',
+          const String.fromEnvironment('SEED', defaultValue: '15122026'),
+        );
         final r = math.Random(seed);
         final marks = ValueNotifier<List<ReaderHighlightMark>>([
           for (var i = 0; i < 128; i++)
@@ -491,8 +522,6 @@ void main() {
         final begin = t.binding.clock.now();
         var frames = 0,
             actions = 0,
-            miss = 0,
-            gaps = 0,
             checks = 0,
             badSaves = 0,
             rests = 0,
@@ -505,12 +534,16 @@ void main() {
         const logPath = '$output/soak-actions.tsv';
         final actionLog = File(logPath).openSync(mode: FileMode.write);
         addTearDown(actionLog.closeSync);
-        const maxSeconds = int.fromEnvironment('DURATION', defaultValue: 1800);
+        final maxSeconds = stressInteger(
+          'DURATION',
+          const String.fromEnvironment('DURATION', defaultValue: '1800'),
+          minimum: 1,
+        );
         final chapters = <int>{};
-        while (ms() < maxSeconds * 1000) {
+        while (ms() ~/ 1000 < maxSeconds) {
           if (ms() >= next * 1000) {
             debugPrintSynchronously(
-              'SOAK seed=$seed sec=${ms() / 1000} actions=$actions frames=$frames visibleChecks=$checks missing=$miss empty=$gaps saves=$rests wrong=$badSaves chapters=${chapters.length} rss=${ProcessInfo.currentRss}',
+              'SOAK seed=$seed sec=${ms() / 1000} actions=$actions frames=$frames visibleChecks=$checks saves=$rests wrong=$badSaves chapters=${chapters.length} rss=${ProcessInfo.currentRss}',
             );
             next += 30;
           }
@@ -576,26 +609,7 @@ void main() {
             final chapter = reader.runtime.state.visibleLocation.chapterIndex;
             chapters.add(chapter);
             if (k % 5 == 0 && find.byType(LoadingVeil).evaluate().isEmpty) {
-              int visible = 0;
-              for (final e in find.byType(CachedBlockWidget).evaluate()) {
-                final box = e.renderObject as RenderBox;
-                final top = box.localToGlobal(Offset.zero).dy;
-                if (top + box.size.height <= 0 || top >= screen(t).height) {
-                  continue;
-                }
-                visible++;
-                checks++;
-                final w = e.widget as CachedBlockWidget;
-                if (!w.paragraphCache.contains(w.blockKey, w.epoch)) {
-                  if (miss < 10) {
-                    debugPrintSynchronously(
-                      'MISS $actions frame=$frames at=$top chapter=${w.blockKey.chapterIndex}',
-                    );
-                  }
-                  miss++;
-                }
-              }
-              if (visible == 0) gaps++;
+              checks += checkVisible(t);
             }
           }
           if (actions % 12 == 0 &&
@@ -617,11 +631,11 @@ void main() {
         }
         await settle(t);
         debugPrintSynchronously(
-          'SOAK DONE seed=$seed elapsed=${ms()} actions=$actions frames=$frames checked=$checks missing=$miss empty=$gaps saves=$rests wrong=$badSaves chapters=${chapters.length} rss=${ProcessInfo.currentRss} flings=$flings turns=$turns jumps=$jumps auto=$auto',
+          'SOAK DONE seed=$seed elapsed=${ms()} actions=$actions frames=$frames checked=$checks saves=$rests wrong=$badSaves chapters=${chapters.length} rss=${ProcessInfo.currentRss} flings=$flings turns=$turns jumps=$jumps auto=$auto',
         );
         expect(checks, greaterThan(0));
         expect(rests, greaterThan(0));
-        expect(miss + gaps + badSaves, 0);
+        expect(badSaves, 0);
         expect(chapters.length, greaterThan(20));
       }, timeout: const Timeout(Duration(minutes: 42)));
       return;
