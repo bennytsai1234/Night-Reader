@@ -3,7 +3,7 @@
 // 跳過。
 //
 //   tool/flutter_test.sh --run-skipped -t frame_budget test/frame_budget/launch_skeleton_work_test.dart
-//   SKELETON_OUT=<資料夾> …   每一幀的工作量（work_<寬>x<高>.json）與畫面（PNG）存進去
+//   SKELETON_OUT=<資料夾> …   每一幀的工作量（work_phone.json、work_tablet.json）與畫面（PNG）存進去
 //   SKELETON_BASE=<資料夾> …  和改前存的同一幀逐像素比
 //
 // 1. 工作量：手機（393 寬，書架 3 欄）與平板（1280 寬，4 欄）各開一次 App，
@@ -156,6 +156,27 @@ void main() {
       final path? => Directory(path),
       null => null,
     };
+    // 只核對這支測試產生的檔案，避免舊圖混入這次取樣或覆寫比較基準。
+    Set<String> images(Directory directory) => directory
+        .listSync(followLinks: false)
+        .map((file) => file.uri.pathSegments.last)
+        .where(RegExp(r'^(phone|tablet)_(grow|breath)_[0-9]+\.png$').hasMatch)
+        .toSet();
+    final remaining = base == null ? <String>{} : images(base);
+    if (out != null) {
+      out.createSync(recursive: true);
+      if (images(out).isNotEmpty ||
+          _sizes.keys.any(
+            (name) =>
+                FileSystemEntity.typeSync(
+                  '${out.path}/work_$name.json',
+                  followLinks: false,
+                ) !=
+                FileSystemEntityType.notFound,
+          )) {
+        fail('SKELETON_OUT 已有骨架量測結果，請指定新的輸出目錄');
+      }
+    }
     // 一個邏輯像素一個像素：存圖、比圖都快。
     setUpScreenshot(tester, devicePixelRatio: 1);
     final covers = coverDirectory();
@@ -172,7 +193,6 @@ void main() {
       await seedCovers(covers);
       // 網格才比得出寬度：手機 3 欄、平板 4 欄（預設的列表兩邊一樣多張）。
       await resetPrefs({'bookshelf_is_grid': true});
-      await out?.create(recursive: true);
     });
 
     final worst = <String, int>{};
@@ -245,16 +265,28 @@ void main() {
         );
         if (segment == 'settled' || (out == null && base == null)) continue;
         final file = '${name}_${segment}_${index.toString().padLeft(3, '0')}';
-        final pixels = await tester.runAsync(() => _capture(tester));
-        if (out != null) {
-          await tester.runAsync(
-            () => _writePng(pixels!, size, '${out.path}/$file.png'),
-          );
-        }
+        remaining.remove('$file.png');
+        final diff = await tester.runAsync(() async {
+          final view = tester.binding.renderViews.first;
+          final layer = view.debugLayer! as OffsetLayer;
+          final image = await layer.toImage(Offset.zero & view.size);
+          try {
+            final result = base == null
+                ? null
+                : await _compare(image, '${base.path}/$file.png');
+            if (out != null) {
+              final png = await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              await File('${out.path}/$file.png')
+                  .writeAsBytes(png!.buffer.asUint8List());
+            }
+            return result;
+          } finally {
+            image.dispose();
+          }
+        });
         if (base != null) {
-          final diff = await tester.runAsync(
-            () => _compare(pixels!, size, '${base.path}/$file.png'),
-          );
           if (diff == null) {
             missing.add(file);
           } else {
@@ -338,6 +370,7 @@ void main() {
       }
     }
 
+    expect(remaining, isEmpty, reason: '本次少了改前的幀');
     expect(
       breathShapes['tablet'],
       greaterThan(breathShapes['phone']!),
@@ -359,51 +392,28 @@ void main() {
   });
 }
 
-/// 整個畫面的像素（RGBA）。
-Future<Uint8List> _capture(WidgetTester tester) async {
-  final view = tester.binding.renderViews.first;
-  final layer = view.debugLayer! as OffsetLayer;
-  final image = await layer.toImage(Offset.zero & view.size);
-  final data = await image.toByteData();
-  image.dispose();
-  return data!.buffer.asUint8List();
-}
-
-Future<void> _writePng(Uint8List pixels, Size size, String path) async {
-  final image = await _decodeRaw(pixels, size);
-  final png = await image.toByteData(format: ui.ImageByteFormat.png);
-  image.dispose();
-  await File(path).writeAsBytes(png!.buffer.asUint8List());
-}
-
-Future<ui.Image> _decodeRaw(Uint8List pixels, Size size) async {
-  final buffer = await ui.ImmutableBuffer.fromUint8List(pixels);
-  final descriptor = ui.ImageDescriptor.raw(
-    buffer,
-    width: size.width.toInt(),
-    height: size.height.toInt(),
-    pixelFormat: ui.PixelFormat.rgba8888,
-  );
-  final codec = await descriptor.instantiateCodec();
-  final frame = await codec.getNextFrame();
-  codec.dispose();
-  descriptor.dispose();
-  buffer.dispose();
-  return frame.image;
-}
-
 /// 和改前存的同一幀比：（最多差幾階、差超過 [_tolerance] 的像素數）；改前
 /// 沒有這一幀時回傳 null。
-Future<(int, int)?> _compare(Uint8List pixels, Size size, String path) async {
+Future<(int, int)?> _compare(ui.Image image, String path) async {
   final file = File(path);
   if (!file.existsSync()) return null;
   final codec = await ui.instantiateImageCodec(await file.readAsBytes());
-  final frame = await codec.getNextFrame();
-  codec.dispose();
-  final data = await frame.image.toByteData();
-  frame.image.dispose();
-  final old = data!.buffer.asUint8List();
-  if (old.length != pixels.length) return (255, pixels.length ~/ 4);
+  late final Uint8List old;
+  try {
+    final frame = await codec.getNextFrame();
+    try {
+      if (frame.image.width != image.width ||
+          frame.image.height != image.height) {
+        return (255, image.width * image.height);
+      }
+      old = (await frame.image.toByteData())!.buffer.asUint8List();
+    } finally {
+      frame.image.dispose();
+    }
+  } finally {
+    codec.dispose();
+  }
+  final pixels = (await image.toByteData())!.buffer.asUint8List();
   var max = 0, count = 0;
   for (var i = 0; i < pixels.length; i += 4) {
     var pixel = 0;
