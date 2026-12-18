@@ -15,6 +15,7 @@ import sys
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I
+from smooth import rhythm
 from quality import (checked, compare, frame_image, judge, missing_blocks, movement,
                      replay, snap, visible_keys)
 
@@ -136,6 +137,16 @@ def inspect(folder, ideal):
                             bounds=differences.get(index), issues=issues))
         if raw_missing:
             samples[-1]['raw_missing'] = sorted(raw_missing)
+    # 不跨過書界算減速，避免把在書底停下算成突然少走。
+    end = next((i for i in range(up, len(samples)) if samples[i]['edge']), len(samples))
+    cadence = rhythm(samples[up:end]) if end > up else []
+    for event in cadence:
+        i = event['frame']
+        if not samples[i]['issues']:
+            samples[i]['issues'].append(event['kind'])
+            counts[event['kind']] += 1
+            failed.append(i)
+    failed.sort()
     checked(samples[-1]['target'] > meta['releaseMax'], '標準軌跡未超過起點預排範圍')
     conditions = dict(meta['conditions'], speed=meta['speed'], width=meta['width'],
                       height=meta['height'], scale=meta['scale'], chapters=meta['chapters'],
@@ -146,7 +157,7 @@ def inspect(folder, ideal):
                                                 for issue in samples[i]['issues'])))
                 for phase in PHASES}
     return dict(frames=len(records), conditions=conditions, failed=failed,
-                counts=dict(counts), phases=by_phase, samples=samples)
+                counts=dict(counts), phases=by_phase, samples=samples, cadence=cadence)
 
 
 def compare_before(before, after):

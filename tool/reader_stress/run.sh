@@ -9,6 +9,8 @@ cd "$(dirname "$0")/../.."
 # 逐幀對照獨立算出的位置與理想畫面（長段落淺色）。
 # BEFORE=<改前輸出目錄> 時再套「不可比改前差」的規則。QUALITY_STEP、QUALITY_FAST 調急捲段
 # 每幀位移與幀數，READER_FIXED_LAYOUT_COST 調每字的固定排版成本（微秒）。
+# SEED=45017 RUNS=1 FLUTTER_TEST_WALL=5m bash tool/reader_stress/run.sh fuzz smooth
+# REPLAY_STEPS=font,scale 單跑 fuzz 的指定步驟，READER_SCALE=3 改起始像素倍率。
 traces=
 if [[ $# == 1 && $1 == visual ]]; then
   set -- quality-light quality-dark
@@ -50,6 +52,10 @@ for group in "$@"; do
   case "$group" in
     fuzz|smooth)
       target=$group
+      if [[ ! ${SEED:-45017} =~ ^(0|[1-9][0-9]*)$ || ! ${RUNS:-1} =~ ^[1-9][0-9]*$ ]]; then
+        echo '種子須為非負整數，種子數須為正整數。' >&2
+        exit 2
+      fi
       flags+=(--timeout=5m --dart-define=LONG_PARAGRAPHS=true
         "--dart-define=SEED=${SEED:-45017}" "--dart-define=RUNS=${RUNS:-1}"
         "--dart-define=REPLAY_STEPS=${REPLAY_STEPS:-}")
@@ -60,7 +66,7 @@ for group in "$@"; do
       ;;
     close|ctrl) target=reopen ;;
     return) target=return_scroll; flags+=(--enable-vmservice) ;;
-    gc|continuous) target=latency; frame_gc=1; flags+=(--enable-vmservice) ;;
+    gc|continuous) target=latency; frame_gc=1; flags=(--enable-vmservice) ;;
     light) mode=pixels ;;
     dark) mode=pixels; flags+=(--dart-define=DARK=true) ;;
     quality-light|quality-dark|ideal-light|ideal-dark|ideal-long-light|ideal-long-dark)
@@ -91,8 +97,10 @@ for group in "$@"; do
   dest=$out
   if [[ $target == quality || $target == fling || $target == bombard || $target == smooth ]]; then dest="$out/$group"; fi
   font=system
+  layout=$cost
+  if [[ $target == latency ]]; then layout=live; fi
   case $group in fixed|edge|soak|return|close|ctrl) font=flutter-test ;; esac
-  printf '%s\t%s\t%s\t%s\n' "$group" "$cost" "$font" "$fingerprint" >> "$out/conditions.tsv"
+  printf '%s\t%s\t%s\t%s\n' "$group" "$layout" "$font" "$fingerprint" >> "$out/conditions.tsv"
   FRAME_GC=$frame_gc FLUTTER_TEST_WALL=${FLUTTER_TEST_WALL:-20m} bash tool/flutter_test.sh --no-pub "tool/reader_stress/$target.dart" \
     "--dart-define=READER_STRESS=$mode" "--dart-define=STRESS_OUTPUT=$dest" \
     "${flags[@]}" > "$out/$group.log" 2>&1 || status=$?

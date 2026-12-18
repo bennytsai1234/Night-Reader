@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui;
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show VelocityTracker;
 import 'package:flutter/material.dart';
@@ -52,9 +53,9 @@ class _Work {
 }
 
 // 紙層本身的上緣沒有文字。取整排平均透明度，橫向掃過時仍是連續值。
-Future<double> _paper(WidgetTester tester) async {
+Future<(double, String?)> _paper(WidgetTester tester) async {
   final veil = find.byType(LoadingVeil);
-  if (veil.evaluate().isEmpty) return 0;
+  if (veil.evaluate().isEmpty) return (0.0, null);
   final root = tester.renderObject<RenderRepaintBoundary>(
     find.descendant(of: veil, matching: find.byType(RepaintBoundary)).first,
   );
@@ -65,7 +66,12 @@ Future<double> _paper(WidgetTester tester) async {
     for (int i = 0; i < image.width; i++) {
       alpha += bytes.getUint8(i * 4 + 3);
     }
-    return alpha / (image.width * 255);
+    // 紙完全不透明時骨架仍可能單幀閃動，另留整個紙層的像素摘要。
+    final pixels = bytes.buffer.asUint8List(
+      bytes.offsetInBytes,
+      bytes.lengthInBytes,
+    );
+    return (alpha / (image.width * 255), sha256.convert(pixels).toString());
   } finally {
     image.dispose();
   }
@@ -112,6 +118,7 @@ void main() {
           final shift = root?.child!
               .localToGlobal(Offset.zero, ancestor: root)
               .dy;
+          final paper = await _paper(tester);
           rows.add({
             'frame': i,
             'phase': phase,
@@ -120,7 +127,8 @@ void main() {
             'position': p == null ? null : p.pixels * scale,
             'painted': p == null ? null : (p.pixels - shift!) * scale,
             'blocks': visibleBlocks(tester, scale),
-            'paper': await _paper(tester),
+            'paper': paper.$1,
+            'veil': paper.$2,
           });
           if (phase != 'change') {
             File('${directory.path}/$i.png')

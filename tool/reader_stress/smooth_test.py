@@ -77,3 +77,9 @@ def test_work_spikes_are_only_diagnostics():
     rows[5]['work']['rebuilt'] = 30
     rows[9]['work']['laidOut'] = 81
     assert [(r['frame'], r['kind']) for r in work_spikes(rows)] == [(5,'rebuilt'), (9,'laidOut')]
+
+
+def test_skeleton_flash_even_under_opaque_cover():
+    rows = [dict(frame=i, paper=min(i, 10, 22-i)/10, position=0, veil='steady') for i in range(23)]
+    rows[11]['veil'] = 'blank'
+    assert transition(rows) == [dict(frame=11, kind='骨架單幀閃爍')]

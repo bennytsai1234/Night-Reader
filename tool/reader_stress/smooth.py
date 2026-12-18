@@ -78,6 +78,9 @@ def transition(rows):
     issues = []
     peak = max(r['paper'] for r in rows)
     checked(rows[0]['paper'] == rows[-1]['paper'] == 0 and peak == 1, '換場未完整蓋紙或掀紙')
+    for a, b, c in zip(rows, rows[1:], rows[2:]):
+        if a['paper'] == b['paper'] == c['paper'] == 1 and a.get('veil') == c.get('veil') != b.get('veil'):
+            issues.append(dict(frame=b['frame'], kind='骨架單幀閃爍'))
     revealing = False
     for a, b in zip(rows, rows[1:]):
         change = b['paper'] - a['paper']

@@ -34,6 +34,7 @@ const _actions = [
   'reopen',
   'scale',
 ];
+const _display = 'display';
 const _cost = int.fromEnvironment('READER_FIXED_LAYOUT_COST');
 const _start = int.fromEnvironment('SEED');
 const _runs = int.fromEnvironment('RUNS');
@@ -233,7 +234,7 @@ class _Run {
 
   Future<void> execute(String name) async {
     action = name;
-    if (name == 'scale' && at.charOffset == 0) {
+    if ((name == 'scale' || name == _display) && at.charOffset == 0) {
       await drag([size.height * .413]);
       if (at.charOffset == 0) issue('切倍率前未進入正文');
     }
@@ -281,15 +282,19 @@ class _Run {
       case 'resize':
       case 'style':
       case 'scale':
+      case _display:
         if (name == 'font') style = style.copyWith(fontSize: 24);
         if (name == 'resize') size = const Size(320, 544);
         if (name == 'style') kraft = !kraft;
-        if (name == 'scale') scale = scale == 3 ? 2.625 : 3;
+        final physical = tester.view.physicalSize;
+        if (name == 'scale' || name == _display) scale = scale == 3 ? 2.625 : 3;
+        // 系統「顯示大小」改變時面板實體尺寸不動，邏輯寬高和倍率同時變。
+        if (name == _display) size = physical / scale;
         final changed = reader.runtime.applyPresentation(
           spec: stressLayout(size, style),
         );
         tester.view.devicePixelRatio = scale;
-        tester.view.physicalSize = size * scale;
+        tester.view.physicalSize = name == _display ? physical : size * scale;
         await present(
           tester,
           reader,
@@ -303,7 +308,7 @@ class _Run {
         }
         await settle();
         await changed;
-        if (name == 'font' || name == 'resize') {
+        if (name == 'font' || name == 'resize' || name == _display) {
           reflowPosition = position.pixels;
         }
         final spec = reader.runtime.state.layoutSpec;
@@ -313,6 +318,15 @@ class _Run {
           issue('重排未生效');
         }
         if (at != before.location) issue('換版錨點改變', [before, sample()]);
+        if (name == _display) {
+          final changedPage = sample();
+          await open(before.location);
+          final fresh = sample();
+          issue(changedPage.movement(fresh, restored: true), [
+            changedPage,
+            fresh,
+          ]);
+        }
         if (name == 'scale' || name == 'style') {
           issue(before.movement(sample(), restored: true), [before, sample()]);
         }
@@ -391,10 +405,12 @@ void main() {
   setUpAll(loadScreenshotFonts);
   for (int seed = _start; seed < _start + _runs; seed++) {
     final path = _replay.isEmpty
-        ? (_actions.toList()..shuffle(Random(seed)))
+        ? (_actions.toList()
+            ..shuffle(Random(seed))
+            ..add(_display))
         : _replay.split(',');
     if (path.toSet().length != path.length ||
-        !_actions.toSet().containsAll(path)) {
+        !{..._actions, _display}.containsAll(path)) {
       throw ArgumentError('重播步驟無效');
     }
     final current = seed;

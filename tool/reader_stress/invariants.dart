@@ -52,6 +52,7 @@ class ReadingSample {
         ? b.charOffset.compareTo(a.charOffset)
         : b.chapterIndex.compareTo(a.chapterIndex);
     if (restored) {
+      if (line != next.line) return '定位線跳行';
       if (direction != 0 || (a.visualOffsetPx - b.visualOffsetPx).abs() > .5) {
         return '重開位置偏移';
       }
@@ -71,6 +72,7 @@ class ReadingSample {
 
   Map<String, Object> toJson() => {
     'position': position,
+    if (line case final l?) 'line': [l.$1, l.$2, l.$3],
     'location': [
       location.chapterIndex,
       location.charOffset,

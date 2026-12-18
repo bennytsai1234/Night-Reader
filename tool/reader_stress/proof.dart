@@ -87,6 +87,7 @@ void main() {
       reflowed: reflow,
     );
     final original = page(0, 10);
+    expect(original.movement(page(0, 10, line: 4), restored: true), '定位線跳行');
     expect(original.movement(page(30, 11), expected: 30), isNull);
     expect(original.movement(page(29, 11), expected: 30), '未跟手');
     expect(original.movement(page(30, 9)), '進度反向');
