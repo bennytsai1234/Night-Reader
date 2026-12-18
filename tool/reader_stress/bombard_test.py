@@ -177,6 +177,8 @@ class BombardTest(unittest.TestCase):
             self.assertFalse(image_delta(d, 0, 1, 0xff000000)['same_ink'])
 
     def test_invalid_scale_cannot_conceal_motion(self):
-        for scale in [0, -1, float('nan'), float('inf'), 2.625]:
+        for scale in [0, -1, float('nan'), float('inf')]:
             with self.subTest(scale=scale), self.assertRaisesRegex(ValueError, '倍率'):
-                change_events('style', [dict(scale=scale), dict(scale=3)], scale)
+                change_events('style', [dict(scale=scale), dict(scale=scale)], scale)
+        with self.assertRaisesRegex(ValueError, '倍率'):
+            change_events('style', [dict(scale=2.625), dict(scale=3)], 2.625)

@@ -34,7 +34,7 @@ class QualityTest(unittest.TestCase):
         self.write_records()
         (self.folder / 'complete.json').write_text(json.dumps(
             dict(frames=len(route), width=48, height=96, scale=1, dark=False, settled=True,
-                 visible=[0, 3], saved=[0, 3])))
+                 environment='fixture', visible=[0, 3], saved=[0, 3])))
 
     def write_records(self):
         (self.folder / 'frames.jsonl').write_text(
@@ -83,6 +83,17 @@ class QualityTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '第 3 幀手勢不同'):
             compare(self.folder, ref)
 
+    def test_two_absent_or_empty_environments_are_not_a_match(self):
+        ref = copytree(self.folder, self.folder / 'reference')
+        meta = json.loads((self.folder / 'complete.json').read_text())
+        del meta['environment']
+        for value in [None, '', '   ', False]:
+            for folder in (self.folder, ref):
+                (folder / 'complete.json').write_text(json.dumps(meta))
+            with self.assertRaisesRegex(ValueError, '環境'):
+                compare(self.folder, ref)
+            meta['environment'] = value
+
     def test_single_frame_movement_errors(self):
         for y, kind in [(12, '畫面停住'), (10, '違反手勢方向'), (39, '位移突跳')]:
             with self.subTest(kind):
@@ -92,9 +103,9 @@ class QualityTest(unittest.TestCase):
 
     def test_same_target_must_survive_rounding_and_negative_offsets(self):
         self.assertEqual(snap(-.5), -1)
-        self.assertEqual(snap(math.nextafter(.5, 0)), 0)
-        self.assertEqual(snap(math.nextafter(-.5, 0)), 0)
-        self.rows[2].update(position=.5-1e-12, blocks=[[0, 0, 0, 96]])
+        self.assertEqual(snap(math.nextafter(.5, 0)), 1)
+        self.assertEqual(snap(math.nextafter(-.5, 0)), -1)
+        self.rows[2].update(position=.5-1e-8, blocks=[[0, 0, 0, 96]])
         self.save(2, self.page(0))
         self.write_records()
         self.assertIn('同目標整頁位移', self.codes())
@@ -102,7 +113,7 @@ class QualityTest(unittest.TestCase):
     def test_stationary_across_subpixel_threshold(self):
         self.rows[3].update(target=.5, position=.5)
         self.rows[18].update(target=.5, position=.5)
-        self.rows[2].update(position=.5-1e-12, blocks=[[0, 0, 0, 96]])
+        self.rows[2].update(position=.5-1e-8, blocks=[[0, 0, 0, 96]])
         self.save(2, self.page(0))
         self.write_records()
         self.assertIn('停住時漂移', self.codes())
@@ -173,9 +184,16 @@ class QualityTest(unittest.TestCase):
         self.write_records()
 
     def ideal(self):
+        # 第 9 幀同時做全新開書對照，至少要有三個共同段落。
+        blocks = self.rows[9]['blocks']
+        if len(blocks) < 3:
+            blocks[:] = [[0, n, n*32, (n+1)*32] for n in range(3)]
+            self.write_records()
         ideal = copytree(self.folder, self.folder / 'ideal')
         meta = json.loads((ideal / 'complete.json').read_text())
         meta['ideal'] = True
+        meta['fresh'] = [9]
+        (ideal / 'fresh-9.json').write_text(json.dumps(blocks))
         (ideal / 'complete.json').write_text(json.dumps(meta))
         return ideal
 

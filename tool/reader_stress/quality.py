@@ -8,6 +8,7 @@ python3 tool/reader_stress/quality.py <擷取目錄> --ideal <理想畫面目錄
 import argparse
 from collections import Counter
 import hashlib
+from io import BytesIO
 import json
 import math
 from pathlib import Path
@@ -23,19 +24,22 @@ def checked(condition, reason):
 
 def snap(y):
     fraction, whole = math.modf(abs(y))
-    rounded = int(whole) + int(fraction >= 0.5)
+    # 同 RenderReaderPixelAlignment.alignedPhysicalOffset，吸收累加的浮點誤差。
+    tolerance = 1e-10 + abs(y) * sys.float_info.epsilon
+    rounded = int(whole) + int(fraction >= 0.5 or (fraction > 0 and abs(fraction - .5) <= tolerance))
     return rounded if y >= 0 else -rounded
 
 
 def frame_image(folder, index, background):
-    frame = background.copy()
     with Image.open(folder / f'{index}.png') as source:
-        checked(source.size == background.size, f'第 {index} 幀畫面尺寸錯誤')
-        if source.mode == 'RGBA':
-            frame.paste(source, mask=source)
-        else:
-            image = source.convert('RGBA')
-            frame.paste(image, mask=image)
+        return composite(source, background, index)
+
+
+def composite(source, background, index):
+    checked(source.size == background.size, f'第 {index} 幀畫面尺寸錯誤')
+    frame = background.copy()
+    image = source if source.mode == 'RGBA' else source.convert('RGBA')
+    frame.paste(image, mask=image)
     return frame
 
 
@@ -114,7 +118,8 @@ def inspect_blocks(blocks, ink):
 
 def replay(folder):
     meta = json.loads((folder / 'complete.json').read_text(encoding='utf-8'))
-    records = (folder / 'frames.jsonl').read_text(encoding='utf-8').splitlines()
+    with (folder / 'frames.jsonl').open(encoding='utf-8') as source:
+        records = [json.loads(line) for line in source]
     checked(len(records) == meta['frames'] and len(records) > 2, '逐幀記錄不完整')
     checked(type(meta['dark']) is bool and type(meta['settled']) is bool, '缺少主題或停穩狀態')
     return meta, records
@@ -127,31 +132,37 @@ def check_reference(row, image, background):
 
 
 def check_environment(meta, other):
-    checked(meta.get('environment') == other.get('environment'), '兩次重播的字型或環境不同')
+    fingerprint = meta.get('environment')
+    checked(isinstance(fingerprint, str) and fingerprint.strip() and
+            fingerprint == other.get('environment'), '兩次重播的字型或環境不同或缺失')
 
 
 def compare(folder, reference):
     """固定手勢和顯示條件下，逐張核對原始像素（含透明度）。"""
+    return compare_replays(folder, reference, replay(folder), replay(reference))
+
+
+def compare_replays(folder, reference, actual, ideal):
     checked(folder.resolve() != reference.resolve(), '請使用兩次獨立擷取的畫面')
-    meta, records = replay(folder)
-    baseline, original = replay(reference)
+    meta, records = actual
+    baseline, original = ideal
     check_environment(meta, baseline)
     background = Image.new('RGB', (meta['width'], meta['height']), 'black' if meta['dark'] else 'white')
     for key in ('frames', 'width', 'height', 'scale', 'dark'):
         checked(meta[key] == baseline[key], f'兩次重播條件不同：{key}')
     errors = []
-    for index, (before, after) in enumerate(zip(original, records, strict=True)):
-        first, second = json.loads(before), json.loads(after)
+    for index, (first, second) in enumerate(zip(original, records, strict=True)):
         checked(first['frame'] == second['frame'] == index and
                 first['target'] == second['target'], f'第 {index} 幀手勢不同')
-        if baseline.get('ideal'):
-            check_reference(first, frame_image(reference, index, background), background)
-        old, new = reference / f'{index}.png', folder / f'{index}.png'
-        with Image.open(old) as a, Image.open(new) as b:
+        old = (reference / f'{index}.png').read_bytes()
+        new = (folder / f'{index}.png').read_bytes()
+        with Image.open(BytesIO(old)) as a, Image.open(BytesIO(new)) as b:
             checked(a.size == b.size == (meta['width'], meta['height']),
                     f'第 {index} 幀畫面尺寸錯誤')
-            if old.read_bytes() == new.read_bytes():
-                a.verify()
+            if baseline.get('ideal'):
+                check_reference(first, composite(a, background, index), background)
+            if old == new:
+                b.verify()
                 continue
             diff = ImageChops.difference(a.convert('RGBA'), b.convert('RGBA'))
             bounds = diff.getbbox(alpha_only=False)
@@ -171,8 +182,7 @@ def inspect(folder):
     errors = []
     targets = []
     chapters = set()
-    for index, raw in enumerate(records):
-        record = json.loads(raw)
+    for index, record in enumerate(records):
         checked(record['frame'] == index, f'第 {index} 幀缺漏或順序錯誤')
         target, position = record['target'], record['position']
         checked(math.isfinite(target) and math.isfinite(position), '位移無效')
@@ -278,14 +288,13 @@ def against_ideal(folder, ideal):
         checked(meta.get(key) == expected.get(key), f'兩次重播條件不同：{key}')
     width, height = meta['width'], meta['height']
     background = Image.new('RGB', (width, height), 'black' if meta['dark'] else 'white')
-    route = hashlib.sha256(json.dumps([json.loads(r)['target'] for r in records]).encode()).hexdigest()
+    route = hashlib.sha256(json.dumps([r['target'] for r in records]).encode()).hexdigest()
     by_position = {}
     steps = []
     raw_missing = []
     edge = []
     last = None
-    for index, (raw, raw_ideal) in enumerate(zip(records, perfect, strict=True)):
-        record, best = json.loads(raw), json.loads(raw_ideal)
+    for index, (record, best) in enumerate(zip(records, perfect, strict=True)):
         target = record['target']
         checked(record['frame'] == best['frame'] == index and best['target'] == target,
                 f'第 {index} 幀手勢不同')
@@ -328,12 +337,11 @@ def against_ideal(folder, ideal):
     # 全新開書停不到同一個像素位置，只核對排版：共同段落的高度相同、上緣差同一段位移。
     fresh = []
     paths = sorted(ideal.glob('fresh-*.json'))
-    if 'fresh' in expected or 'environment' in expected:
-        checked(expected.get('fresh') and sorted(expected['fresh']) ==
-                sorted(int(p.stem.split('-')[1]) for p in paths), '全新開書抽樣缺漏')
+    checked(expected.get('fresh') and sorted(expected['fresh']) ==
+            sorted(int(p.stem.split('-')[1]) for p in paths), '全新開書抽樣缺漏')
     for path in paths:
         index = int(path.stem.split('-')[1])
-        want = {(c, b): (top, bottom) for c, b, top, bottom in json.loads(perfect[index])['blocks']}
+        want = {(c, b): (top, bottom) for c, b, top, bottom in perfect[index]['blocks']}
         got = {(c, b): (top, bottom) for c, b, top, bottom in json.loads(path.read_text(encoding='utf-8'))}
         common = sorted(want.keys() & got.keys())
         checked(len(common) >= 3, f'第 {index} 幀全新開書和理想畫面沒有共同段落')

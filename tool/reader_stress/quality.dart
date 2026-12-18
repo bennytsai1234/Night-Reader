@@ -199,8 +199,7 @@ void main() {
     );
   }, timeout: const Timeout(Duration(minutes: 10)));
 
-  // 理想畫面是原地停穩後拍的。抽幾步用記下的閱讀位置全新開書，核對同一個
-  // 位置不論怎麼到達都排出同樣的畫面。
+  // 重開後的絕對落點可能不同，只比共同段落的高度與相對位置。
   testWidgets('理想畫面抽樣與全新開書一致', skip: !ideal, (tester) async {
     final records = [
       for (final line in File(
@@ -239,11 +238,6 @@ void main() {
       );
       await fresh.settle(tester);
       await tester.pumpAndSettle();
-      final root = tester.renderObject<RenderReaderPixelAlignment>(
-        find.byType(ReaderPixelAlignment),
-      );
-      File('${directory.path}/fresh-$index.png')
-          .writeAsBytesSync(await readerPixels(tester, root, scale));
       File('${directory.path}/fresh-$index.json')
           .writeAsStringSync(jsonEncode(visibleBlocks(tester, scale)));
     }

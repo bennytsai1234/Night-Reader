@@ -9,7 +9,7 @@ from PIL import Image, ImageChops
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fling import book_edge
-from quality import checked, compare, frame_image, missing_blocks, movement, replay, snap, visible_keys
+from quality import checked, compare_replays, frame_image, missing_blocks, movement, replay, snap, visible_keys
 
 
 def common_shift(before, after):
@@ -130,15 +130,15 @@ def displacement(prev, row, best, chapters):
 
 def motion(folder, name):
     actual, ideal = folder / name, folder / (name + '-ideal')
-    meta, records = replay(actual)
+    meta, rows = replay(actual)
     ref, stills = replay(ideal)
     checked(not meta['ideal'] and ref['ideal'] and ref['settled'] and not meta['dark']
             and meta['cost'] == ref['cost'] in (2, 20), '重播條件不符')
-    different = {e['frame']: e['bounds'] for e in compare(actual, ideal)['errors']}
+    comparison = compare_replays(actual, ideal, (meta, rows), (ref, stills))
+    different = {e['frame']: e['bounds'] for e in comparison['errors']}
     height = meta['height']
     background = Image.new('RGB', (meta['width'], height), 'white')
     events = []
-    rows = list(map(json.loads, records))
     phases = Counter(r['phase'] for r in rows)
     if name == 'auto':
         checked(phases['pause'] > 0 and rows[0]['phase'] == rows[-1]['phase'] == 'auto',
@@ -155,8 +155,7 @@ def motion(folder, name):
         if name == 'late':
             checked(any(r.get('waiting') for r in rows) and
                     rows[-1]['position'] > rows[0]['extent'][1], '沒有等到下一章並繼續捲動')
-    for i, (row, raw) in enumerate(zip(rows, stills, strict=True)):
-        best = json.loads(raw)
+    for i, (row, best) in enumerate(zip(rows, stills, strict=True)):
         checked(abs(best['position'] - row['position']) < .001, f'{name} 第 {i} 幀位置不符')
         issues = displacement(rows[i-1], row, best, meta['chapters']) if i else []
         missing = visible_keys(best['blocks'], height) - visible_keys(row['blocks'], height)
