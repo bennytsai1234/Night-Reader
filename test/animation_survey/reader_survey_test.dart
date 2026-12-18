@@ -81,6 +81,7 @@ bool Function() _opDone(WidgetTester tester) {
 }
 
 /// 叫選單到 [shown]：狀態不對才點正文中央一下（不錄，只是讓下一步的起點對）。
+/// 在計時前備妥選單，避免把等候動畫的時間算進下一次點擊。
 Future<void> _menu(WidgetTester tester, {required bool shown}) async {
   if (shown ? _menuShown() : _menuHidden()) return;
   await tester.tapAt(_centre);
@@ -143,10 +144,13 @@ void main() {
           () => tester.tapAt(_centre),
           until: surveySteady(_menuShown),
         );
-        await step('reader05', '點「目錄」→目錄抽屜滑入', () async {
-          await _menu(tester, shown: true);
-          await tester.tap(find.text('目錄'));
-        }, until: surveySteady(_drawerOpen));
+        await _menu(tester, shown: true);
+        await step(
+          'reader05',
+          '點「目錄」→目錄抽屜滑入',
+          () => tester.tap(find.text('目錄')),
+          until: surveySteady(_drawerOpen),
+        );
         await step(
           'reader06',
           '目錄內甩動',
@@ -175,10 +179,13 @@ void main() {
           () => tester.tapAt(_centre),
           until: surveySteady(_menuShown),
         );
-        await step('reader10', '點「排版」→外觀與排版面板滑入', () async {
-          await _menu(tester, shown: true);
-          await tester.tap(find.text('排版'));
-        }, until: surveySteady(() => _sheetOpen() && _menuHidden()));
+        await _menu(tester, shown: true);
+        await step(
+          'reader10',
+          '點「排版」→外觀與排版面板滑入',
+          () => tester.tap(find.text('排版')),
+          until: surveySteady(() => _sheetOpen() && _menuHidden()),
+        );
         await step(
           'reader11',
           '面板裡字號加大',
@@ -209,13 +216,11 @@ void main() {
           () => goBack(tester),
           until: surveySteady(() => !_sheetOpen() && _menuShown()),
         );
+        await _menu(tester, shown: true);
         await step(
           'reader16',
           '選單點「進階」→閱讀偏好頁推入',
-          () async {
-            await _menu(tester, shown: true);
-            await tester.tap(find.text('進階'));
-          },
+          () => tester.tap(find.text('進階')),
           until: surveySteady(
             () => pageSettled(find.byType(ReadingSettingsPage)),
           ),
@@ -234,54 +239,61 @@ void main() {
           () => tester.tap(find.text('左右對齊')),
           until: surveySteady(() => true),
         );
-        await step('reader19', '閱讀偏好：繁簡轉換改成簡轉繁', () async {
-          // 繁簡轉換在清單下面，列表是懶建的，先捲過去（不錄）。
-          final list = find.descendant(
-            of: find.byType(ReadingSettingsPage),
-            matching: find.byType(Scrollable),
-          );
-          await tester.scrollUntilVisible(
-            find.text('簡轉繁'),
-            300,
-            scrollable: list.first,
-          );
-          await showSurveyTarget(tester, find.text('簡轉繁'));
-          await tester.tap(find.text('簡轉繁'));
-        }, until: surveySteady(() => true));
+        // 繁簡轉換在清單下面，列表是懶建的，先捲過去（不錄）。
+        final list = find.descendant(
+          of: find.byType(ReadingSettingsPage),
+          matching: find.byType(Scrollable),
+        );
+        await tester.scrollUntilVisible(
+          find.text('簡轉繁'),
+          300,
+          scrollable: list.first,
+        );
+        await showSurveyTarget(tester, find.text('簡轉繁'));
+        await step(
+          'reader19',
+          '閱讀偏好：繁簡轉換改成簡轉繁',
+          () => tester.tap(find.text('簡轉繁')),
+          until: surveySteady(() => true),
+        );
         await step(
           'reader20',
           '閱讀偏好返回閱讀器',
           () => goBack(tester),
           until: _opDone(tester),
         );
-        await step('reader21', '選單點「朗讀」→朗讀面板滑入', () async {
-          await _menu(tester, shown: true);
-          await tester.tap(find.text('朗讀'));
-        }, until: surveySteady(() => _sheetOpen() && _menuHidden()));
+        await _menu(tester, shown: true);
+        await step(
+          'reader21',
+          '選單點「朗讀」→朗讀面板滑入',
+          () => tester.tap(find.text('朗讀')),
+          until: surveySteady(() => _sheetOpen() && _menuHidden()),
+        );
         await step(
           'reader22',
           '朗讀面板關掉',
           () => goBack(tester),
           until: surveySteady(() => !_sheetOpen()),
         );
-        await step('reader23', '選單點「替換規則」→替換規則面板打開', () async {
-          await _menu(tester, shown: true);
-          await tester.tap(find.byTooltip('替換規則'));
-        }, until: surveySteady(() => true));
+        await _menu(tester, shown: true);
+        await step(
+          'reader23',
+          '選單點「替換規則」→替換規則面板打開',
+          () => tester.tap(find.byTooltip('替換規則')),
+          until: surveySteady(() => true),
+        );
         await step(
           'reader24',
           '替換規則面板關掉',
           () => goBack(tester),
           until: surveySteady(() => true),
         );
+        await _menu(tester, shown: true);
         final start = readerTextPosition(tester).pixels;
         await step(
           'reader25',
           '選單點「開始自動翻頁」→自動翻頁三秒',
-          () async {
-            await _menu(tester, shown: true);
-            await tester.tap(find.byTooltip('開始自動翻頁'));
-          },
+          () => tester.tap(find.byTooltip('開始自動翻頁')),
           minFrames: surveyFrames(const Duration(seconds: 3)),
           until: () {
             expect(
@@ -298,22 +310,32 @@ void main() {
           () => tester.tapAt(_centre),
           until: surveySteady(_menuShown),
         );
-        await step('reader27', '選單點「結束自動翻頁」', () async {
-          await _menu(tester, shown: true);
-          await tester.tap(find.byTooltip('結束自動翻頁'));
-        }, until: surveySteady(() => true));
-        await step('reader28', '選單點「下一章」→跳到下一章', () async {
-          await _menu(tester, shown: true);
-          await tester.tap(find.text('下一章'));
-        }, until: _opDone(tester));
-        await step('reader29', '選單點「上一章」→回到上一章', () async {
-          await _menu(tester, shown: true);
-          await tester.tap(find.text('上一章'));
-        }, until: _opDone(tester));
+        await _menu(tester, shown: true);
+        await step(
+          'reader27',
+          '選單點「結束自動翻頁」',
+          () => tester.tap(find.byTooltip('結束自動翻頁')),
+          until: surveySteady(() => true),
+        );
+        await _menu(tester, shown: true);
+        await step(
+          'reader28',
+          '選單點「下一章」→跳到下一章',
+          () => tester.tap(find.text('下一章')),
+          until: _opDone(tester),
+        );
+        await _menu(tester, shown: true);
+        await step(
+          'reader29',
+          '選單點「上一章」→回到上一章',
+          () => tester.tap(find.text('上一章')),
+          until: _opDone(tester),
+        );
+        await _menu(tester, shown: true);
         await step(
           'reader30',
           '拖章節進度條→放開跳到那一段',
-          () => _menu(tester, shown: true),
+          () async {},
           onFrame: dragOnFrames(
             tester,
             from: () {
@@ -326,15 +348,12 @@ void main() {
           until: _opDone(tester),
         );
         final distance = readerPageDistance(tester);
-        late double before;
+        await _menu(tester, shown: false);
+        var before = readerTextPosition(tester).pixels;
         await step(
           'reader31',
           '點右邊緣→翻下一頁',
-          () async {
-            await _menu(tester, shown: false);
-            before = readerTextPosition(tester).pixels;
-            await tester.tapAt(_rightEdge);
-          },
+          () => tester.tapAt(_rightEdge),
           until: surveySteady(() => !readerTextPosition(tester).isPageTurning),
         );
         expect(
@@ -342,14 +361,12 @@ void main() {
           closeTo(distance, 0.5),
           reason: '下一頁應捲動一頁',
         );
+        await _menu(tester, shown: false);
+        before = readerTextPosition(tester).pixels;
         await step(
           'reader32',
           '點左邊緣→翻上一頁',
-          () async {
-            await _menu(tester, shown: false);
-            before = readerTextPosition(tester).pixels;
-            await tester.tapAt(_leftEdge);
-          },
+          () => tester.tapAt(_leftEdge),
           until: surveySteady(() => !readerTextPosition(tester).isPageTurning),
         );
         expect(
@@ -367,13 +384,12 @@ void main() {
         );
         final position = readerTextPosition(tester);
         late double dragged;
+        await _menu(tester, shown: false);
+        before = position.pixels;
         await step(
           'reader33',
           '正文慢慢往上拖',
-          () async {
-            await _menu(tester, shown: false);
-            before = position.pixels;
-          },
+          () async {},
           onFrame: (frame) async {
             if (frame == steps + 1) dragged = position.pixels - before;
             await drag(frame);
@@ -387,17 +403,20 @@ void main() {
           closeTo(stepSize * (steps - 1), 0.5),
           reason: '慢拖應走完預定距離',
         );
+        await _menu(tester, shown: true);
         await step('reader34', '選單點日夜切換', () async {
-          await _menu(tester, shown: true);
           final dark = find.byTooltip('切換深色模式');
           await tester.tap(
             dark.evaluate().isNotEmpty ? dark : find.byTooltip('切換淺色模式'),
           );
         }, until: surveySteady(() => true, frames: 60));
-        await step('reader35', '選單點「返回」→離開閱讀器回書架', () async {
-          await _menu(tester, shown: true);
-          await tester.tap(find.byTooltip('返回'));
-        }, until: surveySteady(() => pageSettled(find.byType(BookshelfPage))));
+        await _menu(tester, shown: true);
+        await step(
+          'reader35',
+          '選單點「返回」→離開閱讀器回書架',
+          () => tester.tap(find.byTooltip('返回')),
+          until: surveySteady(() => pageSettled(find.byType(BookshelfPage))),
+        );
       },
     );
   });
