@@ -53,6 +53,23 @@ class QualityTest(unittest.TestCase):
         with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
             return main([str(self.folder)])
 
+    def test_block_order_even_when_pixels_match(self):
+        ink = Image.new('L', (10, 20), 255)
+        for key in [(0, 3), (0, 0), (2, 0), (1, 1)]:
+            errors = inspect_blocks([[0, 1, 0, 10], [*key, 10, 20]], ink)
+            self.assertEqual(errors[0]['kind'], '段落順序錯誤')
+        mixed = [[0, 0, 0, 5], [0, 2, 5, 10], [0, 2, 10, 20]]
+        self.assertEqual([e['kind'] for e in inspect_blocks(mixed, ink)], ['段落順序錯誤', '段落重複'])
+        with self.assertRaises(ValueError):
+            inspect_blocks(mixed + [[0, 3, 20, float('nan')]], ink)
+        self.assertFalse(inspect_blocks([[1, 0, 10, 20], [0, 1, 0, 10]], ink))
+        ideal = self.ideal()
+        self.rows[9]['blocks'].reverse()
+        for i, block in enumerate(self.rows[9]['blocks']):
+            block[2:] = [32*i, 32*(i+1)]
+        self.write_records()
+        self.assertIn(9, against_ideal(self.folder, ideal)['failed'])
+
     def test_full_row_gap_at_either_edge_is_a_defect(self):
         ink = Image.new('L', (10, 20), 255)
         self.assertFalse(inspect_blocks([[0, 1, .026, 19.55]], ink))
@@ -214,14 +231,14 @@ class QualityTest(unittest.TestCase):
 
     def test_ideal_keeps_subpixel_block_differences_without_failing(self):
         self.rows[6]['blocks'] = [[0, 60, -96, .101], [1, 0, .101, 95.576],
-                                  [7, 12, 95.576, 192]]
+                                  [1, 1, 95.576, 192]]
         self.write_records()
         ideal = self.ideal()
         self.rows[6]['blocks'] = self.rows[6]['blocks'][1:2]
         self.write_records()
         result = against_ideal(self.folder, ideal)
         self.assertEqual(result['failed'], [])
-        self.assertEqual(result['raw_missing'], [dict(frame=6, missing=[[0, 60], [7, 12]])])
+        self.assertEqual(result['raw_missing'], [dict(frame=6, missing=[[0, 60], [1, 1]])])
 
     def test_ideal_distinguishes_blank_margin_from_one_row_of_ink(self):
         self.move_to(8, 111)

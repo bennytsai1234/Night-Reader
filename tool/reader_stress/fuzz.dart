@@ -237,6 +237,8 @@ class _Run {
       if (at.charOffset == 0) issue('切倍率前未進入正文');
     }
     final before = sample();
+    // 操作結束的取樣同時供判讀與報告使用。中途的首拍仍分開量。
+    late final after = sample();
     final h = size.height;
     switch (name) {
       case 'drag':
@@ -262,10 +264,10 @@ class _Run {
         if (results.contains(false)) issue('連翻未完成', results);
         issue(
           before.movement(
-            sample(),
+            after,
             expected: 3 * (h - style.fontSize * style.effectiveLineHeight - 8),
           ),
-          [before, sample()],
+          [before, after],
         );
       case 'jump':
         final jump = reader.runtime.jumpToChapter(chapter);
@@ -273,8 +275,8 @@ class _Run {
         await jump;
         if (at.chapterIndex != chapter ||
             at.charOffset != 0 ||
-            !sample().tops.containsKey((chapter, 0))) {
-          issue('跳章落點錯誤', sample());
+            !after.tops.containsKey((chapter, 0))) {
+          issue('跳章落點錯誤', after);
         }
       case 'font':
       case 'resize':
@@ -302,7 +304,8 @@ class _Run {
         );
         frame++;
         if (name == 'scale' || name == 'style') {
-          issue(before.movement(sample(), restored: true), [before, sample()]);
+          final first = sample();
+          issue(before.movement(first, restored: true), [before, first]);
         }
         await settle();
         await changed;
@@ -315,18 +318,18 @@ class _Run {
             screen(tester) != size) {
           issue('重排未生效');
         }
-        if (at != before.location) issue('換版錨點改變', [before, sample()]);
+        final changedPage = name == _display ? sample() : after;
+        if (at != before.location) issue('換版錨點改變', [before, changedPage]);
         if (name == _display) {
-          final changedPage = sample();
           await open(before.location);
-          final fresh = sample();
+          final fresh = after;
           issue(changedPage.movement(fresh, restored: true), [
             changedPage,
             fresh,
           ]);
         }
         if (name == 'scale' || name == 'style') {
-          issue(before.movement(sample(), restored: true), [before, sample()]);
+          issue(before.movement(after, restored: true), [before, after]);
         }
       case 'reopen':
         await reader.viewport.settleScroll!();
@@ -336,7 +339,7 @@ class _Run {
         );
         if (saved != before.location) issue('存檔偏移', [before, saved.toJson()]);
         await open(saved);
-        issue(before.movement(sample(), restored: true), [before, sample()]);
+        issue(before.movement(after, restored: true), [before, after]);
       default:
         throw ArgumentError(name);
     }
@@ -347,7 +350,7 @@ class _Run {
       'size': [size.width, size.height],
       'font': style.fontSize,
       'kraft': kraft,
-      'sample': sample(),
+      'sample': after,
     });
   }
 

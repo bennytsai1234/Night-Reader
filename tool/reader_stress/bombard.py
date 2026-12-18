@@ -9,7 +9,7 @@ from PIL import Image, ImageChops
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fling import book_edge
-from quality import checked, compare_replays, frame_image, missing_blocks, movement, replay, snap, visible_keys
+from quality import block_order, checked, compare_replays, frame_image, missing_blocks, movement, replay, snap, visible_keys
 
 
 def common_shift(before, after):
@@ -158,6 +158,7 @@ def motion(folder, name):
     for i, (row, best) in enumerate(zip(rows, stills, strict=True)):
         checked(abs(best['position'] - row['position']) < .001, f'{name} 第 {i} 幀位置不符')
         issues = displacement(rows[i-1], row, best, meta['chapters']) if i else []
+        issues.extend(e['kind'] for e in block_order(row['blocks']))
         missing = visible_keys(best['blocks'], height) - visible_keys(row['blocks'], height)
         shift = None
         if i in different or missing:

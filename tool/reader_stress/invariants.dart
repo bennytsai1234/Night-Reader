@@ -22,10 +22,33 @@ class ReadingSample {
 
   static String? coverage(List<List<num>> blocks, double height) {
     if (blocks.isEmpty) return '空頁';
+    if (!height.isFinite ||
+        height <= 0 ||
+        blocks.any(
+          (b) =>
+              b.length != 4 ||
+              b[0] is! int ||
+              b[1] is! int ||
+              b[0] < 0 ||
+              b[1] < 0 ||
+              !b[2].isFinite ||
+              !b[3].isFinite,
+        )) {
+      return '段落資料無效';
+    }
     var edge = 0.0;
+    (num, num)? previous;
     final seen = <(num, num)>{};
     for (final b in blocks.toList()..sort((a, b) => a[2].compareTo(b[2]))) {
       if (!seen.add((b[0], b[1]))) return '段落重複';
+      if (previous != null) {
+        final (chapter, block) = previous;
+        if ((b[0], b[1]) != (chapter, block + 1) &&
+            (b[0], b[1]) != (chapter + 1, 0)) {
+          return '段落順序錯誤';
+        }
+      }
+      previous = (b[0], b[1]);
       // 只擦到視窗邊緣、連一整列實體像素都沒有時，不推定缺字。
       if (b[2] > edge + .01 && (edge > 0 || b[2] >= 1)) return '段落缺口';
       if (b[3] <= b[2] || (edge > 0 && b[2] < edge - .01)) return '段落重疊';

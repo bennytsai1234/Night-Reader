@@ -88,17 +88,30 @@ def movement(before, after, dy):
                 rect=[x0, y0+top, x1, y1+top])
 
 
-def inspect_blocks(blocks, ink):
-    """測試書只有實心文字段和章名。檢查整個可視區，含剛進入的新段落。"""
+def block_order(blocks):
     errors = []
-    edge = 0.0
+    previous = None
     seen = set()
     for chapter, block, top, bottom in sorted(blocks, key=lambda b: b[2]):
-        checked(math.isfinite(top) and math.isfinite(bottom) and bottom > top,
-                '段落尺寸無效')
-        if (chapter, block) in seen:
-            errors.append(dict(kind='段落重複', block=[chapter, block]))
-        seen.add((chapter, block))
+        checked(type(chapter) is int and chapter >= 0 and type(block) is int and block >= 0
+                and math.isfinite(top) and math.isfinite(bottom) and bottom > top, '段落資料無效')
+        key = chapter, block
+        if key in seen:
+            errors.append(dict(kind='段落重複', block=list(key)))
+        elif previous is not None:
+            c, b = previous
+            if key not in ((c, b+1), (c+1, 0)):
+                errors.append(dict(kind='段落順序錯誤', block=list(key)))
+        seen.add(key)
+        previous = key
+    return errors
+
+
+def inspect_blocks(blocks, ink):
+    """測試書只有實心文字段和章名。檢查整個可視區，含剛進入的新段落。"""
+    errors = block_order(blocks)
+    edge = 0.0
+    for chapter, block, top, bottom in sorted(blocks, key=lambda b: b[2]):
         # 貼住視窗邊界時，連一整列像素都放不下的留白不算漏段。
         if top > edge + 0.01 and (edge > 0 or top >= 1):
             errors.append(dict(kind='段落缺口', y=[edge, top]))
@@ -154,6 +167,9 @@ def compare_replays(folder, reference, actual, ideal):
     for index, (first, second) in enumerate(zip(original, records, strict=True)):
         checked(first['frame'] == second['frame'] == index and
                 first['target'] == second['target'], f'第 {index} 幀手勢不同')
+        if not baseline.get('ideal'):
+            checked(not block_order(first['blocks']) and not block_order(second['blocks']),
+                    f'第 {index} 幀段落順序無效')
         old = (reference / f'{index}.png').read_bytes()
         new = (folder / f'{index}.png').read_bytes()
         with Image.open(BytesIO(old)) as a, Image.open(BytesIO(new)) as b:
@@ -306,7 +322,7 @@ def against_ideal(folder, ideal):
         first = by_position.setdefault(round(position, 3), (index, digest))
         checked(first[1] == digest, f'第 {index} 幀理想畫面和第 {first[0]} 幀同位置卻不同')
         got = frame_image(folder, index, background)
-        issues = []
+        issues = block_order(record['blocks'])
         if last is not None:
             requested, moved = target - last[0], position - last[1]
             # 前面落後的距離會讓回程提早到書首，到頂後捲不動不算這一步的錯。
@@ -342,7 +358,9 @@ def against_ideal(folder, ideal):
     for path in paths:
         index = int(path.stem.split('-')[1])
         want = {(c, b): (top, bottom) for c, b, top, bottom in perfect[index]['blocks']}
-        got = {(c, b): (top, bottom) for c, b, top, bottom in json.loads(path.read_text(encoding='utf-8'))}
+        blocks = json.loads(path.read_text(encoding='utf-8'))
+        checked(not block_order(blocks), f'第 {index} 幀全新開書段落順序無效')
+        got = {(c, b): (top, bottom) for c, b, top, bottom in blocks}
         common = sorted(want.keys() & got.keys())
         checked(len(common) >= 3, f'第 {index} 幀全新開書和理想畫面沒有共同段落')
         shift = got[common[0]][0] - want[common[0]][0]
