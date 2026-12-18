@@ -18,7 +18,7 @@
 - `fuzz` 每個種子混合拖、甩、急捲、反向、連翻、跳章、字級、顏色、尺寸、自動捲動、重開與正文中切倍率，最後固定實體尺寸模擬更改系統顯示大小。先確認 `fuzz-<種子>.json` 的 `completed` 為真，再看 `failures`，用相同種子、成本、起始倍率加上印出的 `REPLAY_STEPS` 重播最短操作。急捲碰到已排版邊緣少走列為[已知第 2 類](../research/reader-bombard.md)，仍回傳失敗。
 - `smooth` 用 120 Hz 慣性、逐步降低自動捲動速度、停穩和跳章，查步距、行間相對位移、閃爍、換場位置與紙面透明度。看 `smooth.json` 的種子與幀號，在 `smooth/<種子>/` 查逐幀數值與像素判讀。捲動時只保留最近三幀做比較，偵測到像素異常才把當時的畫面存成 PNG。重建和排版突增只列在 `work_spikes`，無法由此推定裝置掉幀。重算數值並讀取已保存的像素判讀用 `python3 -I tool/reader_stress/smooth.py <輸出目錄>/smooth`。重算時核對種子範圍與筆數，未記錄範圍的舊資料只能確認現有種子連續。要重驗像素演算法，使用原種子重新取樣。
 - 閱讀器離線壓測按需跑 `tool/reader_stress/run.sh`。預設七組，可指定一組或多組：`fixed` 跨章與操作 500 次、`close` 返回重開 100 次、`ctrl` 先停再返回對照、`edge` 慢章與接手、`light` 與 `dark` 字行比對、`soak` 模擬連讀 30 分鐘。另用 `gc` 量拖動 6 秒、`continuous` 量連拖 60 秒的回收時機。原始記錄與各組耗時在 `.local/reader-stress/`。
-- 原路回捲用 `tool/reader_stress/run.sh return`，核對短程、長程及快速回捲的可見範圍、進度、尺寸共用、每次更新製圖數及離開後保留的段落，讀輸出目錄的 `*-path.tsv` 和 `*-live.tsv`。
+- 原路回捲用 `tool/reader_stress/run.sh return`，核對短程、長程及快速回捲的可見範圍、進度、尺寸共用、每步方向與位移上限、停穩位置及離開後保留的段落，讀輸出目錄的 `*-path.tsv` 和 `*-live.tsv`。
 - 單獨重播淺深色逐幀畫面用 `tool/reader_stress/run.sh visual`。核對同一版連跑兩次，或兩版同主題的逐幀原圖是否逐位元相同，用 `python3 tool/reader_stress/quality.py <畫面目錄> --reference <另一次畫面目錄>`，結果列出有差異的幀與像素範圍。
 - 驗收快滑、長捲、跨章與捲回原位用 `tool/reader_stress/run.sh ideal`，預設驗收長段落淺色（`ideal-long-light`，每段約 400 字）。加 `READER_LIGHT_ONLY=1` 可略過另跑的淺深色切換測試。短段落與深色另有 `ideal-light`、`ideal-dark`、`ideal-long-dark`。從第 3 章起捲，急捲段預設每幀 1,500 邏輯像素、連續 24 幀（`QUALITY_STEP`、`QUALITY_FAST`）。前後各預排 3,000 邏輯像素，畫面快取各一屏。只有全書第一段在畫面上時捲不動才算到書首，停在上一章還沒接上的上緣算停住。
 - 每步按實際停到的位置停穩重拍理想圖。看 `<組>.json` 的 `failed` 與 `steps` 查「畫面位移不符」、「缺段」、「像素不同」。`raw_missing` 按幀保留理想輪有、當幀沒有的 `[章, 段]`，合格步也保留差異。整段在畫面內時查段落清單與整段空白。只露出一部分時，理想圖在那一帶有筆畫、當幀卻空白才算缺段。只露出留白或沒有完整像素列時仍比對整張圖。全新開書的抽樣只核對段落高度與相對位置。
@@ -31,7 +31,7 @@
 - Android 模擬器逐行截圖比較用 `tool/phone_trace/text_motion.py`。
 - 比對 120 Hz 模擬器的正文快滑用 `python tool/phone_trace/reader_scroll_report.py <場景資料夾…>`，每組放 `scene.sh` 錄的 `scene-r-scroll-輪次.pftrace`，逐次對照主執行緒、繪製及系統更新延遲。連續向前甩用 `steps-emulator/r-forward.txt` 錄 `scene-r-forward-輪次.pftrace`，同一工具加 `--scene r-forward` 另計。驗收加 `--strict`，每組至少三輪，核對 120 Hz 與完整手勢。每次按下後 1.3 秒內，從第一張換上的畫面起一併檢查相鄰畫面的間隔，任一輪有輕微或明顯停頓即失敗。加 `--details` 另列每次停頓的兩幀開始間隔、系統收下至顯示的時間與系統合成標記。
 - 限速模擬器錄製正文快滑時，設定 `ANDROID_SERIAL`、`NR_PACKAGE`、`PY` 和全新目錄 `OUT`，第一本書停在同一書首，從書架執行 `tool/phone_trace/emulator_round.sh reader <書首參考圖>`，核對正文和版本後向前與往返各三輪，逐拍報告在 `$OUT/report`。
-- 長捲品質驗收用 `tool/reader_stress/run.sh quality <同版追蹤目錄>`，目錄放向前與往返快滑各三輪的原始追蹤，`python3` 需有 Pillow，`PY` 指向裝有 perfetto 的 Python。淺深色重播逐幀檢查手勢、正文、段落與進度。裝置從第一次按下後的首張畫面到最後一張逐一比對 120 Hz 每拍時限，不在換手勢時切斷。按下到下一張另列。查輸出目錄下 `android/edges.tsv` 的每個畫面間隔、`during_snapshot_ms` 的文字製圖與 `draws.tsv` 的整幀繪製。製圖包含字形準備，兩者不能相加。查 `queue.tsv` 核對兩次整幀繪製起點間最多製圖幾次、重複製圖的區間數和佇列滿的次數。`phases.tsv` 分場列中位數和第 95 百分位，同方向至少三場且更新頻率全數符合才彙總。離線重播不計裝置停頓。
+- 長捲品質驗收用 `tool/reader_stress/run.sh quality <同版追蹤目錄>`，目錄放向前與往返快滑各三輪的原始追蹤，`python3` 需有 Pillow，`PY` 指向裝有 perfetto 的 Python。淺深色重播逐幀檢查手勢、正文、段落與進度。裝置從第一次按下後的首張畫面到最後一張逐一比對 120 Hz 每拍時限，不在換手勢時切斷。按下到下一張另列。查輸出目錄下 `android/edges.tsv` 的每個畫面間隔與 `draws.tsv` 的整幀繪製。`summary.tsv` 的 `full_pipeline` 列繪製管線滿載次數，不能直接當成掉幀數。`phases.tsv` 分場列中位數和第 95 百分位，同方向至少三場且更新頻率全數符合才彙總。離線重播不計裝置停頓。
 
 ## 定位超時函式與繪製對照組
 

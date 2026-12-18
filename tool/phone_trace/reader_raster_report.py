@@ -4,7 +4,7 @@ NR_PACKAGE=com.inkpage.reader.debug python reader_raster_report.py <追蹤目錄
 回傳 0 代表時序通過，1 是有超時，2 是資料不足。排程時間來自 Android 客體，
 不等於顯示卡工作時間，不能從繪製次數推算停頓次數。
 edges.tsv 的 during 欄是該區間內的實際工作，包含尚未上螢幕的工作。
-離屏成像與字形準備有重疊，不能相加。draw_start_ms 才是換上該張的繪製配對。
+draw_start_ms 才是換上該張的繪製配對。
 """
 import argparse
 from bisect import bisect_left, bisect_right
@@ -85,17 +85,9 @@ def duration_summary(times):
             durations[int(.95*n)]/1e6, durations[-1]/1e6, sum(durations)/1e6]
 
 
-def snapshots(trace):
-    # 同步製圖的外層包含實際成像，非同步則直接進入成像。取時間聯集，
-    # 同一段工作只記一次，兩種提交方式交錯時也保留完整成本。
-    return Intervals((row.ts, row.ts + row.dur)
-                     for kind in ('SnapshotDisplayList (impeller)', 'DoMakeRasterSnapshot')
-                     for row in trace.slices(trace.raster, kind))
-
-
-def during(a, b, on_screen, snapshot, atlas, bulk, scheduled):
+def during(a, b, on_screen, atlas, bulk, scheduled):
     """相鄰呈現之間的工作，保留整幀繪製以外的字形與排程時間。"""
-    return [v / 1e6 for v in (snapshot.duration(a, b), atlas.duration(a, b),
+    return [v / 1e6 for v in (atlas.duration(a, b),
                                atlas.outside(a, b, on_screen), bulk.duration(a, b),
                                scheduled.duration(a, b), scheduled.outside(a, b, on_screen))]
 
@@ -112,22 +104,11 @@ def gesture_rows(trace, events, seen):
                len(points), max(b-a for a, b in zip(points, points[1:]))/1e6]
 
 
-def queue_summary(draws, snapshots, full, start, end):
-    """從第一張到最後一張，按相鄰兩次整幀繪製起點統計其間啟動的製圖。"""
-    frames = [row.ts for row in draws if start <= row.ts < end]
-    work = [(a, b) for a, b in snapshots.spans if start <= a < end]
-    starts = [a for a, _ in work]
-    boundaries = [bisect_left(starts, ts) for ts in frames]
-    peak = repeated = longest = 0
-    for left, right in zip(boundaries, boundaries[1:]):
-        peak = max(peak, right - left)
-        repeated += right - left > 1
-        longest = max(longest, sum(b-a for a, b in work[left:right]))
-    return [len(frames), len(work), peak, repeated, longest/1e6,
-            sum(start <= item.ts < end for item in full)]
+def full_pipeline_count(events, first, end):
+    return sum(first <= item.ts < end for item in events)
 
 
-def analyse(trace, name, draws_out, edges_out, gestures_out, phases_out, queue_out):
+def analyse(trace, name, draws_out, edges_out, gestures_out, phases_out):
     events = trace.q(f"""select s.ts,s.name from slice s join thread_track t
       on t.id=s.track_id where t.utid={trace.main} and s.depth=0 and
       (s.name like 'dispatchInputEvent MotionEvent ACTION_DOWN%' or
@@ -152,14 +133,12 @@ def analyse(trace, name, draws_out, edges_out, gestures_out, phases_out, queue_o
         return Intervals((r.ts, r.ts+r.dur) for r in rows)
 
     phases = [spans_of(rows) for rows in raster.values()]
-    draw_spans, snapshot_spans = spans_of(draws), snapshots(trace)
+    draw_spans = spans_of(draws)
     for row in gesture_rows(trace, events, seen):
         gestures_out.writerow([name, *row])
     for kind, spans in [('Animator::BeginFrame', begins), *trace.ui_phases(),
                         ('Rasterizer::DrawToSurfaces', draws), *raster.items()]:
         phases_out.writerow([name, kind, *phase_summary(spans, starts[0], seen[-1])])
-    phases_out.writerow([name, '離屏製圖', *duration_summary(
-        b-a for a, b in snapshot_spans.spans if starts[0] <= a <= seen[-1])])
     # 依系統收下的畫面配對。取不到時保留原間隔，不以時間最近的一幀代替。
     frame_map = trace.frame_map(shown, begins, draws)
     gaps = []
@@ -174,7 +153,7 @@ def analyse(trace, name, draws_out, edges_out, gestures_out, phases_out, queue_o
                             int(b-a > BEAT_NS), count,
                             begin.dur/1e6 if begin else '',
                             trace.ms(draw.ts) if draw else '',
-                            *during(a, b, draw_spans, snapshot_spans, phases[0], phases[1], cpu)])
+                            *during(a, b, draw_spans, phases[0], phases[1], cpu)])
     lo, hi = bisect_right(ticks, starts[0])-1, bisect_left(ticks, seen[-1])
     hz = (hi-lo)*1e9 / (ticks[hi]-ticks[lo])
     excluded = Intervals(phases[0].spans + phases[-1].spans)
@@ -203,8 +182,8 @@ def analyse(trace, name, draws_out, edges_out, gestures_out, phases_out, queue_o
     phases_out.writerow([name, '畫面間隔', *distribution])
     first = seen[bisect_left(seen, starts[0])]
     full = trace.slices(trace.main, 'PipelineFull')
-    queue_out.writerow([name, hz, *queue_summary(draws, snapshot_spans, full, first, seen[-1])])
-    return [name, hz, *distribution[:2], multiple, n, slow, glyph_heavy, over], gaps
+    full_count = full_pipeline_count(full, first, seen[-1])
+    return [name, hz, *distribution[:2], multiple, n, slow, glyph_heavy, over, full_count], gaps
 
 
 def main(argv=None):
@@ -218,20 +197,17 @@ def main(argv=None):
          (args.out/'edges.tsv').open('x', encoding='utf-8', newline='') as e, \
          (args.out/'gestures.tsv').open('x', encoding='utf-8', newline='') as g, \
          (args.out/'phases.tsv').open('x', encoding='utf-8', newline='') as pfile, \
-         (args.out/'queue.tsv').open('x', encoding='utf-8', newline='') as q, \
          (args.out/'summary.tsv').open('x', encoding='utf-8', newline='') as s:
-        draws, edges, gestures, phases, queue, summary = [
-            csv.writer(f, delimiter='\t', lineterminator='\n') for f in (d, e, g, pfile, q, s)]
-        queue.writerow(('scene hz draws snapshots max_between_draws pairs_with_two_or_more '
-                        'max_sum_ms full_pipeline').split())
+        draws, edges, gestures, phases, summary = [
+            csv.writer(f, delimiter='\t', lineterminator='\n') for f in (d, e, g, pfile, s)]
         gestures.writerow('scene gesture down_ms up_ms last_display_ms presentations max_gap_ms'.split())
         phases.writerow('scene phase n over_one over_four mid_ms p95_ms max_ms sum_ms'.split())
         draws.writerow('scene gesture start_ms draw_ms atlas_ms bulk_ms append_ms render_ms swap_ms cpu_outside_atlas_ms cpu_outside_atlas_swap_ms'.split())
         edges.writerow(('scene gesture kind start_ms end_ms gap_ms over_budget refresh_signals '
-                        'main_ms draw_start_ms during_snapshot_ms during_atlas_ms '
+                        'main_ms draw_start_ms during_atlas_ms '
                         'during_atlas_outside_draw_ms during_bulk_ms during_raster_cpu_ms '
                         'during_raster_cpu_outside_draw_ms').split())
-        summary.writerow('scene hz intervals late multiple_signals draws over_four_beats glyph_majority cpu_outside_over'.split())
+        summary.writerow('scene hz intervals late multiple_signals draws over_four_beats glyph_majority cpu_outside_over full_pipeline'.split())
         for scene in ('r-forward', 'r-scroll'):
             displayed = []
             valid = 0
@@ -243,7 +219,7 @@ def main(argv=None):
                 trace = None
                 try:
                     trace = Trace(str(p))
-                    row, times = analyse(trace, p.stem, draws, edges, gestures, phases, queue)
+                    row, times = analyse(trace, p.stem, draws, edges, gestures, phases)
                     summary.writerow(row)
                     _, hz, gaps, late, multi, *_ = row
                     print(f'{p.stem} {hz:.3f} Hz，{gaps} 個間隔有 {late} 個超過一拍，'
