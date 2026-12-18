@@ -168,6 +168,17 @@ cat > "$work/bin/flutter" <<'EOF'
 echo "情境：10 幀，中位數 1.0ms，最大 2.0ms，超過 8.0ms 的 0 幀，主執行緒合計 10.0ms"
 echo "  動畫中（不含點下去後的第 0 幀） 9 幀，最大 2.0ms（第 1 幀）、超過 8.0ms 的 0 幀、重建元件合計 9 個、最多 1 個（第 1 幀）；靜止時 1 幀，最大 1.0ms（第 -1 幀）、超過 8.0ms 的 0 幀"
 case $FAKE_FLUTTER in
+  view)
+    if [ -n "${FRAME_RECORD:-}" ]; then
+      [ ! -d "$TMPDIR/night-reader-frame-budget.lock" ] || exit 3
+      if command -v flock >/dev/null; then
+        flock -n "$WORK_LOCK" true && exit 4
+      fi
+      echo recorded >>"$TMPDIR/events"
+    else
+      [ -d "$TMPDIR/night-reader-frame-budget.lock" ] || exit 5
+      echo measured >>"$TMPDIR/events"
+    fi ;;
   mixed) [ "$6 $7 $8" = 'frame_budget test/frame_budget/a_test.dart test/frame_budget/b_test.dart' ] || exit 1 ;;
   fail) exit 1 ;;
   interrupt) kill -INT "$(cut -d' ' -f1 "$TMPDIR/night-reader-frame-budget.lock/owner")" ;;
@@ -177,6 +188,8 @@ chmod +x "$work/bin/flutter"
 (
   cd "$repo"
   git init -q
+  mkdir -p test/support
+  touch test/support/frame_capture.dart
   echo a > test/frame_budget/a_test.dart
   echo b > test/frame_budget/b_test.dart
   git add . && git -c user.name=t -c user.email=t@t commit -q -m base
@@ -233,4 +246,43 @@ if out=$(compare ok) && printf '%s\n' "$out" | grep -q '接手它的鎖' && clea
 else
   printf 'FAIL 接手失效的鎖\n%s\n' "$out" >&2
   exit 1
+fi
+
+# 計時期間保留兩種鎖，錄影只留工作區，組頁時都已釋放。
+cat > "$work/bin/python" <<'EOF'
+#!/bin/sh
+set -eu
+[ ! -d "$TMPDIR/night-reader-frame-budget.lock" ]
+if command -v flock >/dev/null; then flock -n "$WORK_LOCK" true; fi
+echo page >>"$TMPDIR/events"
+EOF
+chmod +x "$work/bin/python"
+if [ "$(uname -s)" = Linux ]; then
+  export WORK_LOCK="$repo/.dart_tool/flutter-test.lock"
+  FRAME_VIEW=1 FRAME_REPEAT=2 compare view >"$work/view.log" || { cat "$work/view.log"; exit 1; }
+  [ "$(tr '\n' ' ' <"$work/tmp/events")" = 'measured measured measured measured recorded recorded page ' ] && clean || {
+    cat "$work/view.log" >&2
+    exit 1
+  }
+  echo 'ok   複測保留計時鎖，錄影只留建置鎖，組頁釋放兩者'
+fi
+
+# 另一工作區計時時，等待者不應擋住本工作區的快測。
+if [ "$(uname -s)" = Linux ]; then
+  mkdir "$lock"
+  echo "$$ 另一個工作區" > "$lock/owner"
+  compare ok >"$work/wait.log" &
+  waiter=$!
+  n=0
+  until grep -q '等別的量測結束' "$work/wait.log"; do
+    n=$((n + 1))
+    if [ "$n" -ge 100 ]; then cat "$work/wait.log"; exit 1; fi
+    sleep 0.1
+  done
+  flock -n "$WORK_LOCK" true
+  rm "$lock/owner"
+  rmdir "$lock"
+  wait "$waiter"
+  clean
+  echo 'ok   排隊等計時不擋本工作區快測'
 fi

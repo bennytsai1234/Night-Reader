@@ -14,14 +14,35 @@ nr_disk_dir() {
 
 nr_test_slot() {
   [[ $OSTYPE == linux* ]] || return 0
+  nr_build_slot "$(dirname "${BASH_SOURCE[0]}")/.." || return 1
+  nr_test_storage
+}
+
+nr_build_slot() {
+  if [[ $OSTYPE != linux* ]]; then
+    nr_directory_slot "$1/.dart_tool/flutter_test.lock" >&2
+    return
+  fi
   # 同一份 Flutter 建置產物不能同時寫入。
-  local dir="$(dirname "${BASH_SOURCE[0]}")/../.dart_tool"
+  local dir=$1/.dart_tool
   mkdir -p "$dir" || return 1
   exec 9>>"$dir/flutter-test.lock" || return 1
   if ! flock -n 9; then
     echo '這個工作區已有測試在跑，等前一批結束。' >&2
     flock 9 || return 1
   fi
+}
+
+nr_release_build_slot() {
+  if [[ $OSTYPE == linux* ]]; then
+    exec 9>&-
+  else
+    nr_release_directory_slot "$1/.dart_tool/flutter_test.lock"
+  fi
+}
+
+nr_test_storage() {
+  [[ $OSTYPE == linux* ]] || return 0
   local tmp=${TMPDIR:-/var/tmp}
   case $(stat -f -c %T -- "$tmp" 2>/dev/null) in
     ''|tmpfs|ramfs) tmp=/var/tmp ;;
@@ -120,7 +141,7 @@ nr_test_args() {
 # 沒有 flock 的平台使用工作區鎖。mkdir 到登記 pid 之間可能被中止。
 # 只有成功獨佔建立 pid 的程序能開跑。rmdir 只會移除仍然空的目錄。
 nr_directory_slot() {
-  local lock=$1 owner waiting= empty=
+  local lock=$1 owner waiting='' empty=''
   mkdir -p "$(dirname "$lock")" || return 1
   while true; do
     if mkdir "$lock" 2>/dev/null; then
