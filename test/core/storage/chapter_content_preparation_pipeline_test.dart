@@ -224,6 +224,55 @@ void main() {
     expect(site.fetches, 0);
   });
 
+  group('有網址的網路分卷', () {
+    final volume = BookChapter(
+      url: 'https://s.example/intro',
+      title: '第一卷',
+      bookUrl: book.bookUrl,
+      isVolume: true,
+    );
+    final configured = BookSource.fromJson({
+      'bookSourceName': '測試',
+      'bookSourceUrl': book.origin,
+      'ruleContent': {'content': 'class.text@text'},
+    });
+
+    Future<ChapterContentPreparationResult> readEmpty(
+      BookChapter chapter, {
+      bool configuredRule = true,
+      bool refresh = false,
+    }) => ChapterContentPreparationPipeline(
+      book: book,
+      contentStore: store,
+      sourceDao: BookSourceDao(db),
+      service: _BorrowedMeanwhile(() async {}, reply: '  '),
+      getSource: () => configuredRule ? configured : source,
+    ).prepare(chapterIndex: 0, chapter: chapter, forceRefresh: refresh);
+
+    test('成功讀到空卷首可以翻過，且不把空白存成已下載', () async {
+      final result = await readEmpty(volume);
+      expect(result.isReady, isTrue);
+      expect(result.content, isEmpty);
+      expect(await store.getContentEntry(book: book, chapter: volume), isNull);
+    });
+
+    test('重抓空卷首不蓋掉已儲存的卷首語', () async {
+      await store.saveRawContent(book: book, chapter: volume, content: '原文');
+      await readEmpty(volume, refresh: true);
+      expect(await store.getRawContent(book: book, chapter: volume), '原文');
+    });
+
+    test('缺規則或普通章節仍回報空正文', () async {
+      expect((await readEmpty(volume, configuredRule: false)).isReady, isFalse);
+      final chapter = BookChapter(
+        url: 'https://s.example/c',
+        title: '一',
+        bookUrl: book.bookUrl,
+      );
+      expect((await readEmpty(chapter)).isReady, isFalse);
+    });
+  });
+
   group('an automatic fetch that arrives after the reader borrowed the '
       'chapter hands back the borrowed text', () {
     final chapter = BookChapter(
