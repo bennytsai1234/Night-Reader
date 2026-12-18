@@ -3,7 +3,7 @@
 照 Flutter 3.47 的原始碼重寫曲線與模擬（`Cubic` 的二分逼近、
 `ClampingScrollSimulation`、`AnimationController.fling` 的臨界阻尼彈簧），
 在固定的幀格上取樣，不量真實時間。`motion_samples.dart` 用真的 Curve 物件
-在同一組幀格上吐值，`--check` 比對兩邊一致。
+在同一組幀格上取樣，`--check` 同時核對基準與夜讀的實際曲線。
 
   python3 tool/animation_survey/motion_curves.py [--out 目錄] [--exact] [--check samples.json]
 
@@ -73,14 +73,6 @@ def exact_cubic(a: float, b: float, c: float, d: float) -> Curve:
     return f
 
 
-def interval(begin: float, end: float, curve: Curve) -> Curve:
-    def f(t: float) -> float:
-        t = min(max((t - begin) / (end - begin), 0.0), 1.0)
-        return curve(t) if 0.0 < t < 1.0 else t
-
-    return f
-
-
 def flipped(curve: Curve) -> Curve:
     return lambda t: 1.0 - curve(1.0 - t)
 
@@ -114,6 +106,7 @@ CUBICS = {
     'easeIn': (0.42, 0.0, 1.0, 1.0),
     'fastOutSlowIn': (0.4, 0.0, 0.2, 1.0),
     'legacyDecelerate': (0.0, 0.0, 0.2, 1.0),
+    'legacyAccelerate': (0.4, 0.0, 1.0, 1.0),
     'emphasizedDecelerate': (0.05, 0.7, 0.1, 1.0),
     'emphasizedAccelerate': (0.3, 0.0, 0.8, 0.15),
     'linearToEaseOut': (0.35, 0.91, 0.33, 0.97),
@@ -202,6 +195,12 @@ def frame_times(duration_s: float, hz: int, lead: int = 0) -> list[float]:
 
 def snap_round(physical: float) -> float:
     """閱讀器正文（`RenderReaderPixelAlignment`）：四捨五入到實體像素。"""
+    magnitude = abs(physical)
+    lower = math.floor(magnitude)
+    fraction = magnitude - lower
+    tolerance = 1e-10 + magnitude * sys.float_info.epsilon
+    if fraction and abs(fraction - 0.5) <= tolerance:
+        return math.copysign(lower + 1, physical)
     return float(round(physical))
 
 
@@ -211,20 +210,6 @@ def snap_away(physical: float, origin: float = 0.0) -> float:
     if abs(physical - nearest) < 1e-3:
         return float(nearest)
     return float(math.floor(physical) if physical < origin else math.ceil(physical))
-
-
-def curve_track(key, label, name, duration_ms, distance, hz, dpr, snap=None, lead=0, flip_dir=False):
-    f = curve(name)
-    g = curve(name, exact=True)
-    ts = frame_times(duration_ms / 1000, hz, lead)
-    T = duration_ms / 1000
-    raw = [f(t / T) * distance for t in ts]
-    exact = [g(t / T) * distance for t in ts]
-    if snap is None:
-        drawn = [v * dpr for v in raw]
-    else:
-        drawn = [snap(v * dpr) for v in raw]
-    return Track(key, label, hz, raw, drawn, 'px', exact)
 
 
 # ─── 指標 ─────────────────────────────────────────────────────────────────
@@ -343,7 +328,7 @@ def build(dpr: float, exact: bool = False) -> list[Track]:
             T = ms / 1000
             ts = frame_times(T, hz)
             raw = [f(t / T) * travel for t in ts]
-            ex = [g(t / T) * travel for t in ts]
+            ex = raw if exact else [g(t / T) * travel for t in ts]
             scale = 1.0 if unit == 'alpha' else dpr
             if snap == 'round':
                 drawn = [snap_round(v * scale) for v in raw]
@@ -357,10 +342,10 @@ def build(dpr: float, exact: bool = False) -> list[Track]:
     return tracks
 
 
-def chained_page_turn(hz: int, dpr: float, ms: int, tap_at: float) -> dict:
+def chained_page_turn(hz: int, dpr: float, ms: int, tap_at: float, exact: bool = False) -> dict:
     """連點翻頁：第一下翻到 [tap_at]（0–1 的時間）時第二下從當下位置重起一條 easeOutCubic。"""
     page = 700 - 24 - 8.0
-    f = curve('easeOutCubic')
+    f = curve('easeOutCubic', exact=exact)
     T = ms / 1000
     dt = 1 / hz
     k = round(tap_at * T / dt)
@@ -383,27 +368,51 @@ def chained_page_turn(hz: int, dpr: float, ms: int, tap_at: float) -> dict:
     }
 
 
+FLUTTER_CURVES = (set(CUBICS) - {'legacyAccelerate'}) | {
+    'decelerate', 'appSpring', 'easeInCubic.flipped',
+}
+APP_CURVES = (set(CUBICS) - {'easeIn', 'emphasizedAccelerate', 'linearToEaseOut', 'telegram'}) | {
+    'emphasized', 'easeInCubic.flipped',
+}
+
+
+def check_samples(data):
+    for group, names in [('curves', FLUTTER_CURVES), ('appCurves', APP_CURVES)]:
+        samples = data.get(group) if isinstance(data, dict) else None
+        if not isinstance(samples, dict) or set(samples) != names:
+            raise ValueError(f'{group} 必須包含 {len(names)} 條指定曲線')
+        worst = 0.0
+        for name, values in samples.items():
+            if not isinstance(values, list) or len(values) != 1001:
+                raise ValueError(f'{group}/{name} 必須有 1001 點')
+            f = extra_curve(name, exact=group == 'appCurves')
+            for i, v in enumerate(values):
+                if type(v) not in (int, float) or not math.isfinite(v):
+                    raise ValueError(f'{group}/{name} 第 {i} 點缺少有效數值')
+                error = abs(f(i / 1000) - v)
+                if error >= 1e-12:
+                    raise ValueError(f'{group}/{name} 第 {i} 點誤差 {error:.3g}')
+                worst = max(worst, error)
+        print(f'{group} 與 Dart 最大差 {worst:.3g}（{len(names)} 條，各 1001 點）')
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', default='/var/tmp/motion-audit')
-    ap.add_argument('--check', help='motion_samples.dart 輸出的 curves-dart.json')
+    ap.add_argument('--check', help='核對 curves-dart.json 兩組曲線，不產生報告')
     ap.add_argument('--exact', action='store_true', help='三次貝茲曲線解到浮點精度（AppCubic），輸出 curves-exact.*')
     args = ap.parse_args()
     suffix = '-exact' if args.exact else ''
     out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-
     if args.check:
-        data = json.loads(Path(args.check).read_text())
-        worst = 0.0
-        for name, values in data['curves'].items():
-            f = curve(name)
-            n = len(values) - 1
-            for i, v in enumerate(values):
-                worst = max(worst, abs(f(i / n) - v))
-        print(f'Python 與 Dart 的曲線值最大差 {worst:.3g}（{len(data["curves"])} 條，各 {n + 1} 點）')
-        return 0 if worst < 1e-12 else 1
+        try:
+            check_samples(json.loads(Path(args.check).read_text(encoding='utf-8')))
+        except (OSError, ValueError, OverflowError) as error:
+            print(error, file=sys.stderr)
+            return 1
+        return 0
 
+    out.mkdir(parents=True, exist_ok=True)
     result = {}
     for dpr in (DPR_TEST, DPR_PHONE):
         tracks = build(dpr, exact=args.exact)
@@ -412,7 +421,7 @@ def main() -> int:
             for t in tracks
         ]
         result[f'chain@{dpr}'] = [
-            chained_page_turn(hz, dpr, ms, at) for hz in (60, 120) for ms in (160, 260, 400) for at in (0.25, 0.5)
+            chained_page_turn(hz, dpr, ms, at, exact=args.exact) for hz in (60, 120) for ms in (160, 260, 400) for at in (0.25, 0.5)
         ]
     (out / f'curves{suffix}.json').write_text(json.dumps(result, ensure_ascii=False))
     lines = ['| 段 | Hz | dpr | 幀 | 第一步 | 最大步 | 位置誤差 | 步幅誤差 | 速度折返 | 中途不動 |', '|' + '---|' * 10]
