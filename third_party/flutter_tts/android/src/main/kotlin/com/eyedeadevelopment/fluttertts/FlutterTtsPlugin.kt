@@ -52,16 +52,9 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
     private var tts: TextToSpeech? = null
     private val tag = "TTS"
     private val pendingMethodCalls = ArrayList<PendingCall>()
-    private val utterances = HashMap<String, String>()
+    private val utterances = Utterances()
     private var bundle: Bundle? = null
     private var silencems = 0
-    private var lastProgress = 0
-    private var currentText: String? = null
-    // nightreader.6：現在念的那一句的 utterance id。換句之後上一句晚到的完成、
-    // 錯誤與停止不算，也不放焦點。
-    @Volatile private var currentUtteranceId: String? = null
-    private var pauseText: String? = null
-    private var isPaused: Boolean = false
     private var queueMode: Int = TextToSpeech.QUEUE_FLUSH
     private var ttsStatus: Int? = null
     private var selectedEngine: String? = null
@@ -121,7 +114,7 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
                     it.shutdown()
                 }
                 tts = null
-                currentUtteranceId = null
+                utterances.clear()
                 releaseAudioFocus()
                 context = null
             }
@@ -183,9 +176,9 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
                 if (utteranceId.startsWith(SYNTHESIZE_TO_FILE_PREFIX)) {
                     invokeMethod("synth.onStart", true)
                 } else {
-                    if (isPaused) {
+                    val resumed = utterances.start(utteranceId) ?: return
+                    if (resumed) {
                         invokeMethod("speak.onContinue", true)
-                        isPaused = false
                     } else {
                         Log.d(tag, "Utterance ID has started: $utteranceId")
                         invokeMethod("speak.onStart", true)
@@ -209,25 +202,20 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
                 } else {
                     // nightreader.6：只認現在念的那一句。換句後上一句晚到的
                     // 完成不回報、不重設進度，也不放掉焦點。
-                    if (utteranceId != currentUtteranceId) return
-                    currentUtteranceId = null
+                    if (!utterances.finish(utteranceId)) return
                     Log.d(tag, "Utterance ID has completed: $utteranceId")
                     if (awaitSpeakCompletion && queueMode == TextToSpeech.QUEUE_FLUSH) {
                         speakCompletion(1)
                     }
                     invokeMethod("speak.onComplete", true)
                 }
-                lastProgress = 0
-                pauseText = null
-                utterances.remove(utteranceId)
                 releaseAudioFocus()
             }
 
             override fun onStop(utteranceId: String, interrupted: Boolean) {
                 // nightreader.6：舊句晚到的停止不當成現在這一句停了，也不放
                 // 掉新的一句的焦點。
-                if (utteranceId != currentUtteranceId) return
-                currentUtteranceId = null
+                if (!utterances.finish(utteranceId)) return
                 Log.d(
                     tag,
                     "Utterance ID has been stopped: $utteranceId. Interrupted: $interrupted"
@@ -235,11 +223,7 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
                 if (awaitSpeakCompletion) {
                     speaking = false
                 }
-                if (isPaused) {
-                    invokeMethod("speak.onPause", true)
-                } else {
-                    invokeMethod("speak.onCancel", true)
-                }
+                invokeMethod("speak.onCancel", true)
                 releaseAudioFocus()
             }
 
@@ -257,8 +241,7 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
 
             // Requires Android 26 or later
             override fun onRangeStart(utteranceId: String, startAt: Int, endAt: Int, frame: Int) {
-                if (!utteranceId.startsWith(SYNTHESIZE_TO_FILE_PREFIX)) {
-                    lastProgress = startAt
+                if (utterances.progress(utteranceId, startAt, endAt)) {
                     super.onRangeStart(utteranceId, startAt, endAt, frame)
                     onProgress(utteranceId, startAt, endAt)
                 }
@@ -285,8 +268,7 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
                 }
                 // nightreader.6：只認現在念的那一句；換句後上一句晚到的錯誤
                 // 不回報、不放焦點。
-                if (utteranceId != currentUtteranceId) return
-                currentUtteranceId = null
+                if (!utterances.finish(utteranceId)) return
                 if (awaitSpeakCompletion) {
                     speakCompletion(0)
                 }
@@ -327,7 +309,7 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
         if (synthResult != null) synthCompletion(0)
         speaking = false
         synth = false
-        currentUtteranceId = null
+        utterances.clear()
         ttsStatus = null
         // 換掉的引擎要關掉，不然它和系統朗讀服務的連線一直留著。
         tts?.shutdown()
@@ -414,9 +396,7 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
             when (call.method) {
                 "stop" -> {
                     cancelPendingSpeaks()
-                    isPaused = false
-                    pauseText = null
-                    lastProgress = 0
+                    utterances.clear()
                     result.success(1)
                     return
                 }
@@ -428,22 +408,8 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
         }
         when (call.method) {
             "speak" -> {
-                var text: String = call.argument("text")!!
+                val text: String = call.argument("text")!!
                 val focus: Boolean = call.argument("focus")!!
-                if (pauseText == null) {
-                    pauseText = text
-                    currentText = pauseText!!
-                }
-                if (isPaused) {
-                    // Ensure the text hasn't changed
-                    if (currentText == text) {
-                        text = pauseText!!
-                    } else {
-                        pauseText = text
-                        currentText = pauseText!!
-                        lastProgress = 0
-                    }
-                }
                 if (speaking) {
                     // If TTS is set to queue mode, allow the utterance to be queued up rather than discarded
                     if (queueMode == TextToSpeech.QUEUE_FLUSH) {
@@ -506,24 +472,8 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
                 }
             }
 
-            "pause" -> {
-                isPaused = true
-                if (pauseText != null) {
-                    pauseText = pauseText!!.substring(lastProgress)
-                }
-                stop()
-                result.success(1)
-                if (speakResult != null) {
-                    speakResult!!.success(0)
-                    speakResult = null
-                }
-            }
-
-            "stop" -> {
-                isPaused = false
-                pauseText = null
-                stop()
-                lastProgress = 0
+            "pause", "stop" -> {
+                stop(pause = call.method == "pause")
                 result.success(1)
                 if (speakResult != null) {
                     speakResult!!.success(0)
@@ -845,37 +795,31 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
             return SpeakOutcome.RECONNECTING
         }
         val uuid: String = UUID.randomUUID().toString()
-        utterances[uuid] = text
         if(focus){
             requestAudioFocus()
         }
-        // 送出之前就記下：很短的一句可能在 speak 回來之前就念完，回呼在別的
-        // 執行緒，晚記會把這一句自己的完成當成舊句丟掉。
-        val previousUtteranceId = currentUtteranceId
-        currentUtteranceId = uuid
-        val accepted = if (silencems > 0) {
-            tts!!.playSilentUtterance(
-                silencems.toLong(),
-                TextToSpeech.QUEUE_FLUSH,
-                SILENCE_PREFIX + uuid
+        var mode = queueMode
+        if (silencems > 0) {
+            val flushed = tts!!.playSilentUtterance(
+                silencems.toLong(), TextToSpeech.QUEUE_FLUSH, SILENCE_PREFIX + uuid
             )
-            tts!!.speak(text, TextToSpeech.QUEUE_ADD, bundle, uuid) == 0
-        } else {
-            tts!!.speak(text, queueMode, bundle, uuid) == 0
+            if (flushed == TextToSpeech.SUCCESS) utterances.flushQueue()
+            mode = TextToSpeech.QUEUE_ADD
         }
-        if (accepted) return SpeakOutcome.STARTED
-        currentUtteranceId = previousUtteranceId
-        utterances.remove(uuid)
-        return SpeakOutcome.REJECTED
+        val accepted = utterances.submit(uuid, text, append = mode == TextToSpeech.QUEUE_ADD) {
+            tts!!.speak(it, mode, bundle, uuid) == TextToSpeech.SUCCESS
+        }
+        return if (accepted) SpeakOutcome.STARTED else SpeakOutcome.REJECTED
     }
 
-    private fun stop() {
+    private fun stop(pause: Boolean = false) {
         if (awaitSynthCompletion) synth = false
         if (awaitSpeakCompletion) speaking = false
         // nightreader.7：停止後才到的舊句完成、錯誤、停止一律丟掉（新的一句
         // 送出時自己會記）。叫 stop() 的這次也要放掉焦點，不再靠舊句的停止回呼。
-        currentUtteranceId = null
+        val newlyPaused = utterances.clear(pause)
         tts!!.stop()
+        if (newlyPaused) invokeMethod("speak.onPause", true)
         releaseAudioFocus()
     }
 
@@ -905,7 +849,7 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
                 val file = File(fileName)
                 fullPath = file.path
 
-                tts!!.synthesizeToFile(text, bundle!!, file!!, SYNTHESIZE_TO_FILE_PREFIX + uuid)
+                tts!!.synthesizeToFile(text, bundle!!, file, SYNTHESIZE_TO_FILE_PREFIX + uuid)
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 val resolver = this.context?.contentResolver
                 val contentValues = ContentValues().apply {
@@ -923,7 +867,7 @@ class FlutterTtsPlugin : MethodCallHandler, FlutterPlugin {
                 val file = File(musicDir, fileName)
                 fullPath = file.path
 
-                tts!!.synthesizeToFile(text, bundle!!, file!!, SYNTHESIZE_TO_FILE_PREFIX + uuid)
+                tts!!.synthesizeToFile(text, bundle!!, file, SYNTHESIZE_TO_FILE_PREFIX + uuid)
             }
 
         if (result == TextToSpeech.SUCCESS) {

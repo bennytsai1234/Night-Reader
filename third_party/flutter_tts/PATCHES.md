@@ -6,7 +6,7 @@
 - Archive: `https://pub.dev/api/archives/flutter_tts-4.2.5.tar.gz`
 - Archive SHA-256: `ce5eb209b40e95f2f4a1397116c87ab2fcdff32257d04ed7a764e75894c03775`
 - Upstream repository: <https://github.com/dlutton/flutter_tts>
-- Vendored version: `4.2.5+nightreader.7`
+- Vendored version: `4.2.5+nightreader.8`
 - License: MIT; the upstream [`LICENSE`](LICENSE) is retained unchanged.
 
 ## Local patch
@@ -127,3 +127,15 @@ Night Reader maintains this package in-tree and no longer tracks upstream.
   not reported as the new sentence's completion and does not deactivate the
   audio session while the new one is speaking. `synthesizeToFile`'s utterance
   is tracked the same way.
+
+## Patch `nightreader.8` — discard obsolete speech events
+
+- Android keeps progress text only for accepted, outstanding utterances. A
+  replacement, stop or engine change discards obsolete text without waiting for
+  callbacks. Queued sentences keep their own text until they end. Only the last
+  sentence ends playback. The worker processes callbacks after submission, so a
+  rejected request does not replace the previous sentence. A successful silent
+  flush clears the queue independently of speech submission. Pausing saves
+  only the active position and reports the pause once.
+- Run `./gradlew :flutter_tts:testDebugUnitTest` from `android/` after Flutter
+  dependency resolution to check replacement, cancellation and queue handling.
