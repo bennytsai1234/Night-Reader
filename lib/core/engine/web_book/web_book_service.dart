@@ -185,6 +185,15 @@ class WebBook {
       }
 
       final allChapters = <BookChapter>[];
+      // 首頁可以只是索引。後續頁若只剩導覽連結，無法確認舊章節已移除。
+      void appendPage(StrResponse response, List<BookChapter> chapters) {
+        if (requireComplete && chapters.isEmpty) {
+          LoginWall.checkToc(response, empty: true);
+          throw TocEmptyException('目錄分頁沒有章節');
+        }
+        allChapters.addAll(chapters);
+      }
+
       final visitedUrls = <String>{};
       var isReverse = false;
       // tocUrl 為空時以 bookUrl 作為備用 (對標 Android 邏輯)
@@ -244,12 +253,7 @@ class WebBook {
                   ? null
                   : chapterLimit - allChapters.length,
             );
-            // 要整份目錄時，後面哪一頁被登入牆擋住就整份失敗；其他時候照
-            // 抓不到的頁略過，先給讀得到的部分。
-            if (requireComplete) {
-              LoginWall.checkToc(res, empty: pageResult.chapters.isEmpty);
-            }
-            allChapters.addAll(pageResult.chapters);
+            appendPage(res, pageResult.chapters);
             // 並發模式下忽略二級 nextUrls (對標 Android getNextPageUrl=false)
           }
         } else {
@@ -283,10 +287,7 @@ class WebBook {
                   ? null
                   : (chapterLimit - allChapters.length),
             );
-            if (requireComplete) {
-              LoginWall.checkToc(res, empty: result.chapters.isEmpty);
-            }
-            allChapters.addAll(result.chapters);
+            appendPage(res, result.chapters);
             currentUrl = result.nextUrls.isNotEmpty
                 ? result.nextUrls.first
                 : null;
