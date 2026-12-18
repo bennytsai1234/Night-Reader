@@ -235,6 +235,40 @@ class QualityTest(unittest.TestCase):
         self.move_to(12, 216)
         self.assertEqual(self.codes(), {})
 
+    def test_only_an_unchanged_ideal_tick_can_reuse_a_frame(self):
+        for row in self.rows:
+            row.update(tick=row['frame'], painted=row['position'],
+                       extent=[0, 216], location=[0, 0, row['position']])
+        self.write_records()
+        ideal = self.ideal()
+        path = ideal / 'frames.jsonl'
+        original = inspect(ideal)
+        self.rows[11].update(tick=10, image=10)
+        def write():
+            path.write_text(''.join(json.dumps(row) + '\n' for row in self.rows))
+        write()
+        with self.assertRaisesRegex(ValueError, '引用'):
+            compare(self.folder, ideal)  # 同時有圖和引用，不可忽略其中之一。
+        (ideal / '11.png').unlink()
+        self.assertFalse(against_ideal(self.folder, ideal)['failed'])
+        self.assertFalse(compare(self.folder, ideal)['errors'])
+        self.assertFalse(compare(ideal, self.folder)['errors'])
+        self.assertEqual(inspect(ideal), original)
+        for key, value in [('tick', 11), ('image', 9), ('image', 10.0), ('position', 215),
+                           ('painted', 215), ('blocks', []), ('location', []), ('extent', [])]:
+            with self.subTest(key=key, value=value):
+                previous = self.rows[11][key]
+                self.rows[11][key] = value
+                write()
+                with self.assertRaisesRegex(ValueError, '引用'):
+                    compare(self.folder, ideal)
+                self.rows[11][key] = previous
+        write()
+        self.write_records()
+        (self.folder / '11.png').unlink()
+        with self.assertRaisesRegex(ValueError, '引用'):
+            compare(self.folder, ideal)
+
     def test_ideal_matches_correct_replay(self):
         ideal = self.ideal()
         result = against_ideal(self.folder, ideal)

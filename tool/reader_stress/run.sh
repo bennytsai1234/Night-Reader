@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 # quality 另跑淺深色逐幀重播和同一版本錄好的 Android 快滑追蹤。
 # ideal 驗收快滑：長段落淺色一組（ideal-long-light，每段約 400 字）先跑一輪，再照它每步
-# 停到的位置停穩重拍成理想畫面逐步對照。另可指定 ideal-light、ideal-dark、ideal-long-dark。
+# 停到的位置逐步對照理想畫面，同一拍沿用原圖。另可指定 ideal-light、ideal-dark、ideal-long-dark。
 # fling 驗收真手手勢：120 Hz 觸控的抖動、按住、慢拖、中速、按住微捲、加速甩出與放手後的慣性，
 # 逐幀對照獨立算出的位置與理想畫面（長段落淺色）。
 # BEFORE=<改前輸出目錄> 時再套「不可比改前差」的規則。QUALITY_STEP、QUALITY_FAST 調急捲段
