@@ -12,8 +12,8 @@ has_skill() {
   return 1
 }
 
-missing=$(git grep -n -o -E '`[a-z0-9-]+` ?技能' -- '*.md' | while IFS=: read -r file line match; do
-  name=$(printf '%s' "$match" | sed -E 's/^`([a-z0-9-]+)`.*/\1/')
+missing=$(git grep -n -o -E '`/?[a-z0-9-]+` ?技能' -- '*.md' | while IFS=: read -r file line match; do
+  name=$(printf '%s' "$match" | sed -E 's|^`/?([a-z0-9-]+)`.*|\1|')
   if ! has_skill "$name"; then
     printf 'skill-refs: %s:%s 找不到「%s」技能\n' "$file" "$line" "$name"
   fi
