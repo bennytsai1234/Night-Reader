@@ -39,12 +39,18 @@ mixin BookshelfUpdateMixin on BookshelfProviderBase {
   /// [updatingCount]。測試以此確認真正的書架檢查已完成。
   final ValueNotifier<bool> checkingShelf = ValueNotifier(false);
 
+  /// 巡檢等補下載及選用的更新檢查都完成才開始量測。
+  @visibleForTesting
+  bool get launchWorkFinished => _launchWorkFinished;
+  bool _launchWorkFinished = false;
+
   /// 開 App 後在背景做的事：先把書架上還沒下載完整的書排進下載（ADR
   /// 0007），再檢查更新（「啟動時檢查書架更新」關掉時不檢查）。
   Future<void> onAppLaunch() async {
+    _launchWorkFinished = false;
     await keepShelfDownloaded();
-    if (_closed || !AppConfig.autoRefresh) return;
-    await refreshBookshelf();
+    if (!_closed && AppConfig.autoRefresh) await refreshBookshelf();
+    _launchWorkFinished = true;
   }
 
   /// 書架上每本網路書都排一次自動下載；不看 [Book.canUpdate]，那只管要不要

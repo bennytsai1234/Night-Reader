@@ -7,7 +7,6 @@ import 'dart:ui' as ui;
 
 import 'package:drift/isolate.dart';
 import 'package:drift/native.dart';
-import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show CustomScrollView;
@@ -37,7 +36,6 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
-import 'package:night_reader/core/config/app_config.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
@@ -446,49 +444,41 @@ Future<void> pumpApp(
 }) async {
   await startApp(tester);
   LaunchEntranceMotion? entrance;
-  ValueNotifier<bool>? checking;
+  BookshelfProvider? shelf;
   var finished = false;
-  var checked = false;
-  void onChecking() {
-    if (!checking!.value) checked = true;
-  }
-
   for (var i = 0; i < 1000 && !finished; i++) {
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump(const Duration(milliseconds: 16));
     if (entrance != null) continue;
-    final shelf = find.byType(BookshelfPage).evaluate();
-    if (shelf.isEmpty) continue;
-    entrance = LaunchEntrance.maybeOf(shelf.first);
+    final pages = find.byType(BookshelfPage).evaluate();
+    if (pages.isEmpty) continue;
+    shelf = pages.first.read<BookshelfProvider>();
+    entrance = LaunchEntrance.maybeOf(pages.first);
     if (entrance == null) break;
     unawaited(entrance.finished.then((_) => finished = true));
-    // 檢查從進場播完後才開始，這之前掛上就不會漏掉它結束的那一下。
-    checking = Provider.of<BookshelfProvider>(
-      shelf.first,
-      listen: false,
-    ).checkingShelf..addListener(onChecking);
   }
-  // 推到上限還沒播完是進場卡住了（換場一直不來），不能當成開好了。
+  if (shelf == null) fail('開 App 推進 1000 格（16 秒）仍未出現書架');
   if (entrance != null && !finished) {
     fail('開 App 的進場推進 1000 格（16 秒）仍沒播完');
   }
   if (!_databaseInIsolate || !waitForBackgroundWork) {
-    checking?.removeListener(onChecking);
     await settle(tester, const Duration(milliseconds: 500));
     return;
   }
-  if (checking != null && AppConfig.autoRefresh) {
+  if (entrance != null) {
     // 照真實時間等：補下載與檢查都在等另一個 isolate 的資料庫回覆，每一步
     // 只讓出零毫秒時，機器忙（別的測試同時在跑）就等不到，推再多假時間也一樣。
     final waited = Stopwatch()..start();
-    while (!checked && waited.elapsed < const Duration(seconds: 30)) {
+    while (!shelf.launchWorkFinished &&
+        waited.elapsed < const Duration(seconds: 30)) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
       await tester.pump(const Duration(milliseconds: 50));
     }
-    checking.removeListener(onChecking);
-    if (!checked) fail('開 App 後的書架檢查更新等了 30 秒（真實時間）仍沒做完');
+    if (!shelf.launchWorkFinished) {
+      fail('開 App 後的書架補下載與更新檢查等了 30 秒（真實時間）仍沒做完');
+    }
   }
   await waitForDownloads(tester);
 }
