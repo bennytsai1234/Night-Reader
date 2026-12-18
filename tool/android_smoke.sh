@@ -21,14 +21,11 @@ if [[ -n "$previous" ]]; then
     echo "::error::上一版的 APK 裝不上"
     exit 1
   fi
-  adb shell monkey -p "$package" -c android.intent.category.LAUNCHER 1 >/dev/null
-  # 第一次開要建資料庫，模擬器又在轉譯 ARM。
-  sleep 40
-  if [[ -z "$(adb shell pidof "$package" | tr -d '\r')" ]]; then
-    echo "::error::上一版打開後就結束了"
+  if ! (cd "$out" && maestro test "$root/.maestro/bookshelf.yaml"); then
+    echo "::error::上一版未能進入書架"
     exit 1
   fi
-  adb shell am force-stop "$package"
+  adb shell am force-stop "$package" || exit 1
   echo "== 過：上一版裝好、開過一次"
 fi
 
@@ -49,14 +46,21 @@ fi
 
 adb exec-out screencap -p > "$out/last.png" || true
 
-crashes=$(adb shell "ls /sdcard/Android/data/$package/files/ 2>/dev/null" | tr -d '\r' | grep '^crash-' || true)
-if [[ -n "$crashes" ]]; then
-  echo "::error::夜讀留下了崩潰日誌：$crashes"
-  for name in $crashes; do
-    adb pull "/sdcard/Android/data/$package/files/$name" "$out/" >/dev/null || true
-  done
+logs="/sdcard/Android/data/$package/files"
+if ! listing=$(adb shell "ls -1 $logs"); then
+  echo "::error::無法檢查崩潰日誌"
+  exit 1
+fi
+crashes=0
+while IFS= read -r name; do
+  name=${name%$'\r'}
+  [[ $name == crash-*.log ]] || continue
+  echo "::error::夜讀留下了崩潰日誌：$name"
+  adb pull "$logs/$name" "$out/" >/dev/null || true
+  crashes=1
   failed=1
-else
+done <<< "$listing"
+if (( ! crashes )); then
   echo "== 過：沒有崩潰日誌"
 fi
 
