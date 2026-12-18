@@ -221,6 +221,9 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
     settling: false,
   ));
 
+  // 同一格可能收到移動和放手，回彈要看上次畫到的位置。
+  double? _lastPosition;
+
   /// 這次拖曳最後選的分頁。同一幀可能收到好幾筆移動，[FloatingTabBar.currentIndex]
   /// 要等主頁重建才跟上，拿它判斷有沒有跨格會漏掉跨過去又拖回來的那一下。
   int? _dragSelected;
@@ -374,7 +377,11 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
     void endDrag() {
       _dragSelected = null;
       if (_drag.value.position == null) return;
-      _drag.value = (position: null, settling: true);
+      // 起點和終點相同時不會觸發 onEnd，不能讓下次滑頁還套用彈簧。
+      _drag.value = (
+        position: null,
+        settling: _lastPosition != _pagePosition(),
+      );
     }
 
     return GestureDetector(
@@ -412,6 +419,7 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
                 }
               },
               builder: (context, position, _) {
+                _lastPosition = position;
                 return Stack(
                   children: [
                     Positioned(
