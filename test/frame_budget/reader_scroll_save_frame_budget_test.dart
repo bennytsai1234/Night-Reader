@@ -15,20 +15,14 @@ import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
-import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 
 import '../support/app_harness.dart';
+import '../support/frame_drag.dart';
 import '../support/frame_budget.dart';
 import '../support/navigation_budget.dart';
 import '../support/progress_writes.dart';
 import '../support/screenshot.dart';
-
-bool _scrolling() => find
-    .byType(Scrollable)
-    .evaluate()
-    .map((e) => (e as StatefulElement).state as ScrollableState)
-    .any((s) => s.position.isScrollingNotifier.value);
 
 /// 閱讀頁所在的路由開始退出（或已經不在）。
 bool _leaving() {
@@ -41,98 +35,57 @@ bool _leaving() {
 
 const _start = Offset(196, 700);
 
-/// 手指按著、每幀往上推一段，拖 [frames] 幀。
-Future<List<FrameCost>> _measureDrag(
+/// 只量手指拖動的距離，放手後的慣性捲動仍計入每幀成本。
+Future<void> _measureDrag(
   WidgetTester tester,
   String label,
   ProgressWrites writes, {
-  required int frames,
+  required int steps,
   required double step,
+  int rounds = 1,
+  int pause = 1,
 }) async {
-  TestGesture? gesture;
-  var released = false;
+  final position = readerTextPosition(tester);
+  final drag = FrameDrag(
+    tester,
+    _start,
+    step: Offset(0, -step),
+    steps: steps,
+    rounds: rounds,
+    pause: pause,
+  );
   final before = writes.count;
   var duringMove = 0;
   writes.takeNew();
   final costs = await recordFrames(
     tester,
     realAsync: true,
-    until: () => released && !_scrolling(),
+    until: () => drag.done && !position.isScrollingNotifier.value,
     tailFrames: 60,
-    note: () => withWriteNote(released ? '放開後' : '拖動', writes),
-    onFrame: (frame) async {
-      final timeStamp = Duration(milliseconds: 16 * frame);
-      if (frame == 0) {
-        gesture = await tester.startGesture(_start);
-      } else if (frame <= frames) {
-        await gesture!.moveBy(Offset(0, -step), timeStamp: timeStamp);
-      } else if (!released) {
-        duringMove = writes.count - before;
-        await gesture!.up(timeStamp: timeStamp);
-        released = true;
-      }
+    note: () => withWriteNote(
+      rounds == 1 ? (drag.done ? '放開後' : '拖動') : (drag.done ? '慣性' : '甩動'),
+      writes,
+    ),
+    onFrame: drag.onFrame,
+    afterFrame: (frame) async {
+      drag.sample(frame, position.pixels);
+      if (!drag.done) duringMove = writes.count - before;
     },
+  );
+  // 快甩的第一步用於辨認拖曳，剩下七步才會捲動正文。
+  drag.expectDistances(
+    rounds == 1
+        ? greaterThan(position.viewportDimension)
+        : closeTo(step * (steps - 1), 1e-6),
   );
   // ignore: avoid_print
   print(describeFrames(label, costs));
   // ignore: avoid_print
   print(describeWriteFrames(label, costs));
   // ignore: avoid_print
-  print('$label：手指在動時寫 $duringMove 次，整段 ${writes.count - before} 次');
-  return costs;
-}
-
-/// 連甩 [flings] 下：每下按住、每幀往上拖 [step]、拖 [steps] 幀後放開，
-/// 隔 [pause] 幀再甩下一下。
-Future<List<FrameCost>> _measureFlings(
-  WidgetTester tester,
-  String label,
-  ProgressWrites writes, {
-  required int flings,
-  required double step,
-  required int steps,
-  required int pause,
-}) async {
-  final period = steps + 1 + pause;
-  TestGesture? gesture;
-  var done = false;
-  final before = writes.count;
-  var beforeRest = 0;
-  writes.takeNew();
-  final costs = await recordFrames(
-    tester,
-    realAsync: true,
-    until: () => done && !_scrolling(),
-    tailFrames: 60,
-    note: () => withWriteNote(done ? '慣性' : '甩動', writes),
-    onFrame: (frame) async {
-      if (done) return;
-      final round = frame ~/ period;
-      final within = frame % period;
-      final timeStamp = Duration(milliseconds: 16 * frame);
-      if (round >= flings) {
-        done = true;
-        return;
-      }
-      if (within == 0) {
-        gesture = await tester.startGesture(_start);
-      } else if (within <= steps) {
-        await gesture!.moveBy(Offset(0, -step), timeStamp: timeStamp);
-      } else if (within == steps + 1) {
-        await gesture!.up(timeStamp: timeStamp);
-      }
-    },
-    afterFrame: (_) async {
-      if (!done) beforeRest = writes.count - before;
-    },
+  print(
+    '$label：${rounds == 1 ? '手指在動時' : '連甩途中'}書籍表更新 $duringMove 次，整段 ${writes.count - before} 次',
   );
-  // ignore: avoid_print
-  print(describeFrames(label, costs));
-  // ignore: avoid_print
-  print(describeWriteFrames(label, costs));
-  // ignore: avoid_print
-  print('$label：連甩途中寫 $beforeRest 次，整段 ${writes.count - before} 次');
-  return costs;
 }
 
 /// 手指按著拖 [frames] 幀後按返回（手指還沒放），量按返回到閱讀頁開始退出
@@ -144,6 +97,8 @@ Future<void> _measureExit(
   required int frames,
   bool busy = false,
 }) async {
+  final position = readerTextPosition(tester);
+  final start = position.pixels;
   final gesture = await tester.startGesture(_start);
   for (var frame = 1; frame <= frames; frame++) {
     await gesture.moveBy(
@@ -153,10 +108,8 @@ Future<void> _measureExit(
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump(const Duration(milliseconds: 16));
   }
-  final visible = tester
-      .widget<ReaderTextView>(find.byType(ReaderTextView))
-      .runtime
-      .captureVisibleLocation()!;
+  expect(position.pixels, greaterThan(start), reason: '$label 前正文沒有移動');
+  final visible = readerRuntimeOf(tester).captureVisibleLocation()!;
   Future<void>? occupying;
   late Completer<void> release;
   if (busy) {
@@ -242,14 +195,14 @@ void main() {
     final writes = ProgressWrites();
 
     // 手指不放、每幀推 10 點，拖六秒（約每秒 600 點）。
-    await _measureDrag(tester, '正文連續拖動 6 秒', writes, frames: 375, step: 10);
+    await _measureDrag(tester, '正文連續拖動 6 秒', writes, steps: 375, step: 10);
     await rest(tester);
     // 每下拖 8 幀、每幀 60 點放手，隔 20 幀再甩。
-    await _measureFlings(
+    await _measureDrag(
       tester,
       '正文連甩 8 下',
       writes,
-      flings: 8,
+      rounds: 8,
       step: 60,
       steps: 8,
       pause: 20,

@@ -13,10 +13,8 @@ import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
-import 'package:night_reader/features/reader/text_view/view/reader_scroll_controller.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
-import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/settings/reading_settings_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -67,20 +65,7 @@ Finder get _drawerList => find.descendant(
 
 Finder get _slider => find.byType(Slider);
 
-Finder get _textScroll => find.descendant(
-  of: find.byType(ReaderTextView),
-  matching: find.byType(CustomScrollView),
-);
-
 bool _readerMounted() => find.byType(ReaderTextView).evaluate().isNotEmpty;
-
-ReaderRuntime _runtime(WidgetTester tester) =>
-    tester.widget<ReaderTextView>(find.byType(ReaderTextView)).runtime;
-
-ReaderScrollPosition _textPosition(WidgetTester tester) {
-  final view = tester.widget<CustomScrollView>(_textScroll);
-  return view.controller!.position as ReaderScrollPosition;
-}
 
 /// 等一次操作（重排、換章、拖進度）做完：看見它開始過、之後不再忙、畫面也停了。
 /// 沒有開始過的（不需要重排）就等 30 格，之後照樣算停。
@@ -89,7 +74,7 @@ bool Function() _opDone(WidgetTester tester) {
   var frames = 0;
   return surveySteady(() {
     frames++;
-    final busy = _runtime(tester).stateMachine.currentOperation != null;
+    final busy = readerRuntimeOf(tester).stateMachine.currentOperation != null;
     seen |= busy;
     return !busy && (seen || frames >= 30);
   });
@@ -137,7 +122,7 @@ void main() {
             () =>
                 _readerMounted() &&
                 pageSettled(find.byType(ReaderPage)) &&
-                _runtime(tester).stateMachine.currentOperation == null,
+                readerRuntimeOf(tester).stateMachine.currentOperation == null,
           ),
         );
         await step(
@@ -289,7 +274,7 @@ void main() {
           () => goBack(tester),
           until: surveySteady(() => true),
         );
-        final start = _textPosition(tester).pixels;
+        final start = readerTextPosition(tester).pixels;
         await step(
           'reader25',
           '選單點「開始自動翻頁」→自動翻頁三秒',
@@ -300,7 +285,7 @@ void main() {
           minFrames: surveyFrames(const Duration(seconds: 3)),
           until: () {
             expect(
-              _textPosition(tester).pixels,
+              readerTextPosition(tester).pixels,
               greaterThan(start),
               reason: '自動翻頁三秒後正文應往前捲動',
             );
@@ -340,14 +325,24 @@ void main() {
           minFrames: 14,
           until: _opDone(tester),
         );
-        await step('reader31', '點右邊緣→翻下一頁', () async {
-          await _menu(tester, shown: false);
-          await tester.tapAt(_rightEdge);
-        }, until: surveySteady(() => !_textPosition(tester).isPageTurning));
-        await step('reader32', '點左邊緣→翻上一頁', () async {
-          await _menu(tester, shown: false);
-          await tester.tapAt(_leftEdge);
-        }, until: surveySteady(() => !_textPosition(tester).isPageTurning));
+        await step(
+          'reader31',
+          '點右邊緣→翻下一頁',
+          () async {
+            await _menu(tester, shown: false);
+            await tester.tapAt(_rightEdge);
+          },
+          until: surveySteady(() => !readerTextPosition(tester).isPageTurning),
+        );
+        await step(
+          'reader32',
+          '點左邊緣→翻上一頁',
+          () async {
+            await _menu(tester, shown: false);
+            await tester.tapAt(_leftEdge);
+          },
+          until: surveySteady(() => !readerTextPosition(tester).isPageTurning),
+        );
         await step(
           'reader33',
           '正文慢慢往上拖',

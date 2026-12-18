@@ -22,6 +22,7 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import '../features/comic_reader/comic_test_pages.dart';
 import '../support/app_harness.dart';
+import '../support/frame_drag.dart';
 import '../support/navigation_budget.dart';
 import '../support/progress_writes.dart';
 import '../support/screenshot.dart';
@@ -46,48 +47,6 @@ final _chapters = [
       index: i,
     ),
 ];
-
-/// 連甩 [flings] 下：每下按住、每幀往上拖 [step]、拖 [steps] 幀後放開，
-/// 隔 [pause] 幀再甩下一下。
-class _Flings {
-  _Flings(
-    this.tester,
-    this.at, {
-    required this.flings,
-    required this.step,
-    required this.steps,
-    required this.pause,
-  });
-
-  final WidgetTester tester;
-  final Offset at;
-  final int flings;
-  final Offset step;
-  final int steps;
-  final int pause;
-  TestGesture? _gesture;
-  bool done = false;
-
-  int get _period => steps + 1 + pause;
-
-  Future<void> onFrame(int frame) async {
-    if (done) return;
-    final round = frame ~/ _period;
-    final within = frame % _period;
-    final timeStamp = Duration(milliseconds: 16 * frame);
-    if (round >= flings) {
-      done = true;
-      return;
-    }
-    if (within == 0) {
-      _gesture = await tester.startGesture(at);
-    } else if (within <= steps) {
-      await _gesture!.moveBy(step, timeStamp: timeStamp);
-    } else if (within == steps + 1) {
-      await _gesture!.up(timeStamp: timeStamp);
-    }
-  }
-}
 
 /// 條漫上是否露出骨架（圖還沒到，或剛到、正在淡入）。
 bool _hasVisibleSkeleton(Rect screen) {
@@ -157,10 +116,10 @@ void main() {
     final screen = Offset.zero & size;
     final centre = size.center(Offset.zero);
     // 每下拖 10 幀、每幀 160 點（約每秒一萬點）放手，隔 30 幀再甩。
-    final flings = _Flings(
+    final flings = FrameDrag(
       tester,
       centre,
-      flings: 6,
+      rounds: 6,
       step: const Offset(0, -160),
       steps: 10,
       pause: 30,
@@ -173,8 +132,6 @@ void main() {
           ),
         )
         .controller!;
-    final distances = <double>[];
-    var start = scroll.offset;
     var skeletonFrames = 0;
     var frames = 0;
     final writes = ProgressWrites();
@@ -186,22 +143,13 @@ void main() {
       note: () => withWriteNote(flings.done ? '慣性' : '甩動', writes),
       onFrame: flings.onFrame,
       afterFrame: (frame) async {
-        final within = frame % flings._period;
-        if (!flings.done && within == 0) start = scroll.offset;
-        if (!flings.done && within == flings.steps) {
-          distances.add(scroll.offset - start);
-        }
+        flings.sample(frame, scroll.offset);
         frames += 1;
         if (_hasVisibleSkeleton(screen)) skeletonFrames += 1;
       },
     );
     expect(frames, costs.where((cost) => cost.index >= 0).length);
-    expect(distances, hasLength(flings.flings));
-    expect(
-      distances,
-      everyElement(greaterThan(size.height)),
-      reason: '每次拖曳都要捲過一個畫面',
-    );
+    flings.expectDistances(greaterThan(size.height));
     // ignore: avoid_print
     print('連續高速甩動：露出骨架 $skeletonFrames／$frames 幀');
     // ignore: avoid_print
