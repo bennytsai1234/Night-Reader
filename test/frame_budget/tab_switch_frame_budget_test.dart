@@ -31,11 +31,17 @@ void main() {
       matching: find.text(label),
     );
     Future<void> tapTab(String label) => tester.tap(tab(label));
-    bool switched() =>
+    String selected() {
+      final bar = tester.widget<FloatingTabBar>(find.byType(FloatingTabBar));
+      return bar.items[bar.currentIndex].label;
+    }
+
+    bool switched(String target) =>
+        selected() == target &&
         tester
-            .widget<AppTransitionSwitch>(find.byType(AppTransitionSwitch))
-            .outgoing ==
-        null;
+                .widget<AppTransitionSwitch>(find.byType(AppTransitionSwitch))
+                .outgoing ==
+            null;
 
     // 發現在開 App 的進場播完就預先建好，我的第一次到時才建起來；來回兩輪，
     // 第二輪是建好之後的樣子。
@@ -51,48 +57,58 @@ void main() {
           tester,
           '$round $from→$to',
           action: () => tapTab(to),
-          settled: switched,
+          settled: () => switched(to),
         );
         await rest(tester);
       }
     }
 
-    // 發現剛建起來就馬上點回書架（換頁還沒播完、書源還在讀）。
+    // 先到「我的」，從點「發現」起量，換頁還沒播完就點回書架。
+    await tapTab('我的');
+    await rest(tester);
+    expect(selected(), '我的');
+    var returned = false;
     await measureNavigation(
       tester,
       '我的→發現後立刻→書架',
-      action: () async {
-        await tapTab('我的');
-        await rest(tester);
-        await tapTab('發現');
-        for (var i = 0; i < 12; i++) {
-          await tester.pump(const Duration(milliseconds: 16));
-        }
+      action: () => tapTab('發現'),
+      onFrame: (frame) async {
+        if (frame != 12) return;
+        expect(selected(), '發現');
+        expect(switched('發現'), isFalse);
         await tapTab('書架');
+        returned = true;
       },
-      settled: switched,
+      settled: () => returned && switched('書架'),
     );
 
-    // 按著膠囊從書架一路拖到我的：經過發現時就換過去，跨進我的再從畫面
-    // 現在的樣子接著換。
+    // 每格送一次移動，量到中途切進發現和放手後的換頁。
     await rest(tester);
-    await tapTab('書架');
-    await rest(tester);
+    final from = tester.getCenter(tab('書架'));
+    final to = tester.getCenter(tab('我的'));
+    late TestGesture gesture;
+    var visited = false;
+    var released = false;
     await measureNavigation(
       tester,
       '拖著膠囊 書架→發現→我的',
       action: () async {
-        final from = tester.getCenter(tab('書架'));
-        final to = tester.getCenter(tab('我的'));
-        final gesture = await tester.startGesture(from);
-        for (var i = 1; i <= 24; i++) {
-          await gesture.moveTo(Offset.lerp(from, to, i / 24)!);
-          await tester.pump(const Duration(milliseconds: 16));
-        }
-        await gesture.up();
+        gesture = await tester.startGesture(from);
       },
-      settled: switched,
+      onFrame: (frame) async {
+        if (frame < 24) {
+          await gesture.moveTo(Offset.lerp(from, to, (frame + 1) / 24)!);
+        } else if (frame == 24) {
+          await gesture.up();
+          released = true;
+        }
+      },
+      settled: () {
+        if (!released) visited |= selected() == '發現';
+        return released && switched('我的');
+      },
     );
+    expect(visited, isTrue, reason: '拖曳途中應切進發現');
 
     await tearDownApp(tester);
   });
