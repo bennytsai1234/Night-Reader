@@ -60,6 +60,8 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 
 import 'screenshot.dart';
 
+import 'picture_bytes.dart';
+
 const kBookUrl = 'https://www.example.com/book/1024/';
 const kOrigin = 'https://www.example.com';
 
@@ -418,10 +420,7 @@ Future<Uint8List> _encodeCover(int seed) async {
     30,
     Paint()..color = const Color(0xFFF0E6C8),
   );
-  final image = await recorder.endRecording().toImage(120, 168);
-  final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-  image.dispose();
-  return bytes!.buffer.asUint8List();
+  return pictureBytes(recorder, 120, 168);
 }
 
 /// 整個 App（同 `main.dart` 的 runApp），等開 App 的進場播完：骨架長出

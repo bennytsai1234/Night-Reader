@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -18,14 +17,7 @@ import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 
 import '../../support/app_harness.dart';
 
-/// 300×3000 的 PNG：比正文區高，要等比縮到正文區高。
-Future<List<int>> _tallPng() async {
-  final recorder = ui.PictureRecorder();
-  ui.Canvas(recorder).drawColor(const Color(0xFF336699), BlendMode.src);
-  final image = await recorder.endRecording().toImage(300, 3000);
-  final data = await image.toByteData(format: ui.ImageByteFormat.png);
-  return data!.buffer.asUint8List();
-}
+import '../../support/picture_bytes.dart';
 
 /// 正文區變矮（狀態列、頁首頁尾的設定改了）：比正文區高的插圖照新的高度
 /// 縮，一屏看得到整張（docs/design/reader.md「插圖」）。
@@ -43,7 +35,7 @@ void main() {
         src,
       );
       await File(imagePath).create(recursive: true);
-      await File(imagePath).writeAsBytes(await _tallPng());
+      await File(imagePath).writeAsBytes(await solidPng(300, 3000));
       await ReaderChapterContentStore(
         chapterDao: getIt<ChapterDao>(),
         contentDao: getIt<ReaderChapterContentDao>(),
