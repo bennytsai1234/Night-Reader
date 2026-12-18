@@ -68,19 +68,23 @@ void main() {
     await rest(tester);
     expect(selected(), '我的');
     var returned = false;
+    var switching = false;
     await measureNavigation(
       tester,
       '我的→發現後立刻→書架',
       action: () => tapTab('發現'),
       onFrame: (frame) async {
         if (frame != 12) return;
-        expect(selected(), '發現');
-        expect(switched('發現'), isFalse);
         await tapTab('書架');
         returned = true;
       },
-      settled: () => returned && switched('書架'),
+      settled: () {
+        if (returned) return switched('書架');
+        switching = selected() == '發現' && !switched('發現');
+        return false;
+      },
     );
+    expect(switching, isTrue, reason: '切回書架前應仍在切換到發現');
 
     // 每格送一次移動，量到中途切進發現和放手後的換頁。
     await rest(tester);
