@@ -8,38 +8,22 @@ import unittest
 from unittest.mock import patch
 
 from reader_raster_report import (
-    BEAT_NS, Intervals, during, gesture_rows, intervals, main, phase_summary, queue_summary, snapshots,
+    BEAT_NS, Intervals, during, full_pipeline_count, gesture_rows, intervals, main, phase_summary,
 )
 
 
 class RasterTest(unittest.TestCase):
-    def test_counts_work_started_between_consecutive_draws(self):
-        frames = [SimpleNamespace(ts=ts) for ts in [1, 10, 30, 48, 60]]
-        work = Intervals([(2, 4), (8, 9), (12, 14), (16, 25), (30, 35), (58, 59), (60, 66)])
-        full = [SimpleNamespace(ts=ts) for ts in [4, 8, 10, 35, 60]]
-        self.assertEqual(queue_summary(frames, work, full, 8, 60), [3, 5, 2, 1, 11e-6, 3])
-        self.assertEqual(queue_summary(frames, Intervals([]), [], 8, 60), [3, 0, 0, 0, 0, 0])
-
-    def test_sync_and_async_snapshot_work_is_counted_once(self):
-        rows = {
-            'SnapshotDisplayList (impeller)': [(10, 20)],
-            'DoMakeRasterSnapshot': [(11, 18), (36, 12), (55, -1)],
-        }
-
-        def slices(thread, name):
-            self.assertEqual(thread, 4)
-            return [SimpleNamespace(ts=ts, dur=dur) for ts, dur in rows[name]]
-
-        spans = snapshots(SimpleNamespace(raster=4, slices=slices))
-        self.assertEqual(spans.spans, [[10, 30], [36, 48]])
-        self.assertEqual(spans.duration(20, 40), 14)
+    def test_full_pipeline_window_excludes_the_last_display(self):
+        events = [SimpleNamespace(ts=t) for t in (7, 8, 27, 60, 61)]
+        self.assertEqual(full_pipeline_count(events, 8, 60), 2)
+        self.assertEqual(full_pipeline_count([], 8, 60), 0)
 
     def test_offscreen_glyphs_are_not_lost_or_added_twice(self):
         groups = [Intervals(rows) for rows in (
-            [(12, 20)], [(2, 10), (4, 8)], [(4, 9), (13, 17)],
+            [(12, 20)], [(4, 9), (13, 17)],
             [(4, 7)], [(1, 20)])]
         self.assertEqual(during(3, 18, *groups),
-                         [7e-6, 9e-6, 5e-6, 3e-6, 15e-6, 9e-6])
+                         [9e-6, 5e-6, 3e-6, 15e-6, 9e-6])
 
     def test_gesture_extent_preserves_short_glide_and_long_tail(self):
         t = SimpleNamespace(ms=lambda ts: ts)
@@ -101,7 +85,7 @@ class RasterTest(unittest.TestCase):
             folder = Path(directory)
 
             def status(name, hz=120, late=0, multi=0):
-                analyse.return_value = (['scene', hz, 30, late, multi, 30, 0, 0, 0],
+                analyse.return_value = (['scene', hz, 30, late, multi, 30, 0, 0, 0, 12],
                                         [6_000_000] * 29 + [7_000_000])
                 return main([directory, str(folder / name)])
 
@@ -109,6 +93,9 @@ class RasterTest(unittest.TestCase):
                 for n in range(1, 4):
                     (folder / f'scene-{scene}-{n}.pftrace').touch()
             self.assertEqual(status('ok'), 0)
+            summary = (folder / 'ok' / 'summary.tsv').read_text(encoding='utf-8').splitlines()
+            index = summary[0].split('\t').index('full_pipeline')
+            self.assertEqual([r.split('\t')[index] for r in summary[1:]], ['12'] * 6)
             report = (folder / 'ok' / 'phases.tsv').read_text(encoding='utf-8')
             for direction in ('r-forward', 'r-scroll'):
                 self.assertIn(f'{direction}\t畫面間隔\t90\t0\t0\t6.0\t6.0\t7.0', report)
