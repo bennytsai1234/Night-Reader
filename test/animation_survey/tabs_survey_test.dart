@@ -5,6 +5,7 @@ library;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 
+import '../support/navigation_budget.dart';
 import '../support/screenshot.dart';
 import 'survey_support.dart';
 
@@ -25,7 +26,7 @@ void main() {
     await runSurvey(
       tester,
       steps: () async {
-        // 第一次到發現、我的時分頁才建起來，先錄第一次，再錄建好之後。
+        // 發現已預建，我的首次進入才建立。六個方向都要核對出發與抵達。
         var i = 0;
         for (final (from, to) in [
           ('書架', '發現'),
@@ -35,6 +36,7 @@ void main() {
           ('我的', '發現'),
           ('發現', '書架'),
         ]) {
+          expect(tabSettled(tester, from), isTrue, reason: '應從$from 出發');
           i++;
           await surveyStep(
             tester,
@@ -43,6 +45,7 @@ void main() {
             label: '點分頁：$from→$to',
             action: () => tapTab(to),
           );
+          expect(tabSettled(tester, to), isTrue, reason: '$from→$to 未完成');
         }
       },
     );

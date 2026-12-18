@@ -15,12 +15,27 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
+import 'package:night_reader/shared/navigation/app_transition_switch.dart';
+import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 
 import 'animation_io_guard.dart';
 import 'app_harness.dart';
 import 'frame_budget.dart';
+
+String selectedTab(WidgetTester tester) {
+  final bar = tester.widget<FloatingTabBar>(find.byType(FloatingTabBar));
+  return bar.items[bar.currentIndex].label;
+}
+
+/// 分頁列已選到目標，且原頁已退出。
+bool tabSettled(WidgetTester tester, String target) =>
+    selectedTab(tester) == target &&
+    tester
+            .widget<AppTransitionSwitch>(find.byType(AppTransitionSwitch))
+            .outgoing ==
+        null;
 
 /// 畫面上（不含被蓋住的頁面與保留著的其他分頁）還有骨架。
 bool skeletonShown() =>
