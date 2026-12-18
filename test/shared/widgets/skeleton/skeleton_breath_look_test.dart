@@ -2,14 +2,13 @@
 // 是佔位色的透明度乘上 `Skeleton.breathAt(相位, u)`；實色的形狀（卡片底）
 // 不呼吸。不管骨架怎麼畫（逐個形狀畫漸層，或整塊畫好再蓋一層遮罩），畫出來
 // 都要和照這個定義一行一行像素畫的一樣，每個像素最多差 [_tolerance] 階。
-import 'dart:ui' as ui;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+
+import 'skeleton_pixels.dart';
 
 const _size = Size(400, 200);
 const _tolerance = 2;
@@ -157,16 +156,6 @@ void main() {
       ),
     );
 
-    Future<int> red(int x, int y) async => (await tester.runAsync(() async {
-      final image =
-          await (boundary.currentContext!.findRenderObject()!
-                  as RenderRepaintBoundary)
-              .toImage();
-      final data = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
-      image.dispose();
-      return data!.buffer.asUint8List()[(y * _size.width.toInt() + x) * 4];
-    }))!;
-
     int expected(Duration elapsed, int x) =>
         (255 *
                 (1 -
@@ -180,13 +169,15 @@ void main() {
 
     await tester.pumpWidget(at(0));
     await tester.pumpWidget(at(100));
-    expect(await red(110, 20), closeTo(expected(Duration.zero, 110), 2));
+    final first = await skeletonRow(tester, boundary, 20);
+    expect(first[110 * 4], closeTo(expected(Duration.zero, 110), 2));
 
     await tester.pump(const Duration(milliseconds: 700));
     await tester.pumpWidget(at(160));
     const elapsed = Duration(milliseconds: 700);
-    expect(await red(170, 20), closeTo(expected(elapsed, 170), 2));
-    expect(await red(350, 20), closeTo(expected(elapsed, 350), 2));
+    final moved = await skeletonRow(tester, boundary, 20);
+    expect(moved[170 * 4], closeTo(expected(elapsed, 170), 2));
+    expect(moved[350 * 4], closeTo(expected(elapsed, 350), 2));
   });
 
   for (final brightness in Brightness.values) {
@@ -245,19 +236,6 @@ void main() {
         ),
       );
 
-      Future<Uint8List> pixels(GlobalKey boundary) async =>
-          (await tester.runAsync(() async {
-            final image =
-                await (boundary.currentContext!.findRenderObject()!
-                        as RenderRepaintBoundary)
-                    .toImage();
-            final data = await image.toByteData(
-              format: ui.ImageByteFormat.rawRgba,
-            );
-            image.dispose();
-            return data!.buffer.asUint8List();
-          }))!;
-
       // 呼吸從第一個 tick 起算：先推一幀讓它開始，之後經過的時間就是相位。
       await tester.pump();
       var elapsed = Duration.zero;
@@ -268,8 +246,8 @@ void main() {
             elapsed.inMicroseconds /
             AppMotion.skeletonBreathCycle.inMicroseconds;
         await tester.pump(step);
-        final actual = await pixels(skeleton);
-        final expected = await pixels(reference);
+        final actual = await skeletonPixels(tester, skeleton);
+        final expected = await skeletonPixels(tester, reference);
 
         var max = 0;
         var worst = Offset.zero;

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -11,6 +10,8 @@ import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
+
+import 'skeleton_pixels.dart';
 
 void main() {
   testWidgets(
@@ -257,14 +258,8 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 16));
     expect(tester.hasRunningAnimations, isTrue);
-    final bytes = await tester.runAsync(() async {
-      final image =
-          await (boundary.currentContext!.findRenderObject()!
-                  as RenderRepaintBoundary)
-              .toImage();
-      return image.toByteData();
-    });
-    int red(int x) => bytes!.getUint8((10 * 400 + x) * 4);
+    final bytes = await skeletonRow(tester, boundary, 10);
+    int red(int x) => bytes[x * 4];
     expect(red(5), lessThan(10), reason: '左邊在最深附近');
     expect(red(395), greaterThan(80), reason: '右邊已經在淺處');
   });
@@ -327,14 +322,8 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 200));
-    final bytes = await tester.runAsync(() async {
-      final image =
-          await (boundary.currentContext!.findRenderObject()!
-                  as RenderRepaintBoundary)
-              .toImage();
-      return image.toByteData();
-    });
-    int red(int x, int y) => bytes!.getUint8((y * 400 + x) * 4);
+    final bytes = await skeletonPixels(tester, boundary);
+    int red(int x, int y) => bytes[(y * 400 + x) * 4];
     for (final x in [10, 60, 120, 180]) {
       expect(red(x, 10), closeTo(red(x, 40), 2), reason: 'x=$x');
     }
@@ -439,15 +428,8 @@ void main() {
     /// 第 [row] 條骨架在 [xs] 的紅色：黑色骨架疊在白底上，越小越深，
     /// 最深是 0。
     Future<List<int>> sample(WidgetTester tester, {int row = 0}) async {
-      final bytes = await tester.runAsync(() async {
-        final image =
-            await (boundary.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary)
-                .toImage();
-        return image.toByteData();
-      });
-      final y = 10 + row * 20;
-      return [for (final x in xs) bytes!.getUint8((y * 400 + x) * 4)];
+      final bytes = await skeletonRow(tester, boundary, 10 + row * 20);
+      return [for (final x in xs) bytes[x * 4]];
     }
 
     Future<void> setUpView(WidgetTester tester) async {
@@ -456,9 +438,17 @@ void main() {
       addTearDown(tester.view.reset);
     }
 
+    // 各段從畫完那格才起算，分別進位，另留準備完成和動畫起始各一格。
+    int framesFor(Duration duration) =>
+        (duration.inMicroseconds / frame.inMicroseconds).ceil();
+    final launchFrames =
+        framesFor(AppMotion.skeletonReveal) +
+        2 * framesFor(AppMotion.stillGap) +
+        2;
+
     /// 一格一格推進到開 App 的骨架長完、停過 idle、開始呼吸的那一格。
     Future<void> grow(WidgetTester tester) async {
-      for (var i = 0; i < 100 && !motion.breathing.value; i++) {
+      for (var i = 0; i < launchFrames && !motion.breathing.value; i++) {
         await tester.pump(frame);
       }
       expect(motion.breathing.value, isTrue);
@@ -495,6 +485,7 @@ void main() {
       // 長出期間不呼吸：每一格都停在最深。
       var frames = 0;
       while (!motion.skeleton.isCompleted) {
+        expect(frames, lessThan(launchFrames), reason: '骨架沒有長完');
         expect(await sample(tester), everyElement(0), reason: '長出第 $frames 格');
         await tester.pump(frame);
         frames++;
@@ -505,6 +496,7 @@ void main() {
       expect(previous, everyElement(0));
       var still = 0;
       while (!motion.breathing.value) {
+        expect(frames + still, lessThan(launchFrames), reason: '長完後沒有開始呼吸');
         await tester.pump(frame);
         expect(await sample(tester), everyElement(0), reason: '長完停的第 $still 格');
         still++;
@@ -1001,20 +993,13 @@ void main() {
         WidgetTester tester,
         GlobalKey boundary,
         List<Offset> points,
-      ) async => (await tester.runAsync(() async {
-        final image =
-            await (boundary.currentContext!.findRenderObject()!
-                    as RenderRepaintBoundary)
-                .toImage();
-        final bytes = await image.toByteData(
-          format: ui.ImageByteFormat.rawRgba,
-        );
-        image.dispose();
+      ) async {
+        final bytes = await skeletonPixels(tester, boundary);
         return [
           for (final p in points)
-            bytes!.getUint8(((p.dy.toInt()) * 200 + p.dx.toInt()) * 4),
+            bytes[(p.dy.toInt() * 200 + p.dx.toInt()) * 4],
         ];
-      }))!;
+      }
 
       testWidgets('breathing after animations come back is as deep as a '
           'fresh skeleton ($label)', (tester) async {
