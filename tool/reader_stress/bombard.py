@@ -128,13 +128,32 @@ def displacement(prev, row, best, chapters):
     return []
 
 
+def check_illustration(row, image):
+    # 這本測試書的章名後是彩色 App 圖示。只看圖塊中央，避開留白與圓角。
+    block = next((b for b in row['blocks'] if b[:2] == [0, 1]), None)
+    checked(block is not None, '首拍缺少插圖段落')
+    top, bottom = block[2:]
+    center = (top + bottom) / 2
+    radius = int(min(image.width, bottom - top) / 4)
+    checked(radius > 0 and radius <= center <= image.height - radius, '插圖範圍無效')
+    x, y = image.width // 2, int(center)
+    crop = image.crop((x-radius, y-radius, x+radius, y+radius))
+    chroma = crop.convert('HSV').getchannel('S').histogram()
+    pixels = crop.width * crop.height
+    checked(sum(chroma[32:]) > pixels / 2, '首拍沒有測試書的彩色插圖')
+    # 圖示中央的亮、暗部各約兩成。純色占位圖即使飽和度高也不能通過。
+    light = crop.convert('L').histogram()
+    checked(min(sum(light[:80]), sum(light[181:])) >= pixels * .05, '插圖缺少明暗圖案')
+
+
 def motion(folder, name):
     actual, ideal = folder / name, folder / (name + '-ideal')
     meta, rows = replay(actual)
     ref, stills = replay(ideal)
     checked(not meta['ideal'] and ref['ideal'] and ref['settled'] and not meta['dark']
             and meta['cost'] == ref['cost'] in (2, 20), '重播條件不符')
-    comparison = compare_replays(actual, ideal, (meta, rows), (ref, stills))
+    comparison = compare_replays(actual, ideal, (meta, rows), (ref, stills),
+                                 check_first=check_illustration if name == 'image' else None)
     different = {e['frame']: e['bounds'] for e in comparison['errors']}
     height = meta['height']
     background = Image.new('RGB', (meta['width'], height), 'white')

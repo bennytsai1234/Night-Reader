@@ -155,7 +155,7 @@ def compare(folder, reference):
     return compare_replays(folder, reference, replay(folder), replay(reference))
 
 
-def compare_replays(folder, reference, actual, ideal):
+def compare_replays(folder, reference, actual, ideal, *, check_first=None):
     checked(folder.resolve() != reference.resolve(), '請使用兩次獨立擷取的畫面')
     meta, records = actual
     baseline, original = ideal
@@ -176,7 +176,13 @@ def compare_replays(folder, reference, actual, ideal):
             checked(a.size == b.size == (meta['width'], meta['height']),
                     f'第 {index} 幀畫面尺寸錯誤')
             if baseline.get('ideal'):
-                check_reference(first, composite(a, background, index), background)
+                image = composite(a, background, index)
+                check_reference(first, image, background)
+                if index == 0 and check_first is not None:
+                    check_first(first, image)
+                    if old != new or first['blocks'] != second['blocks']:
+                        check_first(second, image if old == new else composite(b, background, index))
+                del image
             if old == new:
                 b.verify()
                 continue

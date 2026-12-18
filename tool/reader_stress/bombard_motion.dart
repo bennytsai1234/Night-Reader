@@ -263,9 +263,9 @@ Future<void> _page(_Track track) async {
 void motionTests(Directory out) {
   testWidgets(
     'image',
-    (tester) => withDecodedImage(tester, () async {
+    (tester) => withDecodedImage(tester, (book) async {
       final actual = _Track(tester, Directory('${out.path}/image'));
-      await actual.open(illustratedBook());
+      await actual.open(book);
       final images = tester
           .widgetList<CachedBlockWidget>(find.byType(CachedBlockWidget))
           .where(

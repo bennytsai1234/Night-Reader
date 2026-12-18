@@ -8,7 +8,7 @@ from unittest.mock import patch
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bombard import change_events, common_shift, displacement, image_delta, reopen, reopen_issues, row_shifts, failures
+from bombard import check_illustration, change_events, common_shift, displacement, image_delta, reopen, reopen_issues, row_shifts, failures
 
 
 class BombardTest(unittest.TestCase):
@@ -79,6 +79,21 @@ class BombardTest(unittest.TestCase):
         self.assertEqual(self.observe(phase='hold', step=0, position=100.25), ['位置修正'])
         with self.assertRaises(ValueError):
             self.observe(finger=200)
+
+    def test_illustration_requires_color_inside_the_image_block(self):
+        row = dict(blocks=[[0, 1, 20, 80]])
+        page = Image.new('RGB', (60, 100), 'blue')
+        for color in ['blue', (0, 0, 1)]:
+            with self.assertRaisesRegex(ValueError, '明暗圖案'):
+                check_illustration(row, Image.new('RGB', page.size, color))
+        page.paste('yellow', (0, 20, 30, 80))
+        check_illustration(row, page)
+        page.paste('white', (0, 20, 60, 80))
+        page.putpixel((30, 50), (255, 0, 0))
+        with self.assertRaisesRegex(ValueError, '彩色插圖'):
+            check_illustration(row, page)
+        with self.assertRaisesRegex(ValueError, '插圖段落'):
+            check_illustration(dict(blocks=[]), page)
 
     def test_page_turn(self):
         self.assertEqual(self.observe(phase='page', position=97), ['反向'])
