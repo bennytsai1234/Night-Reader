@@ -228,7 +228,9 @@ class _RenderIgnoreTouch extends RenderProxyBox {
 
 class _MainPageState extends State<MainPage>
     with TickerProviderStateMixin, WidgetsBindingObserver {
-  int _currentIndex = 0;
+  // 切換分頁時只更新焦點、換頁疊層和分頁列，保留主頁外框與分頁實例。
+  final _selection = ValueNotifier<int>(0);
+  int get _currentIndex => _selection.value;
   DateTime _lastTapTime = DateTime(0);
   NoticeHandle? _exitNotice;
 
@@ -293,6 +295,7 @@ class _MainPageState extends State<MainPage>
     outgoing?.dispose();
     _pageController.dispose();
     _tabBarHidden.dispose();
+    _selection.dispose();
     super.dispose();
   }
 
@@ -385,7 +388,7 @@ class _MainPageState extends State<MainPage>
           onPageChanged: (idx) {
             // 預先建分頁時頁面借去那一頁一幀，目前的分頁沒有換。
             if (_prebuilding != null) return;
-            setState(() => _currentIndex = idx);
+            _selection.value = idx;
           },
           children: List.generate(_destinations.length, (index) {
             Widget page = FloatingTabBarScope(
@@ -406,9 +409,11 @@ class _MainPageState extends State<MainPage>
             }
             // 分頁保留內容，但離開後不能再接收輸入或在返回主頁時取回焦點。
             return _KeepAliveWrapper(
-              child: ExcludeFocus(
-                excluding: index != _currentIndex,
+              child: ValueListenableBuilder<int>(
+                valueListenable: _selection,
                 child: page,
+                builder: (_, selected, child) =>
+                    ExcludeFocus(excluding: index != selected, child: child!),
               ),
             );
           }),
@@ -426,16 +431,20 @@ class _MainPageState extends State<MainPage>
           fit: StackFit.expand,
           children: [
             // 換頁與否分頁都包在同一個位置，換頁開始與結束時不搬動、不重建。
-            _SwitchLayer(
-              scene: _scene,
-              boundaryKey: _switchKey,
-              transition: AppPageTransition.of(context),
-              animation: _switch,
-              follow: _follow != _Follow.none,
-              incomingBackground: _destinations[_currentIndex].backgroundOf(
-                context,
+            ValueListenableBuilder<int>(
+              valueListenable: _selection,
+              child: pages,
+              builder: (context, selected, child) => _SwitchLayer(
+                scene: _scene,
+                boundaryKey: _switchKey,
+                transition: AppPageTransition.of(context),
+                animation: _switch,
+                follow: _follow != _Follow.none,
+                incomingBackground: _destinations[selected].backgroundOf(
+                  context,
+                ),
+                incoming: child!,
               ),
-              incoming: pages,
             ),
             // 分頁列後方的漸隱帶，顏色跟著頁面位置在相鄰分頁的背景色間過渡。
             // 整頁編輯時收掉，由分頁墊在自己的編輯工具列後面。
@@ -481,9 +490,9 @@ class _MainPageState extends State<MainPage>
         ),
         extendBody: true,
         // 分頁列收起時只重建這一列，主頁與分頁不跟著重建。
-        bottomNavigationBar: ValueListenableBuilder<bool>(
-          valueListenable: _tabBarHidden,
-          builder: (context, hidden, _) => FloatingTabBar(
+        bottomNavigationBar: ListenableBuilder(
+          listenable: Listenable.merge([_tabBarHidden, _selection]),
+          builder: (context, _) => FloatingTabBar(
             // 換頁中頁面直接到位，膠囊改照選取的分頁用彈簧滑過去：點下去、
             // 放開拖曳的當下就往要去的分頁滑，不等頁面準備好。返回手勢還沒
             // 確定返回前，膠囊留在原本的分頁。
@@ -493,7 +502,7 @@ class _MainPageState extends State<MainPage>
                 _follow == _Follow.dragging || _follow == _Follow.cancelling
                 ? _scene.outgoingIndex
                 : _currentIndex,
-            hidden: hidden,
+            hidden: _tabBarHidden.value,
             items: [
               for (final destination in _destinations)
                 FloatingTabItem(
@@ -757,7 +766,7 @@ class _MainPageState extends State<MainPage>
     _holdTimer?.cancel();
     _holdTimer = null;
     if (_scene.held) {
-      setState(() => _currentIndex = index);
+      _selection.value = index;
       _scene.turnTo(forward: index > _scene.outgoingIndex);
     } else {
       final boundary = _switchKey.currentContext?.findRenderObject();
@@ -773,7 +782,7 @@ class _MainPageState extends State<MainPage>
       final fade = _fadeColor(context);
       final background = _destinations[from].backgroundOf(context);
       _switch.stop();
-      setState(() => _currentIndex = index);
+      _selection.value = index;
       _scene.start(
         outgoing: image,
         outgoingIndex: from,
@@ -850,10 +859,8 @@ class _MainPageState extends State<MainPage>
     final fade = _fadeColor(context);
     final fromIndex = from.round();
     final background = _destinations[fromIndex].backgroundOf(context);
-    setState(() {
-      _currentIndex = index;
-      _follow = follow ? _Follow.dragging : _Follow.none;
-    });
+    _follow = follow ? _Follow.dragging : _Follow.none;
+    _selection.value = index;
     _tabBarDirect.value = true;
     _scene.start(
       outgoing: image,

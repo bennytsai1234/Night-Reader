@@ -186,6 +186,20 @@ void main() {
     expect(tester.testTextInput.isVisible, isTrue);
   });
 
+  testWidgets('切換分頁及途中改選不重建主頁外框', (tester) async {
+    await tester.pumpWidget(threeTabs());
+    await tester.pumpAndSettle();
+    final shell = tester.widget<Scaffold>(find.byType(Scaffold).first);
+    for (final label in ['三', '二']) {
+      await tester.tap(find.text(label));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 120));
+      expect(tester.widget<Scaffold>(find.byType(Scaffold).first), same(shell));
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('乙0'), findsOneWidget);
+  });
+
   group('tapping a tab', () {
     testWidgets('plays the chosen transition without passing the middle tab', (
       tester,
