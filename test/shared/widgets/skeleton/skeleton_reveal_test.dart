@@ -282,77 +282,72 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('with prepare, the old skeleton stays until the work is done, '
-        'a few milliseconds of it per frame', (tester) async {
-      const reveal = SkeletonReveal(style: SkeletonRevealStyle.fade);
-      const units = 9;
-      var done = 0;
-      double? preparedWidth;
-      Widget prepared({required bool loading}) => MaterialApp(
-        theme: themeWith(AppStyle.paper, Brightness.light, [reveal]),
-        home: Scaffold(
-          body: CustomScrollView(
-            slivers: [
-              SliverSkeletonSwitcher(
-                loading: loading,
-                skeleton: SkeletonBox(
-                  key: Key(loading ? 'guessed' : 'known'),
-                  width: 80,
-                  height: 20,
+    // 最後一件用完額度時，下一幀才發現迭代器已空，記為 0。
+    for (final (costs, expected) in [
+      (List.filled(9, 600), [3, 3, 3, 0]),
+      // 恰好達到 2ms 就停，下一幀仍以先前最長的 1ms 估算。
+      ([1000, 200, 200, 200, 200, 200, 200], [1, 5, 1]),
+      // 單件超過額度時仍要前進。
+      ([2100, 100, 100], [1, 1, 1, 0]),
+    ]) {
+      testWidgets('骨架準備成本 $costs 微秒，每幀完成 $expected 件', (tester) async {
+        const reveal = SkeletonReveal(style: SkeletonRevealStyle.fade);
+        late _WorkClock clock;
+        var done = 0;
+        double? preparedWidth;
+        Widget prepared({required bool loading}) => MaterialApp(
+          theme: themeWith(AppStyle.paper, Brightness.light, [reveal]),
+          home: Scaffold(
+            body: CustomScrollView(
+              slivers: [
+                SliverSkeletonSwitcher(
+                  loading: loading,
+                  skeleton: SkeletonBox(
+                    key: Key(loading ? 'guessed' : 'known'),
+                    width: 80,
+                    height: 20,
+                  ),
+                  debugPrepareClock: () => clock = _WorkClock(),
+                  prepare: (_, width) sync* {
+                    preparedWidth = width;
+                    for (final cost in costs) {
+                      yield () {
+                        clock.elapsed += Duration(microseconds: cost);
+                        done++;
+                      };
+                    }
+                  },
+                  builder: (_) => [const SliverToBoxAdapter(child: Text('內容'))],
                 ),
-                prepare: (_, width) sync* {
-                  preparedWidth = width;
-                  for (var i = 0; i < units; i++) {
-                    yield () {
-                      // 每件 0.6ms：每幀 2ms 的額度做三件，第四件估計會超過就留到下一幀。
-                      final clock = Stopwatch()..start();
-                      while (clock.elapsedMicroseconds < 600) {}
-                      done++;
-                    };
-                  }
-                },
-                builder: (_) => [const SliverToBoxAdapter(child: Text('內容'))],
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      );
+        );
 
-      await tester.pumpWidget(prepared(loading: true));
-      await tester.pumpWidget(prepared(loading: false));
-      // 資料到的這一幀畫完就開始做。
-      final perFrame = <int>[done];
-      while (done < units) {
-        // 還沒做完：照舊畫原本的骨架，不變形、不建內容。
-        expect(find.byKey(const Key('guessed')), findsOneWidget);
-        expect(find.byKey(const Key('known')), findsNothing);
+        await tester.pumpWidget(prepared(loading: true));
+        await tester.pumpWidget(prepared(loading: false));
+        // 資料到的這一幀畫完就開始做。
+        var total = 0;
+        for (final count in expected) {
+          total += count;
+          expect(done, total);
+          expect(find.byKey(const Key('guessed')), findsOneWidget);
+          expect(find.byKey(const Key('known')), findsNothing);
+          expect(find.text('內容'), findsNothing);
+          await tester.pump();
+        }
+        expect(preparedWidth, 800);
+        expect(done, costs.length);
+
+        expect(find.byKey(const Key('known')), findsOneWidget);
+        expect(find.byKey(const Key('guessed')), findsNothing);
         expect(find.text('內容'), findsNothing);
-        final before = done;
-        await tester.pump();
-        perFrame.add(done - before);
-      }
-      expect(preparedWidth, 800);
-      expect(perFrame.every((n) => n <= 3), isTrue, reason: '$perFrame');
-      expect(perFrame.length, greaterThanOrEqualTo(units ~/ 3));
-
-      // 做完之後才換上新骨架（最後一件剛好用完額度時多等一幀），再下一幀起
-      // 照常建內容、換場。
-      for (
-        var i = 0;
-        i < 2 && find.byKey(const Key('known')).evaluate().isEmpty;
-        i++
-      ) {
-        expect(find.byKey(const Key('guessed')), findsOneWidget);
-        await tester.pump();
-      }
-      expect(find.byKey(const Key('known')), findsOneWidget);
-      expect(find.byKey(const Key('guessed')), findsNothing);
-      expect(find.text('內容'), findsNothing);
-      await tester.pumpAndSettle();
-      expect(find.text('內容'), findsOneWidget);
-      expect(find.byKey(const Key('known')), findsNothing);
-      expect(tester.takeException(), isNull);
-    });
+        await tester.pumpAndSettle();
+        expect(find.text('內容'), findsOneWidget);
+        expect(find.byKey(const Key('known')), findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
 
     testWidgets('the skeleton stays on top of the laid-out content, then '
         'fades into it', (tester) async {
@@ -521,4 +516,9 @@ void main() {
       await tester.pumpAndSettle();
     });
   });
+}
+
+class _WorkClock extends Fake implements Stopwatch {
+  @override
+  Duration elapsed = Duration.zero;
 }
