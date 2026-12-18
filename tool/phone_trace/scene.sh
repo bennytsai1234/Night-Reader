@@ -8,7 +8,7 @@
 # 模擬器（docs/agents/emulator.md「找卡頓」）：ANDROID_SERIAL 選裝置、NR_PACKAGE 給套件名、
 # PY 給裝了 perfetto 的 python，步驟檔用 steps-emulator/（1080×2424）。
 # 步驟檔裡的 PKG 換成 NR_PACKAGE。NR_CPU=1 時同時錄 Dart CPU 取樣（cpu_scene.dart、cpu_frames.py）。
-set -e
+set -eo pipefail
 export MSYS_NO_PATHCONV=1
 here="$(cd "$(dirname "$0")" && pwd)"
 out="${OUT:-${TEMP:-/tmp}/night-reader-phone}"
@@ -46,4 +46,9 @@ done
 adb pull "$dev" "$out/scene-$name.pftrace" >/dev/null
 adb exec-out screencap -p > "$out/scene-$name.png"
 echo "== $name → $out/scene-$name.pftrace"
-"$py" "$here/hitches.py" "$out/scene-$name.pftrace" 2>&1 | grep -v Downloading
+report=$("$py" "$here/hitches.py" "$out/scene-$name.pftrace" 2>&1) || {
+  status=$?
+  printf '%s\n' "$report" >&2
+  exit "$status"
+}
+grep -v Downloading <<< "$report"
