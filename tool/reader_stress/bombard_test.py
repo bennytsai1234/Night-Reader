@@ -169,6 +169,20 @@ class BombardTest(unittest.TestCase):
             self.assertFalse(image_delta(d, 0, 1, 0xff000000)['same_ink'])
             self.assertFalse(image_delta(d, 0, 0, 0xff000000)['same_ink'])
 
+    def test_blank_strips_and_last_row(self):
+        with TemporaryDirectory() as temp:
+            d = Path(temp)
+            im = Image.new('RGBA', (2, 257))
+            im.save(d / 'blank.png')
+            self.assertFalse(image_delta(d, 'blank', 'blank', 0xff000000)['same_ink'])
+            im.putpixel((0, 128), (0, 0, 0, 200))
+            im.save(d / 'a.png')
+            self.assertIsNone(image_delta(d, 'a', 'a', 0xff000000))
+            im.putpixel((0, 128), (0, 0, 0, 210))
+            im.putpixel((0, 256), (255, 0, 0, 255))
+            im.save(d / 'b.png')
+            self.assertEqual(image_delta(d, 'a', 'b', 0xff000000), dict(alpha=255, same_ink=False))
+
     def test_opaque_ink_cannot_become_translucent(self):
         with TemporaryDirectory() as temp:
             d = Path(temp)

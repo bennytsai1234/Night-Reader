@@ -219,28 +219,44 @@ def matches_ink(image, argb):
     alpha = image.getchannel('A')
     expected = Image.new('RGBA', image.size, ((argb >> 16) & 255, (argb >> 8) & 255, argb & 255))
     expected.putalpha(alpha)
-    return (alpha.getbbox() is not None and
-            ImageChops.difference(image.convert('RGBa'), expected.convert('RGBa')).getbbox(alpha_only=False) is None)
+    return ImageChops.difference(image.convert('RGBa'), expected.convert('RGBa')).getbbox(alpha_only=False) is None
 
 
 def image_delta(directory, a, b, expected_color=None):
     with Image.open(directory / f'{a}.png') as x, Image.open(directory / f'{b}.png') as y:
         checked(x.size == y.size, '畫面尺寸不同')
-        x, y = x.convert('RGBA'), y.convert('RGBA')
-        delta = ImageChops.difference(x, y)
-        correct = expected_color is None or all(matches_ink(im, expected_color) for im in (x, y))
-        if correct and delta.getbbox(alpha_only=False) is None:
-            return None
-        # 只容許半透明邊緣的濃淡差，實心筆畫不能變成半透明。
-        masks = [im.getchannel('A').point(lambda n: 255 if n == 255 else int(n > 0))
-                 for im in (x, y)]
-        # 透明度相同的可見像素不能變色，否則相同範圍的錯色會被當成濃淡差。
-        same_alpha = delta.getchannel('A').point(lambda n: 0 if n else 255)
-        visible = ImageChops.multiply(masks[0].point(lambda n: 255 if n else 0), same_alpha)
-        changed = ImageChops.multiply(delta.convert('RGB'), visible.convert('RGB'))
-        return dict(alpha=delta.getchannel('A').getextrema()[1],
-                    same_ink=correct and changed.getbbox() is None and
-                    ImageChops.difference(*masks).getbbox() is None)
+        # 分帶處理，避免為整頁同時保留預乘色、差異圖和多張遮罩。
+        identical = same_ink = True
+        visible = False
+        alpha = 0
+        for top in range(0, x.height, 128):
+            box = (0, top, x.width, min(top + 128, x.height))
+            left, right = (im.crop(box).convert('RGBA') for im in (x, y))
+            delta = ImageChops.difference(left, right)
+            if expected_color is not None:
+                visible |= left.getchannel('A').getbbox() is not None
+                same_ink &= matches_ink(left, expected_color)
+            if delta.getbbox(alpha_only=False) is None:
+                continue
+            identical = False
+            alpha = max(alpha, delta.getchannel('A').getextrema()[1])
+            if same_ink and expected_color is not None:
+                same_ink = matches_ink(right, expected_color)
+            same_ink = same_ink and same_strokes(left, right, delta)
+        if expected_color is not None and not visible:
+            same_ink = False
+        return None if identical and same_ink else dict(alpha=alpha, same_ink=same_ink)
+
+
+def same_strokes(x, y, delta):
+    # 只容許半透明邊緣的濃淡差，實心筆畫不能變成半透明。
+    masks = [im.getchannel('A').point(lambda n: 255 if n == 255 else int(n > 0))
+             for im in (x, y)]
+    # 透明度相同的可見像素不能變色，否則相同範圍的錯色會被當成濃淡差。
+    same_alpha = delta.getchannel('A').point(lambda n: 0 if n else 255)
+    visible = ImageChops.multiply(masks[0].point(lambda n: 255 if n else 0), same_alpha)
+    changed = ImageChops.multiply(delta.convert('RGB'), visible.convert('RGB'))
+    return changed.getbbox() is None and ImageChops.difference(*masks).getbbox() is None
 
 
 def change(folder, name):
