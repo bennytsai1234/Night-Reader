@@ -30,6 +30,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 
 import 'frame_capture.dart';
+import 'picture_bytes.dart';
 
 /// Linux 各工作目錄的截圖與網站短片存到專案忽略的硬碟目錄。
 Directory visualOutputDirectory(String name) => Platform.isLinux
@@ -342,12 +343,15 @@ Future<File> saveScreenshot(
   final layer = renderObject.debugLayer! as OffsetLayer;
   final folder = dir ?? screenshotDir;
   final file = File('${folder.path}${Platform.pathSeparator}$name.png');
-  await tester.runAsync(() async {
+  final saved = await tester.runAsync(() async {
     final image = await layer.toImage(renderObject.paintBounds);
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    image.dispose();
+    final bytes = await imageBytesAndDispose(
+      image,
+      format: ui.ImageByteFormat.png,
+    );
     await folder.create(recursive: true);
-    await file.writeAsBytes(bytes!.buffer.asUint8List());
+    return file.writeAsBytes(bytes);
   });
-  return file;
+  if (saved == null) throw StateError('截圖未寫入 ${file.path}');
+  return saved;
 }
