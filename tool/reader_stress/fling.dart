@@ -1,6 +1,7 @@
 // 用 tool/flutter_test.sh --no-pub tool/reader_stress/fling.dart --timeout=10m
 // 加 --dart-define=LONG_PARAGRAPHS=true、READER_FIXED_LAYOUT_COST=2（或 20）、
-// STRESS_OUTPUT=<新目錄>。理想輪另指定新目錄、IDEAL=true、REPLAY=<第一輪目錄>。
+// STRESS_OUTPUT=<新目錄>。理想輪另指定新目錄、IDEAL=true、REPLAY=<第一輪目錄>，
+// 並加 QUALITY_START=3（理想輪用 quality.dart 的書，要和本檔一樣從第 3 章起）。
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -223,7 +224,7 @@ void main() {
           'step':
               const int.fromEnvironment('QUALITY_STEP', defaultValue: 1500) *
               1.0,
-          'fast': const int.fromEnvironment('QUALITY_FAST', defaultValue: 24),
+          'fast': const int.fromEnvironment('QUALITY_FAST'),
         },
         'scale': scale,
         'width': tester.view.physicalSize.width.toInt(),
