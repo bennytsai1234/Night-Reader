@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 
-import 'skeleton_pixels.dart';
+import '../../../support/skeleton_pixels.dart';
 
 const _size = Size(400, 200);
 const _tolerance = 2;

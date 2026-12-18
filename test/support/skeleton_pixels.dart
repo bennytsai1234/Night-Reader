@@ -32,15 +32,21 @@ Future<Uint8List> skeletonPixels(
 Future<Uint8List> skeletonRow(
   WidgetTester tester,
   GlobalKey boundary,
-  int y,
-) async {
+  int y, {
+  int count = 1,
+}) async {
   final width = boundary.currentContext!.size!.width;
   // 直接把目標列移到第 0 列會改變漸層取整（可差一階），保留它在 8 列內的位置。
   final top = y - y % 8;
   final data = await skeletonPixels(
     tester,
     boundary,
-    region: Rect.fromLTWH(0, top.toDouble(), width, (y - top + 1).toDouble()),
+    region: Rect.fromLTWH(
+      0,
+      top.toDouble(),
+      width,
+      (y - top + count).toDouble(),
+    ),
   );
   return Uint8List.sublistView(data, (y - top) * width.ceil() * 4);
 }
