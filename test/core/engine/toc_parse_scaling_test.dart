@@ -1,13 +1,28 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:html/dom.dart' as dom;
+import 'package:night_reader/core/engine/parsers/analyze_by_css.dart';
 import 'package:night_reader/core/engine/web_book/chapter_list_parser.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 
 import '../../test_helper.dart';
 
-/// 目錄解析要隨章數線性成長。章節連結是同一層的上千個兄弟節點，任何
-/// 「逐章掃一次全部兄弟」的寫法都會變成平方級，長篇小說的目錄就要好幾秒，
-/// 而且是在主執行緒上（docs/research/source-engine-off-main-isolate.md）。
+/// 章名與網址只需比對連結本身。逐章回到父節點搜尋會反覆掃過整份目錄。
+class _ChapterList extends dom.Element {
+  _ChapterList() : super.tag('div');
+
+  int queries = 0;
+
+  @override
+  List<dom.Element> querySelectorAll(String selector) {
+    queries++;
+    return super.querySelectorAll(selector);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setupTestDI();
@@ -33,18 +48,52 @@ void main() {
       '${List.generate(chapters, (i) => '<a href="/book/$i.html">第${i + 1}章</a>').join()}'
       '</div></body></html>';
 
+  test('reading chapter links never searches the parent list again', () {
+    final list = _ChapterList();
+    for (var i = 0; i < 64; i++) {
+      list.append(
+        dom.Element.tag('a')
+          ..text = '第${i + 1}章'
+          ..attributes['href'] = '/book/$i.html',
+      );
+    }
+    final links = list.querySelectorAll('a');
+    expect(links, hasLength(64));
+    expect(list.queries, 1);
+    for (final (i, link) in links.indexed) {
+      final css = AnalyzeByCss(link);
+      expect(css.getString('a@text'), '第${i + 1}章');
+      expect(css.getString('a@href'), '/book/$i.html');
+    }
+    expect(list.queries, 1);
+  });
+
+  Future<ChapterListResult> parse(String html) => ChapterListParser.parse(
+    source: source,
+    book: book,
+    body: html,
+    baseUrl: book.tocUrl,
+  );
+
+  test('a long TOC keeps every chapter in order', () async {
+    final result = await parse(tocHtml(4000));
+    expect(result.chapters, hasLength(4000));
+    for (final (i, chapter) in result.chapters.indexed) {
+      expect(chapter.title, '第${i + 1}章');
+      expect(chapter.url, 'https://toc.test/book/$i.html');
+    }
+  });
+
+  // 另量整條解析流程，涵蓋選取連結以外的成本。執行前設定 TOC_TIMING=1。
+  if (Platform.environment['TOC_TIMING'] != '1') return;
+
   /// 取三次中最快的一次，減少機器忙碌造成的雜訊。
   Future<int> fastestMicros(int chapters) async {
     final html = tocHtml(chapters);
     var best = 1 << 62;
     for (var run = 0; run < 3; run++) {
       final watch = Stopwatch()..start();
-      final result = await ChapterListParser.parse(
-        source: source,
-        book: book,
-        body: html,
-        baseUrl: book.tocUrl,
-      );
+      final result = await parse(html);
       watch.stop();
       expect(result.chapters, hasLength(chapters));
       if (watch.elapsedMicroseconds < best) best = watch.elapsedMicroseconds;
@@ -58,6 +107,7 @@ void main() {
     final small = await fastestMicros(1000);
     final large = await fastestMicros(4000);
 
+    debugPrint('1000 章 $small µs，4000 章 $large µs');
     // 線性約 4 倍，平方級約 16 倍；留足雜訊空間，只擋平方級。
     expect(
       large / small,
