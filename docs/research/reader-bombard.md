@@ -37,7 +37,7 @@ done
 
 - 原因在存取位置使用不同的框。[text_geometry.dart:343](../../lib/features/reader/text_view/geometry/text_geometry.dart#L343) 從行左端取縮排框的上緣 8.81383。[text_view_types.dart:728](../../lib/features/reader/text_view/core/text_view_types.dart#L728) 把縮排映到來源字 0，反向換算時[跳過縮排](../../lib/features/reader/text_view/core/text_view_types.dart#L707)。[還原](../../lib/features/reader/text_view/geometry/text_geometry.dart#L489) 使用正文第一字的上緣 2.26753。兩者差 6.54630 邏輯像素，正好等於扣掉[繪製取整](../../lib/features/reader/text_view/view/reader_scroll_view.dart#L88)後的偏移。沒有再次捲動時[沿用還原位置](../../lib/features/reader/text_view/reader_text_view.dart#L1173)，所以偏移不累積。
 - 建議存取都從同一個來源字回查文字框，再算行內偏移。改動集中在上述幾何與文字映射，補有縮排、行首補白、舊進度及跨段定位測試。**中風險**，舊錨點無法單憑字號分辨當時量過哪個框，須驗證續讀、書籤、朗讀與跨裝置定位。
-- **已修**（`fix/reader-reopen-indent`）：存位置改量存下那個字的框，和還原同一條路，還原端數字不變。[重現測試](../../test/features/reader/text_view/reopen_line_anchor_test.dart)以內建標點字型排段首「，改前段首與長段第一塊重開各差 8.064 邏輯像素，改後為 0。舊版存下的段首續讀位置重開時還會偏一次，捲動後重新存即正確，不做遷移。Linux 用系統 Noto CJK 時 `reopen.indent` 停在章名那行（字 0、偏移 32），量不到縮排行；兩個成本改後各跑兩次 13 項全過，判讀與改前逐欄相同。
+- **已修**（`fix/reader-reopen-indent`）：存位置改量存下那個字的框，和還原同一條路，還原端數字不變。[重現測試](../../test/features/reader/text_view/reopen_line_anchor_test.dart)以內建標點字型排段首「，改前段首與長段第一塊重開各差 8.064 邏輯像素，改後為 0。舊版存下的段首續讀位置重開時還會偏一次，捲動後重新存即正確，不做遷移。Linux 這台拖 32 時 `reopen.indent` 停在章名（字 0、偏移 32），沒到縮排行，推測是字型讓章名行高和 Windows 不同；臨時改拖 48 停在字 7，成本 2 改前邏輯位移 8.06400、字跡下移 20 或 21 像素，改後邏輯位移 0、字跡位移 -1 或 0。兩個成本照原距離改後各跑兩次 13 項全過，判讀與改前逐欄相同。
 
 ### 2. 到已排好正文的邊緣就少走，回捲還會等上一章的末段
 

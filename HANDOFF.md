@@ -33,5 +33,6 @@
 - 改後（`3eadfc1f9`）：
   - `tool/flutter_test.sh --no-pub` 跑交接列的 7 個測試檔 +161 全過；另 grep `readerAnchorJson`、`visualOffsetPx` 補跑 8 檔 +220 全過；`flutter analyze` 無問題。紀錄 `.local/quick-after-{1,2}.log`、`.local/analyze-after.log`。
   - 轟炸成本 2、20 各兩次 13 項全過，`bombard.py` 判讀與同成本改前逐欄相同（既有的「切色首拍像素不同」、`motion.late` 待正文 3、停住 1 照舊）。
-  - 這台用系統 Noto CJK 時 `reopen.indent` 停在章名那行（字 0、偏移 32，邏輯位移 0、字跡位移 0），沒落到縮排行，量不到本問題；驗證靠重現測試。要在轟炸裡驗，得把 `tool/reader_stress/bombard.dart` 的拖動距離改成依字型找縮排行，不在本次範圍。
-- 獨立審查：Codex（GPT-6 Luna xhigh）PASS，無要修項目。
+  - 這台拖 32 時 `reopen.indent` 停在章名那行（字 0、偏移 32），沒落到縮排行（推測是字型讓章名行高和 Windows 不同）。臨時把 `tool/reader_stress/bombard.dart` 的 -32 改成 -48（不提交）停在字 7，成本 2 各跑一次：改前（`48724f78a`）邏輯位移 8.06400、字跡 rows_down {20: 512, 21: 367}；改後（`651faa3c4`）邏輯位移 0、rows_down {-1: 512, 0: 376}。輸出 `.local/reader-stress/before-drag-20261218-192149-754698/`、`20261218-192352-755816/`。
+- 獨立審查：Codex（GPT-6 Luna xhigh）PASS，無要修項目（只讀審查，沒有重跑測試）。
+- 只跑了 15 個相關測試檔，其餘命中 `readerAnchorJson`、`visualOffsetPx` 的測試（例如 `reader_progress_controller_test`、`reader_chapter_follow_test`、`test/screens/`）交給 PR 的 CI。
