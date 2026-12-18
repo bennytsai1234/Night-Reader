@@ -78,6 +78,11 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
+      # 四組共用同一份原生檔。sqlite3 的建置程序會核對完整 SHA-256。
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .dart_tool/hooks_runner/shared/sqlite3/build/download-*/libsqlite3.so
+          key: sqlite3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.lock') }}
       - name: Run tests (shard ${{ matrix.shard }} of 4)
         env:
           SHARD: ${{ matrix.shard }}
