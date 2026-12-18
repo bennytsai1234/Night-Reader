@@ -5,7 +5,7 @@
 在固定的幀格上取樣，不量真實時間。`motion_samples.dart` 用真的 Curve 物件
 在同一組幀格上吐值，`--check` 比對兩邊一致。
 
-  python3 tool/animation_survey/motion_curves.py [--out 目錄] [--check samples.json]
+  python3 tool/animation_survey/motion_curves.py [--out 目錄] [--exact] [--check samples.json]
 
 輸出 `curves.json`（每段兩條序列與指標）與 `curves.md`（指標表）。
 """
@@ -284,16 +284,16 @@ DPR_PHONE = 2.625  # 使用者的手機
 # （393×852 邏輯像素）上的大約距離；透明度以 0–255 計。取整：round＝閱讀器正文、
 # away＝`PixelTranslation`、None＝不取整（繪製照小數位置畫）。
 INVENTORY = [
-    ('route.slide.open', '換頁「平移」開啟', 'lib/shared/navigation/transition_poses.dart:81', 500, 'telegram', 393, 'px', 'away'),
-    ('route.slide.close', '換頁「平移」返回', 'lib/shared/navigation/transition_poses.dart:81', 500, 'telegram', 393, 'px', 'away'),
-    ('route.paper', '換頁「上浮」', 'lib/shared/navigation/transition_poses.dart:78', 280, 'easeOutCubic', 34, 'px', 'away'),
-    ('route.glide', '換頁「滑入」', 'lib/shared/navigation/transition_poses.dart:83', 150, 'decel15', 48, 'px', 'away'),
-    ('route.forward.open', '換頁「推進」開啟', 'lib/shared/navigation/transition_poses.dart:86', 450, 'emphasized', 98, 'px', 'away'),
-    ('route.forward.close', '換頁「推進」返回', 'lib/shared/navigation/transition_poses.dart:86', 450, 'emphasizedDecelerate', 98, 'px', 'away'),
-    ('route.cover.open', '換頁「覆蓋」開啟', 'lib/shared/navigation/transition_poses.dart:97', 480, 'fastOutSlowIn', 393, 'px', 'away'),
-    ('route.cover.close', '換頁「覆蓋」返回（縮小）', 'lib/shared/navigation/transition_poses.dart:97', 480, 'legacyDecelerate', 39, 'px', None),
-    ('route.zoom', '換頁「縮放」', 'lib/shared/navigation/transition_poses.dart:110', 300, 'fastOutSlowIn', 39, 'px', None),
-    ('route.expand', '換頁「展開」', 'lib/shared/navigation/transition_poses.dart:121', 500, 'telegram', 700, 'px', None),
+    ('route.slide.open', '換頁「平移」開啟', 'lib/shared/navigation/transition_poses.dart:83', 500, 'telegram', 393, 'px', 'away'),
+    ('route.slide.close', '換頁「平移」返回', 'lib/shared/navigation/transition_poses.dart:83', 500, 'telegram', 393, 'px', 'away'),
+    ('route.paper', '換頁「上浮」', 'lib/shared/navigation/transition_poses.dart:80', 280, 'easeOutCubic', 34, 'px', 'away'),
+    ('route.glide', '換頁「滑入」', 'lib/shared/navigation/transition_poses.dart:85', 150, 'decel15', 48, 'px', 'away'),
+    ('route.forward.open', '換頁「推進」開啟', 'lib/shared/navigation/transition_poses.dart:88', 450, 'emphasized', 98, 'px', 'away'),
+    ('route.forward.close', '換頁「推進」返回', 'lib/shared/navigation/transition_poses.dart:88', 450, 'emphasizedDecelerate', 98, 'px', 'away'),
+    ('route.cover.open', '換頁「覆蓋」開啟', 'lib/shared/navigation/transition_poses.dart:100', 480, 'fastOutSlowIn', 393, 'px', 'away'),
+    ('route.cover.close', '換頁「覆蓋」返回（縮小）', 'lib/shared/navigation/transition_poses.dart:100', 480, 'legacyDecelerate', 39, 'px', None),
+    ('route.zoom', '換頁「縮放」', 'lib/shared/navigation/transition_poses.dart:112', 300, 'fastOutSlowIn', 39, 'px', None),
+    ('route.expand', '換頁「展開」', 'lib/shared/navigation/transition_poses.dart:125', 500, 'telegram', 700, 'px', None),
     ('swipe.finish', '拖曳返回放開後送完（0.2 秒、接手指速度）', 'lib/shared/navigation/back_swipe.dart:53', 200, 'hermite1', 300, 'px', 'away'),
     ('swipe.cancel', '拖曳返回彈回（0.1 秒）', 'lib/shared/navigation/back_swipe.dart:53', 100, 'hermite0', 60, 'px', 'away'),
     ('pageTurn.fast', '閱讀器點擊翻頁「快」', 'lib/features/reader/text_view/view/viewport_commands.dart:448', 160, 'easeOutCubic', 668, 'px', 'round'),
@@ -335,11 +335,11 @@ def extra_curve(name: str, exact: bool = False) -> Curve:
     return curve(name, exact)
 
 
-def build(dpr: float) -> list[Track]:
+def build(dpr: float, exact: bool = False) -> list[Track]:
     tracks: list[Track] = []
     for hz in (60, 120):
         for key, label, where, ms, name, travel, unit, snap in INVENTORY:
-            f, g = extra_curve(name), extra_curve(name, exact=True)
+            f, g = extra_curve(name, exact=exact), extra_curve(name, exact=True)
             T = ms / 1000
             ts = frame_times(T, hz)
             raw = [f(t / T) * travel for t in ts]
@@ -387,7 +387,9 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', default='/var/tmp/motion-audit')
     ap.add_argument('--check', help='motion_samples.dart 輸出的 curves-dart.json')
+    ap.add_argument('--exact', action='store_true', help='三次貝茲曲線解到浮點精度（AppCubic），輸出 curves-exact.*')
     args = ap.parse_args()
+    suffix = '-exact' if args.exact else ''
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -404,7 +406,7 @@ def main() -> int:
 
     result = {}
     for dpr in (DPR_TEST, DPR_PHONE):
-        tracks = build(dpr)
+        tracks = build(dpr, exact=args.exact)
         result[str(dpr)] = [
             {'key': t.key, 'label': t.label, 'hz': t.hz, 'unit': t.unit, **t.notes, 'metrics': metrics(t), 'raw': t.raw, 'drawn': t.drawn}
             for t in tracks
@@ -412,7 +414,7 @@ def main() -> int:
         result[f'chain@{dpr}'] = [
             chained_page_turn(hz, dpr, ms, at) for hz in (60, 120) for ms in (160, 260, 400) for at in (0.25, 0.5)
         ]
-    (out / 'curves.json').write_text(json.dumps(result, ensure_ascii=False))
+    (out / f'curves{suffix}.json').write_text(json.dumps(result, ensure_ascii=False))
     lines = ['| 段 | Hz | dpr | 幀 | 第一步 | 最大步 | 位置誤差 | 步幅誤差 | 速度折返 | 中途不動 |', '|' + '---|' * 10]
     for dpr in (DPR_TEST, DPR_PHONE):
         for t in result[str(dpr)]:
@@ -426,8 +428,8 @@ def main() -> int:
         lines.append(
             f"| | {c['hz']} | {c['ms']} | {c['tapAtFrame']} | {c['speedBefore']:.0f} | {c['speedAfter']:.0f} | {c['jumpRatio']:.1f} |"
         )
-    (out / 'curves.md').write_text('\n'.join(lines) + '\n')
-    print(f'寫入 {out}/curves.json、curves.md')
+    (out / f'curves{suffix}.md').write_text('\n'.join(lines) + '\n')
+    print(f'寫入 {out}/curves{suffix}.json、curves{suffix}.md')
     return 0
 
 
