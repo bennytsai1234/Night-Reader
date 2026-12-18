@@ -1,11 +1,16 @@
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
+import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 
 import 'app_harness.dart';
+
+typedef MiddleBlock = ({BlockKey key, double top});
 
 final class ReaderReopenHarness {
   ReaderReopenHarness(this.tester);
@@ -43,6 +48,21 @@ final class ReaderReopenHarness {
       await getIt<BookDao>().upsert(book);
     });
     await pumpApp(tester);
+  }
+
+  MiddleBlock middleBlock() {
+    final center = tester.getCenter(find.byType(ReaderTextView)).dy;
+    final blocks = find.byType(CachedBlockWidget).evaluate();
+    return blocks
+        .map((element) {
+          final box = element.renderObject! as RenderBox;
+          final top = box.localToGlobal(Offset.zero).dy;
+          final key = (element.widget as CachedBlockWidget).blockKey;
+          return (key: key, top: top, bottom: top + box.size.height);
+        })
+        .where((b) => b.top <= center && center < b.bottom)
+        .map((b) => (key: b.key, top: b.top))
+        .single;
   }
 
   ReaderLocation visible() => tester
