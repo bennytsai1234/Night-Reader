@@ -15,6 +15,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
+import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/features/search/ai_find/app_ai_find_library.dart';
 import 'package:night_reader/features/search/models/search_scope.dart';
@@ -65,12 +66,14 @@ void main() {
     await GetIt.instance.reset();
     db = AppDatabase.forTesting(NativeDatabase.memory());
     registerDatabase(db);
+    await NetworkService().init(ephemeral: true);
     GetIt.instance.registerSingleton<SharedPreferences>(
       await SharedPreferences.getInstance(),
     );
   });
 
   tearDown(() async {
+    await NetworkService().cookieJar.deleteAll();
     await db.close();
     await GetIt.instance.reset();
   });
@@ -100,6 +103,10 @@ void main() {
       'https://a.test',
       header: '{"Authorization":"Bearer token-abc-123456"}',
     );
+    await NetworkService().saveCookies(
+      'https://a.test/',
+      'sid=local-cookie-123',
+    );
     final library = AppAiFindLibrary(
       scope: SearchScope(),
       searchLoader: (source, key, {cancelToken, page = 1}) async => [
@@ -116,6 +123,7 @@ void main() {
       CancelToken(),
     );
     expect(result.books, hasLength(1));
+    expect(library.secrets, contains('local-cookie-123'));
     expect(
       library.secrets,
       contains(contains('token-abc-123456')),
