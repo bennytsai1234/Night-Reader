@@ -67,6 +67,14 @@ class PairTest(unittest.TestCase):
 
 
 class BudgetTest(unittest.TestCase):
+    def test_repeat_priority_uses_all_runs(self):
+        def score(over, rebuilt):
+            return compare.priority({'label': 'a'}, {'a': ['a', over, '', '', rebuilt]})
+        self.assertGreater(score('1、9 → 1、1', ''), 0)
+        self.assertGreater(score('', '10／9、1／1 → 1／1、1／1'), 0)
+        self.assertEqual(score('', '10／9、1／1 → 1／1、10／9'), 0)
+
+
     def test_drops_videos_with_least_change_first(self):
         scenes = [{'label': name, 'video': 'x' * size} for name, size in
                   (('沒變', 10), ('重建少一半', 10), ('幀數多', 10))]

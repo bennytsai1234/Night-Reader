@@ -139,9 +139,10 @@ def parse_summary(path):
 PAGE_BUDGET = 24 * 1024 * 1024
 
 
-def _number(text):
+def _repeat_mean(text):
     try:
-        return float(text)
+        values = [float(item.split('／')[-1]) for item in text.split('、')]
+        return sum(values) / len(values)
     except ValueError:
         return None
 
@@ -156,7 +157,7 @@ def priority(scene, rows):
         if column >= len(row):
             continue
         before, _, after = row[column].partition(' → ')
-        before, after = (_number(v.split('／')[-1]) for v in (before, after))
+        before, after = (_repeat_mean(v) for v in (before, after))
         if before is not None and after is not None:
             score += weight * abs(math.log((after + 1) / (before + 1)))
     return score
