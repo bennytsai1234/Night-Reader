@@ -1,9 +1,12 @@
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 import unittest
 
+from PIL import Image
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bombard import change_events, common_shift, displacement
+from bombard import change_events, common_shift, displacement, image_delta
 
 
 class BombardTest(unittest.TestCase):
@@ -61,3 +64,12 @@ class BombardTest(unittest.TestCase):
         self.assertEqual(change_events('style', [first, last], 2.625),
                          [[3, '切色偏離慣性'], [3, '慣性截斷']])
         self.assertEqual(change_events('style', [first, dict(last, position=150, done=True)], 2.625), [])
+
+    def test_alpha_change_is_distinct_from_a_missing_stroke(self):
+        with TemporaryDirectory() as temp:
+            d = Path(temp)
+            for i, alpha in enumerate([120, 120, 130, 0]):
+                Image.new('RGBA', (2, 2), (5, 6, 7, alpha)).save(d / f'{i}.png')
+            self.assertIsNone(image_delta(d, 0, 1))
+            self.assertEqual(image_delta(d, 0, 2), dict(alpha=10, same_ink=True))
+            self.assertFalse(image_delta(d, 0, 3)['same_ink'])

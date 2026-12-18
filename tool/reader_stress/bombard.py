@@ -4,7 +4,7 @@ from collections import Counter
 from pathlib import Path
 import sys
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fling import blank_blocks, book_edge
@@ -133,30 +133,45 @@ def change_events(name, rows, scale):
     return issues
 
 
+def image_delta(directory, a, b):
+    with Image.open(directory / f'{a}.png') as x, Image.open(directory / f'{b}.png') as y:
+        checked(x.size == y.size, '畫面尺寸不同')
+        x, y = x.convert('RGBA'), y.convert('RGBA')
+        delta = ImageChops.difference(x, y)
+        if delta.getbbox(alpha_only=False) is None:
+            return None
+        masks = [im.getchannel('A').point(lambda n: 255 if n else 0) for im in (x, y)]
+        return dict(alpha=delta.getchannel('A').getextrema()[1],
+                    same_ink=ImageChops.difference(*masks).getbbox() is None)
+
+
 def change(folder, name):
     directory = folder / name
     rows = json.loads((directory / 'change.json').read_text(encoding='utf-8'))
+    first = next(r for r in rows if r['phase'] == 'first')
     if name == 'style':
         reference = rows.pop()
-        first = next(r for r in rows if r['phase'] == 'first')
         checked(abs(reference['position'] - first['position']) < .001, '切色對照不同位置')
     before, last = rows[0], rows[-1]
     issues = change_events(name, rows, 2.625)
-    for a, b in [('first', 'reference' if name == 'style' else 'still'), ('end', 'still')]:
-        with Image.open(directory / f'{a}.png') as x, Image.open(directory / f'{b}.png') as y:
-            if x.size != y.size or x.convert('RGBA').tobytes() != y.convert('RGBA').tobytes():
-                issues.append([a, '像素不同'])
+    # 掀紙首拍仍是整張紙。記錄它的段落位置，僅在相同顯示狀態下判定像素。
+    target = reference if name == 'style' else last
+    shift = common_shift(first['blocks'], target['blocks'])
+    if image_delta(directory, 'end', 'still'):
+        issues.append(['end', '停穩後像素不同'])
+    color = image_delta(directory, 'first', 'reference') if name == 'style' else None
+    if color:
+        issues.append(['first', '切色首拍像素不同'])
     return dict(frames=len(rows), before=before['location'], after=last['location'],
                 cover=dict(Counter(r['cover'] for r in rows)), issues=issues,
-                font=last['font'], width=last['width'])
+                font=last['font'], width=last['width'], shift=shift, color=color)
 
 
 def inspect(folder):
+    names = ('catch', 'reverse', 'late', 'long', 'short', 'auto', 'page', 'image')
     return dict(reopen=reopen(folder),
                 changes={k: change(folder, k) for k in ('jump', 'font', 'style', 'resize')},
-                motion={
-        name: motion(folder, name) for name in
-        ('catch', 'reverse', 'late', 'long', 'short', 'auto', 'page', 'image')})
+                motion={name: motion(folder, name) for name in names})
 
 
 if __name__ == '__main__':
