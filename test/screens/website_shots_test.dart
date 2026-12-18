@@ -125,6 +125,20 @@ class _Recorder {
       ) {
     if (dir.existsSync()) dir.deleteSync(recursive: true);
     dir.createSync(recursive: true);
+    _count.writeAsStringSync('0');
+  }
+
+  File get _count => File('${dir.path}/frames.txt');
+
+  static Future<void> record(
+    WidgetTester tester,
+    String name,
+    _Clip clip,
+  ) async {
+    final recorder = _Recorder(tester, name);
+    await clip(tester, recorder);
+    if (recorder._frame == 0) fail('$name 沒有拍到畫面');
+    recorder._count.writeAsStringSync('${recorder._frame}');
   }
 
   final WidgetTester tester;
@@ -1096,7 +1110,7 @@ Future<void> _recordLaunch(WidgetTester tester) async {
       child: const NightReaderApp(),
     ),
   );
-  await _Recorder(tester, 'launch').run(_ms(3000));
+  await _Recorder.record(tester, 'launch', (_, r) => r.run(_ms(3000)));
   await settle(tester, const Duration(milliseconds: 500));
 }
 
@@ -1135,12 +1149,19 @@ void _mockPhoneServices() {
 
 void main() {
   setUpAll(loadScreenshotFonts);
-  final only = Platform.environment['SHOT_ONLY']?.split(',');
+  final only = Platform.environment['SHOT_ONLY']
+      ?.split(',')
+      .map((s) => s.trim())
+      .toSet();
   final webDir = Directory('${screenshotDir.path}${Platform.pathSeparator}web');
 
   testWidgets('website shots', timeout: const Timeout(Duration(minutes: 40)), (
     tester,
   ) async {
+    if (only != null) {
+      final unknown = only.difference(_shots.map((shot) => shot.name).toSet());
+      if (unknown.isNotEmpty) fail('找不到拍攝名稱：$unknown');
+    }
     _setUpPhone(tester);
     await tester.runAsync(() async {
       await setUpApp();
@@ -1168,7 +1189,7 @@ void main() {
         await pumpApp(tester);
         await s.steps?.call(tester);
         if (s.clip case final clip?) {
-          await clip(tester, _Recorder(tester, s.name));
+          await _Recorder.record(tester, s.name, clip);
           // ignore: avoid_print
           print('CLIP ${s.name}');
         } else {
