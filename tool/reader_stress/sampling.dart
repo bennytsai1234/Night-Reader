@@ -10,7 +10,8 @@ import 'package:night_reader/features/reader/text_view/view/cached_block_widget.
 
 import '../../test/support/reader_interaction.dart';
 
-const stressEnvironment = String.fromEnvironment('STRESS_ENV');
+export 'stress_fonts.dart' show loadStressFonts, stressEnvironment;
+
 final stressScale = double.parse(
   const String.fromEnvironment('STRESS_SCALE', defaultValue: '2.625'),
 );

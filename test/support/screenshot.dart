@@ -71,7 +71,24 @@ const _cjkFontCandidates =
 /// - 介面預設字族（Roboto）與正文回退字族（sans-serif）：系統的中文字型。
 /// - 正文標點字型：App 內建的 `assets/fonts/NightReaderPunct-*.ttf`。
 /// - 圖示：Flutter SDK 內附的 Material Icons。
-Future<void> loadScreenshotFonts() async {
+Future<void> loadScreenshotFonts({
+  void Function(String family, Uint8List bytes)? onFont,
+}) async {
+  Future<void> load(
+    String family,
+    List<String> paths, {
+    void Function(Uint8List font)? transform,
+  }) async {
+    final loader = FontLoader(family);
+    for (final path in paths) {
+      final bytes = File(path).readAsBytesSync();
+      transform?.call(bytes);
+      onFont?.call(family, bytes);
+      loader.addFont(Future.value(ByteData.sublistView(bytes)));
+    }
+    await loader.load();
+  }
+
   final cjk = _cjkFontCandidates.firstWhere(
     (c) => File(c.paths.first).existsSync(),
     orElse: () => throw StateError(
@@ -84,9 +101,9 @@ Future<void> loadScreenshotFonts() async {
     if (cjk.twFace case final face?) useCollectionFace(font, face);
   }
 
-  await _loadFont('Roboto', existing, transform: useTwFace);
+  await load('Roboto', existing, transform: useTwFace);
   for (final family in kReaderFontFamilyFallback) {
-    await _loadFont(
+    await load(
       family,
       existing,
       transform: (font) {
@@ -95,7 +112,7 @@ Future<void> loadScreenshotFonts() async {
       },
     );
   }
-  await _loadFont(AppTextStyles.punctuationFontFamily, [
+  await load(AppTextStyles.punctuationFontFamily, [
     'assets/fonts/NightReaderPunct-Regular.ttf',
     'assets/fonts/NightReaderPunct-Bold.ttf',
   ]);
@@ -107,27 +124,13 @@ Future<void> loadScreenshotFonts() async {
       'materialicons-regular.otf',
       'MaterialIcons-Regular.otf',
     ].map((name) => '$flutterRoot/bin/cache/artifacts/material_fonts/$name');
-    await _loadFont('MaterialIcons', [
+    await load('MaterialIcons', [
       icons.firstWhere(
         (path) => File(path).existsSync(),
         orElse: () => icons.first,
       ),
     ]);
   }
-}
-
-Future<void> _loadFont(
-  String family,
-  List<String> paths, {
-  void Function(Uint8List font)? transform,
-}) async {
-  final loader = FontLoader(family);
-  for (final path in paths) {
-    final bytes = File(path).readAsBytesSync();
-    transform?.call(bytes);
-    loader.addFont(Future.value(ByteData.sublistView(bytes)));
-  }
-  await loader.load();
 }
 
 /// 讓字型集合（`.ttc`）的第 [index] 套排到第一個，`FontLoader` 就載入
