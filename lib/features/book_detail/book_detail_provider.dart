@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:math' as math;
 
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
@@ -65,8 +64,8 @@ class StorageDownloadQueueResult {
     return StorageDownloadQueueResult._(
       queuedChapterCount: count,
       message: joinedShelf
-          ? '已加入書架；這本書已經在下載，這一輪結束後接著下載這 $count $unit'
-          : '這本書已經在下載，這一輪結束後接著下載這 $count $unit',
+          ? '已加入書架，這輪下載完再下載這 $count $unit'
+          : '這輪下載完再下載這 $count $unit',
     );
   }
 
@@ -152,23 +151,26 @@ class BookDetailUpdateResult {
 class BookDetailCacheStatus {
   const BookDetailCacheStatus({
     required this.storedChapterCount,
-    required this.totalChapterCount,
     required this.contentBytes,
+    this.exportableChapterCount = 0,
+    this.exportMissingCount = 0,
   });
 
   final int storedChapterCount;
-  final int totalChapterCount;
+
+  /// 匯出寫得進檔案的章：付費還沒買的不算（匯出跳過它們）。
+  final int exportableChapterCount;
+
+  /// [exportableChapterCount] 裡還沒下載、要補抓的章。
+  final int exportMissingCount;
 
   /// 已下載的正文加上網路書的插圖，共多少位元組。
   final int contentBytes;
 
-  int get missingChapterCount =>
-      math.max(0, totalChapterCount - storedChapterCount);
   bool get hasContentCache => storedChapterCount > 0 || contentBytes > 0;
 
   static const empty = BookDetailCacheStatus(
     storedChapterCount: 0,
-    totalChapterCount: 0,
     contentBytes: 0,
   );
 }
@@ -669,14 +671,14 @@ class BookDetailProvider extends ChangeNotifier {
 
   Future<StorageDownloadQueueResult> queueDownloadAll() async {
     return _queueStorageDownload(
-      resolveChapters: (_) => List<BookChapter>.from(_allChapters),
+      resolveChapters: () => List<BookChapter>.from(_allChapters),
       emptyMessage: '目前沒有可下載的章節',
     );
   }
 
   Future<StorageDownloadQueueResult> queueDownloadFromCurrent() async {
     return _queueStorageDownload(
-      resolveChapters: (_) {
+      resolveChapters: () {
         final startIndex = book.chapterIndex.clamp(0, _allChapters.length);
         return _allChapters
             .where((chapter) => chapter.index >= startIndex)
@@ -692,7 +694,7 @@ class BookDetailProvider extends ChangeNotifier {
       return StorageDownloadQueueResult.blocked('下載章節數必須大於 0');
     }
     return _queueStorageDownload(
-      resolveChapters: (_) {
+      resolveChapters: () {
         final startIndex = book.chapterIndex.clamp(0, _allChapters.length);
         return _allChapters
             .where((chapter) => chapter.index >= startIndex)
@@ -710,7 +712,7 @@ class BookDetailProvider extends ChangeNotifier {
     int endIndex,
   ) async {
     return _queueStorageDownload(
-      resolveChapters: (_) {
+      resolveChapters: () {
         if (_allChapters.isEmpty) return <BookChapter>[];
         final start = startIndex.clamp(0, _allChapters.length - 1);
         final end = endIndex.clamp(0, _allChapters.length - 1);
@@ -725,19 +727,11 @@ class BookDetailProvider extends ChangeNotifier {
     );
   }
 
-  Future<StorageDownloadQueueResult> queueDownloadMissing() async {
-    return _queueStorageDownload(
-      resolveChapters: (storedUrls) =>
-          chaptersMissingContent(_allChapters, storedUrls),
-      emptyMessage: '目前沒有新的章節需要下載',
-    );
-  }
-
   /// [fromFirstResolved]／[toLastResolved]：任務的範圍從解析出的第一章開始
   /// ／到最後一章為止；否則從目錄第一章／到開跑時目錄的最後一章。兩端都
-  /// 不固定的是整本任務（「下載全部」「下載缺少的」），進度算整本。
+  /// 不固定的是整本任務（「下載全部」），進度算整本。
   Future<StorageDownloadQueueResult> _queueStorageDownload({
-    required List<BookChapter> Function(Set<String> storedUrls) resolveChapters,
+    required List<BookChapter> Function() resolveChapters,
     required String emptyMessage,
     bool fromFirstResolved = false,
     bool toLastResolved = false,
@@ -747,8 +741,7 @@ class BookDetailProvider extends ChangeNotifier {
       return StorageDownloadQueueResult.blocked(blockedReason);
     }
 
-    final storedUrls = await _storedChapterUrls();
-    final chapters = resolveChapters(storedUrls);
+    final chapters = resolveChapters();
     if (chapters.isEmpty) {
       return StorageDownloadQueueResult.blocked(emptyMessage);
     }
@@ -1322,19 +1315,6 @@ class BookDetailProvider extends ChangeNotifier {
   Future<void> _saveChapterMetadataIfPossible() =>
       _chapterDao.insertChaptersIfNone(_book.bookUrl, _allChapters);
 
-  Future<Set<String>> _storedChapterUrls() async {
-    // 漫畫一話一個 CBZ（ADR 0052），不看正文快取。
-    if (_isComic) return downloadedComicChapterUrls(_book, _allChapters);
-    // 有聲書一集一個音訊檔（ADR 0055）。
-    if (_isAudio) return _downloadedAudioUrls();
-    final chapterContentDao = _chapterContentDao;
-    if (chapterContentDao == null) return <String>{};
-    return chapterContentDao.getStoredChapterUrls(
-      origin: _book.origin,
-      bookUrl: _book.bookUrl,
-    );
-  }
-
   bool get _isComic => _book.bookKind == BookSourceKind.comic;
   bool get _isAudio => _book.bookKind == BookSourceKind.audio;
 
@@ -1408,8 +1388,12 @@ class BookDetailProvider extends ChangeNotifier {
     if (epoch != _bookEpoch) return;
     _cacheStatus = BookDetailCacheStatus(
       storedChapterCount: storedUrls.length,
-      totalChapterCount: readableUrls.length,
       contentBytes: contentBytes,
+      exportableChapterCount: _allChapters.where(chapterIsDownloadable).length,
+      exportMissingCount: chaptersMissingContent(
+        _allChapters,
+        storedUrls,
+      ).length,
     );
     if (notify) notifyListeners();
   }

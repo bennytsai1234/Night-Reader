@@ -177,6 +177,8 @@ void main() {
       expect(provider.selectedGroup, '常用');
       expect(provider.searchQuery, 'COMMON');
       expect(find.text('Common novels'), findsOneWidget);
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+      expect(tester.testTextInput.isVisible, isFalse);
 
       await tester.tap(find.bySemanticsLabel('清除'));
       await tester.pumpAndSettle();

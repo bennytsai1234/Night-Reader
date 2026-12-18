@@ -4,7 +4,7 @@
 /// 手機的 `/sdcard/Download/分享儲存/`，用 `adb pull` 拉到電腦。
 ///
 /// ```sh
-/// NR_SOURCES=<書源 JSON> flutter test --run-skipped -t live test/live
+/// NR_SOURCES=<書源 JSON> tool/flutter_test.sh --run-skipped -t live test/live
 /// ```
 ///
 /// - `NR_ONLY=<書源名稱的一部分>`：只跑名稱含這段字的書源。

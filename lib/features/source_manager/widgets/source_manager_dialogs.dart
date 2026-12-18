@@ -347,7 +347,6 @@ class SourceManagerDialogs {
         title: '清除所有校驗標記？',
         message: '校驗分組與錯誤註解都會移除，所有書源回到可用。',
         confirmLabel: '清除',
-        destructive: true,
       );
       if (!confirmed) return;
     }
@@ -450,7 +449,7 @@ class SourceManagerDialogs {
           ),
           actions: const [
             AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '開始除錯', value: true, isDefault: true),
+            AppAlertAction(label: '開始除錯', value: true),
           ],
         );
       },
@@ -577,7 +576,6 @@ Future<SourceTagDeletion?> pickSourceTagsToDelete(
             title: '刪除 $count 個書源？',
             message: '帶任一個勾選標籤的書源都會刪除。',
             confirmLabel: '刪除',
-            destructive: true,
             irreversible: true,
           );
           if (ok && sheetContext.mounted) {

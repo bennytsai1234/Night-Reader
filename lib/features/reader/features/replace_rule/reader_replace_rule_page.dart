@@ -588,7 +588,6 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       context: context,
       title: '刪除規則「${rule.name.isEmpty ? rule.pattern : rule.name}」？',
       confirmLabel: '刪除',
-      destructive: true,
       irreversible: true,
     );
     if (confirmed) {
@@ -604,7 +603,6 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       context: context,
       title: '刪除 $count 個規則？',
       confirmLabel: '刪除',
-      destructive: true,
       irreversible: true,
     );
     if (!confirmed || !mounted) return;

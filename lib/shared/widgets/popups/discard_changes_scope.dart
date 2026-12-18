@@ -41,7 +41,6 @@ Future<bool> confirmDiscardChanges(BuildContext context) => showAppConfirm(
   context: context,
   title: '放棄這次的修改？',
   confirmLabel: '放棄',
-  destructive: true,
   irreversible: true,
   // 這個框是按返回跳出來的：再按一次返回就是真的要離開。
   backConfirms: true,

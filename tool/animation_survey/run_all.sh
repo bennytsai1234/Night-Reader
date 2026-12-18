@@ -3,11 +3,13 @@
 # 用法：bash tool/animation_survey/run_all.sh [區 ...]（預設全部）
 # 量字貼圖：SURVEY_GLYPH=1 SURVEY_ONLY=<一個鍵> bash tool/animation_survey/run_all.sh <區>
 # （字貼圖整個程序共用，一次只量一個鍵；不和 FRAME_GC=1 一起開）。
-# 錄影與頁面放在 NR_SURVEY_ROOT（沒設時 Windows 有 D 槽用 D:/nr-survey，其餘用系統暫存區的
-# night-reader-survey；Linux、macOS 沒設 TMPDIR 時用硬碟上的 /var/tmp，/tmp 常放在記憶體裡）；每區做頁面時順便找收尾跳變與過程跳變（`jumps.py`），印出 JUMP 開頭的行；一段錄影約 80MB，錄完一區就只留頁面。
+# Linux 每輪在 /var/tmp 建獨立目錄，或用 NR_SURVEY_ROOT 指定硬碟位置。
+# 每區做頁面時一併找收尾跳變與過程跳變，印出 JUMP 開頭的行。
 set -u -o pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.." || exit 1
+source "$here/../test_resources.sh" || exit 1
+nr_test_slot || exit 1
 # Windows（Git Bash）用 cygpath 換路徑寫法；Linux、macOS 沒有 cygpath，路徑照原樣。
 if command -v cygpath >/dev/null 2>&1; then
   if [ -z "${NR_SURVEY_ROOT:-}" ]; then
@@ -15,6 +17,16 @@ if command -v cygpath >/dev/null 2>&1; then
   fi
   root=$(cygpath -u "$NR_SURVEY_ROOT")
   tmp=$(cygpath -w "$root/tmp")
+elif [[ $OSTYPE == linux* ]]; then
+  root=${NR_SURVEY_ROOT:-}
+  if [[ -z $root ]]; then
+    root=$(mktemp -d /var/tmp/night-reader-survey.XXXXXXXX) || exit 1
+  fi
+  NR_SURVEY_ROOT=$(nr_disk_dir "$root") || exit 1
+  root=$NR_SURVEY_ROOT
+  tmp=$(nr_disk_dir "$root/tmp") || exit 1
+  nr_disk_dir "$root/pages" >/dev/null || exit 1
+  mkdir -p .local && printf '%s\n' "$root" > .local/last-survey || exit 1
 else
   NR_SURVEY_ROOT="${NR_SURVEY_ROOT:-${TMPDIR:-/var/tmp}/night-reader-survey}"
   root=$NR_SURVEY_ROOT
@@ -54,7 +66,8 @@ for area in "${areas[@]}"; do
   i=$((i + 1))
   for mode in light dark; do
     echo "AREA $i/$total $area $mode 開始 $(date +%H:%M:%S)"
-    SURVEY_MODE=$mode flutter test --run-skipped -t animation_survey \
+    nr_wait_memory || exit 1
+    SURVEY_MODE=$mode flutter test -j 1 --run-skipped -t animation_survey \
       ${glyph_flags[@]+"${glyph_flags[@]}"} \
       "test/animation_survey/${area}_survey_test.dart" -r expanded --timeout 30m > "$root/logs/$area-$mode.log" 2>&1
     status=$?

@@ -107,7 +107,7 @@ mixin AssociationDialogHelper on AssociationBase {
     // 外面貼進來的網址不碰本機與區域網路（ADR 0093）。只比對網址寫的主機，
     // 不查 DNS：查了就能用一個指到家裡位址的網域繞過。
     if (isLocalNetworkSourceUrl(link)) {
-      _rejectAddBook(context, '書的網址在區域網路，夜讀不從網址加入');
+      _rejectAddBook(context, '書的網址在區域網路');
       return;
     }
     await addBookFromLink(context, link, restrictToPublicNetwork: true);
@@ -247,9 +247,7 @@ mixin AssociationDialogHelper on AssociationBase {
         context: context,
         title: '無法辨識',
         message: '「$label」不是夜讀能匯入的格式。',
-        actions: const [
-          AppAlertAction(label: '關閉', value: null, isDefault: true),
-        ],
+        actions: const [AppAlertAction(label: '關閉', value: null)],
       ),
     );
   }
@@ -278,13 +276,8 @@ mixin AssociationDialogHelper on AssociationBase {
         title: kind.title,
         message: '$label\n${kind.consequence}',
         actions: [
-          if (action != null)
-            AppAlertAction(label: action, value: true, isDefault: true),
-          AppAlertAction(
-            label: action == null ? '關閉' : '取消',
-            value: false,
-            isDefault: action == null,
-          ),
+          AppAlertAction(label: action == null ? '關閉' : '取消', value: false),
+          if (action != null) AppAlertAction(label: action, value: true),
         ],
       );
       if (confirmed != true || action == null || !context.mounted) return;

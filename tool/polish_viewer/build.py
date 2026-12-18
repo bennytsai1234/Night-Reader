@@ -2,7 +2,7 @@
 
     python tool/polish_viewer/build.py [結果資料夾]
 
-結果資料夾預設是系統暫存區的 `night-reader-polish`（`report.json` 與截圖），
+結果資料夾預設是 Linux 專案 .local 或其他平台系統暫存區的 `night-reader-polish`（`report.json` 與截圖），
 輸出在它底下的 `viewer/`：`page.html` 與每處換場裁下來的小圖。頁面引用的圖
 都是絕對路徑：把 `page.html` 的內容整份先交給 html_preview 看一次、取它回報
 的高度，再交給 html_render，T3 會把圖內嵌進去。
@@ -19,6 +19,7 @@ import json
 import os
 import sys
 import tempfile
+from pathlib import Path
 
 from PIL import Image
 
@@ -225,7 +226,8 @@ def slot_section(anchor, by_mode, out_dir):
 
 def main():
     src_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
-        tempfile.gettempdir(), 'night-reader-polish')
+        Path(__file__).resolve().parents[2] / '.local' if sys.platform == 'linux' else tempfile.gettempdir(),
+        'night-reader-polish')
     with open(os.path.join(src_dir, 'report.json'), encoding='utf-8') as f:
         runs = json.load(f)
     out_dir = os.path.join(src_dir, 'viewer')

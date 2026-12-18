@@ -12,6 +12,7 @@ import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/features/settings/theme_settings_provider.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -120,6 +121,39 @@ void main() {
       themeSettings.setTextStyle(Brightness.light, AppStyle.tea);
       await resume(tester);
       expect(calls, hasLength(5));
+    });
+
+    testWidgets('送出的淺色、深色底色等於 App 當下風格的頁面底色，換風格後跟著換', (tester) async {
+      int pageColor(Brightness brightness) => buildAppTheme(
+        themeSettings.styleFor(brightness),
+        brightness,
+        textStyle: themeSettings.textStyleFor(brightness),
+        contrast: themeSettings.contrast,
+        accent: themeSettings.accent,
+        pureBlack: themeSettings.pureBlack,
+      ).scaffoldBackgroundColor.toARGB32();
+
+      void expectPageColors() {
+        expect(calls.last['lightColor'], pageColor(Brightness.light));
+        expect(calls.last['darkColor'], pageColor(Brightness.dark));
+      }
+
+      await pumpSync(tester, {
+        PreferKey.lightStyle: AppStyle.paper.name,
+        PreferKey.darkStyle: AppStyle.tea.name,
+        PreferKey.pureBlack: false,
+      });
+      expectPageColors();
+      expect(calls.last['darkColor'], isNot(0xFF000000));
+
+      themeSettings
+        ..setStyle(Brightness.light, AppStyle.bamboo)
+        ..setStyle(Brightness.dark, AppStyle.kraft)
+        ..setContrast(AppContrast.higher);
+      await tester.pump();
+      expect(calls.last['light'], 'bamboo');
+      expect(calls.last['dark'], 'kraft');
+      expectPageColors();
     });
 
     testWidgets('另一台同步深淺與風格時，一次送出完整的新配色', (tester) async {

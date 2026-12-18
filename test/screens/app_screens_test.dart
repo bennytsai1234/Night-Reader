@@ -1,12 +1,12 @@
 // 整個 App 的固定一組畫面：改完介面後重拍，跟改之前的圖對照。
 //
-//   flutter test --run-skipped -t screens test/screens
-//   SHOT_MODE=dark flutter test --run-skipped -t screens test/screens
-//   SHOT_ONLY=r04,s12 flutter test --run-skipped -t screens test/screens
-//   SHOT_STYLE=plain flutter test --run-skipped -t screens test/screens
-//   SHOT_PURE_BLACK=off SHOT_MODE=dark flutter test --run-skipped -t screens test/screens
-//   SHOT_SIZE=1280x880 flutter test --run-skipped -t screens test/screens
-//   SHOT_GLASS=glass flutter test --run-skipped -t screens test/screens
+//   tool/flutter_test.sh --run-skipped -t screens test/screens
+//   SHOT_MODE=dark tool/flutter_test.sh --run-skipped -t screens test/screens
+//   SHOT_ONLY=r04,s12 tool/flutter_test.sh --run-skipped -t screens test/screens
+//   SHOT_STYLE=plain tool/flutter_test.sh --run-skipped -t screens test/screens
+//   SHOT_PURE_BLACK=off SHOT_MODE=dark tool/flutter_test.sh --run-skipped -t screens test/screens
+//   SHOT_SIZE=1280x880 tool/flutter_test.sh --run-skipped -t screens test/screens
+//   SHOT_GLASS=glass tool/flutter_test.sh --run-skipped -t screens test/screens
 //
 // SHOT_SIZE 是畫面的寬x高（邏輯像素），給平板這類其他尺寸用，預設是手機。
 //

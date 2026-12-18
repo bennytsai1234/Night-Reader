@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -12,37 +14,33 @@ import '../glass/glass.dart';
 import 'popup_routes.dart';
 import '../lists/grouped_list.dart';
 
-import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 
-/// 提示框的一個按鈕。
+/// 提示框的一個按鈕。每顆按鈕一樣的字級、字重與強調色，刪除這類危險動作
+/// 也不換色：後果寫在說明（[showAppAlert] 的 `irreversible`）。
 class AppAlertAction<T> {
   const AppAlertAction({
     required this.label,
     required this.value,
-    this.isDefault = false,
-    this.destructive = false,
     this.enabled = true,
   });
 
   final String label;
   final T value;
-
-  /// 主要動作（加粗）。
-  final bool isDefault;
-  final bool destructive;
   final bool enabled;
 }
 
 /// Telegram 式置中提示框：標題、說明、可選的自訂內容，按鈕以髮絲線分隔。
-/// 兩個以內的按鈕橫排，三個以上直排。
+/// 按鈕是左邊「取消」、右邊要做的動作兩顆；三顆以內橫排，目前寬度與系統
+/// 字級下有一顆的字排不下就改成上下排，字不截斷。
 ///
 /// 標題直接問要做什麼（「刪除 3 本書？」），說明只寫一句後果；做了就回
 /// 不去的給 [irreversible]，說明下面另起一行危險色的「無法復原」，說明裡
 /// 不再寫一次（docs/design/components.md「選單與提示」）。
 ///
 /// 給了 [backValue] 時，按返回（鍵或手勢）等於按下傳回它的那顆按鈕，例如
-/// 按返回跳出的「加入書架？」再按一次返回就是「直接退出」；點框外照樣只
-/// 收起提示框。
+/// 按返回跳出的「加入書架？」再按一次返回就是不加入直接離開；點框外照樣
+/// 只收起提示框。
 Future<T?> showAppAlert<T>({
   required BuildContext context,
   String? title,
@@ -299,7 +297,6 @@ Future<bool> showAppConfirm({
   Widget? content,
   String confirmLabel = '確定',
   String cancelLabel = '取消',
-  bool destructive = false,
   bool irreversible = false,
   bool translateTitle = true,
   bool translateMessage = true,
@@ -316,12 +313,7 @@ Future<bool> showAppConfirm({
     content: content,
     actions: [
       AppAlertAction(label: cancelLabel, value: false),
-      AppAlertAction(
-        label: confirmLabel,
-        value: true,
-        isDefault: !destructive,
-        destructive: destructive,
-      ),
+      AppAlertAction(label: confirmLabel, value: true),
     ],
   );
   return result ?? false;
@@ -363,21 +355,46 @@ class AppAlert<T> extends StatelessWidget {
   /// 兩側留白。
   static const double _width = 320;
 
+  /// 按鈕字左右各留的空間。
+  static const double _labelPadding = AppSpacing.md;
+
+  /// 按鈕字排成一行要多寬：照畫面上的字（介面語言、系統字級與粗體）量。
+  static double _labelWidth(
+    BuildContext context,
+    String label,
+    TextStyle style,
+  ) {
+    final painter = TextPainter(
+      text: skeletonTextSpan(
+        context,
+        text: UiLanguageText.convert(context, label),
+        style: style,
+      ),
+      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: Directionality.of(context),
+      locale: Localizations.maybeLocaleOf(context),
+    )..layout();
+    final width = painter.maxIntrinsicWidth.ceilToDouble();
+    painter.dispose();
+    return width;
+  }
+
   @override
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
     final scheme = Theme.of(context).colorScheme;
     final media = MediaQuery.of(context);
-    final horizontal = actions.length <= 2;
-
     final danger = Theme.of(context).brightness == Brightness.dark
         ? AppPalette.rustDark
         : AppPalette.rust;
     // 提示框裡只有兩種字級：標題與按鈕 17，其餘 15（說明、自訂內容）。
     final bodyStyle = AppTextStyles.bodyBase.copyWith(color: scheme.onSurface);
+    final labelStyle = AppTextStyles.bodyMd.copyWith(
+      height: 1.2,
+      fontWeight: FontWeight.w600,
+    );
 
     Widget actionButton(AppAlertAction<T> action) {
-      final color = action.destructive ? danger : scheme.primary;
       return InkWell(
         onTap: action.enabled
             ? () {
@@ -388,21 +405,23 @@ class AppAlert<T> extends StatelessWidget {
                 }
               }
             : null,
-        child: SizedBox(
-          height: AppGrouped.rowMinHeight + AppSpacing.xs,
-          child: Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-              child: DragOverflowText(
-                child: UiText(
-                  action.label,
-                  maxLines: 1,
-                  style: AppTextStyles.bodyMd.copyWith(
-                    height: 1.2,
-                    color: context.actionColor(color, enabled: action.enabled),
-                    fontWeight: action.isDefault
-                        ? FontWeight.w600
-                        : FontWeight.w400,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: AppGrouped.rowMinHeight + AppSpacing.xs,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: _labelPadding,
+              vertical: AppSpacing.sm,
+            ),
+            child: Center(
+              child: UiText(
+                action.label,
+                textAlign: TextAlign.center,
+                style: labelStyle.copyWith(
+                  color: context.actionColor(
+                    scheme.primary,
+                    enabled: action.enabled,
                   ),
                 ),
               ),
@@ -412,34 +431,85 @@ class AppAlert<T> extends StatelessWidget {
       );
     }
 
-    final hairline = Container(
-      width: horizontal ? AppGlass.hairline : null,
-      height: horizontal ? null : AppGlass.hairline,
-      color: chrome.popupSeparator,
-    );
+    final separator = chrome.popupSeparator;
 
-    final buttons = horizontal
-        ? IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                for (var i = 0; i < actions.length; i++) ...[
-                  if (i > 0) hairline,
-                  Expanded(child: actionButton(actions[i])),
-                ],
-              ],
-            ),
-          )
-        : Column(
-            mainAxisSize: MainAxisSize.min,
+    // 按鈕排得下就橫排，有一顆的字排不下就上下排（照這個寬度與系統字級量）。
+    bool fitsInRow(double width) {
+      final count = actions.length;
+      if (count > 3) return false;
+      final room =
+          (width - AppGlass.hairline * (count - 1)) / count - _labelPadding * 2;
+      return actions.every(
+        (action) => _labelWidth(context, action.label, labelStyle) <= room,
+      );
+    }
+
+    Widget buttons({required bool horizontal}) {
+      if (horizontal) {
+        return IntrinsicHeight(
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               for (var i = 0; i < actions.length; i++) ...[
-                if (i > 0) hairline,
-                actionButton(actions[i]),
+                if (i > 0)
+                  Container(width: AppGlass.hairline, color: separator),
+                Expanded(child: actionButton(actions[i])),
               ],
             ],
-          );
+          ),
+        );
+      }
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < actions.length; i++) ...[
+            if (i > 0) Container(height: AppGlass.hairline, color: separator),
+            actionButton(actions[i]),
+          ],
+        ],
+      );
+    }
+
+    final body = Padding(
+      // 文字區上下一樣，到下面的按鈕分隔線和到頂端同一段。
+      padding: const EdgeInsets.all(AppSpacing.xl),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (title != null)
+            Semantics(
+              header: true,
+              child: UiText(
+                title!,
+                translate: translateTitle,
+                textAlign: TextAlign.center,
+                style: AppTextStyles.titleMd.copyWith(color: scheme.onSurface),
+              ),
+            ),
+          if (message != null) ...[
+            if (title != null) const SizedBox(height: AppSpacing.sm),
+            ClauseText(
+              message!,
+              translate: translateMessage,
+              textAlign: TextAlign.center,
+              style: bodyStyle,
+            ),
+          ],
+          if (irreversible) ...[
+            if (title != null || message != null)
+              const SizedBox(height: AppSpacing.sm),
+            _IrreversibleLine(color: danger),
+          ],
+          if (content != null) ...[
+            const SizedBox(height: AppSpacing.md),
+            DefaultTextStyle.merge(style: bodyStyle, child: content!),
+          ],
+        ],
+      ),
+    );
+    final line = Container(height: AppGlass.hairline, color: separator);
 
     return Center(
       child: Padding(
@@ -451,11 +521,13 @@ class AppAlert<T> extends StatelessWidget {
         child: ConstrainedBox(
           constraints: BoxConstraints(
             maxWidth: _width,
-            maxHeight:
-                media.size.height -
-                media.viewInsets.bottom -
-                media.padding.vertical -
-                AppSpacing.xxxl * 2,
+            maxHeight: math.max(
+              0,
+              media.size.height -
+                  media.viewInsets.bottom -
+                  media.padding.vertical -
+                  AppSpacing.xxxl * 2,
+            ),
           ),
           child: GlassSurface(
             borderRadius: AppRadius.cardXl,
@@ -463,62 +535,29 @@ class AppAlert<T> extends StatelessWidget {
             tint: chrome.popupTint(0.94),
             child: Material(
               type: MaterialType.transparency,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Flexible(
-                    child: SingleChildScrollView(
-                      // 文字區上下一樣，到下面的按鈕分隔線和到頂端同一段。
-                      padding: const EdgeInsets.all(AppSpacing.xl),
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  // 上下排的按鈕可能比鍵盤上方剩的高度還高：連同說明整框一起
+                  // 捲，才不會擠掉說明或按鈕。橫排時按鈕固定在底下。
+                  if (actions.isNotEmpty && !fitsInRow(constraints.maxWidth)) {
+                    return SingleChildScrollView(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (title != null)
-                            Semantics(
-                              header: true,
-                              child: UiText(
-                                title!,
-                                translate: translateTitle,
-                                textAlign: TextAlign.center,
-                                style: AppTextStyles.titleMd.copyWith(
-                                  color: scheme.onSurface,
-                                ),
-                              ),
-                            ),
-                          if (message != null) ...[
-                            if (title != null)
-                              const SizedBox(height: AppSpacing.sm),
-                            ClauseText(
-                              message!,
-                              translate: translateMessage,
-                              textAlign: TextAlign.center,
-                              style: bodyStyle,
-                            ),
-                          ],
-                          if (irreversible) ...[
-                            if (title != null || message != null)
-                              const SizedBox(height: AppSpacing.sm),
-                            _IrreversibleLine(color: danger),
-                          ],
-                          if (content != null) ...[
-                            const SizedBox(height: AppSpacing.md),
-                            DefaultTextStyle.merge(
-                              style: bodyStyle,
-                              child: content!,
-                            ),
-                          ],
-                        ],
+                        children: [body, line, buttons(horizontal: false)],
                       ),
-                    ),
-                  ),
-                  Container(
-                    height: AppGlass.hairline,
-                    color: chrome.popupSeparator,
-                  ),
-                  buttons,
-                ],
+                    );
+                  }
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Flexible(child: SingleChildScrollView(child: body)),
+                      line,
+                      buttons(horizontal: true),
+                    ],
+                  );
+                },
               ),
             ),
           ),
@@ -596,6 +635,7 @@ class AlertTextField extends StatelessWidget {
     this.autofocus = false,
     this.maxLines = 1,
     this.keyboardType,
+    this.textInputAction,
     this.inputFormatters,
   });
 
@@ -610,6 +650,7 @@ class AlertTextField extends StatelessWidget {
   final bool autofocus;
   final int maxLines;
   final TextInputType? keyboardType;
+  final TextInputAction? textInputAction;
   final List<TextInputFormatter>? inputFormatters;
 
   @override
@@ -625,6 +666,7 @@ class AlertTextField extends StatelessWidget {
       autofocus: autofocus,
       maxLines: maxLines,
       keyboardType: keyboardType,
+      textInputAction: textInputAction,
       inputFormatters: inputFormatters,
       onChanged: onChanged,
       onSubmitted: onSubmitted,

@@ -22,7 +22,7 @@ Future<bool> launchExternalUrlWithFeedback(
     if (opened) {
       return true;
     }
-    errorMessage = failureMessage('開啟連結', '找不到能開啟此連結的應用程式');
+    errorMessage = failureMessage('開啟連結', '沒有能開啟的 App');
   } catch (error, stackTrace) {
     errorMessage = failureMessage('開啟連結', error, stackTrace);
   }

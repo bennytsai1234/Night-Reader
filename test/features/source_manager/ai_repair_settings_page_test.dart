@@ -13,6 +13,7 @@ void main() {
     WidgetTester tester,
     String saved, {
     Future<List<String>> Function(AiService service)? listModels,
+    VoidCallback? onCopyToAi,
   }) async {
     SharedPreferences.setMockInitialValues({
       if (saved.isNotEmpty) AiRepairSettings.serviceKey: saved,
@@ -21,7 +22,11 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: AiRepairSettingsPage(settings: settings, listModels: listModels),
+        home: AiRepairSettingsPage(
+          settings: settings,
+          listModels: listModels,
+          onCopyToAi: onCopyToAi,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -45,6 +50,23 @@ void main() {
     );
     expect(hidden.items.join(), contains('Cookie 的值'));
     expect(hidden.items.join(), contains('本地檔案路徑'));
+  });
+
+  testWidgets('only the page opened from an unset AI repair offers the '
+      'clipboard way', (tester) async {
+    await open(tester, '');
+    expect(find.text('改用複製給 AI'), findsNothing);
+
+    var copied = 0;
+    await open(tester, '', onCopyToAi: () => copied++);
+    await tester.scrollUntilVisible(
+      find.text('改用複製給 AI'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('改用複製給 AI'));
+    expect(copied, 1);
+    await leave(tester);
   });
 
   testWidgets('picking a common service fills its address and its tested '

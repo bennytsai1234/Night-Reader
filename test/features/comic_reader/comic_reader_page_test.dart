@@ -5,6 +5,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
@@ -582,9 +583,8 @@ void main() {
 
     testWidgets('被別的提示蓋掉：那則收起後補回來', (tester) async {
       await openAtFirst(tester);
-      await tester.tapAt(const Offset(40, 40));
+      AppNotice.of(tester.element(find.byType(Scaffold).first)).show('已經是第一話');
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 600));
       await tester.pump(const Duration(milliseconds: 600));
       expect(find.text('已經是第一話'), findsOneWidget);
       expect(find.text(hint), findsNothing);
@@ -594,6 +594,20 @@ void main() {
       expect(find.text('已經是第一話'), findsNothing, reason: '那則已經收起');
       expect(find.text(hint), findsOneWidget);
       expect(find.widgetWithText(SnackBarAction, '跳過去'), findsOneWidget);
+    });
+
+    testWidgets('點別處叫出別的提示：那則跟著收起，不再補回', (tester) async {
+      await openAtFirst(tester);
+      await tester.tapAt(const Offset(40, 40));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('已經是第一話'), findsOneWidget);
+
+      await settle(tester);
+      await settle(tester);
+      expect(find.text('已經是第一話'), findsNothing);
+      expect(find.text(hint), findsNothing);
     });
   });
 

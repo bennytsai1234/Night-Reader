@@ -114,6 +114,19 @@ void main() {
     );
   }
 
+  testWidgets('編輯書源切換分頁後舊欄位不再收字', (tester) async {
+    await pumpEditor(tester, sampleSource());
+    await tester.enterText(field(0), '乙書源');
+    await tester.tap(find.text('搜尋'));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+    await tester.enterText(field(0), '新規則');
+    await tester.fling(find.byType(TabBarView), const Offset(650, 0), 1200);
+    await tester.pumpAndSettle();
+    expect(find.text('乙書源'), findsOneWidget);
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+  });
+
   // 同 Legado：從書源編輯進除錯時先問關鍵字，預先填書源的校驗關鍵字。
   testWidgets('debugging from the editor asks for the keyword first', (
     tester,

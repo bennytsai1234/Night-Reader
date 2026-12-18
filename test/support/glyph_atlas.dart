@@ -1,7 +1,7 @@
 // 電腦上量繪製執行緒建字的貼圖（平移落在像素之間時補建的那種，
 // docs/research/pixel-snap-text.md）。幀預算只量主執行緒，這裡補上繪製那一半。
 //
-// 跑法：`flutter test --enable-impeller --enable-vmservice <測試>`。測試平常不真的
+// 跑法：`tool/flutter_test.sh --enable-impeller --enable-vmservice <測試>`。測試平常不真的
 // 畫（每幀交給引擎後不經過字貼圖）；開 Impeller 後，逐格錄影每格拍的畫面
 // （`frame_recording.dart`）走和手機一樣的字貼圖，引擎的 `CreateGlyphAtlas`、
 // `UpdateAtlasBitmap` 記進 Dart 的時間軸（Embedder）。
@@ -46,7 +46,7 @@ class GlyphAtlasClock {
       if (http == null) {
         throw StateError(
           '量建字貼圖要加 --enable-impeller --enable-vmservice：'
-          'flutter test --enable-impeller --enable-vmservice …',
+          'tool/flutter_test.sh --enable-impeller --enable-vmservice …',
         );
       }
       final path = http.path.endsWith('/') ? http.path : '${http.path}/';

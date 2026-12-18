@@ -9,13 +9,13 @@ description: 動畫儀表板：把一段動畫逐格錄下來，做成可以播�
 
 ## 步驟
 
-1. **錄影**：在 `test/_screens/`（git 忽略）寫一個臨時測試，用 `test/support/frame_recording.dart` 的 `recordAnimation` 錄；寫法、檔名規則與量測的限制在那個檔的檔頭。每個候選（含目前）× 每個變化 × 淺色、深色各錄一段；整個 App 的動畫先開一次暖身再錄。每個候選只錄一次，錄到問題就修，不為了確認穩不穩定連錄好幾次。`phase()` 回傳的段落名稱要和下一步設定檔 `phases` 的鍵一模一樣。測試放背景跑（`FRAME_GC=1 flutter test --enable-vmservice test/_screens/<檔名>_test.dart`，一般一兩分鐘；`FRAME_GC` 讓頁面多一排每格的回收記憶體；量字貼圖用 `SURVEY_GLYPH=1 SURVEY_ONLY=<一個鍵>` 加 `--enable-impeller --enable-vmservice`，頁面多一排每格補建字貼圖的時間，一次只量一個鍵）。每格重建幾個元件會記在 `meta.json` 的 `rebuilt`，頁面多一排「重建元件數」；舊的錄影沒有這個欄位，不畫那一排。要把整個 App 每個操作一區一區錄下來、找動畫中超過上限的幀時，不另寫臨時測試，用 `test/animation_survey/`（用法在 `survey_support.dart` 檔頭）。
-   完成：`%TEMP%\night-reader-frames\` 下每一段都有 `frames.rgba` 與 `meta.json`，從 `meta.json` 的 `phases` 列出每段的起訖格核對過：開頭有動畫開始前的那段，結尾錄到動畫播完後的靜止畫面（`until` 成立時動畫可能還在播，`tailFrames` 要蓋過剩下的時長），每段的格數和程式裡的時長對得上（一格 8.3ms）。
+1. **錄影**：在 `test/_screens/`（git 忽略）寫一個臨時測試，用 `test/support/frame_recording.dart` 的 `recordAnimation` 錄；寫法、檔名規則與量測的限制在那個檔的檔頭。每個候選（含目前）× 每個變化 × 淺色、深色各錄一段；整個 App 的動畫先開一次暖身再錄。每個候選只錄一次，錄到問題就修，不為了確認穩不穩定連錄好幾次。`phase()` 回傳的段落名稱要和下一步設定檔 `phases` 的鍵一模一樣。測試一律透過 `tool/flutter_test.sh` 放背景跑（`FRAME_GC=1 tool/flutter_test.sh --enable-vmservice test/_screens/<檔名>_test.dart`，一般一兩分鐘；`FRAME_GC` 讓頁面多一排每格的回收記憶體；量字貼圖用 `SURVEY_GLYPH=1 SURVEY_ONLY=<一個鍵>` 加 `--enable-impeller --enable-vmservice`，頁面多一排每格補建字貼圖的時間，一次只量一個鍵）。每格重建幾個元件會記在 `meta.json` 的 `rebuilt`，頁面多一排「重建元件數」；舊的錄影沒有這個欄位，不畫那一排。要把整個 App 每個操作一區一區錄下來、找動畫中超過上限的幀時，不另寫臨時測試，用 `bash tool/animation_survey/run_all.sh [區…]`（用法在 `test/animation_survey/survey_support.dart` 檔頭）。
+   完成：錄影目錄（Windows 為 `%TEMP%\night-reader-frames\`；Linux 預設為硬碟上的 `/var/tmp/night-reader-frames-*` 並記錄於 `.local/last-recording`）下每一段都有 `frames.rgba` 與 `meta.json`，從 `meta.json` 的 `phases` 列出每段的起訖格核對過：開頭有動畫開始前的那段，結尾錄到動畫播完後的靜止畫面（`until` 成立時動畫可能還在播，`tailFrames` 要蓋過剩下的時長），每段的格數和程式裡的時長對得上（一格 8.3ms）。
 
-2. **設定檔**：寫在 repo 外（例如 `%TEMP%\night-reader-frames\<主題>.json`），照 `tool/frame_viewer/example.json`（開 App 進場的實例）改；每個欄位的意思在 `tool/frame_viewer/build.py` 的檔頭。每一段都寫說明（`notes`），用使用者的詞講這段畫面在做什麼、主執行緒在忙什麼；這是頁面上讓使用者讀懂時間軸的地方。
+2. **設定檔**：寫在 repo 外（例如錄影目錄旁 `<主題>.json`），照 `tool/frame_viewer/example.json`（開 App 進場的實例）改；每個欄位的意思在 `tool/frame_viewer/build.py` 的檔頭。每一段都寫說明（`notes`），用使用者的詞講這段畫面在做什麼、主執行緒在忙什麼；這是頁面上讓使用者讀懂時間軸的地方。
    完成：每個錄到的段落名稱都有對應的 `phases` 鍵與說明。
 
-3. **做頁面**：`python tool/frame_viewer/build.py <設定檔>`，輸出 `viewer/page.html`。把 `page.html` 的內容整份交給 `html_preview`：主控台沒有錯誤、拼圖逐格對得上、色條分段和說明對得上；再用它回報的高度交給 `html_render`。
+3. **做頁面**：`python tool/frame_viewer/build.py <設定檔>`，輸出 `viewer/page.html`（Linux 預設讀取 `.local/last-recording` 並於產出頁面後自動清除已用的原始畫面）。把 `page.html` 的內容整份交給 `html_preview`：主控台沒有錯誤、拼圖逐格對得上、色條分段和說明對得上；再用它回報的高度交給 `html_render`。
    完成：儀表板已經放在對話裡。
 
    判讀照 ADR 0036 的三條標準：點下去那一下連同第一格要輕；預留停頓（畫面靜止）可以跑重的工作；動畫在動的每一格連同回收記憶體都要在上限內（手機 8.3ms，電腦 8ms、量到多少就和它比，`limitMs`）。判讀尖峰前先確認它是 App 的成本：
@@ -26,6 +26,6 @@ description: 動畫儀表板：把一段動畫逐格錄下來，做成可以播�
    - 「重建元件數」那排：動畫自己的 `AnimatedBuilder`、`SlideTransition` 每格一～十幾個是預期，某一格上百個就是動畫中在重建整頁或整組內容（ADR 0037 的「靜止時準備」沒做到）。這個數字和機器快慢無關；重建起點用 `FRAME_ATTRIBUTE=1` 找，排版用 `FRAME_PHASES=1`。
    - 動畫中超過上限的格子，加 `FRAME_PHASES=1`（或 `FRAME_ATTRIBUTE=1`）用 `test/frame_budget/` 的同一情境跑一次，看時間落在哪一步、誰在重建，查出原因寫進回覆，修不修由使用者定；不連跑好幾次確認是不是每次都有。
 
-4. **回覆**：頁面已經畫出的不再重述，只補頁面說不出的：動畫中超過上限的幀照 ADR 0096 分卡一下、慢得穩定、時快時慢，寫在哪一段、哪一刻、多久、為什麼，不報超過的幀數；修不修、怎麼修由使用者定（ADR 0036）。改前改後的比較加一張表：開始到畫面穩定的時間、動畫中重建元件數（合計／單幀最多）、動畫中最忙一幀；最忙一幀只是找原因，降了但還超過一樣是掉幀。
+4. **回覆**：頁面已經畫出的不再重述，只補頁面說不出的：動畫中超過上限的幀照 ADR 0096 分卡一下、慢得穩定、時快時慢，寫在哪一段、哪一刻、多久、為什麼，不報超過的幀數；修不修、怎麼修由使用者定（ADR 0036）。改前改後的比較用精簡條列或附在說明頁裡對照：開始到畫面穩定的時間、動畫中重建元件數（合計／單幀最多）、動畫中最忙一幀；最忙一幀只是找原因，降了但還超過一樣是掉幀。
 
-5. **收尾**：刪掉自己這次在 `%TEMP%\night-reader-frames\` 的錄影與 `viewer/`，以及 `test/_screens/` 裡這次的臨時測試。
+5. **收尾**：清掉本次在錄影目錄的暫存錄影與 `viewer/`，以及 `test/_screens/` 裡這次的臨時測試。

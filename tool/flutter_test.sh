@@ -12,32 +12,39 @@
 #                                                   FLUTTER_TEST_WALL=60m tool/flutter_test.sh test/frame_budget
 # 結束碼照 flutter test；超過時間是 124。
 #
-# 同一個資料夾一次只跑一個：兩個 flutter test 同時建置會搶 build/ 裡同一個檔
-# （sqlite3.dll），後到的直接失敗。後到的印一行、等前一個跑完再開始；前一個被
-# 強制結束留下的鎖，看鎖裡記的程序已經不在就拿掉。
+# Linux 跨工作資料夾排隊，等待不計入測試時限。其他平台保留同資料夾的建置互斥。
 set -o pipefail
-lock="$(cd "$(dirname "$0")/.." && pwd)/.dart_tool/flutter_test.lock"
-mkdir -p "$(dirname "$lock")"
-until mkdir "$lock" 2>/dev/null; do
-  owner="$(cat "$lock/pid" 2>/dev/null)"
-  if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
-    rm -rf "$lock"
-    continue
-  fi
-  if [ -z "$waiting" ]; then
-    echo "flutter_test.sh: 這個資料夾已有另一個 flutter test 在跑，等它跑完再開始…"
-    waiting=1
-  fi
-  sleep 2
-done
-echo $$ > "$lock/pid"
-trap 'rm -rf "$lock"' EXIT
+if [[ $OSTYPE == linux* ]]; then
+  source "$(dirname "$0")/test_resources.sh" || exit 1
+  nr_test_slot || exit 1
+  nr_args=()
+  nr_test_args "$@" || exit $?
+  set -- "${nr_args[@]}"
+else
+  lock="$(cd "$(dirname "$0")/.." && pwd)/.dart_tool/flutter_test.lock"
+  mkdir -p "$(dirname "$lock")"
+  until mkdir "$lock" 2>/dev/null; do
+    owner="$(cat "$lock/pid" 2>/dev/null)"
+    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
+      rm -rf "$lock"
+      continue
+    fi
+    if [ -z "$waiting" ]; then
+      echo "flutter_test.sh: 這個資料夾已有另一個 flutter test 在跑，等它跑完再開始…"
+      waiting=1
+    fi
+    sleep 2
+  done
+  echo $$ > "$lock/pid"
+  trap 'rm -rf "$lock"' EXIT
+fi
 wall="${FLUTTER_TEST_WALL:-20m}"
 runner=(flutter test -r expanded "$@")
 if [ "$wall" != "0" ]; then
   runner=(timeout -k 10s "$wall" "${runner[@]}")
 fi
-"${runner[@]}" 2>&1 | awk -v wall="$wall" '
+filter_output() {
+  awk -v wall="$wall" '
   /available\)$/ { next }
   /^[0-9]+:[0-9]+ \+[0-9]+( ~[0-9]+)?( -[0-9]+)?: / {
     last = $0
@@ -54,3 +61,9 @@ fi
     }
   }
 '
+}
+if [[ $OSTYPE == linux* ]]; then
+  # 讓 timeout 直接收到取消訊號，連同測試子程序一起結束。
+  exec "${runner[@]}" > >(filter_output 9>&-) 2>&1
+fi
+"${runner[@]}" 2>&1 | filter_output

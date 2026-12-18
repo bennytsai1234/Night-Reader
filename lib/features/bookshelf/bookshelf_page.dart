@@ -1017,22 +1017,17 @@ class _BookshelfPageState extends State<BookshelfPage>
           controller: field,
           builder: (context, filled) => AppAlert<bool>(
             title: title,
-            content: TextField(
+            content: AlertTextField(
               controller: field,
               autofocus: true,
+              hintText: 'https://',
               keyboardType: TextInputType.url,
               textInputAction: TextInputAction.done,
-              decoration: const InputDecoration(hintText: 'https://'),
               onSubmitted: (_) => submit(),
             ),
             actions: [
               const AppAlertAction(label: '取消', value: false),
-              AppAlertAction(
-                label: submitLabel,
-                value: true,
-                isDefault: true,
-                enabled: filled,
-              ),
+              AppAlertAction(label: submitLabel, value: true, enabled: filled),
             ],
             onAction: (confirmed) =>
                 confirmed ? submit() : Navigator.of(dialogContext).pop(),
@@ -1123,8 +1118,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       );
       final failed = results.where((result) => result.failed).length;
       if (!context.mounted) return;
-      AppNotice.of(context)
-          .show('檢查完成：$updated 本有更新、$chapters 個新章節、$failed 本失敗');
+      AppNotice.of(context).show('$updated 本有更新、$chapters 個新章節、$failed 本失敗');
       _exitEditMode();
     } catch (e) {
       if (!context.mounted) return;

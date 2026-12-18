@@ -9,6 +9,7 @@ import 'package:night_reader/core/backup/backup_service.dart';
 import 'package:night_reader/core/backup/restore_service.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
+import 'package:night_reader/features/audiobook/audiobook_player.dart';
 import 'package:night_reader/features/settings/full_sync_dialog.dart';
 import 'package:night_reader/features/settings/launch_screen_theme_sync.dart';
 import 'package:night_reader/features/settings/local_book_sync_dialog.dart';
@@ -19,6 +20,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:share_plus/share_plus.dart';
 
 class BackupSyncPage extends StatefulWidget {
@@ -164,7 +166,7 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
                 title: '建立備份',
                 enabled: !_isProcessing,
                 trailing: _running == _ArchiveAction.backup
-                    ? const _RowSpinner()
+                    ? const LoadingSpinner(size: 18, strokeWidth: 2)
                     : null,
                 onTap: _isProcessing ? null : _handleManualBackup,
               ),
@@ -176,7 +178,7 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
                 title: '從備份檔還原',
                 enabled: !_isProcessing,
                 trailing: _running == _ArchiveAction.restore
-                    ? const _RowSpinner()
+                    ? const LoadingSpinner(size: 18, strokeWidth: 2)
                     : null,
                 onTap: _isProcessing ? null : _handleManualRestore,
               ),
@@ -246,18 +248,10 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
         AppNotice.of(context).show(failureMessage('還原', e));
       }
     } finally {
+      // 播著的有聲書被還原換掉了就照還原的進度重開，之後的進度才存得進去；
+      // 文字與漫畫閱讀器從設定回去時自己重開。部分失敗也可能已換掉。
+      unawaited(AudiobookPlayer.followRestoreIfOpen());
       if (mounted) setState(() => _running = null);
     }
   }
-}
-
-/// 列尾的小轉圈（同「檢查更新」那一列）。
-class _RowSpinner extends StatelessWidget {
-  const _RowSpinner();
-
-  @override
-  Widget build(BuildContext context) => const SizedBox.square(
-    dimension: 18,
-    child: CircularProgressIndicator(strokeWidth: 2),
-  );
 }

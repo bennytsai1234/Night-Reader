@@ -23,7 +23,7 @@ Future<({bool restoreSettings})?> confirmRestore(BuildContext context) async {
       ),
       actions: const [
         AppAlertAction(label: '取消', value: false),
-        AppAlertAction(label: '開始還原', value: true, isDefault: true),
+        AppAlertAction(label: '開始還原', value: true),
       ],
     ),
   );

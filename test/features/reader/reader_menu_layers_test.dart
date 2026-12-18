@@ -65,4 +65,40 @@ void main() {
       }
     }
   });
+
+  group('閱讀器的提示和底下分得出來：淺色每種介面與正文風格、每檔對比', () {
+    double l(Color color) => AppLayers.lightness(color);
+    for (final contrast in AppContrast.values) {
+      for (final style in AppStyle.values) {
+        for (final text in AppStyle.values) {
+          test('${contrast.name} 介面 ${style.name} 正文 ${text.name}', () {
+            final theme = buildAppTheme(
+              style,
+              Brightness.light,
+              textStyle: text,
+              contrast: contrast,
+            );
+            final palette = StylePalette.ofTheme(theme);
+            final gap =
+                AppLayers.readerMenuGap(Brightness.light) * contrast.factor;
+            final paper = l(palette.readerBackground);
+            final menu = l(palette.readerMenu);
+            final onPaper = ReaderNoticeSurface.colorsOf(
+              theme,
+              overMenu: false,
+            )!;
+            final overMenu = ReaderNoticeSurface.colorsOf(
+              theme,
+              overMenu: true,
+            )!;
+            // 浮在紙上：比紙暗一階。
+            expect(paper - l(onPaper.background), closeTo(gap, 0.6));
+            // 選單開著：比選單、也比露出的紙暗一階以上。
+            expect(menu - l(overMenu.background), greaterThan(gap - 0.6));
+            expect(paper - l(overMenu.background), greaterThan(gap - 0.6));
+          });
+        }
+      }
+    }
+  });
 }

@@ -219,6 +219,9 @@ class AppBottomSheet extends StatelessWidget {
   /// 未指定 [backgroundColor] 時使用分組清單底色，讓面板內的分組卡片浮在
   /// 底色之上。底色、把手與遮罩照當下的主題畫，面板開著時系統切換深淺也
   /// 跟著換；指定 [backgroundColor] 的面板在裡面自己照主題畫底色。
+  ///
+  /// [noticeTheme]：面板自己算一層主題（閱讀選單配色）時給，浮在面板上的
+  /// 底部提示照它的底色分層；不給時照打開處那一層。
   static Future<T?> showCustom<T>({
     required BuildContext context,
     required WidgetBuilder builder,
@@ -232,6 +235,7 @@ class AppBottomSheet extends StatelessWidget {
     Clip? clipBehavior,
     BoxConstraints? constraints,
     bool raised = true,
+    ThemeDerivation? noticeTheme,
   }) {
     // 面板裡的底色照面板的主題（深色往上一階，`sheetThemeOf`）；閱讀器面板
     // 用選單主題自己分層，給 raised: false。
@@ -262,6 +266,7 @@ class AppBottomSheet extends StatelessWidget {
       // 不給時照 Material 3 預設：最寬 640、置中。
       constraints: constraints,
       barrierColor: barrierColor,
+      noticeTheme: noticeTheme,
       // 讀螢幕軟體念遮罩的名字；不給時是 Material 的英文「Scrim」。
       barrierLabel: UiLanguageText.convert(context, '關閉'),
       isScrollControlled: isScrollControlled,

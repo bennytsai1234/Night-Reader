@@ -28,12 +28,13 @@
 
 ## 開發模式
 
-給使用者看小調整（字級、間距、圖示）時用：使用者在旁邊看、直接說要改哪裡，改了約一秒就看得到。
+給使用者看小調整（字級、間距、圖示）時用：使用者在旁邊看、直接說要改哪裡，改了約一秒就看得到。開發版的套件名是 `com.inkpage.reader.debug`，和裝好的測試版並存、資料分開；它在 Google 登記過（ADR 0039），開發模式也能測 Google 雲端硬碟同步。第一次在這台建置要幾分鐘（Gradle 從頭編外掛），之後快很多。
 
-- 在分支的 worktree 背景跑 `tail -f <指令檔> | flutter run -d <序號> --debug > <log> 2>&1`（指令檔與 log 放暫存區）。開發版的套件名是 `com.inkpage.reader.debug`，和裝好的測試版並存、資料分開；它在 Google 登記過（ADR 0039），開發模式也能測 Google 雲端硬碟同步。第一次在這台建置要幾分鐘（Gradle 從頭編外掛），之後快很多。
-- 用 Monitor 看 log 裡的 `Flutter run key commands|Reloaded|Error|FAILURE|Exception|Lost connection`，出現 `Flutter run key commands` 就是裝好了。
-- 改完程式 `echo r >> <指令檔>` 熱重載（約 1 秒，log 出現 `Reloaded`）；改到 `initState`、常數或啟動流程時送 `R` 熱重啟。用完送 `q` 結束，再關模擬器。
-- 開發模式比正式版慢很多，模擬器又不走 Vulkan：只看版面、文字與圖示；動畫與效能照 `AGENTS.md`「驗證」量。
+- **優先用互動終端**：在分支的 worktree 直接於可送輸入的背景終端跑 `flutter run -d <序號> --debug`，等輸出出現 `Flutter run key commands` 即裝好；改完送 `r` 熱重載（約 1 秒，出現 `Reloaded`），改到 `initState`、常數或啟動流程送 `R` 熱重啟，用完送 `q` 結束再關模擬器。
+- **沒有互動輸入工具時**：
+  - Linux 加 `--pid-file <pid檔>` 跑背景，改完以 `kill -USR1 $(cat <pid檔>)` 熱重載、`kill -USR2` 熱重啟，用完 `kill $(cat <pid檔>)`。
+  - Windows 退回暫存指令檔管線：`tail -f <指令檔> | flutter run -d <序號> --debug > <log> 2>&1`，用 `echo r >> <指令檔>`、`R`、`q` 控制，收尾確認連同本次啟動的 `tail` 一併結束、刪掉暫存檔。
+- 開發模式比正式版慢很多，模擬器又不走 Vulkan：只看版面、文字與圖示；動畫與效能照 `AGENTS.md`「驗證」與 `docs/agents/perf-verification.md` 量。
 
 ## 找卡頓
 
@@ -49,4 +50,5 @@
 - **對到函式**：錄的時候設 `NR_CPU=1`，同時開 Dart CPU 取樣（`cpu_scene.dart` 照步驟檔操作），`cpu_frames.py 追蹤 取樣JSON` 列出每一處卡一下那段時間在跑哪些函式。限速時取樣器自己也搶不到處理器，取樣數只有實際的三分之一左右，看比例不看毫秒；取樣會讓 App 變慢，這樣錄的不拿來算卡幾處。
 - **模擬器的雜訊**：換上螢幕的間隔會在 12～15ms 晃（主執行緒、繪製都閒著），`hitches.py` 會列成輕微，`emu_report.py` 因為對不到主執行緒而濾掉。限速後繪製也變慢（模擬器的繪製在處理器上轉送給電腦的顯示卡），只對得到繪製的不修，留到手機上看。
 - **系統不記 `latched buffer`**：模擬器的系統畫面合成不記這一項，`trace_common.py` 改用待收畫面數（`BufferTX`）每次減少的時刻當收下的時刻。
+- **網路連線**：模擬器每條新連線第一次收資料多約 0.5 秒；量網路相關的時間前，先在同一條連線送過一次請求，或把這段扣掉。
 

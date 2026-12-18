@@ -2,7 +2,8 @@
 
     python tool/frame_viewer/build.py <設定檔.json>
 
-設定檔放在 repo 外（例如 %TEMP%），格式見 `tool/frame_viewer/example.json`。
+設定檔格式見 `tool/frame_viewer/example.json`。Linux 預設使用此工作目錄最近一次單段錄影，
+做完頁面清掉已用的原始畫面。用 FRAME_VIEW_KEEP=1 保留，或用 recordings 指定來源。
 輸出在錄影資料夾的 `viewer/`：`page.html`、每段候選一張拼圖（每格一小張，
 一列 16 格）與 `data.png`（每格的量測編成 PNG，頁面用 canvas 讀回）。頁面
 引用的圖都是絕對路徑：把 `page.html` 的內容整份先交給 html_preview 看一次、
@@ -19,7 +20,7 @@
 不給時是 8（ADR 0036）；主執行緒那排每格量到多少就和它比，不換算成手機。錄影時資料庫和 App 一樣
 在另一個 isolate（`setUpApp` 的 `databaseInIsolate`），SQL 不在主執行緒那排裡。錄影時開了 `FRAME_GC=1`，
 頁面多一排「回收記憶體」，照量到的毫秒顯示。錄影時量了建字貼圖（`meta.json` 的 `glyph`，用
-`flutter test --enable-impeller --enable-vmservice` 錄、每格拍畫面時記下繪製執行緒把新字
+`tool/flutter_test.sh --enable-impeller --enable-vmservice` 錄、每格拍畫面時記下繪製執行緒把新字
 畫進字貼圖的時間），頁面多一排「建字貼圖」：不在主執行緒，和主執行緒那排分開看。每格
 也記下重建了幾個元件（`meta.json` 的 `rebuilt`），頁面多一排「重建元件數」；舊的錄影
 沒有這個欄位，不畫那一排。
@@ -32,6 +33,7 @@ import math
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COLS = 16
@@ -136,11 +138,22 @@ def encode_data(data, out):
     Image.frombytes('RGB', (side, side), payload).convert('RGBA').save(out, optimize=True)
 
 
+def default_recordings():
+    if sys.platform == 'linux':
+        if os.environ.get('NR_SURVEY_ROOT'):
+            return os.path.join(os.environ['NR_SURVEY_ROOT'], 'tmp', 'night-reader-frames')
+        latest = Path(__file__).resolve().parents[2] / '.local' / 'last-recording'
+        if not latest.is_file():
+            raise SystemExit('找不到這個工作目錄的錄影，請在設定檔指定 recordings。')
+        return latest.read_text(encoding='utf-8').strip()
+    return os.path.join(os.environ.get('TEMP') or os.environ.get('TMPDIR') or '/tmp',
+                        'night-reader-frames')
+
+
 def main():
     with open(sys.argv[1], encoding='utf-8') as f:
         config = json.load(f)
-    recordings = config.get('recordings') or os.path.join(
-        os.environ.get('TEMP') or os.environ.get('TMPDIR') or '/tmp', 'night-reader-frames')
+    recordings = config.get('recordings') or default_recordings()
     out_dir = os.path.join(recordings, 'viewer')
     os.makedirs(out_dir, exist_ok=True)
     count = len(config['designs'])
@@ -176,6 +189,11 @@ def main():
     with open(page, 'w', encoding='utf-8', newline='\n') as f:
         f.write(html)
     print(page, len(html), 'chars')
+    # 整批錄影由 make_pages 在跳變分析完成後清理，明確指定的來源留給呼叫端。
+    if (sys.platform == 'linux' and not config.get('recordings')
+            and not os.environ.get('NR_SURVEY_ROOT') and os.environ.get('FRAME_VIEW_KEEP') != '1'):
+        for _, _, src, _ in found:
+            os.remove(os.path.join(src, 'frames.rgba'))
 
 
 if __name__ == '__main__':

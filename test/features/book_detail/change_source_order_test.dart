@@ -2,6 +2,7 @@ import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -88,6 +89,7 @@ void main() {
       service: sites,
       sourceDao: sourceDao,
       searchBookDao: SearchBookDao(db),
+      bookDao: BookDao(db),
       autoStart: false,
     );
     addTearDown(provider.dispose);

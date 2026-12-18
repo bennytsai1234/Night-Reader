@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'app_layers.dart';
 import 'app_tokens.dart';
 
+/// 底部提示的底色、字色與按鈕色。
+typedef NoticeColors = ({Color background, Color foreground, Color action});
+
 /// 分組清單與玻璃元件使用的衍生色。
 ///
 /// 全部由 App 主題的既有語意色推導，不新增可序列化欄位；閱讀器面板等
@@ -65,10 +68,17 @@ class AppChrome extends ThemeExtension<AppChrome> {
   /// 深色 27%，[barrier] 是 18%、40%）。
   final Color menuBarrier;
 
-  /// 提示訊息（toast）。
+  /// 底部提示（[NoticeColors]）：淺色比頁面暗一階，深色比卡片亮。
   final Color toastBackground;
   final Color toastForeground;
   final Color toastAction;
+
+  /// 底部提示浮在 App 頁面上的配色。
+  NoticeColors get notice => (
+    background: toastBackground,
+    foreground: toastForeground,
+    action: toastAction,
+  );
 
   /// 使用者選擇的玻璃強度；[glassTint] 已套用它的不透明度。
   final GlassStrength glassStrength;
@@ -82,8 +92,8 @@ class AppChrome extends ThemeExtension<AppChrome> {
     required Color textPrimary,
     required Color textSecondary,
     required Color border,
-    required Color inversePrimary,
     Color? selectedPill,
+    double contrast = 1,
     GlassStrength glassStrength = GlassStrength.unspecified,
   }) {
     final isLight = brightness == Brightness.light;
@@ -124,17 +134,19 @@ class AppChrome extends ThemeExtension<AppChrome> {
       menuBarrier: isLight
           ? textPrimary.withValues(alpha: 0.12)
           : const Color(0x45000000),
-      // 淺色時是墨色底配紙色字；深色時比卡片再亮一階。提示訊息沒有模糊，
-      // 底色完全不透明。
+      // 淺色比頁面暗一階（同頁面到卡片的差距乘對比）；深色比卡片再亮一階。
+      // 提示沒有模糊，底色完全不透明。
       toastBackground: isLight
-          ? textPrimary
+          ? AppLayers.step(
+              background,
+              textPrimary,
+              AppLayers.cardGapLight * contrast,
+            )
           : Color.alphaBlend(textPrimary.withValues(alpha: 0.1), surface),
-      toastForeground: isLight ? background : textPrimary,
+      toastForeground: textPrimary,
       // 深色浮層比卡片亮一階，主色直接用對比不夠（紙墨深色只有 3.8:1），
       // 往文字色靠一些。
-      toastAction: isLight
-          ? inversePrimary
-          : Color.lerp(primary, textPrimary, 0.3)!,
+      toastAction: isLight ? primary : Color.lerp(primary, textPrimary, 0.3)!,
     );
   }
 
@@ -153,8 +165,10 @@ class AppChrome extends ThemeExtension<AppChrome> {
   }
 
   /// 讀取目前主題的衍生色；主題沒有掛擴充時依 [ColorScheme] 推導。
-  static AppChrome of(BuildContext context) {
-    final theme = Theme.of(context);
+  static AppChrome of(BuildContext context) => ofTheme(Theme.of(context));
+
+  /// [theme] 掛的衍生色；沒掛時依 [ColorScheme] 推導。
+  static AppChrome ofTheme(ThemeData theme) {
     final ext = theme.extension<AppChrome>();
     if (ext != null) return ext;
     final scheme = theme.colorScheme;
@@ -167,7 +181,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
       textPrimary: scheme.onSurface,
       textSecondary: scheme.onSurfaceVariant,
       border: scheme.outline,
-      inversePrimary: scheme.inversePrimary,
     );
   }
 

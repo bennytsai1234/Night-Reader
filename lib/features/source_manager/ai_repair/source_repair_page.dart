@@ -19,6 +19,7 @@ import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'ai_repair_page.dart';
@@ -52,16 +53,13 @@ Future<void> openSourceRepair(
     return;
   }
   if (service == null) {
-    final go = await showAppAlert<bool>(
+    final go = await showAppConfirm(
       context: context,
       title: title,
       message: '還沒設定 AI 服務。',
-      actions: const [
-        AppAlertAction(label: '設定 AI 服務', value: true, isDefault: true),
-        AppAlertAction(label: '取消', value: false),
-      ],
+      confirmLabel: '設定 AI 服務',
     );
-    if (go == true) {
+    if (go) {
       await navigator.push(
         MaterialPageRoute<void>(builder: (_) => const AiRepairSettingsPage()),
       );
@@ -155,16 +153,13 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
     final service = await AiRepairSettings().service();
     if (!mounted) return;
     if (service == null) {
-      final go = await showAppAlert<bool>(
+      final go = await showAppConfirm(
         context: context,
         title: _run.title,
         message: '還沒設定 AI 服務。',
-        actions: const [
-          AppAlertAction(label: '設定 AI 服務', value: true, isDefault: true),
-          AppAlertAction(label: '取消', value: false),
-        ],
+        confirmLabel: '設定 AI 服務',
       );
-      if (go == true && mounted) {
+      if (go && mounted) {
         await Navigator.of(context).push(
           MaterialPageRoute<void>(builder: (_) => const AiRepairSettingsPage()),
         );
@@ -548,9 +543,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
         title: item.source.bookSourceName,
         translateTitle: false,
         message: item.detail ?? '',
-        actions: const [
-          AppAlertAction(label: '關閉', value: null, isDefault: true),
-        ],
+        actions: const [AppAlertAction(label: '關閉', value: null)],
       ),
     ),
   );
@@ -575,7 +568,6 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
       message: unstable ? '網站不穩定，已判定修不好。' : '網站已經不在了。',
       irreversible: true,
       confirmLabel: '刪除',
-      destructive: true,
     );
     if (!ok || !mounted) return;
     try {
@@ -683,13 +675,10 @@ Widget aiRepairStepIcon(BuildContext context, AiRepairStepState state) =>
         size: 22,
         color: context.danger,
       ),
-      AiRepairStepState.running => SizedBox(
-        width: 22,
-        height: 22,
-        child: CircularProgressIndicator(
-          strokeWidth: 2,
-          color: Theme.of(context).colorScheme.primary,
-        ),
+      AiRepairStepState.running => LoadingSpinner(
+        size: 22,
+        strokeWidth: 2,
+        color: Theme.of(context).colorScheme.primary,
       ),
       AiRepairStepState.waiting => Icon(
         Icons.radio_button_unchecked_rounded,

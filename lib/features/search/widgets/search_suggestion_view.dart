@@ -40,21 +40,24 @@ class SearchSuggestionView extends StatelessWidget {
           separatorIndent: _separatorIndent,
           children: [
             for (final suggestion in suggestions)
-              GroupedRow(
-                // 書架上的書名照閱讀偏好，搜尋紀錄照原文（ADR 0066）。
-                title: suggestion.fromBookshelf
-                    ? context.zh(suggestion.word)
-                    : suggestion.word,
-                translateTitle: false,
-                leading: Icon(
-                  suggestion.fromBookshelf
-                      ? Icons.auto_stories_outlined
-                      : Icons.history_rounded,
-                  size: 20,
-                  color: chrome.sectionText,
+              // 輸入框失焦就會收起建議，放開手指選定前要保留這一列。
+              TextFieldTapRegion(
+                child: GroupedRow(
+                  // 書架上的書名照閱讀偏好，搜尋紀錄照原文（ADR 0066）。
+                  title: suggestion.fromBookshelf
+                      ? context.zh(suggestion.word)
+                      : suggestion.word,
+                  translateTitle: false,
+                  leading: Icon(
+                    suggestion.fromBookshelf
+                        ? Icons.auto_stories_outlined
+                        : Icons.history_rounded,
+                    size: 20,
+                    color: chrome.sectionText,
+                  ),
+                  showChevron: false,
+                  onTap: () => onSelected(suggestion.word),
                 ),
-                showChevron: false,
-                onTap: () => onSelected(suggestion.word),
               ),
           ],
         ),

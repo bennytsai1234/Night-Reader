@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -599,6 +600,8 @@ void main() {
     expect(sentCount, 5);
     expect(settings.getInt(aiFindCountKey), 5, reason: '下次停在 5 本');
     await tester.pumpWidget(const SizedBox.shrink());
+    // 點別處收起的「復原」還在合併時窗裡，等它到期。
+    await tester.pump(AppNotice.duration);
   });
 
   // 從這一頁進 AI 服務設定改了服務，返回時「送到」就是新的（頁面一關上

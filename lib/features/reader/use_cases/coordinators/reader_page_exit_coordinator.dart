@@ -4,7 +4,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 
 /// 「加入書架？」的選擇；按取消、點框外是 null，留在閱讀器。這個框是按返回
-/// 跳出來的，再按一次返回就是「直接退出」。
+/// 跳出來的，框開著時再按一次返回就是不加入直接離開。
 enum ReaderExitChoice { addToBookshelf, leave }
 
 typedef ReaderExitPrompt = Future<ReaderExitChoice?> Function(
@@ -31,6 +31,10 @@ class ReaderPageExitCoordinator {
   final ReaderExitPrompt _promptAddToBookshelf;
   bool _isHandlingExit = false;
 
+  /// 這次閱讀已經回過一次「不加入」（按取消或點框外）：之後再按返回不再
+  /// 問，直接不加入離開。iPhone 沒有系統返回鍵，靠這個離得開。
+  bool _declinedPrompt = false;
+
   Future<void> handleExitIntent({
     required BuildContext context,
     required ReaderExitFlowDelegate provider,
@@ -40,10 +44,12 @@ class ReaderPageExitCoordinator {
 
     _isHandlingExit = true;
     try {
-      final shouldPrompt = provider.shouldPromptAddToBookshelfOnExit();
+      final shouldPrompt =
+          !_declinedPrompt && provider.shouldPromptAddToBookshelfOnExit();
       final choice = shouldPrompt
           ? await _promptAddToBookshelf(context, provider.book)
           : ReaderExitChoice.leave;
+      if (choice == null) _declinedPrompt = true;
       if (choice == null || !context.mounted) return;
       await _persistProgress(provider);
       if (!context.mounted) return;
@@ -79,7 +85,7 @@ class ReaderPageExitCoordinator {
     }
   }
 
-  /// 三顆按鈕直排：加入書架、直接退出、取消（留在閱讀器）；返回是直接退出。
+  /// 取消（留在閱讀器）、加入書架；框開著時再按一次返回是不加入直接離開。
   static Future<ReaderExitChoice?> _showAddToBookshelfDialog(
     BuildContext context,
     Book book,
@@ -90,13 +96,8 @@ class ReaderPageExitCoordinator {
       message: '加入書架才會留下這次的閱讀進度。',
       backValue: ReaderExitChoice.leave,
       actions: const [
-        AppAlertAction(
-          label: '加入書架',
-          value: ReaderExitChoice.addToBookshelf,
-          isDefault: true,
-        ),
-        AppAlertAction(label: '直接退出', value: ReaderExitChoice.leave),
         AppAlertAction(label: '取消', value: null),
+        AppAlertAction(label: '加入書架', value: ReaderExitChoice.addToBookshelf),
       ],
     );
   }

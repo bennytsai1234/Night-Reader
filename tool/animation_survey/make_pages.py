@@ -3,8 +3,7 @@
     python make_pages.py <區> [<區> ...]     做這幾區的儀表板（每頁 4 步）
     python make_pages.py --overview          做總覽頁（讀已整理好的 meta.json）
 
-資料夾是 NR_SURVEY_ROOT（run_all.sh 會設好；沒設時有 D 槽用 D:\\nr-survey，
-沒有就用系統暫存區的 night-reader-survey，Linux、macOS 沒設 TMPDIR 時用 /var/tmp）。錄影在 <資料夾>\\tmp\\night-reader-frames
+資料夾是 NR_SURVEY_ROOT，Linux 沒指定時讀本工作目錄最近一輪。錄影在 <資料夾>\\tmp\\night-reader-frames
 （survey-manifest.jsonl 列出每一步），整理後搬到 <資料夾>\\pages\\<區>-<頁>\\，
 刪掉原始畫面 frames.rgba 之前先找跳變（`jumps.py`），寫成 jumps.json、印出
 `JUMP` 開頭的行；最後只留 meta.json、jumps.json 與頁面用的圖。
@@ -15,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import jumps  # noqa: E402
@@ -24,9 +24,14 @@ def survey_root():
     root = os.environ.get('NR_SURVEY_ROOT')
     if root:
         return root
+    if sys.platform == 'linux':
+        latest = Path(__file__).resolve().parents[2] / '.local' / 'last-survey'
+        if latest.is_file():
+            return latest.read_text(encoding='utf-8').strip()
+        return '/var/tmp/night-reader-survey'
     if os.path.isdir('D:\\'):
         return r'D:\nr-survey'
-    # Linux、macOS 沒設 TMPDIR 時和 run_all.sh 一樣用硬碟上的 /var/tmp：/tmp 常放在記憶體裡。
+    # macOS 的預設位置和 run_all.sh 一致。
     if os.name == 'posix' and not os.environ.get('TMPDIR'):
         return '/var/tmp/night-reader-survey'
     return os.path.join(tempfile.gettempdir(), 'night-reader-survey')

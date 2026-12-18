@@ -30,6 +30,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
 /// 換源面板選源後的處理結果（成功/失敗 + 提示訊息）。
 typedef ChangeSourceOutcome = ({bool success, String message});
@@ -357,6 +358,10 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
                           child: BookDetailChangeSourceItem(
                             searchBook: result,
                             chapterCount: provider.chapterCountOf(result),
+                            // 借源不受書架影響，照樣能借。
+                            onShelf:
+                                widget.borrow == null &&
+                                provider.isOnShelf(result),
                             onTap: () => _handleSelect(
                               context,
                               result,
@@ -454,12 +459,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
       trailing: provider.isSearching
           ? const SizedBox.square(
               dimension: AppGlass.buttonSize,
-              child: Center(
-                child: SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              ),
+              child: Center(child: LoadingSpinner(size: 18, strokeWidth: 2)),
             )
           : GlassIconButton(
               icon: Icons.refresh_rounded,

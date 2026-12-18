@@ -316,7 +316,6 @@ class _SourceEditorPageState extends State<SourceEditorPage>
             title: '覆蓋「${existing.bookSourceName}」？',
             message: '它用的是同一個網址，儲存後換成這次的內容。',
             confirmLabel: '覆蓋',
-            destructive: true,
             irreversible: true,
           );
           if (!overwrite || !mounted) return false;
@@ -570,22 +569,33 @@ class _SourceEditorPageState extends State<SourceEditorPage>
       ),
       body: TabBarView(
         controller: _tabController,
-        children: [
-          SourceEditBasic(
-            source: _editingSource,
-            controllers: _controllers,
-            onTypeChanged: (type) {
-              setState(() => _editingSource.bookSourceType = type);
-              _updateDirty();
-            },
-            onDebug: _isSaving ? null : _openDebug,
-          ),
-          SourceEditSearch(controllers: _controllers),
-          SourceEditExplore(controllers: _controllers),
-          SourceEditBookInfo(controllers: _controllers),
-          SourceEditToc(controllers: _controllers),
-          SourceEditContent(controllers: _controllers),
-        ],
+        children:
+            [
+              SourceEditBasic(
+                source: _editingSource,
+                controllers: _controllers,
+                onTypeChanged: (type) {
+                  setState(() => _editingSource.bookSourceType = type);
+                  _updateDirty();
+                },
+                onDebug: _isSaving ? null : _openDebug,
+              ),
+              SourceEditSearch(controllers: _controllers),
+              SourceEditExplore(controllers: _controllers),
+              SourceEditBookInfo(controllers: _controllers),
+              SourceEditToc(controllers: _controllers),
+              SourceEditContent(controllers: _controllers),
+            ].indexed.map((entry) {
+              final (index, page) = entry;
+              return ListenableBuilder(
+                listenable: _tabController,
+                builder: (context, child) => ExcludeFocus(
+                  excluding: _tabController.index != index,
+                  child: child!,
+                ),
+                child: page,
+              );
+            }).toList(),
       ),
     );
   }

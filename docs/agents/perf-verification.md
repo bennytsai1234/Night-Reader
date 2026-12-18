@@ -1,0 +1,32 @@
+# 壓測與效能量測
+
+按鈕跳動檢查、閱讀器離線壓測、原路回捲、逐幀畫面比對、120 Hz 模擬器正文快滑、長捲品質驗收、CPU 取樣、繪製對照組與長捲記憶體量測的操作與判讀方式。
+
+## 按鈕跳動
+
+- 查按鈕跳動用 `python3 tool/button_shift/run.py [區域…]`，預設重播全區，`--shots` 指定保留首尾畫面的步驟，`--report <目錄>` 重做報告。
+- 看 `shifts.tsv` 的位移與截圖，在 `actions.tsv` 核對實際操作和未量到的步驟，`positions.tsv` 查每顆按鈕及文字的中心。
+- 從每步最後一次按下開始量，靠同一個可點項目或同一段文字追蹤，換頁離場與拖動分開列。位移含正常動畫，對照按下前、最遠和停穩的畫面判讀。
+
+## 閱讀器離線壓測、原路回捲與逐幀比對
+
+- 閱讀器離線壓測按需跑 `tool/reader_stress/run.sh`。預設七組，可指定一組或多組：`fixed` 跨章與操作 500 次、`close` 返回重開 100 次、`ctrl` 先停再返回對照、`edge` 慢章與接手、`light` 與 `dark` 字行比對、`soak` 模擬連讀 30 分鐘。另用 `gc` 量拖動 6 秒、`continuous` 量連拖 60 秒的回收時機。原始記錄與各組耗時在 `.local/reader-stress/`。
+- 原路回捲用 `tool/reader_stress/run.sh return`，核對短程、長程及快速回捲的可見範圍、進度、尺寸共用、每次更新製圖數及離開後保留的段落，讀輸出目錄的 `*-path.tsv` 和 `*-live.tsv`。
+- 單獨重播淺深色逐幀畫面用 `tool/reader_stress/run.sh visual`。核對兩版同主題的逐幀原圖用 `python3 tool/reader_stress/quality.py <改後畫面目錄> --reference <改前畫面目錄>`，結果列出有差異的幀與像素範圍。
+
+## 120 Hz 模擬器正文快滑與品質驗收
+
+- Android 模擬器逐行截圖比較用 `tool/phone_trace/text_motion.py`。
+- 比對 120 Hz 模擬器的正文快滑用 `python tool/phone_trace/reader_scroll_report.py <場景資料夾…>`，每組放 `scene.sh` 錄的 `scene-r-scroll-輪次.pftrace`，逐次對照主執行緒、繪製及系統更新延遲。連續向前甩用 `steps-emulator/r-forward.txt` 錄 `scene-r-forward-輪次.pftrace`，同一工具加 `--scene r-forward` 另計。驗收加 `--strict`，每組至少三輪，核對 120 Hz 與完整手勢。每次按下後 1.3 秒內，從第一張換上的畫面起一併檢查相鄰畫面的間隔，任一輪有輕微或明顯停頓即失敗。加 `--details` 另列每次停頓的兩幀開始間隔、系統收下至顯示的時間與系統合成標記。
+- 限速模擬器錄製正文快滑時，設定 `ANDROID_SERIAL`、`NR_PACKAGE`、`PY` 和全新目錄 `OUT`，第一本書停在同一書首，從書架執行 `tool/phone_trace/emulator_round.sh reader <書首參考圖>`，核對正文和版本後向前與往返各三輪，逐拍報告在 `$OUT/report`。
+- 長捲品質驗收用 `tool/reader_stress/run.sh quality <同版追蹤目錄>`，目錄放向前與往返快滑各三輪的原始追蹤，`python3` 需有 Pillow，`PY` 指向裝有 perfetto 的 Python。淺深色重播逐幀檢查手勢、正文、段落與進度。裝置從第一次按下後的首張畫面到最後一張逐一比對 120 Hz 每拍時限，不在換手勢時切斷。按下到下一張另列。查輸出目錄下 `android/edges.tsv` 的每個畫面間隔、`during_snapshot_ms` 的文字製圖與 `draws.tsv` 的整幀繪製。製圖包含字形準備，兩者不能相加。查 `queue.tsv` 核對兩次整幀繪製起點間最多製圖幾次、重複製圖的區間數和佇列滿的次數。`phases.tsv` 分場列中位數和第 95 百分位，同方向至少三場且更新頻率全數符合才彙總。離線重播不計裝置停頓。
+
+## 定位超時函式與繪製對照組
+
+- 定位超時函式時，換新 `OUT`，加 `NR_CPU=1` 執行同一指令只錄一場。用 `python tool/phone_trace/cpu_frames.py <追蹤檔> <取樣檔> --phases` 重讀階段，用 `python tool/phone_trace/reader_raster_report.py <追蹤目錄> <新輸出目錄>` 分析手勢、畫面間隔和繪製耗時。
+- 模擬器的繪製對照組以 `flutter build apk --profile --target-platform android-x64 -t tool/phone_trace/scroll_control.dart` 單獨建置，和夜讀共用測試套件名。用同一台模擬器與相同步驟錄製，結果分資料夾保存。每次按下只移動一條色帶。量完裝回夜讀測試版。
+
+## 模擬器長捲記憶體
+
+- 指定 `ANDROID_SERIAL`，在 1080×2424 的 profile 版開本機文字書，跑 `python tool/phone_trace/reader_memory.py <新資料夾>`。連續往返快滑 180 秒，停下再量 30 秒，分開記錄 App 分攤用量、原生配置量與 Dart 已用量。加 `--rounds 4` 在同一程序重複四輪，自動分開存放每輪的讀數、畫面與起訖記憶體明細。
+- Windows 上用 `-port` 開的模擬器，以 `& ./tool/phone_trace/emulator_timer.ps1 { ... }` 包住改前改後的錄製命令，讓同一個模擬器在量測期間維持它要求的計時精度。

@@ -2,7 +2,7 @@
 // 的框架裡不受量測雜訊影響的兩層。帶 `frame_budget` 標籤，平常的全套測試
 // 跳過。
 //
-//   flutter test --run-skipped -t frame_budget test/frame_budget/launch_skeleton_work_test.dart
+//   tool/flutter_test.sh --run-skipped -t frame_budget test/frame_budget/launch_skeleton_work_test.dart
 //   SKELETON_OUT=<資料夾> …   每一幀的工作量（work_<寬>x<高>.json）與畫面（PNG）存進去
 //   SKELETON_BASE=<資料夾> …  和改前存的同一幀逐像素比
 //

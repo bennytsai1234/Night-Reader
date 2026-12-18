@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
@@ -392,7 +393,7 @@ class ReaderPageShell extends StatelessWidget {
     );
     // 自動翻頁提示放在頁尾；頁尾關閉時改放頁首。
     final autoPageInFooter = layout.showFooterInfo;
-    return PopScope<void>(
+    final page = PopScope<void>(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
@@ -539,6 +540,11 @@ class ReaderPageShell extends StatelessWidget {
           ),
         ),
       ),
+    );
+    // 提示浮在紙上，淺色照閱讀選單的顏色；目錄或選單開著時比它們暗一階。
+    return ReaderNoticeSurface(
+      menus: [chapterPanelController.shown, controlsVisible],
+      child: page,
     );
   }
 

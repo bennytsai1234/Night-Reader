@@ -142,6 +142,9 @@ internal class AppPrivacyWindow(private val activity: Activity) {
     fun onPause() {
         foreground = false
         if (!protect) return
+        // 閱讀器把狀態列、導覽列設成透明時，Android 13、14 會一併改掉交給系統
+        // 的顏色；系統畫最近使用的卡片前重設成頁面底色。
+        applyColors()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }

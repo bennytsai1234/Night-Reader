@@ -24,6 +24,6 @@ Future<void> showTocSearchDialog(
         ),
       ],
     ),
-    actions: const [AppAlertAction(label: '關閉', value: null, isDefault: true)],
+    actions: const [AppAlertAction(label: '關閉', value: null)],
   ),
 );

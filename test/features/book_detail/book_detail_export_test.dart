@@ -9,8 +9,11 @@ import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/backup/export_book_service.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -72,6 +75,15 @@ void main() {
   }
 
   bool showing(Finder finder) => finder.evaluate().isNotEmpty;
+
+  test('匯出完的提示：缺章寫缺幾章，一章都沒有不說建立了', () {
+    BookExportResult result(int exported, int missing) =>
+        BookExportResult(exportedChapters: exported, missingChapters: missing);
+    expect(exportResultNotice(result(3, 0)), '已建立匯出檔案');
+    expect(exportResultNotice(result(3, 2)), '已建立匯出檔案，缺 2 章');
+    expect(exportResultNotice(result(0, 0)), '沒有可匯出的章節');
+    expect(exportResultNotice(result(0, 4)), '沒有可匯出的章節');
+  });
 
   testWidgets('匯出時重寫了本地書的目錄，詳情接著用新目錄與對好的進度開書', (tester) async {
     setUpPhone(tester);
@@ -168,5 +180,97 @@ void main() {
       await LocalBookService().closeOpenFile();
       await dir.delete(recursive: true);
     });
+  });
+
+  testWidgets('網路書缺章：確認框的章數不算付費章，書源不在時照樣建檔、說缺幾章', (tester) async {
+    setUpPhone(tester);
+    late Directory dir;
+    const origin = 'https://gone.example';
+    const url = '$origin/book/1';
+    final book = Book(
+      bookUrl: url,
+      origin: origin,
+      originName: '刪掉的書源',
+      name: '缺章之書',
+      author: '作者',
+      isInBookshelf: true,
+      totalChapterNum: 3,
+    );
+    await tester.runAsync(() async {
+      await setUpApp();
+      dir = await Directory.systemTemp.createTemp('book_detail_export_remote');
+      AppStoragePaths.useRoots((
+        documents: dir.path,
+        support: dir.path,
+        temporary: dir.path,
+      ));
+      await getIt<BookDao>().upsert(book);
+      await getIt<ChapterDao>().insertChapters([
+        BookChapter(url: '$url/0', title: '第一章', bookUrl: url, index: 0),
+        BookChapter(url: '$url/1', title: '第二章', bookUrl: url, index: 1),
+        BookChapter(
+          url: '$url/2',
+          title: '第三章',
+          bookUrl: url,
+          index: 2,
+          isVip: true,
+        ),
+      ]);
+      await getIt<ReaderChapterContentDao>().fillContent(
+        contentKey: ReaderChapterContentDao.contentKey(
+          origin: origin,
+          bookUrl: url,
+          chapterUrl: '$url/0',
+        ),
+        origin: origin,
+        bookUrl: url,
+        chapterUrl: '$url/0',
+        chapterIndex: 0,
+        content: '甲',
+        updatedAt: 1,
+      );
+    });
+    const share = MethodChannel('dev.fluttercommunity.plus/share');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          share,
+          (_) async => 'dev.fluttercommunity.plus/share/unavailable',
+        );
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(share, null),
+    );
+    await pumpApp(tester);
+    tester
+        .state<NavigatorState>(find.byType(Navigator).first)
+        .push(
+          MaterialPageRoute<void>(builder: (_) => BookDetailPage(book: book)),
+        );
+    await settleUntil(tester, () => showing(find.text('已在書架')));
+    await settle(tester);
+
+    await tester.tap(
+      find.byWidgetPredicate((widget) => widget is GlassMenuButton),
+    );
+    await settle(tester, const Duration(milliseconds: 600));
+    await tester.tap(find.text('匯出全書'));
+    await settleUntil(tester, () => showing(find.text('匯出可能不完整')));
+    // 說明照子句換行（ClauseText），比對前拿掉換行。
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Text &&
+            widget.data?.replaceAll('\n', '') == '目前只快取 1/2 章，仍缺 1 章正文。',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('補抓並匯出'));
+    await settleUntil(tester, () => showing(find.text('已建立匯出檔案，缺 1 章')));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await settle(tester, const Duration(seconds: 5));
+    await tester.pump(const Duration(minutes: 1));
+    await tester.runAsync(() => dir.delete(recursive: true));
   });
 }

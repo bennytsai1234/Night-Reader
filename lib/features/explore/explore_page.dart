@@ -40,6 +40,7 @@ import 'widgets/lazy_legado_explore_kind_flow.dart';
 
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
 class ExplorePage extends StatelessWidget {
   const ExplorePage({super.key});
@@ -749,9 +750,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       context: context,
       title: '分類載入錯誤',
       content: SelectableText(kind.url ?? kind.title),
-      actions: const [
-        AppAlertAction(label: '關閉', value: null, isDefault: true),
-      ],
+      actions: const [AppAlertAction(label: '關閉', value: null)],
     );
   }
 
@@ -876,7 +875,6 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       context: context,
       title: '刪除「${source.bookSourceName}」？',
       confirmLabel: '刪除',
-      destructive: true,
       irreversible: true,
     );
     if (!confirmed) return;
@@ -1032,13 +1030,11 @@ class _SourceRow extends StatelessWidget {
               ),
             ),
             if (loading) ...[
-              SizedBox.square(
-                dimension: 16,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: scheme.primary,
-                  semanticsLabel: context.ui('正在載入分類'),
-                ),
+              LoadingSpinner(
+                size: 16,
+                strokeWidth: 2,
+                color: scheme.primary,
+                semanticsLabel: context.ui('正在載入分類'),
               ),
               const SizedBox(width: AppSpacing.sm),
             ],
