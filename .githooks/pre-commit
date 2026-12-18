@@ -1,80 +1,56 @@
-#!/bin/sh
-# 檢查這次 commit 暫存的 Dart 檔是否已經 dart format；*.g.dart 由 build_runner 產生，不檢查。
-# 啟用：git config core.hooksPath .githooks
-#
-# commit 記錄的是暫存區的內容。暫存後又改過的檔案（部分暫存）逐一取出暫存版本檢查；
-# 其餘檔案暫存版本與磁碟相同，直接批次檢查磁碟上的檔案，省下每個檔案各啟動一次 dart。
-#
-# 檢查不會改檔，但 dart format 的摘要「Formatted N files (1 changed)」看起來像已經排好，
-# 所以不顯示它的摘要，只收集排版不符的檔名，最後印出要執行的指令。檔案解析不了（語法
-# 錯誤）時 dart format 不會列出檔名，改顯示它的錯誤訊息，一樣擋下。
+#!/usr/bin/env bash
+# 只檢查暫存的 Dart 原始碼。與工作檔相同時批次檢查，部分暫存時用原路徑
+# 決定語言版本與排版設定。Git 的索引環境只給 Git，避免 SDK 誤讀專案版本。
+set -euo pipefail
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+# 依索引的檔案模式挑一般檔。關閉重新命名偵測，讓每筆只有一個路徑。
+git diff --cached --raw --no-renames -z --diff-filter=AMT -- '*.dart' ':!:*.g.dart' >"$tmp/raw"
+while IFS= read -r -d '' meta && IFS= read -r -d '' file; do
+  case $meta in
+    :??????\ 100???\ *) printf '%s\0' "$file" ;;
+  esac
+done <"$tmp/raw" >"$tmp/list"
+[[ -s $tmp/list ]] || exit 0
+git checkout-index --prefix="$tmp/index/" -z --stdin <"$tmp/list"
 
-# Git 執行 hook 時帶著 GIT_DIR、GIT_INDEX_FILE 這類變數。flutter 與 dart 啟動時用
-# `git -C <Flutter SDK> rev-parse HEAD` 讀自己的版本，帶著這些變數讀到的是夜讀的提交，
-# 寫進 Flutter 工具的版本紀錄，下一次一般的呼叫就認為版本變了、整個重建工具，同一台
-# 的其他 worktree 都在等它的鎖。所以只替 flutter 與 dart 拿掉這些變數；hook 裡的 git
-# 指令照舊要用它們（例如 commit -a 的暫存區在 GIT_INDEX_FILE）。
-flutter() { env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX -u GIT_COMMON_DIR flutter "$@"; }
-dart() { env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX -u GIT_COMMON_DIR dart "$@"; }
-staged=$(git -c core.quotePath=false diff --cached --name-only --diff-filter=ACMR -- '*.dart' ':!:*.g.dart')
-[ -z "$staged" ] && exit 0
-
-bad=""
-errors=""
-same=""
-newline='
-'
-
-# dart format 的輸出裡，排版不符的檔名以外、不是摘要也不是 analysis_options 解析警告的
-# 那些行，就是解析錯誤。
-error_lines() {
-  printf '%s\n' "$1" | grep -v -e '^Changed ' -e '^Formatted ' \
-    -e '^Warning: Package resolution error' -e '^Failed to resolve package URI'
+check_format() {
+  env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX -u GIT_COMMON_DIR \
+    dart format --output=none --set-exit-if-changed "$@"
 }
 
-while IFS= read -r f; do
-  if git diff --quiet -- "$f"; then
-    same="$same$f$newline"
-  elif ! result=$(git show ":$f" | dart format --output=none --set-exit-if-changed --stdin-name "$f" 2>&1); then
-    if printf '%s\n' "$result" | grep -q '^Changed '; then
-      bad="$bad$f$newline"
-    else
-      failures=$(error_lines "$result")
-      errors="$errors${failures:-$result}$newline"
-    fi
+failed=0
+report() {
+  echo 'pre-commit: dart format 檢查失敗，未建立提交。' >&2
+  printf '%s\n' "$1" | sed '/^Formatted /d' >&2
+  if [[ $# -gt 1 && $1 == *'Changed '* ]]; then
+    shift
+    printf '檢查排版後重新暫存，排版指令為 dart format' >&2
+    printf ' %q' "$@" >&2
+    echo >&2
   fi
-done <<EOF
-$staged
-EOF
+  failed=1
+}
 
-# 分批呼叫，避開 Windows 的命令列長度上限。
-if [ -n "$same" ] &&
-  ! result=$(printf '%s' "$same" | tr '\n' '\0' |
-    xargs -0 -n 50 dart format --output=none --set-exit-if-changed 2>&1); then
-  changed=$(printf '%s\n' "$result" | sed -n 's/^Changed //p')
-  [ -n "$changed" ] && bad="$bad$changed$newline"
-  failures=$(error_lines "$result")
-  # 失敗了卻認不出原因時，整段照原樣顯示，照樣擋下。
-  [ -z "$changed$failures" ] && failures=$result
-  [ -n "$failures" ] && errors="$errors$failures$newline"
-fi
+batch=()
+flush_batch() {
+  if (( ${#batch[@]} )); then
+    if ! result=$(check_format "${batch[@]}" 2>&1); then
+      report "$result" "${batch[@]}"
+    fi
+    batch=()
+  fi
+}
 
-if [ -n "$errors" ]; then
-  {
-    echo "pre-commit: dart format 解析不了下面的內容，這次 commit 沒有建立："
-    printf '%s' "$errors" | sed 's/^/  /'
-  } >&2
-fi
-
-if [ -n "$bad" ]; then
-  {
-    echo "pre-commit: 下面的檔案沒有照 dart format 排版，這次 commit 沒有建立："
-    printf '%s' "$bad" | sed 's/^/  /'
-    echo "排好後重新 git add 再 commit："
-    printf '  dart format'
-    printf '%s' "$bad" | while IFS= read -r f; do printf ' %s' "$f"; done
-    echo
-  } >&2
-fi
-
-[ -z "$errors$bad" ] || exit 1
+while IFS= read -r -d '' file; do
+  # 直接比對內容，避免 assume-unchanged 或工作檔刪除時讀錯版本。
+  if [[ -f "./$file" && ! -L "./$file" ]] && cmp -s "$tmp/index/$file" "./$file"; then
+    batch+=("./$file")
+    if (( ${#batch[@]} == 50 )); then flush_batch; fi
+  elif ! result=$(check_format --stdin-name "./$file" <"$tmp/index/$file" 2>&1); then
+    report "$result"
+    printf '請先檢查 git diff --cached -- %q，再選擇要暫存的內容。\n' "./$file" >&2
+  fi
+done <"$tmp/list"
+flush_batch
+exit "$failed"
