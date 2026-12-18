@@ -1,11 +1,12 @@
 import 'dart:typed_data';
 
-import 'package:flutter/rendering.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
+
+import '../../../support/rgba_pixels.dart';
 
 void main() {
   Future<Uint8List> pixelsOf(
@@ -31,16 +32,9 @@ void main() {
         ),
       ),
     );
-    final render =
-        boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    return (await tester.runAsync(() async {
-      final image = await render.toImage();
-      try {
-        return Uint8List.sublistView((await image.toByteData())!);
-      } finally {
-        image.dispose();
-      }
-    }))!;
+    final result = await readPixels(tester, boundary);
+    expect(result, hasLength(60 * 84 * 4));
+    return result;
   }
 
   testWidgets('漫畫、有聲書畫出和小說不同的夜空，同一類每次一樣', (tester) async {
