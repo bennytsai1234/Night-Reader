@@ -35,6 +35,21 @@ class CollectTest(unittest.TestCase):
     def setUp(self):
         self.config = {'designs': [{'key': 'candidate'}]}
 
+    def test_partial_dark_variants(self):
+        self.config['variants'] = [{'key': 'a'}, {'key': 'b'}]
+        with tempfile.TemporaryDirectory() as root:
+            for name in ('a-light', 'b-light', 'b-dark'):
+                write_recording(root, 'candidate-' + name, ['動畫'], [1])
+            with self.assertRaisesRegex(SystemExit, 'candidate-a-dark'):
+                build.scan(self.config, root)
+
+    def test_incompatible_frame_intervals(self):
+        with tempfile.TemporaryDirectory() as root:
+            write_recording(root, 'candidate-light', ['動畫'], [1])
+            write_recording(root, 'candidate-dark', ['動畫'], [1], frameMs=8)
+            with self.assertRaisesRegex(SystemExit, 'candidate-dark'):
+                build.scan(self.config, root)
+
     def test_淺色與深色各自保留自己的量測(self):
         with tempfile.TemporaryDirectory() as root:
             write_recording(root, 'candidate-light', ['長出'] * 3, [0.4, 4.5, 0.2],
