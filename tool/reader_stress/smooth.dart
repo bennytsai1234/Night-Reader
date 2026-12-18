@@ -119,6 +119,19 @@ void main() {
               .localToGlobal(Offset.zero, ancestor: root)
               .dy;
           final paper = await _paper(tester);
+          // 對齊層含淡入中的紙。只取它下面的正文捲動層，另量整頁繪製位移。
+          String? text;
+          if (phase == 'change' && paper.$1 < 1 && root != null) {
+            final page = tester.renderObject<RenderBox>(
+              find.descendant(
+                of: find.byType(ReaderScrollView),
+                matching: find.byType(Viewport),
+              ),
+            );
+            text = sha256
+                .convert(await readerPixels(tester, page, scale))
+                .toString();
+          }
           rows.add({
             'frame': i,
             'phase': phase,
@@ -129,6 +142,7 @@ void main() {
             'blocks': visibleBlocks(tester, scale),
             'paper': paper.$1,
             'veil': paper.$2,
+            'text': ?text,
           });
           if (phase != 'change') {
             File('${directory.path}/$i.png')

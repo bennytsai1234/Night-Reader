@@ -78,18 +78,28 @@ def transition(rows):
     issues = []
     peak = max(r['paper'] for r in rows)
     checked(rows[0]['paper'] == rows[-1]['paper'] == 0 and peak == 1, '換場未完整蓋紙或掀紙')
+    for row in rows:
+        if row['paper'] < 1 and row['position'] is not None:
+            checked(row.get('text'), f"第 {row['frame']} 幀缺少換場正文取樣")
     for a, b, c in zip(rows, rows[1:], rows[2:]):
         if a['paper'] == b['paper'] == c['paper'] == 1 and a.get('veil') == c.get('veil') != b.get('veil'):
             issues.append(dict(frame=b['frame'], kind='骨架單幀閃爍'))
+        if max(a['paper'], b['paper'], c['paper']) < 1 and a.get('text') == c.get('text') != b.get('text'):
+            issues.append(dict(frame=b['frame'], kind='換場正文單幀閃爍'))
     revealing = False
     for a, b in zip(rows, rows[1:]):
         change = b['paper'] - a['paper']
         revealing |= a['paper'] == 1
         if abs(change) > .12 or (change if revealing else -change) > .005:
             issues.append(dict(frame=b['frame'], kind='紙面透明度跳變', delta=change))
-        if max(a['paper'], b['paper']) < 1 and (
-                a['position'] is None or b['position'] is None or abs(b['position'] - a['position']) > .001):
+        if max(a['paper'], b['paper']) == 1:
+            continue
+        if (a['position'] is None or b['position'] is None or
+                abs(b['position'] - a['position']) > .001 or
+                snap(b.get('painted', b['position'])) != snap(a.get('painted', a['position']))):
             issues.append(dict(frame=b['frame'], kind='換場位置跳變'))
+        if a.get('text') != b.get('text'):
+            issues.append(dict(frame=b['frame'], kind='換場正文變動'))
     return issues
 
 
@@ -144,7 +154,10 @@ def inspect(directory):
 def main(folder):
     reports = []
     for directory in sorted(folder.iterdir()):
-        report = inspect(directory)
+        try:
+            report = inspect(directory)
+        except (ValueError, KeyError, TypeError, OSError, IndexError) as error:
+            raise ValueError(f'seed={directory.name} {error}') from error
         reports.append(report)
         print(f"SMOOTH seed={report['seed']} {report['frames']} 幀，異常 {report['counts']}，"
               f"工作量尖峰 {len(report['work_spikes'])} 筆", file=sys.stderr)

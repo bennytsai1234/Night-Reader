@@ -7,7 +7,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
-import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 
 import '../../test/support/reader_interaction.dart';
 
@@ -32,10 +31,12 @@ void checkFinger(WidgetTester tester, Offset finger) {
 
 Future<Uint8List> readerPixels(
   WidgetTester tester,
-  RenderReaderPixelAlignment root,
+  RenderBox root,
   double scale,
 ) async {
-  if (tester.view.devicePixelRatio != scale || root.size != screen(tester)) {
+  if (!root.isRepaintBoundary ||
+      tester.view.devicePixelRatio != scale ||
+      root.size != screen(tester)) {
     throw StateError('正文範圍或倍率與取樣不符');
   }
   final image = (root.debugLayer! as OffsetLayer).toImageSync(

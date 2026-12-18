@@ -12,6 +12,22 @@ import '../../test/support/frame_budget.dart';
 import '../../test/support/navigation_budget.dart';
 import '../../test/support/screenshot.dart';
 
+// 回收耗時只供診斷。可重現的判準是手勢確實走過、延後回收只在停穩後解除。
+bool validLatencyWindow({
+  required double requested,
+  required double moved,
+  required int? settled,
+  required Map<int, bool> transitions,
+}) =>
+    requested > 0 &&
+    moved > requested * .8 &&
+    settled != null &&
+    transitions.length == 2 &&
+    transitions.values.first &&
+    !transitions.values.last &&
+    transitions.keys.first <= settled &&
+    transitions.keys.last > settled;
+
 /// 連續拖動，直到慣性滑行結束後再取樣，觀察回收落在哪個階段。
 void main() {
   setUpAll(loadScreenshotFonts);
@@ -38,6 +54,7 @@ void main() {
     final samples = <int, int>{};
     final transitions = <int, bool>{};
     const continuous = String.fromEnvironment('READER_STRESS') == 'continuous';
+    const distancePerFrame = continuous ? 1.0 : 10.0;
     const dragFrames = continuous ? 7201 : 375;
     const step = continuous
         ? Duration(microseconds: 8333)
@@ -65,7 +82,7 @@ void main() {
           );
         } else if (index <= dragFrames) {
           await gesture!.moveBy(
-            const Offset(0, continuous ? -1 : -10),
+            const Offset(0, -distancePerFrame),
             timeStamp: time,
           );
         } else if (index == dragFrames + 1) {
@@ -85,13 +102,17 @@ void main() {
         }
       },
     );
-    expect(
-      position.pixels - start,
-      greaterThan(position.viewportDimension * 3),
-    );
-    expect(settled, isNotNull);
     expect(active(), isFalse);
-    expect(transitions.values, contains(true));
+    expect(
+      validLatencyWindow(
+        requested: dragFrames * distancePerFrame,
+        moved: position.pixels - start,
+        settled: settled,
+        transitions: transitions,
+      ),
+      isTrue,
+      reason: '位移 ${position.pixels - start} 停穩 $settled 延後回收 $transitions',
+    );
     final idle = settled!;
     debugPrintSynchronously(
       'GC transitions=$transitions settled=$idle distance=${position.pixels - start} rssBytes=$samples',
@@ -114,7 +135,5 @@ void main() {
       );
     }
     await tearDownApp(tester);
-    expect(transitions.values, [true, false]);
-    expect(transitions.keys.last, greaterThan(idle));
   }, timeout: const Timeout(Duration(minutes: 5)));
 }

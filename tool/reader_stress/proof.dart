@@ -6,8 +6,26 @@ import 'package:night_reader/features/reader/session/reader_location.dart';
 
 import 'fuzz.dart' show shortest;
 import 'invariants.dart';
+import 'latency.dart' show validLatencyWindow;
 
 void main() {
+  test('延後回收診斷必須確實拖動、停穩且只開關一次', () {
+    bool probe(Map<int, bool> changes, {int? idle = 80, double moved = 99}) =>
+        validLatencyWindow(
+          requested: 100,
+          moved: moved,
+          settled: idle,
+          transitions: changes,
+        );
+    const normal = {1: true, 85: false};
+    expect(probe(normal), isTrue);
+    expect(probe(normal, moved: 0), isFalse);
+    expect(probe(normal, idle: null), isFalse);
+    expect(probe({1: true, 72: false}), isFalse);
+    expect(probe({81: true, 85: false}), isFalse);
+    expect(probe({1: true, 2: false, 3: true, 85: false}), isFalse);
+    expect(probe({}), isFalse);
+  });
   testWidgets('固定成本不讓引擎計時改變排版預算', (tester) async {
     var calls = 0;
     void measure(List<ui.FrameTiming> timings) {

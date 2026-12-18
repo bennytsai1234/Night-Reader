@@ -61,7 +61,7 @@ def test_one_frame_flash_in_moving_content(defect):
 
 
 def test_jump_under_full_cover_is_allowed_visible_jump_is_not():
-    rows = [dict(frame=i, paper=min(i, 20-i)/10, position=0 if i < 10 else 123)
+    rows = [dict(frame=i, paper=min(i, 20-i)/10, position=0 if i < 10 else 123, text='steady')
             for i in range(21)]
     assert not transition(rows)
     rows[4]['paper'] = 1
@@ -80,6 +80,29 @@ def test_work_spikes_are_only_diagnostics():
 
 
 def test_skeleton_flash_even_under_opaque_cover():
-    rows = [dict(frame=i, paper=min(i, 10, 22-i)/10, position=0, veil='steady') for i in range(23)]
+    rows = [dict(frame=i, paper=min(i, 10, 22-i)/10, position=0, veil='steady', text='steady')
+            for i in range(23)]
     rows[11]['veil'] = 'blank'
     assert transition(rows) == [dict(frame=11, kind='骨架單幀閃爍')]
+
+
+def test_visible_text_flashes_under_fading_cover():
+    rows = [dict(frame=i, paper=min(i, 20-i)/10, position=0,
+                 text='old' if i < 10 else 'new') for i in range(21)]
+    assert not transition(rows)
+    rows[3]['text'] = 'blank'
+    rows[19]['text'] = 'tinted'
+    assert [e['frame'] for e in transition(rows) if e['kind'] == '換場正文單幀閃爍'] == [3, 19]
+
+
+def test_unsampled_transition_cannot_pass():
+    rows = [dict(frame=i, paper=min(i, 20-i)/10, position=0) for i in range(21)]
+    with pytest.raises(ValueError, match='正文取樣'):
+        transition(rows)
+
+
+def test_transition_catches_rendered_shift_at_rest():
+    rows = [dict(frame=i, paper=min(i, 20-i)/10, position=0, painted=0, text='steady')
+            for i in range(21)]
+    rows[-1]['painted'] = 1
+    assert transition(rows) == [dict(frame=20, kind='換場位置跳變')]
