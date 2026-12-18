@@ -8,82 +8,17 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show VelocityTracker;
-import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show OffsetLayer;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/features/reader/session/reader_location.dart';
-import 'package:night_reader/features/reader/session/reader_runtime.dart';
-import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 
 import '../../test/support/reader_interaction.dart';
 import '../../test/support/screenshot.dart' show loadScreenshotFonts;
 import 'quality.dart' as quality;
-
-// quality.dart 的取樣與測試書尚未公開，整併時改由該檔匯入。
-Future<Uint8List> _pixels(
-  WidgetTester tester,
-  RenderReaderPixelAlignment root,
-  double scale,
-) async {
-  final image = (root.debugLayer! as OffsetLayer).toImageSync(
-    Offset.zero & readerTestSize,
-    pixelRatio: scale,
-  );
-  try {
-    final data = await tester.runAsync(
-      () => image.toByteData(format: ui.ImageByteFormat.png),
-    );
-    return data!.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
-  } finally {
-    image.dispose();
-  }
-}
-
-/// 畫面內每段的 [章, 段, 上緣, 下緣]，單位是實際像素。
-List<List<num>> _blocks(WidgetTester tester, double scale) {
-  final blocks = <List<num>>[];
-  for (final e in find.byType(CachedBlockWidget).evaluate()) {
-    final w = e.widget as CachedBlockWidget;
-    final box = e.renderObject! as RenderBox;
-    final y = box.localToGlobal(Offset.zero).dy * scale;
-    final end = y + box.size.height * scale;
-    if (y >= tester.view.physicalSize.height || end <= 0) continue;
-    blocks.add([w.blockKey.chapterIndex, w.blockKey.blockIndex, y, end]);
-  }
-  return blocks;
-}
-
-// 長段落書：每段 12 句約 400 字、排成約 20 行，會分好幾批交給繪製，
-// 用得到同一次量字分批交出的路徑。短段落書沿用互動測試的每段兩行。
-const _longParagraphs = bool.fromEnvironment('LONG_PARAGRAPHS');
-
-String _longChapter(int chapter) => [
-  for (var p = 0; p < 12; p++)
-    [
-      for (var k = 0; k < 12; k++)
-        '第 $chapter 章第 $p 段第 $k 句，夜深人靜時翻開書頁，字句在燈下慢慢展開。',
-    ].join(),
-].join('\n');
-
-// 從第 3 章開頭起捲。急捲落後時，回程仍有前幾章可捲，不會提早撞到書首。
-ReaderRuntime _book({
-  ReaderLocation at = const ReaderLocation(chapterIndex: 3, charOffset: 0),
-}) => makeReaderRuntime(
-  chapterCount: 16,
-  paragraphs: 80,
-  initialLocation: at,
-  contentLoader: _longParagraphs
-      ? (_, chapter) => Future<String?>.value(_longChapter(chapter.index))
-      : null,
-);
-
-Duration _time(int tick) =>
-    Duration(microseconds: (tick * 1000000 / 120).round());
+import 'sampling.dart';
 
 void main() {
   const cost = int.fromEnvironment('READER_FIXED_LAYOUT_COST');
-  if (!_longParagraphs ||
+  if (!longParagraphs ||
       const bool.fromEnvironment('DARK') ||
       (cost != 2 && cost != 20)) {
     throw ArgumentError('慣性重播限長段落、淺色、固定成本 2 或 20');
@@ -105,7 +40,7 @@ void main() {
     savedReaderProgress = null;
     const scale = 2.625;
     final reader = ReaderInteractionHarness(scale: scale);
-    await reader.pumpReader(tester, customRuntime: _book());
+    await reader.pumpReader(tester, customRuntime: stressBook(start: 3));
     await reader.settle(tester);
     final position = reader.scrollPosition(tester);
     final root = tester.renderObject<RenderReaderPixelAlignment>(
@@ -138,10 +73,10 @@ void main() {
     final gesture = await tester.startGesture(finger);
     var index = 0;
     Future<void> capture(String phase, double target) async {
-      if (index > 0) await tester.pump(_time(index) - _time(index - 1));
-      final blocks = _blocks(tester, scale);
+      if (index > 0) await tester.pump(tickTime(index) - tickTime(index - 1));
+      final blocks = visibleBlocks(tester, scale);
       File('${directory.path}/$index.png')
-          .writeAsBytesSync(await _pixels(tester, root, scale));
+          .writeAsBytesSync(await readerPixels(tester, root, scale));
       final shift = root.child!.localToGlobal(Offset.zero, ancestor: root).dy;
       final at = reader.runtime.state.visibleLocation;
       final record = {
@@ -176,8 +111,8 @@ void main() {
         distance += dy;
         if (dy != 0) {
           finger -= Offset(0, dy);
-          tracker.addPosition(_time(index), finger);
-          await gesture.moveTo(finger, timeStamp: _time(index));
+          tracker.addPosition(tickTime(index), finger);
+          await gesture.moveTo(finger, timeStamp: tickTime(index));
         }
         await capture(segment.key, origin + distance);
       }
@@ -191,14 +126,14 @@ void main() {
     );
     final release = position.copyWith();
     final standard = physics.createBallisticSimulation(release, speed)!;
-    final up = _time(index);
+    final up = tickTime(index);
     await gesture.up(timeStamp: up);
     // 第一次 ticker 回呼是 t=0，交棒這拍不得多跑或倒退。
     await capture('release', standard.x(0));
     debugPrintSynchronously('放手速度 $speed，放手時可捲 ${release.extentAfter}');
     // 即使正文提早停住，也要拍到標準軌跡結束。
     while (true) {
-      final elapsed = _time(index) - up;
+      final elapsed = tickTime(index) - up;
       final seconds = elapsed.inMicroseconds / Duration.microsecondsPerSecond;
       final target = standard.x(seconds);
       await capture('fling', target);

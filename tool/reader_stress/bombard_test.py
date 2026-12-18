@@ -1,0 +1,83 @@
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from bombard import change_events, common_shift, displacement, image_delta, row_shifts
+
+
+class BombardTest(unittest.TestCase):
+    def test_absolute_shift_uses_common_blocks_and_exposes_local_drift(self):
+        before = [[3, 1, 10, 20], [3, 2, 20, 30]]
+        after = [[3, 2, 38, 48], [3, 1, 27, 37], [4, 1, 48, 58]]
+        self.assertEqual(common_shift(before, after), (17, 18))
+        with self.assertRaises(ValueError):
+            common_shift(before, after[2:])
+
+    def setUp(self):
+        self.prev = dict(position=100, target=100, painted=100, finger=150, extent=[0, 100])
+        self.row = dict(self.prev, phase='drag', step=20, finger=130,
+                        blocks=[[1, 3, 0, 40]], scrolling=True)
+
+    def observe(self, **changes):
+        row = dict(self.row, **changes)
+        return displacement(self.prev, row, row, 3)
+
+    def test_true_edge_wait_and_temporary_extent_are_different(self):
+        self.assertEqual(self.observe(), ['停住'])
+        self.assertEqual(self.observe(waiting=True), ['待正文'])
+        self.assertEqual(self.observe(blocks=[[2, 3, 0, 40]]), ['書界'])
+        self.assertEqual(displacement(self.prev, self.row, dict(self.row, extent=[0, 170]), 3), ['停住'])
+
+    def test_independent_step_and_physics(self):
+        self.assertEqual(self.observe(position=110, painted=110), ['少走'])
+        self.assertEqual(self.observe(position=130, painted=130), ['跳段'])
+        self.assertEqual(self.observe(position=120, painted=121), [])
+        self.assertEqual(self.observe(position=120, painted=122), ['跳段'])
+        self.assertEqual(self.observe(phase='fling', scrolling=False), ['慣性截斷'])
+        self.assertEqual(self.observe(phase='hold', step=0, position=100.25), ['位置修正'])
+        with self.assertRaises(ValueError):
+            self.observe(finger=200)
+
+    def test_page_turn(self):
+        self.assertEqual(self.observe(phase='page', position=97), ['反向'])
+        self.assertEqual(self.observe(phase='land', commands=[True]*3), [])
+        self.assertEqual(self.observe(phase='land', commands=[False]), ['翻頁落點'])
+
+    def test_jump_holds_old_page_and_finishes_at_requested_chapter(self):
+        first = dict(phase='before', tick=0, scrolling=True, cover='none', position=123)
+        fade = dict(first, tick=1, cover='fade', scrolling=False)
+        last = dict(fade, tick=3, phase='still', cover='none', location=[11, 0, 120])
+        rows = [first, fade, dict(fade, tick=2, cover='covered'), last]
+        self.assertEqual(change_events('jump', rows, 2.625), [])
+        fade['position'] = 125
+        last['location'][0] = 10
+        self.assertEqual(change_events('jump', rows, 2.625), [[1, '蓋紙時移動'], [3, '跳錯章']])
+
+    def test_style_uses_release_trajectory_until_the_stop(self):
+        first = dict(phase='before', tick=0, scrolling=True, done=False, generation=0,
+                     target=123, position=123)
+        last = dict(first, tick=3, phase='still', scrolling=False, target=150)
+        self.assertEqual(change_events('style', [first, last], 2.625),
+                         [[3, '切色偏離慣性'], [3, '慣性截斷']])
+        self.assertEqual(change_events('style', [first, dict(last, position=150, done=True)], 2.625), [])
+
+    def test_alpha_change_is_distinct_from_a_missing_stroke(self):
+        with TemporaryDirectory() as temp:
+            d = Path(temp)
+            for i, alpha in enumerate([120, 120, 130, 0]):
+                Image.new('RGBA', (2, 2), (5, 6, 7, alpha)).save(d / f'{i}.png')
+            self.assertIsNone(image_delta(d, 0, 1))
+            self.assertEqual(image_delta(d, 0, 2), dict(alpha=10, same_ink=True))
+            self.assertFalse(image_delta(d, 0, 3)['same_ink'])
+
+    def test_partial_pixel_shift_ignores_repeated_rows(self):
+        before = Image.new('RGB', (1, 6), 'white')
+        after = before.copy()
+        for i, delta in [(0, 0), (1, 1), (3, 1)]:
+            before.putpixel((0, i), (i, 0, 0))
+            after.putpixel((0, i + delta), (i, 0, 0))
+        self.assertEqual(row_shifts(before, after), {0: 1, 1: 2})

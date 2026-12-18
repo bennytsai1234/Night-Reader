@@ -12,10 +12,10 @@ import math
 from pathlib import Path
 import sys
 
-from PIL import Image, ImageChops
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I
-from quality import (checked, compare, frame_image, inspect_blocks, judge, movement,
+from quality import (checked, compare, frame_image, judge, missing_blocks, movement,
                      replay, snap, visible_keys)
 
 PHASES = ['down', 'jitter', 'hold', 'medium', 'slow', 'micro', 'drag', 'release', 'fling']
@@ -33,22 +33,6 @@ def book_edge(row, ideal, chapters):
                 c == chapters - 1 for c, _, _, _ in ideal['blocks'])))
 
 
-def blank_blocks(row, best, got, want, background):
-    ink = ImageChops.difference(got, background)
-    blank = {tuple(e['block']) for e in inspect_blocks(row['blocks'], ink)
-             if e['kind'] == '整段空白'}
-    # inspect_blocks 只查整段；剛滑入的段落依理想畫面判斷露出的部分是否已有字。
-    for c, b, top, bottom in best['blocks']:
-        if top >= 0 and bottom <= got.height:
-            continue
-        y0, y1 = max(0, math.ceil(top)), min(got.height, math.floor(bottom))
-        area = (0, y0, got.width, y1)
-        if (y1 > y0 and not ink.crop(area).getbbox() and
-                ImageChops.difference(want.crop(area), background.crop(area)).getbbox()):
-            blank.add((c, b))
-    return blank
-
-
 def inspect(folder, ideal):
     checked(folder.resolve() != ideal.resolve(), '需分別擷取重播與理想畫面')
     meta, records = replay(folder)
@@ -61,7 +45,7 @@ def inspect(folder, ideal):
             meta['conditions']['cost'] in (2, 20), '限長段落淺色、固定成本 2 或 20')
     background = Image.new('RGB', (meta['width'], meta['height']), 'white')
     checked(math.isfinite(meta['speed']) and meta['speed'] > 0, '缺少向前放手速度')
-    # compare 比原圖含透明度。只有像素真的不同時才另量整頁偏移及段落墨跡。
+    # compare 比原圖含透明度。像素或段落清單有差異時再查段落墨跡。
     differences = {e['frame']: e['bounds'] for e in compare(folder, ideal)['errors']}
     rows = list(map(json.loads, records))
     phases = [row['phase'] for row in rows]
@@ -83,15 +67,16 @@ def inspect(folder, ideal):
                 type(row['scrolling']) is bool, f'第 {index} 幀記錄無效')
         shift = 0
         pixel_difference = index in differences
-        missing = (visible_keys(best['blocks'], meta['height']) -
-                   visible_keys(row['blocks'], meta['height']))
-        if index in differences:
+        raw_missing = (visible_keys(best['blocks'], meta['height']) -
+                       visible_keys(row['blocks'], meta['height']))
+        missing = set()
+        if pixel_difference or raw_missing:
             got = frame_image(folder, index, background)
             want = frame_image(ideal, index, background)
             # 捲動座標正常，畫面仍可能停住或跳動。以共同文字列量出偏移。
             defect = movement(want, got, 0)
             shift = (defect['observed'] or 0) if defect else 0
-            missing.update(blank_blocks(row, best, got, want, background))
+            missing = missing_blocks(row, best, got, want, background, raw_missing)
             if shift:
                 pixel_difference = movement(want, got, shift) is not None
         painted = snap(best['painted']) + shift
@@ -149,6 +134,8 @@ def inspect(folder, ideal):
                             step=step, moved=moved, pixels=pixels, expected_px=expected_px,
                             extent=row['extent'], edge=edge, early=early, missing=sorted(missing),
                             bounds=differences.get(index), issues=issues))
+        if raw_missing:
+            samples[-1]['raw_missing'] = sorted(raw_missing)
     checked(samples[-1]['target'] > meta['releaseMax'], '標準軌跡未超過起點預排範圍')
     conditions = dict(meta['conditions'], speed=meta['speed'], width=meta['width'],
                       height=meta['height'], scale=meta['scale'], chapters=meta['chapters'],

@@ -226,6 +226,24 @@ def visible_keys(blocks, height):
     return {(c, b) for c, b, top, bottom in blocks if bottom > 0 and top < height}
 
 
+def missing_blocks(row, best, got, want, background, raw_missing):
+    """整段沿用清單與空白檢查，部分入鏡的段落只在理想圖有字而當幀空白時算缺段。"""
+    ink = ImageChops.difference(got, background)
+    missing = {tuple(e['block']) for e in inspect_blocks(row['blocks'], ink)
+               if e['kind'] == '整段空白'}
+    for c, b, top, bottom in best['blocks']:
+        if top >= 0 and bottom <= got.height:
+            if (c, b) in raw_missing:
+                missing.add((c, b))
+            continue
+        y0, y1 = max(0, math.ceil(top)), min(got.height, math.floor(bottom))
+        area = (0, y0, got.width, y1)
+        if (y1 > y0 and not ink.crop(area).getbbox() and
+                ImageChops.difference(want.crop(area), background.crop(area)).getbbox()):
+            missing.add((c, b))
+    return missing
+
+
 def against_ideal(folder, ideal):
     """每一步和同一捲動位置停穩、排好的理想畫面比。理想輪照這一輪實際停到的位置
     逐步拖過去再停穩拍，所以某步停住後，之後的步仍各自和同位置的理想畫面比。
@@ -246,6 +264,7 @@ def against_ideal(folder, ideal):
     route = hashlib.sha256(json.dumps([json.loads(r)['target'] for r in records]).encode()).hexdigest()
     by_position = {}
     steps = []
+    raw_missing = []
     edge = []
     last = None
     for index, (raw, raw_ideal) in enumerate(zip(records, perfect, strict=True)):
@@ -277,11 +296,13 @@ def against_ideal(folder, ideal):
         if defect and defect['observed'] not in (None, 0):
             if not issues:
                 issues.append(dict(kind='畫面位移不符', observed=defect['observed']))
-        ink = ImageChops.difference(got, background)
-        missing = sorted(visible_keys(best['blocks'], height) - visible_keys(record['blocks'], height))
-        blank = [e['block'] for e in inspect_blocks(record['blocks'], ink) if e['kind'] == '整段空白']
-        if missing or blank:
-            issues.append(dict(kind='缺段', missing=[list(k) for k in missing], blank=blank))
+        diff = visible_keys(best['blocks'], height) - visible_keys(record['blocks'], height)
+        if diff:
+            raw_missing.append(dict(frame=index, missing=[list(k) for k in sorted(diff)]))
+        missing = missing_blocks(record, best, got, want, background, diff)
+        if missing:
+            issues.append(dict(kind='缺段', missing=[list(k) for k in sorted(missing & diff)],
+                               blank=[list(k) for k in sorted(missing - diff)]))
         if defect and not issues:
             issues.append(dict(kind='像素不同', rect=defect['rect']))
         if issues:
@@ -304,7 +325,7 @@ def against_ideal(folder, ideal):
     return dict(frames=len(records), conditions=conditions,
                 failed=[s['frame'] for s in steps], steps=steps,
                 counts=dict(Counter(i['kind'] for s in steps for i in s['issues'])),
-                fresh=fresh, at_book_start=edge)
+                raw_missing=raw_missing, fresh=fresh, at_book_start=edge)
 
 
 def judge(before, after):

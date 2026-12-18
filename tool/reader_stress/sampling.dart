@@ -1,0 +1,70 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show OffsetLayer;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/features/reader/session/reader_runtime.dart';
+import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
+import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
+
+import '../../test/support/reader_interaction.dart';
+
+Future<Uint8List> readerPixels(
+  WidgetTester tester,
+  RenderReaderPixelAlignment root,
+  double scale,
+) async {
+  final image = (root.debugLayer! as OffsetLayer).toImageSync(
+    Offset.zero & root.size,
+    pixelRatio: scale,
+  );
+  try {
+    final data = await tester.runAsync(
+      () => image.toByteData(format: ui.ImageByteFormat.png),
+    );
+    return data!.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+  } finally {
+    image.dispose();
+  }
+}
+
+/// 畫面內每段的 [章, 段, 上緣, 下緣]，單位是實際像素。
+List<List<num>> visibleBlocks(WidgetTester tester, double scale) {
+  final blocks = <List<num>>[];
+  for (final e in find.byType(CachedBlockWidget).evaluate()) {
+    final w = e.widget as CachedBlockWidget;
+    final box = e.renderObject! as RenderBox;
+    final y = box.localToGlobal(Offset.zero).dy * scale;
+    final end = y + box.size.height * scale;
+    if (y >= tester.view.physicalSize.height || end <= 0) continue;
+    blocks.add([w.blockKey.chapterIndex, w.blockKey.blockIndex, y, end]);
+  }
+  return blocks;
+}
+
+// 長段落書：每段 12 句約 400 字、排成約 20 行，會分好幾批交給繪製，
+// 用得到同一次量字分批交出的路徑。短段落書沿用互動測試的每段兩行。
+const longParagraphs = bool.fromEnvironment('LONG_PARAGRAPHS');
+
+String longChapter(int chapter) => [
+  for (var p = 0; p < 12; p++)
+    [
+      for (var k = 0; k < 12; k++)
+        '第 $chapter 章第 $p 段第 $k 句，夜深人靜時翻開書頁，字句在燈下慢慢展開。',
+    ].join(),
+].join('\n');
+
+ReaderRuntime stressBook({required int start, ReaderLocation? at}) =>
+    makeReaderRuntime(
+      chapterCount: start == 0 ? 12 : 16,
+      paragraphs: 80,
+      initialLocation: at ?? ReaderLocation(chapterIndex: start, charOffset: 0),
+      contentLoader: longParagraphs
+          ? (_, chapter) => Future<String?>.value(longChapter(chapter.index))
+          : null,
+    );
+
+Duration tickTime(int tick) =>
+    Duration(microseconds: (tick * 1000000 / 120).round());
