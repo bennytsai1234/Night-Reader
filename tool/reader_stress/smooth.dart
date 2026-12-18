@@ -79,16 +79,13 @@ Future<(double, String?)> _paper(WidgetTester tester) async {
 
 void main() {
   const numeric = String.fromEnvironment('READER_STRESS') == 'rhythm';
-  const start = int.fromEnvironment('SEED');
-  const runs = int.fromEnvironment('RUNS');
   const cost = int.fromEnvironment('READER_FIXED_LAYOUT_COST');
   final output = Directory(const String.fromEnvironment('STRESS_OUTPUT'));
-  if (!longParagraphs || runs < 1 || cost <= 0 || output.path.isEmpty) {
+  if (!longParagraphs || cost <= 0 || output.path.isEmpty) {
     throw ArgumentError('畫面品質需固定成本、長段落和種子數');
   }
   setUpAll(loadScreenshotFonts);
-  for (int n = 0; n < runs; n++) {
-    final seed = start + n;
+  for (final seed in stressSeeds.values) {
     testWidgets('畫面品質 $seed', (tester) async {
       final directory = Directory('${output.path}/$seed')
         ..createSync(recursive: true);
@@ -295,6 +292,8 @@ void main() {
         File('${directory.path}/frames.json').writeAsStringSync(
           jsonEncode({
             'seed': seed,
+            'start': stressSeeds.start,
+            'runs': stressSeeds.runs,
             'scale': scale,
             'cost': cost,
             'environment': stressEnvironment,

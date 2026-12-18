@@ -18,7 +18,10 @@ import 'sampling.dart';
 
 // 起捲的章。run.sh 的 ideal-* 從第 3 章起（16 章的書），急捲落後時回程仍有
 // 前幾章可捲，不會提早撞到書首；quality-* 照舊從 12 章的書開頭起捲。
-const _start = int.fromEnvironment('QUALITY_START');
+final _start = stressInteger(
+  'QUALITY_START',
+  const String.fromEnvironment('QUALITY_START', defaultValue: '0'),
+);
 
 void main() {
   setUpAll(loadScreenshotFonts);
@@ -27,9 +30,18 @@ void main() {
   const ideal = bool.fromEnvironment('IDEAL');
   // 超出預排範圍的急捲：每幀位移與幀數，預設不加。run.sh 的 ideal-* 用每幀
   // 1500、24 幀：這是合成手勢，連續跨過預排範圍。
-  const fastStep =
-      int.fromEnvironment('QUALITY_STEP', defaultValue: 1500) * 1.0;
-  const fastCount = int.fromEnvironment('QUALITY_FAST');
+  final fastStep = stressInteger(
+    'QUALITY_STEP',
+    const String.fromEnvironment('QUALITY_STEP', defaultValue: '1500'),
+    minimum: 1,
+  ).toDouble();
+  final fastCount = stressInteger(
+    'QUALITY_FAST',
+    const String.fromEnvironment('QUALITY_FAST', defaultValue: '0'),
+    minimum: const String.fromEnvironment('READER_STRESS').startsWith('ideal-')
+        ? 1
+        : 0,
+  );
   final directory = Directory(const String.fromEnvironment('STRESS_OUTPUT'));
   final reader = ReaderInteractionHarness(scale: scale, dark: dark);
   testWidgets('正文跨章長捲、原路反向、停穩逐幀取樣', (tester) async {
@@ -39,12 +51,6 @@ void main() {
     }
     if (const int.fromEnvironment('READER_FIXED_LAYOUT_COST') <= 0) {
       throw ArgumentError('READER_FIXED_LAYOUT_COST 未設定，重播結果會隨電腦快慢改變');
-    }
-    if (fastCount < 0 ||
-        fastStep <= 0 ||
-        (const String.fromEnvironment('READER_STRESS').startsWith('ideal-') &&
-            fastCount == 0)) {
-      throw ArgumentError('急捲必須有正的步距與幀數');
     }
     directory.createSync(recursive: true);
     final file = File('${directory.path}/frames.jsonl')
