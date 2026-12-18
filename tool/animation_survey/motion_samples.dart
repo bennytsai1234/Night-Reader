@@ -7,7 +7,6 @@
 //   MOTION_OUT=/var/tmp/motion-audit tool/flutter_test.sh --no-pub \
 //     tool/animation_survey/motion_samples.dart
 //   python3 -I tool/animation_survey/motion_curves.py --check /var/tmp/motion-audit/curves-dart.json
-//   python3 -I tool/animation_survey/motion_samples.py /var/tmp/motion-audit
 //
 // `--plain-name curves` 只吐曲線表（不開 App）；`--plain-name 'reader 120'` 只跑一種幀率。
 import 'dart:convert';
@@ -52,6 +51,20 @@ final Map<String, Curve> _curves = {
   'telegram': const Cubic(0.23, 1.0, 0.32, 1.0),
   'decelerate': Curves.decelerate,
   'appSpring': AppMotion.springCurve,
+  'easeInCubic.flipped': Curves.easeInCubic.flipped,
+};
+
+final Map<String, Curve> _appCurves = {
+  'easeOutCubic': AppMotion.readerPageTurnCurve,
+  'easeInCubic': AppCurves.easeInCubic,
+  'easeInOut': AppCurves.easeInOut,
+  'easeInOutCubic': AppCurves.easeInOutCubic,
+  'easeOut': AppCurves.easeOut,
+  'fastOutSlowIn': AppCurves.fastOutSlowIn,
+  'legacyDecelerate': AppCurves.legacyDecelerate,
+  'legacyAccelerate': AppCurves.legacyAccelerate,
+  'emphasizedDecelerate': AppCurves.emphasizedDecelerate,
+  'emphasized': AppCurves.easeInOutCubicEmphasized,
   'easeInCubic.flipped': AppMotion.exitReverseCurve,
 };
 
@@ -97,7 +110,9 @@ class _Sampler {
       rows.add({'f': i, ...probe()});
     }
     segments[name] = rows;
-    // 每段錄完就寫，後面的步驟出錯也留得住前面的資料。
+  }
+
+  Future<void> save() async {
     await _writeJson('reader-$hz.json', {
       'hz': hz,
       'dpr': dpr,
@@ -237,7 +252,20 @@ Future<void> _readerRun(WidgetTester tester, int hz) async {
   await pumpApp(tester);
   await rest(tester);
   final s = _Sampler(tester, hz);
-  final perSecond = hz;
+  try {
+    await _recordReader(tester, s);
+  } finally {
+    // 只寫一次，後面的步驟失敗也保留已完成的段落。
+    try {
+      await s.save();
+    } finally {
+      await tearDownApp(tester);
+    }
+  }
+}
+
+Future<void> _recordReader(WidgetTester tester, _Sampler s) async {
+  final perSecond = s.hz;
 
   // 開書：書架推入閱讀器（預設換頁「平移」）。
   await s.record(
@@ -288,7 +316,7 @@ Future<void> _readerRun(WidgetTester tester, int hz) async {
 
   // 拖動後放手甩出：每格往上拖 [step] 邏輯像素，第 [hold] 格放手。
   const hold = 10;
-  final step = 3000 / hz; // 每秒 3000 邏輯像素
+  final step = 3000 / perSecond; // 每秒 3000 邏輯像素
   TestGesture? gesture;
   var stamp = Duration.zero;
   await s.record(
@@ -315,7 +343,7 @@ Future<void> _readerRun(WidgetTester tester, int hz) async {
   // 慢拖後放手（速度低於甩動門檻時直接停）。
   TestGesture? slow;
   var slowStamp = Duration.zero;
-  final slowStep = 240 / hz; // 每秒 240 邏輯像素
+  final slowStep = 240 / perSecond; // 每秒 240 邏輯像素
   await s.record(
     'dragSlow',
     () async {
@@ -376,23 +404,27 @@ Future<void> _readerRun(WidgetTester tester, int hz) async {
   );
   await s.idle(800);
   expect(find.byType(BookshelfPage), findsWidgets);
-  await tearDownApp(tester);
 }
 
 void main() {
-  setUpAll(loadScreenshotFonts);
-
   test('curves', () async {
     const n = 1000;
     await _writeJson('curves-dart.json', {
-      'curves': {
-        for (final MapEntry(:key, :value) in _curves.entries)
-          key: [for (var i = 0; i <= n; i++) value.transform(i / n)],
-      },
+      for (final (group, curves) in [
+        ('curves', _curves),
+        ('appCurves', _appCurves),
+      ])
+        group: {
+          for (final MapEntry(:key, :value) in curves.entries)
+            key: [for (var i = 0; i <= n; i++) value.transform(i / n)],
+        },
     });
   });
 
-  for (final hz in const [120, 60]) {
-    testWidgets('reader $hz', (tester) => _readerRun(tester, hz));
-  }
+  group('reader', () {
+    setUpAll(loadScreenshotFonts);
+    for (final hz in const [120, 60]) {
+      testWidgets('$hz', (tester) => _readerRun(tester, hz));
+    }
+  });
 }
