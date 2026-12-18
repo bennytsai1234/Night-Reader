@@ -2,8 +2,7 @@
 //
 // 每一區一個 `<區>_survey_test.dart`，整區在同一個 testWidgets 裡用
 // [runSurvey] 依序操作，每個操作呼叫一次 [surveyStep]：先做動作，再逐格錄到
-// 畫面停下來。範例是 `tabs_survey_test.dart`。只有畫面在動時主執行緒超過上限
-// （電腦 8ms，ADR 0036）才算問題，畫面靜止時的尖峰不算。
+// 畫面停下來。範例是 `tabs_survey_test.dart`。桌機時間只供比較工作量（ADR 0036）。
 //
 // 巡檢用 `bash tool/animation_survey/run_all.sh [區 ...]`，淺色、深色各查一次，直接傳像素判讀。
 // --metrics 不存圖，只量工作量。--viewer 另做播放頁。單跑一區：
@@ -30,10 +29,9 @@ import 'package:night_reader/shared/widgets/book/chapter_scrollbar.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/app_providers.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
-import 'package:night_reader/main.dart';
+import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
 import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:provider/provider.dart';
@@ -100,7 +98,7 @@ final _requestedSteps = <String>[];
 /// 網站），先把 [steps] 整個跑一次暖身（電腦上第一次跑一段程式含編譯時間，
 /// 手機上沒有），拆掉 App、偏好設定還原後重開，再跑一次正式錄。
 /// [steps] 要能從剛開好 App 的書架開始重跑：改過的設定照常，資料庫裡的書與
-/// 書源不要刪。`SURVEY_DRY=1` 時不暖身。[launch] 換掉開 App 的方式（錄開
+/// 書源不要刪。乾跑加 `SURVEY_WARM=1` 才暖身。[launch] 換掉開 App 的方式（錄開
 /// App 進場用），預設 [pumpApp]。[seed] 在開 App 前多放的資料（例如書架多幾本）。
 Future<void> runSurvey(
   WidgetTester tester, {
@@ -447,25 +445,27 @@ Future<void> surveyLaunchStep(
   WidgetTester tester,
   String area,
   String key,
-  String label,
-) => surveyStep(
-  tester,
-  area: area,
-  key: key,
-  label: label,
-  action: () => tester.pumpWidget(
-    MultiProvider(
-      providers: AppProviders.providers,
-      child: const NightReaderApp(),
-    ),
-  ),
-  paintFirst: false,
-  until: () {
-    final shelf = find.byType(BookshelfPage).evaluate();
-    if (shelf.isEmpty) return false;
-    return LaunchEntrance.maybeOf(shelf.first)?.isFinished ?? false;
-  },
-);
+  String label, {
+  required int expectedBooks,
+}) async {
+  await surveyStep(
+    tester,
+    area: area,
+    key: key,
+    label: label,
+    action: () => startApp(tester),
+    paintFirst: false,
+    until: () {
+      final shelf = find.byType(BookshelfPage).evaluate();
+      if (shelf.isEmpty) return false;
+      return LaunchEntrance.maybeOf(shelf.first)?.isFinished ?? false;
+    },
+  );
+  // 在量測外核對資料量和真正顯示的內容，不要求懶載入的書卡全數建立。
+  final shelf = tester.element(find.byType(BookshelfPage));
+  expect(shelf.read<BookshelfProvider>().books, hasLength(expectedBooks));
+  expect(find.text('夜雨聽書').hitTestable(), findsOneWidget);
+}
 
 /// 把即將點到的列捲離浮動頁首，等位置更新完再按。
 Future<void> showSurveyTarget(WidgetTester tester, Finder target) async {
