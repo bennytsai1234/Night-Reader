@@ -108,7 +108,7 @@ if FRAME_RECORD="$work/memory" bash tool/flutter_test.sh test/units 2>"$work/err
 grep -q '需要硬碟' "$work/error"
 if NR_SURVEY_ROOT="$work/memory" bash tool/animation_survey/run_all.sh tabs 2>"$work/error"; then exit 1; fi
 grep -q '需要硬碟' "$work/error"
-if FRAME_VIEW=1 FRAME_VIEW_DIR="$work/memory" bash tool/frame_budget_compare.sh HEAD test/units 2>"$work/error"; then exit 1; fi
+if FRAME_VIEW=1 FRAME_VIEW_DIR="$work/memory" bash tool/frame_budget_compare.sh HEAD test/frame_budget/tab_switch_frame_budget_test.dart 2>"$work/error"; then exit 1; fi
 grep -q '需要硬碟' "$work/error"
 echo 'ok   錄影路徑透過連結指向記憶體時也會拒絕'
 
