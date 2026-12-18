@@ -96,7 +96,7 @@ def selected_areas(areas, selection):
 
 
 def timed_out():
-    """錄到 300 格上限就停的 (步驟鍵, 淺深)。"""
+    """錄到等待上限就停的 (步驟鍵, 淺深)。"""
     out = set()
     with open(os.path.join(REC, 'survey-manifest.jsonl'), encoding='utf-8') as f:
         for line in f:
@@ -156,7 +156,7 @@ def build_area(area, steps, viewer=True):
                         (viewer and not os.path.isfile(os.path.join(rec, 'frames.rgba')))):
                     incomplete.append(f"{s['key']}-{mode}")
                     continue
-                # 錄到 300 格上限就停的步驟，最後一格切在動畫中間，不看跳變。
+                # 錄到等待上限就停的步驟，最後一格切在動畫中間，不看跳變。
                 try:
                     found = jumps.analyze(rec)
                 except FileNotFoundError:
@@ -224,32 +224,65 @@ def overview():
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         json.dump(rows, f, ensure_ascii=False)
     print('OVERVIEW', out, len(rows), 'steps')
+    return rows
 
 
-def check_coverage(logs, areas, selection):
+def step_counts(path, area, mode):
+    counts = {}
+    completed = []
+    for line in path.read_text(encoding='utf-8').splitlines():
+        if line.startswith('SURVEY_DONE '):
+            completed.append(line.split()[1:])
+        if not re.match(r'SURVEY \S+/', line):
+            continue
+        match = re.fullmatch(r'SURVEY (\S+) 「.*」 (light|dark) 格數=([1-9]\d*)(?: .*)?', line)
+        if (not match or not match[1].startswith(f'{area}/') or match[2] != mode
+                or line.rstrip().endswith(' 停不下來')):
+            raise ValueError(f'{path.name} 取樣不完整：{line}')
+        key = match[1]
+        if key in counts:
+            raise ValueError(f'{area} {mode} 步驟重複：{key}')
+        counts[key] = int(match[3])
+    if completed != [list(counts)]:
+        raise ValueError(f'{area} {mode} 未完成或記錄不符：{completed} / {list(counts)}')
+    return counts
+
+
+def check_coverage(logs, areas, selection, rows=None):
     expected = {key.strip() for key in selection.split(',') if key.strip()}
     seen = set()
+    samples = {}
     for area in areas:
-        keys = []
+        modes = {}
         for mode in ('light', 'dark'):
-            lines = (logs / f'{area}-{mode}.log').read_text(encoding='utf-8').splitlines()
-            prefix = f'SURVEY {area}/'
-            found = [line[len(prefix):].split()[0] for line in lines if line.startswith(prefix)]
-            if len(found) != len(set(found)) or seen.intersection(found):
-                raise ValueError(f'{area} {mode} 步驟重複')
-            keys.append(set(found))
-        if keys[0] != keys[1] or (not keys[0] and not expected):
-            raise ValueError(f'{area} 淺深色取樣不完整：{sorted(keys[0] ^ keys[1])}')
-        seen.update(keys[0])
+            counts = step_counts(logs / f'{area}-{mode}.log', area, mode)
+            modes[mode] = list(counts)
+            samples.update({(key, mode): n for key, n in counts.items()})
+        if not modes['light'] or modes['light'] != modes['dark']:
+            raise ValueError(f'{area} 淺深色取樣不完整：{modes}')
+        keys = {item.split('/', 1)[1] for item in modes['light']}
+        if seen.intersection(keys):
+            raise ValueError(f'{area} 步驟重複')
+        seen.update(keys)
     if not seen or (expected and expected != seen):
         raise ValueError(f'巡檢項目不符：{sorted(expected ^ seen)}')
+    if rows is not None:
+        for row in rows:
+            area = row['page'].rsplit('-', 1)[0]
+            for mode in ('light', 'dark'):
+                key = (f"{area}/{row['key']}", mode)
+                if samples.pop(key, None) != len(row.get(mode, {}).get('costs', [])):
+                    raise ValueError(f'總覽格數不符：{key}')
+        if samples:
+            raise ValueError(f'總覽缺少取樣：{list(samples)}')
 
 
 if __name__ == '__main__':
     if sys.argv[1:2] == ['--areas']:
         print(' '.join(selected_areas(sys.argv[2:], os.environ['SURVEY_ONLY'])), end='')
     elif sys.argv[1:2] == ['--coverage']:
-        check_coverage(Path(ROOT) / 'logs', sys.argv[2:], os.environ.get('SURVEY_ONLY', ''))
+        rows = None if os.environ.get('SURVEY_OUTPUT', 'metrics') == 'metrics' else overview()
+        check_coverage(Path(ROOT) / 'logs', sys.argv[2:], os.environ.get('SURVEY_ONLY', ''), rows)
     elif sys.argv[1:] == ['--overview']:
         overview()
     else:

@@ -36,7 +36,7 @@ def test_same_flash_without_building_viewer(tmp_path, monkeypatch):
         pages.build_area('tabs', [step], viewer=viewer)
         assert len(calls) == int(viewer)
         pages.overview()
-        rows = json.loads((root / 'pages/overview.json').read_text())
+        rows = json.loads((root / 'pages/overview.json').read_text(encoding='utf-8'))
         assert rows[0]['light']['responseMs'] == 1
         assert rows[0]['dark']['responseMs'] == 8.001
         assert rows[0]['light']['jumps'] and rows[0]['dark']['jumps']
@@ -62,12 +62,12 @@ def test_missing_evidence_fails(tmp_path, monkeypatch, problem):
 
 def test_each_requested_step_needs_both_modes(tmp_path):
     for mode in ('light', 'dark'):
-        (tmp_path / f'tabs-{mode}.log').write_text('SURVEY tabs/tabs01 sample\n')
+        (tmp_path / f'tabs-{mode}.log').write_text(f'SURVEY tabs/tabs01 「切換」 {mode} 格數=30\nSURVEY_DONE tabs/tabs01\n', encoding='utf-8')
     pages.check_coverage(tmp_path, ['tabs'], 'tabs01')
     with pytest.raises(ValueError, match='tabs99'):
         pages.check_coverage(tmp_path, ['tabs'], 'tabs01,tabs99')
     (tmp_path / 'tabs-dark.log').write_text('')
-    with pytest.raises(ValueError, match='淺深色'):
+    with pytest.raises(ValueError, match='未完成'):
         pages.check_coverage(tmp_path, ['tabs'], '')
 
 
@@ -92,7 +92,7 @@ def check_batch(tmp_path):
         shutil.copy(tool / name, runner)
     shutil.copy(tool.parent / 'test_resources.sh', runner.parent)
     flutter = tmp_path / 'flutter'
-    flutter.write_text('#!/bin/sh\necho "SURVEY tabs/tabs01 sample"\n')
+    flutter.write_text('#!/bin/sh\necho "SURVEY tabs/tabs01 「切換」 $SURVEY_MODE 格數=30"\necho "SURVEY_DONE tabs/tabs01"\n', encoding='utf-8')
     flutter.chmod(0o755)
     env = dict(PATH=f"{tmp_path}:{os.environ['PATH']}", NR_SURVEY_ROOT=str(tmp_path))
     outputs = []
@@ -104,7 +104,7 @@ def check_batch(tmp_path):
         assert result.stdout.count(" 開始 ") == 2
         if not success:
             assert 'tabs99' in result.stderr
-        outputs.append(Path((tmp_path / '.local/last-survey').read_text().strip()))
+        outputs.append(Path((tmp_path / '.local/last-survey').read_text(encoding='utf-8').strip()))
     assert outputs[0] != outputs[1]
     assert all((out / 'logs/tabs-light.log').exists() for out in outputs)
 
@@ -123,7 +123,7 @@ def stream_metrics(path):
     data = pages.jumps.metrics(pixels)
     raw.unlink()
     meta = path / 'meta.json'
-    meta.write_text(json.dumps(dict(json.loads(meta.read_text()), pixelMetrics=data)))
+    meta.write_text(json.dumps(dict(json.loads(meta.read_text(encoding='utf-8')), pixelMetrics=data)))
     return data
 
 
@@ -136,7 +136,7 @@ def test_stream_and_recording_agree(tmp_path, monkeypatch):
         assert expected and pages.jumps.analyze(path) == expected
     pages.build_area('tabs', [step], viewer=False)
     pages.overview()
-    rows = json.loads((tmp_path / 'pages/overview.json').read_text())
+    rows = json.loads((tmp_path / 'pages/overview.json').read_text(encoding='utf-8'))
     assert rows[0]['light']['jumps'] == rows[0]['dark']['jumps'] != []
 
 
@@ -163,7 +163,7 @@ def test_bad_metric_cannot_hide_a_flash(tmp_path, monkeypatch, key, invalid):
     path = tmp_path / 'tmp/tabs01-light'
     stream_metrics(path)
     meta = path / 'meta.json'
-    data = json.loads(meta.read_text())
+    data = json.loads(meta.read_text(encoding='utf-8'))
     data['pixelMetrics'][key][5] = invalid
     meta.write_text(json.dumps(data))
     with pytest.raises(ValueError, match='像素數值錯誤'):
@@ -182,7 +182,7 @@ def test_filter_preserves_order_and_separates_shared_prefixes():
 
 def test_coverage_rejects_duplicate_steps(tmp_path):
     for mode in ('light', 'dark'):
-        (tmp_path / f'tabs-{mode}.log').write_text('SURVEY tabs/tabs01 sample\n' * 2)
+        (tmp_path / f'tabs-{mode}.log').write_text(f'SURVEY tabs/tabs01 「切換」 {mode} 格數=30\nSURVEY_DONE tabs/tabs01\n' * 2, encoding='utf-8')
     with pytest.raises(ValueError, match='重複'):
         pages.check_coverage(tmp_path, ['tabs'], '')
 
@@ -202,3 +202,39 @@ def test_reject_invalid_stream(invalid):
     from io import BytesIO
     with pytest.raises(ValueError):
         list(pages.jumps.read_pixels(BytesIO(invalid)))
+
+
+@pytest.mark.parametrize('invalid', ['timeout', 'mode', 'empty', 'cut', 'missing', 'order', 'area'])
+def test_bad_metrics_even_with_matching_keys(tmp_path, invalid):
+    for mode in ('light', 'dark'):
+        steps = ['tabs/tabs01', 'tabs/tabs02']
+        rows = [f'SURVEY {key} 「切換」 {mode} 格數=30' for key in steps]
+        if invalid == 'area':
+            rows.append(f'SURVEY shelf/shelf99 「切換」 {mode} 格數=30')
+        if invalid == 'timeout':
+            rows[0] += ' 停不下來'
+        if invalid == 'mode' and mode == 'dark':
+            rows[0] = rows[0].replace('dark', 'light')
+        if invalid == 'empty':
+            rows[0] = rows[0].replace('30', '0')
+        if invalid == 'missing':
+            rows.pop()
+        if invalid == 'order' and mode == 'dark':
+            rows.reverse()
+            steps.reverse()
+        if invalid != 'cut':
+            rows.append('SURVEY_DONE ' + ' '.join(steps))
+        (tmp_path / f'tabs-{mode}.log').write_bytes('\r\n'.join(rows).encode())
+    with pytest.raises(ValueError):
+        pages.check_coverage(tmp_path, ['tabs'], '')
+
+
+def test_overview_matches_recorded_steps_and_lengths(tmp_path):
+    for mode in ('light', 'dark'):
+        (tmp_path / f'tabs-{mode}.log').write_text(
+            f'SURVEY tabs/tabs01 「切換」 {mode} 格數=2\nSURVEY_DONE tabs/tabs01\n', encoding='utf-8')
+    row = dict(page='tabs-1', key='tabs01', light=dict(costs=[1, 2]), dark=dict(costs=[2, 3]))
+    pages.check_coverage(tmp_path, ['tabs'], '', [row])
+    for rows in [[], [row, row], [dict(row, dark=dict(costs=[2]))]]:
+        with pytest.raises(ValueError, match='總覽'):
+            pages.check_coverage(tmp_path, ['tabs'], '', rows)

@@ -91,8 +91,7 @@ for area in "${areas[@]}"; do
     status=$?
     grep -E "^SURVEY|^FRAME_ENV|Some tests failed|EXCEPTION|Expected:|Test failed" "$root/logs/$area-$mode.log"
     echo "AREA $i/$total $area $mode 結束 exit=$status $(date +%H:%M:%S)"
-    log="$root/logs/$area-$mode.log"
-    if (( status )) || grep -q "^SURVEY $area/.*停不下來$" "$log"; then
+    if (( status )); then
       failed+=("$area $mode 取樣失敗、不完整或沒有符合步驟")
     fi
   done
@@ -102,10 +101,7 @@ for area in "${areas[@]}"; do
   SURVEY_OUTPUT=$output "$python" "$here/make_pages.py" "$area" 2>&1 | grep -E "^PAGE|^JUMP|Error|缺少"
   [ "${PIPESTATUS[0]}" -eq 0 ] || failed+=("$area 判讀")
 done
-"$python" "$here/make_pages.py" --coverage "${areas[@]}" || failed+=("步驟不完整")
-if [[ $output != metrics ]]; then
-  "$python" "$here/make_pages.py" --overview || failed+=("總覽資料")
-fi
+SURVEY_OUTPUT=$output "$python" "$here/make_pages.py" --coverage "${areas[@]}" || failed+=("步驟或總覽不完整")
 if [[ $output == viewer ]]; then
   "$python" "$here/overview.py" || failed+=("總覽頁面")
 fi
