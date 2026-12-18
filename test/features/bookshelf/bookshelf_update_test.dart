@@ -373,11 +373,13 @@ void main() {
 
       final launch = shelf.onAppLaunch();
       await Future<void>.delayed(Duration.zero);
+      expect(shelf.launchWorkFinished, isFalse);
       shelf.dispose();
       downloading.complete();
 
       // 不寫已釋放的訊號，也不開始檢查。
       await expectLater(launch, completes);
+      expect(shelf.launchWorkFinished, isTrue);
       expect(await lastCheckTimeOf('https://a.example/1'), 0);
     });
   });
