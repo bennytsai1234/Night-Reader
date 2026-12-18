@@ -27,9 +27,7 @@ Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，發布 Android `
 
 ## 驗證
 
-- 本機只跑受影響的測試，全套測試只在 CI 跑：在整個 `test/` grep 改到的類別與函式，拿掉的輸出文字也 grep 那段字（測試常直接比對它）；測試常放在別的資料夾，例如書源引擎的解析在 `test/core/engine/` 各處都有。
-- 一般 CI 在開 PR、更新 PR 或推上 `beta` 時跑，純文件改動只跑適用的檢查。做到一半推分支不會跑。
-- 推送前的 hook 看 `pre-push:` 開頭那一行，Git 會在它後面再印遠端訊息。
+- 本機只跑受影響的測試，在整個 `test/` 搜尋變更的符號與移除的文案。全套由 CI 執行（ADR 0049）。
 - 給使用者看畫面：小調整用模擬器的開發模式跑分支、改了就熱重載（`docs/agents/emulator.md`「開發模式」）；候選並排、淺深一起看時用 `test/support/screenshot.dart` 畫成 PNG，對照整個 App 時重拍 `test/screens/`。模擬器只看版面；找卡頓例外，照 ADR 0096 用限速的模擬器（`docs/agents/emulator.md`「找卡頓」）。
 - 查按鈕跳動、跑閱讀器離線壓測／原路回捲／逐幀比對、錄 120 Hz 模擬器正文快滑／長捲品質驗收／CPU 取樣／繪製對照組，或測長捲記憶體：先讀 `docs/agents/perf-verification.md`。
 - 改到轉場、骨架換場、開 App 進場、跳章，或宣稱某段工作已離開主執行緒時，用 `tool/frame_budget_compare.sh` 量前後，表寫進 commit message。工作量不由 CI 擋，怎麼跑、怎麼看 `FRAME_WORK` 照 `docs/agents/main-thread.md`「量測工作量」。
@@ -48,8 +46,8 @@ Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，發布 Android `
 ## 環境
 
 - **同一個資料夾常有好幾個 session**：自己的工作開 repo 外的 worktree，開工前 `git branch --show-current` 確認。預覽伺服器的 port 被佔用就換一個，不結束別人的程序。
-- **開分支加 `--no-track`**：這台的 `push.default=upstream`，從 `origin/beta` 開的分支沒加會直接推進 `beta`。
-- **新 worktree 的 sqlite3**：公司網路會改掉 sqlite3 套件下載的 `sqlite3.dll`，雜湊核對不過就建不起來。`.githooks/post-checkout` 會從主資料夾複製核對過的一份；建置仍報雜湊不符時，手動複製主資料夾 `.dart_tool\hooks_runner\shared\sqlite3\build\download-*\` 裡最新的那份到 worktree 的同一個位置。
+- 從 `origin/beta` 開分支時加 `--no-track`，避免把主線設為新分支的推送上游。
+- Windows 新工作區遇到 sqlite3 下載檔雜湊錯誤，見 `docs/agents/environment.md`。
 - 碰到這些情況先讀對應的文件：
   - 判斷掉幀是誰造成的、某件工作佔不佔主執行緒：`docs/agents/main-thread.md`
   - 幾個旗標互相牽動、要改成狀態機：`docs/state-machines.md`「做法」，做完在那裡加一列

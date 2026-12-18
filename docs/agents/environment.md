@@ -1,6 +1,6 @@
 # 環境上的坑
 
-從 repo 查不到、踩過才知道的事，只在碰到對應情況時用得到。每件工作都用得到的（開 worktree、`--no-track`、sqlite3）在 `AGENTS.md`「環境」。
+Windows 新工作區若遇到公司網路改寫 `sqlite3.dll`，先確認已啟用 `.githooks/post-checkout`。它從主工作區的 `.dart_tool/hooks_runner/shared/sqlite3/build/` 複製 SHA-256 前八碼符合 `download-<前八碼>` 的快取。手動補檔時核對套件要求的完整雜湊，沿用相同子目錄。
 
 ## Git 與 worktree
 
