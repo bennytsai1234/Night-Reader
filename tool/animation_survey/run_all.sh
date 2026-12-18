@@ -72,6 +72,10 @@ fi
 mkdir -p "$root/tmp" "$root/logs" "$root/pages" || exit 1
 areas=("$@")
 [ ${#areas[@]} -eq 0 ] && areas=(tabs launch launch2 shelf book reader search explore download sources mine mine2)
+if [[ -n ${SURVEY_ONLY:-} ]]; then
+  selected=$("$python" "$here/make_pages.py" --areas "${areas[@]}") || exit 1
+  read -r -a areas <<< "$selected"
+fi
 total=${#areas[@]}
 i=0
 # 沒錄成或沒做成頁面的；有一項就照樣錄完其他區，最後列出來、以非 0 結束。

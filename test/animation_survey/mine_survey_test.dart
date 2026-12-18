@@ -62,6 +62,11 @@ void main() {
       ),
     );
 
+    // 選回「跟隨系統」後，玻璃與換頁也要照本輪的深淺巡檢。
+    final dark = surveyMode == 'dark';
+    final brightness = dark ? Brightness.dark : Brightness.light;
+    tester.platformDispatcher.platformBrightnessTestValue = brightness;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
     await runSurvey(
       tester,
       steps: () async {
@@ -84,7 +89,6 @@ void main() {
 
         // 風格：在目前深淺那一排（上面淺色、下面深色）六種各選一次，最後選回
         // 預設（淺色紙墨、深色素色）。改目前深淺用的風格才會從點擊處暈開。
-        final dark = surveyMode == 'dark';
         for (final style in [
           '竹青',
           '茶褐',
@@ -126,6 +130,12 @@ void main() {
         for (final mode in const ['深色', '淺色', '跟隨系統']) {
           await step('深淺：選$mode', () => _tapInList(tester, mode));
         }
+
+        expect(
+          Theme.of(tester.element(find.byType(GroupedListView).last))
+              .brightness,
+          brightness,
+        );
 
         // 玻璃效果：實色、通透，最後回到霧面。
         for (final strength in const ['實色', '通透', '霧面']) {
