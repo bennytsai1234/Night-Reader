@@ -1,4 +1,4 @@
-// 由工具啟用，借用動畫錄影的操作與資料，量測結果獨立寫檔。
+// 由工具啟用，借用動畫巡檢的操作與資料，量測結果獨立寫檔。
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -117,7 +117,6 @@ Future<void> _visitCustomTimer(
     label,
     () => tester.tap(target),
     quiet,
-    save: true,
   );
   Finder button(String label) =>
       find.descendant(of: section, matching: find.text(label));
@@ -153,7 +152,6 @@ Future<void> _record(
   bool Function() until, {
   Future<void> Function(int)? onFrame,
   int minFrames = 20,
-  bool save = false,
 }) async {
   final probe = _Probe(tester, key);
   final router = tester.binding.pointerRouter;
@@ -169,7 +167,7 @@ Future<void> _record(
       if (tail > 0 || (frame + 1 >= minFrames && until())) tail++;
     }
     await rest(tester);
-    await probe.finish(area, label, tail < 31, save);
+    await probe.finish(area, label, tail < 31);
   } finally {
     router.removeGlobalRoute(probe.pointer);
     probe.dispose();
@@ -230,7 +228,6 @@ Future<void> _visitSegments(
           '$names → ${target.label}',
           () => tester.tap(finder),
           quiet,
-          save: true,
         );
         if (!bar.mounted ||
             (bar.widget as GlassSegmented).selected != target.value) {
@@ -329,7 +326,7 @@ class _Probe {
       }
     }
     active = true;
-    frames[0] = _capture();
+    if (_shots.contains(key)) frames[0] = _capture();
     final generation = presses;
     void observe(Duration time) {
       if (!active || generation != presses) return;
@@ -374,7 +371,7 @@ class _Probe {
       }
       item.update(frame, p.localToGlobal(p.size.center(Offset.zero)));
     });
-    if (drag) return;
+    if (drag || frames.isEmpty) return;
     final peaks = {
       for (final item in _items)
         if (item.peak != 0) item.peak,
@@ -387,12 +384,7 @@ class _Probe {
 
   Iterable<_Track> get _items => controls.values.followedBy(labels.values);
 
-  Future<void> finish(
-    String area,
-    String label,
-    bool timeout,
-    bool save,
-  ) async {
+  Future<void> finish(String area, String label, bool timeout) async {
     active = false;
     final images = <int>{};
     if (!drag && frames.isNotEmpty) {
@@ -401,28 +393,24 @@ class _Probe {
             .where((t) => t.current != null && t.peak != 0)
             .map((t) => t.peak),
       );
-      if (images.isNotEmpty || save || _shots.contains(key)) {
-        images.addAll([0, frame]);
-        frames.putIfAbsent(frame, _capture);
-        await tester.runAsync(() async {
-          for (final i in images) {
-            final size = tester.view.physicalSize;
-            final image = await frames[i]!.toImage(
-              size.width.ceil(),
-              size.height.ceil(),
-            );
-            try {
-              final data = await image.toByteData(
-                format: ui.ImageByteFormat.png,
-              );
-              await File('$_output/$key-$i.png')
-                  .writeAsBytes(data!.buffer.asUint8List());
-            } finally {
-              image.dispose();
-            }
+      images.addAll([0, frame]);
+      frames.putIfAbsent(frame, _capture);
+      await tester.runAsync(() async {
+        for (final i in images) {
+          final size = tester.view.physicalSize;
+          final image = await frames[i]!.toImage(
+            size.width.ceil(),
+            size.height.ceil(),
+          );
+          try {
+            final data = await image.toByteData(format: ui.ImageByteFormat.png);
+            await File('$_output/$key-$i.png')
+                .writeAsBytes(data!.buffer.asUint8List());
+          } finally {
+            image.dispose();
           }
-        });
-      }
+        }
+      });
     }
     _write({
       'area': area,

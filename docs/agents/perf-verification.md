@@ -6,8 +6,8 @@
 
 ## 按鈕跳動
 
-- 查按鈕跳動用 `python3 tool/button_shift/run.py [區域…]`，預設重播全區，`--shots` 指定保留首尾畫面的步驟，`--report <目錄>` 重做報告。
-- 看 `shifts.tsv` 的位移與截圖，在 `actions.tsv` 核對實際操作和未量到的步驟，`positions.tsv` 查每顆按鈕及文字的中心。
+- 查按鈕跳動用 `python3 tool/button_shift/run.py [區域…]`，預設重播全區、只記數值。需要對照時加 `--shots reader31,reader32` 指定步驟重跑，`--report <目錄>` 重做報告。
+- 看 `shifts.tsv` 的位移，在 `actions.tsv` 核對實際操作和未量到的步驟，`positions.tsv` 查每顆按鈕及文字的中心。
 - 從每步最後一次按下開始量，靠同一個可點項目或同一段文字追蹤，換頁離場與拖動分開列。位移含正常動畫，對照按下前、最遠和停穩的畫面判讀。
 
 ## 閱讀器離線壓測、原路回捲與逐幀比對
