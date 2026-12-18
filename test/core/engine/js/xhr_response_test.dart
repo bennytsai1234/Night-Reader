@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter_js/extensions/xhr.dart';
 import 'package:flutter_js/flutter_js.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -12,7 +13,6 @@ void main() {
   late String baseUrl;
   // 回應的內文是查詢字串的 text。
   setUpAll(() async {
-    fetchPolyfillSource ??= '';
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     baseUrl = 'http://${server.address.address}:${server.port}';
     server.listen((request) {
@@ -24,7 +24,7 @@ void main() {
   tearDownAll(() => server.close(force: true));
 
   Future<String> responseTextOf(String body) async {
-    final runtime = getJavascriptRuntime();
+    final runtime = getJavascriptRuntime(xhr: false)..enableXhr();
     addTearDown(runtime.dispose);
     final url = Uri.parse('$baseUrl/body')
         .replace(queryParameters: {'text': body});
