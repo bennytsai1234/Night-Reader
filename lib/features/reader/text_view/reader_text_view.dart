@@ -365,9 +365,27 @@ class _ReaderTextViewState extends State<ReaderTextView>
     final key = position == null
         ? null
         : _documentIndex.blockAtOffset(position.pixels + anchorLine);
-    final before = key == null ? null : _documentIndex.topOf(key);
+    // 書首、書尾以邊界定位。若跟著段落移動，超出邊界的位移會被截斷，
+    // 切回原倍率時就無法抵消。
+    final atStart =
+        position != null &&
+        position.hasContentDimensions &&
+        position.pixels == position.minScrollExtent &&
+        _pipeline.edgeFinal(forward: false);
+    final atEnd =
+        position != null &&
+        position.hasContentDimensions &&
+        position.pixels == position.maxScrollExtent &&
+        _pipeline.edgeFinal(forward: true);
+    double? reference() {
+      if (atStart) return _minOffset;
+      if (atEnd) return _maxOffset;
+      return key == null ? null : _documentIndex.topOf(key);
+    }
+
+    final before = reference();
     _documentIndex.pixelRatio = ratio;
-    final after = key == null ? null : _documentIndex.topOf(key);
+    final after = reference();
     if (position == null || before == null || after == null) return;
     final delta = after - before;
     if (delta == 0) return;
@@ -748,6 +766,10 @@ class _ReaderTextViewState extends State<ReaderTextView>
     }
   }
 
+  double get _minOffset => math.min(0.0, -_documentIndex.beforeExtent);
+  double get _maxOffset =>
+      math.max(0.0, _documentIndex.afterExtent - _viewportSize.height);
+
   /// 還原到 [anchor] 時捲動最後停住的位置：錨點那一行對到錨線的位置，在
   /// 正文不會再變多的一側（[LayoutPipeline.edgeFinal]）夾進可捲的
   /// 範圍，和 viewport 自己夾的一樣（有中心 sliver：最小
@@ -759,13 +781,10 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (offset == null) return null;
     var result = offset;
     if (_pipeline.edgeFinal(forward: true)) {
-      result = math.min(
-        result,
-        math.max(0.0, _documentIndex.afterExtent - _viewportSize.height),
-      );
+      result = math.min(result, _maxOffset);
     }
     if (_pipeline.edgeFinal(forward: false)) {
-      result = math.max(result, math.min(0.0, -_documentIndex.beforeExtent));
+      result = math.max(result, _minOffset);
     }
     return result;
   }
