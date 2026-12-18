@@ -20,6 +20,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 
 import '../features/comic_reader/comic_test_pages.dart';
 import '../support/app_harness.dart';
+import '../support/frame_drag.dart';
 import '../support/navigation_budget.dart';
 import '../support/screenshot.dart';
 
@@ -42,36 +43,6 @@ final _chapters = [
       index: i,
     ),
 ];
-
-/// 一個手勢：第 0 幀按下，接著每幀移一步，走完放開；放開後的那一幀起
-/// [released] 為 true。
-class _FrameGesture {
-  _FrameGesture(
-    this.tester,
-    this.at, {
-    required this.step,
-    required this.steps,
-  });
-
-  final WidgetTester tester;
-  final Offset at;
-  final Offset step;
-  final int steps;
-  TestGesture? _gesture;
-  bool released = false;
-
-  Future<void> onFrame(int frame) async {
-    final timeStamp = Duration(milliseconds: 16 * frame);
-    if (frame == 0) {
-      _gesture = await tester.startGesture(at);
-    } else if (frame <= steps) {
-      await _gesture!.moveBy(step, timeStamp: timeStamp);
-    } else if (!released) {
-      await _gesture!.up(timeStamp: timeStamp);
-      released = true;
-    }
-  }
-}
 
 bool _scrolling() => find
     .byType(Scrollable)
@@ -137,7 +108,7 @@ void main() {
     const centre = Offset(196, 426);
     for (final round in ['第一輪', '第二輪']) {
       // 拖著往下捲兩個多螢幕（跨過換章分隔），放手慣性滑。
-      final fling = _FrameGesture(
+      final fling = FrameDrag(
         tester,
         centre,
         step: const Offset(0, -80),
@@ -147,8 +118,8 @@ void main() {
         tester,
         '$round 拖動捲過換章再慣性滑',
         action: () async {},
-        settled: () => fling.released && !_scrolling(),
-        note: () => fling.released ? '慣性' : '拖動',
+        settled: () => fling.done && !_scrolling(),
+        note: () => fling.done ? '慣性' : '拖動',
         onFrame: fling.onFrame,
       );
       await rest(tester);

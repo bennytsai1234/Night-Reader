@@ -10,6 +10,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart' show ValueNotifier;
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show CustomScrollView;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
 import 'package:night_reader/shared/shelf_look.dart';
@@ -38,6 +39,9 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/config/app_config.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/features/reader/session/reader_runtime.dart';
+import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
+import 'package:night_reader/features/reader/text_view/view/reader_scroll_controller.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/download/download_service.dart';
@@ -543,6 +547,19 @@ Future<void> waitForDownloads(WidgetTester tester) async {
     await tester.pump(const Duration(seconds: 1));
   }
   if (downloads.isScheduling) fail('下載排程推進 300 秒仍沒停下');
+}
+
+ReaderRuntime readerRuntimeOf(WidgetTester tester) =>
+    tester.widget<ReaderTextView>(find.byType(ReaderTextView)).runtime;
+
+ReaderScrollPosition readerTextPosition(WidgetTester tester) {
+  final view = tester.widget<CustomScrollView>(
+    find.descendant(
+      of: find.byType(ReaderTextView),
+      matching: find.byType(CustomScrollView),
+    ),
+  );
+  return view.controller!.position as ReaderScrollPosition;
 }
 
 /// 點書架上的書開閱讀器，等正文排好、載入的紙掀開。
