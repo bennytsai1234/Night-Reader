@@ -100,6 +100,38 @@ void main() {
       await reader.pumpReader(tester, customRuntime: book);
       await tester.pumpAndSettle(tickTime(1));
       final rows = <Map<String, Object?>>[];
+      final analyzer = numeric
+          ? null
+          : await tester.runAsync(
+              () => Process.start('python3', [
+                '-I',
+                '-X',
+                'utf8',
+                'tool/reader_stress/smooth.py',
+                '--stream',
+                directory.path,
+              ], mode: ProcessStartMode.normal),
+            );
+      if (!numeric && analyzer == null) throw StateError('像素判讀未啟動');
+      late Future<String> diagnostics;
+      if (analyzer != null) {
+        await tester.runAsync(() async {
+          diagnostics = analyzer.stderr.transform(utf8.decoder).join();
+        });
+      }
+      Future<void> sendPixels(Future<void> Function() send) async {
+        final result = await tester.runAsync(() async {
+          try {
+            await send();
+            return '';
+          } on IOException catch (error) {
+            analyzer!.kill();
+            return '$error ${await diagnostics}';
+          }
+        });
+        if (result != '') throw StateError('像素判讀失敗：$result');
+      }
+
       final work = _Work();
       final restore = work.start();
       try {
@@ -157,8 +189,17 @@ void main() {
             'text': ?text,
           });
           if (phase != 'change') {
-            File('${directory.path}/$i.png')
-                .writeAsBytesSync(await readerPixels(tester, root!, scale));
+            final bytes = await readerPixels(tester, root!, scale);
+            final header = jsonEncode({
+              'row': rows.last,
+              'length': bytes.length,
+            });
+            await sendPixels(() async {
+              analyzer!.stdin
+                ..writeln(header)
+                ..add(bytes);
+              await analyzer.stdin.flush();
+            });
           }
         }
 
@@ -237,6 +278,20 @@ void main() {
           expect(find.byType(LoadingVeil), findsNothing);
           await jump;
         }
+        if (analyzer != null) {
+          await sendPixels(() async {
+            await analyzer.stdin.close();
+            final status = await analyzer.exitCode;
+            if (status != 0) {
+              throw ProcessException(
+                'python3',
+                const [],
+                await diagnostics,
+                status,
+              );
+            }
+          });
+        }
         File('${directory.path}/frames.json').writeAsStringSync(
           jsonEncode({
             'seed': seed,
@@ -244,6 +299,7 @@ void main() {
             'cost': cost,
             'environment': stressEnvironment,
             'velocity': velocity,
+            if (!numeric) 'pixels': 'stream',
             'mode': numeric ? 'rhythm' : 'smooth',
             if (!numeric) 'chapter': chapter,
             'size': [
@@ -255,6 +311,7 @@ void main() {
         );
         debugPrintSynchronously('SMOOTH seed=$seed frames=${rows.length}');
       } finally {
+        analyzer?.kill();
         restore();
       }
     }, timeout: const Timeout(Duration(minutes: 5)));
