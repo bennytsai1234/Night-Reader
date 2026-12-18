@@ -14,6 +14,7 @@
 - 原路回捲用 `tool/reader_stress/run.sh return`，核對短程、長程及快速回捲的可見範圍、進度、尺寸共用、每次更新製圖數及離開後保留的段落，讀輸出目錄的 `*-path.tsv` 和 `*-live.tsv`。
 - 單獨重播淺深色逐幀畫面用 `tool/reader_stress/run.sh visual`。核對同一版連跑兩次，或兩版同主題的逐幀原圖是否逐位元相同，用 `python3 tool/reader_stress/quality.py <畫面目錄> --reference <另一次畫面目錄>`，結果列出有差異的幀與像素範圍。
 - 驗收快滑、長捲、跨章與捲回原位用 `tool/reader_stress/run.sh ideal`，只跑長段落淺色一組（`ideal-long-light`，每段約 400 字的書）；短段落與深色另有 `ideal-light`、`ideal-dark`、`ideal-long-dark`，需要時再指定。先重播一次，再照每步實際停到的位置原地停穩重拍成理想畫面，逐步判「畫面位移不符」（這一步移動距離不等於手勢）、「缺段」、「像素不同」，結果在 `<組>.json` 的 `failed` 與 `steps`。排版時間用固定成本，預設每字 2 微秒，同一版重播逐位元相同，和電腦快慢無關；`READER_FIXED_LAYOUT_COST=20` 讓排版吃緊，才看得出少做的排版有沒有讓畫面跟上，調到 200 可確認工具抓得到缺段。改前那一輪在 repo 外的臨時 worktree 套上 `tool/reader_stress/` 的 `quality.dart`、`quality.py`、`run.sh` 與 `layout_pump.dart`、`layout/reader_paragraph_layout.dart` 的固定成本接縫跑，改後加 `BEFORE=<改前輸出目錄>` 套「改後不合格的步要比改前少且都是改前就不合格的步」，路徑或條件不同時不比。驗收組從第 3 章起捲，加每幀 1500 邏輯像素、24 幀的急捲（`QUALITY_STEP`、`QUALITY_FAST`），超過前後各一個畫面的預排範圍；只有全書第一段在畫面上時捲不動才算到書首，停在上一章還沒接上的上緣算停住。全新開書停不到同一個像素位置，抽樣只核對段落高度與相對位置。
+- 驗收真手手勢與放手後的慣性用 `tool/reader_stress/run.sh fling`（長段落淺色）：同一次觸控以 120 Hz 依序上下抖動、按住靜止、中速、慢拖、按住上下微捲、加速甩出，放手後一路拍到停；拖動段每幀畫面位移要等於手指位移，慣性段對照用 Flutter 實際交出的放手速度獨立建的捲動物理位置，容差一個實體像素，另對照理想畫面查缺段與像素。結果在 `fling.json`，改前改後同樣加 `BEFORE=<改前輸出目錄>`。
 
 ## 120 Hz 模擬器正文快滑與品質驗收
 
