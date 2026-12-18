@@ -38,6 +38,9 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
+import 'package:night_reader/shared/navigation/app_page_transition.dart';
+import 'package:night_reader/features/reader/screen/reader_page.dart';
+import 'package:night_reader/features/reader/text_view/overlay/reader_unavailable_message.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/text_view/view/viewport_commands.dart'
     show pageTurnDistance;
@@ -64,6 +67,7 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 
 import 'screenshot.dart';
 
+import '../../integration_test/reader_ready.dart' show visibleReaderBlocks;
 import 'picture_bytes.dart';
 
 const kBookUrl = 'https://www.example.com/book/1024/';
@@ -565,11 +569,51 @@ double readerPageDistance(WidgetTester tester) {
   )!;
 }
 
+/// [page] 在畫面上、所在的頁面進場播完，上面也沒有頁面蓋著或正在移走。
+///
+/// 路由用 [pageRouteOf] 取得：`ModalRoute.of(元件)` 會讓 [page] 從此依賴
+/// 路由狀態，之後每次有頁面推入或移走它都整頁重建。原本這樣寫，量過「返回
+/// 書架」「返回我的」之後，下一趟推入的第 0 格就多出書架與「我的」的重建，
+/// 那是量測本身造成的，App 裡不會發生。
+bool pageSettled(Finder page) {
+  final elements = page.evaluate();
+  if (elements.isEmpty) return false;
+  final route = pageRouteOf(elements.first);
+  if (route == null) return true;
+  return (route.animation?.isCompleted ?? true) &&
+      (route.secondaryAnimation?.isDismissed ?? true) &&
+      route.isCurrent;
+}
+
+/// 書架或詳情開書，路由到位且正文不在重排。遮罩另驗。
+bool readerSettled() {
+  if (!pageSettled(find.byType(ReaderPage))) return false;
+  final views = find.byType(ReaderTextView).evaluate();
+  if (views.length != 1) return false;
+  final view = views.single.widget as ReaderTextView;
+  return view.runtime.stateMachine.currentOperation == null;
+}
+
 /// 點書架上的書開閱讀器，等正文排好、載入的紙掀開。
 Future<void> openReader(WidgetTester tester, [String name = '夜雨聽書']) async {
   await tester.tap(find.text(name).first);
-  await settle(tester, const Duration(milliseconds: 600));
-  await waitForText(tester);
+  for (var i = 0; i < 300; i++) {
+    await settle(tester, const Duration(milliseconds: 50));
+    if (!readerSettled() || visibleVeil() != null) continue;
+    await waitForText(tester);
+    for (final item in find.byType(ReaderUnavailableMessage).evaluate()) {
+      throw StateError(
+        '無法開啟《$name》：${(item.widget as ReaderUnavailableMessage).message}',
+      );
+    }
+    final book = tester.widget<ReaderPage>(find.byType(ReaderPage)).book;
+    if (book.name != name) throw StateError('點擊《$name》卻開啟《${book.name}》');
+    if (readerSettled() && visibleReaderBlocks().isNotEmpty) {
+      return;
+    }
+    throw StateError('《$name》掀開載入畫面後沒有可閱讀的內容');
+  }
+  throw StateError('《$name》推進 300 格後閱讀頁仍未就緒');
 }
 
 /// 掀到一半仍遮著正文，直到完全掀開才算沒有紙。

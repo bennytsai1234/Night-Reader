@@ -12,16 +12,7 @@ bool readerTextReady() {
   for (final element in find.byType(LoadingVeil).evaluate()) {
     if ((element.widget as LoadingVeil).controller.isVisible) return false;
   }
-  for (final element in find.byType(CachedBlockWidget).evaluate()) {
-    final box = element.renderObject! as RenderBox;
-    if (!box.hasSize || box.size.isEmpty) continue;
-    final viewport = RenderAbstractViewport.of(box);
-    final rect = MatrixUtils.transformRect(
-      box.getTransformTo(viewport),
-      box.paintBounds,
-    );
-    if (!viewport.paintBounds.overlaps(rect)) continue;
-    final block = element.widget as CachedBlockWidget;
+  for (final block in visibleReaderBlocks()) {
     final entry = block.paragraphCache.acquireEntry(
       block.blockKey,
       block.epoch,
@@ -33,4 +24,19 @@ bool readerTextReady() {
     }
   }
   return false;
+}
+
+/// 排進目前視窗的正文或插圖，排除預排在可視範圍外的區塊。
+Iterable<CachedBlockWidget> visibleReaderBlocks() sync* {
+  for (final element in find.byType(CachedBlockWidget).evaluate()) {
+    final box = element.renderObject! as RenderBox;
+    if (!box.hasSize || box.size.isEmpty) continue;
+    final viewport = RenderAbstractViewport.of(box);
+    final rect = MatrixUtils.transformRect(
+      box.getTransformTo(viewport),
+      box.paintBounds,
+    );
+    if (!viewport.paintBounds.overlaps(rect)) continue;
+    yield element.widget as CachedBlockWidget;
+  }
 }
