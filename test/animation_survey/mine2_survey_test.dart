@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
+import 'package:night_reader/features/bookmarks/reading_stats_view.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
@@ -142,7 +143,15 @@ void main() {
           ),
         );
         await survey.row('進入閱讀紀錄', '閱讀紀錄');
+        // 進入閱讀紀錄預設已在統計。先切到書籤，再量真正切回統計的過程。
+        final stats = find.byType(ReadingStatsView);
+        expect(stats, findsOneWidget);
+        await tester.tap(find.text('書籤').last);
+        await rest(tester);
+        expect(stats, findsNothing);
+        expect(surveyQuiet(), isTrue);
         await survey.top('切到統計', '統計');
+        expect(stats, findsOneWidget);
         await survey.tap(
           '點第一筆閱讀紀錄',
           find
