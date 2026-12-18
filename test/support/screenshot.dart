@@ -38,32 +38,31 @@ Directory visualOutputDirectory(String name) => Platform.isLinux
 
 final Directory screenshotDir = visualOutputDirectory('night-reader-screens');
 
-/// 這兩項只用在正文回退字族（手機上英數字是 Roboto、中文是思源黑體）：
-///
-/// - [westernNoFwid]：測試裡英數字和中文是同一套字型，正文整段又開著
-///   `fwid`（[kReaderCjkFontFeatures]），思源黑體的英數字有半形→全形對映，
-///   不處理的話正文英數字會排成全形。載入時讓英數字不吃 `fwid`，中文與
-///   全形標點照舊。
-/// - [readerFace]：`FontLoader` 只讀字型集合的第一套，思源黑體的第一套是
-///   日文。手機依正文的繁中語系選繁中那套；只靠語系替換時，單獨排版的
-///   標點（例如字距攤開那一行的「．」）會變成日文字形。
+/// - [twFace]：`FontLoader` 只讀字型集合的第一套，思源黑體的第一套是日文。
+///   介面不宣告中文語系、正文的繁中語系也不是每個字都換得到，第一套會畫出
+///   日文字形；手機（繁中系統）選的是繁中那套，所以兩個字族都把它排到第一個。
+/// - [westernNoFwid]：只用在正文回退字族（手機上英數字是 Roboto、中文是
+///   思源黑體）。測試裡兩者是同一套字型，正文整段又開著 `fwid`
+///   （[kReaderCjkFontFeatures]），思源黑體的英數字有半形→全形對映，不處理
+///   的話正文英數字會排成全形。載入時讓英數字不吃 `fwid`，中文與全形標點
+///   照舊。
 ///
 /// 微軟正黑體只有繁中、英數字不受 `fwid` 影響，照原樣載入。
 const _cjkFontCandidates =
-    <({List<String> paths, bool westernNoFwid, int? readerFace})>[
+    <({List<String> paths, int? twFace, bool westernNoFwid})>[
       (
         paths: ['C:/Windows/Fonts/msjh.ttc', 'C:/Windows/Fonts/msjhbd.ttc'],
+        twFace: null,
         westernNoFwid: false,
-        readerFace: null,
       ),
       (
         paths: [
           '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
           '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
         ],
-        westernNoFwid: true,
         // 0 日文、1 韓文、2 簡中、3 繁中（臺灣）。
-        readerFace: 3,
+        twFace: 3,
+        westernNoFwid: true,
       ),
     ];
 
@@ -81,13 +80,17 @@ Future<void> loadScreenshotFonts() async {
     ),
   );
   final existing = cjk.paths.where((path) => File(path).existsSync()).toList();
-  await _loadFont('Roboto', existing);
+  void useTwFace(Uint8List font) {
+    if (cjk.twFace case final face?) useCollectionFace(font, face);
+  }
+
+  await _loadFont('Roboto', existing, transform: useTwFace);
   for (final family in kReaderFontFamilyFallback) {
     await _loadFont(
       family,
       existing,
       transform: (font) {
-        if (cjk.readerFace case final face?) useCollectionFace(font, face);
+        useTwFace(font);
         if (cjk.westernNoFwid) keepWesternOutOfFwid(font);
       },
     );
