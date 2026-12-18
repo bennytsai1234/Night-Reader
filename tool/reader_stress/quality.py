@@ -136,6 +136,20 @@ def replay(folder):
         records = [json.loads(line) for line in source]
     checked(len(records) == meta['frames'] and len(records) > 2, '逐幀記錄不完整')
     checked(type(meta['dark']) is bool and type(meta['settled']) is bool, '缺少主題或停穩狀態')
+    for index, row in enumerate(records):
+        if 'image' not in row:
+            continue
+        # 只准理想輪引用上一筆的原圖。實際輪就算座標不動，也要能抓到單幀閃動。
+        previous = records[index-1]
+        image = row['image']
+        checked(meta.get('ideal') is True and index > 0 and type(image) is int
+                and image == previous.get('image', index-1)
+                and type(row.get('tick')) is int and row['tick'] >= 0
+                and type(previous.get('tick')) is int
+                and all(key in row and key in previous and row[key] == previous[key]
+                        for key in ('tick', 'position', 'painted', 'extent', 'location', 'blocks'))
+                and not (folder / f'{index}.png').exists(),
+                f'第 {index} 幀理想畫面引用不符')
     return meta, records
 
 
@@ -171,12 +185,15 @@ def compare_replays(folder, reference, actual, ideal, *, check_first=None):
         if not baseline.get('ideal'):
             checked(not block_order(first['blocks']) and not block_order(second['blocks']),
                     f'第 {index} 幀段落順序無效')
-        old = (reference / f'{index}.png').read_bytes()
-        new = (folder / f'{index}.png').read_bytes()
+        # replay 已核對連續引用的排版與時間，只有理想輪可以沿用上一筆。
+        if 'image' not in first:
+            old = (reference / f'{index}.png').read_bytes()
+        if 'image' not in second:
+            new = (folder / f'{index}.png').read_bytes()
         with Image.open(BytesIO(old)) as a, Image.open(BytesIO(new)) as b:
             checked(a.size == b.size == (meta['width'], meta['height']),
                     f'第 {index} 幀畫面尺寸錯誤')
-            if baseline.get('ideal'):
+            if baseline.get('ideal') and 'image' not in first:
                 image = composite(a, background, index)
                 check_reference(first, image, background)
                 if index == 0 and check_first is not None:
@@ -213,7 +230,7 @@ def inspect(folder):
         target, position = record['target'], record['position']
         checked(math.isfinite(target) and math.isfinite(position), '位移無效')
         targets.append(target)
-        frame = frame_image(folder, index, background)
+        frame = frame_image(folder, record.get('image', index), background)
         issues = inspect_blocks(record['blocks'], ImageChops.difference(frame, background))
         chapters.update(b[0] for b in record['blocks'])
         # 以手勢目標為獨立依據。半像素邊界兩側都合法，不以每步取整累加。
@@ -241,7 +258,7 @@ def inspect(folder):
         first, previous_y, reference = samples.setdefault(target, (index, y, digest))
         if reference != digest:
             if previous_y != y:
-                base = frame_image(folder, first, background)
+                base = frame_image(folder, records[first].get('image', first), background)
                 shift = y - previous_y
                 if abs(shift) < height and movement(base, frame, shift) is None:
                     issues.append(dict(kind='同目標整頁位移', reference=first, pixels=shift))
@@ -326,9 +343,10 @@ def against_ideal(folder, ideal):
                 f'第 {index} 幀手勢不同')
         position = record['position']
         checked(abs(best['position'] - position) <= 0.001, f'第 {index} 幀理想輪沒有停在同一位置')
-        want = frame_image(ideal, index, background)
-        check_reference(best, want, background)
-        digest = hashlib.sha256(want.tobytes()).digest()
+        if 'image' not in best:
+            want = frame_image(ideal, index, background)
+            check_reference(best, want, background)
+            digest = hashlib.sha256(want.tobytes()).digest()
         first = by_position.setdefault(round(position, 3), (index, digest))
         checked(first[1] == digest, f'第 {index} 幀理想畫面和第 {first[0]} 幀同位置卻不同')
         got = frame_image(folder, index, background)

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -122,3 +123,29 @@ ReaderRuntime stressBook({required int start, ReaderLocation? at}) =>
 
 Duration tickTime(int tick) =>
     Duration(microseconds: (tick * 1000000 / 120).round());
+
+// 只有理想輪沒有推進畫面時可共用原圖，實際手勢每幀都取樣。
+class ReaderFrames {
+  ReaderFrames(this.directory);
+  final Directory directory;
+  int? _lastTick;
+  int? _image;
+
+  Future<void> save(
+    WidgetTester tester,
+    RenderBox root,
+    double scale,
+    Map<String, Object?> row, {
+    int? idealTick,
+  }) async {
+    if (idealTick != null && idealTick == _lastTick) {
+      row['image'] = _image!;
+      return;
+    }
+    final index = row['frame'] as int;
+    File('${directory.path}/$index.png')
+        .writeAsBytesSync(await readerPixels(tester, root, scale));
+    _lastTick = idealTick;
+    _image = index;
+  }
+}

@@ -73,7 +73,7 @@ def inspect(folder, ideal):
         missing = set()
         if pixel_difference or raw_missing:
             got = frame_image(folder, index, background)
-            want = frame_image(ideal, index, background)
+            want = frame_image(ideal, best.get('image', index), background)
             # 捲動座標正常，畫面仍可能停住或跳動。以共同文字列量出偏移。
             defect = movement(want, got, 0)
             shift = (defect['observed'] or 0) if defect else 0

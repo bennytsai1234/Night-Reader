@@ -82,16 +82,16 @@ void main() {
     }
 
     final origin = position.pixels;
+    final images = ReaderFrames(directory);
     var index = 0;
     // target 是實際像素的手勢目標。
     Future<void> save(double target) async {
       await still();
       final blocks = visibleBlocks(tester, scale);
-      File('${directory.path}/$index.png')
-          .writeAsBytesSync(await readerPixels(tester, root, scale));
       final shift = root.child!.localToGlobal(Offset.zero, ancestor: root).dy;
       final at = reader.runtime.state.visibleLocation;
-      final record = {
+      final record = <String, Object?>{
+        if (ideal) 'tick': tick,
         'frame': index,
         'target': target,
         'position': position.pixels * scale,
@@ -103,6 +103,13 @@ void main() {
         'blocks': blocks,
         'location': [at.chapterIndex, at.charOffset, at.visualOffsetPx],
       };
+      await images.save(
+        tester,
+        root,
+        scale,
+        record,
+        idealTick: ideal ? tick : null,
+      );
       file.writeStringSync('${jsonEncode(record)}\n');
       if (index % 50 == 0) {
         debugPrintSynchronously(

@@ -25,6 +25,7 @@ class _Track {
   _Track(this.tester, this.folder);
   final WidgetTester tester;
   final Directory folder;
+  late final _images = ReaderFrames(folder);
   final reader = ReaderInteractionHarness(scale: _scale);
   final rows = <Row>[];
   ScrollPosition get position => reader.scrollPosition(tester);
@@ -76,8 +77,13 @@ class _Track {
       'location': [at.chapterIndex, at.charOffset, at.visualOffsetPx],
       'scrolling': p.isScrollingNotifier.value,
     });
-    File('${folder.path}/$i.png')
-        .writeAsBytesSync(await readerPixels(tester, root, _scale));
+    await _images.save(
+      tester,
+      root,
+      _scale,
+      rows.last,
+      idealTick: phase == 'ideal' ? tick : null,
+    );
   }
 
   void finish({bool ideal = false}) {

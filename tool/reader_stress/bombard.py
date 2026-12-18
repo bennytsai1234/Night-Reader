@@ -181,7 +181,7 @@ def motion(folder, name):
         missing = visible_keys(best['blocks'], height) - visible_keys(row['blocks'], height)
         shift = None
         if i in different or missing:
-            got, want = frame_image(actual, i, background), frame_image(ideal, i, background)
+            got, want = frame_image(actual, i, background), frame_image(ideal, best.get('image', i), background)
             missing = missing_blocks(row, best, got, want, background, missing)
             defect = movement(want, got, 0)
             shift = defect and defect['observed']
