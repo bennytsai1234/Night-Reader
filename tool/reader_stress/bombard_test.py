@@ -1,15 +1,50 @@
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bombard import change_events, common_shift, displacement, image_delta, row_shifts
+from bombard import change_events, common_shift, displacement, image_delta, reopen, row_shifts
 
 
 class BombardTest(unittest.TestCase):
+    def reopen_samples(self, indent, body):
+        # 兩組重開前後都沒移動。只看位移會把停在章名或錯行也算成通過。
+        records = {}
+        for case, (char, top) in [('indent', indent), ('body', body)]:
+            location = dict(chapterIndex=3, charOffset=char)
+            sample = dict(location=location, blocks=[[3, 0, 0, top], [3, 1, top, 900]],
+                          alignment=0, tops=[10, 2], anchorY=315, firstLine=[0, 27],
+                          paragraph=[7, 407])
+            for action in ['before', 'exit', 'scalar', 'full', 'again']:
+                records[f'{case}-{action}'] = sample
+            records[f'{case}-saved'] = location
+        with TemporaryDirectory() as temp, patch('bombard.frame_image', return_value=Image.new('RGB', (1, 1))):
+            data = dict(cost=2, scale=2.625, samples=records)
+            (Path(temp) / 'reopen.json').write_text(json.dumps(data), encoding='utf-8')
+            return reopen(Path(temp))
+
+    def test_reopen_rejects_chapter_title_in_both_samples(self):
+        result = self.reopen_samples((0, 330), (0, 330))
+        for case in ['indent', 'body']:
+            self.assertTrue(result[case].get('issues'))
+
+    def test_reopen_rejects_swapped_lines_and_mismatched_anchors(self):
+        for indent, body in [((53, 90), (7, 300)), ((7, 90), (53, 300)), ((7, 300), (407, 90))]:
+            with self.subTest(indent=indent, body=body):
+                result = self.reopen_samples(indent, body)
+                self.assertTrue(result['body'].get('issues'))
+                self.assertEqual(bool(result['indent'].get('issues')), indent != (7, 300))
+
+    def test_reopen_accepts_first_and_later_line_of_same_paragraph(self):
+        result = self.reopen_samples((7, 300), (53, 90))
+        self.assertEqual(result['indent']['issues'], [])
+        self.assertEqual(result['body']['issues'], [])
+
     def test_absolute_shift_uses_common_blocks_and_exposes_local_drift(self):
         before = [[3, 1, 10, 20], [3, 2, 20, 30]]
         after = [[3, 2, 38, 48], [3, 1, 27, 37], [4, 1, 48, 58]]
