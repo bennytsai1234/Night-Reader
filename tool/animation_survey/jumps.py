@@ -116,7 +116,7 @@ def metrics(frames):
     """每格：和上一格的平均色差、變了的像素比例、前一格和後一格的平均色差，
     以及是不是只有邊上的深淺變了（[_nudge]）。
 
-    [frames] 依序提供 (h, w, 4) 的 uint8 畫面。第 0 格沒有
+    [frames] 依序提供 (h, w, 4) 的 uint8 畫面，None 表示沿用上一格。第 0 格沒有
     上一格，數值都是 0；最後一格沒有後一格，`skip` 是 0。
     """
     import numpy as np
@@ -128,11 +128,15 @@ def metrics(frames):
         area.append(0.0)
         skip.append(0.0)
         nudge.append(False)
-        rgb = frame[:, :, :3].astype(np.int16)
+        rgb = prev if frame is None else frame[:, :, :3].astype(np.int16)
+        if rgb is None:
+            raise ValueError('首格沒有完整畫面')
         edges = None
         if prev is not None:
-            d = np.abs(rgb - prev)
-            step[i] = float(d.mean())
+            # 沿用標記已由傳送端逐位元組核對，不必再轉換與相減。
+            if frame is not None:
+                d = np.abs(rgb - prev)
+                step[i] = float(d.mean())
             # RGB 完全相同，保留這格的時間位置與前一格的邊緣。
             # A、B、B 的跨格差就是 A 到 B，不能當成 A、B、A 閃回。
             if step[i] == 0:
@@ -252,18 +256,18 @@ def read_pixels(source):
     if w <= 0 or h <= 0:
         raise ValueError('畫面尺寸必須為正')
     size = w * h * 4
-    previous = None
+    started = False
     while flag := source.read(1):
-        if flag == b'\0' and previous is not None:
-            yield previous
+        if flag == b'\0' and started:
+            yield None
             continue
         if flag != b'\1':
             raise ValueError('未知的像素標記或首格沒有完整畫面')
         data = source.read(size)
         if len(data) != size:
             raise ValueError('缺少完整像素')
-        previous = np.frombuffer(data, np.uint8).reshape(h, w, 4)
-        yield previous
+        started = True
+        yield np.frombuffer(data, np.uint8).reshape(h, w, 4)
 
 
 def analyze(rec_dir):

@@ -248,3 +248,20 @@ def test_overview_matches_recorded_steps_and_lengths(tmp_path):
     for rows in [[], [row, row], [dict(row, dark=dict(costs=[2]))]]:
         with pytest.raises(ValueError, match='總覽'):
             pages.check_coverage(tmp_path, ['tabs'], '', rows)
+
+
+def test_repeated_stream_frames_skip_rgb_work(monkeypatch):
+    from io import BytesIO
+    import numpy as np
+
+    a = bytes([0, 0, 0, 255]) * 64
+    b = a[:-4] + bytes([1, 0, 0, 255])
+    expected = pages.jumps.metrics(np.frombuffer(a+a+b+b+a+b+a+a, np.uint8).reshape(-1, 8, 8, 4))
+    stream = BytesIO(b'RGBA1 8 8\n\1' + a + b'\0\1' + b + b'\0\1' + a + b'\1' + b + b'\1' + a + b'\0')
+    with monkeypatch.context() as patch:
+        from unittest.mock import Mock
+        absolute = Mock(wraps=np.abs)
+        patch.setattr(np, 'abs', absolute)
+        assert pages.jumps.metrics(pages.jumps.read_pixels(stream)) == expected
+        # 四次換畫面，加上兩次跨格比較。三個沿用標記不再重算。
+        assert absolute.call_count <= 6
