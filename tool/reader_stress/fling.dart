@@ -12,7 +12,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 
 import '../../test/support/reader_interaction.dart';
-import '../../test/support/screenshot.dart' show loadScreenshotFonts;
 import 'quality.dart' as quality;
 import 'sampling.dart';
 
@@ -27,7 +26,7 @@ void main() {
     quality.main();
     return;
   }
-  setUpAll(loadScreenshotFonts);
+  setUpAll(loadStressFonts);
   testWidgets('手指拖動、放手到慣性結束，逐幀對照獨立軌跡', (tester) async {
     final directory = Directory(const String.fromEnvironment('STRESS_OUTPUT'));
     if (directory.path.isEmpty || directory.existsSync()) {

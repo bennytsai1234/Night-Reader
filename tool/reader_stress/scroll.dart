@@ -18,7 +18,6 @@ import 'package:night_reader/features/reader/text_view/view/cached_block_widget.
 import 'package:night_reader/features/reader/session/reader_location.dart';
 
 import '../../test/support/reader_interaction.dart';
-import '../../test/support/screenshot.dart' show loadScreenshotFonts;
 import 'sampling.dart';
 
 void main() {
@@ -625,7 +624,7 @@ void main() {
       }, timeout: const Timeout(Duration(minutes: 42)));
       return;
     case 'pixels':
-      setUpAll(loadScreenshotFonts);
+      setUpAll(loadStressFonts);
       testWidgets('實體像素下同一句文字的位移與字形', (t) async {
         const dark = bool.fromEnvironment('DARK');
         final ratio = stressScale;

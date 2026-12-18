@@ -38,7 +38,7 @@ out=".local/reader-stress/$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$out"
 cost=${READER_FIXED_LAYOUT_COST:-2}
 [[ $cost =~ ^[1-9][0-9]*$ ]] || { echo '排版成本必須是正整數' >&2; exit 2; }
-fingerprint=$(python3 -I tool/reader_stress/environment.py "$out/environment.json")
+base=$(python3 -I tool/reader_stress/environment.py "$out/environment.json")
 echo "結果寫入 $out"
 printf 'group\tseconds\tstatus\n' > "$out/times.tsv"
 total=$SECONDS
@@ -46,7 +46,7 @@ failed=0
 for group in "$@"; do
   mode=$group
   target=scroll
-  flags=("--dart-define=READER_FIXED_LAYOUT_COST=$cost" "--dart-define=STRESS_ENV=$fingerprint"
+  flags=("--dart-define=READER_FIXED_LAYOUT_COST=$cost"
     "--dart-define=STRESS_SCALE=${READER_SCALE:-2.625}")
   frame_gc=0
   case "$group" in
@@ -95,7 +95,7 @@ for group in "$@"; do
   layout=$cost
   if [[ $target == latency ]]; then layout=live; fi
   case $group in fixed|edge|soak|return|close|ctrl) font=flutter-test ;; esac
-  printf '%s\t%s\t%s\t%s\n' "$group" "$layout" "$font" "$fingerprint" >> "$out/conditions.tsv"
+  if [[ $font == system ]]; then flags+=("--dart-define=STRESS_MANIFEST=$out/environment.json"); fi
   FRAME_GC=$frame_gc FLUTTER_TEST_WALL=${FLUTTER_TEST_WALL:-20m} bash tool/flutter_test.sh --no-pub "tool/reader_stress/$target.dart" \
     "--dart-define=READER_STRESS=$mode" "--dart-define=STRESS_OUTPUT=$dest" \
     "${flags[@]}" > "$out/$group.log" 2>&1 || status=$?
@@ -125,6 +125,12 @@ for group in "$@"; do
       echo "逐幀結果 $dest.json"
     fi
   fi
+  fingerprint=$base
+  if [[ $font == system ]]; then
+    fingerprint=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1], encoding="utf-8")).get("fingerprint", ""))' "$out/environment.json")
+    if [[ -z $fingerprint ]]; then echo "缺少載入後的字型記錄" >&2; status=2; fi
+  fi
+  printf '%s\t%s\t%s\t%s\n' "$group" "$layout" "$font" "$fingerprint" >> "$out/conditions.tsv"
   elapsed=$((SECONDS-start))
   printf '%s\t%s\t%s\n' "$group" "$elapsed" "$status" >> "$out/times.tsv"
   if (( status )); then
