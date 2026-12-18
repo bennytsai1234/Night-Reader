@@ -37,6 +37,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../test_helper.dart';
+import 'live_input.dart';
 
 class _MinimalServicesBinding extends BindingBase
     with SchedulerBinding, ServicesBinding {
@@ -61,6 +62,9 @@ class _TempPaths extends PathProviderPlatform {
 }
 
 void main() {
+  final env = Platform.environment;
+  if (!hasLiveInputs(env, ['NR_URL', 'NR_AI_KEY_FILE', 'NR_OUT'])) return;
+  final url = env['NR_URL']!;
   _MinimalServicesBinding.ensureInitialized();
   final root = Directory.systemTemp.createTempSync('night_reader_ai_');
   setUpAll(() async {
@@ -84,9 +88,6 @@ void main() {
     await AppDatabase().close();
   });
 
-  final env = Platform.environment;
-  final url = env['NR_URL'];
-  if (url == null) return;
   final key = File(env['NR_AI_KEY_FILE']!).readAsStringSync().trim();
   final out = env['NR_OUT']!;
   final blank = aiCreateBlankSource(url);
