@@ -20,8 +20,13 @@ void main() {
       tester,
       // 書架上再多 20 本；放在開 App 之前，暖身和正式錄看到的書架一樣。
       seed: () => seedMoreBooks(20),
-      launch: () =>
-          surveyLaunchStep(tester, _area, 'launch02', '開 App（書架 26 本）：進場到內容出現'),
+      launch: () => surveyLaunchStep(
+        tester,
+        _area,
+        'launch02',
+        '開 App（書架 26 本）：進場到內容出現',
+        expectedBooks: 26,
+      ),
       steps: () async {},
     );
   });
