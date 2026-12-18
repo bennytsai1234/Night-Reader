@@ -142,6 +142,18 @@ class FlingTest(unittest.TestCase):
         self.assertEqual(rows[6]['issues'], ['缺段'])
         self.assertEqual(rows[6]['missing'], [[2, 2]])
 
+    def test_partial_block_without_ink_does_not_mask_a_one_pixel_shift(self):
+        path = self.ideal / 'frames.jsonl'
+        rows = list(map(json.loads, path.read_text().splitlines()))
+        rows[6]['blocks'][-1][3] = 63.576
+        rows[6]['blocks'].append([2, 3, 63.576, 96])
+        path.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8', newline='\n')
+        self.assertEqual(self.check(0)[6]['raw_missing'], [[2, 3]])
+        page = self.page(12)
+        page.paste(self.page(13).crop((0, 10, 32, 20)), (0, 10))
+        page.save(self.actual / '6.png')
+        self.assertEqual(self.check(1)[6]['issues'], ['像素不同'])
+
     def test_early_stop_even_before_a_subpixel_tail(self):
         self.write(stop=13)
         rows = self.check(1)
