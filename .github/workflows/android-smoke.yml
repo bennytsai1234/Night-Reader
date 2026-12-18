@@ -7,8 +7,12 @@ name: Android Smoke
 on:
   workflow_call:
     inputs:
+      previous-tag:
+        description: 建置前已發布的版本
+        type: string
+        required: true
       apk-artifact:
-        description: 要檢查的 APK 所在的 artifact；先裝最新已發布的版本開一次，再蓋上這份
+        description: 要檢查的 APK 所在的 artifact；先裝選定的前版進入書架，再蓋上這份
         type: string
         required: true
   workflow_dispatch:
@@ -36,16 +40,23 @@ jobs:
           name: ${{ inputs.apk-artifact }}
           path: ${{ runner.temp }}/new
 
-      - name: Download the latest published APK
+      - name: Download the published APK
         env:
           GH_TOKEN: ${{ github.token }}
+          APK_ARTIFACT: ${{ inputs.apk-artifact }}
+          PREVIOUS_TAG: ${{ inputs.previous-tag }}
           NEW_APK_DIR: ${{ runner.temp }}/new
         run: |
           set -euo pipefail
-          tag="$(gh release list --limit 1 --json tagName --jq '.[0].tagName')"
-          echo "最新已發布：$tag"
+          if [[ -z "$APK_ARTIFACT" ]]; then
+            tag="$(gh release list --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName // empty')"
+          else
+            tag="$PREVIOUS_TAG"
+          fi
+          : "${tag:?無法確認已發布的版本}"
+          echo "檢查用已發布版本：$tag"
           gh release download "$tag" --pattern '*arm64-v8a*.apk' --output "$RUNNER_TEMP/published.apk"
-          if [[ -d "$NEW_APK_DIR" ]]; then
+          if [[ -n "$APK_ARTIFACT" ]]; then
             new="$(find "$NEW_APK_DIR" -name '*.apk' | head -n 1)"
             test -n "$new"
             mv "$new" "$RUNNER_TEMP/app.apk"

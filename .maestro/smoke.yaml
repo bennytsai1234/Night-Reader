@@ -7,33 +7,39 @@
 # 快速設定，通知被推到畫面外。
 appId: com.inkpage.reader
 ---
-# 不清資料：tool/android_smoke.sh 可能先裝了上一版、開過一次，這裡接著走更新後的樣子。
-- launchApp
-# 模擬器在轉譯 ARM，又可能剛升級資料庫，給長一點。
-- extendedWaitUntil:
-    visible: "加入本地書籍"
-    timeout: 90000
-- assertNotVisible: "這部分無法顯示"
+- runFlow: bookshelf.yaml
 - takeScreenshot: 01-bookshelf
 
 - tapOn: "我的"
 - extendedWaitUntil:
     visible: "閱讀偏好"
     timeout: 15000
+- assertNotVisible: "這部分無法顯示"
 - tapOn: "閱讀偏好"
+- extendedWaitUntil:
+    visible: ".*標題字號.*"
+    timeout: 15000
 - waitForAnimationToEnd
 - assertNotVisible: "這部分無法顯示"
 - swipe:
     direction: UP
+- waitForAnimationToEnd
+- assertNotVisible: "這部分無法顯示"
 - swipe:
     direction: DOWN
+- waitForAnimationToEnd
+- assertNotVisible: "這部分無法顯示"
 - takeScreenshot: 02-reading-settings
 - back
 - extendedWaitUntil:
     visible: "閱讀偏好"
     timeout: 15000
 
+- assertNotVisible: "這部分無法顯示"
 - tapOn: "發現"
+- extendedWaitUntil:
+    visible: ".*還沒有書源.*"
+    timeout: 15000
 - waitForAnimationToEnd
 - assertNotVisible: "這部分無法顯示"
 - takeScreenshot: 03-explore
@@ -41,3 +47,4 @@ appId: com.inkpage.reader
 - extendedWaitUntil:
     visible: "加入本地書籍"
     timeout: 15000
+- assertNotVisible: "這部分無法顯示"

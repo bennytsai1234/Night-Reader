@@ -40,6 +40,7 @@ jobs:
     name: Plan release
     runs-on: ubuntu-latest
     outputs:
+      previous_tag: ${{ steps.plan.outputs.previous_tag }}
       should_build: ${{ steps.plan.outputs.should_build }}
       publish: ${{ steps.plan.outputs.publish }}
       prerelease: ${{ steps.plan.outputs.prerelease }}
@@ -105,8 +106,8 @@ jobs:
           }
 
           # 上一個真的發出去的版本：沿第一父提交往回找 v* tag，跳過推了 tag、Release 卻沒建成
-          # 的（發布到一半失敗留下的）。找到的放進 published_tag，找不到是空字串。不在子殼裡
-          # 跑：release_exists 查詢失敗時的 exit 要結束整個步驟。
+          # 的（發布到一半失敗留下的）。找到的放進 published_tag，找不到是空字串。決定是否發布時直接呼叫，
+          # 讓 release_exists 查詢失敗時的 exit 結束整個步驟。
           find_published_tag() {
             local ref=$1 tag
             published_tag=""
@@ -286,7 +287,18 @@ jobs:
             build_number="$(git rev-list --count "$target_sha")"
           fi
 
+          # 發布與驗收並行。重跑或補發舊版時也只能由目標之前的版本升級。
+          previous_tag="$notes_base"
+          if [[ "$mode" == manual-test ]]; then
+            previous_tag="$published_tag"
+          fi
+          if [[ "$should_build" == true && ( -z "$previous_tag" ||
+                "$(git rev-list -n 1 "$previous_tag")" == "$target_sha" ) ]]; then
+            # 正式版的更新說明不查前版。額外查詢失敗時只讓驗收失敗。
+            previous_tag="$(find_published_tag "${target_sha}^" >&2 && printf '%s' "$published_tag")" || previous_tag=""
+          fi
           {
+            echo "previous_tag=$previous_tag"
             echo "mode=$mode"
             echo "should_build=$should_build"
             echo "publish=$publish"
@@ -480,7 +492,7 @@ jobs:
           path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           retention-days: 7
 
-  # Android 的基本功能檢查：在 GitHub 的 Android 模擬器上先裝最新已發布的版本開一次，再蓋上
+  # Android 的基本功能檢查：在 GitHub 的 Android 模擬器上先裝規劃時選定的前版進入書架，再蓋上
   # 這次建的 APK，用 Maestro 照讀者的操作走一遍（android-smoke.yml）。發測試版前用
   # channel=test 跑這一項把關（docs/agents/release.md）；發布時跑的那次和 publish-apk 同時跑，
   # 不擋發布。
@@ -491,6 +503,7 @@ jobs:
     uses: ./.github/workflows/android-smoke.yml
     with:
       apk-artifact: release-apk
+      previous-tag: ${{ needs.plan-release.outputs.previous_tag }}
 
   # iPhone 版的最小自動檢查（ADR 0003）：在 iPhone 模擬器上打開夜讀，走一遍進書架、
   # 匯入 TXT、確認正文、進「閱讀偏好」，另驗 JavaScriptCore 逾時後能續跑。沒過就不附
