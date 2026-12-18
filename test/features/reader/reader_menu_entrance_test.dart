@@ -118,7 +118,7 @@ void main() {
     await tester.pump(AppMotion.readerMenuOut ~/ 2);
     expect(
       topOf(tester),
-      closeTo(hiddenTop * Curves.easeInCubic.transform(0.5), 0.01),
+      closeTo(hiddenTop * AppMotion.exitCurve.transform(0.5), 0.01),
     );
     await tester.pump(AppMotion.readerMenuOut ~/ 2);
     expect(topOf(tester), hiddenTop);

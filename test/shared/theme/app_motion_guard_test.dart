@@ -9,7 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 ///
 /// 三條檢查：
 /// 1. 動畫參數（`duration`、`curve`、`transitionDuration` 這類）的值裡出現
-///    `Duration(…)`、`Curves.`、`Easing.`、`Cubic(`、`Interval(` 這類寫死的值。
+///    `Duration(…)`、`Curves.`、`Easing.`、`Cubic(`、`AppCubic(`、`Interval(` 這類寫死的值。
 ///    `Duration.zero`（關掉動畫）不算。
 /// 2. 曲線不論傳給誰，都不在表以外直接寫。
 /// 3. 動畫參數引用表以外宣告成 `const Duration 名字 = Duration(…)` 的常數
@@ -139,7 +139,7 @@ const _displayTimeCalls = {'SnackBar', '_showNotice'};
 
 /// 寫死的動畫值。
 final _hardCoded = RegExp(
-  r'\bDuration\((?!\s*\))|\bCurves\.|\bEasing\.|\bCubic\(|\bInterval\(|'
+  r'\bDuration\((?!\s*\))|\bCurves\.|\bEasing\.|\b(?:App)?(?:ThreePoint)?Cubic\(|\bInterval\(|'
   r'\bElastic(?:In|Out|InOut)Curve\b|\bSawTooth\(|\bThreshold\(',
 );
 
@@ -151,7 +151,7 @@ final _durationConstant = RegExp(
 
 /// 曲線不論傳給誰都不在表以外直接寫。
 final _curveToken = RegExp(
-  r'\bCurves\.|\bEasing\.|\bCubic\(|\bInterval\(|\bElastic(?:In|Out|InOut)Curve\b',
+  r'\bCurves\.|\bEasing\.|\b(?:App)?(?:ThreePoint)?Cubic\(|\bInterval\(|\bElastic(?:In|Out|InOut)Curve\b',
 );
 
 Iterable<File> _dartFiles() =>

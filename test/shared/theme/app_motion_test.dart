@@ -5,6 +5,12 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 
 /// 動畫節奏表（`AppMotion`）的每一格：數字、曲線與格子之間的長短關係。改
 /// 節奏表上的數字時，這份要跟著改；其他測試一律讀表上的名字，不另寫數字。
+/// 和 Flutter 同名曲線同一條、改用 [AppCubic] 解到浮點精度的那一條。
+Curve precise(Curve flutter) {
+  final c = flutter as Cubic;
+  return AppCubic(c.a, c.b, c.c, c.d);
+}
+
 void main() {
   Duration ms(int value) => Duration(milliseconds: value);
 
@@ -56,7 +62,7 @@ void main() {
   group('換場', () {
     test('淡入淡出 250ms easeInOut', () {
       expect(AppMotion.fade, ms(250));
-      expect(AppMotion.fadeCurve, same(Curves.easeInOut));
+      expect(AppMotion.fadeCurve, precise(Curves.easeInOut));
     });
 
     test('彈簧 400ms，曲線是 AppSpringCurve', () {
@@ -71,7 +77,7 @@ void main() {
       expect(AppMotion.cardShiftFadeCurve.transform(0), 0);
       expect(
         AppMotion.cardShiftFadeCurve.transform(fraction / 2),
-        closeTo(Curves.easeInOut.transform(0.5), 1e-9),
+        closeTo(AppMotion.fadeCurve.transform(0.5), 1e-9),
       );
       expect(AppMotion.cardShiftFadeCurve.transform(fraction), 1);
       expect(AppMotion.cardShiftFadeCurve.transform(1), 1);
@@ -99,7 +105,7 @@ void main() {
 
     test('墨水暈開 450ms easeInOutCubic，比彈簧長', () {
       expect(AppMotion.themeReveal, ms(450));
-      expect(AppMotion.themeRevealCurve, same(Curves.easeInOutCubic));
+      expect(AppMotion.themeRevealCurve, precise(Curves.easeInOutCubic));
       expect(AppMotion.themeReveal, greaterThan(AppMotion.spring));
     });
   });
@@ -107,15 +113,15 @@ void main() {
   group('面板', () {
     test('選單、面板、小元件 200ms easeOutCubic', () {
       expect(AppMotion.menu, ms(200));
-      expect(AppMotion.menuCurve, same(Curves.easeOutCubic));
+      expect(AppMotion.menuCurve, precise(Curves.easeOutCubic));
     });
 
     test('收起用 easeInCubic，倒著播時用它的翻轉', () {
-      expect(AppMotion.exitCurve, same(Curves.easeInCubic));
+      expect(AppMotion.exitCurve, precise(Curves.easeInCubic));
       for (final t in [0.0, 0.25, 0.5, 0.75, 1.0]) {
         expect(
           AppMotion.exitReverseCurve.transform(t),
-          Curves.easeInCubic.flipped.transform(t),
+          1 - AppMotion.exitCurve.transform(1 - t),
         );
       }
     });
@@ -149,7 +155,7 @@ void main() {
     test('底部面板開 250ms、收 200ms、legacyDecelerate，開比閱讀選單收起長', () {
       expect(AppMotion.sheetIn, ms(250));
       expect(AppMotion.sheetOut, ms(200));
-      expect(AppMotion.sheetCurve, same(Easing.legacyDecelerate));
+      expect(AppMotion.sheetCurve, precise(Easing.legacyDecelerate));
       // 滑到位時閱讀選單已收完、畫面靜止才建內容（ADR 0095）。
       expect(AppMotion.sheetIn, greaterThan(AppMotion.readerMenuOut));
     });
@@ -167,14 +173,14 @@ void main() {
   group('捲動', () {
     test('程式捲到某處 260ms easeOutCubic', () {
       expect(AppMotion.scroll, ms(400));
-      expect(AppMotion.scrollCurve, same(Curves.easeOutCubic));
+      expect(AppMotion.scrollCurve, precise(Curves.easeOutCubic));
     });
 
     test('閱讀器定位自成一格，和翻頁速度「標準」同值', () {
       expect(AppMotion.readerPageTurnNormal, ms(260));
-      expect(AppMotion.readerPageTurnCurve, same(Curves.easeOutCubic));
+      expect(AppMotion.readerPageTurnCurve, precise(Curves.easeOutCubic));
       expect(AppMotion.readerLocate, ms(260));
-      expect(AppMotion.readerLocateCurve, same(Curves.easeOutCubic));
+      expect(AppMotion.readerLocateCurve, precise(Curves.easeOutCubic));
       expect(AppMotion.readerLocate, AppMotion.readerPageTurnNormal);
       expect(AppMotion.readerLocate, ReaderPageTurnSpeed.normal.duration);
     });
@@ -189,7 +195,7 @@ void main() {
   group('按下回饋', () {
     test('玻璃按鈕按下 90ms easeOut', () {
       expect(AppMotion.pressDown, ms(90));
-      expect(AppMotion.pressDownCurve, same(Curves.easeOut));
+      expect(AppMotion.pressDownCurve, precise(Curves.easeOut));
     });
 
     test('列按下的淡墨 200ms', () {

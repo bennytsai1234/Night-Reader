@@ -3,6 +3,7 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/animation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 
 /// 往右拖返回放開後的收尾：門檻與時長照 Telegram，曲線接著放開時的速度。頁面的拖曳返回與主頁分頁的預測
 /// 返回共用。
@@ -23,11 +24,11 @@ abstract final class BackSwipe {
     required double distance,
     required double velocity,
     required Duration duration,
-  }) {
-    final seconds = duration.inMicroseconds / 1e6;
-    if (distance <= 0 || seconds <= 0) return const _ReleaseCurve(0);
-    return _ReleaseCurve((velocity * seconds / distance).clamp(0.0, 3.0));
-  }
+  }) => AppHandoffCurve.continuing(
+    distance: distance,
+    velocity: velocity,
+    duration: duration,
+  );
 
   /// 拖走了 [dismissed]（0–1）、放開時往右 [velocity] px/s，算不算返回。
   static bool goesBack({required double dismissed, required double velocity}) =>
@@ -45,20 +46,6 @@ abstract final class BackSwipe {
             _maxFinishSeconds,
           );
     return Duration(microseconds: (seconds * 1e6).round());
-  }
-}
-
-/// 起點斜率 [slope]、終點斜率 0 的三次曲線（Hermite）。斜率在 0–3 之間時
-/// 一路往前、不超過終點。
-class _ReleaseCurve extends Curve {
-  const _ReleaseCurve(this.slope);
-
-  final double slope;
-
-  @override
-  double transformInternal(double t) {
-    final t2 = t * t, t3 = t2 * t;
-    return slope * (t3 - 2 * t2 + t) + 3 * t2 - 2 * t3;
   }
 }
 
