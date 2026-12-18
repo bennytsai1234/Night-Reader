@@ -1,5 +1,5 @@
-// 量捲動時存閱讀進度的成本：書籍表每更新一次記一筆，量幀時標出回覆落在
-// 哪一幀，量完印出寫了幾次、那幾幀與其後兩幀有沒有超過上限。只聽資料庫的
+// 量捲動時存閱讀進度的成本：收到書籍表更新通知時記一筆，量幀時標出回覆落在
+// 哪一幀，量完印出有通知的幀數、那幾幀與其後兩幀有沒有超過上限。只聽資料庫的
 // 更新通知，不碰閱讀器裡寫進度的類別，改前改後的程式都能用同一份量。
 
 import 'dart:async';
@@ -10,8 +10,8 @@ import 'package:night_reader/core/di/injection.dart';
 
 import 'frame_budget.dart';
 
-/// 標在寫進度那一幀的 [FrameCost.note]。
-const kProgressWriteNote = '寫進度';
+/// 標在收到書籍表更新通知那一幀的 [FrameCost.note]。
+const kProgressWriteNote = '書籍表更新';
 
 class ProgressWrites {
   ProgressWrites() {
@@ -44,7 +44,7 @@ String? withWriteNote(String? note, ProgressWrites writes) {
   return parts.isEmpty ? null : parts.join('、');
 }
 
-/// 寫進度的幀與其後兩幀：一共寫了幾次、其中畫面在動的幀最重多少、
+/// 同一幀可能收到多筆通知。統計收到通知的幀與其後兩幀中，畫面在動的幀最重多少、
 /// 幾幀超過上限。
 String describeWriteFrames(String label, List<FrameCost> costs) {
   final written = [
@@ -63,7 +63,12 @@ String describeWriteFrames(String label, List<FrameCost> costs) {
       ? 0
       : moving.map((c) => c.total).reduce((a, b) => a > b ? a : b);
   final over = moving.where((c) => c.total > frameLimit.inMicroseconds).length;
-  return '$label：寫進度 ${written.length} 次（第 ${written.join('、')} 幀），'
+  // 換頁量測另有第 -1 幀的點擊，清單下標只用來找相鄰幀。
+  final frames = written.map((i) => costs[i].index);
+  final summary = written.isEmpty
+      ? '未收到書籍表更新通知'
+      : '書籍表更新共 ${written.length} 幀（第 ${frames.join('、')} 幀）';
+  return '$label：$summary，'
       '那幾幀與其後兩幀畫面在動的 ${moving.length} 幀最重 '
       '${(worst / 1000).toStringAsFixed(1)}ms，超過上限 $over 幀';
 }
