@@ -12,7 +12,7 @@
 #                                                   FLUTTER_TEST_WALL=60m tool/flutter_test.sh test/frame_budget
 # 結束碼照 flutter test；超過時間是 124。
 #
-# Linux 跨工作資料夾排隊，等待不計入測試時限。其他平台保留同資料夾的建置互斥。
+# 只在同一工作區排隊，等待不計入測試時限。
 set -o pipefail
 source "$(dirname "$0")/test_resources.sh" || exit 1
 if [[ $OSTYPE == linux* ]]; then
