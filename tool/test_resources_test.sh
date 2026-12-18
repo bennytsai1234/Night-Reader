@@ -22,7 +22,15 @@ check_jobs 4096 1 test/units
 check_jobs 17000 3 -j 3 test/units
 check_jobs 17000 1 --concurrency 1 test/units
 FRAME_RECORD="$work/video" check_jobs 17000 1 test/units
-for tag in animation_survey frame_budget reader_stress screens; do
+for target in test/support/frame_budget_test.dart test/features/screensaver_test.dart --name=polish; do
+  nr_test_args "$target"
+  [[ ${nr_args[1]} == 4 ]]
+done
+for target in test/_screens/a.dart "$PWD/tool/reader_stress/smooth.dart" ./test/screens/a.dart --tags=frame_budget; do
+  nr_test_args "$target"
+  [[ ${nr_args[1]} == 1 ]]
+done
+for tag in animation_survey frame_budget reader_stress screens polish; do
   nr_test_args -j 9 "test/$tag"
   [[ ${nr_args[*]} == "-j 1 test/$tag" ]]
 done

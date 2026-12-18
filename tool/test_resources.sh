@@ -79,8 +79,10 @@ nr_test_args() {
       -j?*) requested=${arg#-j} ;;
       --concurrency=*) requested=${arg#*=} ;;
       *)
-        case $arg in
-          *animation_survey*|*frame_budget*|*reader_stress*|*screens*|*polish*) workload=heavy ;;
+        # 只認完整的測試目錄或標籤，避免 frame_budget_test.dart 等單元測試被限速。
+        case "/${arg#--tags=}/" in
+          */animation_survey/*|*/frame_budget/*|*/reader_stress/*|*/screens/*|*/_screens/*|*/polish/*)
+            workload=heavy ;;
         esac
         nr_args+=("$arg")
         continue ;;
