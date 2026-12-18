@@ -5,7 +5,6 @@
 library;
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/shared/navigation/app_transition_switch.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 
 import '../support/app_harness.dart';
@@ -31,18 +30,6 @@ void main() {
       matching: find.text(label),
     );
     Future<void> tapTab(String label) => tester.tap(tab(label));
-    String selected() {
-      final bar = tester.widget<FloatingTabBar>(find.byType(FloatingTabBar));
-      return bar.items[bar.currentIndex].label;
-    }
-
-    bool switched(String target) =>
-        selected() == target &&
-        tester
-                .widget<AppTransitionSwitch>(find.byType(AppTransitionSwitch))
-                .outgoing ==
-            null;
-
     // 發現在開 App 的進場播完就預先建好，我的第一次到時才建起來；來回兩輪，
     // 第二輪是建好之後的樣子。
     for (final round in ['第一輪', '第二輪']) {
@@ -53,11 +40,12 @@ void main() {
         ('我的', '發現'),
         ('發現', '書架'),
       ]) {
+        expect(tabSettled(tester, from), isTrue, reason: '應從$from 出發');
         await measureNavigation(
           tester,
           '$round $from→$to',
           action: () => tapTab(to),
-          settled: () => switched(to),
+          settled: () => tabSettled(tester, to),
         );
         await rest(tester);
       }
@@ -66,7 +54,7 @@ void main() {
     // 先到「我的」，從點「發現」起量，換頁還沒播完就點回書架。
     await tapTab('我的');
     await rest(tester);
-    expect(selected(), '我的');
+    expect(selectedTab(tester), '我的');
     var returned = false;
     var switching = false;
     await measureNavigation(
@@ -79,8 +67,8 @@ void main() {
         returned = true;
       },
       settled: () {
-        if (returned) return switched('書架');
-        switching = selected() == '發現' && !switched('發現');
+        if (returned) return tabSettled(tester, '書架');
+        switching = selectedTab(tester) == '發現' && !tabSettled(tester, '發現');
         return false;
       },
     );
@@ -108,8 +96,8 @@ void main() {
         }
       },
       settled: () {
-        if (!released) visited |= selected() == '發現';
-        return released && switched('我的');
+        if (!released) visited |= selectedTab(tester) == '發現';
+        return released && tabSettled(tester, '我的');
       },
     );
     expect(visited, isTrue, reason: '拖曳途中應切進發現');
