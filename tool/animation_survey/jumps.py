@@ -177,7 +177,10 @@ def find_jumps(m, last_frame=None):
                 add('過程跳變', '瞬間切換', seg[0], 0.0)
             continue
         first, second = seg[0], seg[1]
-        if step[first] >= RATIO * step[second]:
+        # 靜止後閃一格只有跳出、回復兩步，第一步不在下方的中段迴圈。
+        if second == first + 1 and back(first) and not back(first - 1) and not back(second):
+            add('過程跳變', '閃一格', first, skip[first])
+        elif step[first] >= RATIO * step[second]:
             add('過程跳變', '開頭跳上去', first, step[second])
         for k in range(1, len(seg) - 1):
             i = seg[k]
@@ -230,6 +233,8 @@ def analyze(rec_dir):
         meta = json.load(f)
     w, h = meta['width'], meta['height']
     frames = np.memmap(os.path.join(rec_dir, 'frames.rgba'), np.uint8, 'r').reshape(-1, h, w, 4)
+    if len(frames) != len(meta['phases']) or len(frames) != len(meta['costs']):
+        raise ValueError(f'缺少完整幀資料：{rec_dir}')
     m = metrics(frames)
     found = find_jumps(m)
     for j in found:

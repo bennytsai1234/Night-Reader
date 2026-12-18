@@ -1,3 +1,5 @@
+import 'dart:collection';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/chapter/reader_content_transformer.dart';
 
@@ -26,17 +28,29 @@ void main() {
   });
 
   test('deeply nested brackets are paired in one pass', () {
-    // 每層都重掃括號內文的話，五萬層要掃十二億次，桌機要五秒多。
     const depth = 50000;
     final nested = '中${'(' * depth}x${')' * depth}';
-    final stopwatch = Stopwatch()..start();
-    final result = normalizeTypography(nested);
-    expect(stopwatch.elapsed, lessThan(const Duration(seconds: 2)));
-    expect(result, '中（${'(' * (depth - 1)}x${')' * (depth - 1)}）');
+    final input = _CountedRunes(nested.runes.toList());
+    final expected = '中（${'(' * (depth - 1)}x${')' * (depth - 1)}）';
+    expect(normalizeBracketRunes(input), expected);
+    expect(input.reads, lessThanOrEqualTo(input.length * 6));
+    expect(normalizeTypography(nested), expected);
   });
 
   test('pure Latin lines keep their quotes', () {
     expect(normalizeTypography('He said “hello”.'), 'He said “hello”.');
     expect(normalizeTypography("don't"), "don't");
   });
+}
+
+class _CountedRunes extends UnmodifiableListView<int> {
+  _CountedRunes(super.source);
+
+  int reads = 0;
+
+  @override
+  int operator [](int index) {
+    if (++reads > length * 6) fail('巢狀括號重複掃描內文');
+    return super[index];
+  }
 }

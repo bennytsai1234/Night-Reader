@@ -12,9 +12,10 @@
 
 ## 閱讀器離線壓測、原路回捲與逐幀比對
 
+- 只查滑動節奏用 `bash tool/reader_stress/run.sh rhythm`。以固定 120 Hz 量慣性減速、自動捲動、停穩與工作量，不產生圖片。查漏畫、閃爍或換章時跑 `smooth`，已包含相同節奏檢查。截圖會影響重建與排版計數，工作量只在相同模式間比較。
 - 持續檢查用 `SEED=45017 RUNS=1 FLUTTER_TEST_WALL=5m bash tool/reader_stress/run.sh fuzz smooth`。從指定種子連跑 RUNS 個，時間上限每組分開算，不含排隊。可單跑任一組。固定每字 2 微秒，另用 `READER_FIXED_LAYOUT_COST=20`。預設從 2.625 倍開始，另用 `READER_SCALE=3`。每次在 `.local/reader-stress/` 建新目錄，`environment.json` 記引擎、字型雜湊與提交，`conditions.tsv` 列各組成本、字型和環境指紋。失敗回非零。詳見[盤點與反例](../research/reader-stress-audit.md)。
 - `fuzz` 每個種子混合拖、甩、急捲、反向、連翻、跳章、字級、顏色、尺寸、自動捲動、重開與正文中切倍率，最後固定實體尺寸模擬更改系統顯示大小。看 `fuzz-<種子>.json` 的 `failures`，用相同種子、成本、起始倍率加上印出的 `REPLAY_STEPS` 重播最短操作。急捲碰到已排版邊緣少走列為[已知第 2 類](../research/reader-bombard.md)，仍回傳失敗。
-- `smooth` 用 120 Hz 慣性、逐步降低自動捲動速度、停穩和跳章，查步距、行間相對位移、閃爍、換場位置與紙面透明度。看 `smooth.json` 的種子與幀號，在 `smooth/<種子>/` 查原始記錄。重建和排版突增只列在 `work_spikes`，無法由此推定裝置掉幀。只重算判讀用 `python3 -I tool/reader_stress/smooth.py <輸出目錄>/smooth`。
+- `smooth` 用 120 Hz 慣性、逐步降低自動捲動速度、停穩和跳章，查步距、行間相對位移、閃爍、換場位置與紙面透明度。看 `smooth.json` 的種子與幀號，在 `smooth/<種子>/` 查逐幀數值與像素判讀。捲動時只保留最近三幀做比較，偵測到像素異常才把當時的畫面存成 PNG。重建和排版突增只列在 `work_spikes`，無法由此推定裝置掉幀。重算數值並讀取已保存的像素判讀用 `python3 -I tool/reader_stress/smooth.py <輸出目錄>/smooth`。要重驗像素演算法，使用原種子重新取樣。
 - 閱讀器離線壓測按需跑 `tool/reader_stress/run.sh`。預設七組，可指定一組或多組：`fixed` 跨章與操作 500 次、`close` 返回重開 100 次、`ctrl` 先停再返回對照、`edge` 慢章與接手、`light` 與 `dark` 字行比對、`soak` 模擬連讀 30 分鐘。另用 `gc` 量拖動 6 秒、`continuous` 量連拖 60 秒的回收時機。原始記錄與各組耗時在 `.local/reader-stress/`。
 - 原路回捲用 `tool/reader_stress/run.sh return`，核對短程、長程及快速回捲的可見範圍、進度、尺寸共用、每次更新製圖數及離開後保留的段落，讀輸出目錄的 `*-path.tsv` 和 `*-live.tsv`。
 - 單獨重播淺深色逐幀畫面用 `tool/reader_stress/run.sh visual`。核對同一版連跑兩次，或兩版同主題的逐幀原圖是否逐位元相同，用 `python3 tool/reader_stress/quality.py <畫面目錄> --reference <另一次畫面目錄>`，結果列出有差異的幀與像素範圍。

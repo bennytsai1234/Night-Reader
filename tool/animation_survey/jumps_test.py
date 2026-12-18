@@ -54,6 +54,12 @@ class FindJumpsTest(unittest.TestCase):
         s = [0.3] * 5 + [1.0, 1.1, 1.0] + [0.3] * 15
         self.assertEqual(jumps.find_jumps(series(s)), [])
 
+    def test_flash_from_rest(self):
+        m = series([8.0, 8.0])
+        m['skip'][5] = 0.0
+        self.assertEqual(kinds(jumps.find_jumps(m)), [('過程跳變', '閃一格')])
+        self.assertFalse(jumps.find_jumps(series([8.0, 8.0])))
+
     def test_one_frame_flash(self):
         m = series(ease_out())
         i = 5 + 12

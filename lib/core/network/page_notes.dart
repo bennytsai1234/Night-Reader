@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:night_reader/core/network/page_digest.dart';
 
 // 網站檢查（`judgeSite`）認首頁是不是防護頁、是不是只有一段轉址程式時用
@@ -39,7 +40,7 @@ const int _shortPageLength = 1000;
 /// 書源的 Cookie），跟到登出按鈕的網址會把讀者登出。
 String? scriptRedirectOf(String body) {
   if (!body.trimLeft().startsWith('<')) return null;
-  final page = _scanPage(body);
+  final page = scanPage(body, body.indexOf);
   final found =
       page.redirect ?? _metaRefresh.firstMatch(page.visible)?.group(1);
   if (found == null) return null;
@@ -53,17 +54,21 @@ String? scriptRedirectOf(String body) {
 /// 遇到 `<script …>` 抽出裡面的程式找最外層轉址（[_topLevelCode]）；回傳的
 /// [visible] 是拿掉註解與 `<script>` 區塊後剩下的文字，給 `<meta refresh>`
 /// 比對。
-({String visible, String? redirect}) _scanPage(String body) {
+@visibleForTesting
+({String visible, String? redirect}) scanPage(
+  String body,
+  int Function(String, int) find,
+) {
   final visible = StringBuffer();
   String? redirect;
   var i = 0;
   while (i < body.length) {
     if (body.startsWith('<!--', i)) {
-      final end = body.indexOf('-->', i + 4);
+      final end = find('-->', i + 4);
       i = end < 0 ? body.length : end + 3;
       continue;
     }
-    final open = _scriptTagEnd(body, i);
+    final open = _scriptTagEnd(body, i, find);
     if (open == _noTagEnd) {
       // `<script` 後面整頁都沒有 `>`：後面的 `<script` 也都沒有，剩下的
       // 照一般文字，不再一個個往後找。
@@ -77,7 +82,7 @@ String? scriptRedirectOf(String body) {
       if (close < 0) {
         i = body.length;
       } else {
-        final tagEnd = body.indexOf('>', close);
+        final tagEnd = find('>', close);
         i = tagEnd < 0 ? body.length : tagEnd + 1;
       }
       continue;
@@ -93,13 +98,13 @@ const int _noTagEnd = -2;
 
 /// [i] 是 `<script` 開頭時，傳回這個標籤的 `>` 在哪；不是時是 -1，後面
 /// 沒有 `>` 時是 [_noTagEnd]。
-int _scriptTagEnd(String body, int i) {
+int _scriptTagEnd(String body, int i, int Function(String, int) find) {
   const name = '<script';
   if (i + name.length > body.length) return -1;
   if (body.substring(i, i + name.length).toLowerCase() != name) return -1;
   final after = i + name.length;
   if (after < body.length && _isWordChar(body[after])) return -1;
-  final end = body.indexOf('>', after);
+  final end = find('>', after);
   return end < 0 ? _noTagEnd : end;
 }
 

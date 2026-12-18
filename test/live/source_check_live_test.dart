@@ -4,7 +4,7 @@
 /// 手機的 `/sdcard/Download/分享儲存/`，用 `adb pull` 拉到電腦。
 ///
 /// ```sh
-/// NR_SOURCES=<書源 JSON> tool/flutter_test.sh --run-skipped -t live test/live
+/// NR_SOURCES=<書源 JSON> tool/flutter_test.sh --run-skipped -t live test/live/source_check_live_test.dart
 /// ```
 ///
 /// - `NR_ONLY=<書源名稱的一部分>`：只跑名稱含這段字的書源。
@@ -43,6 +43,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../test_helper.dart';
+import 'live_input.dart';
 
 /// 不用 TestWidgetsFlutterBinding：它會把網路請求都擋成 400。
 class _MinimalServicesBinding extends BindingBase
@@ -73,6 +74,30 @@ class _TempPaths extends PathProviderPlatform {
 }
 
 void main() {
+  final env = Platform.environment;
+  if (!hasLiveInputs(env, ['NR_SOURCES'])) return;
+  final path = env['NR_SOURCES']!;
+  final only = env['NR_ONLY'];
+  final out = env['NR_OUT'];
+  final config = IsolateCheckConfig(
+    keyword: env['NR_KEYWORD'] ?? '我的',
+    timeoutSeconds: positiveSetting(env, 'NR_TIMEOUT', 20),
+    checkSearch: true,
+    checkDiscovery: env['NR_DISCOVERY'] == '1',
+    checkInfo: true,
+    checkCategory: true,
+    checkContent: true,
+  );
+  final decoded = jsonDecode(File(path).readAsStringSync());
+  final sources = [
+    for (final json
+        in (decoded is List ? decoded : [decoded]).cast<Map<String, dynamic>>())
+      if (only == null || (json['bookSourceName'] as String).contains(only))
+        json,
+  ];
+  final parallel = positiveSetting(env, 'NR_PARALLEL', 1);
+
+  if (sources.isEmpty) throw StateError('沒有符合條件的書源，請核對 NR_SOURCES 與 NR_ONLY');
   _MinimalServicesBinding.ensureInitialized();
 
   final root = Directory.systemTemp.createTempSync('night_reader_live_');
@@ -98,32 +123,6 @@ void main() {
       // 資料庫檔案在 Windows 上可能還被鎖著；暫存資料夾留給系統清。
     }
   });
-
-  final env = Platform.environment;
-  final path = env['NR_SOURCES'];
-  if (path == null) {
-    test('NR_SOURCES', () => fail('用 NR_SOURCES 指定書源 JSON 檔'));
-    return;
-  }
-  final only = env['NR_ONLY'];
-  final out = env['NR_OUT'];
-  final config = IsolateCheckConfig(
-    keyword: env['NR_KEYWORD'] ?? '我的',
-    timeoutSeconds: int.tryParse(env['NR_TIMEOUT'] ?? '') ?? 20,
-    checkSearch: true,
-    checkDiscovery: env['NR_DISCOVERY'] == '1',
-    checkInfo: true,
-    checkCategory: true,
-    checkContent: true,
-  );
-  final decoded = jsonDecode(File(path).readAsStringSync());
-  final sources = [
-    for (final json
-        in (decoded is List ? decoded : [decoded]).cast<Map<String, dynamic>>())
-      if (only == null || (json['bookSourceName'] as String).contains(only))
-        json,
-  ];
-  final parallel = int.tryParse(env['NR_PARALLEL'] ?? '') ?? 1;
 
   Future<void> check(Map<String, dynamic> json) async {
     final name = json['bookSourceName'] as String;

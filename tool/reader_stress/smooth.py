@@ -2,6 +2,7 @@
 from collections import Counter, deque
 from itertools import groupby
 import json
+from io import BytesIO
 from pathlib import Path
 from statistics import median
 import sys
@@ -114,14 +115,58 @@ def work_spikes(rows):
     return spikes
 
 
-def inspect(directory):
+def check_image(images, row, source):
+    i = row['frame']
+    image = source.convert('RGBA')
+    issues = [dict(frame=i, **issue)
+              for issue in inspect_blocks(row['blocks'], image.getchannel('A'))]
+    images.append((snap(row['painted']), image))
+    if len(images) >= 2:
+        issues.extend(picture_errors(images, i))
+    return issues
+
+
+def stream_pixels(directory, pipe):
+    """每幀一行 JSON 加指定長度的 PNG。階段切換時不跨段比較。"""
+    images = deque(maxlen=3)
+    samples = []
+    for line in pipe:
+        header = json.loads(line)
+        row, length = header['row'], header['length']
+        i = row['frame']
+        checked(i == len(samples) and length > 0, '像素幀序或長度不符')
+        if samples and samples[-1]['row']['phase'] != row['phase']:
+            images.clear()
+        payload = pipe.read(length)
+        checked(len(payload) == length, f'第 {i} 幀資料不完整')
+        with Image.open(BytesIO(payload)) as source:
+            issues = check_image(images, row, source)
+            samples.append(dict(row=row, size=source.size, issues=issues))
+        if issues:
+            for offset, (_, image) in enumerate(reversed(images)):
+                path = directory / f'{i-offset}.png'
+                if not path.exists():
+                    image.save(path)
+    checked(samples, '缺少像素取樣')
+    (directory / 'pixels.json').write_text(json.dumps(samples, ensure_ascii=False), encoding='utf-8')
+
+
+def inspect(directory, mode="smooth"):
     data = json.loads((directory / 'frames.json').read_text(encoding='utf-8'))
+    checked(mode in ('smooth', 'rhythm') and data.get('mode', 'smooth') == mode,
+            '取樣模式不符，數值快測不能代替畫面驗收')
+    phases = ['fling', 'auto'] if mode == 'rhythm' else ['fling', 'auto', 'change']
     rows = data.pop('rows')
     checked([r['frame'] for r in rows] == list(range(len(rows))), '幀序不完整')
-    checked([k for k, _ in groupby(r['phase'] for r in rows)] == ['fling', 'auto', 'change'],
-            '缺少慣性、自動捲動或跳章')
+    checked([k for k, _ in groupby(r['phase'] for r in rows)] == phases,
+            '取樣階段不完整')
     errors, spikes = [], []
     size = tuple(data['size'])
+    streamed = data.get('pixels') == 'stream'
+    samples = []
+    if streamed:
+        checked(mode == 'smooth', '數值模式不應有像素紀錄')
+        samples = json.loads((directory / 'pixels.json').read_text(encoding='utf-8'))
     for phase, group in groupby(rows, lambda r: r['phase']):
         segment = list(group)
         checked(len(segment) >= 4, '缺少過程或停穩幀')
@@ -133,33 +178,37 @@ def inspect(directory):
         checked(max(steps) > 1 and any(0 < step < 1 for step in steps) and abs(steps[-1]) < .001,
                 '沒有從高速減至低速並停穩')
         errors.extend(rhythm(segment))
+        if mode == 'rhythm':
+            continue
         images = deque(maxlen=3)
         for row in segment:
             i = row['frame']
             if row['paper']:
                 errors.append(dict(frame=i, kind='捲動中閃現遮罩'))
-            with Image.open(directory / f'{i}.png') as source:
-                checked(source.size == size, f'第 {i} 幀畫面尺寸錯誤')
-                image = source.convert('RGBA')
-            # 紙外是透明底，完整段落至少要有筆畫。
-            for issue in inspect_blocks(row['blocks'], image.getchannel('A')):
-                errors.append(dict(frame=i, **issue))
-            images.append((snap(row['painted']), image))
-            if len(images) >= 2:
-                errors.extend(picture_errors(images, i))
+            if streamed:
+                sample = samples[i]
+                checked(sample['row'] == row and sample['size'] == list(size),
+                        f'第 {i} 幀像素紀錄不符')
+                errors.extend(sample['issues'])
+            else:
+                with Image.open(directory / f'{i}.png') as source:
+                    checked(source.size == size, f'第 {i} 幀畫面尺寸錯誤')
+                    errors.extend(check_image(images, row, source))
+    if streamed:
+        checked(len(samples) == sum(r['phase'] != 'change' for r in rows), '像素紀錄數量不符')
     return dict(**data, frames=len(rows), errors=errors, work_spikes=spikes,
                 counts=dict(Counter(e['kind'] for e in errors)))
 
 
-def main(folder):
+def main(folder, mode="smooth"):
     reports = []
     for directory in sorted(folder.iterdir()):
         try:
-            report = inspect(directory)
+            report = inspect(directory, mode)
         except (ValueError, KeyError, TypeError, OSError, IndexError) as error:
             raise ValueError(f'seed={directory.name} {error}') from error
         reports.append(report)
-        print(f"SMOOTH seed={report['seed']} {report['frames']} 幀，異常 {report['counts']}，"
+        print(f"{mode.upper()} seed={report['seed']} {report['frames']} 幀，異常 {report['counts']}，"
               f"工作量尖峰 {len(report['work_spikes'])} 筆", file=sys.stderr)
         for issue in report['errors'][:10]:
             print(f"seed={report['seed']} frame={issue['frame']} {issue['kind']}", file=sys.stderr)
@@ -170,7 +219,10 @@ def main(folder):
 
 if __name__ == '__main__':
     try:
-        sys.exit(main(Path(sys.argv[1])))
+        if sys.argv[1] == '--stream':
+            stream_pixels(Path(sys.argv[2]), sys.stdin.buffer)
+            sys.exit(0)
+        sys.exit(main(Path(sys.argv[1]), *sys.argv[2:]))
     except (ValueError, KeyError, TypeError, OSError, IndexError) as error:
         print(f'無法驗收：{error}', file=sys.stderr)
         sys.exit(2)

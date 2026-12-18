@@ -68,7 +68,7 @@
 | B3 | 書籤可寫附註 | 刻意不同 | 夜讀的附註寫在標註的備忘（ADR 0044）；匯入 Legado 書籤時有附註的轉成帶備忘的標註，見 K3 |
 | B4 | 書籤清單：這本書、所有書 | 一樣 | 目錄面板的「書籤」分頁與「閱讀紀錄」 |
 | B5 | 刪除書籤 | 一樣 | |
-| B6 | 書籤匯出 JSON、Markdown | 少一個選項 | 夜讀能匯出標註，書籤不能 |
+| B6 | 書籤匯出 JSON、Markdown | 少一個選項 | 夜讀可將書籤與標註合併匯出為 Markdown（#639），未提供獨立 JSON 匯出。 |
 
 ### 朗讀
 
@@ -339,7 +339,7 @@
 ### 書籤
 
 - [x] **B1　不選字也能加書籤（已做，#639）**：Legado 閱讀選單「添加書籤」在這一頁的開頭留一個，同時跳出附註框（`legado:ui/book/read/ReadBookActivity.kt` 的 `menu_add_bookmark`）。夜讀只能選字後按「書籤」（`docs/design/reader.md`「書籤」），想在讀到的地方隨手留一個要先長按選字。要補的話放閱讀器「更多」，留在畫面頂端那一句的開頭。
-- [x] **B6　匯出書籤（已做，#639）**：Legado 目錄頁的書籤分頁可以匯出 JSON 與 Markdown（`legado:ui/book/toc/TocViewModel.kt:83-120`）。夜讀「閱讀紀錄」與目錄面板只匯出標註（`lib/core/backup/highlight_export.dart`），書籤沒有。要補的話併進標註匯出的同一個 Markdown 檔。
+- [x] **B6　匯出書籤（已做，#639）**：書籤與標註合併匯出為 Markdown，見 `lib/core/backup/bookmark_highlight_export.dart`。
 
 ### 朗讀
 

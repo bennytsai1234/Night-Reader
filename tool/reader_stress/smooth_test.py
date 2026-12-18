@@ -1,5 +1,6 @@
 """直接篡改實體步距、像素、紙面與工作量，避免只測觸控位置。"""
 from itertools import accumulate
+import json
 from pathlib import Path
 import sys
 
@@ -7,7 +8,7 @@ from PIL import Image, ImageDraw
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from smooth import picture_errors, rhythm, transition, work_spikes
+from smooth import inspect, picture_errors, rhythm, transition, work_spikes
 
 
 def steps(actual, expected):
@@ -106,3 +107,49 @@ def test_transition_catches_rendered_shift_at_rest():
             for i in range(21)]
     rows[-1]['painted'] = 1
     assert transition(rows) == [dict(frame=20, kind='換場位置跳變')]
+
+
+def test_numeric_capture_checks_motion_without_images(tmp_path):
+    rows = []
+    for phase in ('fling', 'auto'):
+        for pos in (0, 2, 2.5, 3, 3):
+            rows.append(dict(frame=len(rows), phase=phase, position=pos,
+                             painted=pos, target=pos, work=dict(rebuilt=1, laidOut=2)))
+    path = tmp_path / 'frames.json'
+    data = dict(rows=rows, mode='rhythm', size=[10, 20])
+    path.write_text(json.dumps(data))
+    assert not inspect(tmp_path, 'rhythm')['errors']
+    with pytest.raises(ValueError, match='取樣模式不符'):
+        inspect(tmp_path)
+    rows[-1]['painted'] += 2
+    path.write_text(json.dumps(data))
+    assert inspect(tmp_path, 'rhythm')['errors'][-1]['kind'] == '停穩跳變'
+    rows.pop(1)
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match='幀序不完整'):
+        inspect(tmp_path, 'rhythm')
+
+
+def test_stream_keeps_only_flash_evidence(tmp_path):
+    from io import BytesIO
+    from smooth import stream_pixels
+
+    def packet(i, image):
+        png = BytesIO()
+        image.save(png, format='PNG')
+        row = dict(frame=i, phase='fling', painted=0, blocks=[[0, 0, 0, 64]])
+        return (json.dumps(dict(row=row, length=png.tell())) + '\n').encode() + png.getvalue()
+
+    page = pages()[0][1]
+    clean = b''.join(packet(i, page) for i in range(5))
+    stream_pixels(tmp_path, BytesIO(clean))
+    assert not list(tmp_path.glob('*.png'))
+    broken = page.copy()
+    broken.paste((0, 0, 0, 0), (0, 0, 32, 64))
+    stream_pixels(tmp_path, BytesIO(clean + packet(5, broken) + packet(6, page)))
+    records = json.loads((tmp_path / 'pixels.json').read_text())
+    assert '整段空白' in {e['kind'] for e in records[5]['issues']}
+    assert '單幀閃爍' in {e['kind'] for e in records[6]['issues']}
+    assert {p.stem for p in tmp_path.glob('*.png')} == {'3', '4', '5', '6'}
+    with pytest.raises(ValueError, match='資料不完整'):
+        stream_pixels(tmp_path, BytesIO(clean[:-1]))

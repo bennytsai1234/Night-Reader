@@ -36,6 +36,7 @@ void main() {
         .where((line) => line.trim().isNotEmpty)
         .map((line) => jsonDecode(line) as Map<String, dynamic>)
         .toList();
+    expect(entries, isNotEmpty, reason: '正文索引沒有章節');
     final chapters = <Map<String, Object?>>[];
     final ruleCounts = <String, int>{};
     var linesBefore = 0;
@@ -65,6 +66,8 @@ void main() {
         'joins': joins,
       });
     }
+    expect(linesBefore, greaterThan(0), reason: '索引內沒有可供驗證的正文');
+    expect(linesAfter, greaterThan(0), reason: '修復後沒有正文');
     File(reportPath).writeAsStringSync(
       const JsonEncoder.withIndent(' ').convert({
         'chapters': chapters.length,

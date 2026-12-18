@@ -86,7 +86,7 @@ String _normalizeTypographyLine(
   result = _normalizeAmbiguousWidthPunctuation(result);
   result = _normalizePairedQuotes(result);
   result = _normalizePairedSingleQuotes(result);
-  result = _normalizeBrackets(result);
+  result = normalizeBracketRunes(result.runes.toList(growable: false));
   result = _mapCjkOnlyPunctuation(result);
   if (!preserveCjkSpaces) {
     result = _removeCjkSpaces(result);
@@ -516,8 +516,9 @@ bool _isQuoteClosingFollower(int rune) {
 /// 半形括號在 CJK 脈絡下成對轉全形：`()`→`（）`、`[]`→`【】`
 /// （`【】` 隨後由 [_mapCjkOnlyPunctuation] 統一轉 `「」`）。
 /// 同行成對＋逐對 CJK 脈絡判定；純西文（`f(x)`、`[1]`）不動。
-String _normalizeBrackets(String input) {
-  final runes = input.runes.toList(growable: false);
+@visibleForTesting
+String normalizeBracketRunes(List<int> runes) {
+  final cjkBefore = _cjkContextCounts(runes);
   final output = List<String>.generate(
     runes.length,
     (index) => String.fromCharCode(runes[index]),
@@ -525,6 +526,7 @@ String _normalizeBrackets(String input) {
   );
   _convertBracketPairs(
     runes,
+    cjkBefore,
     output,
     open: 0x28,
     close: 0x29,
@@ -533,6 +535,7 @@ String _normalizeBrackets(String input) {
   );
   _convertBracketPairs(
     runes,
+    cjkBefore,
     output,
     open: 0x5B,
     close: 0x5D,
@@ -544,6 +547,7 @@ String _normalizeBrackets(String input) {
 
 void _convertBracketPairs(
   List<int> runes,
+  List<int> cjkBefore,
   List<String> output, {
   required int open,
   required int close,
@@ -553,7 +557,6 @@ void _convertBracketPairs(
   // 巢狀的照層次配對（`(她想(真的嗎)還是假的)` 內外兩對都轉）；換行時沒配到
   // 的左括號、多出來的右括號原樣留著。
   final opens = <int>[];
-  final cjkBefore = _cjkContextCounts(runes);
   for (var index = 0; index < runes.length; index += 1) {
     final rune = runes[index];
     if (rune == 0x0A) {

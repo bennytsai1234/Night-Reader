@@ -1,18 +1,20 @@
 #!/bin/sh
-# 檢查說明文件裡寫的「`名稱` 技能」都找得到：專案的 .claude/skills/，或這台電腦
-# 裝的 ~/.claude/skills/。全域技能改名或拿掉時，文件常留著舊名字。技能只裝在本機，
-# CI 上沒有，所以只在推送前的 hook 跑；這台沒有 ~/.claude/skills/ 就略過。
-#
-#   sh tool/skill_refs.sh
-# 結束碼：0 全都找得到或略過，1 有找不到的（印出檔案與行號）。
-global="$HOME/.claude/skills"
-if [ ! -d "$global" ]; then
-  echo "skill-refs: 這台沒有 $global，略過。"
+# 推送前檢查文件引用的本機及專案技能。沒有安裝技能的環境略過。
+if [ ! -d "$HOME/skills" ] && [ ! -d "$HOME/.codex/skills" ] && [ ! -d "$HOME/.claude/skills" ]; then
+  echo "skill-refs: 沒有本機技能目錄，略過。"
   exit 0
 fi
-missing=$(git grep -n -o -E '`[a-z0-9-]+` ?技能' -- '*.md' | while IFS=: read -r file line match; do
-  name=$(printf '%s' "$match" | sed -E 's/^`([a-z0-9-]+)`.*/\1/')
-  if [ ! -f ".claude/skills/$name/SKILL.md" ] && [ ! -f "$global/$name/SKILL.md" ]; then
+
+has_skill() {
+  for root in .codex/skills .claude/skills "$HOME/skills" "$HOME/.codex/skills" "$HOME/.claude/skills"; do
+    if [ -f "$root/$1/SKILL.md" ]; then return 0; fi
+  done
+  return 1
+}
+
+missing=$(git grep -n -o -E '`/?[a-z0-9-]+` ?技能' -- '*.md' | while IFS=: read -r file line match; do
+  name=$(printf '%s' "$match" | sed -E 's|^`/?([a-z0-9-]+)`.*|\1|')
+  if ! has_skill "$name"; then
     printf 'skill-refs: %s:%s 找不到「%s」技能\n' "$file" "$line" "$name"
   fi
 done)

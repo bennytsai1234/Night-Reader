@@ -52,6 +52,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../test_helper.dart';
+import 'live_input.dart';
 
 class _MinimalServicesBinding extends BindingBase
     with SchedulerBinding, ServicesBinding {
@@ -76,6 +77,9 @@ class _TempPaths extends PathProviderPlatform {
 }
 
 void main() {
+  final env = Platform.environment;
+  if (!hasLiveInputs(env, ['NR_SOURCES', 'NR_AI_KEY_FILE', 'NR_OUT'])) return;
+  final path = env['NR_SOURCES']!;
   _MinimalServicesBinding.ensureInitialized();
   final root = Directory.systemTemp.createTempSync('night_reader_ai_');
   setUpAll(() async {
@@ -99,15 +103,13 @@ void main() {
     await AppDatabase().close();
   });
 
-  final env = Platform.environment;
-  final path = env['NR_SOURCES'];
-  if (path == null) return;
   final key = File(env['NR_AI_KEY_FILE']!).readAsStringSync().trim();
   final out = env['NR_OUT']!;
   final all = [
     for (final json in (jsonDecode(File(path).readAsStringSync()) as List))
       BookSource.fromJson(json as Map<String, dynamic>),
   ];
+  if (all.isEmpty) throw StateError('NR_SOURCES 沒有書源');
   final casesPath = env['NR_CASES'];
   final only = env['NR_ONLY']?.split(',').map((name) => name.trim()).toSet();
   final cases = casesPath == null
@@ -157,9 +159,11 @@ void main() {
         model: env['NR_AI_MODEL'] ?? 'deepseek-flash',
         effort: env['NR_AI_EFFORT'] ?? '',
       ),
-      aiConcurrency:
-          int.tryParse(env['NR_AI_CONCURRENCY'] ?? '') ??
-          SourceRepairBatch.defaultAiConcurrency,
+      aiConcurrency: positiveSetting(
+        env,
+        'NR_AI_CONCURRENCY',
+        SourceRepairBatch.defaultAiConcurrency,
+      ),
     );
     final logs = '${(await CrashHandler.logDirectory()).path}/ai-repair';
     debugPrint('##### 完整修復紀錄：$logs');
