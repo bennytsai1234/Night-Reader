@@ -226,7 +226,10 @@ def save(im, frames, name):
     if frames is None:
         im.save(dst, 'WEBP', quality=86, method=6)
     else:
-        frames[0].save(dst, 'WEBP', save_all=True, append_images=frames[1:], duration=round(1000 / FPS),
+        # 逐格取整會讓 180 格少 60ms，改由時間軸的相鄰刻度相減。
+        ticks = [round(i * 1000 / FPS) for i in range(len(frames) + 1)]
+        durations = [end - start for start, end in zip(ticks, ticks[1:])]
+        frames[0].save(dst, 'WEBP', save_all=True, append_images=frames[1:], duration=durations,
                        loop=0, **ANIM_ENCODE)
     kb = dst.stat().st_size // 1024
     print(f'{name}: {im.size[0]}x{im.size[1]}' + (f' {len(frames)} 幀' if frames else '') + f' {kb} KB')
@@ -274,7 +277,8 @@ def render(name, card, tmp):
     save(base, frames, name)
 
 
-all_cards = cards()
-with tempfile.TemporaryDirectory() as tmp:
-    for n in sys.argv[1:] or list(all_cards):
-        render(n, all_cards[n], tmp)
+if __name__ == '__main__':
+    all_cards = cards()
+    with tempfile.TemporaryDirectory() as tmp:
+        for n in sys.argv[1:] or list(all_cards):
+            render(n, all_cards[n], tmp)
