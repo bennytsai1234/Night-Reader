@@ -2,8 +2,6 @@
 @Tags(['animation_survey'])
 library;
 
-import 'dart:async';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/download/download_service.dart';
@@ -67,12 +65,13 @@ void main() {
 
     await runSurvey(
       tester,
-      steps: () async {
+      seed: () async {
+        // 空資料庫先完成還原，避免稍後的回覆蓋過巡檢任務。
         service = DownloadService();
-        // 單例第一次建立時從資料庫讀任務（空的），讀完才放進我們的任務，不然會被蓋掉。
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 300)),
-        );
+        await service.resumeRestoredDownloads();
+        expect(service.tasks, isEmpty);
+      },
+      steps: () async {
         await rest(tester);
         resetTasks();
 
@@ -107,25 +106,47 @@ void main() {
 
         // 下載中那本每秒抓完一章（同 DownloadExecutor 一章抓完時做的事），
         // 一共三次；進度只該重建那一列。
-        var updates = 0;
-        Timer? ticker;
+        const chapters = 3;
+        final interval = surveyFrames(const Duration(seconds: 1));
+        final task = service.tasks.first;
+        final initial = task.successCount;
+        var completed = 0;
+        var verified = 0;
+        void checkProgress() {
+          expect(
+            find.textContaining('${initial + completed} / ${task.totalCount} '),
+            findsOneWidget,
+          );
+        }
+
         await surveyStep(
           tester,
           area: _area,
           key: 'download04',
           label: '下載中的書每秒抓完一章，進度更新三次',
-          action: () async {
-            final task = service.tasks.first;
-            ticker = Timer.periodic(const Duration(seconds: 1), (timer) {
-              task.successCount++;
-              task.lastUpdateTime = DateTime.now().millisecondsSinceEpoch;
-              service.update();
-              if (++updates == 3) timer.cancel();
-            });
+          action: () async {},
+          maxFrames: interval * chapters + surveyMaxFrames,
+          onFrame: (frame) async {
+            final elapsed = frame + 1;
+            if (elapsed % interval != 0) return;
+            final chapter = elapsed ~/ interval;
+            if (chapter > chapters) return;
+            completed = chapter;
+            task.successCount++;
+            task.lastUpdateTime = now + chapter * 1000;
+            service.update();
           },
-          until: () => updates == 3 && surveyQuiet(),
+          // 每次更新畫完、該格計時結束後，才查畫面上的章數。
+          until: () {
+            if (verified != completed) {
+              expect(completed, verified + 1);
+              checkProgress();
+              verified = completed;
+            }
+            return verified == chapters && surveyQuiet();
+          },
         );
-        ticker?.cancel();
+        expect(verified, chapters);
 
         await surveyStep(
           tester,

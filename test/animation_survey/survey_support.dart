@@ -245,6 +245,7 @@ Future<void> surveyStep(
   bool paintFirst = true,
   // 點下去後要等資料才推頁面的，第一格畫面還沒動；至少錄 20 格（約 0.17 秒）。
   int minFrames = 20,
+  int maxFrames = surveyMaxFrames,
 }) async {
   assert(!key.contains('-'), '步驟鍵不能有 -：$key');
   final done = until ?? surveyQuiet;
@@ -253,7 +254,7 @@ Future<void> surveyStep(
   bool stop() {
     if (frames < minFrames) return false;
     if (done()) return true;
-    if (frames >= surveyMaxFrames) return timedOut = true;
+    if (frames >= maxFrames) return timedOut = true;
     return false;
   }
 
