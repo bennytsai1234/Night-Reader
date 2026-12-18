@@ -822,7 +822,7 @@ class _BreathClock extends ChangeNotifier implements SkeletonPhase {
   /// 這一刻整個畫面寬的呼吸漸層：螢幕座標從左緣（x = 0）到右緣
   /// （x = [viewWidth]），每 1/32 個畫面寬一個停點，顏色是 [color] 乘上那個
   /// 位置的深淺。同一個骨架每一幀每種顏色只建一道，底下每個形狀共用
-  /// （[SkeletonBox] 這類形狀），呼吸每一幀的成本不跟著形狀數變多。整片一樣深時
+  /// （[SkeletonBox] 這類形狀），漸層數不隨形狀數增加，各形狀仍分別繪製。整片一樣深時
   /// （等開始、收住了、整片一起呼吸）回傳 null，用單色畫。
   @override
   ui.Gradient? gradient(Color color, SkeletonBreath breath, double viewWidth) {
