@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/features/reader/text_view/anchor/anchor_manager.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/overlay/reader_text_selection_layer.dart';
@@ -32,6 +33,11 @@ Map<BlockKey, double> _physicalTops() {
   expect(tops, isNotEmpty);
   return tops;
 }
+
+/// 畫面上每個段落的上緣（邏輯像素）。
+Map<BlockKey, double> _logicalTops() => {
+  for (final entry in _physicalTops().entries) entry.key: entry.value / _ratio,
+};
 
 /// 每兩個段落的距離都是整數個實體像素：取整只看捲動位置，所有字行落在
 /// 同一組像素格上，不因文件從哪一段起算而換格。
@@ -120,6 +126,39 @@ void main() {
         );
       }
     }
+  });
+
+  testWidgets('讀到深處時換螢幕像素倍率，畫面上的字不跟著移動', (tester) async {
+    final reader = ReaderInteractionHarness(scale: _ratio);
+    await reader.pumpReader(tester, customRuntime: _runtime());
+    await reader.settle(tester);
+    await _scrollDeepIntoNextChapter(tester, reader);
+    final location = reader.runtime.captureVisibleLocation()!;
+    // 錨線那一段的上緣（邏輯像素）。
+    final anchorLine = AnchorManager.anchorOffsetInViewport(
+      readerTestSize.height,
+    );
+    final tops = _logicalTops();
+    final anchor = tops.entries
+        .where((entry) => entry.value <= anchorLine)
+        .reduce((a, b) => a.value >= b.value ? a : b);
+
+    // 系統顯示大小變了：倍率換掉，邏輯尺寸不變，版面不重排。
+    const ratio = 3.0;
+    tester.view.devicePixelRatio = ratio;
+    tester.view.physicalSize = readerTestSize * ratio;
+    await tester.pumpAndSettle(_step);
+
+    // 其他段照新的像素格各自補白，和錨線那段的距離會差幾分之一像素；
+    // 錨線那段最多跟著整頁對齊差一個實體像素。
+    expect(
+      (_logicalTops()[anchor.key]! - anchor.value).abs(),
+      lessThanOrEqualTo(1 / ratio + 1e-6),
+      reason: '錨線上的 ${anchor.key}',
+    );
+    final now = reader.runtime.captureVisibleLocation()!;
+    expect(now.chapterIndex, location.chapterIndex);
+    expect(now.charOffset, location.charOffset);
   });
 
   testWidgets('重開後長按畫面上的字，選到的就是畫在那裡的那一行', (tester) async {
