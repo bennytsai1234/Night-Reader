@@ -1,0 +1,121 @@
+// tool/flutter_test.sh --no-pub tool/reader_stress/proof.dart --dart-define=READER_FIXED_LAYOUT_COST=2
+import 'dart:ui' as ui;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/reader/session/reader_location.dart';
+
+import 'fuzz.dart' show shortest;
+import 'invariants.dart';
+
+void main() {
+  testWidgets('固定成本不讓引擎計時改變排版預算', (tester) async {
+    var calls = 0;
+    void measure(List<ui.FrameTiming> timings) {
+      calls++;
+    }
+
+    tester.binding.addTimingsCallback(measure);
+    try {
+      tester.platformDispatcher.onReportTimings?.call([
+        ui.FrameTiming(
+          vsyncStart: 0,
+          buildStart: 0,
+          buildFinish: 20000,
+          rasterStart: 20000,
+          rasterFinish: 40000,
+          rasterFinishWallTime: 40000,
+        ),
+      ]);
+      expect(calls, 0);
+    } finally {
+      tester.binding.removeTimingsCallback(measure);
+    }
+  });
+
+  test('取樣缺段、重疊、空頁、重複或漏掉最後一列都要報錯', () {
+    String? inspect(List<List<num>> blocks) =>
+        ReadingSample.coverage(blocks, 100);
+    expect(inspect([]), '空頁');
+    expect(
+      inspect([
+        [0, 0, 0, 50],
+        [0, 1, 51, 100],
+      ]),
+      '段落缺口',
+    );
+    expect(
+      inspect([
+        [0, 0, 0, 50],
+        [0, 1, 49, 100],
+      ]),
+      '段落重疊',
+    );
+    expect(
+      inspect([
+        [0, 0, 0, 50],
+        [0, 0, 50, 100],
+      ]),
+      '段落重複',
+    );
+    expect(
+      inspect([
+        [0, 0, 0, 99],
+      ]),
+      '底部缺段',
+    );
+    expect(
+      inspect([
+        [0, 0, .4, 99.8],
+      ]),
+      isNull,
+    );
+  });
+
+  test('跟手、進度、換行與還原分開判讀', () {
+    ReadingSample page(
+      double y,
+      int char, {
+      double shift = 0,
+      double offset = 0,
+      bool reflow = false,
+      int line = 3,
+    }) => ReadingSample(
+      y,
+      ReaderLocation(chapterIndex: 3, charOffset: char, visualOffsetPx: offset),
+      {(3, 1): -y + shift, (3, 2): 200 - y + shift},
+      line: (3, 1, line),
+      reflowed: reflow,
+    );
+    final original = page(0, 10);
+    expect(original.movement(page(30, 11), expected: 30), isNull);
+    expect(original.movement(page(29, 11), expected: 30), '未跟手');
+    expect(original.movement(page(30, 9)), '進度反向');
+    expect(page(0, 10, reflow: true).movement(page(1, 8, offset: 1)), isNull);
+    expect(
+      page(0, 10, reflow: true).movement(page(1, 8, offset: 1, line: 2)),
+      '進度反向',
+    );
+    expect(
+      original.movement(page(0, 10, shift: 27), restored: true),
+      '已顯示段落跳動',
+    );
+    expect(
+      original.movement(page(0, 10, offset: 8.064), restored: true),
+      '重開位置偏移',
+    );
+    expect(original.movement(page(0, 11), restored: true), '重開位置偏移');
+    expect(original.movement(page(30, 10, shift: 30), restored: true), isNull);
+  });
+
+  test('縮短保留必要的先後關係，找到比逐步刪除更短的重現', () async {
+    final path = await shortest(
+      ['font', 'drag', 'page', 'auto', 'scale'],
+      'scale',
+      (steps) async =>
+          steps.last == 'scale' &&
+          (steps.contains('font') ||
+              steps.contains('page') && steps.contains('auto')),
+    );
+    expect(path, ['font', 'scale']);
+  });
+}

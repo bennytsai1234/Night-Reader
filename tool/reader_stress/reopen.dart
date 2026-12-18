@@ -47,10 +47,15 @@ void main() {
       final f = find
           .descendant(of: view, matching: find.byType(CustomScrollView))
           .first;
+      final height = tester.getSize(f).height;
       final speed = 3500 + r.nextDouble() * 4000;
-      await tester.fling(f, const Offset(0, -370), speed);
+      await tester.fling(f, Offset(0, -height * .45), speed);
       await tester.pump(Duration(milliseconds: 45 + r.nextInt(120)));
-      await tester.fling(f, const Offset(0, 270), 2200 + r.nextDouble() * 2800);
+      await tester.fling(
+        f,
+        Offset(0, height * .33),
+        2200 + r.nextDouble() * 2800,
+      );
       await tester.pump(Duration(milliseconds: 12 + r.nextInt(100)));
       final p = tester.state<ScrollableState>(scroll).position;
       if (stop) {
@@ -58,6 +63,7 @@ void main() {
         await tester.pump();
       }
       final wasMoving = p.isScrollingNotifier.value;
+      expect(wasMoving, !stop, reason: '第 $round 輪返回前的慣性狀態不符');
       final before = p.pixels;
       final loc = visible();
       final trail = <String>[];
@@ -75,7 +81,7 @@ void main() {
           }
         }
       }
-      await back;
+      expect(await back, isTrue, reason: '返回未生效');
       await rest(tester);
       final db = await saved();
       await openReader(tester);

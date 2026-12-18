@@ -60,7 +60,9 @@ void main() {
       onFrame: (index) async {
         final time = step * index;
         if (index == 0) {
-          gesture = await tester.startGesture(const Offset(196, 700));
+          gesture = await tester.startGesture(
+            const Alignment(0, .65).withinRect(tester.getRect(scroll)),
+          );
         } else if (index <= dragFrames) {
           await gesture!.moveBy(
             const Offset(0, continuous ? -1 : -10),
@@ -83,7 +85,10 @@ void main() {
         }
       },
     );
-    expect(position.pixels - start, greaterThan(3000));
+    expect(
+      position.pixels - start,
+      greaterThan(position.viewportDimension * 3),
+    );
     expect(settled, isNotNull);
     expect(active(), isFalse);
     expect(transitions.values, contains(true));

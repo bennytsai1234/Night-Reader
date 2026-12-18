@@ -122,10 +122,10 @@ def inspect(folder, ideal):
                     issues.append('慢拖錯格')
             if jitter > 1:
                 issues.append('位移忽大忽小')
-            if missing:
-                issues.append('缺段')
-            elif pixel_difference:
-                issues.append('像素不同')
+        if missing:
+            issues.append('缺段')
+        elif pixel_difference:
+            issues.append('像素不同')
         if issues:
             failed.append(index)
             counts.update(issues)
@@ -139,7 +139,7 @@ def inspect(folder, ideal):
     checked(samples[-1]['target'] > meta['releaseMax'], '標準軌跡未超過起點預排範圍')
     conditions = dict(meta['conditions'], speed=meta['speed'], width=meta['width'],
                       height=meta['height'], scale=meta['scale'], chapters=meta['chapters'],
-                      dark=meta['dark'])
+                      dark=meta['dark'], environment=meta.get('environment'))
     by_phase = {phase: dict(frames=phases.count(phase),
                             failed=[i for i in failed if phases[i] == phase],
                             counts=dict(Counter(issue for i in failed if phases[i] == phase

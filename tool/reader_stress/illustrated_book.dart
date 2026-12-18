@@ -9,6 +9,7 @@ import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/illustration/illustration_images.dart';
 
 import '../../test/support/reader_interaction.dart';
+import 'sampling.dart';
 
 const _asset = 'assets/app-icon.png';
 
@@ -68,7 +69,7 @@ Future<void> withDecodedImage(
       ((readerTestSize.width -
                   readerTestStyle.paddingLeft -
                   readerTestStyle.paddingRight) *
-              2.625)
+              stressScale)
           .round();
   final image = await tester.runAsync(
     () => IllustrationImages.instance.load(_asset, width),

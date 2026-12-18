@@ -95,7 +95,8 @@ def inspect_blocks(blocks, ink):
         if (chapter, block) in seen:
             errors.append(dict(kind='段落重複', block=[chapter, block]))
         seen.add((chapter, block))
-        if top > edge + 0.01:
+        # 貼住視窗邊界時，連一整列像素都放不下的留白不算漏段。
+        if top > edge + 0.01 and (edge > 0 or top >= 1):
             errors.append(dict(kind='段落缺口', y=[edge, top]))
         if edge and top < edge - 0.01:
             errors.append(dict(kind='段落重疊', y=[top, edge]))
@@ -104,7 +105,7 @@ def inspect_blocks(blocks, ink):
             if not ink.crop(area).getbbox():
                 errors.append(dict(kind='整段空白', block=[chapter, block]))
         edge = max(edge, bottom)
-    if edge < ink.height - 0.01:
+    if edge <= ink.height - 1:
         errors.append(dict(kind='段落缺口', y=[edge, ink.height]))
     if not ink.getbbox():
         errors.append(dict(kind='整頁空白'))
@@ -119,11 +120,23 @@ def replay(folder):
     return meta, records
 
 
+def check_reference(row, image, background):
+    checked(row['blocks'], f"第 {row['frame']} 幀理想輪沒有段落")
+    errors = inspect_blocks(row['blocks'], ImageChops.difference(image, background))
+    checked(not errors, f"第 {row['frame']} 幀理想輪無效 {errors}")
+
+
+def check_environment(meta, other):
+    checked(meta.get('environment') == other.get('environment'), '兩次重播的字型或環境不同')
+
+
 def compare(folder, reference):
     """固定手勢和顯示條件下，逐張核對原始像素（含透明度）。"""
     checked(folder.resolve() != reference.resolve(), '請使用兩次獨立擷取的畫面')
     meta, records = replay(folder)
     baseline, original = replay(reference)
+    check_environment(meta, baseline)
+    background = Image.new('RGB', (meta['width'], meta['height']), 'black' if meta['dark'] else 'white')
     for key in ('frames', 'width', 'height', 'scale', 'dark'):
         checked(meta[key] == baseline[key], f'兩次重播條件不同：{key}')
     errors = []
@@ -131,6 +144,8 @@ def compare(folder, reference):
         first, second = json.loads(before), json.loads(after)
         checked(first['frame'] == second['frame'] == index and
                 first['target'] == second['target'], f'第 {index} 幀手勢不同')
+        if baseline.get('ideal'):
+            check_reference(first, frame_image(reference, index, background), background)
         old, new = reference / f'{index}.png', folder / f'{index}.png'
         with Image.open(old) as a, Image.open(new) as b:
             checked(a.size == b.size == (meta['width'], meta['height']),
@@ -256,6 +271,8 @@ def against_ideal(folder, ideal):
     checked(folder.resolve() != ideal.resolve(), '請使用兩次獨立擷取的畫面')
     meta, records = replay(folder)
     expected, perfect = replay(ideal)
+    check_environment(meta, expected)
+    checked(meta['settled'] and expected['settled'], '重播或理想輪未停穩')
     checked(expected.get('ideal') is True and not meta.get('ideal'), '理想畫面目錄放反了')
     for key in ('frames', 'width', 'height', 'scale', 'dark', 'conditions'):
         checked(meta.get(key) == expected.get(key), f'兩次重播條件不同：{key}')
@@ -275,6 +292,7 @@ def against_ideal(folder, ideal):
         position = record['position']
         checked(abs(best['position'] - position) <= 0.001, f'第 {index} 幀理想輪沒有停在同一位置')
         want = frame_image(ideal, index, background)
+        check_reference(best, want, background)
         digest = hashlib.sha256(want.tobytes()).digest()
         first = by_position.setdefault(round(position, 3), (index, digest))
         checked(first[1] == digest, f'第 {index} 幀理想畫面和第 {first[0]} 幀同位置卻不同')
@@ -309,7 +327,11 @@ def against_ideal(folder, ideal):
             steps.append(dict(frame=index, target=target, issues=issues))
     # 全新開書停不到同一個像素位置，只核對排版：共同段落的高度相同、上緣差同一段位移。
     fresh = []
-    for path in sorted(ideal.glob('fresh-*.json')):
+    paths = sorted(ideal.glob('fresh-*.json'))
+    if 'fresh' in expected or 'environment' in expected:
+        checked(expected.get('fresh') and sorted(expected['fresh']) ==
+                sorted(int(p.stem.split('-')[1]) for p in paths), '全新開書抽樣缺漏')
+    for path in paths:
         index = int(path.stem.split('-')[1])
         want = {(c, b): (top, bottom) for c, b, top, bottom in json.loads(perfect[index])['blocks']}
         got = {(c, b): (top, bottom) for c, b, top, bottom in json.loads(path.read_text(encoding='utf-8'))}
@@ -321,7 +343,7 @@ def against_ideal(folder, ideal):
                 f'第 {index} 幀理想畫面和全新開書的排版不同')
         fresh.append(dict(frame=index, blocks=len(common), shift=round(shift, 3)))
     conditions = dict(meta.get('conditions') or {}, width=width, height=height,
-                      scale=meta['scale'], dark=meta['dark'], path=route)
+                      scale=meta['scale'], dark=meta['dark'], path=route, environment=meta.get('environment'))
     return dict(frames=len(records), conditions=conditions,
                 failed=[s['frame'] for s in steps], steps=steps,
                 counts=dict(Counter(i['kind'] for s in steps for i in s['issues'])),
@@ -368,7 +390,7 @@ def main(argv=None):
             print(f"{result['frames']} 幀，{len(result['errors'])} 幀像素不同", file=sys.stderr)
             return int(bool(result['errors']))
         result = inspect(args.folder)
-    except (ValueError, KeyError, TypeError, OSError, OverflowError) as error:
+    except (ValueError, KeyError, TypeError, OSError, OverflowError, IndexError) as error:
         print(f'無法驗收：{error}', file=sys.stderr)
         return 2
     print(json.dumps(result, ensure_ascii=False, indent=2))

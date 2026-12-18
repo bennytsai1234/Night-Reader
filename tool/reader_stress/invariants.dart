@@ -1,0 +1,83 @@
+import 'package:night_reader/features/reader/session/reader_location.dart';
+
+typedef Block = (int, int);
+typedef Tops = Map<Block, double>;
+
+/// 比對時扣掉繪製取整，避免不同原點重開書的一個實體像素誤報。
+class ReadingSample {
+  ReadingSample(
+    this.position,
+    this.location,
+    this.tops, {
+    this.line,
+    this.reflowed = false,
+  });
+
+  final (int, int, int)? line;
+  final bool reflowed;
+
+  final double position;
+  final ReaderLocation location;
+  final Tops tops;
+
+  static String? coverage(List<List<num>> blocks, double height) {
+    if (blocks.isEmpty) return '空頁';
+    var edge = 0.0;
+    final seen = <(num, num)>{};
+    for (final b in blocks.toList()..sort((a, b) => a[2].compareTo(b[2]))) {
+      if (!seen.add((b[0], b[1]))) return '段落重複';
+      // 只擦到視窗邊緣、連一整列實體像素都沒有時，不推定缺字。
+      if (b[2] > edge + .01 && (edge > 0 || b[2] >= 1)) return '段落缺口';
+      if (b[3] <= b[2] || (edge > 0 && b[2] < edge - .01)) return '段落重疊';
+      edge = b[3].toDouble();
+    }
+    return edge <= height - 1 ? '底部缺段' : null;
+  }
+
+  String? movement(
+    ReadingSample next, {
+    double? expected,
+    bool restored = false,
+  }) {
+    final delta = next.position - position;
+    if (expected != null && (delta - expected).abs() > .001) return '未跟手';
+    final common = tops.keys.where(next.tops.containsKey);
+    if (restored && common.isEmpty) return '還原後沒有共同段落';
+    for (final key in common) {
+      final error = next.tops[key]! - tops[key]! + (restored ? 0 : delta);
+      if (error.abs() > (restored ? .5 : .01)) return '已顯示段落跳動';
+    }
+    final a = location, b = next.location;
+    final direction = a.chapterIndex == b.chapterIndex
+        ? b.charOffset.compareTo(a.charOffset)
+        : b.chapterIndex.compareTo(a.chapterIndex);
+    if (restored) {
+      if (direction != 0 || (a.visualOffsetPx - b.visualOffsetPx).abs() > .5) {
+        return '重開位置偏移';
+      }
+    } else if (delta * direction < -.001) {
+      // 換行後沿用原字，第一次移動才改記行首。用實際行界確認仍在同一行。
+      if (reflowed &&
+          line != null &&
+          line == next.line &&
+          a.chapterIndex == b.chapterIndex &&
+          (b.visualOffsetPx - a.visualOffsetPx - delta).abs() < .001) {
+        return null;
+      }
+      return '進度反向';
+    }
+    return null;
+  }
+
+  Map<String, Object> toJson() => {
+    'position': position,
+    'location': [
+      location.chapterIndex,
+      location.charOffset,
+      location.visualOffsetPx,
+    ],
+    'blocks': [
+      for (final e in tops.entries) [e.key.$1, e.key.$2, e.value],
+    ],
+  };
+}
