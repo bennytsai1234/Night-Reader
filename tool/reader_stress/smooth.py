@@ -200,11 +200,28 @@ def inspect(directory, mode="smooth"):
                 counts=dict(Counter(e['kind'] for e in errors)))
 
 
+def check_seeds(reports):
+    checked(reports, '沒有畫面取樣')
+    legacy = all('start' not in r and 'runs' not in r for r in reports)
+    start = reports[0]['seed'] if legacy else reports[0].get('start')
+    checked(type(start) is int and start >= 0, '起始種子無效')
+    for index, report in enumerate(reports):
+        checked(type(report['seed']) is int and report['seed'] == start + index,
+                '種子缺漏或重複')
+        if not legacy:
+            checked(type(report.get('start')) is int and report['start'] == start and
+                    type(report.get('runs')) is int and report['runs'] == len(reports),
+                    '種子範圍或數量不符')
+    if legacy:
+        print('舊資料未記錄種子範圍，無法核對首尾是否缺漏', file=sys.stderr)
+
+
 def main(folder, mode="smooth"):
     reports = []
-    for directory in sorted(folder.iterdir()):
+    for directory in sorted(folder.iterdir(), key=lambda d: int(d.name)):
         try:
             report = inspect(directory, mode)
+            checked(str(report['seed']) == directory.name, '種子與目錄不符')
         except (ValueError, KeyError, TypeError, OSError, IndexError) as error:
             raise ValueError(f'seed={directory.name} {error}') from error
         reports.append(report)
@@ -212,7 +229,7 @@ def main(folder, mode="smooth"):
               f"工作量尖峰 {len(report['work_spikes'])} 筆", file=sys.stderr)
         for issue in report['errors'][:10]:
             print(f"seed={report['seed']} frame={issue['frame']} {issue['kind']}", file=sys.stderr)
-    checked(reports, '沒有畫面取樣')
+    check_seeds(reports)
     print(json.dumps(reports, ensure_ascii=False, indent=2))
     return int(any(r['errors'] for r in reports))
 

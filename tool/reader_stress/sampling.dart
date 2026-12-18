@@ -16,6 +16,35 @@ final stressScale = double.parse(
   const String.fromEnvironment('STRESS_SCALE', defaultValue: '2.625'),
 );
 
+int stressInteger(String name, String raw, {int minimum = 0}) {
+  final value = int.tryParse(raw, radix: 10);
+  if (value == null || value < minimum || raw != value.toString()) {
+    throw ArgumentError.value(raw, name, '須為至少 $minimum 的十進位整數');
+  }
+  return value;
+}
+
+final stressSeeds = seedRange(
+  const String.fromEnvironment('SEED', defaultValue: '0'),
+  const String.fromEnvironment('RUNS'),
+);
+
+({int start, int runs, Iterable<int> values}) seedRange(
+  String seed,
+  String count,
+) {
+  final start = stressInteger('SEED', seed);
+  final runs = stressInteger('RUNS', count, minimum: 1);
+  if (start > 0x7fffffffffffffff - (runs - 1)) {
+    throw ArgumentError('SEED 與 RUNS 超出整數範圍');
+  }
+  return (
+    start: start,
+    runs: runs,
+    values: Iterable.generate(runs, (n) => start + n),
+  );
+}
+
 Size screen(WidgetTester tester) =>
     tester.view.physicalSize / tester.view.devicePixelRatio;
 
