@@ -43,26 +43,27 @@ def composite(source, background, index):
     return frame
 
 
+def unique_rows(image):
+    """只取能唯一識別的橫列，空白、重複的筆畫不投票。"""
+    pixels = image.tobytes()
+    stride = image.width * 3
+    rows = {}
+    for y in range(image.height):
+        line = pixels[y*stride:(y+1)*stride]
+        rows[line] = y if line not in rows else None
+    return {line: y for line, y in rows.items() if y is not None}
+
+
 def movement(before, after, dy):
     """比對兩幀內都應出現的像素。正向閱讀時，正文往上移。"""
     w, h = before.size
     checked(after.size == (w, h) and abs(dy) < h, '畫面尺寸變動或沒有重疊')
     top, bottom = max(0, -dy), h - max(0, dy)
-    a = before.crop((0, top + dy, w, bottom + dy))
-    b = after.crop((0, top, w, bottom))
+    a = before.crop((0, top + dy, w, bottom + dy)) if dy else before
+    b = after.crop((0, top, w, bottom)) if dy else after
     bounds = ImageChops.difference(a, b).getbbox()
     if bounds is None:
         return None
-
-    # 只用可唯一識別的橫列估算實際位移，空白、重複的筆畫都不投票。
-    def unique_rows(im):
-        pixels = im.tobytes()
-        stride = w * 3
-        rows = {}
-        for y in range(h):
-            line = pixels[y*stride:(y+1)*stride]
-            rows[line] = y if line not in rows else None
-        return {line: y for line, y in rows.items() if y is not None}
 
     old = unique_rows(before)
     new = unique_rows(after)

@@ -12,7 +12,7 @@ from bombard import change, check_illustration, change_events, common_shift, dis
 
 
 class BombardTest(unittest.TestCase):
-    def reopen_samples(self, indent, body, shift=0):
+    def reopen_samples(self, indent, body, shift=0, changed=None, blank=False):
         # 兩組重開前後都沒移動。只看位移會把停在章名或錯行也算成通過。
         records = {}
         for case, (char, top) in [('indent', indent), ('body', body)]:
@@ -26,8 +26,17 @@ class BombardTest(unittest.TestCase):
             if shift:
                 records[f'{case}-full'] = dict(sample, blocks=[
                     [c, b, top + shift, bottom + shift] for c, b, top, bottom in sample['blocks']])
-        with TemporaryDirectory() as temp, patch('bombard.frame_image', return_value=Image.new('RGB', (1, 1))):
-            data = dict(cost=2, scale=2.625, width=1, height=1, samples=records)
+        def sample_image(folder, name, background):
+            image = Image.new('RGB', (4, 4), 'white')
+            if not blank:
+                for y in range(4):
+                    image.putpixel((0, y), (0, 0, 0))
+            if name == changed:
+                image.putpixel((2, 2), (254, 255, 255))
+            return image
+
+        with TemporaryDirectory() as temp, patch('bombard.frame_image', side_effect=sample_image):
+            data = dict(cost=2, scale=2.625, width=4, height=4, samples=records)
             (Path(temp) / 'reopen.json').write_text(json.dumps(data), encoding='utf-8')
             return reopen(Path(temp))
 
@@ -47,6 +56,15 @@ class BombardTest(unittest.TestCase):
         result = self.reopen_samples((7, 300), (53, 90))
         self.assertEqual(result['indent']['issues'], [])
         self.assertEqual(result['body']['issues'], [])
+
+    def test_reopen_requires_identifiable_text_rows(self):
+        with self.assertRaisesRegex(ValueError, '可辨識'):
+            self.reopen_samples((7, 300), (53, 90), blank=True)
+
+    def test_reopen_detects_one_pixel_change_without_geometry_shift(self):
+        result = self.reopen_samples((7, 300), (53, 90), changed='body-full')
+        self.assertEqual(result['indent']['issues'], [])
+        self.assertEqual(result['body']['issues'], ['full 重開像素不同'])
 
     def test_absolute_shift_uses_common_blocks_and_exposes_local_drift(self):
         before = [[3, 1, 10, 20], [3, 2, 20, 30]]
