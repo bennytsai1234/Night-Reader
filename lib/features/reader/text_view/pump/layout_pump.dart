@@ -65,7 +65,9 @@ final class LayoutPump {
     BudgetGovernor? governor,
     LayoutCostModel? costModel,
   }) : _governor = governor ?? BudgetGovernor(),
-       _costModel = costModel ?? LayoutCostModel();
+       _costModel = costModel ?? LayoutCostModel() {
+    planningBlockChars = _costModel.maxCharsFor(_governor.ballisticSliceBudget);
+  }
 
   final ParagraphCache _paragraphCache;
   final MeasurementStore _measurementStore;
@@ -88,7 +90,10 @@ final class LayoutPump {
   int get queueDepth => _queue.length;
   int get discardedWorkCount => _discardedWorkCount;
   int get frameWorkMicros => _frameWork.elapsedMicros;
-  int maxCharsForBudget(Duration budget) => _costModel.maxCharsFor(budget);
+
+  /// 換行切點會決定段落編號與高度，一律用開書時的分批大小。之後量到
+  /// 的成本只決定本幀能排幾塊，不能讓捲進一章和直接開那一章排得不同。
+  late final int planningBlockChars;
 
   Stream<BlockReady> get completed => _completed.stream;
 

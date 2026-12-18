@@ -62,7 +62,7 @@ final class LayoutPipeline {
     required this._measurementStore,
     required this._documentIndex,
     required this._admission,
-    required this._governor,
+    required BudgetGovernor governor,
     required this._chapters,
     required this._preprocessor,
     required this._diskCache,
@@ -81,7 +81,7 @@ final class LayoutPipeline {
       paragraphCache: _paragraphCache,
       measurementStore: _measurementStore,
       namespace: _namespace,
-      governor: _governor,
+      governor: governor,
     );
     _geometry = TextGeometry(
       paragraphCache: _paragraphCache,
@@ -108,7 +108,6 @@ final class LayoutPipeline {
   final MeasurementStore _measurementStore;
   final DocumentIndex _documentIndex;
   final AdmissionController _admission;
-  final BudgetGovernor _governor;
   final ChapterTextWindow _chapters;
   final TextPreprocessor _preprocessor;
   final LayoutDiskCache? _diskCache;
@@ -211,7 +210,7 @@ final class LayoutPipeline {
       }
       final maxBlockChars = plan is ChapterLayoutStart
           ? plan.maxBlockChars
-          : _pump.maxCharsForBudget(_governor.ballisticSliceBudget);
+          : _pump.planningBlockChars;
       final rough = await preprocessor.process(
         text,
         maxBlockChars: maxBlockChars,

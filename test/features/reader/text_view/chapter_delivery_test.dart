@@ -15,6 +15,39 @@ String _paragraph(int index, int length) =>
     '第${index.toString().padLeft(3, '0')}段${'文' * (length - 6)}。';
 
 void main() {
+  testWidgets('同一章在長捲後送達與直接開書，文字分塊及高度相同', (tester) async {
+    final body = [for (var i = 0; i < 8; i++) _paragraph(i, 440)].join('\n');
+    List<BlockMetrics?> firstBlocks() {
+      final view = tester.widget<ReaderScrollView>(
+        find.byType(ReaderScrollView),
+      );
+      return [
+        for (var i = 1; i <= 6; i++)
+          view.documentIndex.metricsFor(
+            BlockKey(chapterIndex: 1, blockIndex: i),
+          ),
+      ];
+    }
+
+    final (reader, _, next) = await _atFrontier(tester);
+    next.complete(body);
+    await tester.pumpAndSettle(_step);
+    final late = firstBlocks();
+    expect(late, everyElement(isNotNull));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await reader.pumpReader(
+      tester,
+      customRuntime: makeReaderRuntime(
+        chapterCount: 2,
+        initialLocation: const ReaderLocation(chapterIndex: 1, charOffset: 0),
+        contentLoader: (i, chapter) =>
+            Future.value(i == 1 ? body : chapter.content),
+      ),
+    );
+    await tester.pumpAndSettle(_step);
+    expect(firstBlocks(), late);
+  });
+
   testWidgets('靜止後快速拖動，這一幀就把剛排好的下一段接進可捲範圍', (tester) async {
     final reader = ReaderInteractionHarness();
     await reader.pumpReader(tester);
