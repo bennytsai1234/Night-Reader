@@ -3,81 +3,22 @@
 // 逐一拖過去，原地停到排完再拍，當作那個位置的理想畫面。
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/rendering.dart' show OffsetLayer;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
-import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
-import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 
 import '../../test/support/reader_interaction.dart';
 import '../../test/support/screenshot.dart' show loadScreenshotFonts;
-
-Future<Uint8List> _pixels(
-  WidgetTester tester,
-  RenderReaderPixelAlignment root,
-  double scale,
-) async {
-  final image = (root.debugLayer! as OffsetLayer).toImageSync(
-    Offset.zero & readerTestSize,
-    pixelRatio: scale,
-  );
-  try {
-    final data = await tester.runAsync(
-      () => image.toByteData(format: ui.ImageByteFormat.png),
-    );
-    return data!.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
-  } finally {
-    image.dispose();
-  }
-}
-
-/// 畫面內每段的 [章, 段, 上緣, 下緣]，單位是實際像素。
-List<List<num>> _blocks(WidgetTester tester, double scale) {
-  final blocks = <List<num>>[];
-  for (final e in find.byType(CachedBlockWidget).evaluate()) {
-    final w = e.widget as CachedBlockWidget;
-    final box = e.renderObject! as RenderBox;
-    final y = box.localToGlobal(Offset.zero).dy * scale;
-    final end = y + box.size.height * scale;
-    if (y >= tester.view.physicalSize.height || end <= 0) continue;
-    blocks.add([w.blockKey.chapterIndex, w.blockKey.blockIndex, y, end]);
-  }
-  return blocks;
-}
-
-// 長段落書：每段 12 句約 400 字、排成約 20 行，會分好幾批交給繪製，
-// 用得到同一次量字分批交出的路徑。短段落書沿用互動測試的每段兩行。
-const _longParagraphs = bool.fromEnvironment('LONG_PARAGRAPHS');
-
-String _longChapter(int chapter) => [
-  for (var p = 0; p < 12; p++)
-    [
-      for (var k = 0; k < 12; k++)
-        '第 $chapter 章第 $p 段第 $k 句，夜深人靜時翻開書頁，字句在燈下慢慢展開。',
-    ].join(),
-].join('\n');
+import 'sampling.dart';
 
 // 起捲的章。run.sh 的 ideal-* 從第 3 章起（16 章的書），急捲落後時回程仍有
 // 前幾章可捲，不會提早撞到書首；quality-* 照舊從 12 章的書開頭起捲。
 const _start = int.fromEnvironment('QUALITY_START');
-
-ReaderRuntime _book({
-  ReaderLocation at = const ReaderLocation(chapterIndex: _start, charOffset: 0),
-}) => makeReaderRuntime(
-  chapterCount: _start == 0 ? 12 : 16,
-  paragraphs: 80,
-  initialLocation: at,
-  contentLoader: _longParagraphs
-      ? (_, chapter) => Future<String?>.value(_longChapter(chapter.index))
-      : null,
-);
 
 void main() {
   setUpAll(loadScreenshotFonts);
@@ -104,7 +45,7 @@ void main() {
     final file = File('${directory.path}/frames.jsonl')
         .openSync(mode: FileMode.write);
     addTearDown(file.closeSync);
-    await reader.pumpReader(tester, customRuntime: _book());
+    await reader.pumpReader(tester, customRuntime: stressBook(start: _start));
     await reader.settle(tester);
     final position = reader.scrollPosition(tester);
     // 整個正文（含標註、選字與遮罩），不含 Flutter 置頂的除錯標籤。
@@ -113,13 +54,12 @@ void main() {
     );
     final gesture = await tester.startGesture(const Offset(160, 510));
     var tick = 0;
-    Duration time(int n) => Duration(microseconds: (n * 1000000 / 120).round());
     Future<void> advance(double dy) async {
       tick++;
       if (dy != 0) {
-        await gesture.moveBy(Offset(0, -dy), timeStamp: time(tick));
+        await gesture.moveBy(Offset(0, -dy), timeStamp: tickTime(tick));
       }
-      await tester.pump(time(tick) - time(tick - 1));
+      await tester.pump(tickTime(tick) - tickTime(tick - 1));
     }
 
     // 理想畫面：手指不動，推進到沒有排版工作要求下一幀為止。
@@ -136,9 +76,9 @@ void main() {
     // target 是實際像素的手勢目標。
     Future<void> save(double target) async {
       await still();
-      final blocks = _blocks(tester, scale);
+      final blocks = visibleBlocks(tester, scale);
       File('${directory.path}/$index.png')
-          .writeAsBytesSync(await _pixels(tester, root, scale));
+          .writeAsBytesSync(await readerPixels(tester, root, scale));
       final shift = root.child!.localToGlobal(Offset.zero, ancestor: root).dy;
       final at = reader.runtime.state.visibleLocation;
       final record = {
@@ -180,7 +120,7 @@ void main() {
         }
         await save((frame['target'] as num).toDouble());
       }
-      await gesture.up(timeStamp: time(tick + 1));
+      await gesture.up(timeStamp: tickTime(tick + 1));
       await still();
     }
 
@@ -218,7 +158,7 @@ void main() {
         await advance(0);
         await capture(0);
       }
-      await gesture.up(timeStamp: time(tick + 1));
+      await gesture.up(timeStamp: tickTime(tick + 1));
       for (var i = 0; i < 12; i++) {
         await advance(0);
         await capture(0);
@@ -239,7 +179,7 @@ void main() {
         // 改前改後只在這些重播條件相同時互相比較。
         'conditions': {
           'cost': const int.fromEnvironment('READER_FIXED_LAYOUT_COST'),
-          'long': _longParagraphs,
+          'long': longParagraphs,
           'step': fastStep,
           'fast': fastCount,
         },
@@ -251,7 +191,7 @@ void main() {
         'saved': [saved?.chapter, saved?.pos],
       }),
     );
-  }, timeout: const Timeout(Duration(minutes: 20)));
+  }, timeout: const Timeout(Duration(minutes: 10)));
 
   // 理想畫面是原地停穩後拍的。抽幾步用記下的閱讀位置全新開書，核對同一個
   // 位置不論怎麼到達都排出同樣的畫面。
@@ -277,7 +217,8 @@ void main() {
       final fresh = ReaderInteractionHarness(scale: scale, dark: dark);
       await fresh.pumpReader(
         tester,
-        customRuntime: _book(
+        customRuntime: stressBook(
+          start: _start,
           at: ReaderLocation(
             chapterIndex: location[0] as int,
             charOffset: location[1] as int,
@@ -291,9 +232,9 @@ void main() {
         find.byType(ReaderPixelAlignment),
       );
       File('${directory.path}/fresh-$index.png')
-          .writeAsBytesSync(await _pixels(tester, root, scale));
+          .writeAsBytesSync(await readerPixels(tester, root, scale));
       File('${directory.path}/fresh-$index.json')
-          .writeAsStringSync(jsonEncode(_blocks(tester, scale)));
+          .writeAsStringSync(jsonEncode(visibleBlocks(tester, scale)));
     }
   }, timeout: const Timeout(Duration(minutes: 5)));
 
@@ -303,7 +244,7 @@ void main() {
     await page.settle(tester);
     final finder = find.byType(ReaderPixelAlignment);
     final root = tester.renderObject<RenderReaderPixelAlignment>(finder);
-    final original = await _pixels(tester, root, scale);
+    final original = await readerPixels(tester, root, scale);
     Future<Uint8List> show(bool night, double ratio) async {
       tester.view.physicalSize = readerTestSize * ratio;
       tester.view.devicePixelRatio = ratio;
@@ -325,7 +266,7 @@ void main() {
       );
       await page.settle(tester);
       expect(tester.renderObject(finder), same(root));
-      return _pixels(tester, root, ratio);
+      return readerPixels(tester, root, ratio);
     }
 
     final opposite = await show(!dark, scale);
@@ -340,7 +281,11 @@ void main() {
       final fresh = ReaderInteractionHarness(scale: ratio, dark: !dark);
       await fresh.pumpReader(tester);
       await fresh.settle(tester);
-      final actual = await _pixels(tester, tester.renderObject(finder), ratio);
+      final actual = await readerPixels(
+        tester,
+        tester.renderObject(finder),
+        ratio,
+      );
       expect(
         listEquals(actual, changed),
         isTrue,

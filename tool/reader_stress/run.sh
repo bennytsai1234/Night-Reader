@@ -60,6 +60,8 @@ for group in "$@"; do
       # 驗收加超出預排範圍的急捲：每幀 1500 邏輯像素（2.5 個畫面）、24 幀，從第 3 章起捲。
       if [[ $group == ideal-* ]]; then
         step=${step:-1500}; fast=${fast:-24}; flags+=(--dart-define=QUALITY_START=3)
+        # 單一主題調查不跑另一次切換淺深色的回歸測試。
+        if [[ ${READER_LIGHT_ONLY:-} == 1 ]]; then flags+=('--name=[取抽]樣'); fi
       fi
       if [[ -n $step ]]; then flags+=("--dart-define=QUALITY_STEP=$step"); fi
       if [[ -n $fast ]]; then flags+=("--dart-define=QUALITY_FAST=$fast"); fi
@@ -91,7 +93,7 @@ for group in "$@"; do
     elif [[ $group == ideal-* || $group == fling ]]; then
       before=()
       if [[ -n ${BEFORE:-} ]]; then before=(--before "$BEFORE/$group.json"); fi
-      python3 "tool/reader_stress/$target.py" "$dest" --ideal "$dest-ideal" "${before[@]}" \
+      python3 -I -X utf8 "tool/reader_stress/$target.py" "$dest" --ideal "$dest-ideal" "${before[@]}" \
         > "$dest.json" || status=$?
       echo "對照理想畫面 $dest.json"
     else
