@@ -62,6 +62,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 
+import 'reader_menu.dart';
 import 'screenshot.dart';
 
 import 'picture_bytes.dart';
@@ -610,7 +611,7 @@ Future<void> showReaderMenu(WidgetTester tester) async {
   await tester.tapAt(
     (view.physicalSize / view.devicePixelRatio).center(Offset.zero),
   );
-  await settle(tester, const Duration(milliseconds: 800));
+  await waitForReaderMenu(tester, shown: true);
   await waitForText(tester);
 }
 

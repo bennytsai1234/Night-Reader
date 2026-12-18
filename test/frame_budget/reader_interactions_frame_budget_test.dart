@@ -21,12 +21,12 @@ import 'package:night_reader/features/reader/features/menu/reader_tap_action.dar
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/widgets/book/chapter_scrollbar.dart';
-import 'package:night_reader/shared/widgets/glass/glass.dart';
 
 import '../support/app_harness.dart';
 import '../support/frame_drag.dart';
 import '../support/frame_budget.dart';
 import '../support/navigation_budget.dart';
+import '../support/reader_menu.dart';
 import '../support/screenshot.dart';
 
 /// 幾千章的網路小說。
@@ -63,15 +63,8 @@ Future<void> _seedLongBook() async {
   }
 }
 
-/// 畫面上每一塊滑進滑出的玻璃（上下選單、亮度條）都停在 [shown]。
-bool _glassAt(double shown) {
-  final slides = find.byType(GlassSlide).evaluate();
-  return slides.isNotEmpty &&
-      slides.every((e) => (e.widget as GlassSlide).shown == shown);
-}
-
-bool _menuShown() => _glassAt(1);
-bool _menuHidden() => _glassAt(0);
+bool _menuShown() => readerMenuAt(1);
+bool _menuHidden() => readerMenuAt(0);
 
 Finder get _drawerList => find.descendant(
   of: find.byType(ReaderChaptersDrawer),

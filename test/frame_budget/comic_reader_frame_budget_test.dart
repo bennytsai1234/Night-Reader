@@ -16,12 +16,12 @@ import 'package:night_reader/features/comic_reader/comic_reader_page.dart';
 import 'package:night_reader/features/comic_reader/comic_strip_view.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
-import 'package:night_reader/shared/widgets/glass/glass.dart';
 
 import '../features/comic_reader/comic_test_pages.dart';
 import '../support/app_harness.dart';
 import '../support/frame_drag.dart';
 import '../support/navigation_budget.dart';
+import '../support/reader_menu.dart';
 import '../support/screenshot.dart';
 
 const _chapterCount = 6;
@@ -49,13 +49,6 @@ bool _scrolling() => find
     .evaluate()
     .map((e) => (e as StatefulElement).state as ScrollableState)
     .any((s) => s.position.isScrollingNotifier.value);
-
-/// 畫面上每一塊滑進滑出的玻璃（上下選單、亮度條）都停在 [shown]。
-bool _glassAt(double shown) {
-  final slides = find.byType(GlassSlide).evaluate();
-  return slides.isNotEmpty &&
-      slides.every((e) => (e.widget as GlassSlide).shown == shown);
-}
 
 void main() {
   setUpAll(loadScreenshotFonts);
@@ -129,7 +122,7 @@ void main() {
         tester,
         '$round 叫出漫畫選單',
         action: () => tester.tapAt(centre),
-        settled: () => _glassAt(1),
+        settled: () => readerMenuAt(1),
         note: () => '選單滑入',
       );
       await rest(tester);
@@ -137,7 +130,7 @@ void main() {
         tester,
         '$round 收起漫畫選單',
         action: () => tester.tapAt(centre),
-        settled: () => _glassAt(0),
+        settled: () => readerMenuAt(0),
         note: () => '選單滑出',
       );
       await rest(tester);

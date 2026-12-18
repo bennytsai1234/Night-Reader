@@ -13,6 +13,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import '../../support/app_harness.dart';
 import '../../support/glass_motion.dart';
 import '../../support/navigation_budget.dart';
+import '../../support/reader_menu.dart';
 
 // 整個 App 一個檔案只開一次（setUpApp），所以和拖動進度條的測試分開放。
 void main() {
@@ -42,10 +43,6 @@ void main() {
     final runtime = tester
         .widget<ReaderTextView>(find.byType(ReaderTextView))
         .runtime;
-    bool menuAt(double shown) => find
-        .byType(GlassSlide)
-        .evaluate()
-        .every((e) => (e.widget as GlassSlide).shown == shown);
 
     // 先開關一次：開書時目錄才讀好，收著的「上一章／下一章」從停用變成
     // 可按的漸變停在畫面外，第一次滑出來時才播完（ADR 0022），和開關無關。
@@ -71,24 +68,24 @@ void main() {
     try {
       await tester.tapAt(centre);
       await rest(tester);
-      expect(menuAt(1), isTrue, reason: '點正文叫出選單');
+      expect(readerMenuAt(1), isTrue, reason: '點正文叫出選單');
       await tester.tapAt(centre);
       await rest(tester);
-      expect(menuAt(0), isTrue, reason: '再點正文收起選單');
+      expect(readerMenuAt(0), isTrue, reason: '再點正文收起選單');
 
       await tester.tapAt(centre);
       await rest(tester);
       await tester.tap(find.text('排版'));
       await tester.pump();
       // 面板建骨架的第一格裡選單還沒開始滑，下一格才出發。
-      expect(menuAt(1), isTrue, reason: '選單和面板的第一格錯開');
+      expect(readerMenuAt(1), isTrue, reason: '選單和面板的第一格錯開');
       await tester.pump(const Duration(milliseconds: 100));
       expectNoGlassUnderFade(tester);
       await rest(tester);
-      expect(menuAt(0), isTrue, reason: '開面板時選單收起');
+      expect(readerMenuAt(0), isTrue, reason: '開面板時選單收起');
       await goBack(tester);
       await rest(tester);
-      expect(menuAt(1), isTrue, reason: '關面板後選單滑回');
+      expect(readerMenuAt(1), isTrue, reason: '關面板後選單滑回');
     } finally {
       debugOnRebuildDirtyWidget = previous;
     }
@@ -111,13 +108,13 @@ void main() {
     await tester.longPressAt(centre);
     await rest(tester);
     expect(find.text('複製'), findsNothing, reason: '選單開著時不能選字');
-    expect(menuAt(0), isTrue, reason: '長按正文也收起選單');
+    expect(readerMenuAt(0), isTrue, reason: '長按正文也收起選單');
     await tester.tapAt(centre);
     await rest(tester);
-    expect(menuAt(1), isTrue);
+    expect(readerMenuAt(1), isTrue);
     await tester.tapAt(rightColumn);
     await rest(tester);
-    expect(menuAt(0), isTrue, reason: '點翻頁區收起選單');
+    expect(readerMenuAt(0), isTrue, reason: '點翻頁區收起選單');
     expect(runtime.state.visibleLocation, location, reason: '收起選單的那一下不翻頁');
 
     await tearDownApp(tester);
