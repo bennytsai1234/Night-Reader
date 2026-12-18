@@ -33,6 +33,7 @@ class SliverSkeletonSwitcher extends StatefulWidget {
     required this.skeleton,
     required this.builder,
     this.prepare,
+    this.debugPrepareClock,
   });
 
   final bool loading;
@@ -43,6 +44,10 @@ class SliverSkeletonSwitcher extends StatefulWidget {
   /// 是骨架排版時的寬度。
   final Iterable<VoidCallback> Function(BuildContext context, double width)?
   prepare;
+
+  /// 單元測試可為每幀提供從零開始的計時器，實機與效能巡檢照實量排字。
+  @visibleForTesting
+  final Stopwatch Function()? debugPrepareClock;
 
   /// [prepare] 每幀最多做多久：限速的模擬器上骨架呼吸一幀的工作約 4～5ms
   /// （ADR 0096），加上這些還在一幀的上限（8.3ms）內。
@@ -112,7 +117,7 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
   }
 
   /// 每幀做 [SliverSkeletonSwitcher.prepareBudget] 的工作，做完換上新骨架。
-  /// 做下一件前先看：照目前最久的一件估，做了會超過就留到下一幀（每幀至少
+  /// 做下一件前先看：照目前最久的一件估，做了會達到或超過額度就留到下一幀（每幀至少
   /// 做一件）。
   void _prepareNext(
     int round,
@@ -121,7 +126,7 @@ class _SliverSkeletonSwitcherState extends State<SliverSkeletonSwitcher>
   ]) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || round != _round || widget.loading) return;
-      final clock = Stopwatch()..start();
+      final clock = widget.debugPrepareClock?.call() ?? (Stopwatch()..start());
       var longestSoFar = longest;
       do {
         final start = clock.elapsed;
