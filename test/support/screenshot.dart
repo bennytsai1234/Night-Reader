@@ -38,12 +38,22 @@ Directory visualOutputDirectory(String name) => Platform.isLinux
 
 final Directory screenshotDir = visualOutputDirectory('night-reader-screens');
 
-const _cjkFontCandidates = <List<String>>[
-  ['C:/Windows/Fonts/msjh.ttc', 'C:/Windows/Fonts/msjhbd.ttc'],
-  [
-    '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
-    '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
-  ],
+/// [dropFwid]：正文回退字族（手機上是 Roboto，沒有 `fwid`）載入這套字型時
+/// 拿掉它的 `fwid`。正文整段開著 `fwid`（[kReaderCjkFontFeatures]），思源黑體
+/// 的英數字有半形→全形對映，不拿掉的話正文英數字會排成全形。微軟正黑體的
+/// 英數字不受影響，照原樣載入。
+const _cjkFontCandidates = <({List<String> paths, bool dropFwid})>[
+  (
+    paths: ['C:/Windows/Fonts/msjh.ttc', 'C:/Windows/Fonts/msjhbd.ttc'],
+    dropFwid: false,
+  ),
+  (
+    paths: [
+      '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+      '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
+    ],
+    dropFwid: true,
+  ),
 ];
 
 /// 載入真的字型，取代測試預設把每個字畫成方塊的字型。放在 `setUpAll`。
@@ -53,15 +63,20 @@ const _cjkFontCandidates = <List<String>>[
 /// - 圖示：Flutter SDK 內附的 Material Icons。
 Future<void> loadScreenshotFonts() async {
   final cjk = _cjkFontCandidates.firstWhere(
-    (paths) => File(paths.first).existsSync(),
+    (c) => File(c.paths.first).existsSync(),
     orElse: () => throw StateError(
-      '找不到中文字型，試過：${_cjkFontCandidates.map((p) => p.first).join('、')}',
+      '找不到中文字型，試過：'
+      '${_cjkFontCandidates.map((c) => c.paths.first).join('、')}',
     ),
   );
-  final existing = cjk.where((path) => File(path).existsSync()).toList();
+  final existing = cjk.paths.where((path) => File(path).existsSync()).toList();
   await _loadFont('Roboto', existing);
   for (final family in kReaderFontFamilyFallback) {
-    await _loadFont(family, existing);
+    await _loadFont(
+      family,
+      existing,
+      transform: cjk.dropFwid ? disableGsubFeature : null,
+    );
   }
   await _loadFont(AppTextStyles.punctuationFontFamily, [
     'assets/fonts/NightReaderPunct-Regular.ttf',
@@ -84,14 +99,68 @@ Future<void> loadScreenshotFonts() async {
   }
 }
 
-Future<void> _loadFont(String family, List<String> paths) async {
+Future<void> _loadFont(
+  String family,
+  List<String> paths, {
+  void Function(Uint8List font)? transform,
+}) async {
   final loader = FontLoader(family);
   for (final path in paths) {
-    loader.addFont(
-      Future.value(ByteData.sublistView(File(path).readAsBytesSync())),
-    );
+    final bytes = File(path).readAsBytesSync();
+    transform?.call(bytes);
+    loader.addFont(Future.value(ByteData.sublistView(bytes)));
   }
   await loader.load();
+}
+
+/// 在字型（`.ttf`／`.otf`，或 `.ttc` 裡的每一套）的 GSUB 功能清單裡，把
+/// [tag] 改名成排序位置不變的另一個標籤，讓排版引擎找不到它；其他功能與
+/// 字形照舊。回傳改了幾筆。只改傳進來的這份記憶體，不動檔案。
+int disableGsubFeature(Uint8List font, {String tag = 'fwid'}) {
+  assert(tag.length == 4);
+  final data = ByteData.sublistView(font);
+  final target = tag.codeUnits;
+  // 最後一個字元減一：排序仍在原位（功能清單依標籤排序），且不是已知標籤。
+  final renamed = [...target.take(3), target[3] - 1];
+  final faces = <int>[];
+  if (String.fromCharCodes(font.sublist(0, 4)) == 'ttcf') {
+    final count = data.getUint32(8);
+    for (var i = 0; i < count; i++) {
+      faces.add(data.getUint32(12 + 4 * i));
+    }
+  } else {
+    faces.add(0);
+  }
+  final seen = <int>{};
+  var changed = 0;
+  for (final face in faces) {
+    final tables = data.getUint16(face + 4);
+    for (var i = 0; i < tables; i++) {
+      final record = face + 12 + 16 * i;
+      if (String.fromCharCodes(font.sublist(record, record + 4)) != 'GSUB') {
+        continue;
+      }
+      final gsub = data.getUint32(record + 8);
+      // 同一個集合裡的幾套字可能共用同一份 GSUB。
+      if (!seen.add(gsub)) continue;
+      final list = gsub + data.getUint16(gsub + 6);
+      final count = data.getUint16(list);
+      for (var k = 0; k < count; k++) {
+        final at = list + 2 + 6 * k;
+        var match = true;
+        for (var j = 0; j < 4; j++) {
+          if (font[at + j] != target[j]) {
+            match = false;
+            break;
+          }
+        }
+        if (!match) continue;
+        font.setRange(at, at + 4, renamed);
+        changed++;
+      }
+    }
+  }
+  return changed;
 }
 
 /// 把測試畫面設成手機尺寸（預設 393×852 邏輯像素、3 倍），並讓 path_provider

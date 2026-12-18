@@ -12,6 +12,7 @@ fade:a,b,… 淡入淡出）一幀一幀貼進去，存成會動的 webp。devic
 import json
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,12 +20,18 @@ import tempfile
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
-# Chrome 裝給所有使用者時在 Program Files，只裝給自己時在 LOCALAPPDATA。
+# Windows 的 Chrome 裝給所有使用者時在 Program Files，只裝給自己時在
+# LOCALAPPDATA；其他平台照 PATH 找 Chrome 或 Chromium。
 CHROME = next(
-    (p for p in (
+    (str(p) for p in (
         pathlib.Path('C:/Program Files/Google/Chrome/Application/chrome.exe'),
         pathlib.Path(os.environ.get('LOCALAPPDATA', '')) / 'Google/Chrome/Application/chrome.exe',
     ) if p.is_file()),
+    None,
+) or next(
+    (p for p in map(shutil.which, (
+        'google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser', 'chrome',
+    )) if p),
     'chrome',
 )
 ROOT = pathlib.Path(__file__).resolve().parents[2]
