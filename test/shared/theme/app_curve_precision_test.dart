@@ -56,7 +56,9 @@ void main() {
     var at = 0.0;
     for (var i = 0; i <= points; i++) {
       final t = i / points;
-      final error = (actual(t) - want(t)).abs();
+      final value = actual(t);
+      expect(value.isFinite, isTrue, reason: 't=$t 算出 $value');
+      final error = (value - want(t)).abs();
       if (error > worst) {
         worst = error;
         at = t;

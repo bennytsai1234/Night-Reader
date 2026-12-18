@@ -23,6 +23,7 @@ import 'package:night_reader/features/reader/text_view/view/cached_block_widget.
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
+import 'package:night_reader/features/reader/text_view/view/reader_scroll_controller.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -385,6 +386,38 @@ void main() {
         if (steps[i] < last * 0.5) '第二下之後第 ${i - tapAt + 1} 幀只走 ${steps[i]}',
     ];
     expect(stalls, isEmpty, reason: '點第二下前一幀走 $last：${stalls.join('；')}');
+  });
+
+  testWidgets('a jump before the next frame drops a chained page turn', (
+    tester,
+  ) async {
+    await pumpReader(tester);
+    final position = scrollPosition(tester) as ReaderScrollPosition;
+    final pageDistance = await plainPageDistance(tester);
+    const frame = Duration(microseconds: 8333);
+    final start = position.pixels;
+    final first = position.animatePageTo(
+      start + pageDistance,
+      duration: const Duration(milliseconds: 400),
+      curve: AppMotion.readerPageTurnCurve,
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(frame);
+    }
+    final second = position.animatePageTo(
+      start + pageDistance * 2,
+      duration: const Duration(milliseconds: 400),
+      curve: AppMotion.readerPageTurnCurve,
+    );
+    final stoppedAt = position.pixels;
+    position.jumpTo(stoppedAt);
+    for (var i = 0; i < 30; i++) {
+      await tester.pump(frame);
+    }
+    await first;
+    await second;
+    expect(position.pixels, stoppedAt);
+    expect(position.isPageTurning, isFalse);
   });
 
   testWidgets('a reverse tap queued behind a turn keeps the tap order', (

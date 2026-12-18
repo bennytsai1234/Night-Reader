@@ -508,8 +508,8 @@ abstract final class AppCurves {
 /// 和 Flutter 的 [Cubic] 是同一條曲線，只差在求值：[Cubic] 對時間二分到
 /// 誤差小於 0.001 就停，取到的點忽前忽後，整頁的位移每一點最多偏一兩個
 /// 像素，120Hz 時相鄰兩幀的步幅差到一成，減速曲線中途忽快忽慢
-/// （`docs/research/motion-audit.md`「曲線本身」）。這裡先用牛頓法，跑出
-/// 範圍或不收斂時改二分，誤差小於 1e-9（同瀏覽器求貝茲曲線的做法）。
+/// （`docs/research/motion-audit.md`「曲線本身」）。這裡固定二分
+/// [_steps] 次、解到浮點精度；步數固定，輸入越大結果一定不會變小。
 @immutable
 class AppCubic extends Curve {
   const AppCubic(this.a, this.b, this.c, this.d);
@@ -519,38 +519,23 @@ class AppCubic extends Curve {
   final double c;
   final double d;
 
-  static const double _epsilon = 1e-9;
+  static const int _steps = 52;
 
   static double _at(double p1, double p2, double m) =>
       ((1 - 3 * p2 + 3 * p1) * m + (3 * p2 - 6 * p1)) * m * m + 3 * p1 * m;
 
-  static double _slope(double p1, double p2, double m) =>
-      3 * (1 - 3 * p2 + 3 * p1) * m * m + 2 * (3 * p2 - 6 * p1) * m + 3 * p1;
-
   /// x(m) = [t] 的參數 m。
   double _solve(double t) {
-    var m = t;
-    for (var i = 0; i < 8; i++) {
-      final error = _at(a, c, m) - t;
-      if (error.abs() < _epsilon) return m;
-      final slope = _slope(a, c, m);
-      if (slope.abs() < 1e-6) break;
-      m -= error / slope;
-      if (m < 0 || m > 1) break;
-    }
     var lo = 0.0, hi = 1.0;
-    m = t;
-    while (hi - lo > _epsilon) {
-      final x = _at(a, c, m);
-      if ((x - t).abs() < _epsilon) return m;
-      if (x < t) {
+    for (var i = 0; i < _steps; i++) {
+      final m = (lo + hi) / 2;
+      if (_at(a, c, m) < t) {
         lo = m;
       } else {
         hi = m;
       }
-      m = (lo + hi) / 2;
     }
-    return m;
+    return (lo + hi) / 2;
   }
 
   @override

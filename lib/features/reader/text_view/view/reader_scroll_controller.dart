@@ -45,7 +45,6 @@ final class ReaderScrollPosition extends ScrollPositionWithSingleContext {
 
   ScrollActivity? _pageTurn;
   _Retarget? _retarget;
-  double _pageTurnTarget = 0;
 
   /// 目前是否正在跑 [animatePageTo] 開始的動畫。
   bool get isPageTurning => activity != null && identical(activity, _pageTurn);
@@ -86,26 +85,23 @@ final class ReaderScrollPosition extends ScrollPositionWithSingleContext {
   Future<void> _startPageTurn(double to, Duration duration, Curve curve) {
     final done = animateTo(to, duration: duration, curve: curve);
     _pageTurn = activity is DrivenScrollActivity ? activity : null;
-    _pageTurnTarget = to;
     return done;
   }
 
   void _startRetarget(_Retarget retarget) {
     if (!identical(_retarget, retarget)) return;
     _retarget = null;
-    final current = activity;
-    // 原本的翻頁還在跑，或剛好在這一幀走到目標停下：接著翻。其他情況（手指
-    // 拖動接手、程式跳到別處）位置歸新的那一方，不再捲。
-    final continues =
-        identical(current, retarget.from) ||
-        (current is IdleScrollActivity &&
-            (pixels - _pageTurnTarget).abs() < 0.5);
-    if (!continues) {
+    // 原本的翻頁還握著捲動才接著翻；這一幀之前手指拖動接手或程式跳到別處，
+    // 位置歸新的那一方，不再捲。原本的翻頁剛好在這一幀走到終點時，它的
+    // 收尾在這一幀的回呼之後才跑，這裡看到的仍是它。
+    if (!identical(activity, retarget.from)) {
       retarget.done.complete();
       return;
     }
     retarget.done.complete(
-      _startPageTurn(retarget.to, retarget.duration, retarget.curve),
+      Future<void>.sync(
+        () => _startPageTurn(retarget.to, retarget.duration, retarget.curve),
+      ),
     );
   }
 

@@ -72,7 +72,7 @@ MOTION_OUT=<輸出目錄> tool/flutter_test.sh tool/animation_survey/motion_samp
 
 ## 修了什麼
 
-- **共用曲線解到浮點精度**：`lib/shared/theme/app_tokens.dart` 新增 `AppCubic`、`AppThreePointCubic`（先用牛頓法，跑出範圍或不收斂時改二分，誤差小於 1e-9，同瀏覽器求貝茲曲線的做法）與 `AppCurves`（和 Flutter 同名曲線同一條）。`AppMotion` 每一條三次貝茲曲線、`transition_poses.dart` 七種換頁的曲線都改從這裡取。守門測試把 `AppCurves.`、`AppCubic(` 也算成寫死的值，畫面程式仍只能引用 `AppMotion`。測試：`test/shared/theme/app_curve_precision_test.dart`（改前 15 項全紅，最大差 0.0017；改後全過）。
+- **共用曲線解到浮點精度**：`lib/shared/theme/app_tokens.dart` 新增 `AppCubic`、`AppThreePointCubic`（對時間固定二分 52 次，解到浮點精度；步數固定，輸入越大結果一定不會變小）與 `AppCurves`（和 Flutter 同名曲線同一條）。`AppMotion` 每一條三次貝茲曲線、`transition_poses.dart` 七種換頁的曲線都改從這裡取。守門測試把 `AppCurves.`、`AppCubic(` 也算成寫死的值，畫面程式仍只能引用 `AppMotion`。測試：`test/shared/theme/app_curve_precision_test.dart`（改前 15 項全紅，最大差 0.0017；改後全過）。
 - **連點翻頁不停一幀**：`ReaderScrollPosition.animatePageTo`（`lib/features/reader/text_view/view/reader_scroll_controller.dart`）在翻頁進行中改目標時，不在點下去的當下換，留到下一幀開頭、原本的翻頁走完這一幀才換；新動畫的計時器從那一幀起算，下一幀就有經過時間。換之前又點的只留最後一個目標；這一幀之前手指拖動接手或程式跳到別處，就不再捲。測試：`reader_text_view_interaction_test.dart` 的「a second page tap keeps the text moving through the tap」（改前：第二下之後第 1 幀走 0；改後全過）。
 
 ## 交回
@@ -98,5 +98,5 @@ MOTION_OUT=<輸出目錄> tool/flutter_test.sh tool/animation_survey/motion_samp
 ## 沒有涵蓋
 
 - Flutter 元件內建、App 沒有傳入曲線的動畫（例如開關、水波紋）仍用 Flutter 的 `Cubic`。
-- 改用精準曲線後每次求值多幾次牛頓迭代，沒有量工作量（不跑量真實時間的工具）。
+- 改用精準曲線後每次求值固定二分 52 次（Flutter 的 `Cubic` 約 10 次），沒有量工作量（不跑量真實時間的工具）。
 - 手機上的實際觀感沒有驗；測試裡斷言動畫中途確切位置的測試，只跑了受影響的那幾份，其餘交給 CI。
