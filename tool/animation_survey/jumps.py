@@ -112,7 +112,7 @@ def _nudge(changed, edges_cur, edges_prev, rgb, prev):
     return False
 
 
-def metrics(frames):
+def metrics(frames, changes=None):
     """每格：和上一格的平均色差、變了的像素比例、前一格和後一格的平均色差，
     以及是不是只有邊上的深淺變了（[_nudge]）。
 
@@ -128,6 +128,8 @@ def metrics(frames):
         area.append(0.0)
         skip.append(0.0)
         nudge.append(False)
+        if changes is not None:
+            changes.append([0])
         rgb = prev if frame is None else frame[:, :, :3].astype(np.int16)
         if rgb is None:
             raise ValueError('首格沒有完整畫面')
@@ -144,7 +146,11 @@ def metrics(frames):
                     skip[i - 1] = step[i - 1]
                 prev2 = prev
                 continue
-            big = d.max(axis=2) > AREA_LEVEL
+            delta = d.max(axis=2)
+            if changes is not None:
+                # 播放頁連一階色差也要列，跳變仍只看超過 AREA_LEVEL 的像素。
+                changes[i][0] = int(np.count_nonzero(delta))
+            big = delta > AREA_LEVEL
             area[i] = float(big.mean())
             if area[i] >= MIN_AREA and step[i] >= MIN_STEP:
                 edges = _edges(rgb @ weights)
@@ -281,6 +287,10 @@ def analyze(rec_dir):
         w, h = meta['width'], meta['height']
         frames = np.memmap(os.path.join(rec_dir, 'frames.rgba'), np.uint8, 'r').reshape(-1, h, w, 4)
         m = metrics(frames)
+    return analyze_metrics(rec_dir, meta, m)
+
+
+def analyze_metrics(rec_dir, meta, m):
     n = len(meta['phases'])
     if not n or len(meta['costs']) != n or not isinstance(m, dict):
         raise ValueError(f'缺少完整幀資料：{rec_dir}')

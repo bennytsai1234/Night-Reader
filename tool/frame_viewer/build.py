@@ -171,16 +171,14 @@ def default_recordings():
                         'night-reader-frames')
 
 
-def main():
-    with open(sys.argv[1], encoding='utf-8') as f:
-        config = json.load(f)
+def render(config, rows_of=measure):
     recordings = config.get('recordings') or default_recordings()
     out_dir = os.path.join(recordings, 'viewer')
     os.makedirs(out_dir, exist_ok=True)
     count = len(config['designs'])
     tile_w = min(MAX_TILE, (PAGE_WIDTH - PHONE_GAP * (count - 1)) // count)
     found = scan(config, recordings)
-    data = collect(found, config.get('spots'))
+    data = collect(found, config.get('spots'), rows_of)
     sprites, tile = {}, None
     for base, theme, src, meta in found:
         name = f'{base}-{theme}'
@@ -218,4 +216,5 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    with open(sys.argv[1], encoding='utf-8') as f:
+        render(json.load(f))
