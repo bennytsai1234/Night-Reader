@@ -9,6 +9,8 @@ import 'package:night_reader/features/reader/text_view/layout/reader_paragraph_l
 import 'package:night_reader/features/reader/layout/reader_typography.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 
+import '../../../support/picture_bytes.dart';
+
 /// 選了下載的字型（ADR 0045）：系統字型自己就有漢字時，漢字還是畫成下載的
 /// 字型，英數字照舊系統字型。
 ///
@@ -45,13 +47,18 @@ Future<Uint8List> _render(String text, {String? fontFamily}) async {
     cellWidth: 40,
     textColor: const ui.Color(0xFF000000),
   );
-  final recorder = ui.PictureRecorder();
-  ui.Canvas(recorder).drawParagraph(paragraph, ui.Offset.zero);
-  final image = await recorder.endRecording().toImage(600, 80);
-  final bytes = (await image.toByteData())!.buffer.asUint8List();
-  image.dispose();
-  paragraph.dispose();
-  return bytes;
+  try {
+    final recorder = ui.PictureRecorder();
+    ui.Canvas(recorder).drawParagraph(paragraph, ui.Offset.zero);
+    return await pictureBytes(
+      recorder,
+      600,
+      80,
+      format: ui.ImageByteFormat.rawRgba,
+    );
+  } finally {
+    paragraph.dispose();
+  }
 }
 
 void main() {
@@ -72,18 +79,13 @@ void main() {
   test(
     'CJK draws in the downloaded font even when sans-serif has CJK',
     () async {
+      final system = await _render('臺灣頭髮');
       expect(
-        listEquals(
-          await _render('臺灣頭髮'),
-          await _render('臺灣頭髮', fontFamily: _downloaded),
-        ),
+        listEquals(system, await _render('臺灣頭髮', fontFamily: _downloaded)),
         isFalse,
       );
       expect(
-        listEquals(
-          await _render('臺灣頭髮'),
-          await _render('臺灣頭髮', fontFamily: 'NotRegistered'),
-        ),
+        listEquals(system, await _render('臺灣頭髮', fontFamily: 'NotRegistered')),
         isTrue,
         reason: '沒註冊的字型照舊系統字型：比的是字型，不是別的差異',
       );

@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,14 +14,7 @@ import 'package:night_reader/features/reader/text_view/illustration/illustration
 
 import '../../support/app_harness.dart';
 
-/// 1200×800 的 PNG。
-Future<List<int>> _png() async {
-  final recorder = ui.PictureRecorder();
-  ui.Canvas(recorder).drawColor(const Color(0xFF336699), BlendMode.src);
-  final image = await recorder.endRecording().toImage(1200, 800);
-  final data = await image.toByteData(format: ui.ImageByteFormat.png);
-  return data!.buffer.asUint8List();
-}
+import '../../support/picture_bytes.dart';
 
 // 整個 App 一個檔案只開一次（setUpApp）。
 void main() {
@@ -39,7 +31,7 @@ void main() {
         src,
       );
       await File(imagePath).create(recursive: true);
-      await File(imagePath).writeAsBytes(await _png());
+      await File(imagePath).writeAsBytes(await solidPng(1200, 800));
       // 書架上這本書停在第三章開頭：第二段後面夾一張圖。
       await ReaderChapterContentStore(
         chapterDao: getIt<ChapterDao>(),

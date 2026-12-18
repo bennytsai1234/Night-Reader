@@ -31,6 +31,8 @@ import 'package:provider/provider.dart';
 import '../support/frame_budget.dart';
 import '../support/screenshot.dart';
 
+import '../support/picture_bytes.dart';
+
 const _origin = 'https://s.example';
 
 class _FakeSourceDao extends Fake implements BookSourceDao {
@@ -53,10 +55,8 @@ Future<File> _coverFile(Directory dir, int i) async {
     Paint()..color = Color(0xFF203040 + i * 0x0A0B0C),
   );
   canvas.drawCircle(const Offset(78, 80), 40, Paint()..color = Colors.amber);
-  final image = await recorder.endRecording().toImage(156, 210);
-  final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
   final file = File('${dir.path}${Platform.pathSeparator}cover_$i.png');
-  await file.writeAsBytes(bytes!.buffer.asUint8List());
+  await file.writeAsBytes(await pictureBytes(recorder, 156, 210));
   return file;
 }
 
