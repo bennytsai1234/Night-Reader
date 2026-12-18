@@ -12,9 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
-import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
-import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/features/settings/reading_settings_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 
@@ -58,8 +56,6 @@ Finder get _drawerList => find.descendant(
 );
 
 Finder get _slider => find.byType(Slider);
-
-bool _readerMounted() => find.byType(ReaderTextView).evaluate().isNotEmpty;
 
 /// 等一次操作（重排、換章、拖進度）做完：看見它開始過、之後不再忙、畫面也停了。
 /// 沒有開始過的（不需要重排）就等 30 格，之後照樣算停。
@@ -113,12 +109,7 @@ void main() {
           'reader01',
           '書架點「夜雨聽書」→閱讀器開好',
           () => tester.tap(find.text('夜雨聽書').first),
-          until: surveySteady(
-            () =>
-                _readerMounted() &&
-                pageSettled(find.byType(ReaderPage)) &&
-                readerRuntimeOf(tester).stateMachine.currentOperation == null,
-          ),
+          until: surveySteady(readerSettled),
         );
         await step(
           'reader02',

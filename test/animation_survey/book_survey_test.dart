@@ -15,26 +15,14 @@ import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/book_detail/widgets/book_read_capsule.dart';
 import 'package:night_reader/features/book_detail/widgets/change_source_sheet.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
-import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
-import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 
+import '../support/app_harness.dart';
 import '../support/navigation_budget.dart';
 import '../support/screenshot.dart';
 import 'survey_support.dart';
 
 const _area = 'book';
-
-/// 閱讀器已經開好：路由到位、沒有在重排（紙由 surveyQuiet 管）。
-/// 從詳情開的閱讀器 hasStableWorld 一直是 false，紙已掀開、畫面不動就算好。
-bool _readerReady(WidgetTester tester) {
-  if (find.byType(ReaderTextView).evaluate().isEmpty) return false;
-  final runtime = tester
-      .widget<ReaderTextView>(find.byType(ReaderTextView))
-      .runtime;
-  return pageSettled(find.byType(ReaderPage)) &&
-      runtime.stateMachine.currentOperation == null;
-}
 
 void main() {
   surveyTimeout();
@@ -203,7 +191,7 @@ void main() {
           'book20',
           '目錄點一章→閱讀器開在那一章',
           () => tester.tap(find.textContaining('書頁之間').hitTestable().first),
-          until: surveySteady(() => _readerReady(tester)),
+          until: surveySteady(readerSettled),
         );
         await step(
           'book21',
@@ -215,7 +203,7 @@ void main() {
           'book22',
           '詳情點「繼續閱讀」→閱讀器打開',
           () => tester.tap(find.byType(BookReadCapsule)),
-          until: surveySteady(() => _readerReady(tester)),
+          until: surveySteady(readerSettled),
         );
         await step(
           'book23',

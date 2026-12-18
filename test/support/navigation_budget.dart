@@ -14,7 +14,6 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
-import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -59,22 +58,6 @@ String? veilPhase({bool distinguishSkeleton = false}) {
 /// 閱讀器進場播完、載入的紙掀開。
 bool readerShown() =>
     pageSettled(find.byType(ReaderPage)) && visibleVeil() == null;
-
-/// [page] 在畫面上、所在的頁面進場播完，上面也沒有頁面蓋著或正在移走。
-///
-/// 路由用 [pageRouteOf] 取得：`ModalRoute.of(元件)` 會讓 [page] 從此依賴
-/// 路由狀態，之後每次有頁面推入或移走它都整頁重建。原本這樣寫，量過「返回
-/// 書架」「返回我的」之後，下一趟推入的第 0 格就多出書架與「我的」的重建，
-/// 那是量測本身造成的，App 裡不會發生。
-bool pageSettled(Finder page) {
-  final elements = page.evaluate();
-  if (elements.isEmpty) return false;
-  final route = pageRouteOf(elements.first);
-  if (route == null) return true;
-  return (route.animation?.isCompleted ?? true) &&
-      (route.secondaryAnimation?.isDismissed ?? true) &&
-      route.isCurrent;
-}
 
 /// 做 [action]（點一下、返回）後一幀一幀量，直到 [settled] 成立、畫面上的
 /// 骨架都換成內容，再觀察 [tailFrames] 幀；印出摘要並傳回每一幀的成本。[settled] 的
