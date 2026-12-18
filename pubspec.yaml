@@ -135,6 +135,7 @@ dependency_overrides:
     path: third_party/xpath_selector
 
 dev_dependencies:
+  analyzer: ^14.5.0
   flutter_test:
     sdk: flutter
   # iPhone 模擬器上的最小自動檢查（integration_test/ios_smoke_test.dart，ADR 0003）。
