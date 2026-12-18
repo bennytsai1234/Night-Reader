@@ -1,14 +1,13 @@
 import 'dart:async';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 
 import '../../../support/app_harness.dart' show waitForText, waitForVeilClear;
+import '../../../support/skeleton_pixels.dart';
 
 void main() {
   final spec = ReaderLayoutSpec(
@@ -39,19 +38,6 @@ void main() {
 
   late LoadingVeilController veil;
   final veilKey = GlobalKey();
-
-  /// 紙這一幀畫出來的像素（RGBA）。
-  Future<Uint8List> pixels(WidgetTester tester) async {
-    final boundary =
-        veilKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    final bytes = await tester.runAsync(() async {
-      final image = await boundary.toImage();
-      final data = await image.toByteData();
-      image.dispose();
-      return data!.buffer.asUint8List();
-    });
-    return bytes!;
-  }
 
   late int hiddenCount;
 
@@ -192,10 +178,9 @@ void main() {
     expect(hiddenCount, 0);
 
     // 第一列只有紙，透明度直接反映正文被蓋住多少。
-    final rgba = await pixels(tester);
-    final width = veilKey.currentContext!.size!.width.round();
+    final rgba = await skeletonRow(tester, veilKey, 0);
     expect(rgba[3], inExclusiveRange(25, 50), reason: '左端尚未掀完');
-    expect(rgba[width * 4 - 1], inExclusiveRange(205, 230), reason: '右端已開始掀');
+    expect(rgba.last, inExclusiveRange(205, 230), reason: '右端已開始掀');
 
     await advance(tester, revealTime);
     expect(veil.isVisible, isFalse);
@@ -240,7 +225,7 @@ void main() {
     await pumpVeil(tester);
     await advance(tester, revealTime);
     expect(tester.hasRunningAnimations, isFalse, reason: '長完先停在最深');
-    final deepest = await pixels(tester);
+    final deepest = await skeletonPixels(tester, veilKey);
     await advance(
       tester,
       AppMotion.readerVeilRest + const Duration(milliseconds: 300),
@@ -257,7 +242,11 @@ void main() {
     await advance(tester, AppMotion.skeletonBreathCycle * 1.5);
     expect(settled, isTrue);
     expect(tester.hasRunningAnimations, isFalse, reason: '收住後畫面靜止');
-    expect(await pixels(tester), deepest, reason: '整片停在最深，和長完時一樣');
+    expect(
+      await skeletonPixels(tester, veilKey),
+      deepest,
+      reason: '整片停在最深，和長完時一樣',
+    );
 
     // 這次掀紙作廢、又蓋上紙：停一下，正文還沒好就從最深接著呼吸。
     veil.cover();
@@ -295,23 +284,23 @@ void main() {
     await pumpVeil(tester);
     await advance(tester, revealTime - frame);
     expect(veil.isSkeletonFading, isTrue, reason: '還差最後一幀');
-    final last = await pixels(tester);
+    const top = 10;
+    const rows = 18;
+    final last = await skeletonRow(tester, veilKey, top, count: rows);
     await tester.pump(frame);
     expect(veil.isSkeletonFading, isFalse);
-    final still = await pixels(tester);
+    final still = await skeletonRow(tester, veilKey, top, count: rows);
     // 最後一幀時左半已經完全長出，比到這裡。
     final rowBytes = veilKey.currentContext!.size!.width.ceil() * 4;
-    var compared = 0;
-    for (var y = 10; y < 28; y++) {
+    expect(last.length, rows * rowBytes);
+    for (var y = top; y < top + rows; y++) {
       for (var x = 60; x < 200; x++) {
-        final i = y * rowBytes + x * 4;
+        final i = (y - top) * rowBytes + x * 4;
         for (var c = 0; c < 4; c++) {
           expect(last[i + c], still[i + c], reason: '($x, $y) 第 $c 個通道');
         }
-        compared++;
       }
     }
-    expect(compared, greaterThan(0));
     await finish(tester);
   });
 
@@ -717,19 +706,14 @@ void main() {
 
     /// 第一行長條左右兩端（同一行、同一種顏色）離紙底色多遠：越大越深。
     Future<(int, int)> ends() async {
-      final image = await pixels(tester);
-      final width = veilKey.currentContext!.size!.width.round();
-      List<int> at(int x, int y) {
-        final i = (y * width + x) * 4;
-        return image.sublist(i, i + 3);
-      }
-
-      // 紙上沒有長條的地方就是底色。
-      final paper = at(200, 400);
+      final line = await skeletonRow(tester, veilKey, 19);
+      final background = await skeletonRow(tester, veilKey, 400);
+      final paper = background.sublist(200 * 4, 200 * 4 + 3);
       int depth(List<int> pixel) =>
           [for (var c = 0; c < 3; c++) (pixel[c] - paper[c]).abs()]
               .reduce((a, b) => a + b);
-      return (depth(at(70, 19)), depth(at(370, 19)));
+      int at(int x) => depth(line.sublist(x * 4, x * 4 + 3));
+      return (at(70), at(370));
     }
 
     final (growLeft, growRight) = await ends();

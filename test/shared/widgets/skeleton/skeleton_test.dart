@@ -11,7 +11,7 @@ import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 
-import 'skeleton_pixels.dart';
+import '../../../support/skeleton_pixels.dart';
 
 void main() {
   testWidgets(
