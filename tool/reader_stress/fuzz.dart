@@ -170,12 +170,12 @@ class _Run {
       await tick();
       final next = sample();
       final problem = previous.movement(next, expected: dy);
-      final known =
+      final hitPreparedEdge =
           action == 'burst' &&
           problem == '未跟手' &&
           (next.position - limit).abs() < .001 &&
           previous.position + dy > limit;
-      issue(known ? '已知第 2 類，急捲到預排邊緣少走' : problem, {
+      issue(hitPreparedEdge ? '急捲到預排邊緣少走' : problem, {
         'from': previous,
         'to': next,
         'requested': dy,

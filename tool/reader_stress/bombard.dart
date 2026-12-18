@@ -1,4 +1,4 @@
-// 固定時鐘調查。先讀 docs/research/reader-bombard.md 的預期與證據界線。
+// 固定時鐘調查。操作與判讀見 docs/agents/perf-verification.md。
 import 'dart:convert';
 import 'dart:io';
 
