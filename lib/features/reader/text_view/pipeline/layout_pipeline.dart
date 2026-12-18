@@ -55,9 +55,6 @@ final class LayoutPipeline {
   @visibleForTesting
   static int debugRequestChapterCallCount = 0;
 
-  @visibleForTesting
-  static void Function(BlockKey key)? debugOnWindowRequest;
-
   LayoutPipeline({
     required this._epoch,
     required ReaderLayoutSpec Function() layoutSpec,
@@ -379,10 +376,6 @@ final class LayoutPipeline {
     }
 
     void request(BlockKey key, {bool anchor = false}) {
-      assert(() {
-        debugOnWindowRequest?.call(key);
-        return true;
-      }());
       final blocks = blocksOf(key.chapterIndex);
       if (blocks == null || key.blockIndex >= blocks.drawableBlockCount) {
         retain(key);
