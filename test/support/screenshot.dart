@@ -38,13 +38,33 @@ Directory visualOutputDirectory(String name) => Platform.isLinux
 
 final Directory screenshotDir = visualOutputDirectory('night-reader-screens');
 
-const _cjkFontCandidates = <List<String>>[
-  ['C:/Windows/Fonts/msjh.ttc', 'C:/Windows/Fonts/msjhbd.ttc'],
-  [
-    '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
-    '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
-  ],
-];
+/// - [twFace]：`FontLoader` 只讀字型集合的第一套，思源黑體的第一套是日文。
+///   介面不宣告中文語系、正文的繁中語系也不是每個字都換得到，第一套會畫出
+///   日文字形；手機（繁中系統）選的是繁中那套，所以兩個字族都把它排到第一個。
+/// - [westernNoFwid]：只用在正文回退字族（手機上英數字是 Roboto、中文是
+///   思源黑體）。測試裡兩者是同一套字型，正文整段又開著 `fwid`
+///   （[kReaderCjkFontFeatures]），思源黑體的英數字有半形→全形對映，不處理
+///   的話正文英數字會排成全形。載入時讓英數字不吃 `fwid`，中文與全形標點
+///   照舊。
+///
+/// 微軟正黑體只有繁中、英數字不受 `fwid` 影響，照原樣載入。
+const _cjkFontCandidates =
+    <({List<String> paths, int? twFace, bool westernNoFwid})>[
+      (
+        paths: ['C:/Windows/Fonts/msjh.ttc', 'C:/Windows/Fonts/msjhbd.ttc'],
+        twFace: null,
+        westernNoFwid: false,
+      ),
+      (
+        paths: [
+          '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+          '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
+        ],
+        // 0 日文、1 韓文、2 簡中、3 繁中（臺灣）。
+        twFace: 3,
+        westernNoFwid: true,
+      ),
+    ];
 
 /// 載入真的字型，取代測試預設把每個字畫成方塊的字型。放在 `setUpAll`。
 ///
@@ -53,15 +73,27 @@ const _cjkFontCandidates = <List<String>>[
 /// - 圖示：Flutter SDK 內附的 Material Icons。
 Future<void> loadScreenshotFonts() async {
   final cjk = _cjkFontCandidates.firstWhere(
-    (paths) => File(paths.first).existsSync(),
+    (c) => File(c.paths.first).existsSync(),
     orElse: () => throw StateError(
-      '找不到中文字型，試過：${_cjkFontCandidates.map((p) => p.first).join('、')}',
+      '找不到中文字型，試過：'
+      '${_cjkFontCandidates.map((c) => c.paths.first).join('、')}',
     ),
   );
-  final existing = cjk.where((path) => File(path).existsSync()).toList();
-  await _loadFont('Roboto', existing);
+  final existing = cjk.paths.where((path) => File(path).existsSync()).toList();
+  void useTwFace(Uint8List font) {
+    if (cjk.twFace case final face?) useCollectionFace(font, face);
+  }
+
+  await _loadFont('Roboto', existing, transform: useTwFace);
   for (final family in kReaderFontFamilyFallback) {
-    await _loadFont(family, existing);
+    await _loadFont(
+      family,
+      existing,
+      transform: (font) {
+        useTwFace(font);
+        if (cjk.westernNoFwid) keepWesternOutOfFwid(font);
+      },
+    );
   }
   await _loadFont(AppTextStyles.punctuationFontFamily, [
     'assets/fonts/NightReaderPunct-Regular.ttf',
@@ -84,14 +116,161 @@ Future<void> loadScreenshotFonts() async {
   }
 }
 
-Future<void> _loadFont(String family, List<String> paths) async {
+Future<void> _loadFont(
+  String family,
+  List<String> paths, {
+  void Function(Uint8List font)? transform,
+}) async {
   final loader = FontLoader(family);
   for (final path in paths) {
-    loader.addFont(
-      Future.value(ByteData.sublistView(File(path).readAsBytesSync())),
-    );
+    final bytes = File(path).readAsBytesSync();
+    transform?.call(bytes);
+    loader.addFont(Future.value(ByteData.sublistView(bytes)));
   }
   await loader.load();
+}
+
+/// 讓字型集合（`.ttc`）的第 [index] 套排到第一個，`FontLoader` 就載入
+/// 這一套。只改傳進來的這份記憶體，不動檔案。
+void useCollectionFace(Uint8List font, int index) {
+  final data = ByteData.sublistView(font);
+  if (String.fromCharCodes(font.sublist(0, 4)) != 'ttcf') {
+    throw ArgumentError('不是字型集合');
+  }
+  RangeError.checkValidIndex(index, null, 'index', data.getUint32(8));
+  final first = data.getUint32(12);
+  data.setUint32(12, data.getUint32(12 + 4 * index));
+  data.setUint32(12 + 4 * index, first);
+}
+
+/// 讓字型（`.ttf`／`.otf`，或 `.ttc` 裡的每一套）的 `fwid` 不改英數字：
+/// `fwid` 的單一替換裡，輸入是非中日文碼位（[isReaderCjkRune] 以外）的
+/// 字形改成換成自己。中日文字、全形標點與沒有碼位的變體字形（例如繁中
+/// `locl` 換出來的標點）照舊換成全形。回傳改了幾個字形。只改傳進來的這份
+/// 記憶體，不動檔案。
+int keepWesternOutOfFwid(Uint8List font) {
+  final data = ByteData.sublistView(font);
+  String tagAt(int at) => String.fromCharCodes(font.sublist(at, at + 4));
+  final faces = <int>[
+    if (tagAt(0) == 'ttcf')
+      for (var i = 0; i < data.getUint32(8); i++) data.getUint32(12 + 4 * i)
+    else
+      0,
+  ];
+  final done = <int>{};
+  var changed = 0;
+  for (final face in faces) {
+    final tables = <String, int>{
+      for (var i = 0; i < data.getUint16(face + 4); i++)
+        tagAt(face + 12 + 16 * i): data.getUint32(face + 12 + 16 * i + 8),
+    };
+    final cmap = tables['cmap'];
+    final gsub = tables['GSUB'];
+    if (cmap == null || gsub == null) continue;
+    final western = _westernGlyphs(data, cmap);
+    final features = gsub + data.getUint16(gsub + 6);
+    final lookups = gsub + data.getUint16(gsub + 8);
+    for (var k = 0; k < data.getUint16(features); k++) {
+      final record = features + 2 + 6 * k;
+      if (tagAt(record) != 'fwid') continue;
+      final feature = features + data.getUint16(record + 4);
+      for (var j = 0; j < data.getUint16(feature + 2); j++) {
+        final lookup =
+            lookups +
+            data.getUint16(
+              lookups + 2 + 2 * data.getUint16(feature + 4 + 2 * j),
+            );
+        final type = data.getUint16(lookup);
+        for (var t = 0; t < data.getUint16(lookup + 4); t++) {
+          var table = lookup + data.getUint16(lookup + 6 + 2 * t);
+          if (type == 7) {
+            if (data.getUint16(table + 2) != 1) continue;
+            table += data.getUint32(table + 4);
+          } else if (type != 1) {
+            continue;
+          }
+          // 同一份子表可能被幾套字共用；格式 1（整批位移）無法逐字改，略過。
+          if (!done.add(table) || data.getUint16(table) != 2) continue;
+          final covered = _coverage(data, table + data.getUint16(table + 2));
+          for (final (index, glyph) in covered.indexed) {
+            if (!western.contains(glyph)) continue;
+            final at = table + 6 + 2 * index;
+            if (data.getUint16(at) == glyph) continue;
+            data.setUint16(at, glyph);
+            changed++;
+          }
+        }
+      }
+    }
+  }
+  return changed;
+}
+
+/// `cmap`（格式 12，沒有時用格式 4）裡由非中日文碼位對到的字形。
+Set<int> _westernGlyphs(ByteData data, int cmap) {
+  int? format4;
+  for (var i = 0; i < data.getUint16(cmap + 2); i++) {
+    final sub = cmap + data.getUint32(cmap + 4 + 8 * i + 4);
+    switch (data.getUint16(sub)) {
+      case 12:
+        return {
+          for (var g = 0; g < data.getUint32(sub + 12); g++)
+            for (
+              var cp = data.getUint32(sub + 16 + 12 * g);
+              cp <= data.getUint32(sub + 20 + 12 * g);
+              cp++
+            )
+              if (!isReaderCjkRune(cp))
+                data.getUint32(sub + 24 + 12 * g) +
+                    cp -
+                    data.getUint32(sub + 16 + 12 * g),
+        };
+      case 4:
+        format4 ??= sub;
+    }
+  }
+  final sub = format4;
+  if (sub == null) return {};
+  final segments = data.getUint16(sub + 6) ~/ 2;
+  final ends = sub + 14;
+  final starts = ends + 2 * segments + 2;
+  final deltas = starts + 2 * segments;
+  final ranges = deltas + 2 * segments;
+  final result = <int>{};
+  for (var s = 0; s < segments; s++) {
+    final start = data.getUint16(starts + 2 * s);
+    final end = data.getUint16(ends + 2 * s);
+    final delta = data.getUint16(deltas + 2 * s);
+    final range = data.getUint16(ranges + 2 * s);
+    for (var cp = start; cp <= end && cp != 0xFFFF; cp++) {
+      if (isReaderCjkRune(cp)) continue;
+      var glyph = cp;
+      if (range != 0) {
+        glyph = data.getUint16(ranges + 2 * s + range + 2 * (cp - start));
+        if (glyph == 0) continue;
+      }
+      result.add((glyph + delta) & 0xFFFF);
+    }
+  }
+  return result;
+}
+
+/// OpenType 覆蓋表依序列出的字形（第 i 個對到子表的第 i 筆）。
+List<int> _coverage(ByteData data, int coverage) {
+  final count = data.getUint16(coverage + 2);
+  return switch (data.getUint16(coverage)) {
+    1 => [for (var i = 0; i < count; i++) data.getUint16(coverage + 4 + 2 * i)],
+    2 => [
+      for (var r = 0; r < count; r++)
+        for (
+          var g = data.getUint16(coverage + 4 + 6 * r);
+          g <= data.getUint16(coverage + 6 + 6 * r);
+          g++
+        )
+          g,
+    ],
+    _ => const [],
+  };
 }
 
 /// 把測試畫面設成手機尺寸（預設 393×852 邏輯像素、3 倍），並讓 path_provider
