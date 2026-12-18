@@ -2,6 +2,9 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/features/reader/text_view/core/progress_snapshot.dart';
 import 'package:night_reader/features/reader/text_view/progress/reader_chapter_shares.dart';
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
@@ -128,6 +131,44 @@ void main() {
       'c1': 30,
       'c2': 3,
     });
+  });
+
+  test('已存的卷首語不改變普通章節的全書進度', () async {
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final book = Book(bookUrl: 'b', origin: 'o', name: '書');
+    final repository = ReaderChapterRepository(
+      book: book,
+      bookDao: db.bookDao,
+      chapterDao: db.chapterDao,
+      sourceDao: db.bookSourceDao,
+      contentDao: db.readerChapterContentDao,
+      initialChapters: [
+        for (final (index, title) in ['第一卷', '一', '二'].indexed)
+          BookChapter(
+            bookUrl: 'b',
+            url: 'https://s.example/$index',
+            title: title,
+            index: index,
+            isVolume: index == 0,
+          ),
+      ],
+    );
+    addTearDown(repository.dispose);
+    for (final chapter in repository.chapters) {
+      await db.readerChapterContentDao.saveContent(
+        contentKey: chapter.url,
+        origin: book.origin,
+        bookUrl: book.bookUrl,
+        chapterUrl: chapter.url,
+        chapterIndex: chapter.index,
+        content: ['卷首語', '甲', '乙乙乙'][chapter.index],
+        updatedAt: 0,
+      );
+    }
+    final shares = await repository.loadChapterShares();
+    expect(shares.shareOf(0), 0);
+    expect(shares.startOf(2), 0.25);
   });
 
   test('章數和目錄對不上（目錄剛更新）時照章數平均，不用舊的長度', () {
