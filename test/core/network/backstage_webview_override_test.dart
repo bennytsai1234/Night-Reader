@@ -43,9 +43,6 @@ void main() {
     webView.navigate('https://cdn.test/1.mp3');
     await tester.pump();
     expect(result?['body'], 'https://cdn.test/1.mp3');
-
-    // 收掉整體 60 秒的計時。
-    await tester.pump(const Duration(seconds: 61));
   });
 
   testWidgets('the source script runs, and a partial match or a frame does '
@@ -74,8 +71,6 @@ void main() {
     webView.navigate('https://cdn.test/1.mp3');
     await tester.pump();
     expect(result?['body'], 'https://cdn.test/1.mp3');
-
-    await tester.pump(const Duration(seconds: 61));
   });
 
   testWidgets('with a resource pattern too, an address in the page is taken '
@@ -94,8 +89,6 @@ void main() {
     webView.pageFinished('https://site.test/play');
     await tester.pump(const Duration(milliseconds: 1100));
     expect(result?['body'], 'https://cdn.test/2.m3u8');
-
-    await tester.pump(const Duration(seconds: 61));
   });
 
   testWidgets('without a redirect pattern the page content is returned as '
@@ -111,8 +104,6 @@ void main() {
     webView.pageFinished('https://site.test/book');
     await tester.pump(const Duration(milliseconds: 1100));
     expect(result?['body'], '<html>內容</html>');
-
-    await tester.pump(const Duration(seconds: 61));
   });
 
   // R7：sourceRegex 等網頁真的載入、整段符合的資源網址（Legado
@@ -141,8 +132,6 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     expect(result?['body'], 'https://api.test/chapter?id=1');
     expect(webView.evaluated.where((js) => js == 'load()'), hasLength(1));
-
-    await tester.pump(const Duration(seconds: 61));
   });
 
   testWidgets('waiting for a redirect, a matching resource that loads later '
@@ -164,8 +153,6 @@ void main() {
     webView.resources = ['https://cdn.test/a.m3u8?t=1'];
     await tester.pump(const Duration(seconds: 2));
     expect(result?['body'], 'https://cdn.test/a.m3u8?t=1');
-
-    await tester.pump(const Duration(seconds: 61));
   });
 
   testWidgets('an address written in the page is taken at once, as before', (
@@ -184,8 +171,6 @@ void main() {
     webView.pageFinished('https://site.test/watch');
     await tester.pump(const Duration(milliseconds: 1100));
     expect(result?['body'], 'https://cdn.test/v.m3u8');
-
-    await tester.pump(const Duration(seconds: 61));
   });
 
   testWidgets('when nothing matches, the page is returned at the end', (
@@ -206,8 +191,6 @@ void main() {
 
     await tester.pump(const Duration(seconds: 25));
     expect(result?['body'], '<html>內容</html>');
-
-    await tester.pump(const Duration(seconds: 61));
   });
 
   // ADR 0089：書源在背景開的網頁不開本機與區域網路的網址。
@@ -232,7 +215,6 @@ void main() {
       await tester.pump();
       expect(error, isA<LocalNetworkBlockedException>());
       expect(webView.loaded, isEmpty, reason: '網頁沒開');
-      await tester.pump(const Duration(seconds: 61));
     });
 
     testWidgets('is stopped when its page goes to the home network, frames '
@@ -261,7 +243,6 @@ void main() {
       );
       await tester.pump();
       expect(error, isA<LocalNetworkBlockedException>());
-      await tester.pump(const Duration(seconds: 61));
     });
 
     testWidgets('does not pass a Cloudflare check that leads home', (
@@ -296,12 +277,48 @@ void main() {
     });
   });
 
-  testWidgets('a source at home opens pages at home', (tester) async {
+  testWidgets('a redirect cancels the previous page script', (tester) async {
+    final response = BackstageWebView(
+      url: 'https://site.test/a',
+      sourceRegex: r'https://site.test/audio',
+      javaScript: 'load()',
+    ).getStrResponse();
+    await tester.pump();
+    webView.pageFinished('https://site.test/a');
+    await tester.pump(const Duration(milliseconds: 500));
+    webView.pageFinished('https://site.test/b');
+    await tester.pump(const Duration(seconds: 1));
+    webView.resources = ['https://site.test/audio'];
+    await tester.pump(const Duration(seconds: 1));
+    expect(webView.evaluated, ['load()']);
+    expect((await response)['url'], 'https://site.test/b');
+  });
+
+  testWidgets('a stuck platform load still times out', (tester) async {
+    webView.pendingLoad = Completer<void>();
+    Object? error;
     unawaited(
+      BackstageWebView(url: 'https://site.test/a')
+          .getStrResponse()
+          .catchError((Object e) {
+            error = e;
+            return <String, dynamic>{};
+          }),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 60));
+    expect(error.toString(), contains('WebView timeout'));
+    webView.pendingLoad!.complete();
+    await tester.pump();
+  });
+
+  testWidgets('a source at home opens pages at home', (tester) async {
+    final timeout = expectLater(
       BackstageWebView(
         url: 'http://192.168.1.20/play',
         netPolicy: SourceNetPolicy.anyNetwork,
-      ).getStrResponse().catchError((Object e) => <String, dynamic>{}),
+      ).getStrResponse(),
+      throwsA(predicate((e) => e.toString().contains('WebView timeout'))),
     );
     await tester.pump();
     expect(webView.loaded, ['http://192.168.1.20/play']);
@@ -309,7 +326,8 @@ void main() {
       await webView.navigate('http://192.168.1.20/next'),
       NavigationDecision.navigate,
     );
-    await tester.pump(const Duration(seconds: 61));
+    await tester.pump(const Duration(seconds: 60));
+    await timeout;
   });
 }
 
@@ -340,6 +358,7 @@ class _RecordingWebView extends WebViewPlatform {
 
   /// 網頁開過的網址（`loadRequest`）。
   final List<String> loaded = [];
+  Completer<void>? pendingLoad;
 
   @override
   PlatformWebViewController createPlatformWebViewController(
@@ -354,14 +373,7 @@ class _RecordingWebView extends WebViewPlatform {
   @override
   PlatformWebViewWidget createPlatformWebViewWidget(
     PlatformWebViewWidgetCreationParams params,
-  ) => _Widget(params);
-}
-
-class _Widget extends PlatformWebViewWidget {
-  _Widget(super.params) : super.implementation();
-
-  @override
-  Widget build(BuildContext context) => const SizedBox.expand();
+  ) => throw StateError('背景請求不應建立畫面元件');
 }
 
 class _Controller extends PlatformWebViewController {
@@ -370,8 +382,10 @@ class _Controller extends PlatformWebViewController {
   final _RecordingWebView _web;
 
   @override
-  Future<void> loadRequest(LoadRequestParams params) async =>
-      _web.loaded.add('${params.uri}');
+  Future<void> loadRequest(LoadRequestParams params) async {
+    _web.loaded.add('${params.uri}');
+    await _web.pendingLoad?.future;
+  }
 
   @override
   Future<void> loadHtmlString(String html, {String? baseUrl}) async {}

@@ -33,10 +33,6 @@ class BackstageWebView {
   /// 的跳轉與轉址照它擋。跟著這個物件送到主 isolate。
   final SourceNetPolicy netPolicy;
 
-  Timer? _timer;
-
-  static Widget? _hiddenWebViewWidget;
-
   /// 設定後改由它載入：WebView 只能在主 isolate 用，書源 isolate 把這個
   /// 請求（只有網址、HTML 與規則這些資料）交給主 isolate 執行
   /// （ADR 0028）。
@@ -55,20 +51,6 @@ class BackstageWebView {
     SourceNetPolicy? netPolicy,
   }) : netPolicy =
            netPolicy ?? SourceNetPolicy.current ?? SourceNetPolicy.publicOnly;
-
-  /// 取得隱藏的 WebView 元件 (可以掛在 app 根節點的 Stack 底層)
-  static Widget get hiddenWebViewWidget {
-    _hiddenWebViewWidget ??= SizedBox(
-      width: 1,
-      height: 1,
-      child: Opacity(
-        opacity: 0.0,
-        // Placeholder, will be replaced when a request is made
-        child: Container(),
-      ),
-    );
-    return _hiddenWebViewWidget!;
-  }
 
   /// 跳轉的網址 [url] 整段符合 [overrideUrlRegex]（同 Legado 的 `matches`）。
   @visibleForTesting
@@ -195,150 +177,168 @@ class BackstageWebView {
           .setMediaPlaybackRequiresUserGesture(false);
     }
 
-    var retryCount = 0;
-    var isCompleted = false;
-
-    void finish(Map<String, dynamic> result) {
-      if (!isCompleted) {
-        isCompleted = true;
-        _timer?.cancel();
-        // Clear webview to release memory
-        controller.loadHtmlString('<html></html>');
-        completer.complete(result);
-      }
+    Timer? poll;
+    var page = 0;
+    void cancelPage() {
+      page++;
+      poll?.cancel();
     }
 
-    void finishError(dynamic e) {
-      if (!isCompleted) {
-        isCompleted = true;
-        _timer?.cancel();
-        controller.loadHtmlString('<html></html>');
-        completer.completeError(e);
-      }
+    Timer? deadline;
+
+    void release() {
+      poll?.cancel();
+      deadline?.cancel();
+      controller.loadHtmlString('<html></html>').ignore();
+    }
+
+    void finish(Map<String, dynamic> result) {
+      if (completer.isCompleted) return;
+      completer.complete(result);
+      release();
+    }
+
+    void finishError(Object error) {
+      if (completer.isCompleted) return;
+      completer.completeError(error);
+      release();
     }
 
     await controller.setNavigationDelegate(
       NavigationDelegate(
         // 書源網站的憑證不驗（同書源的連線，見 sourceHttpClient）。
         onSslAuthError: (error) => error.proceed(),
-        onPageFinished: (String currentUrl) async {
+        onPageStarted: (_) => cancelPage(),
+        onPageFinished: (String currentUrl) {
+          if (completer.isCompleted) return;
           // AI 試跑時原本沒用到的網站的 Cookie 不存（ADR 0054）。
           if (tag case final key?
               when netPolicy.sendsCredentialsTo(currentUrl) &&
                   netPolicy.sendsCredentialsTo(key)) {
             unawaited(saveCookies(key, currentUrl));
           }
-          if (isCompleted) return;
-
-          await Future.delayed(Duration(milliseconds: 1000 + delayTime));
-          if (isCompleted) return;
-
-          // 等網頁跳到某個網址的（[overrideUrlRegex]）：同 Legado 的
-          // SnifferWebClient，網頁載完只跑書源給的 JS，不交回網頁內容，
-          // 等到符合的跳轉（[onNavigationRequest]）或逾時才結束。跳轉常在
-          // 網頁跑了一陣子之後才發生（例如播放頁幾秒後才導向音訊）。
-          // 同時有 [sourceRegex] 的，也等網頁載入符合的資源（Legado 兩條路
-          // 都在 SnifferWebClient 裡、先到先得），並在網頁內容裡找（夜讀
-          // 另外的一條路），先到的為準。
-          final regex = sourceRegex;
-          final waitsForResource = regex != null && regex.isNotEmpty;
-          if (overrideUrlRegex?.isNotEmpty ?? false) {
-            final js = javaScript;
-            if (js != null && js.isNotEmpty) {
-              unawaited(controller.runJavaScript(js).catchError((_) {}));
-            }
-            if (waitsForResource) {
-              try {
-                final content = webViewJsResult(
-                  await controller.runJavaScriptReturningResult(
-                    'document.documentElement.outerHTML',
-                  ),
-                );
-                if (sourceIn(content, regex) case final source?) {
-                  finish({'body': source, 'url': currentUrl, 'code': 200});
-                }
-              } catch (_) {
-                // 網頁還在換頁、讀不到內容：照樣等跳轉。
+          cancelPage();
+          final id = page;
+          bool stale() => completer.isCompleted || id != page;
+          void checkPage() async {
+            var retryCount = 0;
+            // 等網頁跳到某個網址的（[overrideUrlRegex]）：同 Legado 的
+            // SnifferWebClient，網頁載完只跑書源給的 JS，不交回網頁內容，
+            // 等到符合的跳轉（[onNavigationRequest]）或逾時才結束。跳轉常在
+            // 網頁跑了一陣子之後才發生（例如播放頁幾秒後才導向音訊）。
+            // 同時有 [sourceRegex] 的，也等網頁載入符合的資源（Legado 兩條路
+            // 都在 SnifferWebClient 裡、先到先得），並在網頁內容裡找（夜讀
+            // 另外的一條路），先到的為準。
+            final regex = sourceRegex;
+            final waitsForResource = regex != null && regex.isNotEmpty;
+            if (overrideUrlRegex?.isNotEmpty ?? false) {
+              final js = javaScript;
+              if (js != null && js.isNotEmpty) {
+                unawaited(controller.runJavaScript(js).catchError((_) {}));
               }
-              void pollResources() async {
-                if (isCompleted) return;
-                if (await _loadedResource(controller, regex)
-                    case final found?) {
-                  finish({'body': found, 'url': currentUrl, 'code': 200});
-                  return;
-                }
-                if (isCompleted) return;
-                _timer = Timer(const Duration(seconds: 1), pollResources);
-              }
-
-              pollResources();
-            }
-            return;
-          }
-
-          final jsToRun = javaScript?.isNotEmpty == true
-              ? javaScript!
-              : 'document.documentElement.outerHTML';
-
-          // 等資源時書源的 JS 只跑一次（它可能點按鈕、捲頁），之後每一輪讀
-          // 資源清單與網頁內容；這是書源 JS 跑出來的內容，等到最後都沒等到
-          // 時交回。
-          String? pageContent;
-          var scriptAttempted = false;
-
-          void evaluateAndCheck() async {
-            if (isCompleted) return;
-            try {
-              // 同 Legado：等網頁載入整段符合 sourceRegex 的資源，回應的
-              // 內容就是那個網址。
               if (waitsForResource) {
-                if (await _loadedResource(controller, regex)
-                    case final found?) {
-                  finish({'body': found, 'url': currentUrl, 'code': 200});
-                  return;
+                try {
+                  final content = webViewJsResult(
+                    await controller.runJavaScriptReturningResult(
+                      'document.documentElement.outerHTML',
+                    ),
+                  );
+                  if (stale()) return;
+                  if (sourceIn(content, regex) case final source?) {
+                    finish({'body': source, 'url': currentUrl, 'code': 200});
+                  }
+                } catch (_) {
+                  // 網頁還在換頁、讀不到內容：照樣等跳轉。
                 }
-              }
-              if (isCompleted) return;
-              // 點擊、捲動可能沒有回傳值，不能用結果判斷是否已經執行。
-              final firstRun = !waitsForResource || !scriptAttempted;
-              scriptAttempted = true;
-              final result = await controller.runJavaScriptReturningResult(
-                firstRun ? jsToRun : 'document.documentElement.outerHTML',
-              );
-              if (result.toString().isNotEmpty && result.toString() != 'null') {
-                final content = webViewJsResult(result);
-                if (!waitsForResource) {
-                  finish({'body': content, 'url': currentUrl, 'code': 200});
-                  return;
+                void pollResources() async {
+                  if (stale()) return;
+                  if (await _loadedResource(controller, regex)
+                      case final found?) {
+                    if (stale()) return;
+                    finish({'body': found, 'url': currentUrl, 'code': 200});
+                    return;
+                  }
+                  if (stale()) return;
+                  poll = Timer(const Duration(seconds: 1), pollResources);
                 }
-                pageContent ??= content;
-                // 網址寫在網頁內容裡的（夜讀另外的一條路），找到就交回。
-                if (sourceIn(content, regex) case final source?) {
-                  finish({'body': source, 'url': currentUrl, 'code': 200});
-                  return;
-                }
-              }
-              // 等到最後都沒有：交回書源 JS 跑出來的內容。
-              if (waitsForResource && pageContent != null && retryCount > 30) {
-                finish({'body': pageContent, 'url': currentUrl, 'code': 200});
-                return;
-              }
-            } catch (e) {
-              // ignore JS execution error, retry
-            }
 
-            if (retryCount > 30) {
-              finishError(Exception('JS execution timeout'));
+                pollResources();
+              }
               return;
             }
-            retryCount++;
-            _timer = Timer(
-              const Duration(milliseconds: 1000),
-              evaluateAndCheck,
-            );
+
+            final jsToRun = javaScript?.isNotEmpty == true
+                ? javaScript!
+                : 'document.documentElement.outerHTML';
+
+            // 等資源時書源的 JS 只跑一次（它可能點按鈕、捲頁），之後每一輪讀
+            // 資源清單與網頁內容；這是書源 JS 跑出來的內容，等到最後都沒等到
+            // 時交回。
+            String? pageContent;
+            var scriptAttempted = false;
+
+            void evaluateAndCheck() async {
+              if (stale()) return;
+              try {
+                // 同 Legado：等網頁載入整段符合 sourceRegex 的資源，回應的
+                // 內容就是那個網址。
+                if (waitsForResource) {
+                  if (await _loadedResource(controller, regex)
+                      case final found?) {
+                    if (stale()) return;
+                    finish({'body': found, 'url': currentUrl, 'code': 200});
+                    return;
+                  }
+                }
+                if (stale()) return;
+                // 點擊、捲動可能沒有回傳值，不能用結果判斷是否已經執行。
+                final firstRun = !waitsForResource || !scriptAttempted;
+                scriptAttempted = true;
+                final result = await controller.runJavaScriptReturningResult(
+                  firstRun ? jsToRun : 'document.documentElement.outerHTML',
+                );
+                if (stale()) return;
+                if (result.toString().isNotEmpty &&
+                    result.toString() != 'null') {
+                  final content = webViewJsResult(result);
+                  if (!waitsForResource) {
+                    finish({'body': content, 'url': currentUrl, 'code': 200});
+                    return;
+                  }
+                  pageContent ??= content;
+                  // 網址寫在網頁內容裡的（夜讀另外的一條路），找到就交回。
+                  if (sourceIn(content, regex) case final source?) {
+                    finish({'body': source, 'url': currentUrl, 'code': 200});
+                    return;
+                  }
+                }
+                // 優先交回腳本結果，腳本沒回傳時用後續讀到的第一份網頁。
+                if (waitsForResource &&
+                    pageContent != null &&
+                    retryCount > 30) {
+                  finish({'body': pageContent, 'url': currentUrl, 'code': 200});
+                  return;
+                }
+              } catch (e) {
+                // ignore JS execution error, retry
+              }
+
+              if (stale()) return;
+              if (retryCount > 30) {
+                finishError(Exception('JS execution timeout'));
+                return;
+              }
+              retryCount++;
+              poll = Timer(
+                const Duration(milliseconds: 1000),
+                evaluateAndCheck,
+              );
+            }
+
+            evaluateAndCheck();
           }
 
-          evaluateAndCheck();
+          poll = Timer(Duration(milliseconds: 1000 + delayTime), checkPage);
         },
         onNavigationRequest: (NavigationRequest request) async {
           // 同 Legado `shouldOverrideUrlLoading` 的 `matches`：整段網址都要
@@ -366,49 +366,42 @@ class BackstageWebView {
       ),
     );
 
-    try {
-      if (html != null && html!.isNotEmpty) {
-        if (url == null || !isWebPageUrl(url!)) {
-          await controller.loadHtmlString(html!);
-        } else if (await backgroundPageBlocked(url!, policy: netPolicy)
-            case final blocked?) {
-          finishError(blocked);
+    Future<void> load() async {
+      try {
+        if (html != null && html!.isNotEmpty) {
+          if (url == null || !isWebPageUrl(url!)) {
+            await controller.loadHtmlString(html!);
+          } else if (await backgroundPageBlocked(url!, policy: netPolicy)
+              case final blocked?) {
+            finishError(blocked);
+          } else if (!completer.isCompleted) {
+            await controller.loadHtmlString(html!, baseUrl: url);
+          }
+        } else if (url != null) {
+          if (await backgroundPageBlocked(url!, policy: netPolicy)
+              case final blocked?) {
+            finishError(blocked);
+          } else {
+            if (completer.isCompleted) return;
+            await controller.loadRequest(
+              Uri.parse(url!),
+              headers: headerMap ?? {},
+            );
+          }
         } else {
-          await controller.loadHtmlString(html!, baseUrl: url);
+          finishError(Exception('No URL or HTML provided'));
         }
-      } else if (url != null) {
-        if (await backgroundPageBlocked(url!, policy: netPolicy)
-            case final blocked?) {
-          finishError(blocked);
-        } else {
-          await controller.loadRequest(
-            Uri.parse(url!),
-            headers: headerMap ?? {},
-          );
-        }
-      } else {
-        finishError(Exception('No URL or HTML provided'));
+      } catch (e) {
+        finishError(e);
       }
-
-      // Mount to UI to actually render and execute JS
-      _hiddenWebViewWidget = SizedBox(
-        width: 1,
-        height: 1,
-        child: Opacity(
-          opacity: 0.0,
-          child: WebViewWidget(controller: controller),
-        ),
-      );
-    } catch (e) {
-      finishError(e);
     }
 
-    // Set an overall timeout of 60 seconds
-    Future.delayed(const Duration(seconds: 60), () {
-      if (!isCompleted) {
+    if (!completer.isCompleted) {
+      deadline = Timer(const Duration(seconds: 60), () {
         finishError(Exception('WebView timeout (60s)'));
-      }
-    });
+      });
+      unawaited(load());
+    }
 
     return completer.future;
   }
