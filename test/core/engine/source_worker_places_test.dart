@@ -170,16 +170,15 @@ void main() {
     );
 
     test('waiting for a place can be cancelled', () async {
-      await stopWhileHeld(const Duration(seconds: 3));
+      SourceWorker.maxTemporaryWorkers = 0;
       final cancel = CancelToken();
       final next = spawn(cancelToken: cancel);
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      final waited = Stopwatch()..start();
+      expect(SourceWorker.waitingForPlace, 1);
 
       cancel.cancel();
 
       await expectLater(
-        next,
+        next.timeout(Duration.zero),
         throwsA(
           isA<DioException>().having(
             (e) => e.type,
@@ -188,15 +187,12 @@ void main() {
           ),
         ),
       );
-      expect(waited.elapsed, lessThan(const Duration(seconds: 1)));
-      // 讓佔住的那條真的結束，不留給下一個測試。
-      await spawn().then((worker) => worker.kill(StateError('測試結束')));
+      expect(SourceWorker.waitingForPlace, 0);
     });
 
     // 書源校驗等名額時按停止：要立刻結束，不等到有名額才開 worker、跑完。
     test('a source check waiting for a place stops when aborted', () async {
-      await stopWhileHeld(const Duration(seconds: 3));
-      final waited = Stopwatch()..start();
+      SourceWorker.maxTemporaryWorkers = 0;
       final handle = await spawnSourceCheck(
         BookSource(bookSourceUrl: 'https://a.example', bookSourceName: '甲'),
         const IsolateCheckConfig(
@@ -211,12 +207,13 @@ void main() {
         const Duration(seconds: 20),
       );
 
+      expect(SourceWorker.waitingForPlace, 1);
       handle.abort();
 
-      expect(await handle.result, isNull);
-      expect(waited.elapsed, lessThan(const Duration(seconds: 1)));
-      // 讓佔住的那條真的結束，不留給下一個測試。
-      await spawn().then((worker) => worker.kill(StateError('測試結束')));
+      expect(await handle.result.timeout(Duration.zero), isNull);
+      // 結果先回傳，等取消通知的微任務清完。
+      await Future<void>(() {});
+      expect(SourceWorker.waitingForPlace, 0);
     });
   });
 }
