@@ -8,6 +8,7 @@ import 'package:night_reader/features/settings/settings_provider.dart';
 import 'package:night_reader/features/settings/theme_settings_provider.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:provider/provider.dart';
@@ -73,6 +74,33 @@ void main() {
     );
     final glass = tester.getBottomLeft(find.text('玻璃'));
     expect(glass.dy, lessThan(852), reason: '不用往下捲就看得到玻璃效果');
+  });
+
+  testWidgets('逐項切換對比與分頁列，核對套用結果與儲存的選項', (tester) async {
+    final original = TabBarLook.current.value;
+    addTearDown(() => TabBarLook.current.value = original);
+    await pumpPage(tester);
+    TabBarLook.restore(prefs);
+
+    Future<void> tap(String label) async {
+      final target = find.text(label).last;
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    for (final contrast in AppContrast.values) {
+      await tap(contrast.label);
+      expect(themeSettings.contrast, contrast);
+      expect(prefs.getString(PreferKey.layerContrast), contrast.name);
+    }
+    for (final look in TabBarLook.values) {
+      await tap('分頁列');
+      await tap(look.label);
+      expect(themeSettings.tabBarLook, look);
+      expect(prefs.getString(PreferKey.tabBarLook), look.name);
+    }
   });
 
   testWidgets('介面語言維持單列，選簡體後能儲存並切回系統', (tester) async {
