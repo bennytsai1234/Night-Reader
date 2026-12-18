@@ -1,5 +1,5 @@
 // 換頁的每一幀成本（ADR 0018）：從點下去、換頁動畫、骨架、骨架換成內容，
-// 到全部停下後再一秒。`test/frame_budget/` 的換頁情境共用。
+// 到全部停下後再觀察 60 幀。`test/frame_budget/` 的換頁情境共用。
 
 import 'dart:async';
 import 'dart:convert';
@@ -60,7 +60,7 @@ bool pageSettled(Finder page) {
 }
 
 /// 做 [action]（點一下、返回）後一幀一幀量，直到 [settled] 成立、畫面上的
-/// 骨架都換成內容，再多看一秒；印出摘要並傳回每一幀的成本。[settled] 的
+/// 骨架都換成內容，再觀察 [tailFrames] 幀；印出摘要並傳回每一幀的成本。[settled] 的
 /// 預設是 [page] 進場播完。[note] 換掉預設的「換頁」字樣（量的不是換頁時
 /// 寫自己的階段）；[onFrame] 見 [recordFrames]。從 [action] 開始就在同步讀寫檔
 /// 的 zone 裡（`animation_io_guard.dart`）：點下去才開始的載入建的檔案物件也抓得到。
@@ -73,56 +73,31 @@ Future<List<FrameCost>> measureNavigation(
   String? Function()? note,
   Future<void> Function(int frame)? onFrame,
   int tailFrames = 60,
-}) => SyncIoGuard.run((_) async {
+}) {
   final done = settled ?? () => pageSettled(page!);
-  // 點下去的那一下（點擊回呼裡的同步工作，以及 action 自己推進的幀）也算進
-  // 來，記成第 -1 幀；不然它的成本落在量測之外，看起來像改善了。
-  // 錄影時記下手指按在哪裡，頁面在那幾格畫圈（FRAME_RECORD）。
-  watchTaps();
-  final clock = Stopwatch()..start();
-  await action();
-  final tap = clock.elapsedMicroseconds;
-  final costs = await recordFrames(
+  // recordFrames 每格先記階段再判斷是否停止。連續停穩的計數也只能推進一次。
+  late bool ready;
+  late bool skeleton;
+  return measureActivity(
     tester,
-    realAsync: true,
-    until: () => done() && !skeletonShown(),
+    label,
+    action: action,
+    onFrame: onFrame,
+    tailFrames: tailFrames,
+    until: () => ready && !skeleton,
     note: () {
+      ready = done();
+      skeleton = skeletonShown();
       final stage = [
-        if (!done()) note?.call() ?? '換頁',
-        if (skeletonShown()) '骨架',
+        if (!ready) note?.call() ?? '換頁',
+        if (skeleton) '骨架',
         if (_revealing()) '換場',
         ?_veil(),
       ].join('、');
       return stage.isEmpty ? null : stage;
     },
-    onFrame: onFrame,
-    tailFrames: tailFrames,
-    maxFrames: _maxFrames,
   );
-  final all = [
-    FrameCost(
-      index: -1,
-      beforeFrame: tap,
-      frame: 0,
-      afterFrame: 0,
-      async: 0,
-      top: const [],
-      dirty: const {},
-      rebuilt: 0,
-      note: '點下去',
-    ),
-    ...costs,
-  ];
-  // ignore: avoid_print
-  print(describeFrames(label, all));
-  // 量滿上限才停的（骨架一直沒換完）不算數；尾段也要量完。
-  expect(done(), isTrue, reason: '$label 沒有播完');
-  expect(skeletonShown(), isFalse, reason: '$label 骨架沒有換完');
-  expect(costs.length, lessThan(_maxFrames), reason: '$label 沒量完尾段');
-  return all;
-});
-
-const int _maxFrames = 1200;
+}
 
 /// 在已經停好的頁面上做一件事（改排序、進入選取、打一個字、資料陸續到達）
 /// 後一幀一幀量：[action] 開始後直到 [until] 成立（沒給就是馬上）再多
@@ -135,6 +110,7 @@ Future<List<FrameCost>> measureActivity(
   required FutureOr<void> Function() action,
   bool Function()? until,
   String? Function()? note,
+  Future<void> Function(int frame)? onFrame,
   int tailFrames = 60,
 }) => SyncIoGuard.run((_) async {
   // 錄影時記下手指按在哪裡，頁面在那幾格畫圈（FRAME_RECORD）。
@@ -148,7 +124,7 @@ Future<List<FrameCost>> measureActivity(
     until: until ?? () => true,
     note: note,
     tailFrames: tailFrames,
-    maxFrames: _maxFrames,
+    onFrame: onFrame,
   );
   final all = [
     FrameCost(
@@ -167,7 +143,6 @@ Future<List<FrameCost>> measureActivity(
   // ignore: avoid_print
   print(describeFrames(label, all));
   expect(until?.call() ?? true, isTrue, reason: '$label 沒有完成');
-  expect(costs.length, lessThan(_maxFrames), reason: '$label 沒量完尾段');
   return all;
 });
 

@@ -10,8 +10,40 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'animation_io_guard.dart';
 import 'frame_budget.dart';
+import 'navigation_budget.dart';
 
 void main() {
+  testWidgets('換頁每幀只判斷一次，連續三幀後再觀察兩幀', (tester) async {
+    await tester.pumpWidget(const SizedBox());
+    var calls = 0;
+    final costs = await measureNavigation(
+      tester,
+      '連續停穩',
+      action: () async {},
+      settled: () => ++calls >= 3,
+      tailFrames: 2,
+    );
+    expect(calls, 5);
+    expect(costs.map((c) => c.note), ['點下去', '換頁', '換頁', null, null, null]);
+  });
+
+  testWidgets('上限最後一幀可以完成，條件未達或尾段不足不能算完成', (tester) async {
+    await tester.pumpWidget(const SizedBox());
+    Future<List<FrameCost>> sample(int at) {
+      var count = 0;
+      return recordFrames(
+        tester,
+        until: () => ++count == at,
+        maxFrames: 3,
+        tailFrames: 1,
+      );
+    }
+
+    expect(await sample(2), hasLength(3));
+    await expectLater(() => sample(3), throwsA(isA<StateError>()));
+    await expectLater(() => sample(4), throwsA(isA<StateError>()));
+  });
+
   group('動畫中的同步讀寫檔', () {
     late String path;
     setUp(() {

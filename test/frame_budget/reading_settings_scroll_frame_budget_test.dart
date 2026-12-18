@@ -31,7 +31,7 @@ const _pages = <(String, Type, List<String>)>[
 
 /// 一下接一下拖，每下按住、每幀拖 [step]、拖 [steps] 幀後放開，等 [gap]
 /// 幀再拖下一下，直到清單捲到盡頭。手指一般捲設定頁的速度：每幀 12 像素
-/// （約每秒 750 像素），一下拖 0.4 秒。
+/// （約每秒 750 像素），一下拖約 0.4 秒。
 class _Scroll {
   _Scroll(this.tester, this.at, this.position, {required this.down});
 

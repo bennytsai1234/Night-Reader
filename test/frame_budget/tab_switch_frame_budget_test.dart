@@ -1,5 +1,5 @@
 // 點分頁換頁（書架、發現、我的）的每一幀成本，從點下去到換頁播完、骨架
-// 換成內容後再一秒（ADR 0018）。用法見 `test/support/frame_budget.dart`；帶
+// 換成內容後再觀察 60 幀（ADR 0018）。用法見 `test/support/frame_budget.dart`；帶
 // `frame_budget` 標籤，平常的全套測試跳過。
 @Tags(['frame_budget'])
 library;

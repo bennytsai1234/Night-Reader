@@ -1,4 +1,4 @@
-// 開 App 到書架換場播完、之後一秒的每一幀成本（ADR 0018、0025）。用法見
+// 開 App 到書架換場播完、之後 60 幀的每一幀成本（ADR 0018、0025）。用法見
 // `test/support/frame_budget.dart`；帶 `frame_budget` 標籤，平常的全套測試
 // 跳過。預設是手機；`FRAME_SIZE=1280x880`（寬x高，邏輯像素）改量平板這類
 // 其他尺寸。
@@ -85,7 +85,7 @@ void main() {
           if (!entrance.skeleton.isCompleted) return '骨架長出';
           return entrance.breathing.value ? '骨架呼吸' : '長完停';
         },
-        // 骨架出現過、又全部換成內容，就是整段進場播完；之後再看一秒，開
+        // 骨架出現過、又全部換成內容，就是整段進場播完；之後再看 60 幀，開
         // App 的背景工作從這時開始。
         until: () {
           final skeletons = find.byType(SkeletonBox).evaluate().isNotEmpty;
