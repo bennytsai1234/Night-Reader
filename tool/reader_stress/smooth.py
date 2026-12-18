@@ -114,12 +114,15 @@ def work_spikes(rows):
     return spikes
 
 
-def inspect(directory):
+def inspect(directory, mode="smooth"):
     data = json.loads((directory / 'frames.json').read_text(encoding='utf-8'))
+    checked(mode in ('smooth', 'rhythm') and data.get('mode', 'smooth') == mode,
+            '取樣模式不符，數值快測不能代替畫面驗收')
+    phases = ['fling', 'auto'] if mode == 'rhythm' else ['fling', 'auto', 'change']
     rows = data.pop('rows')
     checked([r['frame'] for r in rows] == list(range(len(rows))), '幀序不完整')
-    checked([k for k, _ in groupby(r['phase'] for r in rows)] == ['fling', 'auto', 'change'],
-            '缺少慣性、自動捲動或跳章')
+    checked([k for k, _ in groupby(r['phase'] for r in rows)] == phases,
+            '取樣階段不完整')
     errors, spikes = [], []
     size = tuple(data['size'])
     for phase, group in groupby(rows, lambda r: r['phase']):
@@ -133,6 +136,8 @@ def inspect(directory):
         checked(max(steps) > 1 and any(0 < step < 1 for step in steps) and abs(steps[-1]) < .001,
                 '沒有從高速減至低速並停穩')
         errors.extend(rhythm(segment))
+        if mode == 'rhythm':
+            continue
         images = deque(maxlen=3)
         for row in segment:
             i = row['frame']
@@ -151,15 +156,15 @@ def inspect(directory):
                 counts=dict(Counter(e['kind'] for e in errors)))
 
 
-def main(folder):
+def main(folder, mode="smooth"):
     reports = []
     for directory in sorted(folder.iterdir()):
         try:
-            report = inspect(directory)
+            report = inspect(directory, mode)
         except (ValueError, KeyError, TypeError, OSError, IndexError) as error:
             raise ValueError(f'seed={directory.name} {error}') from error
         reports.append(report)
-        print(f"SMOOTH seed={report['seed']} {report['frames']} 幀，異常 {report['counts']}，"
+        print(f"{mode.upper()} seed={report['seed']} {report['frames']} 幀，異常 {report['counts']}，"
               f"工作量尖峰 {len(report['work_spikes'])} 筆", file=sys.stderr)
         for issue in report['errors'][:10]:
             print(f"seed={report['seed']} frame={issue['frame']} {issue['kind']}", file=sys.stderr)
@@ -170,7 +175,7 @@ def main(folder):
 
 if __name__ == '__main__':
     try:
-        sys.exit(main(Path(sys.argv[1])))
+        sys.exit(main(Path(sys.argv[1]), *sys.argv[2:]))
     except (ValueError, KeyError, TypeError, OSError, IndexError) as error:
         print(f'無法驗收：{error}', file=sys.stderr)
         sys.exit(2)

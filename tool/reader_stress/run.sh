@@ -29,8 +29,8 @@ if (( $# == 0 )); then set -- all; fi
 if [[ "$1" == all && $# == 1 ]]; then set -- "${all[@]}"; fi
 for group in "$@"; do
   case "$group" in
-    fixed|close|ctrl|edge|light|dark|soak|gc|continuous|return|quality-light|quality-dark|ideal-light|ideal-dark|ideal-long-light|ideal-long-dark|fling|bombard|fuzz|smooth) ;;
-    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge light dark soak gc continuous return | visual | ideal | ideal-light ideal-dark ideal-long-light ideal-long-dark | fling | bombard | fuzz | smooth | quality <追蹤目錄>]" >&2; exit 2 ;;
+    fixed|close|ctrl|edge|light|dark|soak|gc|continuous|return|quality-light|quality-dark|ideal-light|ideal-dark|ideal-long-light|ideal-long-dark|fling|bombard|fuzz|rhythm|smooth) ;;
+    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge light dark soak gc continuous return | visual | ideal | ideal-light ideal-dark ideal-long-light ideal-long-dark | fling | bombard | fuzz | rhythm | smooth | quality <追蹤目錄>]" >&2; exit 2 ;;
   esac
 done
 
@@ -50,8 +50,9 @@ for group in "$@"; do
     "--dart-define=STRESS_SCALE=${READER_SCALE:-2.625}")
   frame_gc=0
   case "$group" in
-    fuzz|smooth)
+    fuzz|rhythm|smooth)
       target=$group
+      if [[ $group == rhythm ]]; then target=smooth; fi
       if [[ ! ${SEED:-45017} =~ ^(0|[1-9][0-9]*)$ || ! ${RUNS:-1} =~ ^[1-9][0-9]*$ ]]; then
         echo '種子須為非負整數，種子數須為正整數。' >&2
         exit 2
@@ -110,8 +111,8 @@ for group in "$@"; do
       "${flags[@]}" > "$out/$group-ideal.log" 2>&1 || status=$?
   fi
   if [[ $target == smooth ]] && (( ! status )); then
-    python3 -I -X utf8 tool/reader_stress/smooth.py "$dest" > "$dest.json" || status=$?
-    echo "畫面品質 $dest.json"
+    python3 -I -X utf8 tool/reader_stress/smooth.py "$dest" "$group" > "$dest.json" || status=$?
+    echo "$group 判讀 $dest.json"
   elif [[ $target == bombard ]] && (( ! status )); then
     python3 -I -X utf8 tool/reader_stress/bombard.py "$dest" > "$dest.json" || status=$?
     echo "調查記錄 $dest.json"
