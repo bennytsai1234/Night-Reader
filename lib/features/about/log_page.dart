@@ -37,6 +37,7 @@ class LogPage extends StatefulWidget {
     required this.clearLogs,
     this.writeClipboard,
     this.shareFile,
+    this.writeExport,
   });
 
   /// 頁首的標題，也用在提示與確認視窗裡（「已清除崩潰日誌」）。
@@ -52,6 +53,8 @@ class LogPage extends StatefulWidget {
   final Future<List<String>> Function() readLogs;
   final Future<void> Function() clearLogs;
   final Future<void> Function(String text)? writeClipboard;
+
+  final Future<String> Function(String name, String text)? writeExport;
 
   /// 測試換掉分享：拿到寫好的檔案路徑。
   final Future<void> Function(String path)? shareFile;
@@ -211,24 +214,30 @@ class _LogPageState extends State<LogPage> {
     }
   }
 
+  static Future<String> _writeExport(String name, String text) async {
+    final file = await AppStoragePaths.shareExportFile(name);
+    await file.writeAsString(text, flush: true);
+    return file.path;
+  }
+
   Future<void> _shareLogs() async {
     if (!mounted) return;
     setState(() => _busy = true);
     try {
+      final share = widget.shareFile;
       final stamp = DateFormat('yyyyMMdd-HHmmss').format(DateTime.now());
-      final file = await AppStoragePaths.shareExportFile(
+      final path = await (widget.writeExport ?? _writeExport)(
         '${widget.fileName}-$stamp.txt',
+        _chunks.join(),
       );
-      await file.writeAsString(_chunks.join(), flush: true);
       // 寫檔時已經離開這頁：不再跳出系統分享。
       if (!mounted) return;
-      final share = widget.shareFile;
       if (share != null) {
-        await share(file.path);
+        await share(path);
       } else {
         await SharePlus.instance.share(
           ShareParams(
-            files: [XFile(file.path, mimeType: 'text/plain')],
+            files: [XFile(path, mimeType: 'text/plain')],
             subject: widget.title,
           ),
         );

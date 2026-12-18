@@ -394,6 +394,9 @@ final class SourceWorker {
   /// 等名額的；有 worker 真的結束時全部叫醒，各自再看一次。
   static final Set<Completer<void>> _placeWaiters = {};
 
+  @visibleForTesting
+  static int get waitingForPlace => _placeWaiters.length;
+
   static Future<void> _takePlace(CancelToken? cancelToken) async {
     while (_temporaryAlive >= maxTemporaryWorkers) {
       if (cancelToken?.cancelError case final cancelled?) throw cancelled;

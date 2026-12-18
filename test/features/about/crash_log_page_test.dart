@@ -124,19 +124,34 @@ void main() {
   testWidgets('leaving while the file is being written does not share it', (
     tester,
   ) async {
-    await tester.runAsync(() => seedFullCrashLogs(directory, count: 3));
+    final written = Completer<String>();
+    String? writing;
     var shared = 0;
-    await openPage(tester, shareFile: (_) async => shared++);
-
-    // 選單在真實時間裡打開、點選：分享接著寫檔，寫檔才會真的跑完，看得到
-    // 寫完之後還分不分享。
-    await tester.runAsync(() => tester.tap(find.byTooltip('更多')));
-    await tester.pumpAndSettle();
-    await tester.runAsync(() => tester.tap(find.text('分享日誌檔')));
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: LogPage(
+          title: '崩潰日誌',
+          emptyTitle: '目前沒有崩潰日誌',
+          fileName: 'crash',
+          readLogs: () async => ['錯誤'],
+          clearLogs: () async {},
+          writeExport: (name, text) {
+            writing = text;
+            return written.future;
+          },
+          shareFile: (_) async => shared++,
+        ),
+      ),
     );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('分享日誌檔'));
+    await tester.pumpAndSettle();
+    expect(writing, '錯誤');
+    await tester.pumpWidget(const SizedBox.shrink());
+    written.complete('crash.txt');
     await tester.pump();
     expect(shared, 0);
   });
