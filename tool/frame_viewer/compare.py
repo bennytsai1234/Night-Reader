@@ -27,6 +27,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from diagnose import diagnose, response_ms
+from recording import checked_rgba
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'compare.html')
 
@@ -80,7 +81,7 @@ def encode(left, right, out):
         if side:
             path, meta = side
             args += ['-f', 'rawvideo', '-pix_fmt', 'rgba', '-s', f"{meta['width']}x{meta['height']}",
-                     '-r', f'{fps}', '-i', os.path.join(path, 'frames.rgba')]
+                     '-r', f'{fps}', '-i', checked_rgba(path, meta)]
             pad = count - len(meta['costs'])
             chain = f'[{len([a for a in args if a == "-i"]) - 1}:v]'
             chain += f'scale={w}:{h},' if (meta['width'], meta['height']) != (w, h) else ''
