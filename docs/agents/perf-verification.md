@@ -12,6 +12,7 @@
 
 ## 閱讀器離線壓測、原路回捲與逐幀比對
 
+- 只查滑動節奏用 `bash tool/reader_stress/run.sh rhythm`。以固定 120 Hz 量慣性減速、自動捲動、停穩與工作量，不產生圖片。查漏畫、閃爍或換章時跑 `smooth`，已包含相同節奏檢查。截圖會影響重建與排版計數，工作量只在相同模式間比較。
 - 持續檢查用 `SEED=45017 RUNS=1 FLUTTER_TEST_WALL=5m bash tool/reader_stress/run.sh fuzz smooth`。從指定種子連跑 RUNS 個，時間上限每組分開算，不含排隊。可單跑任一組。固定每字 2 微秒，另用 `READER_FIXED_LAYOUT_COST=20`。預設從 2.625 倍開始，另用 `READER_SCALE=3`。每次在 `.local/reader-stress/` 建新目錄，`environment.json` 記引擎、字型雜湊與提交，`conditions.tsv` 列各組成本、字型和環境指紋。失敗回非零。詳見[盤點與反例](../research/reader-stress-audit.md)。
 - `fuzz` 每個種子混合拖、甩、急捲、反向、連翻、跳章、字級、顏色、尺寸、自動捲動、重開與正文中切倍率，最後固定實體尺寸模擬更改系統顯示大小。看 `fuzz-<種子>.json` 的 `failures`，用相同種子、成本、起始倍率加上印出的 `REPLAY_STEPS` 重播最短操作。急捲碰到已排版邊緣少走列為[已知第 2 類](../research/reader-bombard.md)，仍回傳失敗。
 - `smooth` 用 120 Hz 慣性、逐步降低自動捲動速度、停穩和跳章，查步距、行間相對位移、閃爍、換場位置與紙面透明度。看 `smooth.json` 的種子與幀號，在 `smooth/<種子>/` 查原始記錄。重建和排版突增只列在 `work_spikes`，無法由此推定裝置掉幀。只重算判讀用 `python3 -I tool/reader_stress/smooth.py <輸出目錄>/smooth`。
