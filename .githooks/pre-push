@@ -13,9 +13,6 @@ set -e
 flutter() { env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX -u GIT_COMMON_DIR flutter "$@"; }
 dart() { env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX -u GIT_COMMON_DIR dart "$@"; }
 
-# 技能只裝在本機，CI 檢查不到，所以放在這裡，只改說明文件的推送也跑。
-sh tool/skill_refs.sh
-
 # Git 從標準輸入每行給一個要推的 ref：<local ref> <local sha> <remote ref> <remote sha>。
 # 刪除遠端分支時 local sha 全是 0，不必檢查。只改說明文件（任何 .md 與 docs/）
 # 的推送略過 analyze 與 Dart 檔名檢查。算不出改了哪些檔時
@@ -25,7 +22,13 @@ sh tool/skill_refs.sh
 # 快轉到 beta 的提交，拿 main 舊的位置去比會看到整段發版間隔的改動，白跑一次檢查。
 # 推上 beta 的提交先查主線狀態（tool/beta_state.sh）：只改文件、升版號的提交直接推 beta，
 # 遠端的必過檢查對管理員的直接推送只印 "Bypassed rule violations"，擋在這裡。
-needs_check=0
+checks=
+queue_check() {
+  case " $checks " in
+    *" $local_sha "*) ;;
+    *) checks="$checks $local_sha" ;;
+  esac
+}
 while read -r _ local_sha remote_ref remote_sha; do
   case "$local_sha" in *[!0]*) ;; *) continue ;; esac
   if [ "$remote_ref" = refs/heads/beta ] && ! sh tool/beta_state.sh "$local_sha"; then
@@ -35,39 +38,52 @@ while read -r _ local_sha remote_ref remote_sha; do
   if git merge-base --is-ancestor "$local_sha" origin/beta 2>/dev/null; then
     continue
   fi
+  sh tool/skill_refs.sh "$local_sha"
   sh tool/adr_index.sh "$local_sha"
   case "$remote_sha" in
     *[!0]*)
       if git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
         base="$remote_sha"
       else
-        needs_check=1
+        queue_check
         continue
       fi
       ;;
     *)
-      base="$(git merge-base "$local_sha" origin/beta 2>/dev/null)" || { needs_check=1; continue; }
+      base="$(git merge-base "$local_sha" origin/beta 2>/dev/null)" || { queue_check; continue; }
       ;;
   esac
-  git diff --quiet "$base" "$local_sha" -- . ':(exclude,glob)**/*.md' ':(exclude)docs' || needs_check=1
+  git diff --quiet "$base" "$local_sha" -- . ':(exclude,glob)**/*.md' ':(exclude)docs' || queue_check
 done
-if [ "$needs_check" -eq 0 ]; then
+if [ -z "$checks" ]; then
   echo "pre-push: 沒有要推的新提交（已在 beta 上的不再跑），或只改了說明文件，略過 analyze。"
   exit 0
 fi
 
-# 下面用 --no-pub，不讓每次推送都去解析套件。新開的 worktree 還沒下載套件，或 pubspec
-# 改過之後，analyze 會把每個 import 都報成錯誤（新 worktree 一次三萬多個），所以這時先
-# 裝好：套件設定檔不存在，或比 pubspec.yaml／pubspec.lock 舊時，先從本機快取裝，快取缺
-# 套件才連網。--enforce-lockfile 讓快取裡只有別的版本時離線那次失敗，不會改用別的版本、
-# 改寫 pubspec.lock，檢查到的套件就是推上去的那一份。
-config=.dart_tool/package_config.json
-if [ ! -f "$config" ] || [ pubspec.yaml -nt "$config" ] || [ pubspec.lock -nt "$config" ]; then
-  flutter pub get --offline --enforce-lockfile || flutter pub get --enforce-lockfile
-fi
+check_code() (
+  # 工作區有其他改動或推的是別的版本時，只在隔離副本執行。
+  if [ "$(git rev-parse HEAD)" != "$1" ] ||
+      ! status=$(git status --porcelain --untracked-files=normal) || [ -n "$status" ]; then
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    mkdir "$tmp/src"
+    GIT_INDEX_FILE="$tmp/index" git read-tree "$1"
+    GIT_INDEX_FILE="$tmp/index" git checkout-index --all --prefix="$tmp/src/"
+    cd "$tmp/src"
+  fi
+  # 下面用 --no-pub，不讓每次推送都去解析套件。新開的 worktree 還沒下載套件，或 pubspec
+  # 改過之後，analyze 會把每個 import 都報成錯誤（新 worktree 一次三萬多個），所以這時先
+  # 裝好：套件設定檔不存在，或比 pubspec.yaml／pubspec.lock 舊時，先從本機快取裝，快取缺
+  # 套件才連網。--enforce-lockfile 讓快取裡只有別的版本時離線那次失敗，不會改用別的版本、
+  # 改寫 pubspec.lock，檢查到的套件就是推上去的那一份。
+  config=.dart_tool/package_config.json
+  if [ ! -f "$config" ] || [ pubspec.yaml -nt "$config" ] || [ pubspec.lock -nt "$config" ]; then
+    flutter pub get --offline --enforce-lockfile || flutter pub get --enforce-lockfile
+  fi
 
-flutter analyze --no-pub
-# 檔名是主要類別名稱的小寫寫法（CODING_STANDARDS.md「命名」）。
-dart run tool/file_names.dart
-# 推送的人看 `pre-push:` 開頭那一行（AGENTS.md）；set -e 下走到這裡就是 analyze 與檔名檢查過了。
+  flutter analyze --no-pub
+  # 檔名是主要類別名稱的小寫寫法（CODING_STANDARDS.md「命名」）。
+  dart run tool/file_names.dart
+)
+for sha in $checks; do check_code "$sha" </dev/null; done
 echo "pre-push: analyze 與檔名檢查通過（全套測試看 CI）"
