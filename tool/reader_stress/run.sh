@@ -46,8 +46,8 @@ for group in "$@"; do
     quality-light|quality-dark|ideal-light|ideal-dark|ideal-long-light|ideal-long-dark)
       target=quality
       if [[ $group == ideal-long-* ]]; then flags+=(--dart-define=LONG_PARAGRAPHS=true); fi
-      # 排版時間用固定成本，同一版本每次重播相同；每字 2 微秒同排版成本估算的初值。
-      flags+=(--dart-define=READER_FIXED_LAYOUT_COST=2)
+      # 排版時間用固定成本，同一版本每次重播相同；預設每字 2 微秒，同排版成本估算的初值。
+      flags+=("--dart-define=READER_FIXED_LAYOUT_COST=${READER_FIXED_LAYOUT_COST:-2}")
       if [[ $group == *-dark ]]; then flags+=(--dart-define=DARK=true); fi
       if [[ -n ${QUALITY_STEP:-} ]]; then flags+=("--dart-define=QUALITY_STEP=$QUALITY_STEP"); fi
       if [[ -n ${QUALITY_FAST:-} ]]; then flags+=("--dart-define=QUALITY_FAST=$QUALITY_FAST"); fi

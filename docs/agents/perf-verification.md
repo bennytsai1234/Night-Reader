@@ -12,7 +12,8 @@
 
 - 閱讀器離線壓測按需跑 `tool/reader_stress/run.sh`。預設七組，可指定一組或多組：`fixed` 跨章與操作 500 次、`close` 返回重開 100 次、`ctrl` 先停再返回對照、`edge` 慢章與接手、`light` 與 `dark` 字行比對、`soak` 模擬連讀 30 分鐘。另用 `gc` 量拖動 6 秒、`continuous` 量連拖 60 秒的回收時機。原始記錄與各組耗時在 `.local/reader-stress/`。
 - 原路回捲用 `tool/reader_stress/run.sh return`，核對短程、長程及快速回捲的可見範圍、進度、尺寸共用、每次更新製圖數及離開後保留的段落，讀輸出目錄的 `*-path.tsv` 和 `*-live.tsv`。
-- 單獨重播淺深色逐幀畫面用 `tool/reader_stress/run.sh visual`。核對兩版同主題的逐幀原圖用 `python3 tool/reader_stress/quality.py <改後畫面目錄> --reference <改前畫面目錄>`，結果列出有差異的幀與像素範圍。
+- 單獨重播淺深色逐幀畫面用 `tool/reader_stress/run.sh visual`。核對同一版連跑兩次，或兩版同主題的逐幀原圖是否逐位元相同，用 `python3 tool/reader_stress/quality.py <畫面目錄> --reference <另一次畫面目錄>`，結果列出有差異的幀與像素範圍。
+- 驗收快滑、長捲、跨章與捲回原位用 `tool/reader_stress/run.sh ideal-light ideal-dark ideal-long-light ideal-long-dark`（`long` 是每段約 400 字的書）。每組先重播一次，再照每步實際停到的位置原地停穩重拍成理想畫面，逐步判「畫面位移不符」（這一步移動距離不等於手勢）、「缺段」、「像素不同」，結果在 `<組>.json` 的 `failed` 與 `steps`。排版時間用每字 2 微秒的固定成本，同一版重播逐位元相同，和電腦快慢無關。改前那一輪在 repo 外的臨時 worktree 套上 `tool/reader_stress/` 的 `quality.dart`、`quality.py`、`run.sh` 與 `layout_pump.dart` 的固定成本接縫跑，改後加 `BEFORE=<改前輸出目錄>` 套「改後不合格的步要比改前少且都是改前就不合格的步」。急捲預設每幀 1500 邏輯像素、24 幀（`QUALITY_STEP`、`QUALITY_FAST`），超過前後各一個畫面的預排範圍；`READER_FIXED_LAYOUT_COST` 調大可確認工具抓得到缺段。全新開書停不到同一個像素位置，抽樣只核對段落高度與相對位置。
 
 ## 120 Hz 模擬器正文快滑與品質驗收
 
