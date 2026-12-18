@@ -343,7 +343,8 @@ class _PressScaleState extends State<PressScale> {
   /// 彈落在換頁中，底下這一頁每一幀都跟著重畫。
   void _releaseAfterTapFrame() {
     final release = ++_release;
-    final tapped = Stopwatch()..start();
+    // 真機照實計時，元件測試跟著手勢的模擬時間走。
+    final tapped = WidgetsBinding.instance.samplingClock.stopwatch()..start();
     SchedulerBinding.instance.endOfFrame.then((_) {
       if (!mounted || release != _release) return;
       if (tapped.elapsed <= _heavyTapFrame) {
