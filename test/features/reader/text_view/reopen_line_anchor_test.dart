@@ -7,13 +7,13 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/features/reader/layout/reader_typography.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/anchor/anchor_manager.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
+import 'package:night_reader/shared/theme/app_text_styles.dart';
 
 import '../../../support/reader_interaction.dart';
 
@@ -24,10 +24,10 @@ String _sentence(int chapter, int paragraph, int sentence) =>
     'and the pages turn slowly through the quiet night. ';
 
 /// 短段兩三行；長段十二句排成二十多行，會拆成好幾個 block 共用一個
-/// Paragraph。
+/// Paragraph。每段是一句對白，段首是「。
 String _chapter(int chapter, {required bool long}) => [
   for (var p = 0; p < (long ? 12 : 80); p++)
-    [for (var k = 0; k < (long ? 12 : 1); k++) _sentence(chapter, p, k)].join(),
+    '「${[for (var k = 0; k < (long ? 12 : 1); k++) _sentence(chapter, p, k)].join().trimRight()}」',
 ].join('\n');
 
 ReaderRuntime _book({ReaderLocation? at, bool long = false}) =>
@@ -39,17 +39,20 @@ ReaderRuntime _book({ReaderLocation? at, bool long = false}) =>
           Future<String?>.value(_chapter(chapter.index, long: long)),
     );
 
-/// 測試預設字型的字框和縮排框同高，看不出量錯框；正文改用 Flutter 附的
-/// Roboto（字框比字級高，和手機上的中文字型一樣）。
-Future<void> _loadRoboto() async {
-  final root = Platform.environment['FLUTTER_ROOT'];
-  if (root == null) throw StateError('找不到 FLUTTER_ROOT，載不到 Roboto');
-  // Windows 的 SDK 是小寫檔名，Linux 的是大寫。
-  final path = ['roboto-regular.ttf', 'Roboto-Regular.ttf']
-      .map((name) => '$root/bin/cache/artifacts/material_fonts/$name')
-      .firstWhere((path) => File(path).existsSync());
-  final loader = FontLoader(kReaderFontFamilyFallback.first)
-    ..addFont(Future.value(ByteData.sublistView(File(path).readAsBytesSync())));
+/// 測試預設字型的字框和縮排框同高，看不出量錯框。載入內建的標點字型
+/// （垂直度量和 Noto Sans CJK 相同，見 `reader_punct_font_test.dart`），
+/// 段首的「和手機上一樣比縮排框高；CI 的 Linux 沒有系統中文字型也量得到。
+Future<void> _loadPunctuationFont() async {
+  final loader = FontLoader(AppTextStyles.punctuationFontFamily)
+    ..addFont(
+      Future.value(
+        ByteData.sublistView(
+          File(
+            'assets/fonts/${AppTextStyles.punctuationFontFamily}-Regular.ttf',
+          ).readAsBytesSync(),
+        ),
+      ),
+    );
   await loader.load();
 }
 
@@ -161,13 +164,21 @@ double _firstParagraphGlyphTop(WidgetTester tester, int paragraphOffset) {
 }
 
 void main() {
-  setUpAll(_loadRoboto);
+  setUpAll(_loadPunctuationFont);
 
   testWidgets('停在段首縮排那一行離開，重開回到同一行同一高度', (tester) async {
     final reader = ReaderInteractionHarness();
     await _open(tester, reader);
+    // 前提：縮排框和段首的字不同高，量錯框才看得出來。
+    final indentTop = _firstParagraphGlyphTop(tester, 0);
+    final headTop = _firstParagraphGlyphTop(tester, 2);
+    expect(
+      (indentTop - headTop).abs(),
+      greaterThan(1),
+      reason: '縮排框 $indentTop 段首字 $headTop',
+    );
     final (before, saved) = await _stopAndLeave(tester, reader);
-    debugPrint('段首 saved=${saved.toJson()}');
+    debugPrint('段首 saved=${saved.toJson()} 縮排框 $indentTop 段首字 $headTop');
     expect(saved.anchorBefore, endsWith('\n'), reason: '要停在段首那一行');
     await _open(tester, reader, at: saved);
     _expectSamePlace(before, _worldTops(tester));
