@@ -12,8 +12,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
-import 'package:night_reader/core/database/dao/book_dao.dart';
-import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
@@ -116,18 +114,7 @@ void main() {
         PreferKey.readerChineseConvert: 0,
       },
       seed: ChineseUtils.initialize,
-      // 暖身離開閱讀器會儲存進度。開書架前還原，避免目錄已捲到其他章。
-      launch: () async {
-        await tester.runAsync(
-          () => getIt<BookDao>().updateProgress(
-            kBookUrl,
-            2,
-            kChapterTitles[2],
-            0,
-          ),
-        );
-        await pumpApp(tester);
-      },
+      launch: () => pumpAppAtSeedChapter(tester),
       steps: () async {
         await step(
           'reader01',
