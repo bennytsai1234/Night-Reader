@@ -133,16 +133,21 @@ class _AnimationLatencyState extends State<AnimationLatency>
 
   @override
   void didHaveMemoryPressure() {
-    if (_handle == null) return;
-    // 保留靜止檢查，持續播放期間不在下一幀重新要求延後回收。
+    // 即使第一幀還沒到，也要等畫面停穩才重新要求延後回收。
     _underPressure = true;
     _drop();
+    if (_visible(WidgetsBinding.instance.lifecycleState)) {
+      _check?.cancel();
+      _armCheck();
+    }
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (!_visible(state)) {
       _reset();
+    } else if (_underPressure && _check == null) {
+      _armCheck();
     } else if (_preparing > 0) {
       _hold();
     }
@@ -158,7 +163,6 @@ class _AnimationLatencyState extends State<AnimationLatency>
     _check = null;
     _fingerMoved = false;
     _animated = false;
-    _underPressure = false;
     _drop();
   }
 
