@@ -19,17 +19,28 @@ class FrameCapture {
   ///
   /// [direct] 時直接照要存的大小畫（一格只畫一次），否則先照實體像素畫再
   /// 縮小（見 [_shoot]）。
-  FrameCapture(this.dir, {this.scale = 1, this.around, this.direct = false})
-    : _raw = File(
-        '${recordingDirectory(dir).path}'
-        '${Platform.pathSeparator}frames.rgba',
-      ).openSync(mode: FileMode.write);
+  ///
+  /// [pixels] 有值時把寬高一行和原始像素依序交給分析程序，不寫錄影檔。
+  FrameCapture(
+    this.dir, {
+    this.scale = 1,
+    this.around,
+    this.direct = false,
+    this.pixels,
+  }) : _raw = pixels != null
+           ? null
+           : File(
+               '${recordingDirectory(dir).path}'
+               '${Platform.pathSeparator}frames.rgba',
+             ).openSync(mode: FileMode.write);
 
   final Directory dir;
   final double scale;
   final bool direct;
   final Future<void> Function(Future<void> Function() readback)? around;
-  final RandomAccessFile _raw;
+  final RandomAccessFile? _raw;
+  final IOSink? pixels;
+  bool _sentSize = false;
   int width = 0;
   int height = 0;
   int frames = 0;
@@ -112,19 +123,36 @@ class FrameCapture {
     final images = [..._pending];
     _pending.clear();
     Future<void> readback() async {
-      for (final image in images) {
+      for (final (index, image) in images.indexed) {
         if (image != null) {
           final bytes = await image.toByteData(
             format: ui.ImageByteFormat.rawRgba,
           );
           image.dispose();
+          images[index] = null;
           _last = bytes!.buffer.asUint8List();
         }
-        _raw.writeFromSync(_last!);
+        if (pixels case final sink?) {
+          if (!_sentSize) {
+            sink.writeln('$width $height');
+            _sentSize = true;
+          }
+          sink.add(_last!);
+          await sink.flush();
+        } else {
+          _raw!.writeFromSync(_last!);
+        }
       }
     }
 
-    await tester.runAsync(() => around?.call(readback) ?? readback());
+    try {
+      await tester.runAsync(() => around?.call(readback) ?? readback());
+    } finally {
+      // 讀取或寫入中斷時，釋放這批還沒處理的影像。
+      for (final image in images) {
+        image?.dispose();
+      }
+    }
   }
 
   void close() {
@@ -132,7 +160,7 @@ class FrameCapture {
       image?.dispose();
     }
     _pending.clear();
-    _raw.closeSync();
+    _raw?.closeSync();
   }
 }
 

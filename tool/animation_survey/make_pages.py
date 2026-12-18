@@ -5,7 +5,7 @@
 
 資料夾是 NR_SURVEY_ROOT，Linux 沒指定時讀本工作目錄最近一輪。錄影在 <資料夾>\\tmp\\night-reader-frames
 （survey-manifest.jsonl 列出每一步），整理後搬到 <資料夾>\\pages\\<區>-<頁>\\，
-刪掉原始畫面 frames.rgba 之前先找跳變（`jumps.py`），寫成 jumps.json、印出
+用即時量測的數值或播放用原始畫面找跳變（`jumps.py`），寫成 jumps.json、印出
 `JUMP` 開頭的行；SURVEY_OUTPUT=checks 只寫判讀資料，不製作播放頁與圖集。
 """
 import json
@@ -132,12 +132,17 @@ def build_area(area, steps, viewer=True):
         for s in chunk:
             for mode in ('light', 'dark'):
                 rec = os.path.join(page, f"{s['key']}-{mode}")
-                if not os.path.isfile(os.path.join(rec, 'frames.rgba')) or (s['key'], mode) in cut:
+                if ((s['key'], mode) in cut or
+                        not os.path.isfile(os.path.join(rec, 'meta.json')) or
+                        (viewer and not os.path.isfile(os.path.join(rec, 'frames.rgba')))):
                     incomplete.append(f"{s['key']}-{mode}")
                     continue
                 # 錄到 300 格上限就停的步驟，最後一格切在動畫中間，不看跳變。
-                found = jumps.apply_exempt(
-                    jumps.analyze(rec), s['key'], exempt, mode)
+                try:
+                    found = jumps.apply_exempt(jumps.analyze(rec), s['key'], exempt, mode)
+                except FileNotFoundError:
+                    incomplete.append(f"{s['key']}-{mode}")
+                    continue
                 with open(os.path.join(rec, 'jumps.json'), 'w', encoding='utf-8', newline='\n') as f:
                     json.dump(found, f, ensure_ascii=False)
                 for j in found:

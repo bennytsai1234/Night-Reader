@@ -87,16 +87,19 @@ def metrics(frames):
     """每格：和上一格的平均色差、變了的像素比例、前一格和後一格的平均色差，
     以及是不是只有邊上的深淺變了（[_nudge]）。
 
-    [frames] 是 (n, h, w, 4) 的 uint8 陣列（numpy memmap 也行）。第 0 格沒有
+    [frames] 依序提供 (h, w, 4) 的 uint8 畫面。第 0 格沒有
     上一格，數值都是 0；最後一格沒有後一格，`skip` 是 0。
     """
     import numpy as np
-    n = len(frames)
-    step, area, skip, nudge = [0.0] * n, [0.0] * n, [0.0] * n, [False] * n
+    step, area, skip, nudge = [], [], [], []
     weights = np.array([0.299, 0.587, 0.114], np.float32)
     prev2 = prev = prev_edges = None
-    for i in range(n):
-        rgb = frames[i][:, :, :3].astype(np.int16)
+    for i, frame in enumerate(frames):
+        step.append(0.0)
+        area.append(0.0)
+        skip.append(0.0)
+        nudge.append(False)
+        rgb = frame[:, :, :3].astype(np.int16)
         edges = None
         if prev is not None:
             d = np.abs(rgb - prev)
@@ -110,9 +113,7 @@ def metrics(frames):
                 # 只算真的看得出來的差（同 [AREA_LEVEL]）：整頁挪不到一個實體
                 # 像素時，平滑的封面與背景會整片差一階，只算這種差會把邊上的
                 # 對齊誤判成內容變了。
-                nudge[i] = _nudge(
-                    d.max(axis=2) > AREA_LEVEL, edges, prev_edges
-                )
+                nudge[i] = _nudge(big, edges, prev_edges)
         if prev2 is not None:
             skip[i - 1] = float(np.abs(rgb - prev2).mean())
         prev2, prev, prev_edges = prev, rgb, edges
@@ -226,16 +227,42 @@ def apply_exempt(found, key, exempt, mode=None):
     return found
 
 
-def analyze(rec_dir):
-    """一段錄影的跳變；錄影資料夾名稱是「<步驟鍵>-<light|dark>」。"""
+def read_pixels(source):
+    """首行是寬高，之後每格為未壓縮 RGBA，讀完一格就交給 metrics。"""
     import numpy as np
+    w, h = map(int, source.readline().split())
+    if w <= 0 or h <= 0:
+        raise ValueError('畫面尺寸必須為正')
+    size = w * h * 4
+    while data := source.read(size):
+        if len(data) != size:
+            raise ValueError('缺少完整像素')
+        yield np.frombuffer(data, np.uint8).reshape(h, w, 4)
+
+
+def analyze(rec_dir):
+    """即時量測和播放用錄影共用同一套跳變判讀。"""
     with open(os.path.join(rec_dir, 'meta.json'), encoding='utf-8') as f:
         meta = json.load(f)
-    w, h = meta['width'], meta['height']
-    frames = np.memmap(os.path.join(rec_dir, 'frames.rgba'), np.uint8, 'r').reshape(-1, h, w, 4)
-    if len(frames) != len(meta['phases']) or len(frames) != len(meta['costs']):
+    if 'pixelMetrics' in meta:
+        m = meta['pixelMetrics']
+    else:
+        import numpy as np
+        w, h = meta['width'], meta['height']
+        frames = np.memmap(os.path.join(rec_dir, 'frames.rgba'), np.uint8, 'r').reshape(-1, h, w, 4)
+        m = metrics(frames)
+    n = len(meta['phases'])
+    if not n or len(meta['costs']) != n or not isinstance(m, dict):
         raise ValueError(f'缺少完整幀資料：{rec_dir}')
-    m = metrics(frames)
+    for key, limit in [('step', 255), ('skip', 255), ('area', 1), ('nudge', None)]:
+        values = m.get(key)
+        if not isinstance(values, list) or len(values) != n:
+            raise ValueError(f'缺少完整幀資料：{rec_dir} {key}')
+        for v in values:
+            valid = (type(v) is bool if limit is None else
+                     type(v) in (int, float) and 0 <= v <= limit)
+            if not valid:
+                raise ValueError(f'像素數值錯誤：{rec_dir} {key}')
     found = find_jumps(m)
     for j in found:
         j['phase'] = meta['phases'][j['frame']] if j['frame'] < len(meta['phases']) else ''
@@ -249,6 +276,9 @@ def describe(name, j):
 
 
 def main():
+    if sys.argv[1:] == ['--stream']:
+        json.dump(metrics(read_pixels(sys.stdin.buffer)), sys.stdout, allow_nan=False)
+        return
     exempt = load_exempt()
     for rec in sys.argv[1:]:
         name = os.path.basename(os.path.normpath(rec))

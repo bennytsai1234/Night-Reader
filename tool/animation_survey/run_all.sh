@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 依序錄每一區（淺色、深色），預設分析跳變後只留報告。
+# 逐區巡檢淺色和深色，預設串流分析跳變，不寫逐幀錄影。
 # 用法：bash tool/animation_survey/run_all.sh [--metrics|--viewer] [區 ...]（預設全部）
 # 量字貼圖：SURVEY_GLYPH=1 SURVEY_ONLY=<一個鍵> bash tool/animation_survey/run_all.sh <區>
 # （字貼圖整個程序共用，一次只量一個鍵；不和 FRAME_GC=1 一起開）。
@@ -39,7 +39,13 @@ case ${1:-} in
   --viewer) output=viewer; shift ;;
 esac
 echo "巡檢結果 $output $root"
-unset SURVEY_DRY
+unset SURVEY_DRY SURVEY_PIXEL_PYTHON
+if [[ $output == checks ]]; then
+  export SURVEY_PIXEL_PYTHON="$python"
+  if command -v cygpath >/dev/null 2>&1; then
+    SURVEY_PIXEL_PYTHON=$(cygpath -m "$python")
+  fi
+fi
 if [[ $output == metrics ]]; then
   if [[ ${SURVEY_GLYPH:-} == 1 || ${FRAME_GC:-} == 1 ]]; then
     echo "字貼圖與回收取樣需要錄影模式" >&2

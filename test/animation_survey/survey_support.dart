@@ -5,7 +5,7 @@
 // 畫面停下來。範例是 `tabs_survey_test.dart`。只有畫面在動時主執行緒超過上限
 // （電腦 8ms，ADR 0036）才算問題，畫面靜止時的尖峰不算。
 //
-// 巡檢用 `bash tool/animation_survey/run_all.sh [區 ...]`，淺色、深色各查一次。
+// 巡檢用 `bash tool/animation_survey/run_all.sh [區 ...]`，淺色、深色各查一次，直接傳像素判讀。
 // --metrics 不存圖，只量工作量。--viewer 另做播放頁。單跑一區：
 // `SURVEY_DRY=1 tool/flutter_test.sh --run-skipped -t animation_survey test/animation_survey/tabs_survey_test.dart`
 //
@@ -341,6 +341,7 @@ Future<void> surveyStep(
       await recordAnimation(
         tester,
         name: name,
+        pixelAnalyzer: Platform.environment['SURVEY_PIXEL_PYTHON'],
         frameDuration: _surveyTick,
         phase: () {
           glyph?.mark();
