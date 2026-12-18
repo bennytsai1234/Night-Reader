@@ -5,9 +5,8 @@
 // 畫面停下來。範例是 `tabs_survey_test.dart`。只有畫面在動時主執行緒超過上限
 // （電腦 8ms，ADR 0036）才算問題，畫面靜止時的尖峰不算。
 //
-// 錄全部或幾區：`bash tool/animation_survey/run_all.sh [區 ...]`，淺色、深色各錄
-// 一次並做好每區的頁面與總覽頁；一段錄影約 80MB，量時間時不能有別的
-// `flutter test` 同時跑。單跑一區：
+// 巡檢用 `bash tool/animation_survey/run_all.sh [區 ...]`，淺色、深色各查一次。
+// --metrics 不存圖，只量工作量。--viewer 另做播放頁。單跑一區：
 // `SURVEY_DRY=1 tool/flutter_test.sh --run-skipped -t animation_survey test/animation_survey/tabs_survey_test.dart`
 //
 //   SURVEY_MODE=light|dark   淺色或深色（預設 light）
@@ -83,8 +82,9 @@ void surveyTimeout() {
   }
 }
 
-/// 一步最多錄幾格才算「停不下來」：300 格約 4.8 秒，再加尾段。
+/// 一步最多錄幾格才算「停不下來」：300 格約 2.5 秒，再加尾段。
 const int surveyMaxFrames = 300;
+const _surveyTick = Duration(microseconds: 8333);
 
 /// 停下來之後再多錄的格數。
 const int _tailFrames = 30;
@@ -302,6 +302,7 @@ Future<void> surveyStep(
     if (!recording) {
       await recordFrames(
         tester,
+        frameDuration: _surveyTick,
         until: stop,
         onFrame: (i) async {
           frames++;
@@ -320,6 +321,7 @@ Future<void> surveyStep(
     if (surveyDry) {
       final result = await recordFrames(
         tester,
+        frameDuration: _surveyTick,
         until: stop,
         note: surveyPhase,
         onFrame: (i) async {
@@ -339,6 +341,7 @@ Future<void> surveyStep(
       await recordAnimation(
         tester,
         name: name,
+        frameDuration: _surveyTick,
         phase: () {
           glyph?.mark();
           frames++;
