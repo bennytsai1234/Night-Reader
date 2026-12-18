@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -7,7 +8,7 @@ import 'package:night_reader/core/playback/tts_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 念一段沒念出來時，朗讀服務送一次 [TTSService.failures]，閱讀器的朗讀才
-/// 不會一直停在「朗讀中」。朗讀服務整個 App 一份、會記住開好沒，三種情況
+/// 不會一直停在「朗讀中」。朗讀服務整個 App 一份、會記住開好沒，各種情況
 /// 照順序在同一份上跑。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -15,6 +16,8 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   var engineAvailable = false;
+  Completer<int>? delayed;
+  Completer<void>? sent;
   var acceptsSpeech = true;
 
   setUpAll(() async {
@@ -32,6 +35,10 @@ void main() {
         case 'getEngines' || 'getVoices':
           return <Object>[];
         case 'speak':
+          if (delayed case final reply?) {
+            sent!.complete();
+            return reply.future;
+          }
           return acceptsSpeech ? 1 : 0;
       }
       return 1;
@@ -105,4 +112,34 @@ void main() {
 
     expect(failures, 0);
   });
+
+  for (final event in ['stop', 'replacement', 'timeout']) {
+    test('a stale reply after $event is ignored', () async {
+      engineAvailable = acceptsSpeech = true;
+      final service = TTSService();
+      await service.init(retryUnavailable: true);
+      final failures = await failuresWhile(() async {
+        final reply = delayed = Completer<int>();
+        final started = sent = Completer<void>();
+        // 零延遲的計時器在下一輪事件才執行，先在微任務送出新句。
+        if (event == 'timeout') TTSService.debugEngineReplyWait = Duration.zero;
+        addTearDown(() => TTSService.debugEngineReplyWait = null);
+        final first = service.speak('甲。');
+        await started.future.timeout(TTSService.engineReplyWait);
+        TTSService.debugEngineReplyWait = null;
+        delayed = null;
+        if (event == 'stop') {
+          await service.stop();
+        } else {
+          await service.speak('乙。');
+        }
+        if (event == 'timeout') await first;
+        reply.complete(0);
+        await first;
+      });
+      expect(failures, 0);
+      expect(service.isPlaying, event != 'stop');
+      await service.stop();
+    });
+  }
 }

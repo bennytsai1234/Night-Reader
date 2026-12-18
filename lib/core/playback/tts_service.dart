@@ -25,6 +25,12 @@ enum TtsFailure {
   noAudioFocus,
 }
 
+// 每次送出都是獨立請求，呼叫端可以重用同一個序號（預設 0）。
+final class _SpeechRequest {
+  _SpeechRequest(this.id);
+  final int id;
+}
+
 /// TTSService - 系統 TTS 朗讀服務（單例），對應 Legado 的 TTSReadAloudService。
 ///
 /// 整個 App 只有一個 FlutterTts 引擎。這裡只管念、朗讀參數與音訊焦點；通知
@@ -47,7 +53,7 @@ class TTSService extends ChangeNotifier {
   bool _engineUnavailable = false;
 
   /// 現在送去引擎的那一句的序號；念完的通知帶著它，閱讀器只認自己這一句的。
-  int? _currentSpeechId;
+  _SpeechRequest? _currentSpeech;
 
   final FlutterTts _flutterTts = FlutterTts();
   final AppPermissionService _permissionService = AppPermissionService();
@@ -303,9 +309,9 @@ class TTSService extends ChangeNotifier {
     // 念完一段：閱讀器的朗讀聽 [completions] 接著念下一句。帶著這一句的
     // 序號；停止後才到的念完沒有序號，不理。
     _flutterTts.setCompletionHandler(() {
-      final speechId = _currentSpeechId;
+      final speechId = _currentSpeech?.id;
       if (speechId == null) return;
-      _currentSpeechId = null;
+      _currentSpeech = null;
       _isPlaying = false;
       currentSpokenText = '';
       currentWordStart = -1;
@@ -385,7 +391,8 @@ class TTSService extends ChangeNotifier {
         currentWordEnd = -1;
         _isPlaying = true;
         // 送出之前就記下：很短的一句可能在 speak 回來之前就念完。
-        _currentSpeechId = speechId;
+        final request = _SpeechRequest(speechId);
+        _currentSpeech = request;
         notifyListeners();
         // 引擎連著但不收這句時回 0（`third_party/flutter_tts`）；外掛排著等
         // 一直連不上的引擎時不一直等，照引擎出錯處理。
@@ -393,11 +400,12 @@ class TTSService extends ChangeNotifier {
         try {
           result = await _flutterTts.speak(text).timeout(_engineReplyWait);
         } on TimeoutException {
+          if (_currentSpeech != request) return;
           AppLog.e('TTSService: speak got no reply within $_engineReplyWait');
           _reportFailure(TtsFailure.engine);
           return;
         }
-        if (result == 0) {
+        if (result == 0 && _currentSpeech == request) {
           _reportFailure(TtsFailure.engine);
         }
       },
@@ -407,7 +415,7 @@ class TTSService extends ChangeNotifier {
   Future<void> stop() async {
     _needsAudioFocus = true;
     // 停止之後才到的念完不算。
-    _currentSpeechId = null;
+    _currentSpeech = null;
     await _speechCoordinator.stop(
       stop: () async {
         // 引擎沒開好也要送停止：外掛可能還排著等引擎連上的一句，停止會把它
@@ -654,7 +662,7 @@ class TTSService extends ChangeNotifier {
       StreamController<TtsFailure>.broadcast();
 
   void _reportFailure(TtsFailure reason) {
-    _currentSpeechId = null;
+    _currentSpeech = null;
     _isPlaying = false;
     currentSpokenText = '';
     currentWordStart = -1;
