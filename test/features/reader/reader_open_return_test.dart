@@ -8,7 +8,6 @@ import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.da
 import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
-import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/reader/text_view/overlay/reader_skeleton_page.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -57,16 +56,12 @@ void main() {
 
     // 進場播完後一幀一幀推：選單建好的那一幀之前，紙已經掀完，畫完的那一幀
     // 也沒有動畫要接著跑（畫面停下）。
-    bool paperShown() => find
-        .byType(LoadingVeil)
-        .evaluate()
-        .any((e) => (e.widget as LoadingVeil).controller.isVisible);
     var stillBefore = false;
     var paperBefore = true;
     for (var i = 0; find.byType(ReaderTopMenu).evaluate().isEmpty; i++) {
       expect(i, lessThan(600), reason: '畫面一直沒有停下、選單一直沒建');
       stillBefore = tester.binding.transientCallbackCount == 0;
-      paperBefore = paperShown();
+      paperBefore = visibleVeil() != null;
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pump(const Duration(milliseconds: 16));
     }

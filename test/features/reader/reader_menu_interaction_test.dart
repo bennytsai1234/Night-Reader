@@ -4,7 +4,6 @@ import 'package:night_reader/features/reader/features/brightness/reader_brightne
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
-import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 
@@ -102,18 +101,13 @@ void main() {
     // 跳到選定的位置：紙蓋上、呼吸收住、正文排好掀開。這段期間拖動條每
     // 一幀都停在放開的那一格，不先彈回原本的進度再跳過去。
     final releasedTenths = <int>{};
-    bool covered() => find
-        .byType(LoadingVeil)
-        .evaluate()
-        .any((e) => (e.widget as LoadingVeil).controller.isVisible);
-    for (var clear = 0, i = 0; clear < 5 && i < 300; i++) {
-      clear = covered() ? 0 : clear + 1;
+    await waitForVeilClear(() async {
       for (var frame = 0; frame < 6; frame++) {
         await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pump(const Duration(milliseconds: 16));
         releasedTenths.add((tester.widget<Slider>(slider).value / 10).round());
       }
-    }
+    });
     expect(releasedTenths, {
       (selected / 10).round(),
     }, reason: '放開後拖動條要停在選定的位置，不能先回到原本的 $before');
