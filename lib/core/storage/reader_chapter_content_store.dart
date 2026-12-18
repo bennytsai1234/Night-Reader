@@ -6,6 +6,11 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/book/reader_chapter_content.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
 
+/// 書源沒有提供卷首網址時，目錄以卷名加序號作為識別。
+bool isTitleOnlyVolume(BookChapter chapter) =>
+    chapter.isVolume &&
+    (chapter.url.isEmpty || chapter.url.startsWith(chapter.title));
+
 /// 有正文可下載的章節：分卷標題與沒有網址的章節沒有正文。
 bool chapterHasContent(BookChapter chapter) =>
     !chapter.isVolume && chapter.url.isNotEmpty;

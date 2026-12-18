@@ -160,14 +160,21 @@ class ExportBookService {
       await out.writeString('---\n');
 
       for (var i = 0; i < chapters.length; i++) {
-        // 分卷寫卷名；本地 EPUB 的分卷可能有卷首的字（同 Legado 照樣匯出）。
+        final key = ReaderChapterContentDao.contentKey(
+          origin: book.origin,
+          bookUrl: book.bookUrl,
+          chapterUrl: chapters[i].url,
+        );
+        // 網路卷首只匯出已存的正文，不為卷名發出補抓請求。
         if (chapters[i].isVolume) {
-          final volume = await present(
-            chapters[i],
-            book.isLocal
-                ? await LocalBookService().getContent(book, chapters[i])
-                : '',
-          );
+          final chapter = chapters[i];
+          var text = '';
+          if (book.isLocal) {
+            text = await LocalBookService().getContent(book, chapter);
+          } else if (!isTitleOnlyVolume(chapter)) {
+            text = await _storedText(key) ?? '';
+          }
+          final volume = await present(chapter, text);
           await out.writeString('\n${volume.title}\n\n');
           if (volume.text.trim().isNotEmpty) {
             await out.writeString('${volume.text}\n');
@@ -176,11 +183,6 @@ class ExportBookService {
           onProgress?.call((i + 1) / chapters.length);
           continue;
         }
-        final key = ReaderChapterContentDao.contentKey(
-          origin: book.origin,
-          bookUrl: book.bookUrl,
-          chapterUrl: chapters[i].url,
-        );
         final entry = await _chapterContentDao.getEntry(contentKey: key);
         var content = entry?.isReady == true ? entry?.content : null;
         if ((content == null || content.isEmpty) && book.isLocal) {
