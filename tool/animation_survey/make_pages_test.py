@@ -92,9 +92,19 @@ def check_batch(tmp_path):
         shutil.copy(tool / name, runner)
     shutil.copy(tool.parent / 'test_resources.sh', runner.parent)
     flutter = tmp_path / 'flutter'
-    flutter.write_text('#!/bin/sh\necho "SURVEY tabs/tabs01 「切換」 $SURVEY_MODE 格數=30"\necho "SURVEY_DONE tabs/tabs01"\n', encoding='utf-8')
+    flutter.write_text('#!/bin/sh\necho "$@"\necho "SURVEY tabs/tabs01 「切換」 $SURVEY_MODE 格數=30"\necho "SURVEY_DONE tabs/tabs01"\n', encoding='utf-8')
     flutter.chmod(0o755)
     env = dict(PATH=f"{tmp_path}:{os.environ['PATH']}", NR_SURVEY_ROOT=str(tmp_path))
+    for flag in (None, 'FRAME_GC', 'FRAME_CPU'):
+        options = {flag: '1'} if flag else {}
+        result = subprocess.run(['bash', str(runner / 'run_all.sh'), '--metrics', 'tabs'],
+                                env=dict(env, SURVEY_ONLY='tabs01', **options),
+                                capture_output=True, text=True, timeout=10)
+        assert result.returncode == 0, result
+        root = Path((tmp_path / '.local/last-survey').read_text(encoding='utf-8').strip())
+        for theme in ('light', 'dark'):
+            log = (root / f'logs/tabs-{theme}.log').read_text(encoding='utf-8')
+            assert ('--enable-vmservice' in log.splitlines()[0].split()) == bool(flag)
     outputs = []
     for selected, success in [('tabs01', True), ('tabs01,tabs99', False)]:
         result = subprocess.run(['bash', str(runner / 'run_all.sh'), '--metrics'],

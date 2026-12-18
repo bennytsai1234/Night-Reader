@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 逐區巡檢淺色和深色，預設串流分析跳變，不寫逐幀錄影。
 # 用法：bash tool/animation_survey/run_all.sh [--metrics|--viewer] [區 ...]（預設全部）
+# FRAME_GC=1 或 FRAME_CPU=1 將診斷摘要寫進各區的淺深色日誌，可配 --metrics 免讀像素。
 # 量字貼圖：SURVEY_GLYPH=1 SURVEY_ONLY=<一個鍵> bash tool/animation_survey/run_all.sh <區>
 # （字貼圖整個程序共用，一次只量一個鍵；不和 FRAME_GC=1 一起開）。
 # Linux 每輪在 /var/tmp 建獨立目錄，或用 NR_SURVEY_ROOT 指定硬碟位置。
@@ -47,15 +48,15 @@ if [[ $output == checks ]]; then
   fi
 fi
 if [[ $output == metrics ]]; then
-  if [[ ${SURVEY_GLYPH:-} == 1 || ${FRAME_GC:-} == 1 ]]; then
-    echo "字貼圖與回收取樣需要錄影模式" >&2
+  if [[ ${SURVEY_GLYPH:-} == 1 ]]; then
+    echo "字貼圖取樣請用預設巡檢或 --viewer" >&2
     exit 2
   fi
   export SURVEY_DRY=1 SURVEY_WARM=1
 fi
 # 量字貼圖要 Impeller 與 VM service，而且一次只能量一個鍵：字貼圖整個程序
 # 共用，同一程序前面畫過的字，後面再量就沒有新字。
-glyph_flags=()
+sampling_flags=()
 if [ "${SURVEY_GLYPH:-}" = 1 ]; then
   if [ "${FRAME_GC:-}" = 1 ]; then
     echo "SURVEY_GLYPH=1 不能和 FRAME_GC=1 一起開：兩者都要改時間軸的設定" >&2
@@ -67,7 +68,9 @@ if [ "${SURVEY_GLYPH:-}" = 1 ]; then
       exit 2
       ;;
   esac
-  glyph_flags=(--enable-impeller --enable-vmservice)
+  sampling_flags=(--enable-impeller --enable-vmservice)
+elif [[ ${FRAME_GC:-} == 1 || ${FRAME_CPU:-} == 1 ]]; then
+  sampling_flags=(--enable-vmservice)
 fi
 mkdir -p "$root/tmp" "$root/logs" "$root/pages" || exit 1
 areas=("$@")
@@ -86,7 +89,7 @@ for area in "${areas[@]}"; do
     echo "AREA $i/$total $area $mode 開始 $(date +%H:%M:%S)"
     nr_wait_memory || exit 1
     SURVEY_MODE=$mode flutter test -j 1 --run-skipped -t animation_survey \
-      ${glyph_flags[@]+"${glyph_flags[@]}"} \
+      ${sampling_flags[@]+"${sampling_flags[@]}"} \
       "test/animation_survey/${area}_survey_test.dart" -r expanded --timeout 30m > "$root/logs/$area-$mode.log" 2>&1
     status=$?
     grep -E "^SURVEY|^FRAME_ENV|Some tests failed|EXCEPTION|Expected:|Test failed" "$root/logs/$area-$mode.log"
