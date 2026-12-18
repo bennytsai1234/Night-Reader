@@ -66,6 +66,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:pool/pool.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../support/pending_searches.dart';
 import '../test_helper.dart';
 import 'live_input.dart';
 
@@ -194,12 +195,16 @@ void main() {
     SourceIsolate.enabled = true;
     SourceIsolate.start();
   });
+  final searches = PendingSearches();
+  AppAiFindLibrary newLibrary() =>
+      AppAiFindLibrary(scope: SearchScope(), onSearchSettled: searches.track);
   tearDownAll(() async {
-    // 搜尋完把每個書源的回應時間寫回資料庫，不等寫完（SearchModel 的
-    // unawaited）：關資料庫前讓它寫完，不然最後一次搜尋的寫入撞上已關的庫。
-    await Future<void>.delayed(const Duration(seconds: 3));
-    await SourceIsolate.stop();
-    await AppDatabase().close();
+    try {
+      await searches.wait();
+    } finally {
+      await SourceIsolate.stop();
+      await AppDatabase().close();
+    }
   });
 
   final sources = [
@@ -218,7 +223,7 @@ void main() {
     test('只搜「$searchOnly」', () async {
       await getIt<BookSourceDao>().upsertAll(sources);
       final kind = _kinds[env['NR_SEARCH_KIND'] ?? 'novel']!;
-      final library = AppAiFindLibrary(scope: SearchScope());
+      final library = newLibrary();
       final keywords = searchOnly.split(',').map((k) => k.trim()).toList();
       final parallel = env['NR_SEARCH_PARALLEL'] == '1';
       final total = Stopwatch()..start();
@@ -341,10 +346,7 @@ void main() {
       final session = AiFindSession(
         description: description,
         depth: AiFindDepth.fromName(item['depth'] as String?),
-        library: _CaseLibrary(
-          AppAiFindLibrary(scope: SearchScope()),
-          _shelfOf(item['shelf']),
-        ),
+        library: _CaseLibrary(newLibrary(), _shelfOf(item['shelf'])),
         ask: AiFindSession.askService(service),
         serviceLabel:
             '${Uri.tryParse(service.baseUrl)?.host ?? service.baseUrl} · '

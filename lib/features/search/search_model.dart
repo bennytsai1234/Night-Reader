@@ -236,9 +236,13 @@ class SearchModel {
     required this.callback,
     SearchBookLoader? loader,
     this.persist = true,
+    this.onResponseWrite,
   }) : _searchSource = loader ?? BookSourceService().searchBooks;
 
   final bool persist;
+
+  /// 讓關閉資料庫的呼叫端能等寫入完成，不拖延搜尋結果。
+  final void Function(Future<void> write)? onResponseWrite;
 
   /// 這次要搜的書源排好順序、開始送之前呼叫（放到背景的搜尋記下要搜哪些）。
   void Function(List<BookSource> sources)? onSourcesChosen;
@@ -394,7 +398,9 @@ class SearchModel {
       _flushPublish();
       callback.onSearchFinish(isEmpty: _searchBooks.isEmpty);
     }
-    unawaited(getIt<BookSourceDao>().updateRespondTimes(respondTimes));
+    final write = getIt<BookSourceDao>().updateRespondTimes(respondTimes);
+    onResponseWrite?.call(write);
+    unawaited(write);
   }
 
   /// 上次搜尋回得快的書源先送，結果早點出現；還沒量過的照使用者排的

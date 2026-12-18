@@ -32,6 +32,7 @@ class AppAiFindLibrary implements AiFindLibrary {
     required this._scope,
     BookSourceService? service,
     this._searchLoader,
+    @visibleForTesting this._onSearchSettled,
     this.searchLimit = aiFindSearchLimit,
     Dio? wikipedia,
     @visibleForTesting this._secretsOf = aiRepairSecretsOf,
@@ -48,6 +49,9 @@ class AppAiFindLibrary implements AiFindLibrary {
   final SearchScope _scope;
   final BookSourceService _service;
   final SearchBookLoader? _searchLoader;
+
+  /// 實跑關閉資料庫前，等逾時後才結束的搜尋和最後的回應時間寫入。
+  final void Function(Future<void> settled)? _onSearchSettled;
 
   /// 讀過的書源：連它的秘密一起讀好才算（[_source]）。
   final Map<String, Future<BookSource?>> _sources = {};
@@ -72,7 +76,14 @@ class AppAiFindLibrary implements AiFindLibrary {
     CancelToken cancelToken,
   ) async {
     final collector = _SearchCollector();
+    Future<void>? responseWrite;
     final model = SearchModel(
+      onResponseWrite: _onSearchSettled == null
+          ? null
+          : (write) {
+              write.ignore(); // 等搜尋結束後一起交回，先接住可能提前發生的錯誤。
+              responseWrite = write;
+            },
       callback: collector,
       loader: _searchLoader,
       persist: false,
@@ -83,6 +94,11 @@ class AppAiFindLibrary implements AiFindLibrary {
       scope: _scope,
       precisionSearch: false,
       kind: kind,
+    );
+    _onSearchSettled?.call(
+      searching.whenComplete(() async {
+        await responseWrite;
+      }),
     );
     var finished = false;
     final ended = searching.whenComplete(() => finished = true);
