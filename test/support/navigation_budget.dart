@@ -181,8 +181,8 @@ Future<void> seedSiteSource() => getIt<BookSourceDao>().upsertAll([
     'bookSourceName': kSiteName,
     'searchUrl': '/search?q={{key}}',
     'exploreUrl': '最新::/new\n熱門::/hot\n完本::/end',
-    'ruleExplore': _bookListRule,
-    'ruleSearch': _bookListRule,
+    'ruleExplore': fakeBookListRule,
+    'ruleSearch': fakeBookListRule,
     'ruleBookInfo': {
       'name': 'tag.h1@text',
       'author': 'class.author@text',
@@ -199,7 +199,7 @@ Future<void> seedSiteSource() => getIt<BookSourceDao>().upsertAll([
   }),
 ]);
 
-const _bookListRule = {
+const fakeBookListRule = {
   'bookList': 'class.item',
   'name': 'class.name@text',
   'author': 'class.author@text',
