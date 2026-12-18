@@ -289,6 +289,7 @@ void main() {
           () => goBack(tester),
           until: surveySteady(() => true),
         );
+        final start = _textPosition(tester).pixels;
         await step(
           'reader25',
           '選單點「開始自動翻頁」→自動翻頁三秒',
@@ -297,7 +298,14 @@ void main() {
             await tester.tap(find.byTooltip('開始自動翻頁'));
           },
           minFrames: surveyFrames(const Duration(seconds: 3)),
-          until: () => true,
+          until: () {
+            expect(
+              _textPosition(tester).pixels,
+              greaterThan(start),
+              reason: '自動翻頁三秒後正文應往前捲動',
+            );
+            return true;
+          },
         );
         await step(
           'reader26',
