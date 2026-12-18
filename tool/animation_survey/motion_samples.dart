@@ -96,6 +96,13 @@ class _Sampler {
       rows.add({'f': i, ...probe()});
     }
     segments[name] = rows;
+    // 每段錄完就寫，後面的步驟出錯也留得住前面的資料。
+    await _writeJson('reader-$hz.json', {
+      'hz': hz,
+      'dpr': dpr,
+      'transition': AppPageTransition.slide.name,
+      'segments': segments,
+    });
   }
 
   /// 不錄，只讓畫面停下（[ms] 毫秒的格數）。
@@ -105,6 +112,20 @@ class _Sampler {
       await tester.pump(frame);
     }
   }
+}
+
+bool _glassAt(double shown) {
+  final slides = find.byType(GlassSlide).evaluate();
+  return slides.isNotEmpty &&
+      slides.every((e) => (e.widget as GlassSlide).shown == shown);
+}
+
+/// 叫選單到 [shown]：狀態不對才點正文中央一下（不錄，只讓下一步的起點對）。
+Future<void> _menu(_Sampler s, {required bool shown}) async {
+  if (_glassAt(shown ? 1 : 0)) return;
+  await s.tester.tapAt(_centre);
+  await s.idle(600);
+  expect(_glassAt(shown ? 1 : 0), isTrue, reason: '選單沒有${shown ? '打開' : '收起'}');
 }
 
 Finder get _textScroll => find.descendant(
@@ -314,25 +335,22 @@ Future<void> _readerRun(WidgetTester tester, int hz) async {
   await s.idle(500);
 
   // 自動捲動（預設速度）兩秒：選單點「開始自動翻頁」。
-  await tester.tapAt(_centre);
-  await s.idle(500);
+  await _menu(s, shown: true);
   await s.record(
     'autoScroll',
     () => tester.tap(find.byTooltip('開始自動翻頁')),
     () => _scrollProbe(tester),
     frames: perSecond * 2,
   );
-  await tester.tapAt(_centre);
-  await s.idle(500);
+  await _menu(s, shown: true);
   await tester.tap(find.byTooltip('結束自動翻頁'));
   await s.idle(800);
 
-  // 目錄面板打開、點遮罩外收起。
-  await tester.tapAt(_centre);
-  await s.idle(500);
+  // 目錄面板打開、按返回收起。
+  await _menu(s, shown: true);
   await s.record(
     'panelOpen',
-    () => tester.tap(find.text('目錄')),
+    () => tester.tap(find.text('目錄').hitTestable()),
     () => _panelProbe(tester),
     frames: (perSecond * 0.6).round(),
   );
@@ -346,23 +364,15 @@ Future<void> _readerRun(WidgetTester tester, int hz) async {
   await s.idle(800);
 
   // 返回書架。
-  await tester.tapAt(_centre);
-  await s.idle(500);
+  await _menu(s, shown: true);
   await s.record(
     'closeReader',
-    () => tester.tap(find.byTooltip('返回')),
+    () => tester.tap(find.byTooltip('返回').hitTestable()),
     () => {..._routeProbe(tester, ReaderPage)},
     frames: perSecond,
   );
   await s.idle(800);
   expect(find.byType(BookshelfPage), findsWidgets);
-
-  await _writeJson('reader-$hz.json', {
-    'hz': hz,
-    'dpr': tester.view.devicePixelRatio,
-    'transition': AppPageTransition.slide.name,
-    'segments': s.segments,
-  });
   await tearDownApp(tester);
 }
 

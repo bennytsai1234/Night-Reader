@@ -348,6 +348,49 @@ void main() {
     }
   });
 
+  testWidgets('a second page tap carries on at the speed the text is moving', (
+    tester,
+  ) async {
+    await pumpReader(tester);
+    final position = scrollPosition(tester);
+    final pageDistance = await plainPageDistance(tester);
+
+    // 120Hz：第二下落在第一下中途，翻頁正在減速。
+    const frame = Duration(microseconds: 8333);
+    final start = position.pixels;
+    final turns = [reader.viewport.moveToNextPage!()];
+    final steps = <double>[];
+    var before = position.pixels;
+    Future<void> next() async {
+      await tester.pump(frame);
+      steps.add(position.pixels - before);
+      before = position.pixels;
+    }
+
+    for (var i = 0; i < 10; i++) {
+      await next();
+    }
+    final tapAt = steps.length;
+    turns.add(reader.viewport.moveToNextPage!());
+    for (var i = 0; i < 60; i++) {
+      await next();
+    }
+
+    expect(await Future.wait(turns), [isTrue, isTrue]);
+    expect(position.pixels - start, closeTo(pageDistance * 2, 0.5));
+    final last = steps[tapAt - 1], first = steps[tapAt];
+    expect(
+      first,
+      greaterThan(last * 0.8),
+      reason: '第二下之後的第一格停住或變慢：前一格 $last、這一格 $first',
+    );
+    expect(
+      first,
+      lessThan(last * 1.25),
+      reason: '第二下讓速度一格內跳成 ${(first / last).toStringAsFixed(1)} 倍',
+    );
+  });
+
   testWidgets('a reverse tap queued behind a turn keeps the tap order', (
     tester,
   ) async {

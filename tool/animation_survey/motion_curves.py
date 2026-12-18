@@ -280,23 +280,80 @@ DPR_TEST = 3.0  # setUpPhone
 DPR_PHONE = 2.625  # 使用者的手機
 
 
+# 全 App 每一處動畫：(鍵, 說明, 位置, 時長 ms, 曲線, 行程, 單位, 取整)。行程是手機
+# （393×852 邏輯像素）上的大約距離；透明度以 0–255 計。取整：round＝閱讀器正文、
+# away＝`PixelTranslation`、None＝不取整（繪製照小數位置畫）。
+INVENTORY = [
+    ('route.slide.open', '換頁「平移」開啟', 'lib/shared/navigation/transition_poses.dart:81', 500, 'telegram', 393, 'px', 'away'),
+    ('route.slide.close', '換頁「平移」返回', 'lib/shared/navigation/transition_poses.dart:81', 500, 'telegram', 393, 'px', 'away'),
+    ('route.paper', '換頁「上浮」', 'lib/shared/navigation/transition_poses.dart:78', 280, 'easeOutCubic', 34, 'px', 'away'),
+    ('route.glide', '換頁「滑入」', 'lib/shared/navigation/transition_poses.dart:83', 150, 'decel15', 48, 'px', 'away'),
+    ('route.forward.open', '換頁「推進」開啟', 'lib/shared/navigation/transition_poses.dart:86', 450, 'emphasized', 98, 'px', 'away'),
+    ('route.forward.close', '換頁「推進」返回', 'lib/shared/navigation/transition_poses.dart:86', 450, 'emphasizedDecelerate', 98, 'px', 'away'),
+    ('route.cover.open', '換頁「覆蓋」開啟', 'lib/shared/navigation/transition_poses.dart:97', 480, 'fastOutSlowIn', 393, 'px', 'away'),
+    ('route.cover.close', '換頁「覆蓋」返回（縮小）', 'lib/shared/navigation/transition_poses.dart:97', 480, 'legacyDecelerate', 39, 'px', None),
+    ('route.zoom', '換頁「縮放」', 'lib/shared/navigation/transition_poses.dart:110', 300, 'fastOutSlowIn', 39, 'px', None),
+    ('route.expand', '換頁「展開」', 'lib/shared/navigation/transition_poses.dart:121', 500, 'telegram', 700, 'px', None),
+    ('swipe.finish', '拖曳返回放開後送完（0.2 秒、接手指速度）', 'lib/shared/navigation/back_swipe.dart:53', 200, 'hermite1', 300, 'px', 'away'),
+    ('swipe.cancel', '拖曳返回彈回（0.1 秒）', 'lib/shared/navigation/back_swipe.dart:53', 100, 'hermite0', 60, 'px', 'away'),
+    ('pageTurn.fast', '閱讀器點擊翻頁「快」', 'lib/features/reader/text_view/view/viewport_commands.dart:448', 160, 'easeOutCubic', 668, 'px', 'round'),
+    ('pageTurn.normal', '閱讀器點擊翻頁「標準」', 'lib/features/reader/text_view/view/viewport_commands.dart:448', 260, 'easeOutCubic', 668, 'px', 'round'),
+    ('pageTurn.slow', '閱讀器點擊翻頁「慢」（預設）', 'lib/features/reader/text_view/view/viewport_commands.dart:448', 400, 'easeOutCubic', 668, 'px', 'round'),
+    ('readerLocate', '閱讀器把字捲進畫面', 'lib/features/reader/text_view/view/viewport_commands.dart:581', 260, 'easeOutCubic', 300, 'px', 'round'),
+    ('readerMenu.in', '閱讀選單滑入', 'lib/features/reader/features/menu/reader_menu_entrance.dart:53', 320, 'easeOutCubic', 120, 'px', None),
+    ('readerMenu.out', '閱讀選單收起', 'lib/features/reader/features/menu/reader_menu_entrance.dart:56', 200, 'easeInCubic', 120, 'px', None),
+    ('sheet.in', '底部面板滑上來', 'lib/shared/widgets/popups/popup_routes.dart:138', 250, 'legacyDecelerate', 450, 'px', None),
+    ('sheet.out', '底部面板收下去', 'lib/shared/widgets/popups/popup_routes.dart:139', 200, 'legacyDecelerate', 450, 'px', None),
+    ('glassMenu.in', '玻璃彈出選單展開', 'lib/shared/widgets/glass/glass_menu.dart:337', 200, 'easeOutCubic', 260, 'px', None),
+    ('glassMenu.out', '玻璃彈出選單收起', 'lib/shared/widgets/glass/glass_menu.dart:338', 200, 'easeInCubic', 260, 'px', None),
+    ('scroll', '程式捲到某處（書籍詳情到目錄等）', 'lib/shared/theme/app_tokens.dart:431', 400, 'easeOutCubic', 1200, 'px', None),
+    ('spring.tab', '分頁選取指示、書卡移位（彈簧曲線）', 'lib/shared/theme/app_tokens.dart:334', 400, 'appSpring', 100, 'px', None),
+    ('press.down', '玻璃按鈕按下縮小', 'lib/shared/widgets/glass/glass.dart:380', 90, 'easeOut', 3.5, 'px', None),
+    ('press.up', '玻璃按鈕放開回彈', 'lib/shared/widgets/glass/glass.dart:390', 400, 'appSpring', 3.5, 'px', None),
+    ('themeReveal', '深淺切換的圓暈開（半徑）', 'lib/shared/theme/theme_reveal_scope.dart:84', 450, 'easeInOutCubic', 940, 'px', None),
+    ('fade', '淡入淡出（內容、紙蓋上）', 'lib/shared/theme/app_tokens.dart:330', 250, 'easeInOut', 255, 'alpha', 'round'),
+    ('skeleton.local', '骨架換場每個位置的淡換（420ms）', 'lib/shared/widgets/skeleton/skeleton_reveal.dart:43', 420, 'easeInOut', 255, 'alpha', 'round'),
+    ('comic.pan', '漫畫放大時左右甩動', 'lib/features/comic_reader/comic_strip_view.dart:742', 400, 'decelerate', 300, 'px', None),
+    ('dragOverflow', '拖曳溢出文字放開後', 'lib/shared/widgets/text/drag_overflow_text.dart:415', 300, 'decelerate', 120, 'px', None),
+]
+
+
+def extra_curve(name: str, exact: bool = False) -> Curve:
+    if name == 'decel15':
+        return lambda t: 1 - (1 - t) ** 3
+    if name.startswith('hermite'):
+        s = float(name[len('hermite'):])
+        return lambda t: s * (t**3 - 2 * t * t + t) + 3 * t * t - 2 * t**3
+    if name == 'emphasized':
+        def make(ex):
+            mx, my = 0.166666, 0.4
+            first = (exact_cubic if ex else flutter_cubic)(0.05 / mx, 0 / my, 0.133333 / mx, 0.06 / my)
+            sx, sy = 1 - mx, 1 - my
+            second = (exact_cubic if ex else flutter_cubic)((0.208333 - mx) / sx, (0.82 - my) / sy, (0.25 - mx) / sx, (1 - my) / sy)
+            return lambda t: first(t / mx) * my if t < mx else second((t - mx) / sx) * sy + my
+        return make(exact)
+    return curve(name, exact)
+
+
 def build(dpr: float) -> list[Track]:
     tracks: list[Track] = []
     for hz in (60, 120):
-        # 閱讀器點擊翻頁：一屏減一行（測試手機正文區約 700，保留一行 24 + 8）。
-        page = 700 - 24 - 8.0
-        for speed, ms in (('fast', 160), ('normal', 260), ('slow', 400)):
-            tracks.append(
-                curve_track(f'pageTurn.{speed}', f'點擊翻頁（{speed}）', 'easeOutCubic', ms, page, hz, dpr, snap_round)
-            )
-        # 閱讀選單：上方滑入（320ms easeOutCubic）、亮度條晚 60ms、收起 200ms easeInCubic。
-        menu = 120.0
-        tracks.append(curve_track('readerMenu.in', '閱讀選單滑入', 'easeOutCubic', 320, menu, hz, dpr))
-        tracks.append(curve_track('readerMenu.out', '閱讀選單收起', 'easeInCubic', 200, menu, hz, dpr))
-        # 紙淡入：fade 250ms easeInOut（透明度，0–255）。
-        tr = curve_track('veil.cover', '紙淡入蓋上', 'easeInOut', 250, 255.0, hz, 1.0, snap_round)
-        tr.unit = 'alpha'
-        tracks.append(tr)
+        for key, label, where, ms, name, travel, unit, snap in INVENTORY:
+            f, g = extra_curve(name), extra_curve(name, exact=True)
+            T = ms / 1000
+            ts = frame_times(T, hz)
+            raw = [f(t / T) * travel for t in ts]
+            ex = [g(t / T) * travel for t in ts]
+            scale = 1.0 if unit == 'alpha' else dpr
+            if snap == 'round':
+                drawn = [snap_round(v * scale) for v in raw]
+            elif snap == 'away':
+                drawn = [snap_away(v * scale) for v in raw]
+            else:
+                drawn = [v * scale for v in raw]
+            tr = Track(key, label, hz, raw, drawn, unit, ex)
+            tr.notes = {'where': where, 'ms': ms, 'curve': name}
+            tracks.append(tr)
     return tracks
 
 
@@ -349,7 +406,7 @@ def main() -> int:
     for dpr in (DPR_TEST, DPR_PHONE):
         tracks = build(dpr)
         result[str(dpr)] = [
-            {'key': t.key, 'label': t.label, 'hz': t.hz, 'unit': t.unit, 'metrics': metrics(t), 'raw': t.raw, 'drawn': t.drawn}
+            {'key': t.key, 'label': t.label, 'hz': t.hz, 'unit': t.unit, **t.notes, 'metrics': metrics(t), 'raw': t.raw, 'drawn': t.drawn}
             for t in tracks
         ]
         result[f'chain@{dpr}'] = [
