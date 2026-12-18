@@ -41,15 +41,13 @@ void main() {
         }
       });
 
+      // 牛皮和紙墨淺色另以「牛皮、紙墨淺色的定色」逐一核對色碼。
+      if (palette.fixedMenu != null) continue;
       test('$name：頁面、卡片、玻璃列與閱讀選單照分層規則拉開', () {
         double l(Color c) => AppLayers.lightness(c);
         final gap = AppLayers.cardGap(brightness);
-        // 寫死的色碼取整到 8 位元，允許半階的誤差。
+        // 色碼取整到 8 位元，明度會有些微誤差。
         const tolerance = 0.6;
-        // 牛皮、紙墨淺色的頁面、卡片、玻璃與閱讀選單是定色，不照這組數字，
-        // 見下面「牛皮、紙墨淺色的定色」。
-        final fixed = palette.fixedMenu != null;
-        if (fixed) return;
         expect(
           l(palette.surface) - l(palette.background),
           closeTo(gap, tolerance),
@@ -59,7 +57,7 @@ void main() {
           expect(palette.bar, palette.surface, reason: '淺色玻璃與卡片同色');
           final card = AppLayers.lch(palette.surface);
           final page = AppLayers.lch(palette.background);
-          // 寫死的色碼取整到 8 位元：彩度差 0.3、色相差 0.8 度以內。
+          // 彩度和色相也要容許色碼取整的誤差。
           expect(
             page.c,
             closeTo(card.c * AppLayers.pageChromaLight, 0.5),
