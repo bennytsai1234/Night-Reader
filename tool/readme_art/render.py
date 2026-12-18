@@ -68,15 +68,35 @@ def slots_of(card):
     return [card['a']] if card.get('a') else []
 
 
+def read_clip(stream, size):
+    """ffmpeg 的 PPM 管線每格帶尺寸。只保留裁切後的畫面。"""
+    frames = []
+    while header := stream.readline():
+        if header != b'P6\n':
+            raise ValueError('短片畫面格式錯誤')
+        w, h = map(int, stream.readline().split())
+        if min(w, h) <= 0 or stream.readline() != b'255\n':
+            raise ValueError('短片尺寸或色深錯誤')
+        pixels = stream.read(w * h * 3)
+        if len(pixels) != w * h * 3:
+            raise ValueError('短片畫面不完整')
+        frame = Image.frombytes('RGB', (w, h), pixels)
+        frames.append(ImageOps.fit(frame, size, Image.LANCZOS))
+    return frames
+
+
 def clip_frames(arg, size, n):
     """短片照 FPS 取 n 幀，裁成 size（照 cover 置中）。
     clip:名稱:hold 先停在最後一幀，最後才播一次，第一幀與循環接縫都是播完的畫面。"""
     name, _, mode = arg.partition(':')
-    with tempfile.TemporaryDirectory() as d:
-        subprocess.run(['ffmpeg', '-v', 'error', '-i', str(WEB / 'clips' / f'{name}.mp4'),
-                        '-vf', f'fps={FPS}', str(pathlib.Path(d) / '%03d.png')], check=True)
-        src = [ImageOps.fit(Image.open(p).convert('RGB'), size, Image.LANCZOS)
-               for p in sorted(pathlib.Path(d).glob('*.png'))]
+    command = ['ffmpeg', '-v', 'error', '-xerror', '-i', str(WEB / 'clips' / f'{name}.mp4'),
+               '-vf', f'fps={FPS}', '-c:v', 'ppm', '-f', 'image2pipe', '-']
+    with subprocess.Popen(command, stdout=subprocess.PIPE) as process:
+        src = read_clip(process.stdout, size)
+    if process.returncode:
+        raise subprocess.CalledProcessError(process.returncode, command)
+    if not src:
+        raise ValueError(f'{name} 沒有可用畫面')
     if mode == 'hold':
         rest = max(n - len(src), 0)
         return ([src[-1]] * rest + src)[:n]
@@ -226,7 +246,10 @@ def save(im, frames, name):
     if frames is None:
         im.save(dst, 'WEBP', quality=86, method=6)
     else:
-        frames[0].save(dst, 'WEBP', save_all=True, append_images=frames[1:], duration=round(1000 / FPS),
+        # 逐格取整會讓 180 格少 60ms，改由時間軸的相鄰刻度相減。
+        ticks = [round(i * 1000 / FPS) for i in range(len(frames) + 1)]
+        durations = [end - start for start, end in zip(ticks, ticks[1:])]
+        frames[0].save(dst, 'WEBP', save_all=True, append_images=frames[1:], duration=durations,
                        loop=0, **ANIM_ENCODE)
     kb = dst.stat().st_size // 1024
     print(f'{name}: {im.size[0]}x{im.size[1]}' + (f' {len(frames)} 幀' if frames else '') + f' {kb} KB')
@@ -274,7 +297,8 @@ def render(name, card, tmp):
     save(base, frames, name)
 
 
-all_cards = cards()
-with tempfile.TemporaryDirectory() as tmp:
-    for n in sys.argv[1:] or list(all_cards):
-        render(n, all_cards[n], tmp)
+if __name__ == '__main__':
+    all_cards = cards()
+    with tempfile.TemporaryDirectory() as tmp:
+        for n in sys.argv[1:] or list(all_cards):
+            render(n, all_cards[n], tmp)
