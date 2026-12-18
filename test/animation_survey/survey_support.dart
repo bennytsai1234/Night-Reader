@@ -26,6 +26,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
+import 'package:night_reader/shared/widgets/book/chapter_scrollbar.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -82,9 +83,13 @@ void surveyTimeout() {
   }
 }
 
-/// 一步最多錄幾格才算「停不下來」：300 格約 2.5 秒，再加尾段。
+/// 等待靜止的上限約 2.5 秒。指定更長的動作先跑完最低格數，再判斷是否結束。
 const int surveyMaxFrames = 300;
 const _surveyTick = Duration(microseconds: 8333);
+
+/// 按巡檢的固定時間步長，取最接近指定時長的格數。
+int surveyFrames(Duration duration) =>
+    (duration.inMicroseconds / _surveyTick.inMicroseconds).round();
 
 /// 停下來之後再多錄的格數。
 const int _tailFrames = 30;
@@ -255,7 +260,7 @@ Future<void> surveyStep(
   bool Function()? until,
   Future<void> Function(int frame)? onFrame,
   bool paintFirst = true,
-  // 點下去後要等資料才推頁面的，第一格畫面還沒動；至少錄 20 格（0.32 秒）。
+  // 點下去後要等資料才推頁面的，第一格畫面還沒動；至少錄 20 格（約 0.17 秒）。
   int minFrames = 20,
 }) async {
   assert(!key.contains('-'), '步驟鍵不能有 -：$key');
@@ -471,19 +476,39 @@ Future<void> showSurveyTarget(WidgetTester tester, Finder target) async {
   await tester.pump();
 }
 
+/// 連續 [frames] 格「條件成立而且畫面也停了」才算停下（擋住還在動的中途）。
+bool Function() surveySteady(bool Function() ok, {int frames = 40}) {
+  var run = 0;
+  return () {
+    run = ok() && surveyQuiet() ? run + 1 : 0;
+    return run >= frames;
+  };
+}
+
+/// 快速捲軸的拖曳鈕（[ChapterScrollbar] 裡有垂直拖動的那一個）。
+Finder get chapterThumb => find.descendant(
+  of: find.byType(ChapterScrollbar),
+  matching: find.byWidgetPredicate(
+    (w) => w is GestureDetector && w.onVerticalDragStart != null,
+  ),
+);
+
 /// 拖動手勢：從 [from] 開始，在 [frames] 格內等速移動 [delta] 後放開，一格
 /// 送一步，交給 [surveyStep] 的 `onFrame`。動作本身（`action`）傳空函式，
 /// `minFrames` 給 `frames + 2`，不然手勢還沒開始畫面就被當成停了。
 Future<void> Function(int frame) dragOnFrames(
   WidgetTester tester, {
-  required Offset from,
+  required Offset Function() from,
   required Offset delta,
   int frames = 12,
 }) {
   TestGesture? gesture;
   return (frame) async {
     if (frame == 0) {
-      gesture = await tester.startGesture(from, kind: PointerDeviceKind.touch);
+      gesture = await tester.startGesture(
+        from(),
+        kind: PointerDeviceKind.touch,
+      );
     } else if (frame <= frames) {
       await gesture!.moveBy(delta / frames.toDouble());
     } else if (frame == frames + 1) {

@@ -161,14 +161,15 @@ Future<void> _record(
   try {
     await action();
     var tail = 0;
-    for (var frame = 0; frame < 600 && tail < 30; frame++) {
+    for (var frame = 0; frame < 600 && tail < 31; frame++) {
       await onFrame?.call(frame);
       await tester.runAsync(() => Future<void>.delayed(Duration.zero));
       await tester.pump(_tick);
-      if (frame >= minFrames && (tail > 0 || until())) tail++;
+      // 第 0 格 pump 後已走完一格。等條件成立後再完整觀察 30 格。
+      if (tail > 0 || (frame + 1 >= minFrames && until())) tail++;
     }
     await rest(tester);
-    await probe.finish(area, label, tail < 30, save);
+    await probe.finish(area, label, tail < 31, save);
   } finally {
     router.removeGlobalRoute(probe.pointer);
     probe.dispose();
