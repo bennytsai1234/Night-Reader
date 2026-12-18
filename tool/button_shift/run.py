@@ -20,12 +20,12 @@ def replay(output, areas, dark, marked, shots):
     env = dict(os.environ, SURVEY_DRY='1', SURVEY_WARM='0', SURVEY_GLYPH='0',
                NR_BUTTON_SHOTS=shots, SURVEY_MODE='dark' if dark else 'light',
                NR_BUTTON_SHIFT=str(output), NR_WITH_MARKS='1' if marked else '0')
-    # 沿用動畫錄影裡各區的手勢、離線資料與字型。位移只進報告，沒有斷言。
+    # 沿用動畫巡檢裡各區的手勢、離線資料與字型。位移只進報告，沒有斷言。
     command = (['bash', 'tool/flutter_test.sh'] if sys.platform == 'linux'
                else ['flutter', 'test', '-r', 'expanded'])
     command.extend(['-j', '1', '--run-skipped', '-t', 'animation_survey',
                     *(str(AREAS[name]) for name in areas)])
-    print(f'錄製 {output}（{"、".join(areas)}）', flush=True)
+    print(f'量測 {output}（{"、".join(areas)}）', flush=True)
     with (output / 'replay.log').open('w', encoding='utf-8') as log:
         with subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, encoding='utf-8') as proc:
@@ -113,7 +113,7 @@ def report(root):
     print('　'.join(f'{k} {v}' for k, v in counts.items()))
     print(f'位移清單 {root / "shifts.tsv"}')
     print(f'操作清單 {root / "actions.tsv"}\n位置與畫面 {root / "positions.tsv"}')
-    print('位置用邏輯像素，向右、向下為正。位移包含正常動畫，請對照畫面。')
+    print('位置用邏輯像素，向右、向下為正。位移包含正常動畫，需要對照畫面時用 --shots 指定步驟重跑。')
     return 0
 
 
@@ -121,7 +121,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('areas', nargs='*', help='預設全區，可指定 ' + '、'.join(AREAS))
     parser.add_argument('--dark', action='store_true', help='深色畫面')
-    parser.add_argument('--shots', default='', help='另外保留指定步驟的首尾畫面，步驟代號以逗號分隔')
+    parser.add_argument('--shots', default='', help='保留指定步驟按下前、位移最遠及結束時的畫面，步驟代號以逗號分隔')
     target = parser.add_mutually_exclusive_group()
     target.add_argument('--output', type=Path, help='全新的輸出目錄')
     target.add_argument('--report', type=Path, help='只從指定目錄的原始記錄重做報告')
@@ -142,7 +142,7 @@ def main():
         result = result or marked
     summary = report(root)
     if result:
-        print('部分錄影未完成，請查看 replay.log', file=sys.stderr)
+        print('部分量測未完成，請查看 replay.log', file=sys.stderr)
     return result or summary
 
 
