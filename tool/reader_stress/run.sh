@@ -50,6 +50,8 @@ for group in "$@"; do
     "--dart-define=STRESS_SCALE=${READER_SCALE:-2.625}")
   frame_gc=0
   case "$group" in
+    fixed) flags+=("--dart-define=SEED=${SEED-45017}" "--dart-define=RUNS=${RUNS-100}") ;;
+    soak) flags+=("--dart-define=SEED=${SEED-15122026}" "--dart-define=DURATION=${DURATION-1800}") ;;
     fuzz|rhythm|smooth)
       target=$group
       if [[ $group == rhythm ]]; then target=smooth; fi
