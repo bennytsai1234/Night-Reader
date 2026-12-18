@@ -951,7 +951,7 @@ const _voidTags = {
   'wbr',
 };
 
-/// 太長的一章照拿掉插圖標記後的字切（[TxtParser.splitText]），再把切點對回
+/// 太長的一章照拿掉插圖標記後的字切（[TxtParser.splitEpubChapter]），再把切點對回
 /// [content]：標記不算字、不會被切開，切點和沒有插圖時一樣，舊的閱讀進度
 /// 與書籤不錯位。切點前的圖歸前一塊，第一個字之前的圖歸第一塊。
 List<({String title, int start, int end})> _splitKeepingImages(

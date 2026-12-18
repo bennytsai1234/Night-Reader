@@ -50,7 +50,7 @@ class _FakeSession implements AudioFocusPlatform {
 }
 
 /// 朗讀服務開始念之前向系統要音訊焦點，要不到不念；被打斷與拔耳機時通知
-/// 閱讀器的朗讀（`docs/proposals/legado-reading.md` A10、A11）。
+/// 閱讀器暫停朗讀。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('flutter_tts');
