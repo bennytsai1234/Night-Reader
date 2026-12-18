@@ -7,6 +7,7 @@ from pathlib import Path
 from shutil import copytree
 from tempfile import TemporaryDirectory
 import unittest
+import zlib
 
 from PIL import Image, ImageDraw
 
@@ -90,6 +91,18 @@ class QualityTest(unittest.TestCase):
             self.save(3, page)
             self.assertEqual(compare(self.folder, ref)['errors'],
                              [dict(frame=3, bounds=(43, 5, 44, 6))])
+
+    def test_identical_files_must_still_decode(self):
+        path = self.folder / '0.png'
+        data = bytearray(path.read_bytes())
+        start = data.index(b'IDAT')
+        end = start + 4 + int.from_bytes(data[start - 4:start], 'big')
+        data[start + 4] = 0  # 破壞壓縮資料，保留正確的 PNG 區塊校驗碼。
+        data[end:end + 4] = zlib.crc32(data[start:end]).to_bytes(4, 'big')
+        path.write_bytes(data)
+        ref = copytree(self.folder, self.folder / 'original')
+        with redirect_stderr(StringIO()), redirect_stdout(StringIO()):
+            self.assertEqual(main([str(self.folder), '--reference', str(ref)]), 2)
 
     def test_compare_requires_matching_replays(self):
         ref = copytree(self.folder, self.folder / 'original')

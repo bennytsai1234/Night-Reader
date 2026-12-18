@@ -6,6 +6,7 @@
 """
 import argparse
 from collections import Counter
+from io import BytesIO
 from itertools import groupby
 import json
 import math
@@ -104,14 +105,18 @@ def inspect(folder, ideal):
             errors = [-e for e in errors]
         jitter = (max(moved - previous['moved'], pixels - previous['pixels'])
                   if index > up + 1 else 0)
+        # 邊界只豁免真實位移。停在同一位置時，兩輪同步閃動仍要抓到。
+        if phase == 'hold':
+            now_png = (folder / f'{index}.png').read_bytes()
+            if edge and abs(moved) > 1e-6:
+                held_png = now_png
+            elif not missing and now_png != held_png:
+                with Image.open(BytesIO(held_png)) as first, Image.open(BytesIO(now_png)) as now:
+                    pixel_difference |= first.convert('RGBA').tobytes() != now.convert('RGBA').tobytes()
         if not edge:
             if phase == 'hold':
                 if abs(moved) > 1e-6 or pixels or shift:
                     issues.append('按住時漂移')
-                # 也和剛停下時的原圖比，兩輪在同一位置一起閃動仍會被抓到。
-                if not missing and (folder / f'{index}.png').read_bytes() != held_png:
-                    with Image.open(folder / f'{held}.png') as first, Image.open(folder / f'{index}.png') as now:
-                        pixel_difference |= first.convert('RGBA').tobytes() != now.convert('RGBA').tobytes()
             else:
                 if early or min(errors) < -1:
                     issues.append('未跟上' if touching else '停住或少走')

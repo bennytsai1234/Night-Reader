@@ -185,6 +185,9 @@ def compare_replays(folder, reference, actual, ideal, *, check_first=None):
                         check_first(second, image if old == new else composite(b, background, index))
                 del image
             if old == new:
+                # verify 只核對檔案結構和校驗碼。理想輪已讀過像素，其餘至少解碼一次。
+                if not baseline.get('ideal'):
+                    a.load()
                 b.verify()
                 continue
             diff = ImageChops.difference(a.convert('RGBA'), b.convert('RGBA'))

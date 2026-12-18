@@ -49,7 +49,7 @@ class FlingTest(unittest.TestCase):
                            phase=self.phases[i] if i < len(self.phases) else 'fling',
                            extent=[-100, ideal_limit if ideal and ideal_limit else limit],
                            blocks=blocks, scrolling=i < (last if stop is None else stop))
-                if i < 7:
+                if i < self.phases.index('release'):
                     row['finger'] = 60 - self.targets[i]
                 lines.append(json.dumps(row))
                 self.page(y).save(folder / f'{i}.png')
@@ -61,6 +61,31 @@ class FlingTest(unittest.TestCase):
             self.assertEqual(main([str(self.actual), '--ideal', str(self.ideal)]), status)
         if status != 2:
             return json.loads(output.getvalue())['samples']
+
+    def test_hold_at_book_end_catches_shared_flash(self):
+        self.write(chapter=3, limit=4)
+        self.check(0)
+        page = self.page(4)
+        page.putpixel((9, 9), (1, 2, 3))
+        for folder in (self.actual, self.ideal):
+            page.save(folder / '2.png')
+        row = self.check(1)[2]
+        self.assertTrue(row['edge'])
+        self.assertIn('像素不同', row['issues'])
+
+    def test_hold_after_reaching_edge_checks_the_new_position(self):
+        self.phases.insert(3, 'hold')
+        self.targets.insert(3, 4)
+        self.positions[2:3] = [3, 3]
+        self.write(chapter=3, limit=3)
+        self.check(0)
+        for folder in (self.actual, self.ideal):
+            page = self.page(3)
+            page.putpixel((9, 9), (1, 2, 3))
+            page.save(folder / '3.png')
+        rows = self.check(1)
+        self.assertFalse(rows[2]['issues'])
+        self.assertIn('像素不同', rows[3]['issues'])
 
     def test_subpixel_tail_and_one_pixel_tolerance(self):
         self.check(0)
