@@ -95,16 +95,14 @@ void main() {
           label: '點「關於夜讀」',
           action: () => tester.tap(find.text('關於夜讀')),
         );
+        final queue = find.text('背景下載佇列');
+        await showSurveyTarget(tester, queue);
         await surveyStep(
           tester,
           area: _area,
           key: 'download03',
           label: '點「背景下載佇列」，進佇列',
-          action: () async {
-            final row = find.text('背景下載佇列');
-            await showSurveyTarget(tester, row);
-            await tester.tap(row);
-          },
+          action: () => tester.tap(queue),
         );
 
         // 下載中那本每秒抓完一章（同 DownloadExecutor 一章抓完時做的事），
