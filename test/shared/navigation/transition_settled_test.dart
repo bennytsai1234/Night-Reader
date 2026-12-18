@@ -59,6 +59,9 @@ void main() {
         builder: (_) => _WaitingPage(onBuild: () => builds++),
       ),
     );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('進場中'), findsOneWidget);
     await tester.pumpAndSettle();
     expect(find.text('播完'), findsOneWidget);
     final before = builds;
@@ -70,12 +73,43 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final covered = tester.element(find.text('播完', skipOffstage: false));
+    var uncovered = false;
+    final returned = TransitionSettled.uncovered(covered)
+        .then((_) => uncovered = true);
     Navigator.pop(tester.element(find.text('上面那頁')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(uncovered, isFalse);
     await tester.pumpAndSettle();
+    expect(uncovered, isTrue);
+    await returned;
 
     // 原本等換頁用 ModalRoute.of，路由狀態一變（被蓋住、露出來）整頁就重建。
     expect(builds, before);
     // 返回鈕照樣在。
     expect(find.byTooltip('返回'), findsOneWidget);
+  });
+
+  testWidgets('進場途中返回也會結束等待', (tester) async {
+    final nav = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(
+      MaterialApp(navigatorKey: nav, home: const Scaffold()),
+    );
+    final route = MaterialPageRoute<void>(
+      builder: (_) => const Scaffold(body: Text('途中返回')),
+    );
+    nav.currentState!.push(route);
+    await tester.pump();
+    final context = tester.element(find.text('途中返回', skipOffstage: false));
+    var finished = false;
+    final entered = TransitionSettled.entered(context)
+        .then((_) => finished = true);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(finished, isFalse);
+    nav.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(finished, isTrue);
+    await entered;
   });
 }
