@@ -57,18 +57,47 @@ class ReadingSample {
     return edge <= height - 1 ? '底部缺段' : null;
   }
 
+  /// 螢幕倍率改變時，定位段落不動，其餘各段依原始量測高度逐段補到整數像素。
+  Tops regrid(Tops heights, double anchor, double ratio) {
+    final keys = tops.keys.toList()
+      ..sort((a, b) => tops[a]!.compareTo(tops[b]!));
+    final index = keys.lastIndexWhere((k) => tops[k]! <= anchor);
+    if (index < 0) throw StateError('定位線前沒有可見段落');
+    double extent(Block key) {
+      final raw = heights[key];
+      if (raw == null || !raw.isFinite || raw <= 0) {
+        throw StateError('缺少段落原始高度 $key');
+      }
+      // 與文件索引相同，整數像素邊緣吸收 1/1024 格浮點誤差。
+      return (raw * ratio - 1 / 1024).ceil().clamp(1, double.infinity) / ratio;
+    }
+
+    final expected = {keys[index]: tops[keys[index]]!};
+    for (var i = index - 1; i >= 0; i--) {
+      expected[keys[i]] = expected[keys[i + 1]]! - extent(keys[i]);
+    }
+    for (var i = index + 1; i < keys.length; i++) {
+      expected[keys[i]] = expected[keys[i - 1]]! + extent(keys[i - 1]);
+    }
+    return expected;
+  }
+
   String? movement(
     ReadingSample next, {
     double? expected,
     bool restored = false,
+    Tops? regridded,
   }) {
     final delta = next.position - position;
     if (expected != null && (delta - expected).abs() > .001) return '未跟手';
     final common = tops.keys.where(next.tops.containsKey);
     if (restored && common.isEmpty) return '還原後沒有共同段落';
     for (final key in common) {
-      final error = next.tops[key]! - tops[key]! + (restored ? 0 : delta);
-      if (error.abs() > (restored ? .5 : .01)) return '已顯示段落跳動';
+      final error =
+          next.tops[key]! - (regridded ?? tops)[key]! + (restored ? 0 : delta);
+      if (error.abs() > (restored && regridded == null ? .5 : .01)) {
+        return '已顯示段落跳動';
+      }
     }
     final a = location, b = next.location;
     final direction = a.chapterIndex == b.chapterIndex

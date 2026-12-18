@@ -122,6 +122,27 @@ void main() {
     );
   });
 
+  test('切換倍率按各段原始高度取整，仍能抓到一個實體像素的偏移', () {
+    const at = ReaderLocation(chapterIndex: 0, charOffset: 3);
+    final original = ReadingSample(0, at, {
+      for (var i = 0; i < 6; i++) (0, i): (i - 1) * 10.5,
+    });
+    final grid = original.regrid(
+      {for (final k in original.tops.keys) k: 10.1},
+      5,
+      3,
+    );
+    final expected = {for (var i = 0; i < 6; i++) (0, i): (i - 1) * 31 / 3};
+    String? check() => original.movement(
+      ReadingSample(0, at, expected),
+      restored: true,
+      regridded: grid,
+    );
+    expect(check(), isNull);
+    expected[(0, 5)] = expected[(0, 5)]! + 1 / 3;
+    expect(check(), '已顯示段落跳動');
+  });
+
   test('跟手、進度、換行與還原分開判讀', () {
     ReadingSample page(
       double y,

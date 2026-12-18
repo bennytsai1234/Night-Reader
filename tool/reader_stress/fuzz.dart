@@ -101,7 +101,7 @@ class _Run {
     }
   }
 
-  ReadingSample sample() {
+  ReadingSample sample({Tops? heights}) {
     final blocks = visibleBlocks(tester, scale);
     issue(
       ReadingSample.coverage(blocks, tester.view.physicalSize.height),
@@ -123,6 +123,10 @@ class _Run {
       final key = (w.blockKey.chapterIndex, w.blockKey.blockIndex);
       final top = tops[key];
       if (top == null) continue;
+      if (heights != null) {
+        final metrics = w.measurementStore.get(w.namespace, w.blockKey);
+        if (metrics != null) heights[key] = metrics.height;
+      }
       final entry = w.paragraphCache.acquireEntry(w.blockKey, w.epoch);
       if (entry == null) {
         issue('可見段落未排好', w.blockKey.toString());
@@ -236,7 +240,8 @@ class _Run {
       await drag([size.height * .413]);
       if (at.charOffset == 0) issue('切倍率前未進入正文');
     }
-    final before = sample();
+    final heights = name == 'scale' ? <Block, double>{} : null;
+    final before = sample(heights: heights);
     // 操作結束的取樣同時供判讀與報告使用。中途的首拍仍分開量。
     late final after = sample();
     final h = size.height;
@@ -288,6 +293,13 @@ class _Run {
         if (name == 'style') kraft = !kraft;
         final physical = tester.view.physicalSize;
         if (name == 'scale' || name == _display) scale = scale == 3 ? 2.625 : 3;
+        final grid = heights == null
+            ? null
+            : before.regrid(
+                heights,
+                AnchorManager.anchorOffsetInViewport(size.height),
+                scale,
+              );
         // 系統「顯示大小」改變時面板實體尺寸不動，邏輯寬高和倍率同時變。
         if (name == _display) size = physical / scale;
         final changed = reader.runtime.applyPresentation(
@@ -305,7 +317,10 @@ class _Run {
         frame++;
         if (name == 'scale' || name == 'style') {
           final first = sample();
-          issue(before.movement(first, restored: true), [before, first]);
+          issue(before.movement(first, restored: true, regridded: grid), [
+            before,
+            first,
+          ]);
         }
         await settle();
         await changed;
@@ -329,7 +344,10 @@ class _Run {
           ]);
         }
         if (name == 'scale' || name == 'style') {
-          issue(before.movement(after, restored: true), [before, after]);
+          issue(before.movement(after, restored: true, regridded: grid), [
+            before,
+            after,
+          ]);
         }
       case 'reopen':
         await reader.viewport.settleScroll!();
