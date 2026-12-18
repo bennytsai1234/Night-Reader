@@ -7,7 +7,7 @@ import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 
 import '../../../support/app_harness.dart' show waitForText, waitForVeilClear;
-import '../../../support/skeleton_pixels.dart';
+import '../../../support/rgba_pixels.dart';
 
 void main() {
   final spec = ReaderLayoutSpec(
@@ -178,7 +178,7 @@ void main() {
     expect(hiddenCount, 0);
 
     // 第一列只有紙，透明度直接反映正文被蓋住多少。
-    final rgba = await skeletonRow(tester, veilKey, 0);
+    final rgba = await readPixelRows(tester, veilKey, 0);
     expect(rgba[3], inExclusiveRange(25, 50), reason: '左端尚未掀完');
     expect(rgba.last, inExclusiveRange(205, 230), reason: '右端已開始掀');
 
@@ -225,7 +225,7 @@ void main() {
     await pumpVeil(tester);
     await advance(tester, revealTime);
     expect(tester.hasRunningAnimations, isFalse, reason: '長完先停在最深');
-    final deepest = await skeletonPixels(tester, veilKey);
+    final deepest = await readPixels(tester, veilKey);
     await advance(
       tester,
       AppMotion.readerVeilRest + const Duration(milliseconds: 300),
@@ -242,11 +242,7 @@ void main() {
     await advance(tester, AppMotion.skeletonBreathCycle * 1.5);
     expect(settled, isTrue);
     expect(tester.hasRunningAnimations, isFalse, reason: '收住後畫面靜止');
-    expect(
-      await skeletonPixels(tester, veilKey),
-      deepest,
-      reason: '整片停在最深，和長完時一樣',
-    );
+    expect(await readPixels(tester, veilKey), deepest, reason: '整片停在最深，和長完時一樣');
 
     // 這次掀紙作廢、又蓋上紙：停一下，正文還沒好就從最深接著呼吸。
     veil.cover();
@@ -286,10 +282,10 @@ void main() {
     expect(veil.isSkeletonFading, isTrue, reason: '還差最後一幀');
     const top = 10;
     const rows = 18;
-    final last = await skeletonRow(tester, veilKey, top, count: rows);
+    final last = await readPixelRows(tester, veilKey, top, count: rows);
     await tester.pump(frame);
     expect(veil.isSkeletonFading, isFalse);
-    final still = await skeletonRow(tester, veilKey, top, count: rows);
+    final still = await readPixelRows(tester, veilKey, top, count: rows);
     // 最後一幀時左半已經完全長出，比到這裡。
     final rowBytes = veilKey.currentContext!.size!.width.ceil() * 4;
     expect(last.length, rows * rowBytes);
@@ -706,8 +702,8 @@ void main() {
 
     /// 第一行長條左右兩端（同一行、同一種顏色）離紙底色多遠：越大越深。
     Future<(int, int)> ends() async {
-      final line = await skeletonRow(tester, veilKey, 19);
-      final background = await skeletonRow(tester, veilKey, 400);
+      final line = await readPixelRows(tester, veilKey, 19);
+      final background = await readPixelRows(tester, veilKey, 400);
       final paper = background.sublist(200 * 4, 200 * 4 + 3);
       int depth(List<int> pixel) =>
           [for (var c = 0; c < 3; c++) (pixel[c] - paper[c]).abs()]

@@ -8,7 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 
-import '../../../support/skeleton_pixels.dart';
+import '../../../support/rgba_pixels.dart';
 
 const _size = Size(400, 200);
 const _tolerance = 2;
@@ -169,13 +169,13 @@ void main() {
 
     await tester.pumpWidget(at(0));
     await tester.pumpWidget(at(100));
-    final first = await skeletonRow(tester, boundary, 20);
+    final first = await readPixelRows(tester, boundary, 20);
     expect(first[110 * 4], closeTo(expected(Duration.zero, 110), 2));
 
     await tester.pump(const Duration(milliseconds: 700));
     await tester.pumpWidget(at(160));
     const elapsed = Duration(milliseconds: 700);
-    final moved = await skeletonRow(tester, boundary, 20);
+    final moved = await readPixelRows(tester, boundary, 20);
     expect(moved[170 * 4], closeTo(expected(elapsed, 170), 2));
     expect(moved[350 * 4], closeTo(expected(elapsed, 350), 2));
   });
@@ -246,8 +246,8 @@ void main() {
             elapsed.inMicroseconds /
             AppMotion.skeletonBreathCycle.inMicroseconds;
         await tester.pump(step);
-        final actual = await skeletonPixels(tester, skeleton);
-        final expected = await skeletonPixels(tester, reference);
+        final actual = await readPixels(tester, skeleton);
+        final expected = await readPixels(tester, reference);
 
         var max = 0;
         var worst = Offset.zero;
