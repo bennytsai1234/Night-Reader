@@ -53,12 +53,6 @@ bool Function() _steady(bool Function() ok, {int frames = 40}) {
   };
 }
 
-/// 每次呼叫算一格，連續 [n] 格後成立（用在自動翻頁這種不會停的情況）。
-bool Function() _frames(int n) {
-  var i = 0;
-  return () => ++i >= n;
-}
-
 /// 拖動手勢，起點在第 0 格才決定（畫面上的位置要等前面的步驟做完才知道）。
 Future<void> Function(int frame) _dragFrom(
   WidgetTester tester,
@@ -330,10 +324,16 @@ void main() {
           () => goBack(tester),
           until: _steady(() => true),
         );
-        await step('reader25', '選單點「開始自動翻頁」→自動翻頁三秒', () async {
-          await _menu(tester, shown: true);
-          await tester.tap(find.byTooltip('開始自動翻頁'));
-        }, until: _frames(180));
+        await step(
+          'reader25',
+          '選單點「開始自動翻頁」→自動翻頁三秒',
+          () async {
+            await _menu(tester, shown: true);
+            await tester.tap(find.byTooltip('開始自動翻頁'));
+          },
+          minFrames: surveyFrames(const Duration(seconds: 3)),
+          until: () => true,
+        );
         await step(
           'reader26',
           '點正文中央→叫出選單（自動翻頁中）',
