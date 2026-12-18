@@ -75,3 +75,29 @@ def test_missing_peak_even_when_unlisted(tmp_path):
     for frame in [0, 10]:
         (tmp_path / f'app/reader01-{frame}.png').write_bytes(b'png')
     assert report(tmp_path, shots={'reader01'}) == 1
+
+
+@pytest.mark.parametrize('platform', ['linux', 'darwin', 'win32'])
+def test_replay_uses_workspace_lock(tmp_path, monkeypatch, platform):
+    from unittest.mock import patch
+    import sys
+
+    replay = runpy.run_path(str(Path(__file__).with_name('run.py')))['replay']
+    monkeypatch.setattr(sys, 'platform', platform)
+    monkeypatch.delenv('FLUTTER_TEST_WALL', raising=False)
+    shell = 'bash'
+    if platform == 'win32':
+        shell = tmp_path / 'Git' / 'bin' / 'bash.exe'
+        shell.parent.mkdir(parents=True)
+        shell.touch()
+        monkeypatch.setattr('shutil.which', lambda _: str(tmp_path / 'Git' / 'cmd' / 'git.exe'))
+    with patch('subprocess.Popen') as start:
+        proc = start.return_value.__enter__.return_value
+        proc.stdout = ['測試失敗\n']
+        proc.returncode = 41
+        assert replay(tmp_path / 'app', ['tabs'], False, False, '') == 41
+        command = start.call_args.args[0]
+        assert command[:2] == [str(shell), 'tool/flutter_test.sh']
+        assert command[-1] == 'test/animation_survey/tabs_survey_test.dart'
+        wall = start.call_args.kwargs['env'].get('FLUTTER_TEST_WALL')
+        assert wall == (None if platform == 'linux' else '0')

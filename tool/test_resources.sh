@@ -13,8 +13,11 @@ nr_disk_dir() {
 }
 
 nr_test_slot() {
-  [[ $OSTYPE == linux* ]] || return 0
-  nr_build_slot "$(dirname "${BASH_SOURCE[0]}")/.." || return 1
+  nr_test_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd) || return 1
+  nr_build_slot "$nr_test_root" || return 1
+  if [[ $OSTYPE != linux* ]]; then
+    trap 'nr_release_build_slot "$nr_test_root"' EXIT
+  fi
   nr_test_storage
 }
 

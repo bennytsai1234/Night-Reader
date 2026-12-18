@@ -3,6 +3,7 @@ import argparse
 import csv
 import json
 import os
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -22,10 +23,16 @@ def replay(output, areas, dark, marked, shots):
                NR_BUTTON_SHOTS=shots, SURVEY_MODE='dark' if dark else 'light',
                NR_BUTTON_SHIFT=str(output), NR_WITH_MARKS='1' if marked else '0')
     # 沿用動畫巡檢裡各區的手勢、離線資料與字型。位移只進報告，沒有斷言。
-    command = (['bash', 'tool/flutter_test.sh'] if sys.platform == 'linux'
-               else ['flutter', 'test', '-r', 'expanded'])
-    command.extend(['-j', '1', '--run-skipped', '-t', 'animation_survey',
-                    *(str(AREAS[name]) for name in areas)])
+    shell = 'bash'
+    if sys.platform == 'win32' and (git := shutil.which('git.exe')):
+        # PowerShell 的 bash 可能是 WSL，優先使用同一套 Git 的 Bash。
+        git_bash = Path(git).parent.parent / 'bin' / 'bash.exe'
+        if git_bash.is_file():
+            shell = str(git_bash)
+    if sys.platform != 'linux':
+        env.setdefault('FLUTTER_TEST_WALL', '0')
+    command = [shell, 'tool/flutter_test.sh', '-j', '1', '--run-skipped', '-t',
+               'animation_survey', *(AREAS[name].relative_to(ROOT).as_posix() for name in areas)]
     print(f'量測 {output}（{"、".join(areas)}）', flush=True)
     with (output / 'replay.log').open('w', encoding='utf-8') as log:
         with subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE,
