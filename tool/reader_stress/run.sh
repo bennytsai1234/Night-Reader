@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # quality 另跑淺深色逐幀重播和同一版本錄好的 Android 快滑追蹤。
-# ideal-light、ideal-dark 先跑一輪，再照它每步停到的位置停穩重拍成理想畫面逐步對照；BEFORE=<改前輸出目錄>
+# ideal-light、ideal-dark（ideal-long-* 換成每段約 400 字的書）先跑一輪，再照它每步停到的位置停穩重拍成理想畫面逐步對照；BEFORE=<改前輸出目錄>
 # 時再套「不可比改前差」的規則。QUALITY_STEP、QUALITY_FAST 調急捲段每幀位移與幀數。
 traces=
 if [[ $# == 1 && $1 == visual ]]; then
@@ -21,8 +21,8 @@ if (( $# == 0 )); then set -- all; fi
 if [[ "$1" == all && $# == 1 ]]; then set -- "${all[@]}"; fi
 for group in "$@"; do
   case "$group" in
-    fixed|close|ctrl|edge|light|dark|soak|gc|continuous|return|quality-light|quality-dark|ideal-light|ideal-dark) ;;
-    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge light dark soak gc continuous return | visual | ideal-light ideal-dark | quality <追蹤目錄>]" >&2; exit 2 ;;
+    fixed|close|ctrl|edge|light|dark|soak|gc|continuous|return|quality-light|quality-dark|ideal-light|ideal-dark|ideal-long-light|ideal-long-dark) ;;
+    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge light dark soak gc continuous return | visual | ideal-light ideal-dark ideal-long-light ideal-long-dark | quality <追蹤目錄>]" >&2; exit 2 ;;
   esac
 done
 
@@ -43,8 +43,9 @@ for group in "$@"; do
     gc|continuous) target=latency; frame_gc=1; flags+=(--enable-vmservice) ;;
     light) mode=pixels ;;
     dark) mode=pixels; flags+=(--dart-define=DARK=true) ;;
-    quality-light|quality-dark|ideal-light|ideal-dark)
+    quality-light|quality-dark|ideal-light|ideal-dark|ideal-long-light|ideal-long-dark)
       target=quality
+      if [[ $group == ideal-long-* ]]; then flags+=(--dart-define=LONG_PARAGRAPHS=true); fi
       # 排版時間用固定成本，同一版本每次重播相同；每字 2 微秒同排版成本估算的初值。
       flags+=(--dart-define=READER_FIXED_LAYOUT_COST=2)
       if [[ $group == *-dark ]]; then flags+=(--dart-define=DARK=true); fi

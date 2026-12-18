@@ -10,6 +10,7 @@ import 'package:flutter/rendering.dart' show OffsetLayer;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
 import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
@@ -51,6 +52,30 @@ List<List<num>> _blocks(WidgetTester tester, double scale) {
   return blocks;
 }
 
+// 長段落書：每段 12 句約 400 字、排成約 20 行，會分好幾批交給繪製，
+// 用得到同一次量字分批交出的路徑。短段落書沿用互動測試的每段兩行。
+const _longParagraphs = bool.fromEnvironment('LONG_PARAGRAPHS');
+
+String _longChapter(int chapter) => [
+  for (var p = 0; p < 12; p++)
+    [
+      for (var k = 0; k < 12; k++)
+        '第 $chapter 章第 $p 段第 $k 句，夜深人靜時翻開書頁，字句在燈下慢慢展開。',
+    ].join(),
+].join('\n');
+
+// 從第 3 章開頭起捲。急捲落後時，回程仍有前幾章可捲，不會提早撞到書首。
+ReaderRuntime _book({
+  ReaderLocation at = const ReaderLocation(chapterIndex: 3, charOffset: 0),
+}) => makeReaderRuntime(
+  chapterCount: 16,
+  paragraphs: 80,
+  initialLocation: at,
+  contentLoader: _longParagraphs
+      ? (_, chapter) => Future<String?>.value(_longChapter(chapter.index))
+      : null,
+);
+
 void main() {
   setUpAll(loadScreenshotFonts);
   const scale = 2.625;
@@ -75,10 +100,7 @@ void main() {
     final file = File('${directory.path}/frames.jsonl')
         .openSync(mode: FileMode.write);
     addTearDown(file.closeSync);
-    await reader.pumpReader(
-      tester,
-      customRuntime: makeReaderRuntime(chapterCount: 12, paragraphs: 80),
-    );
+    await reader.pumpReader(tester, customRuntime: _book());
     await reader.settle(tester);
     final position = reader.scrollPosition(tester);
     // 整個正文（含標註、選字與遮罩），不含 Flutter 置頂的除錯標籤。
@@ -244,10 +266,8 @@ void main() {
       final fresh = ReaderInteractionHarness(scale: scale, dark: dark);
       await fresh.pumpReader(
         tester,
-        customRuntime: makeReaderRuntime(
-          chapterCount: 12,
-          paragraphs: 80,
-          initialLocation: ReaderLocation(
+        customRuntime: _book(
+          at: ReaderLocation(
             chapterIndex: location[0] as int,
             charOffset: location[1] as int,
             visualOffsetPx: (location[2] as num).toDouble(),
