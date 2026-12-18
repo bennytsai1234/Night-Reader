@@ -1035,7 +1035,7 @@ Future<List<FrameCost>> _recordFrames(
   final clock = Stopwatch()..start();
   try {
     var previous = _ScreenPrint();
-    var tail = -1;
+    int? lastFrame;
     for (var index = 0; index < maxFrames; index++) {
       final windowStart = Timeline.now;
       guard.frame = index;
@@ -1095,8 +1095,14 @@ Future<List<FrameCost>> _recordFrames(
       previous = screen;
       if (afterFrame != null) await afterFrame(index);
       if (gc != null && index % 30 == 29) await tester.runAsync(gc.drain);
-      if (tail < 0 && until()) tail = 0;
-      if (tail >= 0 && tail++ >= tailFrames) break;
+      if (lastFrame == null && until()) lastFrame = index + tailFrames;
+      if (index == lastFrame) break;
+    }
+    if (lastFrame == null) {
+      throw StateError('已量完 $maxFrames 幀，仍未達到停止條件');
+    }
+    if (lastFrame >= maxFrames) {
+      throw StateError('已量完 $maxFrames 幀，尾段還缺 ${lastFrame + 1 - maxFrames} 幀');
     }
     final io = [
       for (final call in guard.calls.skip(ioBefore))

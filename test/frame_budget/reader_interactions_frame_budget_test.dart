@@ -3,7 +3,7 @@
 // 收起目錄、從
 // 選單開外觀與排版、朗讀、替換規則面板，步進字號、行高與語速，拖章節
 // 進度條、慢慢拖過章界、點擊翻頁與自動翻頁。量的範圍從點下去（或手勢的
-// 第一步）開始，到動畫播完、正文排好，再多看一秒。用法見 `test/support/frame_budget.dart`；帶 `frame_budget`
+// 第一步）開始，到動畫播完、正文排好，再多看 60 幀。用法見 `test/support/frame_budget.dart`；帶 `frame_budget`
 // 標籤，平常的全套測試跳過。
 @Tags(['frame_budget'])
 library;
@@ -477,14 +477,23 @@ void main() {
       await settle(tester, const Duration(milliseconds: 800));
       await tester.tap(find.byTooltip('開始自動翻頁'));
       await settle(tester, const Duration(milliseconds: 800));
-      var frames = 0;
+      const step = Duration(milliseconds: 16);
+      const window = Duration(seconds: 3);
+      final start = _textPosition(tester).pixels;
+      var elapsed = Duration.zero;
       final costs = await recordFrames(
         tester,
         realAsync: true,
-        until: () => ++frames >= 180,
+        frameDuration: step,
+        until: () => (elapsed += step) >= window,
+      );
+      expect(
+        _textPosition(tester).pixels,
+        greaterThan(start),
+        reason: '自動翻頁沒有前進',
       );
       // ignore: avoid_print
-      print(describeFrames('$round 自動翻頁捲三秒', costs));
+      print(describeFrames('$round 自動翻頁捲三秒（${costs.length} 幀）', costs));
       await tester.tapAt(centre);
       await settle(tester, const Duration(milliseconds: 800));
       await tester.tap(find.byTooltip('結束自動翻頁'));
