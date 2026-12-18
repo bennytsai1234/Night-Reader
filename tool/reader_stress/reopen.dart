@@ -28,6 +28,24 @@ void main() {
     final scroll = find
         .descendant(of: view, matching: find.byType(Scrollable))
         .first;
+    MiddleBlock? pairStart;
+    MiddleBlock? pairEnd;
+    ReaderLocation? pairLocation;
+    void checkPosition(MiddleBlock actual, MiddleBlock expected) {
+      expect(actual.key, expected.key);
+      expect(actual.top, closeTo(expected.top, .001));
+    }
+
+    void checkPair(MiddleBlock block, ReaderLocation location) {
+      final expected = pairLocation!;
+      checkPosition(block, pairEnd!);
+      expect(
+        (location.chapterIndex, location.charOffset),
+        (expected.chapterIndex, expected.charOffset),
+      );
+      expect(location.visualOffsetPx, closeTo(expected.visualOffsetPx, .001));
+    }
+
     final obs = <String, int>{};
     // 固定組連續關書重開，對照組在不同章節各做兩次相同手勢，只改離開前是否先停住。
     for (var round = 0; round < (paired ? 24 : 100); round++) {
@@ -42,7 +60,16 @@ void main() {
         await waitForText(tester);
         await rest(tester);
         expect(await jump, isTrue);
-        expect(visible().chapterIndex, dest.chapterIndex);
+        expect(
+          (visible().chapterIndex, visible().charOffset),
+          (dest.chapterIndex, dest.charOffset),
+        );
+        final start = reader.middleBlock();
+        if (stop) {
+          checkPosition(start, pairStart!);
+        } else {
+          pairStart = start;
+        }
       }
       final f = find
           .descendant(of: view, matching: find.byType(CustomScrollView))
@@ -58,7 +85,9 @@ void main() {
       );
       await tester.pump(Duration(milliseconds: 12 + r.nextInt(100)));
       final p = tester.state<ScrollableState>(scroll).position;
+      expect(p.isScrollingNotifier.value, isTrue, reason: '第 $round 輪未進入慣性');
       if (stop) {
+        checkPair(reader.middleBlock(), visible());
         p.jumpTo(p.pixels);
         await tester.pump();
       }
@@ -66,27 +95,22 @@ void main() {
       expect(wasMoving, !stop, reason: '第 $round 輪返回前的慣性狀態不符');
       final before = p.pixels;
       final loc = visible();
-      final trail = <String>[];
-      final back = reader.back();
+      final middle = reader.middleBlock();
       if (paired) {
-        for (int k = 0; k < 68; k++) {
-          await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-          await tester.pump(const Duration(microseconds: 8333));
-          if (runtime.disposed) break;
-          if (k % 4 == 0) {
-            final x = runtime.state.visibleLocation;
-            trail.add(
-              '$k/${p.pixels.toStringAsFixed(1)}/${x.chapterIndex}.${x.charOffset}',
-            );
-          }
+        if (stop) {
+          checkPair(middle, loc);
+        } else {
+          pairEnd = middle;
+          pairLocation = loc;
         }
       }
-      expect(await back, isTrue, reason: '返回未生效');
+      expect(await reader.back(), isTrue, reason: '返回未生效');
       await rest(tester);
       final db = await saved();
       await openReader(tester);
       await rest(tester);
       final reopened = visible();
+      checkPosition(reader.middleBlock(), middle);
       final ok =
           db == (loc.chapterIndex, loc.charOffset) &&
           db == (reopened.chapterIndex, reopened.charOffset) &&
@@ -97,7 +121,7 @@ void main() {
       debugPrintSynchronously(
         'OBS F $round $ok $key moving=$wasMoving before=$before '
         'visible=${loc.chapterIndex}/${loc.charOffset}/${loc.visualOffsetPx} saved=$db '
-        'reopened=${reopened.chapterIndex}/${reopened.charOffset}/${reopened.visualOffsetPx} trail=$trail',
+        'reopened=${reopened.chapterIndex}/${reopened.charOffset}/${reopened.visualOffsetPx}',
       );
     }
     await reader.back();

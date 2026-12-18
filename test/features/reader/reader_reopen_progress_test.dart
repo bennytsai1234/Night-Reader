@@ -6,7 +6,6 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
-import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 
 import '../../support/app_harness.dart';
@@ -101,20 +100,10 @@ void main() {
       expect(location.visualOffsetPx, closeTo(atExit.visualOffsetPx, 0.5));
       firstOffset ??= location.visualOffsetPx;
       expect(location.visualOffsetPx, closeTo(firstOffset, 0.001));
-      final centerY = tester.getCenter(find.byType(ReaderTextView)).dy;
-      final block = find.byType(CachedBlockWidget).evaluate().singleWhere((
-        element,
-      ) {
-        final box = element.renderObject! as RenderBox;
-        final top = box.localToGlobal(Offset.zero).dy;
-        return top <= centerY && centerY < top + box.size.height;
-      });
-      final current = block.widget as CachedBlockWidget;
-      middle ??= current.blockKey;
-      expect(current.blockKey, middle);
-      tops.add(
-        (block.renderObject! as RenderBox).localToGlobal(Offset.zero).dy,
-      );
+      final block = reader.middleBlock();
+      middle ??= block.key;
+      expect(block.key, middle);
+      tops.add(block.top);
       expect(tops.last, closeTo(tops.first, 0.001));
       await reader.back();
       await rest(tester);
