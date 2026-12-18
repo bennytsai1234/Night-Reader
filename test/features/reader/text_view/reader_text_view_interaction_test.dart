@@ -388,6 +388,54 @@ void main() {
     expect(stalls, isEmpty, reason: '點第二下前一幀走 $last：${stalls.join('；')}');
   });
 
+  testWidgets('a second page tap on the last frames of a turn still counts', (
+    tester,
+  ) async {
+    await pumpReader(tester);
+    final position = scrollPosition(tester) as ReaderScrollPosition;
+    const frame = Duration(microseconds: 8333);
+
+    /// 從呼叫起算第幾幀翻頁停下（翻頁開始前的幀也算）。
+    Future<int> framesUntilStill() async {
+      var frames = 0;
+      var started = false;
+      while (frames < 200) {
+        await tester.pump(frame);
+        frames++;
+        started |= position.isPageTurning;
+        if (started && !position.isPageTurning) return frames;
+      }
+      fail('翻頁沒有停下');
+    }
+
+    final measuredFrom = position.pixels;
+    final measured = reader.viewport.moveToNextPage!();
+    final last = await framesUntilStill();
+    expect(await measured, isTrue);
+    await settle(tester);
+    final pageDistance = position.pixels - measuredFrom;
+
+    // 第二下落在翻頁的最後幾幀、剛好停下那一幀與之後一幀：一律再翻一頁。
+    for (final at in [last - 3, last - 2, last - 1, last, last + 1]) {
+      final start = position.pixels;
+      final turns = [reader.viewport.moveToNextPage!()];
+      for (var i = 0; i < at; i++) {
+        await tester.pump(frame);
+      }
+      turns.add(reader.viewport.moveToNextPage!());
+      for (var i = 0; i < 120; i++) {
+        await tester.pump(frame);
+      }
+      await settle(tester);
+      expect(await Future.wait(turns), [isTrue, isTrue], reason: '第 $at 幀點第二下');
+      expect(
+        position.pixels - start,
+        closeTo(pageDistance * 2, 0.5),
+        reason: '第 $at 幀點第二下',
+      );
+    }
+  });
+
   testWidgets('a jump before the next frame drops a chained page turn', (
     tester,
   ) async {
@@ -409,7 +457,8 @@ void main() {
       duration: const Duration(milliseconds: 400),
       curve: AppMotion.readerPageTurnCurve,
     );
-    final stoppedAt = position.pixels;
+    // 程式跳到第一下的目標（翻頁剛好走完的位置）：仍是別人接手，不再捲。
+    final stoppedAt = start + pageDistance;
     position.jumpTo(stoppedAt);
     for (var i = 0; i < 30; i++) {
       await tester.pump(frame);
