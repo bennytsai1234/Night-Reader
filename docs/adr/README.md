@@ -10,7 +10,7 @@
 | [0018](0018-animations-never-share-frames-with-heavy-work.md) | 動畫播放時不跑會佔住主執行緒的工作，寧可內容晚一點出現 |
 | [0029](0029-no-dropped-frames-in-transitions-and-reveals.md) | 轉場與骨架換場不掉幀：用時間換流暢、工作拆小分攤到更多格，與六個做法 |
 | [0036](0036-three-rules-for-smooth-animation.md) | 動畫流不流暢的三條標準：點下去要輕、預留停頓可以跑重工作、動畫中每一幀在 8.3ms 內（目標 120Hz）；卡不卡看手機與限速的模擬器，電腦只比工作量變多沒有；agent 找到的自己修完並證明 |
-| [0037](0037-smoothness-strategy-per-scene.md) | 每種場景用定好的流暢策略（靜止時準備、只播不做事、等靜止再放、每幀限量、只平移裁切）；掉幀是畫面在變時超過上限 |
+| [0037](0037-smoothness-strategy-per-scene.md) | 每種場景用定好的流暢策略（靜止時準備、只播不做事、等靜止再放、每幀限量、只平移裁切）；裝置顯示時機與桌機工作量分開判讀 |
 | [0095](0095-animation-rhythm-chosen-by-user-in-one-table.md) | 動畫節奏由使用者挑定，時長、動畫曲線與預留停頓集中在 `AppMotion` 一張表；程式捲動統一 0.4 秒、跳出的選單不帶彈性、收起統一 0.2 秒 |
 | [0096](0096-find-hitches-in-smooth-motion.md) | 找卡頓是找流暢動畫中突然卡一下的地方：在限速的模擬器上看相鄰兩幀的間隔，只算主執行緒造成、重錄還在的，8.3ms 以上都列、2 拍以上算明顯；agent 出報告後修完，證明有用且行為不變 |
 | [0097](0097-reader-opening-plan-yi.md) | 閱讀器開書與跳章照使用者在開書比較台選的乙：點下去就讀正文，紙上只有頁首頁尾的骨架（記得那一頁才畫正文骨架），骨架不長、不呼吸，排版用滿一幀，正文畫好隔一幀就掀；設定集中在 `AppMotion.readerOpening` |
