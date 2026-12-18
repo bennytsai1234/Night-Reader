@@ -36,8 +36,6 @@ const _actions = [
 ];
 const _display = 'display';
 const _cost = int.fromEnvironment('READER_FIXED_LAYOUT_COST');
-const _start = int.fromEnvironment('SEED');
-const _runs = int.fromEnvironment('RUNS');
 const _replay = String.fromEnvironment('REPLAY_STEPS');
 typedef _Record = Map<String, Object?>;
 
@@ -399,11 +397,11 @@ Future<List<String>> shortest(
 
 void main() {
   final out = Directory(const String.fromEnvironment('STRESS_OUTPUT'));
-  if (!longParagraphs || _runs < 1 || _cost <= 0 || out.path.isEmpty) {
+  if (!longParagraphs || _cost <= 0 || out.path.isEmpty) {
     throw ArgumentError('請指定種子數、固定成本、長段落與輸出');
   }
   setUpAll(loadScreenshotFonts);
-  for (int seed = _start; seed < _start + _runs; seed++) {
+  for (final seed in stressSeeds.values) {
     final path = _replay.isEmpty
         ? (_actions.toList()
             ..shuffle(Random(seed))
@@ -413,14 +411,15 @@ void main() {
         !{..._actions, _display}.containsAll(path)) {
       throw ArgumentError('重播步驟無效');
     }
-    final current = seed;
-    testWidgets('混合操作 $current', (tester) async {
-      final file = File('${out.path}/fuzz-$current.json');
-      final run = _Run(tester, current);
+    testWidgets('混合操作 $seed', (tester) async {
+      final file = File('${out.path}/fuzz-$seed.json');
+      final run = _Run(tester, seed);
       final report = <_Record>[];
+      var completed = false;
       void write() => file.writeAsStringSync(
         jsonEncode({
-          'seed': current,
+          'seed': seed,
+          'completed': completed,
           'steps': path,
           'scale': stressScale,
           'cost': _cost,
@@ -443,21 +442,22 @@ void main() {
             path,
             failure['action']! as String,
             (steps) async {
-              final probe = _Run(tester, current);
+              final probe = _Run(tester, seed);
               await probe.run(steps);
               return probe.failures.containsKey(e.key);
             },
           );
           failure['shortest'] = shortestPath;
           debugPrintSynchronously(
-            "FUZZ seed=$current frame=${failure['frame']} ${failure['reason']} REPLAY_STEPS=${shortestPath.join(',')}",
+            "FUZZ seed=$seed frame=${failure['frame']} ${failure['reason']} REPLAY_STEPS=${shortestPath.join(',')}",
           );
         }
+        completed = true;
       } finally {
         write();
       }
       debugPrintSynchronously(
-        'FUZZ seed=$current ${run.records.length} 步，${report.length} 項異常',
+        'FUZZ seed=$seed ${run.records.length} 步，${report.length} 項異常',
       );
       expect(report, isEmpty, reason: file.path);
     }, timeout: const Timeout(Duration(minutes: 5)));

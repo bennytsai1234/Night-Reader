@@ -53,12 +53,8 @@ for group in "$@"; do
     fuzz|rhythm|smooth)
       target=$group
       if [[ $group == rhythm ]]; then target=smooth; fi
-      if [[ ! ${SEED:-45017} =~ ^(0|[1-9][0-9]*)$ || ! ${RUNS:-1} =~ ^[1-9][0-9]*$ ]]; then
-        echo '種子須為非負整數，種子數須為正整數。' >&2
-        exit 2
-      fi
       flags+=(--timeout=5m --dart-define=LONG_PARAGRAPHS=true
-        "--dart-define=SEED=${SEED:-45017}" "--dart-define=RUNS=${RUNS:-1}"
+        "--dart-define=SEED=${SEED-45017}" "--dart-define=RUNS=${RUNS-1}"
         "--dart-define=REPLAY_STEPS=${REPLAY_STEPS:-}")
       ;;
     bombard)
@@ -75,16 +71,14 @@ for group in "$@"; do
       if [[ $group == ideal-long-* ]]; then flags+=(--dart-define=LONG_PARAGRAPHS=true); fi
       # 排版時間用固定成本，同一版本每次重播相同；預設每字 2 微秒，同排版成本估算的初值。
       if [[ $group == *-dark ]]; then flags+=(--dart-define=DARK=true); fi
-      step=${QUALITY_STEP:-}
-      fast=${QUALITY_FAST:-}
+      fast=0
       # 驗收加超出預排範圍的急捲：每幀 1500 邏輯像素（2.5 個畫面）、24 幀，從第 3 章起捲。
       if [[ $group == ideal-* ]]; then
-        step=${step:-1500}; fast=${fast:-24}; flags+=(--dart-define=QUALITY_START=3)
+        fast=24; flags+=(--dart-define=QUALITY_START=3)
         # 單一主題調查不跑另一次切換淺深色的回歸測試。
         if [[ ${READER_LIGHT_ONLY:-} == 1 ]]; then flags+=('--name=[取抽]樣'); fi
       fi
-      if [[ -n $step ]]; then flags+=("--dart-define=QUALITY_STEP=$step"); fi
-      if [[ -n $fast ]]; then flags+=("--dart-define=QUALITY_FAST=$fast"); fi
+      flags+=("--dart-define=QUALITY_STEP=${QUALITY_STEP-1500}" "--dart-define=QUALITY_FAST=${QUALITY_FAST-$fast}")
       ;;
     fling)
       target=fling

@@ -153,3 +153,24 @@ def test_stream_keeps_only_flash_evidence(tmp_path):
     assert {p.stem for p in tmp_path.glob('*.png')} == {'3', '4', '5', '6'}
     with pytest.raises(ValueError, match='資料不完整'):
         stream_pixels(tmp_path, BytesIO(clean[:-1]))
+
+
+@pytest.mark.parametrize('seeds', [
+    [dict(seed=9, start=9, runs=2)],
+    [dict(seed=10, start=9, runs=2)],
+    [dict(seed=9), dict(seed=11)],
+    [dict(seed=9), dict(seed=9)],
+    [dict(seed=True)],
+    [dict(seed=9, start=9, runs=2), dict(seed=10)],
+    [dict(seed=9, start=9, runs=True)],
+])
+def test_incomplete_seed_range(seeds):
+    from smooth import check_seeds
+    with pytest.raises(ValueError):
+        check_seeds(seeds)
+
+
+def test_legacy_seed_range(capsys):
+    from smooth import check_seeds
+    check_seeds([dict(seed=9), dict(seed=10)])
+    assert '首尾' in capsys.readouterr().err
