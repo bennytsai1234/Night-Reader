@@ -20,6 +20,7 @@ def capture(root, monkeypatch):
         path = rec / f'tabs01-{mode}'
         path.mkdir()
         meta = dict(width=16, height=16, costs=[1]*11, phases=['動畫']*11)
+        meta['tapMs'] = 0 if mode == 'light' else 7.001
         (path / 'meta.json').write_text(json.dumps(meta))
         (path / 'frames.rgba').write_bytes(b''.join(
             bytes([255 if i == 5 else 0]*3 + [255])*256 for i in range(11)))
@@ -36,6 +37,8 @@ def test_same_flash_without_building_viewer(tmp_path, monkeypatch):
         assert len(calls) == int(viewer)
         pages.overview()
         rows = json.loads((root / 'pages/overview.json').read_text())
+        assert rows[0]['light']['responseMs'] == 1
+        assert rows[0]['dark']['responseMs'] == 8.001
         assert rows[0]['light']['jumps'] and rows[0]['dark']['jumps']
         assert not list(root.rglob('frames.rgba'))
         results.append(rows)
@@ -83,6 +86,8 @@ def check_batch(tmp_path):
     tool = Path(__file__).resolve().parent
     runner = tmp_path / 'tool/animation_survey'
     runner.mkdir(parents=True)
+    (runner.parent / 'frame_viewer').mkdir()
+    shutil.copy(tool.parent / 'frame_viewer/diagnose.py', runner.parent / 'frame_viewer')
     for name in ('run_all.sh', 'make_pages.py', 'jumps.py'):
         shutil.copy(tool / name, runner)
     shutil.copy(tool.parent / 'test_resources.sh', runner.parent)

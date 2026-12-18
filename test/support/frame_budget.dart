@@ -391,12 +391,15 @@ Map<String, Object> _tapAt(int frame, Offset at) => {
   'y': (at.dy * 1000).round() / 1000,
 };
 
-/// 逐格錄影與 FRAME_RECORD 的 `meta.json` 共用的每幀量測（毫秒取一位小數）。
+/// 逐格錄影與 FRAME_RECORD 的 `meta.json` 共用的每幀量測（第一格保留微秒，供操作合計）。
 Map<String, Object> frameMeta(List<FrameCost> costs) {
   double ms(int micros) => (micros / 100).round() / 10;
   return {
     'limitMs': ms(frameLimit.inMicroseconds),
-    'costs': [for (final cost in costs) ms(cost.total)],
+    'costs': [
+      for (final cost in costs)
+        cost.index == 0 ? cost.total / 1000 : ms(cost.total),
+    ],
     // 畫面在變的幀（ADR 0037，照圖層判斷），頁面只在這些幀標出掉幀。
     'moving': [for (final cost in costs) cost.moving],
     // 每格重建了幾個元件；舊的錄影沒有這個欄位，頁面不畫那一排。
@@ -457,7 +460,7 @@ class _Recording {
             'height': capture.height,
             'frameMs': frameMs,
             'phases': [for (final cost in costs) cost.note ?? ''],
-            if (tapMicros case final tap?) 'tapMs': (tap / 100).round() / 10,
+            if (tapMicros case final tap?) 'tapMs': tap / 1000,
             if (taps.isNotEmpty) 'taps': taps,
             ...frameMeta(costs),
           }),
@@ -1193,6 +1196,15 @@ List<AggregatedTimedBlock> _exclusive(List<TimedBlock> blocks) {
     ..length = math.min(15, self.length);
 }
 
+/// 操作與第一格共用一次時間預算，和後續動畫分開（ADR 0037）。
+String responseSummary(int? tapMicros, int firstMicros, Duration limit) {
+  String ms(int us) => '${(us / 1000).toStringAsFixed(3)}ms';
+  if (tapMicros == null) return '操作未量，第一格 ${ms(firstMicros)}';
+  final total = tapMicros + firstMicros;
+  return '操作 ${ms(tapMicros)}，第一格 ${ms(firstMicros)}，合計 ${ms(total)}'
+      '${total > limit.inMicroseconds ? '（超限）' : ''}';
+}
+
 /// 摘要：幀數、中位數、最大值、所有幀的主執行緒時間合計（比較工作有沒有
 /// 離開主執行緒），以及超過 [over] 的每一幀各段成本。動畫中
 /// 另外列出超過上限的幀數、最忙一幀與重建元件數。
@@ -1200,15 +1212,17 @@ String describeFrames(
   String label,
   List<FrameCost> costs, {
   Duration over = frameLimit,
+  int? tapMicros,
 }) {
+  final first = costs.where((c) => c.index == 0).firstOrNull;
+  tapMicros ??= costs.where((c) => c.index == -1).firstOrNull?.total;
   final recording = costs
       .map((cost) => _recordings[cost])
       .firstWhere((r) => r != null, orElse: () => null);
   if (recording != null) {
-    final tap = costs.where((cost) => cost.index < 0).firstOrNull;
     recording
       ..label = [?recording.label, label].join('、')
-      ..tapMicros ??= tap?.total
+      ..tapMicros ??= tapMicros
       ..write();
   }
   String ms(int us) => (us / 1000).toStringAsFixed(1);
@@ -1217,11 +1231,8 @@ String describeFrames(
   final spikes = costs.where((c) => c.total > over.inMicroseconds);
   // 動畫中與靜止時各自最忙的一幀：重活該落在靜止的時候。
   String peak(bool moving) {
-    // 第 0 幀是點下去（或手指按下）後的第一幀，可以重（ADR 0036 第 1 條），
-    // 不算進動畫中。
-    final frames = costs.where(
-      (c) => moving ? c.moving && c.index > 0 : !c.moving,
-    );
+    // 第一格和操作另列。
+    final frames = costs.where((c) => c.index > 0 && c.moving == moving);
     if (frames.isEmpty) return ' 0 幀';
     final top = frames.reduce((a, b) => b.total > a.total ? b : a);
     final overLimit = frames.where((c) => c.total > over.inMicroseconds).length;
@@ -1259,6 +1270,7 @@ String describeFrames(
     '$label：${costs.length} 幀，中位數 ${ms(totals[totals.length ~/ 2])}ms，'
         '最大 ${ms(totals.last)}ms，超過 ${limit}ms 的 ${spikes.length} 幀，'
         '主執行緒合計 ${ms(totals.fold(0, (sum, us) => sum + us))}ms',
+    if (first != null) '  ${responseSummary(tapMicros, first.total, over)}',
     '  動畫中（不含點下去後的第 0 幀）${peak(true)}$rebuilt；靜止時${peak(false)}',
     '  FRAME_WORK $label：${work.describe()}',
     if (animatedIo.isNotEmpty)

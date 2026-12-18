@@ -23,6 +23,11 @@ def write(root, name, test, label, frames=3):
 
 
 class PairTest(unittest.TestCase):
+    def test_response_without_diagnosis(self):
+        side = compare.side_data((None, dict(tapMs=4, costs=[5], limitMs=8)))
+        self.assertIsNone(side['diagnosis'])
+        self.assertEqual(side['responseMs'], 9)
+
     def test_files_with_identical_segment_numbers_and_labels(self):
         with tempfile.TemporaryDirectory() as base, tempfile.TemporaryDirectory() as head:
             for root in (base, head):

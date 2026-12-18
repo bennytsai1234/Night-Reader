@@ -60,6 +60,13 @@ class RunTest(unittest.TestCase):
         self.assertEqual([(r['start'], r['end'], r['count']) for r in result['runs']], [(1, 3, 3), (5, 5, 1)])
         self.assertEqual(result['runs'][0]['minMs'], 9.0)
 
+    def test_response_budget_even_when_still(self):
+        for tap, first, over in [(4, 4, False), (4, 4.001, True), (0, 9, True), (None, 9, False)]:
+            result = diagnose(meta([(first, False, {})], tapMs=tap))
+            self.assertEqual(result['tap'] is not None, over)
+            self.assertEqual(result['over'], 0)
+        self.assertIsNone(diagnose(meta([], tapMs=10))['tap'])
+
     def test_tap_counts_tap_and_first_frame(self):
         self.assertIsNotNone(diagnose(meta([(346.7, True, {'rebuilt': 467})], tapMs=57.5))['tap'])
         self.assertIsNone(diagnose(meta([(2.0, True, {})], tapMs=1.0))['tap'])

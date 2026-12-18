@@ -38,7 +38,7 @@ class CollectTest(unittest.TestCase):
     def test_淺色與深色各自保留自己的量測(self):
         with tempfile.TemporaryDirectory() as root:
             write_recording(root, 'candidate-light', ['長出'] * 3, [0.4, 4.5, 0.2],
-                            moving=[True, True, False], gcNew=[0, 1.2, 0],
+                            moving=[True, True, False], tapMs=7.601, gcNew=[0, 1.2, 0],
                             rebuilt=[0, 201, 0])
             write_recording(root, 'candidate-dark', ['呼吸'] * 5, [1, 2, 3, 4, 5],
                             moving=[True, True, True, False, False])
@@ -52,6 +52,8 @@ class CollectTest(unittest.TestCase):
             self.assertEqual((light['n'], dark['n']), (3, 5))
             self.assertEqual(light['phases'], ['長出'] * 3)
             self.assertEqual(dark['phases'], ['呼吸'] * 5)
+            self.assertEqual(light['responseMs'], 8.001)
+            self.assertIsNone(dark['responseMs'])
             self.assertEqual(light['costs'], [0.4, 4.5, 0.2])
             self.assertEqual(dark['costs'], [1, 2, 3, 4, 5])
             self.assertEqual((light['moving'], dark['moving']),

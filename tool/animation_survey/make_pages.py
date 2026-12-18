@@ -17,6 +17,8 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import jumps  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'frame_viewer'))
+from diagnose import response_ms  # noqa: E402
 
 
 def survey_root():
@@ -158,6 +160,13 @@ def build_area(area, steps, viewer=True):
         raise ValueError(f"缺少完整畫面取樣：{', '.join(incomplete)}")
 
 
+def overview_metrics(path):
+    with open(path, encoding='utf-8') as f:
+        meta = json.load(f)
+    return {'costs': meta['costs'], 'phases': meta['phases'], 'moving': meta.get('moving'),
+            'tapMs': meta.get('tapMs'), 'responseMs': response_ms(meta)}
+
+
 def overview():
     rows = []
     order = ['tabs', 'launch', 'launch2', 'shelf', 'book', 'reader', 'search', 'explore',
@@ -176,10 +185,7 @@ def overview():
             for mode in ('light', 'dark'):
                 meta_path = os.path.join(PAGES, page, f"{d['key']}-{mode}", 'meta.json')
                 if os.path.isfile(meta_path):
-                    with open(meta_path, encoding='utf-8') as f:
-                        meta = json.load(f)
-                    row[mode] = {'costs': meta['costs'],
-                                 'phases': meta['phases'], 'moving': meta.get('moving')}
+                    row[mode] = overview_metrics(meta_path)
                     jumps_path = os.path.join(PAGES, page, f"{d['key']}-{mode}", 'jumps.json')
                     if os.path.isfile(jumps_path):
                         with open(jumps_path, encoding='utf-8') as f:
@@ -195,10 +201,7 @@ def overview():
             for mode in ('light', 'dark'):
                 meta_path = os.path.join(REC, f"{s['key']}-{mode}", 'meta.json')
                 if os.path.isfile(meta_path):
-                    with open(meta_path, encoding='utf-8') as f:
-                        meta = json.load(f)
-                    row[mode] = {'costs': meta['costs'],
-                                 'phases': meta['phases'], 'moving': meta.get('moving')}
+                    row[mode] = overview_metrics(meta_path)
             rows.append(row)
     out =os.path.join(PAGES, 'overview.json')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:

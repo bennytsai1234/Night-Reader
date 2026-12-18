@@ -60,7 +60,7 @@
   </div>
   <div class="phones" id="phones"></div>
   <div class="side">
-    <div class="row"><b id="selname"></b>：這一幀主執行緒花了 <b id="cost"></b>，畫面和上一幀差 <b id="diff"></b></div>
+    <div class="row"><b id="selname"></b>　主執行緒 <b id="cost"></b>，畫面和上一幀差 <b id="diff"></b></div>
     <div class="note" id="note"></div>
   </div>
   <svg id="chart" viewBox="0 0 728 300" role="img" aria-label="所選候選每一幀的畫面變化、深淺與主執行緒時間"></svg>
@@ -132,18 +132,20 @@ function prepare() {
     const D = dataOf(baseOf(d));
     FRAME_MS = D.frameMs || 16;
     d.n = D.n;
+    d.response = D.responseMs == null ? '操作未量' :
+      `操作 ${D.tapMs.toFixed(3)} ms，合計 ${D.responseMs.toFixed(3)} ms${D.responseMs > LIMIT ? '（超限）' : ''}`;
     d.f = D.frames.map(([change, ...spots], i) => {
       const gcNew = (D.gcNew || [])[i] ?? 0, gcOld = (D.gcOld || [])[i] ?? 0, glyph = (D.glyph || [])[i] ?? 0;
       const rebuilt = (D.rebuilt || [])[i] ?? 0;
       const cost = D.costs[i] ?? 0;
       return { change, spots, cost, gcNew, gcOld, gc: gcNew + gcOld, glyph, rebuilt };
     });
-    // 掉幀（ADR 0037）：畫面在變（這一幀和前一幀或下一幀不同）時超過 LIMIT；第 0 幀是點下去
-    // 後的第一幀，可以重。moving 由錄影時的量測給，舊的錄影沒有時照畫面變化算。
+    // 掉幀（ADR 0037）：畫面在變（這一幀和前一幀或下一幀不同）時超過 LIMIT；操作和第一格另列。
+    // moving 由錄影時的量測給，舊的錄影沒有時照畫面變化算。
     d.f.forEach((f, i) => {
       const moving = (D.moving || [])[i] ?? (f.change > 0 || (d.f[i + 1]?.change ?? 0) > 0);
       f.dropped = i > 0 && moving && f.cost > LIMIT;
-      f.stillOver = !f.dropped && f.cost > LIMIT;
+      f.stillOver = i > 0 && !moving && f.cost > LIMIT;
     });
     d.phase = D.phases.map(labelOf);
     d.segs = [];
@@ -311,7 +313,8 @@ function show(i) {
   document.getElementById('clock').textContent = `第 ${frame} 幀 · ${(frame * FRAME_MS / 1000).toFixed(2)} 秒`;
   const d = DESIGNS[sel], f = frameOf(d, frame);
   document.getElementById('selname').textContent = d.name;
-  document.getElementById('cost').textContent = `${f.cost.toFixed(1)} ms`
+  document.getElementById('cost').textContent = (frame === 0
+    ? `第一格 ${f.cost.toFixed(3)} ms，${d.response}` : `${f.cost.toFixed(1)} ms`)
     + (f.gc > 0 ? `（其中回收記憶體 ${f.gc.toFixed(1)} ms）` : '')
     + (f.glyph > 0 ? `；繪製執行緒建字貼圖 ${f.glyph.toFixed(1)} ms` : '')
     + (f.rebuilt > 0 ? `；重建元件 ${f.rebuilt} 個` : '');

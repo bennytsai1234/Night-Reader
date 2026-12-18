@@ -35,6 +35,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from diagnose import response_ms
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 COLS = 16
 PAGE_WIDTH, PHONE_GAP, MAX_TILE = 728, 12, 168
@@ -82,6 +84,8 @@ def data_entry(meta, rows):
     n = len(rows)
     return {
         'n': n,
+        'tapMs': meta.get('tapMs'),
+        'responseMs': response_ms(meta),
         'phases': meta['phases'][:n],
         'costs': meta['costs'][:n],
         'moving': meta.get('moving', [])[:n],

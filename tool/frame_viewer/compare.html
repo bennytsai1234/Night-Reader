@@ -230,8 +230,10 @@ function resultOf(scene, v) {
   const after = scene.head ? 1 : 0;
   const over = parseFloat(v.over[after]);
   if (over > 0) return '<span class="tag bad">掉幀</span>';
-  if ((scene.head ?? scene.base)?.diagnosis?.tap) return '<span class="tag warn" title="動畫都在上限內，點下去那一下連同第一格超過上限">點慢</span>';
+  const side = scene.head ?? scene.base;
+  if (side?.responseMs != null && side.responseMs > side.limitMs) return '<span class="tag warn" title="動畫都在上限內，點下去那一下連同第一格超過上限">點慢</span>';
   if (isNaN(over)) return '';
+  if (side?.responseMs == null) return '<span class="tag">操作未量</span>';
   return '<span class="tag ok">正常</span>';
 }
 (function table() {
@@ -338,13 +340,18 @@ const DETAIL = {
 function diagHtml(side) {
   if (!side) return '<div class="empty">沒有這段</div>';
   const d = side.diagnosis;
-  if (!d) return '<div class="empty">舊的錄影，沒有診斷</div>';
   const parts = [];
-  if (d.tap) {
-    parts.push(`<div class="cause"><div class="t"><span class="tag bad">超限</span><b>${esc(d.tap.title)}</b><span class="num">${(d.tap.tapMs + d.tap.firstMs).toFixed(1)} ms</span></div>`
-      + `<div class="m">點下去 <span class="num">${d.tap.tapMs.toFixed(1)}</span> ms＋第一格 <span class="num">${d.tap.firstMs.toFixed(1)}</span> ms，重建 <span class="num">${d.tap.rebuilt}</span> 個</div>`
+  if (d?.tap) {
+    parts.push(`<div class="cause"><div class="t"><span class="tag bad">超限</span><b>${esc(d.tap.title)}</b><span class="num">${side.responseMs.toFixed(3)} ms</span></div>`
+      + `<div class="m">點下去 <span class="num">${d.tap.tapMs.toFixed(3)}</span> ms＋第一格 <span class="num">${d.tap.firstMs.toFixed(3)}</span> ms，重建 <span class="num">${d.tap.rebuilt}</span> 個</div>`
       + `<div class="links"><a data-frame="0">第 0 格</a></div><div class="fix">${esc(d.tap.fix)}</div></div>`);
+  } else {
+    const first = `第一格 ${side.costs[0].toFixed(3)} ms`;
+    const text = side.responseMs == null ? `操作未量，${first}`
+      : `操作 ${side.tapMs.toFixed(3)} ms，${first}，合計 ${side.responseMs.toFixed(3)} ms`;
+    parts.push(`<div class="cause"><div class="m">${text}</div></div>`);
   }
+  if (!d) return parts.join('') + '<div class="empty">舊的錄影，沒有診斷</div>';
   const byCause = new Map();
   for (const r of d.runs) { if (!byCause.has(r.cause)) byCause.set(r.cause, []); byCause.get(r.cause).push(r); }
   const order = [...byCause.values()].sort((a, b) => b.reduce((n, r) => n + r.count, 0) - a.reduce((n, r) => n + r.count, 0));
@@ -357,7 +364,8 @@ function diagHtml(side) {
       + `<div class="m"><span class="num">${lo.toFixed(1)}–${hi.toFixed(1)}</span> ms${detail ? '・' + detail : ''}</div>`
       + `<div class="links">${links}</div><div class="fix">${esc(runs[0].fix)}</div></div>`);
   }
-  return parts.length ? parts.join('') : `<div class="empty">${icon('check')}每格都在上限內</div>`;
+  if (!d.runs.length) parts.push(`<div class="empty">${icon('check')}動畫中沒有超限的幀</div>`);
+  return parts.join('');
 }
 function renderDiag() {
   const side = scene[diagSide];
