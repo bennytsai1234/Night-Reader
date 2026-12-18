@@ -91,3 +91,40 @@ grep -q '需要硬碟' "$work/error"
 if FRAME_VIEW=1 FRAME_VIEW_DIR="$work/memory" bash tool/frame_budget_compare.sh HEAD test/units 2>"$work/error"; then exit 1; fi
 grep -q '需要硬碟' "$work/error"
 echo 'ok   錄影路徑透過連結指向記憶體時也會拒絕'
+
+# 在隔離的副本走非 Linux 的工作區鎖，不碰帳號共用的 flock。
+mkdir -p "$work/local"/{tool,.dart_tool/flutter_test.lock}
+cp tool/{flutter_test,test_resources}.sh "$work/local/tool/"
+cd "$work/local"
+export TMPDIR="$work"
+lock=.dart_tool/flutter_test.lock
+local_test() {
+  timeout 8s bash -c 'OSTYPE=msys; source "$0" test/local' tool/flutter_test.sh
+}
+local_test
+grep -q 'test/local' started
+[[ ! -e $lock ]]
+echo 'ok   上次中斷留下的空鎖可接手'
+
+mkdir "$lock"
+echo "$$" > "$lock/pid"
+local_test >"$work/local.log" 2>&1 &
+waiter=$!
+wait_for '等它跑完' "$work/local.log"
+[[ $(cat "$lock/pid") == "$$" ]]
+rm "$lock/pid"
+rmdir "$lock"
+wait "$waiter"
+echo 'ok   活著的持有人不會被清掉'
+
+mkdir "$lock"
+local_test >"$work/startup.log" 2>&1 &
+waiter=$!
+wait_for '等它跑完' "$work/startup.log"
+echo "$$" > "$lock/pid"
+sleep 2.2
+[[ $(cat "$lock/pid") == "$$" ]]
+echo 99999999 > "$lock/pid"
+wait "$waiter"
+[[ ! -e $lock ]]
+echo 'ok   剛建好目錄才寫入的持有人仍受保護，失效 pid 可接手'
