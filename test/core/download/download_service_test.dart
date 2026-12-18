@@ -397,8 +397,11 @@ void main() {
 
     test('without ends is the whole book, skipping volume headings and '
         'paid chapters', () {
-      final now = toc(['a', 'b', 'c', 'd']);
+      final now = toc(['a', 'b', 'c', 'd', 'https://s.example/intro']);
       now[1].isVolume = true;
+      now.last
+        ..title = '第二卷'
+        ..isVolume = true;
       now[2].isVip = true;
 
       final picked = chaptersInDownloadScope(now, range());

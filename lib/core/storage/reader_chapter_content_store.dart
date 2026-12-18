@@ -11,7 +11,7 @@ bool isTitleOnlyVolume(BookChapter chapter) =>
     chapter.isVolume &&
     (chapter.url.isEmpty || chapter.url.startsWith(chapter.title));
 
-/// 有正文可下載的章節：分卷標題與沒有網址的章節沒有正文。
+/// 有網址的普通章節。分卷即使有卷首語，也只在閱讀時按需抓取。
 bool chapterHasContent(BookChapter chapter) =>
     !chapter.isVolume && chapter.url.isNotEmpty;
 

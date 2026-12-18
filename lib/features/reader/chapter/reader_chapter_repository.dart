@@ -357,7 +357,7 @@ class ReaderChapterRepository {
 
   /// 每章佔全書多少（全書進度用）。本地書照每章在檔案裡的位元組範圍；
   /// 網路書照下載好的正文的位元組數，還沒下載的章照已下載的平均。分卷
-  /// 標題沒有正文，佔 0。
+  /// 即使有卷首語也不計入進度。
   Future<ReaderChapterShares> loadChapterShares() async {
     final chapters = _chapters;
     if (chapters.isEmpty) return const ReaderChapterShares.even(0);
