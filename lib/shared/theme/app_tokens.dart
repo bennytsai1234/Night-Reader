@@ -263,7 +263,7 @@ class AppMotion {
   static const Duration skeletonPulse = Duration(milliseconds: 800);
 
   /// 骨架呼吸一輪：由深到淺、再由淺到深各一段 [skeletonPulse]。一般頁面與
-  /// 閱讀器紙上的骨架用。
+  /// 漫畫閱讀器紙上的骨架用（文字閱讀器的紙不呼吸，ADR 0097）。
   static final Duration skeletonBreathCycle = skeletonPulse * 2;
 
   /// 開 App 的骨架呼吸由深到淺一次的時間；一口氣是它的兩倍（[launchBreathCycle]）。
