@@ -9,6 +9,7 @@ jumps.json）。只有畫面在動（換頁、換場、骨架、捲動、其他�
 32ms 截掉、頂端標記），旁邊是動畫中超過 8ms 的幀數與動畫中最忙的一幀。最上面
 是動畫中超過 8ms 幀數最多的 20 步。
 """
+from itertools import groupby
 import json
 import math
 import os
@@ -56,7 +57,7 @@ svg{display:block} .hot{color:var(--crit);font-weight:600}
 <p class="sub">電腦上 debug 模式逐幀量到的主執行緒時間，看的是問題落在哪個操作、哪一段，不是手機上的毫秒數。資料庫和 App 一樣在另一個 isolate，不在這些時間裡。8ms 是電腦上的上限（ADR 0036）；只算畫面在動的幀，畫面靜止時的尖峰（預留停頓）不算。</p>
 <div class="tiles" id="tiles"></div>
 <h2>收尾跳變與過程跳變</h2>
-<p class="sub">從逐幀錄影自動找的（<code>tool/animation_survey/jumps.py</code>）：收尾跳變是一段變化的最後一步比前幾步大很多；過程跳變是中間某一步比前後大很多、閃一格、開頭跳上去，或只有一格在變。只算變了的像素佔畫面 0.2% 以上的步。標了例外的是規格說好的。</p>
+<p class="sub">從逐幀錄影自動找的（<code>tool/animation_survey/jumps.py</code>）：收尾跳變是一段變化的最後一步比前幾步大很多；過程跳變是中間某一步比前後大很多、閃一格、開頭跳上去，或只有一格在變。只算變了的像素佔畫面 0.2% 以上的步。</p>
 <div class="card"><div id="jumps"></div></div>
 <h2>動畫中超過 8ms 的幀數最多的 20 步（<i class="sw" style="background:var(--bar)"></i>淺色＋<i class="sw" style="background:var(--dark)"></i>深色）</h2>
 <div class="card"><div id="top"></div></div>
@@ -108,18 +109,16 @@ document.getElementById('tiles').innerHTML =
   `<div class="tile"><b>${hot}</b><span>個動畫中有幀超過 8ms</span></div>`+
   (worst&&worst.over?`<div class="tile"><b>${worst.over} 幀</b><span>最多：${worst.label}</span></div>`:'');
 
-// 跳變清單：每一筆一列，例外的排在後面。
+// 跳變清單：每一筆一列。
 (function(){
   const list=[];
   DATA.forEach(r=>{for(const k of ['light','dark']) for(const j of (r[k]&&r[k].jumps)||[]) list.push({r,k,j});});
-  const real=list.filter(x=>!x.j.exempt);
-  document.getElementById('tiles').innerHTML+=`<div class="tile"><b>${real.length}</b><span>處跳變（另有 ${list.length-real.length} 處是例外）</span></div>`;
+  document.getElementById('tiles').innerHTML+=`<div class="tile"><b>${list.length}</b><span>處跳變</span></div>`;
   if(!list.length){document.getElementById('jumps').innerHTML='<span class="key">沒有找到跳變。</span>';return;}
-  list.sort((a,b)=>(!!a.j.exempt)-(!!b.j.exempt));
-  let h='<table><tr><th>操作</th><th>淺深</th><th>種類</th><th class="num">第幾格</th><th>段落</th><th class="num">這一步／對照</th><th class="num">面積</th><th>例外</th></tr>';
+  let h='<table><tr><th>操作</th><th>淺深</th><th>種類</th><th class="num">第幾格</th><th>段落</th><th class="num">這一步／對照</th><th class="num">面積</th></tr>';
   for(const {r,k,j} of list) h+=`<tr><td class="lbl">${AREAS[r.area]||r.area}｜${r.label}<br><span class="key">${r.key}（${r.page} 頁）</span></td>`+
-    `<td>${k==='light'?'淺色':'深色'}</td><td class="${j.exempt?'':'hot'}">${j.kind}：${j.what}</td><td class="num">${j.frame}</td><td>${j.phase||''}</td>`+
-    `<td class="num">${j.step}／${j.ref}</td><td class="num">${(j.area*100).toFixed(1)}%</td><td>${j.exempt||''}</td></tr>`;
+    `<td>${k==='light'?'淺色':'深色'}</td><td class="hot">${j.kind}：${j.what}</td><td class="num">${j.frame}</td><td>${j.phase||''}</td>`+
+    `<td class="num">${j.step}／${j.ref}</td><td class="num">${(j.area*100).toFixed(2)}%</td></tr>`;
   document.getElementById('jumps').innerHTML=h+'</table>';
 })();
 
@@ -191,22 +190,10 @@ def main():
             m = row.get(mode)
             if not m:
                 continue
-            runs = []
-            for p in m['phases']:
-                if runs and runs[-1][0] == p:
-                    runs[-1][1] += 1
-                else:
-                    runs.append([p, 1])
-            m['phases'] = runs
-            # 畫面在變的幀（ADR 0037，錄影照圖層判斷）；舊的錄影沒有時頁面照段落名稱。
-            if m.get('moving') is not None:
-                flags = []
-                for v in m['moving']:
-                    if flags and flags[-1][0] == v:
-                        flags[-1][1] += 1
-                    else:
-                        flags.append([v, 1])
-                m['moving'] = flags
+            # 舊錄影沒有 moving 時，頁面仍依段落判斷。
+            for field in ('phases', 'moving'):
+                if field == 'phases' or m.get(field) is not None:
+                    m[field] = [[v, len(list(run))] for v, run in groupby(m[field])]
     raw = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
     payload = len(raw).to_bytes(4, 'big') + b'\0\0' + raw
     side = math.ceil(math.sqrt(math.ceil(len(payload) / 3)))

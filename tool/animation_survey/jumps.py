@@ -16,8 +16,7 @@
 只算夠大的：那一步變了的像素佔整個畫面 [MIN_AREA] 以上，平均色差 [MIN_STEP]
 以上；按下去的水波、開關這類小範圍的變化不算。只有邊上的深淺變了的一步
 （動畫快停下時照整數實體像素走，好幾格才挪一個像素，見 [_nudge]）也不算，
-它和前後的步不比。規格說好的例外寫在
-`jump_exempt.json`（步驟鍵 → 種類 → 理由）。
+它和前後的步不比。
 
 量不到的：錄影從點下去之後那一格開始，點下去那一刻就換掉的畫面（例如換排序
 時書卡在第 0 格就消失）沒有上一格可比；整片平移時平均色差跟位移不成比例，
@@ -236,30 +235,6 @@ def find_jumps(m, last_frame=None):
     return found
 
 
-def load_exempt(path=None):
-    path = path or os.path.join(os.path.dirname(os.path.abspath(__file__)), 'jump_exempt.json')
-    if not os.path.isfile(path):
-        return {}
-    with open(path, encoding='utf-8') as f:
-        return json.load(f)
-
-
-def apply_exempt(found, key, exempt, mode=None):
-    """規格說好的例外標上理由（`exempt` 欄），照樣留在清單裡。
-
-    `jump_exempt.json` 的鍵是步驟鍵（淺色深色都算）或「<步驟鍵>-<light|dark>」，
-    值是「種類或細項 → 理由」，例如 {"tabs01": {"瞬間切換": "…"}}。
-    """
-    rules = dict(exempt.get(key, {}))
-    if mode:
-        rules.update(exempt.get(f'{key}-{mode}', {}))
-    for j in found:
-        why = rules.get(j['what']) or rules.get(j['kind'])
-        if why:
-            j['exempt'] = why
-    return found
-
-
 def read_pixels(source):
     """首行是寬高，之後每格為未壓縮 RGBA，讀完一格就交給 metrics。"""
     import numpy as np
@@ -303,20 +278,17 @@ def analyze(rec_dir):
 
 
 def describe(name, j):
-    note = f"（例外：{j['exempt']}）" if 'exempt' in j else ''
     return (f"JUMP {name} {j['kind']} {j['what']} 第 {j['frame']} 格（{j['phase']}）"
-            f"一步 {j['step']}、對照 {j['ref']}、面積 {j['area'] * 100:.1f}%{note}")
+            f"一步 {j['step']}、對照 {j['ref']}、面積 {j['area'] * 100:.2f}%")
 
 
 def main():
     if sys.argv[1:] == ['--stream']:
         json.dump(metrics(read_pixels(sys.stdin.buffer)), sys.stdout, allow_nan=False)
         return
-    exempt = load_exempt()
     for rec in sys.argv[1:]:
         name = os.path.basename(os.path.normpath(rec))
-        key, mode = name.rsplit('-', 1)
-        for j in apply_exempt(analyze(rec), key, exempt, mode):
+        for j in analyze(rec):
             print(describe(name, j))
 
 
