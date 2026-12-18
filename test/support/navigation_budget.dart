@@ -79,7 +79,8 @@ bool pageSettled(Finder page) {
 /// 做 [action]（點一下、返回）後一幀一幀量，直到 [settled] 成立、畫面上的
 /// 骨架都換成內容，再觀察 [tailFrames] 幀；印出摘要並傳回每一幀的成本。[settled] 的
 /// 預設是 [page] 進場播完。[note] 換掉預設的「換頁」字樣（量的不是換頁時
-/// 寫自己的階段）；[onFrame] 見 [recordFrames]。從 [action] 開始就在同步讀寫檔
+/// 寫自己的階段）；[onFrame] 送手勢，[afterFrame] 在計時結束後取樣（見 [recordFrames]）。
+/// 從 [action] 開始就在同步讀寫檔
 /// 的 zone 裡（`animation_io_guard.dart`）：點下去才開始的載入建的檔案物件也抓得到。
 Future<List<FrameCost>> measureNavigation(
   WidgetTester tester,
@@ -89,6 +90,7 @@ Future<List<FrameCost>> measureNavigation(
   bool Function()? settled,
   String? Function()? note,
   Future<void> Function(int frame)? onFrame,
+  Future<void> Function(int frame)? afterFrame,
   int tailFrames = 60,
 }) {
   final done = settled ?? () => pageSettled(page!);
@@ -100,6 +102,7 @@ Future<List<FrameCost>> measureNavigation(
     label,
     action: action,
     onFrame: onFrame,
+    afterFrame: afterFrame,
     tailFrames: tailFrames,
     until: () => ready && !skeleton,
     note: () {
@@ -128,6 +131,7 @@ Future<List<FrameCost>> measureActivity(
   bool Function()? until,
   String? Function()? note,
   Future<void> Function(int frame)? onFrame,
+  Future<void> Function(int frame)? afterFrame,
   int tailFrames = 60,
 }) => SyncIoGuard.run((_) async {
   // 錄影時記下手指按在哪裡，頁面在那幾格畫圈（FRAME_RECORD）。
@@ -142,6 +146,7 @@ Future<List<FrameCost>> measureActivity(
     note: note,
     tailFrames: tailFrames,
     onFrame: onFrame,
+    afterFrame: afterFrame,
   );
   final all = [
     FrameCost(

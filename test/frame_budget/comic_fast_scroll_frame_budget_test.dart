@@ -4,7 +4,7 @@
 //
 // 每張圖晚 [_pageLatency]（假時間）才回，代表讀檔或抓圖的時間；解碼在引擎的
 // 執行緒。骨架幀數看的是預載夠不夠早：圖在捲到之前就拿到、解好，畫面上就
-// 不會出現骨架。
+// 不會出現骨架。解碼速度受機器負載影響，幀數只供觀察。
 @Tags(['frame_budget'])
 library;
 
@@ -89,16 +89,9 @@ class _Flings {
   }
 }
 
-bool _scrolling() => find
-    .byType(Scrollable)
-    .evaluate()
-    .map((e) => (e as StatefulElement).state as ScrollableState)
-    .any((s) => s.position.isScrollingNotifier.value);
-
-/// 條漫上露在畫面裡的骨架有幾塊（圖還沒到，或剛到、正在淡入）。
-int _visibleSkeletons(WidgetTester tester, Rect screen) {
+/// 條漫上是否露出骨架（圖還沒到，或剛到、正在淡入）。
+bool _hasVisibleSkeleton(Rect screen) {
   final strip = find.byType(ComicStripView);
-  var count = 0;
   for (final element
       in find
           .descendant(of: strip, matching: find.byType(SkeletonBox))
@@ -106,9 +99,9 @@ int _visibleSkeletons(WidgetTester tester, Rect screen) {
     final box = element.renderObject as RenderBox?;
     if (box == null || !box.attached || !box.hasSize) continue;
     final rect = box.localToGlobal(Offset.zero) & box.size;
-    if (rect.overlaps(screen)) count += 1;
+    if (rect.overlaps(screen)) return true;
   }
-  return count;
+  return false;
 }
 
 void main() {
@@ -172,6 +165,16 @@ void main() {
       steps: 10,
       pause: 30,
     );
+    final scroll = tester
+        .widget<CustomScrollView>(
+          find.descendant(
+            of: find.byType(ComicStripView),
+            matching: find.byType(CustomScrollView),
+          ),
+        )
+        .controller!;
+    final distances = <double>[];
+    var start = scroll.offset;
     var skeletonFrames = 0;
     var frames = 0;
     final writes = ProgressWrites();
@@ -179,13 +182,25 @@ void main() {
       tester,
       '連續高速甩動',
       action: () async {},
-      settled: () => flings.done && !_scrolling(),
+      settled: () => flings.done && !scroll.position.isScrollingNotifier.value,
       note: () => withWriteNote(flings.done ? '慣性' : '甩動', writes),
-      onFrame: (frame) async {
-        await flings.onFrame(frame);
+      onFrame: flings.onFrame,
+      afterFrame: (frame) async {
+        final within = frame % flings._period;
+        if (!flings.done && within == 0) start = scroll.offset;
+        if (!flings.done && within == flings.steps) {
+          distances.add(scroll.offset - start);
+        }
         frames += 1;
-        if (_visibleSkeletons(tester, screen) > 0) skeletonFrames += 1;
+        if (_hasVisibleSkeleton(screen)) skeletonFrames += 1;
       },
+    );
+    expect(frames, costs.where((cost) => cost.index >= 0).length);
+    expect(distances, hasLength(flings.flings));
+    expect(
+      distances,
+      everyElement(greaterThan(size.height)),
+      reason: '每次拖曳都要捲過一個畫面',
     );
     // ignore: avoid_print
     print('連續高速甩動：露出骨架 $skeletonFrames／$frames 幀');

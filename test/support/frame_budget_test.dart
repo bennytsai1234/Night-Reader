@@ -16,14 +16,17 @@ void main() {
   testWidgets('換頁每幀只判斷一次，連續三幀後再觀察兩幀', (tester) async {
     await tester.pumpWidget(const SizedBox());
     var calls = 0;
+    final samples = <(int, int)>[];
     final costs = await measureNavigation(
       tester,
       '連續停穩',
       action: () async {},
       settled: () => ++calls >= 3,
+      afterFrame: (frame) async => samples.add((frame, calls)),
       tailFrames: 2,
     );
     expect(calls, 5);
+    expect(samples, [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)]);
     expect(costs.map((c) => c.note), ['點下去', '換頁', '換頁', null, null, null]);
   });
 
