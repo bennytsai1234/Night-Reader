@@ -12,20 +12,21 @@ import 'package:night_reader/shared/widgets/pixel_translation.dart';
 abstract final class _Curves {
   /// Telegram iOS 對 0.5 秒系統彈簧（mass 3、stiffness 1000、damping 500）的
   /// 近似，也是 Telegram Android 的 EASE_OUT_QUINT。
-  static const Curve telegramSpring = Cubic(0.23, 1.0, 0.32, 1.0);
+  static const Curve telegramSpring = AppCubic(0.23, 1.0, 0.32, 1.0);
 
   /// Android DecelerateInterpolator(1.5)：1 - (1 - t)^3。
   static const Curve decelerate = _Decelerate(1.5);
 
   /// 推進：開啟照 Android 系統的 emphasized（先慢後快再慢）；返回換成同一
   /// 系列只減速的 emphasizedDecelerate，先快後慢。
-  static Curve forward(bool closing) =>
-      closing ? Easing.emphasizedDecelerate : Curves.easeInOutCubicEmphasized;
+  static Curve forward(bool closing) => closing
+      ? AppCurves.emphasizedDecelerate
+      : AppCurves.easeInOutCubicEmphasized;
 
   /// 覆蓋、縮放：開啟照來源的 FastOutSlowIn；返回換成同一系列只減速的
   /// LinearOutSlowIn，先快後慢。
   static Curve standard(bool closing) =>
-      closing ? Easing.legacyDecelerate : Curves.fastOutSlowIn;
+      closing ? AppCurves.legacyDecelerate : AppCurves.fastOutSlowIn;
 }
 
 class _Decelerate extends Curve {
@@ -76,7 +77,7 @@ class TopPose {
         closing ? 1 - curve.transform(time) : curve.transform(time);
     switch (transition) {
       case AppPageTransition.paper:
-        final v = shown(Curves.easeOutCubic);
+        final v = shown(AppCurves.easeOutCubic);
         return TopPose(fractionalOffset: Offset(0, 0.04 * (1 - v)), opacity: v);
       case AppPageTransition.slide:
         return TopPose.slide(shown(_Curves.telegramSpring));
@@ -101,22 +102,23 @@ class TopPose {
         return closing
             ? TopPose(
                 scale: 1 - 0.2 * f,
-                opacity: 1 - Easing.legacyDecelerate.transform(fade),
+                opacity: 1 - AppCurves.legacyDecelerate.transform(fade),
               )
             : TopPose(
                 fractionalOffset: Offset(1 - f, 0),
-                opacity: Easing.legacyDecelerate.transform(fade),
+                opacity: AppCurves.legacyDecelerate.transform(fade),
               );
       case AppPageTransition.zoom:
         final s = _Curves.standard(closing).transform(time);
         return closing
             ? TopPose(
                 scale: 1 - 0.2 * s,
-                opacity: 1 - _interval(time, 0, 0.3, Easing.legacyDecelerate),
+                opacity:
+                    1 - _interval(time, 0, 0.3, AppCurves.legacyDecelerate),
               )
             : TopPose(
                 scale: 0.8 + 0.2 * s,
-                opacity: _interval(time, 0.3, 1, Easing.legacyDecelerate),
+                opacity: _interval(time, 0.3, 1, AppCurves.legacyDecelerate),
               );
       case AppPageTransition.expand:
         return TopPose.expand(
@@ -274,7 +276,7 @@ class UnderPose {
         closing ? 1 - curve.transform(time) : curve.transform(time);
     switch (transition) {
       case AppPageTransition.paper:
-        return UnderPose(dim: 0.06 * covered(Curves.easeOutCubic));
+        return UnderPose(dim: 0.06 * covered(AppCurves.easeOutCubic));
       case AppPageTransition.slide:
         return UnderPose.slide(covered(_Curves.telegramSpring));
       case AppPageTransition.glide:
@@ -292,7 +294,7 @@ class UnderPose {
               );
       case AppPageTransition.cover:
         final f = _Curves.standard(closing).transform(time);
-        final fade = Easing.legacyDecelerate.transform(
+        final fade = AppCurves.legacyDecelerate.transform(
           _interval(time, 0, 360 / 480),
         );
         return closing
@@ -309,11 +311,12 @@ class UnderPose {
         return closing
             ? UnderPose(
                 scale: 1.1 - 0.1 * s,
-                opacity: _interval(time, 0.3, 1, Easing.legacyDecelerate),
+                opacity: _interval(time, 0.3, 1, AppCurves.legacyDecelerate),
               )
             : UnderPose(
                 scale: 1 + 0.1 * s,
-                opacity: 1 - _interval(time, 0, 0.3, Easing.legacyAccelerate),
+                opacity:
+                    1 - _interval(time, 0, 0.3, AppCurves.legacyAccelerate),
               );
       case AppPageTransition.expand:
         return UnderPose(dim: 0.12 * covered(_Curves.telegramSpring));

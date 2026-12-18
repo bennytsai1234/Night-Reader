@@ -6,8 +6,9 @@
 
 - 要改快慢或曲線，先畫候選或用 `tool/frame_budget_compare.sh` 錄改前改後給使用者選；使用者選定才改，agent 不自行改動畫節奏。
 - 改的時候只動 `AppMotion` 上的數字或曲線，並同步改 `test/shared/theme/app_motion_test.dart`（逐格核對數字與長短關係）與這份文件。畫面程式不必動。
+- 三次貝茲曲線一律從 `AppCurves` 取（和 Flutter 同名曲線同一條，改用 `AppCubic` 解到浮點精度）。Flutter 的 `Cubic` 只解到 0.001，120Hz 時相鄰兩幀的步幅會差到一成、減速中途忽快忽慢（`docs/research/motion-audit.md`）；`test/shared/theme/app_curve_precision_test.dart` 逐點核對。
 - 新動畫先從表上挑；沒有合用的，先在表上照用途加一格（加在對應的類別、寫明用在哪、和哪一格有長短關係），再引用。
-- 守門測試掃 `lib/` 的動畫參數（`duration`、`curve`、`transitionDuration` 這類）與曲線，直接寫 `Duration(`、`Curves.` 這類值就失敗；不是動畫的等待（`Timer`、`Future.delayed`、逾時、防抖、重試、提示停留秒數）不在範圍。刻意照來源 App 的檔案列在測試的 `_exceptions`（見「例外」）。
+- 守門測試掃 `lib/` 的動畫參數（`duration`、`curve`、`transitionDuration` 這類）與曲線，直接寫 `Duration(`、`Curves.`、`AppCurves.`、`AppCubic(` 這類值就失敗；不是動畫的等待（`Timer`、`Future.delayed`、逾時、防抖、重試、提示停留秒數）不在範圍。刻意照來源 App 的檔案列在測試的 `_exceptions`（見「例外」）。
 
 ## 換頁
 
@@ -21,14 +22,14 @@
 |---|---|---|
 | `skeletonReveal` | 600ms，由左而右、每個位置套 `fadeCurve` | 骨架長出與骨架換場：開 App 的定格換場、閱讀器掀紙、一般頁面骨架換成內容 |
 | `skeletonSweepLag` | 總長的 30%（180ms） | 骨架長出與換成內容時右緣都比左緣晚 180ms 開始，每個位置淡換 420ms |
-| `skeletonPulse` | 800ms | 骨架呼吸由深到淺一次；一般頁面與閱讀器紙上的骨架 |
+| `skeletonPulse` | 800ms | 骨架呼吸由深到淺一次；一般頁面與漫畫閱讀器紙上的骨架（文字閱讀器的紙不呼吸，ADR 0097） |
 | `skeletonBreathCycle` | 1600ms（= `skeletonPulse` × 2） | 上述骨架呼吸一輪 |
 | `launchBreath` | 300ms | 開 App 的骨架呼吸由深到淺一次 |
 | `launchBreathCycle` | 600ms（= `launchBreath` × 2） | 開 App 的骨架呼吸一輪 |
 | `launchBreathPause` | 300ms（= `launchBreath`） | 開 App 開始呼吸後多久收住，每個位置剛好呼一口 |
-| `readerVeilRest` | 500ms | 閱讀器紙上的骨架長完先停在最深多久；正文在這段內排好就不呼吸、直接掀紙，超過才呼吸 |
+| `readerVeilRest` | 500ms | 會呼吸的紙（漫畫閱讀器）上的骨架長完先停在最深多久；內容在這段內好就不呼吸、直接掀紙，超過才呼吸 |
 
-- 長短關係：`readerVeilRest` 比 `stillGap` 長，讓正文有時間排好（ADR 0037 補充）。
+- 長短關係：`readerVeilRest` 比 `stillGap` 長，讓內容有時間好（ADR 0037 補充）。
 - 清單項目的小切換只淡不掃，用 `fade`（ADR 0025）。
 - 一般頁面（書源管理、有聲書播放器、找書、書籍詳情、發現、分組清單）資料到了，照呼吸當下的相位在骨架底下建內容、建好直接換場：不收住呼吸，換場期間骨架照原相位繼續呼吸，播完才移除。開 App 與閱讀器才收住呼吸（ADR 0031、0035、0037）。
 
@@ -37,7 +38,7 @@
 | 名字 | 數值 | 用在 |
 |---|---|---|
 | `revealCoverWait` | 最多 300ms | 一般頁面換場前最多等封面解碼多久（`CoverWait.brief`）；逾時的封面換場後各自淡入。開 App 的書架不設上限（`CoverWait.onDevice`，ADR 0031） |
-| `stillGap` | 100ms | 預留停頓：重工作在靜止的畫面上做完後，隔這麼久才播下一段動畫（ADR 0037 策略一）。用在開 App 的定格換場前、閱讀器掀紙前、分頁第一次切換（還沒預先建好的）、書架換排序、目錄面板開啟那一幀太重時、玻璃按鈕按下那一幀太重時、迷你播放鈕與漫畫選單進場前 |
+| `stillGap` | 100ms | 預留停頓：重工作在靜止的畫面上做完後，隔這麼久才播下一段動畫（ADR 0037 策略一）。用在開 App 的定格換場前、漫畫閱讀器掀紙前（文字閱讀器掀紙前停的是 `readerOpening.framesBeforeReveal` 幀，ADR 0097）、分頁第一次切換（還沒預先建好的）、書架換排序、目錄面板開啟那一幀太重時、玻璃按鈕按下那一幀太重時、迷你播放鈕與漫畫選單進場前 |
 
 - 長短關係：`stillGap` 比 `latencySettle` 短，兩段動畫之間的停頓不能讓動畫中不回收記憶體的開關放開。
 - 一般頁面與搜尋結果換上內容前沒有預留停頓：呼吸中的畫面本來就在動，沒有靜止的畫面可停；搜尋結果動畫播完下一幀就放入。
@@ -80,7 +81,7 @@
 | `readerMenuStagger`、`readerMenuInCurve(delay)` | 亮度條晚 60ms | 三塊錯開進場，晚出發的那塊前段不動、之後照 `menuCurve`；收起三塊同時 |
 | `sheetIn`、`sheetOut`、`sheetCurve`（`Easing.legacyDecelerate`） | 開 250ms、收 200ms | 底部面板（`pushAppSheet`，含動作表、閱讀器的外觀與排版／朗讀／替換規則面板、有聲書定時面板）；數字與曲線同 Flutter 預設 |
 | `selectionMenuExpand` | 140ms，曲線 `menuCurve` | 選字選單「⋮」展開（工具列寬度變化） |
-| `sidePanelSettle` | 246ms，彈簧收放、沒有曲線 | 目錄面板（`ReaderSidePanel`）開合；照 Flutter 抽屜的 `_kBaseSettleDuration` |
+| `sidePanelSettle` | 246ms，彈簧收放、沒有曲線 | 目錄面板（`ReaderSidePanel`）控制器的基準時間，照 Flutter 抽屜的 `_kBaseSettleDuration`；開合實際由彈簧決定，從靜止開或關約 0.3 秒 |
 
 - 長短關係：
   - 收起統一 0.2 秒：`glassMenuExit`、`readerMenuOut`、`sheetOut` 同值。收起比進場短、改用加速曲線。
@@ -96,7 +97,7 @@
 | 名字 | 數值 | 用在 |
 |---|---|---|
 | `scroll` + `scrollCurve`（easeOutCubic） | 400ms | 程式自己捲到某處（不是接手指速度的甩動）：書籍詳情捲到目錄與定位目前章、發現展開書源、分組列捲到選中項、漫畫上下一屏、書源除錯捲到底 |
-| `readerPageTurnNormal` + `readerPageTurnCurve`（easeOutCubic） | 260ms | 閱讀器翻頁速度「標準」；「快」0.16、「慢」0.4 是讀者選項，留在 `reader_page_turn_speed.dart` |
+| `readerPageTurnNormal` + `readerPageTurnCurve`（easeOutCubic） | 260ms | 閱讀器翻頁速度「標準」；「快」0.16、「慢」0.4 是讀者選項，留在 `reader_page_turn_speed.dart`；翻頁中途再點，下一幀開頭才從當下位置照同一條曲線翻向新目標，點下去那一幀照原本的翻頁繼續走、不停住 |
 | `readerLocate` + `readerLocateCurve` | 260ms，同翻頁速度「標準」 | 閱讀器把某個字或選取範圍捲進可見區；自己一格，不跟 `scroll` 走 |
 
 - 目錄捲軸停止捲動 1.5 秒後才淡出：是停多久，不是動畫時長，不在表上。

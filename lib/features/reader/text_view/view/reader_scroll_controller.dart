@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart' show Drag;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 
 /// 正文的捲動控制器，位置物件換成 [ReaderScrollPosition]。
@@ -41,19 +44,76 @@ final class ReaderScrollPosition extends ScrollPositionWithSingleContext {
   });
 
   ScrollActivity? _pageTurn;
+  _Retarget? _retarget;
 
   /// 目前是否正在跑 [animatePageTo] 開始的動畫。
   bool get isPageTurning => activity != null && identical(activity, _pageTurn);
 
   /// 翻頁動畫；動畫進行中再呼叫一次會從目前位置改捲到新的目標。
+  ///
+  /// 進行中改目標時不在點下去的當下換，留到下一幀開頭、原本的動畫走完這一幀
+  /// 才換：當下就換的話新動畫的第一幀還沒有時間差，正文停住一幀才又起步
+  /// （`docs/research/motion-audit.md`「連點翻頁」）。換之前又點的只留最後
+  /// 一個目標。
   Future<void> animatePageTo(
     double to, {
     required Duration duration,
     required Curve curve,
   }) {
+    if (!isPageTurning) return _startPageTurn(to, duration, curve);
+    final pending = _retarget;
+    if (pending != null) {
+      pending
+        ..to = to
+        ..duration = duration
+        ..curve = curve;
+      return pending.done.future;
+    }
+    final retarget = _Retarget(
+      from: activity!,
+      to: to,
+      duration: duration,
+      curve: curve,
+    );
+    _retarget = retarget;
+    retarget.callbackId = SchedulerBinding.instance.scheduleFrameCallback(
+      (_) => _startRetarget(retarget),
+    );
+    return retarget.done.future;
+  }
+
+  Future<void> _startPageTurn(double to, Duration duration, Curve curve) {
     final done = animateTo(to, duration: duration, curve: curve);
     _pageTurn = activity is DrivenScrollActivity ? activity : null;
     return done;
+  }
+
+  void _startRetarget(_Retarget retarget) {
+    if (!identical(_retarget, retarget)) return;
+    _retarget = null;
+    // 原本的翻頁還握著捲動才接著翻；這一幀之前手指拖動接手或程式跳到別處，
+    // 位置歸新的那一方，不再捲。原本的翻頁剛好在這一幀走到終點時，它的
+    // 收尾在這一幀的回呼之後才跑，這裡看到的仍是它。
+    if (!identical(activity, retarget.from)) {
+      retarget.done.complete();
+      return;
+    }
+    retarget.done.complete(
+      Future<void>.sync(
+        () => _startPageTurn(retarget.to, retarget.duration, retarget.curve),
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    final retarget = _retarget;
+    _retarget = null;
+    if (retarget != null) {
+      SchedulerBinding.instance.cancelFrameCallbackWithId(retarget.callbackId);
+      retarget.done.complete();
+    }
+    super.dispose();
   }
 
   @override
@@ -73,6 +133,23 @@ final class ReaderScrollPosition extends ScrollPositionWithSingleContext {
       onCanceled: dragCancelCallback,
     );
   }
+}
+
+/// 翻頁中改目標、等下一幀開頭才換的那一筆。
+final class _Retarget {
+  _Retarget({
+    required this.from,
+    required this.to,
+    required this.duration,
+    required this.curve,
+  });
+
+  final ScrollActivity from;
+  double to;
+  Duration duration;
+  Curve curve;
+  int callbackId = 0;
+  final Completer<void> done = Completer<void>();
 }
 
 /// 不停住動畫的 hold：手勢結束（點擊、長按）時只通知 Scrollable 放掉它。
