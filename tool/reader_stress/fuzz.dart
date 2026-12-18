@@ -15,7 +15,6 @@ import 'package:night_reader/features/reader/text_view/view/cached_block_widget.
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 
 import '../../test/support/reader_interaction.dart';
-import '../../test/support/screenshot.dart' show loadScreenshotFonts;
 import 'bombard_change.dart';
 import 'invariants.dart';
 import 'sampling.dart';
@@ -402,7 +401,7 @@ void main() {
   if (!longParagraphs || _runs < 1 || _cost <= 0 || out.path.isEmpty) {
     throw ArgumentError('請指定種子數、固定成本、長段落與輸出');
   }
-  setUpAll(loadScreenshotFonts);
+  setUpAll(loadStressFonts);
   for (int seed = _start; seed < _start + _runs; seed++) {
     final path = _replay.isEmpty
         ? (_actions.toList()

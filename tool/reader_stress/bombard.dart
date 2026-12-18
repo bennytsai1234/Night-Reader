@@ -11,7 +11,6 @@ import 'package:night_reader/features/reader/text_view/view/cached_block_widget.
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 
 import '../../test/support/reader_interaction.dart';
-import '../../test/support/screenshot.dart' show loadScreenshotFonts;
 import 'bombard_change.dart';
 import 'bombard_motion.dart';
 import 'sampling.dart';
@@ -30,7 +29,7 @@ void main() {
   setUpAll(() async {
     if (out.path.isEmpty || out.existsSync()) throw ArgumentError('請指定新目錄');
     out.createSync(recursive: true);
-    await loadScreenshotFonts();
+    await loadStressFonts();
   });
   changeTests(out);
   motionTests(out);

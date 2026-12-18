@@ -13,7 +13,6 @@ import 'package:night_reader/features/reader/text_view/text/text_preprocessor.da
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 
 import '../../test/support/reader_interaction.dart';
-import '../../test/support/screenshot.dart' show loadScreenshotFonts;
 import 'sampling.dart';
 
 // 起捲的章。run.sh 的 ideal-* 從第 3 章起（16 章的書），急捲落後時回程仍有
@@ -21,7 +20,7 @@ import 'sampling.dart';
 const _start = int.fromEnvironment('QUALITY_START');
 
 void main() {
-  setUpAll(loadScreenshotFonts);
+  setUpAll(loadStressFonts);
   final scale = stressScale;
   const dark = bool.fromEnvironment('DARK');
   const ideal = bool.fromEnvironment('IDEAL');

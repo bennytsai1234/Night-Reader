@@ -10,7 +10,8 @@ import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import '../../test/support/app_harness.dart';
 import '../../test/support/frame_budget.dart';
 import '../../test/support/navigation_budget.dart';
-import '../../test/support/screenshot.dart';
+
+import 'stress_fonts.dart';
 
 // 回收耗時只供診斷。可重現的判準是手勢確實走過、延後回收只在停穩後解除。
 bool validLatencyWindow({
@@ -30,7 +31,7 @@ bool validLatencyWindow({
 
 /// 連續拖動，直到慣性滑行結束後再取樣，觀察回收落在哪個階段。
 void main() {
-  setUpAll(loadScreenshotFonts);
+  setUpAll(loadStressFonts);
   testWidgets('長拖，分開量捲動中與停穩後的回收時間', (tester) async {
     expect(frameGc, isTrue);
     setUpPhone(tester);

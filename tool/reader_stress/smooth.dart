@@ -16,7 +16,6 @@ import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 
 import '../../test/support/reader_interaction.dart';
-import '../../test/support/screenshot.dart' show loadScreenshotFonts;
 import 'sampling.dart';
 
 class _Work {
@@ -86,7 +85,7 @@ void main() {
   if (!longParagraphs || runs < 1 || cost <= 0 || output.path.isEmpty) {
     throw ArgumentError('畫面品質需固定成本、長段落和種子數');
   }
-  setUpAll(loadScreenshotFonts);
+  setUpAll(loadStressFonts);
   for (int n = 0; n < runs; n++) {
     final seed = start + n;
     testWidgets('畫面品質 $seed', (tester) async {
