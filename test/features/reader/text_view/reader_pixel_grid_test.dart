@@ -1,11 +1,17 @@
-import 'package:flutter/widgets.dart';
+import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/text_view/anchor/anchor_manager.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/overlay/reader_text_selection_layer.dart';
+import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
+import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
 import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
+import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
 
 import '../../../support/reader_interaction.dart';
 
@@ -38,6 +44,70 @@ Map<BlockKey, double> _physicalTops() {
 Map<BlockKey, double> _logicalTops() => {
   for (final entry in _physicalTops().entries) entry.key: entry.value / _ratio,
 };
+
+/// 畫面上每個段落的上緣（邏輯像素），不換算倍率。
+Map<BlockKey, double> _screenTops() => {
+  for (final element in find.byType(CachedBlockWidget).evaluate())
+    if (element.renderObject case final RenderBox box
+        when box.localToGlobal(Offset.zero).dy < readerTestSize.height &&
+            box.localToGlobal(Offset.zero).dy + box.size.height > 0)
+      (element.widget as CachedBlockWidget).blockKey: box
+          .localToGlobal(Offset.zero)
+          .dy,
+};
+
+/// 測試書版面照 [size] 這麼大的正文區排。
+ReaderLayoutSpec _specFor(Size size) => ReaderLayoutSpec.fromViewport(
+  viewportSize: size,
+  style: ReaderLayoutStyle(
+    fontSize: readerTestStyle.fontSize,
+    lineHeight: readerTestStyle.lineHeight,
+    letterSpacing: readerTestStyle.letterSpacing,
+    paragraphSpacing: readerTestStyle.paragraphSpacing,
+    paddingTop: readerTestStyle.paddingTop,
+    paddingBottom: readerTestStyle.paddingBottom,
+    paddingLeft: readerTestStyle.paddingLeft,
+    paddingRight: readerTestStyle.paddingRight,
+    textIndent: readerTestStyle.textIndent,
+  ),
+);
+
+/// 在 [ratio] 倍、[size] 大的畫面開書，版面照這個大小排（同
+/// [ReaderInteractionHarness.pumpReader]，只是畫面不是預設大小）。
+Future<void> _openAt(
+  WidgetTester tester,
+  ReaderRuntime runtime, {
+  required double ratio,
+  required Size size,
+}) async {
+  tester.view.devicePixelRatio = ratio;
+  tester.view.physicalSize = size * ratio;
+  addTearDown(tester.view.reset);
+  addTearDown(() => disposeReaderRuntime(runtime));
+  await runtime.applyPresentation(spec: _specFor(size));
+  await tester.pumpWidget(
+    MaterialApp(
+      home: ReaderRuntimeOwner(
+        runtime: runtime,
+        child: ReaderTextView(
+          runtime: runtime,
+          backgroundColor: Colors.white,
+          textColor: Colors.black,
+          style: readerTestStyle,
+          viewportController: ReaderViewportController(),
+          enableDiskCache: false,
+          preprocessor: const TextPreprocessor(useIsolate: false),
+        ),
+      ),
+    ),
+  );
+  unawaited(runtime.openBook());
+  for (var frame = 0; frame < 2000 && !runtime.state.hasStableWorld; frame++) {
+    await tester.pump(const Duration(milliseconds: 16));
+  }
+  expect(runtime.state.hasStableWorld, isTrue);
+  await pumpReaderUntilRevealing(tester);
+}
 
 /// 每兩個段落的距離都是整數個實體像素：取整只看捲動位置，所有字行落在
 /// 同一組像素格上，不因文件從哪一段起算而換格。
@@ -159,6 +229,60 @@ void main() {
     final now = reader.runtime.captureVisibleLocation()!;
     expect(now.chapterIndex, location.chapterIndex);
     expect(now.charOffset, location.charOffset);
+  });
+
+  testWidgets('改系統顯示大小（倍率和寬度一起變）後記的位置，重開回到同一個字、同一高度', (tester) async {
+    final reader = ReaderInteractionHarness(scale: _ratio);
+    await reader.pumpReader(tester, customRuntime: _runtime());
+    await reader.settle(tester);
+    await _scrollDeepIntoNextChapter(tester, reader);
+    final reading = reader.runtime.captureVisibleLocation()!;
+
+    // 倍率換掉，邏輯寬度跟著變，整頁照新寬度重排。高度維持原本的邏輯像素：
+    // 錨線在畫面高度的固定比例，高度一變錨線就落在另一行，那是另一回事。
+    // 倍率先到正文，版面照閱讀頁的排程等一幀才換（ReaderControllerHost）。
+    const ratio = 3.0;
+    final size = Size(
+      readerTestSize.width * _ratio / ratio,
+      readerTestSize.height,
+    );
+    tester.view.devicePixelRatio = ratio;
+    tester.view.physicalSize = size * ratio;
+    await tester.pump(_step);
+    final relayout = reader.runtime.applyPresentation(spec: _specFor(size));
+    await reader.settle(tester);
+    await relayout;
+    await reader.settle(tester);
+
+    // 重新記位置：重排前錨線上的那個字，記到的還是那個字、那個高度。
+    final saved = reader.runtime.captureVisibleLocation()!;
+    expect(saved.chapterIndex, reading.chapterIndex);
+    expect(saved.charOffset, reading.charOffset);
+    expect(
+      saved.visualOffsetPx,
+      closeTo(reading.visualOffsetPx, 1 / ratio + 1e-6),
+    );
+    final before = _screenTops();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    final reopened = _runtime(saved);
+    await _openAt(tester, reopened, ratio: ratio, size: size);
+    await reader.settle(tester);
+    expect(reopened.state.visibleLocation.chapterIndex, saved.chapterIndex);
+    expect(reopened.state.visibleLocation.charOffset, saved.charOffset);
+    expect(
+      reopened.captureVisibleLocation()!.visualOffsetPx,
+      closeTo(reading.visualOffsetPx, 1 / ratio + 1e-6),
+    );
+    final after = _screenTops();
+    expect(after.keys, unorderedEquals(before.keys));
+    for (final entry in before.entries) {
+      expect(
+        (after[entry.key]! - entry.value).abs(),
+        lessThanOrEqualTo(1 / ratio + 1e-6),
+        reason: '重開後 ${entry.key}',
+      );
+    }
   });
 
   testWidgets('重開後長按畫面上的字，選到的就是畫在那裡的那一行', (tester) async {
