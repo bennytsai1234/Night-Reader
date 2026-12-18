@@ -23,7 +23,7 @@
 # 要證明某個掉幀修好了（同一份程式這次 4 幀、下次 0 幀的那種），用 FRAME_REPEAT=N
 # 改前改後輪流各跑 N 次，表上每一格列出每一次的數字。
 #
-# - 全機同時只跑一個量測：別的 session 正在用這支指令時排隊等它結束。電腦上還有其他
+# - 只有交錯計時期間與其他量測互斥，錄影與組頁不占計時鎖。電腦上還有其他
 #   flutter_tester 在跑（別人直接跑 flutter test）時只提醒，數字可能偏高；不結束任何程序。
 # - FRAME_ATTRIBUTE=1 照樣傳下去，但歸因本身會讓數字變大，只拿來找是誰，不拿來比前後。
 # - FRAME_GC=1、FRAME_CPU=1 照樣傳下去，並替 flutter test 加上它們要的 --enable-vmservice。
@@ -217,7 +217,7 @@ case $repeat in
     ;;
 esac
 base_commit=$(git rev-parse --verify "$ref^{commit}")
-nr_test_slot
+nr_test_storage
 if [[ ${FRAME_VIEW:-} == 1 && -n ${FRAME_VIEW_DIR:-} ]]; then
   FRAME_VIEW_DIR=$(nr_disk_dir "$FRAME_VIEW_DIR")
 fi
@@ -277,13 +277,27 @@ frame_env_line() {
 }
 frame_env_line > "$out/frame-env"
 
+release_timing() {
+  if [[ $(cat "$lock/owner" 2>/dev/null) == "$owner" ]]; then
+    rm -rf "$lock"
+  fi
+}
+release_build() {
+  if [[ $building == 1 ]]; then
+    nr_release_build_slot "$root"
+    building=0
+  fi
+}
+building=0
+
 # 清理在 set -e 底下也要每一步都做到：worktree 刪不掉時照樣放掉鎖。
 cleanup() {
   set +e
+  release_timing
+  release_build
   if [ -d "$base" ] && ! git worktree remove --force "$base" 2>/dev/null; then
     echo "暫時的 worktree 刪不掉，手動刪：$base（再跑 git worktree prune）" >&2
   fi
-  [ "$(cat "$lock/owner" 2>/dev/null)" = "$owner" ] && rm -rf "$lock"
 }
 owner="$$ $root $(date '+%m-%d %H:%M')"
 trap cleanup EXIT
@@ -319,25 +333,10 @@ reclaim() {
   rmdir "$lock.reclaim"
   return $took
 }
-waited=""
-until mkdir "$lock" 2>/dev/null; do
-  stale && reclaim && continue
-  [ -n "$waited" ] || echo "等別的量測結束：$(cat "$lock/owner" 2>/dev/null)" >&2
-  waited=1
-  sleep 10
-done
-echo "$owner" > "$lock/owner"
-
+# checkout hook 與下方複製都會讀目前工作區的 sqlite3 建置快取。
+building=1
+nr_build_slot "$root"
 git worktree add --detach -q "$base" "$base_commit"
-# FRAME_BASE_TESTS=head：改前也跑目前的量測程式與這幾個測試檔，兩邊做的操作一模一樣
-# （只改了測試、或測試改成真的按按鈕時用）。改前的 App 沒有測試要按的東西時會失敗。
-if [ "${FRAME_BASE_TESTS:-}" = head ]; then
-  cp -R test/support/. "$base/test/support/"
-  for f in "${files[@]}"; do
-    mkdir -p "$base/$(dirname "$f")"
-    cp "$f" "$base/$f"
-  done
-fi
 # 新 worktree 的 sqlite3 原生函式庫照 AGENTS.md「環境」的做法沿用這裡的快取，不重新下載。
 if [ -d .dart_tool/hooks_runner/shared/sqlite3 ]; then
   mkdir -p "$base/.dart_tool/hooks_runner/shared"
@@ -378,6 +377,31 @@ run() {
   fi
 }
 
+waited=""
+while true; do
+  if [[ $building == 0 ]]; then
+    building=1
+    nr_build_slot "$root"
+  fi
+  if mkdir "$lock" 2>/dev/null; then break; fi
+  # 其他工作區計時時，本工作區仍可以快測。
+  release_build
+  stale && reclaim && continue
+  [ -n "$waited" ] || echo "等別的量測結束：$(cat "$lock/owner" 2>/dev/null)" >&2
+  waited=1
+  sleep 2
+done
+echo "$owner" > "$lock/owner"
+
+# FRAME_BASE_TESTS=head：改前也跑目前的量測程式與這幾個測試檔，兩邊做的操作一模一樣
+# （只改了測試、或測試改成真的按按鈕時用）。改前的 App 沒有測試要按的東西時會失敗。
+if [ "${FRAME_BASE_TESTS:-}" = head ]; then
+  cp -R test/support/. "$base/test/support/"
+  for f in "${files[@]}"; do
+    mkdir -p "$base/$(dirname "$f")"
+    cp "$f" "$base/$f"
+  done
+fi
 echo "改前 $(git log -1 --format='%h %s' "$base_commit")，改後是目前的工作目錄，各跑 $repeat 次" >&2
 # 輪流跑：電腦的狀態隨時間漂移時，兩邊受到的影響差不多。
 for ((i = 1; i <= repeat; i++)); do
@@ -388,6 +412,8 @@ for ((i = 1; i <= repeat; i++)); do
   run "head$suffix" 改後 "$root"
 done
 
+release_timing
+if [[ ${FRAME_VIEW:-} != 1 ]]; then release_build; fi
 summarize "$out" | tee "$out/summary.md"
 
 # 錄影：兩邊各跑一次開了 FRAME_RECORD 的同一批測試，再做成並排頁。
@@ -423,6 +449,7 @@ view() {
       fi
     done
   done
+  release_build
   "$py" "$root/tool/frame_viewer/compare.py" "$rec/base" "$rec/head" "$out/view.html" "$out/summary.md" >&2
   if [ "${FRAME_VIEW_KEEP:-}" = 1 ]; then
     echo "原始錄影留著（FRAME_VIEW_KEEP=1，看完刪掉）：$rec" >&2
