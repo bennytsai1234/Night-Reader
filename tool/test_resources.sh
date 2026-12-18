@@ -65,7 +65,7 @@ nr_wait_memory() {
 # 允許呼叫端少開，合併成一個 -j，避免後面的參數蓋掉上限。
 nr_test_args() {
   local workload=ordinary
-  local requested arg limit=4
+  local requested arg tags limit=4
   nr_args=()
   if [[ -n ${FRAME_RECORD:-} || -n ${NR_SURVEY_ROOT:-} || ${FRAME_GC:-} == 1 ||
         ${FRAME_CPU:-} == 1 || -n ${FRAME_ATTRIBUTE:-} ]]; then
@@ -78,9 +78,27 @@ nr_test_args() {
       -j|--concurrency) requested=${1:-}; if (( $# )); then shift; fi ;;
       -j?*) requested=${arg#-j} ;;
       --concurrency=*) requested=${arg#*=} ;;
+      -n|--name|-N|--plain-name|-x|--exclude-tags)
+        nr_args+=("$arg")
+        if (( $# )); then nr_args+=("$1"); shift; fi
+        continue ;;
+      -t|--tags|-t?*|--tags=*)
+        nr_args+=("$arg")
+        case $arg in
+          -t|--tags)
+            tags=${1:-}
+            if (( $# )); then nr_args+=("$1"); shift; fi ;;
+          --tags=*) tags=${arg#*=} ;;
+          *) tags=${arg#-t} ;;
+        esac
+        if [[ $tags =~ (^|[^[:alnum:]_-])(animation_survey|frame_budget|reader_stress|screens|polish)($|[^[:alnum:]_-]) ]]; then
+          workload=heavy
+        fi
+        continue ;;
+      -*) nr_args+=("$arg"); continue ;;
       *)
-        # 只認完整的測試目錄或標籤，避免 frame_budget_test.dart 等單元測試被限速。
-        case "/${arg#--tags=}/" in
+        # 只認完整目錄，避免 frame_budget_test.dart 等單元測試被限速。
+        case "/$arg/" in
           */animation_survey/*|*/frame_budget/*|*/reader_stress/*|*/screens/*|*/_screens/*|*/polish/*)
             workload=heavy ;;
         esac
