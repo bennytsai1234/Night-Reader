@@ -6,6 +6,7 @@
 """
 import argparse
 from collections import Counter
+from itertools import groupby
 import json
 import math
 from pathlib import Path
@@ -16,6 +17,8 @@ from PIL import Image, ImageChops
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I
 from quality import (checked, compare, frame_image, inspect_blocks, judge, movement,
                      replay, snap, visible_keys)
+
+PHASES = ['down', 'jitter', 'hold', 'medium', 'slow', 'micro', 'drag', 'release', 'fling']
 
 
 def book_edge(row, ideal, chapters):
@@ -62,10 +65,12 @@ def inspect(folder, ideal):
     differences = {e['frame']: e['bounds'] for e in compare(folder, ideal)['errors']}
     rows = list(map(json.loads, records))
     phases = [row['phase'] for row in rows]
+    checked([name for name, _ in groupby(phases)] == PHASES and
+            phases.count('down') == phases.count('release') == 1,
+            '手勢段缺漏、順序錯誤或中途放手')
     up = phases.index('release')
-    checked(2 <= up < len(phases) - 1 and phases == (
-        ['down'] + ['drag'] * (up - 1) + ['release'] + ['fling'] * (len(phases) - up - 1)),
-        '缺少完整的拖動、放手或慣性段')
+    held = phases.index('hold') - 1
+    held_png = (folder / f'{held}.png').read_bytes()
     samples = []
     failed = []
     counts = Counter()
@@ -94,9 +99,11 @@ def inspect(folder, ideal):
         issues = []
         previous = samples[-1] if samples else None
         start = previous['target'] if previous else target
-        if phase == 'drag':
+        touching = 0 < index < up
+        if touching:
             finger_step = previous['finger'] - row['finger']
             checked(abs(target - start - finger_step) < .001, f'第 {index} 幀手指與目標不符')
+            checked((finger_step == 0) == (phase == 'hold'), f'第 {index} 幀手指動靜不符')
         if phase == 'release':
             start = previous['position']
             checked(abs(target - start) < .001, '放手標準起點與最後一拍不同')
@@ -106,15 +113,28 @@ def inspect(folder, ideal):
         expected_px = snap(target) - snap(start)
         early = up <= index < len(records) - 1 and not row['scrolling'] and not edge
         errors = [moved - step, pixels - expected_px]
-        if phase != 'drag':
+        if not touching:
             errors.extend([position - target, painted - snap(target)])
+        elif step < 0:
+            errors = [-e for e in errors]
         jitter = (max(moved - previous['moved'], pixels - previous['pixels'])
                   if index > up + 1 else 0)
         if not edge:
-            if early or min(errors) < -1:
-                issues.append('未跟上' if phase == 'drag' else '停住或少走')
-            if max(errors) > 1 or (index == len(records) - 1 and not meta['settled']):
-                issues.append('多跑' if phase == 'drag' else '突跳')
+            if phase == 'hold':
+                if abs(moved) > 1e-6 or pixels or shift:
+                    issues.append('按住時漂移')
+                # 也和剛停下時的原圖比，兩輪在同一位置一起閃動仍會被抓到。
+                if not missing and (folder / f'{index}.png').read_bytes() != held_png:
+                    with Image.open(folder / f'{held}.png') as first, Image.open(folder / f'{index}.png') as now:
+                        pixel_difference |= first.convert('RGBA').tobytes() != now.convert('RGBA').tobytes()
+            else:
+                if early or min(errors) < -1:
+                    issues.append('未跟上' if touching else '停住或少走')
+                if max(errors) > 1 or (index == len(records) - 1 and not meta['settled']):
+                    issues.append('多跑' if touching else '突跳')
+                # 慢拖的單步可能不到一像素，另核對累計位置該跨過哪一道像素邊界。
+                if phase == 'slow' and (painted != snap(target) or pixels != expected_px):
+                    issues.append('慢拖錯格')
             if jitter > 1:
                 issues.append('位移忽大忽小')
             if missing:
@@ -134,8 +154,10 @@ def inspect(folder, ideal):
                       height=meta['height'], scale=meta['scale'], chapters=meta['chapters'],
                       dark=meta['dark'])
     by_phase = {phase: dict(frames=phases.count(phase),
-                            failed=[i for i in failed if phases[i] == phase])
-                for phase in ('down', 'drag', 'release', 'fling')}
+                            failed=[i for i in failed if phases[i] == phase],
+                            counts=dict(Counter(issue for i in failed if phases[i] == phase
+                                                for issue in samples[i]['issues'])))
+                for phase in PHASES}
     return dict(frames=len(records), conditions=conditions, failed=failed,
                 counts=dict(counts), phases=by_phase, samples=samples)
 

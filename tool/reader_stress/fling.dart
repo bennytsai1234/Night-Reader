@@ -110,15 +110,28 @@ void main() {
     final root = tester.renderObject<RenderReaderPixelAlignment>(
       find.byType(ReaderPixelAlignment),
     );
-    // 每拍上移的邏輯像素。8 拍慢慢加速、8 拍維持、最後 12 拍快速一甩。
-    // 全程 496，手指仍在 600 高的畫面內。末段涵蓋 Flutter 估速的 100 ms。
-    final path = [
-      for (var dy = 1; dy <= 8; dy++) dy,
-      ...List.filled(8, 8),
-      for (var dy = 11; dy <= 55; dy += 4) dy,
-    ];
+    // 每拍手指上移的邏輯像素。全程只按下一次，從 y=580 到 28.5。
+    // 靜止取 1/4 秒，保留 30 次漂移檢查；緊接明顯位移來檢查重新起動。
+    final path = <String, List<double>>{
+      'jitter': [2, 2, -2, -2, -2, -2, 2, 2],
+      'hold': List.filled(30, 0),
+      'medium': List.filled(12, 4),
+      'slow': [
+        for (final dy in [0.125, 0.25, 0.5, 1.0]) ...List.filled(4, dy),
+      ],
+      // 按住往下 24、往上 24，連做兩次，中間不放手。
+      'micro': [
+        for (final dy in [-4.0, 4.0, -4.0, 4.0]) ...List.filled(6, dy),
+      ],
+      // 8 拍加速、8 拍維持，最後 12 拍涵蓋 Flutter 估速的 100 ms。
+      'drag': [
+        for (var dy = 1.0; dy <= 8; dy++) dy,
+        ...List<double>.filled(8, 8),
+        for (var dy = 11.0; dy <= 55; dy += 4) dy,
+      ],
+    };
     final origin = position.pixels;
-    var finger = const Offset(160, 560);
+    var finger = const Offset(160, 580);
     final tracker = VelocityTracker.withKind(ui.PointerDeviceKind.touch)
       ..addPosition(Duration.zero, finger);
     final gesture = await tester.startGesture(finger);
@@ -133,7 +146,8 @@ void main() {
       final record = {
         'frame': index,
         'phase': phase,
-        if (phase == 'down' || phase == 'drag') 'finger': finger.dy * scale,
+        if (phase == 'down' || path.containsKey(phase))
+          'finger': finger.dy * scale,
         'target': target * scale,
         'position': position.pixels * scale,
         'extent': [
@@ -155,13 +169,17 @@ void main() {
     }
 
     await capture('down', origin);
-    var distance = 0;
-    for (final dy in path) {
-      distance += dy;
-      finger -= Offset(0, dy.toDouble());
-      tracker.addPosition(_time(index), finger);
-      await gesture.moveTo(finger, timeStamp: _time(index));
-      await capture('drag', origin + distance);
+    var distance = 0.0;
+    for (final segment in path.entries) {
+      for (final dy in segment.value) {
+        distance += dy;
+        if (dy != 0) {
+          finger -= Offset(0, dy);
+          tracker.addPosition(_time(index), finger);
+          await gesture.moveTo(finger, timeStamp: _time(index));
+        }
+        await capture(segment.key, origin + distance);
+      }
     }
     // 和 Flutter 的垂直手勢辨識器一樣，只用按下與移動事件估速，抬手不補零。
     const physics = ReaderScrollPhysics();
