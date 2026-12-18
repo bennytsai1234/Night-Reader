@@ -12,7 +12,7 @@ import 'package:night_reader/core/exception/app_exception.dart';
 ///
 /// 數字取實測最大值的約十倍，量不到的照 issue 的量級：
 /// - 文字：目錄 3000 章 182.5 KiB、搜尋 50 筆 56.4 KiB、正文 17K 字
-///   52.6 KiB（`docs/research/source-engine-off-main-isolate.md` 的合成頁）。
+///   52.6 KiB（#717 記錄的合成頁大小）。
 ///   一般網頁的十倍只有 1.8 MiB，但書源匯入檔也是一個文字回應：#708 量到
 ///   3000 個書源 16.7 MiB，issue 說網站回應的文字是「數十 MB」，取 24 MiB
 ///   （量到的匯入檔再留約 1.4 倍）。
