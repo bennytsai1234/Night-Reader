@@ -9,7 +9,7 @@ Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，發布 Android `
 - **視覺由使用者在圖上選**：新增有畫面的功能，提出計畫時先依 `docs/agents/candidates.md` 用夜讀的實際畫面做幾個不同候選，淺色、深色並排讓使用者選，選定後再實作；全新頁面、改版型、動到 `DESIGN.md` 配色或新視覺風格，也用 `test/support/screenshot.dart` 畫候選（淺色、深色各一組），選定後寫進 `docs/design/`；沿用現有元件與配色的小畫面或微調（加開關、補圖示、既有彈窗組合）直接照 ADR 0030 選最克制的做完、回報附圖即可。要不要做成讀者自己選的設定照 ADR 0030 自己定，預設選最克制的那一種，回報寫明選了什麼。系統畫的畫面與並排比較的做法在 `docs/agents/candidates.md`。版型與動畫只小修，不大改。
 - **淺色與深色一起看**：分析配色、框線、陰影與層次時兩邊都寫、都量。
 - **使用者說「(adr)」或「寫進 ADR」就當場寫**：這是「定案、以後不要再提」的標記。
-- **Codex 的前端意見不可靠**；不照對比度這類工具意見調色。
+- 配色依設計決策與淺深色實際畫面判斷，工具量測只供參考。
 
 ## 維護範圍
 
@@ -18,13 +18,12 @@ Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，發布 Android `
 
 ## 開發設定
 
-- 本機測試一律用 `tool/flutter_test.sh {target}` 或下列專用工具。`{target}` 是測試檔或資料夾，其他參數照接，完整看完錯誤輸出。看到排隊訊息就等原指令完成。
-- Linux 同一帳號的所有工作目錄共用一個測試名額。每次啟動時依可用記憶體決定同時跑幾個檔案，12 GiB 起最多 4 個，8 GiB 起 2 個，4 GiB 起 1 個，低於 4 GiB 自動等待。錄影與效能量測一次 1 個。新增測試入口沿用 `tool/test_resources.sh`，用 `bash tool/test_resources_test.sh` 驗證。
+- 本機快測用 `tool/flutter_test.sh {target}` 或下列專用工具。`{target}` 是測試檔或資料夾，其他參數照接，完整看完錯誤輸出。
+- 不同工作區可以並行測試。同一工作區共用建置產物，交給工具排隊。新增測試入口沿用 `tool/test_resources.sh`，用 `bash tool/test_resources_test.sh` 驗證。
 - 動畫錄影用 `bash tool/animation_survey/run_all.sh [區域…]`，單段用快測指令，版本比對用 `FRAME_VIEW=1 tool/frame_budget_compare.sh`。Linux 預設每輪寫到硬碟的 `/var/tmp`，回放用該輪輸出目錄。自訂錄影位置也要在硬碟上。
 - 合併前檢查：PR 的 CI（`.github/workflows/ci.yml`）
 - 高風險：`lib/core/database/`、`lib/core/backup/`、`lib/core/sync/`、`lib/core/storage/`、`lib/core/local_book/`、`lib/core/background_work/`、`lib/core/download/`、`lib/core/source_check/`、`lib/core/source_switch/`、`lib/core/playback/`、`lib/core/comic/`、`lib/core/engine/`、`lib/core/source/`、`lib/core/network/`、`lib/core/ai_repair/`、`lib/core/ai_find/`、`lib/core/diagnostics/`
 - 不能改：`lib/**/*.g.dart`
-- 可用記憶體低於 4 GiB 時暫停新開模擬器、建置與重測試，唯讀探勘與審查照做。
 
 ## 驗證
 
@@ -58,7 +57,7 @@ Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，發布 Android `
   - 重拍網站畫面或短片、改 README 卡片：`docs/agents/website.md`
   - 用真的書源實跑 AI 修復、回報實跑結果：`docs/agents/ai-repair-runs.md`
   - 用真的書源實跑 AI 找書、回報實跑結果：`docs/agents/ai-find-runs.md`
-  - 子代理 worktree 或 T3、Linux 上跑字型或幀預算測試、改 CI 全套測試的跑法、Codex 審查、Python 或 `jq`、重新產生標點字型、對照 Legado、連真網站校驗書源或抓正文：`docs/agents/environment.md`
+  - 工作區或 T3、Linux 上跑字型或幀預算測試、改 CI 全套測試的跑法、本機審查工具、Python 或 `jq`、重新產生標點字型、對照 Legado、連真網站校驗書源或抓正文：`docs/agents/environment.md`
 
 ## Agent skills
 

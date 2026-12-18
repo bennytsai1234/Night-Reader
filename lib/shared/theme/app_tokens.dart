@@ -263,7 +263,7 @@ class AppMotion {
   static const Duration skeletonPulse = Duration(milliseconds: 800);
 
   /// 骨架呼吸一輪：由深到淺、再由淺到深各一段 [skeletonPulse]。一般頁面與
-  /// 閱讀器紙上的骨架用。
+  /// 漫畫閱讀器紙上的骨架用（文字閱讀器的紙不呼吸，ADR 0097）。
   static final Duration skeletonBreathCycle = skeletonPulse * 2;
 
   /// 開 App 的骨架呼吸由深到淺一次的時間；一口氣是它的兩倍（[launchBreathCycle]）。
@@ -328,7 +328,7 @@ class AppMotion {
   /// 淡入淡出（Telegram 0.25s easeInOut）：內容、封面、角標、空態、玻璃與提示框
   /// 的淡，原地換內容整片淡。
   static const Duration fade = Duration(milliseconds: 250);
-  static const Curve fadeCurve = Curves.easeInOut;
+  static const Curve fadeCurve = AppCurves.easeInOut;
 
   /// 分頁選取指示、按壓回彈、書卡移位等彈簧動畫（Telegram spring 0.4s）。
   static const Duration spring = Duration(milliseconds: 400);
@@ -371,18 +371,18 @@ class AppMotion {
   /// 長一點：圓要從一點擴到螢幕最遠的角，400ms 以內在大螢幕上顯得急；超過
   /// 500ms 則換色後要等太久才看得到全貌。前後放緩，起點與收尾都不突兀。
   static const Duration themeReveal = Duration(milliseconds: 450);
-  static const Curve themeRevealCurve = Curves.easeInOutCubic;
+  static const Curve themeRevealCurve = AppCurves.easeInOutCubic;
 
   // ─── 面板 ───────────────────────────────────────────────────────────
 
   /// 選單、面板、小元件滑入或放大。
   static const Duration menu = Duration(milliseconds: 200);
-  static const Curve menuCurve = Curves.easeOutCubic;
+  static const Curve menuCurve = AppCurves.easeOutCubic;
 
   /// 收起、退場的加速曲線（Material 動態「離場比進場快」）：分頁列、迷你鈕、
   /// 閱讀按鈕與多選工具列滑出時用；[exitReverseCurve] 給「收起就是控制器倒著
   /// 播」的元件當 `reverseCurve`。
-  static const Curve exitCurve = Curves.easeInCubic;
+  static const Curve exitCurve = AppCurves.easeInCubic;
   static final Curve exitReverseCurve = exitCurve.flipped;
 
   /// 玻璃彈出選單與章名泡泡收起：和其他收起（[readerMenuOut]、[sheetOut]）
@@ -413,7 +413,7 @@ class AppMotion {
   /// 同 Flutter 預設。
   static const Duration sheetIn = Duration(milliseconds: 250);
   static const Duration sheetOut = Duration(milliseconds: 200);
-  static const Curve sheetCurve = Easing.legacyDecelerate;
+  static const Curve sheetCurve = AppCurves.legacyDecelerate;
 
   /// 選字選單展開（工具列寬度變化）：比 [menu] 短，改成 [menu] 會變慢；曲線同
   /// [menuCurve]（ADR 0095）。
@@ -429,14 +429,14 @@ class AppMotion {
   /// 定位目前章、發現展開書源、分組列捲到選中項、漫畫上下一屏、書源除錯捲到底，
   /// 統一 0.4 秒（ADR 0095）。
   static const Duration scroll = Duration(milliseconds: 400);
-  static const Curve scrollCurve = Curves.easeOutCubic;
+  static const Curve scrollCurve = AppCurves.easeOutCubic;
 
   /// 閱讀器翻頁速度「標準」的時長；「快」「慢」是讀者選項，留在
   /// `reader_page_turn_speed.dart`。
   static const Duration readerPageTurnNormal = Duration(milliseconds: 260);
 
   /// 閱讀器翻頁的曲線（讀者選的翻頁速度不改曲線）。
-  static const Curve readerPageTurnCurve = Curves.easeOutCubic;
+  static const Curve readerPageTurnCurve = AppCurves.easeOutCubic;
 
   /// 閱讀器把某個字或選取範圍捲進可見區：自己一格，和 [scroll] 分開；數字與
   /// 曲線同翻頁速度「標準」。
@@ -447,7 +447,7 @@ class AppMotion {
 
   /// 玻璃按鈕按下縮小的時長與曲線；放開的回彈用 [spring] + [springCurve]。
   static const Duration pressDown = Duration(milliseconds: 90);
-  static const Curve pressDownCurve = Curves.easeOut;
+  static const Curve pressDownCurve = AppCurves.easeOut;
 
   /// 列按下的淡墨（`PressInk`）淡掉的時長。
   static const Duration inkFade = Duration(milliseconds: 200);
@@ -479,6 +479,117 @@ class AppSpringCurve extends Curve {
         math.exp(-zeta * omega) *
             (math.cos(omegaD) + (zeta * omega / omegaD) * math.sin(omegaD));
     return value / end;
+  }
+}
+
+/// 全 App 的三次貝茲曲線：和 Flutter 同名曲線是同一條，求值改用 [AppCubic]。
+/// 新動畫要用 `Curves`、`Easing` 裡的三次貝茲曲線時，從這裡取。
+abstract final class AppCurves {
+  static const Curve easeInOut = AppCubic(0.42, 0, 0.58, 1);
+  static const Curve easeOut = AppCubic(0, 0, 0.58, 1);
+  static const Curve easeOutCubic = AppCubic(0.215, 0.61, 0.355, 1);
+  static const Curve easeInCubic = AppCubic(0.55, 0.055, 0.675, 0.19);
+  static const Curve easeInOutCubic = AppCubic(0.645, 0.045, 0.355, 1);
+  static const Curve fastOutSlowIn = AppCubic(0.4, 0, 0.2, 1);
+  static const Curve legacyDecelerate = AppCubic(0, 0, 0.2, 1);
+  static const Curve legacyAccelerate = AppCubic(0.4, 0, 1, 1);
+  static const Curve emphasizedDecelerate = AppCubic(0.05, 0.7, 0.1, 1);
+  static const Curve easeInOutCubicEmphasized = AppThreePointCubic(
+    Offset(0.05, 0),
+    Offset(0.133333, 0.06),
+    Offset(0.166666, 0.4),
+    Offset(0.208333, 0.82),
+    Offset(0.25, 1),
+  );
+}
+
+/// 三次貝茲曲線，解到浮點精度。
+///
+/// 和 Flutter 的 [Cubic] 是同一條曲線，只差在求值：[Cubic] 對時間二分到
+/// 誤差小於 0.001 就停，取到的點忽前忽後，整頁的位移每一點最多偏一兩個
+/// 像素，120Hz 時相鄰兩幀的步幅差到一成，減速曲線中途忽快忽慢
+/// （`docs/research/motion-audit.md`「曲線本身」）。這裡固定二分
+/// [_steps] 次、解到浮點精度；步數固定，輸入越大結果一定不會變小。
+@immutable
+class AppCubic extends Curve {
+  const AppCubic(this.a, this.b, this.c, this.d);
+
+  final double a;
+  final double b;
+  final double c;
+  final double d;
+
+  static const int _steps = 52;
+
+  static double _at(double p1, double p2, double m) =>
+      ((1 - 3 * p2 + 3 * p1) * m + (3 * p2 - 6 * p1)) * m * m + 3 * p1 * m;
+
+  /// x(m) = [t] 的參數 m。
+  double _solve(double t) {
+    var lo = 0.0, hi = 1.0;
+    for (var i = 0; i < _steps; i++) {
+      final m = (lo + hi) / 2;
+      if (_at(a, c, m) < t) {
+        lo = m;
+      } else {
+        hi = m;
+      }
+    }
+    return (lo + hi) / 2;
+  }
+
+  @override
+  double transformInternal(double t) => _at(b, d, _solve(t));
+
+  @override
+  bool operator ==(Object other) =>
+      other is AppCubic &&
+      other.a == a &&
+      other.b == b &&
+      other.c == c &&
+      other.d == d;
+
+  @override
+  int get hashCode => Object.hash(a, b, c, d);
+
+  @override
+  String toString() => 'AppCubic($a, $b, $c, $d)';
+}
+
+/// 兩段 [AppCubic] 在 [midpoint] 接起來（同 Flutter 的 [ThreePointCubic]，
+/// 每一段解到浮點精度）。
+@immutable
+class AppThreePointCubic extends Curve {
+  const AppThreePointCubic(this.a1, this.b1, this.midpoint, this.a2, this.b2);
+
+  final Offset a1;
+  final Offset b1;
+  final Offset midpoint;
+  final Offset a2;
+  final Offset b2;
+
+  @override
+  double transformInternal(double t) {
+    final first = t < midpoint.dx;
+    final scaleX = first ? midpoint.dx : 1 - midpoint.dx;
+    final scaleY = first ? midpoint.dy : 1 - midpoint.dy;
+    if (first) {
+      return AppCubic(
+            a1.dx / scaleX,
+            a1.dy / scaleY,
+            b1.dx / scaleX,
+            b1.dy / scaleY,
+          ).transform(t / scaleX) *
+          scaleY;
+    }
+    return AppCubic(
+              (a2.dx - midpoint.dx) / scaleX,
+              (a2.dy - midpoint.dy) / scaleY,
+              (b2.dx - midpoint.dx) / scaleX,
+              (b2.dy - midpoint.dy) / scaleY,
+            ).transform((t - midpoint.dx) / scaleX) *
+            scaleY +
+        midpoint.dy;
   }
 }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 由本機測試入口載入。一次取得整批的名額，每次啟動 Flutter 前重看記憶體。
+# 由本機測試入口載入。同一工作區共用建置產物，每次啟動 Flutter 前重看記憶體。
 nr_disk_dir() {
   local path=$1 fs
   mkdir -p -- "$path" || return 1
@@ -14,12 +14,12 @@ nr_disk_dir() {
 
 nr_test_slot() {
   [[ $OSTYPE == linux* ]] || return 0
-  # 不依賴工作目錄或 TMPDIR。最後一個使用者離開時核心自動放鎖。
-  local dir="$HOME/.cache/night-reader"
+  # 同一份 Flutter 建置產物不能同時寫入。
+  local dir="$(dirname "${BASH_SOURCE[0]}")/../.dart_tool"
   mkdir -p "$dir" || return 1
   exec 9>>"$dir/flutter-test.lock" || return 1
   if ! flock -n 9; then
-    echo '夜讀已有測試在跑，等前一批結束。' >&2
+    echo '這個工作區已有測試在跑，等前一批結束。' >&2
     flock 9 || return 1
   fi
   local tmp=${TMPDIR:-/var/tmp}
@@ -47,7 +47,7 @@ nr_wait_memory() {
       echo '讀不到可用記憶體，無法開始測試。' >&2
       return 1
     fi
-    if (( available >= 4096 )); then
+    if (( available >= 4096 )) || [[ ${1:-} == ordinary ]]; then
       if (( available >= 12288 )); then nr_jobs=4
       elif (( available >= 8192 )); then nr_jobs=2
       else nr_jobs=1
@@ -64,12 +64,12 @@ nr_wait_memory() {
 
 # 允許呼叫端少開，合併成一個 -j，避免後面的參數蓋掉上限。
 nr_test_args() {
-  nr_wait_memory || return 1
-  local requested arg
+  local workload=ordinary
+  local requested arg limit=4
   nr_args=()
   if [[ -n ${FRAME_RECORD:-} || -n ${NR_SURVEY_ROOT:-} || ${FRAME_GC:-} == 1 ||
         ${FRAME_CPU:-} == 1 || -n ${FRAME_ATTRIBUTE:-} ]]; then
-    nr_jobs=1
+    workload=heavy
   fi
   while (( $# )); do
     arg=$1
@@ -80,7 +80,7 @@ nr_test_args() {
       --concurrency=*) requested=${arg#*=} ;;
       *)
         case $arg in
-          *animation_survey*|*frame_budget*|*reader_stress*|*screens*|*polish*) nr_jobs=1 ;;
+          *animation_survey*|*frame_budget*|*reader_stress*|*screens*|*polish*) workload=heavy ;;
         esac
         nr_args+=("$arg")
         continue ;;
@@ -89,8 +89,11 @@ nr_test_args() {
       echo '測試並行數必須是正整數。' >&2
       return 2
     fi
-    if [[ $requested == [1-3] ]] && (( requested < nr_jobs )); then nr_jobs=$requested; fi
+    if [[ $requested == [1-3] ]] && (( requested < limit )); then limit=$requested; fi
   done
+  nr_wait_memory "$workload" || return 1
+  if [[ $workload == heavy ]]; then nr_jobs=1; fi
+  if (( limit < nr_jobs )); then nr_jobs=$limit; fi
   nr_args=(-j "$nr_jobs" "${nr_args[@]}")
 }
 

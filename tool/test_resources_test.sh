@@ -38,15 +38,15 @@ wait_for() {
   echo "等不到 $1" >&2
   return 1
 }
-echo 4095 > "$work/available"
-(nr_test_args test/units && echo "${nr_args[*]}") > "$work/resumed" 2>"$work/low" &
+check_jobs 4095 1 test/units
+(nr_test_args test/screens && echo "${nr_args[*]}") > "$work/resumed" 2>"$work/low" &
 waiting=$!
 wait_for '等到' "$work/low"
 [[ ! -s $work/resumed ]]
 echo 16000 > "$work/available"
 wait "$waiting"
-grep -qx -- '-j 4 test/units' "$work/resumed"
-echo 'ok   記憶體不足時等待，恢復後重新決定並行數'
+grep -qx -- '-j 1 test/screens' "$work/resumed"
+echo 'ok   低記憶體下快測仍可執行，重測等待恢復'
 
 export HOME="$work/home" PATH="$work/bin:$PATH" TMPDIR=/dev/shm
 mkdir -p "$work"/{bin,home,a/tool,b/tool}
@@ -58,9 +58,9 @@ cat > "$work/bin/flutter" <<'EOF'
 set -eu
 [[ $(stat -f -c %T "$TMPDIR") != tmpfs ]]
 echo "$*" > started
-case "$PWD" in
-  */a) exec sleep 30 ;;
-  */b) echo '驗證錯誤輸出' >&2; exit 17 ;;
+case "$*" in
+  *test/a) exec sleep 30 ;;
+  *test/b) echo '驗證錯誤輸出' >&2; exit 17 ;;
 esac
 EOF
 chmod +x "$work/bin/flutter"
@@ -69,17 +69,23 @@ first=$!
 wait_for 'test/a' "$work/a/started"
 (cd "$work/b" && FLUTTER_TEST_WALL=1s exec bash tool/flutter_test.sh test/b) >"$work/b.log" 2>&1 &
 second=$!
-wait_for '等前一批' "$work/b.log"
+wait_for 'test/b' "$work/b/started"
+kill -0 "$first"
+(cd "$work/a" && FLUTTER_TEST_WALL=1s exec bash tool/flutter_test.sh test/next) >"$work/next.log" 2>&1 &
+next=$!
+wait_for '等前一批' "$work/next.log"
 sleep 1.1
-[[ ! -e $work/b/started ]]
+grep -q 'test/a' "$work/a/started"
 kill -TERM "$first"
 wait "$first" && exit 1
+wait "$next"
+grep -q 'test/next' "$work/a/started"
 status=0
 wait "$second" || status=$?
 [[ $status == 17 ]]
 wait_for '驗證錯誤輸出' "$work/b.log"
 grep -q 'test/b' "$work/b/started"
-echo 'ok   跨分支排隊不計時，取消後接手，錯誤輸出與結束碼保留'
+echo 'ok   跨工作區並行，同工作區排隊不計時，取消後接手，錯誤輸出與結束碼保留'
 
 ln -s /dev/shm "$work/memory"
 if nr_disk_dir "$work/memory" > /dev/null 2>"$work/error"; then exit 1; fi
@@ -92,7 +98,7 @@ if FRAME_VIEW=1 FRAME_VIEW_DIR="$work/memory" bash tool/frame_budget_compare.sh 
 grep -q '需要硬碟' "$work/error"
 echo 'ok   錄影路徑透過連結指向記憶體時也會拒絕'
 
-# 在隔離的副本走非 Linux 的工作區鎖，不碰帳號共用的 flock。
+# 在隔離的副本走非 Linux 的工作區鎖，不碰實際工作區。
 mkdir -p "$work/local"/{tool,.dart_tool/flutter_test.lock}
 cp tool/{flutter_test,test_resources}.sh "$work/local/tool/"
 cd "$work/local"
