@@ -19,6 +19,22 @@ def common_shift(before, after):
     return min(shifts), max(shifts)
 
 
+def row_shifts(before, after):
+    """補充 movement 的多數位移。只算兩圖中各出現一次、整列完全相同的筆畫。"""
+    checked(before.size == after.size and before.mode == after.mode == 'RGB', '重開圖格式不符')
+
+    def unique(image):
+        data = image.tobytes()
+        stride = image.width * 3
+        rows = [data[i:i + stride] for i in range(0, len(data), stride)]
+        counts = Counter(rows)
+        return {row: y for y, row in enumerate(rows) if counts[row] == 1}
+
+    old, new = unique(before), unique(after)
+    shifts = Counter(new[row] - y for row, y in old.items() if row in new)
+    return dict(sorted(shifts.items()))
+
+
 def reopen(folder):
     data = json.loads((folder / 'reopen.json').read_text(encoding='utf-8'))
     scale, records = data['scale'], data['samples']
@@ -33,12 +49,14 @@ def reopen(folder):
             name = f'{case}-{action}'
             current = records[name]
             low, high = common_shift(before['blocks'], current['blocks'])
-            defect = movement(expected, frame_image(folder, name, background), 0)
+            image = frame_image(folder, name, background)
+            defect = movement(expected, image, 0)
             # 繪製對齊已在段落座標裡。扣掉前後對齊量才是位置換算本身的差。
             delta = current['alignment'] - before['alignment']
             items[action] = dict(physical=[low, high],
                                  logical=[low/scale-delta, high/scale-delta],
                                  ink=defect and defect['observed'],
+                                 rows_down=row_shifts(expected, image),
                                  location=current['location'])
         result[case] = dict(anchor=records[f'{case}-saved'], tops=before['tops'],
                             baseline=before['location'], samples=items)

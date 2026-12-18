@@ -6,7 +6,7 @@ import unittest
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bombard import change_events, common_shift, displacement, image_delta
+from bombard import change_events, common_shift, displacement, image_delta, row_shifts
 
 
 class BombardTest(unittest.TestCase):
@@ -73,3 +73,11 @@ class BombardTest(unittest.TestCase):
             self.assertIsNone(image_delta(d, 0, 1))
             self.assertEqual(image_delta(d, 0, 2), dict(alpha=10, same_ink=True))
             self.assertFalse(image_delta(d, 0, 3)['same_ink'])
+
+    def test_partial_pixel_shift_ignores_repeated_rows(self):
+        before = Image.new('RGB', (1, 6), 'white')
+        after = before.copy()
+        for i, delta in [(0, 0), (1, 1), (3, 1)]:
+            before.putpixel((0, i), (i, 0, 0))
+            after.putpixel((0, i + delta), (i, 0, 0))
+        self.assertEqual(row_shifts(before, after), {0: 1, 1: 2})
