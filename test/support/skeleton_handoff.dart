@@ -124,6 +124,7 @@ class SkeletonHandoffWatch {
 
   final _slots = <Element, _Slot>{};
   var _frame = 0;
+  final _shotIds = <String, int>{};
 
   /// 看過至少一處換場，而且每一處都換完了。
   bool get done =>
@@ -134,10 +135,16 @@ class SkeletonHandoffWatch {
 
   bool get sawAny => _slots.isNotEmpty;
 
+  /// 即使設計上允許形狀不同，也必須完成換場。
+  bool get interrupted => _slots.values.any(
+    (slot) => slot.lost || (slot.content == null && !slot.gone),
+  );
+
   Future<void> observe(WidgetTester tester) async {
     _frame += 1;
     final present = <Element>{};
-    final shots = <(String, void Function(String))>[];
+    final capture = this.capture;
+    final shots = capture == null ? null : <String, void Function(String)>{};
     for (final element in find.byType(SkeletonRevealLayer).evaluate()) {
       final layer = element.widget as SkeletonRevealLayer;
       if (layer.side != SkeletonRevealSide.skeleton) continue;
@@ -171,20 +178,14 @@ class SkeletonHandoffWatch {
         last.previousOrigin = origin;
         if (settled && last.origin != origin) {
           last.origin = origin;
-          final index = _slots.values.toList().indexOf(slot);
-          shots.add((
-            'slot$index-skeleton${slot.snapshots.length}',
-            (file) => last.image = file,
-          ));
+          shots?['${_slots.keys.toList().indexOf(parent)}-${slot.snapshots.length}'] =
+              (file) => last.image = file;
         }
       } else {
         final snapshot = _Snapshot(bars, _frame, origin);
         slot.snapshots.add(snapshot);
-        final index = _slots.values.toList().indexOf(slot);
-        shots.add((
-          'slot$index-skeleton${slot.snapshots.length}',
-          (file) => snapshot.image = file,
-        ));
+        shots?['${_slots.keys.toList().indexOf(parent)}-${slot.snapshots.length}'] =
+            (file) => snapshot.image = file;
       }
     }
     for (final (index, MapEntry(key: parent, value: slot))
@@ -224,12 +225,17 @@ class SkeletonHandoffWatch {
         ..visible = screen.shift(-origin)
         ..contentOrigin = origin
         ..contentFrame = _frame;
-      shots.add(('slot$index-content', (file) => slot.contentImage = file));
+      shots?['$index-content'] = (file) => slot.contentImage = file;
     }
-    final capture = this.capture;
-    if (capture == null) return;
-    for (final (name, done) in shots) {
-      done(await capture(name));
+    if (capture == null || shots == null || shots.isEmpty) return;
+    // 同一幀的不同換場共用整張畫面。只有完全相同的一組都更新時才覆寫。
+    final id = _shotIds.putIfAbsent(
+      shots.keys.join(','),
+      () => _shotIds.length,
+    );
+    final file = await capture('shot$id');
+    for (final save in shots.values) {
+      save(file);
     }
   }
 
@@ -267,7 +273,7 @@ class SkeletonHandoffWatch {
   /// 格）就是截圖上的位置。
   List<Map<String, Object?>> toJson() => [
     for (final slot in _slots.values)
-      if (slot.content != null || !(slot.gone || slot.lost))
+      if (!slot.gone)
         {
           'place': slot.place,
           'area': _rectJson(slot.area),
@@ -299,6 +305,7 @@ class SkeletonHandoffWatch {
               },
           ],
           if (slot.content == null) 'stuck': true,
+          if (slot.lost) 'lost': true,
         },
   ];
 }
@@ -353,6 +360,7 @@ Future<void> waitForSkeletonsGone(
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump(const Duration(milliseconds: 16));
   }
+  if (showing()) throw StateError('等待 $maxFrames 格後上一段骨架仍可見');
 }
 
 /// 每一條骨架和換上來的內容比：同一行、橫向有重疊的內容合起來算這一條要
