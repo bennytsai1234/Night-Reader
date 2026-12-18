@@ -18,7 +18,7 @@ import 'sampling.dart';
 
 typedef Row = Map<String, Object?>;
 
-const _scale = 2.625;
+final _scale = stressScale;
 const _step = Duration(microseconds: 8333);
 
 class _Track {
@@ -85,13 +85,14 @@ class _Track {
         .writeAsStringSync("${rows.map(jsonEncode).join('\n')}\n");
     File('${folder.path}/complete.json').writeAsStringSync(
       jsonEncode({
+        'environment': stressEnvironment,
         'frames': rows.length,
         'dark': false,
         'scale': _scale,
         'ideal': ideal,
         'cost': const int.fromEnvironment('READER_FIXED_LAYOUT_COST'),
-        'width': tester.view.physicalSize.width.toInt(),
-        'height': tester.view.physicalSize.height.toInt(),
+        'width': tester.view.physicalSize.width.ceil(),
+        'height': tester.view.physicalSize.height.ceil(),
         'chapters': reader.runtime.chapterCount,
         'settled': !position.isScrollingNotifier.value,
       }),
@@ -99,7 +100,7 @@ class _Track {
   }
 
   Future<void> replay(List<Row> actual) async {
-    final gesture = await tester.startGesture(const Offset(160, 510));
+    final gesture = await tester.startGesture(touch(tester));
     for (final row in actual) {
       final goal = (row['position'] as double) / _scale;
       for (var tries = 0; (position.pixels - goal).abs() > 1e-6; tries++) {
@@ -124,14 +125,15 @@ Future<void> _touch(_Track track, String name, Completer<String?> gate) async {
   final delayed = name == 'late';
   if (delayed) {
     // 第一章短，下一章保持未送達。在章末還能走四步的位置開始。
-    p.jumpTo(p.maxScrollExtent - 96);
+    final lead = p.viewportDimension * .16;
+    p.jumpTo(p.maxScrollExtent - lead);
     await track.tester.pumpAndSettle(_step);
-    expect(p.extentAfter, closeTo(96, 0.001));
+    expect(p.extentAfter, closeTo(lead, 0.001));
   }
   await track.save('start');
   for (var round = 0; round < (name == 'catch' ? 3 : 1); round++) {
     final reverse = name == 'reverse';
-    var finger = Offset(160, reverse ? 310 : 570);
+    var finger = touch(track.tester, fraction: reverse ? .52 : .95);
     final gesture = await track.tester.createGesture();
     await gesture.down(finger, timeStamp: track.now);
     final tracker = VelocityTracker.withKind(ui.PointerDeviceKind.touch)
@@ -142,7 +144,7 @@ Future<void> _touch(_Track track, String name, Completer<String?> gate) async {
       if (reverse)
         for (var n = 0; n < 5; n++) ...List.filled(5, n.isEven ? 48.0 : -48.0)
       else if (delayed)
-        ...List.filled(21, 24.0)
+        ...List.filled(21, p.viewportDimension * .04)
       else if (name == 'catch')
         for (var n = 11.0; n <= 55; n += 4) n
       else
@@ -151,7 +153,7 @@ Future<void> _touch(_Track track, String name, Completer<String?> gate) async {
     for (var i = 0; i < path.length; i++) {
       if (delayed && i == 7) gate.complete(readerTestChapter(1).content);
       finger -= Offset(0, path[i]);
-      expect(finger.dy, inInclusiveRange(0, 600));
+      checkFinger(track.tester, finger);
       final stamp = tickTime(track.tick + 1);
       tracker.addPosition(stamp, finger);
       await gesture.moveTo(finger, timeStamp: stamp);
@@ -190,7 +192,7 @@ Future<void> _touch(_Track track, String name, Completer<String?> gate) async {
   }
   if (name == 'catch') {
     final stop = await track.tester.createGesture();
-    await stop.down(const Offset(160, 350), timeStamp: track.now);
+    await stop.down(touch(track.tester, fraction: .58), timeStamp: track.now);
     for (var i = 0; i < 5; i++) {
       await track.pump();
       await track.save('hold', step: 0);
@@ -205,7 +207,7 @@ Future<void> _auto(_Track track) async {
   final auto = ReaderAutoPageController(
     runtime: track.reader.runtime,
     viewportController: track.reader.viewport,
-    viewportExtent: () => readerTestSize.height,
+    viewportExtent: () => track.position.viewportDimension,
     autoPageSpeed: () => speed,
   );
   addTearDown(auto.dispose);
@@ -222,7 +224,10 @@ Future<void> _auto(_Track track) async {
       paused ? 'pause' : 'auto',
       target:
           start +
-          active.inMicroseconds * speed * readerTestSize.height / 1000000,
+          active.inMicroseconds *
+              speed *
+              track.position.viewportDimension /
+              1000000,
     );
   }
   auto.stop();
@@ -246,9 +251,11 @@ Future<void> _page(_Track track) async {
   }
   final result = await Future.wait(commands);
   // ADR 0006，正文高減一行，現有翻頁另保留 8 的餘裕。
+  final style = track.reader.runtime.state.layoutSpec.style;
+  final line = style.fontSize * style.effectiveLineHeight;
   await track.save(
     'land',
-    target: start + 3 * (readerTestSize.height - 27 - 8),
+    target: start + 3 * (track.position.viewportDimension - line - 8),
   );
   track.rows.last['commands'] = result;
 }
@@ -268,7 +275,16 @@ void motionTests(Directory out) {
                     ?.illustration !=
                 null,
           );
-      expect(images, isNotEmpty);
+      expect(
+        images.any(
+          (w) => visibleBlocks(tester, _scale).any(
+            (b) =>
+                b[0] == w.blockKey.chapterIndex &&
+                b[1] == w.blockKey.blockIndex,
+          ),
+        ),
+        isTrue,
+      );
       await _touch(actual, 'image', Completer<String?>());
       actual.finish();
       final ideal = _Track(tester, Directory('${out.path}/image-ideal'));

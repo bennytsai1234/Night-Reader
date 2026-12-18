@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart' show VelocityTracker;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
+import 'package:night_reader/features/reader/layout/reader_style_preferences.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
@@ -16,10 +17,55 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import '../../test/support/reader_interaction.dart';
 import 'sampling.dart';
 
+ReaderLayoutSpec stressLayout(Size size, ReaderStylePreferences style) =>
+    ReaderLayoutSpec.fromViewport(
+      viewportSize: size,
+      style: ReaderLayoutStyle(
+        fontSize: style.fontSize,
+        lineHeight: style.lineHeight,
+        letterSpacing: style.letterSpacing,
+        paragraphSpacing: style.paragraphSpacing,
+        paddingTop: style.paddingTop,
+        paddingBottom: style.paddingBottom,
+        paddingLeft: style.paddingLeft,
+        paddingRight: style.paddingRight,
+        titleFontSize: style.titleFontSize,
+        textIndent: style.textIndent,
+      ),
+    );
+
+Future<void> present(
+  WidgetTester tester,
+  ReaderInteractionHarness reader,
+  ReaderStylePreferences style, {
+  required bool kraft,
+  required Duration duration,
+}) async {
+  final book = reader.runtime;
+  final colors = AppStyle.kraft.light;
+  await tester.pumpWidget(
+    MaterialApp(
+      home: ReaderRuntimeOwner(
+        runtime: book,
+        child: ReaderTextView(
+          runtime: book,
+          backgroundColor: kraft ? colors.readerBackground : Colors.white,
+          textColor: kraft ? colors.readerText : Colors.black,
+          style: style,
+          viewportController: reader.viewport,
+          enableDiskCache: false,
+          preprocessor: const TextPreprocessor(useIsolate: false),
+        ),
+      ),
+    ),
+    duration: duration,
+  );
+}
+
 void changeTests(Directory out) {
   for (final name in ['jump', 'font', 'style', 'resize']) {
     testWidgets(name, (tester) async {
-      const scale = 2.625;
+      final scale = stressScale;
       final reader = ReaderInteractionHarness(scale: scale);
       final book = stressBook(start: 3);
       savedReaderProgress = null;
@@ -67,6 +113,12 @@ void changeTests(Directory out) {
         final at = book.state.visibleLocation;
         frames.add({
           'tick': tick,
+          'scale': scale,
+          'height': book.state.layoutSpec.viewportSize.height,
+          'color': tester
+              .widget<ReaderTextView>(find.byType(ReaderTextView))
+              .textColor
+              .toARGB32(),
           'phase': phase,
           'location': [at.chapterIndex, at.charOffset, at.visualOffsetPx],
           'cover': veil == null || !veil.isVisible
@@ -88,12 +140,13 @@ void changeTests(Directory out) {
         });
       }
 
-      var finger = const Offset(160, 570);
+      var finger = touch(tester, fraction: .95);
       final tracker = VelocityTracker.withKind(ui.PointerDeviceKind.touch)
         ..addPosition(Duration.zero, finger);
       final drag = await tester.startGesture(finger);
       for (var dy = 11.0; dy <= 55; dy += 4) {
         finger -= Offset(0, dy);
+        checkFinger(tester, finger);
         tracker.addPosition(tickTime(tick + 1), finger);
         await drag.moveTo(finger, timeStamp: tickTime(tick + 1));
         await tester.pump(next());
@@ -119,43 +172,10 @@ void changeTests(Directory out) {
         await tester.pump(next());
       } else {
         if (!kraft) {
-          changed = book.applyPresentation(
-            spec: ReaderLayoutSpec.fromViewport(
-              viewportSize: size,
-              style: ReaderLayoutStyle(
-                fontSize: style.fontSize,
-                lineHeight: style.lineHeight,
-                letterSpacing: style.letterSpacing,
-                paragraphSpacing: style.paragraphSpacing,
-                paddingTop: style.paddingTop,
-                paddingBottom: style.paddingBottom,
-                paddingLeft: style.paddingLeft,
-                paddingRight: style.paddingRight,
-                titleFontSize: style.titleFontSize,
-                textIndent: style.textIndent,
-              ),
-            ),
-          );
+          changed = book.applyPresentation(spec: stressLayout(size, style));
         }
         if (name == 'resize') tester.view.physicalSize = size * scale;
-        final colors = AppStyle.kraft.light;
-        await tester.pumpWidget(
-          MaterialApp(
-            home: ReaderRuntimeOwner(
-              runtime: book,
-              child: ReaderTextView(
-                runtime: book,
-                backgroundColor: kraft ? colors.readerBackground : Colors.white,
-                textColor: kraft ? colors.readerText : Colors.black,
-                style: style,
-                viewportController: reader.viewport,
-                enableDiskCache: false,
-                preprocessor: const TextPreprocessor(useIsolate: false),
-              ),
-            ),
-          ),
-          duration: next(),
-        );
+        await present(tester, reader, style, kraft: kraft, duration: next());
       }
       for (var n = 0; n < 600; n++) {
         await save('during');
@@ -168,6 +188,12 @@ void changeTests(Directory out) {
         await tester.pump(next());
       }
       expect(first, isTrue);
+      expect(frames.last['cover'], 'none');
+      expect(frames.last['scrolling'], isFalse);
+      expect(
+        book.state.hasStableWorld && !tester.binding.hasScheduledFrame,
+        isTrue,
+      );
       await changed;
       await save('end', image: true);
       await tester.pumpAndSettle(tickTime(1));

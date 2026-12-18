@@ -12,7 +12,7 @@ from bombard import change_events, common_shift, displacement, image_delta, reop
 
 
 class BombardTest(unittest.TestCase):
-    def reopen_samples(self, indent, body):
+    def reopen_samples(self, indent, body, shift=0):
         # 兩組重開前後都沒移動。只看位移會把停在章名或錯行也算成通過。
         records = {}
         for case, (char, top) in [('indent', indent), ('body', body)]:
@@ -23,6 +23,9 @@ class BombardTest(unittest.TestCase):
             for action in ['before', 'exit', 'scalar', 'full', 'again']:
                 records[f'{case}-{action}'] = sample
             records[f'{case}-saved'] = location
+            if shift:
+                records[f'{case}-full'] = dict(sample, blocks=[
+                    [c, b, top + shift, bottom + shift] for c, b, top, bottom in sample['blocks']])
         with TemporaryDirectory() as temp, patch('bombard.frame_image', return_value=Image.new('RGB', (1, 1))):
             data = dict(cost=2, scale=2.625, samples=records)
             (Path(temp) / 'reopen.json').write_text(json.dumps(data), encoding='utf-8')
@@ -116,3 +119,18 @@ class BombardTest(unittest.TestCase):
             before.putpixel((0, i), (i, 0, 0))
             after.putpixel((0, i + delta), (i, 0, 0))
         self.assertEqual(row_shifts(before, after), {0: 1, 1: 2})
+
+    def test_shift_after_correct_sampling_is_a_defect(self):
+        for case in self.reopen_samples((7, 300), (53, 90), 21).values():
+            self.assertTrue(case['issues'])
+
+    def test_no_page_commands_cannot_pass(self):
+        self.assertEqual(self.observe(phase='land', commands=[]), ['翻頁落點'])
+
+    def test_change_requires_the_requested_layout(self):
+        first = dict(phase='before', tick=0, scrolling=True, cover='none',
+                     position=123, location=[3, 123, 0], font=18, width=400, height=600)
+        last = dict(first, phase='still', tick=2, scrolling=False)
+        for name in ['font', 'resize']:
+            rows = [first, dict(first, tick=1, cover='covered'), last]
+            self.assertTrue(change_events(name, rows, 2.625))

@@ -210,5 +210,16 @@ class FlingTest(unittest.TestCase):
         self.assertIn(8, compare_before(before, inspect(self.actual, self.ideal))['regressed'])
 
 
+    def test_real_book_edge_cannot_hide_blank_page(self):
+        self.positions[10:] = [42] * 5
+        self.write(stop=10, limit=42, chapter=3)
+        Image.new('RGB', (32, 64), 'white').save(self.actual / '10.png')
+        self.assertIn('缺段', self.check(1)[10]['issues'])
+
+    def test_blank_reference_and_actual_cannot_pass(self):
+        for folder in (self.actual, self.ideal):
+            Image.new('RGB', (32, 64), 'white').save(folder / '6.png')
+        self.check(2)
+
 if __name__ == '__main__':
     unittest.main()

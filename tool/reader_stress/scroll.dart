@@ -19,6 +19,7 @@ import 'package:night_reader/features/reader/session/reader_location.dart';
 
 import '../../test/support/reader_interaction.dart';
 import '../../test/support/screenshot.dart' show loadScreenshotFonts;
+import 'sampling.dart';
 
 void main() {
   const mode = String.fromEnvironment('READER_STRESS');
@@ -27,7 +28,7 @@ void main() {
     defaultValue: '.local/reader-stress',
   );
   final reader = ReaderInteractionHarness(
-    scale: mode == 'pixels' ? 2.625 : 1,
+    scale: mode == 'pixels' ? stressScale : 1,
     dark: mode == 'pixels' && const bool.fromEnvironment('DARK'),
   );
   final pumpReader = reader.pumpReader;
@@ -45,9 +46,10 @@ void main() {
               !t.binding.hasScheduledFrame &&
               reader.runtime.pendingLocation == null &&
               find.byType(LoadingVeil).evaluate().isEmpty) {
-            break;
+            return;
           }
         }
+        fail('等不到開書、跳章或捲動完成');
       }
       final list = find.byType(CustomScrollView);
       for (int round = 0; round < reps; round++) {
@@ -71,18 +73,23 @@ void main() {
           final start = p.pixels;
           await t.fling(
             list,
-            const Offset(0, 350),
+            Offset(0, p.viewportDimension * 7 / 12),
             3500 + r.nextDouble() * 4200,
           );
           var blanks = 0;
           void scan() {
+            var visible = 0;
             for (final e in find.byType(CachedBlockWidget).evaluate()) {
               final box = e.renderObject as RenderBox;
               final top = box.localToGlobal(Offset.zero).dy;
-              if (top + box.size.height <= 0 || top >= 600) continue;
+              if (top + box.size.height <= 0 || top >= screen(t).height) {
+                continue;
+              }
               final w = e.widget as CachedBlockWidget;
+              visible++;
               if (!w.paragraphCache.contains(w.blockKey, w.epoch)) blanks++;
             }
+            if (visible == 0) blanks++;
           }
 
           final n = 4 + r.nextInt(25);
@@ -94,7 +101,7 @@ void main() {
           final seen = reader.runtime.state.visibleLocation.chapterIndex;
           await t.fling(
             list,
-            const Offset(0, -410),
+            Offset(0, -p.viewportDimension * 41 / 60),
             4200 + r.nextDouble() * 3600,
           );
           for (var k = 0; k < 38; k++) {
@@ -136,12 +143,13 @@ void main() {
             await drain(t);
             if (x == p.maxScrollExtent) break;
           }
+          expect(p.extentAfter, closeTo(0, .01), reason: '未到等待下一章的下緣');
           final before = p.pixels;
           ReaderFrameCallback? tick;
           final auto = ReaderAutoPageController(
             runtime: reader.runtime,
             viewportController: reader.viewport,
-            viewportExtent: () => 600,
+            viewportExtent: () => p.viewportDimension,
             autoPageSpeed: () => 0.1,
             frameSource: (cb) {
               tick = cb;
@@ -166,11 +174,12 @@ void main() {
             await t.pump(step);
           }
           final resumed = p.pixels - before - motion;
-          // 只送一次 8.333ms 的移動。即使把這步放寬到 80ms，最多也只該走 4.8。
+          final speed = p.viewportDimension * .1;
+          final resumedStep = speed * step.inMicroseconds / 1e6;
           final ok =
               auto.isRunning &&
-              motion.abs() <= (pause ? 0.01 : 4.81) &&
-              (resumed - (pause ? 0 : 0.5)).abs() <= 0.01 &&
+              motion.abs() <= (pause ? 0.01 : speed * .08 + .01) &&
+              (resumed - (pause ? 0 : resumedStep)).abs() <= 0.01 &&
               p.maxScrollExtent > before;
           debugPrintSynchronously(
             'OBS B $seed $ok paused=$pause delta=$motion resumed=$resumed available=${p.maxScrollExtent - before}',
@@ -232,15 +241,16 @@ void main() {
           await drain(t);
           final p = scrollPosition(t);
           final before = requests;
-          await t.drag(list, const Offset(0, -2400));
+          await t.drag(list, Offset(0, -p.extentAfter - p.viewportDimension));
           await drain(t);
           final edge = p.maxScrollExtent;
+          expect(p.extentAfter, closeTo(0, .01), reason: '重試前未到正文下緣');
           final note = reader.runtime.takeUserNotice();
           available = true;
-          await t.drag(list, const Offset(0, -75));
+          await t.drag(list, Offset(0, -p.viewportDimension / 8));
           await drain(t);
           final after = p.maxScrollExtent;
-          await t.drag(list, const Offset(0, -900));
+          await t.drag(list, Offset(0, -p.viewportDimension * 1.5));
           await drain(t);
           final ok =
               after > edge &&
@@ -292,7 +302,11 @@ void main() {
                 .widget<TtsHighlightOverlay>(find.byType(TtsHighlightOverlay))
                 .sentence;
             if (now.isEmpty ||
-                find.byType(HighlightMarksOverlay).evaluate().isEmpty) {
+                !t
+                    .widgetList<HighlightMarksOverlay>(
+                      find.byType(HighlightMarksOverlay),
+                    )
+                    .any((w) => w.items.any((item) => item.boxes.isNotEmpty))) {
               lost++;
               continue;
             }
@@ -327,6 +341,7 @@ void main() {
             await settle(t);
             if (edge == pos.maxScrollExtent) break;
           }
+          expect(pos.extentAfter, closeTo(0, .01), reason: '反向接手前未到下緣');
           final edge = pos.pixels;
           bool? abandoned, reverse;
           if (pending) {
@@ -335,7 +350,10 @@ void main() {
             );
             await t.pump(const Duration(milliseconds: 32));
           }
-          await t.drag(find.byType(CustomScrollView), const Offset(0, 220));
+          await t.drag(
+            find.byType(CustomScrollView),
+            Offset(0, pos.viewportDimension * 11 / 30),
+          );
           await settle(t);
           final held = pos.pixels;
           unawaited(reader.viewport.moveToPrevPage!().then((v) => reverse = v));
@@ -517,7 +535,11 @@ void main() {
               reader.runtime.pendingLocation == null &&
               find.byType(LoadingVeil).evaluate().isEmpty) {
             flings++;
-            await t.fling(view, Offset(0, -340.0 * sign), speed);
+            await t.fling(
+              view,
+              Offset(0, -screen(t).height * 17 / 30 * sign),
+              speed,
+            );
           } else if (mode <= 5) {
             turns++;
             unawaited(
@@ -557,7 +579,9 @@ void main() {
               for (final e in find.byType(CachedBlockWidget).evaluate()) {
                 final box = e.renderObject as RenderBox;
                 final top = box.localToGlobal(Offset.zero).dy;
-                if (top + box.size.height <= 0 || top >= 600) continue;
+                if (top + box.size.height <= 0 || top >= screen(t).height) {
+                  continue;
+                }
                 visible++;
                 checks++;
                 final w = e.widget as CachedBlockWidget;
@@ -594,6 +618,8 @@ void main() {
         debugPrintSynchronously(
           'SOAK DONE seed=$seed elapsed=${ms()} actions=$actions frames=$frames checked=$checks missing=$miss empty=$gaps saves=$rests wrong=$badSaves chapters=${chapters.length} rss=${ProcessInfo.currentRss} flings=$flings turns=$turns jumps=$jumps auto=$auto',
         );
+        expect(checks, greaterThan(0));
+        expect(rests, greaterThan(0));
         expect(miss + gaps + badSaves, 0);
         expect(chapters.length, greaterThan(20));
       }, timeout: const Timeout(Duration(minutes: 42)));
@@ -602,7 +628,7 @@ void main() {
       setUpAll(loadScreenshotFonts);
       testWidgets('實體像素下同一句文字的位移與字形', (t) async {
         const dark = bool.fromEnvironment('DARK');
-        const ratio = 2.625;
+        final ratio = stressScale;
         await pumpReader(
           t,
           customRuntime: makeReaderRuntime(chapterCount: 12, paragraphs: 96),
@@ -614,7 +640,18 @@ void main() {
           root = root.parent!;
         }
         // 在同一塊文字內比對。保留最快一組 32 步的位移空間和兩端的搜尋餘量。
-        const crop = Rect.fromLTWH(30, 190, 980, 1110);
+        final size = t.view.physicalSize;
+        final crop = Rect.fromLTWH(
+          (size.width * .03).floorToDouble(),
+          (size.height * .12).floorToDouble(),
+          (size.width * .93).floorToDouble(),
+          (size.height * .7).floorToDouble(),
+        );
+        final start = (size.height * .25).roundToDouble();
+        final speeds = [.25, .5 * ratio, 2.5 * ratio, size.height / 90];
+        final reserved = (speeds.last * 32).ceil() + 2;
+        final lastRow = crop.height.toInt() - reserved;
+        expect(lastRow, greaterThan(4));
         Future<Uint8List> capture() async {
           final layer = root.debugLayer! as OffsetLayer;
           final image = layer.toImageSync(crop);
@@ -628,9 +665,9 @@ void main() {
           dark ? '$output/glyphs-dark.tsv' : '$output/glyphs.tsv',
         ).openSync(mode: FileMode.write);
         addTearDown(stats.closeSync);
-        for (final speed in [0.25, 1.3125, 6.5625, 17.5]) {
+        for (final speed in speeds) {
           for (final snap in [false, true]) {
-            p.jumpTo(400 / ratio);
+            p.jumpTo(start / ratio);
             await t.pump();
             await t.pump();
             final reference = await capture();
@@ -639,7 +676,7 @@ void main() {
             for (var i = 0; i < reference.length; i += 4) {
               if (dark ? reference[i] > 75 : reference[i] < 180) ink++;
             }
-            expect(ink, greaterThan(10000));
+            expect(ink, greaterThan(w * h * .009));
             var maxDiff = 0, changed = 0, steps = 0, fluctuate = 0;
             double worst = 0;
             int last = 0;
@@ -647,8 +684,13 @@ void main() {
             for (int k = 1; k <= 32; k++) {
               final ideal = speed * k;
               final distance = snap ? ideal.roundToDouble() : ideal;
-              p.jumpTo((400 + distance) / ratio);
+              p.jumpTo((start + distance) / ratio);
               await t.pump(Duration(microseconds: k % 3 == 0 ? 8334 : 8333));
+              expect(
+                p.pixels * ratio,
+                closeTo(start + distance, .001),
+                reason: '筆畫取樣未到指定位置',
+              );
               final buf = await capture();
               int best = -1, delta = 1 << 30, unequal = 0;
               for (
@@ -657,7 +699,7 @@ void main() {
                 shift++
               ) {
                 int diff = 0, count = 0;
-                for (int y = 4; y < h - 568; y++) {
+                for (int y = 4; y < lastRow; y++) {
                   for (int x = 0; x < w; x += 2) {
                     final i = (w * y + x) * 4;
                     final d = (reference[i + shift * w * 4] - buf[i]).abs();
@@ -685,7 +727,7 @@ void main() {
               );
             }
             debugPrintSynchronously(
-              'PIXELS px/frame=$speed snapped=$snap changed=$changed/32 maxMismatch=$maxDiff checked=${(h - 572) * (w ~/ 2)} still=$steps reverse=$fluctuate worst=$worst ink=$ink moves=$shifts',
+              'PIXELS px/frame=$speed snapped=$snap changed=$changed/32 maxMismatch=$maxDiff checked=${(lastRow - 4) * ((w + 1) ~/ 2)} still=$steps reverse=$fluctuate worst=$worst ink=$ink moves=$shifts',
             );
             expect(changed, 0, reason: '扣除位移後，字行和筆畫應與原圖相同');
             expect(fluctuate, 0);
