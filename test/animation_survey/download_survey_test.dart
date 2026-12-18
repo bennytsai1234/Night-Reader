@@ -2,11 +2,15 @@
 @Tags(['animation_survey'])
 library;
 
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/download/download_service.dart';
+import 'package:night_reader/features/about/about_page.dart';
+import 'package:night_reader/features/downloads/download_manager_page.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 
+import '../support/app_harness.dart';
 import '../support/navigation_budget.dart';
 import '../support/screenshot.dart';
 import 'survey_support.dart';
@@ -37,8 +41,8 @@ DownloadTask _task(int i, int now) {
   if (i == 6 || i == 7) {
     task.setFailure(
       reason: '網路逾時',
-      message: '第 12 章抓取失敗：連線逾時',
-      chapterIndex: 11,
+      message: '第 ${i + 6} 章抓取失敗：連線逾時',
+      chapterIndex: i + 5,
     );
   }
   return task;
@@ -60,20 +64,30 @@ void main() {
       service.update();
     }
 
-    // 點任務列上的小按鈕（暫停、繼續、重試）：同一個提示字可能有好幾個，點第一個。
-    Finder control(String tip) => find.byTooltip(tip).first;
-
     await runSurvey(
       tester,
       seed: () async {
         // 空資料庫先完成還原，避免稍後的回覆蓋過巡檢任務。
         service = DownloadService();
         await service.resumeRestoredDownloads();
+        addTearDown(() {
+          service.isDownloading = false;
+          service.tasks.clear();
+        });
         expect(service.tasks, isEmpty);
       },
       steps: () async {
         await rest(tester);
+        // 模擬排程已在執行，避免繼續時真的抓取假書，讓等待中的任務變成失敗。
+        expect(service.isScheduling, isFalse);
+        expect(service.activeTaskUrls, isEmpty);
+        service.isDownloading = true;
         resetTasks();
+        final original = [...service.tasks];
+        Finder control(String tip) => find.descendant(
+          of: find.byKey(ValueKey(original.first.bookUrl)),
+          matching: find.byTooltip(tip),
+        );
 
         await surveyStep(
           tester,
@@ -103,6 +117,7 @@ void main() {
           label: '點「背景下載佇列」，進佇列',
           action: () => tester.tap(queue),
         );
+        expect(pageSettled(find.byType(DownloadManagerPage)), isTrue);
 
         // 下載中那本每秒抓完一章（同 DownloadExecutor 一章抓完時做的事），
         // 一共三次；進度只該重建那一列。
@@ -155,6 +170,7 @@ void main() {
           label: '點下載中那本的「暫停」',
           action: () => tester.tap(control('暫停')),
         );
+        expect(task.isPaused, isTrue);
         await surveyStep(
           tester,
           area: _area,
@@ -162,6 +178,7 @@ void main() {
           label: '點那本的「繼續」',
           action: () => tester.tap(control('繼續')),
         );
+        expect(task.isWaiting, isTrue);
         await surveyStep(
           tester,
           area: _area,
@@ -176,6 +193,7 @@ void main() {
           label: '選「暫停全部」',
           action: () => tester.tap(find.text('暫停全部').last),
         );
+        expect(service.isPaused, isTrue);
         await surveyStep(
           tester,
           area: _area,
@@ -190,6 +208,8 @@ void main() {
           label: '選「繼續全部」',
           action: () => tester.tap(find.text('繼續全部').last),
         );
+        expect(service.isPaused, isFalse);
+        expect(original[2].isWaiting, isTrue);
         await surveyStep(
           tester,
           area: _area,
@@ -204,6 +224,13 @@ void main() {
           label: '選「上移」，任務排到前面',
           action: () => tester.tap(find.text('上移').last),
         );
+        final reordered = [
+          original[0],
+          original[2],
+          original[1],
+          ...original.skip(3),
+        ];
+        expect(service.tasks, reordered);
         await surveyStep(
           tester,
           area: _area,
@@ -218,6 +245,8 @@ void main() {
           label: '選「查看失敗原因」',
           action: () => tester.tap(find.text('查看失敗原因').last),
         );
+        expect(find.text('下載失敗原因'), findsOneWidget);
+        expect(find.text(original[6].lastErrorMessage!), findsOneWidget);
         await surveyStep(
           tester,
           area: _area,
@@ -225,6 +254,7 @@ void main() {
           label: '關閉失敗原因',
           action: () => goBack(tester),
         );
+        expect(find.text('下載失敗原因'), findsNothing);
         await surveyStep(
           tester,
           area: _area,
@@ -239,16 +269,20 @@ void main() {
           label: '選「清除已完成」',
           action: () => tester.tap(find.text('清除已完成').last),
         );
+        expect(service.tasks, reordered.take(8));
         await surveyStep(
           tester,
           area: _area,
           key: 'download15',
-          label: '返回「我的」',
+          label: '返回「關於夜讀」',
           action: () => goBack(tester),
         );
+        expect(pageSettled(find.byType(AboutPage)), isTrue);
 
         await tester.runAsync(() async {});
-        resetTasks();
+        service.isDownloading = false;
+        service.tasks.clear();
+        service.update();
       },
     );
   });
