@@ -13,7 +13,12 @@
 
 ## 已驗證
 
-Windows、Flutter 3.47.2、Dart 3.13.2、Python 3.12.10、Pillow 12.2.0。本工作區原始結果在 `.local/reader-stress/`，以下目錄均相對於此處，未進 Git。
+**Linux 已補完上方「下一步」的重播，可交主對話驗收。** 2026-12-18 在 `77a673ea1` 核對已含 `origin/beta`（`e5758fe2d`），使用 Flutter 3.47.0、Dart 3.13.0、Python 3.14.4、Pillow 12.1.1。下列目錄均在各自電腦的 `.local/reader-stress/`，未進 Git。
+
+- `READER_LIGHT_ONLY=1 FLUTTER_TEST_WALL=10m READER_FIXED_LAYOUT_COST=20 bash tool/reader_stress/run.sh fling` 回傳 0。`20261218-185656-726754/fling.json` 記錄淺色長段落、每字 20 微秒，347 幀、0 失敗，無缺段、像素差異或位移異常。
+- `python3 -I -m pytest tool/reader_stress/` 51 項全過，`flutter analyze tool/reader_stress/` 無問題。兩者均回傳 0，紀錄在 `linux-checks/pytest.log`、`linux-checks/analyze.log`。
+
+**Windows 先前結果**　Flutter 3.47.2、Dart 3.13.2、Python 3.12.10、Pillow 12.2.0。
 
 - `quality-checks/` 有兩個先紅後綠的重現案例和快測紀錄。`python -I -m pytest tool/reader_stress/` 51 項全過，漏畫、只漏一列筆畫、一像素錯位均抓到，另驗證整段消失與整段空白。`flutter analyze tool/reader_stress/` 無問題，推送檢查通過，交接前 `tool/beta_state.sh` 回傳 0。
 - 每字 2 微秒 `ideal`（`20261218-170834-1806`）467 步，失敗 19 步不變，缺段 1 步降為 0，第 206 步保留章 7 段 12。
