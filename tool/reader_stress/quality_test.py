@@ -10,7 +10,7 @@ import unittest
 
 from PIL import Image, ImageDraw
 
-from quality import compare, inspect, main, movement, snap
+from quality import against_ideal, compare, inspect, judge, main, movement, snap
 
 
 class QualityTest(unittest.TestCase):
@@ -156,6 +156,86 @@ class QualityTest(unittest.TestCase):
         self.rows.pop()
         self.write_records()
         self.assertEqual(self.status(), 2)
+
+    def move_to(self, i, y):
+        """把第 i 幀改成停在 y 的正確畫面。"""
+        offset = snap(y)
+        self.rows[i].update(target=y, position=y, blocks=[
+            [n, 0, n*96-offset, (n+1)*96-offset] for n in range(4)
+            if n*96 < offset+96 and (n+1)*96 > offset])
+        self.save(i, self.page(offset))
+        self.write_records()
+
+    def ideal(self):
+        ideal = copytree(self.folder, self.folder / 'ideal')
+        meta = json.loads((ideal / 'complete.json').read_text())
+        meta['ideal'] = True
+        (ideal / 'complete.json').write_text(json.dumps(meta))
+        return ideal
+
+    def test_jump_beyond_one_screen_is_left_to_ideal(self):
+        self.move_to(9, 216)
+        self.move_to(12, 216)
+        self.assertEqual(self.codes(), {})
+
+    def test_ideal_matches_correct_replay(self):
+        ideal = self.ideal()
+        result = against_ideal(self.folder, ideal)
+        self.assertEqual(result['failed'], [])
+        with self.assertRaisesRegex(ValueError, '放反'):
+            against_ideal(ideal, self.folder)
+
+    def test_ideal_flags_stuck_missing_and_one_pixel(self):
+        ideal = self.ideal()
+        # 第 6 步手勢要到 36，畫面卻停在上一步的 12。
+        self.save(6, self.page(12))
+        # 第 8 步理想畫面看得到第 2 段，實際沒畫出。
+        page = self.page(110)
+        page.paste('white', (0, 192-110, 48, 96))
+        self.save(8, page)
+        self.rows[8]['blocks'] = [b for b in self.rows[8]['blocks'] if b[0] != 2]
+        self.write_records()
+        # 第 10 步只差 1 像素。
+        page = self.page(216)
+        page.putpixel((30, 40), (9, 9, 9))
+        self.save(10, page)
+        result = against_ideal(self.folder, ideal)
+        kinds = {s['frame']: [i['kind'] for i in s['issues']] for s in result['steps']}
+        self.assertEqual(kinds, {6: ['畫面位移不符'], 8: ['缺段'], 10: ['像素不同']})
+        self.assertEqual(result['steps'][2]['issues'][0]['rect'], [30, 40, 31, 41])
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            self.assertEqual(main([str(self.folder), '--ideal', str(ideal)]), 1)
+
+    def test_ideal_must_be_unique_per_position(self):
+        ideal = self.ideal()
+        self.page(215).save(ideal / '11.png')
+        with self.assertRaisesRegex(ValueError, '同位置卻不同'):
+            against_ideal(self.folder, ideal)
+
+    def test_fresh_open_must_share_layout(self):
+        self.move_to(9, 216)
+        self.move_to(12, 216)
+        self.rows[9]['blocks'] = [[0, n, n*40-7, n*40+33] for n in range(4)]
+        self.write_records()
+        ideal = self.ideal()
+        fresh = [[0, n, n*40-2.5, n*40+37.5] for n in range(1, 5)]
+        (ideal / 'fresh-9.json').write_text(json.dumps(fresh))
+        self.assertEqual(against_ideal(self.folder, ideal)['fresh'],
+                         [dict(frame=9, blocks=3, shift=4.5)])
+        fresh[2][3] += 1
+        (ideal / 'fresh-9.json').write_text(json.dumps(fresh))
+        with self.assertRaisesRegex(ValueError, '排版不同'):
+            against_ideal(self.folder, ideal)
+
+    def test_judge_never_accepts_new_failures(self):
+        before = dict(frames=24, failed=[3, 4])
+        self.assertTrue(judge(before, dict(frames=24, failed=[]))['passed'])
+        self.assertTrue(judge(before, dict(frames=24, failed=[4]))['passed'])
+        self.assertFalse(judge(before, dict(frames=24, failed=[3, 4]))['passed'])
+        self.assertEqual(judge(before, dict(frames=24, failed=[5]))['regressed'], [5])
+        self.assertFalse(judge(before, dict(frames=24, failed=[5]))['passed'])
+        with self.assertRaises(ValueError):
+            judge(before, dict(frames=23, failed=[]))
 
 
 if __name__ == '__main__':

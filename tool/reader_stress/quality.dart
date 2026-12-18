@@ -1,4 +1,5 @@
-// 固定手勢路徑的逐幀畫面。測試時鐘只負責重播，實際停頓另讀 Android 追蹤。
+// 固定手勢路徑的逐幀畫面。排版時間用固定成本（READER_FIXED_LAYOUT_COST），
+// 同一版本每次重播都相同。IDEAL 時每步原地停到排完再拍，當作那個位置的理想畫面。
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -7,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart' show OffsetLayer;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
 import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
@@ -34,16 +36,37 @@ Future<Uint8List> _pixels(
   }
 }
 
+/// 畫面內每段的 [章, 段, 上緣, 下緣]，單位是實際像素。
+List<List<num>> _blocks(WidgetTester tester, double scale) {
+  final blocks = <List<num>>[];
+  for (final e in find.byType(CachedBlockWidget).evaluate()) {
+    final w = e.widget as CachedBlockWidget;
+    final box = e.renderObject! as RenderBox;
+    final y = box.localToGlobal(Offset.zero).dy * scale;
+    final end = y + box.size.height * scale;
+    if (y >= tester.view.physicalSize.height || end <= 0) continue;
+    blocks.add([w.blockKey.chapterIndex, w.blockKey.blockIndex, y, end]);
+  }
+  return blocks;
+}
+
 void main() {
   setUpAll(loadScreenshotFonts);
   const scale = 2.625;
   const dark = bool.fromEnvironment('DARK');
+  const ideal = bool.fromEnvironment('IDEAL');
+  // 超出預排範圍的急捲：每幀位移與幀數。預設 720 大於預排的一個畫面高 600。
+  const fastStep = int.fromEnvironment('QUALITY_STEP', defaultValue: 720) * 1.0;
+  const fastCount = int.fromEnvironment('QUALITY_FAST', defaultValue: 24);
+  final directory = Directory(const String.fromEnvironment('STRESS_OUTPUT'));
   final reader = ReaderInteractionHarness(scale: scale, dark: dark);
   testWidgets('正文跨章長捲、原路反向、停穩逐幀取樣', (tester) async {
-    final directory = Directory(const String.fromEnvironment('STRESS_OUTPUT'));
     savedReaderProgress = null;
     if (directory.path.isEmpty || directory.existsSync()) {
       throw ArgumentError('STRESS_OUTPUT 必須指定新目錄');
+    }
+    if (const int.fromEnvironment('READER_FIXED_LAYOUT_COST') <= 0) {
+      throw ArgumentError('READER_FIXED_LAYOUT_COST 未設定，重播結果會隨電腦快慢改變');
     }
     directory.createSync(recursive: true);
     final file = File('${directory.path}/frames.jsonl')
@@ -70,27 +93,31 @@ void main() {
       await tester.pump(time(tick) - time(tick - 1));
     }
 
+    // 理想畫面：手指不動，推進到沒有排版工作要求下一幀為止。
+    Future<void> still() async {
+      if (!ideal) return;
+      for (var n = 0; tester.binding.hasScheduledFrame; n++) {
+        if (n == 2400) throw StateError('等不到排版完成');
+        await advance(0);
+      }
+    }
+
     final origin = position.pixels;
     var index = 0;
     Future<void> capture(double target) async {
-      final blocks = <List<num>>[];
-      for (final e in find.byType(CachedBlockWidget).evaluate()) {
-        final w = e.widget as CachedBlockWidget;
-        final box = e.renderObject! as RenderBox;
-        final y = box.localToGlobal(Offset.zero).dy * scale;
-        final end = y + box.size.height * scale;
-        if (y >= tester.view.physicalSize.height || end <= 0) continue;
-        blocks.add([w.blockKey.chapterIndex, w.blockKey.blockIndex, y, end]);
-      }
+      await still();
+      final blocks = _blocks(tester, scale);
       File('${directory.path}/$index.png')
           .writeAsBytesSync(await _pixels(tester, root, scale));
       final shift = root.child!.localToGlobal(Offset.zero, ancestor: root).dy;
+      final at = reader.runtime.state.visibleLocation;
       final record = {
         'frame': index,
         'target': (origin + target) * scale,
         'position': position.pixels * scale,
         'painted': (position.pixels - shift) * scale,
         'blocks': blocks,
+        'location': [at.chapterIndex, at.charOffset, at.visualOffsetPx],
       };
       file.writeStringSync('${jsonEncode(record)}\n');
       if (index % 50 == 0) {
@@ -113,6 +140,7 @@ void main() {
       24.0,
       48.0,
       ...List.filled(160, 90.0),
+      ...List.filled(fastCount, fastStep),
       48.0,
       24.0,
       8.0,
@@ -148,6 +176,7 @@ void main() {
       jsonEncode({
         'frames': index,
         'dark': dark,
+        'ideal': ideal,
         'scale': scale,
         'width': tester.view.physicalSize.width.toInt(),
         'height': tester.view.physicalSize.height.toInt(),
@@ -156,9 +185,55 @@ void main() {
         'saved': [saved?.chapter, saved?.pos],
       }),
     );
-  }, timeout: const Timeout(Duration(minutes: 8)));
+  }, timeout: const Timeout(Duration(minutes: 20)));
 
-  testWidgets('同一頁切換主題與螢幕解析度後重新繪製', (tester) async {
+  // 理想畫面是原地停穩後拍的。抽幾步用記下的閱讀位置全新開書，核對同一個
+  // 位置不論怎麼到達都排出同樣的畫面。
+  testWidgets('理想畫面抽樣與全新開書一致', skip: !ideal, (tester) async {
+    final records = [
+      for (final line in File(
+        '${directory.path}/frames.jsonl',
+      ).readAsLinesSync())
+        jsonDecode(line) as Map<String, dynamic>,
+    ];
+    final picked = <int>{};
+    final seen = <int>{};
+    for (final record in records) {
+      final location = record['location'] as List<dynamic>;
+      if (seen.add(location[0] as int) || picked.length < 2) {
+        picked.add(record['frame'] as int);
+      }
+    }
+    for (final index in picked.take(8)) {
+      final location = records[index]['location'] as List<dynamic>;
+      await tester.pumpWidget(const SizedBox.shrink());
+      savedReaderProgress = null;
+      final fresh = ReaderInteractionHarness(scale: scale, dark: dark);
+      await fresh.pumpReader(
+        tester,
+        customRuntime: makeReaderRuntime(
+          chapterCount: 12,
+          paragraphs: 80,
+          initialLocation: ReaderLocation(
+            chapterIndex: location[0] as int,
+            charOffset: location[1] as int,
+            visualOffsetPx: (location[2] as num).toDouble(),
+          ),
+        ),
+      );
+      await fresh.settle(tester);
+      await tester.pumpAndSettle();
+      final root = tester.renderObject<RenderReaderPixelAlignment>(
+        find.byType(ReaderPixelAlignment),
+      );
+      File('${directory.path}/fresh-$index.png')
+          .writeAsBytesSync(await _pixels(tester, root, scale));
+      File('${directory.path}/fresh-$index.json')
+          .writeAsStringSync(jsonEncode(_blocks(tester, scale)));
+    }
+  }, timeout: const Timeout(Duration(minutes: 5)));
+
+  testWidgets('同一頁切換主題與螢幕解析度後重新繪製', skip: ideal, (tester) async {
     final page = ReaderInteractionHarness(scale: scale, dark: dark);
     await page.pumpReader(tester);
     await page.settle(tester);

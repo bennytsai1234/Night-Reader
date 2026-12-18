@@ -3,6 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # quality 另跑淺深色逐幀重播和同一版本錄好的 Android 快滑追蹤。
+# ideal-light、ideal-dark 逐步對照同一位置停穩排好的理想畫面；BEFORE=<改前輸出目錄>
+# 時再套「不可比改前差」的規則。QUALITY_STEP、QUALITY_FAST 調急捲段每幀位移與幀數。
 traces=
 if [[ $# == 1 && $1 == visual ]]; then
   set -- quality-light quality-dark
@@ -19,8 +21,8 @@ if (( $# == 0 )); then set -- all; fi
 if [[ "$1" == all && $# == 1 ]]; then set -- "${all[@]}"; fi
 for group in "$@"; do
   case "$group" in
-    fixed|close|ctrl|edge|light|dark|soak|gc|continuous|return|quality-light|quality-dark) ;;
-    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge light dark soak gc continuous return | visual | quality <追蹤目錄>]" >&2; exit 2 ;;
+    fixed|close|ctrl|edge|light|dark|soak|gc|continuous|return|quality-light|quality-dark|ideal-light|ideal-dark) ;;
+    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge light dark soak gc continuous return | visual | ideal-light ideal-dark | quality <追蹤目錄>]" >&2; exit 2 ;;
   esac
 done
 
@@ -41,9 +43,13 @@ for group in "$@"; do
     gc|continuous) target=latency; frame_gc=1; flags+=(--enable-vmservice) ;;
     light) mode=pixels ;;
     dark) mode=pixels; flags+=(--dart-define=DARK=true) ;;
-    quality-light|quality-dark)
+    quality-light|quality-dark|ideal-light|ideal-dark)
       target=quality
-      if [[ "$group" == quality-dark ]]; then flags+=(--dart-define=DARK=true); fi
+      # 排版時間用固定成本，同一版本每次重播相同；每字 2 微秒同排版成本估算的初值。
+      flags+=(--dart-define=READER_FIXED_LAYOUT_COST=2)
+      if [[ $group == *-dark ]]; then flags+=(--dart-define=DARK=true); fi
+      if [[ -n ${QUALITY_STEP:-} ]]; then flags+=("--dart-define=QUALITY_STEP=$QUALITY_STEP"); fi
+      if [[ -n ${QUALITY_FAST:-} ]]; then flags+=("--dart-define=QUALITY_FAST=$QUALITY_FAST"); fi
       ;;
   esac
   echo "執行 $group"
@@ -54,10 +60,21 @@ for group in "$@"; do
   FRAME_GC=$frame_gc bash tool/flutter_test.sh --no-pub "tool/reader_stress/$target.dart" \
     "--dart-define=READER_STRESS=$mode" "--dart-define=STRESS_OUTPUT=$dest" \
     "${flags[@]}" > "$out/$group.log" 2>&1 || status=$?
+  if [[ $group == ideal-* ]] && (( ! status )); then
+    FRAME_GC=0 bash tool/flutter_test.sh --no-pub tool/reader_stress/quality.dart \
+      "--dart-define=STRESS_OUTPUT=$dest-ideal" --dart-define=IDEAL=true \
+      "${flags[@]}" > "$out/$group-ideal.log" 2>&1 || status=$?
+  fi
   if [[ $target == quality ]]; then
     if (( status )); then
-      cat "$out/$group.log"
+      cat "$out/$group.log" "$out/$group-ideal.log" 2>/dev/null || true
       status=2
+    elif [[ $group == ideal-* ]]; then
+      before=()
+      if [[ -n ${BEFORE:-} ]]; then before=(--before "$BEFORE/$group.json"); fi
+      python3 tool/reader_stress/quality.py "$dest" --ideal "$dest-ideal" "${before[@]}" \
+        > "$dest.json" || status=$?
+      echo "對照理想畫面 $dest.json"
     else
       python3 tool/reader_stress/quality.py "$dest" > "$dest.json" || status=$?
       echo "逐幀結果 $dest.json"

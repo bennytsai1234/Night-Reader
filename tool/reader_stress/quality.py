@@ -1,7 +1,9 @@
 """用固定拖曳的原始畫面核對正文品質。需要 Pillow，搭配 quality.dart 使用。
 
-python3 tool/reader_stress/quality.py <擷取目錄> [--reference <改前目錄>]
+python3 tool/reader_stress/quality.py <擷取目錄> [--reference <另一次擷取>]
+python3 tool/reader_stress/quality.py <擷取目錄> --ideal <理想畫面目錄> [--before <改前結果>]
 回傳 0 表示這條重播沒有異常，1 表示發現異常，2 表示證據不足。
+--ideal 逐步對照同一捲動位置停穩、排好的畫面；--before 再套「不可比改前差」的過關規則。
 """
 import argparse
 from collections import Counter
@@ -172,8 +174,10 @@ def inspect(folder):
         y = snap(painted)
         if 'painted' in record and y != snap(target):
             issues.append(dict(kind='繪製偏離手勢', expected=snap(target), observed=y))
-        if previous is not None:
-            defect = movement(previous, frame, snap(target)-snap(targets[-2]))
+        step = snap(target) - snap(targets[-2]) if previous is not None else 0
+        # 超出一個畫面的急捲沒有重疊可比，改由 --ideal 對照理想畫面。
+        if previous is not None and abs(step) < height:
+            defect = movement(previous, frame, step)
             if defect:
                 issues.append(defect)
             elif y != last_y and target == targets[-2]:
@@ -218,12 +222,105 @@ def inspect(folder):
                 counts=dict(Counter(e['kind'] for e in errors)))
 
 
+def visible_keys(blocks, height):
+    return {(c, b) for c, b, top, bottom in blocks if bottom > 0 and top < height}
+
+
+def against_ideal(folder, ideal):
+    """每一步和同一捲動位置停穩、排好的理想畫面比。
+
+    畫面位移不符：整頁和理想畫面差一段位移（停住或跳一段）。
+    缺段：理想畫面看得到的段落這一步沒畫出或是空白。
+    像素不同：扣掉整體位移後仍有像素不同。
+    """
+    checked(folder.resolve() != ideal.resolve(), '請使用兩次獨立擷取的畫面')
+    meta, records = replay(folder)
+    expected, perfect = replay(ideal)
+    checked(expected.get('ideal') is True and not meta.get('ideal'), '理想畫面目錄放反了')
+    for key in ('frames', 'width', 'height', 'scale', 'dark'):
+        checked(meta[key] == expected[key], f'兩次重播條件不同：{key}')
+    width, height = meta['width'], meta['height']
+    background = Image.new('RGB', (width, height), 'black' if meta['dark'] else 'white')
+    by_target = {}
+    steps = []
+    for index, (raw, raw_ideal) in enumerate(zip(records, perfect, strict=True)):
+        record, best = json.loads(raw), json.loads(raw_ideal)
+        target = record['target']
+        checked(record['frame'] == best['frame'] == index and best['target'] == target,
+                f'第 {index} 幀手勢不同')
+        checked(abs(best['position'] - target) <= 0.001, f'第 {index} 幀理想畫面沒有停在手勢位置')
+        want = frame_image(ideal, index, background)
+        digest = hashlib.sha256(want.tobytes()).digest()
+        first = by_target.setdefault(target, (index, digest))
+        checked(first[1] == digest, f'第 {index} 幀理想畫面和第 {first[0]} 幀同位置卻不同')
+        got = frame_image(folder, index, background)
+        issues = []
+        if abs(record['position'] - target) > 0.001:
+            issues.append(dict(kind='畫面位移不符', requested=target, position=record['position']))
+        defect = movement(want, got, 0)
+        if defect and defect['observed'] not in (None, 0):
+            if not issues:
+                issues.append(dict(kind='畫面位移不符', observed=defect['observed']))
+        ink = ImageChops.difference(got, background)
+        missing = sorted(visible_keys(best['blocks'], height) - visible_keys(record['blocks'], height))
+        blank = [e['block'] for e in inspect_blocks(record['blocks'], ink) if e['kind'] == '整段空白']
+        if missing or blank:
+            issues.append(dict(kind='缺段', missing=[list(k) for k in missing], blank=blank))
+        if defect and not issues:
+            issues.append(dict(kind='像素不同', rect=defect['rect']))
+        if issues:
+            steps.append(dict(frame=index, target=target, issues=issues))
+    # 全新開書停不到同一個像素位置，只核對排版：共同段落的高度相同、上緣差同一段位移。
+    fresh = []
+    for path in sorted(ideal.glob('fresh-*.json')):
+        index = int(path.stem.split('-')[1])
+        want = {(c, b): (top, bottom) for c, b, top, bottom in json.loads(perfect[index])['blocks']}
+        got = {(c, b): (top, bottom) for c, b, top, bottom in json.loads(path.read_text(encoding='utf-8'))}
+        common = sorted(want.keys() & got.keys())
+        checked(len(common) >= 3, f'第 {index} 幀全新開書和理想畫面沒有共同段落')
+        shift = got[common[0]][0] - want[common[0]][0]
+        checked(all(abs(got[k][0] - want[k][0] - shift) <= 0.01 and
+                    abs(got[k][1] - want[k][1] - shift) <= 0.01 for k in common),
+                f'第 {index} 幀理想畫面和全新開書的排版不同')
+        fresh.append(dict(frame=index, blocks=len(common), shift=round(shift, 3)))
+    return dict(frames=len(records), failed=[s['frame'] for s in steps], steps=steps,
+                counts=dict(Counter(i['kind'] for s in steps for i in s['issues'])),
+                fresh=fresh)
+
+
+def judge(before, after):
+    """改後每步都要對上理想畫面；做不到時，不合格的步要比改前少且都是改前就不合格的。"""
+    checked(before['frames'] == after['frames'], '改前改後的重播步數不同')
+    old, new = set(before['failed']), set(after['failed'])
+    regressed = sorted(new - old)
+    passed = not new or (not regressed and len(new) < len(old))
+    return dict(passed=passed, before=len(old), after=len(new), regressed=regressed)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('folder', type=Path)
     parser.add_argument('--reference', type=Path, help='只核對同條件兩次重播的原始畫面')
+    parser.add_argument('--ideal', type=Path, help='同一路徑每步停穩後拍的理想畫面')
+    parser.add_argument('--before', type=Path, help='改前對照理想畫面的結果 JSON')
     args = parser.parse_args(argv)
     try:
+        if args.ideal:
+            result = against_ideal(args.folder, args.ideal)
+            if args.before:
+                before = json.loads(args.before.read_text(encoding='utf-8'))
+                result['verdict'] = judge(before, result)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            counts = '、'.join(f'{k} {n} 步' for k, n in result['counts'].items())
+            print(f"{result['frames']} 步，{len(result['failed'])} 步不合格"
+                  f"{'：' + counts if counts else ''}", file=sys.stderr)
+            if 'verdict' in result:
+                v = result['verdict']
+                print(f"改前 {v['before']} 步、改後 {v['after']} 步不合格，"
+                      f"改前合格改後不合格 {v['regressed'] or '無'}，"
+                      f"{'過關' if v['passed'] else '未過關'}", file=sys.stderr)
+                return int(not result['verdict']['passed'])
+            return int(bool(result['failed']))
         if args.reference:
             result = compare(args.folder, args.reference)
             print(json.dumps(result, ensure_ascii=False, indent=2))
