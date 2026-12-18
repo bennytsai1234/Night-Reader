@@ -15,6 +15,7 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
@@ -162,14 +163,16 @@ Map<String, num?> _menuProbe(WidgetTester tester) {
   for (final (i, e) in slides.indexed) {
     final w = e.widget as GlassSlide;
     final box = e.findRenderObject()! as RenderBox;
-    // GlassSlide 自己的盒子不動；畫面上的位置是它的孩子（平移之後）。
+    // GlassSlide 自己的盒子不動；畫面上的位置是平移之後的孩子
+    // （FractionalTranslation 底下那一層）。
     RenderBox? child;
     void visit(RenderObject o) {
       if (child != null) return;
-      if (o is RenderBox && o != box && o.hasSize && o.size == box.size) {
-        child = o;
+      if (o is RenderFractionalTranslation) {
+        child = o.child;
+        return;
       }
-      if (child == null) o.visitChildren(visit);
+      o.visitChildren(visit);
     }
 
     box.visitChildren(visit);
