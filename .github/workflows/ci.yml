@@ -129,25 +129,8 @@ jobs:
             echo "::error::Workflows pin different Flutter versions; update ci.yml and android-release.yml together."
             exit 1
           fi
-      - name: Check ADR numbers are unique
-        # 平行的分支各自新增 ADR 時可能取到同一個編號；檔名不同，Git 合併不會報衝突。
-        # 檔名不是「四位數-標題.md」的先擋下，編號才比得準（五位數、少補零、備份檔）；
-        # README.md 是索引，不是 ADR。
-        run: |
-          adrs=$(ls docs/adr | grep -v '^README\.md$' || true)
-          misnamed=$(printf '%s\n' "$adrs" | grep -v '^[0-9]\{4\}-[^/]*\.md$' || true)
-          if [ -n "$misnamed" ]; then
-            echo "::error::ADR file names must be NNNN-title.md: $misnamed"
-            exit 1
-          fi
-          duplicates=$(printf '%s\n' "$adrs" | cut -c1-4 | sort | uniq -d)
-          if [ -n "$duplicates" ]; then
-            echo "::error::Duplicate ADR numbers: $duplicates. Renumber the newer ADR and the links to it."
-            exit 1
-          fi
-      - name: Check ADR index lists every ADR
-        # 推送前的 hook 也跑（只改文件的推送這裡不跑）。
-        run: sh tool/adr_index.sh
+      - name: Check ADR files and index
+        run: sh tool/adr_index.sh HEAD
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           flutter-version: '3.47.2'
