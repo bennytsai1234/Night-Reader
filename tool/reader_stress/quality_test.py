@@ -87,12 +87,15 @@ class QualityTest(unittest.TestCase):
         ref = copytree(self.folder, self.folder / 'reference')
         meta = json.loads((self.folder / 'complete.json').read_text())
         del meta['environment']
-        for value in [None, '', '   ', False]:
+        for fields in [{}, *({'environment': v} for v in [None, '', '   ', False])]:
+            meta.update(fields)
             for folder in (self.folder, ref):
                 (folder / 'complete.json').write_text(json.dumps(meta))
             with self.assertRaisesRegex(ValueError, '環境'):
                 compare(self.folder, ref)
-            meta['environment'] = value
+            report = dict(frames=24, failed=[], conditions=meta)
+            with self.assertRaisesRegex(ValueError, '環境'):
+                judge(report, report)
 
     def test_single_frame_movement_errors(self):
         for y, kind in [(12, '畫面停住'), (10, '違反手勢方向'), (39, '位移突跳')]:
@@ -341,14 +344,17 @@ class QualityTest(unittest.TestCase):
             judge(before, against_ideal(self.folder, ideal))
 
     def test_judge_never_accepts_new_failures(self):
-        before = dict(frames=24, failed=[3, 4])
-        self.assertTrue(judge(before, dict(frames=24, failed=[]))['passed'])
-        self.assertTrue(judge(before, dict(frames=24, failed=[4]))['passed'])
-        self.assertFalse(judge(before, dict(frames=24, failed=[3, 4]))['passed'])
-        self.assertEqual(judge(before, dict(frames=24, failed=[5]))['regressed'], [5])
-        self.assertFalse(judge(before, dict(frames=24, failed=[5]))['passed'])
+        def report(frames, failed):
+            return dict(frames=frames, failed=failed, conditions=dict(environment='fixture'))
+
+        before = report(24, [3, 4])
+        self.assertTrue(judge(before, report(frames=24, failed=[]))['passed'])
+        self.assertTrue(judge(before, report(frames=24, failed=[4]))['passed'])
+        self.assertFalse(judge(before, report(frames=24, failed=[3, 4]))['passed'])
+        self.assertEqual(judge(before, report(frames=24, failed=[5]))['regressed'], [5])
+        self.assertFalse(judge(before, report(frames=24, failed=[5]))['passed'])
         with self.assertRaises(ValueError):
-            judge(before, dict(frames=23, failed=[]))
+            judge(before, report(frames=23, failed=[]))
 
 
     def test_ideal_requires_settling_and_all_requested_fresh_samples(self):

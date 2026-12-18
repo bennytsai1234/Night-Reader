@@ -362,6 +362,7 @@ def judge(before, after):
     """改後每步都要對上理想畫面；做不到時，不合格的步要比改前少且都是改前就不合格的。"""
     checked(before['frames'] == after['frames'], '改前改後的重播步數不同')
     checked(before.get('conditions') == after.get('conditions'), '改前改後的手勢路徑或重播條件不同')
+    check_environment(before.get('conditions') or {}, after.get('conditions') or {})
     old, new = set(before['failed']), set(after['failed'])
     regressed = sorted(new - old)
     passed = not new or (not regressed and len(new) < len(old))
