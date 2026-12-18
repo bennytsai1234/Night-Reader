@@ -6,7 +6,7 @@
 - Archive: `https://pub.dev/api/archives/flutter_tts-4.2.5.tar.gz`
 - Archive SHA-256: `ce5eb209b40e95f2f4a1397116c87ab2fcdff32257d04ed7a764e75894c03775`
 - Upstream repository: <https://github.com/dlutton/flutter_tts>
-- Vendored version: `4.2.5+nightreader.8`
+- Vendored version: `4.2.5+nightreader.9`
 - License: MIT; the upstream [`LICENSE`](LICENSE) is retained unchanged.
 
 ## Local patch
@@ -139,3 +139,13 @@ Night Reader maintains this package in-tree and no longer tracks upstream.
   only the active position and reports the pause once.
 - Run `./gradlew :flutter_tts:testDebugUnitTest` from `android/` after Flutter
   dependency resolution to check replacement, cancellation and queue handling.
+
+## Patch `nightreader.9` — iOS speech and file callbacks
+
+- Match playback events by utterance identity. Stop, cancellation and replacement
+  settle outstanding replies once. Resuming the same utterance keeps its waiters.
+- Serialize file writes and ignore late buffers before opening the output file.
+  A file succeeds only after audio was written and the final buffer closed it.
+  Playback completion cannot finish a pending file request.
+- The iOS speech workflow replays callback sequences from `tool/ios_speech/`
+  and type-checks the plugin with the iOS simulator SDK.

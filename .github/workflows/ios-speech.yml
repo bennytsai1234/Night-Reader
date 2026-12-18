@@ -1,0 +1,41 @@
+name: iOS speech
+on:
+  pull_request:
+    paths:
+      - third_party/flutter_tts/ios/**
+      - tool/ios_speech/**
+      - .github/workflows/ios-speech.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-speech-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  speech:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Replay speech callbacks
+        run: |
+          swiftc -swift-version 4.2 third_party/flutter_tts/ios/Classes/SpeechSession.swift \
+            tool/ios_speech/main.swift -o "$RUNNER_TEMP/speech"
+          "$RUNNER_TEMP/speech"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          flutter-version: '3.47.2'
+          channel: stable
+          cache: true
+      - name: Check the plugin against the iOS simulator SDK
+        run: |
+          flutter precache --ios
+          framework=("$FLUTTER_ROOT"/bin/cache/artifacts/engine/ios/Flutter.xcframework/*-simulator)
+          xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 4.2 \
+            -target "$(uname -m)-apple-ios15.0-simulator" \
+            -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+            -F "${framework[0]}" third_party/flutter_tts/ios/Classes/*.swift

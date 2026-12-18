@@ -15,12 +15,8 @@ public class SwiftFlutterTtsPlugin: NSObject, FlutterPlugin, AVSpeechSynthesizer
   var awaitSpeakCompletion: Bool = false
   var awaitSynthCompletion: Bool = false
   var autoStopSharedSession: Bool = true
-  var speakResult: FlutterResult? = nil
-  var synthResult: FlutterResult? = nil
-  // nightreader.7：現在念的那一句。停止或換句之後，上一句晚到的完成與取消
-  // 不算，也不收掉新句還在用的音訊工作階段。
-  var currentUtterance: AVSpeechUtterance? = nil
-  
+  private let session = SpeechSession()
+
   lazy var audioSession = AVAudioSession.sharedInstance()
   lazy var language: String = {
     AVSpeechSynthesisVoice.currentLanguageCode()
@@ -141,14 +137,10 @@ public class SwiftFlutterTtsPlugin: NSObject, FlutterPlugin, AVSpeechSynthesizer
 
   private func speak(text: String, result: @escaping FlutterResult) {
     if (self.synthesizer.isPaused) {
-      if (self.synthesizer.continueSpeaking()) {
-        if self.awaitSpeakCompletion {
-          self.speakResult = result
-        } else {
-          result(1)
-        }
+      if self.awaitSpeakCompletion {
+        session.resume(result) { self.synthesizer.continueSpeaking() }
       } else {
-        result(0)
+        result(self.synthesizer.continueSpeaking() ? 1 : 0)
       }
     } else {
       let utterance = AVSpeechUtterance(string: text)
@@ -162,19 +154,15 @@ public class SwiftFlutterTtsPlugin: NSObject, FlutterPlugin, AVSpeechSynthesizer
       utterance.pitchMultiplier = self.pitch
 
       // 送出之前就記下：很短的一句可能在 speak 回來之前就念完。
-      self.currentUtterance = utterance
+      let wait = self.awaitSpeakCompletion
+      session.begin(utterance, waiting: wait ? result : nil)
       self.synthesizer.speak(utterance)
-      if self.awaitSpeakCompletion {
-        self.speakResult = result
-      } else {
-        result(1)
-      }
+      if !wait { result(1) }
     }
   }
 
   private func synthesizeToFile(text: String, fileName: String, isFullPath: Bool, result: @escaping FlutterResult) {
     var output: AVAudioFile?
-    var failed = false
     let utterance = AVSpeechUtterance(string: text)
 
     if self.voice != nil {
@@ -186,62 +174,41 @@ public class SwiftFlutterTtsPlugin: NSObject, FlutterPlugin, AVSpeechSynthesizer
     utterance.volume = self.volume
     utterance.pitchMultiplier = self.pitch
 
-    // 存檔的這句也算現在這一句：delegate 回呼對得上，也不會收掉別句的工作階段。
-    self.currentUtterance = utterance
-    if #available(iOS 13.0, *) {
-      self.synthesizer.write(utterance) { (buffer: AVAudioBuffer) in
-        guard let pcmBuffer = buffer as? AVAudioPCMBuffer else {
-            NSLog("unknow buffer type: \(buffer)")
-            failed = true
-            return
-        }
-        print(pcmBuffer.format)
-        if pcmBuffer.frameLength == 0 {
-            // finished
-        } else {
-          // append buffer to file
-          let fileURL: URL
-          if isFullPath {
-              fileURL = URL(fileURLWithPath: fileName)
-          } else {
-              fileURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!.appendingPathComponent(fileName)
-          }
-          NSLog("Saving utterance to file: \(fileURL.absoluteString)")
-
+    let wait = self.awaitSynthCompletion
+    session.begin(utterance, waiting: wait ? result : nil, closeFile: { output = nil })
+    let fileURL = isFullPath
+      ? URL(fileURLWithPath: fileName)
+      : FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+          .appendingPathComponent(fileName)
+    self.synthesizer.write(utterance) { [weak self] buffer in
+      let completed = self?.session.write(utterance) {
+        guard let pcm = buffer as? AVAudioPCMBuffer else { throw CocoaError(.fileWriteUnknown) }
+        if pcm.frameLength == 0 { return true }
         if output == nil {
-          do {
-            if #available(iOS 17.0, *) {
-                guard let audioFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: pcmBuffer.format.sampleRate, channels: 1, interleaved: false) else {
-                NSLog("Error creating audio format for iOS 17+")
-                failed = true
-                return
-              }
-              output = try AVAudioFile(forWriting: fileURL, settings: audioFormat.settings)
-            } else {
-              output = try AVAudioFile(forWriting: fileURL, settings: pcmBuffer.format.settings, commonFormat: .pcmFormatFloat32, interleaved: false)
-            }
-          } catch {
-              NSLog("Error creating AVAudioFile: \(error.localizedDescription)")
-              failed = true
-              return
+          if #available(iOS 17.0, *) {
+            guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32,
+              sampleRate: pcm.format.sampleRate, channels: 1, interleaved: false)
+              else { throw CocoaError(.fileWriteUnknown) }
+            output = try AVAudioFile(forWriting: fileURL, settings: format.settings)
+          } else {
+            output = try AVAudioFile(forWriting: fileURL, settings: pcm.format.settings,
+              commonFormat: .pcmFormatFloat32, interleaved: false)
           }
         }
-
-
-          try! output!.write(from: pcmBuffer)
+        try output?.write(from: pcm)
+        return false
+      }
+      guard let success = completed else { return }
+      DispatchQueue.main.async {
+        guard let plugin = self, plugin.session.finish(utterance, success: success, file: true) else { return }
+        if success {
+          plugin.channel.invokeMethod("synth.onComplete", arguments: nil)
+        } else {
+          plugin.channel.invokeMethod("synth.onError", arguments: "Audio file write failed")
         }
       }
-    } else {
-        result("Unsupported iOS version")
     }
-    if failed {
-        result(0)
-    }
-    if self.awaitSynthCompletion {
-      self.synthResult = result
-    } else {
-      result(1)
-    }
+    if !wait { result(1) }
   }
 
   private func pause(result: FlutterResult) {
@@ -317,7 +284,7 @@ public class SwiftFlutterTtsPlugin: NSObject, FlutterPlugin, AVSpeechSynthesizer
 
   private func stop() {
     // 停止之後才到的完成與取消都是舊句的，丟掉。
-    self.currentUtterance = nil
+    session.stop()
     self.synthesizer.stopSpeaking(at: AVSpeechBoundary.immediate)
   }
 
@@ -442,8 +409,7 @@ public class SwiftFlutterTtsPlugin: NSObject, FlutterPlugin, AVSpeechSynthesizer
   public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
     // nightreader.7：只認現在念的那一句。停止或換句後上一句晚到的完成不當成
     // 這一句念完，也不收掉新句還在用的音訊工作階段。
-    if utterance === self.currentUtterance {
-      self.currentUtterance = nil
+    if session.finish(utterance, success: true) {
       if shouldDeactivateAndNotifyOthers(audioSession) && self.autoStopSharedSession {
         do {
           try audioSession.setActive(false, options: .notifyOthersOnDeactivation)
@@ -451,40 +417,38 @@ public class SwiftFlutterTtsPlugin: NSObject, FlutterPlugin, AVSpeechSynthesizer
           print(error)
         }
       }
-      if self.awaitSpeakCompletion && self.speakResult != nil {
-        self.speakResult!(1)
-        self.speakResult = nil
-      }
       self.channel.invokeMethod("speak.onComplete", arguments: nil)
-    }
-    if self.awaitSynthCompletion && self.synthResult != nil {
-      self.synthResult!(1)
-      self.synthResult = nil
     }
   }
 
   public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didStart utterance: AVSpeechUtterance) {
+    guard session.accepts(utterance) else { return }
     self.channel.invokeMethod("speak.onStart", arguments: nil)
   }
 
   public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didPause utterance: AVSpeechUtterance) {
+    guard session.accepts(utterance) else { return }
     self.channel.invokeMethod("speak.onPause", arguments: nil)
   }
 
   public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didContinue utterance: AVSpeechUtterance) {
+    guard session.accepts(utterance) else { return }
     self.channel.invokeMethod("speak.onContinue", arguments: nil)
   }
 
   public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
     // nightreader.7：停止之後才到的取消是舊句的，丟掉。
-    if utterance === self.currentUtterance {
-      self.currentUtterance = nil
+    if session.finish(utterance, success: false) {
       self.channel.invokeMethod("speak.onCancel", arguments: nil)
     }
   }
 
   public func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, willSpeakRangeOfSpeechString characterRange: NSRange, utterance: AVSpeechUtterance) {
+    guard session.accepts(utterance) else { return }
     let nsWord = utterance.speechString as NSString
+    guard characterRange.location >= 0, characterRange.length >= 0,
+          characterRange.location <= nsWord.length,
+          characterRange.length <= nsWord.length - characterRange.location else { return }
     let data: [String:String] = [
       "text": utterance.speechString,
       "start": String(characterRange.location),
