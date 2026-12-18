@@ -43,6 +43,25 @@ void main() {
     );
   }
 
+  testWidgets('拖曳膠囊時沿用搜尋鈕與未經過的分頁圖示', (tester) async {
+    await pumpBar(tester, width: 393);
+    await tester.pumpAndSettle();
+    Icon icon(IconData data) => tester.widget<Icon>(find.byIcon(data));
+    final search = icon(Icons.search_rounded);
+    final last = icon(Icons.person_outline);
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.text('書架')),
+    );
+    await gesture.moveBy(const Offset(24, 0));
+    await tester.pump();
+    await gesture.moveBy(const Offset(8, 0));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(icon(Icons.search_rounded), same(search));
+    expect(icon(Icons.person_outline), same(last));
+  });
+
   /// 搜尋鈕：搜尋圖示外面那個玻璃圓（和圖示同中心、直徑是鈕的大小）。
   Rect searchRect(WidgetTester tester) {
     final icon = tester.getRect(find.byIcon(Icons.search_rounded).first);
