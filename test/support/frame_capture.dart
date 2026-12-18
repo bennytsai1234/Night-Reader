@@ -27,6 +27,7 @@ class FrameCapture {
     this.around,
     this.direct = false,
     this.pixels,
+    this.batchBytes = 64 * 1024 * 1024,
   }) : _raw = pixels != null
            ? null
            : File(
@@ -52,69 +53,84 @@ class FrameCapture {
   Uint8List? _last;
 
   /// 依畫面大小分批寫入，2 倍手機畫面一批約 12 幀。
-  static const int _batchBytes = 64 * 1024 * 1024;
+  final int batchBytes;
 
   /// 拍下目前畫面上的這一幀。拍與讀像素都要花真實時間，這段時間裡資料庫
   /// 這類另一個 isolate 的工作照跑，錄到的就和沒錄影時不同（批次作業的
   /// 結果提早一幀回來，動畫整段不見）。量測情境用 [around] 在拍與讀像素時
-  /// 暫停其他 isolate；拍用同步的 toImageSync，像素累積到 [_batchBytes]
+  /// 暫停其他 isolate；拍用同步的 toImageSync，像素累積到 [batchBytes]
   /// 或錄完（[flush]）才一次讀出，少暫停幾次。
   ///
   /// [unchanged] 是這一格畫面和前一格一樣（量測照圖層判斷的，只會把沒變
   /// 多算成有變，不會反過來）：照抄前一格，不重拍。
   Future<void> capture(WidgetTester tester, {bool unchanged = false}) async {
-    if (unchanged && (_pending.isNotEmpty || _last != null)) {
-      _pending.add(null);
-      frames++;
-    } else {
-      final around = this.around;
-      if (around == null) {
-        _shoot(tester);
-      } else {
-        await tester.runAsync(() => around(() async => _shoot(tester)));
-      }
-    }
-    if ((_pending.length + 1) * width * height * 4 > _batchBytes) {
-      await flush(tester);
-    }
-  }
-
-  void _shoot(WidgetTester tester) {
     var box = tester.renderObject(find.byType(View).first);
     while (!box.isRepaintBoundary) {
       box = box.parent!;
     }
+    final ratio = scale / tester.view.devicePixelRatio;
+    int dimension(double length) =>
+        direct ? (length * ratio).ceil() : (length.ceil() * ratio).round();
+    final bounds = box.paintBounds;
+    final w = dimension(bounds.width);
+    final h = dimension(bounds.height);
+    if (frames > 0 && (width != w || height != h)) {
+      throw StateError('錄影尺寸改變 ${width}x$height → ${w}x$h');
+    }
+    width = w;
+    height = h;
+    if (unchanged && frames > 0) {
+      _pending.add(null);
+    } else {
+      void shoot() {
+        final image = _shoot(box, ratio);
+        if (image.width != w || image.height != h) {
+          image.dispose();
+          throw StateError('像素尺寸與錄影不符');
+        }
+        _pending.add(image);
+      }
+
+      final around = this.around;
+      if (around == null) {
+        shoot();
+      } else {
+        final before = _pending.length;
+        await tester.runAsync(() => around(() async => shoot()));
+        if (_pending.length != before + 1) throw StateError('未完成拍攝');
+      }
+    }
+    frames++;
+    if ((_pending.length + 1) * width * height * 4 > batchBytes) {
+      await flush(tester);
+    }
+  }
+
+  ui.Image _shoot(RenderObject box, double ratio) {
     final layer = box.debugLayer! as OffsetLayer;
     // 根節點的範圍是實體像素：先照實體像素畫，再縮成要存的尺寸。直接用縮小
     // 的比例畫，定格換場那種貼上去的圖（照裝置像素比拍的）會被縮小，直接畫
     // 的文字與形狀卻是照小尺寸重畫，兩者邊緣不一樣：換上圖、換回真畫面的那
     // 一格整片都在變，畫面其實沒動。
-    final ratio = scale / tester.view.devicePixelRatio;
-    if (direct) {
-      final image = layer.toImageSync(box.paintBounds, pixelRatio: ratio);
-      _pending.add(image);
-      width = image.width;
-      height = image.height;
-      frames++;
-      return;
-    }
+    if (direct) return layer.toImageSync(box.paintBounds, pixelRatio: ratio);
     final full = layer.toImageSync(box.paintBounds);
-    final w = (full.width * ratio).round();
-    final h = (full.height * ratio).round();
-    final recorder = ui.PictureRecorder();
-    Canvas(recorder).drawImageRect(
-      full,
-      Offset.zero & Size(full.width.toDouble(), full.height.toDouble()),
-      Offset.zero & Size(w.toDouble(), h.toDouble()),
-      Paint()..filterQuality = FilterQuality.medium,
-    );
-    final picture = recorder.endRecording();
-    _pending.add(picture.toImageSync(w, h));
-    picture.dispose();
-    full.dispose();
-    width = w;
-    height = h;
-    frames++;
+    try {
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder).drawImageRect(
+        full,
+        Offset.zero & Size(full.width.toDouble(), full.height.toDouble()),
+        Offset.zero & Size(width.toDouble(), height.toDouble()),
+        Paint()..filterQuality = FilterQuality.medium,
+      );
+      final picture = recorder.endRecording();
+      try {
+        return picture.toImageSync(width, height);
+      } finally {
+        picture.dispose();
+      }
+    } finally {
+      full.dispose();
+    }
   }
 
   /// 讀出拍好的幀寫進檔案；錄完一段一定要呼叫。
@@ -122,6 +138,7 @@ class FrameCapture {
     if (_pending.isEmpty) return;
     final images = [..._pending];
     _pending.clear();
+    var written = 0;
     Future<void> readback() async {
       for (final (index, image) in images.indexed) {
         if (image != null) {
@@ -130,7 +147,7 @@ class FrameCapture {
           );
           image.dispose();
           images[index] = null;
-          _last = bytes!.buffer.asUint8List();
+          _last = Uint8List.sublistView(bytes!);
         }
         if (pixels case final sink?) {
           if (!_sentSize) {
@@ -142,11 +159,13 @@ class FrameCapture {
         } else {
           _raw!.writeFromSync(_last!);
         }
+        written++;
       }
     }
 
     try {
       await tester.runAsync(() => around?.call(readback) ?? readback());
+      if (written != images.length) throw StateError('錄影未寫完');
     } finally {
       // 讀取或寫入中斷時，釋放這批還沒處理的影像。
       for (final image in images) {
