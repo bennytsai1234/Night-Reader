@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'animation_io_guard.dart';
 import 'frame_budget.dart';
 import 'navigation_budget.dart';
+import 'progress_writes.dart';
 
 void main() {
   testWidgets('換頁每幀只判斷一次，連續三幀後再觀察兩幀', (tester) async {
@@ -126,25 +127,46 @@ void main() {
     });
   });
 
+  FrameCost frame(
+    int index, {
+    bool moving = true,
+    String? note,
+    int rebuilt = 0,
+    int oldCollections = 0,
+  }) => FrameCost(
+    index: index,
+    note: note,
+    beforeFrame: 100,
+    frame: 3000,
+    afterFrame: 0,
+    async: 0,
+    top: const [],
+    dirty: const {},
+    moving: moving,
+    rebuilt: rebuilt,
+    oldCollections: oldCollections,
+    oldGcMicros: oldCollections * 1000,
+  );
+
+  test('書籍表更新沿用幀號，點擊不偏移，重疊的後兩幀只算一次', () {
+    final frames = [
+      frame(0, note: kProgressWriteNote),
+      frame(1, note: '甩動、$kProgressWriteNote'),
+      frame(2),
+      frame(3),
+      frame(4),
+    ];
+    for (final costs in [
+      frames,
+      [frame(-1, moving: false), ...frames],
+    ]) {
+      final summary = describeWriteFrames('測試', costs);
+      expect(summary, contains('第 0、1 幀'));
+      expect(summary, contains('畫面在動的 4 幀'));
+    }
+  });
+
   test('摘要列出動畫中的重建元件數與最忙一幀', () {
-    FrameCost frame(
-      int index, {
-      bool moving = true,
-      int rebuilt = 0,
-      int oldCollections = 0,
-    }) => FrameCost(
-      index: index,
-      beforeFrame: 100,
-      frame: 3000,
-      afterFrame: 0,
-      async: 0,
-      top: const [],
-      dirty: const {},
-      moving: moving,
-      rebuilt: rebuilt,
-      oldCollections: oldCollections,
-      oldGcMicros: oldCollections * 1000,
-    );
     final text = describeFrames('測試', [
       frame(-1, moving: false),
       frame(0),
