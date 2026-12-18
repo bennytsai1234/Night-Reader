@@ -1,7 +1,6 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
@@ -16,6 +15,10 @@ import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../../support/rgba_pixels.dart';
+
+const _size = Size(400, 800);
 
 /// 彈出層開著時系統切換深淺：切換後的畫面要和一開始就在那個深淺打開的
 /// 一模一樣（面板底色、把手、遮罩、裡面的字與卡片都跟著換）。
@@ -36,18 +39,6 @@ void main() {
     return GetIt.instance.reset();
   });
 
-  Future<Uint8List> pixels(WidgetTester tester) async {
-    final boundary =
-        shot.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-    final bytes = await tester.runAsync(() async {
-      final image = await boundary.toImage();
-      final data = await image.toByteData();
-      image.dispose();
-      return data!.buffer.asUint8List();
-    });
-    return bytes!;
-  }
-
   /// 在 [start] 的深淺從 [host] 打開 [open]，切到 [end]，回傳切換後的畫面。
   Future<Uint8List> render(
     WidgetTester tester, {
@@ -56,7 +47,7 @@ void main() {
     required Brightness start,
     required Brightness end,
   }) async {
-    tester.view.physicalSize = const Size(400, 800);
+    tester.view.physicalSize = _size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final dispatcher = tester.platformDispatcher;
@@ -127,7 +118,10 @@ void main() {
     }
     dispatcher.platformBrightnessTestValue = end;
     await tester.pumpAndSettle();
-    return pixels(tester);
+    expect(shot.currentContext!.size, _size);
+    final bytes = await readPixels(tester, shot);
+    expect(bytes.length, _size.width * _size.height * 4);
+    return bytes;
   }
 
   final popups = <String, void Function(BuildContext)>{
@@ -236,17 +230,16 @@ void main() {
   }
 }
 
-/// 第一個不同的像素（400 寬），一樣時回傳 null。
 String? _firstDifference(Uint8List actual, Uint8List expected) {
-  for (var i = 0; i < expected.length; i += 4) {
-    for (var c = 0; c < 4; c++) {
-      if (actual[i + c] != expected[i + c]) {
-        final p = i ~/ 4;
-        String rgba(Uint8List b) => b.sublist(i, i + 4).join(',');
-        return '(${p % 400}, ${p ~/ 400}) 是 ${rgba(actual)}，'
-            '應為 ${rgba(expected)}';
-      }
-    }
+  final width = _size.width.toInt();
+  final a = Uint32List.sublistView(actual);
+  final b = Uint32List.sublistView(expected);
+  if (a.length != b.length) return '像素數量不同，實際 ${a.length}，預期 ${b.length}';
+  for (var p = 0; p < a.length; p++) {
+    if (a[p] == b[p]) continue;
+    String rgba(Uint8List bytes) => bytes.sublist(p * 4, p * 4 + 4).join(',');
+    return '(${p % width}, ${p ~/ width}) 是 ${rgba(actual)}，'
+        '應為 ${rgba(expected)}';
   }
   return null;
 }

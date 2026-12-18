@@ -1,5 +1,4 @@
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -7,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
+
+import '../../support/rgba_pixels.dart';
 
 Widget _app(Widget child, {bool disableAnimations = false}) => MaterialApp(
   home: MediaQuery(
@@ -363,12 +364,7 @@ Future<Rect> _inkBounds(
       disableAnimations: disableAnimations,
     ),
   );
-  final boundary =
-      key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-  final pixels = (await tester.runAsync(() async {
-    final image = await boundary.toImage(pixelRatio: _pixelRatio);
-    return image.toByteData(format: ui.ImageByteFormat.rawRgba);
-  }))!;
+  final pixels = await readPixels(tester, key, pixelRatio: _pixelRatio);
   final width = (_canvas * _pixelRatio).round();
   var left = width;
   var top = width;
@@ -376,7 +372,7 @@ Future<Rect> _inkBounds(
   var bottom = 0;
   for (var y = 0; y < width; y++) {
     for (var x = 0; x < width; x++) {
-      if (pixels.getUint8((y * width + x) * 4) < 128) {
+      if (pixels[(y * width + x) * 4] < 128) {
         if (x < left) left = x;
         if (x + 1 > right) right = x + 1;
         if (y < top) top = y;

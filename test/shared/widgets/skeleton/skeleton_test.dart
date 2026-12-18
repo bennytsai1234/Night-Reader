@@ -11,7 +11,7 @@ import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 
-import '../../../support/skeleton_pixels.dart';
+import '../../../support/rgba_pixels.dart';
 
 void main() {
   testWidgets(
@@ -258,7 +258,7 @@ void main() {
     );
     await tester.pump(const Duration(milliseconds: 16));
     expect(tester.hasRunningAnimations, isTrue);
-    final bytes = await skeletonRow(tester, boundary, 10);
+    final bytes = await readPixelRows(tester, boundary, 10);
     int red(int x) => bytes[x * 4];
     expect(red(5), lessThan(10), reason: '左邊在最深附近');
     expect(red(395), greaterThan(80), reason: '右邊已經在淺處');
@@ -322,7 +322,7 @@ void main() {
       ),
     );
     await tester.pump(const Duration(milliseconds: 200));
-    final bytes = await skeletonPixels(tester, boundary);
+    final bytes = await readPixels(tester, boundary);
     int red(int x, int y) => bytes[(y * 400 + x) * 4];
     for (final x in [10, 60, 120, 180]) {
       expect(red(x, 10), closeTo(red(x, 40), 2), reason: 'x=$x');
@@ -428,7 +428,7 @@ void main() {
     /// 第 [row] 條骨架在 [xs] 的紅色：黑色骨架疊在白底上，越小越深，
     /// 最深是 0。
     Future<List<int>> sample(WidgetTester tester, {int row = 0}) async {
-      final bytes = await skeletonRow(tester, boundary, 10 + row * 20);
+      final bytes = await readPixelRows(tester, boundary, 10 + row * 20);
       return [for (final x in xs) bytes[x * 4]];
     }
 
@@ -994,7 +994,7 @@ void main() {
         GlobalKey boundary,
         List<Offset> points,
       ) async {
-        final bytes = await skeletonPixels(tester, boundary);
+        final bytes = await readPixels(tester, boundary);
         return [
           for (final p in points)
             bytes[(p.dy.toInt() * 200 + p.dx.toInt()) * 4],
