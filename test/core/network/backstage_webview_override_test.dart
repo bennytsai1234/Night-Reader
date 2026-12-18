@@ -133,13 +133,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 1100));
     expect(result, isNull, reason: '還沒載入就不交回網頁內容');
 
+    await tester.pump(const Duration(seconds: 2));
     webView.resources = [
       'https://cdn.test/app.js',
       'https://api.test/chapter?id=1',
     ];
     await tester.pump(const Duration(seconds: 2));
     expect(result?['body'], 'https://api.test/chapter?id=1');
-    expect(webView.evaluated, ['load()']);
+    expect(webView.evaluated.where((js) => js == 'load()'), hasLength(1));
 
     await tester.pump(const Duration(seconds: 61));
   });
@@ -400,6 +401,7 @@ class _Controller extends PlatformWebViewController {
       return jsonEncode(jsonEncode(_web.resources));
     }
     _web.evaluated.add(javaScript);
+    if (javaScript == 'load()') return 'null';
     return jsonEncode(_web.page);
   }
 }

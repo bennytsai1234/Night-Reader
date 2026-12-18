@@ -284,6 +284,7 @@ class BackstageWebView {
           // 資源清單與網頁內容；這是書源 JS 跑出來的內容，等到最後都沒等到
           // 時交回。
           String? pageContent;
+          var scriptAttempted = false;
 
           void evaluateAndCheck() async {
             if (isCompleted) return;
@@ -297,7 +298,10 @@ class BackstageWebView {
                   return;
                 }
               }
-              final firstRun = !waitsForResource || pageContent == null;
+              if (isCompleted) return;
+              // 點擊、捲動可能沒有回傳值，不能用結果判斷是否已經執行。
+              final firstRun = !waitsForResource || !scriptAttempted;
+              scriptAttempted = true;
               final result = await controller.runJavaScriptReturningResult(
                 firstRun ? jsToRun : 'document.documentElement.outerHTML',
               );
@@ -307,7 +311,7 @@ class BackstageWebView {
                   finish({'body': content, 'url': currentUrl, 'code': 200});
                   return;
                 }
-                if (firstRun) pageContent = content;
+                pageContent ??= content;
                 // 網址寫在網頁內容裡的（夜讀另外的一條路），找到就交回。
                 if (sourceIn(content, regex) case final source?) {
                   finish({'body': source, 'url': currentUrl, 'code': 200});
