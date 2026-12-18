@@ -57,6 +57,19 @@ void main() {
     });
   });
 
+  testWidgets('播放資訊不沿用可能少畫星星的舊版封面', (tester) async {
+    await tester.runAsync(() async {
+      const name = '夜讀第97287卷';
+      // v4 以書名雜湊命名，這本書在 360×504 只畫出四顆星。
+      final old = File('${dir.path}/night_sky_v4_novel_626ac48239ace01a.png')
+        ..writeAsBytesSync(image);
+      final current = await fileOf(artwork().resolve(null, name));
+      expect(current.path, isNot(old.path));
+      expect(current.readAsBytesSync().take(8), _pngSignature);
+      expect((await fileOf(artwork().resolve(null, name))).path, current.path);
+    });
+  });
+
   testWidgets('an audiobook without a cover gets the audiobook night sky', (
     tester,
   ) async {
