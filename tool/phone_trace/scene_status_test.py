@@ -23,8 +23,10 @@ def test_scene_status(tmp_path, batch, status):
         script.write_text('#!/usr/bin/env bash\n' + body + '\n')
         script.chmod(0o755)
     (tmp_path / 'r-menu.txt').touch()
-    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}", PY='analyze',
+    env = dict(PATH=f"{tmp_path}:{os.environ['PATH']}", PY='analyze',
                NR_CPU='', OUT=str(tmp_path), NR_STEPS=str(tmp_path), RESULT=str(status))
+    resolved = subprocess.check_output(['bash', '-c', 'command -v adb'], env=env, text=True)
+    assert Path(resolved.strip()) == tmp_path / 'adb'
     args = ['emulator_round.sh', '1', 'r-menu'] if batch else ['scene.sh', 'r-menu', 'r-menu.txt']
     result = subprocess.run(['bash', *args], cwd=tmp_path, env=env,
                             text=True, capture_output=True, timeout=10)
