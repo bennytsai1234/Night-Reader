@@ -67,6 +67,7 @@ import 'package:pool/pool.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../test_helper.dart';
+import 'live_input.dart';
 
 class _MinimalServicesBinding extends BindingBase
     with SchedulerBinding, ServicesBinding {
@@ -167,13 +168,22 @@ List<AiFindShelfEntry> _shelfOf(Object? json) => [
 ];
 
 void main() {
+  final env = Platform.environment;
+  if (!hasLiveInputs(env, ['NR_SOURCES'])) return;
+  if (env['NR_CASES'] != null &&
+      !hasLiveInputs(env, ['NR_AI_KEY_FILE', 'NR_OUT'])) {
+    return;
+  }
+  final path = env['NR_SOURCES']!;
   _MinimalServicesBinding.ensureInitialized();
   final root = Directory.systemTemp.createTempSync('night_reader_ai_find_');
   setUpAll(() async {
     quickJsUnavailableReason();
     PathProviderPlatform.instance = _TempPaths(root.path);
     // NR_THREADS 改一次搜尋同時送幾個書源（SearchModel.threadCount，預設 16）。
-    final threads = int.tryParse(Platform.environment['NR_THREADS'] ?? '');
+    final threads = env.containsKey('NR_THREADS')
+        ? positiveSetting(env, 'NR_THREADS', 16)
+        : null;
     SharedPreferences.setMockInitialValues({PreferKey.threadCount: ?threads});
     await GetIt.instance.reset();
     registerDatabase(AppDatabase());
@@ -192,18 +202,19 @@ void main() {
     await AppDatabase().close();
   });
 
-  final env = Platform.environment;
-  final path = env['NR_SOURCES'];
-  if (path == null) return;
   final sources = [
     for (final json in (jsonDecode(File(path).readAsStringSync()) as List))
       BookSource.fromJson(json as Map<String, dynamic>),
   ];
+  if (sources.isEmpty) throw StateError('NR_SOURCES 沒有書源');
   final casesPath = env['NR_CASES'];
   final searchOnly = env['NR_SEARCH'];
 
   if (casesPath == null) {
-    if (searchOnly == null) throw StateError('要給 NR_CASES 或 NR_SEARCH');
+    if (searchOnly == null ||
+        searchOnly.split(',').any((s) => s.trim().isEmpty)) {
+      throw StateError('要給 NR_CASES 或非空的 NR_SEARCH 關鍵字');
+    }
     test('只搜「$searchOnly」', () async {
       await getIt<BookSourceDao>().upsertAll(sources);
       final kind = _kinds[env['NR_SEARCH_KIND'] ?? 'novel']!;
@@ -276,7 +287,9 @@ void main() {
   }
   if (cases.isEmpty) throw StateError('案件集裡沒有案件');
 
-  final firstRounds = int.tryParse(env['NR_FIRST_ROUND'] ?? '');
+  final firstRounds = env.containsKey('NR_FIRST_ROUND')
+      ? positiveSetting(env, 'NR_FIRST_ROUND', 1)
+      : null;
   if (firstRounds != null) {
     test('只問第一輪 ${cases.length} 件 × $firstRounds 次', () async {
       final ask = AiFindSession.askService((
@@ -319,7 +332,7 @@ void main() {
     debugPrint('##### 完整找書紀錄：$logs');
     final rows = <Map<String, Object?>>[];
     final watch = Stopwatch()..start();
-    final concurrency = int.tryParse(env['NR_CONCURRENCY'] ?? '') ?? 1;
+    final concurrency = positiveSetting(env, 'NR_CONCURRENCY', 1);
     final slots = Pool(concurrency);
     debugPrint('##### 同時跑 $concurrency 件');
     Future<void> runCase(Map<String, dynamic> item) async {

@@ -19,6 +19,6 @@ tags:
   polish:
     skip: "要中文字型，手動跑"
   # 用真的網站校驗書源（test/live/），用法寫在檔頭：
-  # NR_SOURCES=<書源 JSON> tool/flutter_test.sh --run-skipped -t live test/live
+  # NR_SOURCES=<書源 JSON> tool/flutter_test.sh --run-skipped -t live test/live/source_check_live_test.dart
   live:
     skip: "連真的網站，要查書源時才跑"

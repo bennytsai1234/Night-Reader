@@ -37,6 +37,7 @@ import 'package:path_provider_platform_interface/path_provider_platform_interfac
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../test_helper.dart';
+import 'live_input.dart';
 
 /// 不用 TestWidgetsFlutterBinding：它會把網路請求都擋成 400。
 class _MinimalServicesBinding extends BindingBase
@@ -66,6 +67,24 @@ class _TempPaths extends PathProviderPlatform {
 }
 
 void main() {
+  final env = Platform.environment;
+  if (!hasLiveInputs(env, ['NR_SOURCES', 'NR_OUT_DIR'])) return;
+  final path = env['NR_SOURCES']!;
+  final outDir = env['NR_OUT_DIR']!;
+  final only = env['NR_ONLY'];
+  final limit = positiveSetting(env, 'NR_LIMIT', 30);
+  final keyword = env['NR_KEYWORD'] ?? '我的';
+  final chapterIndexes = chapterSelection(env['NR_CHAPTERS']);
+  final parallel = positiveSetting(env, 'NR_PARALLEL', 4);
+  final decoded = jsonDecode(File(path).readAsStringSync());
+  final sources = [
+    for (final json
+        in (decoded is List ? decoded : [decoded]).cast<Map<String, dynamic>>())
+      if ((json['bookSourceType'] as int? ?? 0) == 0 &&
+          (only == null || (json['bookSourceName'] as String).contains(only)))
+        json,
+  ].take(limit).toList();
+  if (sources.isEmpty) throw StateError('沒有符合條件的書源，請核對 NR_SOURCES 與 NR_ONLY');
   _MinimalServicesBinding.ensureInitialized();
 
   final root = Directory.systemTemp.createTempSync('night_reader_live_');
@@ -92,33 +111,10 @@ void main() {
     }
   });
 
-  final env = Platform.environment;
-  final path = env['NR_SOURCES'];
-  final outDir = env['NR_OUT_DIR'];
-  if (path == null || outDir == null) {
-    test('NR_SOURCES', () => fail('用 NR_SOURCES 指定書源 JSON、NR_OUT_DIR 指定輸出'));
-    return;
-  }
-  final only = env['NR_ONLY'];
-  final limit = int.tryParse(env['NR_LIMIT'] ?? '') ?? 30;
-  final keyword = env['NR_KEYWORD'] ?? '我的';
-  final chapterIndexes = (env['NR_CHAPTERS'] ?? '0,5,20')
-      .split(',')
-      .map((part) => int.tryParse(part.trim()))
-      .whereType<int>()
-      .toList();
-  final parallel = int.tryParse(env['NR_PARALLEL'] ?? '') ?? 4;
-  final decoded = jsonDecode(File(path).readAsStringSync());
-  final sources = [
-    for (final json
-        in (decoded is List ? decoded : [decoded]).cast<Map<String, dynamic>>())
-      if ((json['bookSourceType'] as int? ?? 0) == 0 &&
-          (only == null || (json['bookSourceName'] as String).contains(only)))
-        json,
-  ].take(limit).toList();
-  final dir = Directory(outDir)..createSync(recursive: true);
-  // 每次重抓都從新的索引開始：同一個資料夾重跑時，檔名會覆蓋舊的那份。
-  final index = File('${dir.path}/index.jsonl')..writeAsStringSync('');
+  final dir = Directory(outDir);
+  // 第一次成功取得正文時才替換上次的索引。
+  final index = File('${dir.path}/index.jsonl');
+  var wroteIndex = false;
   final service = BookSourceService();
 
   Future<void> fetch(int sourceIndex, Map<String, dynamic> json) async {
@@ -165,15 +161,19 @@ void main() {
         }
         if (content.trim().length < 200) continue;
         final file = '$sourceIndex-$chapterIndex.txt';
+        dir.createSync(recursive: true);
         File('${dir.path}/$file').writeAsStringSync(content, flush: true);
         index.writeAsStringSync(
           '${jsonEncode({'source': name, 'url': source.bookSourceUrl, 'book': book.name, 'chapter': chapter.title, 'file': file})}\n',
-          mode: FileMode.append,
+          mode: wroteIndex ? FileMode.append : FileMode.write,
           flush: true,
         );
+        wroteIndex = true;
         saved++;
       }
       debugPrint('##### $name => 存了 $saved 章（${book.name}）');
+    } on FileSystemException {
+      rethrow;
     } catch (e) {
       debugPrint('##### $name => $e');
     }
@@ -189,5 +189,6 @@ void main() {
     }
 
     await Future.wait([for (var i = 0; i < parallel; i++) worker()]);
+    expect(wroteIndex, isTrue, reason: '沒有取得可用正文，未更新索引');
   }, timeout: Timeout(Duration(minutes: 3 * sources.length ~/ parallel + 4)));
 }
