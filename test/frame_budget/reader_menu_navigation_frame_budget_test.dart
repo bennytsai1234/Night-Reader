@@ -13,11 +13,11 @@ import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart'
 import 'package:night_reader/features/settings/settings_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
-import 'package:night_reader/shared/widgets/glass/glass.dart';
 
 import '../features/comic_reader/comic_test_pages.dart';
 import '../support/app_harness.dart';
 import '../support/navigation_budget.dart';
+import '../support/reader_menu.dart';
 import '../support/screenshot.dart';
 
 void main() {
@@ -97,9 +97,7 @@ void main() {
             .widget<ReaderTopMenu>(find.byType(ReaderTopMenu))
             .controlsVisible
             .value;
-        return tester
-            .widgetList<GlassSlide>(find.byType(GlassSlide))
-            .every((slide) => slide.shown == (visible ? 1 : 0));
+        return readerMenuAt(visible ? 1 : 0);
       },
       note: () => '返回閱讀器',
     );

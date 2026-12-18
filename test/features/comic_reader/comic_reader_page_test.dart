@@ -32,9 +32,10 @@ import 'package:night_reader/features/reader/features/settings/comic_paper_tint.
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
-import 'package:night_reader/shared/widgets/glass/glass.dart';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/reader_menu.dart';
 import 'comic_test_pages.dart';
 
 /// 開著的書抓到另一台的進度：照 [pulled] 給。
@@ -465,12 +466,6 @@ void main() {
 
   // ─── 點擊區域、音量鍵、亮度條 ──────────────────────────────────────
 
-  /// 上下選單與亮度條（每一塊滑進滑出的玻璃）都停在 [shown]。
-  bool menuAt(WidgetTester tester, double shown) {
-    final slides = tester.widgetList<GlassSlide>(find.byType(GlassSlide));
-    return slides.isNotEmpty && slides.every((slide) => slide.shown == shown);
-  }
-
   Future<void> setClickActions(Map<int, ReaderTapAction> zones) =>
       getIt<SharedPreferences>().setString(
         PreferKey.readerClickActions,
@@ -482,12 +477,12 @@ void main() {
     await open(tester);
     await tester.tapAt(const Offset(200, 400));
     await settle(tester);
-    expect(menuAt(tester, 1), isTrue);
+    expect(readerMenuAt(1), isTrue);
     final before = scrollPixels(tester);
     await tester.dragFrom(const Offset(200, 415), const Offset(0, -175));
     await settle(tester);
     expect(scrollPixels(tester), greaterThan(before));
-    expect(menuAt(tester, 0), isTrue);
+    expect(readerMenuAt(0), isTrue);
   });
 
   for (final target in ['全域系統設定', '書籍詳情']) {
@@ -509,7 +504,7 @@ void main() {
       expect(visible.value, isFalse);
       await settle(tester);
       expect(find.byType(ComicStripView), findsOneWidget);
-      expect(menuAt(tester, 1), isTrue);
+      expect(readerMenuAt(1), isTrue);
     });
   }
 
@@ -527,7 +522,7 @@ void main() {
     await settle(tester);
     final top = tester.widget<ReaderTopMenu>(find.byType(ReaderTopMenu));
     expect(top.navigation.current.value, 2);
-    expect(menuAt(tester, 0), isTrue);
+    expect(readerMenuAt(0), isTrue);
   });
 
   testWidgets('點擊區域照閱讀偏好的九格：預設點邊角也叫出選單', (tester) async {
@@ -535,7 +530,7 @@ void main() {
     await tester.tapAt(const Offset(40, 760));
     await settle(tester);
     expect(find.text('漫畫偏好').hitTestable(), findsOneWidget);
-    expect(menuAt(tester, 1), isTrue);
+    expect(readerMenuAt(1), isTrue);
   });
 
   group('另一台讀到較新的地方', () {
@@ -621,7 +616,7 @@ void main() {
     await tester.tapAt(const Offset(200, 400));
     await settle(tester);
     expect(scrollPixels(tester), closeTo(before + 600, 1));
-    expect(menuAt(tester, 0), isTrue, reason: '正中間改成下一頁，不叫出選單');
+    expect(readerMenuAt(0), isTrue, reason: '正中間改成下一頁，不叫出選單');
 
     // 開在第 2 話：上一章到第 1 話，再按就提示已經是第一話。
     await tester.tapAt(const Offset(40, 40));
@@ -783,15 +778,15 @@ void main() {
     await open(tester);
     await tester.tapAt(const Offset(200, 400));
     await settle(tester);
-    expect(menuAt(tester, 1), isTrue);
+    expect(readerMenuAt(1), isTrue);
 
     await tester.tap(find.text('漫畫偏好').hitTestable());
     await settle(tester);
-    expect(menuAt(tester, 0), isTrue, reason: '面板開著時選單收起');
+    expect(readerMenuAt(0), isTrue, reason: '面板開著時選單收起');
 
     await tester.tapAt(const Offset(200, 20));
     await settle(tester);
-    expect(menuAt(tester, 1), isTrue, reason: '面板關掉後選單回來');
+    expect(readerMenuAt(1), isTrue, reason: '面板關掉後選單回來');
   });
 
   testWidgets('漫畫偏好的九格和閱讀偏好是同一個值', (tester) async {

@@ -17,10 +17,10 @@ import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart'
 import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/features/settings/reading_settings_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
-import 'package:night_reader/shared/widgets/glass/glass.dart';
 
 import '../support/app_harness.dart';
 import '../support/navigation_budget.dart';
+import '../support/reader_menu.dart';
 import '../support/screenshot.dart';
 import 'survey_support.dart';
 
@@ -40,14 +40,8 @@ final String _tapGrid = [
   ],
 ].join(',');
 
-bool _glassAt(double shown) {
-  final slides = find.byType(GlassSlide).evaluate();
-  return slides.isNotEmpty &&
-      slides.every((e) => (e.widget as GlassSlide).shown == shown);
-}
-
-bool _menuShown() => _glassAt(1);
-bool _menuHidden() => _glassAt(0);
+bool _menuShown() => readerMenuAt(1);
+bool _menuHidden() => readerMenuAt(0);
 
 bool _sheetOpen() => find.byType(BottomSheet).evaluate().isNotEmpty;
 
@@ -85,7 +79,7 @@ bool Function() _opDone(WidgetTester tester) {
 Future<void> _menu(WidgetTester tester, {required bool shown}) async {
   if (shown ? _menuShown() : _menuHidden()) return;
   await tester.tapAt(_centre);
-  await settle(tester, const Duration(milliseconds: 800));
+  await waitForReaderMenu(tester, shown: shown);
 }
 
 void main() {

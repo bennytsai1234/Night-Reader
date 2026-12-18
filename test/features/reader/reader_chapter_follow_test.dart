@@ -6,10 +6,10 @@ import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
-import 'package:night_reader/shared/widgets/glass/glass.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
+import '../../support/reader_menu.dart';
 
 // 整個 App 一個檔案只開一次（setUpApp）。
 void main() {
@@ -29,10 +29,6 @@ void main() {
     int chapter() => runtime.state.visibleLocation.chapterIndex;
     double chapterPercent() =>
         screen.progressListenable?.value?.chapterPercent ?? 0;
-    bool menuShown() => find
-        .byType(GlassSlide)
-        .evaluate()
-        .every((e) => (e.widget as GlassSlide).shown == 1);
 
     /// 頁尾（不在選單裡）的這段字。
     Finder footerText(String text) => find.byElementPredicate(
@@ -81,7 +77,7 @@ void main() {
       expect(footerText(previous), findsNothing, reason: '$reason：頁尾章名');
       await tester.tapAt(centre);
       await rest(tester);
-      expect(menuShown(), isTrue);
+      expect(readerMenuAt(1), isTrue);
       expect(menuTitle(title), findsOneWidget, reason: '$reason：選單章名');
       expect(menuTitle(previous), findsNothing, reason: '$reason：選單章名');
       expect(jumpButton('上一章').onPressed, isNotNull);
@@ -118,7 +114,7 @@ void main() {
     );
     await goBack(tester);
     await rest(tester);
-    if (menuShown()) {
+    if (readerMenuAt(1)) {
       await tester.tapAt(centre);
       await rest(tester);
     }
