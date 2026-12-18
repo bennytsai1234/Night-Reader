@@ -79,6 +79,8 @@ jobs:
           cache: true
       - run: flutter pub get
       - name: Run tests (shard ${{ matrix.shard }} of 4)
+        env:
+          SHARD: ${{ matrix.shard }}
         # 照測試檔分：每台只編譯、載入自己那幾個檔。flutter test 內建的
         # --total-shards 是把每個檔裡的測試案例分給各台，每台仍要編譯全部的
         # 檔（一份 2 分 20 秒，四份加起來比不分還多），同一個檔的測試也會被
@@ -92,7 +94,7 @@ jobs:
           fi
           shard=()
           for i in "${!files[@]}"; do
-            if [ $(( i % 4 + 1 )) -eq ${{ matrix.shard }} ]; then
+            if [ $(( i % 4 + 1 )) -eq "$SHARD" ]; then
               shard+=("${files[$i]}")
             fi
           done
