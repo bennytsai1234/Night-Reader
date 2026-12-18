@@ -3,11 +3,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # quality 另跑淺深色逐幀重播和同一版本錄好的 Android 快滑追蹤。
-# ideal-light、ideal-dark（ideal-long-* 換成每段約 400 字的書）先跑一輪，再照它每步停到的位置停穩重拍成理想畫面逐步對照；BEFORE=<改前輸出目錄>
-# 時再套「不可比改前差」的規則。QUALITY_STEP、QUALITY_FAST 調急捲段每幀位移與幀數。
+# ideal 驗收快滑：長段落淺色一組（ideal-long-light，每段約 400 字）先跑一輪，再照它每步
+# 停到的位置停穩重拍成理想畫面逐步對照。另可指定 ideal-light、ideal-dark、ideal-long-dark。
+# BEFORE=<改前輸出目錄> 時再套「不可比改前差」的規則。QUALITY_STEP、QUALITY_FAST 調急捲段
+# 每幀位移與幀數，READER_FIXED_LAYOUT_COST 調每字的固定排版成本（微秒）。
 traces=
 if [[ $# == 1 && $1 == visual ]]; then
   set -- quality-light quality-dark
+elif [[ $# == 1 && $1 == ideal ]]; then
+  set -- ideal-long-light
 elif [[ ${1:-} == quality ]]; then
   if [[ $# != 2 || ! -d "$2" ]]; then
     echo '用法：tool/reader_stress/run.sh quality <包含向前及往返各三輪的追蹤目錄>' >&2
@@ -22,7 +26,7 @@ if [[ "$1" == all && $# == 1 ]]; then set -- "${all[@]}"; fi
 for group in "$@"; do
   case "$group" in
     fixed|close|ctrl|edge|light|dark|soak|gc|continuous|return|quality-light|quality-dark|ideal-light|ideal-dark|ideal-long-light|ideal-long-dark) ;;
-    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge light dark soak gc continuous return | visual | ideal-light ideal-dark ideal-long-light ideal-long-dark | quality <追蹤目錄>]" >&2; exit 2 ;;
+    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge light dark soak gc continuous return | visual | ideal | ideal-light ideal-dark ideal-long-light ideal-long-dark | quality <追蹤目錄>]" >&2; exit 2 ;;
   esac
 done
 

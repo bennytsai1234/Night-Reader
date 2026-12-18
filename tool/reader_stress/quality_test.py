@@ -256,6 +256,8 @@ class QualityTest(unittest.TestCase):
         (ideal / 'fresh-9.json').write_text(json.dumps(fresh))
         self.assertEqual(against_ideal(self.folder, ideal)['fresh'],
                          [dict(frame=9, blocks=3, shift=4.5)])
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            self.assertEqual(main([str(self.folder), '--ideal', str(ideal)]), 0)
         fresh[2][3] += 1
         (ideal / 'fresh-9.json').write_text(json.dumps(fresh))
         with self.assertRaisesRegex(ValueError, '排版不同'):

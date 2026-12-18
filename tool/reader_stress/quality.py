@@ -243,7 +243,7 @@ def against_ideal(folder, ideal):
         checked(meta.get(key) == expected.get(key), f'兩次重播條件不同：{key}')
     width, height = meta['width'], meta['height']
     background = Image.new('RGB', (width, height), 'black' if meta['dark'] else 'white')
-    path = hashlib.sha256(json.dumps([json.loads(r)['target'] for r in records]).encode()).hexdigest()
+    route = hashlib.sha256(json.dumps([json.loads(r)['target'] for r in records]).encode()).hexdigest()
     by_position = {}
     steps = []
     edge = []
@@ -298,7 +298,7 @@ def against_ideal(folder, ideal):
                 f'第 {index} 幀理想畫面和全新開書的排版不同')
         fresh.append(dict(frame=index, blocks=len(common), shift=round(shift, 3)))
     conditions = dict(meta.get('conditions') or {}, width=width, height=height,
-                      scale=meta['scale'], dark=meta['dark'], path=path)
+                      scale=meta['scale'], dark=meta['dark'], path=route)
     return dict(frames=len(records), conditions=conditions,
                 failed=[s['frame'] for s in steps], steps=steps,
                 counts=dict(Counter(i['kind'] for s in steps for i in s['issues'])),
