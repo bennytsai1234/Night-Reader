@@ -121,40 +121,47 @@ void main() {
     );
   });
 
-  testWidgets('leaving while the file is being written does not share it', (
-    tester,
-  ) async {
-    final written = Completer<String>();
-    String? writing;
-    var shared = 0;
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: LogPage(
-          title: '崩潰日誌',
-          emptyTitle: '目前沒有崩潰日誌',
-          fileName: 'crash',
-          readLogs: () async => ['錯誤'],
-          clearLogs: () async {},
-          writeExport: (name, text) {
-            writing = text;
-            return written.future;
-          },
-          shareFile: (_) async => shared++,
+  for (final fails in [false, true]) {
+    testWidgets('leaving during export suppresses sharing (failure=$fails)', (
+      tester,
+    ) async {
+      final written = Completer<String>();
+      String? writing;
+      var shared = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: LogPage(
+            title: '崩潰日誌',
+            emptyTitle: '目前沒有崩潰日誌',
+            fileName: 'crash',
+            readLogs: () async => ['錯誤'],
+            clearLogs: () async {},
+            writeExport: (name, text) {
+              writing = text;
+              return written.future;
+            },
+            shareFile: (_) async => shared++,
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('更多'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('分享日誌檔'));
-    await tester.pumpAndSettle();
-    expect(writing, '錯誤');
-    await tester.pumpWidget(const SizedBox.shrink());
-    written.complete('crash.txt');
-    await tester.pump();
-    expect(shared, 0);
-  });
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('更多'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('分享日誌檔'));
+      await tester.pumpAndSettle();
+      expect(writing, '錯誤');
+      await tester.pumpWidget(const SizedBox.shrink());
+      if (fails) {
+        written.completeError(const FileSystemException('write failed'));
+      } else {
+        written.complete('crash.txt');
+      }
+      await tester.pump();
+      expect(shared, 0);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('copying a selection across pieces keeps their line breaks', (
     tester,
