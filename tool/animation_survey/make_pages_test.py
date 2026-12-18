@@ -101,3 +101,57 @@ def check_batch(tmp_path):
         outputs.append(Path((tmp_path / '.local/last-survey').read_text().strip()))
     assert outputs[0] != outputs[1]
     assert all((out / 'logs/tabs-light.log').exists() for out in outputs)
+
+
+def stream_metrics(path):
+    from io import BytesIO
+    raw = path / 'frames.rgba'
+    pixels = pages.jumps.read_pixels(BytesIO(b'16 16\n' + raw.read_bytes()))
+    data = pages.jumps.metrics(pixels)
+    raw.unlink()
+    meta = path / 'meta.json'
+    meta.write_text(json.dumps(dict(json.loads(meta.read_text()), pixelMetrics=data)))
+    return data
+
+
+def test_stream_and_recording_agree(tmp_path, monkeypatch):
+    step = capture(tmp_path, monkeypatch)
+    for mode in ('light', 'dark'):
+        path = tmp_path / f'tmp/tabs01-{mode}'
+        expected = pages.jumps.analyze(path)
+        stream_metrics(path)
+        assert expected and pages.jumps.analyze(path) == expected
+    pages.build_area('tabs', [step], viewer=False)
+    pages.overview()
+    rows = json.loads((tmp_path / 'pages/overview.json').read_text())
+    assert rows[0]['light']['jumps'] == rows[0]['dark']['jumps'] != []
+
+
+def test_stream_rejects_missing_pixels_and_metrics(tmp_path, monkeypatch):
+    capture(tmp_path, monkeypatch)
+    path = tmp_path / 'tmp/tabs01-light'
+    raw = path / 'frames.rgba'
+    pixels = raw.read_bytes()
+    raw.write_bytes(pixels[:-1])
+    with pytest.raises(ValueError, match='缺少完整像素'):
+        stream_metrics(path)
+    raw.write_bytes(pixels[:-1024])
+    stream_metrics(path)
+    with pytest.raises(ValueError, match='缺少完整幀資料'):
+        pages.jumps.analyze(path)
+
+
+@pytest.mark.parametrize('key, invalid', [
+    ('nudge', 'false'), ('step', True), ('area', 1.01),
+    ('skip', -1), ('area', float('nan')), ('step', float('inf')),
+])
+def test_bad_metric_cannot_hide_a_flash(tmp_path, monkeypatch, key, invalid):
+    capture(tmp_path, monkeypatch)
+    path = tmp_path / 'tmp/tabs01-light'
+    stream_metrics(path)
+    meta = path / 'meta.json'
+    data = json.loads(meta.read_text())
+    data['pixelMetrics'][key][5] = invalid
+    meta.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match='像素數值錯誤'):
+        pages.jumps.analyze(path)

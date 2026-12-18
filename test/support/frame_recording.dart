@@ -77,11 +77,27 @@ Future<void> recordAnimation(
   Future<void> Function(int frame)? onFrame,
   Duration frameDuration = const Duration(microseconds: 8333),
   double scale = 1,
+  String? pixelAnalyzer,
 }) async {
-  final capture = FrameCapture(
-    Directory('${frameRecordingDir.path}${Platform.pathSeparator}$name'),
-    scale: scale,
+  final dir = Directory(
+    '${frameRecordingDir.path}${Platform.pathSeparator}$name',
   );
+  Process? analyzer;
+  Future<String>? result;
+  if (pixelAnalyzer != null) {
+    dir.createSync(recursive: true);
+    await tester.runAsync(() async {
+      final process = await Process.start(pixelAnalyzer, [
+        'tool/animation_survey/jumps.py',
+        '--stream',
+      ]);
+      analyzer = process;
+      process.stderr.listen(stderr.add);
+      result = process.stdout.transform(utf8.decoder).join();
+    });
+    if (analyzer == null) throw StateError('無法啟動像素判讀');
+  }
+  final capture = FrameCapture(dir, pixels: analyzer?.stdin, scale: scale);
   final phases = <String>[];
   try {
     final costs = await recordFrames(
@@ -97,9 +113,21 @@ Future<void> recordAnimation(
       },
     );
     await capture.flush(tester);
+    Map<String, dynamic>? metrics;
+    if (analyzer case final process?) {
+      metrics = await tester.runAsync(() async {
+        await process.stdin.close();
+        final code = await process.exitCode;
+        if (code != 0) throw StateError('像素判讀失敗 ($code)');
+        return jsonDecode(await result!) as Map<String, dynamic>;
+      });
+      if (metrics == null) throw StateError('缺少像素判讀結果');
+      analyzer = null;
+    }
     File('${capture.dir.path}${Platform.pathSeparator}meta.json')
         .writeAsStringSync(
           jsonEncode({
+            'pixelMetrics': ?metrics,
             'width': capture.width,
             'height': capture.height,
             'frameMs': frameDuration.inMicroseconds / 1000,
@@ -108,6 +136,7 @@ Future<void> recordAnimation(
           }),
         );
   } finally {
+    analyzer?.kill();
     capture.close();
   }
 }
