@@ -7,9 +7,6 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
-import 'package:night_reader/core/di/injection.dart';
-import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:night_reader/features/source_manager/widgets/select_action_bar.dart';
@@ -21,28 +18,7 @@ import 'package:provider/provider.dart';
 import '../support/app_harness.dart';
 import '../support/navigation_budget.dart';
 import '../support/screenshot.dart';
-
-const _sourceCount = 300;
-
-/// 三百個網站各一個書源（同網站同類的會自動合併，ADR 0062）；分組、發現、
-/// 備註與停用的都有一些。
-BookSource _source(int i) => BookSource.fromJson({
-  'bookSourceUrl': 'https://www$i.site${i % 30}.example/path',
-  'bookSourceName': '書源 $i',
-  'bookSourceGroup': i % 4 == 0
-      ? '常用'
-      : i % 7 == 0
-      ? '繁體,精選'
-      : null,
-  'bookSourceComment': i % 11 == 0 ? '備註 $i' : null,
-  'customOrder': i,
-  'enabled': i % 5 != 0,
-  'searchUrl': '/search?q={{key}}',
-  'exploreUrl': i % 3 == 0 ? '最新::/new' : null,
-  'ruleBookInfo': {'name': 'tag.h1@text'},
-  'ruleToc': {'chapterList': 'class.toc@tag.a'},
-  'ruleContent': {'content': 'id.content@html'},
-});
+import '../support/source_manager_fixture.dart';
 
 void main() {
   setUpAll(loadScreenshotFonts);
@@ -52,12 +28,10 @@ void main() {
     await tester.runAsync(() async {
       // 上次讀完有三百個書源：骨架照它畫列。
       await setUpApp(
-        prefs: {'source_manager_last_count': _sourceCount},
+        prefs: {'source_manager_last_count': sampleSourceCount},
         databaseInIsolate: true,
       );
-      await getIt<BookSourceDao>().upsertAll([
-        for (var i = 0; i < _sourceCount; i++) _source(i),
-      ]);
+      await seedManagerSources();
     });
 
     for (final round in ['第一輪', '第二輪']) {
@@ -92,7 +66,7 @@ void main() {
         tester.element(find.byType(SourceItemTile).first),
         listen: false,
       );
-      expect(provider.totalSourceCount, _sourceCount);
+      expect(provider.totalSourceCount, sampleSourceCount);
       final firstUrl = provider.sources.first.bookSourceUrl;
 
       // 每一段都按畫面上的按鈕，跟讀者一樣：點下去那一下算進按鈕本身的處理，
@@ -122,7 +96,7 @@ void main() {
         action: () => tester.tap(find.text('全選').first),
         tailFrames: 20,
       );
-      expect(provider.selectedUrls.length, _sourceCount);
+      expect(provider.selectedUrls.length, sampleSourceCount);
       for (final (label, item, enabled) in [
         ('批次停用', '停用選中', false),
         ('批次啟用', '啟用選中', true),
@@ -189,7 +163,7 @@ void main() {
         action: () => tester.enterText(find.byType(TextField), ''),
         tailFrames: 20,
       );
-      expect(provider.sources.length, _sourceCount);
+      expect(provider.sources.length, sampleSourceCount);
 
       await measureNavigation(
         tester,
