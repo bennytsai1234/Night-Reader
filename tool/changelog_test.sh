@@ -115,6 +115,24 @@ expect_output 'app-files: 只改文件、網站、測試時不印' '' app_files 
 ci=$(commit 'ci: 檢查' ".github/workflows/ci.yml=x" ".github/workflows/pr-title.yml=x" ".github/workflows/beta-state.yml=x" ".github/workflows/website-deploy.yml=x" ".githooks/pre-push=x" "tool/x.sh=x")
 expect_output 'app-files: 只改 CI、hook、工具腳本時不印' '' app_files "$base" "$ci"
 
+g checkout -q -b paths "$ci"
+config=$(commit 'chore: Git 設定' '.gitignore=tmp' '.gitattributes=* text=auto' 'android/.gitignore=local' 'ios/.gitignore=Pods')
+expect_output 'app-files: Git 設定不算 App 內容' '' app_files "$ci" "$config"
+smoke=$(commit 'test: 發版驗收' '.maestro/smoke.yaml=x' 'integration_test/ios_smoke_test.dart=x' '.github/workflows/android-smoke.yml=x')
+expect_output 'app-files: 發版驗收不改安裝檔' '' app_files "$config" "$smoke"
+expect_output 'titles: 不列 Git 設定與發版驗收' '' titles "$ci" "$smoke"
+mixed=$(commit 'build: 套件與授權' 'LICENSE=x' 'third_party/pkg/LICENSE=x' 'pubspec.lock=x' 'build.cfg=x' 'docs/info.md=x')
+expect_output 'app-files: 混合提交保留授權、鎖檔和未知路徑' 'LICENSE
+build.cfg
+pubspec.lock
+third_party/pkg/LICENSE' app_files "$smoke" "$mixed"
+g config diff.renames true
+g mv lib/main.dart docs/sample.dart
+moved=$(commit 'fix: 移除舊入口')
+expect_output 'app-files: 移到文件區仍算刪除 App 檔案' 'lib/main.dart' app_files "$mixed" "$moved"
+expect_output 'titles: 移出 App 的提交仍列入' '- 移除舊入口' titles "$mixed" "$moved"
+g checkout -q -
+
 g checkout -q -b build "$ci"
 build=$(commit build ".github/workflows/android-release.yml=x")
 expect_output 'app-files: 建置 APK 的 workflow 算 App 內容' '.github/workflows/android-release.yml' app_files "$base" "$build"
