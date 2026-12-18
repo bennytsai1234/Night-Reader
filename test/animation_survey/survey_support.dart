@@ -94,6 +94,7 @@ const int _tailFrames = 30;
 
 /// 暖身中：[surveyStep] 照做動作、推到停下，但不錄、不印。
 bool _warming = false;
+final _requestedSteps = <String>[];
 
 /// 跑一區：開整個 App（淺色或深色照 [surveyMode]，書架有書、有一個假書源
 /// 網站），先把 [steps] 整個跑一次暖身（電腦上第一次跑一段程式含編譯時間，
@@ -109,6 +110,7 @@ Future<void> runSurvey(
   Future<void> Function()? seed,
 }) async {
   _checkSurveyGlyph();
+  _requestedSteps.clear();
   final open = launch ?? () => pumpApp(tester);
   setUpPhone(tester);
   await tester.runAsync(() async {
@@ -142,6 +144,11 @@ Future<void> runSurvey(
   await rest(tester);
   await steps();
   await tearDownApp(tester);
+  if (!measureButtons) {
+    // 用開始取樣時的清單核對輸出，兩色同時少印一步也要報錯。
+    // ignore: avoid_print
+    print('SURVEY_DONE ${_requestedSteps.join(' ')}');
+  }
 }
 
 /// 暖身那次開 App 後，書架補下載排的任務會一直跑進正式錄（每秒排程、抓
@@ -274,6 +281,7 @@ Future<void> surveyStep(
   }
 
   final recording = !_warming && (_only?.contains(key) ?? true);
+  if (recording) _requestedSteps.add('$area/$key');
   final measureGlyph = surveyGlyph && recording && !surveyDry;
   GlyphAtlasClock? glyph;
   if (measureGlyph) {
@@ -363,13 +371,18 @@ Future<void> surveyStep(
           (v as num).toDouble(),
       ];
     }
+    if (costs.isEmpty || moving.length != costs.length) {
+      throw StateError(
+        '$area/$key 幀耗時 ${costs.length} 格、動態標記 ${moving.length} 格，取樣不完整',
+      );
+    }
     // 照 ADR 0036、0037：操作和第一格合計另列。
     // 換頁最後一幀段落已經是「靜止」、畫面還在變，
     // 所以照錄影量到的畫面變化判斷，不照段落名稱。
     final limit = frameLimit.inMicroseconds / 1000;
     final animatedIndices = [
       for (final (i, _) in costs.indexed)
-        if (i > 0 && i < moving.length && moving[i]) i,
+        if (i > 0 && moving[i]) i,
     ];
     final animated = [for (final i in animatedIndices) costs[i]];
     final peak = animated.fold<double>(0, (a, b) => a > b ? a : b);
