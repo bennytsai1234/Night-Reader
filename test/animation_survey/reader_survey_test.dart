@@ -9,11 +9,18 @@ library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/chinese/chinese_display.dart';
+import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
+import 'package:night_reader/features/reader/features/settings/reader_prefs_repository.dart';
 import 'package:night_reader/features/settings/reading_settings_page.dart';
+import 'package:night_reader/features/settings/theme_settings_provider.dart';
+import 'package:provider/provider.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 
 import '../support/app_harness.dart';
@@ -103,7 +110,24 @@ void main() {
 
     await runSurvey(
       tester,
-      prefs: {PreferKey.readerClickActions: _tapGrid},
+      prefs: {
+        PreferKey.readerClickActions: _tapGrid,
+        PreferKey.readerJustifyText: false,
+        PreferKey.readerChineseConvert: 0,
+      },
+      seed: ChineseUtils.initialize,
+      // 暖身離開閱讀器會儲存進度。開書架前還原，避免目錄已捲到其他章。
+      launch: () async {
+        await tester.runAsync(
+          () => getIt<BookDao>().updateProgress(
+            kBookUrl,
+            2,
+            kChapterTitles[2],
+            0,
+          ),
+        );
+        await pumpApp(tester);
+      },
       steps: () async {
         await step(
           'reader01',
@@ -111,6 +135,11 @@ void main() {
           () => tester.tap(find.text('夜雨聽書').first),
           until: surveySteady(readerSettled),
         );
+        final runtime = readerRuntimeOf(tester);
+        int chapter() => runtime.state.visibleLocation.chapterIndex;
+        expect(chapter(), 2);
+        expect(ChineseDisplay.convert('书'), '书');
+        const prefs = ReaderPrefsRepository();
         await step(
           'reader02',
           '點正文中央→叫出選單',
@@ -136,28 +165,46 @@ void main() {
           () => tester.tap(find.text('目錄')),
           until: surveySteady(_drawerOpen),
         );
+        double drawerOffset() =>
+            tester.widget<ListView>(_drawerList).controller!.offset;
+        final beforeFling = drawerOffset();
         await step(
           'reader06',
           '目錄內甩動',
           () => tester.fling(_drawerList, const Offset(0, -900), 3000),
         );
+        expect(drawerOffset(), greaterThan(beforeFling));
+        // 先讓捲軸出現並完成命中測試，避免手勢落在下方清單。
+        if (chapterThumb.hitTestable().evaluate().isEmpty) {
+          await tester.drag(_drawerList, const Offset(0, -48));
+          await tester.pump();
+        }
+        expect(chapterThumb.hitTestable(), findsOneWidget);
+        final beforeThumb = drawerOffset();
         await step(
           'reader07',
-          '拖目錄快速捲軸（先輕捲一下讓它出現）',
-          () => tester.fling(_drawerList, const Offset(0, -20), 200),
+          '拖目錄快速捲軸',
+          () async {},
           onFrame: dragOnFrames(
             tester,
-            from: () => tester.getCenter(chapterThumb.first),
+            from: () => tester.getCenter(chapterThumb.hitTestable()),
             delta: const Offset(0, 120),
           ),
           minFrames: 14,
         );
+        expect(drawerOffset(), greaterThan(beforeThumb));
+        final target = find.textContaining('書頁之間').hitTestable().first;
+        final destination = kChapterTitles.indexOf(
+          tester.widget<Text>(target).data!,
+        );
+        expect(destination, greaterThan(chapter()));
         await step(
           'reader08',
           '目錄點一章→紙蓋上、跳到那一章',
-          () => tester.tap(find.textContaining('書頁之間').hitTestable().first),
+          () => tester.tap(target),
           until: _opDone(tester),
         );
+        expect(chapter(), destination);
         await step(
           'reader09',
           '點正文中央→叫出選單',
@@ -171,30 +218,42 @@ void main() {
           () => tester.tap(find.text('排版')),
           until: surveySteady(() => _sheetOpen() && _menuHidden()),
         );
+        final initial = await prefs.load();
         await step(
           'reader11',
           '面板裡字號加大',
           () => tester.tap(find.bySemanticsLabel('增加字號')),
           until: _opDone(tester),
         );
+        expect(runtime.state.layoutSpec.style.fontSize, initial.fontSize + 0.5);
         await step(
           'reader12',
           '面板裡字號縮小',
           () => tester.tap(find.bySemanticsLabel('減少字號')),
           until: _opDone(tester),
         );
+        expect(runtime.state.layoutSpec.style.fontSize, initial.fontSize);
         await step(
           'reader13',
           '面板裡行高加大',
           () => tester.tap(find.bySemanticsLabel('增加行高')),
           until: _opDone(tester),
         );
+        expect(
+          runtime.state.layoutSpec.style.lineHeight,
+          closeTo(initial.lineHeight + 0.1, 0.0001),
+        );
+        final context = tester.element(find.byType(BottomSheet));
+        final theme = context.read<ThemeSettingsProvider>();
+        final brightness = Theme.of(context).brightness;
+        expect(theme.textStyleFor(brightness), isNot(AppStyle.bamboo));
         await step(
           'reader14',
           '面板裡正文風格換成「竹青」',
           () => tester.tap(find.text(AppStyle.bamboo.label)),
           until: surveySteady(() => true, frames: 60),
         );
+        expect(theme.textStyleFor(brightness), AppStyle.bamboo);
         await step(
           'reader15',
           '外觀與排版面板關掉',
@@ -218,12 +277,14 @@ void main() {
           () => tester.tap(find.text('左右對齊')),
           until: surveySteady(() => true),
         );
+        expect((await prefs.load()).justifyText, isTrue);
         await step(
           'reader18',
           '閱讀偏好：左右對齊關',
           () => tester.tap(find.text('左右對齊')),
           until: surveySteady(() => true),
         );
+        expect((await prefs.load()).justifyText, isFalse);
         // 繁簡轉換在清單下面，列表是懶建的，先捲過去（不錄）。
         final list = find.descendant(
           of: find.byType(ReadingSettingsPage),
@@ -241,12 +302,15 @@ void main() {
           () => tester.tap(find.text('簡轉繁')),
           until: surveySteady(() => true),
         );
+        expect((await prefs.load()).chineseConvert, 1);
         await step(
           'reader20',
           '閱讀偏好返回閱讀器',
           () => goBack(tester),
           until: _opDone(tester),
         );
+        expect(readerSettled(), isTrue);
+        expect(ChineseDisplay.convert('书'), '書');
         await _menu(tester, shown: true);
         await step(
           'reader21',
@@ -267,12 +331,14 @@ void main() {
           () => tester.tap(find.byTooltip('替換規則')),
           until: surveySteady(() => true),
         );
+        expect(_sheetOpen(), isTrue);
         await step(
           'reader24',
           '替換規則面板關掉',
           () => goBack(tester),
           until: surveySteady(() => true),
         );
+        expect(_sheetOpen(), isFalse);
         await _menu(tester, shown: true);
         final start = readerTextPosition(tester).pixels;
         await step(
@@ -302,6 +368,7 @@ void main() {
           () => tester.tap(find.byTooltip('結束自動翻頁')),
           until: surveySteady(() => true),
         );
+        final prior = chapter();
         await _menu(tester, shown: true);
         await step(
           'reader28',
@@ -309,6 +376,7 @@ void main() {
           () => tester.tap(find.text('下一章')),
           until: _opDone(tester),
         );
+        expect(chapter(), prior + 1);
         await _menu(tester, shown: true);
         await step(
           'reader29',
@@ -316,6 +384,8 @@ void main() {
           () => tester.tap(find.text('上一章')),
           until: _opDone(tester),
         );
+        expect(chapter(), prior);
+        final beforeScrub = runtime.state.visibleLocation.charOffset;
         await _menu(tester, shown: true);
         await step(
           'reader30',
@@ -331,6 +401,11 @@ void main() {
           ),
           minFrames: 14,
           until: _opDone(tester),
+        );
+        expect(chapter(), prior);
+        expect(
+          runtime.state.visibleLocation.charOffset,
+          greaterThan(beforeScrub),
         );
         final distance = readerPageDistance(tester);
         await _menu(tester, shown: false);
@@ -389,6 +464,7 @@ void main() {
           reason: '慢拖應走完預定距離',
         );
         await _menu(tester, shown: true);
+        final wasLight = find.byTooltip('切換深色模式').evaluate().isNotEmpty;
         await step('reader34', '選單點日夜切換', () async {
           final dark = find.byTooltip('切換深色模式');
           await tester.tap(
@@ -396,6 +472,7 @@ void main() {
           );
         }, until: surveySteady(() => true, frames: 60));
         await _menu(tester, shown: true);
+        expect(find.byTooltip(wasLight ? '切換淺色模式' : '切換深色模式'), findsOneWidget);
         await step(
           'reader35',
           '選單點「返回」→離開閱讀器回書架',
