@@ -5,6 +5,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
+import 'package:night_reader/features/reader/text_view/anchor/anchor_manager.dart';
+import 'package:night_reader/features/reader/text_view/paragraph/paragraph_cache.dart';
 import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 
@@ -46,23 +48,34 @@ void main() {
       await tester.pumpAndSettle(tickTime(1));
     }
 
-    Future<void> snapshot(String name) async {
-      final root = tester.renderObject<RenderReaderPixelAlignment>(
-        find.byType(ReaderPixelAlignment),
-      );
+    RenderReaderPixelAlignment viewport() =>
+        tester.renderObject(find.byType(ReaderPixelAlignment));
+
+    // 和 visibleBlocks 一樣量全域實體像素，讓整頁繪製取整在相減時抵消。
+    double anchorY(RenderReaderPixelAlignment root) {
+      final line = AnchorManager.anchorOffsetInViewport(root.size.height);
+      return root.child!.localToGlobal(Offset(0, line)).dy * _scale;
+    }
+
+    ParagraphEntry firstParagraph() {
       final widget = tester
           .widgetList<CachedBlockWidget>(find.byType(CachedBlockWidget))
           .firstWhere(
             (w) => w.blockKey.chapterIndex == 3 && w.blockKey.blockIndex == 1,
           );
-      final p = widget.paragraphCache
-          .acquireEntry(widget.blockKey, widget.epoch)!
-          .paragraph;
+      return widget.paragraphCache.acquireEntry(widget.blockKey, widget.epoch)!;
+    }
+
+    Future<void> snapshot(String name, {Map<String, Object>? sampling}) async {
+      final root = viewport();
+      final p = firstParagraph().paragraph;
       records[name] = {
         'location': reader.runtime.state.visibleLocation.toJson(),
         'blocks': visibleBlocks(tester, _scale),
         'position': reader.scrollPosition(tester).pixels,
         'alignment': root.child!.localToGlobal(Offset.zero, ancestor: root).dy,
+        'anchorY': anchorY(root),
+        ...?sampling,
         // 本書縮排兩格。直接量縮排框和第一個字的上緣是否同高。
         'tops': [
           for (final offset in [0, 2])
@@ -73,20 +86,46 @@ void main() {
           .writeAsBytesSync(await readerPixels(tester, root, _scale));
     }
 
-    // 理想輪第 1 步，另取同段中間無縮排的一行作對照。
+    // 拖到第一行內四分之一行高，對照組先多捲同段前三行的實際高度。
     for (final steps in ['indent', 'body']) {
       await open();
-      if (steps == 'body') {
+      final block = visibleBlocks(
+        tester,
+        _scale,
+      ).firstWhere((b) => b[0] == 3 && b[1] == 1);
+      final entry = firstParagraph();
+      final lines = entry.paragraph.computeLineMetrics();
+      double lineTop(int i) =>
+          lines[i].baseline - lines[i].ascent - entry.localTop;
+      final top = lineTop(0);
+      final drag =
+          (block[2] - anchorY(viewport())) / _scale +
+          top +
+          lines.first.height / 4;
+      final jump = steps == 'body' ? lineTop(3) - top : 0.0;
+      if (jump != 0) {
         final position = reader.scrollPosition(tester);
-        position.jumpTo(position.pixels + 81);
+        position.jumpTo(position.pixels + jump);
         await tester.pumpAndSettle(tickTime(1));
       }
       final gesture = await tester.startGesture(const Offset(160, 510));
-      await gesture.moveBy(const Offset(0, -32), timeStamp: tickTime(1));
+      await gesture.moveBy(Offset(0, -drag), timeStamp: tickTime(1));
       await tester.pump(tickTime(1));
       await tester.pumpAndSettle(tickTime(1));
       final sampled = reader.runtime.state.visibleLocation;
-      await snapshot('$steps-before');
+      final paragraph = reader.runtime.repository
+          .cachedContent(3)!
+          .paragraphAt(0)!;
+      await snapshot(
+        '$steps-before',
+        sampling: {
+          'drag': drag,
+          'jump': jump,
+          // 相對段落上緣的邏輯像素，另記正文第一段在章內的字號範圍。
+          'firstLine': [top, lineTop(1)],
+          'paragraph': [paragraph.start, paragraph.end],
+        },
+      );
       await gesture.cancel();
       await tester.pumpAndSettle(tickTime(1));
       await reader.viewport.settleScroll!();
