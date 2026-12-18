@@ -105,15 +105,28 @@ def data_entry(meta, rows):
 def scan(config, recordings):
     """設定檔裡每一段有錄影的候選：候選、淺深、資料夾與 meta。"""
     found = []
+    missing_dark = []
+    interval = None
     for base, theme in candidate_names(config):
         src = os.path.join(recordings, f'{base}-{theme}')
         meta_path = os.path.join(src, 'meta.json')
         if not os.path.isfile(meta_path):
             if theme == 'light':
                 sys.exit(f'缺少錄影：{src}')
+            missing_dark.append(src)
             continue
         with open(meta_path, encoding='utf-8') as f:
-            found.append((base, theme, src, json.load(f)))
+            meta = json.load(f)
+        # 所有候選共用一條時間軸，舊錄影每格預設 16 毫秒。
+        step = meta.get('frameMs', 16)
+        if type(step) not in (int, float) or not math.isfinite(step) or step <= 0:
+            sys.exit(f'取樣間隔無效：{src} ({step})')
+        if interval is not None and interval != step:
+            sys.exit(f'取樣間隔不同：{src} ({step} ms，預期 {interval} ms)')
+        interval = step
+        found.append((base, theme, src, meta))
+    if missing_dark and any(theme == 'dark' for _, theme, _, _ in found):
+        sys.exit('缺少深色錄影：' + '、'.join(missing_dark))
     return found
 
 
