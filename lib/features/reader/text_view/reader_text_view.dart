@@ -346,6 +346,34 @@ class _ReaderTextViewState extends State<ReaderTextView>
     super.didChangeDependencies();
     _veil.reduceMotion = MediaQuery.disableAnimationsOf(context);
     _veil.skeletonReveal = SkeletonReveal.of(context);
+    _setPixelRatio(MediaQuery.devicePixelRatioOf(context));
+  }
+
+  /// 和整頁對齊實體像素（ReaderPixelAlignment）用同一個倍率。倍率換了
+  /// （系統顯示大小），各段照新的像素格重算位置；捲動位置跟著錨線上那一段
+  /// 一起移，畫面上的字和之後量到的閱讀位置都不跳。
+  void _setPixelRatio(double ratio) {
+    if (_documentIndex.pixelRatio == ratio) return;
+    final controller = _scrollController;
+    final position = controller != null && controller.hasClients
+        ? controller.position
+        : null;
+    final anchorLine = AnchorManager.anchorOffsetInViewport(
+      _viewportSize.height,
+    );
+    final key = position == null
+        ? null
+        : _documentIndex.blockAtOffset(position.pixels + anchorLine);
+    final before = key == null ? null : _documentIndex.topOf(key);
+    _documentIndex.pixelRatio = ratio;
+    final after = key == null ? null : _documentIndex.topOf(key);
+    if (position == null || before == null || after == null) return;
+    final delta = after - before;
+    if (delta == 0) return;
+    // 還在建構這一幀：只改數字不發通知，座標變了 sliver 本來就會重新排版。
+    position.correctBy(delta);
+    final hold = _veilHoldOffset;
+    if (hold != null) _veilHoldOffset = hold + delta;
   }
 
   @override

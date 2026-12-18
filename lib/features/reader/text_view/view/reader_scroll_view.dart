@@ -212,12 +212,11 @@ final class ReaderScrollView extends StatelessWidget {
         if (key == null) {
           return _fallbackItemExtent;
         }
-        // extent 讀 DocumentIndex 的 admitted metrics，與 Fenwick 座標同源
+        // extent 讀 DocumentIndex 補齊像素格後的高度，與 Fenwick 座標同源
         // （I1/I3：admit 時已是精確量測且座標凍結）。不可讀 MeasurementStore
         // ——epoch 換代或章節 invalidate 的過渡幀，store 可能已被清而 widget
         // 還抱著舊 namespace closure，會出現座標與 extent 失同步。
-        final metrics = documentIndex.metricsFor(key);
-        final extent = metrics?.height;
+        final extent = documentIndex.extentOf(key);
         // 這一支目前結構上不可達：`_metrics` 與兩側清單在每個可觀察點都
         // 一致，且 BlockMetrics 保證 height > 0（兩個生產者都有 guard）。
         // 保留是因為 itemExtentBuilder 被框架強制解包，必須是全函式。

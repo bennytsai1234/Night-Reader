@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show ChangeNotifier, Listenable;
 
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
@@ -71,6 +73,11 @@ final class DocumentWindow {
 
 /// 增量式雙 Fenwick 文檔索引。
 ///
+/// 設了 [pixelRatio] 後，每個 block 在文件裡佔的高度（[extentOf]）補到整數
+/// 個實體像素，量到的 [metricsFor] 不變。任兩個 block 的上緣因此差整數個
+/// 實體像素：繪製只依捲動位置取整，不管文件從哪一段起算、捲到哪一章，
+/// 同一行字都落在同一組像素格上。繪製、命中、選字與進度都從這裡讀位置。
+///
 /// I2 保證 admission 恆為「由 center 向兩側的連續邊緣」，因此 admit 是
 /// 兩側 list/Fenwick 的 append——熱路徑上沒有排序、沒有全量重建。
 /// 亂序 admit（理論上不發生）以 debug assert 攔截並 fallback 全量重建。
@@ -78,6 +85,7 @@ final class DocumentIndex {
   DocumentIndex({required this._centerKey});
 
   BlockKey _centerKey;
+  double? _pixelRatio;
   final Map<BlockKey, BlockMetrics> _metrics = <BlockKey, BlockMetrics>{};
   final _DocumentRevision _revision = _DocumentRevision();
   int _resetGeneration = 0;
@@ -104,6 +112,28 @@ final class DocumentIndex {
   final _FenwickTree _afterTree = _FenwickTree();
 
   BlockKey get centerKey => _centerKey;
+
+  /// 畫這份文件的螢幕像素倍率；沒設時高度照量到的值。換倍率時已放行的
+  /// block 照新的像素格重算位置。
+  double? get pixelRatio => _pixelRatio;
+  set pixelRatio(double? value) {
+    if (value == _pixelRatio) return;
+    _pixelRatio = value;
+    if (_metrics.isEmpty) return;
+    _rebuildAll();
+    _revision.bump();
+  }
+
+  // 量到的高度本來就是整數像素時，浮點誤差不多補一格。
+  static const double _gridTolerance = 1 / 1024;
+
+  double _extent(BlockMetrics metrics) {
+    final ratio = _pixelRatio;
+    if (ratio == null) return metrics.height;
+    final physical = (metrics.height * ratio - _gridTolerance).ceilToDouble();
+    return math.max(1.0, physical) / ratio;
+  }
+
   int get admittedCount => _metrics.length;
   double get beforeExtent => _beforeTree.total;
   double get afterExtent => _afterTree.total;
@@ -156,7 +186,7 @@ final class DocumentIndex {
       }
       _beforePositions[key] = _beforeCenter.length;
       _beforeCenter.add(key);
-      _beforeTree.append(metrics.height);
+      _beforeTree.append(_extent(metrics));
     } else {
       final inOrder = _centerAndAfter.isEmpty || key > _centerAndAfter.last;
       assert(inOrder, 'I2: forward admit $key is not at the contiguous edge.');
@@ -167,7 +197,7 @@ final class DocumentIndex {
       }
       _afterPositions[key] = _centerAndAfter.length;
       _centerAndAfter.add(key);
-      _afterTree.append(metrics.height);
+      _afterTree.append(_extent(metrics));
     }
     _revision.bump();
   }
@@ -200,6 +230,12 @@ final class DocumentIndex {
   }
 
   BlockMetrics? metricsFor(BlockKey key) => _metrics[key];
+
+  /// 已放行 block 在文件裡佔的高度（[topOf] 到 [bottomOf]）；沒放行時 null。
+  double? extentOf(BlockKey key) {
+    final metrics = _metrics[key];
+    return metrics == null ? null : _extent(metrics);
+  }
 
   BlockKey? keyForSliverIndex({
     required bool beforeCenter,
@@ -258,9 +294,9 @@ final class DocumentIndex {
 
   double? bottomOf(BlockKey key) {
     final top = topOf(key);
-    final metrics = _metrics[key];
-    if (top == null || metrics == null) return null;
-    return top + metrics.height;
+    final extent = extentOf(key);
+    if (top == null || extent == null) return null;
+    return top + extent;
   }
 
   DocumentOffsetHit? hitTest(double offset) {
@@ -408,10 +444,10 @@ final class DocumentIndex {
       _afterPositions[after[i]] = i;
     }
     _beforeTree.rebuild(
-      before.map((key) => _metrics[key]!.height).toList(growable: false),
+      before.map((key) => _extent(_metrics[key]!)).toList(growable: false),
     );
     _afterTree.rebuild(
-      after.map((key) => _metrics[key]!.height).toList(growable: false),
+      after.map((key) => _extent(_metrics[key]!)).toList(growable: false),
     );
   }
 }
