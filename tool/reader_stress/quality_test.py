@@ -261,6 +261,16 @@ class QualityTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '排版不同'):
             against_ideal(self.folder, ideal)
 
+    def test_judge_requires_same_path_and_conditions(self):
+        ideal = self.ideal()
+        before = against_ideal(self.folder, ideal)
+        self.assertTrue(judge(before, against_ideal(self.folder, ideal))['passed'])
+        self.rows[3]['target'] = 1.5
+        self.write_records()
+        (ideal / 'frames.jsonl').write_text((self.folder / 'frames.jsonl').read_text())
+        with self.assertRaisesRegex(ValueError, '手勢路徑或重播條件不同'):
+            judge(before, against_ideal(self.folder, ideal))
+
     def test_judge_never_accepts_new_failures(self):
         before = dict(frames=24, failed=[3, 4])
         self.assertTrue(judge(before, dict(frames=24, failed=[]))['passed'])

@@ -232,6 +232,13 @@ void main() {
         'frames': index,
         'dark': dark,
         'ideal': ideal,
+        // 改前改後只在這些重播條件相同時互相比較。
+        'conditions': {
+          'cost': const int.fromEnvironment('READER_FIXED_LAYOUT_COST'),
+          'long': _longParagraphs,
+          'step': fastStep,
+          'fast': fastCount,
+        },
         'scale': scale,
         'width': tester.view.physicalSize.width.toInt(),
         'height': tester.view.physicalSize.height.toInt(),

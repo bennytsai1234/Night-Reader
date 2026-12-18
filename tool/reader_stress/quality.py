@@ -239,10 +239,11 @@ def against_ideal(folder, ideal):
     meta, records = replay(folder)
     expected, perfect = replay(ideal)
     checked(expected.get('ideal') is True and not meta.get('ideal'), '理想畫面目錄放反了')
-    for key in ('frames', 'width', 'height', 'scale', 'dark'):
-        checked(meta[key] == expected[key], f'兩次重播條件不同：{key}')
+    for key in ('frames', 'width', 'height', 'scale', 'dark', 'conditions'):
+        checked(meta.get(key) == expected.get(key), f'兩次重播條件不同：{key}')
     width, height = meta['width'], meta['height']
     background = Image.new('RGB', (width, height), 'black' if meta['dark'] else 'white')
+    path = hashlib.sha256(json.dumps([json.loads(r)['target'] for r in records]).encode()).hexdigest()
     by_position = {}
     steps = []
     edge = []
@@ -296,7 +297,10 @@ def against_ideal(folder, ideal):
                     abs(got[k][1] - want[k][1] - shift) <= 0.01 for k in common),
                 f'第 {index} 幀理想畫面和全新開書的排版不同')
         fresh.append(dict(frame=index, blocks=len(common), shift=round(shift, 3)))
-    return dict(frames=len(records), failed=[s['frame'] for s in steps], steps=steps,
+    conditions = dict(meta.get('conditions') or {}, width=width, height=height,
+                      scale=meta['scale'], dark=meta['dark'], path=path)
+    return dict(frames=len(records), conditions=conditions,
+                failed=[s['frame'] for s in steps], steps=steps,
                 counts=dict(Counter(i['kind'] for s in steps for i in s['issues'])),
                 fresh=fresh, at_book_start=edge)
 
@@ -304,6 +308,7 @@ def against_ideal(folder, ideal):
 def judge(before, after):
     """改後每步都要對上理想畫面；做不到時，不合格的步要比改前少且都是改前就不合格的。"""
     checked(before['frames'] == after['frames'], '改前改後的重播步數不同')
+    checked(before.get('conditions') == after.get('conditions'), '改前改後的手勢路徑或重播條件不同')
     old, new = set(before['failed']), set(after['failed'])
     regressed = sorted(new - old)
     passed = not new or (not regressed and len(new) < len(old))

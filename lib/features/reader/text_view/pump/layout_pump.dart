@@ -114,18 +114,14 @@ final class LayoutPump {
       }
     }
     invalidateChapter(source.chapterIndex);
-    late final ParagraphProbe probe;
-    var measured = 0;
-    probe = ParagraphProbe(
+    late final _ChapterWork work;
+    final probe = ParagraphProbe(
       shouldYield: () {
-        // 固定成本只在離線重播啟用，按上次看時間後新量的字素記帳。
-        final count = probe.glyphs.length;
-        _frameWork.charge(count >= measured ? count - measured : count);
-        measured = count;
+        _chargeMeasured(work);
         return frameWorkMicros >= _sliceEndMicros;
       },
     );
-    final work = _ChapterWork(
+    work = _ChapterWork(
       source,
       priority.index,
       probe,
@@ -226,6 +222,7 @@ final class LayoutPump {
           work.fail(error, stack);
           rethrow;
         }
+        if (work is _ChapterWork) _chargeMeasured(work);
         if (done) {
           completed += 1;
         } else if (!_disposed && _wantsChapter(work.chapter)) {
@@ -253,6 +250,13 @@ final class LayoutPump {
       _draining = false;
     }
     return completed;
+  }
+
+  /// 固定成本只在離線重播啟用：把上次記帳後新量的字素算進本幀。
+  void _chargeMeasured(_ChapterWork work) {
+    final measured = work.probe.measured;
+    _frameWork.charge(measured - work.charged);
+    work.charged = measured;
   }
 
   void _layoutTask(LayoutTask task) {
@@ -617,6 +621,7 @@ final class _ChapterWork extends _PumpWork {
   @override
   int get priority => _priority;
   final ParagraphProbe probe;
+  int charged = 0;
   final void Function(ChapterBlocks chapter)? onProgress;
   final Iterator<ChapterBlock?> steps;
   final Completer<ChapterBlocks?> result = Completer<ChapterBlocks?>();
