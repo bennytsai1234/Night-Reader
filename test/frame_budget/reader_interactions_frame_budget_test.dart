@@ -374,6 +374,8 @@ void main() {
 
       // 點右欄翻下一頁，連點兩下。
       final position = readerTextPosition(tester);
+      final distance = readerPageDistance(tester);
+      final singleStart = position.pixels;
       await measureNavigation(
         tester,
         '$round 點擊翻頁（一下）',
@@ -382,6 +384,12 @@ void main() {
         note: () => '翻頁',
       );
       await rest(tester);
+      expect(
+        position.pixels - singleStart,
+        closeTo(distance, 0.5),
+        reason: '$round 單擊應前進一頁',
+      );
+      final doubleStart = position.pixels;
       var secondTapDone = false;
       await measureNavigation(
         tester,
@@ -397,6 +405,12 @@ void main() {
         },
       );
       await rest(tester);
+
+      expect(
+        position.pixels - doubleStart,
+        closeTo(2 * distance, 0.5),
+        reason: '$round 連點兩下應前進兩頁',
+      );
 
       // 自動翻頁：開著捲三秒。
       await tester.tapAt(centre);

@@ -23,6 +23,8 @@ import 'package:night_reader/features/reader/text_view/view/cached_block_widget.
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
+import 'package:night_reader/features/reader/text_view/view/viewport_commands.dart'
+    show pageTurnDistance;
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_controller.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -35,6 +37,20 @@ extension on ReaderTextSelection {
 }
 
 void main() {
+  test('翻頁扣掉重疊行與餘裕，至少前進半屏', () {
+    double? distance(double height, int overlap, double line) =>
+        pageTurnDistance(
+          viewportHeight: height,
+          overlapLines: overlap,
+          lineExtent: line,
+        );
+    expect(distance(0, 1, 30), isNull);
+    expect(distance(800, 0, 30), 792);
+    expect(distance(800, 1, 18), 768);
+    expect(distance(800, 2, 30), 732);
+    expect(distance(200, 3, 50), 100);
+  });
+
   final reader = ReaderInteractionHarness();
   final pumpReader = reader.pumpReader;
   final scrollPosition = reader.scrollPosition;

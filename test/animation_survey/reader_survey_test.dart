@@ -325,35 +325,67 @@ void main() {
           minFrames: 14,
           until: _opDone(tester),
         );
+        final distance = readerPageDistance(tester);
+        late double before;
         await step(
           'reader31',
           '點右邊緣→翻下一頁',
           () async {
             await _menu(tester, shown: false);
+            before = readerTextPosition(tester).pixels;
             await tester.tapAt(_rightEdge);
           },
           until: surveySteady(() => !readerTextPosition(tester).isPageTurning),
+        );
+        expect(
+          readerTextPosition(tester).pixels - before,
+          closeTo(distance, 0.5),
+          reason: '下一頁應捲動一頁',
         );
         await step(
           'reader32',
           '點左邊緣→翻上一頁',
           () async {
             await _menu(tester, shown: false);
+            before = readerTextPosition(tester).pixels;
             await tester.tapAt(_leftEdge);
           },
           until: surveySteady(() => !readerTextPosition(tester).isPageTurning),
         );
+        expect(
+          readerTextPosition(tester).pixels - before,
+          closeTo(-distance, 0.5),
+          reason: '上一頁應捲動一頁',
+        );
+        const steps = 12;
+        const stepSize = 20.0;
+        final drag = dragOnFrames(
+          tester,
+          from: () => const Offset(196, 600),
+          delta: const Offset(0, -stepSize * steps),
+          frames: steps,
+        );
+        final position = readerTextPosition(tester);
+        late double dragged;
         await step(
           'reader33',
           '正文慢慢往上拖',
-          () => _menu(tester, shown: false),
-          onFrame: dragOnFrames(
-            tester,
-            from: () => const Offset(196, 600),
-            delta: const Offset(0, -240),
-          ),
-          minFrames: 14,
+          () async {
+            await _menu(tester, shown: false);
+            before = position.pixels;
+          },
+          onFrame: (frame) async {
+            if (frame == steps + 1) dragged = position.pixels - before;
+            await drag(frame);
+          },
+          minFrames: steps + 2,
           until: surveySteady(() => true),
+        );
+        // 第一步辨認拖曳，放手前其餘各步都應帶動正文。
+        expect(
+          dragged,
+          closeTo(stepSize * (steps - 1), 0.5),
+          reason: '慢拖應走完預定距離',
         );
         await step('reader34', '選單點日夜切換', () async {
           await _menu(tester, shown: true);
