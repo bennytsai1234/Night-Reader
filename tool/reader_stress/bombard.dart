@@ -10,6 +10,7 @@ import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.d
 
 import '../../test/support/reader_interaction.dart';
 import '../../test/support/screenshot.dart' show loadScreenshotFonts;
+import 'bombard_change.dart';
 import 'bombard_motion.dart';
 import 'sampling.dart';
 
@@ -29,6 +30,7 @@ void main() {
     out.createSync(recursive: true);
     await loadScreenshotFonts();
   });
+  changeTests(out);
   motionTests(out);
   testWidgets('reopen', (tester) async {
     final reader = ReaderInteractionHarness(scale: _scale);

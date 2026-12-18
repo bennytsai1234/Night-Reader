@@ -9,9 +9,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/features/auto_page/reader_auto_page_controller.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
+import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 
 import '../../test/support/reader_interaction.dart';
+import 'illustrated_book.dart';
 import 'sampling.dart';
 
 typedef Row = Map<String, Object?>;
@@ -252,6 +254,29 @@ Future<void> _page(_Track track) async {
 }
 
 void motionTests(Directory out) {
+  testWidgets(
+    'image',
+    (tester) => withDecodedImage(tester, () async {
+      final actual = _Track(tester, Directory('${out.path}/image'));
+      await actual.open(illustratedBook());
+      final images = tester
+          .widgetList<CachedBlockWidget>(find.byType(CachedBlockWidget))
+          .where(
+            (w) =>
+                w.paragraphCache
+                    .acquireEntry(w.blockKey, w.epoch)
+                    ?.illustration !=
+                null,
+          );
+      expect(images, isNotEmpty);
+      await _touch(actual, 'image', Completer<String?>());
+      actual.finish();
+      final ideal = _Track(tester, Directory('${out.path}/image-ideal'));
+      await ideal.open(illustratedBook());
+      await ideal.replay(actual.rows);
+    }),
+    timeout: const Timeout(Duration(minutes: 10)),
+  );
   for (final name in [
     'catch',
     'reverse',

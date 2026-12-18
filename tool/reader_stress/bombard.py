@@ -107,10 +107,56 @@ def motion(folder, name):
                 counts=dict(Counter(k for e in events for k in e['issues'])))
 
 
+def change_events(name, rows, scale):
+    first, last = rows[0], rows[-1]
+    checked(first['phase'] == 'before' and first['scrolling'] and last['phase'] == 'still',
+            '缺少慣性起點或停穩記錄')
+    issues = []
+    if name == 'style':
+        for row in rows:
+            if abs(row['position'] - row['target']) * scale > 1:
+                issues.append([row['tick'], '切色偏離慣性'])
+            if not row['scrolling'] and not row['done']:
+                issues.append([row['tick'], '慣性截斷'])
+        if first['generation'] != last['generation']:
+            issues.append([last['tick'], '切色觸發重排'])
+    else:
+        if 'covered' not in [r['cover'] for r in rows]:
+            issues.append([first['tick'], '未蓋滿'])
+        for row in rows:
+            if row['cover'] == 'fade' and row['position'] != first['position']:
+                issues.append([row['tick'], '蓋紙時移動'])
+        if name == 'jump' and last['location'][:2] != [11, 0]:
+            issues.append([last['tick'], '跳錯章'])
+        if name != 'jump' and last['location'] != first['location']:
+            issues.append([last['tick'], '重排時位置改變'])
+    return issues
+
+
+def change(folder, name):
+    directory = folder / name
+    rows = json.loads((directory / 'change.json').read_text(encoding='utf-8'))
+    if name == 'style':
+        reference = rows.pop()
+        first = next(r for r in rows if r['phase'] == 'first')
+        checked(abs(reference['position'] - first['position']) < .001, '切色對照不同位置')
+    before, last = rows[0], rows[-1]
+    issues = change_events(name, rows, 2.625)
+    for a, b in [('first', 'reference' if name == 'style' else 'still'), ('end', 'still')]:
+        with Image.open(directory / f'{a}.png') as x, Image.open(directory / f'{b}.png') as y:
+            if x.size != y.size or x.convert('RGBA').tobytes() != y.convert('RGBA').tobytes():
+                issues.append([a, '像素不同'])
+    return dict(frames=len(rows), before=before['location'], after=last['location'],
+                cover=dict(Counter(r['cover'] for r in rows)), issues=issues,
+                font=last['font'], width=last['width'])
+
+
 def inspect(folder):
-    return dict(reopen=reopen(folder), motion={
+    return dict(reopen=reopen(folder),
+                changes={k: change(folder, k) for k in ('jump', 'font', 'style', 'resize')},
+                motion={
         name: motion(folder, name) for name in
-        ('catch', 'reverse', 'late', 'long', 'short', 'auto', 'page')})
+        ('catch', 'reverse', 'late', 'long', 'short', 'auto', 'page', 'image')})
 
 
 if __name__ == '__main__':

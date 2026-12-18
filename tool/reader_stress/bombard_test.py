@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bombard import common_shift, displacement
+from bombard import change_events, common_shift, displacement
 
 
 class BombardTest(unittest.TestCase):
@@ -43,3 +43,21 @@ class BombardTest(unittest.TestCase):
         self.assertEqual(self.observe(phase='page', position=97), ['反向'])
         self.assertEqual(self.observe(phase='land', commands=[True]*3), [])
         self.assertEqual(self.observe(phase='land', commands=[False]), ['翻頁落點'])
+
+    def test_jump_holds_old_page_and_finishes_at_requested_chapter(self):
+        first = dict(phase='before', tick=0, scrolling=True, cover='none', position=123)
+        fade = dict(first, tick=1, cover='fade', scrolling=False)
+        last = dict(fade, tick=3, phase='still', cover='none', location=[11, 0, 120])
+        rows = [first, fade, dict(fade, tick=2, cover='covered'), last]
+        self.assertEqual(change_events('jump', rows, 2.625), [])
+        fade['position'] = 125
+        last['location'][0] = 10
+        self.assertEqual(change_events('jump', rows, 2.625), [[1, '蓋紙時移動'], [3, '跳錯章']])
+
+    def test_style_uses_release_trajectory_until_the_stop(self):
+        first = dict(phase='before', tick=0, scrolling=True, done=False, generation=0,
+                     target=123, position=123)
+        last = dict(first, tick=3, phase='still', scrolling=False, target=150)
+        self.assertEqual(change_events('style', [first, last], 2.625),
+                         [[3, '切色偏離慣性'], [3, '慣性截斷']])
+        self.assertEqual(change_events('style', [first, dict(last, position=150, done=True)], 2.625), [])
