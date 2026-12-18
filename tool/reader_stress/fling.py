@@ -16,7 +16,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I
 from smooth import rhythm
-from quality import (checked, compare_replays, frame_image, judge, missing_blocks, movement,
+from quality import (block_order, checked, compare_replays, frame_image, judge, missing_blocks, movement,
                      replay, snap, visible_keys)
 
 PHASES = ['down', 'jitter', 'hold', 'medium', 'slow', 'micro', 'drag', 'release', 'fling']
@@ -81,7 +81,7 @@ def inspect(folder, ideal):
                 pixel_difference = movement(want, got, shift) is not None
         painted = snap(best['painted']) + shift
         edge = book_edge(row, best, meta['chapters'])
-        issues = []
+        issues = [e['kind'] for e in block_order(row['blocks'])]
         previous = samples[-1] if samples else None
         start = previous['target'] if previous else target
         touching = 0 < index < up

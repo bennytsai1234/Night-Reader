@@ -14,6 +14,7 @@ void main() {
         validLatencyWindow(
           requested: 100,
           moved: moved,
+          firstMove: 3,
           settled: idle,
           transitions: changes,
         );
@@ -22,11 +23,13 @@ void main() {
     expect(probe(normal, moved: 0), isFalse);
     expect(probe(normal, idle: null), isFalse);
     expect(probe({1: true, 72: false}), isFalse);
+    expect(probe({4: true, 85: false}), isFalse);
+    expect(probe({80: true, 85: false}), isFalse);
     expect(probe({81: true, 85: false}), isFalse);
     expect(probe({1: true, 2: false, 3: true, 85: false}), isFalse);
     expect(probe({}), isFalse);
   });
-  testWidgets('固定成本不讓引擎計時改變排版預算', (tester) async {
+  testWidgets('只有固定成本隔離引擎計時', (tester) async {
     var calls = 0;
     void measure(List<ui.FrameTiming> timings) {
       calls++;
@@ -44,7 +47,10 @@ void main() {
           rasterFinishWallTime: 40000,
         ),
       ]);
-      expect(calls, 0);
+      expect(
+        calls,
+        const int.fromEnvironment('READER_FIXED_LAYOUT_COST') > 0 ? 0 : 1,
+      );
     } finally {
       tester.binding.removeTimingsCallback(measure);
     }
@@ -54,6 +60,33 @@ void main() {
     String? inspect(List<List<num>> blocks) =>
         ReadingSample.coverage(blocks, 100);
     expect(inspect([]), '空頁');
+    expect(
+      inspect([
+        [0, 0, 0, double.nan],
+      ]),
+      '段落資料無效',
+    );
+    for (final key in [
+      [0, 3],
+      [0, 0],
+      [2, 0],
+      [1, 1],
+    ]) {
+      expect(
+        inspect([
+          [0, 1, 0, 50],
+          [...key, 50, 100],
+        ]),
+        '段落順序錯誤',
+      );
+    }
+    expect(
+      inspect([
+        [1, 0, 50, 100],
+        [0, 1, 0, 50],
+      ]),
+      isNull,
+    );
     expect(
       inspect([
         [0, 0, 0, 50],
@@ -87,6 +120,27 @@ void main() {
       ]),
       isNull,
     );
+  });
+
+  test('切換倍率按各段原始高度取整，仍能抓到一個實體像素的偏移', () {
+    const at = ReaderLocation(chapterIndex: 0, charOffset: 3);
+    final original = ReadingSample(0, at, {
+      for (var i = 0; i < 6; i++) (0, i): (i - 1) * 10.5,
+    });
+    final grid = original.regrid(
+      {for (final k in original.tops.keys) k: 10.1},
+      5,
+      3,
+    );
+    final expected = {for (var i = 0; i < 6; i++) (0, i): (i - 1) * 31 / 3};
+    String? check() => original.movement(
+      ReadingSample(0, at, expected),
+      restored: true,
+      regridded: grid,
+    );
+    expect(check(), isNull);
+    expected[(0, 5)] = expected[(0, 5)]! + 1 / 3;
+    expect(check(), '已顯示段落跳動');
   });
 
   test('跟手、進度、換行與還原分開判讀', () {

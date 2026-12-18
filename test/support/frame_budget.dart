@@ -72,6 +72,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/shared/widgets/animation_latency.dart';
 import 'package:vm_service/vm_service.dart' hide Isolate, Timeline;
 import 'package:vm_service/vm_service_io.dart';
 
@@ -272,6 +273,9 @@ final bool _rebuildStarts = Platform.environment['FRAME_ATTRIBUTE'] == '1';
 /// COMPOSITING、SEMANTICS…）各花多久：不開逐個元件的紀錄，數字幾乎不變大，
 /// 看得出多出來的時間落在哪一段。
 final bool framePhases = Platform.environment['FRAME_PHASES'] == '1';
+
+/// 路由也會向框架要求低延遲，量延後回收時須確認夜讀自己持有。
+bool get animationLatencyHeld => AnimationLatency.debugHolding;
 
 /// 環境變數 `FRAME_GC=1` 時記下每一幀的記憶體回收（要加 `--enable-vmservice`）。
 final bool frameGc = Platform.environment['FRAME_GC'] == '1';

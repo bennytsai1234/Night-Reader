@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/utils/illustration_markers.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/features/reader/chapter/reader_content.dart';
+import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
 import 'package:night_reader/features/reader/session/reader_progress_controller.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/illustration/illustration_images.dart';
@@ -12,6 +13,7 @@ import '../../test/support/reader_interaction.dart';
 import 'sampling.dart';
 
 const _asset = 'assets/app-icon.png';
+const _side = 1024;
 
 // 互動測試的文字載入器只傳字串。在同一套假資料庫之上交付含插圖的章，
 // 仍由正式管線排版、留白、取圖和繪製。
@@ -37,7 +39,7 @@ class _Illustrated extends ReaderChapterRepository {
           title: chapter.title,
           rawText: '${IllustrationMarkers.placeholder(0)}\n${chapter.content}',
           illustrationSlots: const [
-            (src: _asset, path: _asset, pixelWidth: 1024, pixelHeight: 1024),
+            (src: _asset, path: _asset, pixelWidth: _side, pixelHeight: _side),
           ],
         );
       });
@@ -62,22 +64,31 @@ ReaderRuntime illustratedBook() {
 
 Future<void> withDecodedImage(
   WidgetTester tester,
-  Future<void> Function() run,
+  Future<void> Function(ReaderRuntime) run,
 ) async {
   // 先把圖用正式解碼器載好。重播只讀快取，檔案版本查詢在同一拍完成。
-  final width =
-      ((readerTestSize.width -
-                  readerTestStyle.paddingLeft -
-                  readerTestStyle.paddingRight) *
-              stressScale)
-          .round();
+  final book = illustratedBook();
+  final spec = book.state.layoutSpec;
+  final width = IllustrationBox.layout(
+    const ReaderIllustration(
+      offset: 0,
+      src: _asset,
+      path: _asset,
+      pixelWidth: _side,
+      pixelHeight: _side,
+    ),
+    contentWidth: spec.textLayoutFrame.width,
+    maxHeight: spec.contentHeight,
+    devicePixelRatio: stressScale,
+    gap: readerIllustrationGap(spec.style),
+  ).decodeWidth;
   final image = await tester.runAsync(
     () => IllustrationImages.instance.load(_asset, width),
   );
   expect(image?.width, width);
   addTearDown(IllustrationImages.instance.clear);
   await IOOverrides.runZoned(
-    run,
+    () => run(book),
     stat: (path) async => FileStat.statSync(path),
   );
 }

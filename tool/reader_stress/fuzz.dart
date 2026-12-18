@@ -100,7 +100,7 @@ class _Run {
     }
   }
 
-  ReadingSample sample() {
+  ReadingSample sample({Tops? heights}) {
     final blocks = visibleBlocks(tester, scale);
     issue(
       ReadingSample.coverage(blocks, tester.view.physicalSize.height),
@@ -122,6 +122,10 @@ class _Run {
       final key = (w.blockKey.chapterIndex, w.blockKey.blockIndex);
       final top = tops[key];
       if (top == null) continue;
+      if (heights != null) {
+        final metrics = w.measurementStore.get(w.namespace, w.blockKey);
+        if (metrics != null) heights[key] = metrics.height;
+      }
       final entry = w.paragraphCache.acquireEntry(w.blockKey, w.epoch);
       if (entry == null) {
         issue('可見段落未排好', w.blockKey.toString());
@@ -235,7 +239,10 @@ class _Run {
       await drag([size.height * .413]);
       if (at.charOffset == 0) issue('切倍率前未進入正文');
     }
-    final before = sample();
+    final heights = name == 'scale' ? <Block, double>{} : null;
+    final before = sample(heights: heights);
+    // 操作結束的取樣同時供判讀與報告使用。中途的首拍仍分開量。
+    late final after = sample();
     final h = size.height;
     switch (name) {
       case 'drag':
@@ -261,10 +268,10 @@ class _Run {
         if (results.contains(false)) issue('連翻未完成', results);
         issue(
           before.movement(
-            sample(),
+            after,
             expected: 3 * (h - style.fontSize * style.effectiveLineHeight - 8),
           ),
-          [before, sample()],
+          [before, after],
         );
       case 'jump':
         final jump = reader.runtime.jumpToChapter(chapter);
@@ -272,8 +279,8 @@ class _Run {
         await jump;
         if (at.chapterIndex != chapter ||
             at.charOffset != 0 ||
-            !sample().tops.containsKey((chapter, 0))) {
-          issue('跳章落點錯誤', sample());
+            !after.tops.containsKey((chapter, 0))) {
+          issue('跳章落點錯誤', after);
         }
       case 'font':
       case 'resize':
@@ -285,6 +292,13 @@ class _Run {
         if (name == 'style') kraft = !kraft;
         final physical = tester.view.physicalSize;
         if (name == 'scale' || name == _display) scale = scale == 3 ? 2.625 : 3;
+        final grid = heights == null
+            ? null
+            : before.regrid(
+                heights,
+                AnchorManager.anchorOffsetInViewport(size.height),
+                scale,
+              );
         // 系統「顯示大小」改變時面板實體尺寸不動，邏輯寬高和倍率同時變。
         if (name == _display) size = physical / scale;
         final changed = reader.runtime.applyPresentation(
@@ -301,7 +315,11 @@ class _Run {
         );
         frame++;
         if (name == 'scale' || name == 'style') {
-          issue(before.movement(sample(), restored: true), [before, sample()]);
+          final first = sample();
+          issue(before.movement(first, restored: true, regridded: grid), [
+            before,
+            first,
+          ]);
         }
         await settle();
         await changed;
@@ -314,18 +332,21 @@ class _Run {
             screen(tester) != size) {
           issue('重排未生效');
         }
-        if (at != before.location) issue('換版錨點改變', [before, sample()]);
+        final changedPage = name == _display ? sample() : after;
+        if (at != before.location) issue('換版錨點改變', [before, changedPage]);
         if (name == _display) {
-          final changedPage = sample();
           await open(before.location);
-          final fresh = sample();
+          final fresh = after;
           issue(changedPage.movement(fresh, restored: true), [
             changedPage,
             fresh,
           ]);
         }
         if (name == 'scale' || name == 'style') {
-          issue(before.movement(sample(), restored: true), [before, sample()]);
+          issue(before.movement(after, restored: true, regridded: grid), [
+            before,
+            after,
+          ]);
         }
       case 'reopen':
         await reader.viewport.settleScroll!();
@@ -335,7 +356,7 @@ class _Run {
         );
         if (saved != before.location) issue('存檔偏移', [before, saved.toJson()]);
         await open(saved);
-        issue(before.movement(sample(), restored: true), [before, sample()]);
+        issue(before.movement(after, restored: true), [before, after]);
       default:
         throw ArgumentError(name);
     }
@@ -346,7 +367,7 @@ class _Run {
       'size': [size.width, size.height],
       'font': style.fontSize,
       'kraft': kraft,
-      'sample': sample(),
+      'sample': after,
     });
   }
 
