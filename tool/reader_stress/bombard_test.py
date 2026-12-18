@@ -8,7 +8,7 @@ from unittest.mock import patch
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bombard import change_events, common_shift, displacement, image_delta, reopen, row_shifts
+from bombard import change_events, common_shift, displacement, image_delta, reopen, reopen_issues, row_shifts, failures
 
 
 class BombardTest(unittest.TestCase):
@@ -19,7 +19,7 @@ class BombardTest(unittest.TestCase):
             location = dict(chapterIndex=3, charOffset=char)
             sample = dict(location=location, blocks=[[3, 0, 0, top], [3, 1, top, 900]],
                           alignment=0, tops=[10, 2], anchorY=315, firstLine=[0, 27],
-                          paragraph=[7, 407])
+                          paragraph=[7, 407], targetLine=[0, 27] if case == 'indent' else [81, 108])
             for action in ['before', 'exit', 'scalar', 'full', 'again']:
                 records[f'{case}-{action}'] = sample
             records[f'{case}-saved'] = location
@@ -27,7 +27,7 @@ class BombardTest(unittest.TestCase):
                 records[f'{case}-full'] = dict(sample, blocks=[
                     [c, b, top + shift, bottom + shift] for c, b, top, bottom in sample['blocks']])
         with TemporaryDirectory() as temp, patch('bombard.frame_image', return_value=Image.new('RGB', (1, 1))):
-            data = dict(cost=2, scale=2.625, samples=records)
+            data = dict(cost=2, scale=2.625, width=1, height=1, samples=records)
             (Path(temp) / 'reopen.json').write_text(json.dumps(data), encoding='utf-8')
             return reopen(Path(temp))
 
@@ -86,7 +86,7 @@ class BombardTest(unittest.TestCase):
         self.assertEqual(self.observe(phase='land', commands=[False]), ['翻頁落點'])
 
     def test_jump_holds_old_page_and_finishes_at_requested_chapter(self):
-        first = dict(phase='before', tick=0, scrolling=True, cover='none', position=123)
+        first = dict(phase='before', scale=2.625, tick=0, scrolling=True, cover='none', position=123)
         fade = dict(first, tick=1, cover='fade', scrolling=False)
         last = dict(fade, tick=3, phase='still', cover='none', location=[11, 0, 120])
         rows = [first, fade, dict(fade, tick=2, cover='covered'), last]
@@ -96,9 +96,9 @@ class BombardTest(unittest.TestCase):
         self.assertEqual(change_events('jump', rows, 2.625), [[1, '蓋紙時移動'], [3, '跳錯章']])
 
     def test_style_uses_release_trajectory_until_the_stop(self):
-        first = dict(phase='before', tick=0, scrolling=True, done=False, generation=0,
-                     target=123, position=123)
-        last = dict(first, tick=3, phase='still', scrolling=False, target=150)
+        first = dict(phase='before', scale=2.625, tick=0, scrolling=True, done=False, generation=0,
+                     target=123, position=123, color=0xff000000)
+        last = dict(first, tick=3, phase='still', scrolling=False, target=150, color=0xff3e3422)
         self.assertEqual(change_events('style', [first, last], 2.625),
                          [[3, '切色偏離慣性'], [3, '慣性截斷']])
         self.assertEqual(change_events('style', [first, dict(last, position=150, done=True)], 2.625), [])
@@ -128,9 +128,55 @@ class BombardTest(unittest.TestCase):
         self.assertEqual(self.observe(phase='land', commands=[]), ['翻頁落點'])
 
     def test_change_requires_the_requested_layout(self):
-        first = dict(phase='before', tick=0, scrolling=True, cover='none',
+        first = dict(phase='before', scale=2.625, tick=0, scrolling=True, cover='none',
                      position=123, location=[3, 123, 0], font=18, width=400, height=600)
         last = dict(first, phase='still', tick=2, scrolling=False)
         for name in ['font', 'resize']:
             rows = [first, dict(first, tick=1, cover='covered'), last]
             self.assertTrue(change_events(name, rows, 2.625))
+
+    def test_reopen_requires_the_requested_line(self):
+        before = dict(anchorY=85, blocks=[[3, 1, 0, 900]], firstLine=[0, 27],
+                      paragraph=[7, 407], location=dict(chapterIndex=3, charOffset=53))
+        with self.assertRaisesRegex(ValueError, '指定行'):
+            reopen_issues('body', before, before['location'], 1)
+        self.assertTrue(reopen_issues('body', dict(before, targetLine=[54, 81]),
+                                      before['location'], 1))
+
+    def test_missing_color_or_height_is_not_success(self):
+        first = dict(phase='before', scale=2.625, tick=0, scrolling=True, cover='none', generation=0,
+                     target=123, position=123, location=[3, 0, 0], width=400, height=600)
+        last = dict(first, phase='still', tick=2, scrolling=False, done=True, width=320)
+        del last['height']
+        for name in ('resize', 'style'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                change_events(name, [first, dict(first, cover='covered'), last], 2.625)
+
+    def test_wrong_color_with_identical_coverage_fails(self):
+        with TemporaryDirectory() as temp:
+            d = Path(temp)
+            for i, color in enumerate(['black', 'red']):
+                Image.new('RGBA', (2, 2), color).save(d / f'{i}.png')
+            case = dict(issues=[['first', '切色首拍像素不同']], color=image_delta(d, 0, 1))
+            self.assertEqual(failures(dict(reopen={}, motion={}, changes={'style': case})), ['style'])
+
+    def test_style_rejects_shared_wrong_color_and_accepts_antialiasing(self):
+        with TemporaryDirectory() as temp:
+            d = Path(temp)
+            for i, alpha in enumerate([100, 115]):
+                Image.new('RGBA', (2, 2), (255, 0, 0, alpha)).save(d / f'{i}.png')
+            self.assertTrue(image_delta(d, 0, 1, 0xffff0000)['same_ink'])
+            self.assertFalse(image_delta(d, 0, 1, 0xff000000)['same_ink'])
+            self.assertFalse(image_delta(d, 0, 0, 0xff000000)['same_ink'])
+
+    def test_opaque_ink_cannot_become_translucent(self):
+        with TemporaryDirectory() as temp:
+            d = Path(temp)
+            for i, alpha in enumerate([255, 1]):
+                Image.new('RGBA', (2, 2), (0, 0, 0, alpha)).save(d / f'{i}.png')
+            self.assertFalse(image_delta(d, 0, 1, 0xff000000)['same_ink'])
+
+    def test_invalid_scale_cannot_conceal_motion(self):
+        for scale in [0, -1, float('nan'), float('inf'), 2.625]:
+            with self.subTest(scale=scale), self.assertRaisesRegex(ValueError, '倍率'):
+                change_events('style', [dict(scale=scale), dict(scale=3)], scale)

@@ -1,5 +1,6 @@
 """固定成本閱讀調查。0 通過、1 觀察以外的異常、2 證據不足。"""
 import json
+import math
 from collections import Counter
 from pathlib import Path
 import sys
@@ -36,9 +37,8 @@ def row_shifts(before, after):
 
 
 def reopen_issues(case, before, saved, scale):
-    # 舊記錄沒有行界，仍可重算位移，但不能證明取樣正確。
-    if not {'anchorY', 'firstLine', 'paragraph'} <= before.keys():
-        return ['缺少重開取樣行資訊']
+    checked({'anchorY', 'firstLine', 'paragraph', 'targetLine'} <= before.keys(),
+            '缺少重開取樣指定行資訊')
     y = before['anchorY']
     block = next((b for b in before['blocks'] if b[2] <= y < b[3]), None)
     if not block or block[:2] != [3, 1]:
@@ -46,10 +46,9 @@ def reopen_issues(case, before, saved, scale):
     offset = (y - block[2]) / scale
     top, bottom = before['firstLine']
     start, end = before['paragraph']
-    if 'targetLine' in before:
-        low, high = before['targetLine']
-        if not low <= offset < high:
-            return ['取樣未落在指定行']
+    low, high = before['targetLine']
+    if not low <= offset < high:
+        return ['取樣未落在指定行']
     locations = (before['location'], saved)
     if case == 'indent':
         if not top <= offset < bottom or any(
@@ -64,8 +63,8 @@ def reopen_issues(case, before, saved, scale):
 def reopen(folder):
     data = json.loads((folder / 'reopen.json').read_text(encoding='utf-8'))
     scale, records = data['scale'], data['samples']
-    checked(data['cost'] in (2, 20) and scale > 0, '重開條件錯誤')
-    background = Image.new('RGB', (data.get('width', round(400 * scale)), data.get('height', round(600 * scale))), 'white')
+    checked(data['cost'] in (2, 20) and math.isfinite(scale) and scale > 0, '重開條件錯誤')
+    background = Image.new('RGB', (data['width'], data['height']), 'white')
     result = {}
     for case in ['indent', 'body']:
         before = records[f'{case}-before']
@@ -179,6 +178,8 @@ def motion(folder, name):
 
 
 def change_events(name, rows, scale):
+    checked(type(scale) in (int, float) and math.isfinite(scale) and scale > 0 and
+            all(r.get('scale') == scale for r in rows), '缺少有效且一致的倍率')
     first, last = rows[0], rows[-1]
     checked(first['phase'] == 'before' and first['scrolling'] and last['phase'] == 'still',
             '缺少慣性起點或停穩記錄')
@@ -189,7 +190,9 @@ def change_events(name, rows, scale):
                 issues.append([row['tick'], '切色偏離慣性'])
             if not row['scrolling'] and not row['done']:
                 issues.append([row['tick'], '慣性截斷'])
-        if 'color' in first and first['color'] == last['color']:
+        checked(all(type(r.get('color')) is int and 0 <= r['color'] <= 0xffffffff
+                    for r in rows), '缺少切色記錄')
+        if first['color'] == last['color']:
             issues.append([last['tick'], '顏色未變'])
         if first['generation'] != last['generation']:
             issues.append([last['tick'], '切色觸發重排'])
@@ -203,24 +206,42 @@ def change_events(name, rows, scale):
             issues.append([last['tick'], '跳錯章'])
         if name == 'font' and (last['font'] != 24 or first['font'] == last['font']):
             issues.append([last['tick'], '字級未切換'])
-        if name == 'resize' and (last['width'] != 320 or last.get('height', 544) != 544 or
-                                 first['width'] == last['width']):
-            issues.append([last['tick'], '尺寸未切換'])
+        if name == 'resize':
+            checked(all(r.get('height') and r.get('width') for r in (first, last)), '缺少尺寸記錄')
+            if (last['width'], last['height']) != (320, 544) or first['width'] == last['width']:
+                issues.append([last['tick'], '尺寸未切換'])
         if name != 'jump' and last['location'] != first['location']:
             issues.append([last['tick'], '重排時位置改變'])
     return issues
 
 
-def image_delta(directory, a, b):
+def matches_ink(image, argb):
+    # 透明邊緣轉成 PNG 時會取整。以同一透明度重建應有的預乘色值，比較真正畫出的墨色。
+    alpha = image.getchannel('A')
+    expected = Image.new('RGBA', image.size, ((argb >> 16) & 255, (argb >> 8) & 255, argb & 255))
+    expected.putalpha(alpha)
+    return (alpha.getbbox() is not None and
+            ImageChops.difference(image.convert('RGBa'), expected.convert('RGBa')).getbbox(alpha_only=False) is None)
+
+
+def image_delta(directory, a, b, expected_color=None):
     with Image.open(directory / f'{a}.png') as x, Image.open(directory / f'{b}.png') as y:
         checked(x.size == y.size, '畫面尺寸不同')
         x, y = x.convert('RGBA'), y.convert('RGBA')
         delta = ImageChops.difference(x, y)
-        if delta.getbbox(alpha_only=False) is None:
+        correct = expected_color is None or all(matches_ink(im, expected_color) for im in (x, y))
+        if correct and delta.getbbox(alpha_only=False) is None:
             return None
-        masks = [im.getchannel('A').point(lambda n: 255 if n else 0) for im in (x, y)]
+        # 只容許半透明邊緣的濃淡差，實心筆畫不能變成半透明。
+        masks = [im.getchannel('A').point(lambda n: 255 if n == 255 else int(n > 0))
+                 for im in (x, y)]
+        # 透明度相同的可見像素不能變色，否則相同範圍的錯色會被當成濃淡差。
+        same_alpha = delta.getchannel('A').point(lambda n: 0 if n else 255)
+        visible = ImageChops.multiply(masks[0].point(lambda n: 255 if n else 0), same_alpha)
+        changed = ImageChops.multiply(delta.convert('RGB'), visible.convert('RGB'))
         return dict(alpha=delta.getchannel('A').getextrema()[1],
-                    same_ink=ImageChops.difference(*masks).getbbox() is None)
+                    same_ink=correct and changed.getbbox() is None and
+                    ImageChops.difference(*masks).getbbox() is None)
 
 
 def change(folder, name):
@@ -229,15 +250,20 @@ def change(folder, name):
     first = next(r for r in rows if r['phase'] == 'first')
     if name == 'style':
         reference = rows.pop()
+        checked(reference['phase'] == 'reference', '缺少切色對照')
         checked(abs(reference['position'] - first['position']) < .001, '切色對照不同位置')
     before, last = rows[0], rows[-1]
-    issues = change_events(name, rows, before.get('scale', 2.625))
+    issues = change_events(name, rows, before['scale'])
     # 掀紙首拍仍是整張紙。記錄它的段落位置，僅在相同顯示狀態下判定像素。
     target = reference if name == 'style' else last
     shift = common_shift(first['blocks'], target['blocks'])
     if image_delta(directory, 'end', 'still'):
         issues.append(['end', '停穩後像素不同'])
-    color = image_delta(directory, 'first', 'reference') if name == 'style' else None
+    color = None
+    if name == 'style':
+        checked(reference.get('scale') == before['scale'], '切色對照倍率不符')
+        checked(reference.get('color') == last['color'], '切色對照顏色不符')
+        color = image_delta(directory, 'first', 'reference', last['color'])
     if color:
         issues.append(['first', '切色首拍像素不同'])
     return dict(frames=len(rows), before=before['location'], after=last['location'],

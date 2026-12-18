@@ -100,7 +100,7 @@ void changeTests(Directory out) {
             scrolled) {
           first = true;
           phase = 'first';
-          image = true;
+          image = kraft;
         }
         final seconds = (tickTime(tick) - release).inMicroseconds / 1000000;
         if (image) {
@@ -161,7 +161,7 @@ void changeTests(Directory out) {
         await tester.pump(next());
       }
       expect(reader.scrollPosition(tester).isScrollingNotifier.value, isTrue);
-      await save('before', image: true);
+      await save('before');
       final size = name == 'resize' ? const Size(320, 544) : readerTestSize;
       final style = name == 'font'
           ? readerTestStyle.copyWith(fontSize: 24)
