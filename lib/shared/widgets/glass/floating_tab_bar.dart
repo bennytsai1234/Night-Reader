@@ -213,11 +213,16 @@ class FloatingTabBar extends StatefulWidget {
 
 class _FloatingTabBarState extends State<FloatingTabBar> {
   /// 拖曳中的膠囊位置（以分頁索引為單位）；null 表示跟隨頁面。
-  double? _dragPosition;
-
   /// 放開拖曳後膠囊正用彈簧滑回分頁：放回原本的分頁時頁面沒有動，跟頁
   /// 的膠囊不會自己過去，沒有這段會從手指的位置一幀跳回去。
-  bool _settling = false;
+  /// 只通知膠囊與選取色，拖曳時不重建搜尋鈕與分頁圖文。
+  final _drag = ValueNotifier<({double? position, bool settling})>((
+    position: null,
+    settling: false,
+  ));
+
+  // 同一格可能收到移動和放手，回彈要看上次畫到的位置。
+  double? _lastPosition;
 
   /// 這次拖曳最後選的分頁。同一幀可能收到好幾筆移動，[FloatingTabBar.currentIndex]
   /// 要等主頁重建才跟上，拿它判斷有沒有跨格會漏掉跨過去又拖回來的那一下。
@@ -232,6 +237,7 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
   @override
   void dispose() {
     TabBarLook.current.removeListener(_onLookChanged);
+    _drag.dispose();
     super.dispose();
   }
 
@@ -358,10 +364,7 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
         0.0,
         (count - 1).toDouble(),
       );
-      setState(() {
-        _dragPosition = position;
-        _settling = false;
-      });
+      _drag.value = (position: position, settling: false);
       final index = position.round();
       if (index != (_dragSelected ?? widget.currentIndex)) {
         _dragSelected = index;
@@ -373,11 +376,12 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
     // 放開時頁面已經在手指下的分頁，膠囊從手指的位置用彈簧滑回分頁中央。
     void endDrag() {
       _dragSelected = null;
-      if (_dragPosition == null) return;
-      setState(() {
-        _dragPosition = null;
-        _settling = true;
-      });
+      if (_drag.value.position == null) return;
+      // 起點和終點相同時不會觸發 onEnd，不能讓下次滑頁還套用彈簧。
+      _drag.value = (
+        position: null,
+        settling: _lastPosition != _pagePosition(),
+      );
     }
 
     return GestureDetector(
@@ -392,26 +396,30 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
       child: GlassSurface(
         borderRadius: AppRadius.pillShape,
         child: AnimatedBuilder(
-          animation: widget.controller ?? const AlwaysStoppedAnimation(0),
+          animation: Listenable.merge([widget.controller, _drag]),
           builder: (context, _) {
-            final target = _dragPosition ?? _pagePosition();
+            final drag = _drag.value;
+            final target = drag.position ?? _pagePosition();
             return TweenAnimationBuilder<double>(
               tween: Tween(end: target),
               // 拖曳與跟頁時直接跟手；跳轉（例如無 controller）、換頁中與
               // 放開拖曳後滑到分頁時用彈簧，放回原分頁也一樣滑回去。
               duration:
-                  _dragPosition == null &&
+                  drag.position == null &&
                       (widget.direct?.value == true ||
                           widget.controller == null ||
-                          _settling) &&
+                          drag.settling) &&
                       !MediaQuery.disableAnimationsOf(context)
                   ? AppMotion.spring
                   : Duration.zero,
               curve: AppMotion.springCurve,
               onEnd: () {
-                if (_settling) setState(() => _settling = false);
+                if (_drag.value.settling) {
+                  _drag.value = (position: null, settling: false);
+                }
               },
               builder: (context, position, _) {
+                _lastPosition = position;
                 return Stack(
                   children: [
                     Positioned(
@@ -420,7 +428,7 @@ class _FloatingTabBarState extends State<FloatingTabBar> {
                       width: itemWidth,
                       height: TabBarLook.current.value.tabItemHeight,
                       child: AnimatedScale(
-                        scale: _dragPosition != null ? 1.06 : 1,
+                        scale: drag.position != null ? 1.06 : 1,
                         duration: AppMotion.menu,
                         curve: AppMotion.springCurve,
                         child: DecoratedBox(
