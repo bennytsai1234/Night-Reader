@@ -62,6 +62,12 @@ MOTION_OUT=<輸出目錄> tool/flutter_test.sh tool/animation_survey/motion_samp
 | 漫畫放大時左右甩動 | `lib/features/comic_reader/comic_strip_view.dart:742` | 400 | decelerate | 48 | 0.0%／0 | 0.0%／0 | 無問題 |
 | 拖曳溢出文字放開後 | `lib/shared/widgets/text/drag_overflow_text.dart:415` | 300 | decelerate | 36 | 0.0%／0 | 0.0%／0 | 無問題 |
 
+清單的涵蓋方式：`AppMotion` 每一組「時長 + 曲線」、七種換頁與拖曳返回、照來源 App 的甩動各列一列。共用同一組的其他用處，步幅只差一個比例（移動距離），判定相同：選字選單展開（140ms，`menuCurve`）同「玻璃彈出選單展開」；書架網格與列表互換、書卡移位的淡入（`fadeCurve` 加 `Interval`）同「淡入淡出」；骨架呼吸與開 App 的骨架呼吸（`fadeCurve` 往返）同「淡入淡出」；漫畫放大時縮放 200ms（`Curves.decelerate`，多項式，沒有求值誤差）同「漫畫放大時左右甩動」。
+
+60Hz 的判定和 120Hz 相同，只是程度輕：每幀步幅大一倍，求值誤差佔步幅的比例小一半（最多 4.4%），速度忽快忽慢在 60Hz 幾乎都是 0 次；連點翻頁停一幀在 60Hz 一樣會發生（改前實機取樣 26.4、**0**、104.5；改後 26.5、22.5、101.1）。
+
+實機取樣只錄了閱讀器裡的動作與預設的換頁「平移」；其他六種換頁、底部面板、玻璃選單、深淺切換、骨架換場只用公式分析（公式與實際曲線值已比對一致）。
+
 不在表上、照物理模擬走的動畫，用實機取樣判斷：
 
 - **正文拖動後甩出**（Android 的 `ClampingScrollSimulation`）：甩出從放手的速度接著走（拖動每幀 25、甩出第一幀 24.86），一路平順減速到 0。取樣裡放手事件單獨落在一幀、那一幀沒有移動，正文停一幀；手機上最後一次移動和放手通常在同一幀送到，少見，記錄不修。
@@ -72,8 +78,13 @@ MOTION_OUT=<輸出目錄> tool/flutter_test.sh tool/animation_survey/motion_samp
 
 ## 修了什麼
 
-- **共用曲線解到浮點精度**：`lib/shared/theme/app_tokens.dart` 新增 `AppCubic`、`AppThreePointCubic`（對時間固定二分 52 次，解到浮點精度；步數固定，輸入越大結果一定不會變小）與 `AppCurves`（和 Flutter 同名曲線同一條）。`AppMotion` 每一條三次貝茲曲線、`transition_poses.dart` 七種換頁的曲線都改從這裡取。守門測試把 `AppCurves.`、`AppCubic(` 也算成寫死的值，畫面程式仍只能引用 `AppMotion`。測試：`test/shared/theme/app_curve_precision_test.dart`（改前 15 項全紅，最大差 0.0017；改後全過）。
-- **連點翻頁不停一幀**：`ReaderScrollPosition.animatePageTo`（`lib/features/reader/text_view/view/reader_scroll_controller.dart`）在翻頁進行中改目標時，不在點下去的當下換，留到下一幀開頭、原本的翻頁走完這一幀才換；新動畫的計時器從那一幀起算，下一幀就有經過時間。換之前又點的只留最後一個目標；這一幀之前手指拖動接手或程式跳到別處，就不再捲。測試：`reader_text_view_interaction_test.dart` 的「a second page tap keeps the text moving through the tap」（改前：第二下之後第 1 幀走 0；改後全過）。
+### 曲線本身
+
+共用曲線解到浮點精度：`lib/shared/theme/app_tokens.dart` 新增 `AppCubic`、`AppThreePointCubic`（對時間固定二分 52 次，解到浮點精度；步數固定，輸入越大結果一定不會變小）與 `AppCurves`（和 Flutter 同名曲線同一條）。`AppMotion` 每一條三次貝茲曲線、`transition_poses.dart` 七種換頁的曲線都改從這裡取。守門測試把 `AppCurves.`、`AppCubic(` 也算成寫死的值，畫面程式仍只能引用 `AppMotion`。測試：`test/shared/theme/app_curve_precision_test.dart`（改前 15 項全紅，最大差 0.0017；改後全過）。
+
+### 連點翻頁
+
+連點翻頁不停一幀：`ReaderScrollPosition.animatePageTo`（`lib/features/reader/text_view/view/reader_scroll_controller.dart`）在翻頁進行中改目標時，不在點下去的當下換，留到下一幀開頭、原本的翻頁走完這一幀才換；新動畫的計時器從那一幀起算，下一幀就有經過時間。換之前又點的只留最後一個目標；這一幀之前手指拖動接手或程式跳到別處，就不再捲。測試在 `reader_text_view_interaction_test.dart`：「a second page tap keeps the text moving through the tap」（改前：第二下之後第 1 幀走 0；改後通過）；「a second page tap on the last frames of a turn still counts」（第二下落在翻頁最後幾幀、剛好停下那一幀與之後一幀，都翻滿兩頁）；「a jump before the next frame drops a chained page turn」（點第二下後、下一幀前程式跳到第一下的目標，不再續翻）。連點的翻頁因此晚一幀走完。
 
 ## 交回
 
