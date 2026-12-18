@@ -100,7 +100,7 @@ def page_limit(page, steps):
 def build_area(area, steps, viewer=True):
     if not steps:
         raise ValueError(f'缺少 {area} 的取樣')
-    exempt, cut = jumps.load_exempt(), timed_out()
+    cut = timed_out()
     incomplete = []
     chunks = [steps[i:i + PER_PAGE] for i in range(0, len(steps), PER_PAGE)]
     for n, chunk in enumerate(chunks, 1):
@@ -139,7 +139,7 @@ def build_area(area, steps, viewer=True):
                     continue
                 # 錄到 300 格上限就停的步驟，最後一格切在動畫中間，不看跳變。
                 try:
-                    found = jumps.apply_exempt(jumps.analyze(rec), s['key'], exempt, mode)
+                    found = jumps.analyze(rec)
                 except FileNotFoundError:
                     incomplete.append(f"{s['key']}-{mode}")
                     continue

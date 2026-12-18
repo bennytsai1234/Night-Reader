@@ -107,12 +107,6 @@ class FindJumpsTest(unittest.TestCase):
             m[key] = m[key][:last + 1]
         self.assertEqual(jumps.find_jumps(m), [])
 
-    def test_exempt_keeps_finding_with_reason(self):
-        found = jumps.find_jumps(series([1.0]))
-        jumps.apply_exempt(found, 'tabs01', {'tabs01': {'瞬間切換': '規格：點了就換'}})
-        self.assertEqual(found[0]['exempt'], '規格：點了就換')
-
-
 class MetricsTest(unittest.TestCase):
     def setUp(self):
         try:
