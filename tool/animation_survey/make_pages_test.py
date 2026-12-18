@@ -112,7 +112,14 @@ def check_batch(tmp_path):
 def stream_metrics(path):
     from io import BytesIO
     raw = path / 'frames.rgba'
-    pixels = pages.jumps.read_pixels(BytesIO(b'16 16\n' + raw.read_bytes()))
+    data = raw.read_bytes()
+    stream = bytearray(b'RGBA1 16 16\n')
+    previous = None
+    for offset in range(0, len(data), 1024):
+        frame = data[offset:offset + 1024]
+        stream.extend(b'\0' if frame == previous else b'\1' + frame)
+        previous = frame
+    pixels = pages.jumps.read_pixels(BytesIO(stream))
     data = pages.jumps.metrics(pixels)
     raw.unlink()
     meta = path / 'meta.json'
@@ -187,3 +194,11 @@ def test_manifest_keeps_distinct_style_names(tmp_path, monkeypatch):
     (tmp_path / 'survey-manifest.jsonl').write_text(
         ''.join(json.dumps(row) + '\n' for row in rows))
     assert pages.manifest()[0]['label'] == '淺色風格：選素色／深色風格：選紙墨'
+
+
+@pytest.mark.parametrize('invalid', [b'1 1\n', b'RGBA1 1 1\n\0', b'RGBA1 1 1\n\2',
+                                     b'RGBA1 1 1\n\1abc', b'RGBA1 1 1\n\1abcd\3'])
+def test_reject_invalid_stream(invalid):
+    from io import BytesIO
+    with pytest.raises(ValueError):
+        list(pages.jumps.read_pixels(BytesIO(invalid)))

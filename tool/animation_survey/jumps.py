@@ -236,16 +236,27 @@ def find_jumps(m, last_frame=None):
 
 
 def read_pixels(source):
-    """首行是寬高，之後每格為未壓縮 RGBA，讀完一格就交給 metrics。"""
+    """RGBA1 寬高之後每格 0 沿用上一格，1 後接完整像素。"""
     import numpy as np
-    w, h = map(int, source.readline().split())
+    version, width, height = source.readline().split()
+    if version != b'RGBA1':
+        raise ValueError('不支援的像素串流')
+    w, h = int(width), int(height)
     if w <= 0 or h <= 0:
         raise ValueError('畫面尺寸必須為正')
     size = w * h * 4
-    while data := source.read(size):
+    previous = None
+    while flag := source.read(1):
+        if flag == b'\0' and previous is not None:
+            yield previous
+            continue
+        if flag != b'\1':
+            raise ValueError('未知的像素標記或首格沒有完整畫面')
+        data = source.read(size)
         if len(data) != size:
             raise ValueError('缺少完整像素')
-        yield np.frombuffer(data, np.uint8).reshape(h, w, 4)
+        previous = np.frombuffer(data, np.uint8).reshape(h, w, 4)
+        yield previous
 
 
 def analyze(rec_dir):
