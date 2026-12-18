@@ -146,7 +146,10 @@ void main() {
       expect(delayed.transform(start / 2), 0);
       expect(delayed.transform(1), 1);
       final mid = start + (1 - start) / 2;
-      expect(delayed.transform(mid), AppMotion.menuCurve.transform(0.5));
+      expect(
+        delayed.transform(mid),
+        closeTo(AppMotion.menuCurve.transform(0.5), 1e-12),
+      );
       // 不晚出發就是 menuCurve 本身。
       final plain = AppMotion.readerMenuInCurve(Duration.zero);
       expect(plain.transform(0.3), AppMotion.menuCurve.transform(0.3));

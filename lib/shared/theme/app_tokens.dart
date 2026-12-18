@@ -482,45 +482,6 @@ class AppSpringCurve extends Curve {
   }
 }
 
-/// 從起步速度接著走、到終點停住的曲線：起點斜率 [slope]、終點斜率 0 的三次
-/// Hermite 曲線。斜率在 0–3 之間時一路往前、不超過終點；斜率 3 就是
-/// `1 - (1 - t)³`（easeOutCubic 的形狀）。動畫中途換目標或接手放開的手指時用：
-/// 從當下的速度接著走，速度不在換手的那一幀跳（拖曳返回送完、閱讀器連點翻頁）。
-class AppHandoffCurve extends Curve {
-  const AppHandoffCurve(this.slope);
-
-  /// 還要走 [distance]、起步速度 [velocity]（同單位每秒，往終點為正），在
-  /// [duration] 內走完的曲線。速度是 0 或往反方向時從靜止起步；快到在
-  /// [duration] 內一定衝過頭時，起步速度降到不衝過頭為止（斜率 3）。
-  factory AppHandoffCurve.continuing({
-    required double distance,
-    required double velocity,
-    required Duration duration,
-  }) {
-    final seconds = duration.inMicroseconds / 1e6;
-    if (distance <= 0 || seconds <= 0) return const AppHandoffCurve(0);
-    return AppHandoffCurve((velocity * seconds / distance).clamp(0.0, 3.0));
-  }
-
-  final double slope;
-
-  @override
-  double transformInternal(double t) {
-    final t2 = t * t, t3 = t2 * t;
-    return slope * (t3 - 2 * t2 + t) + 3 * t2 - 2 * t3;
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is AppHandoffCurve && other.slope == slope;
-
-  @override
-  int get hashCode => slope.hashCode;
-
-  @override
-  String toString() => 'AppHandoffCurve($slope)';
-}
-
 /// 全 App 的三次貝茲曲線：和 Flutter 同名曲線是同一條，求值改用 [AppCubic]。
 /// 新動畫要用 `Curves`、`Easing` 裡的三次貝茲曲線時，從這裡取。
 abstract final class AppCurves {

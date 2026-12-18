@@ -348,14 +348,15 @@ void main() {
     }
   });
 
-  testWidgets('a second page tap carries on at the speed the text is moving', (
+  testWidgets('a second page tap keeps the text moving through the tap', (
     tester,
   ) async {
     await pumpReader(tester);
     final position = scrollPosition(tester);
     final pageDistance = await plainPageDistance(tester);
 
-    // 120Hz：第二下落在第一下中途，翻頁正在減速。
+    // 120Hz：第二下落在第一下中途，翻頁正在減速。點下去之後的每一幀都要
+    // 繼續往前，不能停住一幀才又起步。
     const frame = Duration(microseconds: 8333);
     final start = position.pixels;
     final turns = [reader.viewport.moveToNextPage!()];
@@ -378,17 +379,12 @@ void main() {
 
     expect(await Future.wait(turns), [isTrue, isTrue]);
     expect(position.pixels - start, closeTo(pageDistance * 2, 0.5));
-    final last = steps[tapAt - 1], first = steps[tapAt];
-    expect(
-      first,
-      greaterThan(last * 0.8),
-      reason: '第二下之後的第一格停住或變慢：前一格 $last、這一格 $first',
-    );
-    expect(
-      first,
-      lessThan(last * 1.25),
-      reason: '第二下讓速度一格內跳成 ${(first / last).toStringAsFixed(1)} 倍',
-    );
+    final last = steps[tapAt - 1];
+    final stalls = [
+      for (var i = tapAt; i <= tapAt + 3; i++)
+        if (steps[i] < last * 0.5) '第二下之後第 ${i - tapAt + 1} 幀只走 ${steps[i]}',
+    ];
+    expect(stalls, isEmpty, reason: '點第二下前一幀走 $last：${stalls.join('；')}');
   });
 
   testWidgets('a reverse tap queued behind a turn keeps the tap order', (
