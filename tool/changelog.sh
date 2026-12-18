@@ -26,13 +26,13 @@
 # 測試：sh tool/changelog_test.sh
 set -eu
 
-# 不進 APK 的路徑：文件、網站、測試與測試的設定（dart_test.yaml）、靜態檢查的設定
-# （analysis_options.yaml）、Git hook、工具腳本，以及只跑檢查的 ci.yml、pr-title.yml、beta-state.yml
-# 與部署網站的 website-deploy.yml。android-release.yml 算 App 內容：APK 用它固定的 Flutter 版本與參數建置。
+# 排除文件、網站、測試、Git 設定與驗收流程。保留建置流程、套件授權及未知路徑，
+# 因為建置參數與安裝檔內的授權資訊都可能改變。移動檔案時分開檢查新舊路徑。
 is_app_path() {
   case $1 in
     *.md | docs/* | website/* | test/* | dart_test.yaml | analysis_options.yaml | \
-      .githooks/* | tool/* | \
+      .gitignore | android/.gitignore | ios/.gitignore | .gitattributes | .githooks/* | tool/* | \
+      integration_test/* | .maestro/* | .github/workflows/android-smoke.yml | \
       .github/workflows/ci.yml | .github/workflows/pr-title.yml | \
       .github/workflows/beta-state.yml | .github/workflows/website-deploy.yml) return 1 ;;
   esac
@@ -48,7 +48,7 @@ app_paths() {
 # git 的輸出先存進變數再篩：sh 的管線只看最後一個指令的結束碼，git 失敗會被當成沒有改動，
 # 發版就默默略過。
 app_files() {
-  diff=$(git -c core.quotePath=false diff --name-only "$1" "$2") || return 1
+  diff=$(git -c core.quotePath=false diff --no-renames --name-only "$1" "$2") || return 1
   changed=$(printf '%s\n' "$diff" | app_paths)
   [ -n "$changed" ] || return 0
   commits=$(git rev-list "$1..$2") || return 1
@@ -62,7 +62,7 @@ app_files() {
     fi
     # -c：合併提交只列和每個父提交都不同的檔案，也就是合併時另外改的；兩邊分支原本的改動
     # 由分支上的提交各自算。
-    files=$(git -c core.quotePath=false diff-tree --no-commit-id --name-only -r -c "$commit") || return 1
+    files=$(git -c core.quotePath=false diff-tree --no-renames --no-commit-id --name-only -r -c "$commit") || return 1
     touched="$touched
 $files"
   done
