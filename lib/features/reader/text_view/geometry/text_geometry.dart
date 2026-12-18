@@ -247,7 +247,7 @@ final class TextGeometry {
       final blockTop = _documentIndex.topOf(block.key);
       if (blockTop == null) continue;
       double localTop = 0;
-      double localBottom = _documentIndex.metricsFor(block.key)?.height ?? 0;
+      double localBottom = _documentIndex.extentOf(block.key) ?? 0;
       final boxes = _blockLocalBoxesForRange(blocks, block, range);
       if (boxes != null && boxes.isNotEmpty) {
         localTop = boxes.first.top;
@@ -307,7 +307,7 @@ final class TextGeometry {
     if (block.isIllustration) {
       // 插圖不佔字：記成圖後面那個字，往上偏到圖裡；還原時錨線落在圖裡
       // 就對齊圖頂（[scrollOffsetForAnchor]）。
-      final height = _documentIndex.metricsFor(hit.key)?.height ?? 0.0;
+      final height = _documentIndex.extentOf(hit.key) ?? 0.0;
       final visual = (worldY - (hit.blockTop + height))
           .clamp(
             ReaderLocation.minVisualOffsetPx,
@@ -448,7 +448,7 @@ final class TextGeometry {
     }
     final at = _paragraphPointAt(blocks, hit, point.dx);
     if (at == null) {
-      final height = _documentIndex.metricsFor(hit.key)?.height ?? 0.0;
+      final height = _documentIndex.extentOf(hit.key) ?? 0.0;
       return (
         blocks: blocks,
         offset: hit.offsetInBlock < height / 2

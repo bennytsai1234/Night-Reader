@@ -346,6 +346,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     super.didChangeDependencies();
     _veil.reduceMotion = MediaQuery.disableAnimationsOf(context);
     _veil.skeletonReveal = SkeletonReveal.of(context);
+    // 和整頁對齊實體像素（ReaderPixelAlignment）用同一個倍率。
+    _documentIndex.pixelRatio = MediaQuery.devicePixelRatioOf(context);
   }
 
   @override
