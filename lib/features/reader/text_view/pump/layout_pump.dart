@@ -41,7 +41,7 @@ final class LayoutPump {
   PumpState _state = PumpState.idle;
   ({int first, int last})? _demand;
   int? _scheduledFrame;
-  final _frameWork = Stopwatch();
+  final _frameWork = _WorkClock();
   int _sliceEndMicros = 0;
   int _discardedWorkCount = 0;
   bool _draining = false;
@@ -49,7 +49,7 @@ final class LayoutPump {
 
   int get queueDepth => _queue.length;
   int get discardedWorkCount => _discardedWorkCount;
-  int get frameWorkMicros => _frameWork.elapsedMicroseconds;
+  int get frameWorkMicros => _frameWork.elapsedMicros;
   int maxCharsForBudget(Duration budget) => _costModel.maxCharsFor(budget);
 
   Stream<BlockReady> get completed => _completed.stream;
@@ -114,10 +114,14 @@ final class LayoutPump {
       }
     }
     invalidateChapter(source.chapterIndex);
+    late final _ChapterWork work;
     final probe = ParagraphProbe(
-      shouldYield: () => frameWorkMicros >= _sliceEndMicros,
+      shouldYield: () {
+        _chargeMeasured(work);
+        return frameWorkMicros >= _sliceEndMicros;
+      },
     );
-    final work = _ChapterWork(
+    work = _ChapterWork(
       source,
       priority.index,
       probe,
@@ -218,6 +222,7 @@ final class LayoutPump {
           work.fail(error, stack);
           rethrow;
         }
+        if (work is _ChapterWork) _chargeMeasured(work);
         if (done) {
           completed += 1;
         } else if (!_disposed && _wantsChapter(work.chapter)) {
@@ -247,8 +252,15 @@ final class LayoutPump {
     return completed;
   }
 
+  /// 固定成本只在離線重播啟用：把上次記帳後新量的字素算進本幀。
+  void _chargeMeasured(_ChapterWork work) {
+    final measured = work.probe.measured;
+    _frameWork.charge(measured - work.charged);
+    work.charged = measured;
+  }
+
   void _layoutTask(LayoutTask task) {
-    final started = Stopwatch()..start();
+    final started = _frameWork.lap();
     final paragraph = _buildParagraph(task);
     final groupBlocks = task.groupBlocks;
     if (task.readerOwnedLinePlan) {
@@ -286,8 +298,11 @@ final class LayoutPump {
         metricsList[i],
       );
     }
-    final elapsed = started.elapsed;
-    _costModel.record(charCount: task.layoutText.length, elapsed: elapsed);
+    _frameWork.charge(task.layoutText.length);
+    _costModel.record(
+      charCount: task.layoutText.length,
+      elapsed: started.elapsed,
+    );
     for (var i = 0; i < keys.length; i += 1) {
       _completed.add(
         BlockReady(key: keys[i], epoch: task.epoch, metrics: metricsList[i]),
@@ -372,14 +387,9 @@ final class LayoutPump {
       }
 
       var cursor = 0;
-      var transactionIndex = 0;
       while (cursor < text.length) {
-        final indentChars =
-            head.isTitle || head.isContinuation || transactionIndex > 0
-            ? 0
-            : textIndent;
-        late final VisualLineBlockPlan plan;
-        for (final step in _lineLayoutEngine.planBlockSteps(
+        final windowStart = cursor;
+        for (final plan in _lineLayoutEngine.planBlockSteps(
           probe: probe,
           text: text,
           start: cursor,
@@ -387,43 +397,44 @@ final class LayoutPump {
           textStyle: textStyle,
           contentWidth: contentWidth,
           cellWidth: cellWidth,
-          indentChars: indentChars,
+          indentChars: head.isTitle || head.isContinuation || cursor > 0
+              ? 0
+              : textIndent,
         )) {
-          if (step == null) {
+          if (plan == null) {
             yield null;
-          } else {
-            plan = step;
+            continue;
           }
-        }
-        if (plan.end <= cursor || plan.end > text.length) {
-          throw StateError(
-            'VisualLineLayoutEngine returned a non-advancing transaction.',
-          );
-        }
+          if (plan.end <= cursor || plan.end > text.length) {
+            throw StateError('Invalid visual-line boundary.');
+          }
 
-        final planned = ChapterBlock(
-          key: BlockKey(
-            chapterIndex: source.chapterIndex,
-            blockIndex: blockIndex,
-          ),
-          text: text.substring(cursor, plan.end),
-          charRange: ChapterTextRange(
-            groupStart + cursor,
-            groupStart + plan.end,
-          ),
-          sourceParagraphIndex: head.sourceParagraphIndex,
-          isTitle: head.isTitle,
-          isContinuation: head.isContinuation || transactionIndex > 0,
-          layoutBreakBefore: head.layoutBreakBefore || transactionIndex > 0,
-          visualLineBreakOffsets: plan.visualLineBreakOffsets,
-          visualLineSpacers: plan.spacers,
-        );
-        for (final part in planned.drawableParts) {
-          yield part;
-          blockIndex++;
+          final planned = ChapterBlock(
+            key: BlockKey(
+              chapterIndex: source.chapterIndex,
+              blockIndex: blockIndex,
+            ),
+            text: text.substring(cursor, plan.end),
+            charRange: ChapterTextRange(
+              groupStart + cursor,
+              groupStart + plan.end,
+            ),
+            sourceParagraphIndex: head.sourceParagraphIndex,
+            isTitle: head.isTitle,
+            isContinuation: head.isContinuation || cursor > 0,
+            layoutBreakBefore: head.layoutBreakBefore || cursor > 0,
+            visualLineBreakOffsets: plan.visualLineBreakOffsets,
+            visualLineSpacers: plan.spacers,
+          );
+          for (final part in planned.drawableParts) {
+            yield part;
+            blockIndex++;
+          }
+          cursor = plan.end;
         }
-        cursor = plan.end;
-        transactionIndex += 1;
+        if (cursor == windowStart) {
+          throw StateError('Visual-line planning did not advance.');
+        }
       }
     }
   }
@@ -610,6 +621,7 @@ final class _ChapterWork extends _PumpWork {
   @override
   int get priority => _priority;
   final ParagraphProbe probe;
+  int charged = 0;
   final void Function(ChapterBlocks chapter)? onProgress;
   final Iterator<ChapterBlock?> steps;
   final Completer<ChapterBlocks?> result = Completer<ChapterBlocks?>();
@@ -643,4 +655,48 @@ final class _ChapterWork extends _PumpWork {
   void fail(Object error, StackTrace stack) {
     if (!result.isCompleted) result.completeError(error, stack);
   }
+}
+
+/// 排版工作的計時。正式包量真實時間；離線重播用
+/// `--dart-define=READER_FIXED_LAYOUT_COST=<微秒>` 改成每量一個字素、每排一個
+/// 字各算固定微秒，同一版本在快慢不同的電腦上排出相同的幀。
+final class _WorkClock {
+  static const int _fixedMicrosPerChar = int.fromEnvironment(
+    'READER_FIXED_LAYOUT_COST',
+  );
+
+  final _watch = Stopwatch();
+  int _charged = 0;
+
+  int get elapsedMicros =>
+      _fixedMicrosPerChar > 0 ? _charged : _watch.elapsedMicroseconds;
+
+  void start() => _watch.start();
+  void stop() => _watch.stop();
+  void reset() {
+    _watch.reset();
+    _charged = 0;
+  }
+
+  void charge(int chars) {
+    if (_fixedMicrosPerChar > 0) _charged += chars * _fixedMicrosPerChar;
+  }
+
+  /// 單筆工作的耗時，給成本估算用。
+  _WorkLap lap() => _WorkLap(this);
+}
+
+final class _WorkLap {
+  _WorkLap(this._clock)
+    : _start = _clock._charged,
+      _watch = _WorkClock._fixedMicrosPerChar > 0
+          ? null
+          : (Stopwatch()..start());
+
+  final _WorkClock _clock;
+  final int _start;
+  final Stopwatch? _watch;
+
+  Duration get elapsed =>
+      _watch?.elapsed ?? Duration(microseconds: _clock._charged - _start);
 }

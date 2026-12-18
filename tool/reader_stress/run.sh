@@ -3,9 +3,17 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # quality 另跑淺深色逐幀重播和同一版本錄好的 Android 快滑追蹤。
+# ideal 驗收快滑：長段落淺色一組（ideal-long-light，每段約 400 字）先跑一輪，再照它每步
+# 停到的位置停穩重拍成理想畫面逐步對照。另可指定 ideal-light、ideal-dark、ideal-long-dark。
+# fling 驗收真手手勢：120 Hz 觸控的抖動、按住、慢拖、中速、按住微捲、加速甩出與放手後的慣性，
+# 逐幀對照獨立算出的位置與理想畫面（長段落淺色）。
+# BEFORE=<改前輸出目錄> 時再套「不可比改前差」的規則。QUALITY_STEP、QUALITY_FAST 調急捲段
+# 每幀位移與幀數，READER_FIXED_LAYOUT_COST 調每字的固定排版成本（微秒）。
 traces=
 if [[ $# == 1 && $1 == visual ]]; then
   set -- quality-light quality-dark
+elif [[ $# == 1 && $1 == ideal ]]; then
+  set -- ideal-long-light
 elif [[ ${1:-} == quality ]]; then
   if [[ $# != 2 || ! -d "$2" ]]; then
     echo '用法：tool/reader_stress/run.sh quality <包含向前及往返各三輪的追蹤目錄>' >&2
@@ -19,8 +27,8 @@ if (( $# == 0 )); then set -- all; fi
 if [[ "$1" == all && $# == 1 ]]; then set -- "${all[@]}"; fi
 for group in "$@"; do
   case "$group" in
-    fixed|close|ctrl|edge|light|dark|soak|gc|continuous|return|quality-light|quality-dark) ;;
-    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge light dark soak gc continuous return | visual | quality <追蹤目錄>]" >&2; exit 2 ;;
+    fixed|close|ctrl|edge|light|dark|soak|gc|continuous|return|quality-light|quality-dark|ideal-light|ideal-dark|ideal-long-light|ideal-long-dark|fling) ;;
+    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge light dark soak gc continuous return | visual | ideal | ideal-light ideal-dark ideal-long-light ideal-long-dark | fling | quality <追蹤目錄>]" >&2; exit 2 ;;
   esac
 done
 
@@ -41,23 +49,51 @@ for group in "$@"; do
     gc|continuous) target=latency; frame_gc=1; flags+=(--enable-vmservice) ;;
     light) mode=pixels ;;
     dark) mode=pixels; flags+=(--dart-define=DARK=true) ;;
-    quality-light|quality-dark)
+    quality-light|quality-dark|ideal-light|ideal-dark|ideal-long-light|ideal-long-dark)
       target=quality
-      if [[ "$group" == quality-dark ]]; then flags+=(--dart-define=DARK=true); fi
+      if [[ $group == ideal-long-* ]]; then flags+=(--dart-define=LONG_PARAGRAPHS=true); fi
+      # 排版時間用固定成本，同一版本每次重播相同；預設每字 2 微秒，同排版成本估算的初值。
+      flags+=("--dart-define=READER_FIXED_LAYOUT_COST=${READER_FIXED_LAYOUT_COST:-2}")
+      if [[ $group == *-dark ]]; then flags+=(--dart-define=DARK=true); fi
+      step=${QUALITY_STEP:-}
+      fast=${QUALITY_FAST:-}
+      # 驗收加超出預排範圍的急捲：每幀 1500 邏輯像素（2.5 個畫面）、24 幀，從第 3 章起捲。
+      if [[ $group == ideal-* ]]; then
+        step=${step:-1500}; fast=${fast:-24}; flags+=(--dart-define=QUALITY_START=3)
+      fi
+      if [[ -n $step ]]; then flags+=("--dart-define=QUALITY_STEP=$step"); fi
+      if [[ -n $fast ]]; then flags+=("--dart-define=QUALITY_FAST=$fast"); fi
+      ;;
+    fling)
+      target=fling
+      # 理想輪沿用 quality.dart 的書，要和 fling.dart 一樣從第 3 章起。
+      flags+=(--dart-define=LONG_PARAGRAPHS=true --dart-define=QUALITY_START=3
+        "--dart-define=READER_FIXED_LAYOUT_COST=${READER_FIXED_LAYOUT_COST:-2}")
       ;;
   esac
   echo "執行 $group"
   start=$SECONDS
   status=0
   dest=$out
-  if [[ $target == quality ]]; then dest="$out/$group"; fi
+  if [[ $target == quality || $target == fling ]]; then dest="$out/$group"; fi
   FRAME_GC=$frame_gc bash tool/flutter_test.sh --no-pub "tool/reader_stress/$target.dart" \
     "--dart-define=READER_STRESS=$mode" "--dart-define=STRESS_OUTPUT=$dest" \
     "${flags[@]}" > "$out/$group.log" 2>&1 || status=$?
-  if [[ $target == quality ]]; then
+  if [[ $group == ideal-* || $group == fling ]] && (( ! status )); then
+    FRAME_GC=0 bash tool/flutter_test.sh --no-pub "tool/reader_stress/$target.dart" \
+      "--dart-define=STRESS_OUTPUT=$dest-ideal" --dart-define=IDEAL=true "--dart-define=REPLAY=$dest" \
+      "${flags[@]}" > "$out/$group-ideal.log" 2>&1 || status=$?
+  fi
+  if [[ $target == quality || $target == fling ]]; then
     if (( status )); then
-      cat "$out/$group.log"
+      cat "$out/$group.log" "$out/$group-ideal.log" 2>/dev/null || true
       status=2
+    elif [[ $group == ideal-* || $group == fling ]]; then
+      before=()
+      if [[ -n ${BEFORE:-} ]]; then before=(--before "$BEFORE/$group.json"); fi
+      python3 "tool/reader_stress/$target.py" "$dest" --ideal "$dest-ideal" "${before[@]}" \
+        > "$dest.json" || status=$?
+      echo "對照理想畫面 $dest.json"
     else
       python3 tool/reader_stress/quality.py "$dest" > "$dest.json" || status=$?
       echo "逐幀結果 $dest.json"
@@ -66,7 +102,7 @@ for group in "$@"; do
   elapsed=$((SECONDS-start))
   printf '%s\t%s\t%s\n' "$group" "$elapsed" "$status" >> "$out/times.tsv"
   if (( status )); then
-    if [[ $target != quality ]]; then cat "$out/$group.log"; status=1; fi
+    if [[ $target != quality && $target != fling ]]; then cat "$out/$group.log"; status=1; fi
     echo "$group 失敗，耗時 $elapsed 秒" >&2
     if (( status > failed )); then failed=$status; fi
   else

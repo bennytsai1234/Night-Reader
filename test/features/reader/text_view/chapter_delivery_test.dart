@@ -14,6 +14,28 @@ String _paragraph(int index, int length) =>
     '第${index.toString().padLeft(3, '0')}段${'文' * (length - 6)}。';
 
 void main() {
+  testWidgets('連續捲過章界再捲回，上一章原本看得到的段落都還在畫面上', (tester) async {
+    final (reader, position, next) = await _atFrontier(tester);
+    final (move, release) = await _dragToEdge(tester, position);
+    final previous = _visible().keys.toSet();
+    expect(previous, isNotEmpty);
+    expect(previous.every((key) => key.chapterIndex == 0), isTrue);
+    next.complete([for (var i = 0; i < 100; i++) _paragraph(i, 80)].join('\n'));
+    for (var i = 0; i < 70; i++) {
+      await move(-16);
+      _visible();
+    }
+    expect(reader.runtime.state.visibleLocation.chapterIndex, 1);
+    for (var i = 0; i < 70; i++) {
+      await move(16);
+      _visible();
+    }
+    expect(reader.runtime.state.visibleLocation.chapterIndex, 0);
+    expect(_visible().keys, containsAll(previous));
+    await release(cancel: true);
+    await tester.pumpAndSettle(_step);
+  });
+
   for (final count in [20, 80, 200]) {
     testWidgets('章末持續拖動，1600 字分 $count 段時先接上章首', (tester) async {
       final result = await _crossChapter(tester, [

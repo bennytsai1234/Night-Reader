@@ -10,7 +10,7 @@ import unittest
 
 from PIL import Image, ImageDraw
 
-from quality import compare, inspect, main, movement, snap
+from quality import against_ideal, compare, inspect, judge, main, movement, snap
 
 
 class QualityTest(unittest.TestCase):
@@ -156,6 +156,142 @@ class QualityTest(unittest.TestCase):
         self.rows.pop()
         self.write_records()
         self.assertEqual(self.status(), 2)
+
+    def move_to(self, i, y):
+        """把第 i 幀改成停在 y 的正確畫面。"""
+        offset = snap(y)
+        self.rows[i].update(target=y, position=y, blocks=[
+            [n, 0, n*96-offset, (n+1)*96-offset] for n in range(4)
+            if n*96 < offset+96 and (n+1)*96 > offset])
+        self.save(i, self.page(offset))
+        self.write_records()
+
+    def ideal(self):
+        ideal = copytree(self.folder, self.folder / 'ideal')
+        meta = json.loads((ideal / 'complete.json').read_text())
+        meta['ideal'] = True
+        (ideal / 'complete.json').write_text(json.dumps(meta))
+        return ideal
+
+    def test_jump_beyond_one_screen_is_left_to_ideal(self):
+        self.move_to(9, 216)
+        self.move_to(12, 216)
+        self.assertEqual(self.codes(), {})
+
+    def test_ideal_matches_correct_replay(self):
+        ideal = self.ideal()
+        result = against_ideal(self.folder, ideal)
+        self.assertEqual(result['failed'], [])
+        with self.assertRaisesRegex(ValueError, '放反'):
+            against_ideal(ideal, self.folder)
+
+    def test_ideal_flags_stuck_missing_and_one_pixel(self):
+        ideal = self.ideal()
+        # 第 6 步手勢要到 36，畫面卻停在上一步的 12。
+        self.save(6, self.page(12))
+        # 第 8 步理想畫面看得到第 2 段，實際沒畫出。
+        page = self.page(110)
+        page.paste('white', (0, 192-110, 48, 96))
+        self.save(8, page)
+        self.rows[8]['blocks'] = [b for b in self.rows[8]['blocks'] if b[0] != 2]
+        self.write_records()
+        # 第 10 步只差 1 像素。
+        page = self.page(216)
+        page.putpixel((30, 40), (9, 9, 9))
+        self.save(10, page)
+        result = against_ideal(self.folder, ideal)
+        kinds = {s['frame']: [i['kind'] for i in s['issues']] for s in result['steps']}
+        self.assertEqual(kinds, {6: ['畫面位移不符'], 8: ['缺段'], 10: ['像素不同']})
+        self.assertEqual(result['steps'][2]['issues'][0]['rect'], [30, 40, 31, 41])
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            self.assertEqual(main([str(self.folder), '--ideal', str(ideal)]), 1)
+
+    def move_at(self, i, y):
+        """第 i 幀手勢目標不變，畫面卻停在 y。"""
+        target = self.rows[i]['target']
+        self.move_to(i, y)
+        self.rows[i]['target'] = target
+        self.write_records()
+
+    def test_ideal_judges_each_step_once(self):
+        # 第 6 步停住、第 7 步一次跳回：只有這兩步不合格。
+        self.move_at(6, 12)
+        result = against_ideal(self.folder, self.ideal())
+        self.assertEqual(result['failed'], [6, 7])
+        self.assertEqual(result['steps'][0]['issues'],
+                         [dict(kind='畫面位移不符', requested=24, moved=0)])
+
+    def test_lag_is_not_counted_again_on_later_steps(self):
+        # 第 6 步少走 2，之後照手勢移動，到第 10 步才補回。
+        for i in range(6, 10):
+            self.move_at(i, self.rows[i]['target'] - 2)
+        self.assertEqual(against_ideal(self.folder, self.ideal())['failed'], [6, 10])
+
+    def test_reaching_book_start_is_not_a_stuck_step(self):
+        for row in self.rows:
+            row['extent'] = [0, 216]
+        # 落後在第 6 步，回程因此提早到頂；到頂後捲不動的步只記下不算錯。
+        for i in range(6, 10):
+            self.move_at(i, self.rows[i]['target'] - 2)
+        self.move_at(10, 214)
+        for i in range(11, 24):
+            self.move_at(i, max(0, self.rows[i]['target'] - 2))
+        result = against_ideal(self.folder, self.ideal())
+        self.assertEqual(result['failed'], [6])
+        self.assertEqual(result['at_book_start'], [18, 19, 20, 21])
+
+    def test_waiting_for_previous_chapter_is_a_stuck_step(self):
+        # 停在已載入內容的上緣，但畫面上不是全書第一段：上一章還沒接上，算停住。
+        for row in self.rows:
+            row['extent'] = [96, 216]
+        for i in range(14, 24):
+            self.move_at(i, 96)
+        result = against_ideal(self.folder, self.ideal())
+        self.assertEqual(result['failed'], list(range(14, 22)))
+        self.assertEqual(result['at_book_start'], [])
+
+    def test_ideal_must_be_unique_per_position(self):
+        ideal = self.ideal()
+        self.page(215).save(ideal / '11.png')
+        with self.assertRaisesRegex(ValueError, '同位置卻不同'):
+            against_ideal(self.folder, ideal)
+
+    def test_fresh_open_must_share_layout(self):
+        self.move_to(9, 216)
+        self.move_to(12, 216)
+        self.rows[9]['blocks'] = [[0, n, n*40-7, n*40+33] for n in range(4)]
+        self.write_records()
+        ideal = self.ideal()
+        fresh = [[0, n, n*40-2.5, n*40+37.5] for n in range(1, 5)]
+        (ideal / 'fresh-9.json').write_text(json.dumps(fresh))
+        self.assertEqual(against_ideal(self.folder, ideal)['fresh'],
+                         [dict(frame=9, blocks=3, shift=4.5)])
+        with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+            self.assertEqual(main([str(self.folder), '--ideal', str(ideal)]), 0)
+        fresh[2][3] += 1
+        (ideal / 'fresh-9.json').write_text(json.dumps(fresh))
+        with self.assertRaisesRegex(ValueError, '排版不同'):
+            against_ideal(self.folder, ideal)
+
+    def test_judge_requires_same_path_and_conditions(self):
+        ideal = self.ideal()
+        before = against_ideal(self.folder, ideal)
+        self.assertTrue(judge(before, against_ideal(self.folder, ideal))['passed'])
+        self.rows[3]['target'] = 1.5
+        self.write_records()
+        (ideal / 'frames.jsonl').write_text((self.folder / 'frames.jsonl').read_text())
+        with self.assertRaisesRegex(ValueError, '手勢路徑或重播條件不同'):
+            judge(before, against_ideal(self.folder, ideal))
+
+    def test_judge_never_accepts_new_failures(self):
+        before = dict(frames=24, failed=[3, 4])
+        self.assertTrue(judge(before, dict(frames=24, failed=[]))['passed'])
+        self.assertTrue(judge(before, dict(frames=24, failed=[4]))['passed'])
+        self.assertFalse(judge(before, dict(frames=24, failed=[3, 4]))['passed'])
+        self.assertEqual(judge(before, dict(frames=24, failed=[5]))['regressed'], [5])
+        self.assertFalse(judge(before, dict(frames=24, failed=[5]))['passed'])
+        with self.assertRaises(ValueError):
+            judge(before, dict(frames=23, failed=[]))
 
 
 if __name__ == '__main__':

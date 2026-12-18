@@ -27,6 +27,9 @@ final class ParagraphProbe {
   ui.Paragraph? _paragraph;
   final glyphs = <ShapedGrapheme>[];
 
+  /// 累計量過的字素數，換視窗清掉字形也不歸零，給排版計時記帳。
+  int measured = 0;
+
   void begin(ui.Paragraph paragraph) {
     assert(_paragraph == null);
     _paragraph = paragraph;
@@ -65,6 +68,7 @@ final class ParagraphProbe {
         ),
       );
       offset = range.end;
+      measured++;
       if (glyphs.length % 8 == 0 && (shouldYield?.call() ?? false)) {
         return false;
       }

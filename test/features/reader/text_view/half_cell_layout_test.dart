@@ -185,6 +185,85 @@ void main() {
     expect(probe.glyphs, isEmpty);
   });
 
+  test('量到段尾後分批交出，不再逐批重讀同一段的字形', () {
+    for (final length in [230, 321]) {
+      final text = '一' * length;
+      final measured = <ShapedGrapheme>{};
+      final probe = ParagraphProbe(shouldYield: () => true);
+      final ends = <int>[];
+      for (final plan in _engine.planBlockSteps(
+        probe: probe,
+        text: text,
+        start: 0,
+        maxBlockChars: 89,
+        textStyle: _style,
+        contentWidth: 400,
+        cellWidth: _cell,
+        indentChars: 2,
+      )) {
+        if (plan == null) {
+          measured.addAll(probe.glyphs);
+        } else {
+          ends.add(plan.end);
+        }
+      }
+      expect(ends, length == 230 ? [78, 158, 230] : [78, 158, 238, 321]);
+      expect(measured.length, length);
+      expect(probe.glyphs, isEmpty);
+    }
+  });
+
+  test('跨量字視窗沿用換行時，字位、首行縮排與每批補白都和逐批重算相同', () {
+    for (final text in [
+      '一二三四五，六七八九。' * 87,
+      '一二三四abc 56，七八「九😀十」……' * 31,
+      '${'一二三四五六七八九十' * 27}${'hello ' * 65}九十一二',
+    ]) {
+      const limit = 67;
+      const width = 160.0;
+      final probe = ParagraphProbe(shouldYield: () => true);
+      var cursor = 0;
+      while (cursor < text.length) {
+        final start = cursor;
+        for (final plan in _engine.planBlockSteps(
+          probe: probe,
+          text: text,
+          start: start,
+          maxBlockChars: limit,
+          textStyle: _style,
+          contentWidth: width,
+          cellWidth: _cell,
+          indentChars: start == 0 ? 2 : 0,
+        )) {
+          if (plan == null) continue;
+          final expected = _engine.planBlock(
+            text: text,
+            start: cursor,
+            maxBlockChars: limit,
+            textStyle: _style,
+            contentWidth: width,
+            cellWidth: _cell,
+            indentChars: cursor == 0 ? 2 : 0,
+          );
+          expect(plan.end, expected.end, reason: '起點 $cursor');
+          expect(plan.visualLineBreakOffsets, expected.visualLineBreakOffsets);
+          expect(plan.spacers, _spacers(expected.spacers));
+          final drawn = _draw(
+            text.substring(cursor, plan.end),
+            plan,
+            width,
+            indent: cursor == 0 ? 2 : 0,
+          );
+          drawn.paragraph.dispose();
+          cursor = plan.end;
+        }
+        expect(cursor, greaterThan(start));
+      }
+      expect(cursor, text.length);
+      expect(probe.glyphs, isEmpty);
+    }
+  });
+
   test('跳章時可以直接釋放讀到一半的段落', () {
     final probe = ParagraphProbe(shouldYield: () => true);
     const text = '一二三四五六七八九十';
