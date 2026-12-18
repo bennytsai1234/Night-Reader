@@ -10,10 +10,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
+import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 
 import '../support/app_harness.dart';
@@ -135,13 +137,12 @@ Future<List<FrameCost>> _measureFlings(
 
 /// 手指按著拖 [frames] 幀後按返回（手指還沒放），量按返回到閱讀頁開始退出
 /// 的真實時間。等待時每一步只推 1ms 假時間、讓出 1ms 真實時間，資料庫的
-/// 回覆照真實時間到。[busy] 在按返回前開始（在真實時間裡），代表同時佔著
-/// 資料庫的寫入。
+/// 回覆照真實時間到。[busy] 在另一筆寫入交易還沒提交時按返回。
 Future<void> _measureExit(
   WidgetTester tester,
   String label, {
   required int frames,
-  Future<void> Function()? busy,
+  bool busy = false,
 }) async {
   final gesture = await tester.startGesture(_start);
   for (var frame = 1; frame <= frames; frame++) {
@@ -152,12 +153,32 @@ Future<void> _measureExit(
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump(const Duration(milliseconds: 16));
   }
+  final visible = tester
+      .widget<ReaderTextView>(find.byType(ReaderTextView))
+      .runtime
+      .captureVisibleLocation()!;
   Future<void>? occupying;
-  if (busy != null) {
-    await tester.runAsync(() async => occupying = busy());
+  late Completer<void> release;
+  if (busy) {
+    await tester.runAsync(() async {
+      final started = Completer<void>();
+      release = Completer<void>();
+      final dao = getIt<ChapterDao>();
+      final chapters = _bulkChapters();
+      occupying = dao.transaction(() async {
+        await dao.insertChapters([chapters.first]);
+        started.complete();
+        await release.future;
+        await dao.insertChapters(chapters.sublist(1));
+      });
+      // 開始交易失敗時直接回報，不讓測試永遠等不到第一筆。
+      await Future.any([started.future, occupying!]);
+      expect(started.isCompleted, isTrue);
+    });
   }
   final clock = Stopwatch()..start();
   unawaited(goBack(tester));
+  if (busy) release.complete();
   var steps = 0;
   while (!_leaving() && steps < 5000) {
     await tester.runAsync(
@@ -174,20 +195,34 @@ Future<void> _measureExit(
   );
   expect(_leaving(), isTrue, reason: '$label 按返回後沒有退出');
   await gesture.up();
-  if (occupying case final pending?) await tester.runAsync(() => pending);
+  await tester.runAsync(() async {
+    await occupying;
+    if (busy) {
+      expect(await getIt<ChapterDao>().getByBook(_bulkUrl), hasLength(3000));
+    }
+  });
   await rest(tester);
+  final saved = await tester.runAsync(
+    () => getIt<BookDao>().getByUrl(kBookUrl),
+  );
+  expect(
+    (saved?.chapterIndex, saved?.charOffset),
+    (visible.chapterIndex, visible.charOffset),
+    reason: label,
+  );
 }
 
 /// 一筆大量寫入：另一本書的三千章目錄。
-Future<void> _bulkInsert(int round) => getIt<ChapterDao>().insertChapters([
+const _bulkUrl = 'https://bulk.test/1/';
+List<BookChapter> _bulkChapters() => [
   for (var i = 0; i < 3000; i++)
     BookChapter(
-      url: 'https://bulk.test/$round/c$i.html',
+      url: '${_bulkUrl}c$i.html',
       title: '第$i章',
-      bookUrl: 'https://bulk.test/$round/',
+      bookUrl: _bulkUrl,
       index: i,
     ),
-]);
+];
 
 void main() {
   setUpAll(loadScreenshotFonts);
@@ -225,12 +260,7 @@ void main() {
     await _measureExit(tester, '拖動中按返回', frames: 127);
     await openReader(tester);
     await rest(tester);
-    await _measureExit(
-      tester,
-      '拖動中按返回（資料庫同時有一筆大量寫入）',
-      frames: 127,
-      busy: () => _bulkInsert(1),
-    );
+    await _measureExit(tester, '拖動中按返回（資料庫同時有一筆大量寫入）', frames: 127, busy: true);
 
     await tester.runAsync(writes.cancel);
     await tearDownApp(tester);
