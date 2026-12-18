@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
@@ -8,6 +11,8 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/features/search/search_model.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/pending_searches.dart';
 
 /// 記下送出的書源與搜尋是否結束。
 class _RecordingCallback implements SearchModelCallback {
@@ -37,9 +42,13 @@ class _RecordingCallback implements SearchModelCallback {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(ChineseUtils.initialize);
+  late PendingSearches writes;
   late AppDatabase db;
 
   setUp(() async {
+    writes = PendingSearches();
     SharedPreferences.setMockInitialValues({});
     final getIt = GetIt.instance;
     await getIt.reset();
@@ -50,30 +59,44 @@ void main() {
   });
 
   tearDown(() async {
-    await db.close();
+    try {
+      await writes.wait();
+    } finally {
+      await db.close();
+    }
     await GetIt.instance.reset();
   });
 
-  // 沒有搜尋網址的書源會立刻失敗，不連網就能看送出了哪些。
   final sources = [
     for (final name in ['甲', '乙', '丙'])
       BookSource(bookSourceUrl: 'https://$name.example', bookSourceName: name),
   ];
 
-  /// 讓搜尋往前跑到停下來（等暫停或全部結束）。
-  Future<void> settle() =>
-      Future<void>.delayed(const Duration(milliseconds: 50));
-
-  test('a paused search sends no source until it resumes', () async {
-    final callback = _RecordingCallback();
-    final model = SearchModel(callback: callback)..pause();
+  Future<(SearchModel, Future<void>)> startPaused(
+    _RecordingCallback callback,
+  ) async {
+    final chosen = Completer<void>();
+    final model = SearchModel(
+      callback: callback,
+      onResponseWrite: writes.track,
+      loader: (_, _, {cancelToken, page = 1}) async => const [],
+    )..pause();
+    model.onSourcesChosen = (_) => chosen.complete();
 
     final search = model.searchSources(
       key: '夜讀',
       sources: sources,
       precisionSearch: false,
     );
-    await settle();
+    await chosen.future;
+    // 讓已排定的書源都走到暫停點。
+    await Future<void>(() {});
+    return (model, search);
+  }
+
+  test('a paused search sends no source until it resumes', () async {
+    final callback = _RecordingCallback();
+    final (model, search) = await startPaused(callback);
     expect(callback.started, isEmpty);
     expect(callback.finished, isFalse);
 
@@ -85,14 +108,7 @@ void main() {
 
   test('leaving search while paused ends the waiting search', () async {
     final callback = _RecordingCallback();
-    final model = SearchModel(callback: callback)..pause();
-
-    final search = model.searchSources(
-      key: '夜讀',
-      sources: sources,
-      precisionSearch: false,
-    );
-    await settle();
+    final (model, search) = await startPaused(callback);
     model.dispose();
 
     await search.timeout(const Duration(seconds: 1));

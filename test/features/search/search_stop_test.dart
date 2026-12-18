@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
@@ -15,7 +16,9 @@ import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/features/search/search_model.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 回應都在記憶體裡；`slow.test` 晚一點回，搜尋停在它之前。
+import '../../support/pending_searches.dart';
+
+/// 回應都在記憶體裡；`slow.test` 等到搜尋取消才放行。
 class _MemoryAdapter implements HttpClientAdapter {
   @override
   Future<ResponseBody> fetch(
@@ -24,7 +27,7 @@ class _MemoryAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     if (options.uri.host == 'slow.test') {
-      await Future<void>.delayed(const Duration(milliseconds: 300));
+      await cancelFuture!;
     }
     return ResponseBody.fromBytes(
       utf8.encode('<div class="item"><a href="/b/1">夜讀</a></div>'),
@@ -70,9 +73,13 @@ class _StopAfterFirst implements SearchModelCallback {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(ChineseUtils.initialize);
+  late PendingSearches writes;
   late AppDatabase db;
 
   setUp(() async {
+    writes = PendingSearches();
     SharedPreferences.setMockInitialValues({});
     final getIt = GetIt.instance;
     await getIt.reset();
@@ -87,7 +94,11 @@ void main() {
   });
 
   tearDown(() async {
-    await db.close();
+    try {
+      await writes.wait();
+    } finally {
+      await db.close();
+    }
     await GetIt.instance.reset();
   });
 
@@ -108,7 +119,7 @@ void main() {
   test('stopping keeps the results that already arrived', () async {
     late SearchModel model;
     final callback = _StopAfterFirst(() => model.stopSearch());
-    model = SearchModel(callback: callback);
+    model = SearchModel(callback: callback, onResponseWrite: writes.track);
     addTearDown(model.dispose);
 
     await model.searchSources(
@@ -124,7 +135,7 @@ void main() {
   test('cancelling for a new search drops results not yet shown', () async {
     late SearchModel model;
     final callback = _StopAfterFirst(() => model.cancelSearch());
-    model = SearchModel(callback: callback);
+    model = SearchModel(callback: callback, onResponseWrite: writes.track);
     addTearDown(model.dispose);
 
     await model.searchSources(
