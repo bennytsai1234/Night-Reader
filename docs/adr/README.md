@@ -52,7 +52,7 @@
 |---|---|
 | [0007](0007-latin-runs-snap-to-half-cells.md) | 英數字段補到半格，emoji 佔一格 |
 | [0019](0019-justify-by-spreading-residual-into-letter-spacing.md) | 左右對齊把湊不滿一格的空隙攤進字距 |
-| [0026](0026-kinsoku-spreads-into-the-pulled-line.md) | 換行做避頭尾，被拉字的那一行把空隙攤進字距（取代 0005） |
+| [0026](0026-kinsoku-spreads-into-the-pulled-line.md) | 換行做避頭尾，被拉字的那一行把空隙攤進字距 |
 | [0073](0073-repair-source-paragraph-breaks.md) | 正文排版前修復有明確線索的錯誤換行，保留真正的段落邊界 |
 | [0078](0078-per-book-re-segment.md) | 每本書可以打開「重新分段」（預設關），照 Legado 重排正文：長段用固定亂數拆、英文空格留著、插圖是邊界 |
 | [0084](0084-replace-rules-match-the-displayed-script.md) | 正文先轉繁簡再套替換規則（同 Legado），規則照字面與轉成顯示的寫法各比一次、替換成的字照字面放；選字「隱藏」「替換」照畫面上的字建規則 |
@@ -120,12 +120,5 @@
 |---|---|
 | [0049](0049-development-and-release-flow.md) | 開發與發布流程：分支、收尾與合併、審查、CI、測試版與正式版、版號 |
 | [0001](0001-maintain-third-party-plugin-forks.md) | 自行維護 flutter_tts、flutter_js、file_picker、xpath_selector 四個 fork |
-| [0002](0002-build-and-release-only-in-github-actions.md) | 建置與發布只在 GitHub Actions，tag 只由 CI 建立 |
+| [0002](0002-build-and-release-only-in-github-actions.md) | 對外版本的建置與發布只在 GitHub Actions，tag 只由 CI 建立 |
 | [0003](0003-android-arm64-only.md) | Android 只發布 arm64-v8a，iOS 只附未簽章 IPA |
-
-## 已取代
-
-| ADR | 取代它的 |
-|---|---|
-| [0005](0005-no-kinsoku-line-breaking.md) 正文換行不做避頭尾 | 0026 |
-| [0013](0013-no-source-login-or-interactive-verification.md) 書源不支援登入與互動驗證 | 0038（背景工作不等人照本文） |
