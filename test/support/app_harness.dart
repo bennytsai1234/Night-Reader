@@ -553,19 +553,36 @@ Future<void> openReader(WidgetTester tester, [String name = '夜雨聽書']) asy
   await waitForText(tester);
 }
 
-/// 等閱讀器的正文排好：載入的紙一直在元件樹裡，看它蓋著沒有。正文轉換在
-/// 真的 isolate 裡，花多久不一定；連續幾次都掀開才算排好（換章、重排時會再
-/// 蓋上）。
-Future<void> waitForText(WidgetTester tester) async {
-  bool covered() => find
-      .byType(LoadingVeil)
-      .evaluate()
-      .any((e) => (e.widget as LoadingVeil).controller.isVisible);
-  for (var clear = 0, i = 0; clear < 5 && i < 300; i++) {
-    clear = covered() ? 0 : clear + 1;
-    await settle(tester, const Duration(milliseconds: 100));
+/// 掀到一半仍遮著正文，直到完全掀開才算沒有紙。
+LoadingVeilController? visibleVeil() {
+  for (final element in find.byType(LoadingVeil).evaluate()) {
+    final veil = (element.widget as LoadingVeil).controller;
+    if (veil.isVisible) return veil;
   }
+  return null;
+}
+
+/// 換章、重排時會再蓋上，連續五輪沒遮住才算排好。
+Future<void> waitForVeilClear(Future<void> Function() advance) async {
+  // 掀開的那一輪不算，掀完後仍要觀察完整五輪的進度條。
+  var wasClear = visibleVeil() == null;
+  var clear = 0;
+  for (var i = 0; i < 300; i++) {
+    await advance();
+    final isClear = visibleVeil() == null;
+    clear = wasClear && isClear ? clear + 1 : 0;
+    wasClear = isClear;
+    if (clear == 5) return;
+  }
+  throw StateError('等待正文 300 輪後載入的紙仍未連續五輪掀開');
+}
+
+Future<void> waitForText(WidgetTester tester) async {
+  await waitForVeilClear(
+    () => settle(tester, const Duration(milliseconds: 100)),
+  );
   await settle(tester, const Duration(milliseconds: 600));
+  if (visibleVeil() != null) throw StateError('等待正文結束時載入的紙又蓋上了');
 }
 
 /// 點正文中央叫出閱讀選單。

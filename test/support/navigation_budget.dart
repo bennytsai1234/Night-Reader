@@ -13,7 +13,7 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/network_service.dart';
-import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
+import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
@@ -28,20 +28,22 @@ bool skeletonShown() =>
     find.byType(SkeletonShapes).evaluate().isNotEmpty;
 
 /// 骨架與內容正在換場（[SkeletonRevealLayer] 的進度在走）。
-bool _revealing() => find
+bool skeletonRevealing() => find
     .byType(SkeletonRevealLayer)
     .evaluate()
     .any((e) => (e.widget as SkeletonRevealLayer).presence.isAnimating);
 
 /// 閱讀器載入的紙：蓋著是「紙」，正在掀開是「掀紙」，沒有是 null。
-String? _veil() {
-  for (final e in find.byType(LoadingVeil).evaluate()) {
-    final veil = (e.widget as LoadingVeil).controller;
-    if (veil.isRevealing) return '掀紙';
-    if (veil.isVisible) return '紙';
-  }
-  return null;
+String? veilPhase({bool distinguishSkeleton = false}) {
+  final veil = visibleVeil();
+  if (veil == null) return null;
+  if (veil.isRevealing) return '掀紙';
+  return distinguishSkeleton && veil.hasSkeleton ? '紙上骨架' : '紙';
 }
+
+/// 閱讀器進場播完、載入的紙掀開。
+bool readerShown() =>
+    pageSettled(find.byType(ReaderPage)) && visibleVeil() == null;
 
 /// [page] 在畫面上、所在的頁面進場播完，上面也沒有頁面蓋著或正在移走。
 ///
@@ -91,8 +93,8 @@ Future<List<FrameCost>> measureNavigation(
       final stage = [
         if (!ready) note?.call() ?? '換頁',
         if (skeleton) '骨架',
-        if (_revealing()) '換場',
-        ?_veil(),
+        if (skeletonRevealing()) '換場',
+        ?veilPhase(),
       ].join('、');
       return stage.isEmpty ? null : stage;
     },

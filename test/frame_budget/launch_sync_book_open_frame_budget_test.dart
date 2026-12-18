@@ -20,8 +20,6 @@ import 'package:night_reader/core/sync/sync_base_storage.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_store.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
-import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
-import 'package:night_reader/features/reader/screen/reader_page.dart';
 
 import '../support/app_harness.dart';
 import '../support/navigation_budget.dart';
@@ -108,13 +106,6 @@ BookSource _source(int i) => BookSource.fromJson({
   },
 });
 
-bool _veilCovering() => find
-    .byType(LoadingVeil)
-    .evaluate()
-    .any((e) => (e.widget as LoadingVeil).controller.isVisible);
-
-bool _readerShown() => pageSettled(find.byType(ReaderPage)) && !_veilCovering();
-
 void main() {
   setUpAll(loadScreenshotFonts);
 
@@ -179,7 +170,7 @@ void main() {
       tester,
       '第一次 書架點書→閱讀器（同步進行中）',
       action: () => tester.tap(find.text('夜雨聽書').first),
-      settled: _readerShown,
+      settled: readerShown,
       onFrame: (frame) async {
         final kind = SyncService.instance.status.value.progress?.kind;
         if (kind != null) (syncing[kind] ??= []).add(frame);
@@ -204,7 +195,7 @@ void main() {
       tester,
       '第二次 書架點書→閱讀器（同步已完成）',
       action: () => tester.tap(find.text('夜雨聽書').first),
-      settled: _readerShown,
+      settled: readerShown,
     );
     await rest(tester);
     expect(
