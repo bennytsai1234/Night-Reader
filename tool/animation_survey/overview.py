@@ -91,7 +91,7 @@ function hideTip(){tip.style.display='none';}
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 // 只看畫面在動的幀：over 是動畫中超過 8ms 的幀數，peak 是動畫中最忙的一幀。
 function stats(m){ if(!m) return null; const c=m.costs; let peak=0,at=-1,over=0;
-  // 第 0 幀是點下去後的第一幀，可以重（ADR 0036 第 1 條），不算。
+  // 操作與第一格另列（ADR 0037）。
   c.forEach((v,i)=>{ if(i===0||still(m,i)) return; if(v>LIMIT) over++; if(v>peak){peak=v;at=i;} });
   return {peak, at, over, n:c.length, phase:at<0?null:m.phases[at]}; }
 DATA.forEach(r=>{for(const k of ['light','dark']) if(r[k]) { r[k].phases=r[k].phases.flatMap(([p,n])=>Array(n).fill(p));
@@ -154,7 +154,11 @@ function strip(m, row, mode){
     s+=`<rect x="${i*bw+0.25}" y="${yy}" width="${Math.max(0.5,bw-0.5)}" height="${H-2-yy}" fill="${col}"/>`;
     if(v>cap) s+=`<rect x="${i*bw}" y="0" width="${bw}" height="3" fill="${col}"/>`; });
   s+=`<line x1="0" x2="${W}" y1="${H-1.5}" y2="${H-1.5}" stroke="${css('--axis')}"/></svg>`;
-  return s;
+  const first = '第一格 ' + c[0].toFixed(3) + ' ms';
+  const label = m.responseMs == null ? '操作未量，' + first
+    : '操作＋第一格 ' + m.responseMs.toFixed(3) + ' ms';
+  const detail = m.responseMs == null ? first : '操作 ' + m.tapMs.toFixed(3) + ' ms，' + first;
+  return s + `<br><span class="${m.responseMs>LIMIT?'hot':'key'}" title="${detail}">${label}</span>`;
 }
 const byArea = {};
 DATA.forEach((r,i)=>{(byArea[r.area]=byArea[r.area]||[]).push(i);});

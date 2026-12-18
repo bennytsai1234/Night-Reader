@@ -78,6 +78,7 @@ Future<void> recordAnimation(
   Duration frameDuration = const Duration(microseconds: 8333),
   double scale = 1,
   String? pixelAnalyzer,
+  double? tapMs,
 }) async {
   final dir = Directory(
     '${frameRecordingDir.path}${Platform.pathSeparator}$name',
@@ -128,6 +129,7 @@ Future<void> recordAnimation(
         .writeAsStringSync(
           jsonEncode({
             'pixelMetrics': ?metrics,
+            'tapMs': ?tapMs,
             'width': capture.width,
             'height': capture.height,
             'frameMs': frameDuration.inMicroseconds / 1000,

@@ -116,6 +116,16 @@ void main() {
       frame(1, rebuilt: 201, oldCollections: 2),
       frame(2, rebuilt: 3),
     ]);
+    expect(text, contains('操作 3.100ms，第一格 3.100ms，合計 6.200ms'));
+    expect(
+      describeFrames('靜止', [frame(0, moving: false)]),
+      contains('操作未量，第一格 3.100ms'),
+    );
+    expect(describeFrames('後段', [frame(2)]), isNot(contains('第一格')));
+    expect(responseSummary(4000, 4000, frameLimit), isNot(contains('超限')));
+    expect(responseSummary(4000, 4001, frameLimit), contains('8.001ms（超限）'));
+    expect(responseSummary(0, 8001, frameLimit), contains('8.001ms（超限）'));
+    expect(text, contains('靜止時 0 幀'));
     expect(text, contains('最大 3.1ms（第 1 幀）'));
     expect(text, contains('超過 8.0ms 的 0 幀'));
     expect(text, contains('重建元件合計 204 個、最多 201 個（第 1 幀）'));

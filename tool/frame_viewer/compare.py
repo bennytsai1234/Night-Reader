@@ -26,7 +26,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from diagnose import diagnose
+from diagnose import diagnose, response_ms
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'compare.html')
 
@@ -103,8 +103,9 @@ def side_data(side):
     if not side:
         return None
     meta = side[1]
-    data = {k: meta.get(k) for k in ('costs', 'moving', 'rebuilt', 'phases', 'limitMs', 'frameMs')}
+    data = {k: meta.get(k) for k in ('tapMs', 'costs', 'moving', 'rebuilt', 'phases', 'limitMs', 'frameMs')}
     # 手指按下的幀與位置（畫面寬高的比例），頁面在那幾格畫圈。
+    data['responseMs'] = response_ms(meta)
     data['taps'] = meta.get('taps', [])
     # 舊的錄影沒有診斷要的欄位（before、laidOut…），不出診斷。
     data['diagnosis'] = diagnose(meta) if 'before' in meta else None

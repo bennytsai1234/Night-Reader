@@ -69,6 +69,14 @@ def cause_of(meta, i):
     return 'other'
 
 
+def response_ms(meta):
+    """操作與第一格合計，缺任一項就無法判定。先還原微秒再相加。"""
+    tap = meta.get('tapMs')
+    if tap is None or not meta['costs']:
+        return None
+    return (round(tap * 1000) + round(meta['costs'][0] * 1000)) / 1000
+
+
 def diagnose(meta):
     """回傳 {'tap': …或 None, 'runs': [...], 'over': 動畫中超過上限的格數}。
 
@@ -79,11 +87,11 @@ def diagnose(meta):
     limit = meta['limitMs']
     costs = meta['costs']
     tap = None
-    first = costs[0] if costs else 0
+    total = response_ms(meta)
     tap_ms = meta.get('tapMs')
-    if tap_ms is not None and tap_ms + first > limit:
+    if total is not None and total > limit:
         title, fix = CAUSES[TAP]
-        tap = {'tapMs': tap_ms, 'firstMs': first, 'rebuilt': _at(meta, 'rebuilt', 0),
+        tap = {'tapMs': tap_ms, 'firstMs': costs[0], 'rebuilt': _at(meta, 'rebuilt', 0),
                'title': title, 'fix': fix}
     runs = []
     over = 0

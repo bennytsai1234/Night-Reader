@@ -295,7 +295,7 @@ Future<void> surveyStep(
   final clock = Stopwatch()..start();
   try {
     await action();
-    final tapMs = clock.elapsedMicroseconds / 1000;
+    final tapMicros = clock.elapsedMicroseconds;
     List<double> costs;
     // 畫面在變的幀（ADR 0037，`frame_budget.dart` 照圖層判斷），和儀表板同一個判斷。
     List<bool> moving;
@@ -335,12 +335,13 @@ Future<void> surveyStep(
       moving = [for (final c in result) c.moving];
       rebuiltFrames = [for (final c in result) c.rebuilt];
       // ignore: avoid_print
-      print(describeFrames('$area/$key', result));
+      print(describeFrames('$area/$key', result, tapMicros: tapMicros));
     } else {
       final name = '$key-$surveyMode';
       await recordAnimation(
         tester,
         name: name,
+        tapMs: tapMicros / 1000,
         pixelAnalyzer: Platform.environment['SURVEY_PIXEL_PYTHON'],
         frameDuration: _surveyTick,
         phase: () {
@@ -373,8 +374,8 @@ Future<void> surveyStep(
           (v as num).toDouble(),
       ];
     }
-    // 照 ADR 0036、0037：只看畫面在變的幀，第 0 幀（點下去後的第一幀）可以重、
-    // 不算；和 8ms 的上限比。換頁最後一幀段落已經是「靜止」、畫面還在變，
+    // 照 ADR 0036、0037：操作和第一格合計另列。
+    // 換頁最後一幀段落已經是「靜止」、畫面還在變，
     // 所以照錄影量到的畫面變化判斷，不照段落名稱。
     final limit = frameLimit.inMicroseconds / 1000;
     final animatedIndices = [
@@ -412,7 +413,7 @@ Future<void> surveyStep(
     // ignore: avoid_print
     print(
       'SURVEY $area/$key 「$label」 $surveyMode 格數=${costs.length} '
-      '點下去=${tapMs.toStringAsFixed(1)}ms 動畫中最忙=${peak.toStringAsFixed(1)}ms '
+      '${responseSummary(tapMicros, (costs.first * 1000).round(), frameLimit)} 動畫中最忙=${peak.toStringAsFixed(1)}ms '
       '動畫中超過${limit}ms=$over格'
       '${rebuiltFrames.isEmpty || animatedIndices.isEmpty ? '' : ' 動畫中重建=合計 '
                 '$rebuiltTotal 個／最多 $rebuiltPeak 個（第 $rebuiltPeakFrame 格）'}'
@@ -427,7 +428,7 @@ Future<void> surveyStep(
       File(
         '${frameRecordingDir.path}${Platform.pathSeparator}survey-manifest.jsonl',
       ).writeAsStringSync(
-        '${jsonEncode({'area': area, 'key': key, 'label': label, 'mode': surveyMode, 'tapMs': tapMs, 'timedOut': timedOut})}\n',
+        '${jsonEncode({'area': area, 'key': key, 'label': label, 'mode': surveyMode, 'timedOut': timedOut})}\n',
         mode: FileMode.append,
       );
     }
