@@ -7,7 +7,7 @@
 #
 # 把 <改前的提交> 開在暫時的 worktree，和目前的工作目錄（含還沒 commit 的改動）各跑一次，
 # 印出一張 Markdown 表：每個情境動畫在動的時候超過上限（電腦 8ms）的幀數（ADR 0036）、
-# 主執行緒時間合計、最忙一幀、重建元件數（合計／單幀最多），FRAME_GC=1 時再加上動畫中
+# 取樣幀數、主執行緒時間合計、最忙一幀、重建元件數（合計／單幀最多），FRAME_GC=1 時再加上動畫中
 # 舊生區回收停頓次數。動畫中量到多少就和 8ms 比，不換算成手機；點下去的那一幀與預留停頓
 # 不算進幀數；最大一幀降了但還超過，一樣是掉幀，表上不列。重建元件數和舊生區回收停頓跟
 # 機器快慢無關：動畫自己的 AnimatedBuilder 每幀一～十幾個是預期，上百個才是動畫中在重建
@@ -53,6 +53,11 @@ set -euo pipefail
 # 舊生區回收停頓照常讀。還沒印的欄位是「—」。
 summarize() {
   local dir=$1 logs=() side log i fallback=""
+  for log in "$dir"/failed-{head,base}*.log; do
+    [ -f "$log" ] || continue
+    echo "有未通過的量測 $log，不能彙整" >&2
+    return 1
+  done
   # 改前沒有這些測試檔時只有改後的 log；一份都沒有時 awk 會改讀標準輸入，先擋下來。
   # 同一邊跑了好幾次（FRAME_REPEAT）時照次序排，每一格照次序列出每一次的數字。
   for side in base head; do
@@ -61,6 +66,15 @@ summarize() {
       [ "$i" -gt 1 ] && log="$dir/$side-$i.log"
       [ -f "$log" ] || break
       logs+=("$log")
+    done
+    for log in "$dir/$side"-[0-9]*.log; do
+      [ -f "$log" ] || continue
+      local round=${log##*-}
+      round=${round%.log}
+      if [[ ! $round =~ ^[1-9][0-9]*$ ]] || ((round < 2 || round >= i)); then
+        echo "$log 的輪次不連續或編號無效" >&2
+        return 1
+      fi
     done
   done
   if [ ${#logs[@]} -eq 0 ]; then
@@ -76,6 +90,7 @@ summarize() {
     function put(side, label, value) {
       if ((side, label) in over) over[side, label] = over[side, label] "、" value; else over[side, label] = value
     }
+    function frameCell(side, label) { if ((side, label) in frames) return frames[side, label]; return "—" }
     function sumCell(side, label) { if ((side, label) in sum) return sum[side, label]; return "—" }
     function peakCell(side, label) { if ((side, label) in peak) return peak[side, label]; return "—" }
     function rebuiltCell(side, label) { if ((side, label) in rebuilt) return rebuilt[side, label]; return "—" }
@@ -89,6 +104,10 @@ summarize() {
       label = substr($0, 1, RSTART - 1)
       # 同一次輸出裡同名的情境（例如來回兩次「發現→書架」）照出現順序分開。
       if (++occ[label] > 1) label = label "（第 " occ[label] " 次）"
+      valid[FILENAME] = 1
+      n = substr($0, RSTART + length("："), RLENGTH)
+      sub(/ .*/, "", n)
+      if ((side, label) in frames) frames[side, label] = frames[side, label] "、" n; else frames[side, label] = n
       if (!(label in seen)) { seen[label] = 1; order[++count] = label }
       if (match($0, /主執行緒合計 [0-9.]+ms/)) {
         t = substr($0, RSTART, RLENGTH)
@@ -134,7 +153,12 @@ summarize() {
       gcColumn = 1
     }
     END {
-      if (!count) { print "輸出裡沒有 describeFrames 的摘要行" > "/dev/stderr"; exit 1 }
+      for (i = 1; i < ARGC; i++) {
+        if (!(ARGV[i] in valid)) {
+          print ARGV[i] " 沒有 describeFrames 的摘要行" > "/dev/stderr"
+          exit 1
+        }
+      }
       if (!("base" in env) && base_env != "") env["base"] = base_env
       if ("base" in env) print "改前 " env["base"]
       if ("head" in env) print "改後 " env["head"]
@@ -144,13 +168,13 @@ summarize() {
         header = header " 動畫中舊生區回收停頓（次） 改前 → 改後 |"
         separator = separator "---|"
       }
-      print header
-      print separator
+      print header " 取樣幀數 改前 → 改後 |"
+      print separator "---|"
       for (i = 1; i <= count; i++) {
         l = order[i]
         row = sprintf("| %s | %s → %s | %s → %s | %s → %s | %s → %s |", l, cell("base", l), cell("head", l), sumCell("base", l), sumCell("head", l), peakCell("base", l), peakCell("head", l), rebuiltCell("base", l), rebuiltCell("head", l))
         if (gcColumn) row = row sprintf(" %s → %s |", oldGcCell("base", l), oldGcCell("head", l))
-        print row
+        print row " " frameCell("base", l) " → " frameCell("head", l) " |"
       }
     }
   ' "${logs[@]}"
@@ -167,11 +191,31 @@ if [ $# -lt 2 ]; then
 fi
 ref=$1
 shift
-files=("$@")
+files=()
 
 source "$(dirname "$0")/test_resources.sh"
 root=$(git rev-parse --show-toplevel)
 cd "$root"
+root=$(pwd -P)
+for f in "$@"; do
+  if [ ! -f "$f" ]; then
+    echo "改後找不到測試檔 $f" >&2
+    exit 2
+  fi
+  path=$(cd -P -- "$(dirname -- "$f")" && pwd -P)/$(basename -- "$f")
+  if [[ $path != "$root/"* ]]; then
+    echo "測試檔不在專案內 $f" >&2
+    exit 2
+  fi
+  files+=("${path#"$root/"}")
+done
+repeat=${FRAME_REPEAT:-1}
+case $repeat in
+  '' | *[!0-9]* | 0*)
+    echo "FRAME_REPEAT 要是正整數：$repeat" >&2
+    exit 2
+    ;;
+esac
 base_commit=$(git rev-parse --verify "$ref^{commit}")
 nr_test_slot
 if [[ ${FRAME_VIEW:-} == 1 && -n ${FRAME_VIEW_DIR:-} ]]; then
@@ -308,13 +352,6 @@ others() {
   fi
 }
 
-repeat=${FRAME_REPEAT:-1}
-case $repeat in
-  '' | *[!0-9]* | 0)
-    echo "FRAME_REPEAT 要是正整數：$repeat" >&2
-    exit 2
-    ;;
-esac
 # 記回收記憶體與 CPU 取樣要連到測試的 VM。
 # FRAME_VIEW 的錄影要連 VM 暫停其他 isolate；量數字那次也開，兩次條件一樣。
 vm=()

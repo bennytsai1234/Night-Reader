@@ -50,14 +50,14 @@ EOF
 
 expected='改前 FRAME_ENV 頻率上限 1200000／3400000（35%），加速關閉：超過 8ms 的幀數會偏高，只比同一時段的改前改後
 改後 FRAME_ENV 頻率上限 1200000／3400000（35%），加速關閉：超過 8ms 的幀數會偏高，只比同一時段的改前改後
-| 情境 | 動畫中超過 8ms 的幀 改前 → 改後 | 主執行緒合計（ms） 改前 → 改後 | 動畫中最忙一幀（ms） 改前 → 改後 | 動畫中重建元件數（合計／單幀最多） 改前 → 改後 | 動畫中舊生區回收停頓（次） 改前 → 改後 |
-|---|---|---|---|---|---|
-| 第一輪 書架→發現 | 5 → 0 | 412.5 → 230.0 | 11.2 → 4.0 | 320／120 → 0／0 | — → — |
-| 第一輪 發現→書架 | 7 → 1 | — → 80.1 | 24.5 → 9.0 | 700／400 → 50／10 | 1 → 2 |
-| 第一輪 發現→書架（第 2 次） | 3 → 2 | — → — | 12.3 → 8.0 | 100／50 → 30／5 | — → — |
-| 舊格式 | — → 0 | — → 30.0 | 20.0 → 3.0 | — → 0／0 | — → — |
-| 新情境 | — → 0 | — → 12.0 | — → 2.0 | — → 20／2 | — → 1 |
-| 沒有動畫 | — → 0 | — → — | — → — | — → — | — → — |'
+| 情境 | 動畫中超過 8ms 的幀 改前 → 改後 | 主執行緒合計（ms） 改前 → 改後 | 動畫中最忙一幀（ms） 改前 → 改後 | 動畫中重建元件數（合計／單幀最多） 改前 → 改後 | 動畫中舊生區回收停頓（次） 改前 → 改後 | 取樣幀數 改前 → 改後 |
+|---|---|---|---|---|---|---|
+| 第一輪 書架→發現 | 5 → 0 | 412.5 → 230.0 | 11.2 → 4.0 | 320／120 → 0／0 | — → — | 95 → 95 |
+| 第一輪 發現→書架 | 7 → 1 | — → 80.1 | 24.5 → 9.0 | 700／400 → 50／10 | 1 → 2 | 95 → 95 |
+| 第一輪 發現→書架（第 2 次） | 3 → 2 | — → — | 12.3 → 8.0 | 100／50 → 30／5 | — → — | 95 → 95 |
+| 舊格式 | — → 0 | — → 30.0 | 20.0 → 3.0 | — → 0／0 | — → — | 95 → 95 |
+| 新情境 | — → 0 | — → 12.0 | — → 2.0 | — → 20／2 | — → 1 | — → 10 |
+| 沒有動畫 | — → 0 | — → — | — → — | — → — | — → — | — → 10 |'
 
 if actual=$(bash "$tool" summarize "$work" 2>&1) && [ "$actual" = "$expected" ]; then
   echo 'ok   對照表'
@@ -79,14 +79,14 @@ echo 'ok   沒有摘要行時失敗'
 mkdir "$work/head-only"
 cp "$work/head.log" "$work/head-only/"
 expected='改後 FRAME_ENV 頻率上限 1200000／3400000（35%），加速關閉：超過 8ms 的幀數會偏高，只比同一時段的改前改後
-| 情境 | 動畫中超過 8ms 的幀 改前 → 改後 | 主執行緒合計（ms） 改前 → 改後 | 動畫中最忙一幀（ms） 改前 → 改後 | 動畫中重建元件數（合計／單幀最多） 改前 → 改後 | 動畫中舊生區回收停頓（次） 改前 → 改後 |
-|---|---|---|---|---|---|
-| 第一輪 書架→發現 | — → 0 | — → 230.0 | — → 4.0 | — → 0／0 | — → — |
-| 第一輪 發現→書架 | — → 1 | — → 80.1 | — → 9.0 | — → 50／10 | — → 2 |
-| 第一輪 發現→書架（第 2 次） | — → 2 | — → — | — → 8.0 | — → 30／5 | — → — |
-| 舊格式 | — → 0 | — → 30.0 | — → 3.0 | — → 0／0 | — → — |
-| 新情境 | — → 0 | — → 12.0 | — → 2.0 | — → 20／2 | — → 1 |
-| 沒有動畫 | — → 0 | — → — | — → — | — → — | — → — |'
+| 情境 | 動畫中超過 8ms 的幀 改前 → 改後 | 主執行緒合計（ms） 改前 → 改後 | 動畫中最忙一幀（ms） 改前 → 改後 | 動畫中重建元件數（合計／單幀最多） 改前 → 改後 | 動畫中舊生區回收停頓（次） 改前 → 改後 | 取樣幀數 改前 → 改後 |
+|---|---|---|---|---|---|---|
+| 第一輪 書架→發現 | — → 0 | — → 230.0 | — → 4.0 | — → 0／0 | — → — | — → 95 |
+| 第一輪 發現→書架 | — → 1 | — → 80.1 | — → 9.0 | — → 50／10 | — → 2 | — → 95 |
+| 第一輪 發現→書架（第 2 次） | — → 2 | — → — | — → 8.0 | — → 30／5 | — → — | — → 95 |
+| 舊格式 | — → 0 | — → 30.0 | — → 3.0 | — → 0／0 | — → — | — → 95 |
+| 新情境 | — → 0 | — → 12.0 | — → 2.0 | — → 20／2 | — → 1 | — → 10 |
+| 沒有動畫 | — → 0 | — → — | — → — | — → — | — → — | — → 10 |'
 if actual=$(bash "$tool" summarize "$work/head-only" 2>&1) && [ "$actual" = "$expected" ]; then
   echo 'ok   只有改後'
 else
@@ -106,9 +106,9 @@ cat > "$work/old-env/head.log" <<'EOF'
 EOF
 echo 'FRAME_ENV 頻率上限 1200000／3400000（35%），加速關閉：超過 8ms 的幀數會偏高，只比同一時段的改前改後' > "$work/old-env/frame-env"
 expected='改前 FRAME_ENV 頻率上限 1200000／3400000（35%），加速關閉：超過 8ms 的幀數會偏高，只比同一時段的改前改後
-| 情境 | 動畫中超過 8ms 的幀 改前 → 改後 | 主執行緒合計（ms） 改前 → 改後 | 動畫中最忙一幀（ms） 改前 → 改後 | 動畫中重建元件數（合計／單幀最多） 改前 → 改後 |
-|---|---|---|---|---|
-| 舊情境 | — → 0 | 10.0 → 10.0 | 2.0 → 2.0 | — → 9／1 |'
+| 情境 | 動畫中超過 8ms 的幀 改前 → 改後 | 主執行緒合計（ms） 改前 → 改後 | 動畫中最忙一幀（ms） 改前 → 改後 | 動畫中重建元件數（合計／單幀最多） 改前 → 改後 | 取樣幀數 改前 → 改後 |
+|---|---|---|---|---|---|
+| 舊情境 | — → 0 | 10.0 → 10.0 | 2.0 → 2.0 | — → 9／1 | 10 → 10 |'
 if actual=$(bash "$tool" summarize "$work/old-env" 2>&1) && [ "$actual" = "$expected" ]; then
   echo 'ok   舊版沒有 FRAME_ENV 時用 frame-env 補'
 else
@@ -129,15 +129,33 @@ for run in base head base-2 head-2 base-3; do
   動畫中（不含點下去後的第 0 幀） 57 幀，最大 $n.0ms（第 60 幀）、超過 8.0ms 的 $n 幀、重建元件合計 $((n * 10)) 個、最多 $n 個（第 60 幀）；靜止時 0 幀
 EOF
 done
-expected='| 情境 | 動畫中超過 8ms 的幀 改前 → 改後 | 主執行緒合計（ms） 改前 → 改後 | 動畫中最忙一幀（ms） 改前 → 改後 | 動畫中重建元件數（合計／單幀最多） 改前 → 改後 |
-|---|---|---|---|---|
-| 骨架呼吸 | 1、4、1 → 0、0 | 1.5、4.5、1.5 → 0.5、0.5 | 1.0、4.0、1.0 → 0.0、0.0 | 10／1、40／4、10／1 → 0／0、0／0 |'
+expected='| 情境 | 動畫中超過 8ms 的幀 改前 → 改後 | 主執行緒合計（ms） 改前 → 改後 | 動畫中最忙一幀（ms） 改前 → 改後 | 動畫中重建元件數（合計／單幀最多） 改前 → 改後 | 取樣幀數 改前 → 改後 |
+|---|---|---|---|---|---|
+| 骨架呼吸 | 1、4、1 → 0、0 | 1.5、4.5、1.5 → 0.5、0.5 | 1.0、4.0、1.0 → 0.0、0.0 | 10／1、40／4、10／1 → 0／0、0／0 | 57、57、57 → 57、57 |'
 if actual=$(bash "$tool" summarize "$work/repeat" 2>&1) && [ "$actual" = "$expected" ]; then
   echo 'ok   跑了好幾次'
 else
   printf 'FAIL 跑了好幾次\n  expected:\n%s\n  actual:\n%s\n' "$expected" "$actual" >&2
   exit 1
 fi
+
+# 每一輪都要有可讀的摘要，中斷留下的缺號不能略過。
+mkdir "$work/broken"
+cp "$work/head.log" "$work/broken/head.log"
+for failure in empty invalid failed gap; do
+  case $failure in
+    empty) : > "$work/broken/base.log" ;;
+    invalid) echo junk > "$work/broken/base.log" ;;
+    failed) rm "$work/broken/base.log"; cp "$work/base.log" "$work/broken/failed-base.log" ;;
+    gap) rm "$work/broken/failed-base.log"
+         cp "$work/base.log" "$work/broken/base.log"
+         cp "$work/base.log" "$work/broken/base-3.log" ;;
+  esac
+  if bash "$tool" summarize "$work/broken" > /dev/null 2>&1; then
+    echo "FAIL 不完整量測仍出表 $failure" >&2
+    exit 1
+  fi
+done
 
 # 整支跑一遍：暫時的 repo 有兩個提交，flutter 換成假的，鎖放在自己的暫存資料夾。
 # FAKE_FLUTTER 決定假 flutter 怎麼結束：ok 印一行摘要、fail 印完摘要後失敗、
@@ -150,6 +168,7 @@ cat > "$work/bin/flutter" <<'EOF'
 echo "情境：10 幀，中位數 1.0ms，最大 2.0ms，超過 8.0ms 的 0 幀，主執行緒合計 10.0ms"
 echo "  動畫中（不含點下去後的第 0 幀） 9 幀，最大 2.0ms（第 1 幀）、超過 8.0ms 的 0 幀、重建元件合計 9 個、最多 1 個（第 1 幀）；靜止時 1 幀，最大 1.0ms（第 -1 幀）、超過 8.0ms 的 0 幀"
 case $FAKE_FLUTTER in
+  mixed) [ "$6 $7 $8" = 'frame_budget test/frame_budget/a_test.dart test/frame_budget/b_test.dart' ] || exit 1 ;;
   fail) exit 1 ;;
   interrupt) kill -INT "$(cut -d' ' -f1 "$TMPDIR/night-reader-frame-budget.lock/owner")" ;;
 esac
@@ -159,6 +178,7 @@ chmod +x "$work/bin/flutter"
   cd "$repo"
   git init -q
   echo a > test/frame_budget/a_test.dart
+  echo b > test/frame_budget/b_test.dart
   git add . && git -c user.name=t -c user.email=t@t commit -q -m base
   echo b > test/frame_budget/a_test.dart
   git -c user.name=t -c user.email=t@t commit -q -am head
@@ -171,6 +191,16 @@ clean() {
   [ ! -e "$lock" ] && [ "$(git -C "$repo" worktree list | wc -l)" -eq 1 ]
 }
 
+if (cd "$repo" && PATH="$work/bin:$PATH" TMPDIR="$work/tmp" FAKE_FLUTTER=ok bash "$tool" HEAD~1 test/frame_budget/a_test.dart test/missing.dart) >"$work/missing" 2>&1 || ! grep -q test/missing.dart "$work/missing" || ! clean; then
+  echo 'FAIL 未指出改後缺測的檔案' >&2
+  exit 1
+fi
+
+(cd "$repo" && PATH="$work/bin:$PATH" TMPDIR="$work/tmp" FAKE_FLUTTER=mixed bash "$tool" HEAD~1 test/frame_budget/a_test.dart "$repo/test/frame_budget/b_test.dart") >"$work/mixed" 2>&1 || { cat "$work/mixed"; exit 1; }
+if FRAME_REPEAT=08 compare ok >"$work/invalid-repeat" || ! grep -q FRAME_REPEAT "$work/invalid-repeat"; then
+  echo 'FAIL 前導零未正確拒絕' >&2
+  exit 1
+fi
 if out=$(compare ok) && printf '%s\n' "$out" | grep -q '^| 情境 | 0 → 0 | 10.0 → 10.0 | 2.0 → 2.0 | 9／1 → 9／1 |' && clean; then
   echo 'ok   整支跑完，鎖與暫時的 worktree 都清掉'
 else
