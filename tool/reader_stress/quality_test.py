@@ -206,6 +206,40 @@ class QualityTest(unittest.TestCase):
         with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
             self.assertEqual(main([str(self.folder), '--ideal', str(ideal)]), 1)
 
+    def move_at(self, i, y):
+        """第 i 幀手勢目標不變，畫面卻停在 y。"""
+        target = self.rows[i]['target']
+        self.move_to(i, y)
+        self.rows[i]['target'] = target
+        self.write_records()
+
+    def test_ideal_judges_each_step_once(self):
+        # 第 6 步停住、第 7 步一次跳回：只有這兩步不合格。
+        self.move_at(6, 12)
+        result = against_ideal(self.folder, self.ideal())
+        self.assertEqual(result['failed'], [6, 7])
+        self.assertEqual(result['steps'][0]['issues'],
+                         [dict(kind='畫面位移不符', requested=24, moved=0)])
+
+    def test_lag_is_not_counted_again_on_later_steps(self):
+        # 第 6 步少走 2，之後照手勢移動，到第 10 步才補回。
+        for i in range(6, 10):
+            self.move_at(i, self.rows[i]['target'] - 2)
+        self.assertEqual(against_ideal(self.folder, self.ideal())['failed'], [6, 10])
+
+    def test_reaching_book_start_is_not_a_stuck_step(self):
+        for row in self.rows:
+            row['extent'] = [0, 216]
+        # 落後在第 6 步，回程因此提早到頂；到頂後捲不動的步只記下不算錯。
+        for i in range(6, 10):
+            self.move_at(i, self.rows[i]['target'] - 2)
+        self.move_at(10, 214)
+        for i in range(11, 24):
+            self.move_at(i, max(0, self.rows[i]['target'] - 2))
+        result = against_ideal(self.folder, self.ideal())
+        self.assertEqual(result['failed'], [6])
+        self.assertEqual(result['at_book_start'], [18, 19, 20, 21])
+
     def test_ideal_must_be_unique_per_position(self):
         ideal = self.ideal()
         self.page(215).save(ideal / '11.png')

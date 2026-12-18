@@ -227,9 +227,11 @@ def visible_keys(blocks, height):
 
 
 def against_ideal(folder, ideal):
-    """每一步和同一捲動位置停穩、排好的理想畫面比。
+    """每一步和同一捲動位置停穩、排好的理想畫面比。理想輪照這一輪實際停到的位置
+    逐步拖過去再停穩拍，所以某步停住後，之後的步仍各自和同位置的理想畫面比。
 
-    畫面位移不符：整頁和理想畫面差一段位移（停住或跳一段）。
+    畫面位移不符：這一步移動的距離不等於手勢要求（停住或跳一段），
+    或整頁和理想畫面差一段位移。
     缺段：理想畫面看得到的段落這一步沒畫出或是空白。
     像素不同：扣掉整體位移後仍有像素不同。
     """
@@ -241,22 +243,33 @@ def against_ideal(folder, ideal):
         checked(meta[key] == expected[key], f'兩次重播條件不同：{key}')
     width, height = meta['width'], meta['height']
     background = Image.new('RGB', (width, height), 'black' if meta['dark'] else 'white')
-    by_target = {}
+    by_position = {}
     steps = []
+    edge = []
+    last = None
     for index, (raw, raw_ideal) in enumerate(zip(records, perfect, strict=True)):
         record, best = json.loads(raw), json.loads(raw_ideal)
         target = record['target']
         checked(record['frame'] == best['frame'] == index and best['target'] == target,
                 f'第 {index} 幀手勢不同')
-        checked(abs(best['position'] - target) <= 0.001, f'第 {index} 幀理想畫面沒有停在手勢位置')
+        position = record['position']
+        checked(abs(best['position'] - position) <= 0.001, f'第 {index} 幀理想輪沒有停在同一位置')
         want = frame_image(ideal, index, background)
         digest = hashlib.sha256(want.tobytes()).digest()
-        first = by_target.setdefault(target, (index, digest))
+        first = by_position.setdefault(round(position, 3), (index, digest))
         checked(first[1] == digest, f'第 {index} 幀理想畫面和第 {first[0]} 幀同位置卻不同')
         got = frame_image(folder, index, background)
         issues = []
-        if abs(record['position'] - target) > 0.001:
-            issues.append(dict(kind='畫面位移不符', requested=target, position=record['position']))
+        if last is not None:
+            requested, moved = target - last[0], position - last[1]
+            # 前面落後的距離會讓回程提早到書首，到頂後捲不動不算這一步的錯。
+            at_start = 'extent' in record and position <= record['extent'][0] + 0.001
+            if abs(moved - requested) > 0.001:
+                if at_start and moved > requested:
+                    edge.append(index)
+                else:
+                    issues.append(dict(kind='畫面位移不符', requested=requested, moved=moved))
+        last = target, position
         defect = movement(want, got, 0)
         if defect and defect['observed'] not in (None, 0):
             if not issues:
@@ -285,7 +298,7 @@ def against_ideal(folder, ideal):
         fresh.append(dict(frame=index, blocks=len(common), shift=round(shift, 3)))
     return dict(frames=len(records), failed=[s['frame'] for s in steps], steps=steps,
                 counts=dict(Counter(i['kind'] for s in steps for i in s['issues'])),
-                fresh=fresh)
+                fresh=fresh, at_book_start=edge)
 
 
 def judge(before, after):

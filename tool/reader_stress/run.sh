@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # quality 另跑淺深色逐幀重播和同一版本錄好的 Android 快滑追蹤。
-# ideal-light、ideal-dark 逐步對照同一位置停穩排好的理想畫面；BEFORE=<改前輸出目錄>
+# ideal-light、ideal-dark 先跑一輪，再照它每步停到的位置停穩重拍成理想畫面逐步對照；BEFORE=<改前輸出目錄>
 # 時再套「不可比改前差」的規則。QUALITY_STEP、QUALITY_FAST 調急捲段每幀位移與幀數。
 traces=
 if [[ $# == 1 && $1 == visual ]]; then
@@ -62,7 +62,7 @@ for group in "$@"; do
     "${flags[@]}" > "$out/$group.log" 2>&1 || status=$?
   if [[ $group == ideal-* ]] && (( ! status )); then
     FRAME_GC=0 bash tool/flutter_test.sh --no-pub tool/reader_stress/quality.dart \
-      "--dart-define=STRESS_OUTPUT=$dest-ideal" --dart-define=IDEAL=true \
+      "--dart-define=STRESS_OUTPUT=$dest-ideal" --dart-define=IDEAL=true "--dart-define=REPLAY=$dest" \
       "${flags[@]}" > "$out/$group-ideal.log" 2>&1 || status=$?
   fi
   if [[ $target == quality ]]; then

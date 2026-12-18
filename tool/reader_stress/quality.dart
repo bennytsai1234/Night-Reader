@@ -1,5 +1,6 @@
 // 固定手勢路徑的逐幀畫面。排版時間用固定成本（READER_FIXED_LAYOUT_COST），
-// 同一版本每次重播都相同。IDEAL 時每步原地停到排完再拍，當作那個位置的理想畫面。
+// 同一版本每次重播都相同。IDEAL 時照 REPLAY 那一輪每步實際停到的捲動位置
+// 逐一拖過去，原地停到排完再拍，當作那個位置的理想畫面。
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -55,8 +56,10 @@ void main() {
   const scale = 2.625;
   const dark = bool.fromEnvironment('DARK');
   const ideal = bool.fromEnvironment('IDEAL');
-  // 超出預排範圍的急捲：每幀位移與幀數。預設 720 大於預排的一個畫面高 600。
-  const fastStep = int.fromEnvironment('QUALITY_STEP', defaultValue: 720) * 1.0;
+  // 超出預排範圍的急捲：每幀位移與幀數。預排是前後各一個畫面高（600），
+  // 1500 是 2.5 個畫面，每幀都露出上一幀還沒排的文字。
+  const fastStep =
+      int.fromEnvironment('QUALITY_STEP', defaultValue: 1500) * 1.0;
   const fastCount = int.fromEnvironment('QUALITY_FAST', defaultValue: 24);
   final directory = Directory(const String.fromEnvironment('STRESS_OUTPUT'));
   final reader = ReaderInteractionHarness(scale: scale, dark: dark);
@@ -104,7 +107,8 @@ void main() {
 
     final origin = position.pixels;
     var index = 0;
-    Future<void> capture(double target) async {
+    // target 是實際像素的手勢目標。
+    Future<void> save(double target) async {
       await still();
       final blocks = _blocks(tester, scale);
       File('${directory.path}/$index.png')
@@ -113,8 +117,12 @@ void main() {
       final at = reader.runtime.state.visibleLocation;
       final record = {
         'frame': index,
-        'target': (origin + target) * scale,
+        'target': target,
         'position': position.pixels * scale,
+        'extent': [
+          position.minScrollExtent * scale,
+          position.maxScrollExtent * scale,
+        ],
         'painted': (position.pixels - shift) * scale,
         'blocks': blocks,
         'location': [at.chapterIndex, at.charOffset, at.visualOffsetPx],
@@ -126,6 +134,28 @@ void main() {
         );
       }
       index++;
+    }
+
+    Future<void> capture(double target) => save((origin + target) * scale);
+
+    if (ideal) {
+      final replay = [
+        for (final line in File(
+          '${const String.fromEnvironment('REPLAY')}/frames.jsonl',
+        ).readAsLinesSync())
+          jsonDecode(line) as Map<String, dynamic>,
+      ];
+      for (final frame in replay) {
+        final want = (frame['position'] as num) / scale;
+        for (var n = 0; (position.pixels - want).abs() > 1e-6; n++) {
+          if (n == 4) throw StateError('理想輪到不了第 ${frame['frame']} 幀的位置');
+          await advance(want - position.pixels);
+          await still();
+        }
+        await save((frame['target'] as num).toDouble());
+      }
+      await gesture.up(timeStamp: time(tick + 1));
+      await still();
     }
 
     // 以實際手勢累加目標。極慢、加速、大範圍急捲、反向時都保留相同畫面重疊。
@@ -150,25 +180,28 @@ void main() {
     }
     // 最遠處也取兩張，反向前剛露出的文字才有同一位置的對照。
     final targets = [...path, ...path.reversed];
-    await capture(0);
-    for (var i = 1; i < targets.length; i++) {
-      await advance(targets[i] - targets[i - 1]);
-      await capture(targets[i]);
-    }
-    // 手指停住再抬起，避免把正常慣性誤當成靜止後位移。
-    for (var i = 0; i < 8; i++) {
+    var stopped = true;
+    if (!ideal) {
+      await capture(0);
+      for (var i = 1; i < targets.length; i++) {
+        await advance(targets[i] - targets[i - 1]);
+        await capture(targets[i]);
+      }
+      // 手指停住再抬起，避免把正常慣性誤當成靜止後位移。
+      for (var i = 0; i < 8; i++) {
+        await advance(0);
+        await capture(0);
+      }
+      await gesture.up(timeStamp: time(tick + 1));
+      for (var i = 0; i < 12; i++) {
+        await advance(0);
+        await capture(0);
+      }
+      stopped = !position.isScrollingNotifier.value;
+      await reader.viewport.settleScroll!();
       await advance(0);
       await capture(0);
     }
-    await gesture.up(timeStamp: time(tick + 1));
-    for (var i = 0; i < 12; i++) {
-      await advance(0);
-      await capture(0);
-    }
-    final stopped = !position.isScrollingNotifier.value;
-    await reader.viewport.settleScroll!();
-    await advance(0);
-    await capture(0);
     final visible = reader.runtime.state.visibleLocation;
     final saved = savedReaderProgress;
     file.flushSync();
