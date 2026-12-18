@@ -292,7 +292,7 @@ final class TextGeometry {
     return top + lineTop - anchorLine + anchor.visualOffsetPx;
   }
 
-  /// [hit] 那一行的閱讀位置：行首的字，加上 [worldY] 與行頂的距離。
+  /// [hit] 那一行的閱讀位置：行首的字，加上 [worldY] 與那個字上緣的距離。
   /// 段落還沒排好時取 block 的第一個字。
   ReaderLocation? locationAt(
     DocumentOffsetHit hit, {
@@ -343,12 +343,6 @@ final class TextGeometry {
         final position = paragraph.getPositionForOffset(
           Offset(0, line.top + 0.1),
         );
-        final boxTop = textBoxTopForOffset(
-          paragraph,
-          position.offset,
-          textMap.paragraphLength,
-        );
-        lineTop = (boxTop ?? line.top) - entry.localTop;
         final groupStart = group.first.charRange.start;
         final groupEnd = group.last.charRange.end;
         charOffset =
@@ -356,6 +350,16 @@ final class TextGeometry {
                     textMap.sourceOffsetForParagraphOffset(position.offset))
                 .clamp(groupStart, groupEnd)
                 .toInt();
+        // 量存下的那個字的框，和還原（[_visualPositionForChar]）同一條路：
+        // 段首行左端是縮排，縮排框和字框不同高，量縮排框重開整頁會移。
+        final boxTop = textBoxTopForOffset(
+          paragraph,
+          textMap.paragraphOffsetForSourceOffset(
+            (charOffset - groupStart).clamp(0, textMap.sourceLength).toInt(),
+          ),
+          textMap.paragraphLength,
+        );
+        lineTop = (boxTop ?? line.top) - entry.localTop;
       }
     }
     final visual = (worldY - (hit.blockTop + lineTop))
