@@ -95,7 +95,7 @@ Future<void> _steps(WidgetTester tester) async {
     none,
     onFrame: dragOnFrames(
       tester,
-      from: tester.getCenter(find.byType(BookshelfPage)),
+      from: () => tester.getCenter(find.byType(BookshelfPage)),
       delta: const Offset(0, -300),
     ),
     minFrames: 14,
@@ -188,7 +188,7 @@ Future<void> _steps(WidgetTester tester) async {
     none,
     onFrame: dragOnFrames(
       tester,
-      from: const Offset(196, 300),
+      from: () => const Offset(196, 300),
       delta: const Offset(0, 220),
     ),
     minFrames: 14,

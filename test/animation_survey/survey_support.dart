@@ -26,6 +26,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
+import 'package:night_reader/shared/widgets/book/chapter_scrollbar.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -475,19 +476,39 @@ Future<void> showSurveyTarget(WidgetTester tester, Finder target) async {
   await tester.pump();
 }
 
+/// 連續 [frames] 格「條件成立而且畫面也停了」才算停下（擋住還在動的中途）。
+bool Function() surveySteady(bool Function() ok, {int frames = 40}) {
+  var run = 0;
+  return () {
+    run = ok() && surveyQuiet() ? run + 1 : 0;
+    return run >= frames;
+  };
+}
+
+/// 快速捲軸的拖曳鈕（[ChapterScrollbar] 裡有垂直拖動的那一個）。
+Finder get chapterThumb => find.descendant(
+  of: find.byType(ChapterScrollbar),
+  matching: find.byWidgetPredicate(
+    (w) => w is GestureDetector && w.onVerticalDragStart != null,
+  ),
+);
+
 /// 拖動手勢：從 [from] 開始，在 [frames] 格內等速移動 [delta] 後放開，一格
 /// 送一步，交給 [surveyStep] 的 `onFrame`。動作本身（`action`）傳空函式，
 /// `minFrames` 給 `frames + 2`，不然手勢還沒開始畫面就被當成停了。
 Future<void> Function(int frame) dragOnFrames(
   WidgetTester tester, {
-  required Offset from,
+  required Offset Function() from,
   required Offset delta,
   int frames = 12,
 }) {
   TestGesture? gesture;
   return (frame) async {
     if (frame == 0) {
-      gesture = await tester.startGesture(from, kind: PointerDeviceKind.touch);
+      gesture = await tester.startGesture(
+        from(),
+        kind: PointerDeviceKind.touch,
+      );
     } else if (frame <= frames) {
       await gesture!.moveBy(delta / frames.toDouble());
     } else if (frame == frames + 1) {
