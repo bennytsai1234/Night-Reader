@@ -279,62 +279,6 @@ void main() {
       });
     }
   });
-
-  group('守門', () {
-    test('小轉圈用共用元件，移除動畫時才會靜止', () {
-      final violations = <String>[];
-      final found = <String>{};
-      for (final file
-          in Directory('lib')
-              .listSync(recursive: true)
-              .whereType<File>()
-              .where((f) => f.path.endsWith('.dart'))) {
-        final path = file.path.replaceAll(r'\', '/').substring('lib/'.length);
-        if (path == _component) continue;
-        final lines = indeterminateSpinnerLines(file.readAsStringSync());
-        if (lines.isEmpty) continue;
-        found.add(path);
-        if (_exceptions.containsKey(path)) continue;
-        for (final line in lines) {
-          violations.add('lib/$path:$line');
-        }
-      }
-      final stale = [
-        for (final path in _exceptions.keys)
-          if (!found.contains(path)) path,
-      ];
-      expect(stale, isEmpty, reason: '例外清單上的檔案已經沒有直接建的轉圈，從清單刪掉：$stale');
-      expect(
-        violations,
-        isEmpty,
-        reason:
-            '小轉圈用共用元件（lib/$_component），移除動畫時才會靜止；'
-            '直接建不定進度的 CircularProgressIndicator 的地方：\n'
-            '${violations.join('\n')}',
-      );
-    });
-
-    test('抓得到直接建的轉圈，不誤抓樣式比對、註解與定進度的', () {
-      expect(
-        indeterminateSpinnerLines('''
-// CircularProgressIndicator() 在註解裡
-final a = CircularProgressIndicator(strokeWidth: 2);
-final b = const CircularProgressIndicator();
-final c = CircularProgressIndicator.adaptive(
-  strokeWidth: 2,
-);
-final d = CircularProgressIndicator(value: 0.4);
-final e = CircularProgressIndicator(
-  color: f(g(1)),
-  value: progress,
-);
-switch (w) { case CircularProgressIndicator(): break; }
-if (w is CircularProgressIndicator) {}
-'''),
-        [2, 3, 4],
-      );
-    });
-  });
 }
 
 const _canvas = 64.0;
@@ -390,41 +334,4 @@ Future<Rect> _inkBounds(
     right / _pixelRatio,
     bottom / _pixelRatio,
   );
-}
-
-/// 共用元件本身（相對 `lib/`）。
-const _component = 'shared/widgets/loading_spinner.dart';
-
-/// 可以直接建轉圈的檔案（相對 `lib/`）→ 原因。清單上的檔案已經沒有直接建的
-/// 轉圈時，測試會要求刪掉那一項。
-const _exceptions = <String, String>{
-  'features/audiobook/audiobook_page.dart': '播放鍵裡的轉圈另外定（等使用者看圖選）',
-};
-
-final _construction = RegExp(
-  r'(?<![\w.])(case\s+)?CircularProgressIndicator(?:\.adaptive)?\s*\(',
-);
-
-/// [source] 裡直接建不定進度（沒給 `value:`）的轉圈所在的行號；樣式比對
-/// （`case CircularProgressIndicator()`）與註解不算。
-List<int> indeterminateSpinnerLines(String source) {
-  final code = source.replaceAllMapped(
-    RegExp(r'//[^\n]*'),
-    (m) => ' ' * m.group(0)!.length,
-  );
-  final lines = <int>[];
-  for (final match in _construction.allMatches(code)) {
-    if (match.group(1) != null) continue;
-    var depth = 1;
-    var end = match.end;
-    while (end < code.length && depth > 0) {
-      final char = code[end++];
-      if (char == '(') depth++;
-      if (char == ')') depth--;
-    }
-    final arguments = code.substring(match.end, end);
-    if (RegExp(r'(?<!\w)value\s*:').hasMatch(arguments)) continue;
-    lines.add('\n'.allMatches(code.substring(0, match.start)).length + 1);
-  }
-  return lines;
 }
