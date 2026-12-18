@@ -114,6 +114,16 @@ Future<void> recordAnimation(
       },
     );
     await capture.flush(tester);
+    if (frameCpu || frameGc) {
+      // ignore: avoid_print
+      print(
+        describeFrames(
+          name,
+          costs,
+          tapMicros: tapMs == null ? null : (tapMs * 1000).round(),
+        ),
+      );
+    }
     Map<String, dynamic>? metrics;
     if (analyzer case final process?) {
       metrics = await tester.runAsync(() async {
