@@ -17,7 +17,7 @@ import 'bombard_motion.dart';
 import 'sampling.dart';
 
 const _cost = int.fromEnvironment('READER_FIXED_LAYOUT_COST');
-const _scale = 2.625;
+final _scale = stressScale;
 const _timeout = Timeout(Duration(minutes: 10));
 
 void main() {
@@ -78,7 +78,7 @@ void main() {
         ...?sampling,
         // 本書縮排兩格。直接量縮排框和第一個字的上緣是否同高。
         'tops': [
-          for (final offset in [0, 2])
+          for (final offset in [0, readerTestStyle.textIndent])
             p.getBoxesForRange(offset, offset + 1).first.top,
         ],
       };
@@ -97,6 +97,8 @@ void main() {
       final lines = entry.paragraph.computeLineMetrics();
       double lineTop(int i) =>
           lines[i].baseline - lines[i].ascent - entry.localTop;
+      expect(readerTestStyle.textIndent, greaterThan(0));
+      expect(lines.length, greaterThanOrEqualTo(4));
       final top = lineTop(0);
       final drag =
           (block[2] - anchorY(viewport())) / _scale +
@@ -108,7 +110,7 @@ void main() {
         position.jumpTo(position.pixels + jump);
         await tester.pumpAndSettle(tickTime(1));
       }
-      final gesture = await tester.startGesture(const Offset(160, 510));
+      final gesture = await tester.startGesture(touch(tester));
       await gesture.moveBy(Offset(0, -drag), timeStamp: tickTime(1));
       await tester.pump(tickTime(1));
       await tester.pumpAndSettle(tickTime(1));
@@ -123,6 +125,9 @@ void main() {
           'jump': jump,
           // 相對段落上緣的邏輯像素，另記正文第一段在章內的字號範圍。
           'firstLine': [top, lineTop(1)],
+          'targetLine': steps == 'indent'
+              ? [top, lineTop(1)]
+              : [lineTop(3), lineTop(3) + lines[3].height],
           'paragraph': [paragraph.start, paragraph.end],
         },
       );
@@ -149,7 +154,14 @@ void main() {
       await snapshot('$steps-again');
     }
     File('${out.path}/reopen.json').writeAsStringSync(
-      jsonEncode({'cost': _cost, 'scale': _scale, 'samples': records}),
+      jsonEncode({
+        'environment': stressEnvironment,
+        'width': tester.view.physicalSize.width.ceil(),
+        'height': tester.view.physicalSize.height.ceil(),
+        'cost': _cost,
+        'scale': _scale,
+        'samples': records,
+      }),
     );
   }, timeout: _timeout);
 }

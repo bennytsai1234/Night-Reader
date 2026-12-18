@@ -10,7 +10,7 @@ import unittest
 
 from PIL import Image, ImageDraw
 
-from quality import against_ideal, compare, inspect, judge, main, movement, snap
+from quality import against_ideal, compare, inspect, inspect_blocks, judge, main, movement, snap
 
 
 class QualityTest(unittest.TestCase):
@@ -52,6 +52,12 @@ class QualityTest(unittest.TestCase):
     def status(self):
         with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
             return main([str(self.folder)])
+
+    def test_full_row_gap_at_either_edge_is_a_defect(self):
+        ink = Image.new('L', (10, 20), 255)
+        self.assertFalse(inspect_blocks([[0, 1, .026, 19.55]], ink))
+        for top, bottom in [(1, 20), (0, 19)]:
+            self.assertEqual(inspect_blocks([[0, 1, top, bottom]], ink)[0]['kind'], '段落缺口')
 
     def test_subpixel_acceleration_reverse_and_hold(self):
         self.assertEqual(self.codes(), {})
@@ -326,6 +332,29 @@ class QualityTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             judge(before, dict(frames=23, failed=[]))
 
+
+    def test_ideal_requires_settling_and_all_requested_fresh_samples(self):
+        ideal = self.ideal()
+        path = ideal / 'complete.json'
+        meta = json.loads(path.read_text())
+        path.write_text(json.dumps(dict(meta, settled=False)))
+        with self.assertRaisesRegex(ValueError, '停穩'):
+            against_ideal(self.folder, ideal)
+        path.write_text(json.dumps(dict(meta, fresh=[3])))
+        with self.assertRaisesRegex(ValueError, '抽樣'):
+            against_ideal(self.folder, ideal)
+
+    def test_both_replays_missing_text_or_blocks_cannot_pass(self):
+        self.save(6, Image.new('RGB', (48, 96), 'white'))
+        ideal = self.ideal()
+        with self.assertRaisesRegex(ValueError, '空白'):
+            against_ideal(self.folder, ideal)
+        self.save(6, self.page(36))
+        self.rows[6]['blocks'] = []
+        self.write_records()
+        (ideal / 'frames.jsonl').write_bytes((self.folder / 'frames.jsonl').read_bytes())
+        with self.assertRaisesRegex(ValueError, '段落'):
+            against_ideal(self.folder, ideal)
 
 if __name__ == '__main__':
     unittest.main()

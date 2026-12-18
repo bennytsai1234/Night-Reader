@@ -15,7 +15,9 @@ import '../../test/support/reader_interaction.dart';
 const _step = Duration(microseconds: 8333);
 
 void main() {
-  for (final (distance, stride) in [(2400, 40), (14400, 40), (14400, 320)]) {
+  for (final (pages, stepsPerPage) in [(4, 15.0), (24, 15.0), (24, 1.875)]) {
+    final distance = (readerTestSize.height * pages).round();
+    final stride = (readerTestSize.height / stepsPerPage).round();
     testWidgets('每步 $stride，連續捲動 $distance 再原路回到第一頁', (tester) async {
       const directory = String.fromEnvironment('STRESS_OUTPUT');
       if (directory.isEmpty) throw ArgumentError('請指定 STRESS_OUTPUT');
@@ -44,7 +46,8 @@ void main() {
       );
       await reader.settle(tester);
       // 先讓初始字位與回捲都按畫面上的基準線記錄。
-      for (final delta in [40.0, -40.0]) {
+      final warmup = reader.scrollPosition(tester).viewportDimension / 15;
+      for (final delta in [warmup, -warmup]) {
         await reader.viewport.continuousScrollBy!(delta);
         await tester.pump(_step);
       }
@@ -124,9 +127,11 @@ void main() {
         }
         expect(live, greaterThan(0));
         final metrics = view.measurementStore.snapshot(view.namespace);
+        var shared = 0;
         for (final entry in metrics.entries) {
           final indexed = view.documentIndex.metricsFor(entry.key);
           if (indexed != null) {
+            shared++;
             expect(
               indexed,
               same(entry.value),
@@ -134,6 +139,7 @@ void main() {
             );
           }
         }
+        expect(shared, greaterThan(0), reason: '未取到共用尺寸');
       }
 
       try {
@@ -153,6 +159,7 @@ void main() {
             await tester.pump(_step);
             sample(phase, ++step);
           }
+          expect(step, greaterThan(0), reason: '沒有實際捲動');
           await reader.viewport.settleScroll!();
           for (var i = 0; i < 90; i++) {
             await tester.pump(_step);
@@ -168,6 +175,10 @@ void main() {
           await census(phase);
         }
         expect(visible(), firstPage);
+        expect(
+          reader.runtime.state.visibleLocation.visualOffsetPx,
+          closeTo(start.visualOffsetPx, .5),
+        );
         final end = reader.runtime.state.visibleLocation;
         expect(
           (end.chapterIndex, end.charOffset),

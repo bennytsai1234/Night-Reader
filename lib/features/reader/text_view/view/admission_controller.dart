@@ -166,6 +166,23 @@ final class AdmissionController extends ChangeNotifier {
     return BlockKey(chapterIndex: nextChapter, blockIndex: 0);
   }
 
+  /// 兩側的預排距離不隨速度增加。回捲時若下一次位移會讓章界進入
+  /// 預排範圍，先接一塊真正的章尾。只看視窗第一章，不能一路接過短章。
+  bool needsBackward(DocumentWindow window, double top, double step) {
+    if (atBackwardBookBoundary) return false;
+    final gap = top + documentIndex.beforeExtent;
+    if (gap < 0) return true;
+    if (step >= 0 || gap > -step || !window.isNotEmpty) return false;
+    final edge = documentIndex.backwardEdgeKey ?? documentIndex.centerKey;
+    return edge.blockIndex == 0 &&
+        edge.chapterIndex == window.first.chapterIndex;
+  }
+
+  /// 還不知道總塊數時就能先排這一章的換行，不能先猜末段的編號。
+  int get previousChapter =>
+      (documentIndex.backwardEdgeKey ?? documentIndex.centerKey).chapterIndex -
+      1;
+
   /// 反向跨章需要前一章真正的最後一塊。
   BlockKey? get nextBackwardKey {
     final edge = documentIndex.backwardEdgeKey ?? documentIndex.centerKey;
@@ -175,10 +192,10 @@ final class AdmissionController extends ChangeNotifier {
         blockIndex: edge.blockIndex - 1,
       );
     }
-    final previousChapter = edge.chapterIndex - 1;
-    final count = _chapterBlockCounts[previousChapter];
-    if (previousChapter < 0 || count == null || count <= 0) return null;
-    return BlockKey(chapterIndex: previousChapter, blockIndex: count - 1);
+    final previous = previousChapter;
+    final count = _chapterBlockCounts[previous];
+    if (previous < 0 || count == null || count <= 0) return null;
+    return BlockKey(chapterIndex: previous, blockIndex: count - 1);
   }
 
   @override

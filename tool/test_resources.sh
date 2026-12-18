@@ -93,3 +93,44 @@ nr_test_args() {
   done
   nr_args=(-j "$nr_jobs" "${nr_args[@]}")
 }
+
+# 沒有 flock 的平台使用工作區鎖。mkdir 到登記 pid 之間可能被中止。
+# 只有成功獨佔建立 pid 的程序能開跑。rmdir 只會移除仍然空的目錄。
+nr_directory_slot() {
+  local lock=$1 owner waiting= empty=
+  mkdir -p "$(dirname "$lock")" || return 1
+  while true; do
+    if mkdir "$lock" 2>/dev/null; then
+      if (set -C; echo "$$" > "$lock/pid") 2>/dev/null; then return 0; fi
+    fi
+    owner=$(cat "$lock/pid" 2>/dev/null) || owner=
+    if [[ -z $owner ]]; then
+      if [[ $empty ]] && rmdir "$lock" 2>/dev/null; then continue; fi
+      empty=1
+    else
+      empty=
+      # 同一個舊 pid 只由一位等待者清理。取得資格後再讀一次，避免刪到新主人。
+      if [[ $owner =~ ^[1-9][0-9]*$ ]] && ! kill -0 "$owner" 2>/dev/null &&
+          mkdir "$lock/reap-$owner" 2>/dev/null; then
+        if [[ $(cat "$lock/pid" 2>/dev/null) == "$owner" ]] && ! kill -0 "$owner" 2>/dev/null; then
+          rm "$lock/pid" || return 1
+        fi
+        rmdir "$lock/reap-$owner" || return 1
+        rmdir "$lock" 2>/dev/null || true
+        continue
+      fi
+    fi
+    if [[ ! $waiting ]]; then
+      echo "flutter_test.sh: 這個資料夾已有另一個 flutter test 在跑，等它跑完再開始…"
+      waiting=1
+    fi
+    sleep 2
+  done
+}
+
+nr_release_directory_slot() {
+  local lock=$1
+  if [[ $(cat "$lock/pid" 2>/dev/null) == "$$" ]]; then
+    rm "$lock/pid" && { rmdir "$lock" 2>/dev/null || true; }
+  fi
+}

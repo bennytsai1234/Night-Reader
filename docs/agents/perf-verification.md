@@ -10,14 +10,17 @@
 
 ## 閱讀器離線壓測、原路回捲與逐幀比對
 
+- 持續檢查用 `SEED=45017 RUNS=1 FLUTTER_TEST_WALL=5m bash tool/reader_stress/run.sh fuzz smooth`。從指定種子連跑 RUNS 個，時間上限每組分開算，不含排隊。可單跑任一組。固定每字 2 微秒，另用 `READER_FIXED_LAYOUT_COST=20`。預設從 2.625 倍開始，另用 `READER_SCALE=3`。每次在 `.local/reader-stress/` 建新目錄，`environment.json` 記引擎、字型雜湊與提交，`conditions.tsv` 列各組成本、字型和環境指紋。失敗回非零。詳見[盤點與反例](../research/reader-stress-audit.md)。
+- `fuzz` 每個種子混合拖、甩、急捲、反向、連翻、跳章、字級、顏色、尺寸、自動捲動、重開與正文中切倍率，最後固定實體尺寸模擬更改系統顯示大小。看 `fuzz-<種子>.json` 的 `failures`，用相同種子、成本、起始倍率加上印出的 `REPLAY_STEPS` 重播最短操作。急捲碰到已排版邊緣少走列為[已知第 2 類](../research/reader-bombard.md)，仍回傳失敗。
+- `smooth` 用 120 Hz 慣性、逐步降低自動捲動速度、停穩和跳章，查步距、行間相對位移、閃爍、換場位置與紙面透明度。看 `smooth.json` 的種子與幀號，在 `smooth/<種子>/` 查原始記錄。重建和排版突增只列在 `work_spikes`，無法由此推定裝置掉幀。只重算判讀用 `python3 -I tool/reader_stress/smooth.py <輸出目錄>/smooth`。
 - 閱讀器離線壓測按需跑 `tool/reader_stress/run.sh`。預設七組，可指定一組或多組：`fixed` 跨章與操作 500 次、`close` 返回重開 100 次、`ctrl` 先停再返回對照、`edge` 慢章與接手、`light` 與 `dark` 字行比對、`soak` 模擬連讀 30 分鐘。另用 `gc` 量拖動 6 秒、`continuous` 量連拖 60 秒的回收時機。原始記錄與各組耗時在 `.local/reader-stress/`。
 - 原路回捲用 `tool/reader_stress/run.sh return`，核對短程、長程及快速回捲的可見範圍、進度、尺寸共用、每次更新製圖數及離開後保留的段落，讀輸出目錄的 `*-path.tsv` 和 `*-live.tsv`。
 - 單獨重播淺深色逐幀畫面用 `tool/reader_stress/run.sh visual`。核對同一版連跑兩次，或兩版同主題的逐幀原圖是否逐位元相同，用 `python3 tool/reader_stress/quality.py <畫面目錄> --reference <另一次畫面目錄>`，結果列出有差異的幀與像素範圍。
 - 驗收快滑、長捲、跨章與捲回原位用 `tool/reader_stress/run.sh ideal`，預設驗收長段落淺色（`ideal-long-light`，每段約 400 字）。加 `READER_LIGHT_ONLY=1` 可略過另跑的淺深色切換測試。短段落與深色另有 `ideal-light`、`ideal-dark`、`ideal-long-dark`。從第 3 章起捲，急捲段預設每幀 1,500 邏輯像素、連續 24 幀（`QUALITY_STEP`、`QUALITY_FAST`）。前後各預排 3,000 邏輯像素，畫面快取各一屏。只有全書第一段在畫面上時捲不動才算到書首，停在上一章還沒接上的上緣算停住。
 - 每步按實際停到的位置停穩重拍理想圖。看 `<組>.json` 的 `failed` 與 `steps` 查「畫面位移不符」、「缺段」、「像素不同」。`raw_missing` 按幀保留理想輪有、當幀沒有的 `[章, 段]`，合格步也保留差異。整段在畫面內時查段落清單與整段空白。只露出一部分時，理想圖在那一帶有筆畫、當幀卻空白才算缺段。只露出留白或沒有完整像素列時仍比對整張圖。全新開書的抽樣只核對段落高度與相對位置。
-- 排版固定每字 2 微秒，另設 `READER_FIXED_LAYOUT_COST=20` 檢查排版吃緊時的跟手情況。核對漏畫與一像素錯位的反例用 `python -I -m pytest tool/reader_stress/`。比改前改後時，兩輪用同一版判讀、取樣與固定成本設定。改前在 repo 外的臨時 worktree 套上 `tool/reader_stress/` 的 `quality.dart`、`sampling.dart`、`quality.py`、`run.sh` 與 `layout_pump.dart`、`layout/reader_paragraph_layout.dart` 的固定成本接縫。改後加 `BEFORE=<改前輸出目錄>`，全數合格或不合格步數減少且未新增失敗步才過關，路徑或條件不同時不比。
+- 排版固定每字 2 微秒，另設 `READER_FIXED_LAYOUT_COST=20` 檢查排版吃緊時的跟手情況。核對漏畫與一像素錯位的反例用 `python -I -m pytest tool/reader_stress/`。比改前改後時，兩輪用同一版判讀、取樣與固定成本設定。改前在 repo 外的臨時 worktree 套上 `tool/reader_stress/` 的同版取樣、環境、判讀與入口檔案，以及 `layout_pump.dart`、`layout/reader_paragraph_layout.dart` 的固定成本接縫。改後加 `BEFORE=<改前輸出目錄>`，全數合格或不合格步數減少且未新增失敗步才過關，路徑或條件不同時不比。
 - 驗收真手手勢與放手後的慣性用 `tool/reader_stress/run.sh fling`（長段落淺色）：同一次觸控以 120 Hz 依序上下抖動、按住靜止、中速、慢拖、按住上下微捲、加速甩出，放手後一路拍到停；拖動段每幀畫面位移要等於手指位移，慣性段對照用 Flutter 實際交出的放手速度獨立建的捲動物理位置，容差一個實體像素，另對照理想畫面查缺段與像素。結果在 `fling.json`。有段落清單差異時，該幀的 `samples` 記錄另附 `raw_missing`，`missing` 只列判定缺段的段落。改前改後同樣加 `BEFORE=<改前輸出目錄>`。
-- 查重開偏移、連甩接住、反向、晚到正文、長短段與插圖、捲動中跳章或重排、切色、自動捲動與連翻，用 `READER_FIXED_LAYOUT_COST=2 bash tool/reader_stress/run.sh bombard`（另跑 `20`），讀 `bombard.json` 與[調查清單](../research/reader-bombard.md)，結束碼只表示證據是否收齊。
+- 查重開偏移、連甩接住、反向、晚到正文、長短段與插圖、捲動中跳章或重排、切色、自動捲動與連翻，用 `READER_FIXED_LAYOUT_COST=2 bash tool/reader_stress/run.sh bombard`（另跑 `20`），讀 `bombard.json` 與[調查清單](../research/reader-bombard.md)，結束碼 0 表示沒有判定異常，1 表示異常，2 表示證據不足。待正文、送達當拍與切色首拍僅筆畫濃淡不同另列觀察。
 
 ## 120 Hz 模擬器正文快滑與品質驗收
 

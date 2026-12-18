@@ -62,7 +62,7 @@ final class LayoutPipeline {
     required this._measurementStore,
     required this._documentIndex,
     required this._admission,
-    required this._governor,
+    required BudgetGovernor governor,
     required this._chapters,
     required this._preprocessor,
     required this._diskCache,
@@ -81,7 +81,7 @@ final class LayoutPipeline {
       paragraphCache: _paragraphCache,
       measurementStore: _measurementStore,
       namespace: _namespace,
-      governor: _governor,
+      governor: governor,
     );
     _geometry = TextGeometry(
       paragraphCache: _paragraphCache,
@@ -108,7 +108,6 @@ final class LayoutPipeline {
   final MeasurementStore _measurementStore;
   final DocumentIndex _documentIndex;
   final AdmissionController _admission;
-  final BudgetGovernor _governor;
   final ChapterTextWindow _chapters;
   final TextPreprocessor _preprocessor;
   final LayoutDiskCache? _diskCache;
@@ -211,7 +210,7 @@ final class LayoutPipeline {
       }
       final maxBlockChars = plan is ChapterLayoutStart
           ? plan.maxBlockChars
-          : _pump.maxCharsForBudget(_governor.ballisticSliceBudget);
+          : _pump.planningBlockChars;
       final rough = await preprocessor.process(
         text,
         maxBlockChars: maxBlockChars,
@@ -271,15 +270,22 @@ final class LayoutPipeline {
     );
   }
 
-  /// 依目前看到的正文範圍 [top, bottom]（文件座標，已含前後領先量）調整
+  /// 依目前看到的正文範圍與最近一次位移（均為邏輯像素）調整
   /// 要留在記憶體的章節，並請求這個範圍內還沒排好的 block。
   void reconcile({
-    required double top,
-    required double bottom,
+    required double offset,
+    required double viewportHeight,
     required int windowCenter,
+    double scrollStep = 0,
   }) {
     debugReconcileCallCount++;
+    final top = offset - _admission.backwardGuaranteedWindow;
+    final bottom = offset + viewportHeight + _admission.guaranteedWindow;
     final keys = _documentIndex.window(top, bottom);
+    final needBackward = _admission.needsBackward(keys, top, scrollStep);
+    _pump.scrollDemand = scrollStep == 0
+        ? null
+        : _scrollDemand(offset, offset + viewportHeight, scrollStep);
     var first = math.max(0, windowCenter - _chapters.windowRadius);
     var last = math.min(
       _chapterCount() - 1,
@@ -301,34 +307,51 @@ final class LayoutPipeline {
         ),
       );
     }
-    if (-_documentIndex.beforeExtent > top &&
-        !_admission.atBackwardBookBoundary) {
-      first = math.min(
-        first,
-        math.max(
-          0,
-          (_documentIndex.backwardEdgeKey?.chapterIndex ?? windowCenter) - 1,
-        ),
-      );
+    if (needBackward) {
+      first = math.min(first, math.max(0, _admission.previousChapter));
     }
     _setDemandRange(first, last);
-    _requestWindow(keys, top, bottom);
+    _requestWindow(keys, bottom, needBackward: needBackward);
+  }
+
+  ScrollDemand _scrollDemand(double first, double last, double step) {
+    final forward = step > 0;
+    final edge = _documentIndex.forwardEdgeKey ?? _documentIndex.centerKey;
+    // 往前可逐塊交付章首；回捲則在本章還沒捲完時，先拿上章完整的
+    // 換行計畫。先前章節若還在排，直接沿用同一次工作。
+    final chapter = forward
+        ? edge.chapterIndex + (_blocks.containsKey(edge.chapterIndex) ? 1 : 0)
+        : _admission.previousChapter;
+    return ScrollDemand(
+      visible: _documentIndex.window(first, last),
+      step: step,
+      remaining: forward
+          ? _documentIndex.afterExtent - last
+          : _documentIndex.beforeExtent + first,
+      lead: forward
+          ? _admission.guaranteedWindow
+          : _admission.backwardGuaranteedWindow,
+      prepareChapter: chapter,
+    );
   }
 
   /// 請求 [top, bottom] 內與緊接在已放行邊緣之外的 block；[anchorKey]
   /// 最優先。視窗外的 block 不再保留段落。
-  void requestWindow(double top, double bottom, {BlockKey? anchorKey}) =>
-      _requestWindow(
-        _documentIndex.window(top, bottom),
-        top,
-        bottom,
-        anchorKey: anchorKey,
-      );
+  void requestWindow(double top, double bottom, {BlockKey? anchorKey}) {
+    _pump.scrollDemand = null;
+    final window = _documentIndex.window(top, bottom);
+    _requestWindow(
+      window,
+      bottom,
+      needBackward: _admission.needsBackward(window, top, 0),
+      anchorKey: anchorKey,
+    );
+  }
 
   void _requestWindow(
     DocumentWindow window,
-    double top,
     double bottom, {
+    required bool needBackward,
     BlockKey? anchorKey,
   }) {
     final color = _textColor();
@@ -338,9 +361,6 @@ final class LayoutPipeline {
     final needForward =
         _documentIndex.afterExtent < bottom &&
         !_admission.atForwardBookBoundary;
-    final needBackward =
-        -_documentIndex.beforeExtent > top &&
-        !_admission.atBackwardBookBoundary;
     if (shared != null &&
         shared.covers(window) &&
         window.covers(shared) &&
@@ -431,14 +451,15 @@ final class LayoutPipeline {
         final key = _admission.nextForwardKey;
         if (key != null) request(key);
       }
-      if (needBackward && -_documentIndex.beforeExtent > top) {
+      if (needBackward) {
         final key = _admission.nextBackwardKey;
         if (key != null) {
           request(key);
         } else {
-          final edge =
-              _documentIndex.backwardEdgeKey ?? _documentIndex.centerKey;
-          requestChapter(edge.chapterIndex - 1, LayoutTaskPriority.visible);
+          requestChapter(
+            _admission.previousChapter,
+            LayoutTaskPriority.visible,
+          );
         }
       }
     }
@@ -454,6 +475,9 @@ final class LayoutPipeline {
       _revisit.forEach(releaseOutside);
     } else if (previous != null) {
       _viewportLeases.keys.toList(growable: false).forEach(releaseOutside);
+    }
+    if (_revisit.isNotEmpty) {
+      _pump.retainViewportLayouts(_viewportLeases.containsKey);
     }
     _revisit = revisit;
     _window = window;
@@ -675,7 +699,10 @@ final class LayoutPipeline {
   }
 
   /// 丟掉還沒開始的段落排版（章節換行計畫照常進行）。
-  void clearPendingLayouts() => _pump.clearPendingLayouts();
+  void clearPendingLayouts() {
+    _pump.scrollDemand = null;
+    _pump.clearPendingLayouts();
+  }
 
   void onScrollStateChanged(PumpState state) =>
       _pump.onScrollStateChanged(state);
