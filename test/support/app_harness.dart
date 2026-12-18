@@ -41,6 +41,8 @@ import 'package:night_reader/core/config/app_config.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
+import 'package:night_reader/features/reader/text_view/view/viewport_commands.dart'
+    show pageTurnDistance;
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_controller.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
@@ -560,6 +562,17 @@ ReaderScrollPosition readerTextPosition(WidgetTester tester) {
     ),
   );
   return view.controller!.position as ReaderScrollPosition;
+}
+
+/// 書中段的單頁距離，沿用閱讀器的重疊行數與目前字號。
+double readerPageDistance(WidgetTester tester) {
+  final view = tester.widget<ReaderTextView>(find.byType(ReaderTextView));
+  final style = view.runtime.state.layoutSpec.style;
+  return pageTurnDistance(
+    viewportHeight: readerTextPosition(tester).viewportDimension,
+    overlapLines: view.pageTurnOverlap,
+    lineExtent: style.fontSize * style.effectiveLineHeight,
+  )!;
 }
 
 /// 點書架上的書開閱讀器，等正文排好、載入的紙掀開。
