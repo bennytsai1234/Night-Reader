@@ -2,7 +2,7 @@
 
 只查 `7adb1f5b3` 的邏輯。用淺色、固定字型、400 × 600、像素倍率 2.625、120 Hz 固定時鐘，每字排版成本各設 2、20 微秒。這些數字不代表某款裝置，也量不到實際掉幀。以下列出事前依據，未定義的行為保留觀察，不拿來判缺陷。
 
-**共 6 類記錄。** 真人範圍可重現 1 類定位缺陷，建議優先修段首還原。合成急捲有 1 類跟手落差、1 類工具誤報。另有正文晚到、切換風格、重開後字行取整的 3 類觀察。每一幀的位置、段落和像素分開判讀，同一步可同時出現在多個欄位。
+**共 6 類記錄。** 真人範圍可重現 1 類定位缺陷，建議優先修段首還原。合成急捲有 1 類跟手落差，另 1 類缺段誤報已修正。另有正文晚到、切換風格、重開後字行取整的 3 類觀察。每一幀的位置、段落和像素分開判讀，同一步可同時出現在多個欄位。
 
 ## 開跑前的預期
 
@@ -35,7 +35,7 @@ done
 
 **缺陷，真人範圍。** 按[閱讀器載入](../design/reader.md)同版面要回到原頁。跑 `bombard` 看 `reopen.indent`。只拖 32 邏輯像素，停在章 3 字 7。離開前第一段上緣 310.626，重開變成 328.001，整頁下移 17.375 實體像素，字跡分別移動 17 或 18 像素（見第 6 類）。原工具只傳章、字與偏移，另一路先走進度保存、從記憶體書本的完整錨點重新開書，兩者同樣偏。再保存一次重開未累積。另在同段往後三行做同樣動作，扣掉繪製取整後位移為零。這是正文元件與進度保存的重播，沒有走書架、實體資料庫與同步。
 
-- 原因在存取位置使用不同的框。[text_geometry.dart:343](../../lib/features/reader/text_view/geometry/text_geometry.dart#L343) 從行左端取縮排框的上緣 8.81383。[text_view_types.dart:728](../../lib/features/reader/text_view/core/text_view_types.dart#L728) 把縮排映到來源字 0，反向換算時[跳過縮排](../../lib/features/reader/text_view/core/text_view_types.dart#L707)。[還原](../../lib/features/reader/text_view/geometry/text_geometry.dart#L489) 使用正文第一字的上緣 2.26753。兩者差 6.54630 邏輯像素，正好等於扣掉[繪製取整](../../lib/features/reader/text_view/view/reader_scroll_view.dart#L88)後的偏移。沒有再次捲動時[沿用還原位置](../../lib/features/reader/text_view/reader_text_view.dart#L1173)，所以偏移不累積。
+- 原因在存取位置使用不同的框。[text_geometry.dart:343](../../lib/features/reader/text_view/geometry/text_geometry.dart#L343) 從行左端取縮排框的上緣 8.81383。[text_view_types.dart:728](../../lib/features/reader/text_view/core/text_view_types.dart#L728) 把縮排映到來源字 0，反向換算時[跳過縮排](../../lib/features/reader/text_view/core/text_view_types.dart#L707)。[還原](../../lib/features/reader/text_view/geometry/text_geometry.dart#L489) 使用正文第一字的上緣 2.26753。兩者差 6.54630 邏輯像素，正好等於扣掉[繪製取整](../../lib/features/reader/text_view/view/reader_scroll_view.dart#L89)後的偏移。沒有再次捲動時[沿用還原位置](../../lib/features/reader/text_view/reader_text_view.dart#L1172)，所以偏移不累積。
 - 建議存取都從同一個來源字回查文字框，再算行內偏移。改動集中在上述幾何與文字映射，補有縮排、行首補白、舊進度及跨段定位測試。**中風險**，舊錨點無法單憑字號分辨當時量過哪個框，須驗證續讀、書籤、朗讀與跨裝置定位。
 - **已修**（`fix/reader-reopen-indent`）：存位置改量存下那個字的框，和還原同一條路，還原端數字不變。[重現測試](../../test/features/reader/text_view/reopen_line_anchor_test.dart)以內建標點字型排段首「，改前段首與長段第一塊重開各差 8.064 邏輯像素，改後為 0。舊版存下的段首續讀位置重開時還會偏一次，捲動後重新存即正確，不做遷移。Linux 這台拖 32 時 `reopen.indent` 停在章名（字 0、偏移 32），沒到縮排行，推測是字型讓章名行高和 Windows 不同；臨時改拖 48 停在字 7，成本 2 改前邏輯位移 8.06400、字跡下移 20 或 21 像素，改後邏輯位移 0、字跡位移 -1 或 0。兩個成本照原距離改後各跑兩次 13 項全過，判讀與改前逐欄相同。
 
@@ -48,11 +48,14 @@ done
 - [排版排程](../../lib/features/reader/text_view/pump/layout_pump.dart#L195)按每幀預算交付。[接續規則](../../lib/features/reader/text_view/view/admission_controller.dart#L153)只接受相鄰且量好的段落，反向跨章先要知道上一章最後一塊在哪裡。[捲動範圍](../../lib/features/reader/text_view/view/block_sliver.dart#L112)取已交付的總高度，[捲動物理](../../lib/features/reader/text_view/view/reader_scroll_view.dart#L303)截掉超出範圍的位移。下一幀增加的高度不會追回已經丟掉的距離。現版[前後預排](../../lib/features/reader/text_view/view/admission_controller.dart#L10)各 3,000 邏輯像素，[畫面快取](../../lib/features/reader/text_view/reader_text_view.dart#L1604)才是一屏。舊工具註解的一屏不能當成實際排版上限。
 - 建議讓[排版請求](../../lib/features/reader/text_view/pipeline/layout_pipeline.dart#L418)依方向、速度和剩餘距離安排優先順序，反捲時提前取得上章尾段與精確座標。保留已顯示段落的位置，不事後跳補。可能要改排版排程、章節交付、文件索引與捲動範圍。**高風險**，必須驗證反向接縫、長章記憶體與進度座標。供應持續慢於每步需求時，單靠預排不能保證每步走滿。
 
-### 3. 舊工具報缺段，原圖沒有少字
+### 3. 畫面邊緣的缺段誤報已修正
 
-**工具判讀差異，僅合成極端重現。** 跑 `ideal` 再用上面的 `--reference` 核對原圖。[既有判定](../../tool/reader_stress/quality.py#L281)把理想輪有而當幀沒有的段落列為缺段。[可見範圍](../../tool/reader_stress/quality.py#L225)只要跨進來一點就算。每字 2 微秒的第 206 步，章 7 段 12 只進到畫面下緣 0.424 實體像素。每字 20 微秒的第 349–379 步，章 0 段 60 只進到上緣 0.101 實體像素。兩個成本各 467 張都和同位置理想圖逐像素相同。這些記號都落在第 2 類少走的步裡，不能再加算。
+**只改離線判讀，閱讀器不變。** [取樣](../../tool/reader_stress/sampling.dart#L34)保留所有跨進畫面的段落。舊工具直接把理想輪有、當幀沒有的段落算成缺段。現在 `ideal` 用 [`raw_missing`](../../tool/reader_stress/quality.py#L299) 另存這些幀號與章段，和真手重播[共用筆畫檢查](../../tool/reader_stress/quality.py#L229)。只露出部分段落時，理想圖在露出的範圍內有筆畫、當幀卻空白才算缺段。整段缺失、整段空白與全圖像素差異仍照常檢查。
 
-- 建議保留原始段落差集，另用[真手驗收的部分段落檢查](../../tool/reader_stress/fling.py#L35)核對理想圖在該區域是否真有筆畫。**低風險**，限測試工具，必須保留可抓出真的漏畫與一像素差的反例。這次保留舊判定與舊輸出。
+- 每字 2 微秒，第 206 步章 7 段 12 只露出下緣 0.424 實體像素。`raw_missing` 保留 1 筆，缺段由 1 步降為 0 步，位移不符仍有 19 步。
+- 每字 20 微秒，第 349–379 步章 0 段 60 只露出上緣 0.101 實體像素。`raw_missing` 保留 31 筆，缺段由 31 步降為 0 步，位移不符仍有 66 步。
+- 兩組 `ideal` 各 467 張原圖經 `--reference` 核對，和同位置理想圖逐像素相同。上述差異都落在第 2 類少走的步裡，修正前後失敗步號與位移量完全相同，指令仍回傳 1。
+- [急捲反例](../../tool/reader_stress/quality_test.py#L188)與[真手反例](../../tool/reader_stress/fling_test.py#L137)涵蓋上下緣、只露出留白、真漏畫與一像素錯位。即使只漏畫一列筆畫也會判缺段，別處的字行偏移一像素仍會判像素不同。
 
 ### 4. 正文在手勢中途送達，首個可捲範圍稍後才生效
 
@@ -72,7 +75,7 @@ done
 
 **真人範圍，符合既有半像素幾何容差，對全新開書的逐行取整沒有另外的設計標準。** 跑 `bombard` 看 `reopen.body.samples.full.rows_down`。這是第 1 類的對照組，章 3 字 53。兩個成本下都有 902 條能在兩圖唯一配對的水平像素列，468 條留在原位，434 條向下移一個實體像素。這是逐列採樣數，並非有 434 行字。段首組則有 469 條下移 17、425 條下移 18。再開一次沒有繼續往下移。[定位測試](../../test/features/reader/text_view/chapter_delivery_test.dart#L139)容許重設文件原點時有繪製取整差。
 
-- [開書還原](../../lib/features/reader/text_view/reader_text_view.dart#L669)用目標段落[重設原點](../../lib/features/reader/text_view/pipeline/layout_pipeline.dart#L641)。同一段重開後捲動座標從 −4.22857 變成 −37.22857，相差章名的 33 邏輯像素，按 2.625 倍換算是 86.625 實體像素。[繪製取整](../../lib/features/reader/text_view/view/reader_scroll_view.dart#L88)依新原點計算，導致段落頂端從 97.626 變成 98.001。扣掉兩次繪製偏移後，文字座標相同。未扣掉時，相差 0.375 就足以讓部分行跨過取整界線。
+- [開書還原](../../lib/features/reader/text_view/reader_text_view.dart#L669)用目標段落[重設原點](../../lib/features/reader/text_view/pipeline/layout_pipeline.dart#L641)。同一段重開後捲動座標從 −4.22857 變成 −37.22857，相差章名的 33 邏輯像素，按 2.625 倍換算是 86.625 實體像素。[繪製取整](../../lib/features/reader/text_view/view/reader_scroll_view.dart#L89)依新原點計算，導致段落頂端從 97.626 變成 98.001。扣掉兩次繪製偏移後，文字座標相同。未扣掉時，相差 0.375 就足以讓部分行跨過取整界線。
 - 若要同版面第一次重開也逐像素一致，可讓繪製對齊跟隨固定的章內原點，讓繪製、命中測試、選字與進度共用同一份換算。會動到文件索引、定位還原與繪製對齊，**中高風險**，需防止跨章時換基準造成更明顯的跳動。可和第 1 類一起驗證，但改正縮排框不會自動消除這項差異。
 
 ## 其餘操作與證據範圍
@@ -84,7 +87,7 @@ done
 
 ## 同版複驗
 
-Windows，Flutter 3.47.2、Dart 3.13.2、Python 3.12.10、Pillow 12.2.0。指定版本與合入的 `beta`（`1d7fb4c27`）只有計畫清單差異。每個成本各做兩次，同一成本內核對檔名與 SHA-256。
+Windows，Flutter 3.47.2、Dart 3.13.2、Python 3.12.10、Pillow 12.2.0。以下是修正第 3 類前的取樣複驗，指定版本與當時合入的 `beta`（`1d7fb4c27`）只有計畫清單差異。每個成本各做兩次，同一成本內核對檔名與 SHA-256。
 
 - **共用取樣前後**。每字 2 微秒的 `ideal` 共 955 份、`fling` 共 705 份 PNG、JSON、JSONL，逐位元相同。每字 20 微秒也各做兩次，953 份與 705 份逐位元相同。急捲抽樣數依實際經過的章數而異。
 - **新增 13 組**。每字 2、20 微秒各重播兩次，共 52 次情境執行，均有完整記錄。用同一版判讀重新整理前兩輪原始資料，兩個成本各自的 `bombard.json` 與 549 張 PNG 都逐位元相同。八組有理想輪的操作每輪共 261 幀，逐幀對照同位置理想圖，沒有少字或字行錯位。

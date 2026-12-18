@@ -7,8 +7,8 @@ import sys
 from PIL import Image, ImageChops
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from fling import blank_blocks, book_edge
-from quality import checked, compare, frame_image, movement, replay, snap, visible_keys
+from fling import book_edge
+from quality import checked, compare, frame_image, missing_blocks, movement, replay, snap, visible_keys
 
 
 def common_shift(before, after):
@@ -112,7 +112,7 @@ def motion(folder, name):
         shift = None
         if i in different:
             got, want = frame_image(actual, i, background), frame_image(ideal, i, background)
-            missing.update(blank_blocks(row, best, got, want, background))
+            missing = missing_blocks(row, best, got, want, background, missing)
             defect = movement(want, got, 0)
             shift = defect and defect['observed']
             issues.append('缺段' if missing else '像素不同')

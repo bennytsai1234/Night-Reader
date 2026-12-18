@@ -185,6 +185,39 @@ class QualityTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '放反'):
             against_ideal(ideal, self.folder)
 
+    def test_ideal_keeps_subpixel_block_differences_without_failing(self):
+        self.rows[6]['blocks'] = [[0, 60, -96, .101], [1, 0, .101, 95.576],
+                                  [7, 12, 95.576, 192]]
+        self.write_records()
+        ideal = self.ideal()
+        self.rows[6]['blocks'] = self.rows[6]['blocks'][1:2]
+        self.write_records()
+        result = against_ideal(self.folder, ideal)
+        self.assertEqual(result['failed'], [])
+        self.assertEqual(result['raw_missing'], [dict(frame=6, missing=[[0, 60], [7, 12]])])
+
+    def test_ideal_distinguishes_blank_margin_from_one_row_of_ink(self):
+        self.move_to(8, 111)
+        page = self.page(111)
+        page.paste('white', (0, 81, 48, 96))
+        self.save(8, page)
+        ideal = self.ideal()
+        # 第 8 步只露出段落留白，另把畫面中間的一行移動一像素。
+        self.rows[8]['blocks'].pop()
+        page.paste(self.page(112).crop((0, 20, 48, 31)), (0, 20))
+        self.save(8, page)
+        # 第 3 步剛好有一列筆畫，段落仍在清單上，卻整列漏畫。
+        page = self.page(1)
+        page.paste('white', (0, 95, 48, 96))
+        self.save(3, page)
+        self.write_records()
+        result = against_ideal(self.folder, ideal)
+        self.assertEqual(result['failed'], [3, 8])
+        self.assertEqual(result['steps'][0]['issues'],
+                         [dict(kind='缺段', missing=[], blank=[[1, 0]])])
+        self.assertEqual(result['steps'][1]['issues'],
+                         [dict(kind='像素不同', rect=[1, 20, 25, 31])])
+
     def test_ideal_flags_stuck_missing_and_one_pixel(self):
         ideal = self.ideal()
         # 第 6 步手勢要到 36，畫面卻停在上一步的 12。
