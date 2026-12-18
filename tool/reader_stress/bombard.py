@@ -9,7 +9,7 @@ from PIL import Image, ImageChops
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fling import book_edge
-from quality import block_order, checked, compare_replays, frame_image, missing_blocks, movement, replay, snap, visible_keys
+from quality import block_order, checked, compare_replays, frame_image, missing_blocks, movement, replay, snap, unique_rows, visible_keys
 
 
 def common_shift(before, after):
@@ -24,14 +24,7 @@ def row_shifts(before, after):
     """補充 movement 的多數位移。只算兩圖中各出現一次、整列完全相同的筆畫。"""
     checked(before.size == after.size and before.mode == after.mode == 'RGB', '重開圖格式不符')
 
-    def unique(image):
-        data = image.tobytes()
-        stride = image.width * 3
-        rows = [data[i:i + stride] for i in range(0, len(data), stride)]
-        counts = Counter(rows)
-        return {row: y for y, row in enumerate(rows) if counts[row] == 1}
-
-    old, new = unique(before), unique(after)
+    old, new = unique_rows(before), unique_rows(after)
     shifts = Counter(new[row] - y for row, y in old.items() if row in new)
     return dict(sorted(shifts.items()))
 
@@ -69,6 +62,11 @@ def reopen(folder):
     for case in ['indent', 'body']:
         before = records[f'{case}-before']
         expected = frame_image(folder, f'{case}-before', background)
+        saved = records[f'{case}-saved']
+        issues = reopen_issues(case, before, saved, scale)
+        checked(any(low != high for low, high in expected.getextrema()), '重開對照沒有可辨識的正文')
+        count = len(unique_rows(expected))
+        unchanged = {0: count} if count else {}
         items = {}
         for action in ['exit', 'scalar', 'full', 'again']:
             name = f'{case}-{action}'
@@ -76,15 +74,17 @@ def reopen(folder):
             low, high = common_shift(before['blocks'], current['blocks'])
             image = frame_image(folder, name, background)
             defect = movement(expected, image, 0)
+            if defect:
+                issues.append(f'{action} 重開像素不同')
             # 繪製對齊已在段落座標裡。扣掉前後對齊量才是位置換算本身的差。
             delta = current['alignment'] - before['alignment']
             items[action] = dict(physical=[low, high],
                                  logical=[low/scale-delta, high/scale-delta],
                                  ink=defect and defect['observed'],
-                                 rows_down=row_shifts(expected, image),
+                                 rows_down=row_shifts(expected, image) if defect else unchanged,
                                  location=current['location'])
-        saved = records[f'{case}-saved']
-        issues = reopen_issues(case, before, saved, scale)
+            del image
+
         for action, sample in items.items():
             if max(map(abs, sample['logical'])) > .5:
                 issues.append(f'{action} 重開位置偏移')
@@ -213,8 +213,11 @@ def change_events(name, rows, scale):
                     for r in rows), '缺少切色記錄')
         if first['color'] == last['color']:
             issues.append([last['tick'], '顏色未變'])
-        if first['generation'] != last['generation']:
-            issues.append([last['tick'], '切色觸發重排'])
+        for row in rows[1:]:
+            if row['color'] != last['color']:
+                issues.append([row['tick'], '切色後字色改變'])
+            if row['generation'] != first['generation']:
+                issues.append([row['tick'], '切色觸發重排'])
     else:
         if 'covered' not in [r['cover'] for r in rows]:
             issues.append([first['tick'], '未蓋滿'])
@@ -282,10 +285,20 @@ def same_strokes(x, y, delta):
 def change(folder, name):
     directory = folder / name
     rows = json.loads((directory / 'change.json').read_text(encoding='utf-8'))
-    first = next(r for r in rows if r['phase'] == 'first')
     if name == 'style':
         reference = rows.pop()
         checked(reference['phase'] == 'reference', '缺少切色對照')
+    # 每次 pump 遞增 tick。結尾與停穩重拍沿用最後一拍的編號。
+    samples = rows[1:-2]
+    checked(samples and rows[-2]['phase'] == 'end' and rows[-1]['phase'] == 'still'
+            and all(type(r['tick']) is int for r in rows)
+            and all(r['phase'] in ('during', 'first') and r['tick'] == rows[0]['tick'] + i
+                    for i, r in enumerate(samples, 1))
+            and rows[-1]['tick'] == rows[-2]['tick'] == samples[-1]['tick']
+            and sum(r['phase'] == 'first' for r in samples) == 1, '變更取樣缺漏或重複')
+    first = next(r for r in samples if r['phase'] == 'first')
+    if name == 'style':
+        checked(samples[0] is first, '缺少切色首拍取樣')
         checked(abs(reference['position'] - first['position']) < .001, '切色對照不同位置')
     before, last = rows[0], rows[-1]
     issues = change_events(name, rows, before['scale'])

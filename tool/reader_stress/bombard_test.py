@@ -8,11 +8,11 @@ from unittest.mock import patch
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bombard import check_illustration, change_events, common_shift, displacement, image_delta, reopen, reopen_issues, row_shifts, failures
+from bombard import change, check_illustration, change_events, common_shift, displacement, image_delta, reopen, reopen_issues, row_shifts, failures
 
 
 class BombardTest(unittest.TestCase):
-    def reopen_samples(self, indent, body, shift=0):
+    def reopen_samples(self, indent, body, shift=0, changed=None, blank=False):
         # 兩組重開前後都沒移動。只看位移會把停在章名或錯行也算成通過。
         records = {}
         for case, (char, top) in [('indent', indent), ('body', body)]:
@@ -26,8 +26,17 @@ class BombardTest(unittest.TestCase):
             if shift:
                 records[f'{case}-full'] = dict(sample, blocks=[
                     [c, b, top + shift, bottom + shift] for c, b, top, bottom in sample['blocks']])
-        with TemporaryDirectory() as temp, patch('bombard.frame_image', return_value=Image.new('RGB', (1, 1))):
-            data = dict(cost=2, scale=2.625, width=1, height=1, samples=records)
+        def sample_image(folder, name, background):
+            image = Image.new('RGB', (4, 4), 'white')
+            if not blank:
+                for y in range(4):
+                    image.putpixel((0, y), (0, 0, 0))
+            if name == changed:
+                image.putpixel((2, 2), (254, 255, 255))
+            return image
+
+        with TemporaryDirectory() as temp, patch('bombard.frame_image', side_effect=sample_image):
+            data = dict(cost=2, scale=2.625, width=4, height=4, samples=records)
             (Path(temp) / 'reopen.json').write_text(json.dumps(data), encoding='utf-8')
             return reopen(Path(temp))
 
@@ -47,6 +56,15 @@ class BombardTest(unittest.TestCase):
         result = self.reopen_samples((7, 300), (53, 90))
         self.assertEqual(result['indent']['issues'], [])
         self.assertEqual(result['body']['issues'], [])
+
+    def test_reopen_requires_identifiable_text_rows(self):
+        with self.assertRaisesRegex(ValueError, '可辨識'):
+            self.reopen_samples((7, 300), (53, 90), blank=True)
+
+    def test_reopen_detects_one_pixel_change_without_geometry_shift(self):
+        result = self.reopen_samples((7, 300), (53, 90), changed='body-full')
+        self.assertEqual(result['indent']['issues'], [])
+        self.assertEqual(result['body']['issues'], ['full 重開像素不同'])
 
     def test_absolute_shift_uses_common_blocks_and_exposes_local_drift(self):
         before = [[3, 1, 10, 20], [3, 2, 20, 30]]
@@ -117,6 +135,28 @@ class BombardTest(unittest.TestCase):
         self.assertEqual(change_events('style', [first, last], 2.625),
                          [[3, '切色偏離慣性'], [3, '慣性截斷']])
         self.assertEqual(change_events('style', [first, dict(last, position=150, done=True)], 2.625), [])
+
+    def test_style_detects_transient_changes(self):
+        before = dict(phase='before', scale=3, tick=0, scrolling=True, done=False,
+                      generation=0, target=100, position=100, color=0xff000000)
+        first = dict(before, tick=1, phase='first', color=0xff3e3422)
+        last = dict(first, tick=3, phase='still', scrolling=False, done=True)
+        for field, value, fault in [('color', before['color'], '切色後字色改變'),
+                                    ('generation', 1, '切色觸發重排')]:
+            with self.subTest(field=field):
+                middle = dict(first, tick=2, phase='during', **{field: value})
+                self.assertIn([2, fault], change_events('style', [before, first, middle, last], 3))
+
+    def test_change_requires_continuous_samples(self):
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / 'jump').mkdir()
+            for ticks in ([1, 2, 4, 4, 4], [1, 2, 2, 2, 2], [1, 2, 3, 4, 4]):
+                rows = [dict(tick=t, phase=p, scale=3) for t, p in zip(
+                    ticks, ('before', 'first', 'during', 'end', 'still'))]
+                (folder / 'jump/change.json').write_text(json.dumps(rows))
+                with self.assertRaisesRegex(ValueError, '取樣'):
+                    change(folder, 'jump')
 
     def test_alpha_change_is_distinct_from_a_missing_stroke(self):
         with TemporaryDirectory() as temp:

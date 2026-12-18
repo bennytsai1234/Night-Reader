@@ -21,12 +21,9 @@
 
 - `python3 -I -m pytest tool/reader_stress/` 驗證判讀器。以相同像素替換段落序號，確認漏段和逆序也會報錯。將插圖與理想圖一起換成純文字，或用純色填滿圖塊，均須拒絕驗收。
 - 用 `tool/flutter_test.sh --no-pub tool/reader_stress/proof.dart --dart-define=READER_FIXED_LAYOUT_COST=2` 驗證定位、跟手、段落覆蓋、倍率取整與回收時機。成本改成 0 再跑，確認實測模式能收到引擎計時。倍率測試另注入一個實體像素偏移。
-- 混合操作在倍率切換的副本刻意跳一行，種子 45017 第 266 幀報告錨點改變、已顯示段落跳動，重播只需 `REPLAY_STEPS=scale`。正常版每字 2 微秒、起始倍率 3，以 45017 到 45019 各跑兩遍，三份 13 步記錄逐位元相同。每字 20 微秒、起始倍率 2.625，45019 在第 613 幀要求走 1360，從 2720.719 走到當時上限 3236 就停，屬[已知第 2 類](reader-bombard.md#2-到已排好正文的邊緣就少走回捲還會等上一章的末段)。最短重播用 `SEED=45019 RUNS=1 READER_FIXED_LAYOUT_COST=20 REPLAY_STEPS=burst bash tool/reader_stress/run.sh fuzz`，預期回傳 1。
+- 重開要分別停在段首縮排行與同段第四行，核對章字、上緣與繪製像素。只量第二次重開會漏掉第一次就偏移的情況。段首定位與逐行取整的修正見 `24c42fe2e`、`5c7d81170`。
+- 合成急捲反例用 `SEED=45019 RUNS=1 READER_FIXED_LAYOUT_COST=20 REPLAY_STEPS=burst bash tool/reader_stress/run.sh fuzz`。排程改善（`799fb3ebd`）後仍可重現。每拍要求 1,500 邏輯像素，預排用盡時會少走。對照每字 2 微秒的同一路徑，分辨交付不足和畫面漏繪。這個速度不能用來推論真人手勢或裝置掉幀。
 
-## 同版重播不一致
+## 同版重播
 
-Linux 舊版每字 20 微秒的兩份切換尺寸記錄都是 135 筆，只有 10 筆已排好範圍不同。固定字數成本後，閱讀器仍接收引擎量到的真實幀耗時。擷取 PNG 時暫時離開模擬時鐘，回報批次可能在這時抵達。[閱讀器](../../lib/features/reader/text_view/reader_text_view.dart)轉交[排版預算](../../lib/features/reader/text_view/pump/budget_governor.dart)扣掉其他工作，因而改變下一幀交付量。
-
-在原測試綁定的副本停送真實回報，保持手勢、時鐘、字型、每字成本相同。第 79 拍開始掀紙時只送一筆模擬繪製耗時。1200 微秒使第 89 拍下緣差 108，1400 微秒使第 80 拍下緣從 341.6 變成 233.6，共 14 筆不同。兩輪都只有 `extent` 改變。固定成本測試現在由[測試綁定](../../tool/reader_stress/flutter_test_config.dart)隔離實測耗時，沿用預設 120 Hz 預算。修後 135 筆與無回報對照全同，沒有刪掉欄位或等停穩才取樣。
-
-用 `READER_FIXED_LAYOUT_COST=20 FLUTTER_TEST_WALL=10m bash tool/reader_stress/run.sh bombard` 連跑兩遍。各自進入結果目錄，用 `find bombard bombard.json -type f -print0 | sort -z | xargs -0 sha256sum` 產生清單後逐筆比對。當時兩輪各 587 份 PNG、JSON、JSONL 都相同，`bombard/resize/change.json` 的 SHA-256 為 `aaaf6dc45b509f92e902ac2d96ed7862b812df778bfbd83787f000ab7fd7997a`。執行耗時、排隊訊息與測試日誌不屬於重播證據。
+固定字數成本時，[測試綁定](../../tool/reader_stress/flutter_test_config.dart)隔離真實幀耗時。否則擷取圖片期間送達的引擎回報會改變下一拍的排版預算，導致相同輸入的可捲範圍不同。重播時比對相同環境、種子、成本及倍率下的取樣檔案與判讀結果，保留每拍範圍，排隊與執行耗時另看。
