@@ -16,7 +16,7 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I
 from smooth import rhythm
-from quality import (checked, compare, frame_image, judge, missing_blocks, movement,
+from quality import (checked, compare_replays, frame_image, judge, missing_blocks, movement,
                      replay, snap, visible_keys)
 
 PHASES = ['down', 'jitter', 'hold', 'medium', 'slow', 'micro', 'drag', 'release', 'fling']
@@ -36,7 +36,7 @@ def book_edge(row, ideal, chapters):
 
 def inspect(folder, ideal):
     checked(folder.resolve() != ideal.resolve(), '需分別擷取重播與理想畫面')
-    meta, records = replay(folder)
+    meta, rows = replay(folder)
     expected, perfect = replay(ideal)
     checked(meta['ideal'] is False and expected['ideal'] is True and expected['settled'],
             '理想輪放反或尚未停穩')
@@ -47,8 +47,8 @@ def inspect(folder, ideal):
     background = Image.new('RGB', (meta['width'], meta['height']), 'white')
     checked(math.isfinite(meta['speed']) and meta['speed'] > 0, '缺少向前放手速度')
     # compare 比原圖含透明度。像素或段落清單有差異時再查段落墨跡。
-    differences = {e['frame']: e['bounds'] for e in compare(folder, ideal)['errors']}
-    rows = list(map(json.loads, records))
+    comparison = compare_replays(folder, ideal, (meta, rows), (expected, perfect))
+    differences = {e['frame']: e['bounds'] for e in comparison['errors']}
     phases = [row['phase'] for row in rows]
     checked([name for name, _ in groupby(phases)] == PHASES and
             phases.count('down') == phases.count('release') == 1,
@@ -59,8 +59,7 @@ def inspect(folder, ideal):
     samples = []
     failed = []
     counts = Counter()
-    for index, (row, still) in enumerate(zip(rows, perfect, strict=True)):
-        best = json.loads(still)
+    for index, (row, best) in enumerate(zip(rows, perfect, strict=True)):
         phase, target, position = row['phase'], row['target'], row['position']
         checked(row['frame'] == best['frame'] == index and target == best['target'] and
                 abs(position - best['position']) <= .001, f'第 {index} 幀與理想輪不同位置或步序')
@@ -97,7 +96,7 @@ def inspect(folder, ideal):
         moved = position - previous['position'] if previous else 0
         pixels = painted - previous['painted'] if previous else 0
         expected_px = snap(target) - snap(start)
-        early = up <= index < len(records) - 1 and not row['scrolling'] and not edge
+        early = up <= index < len(rows) - 1 and not row['scrolling'] and not edge
         errors = [moved - step, pixels - expected_px]
         if not touching:
             errors.extend([position - target, painted - snap(target)])
@@ -116,7 +115,7 @@ def inspect(folder, ideal):
             else:
                 if early or min(errors) < -1:
                     issues.append('未跟上' if touching else '停住或少走')
-                if max(errors) > 1 or (index == len(records) - 1 and not meta['settled']):
+                if max(errors) > 1 or (index == len(rows) - 1 and not meta['settled']):
                     issues.append('多跑' if touching else '突跳')
                 # 慢拖的單步可能不到一像素，另核對累計位置該跨過哪一道像素邊界。
                 if phase == 'slow' and (painted != snap(target) or pixels != expected_px):
@@ -156,7 +155,7 @@ def inspect(folder, ideal):
                             counts=dict(Counter(issue for i in failed if phases[i] == phase
                                                 for issue in samples[i]['issues'])))
                 for phase in PHASES}
-    return dict(frames=len(records), conditions=conditions, failed=failed,
+    return dict(frames=len(rows), conditions=conditions, failed=failed,
                 counts=dict(counts), phases=by_phase, samples=samples, cadence=cadence)
 
 

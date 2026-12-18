@@ -198,6 +198,38 @@ void main() {
     }
   });
 
+  for (final end in [false, true]) {
+    testWidgets('換倍率再切回時仍停在書${end ? '尾' : '首'}', (tester) async {
+      final reader = ReaderInteractionHarness(scale: _ratio);
+      await reader.pumpReader(
+        tester,
+        customRuntime: makeReaderRuntime(chapterCount: 1, paragraphs: 12),
+      );
+      await reader.settle(tester);
+      final position = reader.scrollPosition(tester);
+      expect(position.maxScrollExtent, greaterThan(position.minScrollExtent));
+      if (end) {
+        position.jumpTo(position.maxScrollExtent);
+        await tester.pumpAndSettle(_step);
+      }
+      final initial = _physicalTops();
+      for (final ratio in [3.0, _ratio]) {
+        tester.view.devicePixelRatio = ratio;
+        tester.view.physicalSize = readerTestSize * ratio;
+        await tester.pumpAndSettle(_step);
+        final current = reader.scrollPosition(tester);
+        expect(
+          current.pixels,
+          closeTo(
+            end ? current.maxScrollExtent : current.minScrollExtent,
+            1e-6,
+          ),
+        );
+      }
+      expect(_physicalTops(), initial);
+    });
+  }
+
   testWidgets('讀到深處時換螢幕像素倍率，畫面上的字不跟著移動', (tester) async {
     final reader = ReaderInteractionHarness(scale: _ratio);
     await reader.pumpReader(tester, customRuntime: _runtime());

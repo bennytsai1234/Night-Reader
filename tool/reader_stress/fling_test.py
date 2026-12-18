@@ -37,7 +37,7 @@ class FlingTest(unittest.TestCase):
         for folder in (self.actual, self.ideal):
             ideal = folder == self.ideal
             meta = dict(frames=last + 1, width=32, height=64, scale=1, speed=8000, chapters=4,
-                        dark=False, ideal=ideal, settled=True, releaseMax=32,
+                        dark=False, ideal=ideal, settled=True, releaseMax=32, environment='fixture',
                         conditions=dict(cost=2, long=True))
             (folder / 'complete.json').write_text(json.dumps(meta), encoding='utf-8')
             lines = []
