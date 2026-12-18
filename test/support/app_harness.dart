@@ -564,10 +564,14 @@ LoadingVeilController? visibleVeil() {
 
 /// 換章、重排時會再蓋上，連續五輪沒遮住才算排好。
 Future<void> waitForVeilClear(Future<void> Function() advance) async {
+  // 掀開的那一輪不算，掀完後仍要觀察完整五輪的進度條。
+  var wasClear = visibleVeil() == null;
   var clear = 0;
   for (var i = 0; i < 300; i++) {
     await advance();
-    clear = visibleVeil() == null ? clear + 1 : 0;
+    final isClear = visibleVeil() == null;
+    clear = wasClear && isClear ? clear + 1 : 0;
+    wasClear = isClear;
     if (clear == 5) return;
   }
   throw StateError('等待正文 300 輪後載入的紙仍未連續五輪掀開');

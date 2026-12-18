@@ -19,7 +19,6 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
-import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_controller.dart';
 import 'package:night_reader/features/reader/screen/reader_chapters_drawer.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
@@ -65,11 +64,6 @@ Future<void> _seedLongBook() async {
     );
   }
 }
-
-bool _veilCovering() => find
-    .byType(LoadingVeil)
-    .evaluate()
-    .any((e) => (e.widget as LoadingVeil).controller.isVisible);
 
 /// 畫面上每一塊滑進滑出的玻璃（上下選單、亮度條）都停在 [shown]。
 bool _glassAt(double shown) {
@@ -264,9 +258,8 @@ void main() {
         settled: () =>
             _drawerGone() &&
             runtime.stateMachine.currentOperation == null &&
-            !_veilCovering(),
-        note: () =>
-            [if (!_drawerGone()) '目錄收起', if (_veilCovering()) '紙'].join('、'),
+            visibleVeil() == null,
+        note: () => _drawerGone() ? '跳章' : '目錄收起',
       );
       await rest(tester);
       expect(runtime.state.visibleLocation.chapterIndex, _jumpTarget);
@@ -299,45 +292,25 @@ void main() {
       );
       await rest(tester);
 
-      var relayoutSeen = false;
-      await measureNavigation(
-        tester,
-        '$round 面板裡字號 +0.5→正文重排、紙掀開',
-        action: () => tester.tap(find.bySemanticsLabel('增加字號')),
-        settled: () {
-          final busy = runtime.stateMachine.currentOperation != null;
-          relayoutSeen |= busy;
-          return relayoutSeen && !busy && !_veilCovering();
-        },
-        note: () => _veilCovering() ? '紙' : '等提交',
-      );
-      await rest(tester);
-      relayoutSeen = false;
-      await measureNavigation(
-        tester,
-        '$round 面板裡字號 −0.5→正文重排、紙掀開',
-        action: () => tester.tap(find.bySemanticsLabel('減少字號')),
-        settled: () {
-          final busy = runtime.stateMachine.currentOperation != null;
-          relayoutSeen |= busy;
-          return relayoutSeen && !busy && !_veilCovering();
-        },
-        note: () => _veilCovering() ? '紙' : '等提交',
-      );
-      await rest(tester);
-      relayoutSeen = false;
-      await measureNavigation(
-        tester,
-        '$round 面板裡行高 +0.1→正文重排、紙掀開',
-        action: () => tester.tap(find.bySemanticsLabel('增加行高')),
-        settled: () {
-          final busy = runtime.stateMachine.currentOperation != null;
-          relayoutSeen |= busy;
-          return relayoutSeen && !busy && !_veilCovering();
-        },
-        note: () => _veilCovering() ? '紙' : '等提交',
-      );
-      await rest(tester);
+      for (final (label, action) in [
+        ('字號 +0.5', '增加字號'),
+        ('字號 −0.5', '減少字號'),
+        ('行高 +0.1', '增加行高'),
+      ]) {
+        var relayoutSeen = false;
+        await measureNavigation(
+          tester,
+          '$round 面板裡$label→正文重排、紙掀開',
+          action: () => tester.tap(find.bySemanticsLabel(action)),
+          settled: () {
+            final busy = runtime.stateMachine.currentOperation != null;
+            relayoutSeen |= busy;
+            return relayoutSeen && !busy && visibleVeil() == null;
+          },
+          note: () => relayoutSeen ? '重排' : '等提交',
+        );
+        await rest(tester);
+      }
       await measureNavigation(
         tester,
         '$round 關面板→選單滑回',

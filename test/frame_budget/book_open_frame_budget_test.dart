@@ -9,20 +9,10 @@ library;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
-import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
-import 'package:night_reader/features/reader/screen/reader_page.dart';
 
 import '../support/app_harness.dart';
 import '../support/navigation_budget.dart';
 import '../support/screenshot.dart';
-
-bool _veilCovering() => find
-    .byType(LoadingVeil)
-    .evaluate()
-    .any((e) => (e.widget as LoadingVeil).controller.isVisible);
-
-/// 閱讀器進場播完、載入的紙掀開（掀完後紙從元件樹拿掉）。
-bool _readerShown() => pageSettled(find.byType(ReaderPage)) && !_veilCovering();
 
 void main() {
   setUpAll(loadScreenshotFonts);
@@ -51,7 +41,7 @@ void main() {
         tester,
         '$round 詳情「繼續閱讀」→閱讀器',
         action: () => tester.tap(find.text('繼續閱讀')),
-        settled: _readerShown,
+        settled: readerShown,
       );
       await rest(tester);
       await measureNavigation(
@@ -72,7 +62,7 @@ void main() {
         tester,
         '$round 書架點書→閱讀器',
         action: () => tester.tap(find.text('夜雨聽書').first),
-        settled: _readerShown,
+        settled: readerShown,
       );
       await rest(tester);
       await measureNavigation(

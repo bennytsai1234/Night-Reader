@@ -34,10 +34,8 @@ import 'package:night_reader/app_providers.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/main.dart';
-import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
 import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
-import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:provider/provider.dart';
 
 import '../../tool/button_shift/measure.dart';
@@ -195,21 +193,6 @@ bool _tabSwitching() => find
     .evaluate()
     .any((e) => (e.widget as AppTransitionSwitch).outgoing != null);
 
-bool _revealing() => find
-    .byType(SkeletonRevealLayer)
-    .evaluate()
-    .any((e) => (e.widget as SkeletonRevealLayer).presence.isAnimating);
-
-String? _veil() {
-  for (final e in find.byType(LoadingVeil).evaluate()) {
-    final veil = (e.widget as LoadingVeil).controller;
-    if (veil.isRevealing) return '掀紙';
-    // 紙上有骨架時骨架在長出或呼吸，畫面在動；空白的紙才是靜止。
-    if (veil.isVisible) return veil.hasSkeleton ? '紙上骨架' : '紙';
-  }
-  return null;
-}
-
 bool _scrolling() {
   for (final e in find.byType(Scrollable).evaluate()) {
     final state = (e as StatefulElement).state as ScrollableState;
@@ -223,12 +206,12 @@ String surveyPhase() {
   if (_routeMoving()) return '換頁';
   if (_tabSwitching()) return '換分頁';
   // 空白的紙排在最後：紙蓋著時別的東西在動（紙淡入、換頁）就是動畫中。
-  final veil = _veil();
+  final veil = veilPhase(distinguishSkeleton: true);
   // 骨架收住（停在最深、沒有動畫在走，例如閱讀器開書的開頭）時畫面靜止。
   final ticking = SchedulerBinding.instance.transientCallbackCount > 0;
   if (veil == '紙上骨架' && !ticking) return '骨架停住';
   if (veil != null && veil != '紙') return veil;
-  if (_revealing()) return '換場';
+  if (skeletonRevealing()) return '換場';
   if (skeletonShown()) return ticking ? '骨架' : '骨架停住';
   if (_scrolling()) return '捲動';
   if (SchedulerBinding.instance.transientCallbackCount > 0) return '動畫';
@@ -240,8 +223,8 @@ String surveyPhase() {
 bool surveyQuiet() =>
     !_routeMoving() &&
     !_tabSwitching() &&
-    _veil() == null &&
-    !_revealing() &&
+    visibleVeil() == null &&
+    !skeletonRevealing() &&
     !skeletonShown() &&
     !_scrolling() &&
     SchedulerBinding.instance.transientCallbackCount == 0;

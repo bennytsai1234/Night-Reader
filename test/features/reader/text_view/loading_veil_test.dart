@@ -117,14 +117,29 @@ void main() {
   testWidgets('掀開四輪又蓋住，要從下一次掀開重新數五輪', (tester) async {
     makeVeil(tester, reduceMotion: true, skeleton: false);
     await pumpVeil(tester);
+    veil.reveal();
     var round = 0;
     await waitForVeilClear(() async {
       round++;
-      if (round == 1 || round == 6) veil.reveal();
+      if (round == 6) veil.reveal();
       if (round == 5) veil.cover(skeleton: false);
       await tester.pump(frame);
     });
-    expect(round, 10);
+    expect(round, 11);
+    await finish(tester);
+  });
+
+  testWidgets('跳章首輪掀紙後還要觀察完整五輪共三十格', (tester) async {
+    makeVeil(tester, reduceMotion: true, skeleton: false);
+    await pumpVeil(tester);
+    var frames = 0;
+    await waitForVeilClear(() async {
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(frame);
+        if (++frames == 6) veil.reveal();
+      }
+    });
+    expect(frames, 36);
     await finish(tester);
   });
 
