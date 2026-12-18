@@ -1,0 +1,77 @@
+"""報表要保留失敗步驟，不能讓缺測看起來像零位移。"""
+import json
+from pathlib import Path
+import runpy
+
+import pytest
+
+report = runpy.run_path(str(Path(__file__).with_name('run.py')))['report']
+step = dict(area='reader', key='reader01', label='翻頁', timeout=False, drag=False,
+            presses=1, frames=10, items=[])
+
+
+def record(root, *steps):
+    folder = root / 'app'
+    folder.mkdir()
+    (folder / 'steps.jsonl').write_text(
+        ''.join(json.dumps(s) + '\n' for s in steps), encoding='utf-8')
+
+
+@pytest.mark.parametrize('bad', [
+    dict(step, timeout=True), dict(step, frames=0),
+    dict(area='reader', key='reader01', missed='未選到'),
+])
+def test_incomplete_still_writes_tables(tmp_path, bad):
+    record(tmp_path, bad)
+    assert report(tmp_path) == 1
+    assert 'reader01' in (tmp_path / 'actions.tsv').read_text(encoding='utf-8')
+    assert (tmp_path / 'positions.tsv').exists()
+    assert (tmp_path / 'shifts.tsv').exists()
+
+
+def test_empty_session_and_missing_area(tmp_path):
+    record(tmp_path)
+    assert report(tmp_path) == 1
+    (tmp_path / 'app/steps.jsonl').write_text(json.dumps(step), encoding='utf-8')
+    assert report(tmp_path, {'app': ['reader', 'tabs']}) == 1
+    assert report(tmp_path, {'app': ['reader'], 'marks': ['reader']}) == 1
+
+
+def test_drag_navigation_and_motion_are_not_failures(tmp_path):
+    item = dict(name='下一頁', pressed=True, start=[1, 2], axes=[1, 0], end=[1, 0], peak=3)
+    record(tmp_path, step, dict(step, drag=True, frames=0),
+           dict(step, presses=0, frames=0), dict(step, items=[item]))
+    assert report(tmp_path, {'app': ['reader']}) == 0
+    assert '下一頁' in (tmp_path / 'shifts.tsv').read_text(encoding='utf-8')
+
+
+def test_only_requested_images_required(tmp_path):
+    record(tmp_path, dict(step, images=[0, 10]))
+    assert report(tmp_path) == 0
+    assert '.png' not in (tmp_path / 'actions.tsv').read_text(encoding='utf-8')
+    assert report(tmp_path, shots={'reader02'}) == 1
+    assert report(tmp_path, shots={'reader01'}) == 1
+    for frame in [0, 10]:
+        (tmp_path / f'app/reader01-{frame}.png').touch()
+    assert report(tmp_path, shots={'reader01'}) == 1
+    for frame in [0, 10]:
+        (tmp_path / f'app/reader01-{frame}.png').write_bytes(b'png')
+    assert report(tmp_path, shots={'reader01'}) == 0
+
+
+def test_truncated_record_preserves_reports(tmp_path):
+    record(tmp_path, step)
+    target = tmp_path / 'actions.tsv'
+    target.write_bytes(b'previous')
+    with (tmp_path / 'app/steps.jsonl').open('a') as f:
+        f.write('{')
+    assert report(tmp_path) == 1
+    assert target.read_bytes() == b'previous'
+
+
+def test_missing_peak_even_when_unlisted(tmp_path):
+    item = dict(name='文字', pressed=True, start=[0, 0], axes=[1, 0], end=[1, 0], peak=4)
+    record(tmp_path, dict(step, images=[0, 10], items=[item]))
+    for frame in [0, 10]:
+        (tmp_path / f'app/reader01-{frame}.png').write_bytes(b'png')
+    assert report(tmp_path, shots={'reader01'}) == 1
