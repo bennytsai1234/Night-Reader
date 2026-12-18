@@ -699,7 +699,9 @@ void main() {
                 width: w,
                 firstRow: firstRow,
                 endRow: lastRow,
-                distance: ideal,
+                start: start.toInt(),
+                distance: distance,
+                context: '速度 $speed 預先取整 $snap 第 $k 步',
               );
             }
             debugPrintSynchronously(
