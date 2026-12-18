@@ -137,6 +137,28 @@ class MetricsTest(unittest.TestCase):
         f[1, 8:24, 8:24, :3] = 200
         self.assertFalse(jumps.metrics(f)['nudge'][1])
 
+    def test_clipped_edge_requires_matching_interior_motion(self):
+        import numpy as np
+        f = np.zeros((2, 32, 32, 4), np.uint8)
+        f[0, :, 0, :3] = 200
+        f[:, :, 10:18, :3] = 200
+        # 邊線突然消失或閃爍，內部沒跟著移動。
+        self.assertFalse(jumps.metrics(f)['nudge'][1])
+        self.assertIn(('過程跳變', '閃一格'),
+                      kinds(jumps.find_jumps(jumps.metrics(f[[0, 1, 0]]))))
+        f[1, :, 9, :3] = 80
+        f[1, :, 17, :3] = 120
+        for frames in (f, f[:, :, ::-1], f.transpose(0, 2, 1, 3)):
+            self.assertTrue(jumps.metrics(frames)['nudge'][1])
+        # 只有三欄變色，面積不到瞬間切換門檻，仍要抓到移動又閃回。
+        wide = np.pad(f, ((0, 0), (0, 0), (0, 361), (0, 0)))
+        for frames in (wide, wide[::-1]):
+            found = jumps.find_jumps(jumps.metrics(frames[[0, 1, 0]]))
+            self.assertEqual(kinds(found), [('過程跳變', '閃一格')])
+            self.assertEqual(found[0]['frame'], 1)
+        f[1, :, 0, :3] = 1
+        self.assertFalse(jumps.metrics(f)['nudge'][1])
+
     def test_edge_shading_is_a_nudge(self):
         import numpy as np
         f = np.zeros((2, 32, 32, 4), np.uint8)
