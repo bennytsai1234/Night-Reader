@@ -9,7 +9,7 @@
 可在具備所需工具與字型的環境拍攝。換環境時先試拍含中英文、數字與標點的正文，對照現有素材確認字寬、換行、字重和缺字情況。只重拍受影響的素材，並核對引用它們的卡片與短片。
 
 1. `tool/flutter_test.sh --run-skipped -t screens test/screens/website_shots_test.dart`：拍檔裡 `_shots` 列的每一張與每一段短片（全部約 5 分鐘）。只拍幾個用 `SHOT_ONLY=名稱,名稱`。Linux 存在專案的 `.local/`，其他平台存在系統暫存區。圖寫在 `night-reader-screens/web/`，短片的每一格寫在 `night-reader-screens/web-clips/<名稱>/`。
-2. `python -I tool/website_preview/shots.py [名稱…]`：圖縮成寬 786（平板 1000）的 webp 放 `website/shots/`；短片用 ffmpeg 轉成 30 fps 的 mp4 放 `website/clips/`，最後一格另存成 `website/shots/<名稱>.webp` 當封面。要有 ffmpeg 與 Pillow。
+2. `python -I tool/website_preview/shots.py [名稱…]`：圖縮成寬 786（平板 1000）的 webp 放 `website/shots/`；短片用 ffmpeg 轉成 30 fps 的 mp4 放 `website/clips/`，最後一格另存成 `website/shots/<名稱>.webp` 當封面。要有 ffmpeg 與 Pillow。轉檔前核對指定名稱和從 `f0000.png` 起的連續編號。缺格時重拍該段，避免影片提早結束而封面卻取到後面的畫面。
 3. 每張圖、每段短片的頭中尾都打開看過再提交。
 4. README 的卡片跟著重拍：`python -I tool/readme_art/render.py [卡片名稱…]`（需要 Chrome、ffmpeg、Pillow 與 numpy），拍成 `docs/readme/*.webp`。卡片的字與用哪張畫面在 `tool/readme_art/cards.js`，版面在 `card.html`；改了網站的字也要改這裡。會動的卡片把好幾支手機的畫面疊在同一條 6 秒的時間軸上，抽頭、中、尾幾幀看過再提交。
 

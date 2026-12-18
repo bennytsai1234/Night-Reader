@@ -38,36 +38,55 @@ def save_webp(png: Path, out: Path) -> None:
     print(f"{out.relative_to(ROOT)}  {out.stat().st_size // 1024} KB")
 
 
-def save_clip(folder: Path) -> None:
-    frames = sorted(folder.glob("f*.png"))
-    if not frames:
-        return
+def clip_frames(folder: Path) -> list[Path]:
+    frames = list(folder.glob("f*.png"))
+    expected = [folder / f"f{i:04d}.png" for i in range(len(frames))]
+    if not frames or set(frames) != set(expected):
+        raise ValueError(f"{folder} 需要從 f0000.png 開始的連續畫面")
+    # 舊版只有連號圖。新版先寫 0，整段完成後才寫入總格數。
+    count = folder / "frames.txt"
+    if count.exists() and count.read_text(encoding="utf-8").strip() != str(len(frames)):
+        raise ValueError(f"{folder} 未拍完或格數不符")
+    return expected
+
+
+def save_clip(folder: Path, frames: list[Path]) -> None:
     out = CLIPS / f"{folder.name}.mp4"
-    subprocess.run(
-        [
-            "ffmpeg", "-y", "-loglevel", "error", "-framerate", "30",
-            "-i", str(folder / "f%04d.png"),
-            "-vf", "scale=786:-2:flags=lanczos", "-c:v", "libx264",
-            "-pix_fmt", "yuv420p", "-crf", "24", "-preset", "slow",
-            "-movflags", "+faststart", str(out),
-        ],
-        check=True,
-    )
+    with tempfile.TemporaryDirectory(dir=CLIPS) as tmp:
+        video = Path(tmp) / out.name
+        result = subprocess.run(
+            [
+                "ffmpeg", "-loglevel", "error", "-xerror", "-progress", "pipe:1",
+                "-framerate", "30", "-i", str(folder / "f%04d.png"),
+                "-vf", "scale=786:-2:flags=lanczos", "-c:v", "libx264",
+                "-pix_fmt", "yuv420p", "-crf", "24", "-preset", "slow",
+                "-movflags", "+faststart", str(video),
+            ],
+            check=True, stdout=subprocess.PIPE, text=True,
+        )
+        progress = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        if int(progress.get("frame", 0)) != len(frames):
+            raise ValueError(f"{folder} 轉檔格數不符")
+        video.replace(out)
     print(f"{out.relative_to(ROOT)}  {out.stat().st_size // 1024} KB  {len(frames)} 格")
     save_webp(frames[-1], SHOTS / f"{folder.name}.webp")
 
 
 def main(names: list[str]) -> None:
+    stills = {p.stem: p for p in sorted((SRC / "web").glob("*.png"))}
+    clips = {p.name: p for p in sorted((SRC / "web-clips").glob("*")) if p.is_dir()}
+    available = stills.keys() | clips.keys()
+    selected = set(names) or available
+    if not selected or selected - available:
+        raise ValueError(f"找不到拍攝素材：{sorted(selected - available) or SRC}")
+    sequences = {p: clip_frames(p) for name, p in clips.items() if name in selected}
     SHOTS.mkdir(parents=True, exist_ok=True)
     CLIPS.mkdir(parents=True, exist_ok=True)
-    for png in sorted((SRC / "web").glob("*.png")):
-        if not names or png.stem in names:
-            save_webp(png, SHOTS / f"{png.stem}.webp")
-    clips = SRC / "web-clips"
-    if clips.exists():
-        for folder in sorted(p for p in clips.iterdir() if p.is_dir()):
-            if not names or folder.name in names:
-                save_clip(folder)
+    for name, png in stills.items():
+        if name in selected and name not in clips:
+            save_webp(png, SHOTS / f"{name}.webp")
+    for folder, frames in sequences.items():
+        save_clip(folder, frames)
 
 
 if __name__ == "__main__":
