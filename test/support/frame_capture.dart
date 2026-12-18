@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -20,7 +21,7 @@ class FrameCapture {
   /// [direct] 時直接照要存的大小畫（一格只畫一次），否則先照實體像素畫再
   /// 縮小（見 [_shoot]）。
   ///
-  /// [pixels] 有值時把寬高一行和原始像素依序交給分析程序，不寫錄影檔。
+  /// [pixels] 有值時傳送 RGBA1 寬高與逐格標記，0 沿用上一格，1 後接完整像素，不寫錄影檔。
   FrameCapture(
     this.dir, {
     this.scale = 1,
@@ -133,6 +134,12 @@ class FrameCapture {
     }
   }
 
+  static bool _samePixels(Uint8List a, Uint8List b) {
+    if (identical(a, b)) return true;
+    if ((a.offsetInBytes | b.offsetInBytes) % 4 != 0) return listEquals(a, b);
+    return listEquals(Uint32List.sublistView(a), Uint32List.sublistView(b));
+  }
+
   /// 讀出拍好的幀寫進檔案；錄完一段一定要呼叫。
   Future<void> flush(WidgetTester tester) async {
     if (_pending.isEmpty) return;
@@ -141,6 +148,7 @@ class FrameCapture {
     var written = 0;
     Future<void> readback() async {
       for (final (index, image) in images.indexed) {
+        final previous = _last;
         if (image != null) {
           final bytes = await image.toByteData(
             format: ui.ImageByteFormat.rawRgba,
@@ -151,10 +159,14 @@ class FrameCapture {
         }
         if (pixels case final sink?) {
           if (!_sentSize) {
-            sink.writeln('$width $height');
+            sink.writeln('RGBA1 $width $height');
             _sentSize = true;
           }
-          sink.add(_last!);
+          final current = _last!;
+          // 每個像素四個通道都要相等，包含透明度；不靠圖層身分推測。
+          final repeat = previous != null && _samePixels(previous, current);
+          sink.add(repeat ? const [0] : const [1]);
+          if (!repeat) sink.add(current);
           await sink.flush();
         } else {
           _raw!.writeFromSync(_last!);
