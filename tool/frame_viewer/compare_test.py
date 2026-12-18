@@ -9,6 +9,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -23,6 +24,21 @@ def write(root, name, test, label, frames=3):
 
 
 class PairTest(unittest.TestCase):
+    @patch('compare.subprocess.run')
+    def test_check_each_side_before_encoding(self, run):
+        with tempfile.TemporaryDirectory() as root:
+            meta = dict(width=2, height=2, frameMs=16, costs=[1, 2])
+            for size in (0, 16, 31, 48, 32):
+                with open(os.path.join(root, 'frames.rgba'), 'wb') as f:
+                    f.write(bytes(size))
+                with self.subTest(size=size):
+                    if size == 32:
+                        self.assertEqual(compare.encode(None, (root, meta), 'out')[0], 2)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'frames.rgba'):
+                            compare.encode(None, (root, meta), 'out')
+            run.assert_called_once()
+
     def test_response_without_diagnosis(self):
         side = compare.side_data((None, dict(tapMs=4, costs=[5], limitMs=8)))
         self.assertIsNone(side['diagnosis'])

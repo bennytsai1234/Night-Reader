@@ -36,6 +36,7 @@ import sys
 from pathlib import Path
 
 from diagnose import response_ms
+from recording import checked_rgba
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COLS = 16
@@ -64,7 +65,7 @@ def measure(src, meta, spots):
     """一段錄影每格與上一格差幾個像素、要畫深淺的位置各差多少。"""
     import numpy as np
     w, h = meta['width'], meta['height']
-    frames = np.memmap(os.path.join(src, 'frames.rgba'), np.uint8, 'r').reshape(-1, h, w, 4)
+    frames = np.memmap(checked_rgba(src, meta), np.uint8, 'r').reshape(-1, h, w, 4)
     rows = []
     previous = None
     for frame in frames:
@@ -82,12 +83,15 @@ def measure(src, meta, spots):
 def data_entry(meta, rows):
     """網頁要的一段量測：這一段自己的幀數與每格資料。"""
     n = len(rows)
+    phases, costs = meta.get('phases'), meta.get('costs')
+    if not n or any(not isinstance(values, list) or len(values) != n for values in (phases, costs)):
+        raise ValueError(f'錄影幀數有誤，畫面、階段與主執行緒時間須同樣多且非空（畫面 {n} 格）')
     return {
         'n': n,
         'tapMs': meta.get('tapMs'),
         'responseMs': response_ms(meta),
-        'phases': meta['phases'][:n],
-        'costs': meta['costs'][:n],
+        'phases': phases,
+        'costs': costs,
         'moving': meta.get('moving', [])[:n],
         'frameMs': meta.get('frameMs', 16),
         'gcNew': meta.get('gcNew', [])[:n],

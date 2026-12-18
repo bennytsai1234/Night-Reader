@@ -66,7 +66,12 @@ class CollectTest(unittest.TestCase):
             self.assertEqual(light['frames'], [[0.4], [4.5], [0.2]])
             self.assertEqual(dark['frames'], [[1], [2], [3], [4], [5]])
 
-    def test_量測照幀數截掉多出來的部分(self):
+    def test_畫面與必要量測必須有相同的非零幀數(self):
+        for n, phases, costs in [(0, 0, 0), (1, 2, 2), (3, 2, 2), (2, 1, 2), (2, 2, 1)]:
+            with self.subTest(n=n, phases=phases, costs=costs), self.assertRaisesRegex(ValueError, '幀數'):
+                build.data_entry({'phases': ['換頁'] * phases, 'costs': [1] * costs}, [[0]] * n)
+
+    def test_選填量測照幀數截掉多出來的部分(self):
         with tempfile.TemporaryDirectory() as root:
             write_recording(root, 'candidate-light', ['長出'] * 3, [0.4, 4.5, 0.2],
                             moving=[True, True, False, True], rebuilt=[0, 2, 1, 99])
