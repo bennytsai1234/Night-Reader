@@ -1,6 +1,7 @@
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
@@ -8,6 +9,8 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/features/search/search_model.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/pending_searches.dart';
 
 /// 記下每個書源送出的順序。
 class _RecordingCallback implements SearchModelCallback {
@@ -36,9 +39,13 @@ class _RecordingCallback implements SearchModelCallback {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUpAll(ChineseUtils.initialize);
+  late PendingSearches writes;
   late AppDatabase db;
 
   setUp(() async {
+    writes = PendingSearches();
     SharedPreferences.setMockInitialValues({});
     final getIt = GetIt.instance;
     await getIt.reset();
@@ -49,13 +56,16 @@ void main() {
   });
 
   tearDown(() async {
-    await db.close();
+    try {
+      await writes.wait();
+    } finally {
+      await db.close();
+    }
     await GetIt.instance.reset();
   });
 
   test('sources that answered fast last time are searched first; unmeasured '
       'ones follow in the user order', () async {
-    // 沒有搜尋網址的書源會立刻失敗，不連網就能看送出順序。
     BookSource source(String name, int order, int respondTime) => BookSource(
       bookSourceUrl: 'https://$name.example',
       bookSourceName: name,
@@ -63,7 +73,11 @@ void main() {
     )..respondTime = respondTime;
 
     final callback = _RecordingCallback();
-    await SearchModel(callback: callback).searchSources(
+    await SearchModel(
+      callback: callback,
+      onResponseWrite: writes.track,
+      loader: (_, _, {cancelToken, page = 1}) async => const [],
+    ).searchSources(
       key: '夜讀',
       sources: [
         source('未量甲', 0, 180000),
