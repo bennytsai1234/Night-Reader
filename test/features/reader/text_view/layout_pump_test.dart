@@ -78,7 +78,7 @@ void main() {
       BlockKey key(int chapter) =>
           BlockKey(chapterIndex: chapter, blockIndex: 0);
       final held = cache.retain(key(0), epoch);
-      const capacity = 512;
+      const capacity = ParagraphCache.defaultCapacity;
       for (var i = 0; i < capacity + 2; i++) {
         cache.put(key(i), epoch, _paragraph('第$i章'));
       }
