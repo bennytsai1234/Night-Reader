@@ -12,8 +12,8 @@
 // 讓整個畫面和理想的混合最接近；同一個起點下每個區域都要對得上。
 
 import 'dart:math' as math;
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -180,6 +180,7 @@ void main() {
       final shots = <_Shot>[];
       LaunchEntranceMotion? entrance;
       var sawSkeleton = false;
+      var entered = false;
       var tail = -1;
       for (var i = 0; i < 600 && tail < _span + _idleFrames + 12; i++) {
         await tester.runAsync(() => Future<void>.delayed(Duration.zero));
@@ -198,12 +199,23 @@ void main() {
         if (shelfPage.isNotEmpty) {
           entrance ??= LaunchEntrance.maybeOf(shelfPage.first);
         }
+        // 起點只會選在長完之後。最早的候選仍要往前查兩格是否靜止。
+        entered |= entrance?.skeleton.isCompleted ?? false;
+        if (!entered && shots.length == 2) shots.removeAt(0);
+        final previous = shots.lastOrNull?.pixels;
+        // 相鄰畫面逐位元相同才共用，圖層負擔與時序仍逐格記錄。
+        final unchanged =
+            previous != null &&
+            listEquals(
+              previous.buffer.asUint32List(),
+              pixels!.buffer.asUint32List(),
+            );
         shots.add(
           _Shot(
-            pixels!,
+            unchanged ? previous : pixels!,
             _loadOf(layer),
             skeleton: skeleton,
-            entered: entrance?.skeleton.isCompleted ?? false,
+            entered: entered,
           ),
         );
         if (tail >= 0) {
@@ -212,6 +224,11 @@ void main() {
           tail = 0;
         }
       }
+      // 先收掉 App，淺色比對失敗也不會讓下一輪卡在前一輪的背景工作。
+      await tester.pumpWidget(const SizedBox.shrink());
+      await settle(tester, const Duration(seconds: 3));
+      await tester.pump(const Duration(minutes: 1));
+
       expect(
         tail,
         greaterThanOrEqualTo(_span + _idleFrames + 12),
@@ -267,17 +284,15 @@ void main() {
       }
 
       // 兩格畫面一模一樣：淺色的骨架呼吸一格只變 1/255，不能放寬。
-      bool same(int a, int b) {
-        final x = shots[a].pixels, y = shots[b].pixels;
-        for (var i = 0; i < x.length; i++) {
-          if (x[i] != y[i]) return false;
-        }
-        return true;
-      }
+      bool sameAsPrevious(int k) =>
+          identical(shots[k - 1].pixels, shots[k].pixels);
 
       // 第 [s] 格是一段靜止畫面的最後一格：和上一格一樣、下一格就變了。
       bool stillEnds(int s) =>
-          s > 0 && s + 1 < shots.length && same(s - 1, s) && !same(s, s + 1);
+          s > 0 &&
+          s + 1 < shots.length &&
+          sameAsPrevious(s) &&
+          !sameAsPrevious(s + 1);
 
       // 骨架完全長出來之後才可能開始換成內容。
       final first = shots.indexWhere((shot) => shot.entered);
@@ -312,7 +327,7 @@ void main() {
       // 兩張圖呼吸前就拍好（ADR 0035）：呼吸收住後換上骨架那張圖、底下
       // 換成書架的那一格也是靜止的，下一格才開始掃。
       var stillFrom = start;
-      while (stillFrom > 0 && same(stillFrom - 1, start)) {
+      while (stillFrom > 0 && sameAsPrevious(stillFrom)) {
         stillFrom--;
       }
       expect(start - stillFrom, greaterThanOrEqualTo(2));
@@ -370,7 +385,7 @@ void main() {
       // 螢幕上一模一樣（toImageSync 拍的半透明處會差 1 階，ADR 0035）。
       final jumps = [
         for (var k = start + _span; k < start + _span + 4; k++)
-          if (!same(k, k + 1)) '第 ${k + 1 - start} 格',
+          if (!sameAsPrevious(k + 1)) '第 ${k + 1 - start} 格',
       ];
       expect(jumps, isEmpty, reason: '換場播完後畫面又變了');
 
@@ -386,10 +401,6 @@ void main() {
         for (final MapEntry(:key, :value) in off.entries) '不是照位置混合：$key $value',
         for (final line in heavier) '比靜止時（$rest）重：$line',
       ], isEmpty);
-
-      await tester.pumpWidget(const SizedBox.shrink());
-      await settle(tester, const Duration(seconds: 3));
-      await tester.pump(const Duration(minutes: 1));
     });
   }
 }
