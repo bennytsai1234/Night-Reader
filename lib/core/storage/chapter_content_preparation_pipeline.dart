@@ -309,6 +309,15 @@ class ChapterContentPreparationPipeline {
         cancelToken: cancelToken,
       );
       if (raw.trim().isEmpty) {
+        // 有連結的卷首也可能只有卷名。缺少正文規則時根本沒有發出
+        // 請求，仍應報錯。空卷首可以閱讀，但不存成已下載的正文。
+        if (chapter.isVolume &&
+            chapter.url.isNotEmpty &&
+            !chapter.isLocked &&
+            book.bookKind == BookSourceKind.novel &&
+            (resolvedSource.ruleContent?.content ?? '').trim().isNotEmpty) {
+          return ChapterContentPreparationResult.ready('');
+        }
         const message = '章節內容為空 (可能解析規則有誤)';
         return ChapterContentPreparationResult.failed(
           message,
