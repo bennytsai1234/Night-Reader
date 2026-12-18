@@ -1,12 +1,14 @@
 """固定成本閱讀調查。結束碼只表示證據是否完整，發現留在 JSON。"""
 import json
+from collections import Counter
 from pathlib import Path
 import sys
 
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from quality import checked, frame_image, movement
+from fling import blank_blocks, book_edge
+from quality import checked, compare, frame_image, movement, replay, snap, visible_keys
 
 
 def common_shift(before, after):
@@ -43,8 +45,72 @@ def reopen(folder):
     return result
 
 
+def displacement(prev, row, best, chapters):
+    """步長以手指為準，放手後另核對建好的絕對軌跡。"""
+    phase = row['phase']
+    step = row.get('step', row['target'] - prev['target'])
+    if phase == 'drag':
+        checked(abs(prev['finger'] - row['finger'] - step) < .001, '手勢記錄錯誤')
+    if phase == 'land':
+        return [] if all(row['commands']) and abs(row['position'] - row['target']) <= 1 else ['翻頁落點']
+    moved = row['position'] - prev['position']
+    if phase == 'page':
+        return ['反向'] if moved < -.001 else []
+    absolute = phase in ('release', 'fling', 'auto', 'pause')
+    target = row['target'] if absolute else prev['position'] + step
+    if step and book_edge(dict(row, target=target), best, chapters):
+        return ['書界']
+    if row.get('waiting') and target > prev['extent'][1] and abs(
+            row['position'] - prev['extent'][1]) < .001:
+        return ['待正文']
+    if phase in ('release', 'fling') and not row['scrolling']:
+        return ['慣性截斷']
+    if step == 0 and abs(moved) > 1e-6:
+        return ['位置修正']
+    if abs(moved - step) > 1 or abs(target - row['position']) > 1 or abs(
+            snap(row['painted']) - snap(target)) > 1:
+        if abs(moved) < .001:
+            return ['停住']
+        return ['少走' if abs(moved) < abs(step) else '跳段']
+    return []
+
+
+def motion(folder, name):
+    actual, ideal = folder / name, folder / (name + '-ideal')
+    meta, records = replay(actual)
+    ref, stills = replay(ideal)
+    checked(not meta['ideal'] and ref['ideal'] and ref['settled'] and not meta['dark']
+            and meta['cost'] == ref['cost'] in (2, 20), '重播條件不符')
+    different = {e['frame']: e['bounds'] for e in compare(actual, ideal)['errors']}
+    height = meta['height']
+    background = Image.new('RGB', (meta['width'], height), 'white')
+    events = []
+    rows = list(map(json.loads, records))
+    for i, (row, raw) in enumerate(zip(rows, stills, strict=True)):
+        best = json.loads(raw)
+        checked(abs(best['position'] - row['position']) < .001, f'{name} 第 {i} 幀位置不符')
+        issues = displacement(rows[i-1], row, best, meta['chapters']) if i else []
+        missing = visible_keys(best['blocks'], height) - visible_keys(row['blocks'], height)
+        shift = None
+        if i in different:
+            got, want = frame_image(actual, i, background), frame_image(ideal, i, background)
+            missing.update(blank_blocks(row, best, got, want, background))
+            defect = movement(want, got, 0)
+            shift = defect and defect['observed']
+            issues.append('缺段' if missing else '像素不同')
+        elif missing:
+            issues.append('段落清單不同但同圖')
+        if issues:
+            events.append(dict(frame=i, phase=row['phase'], issues=issues, shift=shift,
+                               missing=sorted(missing), bounds=different.get(i)))
+    return dict(frames=len(rows), events=events,
+                counts=dict(Counter(k for e in events for k in e['issues'])))
+
+
 def inspect(folder):
-    return dict(reopen=reopen(folder))
+    return dict(reopen=reopen(folder), motion={
+        name: motion(folder, name) for name in
+        ('catch', 'reverse', 'late', 'long', 'short', 'auto', 'page')})
 
 
 if __name__ == '__main__':

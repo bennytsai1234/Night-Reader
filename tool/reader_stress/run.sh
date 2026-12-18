@@ -27,8 +27,8 @@ if (( $# == 0 )); then set -- all; fi
 if [[ "$1" == all && $# == 1 ]]; then set -- "${all[@]}"; fi
 for group in "$@"; do
   case "$group" in
-    fixed|close|ctrl|edge|light|dark|soak|gc|continuous|return|quality-light|quality-dark|ideal-light|ideal-dark|ideal-long-light|ideal-long-dark|fling) ;;
-    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge light dark soak gc continuous return | visual | ideal | ideal-light ideal-dark ideal-long-light ideal-long-dark | fling | quality <追蹤目錄>]" >&2; exit 2 ;;
+    fixed|close|ctrl|edge|light|dark|soak|gc|continuous|return|quality-light|quality-dark|ideal-light|ideal-dark|ideal-long-light|ideal-long-dark|fling|bombard) ;;
+    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge light dark soak gc continuous return | visual | ideal | ideal-light ideal-dark ideal-long-light ideal-long-dark | fling | bombard | quality <追蹤目錄>]" >&2; exit 2 ;;
   esac
 done
 
@@ -44,6 +44,11 @@ for group in "$@"; do
   flags=()
   frame_gc=0
   case "$group" in
+    bombard)
+      target=bombard
+      flags+=(--timeout=10m --dart-define=LONG_PARAGRAPHS=true
+        "--dart-define=READER_FIXED_LAYOUT_COST=${READER_FIXED_LAYOUT_COST:-2}")
+      ;;
     close|ctrl) target=reopen ;;
     return) target=return_scroll; flags+=(--enable-vmservice) ;;
     gc|continuous) target=latency; frame_gc=1; flags+=(--enable-vmservice) ;;
@@ -77,7 +82,7 @@ for group in "$@"; do
   start=$SECONDS
   status=0
   dest=$out
-  if [[ $target == quality || $target == fling ]]; then dest="$out/$group"; fi
+  if [[ $target == quality || $target == fling || $target == bombard ]]; then dest="$out/$group"; fi
   FRAME_GC=$frame_gc bash tool/flutter_test.sh --no-pub "tool/reader_stress/$target.dart" \
     "--dart-define=READER_STRESS=$mode" "--dart-define=STRESS_OUTPUT=$dest" \
     "${flags[@]}" > "$out/$group.log" 2>&1 || status=$?
@@ -86,7 +91,10 @@ for group in "$@"; do
       "--dart-define=STRESS_OUTPUT=$dest-ideal" --dart-define=IDEAL=true "--dart-define=REPLAY=$dest" \
       "${flags[@]}" > "$out/$group-ideal.log" 2>&1 || status=$?
   fi
-  if [[ $target == quality || $target == fling ]]; then
+  if [[ $target == bombard ]] && (( ! status )); then
+    python3 -I -X utf8 tool/reader_stress/bombard.py "$dest" > "$dest.json" || status=2
+    echo "調查記錄 $dest.json"
+  elif [[ $target == quality || $target == fling ]]; then
     if (( status )); then
       cat "$out/$group.log" "$out/$group-ideal.log" 2>/dev/null || true
       status=2
