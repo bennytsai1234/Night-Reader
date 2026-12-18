@@ -128,3 +128,28 @@ def test_numeric_capture_checks_motion_without_images(tmp_path):
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match='幀序不完整'):
         inspect(tmp_path, 'rhythm')
+
+
+def test_stream_keeps_only_flash_evidence(tmp_path):
+    from io import BytesIO
+    from smooth import stream_pixels
+
+    def packet(i, image):
+        png = BytesIO()
+        image.save(png, format='PNG')
+        row = dict(frame=i, phase='fling', painted=0, blocks=[[0, 0, 0, 64]])
+        return (json.dumps(dict(row=row, length=png.tell())) + '\n').encode() + png.getvalue()
+
+    page = pages()[0][1]
+    clean = b''.join(packet(i, page) for i in range(5))
+    stream_pixels(tmp_path, BytesIO(clean))
+    assert not list(tmp_path.glob('*.png'))
+    broken = page.copy()
+    broken.paste((0, 0, 0, 0), (0, 0, 32, 64))
+    stream_pixels(tmp_path, BytesIO(clean + packet(5, broken) + packet(6, page)))
+    records = json.loads((tmp_path / 'pixels.json').read_text())
+    assert '整段空白' in {e['kind'] for e in records[5]['issues']}
+    assert '單幀閃爍' in {e['kind'] for e in records[6]['issues']}
+    assert {p.stem for p in tmp_path.glob('*.png')} == {'3', '4', '5', '6'}
+    with pytest.raises(ValueError, match='資料不完整'):
+        stream_pixels(tmp_path, BytesIO(clean[:-1]))
