@@ -431,8 +431,18 @@ class ReaderChapterRepository {
     }
     final inFlight = _contentInFlight[safeIndex];
     if (inFlight != null) return inFlight;
-    late final Future<ReaderContent> task;
-    task = _loadContentUncached(safeIndex, _contentCacheGeneration);
+    return _startLoad(safeIndex, refetch: false);
+  }
+
+  Future<ReaderContent> _startLoad(
+    int safeIndex, {
+    required bool refetch,
+  }) async {
+    final task = _loadContentUncached(
+      safeIndex,
+      _contentCacheGeneration,
+      refetch: refetch,
+    );
     _contentInFlight[safeIndex] = task;
     try {
       return await task;
@@ -526,8 +536,10 @@ class ReaderChapterRepository {
 
     var materialized = false;
     try {
-      if (refetch) await _refetchStoredContent(safeIndex, refreshGeneration);
-      final content = await loadContent(safeIndex);
+      // 直接排出重抓結果。空卷首不落盤，再讀一次會重發請求。
+      final content = refetch
+          ? await _startLoad(safeIndex, refetch: true)
+          : await loadContent(safeIndex);
       materialized = true;
       if (_contentCacheGeneration == refreshGeneration) {
         _contentGeneration += 1;
@@ -560,8 +572,9 @@ class ReaderChapterRepository {
 
   Future<ReaderContent> _loadContentUncached(
     int chapterIndex,
-    int cacheGeneration,
-  ) async {
+    int cacheGeneration, {
+    required bool refetch,
+  }) async {
     final chapter = chapterAt(chapterIndex);
     if (chapter == null) {
       throw const ReaderContentUnavailableException('章節內容載入失敗: 找不到章節');
@@ -584,6 +597,7 @@ class ReaderChapterRepository {
       chapterIndex,
       chapter,
       cacheGeneration,
+      refetch: refetch,
     );
     if (loaded != null) {
       if (cacheGeneration == _contentCacheGeneration) {
@@ -669,26 +683,6 @@ class ReaderChapterRepository {
     return source;
   }
 
-  Future<void> _refetchStoredContent(
-    int chapterIndex,
-    int cacheGeneration,
-  ) async {
-    final chapter = chapterAt(chapterIndex);
-    final storage = _contentStorage(cacheGeneration);
-    if (chapter == null || storage == null) return;
-    final fetched = await storage.read(
-      chapterIndex: chapterIndex,
-      chapter: chapter,
-      forceRefresh: true,
-      saveChapterMetadata: !book.isLocal,
-    );
-    if (fetched.isFailed) {
-      throw ReaderContentUnavailableException(
-        (fetched.failureMessage ?? fetched.content).trim(),
-      );
-    }
-  }
-
   ReaderChapterContentStorage? _contentStorage(int cacheGeneration) {
     final contentDao = this.contentDao;
     if (contentDao == null) return null;
@@ -716,8 +710,9 @@ class ReaderChapterRepository {
   Future<({ReaderContent content, String raw})?> _loadViaContentPipeline(
     int chapterIndex,
     BookChapter chapter,
-    int cacheGeneration,
-  ) async {
+    int cacheGeneration, {
+    required bool refetch,
+  }) async {
     final localExtension = localBookExtensionFromPath(book.bookUrl);
     if (book.isLocal &&
         book.bookUrl.startsWith('local://') &&
@@ -732,6 +727,7 @@ class ReaderChapterRepository {
     final prepared = await storage.read(
       chapterIndex: chapterIndex,
       chapter: chapter,
+      forceRefresh: refetch,
       saveChapterMetadata: !book.isLocal,
     );
     if (prepared.isFailed) {
