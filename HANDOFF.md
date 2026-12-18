@@ -1,9 +1,9 @@
 # 交接：fix/reader-reopen-snap（轟炸報告第 6 類）
 
 - **目標**：同一版面重開書時，畫面和離開時逐像素相同。之前約一半字行會往下差 1 個實體像素。捲動、跨章、跳章、選字、點字與進度的表現不變。
-- **目前進度**：程式已改完，重現測試先紅後綠，提交是 `be567eef9`。完整壓測和大範圍測試剛開跑就因下班停掉，還沒有結果。
+- **目前進度**：程式已改完（`be567eef9`，審查後補 `cebad6a1a` 換倍率時捲動位置跟著錨線那段移）。2026-12-18 在 Linux 跑完改前改後驗收，只有成本 20 的 ideal 多一步失敗，等主對話裁定，見「驗收結果」。
 - **踩坑**：用 pre-commit 前要先跑 `dart format`，否則提交不會建立。
-- **下一步**：跑下面「還沒跑的驗收」，依結果判斷，再照 review 送審。
+- **下一步**：主對話裁定成本 20 ideal 多出的第 196 幀能不能接受；接受後再補 `docs/research/reader-bombard.md` 第 6 類的「已修」與數字。
 
 ## 使用者已接受此做法（2026-12-18）
 
@@ -31,32 +31,18 @@
 - `layout_pump_test.dart` 47 過。
 - pre-push 的 analyze 與檔名檢查通過。
 
-## 還沒跑的驗收（照做即可）
+## 驗收結果（2026-12-18，Linux）
 
-改前基準用 detached worktree `D:/worktrees/Night-Reader/snap-baseline`（`7a2594f34`，已建好，還沒跑）。改後在本分支跑。兩邊都用 Git Bash：
+改前基準是 `origin/beta` 的 `074129100`（等於 `7a2594f34` 加上 beta 修過的判讀工具，lib/test 只差本分支的改動）。改後是本分支合併 beta 後的 `5fd806938`；倍率修正 `cebad6a1a` 後成本 2 的 bombard 和先前改後輸出 586 個檔 SHA-256 全同，其餘結果沿用。兩邊都用 `READER_LIGHT_ONLY=1 FLUTTER_TEST_WALL=10m`，跑 `run.sh bombard ideal-long-light fling`，改後加 `BEFORE=<改前輸出>`。原始輸出複製在 `/var/tmp/nr-snap-results/{before,after}/`（改前 `192743`＝成本 2、`193704`＝成本 20；改後 `194419`＝成本 2、`195509`＝成本 20）。
 
-```bash
-export READER_LIGHT_ONLY=1 FLUTTER_TEST_WALL=10m
-for cost in 2 20; do
-  READER_FIXED_LAYOUT_COST=$cost bash tool/reader_stress/run.sh bombard
-  READER_FIXED_LAYOUT_COST=$cost bash tool/reader_stress/run.sh ideal
-  READER_FIXED_LAYOUT_COST=$cost bash tool/reader_stress/run.sh fling
-done
-# 改後 bombard 每個成本再跑一次，比對 bombard.json 與 bombard/ 下 PNG/JSON/JSONL 的 SHA-256
-python -I -X utf8 .local/snap_summary.py <輸出目錄>...   # 摘要腳本放在 .local（不進版控）
-bash tool/flutter_test.sh --no-pub test/features/reader
-bash tool/flutter_test.sh --no-pub test/shared/widgets/animation_latency_drag_test.dart test/shared/widgets/glass/tab_bar_look_test.dart test/features/replace_rule/ai_replace_rule_sheet_test.dart
-flutter analyze
-```
-
-- **通過條件**：
-  - `reopen.body.full` 的 rows_down 只剩 `{0: …}`。
-  - `reopen.indent` 所有像素列的位移相同，剩下的偏移屬第 1 類。
-  - 其他組的失敗不比改前多。
-  - ideal、fling 的失敗步不比改前多，fling 維持 0。
-- **不跑**：`test/frame_budget/` 與 `test/animation_survey/`。契約否決量真實時間的工具。
-- **收尾**：
-  - 補 `docs/research/reader-bombard.md` 第 6 類，寫一句「已修」與驗證數字。
-  - 送審。
-  - 主對話通知後，把 `origin/beta` 合併進來。
-  - 合併前刪掉這份 HANDOFF.md 和 snap-baseline worktree。
+- **重現測試**：`reader_pixel_grid_test` 在改前 1 過 2 敗（段距差 198.45 實體像素），改後全過；倍率那項改前錨線段跳 28.33 邏輯像素。
+- **第 6 類（通過）**：`reopen.body.samples.full.rows_down` 改前兩個成本都是 `{0: 551, 1: 376}`，改後 `{0: 924}`；捲動座標差從 0.375 實體像素變 0。這台的改前數字和 Windows 寫在調查報告的 468／434 不同。
+- **第 1 類對照**：`reopen.indent` 在這台改前改後都全為 0 位移，段首整頁下移沒有重現，這項條件在這台分不出差別。
+- **轟炸其他組（通過）**：`changes` 四組的問題改前改後相同（都只有切色首拍那一筆），`motion` 八組全同；只有停點的字和行內偏移因段高略變。
+- **fling（通過）**：兩個成本改前改後都是 347 幀 0 失敗。
+- **ideal 成本 2（通過）**：21 對 21，`regressed` 為空。
+- **ideal 成本 20（未過）**：`verdict {passed: false, before: 55, after: 56, regressed: [196]}`。第 196 幀要求 3937.5 實體像素，改後只走 3911.59（停在已排好的前緣 45750，改前前緣 46142.8）。逐幀看，前緣常在同一位置晚一幀接上下一段：改後每段高一點，以像素算的預排門檻晚一幀觸發，那一幀前緣比改前少一段（約 −195 實體像素），196 正好落在這種幀。之後改前改後都追不上，改後每幀走 284 對改前 283.5。另外改後第 372–392 幀 `raw_missing` 有 `[0, 86]`（改前 0）：兩邊都停在往回捲已排好的上緣，改後停點差 74 像素，判讀沒算缺段。預排門檻在 `layout_pipeline.dart`，不在本分支範圍。
+- **重跑一致**：成本 2 改後兩次 586 個檔全同。成本 20 改後三次、改前兩次都只有 `bombard/resize/change.json` 的幾筆 `extent` 不同，`bombard.json` 相同；改前就有，不是這次改動造成。
+- **快測**：`tool/flutter_test.sh --no-pub test/features/reader` 1126 過；三個指定 widget 測試 31 過；`flutter analyze` 無問題。
+- **不跑**：`test/frame_budget/` 與 `test/animation_survey/`。
+- **沒測到**：實體尺寸不變、只換倍率（邏輯寬度跟著變而重排）那條路；測試只涵蓋邏輯尺寸不變的情況。
