@@ -1,4 +1,4 @@
-"""固定成本閱讀調查。結束碼只表示證據是否完整，發現留在 JSON。"""
+"""固定成本閱讀調查。0 通過、1 觀察以外的異常、2 證據不足。"""
 import json
 from collections import Counter
 from pathlib import Path
@@ -46,6 +46,10 @@ def reopen_issues(case, before, saved, scale):
     offset = (y - block[2]) / scale
     top, bottom = before['firstLine']
     start, end = before['paragraph']
+    if 'targetLine' in before:
+        low, high = before['targetLine']
+        if not low <= offset < high:
+            return ['取樣未落在指定行']
     locations = (before['location'], saved)
     if case == 'indent':
         if not top <= offset < bottom or any(
@@ -60,8 +64,8 @@ def reopen_issues(case, before, saved, scale):
 def reopen(folder):
     data = json.loads((folder / 'reopen.json').read_text(encoding='utf-8'))
     scale, records = data['scale'], data['samples']
-    checked(data['cost'] in (2, 20) and scale == 2.625, '重開條件錯誤')
-    background = Image.new('RGB', (1050, 1575), 'white')
+    checked(data['cost'] in (2, 20) and scale > 0, '重開條件錯誤')
+    background = Image.new('RGB', (data.get('width', round(400 * scale)), data.get('height', round(600 * scale))), 'white')
     result = {}
     for case in ['indent', 'body']:
         before = records[f'{case}-before']
@@ -81,8 +85,13 @@ def reopen(folder):
                                  rows_down=row_shifts(expected, image),
                                  location=current['location'])
         saved = records[f'{case}-saved']
-        result[case] = dict(anchor=saved, tops=before['tops'],
-                            issues=reopen_issues(case, before, saved, scale),
+        issues = reopen_issues(case, before, saved, scale)
+        for action, sample in items.items():
+            if max(map(abs, sample['logical'])) > .5:
+                issues.append(f'{action} 重開位置偏移')
+            if any(sample['location'][k] != before['location'][k] for k in ('chapterIndex', 'charOffset')):
+                issues.append(f'{action} 重開章字不同')
+        result[case] = dict(anchor=saved, tops=before['tops'], issues=issues,
                             baseline=before['location'], samples=items)
     return result
 
@@ -94,7 +103,7 @@ def displacement(prev, row, best, chapters):
     if phase == 'drag':
         checked(abs(prev['finger'] - row['finger'] - step) < .001, '手勢記錄錯誤')
     if phase == 'land':
-        return [] if all(row['commands']) and abs(row['position'] - row['target']) <= 1 else ['翻頁落點']
+        return [] if row['commands'] == [True] * 3 and abs(row['position'] - row['target']) <= 1 else ['翻頁落點']
     moved = row['position'] - prev['position']
     if phase == 'page':
         return ['反向'] if moved < -.001 else []
@@ -102,6 +111,9 @@ def displacement(prev, row, best, chapters):
     target = row['target'] if absolute else prev['position'] + step
     if step and book_edge(dict(row, target=target), best, chapters):
         return ['書界']
+    if prev.get('waiting') and not row.get('waiting') and target > prev['extent'][1] and abs(
+            row['position'] - prev['extent'][1]) < .001:
+        return ['送達當拍']
     if row.get('waiting') and target > prev['extent'][1] and abs(
             row['position'] - prev['extent'][1]) < .001:
         return ['待正文']
@@ -128,20 +140,37 @@ def motion(folder, name):
     background = Image.new('RGB', (meta['width'], height), 'white')
     events = []
     rows = list(map(json.loads, records))
+    phases = Counter(r['phase'] for r in rows)
+    if name == 'auto':
+        checked(phases['pause'] > 0 and rows[0]['phase'] == rows[-1]['phase'] == 'auto',
+                '缺少自動捲動、暫停或恢復')
+    elif name == 'page':
+        checked(phases['page'] and rows[-1]['phase'] == 'land', '缺少翻頁或落點')
+    else:
+        checked(phases['drag'] and phases['hold'] and phases['catch'], '手勢缺漏')
+        if name == 'catch':
+            checked(phases['catch'] == phases['release'] == 3 and phases['fling'] > 0, '缺少連甩接住')
+        if name == 'reverse':
+            checked(any(r.get('step', 0) < 0 for r in rows) and any(r.get('step', 0) > 0 for r in rows),
+                    '沒有反向')
+        if name == 'late':
+            checked(any(r.get('waiting') for r in rows) and
+                    rows[-1]['position'] > rows[0]['extent'][1], '沒有等到下一章並繼續捲動')
     for i, (row, raw) in enumerate(zip(rows, stills, strict=True)):
         best = json.loads(raw)
         checked(abs(best['position'] - row['position']) < .001, f'{name} 第 {i} 幀位置不符')
         issues = displacement(rows[i-1], row, best, meta['chapters']) if i else []
         missing = visible_keys(best['blocks'], height) - visible_keys(row['blocks'], height)
         shift = None
-        if i in different:
+        if i in different or missing:
             got, want = frame_image(actual, i, background), frame_image(ideal, i, background)
             missing = missing_blocks(row, best, got, want, background, missing)
             defect = movement(want, got, 0)
             shift = defect and defect['observed']
-            issues.append('缺段' if missing else '像素不同')
-        elif missing:
-            issues.append('段落清單不同但同圖')
+            if missing:
+                issues.append('缺段')
+            if i in different and not missing:
+                issues.append('像素不同')
         if issues:
             events.append(dict(frame=i, phase=row['phase'], issues=issues, shift=shift,
                                missing=sorted(missing), bounds=different.get(i)))
@@ -160,6 +189,8 @@ def change_events(name, rows, scale):
                 issues.append([row['tick'], '切色偏離慣性'])
             if not row['scrolling'] and not row['done']:
                 issues.append([row['tick'], '慣性截斷'])
+        if 'color' in first and first['color'] == last['color']:
+            issues.append([last['tick'], '顏色未變'])
         if first['generation'] != last['generation']:
             issues.append([last['tick'], '切色觸發重排'])
     else:
@@ -170,6 +201,11 @@ def change_events(name, rows, scale):
                 issues.append([row['tick'], '蓋紙時移動'])
         if name == 'jump' and last['location'][:2] != [11, 0]:
             issues.append([last['tick'], '跳錯章'])
+        if name == 'font' and (last['font'] != 24 or first['font'] == last['font']):
+            issues.append([last['tick'], '字級未切換'])
+        if name == 'resize' and (last['width'] != 320 or last.get('height', 544) != 544 or
+                                 first['width'] == last['width']):
+            issues.append([last['tick'], '尺寸未切換'])
         if name != 'jump' and last['location'] != first['location']:
             issues.append([last['tick'], '重排時位置改變'])
     return issues
@@ -195,7 +231,7 @@ def change(folder, name):
         reference = rows.pop()
         checked(abs(reference['position'] - first['position']) < .001, '切色對照不同位置')
     before, last = rows[0], rows[-1]
-    issues = change_events(name, rows, 2.625)
+    issues = change_events(name, rows, before.get('scale', 2.625))
     # 掀紙首拍仍是整張紙。記錄它的段落位置，僅在相同顯示狀態下判定像素。
     target = reference if name == 'style' else last
     shift = common_shift(first['blocks'], target['blocks'])
@@ -216,5 +252,30 @@ def inspect(folder):
                 motion={name: motion(folder, name) for name in names})
 
 
+def failures(report):
+    failed = []
+    for name, case in report['reopen'].items():
+        if case['issues']:
+            failed.append(name)
+    for name, case in report['changes'].items():
+        if any(issue != '切色首拍像素不同' or not case['color']['same_ink']
+               for _, issue in case['issues']):
+            failed.append(name)
+    for name, case in report['motion'].items():
+        for event in case['events']:
+            # 正文送達當拍尚未擴大範圍，既有設計沒有承諾這一拍補捲。
+            if set(event['issues']) - {'待正文', '書界', '送達當拍'}:
+                failed.append(name)
+                break
+    return failed
+
+
 if __name__ == '__main__':
-    print(json.dumps(inspect(Path(sys.argv[1])), ensure_ascii=False, indent=2))
+    try:
+        report = inspect(Path(sys.argv[1]))
+        report['failed'] = failures(report)
+    except (ValueError, KeyError, TypeError, OSError, IndexError, StopIteration) as error:
+        print(f'無法驗收：{error}', file=sys.stderr)
+        sys.exit(2)
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    sys.exit(int(bool(report['failed'])))

@@ -14,29 +14,16 @@
 #
 # Linux 跨工作資料夾排隊，等待不計入測試時限。其他平台保留同資料夾的建置互斥。
 set -o pipefail
+source "$(dirname "$0")/test_resources.sh" || exit 1
 if [[ $OSTYPE == linux* ]]; then
-  source "$(dirname "$0")/test_resources.sh" || exit 1
   nr_test_slot || exit 1
   nr_args=()
   nr_test_args "$@" || exit $?
   set -- "${nr_args[@]}"
 else
   lock="$(cd "$(dirname "$0")/.." && pwd)/.dart_tool/flutter_test.lock"
-  mkdir -p "$(dirname "$lock")"
-  until mkdir "$lock" 2>/dev/null; do
-    owner="$(cat "$lock/pid" 2>/dev/null)"
-    if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
-      rm -rf "$lock"
-      continue
-    fi
-    if [ -z "$waiting" ]; then
-      echo "flutter_test.sh: 這個資料夾已有另一個 flutter test 在跑，等它跑完再開始…"
-      waiting=1
-    fi
-    sleep 2
-  done
-  echo $$ > "$lock/pid"
-  trap 'rm -rf "$lock"' EXIT
+  nr_directory_slot "$lock" || exit 1
+  trap 'nr_release_directory_slot "$lock"' EXIT
 fi
 wall="${FLUTTER_TEST_WALL:-20m}"
 runner=(flutter test -r expanded "$@")

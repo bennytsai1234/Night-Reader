@@ -38,7 +38,7 @@ void main() {
         .openSync(mode: FileMode.write);
     addTearDown(file.closeSync);
     savedReaderProgress = null;
-    const scale = 2.625;
+    final scale = stressScale;
     final reader = ReaderInteractionHarness(scale: scale);
     await reader.pumpReader(tester, customRuntime: stressBook(start: 3));
     await reader.settle(tester);
@@ -67,7 +67,8 @@ void main() {
       ],
     };
     final origin = position.pixels;
-    var finger = const Offset(160, 580);
+    var finger = touch(tester, fraction: 29 / 30);
+    checkFinger(tester, finger);
     final tracker = VelocityTracker.withKind(ui.PointerDeviceKind.touch)
       ..addPosition(Duration.zero, finger);
     final gesture = await tester.startGesture(finger);
@@ -111,6 +112,7 @@ void main() {
         distance += dy;
         if (dy != 0) {
           finger -= Offset(0, dy);
+          checkFinger(tester, finger);
           tracker.addPosition(tickTime(index), finger);
           await gesture.moveTo(finger, timeStamp: tickTime(index));
         }
@@ -149,6 +151,7 @@ void main() {
     file.flushSync();
     File('${directory.path}/complete.json').writeAsStringSync(
       jsonEncode({
+        'environment': stressEnvironment,
         'frames': index,
         'dark': false,
         'ideal': false,
@@ -162,8 +165,8 @@ void main() {
           'fast': const int.fromEnvironment('QUALITY_FAST'),
         },
         'scale': scale,
-        'width': tester.view.physicalSize.width.toInt(),
-        'height': tester.view.physicalSize.height.toInt(),
+        'width': tester.view.physicalSize.width.ceil(),
+        'height': tester.view.physicalSize.height.ceil(),
         'settled': !position.isScrollingNotifier.value,
         'speed': speed,
         'chapters': reader.runtime.chapterCount,

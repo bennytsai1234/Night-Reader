@@ -15,6 +15,7 @@ import sys
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I
+from smooth import rhythm
 from quality import (checked, compare, frame_image, judge, missing_blocks, movement,
                      replay, snap, visible_keys)
 
@@ -122,10 +123,10 @@ def inspect(folder, ideal):
                     issues.append('慢拖錯格')
             if jitter > 1:
                 issues.append('位移忽大忽小')
-            if missing:
-                issues.append('缺段')
-            elif pixel_difference:
-                issues.append('像素不同')
+        if missing:
+            issues.append('缺段')
+        elif pixel_difference:
+            issues.append('像素不同')
         if issues:
             failed.append(index)
             counts.update(issues)
@@ -136,17 +137,27 @@ def inspect(folder, ideal):
                             bounds=differences.get(index), issues=issues))
         if raw_missing:
             samples[-1]['raw_missing'] = sorted(raw_missing)
+    # 不跨過書界算減速，避免把在書底停下算成突然少走。
+    end = next((i for i in range(up, len(samples)) if samples[i]['edge']), len(samples))
+    cadence = rhythm(samples[up:end]) if end > up else []
+    for event in cadence:
+        i = event['frame']
+        if not samples[i]['issues']:
+            samples[i]['issues'].append(event['kind'])
+            counts[event['kind']] += 1
+            failed.append(i)
+    failed.sort()
     checked(samples[-1]['target'] > meta['releaseMax'], '標準軌跡未超過起點預排範圍')
     conditions = dict(meta['conditions'], speed=meta['speed'], width=meta['width'],
                       height=meta['height'], scale=meta['scale'], chapters=meta['chapters'],
-                      dark=meta['dark'])
+                      dark=meta['dark'], environment=meta.get('environment'))
     by_phase = {phase: dict(frames=phases.count(phase),
                             failed=[i for i in failed if phases[i] == phase],
                             counts=dict(Counter(issue for i in failed if phases[i] == phase
                                                 for issue in samples[i]['issues'])))
                 for phase in PHASES}
     return dict(frames=len(records), conditions=conditions, failed=failed,
-                counts=dict(counts), phases=by_phase, samples=samples)
+                counts=dict(counts), phases=by_phase, samples=samples, cadence=cadence)
 
 
 def compare_before(before, after):

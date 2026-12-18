@@ -243,13 +243,13 @@ void main() {
     expect(restored.chapterIndex, location.chapterIndex);
     expect(restored.charOffset, location.charOffset);
     expect(restored.visualOffsetPx, closeTo(location.visualOffsetPx, 0.5));
-    // 跳章重設文件原點，整頁對齊實體像素後可差半個像素，段距必須一致。
+    // 跳章從另一段重新起算文件位置，段落仍落在原來的實體像素上。
     final after = _visible();
     expect(after.keys, unorderedEquals(before.keys));
     final shift = after[before.keys.first]! - before.values.first;
     final afterPaint = paintOffset();
     expect(shift, closeTo(afterPaint - beforePaint, 0.001));
-    expect(shift.abs(), lessThanOrEqualTo(0.5));
+    expect(shift, closeTo(0, 0.001));
     for (final entry in before.entries) {
       expect(after[entry.key]! - entry.value, closeTo(shift, 0.001));
     }

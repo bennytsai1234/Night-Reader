@@ -7,15 +7,38 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
-import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
 
 import '../../test/support/reader_interaction.dart';
 
+const stressEnvironment = String.fromEnvironment('STRESS_ENV');
+final stressScale = double.parse(
+  const String.fromEnvironment('STRESS_SCALE', defaultValue: '2.625'),
+);
+
+Size screen(WidgetTester tester) =>
+    tester.view.physicalSize / tester.view.devicePixelRatio;
+
+Offset touch(WidgetTester tester, {double fraction = .85}) {
+  final size = screen(tester);
+  return Offset(size.width * .4, size.height * fraction);
+}
+
+void checkFinger(WidgetTester tester, Offset finger) {
+  if (!(Offset.zero & screen(tester)).contains(finger)) {
+    throw StateError('手指超出畫面 $finger');
+  }
+}
+
 Future<Uint8List> readerPixels(
   WidgetTester tester,
-  RenderReaderPixelAlignment root,
+  RenderBox root,
   double scale,
 ) async {
+  if (!root.isRepaintBoundary ||
+      tester.view.devicePixelRatio != scale ||
+      root.size != screen(tester)) {
+    throw StateError('正文範圍或倍率與取樣不符');
+  }
   final image = (root.debugLayer! as OffsetLayer).toImageSync(
     Offset.zero & root.size,
     pixelRatio: scale,
@@ -32,6 +55,7 @@ Future<Uint8List> readerPixels(
 
 /// 畫面內每段的 [章, 段, 上緣, 下緣]，單位是實際像素。
 List<List<num>> visibleBlocks(WidgetTester tester, double scale) {
+  if (tester.view.devicePixelRatio != scale) throw StateError('段落倍率不符');
   final blocks = <List<num>>[];
   for (final e in find.byType(CachedBlockWidget).evaluate()) {
     final w = e.widget as CachedBlockWidget;

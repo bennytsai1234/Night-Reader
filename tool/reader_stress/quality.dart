@@ -22,12 +22,11 @@ const _start = int.fromEnvironment('QUALITY_START');
 
 void main() {
   setUpAll(loadScreenshotFonts);
-  const scale = 2.625;
+  final scale = stressScale;
   const dark = bool.fromEnvironment('DARK');
   const ideal = bool.fromEnvironment('IDEAL');
   // 超出預排範圍的急捲：每幀位移與幀數，預設不加。run.sh 的 ideal-* 用每幀
-  // 1500、24 幀：預排是前後各一個畫面高（600），1500 是 2.5 個畫面，每幀都露出
-  // 上一幀還沒排的文字。
+  // 1500、24 幀：這是合成手勢，連續跨過預排範圍。
   const fastStep =
       int.fromEnvironment('QUALITY_STEP', defaultValue: 1500) * 1.0;
   const fastCount = int.fromEnvironment('QUALITY_FAST');
@@ -41,6 +40,12 @@ void main() {
     if (const int.fromEnvironment('READER_FIXED_LAYOUT_COST') <= 0) {
       throw ArgumentError('READER_FIXED_LAYOUT_COST 未設定，重播結果會隨電腦快慢改變');
     }
+    if (fastCount < 0 ||
+        fastStep <= 0 ||
+        (const String.fromEnvironment('READER_STRESS').startsWith('ideal-') &&
+            fastCount == 0)) {
+      throw ArgumentError('急捲必須有正的步距與幀數');
+    }
     directory.createSync(recursive: true);
     final file = File('${directory.path}/frames.jsonl')
         .openSync(mode: FileMode.write);
@@ -52,7 +57,7 @@ void main() {
     final root = tester.renderObject<RenderReaderPixelAlignment>(
       find.byType(ReaderPixelAlignment),
     );
-    final gesture = await tester.startGesture(const Offset(160, 510));
+    final gesture = await tester.startGesture(touch(tester));
     var tick = 0;
     Future<void> advance(double dy) async {
       tick++;
@@ -173,6 +178,7 @@ void main() {
     file.flushSync();
     File('${directory.path}/complete.json').writeAsStringSync(
       jsonEncode({
+        'environment': stressEnvironment,
         'frames': index,
         'dark': dark,
         'ideal': ideal,
@@ -184,8 +190,8 @@ void main() {
           'fast': fastCount,
         },
         'scale': scale,
-        'width': tester.view.physicalSize.width.toInt(),
-        'height': tester.view.physicalSize.height.toInt(),
+        'width': tester.view.physicalSize.width.ceil(),
+        'height': tester.view.physicalSize.height.ceil(),
         'settled': stopped && !position.isScrollingNotifier.value,
         'visible': [visible.chapterIndex, visible.charOffset],
         'saved': [saved?.chapter, saved?.pos],
@@ -210,6 +216,11 @@ void main() {
         picked.add(record['frame'] as int);
       }
     }
+    final manifest = File('${directory.path}/complete.json');
+    final meta =
+        jsonDecode(manifest.readAsStringSync()) as Map<String, dynamic>;
+    meta['fresh'] = picked.take(8).toList();
+    manifest.writeAsStringSync(jsonEncode(meta));
     for (final index in picked.take(8)) {
       final location = records[index]['location'] as List<dynamic>;
       await tester.pumpWidget(const SizedBox.shrink());
@@ -271,12 +282,13 @@ void main() {
 
     final opposite = await show(!dark, scale);
     expect(listEquals(original, opposite), isFalse);
-    final denser = await show(!dark, 3);
+    final other = scale == 3 ? 2.625 : 3.0;
+    final denser = await show(!dark, other);
     expect(listEquals(await show(!dark, scale), opposite), isTrue);
     expect(listEquals(await show(dark, scale), original), isTrue);
 
     // 和同一解析度、同一主題下重新開啟的正文比，避免只驗到畫面尺寸有變。
-    for (final (ratio, changed) in [(scale, opposite), (3.0, denser)]) {
+    for (final (ratio, changed) in [(scale, opposite), (other, denser)]) {
       await tester.pumpWidget(const SizedBox.shrink());
       final fresh = ReaderInteractionHarness(scale: ratio, dark: !dark);
       await fresh.pumpReader(tester);
