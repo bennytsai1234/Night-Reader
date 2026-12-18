@@ -118,7 +118,7 @@ expect_output 'app-files: 只改 CI、hook、工具腳本時不印' '' app_files
 g checkout -q -b paths "$ci"
 config=$(commit 'chore: Git 設定' '.gitignore=tmp' '.gitattributes=* text=auto' 'android/.gitignore=local' 'ios/.gitignore=Pods')
 expect_output 'app-files: Git 設定不算 App 內容' '' app_files "$ci" "$config"
-smoke=$(commit 'test: 發版驗收' '.maestro/smoke.yaml=x' 'integration_test/ios_smoke_test.dart=x' '.github/workflows/android-smoke.yml=x')
+smoke=$(commit 'test: 發版驗收' '.maestro/smoke.yaml=x' 'integration_test/ios_smoke_test.dart=x' '.github/workflows/android-smoke.yml=x' '.github/workflows/ios-speech.yml=x')
 expect_output 'app-files: 發版驗收不改安裝檔' '' app_files "$config" "$smoke"
 expect_output 'titles: 不列 Git 設定與發版驗收' '' titles "$ci" "$smoke"
 mixed=$(commit 'build: 套件與授權' 'LICENSE=x' 'third_party/pkg/LICENSE=x' 'pubspec.lock=x' 'build.cfg=x' 'docs/info.md=x')
