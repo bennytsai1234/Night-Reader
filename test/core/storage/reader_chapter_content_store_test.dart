@@ -49,7 +49,11 @@ void main() {
       chapter(2, '/c/b.html'),
     ];
 
-    final missing = await store.missingChapters(book: book, chapters: updated);
+    final stored = await store.contentDao.getStoredChapterUrls(
+      origin: book.origin,
+      bookUrl: book.bookUrl,
+    );
+    final missing = chaptersMissingContent(updated, stored);
 
     expect(missing.map((c) => c.url), ['/c/x.html']);
   });

@@ -162,32 +162,6 @@ class ReaderChapterContentStore {
     });
   }
 
-  Future<void> clearChapter({
-    required Book book,
-    required BookChapter chapter,
-  }) {
-    return contentDao.deleteContent(
-      contentKey: contentKeyFor(book: book, chapter: chapter),
-    );
-  }
-
-  Future<void> saveChapterMetadata(List<BookChapter> chapters) async {
-    if (chapters.isEmpty) return;
-    await chapterDao.insertChapters(chapters);
-  }
-
-  /// [chapters] 裡還沒有正文的章節（依章節網址比對，分卷標題不算）。
-  Future<List<BookChapter>> missingChapters({
-    required Book book,
-    required List<BookChapter> chapters,
-  }) async {
-    final stored = await contentDao.getStoredChapterUrls(
-      origin: book.origin,
-      bookUrl: book.bookUrl,
-    );
-    return chaptersMissingContent(chapters, stored);
-  }
-
   Future<void> deleteStoredContentForBook({required Book book}) async {
     await contentDao.deleteByBook(book.origin, book.bookUrl);
   }

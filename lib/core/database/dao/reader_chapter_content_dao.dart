@@ -268,12 +268,6 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
-  Future<void> deleteContent({required String contentKey}) {
-    return (delete(
-      readerChapterContents,
-    )..where((t) => t.contentKey.equals(contentKey))).go();
-  }
-
   /// 書源換了網址（[from] → [to]）：已存的正文改記新網址，鍵（[contentKey]
   /// 含書源網址）跟著重算，已下載的章節照樣讀得到。新鍵已經有一筆時以搬過去
   /// 的這筆為準；例外是搬過去的是抓取失敗的紀錄、新鍵那筆是已存好的正文
