@@ -133,6 +133,13 @@ def metrics(frames):
         if prev is not None:
             d = np.abs(rgb - prev)
             step[i] = float(d.mean())
+            # RGB 完全相同，保留這格的時間位置與前一格的邊緣。
+            # A、B、B 的跨格差就是 A 到 B，不能當成 A、B、A 閃回。
+            if step[i] == 0:
+                if prev2 is not None:
+                    skip[i - 1] = step[i - 1]
+                prev2 = prev
+                continue
             big = d.max(axis=2) > AREA_LEVEL
             area[i] = float(big.mean())
             if area[i] >= MIN_AREA and step[i] >= MIN_STEP:
@@ -144,7 +151,7 @@ def metrics(frames):
                 # 對齊誤判成內容變了。
                 nudge[i] = _nudge(big, edges, prev_edges, rgb, prev)
         if prev2 is not None:
-            skip[i - 1] = float(np.abs(rgb - prev2).mean())
+            skip[i - 1] = step[i] if prev2 is prev else float(np.abs(rgb - prev2).mean())
             # 一格就回到原畫面時，去、回兩步都要交給閃爍判讀。
             if step[i - 1] > 0 and step[i] > 0 and skip[i - 1] <= FLASH * min(step[i - 1], step[i]):
                 nudge[i - 1] = nudge[i] = False

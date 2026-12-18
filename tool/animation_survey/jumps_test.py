@@ -125,6 +125,22 @@ class MetricsTest(unittest.TestCase):
         self.assertGreater(m['step'][2], 0)
         self.assertEqual(m['skip'][2], 0.0)
 
+    def test_repeated_frames_preserve_flash_and_hold_duration(self):
+        import numpy as np
+        a = np.zeros((8, 8, 4), np.uint8)
+        b = a.copy()
+        b[:, :, :3] = 100
+        held = jumps.metrics([a, a, b, b, a, a])
+        self.assertEqual(held['step'], [0, 0, 100, 0, 100, 0])
+        self.assertEqual(held['skip'], [0, 100, 100, 100, 100, 0])
+        flash = jumps.metrics([a, a, b, a, a])
+        self.assertEqual(flash['skip'], [0, 100, 0, 100, 0])
+        self.assertIn(('過程跳變', '閃一格'), kinds(jumps.find_jumps(flash)))
+        self.assertNotIn(('過程跳變', '閃一格'), kinds(jumps.find_jumps(held)))
+        b.fill(0)
+        b[0, 0, 0] = 1
+        self.assertEqual(jumps.metrics([a, a, b])['skip'][1], 1 / 192)
+
     def test_appearing_block_is_not_a_nudge(self):
         import numpy as np
         f = np.zeros((2, 32, 32, 4), np.uint8)
