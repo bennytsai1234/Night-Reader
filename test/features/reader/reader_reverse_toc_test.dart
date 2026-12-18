@@ -1,9 +1,11 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
-import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
@@ -76,20 +78,33 @@ void main() {
 
   testWidgets('本地書照檔案的順序，「反轉目錄」灰掉', (tester) async {
     setUpPhone(tester);
+    final dir = Directory.systemTemp.createTempSync('reverse_toc');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    const name = '本地目錄';
     await tester.runAsync(() async {
       await setUpApp();
-      await seedLibrary();
-      final book = (await getIt<BookDao>().getByUrl(kBookUrl))!;
-      await getIt<BookDao>().upsert(
-        Book.fromJson({...book.toJson(), 'origin': 'local'}),
+      final file = File('${dir.path}/$name.txt');
+      await file.writeAsString(
+        '第一章 開始\n${'正文內容。' * 300}\n第二章 結束\n${'結尾。' * 300}',
       );
+      final imported = (await LocalBookService().importBook(
+        file.path,
+        charset: 'UTF-8',
+      ))!;
+      expect(imported.chapters.length, greaterThan(1));
+      await getIt<BookDao>().upsert(imported.book..isInBookshelf = true);
+      await getIt<ChapterDao>().insertChapters(imported.chapters);
     });
-    await pumpApp(tester);
-    await openReader(tester);
-    await showReaderMenu(tester);
+    try {
+      await pumpApp(tester);
+      await openReader(tester, name);
+      await showReaderMenu(tester);
 
-    await _openMore(tester);
-    expect(_row(tester, '反轉目錄').enabled, isFalse);
-    await tearDownApp(tester);
+      await _openMore(tester);
+      expect(_row(tester, '反轉目錄').enabled, isFalse);
+      await tearDownApp(tester);
+    } finally {
+      await tester.runAsync(LocalBookService().closeOpenFile);
+    }
   });
 }
