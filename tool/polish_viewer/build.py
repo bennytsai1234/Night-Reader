@@ -2,7 +2,7 @@
 
     python tool/polish_viewer/build.py [結果資料夾]
 
-結果資料夾預設是 Linux 專案 .local 或其他平台系統暫存區的 `night-reader-polish`（`report.json` 與截圖），
+先以 POLISH_VIEW=1 跑細節檢查。預設讀取 Linux 專案 .local 或其他平台系統暫存區的 `night-reader-polish` 中最新完成的一輪（`report.json` 與截圖），
 輸出在它底下的 `viewer/`：`page.html` 與每處換場裁下來的小圖。頁面引用的圖
 都是絕對路徑：把 `page.html` 的內容整份先交給 html_preview 看一次、取它回報
 的高度，再交給 html_render，T3 會把圖內嵌進去。
@@ -95,7 +95,7 @@ def signature(slot):
     return [([tuple(b) for b in s['bars']],
              [p['message'] for p in s['problems']])
             for s in slot['snapshots']] + [
-        [tuple(m['rect']) for m in slot['content']]]
+        [tuple(m['rect']) for m in slot['content']], slot.get('stuck'), slot.get('lost')]
 
 
 def problems_of(slot):
@@ -118,7 +118,7 @@ def timeline(slot, anchor):
     for i, snapshot in enumerate(slot['snapshots']):
         x0 = snapshot['firstFrame'] / end * width
         x1 = (snapshot['lastFrame'] + 1) / end * width
-        bad = bool(snapshot['problems'])
+        bad = slot.get('stuck') or bool(snapshot['problems'])
         ms0 = snapshot['firstFrame'] * FRAME_MS
         ms1 = (snapshot['lastFrame'] + 1) * FRAME_MS
         parts.append(
@@ -200,6 +200,9 @@ def slot_section(anchor, by_mode, out_dir):
             f'<li><span class="dot k-{p["kind"]}"></span>{esc(p["message"])}'
             '</li>' for p in snapshot['problems']
         ) or '<li class="ok">每一條都對得上</li>'
+        if first.get('stuck'):
+            why = '骨架未換場就消失' if first.get('lost') else '骨架一直沒換成內容'
+            notes = f'<li class="note">{why}</li>'
         if moving:
             notes = ('<li class="note">這段時間頁面還在滑進來；底圖是停下來後'
                      '那一格，框線是這段時間骨架的樣子</li>') + notes
@@ -228,6 +231,10 @@ def main():
     src_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.join(
         Path(__file__).resolve().parents[2] / '.local' if sys.platform == 'linux' else tempfile.gettempdir(),
         'night-reader-polish')
+    if len(sys.argv) == 1:
+        reports = list(Path(src_dir).glob('run-*/report.json'))
+        if reports:
+            src_dir = max(reports, key=lambda path: path.stat().st_mtime_ns).parent
     with open(os.path.join(src_dir, 'report.json'), encoding='utf-8') as f:
         runs = json.load(f)
     out_dir = os.path.join(src_dir, 'viewer')

@@ -5,9 +5,8 @@
 //   POLISH_ONLY=open-a tool/flutter_test.sh --run-skipped -t polish test/polish
 //   POLISH_MODES=light tool/flutter_test.sh --run-skipped -t polish test/polish
 //
-// 結果印在輸出裡（`POLISH` 開頭的行），截圖與資料寫在 [polishDir]
-// ，`tool/polish_viewer/` 拿它做成總覽頁。這組測試
-// 帶 `polish` 標籤，`dart_test.yaml` 讓一般的測試跳過它，要看時手動跑。
+// 預設只比矩形，結果看 POLISH。加 POLISH_VIEW=1 才在獨立目錄留圖與報表，
+// 用 python3 tool/polish_viewer/build.py [輸出目錄] 看總覽。
 // 有情境對不上、沒看到骨架或操作失敗就失敗，規格說好的例外標在情境的
 // `exempt`，結果照印。
 //
@@ -47,9 +46,6 @@ import '../support/app_harness.dart';
 import '../support/navigation_budget.dart';
 import '../support/screenshot.dart';
 import '../support/skeleton_handoff.dart';
-
-/// 細節檢查的輸出資料夾。
-final Directory polishDir = visualOutputDirectory('night-reader-polish');
 
 typedef Steps = Future<void> Function(WidgetTester tester);
 
@@ -653,13 +649,31 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 
 void main() {
   setUpAll(loadScreenshotFonts);
-  final only = Platform.environment['POLISH_ONLY']?.split(',');
-  final modes =
-      Platform.environment['POLISH_MODES']?.split(',') ??
-      const ['light', 'dark'];
+  List<String>? filters(String key) => Platform.environment[key]
+      ?.split(',')
+      .map((s) => s.trim())
+      .toSet()
+      .toList();
+  final only = filters('POLISH_ONLY');
+  final modes = filters('POLISH_MODES') ?? const ['light', 'dark'];
+  final viewer = Platform.environment['POLISH_VIEW'] == '1';
 
   // 全部情境在同一個測試裡依序跑，理由同 `test/screens/app_screens_test.dart`。
   testWidgets('skeleton handoff', (tester) async {
+    for (final prefix in only ?? const <String>[]) {
+      if (prefix.isEmpty ||
+          !scenarios.keys.any((name) => name.startsWith(prefix))) {
+        fail('POLISH_ONLY 找不到情境「$prefix」');
+      }
+    }
+    for (final mode in modes) {
+      if (mode != 'light' && mode != 'dark') fail('POLISH_MODES 不支援「$mode」');
+    }
+    final polishDir = viewer
+        ? (visualOutputDirectory(
+            'night-reader-polish',
+          )..createSync(recursive: true)).createTempSync('run-')
+        : null;
     setUpPhone(tester);
     mockBattery();
     await tester.runAsync(() async {
@@ -668,10 +682,8 @@ void main() {
       await _seedExtraBooks();
       // 測試沒有建置時收集的授權，放幾個像樣的套件。
       LicenseRegistry.addLicense(_fakeLicenses);
-      if (polishDir.existsSync()) polishDir.deleteSync(recursive: true);
-      polishDir.createSync(recursive: true);
     });
-    final runs = <Map<String, Object?>>[];
+    final runs = viewer ? <Map<String, Object?>>[] : null;
     // 不是說好的例外卻有問題的情境，最後一起列出來讓測試失敗。
     final failures = <String>[];
     final selected = [
@@ -699,11 +711,13 @@ void main() {
           watch = await watchSkeletonHandoffs(
             tester,
             () => scenario.action(tester),
-            capture: (shot) async => (await saveScreenshot(
-              tester,
-              '$run-$shot',
-              dir: polishDir,
-            )).path,
+            capture: polishDir == null
+                ? null
+                : (shot) async => (await saveScreenshot(
+                    tester,
+                    '$run-$shot',
+                    dir: polishDir,
+                  )).path,
           );
         } catch (e) {
           error = '$e'.split('\n').first;
@@ -715,10 +729,10 @@ void main() {
           // ignore: avoid_print
           print(
             'POLISH $done/${selected.length * modes.length} $run：'
-            '操作失敗：$error$note',
+            '操作失敗：$error',
           );
-          if (exempt == null) failures.add('$run：操作失敗：$error');
-          runs.add({
+          failures.add('$run：操作失敗：$error');
+          runs?.add({
             'scenario': name,
             'title': scenario.title,
             'mode': mode,
@@ -732,20 +746,20 @@ void main() {
         }
         final findings = watch.findings();
         // 沒看到骨架時留下最後的畫面，總覽頁上看得到那時畫面上是什麼。
-        final endImage = watch.sawAny
+        final endImage = watch.sawAny || polishDir == null
             ? null
             : (await saveScreenshot(tester, '$run-end', dir: polishDir)).path;
         // ignore: avoid_print
         print(
           'POLISH $done/${selected.length * modes.length} $run：'
           '${!watch.sawAny
-              ? '沒看到骨架（最後的畫面：$endImage）'
+              ? (endImage == null ? '沒看到骨架' : '沒看到骨架（最後的畫面：$endImage）')
               : findings.isEmpty
               ? '全部對得上'
               : '${findings.length} 處對不上'}'
-          '${!watch.sawAny || findings.isNotEmpty ? note : ''}',
+          '${(!watch.sawAny || findings.isNotEmpty) && !watch.interrupted ? note : ''}',
         );
-        if (exempt == null) {
+        if (exempt == null || watch.interrupted) {
           if (!watch.sawAny) failures.add('$run：沒看到骨架');
           if (findings.isNotEmpty) {
             failures.add('$run：${findings.length} 處對不上');
@@ -755,7 +769,7 @@ void main() {
           // ignore: avoid_print
           print('POLISH   ${finding.replaceAll('\n', '\nPOLISH   ')}');
         }
-        runs.add({
+        runs?.add({
           'scenario': name,
           'title': scenario.title,
           'mode': mode,
@@ -770,11 +784,15 @@ void main() {
       }
     }
     tester.platformDispatcher.clearTextScaleFactorTestValue();
-    await tester.runAsync(
-      () =>
-          File('${polishDir.path}${Platform.pathSeparator}report.json')
-              .writeAsString(const JsonEncoder.withIndent(' ').convert(runs)),
-    );
+    if (polishDir != null) {
+      await tester.runAsync(
+        () =>
+            File('${polishDir.path}${Platform.pathSeparator}report.json')
+                .writeAsString(jsonEncode(runs)),
+      );
+      // ignore: avoid_print
+      print('POLISH_VIEW ${polishDir.path}');
+    }
     // 情境裡加進書架的書照常在背景下載（假書 800 章，假時間要好幾分鐘），
     // 先停下，再讓 App 留下的計時器（下載排程、重試）跑完，測試才能正常
     // 結束。
