@@ -206,6 +206,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
 
   ReaderOperationToken? _demandOwner;
   int _windowCenter = 0;
+  double _scrollStep = 0;
   int _lastLayoutGeneration = 0;
   int _lastContentGeneration = 0;
   ReaderLifecycle? _builtLifecycle;
@@ -501,6 +502,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (_finger == finger) return;
     final before = _pumpState;
     _finger = finger;
+    if (finger == _FingerScroll.none) _scrollStep = 0;
     if (_pumpState != before) _syncPumpState();
   }
 
@@ -826,9 +828,20 @@ class _ReaderTextViewState extends State<ReaderTextView>
     if (widget.runtime.pendingLocation != null) return;
     final offset = _effectiveScrollOffset();
     if (offset == null || _viewportSize.height <= 0) return;
-    final top = offset - _admission.backwardGuaranteedWindow;
-    final bottom = offset + _viewportSize.height + _admission.guaranteedWindow;
-    _pipeline.reconcile(top: top, bottom: bottom, windowCenter: _windowCenter);
+    _pipeline.reconcile(
+      offset: offset,
+      viewportHeight: _viewportSize.height,
+      windowCenter: _windowCenter,
+      scrollStep: _scrollStep,
+    );
+  }
+
+  /// 輸入到達就把需求交給本幀的排版，進度仍在畫好後才取。
+  /// 觸到邊緣也保留手指要求的方向和速度，只用來排序，不補捲。
+  void _requestForMotion(double delta) {
+    if (delta == 0 || !delta.isFinite) return;
+    _scrollStep = delta;
+    _reconcileVisibleWindow();
   }
 
   bool _handleScrollNotification(ScrollNotification notification) {
@@ -854,6 +867,10 @@ class _ReaderTextViewState extends State<ReaderTextView>
       } else if (!byFinger && _finger == _FingerScroll.dragging) {
         _setFinger(_FingerScroll.flinging);
       }
+      if (_finger != _FingerScroll.none) {
+        final drag = notification.dragDetails?.primaryDelta;
+        _requestForMotion(drag == null ? notification.scrollDelta ?? 0 : -drag);
+      }
       _scheduleMotionCapture();
     } else if (notification is OverscrollNotification &&
         notification.dragDetails != null) {
@@ -862,6 +879,9 @@ class _ReaderTextViewState extends State<ReaderTextView>
       if (_finger == _FingerScroll.none) {
         _setFinger(_FingerScroll.pullingAtEdge);
       }
+      _requestForMotion(
+        -(notification.dragDetails?.primaryDelta ?? -notification.overscroll),
+      );
     } else if (notification is ScrollEndNotification) {
       final wasUser = _finger != _FingerScroll.none;
       _setFinger(_FingerScroll.none);

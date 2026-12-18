@@ -9,10 +9,47 @@ import 'package:night_reader/features/reader/text_view/paragraph/paragraph_cache
 
 import '../geometry/text_geometry.dart';
 import '../layout/reader_paragraph_layout.dart';
+import '../measure/document_index.dart';
 import '../measure/measurement_store.dart';
 import '../layout/visual_line_layout_engine.dart';
 import 'budget_governor.dart';
 import 'layout_cost_model.dart';
+
+/// 這次位移對應的可見範圍、剩餘距離與下一份要接上的換行計畫。
+/// 隨視窗重算，轉向後不沿用佇列裡上一次提升的優先度。
+final class ScrollDemand {
+  const ScrollDemand({
+    required this.visible,
+    required this.step,
+    required this.remaining,
+    required this.lead,
+    required this.prepareChapter,
+  });
+
+  final DocumentWindow visible;
+  final double step;
+  final double remaining;
+  final double lead;
+  final int prepareChapter;
+
+  // 保留下一次輸入和交付的時間。慢捲時若連一半的領先量都補不回來，
+  // 也要趁還有距離時補，才有時間排完上章的換行。
+  bool get urgent =>
+      remaining < lead && remaining <= math.max(step.abs() * 2, lead / 2);
+
+  int _rank(_PumpWork work) {
+    if (!visible.isCurrent) return work.priority;
+    if (work.priority == LayoutTaskPriority.anchor.index) return 0;
+    if (work is _LayoutWork) {
+      final key = work.task.key;
+      if (!visible.isNotEmpty || visible.contains(key)) return 1;
+      if (step > 0 ? key > visible.last : key < visible.first) return 2;
+    } else if (work.chapter == prepareChapter) {
+      return 3;
+    }
+    return 4 + work.priority;
+  }
+}
 
 /// I4: this is the only contract allowed to build and lay out [ui.Paragraph].
 final class LayoutPump {
@@ -39,6 +76,7 @@ final class LayoutPump {
   final StreamController<BlockReady> _completed =
       StreamController<BlockReady>.broadcast(sync: true);
   PumpState _state = PumpState.idle;
+  ScrollDemand? scrollDemand;
   ({int first, int last})? _demand;
   int? _scheduledFrame;
   final _frameWork = _WorkClock();
@@ -88,6 +126,15 @@ final class LayoutPump {
   /// Valid chapter preparation can be reused; no screen-side pending ledger
   /// needs a discard callback to roll it back.
   void clearPendingLayouts() => _removeWhere((work) => work is _LayoutWork);
+
+  /// 快捲離開的視窗不再排段落。定位命令有獨立的持有者與生命週期。
+  void retainViewportLayouts(bool Function(BlockKey key) retained) {
+    bool obsolete(_PumpWork work) =>
+        work is _LayoutWork &&
+        work.priority != LayoutTaskPriority.anchor.index &&
+        !retained(work.task.key);
+    if (_queue.any(obsolete)) _removeWhere(obsolete);
+  }
 
   Future<ChapterBlocks?> planChapterVisualLines(
     ChapterBlocks source, {
@@ -160,7 +207,7 @@ final class LayoutPump {
     }
     for (final work in _queue.whereType<_LayoutWork>()) {
       if (work.task.block.key == task.block.key) {
-        work.task = task;
+        work.update(task);
         return;
       }
     }
@@ -196,7 +243,10 @@ final class LayoutPump {
   int _drain() {
     if (_disposed || _draining) return 0;
     final start = frameWorkMicros;
-    final budget = _governor.frameBudgetMicros(_state);
+    final budget = _governor.frameBudgetMicros(
+      _state,
+      urgent: scrollDemand?.urgent ?? false,
+    );
     if (_queue.isEmpty || start >= budget) return 0;
     _draining = true;
     _frameWork.start();
@@ -207,11 +257,21 @@ final class LayoutPump {
       // 都能在安全邊界交還，不會因為換了步驟就重新拿到一整份時間。
       var spent = start;
       while (!_disposed && _queue.isNotEmpty && spent < budget) {
-        final work = _queue.reduce((a, b) => a.priority <= b.priority ? a : b);
+        final demand = scrollDemand;
+        int rank(_PumpWork work) => demand?._rank(work) ?? work.priority;
+        var work = _queue.reduce((a, b) => rank(a) <= rank(b) ? a : b);
         if (spent > 0 &&
             work is _LayoutWork &&
             spent + _costModel.predict(work.task).inMicroseconds > budget) {
-          break;
+          // 原生段落不能拆分。剩餘預算改交給同方向、能中斷的換行計畫，
+          // 下一幀仍從最近的段落開始。
+          if (demand == null) break;
+          final plan = _queue
+              .whereType<_ChapterWork>()
+              .where((candidate) => candidate.chapter == demand.prepareChapter)
+              .firstOrNull;
+          if (plan == null) break;
+          work = plan;
         }
         _sliceEndMicros = math.min(budget, spent + slice);
         _queue.remove(work);
@@ -590,12 +650,20 @@ sealed class _PumpWork {
 }
 
 final class _LayoutWork extends _PumpWork {
-  _LayoutWork(this.task);
+  _LayoutWork(this.task) : _priority = task.priority.index;
   LayoutTask task;
+  int _priority;
+
+  void update(LayoutTask next) {
+    // 視窗與定位共用一份工作。換色可換掉內容，不能抹掉定位的要求。
+    task = next;
+    _priority = math.min(_priority, next.priority.index);
+  }
+
   @override
   int get chapter => task.block.chapterIndex;
   @override
-  int get priority => task.priority.index;
+  int get priority => _priority;
   @override
   bool step(LayoutPump pump) {
     pump._layoutTask(task);

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
 import 'package:night_reader/features/reader/text_view/view/reader_scroll_view.dart';
@@ -14,6 +15,79 @@ String _paragraph(int index, int length) =>
     '第${index.toString().padLeft(3, '0')}段${'文' * (length - 6)}。';
 
 void main() {
+  testWidgets('靜止後快速拖動，這一幀就把剛排好的下一段接進可捲範圍', (tester) async {
+    final reader = ReaderInteractionHarness();
+    await reader.pumpReader(tester);
+    await tester.pumpAndSettle(_step);
+    final position = reader.scrollPosition(tester);
+    final edge = position.maxScrollExtent;
+    final gesture = await tester.startGesture(const Offset(160, 510));
+    await gesture.moveBy(const Offset(0, -32), timeStamp: _step);
+    await gesture.moveBy(const Offset(0, -1800), timeStamp: _step * 2);
+    await tester.pump(_step);
+    expect(position.maxScrollExtent, greaterThan(edge));
+    await gesture.cancel();
+    await tester.pumpAndSettle(_step);
+  });
+
+  testWidgets('反捲接近章界時先接上上章末段，補排後畫面與進度都不移動', (tester) async {
+    final reader = ReaderInteractionHarness();
+    final previous = Completer<String?>();
+    await reader.pumpReader(
+      tester,
+      customRuntime: makeReaderRuntime(
+        chapterCount: 2,
+        paragraphs: 140,
+        initialLocation: const ReaderLocation(chapterIndex: 1, charOffset: 800),
+        contentLoader: (i, chapter) =>
+            i == 0 ? previous.future : Future.value(chapter.content),
+      ),
+    );
+    await tester.pumpAndSettle(_step);
+    final position = reader.scrollPosition(tester);
+    final view = tester.widget<ReaderScrollView>(find.byType(ReaderScrollView));
+    final index = view.documentIndex;
+    const first = BlockKey(chapterIndex: 1, blockIndex: 0);
+    const tail = BlockKey(chapterIndex: 0, blockIndex: 3);
+    final seam = index.topOf(first)!;
+    position.jumpTo(seam + 3650);
+    await tester.pumpAndSettle(_step);
+    final gesture = await tester.startGesture(const Offset(160, 60));
+    await gesture.moveBy(const Offset(0, 32), timeStamp: _step);
+    await gesture.moveBy(const Offset(0, 400), timeStamp: _step * 2);
+    await tester.pump(_step);
+    // 上一章仍在三千點的視窗外，照這個速度下一幀就要排到章尾。
+    expect(position.pixels - seam, inExclusiveRange(3000, 3400));
+    final before = _visible();
+    final progress = reader.runtime.captureVisibleLocation()!;
+    final offset = position.pixels;
+    previous.complete('第一段。\n第二段。\n最後一段。');
+    await tester.pump(_step);
+    await tester.pumpAndSettle(_step);
+    expect(index.bottomOf(tail), closeTo(seam, 0.001));
+    expect(index.topOf(first), seam);
+    expect(position.minScrollExtent, closeTo(index.topOf(tail)!, 0.001));
+    expect(index.topOf(const BlockKey(chapterIndex: 0, blockIndex: 2)), isNull);
+    expect(position.pixels, offset);
+    expect(_visible(), before);
+    expect(reader.runtime.captureVisibleLocation(), progress);
+    // 真的捲進預排範圍後才補完上章，原路回來仍是同一頁。
+    await gesture.moveBy(const Offset(0, 500), timeStamp: _step * 3);
+    await tester.pumpAndSettle(_step);
+    expect(
+      index.topOf(const BlockKey(chapterIndex: 0, blockIndex: 0)),
+      isNotNull,
+    );
+    await gesture.moveBy(const Offset(0, -500), timeStamp: _step * 4);
+    await tester.pumpAndSettle(_step);
+    expect(index.topOf(first), seam);
+    expect(position.pixels, offset);
+    expect(_visible(), before);
+    expect(reader.runtime.captureVisibleLocation(), progress);
+    await gesture.cancel();
+    await tester.pumpAndSettle(_step);
+  });
+
   testWidgets('連續捲過章界再捲回，上一章原本看得到的段落都還在畫面上', (tester) async {
     final (reader, position, next) = await _atFrontier(tester);
     final (move, release) = await _dragToEdge(tester, position);
