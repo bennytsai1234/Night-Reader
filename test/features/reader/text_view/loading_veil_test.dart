@@ -300,7 +300,7 @@ void main() {
     expect(veil.isSkeletonFading, isFalse);
     final still = await pixels(tester);
     // 最後一幀時左半已經完全長出，比到這裡。
-    const rowBytes = 400 * 4;
+    final rowBytes = veilKey.currentContext!.size!.width.ceil() * 4;
     var compared = 0;
     for (var y = 10; y < 28; y++) {
       for (var x = 60; x < 200; x++) {
