@@ -71,7 +71,7 @@ def _edges(gray):
     return out
 
 
-def _nudge(changed, edges_cur, edges_prev):
+def _nudge(changed, edges_cur, edges_prev, rgb, prev):
     """這一格是不是上一格的東西挪了不到一兩個像素（動畫快停下時照整數實體像素
     走的一步）：變了的像素幾乎都在上一格和這一格都有邊的地方。
 
@@ -80,7 +80,37 @@ def _nudge(changed, edges_cur, edges_prev):
     """
     total = int(changed.sum())
     miss = int((changed & ~(edges_cur & edges_prev)).sum())
-    return miss <= NUDGE_MISS * total
+    allowed = NUDGE_MISS * total
+    if miss <= allowed:
+        return True
+
+    # 邊緣移出畫布時，最外一列在當格已沒有邊。要求它精確換成前一格的
+    # 內鄰，且內部的變化也朝同方向插值，避免把邊線消失誤認成平移。
+    import numpy as np
+    for axis in (0, 1):
+        if changed.shape[axis] < 3:
+            continue
+        for side, direction in ((0, 1), (-1, -1)):
+            border = (side, slice(None)) if axis == 0 else (slice(None), side)
+            lost = changed[border] & edges_prev[border] & ~edges_cur[border]
+            if miss - lost.sum() > allowed:
+                continue
+            adjacent = prev.take(side + direction, axis=axis)
+            matched = lost & (rgb[border] == adjacent).all(axis=1)
+            if miss - matched.sum() > allowed:
+                continue
+            y, x = np.nonzero(changed[1:-1, 1:-1])
+            if len(y) < matched.sum():
+                continue
+            y += 1
+            x += 1
+            start = prev[y, x]
+            end = prev[y + direction, x] if axis == 0 else prev[y, x + direction]
+            current = rgb[y, x]
+            between = (np.minimum(start, end) <= current) & (current <= np.maximum(start, end))
+            if between.all(axis=1).mean() >= 1 - NUDGE_MISS:
+                return True
+    return False
 
 
 def metrics(frames):
@@ -113,9 +143,12 @@ def metrics(frames):
                 # 只算真的看得出來的差（同 [AREA_LEVEL]）：整頁挪不到一個實體
                 # 像素時，平滑的封面與背景會整片差一階，只算這種差會把邊上的
                 # 對齊誤判成內容變了。
-                nudge[i] = _nudge(big, edges, prev_edges)
+                nudge[i] = _nudge(big, edges, prev_edges, rgb, prev)
         if prev2 is not None:
             skip[i - 1] = float(np.abs(rgb - prev2).mean())
+            # 一格就回到原畫面時，去、回兩步都要交給閃爍判讀。
+            if step[i - 1] > 0 and step[i] > 0 and skip[i - 1] <= FLASH * min(step[i - 1], step[i]):
+                nudge[i - 1] = nudge[i] = False
         prev2, prev, prev_edges = prev, rgb, edges
     return {'step': step, 'area': area, 'skip': skip, 'nudge': nudge}
 
