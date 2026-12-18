@@ -111,6 +111,67 @@ void main() {
     controller.stop();
   });
 
+  for (final hidden in [false, true]) {
+    testWidgets(hidden ? '記憶體不足後切回仍在播放的畫面，停穩前不重新要求' : '尚未開始動畫時收到記憶體不足，先等停穩', (
+      tester,
+    ) async {
+      await mount(tester);
+      if (hidden) {
+        controller.repeat();
+        await tester.pump();
+      }
+      tester.binding.handleMemoryPressure();
+      if (hidden) {
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        await tester.pump(AppMotion.latencySettle * 3);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+      } else {
+        controller.repeat();
+      }
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(AnimationLatency.debugHolding, isFalse);
+      controller.stop();
+      await tester.pump(AppMotion.latencySettle * 2);
+      controller.repeat();
+      await tester.pump();
+      expect(AnimationLatency.debugHolding, isTrue);
+      controller.stop();
+    });
+  }
+
+  testWidgets('背景收到壓力，回前景準備期間仍讓系統回收，靜止後可再次要求', (tester) async {
+    await mount(tester);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleMemoryPressure();
+    await tester.pump(AppMotion.latencySettle * 3);
+    final finish = AnimationLatency.request()!;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump(AppMotion.latencySettle * 2);
+    expect(AnimationLatency.debugHolding, isFalse);
+    finish();
+    await tester.pump(AppMotion.latencySettle);
+    controller.repeat();
+    await tester.pump();
+    expect(AnimationLatency.debugHolding, isTrue);
+    controller.stop();
+  });
+
+  testWidgets('閒置時重複收到壓力，從最後一次警告起算', (tester) async {
+    await mount(tester);
+    tester.binding.handleMemoryPressure();
+    await tester.pump(AppMotion.latencySettle ~/ 2);
+    tester.binding.handleMemoryPressure();
+    await tester.pump(AppMotion.latencySettle ~/ 2);
+    final finish = AnimationLatency.request()!;
+    expect(AnimationLatency.debugHolding, isFalse);
+    finish();
+    await tester.pump(AppMotion.latencySettle);
+    AnimationLatency.request()!();
+    expect(AnimationLatency.debugHolding, isTrue);
+  });
+
   testWidgets('退到背景即釋放，回前景仍有動畫再開啟', (tester) async {
     await mount(tester);
     controller.repeat();
