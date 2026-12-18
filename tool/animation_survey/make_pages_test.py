@@ -29,12 +29,17 @@ def capture(root, monkeypatch):
 
 def test_same_flash_without_building_viewer(tmp_path, monkeypatch):
     calls, results = [], []
-    monkeypatch.setattr(pages.subprocess, 'run', lambda *args, **kw: calls.append(args))
+    import build
+    monkeypatch.setattr(build, 'sprite', lambda *args: Path(args[-1]).touch())
+    monkeypatch.setattr(build, 'encode_data', lambda data, out: calls.append(data))
     for viewer in (False, True):
         root = tmp_path / str(viewer)
         step = capture(root, monkeypatch)
         pages.build_area('tabs', [step], viewer=viewer)
         assert len(calls) == int(viewer)
+        if viewer:
+            for mode in ('light', 'dark'):
+                assert calls[0]['tabs01'][mode]['frames'] == [[0]]*5 + [[256]]*2 + [[0]]*4
         pages.overview()
         rows = json.loads((root / 'pages/overview.json').read_text(encoding='utf-8'))
         assert rows[0]['light']['responseMs'] == 1
@@ -265,3 +270,18 @@ def test_repeated_stream_frames_skip_rgb_work(monkeypatch):
         assert pages.jumps.metrics(pages.jumps.read_pixels(stream)) == expected
         # 四次換畫面，加上兩次跨格比較。三個沿用標記不再重算。
         assert absolute.call_count <= 6
+
+
+def test_viewer_counts_single_level_changes_but_not_alpha_or_repeats():
+    import numpy as np
+
+    a = np.zeros((8, 8, 4), dtype=np.uint8)
+    b = a.copy()
+    b[-1, -1, 2] = 1
+    transparent = a.copy()
+    transparent[:, :, 3] = 255
+    rows = []
+    samples = pages.jumps.metrics([a, None, b, b, None, a, transparent, None], rows)
+    assert rows == [[0], [0], [1], [0], [0], [1], [0], [0]]
+    assert samples == pages.jumps.metrics([a, a, b, b, b, a, transparent, transparent])
+    assert samples['area'] == [0] * 8

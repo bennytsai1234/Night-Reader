@@ -12,7 +12,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
@@ -35,7 +34,6 @@ def survey_root():
 ROOT = survey_root()
 REC = os.path.join(ROOT, 'tmp', 'night-reader-frames')
 PAGES = os.path.join(ROOT, 'pages')
-BUILD = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'frame_viewer', 'build.py')
 PER_PAGE = 4
 
 PHASES = {
@@ -116,6 +114,25 @@ def page_limit(page, steps):
     return 8.0
 
 
+def render_survey(config):
+    """用同一份 RGB 差值供播放頁及跳變分析。自訂亮度取樣仍由獨立播放工具處理。"""
+    import numpy as np
+    import build
+    from recording import checked_rgba
+
+    results = {}
+
+    def measure(src, meta, spots):
+        raw = np.memmap(checked_rgba(src, meta), np.uint8, 'r')
+        rows = []
+        metrics = jumps.metrics(raw.reshape(-1, meta['height'], meta['width'], 4), rows)
+        results[src] = jumps.analyze_metrics(src, meta, metrics)
+        return rows
+
+    build.render(config, measure)
+    return results
+
+
 def build_area(area, steps, viewer=True):
     if not steps:
         raise ValueError(f'缺少 {area} 的取樣')
@@ -146,8 +163,7 @@ def build_area(area, steps, viewer=True):
         cfg = os.path.join(page, 'config.json')
         with open(cfg, 'w', encoding='utf-8', newline='\n') as f:
             json.dump(config, f, ensure_ascii=False, indent=1)
-        if viewer:
-            subprocess.run([sys.executable, BUILD, cfg], check=True)
+        rendered = render_survey(config) if viewer else None
         for s in chunk:
             for mode in ('light', 'dark'):
                 rec = os.path.join(page, f"{s['key']}-{mode}")
@@ -158,7 +174,7 @@ def build_area(area, steps, viewer=True):
                     continue
                 # 錄到等待上限就停的步驟，最後一格切在動畫中間，不看跳變。
                 try:
-                    found = jumps.analyze(rec)
+                    found = rendered[rec] if viewer else jumps.analyze(rec)
                 except FileNotFoundError:
                     incomplete.append(f"{s['key']}-{mode}")
                     continue
