@@ -98,13 +98,14 @@ final class BudgetGovernor {
 
   /// Input state adjusts available credit, never content validity. A loaded
   /// frame still permits one bounded transaction rather than stopping supply.
-  int frameBudgetMicros(PumpState state) {
+  int frameBudgetMicros(PumpState state, {bool urgent = false}) {
     final slice = ballisticSliceBudget.inMicroseconds;
     // 上限是為了畫面上的動畫不掉幀。載入時正文蓋著、紙上的骨架靜止
     // （[ReaderOpening.loadingFillsFrame]），排版用掉這一幀剩下的時間；紙
     // 上有動畫時和甩動捲動一樣用 [_ballisticCapMicros]（ADR 0018、0097）。
     final cap = switch (state) {
-      PumpState.dragging => slice,
+      // 拖動快追上已排好的正文時，才和甩動共用相同的餘裕與上限。
+      PumpState.dragging => urgent ? _ballisticCapMicros : slice,
       PumpState.ballistic => _ballisticCapMicros,
       PumpState.loading =>
         AppMotion.readerOpening.loadingFillsFrame

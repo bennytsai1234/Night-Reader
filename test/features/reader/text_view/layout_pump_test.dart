@@ -415,6 +415,33 @@ void main() {
       expect(pump.discardedWorkCount, 0);
     });
 
+    testWidgets('移出視窗丟掉未排的段落，與定位共用的工作則保留', (tester) async {
+      final cache = ParagraphCache();
+      final ns = MeasurementNamespace(
+        epoch: LayoutEpoch.initial,
+        fingerprint: _fingerprint(),
+      );
+      final pump = LayoutPump(
+        paragraphCache: cache,
+        measurementStore: MeasurementStore(),
+        namespace: ns,
+      );
+      addTearDown(() {
+        pump.dispose();
+        cache.dispose();
+      });
+      final completed = <int>[];
+      pump.completed.listen((ready) => completed.add(ready.key.chapterIndex));
+      pump
+        ..submit(_ownedTask(0, ns))
+        ..submit(_ownedTask(1, ns, priority: LayoutTaskPriority.anchor))
+        ..submit(_ownedTask(1, ns))
+        ..submit(_ownedTask(2, ns))
+        ..retainViewportLayouts((key) => key.chapterIndex == 2);
+      await tester.pumpAndSettle();
+      expect(completed, [1, 2]);
+    });
+
     test('foreign namespace is rejected at the owning pump', () async {
       final cache = ParagraphCache();
       final store = MeasurementStore();
@@ -620,6 +647,66 @@ void main() {
         governor.frameBudgetMicros(PumpState.loading),
         AppMotion.readerOpening.loadingFillsFrame ? 6000 : 4000,
       );
+    });
+
+    test('拖動快追上邊緣才用甩動的餘裕，忙碌時仍受同一幀限制', () {
+      final governor = BudgetGovernor();
+      expect(governor.frameBudgetMicros(PumpState.dragging), 2000);
+      expect(
+        governor.frameBudgetMicros(PumpState.dragging, urgent: true),
+        4000,
+      );
+      governor.recordFrameTimings([
+        ui.FrameTiming(
+          frameNumber: 1,
+          vsyncStart: 0,
+          buildStart: 0,
+          buildFinish: 4500,
+          rasterStart: 4500,
+          rasterFinish: 5000,
+          rasterFinishWallTime: 5000,
+        ),
+      ]);
+      expect(
+        governor.frameBudgetMicros(PumpState.dragging, urgent: true),
+        2633,
+      );
+    });
+
+    testWidgets('反向時先交出新方向的段落，原本排在前面的要求仍可接著完成', (tester) async {
+      final center = _ready(1, 0);
+      final index = DocumentIndex(centerKey: center.key)
+        ..admit(center.key, center.metrics);
+      final cache = ParagraphCache();
+      final ns = MeasurementNamespace(
+        epoch: LayoutEpoch.initial,
+        fingerprint: _fingerprint(),
+      );
+      final pump = LayoutPump(
+        paragraphCache: cache,
+        measurementStore: MeasurementStore(),
+        namespace: ns,
+      );
+      addTearDown(() {
+        pump.dispose();
+        cache.dispose();
+      });
+      final order = <int>[];
+      pump.completed.listen((ready) => order.add(ready.key.chapterIndex));
+      ScrollDemand motion(double step) => ScrollDemand(
+        visible: index.window(0, 100),
+        step: step,
+        remaining: 2000,
+        lead: 3000,
+        prepareChapter: step > 0 ? 2 : 0,
+      );
+      pump
+        ..scrollDemand = motion(1200)
+        ..submit(_ownedTask(2, ns))
+        ..submit(_ownedTask(0, ns))
+        ..scrollDemand = motion(-1200);
+      await tester.pumpAndSettle();
+      expect(order, [0, 2]);
     });
 
     testWidgets('repeated awaits cannot mint a second frame budget', (
@@ -1352,6 +1439,22 @@ void main() {
   });
 
   group('AdmissionController', () {
+    test('連續短章也只多接緊鄰的一個章尾', () {
+      final index = DocumentIndex(centerKey: _ready(2, 0).key);
+      final admission = AdmissionController(documentIndex: index)
+        ..reset(epoch: LayoutEpoch.initial, chapterCount: 3)
+        ..registerChapter(_chapterBlocks(0, 1))
+        ..registerChapter(_chapterBlocks(1, 1))
+        ..registerChapter(_chapterBlocks(2, 1))
+        ..offer(_ready(2, 0));
+      addTearDown(admission.dispose);
+      bool needsTail() =>
+          admission.needsBackward(index.window(10, 100), 10, -500);
+      expect(needsTail(), isTrue);
+      admission.offer(_ready(1, 0));
+      expect(needsTail(), isFalse);
+    });
+
     test('長度未定的章節只接連續的段落，不能越過章尾或誤認已到書尾', () {
       final index = DocumentIndex(centerKey: _ready(0, 0).key);
       final admission = AdmissionController(documentIndex: index)
@@ -2255,7 +2358,11 @@ BlockReady _ready(int chapterIndex, int blockIndex) {
   );
 }
 
-LayoutTask _ownedTask(int chapter, MeasurementNamespace ns) {
+LayoutTask _ownedTask(
+  int chapter,
+  MeasurementNamespace ns, {
+  LayoutTaskPriority priority = LayoutTaskPriority.prefetch,
+}) {
   const text = 'A measured paragraph.';
   return LayoutTask(
     block: ChapterBlock(
@@ -2266,6 +2373,7 @@ LayoutTask _ownedTask(int chapter, MeasurementNamespace ns) {
     ),
     epoch: ns.epoch,
     fingerprint: ns.fingerprint,
+    priority: priority,
     textStyle: const BlockTextStyle(
       fontSize: 18,
       lineHeight: 1.5,
