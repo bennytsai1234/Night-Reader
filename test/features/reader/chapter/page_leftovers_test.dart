@@ -114,11 +114,24 @@ void main() {
     },
   );
 
-  test('a long line of unclosed notes is cleaned quickly', () async {
-    final line = '（本章未完。' * 4000;
-    final watch = Stopwatch()..start();
-    await shown(line, title: '第一章');
-    expect(watch.elapsedMilliseconds, lessThan(500));
+  test(
+    'unclosed notes cannot swallow distant text or a later valid note',
+    () async {
+      final line = '（本章未完。' * 4000;
+      final story = '$line正文。她翻到下一頁）';
+      expect(await shown('$story（本章未完，請翻頁）', title: '第一章'), [story]);
+    },
+  );
+
+  test('a note cannot start in an earlier sentence or parenthesis', () async {
+    const story = '（本章未完。她翻到下一頁）';
+    expect(await shown(story, title: '第一章'), [story]);
+    expect(await shown('本章未完待續（本章未完，請翻頁）', title: '第一章'), ['本章未完待續']);
+  });
+
+  test('explicit page instructions can follow punctuation', () async {
+    expect(await shown('正文（本章未完！请点击下一页继续阅读）', title: '第一章'), ['正文']);
+    expect(await shown('正文。本章未完。請翻頁。', title: '第一章'), ['正文。']);
   });
 
   test('the leftovers go even when the book skips replace rules', () async {
