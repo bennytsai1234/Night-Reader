@@ -109,6 +109,23 @@ class SmoothTest(unittest.TestCase):
         states = still(5, **{'1': BIG}) + still(5, **{'2': BIG})
         self.assertEqual(found([{int(k): v for k, v in s.items()} for s in states]), [])
 
+    def test_lifted_copy_removed_over_same_row(self):
+        # 長按選單關掉：浮起來的那列拿掉，底下原本被蓋住的同一列露出來，畫面沒變。
+        row = rec(16, 143, 377, 187, type_='surface', opaque=True)
+        under = rec(16, 143, 377, 187, type_='surface', opaque=True, covered=True)
+        states = [{1: under, 2: row}] * 5 + [{1: row}] * 5
+        self.assertEqual(found(states), [])
+        other = rec(16, 143, 377, 187, type_='surface', opaque=True, color=1)
+        states = [{1: under, 2: other}] * 5 + [{1: row}] * 5
+        self.assertNotEqual(found(states), [])
+
+    def test_quick_fade_in_starting_as_it_appears(self):
+        # 輸入框的提示字三幀淡入：出現那一幀就是第一步，後兩步一大一小是在收尾。
+        alphas = [None] * 5 + [0.643, 0.984, 1.0] + [1.0] * 5
+        states = [{} if a is None else {1: rec(32, 100, 300, 140, alpha=a, type_='text', ink=0.25)}
+                  for a in alphas]
+        self.assertEqual(found(states), [])
+
     def test_pop_under_opaque_cover_is_hidden(self):
         hidden = rec(0, 100, 400, 500, covered=True)
         states = [{}] * 3 + [{1: hidden}] * 5
@@ -122,6 +139,20 @@ class SmoothTest(unittest.TestCase):
         states = moving(xs)
         self.assertNotEqual(found(states), [])
         self.assertEqual(found(states, touch=range(4, 4 + len(xs) + 1)), [])
+
+    def test_rows_enter_and_leave_under_finger(self):
+        # 拖得快一次跳好幾列：下緣一列直接出現、上緣一列直接不見，手指放開後停住。
+        row = rec(16, 800, 377, 845, type_='surface', opaque=True)
+        gone = rec(16, 10, 377, 55, type_='surface', opaque=True)
+        states = [{1: gone}] * 4 + [{}] * 2 + [{2: row}] * 6
+        self.assertNotEqual(found(states), [])
+        self.assertEqual(found(states, touch=range(0, 6)), [])
+
+    def test_list_steps_back_once_under_finger(self):
+        # 手指一直往下拖，清單卻有一幀往回跳兩列又跳回來：手指做不到，照樣要抓。
+        xs = [0] * 5 + [77, -10, -99, -188] + [-188] * 5
+        states = [{1: rec(16, 100 + x, 377, 400 + x)} for x in xs]
+        self.assertIn(('過程跳變', '閃一格'), found(states, touch=range(3, 10)))
 
     def test_second_tap_starts_a_new_turn(self):
         # 連點翻頁：第一頁快翻完時點第二下，第二頁從頭開始、一下子變快。

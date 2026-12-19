@@ -260,7 +260,9 @@ def _series_rules(step, ks, still, floor, stall, instant, last):
         if len(seg) == 1:
             continue
         first, second = seg[0], seg[1]
-        if first not in instants and second == first + 1:
+        # 前一幀才出現的（淡入從出現那一幀開始）：真正的第一步是出現那一下，
+        # 量不到，不比。
+        if first not in instants and second == first + 1 and (first - 1 in step or first == 1):
             # 對照第二步；一路減速的曲線照後兩步的減速比例往回推第一步。
             ref = step[second]
             third = step.get(second + 1)
@@ -381,7 +383,9 @@ def find_jumps(data, states):
         for k in range(1, len(states)):
             a, b = recs[k - 1], recs[k]
             c = recs[k + 1] if k + 1 < len(states) else None
-            if b is not None and a is None and b[ALPHA] >= POP_ALPHA and solid(b):
+            # 手指按著時清單照手指一次走好幾列，邊上一列直接出現、不見是手指帶的；
+            # 跳過去又跳回來（閃一格）手指做不到，照樣看。
+            if k not in held and b is not None and a is None and b[ALPHA] >= POP_ALPHA and solid(b):
                 # 下一幀外框、看得到的範圍與透明度都沒變才算一幀冒出；裁切範圍
                 # 還在長（選單往下展開）是在過渡。
                 still = c is None and k == last or (
@@ -391,8 +395,8 @@ def find_jumps(data, states):
                 if (still and not _under(snaps[k - 1], b)
                         and not _rebuilt(states, k, b, dpr, before=True)):
                     add(k, '過程跳變', '一幀冒出', b, round(b[ALPHA], 3), 0.0)
-            if (a is not None and b is None and a[ALPHA] >= POP_ALPHA and _shown(a) and solid(a)
-                    and not _under(snaps[k], a)):
+            if (k not in held and a is not None and b is None and a[ALPHA] >= POP_ALPHA
+                    and _shown(a) and solid(a) and not _under(snaps[k], a)):
                 if not _rebuilt(states, k, a, dpr, before=False):
                     shrink = [_visible_area(recs[j - 1]) - _visible_area(recs[j])
                               for j in range(max(1, k - TAIL), k)
@@ -460,12 +464,12 @@ def find_jumps(data, states):
 
 
 def _rebuilt(states, k, rec, dpr, before):
-    """重建換了物件：另一個元件在同一幀反過來消失（或出現），種類、內容、
-    位置、透明度都一樣，看起來沒變。"""
+    """重建換了物件：另一個元件在同一幀反過來消失（或出現），或在同一幀被蓋住
+    （或露出來），種類、內容、位置、透明度都一樣，看起來沒變。"""
     other = states[k - 1] if before else states[k]
     this = states[k] if before else states[k - 1]
     for key, o in other.items():
-        if key in this:
+        if key in this and this[key][COVERED] == o[COVERED]:
             continue
         # 換成另一張同位置的圖不算：App 拍的畫面（換分頁、定格換場）由另一張
         # 內容一樣的圖接手，數值看不出圖的內容。
