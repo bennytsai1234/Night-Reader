@@ -27,6 +27,11 @@
 - **閃一格**：外框、透明度、內容或有沒有出現，只有一幀和前後不同、前後兩幀
   幾乎一樣。
 
+手指按著的幀（`touch`，拖動、慢慢滑）畫面跟著手指走，那幾步不套步距的規則
+（開頭、中途、收尾、停一幀、減速、一幀位移）；出現、消失、換掉與閃一格照算。
+手指按下去（`input`，點、連點）的那一幀與下一幀是新的動作開始，可以突然
+變快（不算開頭、中途、收尾跳與減速中回升），停一幀照算。
+
 同一幀同一種跳變合併成一筆，面積是牽涉的元件看得到（沒被蓋住）的範圍
 聯集佔整個畫面的比例。一幀冒出、消失、換掉與一幀位移要 [INSTANT_AREA]
 以上，其餘要 [MIN_AREA] 以上；按下去的水波、開關這類小範圍的變化不算。
@@ -41,13 +46,15 @@ import sys
 
 # 一步要比用來比的那幾步大幾倍才算跳。
 RATIO = 1.5
-# 比例之外還要多出的量：實體像素、透明度。
-FLOOR_PX = 2.0
+# 比例之外還要多出的量：實體像素（約一個邏輯像素）、透明度。
+FLOOR_PX = 3.0
 FLOOR_ALPHA = 0.02
 # 不透明到什麼程度算「直接冒出、直接消失」。
 POP_ALPHA = 0.5
+# 比這更透明的元件看不見，怎麼動都不算。
+VISIBLE_ALPHA = 0.05
 # 一幀切換的門檻。
-INSTANT_PX = 2.0
+INSTANT_PX = 3.0
 INSTANT_ALPHA = 0.25
 COLOR_STEP = 24
 # 中途停一幀：前後兩步至少走了多少。
@@ -296,12 +303,18 @@ def find_jumps(data, states):
     screen = size[0] * size[1]
     last = len(states) - 1
     events = {}
+    # 手指按著：這一步的前後任一幀按著（第 k 個狀態是第 k-1 幀）。
+    touch = [bool(fr.get('touch')) for fr in data['frames']]
+    held = {k for k in range(1, len(states)) if touch[k] or touch[k - 1]}
+    pressed = [bool(fr.get('input')) for fr in data['frames']]
+    restart = {k for k in range(1, len(states)) if pressed[k] or pressed[k - 1]}
+    speedup = {'開頭跳上去', '中途跳一格', '最後一步突然切過去', '減速中步距回升'}
 
     def add(k, kind, what, rec, step, ref):
         key = (k, kind, what)
         nonlocal current
         e = events.setdefault(key, {'full': _Union(size), 'thin': _Union(size), 'best': None})
-        if not _shown(rec) or _ink(rec) < MIN_INK:
+        if not _shown(rec) or _ink(rec) < MIN_INK or rec[ALPHA] < VISIBLE_ALPHA:
             return
         # 字只畫筆畫：和實心的元件分開算，面積打折。
         e['full' if _ink(rec) >= 0.5 else 'thin'].add(_visible(rec))
@@ -321,16 +334,22 @@ def find_jumps(data, states):
         geo = {k: _geo(recs[k - 1], recs[k], dpr) for k in ks}
         alpha = {k: abs(recs[k][ALPHA] - recs[k - 1][ALPHA]) for k in ks}
         for k, what, step, ref in _series_rules(geo, ks, STILL_PX, FLOOR_PX, STALL_PX, INSTANT_PX, last):
+            if k in held or k in restart and what in speedup:
+                continue
             what = '靜止時一幀位移' if what == 'instant' else what
             kind = '收尾跳變' if what == '最後一步突然切過去' else '過程跳變'
             add(k, kind, what, recs[k], round(step, 2), round(ref, 2))
         for k, what, step, ref in _series_rules(alpha, ks, STILL_ALPHA, FLOOR_ALPHA, STALL_ALPHA, INSTANT_ALPHA, last):
+            if k in held or k in restart and what in speedup:
+                continue
             what = '透明度一幀切換' if what == 'instant' else '透明度' + what
             kind = '收尾跳變' if what.endswith('最後一步突然切過去') else '過程跳變'
             # 透明度變小時看的是變之前的樣子。
             rec = recs[k] if recs[k][ALPHA] >= recs[k - 1][ALPHA] else recs[k - 1]
             add(k, kind, what, rec, round(step, 3), round(ref, 3))
         for k, what, step, ref in _decel(states, id_, ks, dpr):
+            if k in held or k in restart:
+                continue
             add(k, '過程跳變', what, recs[k], round(step, 2), round(ref, 2))
         for k in range(1, len(states)):
             a, b = recs[k - 1], recs[k]

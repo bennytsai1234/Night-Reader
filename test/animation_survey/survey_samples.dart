@@ -1,5 +1,7 @@
-// 巡檢的逐幀數值取樣：每一幀推完（`tester.pump`，已經排版、繪製、合成）
-// 之後，讀畫面上每個「有畫東西」的元件這一幀實際合成上去的數值，交給
+// 巡檢的逐幀數值取樣：每一幀合成完、還沒跑這一幀的 post-frame 回呼之前
+// （排在框架繪製之後的 persistent frame callback），讀畫面上每個「有畫東西」
+// 的元件這一幀實際合成上去的數值；post-frame 回呼改的元件樹要到下一幀才畫
+// 出來，推完再讀會讀到還沒畫的樣子。交給
 // `tool/animation_survey/jumps.py` 判斷收尾跳變、過程跳變與閃一格。不擷取
 // 畫面、不重跑繪製。
 //
@@ -11,7 +13,9 @@
 // - 位置與大小：元件的 `paintBounds` 照祖先的 `applyPaintTransform` 換到
 //   螢幕座標（邏輯像素）；遇到重繪邊界改用它的圖層在圖層樹裡的位移
 //   （`ContainerLayer.applyTransform`，合成時用的值），畫的時候才平移的
-//   元件（例如書架換位）也照合成的位置算。兩者不一致的次數記在 `mismatch`。
+//   元件（例如書架換位、多選時封面縮小）也照合成的位置算。兩者不一致的
+//   次數與當中的元件記在 `mismatch`。濾鏡圖層（清單拉到底的拉伸）的變形
+//   讀不出來，底下照 render 樹。
 // - 裁切：祖先的 `describeApproximatePaintClip`，交集後只留在螢幕裡的部分。
 // - 透明度：祖先的 OpacityLayer（合成用的 alpha）相乘；沒有圖層的
 //   Opacity（0 或 1）照屬性；骨架換場層照左右兩緣的濃度平均；閱讀器的紙
@@ -22,12 +26,16 @@
 //   全部算被蓋住。
 //
 // 每一幀只記和上一幀不同的元件（`set`）與消失的元件（`del`）。第 -1 幀是
-// 做動作之前的樣子。
+// 做動作之前的樣子。取樣時還有手指按著（拖動、慢慢滑）的幀記 `touch`：
+// 那幾幀畫面跟著手指走，不照曲線；這一幀之前有手指按下去（點、連點）的
+// 記 `input`：新的動作從這裡開始。
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
@@ -41,9 +49,57 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 typedef _Record = List<Object?>;
 
 class SurveySampler {
-  SurveySampler(this.tester);
+  SurveySampler(this.tester) {
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+    if (!_hooked) {
+      _hooked = true;
+      // persistent frame callback 移除不掉，掛一次、照 [_active] 決定讀誰。
+      SchedulerBinding.instance.addPersistentFrameCallback(
+        (_) => _active?._onFrameComposited(),
+      );
+    }
+    _active = this;
+  }
+
+  static var _hooked = false;
+  static SurveySampler? _active;
 
   final WidgetTester tester;
+
+  /// 最近一幀合成完時讀到的（[sample] 收下）。
+  ({Map<int, _Record> records, bool touch})? _composited;
+  Object? _error;
+  StackTrace? _stack;
+
+  void _onFrameComposited() {
+    try {
+      _composited = (records: _read(), touch: _down.isNotEmpty);
+    } catch (error, stack) {
+      _error = error;
+      _stack = stack;
+    }
+  }
+
+  /// 按著的手指。
+  final Set<int> _down = {};
+
+  /// 上一次收下之後有手指按下去。
+  var _pressed = false;
+
+  void _onPointer(PointerEvent event) {
+    if (event is PointerDownEvent) {
+      _down.add(event.pointer);
+      _pressed = true;
+    } else if (event is PointerUpEvent || event is PointerCancelEvent) {
+      _down.remove(event.pointer);
+    }
+  }
+
+  /// 取樣結束：不再看手指、不再讀每一幀。
+  void dispose() {
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
+    if (identical(_active, this)) _active = null;
+  }
 
   final Expando<int> _ids = Expando<int>();
   var _nextId = 0;
@@ -62,15 +118,55 @@ class SurveySampler {
   final Map<RenderObject, _Info> _infos = Map.identity();
   final Map<ContainerLayer, Matrix4> _layerTransforms = Map.identity();
 
+  /// 祖先有濾鏡圖層（ImageFilterLayer）的圖層：合成時的變形讀不出來。
+  final Set<ContainerLayer> _filtered = Set.identity();
+
   int _id(RenderObject r) => _ids[r] ??= _nextId++;
 
-  /// 取一幀。[frame] 是幀序號（做動作之前是 -1）。
+  /// 收下一幀。[frame] 是幀序號：0 起是剛推完的那一幀合成時讀到的（沒有排
+  /// 新的一幀時沿用上一幀）；做動作之前（-1）直接讀現在的畫面。
   void sample(int frame) {
+    if (_error case final error?) {
+      Error.throwWithStackTrace(error, _stack!);
+    }
+    final ({Map<int, _Record> records, bool touch}) read;
+    if (frame < 0) {
+      read = (records: _read(), touch: _down.isNotEmpty);
+    } else {
+      // 沒排新的一幀時這一次推進沒有畫，螢幕上還是上一幀。
+      read = _composited ?? (records: _previous, touch: _down.isNotEmpty);
+    }
+    _composited = null;
+    final input = frame >= 0 && _pressed;
+    _pressed = false;
+    final current = read.records;
+    final changed = <String, _Record>{};
+    for (final MapEntry(:key, :value) in current.entries) {
+      final before = _previous[key];
+      if (before == null || !_same(before, value)) changed['$key'] = value;
+    }
+    final removed = [
+      for (final key in _previous.keys)
+        if (!current.containsKey(key)) key,
+    ];
+    _frames.add({
+      'f': frame,
+      if (read.touch) 'touch': true,
+      if (input) 'input': true,
+      if (changed.isNotEmpty) 'set': changed,
+      if (removed.isNotEmpty) 'del': removed,
+    });
+    _previous = current;
+  }
+
+  /// 讀現在畫面上的每個元件。
+  Map<int, _Record> _read() {
     final view = tester.view;
     _dpr = view.devicePixelRatio;
     _screen = Offset.zero & (view.physicalSize / _dpr);
     _infos.clear();
     _layerTransforms.clear();
+    _filtered.clear();
     final items = <_Item>[];
     final root = WidgetsBinding.instance.rootElement;
     if (root != null) _visitElement(root, items, covered: false);
@@ -110,21 +206,7 @@ class SurveySampler {
         item.ink,
       ];
     }
-    final changed = <String, _Record>{};
-    for (final MapEntry(:key, :value) in current.entries) {
-      final before = _previous[key];
-      if (before == null || !_same(before, value)) changed['$key'] = value;
-    }
-    final removed = [
-      for (final key in _previous.keys)
-        if (!current.containsKey(key)) key,
-    ];
-    _frames.add({
-      'f': frame,
-      if (changed.isNotEmpty) 'set': changed,
-      if (removed.isNotEmpty) 'del': removed,
-    });
-    _previous = current;
+    return current;
   }
 
   /// 寫成 `samples.json`：[phases]、[moving] 是每一幀（不含第 -1 幀）的
@@ -181,7 +263,10 @@ class SurveySampler {
     if (!info.painted && !covered) return null;
     var alpha = info.alpha * kind.alpha;
     if (alpha <= 0.001) return null;
-    final rect = MatrixUtils.transformRect(info.transform, r.paintBounds);
+    final rect = MatrixUtils.transformRect(
+      info.transform,
+      kind.local ?? r.paintBounds,
+    );
     var bounds = _screen;
     final clip = info.clip;
     if (clip != null) bounds = bounds.intersect(clip);
@@ -240,9 +325,17 @@ class SurveySampler {
           painted = false;
         } else {
           final fromLayer = _layerTransform(layer);
-          if (!_close(fromLayer, transform)) {
+          // 濾鏡圖層（`Transform` 給了 filterQuality，例如清單拉到底的
+          // 拉伸）的變形讀不出來，這時照 render 樹。
+          if (!_filtered.contains(layer) && !_close(fromLayer, transform)) {
             _positionMismatch++;
-            final name = r.runtimeType.toString();
+            // 記下畫的時候才平移的是誰：到上一個重繪邊界之間的祖先。
+            final chain = [r.runtimeType.toString()];
+            for (RenderObject? a = parent; a != null; a = a.parent) {
+              chain.add(a.runtimeType.toString());
+              if (a.isRepaintBoundary) break;
+            }
+            final name = chain.join(' <- ');
             _mismatchTypes[name] = (_mismatchTypes[name] ?? 0) + 1;
             transform = fromLayer;
           }
@@ -262,6 +355,10 @@ class SurveySampler {
     final m = parent == null
         ? (Matrix4.identity()..scaleByDouble(1 / _dpr, 1 / _dpr, 1, 1))
         : _layerTransform(parent).clone();
+    if (parent != null &&
+        (parent is ImageFilterLayer || _filtered.contains(parent))) {
+      _filtered.add(layer);
+    }
     final child = layer.firstChild;
     if (child != null) {
       layer.applyTransform(child, m);
@@ -318,11 +415,21 @@ class SurveySampler {
       case RenderParagraph():
         final text = r.text.toPlainText(includeSemanticsLabels: false);
         if (text.trim().isEmpty) return null;
+        // 外框取字實際排到的範圍：段落的盒子變寬變窄（旁邊的字變長）時
+        // 字不一定動。
+        Rect? glyphs;
+        for (final box in r.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: text.length),
+        )) {
+          final rect = box.toRect();
+          glyphs = glyphs == null ? rect : glyphs.expandToInclude(rect);
+        }
         return _Kind(
           'text',
           _sig(text),
           color: _spanColor(r.text),
           ink: _textInk,
+          local: glyphs,
         );
       case RenderEditable():
         return _Kind('edit', _sig(r.text?.toPlainText() ?? ''), ink: _textInk);
@@ -468,7 +575,11 @@ class _Kind {
     this.opaque = false,
     this.alpha = 1,
     this.ink,
+    this.local,
   });
+
+  /// 元件實際畫到的範圍（自己的座標）；null 時用 `paintBounds`。
+  final Rect? local;
 
   final String type;
   final String sig;

@@ -448,6 +448,7 @@ Future<void> surveyStep(
     checkTimeout();
     await rest(tester);
   } finally {
+    sampler?.dispose();
     if (glyph != null) await glyph.dispose(tester);
   }
 }

@@ -19,12 +19,17 @@ def rec(x0, y0, x1, y1, alpha=1.0, sig='底', type_='fill', color=None,
             covered, ink]
 
 
-def data(states, dpr=3.0):
-    """每一幀的 {id: 數值} 做成取樣檔；第一個是動作前（第 -1 幀）。"""
+def data(states, dpr=3.0, touch=(), pressed=()):
+    """每一幀的 {id: 數值} 做成取樣檔；第一個是動作前（第 -1 幀）。[touch] 是
+    手指按著的幀序號，[pressed] 是這一幀之前手指按下去的幀序號。"""
     frames, prev = [], {}
     for i, cur in enumerate(states):
         cur = {str(k): v for k, v in cur.items()}
         fr = {'f': i - 1}
+        if i - 1 in touch:
+            fr['touch'] = True
+        if i - 1 in pressed:
+            fr['input'] = True
         changed = {k: v for k, v in cur.items() if prev.get(k) != v}
         gone = [int(k) for k in prev if k not in cur]
         if changed:
@@ -46,8 +51,8 @@ def data(states, dpr=3.0):
     return d, built
 
 
-def found(states, dpr=3.0):
-    d, s = data(states, dpr)
+def found(states, dpr=3.0, touch=(), pressed=()):
+    d, s = data(states, dpr, touch, pressed)
     return [(j['kind'], j['what']) for j in jumps.find_jumps(d, s)]
 
 
@@ -107,6 +112,43 @@ class SmoothTest(unittest.TestCase):
     def test_pop_under_opaque_cover_is_hidden(self):
         hidden = rec(0, 100, 400, 500, covered=True)
         states = [{}] * 3 + [{1: hidden}] * 5
+        self.assertEqual(found(states), [])
+
+    def test_drag_follows_finger_in_whole_rows(self):
+        # 拖目錄快速捲軸：清單照章節一次走一列或兩列，跟著手指，不照曲線。
+        xs = [0]
+        for i in range(12):
+            xs.append(xs[-1] + (56 if i % 2 else 112))
+        states = moving(xs)
+        self.assertNotEqual(found(states), [])
+        self.assertEqual(found(states, touch=range(4, 4 + len(xs) + 1)), [])
+
+    def test_second_tap_starts_a_new_turn(self):
+        # 連點翻頁：第一頁快翻完時點第二下，第二頁從頭開始、一下子變快。
+        steps = [73, 67, 61, 57, 53, 49, 45, 41, 38, 36, 32, 152, 120, 95, 75, 58, 45, 34, 25,
+                 18, 12, 8, 5, 3, 2, 1]
+        xs = [0.0]
+        for st in steps:
+            xs.append(xs[-1] + st / 3)
+        states = moving(xs)
+        # 152 那一步在第 5+12 個狀態（第 16 幀）；點在前一幀（第 15 幀）送出，
+        # 同實測：第 24 幀點、第 25 幀變快。
+        self.assertNotEqual(found(states), [])
+        self.assertEqual(found(states, pressed={15}), [])
+
+    def test_stall_at_second_tap_still_counts(self):
+        xs = [0, 11.7, 11.7, 60.9, 108, 150, 185, 212, 230, 240, 244]
+        # 停住那一步在第 5+2 個狀態（第 6 幀），點也在第 6 幀。
+        self.assertIn(('過程跳變', '中途停一幀'), found(moving(xs), pressed={6}))
+
+    def test_press_nudge_under_one_pixel(self):
+        # 按下去縮一點：第一步不到一個邏輯像素，之後幾乎不動。
+        xs = [0, 0.75, 0.74, 0.73, 0.72, 0.72]
+        self.assertEqual(found(moving(xs)), [])
+
+    def test_invisible_element_moves(self):
+        xs = [0] * 5 + [300] * 5
+        states = [{1: rec(x, 100, x + 200, 400, alpha=0.02)} for x in xs]
         self.assertEqual(found(states), [])
 
     def test_strong_ease_out_start(self):
