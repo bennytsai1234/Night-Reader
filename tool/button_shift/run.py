@@ -140,7 +140,8 @@ def write_tables(root, dest, files, expected, shots):
             actual = []
             for line in lines:
                 s = json.loads(line)
-                actual.append(f"{s['area']}/{s['key']}")
+                if 'missed' not in s:  # 找不到按鈕的註記沿用步驟代號，不是另一次操作
+                    actual.append(f"{s['area']}/{s['key']}")
                 state = status(s)
                 counts[state] += 1
                 missing.discard((str(folder), s['area']))

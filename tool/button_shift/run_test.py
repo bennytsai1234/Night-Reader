@@ -131,3 +131,11 @@ def test_incomplete_new_replay_not_treated_as_historical(tmp_path, log):
     record(tmp_path, step, dict(step, key='reader02'))
     (tmp_path / 'app/replay.log').write_text(log, encoding='utf-8')
     assert report(tmp_path) == 1
+
+
+def test_missed_note_is_not_an_extra_step(tmp_path, capsys):
+    record(tmp_path, step, dict(area='reader', key='reader01', missed='字級 小、大'))
+    (tmp_path / 'app/replay.log').write_text(
+        'SHIFT_START reader\nSHIFT_DONE reader/reader01\n', encoding='utf-8')
+    assert report(tmp_path, {'app': ['reader']}) == 1
+    assert '操作缺漏' not in capsys.readouterr().err
