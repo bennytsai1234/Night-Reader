@@ -94,6 +94,11 @@ TEXT_INK = 0.25
 MIN_INK = 0.2
 # 會出現、消失、換內容的元件；自己畫的（paint）不知道畫了多少，不算。
 PRESENCE_TYPES = {'text', 'edit', 'block', 'image', 'box', 'fill', 'surface', 'veil'}
+# 骨架條雖是自己畫的，整個外框都是骨架色，出現消失照外框算（報出的元件名稱
+# 看得出是骨架條）。
+SKELETON_BARS = {'_RenderSkeletonBox', '_RenderSkeletonShapes'}
+# 移進來的元件出現那一幀就露出一段：夠不透明才算。
+SLIDE_ALPHA = 0.95
 
 
 def load(path):
@@ -150,6 +155,19 @@ def _next_visible_area(before, rec):
     return _area(_visible(rec, [2 * q - p for p, q in zip(a, b)]))
 
 
+def _whole(rec):
+    """外框整個看得到：沒被裁掉一截、沒被蓋住（不在清單邊上）。"""
+    return (not rec[COVERED]
+            and max(abs(p - q) for p, q in zip(_visible(rec), _rect(rec, RECT))) <= 0.5)
+
+
+def _exposed(b, c):
+    """出現那一幀沿著接下來移動的方向露出多長（邏輯像素）。"""
+    dx, dy = _axis(b, c)
+    x0, y0, x1, y1 = _visible(b)
+    return max(0.0, x1 - x0) if abs(dx) >= abs(dy) else max(0.0, y1 - y0)
+
+
 def _shown(rec):
     """看得到：在畫面上、沒被蓋住。"""
     return rec is not None and not rec[COVERED]
@@ -187,6 +205,8 @@ def _ink(rec):
 
 def _solid(rec):
     """出現、消失、換內容時看得出來的元件。拍下的畫面不算：它就是底下的樣子。"""
+    if rec[TYPE] == 'paint':
+        return rec[SIG] in SKELETON_BARS
     return (rec[TYPE] in PRESENCE_TYPES and rec[INK] is not None and rec[INK] >= MIN_INK
             and not _is_snapshot(rec))
 
@@ -372,7 +392,17 @@ def find_jumps(data, states):
                    and _geo(recs[k], recs[k + 1], dpr) <= STILL_PX]
         alpha.update({k: recs[k][ALPHA] for k in fade_in})
         alpha_ks = sorted(set(ks) | set(fade_in))
-        for k, what, step, ref in _series_rules(geo, ks, STILL_PX, FLOOR_PX, STALL_PX, INSTANT_PX, last):
+        # 從裁切邊緣移進來的（滑上來的面板）：出現那一幀露出的長度算從完全看不到
+        # 起的第一步。手指帶的、剛按下去的、紙不算。
+        slide_in = [k for k in range(1, len(states) - 1)
+                    if recs[k - 1] is None and recs[k] is not None and recs[k + 1] is not None
+                    and k not in held and k not in restart
+                    and recs[k][ALPHA] >= SLIDE_ALPHA and solid(recs[k])
+                    and recs[k][TYPE] != 'veil' and not _whole(recs[k])
+                    and _geo(recs[k], recs[k + 1], dpr) > STILL_PX]
+        geo.update({k: _exposed(recs[k], recs[k + 1]) * dpr for k in slide_in})
+        geo_ks = sorted(set(ks) | set(slide_in))
+        for k, what, step, ref in _series_rules(geo, geo_ks, STILL_PX, FLOOR_PX, STALL_PX, INSTANT_PX, last):
             if k in held or k in restart and what in speedup:
                 continue
             what = '靜止時一幀位移' if what == 'instant' else what
@@ -394,9 +424,11 @@ def find_jumps(data, states):
         for k in range(1, len(states)):
             a, b = recs[k - 1], recs[k]
             c = recs[k + 1] if k + 1 < len(states) else None
-            # 手指按著時清單照手指一次走好幾列，邊上一列直接出現、不見是手指帶的；
-            # 跳過去又跳回來（閃一格）手指做不到，照樣看。
-            if k not in held and b is not None and a is None and b[ALPHA] >= POP_ALPHA and solid(b):
+            # 手指按著時清單照手指一次走好幾列，邊上一列（被裁掉一截或被蓋住）直接
+            # 出現、不見是手指帶的；整個看得到的一幀出現、不見，和跳過去又跳回來
+            # （閃一格）手指做不到，照樣看。
+            if (b is not None and a is None and b[ALPHA] >= POP_ALPHA and solid(b)
+                    and (k not in held or _whole(b))):
                 # 下一幀外框、看得到的範圍與透明度都沒變才算一幀冒出；裁切範圍
                 # 還在長（選單往下展開）是在過渡。
                 still = c is None and k == last or (
@@ -406,7 +438,8 @@ def find_jumps(data, states):
                 if (still and not _under(snaps[k - 1], b)
                         and not _rebuilt(states, k, b, dpr, before=True)):
                     add(k, '過程跳變', '一幀冒出', b, round(b[ALPHA], 3), 0.0)
-            if (k not in held and a is not None and b is None and a[ALPHA] >= POP_ALPHA
+            if (a is not None and b is None and a[ALPHA] >= POP_ALPHA
+                    and (k not in held or _whole(a))
                     and _shown(a) and solid(a) and not _under(snaps[k], a)):
                 if not _rebuilt(states, k, a, dpr, before=False):
                     shrink = [_visible_area(recs[j - 1]) - _visible_area(recs[j])

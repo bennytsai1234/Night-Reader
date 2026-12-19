@@ -163,8 +163,8 @@ class SmoothTest(unittest.TestCase):
 
     def test_rows_enter_and_leave_under_finger(self):
         # 拖得快一次跳好幾列：下緣一列直接出現、上緣一列直接不見，手指放開後停住。
-        row = rec(16, 800, 377, 845, type_='surface', opaque=True)
-        gone = rec(16, 10, 377, 55, type_='surface', opaque=True)
+        row = rec(16, 780, 377, 825, type_='surface', opaque=True)
+        gone = rec(16, -20, 377, 25, type_='surface', opaque=True)
         states = [{1: gone}] * 4 + [{}] * 2 + [{2: row}] * 6
         self.assertNotEqual(found(states), [])
         self.assertEqual(found(states, touch=range(0, 6)), [])
@@ -385,6 +385,57 @@ class LabelTest(unittest.TestCase):
             return [j['sample'] for j in jumps.find_jumps(d, s)]
 
         self.assertEqual(label('甲', '乙'), label('乙', '甲'))
+
+
+class SkeletonBarTest(unittest.TestCase):
+    def test_skeleton_bar_pops_in(self):
+        # 骨架條是骨架自己畫的，一幀整條出現（骨架換場前後）也要抓。
+        bar = rec(16, 300, 377, 345, type_='paint', sig='_RenderSkeletonBox', ink=None)
+        self.assertIn(('過程跳變', '一幀冒出'), found([{}] * 4 + [{1: bar}] * 6))
+
+    def test_skeleton_bars_vanish(self):
+        bars = rec(16, 300, 377, 600, type_='paint', sig='_RenderSkeletonShapes', ink=None)
+        self.assertIn(('過程跳變', '一幀消失'), found([{1: bars}] * 4 + [{}] * 6))
+
+    def test_other_painters_still_not_judged(self):
+        # 其他自己畫的元件不知道畫了多少，出現消失照舊不算。
+        art = rec(16, 300, 377, 600, type_='paint', sig='_SomePainter', ink=None)
+        self.assertEqual(found([{}] * 4 + [{1: art}] * 6), [])
+
+
+class HeldPresenceTest(unittest.TestCase):
+    def test_whole_block_vanishes_under_finger(self):
+        # 手指按著時，整段看得到（沒被裁切、沒被蓋住）的正文區塊一幀不見，
+        # 不是清單邊上被手指帶走的列，照樣要抓。
+        block = rec(16, 200, 377, 500, type_='block', ink=0.25)
+        self.assertIn(('過程跳變', '一幀消失'),
+                      found([{1: block}] * 4 + [{}] * 6, touch=range(0, 10)))
+
+    def test_whole_block_pops_in_under_finger(self):
+        block = rec(16, 200, 377, 500, type_='block', ink=0.25)
+        self.assertIn(('過程跳變', '一幀冒出'),
+                      found([{}] * 4 + [{1: block}] * 6, touch=range(0, 10)))
+
+
+class SlideInTest(unittest.TestCase):
+    def panel(self, tops):
+        # 面板從下緣滑上來，畫面高 800，看得到的是 800 以上那段。
+        return [{1: rec(0, t, 400, t + 400, type_='surface', opaque=True)} if t < 800 else {}
+                for t in tops]
+
+    def test_panel_shows_up_half_way(self):
+        # 前幾幀沒畫，第一次出現就已經露出 300 點，之後每幀只走二三十點。
+        tops = [800] * 3 + [500, 470, 445, 425, 410, 402, 400] + [400] * 5
+        self.assertIn(('過程跳變', '開頭跳上去'), found(self.panel(tops)))
+
+    def test_panel_slides_in_from_the_edge(self):
+        tops = [800] * 3 + [770, 700, 620, 545, 490, 450, 425, 410, 402, 400] + [400] * 5
+        self.assertEqual(found(self.panel(tops)), [])
+
+    def test_slide_in_under_finger_is_fine(self):
+        # 手指拉出來的面板跟著手指，一次露出一大段不算。
+        tops = [800] * 3 + [500, 470, 445, 425, 410, 402, 400] + [400] * 5
+        self.assertEqual(found(self.panel(tops), touch=range(0, 15)), [])
 
 
 if __name__ == '__main__':
