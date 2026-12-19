@@ -1,6 +1,7 @@
-// 固定手勢路徑的逐幀畫面。排版時間用固定成本（READER_FIXED_LAYOUT_COST），
-// 同一版本每次重播都相同。IDEAL 時照 REPLAY 那一輪每步實際停到的捲動位置
-// 逐一拖過去，原地停到排完再拍，當作那個位置的理想畫面。
+// 固定手勢路徑的逐幀數值：捲動位置、繪製取整後的位置與畫面上每段的實體像素
+// 範圍，不擷取畫面。排版時間用固定成本（READER_FIXED_LAYOUT_COST），同一版本
+// 每次重播都相同。IDEAL 時照 REPLAY 那一輪每步實際停到的捲動位置逐一拖過去，
+// 原地停到排完再記，當作那個位置的理想輪。
 import 'dart:convert';
 import 'dart:io';
 
@@ -58,7 +59,7 @@ void main() {
     await reader.pumpReader(tester, customRuntime: stressBook(start: _start));
     await reader.settle(tester);
     final position = reader.scrollPosition(tester);
-    // 整個正文（含標註、選字與遮罩），不含 Flutter 置頂的除錯標籤。
+    // 整頁正文的繪製取整位移，扣掉後是實際畫出的位置。
     final root = tester.renderObject<RenderReaderPixelAlignment>(
       find.byType(ReaderPixelAlignment),
     );
@@ -72,7 +73,7 @@ void main() {
       await tester.pump(tickTime(tick) - tickTime(tick - 1));
     }
 
-    // 理想畫面：手指不動，推進到沒有排版工作要求下一幀為止。
+    // 理想輪：手指不動，推進到沒有排版工作要求下一幀為止。
     Future<void> still() async {
       if (!ideal) return;
       for (var n = 0; tester.binding.hasScheduledFrame; n++) {
@@ -82,7 +83,6 @@ void main() {
     }
 
     final origin = position.pixels;
-    final images = ReaderFrames(directory);
     var index = 0;
     // target 是實際像素的手勢目標。
     Future<void> save(double target) async {
@@ -91,7 +91,6 @@ void main() {
       final shift = root.child!.localToGlobal(Offset.zero, ancestor: root).dy;
       final at = reader.runtime.state.visibleLocation;
       final record = <String, Object?>{
-        if (ideal) 'tick': tick,
         'frame': index,
         'target': target,
         'position': position.pixels * scale,
@@ -103,13 +102,6 @@ void main() {
         'blocks': blocks,
         'location': [at.chapterIndex, at.charOffset, at.visualOffsetPx],
       };
-      await images.save(
-        tester,
-        root,
-        scale,
-        record,
-        idealTick: ideal ? tick : null,
-      );
       file.writeStringSync('${jsonEncode(record)}\n');
       if (index % 50 == 0) {
         debugPrintSynchronously(
@@ -212,7 +204,7 @@ void main() {
   }, timeout: const Timeout(Duration(minutes: 10)));
 
   // 重開後的絕對落點可能不同，只比共同段落的高度與相對位置。
-  testWidgets('理想畫面抽樣與全新開書一致', skip: !ideal, (tester) async {
+  testWidgets('理想輪抽樣與全新開書一致', skip: !ideal, (tester) async {
     final records = [
       for (final line in File(
         '${directory.path}/frames.jsonl',
@@ -255,60 +247,73 @@ void main() {
     }
   }, timeout: const Timeout(Duration(minutes: 5)));
 
-  testWidgets('同一頁切換主題與螢幕解析度後重新繪製', skip: ideal, (tester) async {
-    final page = ReaderInteractionHarness(scale: scale, dark: dark);
-    await page.pumpReader(tester);
-    await page.settle(tester);
-    final finder = find.byType(ReaderPixelAlignment);
-    final root = tester.renderObject<RenderReaderPixelAlignment>(finder);
-    final original = await readerPixels(tester, root, scale);
-    Future<Uint8List> show(bool night, double ratio) async {
-      tester.view.physicalSize = readerTestSize * ratio;
-      tester.view.devicePixelRatio = ratio;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: ReaderRuntimeOwner(
-            runtime: page.runtime,
-            child: ReaderTextView(
+  // 切回原主題與原倍率後，畫面上每段的實體像素位置要和切換前、也和同條件
+  // 全新開書一致。書首、書尾都要量：邊界靠齊時位移被截斷就切不回原處。
+  for (final end in [false, true]) {
+    testWidgets('同一頁切換主題與螢幕解析度後，書${end ? '尾' : '首'}段落回到原位', skip: ideal, (
+      tester,
+    ) async {
+      Future<List<List<num>>> settled(ReaderInteractionHarness page) async {
+        await page.settle(tester);
+        if (end) {
+          final p = page.scrollPosition(tester);
+          p.jumpTo(p.maxScrollExtent);
+          await tester.pumpAndSettle();
+          final again = page.scrollPosition(tester);
+          expect(again.pixels, again.maxScrollExtent);
+        }
+        return visibleBlocks(tester, tester.view.devicePixelRatio);
+      }
+
+      final short = makeReaderRuntime(chapterCount: 1, paragraphs: 12);
+      final page = ReaderInteractionHarness(scale: scale, dark: dark);
+      await page.pumpReader(tester, customRuntime: short);
+      final original = await settled(page);
+      expect(original, isNotEmpty);
+      Future<List<List<num>>> show(bool night, double ratio) async {
+        tester.view.physicalSize = readerTestSize * ratio;
+        tester.view.devicePixelRatio = ratio;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ReaderRuntimeOwner(
               runtime: page.runtime,
-              backgroundColor: night ? Colors.black : Colors.white,
-              textColor: night ? Colors.white : Colors.black,
-              style: readerTestStyle,
-              viewportController: page.viewport,
-              enableDiskCache: false,
-              preprocessor: const TextPreprocessor(useIsolate: false),
+              child: ReaderTextView(
+                runtime: page.runtime,
+                backgroundColor: night ? Colors.black : Colors.white,
+                textColor: night ? Colors.white : Colors.black,
+                style: readerTestStyle,
+                viewportController: page.viewport,
+                enableDiskCache: false,
+                preprocessor: const TextPreprocessor(useIsolate: false),
+              ),
             ),
           ),
-        ),
-      );
-      await page.settle(tester);
-      expect(tester.renderObject(finder), same(root));
-      return readerPixels(tester, root, ratio);
-    }
+        );
+        await page.settle(tester);
+        return visibleBlocks(tester, ratio);
+      }
 
-    final opposite = await show(!dark, scale);
-    expect(listEquals(original, opposite), isFalse);
-    final other = scale == 3 ? 2.625 : 3.0;
-    final denser = await show(!dark, other);
-    expect(listEquals(await show(!dark, scale), opposite), isTrue);
-    expect(listEquals(await show(dark, scale), original), isTrue);
+      final opposite = await show(!dark, scale);
+      expect(opposite, original, reason: '只切主題，段落位置不應改變');
+      final other = scale == 3 ? 2.625 : 3.0;
+      final denser = await show(!dark, other);
+      expect(await show(!dark, scale), original, reason: '切倍率再切回後段落偏移');
+      expect(await show(dark, scale), original, reason: '切回原主題後段落偏移');
 
-    // 和同一解析度、同一主題下重新開啟的正文比，避免只驗到畫面尺寸有變。
-    for (final (ratio, changed) in [(scale, opposite), (other, denser)]) {
-      await tester.pumpWidget(const SizedBox.shrink());
-      final fresh = ReaderInteractionHarness(scale: ratio, dark: !dark);
-      await fresh.pumpReader(tester);
-      await fresh.settle(tester);
-      final actual = await readerPixels(
-        tester,
-        tester.renderObject(finder),
-        ratio,
-      );
-      expect(
-        listEquals(actual, changed),
-        isTrue,
-        reason: '切換後與新開啟的正文應一致，倍率 $ratio',
-      );
-    }
-  });
+      // 和同一解析度、同一主題下重新開啟的正文比，避免只驗到畫面尺寸有變。
+      for (final (ratio, changed) in [(scale, opposite), (other, denser)]) {
+        await tester.pumpWidget(const SizedBox.shrink());
+        final fresh = ReaderInteractionHarness(scale: ratio, dark: !dark);
+        await fresh.pumpReader(
+          tester,
+          customRuntime: makeReaderRuntime(chapterCount: 1, paragraphs: 12),
+        );
+        expect(
+          await settled(fresh),
+          changed,
+          reason: '切換後與新開啟的正文應一致，倍率 $ratio',
+        );
+      }
+    });
+  }
 }

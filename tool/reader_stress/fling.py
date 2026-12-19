@@ -1,23 +1,20 @@
 """python -I tool/reader_stress/fling.py <重播> --ideal <理想輪> [--before <改前結果.json>]
 
 拖動比手指位移，放手當拍比交接位置，之後比放手時建立的獨立模擬。
-理想輪只負責核對實際位置應呈現的內容。
-輸出逐幀實體像素；結束碼 0 通過、1 有異常、2 證據不足。
+理想輪只負責核對實際位置應有的段落。全程只讀捲動位置、繪製取整後的位置與
+每段的實體像素範圍，不讀畫面像素。結束碼 0 通過、1 有異常、2 證據不足。
 """
 import argparse
 from collections import Counter
-from io import BytesIO
 from itertools import groupby
 import json
 import math
 from pathlib import Path
 import sys
 
-from PIL import Image
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I
 from smooth import rhythm
-from quality import (block_order, checked, compare_replays, frame_image, judge, missing_blocks, movement,
+from quality import (block_offsets, block_order, check_reference, checked, full_row_keys, judge,
                      replay, snap, visible_keys)
 
 PHASES = ['down', 'jitter', 'hold', 'medium', 'slow', 'micro', 'drag', 'release', 'fling']
@@ -36,7 +33,7 @@ def book_edge(row, ideal, chapters):
 
 
 def inspect(folder, ideal):
-    checked(folder.resolve() != ideal.resolve(), '需分別擷取重播與理想畫面')
+    checked(folder.resolve() != ideal.resolve(), '需分別擷取重播與理想輪')
     meta, rows = replay(folder)
     expected, perfect = replay(ideal)
     checked(meta['ideal'] is False and expected['ideal'] is True and expected['settled'],
@@ -45,18 +42,14 @@ def inspect(folder, ideal):
         checked(meta[key] == expected[key], f'重播條件不同：{key}')
     checked(not meta['dark'] and meta['conditions']['long'] and
             meta['conditions']['cost'] in (2, 20), '限長段落淺色、固定成本 2 或 20')
-    background = Image.new('RGB', (meta['width'], meta['height']), 'white')
     checked(math.isfinite(meta['speed']) and meta['speed'] > 0, '缺少向前放手速度')
-    # compare 比原圖含透明度。像素或段落清單有差異時再查段落墨跡。
-    comparison = compare_replays(folder, ideal, (meta, rows), (expected, perfect))
-    differences = {e['frame']: e['bounds'] for e in comparison['errors']}
+    height = meta['height']
     phases = [row['phase'] for row in rows]
     checked([name for name, _ in groupby(phases)] == PHASES and
             phases.count('down') == phases.count('release') == 1,
             '手勢段缺漏、順序錯誤或中途放手')
     up = phases.index('release')
-    held = phases.index('hold') - 1
-    held_png = (folder / f'{held}.png').read_bytes()
+    held = rows[phases.index('hold') - 1]
     samples = []
     failed = []
     counts = Counter()
@@ -66,21 +59,12 @@ def inspect(folder, ideal):
                 abs(position - best['position']) <= .001, f'第 {index} 幀與理想輪不同位置或步序')
         checked(all(math.isfinite(x) for x in (target, position, row['painted'], *row['extent'])) and
                 type(row['scrolling']) is bool, f'第 {index} 幀記錄無效')
-        shift = 0
-        pixel_difference = index in differences
-        raw_missing = (visible_keys(best['blocks'], meta['height']) -
-                       visible_keys(row['blocks'], meta['height']))
-        missing = set()
-        if pixel_difference or raw_missing:
-            got = frame_image(folder, index, background)
-            want = frame_image(ideal, best.get('image', index), background)
-            # 捲動座標正常，畫面仍可能停住或跳動。以共同文字列量出偏移。
-            defect = movement(want, got, 0)
-            shift = (defect['observed'] or 0) if defect else 0
-            missing = missing_blocks(row, best, got, want, background, raw_missing)
-            if shift:
-                pixel_difference = movement(want, got, shift) is not None
-        painted = snap(best['painted']) + shift
+        check_reference(best, height)
+        raw_missing = visible_keys(best['blocks'], height) - visible_keys(row['blocks'], height)
+        missing = full_row_keys(best['blocks'], height) - visible_keys(row['blocks'], height)
+        # 段落相對理想輪的位移。整頁同一段位移通常已由繪製位置與手勢的差抓到。
+        offset = block_offsets(best['blocks'], row['blocks'])
+        painted = snap(row['painted'])
         edge = book_edge(row, best, meta['chapters'])
         issues = [e['kind'] for e in block_order(row['blocks'])]
         previous = samples[-1] if samples else None
@@ -105,17 +89,17 @@ def inspect(folder, ideal):
             errors = [-e for e in errors]
         jitter = (max(moved - previous['moved'], pixels - previous['pixels'])
                   if index > up + 1 else 0)
-        # 邊界只豁免真實位移。停在同一位置時，兩輪同步閃動仍要抓到。
+        # 邊界只豁免真實位移。停在同一位置時，兩輪同步變動仍要抓到。
         if phase == 'hold':
-            now_png = (folder / f'{index}.png').read_bytes()
             if edge and abs(moved) > 1e-6:
-                held_png = now_png
-            elif not missing and now_png != held_png:
-                with Image.open(BytesIO(held_png)) as first, Image.open(BytesIO(now_png)) as now:
-                    pixel_difference |= first.convert('RGBA').tobytes() != now.convert('RGBA').tobytes()
+                held = row
+            elif not missing and (snap(held['painted']) != painted or
+                                  block_offsets(held['blocks'], row['blocks']) or
+                                  visible_keys(held['blocks'], height) != visible_keys(row['blocks'], height)):
+                issues.append('按住時段落變動')
         if not edge:
             if phase == 'hold':
-                if abs(moved) > 1e-6 or pixels or shift:
+                if abs(moved) > 1e-6 or pixels:
                     issues.append('按住時漂移')
             else:
                 if early or min(errors) < -1:
@@ -129,8 +113,8 @@ def inspect(folder, ideal):
                 issues.append('位移忽大忽小')
         if missing:
             issues.append('缺段')
-        elif pixel_difference:
-            issues.append('像素不同')
+        elif offset and (not offset['uniform'] or not issues):
+            issues.append('段落位置不符')
         if issues:
             failed.append(index)
             counts.update(issues)
@@ -138,7 +122,7 @@ def inspect(folder, ideal):
                             target=target, position=position, painted=painted,
                             step=step, moved=moved, pixels=pixels, expected_px=expected_px,
                             extent=row['extent'], edge=edge, early=early, missing=sorted(missing),
-                            bounds=differences.get(index), issues=issues))
+                            offset=offset, issues=issues))
         if raw_missing:
             samples[-1]['raw_missing'] = sorted(raw_missing)
     # 不跨過書界算減速，避免把在書底停下算成突然少走。

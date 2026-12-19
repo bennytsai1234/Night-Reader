@@ -75,8 +75,6 @@ void main() {
     Future<void> capture(String phase, double target) async {
       if (index > 0) await tester.pump(tickTime(index) - tickTime(index - 1));
       final blocks = visibleBlocks(tester, scale);
-      File('${directory.path}/$index.png')
-          .writeAsBytesSync(await readerPixels(tester, root, scale));
       final shift = root.child!.localToGlobal(Offset.zero, ancestor: root).dy;
       final at = reader.runtime.state.visibleLocation;
       final record = {

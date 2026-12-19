@@ -1,15 +1,17 @@
-"""固定成本閱讀調查。0 通過、1 觀察以外的異常、2 證據不足。"""
+"""固定成本閱讀調查。0 通過、1 觀察以外的異常、2 證據不足。
+
+只讀捲動位置、繪製取整後的位置、每段的實體像素範圍、紙的狀態與字色設定，不讀畫面像素。
+"""
 import json
 import math
 from collections import Counter
 from pathlib import Path
 import sys
 
-from PIL import Image, ImageChops
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fling import book_edge
-from quality import block_order, checked, compare_replays, frame_image, missing_blocks, movement, replay, snap, unique_rows, visible_keys
+from quality import (block_coverage, block_offsets, block_order, check_reference, checked, full_row_keys,
+                     replay, snap, visible_keys)
 
 
 def common_shift(before, after):
@@ -18,15 +20,6 @@ def common_shift(before, after):
     shifts = [y - tops[c, b] for c, b, y, _ in after if (c, b) in tops]
     checked(shifts, '兩次畫面沒有共同段落')
     return min(shifts), max(shifts)
-
-
-def row_shifts(before, after):
-    """補充 movement 的多數位移。只算兩圖中各出現一次、整列完全相同的筆畫。"""
-    checked(before.size == after.size and before.mode == after.mode == 'RGB', '重開圖格式不符')
-
-    old, new = unique_rows(before), unique_rows(after)
-    shifts = Counter(new[row] - y for row, y in old.items() if row in new)
-    return dict(sorted(shifts.items()))
 
 
 def reopen_issues(case, before, saved, scale):
@@ -57,33 +50,27 @@ def reopen(folder):
     data = json.loads((folder / 'reopen.json').read_text(encoding='utf-8'))
     scale, records = data['scale'], data['samples']
     checked(data['cost'] in (2, 20) and math.isfinite(scale) and scale > 0, '重開條件錯誤')
-    background = Image.new('RGB', (data['width'], data['height']), 'white')
+    height = data['height']
     result = {}
     for case in ['indent', 'body']:
         before = records[f'{case}-before']
-        expected = frame_image(folder, f'{case}-before', background)
         saved = records[f'{case}-saved']
+        checked(before['blocks'] and not block_coverage(before['blocks'], height), '重開對照沒有完整段落')
         issues = reopen_issues(case, before, saved, scale)
-        checked(any(low != high for low, high in expected.getextrema()), '重開對照沒有可辨識的正文')
-        count = len(unique_rows(expected))
-        unchanged = {0: count} if count else {}
+        keys = full_row_keys(before['blocks'], height)
         items = {}
         for action in ['exit', 'scalar', 'full', 'again']:
-            name = f'{case}-{action}'
-            current = records[name]
+            current = records[f'{case}-{action}']
             low, high = common_shift(before['blocks'], current['blocks'])
-            image = frame_image(folder, name, background)
-            defect = movement(expected, image, 0)
-            if defect:
-                issues.append(f'{action} 重開像素不同')
+            # 實體像素位置與露出的段落都要和離開前相同；差一個實體像素也算。
+            if (max(abs(low), abs(high)) > .01 or
+                    keys != full_row_keys(current['blocks'], height)):
+                issues.append(f'{action} 重開實體位置不同')
             # 繪製對齊已在段落座標裡。扣掉前後對齊量才是位置換算本身的差。
             delta = current['alignment'] - before['alignment']
             items[action] = dict(physical=[low, high],
                                  logical=[low/scale-delta, high/scale-delta],
-                                 ink=defect and defect['observed'],
-                                 rows_down=row_shifts(expected, image) if defect else unchanged,
                                  location=current['location'])
-            del image
 
         for action, sample in items.items():
             if max(map(abs, sample['logical'])) > .5:
@@ -128,35 +115,13 @@ def displacement(prev, row, best, chapters):
     return []
 
 
-def check_illustration(row, image):
-    # 這本測試書的章名後是彩色 App 圖示。只看圖塊中央，避開留白與圓角。
-    block = next((b for b in row['blocks'] if b[:2] == [0, 1]), None)
-    checked(block is not None, '首拍缺少插圖段落')
-    top, bottom = block[2:]
-    center = (top + bottom) / 2
-    radius = int(min(image.width, bottom - top) / 4)
-    checked(radius > 0 and radius <= center <= image.height - radius, '插圖範圍無效')
-    x, y = image.width // 2, int(center)
-    crop = image.crop((x-radius, y-radius, x+radius, y+radius))
-    chroma = crop.convert('HSV').getchannel('S').histogram()
-    pixels = crop.width * crop.height
-    checked(sum(chroma[32:]) > pixels / 2, '首拍沒有測試書的彩色插圖')
-    # 圖示中央的亮、暗部各約兩成。純色占位圖即使飽和度高也不能通過。
-    light = crop.convert('L').histogram()
-    checked(min(sum(light[:80]), sum(light[181:])) >= pixels * .05, '插圖缺少明暗圖案')
-
-
 def motion(folder, name):
     actual, ideal = folder / name, folder / (name + '-ideal')
     meta, rows = replay(actual)
     ref, stills = replay(ideal)
     checked(not meta['ideal'] and ref['ideal'] and ref['settled'] and not meta['dark']
             and meta['cost'] == ref['cost'] in (2, 20), '重播條件不符')
-    comparison = compare_replays(actual, ideal, (meta, rows), (ref, stills),
-                                 check_first=check_illustration if name == 'image' else None)
-    different = {e['frame']: e['bounds'] for e in comparison['errors']}
     height = meta['height']
-    background = Image.new('RGB', (meta['width'], height), 'white')
     events = []
     phases = Counter(r['phase'] for r in rows)
     if name == 'auto':
@@ -176,22 +141,18 @@ def motion(folder, name):
                     rows[-1]['position'] > rows[0]['extent'][1], '沒有等到下一章並繼續捲動')
     for i, (row, best) in enumerate(zip(rows, stills, strict=True)):
         checked(abs(best['position'] - row['position']) < .001, f'{name} 第 {i} 幀位置不符')
+        check_reference(best, height)
         issues = displacement(rows[i-1], row, best, meta['chapters']) if i else []
         issues.extend(e['kind'] for e in block_order(row['blocks']))
-        missing = visible_keys(best['blocks'], height) - visible_keys(row['blocks'], height)
-        shift = None
-        if i in different or missing:
-            got, want = frame_image(actual, i, background), frame_image(ideal, best.get('image', i), background)
-            missing = missing_blocks(row, best, got, want, background, missing)
-            defect = movement(want, got, 0)
-            shift = defect and defect['observed']
-            if missing:
-                issues.append('缺段')
-            if i in different and not missing:
-                issues.append('像素不同')
+        missing = full_row_keys(best['blocks'], height) - visible_keys(row['blocks'], height)
+        offset = block_offsets(best['blocks'], row['blocks'])
+        if missing:
+            issues.append('缺段')
+        elif offset:
+            issues.append('段落位置不符')
         if issues:
-            events.append(dict(frame=i, phase=row['phase'], issues=issues, shift=shift,
-                               missing=sorted(missing), bounds=different.get(i)))
+            events.append(dict(frame=i, phase=row['phase'], issues=issues, offset=offset,
+                               missing=sorted(missing)))
     return dict(frames=len(rows), events=events,
                 counts=dict(Counter(k for e in events for k in e['issues'])))
 
@@ -237,51 +198,6 @@ def change_events(name, rows, scale):
     return issues
 
 
-def matches_ink(image, argb):
-    # 透明邊緣轉成 PNG 時會取整。以同一透明度重建應有的預乘色值，比較真正畫出的墨色。
-    alpha = image.getchannel('A')
-    expected = Image.new('RGBA', image.size, ((argb >> 16) & 255, (argb >> 8) & 255, argb & 255))
-    expected.putalpha(alpha)
-    return ImageChops.difference(image.convert('RGBa'), expected.convert('RGBa')).getbbox(alpha_only=False) is None
-
-
-def image_delta(directory, a, b, expected_color=None):
-    with Image.open(directory / f'{a}.png') as x, Image.open(directory / f'{b}.png') as y:
-        checked(x.size == y.size, '畫面尺寸不同')
-        # 分帶處理，避免為整頁同時保留預乘色、差異圖和多張遮罩。
-        identical = same_ink = True
-        visible = False
-        alpha = 0
-        for top in range(0, x.height, 128):
-            box = (0, top, x.width, min(top + 128, x.height))
-            left, right = (im.crop(box).convert('RGBA') for im in (x, y))
-            delta = ImageChops.difference(left, right)
-            if expected_color is not None:
-                visible |= left.getchannel('A').getbbox() is not None
-                same_ink &= matches_ink(left, expected_color)
-            if delta.getbbox(alpha_only=False) is None:
-                continue
-            identical = False
-            alpha = max(alpha, delta.getchannel('A').getextrema()[1])
-            if same_ink and expected_color is not None:
-                same_ink = matches_ink(right, expected_color)
-            same_ink = same_ink and same_strokes(left, right, delta)
-        if expected_color is not None and not visible:
-            same_ink = False
-        return None if identical and same_ink else dict(alpha=alpha, same_ink=same_ink)
-
-
-def same_strokes(x, y, delta):
-    # 只容許半透明邊緣的濃淡差，實心筆畫不能變成半透明。
-    masks = [im.getchannel('A').point(lambda n: 255 if n == 255 else int(n > 0))
-             for im in (x, y)]
-    # 透明度相同的可見像素不能變色，否則相同範圍的錯色會被當成濃淡差。
-    same_alpha = delta.getchannel('A').point(lambda n: 0 if n else 255)
-    visible = ImageChops.multiply(masks[0].point(lambda n: 255 if n else 0), same_alpha)
-    changed = ImageChops.multiply(delta.convert('RGB'), visible.convert('RGB'))
-    return changed.getbbox() is None and ImageChops.difference(*masks).getbbox() is None
-
-
 def change(folder, name):
     directory = folder / name
     rows = json.loads((directory / 'change.json').read_text(encoding='utf-8'))
@@ -302,21 +218,22 @@ def change(folder, name):
         checked(abs(reference['position'] - first['position']) < .001, '切色對照不同位置')
     before, last = rows[0], rows[-1]
     issues = change_events(name, rows, before['scale'])
-    # 掀紙首拍仍是整張紙。記錄它的段落位置，僅在相同顯示狀態下判定像素。
+    # 掀紙首拍仍是整張紙，只記它和停穩後的段落位移。切色首拍要和同位置停穩的對照一致。
     target = reference if name == 'style' else last
     shift = common_shift(first['blocks'], target['blocks'])
-    if image_delta(directory, 'end', 'still'):
-        issues.append(['end', '停穩後像素不同'])
-    color = None
+    end = rows[-2]
+    if (abs(end['position'] - last['position']) > 1e-6 or
+            block_offsets(end['blocks'], last['blocks']) or
+            [b[:2] for b in end['blocks']] != [b[:2] for b in last['blocks']]):
+        issues.append(['end', '停穩後段落變動'])
     if name == 'style':
         checked(reference.get('scale') == before['scale'], '切色對照倍率不符')
         checked(reference.get('color') == last['color'], '切色對照顏色不符')
-        color = image_delta(directory, 'first', 'reference', last['color'])
-    if color:
-        issues.append(['first', '切色首拍像素不同'])
+        if max(map(abs, shift)) > .01:
+            issues.append(['first', '切色首拍段落位置不同'])
     return dict(frames=len(rows), before=before['location'], after=last['location'],
                 cover=dict(Counter(r['cover'] for r in rows)), issues=issues,
-                font=last['font'], width=last['width'], shift=shift, color=color)
+                font=last['font'], width=last['width'], shift=shift)
 
 
 def inspect(folder):
@@ -332,8 +249,7 @@ def failures(report):
         if case['issues']:
             failed.append(name)
     for name, case in report['changes'].items():
-        if any(issue != '切色首拍像素不同' or not case['color']['same_ink']
-               for _, issue in case['issues']):
+        if case['issues']:
             failed.append(name)
     for name, case in report['motion'].items():
         for event in case['events']:

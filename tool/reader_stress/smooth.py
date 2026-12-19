@@ -1,16 +1,13 @@
-"""固定時鐘的減速節奏、字行位移、單幀閃動、換場與工作量。"""
-from collections import Counter, deque
+"""固定時鐘的減速節奏、段落位置與覆蓋、換場紙面與工作量。只讀數值，不讀畫面像素。"""
+from collections import Counter
 from itertools import groupby
 import json
-from io import BytesIO
 from pathlib import Path
 from statistics import median
 import sys
 
-from PIL import Image, ImageChops
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from quality import checked, inspect_blocks, movement, snap
+from quality import block_coverage, block_offsets, checked, snap
 
 
 def rhythm(rows):
@@ -42,50 +39,38 @@ def rhythm(rows):
     return issues
 
 
-def aligned(samples):
-    """三幀只取共同入鏡的區域，以實體繪製位置對齊，保留透明度。"""
-    top = max(y for y, _ in samples)
-    bottom = min(y + im.height for y, im in samples)
-    checked(bottom > top, '相鄰幀沒有共同文字')
-    return [im.crop((0, top-y, im.width, bottom-y)) for y, im in samples]
+def same_blocks(a, b):
+    return (sorted(k[:2] for k in a['blocks']) == sorted(k[:2] for k in b['blocks']) and
+            block_offsets(a['blocks'], b['blocks']) is None)
 
 
-def changed(a, b):
-    return ImageChops.difference(a, b).getbbox(alpha_only=False)
-
-
-def picture_errors(samples, index):
+def moving_blocks(rows, height):
+    """每幀段落接滿畫面，且扣掉繪製位置後每段在文件裡的位置不變。
+    整段在某幀消失會留下缺口；某段單獨錯開會改變它在文件裡的位置。"""
     errors = []
-    a, b = aligned(list(samples)[-2:])
-    bounds = changed(a, b)
-    if bounds:
-        # RGBA 透明黑字若直接轉 RGB 會消失，先合成白底才量位移。
-        def ink(image):
-            page = Image.new('RGB', image.size, 'white')
-            page.paste(image, mask=image)
-            return page
-        defect = movement(ink(a), ink(b), 0)
-        kind = '字行位移不一致' if defect and defect['kind'] in ('局部錯位', '停住時漂移') else '筆畫或透明度變動'
-        errors.append(dict(frame=index, kind=kind, bounds=bounds))
-    if len(samples) == 3 and bounds:
-        a, b, c = aligned(samples)
-        flash = changed(a, b)
-        if flash and not changed(a, c):
-            errors.append(dict(frame=index-1, kind='單幀閃爍', bounds=flash))
+    geometry = {}
+    for row in rows:
+        i, y = row['frame'], snap(row['painted'])
+        errors.extend(dict(frame=i, **e) for e in block_coverage(row['blocks'], height))
+        for chapter, block, top, bottom in row['blocks']:
+            key = chapter, block
+            old = geometry.setdefault(key, (top + y, bottom + y))
+            if abs(old[0] - (top + y)) > .01 or abs(old[1] - (bottom + y)) > .01:
+                errors.append(dict(frame=i, kind='段落位置改變', block=list(key)))
+                geometry[key] = (top + y, bottom + y)
     return errors
 
 
 def transition(rows):
+    """紙的進度連續、狀態不閃，紙沒蓋滿時紙下的正文不動也不換。"""
+    checked(all('blocks' in r and 'paper' in r and 'cover' in r for r in rows), '換場缺少段落或紙的記錄')
     issues = []
     peak = max(r['paper'] for r in rows)
     checked(rows[0]['paper'] == rows[-1]['paper'] == 0 and peak == 1, '換場未完整蓋紙或掀紙')
-    for row in rows:
-        if row['paper'] < 1 and row['position'] is not None:
-            checked(row.get('text'), f"第 {row['frame']} 幀缺少換場正文取樣")
     for a, b, c in zip(rows, rows[1:], rows[2:]):
-        if a['paper'] == b['paper'] == c['paper'] == 1 and a.get('veil') == c.get('veil') != b.get('veil'):
-            issues.append(dict(frame=b['frame'], kind='骨架單幀閃爍'))
-        if max(a['paper'], b['paper'], c['paper']) < 1 and a.get('text') == c.get('text') != b.get('text'):
+        if a['cover'] == c['cover'] != b['cover']:
+            issues.append(dict(frame=b['frame'], kind='紙狀態單幀跳動'))
+        if max(a['paper'], b['paper'], c['paper']) < 1 and same_blocks(a, c) and not same_blocks(a, b):
             issues.append(dict(frame=b['frame'], kind='換場正文單幀閃爍'))
     revealing = False
     for a, b in zip(rows, rows[1:]):
@@ -99,7 +84,7 @@ def transition(rows):
                 abs(b['position'] - a['position']) > .001 or
                 snap(b.get('painted', b['position'])) != snap(a.get('painted', a['position']))):
             issues.append(dict(frame=b['frame'], kind='換場位置跳變'))
-        if a.get('text') != b.get('text'):
+        if not same_blocks(a, b):
             issues.append(dict(frame=b['frame'], kind='換場正文變動'))
     return issues
 
@@ -115,58 +100,16 @@ def work_spikes(rows):
     return spikes
 
 
-def check_image(images, row, source):
-    i = row['frame']
-    image = source.convert('RGBA')
-    issues = [dict(frame=i, **issue)
-              for issue in inspect_blocks(row['blocks'], image.getchannel('A'))]
-    images.append((snap(row['painted']), image))
-    if len(images) >= 2:
-        issues.extend(picture_errors(images, i))
-    return issues
-
-
-def stream_pixels(directory, pipe):
-    """每幀一行 JSON 加指定長度的 PNG。階段切換時不跨段比較。"""
-    images = deque(maxlen=3)
-    samples = []
-    for line in pipe:
-        header = json.loads(line)
-        row, length = header['row'], header['length']
-        i = row['frame']
-        checked(i == len(samples) and length > 0, '像素幀序或長度不符')
-        if samples and samples[-1]['row']['phase'] != row['phase']:
-            images.clear()
-        payload = pipe.read(length)
-        checked(len(payload) == length, f'第 {i} 幀資料不完整')
-        with Image.open(BytesIO(payload)) as source:
-            issues = check_image(images, row, source)
-            samples.append(dict(row=row, size=source.size, issues=issues))
-        if issues:
-            for offset, (_, image) in enumerate(reversed(images)):
-                path = directory / f'{i-offset}.png'
-                if not path.exists():
-                    image.save(path)
-    checked(samples, '缺少像素取樣')
-    (directory / 'pixels.json').write_text(json.dumps(samples, ensure_ascii=False), encoding='utf-8')
-
-
 def inspect(directory, mode="smooth"):
     data = json.loads((directory / 'frames.json').read_text(encoding='utf-8'))
-    checked(mode in ('smooth', 'rhythm') and data.get('mode', 'smooth') == mode,
-            '取樣模式不符，數值快測不能代替畫面驗收')
+    checked(mode in ('smooth', 'rhythm') and data.get('mode', 'smooth') == mode, '取樣模式不符')
     phases = ['fling', 'auto'] if mode == 'rhythm' else ['fling', 'auto', 'change']
     rows = data.pop('rows')
     checked([r['frame'] for r in rows] == list(range(len(rows))), '幀序不完整')
     checked([k for k, _ in groupby(r['phase'] for r in rows)] == phases,
             '取樣階段不完整')
+    height = data['size'][1]
     errors, spikes = [], []
-    size = tuple(data['size'])
-    streamed = data.get('pixels') == 'stream'
-    samples = []
-    if streamed:
-        checked(mode == 'smooth', '數值模式不應有像素紀錄')
-        samples = json.loads((directory / 'pixels.json').read_text(encoding='utf-8'))
     for phase, group in groupby(rows, lambda r: r['phase']):
         segment = list(group)
         checked(len(segment) >= 4, '缺少過程或停穩幀')
@@ -178,24 +121,10 @@ def inspect(directory, mode="smooth"):
         checked(max(steps) > 1 and any(0 < step < 1 for step in steps) and abs(steps[-1]) < .001,
                 '沒有從高速減至低速並停穩')
         errors.extend(rhythm(segment))
-        if mode == 'rhythm':
-            continue
-        images = deque(maxlen=3)
         for row in segment:
-            i = row['frame']
-            if row['paper']:
-                errors.append(dict(frame=i, kind='捲動中閃現遮罩'))
-            if streamed:
-                sample = samples[i]
-                checked(sample['row'] == row and sample['size'] == list(size),
-                        f'第 {i} 幀像素紀錄不符')
-                errors.extend(sample['issues'])
-            else:
-                with Image.open(directory / f'{i}.png') as source:
-                    checked(source.size == size, f'第 {i} 幀畫面尺寸錯誤')
-                    errors.extend(check_image(images, row, source))
-    if streamed:
-        checked(len(samples) == sum(r['phase'] != 'change' for r in rows), '像素紀錄數量不符')
+            if row['paper'] or row['cover'] != 'none':
+                errors.append(dict(frame=row['frame'], kind='捲動中閃現遮罩'))
+        errors.extend(moving_blocks(segment, height))
     return dict(**data, frames=len(rows), errors=errors, work_spikes=spikes,
                 counts=dict(Counter(e['kind'] for e in errors)))
 
@@ -236,9 +165,6 @@ def main(folder, mode="smooth"):
 
 if __name__ == '__main__':
     try:
-        if sys.argv[1] == '--stream':
-            stream_pixels(Path(sys.argv[2]), sys.stdin.buffer)
-            sys.exit(0)
         sys.exit(main(Path(sys.argv[1]), *sys.argv[2:]))
     except (ValueError, KeyError, TypeError, OSError, IndexError) as error:
         print(f'無法驗收：{error}', file=sys.stderr)

@@ -12,6 +12,7 @@ import 'package:night_reader/features/reader/text_view/illustration/illustration
 import '../../test/support/reader_interaction.dart';
 import 'sampling.dart';
 
+// 插圖測試書用 App 圖示當插圖素材，經正式管線解碼與排版；判定只讀段落位置，不讀它的像素。
 const _asset = 'assets/app-icon.png';
 const _side = 1024;
 

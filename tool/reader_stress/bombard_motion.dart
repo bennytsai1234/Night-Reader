@@ -25,7 +25,6 @@ class _Track {
   _Track(this.tester, this.folder);
   final WidgetTester tester;
   final Directory folder;
-  late final _images = ReaderFrames(folder);
   final reader = ReaderInteractionHarness(scale: _scale);
   final rows = <Row>[];
   ScrollPosition get position => reader.scrollPosition(tester);
@@ -46,14 +45,14 @@ class _Track {
     await tester.pumpAndSettle(_step);
   }
 
-  Future<void> save(
+  void save(
     String phase, {
     double? step,
     double? target,
     double? finger,
     double? speed,
     bool? waiting,
-  }) async {
+  }) {
     final root = tester.renderObject<RenderReaderPixelAlignment>(
       find.byType(ReaderPixelAlignment),
     );
@@ -77,13 +76,6 @@ class _Track {
       'location': [at.chapterIndex, at.charOffset, at.visualOffsetPx],
       'scrolling': p.isScrollingNotifier.value,
     });
-    await _images.save(
-      tester,
-      root,
-      _scale,
-      rows.last,
-      idealTick: phase == 'ideal' ? tick : null,
-    );
   }
 
   void finish({bool ideal = false}) {
@@ -118,7 +110,7 @@ class _Track {
         await pump();
         await tester.pumpAndSettle(_step);
       }
-      await save('ideal', target: (row['target'] as double) / _scale);
+      save('ideal', target: (row['target'] as double) / _scale);
     }
     await gesture.cancel();
     await tester.pumpAndSettle(_step);
@@ -136,7 +128,7 @@ Future<void> _touch(_Track track, String name, Completer<String?> gate) async {
     await track.tester.pumpAndSettle(_step);
     expect(p.extentAfter, closeTo(lead, 0.001));
   }
-  await track.save('start');
+  track.save('start');
   for (var round = 0; round < (name == 'catch' ? 3 : 1); round++) {
     final reverse = name == 'reverse';
     var finger = touch(track.tester, fraction: reverse ? .52 : .95);
@@ -145,7 +137,7 @@ Future<void> _touch(_Track track, String name, Completer<String?> gate) async {
     final tracker = VelocityTracker.withKind(ui.PointerDeviceKind.touch)
       ..addPosition(track.now, finger);
     await track.pump();
-    await track.save('catch', step: 0, finger: finger.dy);
+    track.save('catch', step: 0, finger: finger.dy);
     final path = <double>[
       if (reverse)
         for (var n = 0; n < 5; n++) ...List.filled(5, n.isEven ? 48.0 : -48.0)
@@ -164,7 +156,7 @@ Future<void> _touch(_Track track, String name, Completer<String?> gate) async {
       tracker.addPosition(stamp, finger);
       await gesture.moveTo(finger, timeStamp: stamp);
       await track.pump();
-      await track.save(
+      track.save(
         'drag',
         step: path[i],
         finger: finger.dy,
@@ -174,7 +166,7 @@ Future<void> _touch(_Track track, String name, Completer<String?> gate) async {
     if (name != 'catch') {
       for (var i = 0; i < 3; i++) {
         await track.pump();
-        await track.save('hold', step: 0);
+        track.save('hold', step: 0);
       }
       await gesture.cancel();
       break;
@@ -189,7 +181,7 @@ Future<void> _touch(_Track track, String name, Completer<String?> gate) async {
     for (var k = 0; k < 9; k++) {
       await track.pump();
       final seconds = (track.now - up).inMicroseconds / 1000000;
-      await track.save(
+      track.save(
         k == 0 ? 'release' : 'fling',
         target: standard.x(seconds),
         speed: speed,
@@ -201,7 +193,7 @@ Future<void> _touch(_Track track, String name, Completer<String?> gate) async {
     await stop.down(touch(track.tester, fraction: .58), timeStamp: track.now);
     for (var i = 0; i < 5; i++) {
       await track.pump();
-      await track.save('hold', step: 0);
+      track.save('hold', step: 0);
     }
     await stop.cancel();
   }
@@ -226,7 +218,7 @@ Future<void> _auto(_Track track) async {
     await track.pump();
     final paused = i >= 16 && i < 22;
     if (!paused && i != 0 && i != 22) active += track.now - last;
-    await track.save(
+    track.save(
       paused ? 'pause' : 'auto',
       target:
           start +
@@ -242,13 +234,13 @@ Future<void> _auto(_Track track) async {
 Future<void> _page(_Track track) async {
   final start = track.position.pixels;
   final commands = <Future<bool>>[];
-  await track.save('start');
+  track.save('start');
   for (var i = 0; i < 90; i++) {
     if (i == 0 || i == 6 || i == 12) {
       commands.add(track.reader.viewport.moveToNextPage!());
     }
     await track.pump();
-    await track.save('page');
+    track.save('page');
     if (i > 14 &&
         !track.position.isScrollingNotifier.value &&
         !track.tester.binding.hasScheduledFrame) {
@@ -259,7 +251,7 @@ Future<void> _page(_Track track) async {
   // ADR 0006，正文高減一行，現有翻頁另保留 8 的餘裕。
   final style = track.reader.runtime.state.layoutSpec.style;
   final line = style.fontSize * style.effectiveLineHeight;
-  await track.save(
+  track.save(
     'land',
     target: start + 3 * (track.position.viewportDimension - line - 8),
   );
