@@ -39,8 +39,10 @@ def test_empty_session_and_missing_area(tmp_path):
 
 def test_drag_navigation_and_motion_are_not_failures(tmp_path):
     item = dict(name='下一頁', pressed=True, start=[1, 2], axes=[1, 0], end=[1, 0], peak=3)
-    record(tmp_path, step, dict(step, drag=True, frames=0),
-           dict(step, presses=0, frames=0), dict(step, items=[item]))
+    record(tmp_path, step, dict(step, key='drag', drag=True, frames=0),
+           dict(step, key='back', presses=0, frames=0), dict(step, key='tap', items=[item]))
+    (tmp_path / 'app/replay.log').write_text(
+        'SHIFT_DONE reader/reader01 reader/drag reader/back reader/tap\n', encoding='utf-8')
     assert report(tmp_path, {'app': ['reader']}) == 0
     assert '下一頁' in (tmp_path / 'shifts.tsv').read_text(encoding='utf-8')
 
@@ -101,3 +103,31 @@ def test_replay_uses_workspace_lock(tmp_path, monkeypatch, platform):
         assert command[-1] == 'test/animation_survey/tabs_survey_test.dart'
         wall = start.call_args.kwargs['env'].get('FLUTTER_TEST_WALL')
         assert wall == (None if platform == 'linux' else '0')
+
+
+@pytest.mark.parametrize('keys', [
+    ['reader01'], ['reader02', 'reader01'], ['reader01', 'reader01', 'reader02'],
+])
+def test_replay_requires_exact_steps(tmp_path, keys):
+    record(tmp_path, *(dict(step, key=k) for k in keys))
+    (tmp_path / 'app/replay.log').write_text(
+        'SHIFT_DONE reader/reader01 reader/reader02\r\n', encoding='utf-8')
+    assert report(tmp_path, {'app': ['reader']}) == 1
+    assert report(tmp_path) == 1
+
+
+def test_only_historical_report_can_omit_completion(tmp_path):
+    record(tmp_path, step)
+    assert report(tmp_path, {'app': ['reader']}) == 1
+    assert report(tmp_path) == 0
+
+
+@pytest.mark.parametrize('log', [
+    'SHIFT_START reader\nSHIFT reader/reader01\n',
+    'SHIFT_START reader tabs\nSHIFT_DONE reader/reader01 reader/reader02\n',
+    'SHIFT_START reader\nSHIFT_DONE reader/reader01\nSHIFT_DONE reader/reader02\n',
+])
+def test_incomplete_new_replay_not_treated_as_historical(tmp_path, log):
+    record(tmp_path, step, dict(step, key='reader02'))
+    (tmp_path / 'app/replay.log').write_text(log, encoding='utf-8')
+    assert report(tmp_path) == 1

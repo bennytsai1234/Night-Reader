@@ -20,6 +20,7 @@ import 'package:night_reader/shared/widgets/sleep_timer_section.dart';
 import '../../test/support/app_harness.dart';
 import '../../test/support/layout_dump.dart';
 import '../../test/support/navigation_budget.dart';
+import '../../test/support/survey_frames.dart';
 
 final _output = Platform.environment['NR_BUTTON_SHIFT'];
 bool get measureButtons => _output != null;
@@ -50,8 +51,6 @@ Future<void> seedMarks() async {
   ]);
 }
 
-const _tick = Duration(microseconds: 8333);
-
 /// 按下當下才取起點，避開事前為了找按鈕做的捲動。連操作裡自己推的格也記錄。
 Future<void> measureStep(
   WidgetTester tester, {
@@ -59,21 +58,11 @@ Future<void> measureStep(
   required String key,
   required String label,
   required Future<void> Function() action,
-  required bool Function() until,
+  required SurveyStop stop,
   required bool Function() quiet,
   required Future<void> Function(int)? onFrame,
-  required int minFrames,
 }) async {
-  await _record(
-    tester,
-    area,
-    key,
-    label,
-    action,
-    until,
-    onFrame: onFrame,
-    minFrames: minFrames,
-  );
+  await _record(tester, area, key, label, action, stop, onFrame: onFrame);
   await _visitSegments(tester, area, key, quiet);
   if (key == 'reader21') {
     await _visitCustomTimer(tester, area, quiet);
@@ -86,7 +75,7 @@ Future<void> measureStep(
       'findOpen',
       '打開 AI 找書',
       () => tester.tap(find.byTooltip('AI 找書')),
-      quiet,
+      SurveyStop(quiet),
     );
     await _visitSegments(tester, area, 'find', quiet);
     await _record(
@@ -95,7 +84,7 @@ Future<void> measureStep(
       'findBack',
       '回到搜尋',
       () => goBack(tester),
-      quiet,
+      SurveyStop(quiet),
     );
   }
 }
@@ -116,7 +105,7 @@ Future<void> _visitCustomTimer(
     'timer$key',
     label,
     () => tester.tap(target),
-    quiet,
+    SurveyStop(quiet),
   );
   Finder button(String label) =>
       find.descendant(of: section, matching: find.text(label));
@@ -143,31 +132,41 @@ Future<void> _visitCustomTimer(
   await tap('Back', '定時切回$initial', button(initial));
 }
 
+// 以實際啟動的順序核對回放檔，包含額外操作。每區結束才印，截斷不能當成功。
+final _started = <String>[];
+final _timeouts = <String>[];
+
+void finishButtonReplay() {
+  // ignore: avoid_print
+  print('SHIFT_DONE ${_started.join(' ')}');
+  _started.clear();
+  _visited.clear();
+  if (_timeouts.isNotEmpty) {
+    final failed = _timeouts.join("、");
+    _timeouts.clear();
+    fail("按鈕量測逾時：$failed");
+  }
+}
+
 Future<void> _record(
   WidgetTester tester,
   String area,
   String key,
   String label,
   Future<void> Function() action,
-  bool Function() until, {
+  SurveyStop stop, {
   Future<void> Function(int)? onFrame,
-  int minFrames = 20,
 }) async {
+  _started.add('$area/$key');
   final probe = _Probe(tester, key);
   final router = tester.binding.pointerRouter;
   router.addGlobalRoute(probe.pointer);
   try {
     await action();
-    var tail = 0;
-    for (var frame = 0; frame < 600 && tail < 31; frame++) {
-      await onFrame?.call(frame);
-      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
-      await tester.pump(_tick);
-      // 第 0 格 pump 後已走完一格。等條件成立後再完整觀察 30 格。
-      if (tail > 0 || (frame + 1 >= minFrames && until())) tail++;
-    }
+    await stop.pump(tester, onFrame);
     await rest(tester);
-    await probe.finish(area, label, tail < 31);
+    if (stop.timedOut) _timeouts.add('$area/$key（${stop.frames} 格）');
+    await probe.finish(area, label, stop.timedOut);
   } finally {
     router.removeGlobalRoute(probe.pointer);
     probe.dispose();
@@ -227,7 +226,7 @@ Future<void> _visitSegments(
           '${key}tabVisit${index}_${++i}',
           '$names → ${target.label}',
           () => tester.tap(finder),
-          quiet,
+          SurveyStop(quiet),
         );
         if (!bar.mounted ||
             (bar.widget as GlassSegmented).selected != target.value) {
