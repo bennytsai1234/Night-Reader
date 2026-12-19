@@ -29,13 +29,23 @@ import 'package:night_reader/features/reader/layout/reader_typography.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 
-import 'frame_capture.dart';
 import 'picture_bytes.dart';
 
 /// Linux 各工作目錄的截圖與網站短片存到專案忽略的硬碟目錄。
 Directory visualOutputDirectory(String name) => Platform.isLinux
-    ? recordingDirectory(Directory('.local/$name').absolute)
+    ? _onDisk(Directory('.local/$name').absolute)
     : Directory('${Directory.systemTemp.path}${Platform.pathSeparator}$name');
+
+/// 在實際寫入處檢查輸出資料夾在硬碟上，涵蓋指向記憶體檔案系統的連結。
+Directory _onDisk(Directory dir) {
+  dir.createSync(recursive: true);
+  final result = Process.runSync('stat', ['-f', '-c', '%T', '--', dir.path]);
+  final type = result.stdout.toString().trim();
+  if (result.exitCode != 0 || type == 'tmpfs' || type == 'ramfs') {
+    throw FileSystemException('截圖與短片要寫到硬碟，請更換輸出資料夾', dir.path);
+  }
+  return dir;
+}
 
 final Directory screenshotDir = visualOutputDirectory('night-reader-screens');
 

@@ -52,10 +52,6 @@ nr_test_storage() {
   esac
   TMPDIR=$(nr_disk_dir "$tmp") || return 1
   export TMPDIR
-  if [[ -n ${FRAME_RECORD:-} ]]; then
-    FRAME_RECORD=$(nr_disk_dir "$FRAME_RECORD") || return 1
-    export FRAME_RECORD
-  fi
 }
 
 nr_available_mib() {
@@ -91,7 +87,7 @@ nr_test_args() {
   local workload=ordinary
   local requested arg tags limit=4
   nr_args=()
-  if [[ -n ${FRAME_RECORD:-} || -n ${NR_SURVEY_ROOT:-} || ${FRAME_GC:-} == 1 ||
+  if [[ -n ${NR_SURVEY_ROOT:-} || ${FRAME_GC:-} == 1 ||
         ${FRAME_CPU:-} == 1 || -n ${FRAME_ATTRIBUTE:-} ]]; then
     workload=heavy
   fi

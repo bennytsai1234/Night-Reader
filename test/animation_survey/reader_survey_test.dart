@@ -2,7 +2,7 @@
 //
 // 從書架開書，叫出與收起選單、目錄抽屜（甩動、拖快速捲軸、點一章跳章）、排版
 // 面板（字號、行高、風格、關閉）、閱讀偏好（左右對齊、繁簡轉換）、朗讀、替換規則、
-// 自動翻頁、下一章上一章、拖章節進度條、點邊緣翻頁、慢拖正文、日夜切換，最後返回書架。
+// 自動翻頁、下一章上一章、拖章節進度條、點邊緣翻頁、連點翻頁、慢拖正文、日夜切換，最後返回書架。
 // 點擊區域改成左欄上一頁、右欄下一頁（預設是全部喚起選單，點邊緣不會翻頁）。
 @Tags(['animation_survey'])
 library;
@@ -420,6 +420,25 @@ void main() {
           readerTextPosition(tester).pixels - before,
           closeTo(-distance, 0.5),
           reason: '上一頁應捲動一頁',
+        );
+        // 翻頁（預設「慢」0.4 秒，48 幀）走到一半再點一下：第二下接著翻，
+        // 中途不能停一幀（#843）。
+        await _menu(tester, shown: false);
+        before = readerTextPosition(tester).pixels;
+        await step(
+          'reader32b',
+          '連點右邊緣兩下→連翻兩頁',
+          () => tester.tapAt(_rightEdge),
+          onFrame: (frame) async {
+            if (frame == 24) await tester.tapAt(_rightEdge);
+          },
+          minFrames: 26,
+          until: surveySteady(() => !readerTextPosition(tester).isPageTurning),
+        );
+        expect(
+          readerTextPosition(tester).pixels - before,
+          closeTo(2 * distance, 0.5),
+          reason: '連點兩下應捲動兩頁',
         );
         const steps = 12;
         const stepSize = 20.0;

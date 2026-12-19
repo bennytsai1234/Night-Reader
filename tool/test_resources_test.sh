@@ -21,7 +21,7 @@ check_jobs 8191 1 test/units
 check_jobs 4096 1 test/units
 check_jobs 17000 3 -j 3 test/units
 check_jobs 17000 1 --concurrency 1 test/units
-FRAME_RECORD="$work/video" check_jobs 17000 1 test/units
+NR_SURVEY_ROOT="$work/survey" check_jobs 17000 1 test/units
 nr_test_args --name polish test/units
 [[ ${nr_args[*]} == '-j 4 --name polish test/units' ]]
 nr_test_args --run-skipped --tags 'screens || polish'
@@ -104,13 +104,9 @@ echo 'ok   跨工作區並行，同工作區排隊不計時，取消後接手，
 ln -s /dev/shm "$work/memory"
 if nr_disk_dir "$work/memory" > /dev/null 2>"$work/error"; then exit 1; fi
 grep -q '需要硬碟' "$work/error"
-if FRAME_RECORD="$work/memory" bash tool/flutter_test.sh test/units 2>"$work/error"; then exit 1; fi
-grep -q '需要硬碟' "$work/error"
 if NR_SURVEY_ROOT="$work/memory" bash tool/animation_survey/run_all.sh tabs 2>"$work/error"; then exit 1; fi
 grep -q '需要硬碟' "$work/error"
-if FRAME_VIEW=1 FRAME_VIEW_DIR="$work/memory" bash tool/frame_budget_compare.sh HEAD test/frame_budget/tab_switch_frame_budget_test.dart 2>"$work/error"; then exit 1; fi
-grep -q '需要硬碟' "$work/error"
-echo 'ok   錄影路徑透過連結指向記憶體時也會拒絕'
+echo 'ok   巡檢資料夾透過連結指向記憶體時也會拒絕'
 
 # 在隔離的副本走非 Linux 的工作區鎖，不碰實際工作區。
 mkdir -p "$work/local"/{tool,.dart_tool/flutter_test.lock}
@@ -152,7 +148,7 @@ wait "$waiter"
 echo 'ok   剛建好目錄才寫入的持有人仍受保護，失效 pid 可接手'
 
 # 快測尚未放行時，動畫巡檢不能進入 Flutter。結束後不得留下鎖。
-echo 'import sys; sys.exit(0)' > tool/animation_survey/make_pages.py
+echo 'import sys; sys.exit(0)' > tool/animation_survey/collect.py
 mkdir "$lock"
 echo "$$" > "$lock/pid"
 NR_SURVEY_ROOT="$work" timeout 10s bash -c 'OSTYPE=msys; source "$0" --metrics tabs' \

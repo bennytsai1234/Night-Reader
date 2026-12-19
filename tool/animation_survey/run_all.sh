@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# 逐區巡檢淺色和深色，預設串流分析跳變，不寫逐幀錄影。
-# 用法：bash tool/animation_survey/run_all.sh [--metrics|--viewer] [區 ...]（預設全部）
-# FRAME_GC=1 或 FRAME_CPU=1 將診斷摘要寫進各區的淺深色日誌，可配 --metrics 免讀像素。
+# 逐區巡檢淺色和深色：固定時鐘逐幀讀實際畫上去的位置、大小與透明度
+# （`test/animation_survey/survey_samples.dart`），找收尾跳變與過程跳變，印出 JUMP
+# 開頭的行（`collect.py`、`jumps.py`），每步另印一行 SAMPLES：畫面在變、取樣值卻沒變
+# 的幀數（數值看不到的變化），最後做一頁總覽（`overview.py`）。
+# 用法：bash tool/animation_survey/run_all.sh [--metrics] [區 ...]（預設全部）
+# --metrics 不取樣，只量工作量。FRAME_GC=1 或 FRAME_CPU=1 將診斷摘要寫進各區的淺深色日誌。
 # 量字貼圖：SURVEY_GLYPH=1 SURVEY_ONLY=<一個鍵> bash tool/animation_survey/run_all.sh <區>
 # （字貼圖整個程序共用，一次只量一個鍵；不和 FRAME_GC=1 一起開）。
 # Linux 每輪在 /var/tmp 建獨立目錄，或用 NR_SURVEY_ROOT 指定硬碟位置。
-# --metrics 只量工作量，不檢查像素。--viewer 另做播放頁。預設找收尾跳變與過程跳變，印出 JUMP 開頭的行。
 set -u -o pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.." || exit 1
@@ -23,33 +25,22 @@ fi
 root=$(nr_disk_dir "$root") || exit 1
 root=$(mktemp -d "$root/night-reader-survey.XXXXXXXX") || exit 1
 NR_SURVEY_ROOT=$root
-tmp=$root/tmp
 if command -v cygpath >/dev/null 2>&1; then
   NR_SURVEY_ROOT=$(cygpath -m "$root")
-  tmp=$(cygpath -w "$tmp")
 fi
 mkdir -p .local && printf '%s\n' "$NR_SURVEY_ROOT" > .local/last-survey || exit 1
 export NR_SURVEY_ROOT
-# 錄影寫在系統暫存區：Windows 的 Dart 看 TEMP、TMP，Linux 看 TMPDIR。
-export TEMP="$tmp" TMP="$tmp" TMPDIR="$tmp"
 # Windows 的 python3 常是商店的空殼，先找 python。
 python=$(command -v python || command -v python3)
 output=checks
 case ${1:-} in
   --metrics) output=metrics; shift ;;
-  --viewer) output=viewer; shift ;;
 esac
 echo "巡檢結果 $output $root"
-unset SURVEY_DRY SURVEY_PIXEL_PYTHON
-if [[ $output == checks ]]; then
-  export SURVEY_PIXEL_PYTHON="$python"
-  if command -v cygpath >/dev/null 2>&1; then
-    SURVEY_PIXEL_PYTHON=$(cygpath -m "$python")
-  fi
-fi
+unset SURVEY_DRY
 if [[ $output == metrics ]]; then
   if [[ ${SURVEY_GLYPH:-} == 1 ]]; then
-    echo "字貼圖取樣請用預設巡檢或 --viewer" >&2
+    echo "字貼圖要取樣，請用預設巡檢" >&2
     exit 2
   fi
   export SURVEY_DRY=1 SURVEY_WARM=1
@@ -72,16 +63,16 @@ if [ "${SURVEY_GLYPH:-}" = 1 ]; then
 elif [[ ${FRAME_GC:-} == 1 || ${FRAME_CPU:-} == 1 ]]; then
   sampling_flags=(--enable-vmservice)
 fi
-mkdir -p "$root/tmp" "$root/logs" "$root/pages" || exit 1
+mkdir -p "$root/samples" "$root/logs" || exit 1
 areas=("$@")
 [ ${#areas[@]} -eq 0 ] && areas=(tabs launch launch2 shelf book reader search explore download sources mine mine2)
 if [[ -n ${SURVEY_ONLY:-} ]]; then
-  selected=$("$python" "$here/make_pages.py" --areas "${areas[@]}") || exit 1
+  selected=$("$python" "$here/collect.py" --areas "${areas[@]}") || exit 1
   read -r -a areas <<< "$selected"
 fi
 total=${#areas[@]}
 i=0
-# 沒錄成或沒做成頁面的；有一項就照樣錄完其他區，最後列出來、以非 0 結束。
+# 沒取樣成或判讀失敗的；有一項就照樣跑完其他區，最後列出來、以非 0 結束。
 failed=()
 for area in "${areas[@]}"; do
   i=$((i + 1))
@@ -100,12 +91,10 @@ for area in "${areas[@]}"; do
   done
   if [[ $output == metrics ]]; then continue; fi
   if [[ -n ${SURVEY_ONLY:-} ]] && ! grep -q "^SURVEY $area/" "$root/logs/$area-light.log"; then continue; fi
-  # grep 沒有對到任何一行時也是非 0，所以看的是 make_pages.py 自己的結束碼。
-  SURVEY_OUTPUT=$output "$python" "$here/make_pages.py" "$area" 2>&1 | grep -E "^PAGE|^JUMP|Error|缺少"
-  [ "${PIPESTATUS[0]}" -eq 0 ] || failed+=("$area 判讀")
+  "$python" "$here/collect.py" "$area" || failed+=("$area 判讀")
 done
-SURVEY_OUTPUT=$output "$python" "$here/make_pages.py" --coverage "${areas[@]}" || failed+=("步驟或總覽不完整")
-if [[ $output == viewer ]]; then
+SURVEY_OUTPUT=$output "$python" "$here/collect.py" --coverage "${areas[@]}" || failed+=("步驟或總覽不完整")
+if [[ $output == checks ]]; then
   "$python" "$here/overview.py" || failed+=("總覽頁面")
 fi
 if [ ${#failed[@]} -gt 0 ]; then

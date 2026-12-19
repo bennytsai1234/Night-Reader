@@ -20,19 +20,12 @@
 # 同一份程式超過門檻的幀數波動時，用 FRAME_REPEAT=N
 # 改前改後輪流各跑 N 次，表上每一格列出每一次的數字。
 #
-# - 只有交錯計時期間與其他量測互斥，錄影與組頁不占計時鎖。電腦上還有其他
+# - 只有交錯計時期間與其他量測互斥。電腦上還有其他
 #   flutter_tester 在跑（別人直接跑 flutter test）時只提醒，數字可能偏高；不結束任何程序。
 # - FRAME_ATTRIBUTE=1 照樣傳下去，但歸因本身會讓數字變大，只拿來找是誰，不拿來比前後。
 # - FRAME_GC=1、FRAME_CPU=1 照樣傳下去，並替 flutter test 加上它們要的 --enable-vmservice。
 # - FRAME_SIZE、FRAME_THEME（dark 時用深色跑，`app_harness.dart`）等其他環境變數照樣傳給測試。
 # - FRAME_BASE_TESTS=head 時改前也用目前的 test/support/ 與這幾個測試檔（見下面）。
-# - FRAME_VIEW=1 時量完再各錄一次影（FRAME_RECORD，`test/support/frame_budget.dart`），
-#   做成改前改後並排的頁面 `view.html`（`tool/frame_viewer/compare.py`）放在最後印出的資料夾，
-#   交給 html_preview、html_render 放進對話。錄影每幀多 0.3–0.5ms，表上的數字照不錄影那次
-#   （兩次都開 --enable-vmservice）；資料庫結果早一幀晚一幀就走不同路的情境，錄影和量測可能
-#   一次有動畫、一次沒有，頁面會標出來；
-#   原始畫面（一段約 0.3–1GB）放在 FRAME_VIEW_DIR（沒設時 Windows 有 D 槽用 D:/nr-motion，
-#   其餘用輸出資料夾），做完頁面就刪；FRAME_VIEW_KEEP=1 時留著，改頁面時直接拿來重做。改前還沒有錄影開關時，錄影那次借用目前的量測工具。
 # - 兩邊的完整輸出（base.log、head.log；FRAME_REPEAT 時第 2 次起是 base-2.log、head-2.log…）
 #   留在最後印出的資料夾，看每一幀的細節用；看完刪掉。
 #
@@ -215,9 +208,6 @@ case $repeat in
 esac
 base_commit=$(git rev-parse --verify "$ref^{commit}")
 nr_test_storage
-if [[ ${FRAME_VIEW:-} == 1 && -n ${FRAME_VIEW_DIR:-} ]]; then
-  FRAME_VIEW_DIR=$(nr_disk_dir "$FRAME_VIEW_DIR")
-fi
 tmp=${TMPDIR:-/tmp}
 lock="$tmp/night-reader-frame-budget.lock"
 out=$(mktemp -d "$tmp/nr-frame-budget-XXXXXX")
@@ -349,9 +339,8 @@ others() {
 }
 
 # 記回收記憶體與 CPU 取樣要連到測試的 VM。
-# FRAME_VIEW 的錄影要連 VM 暫停其他 isolate；量數字那次也開，兩次條件一樣。
 vm=()
-[ "${FRAME_GC:-}" = 1 ] || [ "${FRAME_CPU:-}" = 1 ] || [ "${FRAME_VIEW:-}" = 1 ] && vm=(--enable-vmservice)
+[ "${FRAME_GC:-}" = 1 ] || [ "${FRAME_CPU:-}" = 1 ] && vm=(--enable-vmservice)
 
 run() {
   local side=$1 name=$2 dir=$3 present=() f busy
@@ -410,52 +399,7 @@ for ((i = 1; i <= repeat; i++)); do
 done
 
 release_timing
-if [[ ${FRAME_VIEW:-} != 1 ]]; then release_build; fi
+release_build
 summarize "$out" | tee "$out/summary.md"
 
-# 錄影：兩邊各跑一次開了 FRAME_RECORD 的同一批測試，再做成並排頁。
-view() {
-  local rec py side name dir present f win
-  if [ -n "${FRAME_VIEW_DIR:-}" ]; then
-    rec=$FRAME_VIEW_DIR
-  elif [ -d /d ] && command -v cygpath >/dev/null 2>&1; then
-    rec=/d/nr-motion
-  else
-    rec=$out
-  fi
-  rec="$rec/rec-$(basename "$out")"
-  py=$(command -v python || command -v python3)
-  for side in base head; do
-    if [ $side = base ]; then name=改前; dir=$base; else name=改後; dir=$root; fi
-    present=()
-    for f in "${files[@]}"; do
-      [ -f "$dir/$f" ] && present+=("$f")
-    done
-    [ ${#present[@]} -gt 0 ] || continue
-    if [ ! -f "$dir/test/support/frame_capture.dart" ]; then
-      cp "$root/test/support/frame_capture.dart" "$root/test/support/frame_budget.dart" "$dir/test/support/"
-    fi
-    echo "  $name錄影" >&2
-    # 舊版每個測試檔都從 001 編號，各自寫到獨立資料夾。
-    for f in "${present[@]}"; do
-      win=$(nr_disk_dir "$rec/$side/${f//\//_}")
-      command -v cygpath >/dev/null 2>&1 && win=$(cygpath -m "$win")
-      nr_wait_memory
-      if ! (cd "$dir" && FRAME_RECORD="$win" flutter test -j 1 --run-skipped -t frame_budget --enable-vmservice "$f") >> "$out/record-$side.log" 2>&1; then
-        echo "  $name錄影的測試沒有全過，頁面只放錄到的段落；看 $out/record-$side.log" >&2
-      fi
-    done
-  done
-  release_build
-  "$py" "$root/tool/frame_viewer/compare.py" "$rec/base" "$rec/head" "$out/view.html" "$out/summary.md" >&2
-  if [ "${FRAME_VIEW_KEEP:-}" = 1 ]; then
-    echo "原始錄影留著（FRAME_VIEW_KEEP=1，看完刪掉）：$rec" >&2
-  else
-    rm -rf "$rec"
-  fi
-  local page=$out/view.html
-  command -v cygpath >/dev/null 2>&1 && page=$(cygpath -w "$page")
-  echo "並排頁：$page" >&2
-}
-[ "${FRAME_VIEW:-}" = 1 ] && view
 echo "完整輸出：$out（看完刪掉）" >&2

@@ -20,7 +20,7 @@ Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，發布 Android `
 
 - 本機快測用 `tool/flutter_test.sh {target}` 或下列專用工具。`{target}` 是測試檔或資料夾，其他參數照接，完整看完錯誤輸出。
 - 不同工作區可以並行測試。同一工作區共用建置產物，交給工具排隊。新增測試入口沿用 `tool/test_resources.sh`，用 `bash tool/test_resources_test.sh` 驗證。
-- 動畫巡檢用 `bash tool/animation_survey/run_all.sh [區域…]`。只看工作量在區域前加 `--metrics`，不錄影。預設逐幀查跳變，需播放才加 `--viewer`。版本比對用 `bash tool/frame_budget_compare.sh`，需要並排播放才加 `FRAME_VIEW=1`。自訂播放頁見 `.claude/skills/animation-dashboard/SKILL.md`。Linux 預設每輪寫到硬碟的 `/var/tmp`，回放用該輪輸出目錄。自訂錄影位置也要在硬碟上。
+- 動畫巡檢用 `bash tool/animation_survey/run_all.sh [區域…]`：固定時鐘逐幀讀實際畫上去的位置、大小與透明度，印出收尾跳變與過程跳變（`JUMP` 開頭的行）。只看工作量在區域前加 `--metrics`。動畫改前改後在兩個提交各跑一次比 `JUMP`，工作量用 `bash tool/frame_budget_compare.sh`。Linux 預設每輪寫到硬碟的 `/var/tmp`。
 - 合併前檢查：PR 的 CI（`.github/workflows/ci.yml`）
 - 高風險：`lib/core/database/`、`lib/core/backup/`、`lib/core/sync/`、`lib/core/storage/`、`lib/core/local_book/`、`lib/core/background_work/`、`lib/core/download/`、`lib/core/source_check/`、`lib/core/source_switch/`、`lib/core/playback/`、`lib/core/comic/`、`lib/core/engine/`、`lib/core/source/`、`lib/core/network/`、`lib/core/ai_repair/`、`lib/core/ai_find/`、`lib/core/diagnostics/`
 - 不能改：`lib/**/*.g.dart`
@@ -28,7 +28,7 @@ Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，發布 Android `
 ## 驗證
 
 - 本機只跑受影響的測試，在整個 `test/` 搜尋變更的符號與移除的文案。全套由 CI 執行（ADR 0049）。
-- 給使用者看畫面：小調整用模擬器的開發模式跑分支、改了就熱重載（`docs/agents/emulator.md`「開發模式」）；候選並排、淺深一起看時用 `test/support/screenshot.dart` 畫成 PNG，對照整個 App 時重拍 `test/screens/`。模擬器只看版面；找卡頓例外，照 ADR 0096 用限速的模擬器（`docs/agents/emulator.md`「找卡頓」）。
+- 給使用者看畫面：小調整用模擬器的開發模式跑分支、改了就熱重載（`docs/agents/emulator.md`「開發模式」）；候選並排、淺深一起看時用 `test/support/screenshot.dart` 畫成 PNG，對照整個 App 時重拍 `test/screens/`。模擬器只看版面；兩個例外：找卡頓照 ADR 0096 用限速的模擬器（`docs/agents/emulator.md`「找卡頓」），讓使用者挑動畫候選用不限速的 profile 建置（同一份文件「看動畫候選」）。
 - 查按鈕跳動、跑閱讀器離線壓測／原路回捲、錄 120 Hz 模擬器正文快滑／長捲品質驗收／CPU 取樣／繪製對照組，或測長捲記憶體：先讀 `docs/agents/perf-verification.md`。
 - 改到轉場、骨架換場、開 App 進場、跳章，或宣稱某段工作已離開主執行緒時，用 `tool/frame_budget_compare.sh` 量前後，表寫進 commit message。工作量不由 CI 擋，怎麼跑、怎麼看 `FRAME_WORK` 照 `docs/agents/main-thread.md`「量測工作量」。
 - 發測試版前的基本功能檢查由發版流程在 GitHub 的 Android 模擬器上用 Maestro 跑（`docs/agents/release.md`）；只有正式版才出錯時，agent 自己開模擬器重現（`docs/agents/emulator.md`）。

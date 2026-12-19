@@ -1,9 +1,9 @@
-"""把 pages/overview.json 做成總覽頁 pages/overview.html。
+"""把巡檢資料夾的 overview.json（`collect.py`）做成總覽頁 overview.html。
 
     python overview.py
 
-最上面列出每一步淺色深色找到的收尾跳變與過程跳變（`jumps.py`，做頁面時寫的
-jumps.json）。只有畫面在動（換頁、換場、骨架、捲動、其他動畫）時主執行緒超過 8ms 才算問題，
+最上面列出每一步淺色深色找到的收尾跳變與過程跳變（`jumps.py`，`collect.py`
+寫的 jumps.json）。只有畫面在動（換頁、換場、骨架、捲動、其他動畫）時主執行緒超過 8ms 才算問題，
 畫面靜止時的尖峰不算（使用者 2026-10-27 定的）。每一步一列：淺色、深色各一條
 逐幀的主執行緒長條（動畫中超過 8ms 的幀標紅、靜止時超過的標灰，長條頂到
 32ms 截掉、頂端標記），旁邊是動畫中超過 8ms 的幀數與動畫中最忙的一幀。最上面
@@ -11,16 +11,13 @@ jumps.json）。只有畫面在動（換頁、換場、骨架、捲動、其他�
 """
 from itertools import groupby
 import json
-import math
 import os
 import sys
 
-from PIL import Image
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from make_pages import survey_root  # noqa: E402
+from collect import survey_root  # noqa: E402
 
-PAGES = os.path.join(survey_root(), 'pages')
+ROOT = survey_root()
 
 AREA_NAMES = {
     'tabs': '換分頁', 'launch': '開 App 進場', 'launch2': '開 App 進場（書架 26 本）', 'shelf': '書架', 'book': '書籍詳情與目錄',
@@ -57,7 +54,7 @@ svg{display:block} .hot{color:var(--crit);font-weight:600}
 <p class="sub">電腦上 debug 模式逐幀量到的主執行緒時間，看的是問題落在哪個操作、哪一段，不是手機上的毫秒數。資料庫和 App 一樣在另一個 isolate，不在這些時間裡。8ms 是電腦上的上限（ADR 0036）；只算畫面在動的幀，畫面靜止時的尖峰（預留停頓）不算。</p>
 <div class="tiles" id="tiles"></div>
 <h2>收尾跳變與過程跳變</h2>
-<p class="sub">從逐幀錄影自動找的（<code>tool/animation_survey/jumps.py</code>）：收尾跳變是一段變化的最後一步比前幾步大很多；過程跳變是中間某一步比前後大很多、閃一格、開頭跳上去，或只有一格在變。只算變了的像素佔畫面 0.2% 以上的步。</p>
+<p class="sub">從逐幀讀到的位置、大小、透明度自動找的（<code>tool/animation_survey/jumps.py</code>）：收尾跳變是一段變化的最後一步比前幾步大很多；過程跳變是中間某一步比前後大很多、閃一格、開頭跳上去、停一幀，或沒有過渡、一幀就冒出、消失、換掉。</p>
 <div class="card"><div id="jumps"></div></div>
 <h2>動畫中超過 8ms 的幀數最多的 20 步（<i class="sw" style="background:var(--bar)"></i>淺色＋<i class="sw" style="background:var(--dark)"></i>深色）</h2>
 <div class="card"><div id="top"></div></div>
@@ -65,24 +62,14 @@ svg{display:block} .hot{color:var(--crit);font-weight:600}
 <div class="legend"><span><i class="sw" style="background:var(--ok)"></i>8ms 以內</span><span><i class="sw" style="background:var(--crit)"></i>動畫中超過 8ms</span><span><i class="sw" style="background:var(--still)"></i>靜止時超過 8ms（不算）</span><span><i class="sw" style="background:var(--move)"></i>畫面在動（換頁、換場、骨架、捲動、動畫）</span><span>長條頂到 32ms 截掉，頂端加粗表示更高</span></div>
 <div id="areas"></div>
 </div><div id="tip"></div>
+<script src="overview-data.js"></script>
 <script>
-// 資料編成 PNG（頁面有大小上限），讀回來再畫。
-const img = new Image();
-img.onload = () => {
-  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
-  const g = c.getContext('2d'); g.drawImage(img, 0, 0);
-  const px = g.getImageData(0, 0, c.width, c.height).data;
-  const bytes = new Uint8Array(px.length / 4 * 3);
-  for (let i = 0, j = 0; i < px.length; i += 4) { bytes[j++] = px[i]; bytes[j++] = px[i + 1]; bytes[j++] = px[i + 2]; }
-  const len = (bytes[0] << 24 | bytes[1] << 16 | bytes[2] << 8 | bytes[3]) >>> 0;
-  init(JSON.parse(new TextDecoder().decode(bytes.subarray(6, 6 + len))));
-};
-img.onerror = () => console.error('讀不到量測資料');
-img.src = /*DATA_PNG*/;
+if (typeof OVERVIEW_DATA === 'undefined') console.error('讀不到量測資料 overview-data.js');
+else init(OVERVIEW_DATA);
 function init(DATA){
 const AREAS = /*AREAS*/;
 const STILL = new Set(['靜止','紙','骨架停住']);
-// 這一幀畫面沒在變：照錄影量到的畫面變化，和單頁儀表板同一個判斷；舊的錄影沒有時照段落名稱。
+// 這一幀畫面沒在變：照量測時圖層有沒有變；沒有這一項時照段落名稱。
 const still = (m, i) => m.moving ? !m.moving[i] : STILL.has(m.phases[i]);
 const LIMIT = 8;
 const tip = document.getElementById('tip');
@@ -96,7 +83,7 @@ function stats(m){ if(!m) return null; const c=m.costs; let peak=0,at=-1,over=0;
   return {peak, at, over, n:c.length, phase:at<0?null:m.phases[at]}; }
 DATA.forEach(r=>{for(const k of ['light','dark']) if(r[k]) { r[k].phases=r[k].phases.flatMap(([p,n])=>Array(n).fill(p));
     if(r[k].moving) r[k].moving=r[k].moving.flatMap(([v,n])=>Array(n).fill(v)); }
-  r.ls=stats(r.light); r.ds=stats(r.dark); r.area=r.page.replace(/-(\d+|錄影中)$/,'');
+  r.ls=stats(r.light); r.ds=stats(r.dark);
   r.over=(r.ls?r.ls.over:0)+(r.ds?r.ds.over:0);});
 const fmt = v => v>=100? v.toFixed(0) : v.toFixed(1);
 
@@ -116,7 +103,7 @@ document.getElementById('tiles').innerHTML =
   document.getElementById('tiles').innerHTML+=`<div class="tile"><b>${list.length}</b><span>處跳變</span></div>`;
   if(!list.length){document.getElementById('jumps').innerHTML='<span class="key">沒有找到跳變。</span>';return;}
   let h='<table><tr><th>操作</th><th>淺深</th><th>種類</th><th class="num">第幾格</th><th>段落</th><th class="num">這一步／對照</th><th class="num">面積</th></tr>';
-  for(const {r,k,j} of list) h+=`<tr><td class="lbl">${AREAS[r.area]||r.area}｜${r.label}<br><span class="key">${r.key}（${r.page} 頁）</span></td>`+
+  for(const {r,k,j} of list) h+=`<tr><td class="lbl">${AREAS[r.area]||r.area}｜${r.label}<br><span class="key">${r.key}</span></td>`+
     `<td>${k==='light'?'淺色':'深色'}</td><td class="hot">${j.kind}：${j.what}</td><td class="num">${j.frame}</td><td>${j.phase||''}</td>`+
     `<td class="num">${j.step}／${j.ref}</td><td class="num">${(j.area*100).toFixed(2)}%</td></tr>`;
   document.getElementById('jumps').innerHTML=h+'</table>';
@@ -144,7 +131,7 @@ document.getElementById('tiles').innerHTML =
 
 // 每一步逐幀
 function strip(m, row, mode){
-  if(!m) return '<span class="key">沒有錄到</span>';
+  if(!m) return '<span class="key">沒有取樣</span>';
   const c=m.costs, bw=Math.max(0.5,Math.min(2.5,140/c.length)), W=Math.ceil(c.length*bw), H=34, cap=32;
   const y=v=>H-2-(H-6)*Math.min(v,cap)/cap;
   let s=`<svg width="${W}" height="${H}" data-row="${row}" data-mode="${mode}" style="cursor:crosshair">`;
@@ -170,7 +157,7 @@ for(const [area, idx] of Object.entries(byArea)){
     `<tr><th>操作</th><th>淺色逐幀</th><th class="num">動畫中超過 8ms</th><th class="num">動畫中最忙</th><th>深色逐幀</th><th class="num">動畫中超過 8ms</th><th class="num">動畫中最忙</th></tr>`;
   for(const i of idx){const r=DATA[i];
     const cell=(s)=> s?`<td class="num ${s.over?'hot':''}">${s.over} 幀</td><td class="num">${s.at<0?'—':fmt(s.peak)+' ms'}</td>`:'<td></td><td></td>';
-    html+=`<tr><td class="lbl">${r.label}<br><span class="key">${r.key}（${r.page} 頁）</span></td><td>${strip(r.light,i,'light')}</td>${cell(r.ls)}<td>${strip(r.dark,i,'dark')}</td>${cell(r.ds)}</tr>`;}
+    html+=`<tr><td class="lbl">${r.label}<br><span class="key">${r.key}</span></td><td>${strip(r.light,i,'light')}</td>${cell(r.ls)}<td>${strip(r.dark,i,'dark')}</td>${cell(r.ds)}</tr>`;}
   html+='</table></div>';
 }
 document.getElementById('areas').innerHTML=html;
@@ -186,27 +173,25 @@ document.querySelectorAll('svg[data-row]').forEach(svg=>{
 
 
 def main():
-    with open(os.path.join(PAGES, 'overview.json'), encoding='utf-8') as f:
+    with open(os.path.join(ROOT, 'overview.json'), encoding='utf-8') as f:
         data = json.load(f)
-    # 頁面有大小上限：段落名稱改成「名稱、連續幾幀」，頁面上再展開。
+    # 段落名稱改成「名稱、連續幾幀」縮小資料，頁面上再展開。
     for row in data:
         for mode in ('light', 'dark'):
             m = row.get(mode)
             if not m:
                 continue
-            # 舊錄影沒有 moving 時，頁面仍依段落判斷。
+            # 沒有 moving 時，頁面依段落判斷。
             for field in ('phases', 'moving'):
                 if field == 'phases' or m.get(field) is not None:
                     m[field] = [[v, len(list(run))] for v, run in groupby(m[field])]
-    raw = json.dumps(data, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-    payload = len(raw).to_bytes(4, 'big') + b'\0\0' + raw
-    side = math.ceil(math.sqrt(math.ceil(len(payload) / 3)))
-    payload += b'\0' * (side * side * 3 - len(payload))
-    data_png = os.path.join(PAGES, 'overview-data.png')
-    Image.frombytes('RGB', (side, side), payload).convert('RGBA').save(data_png, optimize=True)
-    html = TEMPLATE.replace('/*DATA_PNG*/', json.dumps(data_png.replace('\\', '/')))
-    html = html.replace('/*AREAS*/', json.dumps(AREA_NAMES, ensure_ascii=False))
-    out = os.path.join(PAGES, 'overview.html')
+    # 資料另放一個檔，頁面用 <script src> 讀（同一個資料夾）。
+    with open(os.path.join(ROOT, 'overview-data.js'), 'w', encoding='utf-8', newline='\n') as f:
+        f.write('const OVERVIEW_DATA = ')
+        json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
+        f.write(';\n')
+    html = TEMPLATE.replace('/*AREAS*/', json.dumps(AREA_NAMES, ensure_ascii=False))
+    out = os.path.join(ROOT, 'overview.html')
     with open(out, 'w', encoding='utf-8', newline='\n') as f:
         f.write(html)
     print(out, len(html), 'chars', len(data), 'steps')
