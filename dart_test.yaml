@@ -10,7 +10,7 @@ tags:
   # tool/flutter_test.sh --run-skipped -t frame_budget test/frame_budget
   frame_budget:
     skip: "量測用，平常不跑"
-  # 動畫巡檢預設不留影片，按需加 --viewer 產生回放：
+  # 動畫巡檢（逐幀讀數值找跳變），按需跑：
   # bash tool/animation_survey/run_all.sh [區 ...]
   animation_survey:
     skip: "動畫巡檢，按需執行"

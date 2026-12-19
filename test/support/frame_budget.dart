@@ -44,19 +44,10 @@
 // 接一幀直接推進，引擎不會在兩幀之間通知 Dart「有空檔」，手機上趁空檔做的
 // 回收（#130 換場途中那 12～13ms）在這裡不會發生，只有新生區滿了才回收。
 //
-// FRAME_RECORD=<資料夾> 時每段量測順便存下每一幀的畫面（`frame_capture.dart`，
-// FRAME_RECORD_SCALE 是畫質，預設 2 倍邏輯像素），一段一個子資料夾：
-// `frames.rgba`、`meta.json`（每幀的成本、在不在動、這段的名稱、手指在哪幾格按在哪裡）；
-// `tool/frame_budget_compare.sh` 的 FRAME_VIEW=1 用它做改前改後並排的頁面。
-// 要加 `--enable-vmservice`：讀像素要讓出真實時間，讀的時候透過 VM service
-// 暫停其他 isolate（資料庫），它們的進度才和不錄影時一樣。存畫面每幀多
-// 0.3–0.5ms，判斷照不錄影的那次數字。
-//
 // 第一次量測時（Linux）讀機器的 CPU 頻率上限與加速：上限被壓低或加速關閉
 // 時印一行 `FRAME_ENV …`。這種電腦上超過 8ms 的幀數會偏高，只比同一時段
 // 的改前改後，不跨時段比。
 
-import 'dart:convert';
 import 'dart:developer';
 import 'dart:io';
 import 'dart:isolate';
@@ -64,7 +55,6 @@ import 'dart:math' as math;
 
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
@@ -76,7 +66,6 @@ import 'package:vm_service/vm_service.dart' hide Isolate, Timeline;
 import 'package:vm_service/vm_service_io.dart';
 
 import 'animation_io_guard.dart';
-import 'frame_capture.dart';
 
 /// 一幀的成本，單位微秒。
 class FrameCost {
@@ -139,7 +128,7 @@ class FrameCost {
   final int painted;
 
   /// 這一幀實際重新排版了幾個 render object（[debugPrintLayouts] 印的每一行
-  /// 算一個；不用重排、直接回傳的不算）。只在 [frameLayouts] 或 [frameRecord] 開著時數。
+  /// 算一個；不用重排、直接回傳的不算）。只在 [frameLayouts] 開著時數。
   final int laidOut;
 
   /// 這一幀裡的同步讀寫檔（`animation_io_guard.dart`）；落在動畫中的，摘要會列出。
@@ -281,111 +270,11 @@ final bool frameGc = Platform.environment['FRAME_GC'] == '1';
 final bool frameCpu = Platform.environment['FRAME_CPU'] == '1';
 
 /// 環境變數 `FRAME_LAYOUTS=1` 時數每一幀實際重新排版了幾個 render object，
-/// 摘要的 `FRAME_WORK` 跟著列排版數。`FRAME_RECORD` 開著時也數（錄影的診斷要用）。
+/// 摘要的 `FRAME_WORK` 跟著列排版數。
 /// 數排版要框架每排一個就印一行，量到的時間會變大，沒要看排版數時不開。
 final bool frameLayouts = Platform.environment['FRAME_LAYOUTS'] == '1';
 
-/// 環境變數 `FRAME_RECORD`：每段量測存下畫面的資料夾（見檔頭）。沒設是 null。
-final String? frameRecord = switch (Platform.environment['FRAME_RECORD']) {
-  final value? when value.isNotEmpty => value,
-  _ => null,
-};
-
-/// FRAME_RECORD 存下的畫面相對手機邏輯尺寸的比例（`FRAME_RECORD_SCALE`，預設 2）。
-final double frameRecordScale =
-    double.tryParse(Platform.environment['FRAME_RECORD_SCALE'] ?? '') ?? 2;
-
-/// FRAME_RECORD 讀像素時用的 VM service 連線（整個測試程序共用一條）。
-Future<(VmService, String)>? _recordVm;
-var _recordPauseReported = false;
-List<String>? _recordOthers;
-var _recordCalls = 0;
-
-/// 剛量完的這一幀畫面和前一幀比有沒有變（[_ScreenPrint]），FRAME_RECORD
-/// 的錄影照它決定要不要重拍。
-var _frameChanged = true;
-
-/// 在 [body] 期間暫停這個測試以外的 isolate（資料庫、書源），結束再恢復；
-/// 只恢復自己暫停的。在 [WidgetTester.runAsync] 裡呼叫。
-Future<void> _withOthersPaused(Future<void> Function() body) async {
-  final (vm, self) = await (_recordVm ??= _connectVm('FRAME_RECORD'));
-  // isolate 清單每 60 次才重查一次，不必每幀都問 VM。
-  if (_recordOthers == null || ++_recordCalls % 60 == 0) {
-    _recordOthers = [
-      for (final ref in (await vm.getVM()).isolates ?? const <IsolateRef>[])
-        if (ref.id != null && ref.id != self) ref.id!,
-    ];
-  }
-  final others = _recordOthers!;
-  // 送出暫停就好，不等它回報停下：閒著的 isolate 本來就沒在跑，處理下一則
-  // 訊息前就會先停；在跑的下一次中斷檢查（微秒內）就停。
-  Future<void> each(Future<void> Function(String id) call) => Future.wait([
-    for (final id in others)
-      call(id).catchError((Object _) {
-        // 短命的 isolate 剛好結束了；下次重查清單時拿掉。
-        _recordOthers = null;
-      }),
-  ]);
-  await each((id) => vm.pause(id));
-  if (!_recordPauseReported) {
-    _recordPauseReported = true;
-    // ignore: avoid_print
-    print('FRAME_RECORD 讀像素時暫停其他 isolate ${others.length} 個');
-  }
-  try {
-    await body();
-  } finally {
-    await each((id) => vm.resume(id));
-  }
-}
-
-/// FRAME_RECORD 時記下手指按下的位置，頁面在那幾格的畫面上畫圈，看得出按了
-/// 什麼。量測輔助在點下去那一下之前呼叫 [watchTaps]；那時按下的記在第 0 幀
-/// （點下去之後畫出的第一幀），量測中按下的（拖動這類一幀送一步的手勢）記在
-/// 那一幀。位置是畫面寬高的比例。
-final _pendingTaps = <Offset>[];
-List<Map<String, Object>>? _recordingTaps;
-var _tapFrame = 0;
-var _watchingTaps = false;
-
-/// 開始記手指按下的位置（[_pendingTaps]）；沒開 FRAME_RECORD 時什麼都不做。
-/// [recordFrames] 結束時停。
-void watchTaps() {
-  if (frameRecord == null || _watchingTaps) return;
-  _watchingTaps = true;
-  _pendingTaps.clear();
-  GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
-}
-
-void _stopWatchingTaps() {
-  if (!_watchingTaps) return;
-  _watchingTaps = false;
-  GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
-}
-
-void _onPointer(PointerEvent event) {
-  if (event is! PointerDownEvent) return;
-  final view = WidgetsBinding.instance.platformDispatcher.implicitView!;
-  final size = view.physicalSize / view.devicePixelRatio;
-  final at = Offset(
-    event.position.dx / size.width,
-    event.position.dy / size.height,
-  );
-  final taps = _recordingTaps;
-  if (taps == null) {
-    _pendingTaps.add(at);
-  } else {
-    taps.add(_tapAt(_tapFrame, at));
-  }
-}
-
-Map<String, Object> _tapAt(int frame, Offset at) => {
-  'frame': frame,
-  'x': (at.dx * 1000).round() / 1000,
-  'y': (at.dy * 1000).round() / 1000,
-};
-
-/// 逐格錄影與 FRAME_RECORD 的 `meta.json` 共用的每幀量測（第一格保留微秒，供操作合計）。
+/// 動畫巡檢 `meta.json` 的每幀量測（第一格保留微秒，供操作合計）。
 Map<String, Object> frameMeta(List<FrameCost> costs) {
   double ms(int micros) => (micros / 100).round() / 10;
   return {
@@ -394,12 +283,12 @@ Map<String, Object> frameMeta(List<FrameCost> costs) {
       for (final cost in costs)
         cost.index == 0 ? cost.total / 1000 : ms(cost.total),
     ],
-    // 畫面在變的幀（ADR 0037，照圖層判斷），頁面只在這些幀標出超時。
+    // 畫面在變的幀（ADR 0037，照圖層判斷），總覽只在這些幀標出超時。
     'moving': [for (final cost in costs) cost.moving],
-    // 每格重建了幾個元件；舊的錄影沒有這個欄位，頁面不畫那一排。
+    // 每格重建了幾個元件。
     'rebuilt': [for (final cost in costs) cost.rebuilt],
-    // 診斷用（`tool/frame_viewer/diagnose.py`）：幀前（計時器、資料回來後的
-    // 處理）與讓出真實時間回來後的工作、重畫與排版幾個、同步讀寫檔幾次。
+    // 診斷用：幀前（計時器、資料回來後的處理）與讓出真實時間回來後的工作、
+    // 重畫與排版幾個、同步讀寫檔幾次。
     'before': [for (final cost in costs) ms(cost.beforeFrame + cost.async)],
     'painted': [for (final cost in costs) cost.painted],
     'laidOut': [for (final cost in costs) cost.laidOut],
@@ -409,57 +298,6 @@ Map<String, Object> frameMeta(List<FrameCost> costs) {
       'gcOld': [for (final cost in costs) ms(cost.oldGcMicros)],
     },
   };
-}
-
-/// FRAME_RECORD 時每段量測存下的畫面，等 [describeFrames] 給它名稱。照
-/// 每一幀對回去：量測輔助常把幾段接起來、前面補一幀「點下去」或切成兩段
-/// 才交給摘要，清單本身不是 [recordFrames] 傳回的那一份。
-final _recordings = Expando<_Recording>();
-var _recordingCount = 0;
-
-// 每個測試檔都會重設編號，連續寫入同一目錄時接在上一檔之後。
-Directory _nextRecordingDirectory(String root) {
-  while (true) {
-    final number = (++_recordingCount).toString().padLeft(3, '0');
-    final dir = Directory('$root${Platform.pathSeparator}$number');
-    if (!dir.existsSync()) return dir;
-  }
-}
-
-class _Recording {
-  _Recording(this.capture, this.test, this.frameMs, this.costs);
-  final FrameCapture capture;
-  final String test;
-  final double frameMs;
-  final List<FrameCost> costs;
-
-  /// [describeFrames] 給的名稱；一段錄影被切成幾段摘要時用「、」接起來。
-  String? label;
-
-  /// 手指按下的幀與位置（[watchTaps]）。
-  List<Map<String, Object>> taps = const [];
-
-  /// 點下去那一下（量測輔助補在最前面、第 -1 幀）主執行緒花的時間；
-  /// 直接逐幀量、沒有點的段落是 null。
-  int? tapMicros;
-
-  /// 寫 `meta.json`；量完還沒有摘要時 [label] 是 null。
-  void write() {
-    File('${capture.dir.path}${Platform.pathSeparator}meta.json')
-        .writeAsStringSync(
-          jsonEncode({
-            'test': test,
-            'label': label,
-            'width': capture.width,
-            'height': capture.height,
-            'frameMs': frameMs,
-            'phases': [for (final cost in costs) cost.note ?? ''],
-            if (tapMicros case final tap?) 'tapMs': tap / 1000,
-            if (taps.isNotEmpty) 'taps': taps,
-            ...frameMeta(costs),
-          }),
-        );
-  }
 }
 
 var _frameEnvironmentReported = false;
@@ -858,7 +696,7 @@ class _ScreenPrint {
 /// [FrameCost.moving]。[visuallyStill] 在每一幀量完時呼叫，回傳 true 代表
 /// 這一幀畫面上沒有在變（例如整個畫面被一張拍好的圖蓋住，或拍好圖停在骨架
 /// 等換場，ADR 0035 的長完停）：底下重建、重畫再多都看不到，不算在動。
-/// [afterFrame] 在每一幀量完之後呼叫，不算進任何一幀（逐格錄影存畫面用）。
+/// [afterFrame] 在每一幀量完之後呼叫，不算進任何一幀（動畫巡檢讀數值用）。
 /// 量測期間接上 [debugOnRebuildDirtyWidget] 數每一幀重建幾個元件
 /// （[FrameCost.rebuilt]），結束還原；原本掛著的迴呼照樣收到。
 Future<List<FrameCost>> recordFrames(
@@ -873,66 +711,21 @@ Future<List<FrameCost>> recordFrames(
   Duration frameDuration = const Duration(milliseconds: 16),
   bool realAsync = false,
 }) async {
-  final root = frameRecord;
-  final capture = root == null
-      ? null
-      : FrameCapture(
-          _nextRecordingDirectory(root),
-          scale: frameRecordScale,
-          around: _withOthersPaused,
-          // 這裡的頁面不逐格比像素，直接照存的大小畫；逐格錄影的儀表板要比。
-          direct: true,
-        );
-  if (capture != null) {
-    watchTaps();
-    _recordingTaps = [for (final at in _pendingTaps) _tapAt(0, at)];
-    _pendingTaps.clear();
-  }
-  try {
-    final costs = await SyncIoGuard.run(
-      (guard) => _recordFrames(
-        tester,
-        guard,
-        until: until,
-        note: note,
-        visuallyStill: visuallyStill,
-        onFrame: capture == null
-            ? onFrame
-            : (frame) async {
-                _tapFrame = frame;
-                if (onFrame != null) await onFrame(frame);
-              },
-        afterFrame: capture == null
-            ? afterFrame
-            : (frame) async {
-                if (afterFrame != null) await afterFrame(frame);
-                await capture.capture(tester, unchanged: !_frameChanged);
-              },
-        tailFrames: tailFrames,
-        maxFrames: maxFrames,
-        frameDuration: frameDuration,
-        realAsync: realAsync,
-      ),
-    );
-    if (capture != null) {
-      await capture.flush(tester);
-      final recording = _Recording(
-        capture,
-        tester.testDescription,
-        frameDuration.inMicroseconds / 1000,
-        costs,
-      )..taps = _recordingTaps ?? const [];
-      recording.write();
-      for (final cost in costs) {
-        _recordings[cost] = recording;
-      }
-    }
-    return costs;
-  } finally {
-    capture?.close();
-    _recordingTaps = null;
-    _stopWatchingTaps();
-  }
+  return SyncIoGuard.run(
+    (guard) => _recordFrames(
+      tester,
+      guard,
+      until: until,
+      note: note,
+      visuallyStill: visuallyStill,
+      onFrame: onFrame,
+      afterFrame: afterFrame,
+      tailFrames: tailFrames,
+      maxFrames: maxFrames,
+      frameDuration: frameDuration,
+      realAsync: realAsync,
+    ),
+  );
 }
 
 Future<List<FrameCost>> _recordFrames(
@@ -989,7 +782,7 @@ Future<List<FrameCost>> _recordFrames(
     debugProfilePaintsEnabled = true;
   }
   // 排版數：框架每真的排一個 render object 就印一行「Laying out …」。
-  final countLayouts = frameLayouts || frameRecord != null;
+  final countLayouts = frameLayouts;
   if (countLayouts) debugPrintLayouts = true;
   if (_rebuildStarts) {
     // 框架每次排重建都印一段堆疊，只留第一行的 widget 名稱。
@@ -1084,7 +877,6 @@ Future<List<FrameCost>> _recordFrames(
       guard.frame = null;
       final screen = _ScreenPrint();
       changed.add(!screen.sameAs(previous));
-      _frameChanged = changed.last;
       still.add(visuallyStill?.call() ?? false);
       previous = screen;
       if (afterFrame != null) await afterFrame(index);
@@ -1216,15 +1008,6 @@ String describeFrames(
 }) {
   final first = costs.where((c) => c.index == 0).firstOrNull;
   tapMicros ??= costs.where((c) => c.index == -1).firstOrNull?.total;
-  final recording = costs
-      .map((cost) => _recordings[cost])
-      .firstWhere((r) => r != null, orElse: () => null);
-  if (recording != null) {
-    recording
-      ..label = [?recording.label, label].join('、')
-      ..tapMicros ??= tapMicros
-      ..write();
-  }
   String ms(int us) => (us / 1000).toStringAsFixed(1);
   final limit = ms(over.inMicroseconds);
   final totals = [for (final cost in costs) cost.total]..sort();
@@ -1301,7 +1084,7 @@ String describeFrames(
 }
 
 /// 一段量測的工作量：動畫中（`moving && index > 0`，點下去那一幀與預留停頓
-/// 不算）每一項的單幀最大值。排版只在 [frameLayouts] 或 [frameRecord] 開著、有數時列。
+/// 不算）每一項的單幀最大值。排版只在 [frameLayouts] 開著、有數時列。
 FrameWork workOf(List<FrameCost> costs) {
   final animated = [
     for (final cost in costs)
@@ -1312,11 +1095,7 @@ FrameWork workOf(List<FrameCost> costs) {
     'painted' => cost.painted,
     _ => cost.laidOut,
   };
-  final items = [
-    'rebuilt',
-    'painted',
-    if (frameLayouts || frameRecord != null) 'laidOut',
-  ];
+  final items = ['rebuilt', 'painted', if (frameLayouts) 'laidOut'];
   return FrameWork(
     frames: animated.length,
     peaks: {

@@ -2,32 +2,31 @@
 // docs/research/pixel-snap-text.md）。幀預算只量主執行緒，這裡補上繪製那一半。
 //
 // 跑法：`tool/flutter_test.sh --enable-impeller --enable-vmservice <測試>`。測試平常不真的
-// 畫（每幀交給引擎後不經過字貼圖）；開 Impeller 後，逐格錄影每格拍的畫面
-// （`frame_recording.dart`）走和手機一樣的字貼圖，引擎的 `CreateGlyphAtlas`、
-// `UpdateAtlasBitmap` 記進 Dart 的時間軸（Embedder）。
+// 畫（每幀交給引擎後不經過字貼圖）；開 Impeller 後，每幀拍一張不存的圖
+// （[paintOnce]）走和手機一樣的字貼圖，引擎的 `CreateGlyphAtlas`、
+// `UpdateAtlasBitmap` 記進 Dart 的時間軸（Embedder）。動畫巡檢的 `SURVEY_GLYPH=1`
+// 就是這樣量（`test/animation_survey/survey_support.dart`）：
 //
 //   final clock = await GlyphAtlasClock.start(tester);
 //   await paintOnce(tester);       // 靜止畫面的字先進字貼圖（手機上早就畫過）
 //   await clock.reset(tester);
 //   await action();
-//   await recordAnimation(tester, name: name,
-//       phase: () { clock.mark(); return ...; }, until: ...);
-//   print(await clock.attach(tester, '${frameRecordingDir.path}/$name'));
+//   final costs = await recordFrames(tester, until: ...,
+//       afterFrame: (_) async { clock.mark(); await paintOnce(tester); });
+//   final glyph = await clock.perFrame(tester, costs.length);
 //   await clock.dispose(tester);
 //
-// `attach` 把每格新字畫進字貼圖的時間寫進 meta.json 的 `glyph`，動畫儀表板多一排
-// 「建字貼圖」。注意：
+// 注意：
 // - 字貼圖整個測試程序共用、只增不減：同一個程序裡先跑過的動畫，後面再跑就
 //   看起來沒有成本。改前改後、第一次與再一次都要各自一個 `flutter test`，或在
 //   同一個程序裡明確量「再一次」。
 // - 不和 `FRAME_GC=1` 一起用：它會改掉時間軸的設定。
-// - 時間軸整段錄完才取一次：每格拍圖都有一筆 `DoMakeRasterSnapshot`，`attach`
-//   核對每一格都找得到，前面的被緩衝區蓋掉時直接失敗，不會靜靜地少算。
+// - 時間軸整段量完才取一次：每幀拍圖都有一筆 `DoMakeRasterSnapshot`，
+//   [GlyphAtlasClock.perFrame] 核對每一幀都找得到，前面的被緩衝區蓋掉時直接
+//   失敗，不會靜靜地少算。
 // - 時間是電腦上的：返回書架（#283 改前）電腦 28ms、手機 37ms，手機約慢 1.3 倍，
 //   只當數量級。
-import 'dart:convert';
 import 'dart:developer';
-import 'dart:io';
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
@@ -72,7 +71,7 @@ class GlyphAtlasClock {
     });
   }
 
-  /// 每格畫完、拍圖之前叫（放在 recordAnimation 的 phase 裡）。
+  /// 每幀量完、拍圖之前叫（放在 recordFrames 的 afterFrame 裡）。
   void mark() => _marks.add(Timeline.now);
 
   /// 每格拍圖時：建字貼圖總時間（含沒有新字時的查找）、新字畫進貼圖的時間、
@@ -123,38 +122,28 @@ class GlyphAtlasClock {
     return (atlas: atlas, fresh: fresh, snapshot: snapshot);
   }
 
-  /// 把每格的字貼圖時間加進錄影的 meta.json（`glyph`：新字畫進貼圖的時間）。
-  Future<String> attach(WidgetTester tester, String dir) async {
+  /// 前 [frames] 幀每幀新字畫進貼圖的時間（`fresh`）與建字貼圖總時間
+  /// （`atlas`，含沒有新字時的查找），ms。
+  Future<({List<double> fresh, List<double> atlas})> perFrame(
+    WidgetTester tester,
+    int frames,
+  ) async {
     final r = await collect(tester);
-    final file = File('$dir${Platform.pathSeparator}meta.json');
-    final meta = jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
-    final frames = (meta['phases'] as List).length;
     final missing = [
-      for (var i = 0; i < frames && i < r.snapshot.length; i++)
-        if (r.snapshot[i] == 0) i,
+      for (var i = 0; i < frames; i++)
+        if (i >= r.snapshot.length || r.snapshot[i] == 0) i,
     ];
     if (missing.isNotEmpty) {
       throw StateError(
         '第 ${missing.take(5).join('、')} 格找不到拍圖的事件：時間軸的緩衝區'
-        '可能蓋掉了前面，這段的建字時間不可信（錄短一點再量）',
+        '可能蓋掉了前面，這段的建字時間不可信（量短一點再量）',
       );
     }
     double round(double v) => (v * 100).round() / 100;
-    meta['glyph'] = [for (final v in r.fresh.take(frames)) round(v)];
-    meta['glyphAtlas'] = [for (final v in r.atlas.take(frames)) round(v)];
-    file.writeAsStringSync(jsonEncode(meta));
-    final phases = (meta['phases'] as List).cast<String>();
-    final byPhase = <String, double>{};
-    final firstFrames = <String>[];
-    for (var i = 0; i < frames && i < r.fresh.length; i++) {
-      byPhase[phases[i]] = (byPhase[phases[i]] ?? 0) + r.fresh[i];
-      if (r.fresh[i] > 0.05) {
-        firstFrames.add('#$i(${phases[i]}) ${r.fresh[i].toStringAsFixed(2)}');
-      }
-    }
-    return 'frames=$frames 新字 by phase: '
-        '${byPhase.entries.map((e) => '${e.key} ${e.value.toStringAsFixed(2)}').join(', ')}'
-        '\n  frames with 新字: ${firstFrames.join('; ')}';
+    return (
+      fresh: [for (final v in r.fresh.take(frames)) round(v)],
+      atlas: [for (final v in r.atlas.take(frames)) round(v)],
+    );
   }
 }
 

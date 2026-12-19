@@ -1,4 +1,4 @@
-// 全 App 搜尋區的動畫儀表板探索（每個使用者操作一步）。
+// 全 App 搜尋區的動畫巡檢（每個使用者操作一步）。
 @Tags(['animation_survey'])
 library;
 

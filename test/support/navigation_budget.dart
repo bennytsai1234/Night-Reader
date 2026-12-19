@@ -117,8 +117,6 @@ Future<List<FrameCost>> measureActivity(
   Future<void> Function(int frame)? afterFrame,
   int tailFrames = 60,
 }) => SyncIoGuard.run((_) async {
-  // 錄影時記下手指按在哪裡，頁面在那幾格畫圈（FRAME_RECORD）。
-  watchTaps();
   final clock = Stopwatch()..start();
   await action();
   final tap = clock.elapsedMicroseconds;
