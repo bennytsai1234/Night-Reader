@@ -7,6 +7,7 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
@@ -234,9 +235,9 @@ void main() {
       expect(textIn(tocHeader, skeleton: false), findsOneWidget);
     });
 
-    testWidgets('when the data arrives the skeleton takes its shape a frame '
-        'before the content is laid out under it', (tester) async {
-      // 從搜尋結果進來：手上的書只有一句簡介；資料庫裡的那本簡介長得多。
+    testWidgets('when the data differs the skeleton keeps its shape until '
+        'the content shows', (tester) async {
+      // 手上的書只有一句簡介；資料庫裡的那本簡介長得多。
       final entry = bookWith()
         ..intro = '短簡介。'
         ..totalChapterNum = 40;
@@ -246,31 +247,15 @@ void main() {
       final before = skeletonTop();
 
       bookDao.gate.complete();
-      for (var frame = 0; frame < 100 && skeletonTop() == before; frame++) {
-        await tester.pump();
+      // 資料到了、內容在底下排好、換場播完前，骨架一直是原本的樣子。
+      for (var frame = 0; frame < 100; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        if (textIn(tocHeader, skeleton: true).evaluate().isEmpty) break;
+        expect(skeletonTop(), before, reason: '第 $frame 格骨架變了形');
       }
-      expect(skeletonTop(), greaterThan(before), reason: '簡介變長，目錄往下');
-      expect(
-        textIn(tocHeader, skeleton: false),
-        findsNothing,
-        reason: '骨架變形的那一幀還不建內容',
-      );
-      expect(skeletonLayer(tester).presence.value, 1);
-
-      for (
-        var frame = 0;
-        frame < 100 && textIn(tocHeader, skeleton: false).evaluate().isEmpty;
-        frame++
-      ) {
-        await tester.pump();
-      }
-      expect(
-        tester.getRect(textIn(tocHeader, skeleton: false)).top,
-        skeletonTop(),
-      );
-      expect(skeletonLayer(tester).presence.value, 1, reason: '換場還沒開始');
       await tester.pumpAndSettle();
       expect(textIn(tocHeader, skeleton: true), findsNothing);
+      expect(textIn(tocHeader, skeleton: false), findsOneWidget);
     });
 
     testWidgets('with animations disabled the content replaces it at once', (
@@ -291,10 +276,15 @@ void main() {
     });
   });
 
-  group('when the data arrives the skeleton first takes its shape', () {
-    /// 資料到了之後骨架的最後一種樣子和換上來的內容一條一條對得上（細節
-    /// 檢查同一套量法）；換場前那幾種是照進頁時手上的書猜的，不比。
-    Future<void> expectLastSkeletonMatches(WidgetTester tester) async {
+  group('the skeleton only draws what the stored book tells', () {
+    /// 骨架從頭到尾只有一種樣子（資料到了不變形），畫出來的每一條都和
+    /// 換上來的內容對得上（細節檢查同一套量法）；沒畫的地方（章名、書源
+    /// 狀態）留白，不算。[matches] 是 false 時資料和手上的書不同，只看
+    /// 不變形。
+    Future<void> expectHeldSkeleton(
+      WidgetTester tester, {
+      bool matches = true,
+    }) async {
       final watch = await watchSkeletonHandoffs(
         tester,
         () async => bookDao.gate.complete(),
@@ -304,8 +294,14 @@ void main() {
       expect(slots, hasLength(2));
       for (final slot in slots) {
         expect(slot['stuck'], isNull, reason: '${slot['place']}');
-        final last = (slot['snapshots']! as List).last as Map;
-        expect(last['problems'], isEmpty, reason: '${slot['place']}');
+        final snapshots = slot['snapshots']! as List;
+        expect(snapshots, hasLength(1), reason: '${slot['place']} 變了形');
+        if (!matches) continue;
+        final problems = [
+          for (final problem in (snapshots.single as Map)['problems'] as List)
+            if ((problem as Map)['kind'] != 'missing') problem,
+        ];
+        expect(problems, isEmpty, reason: '${slot['place']}');
       }
     }
 
@@ -338,10 +334,10 @@ void main() {
             for (var i = 13; i < 30; i++) chapter(i, '第$i章 聽雨'),
           ],
         );
-        await expectLastSkeletonMatches(tester);
+        await expectHeldSkeleton(tester);
       });
 
-      testWidgets('a book from search whose stored copy has no intro '
+      testWidgets('a stored copy that changed keeps the skeleton as it was '
           '(${brightness.name})', (tester) async {
         final entry = bookWith()
           ..intro = '搜尋結果帶的簡介，' * 6
@@ -351,9 +347,53 @@ void main() {
           ..latestChapterTitle = '第40章 夜深'
           ..isInBookshelf = false;
         await pumpDetail(tester, entry, stored: stored, brightness: brightness);
-        await expectLastSkeletonMatches(tester);
+        await expectHeldSkeleton(tester, matches: false);
       });
     }
+
+    testWidgets('a book from a search result draws nothing below the header', (
+      tester,
+    ) async {
+      final result = SearchBook(
+        bookUrl: bookUrl,
+        origin: 'https://s.example',
+        name: '夜讀測試書',
+        author: '某作者',
+        intro: '搜尋結果帶的簡介，' * 6,
+        latestChapterTitle: '第40章 夜深',
+      );
+      await pumpDetail(
+        tester,
+        bookWith()..isInBookshelf = false,
+        stored: bookWith()
+          ..originName = '測試書源'
+          ..intro = '書源給的簡介，' * 12
+          ..totalChapterNum = 40
+          ..isInBookshelf = false,
+        home: BookDetailPage(
+          searchBook: AggregatedSearchBook(book: result, sources: const []),
+        ),
+      );
+      final watch = await watchSkeletonHandoffs(
+        tester,
+        () async => bookDao.gate.complete(),
+      );
+      final body = [
+        for (final slot in watch.toJson())
+          if (((slot['snapshots']! as List).single as Map)['bars'] is List)
+            slot,
+      ];
+      // 頁首以下那一段：骨架沒有任何一條，資料到了直接換成內容。
+      expect(
+        body.where(
+          (slot) =>
+              (((slot['snapshots']! as List).single as Map)['bars'] as List)
+                  .isEmpty,
+        ),
+        hasLength(1),
+      );
+      expect(find.text('目錄（共 40 章）'), findsOneWidget);
+    });
   });
 
   testWidgets('reading is a floating capsule the chapter list ends above', (

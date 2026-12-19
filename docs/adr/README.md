@@ -30,6 +30,7 @@
 | [0024](0024-skeleton-drawn-from-last-screen.md) | 骨架照上次的畫面畫，骨架換場由左而右 |
 | [0041](0041-skeleton-breath-shared-gradient.md) | 骨架呼吸按顏色共用漸層，保留各形狀的畫法與位置 |
 | [0016](0016-reader-skeleton-from-the-real-page.md) | 閱讀器的正文骨架照一頁真正的行畫 |
+| [0100](0100-skeleton-only-what-is-known.md) | 骨架只畫有依據的部分，不知道的留白；資料到了不變形，直接換場 |
 | [0061](0061-comic-preload-follows-the-text-reader.md) | 漫畫預載照文字閱讀器：前後各 2 話的圖片清單、畫面上下各 3000 點的圖先解碼，範圍外放掉；解碼好的圖自己管、不用 Flutter 圖片快取；CBZ 記住每張的位置直接讀 |
 
 ## 介面與動畫

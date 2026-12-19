@@ -1098,30 +1098,50 @@ void main() {
       matching: find.byType(GroupedSliceItem),
     );
 
-    testWidgets('draws row skeletons with the search box and toolbar placed', (
+    testWidgets(
+      'without a record: no rows, the search box and toolbar placed',
+      (tester) async {
+        gatedDao.gate = Completer<void>();
+        await pumpPage(tester);
+
+        // 還不知道有哪些書源：不畫列，也不先出「尚未加入書源」。
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(skeletonRows(), findsNothing);
+        expect(find.text('尚未加入書源'), findsNothing);
+        expect(find.byType(SearchField), findsOneWidget);
+        expect(find.byType(SelectActionBar), findsOneWidget);
+        final headerHeight = tester.getSize(find.byType(GlassNavHeader)).height;
+
+        gatedDao.gate!.complete();
+        await settleQueries(tester);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(SourceListSkeleton), findsNothing);
+        expect(find.byType(SourceItemTile), findsWidgets);
+        // 清單出現時頁首沒有長高。
+        expect(
+          tester.getSize(find.byType(GlassNavHeader)).height,
+          headerHeight,
+        );
+      },
+    );
+
+    testWidgets('the list shows where the remembered rows were', (
       tester,
     ) async {
+      await pumpPage(tester);
+      await tester.pumpWidget(const SizedBox());
+
       gatedDao.gate = Completer<void>();
       await pumpPage(tester);
-
-      expect(find.byType(CircularProgressIndicator), findsNothing);
-      expect(skeletonRows(), findsWidgets);
-      expect(find.byType(SearchField), findsOneWidget);
-      expect(find.byType(SelectActionBar), findsOneWidget);
       final skeletonTop = tester.getTopLeft(skeletonRows().first).dy;
-      final headerHeight = tester.getSize(find.byType(GlassNavHeader)).height;
-
       gatedDao.gate!.complete();
       await settleQueries(tester);
       await tester.pumpAndSettle();
-
-      expect(find.byType(SourceListSkeleton), findsNothing);
-      // 清單從骨架的位置出現，頁首沒有長高把它推開。
       expect(
         tester.getTopLeft(find.byType(SourceItemTile).first).dy,
         skeletonTop,
       );
-      expect(tester.getSize(find.byType(GlassNavHeader)).height, headerHeight);
     });
 
     testWidgets('remembers how many sources there were', (tester) async {
@@ -1240,9 +1260,9 @@ void main() {
         gatedDao.gate = Completer<void>();
         await pumpPage(tester);
 
-        // 和沒有紀錄一樣：當作有書源，先畫骨架、留好搜尋框與工具列。
+        // 和沒有紀錄一樣：當作有書源，留好搜尋框與工具列，不畫列。
         expect(tester.takeException(), isNull);
-        expect(skeletonRows(), findsWidgets);
+        expect(skeletonRows(), findsNothing);
         expect(find.byType(SearchField), findsOneWidget);
         expect(find.byType(SelectActionBar), findsOneWidget);
 

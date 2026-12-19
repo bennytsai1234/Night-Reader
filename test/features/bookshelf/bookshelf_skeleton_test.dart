@@ -9,6 +9,7 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
 import '../../support/layout_position.dart';
@@ -18,7 +19,8 @@ void main() {
   Future<void> pump(
     WidgetTester tester, {
     required bool grid,
-    int? bookCount,
+    // 預設是書多到超出畫面的書架。
+    int? bookCount = 500,
     List<ShelfSkeletonTitle> titles = const [],
     EdgeInsets padding = const EdgeInsets.symmetric(horizontal: 16),
   }) async {
@@ -41,6 +43,16 @@ void main() {
       ),
     );
   }
+
+  testWidgets('without a record of the shelf the skeleton draws no books', (
+    tester,
+  ) async {
+    for (final grid in [true, false]) {
+      await pump(tester, grid: grid, bookCount: null);
+      expect(find.byType(SkeletonBox), findsNothing);
+      expect(find.byType(SkeletonText), findsNothing);
+    }
+  });
 
   testWidgets('grid skeleton fills the screen with cover-shaped boxes', (
     tester,

@@ -13,8 +13,8 @@ import 'book_info_toc_bar.dart';
 /// 書籍詳情頁首以下的資訊分組、簡介與目錄標題的骨架。放在 [Skeleton] 底下
 /// 才會呼吸。
 ///
-/// 只畫存著的書（[book]）上有依據的部分：來源、分類、字數、最新章節照真正
-/// 的文字量；簡介有字才畫，沒有的話還不知道書源給不給，從那裡往下留白；
+/// 只畫存著的書（[book]）上有依據的部分：分類、字數、最新章節照真正的文字
+/// 量（來源一列的書源名稱位置看書源狀態膠囊多寬，等資料，留白）；簡介有字才畫，沒有的話還不知道書源給不給，從那裡往下留白；
 /// 知道章數才畫目錄標題列。書源狀態的字與章名要等資料，留白。資料到了直接
 /// 照骨架換場換成內容，不先變形（docs/design/screens.md「書籍詳情」）。
 class BookDetailSkeleton extends StatelessWidget {
@@ -36,9 +36,13 @@ class BookDetailSkeleton extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 書源狀態的小膠囊要等資料才知道寫什麼，留白。
+          // 書源狀態的小膠囊要等資料才知道寫什麼，留白；書源名稱排在它左邊，
+          // 位置跟著它的寬度，也留白（本地書沒有膠囊，照畫）。
           _Shaped(
-            BookInfoDetails(book: book, statusChip: const SizedBox.shrink()),
+            BookInfoDetails(
+              book: book.isLocal ? book : book.copyWith(originName: ''),
+              statusChip: const SizedBox.shrink(),
+            ),
           ),
           if (intro.isNotEmpty) ...[
             _Shaped(BookInfoIntro(book: book)),
