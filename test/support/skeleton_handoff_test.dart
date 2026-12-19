@@ -105,6 +105,14 @@ void main() {
     return watch;
   }
 
+  Iterable<String> viewerProblems(SkeletonHandoffWatch watch) sync* {
+    for (final snapshot in watch.toJson().single['snapshots'] as List) {
+      for (final problem in snapshot['problems'] as List) {
+        yield problem['kind'] as String;
+      }
+    }
+  }
+
   testWidgets('骨架留白的地方不算缺漏', (tester) async {
     final watch = await watchStages(tester, [
       0,
@@ -112,11 +120,13 @@ void main() {
     ], skeleton: (_) => const SizedBox.shrink());
     expect(watch.sawAny, isTrue);
     expect(watch.findings(), isEmpty);
+    expect(viewerProblems(watch), isEmpty);
   });
 
   testWidgets('載入中骨架變了形要報', (tester) async {
     final watch = await watchStages(tester, [0, 1, 2]);
     expect(watch.findings().single, contains('變了形'));
+    expect(viewerProblems(watch), contains('reshaped'));
   });
 
   const bar = Rect.fromLTWH(10, 10, 100, 8);
