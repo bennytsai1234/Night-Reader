@@ -34,10 +34,10 @@
 
 量得到的做法（2026-11-18 跑通）：
 
-- 用 `flutter test --enable-impeller --enable-vmservice`。這台電腦的 `flutter_tester` 帶 Vulkan 版 Impeller，拍畫面（`layer.toImage`，逐格錄影本來就每格拍一張）會走和手機一樣的字貼圖。
+- 用 `flutter test --enable-impeller --enable-vmservice`。這台電腦的 `flutter_tester` 帶 Vulkan 版 Impeller，拍畫面（`layer.toImage`，量字貼圖時每格拍一張、不存檔）會走和手機一樣的字貼圖。
 - 時間軸打開 `Embedder`（`setVMTimelineFlags(['Embedder'])`），引擎的 `CreateGlyphAtlas`、`UpdateAtlasBitmap`、`BulkUpdateAtlasBitmap` 會記進 Dart 的時間軸，和 `Timeline.now` 同一個時鐘；每格拍圖前記下時刻，事件照時刻歸到那一格。
 - 靜止的畫面先拍一張再開始記：手機上靜止的畫面早就畫過，那些字已經在貼圖裡；測試平常不真的畫，不先拍的話第一格會把整個畫面的字都算成新字。
-- 每個場景一個 `flutter test` 程序：貼圖整個程序共用，同一個程序裡先跑過的動畫會讓後面的看起來沒有成本（也因此不照動畫儀表板「先暖身一次」的做法，暖身換成開 App 後先拍一張靜止畫面）。
+- 每個場景一個 `flutter test` 程序：貼圖整個程序共用，同一個程序裡先跑過的動畫會讓後面的看起來沒有成本（也因此不照動畫巡檢「先暖身一次」的做法，暖身換成開 App 後先拍一張靜止畫面）。
 
 對照（確認量的是對的）：把 #283 的對齊暫時拿掉，返回書架頭 20 幀補建字貼圖合計 28.4ms（最重兩幀 8.3、8.8ms）；照現在的對齊是 0。手機上 #283 改前同一個操作是 14.4、13.4、5.0、2.0、2.7ms（合計 37.5ms），改後只剩一次 0.7ms。電腦和手機的書架內容不同，換算只能當數量級：手機約是電腦的 1.3 倍。
 
