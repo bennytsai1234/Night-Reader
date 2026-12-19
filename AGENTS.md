@@ -29,7 +29,7 @@ Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，發布 Android `
 
 - 本機只跑受影響的測試，在整個 `test/` 搜尋變更的符號與移除的文案。全套由 CI 執行（ADR 0049）。
 - 給使用者看畫面：小調整用模擬器的開發模式跑分支、改了就熱重載（`docs/agents/emulator.md`「開發模式」）；候選並排、淺深一起看時用 `test/support/screenshot.dart` 畫成 PNG，對照整個 App 時重拍 `test/screens/`。模擬器只看版面；找卡頓例外，照 ADR 0096 用限速的模擬器（`docs/agents/emulator.md`「找卡頓」）。
-- 查按鈕跳動、跑閱讀器離線壓測／原路回捲／逐幀比對、錄 120 Hz 模擬器正文快滑／長捲品質驗收／CPU 取樣／繪製對照組，或測長捲記憶體：先讀 `docs/agents/perf-verification.md`。
+- 查按鈕跳動、跑閱讀器離線壓測／原路回捲、錄 120 Hz 模擬器正文快滑／長捲品質驗收／CPU 取樣／繪製對照組，或測長捲記憶體：先讀 `docs/agents/perf-verification.md`。
 - 改到轉場、骨架換場、開 App 進場、跳章，或宣稱某段工作已離開主執行緒時，用 `tool/frame_budget_compare.sh` 量前後，表寫進 commit message。工作量不由 CI 擋，怎麼跑、怎麼看 `FRAME_WORK` 照 `docs/agents/main-thread.md`「量測工作量」。
 - 發測試版前的基本功能檢查由發版流程在 GitHub 的 Android 模擬器上用 Maestro 跑（`docs/agents/release.md`）；只有正式版才出錯時，agent 自己開模擬器重現（`docs/agents/emulator.md`）。
 - `third_party/` 是改過的套件，改了記進各自的 `PATCHES.md`。

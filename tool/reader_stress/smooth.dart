@@ -1,15 +1,14 @@
-// 只讀固定時鐘、畫面與每幀計數，不取牆鐘時間。
+// 只讀固定時鐘、捲動位置、每段的實體像素範圍、紙的進度與每幀計數，不取牆鐘
+// 時間，也不擷取畫面。
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:ui' as ui;
 
-import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart' show VelocityTracker;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart'
-    show debugPrintLayouts, RenderRepaintBoundary;
+import 'package:flutter/rendering.dart' show debugPrintLayouts;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/features/auto_page/reader_auto_page_controller.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
@@ -51,33 +50,31 @@ class _Work {
   }
 }
 
-// 紙層本身的上緣沒有文字。取整排平均透明度，橫向掃過時仍是連續值。
-Future<(double, String?)> _paper(WidgetTester tester) async {
+// 紙的進度（不套曲線，0 是掀開、1 是蓋滿）與狀態，直接讀控制器和畫筆。
+// 畫筆是 loading_veil.dart 的私有類別，進度是它公開的 cover 欄位。
+(double, String) _paper(WidgetTester tester) {
   final veil = find.byType(LoadingVeil);
-  if (veil.evaluate().isEmpty) return (0.0, null);
-  final root = tester.renderObject<RenderRepaintBoundary>(
-    find.descendant(of: veil, matching: find.byType(RepaintBoundary)).first,
-  );
-  final image = root.toImageSync(pixelRatio: .25);
-  try {
-    final bytes = (await tester.runAsync(() => image.toByteData()))!;
-    var alpha = 0;
-    for (int i = 0; i < image.width; i++) {
-      alpha += bytes.getUint8(i * 4 + 3);
-    }
-    // 紙完全不透明時骨架仍可能單幀閃動，另留整個紙層的像素摘要。
-    final pixels = bytes.buffer.asUint8List(
-      bytes.offsetInBytes,
-      bytes.lengthInBytes,
-    );
-    return (alpha / (image.width * 255), sha256.convert(pixels).toString());
-  } finally {
-    image.dispose();
-  }
+  if (veil.evaluate().isEmpty) return (0.0, 'none');
+  final controller = tester.widget<LoadingVeil>(veil.first).controller;
+  final painter = tester
+      .widget<CustomPaint>(
+        find.descendant(of: veil.first, matching: find.byType(CustomPaint)),
+      )
+      .painter;
+  final cover = ((painter as dynamic).cover as Animation<double>).value;
+  final state = !controller.isVisible
+      ? 'none'
+      : controller.isCovered
+      ? 'covered'
+      : controller.isRevealing
+      ? 'reveal'
+      : 'fade';
+  return (cover, state);
 }
 
 void main() {
-  const numeric = String.fromEnvironment('READER_STRESS') == 'rhythm';
+  // rhythm 只量慣性與自動捲動，smooth 另跑跳章換場。
+  const rhythm = String.fromEnvironment('READER_STRESS') == 'rhythm';
   const cost = int.fromEnvironment('READER_FIXED_LAYOUT_COST');
   final output = Directory(const String.fromEnvironment('STRESS_OUTPUT'));
   if (!longParagraphs || cost <= 0 || output.path.isEmpty) {
@@ -96,38 +93,6 @@ void main() {
       await reader.pumpReader(tester, customRuntime: book);
       await tester.pumpAndSettle(tickTime(1));
       final rows = <Map<String, Object?>>[];
-      final analyzer = numeric
-          ? null
-          : await tester.runAsync(
-              () => Process.start('python3', [
-                '-I',
-                '-X',
-                'utf8',
-                'tool/reader_stress/smooth.py',
-                '--stream',
-                directory.path,
-              ], mode: ProcessStartMode.normal),
-            );
-      if (!numeric && analyzer == null) throw StateError('像素判讀未啟動');
-      late Future<String> diagnostics;
-      if (analyzer != null) {
-        await tester.runAsync(() async {
-          diagnostics = analyzer.stderr.transform(utf8.decoder).join();
-        });
-      }
-      Future<void> sendPixels(Future<void> Function() send) async {
-        final result = await tester.runAsync(() async {
-          try {
-            await send();
-            return '';
-          } on IOException catch (error) {
-            analyzer!.kill();
-            return '$error ${await diagnostics}';
-          }
-        });
-        if (result != '') throw StateError('像素判讀失敗：$result');
-      }
-
       final work = _Work();
       final restore = work.start();
       try {
@@ -137,8 +102,7 @@ void main() {
           await tester.pump(tickTime(tick) - tickTime(tick - 1));
         }
 
-        Future<void> sample(String phase, {double? target}) async {
-          final i = rows.length;
+        void sample(String phase, {double? target}) {
           final finder = find.byType(ReaderPixelAlignment);
           final root = finder.evaluate().isEmpty
               ? null
@@ -147,33 +111,9 @@ void main() {
           final shift = root?.child!
               .localToGlobal(Offset.zero, ancestor: root)
               .dy;
-          if (numeric) {
-            rows.add({
-              'frame': i,
-              'phase': phase,
-              'work': work.take(),
-              'target': target! * scale,
-              'position': p!.pixels * scale,
-              'painted': (p.pixels - shift!) * scale,
-            });
-            return;
-          }
-          final paper = await _paper(tester);
-          // 對齊層含淡入中的紙。只取它下面的正文捲動層，另量整頁繪製位移。
-          String? text;
-          if (phase == 'change' && paper.$1 < 1 && root != null) {
-            final page = tester.renderObject<RenderBox>(
-              find.descendant(
-                of: find.byType(ReaderScrollView),
-                matching: find.byType(Viewport),
-              ),
-            );
-            text = sha256
-                .convert(await readerPixels(tester, page, scale))
-                .toString();
-          }
+          final paper = _paper(tester);
           rows.add({
-            'frame': i,
+            'frame': rows.length,
             'phase': phase,
             'work': work.take(),
             'target': target == null ? null : target * scale,
@@ -181,22 +121,8 @@ void main() {
             'painted': p == null ? null : (p.pixels - shift!) * scale,
             'blocks': visibleBlocks(tester, scale),
             'paper': paper.$1,
-            'veil': paper.$2,
-            'text': ?text,
+            'cover': paper.$2,
           });
-          if (phase != 'change') {
-            final bytes = await readerPixels(tester, root!, scale);
-            final header = jsonEncode({
-              'row': rows.last,
-              'length': bytes.length,
-            });
-            await sendPixels(() async {
-              analyzer!.stdin
-                ..writeln(header)
-                ..add(bytes);
-              await analyzer.stdin.flush();
-            });
-          }
         }
 
         // 以真手勢起動，用獨立物理模型走到結束後再拍三幀。
@@ -224,7 +150,7 @@ void main() {
         while (tail < 4) {
           await pump();
           final time = (tickTime(tick) - release).inMicroseconds / 1e6;
-          await sample('fling', target: physics.x(time));
+          sample('fling', target: physics.x(time));
           if (physics.isDone(time)) tail++;
         }
         expect(
@@ -254,15 +180,15 @@ void main() {
                 (tickTime(tick) - last).inMicroseconds /
                 1e6;
           }
-          await sample('auto', target: target);
+          sample('auto', target: target);
         }
         final chapter = 7 + random.nextInt(5);
-        if (!numeric) {
-          await sample('change');
+        if (!rhythm) {
+          sample('change');
           final jump = book.jumpToChapter(chapter);
           for (int i = 0; i < 1200; i++) {
             await pump();
-            await sample('change');
+            sample('change');
             if (!tester.binding.hasScheduledFrame &&
                 book.state.hasStableWorld &&
                 find.byType(LoadingVeil).evaluate().isEmpty &&
@@ -274,20 +200,6 @@ void main() {
           expect(find.byType(LoadingVeil), findsNothing);
           await jump;
         }
-        if (analyzer != null) {
-          await sendPixels(() async {
-            await analyzer.stdin.close();
-            final status = await analyzer.exitCode;
-            if (status != 0) {
-              throw ProcessException(
-                'python3',
-                const [],
-                await diagnostics,
-                status,
-              );
-            }
-          });
-        }
         File('${directory.path}/frames.json').writeAsStringSync(
           jsonEncode({
             'seed': seed,
@@ -297,9 +209,8 @@ void main() {
             'cost': cost,
             'environment': stressEnvironment,
             'velocity': velocity,
-            if (!numeric) 'pixels': 'stream',
-            'mode': numeric ? 'rhythm' : 'smooth',
-            if (!numeric) 'chapter': chapter,
+            'mode': rhythm ? 'rhythm' : 'smooth',
+            if (!rhythm) 'chapter': chapter,
             'size': [
               tester.view.physicalSize.width.ceil(),
               tester.view.physicalSize.height.ceil(),
@@ -309,7 +220,6 @@ void main() {
         );
         debugPrintSynchronously('SMOOTH seed=$seed frames=${rows.length}');
       } finally {
-        analyzer?.kill();
         restore();
       }
     }, timeout: const Timeout(Duration(minutes: 5)));

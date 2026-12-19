@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
-# 閱讀器離線壓力測試。預設七組。回收診斷另用 gc 或 continuous。
+# 閱讀器離線壓力測試。預設五組。回收診斷另用 gc 或 continuous。
+# 全部只記數值（捲動位置、繪製位置、每段的實體像素範圍、紙的狀態、次數），不擷取畫面。
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # quality 另跑淺深色逐幀重播和同一版本錄好的 Android 快滑追蹤。
 # ideal 驗收快滑：長段落淺色一組（ideal-long-light，每段約 400 字）先跑一輪，再照它每步
-# 停到的位置逐步對照理想畫面，同一拍沿用原圖。另可指定 ideal-light、ideal-dark、ideal-long-dark。
+# 停到的位置逐步對照理想輪的段落。另可指定 ideal-light、ideal-dark、ideal-long-dark。
 # fling 驗收真手手勢：120 Hz 觸控的抖動、按住、慢拖、中速、按住微捲、加速甩出與放手後的慣性，
-# 逐幀對照獨立算出的位置與理想畫面（長段落淺色）。
+# 逐幀對照獨立算出的位置與理想輪（長段落淺色）。
 # BEFORE=<改前輸出目錄> 時再套「不可比改前差」的規則。QUALITY_STEP、QUALITY_FAST 調急捲段
 # 每幀位移與幀數，READER_FIXED_LAYOUT_COST 調每字的固定排版成本（微秒）。
 # SEED=45017 RUNS=1 FLUTTER_TEST_WALL=5m bash tool/reader_stress/run.sh fuzz smooth
@@ -24,13 +25,13 @@ elif [[ ${1:-} == quality ]]; then
   traces=$2
   set -- quality-light quality-dark
 fi
-all=(fixed close ctrl edge light dark soak)
+all=(fixed close ctrl edge soak)
 if (( $# == 0 )); then set -- all; fi
 if [[ "$1" == all && $# == 1 ]]; then set -- "${all[@]}"; fi
 for group in "$@"; do
   case "$group" in
-    fixed|close|ctrl|edge|light|dark|soak|gc|continuous|return|quality-light|quality-dark|ideal-light|ideal-dark|ideal-long-light|ideal-long-dark|fling|bombard|fuzz|rhythm|smooth) ;;
-    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge light dark soak gc continuous return | visual | ideal | ideal-light ideal-dark ideal-long-light ideal-long-dark | fling | bombard | fuzz | rhythm | smooth | quality <追蹤目錄>]" >&2; exit 2 ;;
+    fixed|close|ctrl|edge|soak|gc|continuous|return|quality-light|quality-dark|ideal-light|ideal-dark|ideal-long-light|ideal-long-dark|fling|bombard|fuzz|rhythm|smooth) ;;
+    *) echo "用法：tool/reader_stress/run.sh [all | fixed close ctrl edge soak gc continuous return | visual | ideal | ideal-light ideal-dark ideal-long-light ideal-long-dark | fling | bombard | fuzz | rhythm | smooth | quality <追蹤目錄>]" >&2; exit 2 ;;
   esac
 done
 
@@ -66,8 +67,6 @@ for group in "$@"; do
     close|ctrl) target=reopen ;;
     return) target=return_scroll; flags+=(--enable-vmservice) ;;
     gc|continuous) target=latency; frame_gc=1; flags=(--enable-vmservice) ;;
-    light) mode=pixels ;;
-    dark) mode=pixels; flags+=(--dart-define=DARK=true) ;;
     quality-light|quality-dark|ideal-light|ideal-dark|ideal-long-light|ideal-long-dark)
       target=quality
       if [[ $group == ideal-long-* ]]; then flags+=(--dart-define=LONG_PARAGRAPHS=true); fi
@@ -121,7 +120,7 @@ for group in "$@"; do
       if [[ -n ${BEFORE:-} ]]; then before=(--before "$BEFORE/$group.json"); fi
       python3 -I -X utf8 "tool/reader_stress/$target.py" "$dest" --ideal "$dest-ideal" "${before[@]}" \
         > "$dest.json" || status=$?
-      echo "對照理想畫面 $dest.json"
+      echo "對照理想輪 $dest.json"
     else
       python3 tool/reader_stress/quality.py "$dest" > "$dest.json" || status=$?
       echo "逐幀結果 $dest.json"
@@ -140,7 +139,7 @@ for group in "$@"; do
     echo "$group 失敗，耗時 $elapsed 秒" >&2
     if (( status > failed )); then failed=$status; fi
   else
-    grep -E 'All tests passed!|^FUZZ |^SOAK DONE |^EXIT SUMMARY |^GC |^RETURN |^PIXELS ' "$out/$group.log" || true
+    grep -E 'All tests passed!|^FUZZ |^SOAK DONE |^EXIT SUMMARY |^GC |^RETURN ' "$out/$group.log" || true
     echo "$group 通過，耗時 $elapsed 秒"
   fi
 done

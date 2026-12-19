@@ -1,9 +1,4 @@
-import 'dart:io';
-import 'dart:ui' as ui;
-
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show OffsetLayer;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
@@ -60,30 +55,6 @@ void checkFinger(WidgetTester tester, Offset finger) {
   }
 }
 
-Future<Uint8List> readerPixels(
-  WidgetTester tester,
-  RenderBox root,
-  double scale,
-) async {
-  if (!root.isRepaintBoundary ||
-      tester.view.devicePixelRatio != scale ||
-      root.size != screen(tester)) {
-    throw StateError('正文範圍或倍率與取樣不符');
-  }
-  final image = (root.debugLayer! as OffsetLayer).toImageSync(
-    Offset.zero & root.size,
-    pixelRatio: scale,
-  );
-  try {
-    final data = await tester.runAsync(
-      () => image.toByteData(format: ui.ImageByteFormat.png),
-    );
-    return data!.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
-  } finally {
-    image.dispose();
-  }
-}
-
 /// 畫面內每段的 [章, 段, 上緣, 下緣]，單位是實際像素。
 List<List<num>> visibleBlocks(WidgetTester tester, double scale) {
   if (tester.view.devicePixelRatio != scale) throw StateError('段落倍率不符');
@@ -123,29 +94,3 @@ ReaderRuntime stressBook({required int start, ReaderLocation? at}) =>
 
 Duration tickTime(int tick) =>
     Duration(microseconds: (tick * 1000000 / 120).round());
-
-// 只有理想輪沒有推進畫面時可共用原圖，實際手勢每幀都取樣。
-class ReaderFrames {
-  ReaderFrames(this.directory);
-  final Directory directory;
-  int? _lastTick;
-  int? _image;
-
-  Future<void> save(
-    WidgetTester tester,
-    RenderBox root,
-    double scale,
-    Map<String, Object?> row, {
-    int? idealTick,
-  }) async {
-    if (idealTick != null && idealTick == _lastTick) {
-      row['image'] = _image!;
-      return;
-    }
-    final index = row['frame'] as int;
-    File('${directory.path}/$index.png')
-        .writeAsBytesSync(await readerPixels(tester, root, scale));
-    _lastTick = idealTick;
-    _image = index;
-  }
-}

@@ -1,14 +1,13 @@
-"""直接篡改實體步距、像素、紙面與工作量，避免只測觸控位置。"""
+"""直接篡改實體步距、段落位置、紙面與工作量，避免只測觸控位置。"""
 from itertools import accumulate
 import json
 from pathlib import Path
 import sys
 
-from PIL import Image, ImageDraw
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from smooth import inspect, picture_errors, rhythm, transition, work_spikes
+from smooth import inspect, moving_blocks, rhythm, transition, work_spikes
 
 
 def steps(actual, expected):
@@ -33,37 +32,45 @@ def test_rounding_alternates_one_and_zero_without_failing():
     assert not steps([3, 2, 2, 1, 0, 1, 0, 0], [3, 2, 2, .5, .5, .5, .5, 0])
 
 
-def pages():
-    book = Image.new('RGBA', (32, 96))
-    for i in range(96):
-        ImageDraw.Draw(book).line((1, i, 4 + i % 27, i), fill=(i, 0, i, 100+i))
-    return [(y, book.crop((0, y, 32, y+64))) for y in (0, 3, 5)]
+def page(y, height=64):
+    """每段 32 實體像素，繪製位置 y 時畫面上露出的段落。"""
+    return [[0, n, 32*n - y, 32*(n+1) - y] for n in range(8) if 32*(n+1) > y and 32*n < y + height]
 
 
-@pytest.mark.parametrize('defect', ['blank', 'tint', 'opacity', 'paper', 'line'])
-def test_one_frame_flash_in_moving_content(defect):
-    samples = pages()
-    assert not picture_errors(samples, 2)
-    middle = samples[1][1]
-    if defect == 'line':
-        middle.paste(middle.crop((0, 15, 32, 30)), (0, 16))
+def moving(ys):
+    return [dict(frame=i, painted=y, blocks=page(y)) for i, y in enumerate(ys)]
+
+
+def test_moving_blocks_follow_the_painted_position():
+    assert not moving_blocks(moving([0, 3, 5, 9, 9]), 64)
+
+
+@pytest.mark.parametrize('defect,kind', [('blank', '段落缺口'), ('line', '段落位置改變'),
+                                          ('swap', '段落順序錯誤')])
+def test_one_frame_flash_in_moving_content(defect, kind):
+    rows = moving([0, 3, 5, 9, 9])
+    middle = rows[2]['blocks']
     if defect == 'blank':
-        middle.paste((0, 0, 0, 0), (0, 16, 32, 30))
-    if defect == 'tint':
-        middle.putpixel((5, 22), (25, 0, 224, 125))
-    if defect == 'opacity':
-        middle.putpixel((5, 22), (25, 0, 25, 124))
-    if defect == 'paper':
-        middle.paste((255, 255, 255, 255), (0, 0, 32, 64))
-    errors = picture_errors(samples, 2)
-    assert dict(frame=1, kind='單幀閃爍') in [dict(frame=e['frame'], kind=e['kind']) for e in errors]
+        middle.pop(1)
     if defect == 'line':
-        assert errors[0]['kind'] == '字行位移不一致'
+        middle[1][2:] = [middle[1][2] + 1, middle[1][3] + 1]
+    if defect == 'swap':
+        middle[0][:2], middle[1][:2] = middle[1][:2], middle[0][:2]
+    errors = moving_blocks(rows, 64)
+    assert kind in [e['kind'] for e in errors if e['frame'] == 2]
+    assert not [e for e in errors if e['frame'] not in (2, 3)]
+
+
+def change(i, paper, position=0, blocks=None, cover=None):
+    if cover is None:
+        cover = 'none' if paper == 0 else 'covered' if paper == 1 else 'fade' if i < 10 else 'reveal'
+    return dict(frame=i, paper=paper, position=position, cover=cover,
+                blocks=page(0) if blocks is None else blocks)
 
 
 def test_jump_under_full_cover_is_allowed_visible_jump_is_not():
-    rows = [dict(frame=i, paper=min(i, 20-i)/10, position=0 if i < 10 else 123, text='steady')
-            for i in range(21)]
+    rows = [change(i, min(i, 20-i)/10, position=0 if i < 10 else 123,
+                   blocks=page(0) if i < 10 else page(5)) for i in range(21)]
     assert not transition(rows)
     rows[4]['paper'] = 1
     rows[19]['position'] = 150
@@ -80,79 +87,89 @@ def test_work_spikes_are_only_diagnostics():
     assert [(r['frame'], r['kind']) for r in work_spikes(rows)] == [(5,'rebuilt'), (9,'laidOut')]
 
 
-def test_skeleton_flash_even_under_opaque_cover():
-    rows = [dict(frame=i, paper=min(i, 10, 22-i)/10, position=0, veil='steady', text='steady')
-            for i in range(23)]
-    rows[11]['veil'] = 'blank'
-    assert transition(rows) == [dict(frame=11, kind='骨架單幀閃爍')]
+def test_paper_skipping_one_frame_is_a_jump():
+    # 固定時鐘：淡入每拍 1/30、掀開每拍 1/72。少一拍等於一次走兩步。
+    rows = [change(i, min(i / 30, 1), cover='none' if i == 0 else 'fade' if i < 30 else 'covered')
+            for i in range(31)]
+    rows += [change(31 + i, 1 - i / 72, cover='reveal') for i in range(1, 73)]
+    rows[-1]['cover'] = 'none'
+    assert not transition(rows)
+    del rows[12]
+    del rows[60]
+    for i, row in enumerate(rows):
+        row['frame'] = i
+    assert [e['frame'] for e in transition(rows) if e['kind'] == '紙面透明度跳變'] == [12, 60]
+
+
+def test_paper_state_flash_even_under_opaque_cover():
+    rows = [change(i, min(i, 10, 30-i)/10) for i in range(31)]
+    assert not transition(rows)
+    rows[15]['cover'] = 'reveal'
+    assert transition(rows) == [dict(frame=15, kind='紙狀態單幀跳動')]
 
 
 def test_visible_text_flashes_under_fading_cover():
-    rows = [dict(frame=i, paper=min(i, 20-i)/10, position=0,
-                 text='old' if i < 10 else 'new') for i in range(21)]
+    rows = [change(i, min(i, 20-i)/10, blocks=page(0) if i < 10 else page(40))
+            for i in range(21)]
     assert not transition(rows)
-    rows[3]['text'] = 'blank'
-    rows[19]['text'] = 'tinted'
-    assert [e['frame'] for e in transition(rows) if e['kind'] == '換場正文單幀閃爍'] == [3, 19]
+    rows[3]['blocks'] = page(0)[1:]
+    rows[19]['blocks'] = page(41)
+    flashes = [e['frame'] for e in transition(rows) if e['kind'] == '換場正文單幀閃爍']
+    assert flashes == [3, 19]
+
+
+def test_content_swapped_before_paper_covers():
+    rows = [change(i, min(i, 20-i)/10, blocks=page(0) if i < 10 else page(40))
+            for i in range(21)]
+    rows[9]['blocks'] = page(40)
+    assert [e['kind'] for e in transition(rows)] == ['換場正文變動']
 
 
 def test_unsampled_transition_cannot_pass():
     rows = [dict(frame=i, paper=min(i, 20-i)/10, position=0) for i in range(21)]
-    with pytest.raises(ValueError, match='正文取樣'):
+    with pytest.raises(ValueError, match='段落'):
         transition(rows)
 
 
 def test_transition_catches_rendered_shift_at_rest():
-    rows = [dict(frame=i, paper=min(i, 20-i)/10, position=0, painted=0, text='steady')
-            for i in range(21)]
+    rows = [dict(change(i, min(i, 20-i)/10), painted=0) for i in range(21)]
     rows[-1]['painted'] = 1
     assert transition(rows) == [dict(frame=20, kind='換場位置跳變')]
 
 
-def test_numeric_capture_checks_motion_without_images(tmp_path):
+def test_numeric_capture_checks_motion_and_blocks(tmp_path):
     rows = []
     for phase in ('fling', 'auto'):
         for pos in (0, 2, 2.5, 3, 3):
-            rows.append(dict(frame=len(rows), phase=phase, position=pos,
-                             painted=pos, target=pos, work=dict(rebuilt=1, laidOut=2)))
+            rows.append(dict(frame=len(rows), phase=phase, position=pos, painted=pos, target=pos,
+                             blocks=page(snap_pos(pos)), paper=0, cover='none',
+                             work=dict(rebuilt=1, laidOut=2)))
     path = tmp_path / 'frames.json'
-    data = dict(rows=rows, mode='rhythm', size=[10, 20])
+    data = dict(rows=rows, mode='rhythm', size=[10, 64])
     path.write_text(json.dumps(data))
     assert not inspect(tmp_path, 'rhythm')['errors']
     with pytest.raises(ValueError, match='取樣模式不符'):
         inspect(tmp_path)
     rows[-1]['painted'] += 2
+    rows[-1]['blocks'] = page(snap_pos(rows[-1]['painted']))
     path.write_text(json.dumps(data))
     assert inspect(tmp_path, 'rhythm')['errors'][-1]['kind'] == '停穩跳變'
+    rows[-1].update(painted=3, blocks=page(3))
+    rows[3]['blocks'].pop(1)
+    rows[6]['paper'] = .01
+    path.write_text(json.dumps(data))
+    found = {(e['frame'], e['kind']) for e in inspect(tmp_path, 'rhythm')['errors']}
+    assert {(3, '段落缺口'), (6, '捲動中閃現遮罩')} <= found
+    assert {frame for frame, _ in found} == {3, 6}
     rows.pop(1)
     path.write_text(json.dumps(data))
     with pytest.raises(ValueError, match='幀序不完整'):
         inspect(tmp_path, 'rhythm')
 
 
-def test_stream_keeps_only_flash_evidence(tmp_path):
-    from io import BytesIO
-    from smooth import stream_pixels
-
-    def packet(i, image):
-        png = BytesIO()
-        image.save(png, format='PNG')
-        row = dict(frame=i, phase='fling', painted=0, blocks=[[0, 0, 0, 64]])
-        return (json.dumps(dict(row=row, length=png.tell())) + '\n').encode() + png.getvalue()
-
-    page = pages()[0][1]
-    clean = b''.join(packet(i, page) for i in range(5))
-    stream_pixels(tmp_path, BytesIO(clean))
-    assert not list(tmp_path.glob('*.png'))
-    broken = page.copy()
-    broken.paste((0, 0, 0, 0), (0, 0, 32, 64))
-    stream_pixels(tmp_path, BytesIO(clean + packet(5, broken) + packet(6, page)))
-    records = json.loads((tmp_path / 'pixels.json').read_text())
-    assert '整段空白' in {e['kind'] for e in records[5]['issues']}
-    assert '單幀閃爍' in {e['kind'] for e in records[6]['issues']}
-    assert {p.stem for p in tmp_path.glob('*.png')} == {'3', '4', '5', '6'}
-    with pytest.raises(ValueError, match='資料不完整'):
-        stream_pixels(tmp_path, BytesIO(clean[:-1]))
+def snap_pos(y):
+    from quality import snap
+    return snap(y)
 
 
 @pytest.mark.parametrize('seeds', [

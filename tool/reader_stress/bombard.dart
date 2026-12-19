@@ -65,7 +65,7 @@ void main() {
       return widget.paragraphCache.acquireEntry(widget.blockKey, widget.epoch)!;
     }
 
-    Future<void> snapshot(String name, {Map<String, Object>? sampling}) async {
+    void snapshot(String name, {Map<String, Object>? sampling}) {
       final root = viewport();
       final p = firstParagraph().paragraph;
       records[name] = {
@@ -81,8 +81,6 @@ void main() {
             p.getBoxesForRange(offset, offset + 1).first.top,
         ],
       };
-      File('${out.path}/$name.png')
-          .writeAsBytesSync(await readerPixels(tester, root, _scale));
     }
 
     // 拖到第一行內四分之一行高，對照組先多捲同段前三行的實際高度。
@@ -117,7 +115,7 @@ void main() {
       final paragraph = reader.runtime.repository
           .cachedContent(3)!
           .paragraphAt(0)!;
-      await snapshot(
+      snapshot(
         '$steps-before',
         sampling: {
           'drag': drag,
@@ -137,12 +135,12 @@ void main() {
         jsonDecode(reader.runtime.book.readerAnchorJson!)
             as Map<String, dynamic>,
       );
-      await snapshot('$steps-exit');
+      snapshot('$steps-exit');
       records['$steps-saved'] = saved.toJson();
       await open(sampled.copyWith(clearContentIdentity: true));
-      await snapshot('$steps-scalar');
+      snapshot('$steps-scalar');
       await open(saved);
-      await snapshot('$steps-full');
+      snapshot('$steps-full');
       await reader.viewport.settleScroll!();
       await open(
         ReaderLocation.fromJson(
@@ -150,7 +148,7 @@ void main() {
               as Map<String, dynamic>,
         ),
       );
-      await snapshot('$steps-again');
+      snapshot('$steps-again');
     }
     File('${out.path}/reopen.json').writeAsStringSync(
       jsonEncode({

@@ -3,12 +3,9 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
-
-from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bombard import change, check_illustration, change_events, common_shift, displacement, image_delta, reopen, reopen_issues, row_shifts, failures
+from bombard import change, change_events, common_shift, displacement, failures, motion, reopen, reopen_issues
 
 
 class BombardTest(unittest.TestCase):
@@ -17,7 +14,7 @@ class BombardTest(unittest.TestCase):
         records = {}
         for case, (char, top) in [('indent', indent), ('body', body)]:
             location = dict(chapterIndex=3, charOffset=char)
-            sample = dict(location=location, blocks=[[3, 0, 0, top], [3, 1, top, 900]],
+            sample = dict(location=location, blocks=[] if blank else [[3, 0, 0, top], [3, 1, top, 900]],
                           alignment=0, tops=[10, 2], anchorY=315, firstLine=[0, 27],
                           paragraph=[7, 407], targetLine=[0, 27] if case == 'indent' else [81, 108])
             for action in ['before', 'exit', 'scalar', 'full', 'again']:
@@ -26,17 +23,12 @@ class BombardTest(unittest.TestCase):
             if shift:
                 records[f'{case}-full'] = dict(sample, blocks=[
                     [c, b, top + shift, bottom + shift] for c, b, top, bottom in sample['blocks']])
-        def sample_image(folder, name, background):
-            image = Image.new('RGB', (4, 4), 'white')
-            if not blank:
-                for y in range(4):
-                    image.putpixel((0, y), (0, 0, 0))
-            if name == changed:
-                image.putpixel((2, 2), (254, 255, 255))
-            return image
-
-        with TemporaryDirectory() as temp, patch('bombard.frame_image', side_effect=sample_image):
-            data = dict(cost=2, scale=2.625, width=4, height=4, samples=records)
+        if changed:
+            # 只有一個實體像素：換算回邏輯像素不到半個，只看邏輯位置會放過。
+            records[changed] = dict(records[changed], blocks=[
+                [c, b, top + 1, bottom + 1] for c, b, top, bottom in records[changed]['blocks']])
+        with TemporaryDirectory() as temp:
+            data = dict(cost=2, scale=2.625, width=4, height=800, samples=records)
             (Path(temp) / 'reopen.json').write_text(json.dumps(data), encoding='utf-8')
             return reopen(Path(temp))
 
@@ -57,14 +49,14 @@ class BombardTest(unittest.TestCase):
         self.assertEqual(result['indent']['issues'], [])
         self.assertEqual(result['body']['issues'], [])
 
-    def test_reopen_requires_identifiable_text_rows(self):
-        with self.assertRaisesRegex(ValueError, '可辨識'):
+    def test_reopen_requires_complete_blocks(self):
+        with self.assertRaisesRegex(ValueError, '完整段落'):
             self.reopen_samples((7, 300), (53, 90), blank=True)
 
-    def test_reopen_detects_one_pixel_change_without_geometry_shift(self):
+    def test_reopen_detects_one_physical_pixel_shift(self):
         result = self.reopen_samples((7, 300), (53, 90), changed='body-full')
         self.assertEqual(result['indent']['issues'], [])
-        self.assertEqual(result['body']['issues'], ['full 重開像素不同'])
+        self.assertEqual(result['body']['issues'], ['full 重開實體位置不同'])
 
     def test_absolute_shift_uses_common_blocks_and_exposes_local_drift(self):
         before = [[3, 1, 10, 20], [3, 2, 20, 30]]
@@ -97,21 +89,6 @@ class BombardTest(unittest.TestCase):
         self.assertEqual(self.observe(phase='hold', step=0, position=100.25), ['位置修正'])
         with self.assertRaises(ValueError):
             self.observe(finger=200)
-
-    def test_illustration_requires_color_inside_the_image_block(self):
-        row = dict(blocks=[[0, 1, 20, 80]])
-        page = Image.new('RGB', (60, 100), 'blue')
-        for color in ['blue', (0, 0, 1)]:
-            with self.assertRaisesRegex(ValueError, '明暗圖案'):
-                check_illustration(row, Image.new('RGB', page.size, color))
-        page.paste('yellow', (0, 20, 30, 80))
-        check_illustration(row, page)
-        page.paste('white', (0, 20, 60, 80))
-        page.putpixel((30, 50), (255, 0, 0))
-        with self.assertRaisesRegex(ValueError, '彩色插圖'):
-            check_illustration(row, page)
-        with self.assertRaisesRegex(ValueError, '插圖段落'):
-            check_illustration(dict(blocks=[]), page)
 
     def test_page_turn(self):
         self.assertEqual(self.observe(phase='page', position=97), ['反向'])
@@ -158,23 +135,6 @@ class BombardTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, '取樣'):
                     change(folder, 'jump')
 
-    def test_alpha_change_is_distinct_from_a_missing_stroke(self):
-        with TemporaryDirectory() as temp:
-            d = Path(temp)
-            for i, alpha in enumerate([120, 120, 130, 0]):
-                Image.new('RGBA', (2, 2), (5, 6, 7, alpha)).save(d / f'{i}.png')
-            self.assertIsNone(image_delta(d, 0, 1))
-            self.assertEqual(image_delta(d, 0, 2), dict(alpha=10, same_ink=True))
-            self.assertFalse(image_delta(d, 0, 3)['same_ink'])
-
-    def test_partial_pixel_shift_ignores_repeated_rows(self):
-        before = Image.new('RGB', (1, 6), 'white')
-        after = before.copy()
-        for i, delta in [(0, 0), (1, 1), (3, 1)]:
-            before.putpixel((0, i), (i, 0, 0))
-            after.putpixel((0, i + delta), (i, 0, 0))
-        self.assertEqual(row_shifts(before, after), {0: 1, 1: 2})
-
     def test_shift_after_correct_sampling_is_a_defect(self):
         for case in self.reopen_samples((7, 300), (53, 90), 21).values():
             self.assertTrue(case['issues'])
@@ -207,43 +167,80 @@ class BombardTest(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 change_events(name, [first, dict(first, cover='covered'), last], 2.625)
 
-    def test_wrong_color_with_identical_coverage_fails(self):
-        with TemporaryDirectory() as temp:
-            d = Path(temp)
-            for i, color in enumerate(['black', 'red']):
-                Image.new('RGBA', (2, 2), color).save(d / f'{i}.png')
-            case = dict(issues=[['first', '切色首拍像素不同']], color=image_delta(d, 0, 1))
-            self.assertEqual(failures(dict(reopen={}, motion={}, changes={'style': case})), ['style'])
+    def change_rows(self, name, before_blocks, end_blocks, still_blocks, reference_blocks=None):
+        kraft = name == 'style'
+        base = dict(scale=2.625, scrolling=False, cover='none', generation=0, location=[3, 0, 0],
+                    font=18, width=400, height=600, position=100, color=0xff000000)
+        if kraft:
+            base.update(target=100, done=True)
+        rows = [dict(base, tick=0, phase='before', scrolling=True, blocks=before_blocks),
+                dict(base, tick=1, phase='first', blocks=before_blocks,
+                     color=0xff3e3422 if kraft else base['color'], cover='none' if kraft else 'covered'),
+                dict(base, tick=2, phase='during', blocks=end_blocks,
+                     color=0xff3e3422 if kraft else base['color']),
+                dict(base, tick=2, phase='end', blocks=end_blocks,
+                     color=0xff3e3422 if kraft else base['color']),
+                dict(base, tick=2, phase='still', blocks=still_blocks,
+                     color=0xff3e3422 if kraft else base['color'])]
+        if name == 'jump':
+            for row in rows[1:]:
+                row['location'] = [11, 0, 0]
+        if kraft:
+            rows.append(dict(rows[-1], phase='reference', blocks=reference_blocks))
+        return rows
 
-    def test_style_rejects_shared_wrong_color_and_accepts_antialiasing(self):
+    def run_change(self, name, rows):
         with TemporaryDirectory() as temp:
-            d = Path(temp)
-            for i, alpha in enumerate([100, 115]):
-                Image.new('RGBA', (2, 2), (255, 0, 0, alpha)).save(d / f'{i}.png')
-            self.assertTrue(image_delta(d, 0, 1, 0xffff0000)['same_ink'])
-            self.assertFalse(image_delta(d, 0, 1, 0xff000000)['same_ink'])
-            self.assertFalse(image_delta(d, 0, 0, 0xff000000)['same_ink'])
+            folder = Path(temp)
+            (folder / name).mkdir()
+            (folder / name / 'change.json').write_text(json.dumps(rows))
+            return change(folder, name)
 
-    def test_blank_strips_and_last_row(self):
-        with TemporaryDirectory() as temp:
-            d = Path(temp)
-            im = Image.new('RGBA', (2, 257))
-            im.save(d / 'blank.png')
-            self.assertFalse(image_delta(d, 'blank', 'blank', 0xff000000)['same_ink'])
-            im.putpixel((0, 128), (0, 0, 0, 200))
-            im.save(d / 'a.png')
-            self.assertIsNone(image_delta(d, 'a', 'a', 0xff000000))
-            im.putpixel((0, 128), (0, 0, 0, 210))
-            im.putpixel((0, 256), (255, 0, 0, 255))
-            im.save(d / 'b.png')
-            self.assertEqual(image_delta(d, 'a', 'b', 0xff000000), dict(alpha=255, same_ink=False))
+    def test_change_end_and_still_must_match(self):
+        page = [[11, 0, 0, 300], [11, 1, 300, 900]]
+        self.assertEqual(self.run_change('jump', self.change_rows('jump', page, page, page))['issues'], [])
+        moved = [[11, 0, 1, 301], [11, 1, 301, 900]]
+        result = self.run_change('jump', self.change_rows('jump', page, page, moved))
+        self.assertEqual(result['issues'], [['end', '停穩後段落變動']])
+        self.assertEqual(failures(dict(reopen={}, motion={}, changes={'jump': result})), ['jump'])
 
-    def test_opaque_ink_cannot_become_translucent(self):
+    def test_style_first_frame_matches_the_settled_reference(self):
+        page = [[3, 0, 0, 300], [3, 1, 300, 900]]
+        rows = self.change_rows('style', page, page, page, page)
+        self.assertEqual(self.run_change('style', rows)['issues'], [])
+        shifted = [[3, 0, 1, 301], [3, 1, 301, 900]]
+        rows = self.change_rows('style', page, page, page, shifted)
+        self.assertEqual(self.run_change('style', rows)['issues'], [['first', '切色首拍段落位置不同']])
+
+    def test_motion_requires_matching_replays(self):
+        def write(folder, ideal, **changes):
+            folder.mkdir(exist_ok=True)
+            rows = [dict(frame=i, tick=i, phase='pause' if i == 2 else 'auto', target=0, position=0,
+                         painted=0, extent=[0, 500], blocks=[[3, 0, 0, 100]], scrolling=False)
+                    for i in range(5)]
+            meta = dict(environment='fixture', frames=5, dark=False, scale=1, ideal=ideal, cost=2,
+                        width=10, height=100, chapters=12, settled=True)
+            meta.update(changes.get('meta', {}))
+            for i, row in changes.get('rows', {}).items():
+                rows[i].update(row)
+            (folder / 'frames.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+            (folder / 'complete.json').write_text(json.dumps(meta))
+
         with TemporaryDirectory() as temp:
-            d = Path(temp)
-            for i, alpha in enumerate([255, 1]):
-                Image.new('RGBA', (2, 2), (0, 0, 0, alpha)).save(d / f'{i}.png')
-            self.assertFalse(image_delta(d, 0, 1, 0xff000000)['same_ink'])
+            folder = Path(temp)
+            write(folder / 'auto', False)
+            write(folder / 'auto-ideal', True)
+            self.assertEqual(motion(folder, 'auto')['events'], [])
+            write(folder / 'auto-ideal', True, rows={3: dict(blocks=[[3, 0, -1, 101]])})
+            self.assertEqual(motion(folder, 'auto')['events'][0]['issues'], ['段落位置不符'])
+            for changes, message in [(dict(meta=dict(environment='other')), '環境'),
+                                     (dict(meta=dict(environment='')), '環境'),
+                                     (dict(meta=dict(height=90)), 'height'),
+                                     (dict(rows={3: dict(target=5)}), '手勢不同')]:
+                with self.subTest(message=message):
+                    write(folder / 'auto-ideal', True, **changes)
+                    with self.assertRaisesRegex(ValueError, message):
+                        motion(folder, 'auto')
 
     def test_invalid_scale_cannot_conceal_motion(self):
         for scale in [0, -1, float('nan'), float('inf')]:

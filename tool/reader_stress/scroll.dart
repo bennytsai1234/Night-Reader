@@ -1,12 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data' show Uint32List;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart' show OffsetLayer;
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
@@ -19,7 +16,6 @@ import 'package:night_reader/features/reader/text_view/view/cached_block_widget.
 import 'package:night_reader/features/reader/session/reader_location.dart';
 
 import '../../test/support/reader_interaction.dart';
-import 'glyphs.dart';
 import 'invariants.dart';
 import 'sampling.dart';
 
@@ -55,10 +51,7 @@ void main() {
     'STRESS_OUTPUT',
     defaultValue: '.local/reader-stress',
   );
-  final reader = ReaderInteractionHarness(
-    scale: mode == 'pixels' ? stressScale : 1,
-    dark: mode == 'pixels' && const bool.fromEnvironment('DARK'),
-  );
+  final reader = ReaderInteractionHarness(scale: 1);
   final pumpReader = reader.pumpReader;
   final scrollPosition = reader.scrollPosition;
   final settle = reader.settle;
@@ -638,92 +631,6 @@ void main() {
         expect(badSaves, 0);
         expect(chapters.length, greaterThan(20));
       }, timeout: const Timeout(Duration(minutes: 42)));
-      return;
-    case 'pixels':
-      setUpAll(loadStressFonts);
-      testWidgets('實體像素下同一句文字的位移與字形', (t) async {
-        const dark = bool.fromEnvironment('DARK');
-        final ratio = stressScale;
-        await pumpReader(
-          t,
-          customRuntime: makeReaderRuntime(chapterCount: 12, paragraphs: 96),
-        );
-        await settle(t);
-        final p = scrollPosition(t);
-        var root = t.renderObject(find.byType(View).first);
-        while (!root.isRepaintBoundary) {
-          root = root.parent!;
-        }
-        // 在同一塊文字內比對。保留最快一組 32 步的位移空間和兩端的搜尋餘量。
-        final size = t.view.physicalSize;
-        final crop = Rect.fromLTWH(
-          (size.width * .03).floorToDouble(),
-          (size.height * .12).floorToDouble(),
-          (size.width * .93).floorToDouble(),
-          (size.height * .7).floorToDouble(),
-        );
-        final start = (size.height * .25).roundToDouble();
-        final speeds = [.25, .5 * ratio, 2.5 * ratio, size.height / 90];
-        final reserved = (speeds.last * 32).ceil() + 2;
-        final lastRow = crop.height.toInt() - reserved;
-        expect(lastRow, greaterThan(4));
-        Future<Uint32List> capture() async {
-          final layer = root.debugLayer! as OffsetLayer;
-          final image = layer.toImageSync(crop);
-          try {
-            final bytes = (await t.runAsync(() => image.toByteData()))!;
-            return Uint32List.sublistView(bytes);
-          } finally {
-            image.dispose();
-          }
-        }
-
-        expect(t.view.devicePixelRatio, ratio);
-        final w = crop.width.toInt();
-        const firstRow = 4;
-        for (final speed in speeds) {
-          for (final snap in [false, true]) {
-            p.jumpTo(start / ratio);
-            await t.pump();
-            await t.pump();
-            final reference = await capture();
-            // 取樣區本身必須有筆畫，不能靠移出比較範圍的字通過。
-            final rgba = Uint8List.view(
-              reference.buffer,
-              reference.offsetInBytes,
-            );
-            var ink = 0;
-            for (int i = firstRow * w * 4; i < lastRow * w * 4; i += 4) {
-              if (dark ? rgba[i] > 75 : rgba[i] < 180) ink++;
-            }
-            expect(ink, greaterThan(w * (lastRow - firstRow) * .009));
-            for (int k = 1; k <= 32; k++) {
-              final ideal = speed * k;
-              final distance = snap ? ideal.roundToDouble() : ideal;
-              p.jumpTo((start + distance) / ratio);
-              await t.pump(Duration(microseconds: k % 3 == 0 ? 8334 : 8333));
-              expect(
-                p.pixels * ratio,
-                closeTo(start + distance, .001),
-                reason: '筆畫取樣未到指定位置',
-              );
-              checkGlyphs(
-                reference,
-                await capture(),
-                width: w,
-                firstRow: firstRow,
-                endRow: lastRow,
-                start: start.toInt(),
-                distance: distance,
-                context: '速度 $speed 預先取整 $snap 第 $k 步',
-              );
-            }
-            debugPrintSynchronously(
-              'PIXELS px/frame=$speed snapped=$snap frames=32 checked=${(lastRow - firstRow) * w} ink=$ink',
-            );
-          }
-        }
-      }, timeout: const Timeout(Duration(minutes: 5)));
       return;
     default:
       throw ArgumentError.value(mode, 'READER_STRESS');

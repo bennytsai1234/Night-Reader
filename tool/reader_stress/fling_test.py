@@ -1,4 +1,4 @@
-"""控制座標、像素各自出錯，避免只從捲動位置推斷畫面正常。"""
+"""捲動位置、繪製位置與段落範圍各自出錯，避免只從捲動位置推斷畫面正常。"""
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
@@ -6,8 +6,6 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-
-from PIL import Image, ImageDraw
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fling import book_edge, compare_before, inspect, main
@@ -21,16 +19,18 @@ class FlingTest(unittest.TestCase):
         self.ideal = Path(temp.name) / 'ideal'
         self.actual.mkdir()
         self.ideal.mkdir()
-        self.book = Image.new('RGB', (32, 192), 'white')
-        for i in range(192):
-            ImageDraw.Draw(self.book).line((0, i, 28, i), fill=(i, 0, i))
         self.phases = ['down', 'jitter', 'hold', 'medium', 'slow', 'micro', 'drag', 'release']
         self.targets = [0, 4, 4, 8, 8.4, 0, 12, 12, 24, 34, 42, 48, 52, 54, 54.4]
         self.positions = self.targets.copy()
+        # 實際輪第幾幀畫在哪裡（捲動位置不變），或該幀的段落另外怎麼改。
+        self.painted = {}
+        self.edits = {}
         self.write()
 
-    def page(self, y):
-        return self.book.crop((0, y, 32, y + 64))
+    @staticmethod
+    def page(y, chapter=2):
+        return [[chapter, b, 32*b-y, 32*(b+1)-y] for b in range(6)
+                if 32*b < y+64 and 32*(b+1) > y]
 
     def write(self, stop=None, chapter=2, limit=100, ideal_limit=None):
         last = len(self.targets) - 1
@@ -42,9 +42,10 @@ class FlingTest(unittest.TestCase):
             (folder / 'complete.json').write_text(json.dumps(meta), encoding='utf-8')
             lines = []
             for i, position in enumerate(self.positions):
-                y = round(position)
-                blocks = [[chapter, b, 32*b-y, 32*(b+1)-y] for b in range(6)
-                          if 32*b < y+64 and 32*(b+1) > y]
+                y = round(position) if ideal else self.painted.get(i, round(position))
+                blocks = self.page(y, chapter)
+                if not ideal and i in self.edits:
+                    blocks = self.edits[i](blocks)
                 row = dict(frame=i, target=self.targets[i], position=position, painted=y,
                            phase=self.phases[i] if i < len(self.phases) else 'fling',
                            extent=[-100, ideal_limit if ideal and ideal_limit else limit],
@@ -52,8 +53,15 @@ class FlingTest(unittest.TestCase):
                 if i < self.phases.index('release'):
                     row['finger'] = 60 - self.targets[i]
                 lines.append(json.dumps(row))
-                self.page(y).save(folder / f'{i}.png')
             (folder / 'frames.jsonl').write_text('\n'.join(lines), encoding='utf-8', newline='\n')
+
+    def both(self, i, edit):
+        """兩輪同一幀一起改段落：理想輪也錯時，仍要從按住不動抓到。"""
+        for folder in (self.actual, self.ideal):
+            path = folder / 'frames.jsonl'
+            rows = list(map(json.loads, path.read_text().splitlines()))
+            rows[i]['blocks'] = edit(rows[i]['blocks'])
+            path.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8', newline='\n')
 
     def check(self, status):
         output = StringIO()
@@ -65,13 +73,10 @@ class FlingTest(unittest.TestCase):
     def test_hold_at_book_end_catches_shared_flash(self):
         self.write(chapter=3, limit=4)
         self.check(0)
-        page = self.page(4)
-        page.putpixel((9, 9), (1, 2, 3))
-        for folder in (self.actual, self.ideal):
-            page.save(folder / '2.png')
+        self.both(2, shift_inner)
         row = self.check(1)[2]
         self.assertTrue(row['edge'])
-        self.assertIn('像素不同', row['issues'])
+        self.assertIn('按住時段落變動', row['issues'])
 
     def test_hold_after_reaching_edge_checks_the_new_position(self):
         self.phases.insert(3, 'hold')
@@ -79,13 +84,10 @@ class FlingTest(unittest.TestCase):
         self.positions[2:3] = [3, 3]
         self.write(chapter=3, limit=3)
         self.check(0)
-        for folder in (self.actual, self.ideal):
-            page = self.page(3)
-            page.putpixel((9, 9), (1, 2, 3))
-            page.save(folder / '3.png')
+        self.both(3, shift_inner)
         rows = self.check(1)
         self.assertFalse(rows[2]['issues'])
-        self.assertIn('像素不同', rows[3]['issues'])
+        self.assertIn('按住時段落變動', rows[3]['issues'])
 
     def test_subpixel_tail_and_one_pixel_tolerance(self):
         self.check(0)
@@ -100,9 +102,9 @@ class FlingTest(unittest.TestCase):
         self.assertEqual(rows[9]['issues'], ['停住或少走'])
         self.assertEqual(rows[10]['issues'], ['突跳', '位移忽大忽小'])
 
-    def test_pixels_can_stall_or_jump_even_when_coordinates_are_right(self):
-        self.page(24).save(self.actual / '9.png')
-        self.page(52).save(self.actual / '11.png')
+    def test_painting_can_stall_or_jump_even_when_coordinates_are_right(self):
+        self.painted = {9: 24, 11: 52}
+        self.write()
         rows = self.check(1)
         self.assertIn('停住或少走', rows[9]['issues'])
         self.assertIn('突跳', rows[11]['issues'])
@@ -110,8 +112,10 @@ class FlingTest(unittest.TestCase):
     def test_drag_and_handoff_have_separate_checks(self):
         for y, kind in [(0, '未跟上'), (10, '未跟上'), (15, '多跑')]:
             with self.subTest(y=y):
-                self.page(y).save(self.actual / '6.png')
+                self.painted = {6: y}
+                self.write()
                 self.assertIn(kind, self.check(1)[6]['issues'])
+        self.painted = {}
         self.positions[7] += 3
         self.write()
         rows = self.check(1)
@@ -129,27 +133,24 @@ class FlingTest(unittest.TestCase):
         self.assertIn('慢拖錯格', rows[4]['issues'])
 
     def test_hold_must_be_still_even_if_both_replays_flicker(self):
-        page = self.page(4)
-        page.putpixel((9, 9), (1, 2, 3))
-        for folder in (self.actual, self.ideal):
-            page.save(folder / '2.png')
-        self.assertIn('像素不同', self.check(1)[2]['issues'])
+        self.both(2, shift_inner)
+        self.assertIn('按住時段落變動', self.check(1)[2]['issues'])
 
     def test_reversing_while_pressed_cannot_lag_or_overshoot(self):
-        self.page(0).save(self.actual / '1.png')
-        self.page(8).save(self.actual / '5.png')
+        self.painted = {1: 0, 5: 8}
+        self.write()
         rows = self.check(1)
         self.assertIn('未跟上', rows[1]['issues'])
         self.assertIn('未跟上', rows[5]['issues'])
+        self.painted = {}
         self.positions[4] = 11
         self.write()
         self.assertIn('多跑', self.check(1)[5]['issues'])
 
-    def test_drag_pixel_difference_including_alpha(self):
-        image = self.page(12).convert('RGBA')
-        image.putpixel((31, 0), (255, 255, 255, 1))
-        image.save(self.actual / '6.png')
-        self.assertEqual(self.check(1)[6]['issues'], ['像素不同'])
+    def test_one_block_shifted_alone(self):
+        self.edits = {6: shift_inner}
+        self.write()
+        self.assertEqual(self.check(1)[6]['issues'], ['段落位置不符'])
 
     def test_jitter_with_individual_steps_within_one_pixel(self):
         self.targets[8:11] = [22, 32, 41.9]
@@ -159,25 +160,32 @@ class FlingTest(unittest.TestCase):
         rows = self.check(1)
         self.assertEqual(rows[10]['issues'], ['位移忽大忽小'])
 
-    def test_blank_entering_block_with_geometry_still_present(self):
-        page = self.page(12)
-        page.paste('white', (0, 52, 32, 64))
-        page.save(self.actual / '6.png')
+    def test_entering_block_missing_from_the_list(self):
+        self.edits = {6: lambda blocks: blocks[:-1]}
+        self.write()
         rows = self.check(1)
         self.assertEqual(rows[6]['issues'], ['缺段'])
         self.assertEqual(rows[6]['missing'], [[2, 2]])
 
-    def test_partial_block_without_ink_does_not_mask_a_one_pixel_shift(self):
+    def test_partial_block_without_full_row_does_not_mask_a_one_pixel_shift(self):
+        def short(blocks):
+            blocks[-1][3] = 63.576
+            return blocks
+
+        def extra(blocks):
+            return short(blocks) + [[2, 3, 63.576, 96]]
+
+        self.edits = {6: short}
+        self.write()
         path = self.ideal / 'frames.jsonl'
         rows = list(map(json.loads, path.read_text().splitlines()))
-        rows[6]['blocks'][-1][3] = 63.576
-        rows[6]['blocks'].append([2, 3, 63.576, 96])
+        rows[6]['blocks'] = extra(rows[6]['blocks'])
         path.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8', newline='\n')
         self.assertEqual(self.check(0)[6]['raw_missing'], [[2, 3]])
-        page = self.page(12)
-        page.paste(self.page(13).crop((0, 10, 32, 20)), (0, 10))
-        page.save(self.actual / '6.png')
-        self.assertEqual(self.check(1)[6]['issues'], ['像素不同'])
+        self.edits = {6: lambda blocks: shift_inner(short(blocks))}
+        self.write()
+        path.write_text('\n'.join(map(json.dumps, rows)), encoding='utf-8', newline='\n')
+        self.assertEqual(self.check(1)[6]['issues'], ['段落位置不符'])
 
     def test_early_stop_even_before_a_subpixel_tail(self):
         self.write(stop=13)
@@ -208,10 +216,15 @@ class FlingTest(unittest.TestCase):
         after = inspect(self.actual, self.ideal)
         self.assertEqual(compare_before(before, after)['regressed'], [6])
 
-    def test_missing_ideal_or_different_positions_cannot_pass(self):
-        (self.ideal / '2.png').unlink()
-        self.check(2)
-        self.write()
+    def test_different_environment_cannot_pass(self):
+        path = self.ideal / 'complete.json'
+        for environment in ['other', '', None]:
+            with self.subTest(environment=environment):
+                meta = json.loads(path.read_text())
+                path.write_text(json.dumps(dict(meta, environment=environment)))
+                self.check(2)
+
+    def test_different_positions_cannot_pass(self):
         rows = self.ideal / 'frames.jsonl'
         rows.write_text(rows.read_text().replace('"position": 34', '"position": 33'),
                         encoding='utf-8', newline='\n')
@@ -237,14 +250,21 @@ class FlingTest(unittest.TestCase):
 
     def test_real_book_edge_cannot_hide_blank_page(self):
         self.positions[10:] = [42] * 5
+        self.edits = {10: lambda blocks: []}
         self.write(stop=10, limit=42, chapter=3)
-        Image.new('RGB', (32, 64), 'white').save(self.actual / '10.png')
         self.assertIn('缺段', self.check(1)[10]['issues'])
 
     def test_blank_reference_and_actual_cannot_pass(self):
-        for folder in (self.actual, self.ideal):
-            Image.new('RGB', (32, 64), 'white').save(folder / '6.png')
+        self.both(6, lambda blocks: [])
         self.check(2)
+
+
+def shift_inner(blocks):
+    """只把畫面上第一、二段的交界往下移一個像素，其餘不動。"""
+    blocks[0][3] += 1
+    blocks[1][2] += 1
+    return blocks
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -1,4 +1,5 @@
 // 慣性中更換內容或排版。逐幀記錄紙是否已蓋住，以及紙下的舊正文是否仍在原位。
+// 只記數值，不擷取畫面。
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -83,7 +84,7 @@ void changeTests(Directory out) {
         return tickTime(tick) - tickTime(tick - 1);
       }
 
-      Future<void> save(String phase, {bool image = false}) async {
+      void save(String phase) {
         final veil = tester
             .widgetList<LoadingVeil>(find.byType(LoadingVeil))
             .firstOrNull
@@ -93,23 +94,15 @@ void changeTests(Directory out) {
             .evaluate()
             .isNotEmpty;
         final p = scrolled ? reader.scrollPosition(tester) : null;
-        // 切色取第一拍，換代取開始掀紙的第一拍。後面另拍同位置停穩的圖。
+        // 切色取第一拍，換代取開始掀紙的第一拍。後面另記同位置停穩的段落。
         if (!first &&
             phase == 'during' &&
             (kraft || (veil?.isRevealing ?? false)) &&
             scrolled) {
           first = true;
           phase = 'first';
-          image = kraft;
         }
         final seconds = (tickTime(tick) - release).inMicroseconds / 1000000;
-        if (image) {
-          final root = tester.renderObject<RenderReaderPixelAlignment>(
-            find.byType(ReaderPixelAlignment),
-          );
-          File('${directory.path}/$phase.png')
-              .writeAsBytesSync(await readerPixels(tester, root, scale));
-        }
         final at = book.state.visibleLocation;
         frames.add({
           'tick': tick,
@@ -161,7 +154,7 @@ void changeTests(Directory out) {
         await tester.pump(next());
       }
       expect(reader.scrollPosition(tester).isScrollingNotifier.value, isTrue);
-      await save('before');
+      save('before');
       final size = name == 'resize' ? const Size(320, 544) : readerTestSize;
       final style = name == 'font'
           ? readerTestStyle.copyWith(fontSize: 24)
@@ -178,7 +171,7 @@ void changeTests(Directory out) {
         await present(tester, reader, style, kraft: kraft, duration: next());
       }
       for (var n = 0; n < 600; n++) {
-        await save('during');
+        save('during');
         if (!tester.binding.hasScheduledFrame &&
             book.state.hasStableWorld &&
             frames.last['cover'] == 'none' &&
@@ -195,16 +188,16 @@ void changeTests(Directory out) {
         isTrue,
       );
       await changed;
-      await save('end', image: true);
+      save('end');
       await tester.pumpAndSettle(tickTime(1));
-      await save('still', image: true);
+      save('still');
       if (kraft) {
         final target =
             frames.firstWhere((r) => r['phase'] == 'first')['position']
                 as double;
         reader.scrollPosition(tester).jumpTo(target);
         await tester.pumpAndSettle(tickTime(1));
-        await save('reference', image: true);
+        save('reference');
       }
       File('${directory.path}/change.json')
           .writeAsStringSync(jsonEncode(frames));
