@@ -332,16 +332,14 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     _scrollController.jumpTo(safeOffset);
   }
 
-  /// 列高固定，畫面上的列直接由捲動位置換算；右側捲動條數的是列，不是章。
-  (int, int)? _visibleRange() {
+  /// 列高固定，位置直接由捲動位置換算；右側捲動條數的是列，不是章。
+  ChapterScrollPosition? _scrollPosition() {
     if (!_scrollController.hasClients || _rows.isEmpty) return null;
     final position = _scrollController.position;
-    final first = (position.pixels / _tileExtent).floor();
-    final last =
-        ((position.pixels + position.viewportDimension) / _tileExtent).ceil() -
-        1;
-    final maxIndex = _rows.length - 1;
-    return (first.clamp(0, maxIndex), last.clamp(0, maxIndex));
+    return (
+      row: position.pixels / _tileExtent,
+      end: position.maxScrollExtent / _tileExtent,
+    );
   }
 
   void _jumpToChapterRow(int index) {
@@ -782,7 +780,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     }
     return ChapterScrollbar(
       itemCount: _rows.length,
-      visibleRange: _visibleRange,
+      position: _scrollPosition,
       onJumpTo: _jumpToChapterRow,
       labelFor: (row) => widget.titleFor(_rows[row]),
       padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),

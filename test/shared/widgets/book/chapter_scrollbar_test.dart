@@ -13,12 +13,10 @@ void main() {
     final controller = ScrollController();
     addTearDown(controller.dispose);
     final labels = [for (var i = 0; i < count; i++) '第 $i 章'];
-    (int, int)? visibleRange() {
+    ChapterScrollPosition? position() {
       if (!controller.hasClients) return null;
       final p = controller.position;
-      final first = (p.pixels / extent).floor();
-      final last = ((p.pixels + p.viewportDimension) / extent).ceil() - 1;
-      return (first, last.clamp(0, count - 1));
+      return (row: p.pixels / extent, end: p.maxScrollExtent / extent);
     }
 
     await tester.pumpWidget(
@@ -26,7 +24,7 @@ void main() {
         home: Scaffold(
           body: ChapterScrollbar(
             itemCount: count,
-            visibleRange: visibleRange,
+            position: position,
             onJumpTo: (index) => controller.jumpTo(
               (index * extent).clamp(0.0, controller.position.maxScrollExtent),
             ),
@@ -34,6 +32,8 @@ void main() {
             labelFor: (index) => labels[index],
             child: ListView.builder(
               controller: controller,
+              // 底部讓出系統手勢列，同閱讀器目錄。
+              padding: const EdgeInsets.only(bottom: 64),
               itemExtent: extent,
               itemCount: count,
               itemBuilder: (_, index) => Text('row $index'),
@@ -139,6 +139,41 @@ void main() {
     await tester.pump();
     expect(tester.takeException(), isNull);
     expect(controller.offset, controller.position.maxScrollExtent);
+    await gesture.up();
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+  });
+
+  testWidgets('清單沒發捲動通知就挪了位置：按下拖曳從清單現在的位置接手，'
+      '不退回拖曳鈕記的舊位置', (tester) async {
+    final controller = await pumpList(tester, 1000);
+    await tester.drag(find.byType(ListView), const Offset(0, -2000));
+    await tester.pump();
+    // 例如清單排版時修正捲動位置：不發 ScrollUpdateNotification。
+    controller.position.correctPixels(4000);
+    await tester.pump();
+    expect(controller.offset, 4000);
+
+    final gesture = await tester.startGesture(tester.getCenter(thumb()));
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, 0.1));
+    await tester.pump();
+    expect(controller.offset, 4000);
+    await gesture.moveBy(const Offset(0, 1));
+    await tester.pump();
+    expect(controller.offset, inInclusiveRange(4000, 4000 + 2 * extent));
+    await gesture.up();
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+  });
+
+  testWidgets('拖到頂回到第一列', (tester) async {
+    final controller = await pumpList(tester, 1000);
+    await tester.drag(find.byType(ListView), const Offset(0, -3000));
+    await tester.pump();
+    final gesture = await tester.startGesture(tester.getCenter(thumb()));
+    await gesture.moveBy(const Offset(0, -2000));
+    await tester.pump();
+    expect(controller.offset, 0);
+    expect(find.text('第 0 章'), findsOneWidget);
     await gesture.up();
     await tester.pumpAndSettle(const Duration(seconds: 2));
   });
