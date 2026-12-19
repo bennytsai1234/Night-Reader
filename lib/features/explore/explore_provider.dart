@@ -132,8 +132,8 @@ class ExploreProvider extends ChangeNotifier {
       : totalSourceCount;
   int _lastAllCount = 0;
 
-  /// 載入前用上次儲存的數量；第一次沒有紀錄時才交給骨架鋪滿畫面。
-  /// 資料到齊後用這一輪篩出的真正列數。
+  /// 骨架畫幾列：第一次讀到書源前用上次記下的數量，沒有紀錄時是 null、
+  /// 骨架不畫列；已經有書源（重新讀取）時用目前篩出的列數。
   int? get skeletonSourceCount => _isLoadingSources && _allSources.isEmpty
       ? (_savedGroupRecord == null ? null : _lastAllCount)
       : _filteredSources.length;

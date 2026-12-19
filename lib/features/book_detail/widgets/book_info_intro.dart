@@ -10,10 +10,8 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 
-import '../book_detail_provider.dart';
-
 /// 書源有問題時資訊上方的一列：寫哪裡不能讀，要登入才讀得到時點了去登入
-/// （ADR 0038）。沒有問題時 [of] 是 null。
+/// （ADR 0038）。
 class BookSourceIssue extends StatelessWidget implements GroupedSkeletonItem {
   const BookSourceIssue({
     super.key,
@@ -21,19 +19,6 @@ class BookSourceIssue extends StatelessWidget implements GroupedSkeletonItem {
     required this.loginRequired,
     this.onLogin,
   });
-
-  static BookSourceIssue? of(
-    BookDetailProvider provider, {
-    VoidCallback? onLogin,
-  }) {
-    final message = provider.sourceIssueMessage ?? '';
-    if (message.isEmpty) return null;
-    return BookSourceIssue(
-      message: message,
-      loginRequired: provider.loginRequired,
-      onLogin: onLogin,
-    );
-  }
 
   final String message;
   final bool loginRequired;

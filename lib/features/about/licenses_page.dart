@@ -85,21 +85,15 @@ class _LicensesPageState extends State<LicensesPage> {
         title: '沒有開源許可證',
       );
     }
-    // 骨架照一段固定樣子的套件列畫（還不知道有哪些套件），讀到了照真正的
-    // 套件先變一次形狀再換場（[GroupedListView.ready]）。
+    // 還不知道有哪些套件：載入中留白，讀到了直接換場成內容
+    // （[GroupedListView.ready]）。
     return GroupedListView(
       ready: packages != null,
       loadingLabel: '正在載入開源許可證',
       children: [
-        GroupedSection(
-          children: [
-            if (packages == null)
-              for (final length in _placeholderLengths)
-                GroupedRow(
-                  title: 'abcdefghijklmnopqrstuvwxyz'.substring(0, length),
-                  onTap: () {},
-                )
-            else
+        if (packages != null)
+          GroupedSection(
+            children: [
               for (final MapEntry(key: name, value: entries)
                   in packages.entries)
                 GroupedRow(
@@ -112,31 +106,11 @@ class _LicensesPageState extends State<LicensesPage> {
                     ),
                   ),
                 ),
-          ],
-        ),
+            ],
+          ),
       ],
     );
   }
-
-  /// 載入中骨架每一列的字數：長短交錯，像一串套件名稱；比一個畫面高。
-  static const _placeholderLengths = [
-    9,
-    14,
-    7,
-    18,
-    11,
-    6,
-    16,
-    10,
-    13,
-    8,
-    17,
-    12,
-    9,
-    15,
-    7,
-    11,
-  ];
 }
 
 /// 一個套件的授權全文：每份授權一組。

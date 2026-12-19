@@ -109,7 +109,7 @@ class _WebDavSettingsPageState extends State<WebDavSettingsPage> {
       extendBodyBehindAppBar: true,
       appBar: const GlassNavHeader(title: 'WebDAV'),
       body: GroupedListView(
-        // 等原有設定讀回後，骨架才照最後的文字與區塊換成內容。
+        // 原有設定讀回前留白，讀回後直接換場成內容。
         ready: _loaded,
         children: [
           GroupedSection(

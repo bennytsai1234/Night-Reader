@@ -372,6 +372,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
               skeleton: ExploreSourceListSkeleton(
                 padding: _listPadding,
                 count: provider.skeletonSourceCount,
+                // 重新讀取時手上已有的書源；第一次讀取時是空的。
                 names: [
                   for (final source in provider.sources) source.bookSourceName,
                 ],

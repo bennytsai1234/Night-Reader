@@ -1013,7 +1013,7 @@ void main() {
     },
   );
 
-  testWidgets('sources show a skeleton while loading and fade in after', (
+  testWidgets('without a record the source list is blank, then fades in', (
     tester,
   ) async {
     final sources = StreamController<List<BookSource>>();
@@ -1034,7 +1034,14 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.byType(SkeletonLine), findsWidgets);
+    // 沒有上次的紀錄：不知道有幾個書源，不畫列。
+    expect(
+      find.descendant(
+        of: find.byType(ExploreSourceListSkeleton),
+        matching: find.byType(GroupedSliceItem),
+      ),
+      findsNothing,
+    );
     expect(find.byType(CircularProgressIndicator), findsNothing);
 
     sources.add([
@@ -1046,10 +1053,10 @@ void main() {
     ]);
     await tester.pumpAndSettle();
     expect(find.text('書源甲'), findsOneWidget);
-    expect(find.byType(SkeletonLine), findsNothing);
+    expect(find.byType(ExploreSourceListSkeleton), findsNothing);
   });
 
-  testWidgets('發現先沿用上次書源數，資料回來再按真實數量與名稱排骨架', (tester) async {
+  testWidgets('發現照上次書源數畫列，資料回來不變形直接換成內容', (tester) async {
     await getIt<SharedPreferences>().setString(
       'explore_filter_bar',
       '{"all":2,"groups":[]}',
@@ -1097,18 +1104,19 @@ void main() {
           exploreUrl: '/explore',
         ),
     ]);
-    await tester.pump();
-    await tester.pump();
-    // 資料到齊但換場未播完的這一幀，骨架已改成真正的三列。
-    expect(provider.skeletonSourceCount, 3);
-    expect(
-      find.descendant(of: skeleton, matching: find.byType(GroupedSliceItem)),
-      findsNWidgets(3),
-    );
-    expect(
-      find.descendant(of: skeleton, matching: find.byType(SkeletonShapes)),
-      findsNWidgets(3),
-    );
+    // 換場播完前骨架一直是上次的兩列，名稱留白。
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      if (skeleton.evaluate().isEmpty) break;
+      expect(
+        find.descendant(of: skeleton, matching: find.byType(GroupedSliceItem)),
+        findsNWidgets(2),
+      );
+      expect(
+        find.descendant(of: skeleton, matching: find.byType(SkeletonShapes)),
+        findsNothing,
+      );
+    }
     await tester.pumpAndSettle();
     expect(find.text('書源0'), findsOneWidget);
     expect(find.text('書源2'), findsOneWidget);

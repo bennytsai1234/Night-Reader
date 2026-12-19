@@ -92,6 +92,14 @@ class _Slot {
     for (final bar in snapshot.bars)
       if (visible == null || bar.overlaps(visible!)) bar,
   ];
+  List<HandoffProblem> problemsOf(_Snapshot snapshot) => [
+    if (snapshot != snapshots.first)
+      HandoffProblem('reshaped', '載入中骨架變了形：共 ${snapshots.length} 種樣子'),
+    if (content case final marks?)
+      for (final problem in compareBars(barsOf(snapshot), marks))
+        if (problem.kind != 'missing') problem,
+  ];
+
   Offset contentOrigin = Offset.zero;
   int? contentFrame;
 
@@ -211,7 +219,9 @@ class SkeletonHandoffWatch {
     }
   }
 
-  /// 對不上的地方，一處換場一段；空的就是每一處都對得上。
+  /// 對不上的地方，一處換場一段；空的就是每一處都對得上。骨架只畫有依據
+  /// 的部分：內容有、骨架沒畫的地方（`missing`）是留白，不算；
+  /// 一處換場出現過不只一種骨架樣子是載入中變了形，要報。
   List<String> findings() {
     final out = <String>[];
     for (final slot in _slots.values) {
@@ -226,7 +236,7 @@ class SkeletonHandoffWatch {
       }
       final lines = <String>[];
       for (final (i, snapshot) in slot.snapshots.indexed) {
-        final problems = compareBars(slot.barsOf(snapshot), content);
+        final problems = slot.problemsOf(snapshot);
         if (problems.isEmpty) continue;
         lines.add(
           '  骨架的第 ${i + 1} 種樣子（共 ${slot.snapshots.length} 種，'
@@ -263,14 +273,13 @@ class SkeletonHandoffWatch {
                 'origin': [snapshot.origin.dx, snapshot.origin.dy],
                 'bars': [for (final bar in snapshot.bars) _rectJson(bar)],
                 'problems': [
-                  if (slot.content case final content?)
-                    for (final p in compareBars(slot.barsOf(snapshot), content))
-                      {
-                        'kind': p.kind,
-                        'message': p.message,
-                        'bar': p.bar == null ? null : _rectJson(p.bar!),
-                        'real': p.real == null ? null : _rectJson(p.real!),
-                      },
+                  for (final p in slot.problemsOf(snapshot))
+                    {
+                      'kind': p.kind,
+                      'message': p.message,
+                      'bar': p.bar == null ? null : _rectJson(p.bar!),
+                      'real': p.real == null ? null : _rectJson(p.real!),
+                    },
                 ],
               },
           ],

@@ -143,17 +143,8 @@ typedef _BookInfoShape = ({
   bool healthy,
 });
 
-/// 載入中的骨架照哪本書排。
-typedef _SkeletonShape = ({
-  bool loading,
-  int totalChapterNum,
-  String intro,
-  String originName,
-  String? kind,
-  String? wordCount,
-  String? latestChapterTitle,
-  bool local,
-});
+/// 載入中的骨架照哪本書排（null：沒有存著的書，留白）。
+typedef _SkeletonShape = ({bool loading, Book? book});
 
 class _BookDetailPageState extends State<BookDetailPage>
     with SingleTickerProviderStateMixin {
@@ -429,9 +420,8 @@ class _BookDetailPageState extends State<BookDetailPage>
             sliver: SliverMainAxisGroup(
               slivers: [
                 _buildDetailHeader(context),
-                // 載入中骨架照這一輪開始時手上的書排；資料到了骨架先照頁面
-                // 上的同一份資料變成內容的形狀，再在骨架底下排好內容，照骨架
-                // 換場的設定換過去。
+                // 載入中骨架照這一輪開始時手上存著的書排，只畫有依據的部分；
+                // 資料到了在骨架底下排好內容，照骨架換場換過去，骨架不變形。
                 _buildSkeletonSwitcher(context),
                 // 底部讓出浮動閱讀鈕（已含在 padding.bottom 裡）。
                 SliverPadding(
@@ -451,30 +441,16 @@ class _BookDetailPageState extends State<BookDetailPage>
   /// 收放卷都不重建整段內容，各自聽自己的 Selector。
   Widget _buildSkeletonSwitcher(BuildContext context) {
     return Selector<BookDetailProvider, _SkeletonShape>(
-      selector: (_, provider) {
-        final book = provider.skeletonBook;
-        return (
-          loading: provider.isLoading,
-          totalChapterNum: book.totalChapterNum,
-          intro: book.getShownIntro(),
-          originName: book.originName,
-          kind: book.kind,
-          wordCount: book.wordCount,
-          latestChapterTitle: book.latestChapterTitle,
-          local: book.isLocal,
-        );
-      },
+      selector: (_, provider) =>
+          (loading: provider.isLoading, book: provider.skeletonBook),
       builder: (context, shape, _) {
-        final provider = context.read<BookDetailProvider>();
+        final book = shape.book;
         return SliverSkeletonSwitcher(
           loading: shape.loading,
-          skeleton: BookDetailSkeleton(
-            book: provider.skeletonBook,
-            loaded: shape.loading ? null : provider,
-          ),
+          skeleton: book == null
+              ? const SizedBox.shrink()
+              : BookDetailSkeleton(book: book),
           builder: (context) => _buildLoadedSlivers(context),
-          prepare: (context, width) =>
-              BookDetailSkeleton.prepare(context, provider, width),
         );
       },
     );

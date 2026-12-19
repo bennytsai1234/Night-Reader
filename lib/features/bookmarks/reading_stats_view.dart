@@ -235,21 +235,25 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
       );
     }
 
-    // 還沒讀好：進場中掛上的畫骨架（和讀好的是同一個清單，換場換上）。
+    // 還沒讀好：不知道有沒有紀錄、有幾本，留白；進場中掛上的和讀好的是
+    // 同一個清單，讀好了直接換場換上。
     final stats = widget.memory._stats;
     if (stats == null) {
       if (!_entering) return const SizedBox.shrink();
-      return GroupedListView(
+      return const GroupedListView(
         ready: false,
         loadingLabel: '正在載入閱讀統計',
-        children: _placeholder(),
+        children: [],
       );
     }
     final records = stats.records;
     if (records.isEmpty) {
-      return _state(
-        context,
-        const AppStateView(icon: Icons.history_rounded, title: '沒有閱讀紀錄'),
+      return GroupedListView(
+        empty: _state(
+          context,
+          const AppStateView(icon: Icons.history_rounded, title: '沒有閱讀紀錄'),
+        ),
+        children: const [],
       );
     }
 
@@ -302,33 +306,6 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
       ],
     );
   }
-
-  /// 骨架照的樣子：頂端三格，下面一組書，每列書名配時間、右側箭頭；還不知道
-  /// 有幾本、書名多長，輪流用幾種長度。只給骨架量形狀，不會顯示出來。
-  List<Widget> _placeholder() => [
-    GroupedSection(
-      children: [
-        GroupedContent(
-          child: _StatTiles(const [
-            _StatTile(label: '今天', seconds: 0),
-            _StatTile(label: '本週', seconds: 0),
-            _StatTile(label: '總計', seconds: 0),
-          ]),
-        ),
-      ],
-    ),
-    GroupedSection(
-      children: [
-        for (var i = 0; i < 12; i++)
-          GroupedRow(
-            translateTitle: false,
-            title: const ['夜雨聽書', '松煙墨影', '長夜將盡終有曙光', '山海經'][i % 4],
-            value: '00 分鐘',
-            showChevron: true,
-          ),
-      ],
-    ),
-  ];
 
   /// 一本書一列：顯示時做繁簡轉換，和書架一致；找書仍用原文。同名的
   /// 漫畫、有聲書書名後面帶記號（ADR 0053）。

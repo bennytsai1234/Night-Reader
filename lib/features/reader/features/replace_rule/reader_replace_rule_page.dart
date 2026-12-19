@@ -475,8 +475,8 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
                 onPressed: _clearSearch,
               ),
             )
-          // 推入時只畫骨架（照幾條規則的樣子），讀到了先照真正的規則變一次
-          // 形狀再換場（[GroupedListView.ready]）。
+          // 推入時還不知道有哪些規則：載入中留白，讀到了直接換場成內容
+          // （[GroupedListView.ready]）。
           : SwipeActionsGroup(
               child: GroupedListView(
                 ready: !_loading,
@@ -489,30 +489,21 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
                           AppGrouped.sectionGap
                     : AppGrouped.sectionGap,
                 children: [
-                  GroupedSection(
-                    separatorIndent: _editing
-                        ? AppGrouped.rowPadding + _RuleRow.checkSlotWidth
-                        : null,
-                    children: [
-                      if (_loading)
-                        for (final rule in _placeholderRules)
-                          _buildRuleRow(context, rule)
-                      else
+                  if (!_loading)
+                    GroupedSection(
+                      separatorIndent: _editing
+                          ? AppGrouped.rowPadding + _RuleRow.checkSlotWidth
+                          : null,
+                      children: [
                         for (final rule in visible)
                           _buildRuleRow(context, rule),
-                    ],
-                  ),
+                      ],
+                    ),
                 ],
               ),
             ),
     );
   }
-
-  /// 載入中骨架照的幾條規則：只給骨架量形狀，不會顯示出來。
-  static final List<ReplaceRule> _placeholderRules = [
-    for (final (i, pattern) in const ['廣告文字', '本章未完', '最新章節網址'].indexed)
-      ReplaceRule(id: -1 - i, name: '替換規則名稱', pattern: pattern),
-  ];
 
   Widget _buildRuleRow(BuildContext context, ReplaceRule rule) {
     final editing = _editing;

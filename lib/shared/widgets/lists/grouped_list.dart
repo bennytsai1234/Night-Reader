@@ -43,19 +43,25 @@ class GroupedListView extends StatelessWidget {
     this.physics,
     this.ready = true,
     this.loadingLabel,
+    this.empty,
   });
 
   final List<Widget> children;
 
-  /// 資料還沒準備好時，進場骨架繼續顯示；資料到了才用最後的列形狀換場。
-  /// 只影響推入頁面的進場，已在畫面上的清單直接顯示內容。資料到了要沿用
-  /// 同一個 [GroupedListView]（只改 ready 與 [children]）：換成別的元件，
-  /// 進場骨架會整個重建、不換場。
+  /// [children] 是不是讀好的內容。推入時就準備好的，進場骨架照 [children]
+  /// 畫；推入時還沒準備好的，不知道會有哪些列，骨架留白（docs/design/
+  /// loading.md「骨架的樣子」），準備好、進場播完直接換場成內容。只影響推入
+  /// 頁面的進場，已在畫面上的清單直接顯示內容。資料到了要沿用同一個
+  /// [GroupedListView]（只改 ready 與 [children]）：換成別的元件，進場會
+  /// 整個重建、不換場。
   final bool ready;
 
   /// 還沒 [ready] 時螢幕閱讀器讀的話（例如「正在載入更新紀錄」）。給了的話
-  /// 這段期間 [children] 是只給骨架量形狀的佔位，不讀出來。
+  /// 這段期間 [children] 不讀出來。
   final String? loadingLabel;
+
+  /// 讀完沒有項目時，沿用清單的進場換場。
+  final Widget? empty;
   final ScrollController? controller;
   final double bottomPadding;
   final ScrollPhysics? physics;
@@ -99,17 +105,19 @@ class GroupedListView extends StatelessWidget {
           background: AppChrome.of(context).groupedBackground,
           // 包一層重畫邊界：畫面外的列建好時清單重新排版，畫面上的圖層照舊
           // （[_Prebuild]）。
-          builder: (context, items) => RepaintBoundary(
-            child: _PrebuildCacheExtent(
-              builder: (context, cacheExtent) => ListView(
-                controller: controller,
-                physics: physics,
-                padding: padding,
-                scrollCacheExtent: cacheExtent,
-                children: items,
-              ),
-            ),
-          ),
+          builder: (context, items) => ready && items.isEmpty && empty != null
+              ? empty!
+              : RepaintBoundary(
+                  child: _PrebuildCacheExtent(
+                    builder: (context, cacheExtent) => ListView(
+                      controller: controller,
+                      physics: physics,
+                      padding: padding,
+                      scrollCacheExtent: cacheExtent,
+                      children: items,
+                    ),
+                  ),
+                ),
         ),
       ),
     );
@@ -195,6 +203,10 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
   /// 整組在畫面外的列，換場播完才建。
   final _Prebuild _prebuild = _Prebuild();
 
+  /// 掛上時就準備好了：骨架照當時的項目畫；沒準備好的骨架留白，載入中不
+  /// 因為資料到了才長出骨架（[GroupedListView.ready]）。
+  List<GroupedItemShape>? _entranceShapes;
+
   @override
   void dispose() {
     _prebuild.dispose();
@@ -205,6 +217,7 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_stage != null) return;
+    if (!widget.ready) _entranceShapes = const [];
     final route = pageRouteOf(context);
     final entering =
         route != null &&
@@ -301,7 +314,7 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
         Widget skeleton = Padding(
           padding: EdgeInsets.only(left: padding.left, right: padding.right),
           child: GroupedListSkeleton(
-            shapes: shapes,
+            shapes: _entranceShapes ??= shapes,
             top: padding.top,
             cardFill: chrome.groupedSurface,
           ),
@@ -323,6 +336,7 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
               // 和收掉骨架擠在同一格，那一格畫面在變。
               onRevealed: () {
                 _stage = _EntranceStage.revealed;
+                _entranceShapes = null;
                 SchedulerBinding.instance.addPostFrameCallback((_) {
                   if (!mounted) return;
                   _prebuild.release();

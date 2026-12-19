@@ -13,6 +13,11 @@ import 'snapshot_sweep.dart';
 /// 與時長）換成內容；重新載入時骨架也照同樣的方式
 /// 與時長長回來。
 ///
+/// 骨架載入中畫什麼，換場就從那個樣子換成內容：資料到了那一刻呼叫端給的
+/// [skeleton]（照到了的資料排的）不換上去，載入中最後那一份一直用到換場
+/// 播完；重新載入時才改用呼叫端當時給的。骨架只畫有依據的部分，不知道的
+/// 留白，不在資料到了之後補畫或變形（docs/design/loading.md「骨架的樣子」）。
+///
 /// 預設兩者都撐滿父層（整頁內容區）；可收縮的面板以 [fit] 保留自然高度。
 /// [builder] 只在載入完成後才呼叫。
 class SkeletonSwitcher extends StatefulWidget {
@@ -98,6 +103,9 @@ class _SkeletonSwitcherState extends State<SkeletonSwitcher>
   /// 重新載入、淡回骨架時，淡出中的內容沿用上一次建好的樣子。
   Widget? _lastContent;
 
+  /// 資料到了之後畫的骨架：載入中最後那一份，重新載入時放掉。
+  Widget? _heldSkeleton;
+
   /// [_lastContent] 是照哪一個 widget 與哪一輪等封面建的。
   SkeletonSwitcher? _contentFor;
   CoverReveal? _contentReveal;
@@ -126,6 +134,7 @@ class _SkeletonSwitcherState extends State<SkeletonSwitcher>
     if (widget.loading == oldWidget.loading) return;
     _reveal = null;
     _resting = null;
+    _heldSkeleton = widget.loading ? null : oldWidget.skeleton;
     if (widget.loading) {
       // 定格換場還沒播完就要長回骨架：先換回真的畫面，從內容接著長回去。
       // 長完停時的準備做到一半的話放棄，骨架照常呼吸。
@@ -304,6 +313,7 @@ class _SkeletonSwitcherState extends State<SkeletonSwitcher>
     }
     final content = _lastContent;
     final backdrop = widget.backdrop;
+    final skeleton = _heldSkeleton ?? widget.skeleton;
     final skeletonLayer = SkeletonRevealLayer(
       key: const ValueKey('skeleton'),
       presence: appearing ?? _skeleton,
@@ -311,12 +321,12 @@ class _SkeletonSwitcherState extends State<SkeletonSwitcher>
       incoming: entrance == null ? _incoming : SkeletonRevealSide.skeleton,
       sweep: entrance?.sweep ?? _sweep,
       child: backdrop == null
-          ? Skeleton(child: widget.skeleton)
+          ? Skeleton(child: skeleton)
           // 蓋在內容上面時不擋點擊：換場途中已經露出來的書照樣點得到。
           : IgnorePointer(
               child: ColoredBox(
                 color: backdrop,
-                child: Skeleton(child: widget.skeleton),
+                child: Skeleton(child: skeleton),
               ),
             ),
     );

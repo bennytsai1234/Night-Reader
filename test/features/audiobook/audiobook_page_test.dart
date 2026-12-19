@@ -138,6 +138,7 @@ void main() {
 
     await open(tester, book);
     expect(find.byType(SkeletonSwitcher), findsOneWidget);
+    expect(find.byType(SkeletonLine), findsNothing);
     expect(find.text('第 1 集'), findsNothing);
     // 書資訊開頁就在，不等目錄。
     expect(find.text('長夜將盡'), findsWidgets);

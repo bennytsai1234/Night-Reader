@@ -21,7 +21,7 @@ KINDS = {
     'short': '骨架太短',
     'long': '骨架太長',
     'shifted': '位置不同',
-    'missing': '沒有骨架',
+    'reshaped': '載入中骨架變形',
     'extra': '骨架多出',
 }
 MODES = {'light': '淺色', 'dark': '深色'}

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/shelf_look.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
@@ -11,9 +13,10 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 /// 書架初次載入的骨架：依目前的網格或列表畫出同樣幾何的封面與書名佔位，
 /// 書到了之後換成真的書卡時版面不跳動。放在 [Skeleton] 底下才會呼吸。
 ///
-/// 畫 [bookCount] 本（超出畫面的不畫）；不知道有幾本時鋪滿畫面。[titles]
-/// 有記下的那幾本，書名與作者的長條照真正的文字換行與寬度畫，骨架換場時
-/// 每一條剛好換成那一行字；沒記下的用輪流的長度。
+/// 照上次記下的本數（[bookCount]）畫書卡（超出畫面的不畫）；沒有紀錄時不
+/// 畫。[titles] 有記下的那幾本，書名與作者的長條照真正的文字換行與寬度畫，
+/// 骨架換場時每一條剛好換成那一行字；沒記下書名的只畫封面與進度線，字留白
+/// （docs/design/loading.md「記住上次的版面」）。
 class BookshelfSkeleton extends StatelessWidget {
   const BookshelfSkeleton({
     super.key,
@@ -25,7 +28,7 @@ class BookshelfSkeleton extends StatelessWidget {
 
   final bool grid;
 
-  /// 上次書架上的本數；null 表示不知道。
+  /// 上次書架上的本數；null 表示沒有紀錄。
   final int? bookCount;
 
   /// 上次書架前面幾本的書名與作者，依當時的順序。
@@ -33,9 +36,6 @@ class BookshelfSkeleton extends StatelessWidget {
 
   /// 與書架清單相同的內距（讓出玻璃頁首與底部浮動列）。
   final EdgeInsets padding;
-
-  /// 書名佔位的長度，輪流使用，看起來才像不同的書。
-  static const List<double> _titleWidths = [0.9, 0.65, 0.8, 0.55, 0.75];
 
   @override
   Widget build(BuildContext context) {
@@ -85,20 +85,17 @@ class BookshelfSkeleton extends StatelessWidget {
             height: BookshelfGridTile.titleHeightFor(
               MediaQuery.textScalerOf(context),
             ),
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: index < titles.length
-                  ? SkeletonText(
+            child: index < titles.length
+                ? Align(
+                    alignment: Alignment.topLeft,
+                    child: SkeletonText(
                       bookshelfTitleText(context, titles[index].name),
                       style: BookshelfGridTile.titleStyle,
                       maxLines: 2,
                       ellipsis: true,
-                    )
-                  : SkeletonLine(
-                      style: BookshelfGridTile.titleStyle,
-                      widthFactor: _titleWidths[index % _titleWidths.length],
                     ),
-            ),
+                  )
+                : null,
           ),
           const SizedBox(height: AppSpacing.sm),
           const _ProgressLineSkeleton(),
@@ -128,7 +125,6 @@ class BookshelfSkeleton extends StatelessWidget {
       itemBuilder: (context, index) => Padding(
         padding: EdgeInsets.only(bottom: gap),
         child: _ListCardSkeleton(
-          titleWidth: _titleWidths[index % _titleWidths.length],
           title: index < titles.length ? titles[index] : null,
           radius: merged
               ? BookshelfListCard.mergedRadius(index: index, count: total)
@@ -138,12 +134,10 @@ class BookshelfSkeleton extends StatelessWidget {
     );
   }
 
-  /// 鋪滿畫面要 [fill] 個；知道本數時不超過本數。鋪到畫面底，不扣底部
-  /// 內距：書架的書排到浮動分頁列底下，透過玻璃看得到，骨架也要在那裡。
-  int _limit(int fill) {
-    final count = bookCount;
-    return count == null || count > fill ? fill : count;
-  }
+  /// 鋪滿畫面要 [fill] 個，不超過上次的本數；沒有紀錄時不畫。鋪到畫面底，
+  /// 不扣底部內距：書架的書排到浮動分頁列底下，透過玻璃看得到，骨架也要在
+  /// 那裡。
+  int _limit(int fill) => math.min(fill, bookCount ?? 0);
 
   static int _countToFill(double extent, double itemExtent) =>
       extent <= 0 ? 1 : (extent / itemExtent).ceil();
@@ -151,16 +145,11 @@ class BookshelfSkeleton extends StatelessWidget {
 
 /// 列表書卡的骨架：與 [BookshelfListCard] 同樣的紙卡、封面與兩行文字位置。
 class _ListCardSkeleton extends StatelessWidget {
-  const _ListCardSkeleton({
-    required this.titleWidth,
-    this.title,
-    required this.radius,
-  });
+  const _ListCardSkeleton({this.title, required this.radius});
 
-  final double titleWidth;
   final BorderRadius radius;
 
-  /// 這一本記下的書名與作者；null 時照 [titleWidth] 畫。
+  /// 這一本記下的書名與作者；null 時字留白（兩行的高度照留）。
   final ShelfSkeletonTitle? title;
 
   @override
@@ -200,14 +189,11 @@ class _ListCardSkeleton extends StatelessWidget {
                       maxLines: 1,
                     ),
                   ] else ...[
-                    SkeletonLine(
-                      style: BookshelfListCard.titleStyle,
-                      widthFactor: titleWidth * 0.7,
-                    ),
-                    const SizedBox(height: 2),
-                    SkeletonLine(
-                      style: BookshelfListCard.authorStyle,
-                      widthFactor: 0.3,
+                    SizedBox(
+                      height:
+                          _lineHeight(context, BookshelfListCard.titleStyle) +
+                          2 +
+                          _lineHeight(context, BookshelfListCard.authorStyle),
                     ),
                   ],
                   const SizedBox(height: AppSpacing.md),
@@ -221,6 +207,11 @@ class _ListCardSkeleton extends StatelessWidget {
     );
   }
 }
+
+/// 一行 [style] 的字佔的高度（跟著系統字級），同 [SkeletonLine]。
+double _lineHeight(BuildContext context, TextStyle style) =>
+    MediaQuery.textScalerOf(context).scale(style.fontSize ?? 14) *
+    (style.height ?? 1.3);
 
 /// 書名下方細進度線（[BookshelfProgressLine]）的佔位，同高、撐滿寬度。
 class _ProgressLineSkeleton extends StatelessWidget {
