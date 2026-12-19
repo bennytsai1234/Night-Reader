@@ -211,7 +211,9 @@ class SkeletonHandoffWatch {
     }
   }
 
-  /// 對不上的地方，一處換場一段；空的就是每一處都對得上。
+  /// 對不上的地方，一處換場一段；空的就是每一處都對得上。骨架只畫有依據
+  /// 的部分（ADR 0100）：內容有、骨架沒畫的地方（`missing`）是留白，不算；
+  /// 一處換場出現過不只一種骨架樣子是載入中變了形，要報。
   List<String> findings() {
     final out = <String>[];
     for (final slot in _slots.values) {
@@ -224,9 +226,15 @@ class SkeletonHandoffWatch {
         }
         continue;
       }
-      final lines = <String>[];
+      final lines = <String>[
+        if (slot.snapshots.length > 1)
+          '  載入中骨架變了形：共 ${slot.snapshots.length} 種樣子',
+      ];
       for (final (i, snapshot) in slot.snapshots.indexed) {
-        final problems = compareBars(slot.barsOf(snapshot), content);
+        final problems = [
+          for (final problem in compareBars(slot.barsOf(snapshot), content))
+            if (problem.kind != 'missing') problem,
+        ];
         if (problems.isEmpty) continue;
         lines.add(
           '  骨架的第 ${i + 1} 種樣子（共 ${slot.snapshots.length} 種，'

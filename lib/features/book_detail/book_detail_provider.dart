@@ -267,9 +267,10 @@ class BookDetailProvider extends ChangeNotifier {
   Book get book => _book;
 
   /// 這一輪載入中的骨架照哪本書排（docs/design/screens.md「書籍詳情」）：
-  /// 進頁時手上是存著的書（書架、閱讀紀錄、閱讀器）才有依據；從搜尋結果、
-  /// 發現書單進來的只有書單上那幾個字，詳情要向書源抓，是 null，骨架留白。
-  /// 每次開始載入（[_init]）時照目前手上的書記下一份，載入中不變。
+  /// 進頁時手上是書架上的書才有依據（[_init] 照資料庫那本顯示，不向書源重抓
+  /// 書籍資訊）；搜尋結果、發現書單與不在書架上的書，詳情要向書源抓，是
+  /// null，骨架留白。每次開始載入（[_init]）時照目前手上的書記下一份，載入中
+  /// 不變。
   Book? get skeletonBook => _skeletonBook;
   Book? _skeletonBook;
   List<BookChapter> get filteredChapters => _displayChapters;
@@ -379,11 +380,11 @@ class BookDetailProvider extends ChangeNotifier {
           downloadService: _downloadService,
           coverStorage: _coverStorage,
         );
-    final stored = searchBook.book is Book;
-    _book = stored
-        ? searchBook.book as Book
-        : _bookFromSearch(searchBook.book as SearchBook);
-    _skeletonBook = stored ? _book.copyWith() : null;
+    final entry = searchBook.book;
+    _book = entry is Book ? entry : _bookFromSearch(entry as SearchBook);
+    _skeletonBook = entry is Book && entry.isInBookshelf
+        ? _book.copyWith()
+        : null;
     _inUse = BooksInUse.hold(_book.bookUrl);
     _switchSub = AppEventBus()
         .onName(AppEventBus.bookSwitched)

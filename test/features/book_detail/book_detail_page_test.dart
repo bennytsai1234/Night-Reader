@@ -279,12 +279,8 @@ void main() {
   group('the skeleton only draws what the stored book tells', () {
     /// 骨架從頭到尾只有一種樣子（資料到了不變形），畫出來的每一條都和
     /// 換上來的內容對得上（細節檢查同一套量法）；沒畫的地方（章名、書源
-    /// 狀態）留白，不算。[matches] 是 false 時資料和手上的書不同，只看
-    /// 不變形。
-    Future<void> expectHeldSkeleton(
-      WidgetTester tester, {
-      bool matches = true,
-    }) async {
+    /// 狀態）留白，不算。傳回頁首以下那一段骨架畫了幾條。
+    Future<int> expectHeldSkeleton(WidgetTester tester) async {
       final watch = await watchSkeletonHandoffs(
         tester,
         () async => bookDao.gate.complete(),
@@ -292,17 +288,23 @@ void main() {
       final slots = watch.toJson();
       // 頁首的動作列與頁首以下那一段（清單式的換場）兩處都量得到。
       expect(slots, hasLength(2));
+      var bodyBars = 0;
       for (final slot in slots) {
         expect(slot['stuck'], isNull, reason: '${slot['place']}');
         final snapshots = slot['snapshots']! as List;
         expect(snapshots, hasLength(1), reason: '${slot['place']} 變了形');
-        if (!matches) continue;
+        // 頁首以下那一段在動作列下面。
+        final area = slot['area']! as List;
+        if ((area[1] as num) > 300) {
+          bodyBars = ((snapshots.single as Map)['bars'] as List).length;
+        }
         final problems = [
           for (final problem in (snapshots.single as Map)['problems'] as List)
             if ((problem as Map)['kind'] != 'missing') problem,
         ];
         expect(problems, isEmpty, reason: '${slot['place']}');
       }
+      return bodyBars;
     }
 
     BookChapter chapter(int i, String title, {bool volume = false}) =>
@@ -334,11 +336,12 @@ void main() {
             for (var i = 13; i < 30; i++) chapter(i, '第$i章 聽雨'),
           ],
         );
-        await expectHeldSkeleton(tester);
+        expect(await expectHeldSkeleton(tester), greaterThan(0));
       });
 
-      testWidgets('a stored copy that changed keeps the skeleton as it was '
+      testWidgets('a book not on the shelf draws nothing below the header '
           '(${brightness.name})', (tester) async {
+        // 不在書架上：詳情要向書源抓，手上的簡介不可靠。
         final entry = bookWith()
           ..intro = '搜尋結果帶的簡介，' * 6
           ..isInBookshelf = false;
@@ -347,7 +350,7 @@ void main() {
           ..latestChapterTitle = '第40章 夜深'
           ..isInBookshelf = false;
         await pumpDetail(tester, entry, stored: stored, brightness: brightness);
-        await expectHeldSkeleton(tester, matches: false);
+        expect(await expectHeldSkeleton(tester), 0);
       });
     }
 
@@ -374,24 +377,8 @@ void main() {
           searchBook: AggregatedSearchBook(book: result, sources: const []),
         ),
       );
-      final watch = await watchSkeletonHandoffs(
-        tester,
-        () async => bookDao.gate.complete(),
-      );
-      final body = [
-        for (final slot in watch.toJson())
-          if (((slot['snapshots']! as List).single as Map)['bars'] is List)
-            slot,
-      ];
       // 頁首以下那一段：骨架沒有任何一條，資料到了直接換成內容。
-      expect(
-        body.where(
-          (slot) =>
-              (((slot['snapshots']! as List).single as Map)['bars'] as List)
-                  .isEmpty,
-        ),
-        hasLength(1),
-      );
+      expect(await expectHeldSkeleton(tester), 0);
       expect(find.text('目錄（共 40 章）'), findsOneWidget);
     });
   });
