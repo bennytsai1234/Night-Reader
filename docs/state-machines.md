@@ -1063,6 +1063,8 @@ Codex 審查逐入口對照新舊，沒有找到行為改變；找到的三處�
 
 讀者看到的都一樣。
 
+**2026-12-19 補**（ADR 0100）：掛上時 `ready` 是 false 的清單骨架留白（不知道會有哪些列），`ready` 變成 true 也不長出骨架，進場播完直接換場成內容。記這件事的 `_drawsSkeleton` 是掛上那一刻 `ready` 的值，和階段同在第一次 `didChangeDependencies` 定下、之後不變，只決定骨架畫不畫，不和階段組合出新的狀態。資料到了那一刻換場切換留住原本那份骨架（`SkeletonSwitcher`），上表「進場播完」裡「資料還沒好骨架照舊、項目清單換了就重算形狀」只剩掛上時就準備好的清單會遇到。
+
 ### 路由換頁
 
 所有走 `AppPageTransitionsBuilder` 的換頁（`lib/shared/navigation/app_page_transition.dart`，#457 從同一個檔拆出姿勢、分頁切換、展開起點與返回手勢的門檻 `back_swipe.dart`）。每一頁的轉場元件管兩件事：這一頁自己的返回手勢（左緣右滑、Android 系統的預測返回），和「一趟換頁」怎麼起步（ADR 0018：第一幀花掉的時間不算進動畫）。主頁分頁的切換（`main_page.dart` 的 `_Follow`）已經是一個列舉，不在這次。
