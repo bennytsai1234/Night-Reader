@@ -293,6 +293,7 @@ class _ChapterScrollbarState extends State<ChapterScrollbar>
                 _fraction = _fractionOf(position);
                 _dragIndex = _indexAt(_fraction);
               });
+              _moved.notify();
               _showBubble(true);
             },
             onVerticalDragUpdate: (details) {

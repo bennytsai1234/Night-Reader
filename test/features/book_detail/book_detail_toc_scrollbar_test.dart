@@ -153,30 +153,30 @@ void main() {
     }
   });
 
-  testWidgets('按住捲軸不動或來回微動：清單停在原處，不漂', (tester) async {
+  testWidgets('捲過之後按住捲軸微動：清單停在原處，不退回上次拖到的地方', (tester) async {
     await openAtToc(tester, current: 0);
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -1500));
     await settle(tester);
 
-    // 第一次按下會把清單對齊到整列；之後同一個位置再按，清單不動。
-    for (var round = 0; round < 3; round++) {
+    Future<void> nudge() async {
       final gesture = await tester.startGesture(tester.getCenter(thumb()));
       await tester.pump(const Duration(milliseconds: 16));
       await gesture.moveBy(const Offset(0, 0.2));
       await tester.pump(const Duration(milliseconds: 16));
-      await gesture.moveBy(const Offset(0, -0.2));
-      await tester.pump(const Duration(milliseconds: 16));
       await gesture.up();
       await tester.pumpAndSettle();
-      if (round == 0) continue;
-      final offset = position(tester).pixels;
-      final gesture2 = await tester.startGesture(tester.getCenter(thumb()));
-      await tester.pump(const Duration(milliseconds: 16));
-      await gesture2.moveBy(const Offset(0, 0.2));
-      await tester.pump(const Duration(milliseconds: 16));
-      expect(position(tester).pixels, offset);
-      await gesture2.up();
+    }
+
+    // 第一次按下把清單對齊到整列。
+    await nudge();
+    for (var round = 0; round < 3; round++) {
+      // 清單另外捲了幾列（例如甩動），再按住捲軸微動：不動。
+      final p = position(tester);
+      p.jumpTo(p.pixels + 44.5 * (round + 1));
       await tester.pumpAndSettle();
+      final offset = p.pixels;
+      await nudge();
+      expect(position(tester).pixels, offset, reason: '第 ${round + 1} 輪');
     }
   });
 
