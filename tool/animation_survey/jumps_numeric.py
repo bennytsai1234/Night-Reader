@@ -147,6 +147,11 @@ def _geo(a, b, dpr):
     return max(abs(p - q) for p, q in zip(_rect(a, RECT), _rect(b, RECT))) * dpr
 
 
+def _visible_geo(a, b, dpr):
+    """兩幀看得到的範圍四邊移動最多的那一邊（實體像素）。"""
+    return max(abs(p - q) for p, q in zip(_visible(a), _visible(b))) * dpr
+
+
 def _axis(a, b):
     """外框中心這一步的位移 (dx, dy)。"""
     ax0, ay0, ax1, ay1 = _rect(a, RECT)
@@ -227,9 +232,14 @@ def _series_rules(step, ks, still, floor, stall, instant, last):
         if len(seg) == 1:
             continue
         first, second = seg[0], seg[1]
-        if (first not in instants and second == first + 1
-                and step[first] > RATIO * step[second] + floor):
-            found.append((first, '開頭跳上去', step[first], step[second]))
+        if first not in instants and second == first + 1:
+            # 對照第二步；一路減速的曲線照後兩步的減速比例往回推第一步。
+            ref = step[second]
+            third = step.get(second + 1)
+            if third is not None and 0 < third < ref:
+                ref = ref * ref / third
+            if step[first] > RATIO * ref + floor:
+                found.append((first, '開頭跳上去', step[first], ref))
         for k in range(first + 1, seg[-1]):
             if k not in step or k in instants:
                 continue
@@ -326,8 +336,11 @@ def find_jumps(data, states):
             a, b = recs[k - 1], recs[k]
             c = recs[k + 1] if k + 1 < len(states) else None
             if b is not None and a is None and b[ALPHA] >= POP_ALPHA and _solid(b):
+                # 下一幀外框、看得到的範圍與透明度都沒變才算一幀冒出；裁切範圍
+                # 還在長（選單往下展開）是在過渡。
                 still = c is None and k == last or (
                     c is not None and _geo(b, c, dpr) <= STILL_PX
+                    and _visible_geo(b, c, dpr) <= STILL_PX
                     and abs(c[ALPHA] - b[ALPHA]) <= STILL_ALPHA)
                 if still and not _rebuilt(states, k, b, dpr, before=True):
                     add(k, '過程跳變', '一幀冒出', b, round(b[ALPHA], 3), 0.0)

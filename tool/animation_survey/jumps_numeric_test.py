@@ -109,6 +109,22 @@ class SmoothTest(unittest.TestCase):
         states = [{}] * 3 + [{1: hidden}] * 5
         self.assertEqual(found(states), [])
 
+    def test_strong_ease_out_start(self):
+        # 返回（推進）一路減速，每步約是下一步的 1.5 倍。
+        xs = [0, 0]
+        for st in (70, 44, 30, 21, 16, 14, 11, 9, 8, 7, 6, 5, 4, 3, 2, 1):
+            xs.append(xs[-1] + st / 3)
+        self.assertEqual(found(moving(xs)), [])
+
+    def test_menu_revealed_by_growing_clip(self):
+        # 選單一出現就是整個外框，裁切範圍往下長出來：在過渡，不是一幀冒出。
+        def menu(bottom):
+            r = rec(0, 100, 400, 700)
+            r[6:10] = [0.0, 100.0, 400.0, bottom]
+            return r
+        states = [{}] * 3 + [{1: menu(b)} for b in (160, 260, 380, 500, 620, 700)] + [{1: menu(700)}] * 4
+        self.assertEqual(found(states), [])
+
     def test_outline_and_clear_fill_are_ignored(self):
         outline = rec(0, 100, 400, 500, type_='box', ink=0.0)
         clear = rec(0, 100, 400, 500, ink=0.004)
