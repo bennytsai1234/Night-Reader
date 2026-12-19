@@ -93,11 +93,14 @@ def check_area(area, steps):
                     not os.path.isfile(os.path.join(path, 'samples.json'))):
                 incomplete.append(f"{s['key']}-{mode}")
                 continue
-            found, _ = jumps.analyze(path)
+            found, info = jumps.analyze(path)
             with open(os.path.join(path, 'jumps.json'), 'w', encoding='utf-8', newline='\n') as f:
                 json.dump(found, f, ensure_ascii=False)
+            name = f"{area}/{s['key']}-{mode}"
             for j in found:
-                print(jumps.describe(f"{area}/{s['key']}-{mode}", j), flush=True)
+                print(jumps.describe(name, j), flush=True)
+            # 畫面在變（圖層有動）、取樣值卻沒變的幀：數值看不到的變化，每步都印。
+            print(f"SAMPLES {name} 數值看不到的幀={info['blind']}/{info['moving']}", flush=True)
     if incomplete:
         raise ValueError(f"缺少完整取樣：{', '.join(incomplete)}")
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 逐區巡檢淺色和深色：固定時鐘逐幀讀實際畫上去的位置、大小與透明度
 # （`test/animation_survey/survey_samples.dart`），找收尾跳變與過程跳變，印出 JUMP
-# 開頭的行（`collect.py`、`jumps.py`），最後做一頁總覽（`overview.py`）。
+# 開頭的行（`collect.py`、`jumps.py`），每步另印一行 SAMPLES：畫面在變、取樣值卻沒變
+# 的幀數（數值看不到的變化），最後做一頁總覽（`overview.py`）。
 # 用法：bash tool/animation_survey/run_all.sh [--metrics] [區 ...]（預設全部）
 # --metrics 不取樣，只量工作量。FRAME_GC=1 或 FRAME_CPU=1 將診斷摘要寫進各區的淺深色日誌。
 # 量字貼圖：SURVEY_GLYPH=1 SURVEY_ONLY=<一個鍵> bash tool/animation_survey/run_all.sh <區>

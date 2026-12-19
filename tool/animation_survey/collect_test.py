@@ -59,6 +59,15 @@ def test_jumps_reach_the_overview(tmp_path, monkeypatch, capsys):
     assert rows[0]['light']['jumps'] and rows[0]['dark']['jumps']
 
 
+def test_blind_frames_are_printed_per_step(tmp_path, monkeypatch, capsys):
+    # 畫面在變（圖層有動）但取樣值沒變的幀，是數值看不到的，每步都要印出來。
+    step = survey(tmp_path, monkeypatch)
+    collect.check_area('tabs', [step])
+    out = capsys.readouterr().out
+    assert 'SAMPLES tabs/tabs01-light 數值看不到的幀=10/11' in out
+    assert 'SAMPLES tabs/tabs01-dark 數值看不到的幀=10/11' in out
+
+
 def test_smooth_step_has_no_jumps(tmp_path, monkeypatch, capsys):
     step = survey(tmp_path, monkeypatch, pops=False)
     collect.check_area('tabs', [step])

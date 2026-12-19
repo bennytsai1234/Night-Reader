@@ -23,7 +23,8 @@
   一步，比相鄰的步（中間比前後各 [WINDOW] 步、收尾比前 [TAIL] 步）大
   [RATIO] 倍又多 [FLOOR_PX] 實體像素（透明度多 [FLOOR_ALPHA]）。第一步比的
   是第二步，一路減速的照後兩步的減速比例往回推；出現那一幀就在原地淡入的，
-  出現那一下算從透明度 0 起的第一步。
+  出現那一下算從透明度 0 起的第一步；從裁切邊緣移進來的（滑上來的面板），
+  出現那一幀沿移動方向露出的長度算從完全看不到起的第一步。
 - **中途停一幀**：一段變化中間有一幀不動，前後兩幀都動了 [STALL_PX] 實體像素
   （透明度 [STALL_ALPHA]）以上。
 - **減速中步距回升**：同一方向的移動開始減速以後，某一步比上一步多走
@@ -32,9 +33,9 @@
   幾乎一樣。
 
 手指按著的幀（`touch`，拖動、慢慢滑）畫面跟著手指走，那幾步不套步距的規則
-（開頭、中途、收尾、停一幀、減速、一幀位移），也不算一幀冒出、消失（清單
-照手指一次走好幾列，邊上一列直接出現、不見）；換掉與閃一格照算（手指做不到
-跳過去又跳回來）。
+（開頭、中途、收尾、停一幀、減速、一幀位移），被裁掉一截或被蓋住的元件也不算
+一幀冒出、消失（清單照手指一次走好幾列，邊上一列直接出現、不見）；整個看得到
+的元件一幀出現、不見，以及換掉與閃一格照算（手指做不到跳過去又跳回來）。
 手指按下去（`input`，點、連點）的那一幀與下一幀是新的動作開始，可以突然
 變快（不算開頭、中途、收尾跳與減速中回升），停一幀照算。
 
@@ -42,9 +43,11 @@
 聯集佔整個畫面的比例。一幀冒出、消失、換掉與一幀位移要 [INSTANT_AREA]
 以上，其餘要 [MIN_AREA] 以上；按下去的水波、開關這類小範圍的變化不算。
 
-看不到的：元件自己在 paint 裡畫的動畫（CustomPaint 的內容、骨架的呼吸、
-開關的圓鈕）、定格換場貼的兩張圖如何混合、只差最後像素的差異。這些幀的
-圖層有變、數值沒變，數在每步的「數值看不到的幀」裡。
+自己在 paint 裡畫的元件只有骨架條（[SKELETON_BARS]）照外框判出現與消失。
+看不到的：其餘自己畫的內容（CustomPaint、骨架的呼吸、開關的圓鈕）、閱讀器正文
+區塊的字色與內容、定格換場貼的兩張圖如何混合、只差最後像素的差異。這些幀的
+圖層有變、數值沒變，數在每步的「數值看不到的幀」裡（`collect.py` 每步印
+`SAMPLES … 數值看不到的幀=幾幀/動畫中幾幀`）。
 """
 import json
 import os
@@ -540,7 +543,9 @@ def analyze(path):
     for j in found:
         f = j['frame']
         j['phase'] = data['phases'][f] if 0 <= f < len(data['phases']) else '動作前'
-    return found, {'blind': blind_frames(data, states), 'mismatch': data.get('mismatch', {})}
+    moving = sum(1 for m in data.get('moving') or [] if m)
+    return found, {'blind': blind_frames(data, states), 'moving': moving,
+                   'mismatch': data.get('mismatch', {})}
 
 
 def describe(name, j):
@@ -554,7 +559,7 @@ def main():
         found, info = analyze(path)
         for j in found:
             print(describe(name, j))
-        print(f"SAMPLES {name} 數值看不到的幀={info['blind']} 畫時位移改讀圖層={info['mismatch']}")
+        print(f"SAMPLES {name} 數值看不到的幀={info['blind']}/{info['moving']} 畫時位移改讀圖層={info['mismatch']}")
 
 
 if __name__ == '__main__':
