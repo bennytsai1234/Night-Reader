@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from bombard import change, change_events, common_shift, displacement, failures, reopen, reopen_issues
+from bombard import change, change_events, common_shift, displacement, failures, motion, reopen, reopen_issues
 
 
 class BombardTest(unittest.TestCase):
@@ -211,6 +211,36 @@ class BombardTest(unittest.TestCase):
         shifted = [[3, 0, 1, 301], [3, 1, 301, 900]]
         rows = self.change_rows('style', page, page, page, shifted)
         self.assertEqual(self.run_change('style', rows)['issues'], [['first', '切色首拍段落位置不同']])
+
+    def test_motion_requires_matching_replays(self):
+        def write(folder, ideal, **changes):
+            folder.mkdir(exist_ok=True)
+            rows = [dict(frame=i, tick=i, phase='pause' if i == 2 else 'auto', target=0, position=0,
+                         painted=0, extent=[0, 500], blocks=[[3, 0, 0, 100]], scrolling=False)
+                    for i in range(5)]
+            meta = dict(environment='fixture', frames=5, dark=False, scale=1, ideal=ideal, cost=2,
+                        width=10, height=100, chapters=12, settled=True)
+            meta.update(changes.get('meta', {}))
+            for i, row in changes.get('rows', {}).items():
+                rows[i].update(row)
+            (folder / 'frames.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+            (folder / 'complete.json').write_text(json.dumps(meta))
+
+        with TemporaryDirectory() as temp:
+            folder = Path(temp)
+            write(folder / 'auto', False)
+            write(folder / 'auto-ideal', True)
+            self.assertEqual(motion(folder, 'auto')['events'], [])
+            write(folder / 'auto-ideal', True, rows={3: dict(blocks=[[3, 0, -1, 101]])})
+            self.assertEqual(motion(folder, 'auto')['events'][0]['issues'], ['段落位置不符'])
+            for changes, message in [(dict(meta=dict(environment='other')), '環境'),
+                                     (dict(meta=dict(environment='')), '環境'),
+                                     (dict(meta=dict(height=90)), 'height'),
+                                     (dict(rows={3: dict(target=5)}), '手勢不同')]:
+                with self.subTest(message=message):
+                    write(folder / 'auto-ideal', True, **changes)
+                    with self.assertRaisesRegex(ValueError, message):
+                        motion(folder, 'auto')
 
     def test_invalid_scale_cannot_conceal_motion(self):
         for scale in [0, -1, float('nan'), float('inf')]:

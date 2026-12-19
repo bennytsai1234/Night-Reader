@@ -10,7 +10,8 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fling import book_edge
-from quality import (block_coverage, block_offsets, block_order, check_reference, checked, full_row_keys,
+from quality import (block_coverage, block_offsets, block_order, check_environment, check_reference, checked,
+                     full_row_keys,
                      replay, snap, visible_keys)
 
 
@@ -121,6 +122,9 @@ def motion(folder, name):
     ref, stills = replay(ideal)
     checked(not meta['ideal'] and ref['ideal'] and ref['settled'] and not meta['dark']
             and meta['cost'] == ref['cost'] in (2, 20), '重播條件不符')
+    check_environment(meta, ref)
+    for key in ('frames', 'width', 'height', 'scale'):
+        checked(meta[key] == ref[key], f'{name} 重播條件不同：{key}')
     height = meta['height']
     events = []
     phases = Counter(r['phase'] for r in rows)
@@ -140,6 +144,8 @@ def motion(folder, name):
             checked(any(r.get('waiting') for r in rows) and
                     rows[-1]['position'] > rows[0]['extent'][1], '沒有等到下一章並繼續捲動')
     for i, (row, best) in enumerate(zip(rows, stills, strict=True)):
+        checked(row['frame'] == best['frame'] == i and row['target'] == best['target'],
+                f'{name} 第 {i} 幀手勢不同')
         checked(abs(best['position'] - row['position']) < .001, f'{name} 第 {i} 幀位置不符')
         check_reference(best, height)
         issues = displacement(rows[i-1], row, best, meta['chapters']) if i else []

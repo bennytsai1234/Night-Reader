@@ -14,7 +14,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python -I
 from smooth import rhythm
-from quality import (block_offsets, block_order, check_reference, checked, full_row_keys, judge,
+from quality import (block_offsets, block_order, check_environment, check_reference, checked, full_row_keys, judge,
                      replay, snap, visible_keys)
 
 PHASES = ['down', 'jitter', 'hold', 'medium', 'slow', 'micro', 'drag', 'release', 'fling']
@@ -38,6 +38,7 @@ def inspect(folder, ideal):
     expected, perfect = replay(ideal)
     checked(meta['ideal'] is False and expected['ideal'] is True and expected['settled'],
             '理想輪放反或尚未停穩')
+    check_environment(meta, expected)
     for key in ('frames', 'width', 'height', 'scale', 'dark', 'conditions'):
         checked(meta[key] == expected[key], f'重播條件不同：{key}')
     checked(not meta['dark'] and meta['conditions']['long'] and

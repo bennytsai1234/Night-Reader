@@ -216,6 +216,14 @@ class FlingTest(unittest.TestCase):
         after = inspect(self.actual, self.ideal)
         self.assertEqual(compare_before(before, after)['regressed'], [6])
 
+    def test_different_environment_cannot_pass(self):
+        path = self.ideal / 'complete.json'
+        for environment in ['other', '', None]:
+            with self.subTest(environment=environment):
+                meta = json.loads(path.read_text())
+                path.write_text(json.dumps(dict(meta, environment=environment)))
+                self.check(2)
+
     def test_different_positions_cannot_pass(self):
         rows = self.ideal / 'frames.jsonl'
         rows.write_text(rows.read_text().replace('"position": 34', '"position": 33'),

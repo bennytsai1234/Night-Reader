@@ -72,11 +72,16 @@ def transition(rows):
             issues.append(dict(frame=b['frame'], kind='紙狀態單幀跳動'))
         if max(a['paper'], b['paper'], c['paper']) < 1 and same_blocks(a, c) and not same_blocks(a, b):
             issues.append(dict(frame=b['frame'], kind='換場正文單幀閃爍'))
+    # 紙的進度是固定時鐘下的線性時間比例，淡入、掀開各自每拍同樣的步距。
+    # 比該方向常見步距多一半以上，就是跳過或多走了一拍；方向反轉也算。
+    changes = [b['paper'] - a['paper'] for a, b in zip(rows, rows[1:])]
+    typical = {up: median([abs(c) for c in changes if (c > 1e-9) == up and abs(c) > 1e-9] or [.12])
+               for up in (True, False)}
     revealing = False
-    for a, b in zip(rows, rows[1:]):
-        change = b['paper'] - a['paper']
+    for a, b, change in zip(rows, rows[1:], changes):
         revealing |= a['paper'] == 1
-        if abs(change) > .12 or (change if revealing else -change) > .005:
+        if (abs(change) > min(.12, typical[change > 0] * 1.5 + 1e-6) or
+                (change if revealing else -change) > .005):
             issues.append(dict(frame=b['frame'], kind='紙面透明度跳變', delta=change))
         if max(a['paper'], b['paper']) == 1:
             continue

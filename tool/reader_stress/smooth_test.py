@@ -87,6 +87,20 @@ def test_work_spikes_are_only_diagnostics():
     assert [(r['frame'], r['kind']) for r in work_spikes(rows)] == [(5,'rebuilt'), (9,'laidOut')]
 
 
+def test_paper_skipping_one_frame_is_a_jump():
+    # 固定時鐘：淡入每拍 1/30、掀開每拍 1/72。少一拍等於一次走兩步。
+    rows = [change(i, min(i / 30, 1), cover='none' if i == 0 else 'fade' if i < 30 else 'covered')
+            for i in range(31)]
+    rows += [change(31 + i, 1 - i / 72, cover='reveal') for i in range(1, 73)]
+    rows[-1]['cover'] = 'none'
+    assert not transition(rows)
+    del rows[12]
+    del rows[60]
+    for i, row in enumerate(rows):
+        row['frame'] = i
+    assert [e['frame'] for e in transition(rows) if e['kind'] == '紙面透明度跳變'] == [12, 60]
+
+
 def test_paper_state_flash_even_under_opaque_cover():
     rows = [change(i, min(i, 10, 30-i)/10) for i in range(31)]
     assert not transition(rows)
