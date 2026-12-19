@@ -244,9 +244,21 @@ class SmoothTest(unittest.TestCase):
         self.assertIn(('過程跳變', '一幀冒出'), found([{}] * 3 + [{1: block}] * 5))
 
     def test_snapshot_image_handed_over_is_fine(self):
-        a = rec(0, 0, 400, 800, type_='image', sig='1')
-        b = rec(0, 0, 400, 800, type_='image', sig='2')
-        self.assertEqual(found([{1: a}] * 3 + [{2: b}] * 5), [])
+        shot = rec(0, 0, 400, 800, type_='image', sig='snapshot', opaque=True)
+        self.assertEqual(found([{1: shot}] * 3 + [{2: shot}] * 5), [])
+
+    def test_image_size_does_not_define_a_snapshot(self):
+        for width in (300, 360, 400):
+            image = rec(0, 0, width, 800, type_='image', sig='a')
+            self.assertIn(('過程跳變', '一幀消失'), found([{1: image}] * 4 + [{}] * 4))
+
+    def test_rebuild_requires_same_visible_content(self):
+        a = rec(10, 10, 220, 240, type_='image', sig='a')
+        same = rec(10, 10, 220, 240, type_='image', sig='a')
+        self.assertEqual(found([{1: a}] * 4 + [{2: same}] * 4), [])
+        for b in (rec(10, 10, 220, 240, type_='image', sig='b'),
+                  rec(10, 10, 220, 240, type_='image', sig='a', covered=True)):
+            self.assertIn(('過程跳變', '一幀消失'), found([{1: a}] * 4 + [{2: b}] * 4))
 
     def test_first_frame_is_not_compared(self):
         # 點擊、甩動由測試一次送完，第 0 幀和動作前的差不比。
@@ -348,6 +360,22 @@ class JumpTest(unittest.TestCase):
     def test_flash_present_one_frame(self):
         states = [{}] * 3 + [{1: BIG}] + [{}] * 3
         self.assertIn(('過程跳變', '閃一格'), found(states))
+
+    def test_single_frame_rebuild_keeps_the_same_content(self):
+        states = [{1: BIG}] * 4 + [{2: BIG}] + [{1: BIG}] * 4
+        self.assertEqual(found(states), [])
+        states[4] = {2: rec(0, 100, 400, 500, sig='其他內容')}
+        self.assertIn(('過程跳變', '閃一格'), found(states))
+
+    def test_foreground_above_persistent_snapshot(self):
+        shot = rec(0, 0, 400, 800, type_='image', sig='snapshot', opaque=True)
+        states = [{1: shot, 2: BIG}] * 4 + [{1: shot}] * 4
+        self.assertIn(('過程跳變', '一幀消失'), found(states))
+        self.assertIn(('過程跳變', '一幀冒出'), found(states[::-1]))
+
+    def test_translucent_snapshot_does_not_hide_removal(self):
+        shot = rec(0, 0, 400, 800, type_='image', sig='snapshot', alpha=0.5)
+        self.assertIn(('過程跳變', '一幀消失'), found([{1: BIG}] * 4 + [{2: shot}] * 4))
 
     def test_flash_content(self):
         other = rec(0, 100, 400, 500, sig='別的')
