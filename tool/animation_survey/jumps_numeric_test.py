@@ -1,0 +1,227 @@
+"""`jumps_numeric.py` 的測試：python3 -m pytest -q tool/animation_survey
+
+合成的逐幀數值：照曲線走、淡入淡出、慢慢移出的都沒有跳變；每一條規則各埋
+一個會被抓到的反例。
+"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import jumps_numeric as jumps  # noqa: E402
+
+SIZE = (400.0, 800.0)
+
+
+def rec(x0, y0, x1, y1, alpha=1.0, sig='字', type_='text', color=None,
+        opaque=False, covered=False):
+    vx0, vy0 = max(0.0, x0), max(0.0, y0)
+    vx1, vy1 = min(SIZE[0], x1), min(SIZE[1], y1)
+    return [type_, sig, x0, y0, x1, y1, vx0, vy0, vx1, vy1, alpha, color, opaque, covered]
+
+
+def data(states, dpr=3.0):
+    """每一幀的 {id: 數值} 做成取樣檔；第一個是動作前（第 -1 幀）。"""
+    frames, prev = [], {}
+    for i, cur in enumerate(states):
+        cur = {str(k): v for k, v in cur.items()}
+        fr = {'f': i - 1}
+        changed = {k: v for k, v in cur.items() if prev.get(k) != v}
+        gone = [int(k) for k in prev if k not in cur]
+        if changed:
+            fr['set'] = changed
+        if gone:
+            fr['del'] = gone
+        frames.append(fr)
+        prev = cur
+    d = {'dpr': dpr, 'size': list(SIZE), 'phases': ['動畫'] * (len(states) - 1),
+         'frames': frames}
+    built = []
+    cur = {}
+    for fr in frames:
+        cur = dict(cur)
+        for k in fr.get('del', []):
+            cur.pop(str(k))
+        cur.update(fr.get('set', {}))
+        built.append(cur)
+    return d, built
+
+
+def found(states, dpr=3.0):
+    d, s = data(states, dpr)
+    return [(j['kind'], j['what']) for j in jumps.find_jumps(d, s)]
+
+
+def still(n, **items):
+    return [dict(items) for _ in range(n)]
+
+
+def moving(xs, w=200, h=300, **kw):
+    """一個大元件照 [xs] 逐幀橫移，前後各停 5 幀。"""
+    xs = [xs[0]] * 5 + list(xs) + [xs[-1]] * 5
+    return [{1: rec(x, 100, x + w, 100 + h, **kw)} for x in xs]
+
+
+def ease_out(n=30, travel=300.0):
+    return [travel * (1 - (1 - i / n) ** 3) for i in range(n + 1)]
+
+
+BIG = rec(0, 100, 400, 500)
+
+
+class SmoothTest(unittest.TestCase):
+    def test_ease_out_slide_has_no_jump(self):
+        self.assertEqual(found(moving(ease_out())), [])
+
+    def test_ease_in_out_has_no_jump(self):
+        n = 40
+        xs = [300 * (3 * (i / n) ** 2 - 2 * (i / n) ** 3) for i in range(n + 1)]
+        self.assertEqual(found(moving(xs)), [])
+
+    def test_snapped_slow_end_has_no_jump(self):
+        # 照實體像素取整，快停下時好幾幀才挪一個像素。
+        xs = [round(x * 3) / 3 for x in ease_out(60, 120)]
+        self.assertEqual(found(moving(xs)), [])
+
+    def test_spring_overshoot_turning_back_is_fine(self):
+        xs = [0, 60, 110, 150, 175, 190, 198, 201, 202, 202.3, 202, 201.3, 200.7, 200.3, 200]
+        self.assertEqual(found(moving(xs)), [])
+
+    def test_fade_in_is_fine(self):
+        states = [{}] + [{1: rec(0, 100, 400, 500, alpha=a / 30)} for a in range(1, 31)] \
+            + [{1: BIG}] * 5
+        self.assertEqual(found(states), [])
+
+    def test_slide_out_of_screen_is_fine(self):
+        xs = [0] * 3 + [x for x in range(0, 420, 30)]
+        states = []
+        for x in xs:
+            r = rec(x, 100, x + 400, 500)
+            states.append({1: r} if r[6] < r[8] else {})
+        states += [{}] * 5
+        self.assertEqual(found(states), [])
+
+    def test_rebuilt_in_place_is_not_a_pop(self):
+        states = still(5, **{'1': BIG}) + still(5, **{'2': BIG})
+        self.assertEqual(found([{int(k): v for k, v in s.items()} for s in states]), [])
+
+    def test_pop_under_opaque_cover_is_hidden(self):
+        hidden = rec(0, 100, 400, 500, covered=True)
+        states = [{}] * 3 + [{1: hidden}] * 5
+        self.assertEqual(found(states), [])
+
+    def test_small_change_is_ignored(self):
+        dot = rec(10, 10, 20, 20)
+        states = [{}] * 3 + [{1: dot}] * 5
+        self.assertEqual(found(states), [])
+
+
+class JumpTest(unittest.TestCase):
+    def test_pop_in(self):
+        states = [{}] * 3 + [{1: BIG}] * 5
+        self.assertIn(('過程跳變', '一幀冒出'), found(states))
+
+    def test_pop_out(self):
+        states = [{1: BIG}] * 3 + [{}] * 5
+        self.assertIn(('過程跳變', '一幀消失'), found(states))
+
+    def test_shrink_then_vanish_at_full_opacity(self):
+        # 展開返回縮到起點後整頁直接拿掉（#718）。
+        states = []
+        for i in range(31):
+            s = 60 + 340 * (1 - i / 30) ** 3
+            states.append({1: rec(0, 0, s, s * 2)})
+        states += [{}] * 5
+        self.assertIn(('收尾跳變', '最後一幀消失'), found(states))
+
+    def test_content_swap(self):
+        states = still(3, **{'1': BIG}) + still(5, **{'1': rec(0, 100, 400, 500, sig='別的')})
+        self.assertIn(('過程跳變', '內容一幀換掉'), found([{1: s['1']} for s in states]))
+
+    def test_color_swap(self):
+        a = rec(0, 100, 400, 500, color=0xFFFFFFFF)
+        b = rec(0, 100, 400, 500, color=0xFF000000)
+        self.assertIn(('過程跳變', '顏色一幀換掉'), found([{1: a}] * 3 + [{1: b}] * 5))
+
+    def test_gradual_color_is_fine(self):
+        states = [{1: rec(0, 100, 400, 500, color=0xFF000000 + v * 0x010101)}
+                  for v in [0] * 3 + list(range(0, 256, 8)) + [255] * 5]
+        self.assertEqual(found(states), [])
+
+    def test_whole_list_shifts_once_while_still(self):
+        # 書單載完最後一頁，轉圈列拿掉後整片往下跳（#715）。
+        xs = [0] * 5 + [64] * 5
+        self.assertIn(('過程跳變', '靜止時一幀位移'),
+                      found([{1: rec(0, 100 + x, 400, 500 + x)} for x in xs]))
+
+    def test_alpha_switch_while_still(self):
+        states = [{1: rec(0, 100, 400, 500, alpha=0.3)}] * 3 + [{1: BIG}] * 5
+        self.assertIn(('過程跳變', '透明度一幀切換'), found(states))
+
+    def test_start_jump(self):
+        xs = [0, 80] + [80 + 10 * i for i in range(1, 15)]
+        self.assertIn(('過程跳變', '開頭跳上去'), found(moving(xs)))
+
+    def test_middle_jump(self):
+        xs = ease_out()
+        xs = xs[:10] + [x + 40 for x in xs[10:]]
+        self.assertIn(('過程跳變', '中途跳一格'), found(moving(xs)))
+
+    def test_end_jump(self):
+        xs = ease_out()[:20]
+        xs.append(300)
+        self.assertIn(('收尾跳變', '最後一步突然切過去'), found(moving(xs)))
+
+    def test_stall_one_frame(self):
+        # 連點翻頁停一幀（#843）：11.7、0、49.2。
+        xs = [0, 11.7, 11.7, 60.9, 108, 150, 185, 212, 230, 240, 244]
+        self.assertIn(('過程跳變', '中途停一幀'), found(moving(xs)))
+
+    def test_decel_step_rises(self):
+        # 曲線只解到 0.001 時減速中途忽快忽慢（#843）。
+        steps = [43.2, 47.4, 43.6, 42.4, 44.5, 37.5, 30, 22, 15, 9, 4, 1]
+        xs = [0.0]
+        for s in steps:
+            xs.append(xs[-1] + s / 3)
+        self.assertIn(('過程跳變', '減速中步距回升'), found(moving(xs)))
+
+    def test_flash_position(self):
+        xs = [0] * 5 + [30] + [0] * 5
+        self.assertIn(('過程跳變', '閃一格'), found(moving(xs)))
+
+    def test_flash_alpha(self):
+        states = [{1: BIG}] * 3 + [{1: rec(0, 100, 400, 500, alpha=0.4)}] + [{1: BIG}] * 3
+        self.assertIn(('過程跳變', '閃一格'), found(states))
+
+    def test_flash_missing_one_frame(self):
+        states = [{1: BIG}] * 3 + [{}] + [{1: BIG}] * 3
+        self.assertIn(('過程跳變', '閃一格'), found(states))
+
+    def test_flash_present_one_frame(self):
+        states = [{}] * 3 + [{1: BIG}] + [{}] * 3
+        self.assertIn(('過程跳變', '閃一格'), found(states))
+
+    def test_flash_content(self):
+        other = rec(0, 100, 400, 500, sig='別的')
+        states = [{1: BIG}] * 3 + [{1: other}] + [{1: BIG}] * 3
+        self.assertIn(('過程跳變', '閃一格'), found(states))
+
+
+class LoadTest(unittest.TestCase):
+    def test_missing_frame_is_an_error(self):
+        d, _ = data([{1: BIG}] * 3)
+        d['frames'].pop(1)
+        path = os.path.join(self._tmp(), 'samples.json')
+        with open(path, 'w', encoding='utf-8') as f:
+            import json
+            json.dump(d, f)
+        with self.assertRaises(ValueError):
+            jumps.load(path)
+
+    def _tmp(self):
+        import tempfile
+        return tempfile.mkdtemp()
+
+
+if __name__ == '__main__':
+    unittest.main()
