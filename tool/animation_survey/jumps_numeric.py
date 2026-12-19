@@ -1,0 +1,391 @@
+"""從逐幀數值找出收尾跳變與過程跳變（GLOSSARY.md）。不讀畫面像素。
+
+    python3 jumps_numeric.py <步驟資料夾或 samples.json> [...]     印出每段的跳變
+
+數值是 `test/animation_survey/survey_samples.dart` 在固定時鐘（每幀 8333 微秒）
+下、每一幀推完之後讀的：畫面上每個有畫東西的元件這一幀實際合成上去的外框、
+看得到的範圍（裁切後）、透明度、內容（字、圖片）與顏色，以及有沒有被後畫的
+不透明元件蓋住。第 -1 幀是做動作之前。
+
+每個元件各自成一條逐幀序列，規則同 `tool/reader_stress/smooth.py` 的思路：
+
+- **一幀冒出／一幀消失**：元件不經淡入、移入，在一幀內以不透明（透明度
+  [POP_ALPHA] 以上）出現且下一幀不再變；或不經淡出、移出，一幀內從不透明
+  消失（消失前看得到的面積比它前幾幀每幀縮小的量大 [RATIO] 倍以上）。重建
+  換了物件、位置與內容都沒變的不算。
+- **內容一幀換掉、顏色一幀換掉**：元件不動，字或圖片一幀換成別的，或顏色
+  一幀變了 [COLOR_STEP] 階以上（前後幀都沒在變色）。
+- **靜止時一幀位移、透明度一幀切換**：元件前後都靜止，只有一幀移動
+  [INSTANT_PX] 實體像素以上，或透明度一幀變了 [INSTANT_ALPHA] 以上。
+- **開頭跳上去、中途跳一格、收尾跳變**：一段變化的第一步、中間某一步或最後
+  一步，比相鄰的步（中間比前後各 [WINDOW] 步、收尾比前 [TAIL] 步）大
+  [RATIO] 倍又多 [FLOOR_PX] 實體像素（透明度多 [FLOOR_ALPHA]）。
+- **中途停一幀**：一段變化中間有一幀不動，前後兩幀都動了 [STALL_PX] 實體像素
+  （透明度 [STALL_ALPHA]）以上。
+- **減速中步距回升**：同一方向的移動開始減速以後，某一步比上一步多走
+  [DECEL_PX] 實體像素以上（同 smooth.py 的「減速步距忽增」）。
+- **閃一格**：外框、透明度、內容或有沒有出現，只有一幀和前後不同、前後兩幀
+  幾乎一樣。
+
+同一幀同一種跳變合併成一筆，面積是牽涉的元件看得到（沒被蓋住）的範圍
+聯集佔整個畫面的比例。一幀冒出、消失、換掉與一幀位移要 [INSTANT_AREA]
+以上，其餘要 [MIN_AREA] 以上；按下去的水波、開關這類小範圍的變化不算。
+
+看不到的：元件自己在 paint 裡畫的動畫（CustomPaint 的內容、骨架的呼吸、
+開關的圓鈕）、定格換場貼的兩張圖如何混合、只差最後像素的差異。這些幀的
+圖層有變、數值沒變，數在每步的「數值看不到的幀」裡。
+"""
+import json
+import os
+import sys
+
+# 一步要比用來比的那幾步大幾倍才算跳。
+RATIO = 1.5
+# 比例之外還要多出的量：實體像素、透明度。
+FLOOR_PX = 2.0
+FLOOR_ALPHA = 0.02
+# 不透明到什麼程度算「直接冒出、直接消失」。
+POP_ALPHA = 0.5
+# 一幀切換的門檻。
+INSTANT_PX = 2.0
+INSTANT_ALPHA = 0.25
+COLOR_STEP = 24
+# 中途停一幀：前後兩步至少走了多少。
+STALL_PX = 3.0
+STALL_ALPHA = 0.03
+# 減速中步距回升：比上一步多走多少實體像素。
+DECEL_PX = 1.5
+# 閃一格：前後兩幀的差，不到這一幀變化的這個比例。
+FLASH = 0.25
+# 比的是前後幾步、收尾前幾步；中間停不到這麼多幀的算同一段動作。
+WINDOW = 2
+TAIL = 3
+GAP = 12
+# 小於這個量算沒動（實體像素、透明度）。
+STILL_PX = 0.05
+STILL_ALPHA = 0.002
+# 面積門檻（佔整個畫面）。
+INSTANT_AREA = 0.01
+MIN_AREA = 0.002
+# 算面積聯集用的格子（邏輯像素）。
+CELL = 4
+
+KINDS = ('收尾跳變', '過程跳變')
+INSTANT = {'一幀冒出', '一幀消失', '內容一幀換掉', '顏色一幀換掉', '靜止時一幀位移',
+           '透明度一幀切換', '最後一幀消失'}
+
+TYPE, SIG, RECT, VISIBLE, ALPHA, COLOR, OPAQUE, COVERED = 0, 1, 2, 6, 10, 11, 12, 13
+
+
+def load(path):
+    if os.path.isdir(path):
+        path = os.path.join(path, 'samples.json')
+    with open(path, encoding='utf-8') as f:
+        data = json.load(f)
+    frames = data['frames']
+    if not frames or frames[0]['f'] != -1:
+        raise ValueError(f'缺少動作前的取樣：{path}')
+    if [fr['f'] for fr in frames] != list(range(-1, len(frames) - 1)):
+        raise ValueError(f'幀序不完整：{path}')
+    if len(data['phases']) != len(frames) - 1:
+        raise ValueError(f'段落數和幀數不符：{path}')
+    states, cur = [], {}
+    for fr in frames:
+        cur = dict(cur)
+        for key in fr.get('del', []):
+            cur.pop(str(key), None)
+        for key, rec in fr.get('set', {}).items():
+            if len(rec) != 14:
+                raise ValueError(f'元件數值不完整：{path}')
+            cur[key] = rec
+        states.append(cur)
+    return data, states
+
+
+def _rect(rec, at):
+    return rec[at:at + 4]
+
+
+def _visible_area(rec):
+    x0, y0, x1, y1 = _rect(rec, VISIBLE)
+    return max(0.0, x1 - x0) * max(0.0, y1 - y0)
+
+
+def _shown(rec):
+    """看得到：在畫面上、沒被蓋住。"""
+    return rec is not None and not rec[COVERED]
+
+
+def _geo(a, b, dpr):
+    """兩幀外框四邊移動最多的那一邊（實體像素）。"""
+    return max(abs(p - q) for p, q in zip(_rect(a, RECT), _rect(b, RECT))) * dpr
+
+
+def _axis(a, b):
+    """外框中心這一步的位移 (dx, dy)。"""
+    ax0, ay0, ax1, ay1 = _rect(a, RECT)
+    bx0, by0, bx1, by1 = _rect(b, RECT)
+    return (bx0 + bx1 - ax0 - ax1) / 2, (by0 + by1 - ay0 - ay1) / 2
+
+
+def _color_step(a, b):
+    ca, cb = a[COLOR], b[COLOR]
+    if ca is None or cb is None or ca == cb:
+        return 0
+    return max(abs(((ca >> s) & 255) - ((cb >> s) & 255)) for s in (0, 8, 16, 24))
+
+
+class _Union:
+    """格子聯集（每列一個整數當位元集合），算面積用。"""
+
+    def __init__(self, size):
+        self.cols = int(size[0] // CELL) + 2
+        self.rows = {}
+
+    def add(self, rect):
+        x0, y0, x1, y1 = (round(v / CELL) for v in rect)
+        if x1 <= x0 or y1 <= y0:
+            return
+        x0, x1 = max(0, x0), min(self.cols, x1)
+        mask = ((1 << (x1 - x0)) - 1) << x0
+        for y in range(max(0, y0), y1):
+            self.rows[y] = self.rows.get(y, 0) | mask
+
+    def area(self):
+        return sum(bin(m).count('1') for m in self.rows.values()) * CELL * CELL
+
+
+def segments(steps, still, gap=GAP):
+    """有在變的步（> still）分成一段段，每段是那些步的序號；中間停不到
+    [gap] 步的算同一段。"""
+    out, cur, last = [], [], None
+    for k, s in steps:
+        if s <= still:
+            continue
+        if last is not None and k - last > gap:
+            out.append(cur)
+            cur = []
+        cur.append(k)
+        last = k
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _series_rules(step, ks, still, floor, stall, instant, last):
+    """一條序列（某元件的外框或透明度）的步距規則。[step] 是 k -> 這一步。"""
+    found = []
+    for seg in segments([(k, step[k]) for k in ks], still):
+        if len(seg) == 1:
+            k = seg[0]
+            # 前後都有取樣而且都沒動：一幀就到位。動作之前畫面是停著的。
+            before = step.get(k - 1, 0.0 if k == 1 else None)
+            after = step.get(k + 1)
+            if (before is not None and after is not None and step[k] >= instant
+                    and before <= still and after <= still):
+                found.append((k, 'instant', step[k], 0.0))
+            continue
+        first, second = seg[0], seg[1]
+        if second == first + 1 and step[first] > RATIO * step[second] + floor:
+            found.append((first, '開頭跳上去', step[first], step[second]))
+        for k in range(first + 1, seg[-1]):
+            if k not in step:
+                continue
+            window = [step[j] for j in range(k - WINDOW, k + WINDOW + 1)
+                      if j != k and j in step and first <= j <= seg[-1]]
+            ref = max(window, default=0.0)
+            if step[k] > RATIO * ref + floor:
+                found.append((k, '中途跳一格', step[k], ref))
+            elif (step[k] <= still and step.get(k - 1, 0) >= stall
+                  and step.get(k + 1, 0) >= stall):
+                found.append((k, '中途停一幀', step[k], min(step[k - 1], step[k + 1])))
+        end = seg[-1]
+        if end < last:
+            prior = [step[j] for j in seg[-1 - TAIL:-1]]
+            ref = max(prior, default=0.0)
+            if prior and step[end] > RATIO * ref + floor:
+                found.append((end, '最後一步突然切過去', step[end], ref))
+    return found
+
+
+def _decel(states, id_, ks, dpr):
+    """同一方向減速以後，步距回升 [DECEL_PX] 以上。"""
+    found = []
+    peak = prev = None
+    direction = None
+    decelerating = False
+    for k in ks:
+        a, b = states[k - 1].get(id_), states[k].get(id_)
+        dx, dy = _axis(a, b)
+        s = _geo(a, b, dpr)
+        if s <= STILL_PX:
+            peak = prev = direction = None
+            decelerating = False
+            continue
+        d = (dx > 0, dy > 0) if abs(dx) + abs(dy) > 1e-9 else direction
+        if direction is not None and d != direction:
+            peak = prev = None
+            decelerating = False
+        direction = d
+        if prev is not None:
+            if s < prev - DECEL_PX:
+                decelerating = True
+            elif decelerating and s > prev + DECEL_PX:
+                found.append((k, '減速中步距回升', s, prev))
+        peak = s if peak is None else max(peak, s)
+        prev = s
+    return found
+
+
+def find_jumps(data, states):
+    """回傳跳變清單，每筆 {kind, what, frame, step, ref, area, sample}。"""
+    dpr = data['dpr']
+    size = data['size']
+    screen = size[0] * size[1]
+    last = len(states) - 1
+    events = {}
+
+    def add(k, kind, what, rec, step, ref):
+        key = (k, kind, what)
+        e = events.setdefault(key, {'union': _Union(size), 'best': None})
+        if not _shown(rec):
+            return
+        e['union'].add(_rect(rec, VISIBLE))
+        area = _visible_area(rec)
+        if e['best'] is None or area > e['best'][0]:
+            e['best'] = (area, rec, step, ref)
+
+    ids = set()
+    for s in states:
+        ids.update(s)
+    for id_ in ids:
+        recs = [s.get(id_) for s in states]
+        ks = [k for k in range(1, len(states)) if recs[k] is not None and recs[k - 1] is not None]
+        geo = {k: _geo(recs[k - 1], recs[k], dpr) for k in ks}
+        alpha = {k: abs(recs[k][ALPHA] - recs[k - 1][ALPHA]) for k in ks}
+        for k, what, step, ref in _series_rules(geo, ks, STILL_PX, FLOOR_PX, STALL_PX, INSTANT_PX, last):
+            what = '靜止時一幀位移' if what == 'instant' else what
+            kind = '收尾跳變' if what == '最後一步突然切過去' else '過程跳變'
+            add(k, kind, what, recs[k], round(step, 2), round(ref, 2))
+        for k, what, step, ref in _series_rules(alpha, ks, STILL_ALPHA, FLOOR_ALPHA, STALL_ALPHA, INSTANT_ALPHA, last):
+            what = '透明度一幀切換' if what == 'instant' else '透明度' + what
+            kind = '收尾跳變' if what.endswith('最後一步突然切過去') else '過程跳變'
+            # 透明度變小時看的是變之前的樣子。
+            rec = recs[k] if recs[k][ALPHA] >= recs[k - 1][ALPHA] else recs[k - 1]
+            add(k, kind, what, rec, round(step, 3), round(ref, 3))
+        for k, what, step, ref in _decel(states, id_, ks, dpr):
+            add(k, '過程跳變', what, recs[k], round(step, 2), round(ref, 2))
+        for k in range(1, len(states)):
+            a, b = recs[k - 1], recs[k]
+            c = recs[k + 1] if k + 1 < len(states) else None
+            if b is not None and a is None and b[ALPHA] >= POP_ALPHA:
+                still = c is None and k == last or (
+                    c is not None and _geo(b, c, dpr) <= STILL_PX
+                    and abs(c[ALPHA] - b[ALPHA]) <= STILL_ALPHA)
+                if still and not _rebuilt(states, k, b, dpr, before=True):
+                    add(k, '過程跳變', '一幀冒出', b, round(b[ALPHA], 3), 0.0)
+            if a is not None and b is None and a[ALPHA] >= POP_ALPHA and _shown(a):
+                if not _rebuilt(states, k, a, dpr, before=False):
+                    shrink = [_visible_area(recs[j - 1]) - _visible_area(recs[j])
+                              for j in range(max(1, k - TAIL), k)
+                              if recs[j] is not None and recs[j - 1] is not None]
+                    gone = _visible_area(a)
+                    ref = max(shrink, default=0.0)
+                    if gone > RATIO * ref + CELL * CELL:
+                        moving = any(geo.get(j, 0) > STILL_PX for j in range(k - TAIL, k))
+                        if moving:
+                            add(k, '收尾跳變', '最後一幀消失', a, round(gone / screen, 4), round(ref / screen, 4))
+                        else:
+                            add(k, '過程跳變', '一幀消失', a, round(gone / screen, 4), 0.0)
+            if a is not None and b is not None and min(a[ALPHA], b[ALPHA]) >= POP_ALPHA:
+                if a[SIG] != b[SIG] and geo.get(k, 0) <= STILL_PX:
+                    if c is None or c[SIG] == b[SIG]:
+                        add(k, '過程跳變', '內容一幀換掉', b, 0.0, 0.0)
+                step = _color_step(a, b)
+                if step >= COLOR_STEP:
+                    p = recs[k - 2] if k >= 2 else None
+                    if ((p is None or _color_step(p, a) == 0)
+                            and (c is None or _color_step(b, c) == 0)):
+                        add(k, '過程跳變', '顏色一幀換掉', b, step, 0)
+            # 閃一格：只有第 k 幀和前後不同，前後兩幀幾乎一樣。
+            if c is not None and a is not None and b is not None:
+                there, back, skip = _geo(a, b, dpr), _geo(b, c, dpr), _geo(a, c, dpr)
+                if there > FLOOR_PX and back > FLOOR_PX and skip <= FLASH * min(there, back):
+                    add(k, '過程跳變', '閃一格', b, round(there, 2), round(skip, 2))
+                there = abs(b[ALPHA] - a[ALPHA])
+                back = abs(c[ALPHA] - b[ALPHA])
+                skip = abs(c[ALPHA] - a[ALPHA])
+                if there > 0.1 and back > 0.1 and skip <= FLASH * min(there, back):
+                    add(k, '過程跳變', '閃一格', b if b[ALPHA] > a[ALPHA] else a, round(there, 3), round(skip, 3))
+                if a[SIG] == c[SIG] != b[SIG] and b[ALPHA] >= POP_ALPHA:
+                    add(k, '過程跳變', '閃一格', b, 0.0, 0.0)
+            if c is not None and a is not None and b is None and a[ALPHA] >= POP_ALPHA \
+                    and _geo(a, c, dpr) <= STILL_PX and _shown(a):
+                add(k, '過程跳變', '閃一格', a, 0.0, 0.0)
+            if c is None and a is None and b is not None and b[ALPHA] >= POP_ALPHA \
+                    and k + 1 < len(states) and k >= 1:
+                add(k, '過程跳變', '閃一格', b, 0.0, 0.0)
+
+    found = []
+    for (k, kind, what), e in sorted(events.items()):
+        if e['best'] is None:
+            continue
+        area = e['union'].area() / screen
+        limit = INSTANT_AREA if what in INSTANT else MIN_AREA
+        if area < limit:
+            continue
+        _, rec, step, ref = e['best']
+        found.append({'kind': kind, 'what': what, 'frame': k - 1, 'step': step, 'ref': ref,
+                      'area': round(area, 4), 'sample': f'{rec[TYPE]}:{rec[SIG]}'[:40]})
+    return found
+
+
+def _rebuilt(states, k, rec, dpr, before):
+    """重建換了物件：另一個元件在同一幀反過來消失（或出現），種類、內容、
+    位置、透明度都一樣，看起來沒變。"""
+    other = states[k - 1] if before else states[k]
+    this = states[k] if before else states[k - 1]
+    for key, o in other.items():
+        if key in this:
+            continue
+        if (o[TYPE] == rec[TYPE] and o[SIG] == rec[SIG] and o[COLOR] == rec[COLOR]
+                and abs(o[ALPHA] - rec[ALPHA]) <= 0.02 and _geo(o, rec, dpr) <= 1.0):
+            return True
+    return False
+
+
+def blind_frames(data, states):
+    """圖層有變、數值沒變的幀數（數值看不到的變化）。"""
+    moving = data.get('moving')
+    if not moving:
+        return 0
+    frames = data['frames']
+    return sum(1 for i, m in enumerate(moving)
+               if m and not frames[i + 1].get('set') and not frames[i + 1].get('del'))
+
+
+def analyze(path):
+    data, states = load(path)
+    found = find_jumps(data, states)
+    for j in found:
+        f = j['frame']
+        j['phase'] = data['phases'][f] if 0 <= f < len(data['phases']) else '動作前'
+    return found, {'blind': blind_frames(data, states), 'mismatch': data.get('mismatch', {})}
+
+
+def describe(name, j):
+    return (f"JUMP {name} {j['kind']} {j['what']} 第 {j['frame']} 格（{j['phase']}）"
+            f"一步 {j['step']}、對照 {j['ref']}、面積 {j['area'] * 100:.2f}%（{j['sample']}）")
+
+
+def main():
+    for path in sys.argv[1:]:
+        name = os.path.basename(os.path.normpath(path))
+        found, info = analyze(path)
+        for j in found:
+            print(describe(name, j))
+        print(f"SAMPLES {name} 數值看不到的幀={info['blind']} 取值不一致={info['mismatch']}")
+
+
+if __name__ == '__main__':
+    main()

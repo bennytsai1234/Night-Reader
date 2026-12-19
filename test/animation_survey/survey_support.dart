@@ -44,6 +44,7 @@ import '../support/frame_recording.dart';
 import '../support/glyph_atlas.dart';
 import '../support/navigation_budget.dart';
 import '../support/survey_frames.dart';
+import 'survey_samples.dart';
 
 export '../support/survey_frames.dart' show surveyMaxFrames;
 
@@ -293,11 +294,15 @@ Future<void> surveyStep(
     if (paintFirst) await paintOnce(tester);
     await glyph.reset(tester);
   }
+  // 逐幀數值（`survey_samples.dart`）：第 -1 幀是做動作之前。
+  final sampler = recording && !measureGlyph ? SurveySampler(tester) : null;
+  sampler?.sample(-1);
   final clock = Stopwatch()..start();
   try {
     await action();
     final tapMicros = clock.elapsedMicroseconds;
     List<double> costs;
+    List<String> phases;
     // 畫面在變的幀（ADR 0037，`frame_budget.dart` 照圖層判斷），和儀表板同一個判斷。
     List<bool> moving;
     if (!recording) {
@@ -318,16 +323,19 @@ Future<void> surveyStep(
         until: stop.call,
         note: surveyPhase,
         onFrame: onFrame,
+        afterFrame: sampler == null ? null : (i) async => sampler.sample(i),
         tailFrames: surveyTailFrames,
         realAsync: true,
       );
       costs = [for (final c in result) c.total / 1000];
       moving = [for (final c in result) c.moving];
+      phases = [for (final c in result) c.note ?? ''];
       rebuiltFrames = [for (final c in result) c.rebuilt];
       // ignore: avoid_print
       print(describeFrames('$area/$key', result, tapMicros: tapMicros));
     } else {
       final name = '$key-$surveyMode';
+      var sampled = 0;
       await recordAnimation(
         tester,
         name: name,
@@ -336,6 +344,7 @@ Future<void> surveyStep(
         frameDuration: surveyTick,
         phase: () {
           glyph?.mark();
+          sampler?.sample(sampled++);
           return surveyPhase();
         },
         until: stop.call,
@@ -354,6 +363,7 @@ Future<void> surveyStep(
       ) as Map<String, dynamic>;
       costs = [for (final c in (meta['costs'] as List)) (c as num).toDouble()];
       moving = [for (final m in meta['moving'] as List) m as bool];
+      phases = [for (final p in meta['phases'] as List) p as String];
       rebuiltFrames = [
         for (final v in meta['rebuilt'] as List? ?? const [])
           (v as num).toInt(),
@@ -368,6 +378,14 @@ Future<void> surveyStep(
         '$area/$key 幀耗時 ${costs.length} 格、動態標記 ${moving.length} 格，取樣不完整',
       );
     }
+    sampler?.write(
+      File(
+        '${frameRecordingDir.path}${Platform.pathSeparator}$key-$surveyMode'
+        '${Platform.pathSeparator}samples.json',
+      ),
+      phases: phases,
+      moving: moving,
+    );
     // 照 ADR 0036、0037：操作和第一格合計另列。
     // 換頁最後一幀段落已經是「靜止」、畫面還在變，
     // 所以照錄影量到的畫面變化判斷，不照段落名稱。
@@ -415,6 +433,7 @@ Future<void> surveyStep(
                 '${glyphTotal.toStringAsFixed(1)}ms／最重 '
                 '${glyphPeak.toStringAsFixed(1)}ms'
                 '${animatedIndices.isEmpty ? '' : '（第 $glyphPeakFrame 格）'}' : ''}'
+      '${sampler == null || sampler.mismatches == 0 ? '' : ' 取值不一致=${sampler.mismatches}'}'
       '${stop.timedOut ? ' 停不下來' : ''}',
     );
     if (!surveyDry) {
