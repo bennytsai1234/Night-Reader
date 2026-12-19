@@ -12,21 +12,26 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import 'explore_book_item.dart';
 
-/// 發現頁書源清單的骨架：照上次記下的書源數（[count]）畫一張分組卡片，
-/// 每列只畫右側的展開箭頭；書源名稱沒有記下，留白。沒有紀錄時不畫
-/// （docs/design/loading.md「記住上次的版面」）。
+/// 發現頁書源清單的骨架：照書源數（[count]）畫一張分組卡片，每列畫右側的
+/// 展開箭頭；手上已經有書源（重新讀取）時照 [names] 畫名稱，第一次讀取時
+/// 名稱沒有記下，留白。沒有紀錄時不畫（docs/design/loading.md「記住上次的
+/// 版面」）。
 class ExploreSourceListSkeleton extends StatelessWidget {
   const ExploreSourceListSkeleton({
     super.key,
     required this.padding,
     this.count,
+    this.names = const [],
   });
 
   /// 與書源清單相同的內距。
   final EdgeInsets padding;
 
-  /// 上次讀完時的列數；null 是沒有紀錄。
+  /// 要畫的列數；null 是沒有紀錄。
   final int? count;
+
+  /// 手上已有的書源名稱，依列的順序；第一次讀取時是空的。
+  final List<String> names;
 
   @override
   Widget build(BuildContext context) {
@@ -65,8 +70,28 @@ class ExploreSourceListSkeleton extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      // 名稱那一行的高度，字留白。
-                      Expanded(child: SizedBox(height: line)),
+                      Expanded(
+                        child: index < names.length
+                            ? LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final text = GroupedItemShape.text(
+                                    context,
+                                    names[index],
+                                    style: AppTextStyles.bodyBase.copyWith(
+                                      height: 1.3,
+                                    ),
+                                    width: constraints.maxWidth,
+                                    maxLines: 1,
+                                  );
+                                  return SkeletonShapes(
+                                    height: text.height,
+                                    shapes: (_) => text.marks,
+                                  );
+                                },
+                              )
+                            // 名稱那一行的高度，字留白。
+                            : SizedBox(height: line),
+                      ),
                       // 真正的發現書源列右側永遠有一個 22×22 展開箭頭。
                       const SkeletonBox(
                         width: 22,

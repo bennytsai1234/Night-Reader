@@ -16,6 +16,7 @@ import 'package:night_reader/features/explore/explore_show_provider.dart';
 import 'package:night_reader/features/explore/widgets/explore_book_item.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:provider/provider.dart';
 
 const _origin = 'https://s.example';
@@ -76,6 +77,70 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  /// 書單要等 [gate] 才回來；回來 [count] 本。
+  Future<Completer<void>> pumpGated(WidgetTester tester, int count) async {
+    tester.view.physicalSize = const Size(1080, 2340);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    final gate = Completer<void>();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: ChangeNotifierProvider(
+          create: (_) => ExploreShowProvider(
+            sourceUrl: _origin,
+            exploreUrl: '$_origin/category/1',
+            exploreName: '玄幻',
+            entrance: Future<void>.value(),
+            bookshelfTracker: BookshelfStateTracker(bookDao: _FakeBookDao()),
+            exploreLoader: (source, url, {page, cancelToken}) async {
+              await gate.future;
+              return page == 1
+                  ? [for (var i = 0; i < count; i++) listed(i)]
+                  : [];
+            },
+            extrasLoader: (source, book, {cancelToken}) async =>
+                (coverUrl: '', wordCount: ''),
+          ),
+          child: const ExploreShowView(exploreName: '玄幻'),
+        ),
+      ),
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    return gate;
+  }
+
+  /// 畫面上骨架的每一塊（方塊與照字畫的條）。
+  int skeletonMarks(WidgetTester tester) =>
+      find.byType(SkeletonBox).evaluate().length +
+      find.byType(SkeletonShapes).evaluate().length;
+
+  testWidgets('還不知道有哪些書：載入中留白，書到了直接換成書單', (tester) async {
+    final gate = await pumpGated(tester, 30);
+    expect(skeletonMarks(tester), 0);
+    expect(find.text('這個分類目前沒有內容'), findsNothing);
+
+    gate.complete();
+    // 書到了、等封面、換場，一路都不長出骨架。
+    for (var i = 0; i < 90; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(skeletonMarks(tester), 0, reason: '第 $i 格');
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('書0'), findsOneWidget);
+  });
+
+  testWidgets('書單是空的：讀完才出空狀態', (tester) async {
+    final gate = await pumpGated(tester, 0);
+    expect(find.text('這個分類目前沒有內容'), findsNothing);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('這個分類目前沒有內容'), findsOneWidget);
+    expect(skeletonMarks(tester), 0);
+  });
 
   Finder row(int i) => find.ancestor(
     of: find.text('書$i'),

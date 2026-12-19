@@ -1156,6 +1156,29 @@ void main() {
       await settleQueries(tester);
     });
 
+    testWidgets('a record of 3 but none read this time: straight to the empty '
+        'page', (tester) async {
+      await pumpPage(tester);
+      await tester.pumpWidget(const SizedBox());
+      final dao = GetIt.instance<BookSourceDao>();
+      await tester.runAsync(() async {
+        for (var i = 0; i < 3; i++) {
+          await dao.deleteByUrl('https://s$i.example');
+        }
+      });
+
+      gatedDao.gate = Completer<void>();
+      await pumpPage(tester, sources: 0);
+      expect(skeletonRows(), findsNWidgets(3));
+      expect(find.text('尚未加入書源'), findsNothing);
+      gatedDao.gate!.complete();
+      await settleQueries(tester);
+      // 骨架不先變形，直接換成空頁。
+      await tester.pumpAndSettle();
+      expect(find.byType(SourceListSkeleton), findsNothing);
+      expect(find.text('尚未加入書源'), findsOneWidget);
+    });
+
     testWidgets('draws each row from the sources seen last time', (
       tester,
     ) async {
