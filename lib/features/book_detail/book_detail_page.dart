@@ -10,7 +10,8 @@ import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
-import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, RenderSliverMultiBoxAdaptor;
 import 'package:provider/provider.dart';
 import 'package:super_sliver_list/super_sliver_list.dart' as super_list;
 import 'package:night_reader/shared/widgets/book/source_cover_image.dart';
@@ -160,6 +161,9 @@ class _BookDetailPageState extends State<BookDetailPage>
   final super_list.ListController _chapterListController =
       super_list.ListController();
   final GlobalKey _tocKey = GlobalKey();
+
+  /// 目錄清單本身：捲軸照它排好的列讀位置。
+  final GlobalKey _tocListKey = GlobalKey();
 
   /// 匯出全書的進度（0–1）；null 表示沒有在匯出。只有選單那一項看它，
   /// 不通知整頁（ADR 0018）。
@@ -402,22 +406,21 @@ class _BookDetailPageState extends State<BookDetailPage>
     final padding = MediaQuery.paddingOf(context);
     return Selector<BookDetailProvider, int>(
       selector: (_, provider) => provider.filteredChapters.length,
-      builder: (context, chapterCount, child) => ChapterScrollbar(
-        itemCount: chapterCount,
-        visibleRange: () => _chapterListController.isAttached
-            ? _chapterListController.visibleRange
-            : null,
-        onJumpTo: (index) => _jumpToTocRow(context, index),
-        labelFor: (index) => context.zh(
-          context.read<BookDetailProvider>().filteredChapters[index].title,
-        ),
-        padding: EdgeInsets.only(
-          top: _headerExtent(context),
-          bottom: padding.bottom,
-        ),
-        // 目錄換了只換捲軸的資訊，清單本身沿用同一個元件。
-        child: child!,
-      ),
+      builder: (context, chapterCount, child) {
+        // 捲軸在畫的時候讀位置，頁首高度先在這裡取好。
+        final header = _headerExtent(context);
+        return ChapterScrollbar(
+          itemCount: chapterCount,
+          position: () => _tocPosition(header),
+          onJumpTo: (index) => _jumpToTocRow(header, index),
+          labelFor: (index) => context.zh(
+            context.read<BookDetailProvider>().filteredChapters[index].title,
+          ),
+          padding: EdgeInsets.only(top: header, bottom: padding.bottom),
+          // 目錄換了只換捲軸的資訊，清單本身沿用同一個元件。
+          child: child!,
+        );
+      },
       child: CustomScrollView(
         controller: _scrollController,
         slivers: [
@@ -477,19 +480,71 @@ class _BookDetailPageState extends State<BookDetailPage>
     );
   }
 
-  /// 拖動目錄捲軸：第 [index] 列停在玻璃頁首下方。
-  void _jumpToTocRow(BuildContext context, int index) {
+  /// 目錄捲軸把列放上去的位置（`jumpToItem` 的 alignment）：玻璃頁首下方。
+  double _tocAlignment(double headerExtent) {
+    final viewport = _scrollController.position.viewportDimension;
+    return viewport <= 0 ? 0 : (headerExtent / viewport).clamp(0.0, 0.5);
+  }
+
+  /// 目錄捲軸讀的位置，和 [_jumpToTocRow] 同一個基準：照已經排好的列，
+  /// 每一列跳過去時清單會停在哪（[RenderAbstractViewport.getOffsetToReveal]，
+  /// 同 `jumpToItem`）反推現在停在第幾列；排好的列以外照平均列高推。
+  ChapterScrollPosition? _tocPosition(double headerExtent) {
+    final sliver = _tocListKey.currentContext?.findRenderObject();
+    if (sliver is! RenderSliverMultiBoxAdaptor ||
+        sliver.firstChild == null ||
+        !_chapterListController.isAttached ||
+        !_scrollController.hasClients) {
+      return null;
+    }
+    final count = _chapterListController.numberOfItems;
+    if (count == 0) return null;
+    final rowExtent = _chapterListController.totalExtent / count;
+    final viewport = RenderAbstractViewport.of(sliver);
+    final alignment = _tocAlignment(headerExtent);
+    double rowAt(double pixels) {
+      int? lastIndex;
+      late double lastOffset;
+      for (var c = sliver.firstChild; c != null; c = sliver.childAfter(c)) {
+        final index = sliver.indexOf(c);
+        final offset = viewport.getOffsetToReveal(c, alignment).offset;
+        if (offset > pixels) {
+          return lastIndex == null
+              ? index - (offset - pixels) / rowExtent
+              : lastIndex +
+                    (index - lastIndex) *
+                        (pixels - lastOffset) /
+                        (offset - lastOffset);
+        }
+        lastIndex = index;
+        lastOffset = offset;
+      }
+      return lastIndex! + (pixels - lastOffset) / rowExtent;
+    }
+
+    final position = _scrollController.position;
+    final last = (count - 1).toDouble();
+    return (
+      row: rowAt(position.pixels).clamp(0.0, last),
+      end: rowAt(position.maxScrollExtent).clamp(0.0, last),
+    );
+  }
+
+  /// 拖動目錄捲軸：第 [index] 列停在玻璃頁首下方；過了最後一頁就停在底。
+  void _jumpToTocRow(double headerExtent, int index) {
     _cancelLocate();
     if (!_chapterListController.isAttached || !_scrollController.hasClients) {
       return;
     }
-    final viewport = _scrollController.position.viewportDimension;
+    final end = _tocPosition(headerExtent)?.end;
+    if (end != null && index > end) {
+      _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+      return;
+    }
     _chapterListController.jumpToItem(
       index: index,
       scrollController: _scrollController,
-      alignment: viewport <= 0
-          ? 0
-          : (_headerExtent(context) / viewport).clamp(0.0, 0.5),
+      alignment: _tocAlignment(headerExtent),
     );
   }
 
@@ -651,6 +706,7 @@ class _BookDetailPageState extends State<BookDetailPage>
         return SliverFadeIn(
           key: const ValueKey('toc'),
           sliver: super_list.SuperSliverList(
+            key: _tocListKey,
             listController: _chapterListController,
             delegate: SliverChildBuilderDelegate(
               (ctx, i) => GroupedSliceItem(

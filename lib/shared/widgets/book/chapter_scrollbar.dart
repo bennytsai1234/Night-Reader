@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -13,12 +14,14 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 /// 章節，左邊浮出那一章的名稱。目錄不到幾個畫面長時不出現。
 ///
 /// 只聽 [child] 最外層的捲動；位置一律以章節序號換算（目錄前面還有其他
-/// 內容時，拖到最上面就是第一章）。
+/// 內容時，拖到最上面就是第一章）。清單自己回報現在在哪一列（[position]），
+/// 和 [onJumpTo] 跳過去的是同一條線，所以按住不動清單不會動；拖曳鈕平時照
+/// 清單的位置畫，按下去那一刻也重讀，不沿用上次記下的值。
 class ChapterScrollbar extends StatefulWidget {
   const ChapterScrollbar({
     super.key,
     required this.itemCount,
-    required this.visibleRange,
+    required this.position,
     required this.onJumpTo,
     required this.labelFor,
     required this.child,
@@ -27,10 +30,10 @@ class ChapterScrollbar extends StatefulWidget {
 
   final int itemCount;
 
-  /// 目前畫面上第一列與最後一列的序號；目錄還沒出現在畫面上時為 null。
-  final (int, int)? Function() visibleRange;
+  /// 清單現在的位置；目錄還沒排出來時為 null。
+  final ChapterScrollPosition? Function() position;
 
-  /// 把第 [index] 列捲到畫面上緣（頁首下方）。
+  /// 把第 [index] 列捲到 [position] 量的那條線上；捲不到（最後一頁）時停在底。
   final ValueChanged<int> onJumpTo;
   final String Function(int index) labelFor;
   final Widget child;
@@ -41,6 +44,11 @@ class ChapterScrollbar extends StatefulWidget {
   @override
   State<ChapterScrollbar> createState() => _ChapterScrollbarState();
 }
+
+/// 清單的位置，以列計：[row] 是停在對齊線上的那一列（含捲進的小數），
+/// [end] 是捲到底時對齊線上的那一列。對齊線就是 [ChapterScrollbar.onJumpTo]
+/// 把列放上去的地方。
+typedef ChapterScrollPosition = ({double row, double end});
 
 class _ChapterScrollbarState extends State<ChapterScrollbar>
     with SingleTickerProviderStateMixin {
@@ -57,8 +65,11 @@ class _ChapterScrollbarState extends State<ChapterScrollbar>
   bool _visible = false;
   bool _dragging = false;
 
-  /// 拖曳鈕在軌道上的位置（0 頂、1 底）。
+  /// 拖曳時手指在軌道上的位置（0 頂、1 底）；章名泡泡也照它放。
   double _fraction = 0;
+
+  /// 清單捲了或手指拖了：拖曳鈕重畫一次。
+  final _Repaint _moved = _Repaint();
   int _dragIndex = 0;
   Timer? _hideTimer;
 
@@ -101,6 +112,7 @@ class _ChapterScrollbarState extends State<ChapterScrollbar>
   void dispose() {
     _hideTimer?.cancel();
     _bubble.dispose();
+    _moved.dispose();
     super.dispose();
   }
 
@@ -114,37 +126,25 @@ class _ChapterScrollbarState extends State<ChapterScrollbar>
     }
   }
 
-  int get _span {
-    final range = widget.visibleRange();
-    if (range == null) return 1;
-    return math.max(1, range.$2 - range.$1 + 1);
+  /// 拖曳鈕照清單現在的位置該在軌道的哪裡。
+  double _fractionOf(ChapterScrollPosition? position) {
+    if (position == null || position.end <= 0) return 0;
+    return (position.row / position.end).clamp(0.0, 1.0);
   }
 
-  /// 拖到底時停在最後一頁：最上面那一列是倒數第 [_span] 列。
-  int get _lastTopIndex => math.max(0, widget.itemCount - _span);
+  /// 拖曳鈕畫在哪：拖曳中跟手指，平時照清單現在的位置。
+  double _thumbFraction() =>
+      _dragging ? _fraction : _fractionOf(widget.position());
 
-  /// 這一幀畫完要不要再照畫面上的列對一次拖曳鈕的位置。
-  bool _followScheduled = false;
+  /// 這次拖曳的最後一列：按下時讀一次，拖動中清單跳來跳去也不變。
+  double _dragEnd = 0;
 
-  /// 拖曳鈕在軌道上該在的位置，照畫面上第一列算。
-  double get _currentFraction {
-    final first = widget.visibleRange()?.$1 ?? 0;
-    final last = _lastTopIndex;
-    return last <= 0 ? 0 : (first / last).clamp(0.0, 1.0);
-  }
-
-  /// 捲動通知在清單照新位置排好之前送出，讀到的還是捲動前畫面上的列：
-  /// 一般捲動差一幀看不出來，一次跳很遠（定位目前閱讀章節）時拖曳鈕會
-  /// 停在舊位置。這一幀排好後再對一次，有差才更新。
-  void _followVisibleRange() {
-    if (_followScheduled) return;
-    _followScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _followScheduled = false;
-      if (!mounted || !_long || _dragging) return;
-      final fraction = _currentFraction;
-      if (fraction != _fraction) setState(() => _fraction = fraction);
-    });
+  /// 軌道上的 [fraction] 對到第幾列；拖到底就是最後一頁。
+  int _indexAt(double fraction) {
+    final index = fraction >= 1
+        ? _dragEnd.ceil()
+        : (fraction * _dragEnd).round();
+    return index.clamp(0, widget.itemCount - 1);
   }
 
   bool _handleScroll(ScrollNotification notification) {
@@ -156,11 +156,8 @@ class _ChapterScrollbarState extends State<ChapterScrollbar>
     if (long != _long) setState(() => _long = long);
     if (!long || _dragging) return false;
     if (notification is ScrollUpdateNotification) {
-      setState(() {
-        _visible = true;
-        _fraction = _currentFraction;
-      });
-      _followVisibleRange();
+      if (!_visible) setState(() => _visible = true);
+      _moved.notify();
       _scheduleHide();
     }
     return false;
@@ -175,11 +172,12 @@ class _ChapterScrollbarState extends State<ChapterScrollbar>
 
   void _dragTo(double fraction) {
     final clamped = fraction.clamp(0.0, 1.0).toDouble();
-    final index = (clamped * _lastTopIndex).round();
+    final index = _indexAt(clamped);
     setState(() {
       _fraction = clamped;
       _dragIndex = index;
     });
+    _moved.notify();
     widget.onJumpTo(index);
   }
 
@@ -275,57 +273,165 @@ class _ChapterScrollbarState extends State<ChapterScrollbar>
   Widget _buildThumb(BuildContext context, BoxConstraints constraints) {
     final scheme = Theme.of(context).colorScheme;
     final travel = math.max(0.0, constraints.maxHeight - _thumbHeight);
-    final top = travel * _fraction;
-    return Stack(
-      children: [
-        Positioned(
-          top: top,
-          right: 0,
-          width: _touchWidth,
-          height: _thumbHeight,
-          child: Semantics(
-            label: UiLanguageText.convert(context, '快速捲動目錄'),
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onVerticalDragStart: (_) {
-                _hideTimer?.cancel();
-                setState(() {
-                  _dragging = true;
-                  _dragIndex = (_fraction * _lastTopIndex).round();
-                });
-                _showBubble(true);
-              },
-              onVerticalDragUpdate: (details) {
-                if (travel <= 0) return;
-                _dragTo(_fraction + details.delta.dy / travel);
-              },
-              onVerticalDragEnd: (_) => _endDrag(),
-              onVerticalDragCancel: _endDrag,
-              child: Center(
-                child: AnimatedContainer(
-                  duration: AppMotion.menu,
-                  curve: AppMotion.menuCurve,
-                  width: _dragging ? _thumbWidth + 2 : _thumbWidth,
-                  height: _thumbHeight,
-                  decoration: BoxDecoration(
-                    color: _dragging
-                        ? scheme.primary
-                        : scheme.onSurfaceVariant.withValues(alpha: 0.5),
-                    borderRadius: AppRadius.pillShape,
-                  ),
+    return _ThumbTrack(
+      fraction: _thumbFraction,
+      repaint: _moved,
+      child: SizedBox(
+        width: _touchWidth,
+        height: _thumbHeight,
+        child: Semantics(
+          label: UiLanguageText.convert(context, '快速捲動目錄'),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onVerticalDragStart: (_) {
+              _hideTimer?.cancel();
+              // 從清單現在真正的位置接手，不沿用上一次記下的。
+              final position = widget.position();
+              _dragEnd = position?.end ?? (widget.itemCount - 1).toDouble();
+              setState(() {
+                _dragging = true;
+                _fraction = _fractionOf(position);
+                _dragIndex = _indexAt(_fraction);
+              });
+              _showBubble(true);
+            },
+            onVerticalDragUpdate: (details) {
+              if (travel <= 0) return;
+              _dragTo(_fraction + details.delta.dy / travel);
+            },
+            onVerticalDragEnd: (_) => _endDrag(),
+            onVerticalDragCancel: _endDrag,
+            child: Center(
+              child: AnimatedContainer(
+                duration: AppMotion.menu,
+                curve: AppMotion.menuCurve,
+                width: _dragging ? _thumbWidth + 2 : _thumbWidth,
+                height: _thumbHeight,
+                decoration: BoxDecoration(
+                  color: _dragging
+                      ? scheme.primary
+                      : scheme.onSurfaceVariant.withValues(alpha: 0.5),
+                  borderRadius: AppRadius.pillShape,
                 ),
               ),
             ),
           ),
         ),
-      ],
+      ),
     );
   }
 
   void _endDrag() {
     if (!_dragging) return;
     setState(() => _dragging = false);
+    _moved.notify();
     _showBubble(false);
     _scheduleHide();
+  }
+}
+
+class _Repaint extends ChangeNotifier {
+  void notify() => notifyListeners();
+}
+
+/// 拖曳鈕的軌道：鈕靠右，畫在 [fraction] 的高度。位置在畫的時候才讀：捲動
+/// 通知比清單排版早，清單排版時自己修正的位置（例如估計列高後的修正）也
+/// 要等排完才知道，畫的時候讀到的就是這一幀清單真正的位置。
+class _ThumbTrack extends SingleChildRenderObjectWidget {
+  const _ThumbTrack({
+    required this.fraction,
+    required this.repaint,
+    required Widget super.child,
+  });
+
+  final double Function() fraction;
+  final Listenable repaint;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderThumbTrack(fraction, repaint);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderThumbTrack renderObject,
+  ) {
+    renderObject
+      ..fraction = fraction
+      ..repaint = repaint;
+  }
+}
+
+class _RenderThumbTrack extends RenderProxyBox {
+  _RenderThumbTrack(this._fraction, this._repaint);
+
+  double Function() _fraction;
+  set fraction(double Function() value) {
+    if (value == _fraction) return;
+    _fraction = value;
+    markNeedsPaint();
+  }
+
+  Listenable _repaint;
+  set repaint(Listenable value) {
+    if (value == _repaint) return;
+    if (attached) _repaint.removeListener(_moved);
+    _repaint = value;
+    if (attached) _repaint.addListener(_moved);
+  }
+
+  /// 鈕上次畫在哪；點擊與無障礙的位置照這個。
+  Offset _childOffset = Offset.zero;
+
+  void _moved() {
+    markNeedsPaint();
+    markNeedsSemanticsUpdate();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _repaint.addListener(_moved);
+  }
+
+  @override
+  void detach() {
+    _repaint.removeListener(_moved);
+    super.detach();
+  }
+
+  @override
+  void performLayout() {
+    size = constraints.biggest;
+    child?.layout(constraints.loosen(), parentUsesSize: true);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    final child = this.child;
+    if (child == null) return;
+    final travel = math.max(0.0, size.height - child.size.height);
+    _childOffset = Offset(
+      size.width - child.size.width,
+      travel * _fraction().clamp(0.0, 1.0),
+    );
+    context.paintChild(child, offset + _childOffset);
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    final child = this.child;
+    if (child == null) return false;
+    return result.addWithPaintOffset(
+      offset: _childOffset,
+      position: position,
+      hitTest: (result, transformed) =>
+          child.hitTest(result, position: transformed),
+    );
+  }
+
+  @override
+  void applyPaintTransform(RenderBox child, Matrix4 transform) {
+    transform.translateByDouble(_childOffset.dx, _childOffset.dy, 0, 1);
   }
 }
