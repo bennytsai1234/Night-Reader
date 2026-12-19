@@ -371,5 +371,21 @@ class LoadTest(unittest.TestCase):
         return tempfile.mkdtemp()
 
 
+class LabelTest(unittest.TestCase):
+    def test_tied_elements_pick_the_same_label_every_run(self):
+        # 兩個一樣大的元件一起跳（骨架換場的外框和換場層）：報的元件照種類與
+        # 名稱挑，不照取樣代號或集合的順序，兩次一樣的巡檢比 JUMP 才不會換名字。
+        xs = [0] * 5 + [64] * 5
+
+        def label(first, second):
+            states = [{1: rec(0, 100 + x, 400, 500 + x, type_='paint', sig=first),
+                       2: rec(0, 100 + x, 400, 500 + x, type_='paint', sig=second)}
+                      for x in xs]
+            d, s = data(states)
+            return [j['sample'] for j in jumps.find_jumps(d, s)]
+
+        self.assertEqual(label('甲', '乙'), label('乙', '甲'))
+
+
 if __name__ == '__main__':
     unittest.main()

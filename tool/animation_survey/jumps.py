@@ -350,14 +350,16 @@ def find_jumps(data, states):
             return
         # 字只畫筆畫：和實心的元件分開算，面積打折。
         e['full' if _ink(rec) >= 0.5 else 'thin'].add(_visible(rec))
-        area = _visible_area(rec)
-        if e['best'] is None or area > e['best'][0]:
-            e['best'] = (area, rec, step, ref)
+        # 一樣大的照種類與名稱挑，不照元件代號或集合的順序：同一份取樣每次報
+        # 同一個元件。
+        rank = (_visible_area(rec), str(rec[TYPE]), str(rec[SIG]))
+        if e['best'] is None or rank > e['best'][0]:
+            e['best'] = (rank, rec, step, ref)
 
     ids = set()
     for s in states:
         ids.update(s)
-    for id_ in ids:
+    for id_ in sorted(ids, key=str):
         recs = [s.get(id_) for s in states]
         ks = [k for k in range(1, len(states)) if recs[k] is not None and recs[k - 1] is not None]
         geo = {k: _geo(recs[k - 1], recs[k], dpr) for k in ks}
