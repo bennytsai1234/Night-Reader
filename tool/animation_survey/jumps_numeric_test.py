@@ -13,11 +13,10 @@ import jumps_numeric as jumps  # noqa: E402
 SIZE = (400.0, 800.0)
 
 
-def rec(x0, y0, x1, y1, alpha=1.0, sig='字', type_='text', color=None,
-        opaque=False, covered=False):
-    vx0, vy0 = max(0.0, x0), max(0.0, y0)
-    vx1, vy1 = min(SIZE[0], x1), min(SIZE[1], y1)
-    return [type_, sig, x0, y0, x1, y1, vx0, vy0, vx1, vy1, alpha, color, opaque, covered]
+def rec(x0, y0, x1, y1, alpha=1.0, sig='底', type_='fill', color=None,
+        opaque=False, covered=False, ink=1.0):
+    return [type_, sig, x0, y0, x1, y1, 0.0, 0.0, SIZE[0], SIZE[1], alpha, color, opaque,
+            covered, ink]
 
 
 def data(states, dpr=3.0):
@@ -97,7 +96,7 @@ class SmoothTest(unittest.TestCase):
         states = []
         for x in xs:
             r = rec(x, 100, x + 400, 500)
-            states.append({1: r} if r[6] < r[8] else {})
+            states.append({1: r} if x < SIZE[0] else {})
         states += [{}] * 5
         self.assertEqual(found(states), [])
 
@@ -109,6 +108,31 @@ class SmoothTest(unittest.TestCase):
         hidden = rec(0, 100, 400, 500, covered=True)
         states = [{}] * 3 + [{1: hidden}] * 5
         self.assertEqual(found(states), [])
+
+    def test_outline_and_clear_fill_are_ignored(self):
+        outline = rec(0, 100, 400, 500, type_='box', ink=0.0)
+        clear = rec(0, 100, 400, 500, ink=0.004)
+        self.assertEqual(found([{}] * 3 + [{1: outline, 2: clear}] * 5), [])
+
+    def test_custom_paint_presence_is_unknown(self):
+        paint = rec(0, 100, 400, 500, type_='paint', ink=None)
+        self.assertEqual(found([{1: paint}] * 3 + [{}] * 5), [])
+
+    def test_text_counts_a_quarter(self):
+        # 字只畫筆畫：外框佔 3% 的一段字一幀冒出，只算 0.75%，不到門檻。
+        line = rec(0, 100, 400, 124, type_='text', ink=0.25)
+        self.assertEqual(found([{}] * 3 + [{1: line}] * 5), [])
+        block = rec(0, 100, 400, 300, type_='text', ink=0.25)
+        self.assertIn(('過程跳變', '一幀冒出'), found([{}] * 3 + [{1: block}] * 5))
+
+    def test_snapshot_image_handed_over_is_fine(self):
+        a = rec(0, 0, 400, 800, type_='image', sig='1')
+        b = rec(0, 0, 400, 800, type_='image', sig='2')
+        self.assertEqual(found([{1: a}] * 3 + [{2: b}] * 5), [])
+
+    def test_first_frame_is_not_compared(self):
+        # 點擊、甩動由測試一次送完，第 0 幀和動作前的差不比。
+        self.assertEqual(found([{}] + [{1: BIG}] * 5), [])
 
     def test_small_change_is_ignored(self):
         dot = rec(10, 10, 20, 20)
@@ -151,6 +175,12 @@ class JumpTest(unittest.TestCase):
     def test_whole_list_shifts_once_while_still(self):
         # 書單載完最後一頁，轉圈列拿掉後整片往下跳（#715）。
         xs = [0] * 5 + [64] * 5
+        self.assertIn(('過程跳變', '靜止時一幀位移'),
+                      found([{1: rec(0, 100 + x, 400, 500 + x)} for x in xs]))
+
+    def test_shift_once_then_settles_slightly(self):
+        # 整片跳下去以後，後面幾幀還有零點幾像素的小動作：仍是一幀位移。
+        xs = [0] * 5 + [64] * 4 + [64.2, 64.3, 64.35, 64.4] + [64.4] * 3
         self.assertIn(('過程跳變', '靜止時一幀位移'),
                       found([{1: rec(0, 100 + x, 400, 500 + x)} for x in xs]))
 

@@ -36,7 +36,8 @@ import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 
 /// 一個元件這一幀的數值，順序同 JSON 陣列：種類、內容、外框（未裁切，
-/// x0 y0 x1 y1）、看得到的範圍（裁切後）、透明度、顏色、不透明、被蓋住。
+/// x0 y0 x1 y1）、裁切範圍（祖先裁切與螢幕的交集；外框和它的交集是看得
+/// 到的部分）、透明度、顏色、不透明、被蓋住、畫滿外框的程度（[_Kind.ink]）。
 typedef _Record = List<Object?>;
 
 class SurveySampler {
@@ -53,6 +54,7 @@ class SurveySampler {
   /// Opacity 的屬性和它的 OpacityLayer 對不上的次數。
   var _positionMismatch = 0;
   var _alphaMismatch = 0;
+  final Map<String, int> _mismatchTypes = {};
 
   late double _dpr;
   late Rect _screen;
@@ -73,7 +75,9 @@ class SurveySampler {
     final root = WidgetsBinding.instance.rootElement;
     if (root != null) _visitElement(root, items, covered: false);
 
-    // 遮住：後畫的、整片不透明的元件完整蓋住先畫的元件看得到的範圍。
+    // 遮住：後畫的、整片不透明的元件完整蓋住先畫的元件看得到的範圍時記為
+    // 被蓋住；只蓋住一邊（例如換頁時新頁從右邊滑進來）時，看得到的範圍
+    // 縮成沒被蓋住的那一段。
     final covers = [
       for (final item in items)
         if (item.opaque) item,
@@ -81,24 +85,29 @@ class SurveySampler {
     final current = <int, _Record>{};
     for (final item in items) {
       var covered = item.covered;
+      var bounds = item.bounds;
       if (!covered) {
+        var visible = item.visible;
         for (final cover in covers) {
-          if (cover.order > item.order &&
-              _contains(cover.visible, item.visible)) {
+          if (cover.order <= item.order) continue;
+          visible = _uncovered(visible, cover.visible);
+          if (visible.isEmpty) {
             covered = true;
             break;
           }
         }
+        if (!covered) bounds = bounds.intersect(visible);
       }
       current[item.id] = [
         item.type,
         item.sig,
         ..._rect(item.rect),
-        ..._rect(item.visible),
+        ..._rect(bounds),
         _round(item.alpha, 1000),
         item.color,
         item.opaque,
         covered,
+        item.ink,
       ];
     }
     final changed = <String, _Record>{};
@@ -128,7 +137,11 @@ class SurveySampler {
         'size': [_screen.width, _screen.height],
         'phases': phases,
         'moving': ?moving,
-        'mismatch': {'position': _positionMismatch, 'alpha': _alphaMismatch},
+        'mismatch': {
+          'position': _positionMismatch,
+          'alpha': _alphaMismatch,
+          'types': _mismatchTypes,
+        },
         'frames': _frames,
       }),
     );
@@ -164,13 +177,15 @@ class SurveySampler {
     final kind = _visual(r);
     if (kind == null) return null;
     final info = _info(r);
-    if (!info.painted) return null;
+    // 定格換場蓋著時底下沒畫，但元件還在（記成被蓋住）；其餘沒畫的不算。
+    if (!info.painted && !covered) return null;
     var alpha = info.alpha * kind.alpha;
     if (alpha <= 0.001) return null;
     final rect = MatrixUtils.transformRect(info.transform, r.paintBounds);
-    var visible = rect.intersect(_screen);
+    var bounds = _screen;
     final clip = info.clip;
-    if (clip != null) visible = visible.intersect(clip);
+    if (clip != null) bounds = bounds.intersect(clip);
+    final visible = rect.intersect(bounds);
     if (visible.isEmpty || visible.width <= 0 || visible.height <= 0) {
       return null;
     }
@@ -182,10 +197,20 @@ class SurveySampler {
       sig: kind.sig,
       rect: rect,
       visible: visible,
+      bounds: bounds,
       alpha: alpha,
       color: kind.color,
-      opaque: kind.opaque && alpha >= 0.999 && axisAligned && !covered,
+      // 整頁大小的圖是 App 拍的畫面（換分頁、定格換場），不透明。
+      opaque:
+          (kind.opaque ||
+              kind.type == 'image' &&
+                  visible.width * visible.height >=
+                      0.9 * _screen.width * _screen.height) &&
+          alpha >= 0.999 &&
+          axisAligned &&
+          !covered,
       covered: covered,
+      ink: kind.ink == null ? null : _round(kind.ink!, 100),
     );
   }
 
@@ -217,6 +242,8 @@ class SurveySampler {
           final fromLayer = _layerTransform(layer);
           if (!_close(fromLayer, transform)) {
             _positionMismatch++;
+            final name = r.runtimeType.toString();
+            _mismatchTypes[name] = (_mismatchTypes[name] ?? 0) + 1;
             transform = fromLayer;
           }
         }
@@ -291,13 +318,18 @@ class SurveySampler {
       case RenderParagraph():
         final text = r.text.toPlainText(includeSemanticsLabels: false);
         if (text.trim().isEmpty) return null;
-        return _Kind('text', _sig(text), color: _spanColor(r.text));
+        return _Kind(
+          'text',
+          _sig(text),
+          color: _spanColor(r.text),
+          ink: _textInk,
+        );
       case RenderEditable():
-        return _Kind('edit', _sig(r.text?.toPlainText() ?? ''));
+        return _Kind('edit', _sig(r.text?.toPlainText() ?? ''), ink: _textInk);
       case RenderImage():
         final image = r.image;
         if (image == null) return null;
-        return _Kind('image', '${identityHashCode(image)}');
+        return _Kind('image', '${identityHashCode(image)}', ink: 1);
       case RenderDecoratedBox():
         final d = r.decoration;
         if (d is BoxDecoration) {
@@ -312,6 +344,8 @@ class SurveySampler {
             'box',
             'box',
             color: d.color?.toARGB32(),
+            // 只有框線、陰影的外框只畫邊上，面積不算；漸層、圖片整片算。
+            ink: d.gradient != null || d.image != null ? 1 : (d.color?.a ?? 0),
             opaque:
                 d.color != null &&
                 d.color!.a >= 1 &&
@@ -324,16 +358,18 @@ class SurveySampler {
             'box',
             'shape',
             color: d.color?.toARGB32(),
+            ink: d.gradient != null || d.image != null ? 1 : (d.color?.a ?? 0),
             opaque: d.color != null && d.color!.a >= 1 && d.gradient == null,
           );
         }
-        return _Kind('box', d.runtimeType.toString());
+        return _Kind('box', d.runtimeType.toString(), ink: 1);
       case RenderPhysicalModel():
         return _Kind(
           'surface',
           'model',
           color: r.color.toARGB32(),
           opaque: r.color.a >= 1,
+          ink: r.color.a,
         );
       case RenderPhysicalShape():
         return _Kind(
@@ -341,15 +377,18 @@ class SurveySampler {
           'shape',
           color: r.color.toARGB32(),
           opaque: r.color.a >= 1,
+          ink: r.color.a,
         );
       case RenderCustomPaint():
         final painter = r.painter ?? r.foregroundPainter;
         if (painter == null) return null;
         final name = painter.runtimeType.toString();
         if (name == '_LoadingVeilPainter') return _veil(painter);
+        final cover = _colorCover(painter);
+        if (cover != null) return cover;
         return _Kind('paint', name);
       case RenderCachedBlock():
-        return const _Kind('block', 'block');
+        return const _Kind('block', 'block', ink: _textInk);
     }
     final name = r.runtimeType.toString();
     if (name == '_RenderColoredBox') {
@@ -370,6 +409,29 @@ class SurveySampler {
       return _Kind('paint', name);
     }
     return null;
+  }
+
+  /// 整片塗一個顏色、照動畫淡入淡出的畫筆（例如書籍詳情的頁面底色蓋板）：
+  /// 畫筆有公開的 `opacity`（動畫）與 `color`。其他自己畫的回傳 null。
+  _Kind? _colorCover(CustomPainter painter) {
+    final Object? opacity;
+    final Object? color;
+    try {
+      opacity = (painter as dynamic).opacity;
+      color = (painter as dynamic).color;
+    } on NoSuchMethodError {
+      return null;
+    }
+    if (opacity is! Animation<double> || color is! Color) return null;
+    final alpha = opacity.value.clamp(0.0, 1.0) * color.a;
+    return _Kind(
+      'fill',
+      'cover',
+      color: color.toARGB32(),
+      alpha: alpha,
+      opaque: alpha >= 0.999,
+      ink: 1,
+    );
   }
 
   /// 閱讀器的紙：濃度照紙的進度（整頁淡時套 fadeCurve，由左而右掀時取
@@ -393,6 +455,7 @@ class SurveySampler {
       color: background.toARGB32(),
       alpha: alpha * background.a,
       opaque: background.a >= 1 && alpha >= 0.999,
+      ink: 1,
     );
   }
 }
@@ -404,6 +467,7 @@ class _Kind {
     this.color,
     this.opaque = false,
     this.alpha = 1,
+    this.ink,
   });
 
   final String type;
@@ -411,6 +475,10 @@ class _Kind {
   final int? color;
   final bool opaque;
   final double alpha;
+
+  /// 元件本身畫滿外框的程度（0–1）：字約四分之一、底色照顏色的透明度、
+  /// 只有框線陰影是 0；自己畫的（CustomPaint）不知道，是 null。
+  final double? ink;
 }
 
 class _Info {
@@ -429,10 +497,12 @@ class _Item {
     required this.sig,
     required this.rect,
     required this.visible,
+    required this.bounds,
     required this.alpha,
     required this.color,
     required this.opaque,
     required this.covered,
+    required this.ink,
   });
 
   final int id;
@@ -440,12 +510,19 @@ class _Item {
   final String sig;
   final Rect rect;
   final Rect visible;
+
+  /// 裁切與螢幕的交集：元件移到這個範圍外的部分看不到。
+  final Rect bounds;
   final double alpha;
   final int? color;
   final bool opaque;
   final bool covered;
+  final double? ink;
   int order = 0;
 }
+
+/// 字只畫筆畫，約佔外框的四分之一。
+const double _textInk = 0.25;
 
 String _sig(String text) =>
     text.length <= 40 ? text : '${text.length}:${text.hashCode}';
@@ -464,6 +541,40 @@ int? _spanColor(InlineSpan span) {
 
 bool _axisAligned(Matrix4 m) =>
     m.entry(0, 1).abs() < 1e-6 && m.entry(1, 0).abs() < 1e-6;
+
+/// [visible] 扣掉 [cover] 之後還看得到的範圍：整個蓋住是空的；蓋住一整邊
+/// 時縮成剩下的那一段；只蓋住中間或一角時不縮（多算，不漏算）。
+Rect _uncovered(Rect visible, Rect cover) {
+  if (!cover.overlaps(visible)) return visible;
+  if (_contains(cover, visible)) return Rect.zero;
+  final spansY =
+      cover.top <= visible.top + 0.01 && cover.bottom >= visible.bottom - 0.01;
+  final spansX =
+      cover.left <= visible.left + 0.01 && cover.right >= visible.right - 0.01;
+  if (spansY && cover.left <= visible.left + 0.01) {
+    return Rect.fromLTRB(
+      cover.right,
+      visible.top,
+      visible.right,
+      visible.bottom,
+    );
+  }
+  if (spansY && cover.right >= visible.right - 0.01) {
+    return Rect.fromLTRB(visible.left, visible.top, cover.left, visible.bottom);
+  }
+  if (spansX && cover.top <= visible.top + 0.01) {
+    return Rect.fromLTRB(
+      visible.left,
+      cover.bottom,
+      visible.right,
+      visible.bottom,
+    );
+  }
+  if (spansX && cover.bottom >= visible.bottom - 0.01) {
+    return Rect.fromLTRB(visible.left, visible.top, visible.right, cover.top);
+  }
+  return visible;
+}
 
 bool _contains(Rect outer, Rect inner) =>
     outer.left <= inner.left + 0.01 &&
