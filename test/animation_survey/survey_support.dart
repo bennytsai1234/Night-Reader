@@ -321,8 +321,17 @@ Future<void> surveyStep(
     await action();
     final tapMicros = clock.elapsedMicroseconds;
     if (!recording) {
-      // 暖身建立的檔案物件在正式量測時仍要能追蹤同步讀寫。
-      await SyncIoGuard.run((_) => stop.pump(tester, onFrame));
+      // 暖身建立的檔案物件在正式量測時仍要能追蹤同步讀寫。不量的步驟每幀
+      // 多給一點真實時間：搜尋在書源 isolate 裡照真實時間跑，機器快時只推
+      // 假時鐘會推滿上限還沒搜完。
+      await SyncIoGuard.run(
+        (_) => stop.pump(tester, (i) async {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 2)),
+          );
+          await onFrame?.call(i);
+        }),
+      );
       checkTimeout();
       await rest(tester);
       return;
