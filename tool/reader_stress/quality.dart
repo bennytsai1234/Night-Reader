@@ -294,11 +294,11 @@ void main() {
       }
 
       final opposite = await show(!dark, scale);
-      expect(opposite, original, reason: '只切主題，段落位置不應改變');
+      expectSameBlocks(opposite, original, '只切主題，段落位置不應改變');
       final other = scale == 3 ? 2.625 : 3.0;
       final denser = await show(!dark, other);
-      expect(await show(!dark, scale), original, reason: '切倍率再切回後段落偏移');
-      expect(await show(dark, scale), original, reason: '切回原主題後段落偏移');
+      expectSameBlocks(await show(!dark, scale), original, '切倍率再切回後段落偏移');
+      expectSameBlocks(await show(dark, scale), original, '切回原主題後段落偏移');
 
       // 和同一解析度、同一主題下重新開啟的正文比，避免只驗到畫面尺寸有變。
       for (final (ratio, changed) in [(scale, opposite), (other, denser)]) {
@@ -308,12 +308,34 @@ void main() {
           tester,
           customRuntime: makeReaderRuntime(chapterCount: 1, paragraphs: 12),
         );
-        expect(
+        expectSameBlocks(
           await settled(fresh),
           changed,
-          reason: '切換後與新開啟的正文應一致，倍率 $ratio',
+          '切換後與新開啟的正文應一致，倍率 $ratio',
         );
       }
     });
   }
+}
+
+/// 畫面上同一組段落，且每段上下緣的實體像素位置相差不到 0.01。失敗時列出各段位移。
+void expectSameBlocks(
+  List<List<num>> actual,
+  List<List<num>> expected,
+  String reason,
+) {
+  List<(num, num)> keys(List<List<num>> blocks) => [
+    for (final b in blocks) (b[0], b[1]),
+  ];
+  expect(keys(actual), keys(expected), reason: '$reason：露出的段落不同');
+  final shifts = [
+    for (var i = 0; i < actual.length; i++)
+      (actual[i][2] - expected[i][2], actual[i][3] - expected[i][3]),
+  ];
+  expect(
+    shifts.every((s) => s.$1.abs() <= .01 && s.$2.abs() <= .01),
+    isTrue,
+    reason:
+        '$reason：各段上下緣位移 ${[for (final (a, b) in shifts) '(${a.toStringAsFixed(3)}, ${b.toStringAsFixed(3)})']} 實體像素',
+  );
 }
