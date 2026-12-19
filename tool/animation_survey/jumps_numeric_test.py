@@ -141,6 +141,14 @@ class SmoothTest(unittest.TestCase):
         # 停住那一步在第 5+2 個狀態（第 6 幀），點也在第 6 幀。
         self.assertIn(('過程跳變', '中途停一幀'), found(moving(xs), pressed={6}))
 
+    def test_content_swapped_under_a_snapshot(self):
+        # 定格換場：拍下的畫面蓋上一幀，底下的內容換掉又換回來，螢幕上沒變。
+        shot = rec(0, 0, SIZE[0], SIZE[1], sig='snapshot', type_='image', opaque=True)
+        card = rec(16, 100, 377, 200, type_='box')
+        under = rec(16, 100, 377, 200, type_='box', sig='內容', covered=True)
+        states = [{1: card}] * 4 + [{2: under, 3: shot}] + [{4: card}] * 4
+        self.assertEqual(found(states), [])
+
     def test_press_nudge_under_one_pixel(self):
         # 按下去縮一點：第一步不到一個邏輯像素，之後幾乎不動。
         xs = [0, 0.75, 0.74, 0.73, 0.72, 0.72]

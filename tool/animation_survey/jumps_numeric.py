@@ -180,8 +180,29 @@ def _ink(rec):
 
 
 def _solid(rec):
-    """出現、消失、換內容時看得出來的元件。"""
-    return rec[TYPE] in PRESENCE_TYPES and rec[INK] is not None and rec[INK] >= MIN_INK
+    """出現、消失、換內容時看得出來的元件。拍下的畫面不算：它就是底下的樣子。"""
+    return (rec[TYPE] in PRESENCE_TYPES and rec[INK] is not None and rec[INK] >= MIN_INK
+            and not _is_snapshot(rec))
+
+
+def _is_snapshot(rec, size=None):
+    """App 拍下的畫面：定格換場貼的圖（`snapshot`），或換分頁時蓋滿畫面的圖。"""
+    if rec[TYPE] != 'image':
+        return False
+    if rec[SIG] == 'snapshot':
+        return True
+    return size is not None and _visible_area(rec) >= 0.9 * size[0] * size[1]
+
+
+def _snapshot_rects(state, size):
+    return [_visible(r) for r in state.values() if not r[COVERED] and _is_snapshot(r, size)]
+
+
+def _under(rects, rec):
+    """[rec] 看得到的範圍整個在其中一張拍下的畫面底下。"""
+    x0, y0, x1, y1 = _visible(rec)
+    return any(x0 >= r[0] - 1 and y0 >= r[1] - 1 and x1 <= r[2] + 1 and y1 <= r[3] + 1
+               for r in rects)
 
 
 class _Union:
@@ -306,6 +327,12 @@ def find_jumps(data, states):
     # 手指按著：這一步的前後任一幀按著（第 k 個狀態是第 k-1 幀）。
     touch = [bool(fr.get('touch')) for fr in data['frames']]
     held = {k for k in range(1, len(states)) if touch[k] or touch[k - 1]}
+    # 拍下的畫面蓋著的範圍：底下換掉、出現、消失都看不到，蓋上、拿掉時
+    # 畫面和拍下來的一樣（只差最後像素的不看）。
+    snaps = [_snapshot_rects(s, size) for s in states]
+
+    def solid(rec):
+        return _solid(rec) and not _is_snapshot(rec, size)
     pressed = [bool(fr.get('input')) for fr in data['frames']]
     restart = {k for k in range(1, len(states)) if pressed[k] or pressed[k - 1]}
     speedup = {'開頭跳上去', '中途跳一格', '最後一步突然切過去', '減速中步距回升'}
@@ -354,16 +381,18 @@ def find_jumps(data, states):
         for k in range(1, len(states)):
             a, b = recs[k - 1], recs[k]
             c = recs[k + 1] if k + 1 < len(states) else None
-            if b is not None and a is None and b[ALPHA] >= POP_ALPHA and _solid(b):
+            if b is not None and a is None and b[ALPHA] >= POP_ALPHA and solid(b):
                 # 下一幀外框、看得到的範圍與透明度都沒變才算一幀冒出；裁切範圍
                 # 還在長（選單往下展開）是在過渡。
                 still = c is None and k == last or (
                     c is not None and _geo(b, c, dpr) <= STILL_PX
                     and _visible_geo(b, c, dpr) <= STILL_PX
                     and abs(c[ALPHA] - b[ALPHA]) <= STILL_ALPHA)
-                if still and not _rebuilt(states, k, b, dpr, before=True):
+                if (still and not _under(snaps[k - 1], b)
+                        and not _rebuilt(states, k, b, dpr, before=True)):
                     add(k, '過程跳變', '一幀冒出', b, round(b[ALPHA], 3), 0.0)
-            if a is not None and b is None and a[ALPHA] >= POP_ALPHA and _shown(a) and _solid(a):
+            if (a is not None and b is None and a[ALPHA] >= POP_ALPHA and _shown(a) and solid(a)
+                    and not _under(snaps[k], a)):
                 if not _rebuilt(states, k, a, dpr, before=False):
                     shrink = [_visible_area(recs[j - 1]) - _visible_area(recs[j])
                               for j in range(max(1, k - TAIL), k)
@@ -379,7 +408,7 @@ def find_jumps(data, states):
                         else:
                             add(k, '過程跳變', '一幀消失', a, round(gone / screen, 4), 0.0)
             if (a is not None and b is not None and min(a[ALPHA], b[ALPHA]) >= POP_ALPHA
-                    and _solid(b)):
+                    and solid(b)):
                 if a[SIG] != b[SIG] and geo.get(k, 0) <= STILL_PX:
                     if c is None or c[SIG] == b[SIG]:
                         add(k, '過程跳變', '內容一幀換掉', b, 0.0, 0.0)
@@ -399,13 +428,15 @@ def find_jumps(data, states):
                 skip = abs(c[ALPHA] - a[ALPHA])
                 if there > 0.1 and back > 0.1 and skip <= FLASH * min(there, back):
                     add(k, '過程跳變', '閃一格', b if b[ALPHA] > a[ALPHA] else a, round(there, 3), round(skip, 3))
-                if a[SIG] == c[SIG] != b[SIG] and b[ALPHA] >= POP_ALPHA and _solid(b):
+                if a[SIG] == c[SIG] != b[SIG] and b[ALPHA] >= POP_ALPHA and solid(b):
                     add(k, '過程跳變', '閃一格', b, 0.0, 0.0)
             if c is not None and a is not None and b is None and a[ALPHA] >= POP_ALPHA \
-                    and _geo(a, c, dpr) <= STILL_PX and _shown(a) and _solid(a):
+                    and _geo(a, c, dpr) <= STILL_PX and _shown(a) and solid(a) \
+                    and not _under(snaps[k], a):
                 add(k, '過程跳變', '閃一格', a, 0.0, 0.0)
             if c is None and a is None and b is not None and b[ALPHA] >= POP_ALPHA \
-                    and k + 1 < len(states) and _solid(b):
+                    and k + 1 < len(states) and solid(b) \
+                    and not _under(snaps[k - 1], b) and not _under(snaps[k + 1], b):
                 add(k, '過程跳變', '閃一格', b, 0.0, 0.0)
 
     found = []

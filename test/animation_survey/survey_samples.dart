@@ -239,11 +239,11 @@ class SurveySampler {
     final widget = element.widget;
     if (widget is PaintedWhen && !widget.shown) return;
     // 定格換場（`snapshot_sweep.dart`）不是在畫真的畫面時，螢幕上是拍好的
-    // 圖，底下的元件都看不到。
-    if (widget.runtimeType.toString() == '_SnapshotSweepPaint' &&
-        ((widget as dynamic).painted as Enum).name != 'live') {
-      covered = true;
-    }
+    // 圖，底下的元件都看不到；那張圖記成一個蓋在上面的元件（`snapshot`）。
+    final snapshot =
+        widget.runtimeType.toString() == '_SnapshotSweepPaint' &&
+        ((widget as dynamic).painted as Enum).name != 'live';
+    if (snapshot) covered = true;
     if (element is RenderObjectElement) {
       final r = element.renderObject;
       final item = _item(r, widget, covered);
@@ -251,6 +251,35 @@ class SurveySampler {
     }
     element.debugVisitOnstageChildren(
       (child) => _visitElement(child, items, covered: covered),
+    );
+    if (snapshot && element is RenderObjectElement) {
+      final cover = _snapshotCover(element.renderObject);
+      if (cover != null) items.add(cover..order = items.length);
+    }
+  }
+
+  /// 定格換場貼在螢幕上的圖：整片不透明，內容是拍下的畫面。
+  _Item? _snapshotCover(RenderObject r) {
+    if (r is! RenderBox || !r.hasSize || !r.attached) return null;
+    final info = _info(r);
+    if (!info.painted) return null;
+    final rect = MatrixUtils.transformRect(info.transform, r.paintBounds);
+    var bounds = _screen;
+    if (info.clip case final clip?) bounds = bounds.intersect(clip);
+    final visible = rect.intersect(bounds);
+    if (visible.isEmpty) return null;
+    return _Item(
+      id: _id(r),
+      type: 'image',
+      sig: 'snapshot',
+      rect: rect,
+      visible: visible,
+      bounds: bounds,
+      alpha: 1,
+      color: null,
+      opaque: true,
+      covered: false,
+      ink: 1,
     );
   }
 
