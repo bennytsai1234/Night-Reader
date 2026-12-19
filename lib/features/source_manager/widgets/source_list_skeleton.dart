@@ -12,10 +12,6 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 import 'source_item_tile.dart';
 
-/// 還不知道內容時的佔位長度，資料到齊後改照真正書源量字。
-const List<double> _nameWidths = [0.4, 0.55, 0.3, 0.5, 0.35, 0.45];
-const List<double> _urlWidths = [0.6, 0.45, 0.7, 0.5, 0.65, 0.4];
-
 /// 骨架畫一列書源要知道的字：和 [SourceItemTile] 顯示的同一份。讀完書源時
 /// 記下前面幾列（`SourceManagerProvider`），下次打開書源管理、書源還沒讀到
 /// 前照它畫，換場時每一條剛好換成那段字（ADR 0024，同書架記下書名）。
@@ -81,9 +77,9 @@ class SourceRowLook {
   }
 }
 
-/// 書源管理的載入骨架。[rows] 是要畫的那幾列：書源讀好後是真正的書源，
-/// 還沒讀到時是上次記下的（[SourceRowLook]）；超出 [rows] 的列（第一次
-/// 打開還沒有紀錄）畫一般書源列的預覽。
+/// 書源管理的載入骨架：只畫上次記下的那幾列（[SourceRowLook]），列數不超
+/// 過上次的書源數（[count]）；沒有紀錄或紀錄外的列不知道寫什麼，留白
+/// （docs/design/loading.md「記住上次的版面」）。
 class SourceListSkeleton extends StatelessWidget {
   const SourceListSkeleton({
     super.key,
@@ -98,17 +94,6 @@ class SourceListSkeleton extends StatelessWidget {
   final List<SourceRowLook> rows;
   final SourceCheckProgress? Function(String url)? progressOf;
 
-  /// 尚未知資料時估算一列的高度，用於決定要鋪滿多少骨架。
-  static double rowHeightOf(BuildContext context) {
-    final scaler = MediaQuery.textScalerOf(context);
-    return AppSpacing.md * 2 +
-        scaler.scale(AppTextStyles.bodyBase.fontSize!) * 1.3 +
-        2 +
-        scaler.scale(AppTextStyles.bodySm.fontSize!) * 1.3 +
-        AppSpacing.xs +
-        _tagHeightOf(context);
-  }
-
   /// 書源到齊後，內容排隊建構時的空位也照同一列的真正形狀留高度。
   static double rowHeightFor(
     BuildContext context,
@@ -122,7 +107,6 @@ class SourceListSkeleton extends StatelessWidget {
     return _sourceRowShape(
       context,
       width - AppGrouped.margin * 2,
-      seed: 0,
       source: SourceRowLook.of(source),
       progress: progress,
     ).height;
@@ -135,44 +119,35 @@ class SourceListSkeleton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rowHeight = rowHeightOf(context);
+    final total = count ?? 0;
+    final shown = math.min(rows.length, total);
+    // 後面還有沒畫的書源時，最後一列骨架的卡片下緣不收圓角。
+    final cardCount = total > shown ? shown + 1 : shown;
     return ExcludeSemantics(
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final fill =
-              ((constraints.maxHeight - padding.vertical) / rowHeight).ceil() +
-              1;
-          final rowCount = count == null ? fill : count!.clamp(0, fill);
-          final cardCount = count == null || count! > fill
-              ? rowCount + 1
-              : rowCount;
-          return ListView.builder(
-            addRepaintBoundaries: false,
-            physics: const NeverScrollableScrollPhysics(),
-            padding: padding,
-            itemCount: rowCount,
-            itemBuilder: (context, index) => GroupedSliceItem(
-              index: index,
-              count: cardCount,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final look = index < rows.length ? rows[index] : null;
-                  final shape = _sourceRowShape(
-                    context,
-                    constraints.maxWidth,
-                    seed: index,
-                    source: look,
-                    progress: look == null ? null : progressOf?.call(look.url),
-                  );
-                  return SkeletonShapes(
-                    height: shape.height,
-                    shapes: (_) => shape.marks,
-                  );
-                },
-              ),
-            ),
-          );
-        },
+      child: ListView.builder(
+        addRepaintBoundaries: false,
+        physics: const NeverScrollableScrollPhysics(),
+        padding: padding,
+        itemCount: shown,
+        itemBuilder: (context, index) => GroupedSliceItem(
+          index: index,
+          count: cardCount,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final look = rows[index];
+              final shape = _sourceRowShape(
+                context,
+                constraints.maxWidth,
+                source: look,
+                progress: progressOf?.call(look.url),
+              );
+              return SkeletonShapes(
+                height: shape.height,
+                shapes: (_) => shape.marks,
+              );
+            },
+          ),
+        ),
       ),
     );
   }
@@ -183,8 +158,7 @@ class SourceListSkeleton extends StatelessWidget {
 GroupedItemShape _sourceRowShape(
   BuildContext context,
   double width, {
-  required int seed,
-  SourceRowLook? source,
+  required SourceRowLook source,
   SourceCheckProgress? progress,
 }) {
   final titleStyle = AppTextStyles.bodyBase.copyWith(
@@ -204,8 +178,6 @@ GroupedItemShape _sourceRowShape(
   );
   final marks = <SkeletonShape>[];
   final left = AppGrouped.rowPadding;
-  final scale = MediaQuery.textScalerOf(context);
-  final barFactor = Skeleton.barHeightFactor;
 
   GroupedItemShape text(
     String value,
@@ -241,9 +213,9 @@ GroupedItemShape _sourceRowShape(
     return (math.min(maxWidth, shape.width! + horizontal), shape.height + 4);
   }
 
-  final group = source?.group;
+  final group = source.group;
   final hasGroup = group != null;
-  final health = source?.health;
+  final health = source.health;
   final hasHealth = health != null;
   final groupSize = hasGroup
       ? pill(group, labelStyle, 120, AppSpacing.sm * 2)
@@ -256,14 +228,14 @@ GroupedItemShape _sourceRowShape(
           AppSpacing.xs * 2,
         )
       : (0.0, 0.0);
-  final hasExplore = source?.hasExplore ?? false;
+  final hasExplore = source.hasExplore;
   final trailingWidth =
       (hasGroup ? AppSpacing.sm + groupSize.$1 : 0) +
       (hasExplore ? AppSpacing.sm + 8 : 0) +
       (hasHealth ? AppSpacing.sm + statusSize.$1 : 0);
   final nameWidth = math.max(0.0, textWidth - trailingWidth);
-  final title = text(source?.name ?? '書源', titleStyle, nameWidth);
-  final url = text(source?.url ?? 'https://example.org', urlStyle, textWidth);
+  final title = text(source.name, titleStyle, nameWidth);
+  final url = text(source.url, urlStyle, textWidth);
   final titleHeight = [
     title.height,
     if (hasGroup) groupSize.$2,
@@ -272,18 +244,8 @@ GroupedItemShape _sourceRowShape(
   ].reduce(math.max);
   var y = AppSpacing.md;
   final titleTop = y + (titleHeight - title.height) / 2;
-  if (source == null) {
-    placeholder(
-      left,
-      titleTop +
-          (title.height - scale.scale(titleStyle.fontSize!) * barFactor) / 2,
-      nameWidth * _nameWidths[seed % _nameWidths.length],
-      scale.scale(titleStyle.fontSize!) * barFactor,
-    );
-  } else {
-    marks.addAll(title.marksAt(Offset(left, titleTop)));
-  }
-  var right = left + (source == null ? title.width! : title.width!);
+  marks.addAll(title.marksAt(Offset(left, titleTop)));
+  var right = left + title.width!;
   if (hasGroup) {
     right += AppSpacing.sm;
     placeholder(
@@ -317,28 +279,15 @@ GroupedItemShape _sourceRowShape(
   }
 
   y += titleHeight + 2;
-  if (source == null) {
-    placeholder(
-      left,
-      y + (url.height - scale.scale(urlStyle.fontSize!) * barFactor) / 2,
-      textWidth * _urlWidths[seed % _urlWidths.length],
-      scale.scale(urlStyle.fontSize!) * barFactor,
-    );
-  } else {
-    marks.addAll(url.marksAt(Offset(left, y)));
-  }
+  marks.addAll(url.marksAt(Offset(left, y)));
   y += url.height + AppSpacing.xs;
 
-  final tags = source == null
-      ? List<String>.filled(3 + seed % 2, '搜')
-      : source.tags;
+  final tags = source.tags;
   var tagX = left;
   var tagY = y;
   var rows = 0;
   for (final tag in tags) {
-    final tagSize = source == null
-        ? (labelHeight, labelHeight)
-        : pill(tag, labelStyle, textWidth, AppSpacing.xs * 2);
+    final tagSize = pill(tag, labelStyle, textWidth, AppSpacing.xs * 2);
     if (tagX > left && tagX + tagSize.$1 > left + textWidth) {
       tagX = left;
       tagY += labelHeight + AppSpacing.xs;
@@ -349,7 +298,7 @@ GroupedItemShape _sourceRowShape(
   }
   if (rows > 0) y = tagY + labelHeight;
 
-  final error = progress == null ? source?.error : null;
+  final error = progress == null ? source.error : null;
   if (progress != null) {
     y += AppSpacing.sm;
     final symbol = progress.isFinal ? 14.0 : 12.0;

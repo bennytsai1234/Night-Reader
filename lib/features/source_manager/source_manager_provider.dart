@@ -583,11 +583,11 @@ class SourceManagerProvider with ChangeNotifier {
 
   /// 上次讀完時清單前面幾列的字（[SourceRowLook]），存在偏好設定、開頁時
   /// 同步讀出；第一次讀取完成前骨架照它畫，換場時每一條剛好換成那段字
-  /// （ADR 0024）。沒有紀錄或讀不懂時是空的，骨架畫一般書源列的預覽。
+  /// （ADR 0024）。沒有紀錄或讀不懂時是空的，骨架不畫列。
   List<SourceRowLook> lastRows;
   static const String _lastRowsKey = 'source_manager_last_rows';
 
-  /// 記下（與骨架照資料畫）的列數：最高的平板一個畫面也放不到 20 列書源，
+  /// 記下（與骨架畫）的列數：最高的平板一個畫面也放不到 20 列書源，
   /// 再多也畫不到。
   static const int lastRowsLimit = 20;
 

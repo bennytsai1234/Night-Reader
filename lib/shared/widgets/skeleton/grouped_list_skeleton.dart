@@ -169,52 +169,23 @@ class GroupedItemShape {
     );
     final shapes = _ParagraphShapes.instance;
     if (shapes.get(key) case final shape?) return shape;
-    GroupedItemShape layout() => _layoutParagraph(
-      root,
-      maxWidth: maxWidth,
-      maxLines: maxLines,
-      textAlign: textAlign,
-      strutStyle: strutStyle,
-      fill: fill,
-      ellipsized: ellipsized,
-      scaler: scaler,
-      direction: direction,
-      textHeightBehavior: defaults.textHeightBehavior,
-      locale: locale,
+    return shapes.put(
+      key,
+      _layoutParagraph(
+        root,
+        maxWidth: maxWidth,
+        maxLines: maxLines,
+        textAlign: textAlign,
+        strutStyle: strutStyle,
+        fill: fill,
+        ellipsized: ellipsized,
+        scaler: scaler,
+        direction: direction,
+        textHeightBehavior: defaults.textHeightBehavior,
+        locale: locale,
+      ),
     );
-    if (_collecting case final work?) {
-      // 同一個區塊只取第一段沒排過的字，後面的寬度可能取決於這一段。
-      work(() {
-        if (shapes.get(key) == null) shapes.put(key, layout());
-      });
-      return const GroupedItemShape(0, width: 0);
-    }
-    return shapes.put(key, layout());
   }
-
-  static void Function(VoidCallback)? _collecting;
-
-  /// 每次取出一段有確定寬度的字。前一段排好後，才知道下一段能用多寬。
-  /// 一個區塊超過快取容量時留給正式排版，避免反覆排已經被擠掉的字。
-  static Iterable<VoidCallback> paragraphsOf(void Function() shape) sync* {
-    for (var i = 0; i < _ParagraphShapes._capacity; i++) {
-      VoidCallback? next;
-      final outer = _collecting;
-      _collecting = (work) => next ??= work;
-      try {
-        shape();
-      } finally {
-        _collecting = outer;
-      }
-      final work = next;
-      if (work == null) return;
-      yield work;
-    }
-  }
-
-  /// 測試用：實際排過幾段字（沒有取用記住的樣子的次數）。只在 debug 計。
-  @visibleForTesting
-  static int debugParagraphLayouts = 0;
 
   static GroupedItemShape _layoutParagraph(
     TextSpan root, {
@@ -229,10 +200,6 @@ class GroupedItemShape {
     required TextHeightBehavior? textHeightBehavior,
     required Locale? locale,
   }) {
-    assert(() {
-      debugParagraphLayouts++;
-      return true;
-    }());
     final painter =
         TextPainter(
           text: root,

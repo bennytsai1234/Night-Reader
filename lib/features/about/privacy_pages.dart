@@ -115,8 +115,8 @@ class _PermissionsPageState extends State<PermissionsPage>
       body: FutureBuilder<AppPermissionSnapshot>(
         future: _permissionSnapshot,
         builder: (context, snapshot) => GroupedListView(
-          // 等狀態查完才揭開：骨架先有固定的權限列，換場前改用查到的
-          // 真正狀態排字與箭頭；重查時 FutureBuilder 保留上次資料。
+          // 等狀態查完才揭開：查完前不知道各權限的狀態，留白；重查時
+          // FutureBuilder 保留上次資料。
           ready: snapshot.hasData || snapshot.hasError,
           children: [
             _buildPermissionSection(snapshot),

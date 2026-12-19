@@ -86,7 +86,7 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
       extendBodyBehindAppBar: true,
       appBar: const GlassNavHeader(title: '備份與同步'),
       body: GroupedListView(
-        // 同步空間與上次同步時間讀好才算骨架，避免新增副標撐高整列。
+        // 同步空間與上次同步時間讀好前留白，讀好了直接換場成內容。
         ready: _loaded,
         children: [
           GroupedSection(

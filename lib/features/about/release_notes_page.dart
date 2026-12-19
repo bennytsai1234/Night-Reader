@@ -97,42 +97,12 @@ class _ReleaseNotesPageState extends State<ReleaseNotesPage> {
     if (!loading && _notes.isEmpty) {
       return const AppStateView(icon: Icons.history_rounded, title: '目前沒有更新紀錄');
     }
-    // 骨架照幾段固定樣子的版本畫（還不知道有幾版、各寫了多少），資料到了
-    // 先照真正的版本變一次形狀再換場（[GroupedListView.ready]）。
+    // 還不知道有幾版、各寫了多少：載入中留白，讀到了直接換場成內容
+    // （[GroupedListView.ready]）。
     return GroupedListView(
       ready: !loading,
       loadingLabel: '正在載入更新紀錄',
-      children: [
-        if (loading)
-          for (final lines in const [4, 2, 3, 2])
-            _buildPlaceholder(context, lines: lines)
-        else
-          for (final note in _notes) _buildRelease(context, note),
-      ],
-    );
-  }
-
-  /// 載入中骨架照的一段版本：和 [_buildRelease] 同樣的標題、日期與 [lines]
-  /// 行說明（最後一行短一些）。只給骨架量形狀，不會顯示出來。
-  Widget _buildPlaceholder(BuildContext context, {required int lines}) {
-    return GroupedSection(
-      children: [
-        const GroupedRow(title: 'v0.0.0', heading: true, value: '0000-00-00'),
-        GroupedContent(
-          // 每行字數不同、最後一行短，像一段條列；都短於手機的一行寬，不會
-          // 自己換行。
-          child: UiText(
-            [
-              for (var i = 0; i < lines; i++)
-                '• ${'更新說明' * 6}'.substring(
-                  0,
-                  i == lines - 1 ? 9 : const [20, 17, 19][i % 3],
-                ),
-            ].join('\n'),
-            style: AppTextStyles.bodySm.copyWith(height: 1.5),
-          ),
-        ),
-      ],
+      children: [for (final note in _notes) _buildRelease(context, note)],
     );
   }
 
