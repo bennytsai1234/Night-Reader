@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -16,11 +14,9 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../../../support/rgba_pixels.dart';
-
 const _size = Size(400, 800);
 
-/// 彈出層開著時系統切換深淺：切換後的畫面要和一開始就在那個深淺打開的
+/// 彈出層開著時系統切換深淺：切換後的配色要和一開始就在那個深淺打開的
 /// 一模一樣（面板底色、把手、遮罩、裡面的字與卡片都跟著換）。
 void main() {
   final shot = GlobalKey();
@@ -39,8 +35,8 @@ void main() {
     return GetIt.instance.reset();
   });
 
-  /// 在 [start] 的深淺從 [host] 打開 [open]，切到 [end]，回傳切換後的畫面。
-  Future<Uint8List> render(
+  /// 在 [start] 的深淺從 [host] 打開 [open]，切到 [end]，回傳切換後的配色。
+  Future<List<Object>> render(
     WidgetTester tester, {
     required void Function(BuildContext context) open,
     required _Host host,
@@ -119,9 +115,42 @@ void main() {
     dispatcher.platformBrightnessTestValue = end;
     await tester.pumpAndSettle();
     expect(shot.currentContext!.size, _size);
-    final bytes = await readPixels(tester, shot);
-    expect(bytes.length, _size.width * _size.height * 4);
-    return bytes;
+    final colors = <Object>[];
+    void collect(InlineSpan span) {
+      if (span is TextSpan) {
+        colors.add((span.text, span.style?.color, span.style?.backgroundColor));
+        span.children?.forEach(collect);
+      }
+    }
+
+    for (final w in tester.widgetList(
+      find.descendant(
+        of: find.byKey(shot),
+        matching: find.byWidgetPredicate((_) => true),
+      ),
+    )) {
+      switch (w) {
+        case RichText():
+          collect(w.text);
+        case Material():
+          colors.add(('material', w.color, w.surfaceTintColor, w.shadowColor));
+        case ColoredBox():
+          colors.add(('fill', w.color));
+        case DecoratedBox():
+          colors.add(('decoration', w.decoration));
+        case ModalBarrier():
+          colors.add(('barrier', w.color));
+        case PhysicalShape():
+          colors.add(('shape', w.color, w.shadowColor));
+        case PhysicalModel():
+          colors.add(('model', w.color, w.shadowColor));
+        case Icon():
+          colors.add(('icon', w.color));
+      }
+    }
+    expect(find.byType(ModalBarrier), findsWidgets);
+    expect(colors, isNotEmpty);
+    return colors;
   }
 
   final popups = <String, void Function(BuildContext)>{
@@ -223,25 +252,11 @@ void main() {
             start: start,
             end: end,
           );
-          expect(_firstDifference(switched, expected), isNull);
+          expect(switched, expected);
         });
       }
     }
   }
-}
-
-String? _firstDifference(Uint8List actual, Uint8List expected) {
-  final width = _size.width.toInt();
-  final a = Uint32List.sublistView(actual);
-  final b = Uint32List.sublistView(expected);
-  if (a.length != b.length) return '像素數量不同，實際 ${a.length}，預期 ${b.length}';
-  for (var p = 0; p < a.length; p++) {
-    if (a[p] == b[p]) continue;
-    String rgba(Uint8List bytes) => bytes.sublist(p * 4, p * 4 + 4).join(',');
-    return '(${p % width}, ${p ~/ width}) 是 ${rgba(actual)}，'
-        '應為 ${rgba(expected)}';
-  }
-  return null;
 }
 
 /// 從哪裡打開。

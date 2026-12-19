@@ -5,7 +5,7 @@
 //   POLISH_ONLY=open-a tool/flutter_test.sh --run-skipped -t polish test/polish
 //   POLISH_MODES=light tool/flutter_test.sh --run-skipped -t polish test/polish
 //
-// 預設只比矩形，結果看 POLISH。加 POLISH_VIEW=1 才在獨立目錄留圖與報表，
+// 預設只比矩形，結果看 POLISH。加 POLISH_VIEW=1 才在獨立目錄留數值報表，
 // 用 python3 tool/polish_viewer/build.py [輸出目錄] 看總覽。
 // 有情境對不上、沒看到骨架或操作失敗就失敗，規格說好的例外標在情境的
 // `exempt`，結果照印。
@@ -711,13 +711,6 @@ void main() {
           watch = await watchSkeletonHandoffs(
             tester,
             () => scenario.action(tester),
-            capture: polishDir == null
-                ? null
-                : (shot) async => (await saveScreenshot(
-                    tester,
-                    '$run-$shot',
-                    dir: polishDir,
-                  )).path,
           );
         } catch (e) {
           error = '$e'.split('\n').first;
@@ -745,15 +738,11 @@ void main() {
           continue;
         }
         final findings = watch.findings();
-        // 沒看到骨架時留下最後的畫面，總覽頁上看得到那時畫面上是什麼。
-        final endImage = watch.sawAny || polishDir == null
-            ? null
-            : (await saveScreenshot(tester, '$run-end', dir: polishDir)).path;
         // ignore: avoid_print
         print(
           'POLISH $done/${selected.length * modes.length} $run：'
           '${!watch.sawAny
-              ? (endImage == null ? '沒看到骨架' : '沒看到骨架（最後的畫面：$endImage）')
+              ? "沒看到骨架"
               : findings.isEmpty
               ? '全部對得上'
               : '${findings.length} 處對不上'}'
@@ -776,7 +765,6 @@ void main() {
           'infoSlots': scenario.prefs,
           'check': 'skeleton_handoff',
           'sawSkeleton': watch.sawAny,
-          'endImage': endImage,
           'slots': watch.toJson(),
         });
         await tester.pumpWidget(const SizedBox.shrink());

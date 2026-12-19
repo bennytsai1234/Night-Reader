@@ -10,7 +10,7 @@ Windows 新工作區若遇到公司網路改寫 `sqlite3.dll`，先確認已啟�
 
 ## 測試
 
-- **Linux 跑要字型的測試**（`test/screens`、`test/frame_budget`、`test/polish`）：缺少中文字型時可安裝 `fonts-noto-cjk`。一般測試（含打開真的閱讀器的）用測試預設字型，CI 不裝中文字型，要字型的檢查（細節檢查、下載字型的分段選字）手動跑。量測效能時在同一台電腦交錯跑新舊版本，避免硬體差異影響結果；幀預算量不到手機上的繪製（raster）成本（其中建字貼圖用 `test/support/glyph_atlas.dart` 量），書源解析在主執行緒，「幀前」數字比手機上重。
+- **Linux 跑要字型的測試**（`test/screens`、`test/frame_budget`、`test/polish`）：缺少中文字型時可安裝 `fonts-noto-cjk`。一般測試（含打開真的閱讀器的）用測試預設字型，CI 不裝中文字型，細節檢查手動跑。閱讀器分段選字直接核對字型優先順序。量測效能時在同一台電腦交錯跑新舊版本，避免硬體差異影響結果；幀預算量不到手機上的繪製（raster）成本，書源解析在主執行緒，「幀前」數字比手機上重。
 - **測試字型每個字一樣寬**，量不出英數字補半格；用 `test/fixtures/fonts/mixed_width_test.ttf`（以 `FontLoader(AppTextStyles.punctuationFontFamily)` 載入，範例在 `test/features/reader/text_view/half_cell_layout_test.dart`）。
 - **介面字樣的字族清單第一個是標點字型**（`buildAppTheme`）：測試沒載入它時，後面的介面字型也不會用到，整串照測試預設字型排。要測介面字型的寬度時，標點字型（`assets/fonts/NightReaderPunct-Regular.ttf`）也一起載入，範例在 `test/features/audiobook/audiobook_page_test.dart`。
 - **`download_service_test` 的「`_dio` 尚未初始化」日誌**不是警告：測試沒準備網路層，只檢查排隊與範圍。

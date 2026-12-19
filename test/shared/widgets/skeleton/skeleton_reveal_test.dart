@@ -433,7 +433,7 @@ void main() {
     testWidgets('the sweep fades the content in left first, right last', (
       tester,
     ) async {
-      // 內容是一整條黑色，骨架不畫東西：截圖的每一處就是內容那一層的濃度。
+      // 內容是一整條黑色，骨架不畫東西：逐段核對內容那一層的濃度。
       final shot = GlobalKey();
       Widget band({required bool loading}) => MaterialApp(
         theme: themeWith(AppStyle.paper, Brightness.light, const [
@@ -473,22 +473,20 @@ void main() {
       final progress = 1 - skeletonOpacity(tester);
       expect(progress, inExclusiveRange(0.2, 0.8));
 
-      final boundary =
-          shot.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-      final (width, rgba) = (await tester.runAsync(() async {
-        final image = await boundary.toImage();
-        final data = await image.toByteData();
-        final width = image.width;
-        image.dispose();
-        return (width, data!.buffer.asUint8List());
-      }))!;
+      final layers = find.descendant(
+        of: find.byKey(shot),
+        matching: find.byElementPredicate(
+          (e) =>
+              e is RenderObjectElement &&
+              e.renderObject is RenderSliver &&
+              e.renderObject is SkeletonRevealPainting,
+        ),
+      );
+      final layer = tester.renderObject(layers) as SkeletonRevealPainting;
       for (final u in [0.05, 0.3, 0.5, 0.7, 0.95]) {
-        final x = (u * (width - 1)).round();
-        // 第 20 列的紅色通道：白底上疊濃度 a 的黑色是 255·(1 − a)。
-        final red = rgba[(20 * width + x) * 4];
         expect(
-          1 - red / 255,
-          closeTo(SkeletonReveal.incomingOpacityAt(progress, x / width), 0.02),
+          layer.alphaAt(u),
+          closeTo(SkeletonReveal.incomingOpacityAt(progress, u), 0.02),
           reason: 'u = $u',
         );
       }

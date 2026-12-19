@@ -21,6 +21,7 @@ Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，發布 Android `
 - 本機快測用 `tool/flutter_test.sh {target}` 或下列專用工具。`{target}` 是測試檔或資料夾，其他參數照接，完整看完錯誤輸出。
 - 不同工作區可以並行測試。同一工作區共用建置產物，交給工具排隊。新增測試入口沿用 `tool/test_resources.sh`，用 `bash tool/test_resources_test.sh` 驗證。
 - 動畫巡檢用 `bash tool/animation_survey/run_all.sh [區域…]`：固定時鐘逐幀讀實際畫上去的位置、大小與透明度，印出收尾跳變與過程跳變（`JUMP` 開頭的行）。只看工作量在區域前加 `--metrics`。動畫改前改後在兩個提交各跑一次比 `JUMP`，工作量用 `bash tool/frame_budget_compare.sh`。Linux 預設每輪寫到硬碟的 `/var/tmp`。
+- 工作量與細節檢查按需執行，固定時鐘逐幀讀取繪製指令、位置與透明度。骨架換場用 `tool/flutter_test.sh --run-skipped -t polish test/polish`，設 `POLISH_VIEW=1` 保留數值，再用 `python3 tool/polish_viewer/build.py <結果目錄>` 產生位置示意圖。
 - 合併前檢查：PR 的 CI（`.github/workflows/ci.yml`）
 - 高風險：`lib/core/database/`、`lib/core/backup/`、`lib/core/sync/`、`lib/core/storage/`、`lib/core/local_book/`、`lib/core/background_work/`、`lib/core/download/`、`lib/core/source_check/`、`lib/core/source_switch/`、`lib/core/playback/`、`lib/core/comic/`、`lib/core/engine/`、`lib/core/source/`、`lib/core/network/`、`lib/core/ai_repair/`、`lib/core/ai_find/`、`lib/core/diagnostics/`
 - 不能改：`lib/**/*.g.dart`

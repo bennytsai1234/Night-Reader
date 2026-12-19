@@ -1,7 +1,6 @@
 // 由工具啟用，借用動畫巡檢的操作與資料，量測結果獨立寫檔。
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart' show Icons;
@@ -24,9 +23,6 @@ import '../../test/support/survey_frames.dart';
 
 final _output = Platform.environment['NR_BUTTON_SHIFT'];
 bool get measureButtons => _output != null;
-final _shots =
-    Platform.environment['NR_BUTTON_SHOTS']?.split(',').toSet() ??
-    const <String>{};
 final _withMarks = Platform.environment['NR_WITH_MARKS'] == '1';
 
 Future<void> seedMarks() async {
@@ -166,7 +162,7 @@ Future<void> _record(
     await stop.pump(tester, onFrame);
     await rest(tester);
     if (stop.timedOut) _timeouts.add('$area/$key（${stop.frames} 格）');
-    await probe.finish(area, label, stop.timedOut);
+    probe.finish(area, label, stop.timedOut);
   } finally {
     router.removeGlobalRoute(probe.pointer);
     probe.dispose();
@@ -259,17 +255,11 @@ class _Probe {
   final controls = <int, _Track>{};
   final byName = <String, _Track?>{};
   final labels = <RenderParagraph, _Track>{};
-  final frames = <int, ui.Scene>{};
   int frame = 0;
   bool active = false;
   bool drag = false;
   int presses = 0;
   Offset? down;
-
-  ui.Scene _capture() {
-    final view = tester.binding.renderViews.first;
-    return (view.debugLayer! as OffsetLayer).buildScene(ui.SceneBuilder());
-  }
 
   void pointer(PointerEvent event) {
     if (event is PointerMoveEvent &&
@@ -325,7 +315,6 @@ class _Probe {
       }
     }
     active = true;
-    if (_shots.contains(key)) frames[0] = _capture();
     final generation = presses;
     void observe(Duration time) {
       if (!active || generation != presses) return;
@@ -370,53 +359,17 @@ class _Probe {
       }
       item.update(frame, p.localToGlobal(p.size.center(Offset.zero)));
     });
-    if (drag || frames.isEmpty) return;
-    final peaks = {
-      for (final item in _items)
-        if (item.peak != 0) item.peak,
-    };
-    if (peaks.contains(frame)) frames[frame] = _capture();
-    for (final i in frames.keys.toList()) {
-      if (i != 0 && !peaks.contains(i)) frames.remove(i)!.dispose();
-    }
   }
 
   Iterable<_Track> get _items => controls.values.followedBy(labels.values);
 
-  Future<void> finish(String area, String label, bool timeout) async {
+  void finish(String area, String label, bool timeout) {
     active = false;
-    final images = <int>{};
-    if (!drag && frames.isNotEmpty) {
-      images.addAll(
-        _items
-            .where((t) => t.current != null && t.peak != 0)
-            .map((t) => t.peak),
-      );
-      images.addAll([0, frame]);
-      frames.putIfAbsent(frame, _capture);
-      await tester.runAsync(() async {
-        for (final i in images) {
-          final size = tester.view.physicalSize;
-          final image = await frames[i]!.toImage(
-            size.width.ceil(),
-            size.height.ceil(),
-          );
-          try {
-            final data = await image.toByteData(format: ui.ImageByteFormat.png);
-            await File('$_output/$key-$i.png')
-                .writeAsBytes(data!.buffer.asUint8List());
-          } finally {
-            image.dispose();
-          }
-        }
-      });
-    }
     _write({
       'area': area,
       'key': key,
       'label': label,
       'frames': frame,
-      'images': images.toList(),
       'timeout': timeout,
       'presses': presses,
       'drag': drag,
@@ -425,16 +378,12 @@ class _Probe {
     });
     // ignore: avoid_print
     print(
-      'SHIFT $area/$key $label ${controls.length} 顆 ${labels.length} 段 ${images.length} 圖',
+      'SHIFT $area/$key $label ${controls.length} 顆 ${labels.length} 段 $frame 格',
     );
   }
 
   void dispose() {
     active = false;
-    for (final image in frames.values) {
-      image.dispose();
-    }
-    frames.clear();
   }
 }
 

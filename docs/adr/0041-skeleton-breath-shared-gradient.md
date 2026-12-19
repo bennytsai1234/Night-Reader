@@ -8,5 +8,5 @@
 
 ## 驗證
 
-- `test/frame_budget/launch_skeleton_work_test.dart` 核對平板形狀比手機多，兩者呼吸時每幀最多使用的漸層數相同。要比對外觀時，先用 `SKELETON_OUT` 保留改前畫面，再用 `SKELETON_BASE` 指向同一份資料逐幀核對。
+- `test/frame_budget/launch_skeleton_work_test.dart` 核對平板形狀比手機多，兩者呼吸時每幀最多使用的漸層數相同。用 `SKELETON_OUT` 指定空目錄保存每幀工作量及形狀數值。`SKELETON_BASE` 指向已有的數值基準，逐幀核對位置、進度、畫筆顏色與漸層有無。
 - `test/shared/widgets/skeleton/skeleton_breath_look_test.dart` 核對淺深色外觀及移動時的漸層位置。記憶體回收造成的停頓另見 ADR 0036。

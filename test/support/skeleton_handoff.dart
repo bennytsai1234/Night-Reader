@@ -55,8 +55,7 @@ class HandoffProblem {
 /// 一處換場裡畫面上的一種骨架樣子，以及它在畫面上停了哪幾格。
 ///
 /// [bars] 是相對骨架層左上角的位置：頁面推入、滑動時整層一起移動，不算
-/// 骨架變了樣子。[origin] 是截圖那一格骨架層在畫面上的位置：先拍第一格，
-/// 頁面還在滑進來時，等它停下來再補拍一張。
+/// 記錄每種骨架的幀範圍和停下來時的位置。
 class _Snapshot {
   _Snapshot(this.bars, this.firstFrame, this.origin) : lastFrame = firstFrame;
 
@@ -64,7 +63,6 @@ class _Snapshot {
   final int firstFrame;
   Offset origin;
   int lastFrame;
-  String? image;
 
   /// 上一格骨架層的位置，看它停下來了沒有。
   Offset? previousOrigin;
@@ -96,7 +94,6 @@ class _Slot {
   ];
   Offset contentOrigin = Offset.zero;
   int? contentFrame;
-  String? contentImage;
 
   /// 骨架拿掉時整處換場也一起拿掉了（例如退出頁面），量不到內容。
   bool gone = false;
@@ -116,15 +113,8 @@ class _Slot {
 
 /// 一段操作裡每一處骨架換場的紀錄。每推進一格呼叫一次 [observe]。
 class SkeletonHandoffWatch {
-  SkeletonHandoffWatch({this.capture});
-
-  /// 每種骨架樣子第一次出現、以及換場後量內容的那一格，拿這一格存一張
-  /// 截圖，傳回檔名（給 `tool/polish_viewer/` 做頁面）；null 時不存。
-  final Future<String> Function(String name)? capture;
-
   final _slots = <Element, _Slot>{};
   var _frame = 0;
-  final _shotIds = <String, int>{};
 
   /// 看過至少一處換場，而且每一處都換完了。
   bool get done =>
@@ -143,8 +133,6 @@ class SkeletonHandoffWatch {
   Future<void> observe(WidgetTester tester) async {
     _frame += 1;
     final present = <Element>{};
-    final capture = this.capture;
-    final shots = capture == null ? null : <String, void Function(String)>{};
     for (final element in find.byType(SkeletonRevealLayer).evaluate()) {
       final layer = element.widget as SkeletonRevealLayer;
       if (layer.side != SkeletonRevealSide.skeleton) continue;
@@ -178,18 +166,13 @@ class SkeletonHandoffWatch {
         last.previousOrigin = origin;
         if (settled && last.origin != origin) {
           last.origin = origin;
-          shots?['${_slots.keys.toList().indexOf(parent)}-${slot.snapshots.length}'] =
-              (file) => last.image = file;
         }
       } else {
         final snapshot = _Snapshot(bars, _frame, origin);
         slot.snapshots.add(snapshot);
-        shots?['${_slots.keys.toList().indexOf(parent)}-${slot.snapshots.length}'] =
-            (file) => snapshot.image = file;
       }
     }
-    for (final (index, MapEntry(key: parent, value: slot))
-        in _slots.entries.indexed) {
+    for (final MapEntry(key: parent, value: slot) in _slots.entries) {
       if (present.contains(parent) || slot.content != null) continue;
       if (slot.snapshots.isEmpty || slot.gone || slot.lost) continue;
       final holder = slot.holder;
@@ -225,17 +208,6 @@ class SkeletonHandoffWatch {
         ..visible = screen.shift(-origin)
         ..contentOrigin = origin
         ..contentFrame = _frame;
-      shots?['$index-content'] = (file) => slot.contentImage = file;
-    }
-    if (capture == null || shots == null || shots.isEmpty) return;
-    // 同一幀的不同換場共用整張畫面。只有完全相同的一組都更新時才覆寫。
-    final id = _shotIds.putIfAbsent(
-      shots.keys.join(','),
-      () => _shotIds.length,
-    );
-    final file = await capture('shot$id');
-    for (final save in shots.values) {
-      save(file);
     }
   }
 
@@ -270,7 +242,7 @@ class SkeletonHandoffWatch {
   /// 給 `tool/polish_viewer/` 的資料：每處換場的每種骨架樣子、換上來的內容
   /// 與對不上的地方，座標是手機邏輯像素。骨架、內容與問題的方框都相對那一
   /// 層的左上角，加上 `origin`（骨架那一格）或 `contentOrigin`（換場後那一
-  /// 格）就是截圖上的位置。
+  /// 格）就是畫面上的位置。
   List<Map<String, Object?>> toJson() => [
     for (final slot in _slots.values)
       if (!slot.gone)
@@ -279,7 +251,6 @@ class SkeletonHandoffWatch {
           'area': _rectJson(slot.area),
           'contentOrigin': [slot.contentOrigin.dx, slot.contentOrigin.dy],
           'contentFrame': slot.contentFrame,
-          'contentImage': slot.contentImage,
           'content': [
             for (final mark in slot.content ?? const <HandoffMark>[])
               {'rect': _rectJson(mark.rect), 'text': mark.text},
@@ -290,7 +261,6 @@ class SkeletonHandoffWatch {
                 'firstFrame': snapshot.firstFrame,
                 'lastFrame': snapshot.lastFrame,
                 'origin': [snapshot.origin.dx, snapshot.origin.dy],
-                'image': snapshot.image,
                 'bars': [for (final bar in snapshot.bars) _rectJson(bar)],
                 'problems': [
                   if (slot.content case final content?)
@@ -325,11 +295,10 @@ List<double> _rectJson(Rect r) => [
 Future<SkeletonHandoffWatch> watchSkeletonHandoffs(
   WidgetTester tester,
   Future<void> Function() action, {
-  Future<String> Function(String name)? capture,
   int maxFrames = 900,
   int tailFrames = 30,
 }) async {
-  final watch = SkeletonHandoffWatch(capture: capture);
+  final watch = SkeletonHandoffWatch();
   await action();
   var quiet = 0;
   for (var i = 0; i < maxFrames && quiet < tailFrames; i++) {

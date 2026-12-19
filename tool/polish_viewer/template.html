@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <style>
   /* 顏色取 T3 對話的主題變數，淺色、深色主題都看得清楚；直接用瀏覽器開時
-     退回下面的預設值。框線與問題種類的顏色固定，疊在 App 的截圖上。 */
+     退回下面的預設值。框線與問題種類的顏色固定。 */
   body { margin: 0; padding: 4px 0 24px; font: 14px/1.6 var(--font-sans, system-ui, "Microsoft JhengHei", sans-serif); color: var(--foreground, #1f2937); }
   h2 { font-size: 17px; margin: 0 0 4px; }
   h3 { font-size: 15px; margin: 28px 0 8px; padding-top: 12px; border-top: 1px solid var(--border, #e5e7eb); }
@@ -43,8 +43,7 @@
   .mode { flex: none; width: 28px; font-size: 11px; color: var(--muted-foreground, #6b7280); }
   .pane .frame { flex: 1; min-width: 0; }
   .frame { position: relative; border-radius: 6px; overflow: hidden; box-shadow: 0 0 0 1px var(--border, #d1d5db); }
-  .frame img { display: block; width: 100%; }
-  .frame svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .frame svg { display: block; width: 100%; height: auto; }
   .frame rect { stroke-width: 1.2; rx: 1.5px; fill: none; vector-effect: non-scaling-stroke; }
   .frame rect.b { stroke: #2563eb; stroke-dasharray: 3 2; }
   .frame rect.c { stroke: #16a34a; }
@@ -64,8 +63,6 @@
   .dot.k-extra { background: #6b7280; }
   .ok { color: var(--success, #166534); }
   .note { color: var(--muted-foreground, #6b7280); }
-  figure.end { display: inline-block; margin: 0 12px 12px 0; }
-  figure.end img { display: block; width: 220px; border: 1px solid var(--border, #e5e7eb); }
 </style>
 </head>
 <body>

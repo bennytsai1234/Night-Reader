@@ -47,18 +47,13 @@ def test_drag_navigation_and_motion_are_not_failures(tmp_path):
     assert '下一頁' in (tmp_path / 'shifts.tsv').read_text(encoding='utf-8')
 
 
-def test_only_requested_images_required(tmp_path):
-    record(tmp_path, dict(step, images=[0, 10]))
+def test_peak_keeps_simultaneous_displacement_after_return(tmp_path):
+    item = dict(name='文字', pressed=True, start=[0, 0], axes=[5, -4],
+                end=[0, 0], peak=4, delta=[5, -3])
+    record(tmp_path, dict(step, items=[item]))
     assert report(tmp_path) == 0
-    assert '.png' not in (tmp_path / 'actions.tsv').read_text(encoding='utf-8')
-    assert report(tmp_path, shots={'reader02'}) == 1
-    assert report(tmp_path, shots={'reader01'}) == 1
-    for frame in [0, 10]:
-        (tmp_path / f'app/reader01-{frame}.png').touch()
-    assert report(tmp_path, shots={'reader01'}) == 1
-    for frame in [0, 10]:
-        (tmp_path / f'app/reader01-{frame}.png').write_bytes(b'png')
-    assert report(tmp_path, shots={'reader01'}) == 0
+    rows = (tmp_path / 'shifts.tsv').read_text(encoding='utf-8').splitlines()
+    assert rows[1].split('\t')[-7:] == ['5', '-4', '0', '0', '4', '5', '-3']
 
 
 def test_truncated_record_preserves_reports(tmp_path):
@@ -69,14 +64,6 @@ def test_truncated_record_preserves_reports(tmp_path):
         f.write('{')
     assert report(tmp_path) == 1
     assert target.read_bytes() == b'previous'
-
-
-def test_missing_peak_even_when_unlisted(tmp_path):
-    item = dict(name='文字', pressed=True, start=[0, 0], axes=[1, 0], end=[1, 0], peak=4)
-    record(tmp_path, dict(step, images=[0, 10], items=[item]))
-    for frame in [0, 10]:
-        (tmp_path / f'app/reader01-{frame}.png').write_bytes(b'png')
-    assert report(tmp_path, shots={'reader01'}) == 1
 
 
 @pytest.mark.parametrize('platform', ['linux', 'darwin', 'win32'])
@@ -97,7 +84,7 @@ def test_replay_uses_workspace_lock(tmp_path, monkeypatch, platform):
         proc = start.return_value.__enter__.return_value
         proc.stdout = ['測試失敗\n']
         proc.returncode = 41
-        assert replay(tmp_path / 'app', ['tabs'], False, False, '') == 41
+        assert replay(tmp_path / 'app', ['tabs'], False, False) == 41
         command = start.call_args.args[0]
         assert command[:2] == [str(shell), 'tool/flutter_test.sh']
         assert command[-1] == 'test/animation_survey/tabs_survey_test.dart'

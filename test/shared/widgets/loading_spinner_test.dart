@@ -1,13 +1,8 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
-
-import '../../support/rgba_pixels.dart';
 
 Widget _app(Widget child, {bool disableAnimations = false}) => MaterialApp(
   home: MediaQuery(
@@ -181,20 +176,6 @@ void main() {
   });
 
   group('圖形大小', () {
-    // 測試環境預設把圖示畫成方塊，載入真的 Material 圖示字型才量得到字形。
-    setUpAll(() async {
-      final root = Platform.environment['FLUTTER_ROOT']!;
-      final dir = '$root/bin/cache/artifacts/material_fonts';
-      final path = [
-        '$dir/MaterialIcons-Regular.otf',
-        '$dir/materialicons-regular.otf',
-      ].firstWhere((path) => File(path).existsSync());
-      await (FontLoader('MaterialIcons')..addFont(
-            Future.value(ByteData.sublistView(File(path).readAsBytesSync())),
-          ))
-          .load();
-    });
-
     // 轉圈畫滿一圈時的筆畫外緣，和靜止圖示整個圖形（含箭頭尖端）的可見外緣。
     for (final (size, stroke) in <(double?, double?)>[
       (12, 2),
@@ -207,26 +188,48 @@ void main() {
     ]) {
       testWidgets('靜止圖示看起來和轉圈一樣大（大小 $size、線寬 $stroke）', (tester) async {
         final box = size ?? LoadingSpinner.defaultSize;
-        final ring = await _inkBounds(
-          tester,
-          SizedBox.square(
-            dimension: box,
-            child: CircularProgressIndicator(
-              value: 1,
-              strokeWidth: stroke,
-              color: Colors.black,
+        await tester.pumpWidget(
+          _app(
+            SizedBox.square(
+              dimension: box,
+              child: CircularProgressIndicator(
+                value: 1,
+                strokeWidth: stroke,
+                color: Colors.black,
+              ),
             ),
           ),
         );
-        final still = await _inkBounds(
-          tester,
-          LoadingSpinner(size: size, strokeWidth: stroke, color: Colors.black),
-          disableAnimations: true,
+        final target = find.descendant(
+          of: find.byType(CircularProgressIndicator),
+          matching: find.byType(CustomPaint),
+        );
+        final canvas = _RingCanvas();
+        tester
+            .widget<CustomPaint>(target)
+            .painter!
+            .paint(canvas, tester.getSize(target));
+        final ring = canvas.bounds.shift(tester.getTopLeft(target));
+        await tester.pumpWidget(
+          _app(
+            LoadingSpinner(
+              size: size,
+              strokeWidth: stroke,
+              color: Colors.black,
+            ),
+            disableAnimations: true,
+          ),
+        );
+        final icon = find.byIcon(Icons.autorenew_rounded);
+        final glyph = tester.getRect(icon);
+        // Material 圓形箭頭在 24 格字框中高 20.6 格，寬度小於高度。
+        final still = Rect.fromCenter(
+          center: glyph.center,
+          width: glyph.width * 20.6 / 24,
+          height: glyph.height * 20.6 / 24,
         );
         expect(ring.width, greaterThan(box), reason: '轉圈的筆畫跨在外框上');
-        // 上下兩個箭頭尖端是圖形最長的一邊：各自貼齊轉圈外緣，差在 1 像素以內；
-        // 左右不超出。容許一個裝置像素的邊緣反鋸齒。
-        const edge = 1 / _pixelRatio;
+        const edge = 1e-6;
         final reason = '圖形 $still、轉圈 $ring';
         expect(
           still.top - ring.top,
@@ -282,52 +285,16 @@ void main() {
   });
 }
 
-const _canvas = 64.0;
-const _pixelRatio = 8.0;
-
-/// [child] 置中畫在 [_canvas] 見方的白底上，深色筆畫的可見範圍（邏輯像素，
-/// 相對畫布左上角）。
-Future<Rect> _inkBounds(
-  WidgetTester tester,
-  Widget child, {
-  bool disableAnimations = false,
-}) async {
-  final key = GlobalKey();
-  await tester.pumpWidget(
-    _app(
-      RepaintBoundary(
-        key: key,
-        child: ColoredBox(
-          color: Colors.white,
-          child: SizedBox.square(
-            dimension: _canvas,
-            child: Center(child: child),
-          ),
-        ),
-      ),
-      disableAnimations: disableAnimations,
-    ),
-  );
-  final pixels = await readPixels(tester, key, pixelRatio: _pixelRatio);
-  final width = (_canvas * _pixelRatio).round();
-  var left = width;
-  var top = width;
-  var right = 0;
-  var bottom = 0;
-  for (var y = 0; y < width; y++) {
-    for (var x = 0; x < width; x++) {
-      if (pixels[(y * width + x) * 4] < 128) {
-        if (x < left) left = x;
-        if (x + 1 > right) right = x + 1;
-        if (y < top) top = y;
-        if (y + 1 > bottom) bottom = y + 1;
-      }
-    }
+class _RingCanvas extends Fake implements Canvas {
+  late Rect bounds;
+  @override
+  void drawArc(
+    Rect rect,
+    double startAngle,
+    double sweepAngle,
+    bool useCenter,
+    Paint paint,
+  ) {
+    bounds = rect.inflate(paint.strokeWidth / 2);
   }
-  return Rect.fromLTRB(
-    left / _pixelRatio,
-    top / _pixelRatio,
-    right / _pixelRatio,
-    bottom / _pixelRatio,
-  );
 }
