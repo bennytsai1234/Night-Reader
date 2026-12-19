@@ -275,78 +275,11 @@ void main() {
     int fadeLayers(WidgetTester tester) =>
         tester.layers.whereType<OpacityLayer>().length;
 
-    /// 內容有三個 sliver：載入完成那一幀只換骨架，之後一幀建一個，三幀建完。
+    /// 內容有三個 sliver：載入完成那一幀什麼都不換，之後一幀建一個，三幀建完。
     Future<void> finishBuilding(WidgetTester tester) async {
       await tester.pump();
       await tester.pump();
       await tester.pump();
-    }
-
-    // 最後一件用完額度時，下一幀才發現迭代器已空，記為 0。
-    for (final (costs, expected) in [
-      (List.filled(9, 600), [3, 3, 3, 0]),
-      // 恰好達到 2ms 就停，下一幀仍以先前最長的 1ms 估算。
-      ([1000, 200, 200, 200, 200, 200, 200], [1, 5, 1]),
-      // 單件超過額度時仍要前進。
-      ([2100, 100, 100], [1, 1, 1, 0]),
-    ]) {
-      testWidgets('骨架準備成本 $costs 微秒，每幀完成 $expected 件', (tester) async {
-        const reveal = SkeletonReveal(style: SkeletonRevealStyle.fade);
-        late _WorkClock clock;
-        var done = 0;
-        double? preparedWidth;
-        Widget prepared({required bool loading}) => MaterialApp(
-          theme: themeWith(AppStyle.paper, Brightness.light, [reveal]),
-          home: Scaffold(
-            body: CustomScrollView(
-              slivers: [
-                SliverSkeletonSwitcher(
-                  loading: loading,
-                  skeleton: SkeletonBox(
-                    key: Key(loading ? 'guessed' : 'known'),
-                    width: 80,
-                    height: 20,
-                  ),
-                  debugPrepareClock: () => clock = _WorkClock(),
-                  prepare: (_, width) sync* {
-                    preparedWidth = width;
-                    for (final cost in costs) {
-                      yield () {
-                        clock.elapsed += Duration(microseconds: cost);
-                        done++;
-                      };
-                    }
-                  },
-                  builder: (_) => [const SliverToBoxAdapter(child: Text('內容'))],
-                ),
-              ],
-            ),
-          ),
-        );
-
-        await tester.pumpWidget(prepared(loading: true));
-        await tester.pumpWidget(prepared(loading: false));
-        // 資料到的這一幀畫完就開始做。
-        var total = 0;
-        for (final count in expected) {
-          total += count;
-          expect(done, total);
-          expect(find.byKey(const Key('guessed')), findsOneWidget);
-          expect(find.byKey(const Key('known')), findsNothing);
-          expect(find.text('內容'), findsNothing);
-          await tester.pump();
-        }
-        expect(preparedWidth, 800);
-        expect(done, costs.length);
-
-        expect(find.byKey(const Key('known')), findsOneWidget);
-        expect(find.byKey(const Key('guessed')), findsNothing);
-        expect(find.text('內容'), findsNothing);
-        await tester.pumpAndSettle();
-        expect(find.text('內容'), findsOneWidget);
-        expect(find.byKey(const Key('known')), findsNothing);
-        expect(tester.takeException(), isNull);
-      });
     }
 
     testWidgets('the skeleton stays on top of the laid-out content, then '
@@ -357,7 +290,7 @@ void main() {
       expect(find.text('內容'), findsNothing);
 
       await tester.pumpWidget(host(reveal, loading: false));
-      // 資料到的這一幀只換骨架、還不建內容（ADR 0018）；之後一幀建一個
+      // 資料到的這一幀還不建內容（ADR 0018）；之後一幀建一個
       // sliver，骨架照舊蓋著。
       expect(find.text('內容'), findsNothing);
       expect(find.byKey(const Key('bar')), findsOneWidget);
@@ -514,9 +447,4 @@ void main() {
       await tester.pumpAndSettle();
     });
   });
-}
-
-class _WorkClock extends Fake implements Stopwatch {
-  @override
-  Duration elapsed = Duration.zero;
 }

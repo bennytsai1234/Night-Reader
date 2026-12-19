@@ -160,7 +160,7 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets('資料還沒到時保留骨架，到齊後照新增列的真實形狀揭開', (tester) async {
+  testWidgets('推入時資料還沒到：骨架留白，到了直接換成內容', (tester) async {
     final ready = ValueNotifier<bool>(false);
     addTearDown(ready.dispose);
     await _push(
@@ -190,65 +190,33 @@ void main() {
     );
     final list = find.byType(GroupedListView, skipOffstage: false);
     final route = ModalRoute.of(tester.element(list))!;
+    // 骨架一格都沒有畫出東西：還不知道會有哪些列。
+    List<Rect> marks() => [
+      for (final element
+          in find
+              .descendant(of: list, matching: find.byType(SkeletonShapes))
+              .evaluate())
+        ...(element.widget as SkeletonShapes)
+            .shapes((element.renderObject! as RenderBox).size)
+            .map((shape) => shape.rect),
+    ];
     while (!route.animation!.isCompleted) {
+      expect(marks(), isEmpty);
       await tester.pump(const Duration(milliseconds: 16));
     }
-    // 換頁已播完，但資料還沒回來，不能先把一列的骨架換成內容。
     await tester.pump(const Duration(seconds: 1));
-    expect(find.byType(SkeletonShapes), findsOneWidget);
+    expect(marks(), isEmpty);
     expect(find.text('第一列'), findsNothing);
 
+    // 資料到了：骨架不長出來，直接換場成內容。
     ready.value = true;
-    await tester.pump();
-    final skeleton = skeletonLayoutOf(
-      tester,
-      find.descendant(of: list, matching: find.byType(SkeletonShapes)),
-    );
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(marks(), isEmpty, reason: '第 $i 格');
+    }
     await tester.pumpAndSettle();
+    expect(find.text('第一列'), findsOneWidget);
     expect(find.text('載入後才知道的第二列'), findsOneWidget);
-    expect(
-      skeletonMismatches(
-        skeleton,
-        contentLayoutOf(tester, list),
-        visible: tester.getRect(list),
-      ),
-      isEmpty,
-    );
-  });
-
-  testWidgets('要先排的字一段一件工作，寬度看旁邊的字的那段也先排好', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) {
-            const item = _LabelValue('作者', '一段要看標籤多寬才知道能用多寬的字');
-            GroupedItemShape shape() =>
-                GroupedItemShape.of(item, context: context, width: 393);
-            var units = 0;
-            for (final unit in GroupedItemShape.paragraphsOf(shape)) {
-              final before = GroupedItemShape.debugParagraphLayouts;
-              unit();
-              units++;
-              expect(
-                GroupedItemShape.debugParagraphLayouts - before,
-                1,
-                reason: '一件工作排一段字',
-              );
-            }
-            expect(units, 2, reason: '標籤與剩餘寬度的值各排一次');
-            final before = GroupedItemShape.debugParagraphLayouts;
-            shape();
-            expect(
-              GroupedItemShape.debugParagraphLayouts,
-              before,
-              reason: '真正算的時候全部取用排好的',
-            );
-            expect(GroupedItemShape.paragraphsOf(shape), isEmpty);
-            return const SizedBox();
-          },
-        ),
-      ),
-    );
   });
 
   testWidgets('算不出骨架的元件會被抓出來', (tester) async {
@@ -270,36 +238,4 @@ void main() {
       ),
     );
   });
-}
-
-/// 左邊標籤、右邊的字佔剩下的寬度。
-class _LabelValue extends StatelessWidget implements GroupedSkeletonItem {
-  const _LabelValue(this.label, this.value);
-
-  final String label;
-  final String value;
-
-  @override
-  GroupedItemShape skeletonShape(
-    BuildContext context, {
-    required double width,
-  }) {
-    const style = TextStyle(fontSize: 15);
-    final labelWidth = GroupedItemShape.text(
-      context,
-      label,
-      style: style,
-      width: width,
-    ).width!;
-    final shape = GroupedItemShape.text(
-      context,
-      value,
-      style: style,
-      width: width - labelWidth,
-    );
-    return GroupedItemShape(shape.height);
-  }
-
-  @override
-  Widget build(BuildContext context) => const SizedBox();
 }
