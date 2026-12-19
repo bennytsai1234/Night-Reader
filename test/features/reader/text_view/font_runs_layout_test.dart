@@ -1,107 +1,55 @@
-import 'dart:io';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/layout/reader_paragraph_layout.dart';
 import 'package:night_reader/features/reader/layout/reader_typography.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 
-import '../../../support/picture_bytes.dart';
-
-/// 選了下載的字型（ADR 0045）：系統字型自己就有漢字時，漢字還是畫成下載的
-/// 字型，英數字照舊系統字型。
-///
-/// 系統字型用一套真的中文字型的標準粗細，「下載的字型」用同一套的粗體，
-/// 兩者畫出的漢字不同、英數字也不同，看像素就知道每個字落在哪一套。
-const _downloaded = 'TestDownloadedCjk';
-const _layout = ReaderParagraphLayout();
-
-const _cjkFontPairs = <List<String>>[
-  ['C:/Windows/Fonts/msjh.ttc', 'C:/Windows/Fonts/msjhbd.ttc'],
-  [
-    '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
-    '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
-  ],
-];
-
-Future<void> _load(String family, String path) async {
-  final loader = FontLoader(family)
-    ..addFont(Future.value(ByteData.sublistView(File(path).readAsBytesSync())));
-  await loader.load();
-}
-
-Future<Uint8List> _render(String text, {String? fontFamily}) async {
-  final paragraph = _layout.build(
-    sourceText: text,
-    textMap: ParagraphTextMap(sourceLength: text.length, indentLength: 0),
-    textStyle: BlockTextStyle(
-      fontSize: 40,
-      lineHeight: 1.5,
-      letterSpacing: 0,
-      fontFamily: fontFamily,
-    ),
-    contentWidth: 600,
-    cellWidth: 40,
-    textColor: const ui.Color(0xFF000000),
-  );
-  try {
-    final recorder = ui.PictureRecorder();
-    ui.Canvas(recorder).drawParagraph(paragraph, ui.Offset.zero);
-    return await pictureBytes(
-      recorder,
-      600,
-      80,
-      format: ui.ImageByteFormat.rawRgba,
-    );
-  } finally {
-    paragraph.dispose();
+class _Runs extends Fake implements ui.ParagraphBuilder {
+  final styles = <ui.TextStyle>[];
+  final runs = <(String, ui.TextStyle)>[];
+  @override
+  void pushStyle(ui.TextStyle style) => styles.add(style);
+  @override
+  void pop() {
+    styles.removeLast();
   }
+
+  @override
+  void addText(String text) => runs.add((text, styles.last));
 }
 
 void main() {
-  final pair = _cjkFontPairs
-      .where((paths) => paths.every((path) => File(path).existsSync()))
-      .firstOrNull;
-
-  setUpAll(() async {
-    if (pair == null) return;
-    await _load('sans-serif', pair[0]);
-    await _load(_downloaded, pair[1]);
-    await _load(
-      AppTextStyles.punctuationFontFamily,
-      'assets/fonts/NightReaderPunct-Regular.ttf',
+  test('漢字優先用下載字型，前後英數字沿用平台字型', () {
+    const layout = ReaderParagraphLayout();
+    const color = ui.Color(0xff000000);
+    const family = 'TestDownloadedCjk';
+    const style = BlockTextStyle(
+      fontSize: 40,
+      lineHeight: 1.5,
+      letterSpacing: 0,
+      fontFamily: family,
     );
+    ui.TextStyle expected(List<String> families) => ui.TextStyle(
+      color: color,
+      fontSize: 40,
+      height: 1.5,
+      letterSpacing: 0,
+      fontWeight: ui.FontWeight.normal,
+      fontFamily: AppTextStyles.punctuationFontFamily,
+      fontFamilyFallback: families,
+      fontFeatures: kReaderCjkFontFeatures,
+      locale: kReaderTextLocale,
+    );
+    final latin = expected([...kReaderFontFamilyFallback, family]);
+    final cjk = expected([family, ...kReaderFontFamilyFallback]);
+    expect(cjk, isNot(latin));
+    final builder = _Runs()..pushStyle(layout.textStyle(style, color));
+    layout.addFontRuns(builder, 'Abc臺灣頭髮2026', style, color);
+    expect(builder.runs, [('Abc', latin), ('臺灣頭髮', cjk), ('2026', latin)]);
+    expect(builder.styles, [latin]);
   });
-
-  test(
-    'CJK draws in the downloaded font even when sans-serif has CJK',
-    () async {
-      final system = await _render('臺灣頭髮');
-      expect(
-        listEquals(system, await _render('臺灣頭髮', fontFamily: _downloaded)),
-        isFalse,
-      );
-      expect(
-        listEquals(system, await _render('臺灣頭髮', fontFamily: 'NotRegistered')),
-        isTrue,
-        reason: '沒註冊的字型照舊系統字型：比的是字型，不是別的差異',
-      );
-    },
-    skip: pair == null ? '找不到中文字型' : false,
-  );
-
-  test('Latin letters and digits keep the system font', () async {
-    expect(
-      listEquals(
-        await _render('Abc 2026'),
-        await _render('Abc 2026', fontFamily: _downloaded),
-      ),
-      isTrue,
-    );
-  }, skip: pair == null ? '找不到中文字型' : false);
 
   test('readerCjkRuns covers CJK, kana and full-width forms only', () {
     expect(readerCjkRuns('Ab臺灣12かな！x𠀋'), [

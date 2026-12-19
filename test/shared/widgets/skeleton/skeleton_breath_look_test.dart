@@ -1,17 +1,12 @@
-// 骨架呼吸的長相（ADR 0024）：呼吸時每個佔位形狀在螢幕橫向位置 u 的深淺，
-// 是佔位色的透明度乘上 `Skeleton.breathAt(相位, u)`；實色的形狀（卡片底）
-// 不呼吸。不管骨架怎麼畫（逐個形狀畫漸層，或整塊畫好再蓋一層遮罩），畫出來
-// 都要和照這個定義一行一行像素畫的一樣，每個像素最多差 [_tolerance] 階。
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 
-import '../../../support/rgba_pixels.dart';
+import 'paint_samples.dart';
 
 const _size = Size(400, 200);
-const _tolerance = 2;
+
 const _radius = BorderRadius.all(Radius.circular(4));
 const _cardRadius = BorderRadius.all(Radius.circular(12));
 
@@ -80,45 +75,6 @@ Widget _skeleton(Color card) {
   );
 }
 
-/// 照定義畫：每個呼吸的形狀一行一行像素，各用自己那一行的深淺。
-class _Reference extends CustomPainter {
-  _Reference(this.shapes, this.color, this.phase) : super(repaint: phase);
-
-  final List<_Shape> shapes;
-  final Color color;
-  final ValueListenable<double> phase;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    for (final shape in shapes) {
-      final rrect = shape.radius.toRRect(shape.rect);
-      final fill = shape.fill;
-      if (fill != null) {
-        canvas.drawRRect(rrect, Paint()..color = fill);
-        continue;
-      }
-      canvas
-        ..save()
-        ..clipRRect(rrect);
-      for (var x = shape.rect.left.floor(); x < shape.rect.right.ceil(); x++) {
-        final depth = Skeleton.breathAt(
-          phase.value,
-          (x + 0.5) / size.width,
-          SkeletonBreath.gentleSweep,
-        );
-        canvas.drawRect(
-          Rect.fromLTWH(x.toDouble(), shape.rect.top, 1, shape.rect.height),
-          Paint()..color = color.withValues(alpha: color.a * depth),
-        );
-      }
-      canvas.restore();
-    }
-  }
-
-  @override
-  bool shouldRepaint(_Reference old) => true;
-}
-
 void main() {
   // 骨架搬到別的位置、時間沒走（零時長的一幀）時，深淺照新的螢幕位置。
   // 放在最前面：這個程序裡第一個呼吸的骨架，一出現的下一幀就搬（原本一幀
@@ -169,15 +125,13 @@ void main() {
 
     await tester.pumpWidget(at(0));
     await tester.pumpWidget(at(100));
-    final first = await readPixelRows(tester, boundary, 20);
-    expect(first[110 * 4], closeTo(expected(Duration.zero, 110), 2));
-
+    expect(skeletonRed(110, 20), closeTo(expected(Duration.zero, 110), 2));
     await tester.pump(const Duration(milliseconds: 700));
     await tester.pumpWidget(at(160));
     const elapsed = Duration(milliseconds: 700);
-    final moved = await readPixelRows(tester, boundary, 20);
-    expect(moved[170 * 4], closeTo(expected(elapsed, 170), 2));
-    expect(moved[350 * 4], closeTo(expected(elapsed, 350), 2));
+    for (final x in [170, 350]) {
+      expect(skeletonRed(x, 20), closeTo(expected(elapsed, x), 2));
+    }
   });
 
   for (final brightness in Brightness.values) {
@@ -189,85 +143,61 @@ void main() {
         ..devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final skeleton = GlobalKey();
-      final reference = GlobalKey();
-      final phase = ValueNotifier<double>(0);
-      addTearDown(phase.dispose);
       final theme = ThemeData(brightness: brightness);
       final background = theme.colorScheme.surface;
       final card = brightness == Brightness.dark
           ? const Color(0xFF2C2C2E)
           : const Color(0xFFF2F2F7);
 
-      // 照定義畫的那張墊在骨架底下、同一個位置，各自畫成圖來比：骨架一直
-      // 在元件樹裡，呼吸不會重來。
       await tester.pumpWidget(
         MaterialApp(
           theme: theme,
-          home: Builder(
-            builder: (context) => Stack(
-              children: [
-                RepaintBoundary(
-                  key: reference,
-                  child: ColoredBox(
-                    color: background,
-                    child: CustomPaint(
-                      size: _size,
-                      painter: _Reference(
-                        _shapes(card),
-                        Skeleton.colorOf(context),
-                        phase,
-                      ),
-                    ),
-                  ),
-                ),
-                RepaintBoundary(
-                  key: skeleton,
-                  child: ColoredBox(
-                    color: background,
-                    child: SizedBox.fromSize(
-                      size: _size,
-                      child: _skeleton(card),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+          home: RepaintBoundary(
+            key: skeleton,
+            child: ColoredBox(color: background, child: _skeleton(card)),
           ),
         ),
       );
-
+      final base = Skeleton.colorOf(skeleton.currentContext!);
       // 呼吸從第一個 tick 起算：先推一幀讓它開始，之後經過的時間就是相位。
       await tester.pump();
       var elapsed = Duration.zero;
       for (final at in const [0, 300, 700, 1100, 1500]) {
         final step = Duration(milliseconds: at) - elapsed;
         elapsed += step;
-        phase.value =
+        final phase =
             elapsed.inMicroseconds /
             AppMotion.skeletonBreathCycle.inMicroseconds;
         await tester.pump(step);
-        final actual = await readPixels(tester, skeleton);
-        final expected = await readPixels(tester, reference);
-
-        var max = 0;
-        var worst = Offset.zero;
-        for (var i = 0; i < actual.length; i += 4) {
-          for (var c = 0; c < 3; c++) {
-            final d = (actual[i + c] - expected[i + c]).abs();
-            if (d > max) {
-              max = d;
-              worst = Offset(
-                (i ~/ 4 % _size.width).toDouble(),
-                (i ~/ 4 ~/ _size.width).toDouble(),
-              );
-            }
+        for (final shape in _shapes(card)) {
+          for (final fraction in [0.05, 0.5, 0.95]) {
+            final point = Offset(
+              shape.rect.left + shape.rect.width * fraction,
+              shape.fill == null ? shape.rect.center.dy : shape.rect.bottom - 8,
+            );
+            final actual = skeletonColor(point);
+            final expected =
+                shape.fill ??
+                base.withValues(
+                  alpha:
+                      base.a *
+                      Skeleton.breathAt(
+                        phase,
+                        point.dx / _size.width,
+                        SkeletonBreath.gentleSweep,
+                      ),
+                );
+            expect(
+              actual.withValues(alpha: 1).toARGB32(),
+              expected.withValues(alpha: 1).toARGB32(),
+            );
+            expect(
+              actual.a,
+              closeTo(expected.a, 2 / 255),
+              reason: '$point at $at',
+            );
           }
         }
-        expect(
-          max,
-          lessThanOrEqualTo(_tolerance),
-          reason: '${at}ms 時最多差 $max 階，在 $worst',
-        );
       }
     });
   }

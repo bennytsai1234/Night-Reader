@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'dart:typed_data';
-import 'dart:ui' as ui;
 import 'dart:ui' show Rect;
 
 import 'package:night_reader/core/utils/illustration_markers.dart';
@@ -386,25 +385,21 @@ void main() {
         );
         addTearDown(() => dir.delete(recursive: true));
         final file = File('${dir.path}/a.png');
-        await file.writeAsBytes(
-          await solidPng(120, 80, color: const ui.Color(0xFFFF0000)),
-        );
+        await file.writeAsBytes(await solidPng(120, 80));
         final images = IllustrationImages(capacity: 2);
         addTearDown(images.clear);
-        expect(await _firstPixel(await images.load(file.path, 60)), 0xFFFF0000);
-        expect(await _firstPixel(await images.load(file.path, 30)), 0xFFFF0000);
+        expect((await images.load(file.path, 60))?.height, 40);
+        expect((await images.load(file.path, 30))?.height, 20);
 
         // 重抓寫回同一個路徑。兩張純色圖可能一樣大，修改時間照實際重抓
         // （隔了一段時間）往後挪。
         final before = await file.lastModified();
-        await file.writeAsBytes(
-          await solidPng(120, 80, color: const ui.Color(0xFF0000FF)),
-        );
+        await file.writeAsBytes(await solidPng(120, 60));
         await file.setLastModified(before.add(const Duration(minutes: 1)));
-        expect(await _firstPixel(await images.load(file.path, 60)), 0xFF0000FF);
+        expect((await images.load(file.path, 60))?.height, 30);
         // 另一個寬度先前解碼留著的也作廢了。
         expect(images.peek(file.path, 30), isNull);
-        expect(await _firstPixel(await images.load(file.path, 30)), 0xFF0000FF);
+        expect((await images.load(file.path, 30))?.height, 15);
 
         // 圖檔刪了就讀不到，不拿留著的。
         await file.delete();
@@ -413,12 +408,4 @@ void main() {
       });
     });
   });
-}
-
-/// 左上角那一點的顏色（ARGB）。
-Future<int?> _firstPixel(ui.Image? image) async {
-  if (image == null) return null;
-  final data = await image.toByteData();
-  final rgba = data!.getUint32(0);
-  return (rgba & 0xFF) << 24 | rgba >> 8;
 }

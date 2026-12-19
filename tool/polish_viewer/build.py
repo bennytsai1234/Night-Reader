@@ -2,17 +2,7 @@
 
     python tool/polish_viewer/build.py [結果資料夾]
 
-先以 POLISH_VIEW=1 跑細節檢查。預設讀取 Linux 專案 .local 或其他平台系統暫存區的 `night-reader-polish` 中最新完成的一輪（`report.json` 與截圖），
-輸出在它底下的 `viewer/`：`page.html` 與每處換場裁下來的小圖。頁面引用的圖
-都是絕對路徑：把 `page.html` 的內容整份先交給 html_preview 看一次、取它回報
-的高度，再交給 html_render，T3 會把圖內嵌進去。
-
-頁面：上面是總覽（每個情境一列、淺色深色各一格，點格子跳到那個情境）；下面
-每個情境列出對不上的換場，每種骨架樣子一張圖，淺色、深色並排（兩邊結果
-不同時分開列）：藍色虛線是骨架的條，實線是換上來的內容該在的位置，顏色照
-問題種類；最後一張是換場後的畫面。上方的時間軸標出每種樣子停在哪幾格。
-
-需要 Pillow。
+以 POLISH_VIEW=1 跑細節檢查，從 report.json 的座標產生內嵌 SVG 的 viewer/page.html。
 """
 import html
 import json
@@ -21,11 +11,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-from PIL import Image
 
 PHONE_WIDTH = 393  # 手機邏輯寬度，同 test/support/screenshot.dart
-MARGIN = 10  # 換場那一區上下多裁的邏輯像素
-CROP_SCALE = 2  # 小圖每個邏輯像素存幾個實體像素
+MARGIN = 10
 FRAME_MS = 16
 
 # 問題種類：顏色寫在 template.html 的 .k-<種類>。
@@ -63,29 +51,17 @@ def place_of(slot):
     return f'{PAGES.get(page, page)}・{side}'
 
 
-def crop(image_path, top, height, out_path):
-    """裁下 y 從 top 起 height 高的整條（邏輯像素），存成 webp。"""
-    with Image.open(image_path) as image:
-        scale = image.width / PHONE_WIDTH
-        box = (0, round(top * scale), image.width,
-               round((top + height) * scale))
-        part = image.crop(box).resize(
-            (PHONE_WIDTH * CROP_SCALE, round(height * CROP_SCALE)),
-            Image.LANCZOS)
-        part.save(out_path, 'WEBP', quality=90)
-    return out_path.replace('\\', '/')
 
-
-def rect_svg(rect, origin, cls):
+def rect_svg(rect, cls):
     x, y, w, h = rect
-    return (f'<rect class="{cls}" x="{x + origin[0]:.1f}" '
-            f'y="{y + origin[1]:.1f}" width="{w:.1f}" height="{h:.1f}"/>')
+    return (f'<rect class="{cls}" x="{x:.1f}" '
+            f'y="{y:.1f}" width="{w:.1f}" height="{h:.1f}"/>')
 
 
-def frame(src, top, height, shapes, label):
+def frame(top, height, shapes, label):
     view = f'0 {top:.1f} {PHONE_WIDTH} {height:.1f}'
     return (f'<div class="pane"><div class="mode">{label}</div>'
-            f'<div class="frame"><img src="{esc(src)}">'
+            f'<div class="frame">'
             f'<svg viewBox="{view}" preserveAspectRatio="none">'
             f'{"".join(shapes)}</svg></div></div>')
 
@@ -139,61 +115,33 @@ def timeline(slot, anchor):
             f'width="{width}" height="42">{"".join(parts)}</svg>')
 
 
-def at_rest_image(slot):
-    """停著的時候拍的圖（骨架層在畫面上的左緣是 0）。頁面滑進來的整段時間
-    都是同一種骨架樣子時，那一種沒有停著的圖，改用之後停著的圖當底；框線
-    本來就是相對位置，照停下來的位置畫。"""
-    for s in slot['snapshots']:
-        if s.get('image') and abs(s['origin'][0]) < 0.5:
-            return s['image'], s['origin']
-    if slot.get('contentImage') and abs(slot['contentOrigin'][0]) < 0.5:
-        return slot['contentImage'], slot['contentOrigin']
-    return None
-
-
-def snapshot_frame(slot, snapshot, i, mode, out_dir, anchor):
-    image, origin = snapshot.get('image'), snapshot['origin']
-    moving = abs(origin[0]) >= 0.5
-    if moving and at_rest_image(slot):
-        image, origin = at_rest_image(slot)
-    if not image:
-        return None, moving
+def snapshot_frame(slot, snapshot, mode):
     height = slot['area'][3] + MARGIN * 2
-    top = origin[1] - MARGIN
-    src = crop(image, top, height,
-               os.path.join(out_dir, f'{anchor}-{mode}-s{i}.webp'))
-    shapes = [rect_svg(bar, origin, 'b') for bar in snapshot['bars']]
+    top = -MARGIN
+    shapes = [rect_svg(bar, 'b') for bar in snapshot['bars']]
     for problem in snapshot['problems']:
         rect = problem['real'] or problem['bar']
         if rect:
-            shapes.append(rect_svg(rect, origin, f'k-{problem["kind"]}'))
-    return frame(src, top, height, shapes, MODES[mode]), moving
+            shapes.append(rect_svg(rect, f'k-{problem["kind"]}'))
+    return frame(top, height, shapes, MODES[mode])
 
 
-def content_frame(slot, mode, out_dir, anchor):
-    if not slot.get('contentImage'):
+def content_frame(slot, mode):
+    if slot["contentFrame"] is None:
         return None
-    origin = slot['contentOrigin']
     height = slot['area'][3] + MARGIN * 2
-    top = origin[1] - MARGIN
-    src = crop(slot['contentImage'], top, height,
-               os.path.join(out_dir, f'{anchor}-{mode}-content.webp'))
-    shapes = [rect_svg(m['rect'], origin, 'c') for m in slot['content']]
-    return frame(src, top, height, shapes, MODES[mode])
+    top = -MARGIN
+    shapes = [rect_svg(m['rect'], 'c') for m in slot['content']]
+    return frame(top, height, shapes, MODES[mode])
 
 
-def slot_section(anchor, by_mode, out_dir):
+def slot_section(anchor, by_mode):
     """一處換場；[by_mode] 是同一個結果的各模式（淺色、深色）。"""
-    first_mode, first = next(iter(by_mode.items()))
+    first = next(iter(by_mode.values()))
     rows = []
     for i, snapshot in enumerate(first['snapshots']):
-        panes, moving = [], False
-        for mode, slot in by_mode.items():
-            pane, m = snapshot_frame(slot, slot['snapshots'][i], i, mode,
-                                     out_dir, anchor)
-            moving = moving or m
-            if pane:
-                panes.append(pane)
+        panes = [snapshot_frame(slot, slot["snapshots"][i], mode)
+                 for mode, slot in by_mode.items()]
         ms0 = snapshot['firstFrame'] * FRAME_MS
         ms1 = (snapshot['lastFrame'] + 1) * FRAME_MS
         notes = ''.join(
@@ -203,15 +151,12 @@ def slot_section(anchor, by_mode, out_dir):
         if first.get('stuck'):
             why = '骨架未換場就消失' if first.get('lost') else '骨架一直沒換成內容'
             notes = f'<li class="note">{why}</li>'
-        if moving:
-            notes = ('<li class="note">這段時間頁面還在滑進來；底圖是停下來後'
-                     '那一格，框線是這段時間骨架的樣子</li>') + notes
         rows.append(
             f'<figure class="shot" id="{anchor}-s{i}">'
             f'<div class="panes">{"".join(panes)}</div>'
             f'<figcaption><b>骨架第 {i + 1} 種樣子</b>　{ms0}–{ms1} ms'
             f'<ul>{notes}</ul></figcaption></figure>')
-    panes = [p for p in (content_frame(slot, mode, out_dir, anchor)
+    panes = [p for p in (content_frame(slot, mode)
                          for mode, slot in by_mode.items()) if p]
     if panes:
         labels = '、'.join(f'「{m["text"]}」' if m['text'] else '圖示'
@@ -260,14 +205,7 @@ def main():
             count = sum(len(problems_of(s)) for s in run['slots'])
             if not run['sawSkeleton']:
                 cells[(name, mode)] = ('none', '沒看到骨架')
-                # 留下的最後畫面：看得到那時畫面上是什麼。
-                if run.get('endImage'):
-                    src = crop(run['endImage'], 0, PHONE_HEIGHT, os.path.join(
-                        out_dir, f'{name}-{mode}-end.webp'))
-                    sections.append(
-                        f'<figure class="end"><img src="{esc(src)}">'
-                        f'<figcaption>{MODES[mode]}：沒看到骨架，這是最後的'
-                        f'畫面</figcaption></figure>')
+                sections.append(f'<p class="note">{MODES[mode]}：沒看到骨架</p>')
             elif count == 0:
                 cells[(name, mode)] = ('ok', '全部對得上')
             else:
@@ -288,7 +226,7 @@ def main():
                 groups.setdefault(key, {})[mode] = slot
             for group in groups.values():
                 anchor = f'{name}-slot{index}-{"-".join(group)}'
-                sections.append(slot_section(anchor, group, out_dir))
+                sections.append(slot_section(anchor, group))
         if sections:
             details.append(f'<article id="{name}"><h3>'
                            f'{esc(scenario["title"])}</h3>'
@@ -300,7 +238,7 @@ def main():
         tds = []
         for mode in modes:
             state, text = cells.get((name, mode), ('none', '沒跑'))
-            link = f' href="#{name}"' if state != 'ok' else ''
+            link = f' href="#{name}"' if state != 'ok' and mode in scenario["runs"] else ''
             tds.append(f'<td><a class="cell {state}"{link}>{text}</a></td>')
         rows.append(f'<tr><th class="name">{esc(scenario["title"])}</th>'
                     f'{"".join(tds)}</tr>')

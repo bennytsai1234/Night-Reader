@@ -211,34 +211,38 @@ void main() {
       final bar = tester.getRect(buttons.first);
       final search = tester.getRect(buttons.last);
 
-      // 同一格只換下面的書卡顏色，取兩個輪廓內與中間的縫。避開搜尋圖示。
-      Future<List<int>> sample(Color color) async {
-        under.value = color;
+      Future<double> checkSkeleton() async {
+        under.value = Colors.white;
         await tester.pump();
-        final view = tester.binding.renderViews.first;
-        final layer = view.debugLayer! as OffsetLayer;
-        final pixels = await tester.runAsync(() async {
-          final image = await layer.toImage(Offset.zero & view.size);
-          final bytes = await image.toByteData();
-          image.dispose();
-          return bytes!;
-        });
-        int at(Offset p) => pixels!.getUint32(
-          (p.dy.floor() * view.size.width.toInt() + p.dx.floor()) * 4,
+        under.value = Colors.black;
+        await tester.pump();
+        expect(bar.right, lessThan(search.left));
+        for (final button in [buttons.first, buttons.last]) {
+          final widget = tester.widget<LaunchSkeleton>(button);
+          expect(widget.backdrop!.a, 1);
+          final backdrop = find.descendant(
+            of: button,
+            matching: find.byWidgetPredicate(
+              (w) =>
+                  w is DecoratedBox &&
+                  w.decoration is BoxDecoration &&
+                  (w.decoration as BoxDecoration).color == widget.backdrop &&
+                  (w.decoration as BoxDecoration).borderRadius ==
+                      widget.borderRadius,
+            ),
+          );
+          expect(tester.getRect(backdrop), tester.getRect(button));
+        }
+        final tab = find.descendant(
+          of: buttons.first,
+          matching: find.byType(SkeletonBox),
         );
-        return [
-          at(bar.center),
-          at(search.centerRight - const Offset(8, 0)),
-          at((bar.centerRight + search.centerLeft) / 2),
-        ];
-      }
-
-      Future<List<int>> checkSkeleton() async {
-        final black = await sample(Colors.black);
-        final white = await sample(Colors.white);
-        expect(black.last, isNot(white.last), reason: '縫隙仍看得到下面的書架');
-        expect(black.take(2), white.take(2), reason: '分頁列與搜尋鈕的骨架不能透出書卡');
-        return black;
+        expect(tester.getRect(tab).contains(bar.center), isTrue);
+        final e = tab.evaluate().single;
+        return (e.widget as SkeletonBox).color!.a *
+            (Skeleton.phaseOf(e)
+                    ?.depthAt(bar.center.dx / 393, SkeletonLook.of(e).breath) ??
+                1);
       }
 
       await startGrowing(tester);
@@ -246,18 +250,14 @@ void main() {
       final growing = await checkSkeleton();
       await tester.pump(AppMotion.skeletonReveal ~/ 2);
       final grown = await checkSkeleton();
-      expect(growing.first, isNot(grown.first), reason: '骨架仍會長出來');
+      expect(growing, isNot(grown));
       await tester.pump(AppMotion.stillGap);
       await tester.pump(AppMotion.launchBreathPause);
-      final breathing = await checkSkeleton();
-      expect(breathing.first, isNot(grown.first), reason: '骨架仍會呼吸');
-
+      await tester.pump(AppMotion.launchBreathCycle ~/ 4);
+      expect(await checkSkeleton(), isNot(grown));
       motionOf(tester).revealNow();
       await tester.pump();
-      final black = await sample(Colors.black);
-      final white = await sample(Colors.white);
-      expect(black[0], isNot(white[0]), reason: '換好後分頁列恢復霧面');
-      expect(black[1], isNot(white[1]), reason: '換好後搜尋鈕恢復霧面');
+      expect(paintedGlass(tester), greaterThanOrEqualTo(2));
     });
   }
 

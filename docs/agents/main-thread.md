@@ -24,7 +24,7 @@
 
 - 讀程式：找 `SourceIsolate.run`、`Isolate.run`、`compute`。呼叫端自己的流程不會因為裡面呼叫了 `BookSourceService` 就跟著搬過去，要整段寫成背景 isolate 的工作才算（ADR 0028；下載曾經漏在這裡）。
 - 量：用幀預算（`tool/frame_budget_compare.sh`）看超過上限的那幾幀是誰在重建、主執行緒在做什麼，不要只憑推測。
-- 繪製執行緒的建字貼圖（橫向平移或字縮放落在像素之間時補建）不在主執行緒、幀預算看不到：用 `SURVEY_GLYPH=1 SURVEY_ONLY=<一個鍵> bash tool/animation_survey/run_all.sh <區>` 逐格量（字貼圖整個程序共用，一次一個鍵；不和 `FRAME_GC=1` 一起開；這個模式不暖身，主執行緒時間偏大，只看補建字貼圖那一項），或照 `test/support/glyph_atlas.dart` 檔頭在電腦上量，判斷要不要對齊整數像素（`PixelTranslation`）。
+- 幀預算只量主執行緒。查文字平移時核對每幀的實體像素位置，位置數值無法換算繪製執行緒建立字貼圖的耗時。
 - 背景模糊與系統原生程式（第一次載入瀏覽器元件、查「其他 App 處理文字」）電腦上量不到，要用手機追蹤。
 
 ## 量測工作量

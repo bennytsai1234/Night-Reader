@@ -5,7 +5,6 @@
 # 的幀數（數值看不到的變化），最後做一頁總覽（`overview.py`）。
 # 用法：bash tool/animation_survey/run_all.sh [--metrics] [區 ...]（預設全部）
 # --metrics 不取樣，只量工作量。FRAME_GC=1 或 FRAME_CPU=1 將診斷摘要寫進各區的淺深色日誌。
-# 量字貼圖：SURVEY_GLYPH=1 SURVEY_ONLY=<一個鍵> bash tool/animation_survey/run_all.sh <區>
 # （字貼圖整個程序共用，一次只量一個鍵；不和 FRAME_GC=1 一起開）。
 # Linux 每輪在 /var/tmp 建獨立目錄，或用 NR_SURVEY_ROOT 指定硬碟位置。
 set -u -o pipefail
@@ -39,28 +38,10 @@ esac
 echo "巡檢結果 $output $root"
 unset SURVEY_DRY
 if [[ $output == metrics ]]; then
-  if [[ ${SURVEY_GLYPH:-} == 1 ]]; then
-    echo "字貼圖要取樣，請用預設巡檢" >&2
-    exit 2
-  fi
   export SURVEY_DRY=1 SURVEY_WARM=1
 fi
-# 量字貼圖要 Impeller 與 VM service，而且一次只能量一個鍵：字貼圖整個程序
-# 共用，同一程序前面畫過的字，後面再量就沒有新字。
 sampling_flags=()
-if [ "${SURVEY_GLYPH:-}" = 1 ]; then
-  if [ "${FRAME_GC:-}" = 1 ]; then
-    echo "SURVEY_GLYPH=1 不能和 FRAME_GC=1 一起開：兩者都要改時間軸的設定" >&2
-    exit 2
-  fi
-  case "${SURVEY_ONLY:-}" in
-    '' | *,*)
-      echo "SURVEY_GLYPH=1 要同時給 SURVEY_ONLY 只有一個鍵（例如 SURVEY_ONLY=shelf18）" >&2
-      exit 2
-      ;;
-  esac
-  sampling_flags=(--enable-impeller --enable-vmservice)
-elif [[ ${FRAME_GC:-} == 1 || ${FRAME_CPU:-} == 1 ]]; then
+if [[ ${FRAME_GC:-} == 1 || ${FRAME_CPU:-} == 1 ]]; then
   sampling_flags=(--enable-vmservice)
 fi
 mkdir -p "$root/samples" "$root/logs" || exit 1
