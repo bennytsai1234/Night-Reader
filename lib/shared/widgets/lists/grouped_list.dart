@@ -43,6 +43,7 @@ class GroupedListView extends StatelessWidget {
     this.physics,
     this.ready = true,
     this.loadingLabel,
+    this.empty,
   });
 
   final List<Widget> children;
@@ -58,6 +59,9 @@ class GroupedListView extends StatelessWidget {
   /// 還沒 [ready] 時螢幕閱讀器讀的話（例如「正在載入更新紀錄」）。給了的話
   /// 這段期間 [children] 不讀出來。
   final String? loadingLabel;
+
+  /// 讀完沒有項目時，沿用清單的進場換場。
+  final Widget? empty;
   final ScrollController? controller;
   final double bottomPadding;
   final ScrollPhysics? physics;
@@ -101,17 +105,19 @@ class GroupedListView extends StatelessWidget {
           background: AppChrome.of(context).groupedBackground,
           // 包一層重畫邊界：畫面外的列建好時清單重新排版，畫面上的圖層照舊
           // （[_Prebuild]）。
-          builder: (context, items) => RepaintBoundary(
-            child: _PrebuildCacheExtent(
-              builder: (context, cacheExtent) => ListView(
-                controller: controller,
-                physics: physics,
-                padding: padding,
-                scrollCacheExtent: cacheExtent,
-                children: items,
-              ),
-            ),
-          ),
+          builder: (context, items) => ready && items.isEmpty && empty != null
+              ? empty!
+              : RepaintBoundary(
+                  child: _PrebuildCacheExtent(
+                    builder: (context, cacheExtent) => ListView(
+                      controller: controller,
+                      physics: physics,
+                      padding: padding,
+                      scrollCacheExtent: cacheExtent,
+                      children: items,
+                    ),
+                  ),
+                ),
         ),
       ),
     );

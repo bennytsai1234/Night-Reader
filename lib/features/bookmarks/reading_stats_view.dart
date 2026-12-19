@@ -248,9 +248,12 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
     }
     final records = stats.records;
     if (records.isEmpty) {
-      return _state(
-        context,
-        const AppStateView(icon: Icons.history_rounded, title: '沒有閱讀紀錄'),
+      return GroupedListView(
+        empty: _state(
+          context,
+          const AppStateView(icon: Icons.history_rounded, title: '沒有閱讀紀錄'),
+        ),
+        children: const [],
       );
     }
 
