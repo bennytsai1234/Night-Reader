@@ -442,7 +442,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
     );
   }
 
-  /// 清單的骨架：書資訊照真的畫，每集一列一條；捲到和清單一樣的位置。
+  /// 清單的骨架：書資訊照真的畫，只留已知集數的列框；捲到和清單一樣的位置。
   Widget _buildSkeleton(BuildContext context, Book book) {
     final count = math.max(book.totalChapterNum, 1);
     final index = (widget.chapterIndex ?? book.chapterIndex).clamp(
@@ -464,18 +464,15 @@ class _AudiobookPageState extends State<AudiobookPage> {
             (context, i) => _SkeletonSlice(
               index: i,
               count: count,
-              child: _EpisodeSkeletonRow(widthFactor: _skeletonWidths[i % 4]),
+              child: const SizedBox.shrink(),
             ),
-            childCount: count,
+            childCount: book.totalChapterNum.clamp(0, count),
             addRepaintBoundaries: false,
           ),
         ),
       ),
     );
   }
-
-  /// 還不知道集名多長：輪流用幾種長度（同書架沒記下書名時）。
-  static const _skeletonWidths = [0.42, 0.3, 0.36, 0.26];
 
   Widget _buildList(
     BuildContext context,
@@ -803,25 +800,6 @@ class _SkeletonSlice extends StatelessWidget {
       ),
     );
   }
-}
-
-/// 集數清單骨架的一列：和 [_EpisodeRow] 同樣的內距與字樣，集名一條。
-class _EpisodeSkeletonRow extends StatelessWidget {
-  const _EpisodeSkeletonRow({required this.widthFactor});
-
-  final double widthFactor;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: AppGrouped.rowPadding),
-    child: Align(
-      alignment: Alignment.centerLeft,
-      child: SkeletonLine(
-        style: AppTextStyles.bodyBase,
-        widthFactor: widthFactor,
-      ),
-    ),
-  );
 }
 
 enum _EpisodeState { finished, playing, paused, ahead }

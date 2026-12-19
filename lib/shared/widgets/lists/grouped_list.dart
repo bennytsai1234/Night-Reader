@@ -205,7 +205,7 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
 
   /// 掛上時就準備好了：骨架照當時的項目畫；沒準備好的骨架留白，載入中不
   /// 因為資料到了才長出骨架（[GroupedListView.ready]）。
-  late final bool _drawsSkeleton;
+  List<GroupedItemShape>? _entranceShapes;
 
   @override
   void dispose() {
@@ -217,7 +217,7 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_stage != null) return;
-    _drawsSkeleton = widget.ready;
+    if (!widget.ready) _entranceShapes = const [];
     final route = pageRouteOf(context);
     final entering =
         route != null &&
@@ -314,7 +314,7 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
         Widget skeleton = Padding(
           padding: EdgeInsets.only(left: padding.left, right: padding.right),
           child: GroupedListSkeleton(
-            shapes: _drawsSkeleton ? shapes : const [],
+            shapes: _entranceShapes ??= shapes,
             top: padding.top,
             cardFill: chrome.groupedSurface,
           ),
@@ -336,6 +336,7 @@ class _GroupedEntranceState extends State<_GroupedEntrance> {
               // 和收掉骨架擠在同一格，那一格畫面在變。
               onRevealed: () {
                 _stage = _EntranceStage.revealed;
+                _entranceShapes = null;
                 SchedulerBinding.instance.addPostFrameCallback((_) {
                   if (!mounted) return;
                   _prebuild.release();

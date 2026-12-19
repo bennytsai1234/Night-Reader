@@ -1,6 +1,6 @@
 # 動畫節奏由使用者挑定，數值集中在 `AppMotion`
 
-> 2026-12-19：「由骨架層裡面自己換上內容」那一套（資料到了分幀排好新骨架的字再變形，`SliverSkeletonSwitcher.prepare`）跟著骨架不再變形拿掉（ADR 0100）。
+> 2026-12-19：「由骨架層裡面自己換上內容」那一套（資料到了分幀排好新骨架的字再變形，`SliverSkeletonSwitcher.prepare`）跟著骨架不再變形拿掉。
 
 全 App 的動畫快慢、曲線與預留停頓原本各自寫在各處，有的走 `AppMotion`，有的寫死或沿用 Flutter 預設，同一種動作有好幾組數字。2026-12-08 盤點了每一處現在的樣子，2026-12-09 使用者逐項看過後挑定節奏。現在全部集中在 `lib/shared/theme/app_tokens.dart` 的 `AppMotion`，每個動作一個名字，說明在 `docs/design/rhythm.md`。
 

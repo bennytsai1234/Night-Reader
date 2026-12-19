@@ -1,4 +1,4 @@
-// 從「我的」點進去的設定頁，第一次進去的骨架就和換上的內容一樣（ADR
+// 從「我的」點進去的設定頁，設定未讀好時留白，已知項目照內容畫骨架（ADR
 // 0029）：每一行字、圖示、開關、風格卡與卡片都在內容的位置、一樣大。
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -19,7 +19,7 @@ const _pages = [_mine, '閱讀偏好', '外觀與主題', '朗讀與語音', '�
 void main() {
   // App 的單例服務綁在第一個測試的非同步環境（見 app_screens_test），每一頁
   // 在同一個測試裡依序開，之間重建整個 App。
-  testWidgets('第一次進去的骨架就和換上的內容一樣', (tester) async {
+  testWidgets('設定未讀好時留白，已知項目照內容畫骨架', (tester) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
       await setUpApp();
@@ -52,16 +52,24 @@ void main() {
         tester,
         find.descendant(of: list, matching: find.byType(SkeletonShapes)),
       );
-      expect(skeleton.marks, isNotEmpty, reason: page);
+      final waiting = page == '備份與同步';
+      expect(skeleton.marks, waiting ? isEmpty : isNotEmpty, reason: page);
       for (var i = 0; i < 100; i++) {
         if (find.byType(SkeletonShapes).evaluate().isEmpty) break;
         await settle(tester, const Duration(milliseconds: 100));
       }
-      problems[page] = skeletonMismatches(
-        skeleton,
-        contentLayoutOf(tester, list),
-        visible: tester.getRect(list),
-      );
+      if (waiting) {
+        expect(find.text('同步空間'), findsOneWidget);
+        expect(find.text('立即全面同步'), findsOneWidget);
+        expect(find.byType(SkeletonShapes), findsNothing);
+      }
+      problems[page] = waiting
+          ? []
+          : skeletonMismatches(
+              skeleton,
+              contentLayoutOf(tester, list),
+              visible: tester.getRect(list),
+            );
       await tester.pumpWidget(const SizedBox.shrink());
       await settle(tester, const Duration(milliseconds: 300));
     }

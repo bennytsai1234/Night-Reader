@@ -1,4 +1,4 @@
-// 權限狀態查完前不知道各列寫什麼，骨架留白；查完直接換場成內容（ADR 0100）。
+// 權限狀態查完前不知道各列寫什麼，骨架留白；查完直接換場成內容。
 import 'dart:async';
 
 import 'package:flutter/material.dart';
