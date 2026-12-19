@@ -214,17 +214,13 @@ def _solid(rec):
             and not _is_snapshot(rec))
 
 
-def _is_snapshot(rec, size=None):
-    """App 拍下的畫面：定格換場貼的圖（`snapshot`），或換分頁時蓋滿畫面的圖。"""
-    if rec[TYPE] != 'image':
-        return False
-    if rec[SIG] == 'snapshot':
-        return True
-    return size is not None and _visible_area(rec) >= 0.9 * size[0] * size[1]
+def _is_snapshot(rec):
+    return rec[TYPE] == 'image' and rec[SIG] == 'snapshot'
 
 
-def _snapshot_rects(state, size):
-    return [_visible(r) for r in state.values() if not r[COVERED] and _is_snapshot(r, size)]
+def _snapshot_rects(state):
+    return {key: _visible(r) for key, r in state.items()
+            if _shown(r) and _is_snapshot(r) and r[OPAQUE]}
 
 
 def _under(rects, rec):
@@ -358,10 +354,8 @@ def find_jumps(data, states):
     held = {k for k in range(1, len(states)) if touch[k] or touch[k - 1]}
     # 拍下的畫面蓋著的範圍：底下換掉、出現、消失都看不到，蓋上、拿掉時
     # 畫面和拍下來的一樣（只差最後像素的不看）。
-    snaps = [_snapshot_rects(s, size) for s in states]
+    snaps = [_snapshot_rects(s) for s in states]
 
-    def solid(rec):
-        return _solid(rec) and not _is_snapshot(rec, size)
     pressed = [bool(fr.get('input')) for fr in data['frames']]
     restart = {k for k in range(1, len(states)) if pressed[k] or pressed[k - 1]}
     speedup = {'開頭跳上去', '中途跳一格', '最後一步突然切過去', '減速中步距回升'}
@@ -378,6 +372,13 @@ def find_jumps(data, states):
         rank = (_visible_area(rec), str(rec[TYPE]), str(rec[SIG]))
         if e['best'] is None or rank > e['best'][0]:
             e['best'] = (rank, rec, step, ref)
+
+    def replaced(k, rec, before):
+        adjacent = k - 1 if before else k
+        # 持續存在的快照可能在後景，只有交接的快照才代替原本的內容。
+        current = k if before else k - 1
+        handed = (rect for key, rect in snaps[adjacent].items() if key not in snaps[current])
+        return _under(handed, rec) or _rebuilt(states, k, rec, dpr, before)
 
     ids = set()
     for s in states:
@@ -400,7 +401,7 @@ def find_jumps(data, states):
         slide_in = [k for k in range(1, len(states) - 1)
                     if recs[k - 1] is None and recs[k] is not None and recs[k + 1] is not None
                     and k not in held and k not in restart
-                    and recs[k][ALPHA] >= SLIDE_ALPHA and solid(recs[k])
+                    and recs[k][ALPHA] >= SLIDE_ALPHA and _solid(recs[k])
                     and recs[k][TYPE] != 'veil' and not _whole(recs[k])
                     and _geo(recs[k], recs[k + 1], dpr) > STILL_PX]
         geo.update({k: _exposed(recs[k], recs[k + 1]) * dpr for k in slide_in})
@@ -430,7 +431,7 @@ def find_jumps(data, states):
             # 手指按著時清單照手指一次走好幾列，邊上一列（被裁掉一截或被蓋住）直接
             # 出現、不見是手指帶的；整個看得到的一幀出現、不見，和跳過去又跳回來
             # （閃一格）手指做不到，照樣看。
-            if (b is not None and a is None and b[ALPHA] >= POP_ALPHA and solid(b)
+            if (b is not None and a is None and b[ALPHA] >= POP_ALPHA and _solid(b)
                     and (k not in held or _whole(b))):
                 # 下一幀外框、看得到的範圍與透明度都沒變才算一幀冒出；裁切範圍
                 # 還在長（選單往下展開）是在過渡。
@@ -438,13 +439,12 @@ def find_jumps(data, states):
                     c is not None and _geo(b, c, dpr) <= STILL_PX
                     and _visible_geo(b, c, dpr) <= STILL_PX
                     and abs(c[ALPHA] - b[ALPHA]) <= STILL_ALPHA)
-                if (still and not _under(snaps[k - 1], b)
-                        and not _rebuilt(states, k, b, dpr, before=True)):
+                if still and not replaced(k, b, before=True):
                     add(k, '過程跳變', '一幀冒出', b, round(b[ALPHA], 3), 0.0)
             if (a is not None and b is None and a[ALPHA] >= POP_ALPHA
                     and (k not in held or _whole(a))
-                    and _shown(a) and solid(a) and not _under(snaps[k], a)):
-                if not _rebuilt(states, k, a, dpr, before=False):
+                    and _shown(a) and _solid(a)):
+                if not replaced(k, a, before=False):
                     shrink = [_visible_area(recs[j - 1]) - _visible_area(recs[j])
                               for j in range(max(1, k - TAIL), k)
                               if recs[j] is not None and recs[j - 1] is not None]
@@ -459,7 +459,7 @@ def find_jumps(data, states):
                         else:
                             add(k, '過程跳變', '一幀消失', a, round(gone / screen, 4), 0.0)
             if (a is not None and b is not None and min(a[ALPHA], b[ALPHA]) >= POP_ALPHA
-                    and solid(b)):
+                    and _solid(b)):
                 if a[SIG] != b[SIG] and geo.get(k, 0) <= STILL_PX:
                     if c is None or c[SIG] == b[SIG]:
                         add(k, '過程跳變', '內容一幀換掉', b, 0.0, 0.0)
@@ -479,15 +479,15 @@ def find_jumps(data, states):
                 skip = abs(c[ALPHA] - a[ALPHA])
                 if there > 0.1 and back > 0.1 and skip <= FLASH * min(there, back):
                     add(k, '過程跳變', '閃一格', b if b[ALPHA] > a[ALPHA] else a, round(there, 3), round(skip, 3))
-                if a[SIG] == c[SIG] != b[SIG] and b[ALPHA] >= POP_ALPHA and solid(b):
+                if a[SIG] == c[SIG] != b[SIG] and b[ALPHA] >= POP_ALPHA and _solid(b):
                     add(k, '過程跳變', '閃一格', b, 0.0, 0.0)
             if c is not None and a is not None and b is None and a[ALPHA] >= POP_ALPHA \
-                    and _geo(a, c, dpr) <= STILL_PX and _shown(a) and solid(a) \
-                    and not _under(snaps[k], a):
+                    and _geo(a, c, dpr) <= STILL_PX and _shown(a) and _solid(a) \
+                    and not replaced(k, a, before=False):
                 add(k, '過程跳變', '閃一格', a, 0.0, 0.0)
             if c is None and a is None and b is not None and b[ALPHA] >= POP_ALPHA \
-                    and k + 1 < len(states) and solid(b) \
-                    and not _under(snaps[k - 1], b) and not _under(snaps[k + 1], b):
+                    and k + 1 < len(states) and _solid(b) \
+                    and not replaced(k, b, before=True) and not replaced(k + 1, b, before=False):
                 add(k, '過程跳變', '閃一格', b, 0.0, 0.0)
 
     found = []
@@ -518,11 +518,9 @@ def _rebuilt(states, k, rec, dpr, before):
         # 早就在的只算原本被蓋住、這一幀露出來（出現時是反過來被新的蓋住）。
         if key in this and not (this[key][COVERED] and not o[COVERED]):
             continue
-        # 換成另一張同位置的圖不算：App 拍的畫面（換分頁、定格換場）由另一張
-        # 內容一樣的圖接手，數值看不出圖的內容。
-        same = o[SIG] == rec[SIG] or rec[TYPE] == 'image'
-        if (o[TYPE] == rec[TYPE] and same and o[COLOR] == rec[COLOR]
-                and abs(o[ALPHA] - rec[ALPHA]) <= 0.02 and _geo(o, rec, dpr) <= 1.0):
+        if (_shown(o) and o[TYPE] == rec[TYPE] and o[SIG] == rec[SIG]
+                and o[COLOR] == rec[COLOR] and abs(o[ALPHA] - rec[ALPHA]) <= 0.02
+                and _geo(o, rec, dpr) <= 1.0 and _visible_geo(o, rec, dpr) <= 1.0):
             return True
     return False
 

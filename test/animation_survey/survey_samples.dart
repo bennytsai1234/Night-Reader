@@ -32,6 +32,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
@@ -39,6 +40,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/text_view/view/cached_block_widget.dart';
+import 'package:night_reader/shared/navigation/app_transition_switch.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
@@ -99,6 +101,18 @@ class SurveySampler {
   void dispose() {
     GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer);
     if (identical(_active, this)) _active = null;
+  }
+
+  // 同一個解碼結果可有多個控制物件。只在當次操作內辨認同源圖片。
+  final _images = <ui.Image>[];
+  final _imageIds = Expando<int>();
+  int _imageId(ui.Image image) => _imageIds[image] ??= _registerImage(image);
+
+  int _registerImage(ui.Image image) {
+    final index = _images.indexWhere(image.isCloneOf);
+    if (index >= 0) return index;
+    _images.add(image);
+    return _images.length - 1;
   }
 
   final Expando<int> _ids = Expando<int>();
@@ -237,7 +251,12 @@ class SurveySampler {
     required bool covered,
   }) {
     final widget = element.widget;
-    if (widget is PaintedWhen && !widget.shown) return;
+    // 保留尺寸時子樹仍在排版，但沒有畫出。不保留尺寸時要繼續走替代內容。
+    if (widget is Visibility && widget.maintainSize && !widget.visible ||
+        widget is SliverVisibility && widget.maintainSize && !widget.visible ||
+        widget is PaintedWhen && !widget.shown) {
+      return;
+    }
     // 定格換場（`snapshot_sweep.dart`）不是在畫真的畫面時，螢幕上是拍好的
     // 圖，底下的元件都看不到；那張圖記成一個蓋在上面的元件（`snapshot`）。
     final snapshot =
@@ -246,7 +265,7 @@ class SurveySampler {
     if (snapshot) covered = true;
     if (element is RenderObjectElement) {
       final r = element.renderObject;
-      final item = _item(r, widget, covered);
+      final item = _item(r, element, covered);
       if (item != null) items.add(item..order = items.length);
     }
     element.debugVisitOnstageChildren(
@@ -275,17 +294,28 @@ class SurveySampler {
       rect: rect,
       visible: visible,
       bounds: bounds,
-      alpha: 1,
+      alpha: info.alpha,
       color: null,
-      opaque: true,
+      opaque: info.alpha >= 0.999 && _axisAligned(info.transform),
       covered: false,
       ink: 1,
     );
   }
 
-  _Item? _item(RenderObject r, Widget widget, bool covered) {
+  _Item? _item(RenderObject r, Element element, bool covered) {
     if (r is! RenderBox || !r.hasSize || !r.attached) return null;
-    final kind = _visual(r);
+    final widget = element.widget;
+    final kind =
+        widget is RawImage &&
+            widget.image != null &&
+            identical(
+              element
+                  .findAncestorWidgetOfExactType<AppTransitionSwitch>()
+                  ?.outgoing,
+              widget,
+            )
+        ? const _Kind('image', 'snapshot', opaque: true, ink: 1)
+        : _visual(r);
     if (kind == null) return null;
     final info = _info(r);
     // 定格換場蓋著時底下沒畫，但元件還在（記成被蓋住）；其餘沒畫的不算。
@@ -314,15 +344,7 @@ class SurveySampler {
       bounds: bounds,
       alpha: alpha,
       color: kind.color,
-      // 整頁大小的圖是 App 拍的畫面（換分頁、定格換場），不透明。
-      opaque:
-          (kind.opaque ||
-              kind.type == 'image' &&
-                  visible.width * visible.height >=
-                      0.9 * _screen.width * _screen.height) &&
-          alpha >= 0.999 &&
-          axisAligned &&
-          !covered,
+      opaque: kind.opaque && alpha >= 0.999 && axisAligned && !covered,
       covered: covered,
       ink: kind.ink == null ? null : _round(kind.ink!, 100),
     );
@@ -465,7 +487,7 @@ class SurveySampler {
       case RenderImage():
         final image = r.image;
         if (image == null) return null;
-        return _Kind('image', '${identityHashCode(image)}', ink: 1);
+        return _Kind('image', '${_imageId(image)}', ink: 1);
       case RenderDecoratedBox():
         final d = r.decoration;
         if (d is BoxDecoration) {
