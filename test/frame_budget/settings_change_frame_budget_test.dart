@@ -18,6 +18,8 @@ import 'package:night_reader/features/settings/tts_settings_page.dart';
 import 'package:night_reader/features/home/main_page.dart';
 import 'package:night_reader/main.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 
 import '../support/app_harness.dart';
 import '../support/frame_budget.dart';
@@ -44,48 +46,61 @@ void main() {
     );
     await rest(tester);
 
-    // 關於夜讀：「啟動時檢查書架更新」走 SettingsProvider，App 根部聽著它。
-    await _open(tester, '關於夜讀', find.byType(AboutPage));
-    await tester.ensureVisible(find.text('啟動時檢查書架更新'));
-    await rest(tester);
-    for (final round in ['第一次', '第二次']) {
+    Future<void> toggle(String label, String title) async {
+      final row = find.byWidgetPredicate(
+        (w) => w is GroupedSwitchRow && w.title == title,
+      );
+      await tester.ensureVisible(find.text(title));
+      await rest(tester);
+      final before = tester.widget<GroupedSwitchRow>(row).value;
       await _measureChange(
         tester,
-        '關於夜讀 $round 切換「啟動時檢查書架更新」',
-        action: () => tester.tap(find.text('啟動時檢查書架更新')),
+        label,
+        action: () => tester.tap(find.text(title)),
+      );
+      expect(
+        tester.widget<GroupedSwitchRow>(row).value,
+        !before,
+        reason: label,
       );
       await rest(tester);
+    }
+
+    Future<void> increase(String label, String title) async {
+      final row = find.byWidgetPredicate(
+        (w) => w is NumberStepperRow && w.label == title,
+      );
+      final before = tester.widget<NumberStepperRow>(row);
+      final plus = find.descendant(
+        of: row,
+        matching: find.byIcon(Icons.add_rounded),
+      );
+      await _measureChange(tester, label, action: () => tester.tap(plus));
+      expect(
+        tester.widget<NumberStepperRow>(row).value,
+        closeTo(before.value + before.step, 0.0001),
+        reason: label,
+      );
+    }
+
+    await _open(tester, '關於夜讀', find.byType(AboutPage));
+    for (final round in ['第一次', '第二次']) {
+      await toggle('關於夜讀 $round 切換「啟動時檢查書架更新」', '啟動時檢查書架更新');
     }
     await goBack(tester);
     await rest(tester);
 
     // 閱讀偏好：步進與開關走頁面自己的控制器。
     await _open(tester, '閱讀偏好', find.byType(ReadingSettingsPage));
-    await _measureChange(
-      tester,
-      '閱讀偏好 字級「＋」',
-      action: () => tester.tap(find.byIcon(Icons.add_rounded).first),
-    );
-    await rest(tester);
-    await tester.ensureVisible(find.text('左右對齊'));
-    await rest(tester);
-    await _measureChange(
-      tester,
-      '閱讀偏好 切換「左右對齊」',
-      action: () => tester.tap(find.text('左右對齊')),
-    );
-    await rest(tester);
+    await increase('閱讀偏好 字級「＋」', '字號');
+    await toggle('閱讀偏好 切換「左右對齊」', '左右對齊');
     await goBack(tester);
     await rest(tester);
 
     // 朗讀與語音沒有開關，量真正的語速步進，確認值有送進朗讀服務。
     await _open(tester, '朗讀與語音', find.byType(TtsSettingsPage));
     final rate = TTSService().rate;
-    await _measureChange(
-      tester,
-      '朗讀與語音 語速「＋」',
-      action: () => tester.tap(find.byIcon(Icons.add_rounded).first),
-    );
+    await increase('朗讀與語音 語速「＋」', '語速');
     expect(TTSService().rate, closeTo(rate + TTSService.rateStep, 0.0001));
     await rest(tester);
     await goBack(tester);
@@ -111,7 +126,7 @@ Future<void> _open(WidgetTester tester, String row, Finder page) async {
 
 /// 做 [action]（點開關、按步進）後量接下來的 [frames] 幀；印出摘要，
 /// `FRAME_ATTRIBUTE=1` 時再印這段期間每個重建起點的合計次數。
-Future<List<FrameCost>> _measureChange(
+Future<void> _measureChange(
   WidgetTester tester,
   String label, {
   required Future<void> Function() action,
@@ -139,7 +154,7 @@ Future<List<FrameCost>> _measureChange(
     previousRebuild?.call(element, builtOnce);
   };
   try {
-    return await _recordChange(tester, label, action: action, frames: frames);
+    await _recordChange(tester, label, action: action, frames: frames);
   } finally {
     debugOnRebuildDirtyWidget = previousRebuild;
     // ignore: avoid_print
@@ -150,7 +165,7 @@ Future<List<FrameCost>> _measureChange(
   }
 }
 
-Future<List<FrameCost>> _recordChange(
+Future<void> _recordChange(
   WidgetTester tester,
   String label, {
   required Future<void> Function() action,
@@ -196,5 +211,4 @@ Future<List<FrameCost>> _recordChange(
       '${entries.map((e) => '${e.key}×${e.value}').join('、')}',
     );
   }
-  return all;
 }

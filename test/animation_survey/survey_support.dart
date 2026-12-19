@@ -37,11 +37,15 @@ import 'package:night_reader/shared/widgets/skeleton/launch_entrance.dart';
 import 'package:provider/provider.dart';
 
 import '../../tool/button_shift/measure.dart';
+import '../support/animation_io_guard.dart';
 import '../support/app_harness.dart';
 import '../support/frame_budget.dart';
 import '../support/frame_recording.dart';
 import '../support/glyph_atlas.dart';
 import '../support/navigation_budget.dart';
+import '../support/survey_frames.dart';
+
+export '../support/survey_frames.dart' show surveyMaxFrames;
 
 final String surveyMode = Platform.environment['SURVEY_MODE'] ?? 'light';
 final bool surveyDry = Platform.environment['SURVEY_DRY'] == '1';
@@ -79,16 +83,11 @@ void surveyTimeout() {
   }
 }
 
-/// 等待靜止的上限約 2.5 秒。指定更長的動作先跑完最低格數，再判斷是否結束。
-const int surveyMaxFrames = 300;
-const _surveyTick = Duration(microseconds: 8333);
-
 /// 按巡檢的固定時間步長，取最接近指定時長的格數。
 int surveyFrames(Duration duration) =>
-    (duration.inMicroseconds / _surveyTick.inMicroseconds).round();
+    (duration.inMicroseconds / surveyTick.inMicroseconds).round();
 
-/// 停下來之後再多錄的格數。
-const int _tailFrames = 30;
+final _timeouts = <String>[];
 
 /// 暖身中：[surveyStep] 照做動作、推到停下，但不錄、不印。
 bool _warming = false;
@@ -109,6 +108,7 @@ Future<void> runSurvey(
 }) async {
   _checkSurveyGlyph();
   _requestedSteps.clear();
+  _timeouts.clear();
   final open = launch ?? () => pumpApp(tester);
   setUpPhone(tester);
   await tester.runAsync(() async {
@@ -127,10 +127,13 @@ Future<void> runSurvey(
   if (!surveyGlyph &&
       (!surveyDry || Platform.environment['SURVEY_WARM'] == '1')) {
     _warming = true;
-    await open();
-    await rest(tester);
-    await steps();
-    _warming = false;
+    try {
+      await open();
+      await rest(tester);
+      await steps();
+    } finally {
+      _warming = false;
+    }
     await _pauseWarmupDownloads(tester);
     await tester.pumpWidget(const SizedBox.shrink());
     await settle(tester, const Duration(milliseconds: 300));
@@ -142,11 +145,14 @@ Future<void> runSurvey(
   await rest(tester);
   await steps();
   await tearDownApp(tester);
-  if (!measureButtons) {
+  if (measureButtons) {
+    finishButtonReplay();
+  } else {
     // 用開始取樣時的清單核對輸出，兩色同時少印一步也要報錯。
     // ignore: avoid_print
     print('SURVEY_DONE ${_requestedSteps.join(' ')}');
   }
+  if (_timeouts.isNotEmpty) fail('巡檢逾時：${_timeouts.join('、')}');
 }
 
 /// 暖身那次開 App 後，書架補下載排的任務會一直跑進正式錄（每秒排程、抓
@@ -234,7 +240,7 @@ bool surveyQuiet() =>
     !_scrolling() &&
     SchedulerBinding.instance.transientCallbackCount == 0;
 
-/// 做 [action]，再逐格錄到 [until]（預設 [surveyQuiet]）成立後多錄 [_tailFrames]
+/// 做 [action]，再逐格錄到 [until]（預設 [surveyQuiet]）成立後多錄 [surveyTailFrames]
 /// 格。[key] 是這步的代號（英數字，不能有 `-`），[label] 是給人看的名稱。
 /// [onFrame] 在每格開始前呼叫，拖動這類手勢一格送一步（見 [dragOnFrames]）。
 /// [paintFirst] 在量字貼圖時先把目前畫面的字畫進貼圖（手機上早就畫過）；
@@ -253,14 +259,15 @@ Future<void> surveyStep(
   int maxFrames = surveyMaxFrames,
 }) async {
   assert(!key.contains('-'), '步驟鍵不能有 -：$key');
-  final done = until ?? surveyQuiet;
-  var frames = 0;
-  var timedOut = false;
-  bool stop() {
-    if (frames < minFrames) return false;
-    if (done()) return true;
-    if (frames >= maxFrames) return timedOut = true;
-    return false;
+  final stop = SurveyStop(
+    until ?? surveyQuiet,
+    minFrames: minFrames,
+    maxFrames: maxFrames,
+  );
+  void checkTimeout() {
+    if (stop.timedOut) {
+      _timeouts.add('${_warming ? "暖身 " : ""}$area/$key（${stop.frames} 格）');
+    }
   }
 
   if (measureButtons) {
@@ -270,9 +277,8 @@ Future<void> surveyStep(
       key: key,
       label: label,
       action: action,
-      until: done,
+      stop: stop,
       onFrame: onFrame,
-      minFrames: minFrames,
       quiet: surveyQuiet,
     );
     return;
@@ -295,17 +301,9 @@ Future<void> surveyStep(
     // 畫面在變的幀（ADR 0037，`frame_budget.dart` 照圖層判斷），和儀表板同一個判斷。
     List<bool> moving;
     if (!recording) {
-      await recordFrames(
-        tester,
-        frameDuration: _surveyTick,
-        until: stop,
-        onFrame: (i) async {
-          frames++;
-          await onFrame?.call(i);
-        },
-        tailFrames: _tailFrames,
-        realAsync: true,
-      );
+      // 暖身建立的檔案物件在正式量測時仍要能追蹤同步讀寫。
+      await SyncIoGuard.run((_) => stop.pump(tester, onFrame));
+      checkTimeout();
       await rest(tester);
       return;
     }
@@ -316,14 +314,11 @@ Future<void> surveyStep(
     if (surveyDry) {
       final result = await recordFrames(
         tester,
-        frameDuration: _surveyTick,
-        until: stop,
+        frameDuration: surveyTick,
+        until: stop.call,
         note: surveyPhase,
-        onFrame: (i) async {
-          frames++;
-          await onFrame?.call(i);
-        },
-        tailFrames: _tailFrames,
+        onFrame: onFrame,
+        tailFrames: surveyTailFrames,
         realAsync: true,
       );
       costs = [for (final c in result) c.total / 1000];
@@ -338,15 +333,14 @@ Future<void> surveyStep(
         name: name,
         tapMs: tapMicros / 1000,
         pixelAnalyzer: Platform.environment['SURVEY_PIXEL_PYTHON'],
-        frameDuration: _surveyTick,
+        frameDuration: surveyTick,
         phase: () {
           glyph?.mark();
-          frames++;
           return surveyPhase();
         },
-        until: stop,
+        until: stop.call,
         onFrame: onFrame,
-        tailFrames: _tailFrames,
+        tailFrames: surveyTailFrames,
         realAsync: true,
       );
       if (glyph != null) {
@@ -421,17 +415,18 @@ Future<void> surveyStep(
                 '${glyphTotal.toStringAsFixed(1)}ms／最重 '
                 '${glyphPeak.toStringAsFixed(1)}ms'
                 '${animatedIndices.isEmpty ? '' : '（第 $glyphPeakFrame 格）'}' : ''}'
-      '${timedOut ? ' 停不下來' : ''}',
+      '${stop.timedOut ? ' 停不下來' : ''}',
     );
     if (!surveyDry) {
       frameRecordingDir.createSync(recursive: true);
       File(
         '${frameRecordingDir.path}${Platform.pathSeparator}survey-manifest.jsonl',
       ).writeAsStringSync(
-        '${jsonEncode({'area': area, 'key': key, 'label': label, 'mode': surveyMode, 'timedOut': timedOut})}\n',
+        '${jsonEncode({'area': area, 'key': key, 'label': label, 'mode': surveyMode, 'timedOut': stop.timedOut})}\n',
         mode: FileMode.append,
       );
     }
+    checkTimeout();
     await rest(tester);
   } finally {
     if (glyph != null) await glyph.dispose(tester);

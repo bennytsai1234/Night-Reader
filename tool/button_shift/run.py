@@ -35,6 +35,7 @@ def replay(output, areas, dark, marked, shots):
                'animation_survey', *(AREAS[name].relative_to(ROOT).as_posix() for name in areas)]
     print(f'量測 {output}（{"、".join(areas)}）', flush=True)
     with (output / 'replay.log').open('w', encoding='utf-8') as log:
+        print('SHIFT_START', *areas, file=log, flush=True)
         with subprocess.Popen(command, cwd=ROOT, env=env, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, encoding='utf-8') as proc:
             for line in proc.stdout:
@@ -61,6 +62,34 @@ def status(step):
     return '可比對'
 
 
+def complete(log, actual, requested):
+    """每區在同一個測試內循序執行。舊資料沒有標記，只供離線重建。"""
+    planned = []
+    finished = set()
+    started = None
+    if log.is_file():
+        with log.open(encoding='utf-8') as source:
+            for line in source:
+                if line.startswith('SHIFT_START '):
+                    if started is not None or finished:
+                        return False
+                    started = set(line.split()[1:])
+                elif line.startswith('SHIFT_DONE '):
+                    keys = line.split()[1:]
+                    if not keys:
+                        return False
+                    area = keys[0].split('/')[0]
+                    if area in finished or any(not k.startswith(area + '/') for k in keys):
+                        return False
+                    finished.add(area)
+                    planned.extend(keys)
+    if started is None and requested is None and not finished:
+        return True
+    return (planned == actual and len(set(planned)) == len(planned)
+            and (started is None or started == finished)
+            and (requested is None or set(requested) == finished))
+
+
 def report(root, expected=None, shots=()):
     files = sorted(root.rglob('steps.jsonl'))
     if not files:
@@ -82,6 +111,12 @@ def report(root, expected=None, shots=()):
 def write_tables(root, dest, files, expected, shots):
     counts = Counter()
     missing = {(folder, area) for folder, areas in (expected or {}).items() for area in areas}
+    for log in root.rglob('replay.log'):
+        if not log.with_name('steps.jsonl').exists():
+            with log.open(encoding='utf-8') as source:
+                if source.readline().startswith('SHIFT_START '):
+                    folder_path = log.parent.relative_to(root)
+                    missing.add((str(folder_path), '全部'))
     pending_shots = set(shots)
     errors = []
     with (dest / 'actions.tsv').open('w', encoding='utf-8', newline='') as actions, \
@@ -102,8 +137,11 @@ def write_tables(root, dest, files, expected, shots):
             lines = path.read_text(encoding='utf-8').splitlines()
             if not lines:
                 errors.append(f'{folder} 沒有操作記錄')
+            actual = []
             for line in lines:
                 s = json.loads(line)
+                if 'missed' not in s:  # 找不到按鈕的註記沿用步驟代號，不是另一次操作
+                    actual.append(f"{s['area']}/{s['key']}")
                 state = status(s)
                 counts[state] += 1
                 missing.discard((str(folder), s['area']))
@@ -153,6 +191,9 @@ def write_tables(root, dest, files, expected, shots):
                     rows.writerow(row)
                     if t['end'] is not None and t['peak']:
                         changes.writerow(row)
+            requested = None if expected is None else expected.get(str(folder), [])
+            if not complete(path.with_name('replay.log'), actual, requested):
+                errors.append(f'{folder} 操作缺漏、重複或順序不符')
     print('　'.join(f'{k} {v}' for k, v in counts.items()))
     print(f'位移清單 {root / "shifts.tsv"}')
     print(f'操作清單 {root / "actions.tsv"}\n位置與畫面 {root / "positions.tsv"}')
