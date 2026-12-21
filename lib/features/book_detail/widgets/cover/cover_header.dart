@@ -27,7 +27,7 @@ class CoverHeader extends StatelessWidget {
       builder: (context, provider, child) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // 左右各一顆：右邊有動作時關閉在左邊（docs/design/components.md）。
+          // 左右各一顆：右邊有動作時關閉在左邊。
           SheetHeader(
             title: '更換封面',
             leading: GlassIconButton(

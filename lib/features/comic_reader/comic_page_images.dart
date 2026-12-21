@@ -32,7 +32,7 @@ class ComicImageKey {
   String toString() => 'ComicImageKey($chapterIndex, ${page.name}, $width)';
 }
 
-/// 條漫解碼好的圖（`docs/design/comics.md`「預載」）：照文字閱讀器「畫面
+/// 條漫解碼好的圖：照文字閱讀器「畫面
 /// 上下固定範圍先準備好、範圍外放掉」的做法（`AdmissionController` 的
 /// 3000 點），由條漫告訴它範圍內有哪些圖（[demand]），它照順序讀圖、解碼、
 /// 留著；離開範圍、也沒有人在畫的圖馬上放掉，記憶體的上限就是這個範圍。

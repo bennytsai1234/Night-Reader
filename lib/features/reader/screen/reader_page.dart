@@ -831,7 +831,7 @@ class _ReaderPageState extends State<ReaderPage>
               pageTurnOverlap: signals.pageTurnOverlap,
               pageTurnDuration: signals.pageTurnDuration,
             ),
-            // 取不到正文的按鈕列只淡入、不移動（docs/design/motion.md）；
+            // 取不到正文的按鈕列只淡入、不移動；
             // 直接插進去的話，紙掀開的那一幀會突然多出一整排按鈕。
             ValueListenableBuilder<ReaderLifecycle?>(
               valueListenable: _lifecycle,

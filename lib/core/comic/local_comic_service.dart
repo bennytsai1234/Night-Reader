@@ -240,7 +240,7 @@ class LocalComicService {
   }
 }
 
-// 送進背景 isolate 的工作在頂層函式裡建立，只捕捉路徑（CODING_STANDARDS.md）。
+// 送進背景 isolate 的工作在頂層函式裡建立，只捕捉路徑。
 
 Future<List<LocalComicSource>> _discoverOn(
   LocalBookWorkRunner run,

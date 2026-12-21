@@ -28,10 +28,6 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-          # 私人名單在機密裡（tool/private_names.sh）：同 repo 的 PR 拿不到就失敗，fork 的 PR
-          # 拿不到機密，只警告。
-          PRIVATE_NAME_LIST: ${{ secrets.PRIVATE_NAME_LIST }}
-          PRIVATE_NAME_REQUIRED: ${{ github.event.pull_request.head.repo.full_name == github.repository && '1' || '' }}
         run: |
           set -eu
           files="$(sh tool/changelog.sh app-files "$(git merge-base "$BASE" "$HEAD")" "$HEAD")"

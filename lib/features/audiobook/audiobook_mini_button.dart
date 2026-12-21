@@ -20,7 +20,7 @@ import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 離開播放器還在播時，書架、發現、我的在搜尋鈕上方浮的圓鈕
-/// （`docs/design/audiobook.md`「離開播放器還在播：圓鈕」）：封面縮圖、外圈
+/// ：封面縮圖、外圈
 /// 是本集收聽進度、中間是暫停／播放。點一下暫停／繼續，往上滑展開成播放器，
 /// 往下滑停止播放。
 ///

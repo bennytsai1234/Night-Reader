@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 量改動前後每一幀的成本（ADR 0018、CODING_STANDARDS.md「動畫」）。
+# 量改動前後每一幀的成本。
 #
 #   bash tool/frame_budget_compare.sh <改前的提交> <test/frame_budget/ 的測試檔>...
 #
@@ -7,7 +7,7 @@
 #
 # 把 <改前的提交> 開在暫時的 worktree，和目前的工作目錄（含還沒 commit 的改動）各跑一次，
 # 取樣幀數與主執行緒總時間涵蓋整段。動畫中的超過 8ms 幀數、最忙一幀、重建數與舊生區回收停頓
-# （FRAME_GC=1）排除點擊首幀與預留停頓。判讀見 docs/agents/main-thread.md。
+# （FRAME_GC=1）排除點擊首幀與預留停頓。
 # 表可貼進 commit message。測試檔路徑相對於 repo 根目錄；改前沒有
 # 的測試檔只跑改後，改前的量測工具還不會印這個數字時那一格是「—」。測試沒有全過就停下來，
 # 不印表。
@@ -324,7 +324,7 @@ reclaim() {
 building=1
 nr_build_slot "$root"
 git worktree add --detach -q "$base" "$base_commit"
-# 新 worktree 的 sqlite3 原生函式庫照 AGENTS.md「環境」的做法沿用這裡的快取，不重新下載。
+# 新 worktree 的 sqlite3 原生函式庫沿用這裡的快取，不重新下載。
 if [ -d .dart_tool/hooks_runner/shared/sqlite3 ]; then
   mkdir -p "$base/.dart_tool/hooks_runner/shared"
   cp -R .dart_tool/hooks_runner/shared/sqlite3 "$base/.dart_tool/hooks_runner/shared/"

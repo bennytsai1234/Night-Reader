@@ -23,7 +23,7 @@ double readerBlockTrailingSpacing(
   return lineExtent * style.chapterSpacing;
 }
 
-/// 插圖上下各留的空白：半行（docs/design/reader.md「插圖」）。
+/// 插圖上下各留的空白：半行。
 double readerIllustrationGap(ReaderLayoutStyle style) =>
     style.fontSize * style.effectiveLineHeight / 2;
 

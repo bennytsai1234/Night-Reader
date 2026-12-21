@@ -1786,7 +1786,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
   }
 }
 
-/// 正文現在在哪一段（`docs/state-machines.md`「閱讀器正文捲動」）。紙蓋上、
+/// 正文現在在哪一段。紙蓋上、
 /// 淡入、掀開的樣子歸 [LoadingVeilController]，紙歸誰管歸 [PaperOwners]；
 /// 這裡只管正文排好了沒、建了沒、掀紙了沒。
 sealed class _TextStage {

@@ -60,7 +60,7 @@ Future<void> Function(CancelToken) _holdRateSlot(String key) =>
       BookSource(bookSourceUrl: key, concurrentRate: '10'),
     ).withLimit(() => Completer<void>().future);
 
-/// 在 worker 裡抓網頁；只捕捉網址（`CODING_STANDARDS.md`）。
+/// 在 worker 裡抓網頁；只捕捉網址。
 Future<String> Function(CancelToken) _fetchTask(String url) =>
     (_) async =>
         (await NetworkService().dio.get<String>(

@@ -54,7 +54,7 @@ const String aiFindCountKey = 'ai_find.count';
 const String aiFindDescriptionKey = 'ai_find.description';
 
 /// 搜尋頁的 ✦：有一次找書在跑、暫停中，或做完還沒看過結果時推回那一頁；
-/// 不然推開始前的頁面（docs/design/screens.md「AI 找書」）。[scope] 是搜尋頁
+/// 不然推開始前的頁面。[scope] 是搜尋頁
 /// 現在的範圍（ADR 0060：照搜尋頁的範圍膠囊）：從「在此書源中搜尋」進來的
 /// 只有那一個書源，不存進設定。
 Future<void> openAiFind(BuildContext context, {SearchScope? scope}) async {
@@ -79,7 +79,7 @@ String aiFindTokens(int tokens) => tokens < 10000
 
 /// AI 找書頁：開始前填描述與深度；開始後寫現在在做的事、過程收在「經過」，
 /// 做完列推薦與 AI 的說明
-/// （docs/design/screens.md「AI 找書」）。給了 [record] 是「過去的找書」的
+/// 給了 [record] 是「過去的找書」的
 /// 一次報告。
 class AiFindPage extends StatefulWidget {
   AiFindPage({
@@ -560,7 +560,7 @@ class _AiFindPageState extends State<AiFindPage> {
     ),
   ];
 
-  /// 進行中與暫停中（docs/design/screens.md「AI 找書」）：第一張卡片是描述、
+  /// 進行中與暫停中：第一張卡片是描述、
   /// 現在在做的事（暫停中是「已暫停」）與用量，問過的輪收在「經過」；最後一張
   /// 卡片兩列，做著時「暫停｜結束」，暫停中「繼續｜結束」。
   List<Widget> _running(

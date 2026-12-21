@@ -110,7 +110,7 @@ class SnapshotSweepController {
   }
 }
 
-/// 定格換場現在在哪一段（`docs/state-machines.md`「定格換場」）。
+/// 定格換場現在在哪一段。
 enum _Stage {
   /// 沒在換場：畫真的畫面。
   live(painted: _Painted.live),

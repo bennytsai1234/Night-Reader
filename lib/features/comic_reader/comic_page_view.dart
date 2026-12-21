@@ -11,7 +11,7 @@ import 'comic_page_images.dart';
 
 /// 條漫上的一張圖：已經解碼好的直接畫；還沒到時畫骨架（照骨架呼吸），
 /// 到了淡入；載不到時寫原因，下面「重試」與「用網頁開啟」，其他張照常
-/// （`docs/design/comics.md`）。圖從 [ComicPageImages] 來，這裡不讀檔。
+/// 圖從 [ComicPageImages] 來，這裡不讀檔。
 class ComicPageView extends StatefulWidget {
   const ComicPageView({
     super.key,

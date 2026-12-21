@@ -23,7 +23,7 @@ enum DownloadPart {
 }
 
 /// [reason] 是下載佇列顯示的短原因，[message] 是「查看失敗原因」裡的
-/// 完整說明與處理方式（docs/design/components.md「失敗提示」）。
+/// 完整說明與處理方式。
 /// 原始錯誤只寫進 App 日誌。
 ///
 /// 在書源 isolate 裡、錯誤還保有型別時用 [DownloadFailure.of] 判斷；判斷好

@@ -8,11 +8,6 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failures=0
 
-# 私人名單用測試裡編的假名，不讀本機或 CI 的真名單；夾一個 CR 與空行，確認照樣比得到。
-PRIVATE_NAME_LIST=$(printf '示範書城\r\n\n夜鶯小說')
-PRIVATE_NAME_FILE=$work/no-names.txt
-PRIVATE_NAME_REQUIRED=
-export PRIVATE_NAME_LIST PRIVATE_NAME_FILE PRIVATE_NAME_REQUIRED
 
 pass() { printf 'ok   %s\n' "$1"; }
 fail() {
@@ -115,7 +110,7 @@ titles() { (cd "$repo" && sh "$tool" titles "$@"); }
 base=$(commit init "pubspec.yaml=version: 0.3.3
 " "lib/main.dart=v1")
 
-docs=$(commit 'docs: 說明' "README.md=說明" "docs/adr/0001.md=x" "test/a_test.dart=x" "website/index.html=x" "dart_test.yaml=x" "analysis_options.yaml=x")
+docs=$(commit 'docs: 說明' "README.md=說明" "docs/example.md=x" "test/a_test.dart=x" "website/index.html=x" "dart_test.yaml=x" "analysis_options.yaml=x")
 expect_output 'app-files: 只改文件、網站、測試時不印' '' app_files "$base" "$docs"
 
 ci=$(commit 'ci: 檢查' ".github/workflows/ci.yml=x" ".github/workflows/pr-title.yml=x" ".github/workflows/beta-state.yml=x" ".github/workflows/website-deploy.yml=x" ".githooks/pre-push=x" "tool/x.sh=x")
@@ -197,7 +192,6 @@ expect_output 'titles: 只看主線，合併提交算一行' '- merge' titles "$
 
 check_title() { sh "$tool" check-title "$@"; }
 expect_success 'check-title: 讀者看得懂的一句通過' check_title 'fix(reader): 翻頁更順'
-expect_failure 'check-title: 去掉前綴後有私人名單上的名稱時擋下' check_title 'fix(source): 示範書城的簽章解析'
 expect_failure 'check-title: 有網域時擋下' check_title 'fix(source): example.com 的搜尋'
 expect_failure 'check-title: 太長時擋下' check_title "fix: $(awk 'BEGIN { for (i = 0; i < 150; i++) printf "字" }')"
 
@@ -209,14 +203,6 @@ expect_success 'validate: 精簡通用的測試版說明通過' validate beta "$
 printf '%s\n' '這次更容易在多台裝置接著閱讀。' '' '- 改善閱讀進度同步。' >"$work/public.md"
 expect_success 'validate: 正式版允許一段簡短介紹' validate stable "$work/public.md"
 expect_failure 'validate: 測試版不能放介紹段落' validate beta "$work/public.md"
-printf '%s\n' '- 改善夜鶯小說的簽章解析。' >"$work/public.md"
-expect_failure 'validate: 私人名單上的名稱不得出現在公開說明（名單有 CR 與空行也比得到）' validate beta "$work/public.md"
-expect_success 'validate: 拿不到名單時只警告（fork PR、本機）' env PRIVATE_NAME_LIST= sh -c 'cd "$1" && sh "$2" validate beta "$3"' _ "$repo" "$tool" "$work/public.md"
-expect_failure 'validate: 發版拿不到名單時失敗' env PRIVATE_NAME_LIST= PRIVATE_NAME_REQUIRED=1 sh -c 'cd "$1" && sh "$2" validate beta "$3"' _ "$repo" "$tool" "$work/public.md"
-printf '%s\n' '夜鶯小說' >"$work/names.txt"
-expect_failure 'validate: 沒有機密時讀名單檔' env PRIVATE_NAME_LIST= PRIVATE_NAME_FILE="$work/names.txt" PRIVATE_NAME_REQUIRED=1 sh -c 'cd "$1" && sh "$2" validate beta "$3"' _ "$repo" "$tool" "$work/public.md"
-printf '\n\r\n' >"$work/names.txt"
-expect_failure 'validate: 名單只有空行算拿不到' env PRIVATE_NAME_LIST= PRIVATE_NAME_FILE="$work/names.txt" PRIVATE_NAME_REQUIRED=1 sh -c 'cd "$1" && sh "$2" validate beta "$3"' _ "$repo" "$tool" "$work/public.md"
 printf '%s\n' '- 改善 https://books.example.com 的書源。' >"$work/public.md"
 expect_failure 'validate: 書源網址不得出現在公開說明' validate beta "$work/public.md"
 printf '%s\n' '- 改善 www.example.org 上的搜尋。' >"$work/public.md"

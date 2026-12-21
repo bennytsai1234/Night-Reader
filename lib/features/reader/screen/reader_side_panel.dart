@@ -404,7 +404,7 @@ class _ReaderSidePanelState extends State<ReaderSidePanel>
   }
 }
 
-/// 面板現在在哪一段（`docs/state-machines.md`「閱讀器目錄面板」）。面板的
+/// 面板現在在哪一段。面板的
 /// 位置是 [_ReaderSidePanelState._position] 的值，不是階段。
 sealed class _Phase {
   const _Phase();

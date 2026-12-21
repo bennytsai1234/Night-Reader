@@ -443,7 +443,7 @@ class BookshelfListCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   // 書架的書名放不下時收在「…」，不像其他過長文字可以拖
-                  // （docs/design/components.md「過長文字」）。
+                  //
                   UiText(
                     name,
                     translate: false,
@@ -873,7 +873,7 @@ class BookshelfGridTile extends StatelessWidget {
                   children: [
                     SizedBox(
                       height: titleHeightFor(MediaQuery.textScalerOf(context)),
-                      // 放不下時收在「…」（docs/design/components.md「過長文字」）。
+                      // 放不下時收在「…」。
                       child: UiText(
                         name,
                         translate: false,

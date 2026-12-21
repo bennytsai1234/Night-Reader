@@ -5,7 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:night_reader/features/reader/chapter/reader_illustration.dart';
 
-/// 一張插圖在它那一塊裡的位置（docs/design/reader.md「插圖」）：照原尺寸
+/// 一張插圖在它那一塊裡的位置：照原尺寸
 /// （圖檔像素 ÷ 像素密度），不放大；比正文欄寬就等比縮到欄寬，比正文區
 /// 高就等比縮到正文區高；置中，上下各留 [gap]。
 final class IllustrationBox {

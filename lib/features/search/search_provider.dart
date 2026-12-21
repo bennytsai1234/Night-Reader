@@ -53,7 +53,7 @@ extension SearchResultSortModeDisplay on SearchResultSortMode {
 }
 
 /// 搜尋頁的進度那一列、頁首「結束」與頁首下緣的進度條照哪個樣子
-/// （[SearchProvider.stage]；階段表在 `docs/state-machines.md`「搜尋」）。
+///
 enum SearchStage {
   /// 沒在搜：還沒搜過，或搜完、按了結束。結果工具列，頁首「搜尋」。
   idle,
@@ -247,7 +247,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
   /// 結果捲到底：接著搜下一頁（同 Legado `SearchActivity.scrollToBottom`）。
   Future<void> loadMorePages() async {
     if (!hasMorePages || _run.isSearching) return;
-    // 接著搜的書接在尾端（docs/design/screens.md），用滾輪、觸控板捲到底
+    // 接著搜的書接在尾端，用滾輪、觸控板捲到底
     // 沒有拖曳、還沒固定順序時也一樣。
     holdResultOrder();
     await _run.loadMore();

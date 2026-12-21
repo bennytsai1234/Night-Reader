@@ -8,7 +8,6 @@
 # 當時在跑的那一項。
 #
 #   tool/flutter_test.sh [flutter test 的參數…]   例：tool/flutter_test.sh test/features/bookmarks
-#                                                   tool/flutter_test.sh --run-skipped -t screens test/screens/x_test.dart
 #                                                   FLUTTER_TEST_WALL=60m tool/flutter_test.sh test/frame_budget
 # 結束碼照 flutter test；超過時間是 124。
 #

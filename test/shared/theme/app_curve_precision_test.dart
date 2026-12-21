@@ -7,7 +7,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 /// 三次貝茲曲線逐幀照曲線走：每一點和解到浮點精度的同一條曲線差不到
 /// 1e-6。Flutter 的 `Cubic` 對時間只逼近到 0.001，整頁的位移每一點最多
 /// 偏一兩個像素、而且忽前忽後，120Hz 時相鄰兩格的步幅差到一成，減速曲線
-/// 中途會忽快忽慢（`docs/research/motion-audit.md`「曲線本身」）。
+/// 中途會忽快忽慢。
 void main() {
   /// 同一條貝茲曲線解到浮點精度（對 x 二分 64 次）。
   double exact(double a, double b, double c, double d, double t) {

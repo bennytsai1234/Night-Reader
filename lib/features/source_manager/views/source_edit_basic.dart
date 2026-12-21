@@ -80,7 +80,7 @@ class SourceEditBasic extends StatelessWidget {
             ),
           ],
         ),
-        // 頁首右邊只放「儲存」，除錯搬到這裡（docs/design/screens.md）。
+        // 頁首右邊只放「儲存」，除錯搬到這裡。
         GroupedSection(
           children: [
             GroupedRow(

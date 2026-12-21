@@ -127,7 +127,7 @@ void main() {
     });
   }
 
-  // 閱讀選單上的字的規則（docs/design/appearance.md「對比」）：沒有定色的
+  // 閱讀選單上的字的規則：沒有定色的
   // 風格，強調色都要和膠囊底色差到 45，淺色的強調色多半是中間調，不推就看不清。
   for (final brightness in Brightness.values) {
     for (final style in AppStyle.values) {

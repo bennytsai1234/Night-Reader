@@ -78,7 +78,7 @@ import 'comic_strip_model.dart';
 import 'comic_strip_view.dart';
 import 'network_comic_page_source.dart';
 
-/// 漫畫閱讀器（ADR 0052、`docs/design/comics.md`）：條漫加上閱讀選單。
+/// 漫畫閱讀器：條漫加上閱讀選單。
 /// 平常只有圖，點一下照閱讀偏好的點擊區域叫出選單或捲動；進度記「第幾話
 /// 第幾張」（`Book.charOffset` 是第幾張，`visualOffsetPx` 是在那張讀到幾成，
 /// 只用在這台回到原處）。
@@ -112,7 +112,7 @@ enum _MoreAction {
   globalSettings,
 }
 
-/// 紙在哪一段（`docs/design/comics.md`「開書與跳章」）。
+/// 紙在哪一段。
 enum _Paper {
   /// 紙蓋著或正在淡入，等內容：條漫畫在紙底下（圖不淡入、骨架不呼吸），
   /// 點一下只叫出或收起選單，捲動、縮放、音量鍵與自動捲動都不動條漫。
@@ -142,8 +142,8 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   final ReaderSidePanelController _chapterPanel = ReaderSidePanelController();
   final ComicStripController _strip = ComicStripController();
 
-  /// 開書、跳章與換內容時蓋在條漫上的紙，和文字閱讀器同一套（ADR 0037
-  /// 策略一、二；`docs/design/comics.md`「開書與跳章」）：骨架長完停在最深，
+  /// 開書、跳章與換內容時蓋在條漫上的紙，和文字閱讀器同一套
+  /// ：骨架長完停在最深，
   /// 畫面上的圖讀完才收住呼吸、照骨架換場掀開。
   late final LoadingVeilController _veil = LoadingVeilController(
     vsync: this,

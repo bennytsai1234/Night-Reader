@@ -46,7 +46,7 @@
 <summary><b>建置、執行與發布</b></summary>
 <br>
 
-**是什麼**：Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，套件名 `com.inkpage.reader`。Android 只發布 `arm64-v8a` APK，另附未簽章的 iOS IPA（[ADR 0003](docs/adr/0003-android-arm64-only.md)）。本機只用來寫程式與跑測試，發布用的 APK 與 IPA 都由 GitHub Actions 建置（[ADR 0002](docs/adr/0002-build-and-release-only-in-github-actions.md)）。
+夜讀使用 Flutter 和 Dart，套件名稱為 `com.inkpage.reader`，提供 Android arm64-v8a APK 與未簽章的 iOS IPA。
 
 **環境**：Flutter 3.47.2（stable，Dart 3.13）、JDK 17；Android 要有 Android SDK，`android/local.properties` 的 `sdk.dir` 與 `flutter.sdk` 由 Flutter 自動產生。Flutter 版本以 `.github/workflows/*.yml` 的 `flutter-version` 為準，`ci.yml` 與 `android-release.yml` 兩份工作流程的設定由 CI 檢查一致。
 
@@ -68,15 +68,7 @@ flutter run                            # 接上手機或模擬器；開發版套
 
 **分支**：日常改動從 `beta`（預設分支）開分支、開 PR 回 `beta`，PR 標題用 Conventional Commits（`fix(reader): …`）；`main` 只快轉到 `beta` 上用過沒問題的提交，用來發正式版。
 
-**發布到哪裡**：都發在 [GitHub Releases](https://github.com/bennytsai1234/Night-Reader/releases)，流程寫在 `.github/workflows/android-release.yml`，細節見 [`docs/agents/release.md`](docs/agents/release.md)。
-
-- 測試版：`beta` 的 CI 通過後，`gh workflow run android-release.yml --ref beta -f channel=beta`，CI 把上一次發布之後 App 的改動發成預發布版（tag 形如 `v0.3.4-beta.2`）；沒有 App 改動時照常結束、不發。`-f channel=test` 只建測試 APK，不打 tag、不發布。
-- 正式版：在 `beta` 推一個只改版號的提交（`pubspec.yaml` 的 `version` 升到還沒發布的版本、`CHANGELOG.md` 最上面加 `## X.Y.Z`），CI 通過後 `git push origin <這個提交>:main` 快轉 `main`，CI 建簽章 APK、打 `vX.Y.Z` tag 並以 `CHANGELOG.md` 的段落當說明發 Release。`v*` tag 只由 CI 建。
-- 簽章：release APK 用 GitHub 倉庫 Secrets 裡的 `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD` 簽章；本機要簽章時把金鑰資訊放在 `android/key.properties`（已被 git 忽略）或同名環境變數，不進版控。金鑰與密碼由倉庫擁有者保管。
-- iOS：同一個 Release 附未簽章 `.ipa`，要先過 iPhone 模擬器上的開 App 檢查才會附。
-- 網站：`website/` 推上 `beta` 時由 `website-deploy.yml` 部署到 GitHub Pages。
-
-更多開發規則：[AGENTS.md](AGENTS.md)（工作默契與開發設定）、[DESIGN.md](DESIGN.md)、[GLOSSARY.md](GLOSSARY.md)、`docs/agents/`（環境、模擬器、發版、合併）。
+正式版本與測試版都可從 [GitHub Releases](https://github.com/bennytsai1234/Night-Reader/releases) 下載。建置設定見 [Android 與 iOS 發布流程](.github/workflows/android-release.yml)。
 
 </details>
 
@@ -86,7 +78,7 @@ flutter run                            # 接上手機或模擬器；開發版套
   <sub>
     <a href="https://github.com/bennytsai1234/Night-Reader/issues">回報問題</a>
     &nbsp;·&nbsp;
-    開發文件：<a href="AGENTS.md">AGENTS</a>、<a href="DESIGN.md">DESIGN</a>、<a href="docs/adr/">ADR</a>
+    <a href="PRIVACY.md">隱私政策</a>
     &nbsp;·&nbsp;
     <a href="LICENSE">GPL-3.0</a>
   </sub>

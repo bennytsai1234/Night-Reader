@@ -204,7 +204,7 @@ class BookSourceService {
   /// 搜尋書籍 (對標 searchBookAwait)
   ///
   /// [filter]、[shouldBreak] 會跟著送進書源 isolate，要在只捕捉書名、作者
-  /// 這類資料的頂層函式裡建立（`CODING_STANDARDS.md`）。
+  /// 這類資料的頂層函式裡建立。
   Future<List<SearchBook>> searchBooks(
     BookSource source,
     String key, {

@@ -4,8 +4,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// 畫面上帶陰影的方框。玻璃與浮起的預覽不畫陰影（docs/design/appearance.md
-/// 「層次」），所以應該一個也沒有。
+/// 畫面上帶陰影的方框。玻璃與浮起的預覽不畫陰影，所以應該一個也沒有。
 List<DecoratedBox> shadowedBoxes(WidgetTester tester) => [
   for (final box in tester.widgetList<DecoratedBox>(find.byType(DecoratedBox)))
     if (box.decoration case final BoxDecoration d

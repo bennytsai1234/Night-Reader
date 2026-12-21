@@ -176,7 +176,7 @@ class BookDetailCacheStatus {
 }
 
 /// 這一輪載入到哪：載入中是骨架，載入失敗是錯誤頁與「重試」，可以操作時
-/// 才有選單與閱讀鈕（docs/state-machines.md「書籍詳情」）。
+/// 才有選單與閱讀鈕。
 enum BookDetailWorldState { initializing, ready, unavailable }
 
 /// 檢查更新、換源、加入或移出書架：三件可以同時進行，各自進行中再按一次
@@ -266,7 +266,7 @@ class BookDetailProvider extends ChangeNotifier {
 
   Book get book => _book;
 
-  /// 這一輪載入中的骨架照哪本書排（docs/design/screens.md「書籍詳情」）：
+  /// 這一輪載入中的骨架照哪本書排：
   /// 進頁時手上是書架上的書才有依據（[_init] 照資料庫那本顯示，不向書源重抓
   /// 書籍資訊）；搜尋結果、發現書單與不在書架上的書，詳情要向書源抓，是
   /// null，骨架留白。每次開始載入（[_init]）時照目前手上的書記下一份，載入中

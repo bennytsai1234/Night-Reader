@@ -167,7 +167,7 @@ Future<String> _inWorker(
   }
 }
 
-/// 只捕捉資料（`CODING_STANDARDS.md` 背景執行）。
+/// 只捕捉資料。
 Future<String> Function(CancelToken) _parseTask(
   Map<String, dynamic> sourceJson,
   String stage,

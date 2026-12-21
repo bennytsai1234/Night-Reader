@@ -1,7 +1,5 @@
 #!/bin/sh
-# 推送前檢查：說明文件寫到的技能找不找得到、ADR 索引列齊了沒、網域與私人名單、推上 beta 的主線狀態，與 analyze、檔名檢查。全套測試交給 CI：CI 分四台
-# 同時跑約 2 分鐘，本機在 Windows 上要 5 到 10 分鐘，一個 PR 推三次就多等半小時，合併前本來就要等 CI 通過（ADR 0049）。
-# 改完先跑受影響的測試（AGENTS.md「驗證」）。更新說明在發測試版時才檢查（ADR 0049）。
+# 略過純文件推送，對其他提交檢查靜態分析與檔名。
 # 啟用：git config core.hooksPath .githooks
 set -e
 
@@ -20,8 +18,6 @@ dart() { env -u GIT_DIR -u GIT_INDEX_FILE -u GIT_WORK_TREE -u GIT_PREFIX -u GIT_
 # 全是 0 用「沒有非 0 的字元」判斷，SHA-256 的 64 個 0 也認得。
 # 已經在 beta 上的提交推進 beta 時就檢查過，CI 也跑過，也不再跑：發正式版時把 main
 # 快轉到 beta 的提交，拿 main 舊的位置去比會看到整段發版間隔的改動，白跑一次檢查。
-# 推上 beta 的提交先查主線狀態（tool/beta_state.sh）：只改文件、升版號的提交直接推 beta，
-# 遠端的必過檢查對管理員的直接推送只印 "Bypassed rule violations"，擋在這裡。
 checks=
 queue_check() {
   case " $checks " in
@@ -31,19 +27,8 @@ queue_check() {
 }
 while read -r _ local_sha remote_ref remote_sha; do
   case "$local_sha" in *[!0]*) ;; *) continue ;; esac
-  if [ "$remote_ref" = refs/heads/beta ] && ! sh tool/beta_state.sh "$local_sha"; then
-    echo "pre-push: 主線狀態檢查沒過，照上面列的檔案與行號改好再推。"
-    exit 1
-  fi
   if git merge-base --is-ancestor "$local_sha" origin/beta 2>/dev/null; then
     continue
-  fi
-  sh tool/skill_refs.sh "$local_sha"
-  sh tool/adr_index.sh "$local_sha"
-  # 白名單以外的網域與私人名單上的名稱（tool/host_scan.sh）；本機沒有名單時只警告。
-  if ! sh tool/host_scan.sh "$local_sha"; then
-    echo "pre-push: 公開倉庫不寫白名單以外的網域與私人名單上的名稱，照上面列的檔案與行號改好再推。"
-    exit 1
   fi
   case "$remote_sha" in
     *[!0]*)
@@ -87,7 +72,7 @@ check_code() (
   fi
 
   flutter analyze --no-pub
-  # 檔名是主要類別名稱的小寫寫法（CODING_STANDARDS.md「命名」）。
+  # 檔名是主要類別名稱的小寫寫法。
   dart run tool/file_names.dart
 )
 for sha in $checks; do check_code "$sha" </dev/null; done

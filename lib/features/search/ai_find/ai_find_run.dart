@@ -24,7 +24,7 @@ import 'ai_find_page.dart';
 import 'app_ai_find_library.dart';
 
 /// 正在跑、暫停中，或做完還沒看過結果的那一次找書：搜尋頁的 ✦ 照它決定推回
-/// 同一次還是開新的（docs/design/screens.md「AI 找書」）。和修書源分開放：
+/// 同一次還是開新的。和修書源分開放：
 /// 找書的結果存成「過去的找書」，沒看過也不擋修書源；一次一件由背景工作的
 /// 位置管（ADR 0058）。
 final RepairRuns aiFindRuns = RepairRuns();

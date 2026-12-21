@@ -49,8 +49,7 @@ class GroupedListView extends StatelessWidget {
   final List<Widget> children;
 
   /// [children] 是不是讀好的內容。推入時就準備好的，進場骨架照 [children]
-  /// 畫；推入時還沒準備好的，不知道會有哪些列，骨架留白（docs/design/
-  /// loading.md「骨架的樣子」），準備好、進場播完直接換場成內容。只影響推入
+  /// 畫；推入時還沒準備好的，不知道會有哪些列，骨架留白，準備好、進場播完直接換場成內容。只影響推入
   /// 頁面的進場，已在畫面上的清單直接顯示內容。資料到了要沿用同一個
   /// [GroupedListView]（只改 ready 與 [children]）：換成別的元件，進場會
   /// 整個重建、不換場。
@@ -68,7 +67,7 @@ class GroupedListView extends StatelessWidget {
 
   /// 清單第一項的上緣，從清單頂端算：系統留的上方內距。頁面的內容延伸到
   /// [GlassNavHeader] 底下時，這段內距已經包含頁首與它下緣的淡出，第一項
-  /// 剛好接在淡出的下面（docs/design/components.md「導航頁首」）。
+  /// 剛好接在淡出的下面。
   static double topOf(BuildContext context) =>
       MediaQuery.paddingOf(context).top;
 
@@ -180,7 +179,7 @@ class GroupedSheetContent extends StatelessWidget {
   );
 }
 
-/// 分組清單的進場在哪一段（`docs/state-machines.md`「分組清單的進場」）。
+/// 分組清單的進場在哪一段。
 enum _EntranceStage {
   /// 不是在進場中掛上的：直接畫內容。
   direct,

@@ -54,7 +54,7 @@ abstract interface class SearchRecorder {
   );
 }
 
-/// 一次搜尋走到哪一段（`docs/state-machines.md`「搜尋」）。互斥；讀者看到的
+/// 一次搜尋走到哪一段。互斥；讀者看到的
 /// 只有搜尋中（[inProgress]）與否，各段的差別是之後的回報怎麼算。
 enum _Phase {
   /// 沒在搜：還沒搜過、搜完、按了結束，或暫停好了。
