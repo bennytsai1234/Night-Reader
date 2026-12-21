@@ -34,14 +34,13 @@ final Duration readerRevealTime =
     AppMotion.skeletonReveal +
     AppMotion.stillGap;
 
-/// 正文排好後一幀一幀推進到紙開始掀（或已經沒有紙）：呼吸收住，正文在紙
-/// 底下建好、畫出，再停 [AppMotion.stillGap]。
+/// 推進到正文開始露出。需要用手指捲動時，改用 [pumpReaderReveal]。
 Future<void> pumpReaderUntilRevealing(WidgetTester tester) async {
   for (var frame = 0; frame < 200; frame++) {
     final veil = find.byType(LoadingVeil);
     if (veil.evaluate().isEmpty ||
         tester.widget<LoadingVeil>(veil).controller.isRevealing) {
-      // 開始掀的那一幀排了重建，紙上那層下一幀才不攔觸控。
+      // 開始掀的那一幀排了重建，下一幀才畫出換場。
       await tester.pump(const Duration(milliseconds: 16));
       return;
     }
@@ -275,7 +274,7 @@ final class ReaderInteractionHarness {
     await tester.pump(const Duration(milliseconds: 16));
     expect(runtime.state.hasStableWorld, isTrue);
     expect(find.byType(CustomScrollView), findsOneWidget);
-    // 紙停過預留停頓、開始掀（掀開中的紙不攔觸控）。
+    // 停在開始掀紙，讓測試能檢查換場中的操作。
     await pumpReaderUntilRevealing(tester);
   }
 

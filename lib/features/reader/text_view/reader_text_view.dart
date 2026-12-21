@@ -528,7 +528,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
       if (!current()) return;
       _stage = const _Shown();
       _veil.reveal(reveal);
-      // 掀開中的紙不攔觸控：紙上那層的攔不攔照重建時的狀態。
+      // 開始掀紙就可以長按選字，正文的拖動等紙掀完。
       _scheduleRebuild();
     }());
   }
@@ -658,6 +658,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
       return restored;
     } finally {
       _paper.endRestore(isCurrent);
+      // 若紙比定位早掀完，這裡和紙的 onHidden 一樣，讓下一幀就能拖動。
+      if (mounted && !_veil.isVisible) setState(() {});
       if (!restored) _releasePaper();
     }
   }
@@ -1694,14 +1696,11 @@ class _ReaderTextViewState extends State<ReaderTextView>
                 ttsHighlight: widget.ttsHighlight,
               ),
             ),
-            // 正文剛排好時，蓋著的紙在上面淡出；等跳章的正文時紙攔下捲動。
-            if (_veil.isVisible)
+            // 按下時就擋住整次拖動，掀完後不接續舊手勢。外層仍可接收輕點。
+            if (_veil.isVisible || _paper.restoring)
               Positioned.fill(
-                child: IgnorePointer(
-                  // 紙蓋著正文（淡入中或已蓋滿）時攔下捲動；淡出中的紙
-                  // 不攔。
-                  ignoring: !_veilHoldsText,
-                  child: _buildVeil(state),
+                child: AbsorbPointer(
+                  child: _veil.isVisible ? _buildVeil(state) : null,
                 ),
               ),
           ],
