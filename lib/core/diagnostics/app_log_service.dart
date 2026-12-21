@@ -1,5 +1,3 @@
-import 'dart:collection';
-
 import 'package:flutter/foundation.dart';
 import 'package:logger/logger.dart';
 
@@ -9,9 +7,6 @@ import 'crash_trail.dart';
 /// AppLog - 全域日誌記錄器 (原 Android constant/AppLog.kt)
 class AppLog {
   AppLog._();
-
-  static final _logs = Queue<LogEntry>();
-  static const int _maxLogs = 100;
 
   /// 設定後紀錄改交給它，不在這個 isolate 記：書源 isolate 把紀錄送回主
   /// isolate，App 日誌才看得到。
@@ -36,18 +31,6 @@ class AppLog {
       delegate(message, error, stackTrace, isError);
       return;
     }
-    if (_logs.length >= _maxLogs) {
-      _logs.removeLast();
-    }
-
-    final entry = LogEntry(
-      timestamp: DateTime.now().millisecondsSinceEpoch,
-      message: message,
-      error: error,
-      stackTrace: stackTrace,
-    );
-
-    _logs.addFirst(entry);
     final line = error == null ? message : '$message: $error';
     if (isError || error != null) {
       CrashTrail.error(line, stackTrace: stackTrace);
@@ -74,18 +57,4 @@ class AppLog {
   static void w(String message) => put(message);
   static void e(String message, {Object? error, StackTrace? stackTrace}) =>
       put(message, error: error, stackTrace: stackTrace, isError: true);
-}
-
-class LogEntry {
-  final int timestamp;
-  final String message;
-  final Object? error;
-  final StackTrace? stackTrace;
-
-  LogEntry({
-    required this.timestamp,
-    required this.message,
-    this.error,
-    this.stackTrace,
-  });
 }
