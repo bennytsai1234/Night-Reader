@@ -17,26 +17,26 @@ void main() {
   BookSource source() => BookSource(bookSourceUrl: 'https://scope.test');
 
   test('@get:{bookName} 與 java.get("bookName") 是這本書的書名', () {
-    final book = Book(bookUrl: 'https://scope.test/b', name: '斗羅大陸');
+    final book = Book(bookUrl: 'https://scope.test/b', name: '星羅大陸');
     final rule = AnalyzeRule(
       source: source(),
       ruleData: book,
     ).setContent('<p>x</p>', baseUrl: 'https://scope.test/b');
-    expect(rule.getString('@get:{bookName}'), '斗羅大陸');
-    expect(rule.getString('@js:java.get("bookName")'), '斗羅大陸');
+    expect(rule.getString('@get:{bookName}'), '星羅大陸');
+    expect(rule.getString('@js:java.get("bookName")'), '星羅大陸');
   });
 
   test('搜尋結果也算書', () {
     final book = SearchBook(
       bookUrl: 'https://scope.test/b',
-      name: '雪中悍刀行',
+      name: '雪夜行舟',
       origin: 'https://scope.test',
     );
     final rule = AnalyzeRule(
       source: source(),
       ruleData: book,
     ).setContent('<p>x</p>', baseUrl: 'https://scope.test/b');
-    expect(rule.getString('@get:{bookName}'), '雪中悍刀行');
+    expect(rule.getString('@get:{bookName}'), '雪夜行舟');
   });
 
   test('沒有書的地方 @put 存進書源，之後的規則讀得到', () {
@@ -66,7 +66,7 @@ void main() {
     final rule =
         AnalyzeRule(
               source: shared,
-              ruleData: Book(bookUrl: 'https://scope.test/b', name: '斗羅大陸'),
+              ruleData: Book(bookUrl: 'https://scope.test/b', name: '星羅大陸'),
             )
             .setChapter(chapter)
             .setContent('<p>x</p>', baseUrl: 'https://scope.test/c/1');

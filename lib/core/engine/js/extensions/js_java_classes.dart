@@ -451,7 +451,7 @@ extension JsJavaClasses on JsExtensionsBase {
     return map;
   }
 
-  /// java.math.BigInteger（番茄的 64 位元雜湊、Diffie-Hellman 的 modPow）。這個
+  /// java.math.BigInteger（書源簽章的 64 位元雜湊、Diffie-Hellman 的 modPow）。這個
   /// QuickJS 沒有 BigInt：值存成十進位字串，運算交給 Dart 的 BigInt（`_bigInteger`）。
   /// 位元組陣列照 Java 是二補數、高位在前，值和夜讀其他位元組陣列一樣是 0–255。
   function bigOp() {

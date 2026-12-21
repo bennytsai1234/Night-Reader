@@ -8,7 +8,7 @@ void main() {
   Future<List<Object>> drawingOf(
     WidgetTester tester,
     BookSourceKind kind, {
-    String bookName = '詭秘之主',
+    String bookName = '霧港之主',
     Brightness brightness = Brightness.dark,
   }) async {
     await tester.pumpWidget(

@@ -24,8 +24,8 @@ import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import '../../support/app_harness.dart';
 
 const _comicSource =
-    '[{"bookSourceGroup":"漫画书源","bookSourceName":"🌟卡拉漫画",'
-    '"bookSourceType":2,"bookSourceUrl":"https:\\/\\/www.kalamanhua.com",'
+    '[{"bookSourceGroup":"漫画书源","bookSourceName":"🌟示范漫画站",'
+    '"bookSourceType":2,"bookSourceUrl":"https:\\/\\/www.demo-comic.test",'
     '"enabled":true}]';
 
 /// 詳情抓得到，書名固定叫「夜航」。

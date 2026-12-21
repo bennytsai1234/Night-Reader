@@ -16,7 +16,7 @@ void main() {
     );
   });
 
-  // 笔趣阁 biquge345 的簡介原文寫著反斜線加 n；只有這個的簡介不算有簡介。
+  // 范例书阁 demoshuge 的簡介原文寫著反斜線加 n；只有這個的簡介不算有簡介。
   test('a literal backslash-n from the site is a line break for the AI', () {
     expect(aiFindPlainText(r'第一行\n第二行'), '第一行\n第二行');
     expect(aiFindPlainText(r'\n'), isEmpty);
@@ -51,15 +51,15 @@ void main() {
     final dio = Dio()..httpClientAdapter = _Wiki(asked);
     final library = AppAiFindLibrary(scope: SearchScope(), wikipedia: dio);
 
-    final names = await library.workNames('咒回', CancelToken());
-    expect(names!.title, '咒術迴戰');
-    expect(names.names, {'台灣': '咒術迴戰', '中國大陸': '咒术回战', '香港': '咒術迴戰'});
-    expect(names.intro, startsWith('《咒術迴戰》'));
-    expect(names.aliases, ['咒术回战', '呪術廻戦']);
+    final names = await library.workNames('符回', CancelToken());
+    expect(names!.title, '符術迴響');
+    expect(names.names, {'台灣': '符術迴響', '中國大陸': '符术回响', '香港': '符術迴響'});
+    expect(names.intro, startsWith('《符術迴響》'));
+    expect(names.aliases, ['符术回响', '符術廻響']);
     expect(names.others, isEmpty, reason: '搜到的就是查到的那個條目');
     expect(
       asked,
-      contains(contains('summary/%E5%92%92%E5%9B%9E')),
+      contains(contains('summary/%E7%AC%A6%E5%9B%9E')),
       reason: '照名稱拿過',
     );
     expect(asked, contains(contains('srsearch=')), reason: '沒有條目再搜尋');
@@ -68,7 +68,7 @@ void main() {
   });
 }
 
-/// 假的中文維基百科：只有「咒術迴戰」一個條目，搜「咒回」會搜到它。
+/// 假的中文維基百科：只有「符術迴響」一個條目，搜「符回」會搜到它。
 class _Wiki implements HttpClientAdapter {
   _Wiki(this.asked);
   final List<String> asked;
@@ -94,10 +94,10 @@ class _Wiki implements HttpClientAdapter {
         'query': {
           'pages': {
             '1': {
-              'title': '咒術迴戰',
+              'title': '符術迴響',
               'redirects': [
-                {'title': '咒术回战'},
-                {'title': '呪術廻戦'},
+                {'title': '符术回响'},
+                {'title': '符術廻響'},
               ],
             },
           },
@@ -107,22 +107,22 @@ class _Wiki implements HttpClientAdapter {
     if (uri.contains('srsearch=')) {
       return json({
         'query': {
-          'search': uri.contains(Uri.encodeQueryComponent('咒回'))
+          'search': uri.contains(Uri.encodeQueryComponent('符回'))
               ? [
-                  {'title': '咒術迴戰'},
+                  {'title': '符術迴響'},
                 ]
               : [],
         },
       });
     }
-    if (uri.contains(Uri.encodeComponent('咒術迴戰'))) {
+    if (uri.contains(Uri.encodeComponent('符術迴響'))) {
       final variant = options.headers['Accept-Language'];
       return json({
-        'title': '咒術迴戰',
+        'title': '符術迴響',
         'displaytitle': variant == 'zh-cn'
-            ? '<span class="mw-page-title-main">咒术回战</span>'
-            : '<span class="mw-page-title-main">咒術迴戰</span>',
-        'extract': '《咒術迴戰》是芥見下下創作的漫畫。',
+            ? '<span class="mw-page-title-main">符术回响</span>'
+            : '<span class="mw-page-title-main">符術迴響</span>',
+        'extract': '《符術迴響》是岩見下下創作的漫畫。',
       });
     }
     return json({'title': 'Not found.'}, 404);

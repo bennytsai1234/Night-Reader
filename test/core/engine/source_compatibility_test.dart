@@ -49,8 +49,8 @@ void main() {
         <html><body>
           <div class="novel-item">
             <a href="/novel/15786/"><img data-src="/data/cover/book.webp" /></a>
-            <div class="info"><a href="/novel/15786/">劍鋒問蒼天</a></div>
-            <div class="meta">武陵客</div>
+            <div class="info"><a href="/novel/15786/">劍鋒問山河</a></div>
+            <div class="meta">白石客</div>
             <div class="desc">那片山嶽，籠罩在薄霧之中。</div>
           </div>
         </body></html>
@@ -65,16 +65,16 @@ void main() {
 
         expect(searchBooks, hasLength(1));
         final selected = searchBooks.first;
-        expect(selected.name, '劍鋒問蒼天');
-        expect(selected.author, '武陵客');
+        expect(selected.name, '劍鋒問山河');
+        expect(selected.author, '白石客');
         expect(selected.bookUrl, 'https://novels-a.test/novel/15786/');
         expect(selected.coverUrl, 'https://novels-a.test/data/cover/book.webp');
 
         const bookHtml = '''
         <html><body>
           <div class="cover"><img src="/data/cover/book.webp" /></div>
-          <h1>劍鋒問蒼天</h1>
-          <p>作者：武陵客</p>
+          <h1>劍鋒問山河</h1>
+          <p>作者：白石客</p>
           <p>状态：已完结</p>
           <p>分类：武俠</p>
           <div class="desc">那片山嶽，籠罩在薄霧之中。</div>
@@ -92,8 +92,8 @@ void main() {
           baseUrl: selected.bookUrl,
         );
 
-        expect(hydratedBook.name, '劍鋒問蒼天');
-        expect(hydratedBook.author, '武陵客', reason: '詳情頁的「作者：」拿掉，同搜尋結果');
+        expect(hydratedBook.name, '劍鋒問山河');
+        expect(hydratedBook.author, '白石客', reason: '詳情頁的「作者：」拿掉，同搜尋結果');
         expect(
           hydratedBook.coverUrl,
           'https://novels-a.test/data/cover/book.webp',
@@ -161,7 +161,7 @@ void main() {
 
     test('Legado-style :root search selectors parse results', () async {
       final source = BookSource.fromJson({
-        'bookSourceName': '星海書屋',
+        'bookSourceName': '範例書屋',
         'bookSourceUrl': 'https://novels-b.test/',
         'searchUrl': '/search.html?q={{key}}&p={{page}}',
         'ruleSearch': {
@@ -177,11 +177,11 @@ void main() {
       <div class="list-group">
         <div class="list-group-item">
           <h5>
-            <a href="/novel/40321.html" target="_blank">1. 星際迷途</a>
+            <a href="/novel/40321.html" target="_blank">1. 星際歸途</a>
             <small class="text-muted ms-2">[已完结]</small>
           </h5>
           <p class="mb-1 text-muted">
-            作者：<a href="/search?q=%E5%AF%92%E5%B1%B1%E6%97%85%E8%80%85&f=author" target="_blank">寒山旅者</a>
+            作者：<a href="/search?q=%E5%AF%92%E6%BA%AA%E6%97%85%E8%80%85&f=author" target="_blank">寒溪旅者</a>
             字数：1.01万
           </p>
           <p class="content-txt">星際旅行者在迷途中尋找回家的路。</p>
@@ -197,8 +197,8 @@ void main() {
       );
 
       expect(results, hasLength(1));
-      expect(results.first.name, '星際迷途');
-      expect(results.first.author, '寒山旅者');
+      expect(results.first.name, '星際歸途');
+      expect(results.first.author, '寒溪旅者');
       expect(results.first.bookUrl, 'https://novels-b.test/novel/40321.html');
       expect(results.first.intro, '星際旅行者在迷途中尋找回家的路。');
     });
@@ -220,8 +220,8 @@ void main() {
 
         const searchHtml = '''
       <div class="v-list-item flex" onclick="newWebView('/b/27094.html', '', '')">
-        <div class="v-title">神道帝尊</div>
-        <div class="v-author">蜗牛狂奔</div>
+        <div class="v-title">靈域聖尊</div>
+        <div class="v-author">慢牛行者</div>
       </div>
       ''';
 
@@ -233,8 +233,8 @@ void main() {
         );
 
         expect(results, hasLength(1));
-        expect(results.first.name, '神道帝尊');
-        expect(results.first.author, '蜗牛狂奔');
+        expect(results.first.name, '靈域聖尊');
+        expect(results.first.author, '慢牛行者');
         expect(results.first.bookUrl, 'https://novels-c.test/b/27094.html');
       },
     );
@@ -354,25 +354,25 @@ void main() {
                       <div class="one-row">
                         <div class="col-md-3 col-sm-6 col-xs-6 home-truyendecu" itemscope="" itemtype="http://schema.org/Book">
                           <div class="each_truyen">
-                            <a href="/novel62406/" title="双燕归林">
-                              <img src="https://img.novels-d.test/files/titlepic/bookimgalc50679.webp" alt="双燕归林" itemprop="image" />
+                            <a href="/novel62406/" title="双鹊归林">
+                              <img src="https://img.novels-d.test/files/titlepic/bookimgalc50679.webp" alt="双鹊归林" itemprop="image" />
                             </a>
                           </div>
                           <div class="caption">
-                            <a href="/novel62406/" title="T双燕归林" itemprop="url">
-                              <h3 itemprop="name">双燕归林</h3>
+                            <a href="/novel62406/" title="T双鹊归林" itemprop="url">
+                              <h3 itemprop="name">双鹊归林</h3>
                             </a>
                           </div>
                         </div>
                         <div class="col-md-3 col-sm-6 col-xs-6 home-truyendecu" itemscope="" itemtype="http://schema.org/Book">
                           <div class="each_truyen">
-                            <a href="/novel2709/" title="黑骑双燕">
-                              <img src="https://img.novels-d.test/files/novel/bookimg4003s.jpg" alt="黑骑双燕" itemprop="image" />
+                            <a href="/novel2709/" title="黑骑双鹊">
+                              <img src="https://img.novels-d.test/files/novel/bookimg4003s.jpg" alt="黑骑双鹊" itemprop="image" />
                             </a>
                           </div>
                           <div class="caption">
-                            <a href="/novel2709/" title="T黑骑双燕" itemprop="url">
-                              <h3 itemprop="name">黑骑双燕</h3>
+                            <a href="/novel2709/" title="T黑骑双鹊" itemprop="url">
+                              <h3 itemprop="name">黑骑双鹊</h3>
                             </a>
                           </div>
                         </div>
@@ -396,19 +396,19 @@ void main() {
       );
 
       expect(results, hasLength(2));
-      expect(results.first.name, '双燕归林');
+      expect(results.first.name, '双鹊归林');
       expect(results.first.bookUrl, 'https://novels-d.test/novel62406/');
       expect(
         results.first.coverUrl,
         'https://img.novels-d.test/files/titlepic/bookimgalc50679.webp',
       );
-      expect(results[1].name, '黑骑双燕');
+      expect(results[1].name, '黑骑双鹊');
       expect(results[1].bookUrl, 'https://novels-d.test/novel2709/');
     });
 
     test('Legado-style tocUrl and toc list parse from detail pages', () async {
       final source = BookSource.fromJson({
-        'bookSourceName': '星海書屋',
+        'bookSourceName': '範例書屋',
         'bookSourceUrl': 'https://novels-b.test/',
         'ruleBookInfo': {'tocUrl': '.book_newchap > .tabtitle@.0@href'},
         'ruleToc': {
@@ -435,7 +435,7 @@ void main() {
         book: Book(
           bookUrl: 'https://novels-b.test/novel/40321.html',
           origin: 'https://novels-b.test/',
-          name: '星際迷途',
+          name: '星際歸途',
         ),
         body: detailHtml,
         baseUrl: 'https://novels-b.test/novel/40321.html',
@@ -488,9 +488,9 @@ void main() {
           "list": [
             {
               "book": "66226",
-              "v_book": "天龙殿",
-              "penname": "疯狂小牛",
-              "v_u_chapter": "第1651章 龙浩恪守之道（终）",
+              "v_book": "天河殿",
+              "penname": "示范小牛",
+              "v_u_chapter": "第1651章 陈白恪守之道（终）",
               "public_size": "3570395"
             }
           ]
@@ -506,22 +506,22 @@ void main() {
       );
 
       expect(results, hasLength(1));
-      expect(results.first.name, '天龙殿');
-      expect(results.first.author, '疯狂小牛');
+      expect(results.first.name, '天河殿');
+      expect(results.first.author, '示范小牛');
       expect(
         results.first.bookUrl,
         'https://novels-api.test/v1/book/get_book_infos?from=search&subsite=m&book=66226',
       );
-      expect(results.first.latestChapterTitle, '第1651章 龙浩恪守之道（终）');
+      expect(results.first.latestChapterTitle, '第1651章 陈白恪守之道（终）');
       expect(results.first.wordCount, isNotEmpty);
     });
 
-    // 豆瓣阅读：章名規則是 `img@alt||text||title`，同一條規則也給 HTML 目錄用。
+    // 示范阅读：章名規則是 `img@alt||text||title`，同一條規則也給 HTML 目錄用。
     // Legado 遇到 JSON 內容時，沒有前綴的規則一律當 JSON 路徑（`img@alt`、
     // `text` 找不到，落到 `title`），不先拿 HTML 的寫法解析。
     test('JSON content reads rules without a prefix as JSON paths', () async {
       final source = BookSource.fromJson({
-        'bookSourceName': '豆瓣測試',
+        'bookSourceName': '示範測試',
         'bookSourceUrl': 'https://read-douban.test',
         'ruleToc': {
           'chapterList': r'$.list[*]',
@@ -572,7 +572,7 @@ void main() {
           "books": [
             {
               "id": "1885648",
-              "original_title": "我的武俠夢",
+              "original_title": "我的劍俠夢",
               "original_author": "作者A"
             }
           ]
@@ -588,7 +588,7 @@ void main() {
         );
 
         expect(results, hasLength(1));
-        expect(results.first.name, '我的武俠夢');
+        expect(results.first.name, '我的劍俠夢');
         expect(results.first.author, '作者A');
         expect(results.first.bookUrl, 'https://api.example.com/book/1885648');
       },

@@ -269,7 +269,7 @@ class JsExtensions extends JsExtensionsBase {
       return null;
     });
     // 網站寫的也清（同 Legado：它的 CookieStore 就是 Cookie 罐），規則等清完
-    // 才往下：2026-11-13 手机小说每次搜尋前清掉網站寫的搜尋間隔 Cookie，原本
+    // 才往下：2026-11-13 一個書源每次搜尋前清掉網站寫的搜尋間隔 Cookie，原本
     // 清不到，被擋 120 秒。要等，所以走 onBlocking（停止時的錯誤照 JS 錯誤丟）。
     onBlocking('removeCookie', (url) {
       if (_offLimits('$url')) return null;

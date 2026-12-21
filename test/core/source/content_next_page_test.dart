@@ -10,7 +10,7 @@ const _chapterNext = 'https://www.site.example/book/149032/95393_2.html';
 
 final _text = '前半章的一段話，' * 40;
 
-/// 抓這一章時的請求：正文頁是 [body]（下書網 2026-11-12 的結構）。
+/// 抓這一章時的請求：正文頁是 [body]（範例書網 2026-11-12 的結構）。
 List<LoggedPage> _pages(
   String body, {
   bool fetchedNext = false,
@@ -37,7 +37,7 @@ const _halfChapter =
 BookSource _source({String? next, String content = '#content@html'}) =>
     BookSource(
       bookSourceUrl: 'https://www.site.example',
-      bookSourceName: '下書網',
+      bookSourceName: '範例書網',
       ruleContent: ContentRule(content: content, nextContentUrl: next),
     );
 
@@ -76,7 +76,7 @@ void main() {
   });
 
   test('a next-page rule that fetches nothing is caught too', () {
-    // 2026-11-13 下書網：nextContentUrl 的選擇器在頁面上抓不到連結。
+    // 2026-11-13 範例書網：nextContentUrl 的選擇器在頁面上抓不到連結。
     expect(
       _cut(
         _pages(_halfChapter),
@@ -128,7 +128,7 @@ void main() {
 
   test('a next page that the table of contents lists as a chapter is not '
       'missing', () {
-    // 2026-11-13 腐文小说：整本書一頁一章，目錄的第二章就是 27752_2.html，
+    // 2026-11-13 雅文小说：整本書一頁一章，目錄的第二章就是 27752_2.html，
     // 引擎照 Legado 不把下一章當同一章的下一頁抓。目錄上任何一章都算，
     // 不只下一章。
     expect(_cut(_pages(_halfChapter), toc: [_chapter, _chapterNext]), isNull);

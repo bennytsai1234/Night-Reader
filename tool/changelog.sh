@@ -21,10 +21,12 @@
 #     android-release.yml 以上一個發布的 tag 為 base 呼叫，有輸出才發測試版。
 #
 #   sh tool/changelog.sh validate beta|stable [檔案]
-#     檢查即將公開的更新說明：條列格式、長度、具名書源與網址；預設從標準輸入讀取。
+#     檢查即將公開的更新說明：條列格式、長度、網址與私人名單上的名稱；預設從標準輸入讀取。
 #
 # 測試：sh tool/changelog_test.sh
 set -eu
+
+. "$(dirname "$0")/private_names.sh"
 
 # 排除文件、網站、測試、Git 設定與驗收流程。保留建置流程、套件授權及未知路徑，
 # 因為建置參數與安裝檔內的授權資訊都可能改變。移動檔案時分開檢查新舊路徑。
@@ -126,7 +128,8 @@ check_title() {
 }
 
 # 檢查實際公開的段落；既有已發布版本不在這裡重新檢查。
-# 具名書源檢查包含已知清單與網址，新的名稱仍需 PR 審查時人工確認。
+# 具名檢查比對網址與私人名單（tool/private_names.sh）：發版設 PRIVATE_NAME_REQUIRED=1，
+# 拿不到名單就失敗；fork PR 與本機沒有名單時只警告。新的名稱仍需 PR 審查時人工確認。
 # 測試版一行是一個 PR，條數跟著合併的 PR 走，不限條數；App 更新視窗只顯示前幾項重點。
 validate() {
   mode=${1:-}
@@ -164,15 +167,18 @@ validate() {
     echo "changelog: 公開更新說明不能列出網址或網域，請改寫成通用功能描述。" >&2
     return 1
   fi
-  names="$(dirname "$0")/release_note_source_names.txt"
-  if [ ! -s "$names" ]; then
-    echo "changelog: 找不到具名書源檢查清單，不能略過檢查。" >&2
+  names=$(mktemp) || return 1
+  if private_names "$names"; then
+    if printf '%s\n' "$body" | grep -iqFf "$names"; then
+      rm -f "$names"
+      echo "changelog: 公開更新說明包含私人名單上的名稱（真實書源、平台或書名）；只描述通用行為。" >&2
+      return 1
+    fi
+  elif ! private_names_missing changelog; then
+    rm -f "$names"
     return 1
   fi
-  if printf '%s\n' "$body" | grep -iqFf "$names"; then
-    echo "changelog: 公開更新說明包含已知書源名稱；只描述通用行為，細節留在 PR 與測試。" >&2
-    return 1
-  fi
+  rm -f "$names"
   too_long=$(printf '%s\n' "$body" | while IFS= read -r line; do
     case "$line" in
       '- '*)

@@ -64,6 +64,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CHANNEL: ${{ inputs.channel }}
+          # 更新說明的具名檢查用私人名單（tool/private_names.sh）；發版拿不到就失敗。
+          PRIVATE_NAME_LIST: ${{ secrets.PRIVATE_NAME_LIST }}
+          PRIVATE_NAME_REQUIRED: "1"
         run: |
           set -euo pipefail
 
@@ -445,6 +448,8 @@ jobs:
           PRERELEASE: ${{ needs.plan-release.outputs.prerelease }}
           NOTES_HEADING: ${{ needs.plan-release.outputs.notes_heading }}
           NOTES_BASE: ${{ needs.plan-release.outputs.notes_base }}
+          PRIVATE_NAME_LIST: ${{ secrets.PRIVATE_NAME_LIST }}
+          PRIVATE_NAME_REQUIRED: "1"
         run: |
           set -euo pipefail
           apk_path="build/app/outputs/flutter-apk/app-arm64-v8a-release.apk"

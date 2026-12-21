@@ -98,7 +98,7 @@ class _AiRepairSettingsPageState extends State<AiRepairSettingsPage> {
   bool _listing = false;
 
   /// 服務換了（選了別的常用服務、改了網址或金鑰）就加一：還在等的模型清單
-  /// 回來時已經是舊服務的，丟掉（Codex 審查：選了會把舊服務的模型寫進新服務）。
+  /// 回來時已經是舊服務的，丟掉（程式審查：選了會把舊服務的模型寫進新服務）。
   int _serviceVersion = 0;
 
   String _model = '';

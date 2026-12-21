@@ -2,7 +2,7 @@ import 'dart:convert';
 
 /// 讀外部匯入的 Legado JSON（書源、替換規則）用的寬鬆轉換。
 ///
-/// Legado 用 Gson 解析，數字欄位寫成字串（例如源倉庫給的
+/// Legado 用 Gson 解析，數字欄位寫成字串（例如書源分享站給的
 /// `"lastUpdateTime":"1792825494301"`）、開關寫成 `"true"` 也照收；這裡比照
 /// 辦理，讀不懂的值改用預設值，不讓一個欄位擋掉整份匯入。
 int readJsonInt(dynamic value, {required int fallback}) {

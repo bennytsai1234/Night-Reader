@@ -5,7 +5,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 
 import '../../test_helper.dart';
 
-/// 列表用 XPath、每一項的欄位用 CSS（晋江web 的目錄）：XPath 找到的節點
+/// 列表用 XPath、每一項的欄位用 CSS（示范站web 的目錄）：XPath 找到的節點
 /// 交給 CSS 規則時，同 Legado 直接用裡面的元素。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -13,7 +13,7 @@ void main() {
 
   test('XPath 找到的每一項，CSS 規則讀得到文字與連結', () async {
     final source = BookSource.fromJson({
-      'bookSourceName': '晋江的寫法',
+      'bookSourceName': '示范站的寫法',
       'bookSourceUrl': 'https://jj.test',
       'ruleToc': {
         'chapterList':

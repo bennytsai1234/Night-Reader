@@ -646,28 +646,29 @@ void main() {
   test('a moved source has the old domain replaced inside its rules too', () {
     final moved = movedSource(
       BookSource(
-        bookSourceUrl: 'http://www.old.cc/#x',
-        bookSourceName: '舊站 old.cc',
-        searchUrl: 'https://m.old.cc/s?q={{key}}',
+        bookSourceUrl: 'http://www.legacy-demo.test/#x',
+        bookSourceName: '舊站 legacy-demo.test',
+        searchUrl: 'https://m.legacy-demo.test/s?q={{key}}',
       ),
-      'https://www.new.net',
+      'https://www.fresh-demo.test',
     );
 
-    expect(moved.bookSourceUrl, 'https://www.new.net/#x');
-    expect(moved.searchUrl, 'https://m.new.net/s?q={{key}}');
-    expect(moved.bookSourceName, '舊站 old.cc', reason: '名稱照舊');
+    expect(moved.bookSourceUrl, 'https://www.fresh-demo.test/#x');
+    expect(moved.searchUrl, 'https://m.fresh-demo.test/s?q={{key}}');
+    expect(moved.bookSourceName, '舊站 legacy-demo.test', reason: '名稱照舊');
 
     final careful = movedSource(
       BookSource(
-        bookSourceUrl: 'https://old.cc',
+        bookSourceUrl: 'https://legacy-demo.test',
         bookSourceName: 'x',
-        searchUrl: 'https://cdn.bold.cc/s?from=old.cc.cn&q={{key}}',
+        searchUrl:
+            'https://cdn.bold-demo.test/s?from=legacy-demo.test.cn&q={{key}}',
       ),
-      'https://new.net',
+      'https://fresh-demo.test',
     );
     expect(
       careful.searchUrl,
-      'https://cdn.bold.cc/s?from=old.cc.cn&q={{key}}',
+      'https://cdn.bold-demo.test/s?from=legacy-demo.test.cn&q={{key}}',
       reason: '只換完整的網域',
     );
   });

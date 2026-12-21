@@ -24,14 +24,14 @@ void main() {
   );
 
   test('書名或作者含關鍵字的留下（續作、外傳）', () {
-    expect(matchesPrecisionSearch(book('斗羅大陸', '唐家三少'), '斗羅大陸'), isTrue);
-    expect(matchesPrecisionSearch(book('斗羅大陸外傳', '唐家三少'), '斗羅大陸'), isTrue);
-    expect(matchesPrecisionSearch(book('終極斗羅', '唐家三少'), '唐家'), isTrue);
-    expect(matchesPrecisionSearch(book('斗罗大陆2', '唐家三少'), '斗羅大陸'), isTrue);
+    expect(matchesPrecisionSearch(book('斗數星盤', '林家三郎'), '斗數星盤'), isTrue);
+    expect(matchesPrecisionSearch(book('斗數星盤外傳', '林家三郎'), '斗數星盤'), isTrue);
+    expect(matchesPrecisionSearch(book('終極斗數', '林家三郎'), '林家'), isTrue);
+    expect(matchesPrecisionSearch(book('斗数星盘2', '林家三郎'), '斗數星盤'), isTrue);
   });
 
   test('都不含的丟掉', () {
-    expect(matchesPrecisionSearch(book('大陸', '某人'), '斗羅大陸'), isFalse);
-    expect(matchesPrecisionSearch(book('斗破蒼穹', '天蠶土豆'), '斗羅'), isFalse);
+    expect(matchesPrecisionSearch(book('大陸', '某人'), '斗數星盤'), isFalse);
+    expect(matchesPrecisionSearch(book('斗破長空', '白蠶先生'), '斗數'), isFalse);
   });
 }

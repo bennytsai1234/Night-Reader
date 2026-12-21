@@ -56,7 +56,7 @@ void main() {
     await tester.pump();
 
     dao.load.complete([
-      BookSource(bookSourceUrl: 'https://a.example', bookSourceName: '書海閣'),
+      BookSource(bookSourceUrl: 'https://a.example', bookSourceName: '範例文庫'),
       BookSource(
         bookSourceUrl: 'https://b.example',
         bookSourceName: '雨夜小說網',
@@ -70,13 +70,13 @@ void main() {
 
     expect(find.byType(SkeletonShapes), findsNothing);
     expect(find.text('雨夜小說網'), findsOneWidget);
-    expect(find.text('書海閣'), findsNothing);
+    expect(find.text('範例文庫'), findsNothing);
   });
 
   Future<List<String>> showScope(WidgetTester tester) async {
     final dao = _HeldSourceDao();
     dao.load.complete([
-      BookSource(bookSourceUrl: 'https://a.example', bookSourceName: '書海閣'),
+      BookSource(bookSourceUrl: 'https://a.example', bookSourceName: '範例文庫'),
     ]);
     getIt.registerSingleton<BookSourceDao>(dao);
     addTearDown(() => getIt.unregister<BookSourceDao>());
@@ -161,7 +161,7 @@ void main() {
     final rect = tester.getRect(find.byType(AppBottomSheet));
     expect(rect.bottom, closeTo(532, 1));
     expect(rect.height, closeTo(532 * .75, 1));
-    await tester.tap(find.text('書海閣'));
+    await tester.tap(find.text('範例文庫'));
     tester.view.resetViewInsets();
     FocusManager.instance.primaryFocus?.unfocus();
     await tester.pumpAndSettle();
@@ -173,7 +173,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
-    expect(applied, ['書海閣::https://a.example']);
+    expect(applied, ['範例文庫::https://a.example']);
     expect(find.byType(SearchScopeSheet), findsNothing);
   });
 
@@ -183,7 +183,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('書源'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), '書海');
+    await tester.enterText(find.byType(TextField), '範例文');
     tester.view.viewInsets = const FakeViewPadding(bottom: 200);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -195,12 +195,12 @@ void main() {
       tester.getBottomLeft(find.byType(TextField)).dy,
       lessThanOrEqualTo(193),
     );
-    await tester.ensureVisible(find.text('書海閣'));
+    await tester.ensureVisible(find.text('範例文庫'));
     await tester.pump();
-    await tester.tap(find.text('書海閣'));
+    await tester.tap(find.text('範例文庫'));
     await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
-    expect(applied, ['書海閣::https://a.example']);
+    expect(applied, ['範例文庫::https://a.example']);
   });
 }

@@ -4,7 +4,7 @@
 
 ## 材料
 
-- **案件集**：`test/live/ai_find_cases.json`，一件是 `id`、讀者會打的描述與深度，書架是編的（`shelf`）。不附標準答案，評的是過程。能不能沒有結果：可以，交出零本並說明也算交件（ADR 0060）。
+- **案件集**：主資料夾的 `.local/live/ai_find_cases.json`（git 忽略、不上傳；格式見 `test/live/ai_find_cases.example.json`），一件是 `id`、讀者會打的描述與深度，書架是編的（`shelf`）。不附標準答案，評的是過程。能不能沒有結果：可以，交出零本並說明也算交件（ADR 0060）。
 - **書源**：整份匯出檔 `.local/ai-repair/export_589_sources.json`（主資料夾），全部存進暫存資料庫，搜尋範圍是全部書源，同搜尋頁的預設。
 
 ## 一輪怎麼跑

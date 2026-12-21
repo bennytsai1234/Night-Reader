@@ -87,8 +87,8 @@ void main() {
   late String site;
   final half = '前半章的一段話，' * 40;
 
-  // /c/N.html 是第 N 章的前半，後半在 /c/N_2.html（下書網 2026-11-12 的
-  // 結構）；/f/ 是腐文小说那種一頁一章，目錄的下一章就是 1_2.html；/r/N.html
+  // /c/N.html 是第 N 章的前半，後半在 /c/N_2.html（範例書網 2026-11-12 的
+  // 結構）；/f/ 是雅文小说那種一頁一章，目錄的下一章就是 1_2.html；/r/N.html
   // 轉址到 /c/N.html；/m/ 是漫畫，一頁一張圖、用 _2.html 翻頁，整章的圖在
   // 第一頁就列出來。
   setUpAll(() async {
@@ -196,7 +196,7 @@ void main() {
   );
 
   test('a next-page rule that finds no link is caught too', () async {
-    // 2026-11-13 下書網：nextContentUrl 的選擇器在頁面上抓不到連結。
+    // 2026-11-13 範例書網：nextContentUrl 的選擇器在頁面上抓不到連結。
     final result = await check(
       source(next: 'class.next@href'),
       chapters('c', paged),
@@ -217,7 +217,7 @@ void main() {
 
   test('a "next page" that the table of contents lists as the next chapter '
       'is not missing', () async {
-    // 腐文小说：一頁一章，第二章就是 1_2.html，引擎照 Legado 不把下一章當
+    // 雅文小说：一頁一章，第二章就是 1_2.html，引擎照 Legado 不把下一章當
     // 同一章的下一頁抓；沒有下一頁規則也一樣。
     for (final next in [null, 'text.下一页@href']) {
       final result = await check(

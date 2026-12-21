@@ -17,7 +17,7 @@ void main() {
             book: SearchBook(
               bookUrl: 'u',
               name: '夜航',
-              author: '江南',
+              author: '北川',
               origin: 's',
               type: type,
             ),

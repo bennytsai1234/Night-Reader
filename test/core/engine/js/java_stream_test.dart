@@ -250,11 +250,11 @@ void main() {
     });
   });
 
-  test('📖 蓝海搜书的目錄規則：result.stream().map().filter().toList()', () async {
+  test('📖 示范搜书的目錄規則：result.stream().map().filter().toList()', () async {
     // 夜讀交給目錄規則的 result 是 Jsoup Elements，stream() 交回的清單再
     // 交給 chapterName、chapterUrl 解析。
     final source = BookSource.fromJson({
-      'bookSourceName': '蓝海搜书',
+      'bookSourceName': '示范搜书',
       'bookSourceUrl': 'https://site.test',
       'ruleToc': {
         'chapterList':

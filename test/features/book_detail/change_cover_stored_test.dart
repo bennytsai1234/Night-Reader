@@ -155,9 +155,9 @@ void main() {
   });
 
   test('a cover stored under the other script of the name is found', () async {
-    await store('劍來', '烽火戲諸侯', 'traditional.jpg');
+    await store('長歌', '青燈說書人', 'traditional.jpg');
 
-    expect(await storedCovers('剑来', '烽火戏诸侯'), ['traditional.jpg']);
+    expect(await storedCovers('长歌', '青灯说书人'), ['traditional.jpg']);
   });
 
   group('covers found by searching', () {

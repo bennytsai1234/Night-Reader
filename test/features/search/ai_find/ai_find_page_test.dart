@@ -50,11 +50,11 @@ class _Library implements AiFindLibrary {
     BookSourceKind kind,
     CancelToken cancelToken,
   ) async =>
-      (books: [_book('獵魔人')], tiers: [1], sources: 2, failed: 0, pending: 0);
+      (books: [_book('獵影人')], tiers: [1], sources: 2, failed: 0, pending: 0);
 
   @override
   Future<Book> detail(SearchBook book, CancelToken cancelToken) async =>
-      Book(name: book.name, author: '作者', intro: '穿越後獵魔');
+      Book(name: book.name, author: '作者', intro: '穿越後獵影');
 
   @override
   Future<AiFindChapter> chapter(
@@ -84,13 +84,13 @@ class _Library implements AiFindLibrary {
   Future<AiFindWorkNames?> workNames(
     String name,
     CancelToken cancelToken,
-  ) async => name == '鏈鋸人'
+  ) async => name == '鐵鋸人'
       ? (
-          title: '鏈鋸人',
-          names: {'台灣': '鏈鋸人', '中國大陸': '电锯人'},
-          aliases: ['電鋸人', 'Chainsaw Man'],
-          intro: '《鏈鋸人》是由日本漫畫家藤本樹所創作的黑暗奇幻少年漫畫。',
-          others: ['鏈鋸人角色列表'],
+          title: '鐵鋸人',
+          names: {'台灣': '鐵鋸人', '中國大陸': '钢锯人'},
+          aliases: ['鋼鋸人', 'Sawblade Man'],
+          intro: '《鐵鋸人》是由日本漫畫家黑川樹所創作的黑暗奇幻少年漫畫。',
+          others: ['鐵鋸人角色列表'],
         )
       : null;
 
@@ -348,7 +348,7 @@ void main() {
                 _call('read', {'book': 'b1'}),
                 _call('submit', {
                   'books': [
-                    {'book': 'b1', 'reason': '穿越後獵魔，節奏快'},
+                    {'book': 'b1', 'reason': '穿越後獵影，節奏快'},
                   ],
                   'summary': '搜了穿越，讀過第一章',
                 }),
@@ -391,15 +391,15 @@ void main() {
     expect(started, (description: '爽文、穿越', depth: AiFindDepth.deep));
     expect(settings.getString(aiFindDepthKey), 'deep', reason: '下次停在深入');
     expect(find.text('推薦 · 1'), findsOneWidget);
-    expect(find.text('獵魔人'), findsOneWidget);
-    expect(find.text('穿越後獵魔，節奏快'), findsOneWidget);
+    expect(find.text('獵影人'), findsOneWidget);
+    expect(find.text('穿越後獵影，節奏快'), findsOneWidget);
     expect(find.text('搜了穿越，讀過第一章'), findsOneWidget);
     expect(find.text('深度：深入 · 12.8 萬 token'), findsOneWidget);
     expect(find.text('完成'), findsOneWidget);
 
     final record = saved.single;
     expect(record.id, session.id);
-    expect(record.picks.single.book.name, '獵魔人');
+    expect(record.picks.single.book.name, '獵影人');
     await tester.pumpWidget(const SizedBox.shrink());
     var written = false;
     unawaited(session.log.file().then((_) => written = true));
@@ -668,13 +668,13 @@ void main() {
       createdAt: 0,
       outcome: AiFindOutcome.found,
       summary: '搜了修仙',
-      picks: [(book: _book('凡人修仙傳'), reason: '完結的修仙')],
+      picks: [(book: _book('山野修行傳'), reason: '完結的修仙')],
       rounds: 9,
       tokens: 213000,
     );
     await show(tester, AiFindPage(prefs: await prefs(), record: shown));
     expect(find.text('深度：一般 · 21.3 萬 token'), findsOneWidget);
-    expect(find.text('凡人修仙傳'), findsOneWidget);
+    expect(find.text('山野修行傳'), findsOneWidget);
     expect(find.text('完成'), findsNothing);
 
     await show(
@@ -713,7 +713,7 @@ void main() {
           summary: '看過這些',
           passed: [
             (book: _book('誅仙'), reason: '文筆不合'),
-            (book: _book('凡人修仙傳'), reason: '節奏太慢'),
+            (book: _book('山野修行傳'), reason: '節奏太慢'),
           ],
         ),
         bookPage: (book) {
@@ -734,7 +734,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('誅仙'), findsOneWidget);
     expect(find.text('文筆不合'), findsOneWidget);
-    expect(find.text('凡人修仙傳'), findsOneWidget);
+    expect(find.text('山野修行傳'), findsOneWidget);
 
     await tester.tap(find.text('誅仙'));
     await tester.pumpAndSettle();
@@ -757,13 +757,13 @@ void main() {
         prefs: await prefs(),
         record: AiFindRecord(
           id: 'x',
-          description: '我喜歡海賊王',
+          description: '我喜歡星海王',
           depth: 'normal',
           createdAt: 0,
           outcome: AiFindOutcome.found,
           picks: [
-            (book: _book('海贼王之剑豪之心'), reason: '穿越者的劍豪路'),
-            (book: _book('海贼王之大文豪'), reason: '穿越成報社老闆的兒子'),
+            (book: _book('星海王之剑豪之心'), reason: '穿越者的劍豪路'),
+            (book: _book('星海王之大文豪'), reason: '穿越成報社老闆的兒子'),
           ],
         ),
         bookPage: (book) {
@@ -774,18 +774,18 @@ void main() {
       ),
     );
 
-    await tester.tap(find.text('海贼王之剑豪之心'));
+    await tester.tap(find.text('星海王之剑豪之心'));
     await tester.pumpAndSettle();
-    expect(find.text('詳情：海贼王之剑豪之心'), findsOneWidget);
+    expect(find.text('詳情：星海王之剑豪之心'), findsOneWidget);
 
-    Navigator.of(tester.element(find.text('詳情：海贼王之剑豪之心'))).pop();
+    Navigator.of(tester.element(find.text('詳情：星海王之剑豪之心'))).pop();
     await tester.pumpAndSettle();
     expect(find.text('推薦 · 2'), findsOneWidget, reason: '回到結果頁');
 
-    await tester.tap(find.text('海贼王之大文豪'));
+    await tester.tap(find.text('星海王之大文豪'));
     await tester.pumpAndSettle();
-    expect(find.text('詳情：海贼王之大文豪'), findsOneWidget);
-    expect(opened, ['海贼王之剑豪之心', '海贼王之大文豪']);
+    expect(find.text('詳情：星海王之大文豪'), findsOneWidget);
+    expect(opened, ['星海王之剑豪之心', '星海王之大文豪']);
   });
 
   testWidgets('pause stops at the start of the last saved round: the page '

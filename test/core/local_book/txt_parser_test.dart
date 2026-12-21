@@ -204,30 +204,30 @@ void main() {
     }
 
     test('《書名》作者：某某', () async {
-      expect(await importNamed('《斗破苍穹》作者：天蚕土豆.txt'), (
-        name: '斗破苍穹',
-        author: '天蚕土豆',
+      expect(await importNamed('《星河破晓》作者：白蚕先生.txt'), (
+        name: '星河破晓',
+        author: '白蚕先生',
       ));
     });
 
     test('前後還有字的《書名》', () async {
-      expect(await importNamed('[精校]《雪中悍刀行》烽火戏诸侯.txt'), (
-        name: '雪中悍刀行',
-        author: '[精校]烽火戏诸侯',
+      expect(await importNamed('[精校]《雪夜行舟》青灯说书人.txt'), (
+        name: '雪夜行舟',
+        author: '[精校]青灯说书人',
       ));
     });
 
     test('書名 作者：某某', () async {
-      expect(await importNamed('凡人修仙传 作者：忘语.txt'), (
-        name: '凡人修仙传',
-        author: '忘语',
+      expect(await importNamed('山野修行传 作者：默语.txt'), (
+        name: '山野修行传',
+        author: '默语',
       ));
     });
 
     test('Title by Author', () async {
-      expect(await importNamed('The Hobbit by Tolkien.txt'), (
-        name: 'The Hobbit',
-        author: 'Tolkien',
+      expect(await importNamed('The Lantern by Moorwood.txt'), (
+        name: 'The Lantern',
+        author: 'Moorwood',
       ));
     });
 

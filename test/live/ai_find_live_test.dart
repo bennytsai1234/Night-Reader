@@ -3,15 +3,16 @@
 /// （`docs/agents/ai-find-runs.md`）。會呼叫 AI 服務、花使用者的額度。
 ///
 /// ```sh
-/// NR_SOURCES=<書源 JSON> NR_CASES=test/live/ai_find_cases.json \
+/// NR_SOURCES=<書源 JSON> NR_CASES=<主資料夾>/.local/live/ai_find_cases.json \
 ///   NR_AI_KEY_FILE=<只放金鑰的檔> NR_OUT=<結果 JSON> \
 ///   tool/flutter_test.sh --run-skipped -t live test/live/ai_find_live_test.dart
 /// ```
 ///
 /// - `NR_SOURCES` 是使用者的整份匯出檔，整份存進暫存資料庫，搜尋範圍是全部
 ///   書源（同搜尋頁預設）。
-/// - `NR_CASES` 是案件集：每件 `id`、`description`、`depth`（quick、normal、
-///   deep），可以有 `shelf`（書架與閱讀紀錄，欄位同 `AiFindShelfEntry`，
+/// - `NR_CASES` 是案件集，放主資料夾的 `.local/live/`（git 忽略、不上傳；
+///   格式見 `test/live/ai_find_cases.example.json`）：每件 `id`、
+///   `description`、`depth`（quick、normal、deep），可以有 `shelf`（書架與閱讀紀錄，欄位同 `AiFindShelfEntry`，
 ///   `kind` 寫 novel、comic、audio，可以寫 `category`、`intro`；沒有書源，
 ///   AI 要看詳情得自己搜書名）。`NR_ONLY=<id,id>` 只跑這幾件。
 /// - 只給 `NR_SEARCH=<關鍵字,關鍵字>`、不給 `NR_CASES` 時不問 AI：照找書的

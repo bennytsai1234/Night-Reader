@@ -9,13 +9,13 @@ import 'package:night_reader/core/chinese/chinese_utils.dart';
 void main() {
   test('text normalized before the dictionary loads is redone after', () {
     expect(ChineseUtils.isInitialized, isFalse);
-    expect(normalizeSearchText('鬥羅大陸'), '鬥羅大陸');
+    expect(normalizeSearchText('鬥數星盤'), '鬥數星盤');
 
     ChineseUtils.initializeFromDictionaryData([
       for (final path in ChineseUtils.dictionaryAssetPaths)
         File(path).readAsStringSync(),
     ]);
 
-    expect(normalizeSearchText('鬥羅大陸'), '斗罗大陆');
+    expect(normalizeSearchText('鬥數星盤'), '斗数星盘');
   });
 }

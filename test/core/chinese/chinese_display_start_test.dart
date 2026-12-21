@@ -43,7 +43,7 @@ void main() {
     });
     await tester.pump();
     expect(ready, isTrue, reason: '字典好了');
-    expect(ChineseUtils.s2t('斗罗大陆'), '斗羅大陸');
-    expect(ChineseUtils.t2s('斗羅大陸'), '斗罗大陆');
+    expect(ChineseUtils.s2t('斗数星盘'), '斗數星盤');
+    expect(ChineseUtils.t2s('斗數星盤'), '斗数星盘');
   });
 }

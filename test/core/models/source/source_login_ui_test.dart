@@ -5,7 +5,7 @@ import 'package:night_reader/core/models/source/source_login_ui.dart';
 
 void main() {
   group('decodeLenientJson', () {
-    // 源倉庫一半的登入表單照 JS 的寫法填（欄位名不加引號），Legado 用 Gson
+    // 書源分享站一半的登入表單照 JS 的寫法填（欄位名不加引號），Legado 用 Gson
     // 的寬鬆模式照收，夜讀以前整份讀不出來。
     test('reads the loose JSON Gson accepts', () {
       final value = decodeLenientJson('''

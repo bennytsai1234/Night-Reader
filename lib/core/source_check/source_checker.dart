@@ -455,7 +455,7 @@ class SourceChecker {
           pageConcurrency: _config.checkContent
               ? null
               : _validationPageConcurrency,
-          // 有一頁抓不到時不拿殘缺的目錄抽樣（Codex 審查）。
+          // 有一頁抓不到時不拿殘缺的目錄抽樣（程式審查）。
           requireComplete: _config.checkContent,
         ),
         cameBackEmpty: (chapters) => chapters.every((c) => c.isVolume),
@@ -555,7 +555,7 @@ class SourceChecker {
     );
     if (head == null) return;
     // 一章一章抓：同時抓時，往後試的那一章可能被別的抽樣佔走，共用的
-    // 「這一段的請求從哪開始」也會讓診斷列出別章的請求（Codex 審查）。
+    // 「這一段的請求從哪開始」也會讓診斷列出別章的請求（程式審查）。
     final taken = <String>{head.chapter.url};
     final later = <({BookChapter chapter, String content})>[];
     for (final index in laterSampleIndexes(readableChapters)) {
@@ -731,7 +731,7 @@ class SourceChecker {
 
   /// 抽到的章裡有兩章一半以上是同一段文字，就不是這一章該有的正文：
   /// - 一章的正文裡有另一章的開頭：下一頁的規則抓過頭、跨到別章（2026-11-14
-  ///   独步小说第 97 章 26,810 字，把第 98 章也抓進來），記成正文失效；
+  ///   一個書源第 97 章 26,810 字，把第 98 章也抓進來），記成正文失效；
   /// - 共同的句子三分之一以上帶付費字樣：付費提示（整個書源標付費，ADR
   ///   0057）；
   /// - 其他（別本書的廣告這類一章一章重複的）：記成正文失效。
@@ -810,7 +810,7 @@ class SourceChecker {
     _stageRequestStart = _requests.lines.length;
     final transientBefore = falteredSince ?? _requests.transientResponses;
     bool siteFaltered() => _requests.transientResponses > transientBefore;
-    // 寫出時限：2026-11-13 御书屋的搜尋要 48 秒，AI 不知道校驗只等 20 秒，
+    // 寫出時限：曾有書源的搜尋要 48 秒，AI 不知道校驗只等 20 秒，
     // 原樣重跑、改 Cookie 猜了好幾輪。
     TimeoutException overTime() =>
         TimeoutException('$label檢查超時：超過 ${_config.timeoutSeconds} 秒（校驗設定的時限）');

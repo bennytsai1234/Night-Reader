@@ -43,7 +43,7 @@ void main() {
     final source = BookSource(bookSourceUrl: 'http://m.site.example');
 
     test('照試抓實際送出的編碼比：送 GBK、網站宣告 UTF-8 時寫出來', () {
-      // 2026-11-13 QQ文学网。不管規則怎麼寫（寬鬆的選項、JS 組網址），看的
+      // 2026-11-13 示范文学网。不管規則怎麼寫（寬鬆的選項、JS 組網址），看的
       // 是請求裡關鍵字被編成哪一種。
       expect(
         searchCharsetFact(
@@ -109,7 +109,7 @@ void main() {
   });
 
   test('開場的網頁連到的別的網域照次數列，同一個網站的其他開頭另外列', () {
-    // 2026-11-13 肉肉屋：封面圖在姊妹站的網域。
+    // 2026-11-13 示范屋：封面圖在姊妹站的網域。
     final fact = otherDomainsFact(
       BookSource(bookSourceUrl: 'https://www.site.example'),
       _probe(
@@ -119,7 +119,7 @@ void main() {
             '<a href="https://m2.site.example/x">手機版</a>'
             '<a href="/book/1">書</a>'
             '<script>uaredirect("https://m.mirror.example/book/1");</script>'
-            '<p>Powered by 免费小说网（https://www.footer.example）</p>',
+            '<p>Powered by 示范小说网（https://www.footer.example）</p>',
       ),
     );
     expect(fact, contains('img.sister.example 2'));
@@ -128,7 +128,7 @@ void main() {
     final lines = fact!.split('\n');
     expect(lines.first, isNot(contains('site.example 1')));
     expect(lines.first, isNot(contains('m2.site.example')));
-    // 2026-11-13 御书屋：手機版搜尋要 48 秒，電腦版 2 秒。書源自己的開頭
+    // 2026-11-13 范例书屋：手機版搜尋要 48 秒，電腦版 2 秒。書源自己的開頭
     // （www.site.example）不列；試抓的網頁在 m.site.example，上面的相對連結
     // 也連到那裡。
     expect(lines.last, startsWith('開場抓到的網頁連到同一個網站的其他開頭（出現次數）：'));

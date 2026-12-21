@@ -207,7 +207,7 @@ void main() {
       );
       expect(
         trialPolicyFor(
-          source('@js:JSON.stringify({proxy:"http://1.2.3.4:80"})'),
+          source('@js:JSON.stringify({proxy:"http://192.0.2.4:80"})'),
         ).trial?.proxy,
         isNull,
       );

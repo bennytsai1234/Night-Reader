@@ -146,11 +146,11 @@ void main() {
     final job = _Job();
     work.begin(
       job,
-      const BackgroundWorkStatus(title: 'AI 修復 · 筆趣閣', text: '第 3 輪'),
+      const BackgroundWorkStatus(title: 'AI 修復 · 範例書閣', text: '第 3 輪'),
     );
     await _flush();
 
-    expect(platform.calls, ['show AI 修復 · 筆趣閣｜第 3 輪｜null']);
+    expect(platform.calls, ['show AI 修復 · 範例書閣｜第 3 輪｜null']);
   });
 
   test('notification permission is asked before the first job only', () async {

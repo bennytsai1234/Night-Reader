@@ -82,7 +82,7 @@ class _Library implements AiFindLibrary {
     return Book(
       name: book.name,
       author: book.author ?? '',
-      intro: detailIntro ?? '${book.name}：穿越後獵魔升級',
+      intro: detailIntro ?? '${book.name}：穿越後獵影升級',
       kind: '玄幻,完結',
     );
   }
@@ -131,23 +131,23 @@ class _Library implements AiFindLibrary {
     int category,
     int page,
     CancelToken cancelToken,
-  ) async => [_book('獵魔人'), _book('排行新書')];
+  ) async => [_book('獵影人'), _book('排行新書')];
 
   @override
   Future<AiFindWorkNames?> workNames(
     String name,
     CancelToken cancelToken,
-  ) async => name == '鏈鋸人'
+  ) async => name == '鐵鋸人'
       ? (
-          title: '鏈鋸人',
-          names: {'台灣': '鏈鋸人', '中國大陸': '电锯人'},
-          aliases: ['電鋸人', 'Chainsaw Man'],
-          intro: '《鏈鋸人》是由日本漫畫家藤本樹所創作的黑暗奇幻少年漫畫。',
-          others: ['鏈鋸人角色列表'],
+          title: '鐵鋸人',
+          names: {'台灣': '鐵鋸人', '中國大陸': '钢锯人'},
+          aliases: ['鋼鋸人', 'Chainsaw Man'],
+          intro: '《鐵鋸人》是由日本漫畫家藤本樹所創作的黑暗奇幻少年漫畫。',
+          others: ['鐵鋸人角色列表'],
         )
       : null;
 
-  /// 給了時書架上是這一本（有書源、有分類與簡介），不然是沒有書源的詭秘之主。
+  /// 給了時書架上是這一本（有書源、有分類與簡介），不然是沒有書源的霧港之主。
   SearchBook? shelfBook;
 
   /// 書架那本的簡介（沒給時是固定的一句）。
@@ -161,8 +161,8 @@ class _Library implements AiFindLibrary {
     for (var i = 0; i < shelfCount; i++)
       if (i == 0)
         (
-          name: shelfBook?.name ?? '詭秘之主',
-          author: shelfBook?.author ?? '烏賊',
+          name: shelfBook?.name ?? '霧港之主',
+          author: shelfBook?.author ?? '海鯨',
           kind: BookSourceKind.novel,
           onShelf: true,
           local: false,
@@ -269,7 +269,7 @@ void main() {
   test('search, detail, a rejected submit, reading, then an accepted '
       'submit: the picks are the books the tools found', () async {
     final library = _Library({
-      '穿越': [_book('獵魔人'), _book('斬妖'), _book('漫畫獵魔', type: 2)],
+      '穿越': [_book('獵影人'), _book('斬獸'), _book('漫畫獵影', type: 2)],
     });
     final ai = _Ai([
       _calls([
@@ -285,8 +285,8 @@ void main() {
           'submit',
           {
             'books': [
-              {'book': 'b1', 'reason': '獵魔'},
-              {'book': 'b2', 'reason': '斬妖'},
+              {'book': 'b1', 'reason': '獵影'},
+              {'book': 'b2', 'reason': '斬獸'},
               {'book': 'b9', 'reason': '編的'},
             ],
             'summary': '先交',
@@ -307,7 +307,7 @@ void main() {
           'submit',
           {
             'books': [
-              {'book': 'b1', 'reason': '穿越後獵魔，節奏快'},
+              {'book': 'b1', 'reason': '穿越後獵影，節奏快'},
               {'book': 'b2', 'reason': '升級爽文'},
             ],
             'summary': '搜了穿越，讀過兩本',
@@ -319,25 +319,25 @@ void main() {
     await find.start();
 
     expect(find.outcome, AiFindOutcome.found);
-    expect(find.picks.map((p) => p.book.name), ['獵魔人', '斬妖']);
-    expect(find.picks.first.reason, '穿越後獵魔，節奏快');
+    expect(find.picks.map((p) => p.book.name), ['獵影人', '斬獸']);
+    expect(find.picks.first.reason, '穿越後獵影，節奏快');
     expect(find.summary, '搜了穿越，讀過兩本');
     expect(find.tokens, 6 * 1100, reason: '每輪送出加回覆');
     expect(find.rounds, hasLength(6));
 
     final search = ai.toolResults(2).first;
     expect(search, contains('共 3 本'));
-    expect(search, contains('b1｜獵魔人｜作者'));
+    expect(search, contains('b1｜獵影人｜作者'));
     expect(search, contains('1 個書源'));
     expect(
       ai.toolResults(2).last,
-      contains('詭秘之主｜烏賊｜小說｜讀了 2.0 小時｜讀到第 100／1400 章'),
+      contains('霧港之主｜海鯨｜小說｜讀了 2.0 小時｜讀到第 100／1400 章'),
     );
 
     final rejected = ai.toolResults(4).single;
     expect(rejected, contains('交出被退回'));
-    expect(rejected, contains('b1《獵魔人》：還沒讀過正文'), reason: '一次列出每本不合的');
-    expect(rejected, contains('b2《斬妖》：還沒讀過正文'));
+    expect(rejected, contains('b1《獵影人》：還沒讀過正文'), reason: '一次列出每本不合的');
+    expect(rejected, contains('b2《斬獸》：還沒讀過正文'));
     expect(rejected, contains('b9：沒有這個編號'));
 
     final reads = ai.toolResults(5);
@@ -345,14 +345,14 @@ void main() {
     expect(reads[1], contains('第 2／2 章（最後一章） 第2章'));
     expect(reads.last, contains('第 3 章讀不到：沒有這一章'));
     expect(ai.toolResults(6).single, contains('這是 3000 到 4500，這章讀完了'));
-    expect(library.calls, isNot(contains('chapter 漫畫獵魔 1')));
+    expect(library.calls, isNot(contains('chapter 漫畫獵影 1')));
   });
 
   test(
     'the same book found again keeps its number and what was checked',
     () async {
       final library = _Library({
-        '穿越': [_book('獵魔人')],
+        '穿越': [_book('獵影人')],
       });
       final ai = _Ai([
         _calls([
@@ -386,10 +386,10 @@ void main() {
       expect(ai.toolResults(4).single, contains('s1｜A 站｜小說'));
       expect(ai.toolResults(5).single, contains('0｜月票榜'));
       final ranking = ai.toolResults(6).single;
-      expect(ranking, contains('b1｜獵魔人'), reason: '排行裡的同一本還是 b1');
+      expect(ranking, contains('b1｜獵影人'), reason: '排行裡的同一本還是 b1');
       expect(ranking, contains('b2｜排行新書'));
       expect(find.outcome, AiFindOutcome.found);
-      expect(find.picks.single.book.name, '獵魔人');
+      expect(find.picks.single.book.name, '獵影人');
     },
   );
 
@@ -413,7 +413,7 @@ void main() {
     ]);
     final found = session(
       _Library({
-        '穿越': [_book('獵魔人')],
+        '穿越': [_book('獵影人')],
       }),
       quick,
       depth: AiFindDepth.quick,
@@ -454,8 +454,8 @@ void main() {
           'submit',
           {
             'books': [
-              {'book': 'b1', 'reason': '獵魔'},
-              {'book': 'b2', 'reason': '斬妖'},
+              {'book': 'b1', 'reason': '獵影'},
+              {'book': 'b2', 'reason': '斬獸'},
             ],
             'summary': '先交',
           },
@@ -469,8 +469,8 @@ void main() {
           'submit',
           {
             'books': [
-              {'book': 'b1', 'reason': '獵魔，最後一章是斷更公告，可能太監'},
-              {'book': 'b2', 'reason': '斬妖'},
+              {'book': 'b1', 'reason': '獵影，最後一章是斷更公告，可能太監'},
+              {'book': 'b2', 'reason': '斬獸'},
             ],
             'summary': '讀過頭尾',
           },
@@ -479,16 +479,16 @@ void main() {
     ]);
     final find = session(
       _Library({
-        '穿越': [_book('獵魔人'), _book('斬妖')],
+        '穿越': [_book('獵影人'), _book('斬獸')],
       }),
       ai,
       depth: AiFindDepth.deep,
     );
     await find.start();
     final rejected = ai.toolResults(4).single;
-    expect(rejected, contains('b1《獵魔人》：還沒讀過最後一章'));
+    expect(rejected, contains('b1《獵影人》：還沒讀過最後一章'));
     expect(rejected, isNot(contains('b2')), reason: '讀了第 2／2 章就是最後一章');
-    expect(find.picks.map((p) => p.book.name), ['獵魔人', '斬妖']);
+    expect(find.picks.map((p) => p.book.name), ['獵影人', '斬獸']);
   });
 
   test('the AI is told how many books to find; handing in more is sent back '
@@ -502,8 +502,8 @@ void main() {
           'submit',
           {
             'books': [
-              {'book': 'b1', 'reason': '獵魔'},
-              {'book': 'b2', 'reason': '斬妖'},
+              {'book': 'b1', 'reason': '獵影'},
+              {'book': 'b2', 'reason': '斬獸'},
             ],
             'summary': '兩本',
           },
@@ -514,7 +514,7 @@ void main() {
           'submit',
           {
             'books': [
-              {'book': 'b2', 'reason': '斬妖'},
+              {'book': 'b2', 'reason': '斬獸'},
             ],
             'summary': '最合的一本',
           },
@@ -523,7 +523,7 @@ void main() {
     ]);
     final find = session(
       _Library({
-        '穿越': [_book('獵魔人'), _book('斬妖')],
+        '穿越': [_book('獵影人'), _book('斬獸')],
       }),
       ai,
       depth: AiFindDepth.quick,
@@ -532,7 +532,7 @@ void main() {
     await find.start();
     expect(ai.seen.first[1].content, contains('# 本數\n1'));
     expect(ai.toolResults(3).single, contains('交了 2 本，使用者要 1 本：挑最合的 1 本再交'));
-    expect(find.picks.map((p) => p.book.name), ['斬妖']);
+    expect(find.picks.map((p) => p.book.name), ['斬獸']);
   });
 
   test('submit reads passed leniently: missing or broken is empty, broken '
@@ -586,7 +586,7 @@ void main() {
     ]);
     final find = session(
       _Library({
-        '穿越': [_book('獵魔人')],
+        '穿越': [_book('獵影人')],
       }),
       ai,
       depth: AiFindDepth.quick,
@@ -646,8 +646,8 @@ void main() {
   test('searches in one reply run at the same time, the same search runs '
       'once, and the results come back in call order', () async {
     final library = _Library({
-      '穿越': [_book('獵魔人')],
-      '爽文': [_book('斬妖')],
+      '穿越': [_book('獵影人')],
+      '爽文': [_book('斬獸')],
     })..searchGate = Completer<void>();
     final ai = _Ai([
       _calls([
@@ -669,7 +669,7 @@ void main() {
     expect(results, hasLength(3));
     expect(results[0], contains('搜尋「穿越」'));
     expect(results[1], contains('搜尋「爽文」'));
-    expect(results[2], contains('b1｜獵魔人'));
+    expect(results[2], contains('b1｜獵影人'));
     expect(find.rounds.first.detail, contains('搜尋「穿越」小說，找到 1 本'));
     expect(find.rounds.first.detail, isNot(contains('…')));
   });
@@ -679,13 +679,13 @@ void main() {
     () async {
       final ai = _Ai([
         _calls([
-          ('search', {'keyword': '穿越；獵魔'}),
+          ('search', {'keyword': '穿越；獵影'}),
           ('shelf', <String, Object?>{}),
         ]),
       ]);
       final find = session(_Library({}), ai);
       await find.start();
-      expect(find.rounds.first.detail, '搜尋「穿越；獵魔」小說，找到 0 本；看書架與閱讀紀錄');
+      expect(find.rounds.first.detail, '搜尋「穿越；獵影」小說，找到 0 本；看書架與閱讀紀錄');
     },
   );
 
@@ -738,7 +738,7 @@ void main() {
     ]);
     await session(
       _Library({
-        '穿越': [_book('獵魔人')],
+        '穿越': [_book('獵影人')],
       }),
       ai,
     ).start();
@@ -784,13 +784,13 @@ void main() {
       'are counted', () async {
     final library =
         _Library({
-            '咒術迴戰': [_book('咒術迴戰'), _book('咒術迴戰：反派第一人'), _book('我在忍界搞咒術')],
+            '符術迴響': [_book('符術迴響'), _book('符術迴響：反派第一人'), _book('我在忍界搞符術')],
           })
           ..pending = 40
-          ..tierOf = {'咒術迴戰': 0, '咒術迴戰：反派第一人': 1, '我在忍界搞咒術': 2};
+          ..tierOf = {'符術迴響': 0, '符術迴響：反派第一人': 1, '我在忍界搞符術': 2};
     final ai = _Ai([
       _calls([
-        ('search', {'keyword': '咒術迴戰'}),
+        ('search', {'keyword': '符術迴響'}),
       ]),
     ]);
     await session(library, ai).start();
@@ -799,12 +799,12 @@ void main() {
     final lines = result.split('\n');
     expect(lines.sublist(1), [
       '## 完全相符',
-      startsWith('b1｜咒術迴戰｜'),
+      startsWith('b1｜符術迴響｜'),
       '## 部分相符',
-      startsWith('b2｜咒術迴戰：反派第一人｜'),
+      startsWith('b2｜符術迴響：反派第一人｜'),
     ]);
     expect(lines.first, contains('另有 1 本書名與作者都不含這個詞，沒列出'));
-    expect(lines[2], endsWith('｜簡介：咒術迴戰 的簡介'));
+    expect(lines[2], endsWith('｜簡介：符術迴響 的簡介'));
   });
 
   test('a filter keeps the searched books whose name, category or intro has '
@@ -817,27 +817,27 @@ void main() {
           ..kind = kind;
     final library = _Library({
       '穿越': [
-        withIntro('穿越射鵰', '郭靖的兄弟', kind: '武俠,後宮'),
-        withIntro('穿越之偷香', '回到金庸的世界，一路后宫'),
-        withIntro('穿越金庸', '一心練武，無女主'),
+        withIntro('穿越射鷹', '郭靖的兄弟', kind: '武俠,後宮'),
+        withIntro('穿越之夜行', '回到錦庸的世界，一路后宫'),
+        withIntro('穿越錦庸', '一心練武，無女主'),
         withIntro('穿越末世', '末世求生，後宮'),
       ],
-    })..tierOf = {'穿越射鵰': 0};
+    })..tierOf = {'穿越射鷹': 0};
     final ai = _Ai([
       _calls([
-        ('search', {'keyword': '穿越', 'filter': '後宮 金庸|射鵰'}),
+        ('search', {'keyword': '穿越', 'filter': '後宮 錦庸|射鷹'}),
         ('search', {'keyword': '穿越', 'filter': '星際'}),
       ]),
     ]);
     return session(library, ai).start().then((_) {
       final results = ai.toolResults(2);
       final lines = results.first.split('\n');
-      expect(lines.first, contains('篩選「後宮 金庸|射鵰」：4 本裡符合 2 本'));
+      expect(lines.first, contains('篩選「後宮 錦庸|射鷹」：4 本裡符合 2 本'));
       expect(lines.sublist(1), [
         '## 完全相符',
-        startsWith('b1｜穿越射鵰｜'),
+        startsWith('b1｜穿越射鷹｜'),
         '## 部分相符',
-        startsWith('b2｜穿越之偷香｜'),
+        startsWith('b2｜穿越之夜行｜'),
       ]);
       expect(results.last, contains('篩選「星際」：4 本裡符合 0 本'));
       expect(
@@ -853,7 +853,7 @@ void main() {
         AiToolCall(id: 'c', name: 'search', arguments: jsonEncode(args));
     expect(
       readAiFindCall(call({'keyword': '穿越', 'filter': '後宮'})).key,
-      isNot(readAiFindCall(call({'keyword': '穿越', 'filter': '金庸'})).key),
+      isNot(readAiFindCall(call({'keyword': '穿越', 'filter': '錦庸'})).key),
     );
     expect(
       readAiFindCall(call({'keyword': '穿越', 'filter': ' | '})).key,
@@ -864,9 +864,9 @@ void main() {
 
   test('filter groups split on spaces, commas and 、; words in a group on '
       'a half or full width bar', () {
-    expect(aiFindFilterGroups('後宮　金庸|射鵰、ABC｜銀河'), [
+    expect(aiFindFilterGroups('後宮　錦庸|射鷹、ABC｜銀河'), [
       ['後宮'],
-      ['金庸', '射鵰'],
+      ['錦庸', '射鷹'],
       ['ABC', '銀河'],
     ]);
     expect(aiFindFilterGroups('|｜'), isEmpty);
@@ -876,8 +876,8 @@ void main() {
       'and a shelf book with a source gets a number to look at and '
       'recommend', () async {
     final library = _Library({})
-      ..shelfBook = _book('偷香高手', author: '小刀')
-      ..detailIntro = '穿越到金庸的世界';
+      ..shelfBook = _book('夜行高手', author: '小刀')
+      ..detailIntro = '穿越到錦庸的世界';
     final ai = _Ai([
       _calls([('shelf', {})]),
       _calls([
@@ -902,36 +902,36 @@ void main() {
     expect(
       shelf,
       contains(
-        'b1｜偷香高手｜小刀｜小說｜讀了 2.0 小時｜讀到第 100／1400 章｜'
+        'b1｜夜行高手｜小刀｜小說｜讀了 2.0 小時｜讀到第 100／1400 章｜'
         '分類：都市,後宮｜簡介：穿越後的豔遇人生',
       ),
     );
-    expect(library.calls, containsAll(['detail 偷香高手', 'chapter 偷香高手 1']));
-    expect(find.picks.single.book.name, '偷香高手');
+    expect(library.calls, containsAll(['detail 夜行高手', 'chapter 夜行高手 1']));
+    expect(find.picks.single.book.name, '夜行高手');
   });
 
   test('a book on the shelf found again by a search keeps its number and '
       'takes the sources and the longer intro the search found, even when '
       'the shelf has no author', () async {
     ChineseUtils.initializeFromDictionaryData(['', '', '', '']);
-    final found = _book('偷香高手', author: '六如和尚')
-      ..intro = '主角變成宋青書，金庸十四本小說的大亂世'
+    final found = _book('夜行高手', author: '六空和尚')
+      ..intro = '主角變成宋清畫，錦庸十四本小說的大亂世'
       ..addOrigin('https://b.test', name: 'B 站');
     final library = _Library({
-      '偷香': [found],
-    })..shelfBook = _book('偷香高手', author: '');
+      '夜行': [found],
+    })..shelfBook = _book('夜行高手', author: '');
     final ai = _Ai([
       _calls([('shelf', {})]),
       _calls([
-        ('search', {'keyword': '偷香', 'filter': '金庸'}),
+        ('search', {'keyword': '夜行', 'filter': '錦庸'}),
       ]),
     ]);
     await session(library, ai).start();
     final search = ai.toolResults(3).single;
     expect(search, contains('符合 1 本'));
-    expect(search, contains('b1｜偷香高手｜六如和尚'), reason: '同一個網址，作者補上');
+    expect(search, contains('b1｜夜行高手｜六空和尚'), reason: '同一個網址，作者補上');
     expect(search, contains('2 個書源'));
-    expect(search, contains('金庸十四本'));
+    expect(search, contains('錦庸十四本'));
     expect(search, isNot(contains('b2')));
   });
 
@@ -939,7 +939,7 @@ void main() {
       'piece of it is left', () async {
     const secret = 'token-abc-123456';
     final library = _Library({})
-      ..shelfBook = _book('偷香高手')
+      ..shelfBook = _book('夜行高手')
       ..shelfIntro = '${'穿' * 55}$secret 之後的故事'
       ..secrets.add(secret);
     final ai = _Ai([
@@ -966,7 +966,7 @@ void main() {
           'submit',
           {
             'books': [
-              {'book': 'b1', 'reason': '獵魔'},
+              {'book': 'b1', 'reason': '獵影'},
             ],
             'summary': '先交',
           },
@@ -975,19 +975,19 @@ void main() {
     ]);
     await session(
       _Library({
-        '穿越': [_book('獵魔人')],
+        '穿越': [_book('獵影人')],
       }),
       ai,
       depth: AiFindDepth.deep,
       count: 1,
     ).start();
-    expect(ai.toolResults(4).single, contains('b1《獵魔人》：還沒讀過正文'));
+    expect(ai.toolResults(4).single, contains('b1《獵影人》：還沒讀過正文'));
   });
 
   test('a submit before a detail in the same reply is judged before that '
       'detail runs', () async {
     final library = _Library({
-      '穿越': [_book('獵魔人')],
+      '穿越': [_book('獵影人')],
     });
     final ai = _Ai([
       _calls([
@@ -998,7 +998,7 @@ void main() {
           'submit',
           {
             'books': [
-              {'book': 'b1', 'reason': '獵魔'},
+              {'book': 'b1', 'reason': '獵影'},
             ],
             'summary': '先交',
           },
@@ -1008,18 +1008,18 @@ void main() {
     ]);
     await session(library, ai).start();
     final results = ai.toolResults(3);
-    expect(results.first, contains('b1《獵魔人》：還沒看過詳情'));
+    expect(results.first, contains('b1《獵影人》：還沒看過詳情'));
     expect(results.last, contains('# b1 的詳情'));
   });
 
   test('the same book spelled with different width or spaces keeps one '
       'number and cannot be recommended twice', () async {
     final library = _Library({
-      '獵魔': [_book('獵魔人')],
+      '獵影': [_book('獵影人')],
       '人': [
         SearchBook(
           bookUrl: 'https://b.test/x',
-          name: '獵魔 人',
+          name: '獵影 人',
           author: '作者',
           origin: 'https://b.test',
         ),
@@ -1027,7 +1027,7 @@ void main() {
     });
     final ai = _Ai([
       _calls([
-        ('search', {'keyword': '獵魔'}),
+        ('search', {'keyword': '獵影'}),
         ('search', {'keyword': '人'}),
       ]),
     ]);
@@ -1049,7 +1049,7 @@ void main() {
     ]);
     await session(
       _Library({
-        '穿越': [_book('獵魔人')],
+        '穿越': [_book('獵影人')],
       }),
       ai,
     ).start();
@@ -1060,24 +1060,24 @@ void main() {
       'entry', () async {
     final ai = _Ai([
       _calls([
-        ('names', {'name': '鏈鋸人'}),
+        ('names', {'name': '鐵鋸人'}),
         ('names', {'name': '沒有這部'}),
       ]),
     ]);
     await session(_Library({}), ai).start();
     final results = ai.toolResults(2);
-    expect(results.first, contains('條目《鏈鋸人》'));
-    expect(results.first, contains('中國大陸：电锯人'));
-    expect(results.first, contains('開頭：《鏈鋸人》是由日本漫畫家'));
-    expect(results.first, contains('別名（轉到這個條目的名稱）：電鋸人、Chainsaw Man'));
-    expect(results.first, contains('同一個詞搜到的其他條目：鏈鋸人角色列表'));
+    expect(results.first, contains('條目《鐵鋸人》'));
+    expect(results.first, contains('中國大陸：钢锯人'));
+    expect(results.first, contains('開頭：《鐵鋸人》是由日本漫畫家'));
+    expect(results.first, contains('別名（轉到這個條目的名稱）：鋼鋸人、Chainsaw Man'));
+    expect(results.first, contains('同一個詞搜到的其他條目：鐵鋸人角色列表'));
     expect(results.last, contains('中文維基百科沒有「沒有這部」的條目'));
   });
 
   test('a detail with HTML tags and line breaks reads as plain text', () async {
     final library = _Library({
-      '穿越': [_book('獵魔人')],
-    })..detailIntro = '<div class="intro">獵魔人：<br>穿越後<b>獵魔</b>升級</div>';
+      '穿越': [_book('獵影人')],
+    })..detailIntro = '<div class="intro">獵影人：<br>穿越後<b>獵影</b>升級</div>';
     final ai = _Ai([
       _calls([
         ('search', {'keyword': '穿越'}),
@@ -1088,7 +1088,7 @@ void main() {
     ]);
     await session(library, ai).start();
     final detail = ai.toolResults(3).single;
-    expect(detail, contains('簡介：獵魔人：\n穿越後獵魔升級'));
+    expect(detail, contains('簡介：獵影人：\n穿越後獵影升級'));
     expect(detail, isNot(contains('<')));
   });
 
@@ -1096,7 +1096,7 @@ void main() {
       'reads and in the log', () async {
     const secret = 'token-abc-123456';
     final library = _Library({
-      '穿越': [_book('獵魔人$secret')],
+      '穿越': [_book('獵影人$secret')],
     })..secrets.add(secret);
     final ai = _Ai([
       _calls([
@@ -1118,7 +1118,7 @@ void main() {
     const right = 'RIGHTz3Pm';
     final library =
         _Library({
-            '穿越': [_book('獵魔人')],
+            '穿越': [_book('獵影人')],
           })
           ..secrets.add('$left$right')
           ..chapterText = '${'字' * 2996}$left$right${'尾' * 1000}';
@@ -1269,7 +1269,7 @@ void main() {
       'a nearly used read budget adds a reminder with the characters left',
       () async {
         final library = _Library({
-          '穿越': [_book('獵魔人')],
+          '穿越': [_book('獵影人')],
         });
         final ai = _Ai([
           _calls([
@@ -1290,7 +1290,7 @@ void main() {
     test('at the read budget no more reading runs; a submit without the deep '
         'checks is still accepted', () async {
       final library = _Library({
-        '穿越': [_book('獵魔人')],
+        '穿越': [_book('獵影人')],
       });
       final ai = _Ai([
         _calls([
@@ -1319,14 +1319,14 @@ void main() {
       expect(ai.toolResults(3).single, contains('不能再讀'));
       expect(library.calls.where((call) => call.startsWith('detail')), isEmpty);
       expect(find.outcome, AiFindOutcome.found);
-      expect(find.picks.single.book.name, '獵魔人');
+      expect(find.picks.single.book.name, '獵影人');
     });
 
     test('a huge detail intro, explore list and shelf are cut to one call\'s '
         'length', () async {
       final library =
           _Library({
-              '穿越': [_book('獵魔人')],
+              '穿越': [_book('獵影人')],
             })
             ..detailIntro = '介' * (aiFindDetailIntroLength + 500)
             ..exploreCategoryCount = 1000
@@ -1367,7 +1367,7 @@ void main() {
       'the read count is saved with the paused find and resumed from it',
       () async {
         final library = _Library({
-          '穿越': [_book('獵魔人')],
+          '穿越': [_book('獵影人')],
         });
         final ai = _Ai([
           _calls([
@@ -1449,7 +1449,7 @@ void main() {
 
   group('pause and resume', () {
     _Library library() => _Library({
-      '穿越': [_book('獵魔人'), _book('斬妖')],
+      '穿越': [_book('獵影人'), _book('斬獸')],
     });
     List<AiReply> script() => [
       _calls([
@@ -1468,8 +1468,8 @@ void main() {
           'submit',
           {
             'books': [
-              {'book': 'b1', 'reason': '獵魔'},
-              {'book': 'b2', 'reason': '斬妖'},
+              {'book': 'b1', 'reason': '獵影'},
+              {'book': 'b2', 'reason': '斬獸'},
             ],
             'summary': '先交',
           },
@@ -1487,7 +1487,7 @@ void main() {
           'submit',
           {
             'books': [
-              {'book': 'b1', 'reason': '穿越後獵魔'},
+              {'book': 'b1', 'reason': '穿越後獵影'},
               {'book': 'b2', 'reason': '升級爽文'},
             ],
             'summary': '讀過兩本',
@@ -1516,7 +1516,7 @@ void main() {
         await full.start();
         expect(ai.seen.first[1].content, endsWith('# 不想看的\n女頻、後宮'));
         expect(full.outcome, AiFindOutcome.found);
-        expect(full.picks.map((p) => p.book.name), ['獵魔人', '斬妖']);
+        expect(full.picks.map((p) => p.book.name), ['獵影人', '斬獸']);
         expect(saved, hasLength(6));
 
         for (final (k, progress) in saved.indexed) {
@@ -1542,7 +1542,7 @@ void main() {
             reason: '從第 ${k + 1} 輪前接著做',
           );
           expect(resumed.outcome, full.outcome);
-          expect(resumed.picks.map((p) => p.book.name), ['獵魔人', '斬妖']);
+          expect(resumed.picks.map((p) => p.book.name), ['獵影人', '斬獸']);
           expect(
             resumed.picks.first.book.origins,
             full.picks.first.book.origins,

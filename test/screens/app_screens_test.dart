@@ -122,7 +122,7 @@ final scenarios = <String, (Map<String, Object>, Steps)>{
         () => getIt<AiFindDao>().upsert(
           AiFindRecord(
             id: 'shot',
-            description: '爽文、穿越，我在看《咒術迴戰》和《鏈鋸人》，想要更刺激的',
+            description: '爽文、穿越，我在看《符術迴響》和《鐵鋸人》，想要更刺激的',
             depth: 'normal',
             createdAt: DateTime(2026, 11, 13, 21).millisecondsSinceEpoch,
             outcome: AiFindOutcome.found,
@@ -306,7 +306,7 @@ final scenarios = <String, (Map<String, Object>, Steps)>{
     const {},
     (t) async {
       await openMine(t, '書源管理');
-      await t.longPress(find.text('筆趣閣').first);
+      await t.longPress(find.text('範例書閣').first);
       await settle(t, const Duration(milliseconds: 900));
     },
   ),
@@ -314,7 +314,7 @@ final scenarios = <String, (Map<String, Object>, Steps)>{
     const {},
     (t) async {
       await openMine(t, '書源管理');
-      await t.longPress(find.text('筆趣閣').first);
+      await t.longPress(find.text('範例書閣').first);
       await settle(t, const Duration(milliseconds: 900));
       await tapText(t, '選取');
       await tapTooltip(t, '更多批次操作');

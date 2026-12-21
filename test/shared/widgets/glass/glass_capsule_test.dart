@@ -20,7 +20,7 @@ void main() {
                 children: [
                   Flexible(
                     child: GlassCapsule(
-                      label: '起點中文網・全本小說免費閱讀（備用）',
+                      label: '範例中文網・全本小說免費閱讀（備用）',
                       icon: Icons.layers_outlined,
                       trailingIcon: Icons.expand_more_rounded,
                       selected: true,

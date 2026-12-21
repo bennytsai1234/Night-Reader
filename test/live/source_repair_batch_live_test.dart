@@ -11,8 +11,10 @@
 /// `FLUTTER_TEST_WALL=0` 關掉 `tool/flutter_test.sh` 預設 20 分鐘的整次時限，
 /// 時限交給這個測試自己的逾時；整批沒跑完就停，結果檔不會寫出來。
 ///
-/// - 給了 `NR_CASES`（案件集，`test/live/ai_repair_cases.json`）時，`NR_SOURCES`
-///   是使用者的整份匯出檔，照案件集的名稱與網址挑出書源；
+/// - 給了 `NR_CASES`（案件集，放主資料夾的
+///   `.local/live/ai_repair_cases.json`，git 忽略、不上傳；格式見
+///   `test/live/ai_repair_cases.example.json`）時，`NR_SOURCES` 是使用者的
+///   整份匯出檔，照案件集的名稱與網址挑出書源；
 ///   `NR_ONLY=<名稱,名稱>` 只跑案件集裡這幾件（照 `name` 整個比對，含表情符號）。
 ///   案件集裡有、匯出檔找不到的，或 `NR_ONLY` 有對不上的名稱，直接停下，不跑。
 /// - `NR_AI_URL` 是服務網址，預設 DeepSeek（`https://api.deepseek.com`）；

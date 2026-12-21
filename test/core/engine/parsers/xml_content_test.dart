@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/parsers/analyze_by_css.dart';
 import 'package:night_reader/core/engine/parsers/analyze_by_xpath.dart';
 
-/// 網站回 XML 時，CSS 規則也照 Legado（Jsoup 的 XML 解析器）讀；轻文库小说
+/// 網站回 XML 時，CSS 規則也照 Legado（Jsoup 的 XML 解析器）讀；有的書源
 /// 的目錄是 `<volume>` 裡放 `<chapter>`，規則是 `volume,chapter`。
 void main() {
   const toc = '''<?xml version="1.0" encoding="utf-8"?>

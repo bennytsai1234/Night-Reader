@@ -69,12 +69,12 @@ void main() {
   testWidgets('the check keyword fills the field and starts debugging', (
     tester,
   ) async {
-    await open(tester, source(checkKey: '斗羅'));
-    expect(find.widgetWithText(TextField, '斗羅'), findsOneWidget);
+    await open(tester, source(checkKey: '星羅'));
+    expect(find.widgetWithText(TextField, '星羅'), findsOneWidget);
 
-    await tester.tap(find.widgetWithText(GestureDetector, '斗羅').last);
+    await tester.tap(find.widgetWithText(GestureDetector, '星羅').last);
     await tester.pump();
-    expect(pushedKey(tester), '斗羅');
+    expect(pushedKey(tester), '星羅');
   });
 
   testWidgets('the first explore category debugs from discovery', (

@@ -130,7 +130,7 @@ void main() {
       );
       await getIt<BookSourceDao>().deleteByUrls([
         kOrigin,
-        'https://www.sample.org',
+        'https://www.sample.example',
       ]);
       await getIt<BookSourceDao>().upsertAll([
         for (var i = 0; i < _sourceCount; i++) _source(i),

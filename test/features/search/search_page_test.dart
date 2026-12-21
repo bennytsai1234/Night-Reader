@@ -983,7 +983,7 @@ void main() {
     await tester.pump();
     expect(searchTap(), isNull);
 
-    await tester.enterText(find.byType(TextField), '斗破');
+    await tester.enterText(find.byType(TextField), '夜航');
     await tester.pump();
     expect(searchTap(), isNotNull);
 
@@ -996,7 +996,7 @@ void main() {
     tester,
   ) async {
     await tester.runAsync(
-      () => GetIt.instance<SearchKeywordDao>().saveKeyword('鬥羅大陸'),
+      () => GetIt.instance<SearchKeywordDao>().saveKeyword('鬥數星盤'),
     );
     ChineseUtils.initializeFromDictionaryData([
       for (final path in ChineseUtils.dictionaryAssetPaths)
@@ -1010,11 +1010,11 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.enterText(find.byType(TextField), '斗罗');
+    await tester.enterText(find.byType(TextField), '斗数');
     await tester.pump();
     final suggestion = find.descendant(
       of: find.byType(SearchSuggestionView),
-      matching: find.text('鬥羅大陸'),
+      matching: find.text('鬥數星盤'),
     );
     expect(suggestion, findsOneWidget);
 
@@ -1028,7 +1028,7 @@ void main() {
         tester.element(find.byType(SearchAppBar)),
         listen: false,
       ).lastSearchKey,
-      '鬥羅大陸',
+      '鬥數星盤',
     );
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();

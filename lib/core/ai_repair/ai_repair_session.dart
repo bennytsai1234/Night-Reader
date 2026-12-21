@@ -839,7 +839,7 @@ class AiRepairSession extends ChangeNotifier {
       }
     }
     _finish(step, checkText);
-    // 交出的規則和原本一樣（2026-11-13 品书楼：AI 查過每一段都沒問題）：照樣
+    // 交出的規則和原本一樣（2026-11-13 一個書源：AI 查過每一段都沒問題）：照樣
     // 存回去拿掉舊的標記，但不說修好了。
     final unchanged =
         job.create == null && changedParts(job.original, candidate).isEmpty;

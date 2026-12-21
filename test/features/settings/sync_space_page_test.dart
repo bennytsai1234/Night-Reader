@@ -68,7 +68,7 @@ class _Auth implements GoogleDriveAuth {
   int signIns = 0;
 
   /// 下一次登入選的帳號。
-  String account = 'reader@gmail.com';
+  String account = 'reader@example.com';
 
   @override
   Future<String> signIn() async {
@@ -143,7 +143,7 @@ void main() {
 
     expect(find.text('登入中…'), findsNothing);
     expect(await SyncSettings().space(), SyncSpace.googleDrive);
-    expect(find.text('reader@gmail.com'), findsOneWidget);
+    expect(find.text('reader@example.com'), findsOneWidget);
 
     await tester.tap(find.text('停用同步'));
     await tester.pumpAndSettle();
@@ -152,7 +152,7 @@ void main() {
 
     expect(await SyncSettings().space(), SyncSpace.none);
     expect(auth.signedOut, isTrue);
-    expect(find.text('reader@gmail.com'), findsNothing);
+    expect(find.text('reader@example.com'), findsNothing);
   });
 
   testWidgets('Google can be signed in again after it is picked: the same '
@@ -171,10 +171,10 @@ void main() {
     expect(auth.signIns, 2);
     expect(bases.files['progress'], {'kept': true});
 
-    auth.account = 'other@gmail.com';
+    auth.account = 'other@example.com';
     await tester.tap(find.text('Google 雲端硬碟'));
     await settle(tester);
-    expect(find.text('other@gmail.com'), findsOneWidget);
+    expect(find.text('other@example.com'), findsOneWidget);
     expect(bases.files['progress'], isNull);
   });
 
@@ -191,7 +191,7 @@ void main() {
     await tester.tap(find.text('Google 雲端硬碟'));
     await settle(tester);
 
-    expect(find.text('reader@gmail.com'), findsOneWidget);
+    expect(find.text('reader@example.com'), findsOneWidget);
     expect(find.text('登入中…'), findsNothing);
     expect(find.text('同步中（1/1）：書源'), findsOneWidget);
     expect(find.text('全面同步中'), findsOneWidget);
@@ -231,7 +231,7 @@ void main() {
     tester,
   ) async {
     // 重新授權既有的 Google 帳號：跳出系統畫面會讓 App 暫停、恢復。
-    await SyncSettings().useGoogleDrive('reader@gmail.com');
+    await SyncSettings().useGoogleDrive('reader@example.com');
     final gate = Completer<void>();
     final auth = _Auth(signInGate: gate.future);
     final store = _Store();

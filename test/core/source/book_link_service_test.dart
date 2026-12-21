@@ -108,15 +108,25 @@ void main() {
 
   test('網站對不上時照書源的詳情頁網址規則找，整個網址都符合才算', () async {
     await sources.upsert(
-      source('https://x.example', pattern: r'https://m\.site/b/\d+', order: 2),
+      source(
+        'https://x.example',
+        pattern: r'https://m\.site\.test/b/\d+',
+        order: 2,
+      ),
     );
     await sources.upsert(
-      source('https://y.example', pattern: r'https://m\.site/b/\d+', order: 1),
+      source(
+        'https://y.example',
+        pattern: r'https://m\.site\.test/b/\d+',
+        order: 1,
+      ),
     );
-    await sources.upsert(source('https://z.example', pattern: r'm\.site'));
+    await sources.upsert(
+      source('https://z.example', pattern: r'm\.site\.test'),
+    );
     final details = _Details(failing: {'https://y.example'});
 
-    final book = await service(details).findBook('https://m.site/b/42');
+    final book = await service(details).findBook('https://m.site.test/b/42');
 
     // 排序在前的抓不到詳情，換下一個符合的；只符合一部分的不算。
     expect(details.asked, ['https://y.example', 'https://x.example']);
@@ -201,15 +211,16 @@ void main() {
 
   test('註明的書源的詳情頁網址規則符合時照樣用它', () async {
     await sources.upsert(
-      source('https://named.example', pattern: r'https://m\.site/b/\d+'),
+      source('https://named.example', pattern: r'https://m\.site\.test/b/\d+'),
     );
     final details = _Details();
 
-    final book = await service(details)
-        .findBook('https://m.site/b/42,{"origin":"https://named.example"}');
+    final book = await service(
+      details,
+    ).findBook('https://m.site.test/b/42,{"origin":"https://named.example"}');
 
     expect(book.origin, 'https://named.example');
-    expect(details.askedUrls, ['https://m.site/b/42']);
+    expect(details.askedUrls, ['https://m.site.test/b/42']);
   });
 
   test('註明的書源不在時照 Legado 往下找', () async {

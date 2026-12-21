@@ -1,7 +1,8 @@
 name: Beta state
 
 # 進 beta 的內容不能有交接檔、分支待辦、PLAN.md 寫死的測試版號，合併的分支名也不能留在
-# PLAN.md（tool/beta_state.sh，ADR 0049）。PR 檢查的是合併結果（pull_request 預設 checkout 的
+# PLAN.md（tool/beta_state.sh，ADR 0049），也不能有白名單以外的網域與私人名單上的名稱
+# （tool/host_scan.sh）。PR 檢查的是合併結果（pull_request 預設 checkout 的
 # merge ref），所以 beta 上後來才登記的那一行也看得到；推上 beta 時再查一次。只改文件的 PR 也要
 # 有結果，這一項是合併前的必過檢查，不加 paths-ignore。PR 有衝突時沒有合併結果，這一項跑不起來，
 # 先解衝突。PR 的結果是最後一次 PR 事件當下的合併結果，之後 beta 才登記這條分支就看不到，所以推上
@@ -32,6 +33,17 @@ jobs:
           persist-credentials: false
       - name: Check ADR files and index
         run: sh tool/adr_index.sh HEAD
+      # 公開倉庫只留必要的第三方網域，也不寫私人名單上的名稱（tool/host_scan.sh）。先跑掃描
+      # 自己的測試，免得 CI 的 awk、sh 和本機不同、默默零命中。同 repo 的 PR 與推上 beta
+      # 拿不到名單就失敗；fork 的 PR 拿不到機密，只警告。
+      - name: Check public hosts and names
+        env:
+          PRIVATE_NAME_LIST: ${{ secrets.PRIVATE_NAME_LIST }}
+          PRIVATE_NAME_REQUIRED: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && '1' || '' }}
+        run: |
+          set -eu
+          sh tool/host_scan_test.sh
+          sh tool/host_scan.sh HEAD
       - name: Check
         env:
           BRANCH: ${{ github.event.pull_request.head.ref }}

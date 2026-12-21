@@ -409,7 +409,7 @@ class SearchProvider extends ChangeNotifier implements SearchModelCallback {
     _setHistory(history, findsChanged: findsChanged);
   }
 
-  /// 背景的找書做完時已經存成一筆：搜尋頁開著也要看到它（Codex 審查）。
+  /// 背景的找書做完時已經存成一筆：搜尋頁開著也要看到它（程式審查）。
   /// 每次找書的背景工作只在做完、頁面開關時通知，重讀的次數很少。
   void _onFindRunsChanged() {
     if (aiFindRuns.current?.isFinished ?? false) unawaited(loadPastFinds());

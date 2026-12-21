@@ -174,7 +174,7 @@ void main() {
 
     test('var with a binding name keeps the value Legado gave', () async {
       // Legado 的 bindings 和規則頂層的 var 在同一個作用域：重新宣告不會把
-      // 值清掉，右邊讀到的還是原本的值（35 個源倉庫書源這樣寫）。
+      // 值清掉，右邊讀到的還是原本的值（書源分享站上 35 個書源這樣寫）。
       expect(
         await chapterTitles('a@text@js:var result = result + "!"; result'),
         ['第一章!', '第二章!'],

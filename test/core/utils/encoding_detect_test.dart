@@ -8,7 +8,7 @@ import 'package:night_reader/core/utils/big5.dart';
 import 'package:night_reader/core/utils/encoding_detect.dart';
 
 void main() {
-  // 2026-11-14 86读书：GBK 的正文頁裡有一個孤立的位元組（0xD0），整頁被改用
+  // 2026-11-14 一個書源：GBK 的正文頁裡有一個孤立的位元組（0xD0），整頁被改用
   // UTF-8 解成亂碼。Legado 用 String(bytes, charset)，只把那一個字換成替代
   // 字元。
   final bytes = Uint8List.fromList([

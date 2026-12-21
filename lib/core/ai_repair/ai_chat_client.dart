@@ -71,10 +71,9 @@ final class AiMessage {
   );
 
   /// 送給服務的樣子（OpenAI 的 `chat/completions`）。思考放在
-  /// `reasoning_content`（DeepSeek 的欄位，OpenRouter 也認；2026-11-12
-  /// OpenCode Go 的 deepseek-v4.1-flash 實測收）。[withReasoning] 是對話裡有
-  /// 一則帶過思考：AI 的每則回覆都帶這個欄位，空的送空字串（DeepSeek 的思考
-  /// 模式每則都要，少了回 400）。
+  /// `reasoning_content`（DeepSeek 的欄位，OpenRouter、OpenCode Go 也認）。
+  /// [withReasoning] 是對話裡有一則帶過思考：AI 的每則回覆都帶這個欄位，空的
+  /// 送空字串（DeepSeek 的思考模式每則都要，少了回 400）。
   Map<String, Object?> toJson({bool withReasoning = false}) => {
     'role': role,
     'content': toolCalls.isNotEmpty && content.isEmpty ? null : content,
@@ -262,7 +261,7 @@ class AiChatClient {
   // 同一次 AI 修復共用，讓 OpenCode 將多輪對話路由到同一個 session。
   final String _opencodeSession = 'ses_${const Uuid().v4()}';
 
-  /// 走 OpenAI 的 `responses`：GPT-6 Astra、GPT-6.1 Sol 在 `chat/completions`
+  /// 走 OpenAI 的 `responses`：部分模型在 `chat/completions`
   /// 不能用工具（OpenAI 官方文件），`responses` 也把加密的思考交回來、下一輪
   /// 原樣送回。只有 OpenAI 官方：其他相容服務多半只有 `chat/completions`。
   static bool usesResponses(String baseUrl) =>
@@ -527,7 +526,7 @@ class AiChatClient {
         throw AiServiceException(message);
       }
       // `responses` 與 Claude 的回覆以結束事件為準：沒收到就斷的，工具呼叫
-      // 與要送回的項目都可能不完整，同連線中斷（Codex 審查）。
+      // 與要送回的項目都可能不完整，同連線中斷（程式審查）。
       if (wire != AiWire.chat && !reader.ended) {
         throw AiServiceException(
           'AI 服務的連線中斷了',
@@ -846,7 +845,7 @@ class AiChatClient {
 abstract final class AiAgentKnobs {
   /// 一次呼叫：
   /// - 60 秒沒有任何資料（思考片段也算）就是卡住：技能的預設。
-  /// - 總時限 300 秒：技能的預設；2026-11-10 對 12 個網站實跑 DeepSeek 時
+  /// - 總時限 300 秒：技能的預設；2026-11-10 對 12 個網站實跑時
   ///   最長的一輪不到 2 分鐘（當時的接收逾時是 4 分鐘，沒有碰到過）。
   /// - 輸出上限 10 萬字：技能的預設是 24,576 token，這裡數收到的字（不送
   ///   `max_tokens`）。中文約一字一 token、英文約四字母一 token，取英文那
@@ -854,7 +853,7 @@ abstract final class AiAgentKnobs {
   ///   改動加說明不到 1 萬字。
   /// - 連續 30 句都是前面出現過的句子是失控：技能的預設。
   ///
-  /// 2026-11-12 量過（10 份完整紀錄、218 個正常回合，deepseek-v4.1-flash）：
+  /// 2026-11-12 量過（10 份完整紀錄、218 個正常回合）：
   /// 正常回合最長輸出 15,595 字、最久 52 秒、第一段資料最慢 7.9 秒、最長連續
   /// 重複 10 句；兩次失控都是一直重複同一串標記，撞到 30 句。四個值都比正常
   /// 的最大值寬，不調。
@@ -872,7 +871,7 @@ abstract final class AiAgentKnobs {
   static const int warnRoundsLeft = 5;
 
   /// 一件含第一次最多跑幾次。技能的預設是 3；使用者 2026-11-12 看了實跑
-  /// （蜘蛛小說網第 1 次 36 輪沒結果，再跑兩次多半一樣白燒）要先只跑一次，
+  /// （一個書源第 1 次 36 輪沒結果，再跑兩次多半一樣白燒）要先只跑一次，
   /// 等一次跑得通再談。
   static const int attempts = 1;
 
@@ -990,7 +989,7 @@ final class _StreamReader implements Sink<String> {
   /// 開始計費）；其他照字數估，打中快取算 0。
   ///
   /// 每 token 算 2.5 字，寧可估多：2026-11-12 實跑
-  /// 涨姿势（deepseek-v4.1-flash）第 1 輪送出 23,786 字是 9,180 token（2.6
+  /// 一個書源第 1 輪送出 23,786 字是 9,180 token（2.6
   /// 字），思考加回覆 2,776 字是 738 token（3.8 字）。
   AiUsage? get estimate {
     if (usage case final reported?) return reported;

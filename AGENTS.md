@@ -42,6 +42,8 @@ Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，發布 Android `
 - 程式、測試、CI、hook、`pubspec.yaml`、`website/` 在從 `beta` 開的分支上做，跟著改的文件放同一條分支、一個 PR。發正式版的升版號提交例外（`docs/agents/release.md`）。
 - **主線狀態**：`beta` 上不留 `HANDOFF.md`、`TODO.md`（交接與分支步驟只寫在分支上），`PLAN.md` 不寫測試版號；收尾時在同一個 PR 裡刪掉 `PLAN.md` 那一行，不在合併後另補 `docs(plan)` 提交。推送前的 hook（推上 `beta` 時）、PR 與 `beta` 的 `Beta state` 檢查和發版都跑同一支 `tool/beta_state.sh`，沒過時照它印的檔案與行號改。直推 `beta` 時遠端印 "Bypassed rule violations" 是預期的，擋在推送前的 hook。
 - commit 與 PR 標題用 Conventional Commits 格式（`fix(reader): …`），本文用繁體中文。
+- **不點名網站與平台**：程式與註解、測試名稱與資料、文件、提交訊息、PR 標題與說明都不寫真實的書源網站、內容平台、書名作者、網址與非必要的廠商。針對特定網站做相容或優化時只寫通用行為（例如「部分小說站把廣告夾在正文」），網站細節只留在本機，具體任務具體處理，不預先記錄。測試用 `.test`、`.example`、`example.com` 與虛構的名稱。
+- 推送前 hook 與 `Beta state` 跑 `sh tool/host_scan.sh`：網域照 `tool/host_allowlist.txt`（只收保留網域、技術標準與 App 功能必需的服務，不為測試資料加網域），名稱照私人名單（CI 機密 `PRIVATE_NAME_LIST`，本機是主資料夾的 `.local/neutral/names.txt`，名單不進倉庫）。沒過照它印的檔案與行號改；發現名單沒有的站名就加進本機名單，並請主對話更新機密。
 - **收尾**前讀 `docs/agents/finish.md`，CI 通過要**合併**前讀 `docs/agents/merge.md`；使用者說要**發測試版**或**發正式版**時讀 `docs/agents/release.md`。
 
 ## 環境

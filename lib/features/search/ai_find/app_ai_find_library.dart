@@ -104,7 +104,7 @@ class AppAiFindLibrary implements AiFindLibrary {
     final ended = searching.whenComplete(() => finished = true);
     // 時限到就照搜尋頁的「停止」拿已經回來的結果回去，不等還在跑的書源：
     // 停止只發出取消，規則 JS 這類收不到取消的工作會拖到書源自己的逾時
-    // （Codex 審查）。搜尋真的結束才放掉 model。
+    // （程式審查）。搜尋真的結束才放掉 model。
     final limit = Completer<void>();
     final timer = Timer(searchLimit, limit.complete);
     try {
@@ -128,7 +128,7 @@ class AppAiFindLibrary implements AiFindLibrary {
     ];
     // 搜尋結果的欄位可能帶著書源的登入資料或 Cookie（書源把它們回顯在書名、
     // 簡介裡）：送給 AI 之前，結果裡每個書源的秘密都要先收進遮蔽清單
-    // （Codex 審查：原本只有看詳情、讀章節的書源才收）。
+    // （程式審查：原本只有看詳情、讀章節的書源才收）。
     await Future.wait([
       for (final origin in {for (final book in books) ...book.origins})
         _source(origin).then<void>((_) {}, onError: (Object _) {}),
@@ -146,7 +146,7 @@ class AppAiFindLibrary implements AiFindLibrary {
   /// 詳情照卡片的來源抓；簡介或字數是空的、或抓不到時，到有這本的其他書源
   /// （最多再兩個）照書名與作者精確搜一次再抓（換源的做法），缺的那幾欄照
   /// 先抓到的補上，都齊了就停。只問主要來源時，同一本書在別的書源有簡介、
-  /// AI 拿到空的就跳過它（2026-11-15 實跑：蠱真人）；小說的字數同樣，推薦的
+  /// AI 拿到空的就跳過它（2026-11-15 實跑）；小說的字數同樣，推薦的
   /// 書才不會缺字數。漫畫、有聲書的書源多半沒寫字數，不為它多搜。
   @override
   Future<Book> detail(SearchBook book, CancelToken cancelToken) =>
@@ -258,7 +258,7 @@ class AppAiFindLibrary implements AiFindLibrary {
 
   /// 查中文維基百科：先照名稱拿條目（轉址的別名會轉到正式條目），沒有就用
   /// 全文搜尋拿第一個條目；再照台灣、中國大陸、香港各拿一次條目名，維基百科
-  /// 照地區轉換譯名（鏈鋸人／电锯人）。只送作品名，不送使用者的任何資料。
+  /// 照地區轉換譯名（兩岸常不同字）。只送作品名，不送使用者的任何資料。
   @override
   Future<AiFindWorkNames?> workNames(
     String name,
@@ -356,7 +356,7 @@ class AppAiFindLibrary implements AiFindLibrary {
   static const int _wikiSearchLimit = 5;
 
   /// 轉到這個條目的名稱（轉址頁）：各地譯名、簡稱、原文名多半都在這裡
-  /// （ONE PIECE 有航海王、海賊王、海贼王、俠盜路飛）。
+  /// （一部作品常有好幾個譯名、簡稱與原文名）。
   Future<List<String>> _wikiRedirects(
     String title,
     CancelToken cancelToken,
@@ -437,7 +437,7 @@ class AppAiFindLibrary implements AiFindLibrary {
     final books = await getIt<BookDao>().getAll();
     final records = await getIt<ReadRecordDao>().getAll();
     // 閱讀紀錄照紀錄名稱（漫畫、有聲書帶類別前綴，`Book.recordName`）各台
-    // 加總，同閱讀統計（Codex 審查：照書名對，漫畫與有聲書的時間對不上）。
+    // 加總，同閱讀統計（程式審查：照書名對，漫畫與有聲書的時間對不上）。
     final seconds = <String, int>{};
     for (final record in records) {
       seconds[record.bookName] =
@@ -445,7 +445,7 @@ class AppAiFindLibrary implements AiFindLibrary {
     }
     final byRecord = {for (final book in books) book.recordName: book};
     // 送出前先載入這些書的書源：分類與簡介是書源給的，可能帶著它的登入資料
-    // 或 Cookie，秘密要先收進遮蔽清單（Codex 審查）。書源已經刪掉的書不給
+    // 或 Cookie，秘密要先收進遮蔽清單（程式審查）。書源已經刪掉的書不給
     // 編號，只當口味看：點開推薦會落在不在了的書源上（ADR 0069）。
     final alive = <String>{};
     await Future.wait([

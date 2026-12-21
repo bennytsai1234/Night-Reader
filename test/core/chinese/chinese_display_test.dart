@@ -34,7 +34,7 @@ void main() {
   testWidgets('changing the reader setting re-renders shown book names', (
     tester,
   ) async {
-    const rawName = '斗罗大陆';
+    const rawName = '斗数星盘';
     await tester.pumpWidget(
       MaterialApp(
         builder: (context, child) => ChineseDisplayScope(child: child!),
@@ -45,7 +45,7 @@ void main() {
 
     final settings = ReaderSettingsController()..setChineseConvert(1);
     await tester.pump();
-    expect(find.text('斗羅大陸'), findsOneWidget);
+    expect(find.text('斗數星盤'), findsOneWidget);
 
     settings.setChineseConvert(0);
     await tester.pump();

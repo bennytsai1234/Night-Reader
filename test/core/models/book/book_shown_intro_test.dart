@@ -19,13 +19,13 @@ void main() {
     expect(book.getShownIntro(), '第一段\n第二段\n第三段');
   });
 
-  // 2026-11-18 笔趣阁 biquge345 的詳情頁：og:description 的原文寫著反斜線加 n。
+  // 2026-11-18 范例书阁 demo345 的詳情頁：og:description 的原文寫著反斜線加 n。
   test('a literal backslash-n written by the site becomes a line break', () {
     final book = _book(
-      intro: r'    【咒术回战+死灭回游】\n如果让你在与白月光修成正果，你会选哪一个？\n芥剑也没想到…',
+      intro: r'    【符术回响+夜城回游】\n如果让你在与白月光修成正果，你会选哪一个？\n芥剑也没想到…',
     );
 
-    expect(book.getShownIntro(), '【咒术回战+死灭回游】\n如果让你在与白月光修成正果，你会选哪一个？\n芥剑也没想到…');
+    expect(book.getShownIntro(), '【符术回响+夜城回游】\n如果让你在与白月光修成正果，你会选哪一个？\n芥剑也没想到…');
   });
 
   test('an intro formatted on fetch shows without the indents', () {

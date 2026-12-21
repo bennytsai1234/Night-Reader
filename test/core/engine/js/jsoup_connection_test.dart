@@ -169,7 +169,7 @@ void main() {
     skip: skip,
   );
 
-  test('non-text responses throw unless ignored (禁忌书屋 reads JSON)', () async {
+  test('non-text responses throw unless ignored (示范书屋 reads JSON)', () async {
     expect(
       await run('''
         var message;
