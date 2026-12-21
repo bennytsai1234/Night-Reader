@@ -92,7 +92,7 @@ flutter run                            # 接上手機或模擬器；開發版套
   </sub>
   <br>
   <sub>
-    書源規則來自 <a href="https://github.com/gedoor/legado">Legado</a>，介面參考 <a href="https://github.com/TelegramMessenger/Telegram-iOS">Telegram iOS</a>，由 Claude 與 GPT 協助開發
+    書源規則來自 <a href="https://github.com/gedoor/legado">Legado</a>，介面參考 <a href="https://github.com/TelegramMessenger/Telegram-iOS">Telegram iOS</a>
   </sub>
   <br>
   <sub>夜讀不提供任何小說內容或書源，取得與使用是否合法由使用者自行確認</sub>
