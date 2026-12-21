@@ -18,7 +18,7 @@ Windows 新工作區若遇到網路環境改寫 `sqlite3.dll`，先確認已啟�
 
 ## 工具
 
-- **本機專屬的筆記**：各台電腦的工具位置、快取路徑與網路狀況寫在主資料夾的 `.local/environment.md`，不進版控；換到新電腦時自己建一份。
+- **本機專屬的筆記**：各台電腦的工具位置、快取路徑與網路狀況寫在主資料夾的 `.local/environment.md`。維護者的 `.local/` 是一個私人倉庫，各台電腦用 Git 同步（私人名單、實跑案例也在裡面，用法見它的 README）；沒有這個倉庫的開發者不需要它，推送前的具名檢查會改成只警告。
 - **Windows 本機審查工具**：使用 `codex exec` 時，暫存 `%TEMP%\night-reader-codex-out` 是共用的，收尾只刪自己那一輪（`<tag>-*`）的檔案。網路環境偶爾擋掉 Codex 最後一次連線，`codex exec` 回非零但報告通常已經寫好；先看報告檔再決定要不要重跑。
 - **Windows 上的 Python**：`python3` 常指到 Microsoft Store 空殼，改用 `python`（或確認 `where python`）；用 Python 寫檔要給 `newline='\n'`，不然會寫成 CRLF。
 - **改含中文的檔案用編輯工具（Edit）**：在 Bash 用 heredoc 把含中文的比對字串交給 Python 時，常常比對不到、檔案沒改；英文與程式碼的比對不受影響。
