@@ -7,6 +7,7 @@ import 'package:night_reader/core/network/http_client.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/source/source_debug_service.dart';
+import 'package:night_reader/features/source_manager/source_debug_provider.dart';
 
 import '../../test_helper.dart';
 
@@ -220,6 +221,27 @@ void main() {
     );
 
     expect(log.lines, ['POST $baseUrl/']);
+  });
+
+  test('除錯結束會通知畫面，離開後不再接收下一輪的日誌', () async {
+    final source = BookSource(
+      bookSourceUrl: '$baseUrl/',
+      bookSourceName: '測試書源',
+      searchUrl: '#',
+      ruleSearch: SearchRule(bookList: '.item', name: 'b@text'),
+    );
+    final page = SourceDebugProvider(source, '關鍵字');
+    final running = <bool>[];
+    page.addListener(() => running.add(page.isRunning));
+    await page.startDebug();
+    expect(running.first, isTrue);
+    expect(running.last, isFalse);
+    expect(page.isFinished, isTrue);
+    expect(page.logs.map((log) => log.message), contains('  實際請求: $baseUrl/'));
+    final logs = page.logs;
+    page.dispose();
+    await debug(source);
+    expect(page.logs, logs);
   });
 
   test('logs from a cancelled run never reach the next run', () async {
