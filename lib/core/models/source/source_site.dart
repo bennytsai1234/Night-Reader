@@ -1,6 +1,6 @@
 import 'package:night_reader/core/models/source/book_source.dart';
 
-/// 書源網址的開頭（`https://www.site.com`）；不是 http(s) 的是 null。
+/// 書源網址的開頭（`https://www.site.example`）；不是 http(s) 的是 null。
 String? siteOrigin(String sourceUrl) {
   final match = RegExp(
     r'^(https?://[^/#?,\s]+)',
@@ -25,7 +25,7 @@ String? siteHost(String sourceUrl) {
 }
 
 /// 書源屬於哪個網站（[siteHost]），和書源管理「按域名分組」同一個分法
-/// （`m.site.com` 與 `www.site.com` 算兩個：手機版與電腦版的網頁常不一樣）。
+/// （`m.site.example` 與 `www.site.example` 算兩個：手機版與電腦版的網頁常不一樣）。
 /// 網址不是 http(s) 的，各自算一個網站（傳回書源網址）。
 String siteKey(BookSource source) =>
     siteHost(source.bookSourceUrl) ?? source.bookSourceUrl;

@@ -1,0 +1,18 @@
+{
+  "note": "AI 找書案件集的格式範本，內容是假的。真的案件集放主資料夾的 .local/live/ai_find_cases.json（git 忽略、不上傳），跑法見 test/live/ai_find_live_test.dart 檔頭。",
+  "cases": [
+    {
+      "id": "example-mood",
+      "description": "想看節奏快、主角一路升級的修仙小說",
+      "depth": "normal"
+    },
+    {
+      "id": "example-shelf",
+      "description": "照我的書架推薦類似的",
+      "depth": "quick",
+      "shelf": [
+        { "name": "霧港之主", "author": "海鯨", "kind": "novel", "readSeconds": 7200, "chapterIndex": 35, "chapterCount": 1400, "category": "奇幻", "intro": "蒸汽與迷霧籠罩的港城。" }
+      ]
+    }
+  ]
+}

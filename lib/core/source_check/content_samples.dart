@@ -48,7 +48,7 @@ List<String>? sharedSentences(String a, String b) {
   };
   if (media(a) || media(b)) return null;
   // 照每句出現的次數算：章內重複的台詞先去重的話，作者的話只佔一小段也會
-  // 算成一半以上（Codex 審查）。
+  // 算成一半以上（程式審查）。
   Map<String, int> sentences(String text) {
     final counts = <String, int>{};
     for (final part in text.split(RegExp(r'[\n。！？!?；;]'))) {

@@ -1289,12 +1289,12 @@ void main() {
         ChineseDisplay.mode.value = 1;
         addTearDown(() => ChineseDisplay.mode.value = mode);
         final second = Completer<void>();
-        await open({0: '甲。', 1: '乙。'}, titles: {1: '斗罗大陆'}, gates: {1: second});
+        await open({0: '甲。', 1: '乙。'}, titles: {1: '星罗大陆'}, gates: {1: second});
         await tts.startFromVisibleLocation();
 
         tts.onSkipToNext();
         await pumpEventQueue();
-        expect(system.title, '斗羅大陸');
+        expect(system.title, '星羅大陸');
         second.complete();
       },
     );

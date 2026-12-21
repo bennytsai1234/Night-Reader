@@ -29,7 +29,7 @@ void main() {
                   scrub: menu.scrub,
                   titleFor: (_) => '第一章 開始',
                 ),
-                originName: '七猫小说 · API',
+                originName: '示范猫小说 · API',
                 showReadTitleAddition: true,
                 onBack: () {},
                 onMore: () {},
@@ -41,7 +41,7 @@ void main() {
       ),
     );
     final press = find.ancestor(
-      of: find.text('七猫小说 · API'),
+      of: find.text('示范猫小说 · API'),
       matching: find.byType(PressScale),
     );
     final capsule = tester.getRect(press);

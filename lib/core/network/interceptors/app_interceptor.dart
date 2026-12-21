@@ -185,7 +185,7 @@ class AppInterceptor extends Interceptor {
       _removeHeader(redirectedHeaders, 'transfer-encoding');
     }
     // 同 Legado（OkHttp 轉址）：換了網址的開頭只拿掉 Authorization；書源給的
-    // Cookie 照帶（2026-11-13 美亿言情的檢查頁 Cookie 在 http 轉 https 時被
+    // Cookie 照帶（2026-11-13 一個書源的檢查頁 Cookie 在 http 轉 https 時被
     // 丟掉）。Cookie 罐的部分由新的一跳照新網址載入。AI 試跑時轉到原本沒
     // 用到的網站，登入標頭與書源給的 Cookie 都不帶（ADR 0054）。
     final credentials = SourceNetPolicy.of(request)

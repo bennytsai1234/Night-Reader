@@ -154,7 +154,7 @@ void main() {
 
   testWidgets('a model list that comes back after the service changed is '
       'dropped', (tester) async {
-    // Codex 審查：列模型清單還沒回來就換了服務，舊服務的清單照樣跳出來，
+    // 程式審查：列模型清單還沒回來就換了服務，舊服務的清單照樣跳出來，
     // 選了就把舊服務的模型寫進新服務。
     final pending = Completer<List<String>>();
     final settings = await open(

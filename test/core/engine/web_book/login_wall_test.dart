@@ -55,7 +55,7 @@ void main() {
     expect(checked, same(response));
   }, skip: skip);
 
-  // 冷冷文学這類書源的登入檢查：把 result 當成 Legado 的 StrResponse 讀，
+  // 示范文学這類書源的登入檢查：把 result 當成 Legado 的 StrResponse 讀，
   // 沒問題就原樣傳回。以前交給它的是一段文字，`result.body()` 就出錯。
   test('loginCheckJs reads the response like Legado and passes it on', () {
     final checked = check('''
@@ -104,7 +104,7 @@ void main() {
     expect(checked.body, '重抓的內容');
   }, skip: skip);
 
-  // 番茄這類書源沒登入時 `throw '请先…'`：丟的是文字，不是 Error。
+  // 示範這類書源沒登入時 `throw '请先…'`：丟的是文字，不是 Error。
   test('a check that throws a plain string fails with that message', () {
     expect(
       () => check("throw '请先到书源登录页选择设备'"),

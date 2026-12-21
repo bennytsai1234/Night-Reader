@@ -94,7 +94,7 @@ class AiRepairSettings {
   /// AI 找書用的服務（ADR 0060）：網址、金鑰、思考程度同修書源，模型是
   /// 「找書的模型」，留空就用修書源的模型。沒填好是 null。
   ///
-  /// 只填了找書的模型、修書源的模型空著也算填好（Codex 審查）；網址、金鑰與
+  /// 只填了找書的模型、修書源的模型空著也算填好（程式審查）；網址、金鑰與
   /// 兩個模型從同一次讀到的設定拿，不會拼到兩個時間點的值。
   Future<AiService?> findService() async {
     final json = await _json();

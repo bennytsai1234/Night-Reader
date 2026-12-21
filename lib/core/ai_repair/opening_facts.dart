@@ -13,7 +13,7 @@ List<String> openingFacts(BookSource source, SourceProbeReport probe) => [
 ];
 
 /// 搜尋送關鍵字的編碼和網站搜尋頁宣告的不同時的那一句；相同、讀不出來或
-/// 沒有搜尋時是 null。2026-11-13 QQ文学网：書源用 GBK 送，網站改成 UTF-8
+/// 沒有搜尋時是 null。2026-11-13 一個書源：書源用 GBK 送，網站改成 UTF-8
 /// 後不認得關鍵字、回固定推薦書，AI 試了二十幾輪別的網址與方法才想到編碼。
 ///
 /// 兩邊都照試抓實際發生的讀，不讀規則：送出的編碼看搜尋請求裡關鍵字被編成
@@ -101,10 +101,10 @@ final RegExp _metaCharset = RegExp(
 );
 
 /// 開場抓到的網頁裡，連到書源以外網域的網址（圖片、連結、表單、轉址程式）
-/// 照出現次數列前幾個；沒有是 null。2026-11-13 肉肉屋：目錄頁拿掉了章節
+/// 照出現次數列前幾個；沒有是 null。曾有書源的目錄頁拿掉了章節
 /// 連結，同一套書庫的姊妹站有完整目錄，封面圖一直放在那個網域，AI 猜了十幾
 /// 種網址才想到它。同一個網站的其他開頭（電腦版 www.、手機版 m.）另外列：
-/// 2026-11-13 御书屋的手機版搜尋要 48 秒，電腦版 2 秒，AI 到第 10 輪才想到。
+/// 曾有書源的手機版搜尋要 48 秒，電腦版 2 秒，AI 到第 10 輪才想到。
 String? otherDomainsFact(BookSource source, SourceProbeReport probe) {
   final own = NetworkUtils.getSubDomain(source.bookSourceUrl);
   final ownHost = Uri.tryParse(source.bookSourceUrl.split('#').first)?.host
@@ -160,8 +160,8 @@ String? otherDomainsFact(BookSource source, SourceProbeReport probe) {
         count(match.group(1), base);
       }
     }
-    // 網頁文字裡寫出來的網址也算：肉肉屋的姊妹站只出現在頁尾的「Powered by
-    // 免费小说网（https://www.17ed.com）」。
+    // 網頁文字裡寫出來的網址也算：有的姊妹站只出現在頁尾的「Powered by
+    // 某某小說網（https://www.sister.example）」這類文字裡。
     for (final element in document.querySelectorAll('script, style')) {
       element.remove();
     }

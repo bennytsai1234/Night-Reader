@@ -8,6 +8,12 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failures=0
 
+# 私人名單用測試裡編的假名，不讀本機或 CI 的真名單；夾一個 CR 與空行，確認照樣比得到。
+PRIVATE_NAME_LIST=$(printf '示範書城\r\n\n夜鶯小說')
+PRIVATE_NAME_FILE=$work/no-names.txt
+PRIVATE_NAME_REQUIRED=
+export PRIVATE_NAME_LIST PRIVATE_NAME_FILE PRIVATE_NAME_REQUIRED
+
 pass() { printf 'ok   %s\n' "$1"; }
 fail() {
   printf 'FAIL %s\n' "$1" >&2
@@ -146,7 +152,7 @@ expect_failure 'app-files: 本機沒有起點提交時失敗' app_files 12345678
 g checkout -q -b exempt "$app"
 comment=$(commit "$(printf 'docs: fix a comment\n\nRelease-Notes: none\nCo-Authored-By: x <x@example.com>')" "lib/main.dart=v2 // 註解")
 expect_output 'app-files: 標了 Release-Notes: none 的提交不算' '' app_files "$app" "$comment"
-squashed=$(commit "$(printf 'fix(ci): squash 合併\n\nApp 內容沒變。\n\nRelease-Notes: none\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)')" "lib/main.dart=v2 // 註解 2")
+squashed=$(commit "$(printf 'fix(ci): squash 合併\n\nApp 內容沒變。\n\nRelease-Notes: none\n\n🤖 Generated with [Claude Code](https://example.com/claude-code)')" "lib/main.dart=v2 // 註解 2")
 expect_output 'app-files: Release-Notes: none 後面還有一段時照樣算' '' app_files "$comment" "$squashed"
 in_body=$(commit "$(printf 'fix: change\n\nRelease-Notes: none 寫在內文不算\n\nCo-Authored-By: x <x@example.com>')" "lib/main.dart=v5")
 expect_output 'app-files: 不是單獨一行的 Release-Notes 不算' 'lib/main.dart' app_files "$squashed" "$in_body"
@@ -191,7 +197,7 @@ expect_output 'titles: 只看主線，合併提交算一行' '- merge' titles "$
 
 check_title() { sh "$tool" check-title "$@"; }
 expect_success 'check-title: 讀者看得懂的一句通過' check_title 'fix(reader): 翻頁更順'
-expect_failure 'check-title: 去掉前綴後有書源名稱時擋下' check_title 'fix(source): 番茄小說的簽章解析'
+expect_failure 'check-title: 去掉前綴後有私人名單上的名稱時擋下' check_title 'fix(source): 示範書城的簽章解析'
 expect_failure 'check-title: 有網域時擋下' check_title 'fix(source): example.com 的搜尋'
 expect_failure 'check-title: 太長時擋下' check_title "fix: $(awk 'BEGIN { for (i = 0; i < 150; i++) printf "字" }')"
 
@@ -203,14 +209,22 @@ expect_success 'validate: 精簡通用的測試版說明通過' validate beta "$
 printf '%s\n' '這次更容易在多台裝置接著閱讀。' '' '- 改善閱讀進度同步。' >"$work/public.md"
 expect_success 'validate: 正式版允許一段簡短介紹' validate stable "$work/public.md"
 expect_failure 'validate: 測試版不能放介紹段落' validate beta "$work/public.md"
-printf '%s\n' '- 改善番茄小說的簽章解析。' >"$work/public.md"
-expect_failure 'validate: 已知書源名稱不得出現在公開說明' validate beta "$work/public.md"
+printf '%s\n' '- 改善夜鶯小說的簽章解析。' >"$work/public.md"
+expect_failure 'validate: 私人名單上的名稱不得出現在公開說明（名單有 CR 與空行也比得到）' validate beta "$work/public.md"
+expect_success 'validate: 拿不到名單時只警告（fork PR、本機）' env PRIVATE_NAME_LIST= sh -c 'cd "$1" && sh "$2" validate beta "$3"' _ "$repo" "$tool" "$work/public.md"
+expect_failure 'validate: 發版拿不到名單時失敗' env PRIVATE_NAME_LIST= PRIVATE_NAME_REQUIRED=1 sh -c 'cd "$1" && sh "$2" validate beta "$3"' _ "$repo" "$tool" "$work/public.md"
+printf '%s\n' '夜鶯小說' >"$work/names.txt"
+expect_failure 'validate: 沒有機密時讀名單檔' env PRIVATE_NAME_LIST= PRIVATE_NAME_FILE="$work/names.txt" PRIVATE_NAME_REQUIRED=1 sh -c 'cd "$1" && sh "$2" validate beta "$3"' _ "$repo" "$tool" "$work/public.md"
+printf '\n\r\n' >"$work/names.txt"
+expect_failure 'validate: 名單只有空行算拿不到' env PRIVATE_NAME_LIST= PRIVATE_NAME_FILE="$work/names.txt" PRIVATE_NAME_REQUIRED=1 sh -c 'cd "$1" && sh "$2" validate beta "$3"' _ "$repo" "$tool" "$work/public.md"
 printf '%s\n' '- 改善 https://books.example.com 的書源。' >"$work/public.md"
 expect_failure 'validate: 書源網址不得出現在公開說明' validate beta "$work/public.md"
 printf '%s\n' '- 改善 www.example.org 上的搜尋。' >"$work/public.md"
 expect_failure 'validate: 網域不得出現在公開說明' validate beta "$work/public.md"
 printf '%s\n' '- 改善 example.com的搜尋。' >"$work/public.md"
 expect_failure 'validate: 網域後面直接接中文也擋下' validate beta "$work/public.md"
+printf '%s\n' '- 改善 demo.example.app 的搜尋。' >"$work/public.md"
+expect_failure 'validate: 常見頂級網域（app 這類）也擋下' validate beta "$work/public.md"
 printf '%s\n' '- 改善 example.cn，搜尋更快。' >"$work/public.md"
 expect_failure 'validate: 網域後面接全形標點也擋下' validate beta "$work/public.md"
 printf '%s\n' '- 0.3.8 起的版本設定照舊保留。' >"$work/public.md"

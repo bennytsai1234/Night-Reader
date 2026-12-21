@@ -164,7 +164,7 @@ void main() {
     // 只看網址寫的，不查 DNS：指到家裡的網域洗不成區域網路的書源。
     for (final url in [
       'https://www.example.com',
-      'http://192.168.1.5.nip.io',
+      'http://192.168.1.5.example.com',
       'https://home.test',
       '',
     ]) {
@@ -337,12 +337,12 @@ void main() {
       lookups.clear();
       expect(
         await backgroundPageBlocked(
-          'https://中文.tw/',
+          'https://例子.tw/',
           policy: SourceNetPolicy.publicOnly,
         ),
         isNull,
       );
-      expect(lookups, ['xn--fiq228c.tw']);
+      expect(lookups, ['xn--fsqu00a.tw']);
       // 查不到位址的也不開：WebView 自己再查時可能查到家裡。
       lookupHost = (_) async => throw const SocketException('查不到');
       expect(

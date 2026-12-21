@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/network/page_notes.dart';
 
-/// 防搜刮的算術驗證頁（2026-11-12 話本小說的搜尋，1659 位元組）的樣子。
+/// 防搜刮的算術驗證頁（2026-11-12 示範話本的搜尋，1659 位元組）的樣子。
 const _mathCheck =
     '<html><head><title>安全验证</title></head><body>'
     '<h3>防搜刮安全验证</h3><div class="q">请计算 3 + 4 = ?</div>'

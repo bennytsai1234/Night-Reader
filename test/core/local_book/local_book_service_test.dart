@@ -100,15 +100,15 @@ void main() {
   test('同名不同內容的第二本：書名作者照選的檔名拆，「 (2)」接在書名後面', () async {
     Future<String> add(String content) async {
       final book = await LocalBookService().addToShelf(
-        await pick('The Hobbit by Tolkien.txt', content),
+        await pick('The Lantern by Moorwood.txt', content),
         bookDao: bookDao,
         chapterDao: chapterDao,
       );
       return '${book!.name}／${book.author}';
     }
 
-    expect(await add('第一章 甲\n內容'), 'The Hobbit／Tolkien');
-    expect(await add('第一章 乙\n內容'), 'The Hobbit (2)／Tolkien');
+    expect(await add('第一章 甲\n內容'), 'The Lantern／Moorwood');
+    expect(await add('第一章 乙\n內容'), 'The Lantern (2)／Moorwood');
   });
 
   test('空檔、只有 BOM 或空白的 TXT 匯入失敗，書架不多一本、不留複本', () async {

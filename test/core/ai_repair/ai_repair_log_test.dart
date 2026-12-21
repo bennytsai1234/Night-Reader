@@ -10,8 +10,8 @@ void main() {
   tearDown(() => directory.deleteSync(recursive: true));
 
   AiRepairLog log() => AiRepairLog(
-    sourceName: '蜘蛛小说网',
-    sourceUrl: 'https://www.zhizhuxs.com',
+    sourceName: '范例小说网',
+    sourceUrl: 'https://www.demo-zhizhu.test',
     directory: () async => directory,
   );
 
@@ -37,15 +37,15 @@ void main() {
       ..section('抓網頁')
       ..requests(
         [
-          'POST https://www.zhizhuxs.com/search/ 送出：searchkey=%E6%88%91',
-          '  ← https://www.zhizhuxs.com/search/ 200 text/html，10837 位元組：$page',
-          'https://www.zhizhuxs.com/search/?searchkey=x',
-          '  ← https://www.zhizhuxs.com/search/ 200 text/html，10837 位元組：$page',
+          'POST https://www.demo-zhizhu.test/search/ 送出：searchkey=%E6%88%91',
+          '  ← https://www.demo-zhizhu.test/search/ 200 text/html，10837 位元組：$page',
+          'https://www.demo-zhizhu.test/search/?searchkey=x',
+          '  ← https://www.demo-zhizhu.test/search/ 200 text/html，10837 位元組：$page',
         ],
         pages: [
-          (line: 'POST https://www.zhizhuxs.com/search/', body: null),
+          (line: 'POST https://www.demo-zhizhu.test/search/', body: null),
           (
-            line: '  ← https://www.zhizhuxs.com/search/ 200 text/html',
+            line: '  ← https://www.demo-zhizhu.test/search/ 200 text/html',
             body: page,
           ),
         ],

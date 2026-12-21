@@ -28,8 +28,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   // 同一個網站換子網域：登入資料跟著搬（換到別的網站見下面那則）。
-  const oldUrl = 'https://www.oldsite.com';
-  const newUrl = 'https://m.oldsite.com';
+  const oldUrl = 'https://www.oldsite.test';
+  const newUrl = 'https://m.oldsite.test';
   late AppDatabase db;
 
   setUp(() async {
@@ -236,7 +236,7 @@ void main() {
   test(
     'moving a source to another site moves its books but not its login',
     () async {
-      const elsewhere = 'https://othersite.net';
+      const elsewhere = 'https://othersite.test';
       await getIt<BookSourceDao>().upsert(
         BookSource(bookSourceUrl: oldUrl, bookSourceName: '舊'),
       );

@@ -1,17 +1,18 @@
 /// 用真的書源與使用者自己的 AI 服務跑 AI 找書（ADR 0060），一件一個描述，
-/// 看每件走了幾輪、花多久、交出什麼；迭代找書的工具與提示詞時拿來比前後
-/// （`docs/agents/ai-find-runs.md`）。會呼叫 AI 服務、花使用者的額度。
+/// 看每件走了幾輪、花多久、交出什麼；迭代找書的工具與提示詞時拿來比前後。
+/// 會呼叫 AI 服務、花使用者的額度。
 ///
 /// ```sh
-/// NR_SOURCES=<書源 JSON> NR_CASES=test/live/ai_find_cases.json \
+/// NR_SOURCES=<書源 JSON> NR_CASES=<主資料夾>/.local/live/ai_find_cases.json \
 ///   NR_AI_KEY_FILE=<只放金鑰的檔> NR_OUT=<結果 JSON> \
 ///   tool/flutter_test.sh --run-skipped -t live test/live/ai_find_live_test.dart
 /// ```
 ///
 /// - `NR_SOURCES` 是使用者的整份匯出檔，整份存進暫存資料庫，搜尋範圍是全部
 ///   書源（同搜尋頁預設）。
-/// - `NR_CASES` 是案件集：每件 `id`、`description`、`depth`（quick、normal、
-///   deep），可以有 `shelf`（書架與閱讀紀錄，欄位同 `AiFindShelfEntry`，
+/// - `NR_CASES` 是案件集，放主資料夾的 `.local/live/`（git 忽略、不上傳；
+///   格式見 `test/live/ai_find_cases.example.json`）：每件 `id`、
+///   `description`、`depth`（quick、normal、deep），可以有 `shelf`（書架與閱讀紀錄，欄位同 `AiFindShelfEntry`，
 ///   `kind` 寫 novel、comic、audio，可以寫 `category`、`intro`；沒有書源，
 ///   AI 要看詳情得自己搜書名）。`NR_ONLY=<id,id>` 只跑這幾件。
 /// - 只給 `NR_SEARCH=<關鍵字,關鍵字>`、不給 `NR_CASES` 時不問 AI：照找書的
@@ -24,7 +25,7 @@
 ///   這麼多次，印出 AI 的思考開頭與呼叫了什麼（改了開場或提示詞，先看第一步
 ///   有沒有改過來，比整件重跑便宜；agent-harness 第 5 步「重放」）。
 /// - `NR_AI_URL`、`NR_AI_MODEL`、`NR_AI_EFFORT` 同修書源的實跑
-///   （`docs/agents/ai-repair-runs.md`）。
+///   （`source_repair_batch_live_test.dart` 檔頭）。
 /// - `NR_CONCURRENCY=<件數>` 同時跑幾件，預設 1（一件接一件）。同時跑時每件的
 ///   搜尋都送全部書源、互搶書源 isolate，逾時的書源變多、每件的時間比使用者
 ///   碰到的長：比回合數與做法，時間只跟同樣件數的批次比（使用者 2026-11-15：

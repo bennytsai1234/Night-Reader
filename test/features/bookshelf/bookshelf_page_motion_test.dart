@@ -299,7 +299,7 @@ void main() {
 
   testWidgets('書名要轉換時等字典好了才換場，書名一出現就是轉換後的字', (tester) async {
     reshelve([
-      Book(bookUrl: 's1', origin: 'o', name: '斗罗大陆')..isInBookshelf = true,
+      Book(bookUrl: 's1', origin: 'o', name: '星罗大陆')..isInBookshelf = true,
     ]);
     ChineseDisplay.mode.value = 1;
     addTearDown(() => ChineseDisplay.mode.value = 0);
@@ -316,8 +316,8 @@ void main() {
     // 骨架一直呼吸，等不到靜止。
     await tester.pump(const Duration(seconds: 1));
     await tester.pump(const Duration(seconds: 1));
-    expect(find.text('斗罗大陆'), findsNothing, reason: '書到了，字典還沒好');
-    expect(find.text('斗羅大陸'), findsNothing);
+    expect(find.text('星罗大陆'), findsNothing, reason: '書到了，字典還沒好');
+    expect(find.text('星羅大陸'), findsNothing);
 
     ChineseUtils.initializeFromDictionaryData([
       for (final path in ChineseUtils.dictionaryAssetPaths)
@@ -325,7 +325,7 @@ void main() {
     ]);
     ChineseDisplay.mode.refresh();
     await tester.pumpAndSettle();
-    expect(find.text('斗羅大陸'), findsOneWidget);
-    expect(find.text('斗罗大陆'), findsNothing);
+    expect(find.text('星羅大陸'), findsOneWidget);
+    expect(find.text('星罗大陆'), findsNothing);
   });
 }

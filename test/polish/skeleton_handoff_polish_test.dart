@@ -544,14 +544,14 @@ Future<void> _seedExtraBooks() async {
     name: _newBook,
     bookUrl: 'https://www.example.com/book/4000/',
     origin: kOrigin,
-    originName: '筆趣閣',
+    originName: '範例書閣',
     titles: [for (var i = 0; i < 12; i++) '第${i + 1}章 初見'],
   );
   await _seedBook(
     name: _longBook,
     bookUrl: 'https://www.example.com/book/4001/',
     origin: kOrigin,
-    originName: '筆趣閣',
+    originName: '範例書閣',
     readIndex: 2,
     titles: [
       for (var i = 0; i < 12; i++)

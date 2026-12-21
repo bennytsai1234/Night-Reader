@@ -1256,7 +1256,7 @@ extension JsJavaObject on JsExtensionsBase {
         return __lrJavaEquals(this, other);
       };
 
-      /// java.util.Arrays：書源用到的複製與比較（照源倉庫 2026-11-01 的書源）。
+      /// java.util.Arrays：書源用到的複製與比較（照書源分享站 2026-11-01 的書源）。
       /// 複製超過原陣列的部分照 Java 補預設值：位元組、數字陣列補 0，字串或
       /// 物件陣列補 null；檢查順序同 JDK（起訖顛倒先於越界）。
       var Arrays = {

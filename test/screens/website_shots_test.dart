@@ -674,7 +674,7 @@ const _messyParagraphs = [
   '雨是从傍晚开始下的。沈知秋撑着一把旧油纸伞，沿着青石板路慢慢走回书铺，鞋尖早已湿透。',
   '喜欢本书请收藏本站，最新章节抢先看》》》',
   '「掌柜的，今天还收书吗？」门口站着一个瘦高的少年，怀里抱着一只木匣，匣面刻着三个小字：『听雨楼』。',
-  '（天才一秒记住本站地址：www.xiaoshuo-example.com 最快更新！无弹窗！）',
+  '（天才一秒记住本站地址：www.xiaoshuo.example 最快更新！无弹窗！）',
   '沈知秋看了他一眼，收起伞，抖落伞面上的水珠：「收。不过得先看货……你这匣子，是从哪里来的？」',
   '少年没有回答，只把木匣轻轻放在柜台上。灯火摇晃，匣盖缝隙里透出一股陈年的墨香——那是只有百年以上的松烟墨才会有的味道。',
   '手机用户请浏览阅读，更优质的阅读体验。',
@@ -780,7 +780,13 @@ void _fillChangeSource(WidgetTester tester) {
     ..allResults = [
       for (final (url, name, words, latest, time) in [
         (kOrigin, '示範書源', '128.6萬字', kChapterTitles.last, 420),
-        ('https://www.sample.org', '常用書源', '128.6萬字', kChapterTitles.last, 610),
+        (
+          'https://www.sample.example',
+          '常用書源',
+          '128.6萬字',
+          kChapterTitles.last,
+          610,
+        ),
         (
           'https://www.night.example',
           '松煙閣',
@@ -843,7 +849,7 @@ const _searchAnswers = {
     ('夜航船記', '青衫客', '第四十二章 潮聲'),
     ('守夜人手記', '周以寧', '第二百零三章 燈'),
   ],
-  'https://www.sample.org': [
+  'https://www.sample.example': [
     ('夜雨聽書', '沈知秋', '第一百二十章 書頁之間'),
     ('春夜喜雨', '沈默', '第十九章 隨風'),
     ('夜行者', '陸遠', '第六十章 天亮以前'),
@@ -915,7 +921,7 @@ Future<void> _seedShowcase() async {
   await getIt<BookSourceDao>().upsertAll([
     BookSource(bookSourceUrl: kOrigin, bookSourceName: '示範書源'),
     BookSource(
-      bookSourceUrl: 'https://www.sample.org',
+      bookSourceUrl: 'https://www.sample.example',
       bookSourceName: '常用書源',
       bookSourceGroup: '常用',
     ),

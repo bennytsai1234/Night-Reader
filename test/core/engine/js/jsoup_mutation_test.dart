@@ -27,7 +27,7 @@ void main() {
   ''', '');
 
   test(
-    'createElement, appendChild, appendText and replaceWith (话本小说)',
+    'createElement, appendChild, appendText and replaceWith (示范话本)',
     () async {
       expect(
         await run('''
@@ -64,9 +64,9 @@ void main() {
     skip: skip,
   );
 
-  test('a created link outside the page becomes a chapter (禁忌书屋)', () async {
+  test('a created link outside the page becomes a chapter (示范书屋)', () async {
     final source = BookSource.fromJson({
-      'bookSourceName': '禁忌书屋',
+      'bookSourceName': '示范书屋',
       'bookSourceUrl': 'https://x.test',
       'ruleToc': {
         'chapterList':

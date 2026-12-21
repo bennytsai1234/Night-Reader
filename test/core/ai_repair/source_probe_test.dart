@@ -100,19 +100,19 @@ void main() {
         return;
       }
       final body = switch (request.uri.path) {
-        '/search' => '<div class="book"><a href="/book/1">夜雨聽書</a></div>',
+        '/search' => '<div class="book"><a href="/book/1">夜雨書館</a></div>',
         '/book/1' =>
-          '<h1>夜雨聽書</h1><ul class="toc">'
+          '<h1>夜雨書館</h1><ul class="toc">'
               '<li><a href="/book/1/1.html">第一章</a></li>'
               '<li><a href="/book/1/2.html">第二章</a></li></ul>',
         '/book/1/1.html' => '<div id="content">$_chapter</div>',
-        // 懶載入的網站：正文只有一張佔位圖，含標籤 95 字（漲姿勢）。
+        // 懶載入的網站：正文只有一張佔位圖，含標籤 95 字（示範站）。
         '/book/2/1.html' =>
           '<div id="content"><img src="/static/lazy.png" '
               'data-original="/img/chapter-1-page-1.jpg"></div>',
         '/explore/1.html' =>
-          '<div class="book"><a href="/book/1">夜雨聽書</a></div>',
-        // 一章分兩頁（下書網）：第一頁有指向第二頁的連結。
+          '<div class="book"><a href="/book/1">夜雨書館</a></div>',
+        // 一章分兩頁（範例書網）：第一頁有指向第二頁的連結。
         '/book/3/1.html' =>
           '<div id="content">$_chapter</div><a href="/book/3/1_2.html">下一页</a>',
         '/book/3/1_2.html' => '<div id="content">後半章</div>',
@@ -154,13 +154,13 @@ void main() {
   );
 
   test('a search name that differs from the detail page is spelled out', () {
-    // 2026-11-13 肉肉屋#3：搜尋的書名規則抓到「目录」連結。
+    // 2026-11-13 示范屋#3：搜尋的書名規則抓到「目录」連結。
     SourceProbeReport walked(String listed, String info, String author) =>
         SourceProbeReport(
           logs: [
             (10, '︽搜尋頁解析完成，獲取到 20 本書籍'),
-            (10, '  [0] $listed - 连山会'),
-            (10, '  [1] 目录 - 陌筱欷'),
+            (10, '  [0] $listed - 连海会'),
+            (10, '  [1] 目录 - 墨筱溪'),
             (20, '︽詳情頁解析完成: $info'),
             (20, '  作者: $author, 目錄: https://a.example/index/1'),
           ],
@@ -168,14 +168,14 @@ void main() {
         );
 
     expect(
-      searchInfoMismatch(walked('目录', '《救命！》', '连山会')),
+      searchInfoMismatch(walked('目录', '《救命！》', '连海会')),
       '搜尋結果第一本進了詳情頁，書名搜尋是「目录」、詳情頁是「《救命！》」',
     );
     expect(
       searchInfoMismatch(walked('救命！', '救命！', '别人')),
-      '搜尋結果第一本進了詳情頁，作者搜尋是「连山会」、詳情頁是「别人」',
+      '搜尋結果第一本進了詳情頁，作者搜尋是「连海会」、詳情頁是「别人」',
     );
-    expect(searchInfoMismatch(walked('救命！', '救命！', '连山会')), isNull);
+    expect(searchInfoMismatch(walked('救命！', '救命！', '连海会')), isNull);
     expect(
       searchInfoMismatch(
         const SourceProbeReport(logs: [(20, '︽詳情頁解析完成: 救命！')], requests: []),
@@ -202,7 +202,7 @@ void main() {
   });
 
   test('a probe that runs out of time says how far it got', () async {
-    // 2026-11-13 肉肉屋⑥：四次超過時間，紀錄都是空的。
+    // 2026-11-13 示范屋⑥：四次超過時間，紀錄都是空的。
     final report = await probeSource(
       source(),
       keyword: probeStart('content', keyword: '', url: '$site/book/9/1.html')!,
@@ -217,7 +217,7 @@ void main() {
   });
 
   // 規則 JS 同步等網路時 worker 停住，自己的計時器跑不到；外層結束它時交回
-  // 已經走到的紀錄，不是空的（2026-11-14 Codex 審查用本機伺服器重現：兩次
+  // 已經走到的紀錄，不是空的（2026-11-14 程式審查用本機伺服器重現：兩次
   // java.ajax 各 10 秒、試抓時限 1 秒）。
   test(
     'a probe stuck in rule JS waiting on the network says how far it got',

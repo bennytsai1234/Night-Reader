@@ -24,8 +24,8 @@ void main() {
   );
 
   test('a traditional keyword is also searched in simplified', () {
-    expect(searchKeyVariants('鬥羅大陸'), ['鬥羅大陸', '斗罗大陆']);
-    expect(searchKeyVariants('斗罗大陆'), ['斗罗大陆', '斗羅大陸']);
+    expect(searchKeyVariants('鬥數星盤'), ['鬥數星盤', '斗数星盘']);
+    expect(searchKeyVariants('斗数星盘'), ['斗数星盘', '斗數星盤']);
     expect(searchKeyVariants('abc'), ['abc']);
   });
 
@@ -33,17 +33,17 @@ void main() {
       'that matches the keyword exactly', () {
     final cards = SearchModel.aggregateForTest(
       [
-        book('https://tw.example', '鬥羅大陸', '唐家三少'),
-        book('https://cn.example', '斗罗大陆', '唐家三少'),
-        book('https://cn.example', '斗罗大陆外传', '唐家三少'),
+        book('https://tw.example', '鬥數星盤', '林家三郎'),
+        book('https://cn.example', '斗数星盘', '林家三郎'),
+        book('https://cn.example', '斗数星盘外传', '林家三郎'),
       ],
-      '鬥羅大陸',
+      '鬥數星盤',
       false,
     );
 
     expect(cards, hasLength(2));
     expect(cards.first.origins, hasLength(2));
-    expect(searchRelevanceRank(cards.first, '鬥羅大陸'), 0);
-    expect(searchRelevanceRank(cards.last, '鬥羅大陸'), 1);
+    expect(searchRelevanceRank(cards.first, '鬥數星盤'), 0);
+    expect(searchRelevanceRank(cards.last, '鬥數星盤'), 1);
   });
 }

@@ -48,8 +48,8 @@ void main() {
   group('NetworkUtils.getSubDomain', () {
     test('sites sharing a two-part suffix get separate domains', () {
       expect(
-        NetworkUtils.getSubDomain('https://www.biquge.com.cn/book/1'),
-        'biquge.com.cn',
+        NetworkUtils.getSubDomain('https://www.example.com.cn/book/1'),
+        'example.com.cn',
       );
       expect(NetworkUtils.getSubDomain('https://m.a.ne.jp/'), 'a.ne.jp');
       expect(NetworkUtils.getSubDomain('https://b.ne.jp/'), 'b.ne.jp');

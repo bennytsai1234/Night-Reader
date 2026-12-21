@@ -230,12 +230,12 @@ void main() {
     );
   }, skip: skip);
 
-  test('java.getElements returns Jsoup elements (搬山人)', () async {
-    // 搬山人的正文規則：java.setContent 後用 java.getElements 拿整頁，
+  test('java.getElements returns Jsoup elements (範例山人)', () async {
+    // 範例山人的正文規則：java.setContent 後用 java.getElements 拿整頁，
     // 再 select、clone、remove，最後交回段落的 outerHtml。
     final source = BookSource.fromJson({
-      'bookSourceName': '搬山人',
-      'bookSourceUrl': 'https://www.banshanren.com',
+      'bookSourceName': '範例山人',
+      'bookSourceUrl': 'https://www.banshan-demo.test',
       'ruleContent': {
         'content': r'''@js:var pageUrl = String(baseUrl);
 function inspectPage(markup) {
@@ -264,17 +264,17 @@ String(clean.outerHtml());''',
     final content = await ContentParser.parse(
       source: source,
       book: Book(
-        bookUrl: 'https://www.banshanren.com/novel/x',
-        origin: 'https://www.banshanren.com',
-        name: '搬山人',
+        bookUrl: 'https://www.banshan-demo.test/novel/x',
+        origin: 'https://www.banshan-demo.test',
+        name: '範例山人',
       ),
       chapter: BookChapter(
-        url: 'https://www.banshanren.com/novel/x/1',
+        url: 'https://www.banshan-demo.test/novel/x/1',
         title: '第一章',
         index: 0,
       ),
       body: chapterHtml,
-      baseUrl: 'https://www.banshanren.com/novel/x/1',
+      baseUrl: 'https://www.banshan-demo.test/novel/x/1',
     );
 
     expect(content.content, contains('第一段'));
@@ -295,10 +295,10 @@ String(clean.outerHtml());''',
     );
   }, skip: skip);
 
-  test('a list rule hands JS Jsoup elements (小红书)', () async {
-    // 小红书的目錄規則：選到的章節排成網頁打亂前的順序，再 select 出連結。
+  test('a list rule hands JS Jsoup elements (示范社群)', () async {
+    // 示范社群的目錄規則：選到的章節排成網頁打亂前的順序，再 select 出連結。
     final source = BookSource.fromJson({
-      'bookSourceName': '小红书',
+      'bookSourceName': '示范社群',
       'bookSourceUrl': 'https://site.test',
       'ruleToc': {
         'chapterList':

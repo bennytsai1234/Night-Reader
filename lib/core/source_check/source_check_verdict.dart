@@ -343,7 +343,7 @@ CheckIssue issueFromException({
 
   // 登入牆丟的錯誤（ADR 0038），或規則 JS 接住後改寫的同一句：只認登入牆
   // 那份明確的片語，也只看錯誤本身的訊息。解析錯誤後面接著規則與網址、
-  // 連不上的接著主機名稱，網站叫 vipxs 這類時會被誤認成要登入。
+  // 連不上的接著主機名稱，主機名稱裡有 vip 這類字時會被誤認成要登入。
   if (_errorChain(error).any(
     (layer) =>
         layer is LoginCheckException ||

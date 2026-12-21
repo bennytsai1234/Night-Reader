@@ -7,11 +7,11 @@ class _UnusedDao extends Fake implements BookSourceDao {}
 
 void main() {
   test('sources whose numbers are written as strings still import', () {
-    // 源倉庫（yckceo.com）給的書源把 lastUpdateTime 寫成字串；Legado 照收。
+    // 書源分享站（demo-repo.test）給的書源把 lastUpdateTime 寫成字串；Legado 照收。
     const json = '''
 [{
-  "bookSourceName": "番茄小说",
-  "bookSourceUrl": "https://fanqienovel.com",
+  "bookSourceName": "示范小说",
+  "bookSourceUrl": "https://demo-novel.test",
   "bookSourceType": "0",
   "customOrder": "3",
   "enabled": "true",
@@ -37,12 +37,12 @@ void main() {
   });
 
   test('text fields written as objects, arrays or numbers still import', () {
-    // 牛颜小说网把 header 寫成物件；Legado 的 StringJsonDeserializer 把物件、
+    // 范例牛小说网把 header 寫成物件；Legado 的 StringJsonDeserializer 把物件、
     // 陣列轉成 JSON 文字，數字、true/false 轉成原本的文字。
     const json = '''
 [{
-  "bookSourceName": "牛颜小说网",
-  "bookSourceUrl": "https://www.niuyan123.link",
+  "bookSourceName": "范例牛小说网",
+  "bookSourceUrl": "https://www.novel-c-demo.test",
   "header": {"User-Agent": "Mozilla/5.0", "Referer": "https://a.test/"},
   "loginUi": [{"name": "帳號", "type": "text"}],
   "exploreUrl": [{"title": "玄幻", "url": "/x/1"}],
@@ -94,8 +94,8 @@ void main() {
       'novel', () {
     const json = '''
 [{
-  "bookSourceName": "番茄小说",
-  "bookSourceUrl": "https://fanqienovel.com",
+  "bookSourceName": "示范小说",
+  "bookSourceUrl": "https://demo-novel.test",
   "exploreUrl": "[{\\"title\\":\\"动漫衍生\\"},{\\"title\\":\\"影视剧本\\"}]"
 }]
 ''';
@@ -111,11 +111,11 @@ void main() {
   test('comic and audio sources are kept, typed and left enabled; film '
       'sources are disabled', () {
     const json = '''
-[{"bookSourceName": "包子漫画", "bookSourceUrl": "https://cn.baozimh.com"},
- {"bookSourceName": "懒人听书", "bookSourceUrl": "https://lrts.me"},
+[{"bookSourceName": "示范漫画", "bookSourceUrl": "https://cn.demo-manhua.test"},
+ {"bookSourceName": "示范听书", "bookSourceUrl": "https://audio-demo.test"},
  {"bookSourceName": "图源", "bookSourceUrl": "https://img.test",
   "bookSourceType": 2},
- {"bookSourceName": "电影天堂", "bookSourceUrl": "https://movie.test"},
+ {"bookSourceName": "示范影视", "bookSourceUrl": "https://movie.test"},
  {"bookSourceName": "文件站", "bookSourceUrl": "https://file.test",
   "bookSourceType": 3}]
 ''';
@@ -128,10 +128,10 @@ void main() {
         for (final s in parsed.importableSources)
           s.bookSourceName: (s.bookSourceType, s.enabled),
       },
-      {'包子漫画': (2, true), '懒人听书': (1, true), '图源': (2, true)},
+      {'示范漫画': (2, true), '示范听书': (1, true), '图源': (2, true)},
     );
     expect(parsed.unsupportedSources.map((s) => s.bookSourceName), [
-      '电影天堂',
+      '示范影视',
       '文件站',
     ]);
     for (final source in parsed.unsupportedSources) {
@@ -144,7 +144,7 @@ void main() {
     'sources an older version disabled as non-novel come back as comics',
     () {
       const json = '''
-[{"bookSourceName": "包子漫画", "bookSourceUrl": "https://cn.baozimh.com",
+[{"bookSourceName": "示范漫画", "bookSourceUrl": "https://cn.demo-manhua.test",
   "bookSourceGroup": "漫畫,非小說源,異常", "enabled": false,
   "enabledExplore": false}]
 ''';

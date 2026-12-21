@@ -219,8 +219,8 @@ final class RequestLog {
 /// 轉址）重記一次。
 const String requestStartedKey = '_requestStartedMicros';
 
-/// 超過這麼久的回應才寫花了幾秒：快的不多佔字。2026-11-13 御书屋的搜尋要
-/// 48 秒，校驗只等 20 秒，AI 看不到時間，猜了五輪。
+/// 超過這麼久的回應才寫花了幾秒：快的不多佔字。曾有書源的搜尋要 48 秒，
+/// 校驗只等 20 秒，AI 看不到時間，猜了五輪。
 const Duration _slowResponse = Duration(seconds: 1);
 
 /// 回應那一行的「，花了 48.2 秒」；不到 [_slowResponse] 或不知道何時送出是
@@ -373,7 +373,7 @@ void recordResponse(Response<dynamic>? response, {DioException? error}) {
 /// 網站寫了 Cookie、書源沒開 Cookie 罐所以沒存時（[LenientCookieManager.
 /// saveResponseCookiesKey]），寫出是哪幾個，例如「（網站寫了 Cookie
 /// PHPSESSID，書源沒開 Cookie 罐，沒存）」：靠工作階段過驗證頁的網站
-/// （2026-11-13 QQ文学网的發現頁）每次都像第一次來，看不到這句不知道為什麼。
+/// （2026-11-13 一個書源的發現頁）每次都像第一次來，看不到這句不知道為什麼。
 /// 只寫名稱，值可能是登入狀態（ADR 0054）。
 String? _droppedCookieNote(Response<dynamic> response) {
   if (response.requestOptions.extra[LenientCookieManager
@@ -391,7 +391,7 @@ String? _droppedCookieNote(Response<dynamic> response) {
 }
 
 /// 回應是網站前面的快取伺服器給的時，寫出快取的狀態，例如「（快取 HIT，
-/// 存了 120 秒）」：被快取住的錯誤頁（2026-11-12 蜘蛛小說網的「搜索间隔」）
+/// 存了 120 秒）」：被快取住的錯誤頁（2026-11-12 一個書源的「搜索间隔」）
 /// 不管怎麼改參數都一樣，看標頭才知道。沒有這些標頭是 null。
 String? _cacheNote(Headers headers) {
   // 經過幾層快取的網站同一個標頭會有好幾個值，全部寫出（`Headers.value`

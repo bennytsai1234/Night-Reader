@@ -360,7 +360,7 @@ void main() {
   test(
     'a stage running past the time limit says the limit and the keyword',
     () async {
-      // 2026-11-13 御书屋：搜尋要 48 秒，AI 不知道校驗只等 20 秒。
+      // 2026-11-13 范例书屋：搜尋要 48 秒，AI 不知道校驗只等 20 秒。
       const quick = IsolateCheckConfig(
         keyword: '我的',
         timeoutSeconds: 1,
@@ -696,7 +696,7 @@ void main() {
       await _check(service);
 
       expect(service.tocLimits, everyElement(isNull));
-      // 目錄有一頁抓不到時不拿殘缺的目錄抽樣（Codex 審查）。
+      // 目錄有一頁抓不到時不拿殘缺的目錄抽樣（程式審查）。
       expect(service.tocComplete, everyElement(isTrue));
     });
 
@@ -741,7 +741,7 @@ void main() {
 
     test('a short notice among the samples of a short book falls back to the '
         'next chapter', () async {
-      // Codex 審查：8 章的書抽第 6、7、8 章，第 6 章是短公告；同時抓時第 7 章
+      // 程式審查：8 章的書抽第 6、7、8 章，第 6 章是短公告；同時抓時第 7 章
       // 已被別的抽樣佔走，往後試不到，就判失效。
       final service = _FakeBookSourceService(
         chapters: (_) async => book(8),
@@ -755,7 +755,7 @@ void main() {
 
     test('an author\'s note shared by chapters with repeated lines is not '
         'half of them', () async {
-      // Codex 審查：章內重複的句子先去重再算比例，作者的話實際只佔 18%，
+      // 程式審查：章內重複的句子先去重再算比例，作者的話實際只佔 18%，
       // 卻算成 70%，還因為「訂閱」被判成付費。
       const note = '作者的話：感謝各位讀者長期以來的支持與鼓勵，歡迎訂閱並繼續關注本書';
       final service = _FakeBookSourceService(
@@ -806,7 +806,7 @@ void main() {
     test(
       'a chapter that runs on into another is told so, not called paid',
       () async {
-        // 2026-11-14 改後整批校驗：独步小说第 97 章 26,810 字、把第 98 章也抓
+        // 2026-11-14 改後整批校驗：独行小说第 97 章 26,810 字、把第 98 章也抓
         // 進來（下一頁的規則跨到下一章）；何以笙箫默同樣，共同的故事裡有一句
         // 頁尾帶「訂閱」，原本被判成付費提示。
         final service = _FakeBookSourceService(
@@ -830,8 +830,8 @@ void main() {
         'broken', () async {
       // 看到後半段整章是別本書的廣告、一章一章重複的書。
       const ad =
-          '推荐阅读：《都市至尊神医》林凡意外获得上古传承，从此纵横都市。'
-          '《万古神帝》少年张若尘重回八百年后。《斗破苍穹》萧炎三十年河东。';
+          '推荐阅读：《都市夜行医》林安意外获得上古传承，从此纵横都市。'
+          '《山河旧梦》少年林远重回八百年后。《星河破晓》秦川三十年河东。';
       final service = _FakeBookSourceService(
         chapters: (_) async => book(40),
         content: (chapter) async =>
@@ -911,7 +911,7 @@ void main() {
   });
 
   group('a site that refuses the connection or fails the TLS handshake', () {
-    // 2026-11-13 色欲文、鲤鱼乡①：連線被拒與加密連線失敗原本都標「校驗超時」。
+    // 2026-11-13 示范文、示范乡①：連線被拒與加密連線失敗原本都標「校驗超時」。
     DioException refused() => DioException(
       requestOptions: RequestOptions(path: 'https://m.site.example/s'),
       type: DioExceptionType.connectionError,
@@ -1298,7 +1298,7 @@ void main() {
     test('a comic source whose chapters are prose becomes a novel', () async {
       final (_, checked) = await _check(
         _FakeBookSourceService(content: (_) async => prose),
-        source: _source(name: '漫畫小說網')
+        source: _source(name: '範例漫畫網')
           ..bookSourceType = 2
           ..lastUpdateTime = 1000,
       );

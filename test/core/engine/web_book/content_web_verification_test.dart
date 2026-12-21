@@ -69,7 +69,7 @@ void main() {
   BookChapter chapter(String path) =>
       BookChapter(url: '$baseUrl$path', title: '第一章');
 
-  // 照源倉庫書源的寫法：看到驗證頁就開網頁等使用者，再拿網頁內容。
+  // 照書源分享站書源的寫法：看到驗證頁就開網頁等使用者，再拿網頁內容。
   const verifyOnChallenge =
       '<js>if (result.match(/Just a moment/)) {'
       ' result = java.startBrowserAwait(baseUrl, "真人驗證").body();'

@@ -186,7 +186,7 @@ final class SourceTrial {
 }
 
 /// 一組網站（[SourceTrial.sites]）：有可註冊網域的照可註冊網域比
-/// （`www.a.com` 涵蓋 `m.a.com`，`foo.github.io` 不涵蓋 `bar.github.io`），
+/// （`www.a.example` 涵蓋 `m.a.example`，`foo.github.io` 不涵蓋 `bar.github.io`），
 /// IP 與沒有可註冊網域的（`localhost`、單段的主機名）照整個主機名比。
 final class CredentialSites {
   CredentialSites._(this.domains, this.hosts);
@@ -222,7 +222,7 @@ final class CredentialSites {
 
   /// [url] 的主機，正規化成比對用的樣子：小寫、中文網域換成 punycode、
   /// IPv6 去掉中括號並寫成標準寫法、去掉結尾的 `.`。沒有協定的當成
-  /// `http://`（`//a.com/x`、`a.com`）；讀不出主機是 null。
+  /// `http://`（`//a.example/x`、`a.example`）；讀不出主機是 null。
   static String? hostOf(String url) {
     var text = url.trim();
     if (text.isEmpty) return null;

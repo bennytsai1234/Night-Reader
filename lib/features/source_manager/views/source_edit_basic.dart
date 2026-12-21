@@ -28,7 +28,7 @@ class SourceEditBasic extends StatelessWidget {
       children: [
         GroupedSection(
           children: [
-            _field(controllers['name']!, '書源名稱', '例如: 筆趣閣'),
+            _field(controllers['name']!, '書源名稱', '例如: 常用小說站'),
             _field(controllers['url']!, '書源網址', '例如: https://example.com'),
             _field(controllers['group']!, '書源分組', '多個分組用逗號分隔'),
             Builder(

@@ -70,13 +70,13 @@ void main() {
       'source', () {
     // 2026-11-18 實跑：代表來源的簡介是「...」，同一本 68 個書源裡別的有完整簡介。
     final card = SearchBook.aggregate([
-      book('a', latest: '第2章', intro: '穿越到金庸的世界，一路收服群芳'),
+      book('a', latest: '第2章', intro: '穿越到武俠世界，一路收服群芳'),
       book('b', latest: '第3章', intro: '...'),
       book('c', latest: '第1章', intro: '穿越'),
     ]);
 
     expect(card.origin, 'b');
-    expect(card.intro, '穿越到金庸的世界，一路收服群芳');
+    expect(card.intro, '穿越到武俠世界，一路收服群芳');
   });
 
   test('a chosen source without an author keeps the card the same book', () {

@@ -28,7 +28,7 @@ bool _onlyDiscoveryFails(SourceCheckIsolateResult result) =>
 
 /// AI 動了發現頁用的規則：改了發現的規則，或改了搜尋規則、而發現頁用搜尋
 /// 規則解析（[BookListParser.exploreUsesSearchRule]）。2026-11-12 實跑
-/// 涨姿势：發現沒有自己的書單規則，AI 把搜尋改成網站的 API，發現頁跟著
+/// 一個書源：發現沒有自己的書單規則，AI 把搜尋改成網站的 API，發現頁跟著
 /// 抓不到書，卻照「AI 沒動發現」收下。
 bool _touchedDiscovery(BookSource original, BookSource candidate) {
   final parts = changedParts(original, candidate);

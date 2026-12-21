@@ -68,20 +68,20 @@ void main() {
     });
 
     test('規則或網址帶 vip 字樣的出錯不算要登入', () {
-      // 解析錯誤的字串帶著規則與網址；網站叫 vipxs、規則提到 vip 時，一般的
+      // 解析錯誤的字串帶著規則與網址；網站叫 vipdemo、規則提到 vip 時，一般的
       // 規則出錯被判成「需要登入」，書源留在搜尋裡、也不交給 AI 修。
       final parsing = classify(
         ParsingException(
           'TypeError',
           rule: 'class.vip-list@text',
-          url: 'https://www.vipxs.la/book/1',
+          url: 'https://www.vipdemo.test/book/1',
         ),
       );
       expect(parsing.health.label, detailBrokenSourceGroupTag);
 
       // 連不上：錯誤字串帶著主機名稱。
       final refused = classify(
-        Exception('Connection refused, address = www.vipxs.la'),
+        Exception('Connection refused, address = www.vipdemo.test'),
         stage: 'content',
       );
       expect(refused.health, isNot(loginRequiredSourceHealth));

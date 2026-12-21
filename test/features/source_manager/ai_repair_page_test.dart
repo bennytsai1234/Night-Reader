@@ -69,7 +69,7 @@ void main() {
     final session = AiRepairSession(
       source: BookSource(
         bookSourceUrl: 'https://site.example',
-        bookSourceName: '筆趣閣',
+        bookSourceName: '範例書閣',
         ruleContent: ContentRule(content: 'id.old@text'),
       ),
       service: _service,
@@ -84,7 +84,7 @@ void main() {
     await pumpPage(tester, session);
     await _settle(tester);
 
-    expect(find.text('AI 修復 · 筆趣閣'), findsOneWidget);
+    expect(find.text('AI 修復 · 範例書閣'), findsOneWidget);
     expect(find.text('校驗原本的書源'), findsOneWidget);
     expect(find.text('AI 修改規則'), findsOneWidget);
     expect(find.text('AI 回覆中…'), findsOneWidget);
@@ -131,7 +131,7 @@ void main() {
     final session = AiRepairSession(
       source: BookSource(
         bookSourceUrl: 'https://site.example',
-        bookSourceName: '筆趣閣',
+        bookSourceName: '範例書閣',
         ruleContent: ContentRule(content: 'id.old@text'),
       ),
       service: _service,
@@ -199,7 +199,7 @@ void main() {
     final session = AiRepairSession(
       source: BookSource(
         bookSourceUrl: 'https://site.example',
-        bookSourceName: '筆趣閣',
+        bookSourceName: '範例書閣',
         ruleContent: ContentRule(content: 'id.old@text'),
       ),
       service: null,
@@ -273,7 +273,7 @@ void main() {
     final settings = AiRepairSettings(await SharedPreferences.getInstance());
     final source = BookSource(
       bookSourceUrl: 'https://site.example',
-      bookSourceName: '筆趣閣',
+      bookSourceName: '範例書閣',
       ruleContent: ContentRule(content: 'id.old@text'),
     );
     var finished = false;

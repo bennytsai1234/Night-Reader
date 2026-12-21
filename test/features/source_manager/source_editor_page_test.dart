@@ -131,7 +131,7 @@ void main() {
   testWidgets('debugging from the editor asks for the keyword first', (
     tester,
   ) async {
-    final source = sampleSource()..ruleSearch = SearchRule(checkKeyWord: '斗羅');
+    final source = sampleSource()..ruleSearch = SearchRule(checkKeyWord: '星羅');
     await tester.runAsync(() => dao.upsert(source));
     await pumpEditor(tester, source);
 
@@ -145,7 +145,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('輸入除錯關鍵字'), findsOneWidget);
-    expect(find.widgetWithText(TextField, '斗羅'), findsOneWidget);
+    expect(find.widgetWithText(TextField, '星羅'), findsOneWidget);
   });
 
   testWidgets('saving keeps rules the editor does not show', (tester) async {

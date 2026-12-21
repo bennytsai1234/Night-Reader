@@ -172,20 +172,23 @@ void main() {
     // 舊版的備份：書源的資料和規則 JS 的鍵放在一起。
     await LoginDataBackup.restore(LoginDataBackup.cacheFile, [
       {
-        'key': 'userInfo_https://old.example',
+        'key': 'userInfo_https://old.example.test',
         'value': '{"帳號":"old"}',
         'deadline': 0,
       },
-      {'key': 'v_https://old.example_page', 'value': '7', 'deadline': 0},
+      {'key': 'v_https://old.example.test_page', 'value': '7', 'deadline': 0},
       {'key': 'v_token', 'value': 'js', 'deadline': 0},
     ]);
     final old = BookSource(
-      bookSourceUrl: 'https://old.example',
+      bookSourceUrl: 'https://old.example.test',
       bookSourceName: '舊',
     );
     expect(await old.getLoginInfoMap(), {'帳號': 'old'});
     expect(await CacheManager().get(old.ruleVariableCacheKey('page')), '7');
-    expect(await CacheManager().get('userInfo_https://old.example'), isNull);
+    expect(
+      await CacheManager().get('userInfo_https://old.example.test'),
+      isNull,
+    );
     expect(await CacheManager().get('v_token'), 'js');
   });
 

@@ -113,7 +113,7 @@ Map<String, dynamic> applyAiChange(
 
 /// AI 的改動用了書源沒有的欄位時，說哪一個不對、可以用哪些；沒有是 null。
 /// 不擋的話寫錯的欄位照收、什麼都沒改，解析與試抓的結果一片空白：2026-11-12
-/// AI 修涨姿势把詳情規則寫成 `ruleInfo`（Legado 叫 `ruleBookInfo`），兩次各
+/// AI 修一個書源時把詳情規則寫成 `ruleInfo`（Legado 叫 `ruleBookInfo`），兩次各
 /// 繞了好幾輪才發現。
 String? aiChangeProblem(AiChange change) {
   final fields = change.source ?? change.patch ?? const {};
@@ -146,7 +146,7 @@ String? aiChangeProblem(AiChange change) {
 }
 
 /// 書源標頭讀得出來：空的、`@js:`、`<js>`，或 JSON 物件（同 Legado
-/// `BaseSource.getHeaderMap`：讀不出來就整個不送）。2026-11-14 腐书网：AI 寫成
+/// `BaseSource.getHeaderMap`：讀不出來就整個不送）。2026-11-14 一個書源：AI 寫成
 /// 「User-Agent: …」，標頭沒送出、它看不出為什麼，繞了十二輪。
 bool _headerReadable(String header) {
   final text = header.trim();
@@ -870,14 +870,14 @@ String _situation(BookSource source, String checkResult, String probe) =>
     '# 書源\n```json\n'
     '${const JsonEncoder.withIndent('  ').convert(sourceForAiShown(source))}\n```\n\n'
     // 改了搜尋規則、發現頁跟著壞，原本要等交件被退才知道（2026-11-12、13
-    // 涨姿势三次都是這樣）。
+    // 同一個書源三次都是這樣）。
     '${_exploreBorrowsSearch(source) ? '$aiRepairExploreBorrowsSearch\n\n' : ''}'
     '${_sentBecause(source)}'
     '# 書源校驗的結果\n$checkResult\n\n'
     '# 試抓這個書源\n$probe';
 
 /// 書源上次校驗留下的結論（狀態標記與錯誤註解）：整批修復沿用一天內的
-/// 校驗送來，開場那次校驗可能已經沒問題（網站時好時壞）。2026-11-13 品书楼
+/// 校驗送來，開場那次校驗可能已經沒問題（網站時好時壞）。2026-11-13 一個書源
 /// 開場就沒問題，AI 不知道為什麼送來，把每一段都查了一遍（8 輪）。沒有留下
 /// 結論是空字串。
 String _sentBecause(BookSource source) {

@@ -607,7 +607,7 @@ final _entitiesNotProvided = <String, Set<String>>{
     'setDurChapterPos', 'setDurChapterTime', 'setCanUpdate', 'setOrder',
     'setOriginOrder', 'setSyncTime', 'getReadConfig', 'setReadConfig',
     'upCustomIntro',
-    // 大變數：Legado 另存成檔案、和一般變數分開；源倉庫（2026-11-01）沒有
+    // 大變數：Legado 另存成檔案、和一般變數分開；書源分享站（2026-11-01）沒有
     // 書源用到，夜讀沒有另一份儲存。
     'getBigVariable', 'putBigVariable',
     // 閱讀器的設定（分段、翻頁動畫、圖片樣式、朗讀引擎、長章節、模擬
@@ -631,7 +631,7 @@ final _entitiesNotProvided = <String, Set<String>>{
     'primaryStr', 'getDisplayTitle', 'getFileName', 'getFontName',
     'getTitleMD5', 'setTitleMD5', 'getVariableMap',
     // 章節的完整網址：夜讀抓章節時自己組（BookChapter.getAbsoluteURL），
-    // 源倉庫（2026-11-01）沒有書源在規則裡呼叫。
+    // 書源分享站（2026-11-01）沒有書源在規則裡呼叫。
     'getAbsoluteURL',
     // 大變數：同 book。
     'getBigVariable', 'putBigVariable',
@@ -676,7 +676,7 @@ const _jsoupNotProvided = <String, Set<String>>{
   },
   // 傳回 XmlDeclaration 物件，只有 XML 宣告用得到。
   'comment': {'asXmlDeclaration'},
-  // 要 Safelist 整套白名單規則；源倉庫的書源沒有用到。
+  // 要 Safelist 整套白名單規則；書源分享站的書源沒有用到。
   'jsoup': {'clean', 'isValid'},
   // Java 的網路物件與解析器設定。
   'connection': {'cookieStore', 'parser', 'proxy', 'sslSocketFactory'},
@@ -797,7 +797,7 @@ const _javaStream = <String, List<String>>{
 /// Stream 刻意不做的方法與理由。
 const _streamNotProvided = <String, Set<String>>{
   'stream': {
-    // 要把 Consumer 當輸出口傳給 lambda、再展開成基本型別串流；源倉庫的
+    // 要把 Consumer 當輸出口傳給 lambda、再展開成基本型別串流；書源分享站的
     // 書源沒有用到，要的時候用 flatMap。
     'mapMulti', 'mapMultiToDouble', 'mapMultiToInt', 'mapMultiToLong',
     // Java 的 Spliterator 物件，書源用 iterator()。

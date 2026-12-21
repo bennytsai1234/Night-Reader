@@ -26,7 +26,7 @@ class _MinimalServicesBinding extends BindingBase
 /// 網站回的 Cookie 只在書源開了 Cookie 罐時才存下來、下次帶上（同 Legado：
 /// `AnalyzeUrl.setCookie` 開了才加 CookieJar 標頭，`HttpHelper` 的網路攔截器
 /// 看到這個標頭才 `CookieManager.saveResponse`）。沒開的書源每次都像第一次
-/// 來：靠 Cookie 記上次搜尋時間的網站（神话之后的「搜索时间间隔 30 秒」）
+/// 來：靠 Cookie 記上次搜尋時間的網站（例如「搜索时间间隔 30 秒」）
 /// 不會擋第二次搜尋。
 void main() {
   setupTestDI();

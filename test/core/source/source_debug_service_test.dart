@@ -46,7 +46,7 @@ void main() {
           request.response.statusCode = HttpStatus.found;
           request.response.headers.set(HttpHeaders.locationHeader, '/');
         case '/empty':
-          // 2026-11-13 酷匠阅读的搜尋介面回 0 位元組。
+          // 2026-11-13 示范阅读的搜尋介面回 0 位元組。
           break;
         case '/s-var':
           request.response.write(
@@ -149,7 +149,7 @@ void main() {
     expect(messages, contains('  出錯的請求: $baseUrl/down'));
   });
 
-  // 書單規則抓不到東西時照詳情頁解析（Legado BookList.kt）。酷匠阅读的搜尋
+  // 書單規則抓不到東西時照詳情頁解析（Legado BookList.kt）。示范阅读的搜尋
   // 回空白，照詳情頁解析時詳情頁的 JS 出錯；沒寫這一行，看起來像詳情頁的
   // 規則壞了，AI 兩輪說看不懂。
   test('an empty book list says it falls back to the detail page', () async {
