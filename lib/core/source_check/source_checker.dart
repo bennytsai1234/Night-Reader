@@ -245,7 +245,7 @@ class SourceChecker {
   /// 本書名和 [found] 一模一樣時，規則抓到的是頁面上固定的書、不是搜尋結果，
   /// 回那幾本的書名；不一樣是 null。這樣的書源搜什麼都回同一份書單，混進
   /// 每一次搜尋的結果（ADR 0064）。搜不到、出錯或逾時都算跟著關鍵字：網站
-  /// 搜不到時回推薦書沒關係，有的規則在搜不到時出錯（悅讀小說，同 Legado
+  /// 搜不到時回推薦書沒關係，有的規則在搜不到時出錯（有的書源，同 Legado
   /// 把空的搜尋頁改當詳情頁解析）。這次不重試，網站一時不穩就當成沒問題。
   Future<List<String>?> _booksForAnyWord(List<SearchBook> found) async {
     _log('  ◇ 測試搜尋不可能有的詞: $nonsenseKeyword');
