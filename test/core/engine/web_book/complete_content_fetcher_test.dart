@@ -1,8 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
@@ -14,15 +11,6 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/network/network_service.dart';
 
 import '../../../test_helper.dart';
-
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() {
-    return _instance ??= _MinimalServicesBinding();
-  }
-}
 
 /// 書架上這本書存著的目錄：第 i 章是 /book/i。
 class _StoredChapters extends Fake implements ChapterDao {
@@ -44,7 +32,7 @@ class _StoredChapters extends Fake implements ChapterDao {
 
 void main() {
   setupTestDI();
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
 
   late HttpServer server;
   late String baseUrl;

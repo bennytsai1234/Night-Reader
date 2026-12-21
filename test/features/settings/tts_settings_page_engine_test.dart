@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -45,11 +44,6 @@ void main() {
       }
       return 1;
     });
-    // 系統通知欄的播放控制要一個放封面快取的資料夾。
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (call) async => Directory.systemTemp.path,
-    );
 
     // 開 App 時開始開引擎：保存的語速讀好了，停在等朗讀服務。
     final starting = TTSService().init();

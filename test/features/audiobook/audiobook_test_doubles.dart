@@ -184,33 +184,17 @@ class FakeAudioSourceService extends BookSourceService {
   }
 }
 
-/// 假的音訊工作階段：照 `audio_session` 在 Android 上的樣子，已經要過焦點
-/// 就直接回給了、不再問系統，放掉才會再問。打斷由測試送事件。
+/// 測試預設取得音訊焦點，打斷和拔耳機由測試送事件。
 class FakeAudioFocusSession implements AudioFocusPlatform {
-  FakeAudioFocusSession({this.granted = true});
-
-  bool granted;
-
-  /// 真的問了系統幾次。
-  int asked = 0;
-  bool _requested = false;
-
   final interruptionEvents =
       StreamController<AudioInterruptionEvent>.broadcast();
   final noisyEvents = StreamController<void>.broadcast();
 
   @override
-  Future<bool> activate() async {
-    if (_requested) return true;
-    _requested = true;
-    asked += 1;
-    return granted;
-  }
+  Future<bool> activate() async => true;
 
   @override
-  Future<void> deactivate() async {
-    _requested = false;
-  }
+  Future<void> deactivate() async {}
 
   @override
   Stream<AudioInterruptionEvent> get interruptions => interruptionEvents.stream;

@@ -2,9 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
@@ -13,18 +10,9 @@ import 'package:night_reader/core/network/network_service.dart';
 
 import '../../test_helper.dart';
 
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() {
-    return _instance ??= _MinimalServicesBinding();
-  }
-}
-
 void main() {
   setupTestDI();
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
 
   late HttpServer server;
   late String baseUrl;

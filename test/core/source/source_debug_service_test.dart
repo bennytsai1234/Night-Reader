@@ -1,8 +1,5 @@
 import 'dart:io' hide HttpClient;
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/request_log.dart';
@@ -10,21 +7,13 @@ import 'package:night_reader/core/network/http_client.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/source/source_debug_service.dart';
+import 'package:night_reader/features/source_manager/source_debug_provider.dart';
 
 import '../../test_helper.dart';
 
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() {
-    return _instance ??= _MinimalServicesBinding();
-  }
-}
-
 void main() {
-  setupTestDI();
-  _MinimalServicesBinding.ensureInitialized();
+  setupTocTestDI();
+  NetworkTestBinding.ensureInitialized();
 
   late HttpServer server;
   late String baseUrl;
@@ -232,6 +221,27 @@ void main() {
     );
 
     expect(log.lines, ['POST $baseUrl/']);
+  });
+
+  test('除錯結束會通知畫面，離開後不再接收下一輪的日誌', () async {
+    final source = BookSource(
+      bookSourceUrl: '$baseUrl/',
+      bookSourceName: '測試書源',
+      searchUrl: '#',
+      ruleSearch: SearchRule(bookList: '.item', name: 'b@text'),
+    );
+    final page = SourceDebugProvider(source, '關鍵字');
+    final running = <bool>[];
+    page.addListener(() => running.add(page.isRunning));
+    await page.startDebug();
+    expect(running.first, isTrue);
+    expect(running.last, isFalse);
+    expect(page.isFinished, isTrue);
+    expect(page.logs.map((log) => log.message), contains('  實際請求: $baseUrl/'));
+    final logs = page.logs;
+    page.dispose();
+    await debug(source);
+    expect(page.logs, logs);
   });
 
   test('logs from a cancelled run never reach the next run', () async {

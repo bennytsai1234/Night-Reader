@@ -14,6 +14,7 @@ class _Delegate implements ReaderExitFlowDelegate {
 
   final bool prompt;
   final bool failPersist;
+  bool failAdd = false;
   final List<String> calls = [];
 
   @override
@@ -32,7 +33,10 @@ class _Delegate implements ReaderExitFlowDelegate {
   }
 
   @override
-  Future<void> addCurrentBookToBookshelf() async => calls.add('add');
+  Future<void> addCurrentBookToBookshelf() async {
+    calls.add('add');
+    if (failAdd) throw StateError('儲存空間不足');
+  }
 
   @override
   Future<void> discardUnkeptBookStorage() async => calls.add('discard');
@@ -44,14 +48,16 @@ void main() {
     final coordinator = ReaderPageExitCoordinator();
     return tester.pumpWidget(
       MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => coordinator.handleExitIntent(
-              context: context,
-              provider: delegate,
-              popNavigator: () => delegate.calls.add('pop'),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => coordinator.handleExitIntent(
+                context: context,
+                provider: delegate,
+                popNavigator: () => delegate.calls.add('pop'),
+              ),
+              child: const Text('返回'),
             ),
-            child: const Text('返回'),
           ),
         ),
       ),
@@ -72,6 +78,23 @@ void main() {
     expect(find.textContaining('加入書架？'), findsNothing);
     return delegate;
   }
+
+  testWidgets('加入書架失敗留在原頁，說明原因，再按返回可以重試', (tester) async {
+    final delegate = _Delegate()..failAdd = true;
+    await pumpBackButton(tester, delegate);
+    for (final fail in [true, false]) {
+      delegate.failAdd = fail;
+      await tester.tap(find.text('返回'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('加入書架'));
+      await tester.pumpAndSettle();
+      if (fail) {
+        expect(delegate.calls, ['persist', 'add']);
+        expect(find.textContaining('儲存空間不足'), findsOneWidget);
+      }
+    }
+    expect(delegate.calls, ['persist', 'add', 'persist', 'add', 'pop']);
+  });
 
   testWidgets('加入書架：加進書架再離開', (tester) async {
     final delegate = await leave(tester, () => tester.tap(find.text('加入書架')));

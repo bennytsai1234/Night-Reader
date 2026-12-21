@@ -1,6 +1,10 @@
-import 'package:flutter/widgets.dart';
+import 'dart:async';
+
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
@@ -13,6 +17,90 @@ import '../../support/navigation_budget.dart';
 import '../../support/reader_reopen.dart';
 
 void main() {
+  for (final retry in [false, true]) {
+    testWidgets('未收藏的書讀到章中，${retry ? '加入失敗後重試' : '直接加入書架'}，從書架打開回到原位', (
+      tester,
+    ) async {
+      setUpPhone(tester);
+      await tester.runAsync(() async {
+        await setUpApp(prefs: {PreferKey.showAddToShelfAlert: true});
+        await seedLibrary();
+      });
+      await pumpApp(tester);
+      final dao = getIt<BookDao>();
+      final book = (await tester.runAsync(() async {
+        await dao.updateInBookshelf(kBookUrl, false);
+        if (retry) {
+          await dao.appDatabase.customStatement("""
+            CREATE TEMP TRIGGER reject_shelf BEFORE UPDATE OF isInBookshelf ON books
+            WHEN NEW.isInBookshelf = 1
+            BEGIN SELECT RAISE(ABORT, 'reject_shelf'); END
+          """);
+        }
+        return dao.getByUrl(kBookUrl);
+      }))!;
+      expect(book.isInBookshelf, isFalse);
+      AppEventBus().fire(AppEventBus.upBookshelf);
+      await rest(tester);
+      expect(find.text(book.name), findsNothing);
+      final reader = ReaderReopenHarness(tester);
+      final navigator = tester.state<NavigatorState>(
+        find.byType(Navigator).first,
+      );
+      unawaited(
+        navigator.push(
+          MaterialPageRoute<void>(builder: (_) => ReaderPage(book: book)),
+        ),
+      );
+      await settle(tester);
+      await waitForText(tester);
+      await tester.drag(find.byType(ReaderTextView), const Offset(0, -480));
+      await rest(tester);
+      final atExit = reader.visible();
+      expect(atExit.chapterIndex, 2);
+      expect(atExit.charOffset, greaterThan(0));
+
+      Future<void> addOnExit() async {
+        await reader.back();
+        await settle(tester, const Duration(milliseconds: 400));
+        expect(find.textContaining('加入書架？'), findsOneWidget);
+        await tester.tap(find.text('加入書架'));
+        await settle(tester);
+      }
+
+      if (retry) {
+        await addOnExit();
+        expect(find.textContaining('加入書架失敗'), findsOneWidget);
+        expect(reader.visible(), atExit);
+        expect(book.isInBookshelf, isFalse);
+        final stored = await tester.runAsync(() => dao.getByUrl(kBookUrl));
+        expect(stored!.isInBookshelf, isFalse);
+        await tester.runAsync(
+          () => dao.appDatabase.customStatement('DROP TRIGGER reject_shelf'),
+        );
+      }
+      await addOnExit();
+      expect(find.byType(ReaderPage), findsNothing);
+      expect(book.isInBookshelf, isTrue);
+      final saved = (await tester.runAsync(() => dao.getByUrl(kBookUrl)))!;
+      expect(saved.isInBookshelf, isTrue);
+      expect(saved.chapterIndex, atExit.chapterIndex);
+      expect(saved.durChapterTitle, kChapterTitles[atExit.chapterIndex]);
+      expect(saved.charOffset, atExit.charOffset);
+      expect(saved.readerAnchorJson, isNotEmpty);
+      await openReader(tester);
+      await rest(tester);
+      final reopened = reader.visible();
+      expect(reopened.chapterIndex, atExit.chapterIndex);
+      expect(reopened.charOffset, atExit.charOffset);
+      expect(reopened.visualOffsetPx, closeTo(atExit.visualOffsetPx, 0.5));
+      await reader.back();
+      await rest(tester);
+      expect(find.byType(ReaderPage), findsNothing);
+      await tearDownApp(tester);
+    });
+  }
+
   testWidgets('開書、關掉、再開好幾次，進度停在同一個字，不會一點一點跑掉', (tester) async {
     final reader = ReaderReopenHarness(tester);
     await reader.openLibrary();

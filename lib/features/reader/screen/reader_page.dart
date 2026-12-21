@@ -1057,6 +1057,7 @@ class _ReaderPageState extends State<ReaderPage>
         );
     final chapters = runtime?.chapters ?? widget.initialChapters;
     await _sessionFacade.addCurrentBookToBookshelf(
+      inUse: _inUse,
       book: widget.book,
       chapters: chapters,
       location: location,

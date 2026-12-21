@@ -1,11 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/io_client.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
@@ -22,16 +20,6 @@ import 'package:night_reader/core/network/source_proxy.dart';
 import 'package:night_reader/core/network/source_tls.dart';
 
 import '../../test_helper.dart';
-
-/// 不用 [TestWidgetsFlutterBinding]：它把 HttpClient 換成一律回 400，這個
-/// 檔案要連本機的假伺服器（同 `post_redirect_test.dart`）。
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() =>
-      _instance ??= _MinimalServicesBinding();
-}
 
 /// 假伺服器回 [bytes]；[gzipBody] 時照 gzip 壓起來送（客戶端會自己解開）。
 Future<void> _send(
@@ -68,7 +56,7 @@ Future<void> _rawResponse(
 
 void main() {
   setupTestDI();
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
 
   late HttpServer server;
   late String baseUrl;

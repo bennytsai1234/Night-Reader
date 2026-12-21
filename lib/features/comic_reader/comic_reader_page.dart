@@ -1121,6 +1121,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   @override
   Future<void> addCurrentBookToBookshelf() async {
     await const ReaderSessionFacade().addCurrentBookToBookshelf(
+      inUse: _inUse,
       book: _book,
       chapters: _chapters,
       location: ReaderLocation(

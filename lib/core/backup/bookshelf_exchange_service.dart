@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:dio/dio.dart';
+import 'package:night_reader/core/backup/book_import.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
@@ -306,63 +307,56 @@ class BookshelfExchangeService {
       for (final book in file.books)
         if (!book.isLocal) book,
     ];
-    final chapters = [
-      for (final chapter in file.chapters)
-        if (!localBookUrls.contains(chapter.bookUrl)) chapter,
-    ];
+    final chaptersByBook = Map.of(file.chaptersByBook)
+      ..removeWhere((url, _) => localBookUrls.contains(url));
     final fileContents = [
       for (final content in file.contents)
         if (!localBookUrls.contains(content.bookUrl)) content,
     ];
     final sources = file.sources;
 
-    // 匯入書架檔是「加入這些書」：這台書架上已經有的書（同一個網址）照這台
-    // 的，閱讀進度、分組、封面、目錄與已下載的正文都不拿檔裡的舊資料蓋掉。
-    final kept = <String>{
-      for (final book in books)
-        if ((await _bookDao.getByUrl(book.bookUrl))?.isInBookshelf ?? false)
-          book.bookUrl,
-    };
+    var kept = 0;
+    var writtenChapters = 0;
     for (final book in books) {
-      if (kept.contains(book.bookUrl)) continue;
+      final toc = chaptersByBook.remove(book.bookUrl) ?? const <BookChapter>[];
       final normalized = book.copyWith(
         isInBookshelf: true,
         syncTime: book.syncTime == 0
             ? DateTime.now().millisecondsSinceEpoch
             : book.syncTime,
-      )..fillChapterTitle(file.chaptersByBook[book.bookUrl] ?? const []);
-      // 書架檔多半是別台匯出的：那台存好的封面檔這台沒有，改用網址。
+      )..fillChapterTitle(toc);
+      // 另一台的封面檔這台可能沒有，先查檔案，不讓交易等檔案系統。
       await BookCoverStorageService.dropMissingCoverFiles(normalized);
-      await _bookDao.upsert(normalized);
+      final result = await _bookDao.importBook(
+        normalized,
+        keepShelfBook: true,
+        toc: toc,
+      );
+      if (!result.written) kept++;
+      writtenChapters += result.chapters;
+    }
+    // 舊版也接受單獨的章節陣列，沒有書可一起換，照原本逐章補入。
+    for (final toc in chaptersByBook.values) {
+      await _chapterDao.insertChapters(toc);
+      writtenChapters += toc.length;
     }
     // 書源在書之後存：存書源時書跟著它的類型（ADR 0053），書已經在才跟得到。
     // 這台已經有同一個網址的書源時一律不換：書架檔從外面來，不能蓋掉這台
     // 的規則與類型；只寫這台沒有的，新加的書照這台的類型。
     var writtenSources = 0;
     for (final source in sources) {
-      final existing = await _sourceDao.getByUrl(source.bookSourceUrl);
-      if (existing == null) {
+      final added = await _sourceDao.transaction(() async {
+        final existing = await _sourceDao.getByUrl(source.bookSourceUrl);
+        if (existing != null) {
+          await _bookDao.followSourceKinds(
+            BookSourceDao.kindsToFollow([existing]),
+          );
+          return false;
+        }
         await _sourceDao.upsert(source);
-        writtenSources += 1;
-      } else {
-        await _bookDao.followSourceKinds(
-          BookSourceDao.kindsToFollow([existing]),
-        );
-      }
-    }
-    // 書架上已有的書，目錄只在這台還沒有時寫；其他的書照檔裡寫（書與目錄
-    // 一起換成檔裡的，閱讀進度才對得上目錄）。
-    final noToc = <String, bool>{};
-    final newChapters = <BookChapter>[
-      for (final chapter in chapters)
-        if (!kept.contains(chapter.bookUrl) ||
-            (noToc[chapter.bookUrl] ??= (await _chapterDao.getByBook(
-              chapter.bookUrl,
-            )).isEmpty))
-          chapter,
-    ];
-    if (newChapters.isNotEmpty) {
-      await _chapterDao.insertChapters(newChapters);
+        return true;
+      });
+      if (added) writtenSources++;
     }
     // 正文只寫存好的，而且這台那一章還沒有存好的正文時才寫：舊版匯出的檔
     // 帶著抓失敗的紀錄，不拿它換掉這台已經下載好的。
@@ -406,9 +400,9 @@ class BookshelfExchangeService {
 
     // 照實際寫進來的算；書架上已有、照這台留著的另外算。
     return BookshelfImportResult(
-      books: books.length - kept.length + found.added.length,
-      alreadyOnShelf: kept.length + found.alreadyOnShelf,
-      chapters: newChapters.length,
+      books: books.length - kept + found.added.length,
+      alreadyOnShelf: kept + found.alreadyOnShelf,
+      chapters: writtenChapters,
       sources: writtenSources,
       contents: contents,
       notFound: found.notFound,
@@ -462,8 +456,12 @@ class BookshelfExchangeService {
           isInBookshelf: true,
           syncTime: DateTime.now().millisecondsSinceEpoch,
         );
-        await _bookDao.upsert(joined);
-        added.add(joined);
+        final result = await _bookDao.importBook(joined, keepShelfBook: true);
+        if (result.written) {
+          added.add(joined);
+        } else {
+          alreadyOnShelf++;
+        }
       }
       onProgress?.call(i + 1, todo.length);
     }

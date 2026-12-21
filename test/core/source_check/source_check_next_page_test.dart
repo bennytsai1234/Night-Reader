@@ -1,9 +1,6 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/constant/source_type.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -16,14 +13,6 @@ import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:night_reader/core/source_check/source_checker.dart';
 
 import '../../test_helper.dart';
-
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() =>
-      _instance ??= _MinimalServicesBinding();
-}
 
 /// 搜尋、詳情、目錄照 [toc] 給；正文照讀書時的路（[BookSourceService.
 /// getContent]，在書源 isolate 裡原地執行，同校驗的 worker）照書源的規則真的
@@ -81,7 +70,7 @@ const _config = IsolateCheckConfig(
 
 void main() {
   setupTestDI();
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
 
   late HttpServer server;
   late String site;

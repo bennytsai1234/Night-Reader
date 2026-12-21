@@ -7,9 +7,6 @@ import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
 import 'package:drift/isolate.dart';
 import 'package:drift/native.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/backup/restore_service.dart';
@@ -32,15 +29,6 @@ import 'package:night_reader/core/network/network_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../test_helper.dart';
-
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() {
-    return _instance ??= _MinimalServicesBinding();
-  }
-}
 
 /// 每次抓正文都抓到空的（不是網路斷線那種會在請求層重試的），讓流程進到
 /// 重試前的等待。
@@ -82,7 +70,7 @@ Future<(bool?, bool?)> _workerWrites(
 /// 網路差時移出書架或換源：這本書正在下載的請求一直不回，不能讓移出等到
 /// 它自己逾時。
 void main() {
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
   final quickJsSkip = quickJsUnavailableReason();
 
   late DriftIsolate databaseIsolate;

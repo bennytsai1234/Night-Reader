@@ -1,8 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/web_book/complete_content_fetcher.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
@@ -14,21 +11,12 @@ import 'package:night_reader/core/network/network_service.dart';
 
 import '../../../test_helper.dart';
 
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() {
-    return _instance ??= _MinimalServicesBinding();
-  }
-}
-
 /// 正文規則裡 `content` 以外的欄位，同 Legado `WebBook.getContentAwait`、
 /// `BookContent.analyzeContent`：用網頁抓正文時跑的 `webJs`、等網頁載入的資源
 /// `sourceRegex`，與從正文頁取章名的 `title`。
 void main() {
   setupTestDI();
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
 
   late HttpServer server;
   late String baseUrl;

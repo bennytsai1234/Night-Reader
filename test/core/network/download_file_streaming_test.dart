@@ -1,11 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/network/local_network.dart';
@@ -14,16 +12,6 @@ import 'package:night_reader/core/network/response_limits.dart';
 import 'package:path/path.dart' as p;
 
 import '../../test_helper.dart';
-
-/// 不用 [TestWidgetsFlutterBinding]：它把 HttpClient 換成一律回 400，這個
-/// 檔案要連本機的假伺服器（同 `response_limits_test.dart`）。
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() =>
-      _instance ??= _MinimalServicesBinding();
-}
 
 /// 假伺服器回 [bytes]。
 Future<void> _send(HttpResponse response, List<int> bytes) async {
@@ -47,7 +35,7 @@ Future<void> _rawResponse(
 
 void main() {
   setupTestDI();
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
 
   late HttpServer server;
   late String baseUrl;

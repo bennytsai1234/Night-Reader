@@ -1,5 +1,5 @@
 /// 全域應用配置的靜態鏡像
-/// 由 SettingsProvider 與 ReaderSettingsMixin 在載入/變更時同步更新
+/// 由 SettingsProvider 在載入和變更時同步更新
 /// 供 Model 層（如 book_extensions.dart）讀取全域預設值
 class AppConfig {
   AppConfig._();

@@ -75,6 +75,9 @@ echo "$*" > started
 case "$*" in
   *test/a) exec sleep 30 ;;
   *test/b) echo '驗證錯誤輸出' >&2; exit 17 ;;
+  *test/slow) echo '00:00 +0: 還在執行'; exec sleep 30 ;;
+  *test/unlimited) sleep 1; echo '00:01 +1: All tests passed!' ;;
+  *test/result) echo '00:01 +1: All tests passed!' ;;
 esac
 EOF
 chmod +x "$work/bin/flutter"
@@ -97,9 +100,59 @@ grep -q 'test/next' "$work/a/started"
 status=0
 wait "$second" || status=$?
 [[ $status == 17 ]]
-wait_for '驗證錯誤輸出' "$work/b.log"
+grep -q '驗證錯誤輸出' "$work/b.log"
 grep -q 'test/b' "$work/b/started"
 echo 'ok   跨工作區並行，同工作區排隊不計時，取消後接手，錯誤輸出與結束碼保留'
+
+# 只干預測試輸出，不影響估算記憶體。過濾完以前不能交出成功結果。
+NR_AWK=$(command -v awk)
+export NR_AWK
+cat > "$work/bin/awk" <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == -v && $2 == wall=* ]]; then
+  case ${NR_FILTER:-} in
+    delayed) sleep 0.3 ;;
+    fail) cat >/dev/null; exit 18 ;;
+  esac
+fi
+exec "$NR_AWK" "$@"
+EOF
+chmod +x "$work/bin/awk"
+(cd "$work/b" && NR_FILTER=delayed bash tool/flutter_test.sh test/result) > "$work/result.log"
+grep -qx '00:01 +1: All tests passed!' "$work/result.log"
+status=0
+(cd "$work/b" && NR_FILTER=fail bash tool/flutter_test.sh test/result) || status=$?
+[[ $status == 18 ]]
+if (cd "$work/b" && bash tool/flutter_test.sh test/result) >/dev/full 2>"$work/full.log"; then
+  echo '日誌無法寫入卻回報成功' >&2
+  exit 1
+fi
+status=0
+(cd "$work/b" && FLUTTER_TEST_WALL=0.3s bash tool/flutter_test.sh test/slow) >"$work/timeout.log" || status=$?
+[[ $status == 124 ]]
+grep -q '最後在跑' "$work/timeout.log"
+grep -q '還在執行' "$work/timeout.log"
+echo 'ok   回報前寫完輸出，日誌失敗與測試逾時都不當成成功'
+
+# 驗證工具會整組停掉工作，不能留下仍在寫建置目錄的子程序。
+(cd "$work/b" && FLUTTER_TEST_WALL=3s exec setsid bash tool/flutter_test.sh test/a) &
+batch=$!
+wait_for 'test/a' "$work/b/started"
+kill -KILL -- "-$batch"
+wait "$batch" 2>/dev/null && exit 1
+flock -w 1 "$work/b/.dart_tool/flutter-test.lock" true
+echo 'ok   強制取消整批測試後，下一批能立即取得工作區'
+
+(cd "$work/b" && FLUTTER_TEST_WALL=0 exec bash tool/flutter_test.sh test/unlimited) >"$work/unlimited.log" 2>&1 &
+unlimited=$!
+wait_for 'test/unlimited' "$work/b/started"
+kill -TERM "$unlimited"
+if wait "$unlimited"; then
+  echo '不限時間時取消測試卻回報成功' >&2
+  exit 1
+fi
+if grep -q 'All tests passed!' "$work/unlimited.log"; then exit 1; fi
+echo 'ok   不限時間時也會傳遞取消訊號'
 
 ln -s /dev/shm "$work/memory"
 if nr_disk_dir "$work/memory" > /dev/null 2>"$work/error"; then exit 1; fi

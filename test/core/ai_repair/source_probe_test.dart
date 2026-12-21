@@ -2,9 +2,6 @@ import 'dart:io';
 
 import 'package:drift/isolate.dart';
 import 'package:drift/native.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_prompt.dart';
@@ -22,21 +19,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../test_helper.dart';
 
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() =>
-      _instance ??= _MinimalServicesBinding();
-}
-
 const _chapter = '夜雨落在書鋪的瓦上，掌櫃把燈芯挑亮，翻開那一匣手抄的書稿。';
 
 const _left = 'LEFTq7Wk';
 const _right = 'RIGHTz3Pm';
 
 void main() {
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
   late HttpServer server;
   late String site;
   late DriftIsolate databaseIsolate;

@@ -13,6 +13,7 @@ import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/book/reader_chapter_content.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -65,7 +66,7 @@ void main() {
   const origin = 'https://shelf-file.example';
   const url = '$origin/book/1';
 
-  setUp(() async {
+  Future<void> openPhone() async {
     await GetIt.instance.reset();
     db = AppDatabase.forTesting(NativeDatabase.memory());
     await NetworkService().init(ephemeral: true);
@@ -75,7 +76,9 @@ void main() {
       ..registerSingleton<BookSourceDao>(BookSourceDao(db))
       ..registerSingleton<ReaderChapterContentDao>(ReaderChapterContentDao(db))
       ..registerSingleton<NetworkService>(NetworkService());
-  });
+  }
+
+  setUp(openPhone);
 
   tearDown(() async {
     await db.close();
@@ -242,7 +245,7 @@ void main() {
     await BookDao(
       db,
     ).upsert(Book(bookUrl: url, origin: origin, name: '夜航', chapterIndex: 0));
-    await ChapterDao(db).insertChapters(toc(['甲', '乙']));
+    await ChapterDao(db).insertChapters(toc(['甲', '乙', '丙', '丁']));
 
     await BookshelfExchangeService().importFromText(
       fileWith(
@@ -260,7 +263,110 @@ void main() {
     final book = (await BookDao(db).getByUrl(url))!;
     expect(book.isInBookshelf, isTrue);
     expect(book.chapterIndex, 2);
-    expect((await ChapterDao(db).titlesByBook(url))[2], '二');
+    expect(await ChapterDao(db).titlesByBook(url), ['序', '一', '二']);
+  });
+
+  test('已在架上的書補目錄，照本機的反轉設定重新編號，插章後仍續讀原章', () async {
+    await db.bookDao.upsert(
+      Book(
+        bookUrl: url,
+        origin: origin,
+        name: '書',
+        isInBookshelf: true,
+        chapterIndex: 1,
+        durChapterTitle: '二',
+        charOffset: 42,
+        progressTime: 300,
+        durChapterTime: 400,
+        readConfig: ReadConfig(reverseToc: true),
+      ),
+    );
+    final file = fileWith(Book(bookUrl: url, origin: origin, name: '書'), [
+      '二',
+      '一',
+      '序',
+    ]);
+    final result = await BookshelfExchangeService().importFromText(file);
+
+    expect(result.chapters, 3);
+    expect(await db.chapterDao.titlesByBook(url), ['序', '一', '二']);
+    final saved = (await db.bookDao.getByUrl(url))!;
+    expect(saved.getReverseToc(), isTrue);
+    expect(saved.chapterIndex, 2);
+    expect(saved.charOffset, 42);
+    expect(saved.progressTime, 300);
+    expect(saved.durChapterTime, 400);
+  });
+
+  test('匯入沒帶目錄的書，既有章節照新設定翻轉並按章名續讀，舊書籤保留原方向', () async {
+    final old = Book(bookUrl: url, origin: origin, name: '書');
+    await db.bookDao.upsert(old);
+    await db.chapterDao.insertChapters(toc(['四', '三', '二', '一']));
+    await db.bookmarkDao.upsertAll([
+      Bookmark(id: 1, bookName: '書', chapterIndex: 2),
+    ]);
+    final incoming = old.copyWith(
+      readConfig: ReadConfig(reverseToc: true),
+      chapterIndex: 0,
+      durChapterTitle: '二',
+      charOffset: 10,
+    );
+    await BookshelfExchangeService().importFromText(fileWith(incoming, []));
+    expect(await db.chapterDao.titlesByBook(url), ['一', '二', '三', '四']);
+    final saved = (await db.bookDao.getByUrl(url))!;
+    expect(saved.getReverseToc(), isTrue);
+    expect(saved.chapterIndex, 1);
+    expect(saved.charOffset, 10);
+    expect((await db.bookmarkDao.getAll()).single.tocReversed, isFalse);
+  });
+
+  test('匯入取代暫存書後，之前開著的詳情不能寫回舊書', () async {
+    final old = Book(bookUrl: url, origin: origin, name: '舊資料');
+    await db.bookDao.upsert(old);
+    final revision = await db.bookDao.revisionOf(url);
+    await BookshelfExchangeService().importFromText(
+      fileWith(old.copyWith(name: '新資料'), ['第一章']),
+    );
+
+    await db.bookDao.writeIfCurrent(revision, () => db.bookDao.upsert(old));
+    expect((await db.bookDao.getByUrl(url))!.name, '新資料');
+  });
+
+  test('匯入目錄失敗時，書與舊目錄一起保留，可以再匯入', () async {
+    final old = Book(bookUrl: url, origin: origin, name: '舊資料');
+    await db.bookDao.upsert(old);
+    await db.chapterDao.insertChapters(toc(['原本的章']));
+    final revision = await db.bookDao.revisionOf(url);
+    final file = fileWith(old.copyWith(name: '新資料'), ['第一章', '第二章']);
+    await db.customStatement("""
+      CREATE TEMP TRIGGER reject_toc BEFORE INSERT ON chapters
+      WHEN NEW.title = '第二章'
+      BEGIN SELECT RAISE(ABORT, 'reject_toc'); END
+    """);
+    final service = BookshelfExchangeService();
+    await expectLater(
+      service.importFromText(file),
+      throwsA(predicate((e) => e.toString().contains('reject_toc'))),
+    );
+    expect((await db.bookDao.getByUrl(url))!.name, '舊資料');
+    expect(await db.chapterDao.titlesByBook(url), ['原本的章']);
+    expect(await db.bookDao.revisionOf(url), revision);
+
+    await db.customStatement('DROP TRIGGER reject_toc');
+    final result = await service.importFromText(file);
+    expect(result.books, 1);
+    expect(await db.chapterDao.titlesByBook(url), ['第一章', '第二章']);
+  });
+
+  test('舊版只有章節的檔案仍能匯入', () async {
+    final result = await BookshelfExchangeService().importFromText(
+      jsonEncode([
+        for (final c in toc(['序', '一'])) c.toJson(),
+      ]),
+    );
+    expect(result.books, 0);
+    expect(result.chapters, 2);
+    expect(await db.chapterDao.titlesByBook(url), ['序', '一']);
   });
 
   // 書架檔帶正文、不帶圖檔：有插圖的書要排插圖補抓，離線才看得到圖。
@@ -373,34 +479,22 @@ void main() {
       expect(entry['intro'], '一段簡介');
 
       // 夜讀匯回來：書、目錄、正文與書源都在。
-      final other = AppDatabase.forTesting(NativeDatabase.memory());
-      addTearDown(other.close);
-      GetIt.instance
-        ..unregister<BookDao>()
-        ..unregister<ChapterDao>()
-        ..unregister<BookSourceDao>()
-        ..unregister<ReaderChapterContentDao>()
-        ..registerSingleton<BookDao>(BookDao(other))
-        ..registerSingleton<ChapterDao>(ChapterDao(other))
-        ..registerSingleton<BookSourceDao>(BookSourceDao(other))
-        ..registerSingleton<ReaderChapterContentDao>(
-          ReaderChapterContentDao(other),
-        );
+      await db.close();
+      await openPhone();
       final result = await BookshelfExchangeService().importFromText(
         await file.readAsString(),
       );
 
       expect(result.books, 1);
-      final imported = (await BookDao(other).getByUrl(url))!;
+      final imported = (await BookDao(db).getByUrl(url))!;
       expect(imported.isInBookshelf, isTrue);
       expect(imported.chapterIndex, 1);
-      expect(await ChapterDao(other).titlesByBook(url), ['序', '一']);
+      expect(await ChapterDao(db).titlesByBook(url), ['序', '一']);
       expect(
-        await ReaderChapterContentDao(other)
-            .hasReadyContent(contentKey: key(0)),
+        await ReaderChapterContentDao(db).hasReadyContent(contentKey: key(0)),
         isTrue,
       );
-      expect(await BookSourceDao(other).getByUrl(origin), isNotNull);
+      expect(await BookSourceDao(db).getByUrl(origin), isNotNull);
     });
 
     test('Legado 匯出的書架照書名、作者在啟用的書源裡找，加第一個找到的', () async {
@@ -455,6 +549,33 @@ void main() {
         library.searched.where((s) => s.startsWith('https://off.example')),
         isEmpty,
       );
+    });
+
+    test('依書名搜尋得到同網址的書時，保留這台已加入的資料', () async {
+      await db.bookSourceDao.upsert(source(origin));
+      final local = Book(
+        bookUrl: '$origin/新書名',
+        origin: origin,
+        name: '我改過的書名',
+        author: '甲',
+        chapterIndex: 8,
+        isInBookshelf: true,
+      );
+      await db.bookDao.upsert(local);
+      final library = _Library({
+        origin: [('新書名', '甲')],
+      });
+      final result = await BookshelfExchangeService(sourceService: library)
+          .importFromText(
+            jsonEncode([
+              {'name': '新書名', 'author': '甲'},
+            ]),
+          );
+      expect(result.alreadyOnShelf, 1);
+      expect(result.books, 0);
+      final saved = (await db.bookDao.getByUrl(local.bookUrl))!;
+      expect(saved.name, local.name);
+      expect(saved.chapterIndex, 8);
     });
 
     test('取消時停在兩本之間，找到的留著', () async {

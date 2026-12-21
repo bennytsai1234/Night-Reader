@@ -3,9 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:night_reader/core/network/str_response.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/exception/user_error.dart';
@@ -16,22 +13,13 @@ import 'package:night_reader/core/network/source_proxy.dart';
 
 import '../../test_helper.dart';
 
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() {
-    return _instance ??= _MinimalServicesBinding();
-  }
-}
-
 /// 書源標頭裡的 `proxy`，同 Legado `AnalyzeUrl`（拿出來、不當標頭送）與
 /// `HttpHelper.getProxyClient`（照代理連）。代理都是本機假的，所以照代理連
 /// 的書源網址在區域網路（`site.lan`）；網址在外面的書源連不到本機的代理與
 /// 區域網路的網站（ADR 0089）。
 void main() {
   setupTestDI();
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
 
   setUpAll(() => NetworkService().init(ephemeral: true));
 
