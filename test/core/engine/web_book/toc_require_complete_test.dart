@@ -10,7 +10,7 @@ import 'package:night_reader/core/network/network_service.dart';
 import '../../../test_helper.dart';
 
 void main() {
-  setupTestDI();
+  setupTocTestDI();
   NetworkTestBinding.ensureInitialized();
 
   late HttpServer server;

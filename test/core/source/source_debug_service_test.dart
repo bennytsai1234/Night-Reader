@@ -12,7 +12,7 @@ import 'package:night_reader/features/source_manager/source_debug_provider.dart'
 import '../../test_helper.dart';
 
 void main() {
-  setupTestDI();
+  setupTocTestDI();
   NetworkTestBinding.ensureInitialized();
 
   late HttpServer server;

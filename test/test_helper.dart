@@ -6,6 +6,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/cookie_dao.dart';
 import 'package:night_reader/core/database/dao/cache_dao.dart';
 import 'package:night_reader/core/models/cookie.dart';
@@ -83,4 +84,16 @@ void setupTestDI() {
   if (!getIt.isRegistered<CacheDao>()) {
     getIt.registerLazySingleton<CacheDao>(() => FakeCacheDao());
   }
+}
+
+/// 只測試抓取和解析目錄，沒有已存的章節字數可回填。
+void setupTocTestDI() {
+  setupTestDI();
+  GetIt.instance.registerSingleton<ChapterDao>(_EmptyChapterCounts());
+}
+
+class _EmptyChapterCounts extends Fake implements ChapterDao {
+  @override
+  Future<Map<String, String>> wordCountsByBook(String bookUrl) async =>
+      const {};
 }

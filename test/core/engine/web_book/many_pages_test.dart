@@ -11,7 +11,7 @@ import '../../../test_helper.dart';
 /// 目錄分很多頁時照 Legado 抓到沒有下一頁（或下一頁抓過了）為止，不在
 /// 某個頁數停下、把後面的當成沒有。
 void main() {
-  setupTestDI();
+  setupTocTestDI();
   NetworkTestBinding.ensureInitialized();
 
   const pages = 101;
