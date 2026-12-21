@@ -173,7 +173,7 @@ table.ov td.st{font-weight:600;color:var(--ink)}
   <span class="sub">推算，不是實測</span>
   <span class="sp"></span>
   <span class="seg" id="themeSeg"></span>
-  <button class="btn" id="copyBtn" title="把目前的情境、步驟與各做法的結果複製成一段文字，貼回對話">複製給 Claude</button>
+  <button class="btn" id="copyBtn" title="把目前的情境、步驟與各做法的結果複製成一段文字，貼回對話">複製結果</button>
   <button class="btn ghost" id="resetAll">全部重設</button>
 </header>
 <div class="layout">
@@ -1396,7 +1396,7 @@ function recompute(){
   save();
 }
 
-// ---------- 複製給 Claude ----------
+// ---------- 複製結果 ----------
 function summaryText(){
   const L = [];
   const st = STATES.find(s => s.id === ST.env.state);
