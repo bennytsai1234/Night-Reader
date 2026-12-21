@@ -19,6 +19,7 @@ Windows 新工作區若遇到公司網路改寫 `sqlite3.dll`，先確認已啟�
 ## 工具
 
 - **Windows 本機審查工具**：使用 `codex exec` 時，暫存 `%TEMP%\night-reader-codex-out` 是共用的，收尾只刪自己那一輪（`<tag>-*`）的檔案。公司網路的 McAfee 有時擋掉 Codex 最後一次連線，`codex exec` 回非零但報告通常已經寫好；先看報告檔再決定要不要重跑。
+- **公司電腦的工具位置**（2026-12-21 核對）：Flutter 3.47.2 在 `C:\Users\045650\tools\flutter`（使用者 Path）；`PUB_CACHE=D:\Cache\Pub\Cache`、`GRADLE_USER_HOME=D:\Cache\gradle`、`ANDROID_HOME=D:\DevTools\Android\sdk`。已經開著的舊 shell 吃不到改過的環境變數，要自己帶 `PUB_CACHE`。這台沒有 `pixel_9` 這個 AVD（只有別的專案建的 `zta_pixel`），要用模擬器得自己建。
 - **Windows 上的 Python**：`python3` 常指到 Microsoft Store 空殼，改用 `python`（或確認 `where python`）；用 Python 寫檔要給 `newline='\n'`，不然會寫成 CRLF。
 - **改含中文的檔案用編輯工具（Edit）**：在 Bash 用 heredoc 把含中文的比對字串交給 Python 時，常常比對不到、檔案沒改；英文與程式碼的比對不受影響。
 - **家裡這台沒有 `jq`**：查 PR 與 Actions 狀態用 `gh` 內建的 `--jq`（例如 `gh run list --json name,conclusion --jq '.[]'`）；腳本裡接 `| jq` 會靜靜地失敗，監看迴圈永遠等不到結束。
