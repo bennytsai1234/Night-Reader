@@ -251,7 +251,7 @@ Future<void> _clearLoginRequiredTag(BookSource source) async {
   }
 }
 
-/// 書源的登入表單（ADR 0038，`docs/design/screens.md`「書源登入」）：輸入框與書源的
+/// 書源的登入表單：輸入框與書源的
 /// 按鈕照書源寫的順序與寬度排，右上角打勾是登入。
 ///
 /// - 輸入框：離開頁面時把改過的存起來（蓋過已存的同名欄位），下次填回。
@@ -625,8 +625,7 @@ class _SourceLoginPageState extends State<SourceLoginPage>
     _actions(websiteUrl),
   ];
 
-  /// 登入頁自己的動作（頁首右邊只有打勾，docs/design/components.md
-  /// 「左右各一顆」）。表單讀不出來時也在，還能改在網站登入或清掉舊資料。
+  /// 登入頁自己的動作。表單讀不出來時也在，還能改在網站登入或清掉舊資料。
   /// 有動作在跑時都灰掉，一次只跑一個。
   Widget _actions(String? websiteUrl) => GroupedSection(
     children: [
@@ -714,7 +713,7 @@ class _SourceLoginPageState extends State<SourceLoginPage>
       appBar: GlassNavHeader(
         title: '${context.ui('登入')} · ${widget.source.bookSourceName}',
         translateTitle: false,
-        // 頁首右邊只有打勾（docs/design/components.md「左右各一顆」）：書源的
+        // 頁首右邊只有打勾：書源的
         // 說明會寫「填完點右上角 √」。其他動作在表單最下面的卡片。
         actions: [
           GlassIconButton(

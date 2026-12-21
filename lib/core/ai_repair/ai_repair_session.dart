@@ -681,7 +681,6 @@ class AiRepairSession extends ChangeNotifier {
   }
 
   /// 這一件的統計寫進紀錄最後；完整紀錄另寫一行 JSON 給評估表
-  /// （`tool/ai_repair_table.dart`）。
   void _logStats(AgentEnd end) {
     final stats = end.stats;
     String time(Duration value) =>

@@ -140,8 +140,7 @@ abstract class RepairRun extends ChangeNotifier implements BackgroundJob {
   int _pages = 0;
   Route<void>? _topRoute;
 
-  /// 頁面與通知讀的階段（階段表見 `docs/state-machines.md`「背景工作的生命
-  /// 週期」）：做著時照工作本身，其他時候照頁面那層記的。工作本身已經停好、
+  /// 頁面與通知讀的階段：做著時照工作本身，其他時候照頁面那層記的。工作本身已經停好、
   /// 頁面那層還在收尾（存檔、刪存檔、寫過去的找書）時，照它要去的那一頭：
   /// 停好的是正在暫停，做完的是正在結束。
   WorkPhase get phase => switch (_stage) {

@@ -265,7 +265,7 @@ typedef _ProbeOutcome = ({
   String? contentAmount,
 });
 
-/// 在 worker 裡跑的試抓；只捕捉書源與關鍵字的資料（`CODING_STANDARDS.md`）。
+/// 在 worker 裡跑的試抓；只捕捉書源與關鍵字的資料。
 /// 除錯紀錄（[DebugLog]）與請求（[LoggedRequestLine]）一邊跑一邊交回；到
 /// [timeout] 還沒抓完就停下。
 Future<_ProbeOutcome> Function(CancelToken) _probeTask(

@@ -148,7 +148,7 @@ Future<bool> settlesWithin(Future<Object?> future, Duration limit) {
   return done.future;
 }
 
-/// 同步現在在哪個階段（`docs/state-machines.md`「同步」）。
+/// 同步現在在哪個階段。
 enum SyncPhase {
   /// 沒在同步。
   idle,

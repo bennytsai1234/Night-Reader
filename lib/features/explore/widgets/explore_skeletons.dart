@@ -14,8 +14,7 @@ import 'explore_book_item.dart';
 
 /// 發現頁書源清單的骨架：照書源數（[count]）畫一張分組卡片，每列畫右側的
 /// 展開箭頭；手上已經有書源（重新讀取）時照 [names] 畫名稱，第一次讀取時
-/// 名稱沒有記下，留白。沒有紀錄時不畫（docs/design/loading.md「記住上次的
-/// 版面」）。
+/// 名稱沒有記下，留白。沒有紀錄時不畫。
 class ExploreSourceListSkeleton extends StatelessWidget {
   const ExploreSourceListSkeleton({
     super.key,

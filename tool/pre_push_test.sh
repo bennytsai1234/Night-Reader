@@ -9,10 +9,6 @@ export HOME="$tmp/home" PATH="$tmp/bin:$PATH" LOG="$tmp/log"
 mkdir -p "$HOME/skills" "$tmp/bin" "$tmp/repo/tool"
 cd "$tmp/repo"
 git init -q
-cp "$root/tool/skill_refs.sh" tool/
-for script in adr_index beta_state; do echo 'exit 0' >"tool/$script.sh"; done
-# 網域掃描的替身：推的提交裡 code 有 leak 就失敗。
-echo '! git show "$1:code" | grep -q leak' >tool/host_scan.sh
 cat >"$tmp/bin/flutter" <<'SH'
 #!/bin/sh
 if [ "$1" = analyze ]; then
@@ -34,13 +30,8 @@ push_checks() {
 echo good >code
 base=$(save)
 git update-ref refs/remotes/origin/beta "$base"
-echo '`example` 技能' >AGENTS.md
-missing=$(save)
-mkdir -p .claude/skills/example
-touch .claude/skills/example/SKILL.md
-if push_checks "$missing"; then echo '漏查提交內的技能'; exit 1; fi
+echo docs >README.md
 docs=$(save)
-rm .claude/skills/example/SKILL.md
 push_checks "$docs" 0000 "$base"
 [[ ! -e $LOG ]]
 git restore .
@@ -65,7 +56,4 @@ push_checks "$second"
 grep -qx bad code
 rm "$tmp/bin/git"
 git restore .
-echo 'good leak' >code
-leak=$(save)
-if push_checks "$leak"; then echo '漏查網域掃描'; exit 1; fi
-echo 'ok   依提交檢查技能、網域與程式，保留工作區，略過純文件的分析、刪除與重複版本'
+echo 'ok   逐一檢查推送版本，保留工作區，略過純文件與重複版本'

@@ -6,7 +6,7 @@ import 'package:night_reader/features/reader/features/menu/reader_menu_style.dar
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 
-/// 閱讀選單的擺放（`docs/design/reader.md`「閱讀器選單」）：上下選單貼齊
+/// 閱讀選單的擺放：上下選單貼齊
 /// 畫面上下緣，亮度條夾在兩者之間、從左滑入。文字閱讀器與漫畫閱讀器共用。
 ///
 /// [top]、[bottom] 自己帶進出場；亮度條的進出場與選單配色在這裡包上，

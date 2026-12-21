@@ -416,7 +416,7 @@ abstract interface class SkeletonPhase implements Listenable {
   Matrix4 toScreen(RenderObject box);
 }
 
-/// 呼吸現在在哪個階段（`docs/state-machines.md`「骨架呼吸」）。跟著共用
+/// 呼吸現在在哪個階段。跟著共用
 /// 呼吸的骨架每一幀照抄來源的這個值，所以每個階段建好就不改。
 sealed class _BreathStage {
   const _BreathStage();

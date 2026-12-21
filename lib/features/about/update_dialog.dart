@@ -200,7 +200,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (notes.isNotEmpty)
-                  // 提示框裡的字一律 15（docs/design/components.md）。
+                  // 提示框裡的字一律 15。
                   UiText(notes, style: const TextStyle(height: 1.5)),
                 if (notes.isNotEmpty && status != null)
                   const SizedBox(height: AppSpacing.lg),

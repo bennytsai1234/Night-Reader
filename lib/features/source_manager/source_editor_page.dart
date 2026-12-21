@@ -502,8 +502,7 @@ class _SourceEditorPageState extends State<SourceEditorPage>
       extendBodyBehindAppBar: true,
       appBar: GlassNavHeader(
         title: widget.source == null ? '新建書源' : '編輯書源',
-        // 有好幾個動作時頁首右邊是「更多」（docs/design/components.md
-        // 「左右各一顆」）：儲存和其他書源動作都收在這裡。除錯書源在
+        // 有好幾個動作時頁首右邊是「更多」：儲存和其他書源動作都收在這裡。除錯書源在
         // 「基礎」分頁最下面。
         actions: [
           GlassMenuButton<_EditorAction>(

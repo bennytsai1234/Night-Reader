@@ -57,7 +57,7 @@ String? aiCreateUrl(String text) {
   return aiCreateBlankSource(url) == null ? null : url;
 }
 
-/// AI 建立書源的輸入頁（docs/design/screens.md「AI 建立書源」）：網址與選填
+/// AI 建立書源的輸入頁：網址與選填
 /// 的樣本書名，按「開始建立」換成建立的頁面（[AiRepairPage]）。
 class AiCreateSourcePage extends StatefulWidget {
   const AiCreateSourcePage({super.key, this.settings, this.runs, this.sources});

@@ -345,7 +345,7 @@ typedef SourceTag = ({BookSourceKind? kind, String? group});
 /// 確認框上的數量與稍後刪除的上限來自同一批書源。
 typedef SourceTagDeletion = ({Set<SourceTag> tags, Set<String> urls});
 
-/// 整份書源清單現在被誰占著（`docs/state-machines.md`「書源管理」）。占著的
+/// 整份書源清單現在被誰占著。占著的
 /// 由自己收：第一次讀與重讀由最新一次讀清單收尾時收；匯入與批次作業做完收，
 /// 這時最新一次讀清單還沒讀完就換成重讀、交給它收。批次作業裡的重讀不碰階段。
 enum _ListWork {

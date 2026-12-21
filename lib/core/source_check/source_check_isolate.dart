@@ -184,7 +184,7 @@ Future<SourceCheckIsolateHandle> spawnSourceCheck(
   );
 }
 
-/// 在 worker 裡跑的校驗；只捕捉書源與設定的資料（`CODING_STANDARDS.md`）。
+/// 在 worker 裡跑的校驗；只捕捉書源與設定的資料。
 Future<Map<String, dynamic>> Function(CancelToken) _checkTask(
   Map<String, dynamic> sourceJson,
   Map<String, dynamic> configMap,

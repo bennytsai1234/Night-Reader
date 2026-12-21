@@ -2,7 +2,7 @@ import 'dart:ui' show SemanticsRole;
 
 import 'package:flutter/material.dart';
 
-/// 小轉圈：「載入更多」與列內的小狀態（`docs/design/components.md`「狀態視圖」）。
+/// 小轉圈：「載入更多」與列內的小狀態。
 ///
 /// 平常是不定進度的 [CircularProgressIndicator]。系統要求移除動畫
 /// （`MediaQuery.disableAnimations`）時改畫同顏色的靜止圓形箭頭，佔同樣的外框、

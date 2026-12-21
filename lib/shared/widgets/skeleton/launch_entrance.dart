@@ -56,7 +56,7 @@ class LaunchEntrance extends StatefulWidget {
   State<LaunchEntrance> createState() => _LaunchEntranceState();
 }
 
-/// 開 App 的骨架走到哪（`docs/state-machines.md`「進場」）。
+/// 開 App 的骨架走到哪。
 enum _Timeline {
   /// 第一幀只畫底色：等開 App 的準備工作、清記憶體、停 [AppMotion.stillGap]。
   background,

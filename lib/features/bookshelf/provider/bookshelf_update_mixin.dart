@@ -21,7 +21,7 @@ mixin BookshelfUpdateMixin on BookshelfProviderBase {
   /// 時才標出檢查失敗的書。
   bool _userRefreshed = false;
 
-  /// 書架檢查後角標掛多久（docs/design/screens.md「書架」）。
+  /// 書架檢查後角標掛多久。
   static const Duration updateBadgeDuration = Duration(seconds: 5);
 
   /// 上一次書架檢查的結果，只留有新章節或檢查失敗的書；不存檔，

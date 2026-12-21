@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// 守門：畫面程式不直接寫動畫的快慢與曲線。
 ///
 /// 動畫的時長、曲線與預留停頓都寫在 `AppMotion`（`lib/shared/theme/app_tokens.dart`），
-/// 畫面只引用表上的名字；要改節奏改表、不改畫面（ADR 0095，`docs/design/rhythm.md`）。
+/// 畫面只引用表上的名字；要改節奏改表、不改畫面。
 ///
 /// 三條檢查：
 /// 1. 動畫參數（`duration`、`curve`、`transitionDuration` 這類）的值裡出現

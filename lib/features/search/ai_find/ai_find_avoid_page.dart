@@ -11,7 +11,7 @@ import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// AI 找書「不想看的」清單（docs/design/screens.md「AI 找書」）：一項一列，
+/// AI 找書「不想看的」清單：一項一列，
 /// 點了修改、往左滑刪除（提示可「復原」），最後一列「新增」。改了就存，
 /// 跟著設定同步。
 class AiFindAvoidPage extends StatefulWidget {

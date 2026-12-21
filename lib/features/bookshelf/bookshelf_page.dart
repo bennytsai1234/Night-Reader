@@ -420,7 +420,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       return GlassNavHeader(
         morph: true,
         title: '已選 ${_selectedUrls.length} 本',
-        // 同書源管理的多選：左全選、右完成（docs/design/components.md）。
+        // 同書源管理的多選：左全選、右完成。
         leading: GlassTextButton(
           label: allSelected ? '全不選' : '全選',
           onPressed: _batchAction != null
@@ -1298,7 +1298,7 @@ class _BookshelfPageState extends State<BookshelfPage>
   }) {
     final selecting = _isMultiSelect;
     final merged = ShelfLook.mergedList.value;
-    // 書卡不設左滑動作（使用者 2026-10-23 決定，DESIGN.md「否決過的方向」）：
+    // 書卡不設左滑動作：
     // 檢查更新、移出書架從長按選單走。
     final card = Padding(
       padding: EdgeInsets.only(bottom: merged ? 0 : AppSpacing.sm),

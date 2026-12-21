@@ -399,7 +399,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       return GlassNavHeader(
         morph: true,
         title: _selectedIds.isEmpty ? '選取規則' : '已選 ${_selectedIds.length} 項',
-        // 同書源管理的多選：左全選、右完成（docs/design/components.md）。
+        // 同書源管理的多選：左全選、右完成。
         leading: GlassTextButton(
           label: allSelected ? '全不選' : '全選',
           onPressed: visible.isEmpty ? null : _toggleSelectAll,

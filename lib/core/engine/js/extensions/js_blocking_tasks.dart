@@ -28,7 +28,7 @@ import '../js_response.dart';
 
 /// 規則 JS 要等的呼叫交給網路 isolate 做的事（[BlockingCall]，ADR 0034）。
 /// 工作連同捕捉的變數會送到網路 isolate，所以都在這裡的頂層函式建立，只
-/// 捕捉網址、書源與字串這類資料（`CODING_STANDARDS.md` 背景執行）。網路
+/// 捕捉網址、書源與字串這類資料。網路
 /// isolate 不跑規則 JS：網址裡的 JS 在書源 isolate 組 [AnalyzeUrl] 時就跑完了。
 typedef BlockingTask = Future<Object?> Function();
 

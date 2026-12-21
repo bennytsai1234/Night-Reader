@@ -30,7 +30,7 @@ abstract final class UnifiedCovers {
 /// 文字。
 ///
 /// 漫畫與有聲書在同一片天空加一個記號：漫畫在右上角加一片網點，有聲書把
-/// 前面那層山換成一排音量條（`docs/design/components.md`「預設封面」）。
+/// 前面那層山換成一排音量條。
 class DefaultBookCover extends StatelessWidget {
   const DefaultBookCover({
     super.key,

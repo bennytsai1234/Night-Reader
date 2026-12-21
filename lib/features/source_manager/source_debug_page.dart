@@ -99,8 +99,7 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
               readable: false,
               title: '${context.ui('除錯：')}${widget.source.bookSourceName}',
               translateTitle: false,
-              // 頁首右邊只有一顆，動作都收進「更多」（docs/design/components.md
-              // 「左右各一顆」）；除錯中由頁首下緣的進度線表示。
+              // 頁首右邊只有一顆，動作都收進「更多」；除錯中由頁首下緣的進度線表示。
               actions: [
                 GlassMenuButton<_DebugAction>(
                   // 兩項都不能按時整顆停用（ADR 0059）。

@@ -54,7 +54,7 @@ class AppChrome extends ThemeExtension<AppChrome> {
 
   /// 彈出層（彈出選單、提示框、動作表）的底色，不含透明度；畫的時候用
   /// [popupTint]。淺色和卡片同色，靠遮罩把底下壓暗來分開；深色用玻璃那
-  /// 一階，比卡片亮（docs/design/appearance.md「層次」）。
+  /// 一階，比卡片亮。
   final Color popupSurface;
 
   /// 彈出層裡的髮絲分隔線：和 [separator] 對卡片的深淺差一樣，照

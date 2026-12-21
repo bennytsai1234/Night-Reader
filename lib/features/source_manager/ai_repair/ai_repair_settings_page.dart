@@ -64,7 +64,7 @@ const List<HelpSection> aiSentSections = [
 /// 「找書的模型」選單裡「同修書源」那一項的值（空字串是自己輸入）。
 const String _sameAsRepair = '\u0000same';
 
-/// AI 服務設定（docs/design/screens.md「AI 服務」）：常用服務、服務網址、
+/// AI 服務設定：常用服務、服務網址、
 /// 金鑰、模型（從服務列出的清單選）、找書的模型、思考程度、同時修幾個網站，
 /// 一改就存。
 class AiRepairSettingsPage extends StatefulWidget {

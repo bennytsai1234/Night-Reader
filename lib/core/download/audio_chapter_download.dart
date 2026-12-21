@@ -71,7 +71,7 @@ abstract final class AudioChapterDownload {
       ),
     );
     try {
-      // 走共用的網路設定（Cookie、通行檢查、逾時，CODING_STANDARDS.md）。
+      // 走共用的網路設定。
       final response = await (dio ?? NetworkService().dio).download(
         request.url,
         temp.path,

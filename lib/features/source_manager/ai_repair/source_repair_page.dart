@@ -26,7 +26,7 @@ import 'ai_repair_page.dart';
 import 'ai_repair_settings_page.dart';
 import 'repair_runs.dart';
 
-/// 修復一批書源（docs/design/screens.md「修復異常書源」）：已經有一批在修、
+/// 修復一批書源：已經有一批在修、
 /// 或修完還沒看過結果時推回那一批（ADR 0058）；不然沒設定 AI 服務時先去設定，
 /// 開始新的一批，AI 用量不設上限。書源管理在一批修完時重讀清單。
 Future<void> openSourceRepair(
@@ -613,7 +613,7 @@ class _SourceRepairPageState extends State<SourceRepairPage> {
 
 /// 「經過」卡片：AI 修復與 AI 找書做過的每一步。預設收起，只有一列「經過」
 /// 與步數；點了展開，照先後一步一列，標題是那一步做的事
-/// （docs/design/screens.md「AI 修書源」）。還沒有做完的步時不畫。
+/// 還沒有做完的步時不畫。
 GroupedSection? aiStepsHistory(
   BuildContext context, {
   required List<AiRepairStep> steps,

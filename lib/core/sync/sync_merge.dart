@@ -22,7 +22,7 @@ Map<String, SyncRecord> decodeSyncFile(String content, SyncPrune prune) =>
 
 // 下面三個把工作交給 [SyncRunner]。閉包在頂層函式裡建立，只捕捉參數裡的
 // 資料：在 `SyncService` 的方法裡建立的話，會連同同一層別的閉包捕捉的
-// `this`、同步空間一起送出去（CODING_STANDARDS.md）。
+// `this`、同步空間一起送出去。
 
 Future<Map<String, SyncRecord>> decodeSyncFileOn(
   SyncRunner run,

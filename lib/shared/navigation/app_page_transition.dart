@@ -140,7 +140,7 @@ class _AppTransitionState extends State<_AppTransition>
   /// 路由。
   late final AnimationController _finish;
 
-  /// 這一頁的返回手勢走到哪個階段（`docs/state-machines.md`「路由換頁」）。
+  /// 這一頁的返回手勢走到哪個階段。
   _Swipe _swipe = const _Idle();
 
   /// 系統預測返回：觸控速度與重新取樣的進度。
@@ -579,7 +579,7 @@ bool _inFrame() =>
     SchedulerBinding.instance.schedulerPhase != SchedulerPhase.idle;
 
 class _Trip {
-  /// 這一趟走到哪個階段（`docs/state-machines.md`「路由換頁」）。
+  /// 這一趟走到哪個階段。
   _TripPhase _phase = const _NoTrip();
 
   void update(AnimationStatus status) {

@@ -1,5 +1,5 @@
 // 骨架載入中畫什麼，資料到了就照那個樣子換成內容：資料到的那一刻呼叫端
-// 給了照新資料排的骨架，也不換上去（docs/design/loading.md「骨架換場」）。
+// 給了照新資料排的骨架，也不換上去。
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/theme/app_style.dart';

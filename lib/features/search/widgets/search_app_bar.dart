@@ -16,7 +16,7 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 /// (對標 Legado SearchActivity 的 TitleBar + SearchView)
 ///
 /// Telegram 式搜尋頁首：上排是返回、圓角搜尋框與 ✦（AI 找書），下排是玻璃膠囊，
-/// 字都是兩個字（docs/design/screens.md「搜尋」）：
+/// 字都是兩個字：
 /// - 搜哪一類書（書源不只一類時才有）
 /// - 搜尋範圍（點擊觸發 onScopePressed）
 /// - 精準搜尋切換
@@ -94,7 +94,7 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
         padding: EdgeInsets.symmetric(
           horizontal: ReadableWidth.sideOf(MediaQuery.sizeOf(context).width),
         ),
-        // 左右各一顆（docs/design/components.md）：只有圖示、和搜尋框同高，
+        // 左右各一顆：只有圖示、和搜尋框同高，
         // 搜尋框在標題的位置。兩顆鈕的 44 寬把圖示到搜尋框的間隔與圖示外側
         // 到卡片邊的內距算在裡面，圖示的位置不變。
         child: Row(
@@ -203,7 +203,7 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
 enum _BareActionSide { start, end }
 
 /// 搜尋頁首兩側的鈕：只有圖示、不加底，和搜尋框同寬高的一格
-/// （docs/design/screens.md「搜尋」）。✦ 是 24 的強調色，有沒有設定 AI 服務都在。
+/// ✦ 是 24 的強調色，有沒有設定 AI 服務都在。
 ///
 /// 點擊範圍 44×44：圖示外側到卡片邊的內距（[AppGrouped.margin] −
 /// [AppSpacing.md]）與圖示到搜尋框的間隔（[AppSpacing.md]）都算在鈕裡，圖示

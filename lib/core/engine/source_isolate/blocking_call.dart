@@ -23,7 +23,7 @@ abstract final class BlockingCall {
   /// [Uint8List]。[task] 丟出的錯誤在這裡以 [BlockingCallError] 丟出。
   ///
   /// [task] 連同捕捉的變數會送到網路 isolate，要在只捕捉資料的頂層函式裡
-  /// 建立（`CODING_STANDARDS.md` 背景執行）。它在網路 isolate 裡不能再
+  /// 建立。它在網路 isolate 裡不能再
   /// 呼叫 [run]，也不能跑規則 JS。
   ///
   /// 在規則裡（[RuleJsBudget.current]）時算一次規則要等的呼叫，最多等到規則

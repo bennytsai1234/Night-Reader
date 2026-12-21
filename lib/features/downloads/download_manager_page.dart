@@ -121,8 +121,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       appBar: GlassNavHeader(
         title: '背景下載佇列',
         actions: [
-          // 頁首右邊只有一顆，動作都收進「更多」（docs/design/components.md
-          // 「左右各一顆」）；每一項都不能按時整顆停用（ADR 0059）。
+          // 頁首右邊只有一顆，動作都收進「更多」；每一項都不能按時整顆停用（ADR 0059）。
           GlassMenuButton<_QueueAction>(
             enabled:
                 queue.paused ||
@@ -470,8 +469,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         book.bookKind != BookSourceKind.audio;
   }
 
-  /// 只寫一句原因：失敗的章與章數不列（docs/design/screens.md「書源管理與
-  /// 下載佇列」）。沒記到完整原因的舊任務退回短原因。
+  /// 只寫一句原因：失敗的章與章數不列。沒記到完整原因的舊任務退回短原因。
   void _showFailureDetails(BuildContext context, DownloadTask task) {
     final reason = [
       task.lastErrorMessage?.trim(),

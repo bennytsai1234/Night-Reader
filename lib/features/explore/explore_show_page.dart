@@ -120,7 +120,7 @@ class _ExploreShowViewState extends State<ExploreShowView> {
       // 書單直接畫在頁面底色上：換場只遮骨架一層（ADR 0029）。
       backdrop: Theme.of(context).scaffoldBackgroundColor,
       // 還不知道有哪些書：載入中留白，書到了直接換場成書單
-      // （docs/design/loading.md「說好沒有或不一樣的骨架」）。
+      //
       skeleton: const SizedBox.shrink(),
       builder: (_) => _buildLoaded(context, provider),
     );

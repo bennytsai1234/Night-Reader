@@ -851,8 +851,7 @@ final String aiRepairPromptVersion = sha1
     .toString()
     .substring(0, 8);
 
-/// 完整紀錄裡一件的統計那一行的開頭，後面接 JSON（`tool/ai_repair_table.dart`
-/// 照它整理成表）。
+/// 統計紀錄的固定前綴，後面接 JSON。
 const String aiRepairStatsMarker = 'NR-AI-REPAIR-STATS ';
 
 /// 沒有金鑰時複製給 AI 的整段話：使用者貼到任何 AI，再把回的書源貼回來。

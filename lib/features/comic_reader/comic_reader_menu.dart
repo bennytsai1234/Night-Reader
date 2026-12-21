@@ -36,7 +36,7 @@ class ComicMenuProgress {
   int get hashCode => Object.hash(chapterIndex, pageIndex, pageCount);
 }
 
-/// 漫畫閱讀器的下方選單（`docs/design/comics.md`「閱讀選單」）：沿用文字
+/// 漫畫閱讀器的下方選單：沿用文字
 /// 閱讀器的外框與進出場——上排圓鈕（自動捲動、日夜切換），膠囊裡上一話、
 /// 本話第幾張的拖動條、下一話，以及目錄、漫畫偏好。
 class ComicReaderBottomMenu extends StatefulWidget {

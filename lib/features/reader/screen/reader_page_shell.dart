@@ -786,7 +786,7 @@ final class ReaderInfoTarget {
 /// 看起來是文字變成長條、長條再變回文字。變成骨架、以及骨架換成資訊（和
 /// 正文一起）都照骨架換場（[SkeletonReveal]）的方式與時長，收起（取不到
 /// 正文）用 [AppMotion.fade]。開書進場時骨架一開始就停在最深，隨頁面滑入
-/// （`docs/design/loading.md`），不另外播長出動畫。系統關閉動畫時直接到位。
+/// ，不另外播長出動畫。系統關閉動畫時直接到位。
 class _InfoLayer extends StatefulWidget {
   const _InfoLayer({required this.state, required this.builder});
 
@@ -996,7 +996,7 @@ class _InfoRow extends StatelessWidget {
     final progressListenable = shell.progressListenable;
     // 和正文一樣不跟手機的字型大小放大，字級只照閱讀器自己的「頁首頁尾字級」：
     // 那一列的高度照這個字級算，跟著手機放大就放不下，會被螢幕底邊切掉
-    // （docs/design/reader.md「正文排版」）。
+    //
     return MediaQuery.withNoTextScaling(
       child: ListenableBuilder(
         listenable: Listenable.merge([

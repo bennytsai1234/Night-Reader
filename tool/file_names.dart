@@ -1,5 +1,5 @@
 // 找出檔名和裡面的公開型別對不上的檔：檔名該是主要類別名稱的小寫寫法
-// （CODING_STANDARDS.md「命名」）。
+//
 //
 //   dart run tool/file_names.dart            看 lib/ 底下
 //   dart run tool/file_names.dart lib/core   只看某個資料夾

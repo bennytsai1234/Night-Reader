@@ -151,7 +151,7 @@ class ReaderTtsController extends ChangeNotifier
   /// 念過的章節顯示的章名（含繁簡轉換與替換規則），系統播放資訊的標題用。
   final Map<int, String> _chapterTitles = <int, String>{};
 
-  /// 現在在哪個階段（`docs/state-machines.md`「朗讀」）。每次進入載入或念
+  /// 現在在哪個階段。每次進入載入或念
   /// 一句都換一個新的，等待回來時看現在還是不是它，晚到的載入與念完就作廢。
   _TtsState _state = const _Idle();
 
@@ -379,7 +379,7 @@ class ReaderTtsController extends ChangeNotifier
 
   /// 念完一段只在念一句時算數，而且要是現在這一句：載入中、暫停後引擎補報
   /// 的念完不理，停止後才到的上一句念完也不理。同一句重複的念完照舊往下
-  /// （`docs/state-machines.md`「朗讀」）。
+  ///
   void _handleSpeechCompleted(int speechId) {
     final state = _state;
     if (_disposed || state is! _Speaking || state.speechId != speechId) return;

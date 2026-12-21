@@ -608,7 +608,7 @@ class _LoadingVeilPainter extends CustomPainter {
       oldDelegate.textColor != textColor;
 }
 
-/// 紙上骨架長完之後的呼吸怎麼安排（`docs/state-machines.md`「紙」）。骨架長出
+/// 紙上骨架長完之後的呼吸怎麼安排。骨架長出
 /// 中、淡掉中、沒有，照骨架動畫的方向與進度，不另記。
 sealed class _BreathPlan {
   const _BreathPlan();

@@ -240,7 +240,7 @@ abstract final class SourceIo {
 }
 
 /// 送一次 [task] 給自己，看它連同捕捉的變數能不能跨 isolate；不能時丟出
-/// 錯誤，指出要改在只捕捉資料的頂層函式裡建立（`CODING_STANDARDS.md`）。
+/// 錯誤，指出要改在只捕捉資料的頂層函式裡建立。
 bool _sendable(Object task) {
   final port = RawReceivePort();
   try {
@@ -249,7 +249,7 @@ bool _sendable(Object task) {
   } on ArgumentError catch (e) {
     throw ArgumentError(
       '送進書源 isolate 的工作捕捉了不能跨 isolate 的東西，要在只捕捉資料的'
-      '頂層函式裡建立（CODING_STANDARDS.md 背景執行）：$e',
+      '頂層函式裡建立：$e',
     );
   } finally {
     port.close();
