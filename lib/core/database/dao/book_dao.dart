@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' show max;
 
 import 'package:drift/drift.dart';
 
@@ -245,24 +246,43 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
 
   /// 從閱讀器加入書架：閱讀位置與加入書架的記號；[withChapterCount] 時連目錄
   /// 章數（這次才存進閱讀器手上的目錄時）。
-  Future<void> saveShelfEntry(Book book, {required bool withChapterCount}) =>
-      writeFields(
-        book,
-        BooksCompanion(
-          isInBookshelf: Value(book.isInBookshelf),
-          chapterIndex: Value(book.chapterIndex),
-          charOffset: Value(book.charOffset),
-          visualOffsetPx: Value(_normalizeVisualOffsetPx(book.visualOffsetPx)),
-          durChapterTitle: Value(book.durChapterTitle),
-          readerAnchorJson: Value(book.readerAnchorJson),
-          durChapterTime: Value(book.durChapterTime),
-          progressTime: Value(book.progressTime),
-          syncTime: Value(book.syncTime),
-          totalChapterNum: withChapterCount
-              ? Value(book.totalChapterNum)
-              : const Value.absent(),
-        ),
-      );
+  Future<Book> saveShelfEntry(Book entry, {required bool withChapterCount}) =>
+      transaction(() async {
+        // 開書後可能又收到別台的進度。和翻頁一樣，位置移動的時間只往後走。
+        final stored = await getByUrl(entry.bookUrl);
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final syncTime = stored?.syncTime ?? 0;
+        final book = entry.copyWith(
+          progressTime: _later(
+            now,
+            max(entry.progressTime, stored?.progressTime ?? 0),
+          ),
+          durChapterTime: now,
+          syncTime: syncTime != 0
+              ? syncTime
+              : (entry.syncTime != 0 ? entry.syncTime : now),
+        );
+        await writeFields(
+          book,
+          BooksCompanion(
+            isInBookshelf: Value(book.isInBookshelf),
+            chapterIndex: Value(book.chapterIndex),
+            charOffset: Value(book.charOffset),
+            visualOffsetPx: Value(
+              _normalizeVisualOffsetPx(book.visualOffsetPx),
+            ),
+            durChapterTitle: Value(book.durChapterTitle),
+            readerAnchorJson: Value(book.readerAnchorJson),
+            durChapterTime: Value(book.durChapterTime),
+            progressTime: Value(book.progressTime),
+            syncTime: Value(book.syncTime),
+            totalChapterNum: withChapterCount
+                ? Value(book.totalChapterNum)
+                : const Value.absent(),
+          ),
+        );
+        return book;
+      });
 
   /// 書架的自訂排序：照 [bookUrls] 的先後寫順序，只改這一欄。
   Future<void> updateOrders(List<String> bookUrls) {
