@@ -18,7 +18,7 @@ Windows 新工作區若遇到網路環境改寫 `sqlite3.dll`，先確認已啟�
 
 ## 工具
 
-- **本機專屬的筆記**：各台電腦的工具位置、快取路徑、網路狀況與私人資料來源寫在主資料夾的 `.local/environment.md`，不進版控；換到新電腦時自己建一份。
+- **本機專屬的筆記**：各台電腦的工具位置、快取路徑與網路狀況寫在主資料夾的 `.local/environment.md`，不進版控；換到新電腦時自己建一份。
 - **Windows 本機審查工具**：使用 `codex exec` 時，暫存 `%TEMP%\night-reader-codex-out` 是共用的，收尾只刪自己那一輪（`<tag>-*`）的檔案。網路環境偶爾擋掉 Codex 最後一次連線，`codex exec` 回非零但報告通常已經寫好；先看報告檔再決定要不要重跑。
 - **Windows 上的 Python**：`python3` 常指到 Microsoft Store 空殼，改用 `python`（或確認 `where python`）；用 Python 寫檔要給 `newline='\n'`，不然會寫成 CRLF。
 - **改含中文的檔案用編輯工具（Edit）**：在 Bash 用 heredoc 把含中文的比對字串交給 Python 時，常常比對不到、檔案沒改；英文與程式碼的比對不受影響。
@@ -30,5 +30,5 @@ Windows 新工作區若遇到網路環境改寫 `sqlite3.dll`，先確認已啟�
 - **Legado 原始碼**：對照 Legado 的做法時讀使用者的 fork，放在主資料夾的 `.local/legado`（`git clone --depth 1 https://github.com/bennytsai1234/legado.git`）。`gedoor/legado` 已經清空。
 - **Mihon 原始碼**：對照漫畫閱讀器（條漫捲動、縮放、換章分隔）時讀，放在主資料夾的 `.local/mihon`（`git clone --depth 1 https://github.com/mihonapp/mihon.git`，Apache 2.0）；條漫閱讀器在 `app/src/main/java/eu/kanade/tachiyomi/ui/reader/viewer/webtoon/`，預設值在 `ui/reader/setting/ReaderPreferences.kt`。
 - **改正文的段落處理（段落修復、排版整理）時比對真網站的正文**：`test/live/chapter_text_live_test.dart` 抓幾章存成檔，`test/live/paragraph_repair_corpus_live_test.dart` 列出每一處合併，用法寫在檔頭。書源用主資料夾 `.local/ai-repair/export_589_sources.json`（使用者手機上的書源）；抓回的章在主資料夾 `.local/paragraph-repair/`，改規則時先拿它重跑比對、再視需要抓新的。
-- **用真的網站校驗書源**：`test/live/source_check_live_test.dart`，用法寫在檔頭。調 AI 修書源（提示詞、流程）時的整批實跑、評估表與逐輪頁面照 `docs/agents/ai-repair-runs.md`。要收集更多書源時，從公開的書源分享站下載 JSON，類型以下載的 JSON 為準；常用的分享站與下載方式寫在 `.local/environment.md`。
+- **用真的網站校驗書源**：`test/live/source_check_live_test.dart`，用法寫在檔頭。調 AI 修書源（提示詞、流程）時的整批實跑、評估表與逐輪頁面照 `docs/agents/ai-repair-runs.md`。
 - **整批校驗的逾時與 `DioException [unknown]` 不代表書源壞了**：有些網路環境連部分網站時 TLS 憑證不受信任（curl 也一樣）、DNS 時好時壞，每次跑的結果都不同（同一批會有一部分逾時）。要判斷書源本身時，挑出來重跑，並用 curl 打同一個網址對照；書源匯入時的分類（`prepareIncoming`）`test/live/` 不會跑，要看匯入後的類型另外呼叫。
