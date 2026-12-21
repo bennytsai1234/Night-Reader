@@ -39,4 +39,4 @@
 - profile 建置的套件是 `com.inkpage.reader.debug`，和正式版分開、不動使用者的書。
 - 量測入口不提交：第一次開只放測試書就結束；之後每次開先把 `developer.Service.getInfo()` 的位址寫進 App 的外部資料夾，等電腦連上 `vm_service`、`setVMTimelineFlags(['GC'])` 並清空時間軸後才 `runApp`（時間軸是環狀的，全記的話開 App 前段會被蓋掉）。
 - 每幀的時間用 `addTimingsCallback` 的 `FrameTiming`，動畫各段的時刻由 App 自己用 `Timeline.now` 記，三者同一個時鐘。
-- 使用者手機開著 GKD 與隨選朗讀兩個無障礙服務，每幀都有無障礙資料的工作，這是實際使用的環境。判斷標準見 ADR 0036。
+- 使用者手機開著自動點擊與隨選朗讀兩個無障礙服務，每幀都有無障礙資料的工作，這是實際使用的環境。判斷標準見 ADR 0036。
