@@ -65,7 +65,7 @@ class AppUpdateService {
   /// 目前版本之後的每一版，以及這一輪已經收過的說明（[_notesSince]）。
   Future<List<dynamic>> _fetchSince(ReleaseVersion current) async {
     final releases = <dynamic>[];
-    for (var page = 1; page <= _maxPages; page++) {
+    for (var page = 1; page <= maxPages; page++) {
       final batch = await _fetch<List<dynamic>>(
         '$_releasesUrl?per_page=$_pageSize&page=$page',
       );
@@ -90,9 +90,10 @@ class AppUpdateService {
 
   static const int _pageSize = 100;
 
-  /// 最多讀幾頁：防 API 一直回滿頁時無止盡地翻下去。十頁是一千個發布，遠多於
-  /// 兩個正式版之間會有的測試版數。
-  static const int _maxPages = 10;
+  /// 一次最多讀幾頁：防 API 一直回滿頁時無止盡地翻下去。十頁是一千個發布，遠多於
+  /// 兩個正式版之間會有的測試版數。「更新紀錄」往下接著讀時，一次湊版本也最多
+  /// 讀這麼多頁。
+  static const int maxPages = 10;
 
   static bool _isBeta(ReleaseVersion version, Map<String, dynamic> data) =>
       version.beta != null || data['prerelease'] == true;
@@ -189,13 +190,18 @@ class AppUpdateService {
     return '${String.fromCharCodes(value.runes.take(maxChars))}…';
   }
 
-  /// 「更新紀錄」用的發布清單：最近的 release，新的在前，跳過 draft。
+  /// 「更新紀錄」用的發布清單的第 [page] 頁（從 1 起，新的在前，一頁 [_pageSize]
+  /// 筆），跳過 draft；頁面捲到底時再讀下一頁。
   ///
-  /// [includeBeta] 為 false 時不含測試版。不要求附 APK，只看版號與說明。
-  Future<List<ReleaseNote>> fetchReleaseNotes({
+  /// [includeBeta] 為 false 時不含測試版，所以一頁裡的版本可能很少，甚至沒有。
+  /// 不要求附 APK，只看版號與說明。
+  Future<ReleaseNotesBatch> fetchReleaseNotes({
     bool includeBeta = false,
+    int page = 1,
   }) async {
-    final releases = await _fetch<List<dynamic>>('$_releasesUrl?per_page=100');
+    final releases = await _fetch<List<dynamic>>(
+      '$_releasesUrl?per_page=$_pageSize&page=$page',
+    );
     final current = ReleaseVersion.tryParse(await _currentVersionLoader());
     final notes = <ReleaseNote>[];
     for (final data in releases) {
@@ -220,7 +226,11 @@ class AppUpdateService {
         ),
       );
     }
-    return notes;
+    // 照讀到的筆數判斷，不照過濾後的：只看正式版時一頁裡正式版少，不代表讀完了。
+    return ReleaseNotesBatch(
+      notes: notes,
+      isLastPage: releases.length < _pageSize,
+    );
   }
 
   Future<T> _fetch<T>(String url) async {
@@ -378,6 +388,17 @@ class ReleaseNote {
 
   /// 是否為目前安裝的版本。
   final bool isCurrent;
+}
+
+/// 「更新紀錄」讀一頁的結果（[AppUpdateService.fetchReleaseNotes]）。
+class ReleaseNotesBatch {
+  const ReleaseNotesBatch({required this.notes, required this.isLastPage});
+
+  /// 這一頁裡要列出的版本，新的在前。
+  final List<ReleaseNote> notes;
+
+  /// 這是最後一頁：再往下沒有更早的版本了。
+  final bool isLastPage;
 }
 
 /// UpdateInfo - GitHub Release 的精簡視圖。
