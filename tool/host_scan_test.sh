@@ -19,6 +19,7 @@ com=com
 cn=cn
 ai=ai
 top=top
+app=app
 public_ip=8.8.8.$((4 + 4))
 real="novel-site.$com"
 fake_name='示範書城'
@@ -91,6 +92,8 @@ put docs/a.md "書源在 www.$real 上。"
 expect_hit '裸網域：說明文件整行掃' "www.$real"
 put docs/a.md "書源在 $real的搜尋頁。"
 expect_hit '裸網域：後面直接接中文也抓得到' "$real"
+put docs/a.md "書源在 novel-site.$app 上。"
+expect_hit '裸網域：常見頂級網域（app 這類）也抓' "novel-site.$app"
 put docs/a.md "看 README.md 與 java.net.URLEncoder。"
 expect_clean '裸網域：檔名與後面還接一段的程式名稱不算'
 put lib/a.dart "final top = rect.$top + box.$top;"
@@ -103,6 +106,10 @@ put lib/a.dart "/// [RequestLog.live] 與 Runner.app"
 expect_clean '裸網域：有大寫的程式名稱不算'
 put lib/a.dart "expect(rule.getString(r'class.info@text'), x); const key = 'sync.space';"
 expect_clean '裸網域：書源規則與設定鍵不算'
+put lib/a.dart "final s = '第 \${command.page} 頁';"
+expect_clean '裸網域：字串範本裡的變數不算'
+put ios/a.plist "<string>io.flutter.flutter.$app</string>"
+expect_clean '裸網域：反過來寫網域的 App 識別碼不算'
 
 # ---- 範圍 ----
 

@@ -27,6 +27,7 @@
 set -eu
 
 . "$(dirname "$0")/private_names.sh"
+. "$(dirname "$0")/host_tlds.sh"
 
 # 排除文件、網站、測試、Git 設定與驗收流程。保留建置流程、套件授權及未知路徑，
 # 因為建置參數與安裝檔內的授權資訊都可能改變。移動檔案時分開檢查新舊路徑。
@@ -162,8 +163,8 @@ validate() {
     return 1
   fi
   # 用 C 語系比對：UTF-8 語系的 [:alnum:] 把中文字也算進去，網域後面直接接
-  # 中文（「example.com的」）就漏掉了。
-  if printf '%s\n' "$body" | LC_ALL=C grep -Eiq 'https?://|www\.|[[:alnum:]-]+\.(com|net|org|io|cn|tw|cc|vip|top|dev)([^[:alnum:].-]|$)'; then
+  # 中文（「example.com的」）就漏掉了。頂級網域和網域掃描共用 tool/host_tlds.sh。
+  if printf '%s\n' "$body" | LC_ALL=C grep -Eiq "https?://|www\\.|[[:alnum:]-]+\\.($host_tlds)([^[:alnum:].-]|\$)"; then
     echo "changelog: 公開更新說明不能列出網址或網域，請改寫成通用功能描述。" >&2
     return 1
   fi

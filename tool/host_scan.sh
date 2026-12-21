@@ -39,8 +39,7 @@ if [ $# -eq 1 ]; then
   fi
 fi
 
-# 會出現在網域最後一段、真實網站常用的頂級網域。
-tlds='com|net|org|io|cn|tw|cc|vip|top|dev|ai|me|info|xyz|club|site|online|co|hk|jp|la|ink|pro|fun|wiki|shop|ltd|tv|biz|us|uk|de|ru|mobi|asia|icu|buzz|cyou|life|space|store|tech|website|win|cfd|xn--[a-z0-9]+'
+. "$dir/host_tlds.sh"
 
 # git grep 先挑出可能有網域的行，再交給 awk 逐一取出主機比對白名單。用 C 語系：UTF-8
 # 語系的 [:alnum:] 把中文字也算進去，「example.com的」就抓不到。
@@ -55,7 +54,7 @@ scan() {
     ':(exclude)tool/host_allowlist.txt'
 }
 set +e
-lines=$(scan -i -E "(https?|wss?|ftp)://|[a-z0-9-]\.($tlds)([^a-z0-9-]|\$)")
+lines=$(scan -i -E "(https?|wss?|ftp)://|[a-z0-9-]\.($host_tlds)([^a-z0-9-]|\$)")
 status=$?
 set -e
 if [ "$status" -gt 1 ]; then
@@ -63,7 +62,7 @@ if [ "$status" -gt 1 ]; then
   exit 2
 fi
 
-hits=$(printf '%s\n' "$lines" | grep -v '^$' | awk -v rev="$rev" -v tlds="$tlds" -v allowfile="$allow" '
+hits=$(printf '%s\n' "$lines" | grep -v '^$' | awk -v rev="$rev" -v tlds="$host_tlds" -v allowfile="$allow" '
   BEGIN {
     while ((getline entry < allowfile) > 0) {
       sub(/#.*/, "", entry)
@@ -105,8 +104,9 @@ hits=$(printf '%s\n' "$lines" | grep -v '^$' | awk -v rev="$rev" -v tlds="$tlds"
     sub(/\.+$/, "", h)
     if (h == "" || index(h, ".") == 0 && h != "localhost") return
     if (h ~ /^\./ || h ~ /\.\./) return
-    # 程式寫法：書源規則（class.info@text）、Rhino 的 Java 類別、設定鍵。
-    if (h ~ /^(class|id|tag|text|java|javax|packages|android|systemuioverlay)\./) return
+    # 程式寫法：書源規則（class.info@text）、Rhino 的 Java 類別、設定鍵，以及反過來寫
+    # 網域的套件名與 App 識別碼（io.flutter.flutter.app）。
+    if (h ~ /^(class|id|tag|text|java|javax|packages|android|systemuioverlay|com|io|org|net)\./) return
     if (h == "sync.space") return
     if (is_allowed(h)) return
     print file ":" ln ": " h
@@ -127,7 +127,8 @@ hits=$(printf '%s\n' "$lines" | grep -v '^$' | awk -v rev="$rev" -v tlds="$tlds"
       # 「java.net.URL」「x.com.dart」這類後面還接著一段的，是程式名稱或檔名，不是網域。
       if (after ~ /^\.[A-Za-z0-9_]/) continue
       if (after ~ /^[A-Za-z0-9_]/) continue
-      if (before ~ /[A-Za-z0-9_$]/) continue
+      # 「${command.page}」這類字串範本裡的變數也不算。
+      if (before ~ /[A-Za-z0-9_${]/) continue
       # 網域照慣例寫小寫；「RequestLog.live」「Runner.app」這類有大寫的是程式名稱。
       if (m ~ /[A-Z]/) continue
       report(m)
