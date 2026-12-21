@@ -66,7 +66,7 @@ void main() {
   const origin = 'https://shelf-file.example';
   const url = '$origin/book/1';
 
-  setUp(() async {
+  Future<void> openPhone() async {
     await GetIt.instance.reset();
     db = AppDatabase.forTesting(NativeDatabase.memory());
     await NetworkService().init(ephemeral: true);
@@ -76,7 +76,9 @@ void main() {
       ..registerSingleton<BookSourceDao>(BookSourceDao(db))
       ..registerSingleton<ReaderChapterContentDao>(ReaderChapterContentDao(db))
       ..registerSingleton<NetworkService>(NetworkService());
-  });
+  }
+
+  setUp(openPhone);
 
   tearDown(() async {
     await db.close();
@@ -477,34 +479,22 @@ void main() {
       expect(entry['intro'], '一段簡介');
 
       // 夜讀匯回來：書、目錄、正文與書源都在。
-      final other = AppDatabase.forTesting(NativeDatabase.memory());
-      addTearDown(other.close);
-      GetIt.instance
-        ..unregister<BookDao>()
-        ..unregister<ChapterDao>()
-        ..unregister<BookSourceDao>()
-        ..unregister<ReaderChapterContentDao>()
-        ..registerSingleton<BookDao>(BookDao(other))
-        ..registerSingleton<ChapterDao>(ChapterDao(other))
-        ..registerSingleton<BookSourceDao>(BookSourceDao(other))
-        ..registerSingleton<ReaderChapterContentDao>(
-          ReaderChapterContentDao(other),
-        );
+      await db.close();
+      await openPhone();
       final result = await BookshelfExchangeService().importFromText(
         await file.readAsString(),
       );
 
       expect(result.books, 1);
-      final imported = (await BookDao(other).getByUrl(url))!;
+      final imported = (await BookDao(db).getByUrl(url))!;
       expect(imported.isInBookshelf, isTrue);
       expect(imported.chapterIndex, 1);
-      expect(await ChapterDao(other).titlesByBook(url), ['序', '一']);
+      expect(await ChapterDao(db).titlesByBook(url), ['序', '一']);
       expect(
-        await ReaderChapterContentDao(other)
-            .hasReadyContent(contentKey: key(0)),
+        await ReaderChapterContentDao(db).hasReadyContent(contentKey: key(0)),
         isTrue,
       );
-      expect(await BookSourceDao(other).getByUrl(origin), isNotNull);
+      expect(await BookSourceDao(db).getByUrl(origin), isNotNull);
     });
 
     test('Legado 匯出的書架照書名、作者在啟用的書源裡找，加第一個找到的', () async {
