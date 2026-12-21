@@ -11,6 +11,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/loading_spinner.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 
 /// 更新紀錄：列出 GitHub Releases 上各版的發布說明。
@@ -38,8 +39,9 @@ typedef _Release = ({ReleaseNote note, String text});
 class _ReleaseNotesPageState extends State<ReleaseNotesPage> {
   static final _dateFormat = DateFormat('yyyy-MM-dd');
 
-  /// 讀一批時至少湊到幾個版本才顯示：只看正式版時一頁（一百個發布）裡常常只有
-  /// 幾個正式版，太少的話清單捲不動，捲到底接著讀也就不會發生。
+  /// 捲到底接著讀的那一批至少湊到幾個版本才放上：只看正式版時一頁（一百個
+  /// 發布）裡常常只有幾個正式版，一頁一頁讀的話捲一下就又到底。一打開只讀
+  /// 第一頁、讀到就放上，開頁不多等（放不滿畫面時見 [_OlderReleasesRow]）。
   static const int _batchSize = 10;
 
   late final _service = widget.service ?? AppUpdateService();
@@ -72,10 +74,12 @@ class _ReleaseNotesPageState extends State<ReleaseNotesPage> {
     _load();
   }
 
-  /// 讀下一批：一頁一頁讀到湊滿 [_batchSize] 個沒列過的版本、讀到最後一頁，或
-  /// 這一批讀了 [AppUpdateService.maxPages] 頁為止，一次放上去。中途失敗時已經讀到
-  /// 的照樣放上，重試從失敗的那一頁接著讀。
+  /// 讀下一批：一頁一頁讀到湊滿 [_batchSize] 個沒列過的版本（一打開時有一個就
+  /// 夠）、讀到最後一頁，或這一批讀了 [AppUpdateService.maxPages] 頁為止，一次
+  /// 放上去。中途失敗時已經讀到的照樣放上，重試從失敗的那一頁接著讀。
   Future<void> _load() async {
+    // 一打開的第一頁裡一版都沒有時（連著一百個測試版）才往下讀，不然會說沒有紀錄。
+    final enough = _releases.isEmpty ? 1 : _batchSize;
     final added = <_Release>[];
     Object? failure;
     var done = false;
@@ -98,7 +102,7 @@ class _ReleaseNotesPageState extends State<ReleaseNotesPage> {
           done = true;
           break;
         }
-        if (added.length >= _batchSize) break;
+        if (added.length >= enough) break;
       }
     } catch (error, stackTrace) {
       AppLog.e('讀取更新紀錄失敗', error: error, stackTrace: stackTrace);
@@ -236,7 +240,8 @@ class _ReleaseNotesPageState extends State<ReleaseNotesPage> {
   }
 }
 
-/// 清單最底下一行小字：還有更早的版本時寫「正在載入更早的版本」，讀失敗了寫
+/// 清單最底下一行小字：還有更早的版本時是小轉圈加「正在載入更早的版本」
+/// （docs/design/components.md「狀態視圖」），讀失敗了寫
 /// 「載入失敗，點一下重試」；兩種一樣高，換過去時捲動範圍不變。全部讀完就拿掉。
 class _OlderReleasesRow extends StatefulWidget implements GroupedSkeletonItem {
   const _OlderReleasesRow({
@@ -312,7 +317,23 @@ class _OlderReleasesRowState extends State<_OlderReleasesRow> {
                 onTap: widget.onRetry,
                 child: Center(child: label),
               )
-            : Semantics(liveRegion: true, child: Center(child: label)),
+            : Semantics(
+                liveRegion: true,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    ExcludeSemantics(
+                      child: LoadingSpinner(
+                        size: 14,
+                        strokeWidth: 2,
+                        color: AppChrome.of(context).sectionText,
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    label,
+                  ],
+                ),
+              ),
       ),
     );
   }

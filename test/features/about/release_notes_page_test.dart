@@ -63,14 +63,19 @@ List<ReleaseNote> _versions(int from, int count) => [
     ),
 ];
 
+/// 底部那一列的小轉圈一直轉，`pumpAndSettle` 等不完：照系統「移除動畫」畫成
+/// 靜止的圓形箭頭（[LoadingSpinner]）。
+Widget _app(Widget home) => MaterialApp(
+  builder: (context, child) => MediaQuery(
+    data: MediaQuery.of(context).copyWith(disableAnimations: true),
+    child: child!,
+  ),
+  home: home,
+);
+
 Future<void> _pumpPage(WidgetTester tester, AppUpdateService service) async {
   await tester.pumpWidget(
-    MaterialApp(
-      home: ReleaseNotesPage(
-        service: service,
-        preferences: UpdatePreferences(),
-      ),
-    ),
+    _app(ReleaseNotesPage(service: service, preferences: UpdatePreferences())),
   );
   await tester.pumpAndSettle();
 }
@@ -167,30 +172,30 @@ void main() {
   });
 
   group('older versions', () {
-    testWidgets('stable only: reads pages until a batch is full, then waits '
-        'for the reader to scroll', (tester) async {
+    testWidgets('stable only: opens with one request, and a scroll to the end '
+        'reads pages until a batch is full', (tester) async {
       final service = _FakeService([
-        _page(_versions(99, 3)),
-        _page(_versions(96, 4)),
-        _page(_versions(92, 5)),
-        _page(_versions(87, 2)),
-        _page(_versions(85, 9)),
-        _page(_versions(76, 9), last: true),
+        _page(_versions(99, 9)),
+        _page(_versions(90, 3)),
+        _page(_versions(87, 4)),
+        _page(_versions(83, 5)),
+        _page(_versions(78, 9), last: true),
       ]);
       await _pumpPage(tester, service);
 
-      // 一頁裡正式版太少：一打開就接著讀，湊滿十版才放上。
-      expect(service.pages, [1, 2, 3]);
+      // 一打開只讀第一頁，讀到就放上，不等湊滿。
+      expect(service.pages, [1]);
       expect(find.text('v0.2.99'), findsOneWidget);
       await tester.pump(const Duration(seconds: 1));
-      expect(service.pages, [1, 2, 3], reason: '沒捲就不再讀');
+      expect(service.pages, [1], reason: '沒捲就不再讀');
 
+      // 一頁裡正式版太少：捲到底那一批湊滿十版才放上。
       await _scrollToEnd(tester);
-      expect(service.pages, [1, 2, 3, 4, 5], reason: '捲到底也是湊滿一批');
+      expect(service.pages, [1, 2, 3, 4]);
       await _scrollToEnd(tester);
-      expect(service.pages, [1, 2, 3, 4, 5, 6]);
+      expect(service.pages, [1, 2, 3, 4, 5]);
       await _scrollToEnd(tester);
-      expect(find.text('v0.2.68'), findsOneWidget);
+      expect(find.text('v0.2.70'), findsOneWidget);
     });
 
     testWidgets('with betas a full first page opens with one request', (
@@ -255,28 +260,31 @@ void main() {
       },
     );
 
-    testWidgets('a failure while filling the first batch keeps what was read', (
+    testWidgets('a failure while filling a batch keeps what was read', (
       tester,
     ) async {
       final service = _FakeService([
-        _page(_versions(99, 4)),
+        _page(_versions(99, 12)),
+        _page(_versions(87, 3)),
         Exception('offline'),
-        _page(_versions(95, 12), last: true),
+        _page(_versions(84, 12), last: true),
       ]);
       await _pumpPage(tester, service);
 
-      // 讀到的四版照樣列出，底部是失敗那一列，不是整頁的錯誤畫面。
-      expect(find.text('更新紀錄載入失敗'), findsNothing);
-      expect(find.text('v0.2.99'), findsOneWidget);
+      // 第二頁的三版照樣放上，底部是失敗那一列。
       await _scrollToEnd(tester);
+      expect(service.pages, [1, 2, 3]);
+      await _scrollToEnd(tester);
+      expect(find.text('v0.2.85'), findsOneWidget);
       expect(find.text('載入失敗，點一下重試'), findsOneWidget);
-      expect(service.pages, [1, 2], reason: '失敗後捲動不自己重試');
+      await _scrollToEnd(tester);
+      expect(service.pages, [1, 2, 3], reason: '失敗後捲動不自己重試');
 
       await tester.tap(find.text('載入失敗，點一下重試'));
       await tester.pumpAndSettle();
-      expect(service.pages, [1, 2, 2]);
+      expect(service.pages, [1, 2, 3, 3], reason: '從失敗的那一頁接著讀');
       await _scrollToEnd(tester);
-      expect(find.text('v0.2.84'), findsOneWidget);
+      expect(find.text('v0.2.73'), findsOneWidget);
     });
 
     testWidgets('a version repeated on the next page is listed once', (
@@ -301,19 +309,23 @@ void main() {
     testWidgets('keeps reading while the list is too short to scroll', (
       tester,
     ) async {
-      tester.view.physicalSize = const Size(393, 6000) * 3;
+      tester.view.physicalSize = const Size(393, 852) * 3;
       tester.view.devicePixelRatio = 3;
       addTearDown(tester.view.reset);
       final service = _FakeService([
-        _page(_versions(99, 10)),
-        _page(_versions(89, 10)),
-        _page(_versions(79, 10), last: true),
+        _page(_versions(99, 2)),
+        _page(_versions(97, 6)),
+        _page(_versions(91, 6)),
+        _page(_versions(85, 6), last: true),
       ]);
       await _pumpPage(tester, service);
 
-      // 十版放不滿這麼高的畫面，捲不動：不等捲動就接著讀。
+      // 只看正式版時第一頁只有兩版，放不滿畫面、捲不動：不等捲動就接著讀，
+      // 湊滿一批、捲得動了就停。
       expect(service.pages, [1, 2, 3]);
-      expect(find.text('v0.2.70'), findsOneWidget);
+      expect(find.text('v0.2.99'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      expect(service.pages, [1, 2, 3]);
     });
 
     testWidgets('a pushed page reads older versions the same way', (
@@ -326,6 +338,7 @@ void main() {
         _page(_versions(99, 12)),
         _page(_versions(87, 12), last: true),
       ]);
+      // 不關動畫：換頁動畫要真的播，清單才走進場骨架那條路。
       await tester.pumpWidget(
         MaterialApp(
           home: Builder(
@@ -347,13 +360,29 @@ void main() {
           ),
         ),
       );
+      // 底部的小轉圈一直轉，pumpAndSettle 等不完：一幀一幀推三秒（進場一段接
+      // 一段、各等一幀，步子太大走不完）。
+      Future<void> settle() async {
+        for (var i = 0; i < 180; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+      }
+
+      Future<void> scrollToEnd() async {
+        await tester.drag(
+          find.byType(Scrollable).last,
+          const Offset(0, -20000),
+        );
+        await settle();
+      }
+
       await tester.tap(find.text('開啟'));
-      await tester.pumpAndSettle();
+      await settle();
       expect(find.text('v0.2.99'), findsOneWidget);
       expect(service.pages, [1]);
 
-      await _scrollToEnd(tester);
-      await _scrollToEnd(tester);
+      await scrollToEnd();
+      await scrollToEnd();
       expect(service.pages, [1, 2]);
       expect(find.text('v0.2.76'), findsOneWidget);
     });
