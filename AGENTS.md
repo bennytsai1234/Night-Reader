@@ -56,8 +56,6 @@ Flutter／Dart 專案 `night_reader`，App 名稱「夜讀」，發布 Android `
   - 幾個旗標互相牽動、要改成狀態機：`docs/state-machines.md`「做法」，做完在那裡加一列
   - 連手機、拿崩潰日誌或書源、在手機上量效能：`docs/agents/phone.md`
   - 重拍網站畫面或短片、改 README 卡片：`docs/agents/website.md`
-  - 用真的書源實跑 AI 修復、回報實跑結果：`docs/agents/ai-repair-runs.md`
-  - 用真的書源實跑 AI 找書、回報實跑結果：`docs/agents/ai-find-runs.md`
   - 清死代碼、找沒有入口的頁面：`docs/agents/dead-code.md`
   - 工作區或 T3、Linux 上跑字型或幀預算測試、改 CI 全套測試的跑法、本機審查工具、Python 或 `jq`、重新產生標點字型、對照 Legado、連真網站校驗書源或抓正文：`docs/agents/environment.md`
 

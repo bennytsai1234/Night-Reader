@@ -1,5 +1,5 @@
 {
-  "note": "AI 找書案件集的格式範本，內容是假的。真的案件集放主資料夾的 .local/live/ai_find_cases.json（git 忽略、不上傳），跑法見 docs/agents/ai-find-runs.md。",
+  "note": "AI 找書案件集的格式範本，內容是假的。真的案件集放主資料夾的 .local/live/ai_find_cases.json（git 忽略、不上傳），跑法見 test/live/ai_find_live_test.dart 檔頭。",
   "cases": [
     {
       "id": "example-mood",
