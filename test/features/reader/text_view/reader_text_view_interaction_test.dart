@@ -272,6 +272,7 @@ void main() {
 
   testWidgets('tapping to stop a fling only stops it', (tester) async {
     await pumpReader(tester);
+    await pumpReaderReveal(tester);
     await tester.fling(
       find.byType(CustomScrollView),
       const Offset(0, -300),
@@ -593,6 +594,7 @@ void main() {
             index == 7 ? target.future : Future.value(chapter.content),
       ),
     );
+    await pumpReaderReveal(tester);
     final position = scrollPosition(tester);
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -200));
     await settle(tester);
@@ -1089,6 +1091,7 @@ void main() {
   ) async {
     final target = Completer<String?>();
     await pumpReaderWaitingForChapter7(tester, target);
+    await pumpReaderReveal(tester);
     final position = scrollPosition(tester);
     await tester.fling(
       find.byType(CustomScrollView),
@@ -1129,6 +1132,7 @@ void main() {
   ) async {
     final target = Completer<String?>();
     await pumpReaderWaitingForChapter7(tester, target);
+    await pumpReaderReveal(tester);
     final position = scrollPosition(tester);
     final start = position.pixels;
     final gesture = await tester.startGesture(const Offset(200, 300));
@@ -1222,6 +1226,84 @@ void main() {
       AppMotion.skeletonReveal + const Duration(milliseconds: 16),
     );
     expect(find.byType(LoadingVeil), findsNothing);
+  });
+
+  for (final jump in [false, true]) {
+    testWidgets('${jump ? '跳章' : '開書'}掀紙時開始的拖動不捲正文，掀完後新手勢才能捲', (tester) async {
+      await pumpReader(tester, waitForOpen: jump);
+      if (jump) {
+        await pumpReaderReveal(tester);
+        unawaited(reader.runtime.jumpToChapter(1));
+        await paperFalls(tester);
+      }
+      await pumpReaderUntilRevealing(tester);
+      await tester.pump(AppMotion.skeletonReveal ~/ 2);
+      final veil = find.byType(LoadingVeil);
+      expect(tester.widget<LoadingVeil>(veil).controller.isRevealing, isTrue);
+      final position = scrollPosition(tester);
+      final start = position.pixels;
+      const down = Offset(200, 400);
+      final drag = await tester.startGesture(down);
+      await drag.moveBy(const Offset(0, -80));
+      await tester.pump();
+      expect(position.pixels, start, reason: '掀紙期間正文不能跟著手指移動');
+
+      await tester.pump(AppMotion.skeletonReveal ~/ 2);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(veil, findsNothing);
+      await drag.moveBy(const Offset(0, -48));
+      await drag.up();
+      await tester.pump();
+      expect(position.pixels, start, reason: '同一根手指繼續拖也不補捲');
+      expect(reader.taps, isEmpty, reason: '拖動不能被當成點擊');
+
+      await tester.dragFrom(down, const Offset(0, -128));
+      await tester.pump();
+      expect(position.pixels, closeTo(start + 128, 0.1));
+    });
+  }
+
+  testWidgets('關閉動畫時，開書途中變高仍等定位完成才接受拖動', (tester) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final text = List.filled(160, '窗外的雨停了，巷口的燈也亮了。').join('\n');
+    await pumpReader(
+      tester,
+      waitForOpen: false,
+      customRuntime: makeReaderRuntime(
+        chapterCount: 1,
+        contentLoader: (_, _) => Future.value(text),
+      ),
+    );
+
+    // 讓正文第一次掛上時的視窗比排版時高，必須再補排。按重建時機變高，
+    // 不猜第一次排好要花幾幀。
+    final view = tester.element(find.byType(ReaderTextView));
+    final scroll = find.byType(CustomScrollView);
+    for (var i = 0; i < 2000 && scroll.evaluate().isEmpty; i++) {
+      if (view.dirty) {
+        tester.view.physicalSize += const Offset(0, 240);
+      }
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await pumpReaderUntilRevealing(tester);
+    expect(find.byType(LoadingVeil), findsNothing);
+    expect(reader.runtime.state.hasStableWorld, isFalse, reason: '尚在補排定位');
+
+    final position = scrollPosition(tester);
+    final start = position.pixels;
+    const down = Offset(200, 400);
+    await tester.dragFrom(down, const Offset(0, -128));
+    expect(position.pixels, start, reason: '動畫省略也不能先捲再被拉回');
+    for (var i = 0; i < 200 && !reader.runtime.state.hasStableWorld; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(reader.runtime.state.hasStableWorld, isTrue);
+    // 定位完成後的第一個畫面就能拖，不等其他動畫或工作跑完。
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.dragFrom(down, const Offset(0, -128));
+    expect(position.pixels, closeTo(start + 128, 0.1));
   });
 
   testWidgets('the paper starts lifting the set number of frames after the '
@@ -1659,6 +1741,7 @@ void main() {
         },
       ),
     );
+    await pumpReaderReveal(tester);
     final position = scrollPosition(tester);
     final afterOpen = requests;
     expect(position.pixels, closeTo(position.minScrollExtent, 0.5));
@@ -1693,6 +1776,7 @@ void main() {
         },
       ),
     );
+    await pumpReaderReveal(tester);
     final position = scrollPosition(tester);
     final afterOpen = requests;
     expect(afterOpen, greaterThan(0));
@@ -1828,6 +1912,7 @@ void main() {
 
   testWidgets('捲動前後直接繪製快取中的文字段落', (tester) async {
     await pumpReader(tester);
+    await pumpReaderReveal(tester);
     final block = find.byType(CachedBlockWidget).first;
     void expectParagraph() {
       final widget = tester.widget<CachedBlockWidget>(block);
@@ -2529,6 +2614,7 @@ void main() {
     tester,
   ) async {
     await pumpReader(tester);
+    await pumpReaderReveal(tester);
     final position = scrollPosition(tester);
     final gesture = await tester.startGesture(const Offset(200, 400));
     await gesture.moveBy(const Offset(0, -40));
