@@ -32,8 +32,7 @@ final class ReaderSkeletonPage {
   /// 記下時的版面（[layoutKeyOf]）；版面不同時行的位置對不上，不用。
   final String layout;
 
-  /// 記下時這一章的正文（`ChapterBlocks.contentHash`）。替換規則或重新取得
-  /// 換了正文時，同一個位置的行不再是記下的那些，開書取到正文後比對。
+  /// 保留這一章的正文識別值，讓舊版仍能讀取紀錄。已畫出的骨架不因正文改變而提前退場。
   final String contentHash;
 
   /// 每一行字在正文區的範圍（正文區座標，由上而下）。

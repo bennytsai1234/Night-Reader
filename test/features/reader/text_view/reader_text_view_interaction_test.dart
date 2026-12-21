@@ -2623,7 +2623,7 @@ void main() {
     });
   });
 
-  group('沒有可用的紀錄時，正文區只有紙', () {
+  group('正文骨架與開書紀錄', () {
     const bookUrl = 'http://interaction.test';
     late ReaderSkeletonPageStore store;
     setUp(() async {
@@ -2694,9 +2694,9 @@ void main() {
       expect(reader.runtime.state.visibleLocation.chapterIndex, 7);
     });
 
-    testWidgets('a record of different text fades out before the paper '
+    testWidgets('a record of different text stays until the paper '
         'lifts', (tester) async {
-      // 正文很短，排好比舊骨架淡完還快。
+      // 即使正文很快排好，也不能在換場前抽掉舊骨架。
       final custom = makeReaderRuntime(paragraphs: 1);
       const stale = [Rect.fromLTRB(12, 10, 200, 28)];
       await remember(stale, runtime: custom, contentHash: '替換規則改過之前的正文');
@@ -2708,45 +2708,51 @@ void main() {
       );
       expect(veilWidget(tester)!.lines, stale, reason: '開書時還不知道正文換過');
 
-      bool? skeletonWhenLifting;
+      var sawReveal = false;
       for (var frame = 0; frame < 2000 && veilWidget(tester) != null; frame++) {
-        final veil = veilWidget(tester)!.controller;
-        if (skeletonWhenLifting == null && veil.isRevealing) {
-          skeletonWhenLifting = veil.hasSkeleton;
-        }
+        final veil = veilWidget(tester)!;
+        expect(veil.lines, stale, reason: '第 $frame 幀保留原本的形狀');
+        expect(veil.controller.hasSkeleton, isTrue, reason: '第 $frame 幀不可先退場');
+        sawReveal |= veil.controller.isRevealing;
         await tester.pump(const Duration(milliseconds: 16));
       }
-      expect(skeletonWhenLifting, isFalse, reason: '舊骨架在紙掀開前淡完');
+      expect(sawReveal, isTrue);
+      expect(veilWidget(tester), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
       expect(store.read(bookUrl)!.lines, isNot(stale), reason: '離開時記下新的一頁');
     });
 
-    testWidgets('jumping while the opening reveal plays drops the record', (
-      tester,
-    ) async {
-      final custom = makeReaderRuntime();
-      const remembered = [Rect.fromLTRB(12, 10, 200, 28)];
-      await pumpReader(tester, customRuntime: custom);
-      final contentHash = (await custom.repository.loadContent(0)).contentHash;
-      await tester.pumpWidget(const SizedBox.shrink());
-      await remember(
-        remembered,
-        runtime: makeReaderRuntime(),
-        contentHash: contentHash,
+    for (final duringReveal in [false, true]) {
+      testWidgets(
+        'jumping ${duringReveal ? "during" : "before"} the opening reveal drops the record',
+        (tester) async {
+          final custom = makeReaderRuntime();
+          const remembered = [Rect.fromLTRB(12, 10, 200, 28)];
+          await remember(remembered, runtime: custom, contentHash: '上一章');
+          await pumpReader(
+            tester,
+            customRuntime: custom,
+            skeletonPages: store,
+            waitForOpen: duringReveal,
+          );
+          expect(veilWidget(tester)!.lines, remembered);
+          expect(veilWidget(tester)!.controller.isRevealing, duringReveal);
+          final jump = reader.runtime.jumpToChapter(1);
+          var dropped = false;
+          for (
+            var frame = 0;
+            frame < 2000 && veilWidget(tester) != null;
+            frame++
+          ) {
+            dropped = dropped || !veilWidget(tester)!.controller.hasSkeleton;
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          expect(dropped, isTrue, reason: '跳章不照開書的紀錄畫');
+          await jump;
+          expect(reader.runtime.state.visibleLocation.chapterIndex, 1);
+        },
       );
-
-      await pumpReader(tester, skeletonPages: store);
-      expect(veilWidget(tester)!.lines, remembered, reason: '開書換場還在播，照紀錄畫');
-      final jump = reader.runtime.jumpToChapter(1);
-      var dropped = false;
-      for (var frame = 0; frame < 2000 && veilWidget(tester) != null; frame++) {
-        dropped = dropped || !veilWidget(tester)!.controller.hasSkeleton;
-        await tester.pump(const Duration(milliseconds: 16));
-      }
-      expect(dropped, isTrue, reason: '跳章不照開書的紀錄畫');
-      await jump;
-      expect(reader.runtime.state.visibleLocation.chapterIndex, 1);
-    });
+    }
   });
 }
 

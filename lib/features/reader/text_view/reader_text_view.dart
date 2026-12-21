@@ -500,7 +500,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
     unawaited(() async {
       await _veil.settleBreath();
       if (!current()) return;
-      // 開書的紀錄和正文對不上：舊骨架淡完才掀，舊的長條不和正文一起露出。
+      // 跳章或重排打斷開書時，等上一頁的骨架退完。
       while (_veil.isSkeletonFading) {
         await WidgetsBinding.instance.endOfFrame;
         if (!current()) return;
@@ -704,14 +704,11 @@ class _ReaderTextViewState extends State<ReaderTextView>
       );
       final anchor = ScrollAnchor.fromLocation(normalized, blocks);
       _setTextLaidOut(false);
-      // 只有開書時位置、版面與正文都和紀錄相同才照紀錄畫；其他還原（包括
-      // 取代了還沒排完的開書或另一個還原）一律重新等自己的第一頁。
-      final opening = _openingPage;
-      final keepsOpeningPage =
-          opening != null &&
-          opening.contentHash == blocks.contentHash &&
-          opening.layout == ReaderSkeletonPage.layoutKeyOf(pipeline.layoutSpec);
-      if (!keepsOpeningPage) _coverUntilFirstPage();
+      // 已經畫出的開書骨架留到和正文一起換場，即使取回的文字有變。
+      // 版面改變或開書被其他操作取代時，才改用空紙。
+      if (_openingPage?.matches(location, pipeline.layoutSpec) != true) {
+        _coverUntilFirstPage();
+      }
       _setRestoreBudget(isCurrent, PumpState.loading);
       _scheduleRebuild();
       pipeline.resetDocument(anchor.blockKey);
