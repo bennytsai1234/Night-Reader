@@ -1,8 +1,5 @@
 import 'dart:io' hide HttpClient;
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/network/request_log.dart';
@@ -13,18 +10,9 @@ import 'package:night_reader/core/source/source_debug_service.dart';
 
 import '../../test_helper.dart';
 
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() {
-    return _instance ??= _MinimalServicesBinding();
-  }
-}
-
 void main() {
   setupTestDI();
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
 
   late HttpServer server;
   late String baseUrl;

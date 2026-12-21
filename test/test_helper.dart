@@ -1,12 +1,26 @@
 import 'dart:ffi';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/dao/cookie_dao.dart';
 import 'package:night_reader/core/database/dao/cache_dao.dart';
 import 'package:night_reader/core/models/cookie.dart';
 import 'package:night_reader/core/models/cache.dart';
-import 'package:flutter_test/flutter_test.dart';
+
+/// 需要連線的測試只載入排程與平台服務。[TestWidgetsFlutterBinding]
+/// 會把 HttpClient 的請求一律擋成 400，連本機的測試伺服器也連不到。
+class NetworkTestBinding extends BindingBase
+    with SchedulerBinding, ServicesBinding {
+  NetworkTestBinding._();
+
+  static final _instance = NetworkTestBinding._();
+
+  static NetworkTestBinding ensureInitialized() => _instance;
+}
 
 class FakeCookieDao extends Fake implements CookieDao {
   @override

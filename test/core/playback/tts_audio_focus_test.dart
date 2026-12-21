@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/services.dart';
@@ -74,10 +73,6 @@ void main() {
       }
       return 1;
     });
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (call) async => Directory.systemTemp.path,
-    );
   });
   tearDownAll(() {
     messenger.setMockMethodCallHandler(channel, null);

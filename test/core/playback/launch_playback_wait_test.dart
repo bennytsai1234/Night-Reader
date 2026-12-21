@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:audio_service_platform_interface/audio_service_platform_interface.dart';
 import 'package:flutter/services.dart';
@@ -42,10 +41,6 @@ void main() {
     messenger.setMockMethodCallHandler(
       const MethodChannel('flutter_tts'),
       (call) => never.future,
-    );
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (call) async => Directory.systemTemp.path,
     );
     AudioServicePlatform.instance = _ReadyAudioPlatform();
     final playback = SystemPlayback.instance;

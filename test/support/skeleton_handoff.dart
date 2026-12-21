@@ -13,7 +13,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -556,16 +555,4 @@ bool _sameBars(List<Rect> a, List<Rect> b) {
     }
   }
   return true;
-}
-
-/// 手機回報電量：和手機上一樣，閱讀器一訂閱就送出目前的電量。
-void mockBattery({int percent = 82, bool charging = false}) {
-  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-      .setMockStreamHandler(
-        const EventChannel('night_reader/battery'),
-        MockStreamHandler.inline(
-          onListen: (arguments, events) =>
-              events.success({'percent': percent, 'charging': charging}),
-        ),
-      );
 }

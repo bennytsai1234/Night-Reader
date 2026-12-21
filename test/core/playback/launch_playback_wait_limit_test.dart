@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:audio_service_platform_interface/audio_service_platform_interface.dart';
 import 'package:flutter/services.dart';
@@ -40,10 +39,6 @@ void main() {
       ttsCalls.add(call.method);
       return call.method == 'getLanguages' ? <String>['zh-TW'] : 1;
     });
-    messenger.setMockMethodCallHandler(
-      const MethodChannel('plugins.flutter.io/path_provider'),
-      (call) async => Directory.systemTemp.path,
-    );
     AudioServicePlatform.instance = _SilentAudioPlatform();
     final playback = SystemPlayback.instance;
     unawaited(TTSService().init());
