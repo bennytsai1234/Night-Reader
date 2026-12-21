@@ -22,15 +22,11 @@
 
 <p align="center"><img src="docs/readme/records.webp" width="100%" alt="閱讀統計：今天、本週、總計，有聲書的收聽也算；書籤：留一句記號，換源、同步後換手機也還在；標註與備忘：選字畫上底色或底線，旁邊寫一段自己的備忘；書架分組：自己建分組，一本書可以同時在好幾組"></p>
 
-<p align="center"><img src="docs/readme/sources.webp" width="100%" alt="書源校驗：批次找出失效的書源，也能逐步除錯；AI 修復：用自己的 AI 服務修好壞掉的書源，校驗通過才換上，也能一次修一批；AI 建立書源：貼一個網址，自己的 AI 服務寫出書源，校驗通過才加入，付費、要登入的網站不建立；AI 找書：寫一段想看的，用自己的 AI 服務在書源裡搜尋、看詳情、讀章節、看書架與發現頁，推薦幾本並寫理由，看過沒推薦的也列出原因。夜讀不附書源，網路上搜「Legado 書源」，Android 上在書源網站點「一鍵導入」就會打開夜讀"></p>
+<p align="center"><img src="docs/readme/sources.webp" width="100%" alt="書源校驗：批次找出失效的書源，也能逐步除錯；AI 修復：用自己的 AI 服務修好壞掉的書源，校驗通過才換上，也能一次修一批；AI 建立書源：貼一個網址，自己的 AI 服務寫出書源，校驗通過才加入，付費、要登入的網站不建立；AI 找書：寫一段想看的，用自己的 AI 服務在書源裡搜尋、看詳情、讀章節、看書架與發現頁，推薦幾本並寫理由，看過沒推薦的也列出原因。夜讀不附書源。剛安裝時，書架與搜尋都是空的。
 
-<p align="center"><a href="https://github.com/bennytsai1234/Night-Reader/releases/latest"><img src="docs/readme/download.webp" width="100%" alt="下載夜讀"></a></p>
-
-<details>
-<summary><b>iOS 怎麼裝</b></summary>
-<br>
-
-同一個 [Release](https://github.com/bennytsai1234/Night-Reader/releases/latest) 附未簽章的 `.ipa`，用 AltStore 或 Sideloadly 以自己的 Apple ID 簽章安裝，免費帳號每 7 天重簽一次。iOS 版可以用夜讀開啟 TXT、EPUB 與書源 JSON，但沒有 App 內更新與分享進 App，也沒在 iPhone 上試過。
+- **網路書**可在「我的 → 書源管理」用網址、檔案或剪貼簿匯入書源，再搜尋或貼上書籍網址加入書架。Android 也支援書源網站的「一鍵導入」與其他 App 分享文字搜尋。
+- **本地書**在書架選「加入本地書籍」，可多選 TXT、EPUB、CBZ 或 ZIP。整部漫畫按話分成 CBZ、ZIP 或圖片資料夾時，選「加入本地漫畫」。
+- **[Legado](https://github.com/gedoor/legado) 相容性**涵蓋書源格式與登入、備份還原，以及書架、書源和替換規則的雙向匯入匯出。
 
 </details>
 
@@ -48,7 +44,7 @@
 
 夜讀使用 Flutter 和 Dart，套件名稱為 `com.inkpage.reader`，提供 Android arm64-v8a APK 與未簽章的 iOS IPA。
 
-**環境**：Flutter 3.47.2（stable，Dart 3.13）、JDK 17；Android 要有 Android SDK，`android/local.properties` 的 `sdk.dir` 與 `flutter.sdk` 由 Flutter 自動產生。Flutter 版本以 `.github/workflows/*.yml` 的 `flutter-version` 為準，`ci.yml` 與 `android-release.yml` 兩份工作流程的設定由 CI 檢查一致。
+**環境**：Flutter 3.47.2（stable，Dart 3.13）、JDK 17；Android 要有 Android SDK，`android/local.properties` 的 `sdk.dir` 與 `flutter.sdk` 由 Flutter 自動產生。Flutter 版本以 [CI 設定](.github/workflows/ci.yml)為準。
 
 **第一次設定與執行**
 
@@ -62,7 +58,7 @@ flutter run                            # 接上手機或模擬器；開發版套
 
 `lib/**/*.g.dart`（Drift 產生的程式）已進版控，不手改；改了資料表或 DAO 用 `dart run build_runner build` 重新產生，CI 會檢查產生的結果和提交一致。
 
-**測試與檢查**：`tool/flutter_test.sh <測試檔或資料夾>` 只跑受影響的測試；`flutter analyze` 與 `dart format` 要乾淨。全套測試只在 CI 跑（`.github/workflows/ci.yml`，開 PR、PR 有新推送、推上 `beta` 時觸發）。
+**測試與檢查**：`tool/flutter_test.sh <測試檔或資料夾>` 只跑受影響的測試；`flutter analyze` 與 `dart format` 要乾淨。PR 和推送至 `beta` 時由 CI 跑全套測試，僅改 Markdown 或 `docs/` 時略過。
 
 **本機建 APK（只做驗證，不是發布）**：`flutter build apk --release --split-per-abi --target-platform android-arm64`。沒有簽章金鑰時，release 會退回用 debug 金鑰簽，不能當正式版發。
 
