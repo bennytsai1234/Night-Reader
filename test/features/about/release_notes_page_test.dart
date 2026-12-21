@@ -255,6 +255,30 @@ void main() {
       },
     );
 
+    testWidgets('a failure while filling the first batch keeps what was read', (
+      tester,
+    ) async {
+      final service = _FakeService([
+        _page(_versions(99, 4)),
+        Exception('offline'),
+        _page(_versions(95, 12), last: true),
+      ]);
+      await _pumpPage(tester, service);
+
+      // 讀到的四版照樣列出，底部是失敗那一列，不是整頁的錯誤畫面。
+      expect(find.text('更新紀錄載入失敗'), findsNothing);
+      expect(find.text('v0.2.99'), findsOneWidget);
+      await _scrollToEnd(tester);
+      expect(find.text('載入失敗，點一下重試'), findsOneWidget);
+      expect(service.pages, [1, 2], reason: '失敗後捲動不自己重試');
+
+      await tester.tap(find.text('載入失敗，點一下重試'));
+      await tester.pumpAndSettle();
+      expect(service.pages, [1, 2, 2]);
+      await _scrollToEnd(tester);
+      expect(find.text('v0.2.84'), findsOneWidget);
+    });
+
     testWidgets('a version repeated on the next page is listed once', (
       tester,
     ) async {
