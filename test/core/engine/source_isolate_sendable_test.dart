@@ -1,5 +1,6 @@
 import 'dart:isolate';
 
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 
@@ -12,6 +13,14 @@ Future<int> _capturesPort(ReceivePort port) =>
     SourceIsolate.run((_) async => port.hashCode);
 
 void main() {
+  test('原地執行也不啟動已取消的書源工作', () async {
+    final token = CancelToken()..cancel();
+    await expectLater(
+      SourceIsolate.run((_) async => 1, cancelToken: token),
+      throwsA(same(token.cancelError)),
+    );
+  });
+
   test('work that only captures data runs in place', () async {
     expect(SourceIsolate.enabled, isFalse);
     expect(await _sendable(1), 2);
