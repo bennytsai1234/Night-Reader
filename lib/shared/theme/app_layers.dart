@@ -107,6 +107,23 @@ class AppLayers {
     return y > 0.008856 ? 116 * math.pow(y, 1 / 3) - 16 : 903.3 * y;
   }
 
+  /// WCAG 2.x 對比度。
+  static double contrastRatio(Color a, Color b) {
+    final la = a.computeLuminance();
+    final lb = b.computeLuminance();
+    return (math.max(la, lb) + 0.05) / (math.min(la, lb) + 0.05);
+  }
+
+  /// 暖棕提示（`StylePalette.noticeTones`）上的按鈕字：[primary] 往字色靠，
+  /// 靠到對比 5:1 以上；直接用主色只有 2–3:1，看不清楚。
+  static Color noticeAction(Color primary, Color text, Color background) {
+    for (var t = 0.45; t < 1; t += 0.05) {
+      final color = Color.lerp(primary, text, t)!;
+      if (contrastRatio(color, background) >= 5) return color;
+    }
+    return text;
+  }
+
   /// 把 [from] 往 [toward] 混到明度差 [gap]；混到底還不夠就是 [toward]。
   static Color step(Color from, Color toward, double gap) {
     final base = lightness(from);

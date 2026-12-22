@@ -93,6 +93,7 @@ class AppChrome extends ThemeExtension<AppChrome> {
     required Color textSecondary,
     required Color border,
     Color? selectedPill,
+    Color? noticeTone,
     double contrast = 1,
     GlassStrength glassStrength = GlassStrength.unspecified,
   }) {
@@ -134,19 +135,25 @@ class AppChrome extends ThemeExtension<AppChrome> {
       menuBarrier: isLight
           ? textPrimary.withValues(alpha: 0.12)
           : const Color(0x45000000),
-      // 淺色比頁面暗一階（同頁面到卡片的差距乘對比）；深色比卡片再亮一階。
+      // 淺色用風格給的定色 [noticeTone]，沒給就比頁面暗一階（同頁面到卡片
+      // 的差距乘對比）；深色比卡片再亮一階。
       // 提示沒有模糊，底色完全不透明。
       toastBackground: isLight
-          ? AppLayers.step(
-              background,
-              textPrimary,
-              AppLayers.cardGapLight * contrast,
-            )
+          ? noticeTone ??
+                AppLayers.step(
+                  background,
+                  textPrimary,
+                  AppLayers.cardGapLight * contrast,
+                )
           : Color.alphaBlend(textPrimary.withValues(alpha: 0.1), surface),
       toastForeground: textPrimary,
       // 深色浮層比卡片亮一階，主色直接用對比不夠（紙墨深色只有 3.8:1），
       // 往文字色靠一些。
-      toastAction: isLight ? primary : Color.lerp(primary, textPrimary, 0.3)!,
+      toastAction: !isLight
+          ? Color.lerp(primary, textPrimary, 0.3)!
+          : noticeTone == null
+          ? primary
+          : AppLayers.noticeAction(primary, textPrimary, noticeTone),
     );
   }
 

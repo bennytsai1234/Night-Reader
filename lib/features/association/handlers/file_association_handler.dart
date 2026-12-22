@@ -120,9 +120,7 @@ mixin FileAssociationHandler on AssociationBase {
           );
       if (!context.mounted) return;
       AppNotice.of(context).show(
-        imported
-            ? '已將書籍加入書架：$fileName'
-            : failureMessage('加入書架', '無法匯入 $fileName'),
+        imported ? '已加入書架：$fileName' : failureMessage('加入書架', '無法匯入 $fileName'),
       );
     } catch (e) {
       final message = failureMessage('匯入書籍', e);

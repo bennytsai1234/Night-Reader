@@ -345,7 +345,7 @@ class SourceManagerDialogs {
       final confirmed = await showAppConfirm(
         context: context,
         title: '清除所有校驗標記？',
-        message: '校驗分組與錯誤註解都會移除，所有書源回到可用。',
+        message: '失效標記與錯誤註解會清掉，回到可用。',
         confirmLabel: '清除',
       );
       if (!confirmed) return;

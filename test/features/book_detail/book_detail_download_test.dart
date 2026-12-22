@@ -369,7 +369,7 @@ void clearContentTests(AppDatabase Function() database) {
       await provider.refreshCacheStatus();
 
       expect(provider.cacheStatus.storedChapterCount, 1);
-      // 匯出框的「已快取 X/Y 章，仍缺 Z 章」同一個口徑：X + Z = Y。
+      // 匯出框的「共 Y 章，還缺 Z 章」同一個口徑：X + Z = Y。
       expect(provider.cacheStatus.exportableChapterCount, 2);
       expect(provider.cacheStatus.exportMissingCount, 1);
     },
