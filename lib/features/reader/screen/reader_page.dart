@@ -258,6 +258,7 @@ class _ReaderPageState extends State<ReaderPage>
       book: widget.book,
       runtime: () => _host.runtime,
       onProgressSuggestion: _showSyncHint,
+      onJumped: () async => _host.tts?.followManualJump(),
       bookDao: _host.dependencies.bookDao,
       openTarget: widget.openTarget,
     )..start();
