@@ -200,7 +200,7 @@ class LocalBookService {
         charset: charset,
       );
       if (result == null) {
-        await _discardUnusedCopy(storedPath, created);
+        await _discardFailedImport(storedPath, created, bookDao);
         return null;
       }
       final book = result.book
@@ -227,7 +227,7 @@ class LocalBookService {
       return book;
     } catch (e) {
       AppLog.e('匯入本地書籍失敗: $e', error: e);
-      await _discardUnusedCopy(storedPath, created);
+      await _discardFailedImport(storedPath, created, bookDao);
       rethrow;
     }
   }
@@ -856,8 +856,23 @@ class LocalBookService {
     }
   }
 
-  /// 匯入失敗時，沒有任何書指著的那份複本刪掉，不留在本地書資料夾。
-  static Future<void> _discardUnusedCopy(String path, bool created) async {
+  /// 匯入失敗時，沒有任何書指著的那份複本刪掉，不留在本地書資料夾；轉到
+  /// 一半的文字、插圖、封面與分章版本記在書的資料夾裡，也一起刪掉。
+  static Future<void> _discardFailedImport(
+    String path,
+    bool created,
+    BookDao bookDao,
+  ) async {
+    final url = 'local://$path';
+    if (await bookDao.getByUrl(url) == null) {
+      await _removeDirectoryQuietly(
+        await AppStoragePaths.bookAssetDir(
+          BookCoverStorageService.bookStorageKey(
+            Book(bookUrl: url, origin: BookType.localOrigin),
+          ),
+        ),
+      );
+    }
     if (!created) return;
     try {
       await File(path).delete();

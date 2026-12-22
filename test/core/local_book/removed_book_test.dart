@@ -10,6 +10,7 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -382,6 +383,15 @@ void main() {
 
       await expectNothingLeft(book);
     });
+  });
+
+  test('EPUB 裡沒有文字、匯入失敗：不留下轉到一半的資料', () async {
+    await expectLater(add(await epub('')), throwsA(isA<EpubFormatException>()));
+
+    expect(await books.getAll(), isEmpty);
+    expect(await library(), isEmpty);
+    final assets = await AppStoragePaths.bookAssetsDir();
+    expect(assets.existsSync() ? assets.listSync() : [], isEmpty);
   });
 
   test('換編碼的途中書被移出書架：不把書寫回去', () async {
