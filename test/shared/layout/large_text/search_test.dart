@@ -33,6 +33,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../support/app_harness.dart';
 import '../../../support/large_text.dart';
+import '../../../support/search_capsules.dart';
 
 const _longName = '三體之後：一部很長很長很長的書名測試';
 const _wish = '主角一開始很弱、慢慢變強，後期節奏快，不要後宮，最好已經完結';
@@ -265,6 +266,11 @@ void main() {
           () async => throw const SocketException('連線被對方中斷'),
         ),
         'search': page(() => const SearchPage()),
+        // 頁首四顆膠囊停著時就整顆看得到，不用橫著捲才露出「精準」。
+        'search_capsules': (tester) async {
+          await page(() => const SearchPage())(tester);
+          expectSearchCapsulesInView(tester);
+        },
         'search_clear': page(() => const SearchPage(), then: ['清除搜尋紀錄']),
         'search_scope': page(() => const SearchPage(), then: ['選擇搜尋範圍：全部書源']),
         'search_kind': page(() => const SearchPage(), then: ['搜尋的類別：小說源']),
