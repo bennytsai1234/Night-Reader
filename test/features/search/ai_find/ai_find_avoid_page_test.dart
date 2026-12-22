@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_find/ai_find_avoid.dart';
@@ -64,5 +66,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('復原'), findsNothing);
     expect(AiFindAvoid.read(prefs), ['後宮']);
+  });
+
+  testWidgets('清單有內容時從別頁推進來，進場的骨架照每一項畫', (tester) async {
+    await pumpPage(tester, []);
+    await AiFindAvoid.write(prefs, ['女頻', '後宮']);
+    unawaited(
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .push(
+            MaterialPageRoute<void>(
+              builder: (_) => AiFindAvoidPage(prefs: prefs),
+            ),
+          ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('女頻'), findsOneWidget);
   });
 }
