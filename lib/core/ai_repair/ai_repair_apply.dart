@@ -24,40 +24,41 @@ Future<void> saveRepairedSource(
 }) async {
   final dao = getIt<BookSourceDao>();
   final moved = repaired.bookSourceUrl != original.bookSourceUrl;
-  Future<void> save() async {
-    final current = await dao.getByUrl(original.bookSourceUrl);
-    if (current == null) throw _deleted;
-    if (changedParts(original, current).isNotEmpty ||
-        current.bookSourceName != original.bookSourceName) {
-      throw const AiRepairConflict('修的這段時間書源被改過了（例如同步），沒有存。');
-    }
-    // 修好了：之前標的「AI 修不好」拿掉。開關、排序與權重照現在的：修的這段
-    // 時間在別處（例如同步）改了，不蓋回修之前的值。
-    repaired
-      ..removeGroup(aiUnfixableSourceGroupTag)
-      ..enabled = current.enabled
-      ..enabledExplore = current.enabledExplore
-      ..customOrder = current.customOrder
-      ..weight = current.weight;
+  Future<void> ensureAddressFree() async {
     if (moved && await dao.getByUrl(repaired.bookSourceUrl) != null) {
       throw AiRepairConflict('新網址 ${repaired.bookSourceUrl} 已經有別的書源，沒有存。');
     }
-    await (backups ?? AiRepairBackups.instance).put(
-      repaired.bookSourceUrl,
-      current.toJson(),
-    );
+  }
+
+  try {
+    // 先看一次：搬網址要停下載、搬登入資料，新網址有別的書源就不用開始。
+    await ensureAddressFree();
     await BookSourceService().saveEditedSource(
       repaired,
       previousUrl: moved ? original.bookSourceUrl : null,
       editedFrom: original.bookSourceUrl,
       carryLoginData: keepsLoginData(original, repaired),
+      // 核對、留改前版本與寫入在同一個交易裡：中間別處改的不會被蓋掉。
+      reconcile: (current) async {
+        if (changedParts(original, current).isNotEmpty ||
+            current.bookSourceName != original.bookSourceName) {
+          throw const AiRepairConflict('修的這段時間書源被改過了（例如同步），沒有存。');
+        }
+        await ensureAddressFree();
+        // 修好了：之前標的「AI 修不好」拿掉。開關、排序與權重照現在的：修的
+        // 這段時間在別處（例如同步）改了，不蓋回修之前的值。
+        repaired
+          ..removeGroup(aiUnfixableSourceGroupTag)
+          ..enabled = current.enabled
+          ..enabledExplore = current.enabledExplore
+          ..customOrder = current.customOrder
+          ..weight = current.weight;
+        await (backups ?? AiRepairBackups.instance).put(
+          repaired.bookSourceUrl,
+          current.toJson(),
+        );
+      },
     );
-  }
-
-  try {
-    // 核對、留改前版本與寫入在同一個交易裡：中間別處改的不會被蓋掉。換網址
-    // 的不包：它要等這些書的下載停下，下載也要寫資料庫，包了會互等。
-    await (moved ? save() : dao.transaction(save));
   } on SourceGoneException {
     throw _deleted;
   }

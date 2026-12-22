@@ -16,7 +16,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 class _RacingDao extends BookSourceDao {
   _RacingDao(super.db);
   Future<void> Function()? onRead;
+
+  /// 換網址時核對過、等下載停下、還沒寫的那一段。
+  Future<void> Function()? onWait;
   Future<void>? other;
+
+  @override
+  Future<List<BookSource>> getAllPart() async {
+    final all = await super.getAllPart();
+    final race = onWait;
+    onWait = null;
+    if (race != null) await Zone.root.run(race);
+    return all;
+  }
 
   @override
   Future<BookSource?> getByUrl(String url) async {
@@ -62,6 +74,9 @@ void main() {
     dao = _RacingDao(db);
     GetIt.instance.registerSingleton<BookSourceDao>(dao);
     await dao.upsert(source());
+    // 改前版本的檔整個測試檔共用。
+    final kept = await AiRepairBackups.file();
+    if (await kept.exists()) await kept.delete();
   });
 
   tearDown(() async {
@@ -115,17 +130,59 @@ void main() {
     expect((await dao.getByUrl(url))!.searchUrl, '/new?q={{key}}');
   });
 
-  test('saving a fix that moved the source does not bring it back when it was '
-      'deleted while the previous version was being kept', () async {
-    await expectLater(
-      saveRepairedSource(
-        source()..bookSourceUrl = 'https://b.example',
-        source(),
-        backups: _RacingBackups(deleteElsewhere),
-      ),
-      throwsA(isA<AiRepairConflict>()),
+  group('saving a fix that moved the source, changed elsewhere while its '
+      'downloads were stopping', () {
+    Future<void> saveMoved(AiRepairBackups backups) => saveRepairedSource(
+      source()
+        ..bookSourceUrl = 'https://b.example'
+        ..searchUrl = '/fixed?q={{key}}',
+      source(),
+      backups: backups,
     );
-    expect(await dao.getAll(), isEmpty);
+
+    test('keeps the rules from elsewhere', () async {
+      final backups = AiRepairBackups();
+      dao.onWait = editElsewhere;
+      await expectLater(saveMoved(backups), throwsA(isA<AiRepairConflict>()));
+      final all = await dao.getAll();
+      expect(all.map((s) => s.bookSourceUrl), [url]);
+      expect(all.single.searchUrl, '/new?q={{key}}');
+      expect(await backups.urls(), isEmpty, reason: '沒存就不留改前版本');
+    });
+
+    test('keeps the switch, the order and the weight from elsewhere', () async {
+      dao.onWait = () => db.customStatement(
+        'UPDATE book_sources SET enabled = 0, customOrder = 7, weight = 3',
+      );
+      await saveMoved(AiRepairBackups());
+      final saved = (await dao.getAll()).single;
+      expect(saved.bookSourceUrl, 'https://b.example');
+      expect(saved.searchUrl, '/fixed?q={{key}}');
+      expect(saved.enabled, isFalse);
+      expect(saved.customOrder, 7);
+      expect(saved.weight, 3);
+    });
+
+    test('does not bring back a source deleted there', () async {
+      final backups = AiRepairBackups();
+      dao.onWait = deleteElsewhere;
+      await expectLater(saveMoved(backups), throwsA(isA<AiRepairConflict>()));
+      expect(await dao.getAll(), isEmpty);
+      expect(await backups.urls(), isEmpty);
+    });
+
+    test('does not write over a source that took the new address', () async {
+      dao.onWait = () => db.customStatement(
+        'INSERT INTO book_sources (bookSourceUrl, bookSourceName, searchUrl) '
+        "VALUES ('https://b.example', '乙', '/other')",
+      );
+      await expectLater(
+        saveMoved(AiRepairBackups()),
+        throwsA(isA<AiRepairConflict>()),
+      );
+      expect((await dao.getByUrl('https://b.example'))!.bookSourceName, '乙');
+      expect(await dao.getByUrl(url), isNotNull);
+    });
   });
 
   test('restoring does not bring back a source deleted meanwhile', () async {

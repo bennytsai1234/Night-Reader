@@ -13,6 +13,9 @@ import 'search_book_dao.dart';
 
 part 'book_source_dao.g.dart';
 
+/// 存書源之前核對資料庫現在的那一筆（[BookSourceDao.saveEdited]）。
+typedef SourceReconcile = Future<void> Function(BookSource current);
+
 @DriftAccessor(tables: [BookSources])
 class BookSourceDao extends DatabaseAccessor<AppDatabase>
     with _$BookSourceDaoMixin {
@@ -103,15 +106,21 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
   /// 裡，由 `BookSourceService.saveEditedSource` 搬。
   ///
   /// [editedFrom] 是編輯頁打開的那一筆：它這時已經不在了（編輯時被刪掉或
-  /// 併掉）就不存，丟 [SourceGoneException]。
+  /// 併掉）就不存，丟 [SourceGoneException]。[reconcile] 收到它這時的樣子，
+  /// 在同一個交易裡、寫入之前核對：要照現在的欄位直接改 [source]，不該存就
+  /// 丟出例外。
   Future<void> saveEdited(
     BookSource source, {
     String? previousUrl,
     String? editedFrom,
+    SourceReconcile? reconcile,
   }) {
+    assert(reconcile == null || editedFrom != null, '核對要知道是哪一筆');
     return transaction(() async {
-      if (editedFrom != null && await getByUrl(editedFrom) == null) {
-        throw SourceGoneException();
+      if (editedFrom != null) {
+        final current = await getByUrl(editedFrom);
+        if (current == null) throw SourceGoneException();
+        await reconcile?.call(current);
       }
       await upsert(source);
       if (previousUrl == null || previousUrl == source.bookSourceUrl) return;
