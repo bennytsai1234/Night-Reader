@@ -1470,6 +1470,38 @@ void main() {
       );
     });
 
+    test('備份的時間是跟隨手機：這台原本固定的也改成跟隨手機', () async {
+      final prefs = await thisPhoneSettings();
+      await prefs.setBool(PreferKey.readerUse24HourClock, false);
+
+      final result = await RestoreService().restoreFromZip(
+        await writeZip('phone-clock.zip', {
+          'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+          'config.json': jsonEncode({PreferKey.readerUse24HourClock: null}),
+        }),
+      );
+
+      expect(result.failedFiles, isEmpty);
+      expect(
+        const ReaderPrefsRepository().read(prefs).clockFormat,
+        ReaderClockFormat.phone,
+      );
+    });
+
+    test('更舊的備份沒有時間這一項：保留這台固定的', () async {
+      final prefs = await thisPhoneSettings();
+      await prefs.setBool(PreferKey.readerUse24HourClock, false);
+
+      await RestoreService().restoreFromZip(
+        await otherPhoneZip('no-clock.zip', tag: 'noclock'),
+      );
+
+      expect(
+        const ReaderPrefsRepository().read(prefs).clockFormat,
+        ReaderClockFormat.hour12,
+      );
+    });
+
     test('不勾時設定保留這台的', () async {
       final prefs = await thisPhoneSettings();
 

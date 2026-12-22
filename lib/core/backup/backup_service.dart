@@ -45,6 +45,13 @@ class BackupService {
     PreferKey.audiobookListener,
   };
 
+  /// 「沒有值」本身就是一個選擇的設定：備份明寫 null，還原時照著清掉這台
+  /// 的值。更舊的備份沒有這一項，還原時不動這台的；舊版 App 讀到 null 略過。
+  static const Set<String> unsetIsChoiceKeys = {
+    // 沒有值是「跟隨手機」。
+    PreferKey.readerUse24HourClock,
+  };
+
   static final BackupService _instance = BackupService._internal();
   factory BackupService() => _instance;
   BackupService._internal();
@@ -161,7 +168,9 @@ class BackupService {
       );
 
       // 2. 導出偏好設定 (對標 config.xml)
-      final Map<String, dynamic> config = {};
+      final Map<String, dynamic> config = {
+        for (final key in unsetIsChoiceKeys) key: null,
+      };
       for (var key in prefs.getKeys()) {
         if (deviceOnlyKeys.contains(key)) continue;
         config[key] = prefs.get(key);
