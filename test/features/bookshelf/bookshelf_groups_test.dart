@@ -157,6 +157,19 @@ void main() {
     expect(provider.books.single.group, 0);
   });
 
+  test('同一本書同時加進兩組：兩組都在', () async {
+    await setUpShelf([book('甲')]);
+    final first = (await provider.createGroup('武俠'))!;
+    final second = (await provider.createGroup('待讀'))!;
+
+    await Future.wait([
+      provider.addBooksToGroups({book('甲').bookUrl}, {first.groupId}),
+      provider.addBooksToGroups({book('甲').bookUrl}, {second.groupId}),
+    ]);
+
+    expect((await bookDao.getByUrl(book('甲').bookUrl))!.group, 3);
+  });
+
   test('小說、漫畫、有聲書、本地書都能分組', () async {
     final local = Book(
       bookUrl: '/storage/本地書.txt',
