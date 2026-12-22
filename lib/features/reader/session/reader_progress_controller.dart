@@ -12,6 +12,7 @@ import 'package:night_reader/features/reader/chapter/reader_chapter_repository.d
 
 import 'progress_write_queue.dart';
 import 'reader_location.dart';
+import 'refiled_skeleton_page.dart';
 
 class ReaderProgressController {
   ReaderProgressController({
@@ -56,6 +57,7 @@ class ReaderProgressController {
   void Function()? onMoved;
   late final StreamSubscription<String> _moves;
   StreamSubscription<AppEvent>? _refiles;
+  final _skeletonPage = RefiledSkeletonPage();
 
   /// 閱讀器手上的書與目錄現在記的網址。書可能和詳情頁、書架共用，不能看
   /// [book] 的網址判斷這裡換過了沒。
@@ -66,6 +68,7 @@ class ReaderProgressController {
   /// 在寫的那一筆自己照資料庫找現在的位置（[_write]），不靠這個通知。
   Future<void> _followRefile(String bookUrl) async {
     if (_disposed) return;
+    _skeletonPage.moved(_bookUrl, bookUrl);
     _bookUrl = bookUrl;
     book.bookUrl = _bookUrl;
     for (final chapter in repository.chapters) {
@@ -113,7 +116,12 @@ class ReaderProgressController {
     await _queue.saveImmediately(location.normalized());
   }
 
-  Future<void> flush() => _retired ? Future<void>.value() : _queue.flush();
+  /// 離開前、退到背景時呼叫：等存好再帶骨架，正文區這時已經記下這一頁。
+  Future<void> flush() async {
+    if (_retired) return;
+    await _queue.flush();
+    _skeletonPage.carry(_bookUrl);
+  }
 
   /// 檢查更新換了這本書的目錄、傳回換了網址的章時：上一筆進度可能是在
   /// 資料庫換好目錄、對應還沒傳回來的那一下存的，照舊序號寫了，重存一次。
@@ -203,6 +211,7 @@ class ReaderProgressController {
 
   void dispose() {
     _disposed = true;
+    _skeletonPage.carry(_bookUrl);
     unawaited(_moves.cancel());
     unawaited(_refiles?.cancel());
     // 閱讀器關閉時把最後一筆位置寫完。
