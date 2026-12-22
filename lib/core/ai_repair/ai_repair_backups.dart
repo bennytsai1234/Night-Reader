@@ -65,7 +65,10 @@ class AiRepairBackups {
         if (await file.exists()) await file.delete();
         return;
       }
-      await file.writeAsString(jsonEncode(all), flush: true);
+      // 先寫到暫存檔再改名：寫到一半被收掉也留著上一份完整的。
+      final temp = File('${file.path}.tmp');
+      await temp.writeAsString(jsonEncode(all), flush: true);
+      await temp.rename(file.path);
     });
     _queue = next.catchError((Object error, StackTrace stack) {
       AppLog.e('寫 AI 修書源的改前版本失敗', error: error, stackTrace: stack);
