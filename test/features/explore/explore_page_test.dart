@@ -41,6 +41,11 @@ class _FakeSourceDao extends Fake implements BookSourceDao {
   Future<BookSource?> getByUrl(String url) async =>
       _all.where((source) => source.bookSourceUrl == url).firstOrNull;
 
+  final deleted = <String>[];
+
+  @override
+  Future<void> deleteByUrl(String url) async => deleted.add(url);
+
   bool hasAny = true;
 
   /// 有值時改由它決定有沒有書源，用來觀察還不知道的那段時間。
@@ -139,6 +144,36 @@ void main() {
     await tester.pumpAndSettle();
     await expectRowBelowHeader('書源3');
     expect(find.text('分類0'), findsOneWidget);
+  });
+
+  testWidgets('刪除書源後提示已刪除', (tester) async {
+    final dao = _FakeSourceDao([
+      BookSource(
+        bookSourceUrl: 'https://s.example',
+        bookSourceName: '書源甲',
+        exploreUrl: 'https://s.example/explore',
+      ),
+    ]);
+    final provider = ExploreProvider(sourceDao: dao);
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<ExploreProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const ExplorePage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('書源甲'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.text('刪除').last);
+      await tester.pumpAndSettle();
+    }
+    expect(dao.deleted, ['https://s.example']);
+    expect(find.text('已刪除書源'), findsOneWidget);
   });
 
   testWidgets('the reveal waits for category data, builds them, then starts '
