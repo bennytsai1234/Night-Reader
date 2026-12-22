@@ -4,6 +4,8 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:drift/drift.dart'
+    show ApplyInterceptor, QueryExecutor, QueryInterceptor;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -46,7 +48,28 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/archive_fixtures.dart';
 
+/// 書源一寫進資料庫就執行一次 [run]，下一個檔還沒開始讀。
+class _AfterSourceInsert extends QueryInterceptor {
+  void Function()? run;
+
+  @override
+  Future<int> runInsert(
+    QueryExecutor executor,
+    String statement,
+    List<Object?> args,
+  ) async {
+    final id = await executor.runInsert(statement, args);
+    if (statement.contains('INTO "book_sources"')) {
+      final callback = run;
+      run = null;
+      callback?.call();
+    }
+    return id;
+  }
+}
+
 void main() {
+  final afterSourceInsert = _AfterSourceInsert();
   late AppDatabase db;
   late Directory tempDir;
 
@@ -54,7 +77,9 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final getIt = GetIt.instance;
     await getIt.reset();
-    db = AppDatabase.forTesting(NativeDatabase.memory());
+    db = AppDatabase.forTesting(
+      NativeDatabase.memory().interceptWith(afterSourceInsert),
+    );
     getIt
       ..registerSingleton<AppDatabase>(db)
       ..registerSingleton<BookDao>(BookDao(db))
@@ -1716,5 +1741,31 @@ void main() {
     await restoring;
     expect(service.isTaskRetiring(bookUrl), isFalse);
     expect(await BookSourceDao(db).getByUrl('https://gone.example'), isNull);
+  });
+
+  test('還原一部分後備份檔才被移走：留著已還原的，回報中止', () async {
+    const origin = 'https://half.example';
+    const ruleId = 1790000000888;
+    final zip = await writeZip('half.zip', {
+      'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+      'bookSources.json': jsonEncode([
+        {'bookSourceUrl': origin, 'bookSourceName': '一半'},
+      ]),
+      'replaceRules.json': jsonEncode([
+        {'id': ruleId, 'name': '後面', 'pattern': '廣告', 'replacement': ''},
+      ]),
+    });
+    addTearDown(() => BookSourceDao(db).deleteByUrl(origin));
+    afterSourceInsert.run = zip.deleteSync;
+
+    final result = await RestoreService().restoreFromZip(zip);
+
+    expect(result.restoredAny, isTrue);
+    expect(result.interrupted, isTrue);
+    expect(await BookSourceDao(db).getByUrl(origin), isNotNull);
+    expect(
+      (await ReplaceRuleDao(db).getAll()).map((rule) => rule.id),
+      isNot(contains(ruleId)),
+    );
   });
 }
