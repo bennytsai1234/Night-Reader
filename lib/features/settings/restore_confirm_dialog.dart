@@ -11,7 +11,7 @@ Future<({bool restoreSettings})?> confirmRestore(BuildContext context) async {
     context: context,
     builder: (context, setState, _) => AppAlert<bool>(
       title: '還原這份備份？',
-      message: '備份裡的資料併進目前的，相同的項目以備份為準。',
+      message: '資料會合併，相同的以備份為準。',
       content: AlertGroupedCard(
         rows: [
           GroupedSwitchRow(

@@ -284,7 +284,7 @@ void main() {
     await tester.tap(locateButton());
     final values = await pumpThrough(tester);
     expect(values.every((v) => v == 0), isTrue);
-    expect(find.text('目前閱讀章節不在目錄中'), findsOneWidget);
+    expect(find.text('目前這一章不在目錄裡'), findsOneWidget);
     expect(contentShown(tester), isTrue);
     expect(find.text('第3章').hitTestable(), findsOneWidget);
     await tester.pumpAndSettle();

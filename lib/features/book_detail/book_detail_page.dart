@@ -950,7 +950,7 @@ class _BookDetailPageState extends State<BookDetailPage>
       final confirmed = await showAppConfirm(
         context: context,
         title: '匯出可能不完整',
-        message: '目前只快取 ${total - missing}/$total 章，仍缺 $missing 章正文。',
+        message: '共 $total 章，還缺 $missing 章正文。',
         confirmLabel: '補抓並匯出',
       );
       if (!context.mounted || !confirmed) return;
@@ -1248,7 +1248,7 @@ class _BookDetailPageState extends State<BookDetailPage>
     if (!_scrollController.hasClients) return;
     final index = provider.displayIndexForChapter(provider.book.chapterIndex);
     if (index < 0) {
-      AppNotice.of(context).show('目前閱讀章節不在目錄中');
+      AppNotice.of(context).show('目前這一章不在目錄裡');
       return;
     }
     if (!_chapterListController.isAttached) return;

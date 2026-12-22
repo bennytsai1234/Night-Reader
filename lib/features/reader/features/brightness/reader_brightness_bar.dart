@@ -9,9 +9,9 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 /// 閱讀選單左側的亮度條：上方一顆「自動」鈕，下方一條直立膠囊，亮度從下
 /// 往上填滿。膠囊中的細線以下是加暗段（[ReaderBrightness.dimZone]），
 /// 填色換成主色。跟隨系統時膠囊變淡，一拖就改成自己的亮度。牛皮、紙墨淺色
-/// （[StylePalette.brightnessColors]）反過來：到的那段淺、沒到的那段深，
-/// 加暗段用選單的深色填，不用主色，跟隨系統時也不變淡；自動鈕固定用到的
-/// 那段的顏色。
+/// （[StylePalette.brightnessColors]）反過來：到的那段淺、沒到的那段深
+/// （牛皮和選單同色），加暗段用選單的深色填，不用主色，跟隨系統時也不變淡；
+/// 自動鈕固定用到的那段的顏色。
 ///
 /// 膠囊撐滿父層給的高度（減去自動鈕），由選單決定整條多長。
 class ReaderBrightnessBar extends StatelessWidget {
@@ -93,7 +93,7 @@ class _BrightnessPill extends StatefulWidget {
   final bool auto;
   final double level;
   final Color tint;
-  final ({Color reached, Color unreached})? colors;
+  final BrightnessColors? colors;
   final ReaderMenuStyle menuStyle;
   final ValueChanged<double> onChanged;
   final ValueChanged<double> onChangeEnd;

@@ -72,7 +72,7 @@ String localBookImportMessage({
       ? null
       : '${existing.map((name) => '《$name》').join('、')}已在書架';
   if (failed.isEmpty) {
-    if (already == null) return added == 1 ? '匯入成功' : '已加入 $added 本';
+    if (already == null) return added == 1 ? '已加入書架' : '已加入 $added 本';
     return added == 0 ? already : '已加入 $added 本，$already';
   }
   final names = failed.join('、');
@@ -1106,7 +1106,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     try {
       await BookshelfExchangeService().shareBookshelf(books: provider.books);
       if (!context.mounted) return;
-      AppNotice.of(context).show('書架已匯出');
+      AppNotice.of(context).show('已匯出書架');
     } catch (e) {
       if (!context.mounted) return;
       AppNotice.of(context).show(failureMessage('匯出', e));

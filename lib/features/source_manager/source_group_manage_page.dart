@@ -156,7 +156,7 @@ class SourceGroupManagePage extends StatelessWidget {
     final urls = p.sourceUrlsInGroup(groupName);
 
     if (urls.isEmpty) {
-      AppNotice.of(context).show('該分組下無書源');
+      AppNotice.of(context).show('這個分組沒有書源');
       return;
     }
 

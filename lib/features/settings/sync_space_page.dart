@@ -110,7 +110,7 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
     final confirmed = await showAppConfirm(
       context: context,
       title: '停用同步？',
-      message: '已經在這台的書、進度、書源與設定都留著。',
+      message: '這台的書、進度、書源與設定都留著。',
       confirmLabel: '停用',
     );
     if (!confirmed || !mounted) return;

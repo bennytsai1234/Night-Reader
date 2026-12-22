@@ -88,7 +88,7 @@ class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
       if (!allowed) {
         if (mounted) {
           AppNotice.of(context).show(
-            '未取得相簿權限，無法選取封面圖片',
+            '沒有相簿權限，不能選圖片',
             action: (
               label: '去設定',
               onPressed: () =>

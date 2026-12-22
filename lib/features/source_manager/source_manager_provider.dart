@@ -96,11 +96,11 @@ String sourceImportMessage(
   int outdated = 0,
 }) {
   final kept = outdated > 0 ? '保留這台更新過的 $outdated 個' : null;
-  if (count.imported == 0) return kept ?? '未匯入有效書源';
+  if (count.imported == 0) return kept ?? '沒有匯入書源';
   return [
-    '成功匯入 ${count.imported} 個書源',
+    '已匯入 ${count.imported} 個書源',
     if (unsupported > 0) '其中 $unsupported 個已標記為不支援並停用',
-    if (count.merged > 0) '合併了 ${count.merged} 個同網站重複的書源',
+    if (count.merged > 0) '合併 ${count.merged} 個重複的',
     ?kept,
   ].join('，');
 }

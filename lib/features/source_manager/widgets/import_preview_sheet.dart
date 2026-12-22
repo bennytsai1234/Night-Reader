@@ -46,7 +46,7 @@ Future<void> importSourcesWithPreview(
   final parsed = await importService.parseSourcesDetailedAsync(json);
   if (!context.mounted) return;
   if (parsed.allSources.isEmpty) {
-    notices.show('未解析到有效書源');
+    notices.show('讀不出書源');
     return;
   }
   final preview = await importService.previewImport(parsed.allSources);

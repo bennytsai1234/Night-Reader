@@ -64,7 +64,7 @@ void main() {
 
   const unreached = Color(0xFFD8D3C8);
 
-  testWidgets('牛皮淺色：到的那段淺、沒到的那段深，自動鈕同到的那段', (tester) async {
+  testWidgets('牛皮淺色：到的那段淺、沒到的那段和選單同色，自動鈕同到的那段', (tester) async {
     for (final auto in [false, true]) {
       final (button, track, fill) = await pumpBar(
         tester,
@@ -73,7 +73,8 @@ void main() {
         auto: auto,
       );
       expect(button, const Color(0xFFF9F4E6), reason: 'auto $auto');
-      expect(track, unreached);
+      expect(track.withValues(alpha: 1), const Color(0xFFEFE3C7));
+      expect(track.a, lessThan(1), reason: '玻璃強度也照選單');
       expect(fill, const Color(0xFFF9F4E6), reason: '跟隨系統時也不變淡');
     }
   });
@@ -98,7 +99,10 @@ void main() {
         level: 0.1,
       );
       final menu = ReaderMenuStyle.fromPalette(style.light);
-      expect(track, unreached);
+      expect(
+        track.withValues(alpha: 1),
+        style == AppStyle.kraft ? const Color(0xFFEFE3C7) : unreached,
+      );
       expect(fill, menu.foreground.withValues(alpha: 0.85));
       expect(fill, isNot(AppAccent.sky.light!.withValues(alpha: 0.85)));
     }
