@@ -836,25 +836,42 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       // 下載好的集放本機檔（ADR 0055），不再問書源。
       final local = await _downloadedFile(book, chapter);
       if (stale()) return false;
+      // 聽的時候抓這一集：背景搜尋先讓（ADR 0070）。
+      Future<AudioRequest> resolve() => ReadingFetches.instance.track(
+        () => _sourceService.getAudioRequest(source, book, chapter),
+      );
       final prefetched = _prefetched;
+      final early =
+          local == null && prefetched != null && prefetched.index == index
+          ? prefetched.request
+          : null;
       final request = local != null
           ? AudioRequest(url: local.uri.toString(), headers: const {})
-          : prefetched != null && prefetched.index == index
-          ? prefetched.request
-          // 聽的時候抓這一集：背景搜尋先讓（ADR 0070）。
-          : await ReadingFetches.instance.track(
-              () => _sourceService.getAudioRequest(source, book, chapter),
-            );
+          : early ?? await resolve();
       if (stale()) return false;
       _prefetched = null;
-      _request = request;
       if (_wantPlay) _rewindAfterBreak();
-      _engineHolds = true;
-      await engine.open(
-        Uri.parse(request.url),
-        headers: request.headers,
-        start: position.value,
-      );
+      Future<void> openWith(AudioRequest request) {
+        _request = request;
+        _engineHolds = true;
+        return engine.open(
+          Uri.parse(request.url),
+          headers: request.headers,
+          start: position.value,
+        );
+      }
+
+      try {
+        await openWith(request);
+      } catch (_) {
+        // 預先解析的網址放到輪到它時可能過期了：重新向書源要一次，再開不了
+        // 才算播不出來。
+        if (stale()) return false;
+        if (early == null) rethrow;
+        final fresh = await resolve();
+        if (stale()) return false;
+        await openWith(fresh);
+      }
       if (stale()) return false;
       await engine.setSpeed(_speed);
       if (stale()) return false;

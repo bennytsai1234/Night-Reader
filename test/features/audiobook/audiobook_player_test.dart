@@ -3190,6 +3190,21 @@ void main() {
         'https://audio.test/b2/ep2.mp3',
       );
     });
+
+    test('預先解析好的網址過期了：重新向書源要一次，照樣接著播下一集', () async {
+      await player.open(book);
+      await pumpEventQueue();
+      expect(source.resolved.last, 'https://audio.test/ep3');
+      final asked = source.resolved.length;
+      engine.failNextOpen = true;
+      engine.finish();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      expect(source.resolved.skip(asked), contains('https://audio.test/ep3'));
+      expect(player.chapterIndex, 3);
+      expect(player.playing, isTrue);
+      expect(player.error, isNull);
+    });
   });
 
   test('音訊網址取正文第一個非空行，去掉縮排', () {
