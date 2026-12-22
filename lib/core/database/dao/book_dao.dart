@@ -477,43 +477,28 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   };
 
   /// 把這幾本書加進 [groupMask] 這幾組，每一本原來的其他分組留著（同 Legado
-  /// 多選的「加入分組」）。
+  /// 多選的「加入分組」）。在一句 SQL 裡加，不先讀再寫：同時改分組時不互相
+  /// 蓋掉。
   Future<void> addGroupToBooks(Iterable<String> bookUrls, int groupMask) async {
     if (bookUrls.isEmpty) return;
     final urls = await _currentUrlsOf(bookUrls);
-    final rows = await (select(
-      books,
-    )..where((t) => t.bookUrl.isIn(urls))).get();
-    await batch((batch) {
-      for (final book in rows) {
-        if ((book.group & groupMask) == groupMask) continue;
-        batch.update(
-          books,
-          BooksCompanion(group: Value(book.group | groupMask)),
-          where: (t) => t.bookUrl.equals(book.bookUrl),
-        );
-      }
-    });
+    await (update(books)..where((t) => t.bookUrl.isIn(urls))).write(
+      BooksCompanion.custom(
+        group: books.group.bitwiseOr(Variable<int>(groupMask)),
+      ),
+    );
   }
 
   /// 刪掉一個分組時，把這個位元從每本書上拿掉；書留著。
-  Future<void> removeGroupFromBooks(int groupId) async {
-    final rows =
-        await (select(books)..where(
-              (t) => t.group.bitwiseAnd(Variable<int>(groupId)).equals(0).not(),
-            ))
-            .get();
-    if (rows.isEmpty) return;
-    await batch((batch) {
-      for (final book in rows) {
-        batch.update(
-          books,
-          BooksCompanion(group: Value(book.group & ~groupId)),
-          where: (t) => t.bookUrl.equals(book.bookUrl),
-        );
-      }
-    });
-  }
+  Future<void> removeGroupFromBooks(int groupId) =>
+      (update(books)..where(
+            (t) => t.group.bitwiseAnd(Variable<int>(groupId)).equals(0).not(),
+          ))
+          .write(
+            BooksCompanion.custom(
+              group: books.group.bitwiseAnd(Variable<int>(~groupId)),
+            ),
+          );
 
   /// 存閱讀器的位置；最近閱讀時間一律更新（書架照它排）。位置真的移動了
   /// （換了章名或字的位置）才更新 [Book.progressTime] 並傳回它，否則傳回

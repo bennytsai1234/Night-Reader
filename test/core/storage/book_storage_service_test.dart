@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
@@ -11,6 +12,8 @@ import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/download_task.dart';
+import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:path/path.dart' as p;
@@ -29,6 +32,16 @@ class _Paths extends PathProviderPlatform {
 
   @override
   Future<String?> getTemporaryPath() async => p.join(root, 'temp');
+}
+
+/// 書的資料夾刪不掉（檔案被占用、刪的途中又寫進新檔）。
+class _AssetsStuck implements BookCoverStorageService {
+  @override
+  Future<void> deleteBookAssets(Book book) async =>
+      throw const FileSystemException('Directory not empty');
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {
@@ -125,6 +138,35 @@ void main() {
       () => books.updateProgress(url, 0, '第一章', 31),
     );
     expect((await books.getByUrl(url))!.charOffset, 31);
+  });
+
+  test('書已經刪掉、書的資料夾刪不動：照樣算移出了，原檔接著刪', () async {
+    AppStoragePaths.useRoots((
+      documents: p.join(root.path, 'docs'),
+      support: p.join(root.path, 'support'),
+      temporary: p.join(root.path, 'temp'),
+    ));
+    final file = File(
+      p.join((await AppStoragePaths.localBooksDir()).path, '夜航.txt'),
+    );
+    await file.create(recursive: true);
+    final book = Book(
+      bookUrl: 'local://${file.path}',
+      origin: BookType.localOrigin,
+      name: '夜航',
+      isInBookshelf: true,
+    );
+    await books.upsert(book);
+    final storage = BookStorageService(
+      bookDao: books,
+      chapterDao: chapters,
+      coverStorage: _AssetsStuck(),
+    );
+
+    await storage.removeFromShelf(() => book.bookUrl);
+
+    expect(await books.getAll(), isEmpty);
+    expect(await file.exists(), isFalse);
   });
 
   test('正要移出時書剛好換了網址：移出換過去的那一本', () async {
