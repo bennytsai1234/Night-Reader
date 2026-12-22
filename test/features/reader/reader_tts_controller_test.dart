@@ -16,6 +16,7 @@ import 'package:night_reader/core/playback/audio_focus.dart';
 import 'package:night_reader/core/playback/now_playing_artwork.dart';
 import 'package:night_reader/core/playback/system_playback.dart';
 import 'package:night_reader/core/playback/tts_service.dart';
+import 'package:night_reader/core/source/source_interaction.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_controller.dart';
@@ -278,6 +279,7 @@ void main() {
     Map<int, Completer<void>> gates = const {},
     Set<int> paid = const {},
     bool follows = true,
+    String failure = '暫時無法取得',
   }) async {
     final book = Book(
       bookUrl: 'http://tts.test',
@@ -304,7 +306,7 @@ void main() {
         final content = contents[index];
         if (paid.contains(index)) throw LockedChapterException();
         if (content == null) {
-          throw const ReaderContentUnavailableException('暫時無法取得');
+          throw ReaderContentUnavailableException(failure);
         }
         return content;
       },
@@ -446,7 +448,25 @@ void main() {
 
     expect(engine.spoken, ['第一章。']);
     expect(tts.currentHighlight, isNull);
-    expect(runtime.takeUserNotice()?.message, '第 2 章無法載入，朗讀已結束');
+    expect(runtime.takeUserNotice(), (
+      message: '第 2 章無法載入，朗讀已結束',
+      chapterIndex: 1,
+    ));
+  });
+
+  test('a chapter behind a login or a web check keeps the reason, so the '
+      'notice can offer the way out', () async {
+    for (final reason in ['正文需要登入後閱讀', SourceVerificationException.marker]) {
+      await open({0: '第一章。', 1: null}, failure: reason);
+      await tts.startFromVisibleLocation();
+      engine.complete();
+      await pumpEventQueue();
+
+      expect(runtime.takeUserNotice(), (
+        message: '第 2 章無法載入，朗讀已結束：$reason',
+        chapterIndex: 1,
+      ));
+    }
   });
 
   test('finishing the last chapter says the book has ended', () async {
