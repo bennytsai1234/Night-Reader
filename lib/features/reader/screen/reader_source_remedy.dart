@@ -20,6 +20,7 @@ import 'package:night_reader/features/reader/session/reader_state.dart';
 import 'package:night_reader/features/source_login/source_browser_page.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
@@ -110,42 +111,66 @@ final class ReaderSourceRemedy {
       runSpacing: 8,
       children: [
         if (first != null) ...[
-          FilledButton.icon(
-            onPressed: first.onPressed,
-            icon: Icon(first.icon),
-            label: UiText(first.label),
+          PressScaleButton(
+            builder: (_, states) => FilledButton.icon(
+              statesController: states,
+              style: PressScaleButton.style,
+              onPressed: first.onPressed,
+              icon: Icon(first.icon),
+              label: UiText(first.label),
+            ),
           ),
-          OutlinedButton.icon(
-            onPressed: retry,
-            icon: const Icon(Icons.refresh),
-            label: const UiText('重試'),
+          PressScaleButton(
+            builder: (_, states) => OutlinedButton.icon(
+              statesController: states,
+              style: PressScaleButton.style,
+              onPressed: retry,
+              icon: const Icon(Icons.refresh),
+              label: const UiText('重試'),
+            ),
           ),
         ] else
-          FilledButton.icon(
-            onPressed: retry,
-            icon: const Icon(Icons.refresh),
-            label: const UiText('重試'),
+          PressScaleButton(
+            builder: (_, states) => FilledButton.icon(
+              statesController: states,
+              style: PressScaleButton.style,
+              onPressed: retry,
+              icon: const Icon(Icons.refresh),
+              label: const UiText('重試'),
+            ),
           ),
         // 本地書沒有換源，灰著留在原位（ADR 0059）。
-        OutlinedButton.icon(
-          onPressed: _book.isLocal ? null : _changeSource.show,
-          icon: const Icon(Icons.swap_horiz),
-          label: const UiText('換源'),
+        PressScaleButton(
+          builder: (_, states) => OutlinedButton.icon(
+            statesController: states,
+            style: PressScaleButton.style,
+            onPressed: _book.isLocal ? null : _changeSource.show,
+            icon: const Icon(Icons.swap_horiz),
+            label: const UiText('換源'),
+          ),
         ),
         // 開不起來的那一章（ADR 0080）；本地書、還沒有目錄、付費章節灰著。
-        OutlinedButton.icon(
-          onPressed: switch (runtime.unavailableLocation) {
-            final failed? when _canBorrow(runtime, failed.chapterIndex) =>
-              () => unawaited(_borrowUnavailable(runtime, failed)),
-            _ => null,
-          },
-          icon: const Icon(Icons.content_paste_go_rounded),
-          label: const UiText('單章借源'),
+        PressScaleButton(
+          builder: (_, states) => OutlinedButton.icon(
+            statesController: states,
+            style: PressScaleButton.style,
+            onPressed: switch (runtime.unavailableLocation) {
+              final failed? when _canBorrow(runtime, failed.chapterIndex) =>
+                () => unawaited(_borrowUnavailable(runtime, failed)),
+              _ => null,
+            },
+            icon: const Icon(Icons.content_paste_go_rounded),
+            label: const UiText('單章借源'),
+          ),
         ),
-        TextButton.icon(
-          onPressed: _exit,
-          icon: const Icon(Icons.arrow_back),
-          label: const UiText('返回'),
+        PressScaleButton(
+          builder: (_, states) => TextButton.icon(
+            statesController: states,
+            style: PressScaleButton.style,
+            onPressed: _exit,
+            icon: const Icon(Icons.arrow_back),
+            label: const UiText('返回'),
+          ),
         ),
       ],
     );
