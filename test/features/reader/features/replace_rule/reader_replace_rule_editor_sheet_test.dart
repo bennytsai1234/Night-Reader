@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/replace_rule/widgets/replace_edit_form.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/features/reader/features/replace_rule/reader_replace_rule_editor_sheet.dart';
 import 'package:night_reader/features/reader/features/replace_rule/replace_rule_drafts.dart';
@@ -180,6 +182,45 @@ void main() {
     expect(saved?.group, '選字替換');
     expect(saved?.isRegex, isFalse);
     expect(saved?.scope ?? '', isEmpty, reason: '套用到所有書');
+  });
+
+  testWidgets('save stays grey without a name or a pattern; a pattern made '
+      'only of full-width spaces is one', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => ReaderReplaceRuleEditorSheet.show(
+                context,
+                rule: ReplaceRule(name: '', pattern: '　　'),
+                onSave: (_) async {},
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await settleWithFirstPreview(tester);
+    bool enabled() =>
+        tester
+            .widget<GlassTextButton>(find.widgetWithText(GlassTextButton, '儲存'))
+            .onPressed !=
+        null;
+    final form = tester.widget<ReplaceEditForm>(find.byType(ReplaceEditForm));
+    expect(enabled(), isFalse, reason: '沒有名稱');
+
+    form.nameCtrl.text = '移除縮排';
+    await tester.pump();
+    expect(enabled(), isTrue);
+
+    form.patternCtrl.text = '';
+    await tester.pump();
+    expect(enabled(), isFalse, reason: '沒有替換內容');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
   });
 
   testWidgets('a rule that backtracks for a long time is stopped at its time '

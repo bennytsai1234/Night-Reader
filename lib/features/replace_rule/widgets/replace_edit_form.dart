@@ -34,11 +34,7 @@ class ReplaceEditForm extends StatelessWidget {
           margin: margin,
           topGap: 0,
           children: [
-            GroupedTextFieldRow(
-              controller: nameCtrl,
-              label: '規則名稱 *',
-              validator: (v) => v!.trim().isEmpty ? '名稱不能為空' : null,
-            ),
+            GroupedTextFieldRow(controller: nameCtrl, label: '規則名稱 *'),
             GroupedTextFieldRow(controller: groupCtrl, label: '分組'),
             GroupedTextFieldRow(
               controller: timeoutCtrl,
@@ -55,8 +51,6 @@ class ReplaceEditForm extends StatelessWidget {
               controller: patternCtrl,
               maxLines: 3,
               style: mono,
-              // 不 trim：只有空白（含全形空格）的規則也是合法的替換內容。
-              validator: (v) => v!.isEmpty ? '正則內容不能為空' : null,
             ),
           ],
         ),

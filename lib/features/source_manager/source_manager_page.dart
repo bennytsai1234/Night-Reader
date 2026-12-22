@@ -39,6 +39,7 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
+import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 
 import 'widgets/import_preview_sheet.dart';
 import 'widgets/source_item_tile.dart';
@@ -1267,10 +1268,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
             final ctrl = fields.single;
             Future<void> submit() async {
               final text = ctrl.text.trim();
-              if (text.isEmpty) {
-                setSheetState(() => inputError = '輸入或選一個分組');
-                return;
-              }
               final error = sourceGroupNameError(text);
               if (error != null) {
                 setSheetState(() => inputError = error);
@@ -1298,7 +1295,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
               trailing: GlassTextButton(
                 label: action,
                 emphasized: true,
-                onPressed: submit,
+                onPressed: ctrl.isFilled ? submit : null,
               ),
               children: [
                 GroupedSection(
@@ -1360,52 +1357,20 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   }
 
   Future<void> _showImportDialog(BuildContext context, bool isUrl) async {
-    final pageContext = context;
-    String? inputError;
-    await showStatefulAppAlert<void>(
+    final input = await showAppPrompt(
       context: context,
-      fieldTexts: const [''],
-      builder: (dialogContext, setDialogState, fields) => AppAlert<bool>(
-        title: isUrl ? '網路匯入' : '文本匯入',
-        onAction: (confirmed) async {
-          if (!confirmed) {
-            Navigator.pop(dialogContext);
-            return;
-          }
-          final p = pageContext.read<SourceManagerProvider>();
-          final input = fields.single.text.trim();
-          if (input.isEmpty) {
-            setDialogState(() => inputError = isUrl ? '請輸入匯入網址' : '請貼上書源 JSON');
-            return;
-          }
-          Navigator.pop(dialogContext);
-          await _runImportFlow(() async {
-            if (isUrl) {
-              final jsonText = await p.fetchImportTextFromUrl(input);
-              if (!pageContext.mounted) return;
-              await _importWithPreview(pageContext, jsonText);
-            } else if (pageContext.mounted) {
-              await _importWithPreview(pageContext, input);
-            }
-          }, actionName: isUrl ? '網路匯入' : '文本匯入');
-        },
-        content: AlertTextField(
-          controller: fields.single,
-          hintText: isUrl ? 'https://' : null,
-          errorText: inputError,
-          maxLines: 5,
-          onChanged: (_) {
-            if (inputError != null) {
-              setDialogState(() => inputError = null);
-            }
-          },
-        ),
-        actions: const [
-          AppAlertAction(label: '取消', value: false),
-          AppAlertAction(label: '匯入', value: true),
-        ],
-      ),
+      title: isUrl ? '網路匯入' : '文本匯入',
+      submitLabel: '匯入',
+      hintText: isUrl ? 'https://' : null,
+      autofocus: false,
+      maxLines: 5,
     );
+    if (input == null || !context.mounted) return;
+    final p = context.read<SourceManagerProvider>();
+    await _runImportFlow(() async {
+      final jsonText = isUrl ? await p.fetchImportTextFromUrl(input) : input;
+      if (context.mounted) await _importWithPreview(context, jsonText);
+    }, actionName: isUrl ? '網路匯入' : '文本匯入');
   }
 
   Future<void> _importFromFile(BuildContext context) async {

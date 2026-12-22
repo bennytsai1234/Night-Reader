@@ -22,6 +22,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/haptics.dart';
 import '../../test_helper.dart';
+import '../../support/alert_action.dart';
 
 /// 書架分組：自己建分組、把書分進去，書架照分組切換（同 Legado 的位元
 /// 分組，一本書可以同時在好幾組）。
@@ -525,6 +526,7 @@ void main() {
     await tester.tap(find.text('新增分組'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, '武俠');
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
     expect(provider.groups.map((group) => group.groupName), ['武俠']);
@@ -535,6 +537,7 @@ void main() {
     await tester.tap(find.text('重新命名'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, '玄幻');
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
     expect(provider.groups.single.groupName, '玄幻');
@@ -550,7 +553,7 @@ void main() {
     expect(await bookDao.getInBookshelf(), hasLength(2));
   });
 
-  testWidgets('分組名按鍵盤完成鍵就是按「確定」；空的照樣提示、框留著', (tester) async {
+  testWidgets('分組名按鍵盤完成鍵就是按「確定」；空的不送出、「確定」灰著', (tester) async {
     await setUpShelf([book('甲')]);
     await pumpShelf(tester);
 
@@ -562,13 +565,13 @@ void main() {
 
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
-    expect(find.text('請輸入分組名稱'), findsOneWidget);
+    expect(find.byType(TextField), findsWidgets);
+    expect(alertActionEnabled(tester, '確定'), isFalse);
     expect(provider.groups, isEmpty);
 
     await tester.enterText(find.byType(TextField).last, '武俠');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
-    expect(find.text('請輸入分組名稱'), findsNothing);
     expect(find.text('確定'), findsNothing);
     expect(provider.groups.map((group) => group.groupName), ['武俠']);
   });

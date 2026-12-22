@@ -58,27 +58,13 @@ class _AiFindAvoidPageState extends State<AiFindAvoidPage> {
   /// 新增時 [index] 是 null；一次打「女頻、後宮」是兩項。修改成好幾項時
   /// 第一項換掉原本那項，其餘接在它後面。
   Future<void> _edit({int? index}) async {
-    final typed = await showStatefulAppAlert<String>(
+    final typed = await showAppPrompt(
       context: context,
-      fieldTexts: [if (index != null) _items[index] else ''],
-      builder: (dialogContext, _, fields) {
-        void submit() => Navigator.of(dialogContext).pop(fields.single.text);
-        return AppAlert<bool>(
-          title: index == null ? '新增不想看的' : '修改',
-          content: AlertTextField(
-            controller: fields.single,
-            autofocus: true,
-            hintText: '例如：女頻、後宮',
-            onSubmitted: (_) => submit(),
-          ),
-          actions: const [
-            AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '確定', value: true),
-          ],
-          onAction: (confirmed) =>
-              confirmed ? submit() : Navigator.of(dialogContext).pop(),
-        );
-      },
+      title: index == null ? '新增不想看的' : '修改',
+      initialText: index == null ? '' : _items[index],
+      hintText: '例如：女頻、後宮',
+      // 修改時清空等於刪掉那一項。
+      allowEmpty: index != null,
     );
     if (typed == null || !mounted) return;
     final others = [

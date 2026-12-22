@@ -15,7 +15,6 @@ import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_haptics.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
-import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -1007,54 +1006,25 @@ class _BookshelfPageState extends State<BookshelfPage>
     notices.show(message);
   }
 
-  /// 問一個網址的提示框：框裡沒有字時送出鈕灰著、鍵盤完成鍵不送出。傳回
-  /// 填的網址；取消或點框外是 null。
+  /// 問一個網址的提示框。傳回填的網址；取消或點框外是 null。
   Future<String?> _askUrl(
     BuildContext context, {
     required String title,
     required String submitLabel,
-  }) {
-    // 確認時把網址作為結果帶回；輸入框控制器由提示框擁有。
-    return showStatefulAppAlert<String>(
-      context: context,
-      fieldTexts: const [''],
-      builder: (dialogContext, _, fields) {
-        final field = fields.single;
-        void submit() {
-          if (field.isFilled) Navigator.of(dialogContext).pop(field.text);
-        }
-
-        return FilledTextBuilder(
-          controller: field,
-          builder: (context, filled) => AppAlert<bool>(
-            title: title,
-            content: AlertTextField(
-              controller: field,
-              autofocus: true,
-              hintText: 'https://',
-              keyboardType: TextInputType.url,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) => submit(),
-            ),
-            actions: [
-              const AppAlertAction(label: '取消', value: false),
-              AppAlertAction(label: submitLabel, value: true, enabled: filled),
-            ],
-            onAction: (confirmed) =>
-                confirmed ? submit() : Navigator.of(dialogContext).pop(),
-          ),
-        );
-      },
-    );
-  }
+  }) => showAppPrompt(
+    context: context,
+    title: title,
+    submitLabel: submitLabel,
+    hintText: 'https://',
+    keyboardType: TextInputType.url,
+  );
 
   /// 貼一本書的詳情頁網址：夜讀用對得上這個網站的書源抓詳情，找到後打開
   /// 書籍詳情，加不加入由讀者在詳情頁決定（同外部連結，ADR 0086、0090）。
   Future<void> _showAddBookUrlDialog(BuildContext context) async {
     final url = await _askUrl(context, title: '貼上書的網址', submitLabel: '加入');
-    final link = url?.trim() ?? '';
-    if (link.isEmpty || !context.mounted) return;
-    await AssociationHandlerService().addBookFromPaste(context, link);
+    if (url == null || !context.mounted) return;
+    await AssociationHandlerService().addBookFromPaste(context, url);
   }
 
   Future<void> _showImportBookshelfUrlDialog(
@@ -1062,11 +1032,10 @@ class _BookshelfPageState extends State<BookshelfPage>
     BookshelfProvider provider,
   ) async {
     final url = await _askUrl(context, title: '從網址匯入書架', submitLabel: '匯入');
-    final trimmed = url?.trim() ?? '';
-    if (trimmed.isEmpty || !context.mounted) return;
+    if (url == null || !context.mounted) return;
     try {
       final file = await BookshelfExchangeService.parse(
-        await BookshelfExchangeService().fetchText(trimmed),
+        await BookshelfExchangeService().fetchText(url),
       );
       if (!context.mounted) return;
       final message = await importBookshelfFile(context, file);

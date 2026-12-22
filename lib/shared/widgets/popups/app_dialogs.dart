@@ -10,6 +10,7 @@ import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
 import '../../theme/context_ext.dart';
 import '../text/clause_text.dart';
+import '../text/filled_text_builder.dart';
 import '../glass/glass.dart';
 import '../hit_slop.dart';
 import 'popup_routes.dart';
@@ -146,6 +147,82 @@ Future<T?> showStatefulAppAlert<T>({
         builder: (context, setState) => builder(context, setState, fields),
       ),
     ),
+  );
+}
+
+/// 只問一格字的提示框：左「取消」、右 [submitLabel]，單行框按鍵盤的完成鍵
+/// 等於按右邊那顆。傳回填的字（去掉前後空白），取消或點框外是 null。
+///
+/// 框裡沒有字時右邊那顆灰著、完成鍵不送出；空著也有意思的（清空等於刪除、
+/// 選填）給 [allowEmpty]。[errorOf] 檢查填的字，格式不對時傳回要寫在框下的
+/// 紅字、提示框留著，改了字紅字就收掉。
+///
+/// 除了輸入框還有別的內容（驗證碼圖片、捷徑）時用 [layout] 排，拿到輸入框與
+/// 「照這個字送出」。
+Future<String?> showAppPrompt({
+  required BuildContext context,
+  required String title,
+  String initialText = '',
+  String submitLabel = '確定',
+  String? hintText,
+  bool allowEmpty = false,
+  String? Function(String text)? errorOf,
+  bool autofocus = true,
+  int maxLines = 1,
+  TextInputType? keyboardType,
+  List<TextInputFormatter>? inputFormatters,
+  bool barrierDismissible = true,
+  Widget Function(Widget field, ValueChanged<String> submit)? layout,
+}) {
+  ({String text, String error})? rejected;
+  return showStatefulAppAlert<String>(
+    context: context,
+    fieldTexts: [initialText],
+    barrierDismissible: barrierDismissible,
+    builder: (dialogContext, setState, fields) {
+      final field = fields.single;
+      void submit() {
+        if (!allowEmpty && !field.isFilled) return;
+        final text = field.text.trim();
+        final error = errorOf?.call(text);
+        if (error != null) {
+          setState(() => rejected = (text: field.text, error: error));
+          return;
+        }
+        Navigator.of(dialogContext).pop(text);
+      }
+
+      return FilledTextBuilder(
+        controller: field,
+        builder: (context, filled) {
+          final input = AlertTextField(
+            controller: field,
+            autofocus: autofocus,
+            hintText: hintText,
+            errorText: rejected?.text == field.text ? rejected?.error : null,
+            maxLines: maxLines,
+            keyboardType: keyboardType,
+            inputFormatters: inputFormatters,
+            onSubmitted: maxLines == 1 ? (_) => submit() : null,
+          );
+          return AppAlert<bool>(
+            title: title,
+            content:
+                layout?.call(input, Navigator.of(dialogContext).pop) ?? input,
+            actions: [
+              const AppAlertAction(label: '取消', value: false),
+              AppAlertAction(
+                label: submitLabel,
+                value: true,
+                enabled: allowEmpty || filled,
+              ),
+            ],
+            onAction: (confirmed) =>
+                confirmed ? submit() : Navigator.of(dialogContext).pop(),
+          );
+        },
+      );
+    },
   );
 }
 
@@ -396,7 +473,7 @@ class AppAlert<T> extends StatelessWidget {
     );
 
     Widget actionButton(AppAlertAction<T> action) {
-      return InkWell(
+      final button = InkWell(
         onTap: action.enabled
             ? () {
                 if (onAction != null) {
@@ -429,6 +506,10 @@ class AppAlert<T> extends StatelessWidget {
             ),
           ),
         ),
+      );
+      // 灰掉的那顆讀屏也要念得出不能按。
+      return MergeSemantics(
+        child: Semantics(button: true, enabled: action.enabled, child: button),
       );
     }
 

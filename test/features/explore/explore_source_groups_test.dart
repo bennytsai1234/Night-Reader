@@ -19,6 +19,8 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/alert_action.dart';
+
 class _BusyCheck extends CheckSourceService {
   @override
   bool get isChecking => true;
@@ -101,6 +103,7 @@ void main() {
     await tester.tap(find.byTooltip('新增分組'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, name);
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
   }
@@ -284,21 +287,26 @@ void main() {
     final nameField = find.byType(TextField).last;
 
     await tester.enterText(nameField, '   ');
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
-    expect(find.text('請輸入分組名稱'), findsOneWidget);
+    expect(find.text('請輸入分組名稱'), findsNothing);
+    expect(alertActionEnabled(tester, '確定'), isFalse);
 
     await tester.enterText(nameField, '甲,乙');
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
     expect(find.text('分組名稱不能包含分隔符'), findsOneWidget);
 
     await tester.enterText(nameField, '異常');
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
     expect(find.text('這是校驗狀態，不能作為分組名稱'), findsOneWidget);
 
     await tester.enterText(nameField, '  常用 書源  ');
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
     expect(find.text('加入「常用 書源」'), findsOneWidget);

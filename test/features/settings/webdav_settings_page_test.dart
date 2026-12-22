@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/sync_store_blobs.dart';
 
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/core/sync/sync_base_storage.dart';
 import 'package:night_reader/core/sync/sync_kind.dart';
 import 'package:night_reader/core/sync/sync_records.dart';
@@ -137,6 +138,7 @@ void main() {
   testWidgets('a wrong password is shown and nothing is saved', (tester) async {
     await pump(tester, _Store(fail: '帳號或密碼不對'));
     await tester.enterText(find.byType(TextField).at(0), 'https://dav.example');
+    await tester.pump();
     await tester.tap(find.text('連線並開始全面同步'));
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();
@@ -150,6 +152,7 @@ void main() {
       ..writeError = const FileSystemException('disk');
     await pump(tester, _Store(), bases: bases);
     await tester.enterText(find.byType(TextField).at(0), 'https://dav.example');
+    await tester.pump();
     await tester.tap(find.text('連線並開始全面同步'));
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pumpAndSettle();
@@ -164,6 +167,7 @@ void main() {
     final store = _Store(fail: '連不上', beforeCheck: gate.future);
     await pump(tester, store);
     await tester.enterText(find.byType(TextField).at(0), 'https://a.example');
+    await tester.pump();
     await tester.tap(find.text('連線並開始全面同步'));
     await tester.pump();
     expect(find.text('連線中…'), findsOneWidget);
@@ -193,6 +197,7 @@ void main() {
     await tester.tap(find.text('WebDAV'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).at(0), 'https://dav.example');
+    await tester.pump();
     await tester.tap(find.text('連線並開始全面同步'));
     await waitForStatus(
       tester,
@@ -234,6 +239,7 @@ void main() {
         find.byType(TextField).at(0),
         'https://dav.example',
       );
+      await tester.pump();
       await tester.tap(find.text('連線並開始全面同步'));
       await waitForStatus(
         tester,
@@ -253,10 +259,23 @@ void main() {
     },
   );
 
-  testWidgets('an empty address asks for one first', (tester) async {
+  testWidgets('the connect row stays grey until there is an address', (
+    tester,
+  ) async {
     await pump(tester, _Store());
-    await tester.tap(find.text('連線並開始全面同步'));
-    await tester.pumpAndSettle();
-    expect(find.text('先填 WebDAV 的網址'), findsOneWidget);
+    GroupedRow row() =>
+        tester.widget<GroupedRow>(find.widgetWithText(GroupedRow, '連線並開始全面同步'));
+    expect(row().enabled, isFalse);
+
+    await tester.enterText(find.byType(TextField).first, '   ');
+    await tester.pump();
+    expect(row().enabled, isFalse);
+
+    await tester.enterText(
+      find.byType(TextField).first,
+      'https://dav.example.com',
+    );
+    await tester.pump();
+    expect(row().enabled, isTrue);
   });
 }

@@ -15,6 +15,7 @@ import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 
 import '../source_debug_page.dart';
 import 'source_check_status_bar.dart' show sourceCheckPausedText;
@@ -241,12 +242,14 @@ class SourceManagerDialogs {
               trailing: GlassTextButton(
                 label: '開始',
                 emphasized: true,
-                onPressed: () => start(
-                  sheetContext,
-                  setState,
-                  keywordController,
-                  timeoutController,
-                ),
+                onPressed: timeoutController.isFilled
+                    ? () => start(
+                        sheetContext,
+                        setState,
+                        keywordController,
+                        timeoutController,
+                      )
+                    : null,
               ),
               children: [
                 GroupedSection(
@@ -392,69 +395,35 @@ class SourceManagerDialogs {
     BookSource source, {
     Future<List<ExploreKind>> Function(BookSource source)? loadExploreKinds,
   }) async {
-    String? inputError;
-    final pageContext = context;
     final checkKey = source.ruleSearch?.checkKeyWord?.trim() ?? '';
     final firstExploreKind = source.hasExploreUrl
         ? _firstExploreKind(source, loadExploreKinds)
         : null;
-    await showStatefulAppAlert<void>(
+    final debugKey = await showAppPrompt(
       context: context,
-      fieldTexts: [checkKey.isEmpty ? '我的世界' : checkKey],
-      builder: (dialogContext, setDialogState, fields) {
-        void start(String debugKey) {
-          Navigator.pop(dialogContext);
-          Navigator.push(
-            pageContext,
-            MaterialPageRoute(
-              builder: (c) =>
-                  SourceDebugPage(source: source, debugKey: debugKey),
-            ),
-          );
-        }
-
-        void confirm() {
-          final debugKey = fields.single.text.trim();
-          if (debugKey.isEmpty) {
-            setDialogState(() => inputError = '請輸入除錯關鍵字或 URL');
-            return;
-          }
-          start(debugKey);
-        }
-
-        return AppAlert<bool>(
-          title: '輸入除錯關鍵字',
-          onAction: (confirmed) =>
-              confirmed ? confirm() : Navigator.pop(dialogContext),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              AlertTextField(
-                controller: fields.single,
-                autofocus: true,
-                hintText: '搜尋詞或 URL',
-                errorText: inputError,
-                onChanged: (_) {
-                  if (inputError != null) {
-                    setDialogState(() => inputError = null);
-                  }
-                },
-                onSubmitted: (_) => confirm(),
-              ),
-              _DebugKeyShortcuts(
-                checkKey: checkKey,
-                exploreKind: firstExploreKind,
-                onPick: start,
-              ),
-            ],
+      title: '輸入除錯關鍵字',
+      initialText: checkKey.isEmpty ? '我的世界' : checkKey,
+      submitLabel: '開始除錯',
+      hintText: '搜尋詞或 URL',
+      layout: (field, submit) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          field,
+          _DebugKeyShortcuts(
+            checkKey: checkKey,
+            exploreKind: firstExploreKind,
+            onPick: submit,
           ),
-          actions: const [
-            AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '開始除錯', value: true),
-          ],
-        );
-      },
+        ],
+      ),
+    );
+    if (debugKey == null || !context.mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => SourceDebugPage(source: source, debugKey: debugKey),
+      ),
     );
   }
 

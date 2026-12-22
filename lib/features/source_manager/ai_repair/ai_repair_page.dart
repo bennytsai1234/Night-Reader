@@ -16,6 +16,7 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../source_share.dart';
@@ -428,11 +429,15 @@ class _AiRepairPageState extends State<AiRepairPage> {
                           minLines: 4,
                           maxLines: 8,
                         ),
-                        GroupedRow(
-                          title: '校驗並套用',
-                          accent: true,
-                          showChevron: false,
-                          onTap: () => unawaited(_submitPaste()),
+                        ValueListenableBuilder(
+                          valueListenable: _paste,
+                          builder: (context, _, _) => GroupedRow(
+                            title: '校驗並套用',
+                            accent: true,
+                            showChevron: false,
+                            enabled: _paste.isFilled,
+                            onTap: () => unawaited(_submitPaste()),
+                          ),
                         ),
                       ],
                     ),

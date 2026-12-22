@@ -539,45 +539,29 @@ class _SourceLoginPageState extends State<SourceLoginPage>
   @override
   Future<String?> verificationCode(SourceCodeRequest request) async {
     if (!mounted) return null;
-    return showStatefulAppAlert<String>(
+    return showAppPrompt(
       context: context,
-      fieldTexts: const [''],
+      title: '輸入驗證碼',
       barrierDismissible: false,
-      builder: (dialogContext, _, fields) {
-        void submit() => Navigator.of(dialogContext).pop(fields.single.text);
-        return AppAlert<bool>(
-          title: '輸入驗證碼',
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ClipRRect(
-                borderRadius: AppRadius.cardSm,
-                child: Image.memory(
-                  request.image,
-                  height: 64,
-                  fit: BoxFit.contain,
-                  errorBuilder: (context, _, _) => const SizedBox(
-                    height: 64,
-                    child: Center(child: UiText('驗證碼圖片載不到')),
-                  ),
-                ),
+      layout: (field, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ClipRRect(
+            borderRadius: AppRadius.cardSm,
+            child: Image.memory(
+              request.image,
+              height: 64,
+              fit: BoxFit.contain,
+              errorBuilder: (context, _, _) => const SizedBox(
+                height: 64,
+                child: Center(child: UiText('驗證碼圖片載不到')),
               ),
-              const SizedBox(height: AppSpacing.md),
-              AlertTextField(
-                controller: fields.single,
-                autofocus: true,
-                onSubmitted: (_) => submit(),
-              ),
-            ],
+            ),
           ),
-          actions: const [
-            AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '確定', value: true),
-          ],
-          onAction: (confirmed) =>
-              confirmed ? submit() : Navigator.of(dialogContext).pop(),
-        );
-      },
+          const SizedBox(height: AppSpacing.md),
+          field,
+        ],
+      ),
     );
   }
 

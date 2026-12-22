@@ -3,6 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/constant/book_type.dart';
+
+import '../../support/alert_action.dart';
+
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
@@ -611,6 +615,34 @@ void main() {
     await tester.enterText(nameField, '新書名');
     await tester.pump();
     expect(savePressed(), isNotNull);
+  });
+
+  testWidgets('指定下載範圍：有一格空著時「加入佇列」灰著，範圍不對才寫紅字', (tester) async {
+    await pumpDetail(tester, bookWith()..type = BookType.audio);
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('下載音訊'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('指定範圍'));
+    await tester.pumpAndSettle();
+    expect(alertActionEnabled(tester, '加入佇列'), isTrue);
+
+    final last = find.byType(TextField).last;
+    await tester.enterText(last, '');
+    await tester.pump();
+    expect(alertActionEnabled(tester, '加入佇列'), isFalse);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.text('指定下載範圍'), findsOneWidget);
+    expect(find.text('請輸入有效的集數範圍'), findsNothing);
+
+    await tester.enterText(last, '0');
+    await tester.pump();
+    await tester.tap(find.text('加入佇列'));
+    await tester.pumpAndSettle();
+    expect(find.text('請輸入有效的集數範圍'), findsOneWidget);
   });
 
   group('編輯書籍資訊離開', () {
