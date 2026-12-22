@@ -8,6 +8,7 @@ import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
@@ -226,6 +227,57 @@ void main() {
       expect((await db.bookDao.getByUrl(oldUrl))?.customTag, '想看');
     },
   );
+
+  group('編輯資訊時書已移出書架', () {
+    BookStorageService storage() => BookStorageService(
+      bookDao: db.bookDao,
+      chapterDao: db.chapterDao,
+      contentDao: db.readerChapterContentDao,
+    );
+
+    Future<BookDetailProvider> openShelved() async {
+      final book = bookAt(oldUrl, 'https://old.example', inShelf: true);
+      await db.bookDao.saveJoinedShelf(book);
+      return openDetail(book: book);
+    }
+
+    test('不儲存、不把書加回來，說明原因', () async {
+      final provider = await openShelved();
+      await db.bookmarkDao.upsertAll([
+        Bookmark(id: 1, bookName: '測試書', bookAuthor: '作者'),
+      ]);
+      await storage().discardBook((await db.bookDao.getByUrl(oldUrl))!);
+      var refreshes = 0;
+      final subscription = AppEventBus()
+          .onName(AppEventBus.upBookshelf)
+          .listen((_) => refreshes++);
+      addTearDown(subscription.cancel);
+
+      final result = await provider.updateBookInfo('新書名', '新作者', '', '');
+      await pumpEventQueue();
+
+      expect((result.success, result.message), (false, '這本書已移出書架'));
+      expect(await db.bookDao.getAll(), isEmpty);
+      expect((await db.bookmarkDao.getAll()).single.bookName, '測試書');
+      expect(provider.book.name, '測試書');
+      expect(refreshes, 0);
+    });
+
+    test('和同步移出同時發生：不論誰先，書都不會回來', () async {
+      // 移出開始之後隔幾輪才按儲存，兩邊的寫入交錯在不同的地方。
+      for (var turns = 0; turns < 12; turns++) {
+        final provider = await openShelved();
+        final stored = (await db.bookDao.getByUrl(oldUrl))!;
+
+        final removing = storage().discardBook(stored);
+        await pumpEventQueue(times: turns);
+        await provider.updateBookInfo('新書名', '新作者', '', '');
+        await removing;
+
+        expect(await db.bookDao.getAll(), isEmpty, reason: '隔 $turns 輪');
+      }
+    });
+  });
 
   test('adding to the shelf keeps the table of contents an update check '
       'just stored', () async {

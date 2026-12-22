@@ -119,10 +119,14 @@ class BookDetailOperationResult {
   const BookDetailOperationResult({
     required this.success,
     required this.message,
+    this.bookRemoved = false,
   });
 
   final bool success;
   final String message;
+
+  /// 沒做成是因為書已經不在書架上（多半是別台移出、同步過來的）。
+  final bool bookRemoved;
 
   factory BookDetailOperationResult.success(String message) {
     return BookDetailOperationResult(success: true, message: message);
@@ -1213,7 +1217,13 @@ class BookDetailProvider extends ChangeNotifier {
     }
 
     try {
-      await _bookDao.upsertEditedBookInfo(_book, next);
+      if (!await _bookDao.upsertEditedBookInfo(_book, next)) {
+        return const BookDetailOperationResult(
+          success: false,
+          message: '這本書已移出書架',
+          bookRemoved: true,
+        );
+      }
       final previousName = _book.recordName;
       // 寫的途中換到新檔案（[_followRefile]）：位置照換好的，只換改過的資訊。
       if (_book.isLocal && _book.bookUrl != next.bookUrl) {

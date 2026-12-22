@@ -19,6 +19,7 @@ import 'package:night_reader/features/book_detail/widgets/book_read_capsule.dart
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
@@ -48,6 +49,12 @@ class _FakeBookDao extends Fake implements BookDao {
 
   @override
   Future<void> saveJoinedShelf(Book book) => saving.future;
+
+  /// 編輯資訊存不存得進去；false 是書已在別處移出書架。
+  bool onShelf = true;
+
+  @override
+  Future<bool> upsertEditedBookInfo(Book previous, Book next) async => onShelf;
 
   @override
   Future<bool> saveCover(Book book, {required BookRevision revision}) async =>
@@ -675,6 +682,23 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('編輯書籍資訊'), findsNothing);
+    });
+
+    testWidgets('書已在別台移出書架：底部提示說明，面板與打的字都還在', (tester) async {
+      await openEdit(tester);
+      await rename(tester);
+      bookDao.onShelf = false;
+
+      await tester.tap(find.text('儲存'));
+      await tester.pumpAndSettle();
+
+      // 底下的頁面也排了一份，看得到、點得到的是面板上那一份。
+      expect(find.text('這本書已移出書架').hitTestable(), findsOneWidget);
+      expect(find.text('編輯書籍資訊'), findsOneWidget);
+      expect(find.widgetWithText(TextField, '改過的書名'), findsOneWidget);
+      expect(find.text('儲存'), findsOneWidget, reason: '還能再按');
+      await tester.pump(AppNotice.duration);
+      await tester.pumpAndSettle();
     });
 
     testWidgets('改了又改回原樣：不問', (tester) async {
