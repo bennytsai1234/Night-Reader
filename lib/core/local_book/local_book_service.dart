@@ -922,7 +922,10 @@ class LocalBookService {
         newChapters: refreshed,
       );
     }
-    await bookDao.transaction(() async {
+    // 重轉在背景跑的這段時間，這本書可能被移出書架（別台同步刪除）：不把它
+    // 寫回去，照原樣回傳。
+    final written = await bookDao.transaction(() async {
+      if (await bookDao.getByUrl(book.bookUrl) == null) return false;
       await chapterDao.replaceByBook(book.bookUrl, refreshed);
       if (index != book.chapterIndex || refreshed.length != chapters.length) {
         await bookDao.writeFields(
@@ -934,7 +937,9 @@ class LocalBookService {
           ),
         );
       }
+      return true;
     });
+    if (!written) return (chapters: chapters, replaced: null);
     book
       ..chapterIndex = index
       ..durChapterTitle = refreshed[index].title
