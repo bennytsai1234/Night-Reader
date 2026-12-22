@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_apply.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_backups.dart';
 import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
@@ -27,7 +29,21 @@ class _RacingDao extends BookSourceDao {
   }
 }
 
-/// 標記書源時，別處同時改了或刪了這個書源：別處的不能被蓋掉，
+/// 存改前版本時，別處剛好也來寫。
+class _RacingBackups extends AiRepairBackups {
+  _RacingBackups(this.race);
+  final Future<void> Function() race;
+  Future<void>? other;
+
+  @override
+  Future<void> put(String sourceUrl, Map<String, dynamic> sourceJson) async {
+    other = Zone.root.run(race);
+    // 寫檔要一點時間。
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+  }
+}
+
+/// 標記與存修好的書源時，別處同時改了或刪了這個書源：別處的不能被蓋掉，
 /// 刪掉的不能被加回來（同校驗寫回，`check_source_writeback_test.dart`）。
 void main() {
   const url = 'https://a.example';
@@ -86,6 +102,40 @@ void main() {
       },
     );
   }
+
+  test('saving a fix does not write over rules changed elsewhere while the '
+      'previous version was being kept', () async {
+    final backups = _RacingBackups(editElsewhere);
+    await saveRepairedSource(
+      source()..searchUrl = '/fixed?q={{key}}',
+      source(),
+      backups: backups,
+    );
+    await backups.other;
+    expect((await dao.getByUrl(url))!.searchUrl, '/new?q={{key}}');
+  });
+
+  test('saving a fix that moved the source does not bring it back when it was '
+      'deleted while the previous version was being kept', () async {
+    await expectLater(
+      saveRepairedSource(
+        source()..bookSourceUrl = 'https://b.example',
+        source(),
+        backups: _RacingBackups(deleteElsewhere),
+      ),
+      throwsA(isA<AiRepairConflict>()),
+    );
+    expect(await dao.getAll(), isEmpty);
+  });
+
+  test('restoring does not bring back a source deleted meanwhile', () async {
+    final backups = AiRepairBackups();
+    await backups.put(url, source().toJson());
+    dao.onRead = deleteElsewhere;
+    expect(await restoreAiRepair(url, backups: backups), isFalse);
+    expect(await dao.getAll(), isEmpty);
+    expect(await backups.get(url), isNull);
+  });
 }
 
 BookSource source() => BookSource(
