@@ -336,6 +336,33 @@ void main() {
       expect(await File(stored.customCoverLocalPath!).readAsBytes(), [1, 2, 3]);
     });
 
+    test('準備好新位置之後才存好的封面補不過去：書照用舊的封面檔', () async {
+      final lost = await lostBook();
+      final assets = await assetsOf(lost);
+      final cover = File(p.join(assets.path, 'custom.png'));
+      await books.writeFields(
+        lost,
+        BooksCompanion(customCoverLocalPath: Value(cover.path)),
+      );
+      late final _ChaptersReadOnce reads;
+      reads = _ChaptersReadOnce(db, () async {
+        // 新位置同名的地方被資料夾佔住，封面複製不過去。
+        await Directory(cover.path).create(recursive: true);
+        reads.onRead = () async {
+          await Directory(cover.path).delete();
+          await cover.writeAsBytes([1, 2, 3]);
+        };
+      });
+
+      final moved = (await add(await pick('夜航.txt', v1), chapterDao: reads))!;
+
+      final stored = (await books.getAll()).single;
+      expect(stored.bookUrl, isNot(lost.bookUrl));
+      expect(stored.customCoverLocalPath, cover.path);
+      expect(moved.customCoverLocalPath, cover.path);
+      expect(await cover.readAsBytes(), [1, 2, 3]);
+    });
+
     test('兩本同一個檔、移出其中一本：另一本照換，只留它的檔', () async {
       final first = await lostBook();
       final second = first.copyWith(

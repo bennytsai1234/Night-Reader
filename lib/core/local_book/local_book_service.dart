@@ -826,8 +826,21 @@ class LocalBookService {
 
     for (final (:from, :to, :oldAssets) in moved) {
       // 原本沒有資料夾的也要收：封面可能還在下載，下載完會把它建出來。
-      await _copyLateCover(from.coverLocalPath, to.coverLocalPath);
-      await _copyLateCover(from.customCoverLocalPath, to.customCoverLocalPath);
+      final coverMoved = await _copyLateCover(
+        from.coverLocalPath,
+        to.coverLocalPath,
+      );
+      final customMoved = await _copyLateCover(
+        from.customCoverLocalPath,
+        to.customCoverLocalPath,
+      );
+      if (!coverMoved || !customMoved) {
+        // 補不過去（例如空間不足）：書指回舊檔，舊的資料夾留著。
+        if (!coverMoved) to.coverLocalPath = from.coverLocalPath;
+        if (!customMoved) to.customCoverLocalPath = from.customCoverLocalPath;
+        await bookDao.saveStoredCover(to);
+        continue;
+      }
       BookCoverStorageService.retireAssets(from);
       await _removeDirectoryQuietly(oldAssets);
     }
@@ -841,15 +854,18 @@ class LocalBookService {
       ? '$to${chapter.url.substring(from.length)}'
       : '$to#${chapter.index}';
 
-  /// 附件複製完之後才存的封面還在舊的資料夾，補到書現在指著的位置。
-  static Future<void> _copyLateCover(String? from, String? to) async {
-    if (from == null || to == null || from == to) return;
+  /// 附件複製完之後才存的封面還在舊的資料夾，補到書現在指著的位置。補不過去
+  /// 時傳回 false。
+  static Future<bool> _copyLateCover(String? from, String? to) async {
+    if (from == null || to == null || from == to) return true;
     try {
-      if (await File(to).exists() || !await File(from).exists()) return;
+      if (await File(to).exists() || !await File(from).exists()) return true;
       await File(to).parent.create(recursive: true);
       await File(from).copy(to);
+      return true;
     } on FileSystemException catch (error) {
       AppLog.e('搬移本地書封面失敗: $error', error: error);
+      return false;
     }
   }
 
