@@ -165,11 +165,6 @@ ThemeData buildAppTheme(
       space: 1,
       color: colors.border,
     ),
-    // outline 是髮絲分隔線色，當按鈕外框對頁面底只有約 1.3:1；外框按鈕
-    // 改用主色框線。
-    outlinedButtonTheme: OutlinedButtonThemeData(
-      style: OutlinedButton.styleFrom(side: BorderSide(color: colors.primary)),
-    ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: colors.surface,
