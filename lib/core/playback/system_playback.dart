@@ -128,6 +128,9 @@ class SystemPlayback {
   Future<void>? _starting;
   PlaybackOwner? _owner;
 
+  /// 還在載入、載好就要播的那一方（[prepare]）。
+  PlaybackOwner? _preparing;
+
   /// 最後交給系統的內容；開好工作階段時照它補上。
   _Shown? _shown;
 
@@ -198,6 +201,11 @@ class SystemPlayback {
     }
   }
 
+  /// [owner] 還在載入，載好就要播。它還沒接手系統播放資訊，這段時間另一方開始
+  /// 播時一樣收到 [PlaybackOwner.onPause]，載好不再出聲：後開始的才算數
+  /// （ADR 0055）。載好交出播或停的狀態、[release] 之後不再算。
+  void prepare(PlaybackOwner owner) => _preparing = owner;
+
   /// [owner] 正在播 [item]（[playing] 為 false 是暫停中）：把標題、副標、
   /// 封面與按鈕交給系統。內容和上一次一樣時不做事，可以每次狀態變動都呼叫。
   ///
@@ -216,10 +224,18 @@ class SystemPlayback {
     bool buffering = false,
   }) {
     final previous = _owner;
+    final waiting = _preparing;
+    // 原本就在播的一方更新內容（換句、換章）不算開始播，不擋載入中的那一方。
+    final starts =
+        playing && (!identical(previous, owner) || _shown?.playing != true);
+    if (starts || (identical(waiting, owner) && !buffering)) _preparing = null;
     if (!identical(previous, owner)) {
       if (!playing) return;
       _owner = owner;
       previous?.onPause();
+    }
+    if (starts && !identical(waiting, owner) && !identical(waiting, previous)) {
+      waiting?.onPause();
     }
     final shown = _Shown(
       item: item,
@@ -236,6 +252,7 @@ class SystemPlayback {
 
   /// [owner] 不播了：還是它在播時收掉系統播放資訊（通知消失）。
   void release(PlaybackOwner owner) {
+    if (identical(_preparing, owner)) _preparing = null;
     if (!identical(_owner, owner)) return;
     _owner = null;
     _shown = null;

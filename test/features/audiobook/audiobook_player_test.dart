@@ -3225,6 +3225,32 @@ void main() {
       expect(engine.playing, isFalse);
       expect(player.phase, AudiobookPhase.paused);
     });
+
+    test('有聲書還在開時開始朗讀：開好後停著，不把朗讀搶停', () async {
+      final other = OtherPlaybackOwner();
+      source.gate = Completer<void>();
+      final opening = player.open(book);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(player.phase, AudiobookPhase.loading);
+      playback.show(
+        other,
+        item: const NowPlaying(
+          id: 'tts#1',
+          title: '第一章',
+          bookName: '別本',
+          author: '',
+        ),
+        playing: true,
+        controls: const {},
+      );
+      source.gate!.complete();
+      await opening;
+      await pumpEventQueue();
+
+      expect(other.pauses, 0);
+      expect(player.phase, AudiobookPhase.paused);
+      expect(engine.playing, isFalse);
+    });
   });
 
   test('音訊網址取正文第一個非空行，去掉縮排', () {

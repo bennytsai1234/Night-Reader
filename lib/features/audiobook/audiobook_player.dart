@@ -405,11 +405,15 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 按了什麼之後收起。
   int get interactions => _commands;
 
-  /// 換到 [phase]：收聽計時與定時跟著出聲與否，畫面重畫。系統播放資訊由
+  /// 換到 [phase]：收聽計時與定時跟著出聲與否，畫面重畫；開書、載入時先向
+  /// 系統播放登記，途中開始的朗讀才算數。系統播放資訊由
   /// 呼叫的地方決定交不交（載入這一集時刻意不交，停在上一集）。
   void _moveTo(AudiobookPhase phase, {String? failure}) {
     _phase = phase;
     _failure = failure;
+    if (phase == AudiobookPhase.opening || phase == AudiobookPhase.loading) {
+      _playback.prepare(this);
+    }
     _syncListenTime();
     notifyListeners();
   }
