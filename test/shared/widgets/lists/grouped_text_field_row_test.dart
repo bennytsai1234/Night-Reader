@@ -52,6 +52,26 @@ void main() {
     suffix: PasswordRevealButton(revealed: false, onPressed: () {}),
   );
 
+  testWidgets('填了字以後，放不下一行的提示字不把列撐高', (tester) async {
+    Future<double> heightOf(String? hint, double textScale) async {
+      await pumpRow(
+        tester,
+        GroupedTextFieldRow(
+          label: '網址',
+          controller: TextEditingController(text: 'https://dav.example'),
+          hintText: hint,
+        ),
+        textScale: textScale,
+      );
+      return rowRect(tester).height;
+    }
+
+    final long = 'https://dav.example.com/dav/' * 4;
+    for (final scale in [1.0, 2.0]) {
+      expect(await heightOf(long, scale), await heightOf(null, scale));
+    }
+  });
+
   testWidgets('單行輸入框被右側按鈕撐高時，標籤、字與按鈕都在列的中線上', (tester) async {
     await pumpRow(tester, keyRow());
     final row = rowRect(tester).height / 2;

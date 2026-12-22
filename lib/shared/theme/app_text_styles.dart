@@ -29,6 +29,12 @@ class AppTextStyles {
   /// 行高比這個還小時，字的上下緣會畫到行外面。
   static const double _tightest = 1.15;
 
+  /// 單行輸入框的提示字最多幾行：字放大後一行放不下時可以換到 [lines] 行，
+  /// 一般字級照舊一行（null）。輸入框要一起給 `maintainHintSize: false`，填了
+  /// 字以後提示字才不會繼續占高度。
+  static int? hintLines(BuildContext context, int lines) =>
+      MediaQuery.textScalerOf(context).scale(1) > 1 ? lines : null;
+
   /// 正文、資訊列與介面文字的標點字型（`assets/fonts/NightReaderPunct-*.ttf`，由同目錄
   /// `generate_punct_font.py` 從 Noto Sans CJK TC 產生）。
   ///

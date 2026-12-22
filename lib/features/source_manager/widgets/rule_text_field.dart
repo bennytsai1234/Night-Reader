@@ -115,7 +115,10 @@ class RuleTextField extends StatelessWidget implements GroupedSkeletonItem {
             decoration: InputDecoration(
               hintText: UiLanguageText.convert(context, hint),
               // 字放大到一行放不下時換行，框跟著長高。
-              hintMaxLines: maxLines == 1 ? 3 : null,
+              hintMaxLines: maxLines == 1
+                  ? AppTextStyles.hintLines(context, 3)
+                  : null,
+              maintainHintSize: maxLines != 1,
               hintStyle: _hintStyle.copyWith(
                 color: chrome.sectionText.withValues(alpha: 0.7),
               ),

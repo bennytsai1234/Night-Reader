@@ -700,7 +700,10 @@ class AlertTextField extends StatelessWidget {
           fillColor: chrome.groupedBackground,
           hintText: UiLanguageText.convertNullable(context, hintText),
           // 字放大到一行放不下時換行，框跟著長高。
-          hintMaxLines: 3,
+          hintMaxLines: maxLines == 1
+              ? AppTextStyles.hintLines(context, 3)
+              : null,
+          maintainHintSize: maxLines != 1,
           errorText: UiLanguageText.convertNullable(context, errorText),
           hintStyle: AppTextStyles.bodyBase.copyWith(
             height: 1.3,
