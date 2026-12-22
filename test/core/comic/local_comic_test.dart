@@ -13,6 +13,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/comic/local_comic_service.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:path/path.dart' as p;
 
 import '../../features/comic_reader/comic_test_pages.dart';
@@ -287,6 +288,79 @@ void main() {
 
       final empty = Directory(p.join(root.path, '空的'))..createSync();
       expect(await service.importPath(empty.path), isNull);
+    });
+
+    /// 重新匯入，第一話存好、後面還在存的時候先做 [work]。
+    Future<Book?> importAgain(Future<void> Function() work) {
+      Future<void>? pending;
+      var done = false;
+      return LocalComicService(
+        bookDao: BookDao(db),
+        chapterDao: ChapterDao(db),
+        run: <R>(job) async {
+          await pending;
+          pending = null;
+          return job();
+        },
+      ).importPath(
+        picked.path,
+        onProgress: (_, _) {
+          if (done) return;
+          done = true;
+          pending = work();
+        },
+      );
+    }
+
+    test('重新匯入的途中同步套用了另一台的進度：照最新的進度對到新目錄', () async {
+      imageFolder('第2話', [6]);
+      imageFolder('第3話', [7]);
+      final first = (await service.importPath(picked.path))!;
+      imageFolder('第1話', [5]);
+      imageFolder('第4話', [8]);
+
+      await importAgain(
+        () => BookDao(db).applySyncedProgress(
+          first.bookUrl,
+          chapterIndex: 1,
+          chapterTitle: '第3話',
+          charOffset: 4,
+          time: 9000,
+        ),
+      );
+
+      final book = (await BookDao(db).getByUrl(first.bookUrl))!;
+      final chapters = await ChapterDao(db).getByBook(first.bookUrl);
+      expect(chapters.map((c) => c.title), ['第1話', '第2話', '第3話', '第4話']);
+      expect(chapters[book.chapterIndex].title, '第3話');
+      expect(book.durChapterTitle, '第3話');
+      expect(book.charOffset, 4);
+      expect(book.progressTime, 9000);
+      expect(book.totalChapterNum, 4);
+    });
+
+    test('重新匯入的途中書被移出書架：不加回來，存好的話也不留', () async {
+      imageFolder('第1話', [5]);
+      final first = (await service.importPath(picked.path))!;
+      imageFolder('第2話', [6]);
+      imageFolder('第3話', [7]);
+
+      await expectLater(
+        importAgain(
+          () async => BookStorageService(
+            bookDao: BookDao(db),
+            chapterDao: ChapterDao(db),
+          ).discardBook((await BookDao(db).getByUrl(first.bookUrl))!),
+        ),
+        throwsA(predicate((Object error) => error.toString() == '書已移出書架')),
+      );
+
+      expect(await BookDao(db).getAll(), isEmpty);
+      expect(await ChapterDao(db).getByBook(first.bookUrl), isEmpty);
+      expect(
+        Directory(first.bookUrl.replaceFirst('local://', '')).existsSync(),
+        isFalse,
+      );
     });
   });
 }

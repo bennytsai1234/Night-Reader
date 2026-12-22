@@ -185,9 +185,18 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
     });
   }
 
-  /// 存這本書自己的閱讀設定（替換規則、重新分段這類開關）。
-  Future<void> saveReadConfig(Book book) =>
-      writeFields(book, BooksCompanion(readConfig: Value(book.readConfig)));
+  /// 存這本書自己的閱讀設定（替換規則、重新分段這類開關）。閱讀器開著時書
+  /// 被移出書架了（移出要等下載停下來，這時還能打開它）就不寫。
+  Future<void> saveReadConfig(Book book) => transaction(() async {
+    if (await isRemoved(book)) return;
+    await writeFields(book, BooksCompanion(readConfig: Value(book.readConfig)));
+  });
+
+  /// 手上的 [book] 記著在書架上，資料庫卻沒有這本：拿到它之後被移出書架了，
+  /// [writeFields] 會把它整筆寫回去。從搜尋打開、還沒存過的不算。在寫入的
+  /// 交易裡先問。
+  Future<bool> isRemoved(Book book) async =>
+      book.isInBookshelf && await getByUrl(book.bookUrl) == null;
 
   /// 封面下載完、存進手機之後補上檔案位置。只改封面檔的兩欄，而且只在這本
   /// 書還在、自訂封面網址還是下載時那一個的時候寫：下載的期間讀者可能換了

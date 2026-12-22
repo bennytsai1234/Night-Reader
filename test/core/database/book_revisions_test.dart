@@ -116,6 +116,26 @@ void main() {
       expect((await db.bookDao.getByUrl(url))!.intro, '抓回來的簡介');
     });
 
+    test('開著的書已移出書架：改它的閱讀設定不把書寫回去', () async {
+      final opened = book();
+      await db.bookDao.upsert(opened);
+      await db.bookDao.deleteByUrl(url);
+
+      opened.readConfig = ReadConfig()..reSegment = true;
+      await db.bookDao.saveReadConfig(opened);
+      expect(await db.bookDao.getByUrl(url), isNull);
+    });
+
+    test('還沒存過、不在書架上的書照常存閱讀設定', () async {
+      final opened = book(inShelf: false)
+        ..readConfig = (ReadConfig()..reSegment = true);
+      await db.bookDao.saveReadConfig(opened);
+
+      final saved = (await db.bookDao.getByUrl(url))!;
+      expect(saved.readConfig!.reSegment, isTrue);
+      expect(saved.isInBookshelf, isFalse);
+    });
+
     test('還沒存過的書照常存封面', () async {
       final cover = book(inShelf: false)
         ..customCoverUrl = 'https://img.test/a.jpg';

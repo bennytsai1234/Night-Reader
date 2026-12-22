@@ -10,6 +10,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
+import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 
 /// 從詳情開的閱讀器換了源，回到詳情時（[BookDetailProvider.reloadAfterReading]）
@@ -51,6 +52,7 @@ void main() {
     String? intro,
     Book? book,
     BookCoverStorageService? coverStorage,
+    BookStorageService? storage,
   }) async {
     final source =
         book ??
@@ -65,6 +67,7 @@ void main() {
       chapterContentDao: db.readerChapterContentDao,
       downloadService: _Downloads(),
       coverStorage: coverStorage,
+      bookStorageService: storage,
     );
     addTearDown(provider.dispose);
     while (!provider.hasReadyWorld) {
@@ -422,6 +425,70 @@ void main() {
     await saving;
 
     expect(await db.bookDao.getByUrl(oldUrl), isNull);
+  });
+
+  group('確認移出的視窗開著時，書換了網址', () {
+    /// 換檔或換源的寫入：舊的那筆刪掉、新的寫進去，再發出通知。
+    Future<void> moveBook(String from, String to) async {
+      final book = (await db.bookDao.getByUrl(from))!;
+      await db.transaction(() async {
+        await db.bookDao.deleteByUrl(from);
+        await db.bookDao.upsert(book.copyWith(bookUrl: to));
+      });
+      AppEventBus().fire(
+        AppEventBus.bookSwitched,
+        data: BookSwitchedEvent(fromBookUrl: from, toBookUrl: to),
+      );
+    }
+
+    Future<BookDetailProvider> openShelfDetail() async {
+      final book = bookAt(oldUrl, 'https://old.example', inShelf: true);
+      await db.bookDao.upsert(book);
+      final provider = await openDetail(
+        book: book,
+        storage: BookStorageService(
+          bookDao: db.bookDao,
+          chapterDao: db.chapterDao,
+        ),
+      );
+      expect(provider.isInBookshelf, isTrue);
+      return provider;
+    }
+
+    test('換了兩次才按確認：書真的移出', () async {
+      final provider = await openShelfDetail();
+      await moveBook(oldUrl, 'https://middle.example/book/5');
+      await moveBook('https://middle.example/book/5', newUrl);
+
+      final result = await provider.setInBookshelf(false);
+
+      expect(result.success, isTrue);
+      expect(result.message, '已移出書架');
+      expect(await db.bookDao.getAll(), isEmpty);
+    });
+
+    test('從閱讀器回來已經換成新的那本，再移出', () async {
+      final provider = await openShelfDetail();
+      await moveBook(oldUrl, newUrl);
+      await Future<void>.delayed(Duration.zero);
+      await provider.reloadAfterReading();
+      expect(provider.isInBookshelf, isTrue);
+
+      final result = await provider.setInBookshelf(false);
+
+      expect(result.message, '已移出書架');
+      expect(await db.bookDao.getAll(), isEmpty);
+    });
+
+    test('書早就不在書架上：照樣說已移出書架', () async {
+      final provider = await openShelfDetail();
+      await db.bookDao.deleteByUrl(oldUrl);
+
+      final result = await provider.setInBookshelf(false);
+
+      expect(result.success, isTrue);
+      expect(result.message, '已移出書架');
+    });
   });
 }
 

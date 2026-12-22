@@ -16,6 +16,7 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/local_book_fingerprint.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/engine/book/book_help.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
@@ -115,6 +116,9 @@ class LocalBookService {
   /// 連載下載的新版）時先問它；傳回 true 就更新那本（[_updateOriginal]），
   /// 不另加一本。夜讀照原檔指紋認書，分不出新檔是不是舊檔的新版，只能照
   /// 書名猜，所以由讀者決定。
+  ///
+  /// 要換檔的那本在複製、分章的途中被移出書架時，不把它寫回去，清掉這次
+  /// 產生的檔案，丟出 [LocalBookRemovedException]。
   Future<Book?> addToShelf(
     String path, {
     required BookDao bookDao,
@@ -131,21 +135,34 @@ class LocalBookService {
     final print = fingerprint ?? await localBookFingerprint(path);
     // 這一版以前匯入的書先補上指紋，才認得出是不是同一本。
     await fillLocalBookFingerprints(bookDao);
-    final same = await bookDao.getInBookshelfByFingerprint(print);
+    final same = await bookDao.transaction(
+      () async => [
+        for (final book in await bookDao.getInBookshelfByFingerprint(print))
+          (book: book, revision: await bookDao.revisionOf(book.bookUrl)),
+      ],
+    );
     if (same.isNotEmpty) {
-      await _restoreMissingOriginal(same, path);
-      final missing = <Book>[];
-      for (final book in same) {
-        if (!await File(filePathOf(book)).exists()) missing.add(book);
+      await _restoreMissingOriginal(
+        [for (final entry in same) entry.book],
+        path,
+        bookDao: bookDao,
+      );
+      final missing = <_ShelfBook>[];
+      for (final entry in same) {
+        if (!await File(filePathOf(entry.book)).exists()) missing.add(entry);
       }
-      if (missing.isEmpty) return same.first;
-      return await _moveMissingBooks(
-            missing,
-            path,
-            bookDao: bookDao,
-            chapterDao: chapterDao,
-          ) ??
-          same.first;
+      if (missing.isNotEmpty) {
+        final moved = await _moveMissingBooks(
+          missing,
+          path,
+          bookDao: bookDao,
+          chapterDao: chapterDao,
+        );
+        if (moved != null) return moved;
+      }
+      // 放回原檔的這段時間書可能被移出書架，照現在的書架回答。
+      final kept = await bookDao.getInBookshelfByFingerprint(print);
+      return kept.firstOrNull ?? (throw LocalBookRemovedException());
     }
     if (askUpdate != null) {
       final existing = await _sameNamedShelfBook(path, bookDao);
@@ -153,11 +170,16 @@ class LocalBookService {
       if (existing != null && BooksInUse.bookUrls.contains(existing.bookUrl)) {
         throw LocalBookContentException('《${existing.name}》正開著，關掉後再加入一次');
       }
-      if (existing != null && await askUpdate(existing)) {
+      // 問讀者的這段時間也可能被移出書架，版本在問之前就記下。
+      final revision = existing == null
+          ? null
+          : await bookDao.revisionOf(existing.bookUrl);
+      if (existing != null && revision != null && await askUpdate(existing)) {
         return _updateOriginal(
           existing,
           path,
           print,
+          revision: revision,
           bookDao: bookDao,
           chapterDao: chapterDao,
           contentDao: contentDao,
@@ -256,19 +278,20 @@ class LocalBookService {
   /// 新檔（`原檔.new`）與 EPUB 轉好的資料（書的資料夾裡的 `.update/`）先在
   /// 旁邊準備齊全，記下這次換檔（`原檔.update.json`），再一次換上、寫資料庫。
   /// 中途失敗就退回舊檔；App 在中途被關掉的，下次照資料庫裡的指紋收尾或
-  /// 退回（[recoverInterruptedUpdates]）。換的途中書被移出書架或換掉了，同樣
-  /// 退回舊檔、傳回 null。
+  /// 退回（[recoverInterruptedUpdates]）。
+  ///
+  /// [revision] 是動手前的這本書：換檔要等複製與分章，途中書被換掉了（還原
+  /// 備份）就退回舊檔、傳回 null；被移出書架的新檔與舊檔都不留，丟出
+  /// [LocalBookRemovedException]。
   Future<Book?> _updateOriginal(
     Book existing,
     String path,
     String fingerprint, {
+    required BookRevision revision,
     required BookDao bookDao,
     required ChapterDao chapterDao,
     ReaderChapterContentDao? contentDao,
   }) async {
-    // 換檔要等複製與分章：這段期間書被移出書架或換掉了（別台同步刪除、還原
-    // 備份），就不把換好的寫回去。
-    final revision = await bookDao.revisionOf(existing.bookUrl);
     await _ensureFits(path);
     final target = filePathOf(existing);
     final isEpub = localBookExtensionFromPath(target) == 'epub';
@@ -323,25 +346,27 @@ class LocalBookService {
       await _swapIn(target, assets);
       await debugUpdateStep?.call('swapped');
 
-      final current = await bookDao.getByUrl(existing.bookUrl) ?? existing;
-      final oldChapters = await chapterDao.getByBook(existing.bookUrl);
       final chapters = parsed.chapters;
-      final oldTitle =
-          current.durChapterTitle ??
-          oldChapters
-              .where((c) => c.index == current.chapterIndex)
-              .firstOrNull
-              ?.title;
-      final found = alignChapter(
-        oldIndex: current.chapterIndex,
-        oldTitle: oldTitle,
-        oldTotalCount: oldChapters.length,
-        newChapters: chapters,
-      );
-      final index = found.index.clamp(0, chapters.length - 1);
       // 指紋和目錄在同一個交易裡寫：中途被關掉時，下次照資料庫裡的指紋
-      // 判斷這次換檔算不算數（[recoverInterruptedUpdates]）。
+      // 判斷這次換檔算不算數（[recoverInterruptedUpdates]）。進度也在這裡面
+      // 讀，準備新檔的期間讀了幾頁照最新的位置對。
       final written = await bookDao.writeIfCurrent(revision, () async {
+        final current = await bookDao.getByUrl(existing.bookUrl);
+        if (current == null || !current.isInBookshelf) return null;
+        final oldChapters = await chapterDao.getByBook(existing.bookUrl);
+        final oldTitle =
+            current.durChapterTitle ??
+            oldChapters
+                .where((c) => c.index == current.chapterIndex)
+                .firstOrNull
+                ?.title;
+        final found = alignChapter(
+          oldIndex: current.chapterIndex,
+          oldTitle: oldTitle,
+          oldTotalCount: oldChapters.length,
+          newChapters: chapters,
+        );
+        final index = found.index.clamp(0, chapters.length - 1);
         await bookDao.writeFields(
           current,
           BooksCompanion(
@@ -370,7 +395,13 @@ class LocalBookService {
       if (!committed) {
         await closeOpenFile();
         await _rollBack(target, assets);
+        final stored = await bookDao.getByUrl(existing.bookUrl);
+        if (stored == null) await _discardRemoved(existing, target, bookDao);
         await _removeQuietly(journal.path);
+        // 移出書架時檔案先被刪掉，換檔可能卡在讀寫檔案，原因還是書移出了。
+        if (stored == null || !stored.isInBookshelf) {
+          throw LocalBookRemovedException();
+        }
         if (error is _BookReplaced) return null;
         rethrow;
       }
@@ -385,7 +416,46 @@ class LocalBookService {
         extension: cover.extension,
       );
     }
-    return bookDao.getByUrl(existing.bookUrl);
+    final updated = await bookDao.getByUrl(existing.bookUrl);
+    if (updated != null) return updated;
+    // 寫好之後、收尾的途中才移出書架：上面剛寫的附件不留。
+    await _discardRemoved(existing, target, bookDao);
+    throw LocalBookRemovedException();
+  }
+
+  /// [book] 換檔的途中被移出書架：移出時刪過一次檔案，之後才放回、寫好的
+  /// 原檔 [target] 與附件再刪一次。
+  static Future<void> _discardRemoved(
+    Book book,
+    String target,
+    BookDao bookDao,
+  ) async {
+    await deleteUnusedOriginal(target, bookDao);
+    await _removeDirectoryQuietly(
+      await AppStoragePaths.bookAssetDir(
+        BookCoverStorageService.bookStorageKey(book),
+      ),
+    );
+  }
+
+  /// 刪掉 App 本地書資料夾裡的原檔 [path]，還有書指著它就留著；不在這個
+  /// 資料夾裡的（很舊的版本直接指著選檔器給的檔）不動。本地漫畫的原檔是一個
+  /// 資料夾（一話一個 CBZ，ADR 0052），整個刪掉。
+  static Future<void> deleteUnusedOriginal(String path, BookDao bookDao) async {
+    try {
+      final dir = await AppStoragePaths.localBooksDir();
+      if (!p.isWithin(dir.path, path)) return;
+      // 還原的舊資料可能有兩本書指著同一個檔。
+      for (final other in await bookDao.getAll()) {
+        if (other.isLocal && p.equals(filePathOf(other), path)) return;
+      }
+      final file = File(path);
+      if (await file.exists()) await file.delete();
+      final folder = Directory(path);
+      if (await folder.exists()) await folder.delete(recursive: true);
+    } on FileSystemException catch (error) {
+      AppLog.e('刪除本地書原檔失敗', error: error);
+    }
   }
 
   /// 更新 TXT 時用的編碼：讀者手動改過（書上記的和舊檔自動偵測的不同）就
@@ -483,7 +553,8 @@ class LocalBookService {
   static void markRecoveredForTesting() => _recovered = true;
 
   /// 更新原檔（[_updateOriginal]）做到一半 App 被關掉時留下的：照資料庫裡
-  /// 這本書的指紋決定，已經是新檔的就收尾（刪掉舊檔），還不是就退回舊檔。
+  /// 這本書的指紋決定，已經是新檔的就收尾（刪掉舊檔），還不是就退回舊檔；
+  /// 書已經移出書架的，新檔與舊檔都刪掉。
   static Future<void> recoverInterruptedUpdates(BookDao bookDao) async {
     final dir = await AppStoragePaths.localBooksDir();
     if (!await dir.exists()) return;
@@ -516,6 +587,13 @@ class LocalBookService {
         } else {
           await _rollBack(target, assets);
         }
+        if (bookUrl != null && book == null) {
+          await _discardRemoved(
+            Book(bookUrl: bookUrl, origin: BookType.localOrigin),
+            target,
+            bookDao,
+          );
+        }
         await _removeQuietly(journal.path);
       } catch (error, stackTrace) {
         AppLog.e('復原沒做完的本地書更新失敗', error: error, stackTrace: stackTrace);
@@ -524,17 +602,20 @@ class LocalBookService {
   }
 
   /// 書架上已有同一個檔的書，但原檔不見了（例如還原備份帶回了書、沒帶回
-  /// 原檔）：把這次給的檔放回它原本的位置，書、進度、目錄都不動。
+  /// 原檔）：把這次給的檔放回它原本的位置，書、進度、目錄都不動。複製的途中
+  /// 書被移出書架，放回去的那份就刪掉。
   static Future<void> _restoreMissingOriginal(
     List<Book> books,
-    String path,
-  ) async {
+    String path, {
+    required BookDao bookDao,
+  }) async {
     for (final book in books) {
       final target = File(filePathOf(book));
       if (await target.exists()) continue;
       try {
         await target.parent.create(recursive: true);
         await File(path).copy(target.path);
+        await deleteUnusedOriginal(target.path, bookDao);
       } on FileSystemException catch (error) {
         // 原本的位置在別的手機或別的 App 資料夾，寫不進去。
         AppLog.e('放回本地書原檔失敗: $error', error: error);
@@ -549,9 +630,11 @@ class LocalBookService {
   /// 都不用改。
   ///
   /// 檔案與附件都先準備好，再用同一個交易改所有書列；任何一步失敗就清掉
-  /// 這次準備的檔案，原本的書與附件不動。
+  /// 這次準備的檔案，原本的書與附件不動。準備的途中讀了幾頁、改了資料的，
+  /// 照資料庫裡最新的換；被移出書架或換掉的那本不寫，清掉替它準備的檔案。
+  /// 傳回換好的第一本，一本都沒換是 null。
   Future<Book?> _moveMissingBooks(
-    List<Book> books,
+    List<_ShelfBook> books,
     String path, {
     required BookDao bookDao,
     required ChapterDao chapterDao,
@@ -566,14 +649,15 @@ class LocalBookService {
       throw FileSystemException('原檔不見了，無法放回書架', path);
     }
     final prepared = <_PreparedMove>[];
-    final createdFiles = <String>[];
-    final createdDirs = <Directory>[];
+    final createdFiles = [if (sourceCreated) source];
+    final createdDirs = <({String bookUrl, Directory dir})>[];
     var sourceTaken = false;
-    var sourceUsable =
+    final sourceUsable =
         books.isNotEmpty &&
-        await _destinationFree(source, books.first, bookDao, chapterDao);
+        await _destinationFree(source, books.first.book, bookDao, chapterDao);
+    final moved = <({Book from, Book to, Directory? oldAssets})>[];
     try {
-      for (final oldBook in books) {
+      for (final (book: oldBook, :revision) in books) {
         final useSource = sourceUsable && !sourceTaken;
         final String target;
         if (useSource) {
@@ -581,72 +665,103 @@ class LocalBookService {
           sourceTaken = true;
         } else {
           target = await _freeMovePath(oldBook, bookDao, chapterDao);
-          await File(source).copy(target);
           createdFiles.add(target);
+          await File(source).copy(target);
         }
         final newUrl = 'local://$target';
-        final chapters = await chapterDao.getByBook(oldBook.bookUrl);
-        var newBook = oldBook.copyWith(bookUrl: newUrl);
         final oldAssets = await AppStoragePaths.bookAssetDir(
           BookCoverStorageService.bookStorageKey(oldBook),
         );
         Directory? newAssets;
         if (await oldAssets.exists()) {
           newAssets = await AppStoragePaths.bookAssetDir(
-            BookCoverStorageService.bookStorageKey(newBook),
+            BookCoverStorageService.bookStorageKey(
+              oldBook.copyWith(bookUrl: newUrl),
+            ),
           );
-          createdDirs.add(newAssets);
+          createdDirs.add((bookUrl: newUrl, dir: newAssets));
           await _copyDirectory(oldAssets, newAssets);
-          newBook = _repointAssets(oldBook, newBook, oldAssets, newAssets);
         }
-        prepared.add(
-          _PreparedMove(
-            oldBook: oldBook,
-            book: newBook,
-            chapters: chapters,
-            oldAssets: newAssets == null ? null : oldAssets,
-          ),
-        );
+        prepared.add((
+          revision: revision,
+          newUrl: newUrl,
+          assets: newAssets == null ? null : (from: oldAssets, to: newAssets),
+        ));
       }
 
       await bookDao.transaction(() async {
-        for (final move in prepared) {
-          final newUrl = move.book.bookUrl;
-          // 書的身分是網址：先刪舊的一列再寫新的一列，不能只 upsert，不然會
-          // 留下原本那一列指著不存在的原檔。
-          await bookDao.deleteByUrl(move.oldBook.bookUrl);
-          await bookDao.upsert(move.book);
-          await chapterDao.deleteByBook(move.oldBook.bookUrl);
-          await chapterDao.deleteByBook(newUrl);
-          if (move.chapters.isNotEmpty) {
-            await chapterDao.insertChapters([
-              for (final chapter in move.chapters)
-                chapter.copyWith(
-                  bookUrl: newUrl,
-                  url: chapter.url.startsWith(move.oldBook.bookUrl)
-                      ? '$newUrl${chapter.url.substring(move.oldBook.bookUrl.length)}'
-                      : '$newUrl#${chapter.index}',
-                ),
-            ]);
-          }
+        for (final (:revision, :newUrl, :assets) in prepared) {
+          await bookDao.writeIfCurrent(revision, () async {
+            final stored = await bookDao.getByUrl(revision.url);
+            if (stored == null || !stored.isInBookshelf) return;
+            final chapters = await chapterDao.getByBook(revision.url);
+            var book = stored.copyWith(bookUrl: newUrl);
+            if (assets != null) {
+              book = _repointAssets(stored, book, assets.from, assets.to);
+            }
+            // 書的身分是網址：先刪舊的一列再寫新的一列，不能只 upsert，不然會
+            // 留下原本那一列指著不存在的原檔。
+            await bookDao.deleteByUrl(revision.url);
+            await bookDao.upsert(book);
+            await chapterDao.deleteByBook(revision.url);
+            await chapterDao.deleteByBook(newUrl);
+            if (chapters.isNotEmpty) {
+              await chapterDao.insertChapters([
+                for (final chapter in chapters)
+                  chapter.copyWith(
+                    bookUrl: newUrl,
+                    url: chapter.url.startsWith(revision.url)
+                        ? '$newUrl${chapter.url.substring(revision.url.length)}'
+                        : '$newUrl#${chapter.index}',
+                  ),
+              ]);
+            }
+            moved.add((from: stored, to: book, oldAssets: assets?.from));
+          });
         }
       });
-    } catch (_) {
-      for (final dir in createdDirs.reversed) {
-        await _removeDirectoryQuietly(dir);
+      // 開著的詳情頁、正要確認移出的書架還拿著舊網址，寫好就馬上通知，不等
+      // 下面清檔。
+      for (final (:from, :to, oldAssets: _) in moved) {
+        AppEventBus().fire(
+          AppEventBus.bookSwitched,
+          data: BookSwitchedEvent(
+            fromBookUrl: from.bookUrl,
+            toBookUrl: to.bookUrl,
+          ),
+        );
+      }
+    } finally {
+      // 沒有書指著的都是這次準備了卻沒用到的：失敗、書移出了、或每一本都
+      // 另外複製了一份。
+      for (final (:bookUrl, :dir) in createdDirs) {
+        if (await bookDao.getByUrl(bookUrl) == null) {
+          await _removeDirectoryQuietly(dir);
+        }
       }
       for (final file in createdFiles) {
-        await _removeFileQuietly(file);
+        await deleteUnusedOriginal(file, bookDao);
       }
-      if (sourceCreated) await _removeFileQuietly(source);
-      rethrow;
     }
 
-    for (final move in prepared) {
-      if (move.oldAssets case final dir?) await _removeDirectoryQuietly(dir);
+    for (final (:from, :to, :oldAssets) in moved) {
+      if (oldAssets == null) continue;
+      await _copyLateCover(from.coverLocalPath, to.coverLocalPath);
+      await _copyLateCover(from.customCoverLocalPath, to.customCoverLocalPath);
+      await _removeDirectoryQuietly(oldAssets);
     }
-    if (sourceCreated && !sourceTaken) await _removeFileQuietly(source);
-    return prepared.isEmpty ? null : prepared.first.book;
+    return moved.firstOrNull?.to;
+  }
+
+  /// 附件複製完之後才存的封面還在舊的資料夾，補到書現在指著的位置。
+  static Future<void> _copyLateCover(String? from, String? to) async {
+    if (from == null || to == null || from == to) return;
+    try {
+      if (await File(to).exists() || !await File(from).exists()) return;
+      await File(from).copy(to);
+    } on FileSystemException catch (error) {
+      AppLog.e('搬移本地書封面失敗: $error', error: error);
+    }
   }
 
   /// [path] 可以當一本書的新家：沒有書列、沒有章節、附件資料夾也沒有人用。
@@ -729,15 +844,6 @@ class LocalBookService {
       if (await dir.exists()) await dir.delete(recursive: true);
     } on FileSystemException catch (error) {
       AppLog.e('清除本地書搬移準備的資料夾失敗: $error', error: error);
-    }
-  }
-
-  static Future<void> _removeFileQuietly(String path) async {
-    try {
-      final file = File(path);
-      if (await file.exists()) await file.delete();
-    } on FileSystemException catch (error) {
-      AppLog.e('清除本地書搬移準備的檔案失敗: $error', error: error);
     }
   }
 
@@ -1831,20 +1937,20 @@ class LocalBookUpdateInterrupted implements Exception {}
 /// 換檔途中書被移出書架或換掉了（[BookWrites.writeIfCurrent] 不寫）。
 class _BookReplaced implements Exception {}
 
-/// 搬一本本地書到新路徑時先準備好的內容；交易還沒提交前都還不算數。
-class _PreparedMove {
-  const _PreparedMove({
-    required this.oldBook,
-    required this.book,
-    required this.chapters,
-    this.oldAssets,
-  });
-
-  final Book oldBook;
-  final Book book;
-  final List<BookChapter> chapters;
-  final Directory? oldAssets;
+/// 加入同一個檔的途中，要換檔的那本書被移出書架了：沒有把它加回來。
+class LocalBookRemovedException extends AppException {
+  LocalBookRemovedException() : super('書已移出書架');
 }
+
+/// 書架上的一本書，與開始換檔時記下的版本。
+typedef _ShelfBook = ({Book book, BookRevision revision});
+
+/// 搬一本本地書到新路徑時先準備好的內容；交易還沒提交前都還不算數。
+typedef _PreparedMove = ({
+  BookRevision revision,
+  String newUrl,
+  ({Directory from, Directory to})? assets,
+});
 
 /// [LocalBookService._resplitTxt] 的結果。
 typedef _TxtResplit = ({

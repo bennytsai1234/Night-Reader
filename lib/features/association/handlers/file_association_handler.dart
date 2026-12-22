@@ -5,6 +5,7 @@ import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/storage/import_text_file.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/local_book/local_book_formats.dart';
+import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:path/path.dart' as p;
 import 'package:provider/provider.dart';
@@ -122,6 +123,9 @@ mixin FileAssociationHandler on AssociationBase {
       AppNotice.of(context).show(
         imported ? '已加入書架：$fileName' : failureMessage('加入書架', '無法匯入 $fileName'),
       );
+    } on LocalBookRemovedException catch (removed) {
+      if (!context.mounted) return;
+      AppNotice.of(context).show(removed.message);
     } catch (e) {
       final message = failureMessage('匯入書籍', e);
       if (!context.mounted) return;

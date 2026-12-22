@@ -101,10 +101,15 @@ class _Storage implements BookStorageService {
   final List<String> discarded;
 
   @override
-  Future<void> discardBook(Book book) {
+  Future<bool> discardBook(Book book) async {
     discarded.add(book.bookUrl);
-    return books.deleteByUrl(book.bookUrl);
+    await books.deleteByUrl(book.bookUrl);
+    return true;
   }
+
+  @override
+  Future<void> removeFromShelf(String Function() currentUrl) =>
+      throw UnimplementedError();
 
   @override
   Future<void> discardUnshelvedBooks() => throw UnimplementedError();
@@ -1738,6 +1743,30 @@ void main() {
       await b.sync.syncAll();
 
       expect(await b.books.getByUrl('a-src'), isNull);
+    });
+
+    test('a book removed here right before the sync applies does not come '
+        'back', () async {
+      await a.addBook('a-src', toc: toc, time: 200);
+      await a.sync.syncAll();
+      await b.sync.syncAll();
+      final kind = BookshelfSync(
+        bookDao: b.books,
+        tocReverser: b.reverser,
+        storage: _Storage(b.books),
+        download: b.downloaded.add,
+        renames: BookRenames(b.prefs, namespace: 'late'),
+      );
+      b.downloaded.clear();
+      // 套用前最後一次讀這台的書架之後，等下載停下來的移出才寫進資料庫。
+      final MapEntry(:key, value: record) = (await kind.local()).entries.single;
+      await b.books.deleteByUrl('a-src');
+
+      final applied = await kind.apply({key: record});
+
+      expect(await b.books.getByUrl('a-src'), isNull);
+      expect(applied, isEmpty, reason: '沒套用的不記成同步過，下次送出移出');
+      expect(b.downloaded, isEmpty);
     });
 
     test('a book open in the reader is removed only after it closes', () async {
