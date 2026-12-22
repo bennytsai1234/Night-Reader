@@ -165,6 +165,8 @@ flutter_launcher_icons:
   min_sdk_android: 24
   adaptive_icon_background: "#1A1612"
   adaptive_icon_foreground: "assets/app_icon/ic_foreground.png"
+  # 手機開了單色主題圖示時用：系統只看透明度再上色，所以是透明底的剪影。
+  adaptive_icon_monochrome: "assets/app_icon/ic_monochrome.png"
 
 flutter:
   uses-material-design: true
