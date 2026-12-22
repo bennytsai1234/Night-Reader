@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/features/reader/features/bookmark/reader_bookmarks.dart';
@@ -580,15 +581,7 @@ class _ReaderPageState extends State<ReaderPage>
       ),
       onHighlightTap: _jumpToHighlightFromDrawer,
       onHighlightDelete: _coordinator.deleteHighlight,
-      onExport: (items) => unawaited(
-        shareBookmarksAndHighlights([
-          (
-            bookName: widget.book.name,
-            bookAuthor: widget.book.author,
-            items: items,
-          ),
-        ]),
-      ),
+      onExport: (items) => unawaited(_exportMarks(items)),
     );
 
     // 閱讀頁框架的幾何只跟這些值走：字號、行距、亮度與朗讀狀態都各自往下
@@ -953,6 +946,21 @@ class _ReaderPageState extends State<ReaderPage>
       (count) => '已刪除 $count 個書籤',
       () => bookmarks.restore(bookmark),
     );
+  }
+
+  /// 匯出這本書的書籤與標註；失敗時說原因，不是沒有反應。
+  Future<void> _exportMarks(List<BookmarkHighlightExportItem> items) async {
+    try {
+      await shareBookmarksAndHighlights([
+        (
+          bookName: widget.book.name,
+          bookAuthor: widget.book.author,
+          items: items,
+        ),
+      ]);
+    } catch (error) {
+      _showNotice(failureMessage('匯出', error));
+    }
   }
 
   void _handleDrawerClosed() {
