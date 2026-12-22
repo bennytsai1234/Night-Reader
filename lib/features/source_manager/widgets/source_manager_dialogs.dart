@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -17,7 +18,8 @@ import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
 import '../source_debug_page.dart';
-import 'source_check_status_bar.dart' show sourceCheckPausedText;
+import 'source_check_status_bar.dart'
+    show sourceCheckPausedText, sourceCheckSettlingText;
 import '../source_manager_provider.dart';
 
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -33,17 +35,23 @@ class SourceManagerDialogs {
       context: context,
       isScrollControlled: true,
       builder: (sheetContext) => AnimatedBuilder(
-        animation: provider.checkService,
+        // 正在暫停時按結束、暫停好了，校驗服務都不會通知。
+        animation: Listenable.merge([provider.checkService, provider]),
         builder: (sheetContext, _) {
           final service = provider.checkService;
           final logs = service.logs;
           final chrome = AppChrome.of(sheetContext);
-          final running = service.isChecking || provider.pausedCheck.isPaused;
-          final Widget? trailing = running
+          final phase = provider.sourceCheckPhase;
+          final settlingText = sourceCheckSettlingText(phase);
+          final paused = phase == null ? provider.pausedCheck.plan : null;
+          final progress = '進度 ${service.currentCount}/${service.totalCount}';
+          final Widget? trailing = phase != null || paused != null
               ? GlassTextButton(
                   label: '結束校驗',
                   destructive: true,
-                  onPressed: provider.endSourceCheck,
+                  onPressed: phase == WorkPhase.ending
+                      ? null
+                      : provider.endSourceCheck,
                 )
               : service.lastReport.affectedCount > 0
               ? GlassTextButton(
@@ -60,14 +68,18 @@ class SourceManagerDialogs {
                 topGap: AppSpacing.md,
                 children: [
                   GroupedRow(
-                    title: service.isChecking
-                        ? '進度 ${service.currentCount}/${service.totalCount}'
-                        : provider.pausedCheck.plan != null
-                        ? sourceCheckPausedText(provider.pausedCheck.plan!)
+                    title: phase != null
+                        ? settlingText ?? progress
+                        : paused != null
+                        ? sourceCheckPausedText(paused)
                         : service.lastReport.stopped
                         ? '已結束'
                         : '已完成',
-                    subtitle: service.statusMsg.isEmpty
+                    // 還沒停好、暫停中時，服務的那一句是上一步的（正在校驗哪
+                    // 一個、已結束的摘要），對不上標題。
+                    subtitle: settlingText != null
+                        ? progress
+                        : paused != null || service.statusMsg.isEmpty
                         ? null
                         : service.statusMsg,
                     maxSubtitleLines: 3,

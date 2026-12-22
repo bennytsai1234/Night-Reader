@@ -214,8 +214,6 @@ class SourceCheckJob implements BackgroundJob {
   /// 走到哪：做著、正在暫停、正在結束；跑完是已暫停（交給
   /// [PausedSourceCheck]）或做完。
   WorkPhase get phase => _phase;
-  bool get isPausing => _phase == WorkPhase.pausing;
-  bool get isEnding => _phase == WorkPhase.ending;
 
   BackgroundWorkStatus get status {
     // 還沒開始校驗時，校驗服務留著的是上一次的數字。

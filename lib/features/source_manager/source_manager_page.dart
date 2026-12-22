@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/storage/import_text_file.dart';
 import 'package:flutter/material.dart';
@@ -119,7 +120,7 @@ typedef _HeaderShape = ({
 
 /// 校驗狀態列要跟著變的值。
 typedef _CheckBarShape = ({
-  bool checking,
+  WorkPhase? phase,
   bool paused,
   bool hasReport,
   int affectedCount,
@@ -536,7 +537,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   ) {
     return Selector<SourceManagerProvider, _CheckBarShape>(
       selector: (_, p) => (
-        checking: p.checkService.isChecking,
+        phase: p.sourceCheckPhase,
         paused: p.pausedCheck.isPaused,
         hasReport: p.hasLastCheckReport,
         affectedCount: p.lastCheckReport.affectedCount,
@@ -547,11 +548,11 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       ),
       builder: (context, shape, _) => SourceCheckStatusBar(
         provider: provider,
-        onTap: shape.checking || shape.paused || shape.hasReport
+        onTap: shape.phase != null || shape.paused || shape.hasReport
             ? () {
-                // 有異常就篩出異常書源；校驗中或全部可用時打開校驗日誌，
-                // 狀態列的箭頭才不會點了沒反應。
-                if (!shape.checking &&
+                // 有異常就篩出異常書源；校驗中（含還沒停好）或全部可用時打開
+                // 校驗日誌，狀態列的箭頭才不會點了沒反應。
+                if (shape.phase == null &&
                     !shape.paused &&
                     shape.affectedCount > 0) {
                   provider.setFilterGroup(

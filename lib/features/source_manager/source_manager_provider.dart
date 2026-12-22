@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
+import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_backups.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -1093,6 +1094,11 @@ class SourceManagerProvider with ChangeNotifier {
     _selectedUrls.clear();
     notifyListeners();
   }
+
+  /// 正在跑的校驗走到哪（做著、正在暫停、正在結束），沒有在校驗是 null：
+  /// 狀態列與校驗詳情都照它寫。寫結果的那一小段也算還在跑。
+  WorkPhase? get sourceCheckPhase =>
+      SourceCheckJob.current?.phase ?? checkService.workPhase;
 
   /// 校驗膠囊的「暫停」：正在校驗的那幾個停下，做完的留著，按繼續校驗剩下的
   /// （ADR 0058）。
