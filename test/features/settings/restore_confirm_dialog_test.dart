@@ -41,6 +41,11 @@ void main() {
     expect(await result, (restoreSettings: true));
   });
 
+  testWidgets('標示無法復原', (tester) async {
+    await open(tester);
+    expect(find.text('無法復原'), findsOneWidget);
+  });
+
   testWidgets('關掉開關再開始，設定不還原', (tester) async {
     final result = await open(tester);
 
