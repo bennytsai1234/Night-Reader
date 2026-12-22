@@ -1593,11 +1593,12 @@ class _BookshelfPageState extends State<BookshelfPage>
     final confirmed = await confirmRemoveFromShelf(context, [book]);
     if (!confirmed || !mounted) return;
     final notices = AppNotice.of(context);
+    final name = context.zh(book.name);
     try {
       await provider.deleteBook(book.bookUrl);
       if (!mounted) return;
       setState(() => _selectedUrls.remove(book.bookUrl));
-      notices.show('已移出書架');
+      notices.show('《$name》已移出書架');
     } catch (e) {
       notices.show(failureMessage('移出書架', e));
     }

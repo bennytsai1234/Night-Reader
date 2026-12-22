@@ -235,4 +235,17 @@ void main() {
     expect(bar, findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('單本移出的提示寫出書名', (tester) async {
+    final shelf = await pumpShelf(tester, [_book('甲'), _book('乙')]);
+    await tester.longPress(find.text('乙'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移出書架'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移出'));
+    await tester.pumpAndSettle();
+    expect(shelf.removed, ['https://a.example/乙']);
+    expect(find.text('《乙》已移出書架'), findsOneWidget);
+    await close(tester);
+  });
 }
