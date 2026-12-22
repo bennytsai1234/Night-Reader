@@ -575,10 +575,10 @@ class _ReaderTextViewState extends State<ReaderTextView>
 
   /// 排版每幀的預算（ADR 0018）：還原進行中而且還有效時照它要的，其他時候
   /// 照手指。被取代的還原留下的紀錄不算（接手的那次可能還沒走到寫預算就
-  /// 失敗，紙掀回舊正文、手指接著拖）。紙正在掀時章尾可能還在排，和甩動
-  /// 一樣讓出時間給動畫。
+  /// 失敗，紙掀回舊正文、手指接著拖）。紙正在掀時章尾可能還在排，還不能
+  /// 拖動、預備範圍也已排好，只用拖動時最少的那一份。
   PumpState get _pumpState {
-    if (_veil.isRevealing) return PumpState.ballistic;
+    if (_veil.isRevealing) return PumpState.dragging;
     final budget = _restoreBudget;
     return budget != null && budget.owner() ? budget.state : _finger.pump;
   }
