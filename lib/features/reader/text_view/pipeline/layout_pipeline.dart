@@ -154,7 +154,8 @@ final class LayoutPipeline {
   ParagraphCache get paragraphCache => _paragraphCache;
   TextGeometry get geometry => _geometry;
 
-  /// 畫面可以讀已定案的章首。定位、反向跨章和寫快取仍等完整的換行計畫。
+  /// 畫面可以讀已定案的章首，定位的字排好了也用它（[ensureChapterAt]）。
+  /// 反向跨章和寫快取仍等完整的換行計畫。
   ChapterBlocks? blocksOf(int chapter) =>
       _blocks[chapter] ?? _blocksInFlight[chapter]?.prefix;
 
@@ -259,6 +260,33 @@ final class LayoutPipeline {
     // success/error semantics seen by the operation or prefetch owner.
     unawaited(task.then<void>((_) => cleanUp(), onError: (_, _) => cleanUp()));
     return task;
+  }
+
+  /// 定位到 [chapter] 的 [charOffset] 用：那個字所在的一塊可以畫了就先
+  /// 交出，不等章尾排完換行；停在章尾時等整章。先交出的和整章排完的是
+  /// 同一份，之後只會往後接。其他同 [ensureChapter]。
+  Future<ChapterBlocks?> ensureChapterAt(int chapter, int charOffset) async {
+    final whole = ensureChapter(chapter, priority: LayoutTaskPriority.anchor);
+    final pending = _blocksInFlight[chapter];
+    if (pending == null) return whole;
+    final blocks = await Future.any([pending.reach(charOffset), whole]);
+    if (blocks == null || !isCurrentGeneration) return null;
+    if (blocks.finalBlockCount == null) {
+      _relaxChapter(chapter, pending);
+      // 章末那一塊要整章排完才能畫，排完時再對齊一次視窗。
+      unawaited(
+        whole.then<void>((done) {
+          if (done != null && !_disposed) _onProgress();
+        }, onError: (_, _) {}),
+      );
+    }
+    return blocks;
+  }
+
+  /// 目前要的內容都有了：這一章剩下的換行排到其他需求後面。
+  void _relaxChapter(int chapter, _ChapterMaterialization pending) {
+    pending.priority = LayoutTaskPriority.prefetch;
+    _pump.relaxChapterVisualLines(chapter);
   }
 
   /// 以 [chapter] 為中心、前後各留 [ChapterTextWindow.windowRadius]
@@ -463,6 +491,14 @@ final class LayoutPipeline {
         }
       }
     }
+    // 前一輪缺、這一輪已經夠用的章節讓出優先，剩下的時間先給還缺的那章。
+    for (final MapEntry(key: chapter, value: pending)
+        in _blocksInFlight.entries) {
+      if (pending.priority == LayoutTaskPriority.visible &&
+          !requestedChapters.containsKey(chapter)) {
+        _relaxChapter(chapter, pending);
+      }
+    }
     // 先取得新段落再放掉離開的。失效後舊索引不能再拿來查位置。
     void releaseOutside(BlockKey key) {
       if (!window.contains(key) && !revisit.contains(key)) {
@@ -628,7 +664,10 @@ final class LayoutPipeline {
         : _documentIndex.backwardEdgeKey ??
               (_documentIndex.metricsFor(center) == null ? null : center);
     if (edge == null) return null;
-    final blocks = _blocks[edge.chapterIndex];
+    // 章尾要整章排完才知道是哪一塊，章首不用。
+    final blocks = forward
+        ? _blocks[edge.chapterIndex]
+        : blocksOf(edge.chapterIndex);
     if (blocks == null || blocks.blocks.isEmpty) return null;
     final atChapterEdge = forward
         ? edge == blocks.blocks.last.key
@@ -981,16 +1020,30 @@ final class _ChapterMaterialization {
   ChapterBlocks? prefix;
   late final Future<ChapterBlocks?> future;
   final _first = Completer<ChapterBlocks?>();
+  final _reaching = <_ReachWait>[];
 
-  // 翻頁可能在正文送到之前就已開始等。章首先排好就讓它重查視窗，
-  // 直接定位的命令仍等整章完成。沒有章首可交付時由原任務傳回結果。
+  // 翻頁可能在正文送到之前就已開始等。章首先排好就讓它重查視窗。沒有
+  // 章首可交付時由原任務傳回結果。
   Future<ChapterBlocks?> get nextProgress =>
       prefix == null ? Future.any([_first.future, future]) : future;
 
+  /// 等 [charOffset] 所在的那一塊可以畫。停在章尾或章節作廢時不會完成，
+  /// 呼叫端和 [future] 一起等。
+  Future<ChapterBlocks> reach(int charOffset) {
+    final wait = _ReachWait(charOffset);
+    final blocks = prefix;
+    if (blocks == null || !wait.check(blocks)) _reaching.add(wait);
+    return wait.reached.future;
+  }
+
   void publish(ChapterBlocks blocks) {
-    if (prefix != null) return;
-    prefix = blocks;
-    _first.complete(blocks);
+    if (prefix == null) {
+      prefix = blocks;
+      _first.complete(blocks);
+    }
+    if (_reaching.isNotEmpty) {
+      _reaching.removeWhere((wait) => wait.check(blocks));
+    }
   }
 
   void attach(Future<ChapterBlocks?> task) {
@@ -999,5 +1052,24 @@ final class _ChapterMaterialization {
 
   void promote(LayoutTaskPriority next) {
     if (next.index < priority.index) priority = next;
+  }
+}
+
+/// 等一個字排好；看過的塊不重看。
+final class _ReachWait {
+  _ReachWait(this.charOffset);
+
+  final int charOffset;
+  final reached = Completer<ChapterBlocks>();
+  int _checked = 0;
+
+  bool check(ChapterBlocks blocks) {
+    for (; _checked < blocks.drawableBlockCount; _checked += 1) {
+      if (blocks.blocks[_checked].holdsCharOffset(charOffset)) {
+        reached.complete(blocks);
+        return true;
+      }
+    }
+    return false;
   }
 }

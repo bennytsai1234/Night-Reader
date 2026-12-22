@@ -3,6 +3,7 @@ import 'dart:collection';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 import 'package:night_reader/features/reader/text_view/paragraph/paragraph_cache.dart';
@@ -75,6 +76,7 @@ final class LayoutPump {
   final BudgetGovernor _governor;
   final LayoutCostModel _costModel;
   final Queue<_PumpWork> _queue = Queue<_PumpWork>();
+  _PumpWork? _running;
   final StreamController<BlockReady> _completed =
       StreamController<BlockReady>.broadcast(sync: true);
   PumpState _state = PumpState.idle;
@@ -198,10 +200,24 @@ final class LayoutPump {
   /// current viewport demand. Promotion reuses progress; it never cancels or
   /// duplicates the existing chapter plan.
   void promoteChapterVisualLines(int chapter, LayoutTaskPriority priority) {
-    for (final work in _queue.whereType<_ChapterWork>()) {
-      if (work.chapter == chapter) work.promote(priority.index);
+    for (final work in _chapterWorks(chapter)) {
+      work.promote(priority.index);
     }
   }
+
+  /// 定位要的那一段已經排好：章尾讓出優先，先排畫面與預備範圍的段落。
+  /// 視窗還要更後面的換行時會再提高（[promoteChapterVisualLines]）。
+  void relaxChapterVisualLines(int chapter) {
+    for (final work in _chapterWorks(chapter)) {
+      work.relax();
+    }
+  }
+
+  /// 排著的和正在跑的都算：跑的途中排好一塊就會回頭改需求。
+  Iterable<_ChapterWork> _chapterWorks(int chapter) => [
+    ..._queue,
+    ?_running,
+  ].whereType<_ChapterWork>().where((work) => work.chapter == chapter);
 
   void submit(LayoutTask task) {
     if (_disposed ||
@@ -280,6 +296,7 @@ final class LayoutPump {
         }
         _sliceEndMicros = math.min(budget, spent + slice);
         _queue.remove(work);
+        _running = work;
         bool done;
         try {
           done = work.step(this);
@@ -298,6 +315,7 @@ final class LayoutPump {
         spent = frameWorkMicros;
       }
     } finally {
+      _running = null;
       _frameWork.stop();
       final binding = SchedulerBinding.instance;
       if (binding.schedulerPhase == SchedulerPhase.transientCallbacks ||
@@ -703,6 +721,8 @@ final class _ChapterWork extends _PumpWork {
     if (priority < _priority) _priority = priority;
   }
 
+  void relax() => _priority = LayoutTaskPriority.prefetch.index;
+
   @override
   bool step(LayoutPump pump) {
     if (!steps.moveNext()) {
@@ -732,17 +752,19 @@ final class _ChapterWork extends _PumpWork {
 
 /// 排版工作的計時。正式包量真實時間；離線重播用
 /// `--dart-define=READER_FIXED_LAYOUT_COST=<微秒>` 改成每量一個字素、每排一個
-/// 字各算固定微秒，同一版本在快慢不同的電腦上排出相同的幀。
-final class _WorkClock {
-  static const int _fixedMicrosPerChar = int.fromEnvironment(
-    'READER_FIXED_LAYOUT_COST',
-  );
+/// 字各算固定微秒，同一版本在快慢不同的電腦上排出相同的幀。單項測試直接
+/// 設這個值。
+@visibleForTesting
+int debugFixedLayoutCost = const int.fromEnvironment(
+  'READER_FIXED_LAYOUT_COST',
+);
 
+final class _WorkClock {
   final _watch = Stopwatch();
   int _charged = 0;
 
   int get elapsedMicros =>
-      _fixedMicrosPerChar > 0 ? _charged : _watch.elapsedMicroseconds;
+      debugFixedLayoutCost > 0 ? _charged : _watch.elapsedMicroseconds;
 
   void start() => _watch.start();
   void stop() => _watch.stop();
@@ -752,7 +774,7 @@ final class _WorkClock {
   }
 
   void charge(int chars) {
-    if (_fixedMicrosPerChar > 0) _charged += chars * _fixedMicrosPerChar;
+    if (debugFixedLayoutCost > 0) _charged += chars * debugFixedLayoutCost;
   }
 
   /// 單筆工作的耗時，給成本估算用。
@@ -762,9 +784,7 @@ final class _WorkClock {
 final class _WorkLap {
   _WorkLap(this._clock)
     : _start = _clock._charged,
-      _watch = _WorkClock._fixedMicrosPerChar > 0
-          ? null
-          : (Stopwatch()..start());
+      _watch = debugFixedLayoutCost > 0 ? null : (Stopwatch()..start());
 
   final _WorkClock _clock;
   final int _start;

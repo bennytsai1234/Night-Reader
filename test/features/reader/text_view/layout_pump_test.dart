@@ -673,6 +673,52 @@ void main() {
       );
     });
 
+    testWidgets('一章排到夠用就讓出優先，正在跑的那一步也算，還缺的那章先排完', (tester) async {
+      final cache = ParagraphCache();
+      final pump = LayoutPump(
+        paragraphCache: cache,
+        measurementStore: MeasurementStore(),
+        namespace: MeasurementNamespace(
+          epoch: LayoutEpoch.initial,
+          fingerprint: _fingerprint(),
+        ),
+        governor: BudgetGovernor(
+          ballisticSliceBudget: const Duration(microseconds: 1),
+        ),
+      )..onScrollStateChanged(PumpState.dragging);
+      addTearDown(() {
+        pump.dispose();
+        cache.dispose();
+      });
+      const style = BlockTextStyle(
+        fontSize: 18,
+        lineHeight: 1.5,
+        letterSpacing: 0,
+      );
+      final finished = <int>[];
+      void plan(int chapter, void Function(ChapterBlocks) onProgress) {
+        unawaited(
+          pump
+              .planChapterVisualLines(
+                _chapterBlocks(chapter, 4),
+                maxBlockChars: 40,
+                bodyStyle: style,
+                titleStyle: style,
+                contentWidth: 1000,
+                cellWidth: null,
+                textIndent: 0,
+                onProgress: onProgress,
+              )
+              .then((_) => finished.add(chapter)),
+        );
+      }
+
+      plan(0, (_) => pump.relaxChapterVisualLines(0));
+      plan(1, (_) {});
+      await tester.pumpAndSettle();
+      expect(finished, [1, 0]);
+    });
+
     testWidgets('反向時先交出新方向的段落，原本排在前面的要求仍可接著完成', (tester) async {
       final center = _ready(1, 0);
       final index = DocumentIndex(centerKey: center.key)
