@@ -148,6 +148,9 @@ void main() {
   /// 每則「要不要跳過去」附的、另一台那一章在這台目錄裡的章名。
   final suggestedTitles = <String?>[];
 
+  /// 按了跳過去之後，朗讀被叫去從哪些位置接著念。
+  final followed = <ReaderLocation>[];
+
   setUp(() {
     suggestedTitles.clear();
     // 前面有測試停在背景（hidden），先回到前景，免得回到前景的流程多跑一次。
@@ -221,6 +224,7 @@ void main() {
         suggestions.add(jump);
         suggestedTitles.add(chapterTitle);
       },
+      onJumped: () async => followed.add(runtime.state.visibleLocation),
       bookDao: bookDao,
       openTarget: openTarget,
       sync: sync,
@@ -739,6 +743,7 @@ void main() {
     Future<void> openReader() async {
       commits = 0;
       suggestions.clear();
+      followed.clear();
       start(suggestions: suggestions).bookOpened();
       await runtime.openBook();
     }
@@ -764,6 +769,9 @@ void main() {
       expect(runtime.state.visibleLocation.charOffset, 400);
       expect(commits, 1);
       expect(bookDao.synced, [1]);
+      expect(followed.map((at) => at.charOffset), [
+        400,
+      ], reason: '正在朗讀的話要從新位置接著念');
     });
 
     test(
@@ -789,6 +797,7 @@ void main() {
 
       expect(suggestions, isEmpty);
       expect(commits, 1);
+      expect(followed, isEmpty, reason: '沒有移動，朗讀不重新開始');
     });
 
     test('moving after the question: pressing it does nothing', () async {
@@ -853,6 +862,7 @@ void main() {
       await suggestions.single();
 
       expect(commits, 0);
+      expect(followed, isEmpty);
       expect(runtime.state.visibleLocation.chapterIndex, 1);
     });
 

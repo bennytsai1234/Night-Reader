@@ -35,6 +35,7 @@ class ReaderProgressSync {
     required this._runtime,
     required this._onProgressSuggestion,
     required this._bookDao,
+    this._onJumped,
     ReaderOpenTarget? openTarget,
     SyncService? sync,
   }) : _resumes =
@@ -53,6 +54,9 @@ class ReaderProgressSync {
   /// `chapterTitle` 是雲端那一筆在這台目錄裡的章名，頁面寫進提示。
   final void Function(Future<void> Function() jump, String? chapterTitle)
   _onProgressSuggestion;
+
+  /// 按了跳過去、也真的落在那裡之後：和其他手動跳轉一樣，朗讀要跟過去。
+  final Future<void> Function()? _onJumped;
   final BookDao _bookDao;
   final SyncService _sync;
 
@@ -350,8 +354,9 @@ class ReaderProgressSync {
     final current = runtime!.state.visibleLocation;
     if (!_samePlace(current, since)) return;
     final target = _targetOf(pulled, runtime);
-    if (!_samePlace(target, current) && !await _jumpTo(runtime, target)) {
-      return;
+    if (!_samePlace(target, current)) {
+      if (!await _jumpTo(runtime, target)) return;
+      if (_onJumped case final onJumped?) unawaited(onJumped());
     }
     await _recordSynced(pulled);
   }
