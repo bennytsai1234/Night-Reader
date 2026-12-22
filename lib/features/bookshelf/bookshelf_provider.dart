@@ -15,6 +15,8 @@ import 'provider/bookshelf_import_mixin.dart';
 export 'provider/bookshelf_provider_base.dart'
     show BookshelfSortMode, BookshelfSortModeLabel;
 
+export 'provider/bookshelf_logic_mixin.dart' show ShelfArrangement;
+
 export 'package:night_reader/core/download/book_update_service.dart'
     show BookUpdateCheckResult;
 
@@ -146,7 +148,8 @@ class BookshelfProvider extends BookshelfProviderBase
       for (final book in books) {
         _movedTo.remove(book.bookUrl);
       }
-      _sortBooks();
+      applyUnsavedOrder(books);
+      books = sortedBooks(books);
       groups = await readGroups();
       // 分組被另一台還原、或匯入 Legado 備份後不見了：篩選回到全部。
       if (groupFilterId != null &&
@@ -182,30 +185,24 @@ class BookshelfProvider extends BookshelfProviderBase
     return true;
   }
 
-  void _sortBooks() {
-    switch (sortMode) {
-      case BookshelfSortMode.custom:
-        books.sort((a, b) => a.order.compareTo(b.order));
-        break;
-      case BookshelfSortMode.recentRead:
-        books.sort((a, b) => b.durChapterTime.compareTo(a.durChapterTime));
-        break;
-      case BookshelfSortMode.addedTime:
-        books.sort((a, b) => _addedTimeOf(b).compareTo(_addedTimeOf(a)));
-        break;
-      case BookshelfSortMode.updateTime:
-        books.sort((a, b) => _updateTimeOf(b).compareTo(_updateTimeOf(a)));
-        break;
-      case BookshelfSortMode.bookName:
-        books.sort((a, b) => a.name.compareTo(b.name));
-        break;
-      case BookshelfSortMode.author:
-        books.sort((a, b) {
-          final author = a.author.compareTo(b.author);
-          return author != 0 ? author : a.name.compareTo(b.name);
-        });
-        break;
-    }
+  @override
+  List<Book> sortedBooks(List<Book> shelf) {
+    int compare(Book a, Book b) => switch (sortMode) {
+      BookshelfSortMode.custom => a.order.compareTo(b.order),
+      BookshelfSortMode.recentRead => b.durChapterTime.compareTo(
+        a.durChapterTime,
+      ),
+      BookshelfSortMode.addedTime => _addedTimeOf(b).compareTo(_addedTimeOf(a)),
+      BookshelfSortMode.updateTime => _updateTimeOf(
+        b,
+      ).compareTo(_updateTimeOf(a)),
+      BookshelfSortMode.bookName => a.name.compareTo(b.name),
+      BookshelfSortMode.author => switch (a.author.compareTo(b.author)) {
+        0 => a.name.compareTo(b.name),
+        final author => author,
+      },
+    };
+    return List.of(shelf)..sort(compare);
   }
 
   int _addedTimeOf(Book book) {

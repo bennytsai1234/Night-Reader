@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'package:night_reader/shared/shelf_look.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -327,26 +329,81 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     notifyListeners();
   }
 
-  Future<void> reorderBooks(int oldIndex, int newIndex) async {
-    if (sortMode != BookshelfSortMode.custom) return;
-    if (oldIndex < 0 ||
-        oldIndex >= books.length ||
-        newIndex < 0 ||
-        newIndex > books.length) {
-      return;
+  /// 剛排好、還沒寫進資料庫的順序。這時重讀書架，讀回來的書還帶著舊的順
+  /// 序，照這份排（[applyUnsavedOrder]），畫面不會跳回去。
+  Map<String, int>? _unsavedOrder;
+
+  @protected
+  void applyUnsavedOrder(List<Book> shelf) {
+    final orders = _unsavedOrder;
+    if (orders == null) return;
+    for (final book in shelf) {
+      if (orders[book.bookUrl] case final order?) book.order = order;
     }
-    final item = books.removeAt(oldIndex);
-    books.insert(newIndex, item);
-    // 照放下那一刻的清單算好順序、只寫順序：背景檢查更新剛寫進去的章節不被
-    // 記憶體裡的舊資料蓋掉，寫的途中書架重讀也不會換掉這份清單。
-    final ordered = List<Book>.of(books);
-    for (var i = 0; i < ordered.length; i++) {
-      ordered[i].order = i;
-    }
-    await bookDao.updateOrders([for (final book in ordered) book.bookUrl]);
+  }
+
+  /// 書架現在怎麼排：排序方式，以及每本書存著的自訂順序。拖動前記下來，要
+  /// 復原時交給 [restoreArrangement]。
+  ShelfArrangement get arrangement => (
+    sortMode: sortMode,
+    orders: {for (final book in books) book.bookUrl: book.order},
+  );
+
+  /// 拖動一本書：以畫面上整個書架的順序為底存成自訂順序，不是自訂排序的
+  /// 一併改成自訂。畫面上只有一部分的書（分組、篩選）時，其他書留在原位。
+  /// 第一個 await 之前就換好 [books]。
+  Future<void> moveBook(ReorderMove move) => _arrange((
+    sortMode: BookshelfSortMode.custom,
+    orders: {
+      for (final (index, book)
+          in move.applyTo(books, (book) => book.bookUrl).indexed)
+        book.bookUrl: index,
+    },
+  ));
+
+  /// 復原到 [before] 的排法。拖動之後又選了別的排序方式時，只還原存著的自
+  /// 訂順序。
+  Future<void> restoreArrangement(ShelfArrangement before) => _arrange((
+    sortMode: sortMode == BookshelfSortMode.custom ? before.sortMode : sortMode,
+    orders: before.orders,
+  ));
+
+  Future<void> _arrange(ShelfArrangement next) async {
+    final previous = arrangement;
+    final orders = _unsavedOrder = next.orders;
+    sortMode = next.sortMode;
+    applyUnsavedOrder(books);
+    books = sortedBooks(books);
     notifyListeners();
-    // 放下之前已經開始的書架重讀會帶回舊的順序、換掉畫面上的清單：寫好之後
-    // 再讀一次，畫面照存下的順序。
+    // 只寫順序這一欄：背景檢查更新剛寫進去的章節不被記憶體裡的舊資料蓋掉。
+    try {
+      if (next.sortMode != previous.sortMode) {
+        final prefs = getIt<SharedPreferences>();
+        await prefs.setInt(PreferKey.bookshelfSort, next.sortMode.index);
+      }
+      await bookDao.updateOrders(orders);
+    } catch (_) {
+      // 沒存成：回到原本的排法，重讀資料庫裡的順序。
+      if (identical(_unsavedOrder, orders)) {
+        _unsavedOrder = null;
+        sortMode = previous.sortMode;
+        await getIt<SharedPreferences>().setInt(
+          PreferKey.bookshelfSort,
+          previous.sortMode.index,
+        );
+        await loadBooksQuietly();
+        notifyListeners();
+      }
+      rethrow;
+    }
+    // 寫好之前已經開始的重讀會帶回舊的順序：再讀一次才不用替它補。
     await loadBooks();
+    if (identical(_unsavedOrder, orders)) _unsavedOrder = null;
   }
 }
+
+/// 書架的排法，見 [BookshelfLogicMixin.arrangement]。
+typedef ShelfArrangement = ({
+  BookshelfSortMode sortMode,
+  Map<String, int> orders,
+});

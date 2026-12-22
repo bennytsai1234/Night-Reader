@@ -17,6 +17,7 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -227,15 +228,17 @@ void main() {
     await provider.setSortMode(BookshelfSortMode.custom);
     provider.setGridView(false);
     await pumpShelf(tester);
-    expect(find.byType(ReorderableListView), findsOneWidget);
+    expect(find.byType(DragReorder), findsOneWidget);
 
-    await tester.drag(find.byType(ReorderableListView), const Offset(0, -400));
+    await tester.drag(find.byType(DragReorder), const Offset(0, -400));
     await tester.pumpAndSettle();
     final scrollable = tester.state<ScrollableState>(
-      find.descendant(
-        of: find.byType(ReorderableListView),
-        matching: find.byType(Scrollable),
-      ),
+      find
+          .descendant(
+            of: find.byType(DragReorder),
+            matching: find.byType(Scrollable),
+          )
+          .first,
     );
     final offset = scrollable.position.pixels;
     expect(offset, greaterThan(0));
@@ -243,14 +246,16 @@ void main() {
     await enterSelect(tester);
     await tester.pump(AppMotion.menu ~/ 2);
     // 同一個清單、同一個捲動位置；勾選圈的位子正在讓出來。
-    expect(find.byType(ReorderableListView), findsOneWidget);
+    expect(find.byType(DragReorder), findsOneWidget);
     expect(
       tester
           .state<ScrollableState>(
-            find.descendant(
-              of: find.byType(ReorderableListView),
-              matching: find.byType(Scrollable),
-            ),
+            find
+                .descendant(
+                  of: find.byType(DragReorder),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
           )
           .position
           .pixels,

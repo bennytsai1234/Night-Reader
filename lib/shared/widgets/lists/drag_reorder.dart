@@ -206,7 +206,8 @@ class DragReorderItem extends StatelessWidget
 
   final Object id;
 
-  /// 拿起來沒移動就放開；參數是這一項在螢幕上的範圍。
+  /// 拿起來沒移動就放開；參數是卡片在螢幕上的範圍（扣掉
+  /// [DragReorderLook.inset]），交給 `showContextPreviewMenu` 時已經浮起。
   final ValueChanged<Rect>? onHold;
 
   /// 浮起來畫的樣子，沒給就是 [child]。給了的話 [child] 由呼叫端自己成一個
@@ -732,7 +733,7 @@ class _DragReorderState extends State<DragReorder>
     final lifted = _lifted!;
     _letGo();
     if (lifted.travel <= _slop) {
-      lifted.onHold?.call(lifted.rest);
+      lifted.onHold?.call(widget.look.inset.deflateRect(lifted.rest));
       return;
     }
     AppHaptics.snap();
