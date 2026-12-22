@@ -1,5 +1,6 @@
 // 漫畫因為手機沒有網路載不到：整本、一話、一張圖各自說明，連上後只重試
 // 畫面上的那一處一次。
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
@@ -15,6 +16,7 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/features/comic_reader/comic_page_view.dart';
 import 'package:night_reader/features/comic_reader/comic_reader_page.dart';
 import 'package:night_reader/features/comic_reader/comic_strip_view.dart';
 import 'package:night_reader/features/reader/screen/offline_retry.dart';
@@ -58,6 +60,19 @@ class _Source extends FakeComicSource {
 }
 
 void main() {
+  test('一般失敗的原因：中文照用，連線錯誤與英文原文換成中文', () {
+    expect(
+      ComicLoadError.describe(unreachable(RequestOptions(path: '/1'))),
+      '網路連線失敗',
+    );
+    expect(ComicLoadError.describe(TimeoutException('slow')), '連線逾時');
+    expect(
+      ComicLoadError.describe(const FormatException('這一話的正文裡沒有圖')),
+      '這一話的正文裡沒有圖',
+    );
+    expect(ComicLoadError.describe(StateError('這一話沒有這張圖')), '這一話沒有這張圖');
+  });
+
   late AppDatabase db;
   late FakeDeviceNetwork phone;
   final book = Book(
@@ -168,6 +183,7 @@ void main() {
     await phone.change(true);
     await settle(tester);
     expect(find.text(offlineNotice), findsNothing);
+    expect(find.text('網路連線失敗'), findsOneWidget);
     expect(find.text('重試'), findsOneWidget);
     expect(source.requestedChapters, [0, 0]);
     for (final online in [false, true, false, true]) {

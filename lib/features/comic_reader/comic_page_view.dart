@@ -1,6 +1,8 @@
 import 'dart:ui' as ui;
 
+import 'package:dio/dio.dart' show DioException;
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/screen/offline_retry.dart';
@@ -249,12 +251,14 @@ abstract final class ComicLoadError {
     ),
   );
 
+  static final _han = RegExp(r'[㐀-鿿]');
+
+  /// 寫給讀者看的中文原因照用；連線錯誤與其他英文原文換成 [userErrorReason]。
   static String describe(Object error) {
-    if (error is StateError) return error.message;
-    final text = error.toString().replaceFirst(
-      RegExp(r'^\w*(Exception|Error): '),
-      '',
-    );
-    return text;
+    if (error is DioException) return userErrorReason(error);
+    final text = error is StateError
+        ? error.message
+        : error.toString().replaceFirst(RegExp(r'^\w*(Exception|Error): '), '');
+    return _han.hasMatch(text) ? text : userErrorReason(error);
   }
 }
