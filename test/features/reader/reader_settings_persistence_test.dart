@@ -10,6 +10,7 @@ import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/fonts/app_font.dart';
 import 'package:night_reader/core/fonts/font_library.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness.dart';
+import 'package:night_reader/features/reader/features/settings/reader_clock_format.dart';
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/features/settings/reader_prefs_repository.dart';
@@ -129,7 +130,7 @@ void main() {
       expect(settings.keepScreenOn, isTrue);
       expect(settings.pageTurnOverlap, 1);
       expect(settings.pageTurnSpeed.duration.inMilliseconds, 400);
-      expect(settings.use24HourClock, isTrue);
+      expect(settings.clockFormat, ReaderClockFormat.phone);
       expect(settings.progressFractionDigits, 1);
       expect(settings.maxDim, 0.6);
       expect(settings.edgeFade, 14);
@@ -140,6 +141,46 @@ void main() {
       expect(readStyle.titleBold, isTrue);
       expect(readStyle.titleCenter, isFalse);
       expect(settings.infoFontSize, 11);
+      settings.dispose();
+    });
+
+    test('a clock switch from an older version stays as chosen', () async {
+      for (final (stored, format) in [
+        (true, ReaderClockFormat.hour24),
+        (false, ReaderClockFormat.hour12),
+      ]) {
+        await usePrefs(<String, Object>{
+          PreferKey.readerUse24HourClock: stored,
+          PreferKey.readerFontSize: 24.0,
+        });
+        final settings = ReaderSettingsController();
+        expect(settings.clockFormat, format);
+        expect(settings.fontSize, 24.0);
+        settings.dispose();
+      }
+    });
+
+    test('following the phone clears the saved clock switch', () async {
+      await usePrefs(<String, Object>{PreferKey.readerUse24HourClock: false});
+      final prefs = GetIt.instance<SharedPreferences>();
+      final settings = ReaderSettingsController();
+
+      settings.setClockFormat(ReaderClockFormat.phone);
+      await pumpEventQueue();
+      expect(prefs.containsKey(PreferKey.readerUse24HourClock), isFalse);
+
+      settings.setClockFormat(ReaderClockFormat.hour24);
+      await pumpEventQueue();
+      expect(prefs.getBool(PreferKey.readerUse24HourClock), isTrue);
+
+      final undo = settings.resetPageLayout();
+      await pumpEventQueue();
+      expect(settings.clockFormat, ReaderClockFormat.phone);
+      expect(prefs.containsKey(PreferKey.readerUse24HourClock), isFalse);
+
+      undo();
+      await pumpEventQueue();
+      expect(prefs.getBool(PreferKey.readerUse24HourClock), isTrue);
       settings.dispose();
     });
 

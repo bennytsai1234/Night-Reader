@@ -10,6 +10,7 @@ import 'package:intl/intl.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
+import 'package:night_reader/features/reader/features/settings/reader_clock_format.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_constants.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
@@ -123,7 +124,7 @@ final class ReaderInfoSnapshot {
     this.target,
     this.autoPaging = false,
     this.fontFamily,
-    this.use24HourClock = true,
+    this.clockFormat = ReaderClockFormat.phone,
     this.progressFractionDigits = 1,
   });
 
@@ -139,8 +140,8 @@ final class ReaderInfoSnapshot {
   /// 頁首頁尾和正文用同一套字型（ADR 0045）；null 是系統字型。
   final String? fontFamily;
 
-  /// 頁首頁尾的時間用 24 小時制；全書進度顯示到小數第幾位。
-  final bool use24HourClock;
+  /// 頁首頁尾時間的寫法；全書進度顯示到小數第幾位。
+  final ReaderClockFormat clockFormat;
   final int progressFractionDigits;
 
   @override
@@ -149,7 +150,7 @@ final class ReaderInfoSnapshot {
         other.state != state ||
         other.autoPaging != autoPaging ||
         other.fontFamily != fontFamily ||
-        other.use24HourClock != use24HourClock ||
+        other.clockFormat != clockFormat ||
         other.progressFractionDigits != progressFractionDigits) {
       return false;
     }
@@ -169,7 +170,7 @@ final class ReaderInfoSnapshot {
     state,
     autoPaging,
     fontFamily,
-    use24HourClock,
+    clockFormat,
     progressFractionDigits,
     target?.chapterIndex,
     target?.chapterCount,
@@ -1146,10 +1147,7 @@ class _InfoRow extends StatelessWidget {
   ) {
     if (item == ReaderInfoItem.none) return null;
     if (item == ReaderInfoItem.time) {
-      return _ReaderClock(
-        format: _clockFormat(info.use24HourClock),
-        textAlign: align,
-      );
+      return _ReaderClock(format: info.clockFormat, textAlign: align);
     }
     if (item.isBattery) {
       return _ReaderBattery(
@@ -1363,9 +1361,6 @@ class _ReaderBatteryState extends State<_ReaderBattery> {
 final DateFormat _clock24 = DateFormat('HH:mm');
 final DateFormat _clock12 = DateFormat('h:mm');
 
-DateFormat _clockFormat(bool use24HourClock) =>
-    use24HourClock ? _clock24 : _clock12;
-
 /// 資訊列的一段字（書名、章名、進度）。選了下載的字型（[fontFamily]）時，
 /// 中日文字另用下載字型在前的字族，英數字照舊系統字型在前，同正文
 /// （[readerCjkRuns]）。時鐘只有數字，不必分段。
@@ -1388,7 +1383,7 @@ Widget _infoText(String text, TextAlign align, String? fontFamily) {
 class _ReaderClock extends StatefulWidget {
   const _ReaderClock({required this.format, required this.textAlign});
 
-  final DateFormat format;
+  final ReaderClockFormat format;
   final TextAlign textAlign;
 
   @override
@@ -1404,22 +1399,38 @@ Duration untilNextClockMinute(DateTime now) {
   return Duration(microseconds: minute - now.microsecondsSinceEpoch % minute);
 }
 
-class _ReaderClockState extends State<_ReaderClock> {
+class _ReaderClockState extends State<_ReaderClock>
+    with WidgetsBindingObserver {
   Timer? _timer;
   late DateTime _now;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _now = DateTime.now();
     _scheduleTick();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     super.dispose();
   }
+
+  /// 離開 App 去改手機的 12／24 小時制，回來就照新的寫。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      setState(() => _now = DateTime.now());
+    }
+  }
+
+  /// 手機目前是不是 24 小時制，拿不到就當是。直接問平台，不用 [MediaQuery]：
+  /// 只有這一項改變時它不更新（flutter/flutter#194637）。
+  bool get _phone24Hour =>
+      View.maybeOf(context)?.platformDispatcher.alwaysUse24HourFormat ?? true;
 
   void _scheduleTick() {
     _timer = Timer(untilNextClockMinute(DateTime.now()), () {
@@ -1431,7 +1442,8 @@ class _ReaderClockState extends State<_ReaderClock> {
 
   @override
   Widget build(BuildContext context) {
-    final time = widget.format.format(_now);
+    final use24Hour = widget.format.uses24Hour(phone24Hour: _phone24Hour);
+    final time = (use24Hour ? _clock24 : _clock12).format(_now);
     return Semantics(
       label: context.ui('時間 $time'),
       excludeSemantics: true,

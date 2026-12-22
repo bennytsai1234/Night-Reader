@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/intl.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_phase.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_controller.dart';
 import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
+import 'package:night_reader/features/reader/features/settings/reader_clock_format.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/core/playback/sleep_timer.dart';
 import 'package:night_reader/features/reader/screen/reader_battery_glyph.dart';
@@ -58,6 +60,7 @@ void main() {
     ReaderTtsPhase ttsPhase = ReaderTtsPhase.idle,
     List<String> titles = const ['第一章', '第二章', '第三章'],
     Listenable? titleChanges,
+    ReaderClockFormat clockFormat = ReaderClockFormat.hour24,
   }) async {
     showControls = 0;
     timedTtsTaps = 0;
@@ -83,7 +86,7 @@ void main() {
       state: infoStates?.value ?? ReaderInfoState.ready,
       target: loadingTarget,
       fontFamily: fontFamily,
-      use24HourClock: true,
+      clockFormat: clockFormat,
       progressFractionDigits: 1,
     );
     final info = ValueNotifier<ReaderInfoSnapshot>(snapshot());
@@ -344,6 +347,75 @@ void main() {
     // 頁首左欄只有電池，右欄的「電量」照舊是數字。
     expect(find.byType(ReaderBatteryGlyph), findsOneWidget);
     expect(find.textContaining('%'), findsOneWidget);
+  });
+
+  group('時間的寫法', () {
+    final hour24 = find.textContaining(RegExp(r'^\d\d:\d\d$'));
+
+    Future<String> shownTime(
+      WidgetTester tester, {
+      required ReaderClockFormat format,
+      required bool phone24Hour,
+    }) async {
+      tester.platformDispatcher.alwaysUse24HourFormatTestValue = phone24Hour;
+      addTearDown(tester.platformDispatcher.clearAlwaysUse24HourTestValue);
+      await pumpShell(
+        tester,
+        clockFormat: format,
+        headerInfo: const ReaderInfoSlots(
+          left: ReaderInfoItem.time,
+          right: ReaderInfoItem.none,
+        ),
+      );
+      await tester.pumpAndSettle();
+      return tester
+          .widget<Text>(find.textContaining(RegExp(r'^\d{1,2}:\d\d$')))
+          .data!;
+    }
+
+    bool matches(String shown, String pattern) {
+      final now = DateTime.now();
+      // 分鐘剛好跳過時，畫面上可能還是前一分鐘。
+      return [
+        now,
+        now.subtract(const Duration(minutes: 1)),
+      ].any((time) => DateFormat(pattern).format(time) == shown);
+    }
+
+    testWidgets('跟隨手機；固定 24 或 12 小時制時不看手機', (tester) async {
+      for (final (format, phone24Hour, pattern) in [
+        (ReaderClockFormat.phone, true, 'HH:mm'),
+        (ReaderClockFormat.phone, false, 'h:mm'),
+        (ReaderClockFormat.hour24, false, 'HH:mm'),
+        (ReaderClockFormat.hour12, true, 'h:mm'),
+      ]) {
+        final shown = await shownTime(
+          tester,
+          format: format,
+          phone24Hour: phone24Hour,
+        );
+        expect(matches(shown, pattern), isTrue, reason: '$format $shown');
+      }
+    });
+
+    testWidgets('手機改了寫法，回到 App 就跟著變', (tester) async {
+      await shownTime(
+        tester,
+        format: ReaderClockFormat.phone,
+        phone24Hour: true,
+      );
+      expect(hour24, findsOneWidget);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.platformDispatcher.alwaysUse24HourFormatTestValue = false;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+
+      final shown = tester
+          .widget<Text>(find.textContaining(RegExp(r'^\d{1,2}:\d\d$')))
+          .data!;
+      expect(matches(shown, 'h:mm'), isTrue, reason: shown);
+    });
   });
 
   testWidgets('the screen reader hears the latest battery level without the '

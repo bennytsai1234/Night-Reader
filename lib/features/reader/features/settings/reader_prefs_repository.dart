@@ -7,6 +7,7 @@ import 'package:night_reader/features/reader/layout/reader_layout_constants.dart
 import 'package:night_reader/features/reader/features/brightness/reader_brightness.dart';
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
 import 'package:night_reader/features/reader/features/settings/comic_paper_tint.dart';
+import 'package:night_reader/features/reader/features/settings/reader_clock_format.dart';
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
@@ -411,8 +412,24 @@ abstract final class ReaderSettings {
     encode: (value) => value.name,
   );
 
-  /// 頁首頁尾的時間用 24 小時制；全書進度顯示到小數第幾位。
-  static final use24HourClock = _bool(PreferKey.readerUse24HourClock, true);
+  /// 頁首頁尾時間的寫法；跟隨手機就把存檔拿掉（[ReaderClockFormat.storage]）。
+  static final clockFormat = _setting<ReaderClockFormat>(
+    PreferKey.readerUse24HourClock,
+    () => ReaderClockFormat.phone,
+    read: (prefs) => ReaderClockFormat.fromStorage(
+      prefs.getBool(PreferKey.readerUse24HourClock),
+    ),
+    prepare: (value) =>
+        (prefs) => switch (value.storage) {
+          null => prefs.remove(PreferKey.readerUse24HourClock),
+          final use24Hour => prefs.setBool(
+            PreferKey.readerUse24HourClock,
+            use24Hour,
+          ),
+        },
+  );
+
+  /// 全書進度顯示到小數第幾位。
   static final progressFractionDigits = _int(
     PreferKey.readerProgressFractionDigits,
     1,
@@ -494,7 +511,7 @@ abstract final class ReaderSettings {
     hideNavigationBar,
     pageTurnOverlap,
     pageTurnSpeed,
-    use24HourClock,
+    clockFormat,
     progressFractionDigits,
     maxDim,
     edgeFade,
@@ -566,7 +583,7 @@ class ReaderPrefsSnapshot {
   int get pageTurnOverlap => valueOf(ReaderSettings.pageTurnOverlap);
   ReaderPageTurnSpeed get pageTurnSpeed =>
       valueOf(ReaderSettings.pageTurnSpeed);
-  bool get use24HourClock => valueOf(ReaderSettings.use24HourClock);
+  ReaderClockFormat get clockFormat => valueOf(ReaderSettings.clockFormat);
   int get progressFractionDigits =>
       valueOf(ReaderSettings.progressFractionDigits);
   double get maxDim => valueOf(ReaderSettings.maxDim);

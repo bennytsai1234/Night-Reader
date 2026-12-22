@@ -44,6 +44,8 @@ import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_progress_controller.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/sync/read_stats_sync.dart';
+import 'package:night_reader/features/reader/features/settings/reader_clock_format.dart';
+import 'package:night_reader/features/reader/features/settings/reader_prefs_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/archive_fixtures.dart';
@@ -1451,6 +1453,21 @@ void main() {
       // 同步空間只屬於這台手機：舊備份帶著也不寫進來。
       expect(prefs.getString('sync.webdav.url'), 'https://mine.example/dav');
       await expectDataRestored('withset');
+    });
+
+    test('舊備份裡的時間開關照備份的值', () async {
+      final prefs = await thisPhoneSettings();
+      final settings = await writeZip('old-clock.zip', {
+        'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
+        'config.json': jsonEncode({PreferKey.readerUse24HourClock: false}),
+      });
+
+      await RestoreService().restoreFromZip(settings);
+
+      expect(
+        const ReaderPrefsRepository().read(prefs).clockFormat,
+        ReaderClockFormat.hour12,
+      );
     });
 
     test('不勾時設定保留這台的', () async {
