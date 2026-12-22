@@ -149,9 +149,9 @@ typedef SourceCheckRunner = Future<void> Function(
 });
 
 /// 從書源管理按下去的校驗（「校驗所有書源」「校驗選中」）：離開夜讀也繼續，
-/// 通知欄顯示進度（ADR 0058）。每校驗完一個書源存一次進度：暫停（按暫停、
-/// 從最近使用滑掉、被系統收掉）後按繼續只校驗剩下的。登入完自動校驗一個、
-/// 整批修復裡的重新校驗不經過這裡。
+/// 通知欄顯示進度（ADR 0058）。校驗完的書源結果寫進資料庫後就存進度：暫停
+/// （按暫停、從最近使用滑掉、被系統收掉）後按繼續只校驗剩下的，結果沒寫進去
+/// 的重校。登入完自動校驗一個、整批修復裡的重新校驗不經過這裡。
 class SourceCheckJob implements BackgroundJob {
   SourceCheckJob({
     required this.plan,

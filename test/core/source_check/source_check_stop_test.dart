@@ -92,6 +92,44 @@ void main() {
     expect(done(), isTrue, reason: '等不到');
   }
 
+  test('a source counts as checked only once its marks are stored, so a '
+      'check the system kills never skips a source that has none', () async {
+    final urls = await store(20);
+    final service = serviceWith((url) => url == urls.last);
+    final finished = <String>[];
+    final unmarked = <String>[];
+    final reads = <Future<void>>[];
+
+    final run = service.check(
+      urls,
+      onFinished: (url, _) {
+        finished.add(url);
+        // 這一刻存的進度寫著它校驗完了：夜讀在這時被收掉，標記要已經在。
+        reads.add(
+          dao.getByUrl(url).then((source) {
+            if (!source!.hasGroupTag(searchBrokenSourceGroupTag)) {
+              unmarked.add(url);
+            }
+          }),
+        );
+      },
+    );
+    await until(() => service.currentCount == 19);
+    await Future.wait(reads);
+    expect(unmarked, isEmpty);
+
+    service.cancel();
+    await run;
+    await Future.wait(reads);
+    expect(unmarked, isEmpty);
+    expect(
+      finished.toSet(),
+      urls.take(19).toSet(),
+      reason: '停妥時，做完的都算進去，被打斷的那個不算',
+    );
+    expect(finished, hasLength(19), reason: '一個只報一次');
+  });
+
   test('sources interrupted by the stop are not counted as checked', () async {
     final urls = await store(3);
     final service = serviceWith((url) => url != urls.first);
