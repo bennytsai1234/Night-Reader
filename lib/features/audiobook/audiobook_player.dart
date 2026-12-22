@@ -419,8 +419,11 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   void _fail(String message) {
     _wantPlay = false;
     _engineHolds = false;
+    final opened = _chapters.isNotEmpty;
+    // 打不開就不再是載入中；這一集播不出來的由呼叫的地方交出停著的狀態。
+    if (!opened) _playback.release(this);
     _moveTo(
-      _chapters.isEmpty ? AudiobookPhase.openFailed : AudiobookPhase.failed,
+      opened ? AudiobookPhase.failed : AudiobookPhase.openFailed,
       failure: message,
     );
   }

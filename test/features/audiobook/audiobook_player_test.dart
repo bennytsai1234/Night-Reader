@@ -2929,6 +2929,14 @@ void main() {
   });
 
   group('失敗、中斷與重按', () {
+    /// 等到 [done]：載入要讀檔案系統，花的時間不固定。
+    Future<void> until(bool Function() done) async {
+      final clock = Stopwatch()..start();
+      while (!done() && clock.elapsed < const Duration(seconds: 5)) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    }
+
     test('換到抓不到的一集後，引擎還裝著上一集：它回報的位置不算這一集的，重試從這一集開頭播', () async {
       await player.open(book);
       await pumpEventQueue();
@@ -3198,7 +3206,8 @@ void main() {
       final asked = source.resolved.length;
       engine.failNextOpen = true;
       engine.finish();
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await until(() => engine.opened.length == 3);
+      await pumpEventQueue();
 
       expect(source.resolved.skip(asked), contains('https://audio.test/ep3'));
       expect(player.chapterIndex, 3);
@@ -3252,7 +3261,7 @@ void main() {
       final other = OtherPlaybackOwner();
       source.gate = Completer<void>();
       final opening = player.open(book);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await until(() => player.phase == AudiobookPhase.loading);
       expect(player.phase, AudiobookPhase.loading);
       playback.show(
         other,
@@ -3272,6 +3281,26 @@ void main() {
       expect(other.pauses, 0);
       expect(player.phase, AudiobookPhase.paused);
       expect(engine.playing, isFalse);
+    });
+
+    test('有聲書打不開之後開始朗讀：不再當成還在載入去暫停它', () async {
+      final broken = await bookWithoutChapters();
+      source.chapterList = Completer()..complete(null);
+      await player.open(broken);
+      expect(player.phase, AudiobookPhase.openFailed);
+      final presses = player.interactions;
+      playback.show(
+        OtherPlaybackOwner(),
+        item: const NowPlaying(
+          id: 'tts#1',
+          title: '第一章',
+          bookName: '別本',
+          author: '',
+        ),
+        playing: true,
+        controls: const {},
+      );
+      expect(player.interactions, presses);
     });
 
     test('同步或還原帶來別的定時：下次開書照新的倒數', () async {
