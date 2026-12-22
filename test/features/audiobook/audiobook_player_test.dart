@@ -2601,10 +2601,11 @@ void main() {
       await listenTo();
       await restartAfter(const Duration(days: 1));
       final before = await stored();
-      await player.open(before, play: false);
+      await player.open(await stored(), play: false);
       await pumpEventQueue();
       expect(player.phase, AudiobookPhase.paused);
       expect(player.position.value, stopped);
+      expect((await stored()).toJson(), before.toJson());
 
       await player.play();
       await expectReplaying(before);
@@ -2616,7 +2617,7 @@ void main() {
       final before = await stored();
       engine.openGate = Completer<void>();
       final loading = engine.nextOpen;
-      final opened = player.open(before, play: false);
+      final opened = player.open(await stored(), play: false);
       await loading;
       await player.play();
       expect(engine.playing, isFalse);
