@@ -1439,4 +1439,47 @@ void main() {
       expect(find.text('別台新增'), findsOneWidget);
     });
   });
+
+  testWidgets('多選刪除後提示刪了幾個；清單被別的工作占住沒刪成時不提示', (tester) async {
+    await pumpPage(tester);
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text('書源0'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('選取'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('書源1'));
+    await tester.pumpAndSettle();
+    final provider = tester
+        .element(find.byType(SourceItemTile, skipOffstage: false).first)
+        .read<SourceManagerProvider>();
+    expect(provider.selectedUrls, hasLength(2));
+    Future<void> openConfirm() async {
+      await tester.tap(find.text('刪除').first);
+      await tester.pumpAndSettle();
+      expect(find.text('刪除 2 個書源？'), findsOneWidget);
+    }
+
+    await openConfirm();
+    // 確認框開著時另一個書源正在改別的東西。
+    final gate = gatedDao.gate = Completer<void>();
+    final toggling = provider.toggleEnabled(
+      provider.allSources.firstWhere((s) => s.bookSourceName == '書源2'),
+    );
+    expect(provider.isMutationBusy, isTrue);
+    await tester.tap(find.text('刪除').last);
+    await settleQueries(tester);
+    expect(find.textContaining('已刪除'), findsNothing);
+    gate.complete();
+    gatedDao.gate = null;
+    await tester.runAsync(() => toggling);
+    await tester.pumpAndSettle();
+    expect(provider.totalSourceCount, 3);
+
+    await openConfirm();
+    await tester.tap(find.text('刪除').last);
+    await settleQueries(tester);
+    await tester.pumpAndSettle();
+    expect(provider.totalSourceCount, 1);
+    expect(find.text('已刪除 2 個書源'), findsOneWidget);
+  });
 }

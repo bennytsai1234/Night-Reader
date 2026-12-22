@@ -53,11 +53,38 @@ Future<void> importSourcesWithPreview(
   if (!context.mounted) return;
   final chosen = await showImportPreviewSheet(context, preview);
   if (chosen == null || chosen.isEmpty) return;
-  final count = await (importer ?? importService.importSources)(chosen);
-  final unsupported = chosen
+  final sources = await _withoutOutdated(importService, chosen, preview);
+  final count = sources.isEmpty
+      ? (imported: 0, merged: 0)
+      : await (importer ?? importService.importSources)(sources);
+  final unsupported = sources
       .where((source) => source.sourceKind == BookSourceKind.unsupported)
       .length;
-  notices.show(sourceImportMessage(count, unsupported: unsupported));
+  notices.show(
+    sourceImportMessage(
+      count,
+      unsupported: unsupported,
+      outdated: chosen.length - sources.length,
+    ),
+  );
+}
+
+/// 預覽開著時這台的同一書源可能已經更新（同步、校驗）：照這台現在的再比
+/// 一次，拿掉不再比這台新的。預覽時就列為較舊、讀者自己勾的照樣匯入。
+Future<List<BookSource>> _withoutOutdated(
+  SourceImportService service,
+  List<BookSource> chosen,
+  ImportPreviewResult preview,
+) async {
+  final now = await service.previewImport(chosen);
+  final outdated = {
+    for (final source in [...now.olderSources, ...now.unchangedSources])
+      source.bookSourceUrl,
+  }..removeAll(preview.olderSources.map((source) => source.bookSourceUrl));
+  return [
+    for (final source in chosen)
+      if (!outdated.contains(source.bookSourceUrl)) source,
+  ];
 }
 
 /// 匯入前的底部面板：新增、覆蓋已有的各一個開關，漫畫源、有聲源各一個，

@@ -1050,6 +1050,44 @@ void main() {
       expect(task.endChapterUrl, '$bookUrl/8');
     });
 
+    /// 把手上這一輪標成下載完，等下一個範圍排進來（沒有就等到逾時）。
+    Future<void> finishRound() async {
+      final round = only()..status = DownloadTask.statusCompleted;
+      service.onTaskFinished(round);
+      for (var i = 0; i < 10 && !only().isWaiting; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+    }
+
+    test('同一個範圍重複要求只記一次，下載完不再排第二次', () async {
+      await request(2, 3);
+      expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);
+      expect(await request(6, 8), DownloadRequestOutcome.afterCurrentRun);
+
+      await finishRound();
+      expect(only().isWaiting, isTrue);
+      expect(only().startChapterUrl, '$bookUrl/6');
+
+      await finishRound();
+      expect(only().isCompleted, isTrue);
+    });
+
+    test('只有起點或終點相同的範圍照要求的順序各排一次', () async {
+      await request(2, 3);
+      await request(6, 8);
+      await request(6, 7);
+      await request(5, 8);
+
+      for (final (from, to) in [(6, 8), (6, 7), (5, 8)]) {
+        await finishRound();
+        expect(only().isWaiting, isTrue);
+        expect(only().startChapterUrl, '$bookUrl/$from');
+        expect(only().endChapterUrl, '$bookUrl/$to');
+      }
+      await finishRound();
+      expect(only().isCompleted, isTrue);
+    });
+
     test('這一輪被讀者暫停的，照樣停著，不排這次要的', () async {
       final running = DownloadTask(
         bookUrl: bookUrl,

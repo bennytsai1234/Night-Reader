@@ -189,7 +189,13 @@ mixin DownloadScheduler on DownloadBase {
           fromUrl: fromUrl,
           toUrl: toUrl,
         );
-        (_requestsAfterRun[owner] ??= []).add(request);
+        // 起訖一樣的已經記著：再排一次也是同樣的章節，只記一次。
+        final requests = _requestsAfterRun[owner] ??= [];
+        if (!requests.any(
+          (kept) => kept.fromUrl == fromUrl && kept.toUrl == toUrl,
+        )) {
+          requests.add(request);
+        }
         return DownloadRequestOutcome.afterCurrentRun;
       }
 

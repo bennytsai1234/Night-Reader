@@ -78,6 +78,9 @@ class _Updates extends BookUpdateService {
   Completer<void>? gate;
   int checks = 0;
 
+  /// 檢查途中書被移出書架或換了書源：結果沒有寫入。
+  bool skips = false;
+
   static Future<void> _noDownload(
     String bookUrl, {
     bool hasNewChapters = false,
@@ -87,6 +90,7 @@ class _Updates extends BookUpdateService {
   Future<BookUpdateCheckResult> check(Book book) async {
     checks++;
     await gate?.future;
+    if (skips) return BookUpdateCheckResult.skipped(bookUrl: book.bookUrl);
     await db.chapterDao.insertChapters(chaptersOf(book.bookUrl, 4));
     return BookUpdateCheckResult(bookUrl: book.bookUrl, newChapterCount: 4);
   }
@@ -392,6 +396,20 @@ void main() {
       final result = await provider.checkForUpdates();
       expect(result.success, isTrue);
       expect(row(provider), (null, false));
+    });
+
+    test('檢查途中移出書架或換了書源：照實說沒有更新，原本的錯誤留著', () async {
+      await storeSource();
+      service.infoFails = true;
+      final provider = await open(updates: _Updates(db)..skips = true);
+      final chapters = provider.totalChapterCount;
+
+      final result = await provider.checkForUpdates();
+      expect(result.success, isFalse);
+      expect(result.hasUpdate, isFalse);
+      expect(result.message, '檢查途中移出書架或換了書源，這次沒有更新');
+      expect(row(provider), (_staleInfo, false));
+      expect(provider.totalChapterCount, chapters);
     });
 
     test(

@@ -1,5 +1,6 @@
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,6 +10,7 @@ import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
@@ -444,6 +446,32 @@ void main() {
     await settle(tester);
     expect((await tester.runAsync(highlightDao.getAll))!.single.id, 10);
     expect(await tester.runAsync(dao.getAll), isEmpty);
+    await closePage(tester);
+  });
+
+  testWidgets('匯出失敗時提示原因，不是沒有反應', (tester) async {
+    const share = MethodChannel('dev.fluttercommunity.plus/share');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var calls = 0;
+    messenger.setMockMethodCallHandler(share, (_) async {
+      calls++;
+      throw PlatformException(code: 'unavailable');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(share, null));
+    await pumpPage(tester, [mark(1, '夜雨聽書', excerpt: '燈下的字句')]);
+    final logged = <String>[];
+    AppLog.delegate = (message, _, _, isError) {
+      if (isError) logged.add(message);
+    };
+    addTearDown(() => AppLog.delegate = null);
+
+    await tester.tap(find.byTooltip('匯出書籤與標註'));
+    await settle(tester);
+
+    expect(calls, 1);
+    expect(tester.takeException(), isNull);
+    expect(find.text('匯出失敗：系統功能呼叫失敗'), findsOneWidget);
+    expect(logged, [startsWith('匯出失敗')]);
     await closePage(tester);
   });
 }

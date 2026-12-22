@@ -208,6 +208,8 @@ class SourceGroupManagePage extends StatelessWidget {
     SourceManagerProvider provider,
     String name,
   ) async {
+    // 從選單進來時 [context] 是這一列的，刪掉後就不在了，先取好提示。
+    final notices = AppNotice.of(context);
     final confirmed = await showAppConfirm(
       context: context,
       title: '刪除分組「$name」？',
@@ -217,10 +219,10 @@ class SourceGroupManagePage extends StatelessWidget {
     if (!confirmed) return;
     try {
       await provider.deleteGroup(name);
+      // 確認框開著時清單被別的工作占住（例如開始校驗）就不會刪，不能說刪了。
+      if (!provider.userGroups.contains(name)) notices.show('已刪除分組');
     } catch (error) {
-      if (context.mounted) {
-        AppNotice.of(context).show(failureMessage('刪除分組', error));
-      }
+      notices.show(failureMessage('刪除分組', error));
     }
   }
 }
