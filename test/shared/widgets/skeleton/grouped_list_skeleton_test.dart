@@ -8,6 +8,7 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
+import 'package:provider/provider.dart';
 
 import '../../../support/skeleton_match.dart';
 
@@ -217,6 +218,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('第一列'), findsOneWidget);
     expect(find.text('載入後才知道的第二列'), findsOneWidget);
+  });
+
+  testWidgets('只跟著一個設定重建的列，骨架和那一列本身一樣', (tester) async {
+    final value = ValueNotifier<bool>(true);
+    addTearDown(value.dispose);
+    Widget row(bool value) =>
+        GroupedSwitchRow(title: '開關', value: value, onChanged: (_) {});
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: value,
+        child: MaterialApp(
+          home: Builder(
+            builder: (context) {
+              List<Rect> marks(Widget item) => [
+                for (final mark in GroupedItemShape.of(
+                  item,
+                  context: context,
+                  width: 393,
+                ).marks)
+                  mark.rect,
+              ];
+              expect(
+                marks(
+                  Selector<ValueNotifier<bool>, bool>(
+                    selector: (_, notifier) => notifier.value,
+                    builder: (_, value, _) => row(value),
+                  ),
+                ),
+                marks(row(true)),
+              );
+              return const SizedBox();
+            },
+          ),
+        ),
+      ),
+    );
   });
 
   testWidgets('算不出骨架的元件會被抓出來', (tester) async {
