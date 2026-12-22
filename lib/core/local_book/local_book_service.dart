@@ -23,6 +23,7 @@ import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:path/path.dart' as p;
+import 'package:pool/pool.dart';
 
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -135,58 +136,113 @@ class LocalBookService {
     final print = fingerprint ?? await localBookFingerprint(path);
     // 這一版以前匯入的書先補上指紋，才認得出是不是同一本。
     await fillLocalBookFingerprints(bookDao);
+    // 要等前一個檔加完才輪到，輪到時書架可能已經變了，一律重看一次。
+    Future<Book?> add({Book? updating, BookRevision? revision}) =>
+        _shelfTurn.withResource(() async {
+          final kept = await _keepSameOriginal(
+            print,
+            path,
+            bookDao: bookDao,
+            chapterDao: chapterDao,
+          );
+          if (kept != null) return kept;
+          if (updating == null || revision == null) {
+            return _addNew(
+              path,
+              print,
+              bookDao: bookDao,
+              chapterDao: chapterDao,
+              name: name,
+              author: author,
+              charset: charset,
+            );
+          }
+          _ensureNotOpen(updating);
+          return _updateOriginal(
+            updating,
+            path,
+            print,
+            revision: revision,
+            bookDao: bookDao,
+            chapterDao: chapterDao,
+            contentDao: contentDao,
+          );
+        });
+
+    if (askUpdate == null ||
+        (await bookDao.getInBookshelfByFingerprint(print)).isNotEmpty) {
+      return add();
+    }
+    final existing = await _sameNamedShelfBook(path, bookDao);
+    if (existing == null) return add();
+    _ensureNotOpen(existing);
+    // 問讀者的這段時間也可能被移出書架，版本在問之前就記下。
+    final revision = await bookDao.revisionOf(existing.bookUrl);
+    return await askUpdate(existing)
+        ? add(updating: existing, revision: revision)
+        : add();
+  }
+
+  /// 一次只加一個檔：檔名有沒有人用、書架上有沒有同一本，都是先看再寫，
+  /// 兩個檔同時加（匯入的途中又從別的 App 分享進來、同步正在下載）會挑到
+  /// 同一個檔名，把對方的原檔蓋掉。問讀者要不要更新時不佔著。
+  static final _shelfTurn = Pool(1);
+
+  /// 開著的書不換檔：閱讀器還拿著舊的章節範圍，關掉時也會把舊位置寫回去。
+  static void _ensureNotOpen(Book book) {
+    if (BooksInUse.bookUrls.contains(book.bookUrl)) {
+      throw LocalBookContentException('《${book.name}》正開著，關掉後再加入一次');
+    }
+  }
+
+  /// 書架上已經有指紋是 [print] 的書：原檔不見了的補回去，傳回那本。沒有時
+  /// 傳回 null。
+  Future<Book?> _keepSameOriginal(
+    String print,
+    String path, {
+    required BookDao bookDao,
+    required ChapterDao chapterDao,
+  }) async {
     final same = await bookDao.transaction(
       () async => [
         for (final book in await bookDao.getInBookshelfByFingerprint(print))
           (book: book, revision: await bookDao.revisionOf(book.bookUrl)),
       ],
     );
-    if (same.isNotEmpty) {
-      await _restoreMissingOriginal(
-        [for (final entry in same) entry.book],
+    if (same.isEmpty) return null;
+    await _restoreMissingOriginal(
+      [for (final entry in same) entry.book],
+      path,
+      bookDao: bookDao,
+    );
+    final missing = <_ShelfBook>[];
+    for (final entry in same) {
+      if (!await File(filePathOf(entry.book)).exists()) missing.add(entry);
+    }
+    if (missing.isNotEmpty) {
+      final moved = await _moveMissingBooks(
+        missing,
         path,
         bookDao: bookDao,
+        chapterDao: chapterDao,
       );
-      final missing = <_ShelfBook>[];
-      for (final entry in same) {
-        if (!await File(filePathOf(entry.book)).exists()) missing.add(entry);
-      }
-      if (missing.isNotEmpty) {
-        final moved = await _moveMissingBooks(
-          missing,
-          path,
-          bookDao: bookDao,
-          chapterDao: chapterDao,
-        );
-        if (moved != null) return moved;
-      }
-      // 放回原檔的這段時間書可能被移出書架，照現在的書架回答。
-      final kept = await bookDao.getInBookshelfByFingerprint(print);
-      return kept.firstOrNull ?? (throw LocalBookRemovedException());
+      if (moved != null) return moved;
     }
-    if (askUpdate != null) {
-      final existing = await _sameNamedShelfBook(path, bookDao);
-      // 開著的書不換檔：閱讀器還拿著舊的章節範圍，關掉時也會把舊位置寫回去。
-      if (existing != null && BooksInUse.bookUrls.contains(existing.bookUrl)) {
-        throw LocalBookContentException('《${existing.name}》正開著，關掉後再加入一次');
-      }
-      // 問讀者的這段時間也可能被移出書架，版本在問之前就記下。
-      final revision = existing == null
-          ? null
-          : await bookDao.revisionOf(existing.bookUrl);
-      if (existing != null && revision != null && await askUpdate(existing)) {
-        return _updateOriginal(
-          existing,
-          path,
-          print,
-          revision: revision,
-          bookDao: bookDao,
-          chapterDao: chapterDao,
-          contentDao: contentDao,
-        );
-      }
-    }
+    // 放回原檔的這段時間書可能被移出書架，照現在的書架回答。
+    final kept = await bookDao.getInBookshelfByFingerprint(print);
+    return kept.firstOrNull ?? (throw LocalBookRemovedException());
+  }
 
+  /// 複製進本地書資料夾、解析、連同章節寫進資料庫；解析不了傳回 null。
+  Future<Book?> _addNew(
+    String path,
+    String print, {
+    required BookDao bookDao,
+    required ChapterDao chapterDao,
+    String? name,
+    String? author,
+    String? charset,
+  }) async {
     final (path: storedPath, :created) = await storeInLibrary(
       path,
       bookDao: bookDao,

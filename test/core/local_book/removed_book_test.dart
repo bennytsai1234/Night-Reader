@@ -394,6 +394,32 @@ void main() {
     expect(assets.existsSync() ? assets.listSync() : [], isEmpty);
   });
 
+  test('同一個檔同時加入兩次：書架上只有一本', () async {
+    // 大一點的檔，第二次開始時第一次還在複製。
+    final path = await pick('夜航.txt', v1 + '海面很平靜。\n' * 400000);
+
+    final added = await Future.wait([add(path), add(path)]);
+
+    expect(await books.getInBookshelf(), hasLength(1));
+    expect(await library(), ['夜航.txt']);
+    expect(added.map((book) => book!.bookUrl).toSet(), hasLength(1));
+  });
+
+  test('同名、內容不同的兩個檔同時加入：各是一本，內容不混在一起', () async {
+    final first = await pick('夜航.txt', v1);
+    final other = File(p.join(root.path, 'other', '夜航.txt'));
+    await other.parent.create(recursive: true);
+    await other.writeAsString(v2);
+
+    final added = await Future.wait([add(first), add(other.path)]);
+
+    expect(await books.getInBookshelf(), hasLength(2));
+    for (final (i, content) in [v1, v2].indexed) {
+      final file = File(LocalBookService.filePathOf(added[i]!));
+      expect(await file.readAsString(), content);
+    }
+  });
+
   test('換編碼的途中書被移出書架：不把書寫回去', () async {
     final book = (await add(await pick('夜航.txt', v1)))!;
 
