@@ -89,6 +89,33 @@ void main() {
       expect(await db.bookDao.getByUrl(url), isNull);
     });
 
+    test('抓回詳情時書已移出書架：不把書寫回去', () async {
+      final before = book();
+      await db.bookDao.upsert(before);
+      await db.bookDao.deleteByUrl(url);
+      // 版本在移除之後才取（詳情頁讀到書、還沒取版本的空檔）。
+      final revision = await db.bookDao.revisionOf(url);
+
+      final info = book()..intro = '抓回來的簡介';
+      await db.bookDao.writeIfCurrent(
+        revision,
+        () => db.bookDao.saveFetchedInfo(info, before: before),
+      );
+      expect(await db.bookDao.getByUrl(url), isNull);
+    });
+
+    test('還沒存過、不在書架上的書照常存抓回的詳情', () async {
+      final before = book(inShelf: false);
+      final revision = await db.bookDao.revisionOf(url);
+
+      final info = book(inShelf: false)..intro = '抓回來的簡介';
+      await db.bookDao.writeIfCurrent(
+        revision,
+        () => db.bookDao.saveFetchedInfo(info, before: before),
+      );
+      expect((await db.bookDao.getByUrl(url))!.intro, '抓回來的簡介');
+    });
+
     test('還沒存過的書照常存封面', () async {
       final cover = book(inShelf: false)
         ..customCoverUrl = 'https://img.test/a.jpg';
