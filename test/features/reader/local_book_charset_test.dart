@@ -118,12 +118,12 @@ void main() {
         () => getIt<BookDao>().getByUrl(book.bookUrl),
       );
       if (saved?.charset == 'Big5') break;
-      await settle(tester, const Duration(milliseconds: 100));
+      await settleRound(tester, i);
     }
     expect(saved!.charset, 'Big5');
     final titleFinder = find.textContaining('第一章 開始');
     for (var i = 0; i < 200 && titleFinder.evaluate().isEmpty; i++) {
-      await settle(tester, const Duration(milliseconds: 100));
+      await settleRound(tester, i);
     }
     expect(titleFinder, findsWidgets);
     final chapters = await tester.runAsync(
@@ -135,7 +135,7 @@ void main() {
     // 閱讀器還在換頁中，等畫面上只剩重開的那一個。
     final textView = find.byType(ReaderTextView);
     for (var i = 0; i < 200 && textView.evaluate().length != 1; i++) {
-      await settle(tester, const Duration(milliseconds: 100));
+      await settleRound(tester, i);
     }
     final runtime = tester.widget<ReaderTextView>(textView).runtime;
     // 不在 runAsync 裡等：閱讀器自己這一章還在載時，這裡拿到的是同一份
@@ -143,7 +143,7 @@ void main() {
     ReaderContent? content;
     unawaited(runtime.loadContentAt(0).then((loaded) => content = loaded));
     for (var i = 0; i < 200 && content == null; i++) {
-      await settle(tester, const Duration(milliseconds: 100));
+      await settleRound(tester, i);
     }
     expect(content!.displayText, contains('甲正文內容'));
 
@@ -157,7 +157,7 @@ void main() {
           afterDispose?.readerAnchorJson == null) {
         break;
       }
-      await settle(tester, const Duration(milliseconds: 100));
+      await settleRound(tester, i);
     }
     expect(afterDispose!.durChapterTitle, '第一章 開始');
     expect(afterDispose.charOffset, 0);
