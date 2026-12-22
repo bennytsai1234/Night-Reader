@@ -841,6 +841,34 @@ void main() {
       expect(runtime.state.visibleLocation.charOffset, 200);
     });
 
+    test('a reader retired while the jump is loading does not restart its '
+        'read-aloud', () async {
+      commits = 0;
+      suggestions.clear();
+      followed.clear();
+      final progressSync = start(suggestions: suggestions)..bookOpened();
+      await runtime.openBook();
+      sync.pulled = cloudAt(1, 400);
+      final entered = Completer<void>();
+      final gate = Completer<void>();
+      restore = (_) async {
+        entered.complete();
+        await gate.future;
+        return true;
+      };
+
+      await backToForeground();
+      final jumping = suggestions.single();
+      await entered.future;
+      progressSync.retire();
+      gate.complete();
+      await jumping;
+
+      expect(runtime.state.visibleLocation.charOffset, 400, reason: '跳轉本身成功');
+      expect(followed, isEmpty);
+      expect(commits, 0);
+    });
+
     test('a jump whose position cannot be saved is not recorded', () async {
       await openReader();
       sync.pulled = cloudAt(3, 5);

@@ -355,7 +355,8 @@ class ReaderProgressSync {
     if (!_samePlace(current, since)) return;
     final target = _targetOf(pulled, runtime);
     if (!_samePlace(target, current)) {
-      if (!await _jumpTo(runtime, target)) return;
+      // 跳轉途中閱讀器換掉了（換目錄、改編碼）：舊的朗讀不再接著念。
+      if (!await _jumpTo(runtime, target) || _disposed || _retired) return;
       if (_onJumped case final onJumped?) unawaited(onJumped());
     }
     await _recordSynced(pulled);
