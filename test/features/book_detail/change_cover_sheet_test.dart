@@ -10,6 +10,7 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/platform/app_permission_service.dart';
 import 'package:night_reader/features/book_detail/change_cover_sheet.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -18,6 +19,25 @@ import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 const _source = 'https://cover.example';
+
+/// 使用者拒絕過相簿權限的 iPhone。
+class _DeniedGateway implements AppPermissionGateway {
+  var settingsOpened = 0;
+
+  @override
+  Future<AppPermissionState> status(AppPermissionTarget target) async =>
+      AppPermissionState.permanentlyDenied;
+
+  @override
+  Future<AppPermissionState> request(AppPermissionTarget target) async =>
+      AppPermissionState.permanentlyDenied;
+
+  @override
+  Future<bool> openSystemSettings() async {
+    settingsOpened++;
+    return true;
+  }
+}
 
 void main() {
   late AppDatabase db;
@@ -100,6 +120,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(ChangeCoverSheet), findsNothing);
     expect(find.text('放棄這次的修改？'), findsNothing);
+  });
+
+  testWidgets('相簿權限被拒時提示附「去設定」，按了打開系統設定', (tester) async {
+    final gateway = _DeniedGateway();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Scaffold(
+          body: ChangeCoverSheet(
+            bookName: '甲書',
+            author: '乙作者',
+            permissionService: AppPermissionService(
+              gateway: gateway,
+              isAndroid: () => false,
+              isIOS: () => true,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.runAsync(() async {
+      while (find.text('正在載入封面…').evaluate().isNotEmpty) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+    await tester.tap(find.byTooltip('從相簿選取'));
+    await tester.pumpAndSettle();
+    expect(find.text('未取得相簿權限，無法選取封面圖片'), findsOneWidget);
+    await tester.tap(find.text('去設定'));
+    await tester.pumpAndSettle();
+    expect(gateway.settingsOpened, 1);
   });
 
   // 整區載入用骨架、不放置中轉圈；封面載入中鋪骨架底色、到了淡入

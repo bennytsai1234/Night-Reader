@@ -568,6 +568,21 @@ void main() {
     expect((await bookDao.getByUrl(book('乙').bookUrl))!.group, 0);
   });
 
+  testWidgets('管理分組刪掉一個分組後提示已刪除', (tester) async {
+    await setUpShelf([book('甲')]);
+    await provider.createGroup('待讀');
+    await provider.createGroup('武俠');
+    await pumpShelf(tester);
+    await openGroupsMenu(tester);
+    for (final label in ['管理分組', '武俠', '刪除分組', '刪除']) {
+      await tester.tap(find.text(label).last);
+      await tester.pumpAndSettle();
+    }
+    expect(provider.groups.single.groupName, '待讀');
+    // 面板底下的書架也有一份，只有畫在面板上面的那份點得到。
+    expect(find.text('已刪除分組').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('書架單本與多選移出都先說明無法復原，取消保留書籍', (tester) async {
     await setUpShelf([book('甲'), book('乙')]);
     await pumpShelf(tester);

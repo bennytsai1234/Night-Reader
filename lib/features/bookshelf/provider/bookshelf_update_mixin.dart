@@ -9,6 +9,9 @@ import 'package:night_reader/core/download/book_update_service.dart';
 
 import 'bookshelf_provider_base.dart';
 
+/// 多選檢查更新的結果：只有真的查過的網路書；[ended] 是還有書沒查就結束。
+typedef BatchUpdateResult = ({List<BookUpdateCheckResult> results, bool ended});
+
 ///BookshelfProvider 的更新與網絡同步邏輯擴展
 mixin BookshelfUpdateMixin on BookshelfProviderBase {
   /// 書架更新同時檢查的書數，與目錄多頁抓取的並行數（4）相同：書架上
@@ -166,26 +169,33 @@ mixin BookshelfUpdateMixin on BookshelfProviderBase {
     book.canUpdate = value;
   }
 
-  /// 明確選了這些書才檢查，所以不看 [Book.canUpdate]。
-  Future<List<BookUpdateCheckResult>> batchCheckUpdate(Set<String> urls) async {
-    final selected = await _booksForUrls(urls);
+  /// 明確選了這些書才檢查，所以不看 [Book.canUpdate]；本地書沒有更新，略過。
+  /// [ending] 每查下一本之前問一次，變成 true 就不再往下查：正在查的那本照樣
+  /// 查完（書籍詳情等可能正接著同一次），查到的都留下。
+  Future<BatchUpdateResult> batchCheckUpdate(
+    Set<String> urls, {
+    bool Function()? ending,
+  }) async {
+    final selected = [
+      for (final book in await _booksForUrls(urls))
+        if (!book.isLocal) book,
+    ];
     final results = <BookUpdateCheckResult>[];
     // 以增減計數：單本與批次的檢查可能同時進行，先結束的那次只扣掉自己的
     // 剩餘數，不會把另一次的進度歸零。
-    var remaining = selected.where((book) => !book.isLocal).length;
+    var remaining = selected.length;
     updatingCount += remaining;
     notifyListeners();
     try {
       for (final book in selected) {
+        if (ending?.call() ?? false) break;
         results.add(await checkBookUpdate(book));
-        if (!book.isLocal && remaining > 0) {
-          remaining--;
-          updatingCount--;
-          notifyListeners();
-        }
+        remaining--;
+        updatingCount--;
+        notifyListeners();
       }
       await loadBooks();
-      return results;
+      return (results: results, ended: remaining > 0);
     } finally {
       updatingCount -= remaining;
       notifyListeners();

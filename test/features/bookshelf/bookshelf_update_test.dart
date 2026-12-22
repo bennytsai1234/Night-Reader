@@ -217,10 +217,50 @@ void main() {
     test('an explicit check still covers a book out of updates', () async {
       await bookDao.upsert(shelfBook('https://a.example/2', canUpdate: false));
 
-      final results = await provider.batchCheckUpdate({'https://a.example/2'});
+      final result = await provider.batchCheckUpdate({'https://a.example/2'});
 
-      expect(results, hasLength(1));
+      expect(result.results, hasLength(1));
+      expect(result.ended, isFalse);
       expect(await lastCheckTimeOf('https://a.example/2'), greaterThan(0));
+    });
+
+    test('多選檢查按結束：正在查的那本查完就停，單本檢查照跑，結束後馬上能再查', () async {
+      const urls = {
+        'https://a.example/1',
+        'https://a.example/2',
+        'https://a.example/3',
+      };
+      await bookDao.upsertAll([
+        for (final url in urls) shelfBook(url),
+        shelfBook('https://a.example/single'),
+      ]);
+      final sources = WaitingBookSourceDao.install(db);
+
+      var ending = false;
+      final batch = provider.batchCheckUpdate(urls, ending: () => ending);
+      await sources.began.future;
+      final single = provider.checkBookUpdate(
+        shelfBook('https://a.example/single'),
+      );
+      expect(provider.updatingCount, 3);
+      ending = true;
+      sources.finish.complete();
+
+      final result = await batch;
+      expect(result.ended, isTrue);
+      expect(result.results.map((r) => r.bookUrl), ['https://a.example/1']);
+      expect(provider.updatingCount, 0);
+      expect(await lastCheckTimeOf('https://a.example/1'), greaterThan(0));
+      expect(await lastCheckTimeOf('https://a.example/2'), 0);
+      expect(await lastCheckTimeOf('https://a.example/3'), 0);
+
+      expect((await single).bookUrl, 'https://a.example/single');
+      expect(await lastCheckTimeOf('https://a.example/single'), greaterThan(0));
+      expect(provider.updatingCount, 0);
+
+      final again = await provider.batchCheckUpdate(urls);
+      expect(again.ended, isFalse);
+      expect(again.results, hasLength(3));
     });
 
     test('pulling down while a refresh runs joins it', () async {

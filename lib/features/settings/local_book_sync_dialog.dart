@@ -48,6 +48,9 @@ Future<void> runLocalBookSync(BuildContext context, SyncService sync) async {
     title: '同步本地書？',
     message: localBookSyncSummary(plan),
     confirmLabel: '開始同步',
+    irreversible:
+        plan.of(LocalBookAction.removeHere).isNotEmpty ||
+        plan.of(LocalBookAction.deleteRemote).isNotEmpty,
   );
   if (!confirmed || !context.mounted) return;
 
