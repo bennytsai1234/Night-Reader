@@ -387,6 +387,7 @@ void main() {
         find.byType(TextField).at(0),
         'https://dav.example',
       );
+      await tester.pump();
       await tester.tap(find.text('連線並開始全面同步'));
       await tester.pump();
       for (var i = 0; i < 2; i++) {
@@ -457,6 +458,7 @@ void main() {
       await tester.tap(find.text('WebDAV'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).at(0), url);
+      await tester.pump();
       await tester.tap(find.textContaining('全面同步'));
       await tester.pump();
       await tester.tap(find.byTooltip('返回'));
