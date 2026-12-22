@@ -248,6 +248,7 @@ void main() {
     });
   });
 
+  // 用很小的塊讀幾萬次檔，Windows 上會超過預設的 30 秒。
   test('隨機內容、隨機塊大小都和整份切的一樣', () async {
     final random = Random(20261203);
     const pieces = [
@@ -312,7 +313,7 @@ void main() {
         reason: 'round $round $charset',
       );
     }
-  });
+  }, timeout: const Timeout(Duration(minutes: 3)));
 
   test('一章的字數一塊一塊算，和整段解碼的長度一樣', () async {
     for (final (charset, bom) in encodings) {
