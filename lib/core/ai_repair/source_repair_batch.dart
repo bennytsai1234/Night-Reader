@@ -908,38 +908,45 @@ class SourceRepairBatch extends ChangeNotifier {
 /// AI 確認無法修復：標「AI 修不好」，下次整批修復跳過（ADR 0054）。
 /// 網站不穩定時另外標狀態並列入建議清理，讓使用者自行選擇移除。
 /// 這段時間已刪掉的書源不寫。
-Future<void> markAiUnfixable(BookSource source, String? reason) async {
-  final dao = getIt<BookSourceDao>();
-  final current = await dao.getByUrl(source.bookSourceUrl);
-  if (current == null) return;
-  final unstable = reason == 'site_unstable';
-  if (current.hasGroupTag(aiUnfixableSourceGroupTag) &&
-      (!unstable || current.hasGroupTag(unstableSourceGroupTag))) {
-    return;
-  }
-  if (unstable) {
-    current
-      ..removeInvalidGroups()
-      ..removeErrorComment()
-      ..addHealthGroups(upstreamHealth(unstableSourceGroupTag))
-      ..addErrorComment('AI：網站不穩定，無法修復');
-  }
-  current.addGroup(aiUnfixableSourceGroupTag);
-  await dao.upsert(current);
-}
+Future<void> markAiUnfixable(BookSource source, String? reason) =>
+    _mark(source, (current) {
+      final unstable = reason == 'site_unstable';
+      if (current.hasGroupTag(aiUnfixableSourceGroupTag) &&
+          (!unstable || current.hasGroupTag(unstableSourceGroupTag))) {
+        return false;
+      }
+      if (unstable) {
+        current
+          ..removeInvalidGroups()
+          ..removeErrorComment()
+          ..addHealthGroups(upstreamHealth(unstableSourceGroupTag))
+          ..addErrorComment('AI：網站不穩定，無法修復');
+      }
+      current.addGroup(aiUnfixableSourceGroupTag);
+      return true;
+    });
 
 /// 網站不在了：書源標「網站失效」（ADR 0054），原因寫進錯誤註解；書源在這
 /// 段時間被刪掉了就不寫。
-Future<void> markSiteGone(BookSource source, String detail) async {
+Future<void> markSiteGone(BookSource source, String detail) =>
+    _mark(source, (current) {
+      current
+        ..removeInvalidGroups()
+        ..removeErrorComment()
+        ..addHealthGroups(upstreamHealth(siteBrokenSourceGroupTag))
+        ..addErrorComment('網站: $detail');
+      return true;
+    });
+
+/// 照現在的那一份書源改標記；[edit] 傳回要不要寫，刪掉了的不寫。讀與寫在
+/// 同一個交易裡：整列寫回，中間別處（同步、書源編輯）改的不會被蓋掉、
+/// 刪掉的不會被加回來。
+Future<void> _mark(BookSource source, bool Function(BookSource current) edit) {
   final dao = getIt<BookSourceDao>();
-  final current = await dao.getByUrl(source.bookSourceUrl);
-  if (current == null) return;
-  current
-    ..removeInvalidGroups()
-    ..removeErrorComment()
-    ..addHealthGroups(upstreamHealth(siteBrokenSourceGroupTag))
-    ..addErrorComment('網站: $detail');
-  await dao.upsert(current);
+  return dao.transaction(() async {
+    final current = await dao.getByUrl(source.bookSourceUrl);
+    if (current != null && edit(current)) await dao.upsert(current);
+  });
 }
 
 /// 網站搬到 [movedTo]（`https://www.new.example`）：書源網址換開頭，規則裡寫死的

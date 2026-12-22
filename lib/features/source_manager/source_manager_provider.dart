@@ -1573,24 +1573,28 @@ class SourceManagerProvider with ChangeNotifier {
   Future<int> clearCheckMarks([Set<String>? urls]) async {
     if (!_beginBatchOperation()) return 0;
     try {
-      final targets = urls == null
-          ? await _dao.getAll()
-          : [for (final url in urls) ?await _dao.getByUrl(url)];
       final changed = <BookSource>[];
-      for (final source in targets) {
-        final group = source.bookSourceGroup;
-        final comment = source.bookSourceComment;
-        source
-          ..removeInvalidGroups()
-          ..removeGroup(aiUnfixableSourceGroupTag)
-          ..removeErrorComment();
-        if (source.bookSourceGroup != group ||
-            source.bookSourceComment != comment) {
-          source.lastCheckTime = 0;
-          changed.add(source);
+      // 整列讀出來再寫回：放在同一個交易裡，中間別處（同步）改的不會被
+      // 蓋掉、刪掉的不會被加回來。
+      await _dao.transaction(() async {
+        final targets = urls == null
+            ? await _dao.getAll()
+            : [for (final url in urls) ?await _dao.getByUrl(url)];
+        for (final source in targets) {
+          final group = source.bookSourceGroup;
+          final comment = source.bookSourceComment;
+          source
+            ..removeInvalidGroups()
+            ..removeGroup(aiUnfixableSourceGroupTag)
+            ..removeErrorComment();
+          if (source.bookSourceGroup != group ||
+              source.bookSourceComment != comment) {
+            source.lastCheckTime = 0;
+            changed.add(source);
+          }
         }
-      }
-      if (changed.isNotEmpty) await _dao.upsertAll(changed);
+        if (changed.isNotEmpty) await _dao.upsertAll(changed);
+      });
       if (urls == null) {
         checkService.clearLastReport();
       } else {

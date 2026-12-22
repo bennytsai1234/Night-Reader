@@ -23,10 +23,27 @@ class _Job implements BackgroundJob {
   void openFromNotification() {}
 }
 
+/// 讀出書源之後、寫回之前，別處（同步、書源編輯）剛好也來寫。
+class _RacingDao extends BookSourceDao {
+  _RacingDao(super.db);
+  Future<void> Function()? onRead;
+  Future<void>? other;
+
+  @override
+  Future<List<BookSource>> getAll() async {
+    final sources = await super.getAll();
+    final race = onRead;
+    onRead = null;
+    // 別處的寫入不在這裡的交易裡。
+    if (race != null) other = Zone.root.run(race);
+    return sources;
+  }
+}
+
 void main() {
   final checkedAt = DateTime(2026, 11, 11).millisecondsSinceEpoch;
   late AppDatabase db;
-  late BookSourceDao dao;
+  late _RacingDao dao;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -35,7 +52,7 @@ void main() {
       await SharedPreferences.getInstance(),
     );
     db = AppDatabase.forTesting(NativeDatabase.memory());
-    dao = BookSourceDao(db);
+    dao = _RacingDao(db);
     GetIt.instance.registerSingleton<BookSourceDao>(dao);
     GetIt.instance.registerLazySingleton<CheckSourceService>(
       CheckSourceService.new,
@@ -145,6 +162,28 @@ void main() {
       expect(cleared.bookSourceComment, '作者的說明');
     },
   );
+
+  test('clearing marks neither writes over rules changed elsewhere meanwhile '
+      'nor brings back a source deleted meanwhile', () async {
+    final provider = await loadedProvider();
+    dao.onRead = () async {
+      await db.customStatement(
+        "UPDATE book_sources SET searchUrl = '/new?q={{key}}' "
+        "WHERE bookSourceUrl = 'https://quarantined.example'",
+      );
+      await db.customStatement(
+        "DELETE FROM book_sources WHERE bookSourceUrl = 'https://login.example'",
+      );
+    };
+
+    await provider.clearCheckMarks();
+    await dao.other;
+
+    final quarantined = (await dao.getByUrl('https://quarantined.example'))!;
+    expect(quarantined.searchUrl, '/new?q={{key}}');
+    expect(quarantined.isQuarantined, isFalse);
+    expect(await dao.getByUrl('https://login.example'), isNull);
+  });
 
   test('clearing the selected sources leaves the others marked', () async {
     final provider = await loadedProvider();
