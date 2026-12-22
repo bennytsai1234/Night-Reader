@@ -8,6 +8,7 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -26,6 +27,9 @@ class _DirPathProvider extends PathProviderPlatform {
 
   @override
   Future<String?> getApplicationDocumentsPath() async => path;
+
+  @override
+  Future<String?> getApplicationSupportPath() async => p.join(path, 'support');
 }
 
 void main() {
@@ -165,6 +169,125 @@ void main() {
     final shelf = await bookDao.getInBookshelf();
     expect(shelf, hasLength(1));
     expect(shelf.single.totalChapterNum, 2);
+  });
+
+  group('確認移出的視窗開著時，書換了網址', () {
+    /// 還原另一台的備份：書指著這台寫不進去的位置，原檔不在這台。傳回書現在
+    /// 的網址。
+    Future<String> importLost(String name, {String? text}) async {
+      final before = {for (final book in await bookDao.getAll()) book.bookUrl};
+      await provider.importLocalBookPath(
+        await pick(name, '第一章 開始\n${text ?? name}'),
+      );
+      final book = (await bookDao.getInBookshelf()).singleWhere(
+        (book) => !before.contains(book.bookUrl),
+      );
+      final blocked = File(p.join(documents.path, 'blocked'))
+        ..writeAsStringSync('不是資料夾');
+      final lost = 'local://${p.join(blocked.path, name)}';
+      await bookDao.deleteByUrl(book.bookUrl);
+      await bookDao.upsert(book.copyWith(bookUrl: lost));
+      await File(book.bookUrl.replaceFirst('local://', '')).delete();
+      await provider.loadBooks();
+      return lost;
+    }
+
+    /// 從別的 App 再開一次同一個檔：書換到新檔案。
+    Future<void> openAgain(String name) async {
+      expect(
+        await provider.importLocalBookPath(await pick(name, '第一章 開始\n$name')),
+        isTrue,
+      );
+    }
+
+    /// 書又換了網址（換源也走這條）。
+    Future<void> switchUrl(String from, String to) async {
+      final book = (await bookDao.getByUrl(from))!;
+      await bookDao.deleteByUrl(from);
+      await bookDao.upsert(book.copyWith(bookUrl: to));
+      AppEventBus().fire(
+        AppEventBus.bookSwitched,
+        data: BookSwitchedEvent(fromBookUrl: from, toBookUrl: to),
+      );
+      await provider.loadBooks();
+    }
+
+    String elsewhere(String name) =>
+        'local://${p.join(documents.path, 'elsewhere', name)}';
+
+    Future<List<String>> shelfNames() async => [
+      for (final book in await bookDao.getInBookshelf()) book.name,
+    ];
+
+    test('換到新檔案後才按確認：書移出了，新檔案也不留', () async {
+      final lost = await importLost('甲.txt');
+      await openAgain('甲.txt');
+      final moved = (await bookDao.getInBookshelf()).single.bookUrl;
+      expect(moved, isNot(lost));
+
+      await provider.deleteBook(lost);
+
+      expect(await bookDao.getAll(), isEmpty);
+      expect(provider.books, isEmpty);
+      expect(await File(moved.replaceFirst('local://', '')).exists(), isFalse);
+    });
+
+    test('多選：換到新檔案的和沒換的都移出，沒選的留著', () async {
+      final first = await importLost('甲.txt');
+      final second = await importLost('乙.txt');
+      await provider.importLocalBookPath(await pick('己.txt', '第一章 開始\n己'));
+      await provider.importLocalBookPath(await pick('庚.txt', '第一章 開始\n庚'));
+      final third = (await bookDao.getInBookshelf())
+          .singleWhere((book) => book.name == '己')
+          .bookUrl;
+      await openAgain('甲.txt');
+      await openAgain('乙.txt');
+
+      await provider.deleteBooks({first, second, third});
+
+      expect(await shelfNames(), ['庚']);
+    });
+
+    test('換了好幾次，或換回原本的網址：移出的都是那一本', () async {
+      final lost = await importLost('甲.txt');
+      await openAgain('甲.txt');
+      final moved = (await bookDao.getInBookshelf()).single.bookUrl;
+      await switchUrl(moved, elsewhere('second.txt'));
+      await switchUrl(elsewhere('second.txt'), elsewhere('third.txt'));
+      await provider.deleteBook(lost);
+      expect(await bookDao.getAll(), isEmpty);
+
+      final other = await importLost('乙.txt');
+      await switchUrl(other, elsewhere('away.txt'));
+      await switchUrl(elsewhere('away.txt'), other);
+      await provider.deleteBook(other);
+      expect(await bookDao.getAll(), isEmpty);
+    });
+
+    test('原本的網址後來是另一本書，它又被移出了：不會移出換走的那一本', () async {
+      final first = await importLost('甲.txt');
+      await switchUrl(first, elsewhere('moved.txt'));
+      final other = await importLost('甲.txt', text: '另一本');
+      expect(other, first);
+      await bookDao.deleteByUrl(other);
+
+      await provider.deleteBook(other);
+
+      expect(
+        [for (final book in await bookDao.getAll()) book.bookUrl],
+        [elsewhere('moved.txt')],
+      );
+    });
+
+    test('書早就不在書架上：什麼都不做，也不算失敗', () async {
+      final lost = await importLost('甲.txt');
+      await provider.importLocalBookPath(await pick('乙.txt', '第一章 開始\n乙'));
+      await bookDao.deleteByUrl(lost);
+
+      await provider.deleteBook(lost);
+
+      expect(await shelfNames(), ['乙']);
+    });
   });
 
   testWidgets('更新的提示框：按「更新」是更新，按「另加一本」或關掉是另加', (tester) async {

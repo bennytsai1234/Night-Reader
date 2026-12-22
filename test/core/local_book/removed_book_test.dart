@@ -5,15 +5,18 @@ import 'package:archive/archive.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
+import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
@@ -186,6 +189,31 @@ void main() {
       );
       final assets = await AppStoragePaths.bookAssetsDir();
       expect(assets.existsSync() ? assets.listSync() : [], isEmpty);
+    });
+
+    test('換到新檔案時正開著的書：清理用的網址跟著換，閱讀器不重開', () async {
+      final lost = await lostBook();
+      final getIt = GetIt.instance..registerSingleton<AppDatabase>(db);
+      addTearDown(getIt.reset);
+      final open = BooksInUse.hold(lost.bookUrl);
+      addTearDown(open.release);
+      await open.revision;
+      final switches = <String>[];
+      final listening = AppEventBus().onName(AppEventBus.bookSwitched).listen((
+        event,
+      ) {
+        final BookSwitchedEvent(:fromBookUrl, :toBookUrl) =
+            event.data as BookSwitchedEvent;
+        switches.add('$fromBookUrl $toBookUrl');
+      });
+      addTearDown(listening.cancel);
+
+      final moved = (await add(await pick('夜航.txt', v1)))!;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(switches, ['${lost.bookUrl} ${moved.bookUrl}']);
+      expect(BooksInUse.bookUrls, {moved.bookUrl});
+      expect(await open.replacement(books), isNull);
     });
 
     test('複製途中讀了幾頁、換了封面：書換到新檔案，照最新的', () async {

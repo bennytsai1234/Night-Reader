@@ -16,6 +16,7 @@ import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/local_book_fingerprint.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/engine/book/book_help.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
@@ -719,6 +720,17 @@ class LocalBookService {
           });
         }
       });
+      // 開著的詳情頁、正要確認移出的書架還拿著舊網址，寫好就馬上通知，不等
+      // 下面清檔。
+      for (final (:from, :to, oldAssets: _) in moved) {
+        AppEventBus().fire(
+          AppEventBus.bookSwitched,
+          data: BookSwitchedEvent(
+            fromBookUrl: from.bookUrl,
+            toBookUrl: to.bookUrl,
+          ),
+        );
+      }
     } finally {
       // 沒有書指著的都是這次準備了卻沒用到的：失敗、書移出了、或每一本都
       // 另外複製了一份。

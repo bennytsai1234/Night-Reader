@@ -101,10 +101,15 @@ class _Storage implements BookStorageService {
   final List<String> discarded;
 
   @override
-  Future<void> discardBook(Book book) {
+  Future<bool> discardBook(Book book) async {
     discarded.add(book.bookUrl);
-    return books.deleteByUrl(book.bookUrl);
+    await books.deleteByUrl(book.bookUrl);
+    return true;
   }
+
+  @override
+  Future<void> removeFromShelf(String Function() currentUrl) =>
+      throw UnimplementedError();
 
   @override
   Future<void> discardUnshelvedBooks() => throw UnimplementedError();

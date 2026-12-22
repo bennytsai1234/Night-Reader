@@ -9,7 +9,7 @@ import 'package:night_reader/core/models/book/book.dart';
 /// 正開著的書：書籍詳情與閱讀器開著時各登記一筆，關掉時放掉。清掉書架以外
 /// 的書時跳過這些（`BookStorageService.discardUnshelvedBooks`）：開 App 後
 /// 清理還在跑時就能打開書，從閱讀器也能進設定還原備份。照書的網址記，換源
-/// （[AppEventBus.bookSwitched]）時跟著換成新網址。
+/// 或本地書換到新檔案（[AppEventBus.bookSwitched]）時跟著換成新網址。
 class BooksInUse {
   BooksInUse._();
 
@@ -64,10 +64,14 @@ final class BookInUse {
     return opened == null || await books.revisionOf(opened.url) == opened;
   }
 
-  /// 從設定回到閱讀器時，已還原的書要用還原後的進度重新開啟。
+  /// 從設定回到閱讀器時，已還原的書要用還原後的進度重新開啟。本地書不能換源，
+  /// 網址換了只是原檔換了位置，不重開。
   Future<Book?> replacement(BookDao books) async {
     if (await isCurrent(books)) return null;
-    return books.getByUrl(bookUrl);
+    final opened = await revision;
+    final book = await books.getByUrl(bookUrl);
+    if (book != null && book.isLocal && opened?.url != bookUrl) return null;
+    return book;
   }
 
   void release() {

@@ -26,7 +26,8 @@ class AppEventBus {
   /// 書籍詳情讀到或存好封面；data 是 [BookCoverEvent]。
   static const String bookCover = 'bookCover';
 
-  /// 一本書換了書源（網址可能也換了，舊的那筆已刪掉）；data 是
+  /// 一本書換了書源（網址可能也換了，舊的那筆已刪掉），或本地書的原檔放不回
+  /// 原位、換到新檔案（網址跟著換，還是同一本）；data 是
   /// [BookSwitchedEvent]。
   static const String bookSwitched = 'bookSwitched';
 

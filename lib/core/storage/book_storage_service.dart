@@ -3,6 +3,7 @@ import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
@@ -41,11 +42,33 @@ class BookStorageService {
   final DownloadService? _downloadService;
   final BookCoverStorageService _coverStorage;
 
-  Future<void> discardBook(Book book) async {
+  /// 使用者確認移出書架的那本書。確認框開著、或等下載停下的這段時間書可能
+  /// 換了網址（本地書換到新檔案、換源），[currentUrl] 是它現在的網址，照它
+  /// 移出。書早就不在書架上時什麼都不做；書還在卻移不掉時丟出
+  /// [BookNotRemovedException]，不能當成移出了。
+  Future<void> removeFromShelf(String Function() currentUrl) async {
+    for (var attempt = 0; attempt < 5; attempt++) {
+      final url = currentUrl();
+      final book = await _bookDao.getByUrl(url);
+      if (book != null) {
+        if (await discardBook(book)) return;
+        continue;
+      }
+      // 換網址的通知在資料庫寫好之後才送出，等它送到再看是不是換走了。
+      await Future<void>.delayed(Duration.zero);
+      if (currentUrl() == url) return;
+    }
+    throw BookNotRemovedException();
+  }
+
+  /// 刪掉 [book] 與它的目錄、正文、下載任務和檔案。資料庫裡已經沒有這本、
+  /// 或等的途中換了一本時傳回 false。
+  Future<bool> discardBook(Book book) async {
     final url = book.bookUrl;
     final revision = await _bookDao.revisionOf(url);
     // 下載收尾可能還要寫資料庫，先在交易外等。等到刪書提交才放行新任務。
     final lease = await _downloadService?.quiesceForSourceSwitch(book);
+    var found = false;
     try {
       final removed = await _bookDao.writeIfCurrent(revision, () async {
         final stored = await _bookDao.getByUrl(url);
@@ -54,6 +77,7 @@ class BookStorageService {
                 stored.isInBookshelf && !book.isInBookshelf)) {
           return false;
         }
+        found = stored != null;
         if (lease != null) {
           await lease.retireInTransaction(_bookDao.appDatabase);
         } else {
@@ -66,7 +90,7 @@ class BookStorageService {
       });
       if (removed != true) {
         lease?.rolledBack();
-        return;
+        return false;
       }
       lease?.committed();
     } catch (_) {
@@ -74,6 +98,7 @@ class BookStorageService {
       rethrow;
     }
     await _discardFiles(book);
+    return found;
   }
 
   /// 書架以外的書只在打開它的詳情或閱讀器時暫存，離開時就刪；沒刪到的
@@ -128,4 +153,9 @@ class BookStorageService {
       _bookDao,
     );
   }
+}
+
+/// 書還在書架上，這次沒能移出（[BookStorageService.removeFromShelf]）。
+class BookNotRemovedException extends AppException {
+  BookNotRemovedException() : super('這本書正在更新，請再試一次');
 }

@@ -1075,8 +1075,9 @@ class BookDetailProvider extends ChangeNotifier {
       }
     } else {
       try {
-        await _bookStorageService.discardBook(
-          _book.copyWith(isInBookshelf: previous),
+        // 確認框開著時書可能換了網址，照現在的那一本移出。
+        await _bookStorageService.removeFromShelf(
+          () => _switchedBookUrl ?? _book.bookUrl,
         );
       } catch (e) {
         _book.isInBookshelf = previous;
