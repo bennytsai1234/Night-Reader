@@ -11,8 +11,8 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 ///
 /// Legado 匯出的書架只有書名、作者，要一本一本在書源裡找
 /// （[BookshelfExchangeService.importFile]），會花一段時間：開始找時開
-/// 一個不能關的進度框，寫找到第幾本（分母是實際要找的本數，書架上已有的
-/// 不算），可以取消，取消時找到的留著。不用找的直接匯入，不開進度框。
+/// 一個點外面關不掉的進度框，寫找到第幾本（分母是實際要找的本數，書架上
+/// 已有的不算），可以取消，按返回也是取消，取消時找到的留著。不用找的直接匯入，不開進度框。
 Future<String> importBookshelfFile(
   BuildContext context,
   BookshelfFile? file, {
@@ -28,6 +28,9 @@ Future<String> importBookshelfFile(
       barrierDismissible: false,
       builder: (context, setState) => PopScope(
         canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop && !cancel.isCancelled) setState(cancel.cancel);
+        },
         child: AppAlert<bool>(
           title: '匯入書架',
           content: ValueListenableBuilder<(int, int)>(
