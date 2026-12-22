@@ -760,9 +760,10 @@ class SourceManagerProvider with ChangeNotifier {
   final ValueNotifier<int> duplicatesMerged = ValueNotifier(0);
   int lastMergedDuplicates = 0;
 
-  /// 已經為它重讀過清單的那一件修復，與那時它刪、併過幾次書源。
-  RepairRun? _reloadedRun;
-  int _reloadedEdits = 0;
+  /// 上次看到的那一件修復、那時它停了沒（做完或暫停），與它刪過幾次書源。
+  RepairRun? _seenRepair;
+  bool _seenRepairStopped = false;
+  int _seenRepairEdits = 0;
   Set<String> _aiRepairedUrls = const {};
   bool _listeningSync = false;
   bool _syncReloadPending = false;
@@ -787,18 +788,22 @@ class SourceManagerProvider with ChangeNotifier {
     await loadSources(showLoading: false);
   }
 
-  /// 修復在背景做完了（ADR 0058）：存進去的、標了「AI 修不好」的都要重讀；
-  /// 做完之後在結果頁刪了或併了書源也重讀。
+  /// 修復在背景做完或暫停好了（ADR 0058）：存進去的、標了「AI 修不好」的都要
+  /// 重讀；在結果頁刪了書源也重讀，還在修的時候刪的也算。
   void _handleRepairRunsChanged() {
     if (_disposed) return;
     final run = _repairRuns.current;
-    if (run == null || !run.isFinished) return;
-    if (identical(run, _reloadedRun) && run.sourceEdits == _reloadedEdits) {
-      return;
-    }
-    _reloadedRun = run;
-    _reloadedEdits = run.sourceEdits;
-    unawaited(loadSources(showLoading: false));
+    if (run == null) return;
+    final same = identical(run, _seenRepair);
+    final stopped = run.isFinished || run.isPaused;
+    final edits = run.sourceEdits;
+    final reload =
+        (stopped && !(same && _seenRepairStopped)) ||
+        edits != (same ? _seenRepairEdits : 0);
+    _seenRepair = run;
+    _seenRepairStopped = stopped;
+    _seenRepairEdits = edits;
+    if (reload) unawaited(loadSources(showLoading: false));
   }
 
   void _handleCheckServiceChanged() {
