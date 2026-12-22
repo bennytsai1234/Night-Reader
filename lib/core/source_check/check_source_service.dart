@@ -951,7 +951,13 @@ class CheckSourceService extends ChangeNotifier {
     _notifyIfAlive();
   }
 
+  /// 停下這一輪；都校驗完、正在寫結果時按的，寫完就結束，結果照樣算完整。
   void cancel() {
+    if (_phase == _CheckPhase.writing) {
+      _phase = _CheckPhase.stopping;
+      _notifyIfAlive(immediate: true);
+      return;
+    }
     if (!isChecking) return;
     CrashTrail.action('停止校驗書源（做完 $_currentCount／$_totalCount 個）');
     _phase = _CheckPhase.stopping;

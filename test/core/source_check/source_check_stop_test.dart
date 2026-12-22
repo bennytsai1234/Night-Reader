@@ -170,6 +170,28 @@ void main() {
     expect(stuck.workPhase, isNull);
   });
 
+  test('ending while the results are being written shows ending and keeps the '
+      'finished report', () async {
+    final urls = await store(1);
+    final gate = Completer<void>();
+    dao = _SlowWriteDao(db, gate);
+    final service = serviceWith((_) => false);
+    final run = service.check(urls);
+    await until(() => (dao as _SlowWriteDao).writing);
+
+    var notified = 0;
+    service.addListener(() => notified++);
+    service.cancel();
+    expect(service.workPhase, WorkPhase.ending);
+    expect(notified, 1);
+
+    gate.complete();
+    final report = await run;
+    expect(service.workPhase, isNull);
+    expect(report.total, 1);
+    expect(report.plannedCount, isNull, reason: '全部校驗完了，不算中途停止');
+  });
+
   test('sources interrupted by the stop are not counted as checked', () async {
     final urls = await store(3);
     final service = serviceWith((url) => url != urls.first);
