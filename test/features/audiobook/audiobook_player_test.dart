@@ -2525,16 +2525,45 @@ void main() {
       await player.pause();
     }
 
-    /// 關掉 App，過了 [away] 再開同一本。
-    Future<void> reopenAfter(Duration away) async {
+    /// 關掉 App，過了 [away] 再開 App，還沒開書。
+    Future<void> restartAfter(Duration away) async {
       await player.stop();
       await pumpEventQueue();
       player.dispose();
       engine = FakeAudioEngine();
       clock = clock.add(away);
       player = newPlayer();
+    }
+
+    /// 關掉 App，過了 [away] 再開同一本。
+    Future<void> reopenAfter(Duration away) async {
+      await restartAfter(away);
       await player.open(await stored());
       await pumpEventQueue();
+    }
+
+    /// 正從前 10 秒重聽。那一段不算新進度：存的還是 [before]，重聽到一半
+    /// 暫停也是；聽過原本停的地方才往前記。
+    Future<void> expectReplaying(Book before) async {
+      expect(engine.playing, isTrue);
+      expect(engine.position, rewound);
+      expect(player.position.value, rewound);
+
+      engine.advance(rewound + const Duration(seconds: 5));
+      await player.pause();
+      await pumpEventQueue();
+      final replaying = await stored();
+      expect(replaying.charOffset, stopped.inMilliseconds);
+      expect(replaying.progressTime, before.progressTime);
+
+      await player.play();
+      engine.advance(stopped + const Duration(seconds: 1));
+      await player.pause();
+      await pumpEventQueue();
+      expect(
+        (await stored()).charOffset,
+        (stopped + const Duration(seconds: 1)).inMilliseconds,
+      );
     }
 
     test('剛好 10 分鐘不退，超過才退 10 秒', () async {
@@ -2566,6 +2595,35 @@ void main() {
       await reopenAfter(const Duration(minutes: 9));
 
       expect(engine.opened.single.$2, stopped);
+    });
+
+    test('隔天從桌面捷徑打開：停在原處，按播放才退 10 秒，不算新進度', () async {
+      await listenTo();
+      await restartAfter(const Duration(days: 1));
+      final before = await stored();
+      await player.open(before, play: false);
+      await pumpEventQueue();
+      expect(player.phase, AudiobookPhase.paused);
+      expect(player.position.value, stopped);
+
+      await player.play();
+      await expectReplaying(before);
+    });
+
+    test('隔天從桌面捷徑打開，載入途中就按播放：一樣退 10 秒，不算新進度', () async {
+      await listenTo();
+      await restartAfter(const Duration(days: 1));
+      final before = await stored();
+      engine.openGate = Completer<void>();
+      final loading = engine.nextOpen;
+      final opened = player.open(before, play: false);
+      await loading;
+      await player.play();
+      expect(engine.playing, isFalse);
+      engine.openGate!.complete();
+      await opened;
+      await pumpEventQueue();
+      await expectReplaying(before);
     });
 
     test('停在這一集開頭 10 秒內：從這一集開頭播，不回上一集', () async {
