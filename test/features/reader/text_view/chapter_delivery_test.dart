@@ -166,6 +166,8 @@ void main() {
   });
 
   testWidgets('長章從中段開，不等章尾排完就能讀，排完後畫面不動、往回捲接得上', (tester) async {
+    // 慢到章尾在捲動期間都排不完。
+    useFixedLayoutCost(20);
     // 一行的行首，捲動後重新量到的位置才會是同一個字。
     const stop = 7999;
     Future<(ReaderInteractionHarness, int)> open(int count) async {
@@ -218,8 +220,10 @@ void main() {
       _visible();
     }
     await gesture.moveBy(const Offset(0, -32), timeStamp: _step * 82);
-    // 手指還按著，等章尾排完。
-    await tester.pumpAndSettle(_step);
+    // 手指還按著，等章尾排完。還要很多幀，表示剛才整段捲動時章尾都沒排完。
+    final rest = await tester.pumpAndSettle(_step);
+    debugPrint('捲回來後章尾又排了 $rest 幀');
+    expect(rest, greaterThan(20));
     expect(position.pixels, closeTo(start, 0.01));
     expect(_visible(), before);
     expect(reader.runtime.captureVisibleLocation(), progress);

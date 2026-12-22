@@ -8,6 +8,7 @@ import '../../../support/reader_interaction.dart';
 void main() {
   for (final (name, offset) in [('章首', 0), ('章中', 2400)]) {
     testWidgets('$name 開書不會每段各等一幀', (tester) async {
+      useFixedLayoutCost(2);
       const paragraphs = 300;
       final reader = ReaderInteractionHarness();
       await reader.pumpReader(

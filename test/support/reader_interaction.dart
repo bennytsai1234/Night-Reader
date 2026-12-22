@@ -12,6 +12,7 @@ import 'package:night_reader/features/reader/chapter/reader_chapter_repository.d
 import 'package:night_reader/features/reader/text_view/overlay/highlight_marks.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_highlight.dart';
 import 'package:night_reader/features/reader/text_view/core/progress_snapshot.dart';
+import 'package:night_reader/features/reader/text_view/pump/layout_pump.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/reader/text_view/overlay/reader_skeleton_page.dart';
@@ -23,6 +24,14 @@ import 'package:night_reader/features/reader/session/reader_progress_controller.
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+
+/// 這項測試改用固定的排版成本，每個字算 [microsPerChar] 微秒：一幀排多少
+/// 不隨電腦忙閒改變。
+void useFixedLayoutCost(int microsPerChar) {
+  final previous = debugFixedLayoutCost;
+  debugFixedLayoutCost = microsPerChar;
+  addTearDown(() => debugFixedLayoutCost = previous);
+}
 
 /// 正文排好到紙掀完：骨架長完後停著等正文（[LoadingVeilController
 /// .AppMotion.readerVeilRest]），超過才開始呼吸、收住時呼完這一口（從最深起步的
