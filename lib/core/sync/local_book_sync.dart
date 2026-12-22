@@ -582,7 +582,7 @@ class LocalBookSync {
   static const String _tempFolder = 'local_book_sync';
   static const String _comicTempFolder = 'comic_sync';
 
-  /// 同步本地書放暫存檔的資料夾（TXT 上傳前壓縮好的檔、下載還沒解開的檔）。
+  /// 同步本地書放暫存檔的資料夾（TXT 上傳前壓縮好的檔、下載還沒加進書架的檔）。
   static Future<Directory> _tempDir() async {
     final dir = Directory(
       p.join((await AppStoragePaths.temporaryDir()).path, _tempFolder),
@@ -646,21 +646,19 @@ class LocalBookSync {
     return time;
   }
 
-  /// 下載原檔、加進書架。邊收邊寫：TXT 先收進暫存檔、在背景 isolate 邊解壓
-  /// 邊寫；EPUB 直接收進書的資料夾旁的 `.part`。核對過指紋才換成正式的檔名。
+  /// 下載原檔、加進書架。邊收邊寫，都在同步自己的暫存資料夾：TXT 收好後在
+  /// 背景 isolate 邊解壓邊寫，EPUB 直接收。核對過指紋才交給
+  /// [LocalBookService.addToShelf] 選檔名、搬進本地書資料夾：下載要好幾分鐘，
+  /// 途中讀者可能自己匯入同名的書。失敗時只刪暫存檔。
   Future<void> _download(LocalBookTask task, Future<void> stop) async {
     if (task.extension == comicExtension) return _downloadComic(task, stop);
-    final path = await LocalBookService.freeLibraryPath(
-      task.name,
-      '.${task.extension}',
-      bookDao: _bookDao,
-    );
     final txt = task.extension == 'txt';
-    final received = txt
-        ? p.join((await _tempDir()).path, 'download_${task.fingerprint}.txt.gz')
-        : '$path.part';
+    final original = p.join(
+      (await _tempDir()).path,
+      'download_${task.fingerprint}.${task.extension}',
+    );
+    final received = txt ? '$original.gz' : '$original.part';
     final limit = SyncLimits.originalBytesOf(task.extension);
-    final ({bool ok, bool tooLarge}) unpacked;
     try {
       final found = await _store.download(
         originalName(task.fingerprint, task.extension),
@@ -672,49 +670,45 @@ class LocalBookSync {
       if (!found) {
         throw const LocalBookSyncException('雲端找不到這本的原檔，請在另一台再按一次「同步本地書」');
       }
-      unpacked = await _unpackOn(
+      final unpacked = await _unpackOn(
         _run,
         received,
         task.extension,
-        path,
+        original,
         task.fingerprint,
         limit,
       );
-    } finally {
+      if (unpacked.tooLarge) {
+        AppLog.w('同步本地書：原檔解開後超過上限，沒有下載：${task.name}');
+        throw LocalBookSyncException(
+          txt
+              ? SyncLimits.decompressedTooLargeMessage(limit)
+              : SyncLimits.originalFileTooLargeMessage(limit),
+        );
+      }
+      if (!unpacked.ok) {
+        throw const LocalBookSyncException('下載的原檔不完整，下次再試');
+      }
+      // 壓縮檔用不到了，先騰出空間。
       await _deleteQuietly(received);
-    }
-    if (unpacked.tooLarge) {
-      AppLog.w('同步本地書：原檔解開後超過上限，沒有下載：${task.name}');
-      throw LocalBookSyncException(
-        txt
-            ? SyncLimits.decompressedTooLargeMessage(limit)
-            : SyncLimits.originalFileTooLargeMessage(limit),
-      );
-    }
-    if (!unpacked.ok) {
-      throw const LocalBookSyncException('下載的原檔不完整，下次再試');
-    }
-    final Book? book;
-    try {
-      book = await _books.addToShelf(
-        path,
+      final book = await _books.addToShelf(
+        original,
         bookDao: _bookDao,
         chapterDao: _chapterDao,
         fingerprint: task.fingerprint,
         name: task.name,
         author: task.author,
         charset: task.charset,
+        libraryName: task.name,
       );
-    } catch (_) {
-      await _deleteQuietly(path);
-      rethrow;
+      if (book == null) {
+        throw const LocalBookSyncException('這個檔讀不出書的內容');
+      }
+    } finally {
+      await _deleteQuietly(received);
+      // 書架上本來就有同一個檔（指紋相同）時沒有搬走。
+      await _deleteQuietly(original);
     }
-    if (book == null) {
-      await _deleteQuietly(path);
-      throw const LocalBookSyncException('這個檔讀不出書的內容');
-    }
-    // 書架上本來就有同一個檔（指紋相同）時，下載的這份用不到。
-    if (LocalBookService.filePathOf(book) != path) await _deleteQuietly(path);
   }
 
   Future<void> _removeHere(LocalBookTask task) async {
@@ -933,7 +927,7 @@ class LocalBookSync {
       final file = File(path);
       if (await file.exists()) await file.delete();
     } on FileSystemException catch (error) {
-      AppLog.e('刪除下載的本地書原檔失敗', error: error);
+      AppLog.e('刪除同步本地書的暫存檔失敗', error: error);
     }
   }
 }
