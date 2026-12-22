@@ -15,6 +15,7 @@ import 'package:night_reader/core/download/download_failure.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
+import 'package:night_reader/features/settings/sync_status_text.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -553,13 +554,9 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     return AppChrome.of(context).sectionText;
   }
 
-  String _formatTimestamp(int timestamp) {
-    if (timestamp <= 0) return '尚未更新';
-    final dt = DateTime.fromMillisecondsSinceEpoch(timestamp);
-    String two(int value) => value.toString().padLeft(2, '0');
-    return '${dt.year}-${two(dt.month)}-${two(dt.day)} '
-        '${two(dt.hour)}:${two(dt.minute)}';
-  }
+  String _formatTimestamp(int timestamp) => timestamp <= 0
+      ? '尚未更新'
+      : shortDateTime(DateTime.fromMillisecondsSinceEpoch(timestamp));
 }
 
 /// 只在 [select] 從下載服務取出的值變了才重建的一項（[Selector]）。骨架照
