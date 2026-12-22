@@ -312,6 +312,10 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 停止、開了別本時跟著清掉。
   int? _switchingTo;
 
+  /// 這次開書要從哪一集的開頭播；null 是接著上次聽的地方。目錄還沒讀到時從
+  /// 目錄點了某一集也記在這裡，讀到就從那一集播；沒開成時按播放重試照它。
+  int? _openAt;
+
   DateTime? _lastSaved;
 
   /// 播著時上次送進度的時間（[uploadInterval]）；暫停、停止時清掉，再播時
@@ -605,6 +609,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         ? Duration(milliseconds: book.charOffset)
         : Duration.zero;
     _wantPlay = play;
+    _openAt = chapterIndex;
     _moveTo(AudiobookPhase.opening);
     try {
       await _prefsLoaded;
@@ -618,9 +623,10 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       _chapters = chapters;
       var start = Duration.zero;
       DateTime? heardAt;
-      var index = chapterIndex ?? book.chapterIndex;
+      final chosen = _openAt;
+      var index = chosen ?? book.chapterIndex;
       Future<PulledProgress?>? lateProgress;
-      if (chapterIndex == null) {
+      if (chosen == null) {
         // 先記成開著：背景的同步不再改這本，由開書時抓的那一筆決定。
         _markOpen(book);
         final (stored, late) = await _resumePosition(book);
@@ -655,10 +661,18 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     }
   }
 
-  /// 從目錄點了某一集：從頭播。
+  /// 從目錄點了某一集：從頭播。目錄還在讀就先記著，讀到了播那一集。
   Future<void> playChapter(int index) async {
     _commands++;
-    if (_book == null || _chapters.isEmpty) return;
+    if (_book == null) return;
+    if (_chapters.isEmpty) {
+      if (_phase != AudiobookPhase.opening) return;
+      _openAt = index;
+      _wantPlay = true;
+      _silentOpen = false;
+      position.value = Duration.zero;
+      return;
+    }
     await _switchTo(_playable(index));
   }
 
@@ -918,9 +932,9 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     switch (_phase) {
       case AudiobookPhase.idle:
         return;
-      // 打不開：按播放就是重試，接著上次聽的地方。
+      // 打不開：按播放就是重試，從這次要開的地方。
       case AudiobookPhase.openFailed:
-        if (book != null) await open(book);
+        if (book != null) await open(book, chapterIndex: _openAt);
       // 這一集播不出來：從停下的地方重新載入；播完了：從這一集開頭。
       case AudiobookPhase.failed:
         await _load(_index, start: _progress, heardAt: _heardAt, play: true);

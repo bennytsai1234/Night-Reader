@@ -3143,6 +3143,53 @@ void main() {
       expect(player.book?.bookUrl, other.bookUrl);
       expect(player.playing, isTrue);
     });
+
+    test('開書還在抓目錄時從目錄點了某一集：開好播點的那一集', () async {
+      final other = await bookWithoutChapters();
+      source.chapterList = Completer();
+      final opening = player.open(other, play: false);
+      await pumpEventQueue();
+      await player.open(other, chapterIndex: 2);
+      source.chapterList!.complete([
+        for (var i = 0; i <= 6; i++)
+          BookChapter(
+            url: 'https://audio.test/b2/ep$i',
+            title: '第 $i 集',
+            bookUrl: other.bookUrl,
+            index: i,
+          ),
+      ]);
+      await opening;
+
+      expect(
+        engine.opened.single.$1.toString(),
+        'https://audio.test/b2/ep2.mp3',
+      );
+      expect(player.playing, isTrue);
+    });
+
+    test('從目錄點某一集開書沒開成，按播放鍵重試：播點的那一集', () async {
+      final other = await bookWithoutChapters();
+      source.chapterList = Completer()..complete(null);
+      await player.open(other, chapterIndex: 2);
+      expect(player.phase, AudiobookPhase.openFailed);
+      source.chapterList = Completer()
+        ..complete([
+          for (var i = 0; i <= 6; i++)
+            BookChapter(
+              url: 'https://audio.test/b2/ep$i',
+              title: '第 $i 集',
+              bookUrl: other.bookUrl,
+              index: i,
+            ),
+        ]);
+      await player.play();
+
+      expect(
+        engine.opened.single.$1.toString(),
+        'https://audio.test/b2/ep2.mp3',
+      );
+    });
   });
 
   test('音訊網址取正文第一個非空行，去掉縮排', () {
