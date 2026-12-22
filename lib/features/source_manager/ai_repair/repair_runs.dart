@@ -334,6 +334,8 @@ abstract class RepairRun extends ChangeNotifier implements BackgroundJob {
       case _RunStage.working:
         stop();
         changed();
+        // 正在暫停時按的：書源管理的狀態列也要換成「正在結束…」。
+        notifyListeners();
         return;
       case _RunStage.paused || _RunStage.resuming:
         _stage = _RunStage.endingPaused;

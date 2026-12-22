@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -405,6 +406,9 @@ enum _CheckPhase {
   /// 校驗中：照常派發書源。
   checking,
 
+  /// 全部校驗完，剩下的結果正在寫進資料庫。
+  writing,
+
   /// 按了停止（或服務放掉了）：不再派發，等跑著的書源停下、結果寫進資料庫。
   stopping,
 }
@@ -466,6 +470,14 @@ class CheckSourceService extends ChangeNotifier {
   final SourceCheckDiagnostics diagnostics;
 
   bool get isChecking => _phase == _CheckPhase.checking;
+
+  /// 這一輪走到哪：結果寫完之前都算做著，按了停止是正在結束；沒有在校驗是
+  /// null。暫停只有背景工作知道（`SourceCheckJob`）。
+  WorkPhase? get workPhase => switch (_phase) {
+    _CheckPhase.idle => null,
+    _CheckPhase.checking || _CheckPhase.writing => WorkPhase.running,
+    _CheckPhase.stopping => WorkPhase.ending,
+  };
 
   /// 已結束（含取消）的校驗次數；結果全部寫進資料庫後才加一，
   /// 書源清單看到它變了就重新讀取。
@@ -635,7 +647,7 @@ class CheckSourceService extends ChangeNotifier {
       _appendLog('校驗停下了，校驗了 $_currentCount / $_totalCount 個，結果照留');
     }
 
-    _phase = _CheckPhase.stopping;
+    _phase = stopped ? _CheckPhase.stopping : _CheckPhase.writing;
     _activeTasks.clear();
     try {
       await _flushPendingStatusWrites();
@@ -685,7 +697,13 @@ class CheckSourceService extends ChangeNotifier {
 
     _activeTasks[url] = handle;
     try {
-      final result = await handle.result;
+      final SourceCheckIsolateResult? result;
+      try {
+        result = await handle.result;
+      } catch (e) {
+        // 錯誤在發生的地方記過了（[spawnSourceCheck]）。
+        return await _recordUnexpectedSourceFailure(url, e);
+      }
       final entry = result == null
           ? await _recordSourceTimeout(url, config)
           : await _applyIsolateResult(url, result, started: source);
@@ -933,7 +951,13 @@ class CheckSourceService extends ChangeNotifier {
     _notifyIfAlive();
   }
 
+  /// 停下這一輪；都校驗完、正在寫結果時按的，寫完就結束，結果照樣算完整。
   void cancel() {
+    if (_phase == _CheckPhase.writing) {
+      _phase = _CheckPhase.stopping;
+      _notifyIfAlive(immediate: true);
+      return;
+    }
     if (!isChecking) return;
     CrashTrail.action('停止校驗書源（做完 $_currentCount／$_totalCount 個）');
     _phase = _CheckPhase.stopping;

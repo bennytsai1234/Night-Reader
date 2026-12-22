@@ -166,7 +166,7 @@ class SourceManagerMenus {
     GlassMenuItem(
       value: 'repair_abnormal',
       icon: Icons.healing_outlined,
-      label: '修復異常書源',
+      label: abnormalRepairTitle,
       // 整批修復跑著時也能按：打開它的進度頁。
       enabled:
           RepairRuns.instance.current is BatchRepairRun ||

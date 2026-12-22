@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:get_it/get_it.dart';
@@ -21,6 +22,23 @@ import 'package:webview_flutter_platform_interface/webview_flutter_platform_inte
 
 import '../../support/fake_webview.dart';
 import '../../test_helper.dart';
+
+/// 讀出書源之後、寫回之前，別處（同步、書源編輯）剛好也來寫。
+class _RacingDao extends BookSourceDao {
+  _RacingDao(super.db);
+  Future<void> Function()? onRead;
+  Future<void>? other;
+
+  @override
+  Future<BookSource?> getByUrl(String url) async {
+    final source = await super.getByUrl(url);
+    final race = onRead;
+    onRead = null;
+    // 別處的寫入不在這裡的交易裡。
+    if (race != null) other = Zone.root.run(race);
+    return source;
+  }
+}
 
 void main() {
   late AppDatabase db;
@@ -132,6 +150,124 @@ void main() {
     final stored = await tester.runAsync(() => dao.getByUrl(url));
     expect(stored!.groupTags, isNot(contains(loginRequiredSourceGroupTag)));
     expect(stored.groupTags, contains('小說'));
+  });
+
+  for (final (name, sql, check) in [
+    (
+      'keeps rules changed elsewhere meanwhile',
+      "UPDATE book_sources SET searchUrl = '/new', enabled = 0",
+      (BookSource? stored) {
+        expect(stored!.searchUrl, '/new');
+        expect(stored.enabled, isFalse);
+        expect(stored.groupTags, isNot(contains(loginRequiredSourceGroupTag)));
+      },
+    ),
+    (
+      'does not bring back a source deleted meanwhile',
+      'DELETE FROM book_sources',
+      (BookSource? stored) => expect(stored, isNull),
+    ),
+  ]) {
+    testWidgets('clearing the login-required mark $name', (tester) async {
+      setupTestDI();
+      final racing = _RacingDao(db);
+      await getIt.unregister<BookSourceDao>();
+      getIt.registerSingleton<BookSourceDao>(racing);
+      await tester.runAsync(() async {
+        await dao.upsert(source);
+        await source.putLoginInfo('{"帳號":"舊帳號"}');
+      });
+
+      final closed = await openLogin(tester);
+      await tester.enterText(find.byType(TextField), '新帳號');
+      racing.onRead = () => db.customStatement(sql);
+      expect(await close(tester, closed), isTrue);
+      expect(racing.onRead, isNull, reason: '有讀書源');
+      await tester.runAsync(() async => racing.other);
+
+      final stored = await tester.runAsync(() => dao.getByUrl(url));
+      check(stored);
+    });
+  }
+
+  group('login data cleared after editing a field stays cleared', () {
+    const channel = MethodChannel('night_reader/webview');
+
+    /// 改過欄位、按了「清除登入資料」並確認；清瀏覽器的 Cookie 要等 [gate]。
+    Future<Future<bool>> editThenClear(
+      WidgetTester tester,
+      Completer<void> gate,
+    ) async {
+      setupTestDI();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'clearCookies') await gate.future;
+        return null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      await tester.runAsync(() async {
+        await dao.upsert(source);
+        await source.putLoginInfo('{"帳號":"舊帳號"}');
+      });
+      final closed = await openLogin(tester);
+      await tester.enterText(find.byType(TextField), '改過的帳號');
+      await tester.ensureVisible(find.text('清除登入資料'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清除登入資料'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清除'));
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      return closed;
+    }
+
+    testWidgets('leaving after it finished', (tester) async {
+      final closed = await editThenClear(tester, Completer()..complete());
+      expect(find.text('已清除登入資料'), findsOneWidget);
+      await close(tester, closed);
+      expect(await tester.runAsync(() => source.getLoginInfo()), isNull);
+    });
+
+    testWidgets('leaving while it is still clearing', (tester) async {
+      final gate = Completer<void>();
+      final closed = await editThenClear(tester, gate);
+      expect(await tester.runAsync(() => source.getLoginInfo()), isNull);
+
+      final navigator = tester.state<NavigatorState>(
+        find.byType(Navigator).first,
+      );
+      await navigator.maybePop();
+      var settled = false;
+      unawaited(closed.whenComplete(() => settled = true));
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(
+        await tester.runAsync(() => source.getLoginInfo()),
+        isNull,
+        reason: '離開時不把表單存回去',
+      );
+      expect(settled, isFalse, reason: '清完才比登入資料有沒有變');
+      gate.complete();
+      expect(await settle(tester, closed), isTrue);
+      expect(await tester.runAsync(() => source.getLoginInfo()), isNull);
+      // 清掉了就還是要登入。
+      final stored = await tester.runAsync(() => dao.getByUrl(url));
+      expect(stored!.groupTags, contains(loginRequiredSourceGroupTag));
+    });
   });
 
   testWidgets('leaving without edits changes nothing', (tester) async {

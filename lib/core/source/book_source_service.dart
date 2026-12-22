@@ -270,7 +270,8 @@ class BookSourceService {
   ///
   /// [editedFrom] 是編輯頁打開的那一筆：它這時已經不在了（編輯時被刪掉或
   /// 併掉）就不存（[BookSourceDao.saveEdited]）。同步搬書源不給：舊網址的
-  /// 書源可能已經刪了、只剩書記著它，照樣要搬。
+  /// 書源可能已經刪了、只剩書記著它，照樣要搬。[reconcile] 在寫入的同一個
+  /// 交易裡核對那一筆：換網址要先等下載停下，等的時候別處改的才不會被蓋掉。
   ///
   /// 登入資訊與變數只在 [carryLoginData] 時搬，書架上的書一律搬；沒給時看
   /// 新舊網址是不是同一個網站（[CredentialSites]：同一個可註冊網域換子網域
@@ -280,11 +281,16 @@ class BookSourceService {
     BookSource source, {
     String? previousUrl,
     String? editedFrom,
+    SourceReconcile? reconcile,
     bool? carryLoginData,
   }) async {
     final sourceDao = getIt<BookSourceDao>();
     if (previousUrl == null || previousUrl == source.bookSourceUrl) {
-      return sourceDao.saveEdited(source, editedFrom: editedFrom);
+      return sourceDao.saveEdited(
+        source,
+        editedFrom: editedFrom,
+        reconcile: reconcile,
+      );
     }
     final books = await getIt<BookDao>().bookUrlsFromOrigin(previousUrl);
     final otherSources = [
@@ -300,6 +306,7 @@ class BookSourceService {
         source,
         previousUrl: previousUrl,
         editedFrom: editedFrom,
+        reconcile: reconcile,
       );
       if (carryLoginData ??
           CredentialSites.of([previousUrl]).allowsUrl(source.bookSourceUrl)) {

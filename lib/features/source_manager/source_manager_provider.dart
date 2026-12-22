@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
+import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_backups.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -821,6 +822,7 @@ class SourceManagerProvider with ChangeNotifier {
     _seenRepairStopped = stopped;
     _seenRepairEdits = edits;
     if (reload) unawaited(loadSources(showLoading: false));
+    if (_recheckingBatch != null) notifyListeners();
   }
 
   void _handleCheckServiceChanged() {
@@ -1094,6 +1096,21 @@ class SourceManagerProvider with ChangeNotifier {
     notifyListeners();
   }
 
+  /// 正在跑的校驗走到哪（做著、正在暫停、正在結束），沒有在校驗是 null：
+  /// 狀態列與校驗詳情都照它寫。寫結果的那一小段也算還在跑。整批修復裡的
+  /// 重新校驗照那一批。
+  WorkPhase? get sourceCheckPhase =>
+      SourceCheckJob.current?.phase ??
+      _recheckingBatch?.phase ??
+      checkService.workPhase;
+
+  /// 正在重新校驗的那一批修復；沒有是 null。
+  BatchRepairRun? get _recheckingBatch => switch (_repairRuns.current) {
+    final BatchRepairRun run when run.isRunning && run.batch.isRechecking =>
+      run,
+    _ => null,
+  };
+
   /// 校驗膠囊的「暫停」：正在校驗的那幾個停下，做完的留著，按繼續校驗剩下的
   /// （ADR 0058）。
   void pauseSourceCheck() {
@@ -1104,18 +1121,20 @@ class SourceManagerProvider with ChangeNotifier {
   }
 
   /// 校驗膠囊與校驗詳情的「結束」：校驗中的停下、暫停中的收尾，做完的結果
-  /// 寫成上次校驗摘要。
+  /// 寫成上次校驗摘要。跑著的是整批修復的重新校驗時，整批結束（ADR 0058：
+  /// 重新校驗算整批的一部分）。
   void endSourceCheck() {
-    final job = SourceCheckJob.current;
-    if (job != null) {
+    if (SourceCheckJob.current case final job?) {
       job.endFromSystem();
-      // 正在暫停時按的：校驗服務已經停了、不會再通知，狀態列要換成「正在結束…」。
-      notifyListeners();
+    } else if (_recheckingBatch case final run?) {
+      unawaited(run.end());
+    } else if (checkService.workPhase != null) {
+      checkService.cancel();
     } else if (pausedCheck.isPaused) {
       unawaited(pausedCheck.end(service: checkService));
-    } else {
-      checkService.cancel();
     }
+    // 正在暫停時按的：校驗服務已經停了、不會再通知，狀態列要換成「正在結束…」。
+    notifyListeners();
     clearSelection();
   }
 

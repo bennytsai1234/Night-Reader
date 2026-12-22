@@ -79,7 +79,11 @@ final class JsRunWatch {
   int get address => _cells.address;
 
   /// 正在跑的 JS 最晚該停的時間（從 1970 年起的微秒）；沒在跑是 null。
-  int? get stopBy => _cells[0] == 0 ? null : _cells[0];
+  int? get stopBy {
+    // 只讀一次：另一個 isolate 可能剛好在兩次讀之間寫成 0。
+    final value = _cells[0];
+    return value == 0 ? null : value;
+  }
 
   /// 正在跑的 JS 屬於哪件工作（寫的一邊自己定的編號）。
   int get owner => _cells[1];

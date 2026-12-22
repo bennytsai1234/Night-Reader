@@ -239,14 +239,13 @@ Future<String> _jarCookies(List<Uri> uris) async {
 
 Future<void> _clearLoginRequiredTag(BookSource source) async {
   try {
-    final dao = getIt<BookSourceDao>();
-    final stored = await dao.getByUrl(source.bookSourceUrl);
-    if (stored == null ||
-        !stored.groupTags.contains(loginRequiredSourceGroupTag)) {
-      return;
-    }
-    stored.removeGroup(loginRequiredSourceGroupTag);
-    await dao.upsert(stored);
+    await getIt<BookSourceDao>().editStored(source.bookSourceUrl, (current) {
+      if (!current.groupTags.contains(loginRequiredSourceGroupTag)) {
+        return false;
+      }
+      current.removeGroup(loginRequiredSourceGroupTag);
+      return true;
+    });
   } catch (error, stackTrace) {
     AppLog.e('拿掉書源的「需要登入」標記失敗', error: error, stackTrace: stackTrace);
   }
@@ -255,7 +254,8 @@ Future<void> _clearLoginRequiredTag(BookSource source) async {
 /// 書源的登入表單：輸入框與書源的
 /// 按鈕照書源寫的順序與寬度排，右上角打勾是登入。
 ///
-/// - 輸入框：離開頁面時把改過的存起來（蓋過已存的同名欄位），下次填回。
+/// - 輸入框：離開頁面時把改過的存起來（蓋過已存的同名欄位），下次填回；正在
+///   清除登入資料時離開就不存。
 /// - 一次只跑一個動作：跑的那顆按鈕是選取的樣子，其他按鈕與打勾不能按；
 ///   離開頁面就停掉它。
 /// - 書源的程式在這段工作階段自己的 isolate 執行（[SourceLoginSession]），
@@ -275,8 +275,8 @@ class SourceLoginPage extends StatefulWidget {
   /// 已存的表單內容，填進輸入框。
   final Map<String, String> savedInfo;
 
-  /// 頁面卸載、改過的輸入框存好後完成（換成「在網站登入」的，等瀏覽器也
-  /// 關掉）；值是使用者有沒有登入過（打勾登入成功，或去過「在網站登入」）。
+  /// 頁面卸載、改過的輸入框存好（或登入資料清完）後完成（換成「在網站登入」
+  /// 的，等瀏覽器也關掉）；值是使用者有沒有登入過（打勾登入成功，或去過「在網站登入」）。
   final Completer<bool>? closed;
 
   @override
@@ -308,14 +308,15 @@ class _SourceLoginPageState extends State<SourceLoginPage>
   /// 換成「在網站登入」時，瀏覽器關掉才完成。
   Future<void>? _website;
 
-  /// 正在清除登入資料：和按鈕、打勾一樣算一個動作，一次只跑一個。
-  bool _clearing = false;
+  /// 正在清除登入資料：和按鈕、打勾一樣算一個動作，一次只跑一個。這時離開
+  /// 頁面照樣清完，不把表單存回去。
+  Future<void>? _clearing;
 
   /// 正在刪除登入標頭：同上。
   bool _deletingHeader = false;
 
   bool get _busy =>
-      _running != null || _submitting || _clearing || _deletingHeader;
+      _running != null || _submitting || _clearing != null || _deletingHeader;
 
   @override
   void initState() {
@@ -364,9 +365,11 @@ class _SourceLoginPageState extends State<SourceLoginPage>
     if (identical(SourceInteraction.handler, this)) {
       SourceInteraction.handler = null;
     }
-    final save = _dirty
-        ? saveLoginForm(widget.source, _formValues())
-        : Future<void>.value();
+    final save =
+        _clearing ??
+        (_dirty
+            ? saveLoginForm(widget.source, _formValues())
+            : Future<void>.value());
     final website = _website;
     unawaited(
       save
@@ -483,9 +486,18 @@ class _SourceLoginPageState extends State<SourceLoginPage>
     );
     // 確認框開著時可能已經按了別的動作。
     if (!confirmed || !mounted || _busy) return;
-    setState(() => _clearing = true);
+    final clearing = _clearFields();
+    setState(() {
+      _clearing = clearing;
+    });
+    await clearing;
+    if (mounted) setState(() => _clearing = null);
+  }
+
+  Future<void> _clearFields() async {
     try {
       await clearSourceLoginData(widget.source);
+      if (!mounted) return;
       for (final entry in _fields.entries) {
         entry.value.clear();
         _initial[entry.key] = '';
@@ -493,8 +505,6 @@ class _SourceLoginPageState extends State<SourceLoginPage>
       _showNotice('已清除登入資料');
     } catch (error, stackTrace) {
       _showNotice(failureMessage('清除登入資料', error, stackTrace));
-    } finally {
-      if (mounted) setState(() => _clearing = false);
     }
   }
 
@@ -512,6 +522,7 @@ class _SourceLoginPageState extends State<SourceLoginPage>
   }
 
   void _showNotice(String message) {
+    if (!mounted) return;
     final notices = AppNotice.maybeOf(context);
     if (notices == null) return;
     notices.show(message);
