@@ -2,7 +2,11 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/local_book/local_book_service.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/moved_chapters.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 
@@ -15,10 +19,15 @@ class ReaderProgressController {
     required this.repository,
     required this.bookDao,
     this.debounce = const Duration(milliseconds: 400),
-  }) {
+  }) : _bookUrl = book.bookUrl {
     _moves = MovedChapters.recorded
         .where((bookUrl) => bookUrl == book.bookUrl)
         .listen((_) => _rewriteLast());
+    if (book.isLocal) {
+      _refiles = AppEventBus()
+          .onName(AppEventBus.bookSwitched)
+          .listen((event) => _followRefile(event.data as BookSwitchedEvent));
+    }
   }
 
   final Book book;
@@ -40,6 +49,42 @@ class ReaderProgressController {
   /// 存好的這一筆位置真的移動了（[BookDao.updateProgress] 傳回時間）時呼叫。
   void Function()? onMoved;
   late final StreamSubscription<String> _moves;
+  StreamSubscription<AppEvent>? _refiles;
+
+  /// 閱讀器手上的書與目錄現在記的網址。書可能和詳情頁、書架共用，不能看
+  /// [book] 的網址判斷這裡換過了沒。
+  String _bookUrl;
+
+  /// 本地書換到新檔案，還是同一本：手上的書、目錄與封面改記新位置，之後讀
+  /// 章、同步與從閱讀器開的詳情都照新的。原檔內容相同，閱讀位置不動。已經
+  /// 在寫的那一筆自己照資料庫找現在的位置（[_write]），不靠這個通知。
+  Future<void> _followRefile(BookSwitchedEvent event) async {
+    if (_disposed || event.fromBookUrl != _bookUrl) return;
+    _bookUrl = event.toBookUrl;
+    book.bookUrl = _bookUrl;
+    for (final chapter in repository.chapters) {
+      chapter
+        ..url = _chapterUrlIn(_bookUrl, chapter)
+        ..bookUrl = _bookUrl;
+    }
+    try {
+      final stored = await bookDao.getByUrl(event.toBookUrl);
+      if (_disposed || stored == null || _bookUrl != stored.bookUrl) return;
+      book
+        ..coverLocalPath = stored.coverLocalPath
+        ..customCoverLocalPath = stored.customCoverLocalPath;
+    } catch (error, stackTrace) {
+      AppLog.e('換檔後讀封面位置失敗', error: error, stackTrace: stackTrace);
+    }
+    // 畫面上的插圖是照舊的書本資料夾排的，照新的重排。
+    if (!_disposed) repository.onOriginMoved?.call();
+  }
+
+  /// [chapter] 在書的網址是 [bookUrl] 時的網址。
+  String _chapterUrlIn(String bookUrl, BookChapter chapter) =>
+      !book.isLocal || chapter.bookUrl == bookUrl
+      ? chapter.url
+      : LocalBookService.movedChapterUrl(chapter, chapter.bookUrl, bookUrl);
 
   void retire() {
     _retired = true;
@@ -101,20 +146,26 @@ class ReaderProgressController {
     final chapterDao = repository.chapterDao;
     int? movedAt;
     final saved = await chapterDao.transaction(() async {
-      if (await repository.inUse?.isCurrent(bookDao) == false) return false;
+      // 開著時本地書可能換到新檔案，照它現在的位置寫；移出書架或換成別本的
+      // 不寫。
+      final inUse = repository.inUse;
+      final bookUrl = inUse == null
+          ? book.bookUrl
+          : await inUse.currentUrl(bookDao);
+      if (bookUrl == null) return false;
       final storedIndex = chapter == null
           ? null
           : await MovedChapters.indexOf(
               chapterDao,
-              book.bookUrl,
-              chapter.url,
+              bookUrl,
+              _chapterUrlIn(bookUrl, chapter),
               title: chapter.title,
               oldIndex: normalized.chapterIndex,
               oldTotalCount: repository.chapterCount,
             );
       final persistedIndex = storedIndex ?? normalized.chapterIndex;
       movedAt = await bookDao.updateProgress(
-        book.bookUrl,
+        bookUrl,
         persistedIndex,
         title,
         persisted.charOffset,
@@ -147,6 +198,7 @@ class ReaderProgressController {
   void dispose() {
     _disposed = true;
     unawaited(_moves.cancel());
+    unawaited(_refiles?.cancel());
     // 閱讀器關閉時把最後一筆位置寫完。
     if (!_retired) _queue.flushInBackground();
   }

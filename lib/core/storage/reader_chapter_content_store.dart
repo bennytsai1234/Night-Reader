@@ -80,7 +80,7 @@ class ReaderChapterContentStore {
     bool replaceStored = false,
   }) async {
     if (content.isEmpty) return false;
-    return _unlessLocked(chapter, () async {
+    return _unlessLocked(book, chapter, () async {
       final contentKey = contentKeyFor(book: book, chapter: chapter);
       final updatedAt = _now().millisecondsSinceEpoch;
       if (replaceStored) {
@@ -118,7 +118,7 @@ class ReaderChapterContentStore {
     bool saveChapterMetadata = true,
   }) async {
     if (message.isEmpty) return;
-    await _unlessLocked(chapter, () async {
+    await _unlessLocked(book, chapter, () async {
       // 重抓失敗不蓋掉已經存好的正文：正文只在使用者明確的動作中刪除
       // （ADR 0008）。
       final existing = await getContentEntry(book: book, chapter: chapter);
@@ -148,12 +148,15 @@ class ReaderChapterContentStore {
   /// 的章節可能是改付費之前的快照；判斷與寫入在同一個交易裡，中間不會被
   /// 換目錄。
   Future<bool> _unlessLocked(
+    Book book,
     BookChapter chapter,
     Future<bool> Function() save,
   ) {
     return chapterDao.transaction(() async {
-      if (await inUse?.isCurrent(chapterDao.attachedDatabase.bookDao) ==
-          false) {
+      // 讀這一章的途中書換了位置：正文是照舊網址存的，不留在舊網址底下。
+      if (inUse case final opened?
+          when await opened.currentUrl(chapterDao.attachedDatabase.bookDao) !=
+              book.bookUrl) {
         return false;
       }
       final current = await chapterDao.getByUrl(chapter.bookUrl, chapter.url);
