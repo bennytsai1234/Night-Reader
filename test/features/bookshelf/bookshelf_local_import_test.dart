@@ -397,7 +397,7 @@ void main() {
   });
 
   test('匯入結果的說法：全成功、部分失敗、全失敗、已在書架', () {
-    expect(localBookImportMessage(added: 1, failed: const []), '匯入成功');
+    expect(localBookImportMessage(added: 1, failed: const []), '已加入書架');
     expect(localBookImportMessage(added: 3, failed: const []), '已加入 3 本');
     expect(
       localBookImportMessage(added: 2, failed: const ['乙', '丙']),

@@ -93,6 +93,7 @@ ThemeData buildAppTheme(
     textSecondary: colors.textMuted,
     border: colors.border,
     selectedPill: colors.selectedPill,
+    noticeTone: colors.noticeTones?.page,
     contrast: colors.contrast,
     glassStrength: glassStrength,
   );
@@ -269,6 +270,7 @@ ThemeData sheetThemeOf(ThemeData base) {
         textPrimary: colors.text,
         textSecondary: colors.textMuted,
         border: colors.border,
+        noticeTone: colors.noticeTones?.page,
         contrast: palette.contrast,
         glassStrength: chrome.glassStrength,
       ),

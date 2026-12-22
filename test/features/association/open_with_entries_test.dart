@@ -310,7 +310,7 @@ void main() {
       await tester.pump();
 
       expect(shelf.imported, [file.path]);
-      expect(find.textContaining('已將書籍加入書架'), findsOneWidget);
+      expect(find.textContaining('已加入書架'), findsOneWidget);
     });
 
     testWidgets('EPUB 走本地書匯入', (tester) async {
