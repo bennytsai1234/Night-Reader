@@ -376,6 +376,12 @@ final class ChapterBlock {
   int get chapterIndex => key.chapterIndex;
   int get blockIndex => key.blockIndex;
 
+  /// 照順序找 [charOffset] 時停在這一塊：字在裡面，或已經過了它。插圖不佔
+  /// 字，位置一律落在字上（ADR 0050）。
+  bool holdsCharOffset(int charOffset) =>
+      !isIllustration &&
+      (charRange.containsOffset(charOffset) || charOffset < charRange.start);
+
   /// 原生段落一旦開始排版或繪製就不能暫停。沿用已決定的換行和補白，
   /// 每次只交付少量完整行。新排版和從磁碟還原都在這裡決定繪製單位。
   Iterable<ChapterBlock> get drawableParts sync* {
@@ -522,10 +528,7 @@ final class ChapterBlocks {
   ChapterBlock blockForCharOffset(int charOffset) {
     final safeOffset = charOffset.clamp(0, displayText.length).toInt();
     for (final block in blocks) {
-      // 插圖不佔字，位置一律落在字上（ADR 0050）。
-      if (block.isIllustration) continue;
-      if (block.charRange.containsOffset(safeOffset)) return block;
-      if (safeOffset < block.charRange.start) return block;
+      if (block.holdsCharOffset(safeOffset)) return block;
     }
     return blocks.lastWhere(
       (block) => !block.isIllustration,

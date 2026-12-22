@@ -75,6 +75,7 @@ final class LayoutPump {
   final BudgetGovernor _governor;
   final LayoutCostModel _costModel;
   final Queue<_PumpWork> _queue = Queue<_PumpWork>();
+  _PumpWork? _running;
   final StreamController<BlockReady> _completed =
       StreamController<BlockReady>.broadcast(sync: true);
   PumpState _state = PumpState.idle;
@@ -198,10 +199,24 @@ final class LayoutPump {
   /// current viewport demand. Promotion reuses progress; it never cancels or
   /// duplicates the existing chapter plan.
   void promoteChapterVisualLines(int chapter, LayoutTaskPriority priority) {
-    for (final work in _queue.whereType<_ChapterWork>()) {
-      if (work.chapter == chapter) work.promote(priority.index);
+    for (final work in _chapterWorks(chapter)) {
+      work.promote(priority.index);
     }
   }
+
+  /// 定位要的那一段已經排好：章尾讓出優先，先排畫面與預備範圍的段落。
+  /// 視窗還要更後面的換行時會再提高（[promoteChapterVisualLines]）。
+  void relaxChapterVisualLines(int chapter) {
+    for (final work in _chapterWorks(chapter)) {
+      work.relax();
+    }
+  }
+
+  /// 排著的和正在跑的都算：跑的途中排好一塊就會回頭改需求。
+  Iterable<_ChapterWork> _chapterWorks(int chapter) => [
+    ..._queue,
+    ?_running,
+  ].whereType<_ChapterWork>().where((work) => work.chapter == chapter);
 
   void submit(LayoutTask task) {
     if (_disposed ||
@@ -280,6 +295,7 @@ final class LayoutPump {
         }
         _sliceEndMicros = math.min(budget, spent + slice);
         _queue.remove(work);
+        _running = work;
         bool done;
         try {
           done = work.step(this);
@@ -298,6 +314,7 @@ final class LayoutPump {
         spent = frameWorkMicros;
       }
     } finally {
+      _running = null;
       _frameWork.stop();
       final binding = SchedulerBinding.instance;
       if (binding.schedulerPhase == SchedulerPhase.transientCallbacks ||
@@ -702,6 +719,8 @@ final class _ChapterWork extends _PumpWork {
   void promote(int priority) {
     if (priority < _priority) _priority = priority;
   }
+
+  void relax() => _priority = LayoutTaskPriority.prefetch.index;
 
   @override
   bool step(LayoutPump pump) {

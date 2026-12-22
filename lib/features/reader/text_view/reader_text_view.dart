@@ -255,7 +255,9 @@ class _ReaderTextViewState extends State<ReaderTextView>
       // 紙掀完了；下一次蓋紙另外決定照什麼畫骨架。
       _openingPage = null;
       _veilPage = null;
-      if (mounted) setState(() {});
+      if (!mounted) return;
+      _syncPumpState();
+      setState(() {});
     },
   );
 
@@ -532,6 +534,7 @@ class _ReaderTextViewState extends State<ReaderTextView>
       if (!current()) return;
       _stage = const _Shown();
       _veil.reveal(reveal);
+      _syncPumpState();
       // 開始掀紙就可以長按選字，正文的拖動等紙掀完。
       _scheduleRebuild();
     }());
@@ -572,8 +575,10 @@ class _ReaderTextViewState extends State<ReaderTextView>
 
   /// 排版每幀的預算（ADR 0018）：還原進行中而且還有效時照它要的，其他時候
   /// 照手指。被取代的還原留下的紀錄不算（接手的那次可能還沒走到寫預算就
-  /// 失敗，紙掀回舊正文、手指接著拖）。
+  /// 失敗，紙掀回舊正文、手指接著拖）。紙正在掀時章尾可能還在排，和甩動
+  /// 一樣讓出時間給動畫。
   PumpState get _pumpState {
+    if (_veil.isRevealing) return PumpState.ballistic;
     final budget = _restoreBudget;
     return budget != null && budget.owner() ? budget.state : _finger.pump;
   }
@@ -693,9 +698,9 @@ class _ReaderTextViewState extends State<ReaderTextView>
       _textLaidOut ? PumpState.rebuilding : PumpState.loading,
     );
     try {
-      final blocks = await pipeline.ensureChapter(
+      final blocks = await pipeline.ensureChapterAt(
         chapter,
-        priority: LayoutTaskPriority.anchor,
+        location.charOffset,
       );
       if (blocks == null || !isCurrent()) return false;
       _windowCenter = chapter;

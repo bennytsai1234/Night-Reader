@@ -165,6 +165,94 @@ void main() {
     expect(long.body, lessThanOrEqualTo(short.body + 2));
   });
 
+  testWidgets('長章從中段開，不等章尾排完就能讀，排完後畫面不動、往回捲接得上', (tester) async {
+    // 一行的行首，捲動後重新量到的位置才會是同一個字。
+    const stop = 7999;
+    Future<(ReaderInteractionHarness, int)> open(int count) async {
+      final body = [for (var i = 0; i < count; i++) _paragraph(i, 80)];
+      final reader = ReaderInteractionHarness();
+      await reader.pumpReader(
+        tester,
+        waitForOpen: false,
+        customRuntime: makeReaderRuntime(
+          initialLocation: const ReaderLocation(
+            chapterIndex: 1,
+            charOffset: stop,
+          ),
+          contentLoader: (i, chapter) =>
+              Future.value(i == 1 ? body.join('\n') : chapter.content),
+        ),
+      );
+      var frames = 0;
+      while (!reader.runtime.state.hasStableWorld && frames < 2000) {
+        await tester.pump(_step);
+        frames += 1;
+      }
+      return (reader, frames);
+    }
+
+    // 停點之後只多一點，剛好夠預備範圍。
+    final (_, short) = await open(180);
+    await tester.pumpWidget(const SizedBox.shrink());
+    final (reader, long) = await open(6000);
+    debugPrint('停點相同，短章 $short 幀、長章 $long 幀');
+    expect(long, lessThan(short * 2 + 20));
+    expect(reader.runtime.state.visibleLocation.charOffset, stop);
+
+    await reader.settle(tester);
+    final position = reader.scrollPosition(tester);
+    final start = position.pixels;
+    final before = _visible();
+    final progress = reader.runtime.captureVisibleLocation();
+    // 章尾還在排時往回捲、再捲回來。
+    final gesture = await tester.startGesture(const Offset(160, 60));
+    await gesture.moveBy(const Offset(0, 32), timeStamp: _step);
+    for (var i = 0; i < 40; i++) {
+      await gesture.moveBy(const Offset(0, 60), timeStamp: _step * (i + 2));
+      await tester.pump(_step);
+      _visible();
+    }
+    for (var i = 0; i < 40; i++) {
+      await gesture.moveBy(const Offset(0, -60), timeStamp: _step * (i + 42));
+      await tester.pump(_step);
+      _visible();
+    }
+    await gesture.moveBy(const Offset(0, -32), timeStamp: _step * 82);
+    // 手指還按著，等章尾排完。
+    await tester.pumpAndSettle(_step);
+    expect(position.pixels, closeTo(start, 0.01));
+    expect(_visible(), before);
+    expect(reader.runtime.captureVisibleLocation(), progress);
+    await gesture.cancel();
+    await tester.pumpAndSettle(_step);
+  });
+
+  testWidgets('停在長章最後一字，等整章排好才定位到章尾', (tester) async {
+    final body = [for (var i = 0; i < 400; i++) _paragraph(i, 80)].join('\n');
+    final reader = ReaderInteractionHarness();
+    await reader.pumpReader(
+      tester,
+      customRuntime: makeReaderRuntime(
+        chapterCount: 2,
+        // 超過章長的位置會收到章尾。
+        initialLocation: ReaderLocation(
+          chapterIndex: 1,
+          charOffset: body.length * 2,
+        ),
+        contentLoader: (i, chapter) =>
+            Future.value(i == 1 ? body : chapter.content),
+      ),
+    );
+    await reader.settle(tester);
+    // 章末留白在最後一字下面，最後一段仍要看得到。
+    final last = find.byWidgetPredicate(
+      (widget) =>
+          widget is CachedBlockWidget &&
+          widget.blockKey == const BlockKey(chapterIndex: 1, blockIndex: 800),
+    );
+    expect(tester.getTopLeft(last).dy, inExclusiveRange(0, 600));
+  });
+
   testWidgets('翻頁已經在等下一章，收到正文後只要一屏排好就開始翻', (tester) async {
     final (reader, position, next) = await _atFrontier(tester);
     final start = position.pixels;
