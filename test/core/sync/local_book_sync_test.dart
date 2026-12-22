@@ -1709,6 +1709,27 @@ void main() {
       );
     });
 
+    test('以前下載到一半留在本地書資料夾的 .part 檔，下次同步時清掉', () async {
+      final book = await a.import('甲.txt', '甲的內容\n');
+      final library = p.dirname(LocalBookService.filePathOf(book));
+      File(p.join(library, '乙.epub.part')).writeAsBytesSync([1]);
+      File(p.join(library, '丙 (2).txt.part')).writeAsBytesSync([2]);
+      // 漫畫資料夾裡的是匯入中的一話，不歸同步管。
+      final chapter = File(p.join(library, '漫畫', '00.cbz.part'))
+        ..createSync(recursive: true);
+
+      await a.localBooks().plan();
+
+      expect(
+        [
+          for (final file in Directory(library).listSync())
+            p.basename(file.path),
+        ]..sort(),
+        ['漫畫', '甲.txt'],
+      );
+      expect(chapter.existsSync(), isTrue);
+    });
+
     test('a book that fails is reported with the reason, the others go on, '
         'and it is sent again next time', () async {
       final first = await a.import('甲.txt', '甲的內容\n');

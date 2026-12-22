@@ -602,6 +602,21 @@ class LocalBookSync {
         AppLog.w('清理同步暫存資料夾失敗（$folder）：$error');
       }
     }
+    // 以前直接下載到本地書資料夾，做到一半的檔留在那裡。只看最上層：漫畫
+    // 資料夾裡的是匯入中的一話。
+    final library = await AppStoragePaths.localBooksDir();
+    try {
+      if (!await library.exists()) return;
+      await for (final entity in library.list()) {
+        final path = entity.path;
+        if (entity is File &&
+            (path.endsWith('.txt.part') || path.endsWith('.epub.part'))) {
+          await entity.delete();
+        }
+      }
+    } on FileSystemException catch (error) {
+      AppLog.w('清理下載到一半的本地書失敗：$error');
+    }
   }
 
   /// 上傳原檔與小紀錄，傳回小紀錄的時間。TXT 先在背景 isolate 壓縮成暫存
