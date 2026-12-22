@@ -262,6 +262,11 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 引擎回報在等資料。播著與暫停時都可能（暫停中拖動也要等），所以不是
   /// 一個階段。
   bool _buffering = false;
+
+  /// 引擎裡裝的（或正在開的）是現在這一集。換集抓網址時引擎還裝著上一集，
+  /// 抓不到也一樣：停著的上一集照樣回報位置、總長與錯誤，都不算這一集的。
+  /// 播不出來的這一集按播放會重新開，引擎再回報什麼也不算。
+  bool _engineHolds = false;
   double _speed = defaultSpeed;
 
   /// 建立播放器時讀上次的倍速與 [_listener]；開書先等它。
@@ -369,7 +374,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   bool get loading =>
       _phase == AudiobookPhase.opening ||
       _phase == AudiobookPhase.loading ||
-      _buffering;
+      (_buffering && _engineHolds);
 
   /// 打不開或這一集播不出來的原因（「播放失敗：原因」）；其他階段是 null。
   String? get error =>
@@ -406,6 +411,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 失敗了：還沒有目錄是打不開，有了是這一集播不出來。
   void _fail(String message) {
     _wantPlay = false;
+    _engineHolds = false;
     _moveTo(
       _chapters.isEmpty ? AudiobookPhase.openFailed : AudiobookPhase.failed,
       failure: message,
@@ -790,6 +796,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     bool stale() => generation != _generation;
     final chapter = _chapters[index];
     _index = index;
+    _engineHolds = false;
     if (_switchingTo == index) _switchingTo = null;
     _duration = null;
     _request = null;
@@ -818,6 +825,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       _prefetched = null;
       _request = request;
       if (_wantPlay) _rewindAfterBreak();
+      _engineHolds = true;
       await engine.open(
         Uri.parse(request.url),
         headers: request.headers,
@@ -952,7 +960,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     _heardAt = null;
     _replayUntil = null;
     _untouched = false;
-    await engine.seek(target);
+    // 播不出來的這一集按播放才重新開，從拖到的地方。
+    if (_engineHolds) await engine.seek(target);
     _publish();
     await _saveProgress();
   }
@@ -1073,6 +1082,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     _untouched = false;
     _switchingTo = null;
     _buffering = false;
+    _engineHolds = false;
     _lastSent = null;
     _heardAt = null;
     _replayUntil = null;
@@ -1154,9 +1164,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   }
 
   void _onPosition(Duration at) {
-    if (_phase == AudiobookPhase.opening || _phase == AudiobookPhase.loading) {
-      return;
-    }
+    if (!_engineHolds || _phase == AudiobookPhase.loading) return;
     position.value = at;
     if (_sounding) {
       _heardAt = _now();
@@ -1182,7 +1190,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   }
 
   void _onDuration(Duration? duration) {
-    if (_duration == duration || duration == null) return;
+    if (!_engineHolds || _duration == duration || duration == null) return;
     _duration = duration;
     notifyListeners();
     _publish();
@@ -1197,16 +1205,10 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   }
 
   /// 播放途中出錯：引擎停下、記下原因，按播放時重新載入這一集（[play]）。
-  /// 開書中、載入這一集時引擎送來的錯是上一集（或上一本）的：這一集開不了
-  /// 由 [AudioEngine.open] 丟出來，在 [_load] 接，不從這裡算。
+  /// 引擎裡不是這一集時（[_engineHolds]）是上一集（或上一本）的錯；載入這一集
+  /// 時開不了由 [AudioEngine.open] 丟出來，在 [_load] 接，都不從這裡算。
   void _onError(Object error) {
-    switch (_phase) {
-      case AudiobookPhase.idle ||
-          AudiobookPhase.opening ||
-          AudiobookPhase.loading:
-        return;
-      default:
-    }
+    if (!_engineHolds || _phase == AudiobookPhase.loading) return;
     _fail(failureMessage('播放', error));
     unawaited(_engine?.pause());
     _publish();
@@ -1585,7 +1587,9 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         if (hasNext) PlaybackControl.skipToNext,
         if (_duration != null) PlaybackControl.seek,
       },
-      position: _engine?.position ?? position.value,
+      position: _engineHolds
+          ? _engine?.position ?? position.value
+          : position.value,
       speed: _speed,
       buffering: loading,
     );

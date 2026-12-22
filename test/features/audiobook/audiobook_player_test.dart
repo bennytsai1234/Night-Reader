@@ -2928,6 +2928,49 @@ void main() {
     });
   });
 
+  group('失敗、中斷與重按', () {
+    test('換到抓不到的一集後，引擎還裝著上一集：它回報的位置不算這一集的，重試從這一集開頭播', () async {
+      await player.open(book);
+      await pumpEventQueue();
+      engine.advance(const Duration(minutes: 10));
+      source.failing.add('https://audio.test/ep1');
+      await player.playChapter(1);
+      expect(player.phase, AudiobookPhase.failed);
+
+      // 上一集停著，緩衝好的長度變了，引擎照樣回報上一集停的位置。
+      engine.advance(const Duration(minutes: 10));
+      expect(player.position.value, Duration.zero);
+
+      source.failing.clear();
+      await player.play();
+      expect(engine.opened.last.$1.toString(), 'https://audio.test/ep1.mp3');
+      expect(engine.opened.last.$2, Duration.zero);
+    });
+
+    test('換到抓不到的一集後，上一集晚到的錯不蓋掉這一集的原因', () async {
+      await player.open(book);
+      await pumpEventQueue();
+      source.failing.add('https://audio.test/ep1');
+      await player.playChapter(1);
+      final reason = player.error;
+      expect(reason, isNotNull);
+
+      engine.fail(const FormatException('上一集的錯'));
+      expect(player.error, reason);
+    });
+
+    test('上一集還在等資料時換到抓不到的一集：播放鍵不再轉圈', () async {
+      await player.open(book);
+      await pumpEventQueue();
+      engine.buffer(true);
+      source.failing.add('https://audio.test/ep1');
+      await player.playChapter(1);
+
+      expect(player.phase, AudiobookPhase.failed);
+      expect(player.loading, isFalse);
+    });
+  });
+
   test('音訊網址取正文第一個非空行，去掉縮排', () {
     expect(
       AudioUrlResolver.firstUrl('\n　　https://a.test/1.mp3\n　　x'),
