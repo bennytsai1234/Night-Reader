@@ -235,6 +235,10 @@ class _ReaderTextViewState extends State<ReaderTextView>
   /// 進行中的還原要的排版預算與是哪一次還原；沒有時照 [_finger]。
   ({bool Function() owner, PumpState state})? _restoreBudget;
 
+  /// 進行中的還原接著要下一塊正文（[_layOutAround]）；沒有時照畫面上的
+  /// 位置補（[_reconcileVisibleWindow]）。
+  VoidCallback? _requestRestoreWindow;
+
   /// 紙現在歸誰：等正文的跳章（[_syncJumpVeil]）、進行中的還原
   /// （[_restoreCore]）、重新還原最後的穩定位置（[_syncStableWorld]）；都沒有
   /// 時由 [_releasePaper] 掀紙或重新還原。
@@ -608,7 +612,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
       paragraphCacheCapacity: widget.paragraphCacheCapacity,
       chapterCount: () => widget.runtime.chapterCount,
       textColor: () => widget.textColor,
-      onProgress: _reconcileVisibleWindow,
+      onProgress: () =>
+          (_requestRestoreWindow ?? _reconcileVisibleWindow).call(),
     );
   }
 
@@ -820,8 +825,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     required bool Function() isCurrent,
   }) async {
     final pipeline = _pipeline;
-    while (isCurrent()) {
-      final revision = _documentIndex.revisionNumber;
+    void request() {
+      if (!isCurrent()) return;
       final requested = _readyWindow(
         _restingOffset(anchor, blocks) ?? 0,
         withLead: withLead,
@@ -831,6 +836,36 @@ class _ReaderTextViewState extends State<ReaderTextView>
         requested.bottom,
         anchorKey: anchor.blockKey,
       );
+    }
+
+    // 排好一塊就接著要下一塊，同一幀還有餘裕便一起排，不用每塊各等一幀。
+    _requestRestoreWindow = request;
+    try {
+      return await _awaitLayout(
+        anchor,
+        blocks,
+        withLead: withLead,
+        isCurrent: isCurrent,
+        request: request,
+      );
+    } finally {
+      if (identical(_requestRestoreWindow, request)) {
+        _requestRestoreWindow = null;
+      }
+    }
+  }
+
+  Future<double?> _awaitLayout(
+    ScrollAnchor anchor,
+    ChapterBlocks blocks, {
+    required bool withLead,
+    required bool Function() isCurrent,
+    required VoidCallback request,
+  }) async {
+    final pipeline = _pipeline;
+    while (isCurrent()) {
+      final revision = _documentIndex.revisionNumber;
+      request();
       final resting = _restingOffset(anchor, blocks);
       if (resting != null) {
         final ready = _readyWindow(resting, withLead: withLead);
