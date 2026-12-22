@@ -536,17 +536,19 @@ class SyncService {
 
   Future<void> disable() async {
     _spaceChoice++;
-    final wasGoogle = await _settings.space() == SyncSpace.googleDrive;
-    await _lock.synchronized(() async {
+    // 一按就排隊、在裡面做完：接著馬上選的新空間排在後面，不會被清掉。
+    final wasGoogle = await _lock.synchronized(() async {
+      final wasGoogle = await _settings.space() == SyncSpace.googleDrive;
       _generation++;
       _settled.clear();
       await _settings.disable();
       await _bases.clear();
       _cachedStore = null;
       _cachedStoreIdentity = null;
+      _fullSyncError = null;
+      status.value = const SyncStatus();
+      return wasGoogle;
     });
-    _fullSyncError = null;
-    status.value = const SyncStatus();
     if (wasGoogle) {
       try {
         await _googleAuth.signOut();
