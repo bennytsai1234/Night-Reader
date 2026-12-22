@@ -2,8 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -167,6 +168,92 @@ void main() {
     _finger = target;
   }
 
+  // 整張卡片由一列一列拼成時，拖的途中不能斷開露出後面的頁面。
+  for (final (name, from, to) in [
+    ('從頭拖到中間', 0, 2),
+    ('從尾拖到頭', 4, 0),
+    ('從中間拖到尾', 1, 4),
+  ]) {
+    testWidgets('一段一段拼成的卡片拖的途中不斷開：$name', (tester) async {
+      tester.view.physicalSize = const Size(400, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      const page = Color(0xFFFF0000);
+      // 不是整數的列高：每一列都停在半個像素上。
+      const rowHeight = 60.4;
+      var ids = [for (var i = 0; i < 5; i++) 'i$i'];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RepaintBoundary(
+            key: const ValueKey('page'),
+            child: ColoredBox(
+              color: page,
+              child: StatefulBuilder(
+                builder: (context, setState) => DragReorder(
+                  ids: ids,
+                  look: const DragReorderLook.slices(inset: EdgeInsets.zero),
+                  onReorder: (move) =>
+                      setState(() => ids = move.applyTo(ids, (id) => id)),
+                  child: ListView.builder(
+                    itemCount: ids.length,
+                    findChildIndexCallback: DragReorder.indexFinder(ids),
+                    itemBuilder: (context, index) => DragReorderItem(
+                      key: ValueKey(ids[index]),
+                      id: ids[index],
+                      child: ColoredBox(
+                        color: AppChrome.of(context).groupedSurface,
+                        child: const SizedBox(height: rowHeight),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      Future<void> expectWhole(String step) async {
+        final boundary = tester.renderObject<RenderRepaintBoundary>(
+          find.byKey(const ValueKey('page')),
+        );
+        final pixels = await tester.runAsync(() async {
+          final image = await boundary.toImage();
+          final bytes = await image.toByteData();
+          image.dispose();
+          return bytes!;
+        });
+        // 中間直直一條，避開圓角；最後一列的下緣停在 302。
+        for (var y = 0; y < (rowHeight * 5).floor(); y++) {
+          final at = (y * 400 + 200) * 4;
+          final green = pixels!.getUint8(at + 1);
+          expect(green, greaterThan(200), reason: '$step：第 $y 排露出頁面');
+        }
+      }
+
+      final gesture = await lift(tester, 'i$from');
+      final target = tester.getCenter(row('i$to'));
+      await expectWhole('拿起');
+      for (var step = 1; step <= 4; step++) {
+        await dragTo(
+          tester,
+          gesture,
+          Offset.lerp(_finger, target, step / 4)!,
+          steps: 1,
+        );
+        await tester.pump(const Duration(milliseconds: 40));
+        await expectWhole('移動 $step');
+      }
+      await gesture.up();
+      for (var step = 1; step <= 4; step++) {
+        await tester.pump(const Duration(milliseconds: 60));
+        await expectWhole('放下 $step');
+      }
+      await tester.pumpAndSettle();
+      expect(ids.indexOf('i$from'), to);
+    });
+  }
+
   for (final layout in _Layout.values) {
     group(layout.name, () {
       testWidgets('拖到後面、拖到前面', (tester) async {
@@ -220,6 +307,22 @@ void main() {
         await tester.pumpAndSettle();
         expect(host.held, isEmpty);
         expect(host.moves, isEmpty);
+      });
+
+      testWidgets('直排的只上下動，網格跟著手指走', (tester) async {
+        await pump(tester, layout);
+        final gesture = await lift(tester, 'i1');
+        await tester.pump(AppMotion.menu);
+        await dragTo(tester, gesture, _finger + const Offset(40, 70));
+        final lifted = tester.getCenter(find.text('i1').last);
+        final dx = lifted.dx - tester.getCenter(find.text('i1').first).dx;
+        if (layout == _Layout.grid) {
+          expect(dx.abs(), greaterThan(20));
+        } else {
+          expect(dx.abs(), lessThan(8), reason: '只有放大的差');
+        }
+        await gesture.up();
+        await tester.pumpAndSettle();
       });
 
       testWidgets('不能拖時照舊由項目自己接長按', (tester) async {

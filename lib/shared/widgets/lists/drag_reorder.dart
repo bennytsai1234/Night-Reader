@@ -291,6 +291,7 @@ class _Lifted {
     required Rect rect,
     required this.pointer,
     required this.begin,
+    required this.free,
   }) : id = item.id,
        size = rect.size,
        rest = rect,
@@ -310,6 +311,9 @@ class _Lifted {
   final ValueChanged<Rect>? onHold;
   final Duration begin;
 
+  /// 網格跟著手指到處走；由上而下的清單只上下動。
+  final bool free;
+
   Offset pointer;
 
   /// 手指離按下處最遠的距離；不超過觸控容差就當成長按。
@@ -318,7 +322,8 @@ class _Lifted {
   /// 放開後從哪裡、什麼時候開始滑回定位；還拿著時是 null。
   ({Offset from, Duration begin})? drop;
 
-  Offset get topLeft => pointer - grab;
+  Offset get topLeft =>
+      Offset(free ? pointer.dx - grab.dx : rest.left, pointer.dy - grab.dy);
 }
 
 class _DragReorderState extends State<DragReorder>
@@ -653,6 +658,7 @@ class _DragReorderState extends State<DragReorder>
       rect: item._origin & item.size,
       pointer: position,
       begin: _now,
+      free: widget.grid != null,
     );
     _extent = item.size.height + widget.look._gap;
     _scroller = switch (item.context
@@ -817,8 +823,10 @@ class _DragReorderState extends State<DragReorder>
   void _tick(Duration elapsed) {
     _now = _base + elapsed;
     if (_slides.isNotEmpty) {
+      // 一段一段的卡片：旁邊那一列在動，補的空格也跟著變。
+      final all = widget.look._slices;
       for (final item in _items) {
-        if (_slides.containsKey(item.id)) item.markNeedsPaint();
+        if (all || _slides.containsKey(item.id)) item.markNeedsPaint();
       }
       _slides.removeWhere((_, slide) => _now - slide.begin >= AppMotion.spring);
     }
@@ -912,13 +920,16 @@ class _DragReorderState extends State<DragReorder>
     final lifted = _lifted;
     if (lifted == null) return const SizedBox.shrink();
     final look = widget.look;
-    Widget child = Material(
-      type: MaterialType.transparency,
-      child: lifted.child,
-    );
-    if (look._squareRows) {
-      child = ClipRRect(clipper: _CardClip(look), child: child);
-    }
+    // 列的底色可能是整組卡片畫的，浮起來要自己帶著。
+    final child = look._squareRows
+        ? ClipRRect(
+            clipper: _CardClip(look),
+            child: Material(
+              color: AppChrome.of(context).groupedSurface,
+              child: lifted.child,
+            ),
+          )
+        : Material(type: MaterialType.transparency, child: lifted.child);
     return IgnorePointer(
       child: ExcludeSemantics(
         child: Flow.unwrapped(
@@ -1023,20 +1034,12 @@ class _CardClip extends CustomClipper<RRect> {
 
   @override
   RRect getClip(Size size) => look.radius.toRRect(
-    look.inset.deflateRect(Offset.zero & size).deflateHairline(),
+    EdgeInsets.symmetric(vertical: AppGlass.hairline)
+        .deflateRect(look.inset.deflateRect(Offset.zero & size)),
   );
 
   @override
   bool shouldReclip(_CardClip oldClipper) => oldClipper.look != look;
-}
-
-extension on Rect {
-  Rect deflateHairline() => Rect.fromLTRB(
-    left,
-    top + AppGlass.hairline,
-    right,
-    bottom - AppGlass.hairline,
-  );
 }
 
 class _LiftShadow extends CustomPainter {
@@ -1221,6 +1224,7 @@ class _RenderItem extends RenderProxyBox {
       context.paintChild(child, at);
       return;
     }
+    _paintGaps(context, offset, look, index);
     _paintSlice(context, at, look, index: index, slot: slot);
   }
 
@@ -1241,6 +1245,61 @@ class _RenderItem extends RenderProxyBox {
       ),
       Paint()..color = chrome.separator,
     );
+  }
+
+  /// 讓位途中空出來的地方補上卡片底色，整張卡片不會斷開。每一列補自己到下
+  /// 一列之間，畫在這兩列底下（後一列一定後畫）；頭尾的列補到卡片的邊。
+  void _paintGaps(
+    PaintingContext context,
+    Offset offset,
+    DragReorderLook look,
+    int index,
+  ) {
+    final ids = _area.widget.ids;
+    final lifted = _area._indexes[_area._lifted?.id];
+    // 相鄰的下一列；拿起來的那一項跳過，它的高度還留在排版裡。
+    final before = index - 1 == lifted ? index - 2 : index - 1;
+    final after = index + 1 == lifted ? index + 2 : index + 1;
+    final shift = _area._shiftOf(id).dy;
+    final top = shift;
+    final bottom = shift + size.height;
+    final cardTop = index - 1 == lifted ? -_area._extent : 0.0;
+    final cardBottom =
+        size.height + (index + 1 == lifted ? _area._extent : 0.0);
+    void fill(double from, double to, {Radius? above, Radius? below}) {
+      final rect = look.inset.deflateRect(
+        Rect.fromLTRB(0, from, size.width, to),
+      );
+      context.canvas.drawRRect(
+        RRect.fromRectAndCorners(
+          rect.shift(offset),
+          topLeft: above ?? Radius.zero,
+          topRight: above ?? Radius.zero,
+          bottomLeft: below ?? Radius.zero,
+          bottomRight: below ?? Radius.zero,
+        ),
+        Paint()..color = chrome.groupedSurface,
+      );
+    }
+
+    // 多蓋住圓角的高度，頭尾那一列自己的圓角外面才不會露出頁面。
+    final corner = look.radius.topLeft;
+    if (before < 0 && top > cardTop) {
+      fill(cardTop, top + corner.y, above: look._roundTop ? corner : null);
+    }
+    if (after >= ids.length) {
+      if (bottom < cardBottom) {
+        fill(
+          bottom - corner.y,
+          cardBottom,
+          below: look._roundBottom ? corner : null,
+        );
+      }
+      return;
+    }
+    // 前後各多蓋一點，兩列停在半個像素上時接縫也不透。
+    final next = cardBottom + _area._shiftOf(ids[after]).dy;
+    if (next > bottom - 1) fill(bottom - 1, next + 1);
   }
 
   /// 列自己照原本的位置帶著圓角：讓位後不在頭尾的補滿，換到頭尾的裁圓。
@@ -1275,7 +1334,15 @@ class _RenderItem extends RenderProxyBox {
         needsCompositing,
         at,
         Offset.zero & size,
-        rounded(rect.deflateHairline()),
+        // 列自己帶的分隔線在新的頭尾上不畫。
+        rounded(
+          Rect.fromLTRB(
+            rect.left,
+            rect.top + (top && !wasTop ? AppGlass.hairline : 0),
+            rect.right,
+            rect.bottom - (bottom && !wasBottom ? AppGlass.hairline : 0),
+          ),
+        ),
         (context, offset) => context.paintChild(child!, offset),
         oldLayer: _clip.layer,
       );
