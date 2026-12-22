@@ -179,11 +179,13 @@ class _ReleaseNotesPageState extends State<ReleaseNotesPage> {
         title: '更新紀錄載入失敗',
         description: '請確認網路連線後再試一次。',
         tone: AppStateTone.error,
-        primaryAction: AppStateAction(
-          label: _retrying ? '重新載入中…' : '重試',
-          icon: Icons.refresh,
-          onPressed: _retrying ? null : _retry,
-        ),
+        actions: [
+          AppStateAction(
+            label: _retrying ? '重新載入中…' : '重試',
+            icon: Icons.refresh_rounded,
+            onPressed: _retrying ? null : _retry,
+          ),
+        ],
       );
     }
     final loading = _status == _ReleaseNotesStatus.loading;

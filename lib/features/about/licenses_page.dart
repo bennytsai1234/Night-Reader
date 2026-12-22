@@ -67,14 +67,17 @@ class _LicensesPageState extends State<LicensesPage> {
       return AppStateView(
         icon: Icons.description_outlined,
         title: '開源許可證載入失敗',
-        primaryAction: AppStateAction(
-          label: '重試',
-          onPressed: () {
-            if (!_failed) return;
-            setState(() => _failed = false);
-            _load();
-          },
-        ),
+        actions: [
+          AppStateAction(
+            label: '重試',
+            icon: Icons.refresh_rounded,
+            onPressed: () {
+              if (!_failed) return;
+              setState(() => _failed = false);
+              _load();
+            },
+          ),
+        ],
         tone: AppStateTone.error,
       );
     }

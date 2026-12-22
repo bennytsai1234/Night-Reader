@@ -14,6 +14,34 @@ import 'reader_menu_style.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 
+/// 閱讀器左上角的返回：上方選單與失敗畫面（`ReaderFailureLayer`）同一顆。
+class ReaderBackButton extends StatelessWidget {
+  const ReaderBackButton({
+    super.key,
+    required this.onPressed,
+    this.blur = true,
+  });
+
+  final VoidCallback onPressed;
+
+  /// 見 [GlassIconButton.blur]。
+  final bool blur;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = ReaderMenuStyle.of(context);
+    return GlassIconButton(
+      icon: Icons.arrow_back_ios_new_rounded,
+      iconSize: 20,
+      tooltip: '返回',
+      tint: style.glassTintOf(context),
+      color: style.foreground,
+      blur: blur,
+      onPressed: onPressed,
+    );
+  }
+}
+
 /// 閱讀器上方選單：浮在頁首或狀態列下方的玻璃列——兩側圓形玻璃按鈕、中間書名膠囊，
 /// 開啟「標題附加資訊」時下方再浮一張章節資訊卡。
 class ReaderTopMenu extends StatelessWidget {
@@ -51,6 +79,10 @@ class ReaderTopMenu extends StatelessWidget {
   /// 點書源膠囊：用瀏覽器開這一章的網頁；null（本地書）時膠囊不能點。
   final VoidCallback? onOpenOrigin;
 
+  /// 沒有指定 [topInset] 時按鈕上緣離螢幕頂端多遠。
+  static double defaultTopInset(BuildContext context) =>
+      MediaQuery.paddingOf(context).top + AppSpacing.xs;
+
   @override
   Widget build(BuildContext context) {
     final menuStyle = ReaderMenuStyle.of(context);
@@ -63,7 +95,7 @@ class ReaderTopMenu extends StatelessWidget {
         child: Padding(
           padding: EdgeInsets.fromLTRB(
             horizontalInset,
-            topInset ?? MediaQuery.paddingOf(context).top + AppSpacing.xs,
+            topInset ?? defaultTopInset(context),
             horizontalInset,
             0,
           ),
@@ -86,14 +118,7 @@ class ReaderTopMenu extends StatelessWidget {
     final tint = menuStyle.glassTintOf(context);
     return Row(
       children: [
-        GlassIconButton(
-          icon: Icons.arrow_back_ios_new_rounded,
-          iconSize: 20,
-          tooltip: '返回',
-          tint: tint,
-          color: menuStyle.foreground,
-          onPressed: onBack,
-        ),
+        ReaderBackButton(onPressed: onBack),
         const SizedBox(width: AppSpacing.sm),
         Expanded(
           child: SizedBox(

@@ -772,15 +772,17 @@ class _BookshelfPageState extends State<BookshelfPage>
       return Padding(
         padding: EdgeInsets.only(top: insets.top, bottom: insets.bottom),
         child: AppStateView(
-          icon: Icons.error_outline,
+          icon: Icons.error_outline_rounded,
           title: '書架載入失敗',
           description: provider.loadErrorMessage,
           tone: AppStateTone.error,
-          primaryAction: AppStateAction(
-            label: '重試',
-            icon: Icons.refresh,
-            onPressed: provider.loadBooks,
-          ),
+          actions: [
+            AppStateAction(
+              label: '重試',
+              icon: Icons.refresh_rounded,
+              onPressed: provider.loadBooks,
+            ),
+          ],
         ),
       );
     }
@@ -792,14 +794,16 @@ class _BookshelfPageState extends State<BookshelfPage>
         child: AppStateView(
           icon: Icons.filter_alt_off,
           title: onlyGroup ? '這個分組沒有書' : '沒有符合篩選的書',
-          primaryAction: AppStateAction(
-            label: '顯示全部',
-            icon: Icons.clear,
-            onPressed: () {
-              provider.setGroupFilter(null);
-              provider.setKindFilter(null);
-            },
-          ),
+          actions: [
+            AppStateAction(
+              label: '顯示全部',
+              icon: Icons.clear_rounded,
+              onPressed: () {
+                provider.setGroupFilter(null);
+                provider.setKindFilter(null);
+              },
+            ),
+          ],
         ),
       );
     }
@@ -818,26 +822,30 @@ class _BookshelfPageState extends State<BookshelfPage>
               key: const ValueKey('has-sources'),
               icon: Icons.auto_stories_outlined,
               title: '書架還是空的',
-              primaryAction: AppStateAction(
-                label: '搜尋書籍',
-                icon: Icons.search,
-                onPressed: _openSearch,
-              ),
+              actions: [
+                AppStateAction(
+                  label: '搜尋書籍',
+                  icon: Icons.search_rounded,
+                  onPressed: _openSearch,
+                ),
+              ],
             ),
             false => AppStateView(
               key: const ValueKey('no-sources'),
               icon: Icons.auto_stories_outlined,
               title: '書架還是空的',
-              primaryAction: AppStateAction(
-                label: '匯入書源',
-                icon: Icons.download_rounded,
-                onPressed: _openSourceManager,
-              ),
-              secondaryAction: AppStateAction(
-                label: '加入本地書籍',
-                icon: Icons.file_open_outlined,
-                onPressed: () => unawaited(_pickLocalBook(provider)),
-              ),
+              actions: [
+                AppStateAction(
+                  label: '匯入書源',
+                  icon: Icons.download_rounded,
+                  onPressed: _openSourceManager,
+                ),
+                AppStateAction(
+                  label: '加入本地書籍',
+                  icon: Icons.file_open_outlined,
+                  onPressed: () => unawaited(_pickLocalBook(provider)),
+                ),
+              ],
             ),
           },
         ),

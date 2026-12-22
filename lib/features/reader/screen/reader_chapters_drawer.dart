@@ -824,10 +824,13 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
       return AppStateView(
         icon: Icons.search_off,
         title: '找不到相符章節',
-        primaryAction: AppStateAction(
-          label: '清除搜尋',
-          onPressed: () => _setQuery(''),
-        ),
+        actions: [
+          AppStateAction(
+            label: '清除搜尋',
+            icon: Icons.clear_rounded,
+            onPressed: () => _setQuery(''),
+          ),
+        ],
       );
     }
     return ChapterScrollbar(

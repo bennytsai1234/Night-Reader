@@ -2,37 +2,55 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/constant/source_type.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/features/audiobook/audiobook_page.dart';
 import 'package:night_reader/features/audiobook/audiobook_player.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/comic_reader/comic_chapter_transition.dart';
 import 'package:night_reader/features/comic_reader/comic_page_view.dart';
+import 'package:night_reader/features/source_login/source_failure_remedy.dart';
+import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
+import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
+import 'package:night_reader/shared/widgets/app_state_view.dart';
 
 import '../../../support/app_harness.dart';
 import '../../../support/large_text.dart';
+import '../../../support/login_wall_seeds.dart';
 import '../../../support/media_seeds.dart';
 import '../../../features/audiobook/audiobook_test_doubles.dart';
 
+/// 漫畫閱讀器的紙。
+Widget _paper(Widget child) => Builder(
+  builder: (context) => Scaffold(
+    backgroundColor: StylePalette.of(context).readerBackground,
+    body: child,
+  ),
+);
+
 /// 漫畫兩話之間那一塊，下一話載入失敗。
-OpenScreen _transition(ComicTransitionContent content, {String? remedy}) =>
-    page(
-      () => Scaffold(
-        body: SingleChildScrollView(
-          child: Builder(
-            builder: (context) => ComicChapterTransition(
-              content: content,
-              foreground: Theme.of(context).colorScheme.onSurface,
-              accent: Theme.of(context).colorScheme.primary,
-              onRetry: () {},
-              remedyLabel: remedy,
-              onRemedy: remedy == null ? null : () {},
-            ),
-          ),
+OpenScreen _transition(
+  ComicTransitionContent content, {
+  SourceFailureRemedy? remedy,
+}) => page(
+  () => _paper(
+    SingleChildScrollView(
+      child: Builder(
+        builder: (context) => ComicChapterTransition(
+          content: content,
+          foreground: StylePalette.of(context).readerText,
+          accent: Theme.of(context).colorScheme.primary,
+          onRetry: () {},
+          remedy: remedy,
         ),
       ),
-    );
+    ),
+  ),
+);
 
 const _failed = ComicTransitionContent(
   fromTitle: '第 12 話 星港的最後一班船（上）',
@@ -80,6 +98,9 @@ void main() {
       seed: () async {
         comic = await seedComic();
         audio = await seedAudiobook();
+        await getIt<BookSourceDao>().upsert(
+          lockedSource(type: SourceType.image),
+        );
       },
       {
         'comic': comicPage([], menu: false),
@@ -91,7 +112,14 @@ void main() {
           const ComicTransitionContent(fromTitle: '第 12 話', toTitle: null),
         ),
         'comic_failed': _transition(_failed),
-        'comic_failed_remedy': _transition(_failed, remedy: '前往驗證'),
+        'comic_failed_remedy': _transition(
+          _failed,
+          remedy: SourceFailureRemedy(
+            label: '前往驗證',
+            icon: Icons.open_in_browser_rounded,
+            run: (_) async => false,
+          ),
+        ),
         'audio_detail': (tester) =>
             page(() => BookDetailPage(book: audio.$1))(tester),
         'audio_detail_download': (tester) => page(
@@ -121,17 +149,48 @@ void main() {
         'audiobook_timer': audioPage(['定時']),
         'audiobook_timer_custom': audioPage(['定時', '自訂']),
         'comic_page_failed': page(
-          () => Scaffold(
-            body: ComicLoadError.view(
-              title: '這一張載入失敗',
-              error: StateError('書源要登入，登入書源後重試'),
-              onRetry: () {},
-              remedy: null,
-              onRemedy: (_) async {},
-              onOpenWeb: () {},
+          () => _paper(
+            DerivedTheme(
+              derive: ReaderMenuStyle.paperThemeOf,
+              child: ComicLoadError.view(
+                title: '這張圖載不到',
+                error: StateError('書源要登入，登入書源後重試'),
+                onRetry: () {},
+                remedy: null,
+                more: [
+                  AppStateAction(
+                    label: '用網頁開啟',
+                    icon: Icons.public_rounded,
+                    onPressed: () {},
+                  ),
+                ],
+              ),
             ),
           ),
         ),
+        // 沒存目錄、書源也刪了。
+        'comic_open_failed': (tester) async {
+          pushRoute(
+            tester,
+            BookOpenRoute(
+              book: lockedBook('失落的漫畫', type: SourceType.image)
+                ..origin = 'https://gone.example',
+            ),
+          );
+          for (var i = 0; i < 3; i++) {
+            await settleScreen(tester);
+          }
+        },
+        'comic_open_failed_login': (tester) async {
+          await tester.runAsync(installLoginWall);
+          pushRoute(
+            tester,
+            BookOpenRoute(book: lockedBook('上鎖的漫畫', type: SourceType.image)),
+          );
+          for (var i = 0; i < 3; i++) {
+            await settleScreen(tester);
+          }
+        },
         // 沒存目錄、書源也抓不到；會換掉正在播的書，放最後。
         'audiobook_failed': page(
           () => AudiobookPage(

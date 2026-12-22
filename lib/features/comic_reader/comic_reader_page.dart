@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/features/reader/features/menu/reader_failure_layer.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/features/comic_reader/comic_page_view.dart';
@@ -470,11 +471,6 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     } else {
       _menu.showControls();
     }
-  }
-
-  /// 登入或驗證回來：登入資料有變才重開。
-  Future<void> _runOpenRemedy(SourceFailureRemedy remedy) async {
-    if (await remedy.run(context) && mounted) _retryOpen();
   }
 
   /// 這一頁的進場動畫播完（沒有動畫時馬上完成）。
@@ -1283,12 +1279,14 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         fit: StackFit.expand,
         children: [
           if (loadError != null)
-            ComicLoadError.view(
-              title: '打不開這本漫畫',
-              error: loadError,
-              onRetry: _retryOpen,
-              remedy: SourceFailureRemedy.of(loadError.toString(), _source),
-              onRemedy: _runOpenRemedy,
+            ReaderFailureLayer(
+              onBack: () => unawaited(_exit()),
+              child: ComicLoadError.view(
+                title: '打不開這本漫畫',
+                error: loadError,
+                onRetry: _retryOpen,
+                remedy: SourceFailureRemedy.of(loadError.toString(), _source),
+              ),
             ),
           _buildPaper(palette),
         ],

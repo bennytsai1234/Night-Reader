@@ -32,7 +32,6 @@ import 'overlay/paper_owners.dart';
 import 'overlay/page_lines.dart';
 import 'overlay/reader_mark_layers.dart';
 import 'overlay/reader_skeleton_page.dart';
-import 'overlay/reader_unavailable_message.dart';
 import 'overlay/selection_service.dart';
 import 'overlay/reader_text_selection_layer.dart';
 import 'overlay/reader_text_touch.dart';
@@ -165,7 +164,6 @@ class ReaderTextView extends StatefulWidget {
 
 class _ReaderTextViewState extends State<ReaderTextView>
     with TickerProviderStateMixin {
-  static const String _friendlyErrorMessage = '閱讀內容暫時無法顯示，請稍後再試';
   final GlobalKey _centerKey = GlobalKey(debugLabel: 'text-view-center-sliver');
   final MeasurementStore _measurementStore = MeasurementStore();
   final DocumentIndex _documentIndex = DocumentIndex(
@@ -1653,7 +1651,9 @@ class _ReaderTextViewState extends State<ReaderTextView>
 
   Widget _buildLoading(ReaderState state) {
     final unavailable = state.lifecycle == ReaderLifecycle.unavailable;
-    final message = unavailable ? _friendlyErrorMessage : '正在準備閱讀內容';
+    // 取不到正文時只留一張空的紙，原因與動作由閱讀頁框架蓋在上面
+    // （`ReaderPageShell.failure`）。
+    if (unavailable) return ColoredBox(color: widget.backgroundColor);
     return ColoredBox(
       color: widget.backgroundColor,
       child: _whileControls(
@@ -1664,15 +1664,10 @@ class _ReaderTextViewState extends State<ReaderTextView>
         child: Semantics(
           liveRegion: true,
           excludeSemantics: true,
-          label: context.ui(message),
-          child: unavailable
-              ? ReaderUnavailableMessage(
-                  message: message,
-                  textColor: widget.textColor,
-                )
-              // 載入中不放轉圈與文字：紙上照一頁真正的每一行畫骨架（見
-              // [LoadingVeilController] 與 ADR 0016）。
-              : _buildVeil(state),
+          label: context.ui('正在準備閱讀內容'),
+          // 載入中不放轉圈與文字：紙上照一頁真正的每一行畫骨架（見
+          // [LoadingVeilController] 與 ADR 0016）。
+          child: _buildVeil(state),
         ),
       ),
     );

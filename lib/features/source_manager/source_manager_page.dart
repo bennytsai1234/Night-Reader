@@ -658,15 +658,17 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     if (shape.loadError != null && shape.totalCount == 0) {
       return stateView(
         AppStateView(
-          icon: Icons.error_outline,
+          icon: Icons.error_outline_rounded,
           title: '書源載入失敗',
           description: shape.loadError,
           tone: AppStateTone.error,
-          primaryAction: AppStateAction(
-            label: '重試',
-            icon: Icons.refresh,
-            onPressed: p.loadSources,
-          ),
+          actions: [
+            AppStateAction(
+              label: '重試',
+              icon: Icons.refresh_rounded,
+              onPressed: p.loadSources,
+            ),
+          ],
         ),
       );
     }
@@ -677,18 +679,20 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
           AppStateView(
             icon: Icons.source_outlined,
             title: '尚未加入書源',
-            primaryAction: AppStateAction(
-              label: '從網址匯入',
-              icon: Icons.link,
-              onPressed: _isImporting
-                  ? null
-                  : () => _showImportDialog(context, true),
-            ),
-            secondaryAction: AppStateAction(
-              label: '從檔案匯入',
-              icon: Icons.file_open_outlined,
-              onPressed: _isImporting ? null : () => _importFromFile(context),
-            ),
+            actions: [
+              AppStateAction(
+                label: '從網址匯入',
+                icon: Icons.link_rounded,
+                onPressed: _isImporting
+                    ? null
+                    : () => _showImportDialog(context, true),
+              ),
+              AppStateAction(
+                label: '從檔案匯入',
+                icon: Icons.file_open_outlined,
+                onPressed: _isImporting ? null : () => _importFromFile(context),
+              ),
+            ],
           ),
         );
       }
@@ -696,15 +700,17 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         AppStateView(
           icon: Icons.search_off,
           title: '找不到符合條件的書源',
-          primaryAction: AppStateAction(
-            label: '清除搜尋與篩選',
-            icon: Icons.clear,
-            onPressed: () {
-              _searchController.clear();
-              p.setSearchQuery('');
-              p.setFilterGroup('全部');
-            },
-          ),
+          actions: [
+            AppStateAction(
+              label: '清除搜尋與篩選',
+              icon: Icons.clear_rounded,
+              onPressed: () {
+                _searchController.clear();
+                p.setSearchQuery('');
+                p.setFilterGroup('全部');
+              },
+            ),
+          ],
         ),
       );
     }

@@ -731,15 +731,17 @@ class _BookDetailPageState extends State<BookDetailPage>
     return Padding(
       padding: EdgeInsets.only(top: padding.top, bottom: padding.bottom),
       child: AppStateView(
-        icon: Icons.error_outline,
+        icon: Icons.error_outline_rounded,
         title: '書籍載入失敗',
         description: provider.loadErrorMessage,
         tone: AppStateTone.error,
-        primaryAction: AppStateAction(
-          label: '重試',
-          icon: Icons.refresh,
-          onPressed: provider.retryInitialization,
-        ),
+        actions: [
+          AppStateAction(
+            label: '重試',
+            icon: Icons.refresh_rounded,
+            onPressed: provider.retryInitialization,
+          ),
+        ],
       ),
     );
   }

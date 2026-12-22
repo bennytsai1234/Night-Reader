@@ -1,7 +1,9 @@
-import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
+import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
+import 'package:night_reader/features/source_login/remedy_or_retry.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -118,11 +120,6 @@ class _ComicPageViewState extends State<ComicPageView> {
     widget.images.retry(widget.imageKey);
   }
 
-  /// 登入或驗證回來：登入資料有變才重試這一張。
-  Future<void> _runRemedy(SourceFailureRemedy remedy) async {
-    if (await remedy.run(context) && mounted) _retry();
-  }
-
   @override
   void dispose() {
     widget.images.removeListener(widget.imageKey, _onChanged);
@@ -137,13 +134,22 @@ class _ComicPageViewState extends State<ComicPageView> {
       final remedy = widget.remedyFor?.call(error);
       return SizedBox.fromSize(
         size: size,
-        child: ComicLoadError.view(
-          title: '這張圖載不到',
-          error: error,
-          onRetry: _retry,
-          onOpenWeb: widget.onOpenWeb,
-          remedy: remedy,
-          onRemedy: _runRemedy,
+        child: DerivedTheme(
+          derive: ReaderMenuStyle.paperThemeOf,
+          child: ComicLoadError.view(
+            title: '這張圖載不到',
+            error: error,
+            onRetry: _retry,
+            remedy: remedy,
+            more: [
+              // 本地漫畫沒有網址，灰著留在原位（ADR 0059）。
+              AppStateAction(
+                label: '用網頁開啟',
+                icon: Icons.public_rounded,
+                onPressed: widget.onOpenWeb,
+              ),
+            ],
+          ),
         ),
       );
     }
@@ -214,34 +220,25 @@ class _FadeInState extends State<_FadeIn> with SingleTickerProviderStateMixin {
 
 /// 載入失敗時給使用者看的原因。
 abstract final class ComicLoadError {
-  /// 單張與整本的錯誤都先給能解決問題的動作（ADR 0038）。
+  /// 單張與整本打不開的畫面，畫在閱讀的紙上：第一格是能解決問題的動作
+  /// （[RemedyOrRetry]），後面接 [more]。
   static Widget view({
     required String title,
     required Object error,
     required VoidCallback onRetry,
     required SourceFailureRemedy? remedy,
-    required Future<void> Function(SourceFailureRemedy) onRemedy,
-    VoidCallback? onOpenWeb,
-  }) {
-    final retry = AppStateAction(label: '重試', onPressed: onRetry);
-    return AppStateView(
+    List<AppStateAction> more = const [],
+  }) => RemedyOrRetry(
+    remedy: remedy,
+    onRetry: onRetry,
+    builder: (_, first) => AppStateView(
       icon: Icons.broken_image_outlined,
       title: title,
       description: describe(error),
       tone: AppStateTone.error,
-      primaryAction: remedy == null
-          ? retry
-          : AppStateAction(
-              label: remedy.label,
-              onPressed: () => unawaited(onRemedy(remedy)),
-            ),
-      secondaryAction: remedy != null
-          ? retry
-          : onOpenWeb == null
-          ? null
-          : AppStateAction(label: '用網頁開啟', onPressed: onOpenWeb),
-    );
-  }
+      actions: [first, ...more],
+    ),
+  );
 
   static String describe(Object error) {
     if (error is StateError) return error.message;

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:night_reader/features/source_login/remedy_or_retry.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:flutter/services.dart';
@@ -420,31 +421,21 @@ class _AudiobookPageState extends State<AudiobookPage> {
         : null;
     if (error != null) {
       final padding = MediaQuery.paddingOf(context);
-      final remedy = SourceFailureRemedy.of(error, _player.source);
-      final retry = AppStateAction(
-        label: '重試',
-        icon: Icons.refresh,
-        onPressed: _retry,
-      );
       return Padding(
         padding: EdgeInsets.only(
           top: _headerTop(context),
           bottom: _ControlDock.heightOf(context) + padding.bottom,
         ),
-        child: AppStateView(
-          icon: Icons.error_outline,
-          title: '有聲書打不開',
-          description: error,
-          tone: AppStateTone.error,
-          // 有解法（登入、前往驗證）時排第一，重試退成次要。
-          primaryAction: remedy == null
-              ? retry
-              : AppStateAction(
-                  label: remedy.label,
-                  icon: remedy.icon,
-                  onPressed: () => unawaited(_runRemedy(context, remedy)),
-                ),
-          secondaryAction: remedy == null ? null : retry,
+        child: RemedyOrRetry(
+          remedy: SourceFailureRemedy.of(error, _player.source),
+          onRetry: _retry,
+          builder: (_, first) => AppStateView(
+            icon: Icons.error_outline_rounded,
+            title: '有聲書打不開',
+            description: error,
+            tone: AppStateTone.error,
+            actions: [first],
+          ),
         ),
       );
     }
