@@ -152,7 +152,8 @@ void main() {
       expect(find.text('修標點'), findsNWidgets(2), reason: '清單一份、預覽一份');
     });
 
-    testWidgets('多選時不能拖', (tester) async {
+    testWidgets('多選時不能拖，讀屏照樣能移', (tester) async {
+      final semantics = tester.ensureSemantics();
       await addRules(tester);
       await openPage(tester);
       await settle(tester);
@@ -167,6 +168,11 @@ void main() {
       );
       await settle(tester);
       expect(await namesInOrder(tester), ['去廣告', '修標點', '去空白']);
+
+      moveDownBySemantics(tester, find.text('去廣告'));
+      await settle(tester);
+      expect(await namesInOrder(tester), ['修標點', '去廣告', '去空白']);
+      semantics.dispose();
     });
 
     testWidgets('左滑刪除照舊', (tester) async {

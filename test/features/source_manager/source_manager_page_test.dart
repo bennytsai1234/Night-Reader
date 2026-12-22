@@ -34,6 +34,7 @@ import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:provider/provider.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/drag_reorder.dart';
@@ -441,6 +442,13 @@ void main() {
         rowOf(tester, '書源2') + const Offset(0, 8),
       );
       expect(await saved(tester), ['書源0', '書源1', '書源2']);
+
+      final handle = tester.getCenter(find.byType(DragReorderHandle).first);
+      final gesture = await tester.startGesture(handle);
+      await moveFinger(tester, gesture, handle, handle + const Offset(0, 160));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(await saved(tester), ['書源1', '書源2', '書源0']);
     });
 
     testWidgets('選取中讀屏照樣能移動書源', (tester) async {
@@ -448,18 +456,7 @@ void main() {
       await pumpPage(tester);
       await tester.tap(find.text('全選'));
       await tester.pumpAndSettle();
-      final action = CustomSemanticsAction.getIdentifier(
-        CustomSemanticsAction(
-          label: WidgetsLocalizations.of(tester.element(find.text('書源0')))
-              .reorderItemDown,
-        ),
-      );
-      var node = tester.getSemantics(find.text('書源0'));
-      while (!(node.getSemanticsData().customSemanticsActionIds ?? const [])
-          .contains(action)) {
-        node = node.parent!;
-      }
-      node.owner!.performAction(node.id, SemanticsAction.customAction, action);
+      moveDownBySemantics(tester, find.text('書源0'));
       await tester.pumpAndSettle();
       expect(await saved(tester), ['書源1', '書源0', '書源2']);
       semantics.dispose();

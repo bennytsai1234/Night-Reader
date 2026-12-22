@@ -170,7 +170,7 @@ class DragReorder extends StatefulWidget {
   /// 現在能不能換順序；false 時把手與讀屏的移動動作也一起停用。
   final bool enabled;
 
-  /// 能不能長按整列拿起。只留把手能拖時（書源多選）給 false，讀屏照樣能移。
+  /// 能不能長按整項拿起（多選時給 false）；把手與讀屏的移動動作不受影響。
   final bool holdToDrag;
 
   /// 網格的排法；null 是由上而下一項一列，每列高度可以不同。
@@ -354,6 +354,9 @@ class _DragReorderState extends State<DragReorder>
   /// 由上而下的清單裡，拿走 [_move] 那一項會空出多高。
   double _extent = 0;
 
+  /// 最近拿起來的是哪一項。
+  Object? _picked;
+
   /// 放下後還沒寫完。
   Object? _writing;
 
@@ -498,6 +501,13 @@ class _DragReorderState extends State<DragReorder>
     }
     return Offset(0, slot > index ? crossed : -crossed);
   }
+
+  /// 已經放下的那一項畫在別列中間：寫完之前又讀回舊的順序，或沒寫成正在滑
+  /// 回去。這時畫出來的先後和排版的先後不一樣。
+  bool get _crossing =>
+      _lifted == null &&
+      _indexes.containsKey(_picked) &&
+      _shiftOf(_picked!).dy.abs() > _extent / 2;
 
   /// 第 [index] 項讓位後在第幾格。
   int _slotOf(int index) {
@@ -665,6 +675,7 @@ class _DragReorderState extends State<DragReorder>
       begin: _now,
       free: widget.grid != null,
     );
+    _picked = item.id;
     _extent = item.size.height + widget.look._gap;
     _scroller = switch (item.context
         .findAncestorStateOfType<ScrollableState>()) {
@@ -1260,6 +1271,8 @@ class _RenderItem extends RenderProxyBox {
     DragReorderLook look,
     int index,
   ) {
+    // 相鄰的不再是上下一列，補了會蓋住別列；這時每一格都有列在，不用補。
+    if (_area._crossing) return;
     final ids = _area.widget.ids;
     final lifted = _area._indexes[_area._lifted?.id];
     // 相鄰的下一列；拿起來的那一項跳過，它的高度還留在排版裡。

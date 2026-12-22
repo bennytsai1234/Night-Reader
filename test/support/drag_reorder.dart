@@ -1,4 +1,6 @@
 import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// 長按 [at] 把那一項拿起來，手指還按著。
@@ -29,4 +31,23 @@ Future<void> dragToReorder(WidgetTester tester, Offset from, Offset to) async {
   await moveFinger(tester, gesture, from, to);
   await gesture.up();
   await tester.pump();
+}
+
+/// 用讀屏的動作把 [item] 那一項往下移一格；要先開
+/// [WidgetTester.ensureSemantics]。
+void moveDownBySemantics(WidgetTester tester, Finder item) {
+  final action = CustomSemanticsAction.getIdentifier(
+    CustomSemanticsAction(
+      label: WidgetsLocalizations.of(tester.element(item)).reorderItemDown,
+    ),
+  );
+  SemanticsNode? node = tester.getSemantics(item);
+  while (node != null &&
+      !(node.getSemanticsData().customSemanticsActionIds ?? const []).contains(
+        action,
+      )) {
+    node = node.parent;
+  }
+  if (node == null) fail('讀屏沒有「往下移」');
+  node.owner!.performAction(node.id, SemanticsAction.customAction, action);
 }

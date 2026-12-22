@@ -1225,7 +1225,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     final ids = [for (final book in books) book.bookUrl];
     return DragReorder(
       ids: ids,
-      enabled: !_isMultiSelect,
+      holdToDrag: !_isMultiSelect,
       look: look,
       grid: grid,
       onReorder: (move) => _moveBook(provider, move),

@@ -498,7 +498,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
           : SwipeActionsGroup(
               child: DragReorder(
                 ids: [for (final rule in visible) rule.id],
-                enabled: !_editing,
+                holdToDrag: !_editing,
                 onReorder: _reorder,
                 look: DragReorderLook.section(
                   separatorIndent: _editing

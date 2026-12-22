@@ -247,7 +247,8 @@ void main() {
         expect(provider.sortMode, BookshelfSortMode.recentRead);
       });
 
-      testWidgets('多選時不能拖', (tester) async {
+      testWidgets('多選時不能拖，讀屏照樣能移', (tester) async {
+        final semantics = tester.ensureSemantics();
         await pumpShelf(tester, grid: grid, merged: merged);
         await tester.longPress(card(1));
         await tester.pumpAndSettle();
@@ -257,6 +258,11 @@ void main() {
         await tester.pumpAndSettle();
         expect(shelf(), urls([1, 2, 3, 4, 5, 6]));
         expect(provider.sortMode, BookshelfSortMode.recentRead);
+
+        moveDownBySemantics(tester, card(2));
+        await tester.pumpAndSettle();
+        expect(shelf(), urls([1, 3, 2, 4, 5, 6]));
+        semantics.dispose();
       });
 
       testWidgets('分組裡只看到一部分時，照整個書架的順序存', (tester) async {

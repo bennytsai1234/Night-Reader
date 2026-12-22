@@ -254,6 +254,100 @@ void main() {
     });
   }
 
+  // 放下後換好了、還沒寫完，重讀又帶回舊的順序：照放下後的位置畫的那一列
+  // 不能蓋掉它跨過的列。
+  for (final (from, to) in [(3, 0), (0, 3)]) {
+    testWidgets('拼成的卡片落地後讀回舊的順序，每一列都還看得到：$from 到 $to', (tester) async {
+      tester.view.physicalSize = const Size(400, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final before = [for (var i = 0; i < 5; i++) 'i$i'];
+      var ids = before;
+      late StateSetter update;
+      final writing = Completer<void>();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RepaintBoundary(
+            key: const ValueKey('page'),
+            child: StatefulBuilder(
+              builder: (context, setState) {
+                update = setState;
+                return DragReorder(
+                  ids: ids,
+                  look: const DragReorderLook.slices(inset: EdgeInsets.zero),
+                  onReorder: (move) {
+                    setState(() => ids = move.applyTo(ids, (id) => id));
+                    return writing.future;
+                  },
+                  child: ListView.builder(
+                    itemCount: ids.length,
+                    findChildIndexCallback: DragReorder.indexFinder(ids),
+                    itemBuilder: (context, index) => DragReorderItem(
+                      key: ValueKey(ids[index]),
+                      id: ids[index],
+                      child: ColoredBox(
+                        // 每一列一個顏色，和補空格的卡片底色分得開。
+                        color: Color.fromARGB(
+                          255,
+                          40 * int.parse(ids[index].substring(1)),
+                          0,
+                          0,
+                        ),
+                        child: const SizedBox(height: _rowHeight),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      Future<List<String>> shown() async {
+        final boundary = tester.renderObject<RenderRepaintBoundary>(
+          find.byKey(const ValueKey('page')),
+        );
+        final pixels = await tester.runAsync(() async {
+          final image = await boundary.toImage();
+          final bytes = await image.toByteData();
+          image.dispose();
+          return bytes!;
+        });
+        return [
+          for (var slot = 0; slot < 5; slot++)
+            switch (((slot + 0.5) * _rowHeight).toInt() * 400 * 4 + 800) {
+              final at when pixels!.getUint8(at + 1) == 0 =>
+                'i${pixels.getUint8(at) ~/ 40}',
+              _ => '蓋住了',
+            },
+        ];
+      }
+
+      final gesture = await lift(tester, 'i$from');
+      await dragTo(
+        tester,
+        gesture,
+        tester.getCenter(row('i$to')) + Offset(0, from > to ? -8 : 8),
+      );
+      await tester.pump(AppMotion.spring);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      final after = [...before]
+        ..removeAt(from)
+        ..insert(to, 'i$from');
+      expect(await shown(), after);
+
+      update(() => ids = before);
+      await tester.pumpAndSettle();
+      expect(await shown(), after, reason: '還沒寫完，照放下後的順序');
+
+      writing.complete();
+      await tester.pumpAndSettle();
+      expect(await shown(), before, reason: '沒寫成，回到原本的順序');
+    });
+  }
+
   for (final layout in _Layout.values) {
     group(layout.name, () {
       testWidgets('拖到後面、拖到前面', (tester) async {
