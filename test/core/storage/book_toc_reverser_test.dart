@@ -244,4 +244,16 @@ void main() {
     expect(stored[saved.chapterIndex].url, 'https://s.example/c/3');
     expect(saved.charOffset, 50);
   });
+
+  test('開著的書已移出書架：反轉目錄不把書與目錄寫回去', () async {
+    final opened = book()..isInBookshelf = true;
+    await bookDao.upsert(opened);
+    await bookDao.deleteByUrl(bookUrl);
+    await chapterDao.deleteByBook(bookUrl);
+
+    expect(await reverser.setReversed(opened, true), isNull);
+
+    expect(await bookDao.getByUrl(bookUrl), isNull);
+    expect(await chapterDao.getByBook(bookUrl), isEmpty);
+  });
 }

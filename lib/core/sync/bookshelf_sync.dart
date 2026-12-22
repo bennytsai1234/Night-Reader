@@ -266,6 +266,7 @@ class BookshelfSync extends SyncKind {
   /// 傳回這次寫進去的樣子，不重讀：寫完才又改的，下次同步比得出來。
   @override
   Future<Map<String, SyncRecord>> apply(Map<String, SyncRecord> remote) async {
+    final before = _networkBooks;
     final shelf = await _shelf();
     final added = <String>[];
     final applied = <String, SyncRecord>{};
@@ -298,6 +299,10 @@ class BookshelfSync extends SyncKind {
         applied[key] = recordOf(_latest(books));
         continue;
       }
+      // 決定要套用時還在書架上，現在不在了：剛被移出（移出要等下載停下來，
+      // 可能這時才寫進資料庫），不當成新書加回來。這筆不記成套用過，下次
+      // 同步送出移出。
+      if (before.containsKey(key)) continue;
       if (incoming.bookUrl.isEmpty) continue;
       // 這台曾經看過、沒加進書架的同一本（同一個網址）：留著它的目錄與進度。
       final existing = await _bookDao.getByUrl(incoming.bookUrl);
