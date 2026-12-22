@@ -16,8 +16,15 @@ String? syncStatusSubtitle(SyncStatus status) {
   if (status.error case final error?) return '上次同步失敗：$error';
   final at = status.lastSyncAt;
   if (at == null) return '還沒全面同步過';
+  return '上次全面同步：${shortDateTime(at)}';
+}
+
+/// 同步與下載顯示的時間，例如「12/22 14:05」；不是今年（[now] 那一年）才在
+/// 前面加上年份。
+String shortDateTime(DateTime at, {DateTime? now}) {
   String two(int n) => n.toString().padLeft(2, '0');
-  return '上次全面同步：${at.month}/${at.day} ${two(at.hour)}:${two(at.minute)}';
+  final year = at.year == (now ?? DateTime.now()).year ? '' : '${at.year}/';
+  return '$year${at.month}/${at.day} ${two(at.hour)}:${two(at.minute)}';
 }
 
 /// 一種同步資料給使用者看的名字。

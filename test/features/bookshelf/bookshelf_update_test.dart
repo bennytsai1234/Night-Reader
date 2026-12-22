@@ -17,6 +17,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/download/book_update_service.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/waiting_book_source_dao.dart';
@@ -142,7 +143,7 @@ void main() {
 
       // 放下的那一刻剛好有一次書架重讀在跑（例如某本書下載完成）。
       final reloading = provider.loadBooks();
-      await provider.reorderBooks(1, 0);
+      await provider.moveBook(ReorderMove(before[1], next: before[0]));
       await reloading;
 
       expect([

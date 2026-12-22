@@ -178,46 +178,12 @@ void main() {
     await close(tester);
   });
 
-  testWidgets('switching the sort mode switches dragging even when the order '
-      'stays the same', (tester) async {
-    final provider = await launch(
-      tester,
-      seed: () async {
-        // 只留一本：換哪一種排序，順序都一樣。
-        final dao = getIt<BookDao>();
-        for (final book in await dao.getInBookshelf()) {
-          if (book.name != '夜雨聽書') await dao.deleteByUrl(book.bookUrl);
-        }
-      },
-    );
-    provider.setGridView(false);
-    await settle(tester, const Duration(milliseconds: 600));
-
-    await tester.runAsync(() => provider.setSortMode(BookshelfSortMode.custom));
-    await settle(tester, const Duration(milliseconds: 600));
-    expect(
-      find.byType(ReorderableListView),
-      findsOneWidget,
-      reason: '自訂排序可以拖曳',
-    );
-
-    await tester.runAsync(
-      () => provider.setSortMode(BookshelfSortMode.recentRead),
-    );
-    await settle(tester, const Duration(milliseconds: 600));
-    expect(find.byType(ReorderableListView), findsNothing);
-    await tester.longPress(find.text('夜雨聽書').last);
-    await settle(tester, const Duration(milliseconds: 600));
-    expect(find.text('書籍詳情'), findsOneWidget, reason: '長按打開選單，不是拖曳');
-    await close(tester);
-  });
   testWidgets('in custom order a long press that does not move opens the menu '
       'and one that is dragged moves the book instead', (tester) async {
     final provider = await launch(tester);
     provider.setGridView(false);
     await tester.runAsync(() => provider.setSortMode(BookshelfSortMode.custom));
     await settle(tester, const Duration(milliseconds: 600));
-    expect(find.byType(ReorderableListView), findsOneWidget);
 
     final vibrations = recordHaptics(tester);
     // 放開沒動：開選單，順序不變。

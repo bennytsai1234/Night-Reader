@@ -15,6 +15,7 @@ import 'package:night_reader/core/download/download_failure.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
+import 'package:night_reader/features/settings/sync_status_text.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -23,6 +24,7 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -168,9 +170,15 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                     service.retryTask(task.bookUrl);
                   }
                 case _QueueAction.clearCompleted:
-                  for (final task in current.where((t) => t.isCompleted)) {
+                  final completed = [
+                    for (final task in current)
+                      if (task.isCompleted) task,
+                  ];
+                  if (completed.isEmpty) return;
+                  for (final task in completed) {
                     service.removeTask(task.bookUrl);
                   }
+                  AppNotice.of(context).show('已清除 ${completed.length} 本');
               }
             },
           ),
@@ -185,24 +193,42 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
               ),
             )
           : SwipeActionsGroup(
-              child: GroupedListView(
-                children: [
-                  _buildQueueSummary(),
-                  GroupedSection(
-                    children: [
-                      for (var index = 0; index < tasks.length; index++)
-                        _buildTaskTile(
-                          context,
-                          service,
-                          tasks[index],
-                          index,
-                          tasks.length,
-                        ),
-                    ],
-                  ),
-                ],
+              child: DragReorder(
+                ids: [for (final task in tasks) task.bookUrl],
+                onReorder: (move) => _reorder(service, move),
+                look: const DragReorderLook.section(),
+                child: GroupedListView(
+                  children: [
+                    _buildQueueSummary(),
+                    GroupedSection(
+                      separatorIndent: DragReorderLook.sectionSeparator,
+                      children: [
+                        for (var index = 0; index < tasks.length; index++)
+                          _buildTaskTile(
+                            context,
+                            service,
+                            tasks[index],
+                            index,
+                            tasks.length,
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
             ),
+    );
+  }
+
+  /// 拖動一個任務。拖的途中佇列可能多了、少了任務：照服務當下的佇列換算要
+  /// 移幾格。
+  void _reorder(DownloadService service, ReorderMove move) {
+    int indexIn(List<DownloadTask> tasks) =>
+        tasks.indexWhere((task) => task.bookUrl == move.id);
+    final arranged = move.applyTo(service.tasks, (task) => task.bookUrl);
+    service.moveTask(
+      move.id as String,
+      indexIn(arranged) - indexIn(service.tasks),
     );
   }
 
@@ -269,22 +295,27 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     DownloadTask task,
     int index,
     int taskCount,
-  ) => _Subscribed<(bool, int, int, int, int, String?, bool)>(
-    // 列的狀態跟著書走，上移、下移時整列一起搬。
+  ) => DragReorderItem(
+    // 列的狀態跟著書走，換順序時整列一起搬。
     key: ValueKey(task.bookUrl),
-    // 任務是可變物件，取值而不是取物件本身，才能辨認哪一列有變。
-    select: (service) => (
-      service.isPaused,
-      task.totalCount,
-      task.successCount,
-      task.errorCount,
-      task.status,
-      task.lastErrorReason,
-      // 按了暫停的那一輪收尾完，鈕才換成失敗時的動作。
-      service.canRetry(task),
+    id: task.bookUrl,
+    onHold: (rect) =>
+        _showTaskMenu(context, rect, service, task, index, taskCount),
+    child: _Subscribed<(bool, int, int, int, int, String?, bool)>(
+      // 任務是可變物件，取值而不是取物件本身，才能辨認哪一列有變。
+      select: (service) => (
+        service.isPaused,
+        task.totalCount,
+        task.successCount,
+        task.errorCount,
+        task.status,
+        task.lastErrorReason,
+        // 按了暫停的那一輪收尾完，鈕才換成失敗時的動作。
+        service.canRetry(task),
+      ),
+      builder: (context, _) =>
+          _buildTaskContent(context, service, task, index, taskCount),
     ),
-    builder: (context, _) =>
-        _buildTaskContent(context, service, task, index, taskCount),
   );
 
   Widget _buildTaskContent(
@@ -367,22 +398,24 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
             ? failure
             : '$failure · $reason',
         control: control,
-        onMenu: (rowContext) =>
-            _showTaskMenu(rowContext, service, task, index, taskCount),
+        onMenu: (rect) =>
+            _showTaskMenu(context, rect, service, task, index, taskCount),
       ),
     );
   }
 
+  /// [anchor] 是那一列在螢幕上的範圍。
   Future<void> _showTaskMenu(
-    BuildContext rowContext,
+    BuildContext context,
+    Rect anchor,
     DownloadService service,
     DownloadTask task,
     int index,
     int taskCount,
   ) async {
     final value = await showGlassMenu<String>(
-      context: rowContext,
-      anchor: globalRectOf(rowContext),
+      context: context,
+      anchor: anchor,
       entries: [
         GlassMenuItem(
           value: 'up',
@@ -411,8 +444,8 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
         ),
       ],
     );
-    if (value == null || !rowContext.mounted) return;
-    _handleTaskMenu(rowContext, service, task, index, value);
+    if (value == null || !context.mounted) return;
+    _handleTaskMenu(context, service, task, index, value);
   }
 
   void _handleTaskMenu(
@@ -521,13 +554,9 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     return AppChrome.of(context).sectionText;
   }
 
-  String _formatTimestamp(int timestamp) {
-    if (timestamp <= 0) return '尚未更新';
-    final dt = DateTime.fromMillisecondsSinceEpoch(timestamp);
-    String two(int value) => value.toString().padLeft(2, '0');
-    return '${dt.year}-${two(dt.month)}-${two(dt.day)} '
-        '${two(dt.hour)}:${two(dt.minute)}';
-  }
+  String _formatTimestamp(int timestamp) => timestamp <= 0
+      ? '尚未更新'
+      : shortDateTime(DateTime.fromMillisecondsSinceEpoch(timestamp));
 }
 
 /// 只在 [select] 從下載服務取出的值變了才重建的一項（[Selector]）。骨架照
@@ -664,7 +693,9 @@ class _TaskRow extends StatelessWidget implements GroupedSkeletonItem {
   final bool downloading;
   final String? failure;
   final Widget? control;
-  final ValueChanged<BuildContext> onMenu;
+
+  /// 點或長按；參數是這一列在螢幕上的範圍。
+  final ValueChanged<Rect> onMenu;
 
   static const EdgeInsets _padding = EdgeInsets.symmetric(
     horizontal: AppGrouped.rowPadding,
@@ -769,8 +800,8 @@ class _TaskRow extends StatelessWidget implements GroupedSkeletonItem {
       color: chrome.groupedSurface,
       child: Builder(
         builder: (rowContext) => PressInk(
-          onTap: () => onMenu(rowContext),
-          onLongPress: () => onMenu(rowContext),
+          onTap: () => onMenu(globalRectOf(rowContext)),
+          onLongPress: () => onMenu(globalRectOf(rowContext)),
           child: Padding(
             padding: _padding,
             child: Row(

@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
@@ -8,6 +6,7 @@ import 'package:night_reader/features/source_manager/widgets/source_group_dialog
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
@@ -33,6 +32,7 @@ class _ExploreSourceGroupsSheet extends StatelessWidget {
       builder: (context, _) {
         final userGroups = provider.orderedUserGroups;
         final validationGroups = provider.validationGroups;
+        final groupIds = [for (final group in userGroups) _groupId(group)];
         final primaryCount = userGroups.length + 1;
         final itemCount =
             primaryCount +
@@ -46,72 +46,87 @@ class _ExploreSourceGroupsSheet extends StatelessWidget {
                 ? () => _createGroup(context)
                 : null,
           ),
-          scrollableContent: ReorderableListView.builder(
-            shrinkWrap: true,
-            buildDefaultDragHandles: false,
-            padding: const EdgeInsets.only(bottom: AppGrouped.sectionGap),
-            itemCount: itemCount,
-            onReorderItem: (oldIndex, newIndex) => unawaited(
-              _reorder(userGroups, primaryCount, oldIndex, newIndex),
-            ),
-            itemBuilder: (context, index) {
-              if (index < primaryCount) {
-                final key = index == 0
-                    ? const ValueKey('all')
-                    : ValueKey('group:${userGroups[index - 1]}');
-                return GroupedSliceItem(
-                  key: key,
-                  index: index,
-                  count: primaryCount,
-                  child: index == 0
-                      ? _AllSourcesRow(
-                          kindName: provider.kind.sourceLabel,
-                          count: provider.totalSourceCount,
-                          selected: provider.selectedGroup == null,
-                          onTap: () => _selectGroup(context, null),
-                        )
-                      : _UserGroupRow(
-                          group: userGroups[index - 1],
-                          count:
-                              provider.groupCounts[userGroups[index - 1]] ?? 0,
-                          selected:
-                              provider.selectedGroup == userGroups[index - 1],
-                          canEdit: provider.canManageGroups,
-                          dragIndex: index,
-                          onTap: () =>
-                              _selectGroup(context, userGroups[index - 1]),
-                          onEdit: () =>
-                              _editGroup(context, userGroups[index - 1]),
-                        ),
-                );
-              }
+          scrollableContent: DragReorder(
+            ids: groupIds,
+            enabled: provider.canManageGroups,
+            // 上面還有固定的「全部」，能拖的列不會是卡片的第一列。
+            look: const DragReorderLook.slices(roundTop: false),
+            onReorder: (move) =>
+                provider.reorderUserGroups(move.applyTo(userGroups, _groupId)),
+            child: ListView.builder(
+              shrinkWrap: true,
+              padding: const EdgeInsets.only(bottom: AppGrouped.sectionGap),
+              itemCount: itemCount,
+              findChildIndexCallback: DragReorder.indexFinder(
+                groupIds,
+                leading: 1,
+              ),
+              itemBuilder: (context, index) {
+                if (index < primaryCount) {
+                  final slice = GroupedSliceItem(
+                    key: index == 0 ? const ValueKey('all') : null,
+                    index: index,
+                    count: primaryCount,
+                    child: index == 0
+                        ? _AllSourcesRow(
+                            kindName: provider.kind.sourceLabel,
+                            count: provider.totalSourceCount,
+                            selected: provider.selectedGroup == null,
+                            onTap: () => _selectGroup(context, null),
+                          )
+                        : _UserGroupRow(
+                            group: userGroups[index - 1],
+                            count:
+                                provider.groupCounts[userGroups[index - 1]] ??
+                                0,
+                            selected:
+                                provider.selectedGroup == userGroups[index - 1],
+                            canEdit: provider.canManageGroups,
+                            onTap: () =>
+                                _selectGroup(context, userGroups[index - 1]),
+                            onEdit: () =>
+                                _editGroup(context, userGroups[index - 1]),
+                          ),
+                  );
+                  if (index == 0) return slice;
+                  return DragReorderItem(
+                    key: ValueKey(groupIds[index - 1]),
+                    id: groupIds[index - 1],
+                    onHold: (_) => _editGroup(context, userGroups[index - 1]),
+                    child: slice,
+                  );
+                }
 
-              final validationIndex = index - primaryCount - 1;
-              if (validationIndex < 0) {
-                return const SizedBox(
-                  key: ValueKey('validation-gap'),
-                  height: AppGrouped.sectionGap,
+                final validationIndex = index - primaryCount - 1;
+                if (validationIndex < 0) {
+                  return const SizedBox(
+                    key: ValueKey('validation-gap'),
+                    height: AppGrouped.sectionGap,
+                  );
+                }
+                final group = validationGroups[validationIndex];
+                return GroupedSliceItem(
+                  key: ValueKey('validation:$group'),
+                  index: validationIndex,
+                  count: validationGroups.length,
+                  child: _ValidationGroupRow(
+                    group: group,
+                    count: provider.groupCounts[group] ?? 0,
+                    selected: provider.selectedGroup == group,
+                    onTap: () => _selectGroup(context, group),
+                  ),
                 );
-              }
-              final group = validationGroups[validationIndex];
-              return GroupedSliceItem(
-                key: ValueKey('validation:$group'),
-                index: validationIndex,
-                count: validationGroups.length,
-                child: _ValidationGroupRow(
-                  group: group,
-                  count: provider.groupCounts[group] ?? 0,
-                  selected: provider.selectedGroup == group,
-                  onTap: () => _selectGroup(context, group),
-                ),
-              );
-            },
+              },
+            ),
           ),
           children: const [],
         );
       },
     );
   }
+
+  /// 分組名稱由使用者取，加上前綴才不會和固定列的 key 撞名。
+  static String _groupId(String group) => 'group:$group';
 
   Future<void> _createGroup(BuildContext context) async {
     final name = await showSourceGroupNameDialog(context, title: '新增分組');
@@ -146,23 +161,6 @@ class _ExploreSourceGroupsSheet extends StatelessWidget {
     } catch (error) {
       if (context.mounted) _showFailure(context, error);
     }
-  }
-
-  Future<void> _reorder(
-    List<String> userGroups,
-    int primaryCount,
-    int oldIndex,
-    int newIndex,
-  ) async {
-    if (oldIndex <= 0 || oldIndex >= primaryCount || primaryCount < 3) {
-      return;
-    }
-    final oldGroupIndex = oldIndex - 1;
-    final newGroupIndex = newIndex.clamp(1, primaryCount - 1) - 1;
-    final reordered = List<String>.of(userGroups);
-    final group = reordered.removeAt(oldGroupIndex);
-    reordered.insert(newGroupIndex, group);
-    await provider.reorderUserGroups(reordered);
   }
 
   void _showFailure(BuildContext context, Object error) {
@@ -209,7 +207,6 @@ class _UserGroupRow extends StatelessWidget implements GroupedRowLike {
     required this.count,
     required this.selected,
     required this.canEdit,
-    required this.dragIndex,
     required this.onTap,
     required this.onEdit,
   });
@@ -218,7 +215,6 @@ class _UserGroupRow extends StatelessWidget implements GroupedRowLike {
   final int count;
   final bool selected;
   final bool canEdit;
-  final int dragIndex;
   final VoidCallback onTap;
   final VoidCallback onEdit;
 
@@ -235,8 +231,7 @@ class _UserGroupRow extends StatelessWidget implements GroupedRowLike {
       children: [
         if (selected)
           Icon(Icons.check_rounded, color: AppChrome.of(context).sectionText),
-        ReorderableDragStartListener(
-          index: dragIndex,
+        DragReorderHandle(
           enabled: canEdit,
           child: Padding(
             padding: const EdgeInsets.only(left: AppSpacing.sm),

@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/features/bookshelf/widgets/bookshelf_group_sheets.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/core/constant/book_type.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -20,6 +24,7 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/drag_reorder.dart';
 import '../../support/haptics.dart';
 import '../../test_helper.dart';
 import '../../support/alert_action.dart';
@@ -239,6 +244,105 @@ void main() {
       '待讀',
       '武俠',
     ]);
+  });
+
+  group('分組管理拖著排', () {
+    /// 在記憶體資料庫裡建好分組、打開「書架分組」。
+    Future<void> openSheet(WidgetTester tester, int count) async {
+      tester.view.physicalSize = const Size(400, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.runAsync(() async {
+        await setUpShelf([book('甲')]);
+        for (var i = 1; i <= count; i++) {
+          await provider.createGroup('分組$i');
+        }
+      });
+      await pumpShelf(tester);
+      unawaited(
+        showShelfGroupsSheet(
+          tester.element(find.byType(BookshelfPage)),
+          provider,
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Offset rowOf(WidgetTester tester, String name) => tester.getCenter(
+      find.ancestor(of: find.text(name), matching: find.byType(GroupedRow)),
+    );
+    List<String> names() => [
+      for (final group in provider.groups) group.groupName,
+    ];
+
+    /// 等資料庫寫完、清單重讀完。
+    Future<void> written(WidgetTester tester) async {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('拖到後面、拖到前面，寫回資料庫', (tester) async {
+      await openSheet(tester, 4);
+      await dragToReorder(
+        tester,
+        rowOf(tester, '分組1'),
+        rowOf(tester, '分組3') + const Offset(0, 6),
+      );
+      expect(names(), ['分組2', '分組3', '分組1', '分組4']);
+      await written(tester);
+      await dragToReorder(
+        tester,
+        rowOf(tester, '分組4'),
+        rowOf(tester, '分組2') - const Offset(0, 6),
+      );
+      await written(tester);
+      expect(names(), ['分組4', '分組2', '分組3', '分組1']);
+      expect(rowOf(tester, '分組4').dy, lessThan(rowOf(tester, '分組2').dy));
+      final stored = await tester.runAsync(groupDao.getAll);
+      expect(stored!.map((group) => group.groupName), names());
+    });
+
+    testWidgets('拖過「新增分組」也只排到最後一組', (tester) async {
+      await openSheet(tester, 3);
+      await dragToReorder(
+        tester,
+        rowOf(tester, '分組1'),
+        rowOf(tester, '新增分組') + const Offset(0, 60),
+      );
+      await written(tester);
+      expect(names(), ['分組2', '分組3', '分組1']);
+      expect(rowOf(tester, '分組1').dy, lessThan(rowOf(tester, '新增分組').dy));
+    });
+
+    testWidgets('沒移動就放開，開那一組的選單', (tester) async {
+      await openSheet(tester, 3);
+      final gesture = await pickUp(tester, rowOf(tester, '分組2'));
+      expect(find.text('重新命名'), findsNothing, reason: '還按著');
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.text('重新命名'), findsOneWidget);
+      expect(find.text('上移'), findsOneWidget);
+      await tester.tap(find.text('上移'));
+      await tester.pumpAndSettle();
+      await written(tester);
+      expect(names(), ['分組2', '分組1', '分組3']);
+    });
+
+    testWidgets('分組多到要捲時，拖到下緣會自動捲', (tester) async {
+      await openSheet(tester, 20);
+      final from = rowOf(tester, '分組1');
+      final gesture = await pickUp(tester, from);
+      await moveFinger(tester, gesture, from, const Offset(200, 690));
+      for (var i = 0; i < 120; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      await tester.pump();
+      await written(tester);
+      expect(names().last, '分組1');
+    });
   });
 
   test('新建分組有識別碼，改名與調順序不會換掉', () async {
