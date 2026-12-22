@@ -102,6 +102,17 @@ class _NoFile extends PausedWorkFile {
   Future<void> close() async {}
 }
 
+class _Other implements BackgroundJob {
+  @override
+  void pauseFromSystem() {}
+
+  @override
+  void endFromSystem() {}
+
+  @override
+  void openFromNotification() {}
+}
+
 BookSource _source(String url, {int order = 0}) => BookSource(
   bookSourceUrl: url,
   bookSourceName: url,
@@ -320,6 +331,32 @@ void main() {
       isFalse,
       reason: '改的那一列照存',
     );
+  });
+
+  test('duplicates left alone while another background job ran merge once it '
+      'is done', () async {
+    final merge = _GatedMerge(dao)..gate.complete();
+    final provider = await loaded(
+      // 背景工作在跑時不併，同 [mergeDuplicateSources]。
+      mergeDuplicates: (sources, {preferredUrl}) async =>
+          BackgroundWork.instance.isBusy
+          ? 0
+          : merge.call(sources, preferredUrl: preferredUrl),
+    );
+    // AI 找書、自動換源這些做完不會讓書源管理重讀的工作。
+    final other = _Other();
+    BackgroundWork.instance.begin(
+      other,
+      const BackgroundWorkStatus(title: '自動換源', text: ''),
+    );
+    addTearDown(() => BackgroundWork.instance.end(other));
+    await dao.upsert(_source('https://a.example#copy', order: 3));
+    await provider.loadSources(showLoading: false);
+    expect(provider.totalSourceCount, 4);
+
+    BackgroundWork.instance.end(other);
+    await _until(() => provider.totalSourceCount == 3);
+    expect(await dao.getByUrl('https://a.example#copy'), isNull);
   });
 
   group('a batch repair', () {

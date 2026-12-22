@@ -536,13 +536,17 @@ class SourceManagerProvider with ChangeNotifier {
     _mergeSkipped();
   }
 
-  /// 最新讀到的清單有重複書源、卻因為 [_canMerge] 沒併。
+  /// 最新讀到的清單有重複書源、卻因為 [_canMerge] 或背景工作在跑沒併。
   bool _skippedMerge = false;
 
-  /// 書源管理改完書源了：改的期間讀清單沒併的重複書源，重讀一次併掉。
-  /// 清單還在讀的由那一次併；校驗做完、編輯頁關掉各自會重讀。
+  /// 書源管理改完書源、或背景工作做完了：那段期間讀清單沒併的重複書源，
+  /// 重讀一次併掉。清單還在讀的由那一次併；校驗做完、編輯頁關掉各自會重讀。
   void _mergeSkipped() {
-    if (_disposed || !_skippedMerge || !_canMerge || _work != _ListWork.idle) {
+    if (_disposed ||
+        !_skippedMerge ||
+        !_canMerge ||
+        _work != _ListWork.idle ||
+        !backgroundWorkIdle()) {
       return;
     }
     unawaited(loadSources(showLoading: false));
@@ -886,7 +890,7 @@ class SourceManagerProvider with ChangeNotifier {
       // （[_canMerge]）；校驗、修復這類批次工作在跑時由
       // [mergeDuplicateSources] 擋下，等它們做完重讀時再併。
       final duplicated = duplicateSourceGroups(loadedSources).isNotEmpty;
-      _skippedMerge = duplicated && !_canMerge;
+      _skippedMerge = duplicated && !(_canMerge && backgroundWorkIdle());
       if (duplicated && _canMerge) {
         final int merged;
         try {
@@ -1116,9 +1120,10 @@ class SourceManagerProvider with ChangeNotifier {
   }
 
   /// 別件背景工作（AI 找書、自動換源…）佔住或空出位置：暫停中校驗的「繼續」
-  /// 跟著灰掉或亮起來。
+  /// 跟著灰掉或亮起來；空出來時併掉它擋下的重複書源。
   void _handleSlotChanged() {
     if (pausedCheck.isPaused) notifyListeners();
+    _mergeSkipped();
   }
 
   /// 暫停中的校驗按了繼續：沒有別的背景工作在跑才接著校驗剩下的。
