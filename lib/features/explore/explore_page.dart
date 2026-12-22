@@ -881,6 +881,8 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     if (!confirmed) return;
     try {
       await provider.deleteSource(source);
+      if (!mounted) return;
+      AppNotice.of(context).show('已刪除書源');
     } catch (error) {
       if (!mounted) return;
       AppNotice.of(context).show(failureMessage('刪除書源', error));

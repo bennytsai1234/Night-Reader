@@ -81,6 +81,7 @@ class _MemoryBases extends SyncBaseStorage {
 void main() {
   late _Store store;
   late AppDatabase db;
+  late _MemoryBases bases;
   final previous = SyncService.instance;
   tearDown(() => SyncService.instance = previous);
 
@@ -91,6 +92,7 @@ void main() {
       'sync.webdav.url': 'https://dav.example/',
     });
     store = _Store();
+    bases = _MemoryBases();
     db = AppDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final books = BookDao(db);
@@ -113,7 +115,7 @@ void main() {
     SyncService.instance = SyncService(
       runner: runSyncWorkInline,
       storeFactory: (_, _, _) => store,
-      bases: _MemoryBases(),
+      bases: bases,
       bookDao: books,
       chapterDao: ChapterDao(db),
       kinds: (_) => [],
@@ -138,11 +140,56 @@ void main() {
     expect(find.textContaining('上傳 1 本，共 2.0 MB'), findsOneWidget);
     expect(find.textContaining('下載 1 本，共 3.0 MB'), findsOneWidget);
     expect(find.textContaining('行動數據'), findsOneWidget);
+    expect(find.text('無法復原'), findsNothing);
 
     await tester.tap(find.text('取消'));
     await settle(tester);
     expect(find.text('同步本地書？'), findsNothing);
     expect(store.blobs, isEmpty);
+  });
+
+  testWidgets('要刪掉雲端的原檔時標示無法復原', (tester) async {
+    await pump(tester);
+    // 第一次用這個同步空間會清掉上次同步的紀錄，先比對過一次再寫。
+    await tester.tap(find.text('同步本地書'));
+    await settle(tester);
+    await tester.tap(find.text('取消'));
+    await settle(tester);
+    // 上次同步過、這台後來移出書架的那本。
+    await bases.write(LocalBookSync.kind, {
+      _theirsFingerprint: const SyncBaseEntry(
+        local: 'epub',
+        remote: '',
+        time: 1,
+      ),
+    });
+
+    await tester.tap(find.text('同步本地書'));
+    await settle(tester);
+
+    expect(find.textContaining('刪掉雲端的 1 本'), findsOneWidget);
+    expect(find.text('無法復原'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await settle(tester);
+  });
+
+  testWidgets('要從這台書架移出時標示無法復原', (tester) async {
+    await pump(tester);
+    store.files[LocalBookSync.fileName] = SyncDocument({
+      _mineFingerprint: SyncRecord(
+        time: DateTime.now().millisecondsSinceEpoch,
+        data: const {},
+        deleted: true,
+      ),
+    }).encode();
+
+    await tester.tap(find.text('同步本地書'));
+    await settle(tester);
+
+    expect(find.textContaining('從這台書架移出 1 本'), findsOneWidget);
+    expect(find.text('無法復原'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await settle(tester);
   });
 
   testWidgets('once started it covers the app book by book; back does not '

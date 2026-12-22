@@ -238,6 +238,23 @@ void main() {
     expect(find.text('替換規則'), findsOneWidget);
   });
 
+  testWidgets('刪除一條規則後提示已刪除', (tester) async {
+    await addRules(tester);
+    await openPage(tester);
+    await settle(tester);
+
+    await tester.longPress(find.text('修標點'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('刪除規則'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('刪除').last);
+    await tester.pumpAndSettle();
+    await settle(tester);
+
+    expect(await namesInOrder(tester), ['去廣告', '去空白']);
+    expect(find.text('已刪除規則'), findsOneWidget);
+  });
+
   testWidgets('多選後一起刪除選中的規則，先確認', (tester) async {
     await addRules(tester);
     await openPage(tester);

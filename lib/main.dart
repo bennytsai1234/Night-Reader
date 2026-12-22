@@ -34,9 +34,11 @@ import 'shared/theme/app_tokens.dart';
 import 'shared/theme/custom_app_theme.dart';
 import 'shared/navigation/transition_origin.dart';
 import 'shared/navigation/app_route_observer.dart';
+import 'shared/navigation/open_book_routes.dart';
 import 'shared/navigation/status_bar.dart';
 import 'shared/theme/theme_reveal_scope.dart';
 import 'features/association/association_handler_service.dart';
+import 'features/association/continue_shortcut_opener.dart';
 import 'features/settings/launch_screen_theme_sync.dart';
 import 'features/settings/settings_provider.dart';
 import 'features/settings/theme_settings_provider.dart';
@@ -48,6 +50,7 @@ import 'core/network/webview_cloudflare_solver.dart';
 import 'core/diagnostics/app_log_service.dart';
 import 'core/source_switch/auto_source_switch.dart';
 import 'core/background_work/background_work.dart';
+import 'core/platform/continue_shortcut.dart';
 import 'core/storage/book_storage_service.dart';
 import 'core/diagnostics/crash_handler.dart';
 import 'core/startup/startup_retry_gate.dart';
@@ -428,7 +431,11 @@ class NightReaderApp extends StatelessWidget {
             title: kAppDisplayName,
             navigatorKey: rootNavigatorKey,
             scaffoldMessengerKey: scaffoldMessengerKey,
-            navigatorObservers: [appRouteObserver, statusBarPolicy],
+            navigatorObservers: [
+              appRouteObserver,
+              statusBarPolicy,
+              openBookRoutes,
+            ],
             debugShowCheckedModeBanner: false,
             // 系統元件的字換成中文，語系照舊（見 AppMaterialLocalizations）。
             localizationsDelegates: const [
@@ -509,6 +516,8 @@ class _AssociationLifecycleHost extends StatefulWidget {
 class _AssociationLifecycleHostState extends State<_AssociationLifecycleHost> {
   final AssociationHandlerService _associationHandler =
       AssociationHandlerService();
+  ContinueShortcut? _continueShortcut;
+  ContinueShortcutOpener? _continueOpener;
   bool _initialized = false;
 
   @override
@@ -522,13 +531,37 @@ class _AssociationLifecycleHostState extends State<_AssociationLifecycleHost> {
           context,
           launchSettled: _appLaunchSettled.future,
         );
+        unawaited(_startContinueShortcut());
       }
     });
+  }
+
+  /// 長按桌面圖示的「繼續：書名」（只有 Android）：點了的馬上接，捷徑本身
+  /// 等開 App 的進場播完才更新，不和進場搶（ADR 0018）。
+  Future<void> _startContinueShortcut() async {
+    final platform = ContinueShortcutPlatform.ofDevice();
+    if (platform == null) return;
+    _continueOpener = ContinueShortcutOpener(
+      platform: platform,
+      books: getIt<BookDao>(),
+      launchSettled: _appLaunchSettled.future,
+    )..start();
+    await _appLaunchSettled.future;
+    if (!mounted) return;
+    _continueShortcut = ContinueShortcut(
+      platform: platform,
+      books: getIt<BookDao>(),
+      prefs: getIt<SharedPreferences>(),
+      reading: openBookRoutes,
+      readingUrl: () => openBookRoutes.reading?.book.bookUrl,
+    )..start();
   }
 
   @override
   void dispose() {
     _associationHandler.dispose();
+    _continueShortcut?.dispose();
+    _continueOpener?.dispose();
     super.dispose();
   }
 

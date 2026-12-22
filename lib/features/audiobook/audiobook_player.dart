@@ -341,6 +341,12 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 定時到了）。回到前景接另一台的進度拿它看抓的途中有沒有按過什麼。
   int _commands = 0;
 
+  /// 這次開書開好不出聲（[open]），輪到 [_load] 接手。
+  bool _silentOpen = false;
+
+  /// 開好不出聲之後還沒出過聲、也沒移動：位置就是資料庫裡那個，不寫進度。
+  bool _untouched = false;
+
   /// 定時的選項只在第一次開書時從偏好設定讀一次。
   bool _timerLoaded = false;
 
@@ -483,7 +489,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
 
   /// 開 [book] 來聽。同一本已經開著時不打斷，給了 [chapterIndex] 才換到那一集；
   /// 沒給時接著上次聽的地方。同一本上次連目錄都沒開成時重開一次（重試）。
-  Future<void> open(Book book, {int? chapterIndex}) async {
+  /// [play] 是 false 時停在那裡，使用者按了才播。
+  Future<void> open(Book book, {int? chapterIndex, bool play = true}) async {
     _commands++;
     if (!_timerLoaded) {
       _timerLoaded = true;
@@ -498,8 +505,9 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       if (chapterIndex != null) await playChapter(chapterIndex);
       return;
     }
-    // 開書就是要聽：開好就播，開書中按了暫停才不播。
-    await _start(book, chapterIndex: chapterIndex, play: true);
+    // 開書就是要聽：開好就播，開書中按了暫停、或從桌面捷徑進來才不播。
+    _silentOpen = !play;
+    await _start(book, chapterIndex: chapterIndex, play: play);
   }
 
   /// 還原備份之後叫（[followRestoreIfOpen]）：播著的書被還原換掉了就照還原的
@@ -789,6 +797,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     _heardAt = heardAt;
     _rewoundFor = null;
     _replayUntil = null;
+    _untouched = _silentOpen;
+    _silentOpen = false;
     _moveTo(AudiobookPhase.loading);
     final engine = _ensureEngine();
     try {
@@ -941,6 +951,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     position.value = target;
     _heardAt = null;
     _replayUntil = null;
+    _untouched = false;
     await engine.seek(target);
     _publish();
     await _saveProgress();
@@ -1059,6 +1070,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     _prefetched = null;
     _request = null;
     _wantPlay = false;
+    _untouched = false;
     _switchingTo = null;
     _buffering = false;
     _lastSent = null;
@@ -1300,6 +1312,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       ..durChapterTitle = chapter.title
       ..charOffset = ms
       ..readerAnchorJson = _heardAnchor(_index, at, heardAt);
+    // 換源照手上這本估位置，上面照樣更新。
+    if (_untouched) return _Saved.skipped;
     try {
       // 播放器開著時書架檢查更新可能已換上新目錄、集數重新編號（書源在前面
       // 插了幾集）；播放器手上仍是開書時的目錄。寫進資料庫的序號照這一集的
@@ -1540,6 +1554,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       // 倒退的途中按了暫停、換了集或停了：不出聲。
       if (!ready()) return;
     }
+    _untouched = false;
     _publish(playing: true);
     await engine.play();
   }

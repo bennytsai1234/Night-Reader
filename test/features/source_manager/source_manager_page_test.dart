@@ -291,6 +291,42 @@ void main() {
     expect(find.text('停用發現'), findsOneWidget);
   });
 
+  testWidgets('刪除一個書源後提示已刪除；被別的工作占住沒刪成時不提示', (tester) async {
+    await pumpPage(tester);
+    Future<void> openConfirm() async {
+      await tester.longPress(find.text('書源1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('刪除書源'));
+      await tester.pumpAndSettle();
+      expect(find.text('刪除「書源1」？'), findsOneWidget);
+    }
+
+    await openConfirm();
+    // 確認框開著時這個書源正在改別的東西。
+    final provider = tester
+        .element(find.byType(SourceItemTile, skipOffstage: false).first)
+        .read<SourceManagerProvider>();
+    final gate = gatedDao.gate = Completer<void>();
+    final toggling = provider.toggleEnabled(
+      provider.allSources.firstWhere((s) => s.bookSourceName == '書源1'),
+    );
+    await tester.tap(find.text('刪除').last);
+    await settleQueries(tester);
+    expect(find.text('已刪除書源'), findsNothing);
+    gate.complete();
+    gatedDao.gate = null;
+    await tester.runAsync(() => toggling);
+    await tester.pumpAndSettle();
+    expect(find.text('書源1'), findsOneWidget);
+
+    await openConfirm();
+    await tester.tap(find.text('刪除').last);
+    await settleQueries(tester);
+    await tester.pumpAndSettle();
+    expect(find.text('書源1'), findsNothing);
+    expect(find.text('已刪除書源'), findsOneWidget);
+  });
+
   testWidgets('長按預覽、選取與反選各震一次', (tester) async {
     await pumpPage(tester);
     await tester.pumpAndSettle();
