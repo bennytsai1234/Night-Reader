@@ -1175,6 +1175,17 @@ class BookDetailProvider extends ChangeNotifier {
     );
   }
 
+  /// 編輯資訊打開時的那本書。這頁自己換了源（[_bookEpoch]）之後手上是換好
+  /// 的那本，就不再照它認。
+  ({int epoch, Future<BookRevision> opened})? _infoEdit;
+
+  /// 編輯資訊的面板打開：記下現在這本書，儲存時確認還是它。
+  void beginInfoEdit() {
+    // 沒按儲存就關掉時沒有人等它；要寫的時候才看查到什麼、有沒有錯。
+    final opened = _bookDao.revisionOf(_book.bookUrl)..ignore();
+    _infoEdit = (epoch: _bookEpoch, opened: opened);
+  }
+
   Future<BookDetailOperationResult> updateBookInfo(
     String name,
     String author,
@@ -1188,6 +1199,8 @@ class BookDetailProvider extends ChangeNotifier {
     if (normalizedName.isEmpty) {
       return BookDetailOperationResult.failure('書名不能為空');
     }
+    // 換源正在寫：等它寫完，改的是換好的那本，不寫到已經刪掉的舊的那本。
+    if (_switchCommitting case final committing?) await committing;
 
     final next = Book.fromJson(Map<String, dynamic>.from(_book.toJson()));
     next.name = normalizedName;
@@ -1217,7 +1230,15 @@ class BookDetailProvider extends ChangeNotifier {
     }
 
     try {
-      if (!await _bookDao.upsertEditedBookInfo(_book, next)) {
+      final edit = _infoEdit;
+      final saved = await _bookDao.upsertEditedBookInfo(
+        _book,
+        next,
+        opened: edit != null && edit.epoch == _bookEpoch
+            ? await edit.opened
+            : null,
+      );
+      if (!saved) {
         return const BookDetailOperationResult(
           success: false,
           message: '這本書已移出書架',

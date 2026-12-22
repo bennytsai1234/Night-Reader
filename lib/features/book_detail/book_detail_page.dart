@@ -1410,6 +1410,7 @@ class _BookDetailPageState extends State<BookDetailPage>
   /// 面板與打的字留著。
   void _showEditBookInfoDialog(BuildContext context, BookDetailProvider p) {
     var saving = false;
+    p.beginInfoEdit();
     final initialTexts = [
       p.book.name,
       p.book.author,

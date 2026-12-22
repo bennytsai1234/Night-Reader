@@ -263,6 +263,21 @@ void main() {
       expect(refreshes, 0);
     });
 
+    test('移出後又加回同一個網址：舊表單不寫到後來加的那本', () async {
+      final provider = await openShelved();
+      provider.beginInfoEdit();
+      await pumpEventQueue();
+      await storage().discardBook((await db.bookDao.getByUrl(oldUrl))!);
+      final again = bookAt(oldUrl, 'https://old.example', inShelf: true)
+        ..name = '另一本';
+      await db.bookDao.saveJoinedShelf(again);
+
+      final result = await provider.updateBookInfo('新書名', '新作者', '', '');
+
+      expect((result.success, result.message), (false, '這本書已移出書架'));
+      expect((await db.bookDao.getAll()).single.name, '另一本');
+    });
+
     test('和同步移出同時發生：不論誰先，書都不會回來', () async {
       // 移出開始之後隔幾輪才按儲存，兩邊的寫入交錯在不同的地方。
       for (var turns = 0; turns < 12; turns++) {

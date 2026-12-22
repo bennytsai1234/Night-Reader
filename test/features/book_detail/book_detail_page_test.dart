@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:drift/drift.dart'
+    show QueryRow, ResultSetImplementation, Selectable, Variable;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -54,11 +56,28 @@ class _FakeBookDao extends Fake implements BookDao {
   bool onShelf = true;
 
   @override
-  Future<bool> upsertEditedBookInfo(Book previous, Book next) async => onShelf;
+  Future<bool> upsertEditedBookInfo(
+    Book previous,
+    Book next, {
+    BookRevision? opened,
+  }) async => onShelf;
+
+  @override
+  Selectable<QueryRow> customSelect(
+    String query, {
+    List<Variable> variables = const [],
+    Set<ResultSetImplementation> readsFrom = const {},
+  }) => _NoRows();
 
   @override
   Future<bool> saveCover(Book book, {required BookRevision revision}) async =>
       true;
+}
+
+/// 這本書沒被移出、換掉過：版本表裡沒有它。
+class _NoRows extends Fake implements Selectable<QueryRow> {
+  @override
+  Future<QueryRow?> getSingleOrNull() async => null;
 }
 
 class _FakeChapterDao extends Fake implements ChapterDao {

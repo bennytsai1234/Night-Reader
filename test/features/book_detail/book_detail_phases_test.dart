@@ -864,4 +864,26 @@ void main() {
       expect(provider.totalChapterCount, 5);
     });
   });
+
+  test('換源寫到一半按儲存書籍資訊：等換好，改的是換好的那本', () async {
+    await storeSource();
+    await db.bookDao.upsert(searchResult()..isInBookshelf = true);
+    final switcher = _Switch(db)..commitGate = Completer<void>();
+    final provider = await open(switcher: switcher);
+    provider.beginInfoEdit();
+    final switching = provider.changeSource(
+      SearchBook(bookUrl: _newUrl, name: '測試書', origin: _newOrigin),
+    );
+    await until(() => switcher.committing);
+
+    final saving = provider.updateBookInfo('新書名', '作者', '', '');
+    await pumpEventQueue();
+    switcher.commitGate!.complete();
+
+    expect((await switching).success, isTrue);
+    expect((await saving).success, isTrue);
+    final stored = (await db.bookDao.getAll()).single;
+    expect((stored.bookUrl, stored.name), (_newUrl, '新書名'));
+    expect(provider.book.name, '新書名');
+  });
 }
