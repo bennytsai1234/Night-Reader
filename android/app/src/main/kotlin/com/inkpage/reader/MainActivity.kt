@@ -52,6 +52,8 @@ class MainActivity : AudioServiceFragmentActivity() {
         privacyWindow.attach()
         requestHighestRefreshRate()
         openBackgroundWorkIfAsked(this.intent)
+        // 重建時系統把同一個 intent 再交一次，不算又點了一次捷徑。
+        if (savedInstanceState == null) ContinueShortcut.openIfAsked(this.intent)
         deleteRetiredNotificationChannels()
     }
 
@@ -111,6 +113,7 @@ class MainActivity : AudioServiceFragmentActivity() {
             super.onNewIntent(intent)
         }
         openBackgroundWorkIfAsked(this.intent)
+        ContinueShortcut.openIfAsked(intent)
     }
 
     /**
@@ -159,6 +162,7 @@ class MainActivity : AudioServiceFragmentActivity() {
         BackgroundWork.install(this, flutterEngine.dartExecutor.binaryMessenger)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         ProcessExits.install(this, messenger)
+        ContinueShortcut.install(this, messenger)
         privacyWindow.install(messenger)
         val readerDevice = MethodChannel(messenger, "night_reader/reader_device")
         this.readerDevice = readerDevice

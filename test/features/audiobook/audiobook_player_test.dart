@@ -168,6 +168,87 @@ void main() {
     expect(sync.opened, [book.bookUrl]);
   });
 
+  test('開好不播：停在上次的地方，不搶系統播放、不寫進度，按播放才播', () async {
+    // 朗讀正在播：系統的播放通知是它的。
+    final reading = OtherPlaybackOwner();
+    playback.show(
+      reading,
+      item: const NowPlaying(
+        id: 'tts',
+        title: '第一章',
+        bookName: '夜航',
+        author: '某人',
+      ),
+      playing: true,
+      controls: const {},
+    );
+    final before = await stored();
+
+    await player.open(book, play: false);
+    await pumpEventQueue();
+    expect(player.phase, AudiobookPhase.paused);
+    expect(player.chapterIndex, 2);
+    expect(player.position.value, const Duration(milliseconds: 95000));
+    expect(engine.playing, isFalse);
+    expect(reading.pauses, 0);
+    expect((await stored()).toJson(), before.toJson());
+
+    await player.play();
+    expect(player.playing, isTrue);
+    expect(engine.position, const Duration(milliseconds: 95000));
+    expect(reading.pauses, 1);
+  });
+
+  test('開好不播、什麼都沒按：切到背景或停止都不寫進度', () async {
+    final binding = TestWidgetsFlutterBinding.instance;
+    void go(List<AppLifecycleState> states) =>
+        states.forEach(binding.handleAppLifecycleStateChanged);
+    go([AppLifecycleState.resumed]);
+    final before = await stored();
+    await player.open(book, play: false);
+    go([AppLifecycleState.inactive, AppLifecycleState.hidden]);
+    await pumpEventQueue();
+    expect((await stored()).toJson(), before.toJson());
+    go([AppLifecycleState.inactive, AppLifecycleState.resumed]);
+    await pumpEventQueue();
+
+    await player.stop();
+    expect((await stored()).toJson(), before.toJson());
+  });
+
+  test('開好不播之後拖動或換集，進度照存', () async {
+    await player.open(book, play: false);
+    await player.seek(const Duration(minutes: 3));
+    expect((await stored()).charOffset, 180000);
+    await player.stop();
+
+    await player.open(await stored(), play: false);
+    await player.next();
+    await pumpEventQueue();
+    expect((await stored()).chapterIndex, 3);
+  });
+
+  test('同一本正在播時再開好不播，照樣播著', () async {
+    await player.open(book);
+    await player.open(book, play: false);
+    await pumpEventQueue();
+    expect(player.playing, isTrue);
+    expect(engine.opened, hasLength(1));
+  });
+
+  test('開好不播的途中按了播放，開好就播、進度照存', () async {
+    engine.openGate = Completer<void>();
+    final loading = engine.nextOpen;
+    final opened = player.open(book, play: false);
+    await loading;
+    await player.play();
+    engine.openGate!.complete();
+    await opened;
+    await pumpEventQueue();
+    expect(player.playing, isTrue);
+    expect((await stored()).durChapterTime, greaterThan(0));
+  });
+
   test('通話中按播放不出聲，留在暫停並說明；通話結束後再按就播', () async {
     final notices = <String>[];
     final subscription = player.notices.listen(notices.add);

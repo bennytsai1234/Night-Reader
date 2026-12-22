@@ -21,6 +21,7 @@ class BookOpenRoute extends MaterialPageRoute<void> {
     required this.book,
     this.openTarget,
     this.initialChapters = const <BookChapter>[],
+    this.playAudio = true,
   }) : super(
          builder: (context) {
            final startChapter =
@@ -31,6 +32,7 @@ class BookOpenRoute extends MaterialPageRoute<void> {
              BookSourceKind.audio => AudiobookPage(
                book: book,
                chapterIndex: startChapter,
+               play: playAudio,
              ),
              BookSourceKind.comic => ReaderReadTimeScope(
                book: book,
@@ -55,6 +57,9 @@ class BookOpenRoute extends MaterialPageRoute<void> {
   final Book book;
   final ReaderOpenTarget? openTarget;
   final List<BookChapter> initialChapters;
+
+  /// 有聲書打開後要不要出聲，見 [AudiobookPage.play]。
+  final bool playAudio;
 
   @override
   bool get popGestureEnabled => book.bookKind == BookSourceKind.audio;
