@@ -553,10 +553,13 @@ class _ChapterJumpButtonState extends State<_ChapterJumpButton> {
 
   @override
   Widget build(BuildContext context) {
-    return TextButton(
-      onPressed: _enabled ? widget.onPressed : null,
-      style: widget.style,
-      child: UiText(widget.label),
+    return PressScaleButton(
+      builder: (_, states) => TextButton(
+        statesController: states,
+        onPressed: _enabled ? widget.onPressed : null,
+        style: PressScaleButton.style.merge(widget.style),
+        child: UiText(widget.label),
+      ),
     );
   }
 }

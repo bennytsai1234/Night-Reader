@@ -1219,11 +1219,15 @@ class _Controls extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     Widget button(IconData icon, String tooltip, VoidCallback? onPressed) =>
-        IconButton(
-          icon: Icon(icon, size: 28),
-          tooltip: tooltip,
-          color: scheme.onSurface,
-          onPressed: onPressed,
+        PressScaleButton(
+          builder: (_, states) => IconButton(
+            statesController: states,
+            style: PressScaleButton.style,
+            icon: Icon(icon, size: 28),
+            tooltip: tooltip,
+            color: scheme.onSurface,
+            onPressed: onPressed,
+          ),
         );
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,

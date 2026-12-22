@@ -188,13 +188,17 @@ class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
     child: LayoutBuilder(
       builder: (context, box) => Row(
         children: [
+          // 撐滿列高，比 44 矮的那一段上下才補得到點擊範圍。
           SizedBox(
             width: math.min(optionWidth, box.maxWidth),
-            child: GlassSegmented<bool>(
-              dense: true,
-              segments: const [GlassSegment(true, '自訂')],
-              selected: timer.option == SleepTimerOption.custom,
-              onChanged: (_) => onTap(),
+            height: _heightOf(context),
+            child: Center(
+              child: GlassSegmented<bool>(
+                dense: true,
+                segments: const [GlassSegment(true, '自訂')],
+                selected: timer.option == SleepTimerOption.custom,
+                onChanged: (_) => onTap(),
+              ),
             ),
           ),
           if (_status case final status?)

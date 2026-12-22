@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_find/ai_find_avoid.dart';
 import 'package:night_reader/core/ai_find/ai_find_library.dart';
@@ -268,6 +269,12 @@ void main() {
         'search': page(() => const SearchPage()),
         'search_clear': page(() => const SearchPage(), then: ['清除搜尋紀錄']),
         'search_scope': page(() => const SearchPage(), then: ['選擇搜尋範圍：全部書源']),
+        'search_kind': page(() => const SearchPage(), then: ['搜尋的類別：小說源']),
+        'search_typing': (tester) async {
+          await page(() => const SearchPage())(tester);
+          await tester.enterText(find.byType(TextField).last, '夜');
+          await settleScreen(tester);
+        },
         'search_running': _search(_waiting),
         'search_results': _search(_found),
         'search_sort': _search(_found, then: ['排序：']),
@@ -313,6 +320,19 @@ void main() {
           () => AiFindAvoidPage(prefs: getIt<SharedPreferences>()),
           then: ['新增'],
         ),
+        // 會清掉書源，放最後。
+        'explore_empty': (tester) async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await settle(tester, const Duration(milliseconds: 300));
+          await tester.runAsync(() async {
+            final dao = getIt<BookSourceDao>();
+            for (final source in await dao.getAll()) {
+              await dao.deleteByUrl(source.bookSourceUrl);
+            }
+          });
+          await pumpApp(tester);
+          await tapOn(tester, '發現');
+        },
       },
     );
     for (final run in runs) {

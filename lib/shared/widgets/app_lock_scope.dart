@@ -116,6 +116,8 @@ class _LockScreen extends StatelessWidget {
         child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            // 撐滿寬度，「解鎖」左右補到 44 的點擊範圍才不會被裁掉。
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Icon(
                 Icons.lock_outline_rounded,
@@ -128,9 +130,12 @@ class _LockScreen extends StatelessWidget {
                 opacity: showUnlock ? 1 : 0,
                 duration: AppMotion.fade,
                 curve: AppMotion.fadeCurve,
-                child: PlainTextAction(
-                  label: '解鎖',
-                  onPressed: showUnlock ? onUnlock : null,
+                child: Center(
+                  heightFactor: 1,
+                  child: PlainTextAction(
+                    label: '解鎖',
+                    onPressed: showUnlock ? onUnlock : null,
+                  ),
                 ),
               ),
             ],

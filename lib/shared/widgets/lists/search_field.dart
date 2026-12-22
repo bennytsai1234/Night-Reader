@@ -136,8 +136,10 @@ class SearchField extends StatelessWidget {
             if (value.text.isEmpty) {
               return const SizedBox(width: AppSpacing.md);
             }
-            // 清除鈕 36 寬，往字的那一側補到 44。
+            // 清除鈕 36 見方，寬度往字的那一側補到 44；字放大後框比它高，上下
+            // 也補。
             return HitSlop(
+              minSize: const Size(0, AppGlass.buttonSize),
               inflate: const EdgeInsets.only(
                 left: AppGlass.buttonSize - height,
               ),

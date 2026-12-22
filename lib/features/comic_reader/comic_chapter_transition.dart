@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
@@ -284,20 +287,38 @@ class ComicChapterTransition extends StatelessWidget {
         ),
       ),
       const SizedBox(height: _messageGap),
-      Center(
-        child: SizedBox(height: _retryHeight, child: _failedActions()),
+      // 按鈕高 40，往上面的間隔補到 44 的點擊範圍；下面就是這一塊的邊。
+      HitSlop(
+        inflate: const EdgeInsets.only(top: AppGlass.buttonSize - _retryHeight),
+        child: Center(
+          child: SizedBox(height: _retryHeight, child: _failedActions()),
+        ),
       ),
     ],
   };
 
   Widget _failedActions() {
     final remedy = remedyLabel;
-    final retry = TextButton(onPressed: onRetry, child: const UiText('重試'));
+    final retry = PressScaleButton(
+      builder: (_, states) => TextButton(
+        statesController: states,
+        style: PressScaleButton.style,
+        onPressed: onRetry,
+        child: const UiText('重試'),
+      ),
+    );
     if (remedy == null) return retry;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        FilledButton(onPressed: onRemedy, child: UiText(remedy)),
+        PressScaleButton(
+          builder: (_, states) => FilledButton(
+            statesController: states,
+            style: PressScaleButton.style,
+            onPressed: onRemedy,
+            child: UiText(remedy),
+          ),
+        ),
         const SizedBox(width: _messageGap),
         retry,
       ],

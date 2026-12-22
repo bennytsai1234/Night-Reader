@@ -314,7 +314,77 @@ class PressScale extends StatefulWidget {
   State<PressScale> createState() => _PressScaleState();
 }
 
-class _PressScaleState extends State<PressScale> {
+class _PressScaleState extends State<PressScale> with _PressRelease {
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null || widget.onLongPress != null;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: enabled ? (_) => _set(true) : null,
+      onTapUp: enabled ? (_) => _releaseAfterTapFrame() : null,
+      onTapCancel: enabled ? () => _set(false) : null,
+      onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
+      child: _scaled(widget.scale, widget.child),
+    );
+  }
+}
+
+/// 系統的按鈕（[IconButton]、[TextButton]、[FilledButton]）改用和玻璃按鈕一樣
+/// 的微縮回饋，不畫按下的底色；大小、位置與讀屏都照原本的按鈕。
+///
+/// [builder] 把收到的 `states` 交給按鈕的 `statesController`，樣式用
+/// [PressScaleButton.style]；另有自己的樣式時寫 `PressScaleButton.style.merge(…)`
+/// （反過來合，字色帶出的按下底色會蓋過來）。
+class PressScaleButton extends StatefulWidget {
+  const PressScaleButton({super.key, required this.builder});
+
+  final Widget Function(BuildContext context, WidgetStatesController states)
+  builder;
+
+  /// 按下時不畫底色；鍵盤焦點等其他狀態照按鈕預設。
+  static final ButtonStyle style = ButtonStyle(
+    overlayColor: WidgetStateProperty.resolveWith(
+      (states) =>
+          states.contains(WidgetState.pressed) ? Colors.transparent : null,
+    ),
+  );
+
+  @override
+  State<PressScaleButton> createState() => _PressScaleButtonState();
+}
+
+class _PressScaleButtonState extends State<PressScaleButton>
+    with _PressRelease {
+  final WidgetStatesController _states = WidgetStatesController();
+  bool _down = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _states.addListener(_sync);
+  }
+
+  void _sync() {
+    final down = _states.value.contains(WidgetState.pressed);
+    if (down == _down) return;
+    _down = down;
+    down ? _set(true) : _releaseAfterTapFrame();
+  }
+
+  @override
+  void dispose() {
+    _states.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _scaled(0.92, widget.builder(context, _states));
+}
+
+/// 按下縮小、放開後等點擊那一幀做完才回彈。
+mixin _PressRelease<T extends StatefulWidget> on State<T> {
   bool _pressed = false;
 
   /// 放開後等點擊那一幀做完才回彈（[_releaseAfterTapFrame]）；再按下或
@@ -372,28 +442,16 @@ class _PressScaleState extends State<PressScale> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final enabled = widget.onTap != null || widget.onLongPress != null;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: enabled ? (_) => _set(true) : null,
-      onTapUp: enabled ? (_) => _releaseAfterTapFrame() : null,
-      onTapCancel: enabled ? () => _set(false) : null,
-      onTap: widget.onTap,
-      onLongPress: widget.onLongPress,
-      // 縮放自成一層：按下與回彈的每一幀只重畫這顆按鈕，不連帶重畫外面
-      // 整條選單或頁首（閱讀選單一起重畫的有 11 塊玻璃與進度條）。
-      child: RepaintBoundary(
-        child: AnimatedScale(
-          scale: _pressed ? widget.scale : 1,
-          duration: _pressed ? AppMotion.pressDown : AppMotion.spring,
-          curve: _pressed ? AppMotion.pressDownCurve : AppMotion.springCurve,
-          child: widget.child,
-        ),
-      ),
-    );
-  }
+  // 縮放自成一層：按下與回彈的每一幀只重畫這顆按鈕，不連帶重畫外面
+  // 整條選單或頁首（閱讀選單一起重畫的有 11 塊玻璃與進度條）。
+  Widget _scaled(double scale, Widget child) => RepaintBoundary(
+    child: AnimatedScale(
+      scale: _pressed ? scale : 1,
+      duration: _pressed ? AppMotion.pressDown : AppMotion.spring,
+      curve: _pressed ? AppMotion.pressDownCurve : AppMotion.springCurve,
+      child: child,
+    ),
+  );
 }
 
 /// 面板頁首裡的玻璃鈕（圓鈕、文字鈕、選單鈕）照這一層畫：看得到的大小 32、

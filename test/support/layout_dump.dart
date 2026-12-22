@@ -437,7 +437,9 @@ class _Collector {
     final slack = math.max(1.0, (t.lineHeight - t.fontSize) / 2);
     switch (t.box) {
       case final RenderParagraph p:
-        if (p.didExceedMaxLines && !_ellipsisAllowed.any(t.where.startsWith)) {
+        if (p.didExceedMaxLines &&
+            !_ellipsisAllowed.any(t.where.startsWith) &&
+            !_fitsInRealFont(p)) {
           return fault('超過 ${p.maxLines} 行');
         }
         final wide = p.textSize.width - p.size.width;
@@ -461,6 +463,22 @@ class _Collector {
       if (lost > 1) return fault('$side被裁掉 ${lost.toStringAsFixed(1)}');
     }
     return null;
+  }
+
+  /// 測試預設字型的英數和中文一樣寬，實際不到一半（網址平均 0.46 個字寬）：
+  /// 一般字級的網址提示在手機上放得下，在這裡卻超出一行。只看一般字級的單行
+  /// 字，英數照 0.52 個字寬重算。
+  bool _fitsInRealFont(RenderParagraph p) {
+    if (p.maxLines != 1 || p.textScaler.scale(1) > 1) return false;
+    final text = p.text;
+    if (text is! TextSpan || text.children?.isNotEmpty == true) return false;
+    final size = text.style?.fontSize;
+    if (size == null) return false;
+    final ems = text.toPlainText().runes.fold(
+      0.0,
+      (sum, rune) => sum + (rune < 0x80 ? 0.52 : 1),
+    );
+    return ems * size <= p.size.width;
   }
 
   Iterable<LayoutFault> _overlaps() sync* {

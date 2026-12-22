@@ -1,15 +1,44 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/features/audiobook/audiobook_page.dart';
 import 'package:night_reader/features/audiobook/audiobook_player.dart';
+import 'package:night_reader/features/book_detail/book_detail_page.dart';
+import 'package:night_reader/features/comic_reader/comic_chapter_transition.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
 
 import '../../../support/app_harness.dart';
 import '../../../support/large_text.dart';
 import '../../../support/media_seeds.dart';
 import '../../../features/audiobook/audiobook_test_doubles.dart';
+
+/// 漫畫兩話之間那一塊，下一話載入失敗。
+OpenScreen _transition(ComicTransitionContent content, {String? remedy}) =>
+    page(
+      () => Scaffold(
+        body: SingleChildScrollView(
+          child: Builder(
+            builder: (context) => ComicChapterTransition(
+              content: content,
+              foreground: Theme.of(context).colorScheme.onSurface,
+              accent: Theme.of(context).colorScheme.primary,
+              onRetry: () {},
+              remedyLabel: remedy,
+              onRemedy: remedy == null ? null : () {},
+            ),
+          ),
+        ),
+      ),
+    );
+
+const _failed = ComicTransitionContent(
+  fromTitle: '第 12 話 星港的最後一班船（上）',
+  toTitle: '第 14 話 沒有人記得的航線與燈塔',
+  gap: 1,
+  status: ComicTransitionFailed('書源要登入，登入書源後重試'),
+);
 
 void main() {
   setUpAll(loadLargeTextFonts);
@@ -57,10 +86,26 @@ void main() {
         'comic_toc': comicPage(['目錄']),
         'comic_preferences': comicPage(['漫畫偏好']),
         'comic_more': comicPage(['更多']),
+        'comic_end': _transition(
+          const ComicTransitionContent(fromTitle: '第 12 話', toTitle: null),
+        ),
+        'comic_failed': _transition(_failed),
+        'comic_failed_remedy': _transition(_failed, remedy: '前往驗證'),
+        'audio_detail': (tester) =>
+            page(() => BookDetailPage(book: audio.$1))(tester),
+        'audio_detail_download': (tester) => page(
+          () => BookDetailPage(book: audio.$1),
+          then: ['更多', '下載音訊'],
+        )(tester),
+        'audio_detail_range': (tester) => page(
+          () => BookDetailPage(book: audio.$1),
+          then: ['更多', '下載音訊', '指定範圍'],
+        )(tester),
         'audiobook': audioPage(),
         'audiobook_menu': audioPage(['更多']),
         'audiobook_speed': audioPage(['倍速']),
         'audiobook_timer': audioPage(['定時']),
+        'audiobook_timer_custom': audioPage(['定時', '自訂']),
       },
     );
     unawaited(audio.$2.stop());

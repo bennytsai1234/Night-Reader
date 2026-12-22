@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
@@ -58,6 +59,11 @@ void main() {
       'mine_pushed': page(() => const SettingsPage()),
       'reading': reading(),
       'reading_number': reading(['18']),
+      'reading_number_error': (tester) async {
+        await reading(['18'])(tester);
+        await tester.enterText(find.byType(TextField).last, '999');
+        await tapOn(tester, '確定');
+      },
       'reading_font': reading(['字型']),
       'reading_tap_action': reading(['選單']),
       'reading_tts': reading(['畫面跟著朗讀捲動']),

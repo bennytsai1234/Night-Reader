@@ -650,6 +650,7 @@ class _NumberInputDialogState extends State<_NumberInputDialog> {
           errorStyle: AppTextStyles.bodyBase.copyWith(
             color: Theme.of(context).colorScheme.error,
           ),
+          errorMaxLines: 3,
           suffixText: widget.unit.isEmpty ? null : widget.unit,
           suffixStyle: AppTextStyles.bodyBase.copyWith(
             color: AppChrome.of(context).sectionText,

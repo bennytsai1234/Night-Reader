@@ -163,7 +163,7 @@ class AppBottomSheet extends StatelessWidget {
                           padding: const EdgeInsets.only(right: _headerInset),
                           child: Center(
                             widthFactor: 1,
-                            child: trailing ?? close,
+                            child: _HeaderTrailing(child: trailing ?? close),
                           ),
                         ),
                 ),
@@ -372,6 +372,25 @@ class _SheetDragHandle extends StatelessWidget {
   }
 }
 
+/// 頁首右側的鈕：最多佔頁首的三分之一（左側由 [NavigationToolbar] 限在同樣
+/// 寬），字放大後「儲存 2 條」這種長的縮到放得下，標題才不會整個不見。
+class _HeaderTrailing extends StatelessWidget {
+  const _HeaderTrailing({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => HitSlop.toMinSize(
+    const Size(0, AppGlass.buttonSize),
+    child: LayoutBuilder(
+      builder: (context, box) => ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: box.maxWidth / 3),
+        child: FittedBox(fit: BoxFit.scaleDown, child: child),
+      ),
+    ),
+  );
+}
+
 /// 分組樣式底部面板的標題列：置中標題、兩側放文字或圓形玻璃按鈕。
 class SheetHeader extends StatelessWidget {
   const SheetHeader({
@@ -406,7 +425,10 @@ class SheetHeader extends StatelessWidget {
                 ? null
                 : HitSlop(
                     inflate: const EdgeInsets.only(left: AppSpacing.sm),
-                    child: Center(widthFactor: 1, child: trailing),
+                    child: Center(
+                      widthFactor: 1,
+                      child: _HeaderTrailing(child: trailing!),
+                    ),
                   ),
             middle: Semantics(
               header: true,

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/core/backup/bookmark_highlight_export.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -448,7 +449,14 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
           Expanded(
             // 書籤和標註都空白時沒有匯出鈕，保留搜尋鈕的高度，分段才不會跳。
             child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: _actionSize),
+              // 字放大後分段比圖示鈕高，這一格跟著一樣高，圖示鈕上下才有地方
+              // 補點擊範圍。
+              constraints: BoxConstraints(
+                minHeight: math.max(
+                  _actionSize,
+                  GlassSegmented.trackHeightOf(context),
+                ),
+              ),
               child: Align(
                 alignment: Alignment.centerRight,
                 child: switch (_tab) {
@@ -510,15 +518,31 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   static const double _actionSize = 40;
   static const double _iconSlop = (AppGlass.buttonSize - _actionSize) / 2;
 
-  /// 右上的圖示鈕：看得到的大小與位置不變，左右各補到 44 的點擊範圍。右邊
+  /// 右上的圖示鈕：看得到的大小與位置不變，四邊各補到 44 的點擊範圍。右邊
   /// 那一截在這一排外面，由整列接（[_buildTabs]）；左邊緊貼著字時由這裡接，
   /// 前面沒有字時由外面這一排接（[_actions]）。
-  static Widget _iconAction(IconButton button) =>
-      HitSlop.toMinSize(const Size(AppGlass.buttonSize, 0), child: button);
+  static Widget _iconAction({
+    required String tooltip,
+    required Widget icon,
+    required VoidCallback onPressed,
+  }) => HitSlop.toMinSize(
+    const Size.square(AppGlass.buttonSize),
+    child: PressScaleButton(
+      builder: (_, states) => IconButton(
+        statesController: states,
+        style: PressScaleButton.style,
+        tooltip: tooltip,
+        visualDensity: VisualDensity.compact,
+        icon: icon,
+        onPressed: onPressed,
+      ),
+    ),
+  );
 
   /// 右上那一排：左邊多出 [_iconSlop]，只有一顆圖示鈕時它的左側也點得到。
   static Widget _actions(List<Widget> children) => HitSlop(
     inflate: const EdgeInsets.only(left: _iconSlop),
+    minSize: const Size(0, AppGlass.buttonSize),
     child: Row(mainAxisSize: MainAxisSize.min, children: children),
   );
 
@@ -534,16 +558,13 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     return _actions([
       _countLabel(theme, searching ? '$found/$total 章' : '共 $total 章'),
       _iconAction(
-        IconButton(
-          tooltip: context.ui('搜尋目錄'),
-          visualDensity: VisualDensity.compact,
-          icon: Icon(
-            Icons.search_rounded,
-            size: 20,
-            color: searching ? theme.colorScheme.primary : null,
-          ),
-          onPressed: _openSearch,
+        tooltip: context.ui('搜尋目錄'),
+        icon: Icon(
+          Icons.search_rounded,
+          size: 20,
+          color: searching ? theme.colorScheme.primary : null,
         ),
+        onPressed: _openSearch,
       ),
     ]);
   }
@@ -566,12 +587,9 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
           if (items.isNotEmpty) _countLabel(theme, '${items.length} 個'),
           if (widget.onExport case final onExport?)
             _iconAction(
-              IconButton(
-                tooltip: context.ui('匯出'),
-                visualDensity: VisualDensity.compact,
-                icon: const Icon(Icons.ios_share_rounded, size: 20),
-                onPressed: () => onExport(_exportItems()),
-              ),
+              tooltip: context.ui('匯出'),
+              icon: const Icon(Icons.ios_share_rounded, size: 20),
+              onPressed: () => onExport(_exportItems()),
             ),
         ]);
       },

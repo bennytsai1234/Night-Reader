@@ -1,39 +1,24 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/core/ai_repair/ai_chat_client.dart';
-import 'package:night_reader/core/ai_repair/ai_repair_backups.dart';
-import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
-import 'package:night_reader/core/ai_repair/source_probe.dart';
-import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
-import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
-import 'package:night_reader/core/source_check/source_check_isolate.dart';
+import 'package:night_reader/features/source_login/source_browser_page.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
-import 'package:night_reader/features/source_manager/ai_repair/ai_create_source_page.dart';
-import 'package:night_reader/features/source_manager/ai_repair/ai_repair_page.dart';
-import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
-import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
-import 'package:night_reader/features/source_manager/ai_repair/source_repair_page.dart';
 import 'package:night_reader/features/source_manager/source_debug_page.dart';
 import 'package:night_reader/features/source_manager/source_editor_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 import 'package:night_reader/features/source_manager/widgets/import_preview_sheet.dart';
+import 'package:night_reader/features/source_manager/widgets/source_group_dialogs.dart';
 import 'package:night_reader/features/source_manager/widgets/source_manager_dialogs.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
+import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
-import '../../../support/fake_ai.dart';
+import '../../../support/fake_webview.dart';
 import '../../../support/large_text.dart';
-
-const _service = (
-  baseUrl: 'https://api.ai.example/v1',
-  apiKey: 'k',
-  model: 'large-model-2026-preview',
-  effort: '',
-);
 
 const _longName = '一個名字取得很長很長的範例小說書源（備用線路）';
 
@@ -71,71 +56,6 @@ final _comic = BookSource(
   enabled: false,
 );
 
-/// 交出第一次修改前後的 AI 修復；[replies] 用完就停在等 AI 回覆。
-AiRepairSession _repairing(List<String> replies) => AiRepairSession(
-  source: _source,
-  service: _service,
-  check: (source, _) async {
-    final healthy = source.ruleContent?.content == 'class.txt@text';
-    return SourceCheckIsolateResult(
-      stage: healthy ? 'done' : 'content',
-      message: healthy ? '校驗成功' : '正文為空：找不到規則指的那一段',
-      isHealthy: healthy,
-      updatedSourceJson: source.toJson(),
-      logs: const [],
-    );
-  },
-  probe: (_, _, {start}) async => const SourceProbeReport(
-    logs: [(40, '︽正文頁解析完成 (內容長度: 3214)'), (1000, '︽解析完成')],
-    contentUsable: true,
-    requests: ['  ← https://site.example/c/1 200：…'],
-  ),
-  ask: (_, _) async => replies.isEmpty
-      ? await Completer<AiReply>().future
-      : fakeAiReply(replies.removeAt(0)),
-  apply: (_, _) async {},
-  secrets: (_) async => const {},
-  backups: AiRepairBackups(),
-);
-
-const _submit =
-    '{"action":"submit","patch":{"ruleContent":{"content":"class.txt@text"}},'
-    '"note":"正文搬到 div.txt，舊的 id 已經不在了"}';
-const _giveUp =
-    '{"action":"give_up","why":"site_gone","reason":"網站關了，首頁只剩停業公告"}';
-
-SourceRepairBatch _batch({required bool done}) {
-  final outcomes = [null, ...RepairOutcome.values];
-  final batch = SourceRepairBatch(
-    sources: [
-      for (var i = 0; i < outcomes.length; i++)
-        BookSource(
-          bookSourceUrl: 'https://s$i.example',
-          bookSourceName: i.isEven ? _longName : '範例書源 $i',
-        ),
-    ],
-    service: _service,
-  );
-  for (final (i, outcome) in outcomes.indexed) {
-    batch.items[i]
-      ..outcome = outcome ?? (done ? RepairOutcome.notFixed : null)
-      ..detail = '正文為空：找不到規則指的那一段';
-  }
-  if (done) batch.stage = RepairStage.done;
-  return batch;
-}
-
-OpenScreen _batchPage({required bool done}) => page(
-  () => SourceRepairPage(
-    run: BatchRepairRun(
-      _batch(done: done),
-      title: '修復異常書源',
-      work: BackgroundWork(platform: null),
-    ),
-    autoStart: false,
-  ),
-);
-
 OpenScreen _manager([List<String> then = const []]) =>
     page(() => const SourceManagerPage(), then: then);
 
@@ -161,14 +81,7 @@ void main() {
     };
     OpenScreen editor([List<String> then = const []]) =>
         page(() => SourceEditorPage(source: _source), then: then);
-    OpenScreen service([List<String> then = const []]) => page(
-      () => AiRepairSettingsPage(
-        listModels: (_) async => ['large-model-2026-preview', 'small-model'],
-        onCopyToAi: () {},
-      ),
-      then: then,
-    );
-
+    WebViewPlatform.instance = FakeWebViewPlatform();
     await checkLargeText(
       tester,
       reopen: {'manager_source_menu'},
@@ -191,6 +104,21 @@ void main() {
         'manager_delete_tags': _manager(['更多操作', '按標籤刪除']),
         'manager_groups': _manager(['更多操作', '分組與篩選', '管理分組']),
         'manager_groups_new': _manager(['更多操作', '分組與篩選', '管理分組', '新增分組']),
+        'manager_group_menu': _manager(['更多操作', '分組與篩選', '管理分組', '完結小說精選']),
+        'manager_group_members': popup(
+          (context) => showSourceGroupMemberPicker(
+            context,
+            actionLabel: '加入',
+            group: '完結小說精選',
+            sources: [_source, _broken, _comic],
+            selectedUrls: {_source.bookSourceUrl},
+          ),
+        ),
+        'manager_no_match': (tester) async {
+          await _manager()(tester);
+          await tester.enterText(find.byType(TextField).last, '沒有這個書源');
+          await settleScreen(tester);
+        },
         'manager_source_menu': _held([]),
         'manager_source_delete': _held(['刪除書源']),
         'manager_debug_input': _held(['除錯書源']),
@@ -206,9 +134,18 @@ void main() {
         'editor_detail': editor(['詳情']),
         'editor_toc': editor(['目錄']),
         'editor_content': editor(['正文']),
+        'editor_type': editor(['書源類型']),
+        'editor_helper': editor(['搜尋', '開啟搜尋網址小幫手']),
         'editor_new': page(() => const SourceEditorPage()),
         'debug': page(() => SourceDebugPage(source: _source, debugKey: '夜雨聽書')),
         'login': login(),
+        'login_browser': page(
+          () => const SourceBrowserPage(
+            sourceUrl: 'https://long.example',
+            url: 'https://long.example/login',
+            title: '登入 · $_longName',
+          ),
+        ),
         'login_header': login(['登入標頭']),
         'login_clear': login(['清除登入資料']),
         'import_preview': popup(
@@ -245,22 +182,6 @@ void main() {
         'debug_input': popup(
           (context) => SourceManagerDialogs.showDebugInput(context, _source),
         ),
-        'ai_service': service(),
-        'ai_service_preset': service(['常用服務']),
-        'ai_service_model': service(['模型']),
-        'ai_service_effort': service(['思考程度']),
-        'ai_service_sent': service(['會送出什麼']),
-        'ai_create': page(() => const AiCreateSourcePage()),
-        'ai_repair_running': page(() => AiRepairPage(session: _repairing([]))),
-        'ai_repair_fixed': page(
-          () => AiRepairPage(session: _repairing([_submit])),
-          then: ['經過'],
-        ),
-        'ai_repair_failed': page(
-          () => AiRepairPage(session: _repairing([_giveUp])),
-        ),
-        'batch_running': _batchPage(done: false),
-        'batch_done': _batchPage(done: true),
       },
     );
   });

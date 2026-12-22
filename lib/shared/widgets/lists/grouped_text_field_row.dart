@@ -2,6 +2,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../glass/glass.dart';
+
 import '../../../core/chinese/ui_language.dart';
 import '../../theme/app_chrome.dart';
 import '../../theme/app_text_styles.dart';
@@ -196,6 +198,7 @@ class GroupedTextFieldRow extends StatelessWidget
       errorBorder: InputBorder.none,
       focusedErrorBorder: InputBorder.none,
       errorText: UiLanguageText.convertNullable(context, errorText),
+      errorMaxLines: 3,
       contentPadding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
       hintText: UiLanguageText.convertNullable(context, hintText),
       // 字放大到一行放不下時換行，框跟著長高。
@@ -447,13 +450,18 @@ class PasswordRevealButton extends StatelessWidget {
   static const double extent = kMinInteractiveDimension;
 
   @override
-  Widget build(BuildContext context) => IconButton(
-    tooltip: UiLanguageText.convert(context, revealed ? '隱藏密碼' : '顯示密碼'),
-    onPressed: onPressed,
-    icon: Icon(
-      revealed ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-      size: iconSize,
-      color: AppChrome.of(context).sectionText,
+  Widget build(BuildContext context) => PressScaleButton(
+    builder: (_, states) => IconButton(
+      statesController: states,
+      style: PressScaleButton.style,
+
+      tooltip: UiLanguageText.convert(context, revealed ? '隱藏密碼' : '顯示密碼'),
+      onPressed: onPressed,
+      icon: Icon(
+        revealed ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+        size: iconSize,
+        color: AppChrome.of(context).sectionText,
+      ),
     ),
   );
 }

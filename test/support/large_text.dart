@@ -1,5 +1,5 @@
 // 系統字級開到最大時，整個 App 的每一頁還看得完、按得到：一個情境開一個畫面，
-// 換過幾種寬度與字級，各看一次 [layoutFaults]。
+// 換過幾種寬度與字級，各看一次 [layoutFaults]；整頁露出來的那種深色也看。
 //
 //   tool/flutter_test.sh test/shared/layout/large_text
 //
@@ -31,7 +31,14 @@ const largestTextScale = 2.0;
 
 /// 一種看法：畫面大小與系統字級。
 class _Look {
-  const _Look(this.name, this.size, this.scale, {this.ratio = 1, this.scaler});
+  const _Look(
+    this.name,
+    this.size,
+    this.scale, {
+    this.ratio = 1,
+    this.scaler,
+    this.dark = false,
+  });
 
   final String name;
   final Size size;
@@ -42,6 +49,9 @@ class _Look {
 
   /// 不是直線乘上 [scale] 時的換算。
   final TextScaler? scaler;
+
+  /// 深色也檢查。深淺只換顏色，不必每種大小都再看一次；拍圖時一律兩種都拍。
+  final bool dark;
 }
 
 /// 拉長的那一種讓整頁一次露出來，不用一段一段捲。
@@ -55,7 +65,7 @@ final _looks = switch (Platform.environment['LARGE_TEXT_LOOKS']?.split(',')) {
 
 final _usualLooks = [
   const _Look('窄手機', Size(360, 640), largestTextScale),
-  _Look('窄手機整頁', Size(360, 4000), largestTextScale),
+  const _Look('窄手機整頁', Size(360, 4000), largestTextScale, dark: true),
   _Look('手機', Size(412, 915), largestTextScale),
   _Look('平板', Size(800, 1280), largestTextScale),
   _Look('窄手機一般字級整頁', Size(360, 4000), 1),
@@ -125,7 +135,7 @@ bool _wanted(String name) => _only.any(
   (only) => only.endsWith('=') ? '$name=' == only : name.startsWith(only),
 );
 
-void _show(WidgetTester tester, _Look look) {
+void _show(WidgetTester tester, _Look look, [Brightness? brightness]) {
   final ratio = look.ratio;
   final padding = FakeViewPadding(top: 32 * ratio, bottom: 24 * ratio);
   _scaler.value = look.scaler;
@@ -134,13 +144,17 @@ void _show(WidgetTester tester, _Look look) {
     ..physicalSize = look.size * ratio
     ..padding = padding
     ..viewPadding = padding;
-  tester.platformDispatcher.textScaleFactorTestValue = look.scale;
+  tester.platformDispatcher
+    ..textScaleFactorTestValue = look.scale
+    ..platformBrightnessTestValue = brightness ?? Brightness.light;
 }
 
 /// 依序開 [screens] 的每個畫面，把看不完、疊在一起、太小的地方一次列出來。
 ///
-/// [reopen] 是打開時就把底下那一列照當下大小抄起來的畫面（長按的預覽），換看法
-/// 時要關掉重開，不然看到的是舊大小。
+/// 整頁露出來的那種看法淺色、深色都看（[_Look.dark]）。
+///
+/// [reopen] 是不能留著換看法的畫面，每次關掉重開：打開時就把底下那一列照當下
+/// 大小抄起來的（長按的預覽），與過幾秒自己收起的（底部提示）。
 ///
 /// 全部在同一個測試裡：App 的單例服務第一次用到時就綁在當下測試的非同步環境。
 Future<void> checkLargeText(
@@ -204,19 +218,28 @@ Future<void> checkLargeText(
         await _close(tester);
         continue;
       }
+      var opened = true;
       for (final look in _looks) {
-        at = '$name ${look.name}';
-        if (reopen.contains(name) && look != _looks.first) {
-          await _close(tester);
-          _show(tester, look);
-          await open(tester);
+        for (final brightness in [
+          Brightness.light,
+          if (_shotsPath != null || look.dark) Brightness.dark,
+        ]) {
+          final dark = brightness == Brightness.dark;
+          at = '$name ${look.name}${dark ? '深色' : ''}';
+          if (reopen.contains(name) && !opened) {
+            await _close(tester);
+            _show(tester, look, brightness);
+            await open(tester);
+          }
+          opened = false;
+          _show(tester, look, brightness);
+          await settle(tester, const Duration(milliseconds: 400));
+          if (_brightnessOf(tester) != brightness) report('深淺沒有跟著換');
+          for (final fault in await layoutFaults(tester)) {
+            report('${fault.problem}　${fault.what}　${fault.where}');
+          }
+          await _shoot(tester, '${name}_${look.name}_${brightness.name}');
         }
-        _show(tester, look);
-        await settle(tester, const Duration(milliseconds: 400));
-        for (final fault in await layoutFaults(tester)) {
-          report('${fault.problem}　${fault.what}　${fault.where}');
-        }
-        await _shoot(tester, '${name}_${look.name}');
       }
       at = '$name 關上';
       await _close(tester);
@@ -244,17 +267,12 @@ Future<void> checkLargeText(
 
 Future<void> _shoot(WidgetTester tester, String name) async {
   final path = _shotsPath;
-  if (path == null) return;
-  for (final brightness in Brightness.values) {
-    tester.platformDispatcher.platformBrightnessTestValue = brightness;
-    await settle(tester, const Duration(milliseconds: 400));
-    await saveScreenshot(
-      tester,
-      '${name}_${brightness.name}',
-      dir: Directory(path),
-    );
-  }
+  if (path != null) await saveScreenshot(tester, name, dir: Directory(path));
 }
+
+/// 整個 App 現在用的深淺。
+Brightness _brightnessOf(WidgetTester tester) =>
+    Theme.of(tester.element(find.byType(Navigator).first)).brightness;
 
 /// 回到書架：推上去的頁面與彈出層全部收掉。
 Future<void> _close(WidgetTester tester) async {
