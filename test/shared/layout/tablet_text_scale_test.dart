@@ -48,4 +48,35 @@ void main() {
     );
     expect(scaled, closeTo(15 * 1.3 * 1.2, 1e-9));
   });
+
+  // 摺疊機展開、分割畫面拉寬都會跨過平板的界線；整個 App 都在這底下，重掛
+  // 會把開著的頁面與正在看的書一起丟掉。
+  testWidgets('crossing the tablet threshold keeps the subtree state', (
+    tester,
+  ) async {
+    Widget at(Size size) => MediaQuery(
+      data: MediaQueryData(size: size),
+      child: const TabletTextScale(child: _Probe()),
+    );
+    await tester.pumpWidget(at(const Size(412, 915)));
+    final before = tester.state(find.byType(_Probe));
+
+    await tester.pumpWidget(at(const Size(880, 1280)));
+    expect(tester.state(find.byType(_Probe)), same(before));
+
+    await tester.pumpWidget(at(const Size(412, 915)));
+    expect(tester.state(find.byType(_Probe)), same(before));
+  });
+}
+
+class _Probe extends StatefulWidget {
+  const _Probe();
+
+  @override
+  State<_Probe> createState() => _ProbeState();
+}
+
+class _ProbeState extends State<_Probe> {
+  @override
+  Widget build(BuildContext context) => const SizedBox();
 }
