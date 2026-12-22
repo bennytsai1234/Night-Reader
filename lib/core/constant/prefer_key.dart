@@ -87,6 +87,9 @@ class PreferKey {
   static const String ttsTimer = 'ttsTimer';
   static const String ttsTimerCustomMinutes = 'ttsTimerCustomMinutes';
 
+  /// 有聲書的倍速（double），全部書共用。
+  static const String audiobookSpeed = 'audiobook_speed';
+
   // 閱讀偏好
   static const String readerFontSize = 'reader_font_size';
   static const String readerTitleFontSize = 'reader_title_font_size';
