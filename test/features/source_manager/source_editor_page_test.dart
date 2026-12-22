@@ -223,6 +223,68 @@ void main() {
     expect(find.byType(SourceEditorPage), findsOneWidget);
   });
 
+  testWidgets('編輯時書源被 AI 修復改過：存之前先問，取消就留著修好的', (tester) async {
+    await tester.runAsync(() => dao.upsert(sampleSource()));
+    final opened = await tester.runAsync(
+      () => dao.getByUrl('https://a.example'),
+    );
+    await pumpEditor(tester, opened);
+    await tester.enterText(field(0), '乙書源');
+
+    await tester.runAsync(
+      () => dao.upsert(
+        sampleSource()..ruleContent = ContentRule(content: '#repaired'),
+      ),
+    );
+    await choose(tester, '儲存');
+    await waitFor(tester, () => find.text('覆蓋「甲書源」？').evaluate().isNotEmpty);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+
+    final kept = await tester.runAsync(() => dao.getByUrl('https://a.example'));
+    expect(kept!.ruleContent?.content, '#repaired');
+    expect(find.byType(SourceEditorPage), findsOneWidget);
+
+    await choose(tester, '儲存');
+    await waitFor(tester, () => find.text('覆蓋「甲書源」？').evaluate().isNotEmpty);
+    await tester.tap(find.text('覆蓋'));
+    await waitFor(
+      tester,
+      () => find.byType(SourceEditorPage).evaluate().isEmpty,
+    );
+    final saved = await tester.runAsync(
+      () => dao.getByUrl('https://a.example'),
+    );
+    expect(saved!.bookSourceName, '乙書源');
+    expect(saved.ruleContent?.content, '#content');
+  });
+
+  testWidgets('這一頁自己存過、校驗只加了狀態分組：再存不會問', (tester) async {
+    await tester.runAsync(() => dao.upsert(sampleSource()));
+    final opened = await tester.runAsync(
+      () => dao.getByUrl('https://a.example'),
+    );
+    await pumpEditor(tester, opened);
+    await tester.enterText(field(0), '乙書源');
+    await choose(tester, '在此書源中搜尋');
+    await waitFor(tester, () => find.byType(SearchPage).evaluate().isNotEmpty);
+    Navigator.of(tester.element(find.byType(SearchPage))).pop();
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      final current = await dao.getByUrl('https://a.example');
+      await dao.upsert(current!..addGroup('搜尋失效'));
+    });
+
+    await tester.enterText(field(0), '丙書源');
+    await save(tester);
+
+    expect(find.byType(SourceEditorPage), findsNothing);
+    final saved = await tester.runAsync(
+      () => dao.getByUrl('https://a.example'),
+    );
+    expect(saved!.bookSourceName, '丙書源');
+  });
+
   testWidgets('leaving with unsaved edits asks first', (tester) async {
     await pumpEditor(tester, sampleSource());
 

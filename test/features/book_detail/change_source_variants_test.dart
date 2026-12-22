@@ -50,6 +50,16 @@ class _SingleScriptSites extends BookSourceService with ChapterListSites {
   }
 }
 
+/// 繁簡兩站都搜得到這本書，[broken] 的目錄抓不到。
+class _BrokenTocSites extends _SingleScriptSites {
+  _BrokenTocSites(this.broken);
+
+  final Set<String> broken;
+
+  @override
+  int chapterCountFor(String origin) => broken.contains(origin) ? 0 : 10;
+}
+
 /// 同一個書源搜到兩本同名、作者不同的書。
 class _TwoAuthors extends BookSourceService with ChapterListSites {
   @override
@@ -194,6 +204,23 @@ void main() {
 
     expect(provider.allResults.map((r) => r.origin), [_cnSite]);
     expect(service.searchedKeys, containsAll(['長歌', '长歌']));
+  });
+
+  test('找到書、目錄卻抓不到的書源算失敗，不說成沒有這本書', () async {
+    final book = Book(
+      bookUrl: 'https://mine.example/book',
+      origin: 'https://mine.example',
+      name: '長歌',
+      author: '青燈說書人',
+    );
+
+    final all = await searchFor(book, _BrokenTocSites({_twSite, _cnSite}));
+    expect(all.allResults, isEmpty);
+    expect(all.status, '搜尋完成，但所有書源都失敗');
+
+    final one = await searchFor(book, _BrokenTocSites({_twSite}));
+    expect(one.allResults.map((r) => r.origin), [_cnSite]);
+    expect(one.status, '搜尋完成 (1 個書源失敗)');
   });
 
   test('校驗作者預設關，打開才只列作者相同的', () async {

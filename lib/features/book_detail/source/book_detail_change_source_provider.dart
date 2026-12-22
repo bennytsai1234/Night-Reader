@@ -245,6 +245,8 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
           ]);
           if (!_isSearchActive(searchId)) return;
           searched.add(source.bookSourceUrl);
+          // 找到了這本書、詳情或目錄卻都抓不到，也是這個書源失敗，不是沒有。
+          if (matching.isNotEmpty && !loaded.contains(true)) failedSources++;
           _replaceSourceResults(source.bookSourceUrl, [
             for (final (i, result) in matching.indexed)
               if (loaded[i]) result,
@@ -270,6 +272,8 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
       if (allResults.isEmpty) {
         status = failedSources == enabledSources.length
             ? '搜尋完成，但所有書源都失敗'
+            : failedSources > 0
+            ? '未找到備用書源 ($failedSources 個書源失敗)'
             : '未找到備用書源';
       } else if (failedSources > 0) {
         status = '搜尋完成 ($failedSources 個書源失敗)';
