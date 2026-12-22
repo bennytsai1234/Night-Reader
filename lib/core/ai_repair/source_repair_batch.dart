@@ -551,7 +551,7 @@ class SourceRepairBatch extends ChangeNotifier {
     await _pool(moving, siteConcurrency, (item) async {
       if (_halting) return;
       final candidate = movedSource(item.source, item.site!.movedTo!);
-      if (await _passes(item, candidate)) {
+      if (await _passes(item, candidate, (why) => item.detail = why)) {
         _finish(item, RepairOutcome.moved, '換成 ${candidate.bookSourceUrl}');
       }
     });
@@ -616,7 +616,8 @@ class SourceRepairBatch extends ChangeNotifier {
     for (final item in siblings) {
       if (_halting) return;
       final candidate = sharedSource(item.source, fixed);
-      if (await _passes(item, candidate)) {
+      String? notSaved;
+      if (await _passes(item, candidate, (why) => notSaved = why)) {
         item.sharedFrom = lead;
         _finish(
           item,
@@ -627,13 +628,14 @@ class SourceRepairBatch extends ChangeNotifier {
         _finish(
           item,
           RepairOutcome.notFixed,
-          '套用「${lead.source.bookSourceName}」修好的規則也沒過校驗，可以單獨修',
+          notSaved ?? '套用「${lead.source.bookSourceName}」修好的規則也沒過校驗，可以單獨修',
         );
       }
     }
   }
 
-  /// 校驗 [candidate]，通過（或只剩原本就壞的發現頁）就存進去，傳回存了沒。
+  /// 校驗 [candidate]，通過（或只剩原本就壞的發現頁）就存進去，傳回存了沒；
+  /// 通過了卻存不進去（例如這段時間書源被改過）的原因交給 [notSaved]。
   ///
   /// 候選書源（換了網址、套用同網站修好的規則）還沒採用：校驗時規則存的
   /// 變數、登入資訊與登入標頭寫在它自己的一份草稿
@@ -641,7 +643,11 @@ class SourceRepairBatch extends ChangeNotifier {
   /// 沒採用就丟掉；換到原本沒用到的網站時不寫回（[keepsLoginData]）。校驗
   /// 照試跑的邊界（[trialPolicyFor]）：試探搬家的新網域不帶舊網域的登入標頭
   /// 與 Cookie。
-  Future<bool> _passes(RepairItem item, BookSource candidate) async {
+  Future<bool> _passes(
+    RepairItem item,
+    BookSource candidate,
+    void Function(String why) notSaved,
+  ) async {
     if (_halting) return false;
     final draft = const Uuid().v4();
     try {
@@ -666,7 +672,7 @@ class SourceRepairBatch extends ChangeNotifier {
       try {
         await _save(saved, item.source);
       } catch (error) {
-        item.detail = '$error';
+        notSaved('$error');
         return false;
       }
       final keeps = keepsLoginData(item.source, saved);

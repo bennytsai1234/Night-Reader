@@ -8,6 +8,7 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/source/source_site.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/ai_repair/ai_repair_apply.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_backups.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/site_check.dart';
@@ -138,6 +139,7 @@ void main() {
     int aiConcurrency = SourceRepairBatch.defaultAiConcurrency,
     Future<void> Function()? beforeAsk,
     void Function()? onSaved,
+    Object? shareConflict,
     Map<String, RepairDone> done = const {},
     Set<String> reusedAlready = const {},
   }) {
@@ -162,7 +164,10 @@ void main() {
           sites[siteKey(source)] ??
           const SiteCheck(SiteVerdict.alive, '網站正常回應'),
       check: (source, _) async => _checked(source),
-      save: (repaired, original) async => saved.add(repaired),
+      save: (repaired, original) async {
+        if (shareConflict != null) throw shareConflict;
+        saved.add(repaired);
+      },
       markGone: (source, site) async => gone.add(source.bookSourceUrl),
       markUnfixable: (source, _) async => unfixable.add(source.bookSourceUrl),
       delete: (urls, _) async {
@@ -958,6 +963,19 @@ void main() {
     await b.start();
     expect(b.items.single.outcome, RepairOutcome.aiFixed);
     expect(seen.first, ['https://new.example'], reason: '定案那一刻存的進度');
+  });
+
+  test('a borrowed fix that passed but could not be saved says why, not that '
+      'it failed the check', () async {
+    final b = batch([
+      _source('https://site.example#a'),
+      _source('https://site.example#b'),
+    ], shareConflict: const AiRepairConflict('修的這段時間書源被改過了（例如同步），沒有存。'));
+    await b.start();
+
+    expect(b.items.first.outcome, RepairOutcome.aiFixed);
+    expect(b.items.last.outcome, RepairOutcome.notFixed);
+    expect(b.items.last.detail, '修的這段時間書源被改過了（例如同步），沒有存。');
   });
 
   test('a finished repair is handed to the next batch, and a source reused '
