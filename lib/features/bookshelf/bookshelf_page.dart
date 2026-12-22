@@ -845,10 +845,9 @@ class _BookshelfPageState extends State<BookshelfPage>
     }
     // 編輯工具列佔用分頁列的位置，清單底部讓出的高度不變。
     final bottom = insets.bottom + _bottomGap(grid);
-    // 下拉在背景檢查更新：不轉圈，檢查期間不會重複觸發；結果只在書卡角標
-    // 上顯示 5 秒。
+    // 下拉在背景檢查更新：不轉圈，檢查期間不會重複觸發。
     return RefreshIndicator.noSpinner(
-      onRefresh: () => provider.refreshBookshelf(userInitiated: true),
+      onRefresh: () => _pullToRefresh(provider),
       // 網格與列表互換、換排序方式時整頁交叉淡化。兩種檢視的封面大小、
       // 位置與捲動位置都不同；換排序時大半書卡的新位置在畫面外，逐本滑動
       // 對不上畫面外的書（只看得到畫面上的那幾本會突然消失）。整頁淡化
@@ -1532,6 +1531,21 @@ class _BookshelfPageState extends State<BookshelfPage>
       case _BookMenuAction.remove:
         await _confirmRemoveOne(provider, book);
     }
+  }
+
+  /// 手動下拉：底部提示寫正在檢查，查完在同一條打勾收起；哪本有新章節、哪本
+  /// 失敗看書卡角標。提示被收掉（往下滑、點別處）後，查完與失敗都不再跳出來。
+  Future<void> _pullToRefresh(BookshelfProvider provider) async {
+    final progress = AppNotice.of(context).progress('正在檢查更新…');
+    Object? failure;
+    try {
+      failure = await provider.refreshBookshelf(userInitiated: true);
+    } catch (error) {
+      failure = error;
+    }
+    if (failure == null) return progress.done('更新完成');
+    if (!progress.visible) return progress.close();
+    progress.finish(failureMessage('檢查更新', failure));
   }
 
   /// 正在單獨檢查更新的書；同一本進行中時忽略重複觸發。

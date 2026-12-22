@@ -18,7 +18,7 @@ mixin BookshelfUpdateMixin on BookshelfProviderBase {
   /// 幾十本書不會一起發請求、一起在 UI isolate 上解析目錄。
   static const int _refreshConcurrency = 4;
 
-  Future<void>? _refreshing;
+  Future<Object?>? _refreshing;
 
   /// 這次檢查有沒有使用者手動下拉（包括下拉時接上已在跑的那次）；只有手動
   /// 時才標出檢查失敗的書。
@@ -87,9 +87,11 @@ mixin BookshelfUpdateMixin on BookshelfProviderBase {
   /// 多選檢查的進度）；檢查完在書卡上掛 [updateBadgeDuration] 的角標，有新
   /// 章節一律標，檢查失敗只在 [userInitiated]（手動下拉）時標。略過本地書與
   /// 使用者關掉「自動檢查更新」的書；已在檢查時沿用同一次，不重複發請求。
-  Future<void> refreshBookshelf({bool userInitiated = false}) {
+  ///
+  /// 有書要查卻一本都沒查成（例如沒網路）時回傳第一本的錯誤，其餘是 null。
+  Future<Object?> refreshBookshelf({bool userInitiated = false}) {
     // 書架關掉之後才輪到的檢查（例如開 App 補完下載時）不開始：訊號已釋放。
-    if (_closed) return Future<void>.value();
+    if (_closed) return Future.value();
     if (userInitiated) _userRefreshed = true;
     final running = _refreshing;
     if (running != null) return running;
@@ -103,44 +105,52 @@ mixin BookshelfUpdateMixin on BookshelfProviderBase {
     return refresh;
   }
 
-  Future<void> _refreshAll() async {
+  Future<Object?> _refreshAll() async {
     // 從資料庫讀：啟動時書架可能還沒載入完，記憶體裡的清單也可能是舊的。
     final targets = (await bookDao.getInBookshelf())
         .where((book) => !book.isLocal && book.canUpdate)
         .toList();
-    if (targets.isEmpty) return;
+    if (targets.isEmpty) return null;
 
     final pool = Pool(_refreshConcurrency);
-    final List<BookUpdateCheckResult?> results;
+    final List<BookUpdateCheckResult> results;
     try {
       results = await Future.wait([
         for (final book in targets)
           pool.withResource(() async {
             try {
               return await checkBookUpdate(book);
-            } catch (_) {
-              return null;
+            } catch (error) {
+              return BookUpdateCheckResult(
+                bookUrl: book.bookUrl,
+                newChapterCount: 0,
+                error: error,
+              );
             }
           }),
       ]);
     } finally {
       await pool.close();
     }
+    final failure = results.every((result) => result.failed)
+        ? results.first.error
+        : null;
     _updateBadgeTimer?.cancel();
     final badges = {
-      for (final result in results.nonNulls)
+      for (final result in results)
         if (result.hasUpdate || (result.failed && _userRefreshed))
           result.bookUrl: result,
     };
     // 先讀回更新過的書再掛角標：書卡換上新的章節數與角標是同一次更新。
     await loadBooks();
-    if (_closed) return;
+    if (_closed) return failure;
     updateBadges.value = badges;
-    if (badges.isEmpty) return;
+    if (badges.isEmpty) return failure;
     _updateBadgeTimer = startTimer(updateBadgeDuration, () {
       _updateBadgeTimer = null;
       updateBadges.value = const {};
     });
+    return failure;
   }
 
   /// 檢查跑完前書架就關掉時，訊號已經釋放，不再設值。
