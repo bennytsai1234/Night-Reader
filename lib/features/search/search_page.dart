@@ -576,11 +576,13 @@ class _SearchViewState extends State<SearchView> {
       return AppStateView(
         icon: Icons.filter_alt_off,
         title: '沒有符合篩選的結果',
-        primaryAction: AppStateAction(
-          label: '清除篩選',
-          icon: Icons.clear,
-          onPressed: provider.clearResultFilters,
-        ),
+        actions: [
+          AppStateAction(
+            label: '清除篩選',
+            icon: Icons.clear_rounded,
+            onPressed: provider.clearResultFilters,
+          ),
+        ],
       );
     }
 
@@ -593,26 +595,20 @@ class _SearchViewState extends State<SearchView> {
       return AppStateView(
         icon: Icons.source_outlined,
         title: scoped ? '目前範圍沒有可搜尋的$sources' : '尚未加入可搜尋的書源',
-        primaryAction: scoped
-            ? AppStateAction(
-                label: '切換至全部書源',
-                icon: Icons.public,
-                onPressed: () => provider.updateSearchScope(
-                  provider.searchScope..updateAll(),
-                ),
-              )
-            : AppStateAction(
-                label: '管理書源',
-                icon: Icons.source_outlined,
-                onPressed: () => _openSourceManager(),
-              ),
-        secondaryAction: scoped
-            ? AppStateAction(
-                label: '管理書源',
-                icon: Icons.settings_outlined,
-                onPressed: () => _openSourceManager(),
-              )
-            : null,
+        actions: [
+          if (scoped)
+            AppStateAction(
+              label: '切換至全部書源',
+              icon: Icons.public_rounded,
+              onPressed: () =>
+                  provider.updateSearchScope(provider.searchScope..updateAll()),
+            ),
+          AppStateAction(
+            label: '管理書源',
+            icon: Icons.source_outlined,
+            onPressed: _openSourceManager,
+          ),
+        ],
       );
     }
 
@@ -623,30 +619,27 @@ class _SearchViewState extends State<SearchView> {
       if (searched > 0 && provider.failedSources >= searched) {
         return const SizedBox.shrink();
       }
-      final broadenScopeAction = AppStateAction(
-        label: '切換至全部書源',
-        icon: Icons.public,
-        onPressed: () =>
-            provider.updateSearchScope(provider.searchScope..updateAll()),
-      );
-      final primaryAction = provider.precisionSearch
-          ? AppStateAction(
-              label: '關閉精準搜尋並重試',
-              icon: Icons.tune,
-              onPressed: provider.togglePrecisionSearch,
-            )
-          : provider.searchScope.isAll
-          ? null
-          : broadenScopeAction;
+      final actions = [
+        if (provider.precisionSearch)
+          AppStateAction(
+            label: '關閉精準搜尋並重試',
+            icon: Icons.tune_rounded,
+            onPressed: provider.togglePrecisionSearch,
+          ),
+        if (!provider.searchScope.isAll)
+          AppStateAction(
+            label: '切換至全部書源',
+            icon: Icons.public_rounded,
+            onPressed: () =>
+                provider.updateSearchScope(provider.searchScope..updateAll()),
+          ),
+      ];
       return AppStateView(
         icon: Icons.search_off,
         title: '找不到相關書籍',
         // 有按鈕就是按鈕說下一步；沒有按鈕時才寫（ADR 0009）。
-        description: primaryAction == null ? '放寬搜尋條件或搜尋範圍後再試一次。' : null,
-        primaryAction: primaryAction,
-        secondaryAction: provider.precisionSearch && !provider.searchScope.isAll
-            ? broadenScopeAction
-            : null,
+        description: actions.isEmpty ? '放寬搜尋條件或搜尋範圍後再試一次。' : null,
+        actions: actions,
       );
     }
     return null;

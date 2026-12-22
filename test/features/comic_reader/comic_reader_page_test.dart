@@ -222,6 +222,18 @@ void main() {
       expect(find.text('目錄是空的'), findsOneWidget);
       expect(find.text('重試').hitTestable(), findsOneWidget);
     });
+
+    testWidgets('開書失敗：左上角的返回照離開流程，沒加入書架的書先問', (tester) async {
+      await open(
+        tester,
+        toc: const [],
+        initial: book.copyWith(isInBookshelf: false),
+      );
+      await settle(tester);
+      await tester.tap(find.byTooltip('返回'));
+      await settle(tester);
+      expect(find.textContaining('加入書架？'), findsOneWidget);
+    });
   });
 
   testWidgets('開在上次讀到的那一話那一張，點中間叫出選單', (tester) async {

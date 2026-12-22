@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/features/reader/text_view/overlay/reader_unavailable_message.dart';
+import 'package:night_reader/features/reader/session/reader_state.dart';
+import 'package:night_reader/features/reader/features/menu/reader_failure_layer.dart';
 import 'package:night_reader/features/reader/features/tts/reader_tts_phase.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
@@ -38,6 +41,7 @@ void main() {
     WidgetTester tester, {
     bool controlsVisible = false,
     ValueListenable<bool>? controls,
+    ValueListenable<ReaderLifecycle?>? lifecycle,
     ValueListenable<bool> menusReady = const AlwaysStoppedAnimation(true),
     ValueListenable<ReaderInfoState>? infoStates,
     ValueListenable<int>? chapters,
@@ -127,6 +131,8 @@ void main() {
           infoColor: Colors.black,
           textColor: Colors.black,
           controlsVisible: visibility,
+          lifecycle: lifecycle ?? ValueNotifier(ReaderLifecycle.ready),
+          failure: (_) => const ReaderUnavailableMessage(message: '取不到正文'),
           menusReady: menusReady,
           showReadTitleAddition: true,
           info: info,
@@ -180,6 +186,47 @@ void main() {
     );
     return scroll;
   }
+
+  testWidgets('開書失敗：左上角的返回直接離開；選單開著時由選單的返回接手', (tester) async {
+    final controls = ValueNotifier(false);
+    addTearDown(controls.dispose);
+    final lifecycle = ValueNotifier(ReaderLifecycle.cold);
+    addTearDown(lifecycle.dispose);
+    await pumpShell(tester, controls: controls, lifecycle: lifecycle);
+    expect(find.byTooltip('返回').hitTestable(), findsNothing);
+
+    lifecycle.value = ReaderLifecycle.unavailable;
+    await tester.pumpAndSettle();
+    expect(find.text('取不到正文'), findsOneWidget);
+    final at = tester.getRect(find.byTooltip('返回').hitTestable());
+    await tester.tap(find.byTooltip('返回').hitTestable());
+    expect(exitIntents, 1);
+    expect(systemBacks, 0);
+
+    // 空白處點一下照樣叫出選單。
+    await tester.tapAt(const Offset(400, 500));
+    expect(showControls, 1);
+    controls.value = true;
+    await tester.pumpAndSettle();
+    final back = find.byTooltip('返回').hitTestable();
+    expect(back, findsOneWidget);
+    expect(tester.getRect(back), at, reason: '兩顆在同一個位置，換手時不跳');
+    expect(
+      find.ancestor(of: back, matching: find.byType(ReaderTopMenu)),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<AnimatedOpacity>(
+            find.descendant(
+              of: find.byType(ReaderFailureLayer),
+              matching: find.byType(AnimatedOpacity),
+            ),
+          )
+          .opacity,
+      0,
+    );
+  });
 
   testWidgets('同一章重載後換了章名，選單上的章名跟著換', (tester) async {
     // 改標題規則或繁簡轉換時同一章重載，章號沒變、顯示章名變了。

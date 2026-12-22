@@ -447,35 +447,41 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       ),
       child: _loadError != null
           ? AppStateView(
-              icon: Icons.error_outline,
+              icon: Icons.error_outline_rounded,
               title: '替換規則載入失敗',
               description: '無法讀取現有規則，請稍後再試。',
               tone: AppStateTone.error,
-              primaryAction: AppStateAction(
-                label: '重試',
-                icon: Icons.refresh,
-                onPressed: _loadRules,
-              ),
+              actions: [
+                AppStateAction(
+                  label: '重試',
+                  icon: Icons.refresh_rounded,
+                  onPressed: _loadRules,
+                ),
+              ],
             )
           : !_loading && _rules.isEmpty
           ? AppStateView(
               icon: Icons.rule_rounded,
               title: '還沒有替換規則',
-              primaryAction: AppStateAction(
-                label: '新增規則',
-                icon: Icons.add,
-                onPressed: _openEditor,
-              ),
+              actions: [
+                AppStateAction(
+                  label: '新增規則',
+                  icon: Icons.add_rounded,
+                  onPressed: _openEditor,
+                ),
+              ],
             )
           : noResults
           ? AppStateView(
               icon: Icons.search_off,
               title: '找不到符合條件的規則',
-              primaryAction: AppStateAction(
-                label: '清除搜尋',
-                icon: Icons.clear,
-                onPressed: _clearSearch,
-              ),
+              actions: [
+                AppStateAction(
+                  label: '清除搜尋',
+                  icon: Icons.clear_rounded,
+                  onPressed: _clearSearch,
+                ),
+              ],
             )
           // 推入時還不知道有哪些規則：載入中留白，讀到了直接換場成內容
           // （[GroupedListView.ready]）。

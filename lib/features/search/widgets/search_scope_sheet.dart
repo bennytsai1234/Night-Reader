@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -281,20 +282,17 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
 
   Widget _buildSourceTab() {
     if (_sourcesLoadError != null && !_sourcesLoading) {
-      return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            UiText(
-              '書源載入失敗',
-              style: AppTextStyles.bodyBase.copyWith(
-                color: AppChrome.of(context).sectionText,
-              ),
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            PlainTextAction(label: '重試', onPressed: _loadSources),
-          ],
-        ),
+      return AppStateView(
+        icon: Icons.error_outline_rounded,
+        title: '書源載入失敗',
+        tone: AppStateTone.error,
+        actions: [
+          AppStateAction(
+            label: '重試',
+            icon: Icons.refresh_rounded,
+            onPressed: _loadSources,
+          ),
+        ],
       );
     }
 

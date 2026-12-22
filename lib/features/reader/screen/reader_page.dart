@@ -141,7 +141,6 @@ class _ReaderPageState extends State<ReaderPage>
     showNotice: _showNotice,
     jumpToChapter: _jumpToChapterFromDrawer,
     jumpToChapterAndWait: (index) => _coordinator.jumpToChapter(index),
-    exit: _handleExitIntent,
     restoreMenuWhenUncovered: () => _menuPages.restoreMenuWhenUncovered(),
   );
 
@@ -650,6 +649,11 @@ class _ReaderPageState extends State<ReaderPage>
             ? Icons.light_mode_rounded
             : Icons.dark_mode_rounded,
         dayNightTooltip: isDarkBackground ? '切換淺色模式' : '切換深色模式',
+        lifecycle: _lifecycle,
+        failure: (_) => switch (_host.runtime) {
+          final runtime? => _remedy.failure(runtime),
+          null => const SizedBox.shrink(),
+        },
         onExitIntent: _handleExitIntent,
         onSystemBack: _handleSystemBack,
         onMore: () => unawaited(_menuPages.showMore()),
@@ -842,26 +846,6 @@ class _ReaderPageState extends State<ReaderPage>
               skeletonPages: _host.dependencies.skeletonPages,
               pageTurnOverlap: signals.pageTurnOverlap,
               pageTurnDuration: signals.pageTurnDuration,
-            ),
-            // 取不到正文的按鈕列只淡入、不移動；
-            // 直接插進去的話，紙掀開的那一幀會突然多出一整排按鈕。
-            ValueListenableBuilder<ReaderLifecycle?>(
-              valueListenable: _lifecycle,
-              builder: (context, lifecycle, _) => AnimatedSwitcher(
-                duration: AppMotion.fade,
-                switchInCurve: AppMotion.fadeCurve,
-                switchOutCurve: AppMotion.fadeCurve,
-                child: lifecycle == ReaderLifecycle.unavailable
-                    ? Align(
-                        key: const ValueKey('reader-remedy'),
-                        alignment: Alignment.bottomCenter,
-                        child: SafeArea(
-                          minimum: const EdgeInsets.all(24),
-                          child: _remedy.errorActions(runtime),
-                        ),
-                      )
-                    : const SizedBox.shrink(),
-              ),
             ),
           ],
         );

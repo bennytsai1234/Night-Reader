@@ -996,22 +996,13 @@ class _ComicStripViewState extends State<ComicStripView>
     return index < 0 ? null : index;
   }
 
-  /// 第 [chapterIndex] 話載入失敗、有解法（登入、前往驗證）時的那一顆按鈕；
-  /// 其他是 null。按了回來、登入資料有變就重抓那一話。
-  ({String label, VoidCallback onPressed})? _remedyOf(int chapterIndex) {
-    final state = _model.stateOf(chapterIndex);
-    if (state is! ComicChapterFailed) return null;
-    final remedy = widget.remedyFor?.call(state.error);
-    if (remedy == null) return null;
-    return (
-      label: remedy.label,
-      onPressed: () => unawaited(_runRemedy(remedy, chapterIndex)),
-    );
-  }
-
-  Future<void> _runRemedy(SourceFailureRemedy remedy, int chapterIndex) async {
-    if (await remedy.run(context) && mounted) _model.retry(chapterIndex);
-  }
+  /// 第 [chapterIndex] 話載入失敗、有解法（登入、前往驗證）時的那一步；
+  /// 其他是 null。
+  SourceFailureRemedy? _remedyOf(int chapterIndex) =>
+      switch (_model.stateOf(chapterIndex)) {
+        ComicChapterFailed(:final error) => widget.remedyFor?.call(error),
+        _ => null,
+      };
 
   Widget _buildItem(ComicStripItem item) {
     final key = ValueKey<ComicStripItem>(item);
@@ -1033,20 +1024,17 @@ class _ComicStripViewState extends State<ComicStripView>
         );
       case ComicTransitionItem():
         final pending = _model.pendingChapterOf(item);
-        final remedy = pending == null ? null : _remedyOf(pending);
         return ComicChapterTransition(
           key: key,
           content: _transitionContent(item),
           foreground: widget.foreground,
           accent: widget.accent,
           onRetry: pending == null ? null : () => _model.retry(pending),
-          remedyLabel: remedy?.label,
-          onRemedy: remedy?.onPressed,
+          remedy: pending == null ? null : _remedyOf(pending),
         );
       case ComicChapterPlaceholderItem():
         final state = _model.stateOf(item.chapterIndex);
         if (state is ComicChapterFailed) {
-          final remedy = _remedyOf(item.chapterIndex);
           return ComicChapterTransition(
             key: key,
             content: ComicTransitionContent(
@@ -1059,8 +1047,7 @@ class _ComicStripViewState extends State<ComicStripView>
             foreground: widget.foreground,
             accent: widget.accent,
             onRetry: () => _model.retry(item.chapterIndex),
-            remedyLabel: remedy?.label,
-            onRemedy: remedy?.onPressed,
+            remedy: _remedyOf(item.chapterIndex),
           );
         }
         return SkeletonBox(

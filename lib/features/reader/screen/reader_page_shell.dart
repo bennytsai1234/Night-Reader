@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart'
     show ValueListenable, visibleForTesting;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/features/reader/session/reader_state.dart';
+import 'package:night_reader/features/reader/features/menu/reader_failure_layer.dart';
 import 'package:intl/intl.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -237,6 +239,8 @@ class ReaderPageShell extends StatelessWidget {
     this.topCutoutExtent,
     required this.dayNightIcon,
     required this.dayNightTooltip,
+    required this.lifecycle,
+    required this.failure,
     required this.onExitIntent,
     required this.onSystemBack,
     required this.onMore,
@@ -330,7 +334,12 @@ class ReaderPageShell extends StatelessWidget {
   final IconData dayNightIcon;
   final String dayNightTooltip;
 
-  /// 頂部返回鈕與錯誤頁的返回：直接走離開流程。
+  /// 是 [ReaderLifecycle.unavailable] 時蓋上失敗畫面：中間是 [failure]
+  /// （原因與動作），左上角是返回。
+  final ValueListenable<ReaderLifecycle?> lifecycle;
+  final WidgetBuilder failure;
+
+  /// 頂部返回鈕與失敗畫面的返回：直接走離開流程。
   final VoidCallback onExitIntent;
 
   /// 系統返回且目錄沒開著時呼叫：由頁面決定先收起什麼。
@@ -512,6 +521,7 @@ class ReaderPageShell extends StatelessWidget {
                       ),
                     ),
                   ),
+                Positioned.fill(child: _buildFailure(layout)),
                 Positioned.fill(
                   child: _ReaderControlsDismissLayer(
                     controlsVisible: controlsVisible,
@@ -548,6 +558,43 @@ class ReaderPageShell extends StatelessWidget {
     );
   }
 
+  /// 開書取不到正文：整層只淡入、不移動，不然紙掀開的那一幀會突然多出
+  /// 一整組。空白處點一下叫出選單，同頁首頁尾。
+  Widget _buildFailure(ReaderPageChromeLayout layout) =>
+      ValueListenableBuilder<ReaderLifecycle?>(
+        valueListenable: lifecycle,
+        builder: (context, lifecycle, _) => AnimatedSwitcher(
+          duration: AppMotion.fade,
+          switchInCurve: AppMotion.fadeCurve,
+          switchOutCurve: AppMotion.fadeCurve,
+          child: lifecycle == ReaderLifecycle.unavailable
+              ? _ShowControlsTap(
+                  key: const ValueKey('reader-remedy'),
+                  controlsVisible: controlsVisible,
+                  onShowControls: onShowControls,
+                  child: ValueListenableBuilder<double>(
+                    valueListenable: menuInset,
+                    builder: (context, inset, child) => ReaderFailureLayer(
+                      onBack: onExitIntent,
+                      menuShown: controlsVisible,
+                      horizontalInset: inset,
+                      topInset: _menuTopInset(context, layout),
+                      child: child!,
+                    ),
+                    child: Builder(builder: failure),
+                  ),
+                )
+              : const SizedBox.shrink(),
+        ),
+      );
+
+  /// 上方選單離螢幕頂端多遠；null 照 [ReaderTopMenu] 自己的。頁首有資訊列
+  /// 時緊貼它，重疊一個實體像素，避免交界露出正文筆畫。
+  double? _menuTopInset(BuildContext context, ReaderPageChromeLayout layout) =>
+      hideStatusBar && layout.showHeaderInfo
+      ? layout.headerExtent - 1 / MediaQuery.devicePixelRatioOf(context)
+      : null;
+
   /// 上下選單與亮度條；[controlsVisible] 是它們自己聽的開關
   /// （[_DeferredMenus]）。
   Widget _buildMenus(
@@ -566,11 +613,7 @@ class ReaderPageShell extends StatelessWidget {
           brightnessSide: brightnessSide,
           top: ReaderTopMenu(
             horizontalInset: inset,
-            // 緊貼實際頁首，重疊一個實體像素，避免交界露出正文筆畫。
-            topInset: hideStatusBar && layout.showHeaderInfo
-                ? layout.headerExtent -
-                      1 / MediaQuery.devicePixelRatioOf(context)
-                : null,
+            topInset: _menuTopInset(context, layout),
             controlsVisible: controlsVisible,
             bookName: context.zh(book.name),
             navigation: navigation,
@@ -1445,6 +1488,7 @@ class _ReaderClockState extends State<_ReaderClock> {
 /// 列）不跟著重建。
 class _ShowControlsTap extends StatelessWidget {
   const _ShowControlsTap({
+    super.key,
     required this.controlsVisible,
     required this.onShowControls,
     required this.child,

@@ -264,10 +264,6 @@ void main() {
         'category_failed': _category(
           () async => throw const SocketException('連線被對方中斷'),
         ),
-        'category_error': _category(
-          () async => throw const SocketException('連線被對方中斷'),
-          then: ['查看錯誤'],
-        ),
         'search': page(() => const SearchPage()),
         'search_clear': page(() => const SearchPage(), then: ['清除搜尋紀錄']),
         'search_scope': page(() => const SearchPage(), then: ['選擇搜尋範圍：全部書源']),

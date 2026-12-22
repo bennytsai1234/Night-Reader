@@ -16,6 +16,7 @@ import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
 import 'package:night_reader/features/reader/text_view/overlay/reader_skeleton_page.dart';
 import 'package:night_reader/features/reader/text_view/overlay/reader_unavailable_message.dart';
+import 'package:night_reader/shared/widgets/action_tiles.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -205,6 +206,23 @@ void main() {
     expect(find.byType(ReaderUnavailableMessage), findsOneWidget);
     expect(find.byType(ReaderTopMenu), findsOneWidget);
     expect(find.byType(ReaderBottomMenu), findsOneWidget);
+    // 三格固定：點動作不會順便叫出選單。
+    for (final label in ['重試', '換源', '單章借源']) {
+      expect(find.widgetWithText(ActionTile, label), findsOneWidget);
+    }
+    await tester.tap(find.text('重試'));
+    await rest(tester);
+    expect(find.byType(ReaderUnavailableMessage), findsOneWidget);
+    expect(
+      tester
+          .widget<ReaderTopMenu>(find.byType(ReaderTopMenu))
+          .controlsVisible
+          .value,
+      isFalse,
+    );
+    await tester.tap(find.byTooltip('返回').hitTestable());
+    await rest(tester);
+    expect(find.byType(ReaderPage), findsNothing);
     await tearDownApp(tester);
   });
 

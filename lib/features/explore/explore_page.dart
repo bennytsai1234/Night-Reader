@@ -470,15 +470,17 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     if (provider.sourceLoadError != null) {
       return _padState(
         AppStateView(
-          icon: Icons.error_outline,
+          icon: Icons.error_outline_rounded,
           title: '發現書源載入失敗',
           description: provider.sourceLoadError!,
           tone: AppStateTone.error,
-          primaryAction: AppStateAction(
-            label: '重試',
-            icon: Icons.refresh,
-            onPressed: provider.refresh,
-          ),
+          actions: [
+            AppStateAction(
+              label: '重試',
+              icon: Icons.refresh_rounded,
+              onPressed: provider.refresh,
+            ),
+          ],
         ),
       );
     }
@@ -502,16 +504,18 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
                 key: const ValueKey('noSources'),
                 icon: Icons.travel_explore_outlined,
                 title: '還沒有書源',
-                primaryAction: AppStateAction(
-                  label: '匯入書源',
-                  icon: Icons.download_rounded,
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => const SourceManagerPage(),
+                actions: [
+                  AppStateAction(
+                    label: '匯入書源',
+                    icon: Icons.download_rounded,
+                    onPressed: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const SourceManagerPage(),
+                      ),
                     ),
                   ),
-                ),
+                ],
               ),
             },
           ),
@@ -526,19 +530,21 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     return AppStateView(
       icon: Icons.travel_explore_outlined,
       title: '沒有支援發現的書源',
-      primaryAction: AppStateAction(
-        label: '管理書源',
-        icon: Icons.source_outlined,
-        onPressed: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => const SourceManagerPage()),
+      actions: [
+        AppStateAction(
+          label: '管理書源',
+          icon: Icons.source_outlined,
+          onPressed: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const SourceManagerPage()),
+          ),
         ),
-      ),
-      secondaryAction: AppStateAction(
-        label: '重新整理',
-        icon: Icons.refresh,
-        onPressed: provider.refresh,
-      ),
+        AppStateAction(
+          label: '重新整理',
+          icon: Icons.refresh_rounded,
+          onPressed: provider.refresh,
+        ),
+      ],
     );
   }
 
@@ -548,20 +554,23 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
         AppStateView(
           icon: Icons.search_off,
           title: '找不到符合條件的書源',
-          primaryAction: AppStateAction(
-            label: provider.searchQuery.isNotEmpty ? '清除搜尋' : '清除分組',
-            icon: Icons.clear,
-            onPressed: provider.searchQuery.isNotEmpty
-                ? () => provider.setSearchQuery('')
-                : () => provider.setGroupFilter(null),
-          ),
-          secondaryAction: provider.selectedGroup == null
-              ? null
-              : AppStateAction(
-                  label: '搜尋全部分組',
-                  icon: Icons.filter_list_off_rounded,
-                  onPressed: () => provider.setGroupFilter(null),
-                ),
+          actions: [
+            AppStateAction(
+              label: provider.searchQuery.isNotEmpty ? '清除搜尋' : '清除分組',
+              icon: Icons.clear_rounded,
+              onPressed: provider.searchQuery.isNotEmpty
+                  ? () => provider.setSearchQuery('')
+                  : () => provider.setGroupFilter(null),
+            ),
+            // 還沒清掉搜尋字時，第二個才是放寬到全部分組。
+            if (provider.selectedGroup != null &&
+                provider.searchQuery.isNotEmpty)
+              AppStateAction(
+                label: '搜尋全部分組',
+                icon: Icons.filter_list_off_rounded,
+                onPressed: () => provider.setGroupFilter(null),
+              ),
+          ],
         ),
       );
     }
