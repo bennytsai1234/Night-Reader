@@ -39,7 +39,7 @@ class MainActivity : AudioServiceFragmentActivity() {
     private val privacyWindow = AppPrivacyWindow(this)
     private var readerDevice: MethodChannel? = null
 
-    // 上次回到前景時手機是不是 24 小時制；null 是還沒記過。
+    // 上次回到前景或取得焦點時手機是不是 24 小時制；null 是還沒記過。
     private var phoneUses24Hour: Boolean? = null
 
     // 本地漫畫的作品資料夾（ComicFolderCopy）：等系統的選資料夾畫面回來。
@@ -78,6 +78,12 @@ class MainActivity : AudioServiceFragmentActivity() {
         // 要比「回到前景」先送到 Dart，閱讀頁的時間才會照新的重寫。
         resendSettingsIfClockFormatChanged()
         super.onResume()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        // 分割畫面並排開著設定時，夜讀一直算在前景，切回來只會重新取得焦點。
+        if (hasFocus) resendSettingsIfClockFormatChanged()
+        super.onWindowFocusChanged(hasFocus)
     }
 
     /**
