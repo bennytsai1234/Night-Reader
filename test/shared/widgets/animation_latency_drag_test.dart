@@ -69,8 +69,12 @@ Future<void> _dragAndRelease(
   required Offset step,
   required bool cancel,
 }) async {
-  // 從靜止開始：開關是放開的。
-  await tester.pump(AppMotion.latencySettle * 2);
+  // 從靜止開始：開關是放開的。排版在真的時間裡做，電腦忙的時候晚一點才
+  // 排好，那時還會多動幾幀，等到真的靜下來。
+  for (var wait = 0; wait < 100; wait++) {
+    await tester.pump(AppMotion.latencySettle * 2);
+    if (_mode() == null && !AnimationLatency.debugHolding) break;
+  }
   expect(_mode(), isNull, reason: '拖之前畫面靜止，開關是放開的');
   expect(AnimationLatency.debugHolding, isFalse);
 
