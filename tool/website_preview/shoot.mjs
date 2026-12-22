@@ -19,7 +19,13 @@ if (!outDir) {
 }
 mkdirSync(outDir, { recursive: true });
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../../website');
-const chromePath = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+// 各系統預設的 Chrome 與 Python；裝在別處時用環境變數 CHROME、PYTHON 指定。
+const windows = process.platform === 'win32';
+const chromePath = process.env.CHROME ?? {
+  win32: 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+  darwin: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+}[process.platform] ?? 'google-chrome';
+const python = process.env.PYTHON ?? (windows ? 'python' : 'python3');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // 向系統要一個現在沒人用的連接埠。
 const freePort = () => new Promise((res, rej) => {
@@ -29,7 +35,7 @@ const freePort = () => new Promise((res, rej) => {
 });
 
 const httpPort = await freePort();
-const server = spawn('python', ['-I', '-m', 'http.server', String(httpPort), '--bind', '127.0.0.1', '--directory', root], { stdio: 'ignore' });
+const server = spawn(python, ['-I', '-m', 'http.server', String(httpPort), '--bind', '127.0.0.1', '--directory', root], { stdio: 'ignore' });
 // Chrome 自己挑偵錯連接埠，寫在這次新開的設定資料夾的 DevToolsActivePort，只連這一個。
 const profile = mkdtempSync(join(tmpdir(), 'nr-shoot-'));
 const chrome = spawn(chromePath, ['--remote-debugging-port=0', `--user-data-dir=${profile}`, '--headless=new', '--hide-scrollbars', '--no-first-run', 'about:blank'], { stdio: 'ignore' });
