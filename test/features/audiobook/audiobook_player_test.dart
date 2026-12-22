@@ -3071,6 +3071,78 @@ void main() {
       expect(engine.opened.last.$1.toString(), 'https://audio.test/ep1.mp3');
       expect(own.playing, isTrue);
     });
+
+    for (final (name, act) in <(String, Future<void> Function())>[
+      ('一集播完', () async => engine.finish()),
+      ('按了下一集', () => player.next()),
+      ('按了播放', () => player.play()),
+    ]) {
+      test('停止還在收尾時$name：停止算數，不再出聲', () async {
+        await player.open(book);
+        await pumpEventQueue();
+        if (name == '按了播放') await player.pause();
+        final stopGate = engine.stopGate = Completer<void>();
+        final stopped = player.stop();
+        await pumpEventQueue();
+        unawaited(act());
+        await pumpEventQueue();
+        stopGate.complete();
+        await stopped;
+        await pumpEventQueue();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+
+        expect(player.book, isNull);
+        expect(player.phase, AudiobookPhase.idle);
+        expect(engine.playing, isFalse);
+        expect(engine.opened, hasLength(1));
+      });
+    }
+
+    test('停止還在收尾時又開同一本：照樣開好接著播', () async {
+      await player.open(book);
+      await pumpEventQueue();
+      final stopGate = engine.stopGate = Completer<void>();
+      final stopped = player.stop();
+      await pumpEventQueue();
+      final opening = player.open(book);
+      await pumpEventQueue();
+      stopGate.complete();
+      await stopped;
+      await opening;
+
+      expect(player.isCurrent(book), isTrue);
+      expect(player.playing, isTrue);
+    });
+
+    test('停止還沒停妥就開別本：先按的停止晚完成，不把後開的那本收掉', () async {
+      final other = await bookWithoutChapters();
+      source.chapterList = Completer();
+      await player.open(book);
+      await pumpEventQueue();
+      // 引擎停過一次，第二次停立刻回來，比第一次先完成。
+      final stopGate = engine.stopGate = Completer<void>();
+      final stopped = player.stop();
+      await pumpEventQueue();
+      engine.stopGate = null;
+      final opening = player.open(other);
+      await pumpEventQueue();
+      stopGate.complete();
+      await stopped;
+      await pumpEventQueue();
+      source.chapterList!.complete([
+        for (var i = 0; i <= 6; i++)
+          BookChapter(
+            url: 'https://audio.test/b2/ep$i',
+            title: '第 $i 集',
+            bookUrl: other.bookUrl,
+            index: i,
+          ),
+      ]);
+      await opening;
+
+      expect(player.book?.bookUrl, other.bookUrl);
+      expect(player.playing, isTrue);
+    });
   });
 
   test('音訊網址取正文第一個非空行，去掉縮排', () {

@@ -296,10 +296,11 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 載入這一集）也要分得出是哪一次，所以不收進階段。
   int _generation = 0;
 
-  /// 正在關掉手上的書（[_close]）的次數：這時存進度發現書被換掉也不重開，
-  /// 停止、開了別本算數。開書的關閉途中按了停止或又開別本時會有兩次同時在關。
-  int _closings = 0;
-  bool get _closing => _closings > 0;
+  /// 正在關掉手上的書（[_close]）：停止、開了別本算數，這時存進度發現書被換掉
+  /// 不重開，播完、換集、按播放都不接著播。記的是在關哪一次開的書：先按的停止
+  /// 還沒停妥，後開的那本照樣開。
+  bool get _closing => _inUse != null && identical(_closingUse, _inUse);
+  BookInUse? _closingUse;
 
   /// 關過幾次書（[_close]）：開書關掉手上那本的途中又有別的關閉（停止、開了
   /// 別本），這次開書就作廢。換集、接下一集不算，不擋開書。
@@ -436,6 +437,10 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 這本書在播或暫停中。
   bool isCurrent(Book other) => _book?.bookUrl == other.bookUrl;
 
+  /// 這本書開著，再開一次不必重來；正在關掉、上次沒開成的要重開。
+  bool _isOpen(Book book) =>
+      isCurrent(book) && !_closing && _phase != AudiobookPhase.openFailed;
+
   /// 這本書的書源換了：播放頁進去編輯書源回來（網址或規則可能改了），或別處
   /// 換了書源網址（[_followMove]）。資料庫裡這本書已經改記新網址、書本資料夾
   /// 也搬了：照資料庫換上書與書源，換集時才找得到已下載的集數、照新書源抓；
@@ -480,7 +485,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 播放器頁一打開就先抓這本書的雲端進度，開書時直接等這一個抓取；同一本
   /// 已經開著時不用抓（開書也不會再抓）。
   void prefetchProgress(Book book) {
-    if (isCurrent(book) && _phase != AudiobookPhase.openFailed) return;
+    if (_isOpen(book)) return;
     final earlier = _prefetchedProgress;
     if (earlier != null &&
         earlier.bookUrl == book.bookUrl &&
@@ -507,7 +512,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         AppLog.e('讀定時設定失敗', error: error);
       }
     }
-    if (isCurrent(book) && _phase != AudiobookPhase.openFailed) {
+    if (_isOpen(book)) {
       // 從目錄點了某一集：照目錄選集一樣從頭播，點的是正在播的那集也是。
       if (chapterIndex != null) await playChapter(chapterIndex);
       return;
@@ -666,6 +671,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 到了）載好才不出聲。上一集播完、回到前景接另一台的進度看 [_switchingTo]，
   /// 不接手。
   Future<void> _switchTo(int index) async {
+    if (_closing) return;
     final generation = ++_generation;
     _switchingTo = index;
     _wantPlay = true;
@@ -780,7 +786,10 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     final book = _book;
     final source = _source;
     // 目錄還沒讀到或沒讀成時沒有集可換（[_previousPlayable]）。
-    if (book == null || source == null || index >= _chapters.length) {
+    if (book == null ||
+        source == null ||
+        _closing ||
+        index >= _chapters.length) {
       return false;
     }
     // 換集先讓上一集停聲：新的一集抓不到時，不會畫面停在新集、耳朵還聽著
@@ -1069,14 +1078,21 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     if (_book == null) return;
     _generation++;
     _closed++;
-    _closings++;
+    final closing = _closingUse = _inUse;
+    // 關的途中又關一次（停止後開別本）、後面那次先關好開了書：手上已經是後開
+    // 的那本，不動它。
+    bool reopened() => _inUse != null && !identical(closing, _inUse);
     try {
       await _store();
       await _listenTime?.stop();
+      if (reopened()) return;
       await _engine?.stop();
-    } finally {
-      _closings--;
+      if (reopened()) return;
+    } catch (_) {
+      if (identical(_closingUse, closing)) _closingUse = null;
+      rethrow;
     }
+    _closingUse = null;
     _book = null;
     _inUse?.release();
     _inUse = null;
@@ -1548,6 +1564,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     bool ready() =>
         _wantPlay &&
         generation == _generation &&
+        !_closing &&
         (_phase == AudiobookPhase.playing || _phase == AudiobookPhase.paused);
     if (!ready()) return;
     // `audio_session` 已經要過焦點時會直接回「給了」，不再問系統：通話中
