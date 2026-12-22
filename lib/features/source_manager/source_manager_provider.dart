@@ -20,6 +20,7 @@ import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/sync/source_sync.dart';
 import 'package:night_reader/features/explore/explore_group_order.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'ai_repair/repair_runs.dart';
@@ -1400,20 +1401,13 @@ class SourceManagerProvider with ChangeNotifier {
     int limitBytes = 512 * 1024,
   }) => utf8.encode(value).length > limitBytes;
 
-  Future<void> reorderSource(int oldIndex, int newIndex) async {
-    final list = List<BookSource>.from(sources);
-    if (!canReorder ||
-        oldIndex < 0 ||
-        oldIndex >= list.length ||
-        newIndex < 0 ||
-        newIndex > list.length ||
-        !_beginBatchOperation()) {
-      return;
-    }
+  /// 拖動一個書源，把整份順序寫回去；讀回新的清單才完成。
+  Future<void> reorderSource(ReorderMove move) async {
+    if (!canReorder || !_beginBatchOperation()) return;
     try {
-      final item = list.removeAt(oldIndex);
-      list.insert(newIndex.clamp(0, list.length), item);
-      await _dao.updateCustomOrder(list);
+      await _dao.updateCustomOrder(
+        move.applyTo(sources, (source) => source.bookSourceUrl),
+      );
       await loadSources();
     } finally {
       _endBatchOperation();

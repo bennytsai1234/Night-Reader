@@ -336,12 +336,16 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     });
   }
 
-  Future<void> updateCustomOrder(List<BookSource> sources) async {
-    for (var i = 0; i < sources.length; i++) {
-      await (update(bookSources)
-            ..where((t) => t.bookSourceUrl.equals(sources[i].bookSourceUrl)))
-          .write(BookSourcesCompanion(customOrder: Value(i)));
-    }
+  /// 整份書源照 [sources] 的先後寫順序；中途失敗一筆都不改，不會留下排到
+  /// 一半的清單。
+  Future<void> updateCustomOrder(List<BookSource> sources) {
+    return transaction(() async {
+      for (final (index, source) in sources.indexed) {
+        await (update(bookSources)
+              ..where((t) => t.bookSourceUrl.equals(source.bookSourceUrl)))
+            .write(BookSourcesCompanion(customOrder: Value(index)));
+      }
+    });
   }
 
   Selectable<QueryRow> _partQuery({bool discoveryOnly = false}) {
