@@ -424,7 +424,7 @@ class _BookshelfPageState extends State<BookshelfPage>
           shown.isNotEmpty && _selectedUrls.length == shown.length;
       return GlassNavHeader(
         morph: true,
-        title: '已選 ${_selectedUrls.length} 本',
+        title: _selectedUrls.isEmpty ? '選取書籍' : '已選 ${_selectedUrls.length} 本',
         // 同書源管理的多選：左全選、右完成。
         leading: GlassTextButton(
           label: allSelected ? '全不選' : '全選',
