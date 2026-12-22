@@ -53,6 +53,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 
 import 'screenshot.dart';
 import 'tap_reach.dart';
@@ -97,7 +98,8 @@ typedef LayoutFault = ({String problem, String what, String where});
 /// 按鈕。只看這一刻露在螢幕上的；捲動範圍外的先捲過去，或把畫面拉長再看。
 ///
 /// - 切字：字比自己的框高、超過行數，或被不能捲動的外框、螢幕邊裁掉。可以
-///   左右拖動看完的（`DragOverflowText`）不算。
+///   左右拖動看完的（`DragOverflowText`）不算；但有底色的膠囊裡只差不到一個字
+///   的要算，看起來是最後一個字缺一截，不像還能拖。
 /// - 疊字：兩段字畫在同一處，中間也沒有實色的底隔開。捲動的內容與浮在上面
 ///   的頁首、分頁列不互相比。
 /// - 按鈕：語意範圍不夠大時再實際問點擊落在哪裡，`HitSlop` 補出來的算數。
@@ -137,6 +139,7 @@ class _PaintedText {
     required this.clip,
     required this.hold,
     required this.scroller,
+    required this.dragWidth,
     required this.order,
     required this.fontSize,
     required this.lineHeight,
@@ -149,6 +152,9 @@ class _PaintedText {
   final Rect clip;
   final Rect hold;
   final RenderObject? scroller;
+
+  /// 見 [_Collector._pillDragWidth]；不是那種字時是 null。
+  final double? dragWidth;
   final int order;
   final double fontSize;
   final double lineHeight;
@@ -388,6 +394,7 @@ class _Collector {
         clip: clip,
         hold: hold,
         scroller: scroller,
+        dragWidth: _pillDragWidth(),
         order: order,
         fontSize: fontSize,
         lineHeight: fontSize * (style?.height ?? 1.2),
@@ -413,6 +420,31 @@ class _Collector {
     return color != null && color.a > 0.95;
   }
 
+  /// 現在這段字是有底色的膠囊裡可拖的那一行（`DragOverflowText`）時，那一行
+  /// 露出多寬。
+  double? _pillDragWidth() {
+    double? width;
+    var draggable = false;
+    for (final element in _path.reversed) {
+      if (element.widget is DragOverflowText) draggable = true;
+      final ro = element is RenderObjectElement ? element.renderObject : null;
+      if (ro is! RenderBox) continue;
+      if (!draggable && _scrollAxis(ro) == Axis.horizontal) {
+        width = _rect(ro)?.width;
+      } else if (ro is RenderDecoratedBox) {
+        final decoration = ro.decoration;
+        final pill =
+            decoration is BoxDecoration &&
+            decoration.color != null &&
+            (decoration.borderRadius?.resolve(TextDirection.ltr).topLeft.y ??
+                    0) >=
+                ro.size.height / 2;
+        return draggable && pill ? width : null;
+      }
+    }
+    return null;
+  }
+
   /// 用到這段字的地方；共用的文字元件自己建的那幾層跳過。
   String _whereText() {
     for (final element in _path.reversed) {
@@ -433,8 +465,11 @@ class _Collector {
   LayoutFault? _cut(_PaintedText t) {
     LayoutFault fault(String how) =>
         (problem: '切字', what: '「${t.text}」$how', where: t.where);
-    // 行高比字高多出來的上下留白被裁到不算。
-    final slack = math.max(1.0, (t.lineHeight - t.fontSize) / 2);
+    final lines = t.lines;
+    // 行高比字高多出來的上下留白被裁到不算；真的字型的字框（字型自己的升降部）
+    // 比行高還高，多出來的那一截同樣是空白。
+    final glyphBox = lines.fold(t.lineHeight, (h, l) => math.max(h, l.height));
+    final slack = math.max(1.0, (glyphBox - t.fontSize) / 2);
     switch (t.box) {
       case final RenderParagraph p:
         if (p.didExceedMaxLines &&
@@ -450,7 +485,6 @@ class _Collector {
         final lost = e.preferredLineHeight - e.size.height;
         if (lost > slack) return fault('高度少 ${lost.toStringAsFixed(1)}');
     }
-    final lines = t.lines;
     if (lines.isEmpty) return null;
     final area = lines.reduce((a, b) => a.expandToInclude(b));
     final over = {
@@ -461,6 +495,12 @@ class _Collector {
     };
     for (final MapEntry(key: side, value: lost) in over.entries) {
       if (lost > 1) return fault('$side被裁掉 ${lost.toStringAsFixed(1)}');
+    }
+    if (t.dragWidth case final width?) {
+      final hidden = area.width - width;
+      if (hidden > 1 && hidden < t.fontSize - 1) {
+        return fault('最後一個字少 ${hidden.toStringAsFixed(1)}');
+      }
     }
     return null;
   }

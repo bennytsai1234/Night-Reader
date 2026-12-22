@@ -227,6 +227,10 @@ class ReaderTopMenu extends StatelessWidget {
                           borderRadius: AppRadius.pillShape,
                         ),
                         child: DragOverflowText(
+                          // 字放大後常常只差幾點放不下：收到最後一個完整的
+                          // 字，不把它切掉一截（同 [GlassCapsule]）。
+                          wholeGlyphEdge:
+                              MediaQuery.textScalerOf(context).scale(1) > 1,
                           child: UiText(
                             originName,
                             translate: false,
