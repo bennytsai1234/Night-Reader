@@ -1,5 +1,6 @@
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/core/backup/bookshelf_exchange_service.dart';
 import 'package:night_reader/features/settings/sync_status_text.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
@@ -41,7 +42,7 @@ Future<String> importBookshelfFile(
           ),
           actions: [
             AppAlertAction(
-              label: cancel.isCancelled ? '正在停下…' : '取消',
+              label: cancel.isCancelled ? backgroundWorkEnding : '取消',
               value: true,
               enabled: !cancel.isCancelled,
             ),
