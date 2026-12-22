@@ -786,8 +786,9 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   }
 
   /// 換到第 [index] 集、停在 [start]。[play] 是這次要不要出聲（使用者換集、
-  /// 重播是要，回到前景接另一台的進度是不要）；null 照使用者現在的意思（開書、
-  /// 播完接下一集、開書後接上晚到的進度）。載入途中按的播放或暫停蓋過它，
+  /// 重播是要，回到前景接另一台的進度是不要，開書後接上晚到的進度照當下有沒有
+  /// 在播）；null 照使用者現在的意思（開書、播完接下一集）。載入途中按的播放或
+  /// 暫停蓋過它，
   /// 載好照最後的意思播不播。傳回這一集有沒有開好：播不出來、被之後的開書、
   /// 換集、停止取代都是 false。[heardAt] 是 [start] 上次在這台聽到的時間
   /// （[_heardAt]），接著聽時才有。
@@ -1485,9 +1486,13 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     if (_progressSuggestions.hasListener) {
       _offerProgress(book, pulled, since);
     } else {
-      await _jumpToPulled(book, pulled, since);
+      await _jumpToPulled(book, pulled, since, play: _engineSounding);
     }
   }
+
+  /// 引擎現在在播。換到另一台的進度照它決定出不出聲：拔耳機、別的 App 出聲
+  /// 由引擎自己停，使用者沒按暫停（[_wantPlay] 還是要），不能換過去又播起來。
+  bool get _engineSounding => _engine?.playing ?? false;
 
   /// 正文已經在畫面上才抓到比這台新的進度：位置一樣就照舊記成同步過；
   /// 不一樣就交給播放器頁問，不自己跳。頁面沒開著時沒人聽。
@@ -1521,7 +1526,12 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
                   !_aheadOfHere(book, pulled))) {
             return;
           }
-          await _jumpToPulled(book, pulled, since, play: play);
+          await _jumpToPulled(
+            book,
+            pulled,
+            since,
+            play: play ?? _engineSounding,
+          );
         },
       ),
     );

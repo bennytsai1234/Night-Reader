@@ -3205,6 +3205,26 @@ void main() {
       expect(player.playing, isTrue);
       expect(player.error, isNull);
     });
+
+    test('拔耳機停下後雲端進度才晚到、播放器頁沒開著：換過去也停著，不自己出聲', () async {
+      final gate = Completer<void>();
+      sync
+        ..pullGate = gate
+        ..pulled = cloudAt(3, 1000);
+      await player.open(book);
+      // 引擎（just_audio）拔耳機時自己停。
+      await engine.pause();
+      expect(player.phase, AudiobookPhase.paused);
+
+      final opening = engine.nextOpen;
+      gate.complete();
+      await opening.timeout(const Duration(seconds: 5));
+      await pumpEventQueue();
+
+      expect(player.chapterIndex, 3);
+      expect(engine.playing, isFalse);
+      expect(player.phase, AudiobookPhase.paused);
+    });
   });
 
   test('音訊網址取正文第一個非空行，去掉縮排', () {
