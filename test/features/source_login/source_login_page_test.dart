@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/network/network_service.dart';
 import 'package:get_it/get_it.dart';
@@ -188,6 +189,86 @@ void main() {
       check(stored);
     });
   }
+
+  group('login data cleared after editing a field stays cleared', () {
+    const channel = MethodChannel('night_reader/webview');
+
+    /// 改過欄位、按了「清除登入資料」並確認；清瀏覽器的 Cookie 要等 [gate]。
+    Future<Future<bool>> editThenClear(
+      WidgetTester tester,
+      Completer<void> gate,
+    ) async {
+      setupTestDI();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'clearCookies') await gate.future;
+        return null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      await tester.runAsync(() async {
+        await dao.upsert(source);
+        await source.putLoginInfo('{"帳號":"舊帳號"}');
+      });
+      final closed = await openLogin(tester);
+      await tester.enterText(find.byType(TextField), '改過的帳號');
+      await tester.ensureVisible(find.text('清除登入資料'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清除登入資料'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('清除'));
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      return closed;
+    }
+
+    testWidgets('leaving after it finished', (tester) async {
+      final closed = await editThenClear(tester, Completer()..complete());
+      expect(find.text('已清除登入資料'), findsOneWidget);
+      await close(tester, closed);
+      expect(await tester.runAsync(() => source.getLoginInfo()), isNull);
+    });
+
+    testWidgets('leaving while it is still clearing', (tester) async {
+      final gate = Completer<void>();
+      final closed = await editThenClear(tester, gate);
+      expect(await tester.runAsync(() => source.getLoginInfo()), isNull);
+
+      final navigator = tester.state<NavigatorState>(
+        find.byType(Navigator).first,
+      );
+      await navigator.maybePop();
+      var settled = false;
+      unawaited(closed.whenComplete(() => settled = true));
+      for (var i = 0; i < 10; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(
+        await tester.runAsync(() => source.getLoginInfo()),
+        isNull,
+        reason: '離開時不把表單存回去',
+      );
+      expect(settled, isFalse, reason: '清完才比登入資料有沒有變');
+      gate.complete();
+      expect(await settle(tester, closed), isTrue);
+      expect(await tester.runAsync(() => source.getLoginInfo()), isNull);
+      // 清掉了就還是要登入。
+      final stored = await tester.runAsync(() => dao.getByUrl(url));
+      expect(stored!.groupTags, contains(loginRequiredSourceGroupTag));
+    });
+  });
 
   testWidgets('leaving without edits changes nothing', (tester) async {
     setupTestDI();
