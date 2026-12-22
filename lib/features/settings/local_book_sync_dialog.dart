@@ -89,6 +89,8 @@ Future<void> runLocalBookSync(BuildContext context, SyncService sync) async {
   final LocalBookSyncResult result;
   try {
     result = await done;
+  } catch (error, stackTrace) {
+    return tell(failureMessage('同步本地書', error, stackTrace));
   } finally {
     dialog.close();
     await dialog.closed;
