@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
@@ -112,7 +113,8 @@ class RepairItem {
   /// 套用了同網站哪一個 AI 修好的規則（[RepairOutcome.shared]）。
   RepairItem? sharedFrom;
 
-  /// 網站不在了、已經刪掉了（[SourceRepairBatch.deleteGone]）。
+  /// 書源已經刪掉了（[SourceRepairBatch.deleteGone]、
+  /// [SourceRepairBatch.keepDeleted]）。
   bool deleted = false;
 
   bool get isFinished => outcome != null;
@@ -274,6 +276,19 @@ class SourceRepairBatch extends ChangeNotifier {
       _sessions.add(session);
     }
     return left.values.toList();
+  }
+
+  /// 接著做：上一批 [previous] 已經有結果、但書源已經刪掉的（重開時照網址
+  /// 讀不到），結果照原本的位置留著，算已刪除。先於 [adoptSessions] 叫，經手的
+  /// AI 修復才接得上。
+  void keepDeleted(SourceRepairBatch previous) {
+    final urls = {for (final item in items) item.source.bookSourceUrl};
+    for (final (index, item) in previous.items.indexed) {
+      if (!item.isFinished || urls.contains(item.source.bookSourceUrl)) {
+        continue;
+      }
+      items.insert(min(index, items.length), item..deleted = true);
+    }
   }
 
   /// 已經有結果的書源（照現在的網址）：暫停的存檔存它。

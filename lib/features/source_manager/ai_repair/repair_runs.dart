@@ -583,6 +583,7 @@ class BatchRepairRun extends RepairRun {
     if (next == null) return;
     _next = null;
     final previous = _batch;
+    next.keepDeleted(previous);
     // 已經有結果的書源經手的 AI 修復交給新的一批：照舊點得進去、打包得到。
     for (final session in next.adoptSessions(previous.takeFinishedSessions())) {
       session.dispose();
