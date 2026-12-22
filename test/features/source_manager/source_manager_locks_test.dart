@@ -3,12 +3,16 @@ import 'dart:async';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/ai_repair/source_repair_batch.dart';
+import 'package:night_reader/core/background_work/background_work.dart';
+import 'package:night_reader/core/background_work/paused_work_file.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source/source_dedupe.dart';
 import 'package:night_reader/core/source_check/check_source_service.dart';
+import 'package:night_reader/features/source_manager/ai_repair/repair_runs.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -18,8 +22,17 @@ class _GatedDao extends BookSourceDao {
   _GatedDao(super.db);
 
   Completer<void>? gate;
+
+  /// 卡住開關一個書源的那次寫入。
+  Completer<void>? updating;
   var hold = false;
   final held = <Completer<void>>[];
+
+  @override
+  Future<void> updateEnabledByUrl(String url, bool enabled) async {
+    await updating?.future;
+    await super.updateEnabledByUrl(url, enabled);
+  }
 
   @override
   Future<List<BookSource>> getAllPart() async {
@@ -78,6 +91,28 @@ class _GatedMerge {
   }
 }
 
+/// 不寫檔的暫停存檔。
+class _NoFile extends PausedWorkFile {
+  _NoFile() : super('repair');
+
+  @override
+  void saveLater(String Function() encode) {}
+
+  @override
+  Future<void> close() async {}
+}
+
+class _Other implements BackgroundJob {
+  @override
+  void pauseFromSystem() {}
+
+  @override
+  void endFromSystem() {}
+
+  @override
+  void openFromNotification() {}
+}
+
 BookSource _source(String url, {int order = 0}) => BookSource(
   bookSourceUrl: url,
   bookSourceName: url,
@@ -122,12 +157,14 @@ void main() {
 
   Future<SourceManagerProvider> loaded({
     SourceImportService? importService,
+    RepairRuns? repairRuns,
     Future<int> Function(List<BookSource> sources, {String? preferredUrl})?
     mergeDuplicates,
   }) async {
     final provider = SourceManagerProvider(
       entrance: Future<void>.value(),
       importService: importService,
+      repairRuns: repairRuns,
       mergeDuplicates: mergeDuplicates,
     );
     addTearDown(provider.dispose);
@@ -256,6 +293,147 @@ void main() {
     await provider.importSources([_source('https://a.example#copy')]);
     expect(provider.totalSourceCount, 3);
     expect(await dao.getByUrl('https://a.example#copy'), isNull);
+  });
+
+  test('duplicates that came in while a batch job held the list merge once '
+      'it lets go', () async {
+    final merge = _GatedMerge(dao)..gate.complete();
+    final provider = await loaded(mergeDuplicates: merge.call);
+    // 批次作業開始前，同步剛帶進一個重複的書源。
+    await dao.upsert(_source('https://a.example#copy', order: 3));
+    await provider.deleteSourcesByUrls(['https://c.example']);
+
+    await _until(() => !provider.isMutationBusy);
+    await _until(() => provider.totalSourceCount == 2);
+    expect(await dao.getByUrl('https://a.example#copy'), isNull);
+  });
+
+  test('duplicates read while one row was being changed merge once that '
+      'change is done', () async {
+    final merge = _GatedMerge(dao)..gate.complete();
+    final provider = await loaded(mergeDuplicates: merge.call);
+    await dao.upsert(_source('https://a.example#copy', order: 3));
+    dao.updating = Completer<void>();
+    final toggling = provider.toggleEnabled(
+      provider.allSources.firstWhere(
+        (source) => source.bookSourceUrl == 'https://b.example',
+      ),
+    );
+    await provider.loadSources(showLoading: false);
+    expect(await dao.getByUrl('https://a.example#copy'), isNotNull);
+
+    dao.updating!.complete();
+    await toggling;
+    await _until(() => provider.totalSourceCount == 3);
+    expect(await dao.getByUrl('https://a.example#copy'), isNull);
+    expect(
+      (await dao.getByUrl('https://b.example'))!.enabled,
+      isFalse,
+      reason: '改的那一列照存',
+    );
+  });
+
+  test('duplicates left alone while another background job ran merge once it '
+      'is done', () async {
+    final merge = _GatedMerge(dao)..gate.complete();
+    final provider = await loaded(
+      // 背景工作在跑時不併，同 [mergeDuplicateSources]。
+      mergeDuplicates: (sources, {preferredUrl}) async =>
+          BackgroundWork.instance.isBusy
+          ? 0
+          : merge.call(sources, preferredUrl: preferredUrl),
+    );
+    // AI 找書、自動換源這些做完不會讓書源管理重讀的工作。
+    final other = _Other();
+    BackgroundWork.instance.begin(
+      other,
+      const BackgroundWorkStatus(title: '自動換源', text: ''),
+    );
+    addTearDown(() => BackgroundWork.instance.end(other));
+    await dao.upsert(_source('https://a.example#copy', order: 3));
+    await provider.loadSources(showLoading: false);
+    expect(provider.totalSourceCount, 4);
+
+    BackgroundWork.instance.end(other);
+    await _until(() => provider.totalSourceCount == 3);
+    expect(await dao.getByUrl('https://a.example#copy'), isNull);
+  });
+
+  group('a batch repair', () {
+    /// 重新校驗卡在 [gate] 的一批，正在跑。
+    Future<(BatchRepairRun, BackgroundWork)> running(
+      RepairRuns runs,
+      Completer<void> gate,
+    ) async {
+      final work = BackgroundWork(platform: null);
+      final run = BatchRepairRun(
+        SourceRepairBatch(
+          sources: [_source('https://a.example'), _source('https://b.example')],
+          service: (
+            baseUrl: 'https://ai.example/v1',
+            apiKey: 'k',
+            model: 'm',
+            effort: '',
+          ),
+          done: {
+            'https://a.example': (
+              outcome: RepairOutcome.siteGone,
+              detail: '網域查不到',
+              tokens: 0,
+            ),
+          },
+          recheck: (_, _, _) async {
+            await gate.future;
+            return const [];
+          },
+          delete: (urls, _) async {
+            await dao.deleteByUrls([...urls]);
+            return urls;
+          },
+        ),
+        title: '修復異常書源',
+        progress: _NoFile(),
+        work: work,
+        navigator: () => null,
+      );
+      expect(runs.adopt(run), isTrue);
+      run.start();
+      await Future<void>.delayed(Duration.zero);
+      return (run, work);
+    }
+
+    test('that deletes sources while still running reloads the list', () async {
+      final runs = RepairRuns(newEndsPaused: true);
+      final provider = await loaded(repairRuns: runs);
+      final gate = Completer<void>();
+      final (run, _) = await running(runs, gate);
+
+      expect(await run.batch.deleteGone({'https://a.example'}), 1);
+      expect(run.isRunning, isTrue);
+      await _until(() => provider.totalSourceCount == 2);
+
+      gate.complete();
+      await run.batch.completion;
+    });
+
+    test('that pauses reloads the list: what it saved shows', () async {
+      final runs = RepairRuns(newEndsPaused: true);
+      final provider = await loaded(repairRuns: runs);
+      final gate = Completer<void>();
+      final (run, _) = await running(runs, gate);
+      // 修好的書源存進資料庫了。
+      await dao.upsert(
+        _source('https://b.example', order: 1)..bookSourceName = '修好的',
+      );
+
+      run.pauseNow();
+      gate.complete();
+      await run.batch.completion;
+      await _until(() => run.isPaused);
+      await _until(
+        () => provider.allSources.any((s) => s.bookSourceName == '修好的'),
+      );
+    });
   });
 
   test('a reload after the first load keeps the list and locks the list '

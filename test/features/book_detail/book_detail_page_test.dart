@@ -43,6 +43,12 @@ class _FakeBookDao extends Fake implements BookDao {
   @override
   Future<void> upsert(Book book) async {}
 
+  /// 加入書架的寫入停在這裡。
+  final Completer<void> saving = Completer<void>();
+
+  @override
+  Future<void> saveJoinedShelf(Book book) => saving.future;
+
   @override
   Future<bool> saveCover(Book book, {required BookRevision revision}) async =>
       true;
@@ -537,6 +543,28 @@ void main() {
     await pumpDetail(tester, bookWith(coverUrl: cover)..isInBookshelf = false);
     expect(headerCover(), cover);
     bookDao.gate.complete();
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('加入書架還在處理時按鈕灰掉，做完才能再按', (tester) async {
+    final book = bookWith()..isInBookshelf = false;
+    await pumpDetail(tester, book);
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+    VoidCallback? toggle() => tester
+        .widget<BookInfoHeader>(find.byType(BookInfoHeader))
+        .onToggleBookshelf;
+    expect(toggle(), isNotNull);
+
+    await tester.tap(find.text('加入書架'));
+    await tester.pumpAndSettle();
+    expect(toggle(), isNull);
+
+    bookDao.saving.completeError(StateError('寫不進去'));
+    await tester.pumpAndSettle();
+    expect(find.text('加入書架'), findsOneWidget);
+    expect(toggle(), isNotNull);
+    await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
   });
 

@@ -25,6 +25,7 @@ import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 import 'package:night_reader/shared/widgets/book/locked_chapter_icon.dart';
 import 'package:night_reader/shared/widgets/book/toc_search_dialog.dart';
 import 'package:night_reader/shared/widgets/book/toc_volume_row.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
@@ -445,7 +446,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
       child: Row(
         children: [
           _segments(dense: _tabsNeed(context) > _maxWidthOf(context)),
-          // 右側在分段之後剩下的寬度裡靠右；字放不下時拖著看（過長文字）。
+          // 右側在分段之後剩下的寬度裡靠右。
           Expanded(
             // 書籤和標註都空白時沒有匯出鈕，保留搜尋鈕的高度，分段才不會跳。
             child: ConstrainedBox(
@@ -500,14 +501,14 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   static const double _minOutside = 56;
 
   /// 字放大到上面那一列放不下時面板跟著加寬，加到頂還放不下時分段收緊左右
-  /// 留白，「共 N 章」才有地方。
+  /// 留白。
   double _widthOf(BuildContext context) =>
       math.max(_width, math.min(_tabsNeed(context), _maxWidthOf(context)));
 
   static double _maxWidthOf(BuildContext context) =>
       math.max(_width, MediaQuery.sizeOf(context).width - _minOutside);
 
-  /// 上面那一列要多寬：分段、至少一截看得到的章數與一顆圖示鈕。
+  /// 上面那一列要多寬：分段、留給章數的一格（[_countLabel]）與一顆圖示鈕。
   double _tabsNeed(BuildContext context) =>
       _segments().skeletonShape(context, width: 0).width! +
       AppGlass.buttonSize +
@@ -618,16 +619,27 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
       ),
   ];
 
-  /// 只排一行；分段之後剩下的寬度放不下時拖著看，不把右邊的鈕擠出去。
+  /// 分段之後剩下的寬度放得下整串才顯示：數字只露一截會看成別的數目。放不下
+  /// 時留白，讀屏照樣念完整的總數。
   Widget _countLabel(ThemeData theme, String text) => Flexible(
-    child: DragOverflowText(
-      child: UiText(
-        text,
-        maxLines: 1,
-        style: AppTextStyles.uiSm.copyWith(
+    child: LayoutBuilder(
+      builder: (context, box) {
+        final style = AppTextStyles.uiSm.copyWith(
           color: theme.colorScheme.onSurfaceVariant,
-        ),
-      ),
+        );
+        final needed = GroupedItemShape.textSize(
+          context,
+          context.ui(text),
+          style: style,
+          maxWidth: double.infinity,
+          maxLines: 1,
+        ).width;
+        return Opacity(
+          opacity: needed <= box.maxWidth ? 1 : 0,
+          alwaysIncludeSemantics: true,
+          child: UiText(text, maxLines: 1, style: style),
+        );
+      },
     ),
   );
 

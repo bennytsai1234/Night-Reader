@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/core/ai_repair/ai_create_prompt.dart';
@@ -25,6 +26,9 @@ const List<RepairStage> repairStages = [
   RepairStage.moving,
   RepairStage.repairing,
 ];
+
+/// 「修復異常書源」的一批：修的是當下帶「異常」的書源。
+const String abnormalRepairTitle = '修復異常書源';
 
 /// 頁面上這一段的名稱。
 String repairStageTitle(RepairStage stage) => switch (stage) {
@@ -449,6 +453,20 @@ class BatchRepairRun extends RepairRun {
   /// 現在這一批：暫停後接著做時換成新建的一批。
   SourceRepairBatch get batch => _batch;
   final String title;
+
+  /// 再按入口（[title]，修 [sources]）是不是同一批（ADR 0058）。「修復異常
+  /// 書源」一律是：修好的已經不帶「異常」，書源會比開始時少；選中的要剛好是
+  /// 這一批的書源，刪掉的不算。
+  bool isSameBatch(String title, Iterable<BookSource> sources) =>
+      title == abnormalRepairTitle
+      ? this.title == title
+      : setEquals(
+          {for (final source in sources) source.bookSourceUrl},
+          {
+            for (final item in _batch.items)
+              if (!item.deleted) item.source.bookSourceUrl,
+          },
+        );
   final PausedWorkFile _file;
   final BatchRepairReopen _reopen;
   int _seenEdits = 0;
@@ -583,6 +601,7 @@ class BatchRepairRun extends RepairRun {
     if (next == null) return;
     _next = null;
     final previous = _batch;
+    next.keepDeleted(previous);
     // 已經有結果的書源經手的 AI 修復交給新的一批：照舊點得進去、打包得到。
     for (final session in next.adoptSessions(previous.takeFinishedSessions())) {
       session.dispose();

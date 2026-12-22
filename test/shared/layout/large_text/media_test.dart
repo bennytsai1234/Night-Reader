@@ -131,6 +131,19 @@ void main() {
           then: ['更多', '下載音訊', '指定範圍'],
         )(tester),
         'audiobook': audioPage(),
+        // 捲到底時最後一集要在倍速那排圓鈕上面，不被蓋住。
+        'audiobook_end': (tester) async {
+          await audioPage()(tester);
+          await tester.drag(
+            find.byType(CustomScrollView).last,
+            const Offset(0, -5000),
+          );
+          await settleScreen(tester);
+          expect(
+            tester.getBottomLeft(find.text('第 12 集 天明')).dy,
+            lessThan(tester.getTopLeft(find.byTooltip('倍速')).dy),
+          );
+        },
         'audiobook_menu': audioPage(['更多']),
         'audiobook_speed': audioPage(['倍速']),
         'audiobook_timer': audioPage(['定時']),
