@@ -32,7 +32,7 @@ class _Paths extends PathProviderPlatform {
   Future<String?> getTemporaryPath() async => p.join(root, 'temp');
 }
 
-/// 第一次讀目錄時先做 [onRead]：搬書、換編碼都在交易外讀過目錄，正好是
+/// 第一次讀目錄時先做 [onRead]：搬書會在交易外讀目錄，正好是
 /// 「還在準備」的時候。
 class _ChaptersReadOnce extends ChapterDao {
   _ChaptersReadOnce(super.db, this.onRead);
@@ -345,20 +345,5 @@ void main() {
 
       await expectNothingLeft(book);
     });
-  });
-
-  test('換編碼重新分章的途中移出書架：不把書與目錄寫回去', () async {
-    final book = (await add(await pick('夜航.txt', v1)))!;
-
-    final changed = await LocalBookService().changeCharset(
-      book,
-      'GBK',
-      bookDao: books,
-      chapterDao: _ChaptersReadOnce(db, () => discard(book.bookUrl)),
-    );
-
-    expect(changed, isNull);
-    await expectNothingLeft(book);
-    expect(await chapters.getByBook(book.bookUrl), isEmpty);
   });
 }
