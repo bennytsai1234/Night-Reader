@@ -1133,7 +1133,7 @@ class _BookshelfPageState extends State<BookshelfPage>
       if (!context.mounted) return;
       AppNotice.of(context).show(
         ended
-            ? '已查 ${results.length} 本：$updated 本有更新、$failed 本失敗'
+            ? '已結束：查了 ${results.length} 本、$updated 本有更新、$failed 本失敗'
             : '$updated 本有更新、$chapters 個新章節、$failed 本失敗',
       );
       _exitEditMode();

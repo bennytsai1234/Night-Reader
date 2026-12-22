@@ -465,7 +465,7 @@ void main() {
               ).extension<AppChrome>()!.notice;
               expect(
                 AppLayers.contrastRatio(notice.action, notice.background),
-                greaterThanOrEqualTo(4.5),
+                greaterThanOrEqualTo(5),
                 reason: accent.label,
               );
             }

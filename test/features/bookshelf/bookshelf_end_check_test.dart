@@ -127,7 +127,7 @@ void main() {
     await settle(tester);
     expect(shelf.checks, hasLength(2));
     expect(shelf.updatingCount, 0);
-    expect(find.text('已查 2 本：1 本有更新、0 本失敗'), findsOneWidget);
+    expect(find.text('已結束：查了 2 本、1 本有更新、0 本失敗'), findsOneWidget);
     expect(find.text('已選 3 本'), findsNothing);
 
     await checkAll(tester);

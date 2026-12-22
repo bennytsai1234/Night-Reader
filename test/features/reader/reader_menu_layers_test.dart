@@ -121,7 +121,7 @@ void main() {
                   for (final color in [notice.foreground, notice.action]) {
                     expect(
                       AppLayers.contrastRatio(color, notice.background),
-                      greaterThanOrEqualTo(4.5),
+                      greaterThanOrEqualTo(5),
                       reason: accent.label,
                     );
                   }
