@@ -273,6 +273,15 @@ class AppDatabase extends _$AppDatabase {
           url TEXT PRIMARY KEY, revision INTEGER NOT NULL
         ) WITHOUT ROWID
       ''');
+      // 本地書換到新檔案時網址跟著換，還是同一本書：記下從哪一版換到哪一版，
+      // 手上還拿著舊網址的寫入在交易裡照它找到現在的位置（[BookWrites.locate]）。
+      await customStatement('''
+        CREATE TEMP TABLE IF NOT EXISTS book_moves (
+          url TEXT NOT NULL, revision INTEGER NOT NULL,
+          to_url TEXT NOT NULL, to_revision INTEGER NOT NULL,
+          PRIMARY KEY (url, revision)
+        ) WITHOUT ROWID
+      ''');
       await customStatement('PRAGMA optimize');
     },
   );
