@@ -5,6 +5,7 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../theme/app_tokens.dart';
 import '../text/drag_overflow_text.dart';
@@ -238,7 +239,7 @@ class GroupedItemShape {
   /// [item] 在 [width] 寬的清單（或卡片）裡的樣子：自己給樣子的元件
   /// （[GroupedSkeletonItem]：一般的列、步進列、頁面自己的區塊）照它給的，
   /// 組照組標題、每一列與附註排，常見的外框（內距、[Builder]、
-  /// [ValueListenableBuilder]、[FutureBuilder]、滑動動作）穿過去找裡面的
+  /// [ValueListenableBuilder]、[Selector]、[FutureBuilder]、滑動動作）穿過去找裡面的
   /// 元件。組的上緣往下超過 [until] 的列不算（高度記 0）。
   static GroupedItemShape of(
     Widget item, {
@@ -332,6 +333,7 @@ class GroupedItemShape {
       // builder 的參數型別是 T，從 ValueListenableBuilder<Object?> 取用會被
       // 型別檢查擋下，改成動態呼叫。
       ValueListenableBuilder() => inner(_buildListenable(item, context)),
+      Selector0() => inner(_buildSelector(item, context)),
       KeyedSubtree(:final child) ||
       SwipeActions(:final child) ||
       Semantics(child: final child?) ||
@@ -345,6 +347,12 @@ class GroupedItemShape {
     final dynamic widget = builder;
     return widget.builder(context, widget.valueListenable.value, widget.child)
         as Widget;
+  }
+
+  /// [Selector] 的 `child` 不公開，拿不到；清單裡的列都沒有用。
+  static Widget _buildSelector(Widget builder, BuildContext context) {
+    final dynamic widget = builder;
+    return widget.builder(context, widget.selector(context), null) as Widget;
   }
 
   /// 沒有資料的等待狀態用 `AsyncSnapshot<Never>`，任何 T 的 builder 都收。
