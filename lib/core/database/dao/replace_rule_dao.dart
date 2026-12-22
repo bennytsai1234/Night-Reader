@@ -220,6 +220,14 @@ class ReplaceRuleDao extends DatabaseAccessor<AppDatabase>
     );
   });
 
+  /// 拖動排序：整份規則照 [ids] 的先後寫順序，同一個交易裡寫完。被同步換過
+  /// 編號的照新編號（[_current]）。
+  Future<void> updateOrders(List<int> ids) => transaction(() async {
+    for (final (index, id) in ids.indexed) {
+      await updateOrder(id, index);
+    }
+  });
+
   /// 置頂、置底（同 Legado）：順序號換到現有最小／最大的前後，其他規則的
   /// 順序不動。被同步換過編號的照新編號（[_current]）。
   Future<void> moveToTop(int id) => _moveToEdge(id, toTop: true);

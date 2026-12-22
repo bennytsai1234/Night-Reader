@@ -27,6 +27,7 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
@@ -235,6 +236,21 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       if (!mounted) return;
       AppNotice.of(context).show(failureMessage('移動規則', error));
     }
+  }
+
+  /// 拖動一條規則：以整份規則存順序，搜尋中沒列出來的留在原位。先換好清單
+  /// 再寫，寫完重讀；沒寫成時重讀會換回原本的順序。
+  Future<void> _reorder(ReorderMove move) async {
+    final arranged = move.applyTo(_rules, (rule) => rule.id);
+    setState(() => _rules = arranged);
+    try {
+      await _replaceDao.updateOrders([for (final rule in arranged) rule.id]);
+    } catch (error) {
+      if (mounted) {
+        AppNotice.of(context).show(failureMessage('移動規則', error));
+      }
+    }
+    if (mounted) await _refreshRules();
   }
 
   Future<void> _setSelectedEnabled(bool enabled) async {
@@ -480,28 +496,36 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
           // 推入時還不知道有哪些規則：載入中留白，讀到了直接換場成內容
           // （[GroupedListView.ready]）。
           : SwipeActionsGroup(
-              child: GroupedListView(
-                ready: !_loading,
-                loadingLabel: '正在載入替換規則',
-                // 多選時工具列浮在清單下緣，最後一條要留在它上面；和平常
-                // 一樣再加上組間距。
-                bottomPadding: _editing
-                    ? AppGlass.tabBarBottomGap +
-                          ReaderReplaceRuleSelectBar.height +
-                          AppGrouped.sectionGap
-                    : AppGrouped.sectionGap,
-                children: [
-                  if (!_loading)
-                    GroupedSection(
-                      separatorIndent: _editing
-                          ? AppGrouped.rowPadding + _RuleRow.checkSlotWidth
-                          : null,
-                      children: [
-                        for (final rule in visible)
-                          _buildRuleRow(context, rule),
-                      ],
-                    ),
-                ],
+              child: DragReorder(
+                ids: [for (final rule in visible) rule.id],
+                enabled: !_editing,
+                onReorder: _reorder,
+                look: DragReorderLook.section(
+                  separatorIndent: _editing
+                      ? AppGrouped.rowPadding + _RuleRow.checkSlotWidth
+                      : AppGrouped.rowPadding,
+                ),
+                child: GroupedListView(
+                  ready: !_loading,
+                  loadingLabel: '正在載入替換規則',
+                  // 多選時工具列浮在清單下緣，最後一條要留在它上面；和平常
+                  // 一樣再加上組間距。
+                  bottomPadding: _editing
+                      ? AppGlass.tabBarBottomGap +
+                            ReaderReplaceRuleSelectBar.height +
+                            AppGrouped.sectionGap
+                      : AppGrouped.sectionGap,
+                  children: [
+                    if (!_loading)
+                      GroupedSection(
+                        separatorIndent: DragReorderLook.sectionSeparator,
+                        children: [
+                          for (final rule in visible)
+                            _buildRuleRow(context, rule),
+                        ],
+                      ),
+                  ],
+                ),
               ),
             ),
     );
@@ -509,8 +533,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
 
   Widget _buildRuleRow(BuildContext context, ReplaceRule rule) {
     final editing = _editing;
-    return SwipeActions(
-      key: ValueKey(rule.id),
+    final row = SwipeActions(
       enabled: !editing,
       trailing: [
         SwipeAction(
@@ -526,16 +549,37 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
         editing: editing,
         isSelected: _selectedIds.contains(rule.id),
         onTap: () => editing ? _toggleSelected(rule) : _openEditor(rule: rule),
-        onMenu: (rowContext) => _showRuleMenu(rowContext, rule),
+        onMenu: (rect) => _showRuleMenu(rule, rect),
         onToggle: (value) => _toggleEnabled(rule, value),
       ),
     );
+    return DragReorderItem(
+      key: ValueKey(rule.id),
+      id: rule.id,
+      onHold: (rect) => _showRuleMenu(rule, rect, alreadyLifted: true),
+      child: row,
+    );
   }
 
-  Future<void> _showRuleMenu(BuildContext rowContext, ReplaceRule rule) async {
-    final action = await showGlassMenu<String>(
-      context: rowContext,
-      anchor: globalRectOf(rowContext),
+  /// 長按規則：列浮起預覽，旁邊列出這條規則的動作。
+  Future<void> _showRuleMenu(
+    ReplaceRule rule,
+    Rect sourceRect, {
+    bool alreadyLifted = false,
+  }) async {
+    final action = await showContextPreviewMenu<String>(
+      context: context,
+      sourceRect: sourceRect,
+      alreadyLifted: alreadyLifted,
+      // 預覽不接收觸控，開關保持一般外觀而非停用的淡色。
+      preview: _RuleRow(
+        rule: rule,
+        editing: false,
+        isSelected: false,
+        onTap: () {},
+        onMenu: (_) {},
+        onToggle: (_) {},
+      ),
       // 編輯（點一下那一列）與啟用、停用（列尾的開關）列上就有；這裡放
       // 置頂、置底、選取與刪除，同書源的長按選單。
       entries: const [
@@ -631,7 +675,9 @@ class _RuleRow extends StatelessWidget implements GroupedSkeletonItem {
   final bool editing;
   final bool isSelected;
   final VoidCallback onTap;
-  final ValueChanged<BuildContext> onMenu;
+
+  /// 長按；參數是這一列在螢幕上的範圍。
+  final ValueChanged<Rect> onMenu;
   final ValueChanged<bool> onToggle;
 
   /// 多選左側勾選圈佔用的寬度（圈 22 + 間距），和書源列一樣。
@@ -750,7 +796,7 @@ class _RuleRow extends StatelessWidget implements GroupedSkeletonItem {
       child: Builder(
         builder: (rowContext) => PressInk(
           onTap: onTap,
-          onLongPress: editing ? null : () => onMenu(rowContext),
+          onLongPress: editing ? null : () => onMenu(globalRectOf(rowContext)),
           child: Semantics(
             selected: editing ? isSelected : null,
             child: ColoredBox(
