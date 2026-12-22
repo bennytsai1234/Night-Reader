@@ -88,10 +88,14 @@ class GroupedLabeledRow extends StatelessWidget implements GroupedSkeletonItem {
               ),
               const SizedBox(width: AppSpacing.md),
               // 窄螢幕放不下時整個控件等比縮小，不溢出卡片。
+              // 縮小後整列的高度照樣點得到。
               Expanded(
-                child: Align(
-                  alignment: Alignment.centerRight,
-                  child: FittedBox(fit: BoxFit.scaleDown, child: child),
+                child: HitSlop.toMinSize(
+                  const Size(0, AppGrouped.rowMinHeight),
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: FittedBox(fit: BoxFit.scaleDown, child: child),
+                  ),
                 ),
               ),
             ],

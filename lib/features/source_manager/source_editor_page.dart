@@ -29,9 +29,6 @@ import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 /// 編輯器分頁標籤，順序對應 [TabBarView] 的子頁。
 const List<String> _tabLabels = ['基礎', '搜尋', '發現', '詳情', '目錄', '正文'];
 
-/// 頁首分段控制佔用的高度（36 軌道加上下內距）。
-const double _kTabsHeight = GlassSegmented.trackHeight;
-
 /// 頁首「更多」的動作。
 enum _EditorAction { save, login, search, clearCookies, copy, paste }
 
@@ -550,7 +547,7 @@ class _SourceEditorPageState extends State<SourceEditorPage>
             },
           ),
         ],
-        bottomHeight: _kTabsHeight,
+        bottomHeight: GlassSegmented.trackHeightOf(context),
         bottom: Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
           child: AnimatedBuilder(

@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
@@ -44,15 +42,6 @@ class GroupFilterBar<T> extends StatefulWidget {
 
   static const double height = GlassCapsule.height;
 
-  /// 篩選列實際的高度：膠囊最矮 [height]，字大（系統字級、平板放大）時跟著
-  /// 膠囊裡的一行字長高，橫向捲動的列才不會把膠囊底部裁掉。
-  static double heightOf(BuildContext context) {
-    final line =
-        MediaQuery.textScalerOf(context).scale(AppTextStyles.uiSm.fontSize!) *
-        AppTextStyles.uiSm.height!;
-    return math.max(height, line + GlassCapsule.verticalPadding * 2);
-  }
-
   /// 「全部」選項，固定不隨捲動移走。
   final GroupFilterOption<T> all;
   final List<GroupFilterOption<T>> groups;
@@ -65,6 +54,9 @@ class GroupFilterBar<T> extends StatefulWidget {
 
 class _GroupFilterBarState<T> extends State<GroupFilterBar<T>> {
   final Map<T, GlobalKey> _chipKeys = <T, GlobalKey>{};
+
+  /// 最右的鈕左右一共要補多少。
+  static const double _pickerSlop = AppGlass.buttonSize - GlassCapsule.height;
 
   @override
   void initState() {
@@ -127,10 +119,13 @@ class _GroupFilterBarState<T> extends State<GroupFilterBar<T>> {
     final values = widget.groups.map((group) => group.value).toSet();
     _chipKeys.removeWhere((value, _) => !values.contains(value));
 
-    final height = GroupFilterBar.heightOf(context);
-    // 膠囊與右邊的鈕 34 高：這一列可點的高度上下補到 44。
-    return HitSlop.toMinSize(
-      const Size(0, AppGlass.buttonSize),
+    // 橫向捲動的列照膠囊的高度，才不會把膠囊底部裁掉。
+    final height = GlassCapsule.heightOf(context);
+    // 膠囊與右邊的鈕 34 高：這一列可點的高度上下補到 44，最右的鈕往左邊的
+    // 間隔與右邊的外距補到 44 寬。
+    return HitSlop(
+      inflate: const EdgeInsets.only(right: _pickerSlop - AppSpacing.sm),
+      minSize: const Size(0, AppGlass.buttonSize),
       child: SizedBox(
         height: height,
         child: Row(
@@ -161,13 +156,16 @@ class _GroupFilterBarState<T> extends State<GroupFilterBar<T>> {
               ),
             ),
             const SizedBox(width: AppSpacing.sm),
-            GlassIconButton(
-              icon: Icons.grid_view_rounded,
-              tooltip: '全部分組',
-              size: height,
-              iconSize: 17,
-              // 沒有分組時灰掉（ADR 0059）。
-              onPressed: widget.groups.isEmpty ? null : _openPicker,
+            HitSlop(
+              inflate: const EdgeInsets.only(left: AppSpacing.sm),
+              child: GlassIconButton(
+                icon: Icons.grid_view_rounded,
+                tooltip: '全部分組',
+                size: height,
+                iconSize: 17,
+                // 沒有分組時灰掉（ADR 0059）。
+                onPressed: widget.groups.isEmpty ? null : _openPicker,
+              ),
             ),
           ],
         ),

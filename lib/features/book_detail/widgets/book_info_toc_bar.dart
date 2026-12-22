@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/hit_slop.dart';
+import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -82,12 +83,15 @@ class BookInfoTocBar extends StatelessWidget {
               Expanded(
                 child: Semantics(
                   header: true,
-                  child: UiText(
-                    isSearching ? '搜尋結果（$count/$total 章）' : '目錄（共 $total 章）',
-                    style: AppTextStyles.bodyBase.copyWith(
-                      fontWeight: FontWeight.w600,
-                      height: 1.3,
-                      color: Theme.of(context).colorScheme.onSurface,
+                  child: DragOverflowText(
+                    child: UiText(
+                      isSearching ? '搜尋結果（$count/$total 章）' : '目錄（共 $total 章）',
+                      maxLines: 1,
+                      style: AppTextStyles.bodyBase.copyWith(
+                        fontWeight: FontWeight.w600,
+                        height: 1.3,
+                        color: Theme.of(context).colorScheme.onSurface,
+                      ),
                     ),
                   ),
                 ),

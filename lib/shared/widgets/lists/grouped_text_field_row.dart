@@ -6,6 +6,7 @@ import '../../../core/chinese/ui_language.dart';
 import '../../theme/app_chrome.dart';
 import '../../theme/app_text_styles.dart';
 import '../../theme/app_tokens.dart';
+import '../hit_slop.dart';
 import '../skeleton/grouped_list_skeleton.dart';
 import '../skeleton/skeleton.dart';
 import '../text/ui_text.dart';
@@ -196,6 +197,8 @@ class GroupedTextFieldRow extends StatelessWidget
       errorText: UiLanguageText.convertNullable(context, errorText),
       contentPadding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
       hintText: UiLanguageText.convertNullable(context, hintText),
+      // 字放大到一行放不下時換行，框跟著長高。
+      hintMaxLines: _single ? 6 : null,
       hintStyle: _hintStyle.copyWith(
         color: chrome.sectionText.withValues(alpha: 0.7),
       ),
@@ -271,10 +274,17 @@ class GroupedTextFieldRow extends StatelessWidget
                   ),
                 ),
               ),
+            // 輸入框比一列矮（40），上下補到整列 44 都點得到。
             Expanded(
-              child: Padding(
-                padding: EdgeInsets.only(top: layout.boxTop),
-                child: field,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: layout.height),
+                child: Padding(
+                  padding: EdgeInsets.only(top: layout.boxTop),
+                  child: HitSlop(
+                    inflate: EdgeInsets.only(top: layout.boxTop),
+                    child: field,
+                  ),
+                ),
               ),
             ),
           ],

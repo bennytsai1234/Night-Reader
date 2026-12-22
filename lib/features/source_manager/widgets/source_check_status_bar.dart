@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
@@ -36,6 +37,12 @@ class SourceCheckStatusBar extends StatelessWidget {
   /// 膠囊高度。
   static const double height = 40;
 
+  /// 實際多高：字放大到放不進 [height] 時跟著長高。
+  static double heightOf(BuildContext context) => math.max(
+    height,
+    AppTextStyles.lineHeightOf(context, AppTextStyles.uiSm) + AppSpacing.xs * 2,
+  );
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -51,7 +58,7 @@ class SourceCheckStatusBar extends StatelessWidget {
     final idle = onTap == null;
 
     return SizedBox(
-      height: height,
+      height: heightOf(context),
       child: GlassSurface(
         borderRadius: AppRadius.pillShape,
         child: Material(

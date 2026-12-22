@@ -10,6 +10,7 @@ import 'package:night_reader/features/settings/theme_settings_provider.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -222,7 +223,7 @@ class _ReaderStyleSelector extends StatelessWidget
       // excludeSemantics 也排除了子樹手勢的點擊動作，要在這裡補上。
       onTap: onTap,
       excludeSemantics: true,
-      child: GestureDetector(
+      child: PressScale(
         onTap: onTap,
         child: Column(
           mainAxisSize: MainAxisSize.min,

@@ -937,6 +937,8 @@ class BookshelfEditToolbar extends StatelessWidget {
 
     final buttons = Row(
       key: const ValueKey('buttons'),
+      // 每一格和工具列一樣高，圖示與字以外的地方也點得到。
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (final action in actions)
           Expanded(

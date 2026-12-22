@@ -8,6 +8,7 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
@@ -171,22 +172,29 @@ class AppBottomSheet extends StatelessWidget {
 
             // 可捲動的內容區域
             Flexible(
-              child:
-                  scrollableContent ??
-                  (skeletonEntrance
-                      ? GroupedSheetContent(
-                          padding: _contentPadding,
-                          background: chrome.groupedBackground,
-                          children: children,
-                        )
-                      : SingleChildScrollView(
-                          padding: _contentPadding,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: GroupedListView.itemsOf(children),
-                          ),
-                        )),
+              // 內容緊接在頁首列下面：第一排不到 44 高的控件，往頁首鈕底下
+              // 的空白補。
+              child: HitSlop(
+                inflate: const EdgeInsets.only(
+                  top: (AppGlass.sheetHeaderHeight - AppGlass.buttonSize) / 2,
+                ),
+                child:
+                    scrollableContent ??
+                    (skeletonEntrance
+                        ? GroupedSheetContent(
+                            padding: _contentPadding,
+                            background: chrome.groupedBackground,
+                            children: children,
+                          )
+                        : SingleChildScrollView(
+                            padding: _contentPadding,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: GroupedListView.itemsOf(children),
+                            ),
+                          )),
+              ),
             ),
           ],
         ),
@@ -393,9 +401,13 @@ class SheetHeader extends StatelessWidget {
             leading: leading == null
                 ? null
                 : Center(widthFactor: 1, child: leading),
+            // 兩個字的動作不到 44 寬，往標題那一側的間隔補。
             trailing: trailing == null
                 ? null
-                : Center(widthFactor: 1, child: trailing),
+                : HitSlop(
+                    inflate: const EdgeInsets.only(left: AppSpacing.sm),
+                    child: Center(widthFactor: 1, child: trailing),
+                  ),
             middle: Semantics(
               header: true,
               child: DragOverflowText(

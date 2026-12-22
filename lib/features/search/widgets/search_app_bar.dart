@@ -41,13 +41,16 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
     required this.onBack,
     required this.onAiFind,
     this.onScopePressed,
+    required this.capsuleHeight,
   });
 
-  static const double _bottomHeight = GlassCapsule.height;
+  /// 膠囊那一列多高（[GlassCapsule.heightOf]）：頁首的高度在排版前就要知道，
+  /// 由放頁首的頁面量好給。
+  final double capsuleHeight;
 
   @override
   Size get preferredSize =>
-      const GlassNavHeader(bottomHeight: _bottomHeight).preferredSize;
+      GlassNavHeader(bottomHeight: capsuleHeight).preferredSize;
 
   /// 類別膠囊上的字，兩個字。
   static String _shortLabel(BookSourceKind kind) => switch (kind) {
@@ -80,9 +83,6 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final scope = provider.searchScope;
-    final scopeDisplay = scope.display;
-    final kind = provider.kind;
     // 放到背景後暫停中的也還沒搜完：照樣是「結束」（ADR 0070）。
     final unfinished = provider.stage.unfinished;
 
@@ -125,57 +125,12 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
           ],
         ),
       ),
-      bottomHeight: _bottomHeight,
+      bottomHeight: capsuleHeight,
       bottom: Padding(
         padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
         child: Row(
           children: [
-            // 範圍膠囊是左半邊唯一能縮的，放得下就照原寬（不和右側留白
-            // 平分空間）；範圍名稱放不下時收到最後一個完整的字，其餘拖動看。
-            Expanded(
-              child: Row(
-                children: [
-                  Builder(
-                    builder: (capsuleContext) => GlassCapsule(
-                      label: _shortLabel(kind),
-                      icon: BookKindMark.switchIconOf(kind),
-                      trailingIcon: Icons.expand_more_rounded,
-                      selected:
-                          provider.kinds.isNotEmpty &&
-                          kind != provider.kinds.first,
-                      tooltip: '搜尋的類別：${kind.sourceLabel}',
-                      // 三類都沒有書源時整顆停用（ADR 0059）。
-                      onTap: provider.kindCounts.isEmpty
-                          ? null
-                          : () => _pickKind(capsuleContext),
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  Flexible(
-                    child: GlassCapsule(
-                      label: scope.isAll ? '全部' : scopeDisplay,
-                      // 書源的分組或名稱照原文（ADR 0066）。
-                      translate: scope.isAll,
-                      icon: Icons.layers_outlined,
-                      trailingIcon: Icons.expand_more_rounded,
-                      selected: !scope.isAll,
-                      tooltip: '選擇搜尋範圍：$scopeDisplay',
-                      onTap: onScopePressed,
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  GlassCapsule(
-                    label: '精準',
-                    icon: provider.precisionSearch
-                        ? Icons.check_rounded
-                        : Icons.text_fields_rounded,
-                    selected: provider.precisionSearch,
-                    tooltip: '精準搜尋',
-                    onTap: provider.togglePrecisionSearch,
-                  ),
-                ],
-              ),
-            ),
+            Expanded(child: _buildLeftCapsules(context)),
             const SizedBox(width: AppSpacing.sm),
             // 搜尋框沒有字時「搜尋」灰著；搜尋中的「結束」不看框裡的字。
             FilledTextBuilder(
@@ -195,6 +150,105 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
           ],
         ),
       ),
+    );
+  }
+
+  /// 左半邊：類別、範圍、精準。
+  ///
+  /// 範圍膠囊是唯一能縮的，放得下就照原寬（不和右側留白平分空間）；範圍名稱
+  /// 放不下時收到最後一個完整的字，其餘拖動看。系統字級大到連一個字都放不下
+  /// 時不再縮它，三顆照原寬排、整排橫著捲，每一顆都按得到。
+  Widget _buildLeftCapsules(BuildContext context) {
+    final scope = provider.searchScope;
+    final kind = provider.kind;
+    final kindLabel = _shortLabel(kind);
+    final kindSelected =
+        provider.kinds.isNotEmpty && kind != provider.kinds.first;
+    const preciseLabel = '精準';
+    final kindCapsule = Builder(
+      builder: (capsuleContext) => GlassCapsule(
+        label: kindLabel,
+        icon: BookKindMark.switchIconOf(kind),
+        trailingIcon: Icons.expand_more_rounded,
+        selected: kindSelected,
+        tooltip: '搜尋的類別：${kind.sourceLabel}',
+        // 三類都沒有書源時整顆停用（ADR 0059）。
+        onTap: provider.kindCounts.isEmpty
+            ? null
+            : () => _pickKind(capsuleContext),
+      ),
+    );
+    final scopeCapsule = GlassCapsule(
+      label: scope.isAll ? '全部' : scope.display,
+      // 書源的分組或名稱照原文（ADR 0066）。
+      translate: scope.isAll,
+      icon: Icons.layers_outlined,
+      trailingIcon: Icons.expand_more_rounded,
+      selected: !scope.isAll,
+      tooltip: '選擇搜尋範圍：${scope.display}',
+      onTap: onScopePressed,
+    );
+    final preciseCapsule = GlassCapsule(
+      label: preciseLabel,
+      icon: provider.precisionSearch
+          ? Icons.check_rounded
+          : Icons.text_fields_rounded,
+      selected: provider.precisionSearch,
+      tooltip: '精準搜尋',
+      onTap: provider.togglePrecisionSearch,
+    );
+    const gap = SizedBox(width: AppSpacing.sm);
+    return LayoutBuilder(
+      builder: (context, box) {
+        final scopeRoom =
+            box.maxWidth -
+            GlassCapsule.widthOf(
+              context,
+              kindLabel,
+              selected: kindSelected,
+              icon: true,
+              trailingIcon: true,
+            ) -
+            GlassCapsule.widthOf(
+              context,
+              preciseLabel,
+              selected: provider.precisionSearch,
+              icon: true,
+            ) -
+            AppSpacing.sm * 2;
+        final oneGlyph = GlassCapsule.widthOf(
+          context,
+          '全',
+          icon: true,
+          trailingIcon: true,
+        );
+        if (scopeRoom >= oneGlyph) {
+          return Row(
+            children: [
+              kindCapsule,
+              gap,
+              Flexible(child: scopeCapsule),
+              gap,
+              preciseCapsule,
+            ],
+          );
+        }
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              kindCapsule,
+              gap,
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: box.maxWidth),
+                child: scopeCapsule,
+              ),
+              gap,
+              preciseCapsule,
+            ],
+          ),
+        );
+      },
     );
   }
 }

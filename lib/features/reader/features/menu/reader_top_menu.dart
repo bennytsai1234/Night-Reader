@@ -109,10 +109,15 @@ class ReaderTopMenu extends StatelessWidget {
                     child: UiText(
                       bookName,
                       translate: false,
-                      style: AppTextStyles.titleSm.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: menuStyle.foreground,
-                      ),
+                      style:
+                          AppTextStyles.fitLine(
+                            context,
+                            AppTextStyles.titleSm,
+                            height: AppGlass.buttonSize,
+                          ).copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: menuStyle.foreground,
+                          ),
                       maxLines: 1,
                     ),
                   ),

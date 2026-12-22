@@ -1,14 +1,19 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/utils/string_utils.dart';
+import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
+
+import 'book_info_header.dart';
 
 /// 書源有問題時資訊上方的一列：寫哪裡不能讀，要登入才讀得到時點了去登入
 /// （ADR 0038）。
@@ -62,6 +67,37 @@ class BookInfoDetails extends StatelessWidget implements GroupedSkeletonItem {
     this.onShowSourceOptions,
   });
 
+  static const String _originLabel = '來源';
+
+  /// 來源那一列扣掉標題與狀態標籤後，書源名稱最寬多少：字放大時名稱收窄、
+  /// 拖著看，標題不被擠成直的，狀態標籤也不超出卡片。
+  double? _originMaxWidth(BuildContext context) {
+    final chip = statusChip;
+    if (chip is! SourceStatusChip) return null;
+    final screen = MediaQuery.sizeOf(context).width;
+    final row =
+        screen -
+        ReadableWidth.sideOf(screen) * 2 -
+        (AppGrouped.margin + AppGrouped.rowPadding) * 2;
+    final title = GroupedItemShape.textSize(
+      context,
+      UiLanguageText.convert(context, _originLabel),
+      style: AppTextStyles.bodyBase,
+      maxWidth: double.infinity,
+    ).width;
+    final trailing = chip.skeletonShape(context, width: double.infinity).width!;
+    return math.max(
+      0,
+      row -
+          title -
+          trailing -
+          AppSpacing.md * 2 -
+          AppSpacing.sm -
+          GroupedRow.chevronSize -
+          1,
+    );
+  }
+
   @override
   GroupedItemShape skeletonShape(
     BuildContext context, {
@@ -76,8 +112,9 @@ class BookInfoDetails extends StatelessWidget implements GroupedSkeletonItem {
     return GroupedSection(
       children: [
         GroupedRow(
-          title: '來源',
+          title: _originLabel,
           value: book.originName,
+          valueMaxWidth: book.isLocal ? null : _originMaxWidth(context),
           translateValue: false,
           trailing: book.isLocal ? null : statusChip,
           showChevron: !book.isLocal,

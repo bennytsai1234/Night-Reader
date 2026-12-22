@@ -371,6 +371,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
     return DerivedTheme(
       derive: ReaderMenuStyle.menuThemeOf,
       child: Drawer(
+        width: _widthOf(context),
         backgroundColor: theme.colorScheme.surface,
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.horizontal(
@@ -442,21 +443,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
       minSize: const Size(0, AppGlass.buttonSize),
       child: Row(
         children: [
-          GlassSegmented<_DrawerTab>(
-            // 每次打開換一份：選取塊直接停在目錄，不從上次的分頁滑回來、和
-            // 面板滑出疊在一起。同一次打開裡切分頁照常滑過去。
-            key: ValueKey(('tabs', _opening)),
-            expand: false,
-            segments: [
-              for (final tab in _tabs)
-                GlassSegment(tab, tab.label, enabled: _tabEnabled(tab)),
-            ],
-            selected: _tab,
-            onChanged: (tab) {
-              setState(() => _tab = tab);
-              if (tab == _DrawerTab.chapters) _scheduleScrollToCurrentChapter();
-            },
-          ),
+          _segments(dense: _tabsNeed(context) > _maxWidthOf(context)),
           // 右側在分段之後剩下的寬度裡靠右；字放不下時拖著看（過長文字）。
           Expanded(
             // 書籤和標註都空白時沒有匯出鈕，保留搜尋鈕的高度，分段才不會跳。
@@ -482,6 +469,42 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
       ),
     );
   }
+
+  GlassSegmented<_DrawerTab> _segments({bool dense = false}) => GlassSegmented(
+    // 每次打開換一份：選取塊直接停在目錄，不從上次的分頁滑回來、和面板滑出
+    // 疊在一起。同一次打開裡切分頁照常滑過去。
+    key: ValueKey(('tabs', _opening)),
+    expand: false,
+    dense: dense,
+    segments: [
+      for (final tab in _tabs)
+        GlassSegment(tab, tab.label, enabled: _tabEnabled(tab)),
+    ],
+    selected: _tab,
+    onChanged: (tab) {
+      setState(() => _tab = tab);
+      if (tab == _DrawerTab.chapters) _scheduleScrollToCurrentChapter();
+    },
+  );
+
+  /// 面板的寬，和系統的抽屜一樣；右邊至少露出這麼多底下的頁面，點那裡收起。
+  static const double _width = 304;
+  static const double _minOutside = 56;
+
+  /// 字放大到上面那一列放不下時面板跟著加寬，加到頂還放不下時分段收緊左右
+  /// 留白，「共 N 章」才有地方。
+  double _widthOf(BuildContext context) =>
+      math.max(_width, math.min(_tabsNeed(context), _maxWidthOf(context)));
+
+  static double _maxWidthOf(BuildContext context) =>
+      math.max(_width, MediaQuery.sizeOf(context).width - _minOutside);
+
+  /// 上面那一列要多寬：分段、至少一截看得到的章數與一顆圖示鈕。
+  double _tabsNeed(BuildContext context) =>
+      _segments().skeletonShape(context, width: 0).width! +
+      AppGlass.buttonSize +
+      _actionSize +
+      AppGrouped.margin * 2;
 
   /// 緊湊的 [IconButton] 佔 40 見方。點擊範圍左右各補一半差額到 44。
   static const double _actionSize = 40;
@@ -509,14 +532,7 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
         ? _rows.where((index) => !widget.chapters[index].isVolume).length
         : total;
     return _actions([
-      Flexible(
-        child: DragOverflowText(
-          child: _countLabel(
-            theme,
-            searching ? '$found/$total 章' : '共 $total 章',
-          ),
-        ),
-      ),
+      _countLabel(theme, searching ? '$found/$total 章' : '共 $total 章'),
       _iconAction(
         IconButton(
           tooltip: context.ui('搜尋目錄'),
@@ -584,10 +600,16 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
       ),
   ];
 
-  UiText _countLabel(ThemeData theme, String text) => UiText(
-    text,
-    style: AppTextStyles.uiSm.copyWith(
-      color: theme.colorScheme.onSurfaceVariant,
+  /// 只排一行；分段之後剩下的寬度放不下時拖著看，不把右邊的鈕擠出去。
+  Widget _countLabel(ThemeData theme, String text) => Flexible(
+    child: DragOverflowText(
+      child: UiText(
+        text,
+        maxLines: 1,
+        style: AppTextStyles.uiSm.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
     ),
   );
 

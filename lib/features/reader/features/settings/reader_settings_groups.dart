@@ -1116,6 +1116,12 @@ class _ClickActionGrid extends StatelessWidget implements GroupedSkeletonItem {
   static const double _aspectRatio = 1.6;
   static const double _gap = AppSpacing.sm;
 
+  /// 每格的高度：照固定的寬高比，字放大到兩行放不下時跟著長高。
+  static double _cellHeight(BuildContext context, double cellWidth) => math.max(
+    cellWidth / _aspectRatio,
+    AppTextStyles.lineHeightOf(context, AppTextStyles.uiSm) * 2,
+  );
+
   /// 九格各畫一塊，和格子一樣大。
   @override
   GroupedItemShape skeletonShape(
@@ -1123,7 +1129,7 @@ class _ClickActionGrid extends StatelessWidget implements GroupedSkeletonItem {
     required double width,
   }) {
     final cellWidth = (width - _gap * (_columns - 1)) / _columns;
-    final cellHeight = cellWidth / _aspectRatio;
+    final cellHeight = _cellHeight(context, cellWidth);
     const rows = 9 ~/ _columns;
     return GroupedItemShape(
       rows * cellHeight + (rows - 1) * _gap,
@@ -1145,60 +1151,69 @@ class _ClickActionGrid extends StatelessWidget implements GroupedSkeletonItem {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    return GridView.builder(
-      shrinkWrap: true,
-      padding: EdgeInsets.zero,
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: _columns,
-        childAspectRatio: _aspectRatio,
-        crossAxisSpacing: _gap,
-        mainAxisSpacing: _gap,
-      ),
-      itemCount: 9,
-      itemBuilder: (context, index) {
-        final label = ReaderTapAction.fromCode(actions[index]).label;
-        final isCenter = index == 4;
-        return Material(
-          // 格子用淡墨底與卡片區隔；中央格（預設喚起選單）以主色標示。
-          color: isCenter
-              ? colorScheme.primary.withValues(alpha: 0.12)
-              : colorScheme.onSurface.withValues(alpha: 0.05),
-          shape: RoundedRectangleBorder(
-            borderRadius: AppRadius.cardMd,
-            side: isCenter
-                ? BorderSide(
-                    color: colorScheme.primary.withValues(alpha: 0.6),
-                    width: AppGlass.hairline * 2,
-                  )
-                : BorderSide.none,
+    return LayoutBuilder(
+      builder: (context, box) => GridView.builder(
+        shrinkWrap: true,
+        padding: EdgeInsets.zero,
+        physics: const NeverScrollableScrollPhysics(),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: _columns,
+          mainAxisExtent: _cellHeight(
+            context,
+            (box.maxWidth - _gap * (_columns - 1)) / _columns,
           ),
-          child: PressInk(
-            customBorder: const RoundedRectangleBorder(
+          crossAxisSpacing: _gap,
+          mainAxisSpacing: _gap,
+        ),
+        itemCount: 9,
+        itemBuilder: (context, index) {
+          final label = ReaderTapAction.fromCode(actions[index]).label;
+          final isCenter = index == 4;
+          return Material(
+            // 格子用淡墨底與卡片區隔；中央格（預設喚起選單）以主色標示。
+            color: isCenter
+                ? colorScheme.primary.withValues(alpha: 0.12)
+                : colorScheme.onSurface.withValues(alpha: 0.05),
+            shape: RoundedRectangleBorder(
               borderRadius: AppRadius.cardMd,
+              side: isCenter
+                  ? BorderSide(
+                      color: colorScheme.primary.withValues(alpha: 0.6),
+                      width: AppGlass.hairline * 2,
+                    )
+                  : BorderSide.none,
             ),
-            onTap: () => _showActionPicker(context, index),
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-                child: DragOverflowText(
-                  child: UiText(
-                    label,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    style: AppTextStyles.uiSm.copyWith(
-                      color: isCenter
-                          ? colorScheme.primary
-                          : colorScheme.onSurface,
-                      fontWeight: isCenter ? FontWeight.w600 : FontWeight.w500,
+            child: PressInk(
+              customBorder: const RoundedRectangleBorder(
+                borderRadius: AppRadius.cardMd,
+              ),
+              onTap: () => _showActionPicker(context, index),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                  ),
+                  child: DragOverflowText(
+                    child: UiText(
+                      label,
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      style: AppTextStyles.uiSm.copyWith(
+                        color: isCenter
+                            ? colorScheme.primary
+                            : colorScheme.onSurface,
+                        fontWeight: isCenter
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 

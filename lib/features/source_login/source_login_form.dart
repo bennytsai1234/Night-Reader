@@ -7,6 +7,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -121,6 +122,7 @@ class SourceLoginButtons extends StatelessWidget
     required double width,
   }) {
     final inner = width - AppGrouped.margin * 2;
+    final height = GlassCapsule.heightOf(context);
     final marks = <SkeletonShape>[];
     var y = 0.0;
     for (final line in _lines(context, inner)) {
@@ -128,13 +130,13 @@ class SourceLoginButtons extends StatelessWidget
       for (final slot in line) {
         marks.add(
           SkeletonShape(
-            Rect.fromLTWH(x, y, slot.width, GlassCapsule.height),
+            Rect.fromLTWH(x, y, slot.width, height),
             radius: AppRadius.pillShape,
           ),
         );
         x += slot.width + kSourceLoginButtonGap;
       }
-      y += GlassCapsule.height + kSourceLoginButtonGap;
+      y += height + kSourceLoginButtonGap;
     }
     return GroupedItemShape(
       math.max(0, y - kSourceLoginButtonGap),
@@ -158,26 +160,32 @@ class SourceLoginButtons extends StatelessWidget
                   padding: EdgeInsets.only(
                     top: lineIndex == 0 ? 0 : kSourceLoginButtonGap,
                   ),
-                  child: Row(
-                    children: [
-                      for (final (slotIndex, slot) in line.indexed) ...[
-                        if (slotIndex > 0)
-                          const SizedBox(width: kSourceLoginButtonGap),
-                        SizedBox(
-                          width: slot.width,
-                          child: GlassCapsule(
-                            label: buttons[slot.index].name.trim(),
-                            translate: false,
-                            blur: false,
-                            tint: chrome.groupedSurface,
-                            selected: identical(buttons[slot.index], running),
-                            onTap: enabled && running == null
-                                ? () => onPressed(buttons[slot.index])
-                                : null,
+                  // 膠囊 34 高：列與列之間的空白上下各管一半。
+                  child: HitSlop(
+                    inflate: const EdgeInsets.symmetric(
+                      vertical: kSourceLoginButtonGap / 2,
+                    ),
+                    child: Row(
+                      children: [
+                        for (final (slotIndex, slot) in line.indexed) ...[
+                          if (slotIndex > 0)
+                            const SizedBox(width: kSourceLoginButtonGap),
+                          SizedBox(
+                            width: slot.width,
+                            child: GlassCapsule(
+                              label: buttons[slot.index].name.trim(),
+                              translate: false,
+                              blur: false,
+                              tint: chrome.groupedSurface,
+                              selected: identical(buttons[slot.index], running),
+                              onTap: enabled && running == null
+                                  ? () => onPressed(buttons[slot.index])
+                                  : null,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
             ],
@@ -287,36 +295,40 @@ class _SourceLoginFieldState extends State<SourceLoginField> {
               color: chrome.sectionText,
             ),
           ),
-          TextField(
-            controller: widget.controller,
-            enabled: widget.enabled,
-            obscureText: password && !_revealed,
-            maxLines: 1,
-            autocorrect: false,
-            enableSuggestions: !password,
-            keyboardType: password
-                ? TextInputType.visiblePassword
-                : TextInputType.text,
-            style: SourceLoginField._inputStyle(context),
-            decoration: InputDecoration(
-              isDense: true,
-              filled: false,
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              disabledBorder: InputBorder.none,
-              contentPadding: const EdgeInsets.symmetric(
-                vertical: AppSpacing.md,
-              ),
-              suffixIcon: password
-                  ? PasswordRevealButton(
-                      revealed: _revealed,
-                      onPressed: () => setState(() => _revealed = !_revealed),
-                    )
-                  : null,
-              suffixIconConstraints: const BoxConstraints(
-                minWidth: AppGrouped.rowMinHeight,
-                minHeight: AppGrouped.rowMinHeight,
+          // 框高 40，往上面的欄名補到 44。
+          HitSlop(
+            inflate: const EdgeInsets.only(top: AppSpacing.xs),
+            child: TextField(
+              controller: widget.controller,
+              enabled: widget.enabled,
+              obscureText: password && !_revealed,
+              maxLines: 1,
+              autocorrect: false,
+              enableSuggestions: !password,
+              keyboardType: password
+                  ? TextInputType.visiblePassword
+                  : TextInputType.text,
+              style: SourceLoginField._inputStyle(context),
+              decoration: InputDecoration(
+                isDense: true,
+                filled: false,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                disabledBorder: InputBorder.none,
+                contentPadding: const EdgeInsets.symmetric(
+                  vertical: AppSpacing.md,
+                ),
+                suffixIcon: password
+                    ? PasswordRevealButton(
+                        revealed: _revealed,
+                        onPressed: () => setState(() => _revealed = !_revealed),
+                      )
+                    : null,
+                suffixIconConstraints: const BoxConstraints(
+                  minWidth: AppGrouped.rowMinHeight,
+                  minHeight: AppGrouped.rowMinHeight,
+                ),
               ),
             ),
           ),

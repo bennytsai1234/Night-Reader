@@ -48,12 +48,14 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'screenshot.dart';
+import 'tap_reach.dart';
 
 /// 把目前畫面的元件數據寫成 [dir]（預設 [screenshotDir]）裡的 `<name>.json`，
 /// [meta] 併進 JSON 的 `meta`。回傳檔案。
@@ -88,6 +90,93 @@ Future<File> writeLayoutDump(
   return file;
 }
 
+/// 畫面上一處看不完、疊在一起或太小按不到的地方。
+typedef LayoutFault = ({String problem, String what, String where});
+
+/// 目前畫面上切掉的字、疊在一起的字，與按得到的範圍不到 [minTapTarget] 的
+/// 按鈕。只看這一刻露在螢幕上的；捲動範圍外的先捲過去，或把畫面拉長再看。
+///
+/// - 切字：字比自己的框高、超過行數，或被不能捲動的外框、螢幕邊裁掉。可以
+///   左右拖動看完的（`DragOverflowText`）不算。
+/// - 疊字：兩段字畫在同一處，中間也沒有實色的底隔開。捲動的內容與浮在上面
+///   的頁首、分頁列不互相比。
+/// - 按鈕：語意範圍不夠大時再實際問點擊落在哪裡，`HitSlop` 補出來的算數。
+Future<List<LayoutFault>> layoutFaults(WidgetTester tester) async {
+  final handle = tester.ensureSemantics();
+  try {
+    await tester.pump();
+    final collector = _Collector(tester)..collect();
+    return collector.faults();
+  } finally {
+    handle.dispose();
+  }
+}
+
+/// 每個可點的地方至少這麼大（`docs/design/components.md`）。
+const minTapTarget = 44.0;
+
+/// 字放不下時照設計收在「…」的地方。
+const _ellipsisAllowed = [
+  'lib/features/bookshelf/widgets/bookshelf_book_tiles.dart',
+  'lib/shared/widgets/book/chapter_scrollbar.dart',
+];
+
+/// 照設計就不到 [minTapTarget]、旁邊也沒有空白可以補的地方，與它至少多大。
+const _smallAllowed = {
+  // 選單最上面那一排排序捷徑，和底下的選項緊接著。
+  'lib/features/bookshelf/widgets/bookshelf_menu_shortcuts.dart': 40.0,
+};
+
+/// 畫出來的一段字。[clip] 是這一刻看得到的那一塊；[hold] 是不捲動就看不到
+/// 外面的那一塊，字要整個在裡面。
+class _PaintedText {
+  _PaintedText({
+    required this.box,
+    required this.text,
+    required this.rect,
+    required this.clip,
+    required this.hold,
+    required this.scroller,
+    required this.order,
+    required this.fontSize,
+    required this.lineHeight,
+    required this.where,
+  });
+
+  final RenderBox box;
+  final String text;
+  final Rect rect;
+  final Rect clip;
+  final Rect hold;
+  final RenderObject? scroller;
+  final int order;
+  final double fontSize;
+  final double lineHeight;
+  final String where;
+
+  /// 每一行字實際佔的範圍（螢幕座標）。
+  late final List<Rect> lines = switch (box) {
+    final RenderParagraph p => [
+      for (final line in p.getBoxesForSelection(
+        TextSelection(baseOffset: 0, extentOffset: p.text.toPlainText().length),
+      ))
+        // 換行處的空白會掛到框外，看不見，不算字。
+        MatrixUtils.transformRect(
+          p.getTransformTo(null),
+          line.toRect().intersect(
+            Rect.fromLTRB(
+              0,
+              double.negativeInfinity,
+              p.size.width,
+              double.infinity,
+            ),
+          ),
+        ),
+    ],
+    _ => [rect],
+  };
+}
+
 const _limits = [
   '玻璃的模糊與元件之間的遮擋看不出來',
   'CustomPaint 自己畫的內容（含閱讀器正文）只有位置',
@@ -117,6 +206,11 @@ class _Collector {
   final _path = <Element>[];
   final _creation = <Element, String?>{};
   final _owners = <SemanticsNode, Element>{};
+  final _ownerClips = <Element, Rect>{};
+  final _texts = <_PaintedText>[];
+  final _covers = <({Rect rect, int order})>[];
+  final _targets = <({Element owner, String label, Rect rect, String where})>[];
+  var _order = 0;
   late final Rect _screen;
   late final double _ratio;
 
@@ -151,7 +245,7 @@ class _Collector {
     _ratio = tester.view.devicePixelRatio;
     _screen = Offset.zero & (tester.view.physicalSize / _ratio);
     final root = tester.binding.rootElement;
-    if (root != null) _visit(root, _screen, 1);
+    if (root != null) _visit(root, _screen, _screen, null, 1);
     visitTappables(tester, _addTappable);
   }
 
@@ -163,10 +257,19 @@ class _Collector {
 
   // ---- 元件樹 ----
 
-  void _visit(Element element, Rect clip, double opacity) {
+  /// [hold] 與 [scroller] 見 [_PaintedText]。
+  void _visit(
+    Element element,
+    Rect clip,
+    Rect hold,
+    RenderObject? scroller,
+    double opacity,
+  ) {
     _path.add(element);
     try {
       var childClip = clip;
+      var childHold = hold;
+      var childScroller = scroller;
       var childOpacity = opacity;
       if (element is RenderObjectElement) {
         final ro = element.renderObject;
@@ -177,15 +280,47 @@ class _Collector {
           _ => 1.0,
         };
         if (alpha <= 0) return;
+        // 只佔位、不畫出來的（`Visibility.maintain`）。
+        // 那個畫面物件是框架私有的，只能照名稱認。
+        if ('${ro.runtimeType}' == '_RenderVisibility' &&
+            // ignore: avoid_dynamic_calls
+            !((ro as dynamic).visible as bool)) {
+          return;
+        }
         childOpacity *= alpha;
         final semantics = ro.debugSemantics;
-        if (semantics != null) _owners[semantics] = element;
+        if (semantics != null) {
+          _owners[semantics] = element;
+          _ownerClips[element] = clip;
+        }
         if (ro is RenderBox && ro.hasSize && ro.attached) {
           final rect = _rect(ro);
           if (rect != null) {
             _emit(element, ro, rect, clip, childOpacity);
+            _measure(ro, rect, clip, hold, scroller, childOpacity);
             final own = _clipOf(ro, rect);
-            if (own != null) childClip = childClip.intersect(own);
+            if (own != null) {
+              childClip = childClip.intersect(own);
+              childHold = childHold.intersect(own);
+            }
+            switch (_scrollAxis(ro)) {
+              case Axis.vertical:
+                childScroller = ro;
+                childHold = Rect.fromLTRB(
+                  math.max(hold.left, rect.left),
+                  double.negativeInfinity,
+                  math.min(hold.right, rect.right),
+                  double.infinity,
+                );
+              case Axis.horizontal:
+                childHold = Rect.fromLTRB(
+                  double.negativeInfinity,
+                  math.max(hold.top, rect.top),
+                  double.infinity,
+                  math.min(hold.bottom, rect.bottom),
+                );
+              case null:
+            }
           }
         }
       }
@@ -193,11 +328,239 @@ class _Collector {
       if (childClip.isEmpty) return;
       // ignore: invalid_use_of_protected_member
       element.debugVisitOnstageChildren(
-        (child) => _visit(child, childClip, childOpacity),
+        (child) =>
+            _visit(child, childClip, childHold, childScroller, childOpacity),
       );
     } finally {
       _path.removeLast();
     }
+  }
+
+  /// 捲動範圍捲的方向；不是捲動範圍就是 null。`SingleChildScrollView` 的畫面
+  /// 物件是框架私有的，只能照名稱讀它的方向。
+  Axis? _scrollAxis(RenderBox ro) => switch (ro) {
+    final RenderViewportBase v => v.axis,
+    RenderAbstractViewport() => axisDirectionToAxis(
+      // ignore: avoid_dynamic_calls
+      (ro as dynamic).axisDirection as AxisDirection,
+    ),
+    _ => null,
+  };
+
+  // ---- 切字、疊字與按鈕大小 ----
+
+  void _measure(
+    RenderBox ro,
+    Rect rect,
+    Rect clip,
+    Rect hold,
+    RenderObject? scroller,
+    double opacity,
+  ) {
+    if (!rect.overlaps(clip)) return;
+    final order = _order++;
+    if (opacity > 0.95 && _isSolid(ro)) {
+      _covers.add((rect: rect.intersect(clip), order: order));
+      return;
+    }
+    final (InlineSpan? span, TextScaler scaler) = switch (ro) {
+      final RenderParagraph p => (p.text, p.textScaler),
+      final RenderEditable e => (e.text, e.textScaler),
+      _ => (null, TextScaler.noScaling),
+    };
+    final text = span?.toPlainText() ?? '';
+    if (span == null || text.trim().isEmpty) return;
+    TextStyle? style;
+    span.visitChildren((child) {
+      style = child.style ?? span.style;
+      return style?.fontSize == null;
+    });
+    style ??= span.style;
+    if ((style?.color?.a ?? 1) == 0) return;
+    final fontSize = scaler.scale(style?.fontSize ?? 14);
+    _texts.add(
+      _PaintedText(
+        box: ro,
+        text: _isPrivateUse(text.runes.first)
+            ? '圖示 U+${text.runes.first.toRadixString(16)}'
+            : _clip(text, 24),
+        rect: rect,
+        clip: clip,
+        hold: hold,
+        scroller: scroller,
+        order: order,
+        fontSize: fontSize,
+        lineHeight: fontSize * (style?.height ?? 1.2),
+        where: _whereText(),
+      ),
+    );
+  }
+
+  bool _isSolid(RenderBox ro) {
+    final color = switch (ro) {
+      final RenderDecoratedBox d => switch (d.decoration) {
+        final BoxDecoration b => b.color,
+        final ShapeDecoration s => s.color,
+        _ => null,
+      },
+      final RenderPhysicalModel m => m.color,
+      final RenderPhysicalShape s => s.color,
+      _ =>
+        _path.last.widget is ColoredBox
+            ? (_path.last.widget as ColoredBox).color
+            : null,
+    };
+    return color != null && color.a > 0.95;
+  }
+
+  /// 用到這段字的地方；共用的文字元件自己建的那幾層跳過。
+  String _whereText() {
+    for (final element in _path.reversed) {
+      final src = _creationOf(element);
+      if (src != null && !src.startsWith('lib/shared/widgets/text/')) {
+        return src;
+      }
+    }
+    return '${_where()['src'] ?? _where()['via']}';
+  }
+
+  List<LayoutFault> faults() => [
+    for (final text in _texts) ?_cut(text),
+    ..._overlaps(),
+    for (final target in _targets) ?_small(target),
+  ];
+
+  LayoutFault? _cut(_PaintedText t) {
+    LayoutFault fault(String how) =>
+        (problem: '切字', what: '「${t.text}」$how', where: t.where);
+    // 行高比字高多出來的上下留白被裁到不算。
+    final slack = math.max(1.0, (t.lineHeight - t.fontSize) / 2);
+    switch (t.box) {
+      case final RenderParagraph p:
+        if (p.didExceedMaxLines && !_ellipsisAllowed.any(t.where.startsWith)) {
+          return fault('超過 ${p.maxLines} 行');
+        }
+        final wide = p.textSize.width - p.size.width;
+        if (wide > 1) return fault('寬度少 ${wide.toStringAsFixed(1)}');
+        final lost = p.textSize.height - p.size.height;
+        if (lost > slack) return fault('高度少 ${lost.toStringAsFixed(1)}');
+      case final RenderEditable e:
+        final lost = e.preferredLineHeight - e.size.height;
+        if (lost > slack) return fault('高度少 ${lost.toStringAsFixed(1)}');
+    }
+    final lines = t.lines;
+    if (lines.isEmpty) return null;
+    final area = lines.reduce((a, b) => a.expandToInclude(b));
+    final over = {
+      '左邊': t.hold.left - area.left,
+      '上面': t.hold.top - area.top - slack,
+      '右邊': area.right - t.hold.right,
+      '下面': area.bottom - t.hold.bottom - slack,
+    };
+    for (final MapEntry(key: side, value: lost) in over.entries) {
+      if (lost > 1) return fault('$side被裁掉 ${lost.toStringAsFixed(1)}');
+    }
+    return null;
+  }
+
+  Iterable<LayoutFault> _overlaps() sync* {
+    for (var i = 0; i < _texts.length; i++) {
+      final a = _texts[i];
+      for (var j = i + 1; j < _texts.length; j++) {
+        final b = _texts[j];
+        if (a.scroller != b.scroller || !a.rect.overlaps(b.rect)) continue;
+        for (final (one, other) in [
+          for (final one in a.lines)
+            for (final other in b.lines) (one, other),
+        ]) {
+          final shared = one
+              .intersect(other)
+              .intersect(a.clip)
+              .intersect(b.clip);
+          final deep = math.min(a.fontSize, b.fontSize) / 4;
+          if (shared.width <= 2 || shared.height <= deep) continue;
+          final hidden = _covers.any(
+            (cover) =>
+                cover.order > a.order &&
+                cover.order < b.order &&
+                cover.rect.inflate(0.5).contains(shared.center),
+          );
+          if (hidden) continue;
+          yield (
+            problem: '疊字',
+            what:
+                '「${a.text}」和「${b.text}」疊了 '
+                '${shared.width.toStringAsFixed(1)}×'
+                '${shared.height.toStringAsFixed(1)}',
+            where: '${a.where}、${b.where}',
+          );
+          break;
+        }
+      }
+    }
+  }
+
+  LayoutFault? _small(
+    ({Element owner, String label, Rect rect, String where}) target,
+  ) {
+    final rect = target.rect;
+    const least = minTapTarget - 0.5;
+    if (rect.width >= least && rect.height >= least) return null;
+    final clip = (_ownerClips[target.owner] ?? _screen).intersect(_screen);
+    // 捲到一半只露出一截的，露出來的那一截本來就小。
+    if (rect.left <= clip.left ||
+        rect.top <= clip.top ||
+        rect.right >= clip.right ||
+        rect.bottom >= clip.bottom) {
+      return null;
+    }
+    final object = target.owner.renderObject;
+    if (object is! RenderBox) return null;
+    final whole = _rect(object);
+    if (whole != null &&
+        (whole.width - rect.width > 0.5 || whole.height - rect.height > 0.5) &&
+        whole.width >= least &&
+        whole.height >= least) {
+      return null;
+    }
+    // 中心就點不到的是被別的東西蓋住，例如捲到浮動列底下，不是太小。
+    if (!tapReachesObject(tester, rect.center, object)) return null;
+    // 分頁列這類由外層照位置判斷點到誰的，看是不是同一個手勢偵測接到。
+    final listener = tapListenerAt(tester, rect.center);
+    // 從中心往兩邊各走多遠還點得到；出了看得到的範圍當作點得到。
+    double along(Offset step) {
+      var far = 0.0;
+      while (far < minTapTarget) {
+        final at = rect.center + step * (far + 0.5);
+        if (clip.contains(at) &&
+            !tapReachesObject(tester, at, object) &&
+            (listener == null || tapListenerAt(tester, at) != listener)) {
+          break;
+        }
+        far += 0.5;
+      }
+      return far;
+    }
+
+    final tall =
+        _smallAllowed.entries
+            .where((allowed) => target.where.startsWith(allowed.key))
+            .firstOrNull
+            ?.value ??
+        least;
+    final enough =
+        (rect.width >= least ||
+            along(const Offset(-1, 0)) + along(const Offset(1, 0)) >= least) &&
+        (rect.height >= tall ||
+            along(const Offset(0, -1)) + along(const Offset(0, 1)) >= tall);
+    if (enough) return null;
+    return (
+      problem: '按鈕太小',
+      what:
+          '「${_clip(target.label, 24)}」'
+          '${rect.width.toStringAsFixed(1)}×${rect.height.toStringAsFixed(1)}',
+      where: target.where,
+    );
   }
 
   Rect? _rect(RenderBox ro) {
@@ -673,6 +1036,21 @@ class _Collector {
     _path
       ..clear()
       ..addAll(owner == null ? const [] : _ancestry(owner));
+    // 可以選取的說明文字不是按鈕，也不是要打字的框。
+    final readOnly = data.flagsCollection.isReadOnly;
+    if (owner != null && !readOnly) {
+      final label = [
+        data.label,
+        data.tooltip,
+        data.value,
+      ].firstWhere((text) => text.isNotEmpty, orElse: () => '沒有名稱');
+      _targets.add((
+        owner: owner,
+        label: label,
+        rect: rect,
+        where: _whereText(),
+      ));
+    }
     _add({
       'kind': 'tappable',
       'rect': _rectList(rect),

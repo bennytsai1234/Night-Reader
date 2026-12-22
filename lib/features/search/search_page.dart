@@ -421,15 +421,24 @@ class _SearchViewState extends State<SearchView> {
   }
 
   /// 頁首整塊快取起來：結果批次換上時頁面會重建，但頁首只跟著
-  /// [_TopBarState] 變（[SearchAppBar] 收到的是同一個 widget 實例）。
-  late final _SearchAppBarSlot _appBarSlot = _SearchAppBarSlot(
-    controller: _controller,
-    focusNode: _inputFocus,
-    onSearch: _onSearch,
-    onScopePressed: _openScopeSheet,
-    onBack: _onBack,
-    onAiFind: _onAiFind,
-  );
+  /// [_TopBarState] 變（[SearchAppBar] 收到的是同一個 widget 實例）；字級
+  /// 改了、膠囊變高時才換一份。
+  _SearchAppBarSlot? _cachedAppBarSlot;
+
+  _SearchAppBarSlot _appBarSlotOf(BuildContext context) {
+    final capsuleHeight = GlassCapsule.heightOf(context);
+    final cached = _cachedAppBarSlot;
+    if (cached != null && cached.capsuleHeight == capsuleHeight) return cached;
+    return _cachedAppBarSlot = _SearchAppBarSlot(
+      controller: _controller,
+      focusNode: _inputFocus,
+      onSearch: _onSearch,
+      onScopePressed: _openScopeSheet,
+      onBack: _onBack,
+      onAiFind: _onAiFind,
+      capsuleHeight: capsuleHeight,
+    );
+  }
 
   void _openScopeSheet() {
     final provider = context.read<SearchProvider>();
@@ -450,7 +459,7 @@ class _SearchViewState extends State<SearchView> {
     return Scaffold(
       extendBodyBehindAppBar: true,
       backgroundColor: AppChrome.of(context).groupedBackground,
-      appBar: _appBarSlot,
+      appBar: _appBarSlotOf(context),
       // 內距要從 Scaffold 內取得：延伸到頁首下方時 top 才包含頁首高度。
       body: Builder(
         builder: (bodyContext) {
@@ -807,7 +816,7 @@ class _SearchViewState extends State<SearchView> {
     return Padding(
       padding: const EdgeInsets.only(left: AppGrouped.rowPadding),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: GlassCapsule.height),
+        constraints: BoxConstraints(minHeight: GlassCapsule.heightOf(context)),
         child: Row(
           children: [
             Expanded(
@@ -1246,6 +1255,7 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
     required this.onScopePressed,
     required this.onBack,
     required this.onAiFind,
+    required this.capsuleHeight,
   });
 
   final TextEditingController controller;
@@ -1255,9 +1265,12 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
   final VoidCallback onBack;
   final VoidCallback onAiFind;
 
+  /// 膠囊那一列多高（[GlassCapsule.heightOf]）；要先知道才排得出頁首的高度。
+  final double capsuleHeight;
+
   @override
   Size get preferredSize =>
-      const GlassNavHeader(bottomHeight: GlassCapsule.height).preferredSize;
+      GlassNavHeader(bottomHeight: capsuleHeight).preferredSize;
 
   @override
   Widget build(BuildContext context) {
@@ -1274,6 +1287,7 @@ class _SearchAppBarSlot extends StatelessWidget implements PreferredSizeWidget {
         onScopePressed: onScopePressed,
         onBack: onBack,
         onAiFind: onAiFind,
+        capsuleHeight: capsuleHeight,
       ),
     );
   }

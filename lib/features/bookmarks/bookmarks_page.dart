@@ -155,8 +155,6 @@ typedef _Entry = ({
 typedef BookmarksToc = ({ChapterMatcher matcher, bool reversed});
 
 class _BookmarksPageState extends State<BookmarksPage> {
-  static const double _tabsHeight = GlassSegmented.trackHeight;
-
   List<Bookmark> _items = const [];
   List<Highlight> _highlights = const [];
   Map<String, BookmarksToc> _tocs = const {};
@@ -428,7 +426,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
                 : null,
           ),
         ],
-        bottomHeight: _tabsHeight,
+        bottomHeight: GlassSegmented.trackHeightOf(context),
         bottom: Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
           child: GlassSegmented<_Tab>(

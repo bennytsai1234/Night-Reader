@@ -481,12 +481,16 @@ class GlassIconButton extends StatelessWidget {
             blur: blur && !inPanel,
             child: Center(
               child: switch (label) {
-                final text? => UiText(
-                  text,
-                  maxLines: 1,
-                  style: AppTextStyles.uiSm.copyWith(
-                    color: foreground,
-                    fontWeight: FontWeight.w600,
+                // 系統字級很大時字比圓鈕寬，縮到放得下。
+                final text? => FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: UiText(
+                    text,
+                    maxLines: 1,
+                    style: AppTextStyles.uiSm.copyWith(
+                      color: foreground,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 null => Icon(icon, size: iconSize, color: foreground),
@@ -662,21 +666,25 @@ class PlainTextAction extends StatelessWidget {
           color: context.actionColor(base, enabled: enabled),
           fontWeight: emphasized ? FontWeight.w600 : FontWeight.w400,
         );
-    return Semantics(
-      button: true,
-      enabled: enabled,
-      child: PressScale(
-        scale: 0.95,
-        onTap: onPressed,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            minHeight: small ? 28 : AppGlass.buttonSize,
-          ),
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: small ? 0 : AppSpacing.xs,
+    // 兩個字的動作不到 44 寬，左右補到 44 的點擊範圍。
+    return HitSlop.toMinSize(
+      const Size(AppGlass.buttonSize, 0),
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        child: PressScale(
+          scale: 0.95,
+          onTap: onPressed,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: small ? 28 : AppGlass.buttonSize,
             ),
-            child: Center(widthFactor: 1, child: UiText(label, style: style)),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: small ? 0 : AppSpacing.xs,
+              ),
+              child: Center(widthFactor: 1, child: UiText(label, style: style)),
+            ),
           ),
         ),
       ),
@@ -706,6 +714,14 @@ class GlassCapsule extends StatelessWidget {
   });
 
   static const double height = 34.0;
+
+  /// 一行字的膠囊實際多高：字放大到比 [height] 高時跟著長高。固定高度的
+  /// 一列放膠囊時照這個高度留位置，不然膠囊的下半會被裁掉。
+  static double heightOf(BuildContext context) => math.max(
+    height,
+    AppTextStyles.lineHeightOf(context, AppTextStyles.uiSm) +
+        verticalPadding * 2,
+  );
 
   /// 膠囊文字左右各留的空間。
   static const double horizontalPadding = AppSpacing.md + 2;
@@ -749,6 +765,23 @@ class GlassCapsule extends StatelessWidget {
       painter.dispose();
     }
   }
+
+  /// 整顆膠囊不被壓縮時的寬度，連同左右的圖示。
+  static double widthOf(
+    BuildContext context,
+    String label, {
+    bool selected = false,
+    bool icon = false,
+    bool trailingIcon = false,
+  }) =>
+      measuredLabelWidth(context, label, selected: selected) +
+      (icon ? _iconSize + _iconGap : 0) +
+      (trailingIcon ? _trailingIconGap + _trailingIconSize : 0);
+
+  static const double _iconSize = 15;
+  static const double _iconGap = AppSpacing.xs;
+  static const double _trailingIconSize = 16;
+  static const double _trailingIconGap = 2;
 
   static TextStyle _labelStyle({required bool selected, Color? color}) =>
       AppTextStyles.uiSm.copyWith(
@@ -831,8 +864,8 @@ class GlassCapsule extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               if (icon != null) ...[
-                Icon(icon, size: 15, color: color),
-                const SizedBox(width: AppSpacing.xs),
+                Icon(icon, size: _iconSize, color: color),
+                const SizedBox(width: _iconGap),
               ],
               Flexible(
                 child: DragOverflowText(
@@ -858,8 +891,8 @@ class GlassCapsule extends StatelessWidget {
                 ),
               ],
               if (trailingIcon != null) ...[
-                const SizedBox(width: 2),
-                Icon(trailingIcon, size: 16, color: color),
+                const SizedBox(width: _trailingIconGap),
+                Icon(trailingIcon, size: _trailingIconSize, color: color),
               ],
             ],
           ),
@@ -1276,10 +1309,15 @@ class NavHeaderTitle extends StatelessWidget {
               title,
               translate: translate,
               maxLines: 1,
-              style: AppTextStyles.titleSm.copyWith(
-                fontWeight: FontWeight.w600,
-                color: color ?? Theme.of(context).colorScheme.onSurface,
-              ),
+              style:
+                  AppTextStyles.fitLine(
+                    context,
+                    AppTextStyles.titleSm,
+                    height: AppGlass.buttonSize,
+                  ).copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: color ?? Theme.of(context).colorScheme.onSurface,
+                  ),
             ),
           ),
         ),
