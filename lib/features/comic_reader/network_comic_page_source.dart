@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:night_reader/core/background_work/reading_fetches.dart';
 import 'package:night_reader/core/comic/comic_chapter_download.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -61,14 +62,20 @@ class NetworkComicPageSource implements ComicPageSource {
       await cbz.delete();
     }
     // 讀的時候抓這一話的圖片清單：背景搜尋先讓（ADR 0070）。
-    final urls = await ReadingFetches.instance.track(
-      () => _service.getComicPageUrls(
-        source,
-        book,
-        chapter,
-        remember: book.isInBookshelf,
-      ),
-    );
+    final List<String> urls;
+    try {
+      urls = await ReadingFetches.instance.track(
+        () => _service.getComicPageUrls(
+          source,
+          book,
+          chapter,
+          remember: book.isInBookshelf,
+        ),
+      );
+    } on FormatException catch (error) {
+      // 正文裡沒有圖：和本地的壞檔分開，才認得出是不是網路造成的。
+      throw ContentEmptyException(error.message);
+    }
     _urls[chapterIndex] = urls;
     // 已經抓到的圖記得寬高，一開始就是正確高度。
     final dir = (await ComicChapterDownload.partialDirFor(book, chapter)).path;

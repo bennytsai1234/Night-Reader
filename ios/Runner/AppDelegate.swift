@@ -1,5 +1,6 @@
 import Flutter
 import LocalAuthentication
+import Network
 import UIKit
 import WebKit
 
@@ -114,7 +115,62 @@ private enum UserAgentReader {
         }
         result(screenCornerRadius())
       }
+    DeviceNetworkMonitor.shared.install(messenger: messenger)
     AppWindow.shared.install(messenger: messenger)
+  }
+}
+
+// 手機有沒有網路（Dart 的 DeviceNetwork）：只在有人聽時才開啟系統的監看，不連任何
+// 網站。系統第一次回報之前是不知道，變了才通知。
+private final class DeviceNetworkMonitor {
+  static let shared = DeviceNetworkMonitor()
+
+  private var channel: FlutterMethodChannel?
+  private var monitor: NWPathMonitor?
+  private var online: Bool?
+
+  func install(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(
+      name: "night_reader/device_network", binaryMessenger: messenger)
+    self.channel = channel
+    channel.setMethodCallHandler { [weak self] call, result in
+      switch call.method {
+      case "watch":
+        self?.watch()
+        result(self?.online)
+      case "unwatch":
+        self?.monitor?.cancel()
+        self?.monitor = nil
+        self?.online = nil
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private func watch() {
+    guard monitor == nil else { return }
+    let next = NWPathMonitor()
+    monitor = next
+    next.pathUpdateHandler = { [weak self, weak next] path in
+      guard let self, let next, self.monitor === next else { return }
+      let online = Self.online(path)
+      if online == self.online { return }
+      self.online = online
+      self.channel?.invokeMethod("changed", arguments: online)
+    }
+    next.start(queue: .main)
+  }
+
+  // 使用者關掉夜讀的行動數據或 Wi-Fi 權限時，手機是有網路的：回 nil（不知道），
+  // 不說成手機沒有網路。
+  private static func online(_ path: NWPath) -> Bool? {
+    switch path.status {
+    case .satisfied: return true
+    case .unsatisfied: return path.unsatisfiedReason == .notAvailable ? false : nil
+    default: return nil
+    }
   }
 }
 

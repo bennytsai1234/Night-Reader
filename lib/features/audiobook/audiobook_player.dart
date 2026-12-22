@@ -13,7 +13,9 @@ import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/engine/web_book/audio_url_resolver.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/core/network/offline_failures.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -78,6 +80,27 @@ enum AudiobookPhase {
 
   /// 最後一集播完（播完停）：按播放從這一集開頭。
   ended,
+}
+
+/// 打不開或這一集播不出來的那一次；每失敗一次是新的一個。
+final class AudiobookFailure {
+  const AudiobookFailure._(
+    this.message, {
+    required this.network,
+    required this._wantedPlay,
+    required this._commands,
+  });
+
+  /// 「播放失敗：原因」。
+  final String message;
+
+  /// 連不上網路就會這樣失敗（[isNetworkFailure]，或網路上的音訊開不了、播到
+  /// 一半斷掉）；已下載的檔案出錯不算。
+  final bool network;
+
+  /// 失敗時本來要出聲，與那時使用者按過幾次。
+  final bool _wantedPlay;
+  final int _commands;
 }
 
 /// 要不到音訊焦點（例如通話中）時不播，提示這一句。
@@ -263,7 +286,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   AudiobookPhase _phase = AudiobookPhase.idle;
 
   /// 打不開、這一集播不出來的原因；只在這兩個階段有（[error]）。
-  String? _failure;
+  AudiobookFailure? _failure;
 
   /// 引擎回報在等資料。播著與暫停時都可能（暫停中拖動也要等），所以不是
   /// 一個階段。
@@ -389,7 +412,10 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       (_buffering && _engineHolds);
 
   /// 打不開或這一集播不出來的原因（「播放失敗：原因」）；其他階段是 null。
-  String? get error =>
+  String? get error => failure?.message;
+
+  /// 同 [error]，附上失敗的種類。
+  AudiobookFailure? get failure =>
       _phase == AudiobookPhase.openFailed || _phase == AudiobookPhase.failed
       ? _failure
       : null;
@@ -414,7 +440,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 換到 [phase]：收聽計時與定時跟著出聲與否，畫面重畫；開書、載入時先向
   /// 系統播放登記，途中開始的朗讀才算數。系統播放資訊由
   /// 呼叫的地方決定交不交（載入這一集時刻意不交，停在上一集）。
-  void _moveTo(AudiobookPhase phase, {String? failure}) {
+  void _moveTo(AudiobookPhase phase, {AudiobookFailure? failure}) {
     _phase = phase;
     _failure = failure;
     if (phase == AudiobookPhase.opening || phase == AudiobookPhase.loading) {
@@ -425,7 +451,13 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   }
 
   /// 失敗了：還沒有目錄是打不開，有了是這一集播不出來。
-  void _fail(String message) {
+  void _fail(String message, {required bool network}) {
+    final failure = AudiobookFailure._(
+      message,
+      network: network,
+      wantedPlay: _wantPlay,
+      commands: _commands,
+    );
     _wantPlay = false;
     _engineHolds = false;
     final opened = _chapters.isNotEmpty;
@@ -433,9 +465,13 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     if (!opened) _playback.release(this);
     _moveTo(
       opened ? AudiobookPhase.failed : AudiobookPhase.openFailed,
-      failure: message,
+      failure: failure,
     );
   }
+
+  /// 引擎裡（或正在開）的這一集從網路來，不是下載好的檔。
+  bool get _streaming =>
+      _engineHolds && !(_request?.url.startsWith('file:') ?? true);
 
   double get speed => _speed;
   AudiobookPlayMode get mode => _mode;
@@ -670,7 +706,10 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       }
     } catch (error, stackTrace) {
       if (generation != _generation) return;
-      _fail(failureMessage('開啟有聲書', error, stackTrace));
+      _fail(
+        failureMessage('開啟有聲書', error, stackTrace),
+        network: isNetworkFailure(error),
+      );
     }
   }
 
@@ -720,7 +759,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     final stored = await _chapterStore.getByBook(book.bookUrl);
     if (stored.isNotEmpty) return stored;
     final fetched = await _sourceService.getChapterList(source, book);
-    if (fetched.isEmpty) throw StateError('目錄是空的');
+    if (fetched.isEmpty) throw TocEmptyException('目錄是空的');
     for (var i = 0; i < fetched.length; i++) {
       fetched[i]
         ..index = i
@@ -899,7 +938,10 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       return !stale();
     } catch (error, stackTrace) {
       if (stale()) return false;
-      _fail(failureMessage('播放', error, stackTrace));
+      _fail(
+        failureMessage('播放', error, stackTrace),
+        network: isNetworkFailure(error) || _streaming,
+      );
       _publish();
       return false;
     }
@@ -979,6 +1021,24 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         if (engine == null) return;
         _wantPlay = true;
         await _startPlaying(engine);
+    }
+  }
+
+  /// 網路回來後替讀者重試失敗的那一次：打不開就重開，這一集播不出來就從停下
+  /// 的地方重新載入。[resume] 而且失敗時本來就要出聲、之後沒按過什麼，才接著
+  /// 播；不然載好停著，不突然出聲。
+  Future<void> retryFailed({required bool resume}) async {
+    final book = _book;
+    final failure = this.failure;
+    if (book == null || failure == null || _closing || _switchingTo != null) {
+      return;
+    }
+    final play =
+        resume && failure._wantedPlay && failure._commands == _commands;
+    if (_phase == AudiobookPhase.openFailed) {
+      await open(book, chapterIndex: _openAt, play: play);
+    } else {
+      await _load(_index, start: _progress, heardAt: _heardAt, play: play);
     }
   }
 
@@ -1324,7 +1384,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     if (!_engineHolds || _phase == AudiobookPhase.loading) return;
     // 正在換到別集（等存進度）：上一集的錯不擋讀者選的那一集。
     if (_switchingTo != null) return;
-    _fail(failureMessage('播放', error));
+    _fail(failureMessage('播放', error), network: _streaming);
     unawaited(_engine?.pause());
     _publish();
   }

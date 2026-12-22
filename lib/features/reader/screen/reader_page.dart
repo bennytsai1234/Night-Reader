@@ -414,7 +414,9 @@ class _ReaderPageState extends State<ReaderPage>
   void _handleControllerChanged() {
     if (_disposing) return;
     _dismissSyncHintIfMoved();
-    _remedy.drainNotice();
+    _remedy
+      ..drainNotice()
+      ..syncUnavailable();
     _coordinator.maybeFollowTtsHighlight();
     _syncPageStructure();
     _syncMenuStatus();

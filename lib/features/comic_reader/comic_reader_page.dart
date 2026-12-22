@@ -15,9 +15,11 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/network/offline_failures.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
@@ -55,6 +57,7 @@ import 'package:night_reader/features/reader/screen/reader_window_settings.dart'
 import 'package:night_reader/features/reader/text_view/overlay/loading_veil.dart';
 import 'package:night_reader/features/settings/settings_page.dart';
 import 'package:night_reader/features/settings/settings_provider.dart';
+import 'package:night_reader/features/reader/screen/offline_retry.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
@@ -179,6 +182,10 @@ class _ComicReaderPageState extends State<ComicReaderPage>
   double _initialFraction = 0;
   Object? _loadError;
 
+  /// 因為手機沒有網路載不到的：開書（[_openPlace]）、哪一話、哪一張圖。
+  final OfflineFailures _offline = OfflineFailures();
+  static const Object _openPlace = 'open';
+
   /// 條漫畫出來時用到的設定：紙色與章名的繁簡。只有這兩項變了才重建條漫
   /// 與選單，拖亮度條這類每幀都通知的設定不重建它們。
   late ({ComicPaperTint tint, int chineseConvert}) _stripLook;
@@ -284,6 +291,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     _inUse.release();
     unawaited(_moves?.cancel());
     _model?.dispose();
+    _offline.dispose();
     _settings
       ..removeListener(_onSettings)
       ..dispose();
@@ -315,6 +323,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         _source = source;
         if (chapters.isEmpty) {
           chapters = await BookSourceService().getChapterList(source, _book);
+          if (chapters.isEmpty) throw TocEmptyException('目錄是空的');
           if (_book.isInBookshelf) {
             chapters = await getIt<ChapterDao>().fillMissingChapters(
               _book.bookUrl,
@@ -367,6 +376,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         chapterIndex: chapterIndex,
         pageIndex: start == null ? resume?.pageIndex ?? _book.charOffset : 0,
         isReadable: (index) => !chapters[index].isSkippedWhenReading,
+        offline: _offline,
       )..addListener(_onModel);
       setState(() {
         _chapters = chapters;
@@ -387,6 +397,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       if (mounted && _screenWaiter != null) _veil.resumeBreath();
     } catch (error) {
       if (!mounted) return;
+      _offline.failed(_openPlace, network: isNetworkFailure(error));
       setState(() => _loadError = error);
       _onScreenReady();
     }
@@ -968,6 +979,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       chapterIndex: here.chapterIndex,
       pageIndex: here.pageIndex,
       isReadable: (i) => !_chapters[i].isSkippedWhenReading,
+      offline: _offline..clear(),
     )..addListener(_onModel);
     model
       ..removeListener(_onModel)
@@ -1062,6 +1074,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
       chapterIndex: index < 0 ? 0 : index,
       pageIndex: index < 0 ? 0 : here.pageIndex,
       isReadable: (i) => !chapters[i].isSkippedWhenReading,
+      offline: _offline..clear(),
     )..addListener(_onModel);
     model
       ..removeListener(_onModel)
@@ -1281,11 +1294,17 @@ class _ComicReaderPageState extends State<ComicReaderPage>
           if (loadError != null)
             ReaderFailureLayer(
               onBack: () => unawaited(_exit()),
-              child: ComicLoadError.view(
-                title: '打不開這本漫畫',
-                error: loadError,
+              child: OfflineRetry(
+                failures: _offline,
+                place: _openPlace,
                 onRetry: _retryOpen,
-                remedy: SourceFailureRemedy.of(loadError.toString(), _source),
+                builder: (_, offline) => ComicLoadError.view(
+                  title: '打不開這本漫畫',
+                  error: loadError,
+                  offline: offline,
+                  onRetry: _retryOpen,
+                  remedy: SourceFailureRemedy.of(loadError.toString(), _source),
+                ),
               ),
             ),
           _buildPaper(palette),

@@ -29,6 +29,14 @@ typedef ReaderVisibleLocationCapture = ReaderLocation? Function();
 typedef ReaderUserNotice = ({String message, int? chapterIndex});
 typedef ReaderViewportRestore = Future<bool> Function(ReaderLocation location);
 
+/// 開書取不到正文的那一次：要開的位置，與接到的錯誤（沒有時是 null）。
+final class ReaderUnavailable {
+  const ReaderUnavailable(this.location, this.cause);
+
+  final ReaderLocation location;
+  final Object? cause;
+}
+
 class ReaderRuntime extends ChangeNotifier {
   factory ReaderRuntime({
     required Book book,
@@ -410,7 +418,10 @@ class ReaderRuntime extends ChangeNotifier {
         AppLog.e('開書失敗', error: error, stackTrace: stackTrace);
         await _finishContentUnavailable(
           token,
-          ReaderContentUnavailableException('開書失敗: ${userErrorReason(error)}'),
+          ReaderContentUnavailableException(
+            '開書失敗: ${userErrorReason(error)}',
+            cause: error,
+          ),
         );
         return;
       }
@@ -633,8 +644,9 @@ class ReaderRuntime extends ChangeNotifier {
       }
     } else {
       if (!stateMachine.markUnavailable(token, error)) return;
-      _unavailableLocation = token.targetLocation.normalized(
-        chapterCount: repository.chapterCount,
+      _unavailable = ReaderUnavailable(
+        token.targetLocation.normalized(chapterCount: repository.chapterCount),
+        error.cause,
       );
     }
     notifyListeners();
@@ -643,8 +655,11 @@ class ReaderRuntime extends ChangeNotifier {
   /// 開書取不到正文（[ReaderLifecycle.unavailable]）時要開的位置：失敗頁的
   /// 「單章借源」借的是這一章，借好在這裡重開（ADR 0080）。開書時位置會照
   /// 章名、付費章節改過，不一定是建立時給的。
-  ReaderLocation? get unavailableLocation => _unavailableLocation;
-  ReaderLocation? _unavailableLocation;
+  ReaderLocation? get unavailableLocation => _unavailable?.location;
+
+  /// 最近一次開書取不到正文；每失敗一次是新的一個。
+  ReaderUnavailable? get unavailable => _unavailable;
+  ReaderUnavailable? _unavailable;
 
   /// 讀者在這本書讀到的位置：開書取不到正文時是要開的那一處
   /// （[unavailableLocation]），否則是畫面上的位置。開書取不到時畫面上的
@@ -652,7 +667,7 @@ class ReaderRuntime extends ChangeNotifier {
   /// 只在要開的那一處；失敗頁的重試、換源照這裡，不退回舊的位置。
   ReaderLocation get readingLocation =>
       state.lifecycle == ReaderLifecycle.unavailable
-      ? _unavailableLocation ?? state.visibleLocation
+      ? unavailableLocation ?? state.visibleLocation
       : state.visibleLocation;
 
   bool _targetsAnotherChapterThanOpen(ReaderOperationToken token) {

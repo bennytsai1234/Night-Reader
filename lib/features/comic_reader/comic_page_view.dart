@@ -1,8 +1,11 @@
 import 'dart:ui' as ui;
 
+import 'package:dio/dio.dart' show DioException;
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
+import 'package:night_reader/features/reader/screen/offline_retry.dart';
 import 'package:night_reader/features/source_login/remedy_or_retry.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
@@ -136,19 +139,25 @@ class _ComicPageViewState extends State<ComicPageView> {
         size: size,
         child: DerivedTheme(
           derive: ReaderMenuStyle.paperThemeOf,
-          child: ComicLoadError.view(
-            title: '這張圖載不到',
-            error: error,
+          child: OfflineRetry(
+            failures: widget.images.offline,
+            place: widget.imageKey,
             onRetry: _retry,
-            remedy: remedy,
-            more: [
-              // 本地漫畫沒有網址，灰著留在原位（ADR 0059）。
-              AppStateAction(
-                label: '用網頁開啟',
-                icon: Icons.public_rounded,
-                onPressed: widget.onOpenWeb,
-              ),
-            ],
+            builder: (_, offline) => ComicLoadError.view(
+              title: '這張圖載不到',
+              error: error,
+              offline: offline,
+              onRetry: _retry,
+              remedy: remedy,
+              more: [
+                // 本地漫畫沒有網址，灰著留在原位（ADR 0059）。
+                AppStateAction(
+                  label: '用網頁開啟',
+                  icon: Icons.public_rounded,
+                  onPressed: widget.onOpenWeb,
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -221,31 +230,35 @@ class _FadeInState extends State<_FadeIn> with SingleTickerProviderStateMixin {
 /// 載入失敗時給使用者看的原因。
 abstract final class ComicLoadError {
   /// 單張與整本打不開的畫面，畫在閱讀的紙上：第一格是能解決問題的動作
-  /// （[RemedyOrRetry]），後面接 [more]。
+  /// （[RemedyOrRetry]），後面接 [more]。[offline] 時不寫 [title] 與原因，
+  /// 直接說手機沒有網路。
   static Widget view({
     required String title,
     required Object error,
     required VoidCallback onRetry,
     required SourceFailureRemedy? remedy,
+    bool offline = false,
     List<AppStateAction> more = const [],
   }) => RemedyOrRetry(
     remedy: remedy,
     onRetry: onRetry,
     builder: (_, first) => AppStateView(
       icon: Icons.broken_image_outlined,
-      title: title,
-      description: describe(error),
+      title: offline ? offlineTitle : title,
+      description: offline ? offlineHint : describe(error),
       tone: AppStateTone.error,
       actions: [first, ...more],
     ),
   );
 
+  static final _han = RegExp(r'[㐀-鿿]');
+
+  /// 寫給讀者看的中文原因照用；連線錯誤與其他英文原文換成 [userErrorReason]。
   static String describe(Object error) {
-    if (error is StateError) return error.message;
-    final text = error.toString().replaceFirst(
-      RegExp(r'^\w*(Exception|Error): '),
-      '',
-    );
-    return text;
+    if (error is DioException) return userErrorReason(error);
+    final text = error is StateError
+        ? error.message
+        : error.toString().replaceFirst(RegExp(r'^\w*(Exception|Error): '), '');
+    return _han.hasMatch(text) ? text : userErrorReason(error);
   }
 }

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/network/offline_failures.dart';
 
 import 'comic_page_source.dart';
 
@@ -93,11 +94,17 @@ class ComicStripModel extends ChangeNotifier {
     required int chapterIndex,
     int pageIndex = 0,
     bool Function(int chapterIndex)? isReadable,
+    this.offline,
   }) : _isReadable = isReadable ?? _always,
        _anchorChapter = 0,
        _anchorPage = 0 {
     _setAnchor(chapterIndex, pageIndex);
+    offline?.addListener(_notifyPending);
   }
+
+  /// 哪幾話（話的序號）、哪幾張圖（`ComicImageKey`）是因為手機沒有網路載
+  /// 不到的；沒有給時都照一般失敗。
+  final OfflineFailures? offline;
 
   final ComicPageSource source;
   final int chapterCount;
@@ -332,6 +339,11 @@ class ComicStripModel extends ChangeNotifier {
       result = ComicChapterFailed(error);
     }
     if (_disposed) return;
+    if (result case ComicChapterFailed(:final error)) {
+      offline?.failed(chapterIndex, network: isNetworkFailure(error));
+    } else {
+      offline?.cleared(chapterIndex);
+    }
     _chapters[chapterIndex] = result;
     if (prefetch && result is ComicChapterFailed) {
       _prefetchFailed.add(chapterIndex);
@@ -443,6 +455,7 @@ class ComicStripModel extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    offline?.removeListener(_notifyPending);
     _releaseWaiters();
     super.dispose();
   }
