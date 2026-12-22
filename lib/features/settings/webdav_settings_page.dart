@@ -93,9 +93,7 @@ class _WebDavSettingsPageState extends State<WebDavSettingsPage> {
       final navigator = Navigator.of(context);
       final host = navigator.overlay!.context;
       // 使用者已經按了返回、動畫還在播：再返回一次會把「同步空間」也關掉。
-      final route = ModalRoute.of(context);
-      if (route == null || !route.isCurrent) return;
-      navigator.pop();
+      if (ModalRoute.of(context)?.isCurrent ?? false) navigator.pop();
       if (!host.mounted) return;
       await runFullSync(host, _sync);
     } catch (error, stackTrace) {

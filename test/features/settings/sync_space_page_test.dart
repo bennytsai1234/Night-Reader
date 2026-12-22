@@ -328,7 +328,7 @@ void main() {
   });
 
   // 返回的動畫還在播時連上：不能把底下的「同步空間」也關掉。
-  testWidgets('返回途中連上 WebDAV，不會多退一頁', (tester) async {
+  testWidgets('返回途中連上 WebDAV：不會多退一頁，照樣全面同步', (tester) async {
     final gate = Completer<void>();
     await pump(tester, _Auth(), store: _Store(beforeCheck: gate.future));
     await tester.tap(find.text('WebDAV'));
@@ -348,6 +348,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(SyncSpacePage), findsOneWidget);
     expect(find.text('停用同步'), findsOneWidget);
+    // 剛選好的空間照樣先全面同步一次（ADR 0046）。
+    expect(find.textContaining('上次全面同步：'), findsOneWidget);
   });
 
   testWidgets('WebDAV opens its own page', (tester) async {
