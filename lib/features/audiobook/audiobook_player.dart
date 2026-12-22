@@ -13,6 +13,7 @@ import 'package:night_reader/core/database/dao/read_record_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/engine/web_book/audio_url_resolver.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/network/offline_failures.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -758,7 +759,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     final stored = await _chapterStore.getByBook(book.bookUrl);
     if (stored.isNotEmpty) return stored;
     final fetched = await _sourceService.getChapterList(source, book);
-    if (fetched.isEmpty) throw StateError('目錄是空的');
+    if (fetched.isEmpty) throw TocEmptyException('目錄是空的');
     for (var i = 0; i < fetched.length; i++) {
       fetched[i]
         ..index = i

@@ -35,6 +35,7 @@ bool isNetworkFailure(Object? error) => switch (error) {
   RuleJsResourceLimitException() => false,
   ContentEmptyException() ||
   TocEmptyException() ||
+  SourceException() ||
   RuleJsException() ||
   ParsingException() => true,
   _ => false,

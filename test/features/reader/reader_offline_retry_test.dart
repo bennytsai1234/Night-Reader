@@ -1,6 +1,8 @@
 // 手機沒有網路時開書：說明原因，連上後替讀者重試正在看的這一章一次。
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/features/reader/screen/offline_retry.dart';
@@ -23,6 +25,7 @@ void main() {
     bool? online = false,
     bool reachable = false,
     bool withContent = false,
+    bool withToc = true,
   }) async {
     setUpPhone(tester);
     phone = FakeDeviceNetwork(online: online);
@@ -33,6 +36,12 @@ void main() {
     await tester.runAsync(() async {
       await setUpApp();
       await seedLibrary(withContent: withContent);
+      if (!withToc) {
+        final books = await getIt<BookDao>().getInBookshelf();
+        for (final book in books) {
+          await getIt<ChapterDao>().deleteByBook(book.bookUrl);
+        }
+      }
       await getIt<BookSourceDao>().upsert(
         BookSource.fromJson({
           'bookSourceUrl': kOrigin,
@@ -103,6 +112,12 @@ void main() {
     await rest(tester);
     await rest(tester);
     expect(site.requests, requests);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('書源接住連線失敗、只回空的目錄：一樣說沒有網路', (tester) async {
+    await openBook(tester, reachable: true, withToc: false);
+    expect(find.text(offlineTitle), findsOneWidget);
     await tearDownApp(tester);
   });
 

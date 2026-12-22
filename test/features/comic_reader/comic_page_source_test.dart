@@ -6,6 +6,7 @@ import 'package:archive/archive_io.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/comic/comic_chapter_download.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -57,6 +58,18 @@ class _Site extends BookSourceService {
     }
     return served;
   }
+}
+
+/// 書源程式接住連線失敗，正文裡沒有圖。
+class _EmptySite extends BookSourceService {
+  @override
+  Future<List<String>> getComicPageUrls(
+    BookSource source,
+    Book book,
+    BookChapter chapter, {
+    bool remember = true,
+    CancelToken? cancelToken,
+  }) async => throw const FormatException('這一話的正文裡沒有圖');
 }
 
 void main() {
@@ -144,5 +157,31 @@ void main() {
     expect(await pages.bytesOf(0, page, refresh: true), good);
     expect(site.fetches, 2);
     expect(await pages.bytesOf(0, page), good, reason: '重抓的存回暫存資料夾');
+  });
+
+  test('正文裡沒有圖：當成網站沒給內容，不是檔案壞了', () async {
+    final book = Book(bookUrl: 'https://comic.test/b', name: '長夜');
+    final pages = NetworkComicPageSource(
+      book: book,
+      source: BookSource(bookSourceUrl: 'https://comic.test'),
+      chapters: [
+        BookChapter(
+          url: 'https://comic.test/c9',
+          title: '第9話',
+          bookUrl: book.bookUrl,
+        ),
+      ],
+      service: _EmptySite(),
+    );
+    await expectLater(
+      pages.pagesOf(0),
+      throwsA(
+        isA<ContentEmptyException>().having(
+          (e) => e.message,
+          'message',
+          '這一話的正文裡沒有圖',
+        ),
+      ),
+    );
   });
 }

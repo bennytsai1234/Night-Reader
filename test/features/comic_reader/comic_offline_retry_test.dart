@@ -164,6 +164,12 @@ void main() {
     expect(phone.calls.last, 'unwatch');
   });
 
+  testWidgets('書源接住連線失敗、只回空的目錄：一樣說沒有網路', (tester) async {
+    await tester.runAsync(FakeWebsite().install);
+    await open(tester, online: false, toc: const []);
+    expect(find.text(offlineTitle), findsOneWidget);
+  });
+
   testWidgets('這一話載不到：連上後只重試這一話，不重試別話', (tester) async {
     final source = _Source(reachable: false);
     await open(tester, online: false, source: source);

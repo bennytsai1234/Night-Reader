@@ -56,6 +56,7 @@ void main() {
       for (final error in <Object>[
         ContentEmptyException('章節內容為空'),
         TocEmptyException('目錄為空'),
+        SourceException('沒有取得音訊網址'),
         ParsingException('解析失敗'),
         RuleJsException('規則出錯'),
       ]) {

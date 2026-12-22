@@ -10,6 +10,7 @@ import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/engine/web_book/audio_url_resolver.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -27,6 +28,9 @@ const _origin = 'https://audio.test';
 /// 書源：[reachable] 是 false 時連不上。
 class _Service extends FakeAudioSourceService {
   bool reachable = true;
+
+  /// 書源程式自己接住連線失敗，回空的目錄、沒有網址的正文。
+  bool swallows = false;
   int tocRequests = 0;
 
   void _connect() {
@@ -43,6 +47,7 @@ class _Service extends FakeAudioSourceService {
     bool requireComplete = false,
   }) async {
     tocRequests++;
+    if (swallows && !reachable) return const [];
     _connect();
     return _chapters(book);
   }
@@ -54,6 +59,7 @@ class _Service extends FakeAudioSourceService {
     BookChapter chapter, {
     CancelToken? cancelToken,
   }) {
+    if (swallows && !reachable) throw SourceException('沒有取得音訊網址');
     final request = super.getAudioRequest(source, book, chapter);
     _connect();
     return request;
@@ -103,6 +109,7 @@ void main() {
     required bool reachable,
     bool withToc = true,
     bool play = true,
+    bool swallows = false,
   }) async {
     tester.view
       ..physicalSize = const Size(1179, 2556)
@@ -111,7 +118,9 @@ void main() {
     phone = FakeDeviceNetwork(online: online);
     db = AppDatabase.forTesting(NativeDatabase.memory());
     engine = FakeAudioEngine();
-    service = _Service()..reachable = reachable;
+    service = _Service()
+      ..reachable = reachable
+      ..swallows = swallows;
     player = AudiobookPlayer(
       engine: () => engine,
       bookDao: BookDao(db),
@@ -173,6 +182,24 @@ void main() {
     expect(find.text(offlineTitle), findsNothing);
     await close(tester);
   });
+
+  for (final (name, withToc) in [('空的目錄', false), ('沒有網址', true)]) {
+    testWidgets('書源接住連線失敗、只回$name：一樣說沒有網路，連上後接著播', (tester) async {
+      await open(
+        tester,
+        online: false,
+        reachable: false,
+        withToc: withToc,
+        swallows: true,
+      );
+      expect(find.text(withToc ? offlineNotice : offlineTitle), findsOneWidget);
+      service.reachable = true;
+      await phone.change(true);
+      await settle(tester);
+      expect(player.phase, AudiobookPhase.playing);
+      await close(tester);
+    });
+  }
 
   testWidgets('從桌面捷徑進來不出聲的：連上後開好停著', (tester) async {
     await open(

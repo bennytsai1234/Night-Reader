@@ -230,7 +230,10 @@ class ReaderChapterRepository {
     }
     final fetched = await _loadChapterListFromSource(source);
     if (fetched.isEmpty) {
-      throw const ReaderContentUnavailableException('章節目錄載入失敗: 目錄為空');
+      throw ReaderContentUnavailableException(
+        '章節目錄載入失敗: 目錄為空',
+        cause: TocEmptyException('目錄為空'),
+      );
     }
     for (var i = 0; i < fetched.length; i++) {
       fetched[i].index = i;

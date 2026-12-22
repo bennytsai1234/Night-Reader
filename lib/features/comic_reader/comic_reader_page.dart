@@ -15,6 +15,7 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -322,6 +323,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
         _source = source;
         if (chapters.isEmpty) {
           chapters = await BookSourceService().getChapterList(source, _book);
+          if (chapters.isEmpty) throw TocEmptyException('目錄是空的');
           if (_book.isInBookshelf) {
             chapters = await getIt<ChapterDao>().fillMissingChapters(
               _book.bookUrl,
