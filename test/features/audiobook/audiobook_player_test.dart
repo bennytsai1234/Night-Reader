@@ -2928,6 +2928,394 @@ void main() {
     });
   });
 
+  group('失敗、中斷與重按', () {
+    /// 等到 [done]：載入要讀檔案系統，花的時間不固定。
+    Future<void> until(bool Function() done) async {
+      final clock = Stopwatch()..start();
+      while (!done() && clock.elapsed < const Duration(seconds: 5)) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+    }
+
+    test('換到抓不到的一集後，引擎還裝著上一集：它回報的位置不算這一集的，重試從這一集開頭播', () async {
+      await player.open(book);
+      await pumpEventQueue();
+      engine.advance(const Duration(minutes: 10));
+      source.failing.add('https://audio.test/ep1');
+      await player.playChapter(1);
+      expect(player.phase, AudiobookPhase.failed);
+
+      // 上一集停著，緩衝好的長度變了，引擎照樣回報上一集停的位置。
+      engine.advance(const Duration(minutes: 10));
+      expect(player.position.value, Duration.zero);
+
+      source.failing.clear();
+      await player.play();
+      expect(engine.opened.last.$1.toString(), 'https://audio.test/ep1.mp3');
+      expect(engine.opened.last.$2, Duration.zero);
+    });
+
+    test('換到抓不到的一集後，上一集晚到的錯不蓋掉這一集的原因', () async {
+      await player.open(book);
+      await pumpEventQueue();
+      source.failing.add('https://audio.test/ep1');
+      await player.playChapter(1);
+      final reason = player.error;
+      expect(reason, isNotNull);
+
+      engine.fail(const FormatException('上一集的錯'));
+      expect(player.error, reason);
+    });
+
+    test('上一集還在等資料時換到抓不到的一集：播放鍵不再轉圈', () async {
+      await player.open(book);
+      await pumpEventQueue();
+      engine.buffer(true);
+      source.failing.add('https://audio.test/ep1');
+      await player.playChapter(1);
+
+      expect(player.phase, AudiobookPhase.failed);
+      expect(player.loading, isFalse);
+    });
+
+    test('通話中換集、載入途中通話結束：引擎接回去的上一集不出聲，載好播選的那一集', () async {
+      await player.open(book);
+      await pumpEventQueue();
+      // 引擎（just_audio）被來電打斷時自己停、結束時自己接。
+      await engine.pause();
+      source.gate = Completer<void>();
+      final switching = player.playChapter(1);
+      await pumpEventQueue();
+      expect(player.phase, AudiobookPhase.loading);
+      await engine.play();
+      await pumpEventQueue();
+      expect(engine.playing, isFalse);
+
+      source.gate!.complete();
+      await switching;
+      expect(engine.opened.last.$1.toString(), 'https://audio.test/ep1.mp3');
+      expect(player.playing, isTrue);
+    });
+
+    test('通話中換到抓不到的一集：通話結束後，引擎接回去的上一集不出聲', () async {
+      await player.open(book);
+      await pumpEventQueue();
+      await engine.pause();
+      source.failing.add('https://audio.test/ep1');
+      await player.playChapter(1);
+      expect(player.phase, AudiobookPhase.failed);
+
+      await engine.play();
+      await pumpEventQueue();
+      expect(engine.playing, isFalse);
+      expect(player.phase, AudiobookPhase.failed);
+    });
+
+    test('選集等存進度時上一集出錯：選的那一集照樣載好播', () async {
+      final gated = _GatedBookDao(db);
+      final own = gatedPicker(gated);
+      await own.open(book);
+      await pumpEventQueue();
+      final gate = Completer<void>();
+      gated.gates.add(gate);
+      final switching = own.playChapter(1);
+      await pumpEventQueue();
+      engine.fail(StateError('斷線'));
+      gate.complete();
+      await switching;
+
+      expect(engine.opened.last.$1.toString(), 'https://audio.test/ep1.mp3');
+      expect(own.playing, isTrue);
+      expect(own.error, isNull);
+    });
+
+    for (final (name, stopAt) in <(String, Future<void> Function())>[
+      ('這一集播不出來', () async => engine.fail(StateError('斷線'))),
+      ('播完', () async => engine.finish()),
+    ]) {
+      test('$name時選了別集、等存進度時又按播放：播選的那一集，之後播完照樣接下一集', () async {
+        final gated = _GatedBookDao(db);
+        final own = gatedPicker(gated);
+        await own.open(book, chapterIndex: 3);
+        await pumpEventQueue();
+        await stopAt();
+        await pumpEventQueue();
+        final gate = Completer<void>();
+        gated.gates.add(gate);
+        final switching = own.playChapter(1);
+        await pumpEventQueue();
+        final playing = own.play();
+        await pumpEventQueue();
+        gate.complete();
+        await switching;
+        await playing;
+        await pumpEventQueue();
+        expect(own.chapterIndex, 1);
+        expect(own.playing, isTrue);
+
+        final next = engine.nextOpen;
+        engine.finish();
+        await next.timeout(const Duration(seconds: 5));
+        await pumpEventQueue();
+        expect(own.chapterIndex, 2);
+      });
+    }
+
+    test('暫停中選了別集、等存進度時又按播放：上一集不出聲', () async {
+      final gated = _GatedBookDao(db);
+      final own = gatedPicker(gated);
+      await own.open(book);
+      await own.pause();
+      await pumpEventQueue();
+      final gate = Completer<void>();
+      gated.gates.add(gate);
+      final switching = own.playChapter(1);
+      await pumpEventQueue();
+      await own.play();
+      await pumpEventQueue();
+      expect(engine.playing, isFalse);
+      gate.complete();
+      await switching;
+      expect(engine.opened.last.$1.toString(), 'https://audio.test/ep1.mp3');
+      expect(own.playing, isTrue);
+    });
+
+    for (final (name, act) in <(String, Future<void> Function())>[
+      ('一集播完', () async => engine.finish()),
+      ('按了下一集', () => player.next()),
+      ('按了播放', () => player.play()),
+    ]) {
+      test('停止還在收尾時$name：停止算數，不再出聲', () async {
+        await player.open(book);
+        await pumpEventQueue();
+        if (name == '按了播放') await player.pause();
+        final stopGate = engine.stopGate = Completer<void>();
+        final stopped = player.stop();
+        await pumpEventQueue();
+        unawaited(act());
+        await pumpEventQueue();
+        stopGate.complete();
+        await stopped;
+        await pumpEventQueue();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+
+        expect(player.book, isNull);
+        expect(player.phase, AudiobookPhase.idle);
+        expect(engine.playing, isFalse);
+        expect(engine.opened, hasLength(1));
+      });
+    }
+
+    test('停止還在收尾時又開同一本：照樣開好接著播', () async {
+      await player.open(book);
+      await pumpEventQueue();
+      final stopGate = engine.stopGate = Completer<void>();
+      final stopped = player.stop();
+      await pumpEventQueue();
+      final opening = player.open(book);
+      await pumpEventQueue();
+      stopGate.complete();
+      await stopped;
+      await opening;
+
+      expect(player.isCurrent(book), isTrue);
+      expect(player.playing, isTrue);
+    });
+
+    test('停止還沒停妥就開別本：先按的停止晚完成，不把後開的那本收掉', () async {
+      final other = await bookWithoutChapters();
+      source.chapterList = Completer();
+      await player.open(book);
+      await pumpEventQueue();
+      // 引擎停過一次，第二次停立刻回來，比第一次先完成。
+      final stopGate = engine.stopGate = Completer<void>();
+      final stopped = player.stop();
+      await pumpEventQueue();
+      engine.stopGate = null;
+      final opening = player.open(other);
+      await pumpEventQueue();
+      stopGate.complete();
+      await stopped;
+      await pumpEventQueue();
+      source.chapterList!.complete([
+        for (var i = 0; i <= 6; i++)
+          BookChapter(
+            url: 'https://audio.test/b2/ep$i',
+            title: '第 $i 集',
+            bookUrl: other.bookUrl,
+            index: i,
+          ),
+      ]);
+      await opening;
+
+      expect(player.book?.bookUrl, other.bookUrl);
+      expect(player.playing, isTrue);
+    });
+
+    test('開書還在抓目錄時從目錄點了某一集：開好播點的那一集', () async {
+      final other = await bookWithoutChapters();
+      source.chapterList = Completer();
+      final opening = player.open(other, play: false);
+      await pumpEventQueue();
+      await player.open(other, chapterIndex: 2);
+      source.chapterList!.complete([
+        for (var i = 0; i <= 6; i++)
+          BookChapter(
+            url: 'https://audio.test/b2/ep$i',
+            title: '第 $i 集',
+            bookUrl: other.bookUrl,
+            index: i,
+          ),
+      ]);
+      await opening;
+
+      expect(
+        engine.opened.single.$1.toString(),
+        'https://audio.test/b2/ep2.mp3',
+      );
+      expect(player.playing, isTrue);
+    });
+
+    test('從目錄點某一集開書沒開成，按播放鍵重試：播點的那一集', () async {
+      final other = await bookWithoutChapters();
+      source.chapterList = Completer()..complete(null);
+      await player.open(other, chapterIndex: 2);
+      expect(player.phase, AudiobookPhase.openFailed);
+      source.chapterList = Completer()
+        ..complete([
+          for (var i = 0; i <= 6; i++)
+            BookChapter(
+              url: 'https://audio.test/b2/ep$i',
+              title: '第 $i 集',
+              bookUrl: other.bookUrl,
+              index: i,
+            ),
+        ]);
+      await player.play();
+
+      expect(
+        engine.opened.single.$1.toString(),
+        'https://audio.test/b2/ep2.mp3',
+      );
+    });
+
+    test('預先解析好的網址過期了：重新向書源要一次，照樣接著播下一集', () async {
+      await player.open(book);
+      await pumpEventQueue();
+      expect(source.resolved.last, 'https://audio.test/ep3');
+      final asked = source.resolved.length;
+      engine.failNextOpen = true;
+      engine.finish();
+      await until(() => engine.opened.length == 3);
+      await pumpEventQueue();
+
+      expect(source.resolved.skip(asked), contains('https://audio.test/ep3'));
+      expect(player.chapterIndex, 3);
+      expect(player.playing, isTrue);
+      expect(player.error, isNull);
+    });
+
+    test('拔耳機停下後雲端進度才晚到、播放器頁沒開著：換過去也停著，不自己出聲', () async {
+      final gate = Completer<void>();
+      sync
+        ..pullGate = gate
+        ..pulled = cloudAt(3, 1000);
+      await player.open(book);
+      // 引擎（just_audio）拔耳機時自己停。
+      await engine.pause();
+      expect(player.phase, AudiobookPhase.paused);
+
+      final opening = engine.nextOpen;
+      gate.complete();
+      await opening.timeout(const Duration(seconds: 5));
+      await pumpEventQueue();
+
+      expect(player.chapterIndex, 3);
+      expect(engine.playing, isFalse);
+      expect(player.phase, AudiobookPhase.paused);
+    });
+
+    test('接晚到的雲端進度、上一集還沒停聲時按了暫停：換過去也停著', () async {
+      final gate = Completer<void>();
+      sync
+        ..pullGate = gate
+        ..pulled = cloudAt(3, 1000);
+      await player.open(book);
+      await pumpEventQueue();
+      final pauseGate = engine.pauseGate = Completer<void>();
+      final opening = engine.nextOpen;
+      gate.complete();
+      await pumpEventQueue();
+      final paused = player.pause();
+      await pumpEventQueue();
+      pauseGate.complete();
+      await paused;
+      await opening.timeout(const Duration(seconds: 5));
+      await pumpEventQueue();
+
+      expect(engine.playing, isFalse);
+      expect(player.phase, AudiobookPhase.paused);
+    });
+
+    test('有聲書還在開時開始朗讀：開好後停著，不把朗讀搶停', () async {
+      final other = OtherPlaybackOwner();
+      source.gate = Completer<void>();
+      final opening = player.open(book);
+      await until(() => player.phase == AudiobookPhase.loading);
+      expect(player.phase, AudiobookPhase.loading);
+      playback.show(
+        other,
+        item: const NowPlaying(
+          id: 'tts#1',
+          title: '第一章',
+          bookName: '別本',
+          author: '',
+        ),
+        playing: true,
+        controls: const {},
+      );
+      source.gate!.complete();
+      await opening;
+      await pumpEventQueue();
+
+      expect(other.pauses, 0);
+      expect(player.phase, AudiobookPhase.paused);
+      expect(engine.playing, isFalse);
+    });
+
+    test('有聲書打不開之後開始朗讀：不再當成還在載入去暫停它', () async {
+      final broken = await bookWithoutChapters();
+      source.chapterList = Completer()..complete(null);
+      await player.open(broken);
+      expect(player.phase, AudiobookPhase.openFailed);
+      final presses = player.interactions;
+      playback.show(
+        OtherPlaybackOwner(),
+        item: const NowPlaying(
+          id: 'tts#1',
+          title: '第一章',
+          bookName: '別本',
+          author: '',
+        ),
+        playing: true,
+        controls: const {},
+      );
+      expect(player.interactions, presses);
+    });
+
+    test('同步或還原帶來別的定時：下次開書照新的倒數', () async {
+      SharedPreferences.setMockInitialValues({PreferKey.ttsTimer: 15});
+      await player.open(book);
+      expect(player.sleepTimer.option, SleepTimerOption.minutes15);
+      await player.stop();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(PreferKey.ttsTimer, 60);
+      await player.open(book);
+
+      expect(player.sleepTimer.option, SleepTimerOption.minutes60);
+    });
+  });
+
   test('音訊網址取正文第一個非空行，去掉縮排', () {
     expect(
       AudioUrlResolver.firstUrl('\n　　https://a.test/1.mp3\n　　x'),

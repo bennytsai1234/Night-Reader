@@ -66,6 +66,10 @@ class FakeAudioEngine implements AudioEngine {
     _opens.add(null);
     await openGate?.future;
     if (failingOpens.contains(uri.toString())) throw StateError('播不出來');
+    if (failNextOpen) {
+      failNextOpen = false;
+      throw StateError('網址過期');
+    }
     lastHeaders = headers;
     position = start;
     duration = const Duration(minutes: 20);
@@ -89,6 +93,9 @@ class FakeAudioEngine implements AudioEngine {
   /// 開這幾個網址時失敗（那一集播不出來）。
   final Set<String> failingOpens = {};
 
+  /// 下一次開失敗，之後同一個網址照樣開得了（預先解析的網址過期）。
+  bool failNextOpen = false;
+
   @override
   Future<void> pause() async {
     await pauseGate?.future;
@@ -109,8 +116,9 @@ class FakeAudioEngine implements AudioEngine {
 
   @override
   Future<void> stop() async {
-    await stopGate?.future;
+    // just_audio 一叫就回報停了，再等平台收好。
     _setPlaying(false);
+    await stopGate?.future;
   }
 
   @override
