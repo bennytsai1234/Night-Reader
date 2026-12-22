@@ -1267,17 +1267,20 @@ void main() {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
-    // 第一章只夠填滿排版時的高度。變高後要等第二章送到才補得滿，等多久
-    // 由測試決定，不看排版快慢。
+    // 開在第二章，只夠填滿排版時的高度。變高後要等第三章送到才補得滿，
+    // 等多久由測試決定，不看排版快慢。往回的第一章已排好，隨時有得捲。
     String lines(int count) => List.filled(count, '窗外的雨停了，巷口的燈也亮了。').join('\n');
-    final secondChapter = Completer<String>();
+    final nextChapter = Completer<String>();
     await pumpReader(
       tester,
       waitForOpen: false,
       customRuntime: makeReaderRuntime(
-        chapterCount: 2,
-        contentLoader: (index, _) =>
-            index == 0 ? Future.value(lines(32)) : secondChapter.future,
+        initialLocation: const ReaderLocation(chapterIndex: 1, charOffset: 0),
+        contentLoader: (index, _) => switch (index) {
+          0 => Future.value(lines(160)),
+          1 => Future.value(lines(32)),
+          _ => nextChapter.future,
+        },
       ),
     );
 
@@ -1297,9 +1300,9 @@ void main() {
     final position = scrollPosition(tester);
     final start = position.pixels;
     const down = Offset(200, 400);
-    await tester.dragFrom(down, const Offset(0, -128));
+    await tester.dragFrom(down, const Offset(0, 128));
     expect(position.pixels, start, reason: '動畫省略也不能先捲再被拉回');
-    secondChapter.complete(lines(160));
+    nextChapter.complete(lines(160));
     for (var i = 0; i < 200 && !reader.runtime.state.hasStableWorld; i++) {
       await tester.pump(const Duration(milliseconds: 16));
     }
