@@ -1048,8 +1048,8 @@ class _ControlDock extends StatelessWidget {
               NumberStepperRow(
                 label: '倍速',
                 value: player.speed,
-                min: 0.5,
-                max: 3,
+                min: AudiobookPlayer.minSpeed,
+                max: AudiobookPlayer.maxSpeed,
                 step: 0.25,
                 fractionDigits: 2,
                 trimZeroFraction: true,
