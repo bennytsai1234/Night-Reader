@@ -1147,7 +1147,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   // --- 引擎事件 ---
 
   /// 引擎回報播或停：只在這一集開好時換播著或暫停；載入中是上一集停聲，
-  /// 播完、播不出來時引擎跟著停，都不改階段。
+  /// 播完、播不出來時引擎跟著停，都不改階段。這些時候引擎自己播起來，是被
+  /// 來電打斷的上一集（或播不出來的這一集）在通話結束後自己接回去：叫它停。
   void _onPlaying(bool playing) {
     final AudiobookPhase next;
     switch ((_phase, playing)) {
@@ -1155,7 +1156,13 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         next = AudiobookPhase.playing;
       case (AudiobookPhase.playing, false):
         next = AudiobookPhase.paused;
+      case (AudiobookPhase.playing, true):
+        return;
       default:
+        final engine = _engine;
+        if (playing && engine != null && engine.playing) {
+          unawaited(engine.pause());
+        }
         return;
     }
     _moveTo(next);

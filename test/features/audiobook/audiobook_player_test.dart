@@ -2969,6 +2969,39 @@ void main() {
       expect(player.phase, AudiobookPhase.failed);
       expect(player.loading, isFalse);
     });
+
+    test('通話中換集、載入途中通話結束：引擎接回去的上一集不出聲，載好播選的那一集', () async {
+      await player.open(book);
+      await pumpEventQueue();
+      // 引擎（just_audio）被來電打斷時自己停、結束時自己接。
+      await engine.pause();
+      source.gate = Completer<void>();
+      final switching = player.playChapter(1);
+      await pumpEventQueue();
+      expect(player.phase, AudiobookPhase.loading);
+      await engine.play();
+      await pumpEventQueue();
+      expect(engine.playing, isFalse);
+
+      source.gate!.complete();
+      await switching;
+      expect(engine.opened.last.$1.toString(), 'https://audio.test/ep1.mp3');
+      expect(player.playing, isTrue);
+    });
+
+    test('通話中換到抓不到的一集：通話結束後，引擎接回去的上一集不出聲', () async {
+      await player.open(book);
+      await pumpEventQueue();
+      await engine.pause();
+      source.failing.add('https://audio.test/ep1');
+      await player.playChapter(1);
+      expect(player.phase, AudiobookPhase.failed);
+
+      await engine.play();
+      await pumpEventQueue();
+      expect(engine.playing, isFalse);
+      expect(player.phase, AudiobookPhase.failed);
+    });
   });
 
   test('音訊網址取正文第一個非空行，去掉縮排', () {
