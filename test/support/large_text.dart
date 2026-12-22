@@ -296,6 +296,17 @@ OpenScreen page(Widget Function() build, {List<String> then = const []}) =>
       }
     };
 
+/// 關掉 App 改資料再重開：App 開著時刪資料，查詢和寫入會互相等到逾時。
+Future<void> reopenAppAfter(
+  WidgetTester tester,
+  Future<void> Function() change,
+) async {
+  await tester.pumpWidget(const SizedBox.shrink());
+  await settle(tester, const Duration(milliseconds: 300));
+  await tester.runAsync(change);
+  await pumpApp(tester);
+}
+
 /// 從書架依序點 [labels]。
 OpenScreen tapping(List<String> labels) => (tester) async {
   for (final label in labels) {

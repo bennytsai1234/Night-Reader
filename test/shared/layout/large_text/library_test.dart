@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
@@ -182,14 +181,11 @@ void main() {
       'shelf_select': _holding('夜雨聽書', ['選取', '長安十二時辰之外']),
       'shelf_empty': (tester) async {
         await tapOn(tester, '完成');
-        await tester.runAsync(() async {
+        await reopenAppAfter(tester, () async {
           for (final book in await getIt<BookDao>().getInBookshelf()) {
             await getIt<BookDao>().deleteByUrl(book.bookUrl);
           }
         });
-        await tester.pumpWidget(const SizedBox.shrink());
-        await settle(tester, const Duration(milliseconds: 300));
-        await pumpApp(tester);
       },
       'stats_empty': (tester) async {
         await tester.runAsync(() async {

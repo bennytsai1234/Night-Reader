@@ -214,6 +214,8 @@ Future<void> _seed() async {
   final keywords = getIt<SearchKeywordDao>();
   for (final word in ['夜雨聽書', '沈知秋', _longName]) {
     await keywords.saveKeyword(word);
+    // 時間相同時順序不定，每次畫的先後就不一樣。
+    await Future<void>.delayed(const Duration(milliseconds: 2));
   }
   await getIt<AiFindDao>().upsertAll([
     _record(),
@@ -322,15 +324,12 @@ void main() {
         ),
         // 會清掉書源，放最後。
         'explore_empty': (tester) async {
-          await tester.pumpWidget(const SizedBox.shrink());
-          await settle(tester, const Duration(milliseconds: 300));
-          await tester.runAsync(() async {
+          await reopenAppAfter(tester, () async {
             final dao = getIt<BookSourceDao>();
             for (final source in await dao.getAll()) {
               await dao.deleteByUrl(source.bookSourceUrl);
             }
           });
-          await pumpApp(tester);
           await tapOn(tester, '發現');
         },
       },

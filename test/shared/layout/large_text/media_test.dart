@@ -7,6 +7,7 @@ import 'package:night_reader/features/audiobook/audiobook_page.dart';
 import 'package:night_reader/features/audiobook/audiobook_player.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/comic_reader/comic_chapter_transition.dart';
+import 'package:night_reader/features/comic_reader/comic_page_view.dart';
 import 'package:night_reader/shared/navigation/book_open_route.dart';
 
 import '../../../support/app_harness.dart';
@@ -106,6 +107,32 @@ void main() {
         'audiobook_speed': audioPage(['倍速']),
         'audiobook_timer': audioPage(['定時']),
         'audiobook_timer_custom': audioPage(['定時', '自訂']),
+        'comic_page_failed': page(
+          () => Scaffold(
+            body: ComicLoadError.view(
+              title: '這一張載入失敗',
+              error: StateError('書源要登入，登入書源後重試'),
+              onRetry: () {},
+              remedy: null,
+              onRemedy: (_) async {},
+              onOpenWeb: () {},
+            ),
+          ),
+        ),
+        // 沒存目錄、書源也抓不到；會換掉正在播的書，放最後。
+        'audiobook_failed': page(
+          () => AudiobookPage(
+            book: Book(
+              bookUrl: 'https://audio.example.com/book/9',
+              origin: audio.$1.origin,
+              originName: audio.$1.originName,
+              name: '失落的有聲書',
+              author: '佚名',
+              type: audio.$1.type,
+            ),
+            player: audio.$2,
+          ),
+        ),
       },
     );
     unawaited(audio.$2.stop());

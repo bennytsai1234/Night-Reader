@@ -1,3 +1,4 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -106,6 +107,11 @@ void main() {
         'reader_toc_highlights': _menu(['目錄', '標註']),
         'reader_toc_highlight': _menu(['目錄', '標註', '傘是舊的，後面還會出現。']),
         'reader_toc_search': _menu(['目錄', '搜尋目錄']),
+        'reader_toc_no_match': (tester) async {
+          await _menu(['目錄', '搜尋目錄'])(tester);
+          await tester.enterText(find.byType(TextField).last, '沒有這一章');
+          await tapOn(tester, '搜尋');
+        },
         'reader_highlight': popup(
           (context) => AppBottomSheet.showCustom<void>(
             context: context,
@@ -145,6 +151,15 @@ void main() {
           ),
         ),
         'reader_unavailable': tapping(['失落的書']),
+        // 會清掉書籤與標註，放最後。
+        'reader_toc_bookmarks_empty': (tester) async {
+          await reopenAppAfter(tester, () async {
+            await getIt<BookmarkDao>().deleteByIds([1]);
+            await getIt<HighlightDao>().deleteByIds([1]);
+          });
+          await _menu(['目錄', '書籤'])(tester);
+        },
+        'reader_toc_highlights_empty': _menu(['目錄', '標註']),
       },
     );
   });

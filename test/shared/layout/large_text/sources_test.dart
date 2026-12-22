@@ -10,6 +10,7 @@ import 'package:night_reader/features/source_login/source_browser_page.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
 import 'package:night_reader/features/source_manager/source_debug_page.dart';
 import 'package:night_reader/features/source_manager/source_editor_page.dart';
+import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
 import 'package:night_reader/features/source_manager/widgets/import_preview_sheet.dart';
 import 'package:night_reader/features/source_manager/widgets/source_group_dialogs.dart';
@@ -35,6 +36,8 @@ final _source = BookSource(
     {name: "密碼", type: "password"},
     {name: "切換線路", type: "button", action: "line()"},
     {name: "取得驗證碼簡訊", type: "button", action: "sms()"},
+    {name: "用手機號碼登入另一個帳號", type: "button", action: "phone()"},
+    {name: "登出", type: "button", action: "out()"},
   ]''',
   ruleSearch: SearchRule(bookList: 'class.result@tag.li', checkKeyWord: '夜雨'),
   ruleToc: TocRule(chapterList: 'class.toc@tag.a'),
@@ -182,6 +185,18 @@ void main() {
         'debug_input': popup(
           (context) => SourceManagerDialogs.showDebugInput(context, _source),
         ),
+        // 會清掉書源，放最後。
+        'manager_empty': (tester) async {
+          await reopenAppAfter(tester, () async {
+            final dao = getIt<BookSourceDao>();
+            for (final source in await dao.getAll()) {
+              await dao.deleteByUrl(source.bookSourceUrl);
+            }
+          });
+          await _manager()(tester);
+        },
+        'manager_groups_empty': _manager(['更多操作', '分組與篩選', '管理分組']),
+        'search_no_source': page(() => const SearchPage()),
       },
     );
   });
