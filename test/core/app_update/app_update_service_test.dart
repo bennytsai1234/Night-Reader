@@ -12,6 +12,9 @@ class _ReleaseApi implements HttpClientAdapter {
   final Object list;
   final paths = <String>[];
 
+  /// 每次請求的頁碼（沒帶 `page` 時是第 1 頁）。
+  final pages = <int>[];
+
   @override
   Future<ResponseBody> fetch(
     RequestOptions options,
@@ -19,6 +22,7 @@ class _ReleaseApi implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     paths.add(options.uri.path);
+    pages.add(int.parse(options.uri.queryParameters['page'] ?? '1'));
     Object body = list;
     // 清單照 page／per_page 分頁，和 GitHub 一樣。
     final query = options.uri.queryParameters;
@@ -275,23 +279,28 @@ void main() {
       ],
     );
 
-    setUp(api.paths.clear);
+    setUp(() {
+      api.paths.clear();
+      api.pages.clear();
+    });
 
     test('stable channel lists releases only, newest first', () async {
-      final notes = await _service(api, '0.3.3').fetchReleaseNotes();
+      final batch = await _service(api, '0.3.3').fetchReleaseNotes();
+      final notes = batch.notes;
 
       expect(notes.map((note) => note.versionName), ['0.3.3', '0.3.2']);
       expect(notes.map((note) => note.isCurrent), [true, false]);
       expect(notes.first.publishedAt, DateTime.utc(2026, 9, 20, 8).toLocal());
       expect(notes.last.publishedAt, isNull);
       expect(api.paths.single, endsWith('/releases'));
+      expect(batch.isLastPage, isTrue);
     });
 
     test('beta channel adds betas but never drafts', () async {
-      final notes = await _service(
+      final notes = (await _service(
         api,
         '0.3.4-beta.4',
-      ).fetchReleaseNotes(includeBeta: true);
+      ).fetchReleaseNotes(includeBeta: true)).notes;
 
       // 沒附 APK 的版本也列出：更新紀錄只看說明，不看能不能安裝。
       expect(notes.map((note) => note.versionName), [
@@ -301,6 +310,27 @@ void main() {
         '0.3.2',
       ]);
       expect(notes.first.isCurrent, isTrue);
+    });
+
+    test('reads the requested page and tells whether more remain', () async {
+      // 一百個測試版之後才是正式版：只看正式版時第一頁一個都沒有，但還沒讀完。
+      final paged = _ReleaseApi(
+        list: [
+          for (var i = 100; i >= 1; i--) _release('v0.3.4-beta.$i'),
+          _release('v0.3.3'),
+          _release('v0.3.2'),
+        ],
+      );
+      final service = _service(paged, '0.3.3');
+
+      final first = await service.fetchReleaseNotes();
+      expect(first.notes, isEmpty);
+      expect(first.isLastPage, isFalse, reason: '照讀到的筆數判斷，不照過濾後的');
+
+      final second = await service.fetchReleaseNotes(page: 2);
+      expect(second.notes.map((note) => note.versionName), ['0.3.3', '0.3.2']);
+      expect(second.isLastPage, isTrue);
+      expect(paged.pages, [1, 2]);
     });
   });
 }
