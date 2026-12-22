@@ -146,7 +146,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         .onName(AppEventBus.sourceMoved)
         .listen((event) => _followMove(event.data as SourceMovedEvent));
     SettingsSync.applied.addListener(_loadSpeed);
-    _speedLoaded = _loadSpeed();
+    _prefsLoaded = Future.wait([_loadSpeed(), _loadListener()]);
   }
 
   late final StreamSubscription<AppEvent> _moves;
@@ -264,11 +264,15 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   bool _buffering = false;
   double _speed = defaultSpeed;
 
-  /// 建立播放器時讀上次的倍速；第一集開好前等它。
-  late final Future<void> _speedLoaded;
+  /// 建立播放器時讀上次的倍速與 [_listener]；開書先等它。
+  late final Future<void> _prefsLoaded;
 
   /// 讀或選了幾次倍速：讀的途中選了別的，讀到的不算。
   int _speedSerial = 0;
+
+  /// 這台聽有聲書的代號（[PreferKey.audiobookListener]）；讀不到時是 null，
+  /// 不記聽到的時間。
+  String? _listener;
 
   /// 現在的位置最後一次是什麼時候在這台聽到的；照它算停了多久
   /// （[_rewindAfterBreak]），也跟著進度存起來（[_heardAnchor]）。位置不是
@@ -583,6 +587,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     _wantPlay = play;
     _moveTo(AudiobookPhase.opening);
     try {
+      await _prefsLoaded;
       final source = await _sources.getByUrl(book.origin);
       if (source == null) throw StateError('找不到書源');
       // 目錄抓不到也要知道書源，失敗畫面才給得出「登入」「前往驗證」。
@@ -808,7 +813,6 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         headers: request.headers,
         start: position.value,
       );
-      await _speedLoaded;
       if (stale()) return false;
       await engine.setSpeed(_speed);
       if (stale()) return false;
@@ -977,6 +981,23 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       await prefs.setDouble(PreferKey.audiobookSpeed, _speed);
     } catch (error, stackTrace) {
       AppLog.e('存有聲書倍速失敗', error: error, stackTrace: stackTrace);
+    }
+  }
+
+  Future<void> _loadListener() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      var id = prefs.getString(PreferKey.audiobookListener);
+      if (id == null) {
+        final random = Random.secure();
+        id = [
+          for (var i = 0; i < 4; i++) random.nextInt(1 << 16).toRadixString(16),
+        ].join('-');
+        await prefs.setString(PreferKey.audiobookListener, id);
+      }
+      _listener = id;
+    } catch (error, stackTrace) {
+      AppLog.e('讀聽有聲書的代號失敗', error: error, stackTrace: stackTrace);
     }
   }
 
@@ -1207,20 +1228,25 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   }
 
   /// 跟著進度存的錨點：這個位置上次在這台聽到的時間。放在書的本機錨點
-  /// （[Book.readerAnchorJson]），不同步；套用另一台的進度時一起清掉。
-  static String? _heardAnchor(int index, Duration at, DateTime? heardAt) {
-    if (heardAt == null) return null;
+  /// （[Book.readerAnchorJson]），不同步；套用另一台的進度時一起清掉。備份會
+  /// 帶著它，所以記下是哪一台（[_listener]）。
+  String? _heardAnchor(int index, Duration at, DateTime? heardAt) {
+    final listener = _listener;
+    if (heardAt == null || listener == null) return null;
     return jsonEncode({
       'chapterIndex': index,
       'charOffset': at.inMilliseconds,
       _heardAtKey: heardAt.millisecondsSinceEpoch,
+      _heardOnKey: listener,
     });
   }
 
   static const String _heardAtKey = 'heardAt';
+  static const String _heardOnKey = 'heardOn';
 
-  /// [_heardAnchor] 存的時間；沒有、或錨點不是這個位置的時是 null。
-  static DateTime? _heardAtOf(Book book) {
+  /// [_heardAnchor] 存的時間；沒有、錨點不是這個位置的、或是別台聽的時是
+  /// null。
+  DateTime? _heardAtOf(Book book) {
     final encoded = book.readerAnchorJson;
     if (encoded == null || encoded.isEmpty) return null;
     try {
@@ -1229,8 +1255,11 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
             'chapterIndex': final int index,
             'charOffset': final int at,
             _heardAtKey: final int heardAt,
+            _heardOnKey: final String listener,
           }
-          when index == book.chapterIndex && at == book.charOffset) {
+          when index == book.chapterIndex &&
+              at == book.charOffset &&
+              listener == _listener) {
         return DateTime.fromMillisecondsSinceEpoch(heardAt);
       }
     } on FormatException {

@@ -8,6 +8,8 @@ import 'package:drift/native.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:night_reader/core/backup/backup_service.dart';
+import 'package:night_reader/core/backup/book_import.dart';
 import 'package:night_reader/core/constant/source_type.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -2520,6 +2522,23 @@ void main() {
       await reopenAfter(const Duration(days: 1));
 
       expect(engine.opened.single.$2, const Duration(minutes: 9));
+    });
+
+    test('別台做的備份還原到這台：停的時間是別台的，不退', () async {
+      await listenTo();
+      await player.stop();
+      // 別台的備份：書連同錨點一起帶過來，只屬於那台的設定不帶。
+      final backup = Book.fromJson((await stored()).toJson());
+      final prefs = await SharedPreferences.getInstance();
+      for (final key in BackupService.deviceOnlyKeys) {
+        await prefs.remove(key);
+      }
+      final toc = await ChapterDao(db).getByBook(book.bookUrl);
+      await bookDao.deleteByUrl(book.bookUrl);
+      await bookDao.importBook(backup, keepShelfBook: false, toc: toc);
+      await reopenAfter(const Duration(days: 1));
+
+      expect(engine.opened.single.$2, stopped);
     });
 
     test('開著時跳到別台聽到的地方：之後再播不退', () async {
