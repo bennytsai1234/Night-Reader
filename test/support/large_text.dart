@@ -17,6 +17,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 
 import 'app_harness.dart';
@@ -219,6 +220,8 @@ Future<void> checkLargeText(
         continue;
       }
       var opened = true;
+      // 這個畫面本來就停在載入中：等過一次就不再等。
+      var loading = false;
       for (final look in _looks) {
         for (final brightness in [
           Brightness.light,
@@ -234,6 +237,7 @@ Future<void> checkLargeText(
           opened = false;
           _show(tester, look, brightness);
           await settle(tester, const Duration(milliseconds: 400));
+          if (!loading) loading = !await _waitForContent(tester);
           if (_brightnessOf(tester) != brightness) report('深淺沒有跟著換');
           for (final fault in await layoutFaults(tester)) {
             report('${fault.problem}　${fault.what}　${fault.where}');
@@ -323,6 +327,20 @@ Future<void> settleScreen(WidgetTester tester) async {
     );
     await settle(tester, const Duration(milliseconds: 200));
   }
+  await _waitForContent(tester);
+}
+
+/// 等骨架換成內容；電腦忙時量到、拍到的才不會是骨架。等不到（畫面本來就停在
+/// 載入中）回傳 false。
+Future<bool> _waitForContent(WidgetTester tester) async {
+  for (var i = 0; i < 30; i++) {
+    if (find.byType(Skeleton).evaluate().isEmpty) return true;
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 20)),
+    );
+    await settle(tester, const Duration(milliseconds: 100));
+  }
+  return false;
 }
 
 /// 點畫面上寫著 [label]、或名稱是 [label] 的按鈕；還沒露出來就往下捲。
