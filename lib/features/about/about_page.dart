@@ -231,7 +231,7 @@ class _AboutPageState extends State<AboutPage> {
     final confirmed = await showAppConfirm(
       context: context,
       title: '清除網頁資料？',
-      message: '只有登入或驗證過的書源要再做一次。',
+      message: '只有登入或驗證過的書源要重新驗證。',
       confirmLabel: '清除',
     );
     if (!confirmed || !mounted) return;
