@@ -16,6 +16,14 @@ class BookCoverStorageService {
   factory BookCoverStorageService() => _instance;
   BookCoverStorageService._internal();
 
+  /// 每本書（[bookStorageKey]）的資料夾這次執行期間收掉過幾次。
+  static final Map<String, int> _retired = {};
+
+  /// [book] 的資料夾要收掉了（移出書架、換網址、換書源）：還在下載的封面
+  /// 之後不再寫進去，不然會把沒有書指著的資料夾又建回來。刪之前呼叫。
+  static void retireAssets(Book book) =>
+      _retired.update(bookStorageKey(book), (n) => n + 1, ifAbsent: () => 1);
+
   /// 從別處收進來的書（還原備份、匯入書架檔）：封面的本機檔是存的那台
   /// 手機的，這台沒有時拿掉，顯示改回封面網址。同一台手機還原時檔案還在，
   /// 照留。從相簿選的自訂封面（`file://`）網址照留，顯示時只用存好的那份
@@ -132,6 +140,7 @@ class BookCoverStorageService {
       }
     }
 
+    if (!keepOldAssets) retireAssets(oldBook);
     if (!keepOldAssets && await oldDir.exists()) {
       try {
         await oldDir.delete(recursive: true);
@@ -154,7 +163,9 @@ class BookCoverStorageService {
       final moved = book.copyWith(origin: toOrigin);
       final from = await AppStoragePaths.bookAssetDir(bookStorageKey(book));
       final to = await AppStoragePaths.bookAssetDir(bookStorageKey(moved));
-      if (from.path == to.path || !await from.exists()) continue;
+      if (from.path == to.path) continue;
+      retireAssets(book);
+      if (!await from.exists()) continue;
       try {
         if (await to.exists()) {
           await _mergeDirectory(from, to);
@@ -200,6 +211,7 @@ class BookCoverStorageService {
   }
 
   Future<void> deleteBookAssets(Book book) async {
+    retireAssets(book);
     final dir = await AppStoragePaths.bookAssetDir(bookStorageKey(book));
     if (await dir.exists()) {
       await dir.delete(recursive: true);
@@ -219,8 +231,11 @@ class BookCoverStorageService {
     required String prefix,
   }) async {
     try {
+      final key = bookStorageKey(book);
+      final retired = _retired[key];
       final bytes = await _readCoverBytes(source, book);
       if (bytes == null || bytes.isEmpty) return null;
+      if (_retired[key] != retired) return null;
 
       final sourceHash = sha1.convert(utf8.encode(source)).toString();
       return await _writeCover(

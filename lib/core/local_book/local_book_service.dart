@@ -826,6 +826,7 @@ class LocalBookService {
       if (oldAssets == null) continue;
       await _copyLateCover(from.coverLocalPath, to.coverLocalPath);
       await _copyLateCover(from.customCoverLocalPath, to.customCoverLocalPath);
+      BookCoverStorageService.retireAssets(from);
       await _removeDirectoryQuietly(oldAssets);
     }
     return moved.firstOrNull?.to;

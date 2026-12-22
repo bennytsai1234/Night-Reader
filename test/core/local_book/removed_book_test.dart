@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:drift/drift.dart' show Value;
@@ -70,6 +71,33 @@ class _BooksFoundOnce extends BookDao {
 
 /// 本地書的檔案還在複製、分章時，書被移出書架或讀了幾頁：移出的不再回來、
 /// 不留檔案，還在的照最新的進度換檔。
+/// 網路慢的封面：讀 [slowPath] 時先做 [onRead] 才給內容。
+base class _SlowCover extends IOOverrides {
+  _SlowCover(this.slowPath, this.onRead);
+
+  final String slowPath;
+  final Future<void> Function() onRead;
+
+  @override
+  File createFile(String path) =>
+      path == slowPath ? _SlowFile(onRead) : super.createFile(path);
+}
+
+class _SlowFile extends Fake implements File {
+  _SlowFile(this.onRead);
+
+  final Future<void> Function() onRead;
+
+  @override
+  Future<bool> exists() async => true;
+
+  @override
+  Future<Uint8List> readAsBytes() async {
+    await onRead();
+    return Uint8List.fromList([4, 5, 6]);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -471,6 +499,61 @@ void main() {
       final file = File(LocalBookService.filePathOf(added[i]!));
       expect(await file.readAsString(), content);
     }
+  });
+
+  group('封面下載的途中書的資料夾被收掉：不再把資料夾建回來', () {
+    Future<Book> storeCover(Book book, Future<void> Function() meanwhile) {
+      final source = p.join(root.path, 'slow.png');
+      final covered = book.copyWith(customCoverUrl: source)
+        ..customCoverLocalPath = null;
+      return IOOverrides.runWithIOOverrides(() async {
+        await BookCoverStorageService().ensureDisplayCoverStored(covered);
+        return covered;
+      }, _SlowCover(source, meanwhile));
+    }
+
+    test('本地書換到新檔案', () async {
+      final lost = await lostBook();
+      late Book moved;
+
+      final covered = await storeCover(
+        lost,
+        () async => moved = (await add(await pick('夜航.txt', v1)))!,
+      );
+
+      expect(moved.bookUrl, isNot(lost.bookUrl));
+      expect(covered.customCoverLocalPath, isNull);
+      expect(await (await assetsOf(lost)).exists(), isFalse);
+      // 照新位置再存一次就存得進去。
+      final again = await storeCover(moved, () async {});
+      expect(await File(again.customCoverLocalPath!).readAsBytes(), [4, 5, 6]);
+    });
+
+    test('移出書架', () async {
+      final book = (await add(await pick('夜航.txt', v1)))!;
+
+      final covered = await storeCover(book, () => discard(book.bookUrl));
+
+      expect(covered.customCoverLocalPath, isNull);
+      await expectNothingLeft(book);
+    });
+
+    test('換書源', () async {
+      final old = Book(
+        bookUrl: 'https://a.example/1',
+        origin: 'https://a.example',
+        name: '夜航',
+      );
+      final switched = old.copyWith(origin: 'https://b.example');
+
+      await storeCover(
+        old,
+        () =>
+            BookCoverStorageService().handoffSourceSwitchAssets(old, switched),
+      );
+
+      expect(await (await assetsOf(old)).exists(), isFalse);
+    });
   });
 
   test('換編碼的途中書被移出書架：不把書寫回去', () async {
