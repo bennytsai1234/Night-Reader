@@ -69,9 +69,16 @@ void main() {
     isInBookshelf: onShelf,
   );
 
-  /// 等連續幾次寫入停下來、查完送完。
-  Future<void> settle() =>
-      Future<void>.delayed(const Duration(milliseconds: 450));
+  /// 等到交給系統第 [count] 次；機器忙時久一點。
+  Future<void> sent(int count) async {
+    final waited = Stopwatch()..start();
+    while (platform.calls.length < count &&
+        waited.elapsed < const Duration(seconds: 10)) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    await pumpEventQueue();
+    expect(platform.calls, hasLength(count));
+  }
 
   Future<void> start([Map<String, Object> prefs = const {}]) async {
     SharedPreferences.setMockInitialValues(prefs);
@@ -85,7 +92,7 @@ void main() {
       readingUrl: () => reading.value,
       lock: lock,
     )..start();
-    await settle();
+    await sent(1);
   }
 
   setUp(() {
@@ -117,9 +124,9 @@ void main() {
     await books.upsertAll([book('a', '夜航', 100), book('b', '雨聲', 200)]);
     await start();
     await books.updateInBookshelf('https://s.example/b', false);
-    await settle();
+    await sent(2);
     await books.updateInBookshelf('https://s.example/a', false);
-    await settle();
+    await sent(3);
     expect(platform.calls.skip(1), [
       '繼續：夜航｜https://s.example/a',
       '沒有捷徑（釘著的寫繼續閱讀）',
@@ -133,9 +140,9 @@ void main() {
       book('b', '雨聲', 200),
       const BooksCompanion(name: Value('雨聲（修訂）')),
     );
-    await settle();
+    await sent(2);
     await books.upsert(book('a', '夜航', 400));
-    await settle();
+    await sent(3);
     expect(platform.calls.skip(1), [
       '繼續：雨聲（修訂）｜https://s.example/b',
       '繼續：夜航｜https://s.example/a',
@@ -175,7 +182,8 @@ void main() {
       book('b', '雨聲', 200),
       const BooksCompanion(name: Value('雨聲二')),
     );
-    await settle();
+    // 平常停下 0.3 秒就會查；看著同一本時一直不查。
+    await Future<void>.delayed(const Duration(milliseconds: 600));
     expect(platform.calls, ['繼續：雨聲｜https://s.example/b']);
 
     binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -185,9 +193,8 @@ void main() {
 
     reading.value = 'https://s.example/a';
     await books.updateProgress('https://s.example/a', 0, '一', 100);
-    await settle();
+    await sent(3);
     expect(platform.calls.last, '繼續：夜航｜https://s.example/a');
-    expect(platform.calls, hasLength(3));
   });
 
   test('系統暫時不收，下次回來或離開時再送', () async {
