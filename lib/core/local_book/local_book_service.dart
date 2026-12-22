@@ -357,7 +357,9 @@ class LocalBookService {
     // 換好的 TXT 目錄：資料庫寫好、舊檔收掉之後才記下分章版本。
     List<BookChapter>? txtChapters;
     final ({List<BookChapter> chapters, String charset}) parsed;
-    ({Uint8List bytes, String extension})? cover;
+    // 新檔自帶的封面存好的路徑，和換掉的舊路徑；新檔沒有封面時照舊。
+    String? newCover;
+    String? oldCover;
     try {
       await _removeQuietly('$target.new');
       if (assets != null) await _removeQuietly(p.join(assets, _stagingName));
@@ -372,7 +374,13 @@ class LocalBookService {
           charset: 'utf-8',
         );
         if (info.cover case final bytes?) {
-          cover = (bytes: bytes, extension: info.coverExtension ?? '');
+          final covered = existing.copyWith();
+          await BookCoverStorageService().storeEmbeddedCover(
+            covered,
+            bytes,
+            extension: info.coverExtension ?? '',
+          );
+          newCover = covered.coverLocalPath;
         }
       } else {
         final split = await _splitTxt(
@@ -435,8 +443,10 @@ class LocalBookService {
             // 錨點綁的是舊檔的正文與章節序號，換了檔不再適用。
             readerAnchorJson: const Value(null),
             totalChapterNum: Value(chapters.length),
+            coverLocalPath: Value.absentIfNull(newCover),
           ),
         );
+        oldCover = current.coverLocalPath;
         await chapterDao.replaceByBook(existing.bookUrl, chapters);
         await contentDao?.deleteByBook(existing.origin, existing.bookUrl);
         return true;
@@ -452,7 +462,11 @@ class LocalBookService {
         await closeOpenFile();
         await _rollBack(target, assets);
         final stored = await bookDao.getByUrl(existing.bookUrl);
-        if (stored == null) await _discardRemoved(existing, target, bookDao);
+        if (stored == null) {
+          await _discardRemoved(existing, target, bookDao);
+        } else {
+          await _removeReplacedCover(assets, newCover, stored.coverLocalPath);
+        }
         await _removeQuietly(journal.path);
         // 移出書架時檔案先被刪掉，換檔可能卡在讀寫檔案，原因還是書移出了。
         if (stored == null || !stored.isInBookshelf) {
@@ -465,18 +479,24 @@ class LocalBookService {
     await _finish(target, assets);
     await _removeQuietly(journal.path);
     if (txtChapters != null) await _recordTxtChapters(existing, txtChapters);
-    if (cover != null) {
-      await BookCoverStorageService().storeEmbeddedCover(
-        existing,
-        cover.bytes,
-        extension: cover.extension,
-      );
+    if (newCover != null) {
+      await _removeReplacedCover(assets, oldCover, newCover);
     }
     final updated = await bookDao.getByUrl(existing.bookUrl);
     if (updated != null) return updated;
     // 寫好之後、收尾的途中才移出書架：上面剛寫的附件不留。
     await _discardRemoved(existing, target, bookDao);
     throw LocalBookRemovedException();
+  }
+
+  /// 書改用 [kept] 當封面之後，書的資料夾 [assets] 裡沒用到的 [unused] 刪掉。
+  static Future<void> _removeReplacedCover(
+    String? assets,
+    String? unused,
+    String? kept,
+  ) async {
+    if (assets == null || unused == null || unused == kept) return;
+    if (p.isWithin(assets, unused)) await _removeQuietly(unused);
   }
 
   /// [book] 換檔的途中被移出書架：移出時刪過一次檔案，之後才放回、寫好的

@@ -385,6 +385,59 @@ void main() {
     });
   });
 
+  for (final (name, before, after) in [
+    ('舊版沒有封面', null, ('new.png', [1, 2, 3])),
+    ('封面換了格式', ('old.jpg', [9, 9]), ('new.png', [1, 2, 3])),
+    ('封面換了圖、大小剛好一樣', ('old.png', [9, 9, 9]), ('new.png', [1, 2, 3])),
+  ]) {
+    test('更新 EPUB，$name：書架換上新檔的封面', () async {
+      final book = (await add(await epub('舊版', cover: before)))!;
+
+      final updated = (await add(
+        await epub('新版', cover: after),
+        askUpdate: (_) async => true,
+      ))!;
+
+      expect(updated.bookUrl, book.bookUrl);
+      final cover = (await books.getByUrl(book.bookUrl))!.coverLocalPath;
+      expect(cover, isNotNull, reason: '新檔的封面要記進書裡');
+      expect(await File(cover!).readAsBytes(), after.$2);
+      expect(
+        [
+          for (final file in (await assetsOf(book)).listSync())
+            if (p.basename(file.path).startsWith('cover')) file.path,
+        ],
+        [cover],
+        reason: '舊封面不留',
+      );
+    });
+  }
+
+  test('更新 EPUB 中途失敗：封面照舊，新的不留', () async {
+    final book = (await add(await epub('舊版', cover: ('old.jpg', [9, 9]))))!;
+    LocalBookService.debugUpdateStep = (at) async {
+      if (at == 'swapped') throw const FileSystemException('寫不進去');
+    };
+
+    await expectLater(
+      add(
+        await epub('新版', cover: ('new.png', [1, 2, 3])),
+        askUpdate: (_) async => true,
+      ),
+      throwsA(isA<FileSystemException>()),
+    );
+
+    final cover = (await books.getByUrl(book.bookUrl))!.coverLocalPath!;
+    expect(await File(cover).readAsBytes(), [9, 9]);
+    expect(
+      [
+        for (final file in (await assetsOf(book)).listSync())
+          if (p.basename(file.path).startsWith('cover')) file.path,
+      ],
+      [cover],
+    );
+  });
+
   test('EPUB 裡沒有文字、匯入失敗：不留下轉到一半的資料', () async {
     await expectLater(add(await epub('')), throwsA(isA<EpubFormatException>()));
 
