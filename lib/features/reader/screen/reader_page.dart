@@ -301,14 +301,30 @@ class _ReaderPageState extends State<ReaderPage>
   /// 都沒有才在下一幀建，那一幀只建選單、畫面不動。開始載入與排版的那幾幀
   /// 閱讀頁與選單的配色都還會變，選單建在之後不必跟著重建。等的期間不另外
   /// 排幀。
+  ///
+  /// 正文排好了沒（[_info]）在一幀畫完後才更新（[_scheduleSignalSync]），
+  /// 更新完要再看一次：這一幀先看過時它還是舊的，頁首頁尾都不顯示時又沒有
+  /// 東西跟著重畫，等不到下一幀。
   void _buildMenusWhenStill() {
-    WidgetsBinding.instance
-      ..addPostFrameCallback((_) => _buildMenusIfStill())
-      ..ensureVisualUpdate();
+    _awaitingMenus = true;
+    _queueMenusCheck();
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  bool _awaitingMenus = false;
+  bool _menusCheckQueued = false;
+
+  void _queueMenusCheck() {
+    if (_menusCheckQueued) return;
+    _menusCheckQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _menusCheckQueued = false;
+      _buildMenusIfStill();
+    });
   }
 
   void _buildMenusIfStill() {
-    if (!mounted || _disposing || _menusReady.value) return;
+    if (!mounted || _disposing || !_awaitingMenus) return;
     final binding = WidgetsBinding.instance;
     final busy =
         _info.value.state == ReaderInfoState.loading ||
@@ -316,8 +332,9 @@ class _ReaderPageState extends State<ReaderPage>
         binding.transientCallbackCount > 0 ||
         binding.hasScheduledFrame;
     if (busy) {
-      binding.addPostFrameCallback((_) => _buildMenusIfStill());
+      _queueMenusCheck();
     } else {
+      _awaitingMenus = false;
       _menusReady.value = true;
     }
   }
@@ -421,6 +438,7 @@ class _ReaderPageState extends State<ReaderPage>
       _syncInfo();
       _syncTitle();
       _syncRuntimeLayout();
+      _buildMenusIfStill();
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }

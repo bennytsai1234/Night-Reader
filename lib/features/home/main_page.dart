@@ -27,6 +27,7 @@ import 'package:night_reader/features/reader/chapter/reader_content_transformer.
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 import 'package:night_reader/shared/navigation/app_transition_switch.dart';
 import 'package:night_reader/shared/navigation/back_swipe.dart';
+import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
@@ -236,6 +237,11 @@ class _MainPageState extends State<MainPage>
 
   late final PageController _pageController = PageController(
     initialPage: _currentIndex,
+    // 進出整頁編輯換捲動物理時 [PageView] 會換一個新的位置，跟著它換。
+    onAttach: (position) =>
+        position.isScrollingNotifier.addListener(_buildAwaiting),
+    onDetach: (position) =>
+        position.isScrollingNotifier.removeListener(_buildAwaiting),
   );
 
   /// 分頁的 [PageView]；從這裡拍下換頁前的畫面。
@@ -283,7 +289,6 @@ class _MainPageState extends State<MainPage>
     }
     _backTicker.dispose();
     _holdTimer?.cancel();
-    _prebuildTimer?.cancel();
     _disposeRetiring();
     final outgoing = _scene.outgoing;
     _scene.dispose();
@@ -318,6 +323,8 @@ class _MainPageState extends State<MainPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _scene.addListener(_buildAwaiting);
+    _tabBarHidden.addListener(_buildAwaiting);
     if (_scrollToTopControllers.isNotEmpty) {
       _pageController.addListener(_scrollLeftTabsToTop);
     }
@@ -529,13 +536,16 @@ class _MainPageState extends State<MainPage>
       ),
     );
     // 開 App 的進場只在真正的主頁面播（ADR 0025）。
-    return widget.destinations == null
-        ? LaunchEntrance(
-            onFinished: _onLaunchSettled,
-            prepared: _launchPrepared,
-            child: page,
-          )
-        : page;
+    return _WhenRouteCurrent(
+      onCurrent: _buildAwaitingWhenUncovered,
+      child: widget.destinations == null
+          ? LaunchEntrance(
+              onFinished: _onLaunchSettled,
+              prepared: _launchPrepared,
+              child: page,
+            )
+          : page,
+    );
   }
 
   /// 開 App 的準備工作：書架讀完、繁簡字典載入完、系統播放資訊的媒體工作
@@ -612,10 +622,11 @@ class _MainPageState extends State<MainPage>
   /// 正在預先建的分頁（[_prebuildNow]）：頁面借去那一頁畫一幀。
   int? _prebuilding;
 
-  /// 預先建分頁時畫面不靜止（換頁中、手指正在左右滑、被別的頁蓋住、整頁
-  /// 編輯中）就隔這麼久再看一次。
-  static const Duration _prebuildRetry = Duration(milliseconds: 250);
-  Timer? _prebuildTimer;
+  /// 資料讀好、等畫面靜止才建的分頁；各等各的。
+  final Set<int> _awaitingStill = {};
+
+  /// 正在等播到一半的動畫停下（[_buildAwaiting]）。
+  bool _settling = false;
 
   /// 等各個要預先建的分頁讀好資料（[MainDestination.prebuild]），再在畫面
   /// 靜止時建好。
@@ -637,12 +648,61 @@ class _MainPageState extends State<MainPage>
   }
 
   /// 在下一幀畫完時預先建 [index]：那時頁面剛畫好，拍下的快照就是螢幕上
-  /// 的樣子。
+  /// 的樣子。畫面不靜止就等 [_buildAwaiting]，不為了等而多畫一幀（例如開
+  /// App 後馬上開書，讀書的整段時間都不必多畫）。
   void _prebuildWhenStill(int index, {bool retake = false}) {
     if (!mounted || _visited.contains(index)) return;
+    if (!_canPrebuild()) {
+      _awaitingStill.add(index);
+      _buildAwaitingWhenUncovered();
+      return;
+    }
+    if (!_needsPrebuild(index)) return;
     WidgetsBinding.instance
       ..addPostFrameCallback((_) => _prebuildNow(index, retake: retake))
-      ..scheduleFrame();
+      ..ensureVisualUpdate();
+  }
+
+  /// 會讓 [_canPrebuild] 變成可以的事發生時呼叫：換頁收尾（[_scene]）、左右
+  /// 滑停下（`isScrollingNotifier`）、離開整頁編輯（[_tabBarHidden]）、蓋在
+  /// 上面的頁移走（[_buildAwaitingWhenUncovered]）。可以了就建等著的分頁。
+  ///
+  /// 面板與編輯工具列從這時才開始收起，重的那一幀不落在它們的動畫裡
+  /// （ADR 0037 策略二）：動畫本來就要畫的每一幀畫完時看，停了才建。目前的
+  /// 分頁有一直在播的動畫時最多等 [AppMotion.latencySettle]，不會一直輪不到。
+  void _buildAwaiting() {
+    if (_settling || _awaitingStill.isEmpty || !_canPrebuild()) return;
+    _settling = true;
+    final binding = WidgetsBinding.instance;
+    Duration? started;
+    void check(Duration now) {
+      if (mounted && _canPrebuild()) {
+        started ??= now;
+        if (binding.transientCallbackCount > 0 &&
+            now - started! < AppMotion.latencySettle) {
+          binding.addPostFrameCallback(check);
+          return;
+        }
+        final awaiting = _awaitingStill.toList();
+        _awaitingStill.clear();
+        awaiting.forEach(_prebuildNow);
+      }
+      _settling = false;
+    }
+
+    binding
+      ..addPostFrameCallback(check)
+      ..ensureVisualUpdate();
+  }
+
+  /// 上面的頁、面板或對話框移走了：返回的轉場播完才算露出來。
+  void _buildAwaitingWhenUncovered() {
+    if (_awaitingStill.isEmpty) return;
+    unawaited(
+      TransitionSettled.uncovered(context).then((_) {
+        if (mounted) _buildAwaiting();
+      }),
+    );
   }
 
   /// 預先建分頁：和第一次切過去停著的那一幀一樣（[_startSwitch]），把
@@ -657,27 +717,28 @@ class _MainPageState extends State<MainPage>
   /// 上的樣子，丟掉馬上重拍一次；重拍的那張照用：封面淡入時圖只差幾幀，
   /// 這一兩幀本來就停在建分頁上，等它靜下來反而可能一直輪不到。
   ///
-  /// 畫面不靜止時隔 [_prebuildRetry] 再看：不用 [Priority.idle] 的閒置工作，
-  /// 書架上有動畫時會一直輪不到（ADR 0029）。這一幀裡點了別的分頁，就照
-  /// 一般換頁接著換過去（[_retarget]），這次預先建作廢。
+  /// 途中畫面不靜止了就再等（[_prebuildWhenStill]）：不用 [Priority.idle] 的
+  /// 閒置工作，書架上有動畫時會一直輪不到（ADR 0029）。這一幀裡點了別的
+  /// 分頁，就照一般換頁接著換過去（[_retarget]），這次預先建作廢。
   void _prebuildNow(int index, {bool retake = false}) {
-    _prebuildTimer?.cancel();
-    _prebuildTimer = null;
-    if (!_needsPrebuild(index)) return;
+    if (!mounted) return;
     final boundary = _pagesKey.currentContext?.findRenderObject();
     if (!_canPrebuild() || boundary is! RenderRepaintBoundary) {
-      _retryPrebuild(index);
+      _prebuildWhenStill(index);
       return;
     }
+    if (!_needsPrebuild(index)) return;
     var drawn = false;
     WidgetsBinding.instance.addPostFrameCallback((_) => drawn = true);
     boundary.toImage(pixelRatio: MediaQuery.devicePixelRatioOf(context)).then(
       (image) {
-        if (!_needsPrebuild(index)) {
+        if (!mounted) {
           image.dispose();
         } else if (!_canPrebuild()) {
           image.dispose();
-          _retryPrebuild(index);
+          _prebuildWhenStill(index);
+        } else if (!_needsPrebuild(index)) {
+          image.dispose();
         } else if (drawn && !retake) {
           image.dispose();
           _prebuildWhenStill(index, retake: true);
@@ -694,7 +755,7 @@ class _MainPageState extends State<MainPage>
   }
 
   bool _needsPrebuild(int index) =>
-      mounted && !_visited.contains(index) && _currentIndex != index;
+      !_visited.contains(index) && _currentIndex != index;
 
   /// 畫面靜止、停在某個分頁上：沒在換頁、手指沒在左右滑、沒被別的頁蓋住、
   /// 不在整頁編輯中。
@@ -711,21 +772,6 @@ class _MainPageState extends State<MainPage>
         (pageRouteOf(context)?.isCurrent ?? true) &&
         // 別的頁返回的轉場還在播時也算蓋著。
         (pageRouteOf(context)?.secondaryAnimation?.isDismissed ?? true);
-  }
-
-  /// 隔 [_prebuildRetry] 再看；畫面還不靜止就再等，不為了看而多畫一幀
-  /// （例如開 App 後馬上開書，讀書的整段時間都不必多畫）。
-  void _retryPrebuild(int index) {
-    _prebuildTimer?.cancel();
-    _prebuildTimer = Timer(_prebuildRetry, () {
-      _prebuildTimer = null;
-      if (!_needsPrebuild(index)) return;
-      if (!_canPrebuild()) {
-        _retryPrebuild(index);
-        return;
-      }
-      _prebuildWhenStill(index);
-    });
   }
 
   /// 蓋上 [cover]（目前分頁的樣子），頁面借去 [index] 畫一幀再換回來。
@@ -1141,6 +1187,30 @@ class MainDestination {
 
   Color backgroundOf(BuildContext context) =>
       background?.call(context) ?? Theme.of(context).scaffoldBackgroundColor;
+}
+
+/// 這一頁變成最上層時呼叫 [onCurrent]：上面的頁、面板或對話框開始移走。
+/// 只有這一層聽路由，[child] 不跟著重建（[pageRouteOf]）。不用
+/// [RouteObserver]：直接拿掉的對話框（`removeRoute`）它不通知。
+class _WhenRouteCurrent extends StatefulWidget {
+  const _WhenRouteCurrent({required this.onCurrent, required this.child});
+
+  final VoidCallback onCurrent;
+  final Widget child;
+
+  @override
+  State<_WhenRouteCurrent> createState() => _WhenRouteCurrentState();
+}
+
+class _WhenRouteCurrentState extends State<_WhenRouteCurrent> {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (ModalRoute.isCurrentOf(context) ?? true) widget.onCurrent();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// 分頁不在畫面上時停住它的動畫（骨架呼吸之類），不在看不見的地方重畫；
