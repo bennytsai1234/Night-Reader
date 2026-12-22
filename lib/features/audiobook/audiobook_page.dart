@@ -52,6 +52,7 @@ class AudiobookPage extends StatefulWidget {
     super.key,
     required this.book,
     this.chapterIndex,
+    this.play = true,
     this.player,
   });
 
@@ -59,6 +60,10 @@ class AudiobookPage extends StatefulWidget {
 
   /// 從目錄點了某一集時是那一集、從頭播；null 時接著上次聽的地方。
   final int? chapterIndex;
+
+  /// 打開就接著播；false（從桌面捷徑進來）停在上次的地方等使用者按播放。
+  /// 這本書本來就在播時照樣播著。
+  final bool play;
 
   /// 測試換成自己的播放器；平常是 [AudiobookPlayer.instance]。
   final AudiobookPlayer? player;
@@ -207,7 +212,13 @@ class _AudiobookPageState extends State<AudiobookPage> {
     await TransitionSettled.entered(context);
     if (!mounted) return;
     setState(() => _entered = true);
-    unawaited(_player.open(widget.book, chapterIndex: widget.chapterIndex));
+    unawaited(
+      _player.open(
+        widget.book,
+        chapterIndex: widget.chapterIndex,
+        play: widget.play,
+      ),
+    );
     unawaited(_loadDownloaded());
     _downloads = AppEventBus().onName(AppEventBus.upBookshelf).listen((event) {
       if (event.data == widget.book.bookUrl) unawaited(_loadDownloaded());

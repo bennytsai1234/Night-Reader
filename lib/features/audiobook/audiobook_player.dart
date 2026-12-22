@@ -306,6 +306,10 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 定時到了）。回到前景接另一台的進度拿它看抓的途中有沒有按過什麼。
   int _commands = 0;
 
+  /// 開好不出聲的那一次開書（[open]）是第幾次按：之後什麼都沒按過，載好時
+  /// 位置沒變，不寫進度。
+  int? _silentOpen;
+
   /// 定時的選項只在第一次開書時從偏好設定讀一次。
   bool _timerLoaded = false;
 
@@ -448,7 +452,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
 
   /// 開 [book] 來聽。同一本已經開著時不打斷，給了 [chapterIndex] 才換到那一集；
   /// 沒給時接著上次聽的地方。同一本上次連目錄都沒開成時重開一次（重試）。
-  Future<void> open(Book book, {int? chapterIndex}) async {
+  /// [play] 是 false 時停在那裡，使用者按了才播。
+  Future<void> open(Book book, {int? chapterIndex, bool play = true}) async {
     _commands++;
     if (!_timerLoaded) {
       _timerLoaded = true;
@@ -463,8 +468,9 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       if (chapterIndex != null) await playChapter(chapterIndex);
       return;
     }
-    // 開書就是要聽：開好就播，開書中按了暫停才不播。
-    await _start(book, chapterIndex: chapterIndex, play: true);
+    // 開書就是要聽：開好就播，開書中按了暫停、或從桌面捷徑進來才不播。
+    _silentOpen = play ? null : _commands;
+    await _start(book, chapterIndex: chapterIndex, play: play);
   }
 
   /// 還原備份之後叫（[followRestoreIfOpen]）：播著的書被還原換掉了就照還原的
@@ -768,7 +774,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       if (_wantPlay) await _startPlaying(engine);
       notifyListeners();
       _publish();
-      unawaited(_saveProgress());
+      if (_commands != _silentOpen) unawaited(_saveProgress());
       unawaited(_prefetch(generation));
       return !stale();
     } catch (error, stackTrace) {
