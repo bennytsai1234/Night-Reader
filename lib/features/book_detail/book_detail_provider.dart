@@ -1195,12 +1195,15 @@ class BookDetailProvider extends ChangeNotifier {
     next.customCoverUrl = url.trim();
     next.customCoverLocalPath = null;
     try {
+      final revision = await _bookDao.revisionOf(next.bookUrl);
       await _coverStorage.ensureDisplayCoverStored(next);
       // 等的時候又換了一次封面，或換源換成了另一本：這次的結果不要了。
-      if (edit != _coverEdit || _book.bookUrl != next.bookUrl) {
+      // 書被移出書架或換掉了也一樣（[BookDao.saveCover] 不寫）。
+      if (edit != _coverEdit ||
+          _book.bookUrl != next.bookUrl ||
+          !await _bookDao.saveCover(next, revision: revision)) {
         return BookDetailOperationResult.success('封面已更新');
       }
-      await _bookDao.saveCover(next);
       // 只換封面：等的時候改過的其他資訊（自動檢查更新、書名）照手上的。
       _book
         ..customCoverUrl = next.customCoverUrl

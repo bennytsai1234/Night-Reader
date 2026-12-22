@@ -125,6 +125,52 @@ void main() {
     },
   );
 
+  test('書已移除的任務只能刪除：這一版記的與舊版留下的都不排回去', () async {
+    final service = DownloadService();
+    // 等它讀完存著的佇列（retireBook 先等這個），下面加的任務才不會被讀回來
+    // 的那份蓋掉。
+    await service.retireBook('https://book.example/none');
+    // 重試會叫排程開跑；這裡只看有沒有排回佇列。
+    service.isDownloading = true;
+    addTearDown(() => service.isDownloading = false);
+    final fresh = DownloadTask(
+      bookUrl: 'https://book.example/removed-now',
+      bookName: '剛移除的書',
+      totalCount: 3,
+    );
+    // 舊版存的就是這幾個字。
+    final legacy = DownloadTask(
+      bookUrl: 'https://book.example/removed-before',
+      bookName: '早就移除的書',
+      totalCount: 3,
+      status: DownloadTask.statusFailed,
+    )..setFailure(reason: '書已移除', message: '這本書已經從夜讀移除，刪除這個任務');
+    await db.downloadDao.upsert(fresh);
+    await db.downloadDao.upsert(legacy);
+    service.tasks.addAll([fresh, legacy]);
+    addTearDown(
+      () => service.tasks.removeWhere(
+        (t) => t.bookUrl == fresh.bookUrl || t.bookUrl == legacy.bookUrl,
+      ),
+    );
+
+    // 書不在資料庫裡：照真的下載流程記下失敗。
+    await service.processTask(fresh).timeout(const Duration(seconds: 5));
+    expect(fresh.status, DownloadTask.statusFailed);
+    final stored = {
+      for (final task in await db.downloadDao.getAll()) task.bookUrl: task,
+    };
+    service.tasks
+      ..remove(fresh)
+      ..add(stored[fresh.bookUrl]!);
+
+    for (final task in [stored[fresh.bookUrl]!, legacy]) {
+      service.retryTask(task.bookUrl);
+      final now = service.tasks.firstWhere((t) => t.bookUrl == task.bookUrl);
+      expect(now.status, DownloadTask.statusFailed, reason: task.bookName);
+    }
+  });
+
   test('a task that is still downloading cannot be retried', () async {
     final service = DownloadService();
     final task = DownloadTask(

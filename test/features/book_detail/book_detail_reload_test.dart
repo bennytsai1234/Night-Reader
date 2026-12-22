@@ -406,6 +406,23 @@ void main() {
     expect(provider.book.customCoverUrl, 'https://img.example/b.jpg');
     expect(provider.book.canUpdate, isFalse);
   });
+
+  test('換封面等下載時書被移出書架：下載完不把書寫回書架', () async {
+    await db.bookDao.upsert(
+      bookAt(oldUrl, 'https://old.example', inShelf: true),
+    );
+    final covers = _Covers();
+    final provider = await openDetail(coverStorage: covers);
+    expect(provider.isInBookshelf, isTrue);
+
+    final saving = provider.updateCover('https://img.example/a.jpg');
+    // 等封面下載的時候，書在別處被移出書架（書架多選、別台同步刪除）。
+    await db.bookDao.deleteByUrl(oldUrl);
+    covers.finish('https://img.example/a.jpg');
+    await saving;
+
+    expect(await db.bookDao.getByUrl(oldUrl), isNull);
+  });
 }
 
 /// 存封面要等下載：照網址各自放行。

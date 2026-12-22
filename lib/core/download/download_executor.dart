@@ -514,7 +514,7 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
               task.errorCount++;
               consecutiveFailures++;
               task.setFailure(
-                reason: failure.reason,
+                reason: failure.recordedReason,
                 message: failure.message,
                 chapterIndex: chapter.index,
               );
@@ -569,7 +569,10 @@ mixin DownloadExecutor on DownloadBase, DownloadScheduler {
           task.status != DownloadTask.statusPaused) {
         // 規劃時（找書、找書源、抓目錄）的失敗在書源 isolate 已經判斷好。
         final failure = DownloadFailure.of(e, part: DownloadPart.toc);
-        task.setFailure(reason: failure.reason, message: failure.message);
+        task.setFailure(
+          reason: failure.recordedReason,
+          message: failure.message,
+        );
         task.status = DownloadTask.statusFailed;
         task.lastUpdateTime = DateTime.now().millisecondsSinceEpoch;
         try {

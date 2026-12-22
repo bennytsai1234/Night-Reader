@@ -36,7 +36,7 @@ enum _FailureAction { retry, delete }
 extension _QueueControls on DownloadService {
   _FailureAction? failureAction(DownloadTask task) {
     if (!canRetry(task)) return null;
-    return task.lastErrorReason == DownloadFailure.bookRemoved.reason
+    return DownloadFailure.isBookRemoved(task.lastErrorReason)
         ? _FailureAction.delete
         : _FailureAction.retry;
   }
@@ -306,7 +306,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
     final unit = service.kindOf(task.bookUrl).unit;
     // 「暫停全部」時進行中的任務其實停著，單本的暫停／繼續交給頁首的恢復全部。
     final globallyPaused = service.isPaused && active;
-    final reason = task.lastErrorReason;
+    final reason = DownloadFailure.shownReason(task.lastErrorReason);
     final failure = task.endedWithFailures
         ? '下載失敗'
         : task.errorCount > 0
@@ -473,7 +473,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
   void _showFailureDetails(BuildContext context, DownloadTask task) {
     final reason = [
       task.lastErrorMessage?.trim(),
-      task.lastErrorReason?.trim(),
+      DownloadFailure.shownReason(task.lastErrorReason)?.trim(),
     ].firstWhere((text) => text != null && text.isNotEmpty, orElse: () => null);
     showAppAlert<void>(
       context: context,

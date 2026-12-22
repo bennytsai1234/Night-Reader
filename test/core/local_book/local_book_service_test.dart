@@ -364,6 +364,23 @@ void main() {
       }
     });
 
+    test('換檔途中書被移出書架：不把書寫回去', () async {
+      final first = await addV1(name: '移除.txt');
+      LocalBookService.debugUpdateStep = (at) async {
+        // 檔案換好、還沒寫資料庫時，書在別處被移掉（別台同步刪除）。
+        if (at == 'swapped') await bookDao.deleteByUrl(first.bookUrl);
+      };
+      addTearDown(() => LocalBookService.debugUpdateStep = null);
+
+      try {
+        await update('$v2移除\n', name: '移除.txt');
+      } on Exception {
+        // 換不成可以；書不能回來。
+      }
+
+      expect(await bookDao.getByUrl(first.bookUrl), isNull);
+    });
+
     test('這本書正開著時不更新、也不問，提示先關掉', () async {
       final first = await addV1();
       final open = BooksInUse.hold(first.bookUrl);
