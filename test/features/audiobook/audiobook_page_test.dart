@@ -23,9 +23,12 @@ import 'package:night_reader/core/sync/progress_sync.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/features/audiobook/audiobook_page.dart';
 import 'package:night_reader/features/audiobook/audiobook_player.dart';
+import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
+import 'package:night_reader/shared/theme/app_layers.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -97,14 +100,19 @@ void main() {
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
-  Future<void> open(WidgetTester tester, Book book) async {
+  Future<void> open(
+    WidgetTester tester,
+    Book book, {
+    AppStyle style = AppStyle.paper,
+    Brightness brightness = Brightness.light,
+  }) async {
     tester.view
       ..physicalSize = const Size(1179, 2556)
       ..devicePixelRatio = 3;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        theme: buildAppTheme(style, brightness),
         home: AudiobookPage(book: book, player: world.player),
       ),
     );
@@ -207,6 +215,53 @@ void main() {
     expect(find.byIcon(Icons.download_done_rounded), findsOneWidget);
     await close(tester);
   });
+
+  // 淺色的 App 玻璃和清單卡片可以同色（紙墨都是白的）：控制區照閱讀選單的
+  // 配色，才不會和底下的清單連成一片。
+  for (final style in AppStyle.values) {
+    for (final brightness in Brightness.values) {
+      testWidgets('the controls use the reader menu colours and stand out from '
+          'the list (${style.name}, ${brightness.name})', (tester) async {
+        final book = _book();
+        world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
+        await tester.runAsync(() async {
+          await world.addSource();
+          await world.addBook(book);
+        });
+        await open(tester, book, style: style, brightness: brightness);
+        await settle(tester);
+
+        final palette = style.of(brightness);
+        final menu = ReaderMenuStyle.fromPalette(palette);
+        Color opaque(Color color) => color.withValues(alpha: 1);
+        final button = find.descendant(
+          of: find.byTooltip('倍速'),
+          matching: find.byType(GlassSurface),
+        );
+        final capsule = find.ancestor(
+          of: find.byType(Slider),
+          matching: find.byType(GlassSurface),
+        );
+        for (final glass in [button, capsule]) {
+          expect(
+            opaque(tester.widget<GlassSurface>(glass.first).tint!),
+            opaque(menu.background),
+          );
+        }
+        expect(
+          (AppLayers.lightness(opaque(menu.background)) -
+                  AppLayers.lightness(palette.surface))
+              .abs(),
+          greaterThan(5),
+        );
+        expect(
+          Theme.of(tester.element(find.byType(Slider))).colorScheme.onSurface,
+          menu.foreground,
+        );
+        await close(tester);
+      });
+    }
+  }
 
   testWidgets('opening scrolls to the episode being played', (tester) async {
     final book = _book(chapterIndex: 30);

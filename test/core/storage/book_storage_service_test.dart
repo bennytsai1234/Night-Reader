@@ -127,6 +127,34 @@ void main() {
     expect((await books.getByUrl(url))!.charOffset, 31);
   });
 
+  test('正要移出時書剛好換了網址：移出換過去的那一本', () async {
+    await addBook('old', onShelf: true);
+    await addChapter('old');
+    var current = 'old';
+    final storage = _BeforeDiscard(books, chapters, () async {
+      if (current == 'new') return;
+      await books.deleteByUrl('old');
+      await addBook('new', onShelf: true);
+      current = 'new';
+    });
+
+    await storage.removeFromShelf(() => current);
+
+    expect(await books.getAll(), isEmpty);
+  });
+
+  test('書一直移不掉：丟出錯誤，不當成移出了', () async {
+    await addBook('busy', onShelf: true);
+    final storage = _NeverDiscards(books, chapters);
+
+    await expectLater(
+      storage.removeFromShelf(() => 'busy'),
+      throwsA(isA<BookNotRemovedException>()),
+    );
+
+    expect(await books.getByUrl('busy'), isNotNull);
+  });
+
   test('books off the shelf are discarded with their chapters, content and '
       'downloads; data of no shelf book goes too, open books stay', () async {
     await addBook('shelf', onShelf: true);
@@ -169,4 +197,27 @@ void main() {
     expect(await chapters.getByBook('gone'), isEmpty);
     expect(await downloads.getAll(), isEmpty);
   });
+}
+
+/// 查到書之後、刪之前先做 [before]。
+class _BeforeDiscard extends BookStorageService {
+  _BeforeDiscard(BookDao books, ChapterDao chapters, this.before)
+    : super(bookDao: books, chapterDao: chapters);
+
+  final Future<void> Function() before;
+
+  @override
+  Future<bool> discardBook(Book book) async {
+    await before();
+    return super.discardBook(book);
+  }
+}
+
+/// 每次要刪時書都剛好換了一本。
+class _NeverDiscards extends BookStorageService {
+  _NeverDiscards(BookDao books, ChapterDao chapters)
+    : super(bookDao: books, chapterDao: chapters);
+
+  @override
+  Future<bool> discardBook(Book book) async => false;
 }

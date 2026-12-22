@@ -87,6 +87,13 @@ class PreferKey {
   static const String ttsTimer = 'ttsTimer';
   static const String ttsTimerCustomMinutes = 'ttsTimerCustomMinutes';
 
+  /// 有聲書的倍速（double），全部書共用。
+  static const String audiobookSpeed = 'audiobook_speed';
+
+  /// 這台手機聽有聲書的代號：書裡存的「上次聽到的時間」帶著它，還原別台的
+  /// 備份時認得出不是在這台聽的。只屬於這台，不同步、不進備份。
+  static const String audiobookListener = 'audiobook_listener';
+
   // 閱讀偏好
   static const String readerFontSize = 'reader_font_size';
   static const String readerTitleFontSize = 'reader_title_font_size';

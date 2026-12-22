@@ -324,7 +324,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
       _seenGroupOrderSaveFailureCount = _provider!.groupOrderSaveFailureCount;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        AppNotice.of(context).show(failureMessage('儲存分組順序', '未能寫入設定'));
+        AppNotice.of(context).show(failureMessage('儲存分組順序', '設定寫不進去'));
       });
     }
   }
@@ -881,6 +881,8 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
     if (!confirmed) return;
     try {
       await provider.deleteSource(source);
+      if (!mounted) return;
+      AppNotice.of(context).show('已刪除書源');
     } catch (error) {
       if (!mounted) return;
       AppNotice.of(context).show(failureMessage('刪除書源', error));

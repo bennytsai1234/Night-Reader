@@ -1207,7 +1207,15 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       irreversible: true,
     );
     if (!confirmed || !mounted) return;
-    await _runAction(() => p.deleteSource(s), actionName: '刪除書源');
+    final notices = AppNotice.of(context);
+    await _runAction(() async {
+      await p.deleteSource(s);
+      // 確認框開著時清單被別的工作占住（例如開始校驗）就不會刪，不能說刪了。
+      final kept = p.allSources.any(
+        (source) => source.bookSourceUrl == s.bookSourceUrl,
+      );
+      if (mounted && !kept) notices.show('已刪除書源');
+    }, actionName: '刪除書源');
   }
 
   Future<void> _confirmDeleteSelected(
@@ -1224,10 +1232,15 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       irreversible: true,
     );
     if (!confirmed) return;
+    final urls = Set<String>.of(p.selectedUrls);
+    if (urls.isEmpty) return;
     try {
       await p.deleteSelected();
-      if (!mounted) return;
-      notices.show('已刪除 $count 個書源');
+      // 確認框開著時清單被別的工作占住（例如開始校驗）就不會刪，不能說刪了。
+      final kept = p.allSources.any(
+        (source) => urls.contains(source.bookSourceUrl),
+      );
+      if (mounted && !kept) notices.show('已刪除 ${urls.length} 個書源');
     } catch (error) {
       if (!mounted) return;
       notices.show(failureMessage('刪除書源', error));

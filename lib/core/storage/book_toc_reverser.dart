@@ -35,11 +35,13 @@ class BookTocReverser {
 
   /// 把 [target] 這本書的目錄排成 [reversed]（true 是反轉）。照資料庫裡
   /// 最新的一筆改；還沒存過（從搜尋打開、沒加入書架）時存進 [target]。已經
-  /// 是這樣時什麼都不動、傳回 null；否則傳回寫好的書與新的目錄。
+  /// 是這樣、或 [target] 已被移出書架時什麼都不動、傳回 null；否則傳回寫好
+  /// 的書與新的目錄。
   Future<({Book book, List<BookChapter> chapters})?> setReversed(
     Book target,
     bool reversed,
   ) => _bookDao.transaction(() async {
+    if (await _bookDao.isRemoved(target)) return null;
     final bookUrl = target.bookUrl;
     final book = await _bookDao.getByUrl(bookUrl) ?? target.copyWith();
     if ((book.readConfig?.reverseToc ?? false) == reversed) return null;

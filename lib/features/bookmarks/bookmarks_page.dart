@@ -351,7 +351,7 @@ class _BookmarksPageState extends State<BookmarksPage> {
   }
 
   /// 所有書的書籤與標註匯出成一個檔：一本書一組，最近留過的書在上。
-  void _exportMarks() {
+  Future<void> _exportMarks() async {
     final bookmarks = <String, List<Bookmark>>{};
     final highlights = <String, List<Highlight>>{};
     for (final bookmark in _items) {
@@ -375,16 +375,20 @@ class _BookmarksPageState extends State<BookmarksPage> {
 
     final keys = {...bookmarks.keys, ...highlights.keys}.toList()
       ..sort((a, b) => latest(b).compareTo(latest(a)));
-    unawaited(
-      shareBookmarksAndHighlights([
+    try {
+      await shareBookmarksAndHighlights([
         for (final key in keys)
           _exportBook(
             key,
             bookmarks[key] ?? const [],
             highlights[key] ?? const [],
           ),
-      ]),
-    );
+      ]);
+    } catch (e) {
+      final message = failureMessage('匯出', e);
+      if (!mounted) return;
+      AppNotice.of(context).show(message);
+    }
   }
 
   BookmarkHighlightExportBook _exportBook(

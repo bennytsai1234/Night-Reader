@@ -210,7 +210,7 @@ void main() {
 
       expect(count, (imported: 1, merged: 1));
       expect(await getIt<BookSourceDao>().getAllPart(), hasLength(1));
-      expect(sourceImportMessage(count), '成功匯入 1 個書源，合併了 1 個同網站重複的書源');
+      expect(sourceImportMessage(count), '已匯入 1 個書源，合併 1 個重複的');
     });
 
     test('a merge made on the other phone is merged here too, books '

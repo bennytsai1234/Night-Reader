@@ -94,6 +94,8 @@ class SettingsSync extends SyncKind {
     PreferKey.readerTtsFollow,
     PreferKey.ttsTimer,
     PreferKey.ttsTimerCustomMinutes,
+    // 有聲書
+    PreferKey.audiobookSpeed,
     // AI 找書「不想看的」清單：使用者的口味，兩台該一樣
     AiFindAvoid.key,
     // AI 修書源的服務與金鑰：同書源的登入資料，另一台同步完就能用（ADR 0054）

@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/widgets.dart';
 import 'package:night_reader/core/background_work/reading_fetches.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
@@ -23,10 +25,12 @@ import 'package:night_reader/core/playback/audio_focus.dart';
 import 'package:night_reader/core/playback/sleep_timer.dart';
 import 'package:night_reader/core/playback/system_playback.dart';
 import 'package:night_reader/core/sync/progress_sync.dart';
+import 'package:night_reader/core/sync/settings_sync.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
 import 'package:night_reader/features/reader/session/reader_read_time_controller.dart';
 import 'package:night_reader/core/storage/moved_chapters.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'audio_engine.dart';
 
@@ -141,6 +145,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     _moves = AppEventBus()
         .onName(AppEventBus.sourceMoved)
         .listen((event) => _followMove(event.data as SourceMovedEvent));
+    SettingsSync.applied.addListener(_loadSpeed);
+    _prefsLoaded = Future.wait([_loadSpeed(), _loadListener()]);
   }
 
   late final StreamSubscription<AppEvent> _moves;
@@ -165,6 +171,14 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
 
   /// 倒退、快轉一次跳多少，和通知的跳秒一致。
   static const Duration skipStep = SystemPlayback.skipInterval;
+
+  /// 停超過這麼久再播，先倒退 [skipStep]，聽得到停下前的那一句。
+  static const Duration rewindAfter = Duration(minutes: 10);
+
+  /// 倍速的範圍；沒選過時是 [defaultSpeed]。
+  static const double minSpeed = 0.5;
+  static const double maxSpeed = 3;
+  static const double defaultSpeed = 1;
 
   /// 開書時同步的閱讀進度還沒做完，最多等這麼久再照這台的位置開。
   static const Duration openGrace = Duration(milliseconds: 500);
@@ -248,7 +262,28 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 引擎回報在等資料。播著與暫停時都可能（暫停中拖動也要等），所以不是
   /// 一個階段。
   bool _buffering = false;
-  double _speed = 1.0;
+  double _speed = defaultSpeed;
+
+  /// 建立播放器時讀上次的倍速與 [_listener]；開書先等它。
+  late final Future<void> _prefsLoaded;
+
+  /// 讀或選了幾次倍速：讀的途中選了別的，讀到的不算。
+  int _speedSerial = 0;
+
+  /// 這台聽有聲書的代號（[PreferKey.audiobookListener]）；讀不到時是 null，
+  /// 不記聽到的時間。
+  String? _listener;
+
+  /// 現在的位置最後一次是什麼時候在這台聽到的；照它算停了多久
+  /// （[_rewindAfterBreak]），也跟著進度存起來（[_heardAnchor]）。位置不是
+  /// 聽到的（拖過、換集、從別台接來）時是 null。
+  DateTime? _heardAt;
+
+  /// 已經替哪一次停止（[_heardAt]）倒退過，同一次停止只退一次。
+  DateTime? _rewoundFor;
+
+  /// 自動倒退之前停的地方。重聽到這裡之前，進度照這裡算（[_progress]）。
+  Duration? _replayUntil;
   AudiobookPlayMode _mode = AudiobookPlayMode.inOrder;
 
   /// 哪一次開書或換集還有效：每次開書、換集、停止加一，每個等待之後拿它比，
@@ -305,6 +340,12 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 使用者按過幾次（開書、播放、暫停、拖動、換集、停止，含系統的按鍵與
   /// 定時到了）。回到前景接另一台的進度拿它看抓的途中有沒有按過什麼。
   int _commands = 0;
+
+  /// 這次開書開好不出聲（[open]），輪到 [_load] 接手。
+  bool _silentOpen = false;
+
+  /// 開好不出聲之後還沒出過聲、也沒移動：位置就是資料庫裡那個，不寫進度。
+  bool _untouched = false;
 
   /// 定時的選項只在第一次開書時從偏好設定讀一次。
   bool _timerLoaded = false;
@@ -448,7 +489,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
 
   /// 開 [book] 來聽。同一本已經開著時不打斷，給了 [chapterIndex] 才換到那一集；
   /// 沒給時接著上次聽的地方。同一本上次連目錄都沒開成時重開一次（重試）。
-  Future<void> open(Book book, {int? chapterIndex}) async {
+  /// [play] 是 false 時停在那裡，使用者按了才播。
+  Future<void> open(Book book, {int? chapterIndex, bool play = true}) async {
     _commands++;
     if (!_timerLoaded) {
       _timerLoaded = true;
@@ -463,8 +505,9 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       if (chapterIndex != null) await playChapter(chapterIndex);
       return;
     }
-    // 開書就是要聽：開好就播，開書中按了暫停才不播。
-    await _start(book, chapterIndex: chapterIndex, play: true);
+    // 開書就是要聽：開好就播，開書中按了暫停、或從桌面捷徑進來才不播。
+    _silentOpen = !play;
+    await _start(book, chapterIndex: chapterIndex, play: play);
   }
 
   /// 還原備份之後叫（[followRestoreIfOpen]）：播著的書被還原換掉了就照還原的
@@ -472,6 +515,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 還原完要馬上照還原的進度顯示，按播放才不會先播一段舊的位置。同文字與
   /// 漫畫閱讀器從設定回來時重開。
   Future<void> followRestore() async {
+    unawaited(_loadSpeed());
     final inUse = _inUse;
     if (inUse != null) await _followReplacement(inUse);
   }
@@ -551,6 +595,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     _wantPlay = play;
     _moveTo(AudiobookPhase.opening);
     try {
+      await _prefsLoaded;
       final source = await _sources.getByUrl(book.origin);
       if (source == null) throw StateError('找不到書源');
       // 目錄抓不到也要知道書源，失敗畫面才給得出「登入」「前往驗證」。
@@ -560,6 +605,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       if (generation != _generation) return;
       _chapters = chapters;
       var start = Duration.zero;
+      DateTime? heardAt;
       var index = chapterIndex ?? book.chapterIndex;
       Future<PulledProgress?>? lateProgress;
       if (chapterIndex == null) {
@@ -578,11 +624,16 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         }
         index = stored.chapterIndex;
         start = Duration(milliseconds: stored.charOffset);
+        heardAt = _heardAtOf(stored);
       }
       _markOpen(book);
       _ensureLifecycle();
       final since = _commands;
-      final opened = await _load(_playable(index), start: start);
+      final opened = await _load(
+        _playable(index),
+        start: start,
+        heardAt: heardAt,
+      );
       if (opened && lateProgress != null) {
         unawaited(_catchUpLate(book, lateProgress, since));
       }
@@ -711,8 +762,14 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 重播是要，回到前景接另一台的進度是不要）；null 照使用者現在的意思（開書、
   /// 播完接下一集、開書後接上晚到的進度）。載入途中按的播放或暫停蓋過它，
   /// 載好照最後的意思播不播。傳回這一集有沒有開好：播不出來、被之後的開書、
-  /// 換集、停止取代都是 false。
-  Future<bool> _load(int index, {required Duration start, bool? play}) async {
+  /// 換集、停止取代都是 false。[heardAt] 是 [start] 上次在這台聽到的時間
+  /// （[_heardAt]），接著聽時才有。
+  Future<bool> _load(
+    int index, {
+    required Duration start,
+    DateTime? heardAt,
+    bool? play,
+  }) async {
     final book = _book;
     final source = _source;
     // 目錄還沒讀到或沒讀成時沒有集可換（[_previousPlayable]）。
@@ -737,6 +794,11 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     _duration = null;
     _request = null;
     position.value = start;
+    _heardAt = heardAt;
+    _rewoundFor = null;
+    _replayUntil = null;
+    _untouched = _silentOpen;
+    _silentOpen = false;
     _moveTo(AudiobookPhase.loading);
     final engine = _ensureEngine();
     try {
@@ -755,10 +817,11 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       if (stale()) return false;
       _prefetched = null;
       _request = request;
+      if (_wantPlay) _rewindAfterBreak();
       await engine.open(
         Uri.parse(request.url),
         headers: request.headers,
-        start: start,
+        start: position.value,
       );
       if (stale()) return false;
       await engine.setSpeed(_speed);
@@ -837,7 +900,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
         if (book != null) await open(book);
       // 這一集播不出來：從停下的地方重新載入；播完了：從這一集開頭。
       case AudiobookPhase.failed:
-        await _load(_index, start: position.value, play: true);
+        await _load(_index, start: _progress, heardAt: _heardAt, play: true);
       case AudiobookPhase.ended:
         await _load(_index, start: Duration.zero, play: true);
       // 還在開書或載入：只記下要出聲，載好才播。引擎裡還是上一集（或停掉
@@ -886,6 +949,9 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     var target = to < Duration.zero ? Duration.zero : to;
     if (total != null && target > total) target = total;
     position.value = target;
+    _heardAt = null;
+    _replayUntil = null;
+    _untouched = false;
     await engine.seek(target);
     _publish();
     await _saveProgress();
@@ -918,9 +984,52 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     await _switchTo(previous);
   }
 
+  /// 換倍速並記住，下次開 App 照用。
   Future<void> setSpeed(double speed) async {
-    _speed = speed;
-    await _engine?.setSpeed(speed);
+    await _applySpeed(speed);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setDouble(PreferKey.audiobookSpeed, _speed);
+    } catch (error, stackTrace) {
+      AppLog.e('存有聲書倍速失敗', error: error, stackTrace: stackTrace);
+    }
+  }
+
+  Future<void> _loadListener() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      var id = prefs.getString(PreferKey.audiobookListener);
+      if (id == null) {
+        final random = Random.secure();
+        id = [
+          for (var i = 0; i < 4; i++) random.nextInt(1 << 16).toRadixString(16),
+        ].join('-');
+        await prefs.setString(PreferKey.audiobookListener, id);
+      }
+      _listener = id;
+    } catch (error, stackTrace) {
+      AppLog.e('讀聽有聲書的代號失敗', error: error, stackTrace: stackTrace);
+    }
+  }
+
+  /// 照存著的倍速：建立播放器時、同步或還原備份帶來別的倍速時。
+  Future<void> _loadSpeed() async {
+    final serial = ++_speedSerial;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getDouble(PreferKey.audiobookSpeed) ?? defaultSpeed;
+      if (serial != _speedSerial || saved == _speed) return;
+      await _applySpeed(saved);
+    } catch (error, stackTrace) {
+      AppLog.e('讀有聲書倍速失敗', error: error, stackTrace: stackTrace);
+    }
+  }
+
+  Future<void> _applySpeed(double speed) async {
+    final serial = ++_speedSerial;
+    _speed = speed.isFinite ? speed.clamp(minSpeed, maxSpeed) : defaultSpeed;
+    await _engine?.setSpeed(_speed);
+    if (serial != _speedSerial) return;
     notifyListeners();
     _publish();
   }
@@ -961,9 +1070,12 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     _prefetched = null;
     _request = null;
     _wantPlay = false;
+    _untouched = false;
     _switchingTo = null;
     _buffering = false;
     _lastSent = null;
+    _heardAt = null;
+    _replayUntil = null;
     _phase = AudiobookPhase.idle;
     _failure = null;
     sleepTimer.sync(active: keepTimer, running: false);
@@ -1046,6 +1158,10 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       return;
     }
     position.value = at;
+    if (_sounding) {
+      _heardAt = _now();
+      if (_replayUntil case final until? when at >= until) _replayUntil = null;
+    }
     final last = _lastSaved;
     if (playing && (last == null || _now().difference(last) >= saveInterval)) {
       unawaited(
@@ -1096,6 +1212,74 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     _publish();
   }
 
+  // --- 停久了再播 ---
+
+  /// 停超過 [rewindAfter] 才要播：位置倒退 [skipStep]，傳回有沒有倒退。
+  /// 停在這一集開頭 [skipStep] 內就從開頭播，不回上一集。只看這台聽到的位置
+  /// （[_heardAt]）；時鐘被調回過去時算不出停了多久，不退。
+  bool _rewindAfterBreak() {
+    final heardAt = _heardAt;
+    final at = position.value;
+    if (heardAt == null ||
+        heardAt == _rewoundFor ||
+        at == Duration.zero ||
+        _now().difference(heardAt) <= rewindAfter) {
+      return false;
+    }
+    _rewoundFor = heardAt;
+    _replayUntil = _progress;
+    position.value = at > skipStep ? at - skipStep : Duration.zero;
+    return true;
+  }
+
+  /// 聽到哪：存的、送的、和另一台比的都是它。自動倒退重聽的那一段不算新
+  /// 進度，照倒退前停的地方。
+  Duration get _progress {
+    final until = _replayUntil;
+    return until != null && until > position.value ? until : position.value;
+  }
+
+  /// 跟著進度存的錨點：這個位置上次在這台聽到的時間。放在書的本機錨點
+  /// （[Book.readerAnchorJson]），不同步；套用另一台的進度時一起清掉。備份會
+  /// 帶著它，所以記下是哪一台（[_listener]）。
+  String? _heardAnchor(int index, Duration at, DateTime? heardAt) {
+    final listener = _listener;
+    if (heardAt == null || listener == null) return null;
+    return jsonEncode({
+      'chapterIndex': index,
+      'charOffset': at.inMilliseconds,
+      _heardAtKey: heardAt.millisecondsSinceEpoch,
+      _heardOnKey: listener,
+    });
+  }
+
+  static const String _heardAtKey = 'heardAt';
+  static const String _heardOnKey = 'heardOn';
+
+  /// [_heardAnchor] 存的時間；沒有、錨點不是這個位置的、或是別台聽的時是
+  /// null。
+  DateTime? _heardAtOf(Book book) {
+    final encoded = book.readerAnchorJson;
+    if (encoded == null || encoded.isEmpty) return null;
+    try {
+      if (jsonDecode(encoded)
+          case {
+            'chapterIndex': final int index,
+            'charOffset': final int at,
+            _heardAtKey: final int heardAt,
+            _heardOnKey: final String listener,
+          }
+          when index == book.chapterIndex &&
+              at == book.charOffset &&
+              listener == _listener) {
+        return DateTime.fromMillisecondsSinceEpoch(heardAt);
+      }
+    } on FormatException {
+      // 壞掉的錨點當作沒有，照進度接著播。
+    }
+    return null;
+  }
+
   // --- 進度與同步 ---
 
   /// 現在聽到哪寫進書與資料庫（換源前用：照它對到新書源的同一集）。
@@ -1119,12 +1303,17 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     final indexAtSave = _index;
     final chapter = this.chapter;
     if (book == null || chapter == null) return _Saved.skipped;
-    final ms = position.value.inMilliseconds;
+    final at = _progress;
+    final heardAt = _heardAt;
+    final ms = at.inMilliseconds;
     _lastSaved = _now();
     book
       ..chapterIndex = _index
       ..durChapterTitle = chapter.title
-      ..charOffset = ms;
+      ..charOffset = ms
+      ..readerAnchorJson = _heardAnchor(_index, at, heardAt);
+    // 換源照手上這本估位置，上面照樣更新。
+    if (_untouched) return _Saved.skipped;
     try {
       // 播放器開著時書架檢查更新可能已換上新目錄、集數重新編號（書源在前面
       // 插了幾集）；播放器手上仍是開書時的目錄。寫進資料庫的序號照這一集的
@@ -1153,6 +1342,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
           index,
           chapter.title,
           ms,
+          readerAnchorJson: _heardAnchor(index, at, heardAt),
         );
         return true;
       });
@@ -1245,7 +1435,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   }) {
     final index = _pulledIndex(book, pulled);
     final at = Duration(milliseconds: pulled.progress.charOffset);
-    if (index == _index && at == position.value) {
+    if (index == _index && at == _progress) {
       unawaited(_jumpToPulled(book, pulled, since, play: play));
       return;
     }
@@ -1278,7 +1468,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     final index = _pulledIndex(book, pulled);
     return index > _index ||
         (index == _index &&
-            pulled.progress.charOffset > position.value.inMilliseconds);
+            pulled.progress.charOffset > _progress.inMilliseconds);
   }
 
   int _pulledIndex(Book book, PulledProgress pulled) => _playable(
@@ -1297,7 +1487,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   }) async {
     final index = _pulledIndex(book, pulled);
     final at = Duration(milliseconds: pulled.progress.charOffset);
-    if (index != _index || at != position.value) {
+    if (index != _index || at != _progress) {
       // 那一集播不出來、被別的動作取代：沒接上，不記成同步過，下次再抓。
       if (!await _load(index, start: at, play: play)) return;
     }
@@ -1359,6 +1549,12 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
       return;
     }
     if (!ready()) return;
+    if (_phase == AudiobookPhase.paused && _rewindAfterBreak()) {
+      await engine.seek(position.value);
+      // 倒退的途中按了暫停、換了集或停了：不出聲。
+      if (!ready()) return;
+    }
+    _untouched = false;
     _publish(playing: true);
     await engine.play();
   }
@@ -1422,6 +1618,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   @override
   void dispose() {
     _generation++;
+    _speedSerial++;
+    SettingsSync.applied.removeListener(_loadSpeed);
     unawaited(_moves.cancel());
     _lifecycle?.dispose();
     for (final subscription in _subscriptions) {

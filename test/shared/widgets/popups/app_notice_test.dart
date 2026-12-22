@@ -446,13 +446,33 @@ void main() {
           );
           final chrome = light.extension<AppChrome>()!;
           final palette = light.extension<StylePalette>()!;
-          expect(
-            AppLayers.lightness(palette.background) -
-                AppLayers.lightness(chrome.toastBackground),
-            closeTo(AppLayers.cardGapLight * contrast.factor, 0.6),
-          );
+          final gap =
+              AppLayers.lightness(palette.background) -
+              AppLayers.lightness(chrome.toastBackground);
           expect(chrome.toastForeground, palette.text);
-          expect(chrome.toastAction, palette.primary);
+          if (style == AppStyle.kraft) {
+            // 牛皮用暖棕定色，差距一樣乘對比；按鈕字在每個強調色下都看得清楚。
+            expect(gap, closeTo(7.8 * contrast.factor, 0.6));
+            if (contrast == AppContrast.standard) {
+              expect(chrome.toastBackground, const Color(0xFFE8CDA8));
+            }
+            for (final accent in AppAccent.values) {
+              final notice = buildAppTheme(
+                style,
+                Brightness.light,
+                accent: accent,
+                contrast: contrast,
+              ).extension<AppChrome>()!.notice;
+              expect(
+                AppLayers.contrastRatio(notice.action, notice.background),
+                greaterThanOrEqualTo(5),
+                reason: accent.label,
+              );
+            }
+          } else {
+            expect(gap, closeTo(AppLayers.cardGapLight * contrast.factor, 0.6));
+            expect(chrome.toastAction, palette.primary);
+          }
           for (final pureBlack in [false, true]) {
             final dark = buildAppTheme(
               style,

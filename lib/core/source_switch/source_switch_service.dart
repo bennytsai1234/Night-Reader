@@ -16,6 +16,7 @@ import 'package:night_reader/core/storage/book_toc_reverser.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
+import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_illustration_storage.dart';
 import 'package:pool/pool.dart';
 
@@ -667,6 +668,17 @@ class SourceSwitchService {
     operationLease?.committed();
     final migratedBook = prepared.migratedBook;
 
+    // 從別頁開的閱讀器換源時，那一頁手上還是舊的書（例如書籍詳情）；確認移出
+    // 的視窗也可能正開著。資料寫好就馬上通知，不等搬封面。封面搬好後由呼叫端
+    // 要書架重讀（[AppEventBus.upBookshelf]）。
+    AppEventBus().fire(
+      AppEventBus.bookSwitched,
+      data: BookSwitchedEvent(
+        fromBookUrl: oldBook.bookUrl,
+        toBookUrl: migratedBook.bookUrl,
+      ),
+    );
+
     // Cover files are derived storage, not part of database-world validity.
     // Retire them only after the authoritative handoff has committed.
     final retireAssets = _assetRetirer;
@@ -680,6 +692,12 @@ class SourceSwitchService {
             revision: published,
             previousPath: previousPath,
           );
+          // 搬封面的途中書被移出了：剛複製過去的封面沒有人會再清。
+          if (await books.getByUrl(targetUrl) == null) {
+            await BookCoverStorageService().deleteBookAssets(
+              migratedBook.copyWith(),
+            );
+          }
         }
       } catch (error, stackTrace) {
         AppLog.e(
@@ -699,15 +717,6 @@ class SourceSwitchService {
         !migratedBook.isLocal) {
       unawaited(keepDownloaded(migratedBook.bookUrl));
     }
-
-    // 從別頁開的閱讀器換源時，那一頁手上還是舊的書（例如書籍詳情）。
-    AppEventBus().fire(
-      AppEventBus.bookSwitched,
-      data: BookSwitchedEvent(
-        fromBookUrl: oldBook.bookUrl,
-        toBookUrl: migratedBook.bookUrl,
-      ),
-    );
     return true;
   }
 

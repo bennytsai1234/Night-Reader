@@ -21,13 +21,13 @@ Future<void> importReplaceRulesWithPreview(
   final preview = await previewReplaceRuleImport(json, dao);
   if (!context.mounted) return;
   if (preview.items.isEmpty) {
-    notices.show('未匯入有效替換規則');
+    notices.show('讀不出替換規則');
     return;
   }
   final chosen = await showReplaceRuleImportSheet(context, preview);
   if (chosen == null || chosen.isEmpty) return;
   final count = await importReplaceRules(chosen, dao);
-  notices.show('成功匯入 $count 個替換規則');
+  notices.show('已匯入 $count 個替換規則');
 }
 
 /// 匯入前的底部面板：每一條規則一列，寫名稱（與分組）和它與這台的關係

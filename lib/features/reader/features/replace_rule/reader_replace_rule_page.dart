@@ -205,6 +205,8 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     try {
       await _replaceDao.deleteById(rule.id);
       await _refreshRules();
+      if (!mounted) return;
+      AppNotice.of(context).show('已刪除規則');
     } catch (error) {
       if (!mounted) return;
       AppNotice.of(context).show(failureMessage('刪除規則', error));

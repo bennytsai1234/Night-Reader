@@ -1,10 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/sync/progress_sync.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/features/book_detail/widgets/change_source_sheet.dart';
+import 'package:night_reader/features/reader/features/tts/reader_tts_controller.dart';
+import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
@@ -102,6 +109,85 @@ void main() {
       await emit(tester, runtime, '已到書尾');
       expect(find.text('已到書尾'), findsOneWidget);
       expect(find.byType(SnackBarAction), findsNothing);
+      await tearDownApp(tester);
+    });
+  });
+
+  group('朗讀念到抓不到的那一章而停止', () {
+    const failed = 20;
+    const message = '第 ${failed + 1} 章無法載入，朗讀已結束';
+
+    /// 開書，第 [failed] 章沒有存著的正文、書源也抓不到。
+    Future<ReaderRuntime> openWithMissingChapter(WidgetTester tester) async {
+      final runtime = await openBook(tester);
+      await tester.runAsync(
+        () => getIt<ReaderChapterContentDao>().attachedDatabase.customStatement(
+          'DELETE FROM reader_chapter_contents WHERE chapterIndex = $failed',
+        ),
+      );
+      return runtime;
+    }
+
+    /// 從那一章念起，等到停下來。
+    Future<void> readAloud(WidgetTester tester, ReaderRuntime runtime) async {
+      final tts = ReaderTtsController(runtime: runtime);
+      unawaited(
+        tts.startFromSelection(
+          const ReaderLocation(chapterIndex: failed, charOffset: 0),
+        ),
+      );
+      for (var i = 0; i < 40 && (i == 0 || tts.isPlaying); i++) {
+        await settle(tester, const Duration(milliseconds: 100));
+      }
+      expect(tts.isPlaying, isFalse);
+      tts.dispose();
+    }
+
+    testWidgets('提示旁給「借源」', (tester) async {
+      final runtime = await openWithMissingChapter(tester);
+      await readAloud(tester, runtime);
+      await settle(tester, const Duration(milliseconds: 600));
+
+      expect(find.text(message), findsOneWidget);
+      expect(action('借源'), findsOneWidget);
+      await tearDownApp(tester);
+    });
+
+    testWidgets('要登入才讀得到的那一章：給「登入」', (tester) async {
+      final runtime = await openBook(tester);
+      await tester.runAsync(
+        () => getIt<BookSourceDao>().upsert(
+          BookSource(
+            bookSourceUrl: kOrigin,
+            bookSourceName: '範例書閣',
+            loginUrl: '$kOrigin/login',
+          ),
+        ),
+      );
+      runtime.emitUserNotice('$message：正文需要登入後閱讀', chapterIndex: failed);
+      await settle(tester, const Duration(milliseconds: 600));
+
+      expect(action('登入'), findsOneWidget);
+      await tearDownApp(tester);
+    });
+
+    testWidgets('關著螢幕時停的：提示留到回來才開始算時間', (tester) async {
+      final runtime = await openWithMissingChapter(tester);
+      final binding = TestWidgetsFlutterBinding.instance
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await readAloud(tester, runtime);
+      await tester.pump(const Duration(minutes: 5));
+      expect(find.text(message), findsNothing);
+      binding
+        ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+        ..handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await settle(tester, const Duration(milliseconds: 1500));
+
+      expect(find.text(message), findsOneWidget);
+      expect(action('借源'), findsOneWidget);
       await tearDownApp(tester);
     });
   });

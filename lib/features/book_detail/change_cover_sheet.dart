@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/core/exception/user_error.dart';
@@ -33,10 +35,12 @@ Future<void> applyCoverFromSheet(BuildContext context, String url) async {
 class ChangeCoverSheet extends StatelessWidget {
   final String bookName;
   final String author;
+  final AppPermissionService? permissionService;
   const ChangeCoverSheet({
     super.key,
     required this.bookName,
     required this.author,
+    this.permissionService,
   });
 
   @override
@@ -44,7 +48,11 @@ class ChangeCoverSheet extends StatelessWidget {
     // 每次開面板一個新的 provider：不會帶著上一本書的封面或還在跑的搜尋。
     return ChangeNotifierProvider(
       create: (_) => ChangeCoverProvider()..init(bookName, author),
-      child: _ChangeCoverSheetBody(bookName: bookName, author: author),
+      child: _ChangeCoverSheetBody(
+        bookName: bookName,
+        author: author,
+        permissionService: permissionService,
+      ),
     );
   }
 }
@@ -52,7 +60,12 @@ class ChangeCoverSheet extends StatelessWidget {
 class _ChangeCoverSheetBody extends StatefulWidget {
   final String bookName;
   final String author;
-  const _ChangeCoverSheetBody({required this.bookName, required this.author});
+  final AppPermissionService? permissionService;
+  const _ChangeCoverSheetBody({
+    required this.bookName,
+    required this.author,
+    this.permissionService,
+  });
   @override
   State<_ChangeCoverSheetBody> createState() => _ChangeCoverSheetState();
 }
@@ -60,7 +73,8 @@ class _ChangeCoverSheetBody extends StatefulWidget {
 class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
   final TextEditingController _urlController = TextEditingController();
   final ImagePicker _picker = ImagePicker();
-  final AppPermissionService _permissionService = AppPermissionService();
+  late final AppPermissionService _permissionService =
+      widget.permissionService ?? AppPermissionService();
 
   @override
   void dispose() {
@@ -73,7 +87,14 @@ class _ChangeCoverSheetState extends State<_ChangeCoverSheetBody> {
       final allowed = await _permissionService.requestPhotoLibraryIfNeeded();
       if (!allowed) {
         if (mounted) {
-          AppNotice.of(context).show('未取得相簿權限，無法選取封面圖片');
+          AppNotice.of(context).show(
+            '沒有相簿權限，不能選圖片',
+            action: (
+              label: '去設定',
+              onPressed: () =>
+                  unawaited(_permissionService.openSystemSettings()),
+            ),
+          );
         }
         return;
       }

@@ -478,7 +478,7 @@ class _SourceLoginPageState extends State<SourceLoginPage>
     final confirmed = await showAppConfirm(
       context: context,
       title: '清除「${widget.source.bookSourceName}」的登入資料？',
-      message: '填過的內容、登入標頭與網站的 Cookie 都會清掉，要重新登入。',
+      message: '填過的內容與登入狀態都會清掉。',
       confirmLabel: '清除',
     );
     // 確認框開著時可能已經按了別的動作。

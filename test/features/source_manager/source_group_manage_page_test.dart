@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -13,9 +15,22 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// 可以把讀清單卡住的 DAO，用來讓清單一直忙著。
+class _GatedSourceDao extends BookSourceDao {
+  _GatedSourceDao(super.db);
+
+  Completer<void>? gate;
+
+  @override
+  Future<List<BookSource>> getAllPart() async {
+    await gate?.future;
+    return super.getAllPart();
+  }
+}
+
 void main() {
   late AppDatabase db;
-  late BookSourceDao dao;
+  late _GatedSourceDao dao;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -24,7 +39,7 @@ void main() {
       await SharedPreferences.getInstance(),
     );
     db = AppDatabase.forTesting(NativeDatabase.memory());
-    dao = BookSourceDao(db);
+    dao = _GatedSourceDao(db);
     GetIt.instance.registerSingleton<BookSourceDao>(dao);
     GetIt.instance.registerLazySingleton<CheckSourceService>(
       CheckSourceService.new,
@@ -134,5 +149,56 @@ void main() {
 
     expect(find.text('沒選書源，沒有建立「ZZ組」'), findsOneWidget);
     expect(provider.allGroups, isEmpty);
+  });
+
+  testWidgets('刪除分組後提示已刪除；清單被別的工作占住沒刪成時不提示', (tester) async {
+    await tester.runAsync(
+      () => dao.upsert(
+        BookSource(
+          bookSourceUrl: 'https://s0.example',
+          bookSourceName: '書源0',
+          bookSourceGroup: '精選',
+        ),
+      ),
+    );
+    final provider = SourceManagerProvider(entrance: Future<void>.value());
+    addTearDown(provider.dispose);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<SourceManagerProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const SourceGroupManagePage(),
+        ),
+      ),
+    );
+    await settle(tester);
+    Future<void> openConfirm() async {
+      await tester.tap(find.text('精選'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('刪除分組'));
+      await tester.pumpAndSettle();
+      expect(find.text('刪除分組「精選」？'), findsOneWidget);
+    }
+
+    await openConfirm();
+    // 確認框開著時清單開始重讀，還沒讀完。
+    final gate = dao.gate = Completer<void>();
+    final reload = provider.loadSources();
+    expect(provider.isMutationBusy, isTrue);
+    await tester.tap(find.text('刪除').last);
+    await settle(tester);
+    expect(find.text('已刪除分組'), findsNothing);
+    gate.complete();
+    dao.gate = null;
+    await tester.runAsync(() => reload);
+    await settle(tester);
+    expect(find.text('精選'), findsOneWidget);
+
+    await openConfirm();
+    await tester.tap(find.text('刪除').last);
+    await settle(tester);
+    expect(provider.userGroups, isEmpty);
+    expect(find.text('已刪除分組'), findsOneWidget);
   });
 }

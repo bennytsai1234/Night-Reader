@@ -239,7 +239,7 @@ class _ReaderReplaceRuleEditorSheetState
     if (!_formKey.currentState!.validate()) return;
     final rule = _ruleFromForm();
     if (!rule.isValid()) {
-      AppNotice.of(context).show('規則格式無效，請檢查正則內容');
+      AppNotice.of(context).show('規則格式不對，請檢查正則');
       return;
     }
     setState(() => _saving = true);

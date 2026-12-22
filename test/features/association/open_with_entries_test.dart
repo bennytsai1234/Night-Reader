@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
+import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/source/book_link_service.dart';
@@ -42,12 +43,16 @@ class _Details extends BookSourceService {
 class _FakeShelf extends Fake implements BookshelfProvider {
   final imported = <String>[];
 
+  /// 匯入時丟出的錯。
+  Object? failure;
+
   @override
   Future<bool> importLocalBookPath(
     String path, {
     Future<bool> Function(Book existing)? askUpdate,
   }) async {
     imported.add(path);
+    if (failure case final error?) throw error;
     return true;
   }
 
@@ -305,7 +310,7 @@ void main() {
       await tester.pump();
 
       expect(shelf.imported, [file.path]);
-      expect(find.textContaining('已將書籍加入書架'), findsOneWidget);
+      expect(find.textContaining('已加入書架'), findsOneWidget);
     });
 
     testWidgets('EPUB 走本地書匯入', (tester) async {
@@ -440,6 +445,19 @@ void main() {
       await service.handleOpenedFile(context, txt.path);
       await tester.pump();
       expect(shelf.imported, [txt.path]);
+    });
+
+    testWidgets('加入途中書被移出書架：說書已移出，不說失敗', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('nr_open_with');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final txt = File('${dir.path}/夜航.txt')..writeAsStringSync('正文');
+      final (context, shelf) = await pumpHost(tester);
+      shelf.failure = LocalBookRemovedException();
+
+      await service.handleOpenedFile(context, txt.path);
+      await tester.pump();
+
+      expect(find.text('書已移出書架'), findsOneWidget);
     });
 
     testWidgets('不認得的副檔名說不能開啟', (tester) async {

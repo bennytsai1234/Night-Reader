@@ -1,0 +1,377 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:archive/archive.dart';
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/local_book/local_book_service.dart';
+import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/core/storage/book_cover_storage_service.dart';
+import 'package:night_reader/core/storage/book_storage_service.dart';
+import 'package:night_reader/core/storage/books_in_use.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+
+class _Paths extends PathProviderPlatform {
+  _Paths(this.root);
+
+  final String root;
+
+  @override
+  Future<String?> getApplicationDocumentsPath() async => p.join(root, 'docs');
+
+  @override
+  Future<String?> getApplicationSupportPath() async => p.join(root, 'support');
+
+  @override
+  Future<String?> getTemporaryPath() async => p.join(root, 'temp');
+}
+
+/// 第一次讀目錄時先做 [onRead]：搬書會在交易外讀目錄，正好是
+/// 「還在準備」的時候。
+class _ChaptersReadOnce extends ChapterDao {
+  _ChaptersReadOnce(super.db, this.onRead);
+
+  Future<void> Function()? onRead;
+
+  @override
+  Future<List<BookChapter>> getByBook(String bookUrl) async {
+    final hook = onRead;
+    onRead = null;
+    await hook?.call();
+    return super.getByBook(bookUrl);
+  }
+}
+
+/// 照指紋找到書之後做 [onFound]。
+class _BooksFoundOnce extends BookDao {
+  _BooksFoundOnce(super.db, this.onFound);
+
+  Future<void> Function()? onFound;
+
+  @override
+  Future<List<Book>> getInBookshelfByFingerprint(String fingerprint) async {
+    final found = await super.getInBookshelfByFingerprint(fingerprint);
+    final hook = onFound;
+    onFound = null;
+    await hook?.call();
+    return found;
+  }
+}
+
+/// 本地書的檔案還在複製、分章時，書被移出書架或讀了幾頁：移出的不再回來、
+/// 不留檔案，還在的照最新的進度換檔。
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  const v1 = '第一章 夜航\n船在夜裡出港。\n第二章 霧\n霧從海上來。\n第三章 燈塔\n燈還亮著。\n';
+  const v2 = '$v1第四章 歸港\n天亮了。\n';
+
+  late Directory root;
+  late AppDatabase db;
+  late BookDao books;
+  late ChapterDao chapters;
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('nr_removed_book');
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    books = db.bookDao;
+    chapters = db.chapterDao;
+    final previous = PathProviderPlatform.instance;
+    PathProviderPlatform.instance = _Paths(root.path);
+    addTearDown(() async {
+      LocalBookService.debugUpdateStep = null;
+      await LocalBookService().closeOpenFile();
+      PathProviderPlatform.instance = previous;
+      await db.close();
+      await root.delete(recursive: true);
+    });
+  });
+
+  Future<String> pick(String name, String content) async {
+    final file = File(p.join(root.path, 'picked', name));
+    await file.parent.create(recursive: true);
+    await file.writeAsString(content);
+    return file.path;
+  }
+
+  Future<Book?> add(
+    String path, {
+    BookDao? bookDao,
+    ChapterDao? chapterDao,
+    Future<bool> Function(Book)? askUpdate,
+  }) => LocalBookService().addToShelf(
+    path,
+    bookDao: bookDao ?? books,
+    chapterDao: chapterDao ?? chapters,
+    askUpdate: askUpdate,
+  );
+
+  Future<void> discard(String url) async => BookStorageService(
+    bookDao: books,
+    chapterDao: chapters,
+  ).discardBook((await books.getByUrl(url))!);
+
+  Matcher saysRemoved() => throwsA(
+    predicate((Object error) => error.toString() == '書已移出書架', '說書已移出書架'),
+  );
+
+  /// 本地書資料夾裡的檔名。
+  Future<List<String>> library() async {
+    final dir = await AppStoragePaths.localBooksDir();
+    if (!await dir.exists()) return [];
+    return [for (final entity in dir.listSync()) p.basename(entity.path)];
+  }
+
+  Future<Directory> assetsOf(Book book) => AppStoragePaths.bookAssetDir(
+    BookCoverStorageService.bookStorageKey(book),
+  );
+
+  Future<void> expectNothingLeft(Book book) async {
+    expect(await books.getAll(), isEmpty, reason: '書不能回來');
+    expect(await library(), isEmpty, reason: '新檔、舊檔與紀錄都不留');
+    expect(await (await assetsOf(book)).exists(), isFalse, reason: '附件不留');
+  }
+
+  /// 還原另一台的備份：書指著這台寫不進去的位置，原檔不在這台。
+  Future<Book> lostBook({String name = '夜航'}) async {
+    final book = (await add(await pick('夜航.txt', v1)))!;
+    final blocked = File(p.join(root.path, 'blocked'));
+    await blocked.writeAsString('不是資料夾');
+    final url = 'local://${p.join(blocked.path, '$name.txt')}';
+    final toc = await chapters.getByBook(book.bookUrl);
+    final lost = book.copyWith(bookUrl: url, name: name);
+    final from = await assetsOf(book);
+    final to = await assetsOf(lost);
+    await to.create(recursive: true);
+    await for (final file in from.list()) {
+      await (file as File).copy(p.join(to.path, p.basename(file.path)));
+    }
+    await from.delete(recursive: true);
+    await db.transaction(() async {
+      await books.deleteByUrl(book.bookUrl);
+      await books.upsert(lost);
+      await chapters.deleteByBook(book.bookUrl);
+      await chapters.insertChapters([
+        for (final chapter in toc)
+          chapter.copyWith(bookUrl: url, url: '$url#${chapter.index}'),
+      ]);
+    });
+    await File(LocalBookService.filePathOf(book)).delete();
+    return (await books.getByUrl(url))!;
+  }
+
+  group('書指著這台沒有的原檔，再選一次同一個檔', () {
+    test('複製途中移出書架：不把書寫回去，複製的檔清掉', () async {
+      final lost = await lostBook();
+
+      await expectLater(
+        add(
+          await pick('夜航.txt', v1),
+          chapterDao: _ChaptersReadOnce(db, () => discard(lost.bookUrl)),
+        ),
+        saysRemoved(),
+      );
+
+      await expectNothingLeft(lost);
+      expect(
+        await File(p.join(root.path, 'picked', '夜航.txt')).exists(),
+        isTrue,
+        reason: '使用者選的檔不動',
+      );
+      final assets = await AppStoragePaths.bookAssetsDir();
+      expect(assets.existsSync() ? assets.listSync() : [], isEmpty);
+    });
+
+    test('換到新檔案時正開著的書：清理用的網址跟著換，閱讀器不重開', () async {
+      final lost = await lostBook();
+      final getIt = GetIt.instance..registerSingleton<AppDatabase>(db);
+      addTearDown(getIt.reset);
+      final open = BooksInUse.hold(lost.bookUrl);
+      addTearDown(open.release);
+      await open.revision;
+      final switches = <String>[];
+      final listening = AppEventBus().onName(AppEventBus.bookSwitched).listen((
+        event,
+      ) {
+        final BookSwitchedEvent(:fromBookUrl, :toBookUrl) =
+            event.data as BookSwitchedEvent;
+        switches.add('$fromBookUrl $toBookUrl');
+      });
+      addTearDown(listening.cancel);
+
+      final moved = (await add(await pick('夜航.txt', v1)))!;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(switches, ['${lost.bookUrl} ${moved.bookUrl}']);
+      expect(BooksInUse.bookUrls, {moved.bookUrl});
+      expect(await open.replacement(books), isNull);
+    });
+
+    test('複製途中讀了幾頁、換了封面：書換到新檔案，照最新的', () async {
+      final lost = await lostBook();
+      final cover = File(p.join((await assetsOf(lost)).path, 'custom.png'));
+
+      final moved = (await add(
+        await pick('夜航.txt', v1),
+        chapterDao: _ChaptersReadOnce(db, () async {
+          await books.updateProgress(lost.bookUrl, 2, '第三章 燈塔', 3);
+          await cover.writeAsBytes([1, 2, 3]);
+          await books.writeFields(
+            lost,
+            BooksCompanion(
+              customIntro: const Value('自己寫的簡介'),
+              customCoverLocalPath: Value(cover.path),
+            ),
+          );
+        }),
+      ))!;
+
+      final stored = (await books.getAll()).single;
+      expect(stored.bookUrl, moved.bookUrl);
+      expect(stored.bookUrl, isNot(lost.bookUrl));
+      expect(stored.chapterIndex, 2);
+      expect(stored.charOffset, 3);
+      expect(stored.customIntro, '自己寫的簡介');
+      expect(await File(stored.customCoverLocalPath!).readAsBytes(), [1, 2, 3]);
+      expect(await chapters.getByBook(stored.bookUrl), hasLength(3));
+      expect(
+        await File(LocalBookService.filePathOf(stored)).readAsString(),
+        v1,
+      );
+    });
+
+    test('兩本同一個檔、移出其中一本：另一本照換，只留它的檔', () async {
+      final first = await lostBook();
+      final second = first.copyWith(
+        bookUrl: first.bookUrl.replaceFirst('夜航.txt', '夜航（舊）.txt'),
+        name: '夜航（舊）',
+      );
+      await books.upsert(second);
+
+      final kept = (await add(
+        await pick('夜航.txt', v1),
+        chapterDao: _ChaptersReadOnce(db, () => discard(first.bookUrl)),
+      ))!;
+
+      final stored = (await books.getAll()).single;
+      expect(stored.name, '夜航（舊）');
+      expect(kept.bookUrl, stored.bookUrl);
+      expect(await library(), [
+        p.basename(LocalBookService.filePathOf(stored)),
+      ]);
+    });
+
+    test('原檔放回原位的途中移出書架：不說加好了，放回的檔清掉', () async {
+      final book = (await add(await pick('夜航.txt', v1)))!;
+      await File(LocalBookService.filePathOf(book)).delete();
+
+      await expectLater(
+        add(
+          await pick('夜航.txt', v1),
+          bookDao: _BooksFoundOnce(db, () => discard(book.bookUrl)),
+        ),
+        saysRemoved(),
+      );
+
+      await expectNothingLeft(book);
+    });
+  });
+
+  group('更新書架上的本地書', () {
+    for (final step in ['prepared', 'swapped', 'committed']) {
+      test('換檔做到 $step 時移出書架：新檔與舊檔都不留', () async {
+        final book = (await add(await pick('夜航.txt', v1)))!;
+        LocalBookService.debugUpdateStep = (at) async {
+          if (at == step) await discard(book.bookUrl);
+        };
+
+        await expectLater(
+          add(await pick('夜航.txt', v2), askUpdate: (_) async => true),
+          saysRemoved(),
+        );
+
+        await expectNothingLeft(book);
+      });
+    }
+
+    test('EPUB 換檔途中移出書架：轉好的文字也不留', () async {
+      Future<String> epub(String text) async {
+        final archive = Archive();
+        void put(String path, String content) =>
+            archive.addFile(ArchiveFile.bytes(path, utf8.encode(content)));
+        put(
+          'META-INF/container.xml',
+          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles>'
+              '</container>',
+        );
+        put(
+          'book.opf',
+          '<package><metadata><title>夜航</title></metadata><manifest>'
+              '<item id="a" href="a.xhtml" '
+              'media-type="application/xhtml+xml"/></manifest>'
+              '<spine><itemref idref="a"/></spine></package>',
+        );
+        put('a.xhtml', '<html><body><h1>第一章</h1><p>$text</p></body></html>');
+        final file = File(p.join(root.path, 'picked', '夜航.epub'));
+        await file.parent.create(recursive: true);
+        await file.writeAsBytes(ZipEncoder().encodeBytes(archive));
+        return file.path;
+      }
+
+      final book = (await add(await epub('舊版')))!;
+      LocalBookService.debugUpdateStep = (at) async {
+        if (at == 'prepared') await discard(book.bookUrl);
+      };
+
+      await expectLater(
+        add(await epub('新版'), askUpdate: (_) async => true),
+        saysRemoved(),
+      );
+
+      await expectNothingLeft(book);
+    });
+
+    test('問要不要更新的時候書被移出：選更新也不把書寫回去', () async {
+      final book = (await add(await pick('夜航.txt', v1)))!;
+
+      await expectLater(
+        add(
+          await pick('夜航.txt', v2),
+          askUpdate: (_) async {
+            await discard(book.bookUrl);
+            return true;
+          },
+        ),
+        saysRemoved(),
+      );
+
+      await expectNothingLeft(book);
+    });
+
+    test('換到一半 App 被關掉、書也移出了：下次開 App 收乾淨', () async {
+      final book = (await add(await pick('夜航.txt', v1)))!;
+      LocalBookService.debugUpdateStep = (at) async {
+        if (at != 'swapped') return;
+        await discard(book.bookUrl);
+        throw LocalBookUpdateInterrupted();
+      };
+      await expectLater(
+        add(await pick('夜航.txt', v2), askUpdate: (_) async => true),
+        throwsA(isA<LocalBookUpdateInterrupted>()),
+      );
+
+      await LocalBookService.recoverInterruptedUpdates(books);
+
+      await expectNothingLeft(book);
+    });
+  });
+}
