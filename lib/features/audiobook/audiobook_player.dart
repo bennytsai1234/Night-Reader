@@ -306,8 +306,9 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   int _closed = 0;
 
   /// 正在換到哪一集：目錄選集、上一集、下一集按下去就記下，存好這一集的
-  /// 進度、[_load] 接下它才清掉。等的這段時間上一集播完、回到前景接另一台
-  /// 的進度都不接手，讀者選的那一集一定贏；停止、開了別本時跟著清掉。
+  /// 進度、[_load] 接下它才清掉。等的這段時間上一集播完、出錯、回到前景接
+  /// 另一台的進度都不接手，按播放也只記下要出聲，讀者選的那一集一定贏；
+  /// 停止、開了別本時跟著清掉。
   int? _switchingTo;
 
   DateTime? _lastSaved;
@@ -900,6 +901,11 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     _commands++;
     final book = _book;
     final engine = _engine;
+    // 正在換到別集（等存進度）：只記下要出聲，載好那一集才播。
+    if (_switchingTo != null) {
+      _wantPlay = true;
+      return;
+    }
     switch (_phase) {
       case AudiobookPhase.idle:
         return;
@@ -1216,6 +1222,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 時開不了由 [AudioEngine.open] 丟出來，在 [_load] 接，都不從這裡算。
   void _onError(Object error) {
     if (!_engineHolds || _phase == AudiobookPhase.loading) return;
+    // 正在換到別集（等存進度）：上一集的錯不擋讀者選的那一集。
+    if (_switchingTo != null) return;
     _fail(failureMessage('播放', error));
     unawaited(_engine?.pause());
     _publish();

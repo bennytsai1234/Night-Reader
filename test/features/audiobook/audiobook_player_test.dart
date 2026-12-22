@@ -3002,6 +3002,75 @@ void main() {
       expect(engine.playing, isFalse);
       expect(player.phase, AudiobookPhase.failed);
     });
+
+    test('選集等存進度時上一集出錯：選的那一集照樣載好播', () async {
+      final gated = _GatedBookDao(db);
+      final own = gatedPicker(gated);
+      await own.open(book);
+      await pumpEventQueue();
+      final gate = Completer<void>();
+      gated.gates.add(gate);
+      final switching = own.playChapter(1);
+      await pumpEventQueue();
+      engine.fail(StateError('斷線'));
+      gate.complete();
+      await switching;
+
+      expect(engine.opened.last.$1.toString(), 'https://audio.test/ep1.mp3');
+      expect(own.playing, isTrue);
+      expect(own.error, isNull);
+    });
+
+    for (final (name, stopAt) in <(String, Future<void> Function())>[
+      ('這一集播不出來', () async => engine.fail(StateError('斷線'))),
+      ('播完', () async => engine.finish()),
+    ]) {
+      test('$name時選了別集、等存進度時又按播放：播選的那一集，之後播完照樣接下一集', () async {
+        final gated = _GatedBookDao(db);
+        final own = gatedPicker(gated);
+        await own.open(book, chapterIndex: 3);
+        await pumpEventQueue();
+        await stopAt();
+        await pumpEventQueue();
+        final gate = Completer<void>();
+        gated.gates.add(gate);
+        final switching = own.playChapter(1);
+        await pumpEventQueue();
+        final playing = own.play();
+        await pumpEventQueue();
+        gate.complete();
+        await switching;
+        await playing;
+        await pumpEventQueue();
+        expect(own.chapterIndex, 1);
+        expect(own.playing, isTrue);
+
+        final next = engine.nextOpen;
+        engine.finish();
+        await next.timeout(const Duration(seconds: 5));
+        await pumpEventQueue();
+        expect(own.chapterIndex, 2);
+      });
+    }
+
+    test('暫停中選了別集、等存進度時又按播放：上一集不出聲', () async {
+      final gated = _GatedBookDao(db);
+      final own = gatedPicker(gated);
+      await own.open(book);
+      await own.pause();
+      await pumpEventQueue();
+      final gate = Completer<void>();
+      gated.gates.add(gate);
+      final switching = own.playChapter(1);
+      await pumpEventQueue();
+      await own.play();
+      await pumpEventQueue();
+      expect(engine.playing, isFalse);
+      gate.complete();
+      await switching;
+      expect(engine.opened.last.$1.toString(), 'https://audio.test/ep1.mp3');
+      expect(own.playing, isTrue);
+    });
   });
 
   test('音訊網址取正文第一個非空行，去掉縮排', () {
