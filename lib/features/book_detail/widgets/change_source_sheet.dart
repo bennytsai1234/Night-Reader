@@ -330,47 +330,51 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
           Expanded(
             child: IgnorePointer(
               ignoring: _isSwitchingSource,
-              // 一個來源都沒找到時，上面那一行狀態已經寫了原因（沒找到、或
-              // 書源都失敗），這裡不再寫一次；找到了但被篩選擋掉才提示。
-              child: sources.isEmpty && !provider.isSearching
-                  ? Center(
-                      child: provider.allResults.isEmpty
-                          ? null
-                          : UiText(
-                              '沒有符合篩選的來源',
-                              style: AppTextStyles.bodyBase.copyWith(
-                                color: chrome.sectionText,
+              // 整份清單一起灰掉，換完或沒換成就恢復。
+              child: DisabledDim(
+                disabled: _isSwitchingSource,
+                // 一個來源都沒找到時，上面那一行狀態已經寫了原因（沒找到、或
+                // 書源都失敗），這裡不再寫一次；找到了但被篩選擋掉才提示。
+                child: sources.isEmpty && !provider.isSearching
+                    ? Center(
+                        child: provider.allResults.isEmpty
+                            ? null
+                            : UiText(
+                                '沒有符合篩選的來源',
+                                style: AppTextStyles.bodyBase.copyWith(
+                                  color: chrome.sectionText,
+                                ),
+                              ),
+                      )
+                    : ListView.builder(
+                        padding: EdgeInsets.only(
+                          bottom:
+                              MediaQuery.paddingOf(context).bottom +
+                              AppGrouped.sectionGap,
+                        ),
+                        itemCount: count,
+                        itemBuilder: (ctx, i) {
+                          final result = sources[i];
+                          return GroupedSliceItem(
+                            index: i,
+                            count: count,
+                            child: BookDetailChangeSourceItem(
+                              searchBook: result,
+                              chapterCount: provider.chapterCountOf(result),
+                              // 借源不受書架影響，照樣能借。
+                              onShelf:
+                                  widget.borrow == null &&
+                                  provider.isOnShelf(result),
+                              onTap: () => _handleSelect(
+                                context,
+                                result,
+                                provider.tocOf(result),
                               ),
                             ),
-                    )
-                  : ListView.builder(
-                      padding: EdgeInsets.only(
-                        bottom:
-                            MediaQuery.paddingOf(context).bottom +
-                            AppGrouped.sectionGap,
+                          );
+                        },
                       ),
-                      itemCount: count,
-                      itemBuilder: (ctx, i) {
-                        final result = sources[i];
-                        return GroupedSliceItem(
-                          index: i,
-                          count: count,
-                          child: BookDetailChangeSourceItem(
-                            searchBook: result,
-                            chapterCount: provider.chapterCountOf(result),
-                            // 借源不受書架影響，照樣能借。
-                            onShelf:
-                                widget.borrow == null &&
-                                provider.isOnShelf(result),
-                            onTap: () => _handleSelect(
-                              context,
-                              result,
-                              provider.tocOf(result),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
+              ),
             ),
           ),
         ],
