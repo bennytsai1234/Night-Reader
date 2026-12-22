@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/scheduler.dart';
 import 'package:night_reader/features/reader/features/auto_page/reader_auto_page_controller.dart';
+import 'package:night_reader/features/reader/screen/offline_retry.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -213,6 +214,7 @@ class _ComicStripViewState extends State<ComicStripView>
     source: widget.model.source,
     onSize: _onImageSize,
     onSettled: (_) => _scheduleReadyCheck(),
+    offline: widget.model.offline,
   );
 
   bool _readyCheckScheduled = false;
@@ -370,9 +372,7 @@ class _ComicStripViewState extends State<ComicStripView>
     final ComicTransitionStatus status = switch (pending == null
         ? const ComicChapterReady([])
         : _model.stateOf(pending)) {
-      ComicChapterFailed(:final error) => ComicTransitionFailed(
-        ComicLoadError.describe(error),
-      ),
+      ComicChapterFailed(:final error) => _chapterFailed(pending!, error),
       ComicChapterReady() => const ComicTransitionIdle(),
       // 還沒開始載或正在載。
       _ => const ComicTransitionLoading(),
@@ -386,6 +386,24 @@ class _ComicStripViewState extends State<ComicStripView>
       status: status,
     );
   }
+
+  /// 第 [chapterIndex] 話載不下來的原因，畫面與高度都照它。
+  ComicTransitionFailed _chapterFailed(int chapterIndex, Object error) =>
+      ComicTransitionFailed(
+        _model.offline?.isOffline(chapterIndex) ?? false
+            ? offlineNotice
+            : ComicLoadError.describe(error),
+      );
+
+  /// 等著的那一話是因為手機沒有網路載不下來時，連上後替讀者重試。
+  Widget _offlineRetry(Key key, int? chapterIndex, Widget child) =>
+      OfflineRetry(
+        key: key,
+        failures: _model.offline,
+        place: chapterIndex,
+        onRetry: () => _model.retry(chapterIndex!),
+        builder: (_, _) => child,
+      );
 
   String _titleOf(int index) => widget.titleOf(index);
 
@@ -1024,30 +1042,34 @@ class _ComicStripViewState extends State<ComicStripView>
         );
       case ComicTransitionItem():
         final pending = _model.pendingChapterOf(item);
-        return ComicChapterTransition(
-          key: key,
-          content: _transitionContent(item),
-          foreground: widget.foreground,
-          accent: widget.accent,
-          onRetry: pending == null ? null : () => _model.retry(pending),
-          remedy: pending == null ? null : _remedyOf(pending),
+        return _offlineRetry(
+          key,
+          pending,
+          ComicChapterTransition(
+            content: _transitionContent(item),
+            foreground: widget.foreground,
+            accent: widget.accent,
+            onRetry: pending == null ? null : () => _model.retry(pending),
+            remedy: pending == null ? null : _remedyOf(pending),
+          ),
         );
       case ComicChapterPlaceholderItem():
         final state = _model.stateOf(item.chapterIndex);
         if (state is ComicChapterFailed) {
-          return ComicChapterTransition(
-            key: key,
-            content: ComicTransitionContent(
-              fromTitle: null,
-              toTitle: _titleOf(item.chapterIndex),
-              status: ComicTransitionFailed(
-                ComicLoadError.describe(state.error),
+          return _offlineRetry(
+            key,
+            item.chapterIndex,
+            ComicChapterTransition(
+              content: ComicTransitionContent(
+                fromTitle: null,
+                toTitle: _titleOf(item.chapterIndex),
+                status: _chapterFailed(item.chapterIndex, state.error),
               ),
+              foreground: widget.foreground,
+              accent: widget.accent,
+              onRetry: () => _model.retry(item.chapterIndex),
+              remedy: _remedyOf(item.chapterIndex),
             ),
-            foreground: widget.foreground,
-            accent: widget.accent,
-            onRetry: () => _model.retry(item.chapterIndex),
-            remedy: _remedyOf(item.chapterIndex),
           );
         }
         return SkeletonBox(

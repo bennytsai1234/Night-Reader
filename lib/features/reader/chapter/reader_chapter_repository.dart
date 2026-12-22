@@ -48,9 +48,12 @@ typedef ReaderLocationRefresh = ({
 });
 
 final class ReaderContentUnavailableException implements Exception {
-  const ReaderContentUnavailableException(this.message);
+  const ReaderContentUnavailableException(this.message, {this.cause});
 
   final String message;
+
+  /// 接到的錯誤；[message] 是固定的說法，看不出是不是連不上網路。
+  final Object? cause;
 
   @override
   String toString() => message;
@@ -395,13 +398,17 @@ class ReaderChapterRepository {
       final status = error.response?.statusCode;
       throw ReaderContentUnavailableException(
         status == null ? '章節目錄載入失敗: 網路錯誤' : '章節目錄載入失敗: 伺服器回應 $status',
+        cause: error,
       );
     } on AppException catch (error) {
-      throw ReaderContentUnavailableException('章節目錄載入失敗: ${error.message}');
-    } on TimeoutException {
+      throw ReaderContentUnavailableException(
+        '章節目錄載入失敗: ${error.message}',
+        cause: error,
+      );
+    } on TimeoutException catch (error) {
       // 規則等網站等過時限（RuleJsStageTimeoutException）：網站太慢，和
       // 連線逾時一樣給重試、換源，不讓開書停在骨架。
-      throw const ReaderContentUnavailableException('章節目錄載入失敗: 連線逾時');
+      throw ReaderContentUnavailableException('章節目錄載入失敗: 連線逾時', cause: error);
     }
   }
 
@@ -733,6 +740,7 @@ class ReaderChapterRepository {
     if (prepared.isFailed) {
       throw ReaderContentUnavailableException(
         (prepared.failureMessage ?? prepared.content).trim(),
+        cause: prepared.failureCause,
       );
     }
     final enabledRules = await _ensureEnabledReplaceRules();

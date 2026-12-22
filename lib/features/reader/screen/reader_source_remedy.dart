@@ -6,10 +6,12 @@ import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/network/offline_failures.dart';
 import 'package:night_reader/core/source/source_interaction.dart';
 import 'package:night_reader/core/source_switch/chapter_borrow.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_departure.dart';
+import 'package:night_reader/features/reader/screen/offline_retry.dart';
 import 'package:night_reader/features/reader/screen/reader_borrow_chapter.dart';
 import 'package:night_reader/features/reader/screen/reader_chapter_info.dart';
 import 'package:night_reader/features/reader/screen/reader_change_source.dart';
@@ -63,6 +65,27 @@ final class ReaderSourceRemedy {
   /// 推上去的頁關掉後滑回選單（從選單開的登入）。
   final VoidCallback _restoreMenuWhenUncovered;
 
+  /// 開書那一章是不是因為手機沒有網路取不到；頁面拆掉時才取消。
+  final OfflineFailures _offline = OfflineFailures();
+  ReaderUnavailable? _seenUnavailable;
+
+  /// runtime 有變時呼叫：記下新的一次開書失敗；開好了就清掉。
+  void syncUnavailable() {
+    final runtime = _host.runtime;
+    if (runtime == null) return;
+    if (runtime.state.hasStableWorld) {
+      _offline.clear();
+      return;
+    }
+    final unavailable = runtime.unavailable;
+    if (unavailable == null || identical(unavailable, _seenUnavailable)) return;
+    _seenUnavailable = unavailable;
+    _offline.failed(
+      unavailable.location.chapterIndex,
+      network: isNetworkFailure(unavailable.cause),
+    );
+  }
+
   /// 開書取不到正文時的原因與動作。
   Widget failure(ReaderRuntime runtime) {
     final message = runtime.state.unavailableMessage ?? '';
@@ -102,28 +125,46 @@ final class ReaderSourceRemedy {
       RemedyOrRetry(
         remedy: remedy,
         onRetry: () => unawaited(_retryReader(runtime)),
-        builder: (_, first) => ReaderUnavailableMessage(
-          actions: [
-            first,
-            // 本地書沒有換源，灰著留在原位。
-            AppStateAction(
-              label: '換源',
-              icon: Icons.swap_horiz_rounded,
-              onPressed: _book.isLocal ? null : _changeSource.show,
-            ),
-            // 開不起來的那一章（ADR 0080）；本地書、還沒有目錄、付費章節灰著。
-            AppStateAction(
-              label: '單章借源',
-              icon: Icons.content_paste_go_rounded,
-              onPressed: switch (runtime.unavailableLocation) {
-                final failed? when _canBorrow(runtime, failed.chapterIndex) =>
-                  () => unawaited(_borrowUnavailable(runtime, failed)),
-                _ => null,
-              },
-            ),
-          ],
+        builder: (_, first) => OfflineRetry(
+          failures: _offline,
+          place: runtime.unavailableLocation?.chapterIndex,
+          onRetry: () => unawaited(_retryReader(runtime)),
+          builder: (_, offline) => _failureMessage(runtime, first, offline),
         ),
       );
+
+  Widget _failureMessage(
+    ReaderRuntime runtime,
+    AppStateAction first,
+    bool offline,
+  ) {
+    final actions = [
+      first,
+      // 本地書沒有換源，灰著留在原位。
+      AppStateAction(
+        label: '換源',
+        icon: Icons.swap_horiz_rounded,
+        onPressed: _book.isLocal ? null : _changeSource.show,
+      ),
+      // 開不起來的那一章（ADR 0080）；本地書、還沒有目錄、付費章節灰著。
+      AppStateAction(
+        label: '單章借源',
+        icon: Icons.content_paste_go_rounded,
+        onPressed: switch (runtime.unavailableLocation) {
+          final failed? when _canBorrow(runtime, failed.chapterIndex) =>
+            () => unawaited(_borrowUnavailable(runtime, failed)),
+          _ => null,
+        },
+      ),
+    ];
+    return offline
+        ? ReaderUnavailableMessage(
+            message: offlineTitle,
+            description: offlineHint,
+            actions: actions,
+          )
+        : ReaderUnavailableMessage(actions: actions);
+  }
 
   bool _canBorrow(ReaderRuntime runtime, int chapterIndex) {
     if (_book.isLocal) return false;
@@ -366,7 +407,10 @@ final class ReaderSourceRemedy {
 
   ProgressNotice? _refetch;
 
-  void dispose() => _refetch?.close();
+  void dispose() {
+    _refetch?.close();
+    _offline.dispose();
+  }
 
   /// 書源回了擋爬蟲頁或不完整的正文時，向書源重抓這一章、停在原位；
   /// 抓不到時保留原本的正文並顯示原因。

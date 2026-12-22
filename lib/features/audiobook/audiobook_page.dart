@@ -16,6 +16,7 @@ import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/network/offline_failures.dart';
 import 'package:night_reader/core/storage/book_chapter_files.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
@@ -23,6 +24,7 @@ import 'package:night_reader/features/about/app_log_page.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
+import 'package:night_reader/features/reader/screen/offline_retry.dart';
 import 'package:night_reader/features/reader/screen/reader_window_settings.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
@@ -103,6 +105,14 @@ class _AudiobookPageState extends State<AudiobookPage> {
   /// 離開這一頁時要自己收掉。
   NoticeHandle? _notice;
 
+  /// 這次失敗是不是因為手機沒有網路；只記這一頁開著時的失敗。
+  final OfflineFailures _offline = OfflineFailures();
+  AudiobookFailure? _seenFailure;
+
+  /// 失敗後離開過 App（關螢幕、切到別的 App）：網路回來重新載入時不接著出聲。
+  bool _leftSinceFailure = false;
+  late final AppLifecycleListener _lifecycle;
+
   /// 播放器不影響階段的提示（例如通話中按播放沒出聲）。
   late final StreamSubscription<String> _notices;
 
@@ -119,11 +129,18 @@ class _AudiobookPageState extends State<AudiobookPage> {
     super.initState();
     // 進來之前就留著的失敗不再跳一次；按播放重試又失敗才跳。
     _noticedError = _playbackError;
+    _seenFailure = _player.failure;
+    _lifecycle = AppLifecycleListener(onHide: () => _leftSinceFailure = true);
     _notices = _player.notices.listen(_showNotice);
     _suggestions = _player.progressSuggestions.listen(_showProgressSuggestion);
     // 點書當下就開始抓雲端進度，換頁動畫播完才開書，多賺動畫的時間。
     if (widget.chapterIndex == null) _player.prefetchProgress(widget.book);
     _player.addListener(_onPlayerChanged);
+    // 提示跳出來之後系統才說沒有網路：換一則說明。
+    _offline.addListener(() {
+      _noticedError = null;
+      _onPlayerChanged();
+    });
     unawaited(_start());
   }
 
@@ -162,13 +179,16 @@ class _AudiobookPageState extends State<AudiobookPage> {
         when _player.interactions != interactions) {
       _hideProgressSuggestion();
     }
+    _syncOffline();
     final error = _playbackError;
     if (error == _noticedError) return;
     _noticedError = error;
     if (error == null || !mounted) return;
     final remedy = SourceFailureRemedy.of(error, _player.source);
     _showNotice(
-      error,
+      remedy == null && _offline.isOffline(_failedPlace)
+          ? offlineNotice
+          : error,
       action: remedy == null
           ? null
           : (
@@ -189,6 +209,31 @@ class _AudiobookPageState extends State<AudiobookPage> {
       _player.isCurrent(widget.book) && _player.phase == AudiobookPhase.failed
       ? _player.error
       : null;
+
+  /// 這本書現在失敗的地方：整本打不開，或哪一集；沒有失敗是 null。
+  Object? get _failedPlace =>
+      !_player.isCurrent(widget.book) || _player.failure == null
+      ? null
+      : _player.phase == AudiobookPhase.openFailed
+      ? 'open'
+      : _player.chapterIndex;
+
+  /// 記下新的一次失敗；播得出來了就清掉。
+  void _syncOffline() {
+    final failure = _player.failure;
+    if (_player.playing || _player.phase == AudiobookPhase.paused) {
+      _offline.clear();
+    }
+    if (identical(failure, _seenFailure)) return;
+    _seenFailure = failure;
+    final place = _failedPlace;
+    if (failure == null || place == null) return;
+    _offline.failed(place, network: failure.network);
+    _leftSinceFailure = switch (WidgetsBinding.instance.lifecycleState) {
+      AppLifecycleState.hidden || AppLifecycleState.paused => true,
+      _ => false,
+    };
+  }
 
   /// 登入或驗證回來：有錯就重試（[_retry]）。
   Future<void> _runRemedy(
@@ -246,6 +291,8 @@ class _AudiobookPageState extends State<AudiobookPage> {
   @override
   void dispose() {
     _player.removeListener(_onPlayerChanged);
+    _lifecycle.dispose();
+    _offline.dispose();
     unawaited(_notices.cancel());
     unawaited(_suggestions.cancel());
     _suggestionNotice?.close();
@@ -279,7 +326,17 @@ class _AudiobookPageState extends State<AudiobookPage> {
             ),
             body: Stack(
               children: [
-                Positioned.fill(child: _buildBody(context, book)),
+                Positioned.fill(
+                  child: OfflineRetry(
+                    failures: _offline,
+                    place: _failedPlace,
+                    onRetry: () => unawaited(
+                      _player.retryFailed(resume: !_leftSinceFailure),
+                    ),
+                    builder: (context, offline) =>
+                        _buildBody(context, book, offline: offline),
+                  ),
+                ),
                 Positioned(
                   left: 0,
                   right: 0,
@@ -413,7 +470,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
 
   /// 目錄還沒到時畫骨架，到了照骨架換場換成清單（ADR 0024）；頁首下的書
   /// 資訊開頁就有，兩層一樣，換場時看不出來。
-  Widget _buildBody(BuildContext context, Book book) {
+  Widget _buildBody(BuildContext context, Book book, {required bool offline}) {
     final current = _player.isCurrent(widget.book);
     final chapters = current ? _player.chapters : const <BookChapter>[];
     final error = current && _player.phase == AudiobookPhase.openFailed
@@ -431,8 +488,8 @@ class _AudiobookPageState extends State<AudiobookPage> {
           onRetry: _retry,
           builder: (_, first) => AppStateView(
             icon: Icons.error_outline_rounded,
-            title: '有聲書打不開',
-            description: error,
+            title: offline ? offlineTitle : '有聲書打不開',
+            description: offline ? offlineHint : error,
             tone: AppStateTone.error,
             actions: [first],
           ),

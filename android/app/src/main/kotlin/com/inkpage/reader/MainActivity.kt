@@ -163,6 +163,7 @@ class MainActivity : AudioServiceFragmentActivity() {
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         ProcessExits.install(this, messenger)
         ContinueShortcut.install(this, messenger)
+        DeviceNetwork.install(this, messenger)
         privacyWindow.install(messenger)
         val readerDevice = MethodChannel(messenger, "night_reader/reader_device")
         this.readerDevice = readerDevice

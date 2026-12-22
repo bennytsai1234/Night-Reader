@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
+import 'package:night_reader/core/network/offline_failures.dart';
 
 import 'comic_page_source.dart';
 
@@ -47,6 +48,7 @@ class ComicPageImages {
     required this.source,
     this.onSize,
     this.onSettled,
+    this.offline,
     this.concurrency = 3,
   }) : assert(concurrency > 0);
 
@@ -58,6 +60,9 @@ class ComicPageImages {
   /// 一張圖讀完了（解碼好或載不到，[isSettled]），在 [onSize] 與這張的
   /// 通知之後呼叫。
   final ValueChanged<ComicImageKey>? onSettled;
+
+  /// 同 `ComicStripModel.offline`；只記讀者看得到的失敗（[error]）。
+  final OfflineFailures? offline;
 
   /// 同時讀圖、解碼幾張。在畫面上的（[isVisible]）不受這個限制、馬上開始：
   /// 快速甩過之後，佔著位置的常是已經用不到的圖，眼前那張不排在它們後面。
@@ -211,6 +216,7 @@ class ComicPageImages {
       return;
     }
     if (image != null) {
+      offline?.cleared(key);
       if (_needed(key)) {
         _ready[key] = image;
         _heldBytes += _bytesOf(image);
@@ -222,6 +228,7 @@ class ComicPageImages {
     } else if (_visible.contains(key) && _listeners.containsKey(key)) {
       // 在畫面上、有人在畫：讀者看得到，記成失敗，給「重試」。
       _failed[key] = failure!;
+      offline?.failed(key, network: isNetworkFailure(failure));
     } else {
       // 畫面外（含已經建好元件、還沒捲到的）：當作預載失敗，捲到時再試。
       _speculativeFailed.add(key);
