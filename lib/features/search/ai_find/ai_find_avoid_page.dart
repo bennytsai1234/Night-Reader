@@ -9,6 +9,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/swipe_actions.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// AI 找書「不想看的」清單：一項一列，
@@ -134,7 +135,8 @@ class _AiFindAvoidPageState extends State<AiFindAvoidPage> {
 }
 
 /// 一項：不透明底讓滑動動作藏在列下方（同書源分組管理）。
-class _ItemRow extends StatelessWidget implements GroupedRowLike {
+class _ItemRow extends StatelessWidget
+    implements GroupedRowLike, GroupedSkeletonItem {
   const _ItemRow({required this.title, required this.onTap});
 
   final String title;
@@ -143,15 +145,21 @@ class _ItemRow extends StatelessWidget implements GroupedRowLike {
   @override
   bool get hasLeading => false;
 
-  @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: AppChrome.of(context).groupedSurface,
-    // 使用者自己寫的字照原文，不跟著介面語言轉繁簡（ADR 0066）。
-    child: GroupedRow(
-      title: title,
-      translateTitle: false,
-      showChevron: false,
-      onTap: onTap,
-    ),
+  // 使用者自己寫的字照原文，不跟著介面語言轉繁簡（ADR 0066）。
+  GroupedRow get _row => GroupedRow(
+    title: title,
+    translateTitle: false,
+    showChevron: false,
+    onTap: onTap,
   );
+
+  @override
+  GroupedItemShape skeletonShape(
+    BuildContext context, {
+    required double width,
+  }) => _row.skeletonShape(context, width: width);
+
+  @override
+  Widget build(BuildContext context) =>
+      ColoredBox(color: AppChrome.of(context).groupedSurface, child: _row);
 }
