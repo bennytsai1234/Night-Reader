@@ -70,6 +70,7 @@ class SourceManagerDialogs {
                     subtitle: service.statusMsg.isEmpty
                         ? null
                         : service.statusMsg,
+                    maxSubtitleLines: 3,
                     showChevron: false,
                   ),
                   GroupedRow(

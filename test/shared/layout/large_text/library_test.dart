@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
@@ -12,6 +13,7 @@ import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/bookmarks/bookmarks_page.dart';
 import 'package:night_reader/features/bookshelf/local_book_update_prompt.dart';
@@ -176,6 +178,19 @@ void main() {
       'downloads_empty': (tester) async {
         _queue([]);
         await page(() => const DownloadManagerPage())(tester);
+      },
+      'detail_change_source_groups': (tester) async {
+        await reopenAppAfter(
+          tester,
+          () => getIt<BookSourceDao>().upsert(
+            BookSource(
+              bookSourceUrl: kOrigin,
+              bookSourceName: '範例書閣',
+              bookSourceGroup: '常用,完結小說精選與長篇連載,搜尋失效',
+            ),
+          ),
+        );
+        await _detail(then: ['換源', '全部分組'])(tester);
       },
       // 選取會改書架的頁首與底部，空書架會清掉書，放最後。
       'shelf_select': _holding('夜雨聽書', ['選取', '長安十二時辰之外']),

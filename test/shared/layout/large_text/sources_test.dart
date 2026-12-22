@@ -6,12 +6,14 @@ import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/features/source_login/source_browser_page.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
 import 'package:night_reader/features/source_manager/source_debug_page.dart';
 import 'package:night_reader/features/source_manager/source_editor_page.dart';
 import 'package:night_reader/features/search/search_page.dart';
 import 'package:night_reader/features/source_manager/source_manager_page.dart';
+import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:night_reader/features/source_manager/widgets/import_preview_sheet.dart';
 import 'package:night_reader/features/source_manager/widgets/source_group_dialogs.dart';
 import 'package:night_reader/features/source_manager/widgets/source_manager_dialogs.dart';
@@ -197,6 +199,22 @@ void main() {
         },
         'manager_groups_empty': _manager(['更多操作', '分組與篩選', '管理分組']),
         'search_no_source': page(() => const SearchPage()),
+        // 上次校驗的結果會留在書源管理，也放最後。
+        'manager_check_log': popup((context) {
+          final provider = SourceManagerProvider(entrance: Future.value());
+          addTearDown(provider.dispose);
+          provider.checkService.showStoppedReport([
+            for (final source in [_source, _broken])
+              SourceCheckEntry(
+                sourceUrl: source.bookSourceUrl,
+                sourceName: source.bookSourceName,
+                stage: '搜尋',
+                message: '搜尋頁回應 503，連續三次都沒有結果',
+                health: _broken.runtimeHealth,
+              ),
+          ], 1280);
+          SourceManagerDialogs.showCheckLog(context, provider);
+        }),
       },
     );
   });

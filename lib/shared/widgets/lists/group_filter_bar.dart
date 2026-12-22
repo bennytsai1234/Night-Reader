@@ -198,6 +198,10 @@ class _GroupPickerSheet<T> extends StatefulWidget {
 }
 
 class _GroupPickerSheetState<T> extends State<_GroupPickerSheet<T>> {
+  /// 膠囊 34 高：每一列往上面的間隔補到 44。
+  static const double _chipLineGap =
+      AppGlass.buttonSize - GroupFilterBar.height;
+
   final _searchController = TextEditingController();
   String _query = '';
 
@@ -208,14 +212,17 @@ class _GroupPickerSheetState<T> extends State<_GroupPickerSheet<T>> {
   }
 
   Widget _chip(GroupFilterOption<T> option) {
-    return GlassCapsule(
-      label: option.label,
-      translate: option.translate,
-      count: option.count,
-      selected: option.value == widget.selected,
-      blur: false,
-      tint: AppChrome.of(context).groupedSurface,
-      onTap: () => Navigator.pop(context, _Picked<T>(option.value)),
+    return HitSlop(
+      inflate: const EdgeInsets.only(top: _chipLineGap),
+      child: GlassCapsule(
+        label: option.label,
+        translate: option.translate,
+        count: option.count,
+        selected: option.value == widget.selected,
+        blur: false,
+        tint: AppChrome.of(context).groupedSurface,
+        onTap: () => Navigator.pop(context, _Picked<T>(option.value)),
+      ),
     );
   }
 
@@ -238,13 +245,16 @@ class _GroupPickerSheetState<T> extends State<_GroupPickerSheet<T>> {
           onChanged: (value) => setState(() => _query = value.trim()),
         ),
         const SizedBox(height: AppSpacing.lg),
-        Wrap(
-          spacing: AppSpacing.sm,
-          runSpacing: AppSpacing.sm,
-          children: [
-            if (query.isEmpty) _chip(widget.all),
-            for (final group in matches) _chip(group),
-          ],
+        HitSlop(
+          inflate: const EdgeInsets.only(top: _chipLineGap),
+          child: Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: _chipLineGap,
+            children: [
+              if (query.isEmpty) _chip(widget.all),
+              for (final group in matches) _chip(group),
+            ],
+          ),
         ),
         if (matches.isEmpty)
           Padding(
