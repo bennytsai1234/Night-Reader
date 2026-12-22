@@ -48,10 +48,13 @@ class BookDetailChangeSourceItem extends StatelessWidget {
       color: secondary,
     );
 
+    final select = isCurrent || onShelf ? null : onTap;
     return Semantics(
       selected: isCurrent,
+      // 點不動的列讀屏念成停用；目前來源念「已選取」就夠。
+      enabled: isCurrent ? null : select != null,
       child: InkWell(
-        onTap: isCurrent || onShelf ? null : onTap,
+        onTap: select,
         child: ConstrainedBox(
           constraints: const BoxConstraints(
             minHeight: AppGrouped.rowTallMinHeight,

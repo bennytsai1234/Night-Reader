@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
@@ -238,10 +239,14 @@ void main() {
     final freeRow = find.byWidgetPredicate(
       (w) => w is BookDetailChangeSourceItem && w.searchBook.origin == free,
     );
+    Tristate enabled() =>
+        tester.getSemantics(freeRow).flagsCollection.isEnabled;
+    expect(enabled(), Tristate.isTrue);
     await tester.tap(freeRow);
     await tester.pump();
     expect(find.text('正在切換來源…'), findsOneWidget);
     expect(dimmed(), [true, true]);
+    expect(enabled(), Tristate.isFalse);
     await tester.tap(freeRow, warnIfMissed: false);
     expect(picked, 1);
 
@@ -249,6 +254,7 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(dimmed(), [false, false]);
+    expect(enabled(), Tristate.isTrue);
   });
 
   for (final borrow in [false, true]) {

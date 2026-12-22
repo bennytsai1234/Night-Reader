@@ -365,11 +365,13 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
                               onShelf:
                                   widget.borrow == null &&
                                   provider.isOnShelf(result),
-                              onTap: () => _handleSelect(
-                                context,
-                                result,
-                                provider.tocOf(result),
-                              ),
+                              onTap: _isSwitchingSource
+                                  ? null
+                                  : () => _handleSelect(
+                                      context,
+                                      result,
+                                      provider.tocOf(result),
+                                    ),
                             ),
                           );
                         },
