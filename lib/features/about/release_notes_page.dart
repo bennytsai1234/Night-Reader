@@ -240,9 +240,9 @@ class _ReleaseNotesPageState extends State<ReleaseNotesPage> {
   }
 }
 
-/// 清單最底下一行小字：還有更早的版本時是小轉圈加「正在載入更早的版本」
-/// （docs/design/components.md「狀態視圖」），讀失敗了寫
-/// 「載入失敗，點一下重試」；兩種一樣高，換過去時捲動範圍不變。全部讀完就拿掉。
+/// 清單最底下一行小字：還有更早的版本時是小轉圈加「正在載入更早的版本」，
+/// 讀失敗了寫「載入失敗，點一下重試」；兩種一樣高，換過去時捲動範圍不變。
+/// 全部讀完就拿掉。
 class _OlderReleasesRow extends StatefulWidget implements GroupedSkeletonItem {
   const _OlderReleasesRow({
     required this.failed,
