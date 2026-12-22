@@ -109,7 +109,8 @@ class _SourceBrowserPageState extends State<SourceBrowserPage> {
             if (!mounted) return;
             _pageUrl = url;
             _progress.value = null;
-            unawaited(_saveCookies());
+            // 開始離開後以 [_leave] 存的那一次為準。
+            if (!_leaving) unawaited(_saveCookies());
           },
           onNavigationRequest: _onNavigationRequest,
         ),

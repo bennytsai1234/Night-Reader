@@ -234,6 +234,26 @@ void main() {
     expect(find.byType(LinearProgressIndicator), findsNothing);
   });
 
+  // 離開時存的那一次就是最後一次：返回的動畫還在播時載完的不再存。
+  testWidgets('返回的動畫還在播時才載完的網頁，不再存 Cookie', (tester) async {
+    var reads = 0;
+    await open(tester);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(native, (call) async {
+          if (call.method == 'getCookies') reads++;
+          return null;
+        });
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byType(SourceBrowserPage), findsOneWidget);
+    expect(reads, 1);
+
+    browser.events.finish('https://site.test/home');
+    await settle(tester);
+    expect(reads, 1);
+  });
+
   // 例如離開後馬上按「清除登入資料」：晚載完的網頁不能把 Cookie 存回來。
   testWidgets('關掉瀏覽器頁之後才載完的網頁，不再存 Cookie', (tester) async {
     await open(tester);

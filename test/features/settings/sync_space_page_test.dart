@@ -342,8 +342,12 @@ void main() {
 
     gate.complete();
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('失敗'), findsNothing);
     await tester.pumpAndSettle();
     expect(find.byType(SyncSpacePage), findsOneWidget);
+    expect(find.text('停用同步'), findsOneWidget);
   });
 
   testWidgets('WebDAV opens its own page', (tester) async {
