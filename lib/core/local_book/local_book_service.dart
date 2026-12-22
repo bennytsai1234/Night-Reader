@@ -120,6 +120,10 @@ class LocalBookService {
   ///
   /// 要換檔的那本在複製、分章的途中被移出書架時，不把它寫回去，清掉這次
   /// 產生的檔案，丟出 [LocalBookRemovedException]。
+  ///
+  /// 給了 [libraryName]：[path] 是呼叫端自己的暫存檔（同步本地書下載的），
+  /// 直接搬進本地書資料夾、照它取檔名，不另外複製一份。沒用到時留在原處，
+  /// 由呼叫端刪。
   Future<Book?> addToShelf(
     String path, {
     required BookDao bookDao,
@@ -129,6 +133,7 @@ class LocalBookService {
     String? name,
     String? author,
     String? charset,
+    String? libraryName,
     Future<bool> Function(Book existing)? askUpdate,
   }) async {
     await recoverOnce(bookDao);
@@ -144,6 +149,7 @@ class LocalBookService {
             path,
             bookDao: bookDao,
             chapterDao: chapterDao,
+            isTemporary: libraryName != null,
           );
           if (kept != null) return kept;
           if (updating == null || revision == null) {
@@ -155,6 +161,7 @@ class LocalBookService {
               name: name,
               author: author,
               charset: charset,
+              libraryName: libraryName,
             );
           }
           _ensureNotOpen(updating);
@@ -185,8 +192,8 @@ class LocalBookService {
 
   /// 一次只加一個檔：檔名有沒有人用、書架上有沒有同一本，都是先看再寫，
   /// 兩個檔同時加（匯入的途中又從別的 App 分享進來）會挑到同一個檔名，把
-  /// 對方的原檔蓋掉。問讀者要不要更新時不佔著。同步本地書在下載前就用
-  /// [freeLibraryPath] 選好檔名，那一段不在這裡面。
+  /// 對方的原檔蓋掉。問讀者要不要更新時不佔著。同步本地書也一樣：下載到自己
+  /// 的暫存檔，輪到時才選檔名（[_moveIntoLibrary]）。
   static final _shelfTurn = Pool(1);
 
   /// 開著的書不換檔：閱讀器還拿著舊的章節範圍，關掉時也會把舊位置寫回去。
@@ -203,6 +210,7 @@ class LocalBookService {
     String path, {
     required BookDao bookDao,
     required ChapterDao chapterDao,
+    required bool isTemporary,
   }) async {
     final same = await bookDao.transaction(
       () async => [
@@ -226,6 +234,7 @@ class LocalBookService {
         path,
         bookDao: bookDao,
         chapterDao: chapterDao,
+        isTemporary: isTemporary,
       );
       if (moved != null) return moved;
     }
@@ -234,7 +243,7 @@ class LocalBookService {
     return kept.firstOrNull ?? (throw LocalBookRemovedException());
   }
 
-  /// 複製進本地書資料夾、解析、連同章節寫進資料庫；解析不了傳回 null。
+  /// 放進本地書資料夾、解析、連同章節寫進資料庫；解析不了傳回 null。
   Future<Book?> _addNew(
     String path,
     String print, {
@@ -243,17 +252,20 @@ class LocalBookService {
     String? name,
     String? author,
     String? charset,
+    String? libraryName,
   }) async {
-    final (path: storedPath, :created) = await storeInLibrary(
-      path,
-      bookDao: bookDao,
-    );
+    final (path: storedPath, :created) = libraryName == null
+        ? await storeInLibrary(path, bookDao: bookDao)
+        : (
+            path: await _moveIntoLibrary(path, libraryName, bookDao: bookDao),
+            created: true,
+          );
     final existing = await bookDao.getByUrl('local://$storedPath');
     if (existing != null && existing.isInBookshelf) return existing;
     try {
       final result = await importBook(
         storedPath,
-        pickedName: p.basenameWithoutExtension(path),
+        pickedName: libraryName ?? p.basenameWithoutExtension(path),
         charset: charset,
       );
       if (result == null) {
@@ -710,18 +722,21 @@ class LocalBookService {
   /// 這次準備的檔案，原本的書與附件不動。準備的途中讀了幾頁、改了資料的，
   /// 照資料庫裡最新的換；被移出書架或換掉的那本不寫，清掉替它準備的檔案。
   /// 傳回換好的第一本，一本都沒換是 null。
+  ///
+  /// [isTemporary]：[path] 是呼叫端的暫存檔，不能直接當成書的原檔，每一本都
+  /// 從它複製一份。
   Future<Book?> _moveMissingBooks(
     List<_ShelfBook> books,
     String path, {
     required BookDao bookDao,
     required ChapterDao chapterDao,
+    required bool isTemporary,
   }) async {
     // 只刪這次複製出來的：同名同內容的檔已經在本地書資料夾時直接用那份，
     // 它可能是書架上另一本書的原檔。
-    final (path: source, created: sourceCreated) = await storeInLibrary(
-      path,
-      bookDao: bookDao,
-    );
+    final (path: source, created: sourceCreated) = isTemporary
+        ? (path: path, created: false)
+        : await storeInLibrary(path, bookDao: bookDao);
     if (!await File(source).exists()) {
       throw FileSystemException('原檔不見了，無法放回書架', path);
     }
@@ -730,6 +745,7 @@ class LocalBookService {
     final createdDirs = <({String bookUrl, Directory dir})>[];
     var sourceTaken = false;
     final sourceUsable =
+        !isTemporary &&
         books.isNotEmpty &&
         await _destinationFree(source, books.first.book, bookDao, chapterDao);
     final moved = <({Book from, Book to, Directory oldAssets})>[];
@@ -1007,20 +1023,24 @@ class LocalBookService {
     }
   }
 
-  /// 本地書資料夾裡還沒被用掉的檔名：「書名.txt」，有了就「書名 (2).txt」。
-  /// 同步本地書從雲端下載的原檔照另一台的書名存在這裡。
-  static Future<String> freeLibraryPath(
-    String name,
-    String extension, {
+  /// 把暫存檔 [path] 搬進本地書資料夾，檔名是還沒被用掉的「[name].txt」，有了
+  /// 就「[name] (2).txt」；傳回新路徑。選名與搬檔要在 [_shelfTurn] 裡一起做。
+  /// 暫存區和本地書資料夾都在 App 自己的儲存空間，搬檔只是改名，不會留下
+  /// 半個檔。
+  static Future<String> _moveIntoLibrary(
+    String path,
+    String name, {
     required BookDao bookDao,
   }) async {
+    final extension = p.extension(path);
     final dir = await AppStoragePaths.localBooksDir(ensureExists: true);
     final safe = name.replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_').trim();
     final base = safe.isEmpty ? '本地書' : safe;
     for (var copy = 1; ; copy++) {
       final target = p.join(dir.path, _copyName(base, extension, copy));
-      if (await File(target).exists()) continue;
+      if (await _existsAnything(target)) continue;
       if (await _shelfBookAt(target, bookDao)) continue;
+      await File(path).rename(target);
       return target;
     }
   }

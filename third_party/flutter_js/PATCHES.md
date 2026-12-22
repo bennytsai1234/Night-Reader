@@ -159,6 +159,8 @@ Night Reader maintains this package in-tree and no longer tracks upstream.
   another isolate reads them even while the first is stuck inside a script and
   cannot send messages. Night Reader's main isolate uses it to replace a
   book-source worker whose JavaScriptCore script cannot be interrupted (iOS).
+  `stopBy` reads its cell once per call, so a script that ends during the read
+  is reported as not running (null), never as a stop time of 0.
 - `setTimeout` is gone. Its callbacks ran from a Dart `Timer` after the
   script that scheduled them had returned, outside any time limit, and could
   reach a runtime that had already been disposed. Legado's Rhino has no

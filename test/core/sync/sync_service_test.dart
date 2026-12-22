@@ -40,6 +40,23 @@ import 'package:night_reader/core/sync/sync_settings.dart';
 import 'package:night_reader/core/sync/sync_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// 第一次讀選了哪個同步空間時停住，等 [gate]。
+class _SlowSettings extends SyncSettings {
+  _SlowSettings(super.prefs);
+
+  final Completer<void> gate = Completer<void>();
+  bool _waited = false;
+
+  @override
+  Future<SyncSpace> space() async {
+    if (!_waited) {
+      _waited = true;
+      await gate.future;
+    }
+    return super.space();
+  }
+}
+
 /// 記在記憶體裡的同步空間；版本是寫入次數。
 class _MemoryStore with SyncStoreBlobs implements SyncStore {
   final Map<String, (String, int)> files = {};
@@ -1192,6 +1209,32 @@ void main() {
     expect(a.sync.status.value.lastSyncAt, isNull);
     await a.sync.load();
     expect(a.sync.status.value.lastSyncAt, isNull, reason: '重進備份與同步頁也一樣');
+  });
+
+  test('按了停用、馬上又選新的空間：留下後面選的', () async {
+    final settings = _SlowSettings(a.prefs);
+    final sync = SyncService(
+      settings: settings,
+      bases: SyncBaseStorage(
+        directory: () async => Directory('${baseDir.path}/pick'),
+      ),
+      storeFactory: (_, _, _) => _MemoryStore(),
+      kinds: (_) => const [],
+    );
+    final disabling = sync.disable();
+    final picking = sync.useWebDav((
+      url: 'https://one.example',
+      user: '',
+      password: '',
+    ));
+    // 讓後面選的有機會先存好。
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    settings.gate.complete();
+
+    await disabling;
+    expect(await picking, isTrue);
+    expect(await SyncSettings(a.prefs).space(), SyncSpace.webdav);
+    expect(sync.status.value.space, SyncSpace.webdav);
   });
 
   test('只改密碼重連同一個空間：上次全面同步的時間留著；換了空間就不留', () async {

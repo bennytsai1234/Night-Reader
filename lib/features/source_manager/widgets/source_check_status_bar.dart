@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/background_work/background_work.dart';
+import 'package:night_reader/core/background_work/work_phase.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -19,6 +20,14 @@ import 'package:night_reader/shared/widgets/loading_spinner.dart';
 /// 「已暫停，校驗了 37／199 個」：校驗膠囊與校驗詳情用同一句。
 String sourceCheckPausedText(SourceCheckPlan plan) =>
     '已暫停，校驗了 ${plan.finished.length}／${plan.urls.length} 個';
+
+/// 按了暫停或結束、還沒停好時寫的字；其他時候是 null。校驗膠囊與校驗詳情
+/// 用同一句。
+String? sourceCheckSettlingText(WorkPhase? phase) => switch (phase) {
+  WorkPhase.pausing => backgroundWorkPausing,
+  WorkPhase.ending => backgroundWorkEnding,
+  _ => null,
+};
 
 /// 校驗進度／上次校驗摘要的玻璃膠囊，放在導航頁首搜尋框下方。一直在
 /// （ADR 0059）：還沒校驗過時寫「還沒校驗過」，[onTap] 為 null、灰掉。
@@ -48,10 +57,11 @@ class SourceCheckStatusBar extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final chrome = AppChrome.of(context);
     final job = SourceCheckJob.current;
-    // 按了暫停或結束、還沒停好：校驗服務已經不派新的書源，但這次校驗還沒
-    // 停好，照校驗中畫，寫「正在暫停…」「正在結束…」，正在暫停時還能按結束。
-    final settling = job != null && job.phase.settling;
-    final isChecking = provider.checkService.isChecking || settling;
+    // 按了暫停或結束、還沒停好：照校驗中畫，寫「正在暫停…」「正在結束…」，
+    // 正在暫停時還能按結束。
+    final phase = provider.sourceCheckPhase;
+    final settlingText = sourceCheckSettlingText(phase);
+    final isChecking = phase != null;
     final paused = isChecking ? null : provider.pausedCheck.plan;
     final report = provider.lastCheckReport;
     final accent = isChecking ? scheme.primary : context.warning;
@@ -104,7 +114,7 @@ class SourceCheckStatusBar extends StatelessWidget {
                               child: UiText(
                                 isChecking
                                     // statusMsg 已經是「正在校驗: 書源名」，前面只補進度。
-                                    ? '(${provider.checkService.currentCount}/${provider.checkService.totalCount}) ${settling ? (job.isEnding ? backgroundWorkEnding : backgroundWorkPausing) : provider.checkService.statusMsg}'
+                                    ? '(${provider.checkService.currentCount}/${provider.checkService.totalCount}) ${settlingText ?? provider.checkService.statusMsg}'
                                     : paused != null
                                     ? sourceCheckPausedText(paused)
                                     : idle
@@ -136,7 +146,7 @@ class SourceCheckStatusBar extends StatelessWidget {
                           ? () => unawaited(provider.resumeSourceCheck())
                           : null)
                     // 整批修復的重新校驗、登入完的自動校驗不是背景工作，不能暫停。
-                    : (job != null && !settling
+                    : (job != null && settlingText == null
                           ? provider.pauseSourceCheck
                           : null),
               ),
@@ -145,7 +155,7 @@ class SourceCheckStatusBar extends StatelessWidget {
                 label: '結束',
                 color: context.danger,
                 onTap:
-                    (isChecking && !(job?.isEnding ?? false)) || paused != null
+                    (isChecking && phase != WorkPhase.ending) || paused != null
                     ? provider.endSourceCheck
                     : null,
               ),

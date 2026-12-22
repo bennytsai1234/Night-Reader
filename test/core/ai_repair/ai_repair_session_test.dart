@@ -432,6 +432,31 @@ void main() {
     expect(s.job.giveUpWhy, 'site_unstable');
   });
 
+  test('an opening check that broke down in the app is not held against the '
+      'site', () async {
+    // 夜讀的背景環境自己出錯，不是網站沒回內容。
+    var calls = 0;
+    final s = session(
+      [_source('https://site.example', content: 'class.txt@text')],
+      check: (source) => calls++ == 0
+          ? throw SourceCheckBroken(StateError('worker 開不起來'))
+          : null,
+      replies: [
+        jsonEncode({
+          'action': 'submit',
+          'patch': <String, dynamic>{},
+          'note': '每一段都正常',
+        }),
+      ],
+    );
+
+    await s.start();
+
+    expect(s.job.giveUpWhy, isNull);
+    expect(s.job.outcome, AiRepairOutcome.repaired);
+    expect(s.job.steps.first.detail, '夜讀的背景校驗出錯，這次沒有結果');
+  });
+
   test('an unchanged hand-in is called unstable when the earlier check could '
       'not reach the site', () async {
     // 使用者選 B：整批沿用一天內校驗過的書源時開場會重校驗；書源上留著

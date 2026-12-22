@@ -375,11 +375,28 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   /// 編輯書名／作者時，書籤與標註跟著同一筆書改身分。
   /// 三者在同一交易內，避免書已改名但標記還留在舊名字。
   /// 只寫編輯資訊改得到的欄位：編輯畫面開著時背景檢查更新寫進去的章節、
-  /// 同步來的進度不被編輯前讀到的那份蓋掉。
-  Future<void> upsertEditedBookInfo(Book previous, Book next) {
+  /// 同步來的進度不被編輯前讀到的那份蓋掉。編輯的期間書被移出書架了就都
+  /// 不寫，傳回 false；[opened] 是開始編輯時的這本書，移出後又加回同一個
+  /// 網址的也不算同一本。
+  Future<bool> upsertEditedBookInfo(
+    Book previous,
+    Book next, {
+    BookRevision? opened,
+  }) {
     return transaction(() async {
+      final Book current;
+      if (opened == null) {
+        current = await _relocated(next);
+      } else {
+        final at = await locate(opened);
+        if (at == null) return false;
+        current = at.url == next.bookUrl
+            ? next
+            : next.copyWith(bookUrl: at.url);
+      }
+      if (await isRemoved(current)) return false;
       await writeFields(
-        await _relocated(next),
+        current,
         BooksCompanion(
           name: Value(next.name),
           author: Value(next.author),
@@ -396,6 +413,7 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
         ),
       );
       await _moveMarks(previous, next);
+      return true;
     });
   }
 

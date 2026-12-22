@@ -13,6 +13,9 @@ import 'search_book_dao.dart';
 
 part 'book_source_dao.g.dart';
 
+/// 存書源之前核對資料庫現在的那一筆（[BookSourceDao.saveEdited]）。
+typedef SourceReconcile = Future<void> Function(BookSource current);
+
 @DriftAccessor(tables: [BookSources])
 class BookSourceDao extends DatabaseAccessor<AppDatabase>
     with _$BookSourceDaoMixin {
@@ -103,15 +106,21 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
   /// 裡，由 `BookSourceService.saveEditedSource` 搬。
   ///
   /// [editedFrom] 是編輯頁打開的那一筆：它這時已經不在了（編輯時被刪掉或
-  /// 併掉）就不存，丟 [SourceGoneException]。
+  /// 併掉）就不存，丟 [SourceGoneException]。[reconcile] 收到它這時的樣子，
+  /// 在同一個交易裡、寫入之前核對：要照現在的欄位直接改 [source]，不該存就
+  /// 丟出例外。
   Future<void> saveEdited(
     BookSource source, {
     String? previousUrl,
     String? editedFrom,
+    SourceReconcile? reconcile,
   }) {
+    assert(reconcile == null || editedFrom != null, '核對要知道是哪一筆');
     return transaction(() async {
-      if (editedFrom != null && await getByUrl(editedFrom) == null) {
-        throw SourceGoneException();
+      if (editedFrom != null) {
+        final current = await getByUrl(editedFrom);
+        if (current == null) throw SourceGoneException();
+        await reconcile?.call(current);
       }
       await upsert(source);
       if (previousUrl == null || previousUrl == source.bookSourceUrl) return;
@@ -129,6 +138,15 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
       await _deleteRows([previousUrl]);
     });
   }
+
+  /// 照資料庫現在的那一筆改 [url] 這個書源；[edit] 傳回要不要寫，已經不在了的
+  /// 不寫。讀與寫在同一個交易裡：整列寫回，中間別處（同步、書源編輯）改的不會
+  /// 被蓋掉、刪掉的不會被加回來。
+  Future<void> editStored(String url, bool Function(BookSource current) edit) =>
+      transaction(() async {
+        final current = await getByUrl(url);
+        if (current != null && edit(current)) await upsert(current);
+      });
 
   /// 幾個書源 [from] 併進 [into]：它們的書、搜尋紀錄與快取的正文搬到
   /// [into]，它們自己的分組併過去（校驗標記與「AI 修不好」不併），它們刪掉，

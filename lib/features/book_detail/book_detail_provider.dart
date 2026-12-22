@@ -119,10 +119,14 @@ class BookDetailOperationResult {
   const BookDetailOperationResult({
     required this.success,
     required this.message,
+    this.bookRemoved = false,
   });
 
   final bool success;
   final String message;
+
+  /// 沒做成是因為書已經不在書架上（多半是別台移出、同步過來的）。
+  final bool bookRemoved;
 
   factory BookDetailOperationResult.success(String message) {
     return BookDetailOperationResult(success: true, message: message);
@@ -1176,6 +1180,16 @@ class BookDetailProvider extends ChangeNotifier {
     );
   }
 
+  /// 編輯資訊打開時的那本書：網址與版本。
+  ({String url, Future<BookRevision> opened})? _infoEdit;
+
+  /// 編輯資訊的面板打開：記下現在這本書，儲存時確認還是它。
+  void beginInfoEdit() {
+    // 沒按儲存就關掉時沒有人等它；要寫的時候才看查到什麼、有沒有錯。
+    final opened = _bookDao.revisionOf(_book.bookUrl)..ignore();
+    _infoEdit = (url: _book.bookUrl, opened: opened);
+  }
+
   Future<BookDetailOperationResult> updateBookInfo(
     String name,
     String author,
@@ -1188,6 +1202,16 @@ class BookDetailProvider extends ChangeNotifier {
     final normalizedName = name.trim();
     if (normalizedName.isEmpty) {
       return BookDetailOperationResult.failure('書名不能為空');
+    }
+    // 換源會用準備時的書名換掉整本，這時存的會不見；面板裡預填的來源名稱與
+    // 目錄網址也是舊書源的，換好之後不能寫到換好的那本。本地書換了檔案還是
+    // 同一本，不算。
+    if (isRunning(BookDetailAction.changeSource)) {
+      return BookDetailOperationResult.failure('正在換源，請稍候');
+    }
+    final edit = _infoEdit;
+    if (edit != null && !_book.isLocal && edit.url != _book.bookUrl) {
+      return BookDetailOperationResult.failure('這本書已換源，請重新打開編輯資訊');
     }
 
     final next = Book.fromJson(Map<String, dynamic>.from(_book.toJson()));
@@ -1218,7 +1242,18 @@ class BookDetailProvider extends ChangeNotifier {
     }
 
     try {
-      await _bookDao.upsertEditedBookInfo(_book, next);
+      final saved = await _bookDao.upsertEditedBookInfo(
+        _book,
+        next,
+        opened: await edit?.opened,
+      );
+      if (!saved) {
+        return const BookDetailOperationResult(
+          success: false,
+          message: '這本書已移出書架',
+          bookRemoved: true,
+        );
+      }
       final previousName = _book.recordName;
       // 寫的途中換到新檔案（[_followRefile]）：位置照換好的，只換改過的資訊。
       if (_book.isLocal && _book.bookUrl != next.bookUrl) {
