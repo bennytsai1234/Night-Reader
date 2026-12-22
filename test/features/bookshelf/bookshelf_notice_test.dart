@@ -236,6 +236,34 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('途中切到背景、在背景查完：回來後提示收起，不留在正在檢查', (tester) async {
+    final shelf = await pumpShelf(tester, [_book('甲')]);
+    await pull(tester);
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    shelf.gate.complete();
+    await tester.pump(const Duration(seconds: 3));
+    for (final state in [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+    expect(shelf.checkingShelf.value, isFalse);
+    expect(find.text(checking), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(bar, findsNothing);
+    await close(tester);
+  });
+
   testWidgets('單本移出的提示寫出書名', (tester) async {
     final shelf = await pumpShelf(tester, [_book('甲'), _book('乙')]);
     await tester.longPress(find.text('乙'));
