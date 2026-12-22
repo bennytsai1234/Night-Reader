@@ -123,4 +123,11 @@ void main() {
       expect(text.didExceedMaxLines, isFalse);
     }
   });
+
+  testWidgets('一排裡有的一行、有的兩行時，圖示照樣對齊', (tester) async {
+    await pumpActions(tester, ['關閉精準搜尋並重試', '重試'], textScale: 2, width: 320);
+    final icons = find.byIcon(Icons.add_rounded);
+    expect(icons, findsNWidgets(2));
+    expect(tester.getTopLeft(icons.first).dy, tester.getTopLeft(icons.last).dy);
+  });
 }

@@ -49,17 +49,25 @@ class ActionTile extends StatelessWidget {
         height,
         _iconSize +
             _labelGap +
-            textScaler.scale(_labelStyle.fontSize!) *
-                _labelStyle.height! *
-                labelLines +
+            _labelHeight(textScaler, labelLines) +
             AppSpacing.xs * 2,
       );
 
+  static double _labelHeight(TextScaler textScaler, int lines) =>
+      textScaler.scale(_labelStyle.fontSize!) * _labelStyle.height! * lines;
+
   @override
   Widget build(BuildContext context) {
+    final textScaler = MediaQuery.textScalerOf(context);
     // 停用時強調色換回一般字色，整顆再降透明度（[AppDisabled]）。
     final scheme = Theme.of(context).colorScheme;
     final color = onTap == null ? scheme.onSurface : scheme.primary;
+    final text = UiText(
+      label,
+      maxLines: labelLines,
+      textAlign: labelLines > 1 ? TextAlign.center : null,
+      style: _labelStyle.copyWith(color: color),
+    );
     Widget button = Semantics(
       button: true,
       enabled: onTap != null,
@@ -71,10 +79,7 @@ class ActionTile extends StatelessWidget {
         scale: 0.95,
         onTap: onTap,
         child: SizedBox(
-          height: heightFor(
-            MediaQuery.textScalerOf(context),
-            labelLines: labelLines,
-          ),
+          height: heightFor(textScaler, labelLines: labelLines),
           child: GlassSurface(
             borderRadius: AppRadius.cardMd,
             blur: false,
@@ -86,14 +91,13 @@ class ActionTile extends StatelessWidget {
                 const SizedBox(height: _labelGap),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: _labelInset),
-                  child: DragOverflowText(
-                    child: UiText(
-                      label,
-                      maxLines: labelLines,
-                      textAlign: labelLines > 1 ? TextAlign.center : null,
-                      style: _labelStyle.copyWith(color: color),
-                    ),
-                  ),
+                  child: labelLines == 1
+                      ? DragOverflowText(child: text)
+                      // 同一排有的一行、有的兩行時，圖示與第一行照樣對齊。
+                      : SizedBox(
+                          height: _labelHeight(textScaler, labelLines),
+                          child: text,
+                        ),
                 ),
               ],
             ),

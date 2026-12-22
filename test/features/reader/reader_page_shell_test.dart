@@ -215,12 +215,16 @@ void main() {
       find.ancestor(of: back, matching: find.byType(ReaderTopMenu)),
       findsOneWidget,
     );
+    // 原因與動作也讓位：矮的畫面上才不會被選單壓住一半。
     expect(
       tester
           .widget<AnimatedOpacity>(
-            find.descendant(
-              of: find.byType(ReaderFailureLayer),
-              matching: find.byType(AnimatedOpacity),
+            find.ancestor(
+              of: find.text('取不到正文'),
+              matching: find.descendant(
+                of: find.byType(ReaderFailureLayer),
+                matching: find.byType(AnimatedOpacity),
+              ),
             ),
           )
           .opacity,

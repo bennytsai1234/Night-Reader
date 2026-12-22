@@ -9,7 +9,8 @@ import 'reader_top_menu.dart';
 /// 書開不起來時蓋在紙上的那一層：中間是原因與動作（[child]），左上角是和
 /// 閱讀選單頁首同一個位置、同一個樣子的返回鈕。文字與漫畫閱讀器共用。
 ///
-/// 選單開著時（[menuShown]）返回由選單的那一顆接手，這一顆淡掉，不疊在一起。
+/// 選單開著時（[menuShown]）整層淡掉讓位：返回由選單的那一顆接手，矮的畫面上
+/// 原因與動作也不會被選單壓住一半。
 class ReaderFailureLayer extends StatelessWidget {
   const ReaderFailureLayer({
     super.key,
@@ -36,32 +37,11 @@ class ReaderFailureLayer extends StatelessWidget {
       derive: ReaderMenuStyle.menuThemeOf,
       child: ReaderBackButton(onPressed: onBack, blur: false),
     );
-    return Stack(
+    final layer = Stack(
       fit: StackFit.expand,
       children: [
         // 讀屏先念左上角的返回，再念原因與動作。
-        Positioned(
-          top: top,
-          left: horizontalInset,
-          child: switch (menuShown) {
-            final shown? => ValueListenableBuilder<bool>(
-              valueListenable: shown,
-              child: back,
-              builder: (context, shown, back) => IgnorePointer(
-                ignoring: shown,
-                child: AnimatedOpacity(
-                  opacity: shown ? 0 : 1,
-                  duration: MediaQuery.disableAnimationsOf(context)
-                      ? Duration.zero
-                      : AppMotion.fade,
-                  curve: AppMotion.fadeCurve,
-                  child: back,
-                ),
-              ),
-            ),
-            null => back,
-          },
-        ),
+        Positioned(top: top, left: horizontalInset, child: back),
         Positioned.fill(
           top: top + AppGlass.buttonSize,
           bottom: MediaQuery.paddingOf(context).bottom,
@@ -71,6 +51,23 @@ class ReaderFailureLayer extends StatelessWidget {
           ),
         ),
       ],
+    );
+    final menuShown = this.menuShown;
+    if (menuShown == null) return layer;
+    return ValueListenableBuilder<bool>(
+      valueListenable: menuShown,
+      child: layer,
+      builder: (context, shown, layer) => IgnorePointer(
+        ignoring: shown,
+        child: AnimatedOpacity(
+          opacity: shown ? 0 : 1,
+          duration: MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : AppMotion.fade,
+          curve: AppMotion.fadeCurve,
+          child: layer,
+        ),
+      ),
     );
   }
 }
