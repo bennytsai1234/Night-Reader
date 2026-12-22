@@ -307,6 +307,21 @@ class _SourceEditorPageState extends State<SourceEditorPage>
     try {
       final previousUrl = _savedUrl;
       final url = _editingSource.bookSourceUrl;
+      // 編輯時背景的 AI 修復可能剛改好這個書源：先問，不默默蓋掉。
+      if ((previousUrl, _savedSource) case (final opened?, final saved?)) {
+        final current = await _bookSourceService.getSourceByUrl(opened);
+        if (!mounted) return false;
+        if (current != null && rulesChanged(saved, current)) {
+          final overwrite = await showAppConfirm(
+            context: context,
+            title: '覆蓋「${current.bookSourceName}」？',
+            message: '編輯時這個書源的規則被改過（例如 AI 修復），會換成這次的內容。',
+            confirmLabel: '覆蓋',
+            irreversible: true,
+          );
+          if (!overwrite || !mounted) return false;
+        }
+      }
       if (url != previousUrl) {
         final existing = await _bookSourceService.getSourceByUrl(url);
         if (!mounted) return false;

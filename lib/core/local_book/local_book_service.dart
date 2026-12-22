@@ -703,6 +703,7 @@ class LocalBookService {
             // 留下原本那一列指著不存在的原檔。
             await bookDao.deleteByUrl(revision.url);
             await bookDao.upsert(book);
+            await bookDao.recordMove(revision, newUrl);
             await chapterDao.deleteByBook(revision.url);
             await chapterDao.deleteByBook(newUrl);
             if (chapters.isNotEmpty) {
@@ -710,9 +711,7 @@ class LocalBookService {
                 for (final chapter in chapters)
                   chapter.copyWith(
                     bookUrl: newUrl,
-                    url: chapter.url.startsWith(revision.url)
-                        ? '$newUrl${chapter.url.substring(revision.url.length)}'
-                        : '$newUrl#${chapter.index}',
+                    url: movedChapterUrl(chapter, revision.url, newUrl),
                   ),
               ]);
             }
@@ -731,6 +730,9 @@ class LocalBookService {
           ),
         );
       }
+      // 書架馬上改拿新位置的書：同步會接著處理別本，等到最後才重讀的話，
+      // 這段時間從書架點開的還是舊位置。
+      if (moved.isNotEmpty) AppEventBus().fire(AppEventBus.upBookshelf);
     } finally {
       // 沒有書指著的都是這次準備了卻沒用到的：失敗、書移出了、或每一本都
       // 另外複製了一份。
@@ -752,6 +754,13 @@ class LocalBookService {
     }
     return moved.firstOrNull?.to;
   }
+
+  /// 書從 [from] 換到 [to] 之後 [chapter] 的網址。開著的閱讀器照同一條規則
+  /// 換手上的目錄，才對得上資料庫裡的。
+  static String movedChapterUrl(BookChapter chapter, String from, String to) =>
+      chapter.url.startsWith(from)
+      ? '$to${chapter.url.substring(from.length)}'
+      : '$to#${chapter.index}';
 
   /// 附件複製完之後才存的封面還在舊的資料夾，補到書現在指著的位置。
   static Future<void> _copyLateCover(String? from, String? to) async {

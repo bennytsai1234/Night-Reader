@@ -69,6 +69,7 @@ class RestoreResult {
     this.restoredAny = false,
     this.failedFiles = const [],
     this.invalidArchive = false,
+    this.interrupted = false,
   });
 
   const RestoreResult.invalid() : this(invalidArchive: true);
@@ -76,6 +77,9 @@ class RestoreResult {
   final bool restoredAny;
   final List<String> failedFiles;
   final bool invalidArchive;
+
+  /// 已經還原了一部分，之後讀寫檔案失敗（例如備份檔被移走）而中止。
+  final bool interrupted;
 }
 
 /// RestoreService - 統一恢復調度器
@@ -101,7 +105,8 @@ class RestoreService {
   /// [restoreSettings] 是 false 時設定（`config.json`）不動、保留這台的，
   /// 其他資料照樣還原；登入資料不算設定（ADR 0039）。
   ///
-  /// 讀不到檔案時丟出例外，交給呼叫端顯示原因。
+  /// 還沒還原任何資料就讀不到檔案時丟出例外，交給呼叫端顯示原因；已經還原
+  /// 一部分的傳回 [RestoreResult.interrupted]。
   Future<RestoreResult> restoreFromZip(
     File zipFile, {
     bool restoreSettings = true,
@@ -207,6 +212,7 @@ class RestoreService {
     required bool restoreSettings,
   }) async {
     var restoredAny = false;
+    var interrupted = false;
     final failedFiles = <String>[];
     // 閱讀紀錄的累計與每日秒數要一起還原，不受 ZIP 裡的檔案順序影響；
     // 先收起來，其他檔案還原完再讀、再一起寫。
@@ -256,9 +262,13 @@ class RestoreService {
           );
           restoredAny = restoredAny || restored;
         }
-      } on FileSystemException {
-        // 備份檔在還原途中被移走：直接中止，不讓剩下的檔案各失敗一次。
-        rethrow;
+      } on FileSystemException catch (e) {
+        // 備份檔在還原途中被移走：直接中止，不讓剩下的檔案各失敗一次。已經
+        // 還原的留著，下面的整理照做，再告訴讀者只還原了一部分。
+        if (!restoredAny) rethrow;
+        AppLog.e('Restore interrupted at $fileName: $e', error: e);
+        interrupted = true;
+        break;
       } catch (e) {
         // 單一檔案失敗不中斷，其他檔案照樣還原，最後一起回報。
         AppLog.e('Restore failed for $fileName: $e', error: e);
@@ -285,7 +295,7 @@ class RestoreService {
     } catch (e) {
       AppLog.e('Restore: discard unshelved books failed: $e', error: e);
     }
-    if (readStatsFiles.isNotEmpty) {
+    if (readStatsFiles.isNotEmpty && !interrupted) {
       try {
         restoredAny =
             await _restoreReadingStats(
@@ -297,14 +307,20 @@ class RestoreService {
                   backup.manifest?[BackupService.readTimeInMillisKey] == true,
             ) ||
             restoredAny;
-      } on FileSystemException {
-        rethrow;
+      } on FileSystemException catch (e) {
+        if (!restoredAny) rethrow;
+        AppLog.e('Restore interrupted at reading stats: $e', error: e);
+        interrupted = true;
       } catch (e) {
         AppLog.e('Restore failed for reading stats: $e', error: e);
         failedFiles.addAll(readStatsFiles.map((file) => file.fileName));
       }
     }
-    return RestoreResult(restoredAny: restoredAny, failedFiles: failedFiles);
+    return RestoreResult(
+      restoredAny: restoredAny,
+      failedFiles: failedFiles,
+      interrupted: interrupted,
+    );
   }
 
   /// Legado 備份 ZIP 裡的檔（`Backup.kt` 的 `backupFileNames`，夜讀讀得懂的

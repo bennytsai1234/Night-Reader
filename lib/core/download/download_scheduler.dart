@@ -18,6 +18,15 @@ import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 mixin DownloadScheduler on DownloadBase {
   final Set<String> _addingTaskUrls = <String>{};
 
+  /// 每本書被讀者從佇列刪掉幾次。排進佇列要等查缺章與寫資料庫，開始前記下
+  /// 次數、放上清單前再比：多了就是等的時候被刪掉，這次不排。
+  final Map<String, int> _removals = <String, int>{};
+
+  int removalsOf(String bookUrl) => _removals[bookUrl] ?? 0;
+
+  void noteRemoval(String bookUrl) =>
+      _removals[bookUrl] = removalsOf(bookUrl) + 1;
+
   /// 暫停全部時等到繼續；這本書退役或這一輪被停下（[cancelToken]，例如
   /// 讀者從佇列刪掉它）時不再等，回傳 false。
   Future<bool> waitUntilTaskRunnable(
@@ -140,9 +149,12 @@ mixin DownloadScheduler on DownloadBase {
   /// 目錄裡要下載的章數，0 表示這本書還沒有目錄（例如匯入時沒附），任務
   /// 開跑時先抓目錄。
   ///
+  /// [removals] 是決定要排之前的 [removalsOf]：之後被讀者從佇列刪掉就不排。
+  ///
   /// 確實排入新任務才回傳 true。
   Future<bool> queueShelfDownload({
     required BookRevision revision,
+    required int removals,
     required String bookName,
     required int totalCount,
   }) async {
@@ -152,6 +164,7 @@ mixin DownloadScheduler on DownloadBase {
       totalCount: totalCount,
       intent: _DownloadTaskAdmissionIntent.shelfAuto,
       revision: revision,
+      removals: removals,
     );
     return outcome == DownloadRequestOutcome.queued;
   }
@@ -168,7 +181,9 @@ mixin DownloadScheduler on DownloadBase {
     String? toUrl,
     required _DownloadTaskAdmissionIntent intent,
     BookRevision? revision,
+    int? removals,
   }) async {
+    removals ??= removalsOf(bookUrl);
     const dropped = DownloadRequestOutcome.dropped;
     final userRequested = intent == _DownloadTaskAdmissionIntent.userRequested;
     if (isTaskRetiring(bookUrl)) return dropped;
@@ -230,7 +245,8 @@ mixin DownloadScheduler on DownloadBase {
           final stored = await bookDao.getByUrl(bookUrl);
           if (stored == null ||
               !stored.isInBookshelf ||
-              isTaskRetiring(bookUrl)) {
+              isTaskRetiring(bookUrl) ||
+              removalsOf(bookUrl) != removals) {
             return false;
           }
           await downloadDao.upsert(task);
@@ -238,9 +254,12 @@ mixin DownloadScheduler on DownloadBase {
         });
         if (added != true) return dropped;
       } else {
+        if (removalsOf(bookUrl) != removals) return dropped;
         await downloadDao.upsert(task);
       }
       await rememberKind(bookUrl);
+      // 寫進資料庫之後才刪的，那一列已由刪除清掉，這裡不放回清單。
+      if (removalsOf(bookUrl) != removals) return dropped;
 
       existingIndex = tasks.indexWhere((t) => t.bookUrl == bookUrl);
       if (existingIndex != -1) {

@@ -235,6 +235,8 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
       final failed = result.failedFiles.join('、');
       final message = result.invalidArchive
           ? failureMessage('還原', '這不是可用的夜讀備份檔')
+          : result.interrupted
+          ? failureMessage('還原', '讀寫檔案失敗，部分資料已還原，重新啟動 App 後生效')
           : result.failedFiles.isEmpty && result.restoredAny
           ? '還原完成，重新啟動 App 後生效'
           : result.failedFiles.isEmpty
