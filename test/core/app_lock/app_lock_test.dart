@@ -458,6 +458,28 @@ void main() {
     expect(phase(), AppLockPhase.open);
   });
 
+  // 真的離開過一次、原因還沒問到就回來又關螢幕：前一次照樣要解鎖。
+  testWidgets('a second, excused leave does not cancel the first one', (
+    tester,
+  ) async {
+    platform.results.add(AppLockAuthResult.passed);
+    await start(tester, mode: AppLockMode.onLeave);
+    final first = platform.slowReason = Completer<String?>();
+    await leave(tester);
+    await comeBack(tester, const Duration(seconds: 1));
+    expect(phase(), AppLockPhase.away);
+
+    final second = platform.slowReason = Completer<String?>();
+    await leave(tester);
+    first.complete('away');
+    second.complete('screenOff');
+    await tester.pump();
+    await comeBack(tester, const Duration(seconds: 1));
+
+    expect(platform.prompts, 2);
+    expect(phase(), AppLockPhase.authenticating);
+  });
+
   testWidgets('a screen 夜讀 opened is uncovered while still outside', (
     tester,
   ) async {

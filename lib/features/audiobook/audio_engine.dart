@@ -36,6 +36,9 @@ abstract interface class AudioEngine {
   Future<void> pause();
   Future<void> seek(Duration position);
   Future<void> setSpeed(double speed);
+
+  /// 這個播放器自己的音量，1 是原本的音量；不動手機音量。
+  Future<void> setVolume(double volume);
   Future<void> stop();
   Future<void> dispose();
 }
@@ -129,6 +132,9 @@ class JustAudioEngine implements AudioEngine {
 
   @override
   Future<void> setSpeed(double speed) => _player.setSpeed(speed);
+
+  @override
+  Future<void> setVolume(double volume) => _player.setVolume(volume);
 
   @override
   Future<void> stop() => _player.stop();

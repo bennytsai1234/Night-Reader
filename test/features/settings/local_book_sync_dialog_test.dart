@@ -66,9 +66,14 @@ class _Store with SyncStoreBlobs implements SyncStore {
 class _MemoryBases extends SyncBaseStorage {
   final Map<String, Map<String, Object?>> files = {};
 
+  /// 讀不到手機上的紀錄。
+  Object? readError;
+
   @override
-  Future<Map<String, Object?>> readJson(String name) async =>
-      Map.of(files[name] ?? const {});
+  Future<Map<String, Object?>> readJson(String name) async {
+    if (readError case final error?) throw error;
+    return Map.of(files[name] ?? const {});
+  }
 
   @override
   Future<void> writeJson(String name, Map<String, Object?> json) async =>
@@ -239,6 +244,20 @@ void main() {
     await settleUntilDone(tester);
     expect(find.text('上面的頁'), findsOneWidget);
     expect(find.text('同步本地書中', skipOffstage: false), findsNothing);
+  });
+
+  testWidgets('開始之後讀寫紀錄失敗：收掉進度框並說明原因', (tester) async {
+    await pump(tester);
+    await tester.tap(find.text('同步本地書'));
+    await settle(tester);
+    bases.readError = const FileSystemException('disk');
+    await tester.tap(find.text('開始同步'));
+    await settleUntilDone(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('同步本地書中'), findsNothing);
+    expect(find.text('同步本地書失敗：讀寫檔案失敗'), findsOneWidget);
+    expect(store.blobs, isEmpty);
   });
 
   test('sizes read as megabytes', () {

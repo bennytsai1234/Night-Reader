@@ -354,8 +354,12 @@ class AppLock with WidgetsBindingObserver {
       return;
     }
     final trip = _trip;
+    // 上一趟的原因還沒問到就又離開：兩趟都不算離開，回來才不用解鎖。
+    final previous = _excused;
     final excused = _leaveReason().then(
-      (reason) => reason == 'own' || reason == 'screenOff',
+      (reason) async =>
+          (reason == 'own' || reason == 'screenOff') &&
+          (previous == null || await previous),
     );
     _excused = excused;
     unawaited(

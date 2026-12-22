@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
@@ -9,6 +8,7 @@ import 'package:file_picker/file_picker.dart';
 // ignore: implementation_imports
 import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -118,9 +118,12 @@ class _MemoryBases extends SyncBaseStorage {
   Future<void> clear() async => files.clear();
 }
 
-/// 系統選檔器：一律選 [path]。
+/// 系統選檔器：一律選 [path]；[gate] 沒放行前一直開著，[error] 是打不開。
 class _Picker extends FilePickerPlatform {
   String path = '';
+  Completer<void>? gate;
+  Object? error;
+  int opened = 0;
 
   @override
   Future<FilePickerResult?> pickFiles({
@@ -136,9 +139,14 @@ class _Picker extends FilePickerPlatform {
     bool lockParentWindow = false,
     bool readSequential = false,
     bool cancelUploadOnWindowBlur = true,
-  }) async => FilePickerResult([
-    PlatformFile(path: path, name: path.split('/').last, size: 0),
-  ]);
+  }) async {
+    opened++;
+    if (error case final error?) throw error;
+    await gate?.future;
+    return FilePickerResult([
+      PlatformFile(path: path, name: path.split('/').last, size: 0),
+    ]);
+  }
 }
 
 /// 只記下還原後有沒有被叫去檢查播著的書。
@@ -311,6 +319,49 @@ void main() {
       await restore(tester, '${tempDir.path}/missing.zip', '還原失敗：讀寫檔案失敗');
 
       expect(player.checked.isCompleted, isTrue);
+    });
+
+    testWidgets('選檔器還沒打開時再按一次：只開一個、只問一次', (tester) async {
+      picker
+        ..path = sources('twice.zip')
+        ..opened = 0
+        ..gate = Completer();
+      addTearDown(() => picker.gate = null);
+      await pump(tester);
+
+      await tester.tap(find.text('從備份檔還原'));
+      await tester.tap(find.text('從備份檔還原'));
+      await tester.pump();
+      expect(picker.opened, 1);
+
+      picker.gate!.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('還原這份備份？'), findsOneWidget);
+
+      // 取消後還能再選一次。
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('從備份檔還原'));
+      await tester.pumpAndSettle();
+      expect(picker.opened, 2);
+      expect(find.text('還原這份備份？'), findsOneWidget);
+    });
+
+    testWidgets('選檔器打不開：說明原因，還能再按', (tester) async {
+      picker
+        ..opened = 0
+        ..error = PlatformException(code: 'unknown_path');
+      addTearDown(() => picker.error = null);
+      await pump(tester);
+
+      await tester.tap(find.text('從備份檔還原'));
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.text('還原失敗：系統功能呼叫失敗'), findsOneWidget);
+
+      await tester.tap(find.text('從備份檔還原'));
+      await tester.pump();
+      expect(picker.opened, 2);
     });
 
     testWidgets('沒聽過有聲書：還原不建立播放器', (tester) async {

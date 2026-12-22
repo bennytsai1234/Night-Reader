@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 import 'package:drift/drift.dart' show Value;
@@ -10,6 +11,7 @@ import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -69,6 +71,33 @@ class _BooksFoundOnce extends BookDao {
 
 /// 本地書的檔案還在複製、分章時，書被移出書架或讀了幾頁：移出的不再回來、
 /// 不留檔案，還在的照最新的進度換檔。
+/// 網路慢的封面：讀 [slowPath] 時先做 [onRead] 才給內容。
+base class _SlowCover extends IOOverrides {
+  _SlowCover(this.slowPath, this.onRead);
+
+  final String slowPath;
+  final Future<void> Function() onRead;
+
+  @override
+  File createFile(String path) =>
+      path == slowPath ? _SlowFile(onRead) : super.createFile(path);
+}
+
+class _SlowFile extends Fake implements File {
+  _SlowFile(this.onRead);
+
+  final Future<void> Function() onRead;
+
+  @override
+  Future<bool> exists() async => true;
+
+  @override
+  Future<Uint8List> readAsBytes() async {
+    await onRead();
+    return Uint8List.fromList([4, 5, 6]);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -169,6 +198,38 @@ void main() {
     return (await books.getByUrl(url))!;
   }
 
+  /// 一章的 EPUB；[cover] 是封面圖的檔名與內容。
+  Future<String> epub(String text, {(String, List<int>)? cover}) async {
+    final archive = Archive();
+    void put(String path, String content) =>
+        archive.addFile(ArchiveFile.bytes(path, utf8.encode(content)));
+    put(
+      'META-INF/container.xml',
+      '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles>'
+          '</container>',
+    );
+    put(
+      'book.opf',
+      '<package><metadata><title>夜航</title></metadata><manifest>'
+          '<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>'
+          '${cover == null ? '' : '<item id="c" href="${cover.$1}" '
+                    'media-type="image/png" properties="cover-image"/>'}'
+          '</manifest><spine><itemref idref="a"/></spine></package>',
+    );
+    put(
+      'a.xhtml',
+      '<html><body>${text.isEmpty ? '' : '<h1>第一章</h1><p>$text</p>'}'
+          '</body></html>',
+    );
+    if (cover != null) {
+      archive.addFile(ArchiveFile.bytes(cover.$1, cover.$2));
+    }
+    final file = File(p.join(root.path, 'picked', '夜航.epub'));
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(ZipEncoder().encodeBytes(archive));
+    return file.path;
+  }
+
   group('書指著這台沒有的原檔，再選一次同一個檔', () {
     test('複製途中移出書架：不把書寫回去，複製的檔清掉', () async {
       final lost = await lostBook();
@@ -249,6 +310,59 @@ void main() {
       );
     });
 
+    test('原本沒有資料夾、準備好新位置之後封面才存好：封面跟著書走', () async {
+      final lost = await lostBook();
+      final assets = await assetsOf(lost);
+      await assets.delete(recursive: true);
+      final cover = File(p.join(assets.path, 'custom.png'));
+      await books.writeFields(
+        lost,
+        BooksCompanion(customCoverLocalPath: Value(cover.path)),
+      );
+      // 第一次讀目錄是在找新位置，第二次才是準備好之後要寫入。
+      late final _ChaptersReadOnce reads;
+      reads = _ChaptersReadOnce(db, () async {
+        reads.onRead = () async {
+          await cover.create(recursive: true);
+          await cover.writeAsBytes([1, 2, 3]);
+        };
+      });
+
+      await add(await pick('夜航.txt', v1), chapterDao: reads);
+
+      final stored = (await books.getAll()).single;
+      expect(stored.bookUrl, isNot(lost.bookUrl));
+      expect(await assets.exists(), isFalse);
+      expect(await File(stored.customCoverLocalPath!).readAsBytes(), [1, 2, 3]);
+    });
+
+    test('準備好新位置之後才存好的封面補不過去：書照用舊的封面檔', () async {
+      final lost = await lostBook();
+      final assets = await assetsOf(lost);
+      final cover = File(p.join(assets.path, 'custom.png'));
+      await books.writeFields(
+        lost,
+        BooksCompanion(customCoverLocalPath: Value(cover.path)),
+      );
+      late final _ChaptersReadOnce reads;
+      reads = _ChaptersReadOnce(db, () async {
+        // 新位置同名的地方被資料夾佔住，封面複製不過去。
+        await Directory(cover.path).create(recursive: true);
+        reads.onRead = () async {
+          await Directory(cover.path).delete();
+          await cover.writeAsBytes([1, 2, 3]);
+        };
+      });
+
+      final moved = (await add(await pick('夜航.txt', v1), chapterDao: reads))!;
+
+      final stored = (await books.getAll()).single;
+      expect(stored.bookUrl, isNot(lost.bookUrl));
+      expect(stored.customCoverLocalPath, cover.path);
+      expect(moved.customCoverLocalPath, cover.path);
+      expect(await cover.readAsBytes(), [1, 2, 3]);
+    });
+
     test('兩本同一個檔、移出其中一本：另一本照換，只留它的檔', () async {
       final first = await lostBook();
       final second = first.copyWith(
@@ -304,29 +418,6 @@ void main() {
     }
 
     test('EPUB 換檔途中移出書架：轉好的文字也不留', () async {
-      Future<String> epub(String text) async {
-        final archive = Archive();
-        void put(String path, String content) =>
-            archive.addFile(ArchiveFile.bytes(path, utf8.encode(content)));
-        put(
-          'META-INF/container.xml',
-          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles>'
-              '</container>',
-        );
-        put(
-          'book.opf',
-          '<package><metadata><title>夜航</title></metadata><manifest>'
-              '<item id="a" href="a.xhtml" '
-              'media-type="application/xhtml+xml"/></manifest>'
-              '<spine><itemref idref="a"/></spine></package>',
-        );
-        put('a.xhtml', '<html><body><h1>第一章</h1><p>$text</p></body></html>');
-        final file = File(p.join(root.path, 'picked', '夜航.epub'));
-        await file.parent.create(recursive: true);
-        await file.writeAsBytes(ZipEncoder().encodeBytes(archive));
-        return file.path;
-      }
-
       final book = (await add(await epub('舊版')))!;
       LocalBookService.debugUpdateStep = (at) async {
         if (at == 'prepared') await discard(book.bookUrl);
@@ -373,5 +464,177 @@ void main() {
 
       await expectNothingLeft(book);
     });
+  });
+
+  for (final (name, before, after) in [
+    ('舊版沒有封面', null, ('new.png', [1, 2, 3])),
+    ('封面換了格式', ('old.jpg', [9, 9]), ('new.png', [1, 2, 3])),
+    ('封面換了圖、大小剛好一樣', ('old.png', [9, 9, 9]), ('new.png', [1, 2, 3])),
+  ]) {
+    test('更新 EPUB，$name：書架換上新檔的封面', () async {
+      final book = (await add(await epub('舊版', cover: before)))!;
+
+      final updated = (await add(
+        await epub('新版', cover: after),
+        askUpdate: (_) async => true,
+      ))!;
+
+      expect(updated.bookUrl, book.bookUrl);
+      final cover = (await books.getByUrl(book.bookUrl))!.coverLocalPath;
+      expect(cover, isNotNull, reason: '新檔的封面要記進書裡');
+      expect(await File(cover!).readAsBytes(), after.$2);
+      expect(
+        [
+          for (final file in (await assetsOf(book)).listSync())
+            if (p.basename(file.path).startsWith('cover')) file.path,
+        ],
+        [cover],
+        reason: '舊封面不留',
+      );
+    });
+  }
+
+  test('更新 EPUB 中途失敗：封面照舊，新的不留', () async {
+    final book = (await add(await epub('舊版', cover: ('old.jpg', [9, 9]))))!;
+    LocalBookService.debugUpdateStep = (at) async {
+      if (at == 'swapped') throw const FileSystemException('寫不進去');
+    };
+
+    await expectLater(
+      add(
+        await epub('新版', cover: ('new.png', [1, 2, 3])),
+        askUpdate: (_) async => true,
+      ),
+      throwsA(isA<FileSystemException>()),
+    );
+
+    final cover = (await books.getByUrl(book.bookUrl))!.coverLocalPath!;
+    expect(await File(cover).readAsBytes(), [9, 9]);
+    expect(
+      [
+        for (final file in (await assetsOf(book)).listSync())
+          if (p.basename(file.path).startsWith('cover')) file.path,
+      ],
+      [cover],
+    );
+  });
+
+  test('EPUB 裡沒有文字、匯入失敗：不留下轉到一半的資料', () async {
+    await expectLater(add(await epub('')), throwsA(isA<EpubFormatException>()));
+
+    expect(await books.getAll(), isEmpty);
+    expect(await library(), isEmpty);
+    final assets = await AppStoragePaths.bookAssetsDir();
+    expect(assets.existsSync() ? assets.listSync() : [], isEmpty);
+  });
+
+  test('同一個檔同時加入兩次：書架上只有一本', () async {
+    // 大一點的檔，第二次開始時第一次還在複製。
+    final path = await pick('夜航.txt', v1 + '海面很平靜。\n' * 400000);
+
+    final added = await Future.wait([add(path), add(path)]);
+
+    expect(await books.getInBookshelf(), hasLength(1));
+    expect(await library(), ['夜航.txt']);
+    expect(added.map((book) => book!.bookUrl).toSet(), hasLength(1));
+  });
+
+  test('同名、內容不同的兩個檔同時加入：各是一本，內容不混在一起', () async {
+    final first = await pick('夜航.txt', v1);
+    final other = File(p.join(root.path, 'other', '夜航.txt'));
+    await other.parent.create(recursive: true);
+    await other.writeAsString(v2);
+
+    final added = await Future.wait([add(first), add(other.path)]);
+
+    expect(await books.getInBookshelf(), hasLength(2));
+    for (final (i, content) in [v1, v2].indexed) {
+      final file = File(LocalBookService.filePathOf(added[i]!));
+      expect(await file.readAsString(), content);
+    }
+  });
+
+  group('封面下載的途中書的資料夾被收掉：不再把資料夾建回來', () {
+    Future<Book> storeCover(Book book, Future<void> Function() meanwhile) {
+      final source = p.join(root.path, 'slow.png');
+      final covered = book.copyWith(customCoverUrl: source)
+        ..customCoverLocalPath = null;
+      return IOOverrides.runWithIOOverrides(() async {
+        await BookCoverStorageService().ensureDisplayCoverStored(covered);
+        return covered;
+      }, _SlowCover(source, meanwhile));
+    }
+
+    test('本地書換到新檔案', () async {
+      final lost = await lostBook();
+      late Book moved;
+
+      final covered = await storeCover(
+        lost,
+        () async => moved = (await add(await pick('夜航.txt', v1)))!,
+      );
+
+      expect(moved.bookUrl, isNot(lost.bookUrl));
+      expect(covered.customCoverLocalPath, isNull);
+      expect(await (await assetsOf(lost)).exists(), isFalse);
+      // 照新位置再存一次就存得進去。
+      final again = await storeCover(moved, () async {});
+      expect(await File(again.customCoverLocalPath!).readAsBytes(), [4, 5, 6]);
+    });
+
+    test('本地書換到新檔案，原本還沒有資料夾', () async {
+      final lost = await lostBook();
+      await (await assetsOf(lost)).delete(recursive: true);
+
+      final covered = await storeCover(
+        lost,
+        () async => add(await pick('夜航.txt', v1)),
+      );
+
+      expect((await books.getAll()).single.bookUrl, isNot(lost.bookUrl));
+      expect(covered.customCoverLocalPath, isNull);
+      expect(await (await assetsOf(lost)).exists(), isFalse);
+    });
+
+    test('移出書架', () async {
+      final book = (await add(await pick('夜航.txt', v1)))!;
+
+      final covered = await storeCover(book, () => discard(book.bookUrl));
+
+      expect(covered.customCoverLocalPath, isNull);
+      await expectNothingLeft(book);
+    });
+
+    test('換書源', () async {
+      final old = Book(
+        bookUrl: 'https://a.example/1',
+        origin: 'https://a.example',
+        name: '夜航',
+      );
+      final switched = old.copyWith(origin: 'https://b.example');
+
+      await storeCover(
+        old,
+        () =>
+            BookCoverStorageService().handoffSourceSwitchAssets(old, switched),
+      );
+
+      expect(await (await assetsOf(old)).exists(), isFalse);
+    });
+  });
+
+  test('換編碼的途中書被移出書架：不把書寫回去', () async {
+    final book = (await add(await pick('夜航.txt', v1)))!;
+
+    final changed = await LocalBookService().changeCharset(
+      book,
+      'gbk',
+      bookDao: books,
+      chapterDao: _ChaptersReadOnce(db, () => discard(book.bookUrl)),
+    );
+
+    expect(changed, isNull);
+    await expectNothingLeft(book);
+    expect(await chapters.getByBook(book.bookUrl), isEmpty);
   });
 }

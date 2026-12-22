@@ -544,6 +544,15 @@ Future<String> _evaluateJsWithLimits(
   }
 }, affinity: affinity);
 
+/// 兩秒內不停地開始、跑完很短的規則，傳回跑完了沒。
+Future<bool> Function(CancelToken) _briefRules() => (_) async {
+  final watch = Stopwatch()..start();
+  while (watch.elapsed < const Duration(seconds: 2)) {
+    RuleJsBudget.enter().exit();
+  }
+  return true;
+};
+
 /// 結束跑這段工作的書源 isolate。
 Future<void> _exitSourceIsolate(String affinity) =>
     _onTestServer((_) async => Isolate.exit(), affinity: affinity);
@@ -2359,6 +2368,28 @@ void main() {
       expect(await queued, firstName);
       expect(await _isolateNameOn('watchdog'), firstName);
     });
+
+    // 看門狗看的當下規則剛好跑完：不能當成早就過了時間、換掉好好的 worker。
+    test(
+      'a rule that ends while the watchdog looks keeps its source isolate',
+      () async {
+        final interval = SourceWorker.watchdogInterval;
+        SourceWorker.watchdogInterval = const Duration(milliseconds: 1);
+        final SourceWorker worker;
+        try {
+          worker = await SourceWorker.spawn(
+            debugName: 'BriefRules',
+            withDictionaries: false,
+            database: Future.value(databaseIsolate),
+          );
+        } finally {
+          SourceWorker.watchdogInterval = interval;
+        }
+        addTearDown(() => worker.kill(StateError('測試結束')));
+
+        expect(await worker.run(_briefRules()), isTrue);
+      },
+    );
 
     test('work sent to a closed channel fails at once', () async {
       final port = ReceivePort();

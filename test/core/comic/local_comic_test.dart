@@ -280,6 +280,65 @@ void main() {
       expect(chapters.map((c) => c.url), containsAll([printA, printB]));
     });
 
+    /// 存第 [failAt] 話時出錯（手機空間滿了）。
+    LocalComicService failing(int failAt) {
+      var stored = 0;
+      return LocalComicService(
+        bookDao: BookDao(db),
+        chapterDao: ChapterDao(db),
+        run: <R>(work) async {
+          final result = await work();
+          if (result is LocalComicChapter && ++stored == failAt) {
+            throw const FileSystemException('No space left on device');
+          }
+          return result;
+        },
+      );
+    }
+
+    test('新的一本存到一半失敗：不留下存好的話，再匯入一次是同一個名字', () async {
+      imageFolder('第1話', [5]);
+      imageFolder('第2話', [6]);
+      await expectLater(
+        failing(2).importPath(picked.path),
+        throwsA(isA<FileSystemException>()),
+      );
+      final library = await AppStoragePaths.localBooksDir();
+      expect(library.listSync(), isEmpty);
+
+      final book = (await service.importPath(picked.path))!;
+
+      expect(p.basename(book.bookUrl), '夜行');
+    });
+
+    test('併進書架上那本時存到一半失敗：書照舊，多存的話不留', () async {
+      imageFolder('第1話', [5]);
+      final book = (await service.importPath(picked.path))!;
+      final folder = Directory(book.bookUrl.replaceFirst('local://', ''));
+      final before = [for (final file in folder.listSync()) file.path];
+      imageFolder('第2話', [6]);
+      imageFolder('第3話', [7]);
+
+      await expectLater(
+        failing(2).importPath(picked.path),
+        throwsA(isA<FileSystemException>()),
+      );
+
+      expect([for (final file in folder.listSync()) file.path], before);
+      expect(await ChapterDao(db).getByBook(book.bookUrl), hasLength(1));
+    });
+
+    test('同一個資料夾同時匯入兩次：書架上只有一本', () async {
+      imageFolder('第1話', [5]);
+
+      await Future.wait([
+        service.importPath(picked.path),
+        service.importPath(picked.path),
+      ]);
+
+      expect(await BookDao(db).getInBookshelf(), hasLength(1));
+    });
+
     test('單一個 CBZ 是只有一話的書；沒有圖的不匯入', () async {
       cbz('短篇.cbz', [5]);
       final book = await service.importPath(p.join(picked.path, '短篇.cbz'));

@@ -54,7 +54,10 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
   }
 
   void _onSyncStatus() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    // WebDAV 頁連線中先返回、之後才連上：這裡跟著換成新的空間。
+    if (_sync.status.value.space != _space) unawaited(_load());
+    setState(() {});
   }
 
   Future<void> _load() async {
@@ -86,8 +89,9 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
       // 登入好了就收起「登入中…」，接著開進度框全面同步。
       setState(() => _connecting = false);
       await runFullSync(context, _sync);
-    } on SyncStoreException catch (error, stackTrace) {
-      final message = error.message == '沒有登入 Google 帳號'
+    } catch (error, stackTrace) {
+      final message =
+          error is SyncStoreException && error.message == '沒有登入 Google 帳號'
           ? error.message
           : failureMessage('連線同步空間', error, stackTrace);
       if (mounted) _say(message);
@@ -114,9 +118,14 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
       confirmLabel: '停用',
     );
     if (!confirmed || !mounted) return;
-    await _sync.disable();
+    var message = '已停用同步';
+    try {
+      await _sync.disable();
+    } catch (error, stackTrace) {
+      message = failureMessage('停用同步', error, stackTrace);
+    }
     await _load();
-    if (mounted) _say('已停用同步');
+    if (mounted) _say(message);
   }
 
   @override

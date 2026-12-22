@@ -33,6 +33,13 @@ class FakeAudioEngine implements AudioEngine {
   Future<void> get nextOpen => _opens.stream.first;
   Map<String, String> lastHeaders = const {};
   double lastSpeed = 1;
+  double volume = 1;
+
+  /// 設過的音量與停妥（null），照先後。
+  final List<double?> volumeLog = [];
+
+  /// 設音量一律失敗。
+  bool failVolume = false;
 
   @override
   bool playing = false;
@@ -87,6 +94,9 @@ class FakeAudioEngine implements AudioEngine {
   Completer<void>? pauseGate;
   Completer<void>? seekGate;
 
+  /// 給了就等它才真的停聲：just_audio 一叫暫停就先回報停了，平台晚一點才停。
+  Completer<void>? silenceGate;
+
   /// 給了就等它才開好這一集（載入中的那段時間）。
   Completer<void>? openGate;
 
@@ -100,6 +110,8 @@ class FakeAudioEngine implements AudioEngine {
   Future<void> pause() async {
     await pauseGate?.future;
     _setPlaying(false);
+    await silenceGate?.future;
+    volumeLog.add(null);
   }
 
   @override
@@ -110,6 +122,13 @@ class FakeAudioEngine implements AudioEngine {
 
   @override
   Future<void> setSpeed(double speed) async => lastSpeed = speed;
+
+  @override
+  Future<void> setVolume(double to) async {
+    if (failVolume) throw StateError('設不了音量');
+    volume = to;
+    volumeLog.add(to);
+  }
 
   /// 給了就等它才停聲（停止的收尾途中）。
   Completer<void>? stopGate;

@@ -76,6 +76,9 @@ class _SourceBrowserPageState extends State<SourceBrowserPage> {
   String? _pageUrl;
   bool _leaving = false;
 
+  /// 按了返回：按完成後還在等網頁內容時就不等了。
+  final Completer<String?> _backPressed = Completer();
+
   @override
   void initState() {
     super.initState();
@@ -89,13 +92,25 @@ class _SourceBrowserPageState extends State<SourceBrowserPage> {
         NavigationDelegate(
           // 書源網站的憑證不驗（同書源的連線，見 sourceHttpClient）。
           onSslAuthError: (error) => error.proceed(),
-          onProgress: (percent) =>
-              _progress.value = percent >= 100 ? null : percent / 100,
+          // 這一頁關掉後網頁還可能回報，都不理：剛清除的登入資料才不會被
+          // 晚載完的網頁存回來。
+          onProgress: (percent) {
+            if (!mounted) return;
+            _progress.value = percent >= 100 ? null : percent / 100;
+          },
           onPageStarted: (url) => _pageUrl = url,
+          // iPhone 的網頁載不到時只回報錯誤，不會再說載完。
+          onWebResourceError: (error) {
+            if (mounted && error.isForMainFrame != false) {
+              _progress.value = null;
+            }
+          },
           onPageFinished: (url) {
+            if (!mounted) return;
             _pageUrl = url;
             _progress.value = null;
-            unawaited(_saveCookies());
+            // 開始離開後以 [_leave] 存的那一次為準。
+            if (!_leaving) unawaited(_saveCookies());
           },
           onNavigationRequest: _onNavigationRequest,
         ),
@@ -132,7 +147,7 @@ class _SourceBrowserPageState extends State<SourceBrowserPage> {
     if (scheme == 'http' || scheme == 'https' || scheme == 'about') {
       return NavigationDecision.navigate;
     }
-    if (!mounted) return NavigationDecision.prevent;
+    if (!mounted || _leaving) return NavigationDecision.prevent;
     final open = await showAppConfirm(
       context: context,
       title: '用其他 App 開啟？',
@@ -186,16 +201,33 @@ class _SourceBrowserPageState extends State<SourceBrowserPage> {
     }
   }
 
+  /// 網頁的程式卡住時讀不到內容，「完成」會一直等：等的時候按返回照樣離開。
   Future<void> _leave({required bool done}) async {
+    if (!done && !_backPressed.isCompleted) _backPressed.complete();
     if (_leaving) return;
     _leaving = true;
-    final html = done ? await _pageHtml() : null;
+    final html = done
+        ? await Future.any([_pageHtml(), _backPressed.future])
+        : null;
     await _saveCookies();
-    if (mounted) Navigator.of(context).pop(html);
+    if (mounted) _close(html);
+  }
+
+  /// 存 Cookie 時上面可能疊了別的提示框（書源程式的說明）：關的是這一頁，
+  /// 不是最上面那個。
+  void _close(String? html) {
+    final route = ModalRoute.of(context);
+    if (route == null || !route.isActive) return;
+    final navigator = Navigator.of(context);
+    if (route.isCurrent) {
+      navigator.pop(html);
+    } else {
+      navigator.removeRoute(route, html);
+    }
   }
 
   Future<void> _onBack() async {
-    if (await _controller.canGoBack()) {
+    if (!_leaving && await _controller.canGoBack()) {
       await _controller.goBack();
     } else {
       await _leave(done: false);

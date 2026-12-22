@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:pool/pool.dart';
 
 import 'comic_chapter_files.dart';
 import 'local_comic_library.dart';
@@ -61,9 +62,63 @@ class LocalComicService {
     final prints = await _fingerprintsOn(run, [
       for (final source in sources) source.path,
     ]);
-    final existing = await _bookWithAnyOf({...prints, ...related});
-    final title = name ?? _nameOf(path);
-    var book = existing ?? await _newBook(title);
+    return _shelfTurn.withResource(() async {
+      final existing = await _bookWithAnyOf({...prints, ...related});
+      final book = existing ?? await _newBook(name ?? _nameOf(path));
+      try {
+        return await _storeInto(
+          book,
+          existing: existing,
+          sources: sources,
+          prints: prints,
+          titles: titles,
+          fingerprint: fingerprint,
+          onProgress: onProgress,
+        );
+      } catch (_) {
+        await _discardUnfinished(book.bookUrl, prints);
+        rethrow;
+      }
+    });
+  }
+
+  /// 一次只匯入一本：書架上有沒有同一本、資料夾名有沒有人用，都是先看再
+  /// 寫，同時匯入同一個資料夾會變成兩本。
+  static final _shelfTurn = Pool(1);
+
+  /// 匯入中途失敗：新書存好的話整個資料夾刪掉，不佔著書名；併進書架上那本
+  /// 的，只刪目錄裡沒有的那幾話。
+  Future<void> _discardUnfinished(String bookUrl, List<String> prints) async {
+    final bookDir = bookUrl.replaceFirst('local://', '');
+    if (await bookDao.getByUrl(bookUrl) == null) {
+      await LocalBookService.deleteUnusedOriginal(bookDir, bookDao);
+      return;
+    }
+    final kept = {
+      for (final chapter in await chapterDao.getByBook(bookUrl)) chapter.url,
+    };
+    await _deleteOn(run, [
+      for (final print in prints)
+        if (!kept.contains(print))
+          for (final suffix in const ['', '.part'])
+            p.join(
+              bookDir,
+              '$print${LocalComicLibrary.chapterExtension}$suffix',
+            ),
+    ]);
+  }
+
+  /// 把 [sources] 每一話存進 [book] 的資料夾、寫好目錄；[existing] 是書架上
+  /// 本來就有的那本，新書是 null。
+  Future<Book?> _storeInto(
+    Book book, {
+    required Book? existing,
+    required List<LocalComicSource> sources,
+    required List<String> prints,
+    required Map<String, String> titles,
+    required String? fingerprint,
+    required void Function(int done, int total)? onProgress,
+  }) async {
     final bookDir = LocalBookService.filePathOf(book);
     final known = existing == null
         ? <BookChapter>[]
@@ -171,10 +226,7 @@ class LocalComicService {
       await chapterDao.insertChapters(chapters);
       return true;
     });
-    if (!written) {
-      await LocalBookService.deleteUnusedOriginal(bookDir, bookDao);
-      throw LocalBookRemovedException();
-    }
+    if (!written) throw LocalBookRemovedException();
     // 換掉的舊章節檔在目錄寫好之後才刪：中途失敗時書裡的章節與檔案都還在。
     final obsolete = [
       for (final print in stale)

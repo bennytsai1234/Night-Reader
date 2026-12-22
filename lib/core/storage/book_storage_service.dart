@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/download_task.dart';
@@ -144,14 +147,24 @@ class BookStorageService {
     }
   }
 
+  /// 書已經從資料庫刪掉，檔案刪不動（正被占用、刪的途中又寫進新檔）只記
+  /// 日誌：不能說成沒移出，也不擋接下來要刪的檔案與別本書。
   Future<void> _discardFiles(Book book) async {
-    await _coverStorage.deleteBookAssets(book);
-    await ReaderLayoutCache.deleteBook(book.bookUrl);
-    if (!book.isLocal) return;
-    await LocalBookService.deleteUnusedOriginal(
-      LocalBookService.filePathOf(book),
-      _bookDao,
-    );
+    for (final step in [
+      () => _coverStorage.deleteBookAssets(book),
+      () => ReaderLayoutCache.deleteBook(book.bookUrl),
+      if (book.isLocal)
+        () => LocalBookService.deleteUnusedOriginal(
+          LocalBookService.filePathOf(book),
+          _bookDao,
+        ),
+    ]) {
+      try {
+        await step();
+      } on FileSystemException catch (error, stackTrace) {
+        AppLog.e('移出書架後刪檔失敗', error: error, stackTrace: stackTrace);
+      }
+    }
   }
 }
 

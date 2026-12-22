@@ -266,6 +266,17 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
     notifyListeners();
   }
 
+  /// [groupIds] 裡現在還在的分組合成的位元。選分組的途中同步可能刪掉其中
+  /// 一組：那個位元不能寫進書裡，之後拿到同一個位元的新分組會多出這些書。
+  Future<int> _existingGroups(Set<int> groupIds) async {
+    final existing = [
+      for (final group in await groupDao?.getAll() ?? groups) group.groupId,
+    ];
+    return groupIds
+        .where(existing.contains)
+        .fold<int>(0, (mask, id) => mask | id);
+  }
+
   /// 把這幾本書的分組歸屬換成 [groupIds] 這幾組（同 Legado：一本書可以同時
   /// 在好幾組，也可以一組都不在）。
   Future<void> setBookGroups(
@@ -274,8 +285,11 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
   ) async {
     final urls = bookUrls.toSet();
     if (urls.isEmpty) return;
-    final mask = groupIds.fold<int>(0, (mask, id) => mask | id);
-    await bookDao.setBookGroups(urls, mask);
+    final mask = await bookDao.transaction(() async {
+      final mask = await _existingGroups(groupIds);
+      await bookDao.setBookGroups(urls, mask);
+      return mask;
+    });
     for (final book in books) {
       if (urls.contains(book.bookUrl)) book.group = mask;
     }
@@ -290,8 +304,11 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
   ) async {
     final urls = bookUrls.toSet();
     if (urls.isEmpty || groupIds.isEmpty) return;
-    final mask = groupIds.fold<int>(0, (mask, id) => mask | id);
-    await bookDao.addGroupToBooks(urls, mask);
+    final mask = await bookDao.transaction(() async {
+      final mask = await _existingGroups(groupIds);
+      await bookDao.addGroupToBooks(urls, mask);
+      return mask;
+    });
     for (final book in books) {
       if (urls.contains(book.bookUrl)) book.addGroup(mask);
     }

@@ -298,6 +298,10 @@ final class SourceWorker {
   int _nextTaskId = 0;
   bool _killed = false;
 
+  /// 結束了（被 [kill]、看門狗換掉或自己當掉）：再 [run] 只會失敗，要用就
+  /// 另開一個。
+  bool get exited => _killed;
+
   /// 停住的 worker 從這裡拿回結果。由主 isolate 建立與擁有：worker 被結束
   /// 時網路 isolate 可能還在做它的事，信箱的記憶體不能跟著 worker 釋放。
   final Mailbox _replies;
@@ -616,10 +620,15 @@ final class SourceWorker {
     final watch = _watch;
     if (watch == null || _killed) return;
     final stopBy = watch.stopBy;
-    if (stopBy == null) return;
+    // worker 同時在寫：讀的途中規則剛好跑完時讀到 0，是沒在跑，不是早就過了
+    // 時間。
+    if (stopBy == null || stopBy == 0) return;
     final now = DateTime.now().microsecondsSinceEpoch;
     if (now < stopBy + watchdogGrace.inMicroseconds) return;
-    _overrunTask = watch.owner - 1;
+    final owner = watch.owner;
+    // 剛好停下、換成下一件的不算：再讀一次還是同一個時間，才是這一件卡住。
+    if (watch.stopBy != stopBy) return;
+    _overrunTask = owner - 1;
     AppLog.w('書源程式執行太久、停不下來，換掉這條書源 isolate');
     kill(SourceWorkerExited('書源程式執行太久，書源 isolate 已換掉'));
   }

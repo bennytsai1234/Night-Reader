@@ -157,6 +157,41 @@ void main() {
     expect(provider.books.single.group, 0);
   });
 
+  test('選分組的途中那一組被刪掉（另一台同步）：不寫進書裡，之後的新分組不會多出書', () async {
+    await setUpShelf([book('甲'), book('乙')]);
+    final gone = (await provider.createGroup('武俠'))!;
+    final kept = (await provider.createGroup('待讀'))!;
+    await groupDao.deleteGroup(gone.groupId);
+
+    await provider.setBookGroups(
+      {book('甲').bookUrl},
+      {gone.groupId, kept.groupId},
+    );
+    await provider.addBooksToGroups(
+      {book('乙').bookUrl},
+      {gone.groupId, kept.groupId},
+    );
+
+    for (final name in ['甲', '乙']) {
+      final stored = (await bookDao.getByUrl(book(name).bookUrl))!;
+      expect(stored.group, kept.groupId, reason: name);
+    }
+    expect([for (final item in provider.books) item.group], [2, 2]);
+  });
+
+  test('同一本書同時加進兩組：兩組都在', () async {
+    await setUpShelf([book('甲')]);
+    final first = (await provider.createGroup('武俠'))!;
+    final second = (await provider.createGroup('待讀'))!;
+
+    await Future.wait([
+      provider.addBooksToGroups({book('甲').bookUrl}, {first.groupId}),
+      provider.addBooksToGroups({book('甲').bookUrl}, {second.groupId}),
+    ]);
+
+    expect((await bookDao.getByUrl(book('甲').bookUrl))!.group, 3);
+  });
+
   test('小說、漫畫、有聲書、本地書都能分組', () async {
     final local = Book(
       bookUrl: '/storage/本地書.txt',
