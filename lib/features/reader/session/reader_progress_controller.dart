@@ -24,9 +24,15 @@ class ReaderProgressController {
         .where((bookUrl) => bookUrl == book.bookUrl)
         .listen((_) => _rewriteLast());
     if (book.isLocal) {
-      _refiles = AppEventBus()
-          .onName(AppEventBus.bookSwitched)
-          .listen((event) => _followRefile(event.data as BookSwitchedEvent));
+      _refiles = AppEventBus().onName(AppEventBus.bookSwitched).listen((event) {
+        final switched = event.data as BookSwitchedEvent;
+        if (switched.fromBookUrl == _bookUrl) {
+          unawaited(_followRefile(switched.toBookUrl));
+        }
+      });
+      // 頁面登記之後、排版前換的檔：通知早就送過了。
+      final current = repository.inUse?.bookUrl ?? _bookUrl;
+      if (current != _bookUrl) unawaited(_followRefile(current));
     }
   }
 
@@ -58,9 +64,9 @@ class ReaderProgressController {
   /// 本地書換到新檔案，還是同一本：手上的書、目錄與封面改記新位置，之後讀
   /// 章、同步與從閱讀器開的詳情都照新的。原檔內容相同，閱讀位置不動。已經
   /// 在寫的那一筆自己照資料庫找現在的位置（[_write]），不靠這個通知。
-  Future<void> _followRefile(BookSwitchedEvent event) async {
-    if (_disposed || event.fromBookUrl != _bookUrl) return;
-    _bookUrl = event.toBookUrl;
+  Future<void> _followRefile(String bookUrl) async {
+    if (_disposed) return;
+    _bookUrl = bookUrl;
     book.bookUrl = _bookUrl;
     for (final chapter in repository.chapters) {
       chapter
@@ -68,7 +74,7 @@ class ReaderProgressController {
         ..bookUrl = _bookUrl;
     }
     try {
-      final stored = await bookDao.getByUrl(event.toBookUrl);
+      final stored = await bookDao.getByUrl(bookUrl);
       if (_disposed || stored == null || _bookUrl != stored.bookUrl) return;
       book
         ..coverLocalPath = stored.coverLocalPath

@@ -27,10 +27,11 @@ void main() {
       ReaderProgressController progress,
     })
   >
-  open({Book? book}) async {
-    final held = book ?? await lost.held();
+  open({Future<void> Function()? beforeLayout}) async {
+    final held = await lost.held();
     final inUse = BooksInUse.hold(held.bookUrl);
     await inUse.revision;
+    await beforeLayout?.call();
     final repository = ReaderChapterRepository(
       book: held,
       inUse: inUse,
@@ -39,12 +40,13 @@ void main() {
       sourceDao: lost.db.bookSourceDao,
       contentDao: lost.db.readerChapterContentDao,
     );
-    await repository.ensureChapters();
+    // 和閱讀器一樣：進度的控制器先建好，才載入目錄。
     final progress = ReaderProgressController(
       book: held,
       repository: repository,
       bookDao: lost.db.bookDao,
     );
+    await repository.ensureChapters();
     addTearDown(() async {
       await progress.flush();
       progress.dispose();
@@ -151,6 +153,20 @@ void main() {
           chapter.url,
       ],
     );
+  });
+
+  test('頁面打開、還沒排版時換檔：開出來就是新位置', () async {
+    final reader = await open(
+      beforeLayout: () async {
+        await lost.refile();
+        await pumpEventQueue();
+      },
+    );
+    final moved = await lost.onlyBook();
+
+    expect(reader.book.bookUrl, moved.bookUrl);
+    await reader.progress.saveImmediately(at(1, 5));
+    await expectStoredAt(1, 5);
   });
 
   test('連著換兩次檔也跟得上', () async {

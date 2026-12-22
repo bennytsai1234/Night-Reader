@@ -1,8 +1,10 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
@@ -20,12 +22,16 @@ void main() {
 
   setUp(() async => lost = await LostLocalBook.create());
 
-  BookDetailProvider detailOf(Book book, {BookCoverStorageService? covers}) {
+  BookDetailProvider detailOf(
+    Book book, {
+    BookCoverStorageService? covers,
+    ChapterDao? chapters,
+  }) {
     final provider = BookDetailProvider(
       AggregatedSearchBook(book: book, sources: []),
       entrance: Future<void>.value(),
       bookDao: lost.db.bookDao,
-      chapterDao: lost.db.chapterDao,
+      chapterDao: chapters ?? lost.db.chapterDao,
       sourceDao: lost.db.bookSourceDao,
       chapterContentDao: lost.db.readerChapterContentDao,
       downloadService: _Downloads(),
@@ -186,6 +192,16 @@ void main() {
     await expectFollows(provider);
   });
 
+  test('載入時讀完書才換檔、目錄讀不到舊位置的：載完目錄不是空的', () async {
+    final provider = detailOf(
+      await lost.held(),
+      chapters: _ChaptersReadOnce(lost.db, lost.refile),
+    );
+    await ready(provider);
+
+    await expectFollows(provider);
+  });
+
   test('拿著換檔前的書打開詳情：開的是新位置那一本', () async {
     final stale = await lost.held();
     await lost.refile();
@@ -222,6 +238,21 @@ void main() {
     expect((stored.bookUrl, stored.name), (lost.url, '夜航船'));
     expect(provider.book.bookUrl, lost.url);
   });
+}
+
+/// 第一次讀目錄之前先做 [onRead]。
+class _ChaptersReadOnce extends ChapterDao {
+  _ChaptersReadOnce(super.db, this.onRead);
+
+  Future<void> Function()? onRead;
+
+  @override
+  Future<List<BookChapter>> getByBook(String bookUrl) async {
+    final hook = onRead;
+    onRead = null;
+    await hook?.call();
+    return super.getByBook(bookUrl);
+  }
 }
 
 /// 不連網：封面存成書的資料夾裡的一個檔。

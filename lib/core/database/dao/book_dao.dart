@@ -82,8 +82,11 @@ extension BookWrites on BookDao {
 
   /// 只有網址、沒記版本的（畫面手上的書）：[url] 已經沒有書、是換了檔案的，
   /// 傳回現在的網址；其他照原樣。
-  Future<String> currentUrlOf(String url) => transaction(() async {
-    if (!url.startsWith('local://') || await getByUrl(url) != null) return url;
+  Future<String> currentUrlOf(String url) async =>
+      url.startsWith('local://') ? transaction(() => _movedUrlOf(url)) : url;
+
+  Future<String> _movedUrlOf(String url) async {
+    if (await getByUrl(url) != null) return url;
     final move = await customSelect(
       'SELECT revision FROM temp.book_moves WHERE url = ? '
       'ORDER BY revision DESC LIMIT 1',
@@ -92,7 +95,7 @@ extension BookWrites on BookDao {
     if (move == null) return url;
     final at = await locate((url: url, revision: move.read<int>('revision')));
     return at?.url ?? url;
-  });
+  }
 
   /// 檢查與寫入是同一個交易，等網路或搬檔都放在外面。
   Future<T?> writeIfCurrent<T>(
@@ -387,8 +390,7 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
           tocUrl: Value(next.tocUrl),
           customCoverUrl: Value(next.customCoverUrl),
           // 封面沒換就不寫檔案位置：資料庫裡的可能剛跟著換檔搬到新位置。
-          customCoverLocalPath:
-              next.customCoverLocalPath == previous.customCoverLocalPath
+          customCoverLocalPath: next.customCoverUrl == previous.customCoverUrl
               ? const Value.absent()
               : Value(next.customCoverLocalPath),
         ),

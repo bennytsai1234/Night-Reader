@@ -439,7 +439,11 @@ class BookDetailProvider extends ChangeNotifier {
 
   void _followSwitch(BookSwitchedEvent event) {
     if (_book.isLocal) {
-      if (_inUse.bookUrl == event.toBookUrl) unawaited(_followRefile());
+      // 閱讀器和這頁共用手上的書，可能先改好了網址。
+      final BookSwitchedEvent(fromBookUrl: from, toBookUrl: to) = event;
+      if (_book.bookUrl == from || _book.bookUrl == to) {
+        unawaited(_followRefile(to));
+      }
       return;
     }
     if (isRunning(BookDetailAction.changeSource)) return;
@@ -450,17 +454,16 @@ class BookDetailProvider extends ChangeNotifier {
   /// 載入中本地書換到新檔案：載入可能已經照舊位置讀過，載完再換一次。
   bool _refiledDuringInit = false;
 
-  /// 這本本地書換到新檔案（[_inUse] 已經是新網址），還是同一本：手上的書與
+  /// 這本本地書換到新檔案、網址是 [url]，還是同一本：手上的書與
   /// 目錄馬上改記新位置，之後開書、改資訊、換封面都照新的，不等回到這頁。
   /// 換掉手上的物件、不就地改：還在下載的封面照的是舊的那份，存好時才認得
   /// 出換過位置。
-  Future<void> _followRefile() async {
+  Future<void> _followRefile(String url) async {
     if (_disposed) return;
     if (_worldState == BookDetailWorldState.initializing) {
       _refiledDuringInit = true;
       return;
     }
-    final url = _inUse.bookUrl;
     _book = _book.copyWith(bookUrl: url);
     _allChapters = [
       for (final chapter in _allChapters)
@@ -473,13 +476,16 @@ class BookDetailProvider extends ChangeNotifier {
     ];
     try {
       final stored = await _bookDao.getByUrl(url);
+      final chapters = await _chapterDao.getByBook(url);
       if (stored != null && _book.bookUrl == url) {
         _book
           ..coverLocalPath = stored.coverLocalPath
           ..customCoverLocalPath = stored.customCoverLocalPath;
+        // 載入時書是換檔前讀的、目錄是換檔後照舊網址讀的，手上會是空的。
+        if (!_sameChapterList(_allChapters, chapters)) _allChapters = chapters;
       }
     } catch (error, stackTrace) {
-      AppLog.e('換檔後讀封面位置失敗', error: error, stackTrace: stackTrace);
+      AppLog.e('換檔後重讀書與目錄失敗', error: error, stackTrace: stackTrace);
     }
     if (!_disposed) _applyFilter();
   }
@@ -585,7 +591,7 @@ class BookDetailProvider extends ChangeNotifier {
     }
     if (_refiledDuringInit) {
       _refiledDuringInit = false;
-      await _followRefile();
+      await _followRefile(_inUse.bookUrl);
     }
     if (_reloadSourceAfterInit) {
       _reloadSourceAfterInit = false;
@@ -1258,6 +1264,18 @@ class BookDetailProvider extends ChangeNotifier {
     }
   }
 
+  /// [next] 換了檔案、通知還沒送到時改記現在的位置；傳回那一列的版本。兩步
+  /// 在同一個交易裡，不會記到刪掉舊位置之後的版本。
+  Future<BookRevision> _relocate(Book next) async {
+    final at = await _bookDao.currentUrlOf(next.bookUrl);
+    if (at != next.bookUrl) {
+      next
+        ..bookUrl = at
+        ..coverLocalPath = (await _bookDao.getByUrl(at))?.coverLocalPath;
+    }
+    return _bookDao.revisionOf(at);
+  }
+
   /// 第幾次換封面：存封面要等下載，先選的晚到時不蓋掉後選的。
   int _coverEdit = 0;
 
@@ -1269,15 +1287,9 @@ class BookDetailProvider extends ChangeNotifier {
         next = Book.fromJson(Map<String, dynamic>.from(_book.toJson()));
         next.customCoverUrl = url.trim();
         next.customCoverLocalPath = null;
-        final revision = await _bookDao.transaction(() async {
-          final at = await _bookDao.currentUrlOf(next.bookUrl);
-          if (at != next.bookUrl) {
-            next
-              ..bookUrl = at
-              ..coverLocalPath = (await _bookDao.getByUrl(at))?.coverLocalPath;
-          }
-          return _bookDao.revisionOf(at);
-        });
+        final revision = next.isLocal
+            ? await _bookDao.transaction(() => _relocate(next))
+            : await _bookDao.revisionOf(next.bookUrl);
         await _coverStorage.ensureDisplayCoverStored(next);
         // 等的時候又換了一次封面，或換源換成了另一本：這次的結果不要了。
         // 書被移出書架或換掉了也一樣（[BookDao.saveCover] 不寫）。
