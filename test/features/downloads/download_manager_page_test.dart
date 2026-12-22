@@ -129,7 +129,7 @@ void main() {
           bookName: '已移除的書',
           status: DownloadTask.statusFailed,
         )..setFailure(
-          reason: DownloadFailure.bookRemoved.reason,
+          reason: DownloadFailure.bookRemoved.recordedReason,
           message: DownloadFailure.bookRemoved.message,
         );
     service.tasks.addAll([
@@ -213,7 +213,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       service.tasks[1].lastErrorReason,
-      DownloadFailure.bookRemoved.reason,
+      DownloadFailure.bookRemoved.recordedReason,
     );
     expect(find.byTooltip('刪除任務'), findsOneWidget);
     service.isDownloading = false;

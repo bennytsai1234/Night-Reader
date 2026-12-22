@@ -29,10 +29,28 @@ enum DownloadPart {
 /// 在書源 isolate 裡、錯誤還保有型別時用 [DownloadFailure.of] 判斷；判斷好
 /// 的可以直接丟出（它是 [Exception]，只帶字串，送得回主 isolate）。
 final class DownloadFailure implements Exception {
-  const DownloadFailure(this.reason, this.message);
+  const DownloadFailure(this.reason, this.message, {this._record});
 
   final String reason;
   final String message;
+
+  /// 記在下載任務上的短原因（`DownloadTask.lastErrorReason`）。佇列要認出
+  /// 是哪一種失敗的（[isBookRemoved]）記固定的值，改了顯示的 [reason] 也不變，
+  /// 舊版留下的任務照樣認得；其他的記 [reason]。
+  final String? _record;
+  String get recordedReason => _record ?? reason;
+
+  /// 「書已移除」記在任務上的值：舊版存的就是這幾個字，之後不改。
+  static const _bookRemovedRecord = '書已移除';
+
+  /// 任務記的失敗（`DownloadTask.lastErrorReason`）是書已移除：重試不會好，
+  /// 只能刪掉任務。
+  static bool isBookRemoved(String? recordedReason) =>
+      recordedReason == _bookRemovedRecord;
+
+  /// 任務記的短原因顯示成什麼：記固定值的換回現在的說法。
+  static String? shownReason(String? recordedReason) =>
+      isBookRemoved(recordedReason) ? bookRemoved.reason : recordedReason;
 
   /// 已經判斷好的原樣回傳；其他照錯誤的種類換成白話說法。
   factory DownloadFailure.of(Object error, {required DownloadPart part}) {
@@ -98,7 +116,11 @@ final class DownloadFailure implements Exception {
     '網站的瀏覽器檢查沒有通過，稍後重試或換源',
   );
   static const sourceDeleted = DownloadFailure('書源已刪除', '這本書的書源已經刪除，換源');
-  static const bookRemoved = DownloadFailure('書已移除', '這本書已經從夜讀移除，刪除這個任務');
+  static const bookRemoved = DownloadFailure(
+    '書已移除',
+    '這本書已經從夜讀移除，刪除這個任務',
+    record: _bookRemovedRecord,
+  );
   static const rangeGone = DownloadFailure('範圍失效', '選的章節已不在目錄裡，重新選擇範圍');
   static const illustrationsMissing = DownloadFailure(
     '插圖抓不到',

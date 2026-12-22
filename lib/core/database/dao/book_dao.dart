@@ -151,13 +151,16 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   /// 字數、最新章節、簡介、封面、目錄網址，與規則寫的變數、閱讀設定）：抓
   /// 詳情要幾秒，這段期間背景檢查更新寫的章數與最新章節、同步套用的進度、
   /// 讀者在編輯資訊改的書名，不被抓之前那份的舊值蓋掉。資料庫還沒有這本書
-  /// 時整筆新增。書名或作者換了時，書籤與標註在同一交易裡跟著改身分。
+  /// 時整筆新增；抓之前在書架上、現在不在資料庫裡的（抓的期間被移出書架）
+  /// 不寫，不把它寫回書架。書名或作者換了時，書籤與標註在同一交易裡跟著改
+  /// 身分。
   Future<void> saveFetchedInfo(Book info, {required Book before}) {
     Value<T> changed<T>(T now, T was) =>
         now == was ? const Value.absent() : Value(now);
     String? configOf(Book book) =>
         book.readConfig == null ? null : jsonEncode(book.readConfig!.toJson());
     return transaction(() async {
+      if (before.isInBookshelf && await getByUrl(info.bookUrl) == null) return;
       await writeFields(
         info,
         BooksCompanion(
@@ -224,15 +227,22 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
         .write(paths);
   }
 
-  /// 存封面：自訂封面網址與存在這台的封面檔。
-  Future<void> saveCover(Book book) => writeFields(
-    book,
-    BooksCompanion(
-      coverLocalPath: Value(book.coverLocalPath),
-      customCoverUrl: Value(book.customCoverUrl),
-      customCoverLocalPath: Value(book.customCoverLocalPath),
-    ),
-  );
+  /// 存封面：自訂封面網址與存在這台的封面檔。封面要先下載，[revision] 記
+  /// 開始下載時的這本書：下載的期間書被移出或換掉了就不寫（不把它寫回書架），
+  /// 傳回 false。
+  Future<bool> saveCover(Book book, {required BookRevision revision}) async =>
+      await writeIfCurrent(revision, () async {
+        await writeFields(
+          book,
+          BooksCompanion(
+            coverLocalPath: Value(book.coverLocalPath),
+            customCoverUrl: Value(book.customCoverUrl),
+            customCoverLocalPath: Value(book.customCoverLocalPath),
+          ),
+        );
+        return true;
+      }) ??
+      false;
 
   /// 加入書架：加入的記號，與手上的書整理好的章名（[Book.fillChapterTitle]）。
   Future<void> saveJoinedShelf(Book book) => writeFields(

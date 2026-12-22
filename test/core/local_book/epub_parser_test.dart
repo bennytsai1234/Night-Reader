@@ -587,6 +587,36 @@ void main() {
     );
   });
 
+  test('重轉的期間書被移出書架：不把書寫回去', () async {
+    final path = await write('removed-volumes.epub', _volumes());
+    final result = (await LocalBookService().importBook(path))!;
+    final textPath = await LocalBookService.epubTextPath(result.book);
+    final old = [
+      for (final (i, c) in result.chapters.skip(1).indexed)
+        c.copyWith(index: i, url: '${result.book.bookUrl}#$i'),
+    ];
+    final chaptersFile = File(EpubParser.chaptersPathFor(textPath));
+    final json = jsonDecode(await chaptersFile.readAsString()) as Map;
+    await chaptersFile.writeAsString(jsonEncode({...json, 'version': 2}));
+    final book = result.book
+      ..chapterIndex = 1
+      ..durChapterTitle = '第二章'
+      ..totalChapterNum = 2;
+    final db = AppDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    // 匯出拿著的書在重轉時已被移除（別台同步刪除）。
+
+    await LocalBookService().syncEpubChapters(
+      book,
+      old,
+      bookDao: db.bookDao,
+      chapterDao: db.chapterDao,
+    );
+
+    expect(await db.bookDao.getByUrl(book.bookUrl), isNull);
+    expect(await db.chapterDao.getByBook(book.bookUrl), isEmpty);
+  });
+
   test('轉好的文字不見時重轉，舊目錄的章照章名讀新範圍', () async {
     final path = await write('lost-volumes.epub', _volumes());
     final result = (await LocalBookService().importBook(path))!;

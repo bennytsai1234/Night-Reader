@@ -21,6 +21,7 @@ import 'package:night_reader/core/source_switch/source_switch_operation_lease.da
 import 'download_base.dart';
 import 'download_scheduler.dart';
 import 'download_executor.dart';
+import 'download_failure.dart';
 
 export 'download_base.dart';
 export 'download_scheduler.dart';
@@ -288,7 +289,11 @@ class DownloadService extends DownloadBase
       (t) => t?.bookUrl == bookUrl,
       orElse: () => null,
     );
-    if (task == null || !canRetry(task)) return;
+    if (task == null ||
+        !canRetry(task) ||
+        DownloadFailure.isBookRemoved(task.lastErrorReason)) {
+      return;
+    }
 
     task
       ..status = DownloadTask.statusWaiting

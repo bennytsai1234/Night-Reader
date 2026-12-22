@@ -256,7 +256,8 @@ class LocalBookService {
   /// 新檔（`原檔.new`）與 EPUB 轉好的資料（書的資料夾裡的 `.update/`）先在
   /// 旁邊準備齊全，記下這次換檔（`原檔.update.json`），再一次換上、寫資料庫。
   /// 中途失敗就退回舊檔；App 在中途被關掉的，下次照資料庫裡的指紋收尾或
-  /// 退回（[recoverInterruptedUpdates]）。
+  /// 退回（[recoverInterruptedUpdates]）。換的途中書被移出書架或換掉了，同樣
+  /// 退回舊檔、傳回 null。
   Future<Book?> _updateOriginal(
     Book existing,
     String path,
@@ -265,6 +266,9 @@ class LocalBookService {
     required ChapterDao chapterDao,
     ReaderChapterContentDao? contentDao,
   }) async {
+    // 換檔要等複製與分章：這段期間書被移出書架或換掉了（別台同步刪除、還原
+    // 備份），就不把換好的寫回去。
+    final revision = await bookDao.revisionOf(existing.bookUrl);
     await _ensureFits(path);
     final target = filePathOf(existing);
     final isEpub = localBookExtensionFromPath(target) == 'epub';
@@ -337,7 +341,7 @@ class LocalBookService {
       final index = found.index.clamp(0, chapters.length - 1);
       // 指紋和目錄在同一個交易裡寫：中途被關掉時，下次照資料庫裡的指紋
       // 判斷這次換檔算不算數（[recoverInterruptedUpdates]）。
-      await bookDao.transaction(() async {
+      final written = await bookDao.writeIfCurrent(revision, () async {
         await bookDao.writeFields(
           current,
           BooksCompanion(
@@ -354,17 +358,20 @@ class LocalBookService {
         );
         await chapterDao.replaceByBook(existing.bookUrl, chapters);
         await contentDao?.deleteByBook(existing.origin, existing.bookUrl);
+        return true;
       });
+      if (written == null) throw _BookReplaced();
       committed = true;
       if (!isEpub) txtChapters = chapters;
       await debugUpdateStep?.call('committed');
     } on LocalBookUpdateInterrupted {
       rethrow;
-    } catch (_) {
+    } catch (error) {
       if (!committed) {
         await closeOpenFile();
         await _rollBack(target, assets);
         await _removeQuietly(journal.path);
+        if (error is _BookReplaced) return null;
         rethrow;
       }
     }
@@ -915,9 +922,14 @@ class LocalBookService {
         newChapters: refreshed,
       );
     }
-    await bookDao.transaction(() async {
+    final moved =
+        index != book.chapterIndex || refreshed.length != chapters.length;
+    // 重轉在背景跑的這段時間，這本書可能被移出書架（別台同步刪除）：要寫回
+    // 書的位置時書已不在，就不寫（不把它加回書架），照原樣回傳。
+    final written = await bookDao.transaction(() async {
+      if (moved && await bookDao.getByUrl(book.bookUrl) == null) return false;
       await chapterDao.replaceByBook(book.bookUrl, refreshed);
-      if (index != book.chapterIndex || refreshed.length != chapters.length) {
+      if (moved) {
         await bookDao.writeFields(
           book,
           BooksCompanion(
@@ -927,7 +939,9 @@ class LocalBookService {
           ),
         );
       }
+      return true;
     });
+    if (!written) return (chapters: chapters, replaced: null);
     book
       ..chapterIndex = index
       ..durChapterTitle = refreshed[index].title
@@ -1813,6 +1827,9 @@ class LocalBookService {
 /// 丟出時什麼都不收拾。
 @visibleForTesting
 class LocalBookUpdateInterrupted implements Exception {}
+
+/// 換檔途中書被移出書架或換掉了（[BookWrites.writeIfCurrent] 不寫）。
+class _BookReplaced implements Exception {}
 
 /// 搬一本本地書到新路徑時先準備好的內容；交易還沒提交前都還不算數。
 class _PreparedMove {

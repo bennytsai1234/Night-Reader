@@ -33,7 +33,8 @@ class _StoredBookDao extends Fake implements BookDao {
   Future<void> upsert(Book book) async {}
 
   @override
-  Future<void> saveCover(Book book) async {}
+  Future<bool> saveCover(Book book, {required BookRevision revision}) async =>
+      true;
 
   @override
   Future<void> saveStoredCover(Book book) async {}

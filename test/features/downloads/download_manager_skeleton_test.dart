@@ -54,7 +54,7 @@ void main() {
         successCount: 12,
         status: DownloadTask.statusFailed,
       )..setFailure(
-        reason: DownloadFailure.bookRemoved.reason,
+        reason: DownloadFailure.bookRemoved.recordedReason,
         message: DownloadFailure.bookRemoved.message,
       ),
     ]);
