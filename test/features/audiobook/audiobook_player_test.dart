@@ -199,6 +199,35 @@ void main() {
     expect(reading.pauses, 1);
   });
 
+  test('開好不播、什麼都沒按：切到背景或停止都不寫進度', () async {
+    final binding = TestWidgetsFlutterBinding.instance;
+    void go(List<AppLifecycleState> states) =>
+        states.forEach(binding.handleAppLifecycleStateChanged);
+    go([AppLifecycleState.resumed]);
+    final before = await stored();
+    await player.open(book, play: false);
+    go([AppLifecycleState.inactive, AppLifecycleState.hidden]);
+    await pumpEventQueue();
+    expect((await stored()).toJson(), before.toJson());
+    go([AppLifecycleState.inactive, AppLifecycleState.resumed]);
+    await pumpEventQueue();
+
+    await player.stop();
+    expect((await stored()).toJson(), before.toJson());
+  });
+
+  test('開好不播之後拖動或換集，進度照存', () async {
+    await player.open(book, play: false);
+    await player.seek(const Duration(minutes: 3));
+    expect((await stored()).charOffset, 180000);
+    await player.stop();
+
+    await player.open(await stored(), play: false);
+    await player.next();
+    await pumpEventQueue();
+    expect((await stored()).chapterIndex, 3);
+  });
+
   test('同一本正在播時再開好不播，照樣播著', () async {
     await player.open(book);
     await player.open(book, play: false);
