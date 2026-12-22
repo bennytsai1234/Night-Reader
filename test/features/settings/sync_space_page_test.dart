@@ -426,6 +426,90 @@ void main() {
     });
   });
 
+  group('WebDAV 還在連線就先返回，又做了別的選擇', () {
+    final checks = <String, Completer<void>>{};
+    late Map<String, _Store> stores;
+    late SyncService sync;
+
+    /// 每個網址各自控制什麼時候連上。
+    Future<void> open(WidgetTester tester) async {
+      checks.clear();
+      stores = {};
+      sync = SyncService(
+        runner: runSyncWorkInline,
+        storeFactory: (space, webDav, _) => switch (space) {
+          SyncSpace.none => null,
+          SyncSpace.googleDrive => _Store(),
+          SyncSpace.webdav => stores[webDav!.url] ??= _Store(
+            beforeCheck: (checks[webDav.url] ??= Completer()).future,
+          ),
+        },
+        bases: _MemoryBases(),
+        googleAuth: _Auth(),
+        kinds: (_) => [_SourceKind()],
+      );
+      await tester.pumpWidget(MaterialApp(home: SyncSpacePage(sync: sync)));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> connectAndLeave(WidgetTester tester, String url) async {
+      await tester.tap(find.text('WebDAV'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).at(0), url);
+      await tester.tap(find.textContaining('全面同步'));
+      await tester.pump();
+      await tester.tap(find.byTooltip('返回'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('停用同步：晚連上的不把同步打開', (tester) async {
+      await SyncSettings().useGoogleDrive('reader@example.com');
+      await open(tester);
+      await connectAndLeave(tester, 'https://a.example');
+      await tester.tap(find.text('停用同步'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('停用'));
+      await settle(tester);
+
+      checks['https://a.example']!.complete();
+      await settle(tester);
+
+      expect(await SyncSettings().space(), SyncSpace.none);
+      expect(sync.status.value.space, SyncSpace.none);
+      expect(find.text('全面同步中'), findsNothing);
+      expect(stores['https://a.example']!.reads, 0);
+    });
+
+    testWidgets('改登入 Google：晚連上的不蓋掉它', (tester) async {
+      await open(tester);
+      await connectAndLeave(tester, 'https://a.example');
+      await tester.tap(find.text('Google 雲端硬碟'));
+      await settle(tester);
+
+      checks['https://a.example']!.complete();
+      await settle(tester);
+
+      expect(await SyncSettings().space(), SyncSpace.googleDrive);
+      expect(find.text('reader@example.com'), findsOneWidget);
+      expect(stores['https://a.example']!.reads, 0);
+    });
+
+    testWidgets('進去重連一次：只認後面那一次，進度框只跳一次', (tester) async {
+      await open(tester);
+      await connectAndLeave(tester, 'https://a.example');
+      await connectAndLeave(tester, 'https://b.example');
+
+      checks['https://b.example']!.complete();
+      await settle(tester);
+      checks['https://a.example']!.complete();
+      await settle(tester);
+
+      expect((await SyncSettings().webDavAccount())!.url, 'https://b.example');
+      expect(stores['https://a.example']!.reads, 0);
+      expect(stores['https://b.example']!.reads, 1);
+    });
+  });
+
   // 返回的動畫還在播時連上：不能把底下的「同步空間」也關掉。
   testWidgets('返回途中連上 WebDAV：不會多退一頁，照樣全面同步', (tester) async {
     final gate = Completer<void>();

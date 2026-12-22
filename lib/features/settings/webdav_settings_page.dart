@@ -22,7 +22,7 @@ class WebDavSettingsPage extends StatefulWidget {
   final SyncService? sync;
 
   /// 連上、存好之後做的事：打開這一頁的「同步空間」接著全面同步。這一頁
-  /// 在連線中先關掉了也照樣呼叫。
+  /// 在連線中先關掉了也照樣呼叫；途中改選了別的空間或停用了就不呼叫。
   final Future<void> Function()? onConnected;
 
   @override
@@ -89,11 +89,12 @@ class _WebDavSettingsPageState extends State<WebDavSettingsPage> {
     final onConnected = widget.onConnected;
     setState(() => _connecting = true);
     try {
-      await _sync.useWebDav((
+      final picked = await _sync.useWebDav((
         url: url,
         user: _user.text.trim(),
         password: _password.text,
       ));
+      if (!picked) return;
       if (mounted) {
         setState(() => _usingWebDav = true);
         // 先回到「同步空間」，那裡看得到選了哪個，也由它開進度框。

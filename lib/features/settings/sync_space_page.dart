@@ -91,9 +91,9 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
   Future<void> _useGoogleDrive() async {
     setState(() => _connecting = true);
     try {
-      await _sync.useGoogleDrive();
+      final picked = await _sync.useGoogleDrive();
       await _load();
-      if (!mounted) return;
+      if (!picked || !mounted) return;
       // 登入好了就收起「登入中…」，接著開進度框全面同步。
       setState(() => _connecting = false);
       await _syncAfterPicked();
