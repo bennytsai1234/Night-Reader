@@ -8,6 +8,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 
 import '../search_provider.dart';
 
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -82,10 +83,6 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    // 放到背景後暫停中的也還沒搜完：照樣是「結束」（ADR 0070）。
-    final unfinished = provider.stage.unfinished;
-
     return GlassNavHeader(
       automaticallyImplyLeading: false,
       titleWidget: Padding(
@@ -128,43 +125,26 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
       bottomHeight: capsuleHeight,
       bottom: Padding(
         padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
-        child: Row(
-          children: [
-            Expanded(child: _buildLeftCapsules(context)),
-            const SizedBox(width: AppSpacing.sm),
-            // 搜尋框沒有字時「搜尋」灰著；搜尋中的「結束」不看框裡的字。
-            FilledTextBuilder(
-              controller: controller,
-              builder: (context, filled) => GlassCapsule(
-                label: unfinished ? '結束' : '搜尋',
-                icon: unfinished ? Icons.stop_rounded : Icons.search_rounded,
-                foregroundColor: unfinished ? scheme.error : null,
-                tooltip: unfinished ? '結束搜尋' : '搜尋',
-                onTap: unfinished
-                    ? provider.stopSearch
-                    : filled
-                    ? () => onSearch(controller.text)
-                    : null,
-              ),
-            ),
-          ],
-        ),
+        child: _buildCapsules(context),
       ),
     );
   }
 
-  /// 左半邊：類別、範圍、精準。
+  /// 類別、範圍、精準與「搜尋」一排。
   ///
   /// 範圍膠囊是唯一能縮的，放得下就照原寬（不和右側留白平分空間）；範圍名稱
   /// 放不下時收到最後一個完整的字，其餘拖動看。系統字級大到連一個字都放不下
-  /// 時不再縮它，三顆照原寬排、整排橫著捲，每一顆都按得到。
-  Widget _buildLeftCapsules(BuildContext context) {
+  /// 時不再縮它，四顆排好整排等比例縮到剛好放得下，每一顆都看得到、按得到。
+  Widget _buildCapsules(BuildContext context) {
     final scope = provider.searchScope;
     final kind = provider.kind;
     final kindLabel = _shortLabel(kind);
     final kindSelected =
         provider.kinds.isNotEmpty && kind != provider.kinds.first;
     const preciseLabel = '精準';
+    // 放到背景後暫停中的也還沒搜完：照樣是「結束」（ADR 0070）。
+    final unfinished = provider.stage.unfinished;
+    final actionLabel = unfinished ? '結束' : '搜尋';
     final kindCapsule = Builder(
       builder: (capsuleContext) => GlassCapsule(
         label: kindLabel,
@@ -197,7 +177,31 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
       tooltip: '精準搜尋',
       onTap: provider.togglePrecisionSearch,
     );
+    // 搜尋框沒有字時「搜尋」灰著；搜尋中的「結束」不看框裡的字。
+    final actionCapsule = FilledTextBuilder(
+      controller: controller,
+      builder: (context, filled) => GlassCapsule(
+        label: actionLabel,
+        icon: unfinished ? Icons.stop_rounded : Icons.search_rounded,
+        foregroundColor: unfinished
+            ? Theme.of(context).colorScheme.error
+            : null,
+        tooltip: unfinished ? '結束搜尋' : '搜尋',
+        onTap: unfinished
+            ? provider.stopSearch
+            : filled
+            ? () => onSearch(controller.text)
+            : null,
+      ),
+    );
     const gap = SizedBox(width: AppSpacing.sm);
+    double scopeWidth(String label) => GlassCapsule.widthOf(
+      context,
+      label,
+      selected: !scope.isAll,
+      icon: true,
+      trailingIcon: true,
+    );
     return LayoutBuilder(
       builder: (context, box) {
         final scopeRoom =
@@ -215,37 +219,50 @@ class SearchAppBar extends StatelessWidget implements PreferredSizeWidget {
               selected: provider.precisionSearch,
               icon: true,
             ) -
-            AppSpacing.sm * 2;
-        final oneGlyph = GlassCapsule.widthOf(
-          context,
-          '全',
-          icon: true,
-          trailingIcon: true,
-        );
-        if (scopeRoom >= oneGlyph) {
+            GlassCapsule.widthOf(context, actionLabel, icon: true) -
+            AppSpacing.sm * 3;
+        if (scopeRoom >= scopeWidth('全')) {
           return Row(
             children: [
-              kindCapsule,
+              Expanded(
+                child: Row(
+                  children: [
+                    kindCapsule,
+                    gap,
+                    Flexible(child: scopeCapsule),
+                    gap,
+                    preciseCapsule,
+                  ],
+                ),
+              ),
               gap,
-              Flexible(child: scopeCapsule),
-              gap,
-              preciseCapsule,
+              actionCapsule,
             ],
           );
         }
-        return SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              kindCapsule,
-              gap,
-              ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: box.maxWidth),
-                child: scopeCapsule,
-              ),
-              gap,
-              preciseCapsule,
-            ],
+        return FittedBox(
+          fit: BoxFit.scaleDown,
+          // 縮過之後比這一列矮，上下空出來的也算點到膠囊。
+          child: HitSlop(
+            inflate: const EdgeInsets.symmetric(
+              vertical: AppGlass.buttonSize / 2,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                kindCapsule,
+                gap,
+                // 分組、書源的名稱再長也只佔兩個字寬，不把整排縮得更小。
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: scopeWidth('全部') + 1),
+                  child: scopeCapsule,
+                ),
+                gap,
+                preciseCapsule,
+                gap,
+                actionCapsule,
+              ],
+            ),
           ),
         );
       },

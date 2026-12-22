@@ -15,6 +15,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/search_capsules.dart';
 import '../../support/tap_reach.dart';
 
 /// 搜尋頁頂端的返回、✦ 與下一排膠囊的點擊範圍。
@@ -42,10 +43,16 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<void> pumpSearch(WidgetTester tester) async {
-    tester.view.physicalSize = const Size(400, 800);
+  Future<void> pumpSearch(
+    WidgetTester tester, {
+    double width = 400,
+    double textScale = 1,
+  }) async {
+    tester.view.physicalSize = Size(width, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = textScale;
+    addTearDown(tester.platformDispatcher.clearAllTestValues);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, Brightness.light),
@@ -107,5 +114,33 @@ void main() {
       tapReaches(tester, rect.bottomCenter + const Offset(0, 5.5), capsule),
       isFalse,
     );
+  });
+
+  testWidgets('字級放到最大、手機很窄時，四顆膠囊整排縮到放得下，每一顆都按得到', (tester) async {
+    for (final width in [320.0, 360.0, 412.0]) {
+      await pumpSearch(tester, width: width, textScale: 2);
+      final rects = expectSearchCapsulesInView(tester);
+      expect(
+        {for (final rect in rects) rect.height.round()},
+        hasLength(1),
+        reason: '整排一起縮，不會有的大有的小',
+      );
+      await tester.tap(find.byTooltip('精準搜尋'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<GlassCapsule>(
+              find.ancestor(
+                of: find.text('精準'),
+                matching: find.byType(GlassCapsule),
+              ),
+            )
+            .selected,
+        isTrue,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await GetIt.instance<SharedPreferences>().clear();
+    }
   });
 }

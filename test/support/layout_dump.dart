@@ -638,7 +638,9 @@ class _Collector {
 
   /// 這個元件讓子孫被框在哪一塊裡（捲動區、有裁切的元件）；沒有就是 null。
   Rect? _clipOf(RenderBox ro, Rect rect) {
-    if (ro is RenderViewportBase) return rect;
+    // `SingleChildScrollView` 的也算：不認它的話，捲到外面看不見的字會被當成
+    // 和旁邊那一顆疊在一起。
+    if (ro is RenderAbstractViewport) return rect;
     final Clip? behavior = switch (ro) {
       final RenderClipRect o => o.clipBehavior,
       final RenderClipRRect o => o.clipBehavior,
