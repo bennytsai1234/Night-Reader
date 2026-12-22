@@ -96,6 +96,7 @@ void main() {
 
   test('換檔後改書籍資訊：寫進新位置，自訂封面還在', () async {
     final provider = await openDetail();
+    provider.beginInfoEdit();
     await lost.refile();
     final result = await provider.updateBookInfo(
       '夜航船',
@@ -134,6 +135,7 @@ void main() {
   test('換檔後被移出書架，再改書籍資訊：新舊位置都不加回來', () async {
     final before = await lost.held();
     final provider = await openDetail();
+    provider.beginInfoEdit();
     await lost.refile();
     await pumpEventQueue();
     await BookStorageService(
@@ -159,6 +161,7 @@ void main() {
     var edits = 0;
     while (!done) {
       edits += 1;
+      provider.beginInfoEdit();
       final result = await provider.updateBookInfo(
         '夜航 $edits',
         '佚名',

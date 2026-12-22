@@ -865,25 +865,88 @@ void main() {
     });
   });
 
-  test('換源寫到一半按儲存書籍資訊：等換好，改的是換好的那本', () async {
-    await storeSource();
-    await db.bookDao.upsert(searchResult()..isInBookshelf = true);
-    final switcher = _Switch(db)..commitGate = Completer<void>();
-    final provider = await open(switcher: switcher);
-    provider.beginInfoEdit();
-    final switching = provider.changeSource(
-      SearchBook(bookUrl: _newUrl, name: '測試書', origin: _newOrigin),
+  group('編輯書籍資訊時換源', () {
+    /// 照面板打開時預填的來源名稱與目錄網址儲存，只改書名。
+    Future<BookDetailOperationResult> save(
+      BookDetailProvider provider,
+      Book opened,
+    ) => provider.updateBookInfo(
+      '新書名',
+      '作者',
+      '',
+      '',
+      originName: opened.originName,
+      tocUrl: opened.tocUrl,
     );
-    await until(() => switcher.committing);
 
-    final saving = provider.updateBookInfo('新書名', '作者', '', '');
-    await pumpEventQueue();
-    switcher.commitGate!.complete();
+    late _Switch switcher;
+    Future<BookDetailProvider> openShelved() async {
+      await storeSource();
+      await db.bookDao.upsert(
+        searchResult()
+          ..tocUrl = '$_bookUrl/toc'
+          ..isInBookshelf = true,
+      );
+      switcher = _Switch(db);
+      return open(switcher: switcher);
+    }
 
-    expect((await switching).success, isTrue);
-    expect((await saving).success, isTrue);
-    final stored = (await db.bookDao.getAll()).single;
-    expect((stored.bookUrl, stored.name), (_newUrl, '新書名'));
-    expect(provider.book.name, '新書名');
+    Future<BookDetailOperationResult> change(BookDetailProvider provider) =>
+        provider.changeSource(
+          SearchBook(bookUrl: _newUrl, name: '測試書', origin: _newOrigin),
+        );
+
+    Future<void> expectSwitchedOnly() async {
+      final stored = (await db.bookDao.getAll()).single;
+      expect(
+        (stored.bookUrl, stored.originName, stored.name),
+        (_newUrl, '新書源', '測試書'),
+      );
+    }
+
+    test('還在準備或正在寫：先不存，說明正在換源', () async {
+      final provider = await openShelved();
+      final prepare = switcher.gate = Completer<void>();
+      final commit = switcher.commitGate = Completer<void>();
+      final switching = change(provider);
+      final opened = provider.book.copyWith();
+      provider.beginInfoEdit();
+
+      final preparing = await save(provider, opened);
+      prepare.complete();
+      await until(() => switcher.committing);
+      final writing = await save(provider, opened);
+      commit.complete();
+
+      for (final result in [preparing, writing]) {
+        expect((result.success, result.message), (false, '正在換源，請稍候'));
+      }
+      expect((await switching).success, isTrue);
+      await expectSwitchedOnly();
+    });
+
+    test('面板打開之後換好了：舊書源的欄位不寫到換好的那本，重新打開就能存', () async {
+      final provider = await openShelved();
+      switcher.gate = Completer<void>();
+      final switching = change(provider);
+      final opened = provider.book.copyWith();
+      provider.beginInfoEdit();
+      switcher.gate!.complete();
+      expect((await switching).success, isTrue);
+
+      final stale = await save(provider, opened);
+
+      expect((stale.success, stale.message), (false, '這本書已換源，請重新打開編輯資訊'));
+      await expectSwitchedOnly();
+
+      final now = provider.book.copyWith();
+      provider.beginInfoEdit();
+      expect((await save(provider, now)).success, isTrue);
+      final stored = (await db.bookDao.getAll()).single;
+      expect(
+        (stored.bookUrl, stored.originName, stored.name),
+        (_newUrl, '新書源', '新書名'),
+      );
+    });
   });
 }

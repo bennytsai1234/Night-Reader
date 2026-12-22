@@ -1175,15 +1175,14 @@ class BookDetailProvider extends ChangeNotifier {
     );
   }
 
-  /// 編輯資訊打開時的那本書。這頁自己換了源（[_bookEpoch]）之後手上是換好
-  /// 的那本，就不再照它認。
-  ({int epoch, Future<BookRevision> opened})? _infoEdit;
+  /// 編輯資訊打開時的那本書：網址與版本。
+  ({String url, Future<BookRevision> opened})? _infoEdit;
 
   /// 編輯資訊的面板打開：記下現在這本書，儲存時確認還是它。
   void beginInfoEdit() {
     // 沒按儲存就關掉時沒有人等它；要寫的時候才看查到什麼、有沒有錯。
     final opened = _bookDao.revisionOf(_book.bookUrl)..ignore();
-    _infoEdit = (epoch: _bookEpoch, opened: opened);
+    _infoEdit = (url: _book.bookUrl, opened: opened);
   }
 
   Future<BookDetailOperationResult> updateBookInfo(
@@ -1199,8 +1198,16 @@ class BookDetailProvider extends ChangeNotifier {
     if (normalizedName.isEmpty) {
       return BookDetailOperationResult.failure('書名不能為空');
     }
-    // 換源正在寫：等它寫完，改的是換好的那本，不寫到已經刪掉的舊的那本。
-    if (_switchCommitting case final committing?) await committing;
+    // 換源會用準備時的書名換掉整本，這時存的會不見；面板裡預填的來源名稱與
+    // 目錄網址也是舊書源的，換好之後不能寫到換好的那本。本地書換了檔案還是
+    // 同一本，不算。
+    if (isRunning(BookDetailAction.changeSource)) {
+      return BookDetailOperationResult.failure('正在換源，請稍候');
+    }
+    final edit = _infoEdit;
+    if (edit != null && !_book.isLocal && edit.url != _book.bookUrl) {
+      return BookDetailOperationResult.failure('這本書已換源，請重新打開編輯資訊');
+    }
 
     final next = Book.fromJson(Map<String, dynamic>.from(_book.toJson()));
     next.name = normalizedName;
@@ -1230,13 +1237,10 @@ class BookDetailProvider extends ChangeNotifier {
     }
 
     try {
-      final edit = _infoEdit;
       final saved = await _bookDao.upsertEditedBookInfo(
         _book,
         next,
-        opened: edit != null && edit.epoch == _bookEpoch
-            ? await edit.opened
-            : null,
+        opened: await edit?.opened,
       );
       if (!saved) {
         return const BookDetailOperationResult(

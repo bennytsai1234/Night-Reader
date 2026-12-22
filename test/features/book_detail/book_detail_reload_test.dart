@@ -148,6 +148,7 @@ void main() {
       addTearDown(subscription.cancel);
       final provider = await openDetail();
 
+      provider.beginInfoEdit();
       // 沒有成功儲存時，不要求書架重讀。
       final rejected = await provider.updateBookInfo('  ', '作者', '', '');
       expect(rejected.success, isFalse);
@@ -220,6 +221,7 @@ void main() {
         ..customTag = '想看';
       await db.bookDao.saveJoinedShelf(source);
       final provider = await openDetail(book: source);
+      provider.beginInfoEdit();
 
       final edited = await provider.updateBookInfo('新書名', '作者', '', '');
       expect(edited.success, isTrue);
@@ -246,6 +248,7 @@ void main() {
       await db.bookmarkDao.upsertAll([
         Bookmark(id: 1, bookName: '測試書', bookAuthor: '作者'),
       ]);
+      provider.beginInfoEdit();
       await storage().discardBook((await db.bookDao.getByUrl(oldUrl))!);
       var refreshes = 0;
       final subscription = AppEventBus()
@@ -284,6 +287,7 @@ void main() {
         final provider = await openShelved();
         final stored = (await db.bookDao.getByUrl(oldUrl))!;
 
+        provider.beginInfoEdit();
         final removing = storage().discardBook(stored);
         await pumpEventQueue(times: turns);
         await provider.updateBookInfo('新書名', '新作者', '', '');
