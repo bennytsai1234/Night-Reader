@@ -139,6 +139,15 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
     });
   }
 
+  /// 照資料庫現在的那一筆改 [url] 這個書源；[edit] 傳回要不要寫，已經不在了的
+  /// 不寫。讀與寫在同一個交易裡：整列寫回，中間別處（同步、書源編輯）改的不會
+  /// 被蓋掉、刪掉的不會被加回來。
+  Future<void> editStored(String url, bool Function(BookSource current) edit) =>
+      transaction(() async {
+        final current = await getByUrl(url);
+        if (current != null && edit(current)) await upsert(current);
+      });
+
   /// 幾個書源 [from] 併進 [into]：它們的書、搜尋紀錄與快取的正文搬到
   /// [into]，它們自己的分組併過去（校驗標記與「AI 修不好」不併），它們刪掉，
   /// 連同以它們的身分存的登入資訊與變數（留 [into] 的）。書源與書都在交易

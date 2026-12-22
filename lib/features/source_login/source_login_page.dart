@@ -239,14 +239,13 @@ Future<String> _jarCookies(List<Uri> uris) async {
 
 Future<void> _clearLoginRequiredTag(BookSource source) async {
   try {
-    final dao = getIt<BookSourceDao>();
-    final stored = await dao.getByUrl(source.bookSourceUrl);
-    if (stored == null ||
-        !stored.groupTags.contains(loginRequiredSourceGroupTag)) {
-      return;
-    }
-    stored.removeGroup(loginRequiredSourceGroupTag);
-    await dao.upsert(stored);
+    await getIt<BookSourceDao>().editStored(source.bookSourceUrl, (current) {
+      if (!current.groupTags.contains(loginRequiredSourceGroupTag)) {
+        return false;
+      }
+      current.removeGroup(loginRequiredSourceGroupTag);
+      return true;
+    });
   } catch (error, stackTrace) {
     AppLog.e('拿掉書源的「需要登入」標記失敗', error: error, stackTrace: stackTrace);
   }

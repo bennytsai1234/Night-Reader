@@ -22,6 +22,23 @@ import 'package:webview_flutter_platform_interface/webview_flutter_platform_inte
 import '../../support/fake_webview.dart';
 import '../../test_helper.dart';
 
+/// 讀出書源之後、寫回之前，別處（同步、書源編輯）剛好也來寫。
+class _RacingDao extends BookSourceDao {
+  _RacingDao(super.db);
+  Future<void> Function()? onRead;
+  Future<void>? other;
+
+  @override
+  Future<BookSource?> getByUrl(String url) async {
+    final source = await super.getByUrl(url);
+    final race = onRead;
+    onRead = null;
+    // 別處的寫入不在這裡的交易裡。
+    if (race != null) other = Zone.root.run(race);
+    return source;
+  }
+}
+
 void main() {
   late AppDatabase db;
   late BookSourceDao dao;
@@ -133,6 +150,44 @@ void main() {
     expect(stored!.groupTags, isNot(contains(loginRequiredSourceGroupTag)));
     expect(stored.groupTags, contains('小說'));
   });
+
+  for (final (name, sql, check) in [
+    (
+      'keeps rules changed elsewhere meanwhile',
+      "UPDATE book_sources SET searchUrl = '/new', enabled = 0",
+      (BookSource? stored) {
+        expect(stored!.searchUrl, '/new');
+        expect(stored.enabled, isFalse);
+        expect(stored.groupTags, isNot(contains(loginRequiredSourceGroupTag)));
+      },
+    ),
+    (
+      'does not bring back a source deleted meanwhile',
+      'DELETE FROM book_sources',
+      (BookSource? stored) => expect(stored, isNull),
+    ),
+  ]) {
+    testWidgets('clearing the login-required mark $name', (tester) async {
+      setupTestDI();
+      final racing = _RacingDao(db);
+      await getIt.unregister<BookSourceDao>();
+      getIt.registerSingleton<BookSourceDao>(racing);
+      await tester.runAsync(() async {
+        await dao.upsert(source);
+        await source.putLoginInfo('{"帳號":"舊帳號"}');
+      });
+
+      final closed = await openLogin(tester);
+      await tester.enterText(find.byType(TextField), '新帳號');
+      racing.onRead = () => db.customStatement(sql);
+      expect(await close(tester, closed), isTrue);
+      expect(racing.onRead, isNull, reason: '有讀書源');
+      await tester.runAsync(() async => racing.other);
+
+      final stored = await tester.runAsync(() => dao.getByUrl(url));
+      check(stored);
+    });
+  }
 
   testWidgets('leaving without edits changes nothing', (tester) async {
     setupTestDI();

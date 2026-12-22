@@ -964,16 +964,9 @@ Future<void> markSiteGone(BookSource source, String detail) =>
       return true;
     });
 
-/// 照現在的那一份書源改標記；[edit] 傳回要不要寫，刪掉了的不寫。讀與寫在
-/// 同一個交易裡：整列寫回，中間別處（同步、書源編輯）改的不會被蓋掉、
-/// 刪掉的不會被加回來。
-Future<void> _mark(BookSource source, bool Function(BookSource current) edit) {
-  final dao = getIt<BookSourceDao>();
-  return dao.transaction(() async {
-    final current = await dao.getByUrl(source.bookSourceUrl);
-    if (current != null && edit(current)) await dao.upsert(current);
-  });
-}
+/// 照現在的那一份書源改標記（[BookSourceDao.editStored]）。
+Future<void> _mark(BookSource source, bool Function(BookSource current) edit) =>
+    getIt<BookSourceDao>().editStored(source.bookSourceUrl, edit);
 
 /// 網站搬到 [movedTo]（`https://www.new.example`）：書源網址換開頭，規則裡寫死的
 /// 舊網域也換成新的，規則改了就記下時間。名稱、分組與註解照舊。
