@@ -1,17 +1,44 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// 點 [position] 時，點擊會不會落在 [target] 這個元件裡面（含它底下的任何
 /// 元件，例如按鈕裡的手勢偵測）。只做點擊判定、不真的點，量點擊範圍時邊緣內外
 /// 各問一次。
-bool tapReaches(WidgetTester tester, Offset position, Finder target) {
-  final root = tester.renderObject(target.first);
-  return tester
-      .hitTestOnBinding(position)
-      .path
-      .map((entry) => entry.target)
-      .whereType<RenderObject>()
-      .any((hit) => _inside(hit, root));
+bool tapReaches(WidgetTester tester, Offset position, Finder target) =>
+    tapReachesObject(tester, position, tester.renderObject(target.first));
+
+/// 同 [tapReaches]，已經有畫面物件時直接給 [root]。
+bool tapReachesObject(
+  WidgetTester tester,
+  Offset position,
+  RenderObject root,
+) => tester
+    .hitTestOnBinding(position)
+    .path
+    .map((entry) => entry.target)
+    .whereType<RenderObject>()
+    .any((hit) => _inside(hit, root));
+
+/// 點 [position] 時最先接到點擊的那個手勢偵測；沒有就是 null。只管拖動的
+/// （放不下的字可以拖著看）不算。
+RenderObject? tapListenerAt(WidgetTester tester, Offset position) => tester
+    .hitTestOnBinding(position)
+    .path
+    .map((entry) => entry.target)
+    .whereType<RenderPointerListener>()
+    .where(_takesTap)
+    .firstOrNull;
+
+bool _takesTap(RenderPointerListener listener) {
+  final creator = listener.debugCreator;
+  if (creator is! DebugCreator) return false;
+  return creator.element
+          .findAncestorWidgetOfExactType<RawGestureDetector>()
+          ?.gestures
+          .containsKey(TapGestureRecognizer) ??
+      false;
 }
 
 bool _inside(RenderObject node, RenderObject root) {

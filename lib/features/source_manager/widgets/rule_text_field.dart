@@ -8,6 +8,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -41,6 +42,13 @@ class RuleTextField extends StatelessWidget implements GroupedSkeletonItem {
   static const Size _helperSize = Size(AppGrouped.rowMinHeight, 36);
   static const double _helperIconSize = 18;
 
+  /// 一般字級的單行輸入框高 29，往上補到 44。不蓋住整段標籤：在標籤上左右滑
+  /// 是切換分頁，滑在輸入框上是捲字。
+  static const double _fieldSlop = 15;
+
+  int? _hintLines(BuildContext context) =>
+      maxLines == 1 ? AppTextStyles.hintLines(context, 3) : null;
+
   /// 上方一列是標籤與小幫手圖示（垂直置中），下面是輸入框的每一行。
   @override
   GroupedItemShape skeletonShape(
@@ -64,6 +72,7 @@ class RuleTextField extends StatelessWidget implements GroupedSkeletonItem {
       hint: hint,
       hintStyle: _hintStyle,
       maxLines: maxLines,
+      hintMaxLines: _hintLines(context),
     );
     final iconInset = (_helperSize.width - _helperIconSize) / 2;
     return GroupedItemShape(
@@ -88,44 +97,64 @@ class RuleTextField extends StatelessWidget implements GroupedSkeletonItem {
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final hintLines = _hintLines(context);
     return Padding(
       padding: const EdgeInsets.only(left: AppGrouped.rowPadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
+        verticalDirection: VerticalDirection.up,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Padding(
-                  padding: const EdgeInsets.only(top: AppSpacing.sm),
-                  child: UiText(
-                    label,
-                    style: _labelStyle.copyWith(color: chrome.sectionText),
-                  ),
+          // 小幫手 36 高，補到 44，這一列放不下的往下補。上面那一列排在後面，
+          // 和輸入框重疊的地方先給小幫手。
+          HitSlop(
+            inflate: const EdgeInsets.only(top: _fieldSlop),
+            child: TextField(
+              controller: controller,
+              maxLines: maxLines,
+              style: _fieldStyle.copyWith(color: scheme.onSurface),
+              decoration: InputDecoration(
+                hintText: UiLanguageText.convert(context, hint),
+                // 字放大到一行放不下時換行，框跟著長高。
+                hintMaxLines: hintLines,
+                maintainHintSize: hintLines == null,
+                hintStyle: _hintStyle.copyWith(
+                  color: chrome.sectionText.withValues(alpha: 0.7),
+                ),
+                isDense: true,
+                filled: false,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                contentPadding: const EdgeInsets.only(
+                  right: AppGrouped.rowPadding,
+                  bottom: AppSpacing.md,
                 ),
               ),
-              _buildHelperButton(context),
-            ],
+            ),
           ),
-          TextField(
-            controller: controller,
-            maxLines: maxLines,
-            style: _fieldStyle.copyWith(color: scheme.onSurface),
-            decoration: InputDecoration(
-              hintText: UiLanguageText.convert(context, hint),
-              hintStyle: _hintStyle.copyWith(
-                color: chrome.sectionText.withValues(alpha: 0.7),
-              ),
-              isDense: true,
-              filled: false,
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              contentPadding: const EdgeInsets.only(
-                right: AppGrouped.rowPadding,
-                bottom: AppSpacing.md,
-              ),
+          HitSlop(
+            inflate: EdgeInsets.only(
+              bottom: AppGlass.buttonSize - _helperSize.height,
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: AppSpacing.sm),
+                    child: IgnorePointer(
+                      child: UiText(
+                        label,
+                        style: _labelStyle.copyWith(color: chrome.sectionText),
+                      ),
+                    ),
+                  ),
+                ),
+                HitSlop.toMinSize(
+                  const Size(0, AppGlass.buttonSize),
+                  child: _buildHelperButton(context),
+                ),
+              ],
             ),
           ),
         ],

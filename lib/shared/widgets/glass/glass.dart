@@ -314,7 +314,99 @@ class PressScale extends StatefulWidget {
   State<PressScale> createState() => _PressScaleState();
 }
 
-class _PressScaleState extends State<PressScale> {
+class _PressScaleState extends State<PressScale> with _PressRelease {
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null || widget.onLongPress != null;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: enabled ? (_) => _set(true) : null,
+      onTapUp: enabled ? (_) => _releaseAfterTapFrame() : null,
+      onTapCancel: enabled ? () => _set(false) : null,
+      onTap: widget.onTap,
+      onLongPress: widget.onLongPress,
+      child: _scaled(widget.scale, widget.child),
+    );
+  }
+}
+
+/// 系統的按鈕（[IconButton]、[TextButton]、[FilledButton]）改用和玻璃按鈕一樣
+/// 的微縮回饋，不畫按下的底色；大小、位置與讀屏都照原本的按鈕。
+///
+/// [builder] 把收到的 `states` 交給按鈕的 `statesController`，樣式用
+/// [PressScaleButton.style]；另有自己的樣式時寫 `PressScaleButton.style.merge(…)`
+/// （反過來合，字色帶出的按下底色會蓋過來）。
+class PressScaleButton extends StatefulWidget {
+  const PressScaleButton({super.key, required this.builder});
+
+  final Widget Function(BuildContext context, WidgetStatesController states)
+  builder;
+
+  /// 按下時不畫底色；鍵盤焦點等其他狀態照按鈕預設。
+  static final ButtonStyle style = ButtonStyle(
+    overlayColor: WidgetStateProperty.resolveWith(
+      (states) =>
+          states.contains(WidgetState.pressed) ? Colors.transparent : null,
+    ),
+  );
+
+  @override
+  State<PressScaleButton> createState() => _PressScaleButtonState();
+}
+
+class _PressScaleButtonState extends State<PressScaleButton> {
+  final WidgetStatesController _states = WidgetStatesController();
+
+  @override
+  void dispose() {
+    _states.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _PressScaled(states: _states, child: widget.builder(context, _states));
+}
+
+/// 聽 [states] 縮放：按下與回彈只更新這一層，按鈕本身不重建。
+class _PressScaled extends StatefulWidget {
+  const _PressScaled({required this.states, required this.child});
+
+  final WidgetStatesController states;
+  final Widget child;
+
+  @override
+  State<_PressScaled> createState() => _PressScaledState();
+}
+
+class _PressScaledState extends State<_PressScaled> with _PressRelease {
+  bool _down = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.states.addListener(_sync);
+  }
+
+  void _sync() {
+    final down = widget.states.value.contains(WidgetState.pressed);
+    if (down == _down) return;
+    _down = down;
+    down ? _set(true) : _releaseAfterTapFrame();
+  }
+
+  @override
+  void dispose() {
+    widget.states.removeListener(_sync);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _scaled(0.92, widget.child);
+}
+
+/// 按下縮小、放開後等點擊那一幀做完才回彈。
+mixin _PressRelease<T extends StatefulWidget> on State<T> {
   bool _pressed = false;
 
   /// 放開後等點擊那一幀做完才回彈（[_releaseAfterTapFrame]）；再按下或
@@ -372,28 +464,16 @@ class _PressScaleState extends State<PressScale> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final enabled = widget.onTap != null || widget.onLongPress != null;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: enabled ? (_) => _set(true) : null,
-      onTapUp: enabled ? (_) => _releaseAfterTapFrame() : null,
-      onTapCancel: enabled ? () => _set(false) : null,
-      onTap: widget.onTap,
-      onLongPress: widget.onLongPress,
-      // 縮放自成一層：按下與回彈的每一幀只重畫這顆按鈕，不連帶重畫外面
-      // 整條選單或頁首（閱讀選單一起重畫的有 11 塊玻璃與進度條）。
-      child: RepaintBoundary(
-        child: AnimatedScale(
-          scale: _pressed ? widget.scale : 1,
-          duration: _pressed ? AppMotion.pressDown : AppMotion.spring,
-          curve: _pressed ? AppMotion.pressDownCurve : AppMotion.springCurve,
-          child: widget.child,
-        ),
-      ),
-    );
-  }
+  // 縮放自成一層：按下與回彈的每一幀只重畫這顆按鈕，不連帶重畫外面
+  // 整條選單或頁首（閱讀選單一起重畫的有 11 塊玻璃與進度條）。
+  Widget _scaled(double scale, Widget child) => RepaintBoundary(
+    child: AnimatedScale(
+      scale: _pressed ? scale : 1,
+      duration: _pressed ? AppMotion.pressDown : AppMotion.spring,
+      curve: _pressed ? AppMotion.pressDownCurve : AppMotion.springCurve,
+      child: child,
+    ),
+  );
 }
 
 /// 面板頁首裡的玻璃鈕（圓鈕、文字鈕、選單鈕）照這一層畫：看得到的大小 32、
@@ -481,12 +561,16 @@ class GlassIconButton extends StatelessWidget {
             blur: blur && !inPanel,
             child: Center(
               child: switch (label) {
-                final text? => UiText(
-                  text,
-                  maxLines: 1,
-                  style: AppTextStyles.uiSm.copyWith(
-                    color: foreground,
-                    fontWeight: FontWeight.w600,
+                // 系統字級很大時字比圓鈕寬，縮到放得下。
+                final text? => FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: UiText(
+                    text,
+                    maxLines: 1,
+                    style: AppTextStyles.uiSm.copyWith(
+                      color: foreground,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 null => Icon(icon, size: iconSize, color: foreground),
@@ -662,21 +746,25 @@ class PlainTextAction extends StatelessWidget {
           color: context.actionColor(base, enabled: enabled),
           fontWeight: emphasized ? FontWeight.w600 : FontWeight.w400,
         );
-    return Semantics(
-      button: true,
-      enabled: enabled,
-      child: PressScale(
-        scale: 0.95,
-        onTap: onPressed,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            minHeight: small ? 28 : AppGlass.buttonSize,
-          ),
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: small ? 0 : AppSpacing.xs,
+    // 兩個字的動作不到 44 寬，左右補到 44 的點擊範圍。
+    return HitSlop.toMinSize(
+      const Size(AppGlass.buttonSize, 0),
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        child: PressScale(
+          scale: 0.95,
+          onTap: onPressed,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              minHeight: small ? 28 : AppGlass.buttonSize,
             ),
-            child: Center(widthFactor: 1, child: UiText(label, style: style)),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: small ? 0 : AppSpacing.xs,
+              ),
+              child: Center(widthFactor: 1, child: UiText(label, style: style)),
+            ),
           ),
         ),
       ),
@@ -706,6 +794,14 @@ class GlassCapsule extends StatelessWidget {
   });
 
   static const double height = 34.0;
+
+  /// 一行字的膠囊實際多高：字放大到比 [height] 高時跟著長高。固定高度的
+  /// 一列放膠囊時照這個高度留位置，不然膠囊的下半會被裁掉。
+  static double heightOf(BuildContext context) => math.max(
+    height,
+    AppTextStyles.lineHeightOf(context, AppTextStyles.uiSm) +
+        verticalPadding * 2,
+  );
 
   /// 膠囊文字左右各留的空間。
   static const double horizontalPadding = AppSpacing.md + 2;
@@ -749,6 +845,23 @@ class GlassCapsule extends StatelessWidget {
       painter.dispose();
     }
   }
+
+  /// 整顆膠囊不被壓縮時的寬度，連同左右的圖示。
+  static double widthOf(
+    BuildContext context,
+    String label, {
+    bool selected = false,
+    bool icon = false,
+    bool trailingIcon = false,
+  }) =>
+      measuredLabelWidth(context, label, selected: selected) +
+      (icon ? _iconSize + _iconGap : 0) +
+      (trailingIcon ? _trailingIconGap + _trailingIconSize : 0);
+
+  static const double _iconSize = 15;
+  static const double _iconGap = AppSpacing.xs;
+  static const double _trailingIconSize = 16;
+  static const double _trailingIconGap = 2;
 
   static TextStyle _labelStyle({required bool selected, Color? color}) =>
       AppTextStyles.uiSm.copyWith(
@@ -831,8 +944,8 @@ class GlassCapsule extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               if (icon != null) ...[
-                Icon(icon, size: 15, color: color),
-                const SizedBox(width: AppSpacing.xs),
+                Icon(icon, size: _iconSize, color: color),
+                const SizedBox(width: _iconGap),
               ],
               Flexible(
                 child: DragOverflowText(
@@ -858,8 +971,8 @@ class GlassCapsule extends StatelessWidget {
                 ),
               ],
               if (trailingIcon != null) ...[
-                const SizedBox(width: 2),
-                Icon(trailingIcon, size: 16, color: color),
+                const SizedBox(width: _trailingIconGap),
+                Icon(trailingIcon, size: _trailingIconSize, color: color),
               ],
             ],
           ),
@@ -1276,10 +1389,15 @@ class NavHeaderTitle extends StatelessWidget {
               title,
               translate: translate,
               maxLines: 1,
-              style: AppTextStyles.titleSm.copyWith(
-                fontWeight: FontWeight.w600,
-                color: color ?? Theme.of(context).colorScheme.onSurface,
-              ),
+              style:
+                  AppTextStyles.fitLine(
+                    context,
+                    AppTextStyles.titleSm,
+                    height: AppGlass.buttonSize,
+                  ).copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: color ?? Theme.of(context).colorScheme.onSurface,
+                  ),
             ),
           ),
         ),

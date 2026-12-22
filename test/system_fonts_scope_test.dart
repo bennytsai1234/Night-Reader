@@ -11,6 +11,8 @@ const _allowed = [
   'test/animation_survey/',
   'test/polish/',
   'test/support/screenshot.dart',
+  // 大字檢查平常用測試預設字型；給了 LARGE_TEXT_SHOTS 要看圖時才載入。
+  'test/support/large_text.dart',
   // 這支檢查自己的失敗訊息裡有這個名字。
   'test/system_fonts_scope_test.dart',
 ];

@@ -13,6 +13,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
 import '../source_debug_page.dart';
@@ -69,6 +70,7 @@ class SourceManagerDialogs {
                     subtitle: service.statusMsg.isEmpty
                         ? null
                         : service.statusMsg,
+                    maxSubtitleLines: 3,
                     showChevron: false,
                   ),
                   GroupedRow(
@@ -517,12 +519,19 @@ class _DebugKeyShortcuts extends StatelessWidget {
             ),
         ];
         if (capsules.isEmpty) return const SizedBox.shrink();
-        return Padding(
-          padding: const EdgeInsets.only(top: AppSpacing.sm),
-          child: Wrap(
-            spacing: AppSpacing.xs,
-            runSpacing: AppSpacing.xs,
-            children: capsules,
+        // 膠囊 34 高：上面的間隔與下面按鈕之前的空白補到 44。
+        return HitSlop(
+          inflate: const EdgeInsets.only(bottom: AppSpacing.sm),
+          child: Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.sm),
+            child: HitSlop(
+              inflate: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Wrap(
+                spacing: AppSpacing.xs,
+                runSpacing: AppSpacing.xs,
+                children: capsules,
+              ),
+            ),
           ),
         );
       },

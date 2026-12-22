@@ -40,6 +40,13 @@ class GlassSegmented<T> extends StatefulWidget implements GroupedSkeletonItem {
   /// Telegram 分段控制的軌道高度，載入形狀與實際控制共用。
   static const double trackHeight = 36;
 
+  /// 軌道實際多高：字放大到放不進 [trackHeight] 時跟著長高。放在固定高度的
+  /// 地方時照這個高度留位置。
+  static double trackHeightOf(BuildContext context) => math.max(
+    trackHeight,
+    AppTextStyles.lineHeightOf(context, AppTextStyles.uiSm) + _kThumbInset * 2,
+  );
+
   /// 另一列單獨一格時，連軌道內距一起算，讓選取塊對齊這一列的第一格。
   static double singleTrackWidth(double width, int count) =>
       (width - _kThumbInset * 2) / count + _kThumbInset * 2;
@@ -65,6 +72,7 @@ class GlassSegmented<T> extends StatefulWidget implements GroupedSkeletonItem {
                       )
                       .reduce(math.max) +
               _kThumbInset * 2;
+    final trackHeight = trackHeightOf(context);
     return GroupedItemShape(
       trackHeight,
       width: expand ? null : trackWidth,
@@ -106,8 +114,7 @@ class GlassSegmented<T> extends StatefulWidget implements GroupedSkeletonItem {
   State<GlassSegmented<T>> createState() => _GlassSegmentedState<T>();
 }
 
-/// 軌道高度與選取塊內縮（Telegram 36pt 膠囊、2pt 內縮）。
-const double _kTrackHeight = GlassSegmented.trackHeight;
+/// 選取塊內縮（Telegram 36pt 膠囊、2pt 內縮）。
 const double _kThumbInset = 2.0;
 
 class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
@@ -326,7 +333,7 @@ class _GlassSegmentedState<T> extends State<GlassSegmented<T>>
       onHorizontalDragEnd: _onDragEnd,
       onHorizontalDragCancel: _onDragCancel,
       child: SizedBox(
-        height: _kTrackHeight,
+        height: GlassSegmented.trackHeightOf(context),
         child: CustomPaint(
           painter: _TrackPainter(
             position: _position,

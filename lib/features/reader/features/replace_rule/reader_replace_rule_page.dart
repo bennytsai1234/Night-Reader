@@ -392,7 +392,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
         onChanged: _setSearchQuery,
       ),
     );
-    final bottomHeight = SearchField.height + AppGlass.headerGap;
+    final bottomHeight = SearchField.heightOf(context) + AppGlass.headerGap;
     if (editing) {
       final visible = _visibleRules;
       final allSelected =

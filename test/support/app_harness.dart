@@ -9,7 +9,7 @@ import 'package:drift/isolate.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/widgets.dart' show CustomScrollView;
+import 'package:flutter/widgets.dart' show CustomScrollView, Widget;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logger/logger.dart';
 import 'package:night_reader/shared/shelf_look.dart';
@@ -486,6 +486,11 @@ Future<void> pumpApp(
   await waitForDownloads(tester);
 }
 
+/// 在 App 外面多包的一層；要換掉系統給的畫面設定時用。
+Widget Function(Widget app) appWrapper = _bareApp;
+
+Widget _bareApp(Widget app) => app;
+
 /// 掛上整個 App（同 `main.dart` 的 runApp）就交回，不等進場；要從開 App
 /// 的第一幀看起的（例如細節檢查開 App 的骨架換場）用它，其他用 [pumpApp]。
 Future<void> startApp(WidgetTester tester) async {
@@ -503,7 +508,7 @@ Future<void> startApp(WidgetTester tester) async {
       binding.wrapWithDefaultView(
         MultiProvider(
           providers: AppProviders.providers,
-          child: const NightReaderApp(),
+          child: appWrapper(const NightReaderApp()),
         ),
       ),
     );

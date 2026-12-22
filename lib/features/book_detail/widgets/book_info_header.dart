@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -127,13 +129,13 @@ class BookInfoHeader extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppGrouped.margin),
           child: SizedBox(
-            height: _ActionButton.height,
+            height: _ActionButton.heightOf(context),
             child: SkeletonSwitcher(
               loading: loading,
               skeleton: _actionRow([
                 for (var i = 0; i < 3; i++)
-                  const SkeletonBox(
-                    height: _ActionButton.height,
+                  SkeletonBox(
+                    height: _ActionButton.heightOf(context),
                     borderRadius: AppRadius.cardMd,
                   ),
               ]),
@@ -193,6 +195,17 @@ class _ActionButton extends StatelessWidget {
   final String? tooltip;
 
   static const double height = 58;
+  static const double _iconSize = 22;
+  static const double _labelGap = 3;
+
+  /// 實際多高：字放大到圖示加字放不進 [height] 時跟著長高。
+  static double heightOf(BuildContext context) => math.max(
+    height,
+    _iconSize +
+        _labelGap +
+        AppTextStyles.lineHeightOf(context, AppTextStyles.uiXs) +
+        AppSpacing.xs * 2,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -210,7 +223,7 @@ class _ActionButton extends StatelessWidget {
         scale: 0.95,
         onTap: onTap,
         child: SizedBox(
-          height: height,
+          height: heightOf(context),
           child: GlassSurface(
             borderRadius: AppRadius.cardMd,
             blur: false,
@@ -218,8 +231,8 @@ class _ActionButton extends StatelessWidget {
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(icon, size: 22, color: color),
-                const SizedBox(height: 3),
+                Icon(icon, size: _iconSize, color: color),
+                const SizedBox(height: _labelGap),
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppSpacing.xs,

@@ -36,6 +36,7 @@ class GroupedRow extends StatelessWidget
     this.enabled = true,
     this.maxSubtitleLines = 2,
     this.maxTitleLines,
+    this.valueMaxWidth,
     this.translateTitle = true,
     this.translateSubtitle = true,
     this.translateValue = true,
@@ -89,6 +90,10 @@ class GroupedRow extends StatelessWidget
   /// 讀到、或同一列會換成另一個標題時，設成 1 讓列高不跟著字變。
   final int? maxTitleLines;
 
+  /// 右側數值最寬多少；null 時照預設。右側另有寬的控件、字放大後標題會被
+  /// 擠掉時由呼叫端收窄。
+  final double? valueMaxWidth;
+
   @override
   bool get hasLeading => leading != null;
 
@@ -118,11 +123,15 @@ class GroupedRow extends StatelessWidget
     height: 1.3,
   );
   static const double _subtitleGap = 2;
-  static const double _chevronSize = 22;
+
+  /// 右側箭頭的大小。
+  static const double chevronSize = 22;
 
   /// 右側數值最寬佔螢幕的四成，再長以「…」截斷、靠右對齊。
-  static double _valueMaxWidth(BuildContext context) =>
-      MediaQuery.sizeOf(context).width * 0.4;
+  double _valueMaxWidth(BuildContext context) => math.min(
+    MediaQuery.sizeOf(context).width * 0.4,
+    valueMaxWidth ?? double.infinity,
+  );
 
   /// 這一列放在 [width] 寬的卡片裡的樣子：照 build 的同一份內距、字樣與
   /// 元件尺寸，由右往左排箭頭、右側控件與數值，標題與副標照剩下的寬度真的
@@ -137,8 +146,8 @@ class GroupedRow extends StatelessWidget
     final parts = <(double, GroupedItemShape)>[];
     var right = width - AppGrouped.rowPadding;
     if (showChevron ?? (onTap != null && trailing == null)) {
-      right -= _chevronSize;
-      parts.add((right, groupedGlyphShape(_chevronSize)));
+      right -= chevronSize;
+      parts.add((right, groupedGlyphShape(chevronSize)));
       right -= AppSpacing.sm;
     }
     if (trailing case final trailing?) {
@@ -314,7 +323,7 @@ class GroupedRow extends StatelessWidget
               const SizedBox(width: AppSpacing.sm),
               Icon(
                 Icons.chevron_right_rounded,
-                size: _chevronSize,
+                size: chevronSize,
                 color: chrome.sectionText.withValues(alpha: 0.6),
               ),
             ],

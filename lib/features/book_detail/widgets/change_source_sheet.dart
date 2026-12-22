@@ -573,14 +573,19 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
     // 字多寬就畫多寬，點擊範圍上下左右補到 44。
     final action? => HitSlop.toMinSize(
       const Size.square(AppGlass.buttonSize),
-      child: TextButton(
-        style: TextButton.styleFrom(
-          padding: EdgeInsets.zero,
-          minimumSize: Size.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      child: PressScaleButton(
+        builder: (_, states) => TextButton(
+          statesController: states,
+          style: PressScaleButton.style.merge(
+            TextButton.styleFrom(
+              padding: EdgeInsets.zero,
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+          onPressed: action.onPressed,
+          child: UiText(action.label),
         ),
-        onPressed: action.onPressed,
-        child: UiText(action.label),
       ),
     ),
     null => null,

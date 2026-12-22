@@ -151,13 +151,15 @@ class _AudiobookMiniButtonState extends State<AudiobookMiniButton>
       label: '${context.ui('有聲書：')}${context.zh(book.name)}',
       hint: context.ui('點兩下暫停或繼續，往上滑打開播放器，往下滑結束（記住聽到哪裡）'),
       child: GestureDetector(
-        onTap: () => unawaited(_player.toggle()),
         onVerticalDragEnd: _onVerticalDragEnd,
-        child: SizedBox.square(
-          dimension: AudiobookMiniButton.size,
-          child: GlassSurface(
-            shape: BoxShape.circle,
-            child: _MiniFace(player: _player, book: book),
+        child: PressScale(
+          onTap: () => unawaited(_player.toggle()),
+          child: SizedBox.square(
+            dimension: AudiobookMiniButton.size,
+            child: GlassSurface(
+              shape: BoxShape.circle,
+              child: _MiniFace(player: _player, book: book),
+            ),
           ),
         ),
       ),

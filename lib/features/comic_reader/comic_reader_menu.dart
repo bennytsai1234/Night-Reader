@@ -189,14 +189,16 @@ class _ComicReaderBottomMenuState extends State<ComicReaderBottomMenu> {
       0,
       count < 1 ? 0 : count - 1,
     );
-    final buttonStyle = TextButton.styleFrom(
-      foregroundColor: menuStyle.foreground,
-      disabledForegroundColor: menuStyle.foreground.withValues(
-        alpha: AppDisabled.opacity,
+    final buttonStyle = PressScaleButton.style.merge(
+      TextButton.styleFrom(
+        foregroundColor: menuStyle.foreground,
+        disabledForegroundColor: menuStyle.foreground.withValues(
+          alpha: AppDisabled.opacity,
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+        minimumSize: const Size(AppGlass.buttonSize, AppGlass.buttonSize),
+        shape: const StadiumBorder(),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-      minimumSize: const Size(AppGlass.buttonSize, AppGlass.buttonSize),
-      shape: const StadiumBorder(),
     );
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -209,12 +211,15 @@ class _ComicReaderBottomMenuState extends State<ComicReaderBottomMenu> {
         ),
         Row(
           children: [
-            TextButton(
-              onPressed: progress.chapterIndex > 0
-                  ? widget.onPrevChapter
-                  : null,
-              style: buttonStyle,
-              child: const UiText('上一話'),
+            PressScaleButton(
+              builder: (_, states) => TextButton(
+                statesController: states,
+                onPressed: progress.chapterIndex > 0
+                    ? widget.onPrevChapter
+                    : null,
+                style: buttonStyle,
+                child: const UiText('上一話'),
+              ),
             ),
             Expanded(
               child: SliderTheme(
@@ -243,12 +248,15 @@ class _ComicReaderBottomMenuState extends State<ComicReaderBottomMenu> {
                 ),
               ),
             ),
-            TextButton(
-              onPressed: progress.chapterIndex < widget.chapterCount - 1
-                  ? widget.onNextChapter
-                  : null,
-              style: buttonStyle,
-              child: const UiText('下一話'),
+            PressScaleButton(
+              builder: (_, states) => TextButton(
+                statesController: states,
+                onPressed: progress.chapterIndex < widget.chapterCount - 1
+                    ? widget.onNextChapter
+                    : null,
+                style: buttonStyle,
+                child: const UiText('下一話'),
+              ),
             ),
           ],
         ),

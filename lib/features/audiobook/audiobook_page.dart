@@ -429,7 +429,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
       return Padding(
         padding: EdgeInsets.only(
           top: _headerTop(context),
-          bottom: _ControlDock.height + padding.bottom,
+          bottom: _ControlDock.heightOf(context) + padding.bottom,
         ),
         child: AppStateView(
           icon: Icons.error_outline,
@@ -473,7 +473,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
         ),
         physics: const NeverScrollableScrollPhysics(),
         rows: SliverFixedExtentList(
-          itemExtent: _rowExtent,
+          itemExtent: _rowExtentOf(context),
           delegate: SliverChildBuilderDelegate(
             (context, i) => _SkeletonSlice(
               index: i,
@@ -507,10 +507,11 @@ class _AudiobookPageState extends State<AudiobookPage> {
       episodes: chapters.where((c) => !c.isVolume).length,
       controller: scroll,
       rows: SliverFixedExtentList(
-        itemExtent: _rowExtent,
+        itemExtent: _rowExtentOf(context),
         delegate: SliverChildBuilderDelegate((context, i) {
           final chapter = chapters[i];
           return _sliceOf(
+            context,
             i,
             chapters.length,
             chapter.isVolume
@@ -538,17 +539,21 @@ class _AudiobookPageState extends State<AudiobookPage> {
   }
 
   /// 每列一樣高（含上方的分隔線），清單排好前就算得出正在播的那集在哪裡。
-  static const double _rowExtent = _EpisodeRow.height + AppGlass.hairline;
+  static double _rowExtentOf(BuildContext context) =>
+      _EpisodeRow.heightOf(context) + AppGlass.hairline;
 
   /// 分組卡片裡的第 [i] 列；第一列沒有分隔線，那一點高度補在列裡。
-  static Widget _sliceOf(int i, int count, Widget row) => GroupedSliceItem(
-    index: i,
-    count: count,
-    child: SizedBox(
-      height: i == 0 ? _rowExtent : _EpisodeRow.height,
-      child: row,
-    ),
-  );
+  static Widget _sliceOf(BuildContext context, int i, int count, Widget row) =>
+      GroupedSliceItem(
+        index: i,
+        count: count,
+        child: SizedBox(
+          height: i == 0
+              ? _rowExtentOf(context)
+              : _EpisodeRow.heightOf(context),
+          child: row,
+        ),
+      );
 
   Widget _scrollView(
     BuildContext context, {
@@ -578,7 +583,9 @@ class _AudiobookPageState extends State<AudiobookPage> {
         rows,
         SliverToBoxAdapter(
           child: SizedBox(
-            height: _ControlDock.height + MediaQuery.paddingOf(context).bottom,
+            height:
+                _ControlDock.heightOf(context) +
+                MediaQuery.paddingOf(context).bottom,
           ),
         ),
       ],
@@ -606,15 +613,18 @@ class _AudiobookPageState extends State<AudiobookPage> {
         _headerTop(context) +
         _BookHeader.heightOf(context, book) +
         AppGrouped.sectionGap;
-    final rowTop = listTop + index * _rowExtent;
+    final rowExtent = _rowExtentOf(context);
+    final rowTop = listTop + index * rowExtent;
     final visibleTop = _headerTop(context);
     final visibleBottom =
-        media.size.height - _ControlDock.height - media.padding.bottom;
-    if (rowTop + _rowExtent <= visibleBottom) return 0;
+        media.size.height -
+        _ControlDock.heightOf(context) -
+        media.padding.bottom;
+    if (rowTop + rowExtent <= visibleBottom) return 0;
     final end =
         listTop +
-        count * _rowExtent +
-        _ControlDock.height +
+        count * rowExtent +
+        _ControlDock.heightOf(context) +
         media.padding.bottom;
     final target = rowTop - visibleTop - (visibleBottom - visibleTop) / 3;
     return target.clamp(0.0, math.max(0.0, end - media.size.height));
@@ -678,7 +688,11 @@ class _BookHeader extends StatelessWidget {
       textScaler: scaler,
       maxLines: 2,
     )..layout(maxWidth: math.max(0, width));
-    final metaLine = scaler.scale(_metaStyle.fontSize!) * _metaStyle.height!;
+    // 畫出來的每一行都進位到整數。
+    final metaLine = AppTextStyles.lineHeightOf(
+      context,
+      _metaStyle,
+    ).ceilToDouble();
     final text = title.height + AppSpacing.xs + metaLine + 2 + metaLine;
     title.dispose();
     return math.max(coverHeight, text);
@@ -818,7 +832,7 @@ class _SkeletonSlice extends StatelessWidget {
 
 enum _EpisodeState { finished, playing, paused, ahead }
 
-/// 集數清單的一列（列高 48）：右側只寫收聽狀態——聽完、聽到幾分幾秒、
+/// 集數清單的一列（列高 48，字放大時跟著長高）：右側只寫收聽狀態——聽完、聽到幾分幾秒、
 /// 正在播的音波圖示、已下載的小勾。
 class _EpisodeRow extends StatelessWidget {
   const _EpisodeRow({
@@ -830,6 +844,15 @@ class _EpisodeRow extends StatelessWidget {
   });
 
   static const double height = 48;
+
+  /// 每一列實際多高：集名與分卷標題（[GroupedRow]，一行字加上下內距）都放得
+  /// 下。清單照固定的列高換算捲動位置，所以先算好，不讓各列自己長高。
+  static double heightOf(BuildContext context) => math.max(
+    height,
+    MediaQuery.textScalerOf(context).scale(AppTextStyles.bodyBase.fontSize!) *
+            1.3 +
+        AppSpacing.md * 2,
+  );
 
   final BookChapter chapter;
   final _EpisodeState state;
@@ -872,7 +895,7 @@ class _EpisodeRow extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: SizedBox(
-          height: height,
+          height: heightOf(context),
           child: Padding(
             padding: const EdgeInsets.symmetric(
               horizontal: AppGrouped.rowPadding,
@@ -933,9 +956,22 @@ class _ControlDock extends StatelessWidget {
   const _ControlDock({required this.player});
 
   /// 圓鈕、間距與膠囊的高度，清單底部讓出這麼多。
-  static const double height =
-      AppGlass.buttonSize + AppSpacing.md + _capsuleHeight + AppSpacing.sm;
-  static const double _capsuleHeight = 148;
+  static double heightOf(BuildContext context) =>
+      AppGlass.buttonSize +
+      AppSpacing.md +
+      _capsuleHeightOf(context) +
+      AppSpacing.sm;
+
+  /// 一般字級下膠囊高 148；集名與時間那兩行字放大多少，膠囊就跟著長多少，
+  /// 控制鍵才不會被擠出去。
+  static double _capsuleHeightOf(BuildContext context) {
+    double grown(TextStyle style) => math.max(
+      0,
+      AppTextStyles.lineHeightOf(context, style) -
+          style.fontSize! * style.height!,
+    );
+    return 148 + grown(AppTextStyles.uiMd) + grown(AppTextStyles.labelSm);
+  }
 
   final AudiobookPlayer player;
 
@@ -985,7 +1021,7 @@ class _ControlDock extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.md),
           SizedBox(
-            height: _capsuleHeight,
+            height: _capsuleHeightOf(context),
             child: GlassSurface(
               borderRadius: AppRadius.cardXl,
               tint: tint,
@@ -1183,11 +1219,15 @@ class _Controls extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     Widget button(IconData icon, String tooltip, VoidCallback? onPressed) =>
-        IconButton(
-          icon: Icon(icon, size: 28),
-          tooltip: tooltip,
-          color: scheme.onSurface,
-          onPressed: onPressed,
+        PressScaleButton(
+          builder: (_, states) => IconButton(
+            statesController: states,
+            style: PressScaleButton.style,
+            icon: Icon(icon, size: 28),
+            tooltip: tooltip,
+            color: scheme.onSurface,
+            onPressed: onPressed,
+          ),
         );
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,

@@ -13,6 +13,7 @@ import '../lists/grouped_list.dart';
 import '../loading_spinner.dart';
 import 'skeleton.dart';
 import 'skeleton_text.dart';
+import '../hit_slop.dart';
 import '../lists/swipe_actions.dart';
 
 /// 分組清單裡自己給骨架樣子的一項：一般的列與組已經認得（[GroupedItemShape.of]），
@@ -239,7 +240,7 @@ class GroupedItemShape {
   /// [item] 在 [width] 寬的清單（或卡片）裡的樣子：自己給樣子的元件
   /// （[GroupedSkeletonItem]：一般的列、步進列、頁面自己的區塊）照它給的，
   /// 組照組標題、每一列與附註排，常見的外框（內距、[Builder]、
-  /// [ValueListenableBuilder]、[Selector]、[FutureBuilder]、滑動動作）穿過去找裡面的
+  /// [ValueListenableBuilder]、[Selector]、[FutureBuilder]、滑動動作、點擊範圍）穿過去找裡面的
   /// 元件。組的上緣往下超過 [until] 的列不算（高度記 0）。
   static GroupedItemShape of(
     Widget item, {
@@ -335,6 +336,7 @@ class GroupedItemShape {
       ValueListenableBuilder() => inner(_buildListenable(item, context)),
       Selector0() => inner(_buildSelector(item, context)),
       KeyedSubtree(:final child) ||
+      HitSlop(child: final child?) ||
       SwipeActions(:final child) ||
       Semantics(child: final child?) ||
       MergeSemantics(child: final child?) ||

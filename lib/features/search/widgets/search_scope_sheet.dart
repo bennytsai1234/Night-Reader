@@ -17,6 +17,7 @@ import '../models/search_scope.dart';
 
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 
 /// SearchScopeSheet - 搜尋範圍選擇底部彈窗
 /// (對標 Legado SearchScopeDialog)
@@ -176,13 +177,19 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
                   right: AppGrouped.margin,
                   bottom: AppGlass.headerGap,
                 ),
-                child: GlassSegmented<_ScopeMode>(
-                  segments: const [
-                    GlassSegment(_ScopeMode.groups, '分組'),
-                    GlassSegment(_ScopeMode.source, '書源'),
-                  ],
-                  selected: _mode,
-                  onChanged: (mode) => setState(() => _mode = mode),
+                // 上緣貼著面板內容的頂端，往上補不了：往下補到 44。
+                child: HitSlop(
+                  inflate: const EdgeInsets.only(
+                    bottom: AppGlass.buttonSize - GlassSegmented.trackHeight,
+                  ),
+                  child: GlassSegmented<_ScopeMode>(
+                    segments: const [
+                      GlassSegment(_ScopeMode.groups, '分組'),
+                      GlassSegment(_ScopeMode.source, '書源'),
+                    ],
+                    selected: _mode,
+                    onChanged: (mode) => setState(() => _mode = mode),
+                  ),
                 ),
               ),
               Expanded(
@@ -195,8 +202,9 @@ class _SearchScopeSheetState extends State<SearchScopeSheet> {
               ),
             ],
           );
-          const tabs = GlassSegmented.trackHeight + AppGlass.headerGap;
-          const search = SearchField.height + AppGlass.headerGap;
+          final tabs =
+              GlassSegmented.trackHeightOf(context) + AppGlass.headerGap;
+          final search = SearchField.heightOf(context) + AppGlass.headerGap;
           final minHeight =
               tabs +
               (_mode == _ScopeMode.source ? search : 0) +

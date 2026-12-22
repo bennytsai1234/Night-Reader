@@ -11,6 +11,7 @@ import '../../theme/app_tokens.dart';
 import '../../theme/context_ext.dart';
 import '../text/clause_text.dart';
 import '../glass/glass.dart';
+import '../hit_slop.dart';
 import 'popup_routes.dart';
 import '../lists/grouped_list.dart';
 
@@ -471,42 +472,58 @@ class AppAlert<T> extends StatelessWidget {
       );
     }
 
+    final contentSlop = content == null
+        ? EdgeInsets.zero
+        : const EdgeInsets.only(top: AppSpacing.xs, bottom: AppSpacing.sm);
     final body = Padding(
       // 文字區上下一樣，到下面的按鈕分隔線和到頂端同一段。
       padding: const EdgeInsets.all(AppSpacing.xl),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (title != null)
-            Semantics(
-              header: true,
-              child: UiText(
-                title!,
-                translate: translateTitle,
-                textAlign: TextAlign.center,
-                style: AppTextStyles.titleMd.copyWith(color: scheme.onSurface),
+      // 輸入框（40 高）、捷徑膠囊（34 高）在最上或最下時，往上下的空白補
+      // 到 44 的點擊範圍。
+      child: HitSlop(
+        inflate: contentSlop.copyWith(top: 0),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (title != null)
+              Semantics(
+                header: true,
+                child: UiText(
+                  title!,
+                  translate: translateTitle,
+                  textAlign: TextAlign.center,
+                  style: AppTextStyles.titleMd.copyWith(
+                    color: scheme.onSurface,
+                  ),
+                ),
               ),
-            ),
-          if (message != null) ...[
-            if (title != null) const SizedBox(height: AppSpacing.sm),
-            ClauseText(
-              message!,
-              translate: translateMessage,
-              textAlign: TextAlign.center,
-              style: bodyStyle,
-            ),
+            if (message != null) ...[
+              if (title != null) const SizedBox(height: AppSpacing.sm),
+              ClauseText(
+                message!,
+                translate: translateMessage,
+                textAlign: TextAlign.center,
+                style: bodyStyle,
+              ),
+            ],
+            if (irreversible) ...[
+              if (title != null || message != null)
+                const SizedBox(height: AppSpacing.sm),
+              _IrreversibleLine(color: danger),
+            ],
+            if (content != null) ...[
+              const SizedBox(height: AppSpacing.md),
+              HitSlop(
+                inflate: contentSlop,
+                child: DefaultTextStyle.merge(
+                  style: bodyStyle,
+                  child: content!,
+                ),
+              ),
+            ],
           ],
-          if (irreversible) ...[
-            if (title != null || message != null)
-              const SizedBox(height: AppSpacing.sm),
-            _IrreversibleLine(color: danger),
-          ],
-          if (content != null) ...[
-            const SizedBox(height: AppSpacing.md),
-            DefaultTextStyle.merge(style: bodyStyle, child: content!),
-          ],
-        ],
+        ),
       ),
     );
     final line = Container(height: AppGlass.hairline, color: separator);
@@ -661,44 +678,54 @@ class AlertTextField extends StatelessWidget {
       borderRadius: AppRadius.cardMd,
       borderSide: BorderSide.none,
     );
-    return TextField(
-      controller: controller,
-      autofocus: autofocus,
-      maxLines: maxLines,
-      keyboardType: keyboardType,
-      textInputAction: textInputAction,
-      inputFormatters: inputFormatters,
-      onChanged: onChanged,
-      onSubmitted: onSubmitted,
-      style: AppTextStyles.bodyBase.copyWith(
-        height: 1.3,
-        color: scheme.onSurface,
-      ),
-      decoration: InputDecoration(
-        isDense: true,
-        filled: true,
-        fillColor: chrome.groupedBackground,
-        hintText: UiLanguageText.convertNullable(context, hintText),
-        errorText: UiLanguageText.convertNullable(context, errorText),
-        hintStyle: AppTextStyles.bodyBase.copyWith(
+    final hintLines = maxLines == 1
+        ? AppTextStyles.hintLines(context, 3)
+        : null;
+    // 框高 40，可點的範圍上下補到 44。
+    return HitSlop.toMinSize(
+      const Size(0, AppGlass.buttonSize),
+      child: TextField(
+        controller: controller,
+        autofocus: autofocus,
+        maxLines: maxLines,
+        keyboardType: keyboardType,
+        textInputAction: textInputAction,
+        inputFormatters: inputFormatters,
+        onChanged: onChanged,
+        onSubmitted: onSubmitted,
+        style: AppTextStyles.bodyBase.copyWith(
           height: 1.3,
-          color: chrome.sectionText.withValues(alpha: 0.7),
+          color: scheme.onSurface,
         ),
-        // 提示框裡只有 17 與 15 兩種字級；預設的錯誤訊息是 13。
-        errorStyle: AppTextStyles.bodyBase.copyWith(
-          height: 1.3,
-          color: scheme.error,
+        decoration: InputDecoration(
+          isDense: true,
+          filled: true,
+          fillColor: chrome.groupedBackground,
+          hintText: UiLanguageText.convertNullable(context, hintText),
+          // 字放大到一行放不下時換行，框跟著長高。
+          hintMaxLines: hintLines,
+          maintainHintSize: hintLines == null,
+          errorText: UiLanguageText.convertNullable(context, errorText),
+          hintStyle: AppTextStyles.bodyBase.copyWith(
+            height: 1.3,
+            color: chrome.sectionText.withValues(alpha: 0.7),
+          ),
+          // 提示框裡只有 17 與 15 兩種字級；預設的錯誤訊息是 13。
+          errorStyle: AppTextStyles.bodyBase.copyWith(
+            height: 1.3,
+            color: scheme.error,
+          ),
+          errorMaxLines: 3,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.md,
+          ),
+          border: border,
+          enabledBorder: border,
+          focusedBorder: border,
+          errorBorder: border,
+          focusedErrorBorder: border,
         ),
-        errorMaxLines: 3,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.md,
-          vertical: AppSpacing.md,
-        ),
-        border: border,
-        enabledBorder: border,
-        focusedBorder: border,
-        errorBorder: border,
-        focusedErrorBorder: border,
       ),
     );
   }

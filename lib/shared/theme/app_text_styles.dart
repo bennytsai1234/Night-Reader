@@ -4,6 +4,37 @@ import 'package:flutter/material.dart';
 class AppTextStyles {
   AppTextStyles._();
 
+  /// [style] 的一行字在目前的系統字級下多高。
+  static double lineHeightOf(BuildContext context, TextStyle style) =>
+      MediaQuery.textScalerOf(context).scale(style.fontSize!) * style.height!;
+
+  /// 放進固定 [height] 高的地方（頁首的標題、同一列的搜尋框）的字樣：字放大
+  /// 到一行比 [height] 高時先收緊行高，收到 [_tightest] 還放不下才縮字，字照樣
+  /// 置中、不被裁掉；放得下時不變。
+  static TextStyle fitLine(
+    BuildContext context,
+    TextStyle style, {
+    required double height,
+  }) {
+    if (lineHeightOf(context, style) <= height) return style;
+    final fontSize = MediaQuery.textScalerOf(context).scale(style.fontSize!);
+    final tight = height / fontSize;
+    if (tight >= _tightest) return style.copyWith(height: tight);
+    return style.copyWith(
+      fontSize: style.fontSize! * tight / _tightest,
+      height: _tightest,
+    );
+  }
+
+  /// 行高比這個還小時，字的上下緣會畫到行外面。
+  static const double _tightest = 1.15;
+
+  /// 單行輸入框的提示字最多幾行：字放大後一行放不下時可以換到 [lines] 行，
+  /// 一般字級照舊一行（null）。可以換行時輸入框要一起給
+  /// `maintainHintSize: false`，填了字以後提示字才不會繼續占高度。
+  static int? hintLines(BuildContext context, int lines) =>
+      MediaQuery.textScalerOf(context).scale(1) > 1 ? lines : null;
+
   /// 正文、資訊列與介面文字的標點字型（`assets/fonts/NightReaderPunct-*.ttf`，由同目錄
   /// `generate_punct_font.py` 從 Noto Sans CJK TC 產生）。
   ///

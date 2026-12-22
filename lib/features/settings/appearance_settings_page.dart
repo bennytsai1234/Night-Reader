@@ -12,6 +12,7 @@ import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/lists/app_font_picker_row.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/glass/glass_segmented.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_labeled_row.dart';
@@ -380,31 +381,45 @@ class _StyleGrid extends StatelessWidget implements GroupedSkeletonItem {
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final width =
-            (constraints.maxWidth - _columnGap * (columns - 1)) / columns;
-        return Wrap(
-          spacing: _columnGap,
-          runSpacing: _rowGap,
-          children: [
-            for (final style in AppStyle.values)
-              SizedBox(
-                width: width,
-                child: _StyleCard(
-                  style: style,
-                  palette: style.paletteFor(
-                    brightness,
-                    accent,
-                    pureBlack: pureBlack,
+    // 頭尾兩張往卡片內距補的，要在這一格的外面接。
+    return HitSlop(
+      inflate: const EdgeInsets.symmetric(horizontal: _columnGap / 2),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final width =
+              (constraints.maxWidth - _columnGap * (columns - 1)) / columns;
+          // 窄手機一張卡不到 44 寬：左右各往間隔與卡片內距補一點，補到 44。
+          final slop = EdgeInsets.symmetric(
+            horizontal: math.min(
+              math.max(0, (AppGlass.buttonSize - width) / 2),
+              _columnGap / 2,
+            ),
+          );
+          return Wrap(
+            spacing: _columnGap,
+            runSpacing: _rowGap,
+            children: [
+              for (final style in AppStyle.values)
+                HitSlop(
+                  inflate: slop,
+                  child: SizedBox(
+                    width: width,
+                    child: _StyleCard(
+                      style: style,
+                      palette: style.paletteFor(
+                        brightness,
+                        accent,
+                        pureBlack: pureBlack,
+                      ),
+                      selected: style == selected,
+                      onTap: () => onSelected(style),
+                    ),
                   ),
-                  selected: style == selected,
-                  onTap: () => onSelected(style),
                 ),
-              ),
-          ],
-        );
-      },
+            ],
+          );
+        },
+      ),
     );
   }
 }

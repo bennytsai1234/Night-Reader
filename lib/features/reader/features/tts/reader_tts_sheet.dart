@@ -153,13 +153,14 @@ class _HighlightSection extends StatefulWidget implements GroupedSkeletonItem {
     ).padded(_HighlightPreview.padding);
     // 色票一格是色點與名稱置中疊起來、取較寬的那個，幾格頭尾對齊、平均分開。
     const swatch = _HighlightColorRow._swatchSize;
+    final labelWidth = _HighlightColorRow.labelWidthOf(context, width);
     final labels = [
       for (final option in ReaderHighlightColor.values)
         GroupedItemShape.text(
           context,
           option.label,
           style: _HighlightColorRow.labelStyle,
-          width: double.infinity,
+          width: labelWidth,
         ),
     ];
     final cellWidths = [
@@ -175,12 +176,10 @@ class _HighlightSection extends StatefulWidget implements GroupedSkeletonItem {
     var left = 0.0;
     for (final (index, label) in labels.indexed) {
       final cell = cellWidths[index];
-      final cellHeight = swatch + _HighlightColorRow.labelGap + label.height;
-      final top = colorTop + (colorHeight - cellHeight) / 2;
       marks
         ..add(
           SkeletonShape(
-            Rect.fromLTWH(left + (cell - swatch) / 2, top, swatch, swatch),
+            Rect.fromLTWH(left + (cell - swatch) / 2, colorTop, swatch, swatch),
             radius: AppRadius.pillShape,
           ),
         )
@@ -188,7 +187,7 @@ class _HighlightSection extends StatefulWidget implements GroupedSkeletonItem {
           label.marksAt(
             Offset(
               left + (cell - label.width!) / 2,
-              top + swatch + _HighlightColorRow.labelGap,
+              colorTop + swatch + _HighlightColorRow.labelGap,
             ),
           ),
         );
@@ -347,13 +346,43 @@ class _HighlightColorRow extends StatelessWidget {
   static const TextStyle labelStyle = AppTextStyles.labelSm;
   static const double labelGap = AppSpacing.xs;
 
+  /// 名稱最多多寬：字放大到格子之間留不出補到 44 的空白時，四個字的名稱排成
+  /// 兩行。[width] 是整排的寬度。
+  static double labelWidthOf(BuildContext context, double width) {
+    final scaler = MediaQuery.textScalerOf(context);
+    if (scaler.scale(1) <= 1) return double.infinity;
+    const options = ReaderHighlightColor.values;
+    var gaps = width;
+    for (final option in options) {
+      gaps -= math.max(
+        _swatchSize,
+        GroupedItemShape.textSize(
+          context,
+          option.label,
+          style: labelStyle,
+          maxWidth: double.infinity,
+        ).width,
+      );
+    }
+    return gaps / (options.length - 1) >= AppGlass.buttonSize - _swatchSize
+        ? double.infinity
+        : scaler.scale(labelStyle.fontSize!) * 2 + 1;
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) =>
+        _row(context, labelWidthOf(context, box.maxWidth)),
+  );
+
+  Widget _row(BuildContext context, double labelWidth) {
     final scheme = Theme.of(context).colorScheme;
     final palette = StylePalette.of(context);
     // 只有色票寬（30）的格子左右各補到 44；格子已經比 44 高，上下不用補。
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      // 名稱行數不同時色點仍在同一條線上。
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (final option in ReaderHighlightColor.values)
           HitSlop.toMinSize(
@@ -401,7 +430,14 @@ class _HighlightColorRow extends StatelessWidget {
                           : null,
                     ),
                     const SizedBox(height: labelGap),
-                    UiText(option.label, style: labelStyle),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: labelWidth),
+                      child: UiText(
+                        option.label,
+                        textAlign: TextAlign.center,
+                        style: labelStyle,
+                      ),
+                    ),
                   ],
                 ),
               ),

@@ -61,7 +61,7 @@ class SleepTimerSection extends StatefulWidget implements GroupedSkeletonItem {
     BuildContext context, {
     required double width,
   }) {
-    const track = GlassSegmented.trackHeight;
+    final track = GlassSegmented.trackHeightOf(context);
     final minutes = _minutes(width).skeletonShape(context, width: width);
     return GroupedItemShape(
       track + minutes.height,
@@ -70,7 +70,7 @@ class SleepTimerSection extends StatefulWidget implements GroupedSkeletonItem {
           Rect.fromLTWH(0, 0, width, track),
           radius: AppRadius.pillShape,
         ),
-        ...minutes.marksAt(const Offset(0, track)),
+        ...minutes.marksAt(Offset(0, track)),
       ],
     );
   }
@@ -129,7 +129,9 @@ class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
   final VoidCallback onTap;
   final double optionWidth;
 
-  static const _height = AppGlass.buttonSize;
+  static double _heightOf(BuildContext context) =>
+      math.max(AppGlass.buttonSize, GlassSegmented.trackHeightOf(context));
+
   static const _style = AppTextStyles.labelSm;
 
   String? get _status {
@@ -147,7 +149,8 @@ class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
     required double width,
   }) {
     final w = math.min(optionWidth, width);
-    const track = GlassSegmented.trackHeight;
+    final track = GlassSegmented.trackHeightOf(context);
+    final rowHeight = _heightOf(context);
     final status = _status;
     final text = status == null || width <= w
         ? null
@@ -159,15 +162,18 @@ class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
             maxLines: 1,
           );
     return GroupedItemShape(
-      _height,
+      rowHeight,
       marks: [
         SkeletonShape(
-          Rect.fromLTWH(0, (_height - track) / 2, w, track),
+          Rect.fromLTWH(0, (rowHeight - track) / 2, w, track),
           radius: AppRadius.pillShape,
         ),
         if (text != null)
           ...text.marksAt(
-            Offset((width + w - text.width!) / 2, (_height - text.height) / 2),
+            Offset(
+              (width + w - text.width!) / 2,
+              (rowHeight - text.height) / 2,
+            ),
           ),
       ],
     );
@@ -175,17 +181,21 @@ class _CustomTimerLabel extends StatelessWidget implements GroupedSkeletonItem {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    height: _height,
+    height: _heightOf(context),
     child: LayoutBuilder(
       builder: (context, box) => Row(
         children: [
+          // 撐滿列高，比 44 矮的那一段上下才補得到點擊範圍。
           SizedBox(
             width: math.min(optionWidth, box.maxWidth),
-            child: GlassSegmented<bool>(
-              dense: true,
-              segments: const [GlassSegment(true, '自訂')],
-              selected: timer.option == SleepTimerOption.custom,
-              onChanged: (_) => onTap(),
+            height: _heightOf(context),
+            child: Center(
+              child: GlassSegmented<bool>(
+                dense: true,
+                segments: const [GlassSegment(true, '自訂')],
+                selected: timer.option == SleepTimerOption.custom,
+                onChanged: (_) => onTap(),
+              ),
             ),
           ),
           if (_status case final status?)

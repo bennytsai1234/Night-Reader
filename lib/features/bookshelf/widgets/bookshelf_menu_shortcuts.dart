@@ -147,6 +147,8 @@ class BookshelfMenuShortcuts extends StatelessWidget {
 
   Widget _button(_Shortcut choice, double before, {double end = 0}) => Builder(
     builder: (context) => Semantics(
+      // 自成一格，讀屏的範圍才是這一顆，不是整排。
+      container: true,
       button: true,
       checked: choice.item.checked,
       inMutuallyExclusiveGroup: true,

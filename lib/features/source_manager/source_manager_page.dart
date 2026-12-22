@@ -342,9 +342,9 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   /// [GlassNavHeader] 的 `preferredSize` 同一套算法。
   Size get _headerPreferredSize {
     final bottomHeight =
-        SearchField.height +
+        SearchField.heightOf(context) +
         AppGlass.headerGap +
-        SourceCheckStatusBar.height +
+        SourceCheckStatusBar.heightOf(context) +
         (_isImporting ? 2.0 : 0.0);
     return Size.fromHeight(
       AppGlass.headerToolbarHeight +
@@ -438,9 +438,9 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         ),
     ];
     final double bottomHeight =
-        SearchField.height +
+        SearchField.heightOf(context) +
         AppGlass.headerGap +
-        SourceCheckStatusBar.height +
+        SourceCheckStatusBar.heightOf(context) +
         (_isImporting ? 2.0 : 0.0);
     final bottom = bottomChildren.isEmpty
         ? null

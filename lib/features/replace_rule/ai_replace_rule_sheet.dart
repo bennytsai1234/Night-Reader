@@ -473,14 +473,18 @@ class _DeletionPreviewState extends State<_DeletionPreview> {
     final style = AppTextStyles.bodySm.copyWith(color: color);
     Widget arrow(int step) {
       final next = _index + step;
-      return IconButton(
-        tooltip: context.ui(step < 0 ? '上一筆' : '下一筆'),
-        icon: Icon(
-          step < 0 ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+      return PressScaleButton(
+        builder: (_, states) => IconButton(
+          statesController: states,
+          style: PressScaleButton.style,
+          tooltip: context.ui(step < 0 ? '上一筆' : '下一筆'),
+          icon: Icon(
+            step < 0 ? Icons.chevron_left_rounded : Icons.chevron_right_rounded,
+          ),
+          onPressed: next < 0 || next >= _samples.length
+              ? null
+              : () => setState(() => _index = next),
         ),
-        onPressed: next < 0 || next >= _samples.length
-            ? null
-            : () => setState(() => _index = next),
       );
     }
 

@@ -137,7 +137,7 @@ class _SourceGroupMemberPickerPageState
             onChanged: (value) => setState(() => _query = value.trim()),
           ),
         ),
-        bottomHeight: SearchField.height,
+        bottomHeight: SearchField.heightOf(context),
       ),
       body: Builder(
         builder: (bodyContext) {

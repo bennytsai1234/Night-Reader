@@ -445,7 +445,7 @@ class _ExplorePageContentState extends State<_ExplorePageContent>
           onChanged: provider.setSearchQuery,
         ),
       ),
-      bottomHeight: SearchField.height,
+      bottomHeight: SearchField.heightOf(context),
     );
   }
 

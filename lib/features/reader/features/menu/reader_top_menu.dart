@@ -109,10 +109,15 @@ class ReaderTopMenu extends StatelessWidget {
                     child: UiText(
                       bookName,
                       translate: false,
-                      style: AppTextStyles.titleSm.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: menuStyle.foreground,
-                      ),
+                      style:
+                          AppTextStyles.fitLine(
+                            context,
+                            AppTextStyles.titleSm,
+                            height: AppGlass.buttonSize,
+                          ).copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: menuStyle.foreground,
+                          ),
                       maxLines: 1,
                     ),
                   ),
@@ -180,27 +185,31 @@ class ReaderTopMenu extends StatelessWidget {
                 const SizedBox(width: AppSpacing.md),
                 // 書源名稱可能很長；膠囊限寬（360 寬的畫面約四成），章節名稱
                 // 才不會被擠掉。
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 140),
-                  child: _originTap(
-                    context,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.md,
-                        vertical: AppSpacing.xs / 2,
-                      ),
-                      decoration: BoxDecoration(
-                        color: menuStyle.accentMuted,
-                        borderRadius: AppRadius.pillShape,
-                      ),
-                      child: DragOverflowText(
-                        child: UiText(
-                          originName,
-                          translate: false,
-                          maxLines: 1,
-                          style: AppTextStyles.micro.copyWith(
-                            color: menuStyle.foreground,
-                            fontWeight: FontWeight.w600,
+                // 字放大後膠囊比旁邊的章名矮，差的那一截也算點到膠囊。
+                HitSlop.toMinSize(
+                  const Size(0, AppGlass.buttonSize),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 140),
+                    child: _originTap(
+                      context,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md,
+                          vertical: AppSpacing.xs / 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: menuStyle.accentMuted,
+                          borderRadius: AppRadius.pillShape,
+                        ),
+                        child: DragOverflowText(
+                          child: UiText(
+                            originName,
+                            translate: false,
+                            maxLines: 1,
+                            style: AppTextStyles.micro.copyWith(
+                              color: menuStyle.foreground,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                         ),
                       ),

@@ -7,12 +7,16 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
 /// 登入表單的按鈕間距。
 const double kSourceLoginButtonGap = AppSpacing.sm;
+
+/// 按鈕列與列的間距：膠囊 34 高，加上這段正好 44，相鄰兩列都點得準。
+const double _kButtonLineGap = AppGlass.buttonSize - GlassCapsule.height;
 
 /// 一顆按鈕在一列裡的位置。
 typedef SourceLoginButtonSlot = ({int index, double width});
@@ -121,6 +125,7 @@ class SourceLoginButtons extends StatelessWidget
     required double width,
   }) {
     final inner = width - AppGrouped.margin * 2;
+    final height = GlassCapsule.heightOf(context);
     final marks = <SkeletonShape>[];
     var y = 0.0;
     for (final line in _lines(context, inner)) {
@@ -128,18 +133,15 @@ class SourceLoginButtons extends StatelessWidget
       for (final slot in line) {
         marks.add(
           SkeletonShape(
-            Rect.fromLTWH(x, y, slot.width, GlassCapsule.height),
+            Rect.fromLTWH(x, y, slot.width, height),
             radius: AppRadius.pillShape,
           ),
         );
         x += slot.width + kSourceLoginButtonGap;
       }
-      y += GlassCapsule.height + kSourceLoginButtonGap;
+      y += height + _kButtonLineGap;
     }
-    return GroupedItemShape(
-      math.max(0, y - kSourceLoginButtonGap),
-      marks: marks,
-    );
+    return GroupedItemShape(math.max(0, y - _kButtonLineGap), marks: marks);
   }
 
   @override
@@ -156,28 +158,32 @@ class SourceLoginButtons extends StatelessWidget
               for (final (lineIndex, line) in lines.indexed)
                 Padding(
                   padding: EdgeInsets.only(
-                    top: lineIndex == 0 ? 0 : kSourceLoginButtonGap,
+                    top: lineIndex == 0 ? 0 : _kButtonLineGap,
                   ),
-                  child: Row(
-                    children: [
-                      for (final (slotIndex, slot) in line.indexed) ...[
-                        if (slotIndex > 0)
-                          const SizedBox(width: kSourceLoginButtonGap),
-                        SizedBox(
-                          width: slot.width,
-                          child: GlassCapsule(
-                            label: buttons[slot.index].name.trim(),
-                            translate: false,
-                            blur: false,
-                            tint: chrome.groupedSurface,
-                            selected: identical(buttons[slot.index], running),
-                            onTap: enabled && running == null
-                                ? () => onPressed(buttons[slot.index])
-                                : null,
+                  // 膠囊 34 高：上面那段空白算這一列的，補到 44；第一列由呼叫端補。
+                  child: HitSlop(
+                    inflate: const EdgeInsets.only(top: _kButtonLineGap),
+                    child: Row(
+                      children: [
+                        for (final (slotIndex, slot) in line.indexed) ...[
+                          if (slotIndex > 0)
+                            const SizedBox(width: kSourceLoginButtonGap),
+                          SizedBox(
+                            width: slot.width,
+                            child: GlassCapsule(
+                              label: buttons[slot.index].name.trim(),
+                              translate: false,
+                              blur: false,
+                              tint: chrome.groupedSurface,
+                              selected: identical(buttons[slot.index], running),
+                              onTap: enabled && running == null
+                                  ? () => onPressed(buttons[slot.index])
+                                  : null,
+                            ),
                           ),
-                        ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
             ],
@@ -287,36 +293,40 @@ class _SourceLoginFieldState extends State<SourceLoginField> {
               color: chrome.sectionText,
             ),
           ),
-          TextField(
-            controller: widget.controller,
-            enabled: widget.enabled,
-            obscureText: password && !_revealed,
-            maxLines: 1,
-            autocorrect: false,
-            enableSuggestions: !password,
-            keyboardType: password
-                ? TextInputType.visiblePassword
-                : TextInputType.text,
-            style: SourceLoginField._inputStyle(context),
-            decoration: InputDecoration(
-              isDense: true,
-              filled: false,
-              border: InputBorder.none,
-              enabledBorder: InputBorder.none,
-              focusedBorder: InputBorder.none,
-              disabledBorder: InputBorder.none,
-              contentPadding: const EdgeInsets.symmetric(
-                vertical: AppSpacing.md,
-              ),
-              suffixIcon: password
-                  ? PasswordRevealButton(
-                      revealed: _revealed,
-                      onPressed: () => setState(() => _revealed = !_revealed),
-                    )
-                  : null,
-              suffixIconConstraints: const BoxConstraints(
-                minWidth: AppGrouped.rowMinHeight,
-                minHeight: AppGrouped.rowMinHeight,
+          // 框高 40，往上面的欄名補到 44。
+          HitSlop(
+            inflate: const EdgeInsets.only(top: AppSpacing.xs),
+            child: TextField(
+              controller: widget.controller,
+              enabled: widget.enabled,
+              obscureText: password && !_revealed,
+              maxLines: 1,
+              autocorrect: false,
+              enableSuggestions: !password,
+              keyboardType: password
+                  ? TextInputType.visiblePassword
+                  : TextInputType.text,
+              style: SourceLoginField._inputStyle(context),
+              decoration: InputDecoration(
+                isDense: true,
+                filled: false,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                disabledBorder: InputBorder.none,
+                contentPadding: const EdgeInsets.symmetric(
+                  vertical: AppSpacing.md,
+                ),
+                suffixIcon: password
+                    ? PasswordRevealButton(
+                        revealed: _revealed,
+                        onPressed: () => setState(() => _revealed = !_revealed),
+                      )
+                    : null,
+                suffixIconConstraints: const BoxConstraints(
+                  minWidth: AppGrouped.rowMinHeight,
+                  minHeight: AppGrouped.rowMinHeight,
+                ),
               ),
             ),
           ),

@@ -26,6 +26,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
@@ -689,11 +690,17 @@ class _SourceLoginPageState extends State<SourceLoginPage>
               )
             : Padding(
                 padding: EdgeInsets.only(top: gap),
-                child: SourceLoginButtons(
-                  buttons: run,
-                  running: _running,
-                  enabled: !_submitting,
-                  onPressed: _press,
+                // 膠囊 34 高：往上面那一段空白補到 44 的點擊範圍。
+                child: HitSlop(
+                  inflate: const EdgeInsets.only(
+                    top: AppGlass.buttonSize - GlassCapsule.height,
+                  ),
+                  child: SourceLoginButtons(
+                    buttons: run,
+                    running: _running,
+                    enabled: !_submitting,
+                    onPressed: _press,
+                  ),
                 ),
               ),
       );

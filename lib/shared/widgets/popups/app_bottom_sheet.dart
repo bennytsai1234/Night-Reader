@@ -8,6 +8,7 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/discard_changes_scope.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
@@ -162,7 +163,7 @@ class AppBottomSheet extends StatelessWidget {
                           padding: const EdgeInsets.only(right: _headerInset),
                           child: Center(
                             widthFactor: 1,
-                            child: trailing ?? close,
+                            child: _HeaderTrailing(child: trailing ?? close),
                           ),
                         ),
                 ),
@@ -171,22 +172,29 @@ class AppBottomSheet extends StatelessWidget {
 
             // 可捲動的內容區域
             Flexible(
-              child:
-                  scrollableContent ??
-                  (skeletonEntrance
-                      ? GroupedSheetContent(
-                          padding: _contentPadding,
-                          background: chrome.groupedBackground,
-                          children: children,
-                        )
-                      : SingleChildScrollView(
-                          padding: _contentPadding,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: GroupedListView.itemsOf(children),
-                          ),
-                        )),
+              // 內容緊接在頁首列下面：第一排不到 44 高的控件，往頁首鈕底下
+              // 的空白補。
+              child: HitSlop(
+                inflate: const EdgeInsets.only(
+                  top: (AppGlass.sheetHeaderHeight - AppGlass.buttonSize) / 2,
+                ),
+                child:
+                    scrollableContent ??
+                    (skeletonEntrance
+                        ? GroupedSheetContent(
+                            padding: _contentPadding,
+                            background: chrome.groupedBackground,
+                            children: children,
+                          )
+                        : SingleChildScrollView(
+                            padding: _contentPadding,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: GroupedListView.itemsOf(children),
+                            ),
+                          )),
+              ),
             ),
           ],
         ),
@@ -364,6 +372,25 @@ class _SheetDragHandle extends StatelessWidget {
   }
 }
 
+/// 頁首右側的鈕：最多佔頁首的三分之一（左側由 [NavigationToolbar] 限在同樣
+/// 寬），字放大後「儲存 2 條」這種長的縮到放得下，標題才不會整個不見。
+class _HeaderTrailing extends StatelessWidget {
+  const _HeaderTrailing({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => HitSlop.toMinSize(
+    const Size(0, AppGlass.buttonSize),
+    child: LayoutBuilder(
+      builder: (context, box) => ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: box.maxWidth / 3),
+        child: FittedBox(fit: BoxFit.scaleDown, child: child),
+      ),
+    ),
+  );
+}
+
 /// 分組樣式底部面板的標題列：置中標題、兩側放文字或圓形玻璃按鈕。
 class SheetHeader extends StatelessWidget {
   const SheetHeader({
@@ -393,9 +420,16 @@ class SheetHeader extends StatelessWidget {
             leading: leading == null
                 ? null
                 : Center(widthFactor: 1, child: leading),
+            // 兩個字的動作不到 44 寬，往標題那一側的間隔補。
             trailing: trailing == null
                 ? null
-                : Center(widthFactor: 1, child: trailing),
+                : HitSlop(
+                    inflate: const EdgeInsets.only(left: AppSpacing.sm),
+                    child: Center(
+                      widthFactor: 1,
+                      child: _HeaderTrailing(child: trailing!),
+                    ),
+                  ),
             middle: Semantics(
               header: true,
               child: DragOverflowText(

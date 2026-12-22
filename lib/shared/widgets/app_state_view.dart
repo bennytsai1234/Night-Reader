@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
@@ -188,15 +189,22 @@ class _StateActionButton extends StatelessWidget {
   final _ActionEmphasis emphasis;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      PressScaleButton(builder: (_, states) => _button(states));
+
+  Widget _button(WidgetStatesController states) {
     switch (emphasis) {
       case _ActionEmphasis.filled:
         return action.icon == null
             ? FilledButton(
+                statesController: states,
+                style: PressScaleButton.style,
                 onPressed: action.onPressed,
                 child: UiText(action.label),
               )
             : FilledButton.icon(
+                statesController: states,
+                style: PressScaleButton.style,
                 onPressed: action.onPressed,
                 icon: Icon(action.icon),
                 label: UiText(action.label),
@@ -204,10 +212,14 @@ class _StateActionButton extends StatelessWidget {
       case _ActionEmphasis.text:
         return action.icon == null
             ? TextButton(
+                statesController: states,
+                style: PressScaleButton.style,
                 onPressed: action.onPressed,
                 child: UiText(action.label),
               )
             : TextButton.icon(
+                statesController: states,
+                style: PressScaleButton.style,
                 onPressed: action.onPressed,
                 icon: Icon(action.icon),
                 label: UiText(action.label),
