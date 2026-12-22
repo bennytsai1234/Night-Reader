@@ -1260,6 +1260,28 @@ void main() {
       expect(built('乙0'), isTrue);
     });
 
+    testWidgets('a dialog taken away without a pop lets it build', (
+      tester,
+    ) async {
+      final ready = Completer<void>();
+      await tester.pumpWidget(prebuilt((_) => ready.future));
+      await tester.pumpAndSettle();
+      final dialog = DialogRoute<void>(
+        context: tester.element(find.text('甲0')),
+        builder: (_) => const Text('對話框'),
+      );
+      unawaited(navigatorOf(tester).push(dialog));
+      await tester.pumpAndSettle();
+      ready.complete();
+      expect(await pass(tester, const Duration(seconds: 1)), 0);
+      expect(built('乙0'), isFalse);
+
+      navigatorOf(tester).removeRoute(dialog);
+      await pass(tester, const Duration(milliseconds: 150));
+      expect(built('乙0'), isTrue);
+      expect(find.text('甲0'), findsOneWidget);
+    });
+
     testWidgets('waits for whole-page editing and a finger on the pages', (
       tester,
     ) async {
