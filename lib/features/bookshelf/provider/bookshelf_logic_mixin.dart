@@ -61,7 +61,7 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
           (name: entry[0] as String, author: entry[1] as String),
       ];
     } catch (error) {
-      AppLog.w('書架骨架的紀錄讀不懂，這次鋪滿畫面: $error');
+      AppLog.w('書架骨架的紀錄讀不懂，這次不畫: $error');
       lastBookCount = null;
       lastShelfTitles = const [];
     }
