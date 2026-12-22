@@ -96,6 +96,28 @@ void main() {
     );
   });
 
+  testWidgets('the test row follows the address while it is typed', (
+    tester,
+  ) async {
+    await open(tester, '{"model":"repair"}');
+    bool enabled() => tester
+        .widget<GroupedRow>(
+          find.widgetWithText(GroupedRow, '測試連線', skipOffstage: false),
+        )
+        .enabled;
+    expect(enabled(), isFalse);
+
+    final address = find.byType(TextField).first;
+    await tester.enterText(address, 'https://ai.example/v1');
+    await tester.pump();
+    expect(enabled(), isTrue);
+
+    await tester.enterText(address, ' ');
+    await tester.pump();
+    expect(enabled(), isFalse);
+    await leave(tester);
+  });
+
   testWidgets('picking a common service fills its address and its tested '
       'model', (tester) async {
     final settings = await open(
