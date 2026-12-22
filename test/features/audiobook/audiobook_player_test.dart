@@ -3251,6 +3251,18 @@ void main() {
       expect(player.phase, AudiobookPhase.paused);
       expect(engine.playing, isFalse);
     });
+
+    test('同步或還原帶來別的定時：下次開書照新的倒數', () async {
+      SharedPreferences.setMockInitialValues({PreferKey.ttsTimer: 15});
+      await player.open(book);
+      expect(player.sleepTimer.option, SleepTimerOption.minutes15);
+      await player.stop();
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(PreferKey.ttsTimer, 60);
+      await player.open(book);
+
+      expect(player.sleepTimer.option, SleepTimerOption.minutes60);
+    });
   });
 
   test('音訊網址取正文第一個非空行，去掉縮排', () {

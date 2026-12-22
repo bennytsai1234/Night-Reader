@@ -358,9 +358,6 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 開好不出聲之後還沒出過聲、也沒移動：位置就是資料庫裡那個，不寫進度。
   bool _untouched = false;
 
-  /// 定時的選項只在第一次開書時從偏好設定讀一次。
-  bool _timerLoaded = false;
-
   /// 正在播或暫停中的書；沒有時是 null（還沒開或已經停止）。
   Book? get book => _book;
 
@@ -512,8 +509,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// [play] 是 false 時停在那裡，使用者按了才播。
   Future<void> open(Book book, {int? chapterIndex, bool play = true}) async {
     _commands++;
-    if (!_timerLoaded) {
-      _timerLoaded = true;
+    if (!_isOpen(book)) {
+      // 每次開書都讀，同朗讀：同步、還原備份可能換了定時。
       try {
         await sleepTimer.load();
       } catch (error) {
