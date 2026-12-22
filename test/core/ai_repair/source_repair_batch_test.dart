@@ -509,6 +509,44 @@ void main() {
     expect(b.isFinished, isTrue);
   });
 
+  test('a moved site whose check broke down in the app still goes to '
+      'AI', () async {
+    var asked = 0;
+    final b = SourceRepairBatch(
+      sources: [_source('https://old.example')],
+      service: _service,
+      recheck: (urls, _, _) async => [
+        for (final url in urls) _entry(url, _broken),
+      ],
+      checkSite: (_) async => const SiteCheck(
+        SiteVerdict.moved,
+        '搬家了',
+        movedTo: 'https://new.example',
+      ),
+      check: (_, _) async => throw SourceCheckBroken(StateError('開不起來')),
+      save: (_, _) async {},
+      markGone: (_, _) async {},
+      markUnfixable: (_, _) async {},
+      session: (source, _) => AiRepairSession(
+        source: source,
+        service: _service,
+        check: (s, _) async => _checked(s),
+        probe: (s, _, {start}) async => _probe(s),
+        ask: (_, _) async {
+          asked++;
+          return fakeAiReply(_giveUp);
+        },
+        secrets: (_) async => const {},
+        backups: backups,
+      ),
+    );
+
+    await b.start();
+
+    expect(asked, greaterThan(0));
+    expect(b.items.single.outcome, RepairOutcome.notFixed);
+  });
+
   test('recheck updates progress before all sources finish', () async {
     final source1 = _source('https://first.example');
     final source2 = _source('https://second.example');

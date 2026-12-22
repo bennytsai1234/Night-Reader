@@ -97,9 +97,18 @@ class SourceCheckIsolateResult {
       );
 }
 
+/// 校驗的背景環境自己出錯（worker 開不起來、跑到一半壞掉）：不是這個書源
+/// 校驗逾時。
+class SourceCheckBroken implements Exception {
+  const SourceCheckBroken(this.cause);
+  final Object cause;
+
+  @override
+  String toString() => '$cause';
+}
+
 class SourceCheckIsolateHandle {
-  /// 逾時或取消是 null；校驗的背景環境自己出錯（worker 開不起來、跑到一半
-  /// 壞掉）時以那個錯誤結束。
+  /// 逾時或取消是 null；背景環境自己出錯時以 [SourceCheckBroken] 結束。
   final Future<SourceCheckIsolateResult?> result;
   final void Function() abort;
 
@@ -147,7 +156,7 @@ Future<SourceCheckIsolateHandle> spawnSourceCheck(
       end(() => completer.complete(result));
 
   void fail(Object error, StackTrace stack) =>
-      end(() => completer.completeError(error, stack));
+      end(() => completer.completeError(SourceCheckBroken(error), stack));
 
   Future<void> run() async {
     try {

@@ -97,7 +97,8 @@ class AiRepairJob {
   bool _committing = false;
 }
 
-/// 一次校驗的結果；逾時是 null（同書源校驗，ADR 0051）。
+/// 一次校驗的結果；逾時是 null（同書源校驗，ADR 0051），背景環境自己出錯時
+/// 丟 [SourceCheckBroken]。
 typedef AiRepairChecker = Future<SourceCheckIsolateResult?> Function(
   BookSource source,
   CancelToken cancelToken,
@@ -508,11 +509,11 @@ class AiRepairSession extends ChangeNotifier {
     final checkWatch = Stopwatch()..start();
     final prior = _priorCheck;
     _priorCheck = null;
-    final checked = prior != null
-        ? prior.result
-        : await _guard(() => _inDraft(() => _check(original, _cancelToken)));
+    final (checked, :broken) = prior != null
+        ? (prior.result, broken: false)
+        : await _checkOnce(original);
     if (_halting) return;
-    final checkText = _checkText(checked);
+    final checkText = _checkText(checked, broken: broken);
     final before = checked == null
         ? null
         : BookSource.fromJson(checked.updatedSourceJson).runtimeHealth;
@@ -525,10 +526,10 @@ class AiRepairSession extends ChangeNotifier {
         : null;
     // 這次開場的校驗，或送來修的原因（書源上留著的上一次校驗的結論）：
     // 整批沿用一天內校驗過的書源時，開場重校驗可能已經過了。開場校驗整個
-    // 超過時間也算校驗超時。
+    // 超過時間也算校驗超時；背景環境自己出錯不是網站的事，不算。
     job
       .._before = before?.category
-      .._beforeUnreachable = checked == null
+      .._beforeUnreachable = checked == null && !broken
           ? timeoutSourceGroupTag
           : unreachable(before?.label) ??
                 unreachable(original.runtimeHealth.label);
@@ -739,17 +740,16 @@ class AiRepairSession extends ChangeNotifier {
     final step = _addStep(job, stage);
     log.section(stage);
     final checkWatch = Stopwatch()..start();
-    var checked = await _guard(
-      () => _inDraft(() => _check(candidate, _cancelToken)),
-    );
+    var (checked, :broken) = await _checkOnce(candidate);
     if (_halting) return null;
     bool usable(SourceCheckIsolateResult? result) =>
         usableFix(result, job.original, candidate, before: job._before);
     if (probeSucceeded && !usable(checked)) {
-      step.detail = '${_checkText(checked)}；稍後再校驗一次…';
+      final firstText = _checkText(checked, broken: broken);
+      step.detail = '$firstText；稍後再校驗一次…';
       log
         ..both(
-          '${AiRepairLog.seconds(checkWatch)}：${_checkText(checked)}，'
+          '${AiRepairLog.seconds(checkWatch)}：$firstText，'
           '${recheckDelay.inSeconds} 秒後再校驗一次',
         )
         ..full([...?checked?.diagnostics].join('\n\n'));
@@ -760,12 +760,10 @@ class AiRepairSession extends ChangeNotifier {
       ]);
       if (_halting) return null;
       checkWatch.reset();
-      checked = await _guard<SourceCheckIsolateResult?>(
-        () => _inDraft(() => _check(candidate, _cancelToken)),
-      );
+      (checked, :broken) = await _checkOnce(candidate);
       if (_halting) return null;
     }
-    final checkText = _checkText(checked);
+    final checkText = _checkText(checked, broken: broken);
     log.both('${AiRepairLog.seconds(checkWatch)}：$checkText');
     if (checked != null && !usable(checked)) {
       log.both(checked.diagnostics.join('\n\n'));
@@ -989,6 +987,21 @@ class AiRepairSession extends ChangeNotifier {
     }
   }
 
+  /// 校驗一次。背景環境自己出錯（[spawnSourceCheck] 記過了）和逾時一樣沒有
+  /// 結果，修復照樣往下走；`broken` 讓紀錄與結論不把它當成網站逾時。
+  Future<(SourceCheckIsolateResult?, {bool broken})> _checkOnce(
+    BookSource source,
+  ) async {
+    try {
+      final result = await _guard(
+        () => _inDraft(() => _check(source, _cancelToken)),
+      );
+      return (result, broken: false);
+    } on SourceCheckBroken {
+      return (null, broken: true);
+    }
+  }
+
   /// 丟掉這次修復的草稿；丟不掉只記下來，不影響修復的結果。
   Future<void> _discardDraft() async {
     try {
@@ -1010,7 +1023,11 @@ class AiRepairSession extends ChangeNotifier {
     super.dispose();
   }
 
-  static String _checkText(SourceCheckIsolateResult? result) {
+  static String _checkText(
+    SourceCheckIsolateResult? result, {
+    required bool broken,
+  }) {
+    if (broken) return '夜讀的背景校驗出錯，這次沒有結果';
     if (result == null) return '校驗超過時間';
     if (result.isHealthy) return '沒有問題';
     final health = BookSource.fromJson(result.updatedSourceJson).runtimeHealth;

@@ -709,6 +709,9 @@ class SourceRepairBatch extends ChangeNotifier {
         }
       }
       return true;
+    } on SourceCheckBroken {
+      // 沒校驗成（[spawnSourceCheck] 記過了），當成沒通過，往下一步走。
+      return false;
     } finally {
       try {
         await BaseSource.discardDraftVariables(draft);
