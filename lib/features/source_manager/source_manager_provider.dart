@@ -533,6 +533,23 @@ class SourceManagerProvider with ChangeNotifier {
         ? _ListWork.idle
         : _ListWork.reloading;
     notifyListeners();
+    _mergeSkipped();
+  }
+
+  /// 最新讀到的清單有重複書源、卻因為 [_canMerge] 或背景工作在跑沒併。
+  bool _skippedMerge = false;
+
+  /// 書源管理改完書源、或背景工作做完了：那段期間讀清單沒併的重複書源，
+  /// 重讀一次併掉。清單還在讀的由那一次併；校驗做完、編輯頁關掉各自會重讀。
+  void _mergeSkipped() {
+    if (_disposed ||
+        !_skippedMerge ||
+        !_canMerge ||
+        _work != _ListWork.idle ||
+        !backgroundWorkIdle()) {
+      return;
+    }
+    unawaited(loadSources(showLoading: false));
   }
 
   /// 讀清單時能不能併重複書源：書源管理自己在改書源（匯入、批次作業、
@@ -760,9 +777,10 @@ class SourceManagerProvider with ChangeNotifier {
   final ValueNotifier<int> duplicatesMerged = ValueNotifier(0);
   int lastMergedDuplicates = 0;
 
-  /// 已經為它重讀過清單的那一件修復，與那時它刪、併過幾次書源。
-  RepairRun? _reloadedRun;
-  int _reloadedEdits = 0;
+  /// 上次看到的那一件修復、那時它停了沒（做完或暫停），與它刪過幾次書源。
+  RepairRun? _seenRepair;
+  bool _seenRepairStopped = false;
+  int _seenRepairEdits = 0;
   Set<String> _aiRepairedUrls = const {};
   bool _listeningSync = false;
   bool _syncReloadPending = false;
@@ -787,18 +805,22 @@ class SourceManagerProvider with ChangeNotifier {
     await loadSources(showLoading: false);
   }
 
-  /// 修復在背景做完了（ADR 0058）：存進去的、標了「AI 修不好」的都要重讀；
-  /// 做完之後在結果頁刪了或併了書源也重讀。
+  /// 修復在背景做完或暫停好了（ADR 0058）：存進去的、標了「AI 修不好」的都要
+  /// 重讀；在結果頁刪了書源也重讀，還在修的時候刪的也算。
   void _handleRepairRunsChanged() {
     if (_disposed) return;
     final run = _repairRuns.current;
-    if (run == null || !run.isFinished) return;
-    if (identical(run, _reloadedRun) && run.sourceEdits == _reloadedEdits) {
-      return;
-    }
-    _reloadedRun = run;
-    _reloadedEdits = run.sourceEdits;
-    unawaited(loadSources(showLoading: false));
+    if (run == null) return;
+    final same = identical(run, _seenRepair);
+    final stopped = run.isFinished || run.isPaused;
+    final edits = run.sourceEdits;
+    final reload =
+        (stopped && !(same && _seenRepairStopped)) ||
+        edits != (same ? _seenRepairEdits : 0);
+    _seenRepair = run;
+    _seenRepairStopped = stopped;
+    _seenRepairEdits = edits;
+    if (reload) unawaited(loadSources(showLoading: false));
   }
 
   void _handleCheckServiceChanged() {
@@ -867,7 +889,9 @@ class SourceManagerProvider with ChangeNotifier {
       // 重複書源每次讀清單都併（ADR 0062），書源管理自己在改書源時除外
       // （[_canMerge]）；校驗、修復這類批次工作在跑時由
       // [mergeDuplicateSources] 擋下，等它們做完重讀時再併。
-      if (_canMerge && duplicateSourceGroups(loadedSources).isNotEmpty) {
+      final duplicated = duplicateSourceGroups(loadedSources).isNotEmpty;
+      _skippedMerge = duplicated && !(_canMerge && backgroundWorkIdle());
+      if (duplicated && _canMerge) {
         final int merged;
         try {
           merged = await _merge(loadedSources);
@@ -1096,9 +1120,10 @@ class SourceManagerProvider with ChangeNotifier {
   }
 
   /// 別件背景工作（AI 找書、自動換源…）佔住或空出位置：暫停中校驗的「繼續」
-  /// 跟著灰掉或亮起來。
+  /// 跟著灰掉或亮起來；空出來時併掉它擋下的重複書源。
   void _handleSlotChanged() {
     if (pausedCheck.isPaused) notifyListeners();
+    _mergeSkipped();
   }
 
   /// 暫停中的校驗按了繼續：沒有別的背景工作在跑才接著校驗剩下的。
@@ -1573,24 +1598,28 @@ class SourceManagerProvider with ChangeNotifier {
   Future<int> clearCheckMarks([Set<String>? urls]) async {
     if (!_beginBatchOperation()) return 0;
     try {
-      final targets = urls == null
-          ? await _dao.getAll()
-          : [for (final url in urls) ?await _dao.getByUrl(url)];
       final changed = <BookSource>[];
-      for (final source in targets) {
-        final group = source.bookSourceGroup;
-        final comment = source.bookSourceComment;
-        source
-          ..removeInvalidGroups()
-          ..removeGroup(aiUnfixableSourceGroupTag)
-          ..removeErrorComment();
-        if (source.bookSourceGroup != group ||
-            source.bookSourceComment != comment) {
-          source.lastCheckTime = 0;
-          changed.add(source);
+      // 整列讀出來再寫回：放在同一個交易裡，中間別處（同步）改的不會被
+      // 蓋掉、刪掉的不會被加回來。
+      await _dao.transaction(() async {
+        final targets = urls == null
+            ? await _dao.getAll()
+            : [for (final url in urls) ?await _dao.getByUrl(url)];
+        for (final source in targets) {
+          final group = source.bookSourceGroup;
+          final comment = source.bookSourceComment;
+          source
+            ..removeInvalidGroups()
+            ..removeGroup(aiUnfixableSourceGroupTag)
+            ..removeErrorComment();
+          if (source.bookSourceGroup != group ||
+              source.bookSourceComment != comment) {
+            source.lastCheckTime = 0;
+            changed.add(source);
+          }
         }
-      }
-      if (changed.isNotEmpty) await _dao.upsertAll(changed);
+        if (changed.isNotEmpty) await _dao.upsertAll(changed);
+      });
       if (urls == null) {
         checkService.clearLastReport();
       } else {
@@ -1684,7 +1713,9 @@ class SourceManagerProvider with ChangeNotifier {
   }
 
   void _endSourceMutation(String url) {
-    if (_pendingSourceMutations.remove(url)) notifyListeners();
+    if (!_pendingSourceMutations.remove(url)) return;
+    notifyListeners();
+    _mergeSkipped();
   }
 
   Set<String> sourceUrlsInGroup(String group) {

@@ -26,9 +26,9 @@ import 'ai_repair_page.dart';
 import 'ai_repair_settings_page.dart';
 import 'repair_runs.dart';
 
-/// 修復一批書源：已經有一批在修、
-/// 或修完還沒看過結果時推回那一批（ADR 0058）；不然沒設定 AI 服務時先去設定，
-/// 開始新的一批，AI 用量不設上限。書源管理在一批修完時重讀清單。
+/// 修復一批書源：已經有一批在修、修完還沒看過結果，或暫停中的就是這一批時，
+/// 推回那一批（ADR 0058）；不然沒設定 AI 服務時先去設定，開始新的一批（暫停中
+/// 的別批就結束），AI 用量不設上限。書源管理在一批修完時重讀清單。
 Future<void> openSourceRepair(
   BuildContext context,
   List<BookSource> sources, {
@@ -38,7 +38,9 @@ Future<void> openSourceRepair(
 }) async {
   final navigator = Navigator.of(context);
   final repairs = runs ?? RepairRuns.instance;
-  if (repairs.current case final BatchRepairRun current when !current.isDone) {
+  if (repairs.current case final BatchRepairRun current
+      when !current.isDone &&
+          (!repairs.canStartNew || current.isSameBatch(title, sources))) {
     await navigator.push(current.pageRoute());
     return;
   }

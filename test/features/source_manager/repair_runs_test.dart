@@ -462,6 +462,29 @@ void main() {
       expect(plan.finished, {'a'});
     });
 
+    test('the first notification counts this check, not the one before it, '
+        'whose numbers the check service still holds', () async {
+      final job = SourceCheckJob(
+        plan: SourceCheckPlan(['a', 'b', 'c', 'd'], finished: {'a'}),
+        changes: ValueNotifier<int>(0),
+        // 上一次校驗做完的數字：開始校驗才換成這一次的。
+        done: () => 9,
+        total: () => 9,
+        cancel: () {},
+        check: (
+          urls, {
+          required doneBefore,
+          required earlier,
+          required onFinished,
+        }) async {},
+        file: _MemoryFile(),
+        paused: PausedSourceCheck(file: _MemoryFile.new),
+        work: work,
+      );
+      await job.run();
+      expect(platform.calls.first, '第 1／4 個｜250');
+    });
+
     test('pause keeps what is left; continue checks only that, counting on '
         'from what was done', () async {
       final file = _MemoryFile();
@@ -784,6 +807,67 @@ void main() {
       ]);
       expect(run.isFinished, isTrue);
       expect(file.closed, isTrue, reason: '做完了，存檔刪掉');
+    });
+
+    test('continuing keeps the results of sources deleted meanwhile', () async {
+      const doneGone = {
+        'https://s0.example': (
+          outcome: RepairOutcome.siteGone,
+          detail: '網域查不到',
+          tokens: 0,
+        ),
+      };
+      final gate = Completer<void>();
+      SourceRepairBatch batchOf(List<BookSource> sources) => SourceRepairBatch(
+        sources: sources,
+        service: _service,
+        done: doneGone,
+        delete: (urls, _) async => urls,
+        recheck: (urls, _, _) async {
+          await gate.future;
+          return [
+            for (final url in urls)
+              SourceCheckEntry(
+                sourceUrl: url,
+                sourceName: url,
+                stage: 'done',
+                message: '校驗成功',
+                health: SourceRuntimeHealth.healthy,
+              ),
+          ];
+        },
+      );
+      final run = BatchRepairRun(
+        batchOf([_s('s0'), _s('s1')]),
+        title: '修復異常書源',
+        progress: _MemoryFile(),
+        work: work,
+        navigator: () => null,
+        // 重開時照網址讀回書源，刪掉的讀不到。
+        reopen: (_) async => batchOf([_s('s1')]),
+      );
+      runs.adopt(run);
+      run.start();
+      await _flush();
+      expect(await run.batch.deleteGone({'https://s0.example'}), 1);
+      run.pauseNow();
+      gate.complete();
+      await run.batch.completion;
+      await _flush();
+      await _flush();
+      expect(run.isPaused, isTrue);
+
+      await run.resume();
+      await run.batch.completion;
+      await _flush();
+      await _flush();
+      expect(run.isFinished, isTrue);
+      expect(
+        [for (final item in run.batch.items) item.outcome],
+        [RepairOutcome.siteGone, RepairOutcome.healthy],
+      );
+      expect(run.batch.items.first.deleted, isTrue, reason: '刪掉了，不能再刪一次');
+      expect(run.batch.goneLeft, isEmpty);
     });
 
     test('a single repair paused while the AI answers continues as a fresh '

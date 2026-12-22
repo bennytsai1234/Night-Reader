@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:dio/dio.dart';
 import 'package:night_reader/core/background_work/work_phase.dart';
@@ -112,7 +113,8 @@ class RepairItem {
   /// 套用了同網站哪一個 AI 修好的規則（[RepairOutcome.shared]）。
   RepairItem? sharedFrom;
 
-  /// 網站不在了、已經刪掉了（[SourceRepairBatch.deleteGone]）。
+  /// 書源已經刪掉了（[SourceRepairBatch.deleteGone]、
+  /// [SourceRepairBatch.keepDeleted]）。
   bool deleted = false;
 
   bool get isFinished => outcome != null;
@@ -276,6 +278,19 @@ class SourceRepairBatch extends ChangeNotifier {
     return left.values.toList();
   }
 
+  /// 接著做：上一批 [previous] 已經有結果、但書源已經刪掉的（重開時照網址
+  /// 讀不到），結果照原本的位置留著，算已刪除。先於 [adoptSessions] 叫，經手的
+  /// AI 修復才接得上。
+  void keepDeleted(SourceRepairBatch previous) {
+    final urls = {for (final item in items) item.source.bookSourceUrl};
+    for (final (index, item) in previous.items.indexed) {
+      if (!item.isFinished || urls.contains(item.source.bookSourceUrl)) {
+        continue;
+      }
+      items.insert(min(index, items.length), item..deleted = true);
+    }
+  }
+
   /// 已經有結果的書源（照現在的網址）：暫停的存檔存它。
   Map<String, RepairDone> get done => {
     for (final item in items)
@@ -325,8 +340,9 @@ class SourceRepairBatch extends ChangeNotifier {
       for (final item in items) {
         item.priorCheck = null;
       }
-      if (_phase == WorkPhase.pausing) {
-        // 暫停：沒結果的留著，接著做時再處理。
+      if (_phase == WorkPhase.pausing && _pending().isNotEmpty) {
+        // 暫停：沒結果的留著，接著做時再處理。按下去時正在收尾的剛好是最後
+        // 一個，沒有剩的了，就是做完。
         _phase = WorkPhase.paused;
         CrashTrail.action('修復異常書源暫停了');
         _notify();
@@ -550,7 +566,7 @@ class SourceRepairBatch extends ChangeNotifier {
     await _pool(moving, siteConcurrency, (item) async {
       if (_halting) return;
       final candidate = movedSource(item.source, item.site!.movedTo!);
-      if (await _passes(item, candidate)) {
+      if (await _passes(item, candidate, (why) => item.detail = why)) {
         _finish(item, RepairOutcome.moved, '換成 ${candidate.bookSourceUrl}');
       }
     });
@@ -615,7 +631,8 @@ class SourceRepairBatch extends ChangeNotifier {
     for (final item in siblings) {
       if (_halting) return;
       final candidate = sharedSource(item.source, fixed);
-      if (await _passes(item, candidate)) {
+      String? notSaved;
+      if (await _passes(item, candidate, (why) => notSaved = why)) {
         item.sharedFrom = lead;
         _finish(
           item,
@@ -626,13 +643,14 @@ class SourceRepairBatch extends ChangeNotifier {
         _finish(
           item,
           RepairOutcome.notFixed,
-          '套用「${lead.source.bookSourceName}」修好的規則也沒過校驗，可以單獨修',
+          notSaved ?? '套用「${lead.source.bookSourceName}」修好的規則也沒過校驗，可以單獨修',
         );
       }
     }
   }
 
-  /// 校驗 [candidate]，通過（或只剩原本就壞的發現頁）就存進去，傳回存了沒。
+  /// 校驗 [candidate]，通過（或只剩原本就壞的發現頁）就存進去，傳回存了沒；
+  /// 通過了卻存不進去（例如這段時間書源被改過）的原因交給 [notSaved]。
   ///
   /// 候選書源（換了網址、套用同網站修好的規則）還沒採用：校驗時規則存的
   /// 變數、登入資訊與登入標頭寫在它自己的一份草稿
@@ -640,7 +658,11 @@ class SourceRepairBatch extends ChangeNotifier {
   /// 沒採用就丟掉；換到原本沒用到的網站時不寫回（[keepsLoginData]）。校驗
   /// 照試跑的邊界（[trialPolicyFor]）：試探搬家的新網域不帶舊網域的登入標頭
   /// 與 Cookie。
-  Future<bool> _passes(RepairItem item, BookSource candidate) async {
+  Future<bool> _passes(
+    RepairItem item,
+    BookSource candidate,
+    void Function(String why) notSaved,
+  ) async {
     if (_halting) return false;
     final draft = const Uuid().v4();
     try {
@@ -665,7 +687,7 @@ class SourceRepairBatch extends ChangeNotifier {
       try {
         await _save(saved, item.source);
       } catch (error) {
-        item.detail = '$error';
+        notSaved('$error');
         return false;
       }
       final keeps = keepsLoginData(item.source, saved);
@@ -908,38 +930,45 @@ class SourceRepairBatch extends ChangeNotifier {
 /// AI 確認無法修復：標「AI 修不好」，下次整批修復跳過（ADR 0054）。
 /// 網站不穩定時另外標狀態並列入建議清理，讓使用者自行選擇移除。
 /// 這段時間已刪掉的書源不寫。
-Future<void> markAiUnfixable(BookSource source, String? reason) async {
-  final dao = getIt<BookSourceDao>();
-  final current = await dao.getByUrl(source.bookSourceUrl);
-  if (current == null) return;
-  final unstable = reason == 'site_unstable';
-  if (current.hasGroupTag(aiUnfixableSourceGroupTag) &&
-      (!unstable || current.hasGroupTag(unstableSourceGroupTag))) {
-    return;
-  }
-  if (unstable) {
-    current
-      ..removeInvalidGroups()
-      ..removeErrorComment()
-      ..addHealthGroups(upstreamHealth(unstableSourceGroupTag))
-      ..addErrorComment('AI：網站不穩定，無法修復');
-  }
-  current.addGroup(aiUnfixableSourceGroupTag);
-  await dao.upsert(current);
-}
+Future<void> markAiUnfixable(BookSource source, String? reason) =>
+    _mark(source, (current) {
+      final unstable = reason == 'site_unstable';
+      if (current.hasGroupTag(aiUnfixableSourceGroupTag) &&
+          (!unstable || current.hasGroupTag(unstableSourceGroupTag))) {
+        return false;
+      }
+      if (unstable) {
+        current
+          ..removeInvalidGroups()
+          ..removeErrorComment()
+          ..addHealthGroups(upstreamHealth(unstableSourceGroupTag))
+          ..addErrorComment('AI：網站不穩定，無法修復');
+      }
+      current.addGroup(aiUnfixableSourceGroupTag);
+      return true;
+    });
 
 /// 網站不在了：書源標「網站失效」（ADR 0054），原因寫進錯誤註解；書源在這
 /// 段時間被刪掉了就不寫。
-Future<void> markSiteGone(BookSource source, String detail) async {
+Future<void> markSiteGone(BookSource source, String detail) =>
+    _mark(source, (current) {
+      current
+        ..removeInvalidGroups()
+        ..removeErrorComment()
+        ..addHealthGroups(upstreamHealth(siteBrokenSourceGroupTag))
+        ..addErrorComment('網站: $detail');
+      return true;
+    });
+
+/// 照現在的那一份書源改標記；[edit] 傳回要不要寫，刪掉了的不寫。讀與寫在
+/// 同一個交易裡：整列寫回，中間別處（同步、書源編輯）改的不會被蓋掉、
+/// 刪掉的不會被加回來。
+Future<void> _mark(BookSource source, bool Function(BookSource current) edit) {
   final dao = getIt<BookSourceDao>();
-  final current = await dao.getByUrl(source.bookSourceUrl);
-  if (current == null) return;
-  current
-    ..removeInvalidGroups()
-    ..removeErrorComment()
-    ..addHealthGroups(upstreamHealth(siteBrokenSourceGroupTag))
-    ..addErrorComment('網站: $detail');
-  await dao.upsert(current);
+  return dao.transaction(() async {
+    final current = await dao.getByUrl(source.bookSourceUrl);
+    if (current != null && edit(current)) await dao.upsert(current);
+  });
 }
 
 /// 網站搬到 [movedTo]（`https://www.new.example`）：書源網址換開頭，規則裡寫死的

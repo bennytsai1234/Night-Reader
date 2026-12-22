@@ -349,19 +349,17 @@ class _SourceCheckExecutionPool {
   final Future<SourceCheckEntry?> Function(String sourceUrl) checkSource;
   final Future<SourceCheckEntry?> Function(String sourceUrl, Object error)
   recordFailure;
-  final void Function() onTaskDone;
   final bool Function() shouldContinue;
 
-  /// 一個書源校驗完、而且當時還沒被停下（停下時被打斷的不算，接著做時重校）。
-  final SourceCheckFinished? onFinished;
+  /// 一個書源校驗完（停下時被打斷的不算，接著做時重校）。
+  final SourceCheckFinished onFinished;
 
   _SourceCheckExecutionPool({
     required this.workerCount,
     required this.checkSource,
     required this.recordFailure,
-    required this.onTaskDone,
     required this.shouldContinue,
-    this.onFinished,
+    required this.onFinished,
   });
 
   Future<List<SourceCheckEntry?>> run(List<String> sourceUrls) async {
@@ -386,10 +384,10 @@ class _SourceCheckExecutionPool {
           );
           results[task.index] = await recordFailure(task.sourceUrl, error);
         } finally {
-          if (shouldContinue()) {
-            onFinished?.call(task.sourceUrl, results[task.index]);
+          // 停下的那一刻剛好有結果的也算校驗完；沒有結果的是被打斷了。
+          if (shouldContinue() || results[task.index] != null) {
+            onFinished(task.sourceUrl, results[task.index]);
           }
-          onTaskDone();
         }
       }
     }
@@ -442,6 +440,15 @@ class CheckSourceService extends ChangeNotifier {
   /// （[withCheckMarks]）。
   final Map<String, ({BookSource checked, bool typeChanged})>
   _pendingStatusWrites = {};
+
+  /// 結果還沒寫進資料庫的書源：排著的（[_pendingStatusWrites]）加上正在寫的。
+  final Set<String> _unwrittenUrls = {};
+
+  /// 校驗完、還沒回報 [SourceCheckFinished] 的書源：等它的結果寫進資料庫。
+  /// 先回報的話，進度存了「校驗完」、結果還沒寫就被系統收掉，接著做時不會
+  /// 重校，那次的結果就不見了。
+  final Map<String, SourceCheckEntry?> _unreported = {};
+  SourceCheckFinished? _onFinished;
   Timer? _notifyTimer;
   bool _isDisposed = false;
 
@@ -531,8 +538,8 @@ class CheckSourceService extends ChangeNotifier {
   /// 逾時是 null：整批修復交給 AI 那段沿用，不再校驗一次。
   ///
   /// 暫停後接著做（ADR 0058）：[earlier] 是暫停前校驗完的結果，進度從它的
-  /// 個數接著數、報告接在它後面；[onFinished] 收到每個校驗完的書源，背景工作
-  /// 照它存進度。
+  /// 個數接著數、報告接在它後面；[onFinished] 收到每個校驗完、而且結果已經
+  /// 寫進資料庫的書源，背景工作照它存進度。
   Future<SourceCheckReport> check(
     List<String> urls, {
     SourceCheckResultListener? onResult,
@@ -577,6 +584,9 @@ class CheckSourceService extends ChangeNotifier {
     _timedOutSourceUrls.clear();
     _activeTasks.clear();
     _pendingStatusWrites.clear();
+    _unwrittenUrls.clear();
+    _unreported.clear();
+    _onFinished = onFinished;
     // 清除上次校驗殘留的 JS 靜態快取，避免大量 jsLib / TTF 字型佔用記憶體。
     JsEngine.clearCaches();
     JsExtensionsBase.clearCaches();
@@ -592,12 +602,13 @@ class CheckSourceService extends ChangeNotifier {
         checkSource: (url) =>
             _checkSingleSourceWithBudget(url, config, onResult),
         recordFailure: _recordUnexpectedSourceFailure,
-        onTaskDone: () {
+        shouldContinue: () => isChecking,
+        onFinished: (url, entry) {
           _currentCount++;
           _notifyIfAlive();
+          _unreported[url] = entry;
+          _reportFinished();
         },
-        shouldContinue: () => isChecking,
-        onFinished: onFinished,
       ).run(normalizedUrls);
     } catch (_) {
       // 夜讀自己的校驗流程出錯（記錄錯誤時又讀不到書源）：這一輪沒有結果，
@@ -840,6 +851,7 @@ class CheckSourceService extends ChangeNotifier {
           ..addErrorComment(saved!.errorComment ?? 'AI：網站不穩定，無法修復');
       }
     }
+    _unwrittenUrls.add(source.bookSourceUrl);
     _pendingStatusWrites[source.bookSourceUrl] = (
       checked: source,
       typeChanged: typeChanged,
@@ -849,16 +861,27 @@ class CheckSourceService extends ChangeNotifier {
     }
   }
 
+  /// 回報校驗完、結果也寫進去了的書源。
+  void _reportFinished() {
+    final written = [
+      for (final url in _unreported.keys)
+        if (!_unwrittenUrls.contains(url)) url,
+    ];
+    for (final url in written) {
+      _onFinished?.call(url, _unreported.remove(url));
+    }
+  }
+
   Future<void> _flushPendingStatusWrites() async {
     if (_pendingStatusWrites.isEmpty) return;
-    final writes = _pendingStatusWrites.values.toList(growable: false);
+    final writes = Map.of(_pendingStatusWrites);
     _pendingStatusWrites.clear();
     // 校驗帶回來的是開始時那一份書源：這段時間別處（發現頁、書籍詳情的書源
     // 編輯器、同步）改了或刪了它，照現在的那一份只寫校驗管的欄位，刪掉的
     // 不寫回來。讀與寫在同一個交易裡。
     await _sourceDao.transaction(() async {
       final merged = <BookSource>[];
-      for (final write in writes) {
+      for (final write in writes.values) {
         final current = await _sourceDao.getByUrl(write.checked.bookSourceUrl);
         if (current == null) continue;
         merged.add(
@@ -871,6 +894,8 @@ class CheckSourceService extends ChangeNotifier {
       }
       if (merged.isNotEmpty) await _sourceDao.upsertAll(merged);
     });
+    _unwrittenUrls.removeAll(writes.keys);
+    _reportFinished();
   }
 
   /// [current] 換上 [checked] 的校驗結果：狀態標記、錯誤註解與校驗時間；
