@@ -730,6 +730,46 @@ void main() {
       });
     }
 
+    test('查缺章期間從佇列刪掉任務，不會又排回去，復原照舊', () async {
+      final book = await seed('book/dequeued', inShelf: true);
+      final service = DownloadService();
+      service.isDownloading = true;
+      final failed = DownloadTask(
+        bookUrl: book.bookUrl,
+        bookName: book.name,
+        totalCount: 3,
+        errorCount: 1,
+        status: DownloadTask.statusFailed,
+      );
+      await db.downloadDao.upsert(failed);
+      service.tasks.add(failed);
+      final sources = WaitingBookSourceDao.install(db);
+      addTearDown(() async {
+        service.isDownloading = false;
+        await service.retireBook(book.bookUrl);
+      });
+
+      final pending = service.keepShelfBookDownloaded(
+        book.bookUrl,
+        hasNewChapters: true,
+      );
+      await sources.began.future;
+      final removal = service.removeTask(book.bookUrl)!;
+      sources.finish.complete();
+      await pending;
+
+      expect(service.tasks.where((t) => t.bookUrl == book.bookUrl), isEmpty);
+      expect(
+        (await db.downloadDao.getAll()).where((t) => t.bookUrl == book.bookUrl),
+        isEmpty,
+      );
+      await service.restoreTask(removal);
+      expect(
+        service.tasks.singleWhere((t) => t.bookUrl == book.bookUrl).isFailed,
+        isTrue,
+      );
+    });
+
     test('queues the missing chapters of a shelf book', () async {
       final book = await seed('book/on-shelf', inShelf: true);
       final service = DownloadService();
@@ -954,6 +994,7 @@ void main() {
       final revision = await db.bookDao.revisionOf(url);
 
       final adding = service.queueShelfDownload(
+        removals: service.removalsOf(url),
         revision: revision,
         bookName: '丙',
         totalCount: 10,
@@ -989,6 +1030,7 @@ void main() {
           .then((_) => service.removeTask(url));
 
       final added = await service.queueShelfDownload(
+        removals: service.removalsOf(url),
         revision: revision,
         bookName: '丙',
         totalCount: 10,
@@ -1239,6 +1281,7 @@ void main() {
       await request(2, 3);
 
       final queued = await service.queueShelfDownload(
+        removals: service.removalsOf(bookUrl),
         revision: await db.bookDao.revisionOf(bookUrl),
         bookName: '範圍',
         totalCount: 10,
