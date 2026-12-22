@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
+import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/app_layers.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
@@ -91,6 +92,43 @@ void main() {
               theme,
               overMenu: true,
             )!;
+            if (style == AppStyle.kraft) {
+              // 牛皮用定好的暖棕：和紙、選單都分得出來，字看得清楚。
+              if (text == AppStyle.kraft) {
+                expect(onPaper.background, const Color(0xFFEFE3C7));
+              }
+              expect(overMenu.background, const Color(0xFFCBA876));
+              expect(
+                (paper - l(onPaper.background)).abs(),
+                greaterThan(ReaderNoticeSurface.minToneGap - 0.1),
+              );
+              expect(menu - l(overMenu.background), greaterThan(7));
+              expect(paper - l(overMenu.background), greaterThan(7));
+              for (final accent in AppAccent.values) {
+                final accented = buildAppTheme(
+                  style,
+                  Brightness.light,
+                  accent: accent,
+                  textStyle: text,
+                  contrast: contrast,
+                );
+                for (final notice in [
+                  ReaderNoticeSurface.colorsOf(accented, overMenu: false)!,
+                  ReaderNoticeSurface.colorsOf(accented, overMenu: true)!,
+                  AppChrome.ofTheme(ReaderMenuStyle.menuThemeOf(accented))
+                      .notice,
+                ]) {
+                  for (final color in [notice.foreground, notice.action]) {
+                    expect(
+                      AppLayers.contrastRatio(color, notice.background),
+                      greaterThanOrEqualTo(5),
+                      reason: accent.label,
+                    );
+                  }
+                }
+              }
+              return;
+            }
             // 浮在紙上：比紙暗一階。
             expect(paper - l(onPaper.background), closeTo(gap, 0.6));
             // 選單開著：比選單、也比露出的紙暗一階以上。

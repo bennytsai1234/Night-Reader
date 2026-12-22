@@ -148,7 +148,7 @@ void main() {
     });
     await tester.tap(find.byTooltip('從相簿選取'));
     await tester.pumpAndSettle();
-    expect(find.text('未取得相簿權限，無法選取封面圖片'), findsOneWidget);
+    expect(find.text('沒有相簿權限，不能選圖片'), findsOneWidget);
     await tester.tap(find.text('去設定'));
     await tester.pumpAndSettle();
     expect(gateway.settingsOpened, 1);

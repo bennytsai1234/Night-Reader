@@ -580,7 +580,7 @@ void main() {
         {for (final r in rules) r.id: r.name},
         {1700000000005: '這台改過的', 1700000000006: '新規則'},
       );
-      expect(find.text('成功匯入 1 個替換規則'), findsOneWidget);
+      expect(find.text('已匯入 1 個替換規則'), findsOneWidget);
     });
 
     testWidgets('認不出的分享檔案說明不是夜讀能匯入的格式', (tester) async {
