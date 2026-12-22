@@ -1186,7 +1186,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     final confirmed = await showAppConfirm(
       context: context,
       title: '把「${s.bookSourceName}」換回 AI 修改前？',
-      message: 'AI 修好之後的改動也會一起換掉。',
+      message: 'AI 修好之後改的規則也會一起換掉。',
       confirmLabel: '還原',
       irreversible: true,
     );

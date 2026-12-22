@@ -185,6 +185,87 @@ void main() {
     });
   });
 
+  group('restoring brings back the rules only', () {
+    BookSource before() => source()
+      ..bookSourceGroup =
+          '小說,$abnormalSourceGroupTag,'
+          '$searchBrokenSourceGroupTag'
+      ..addErrorComment('搜尋失敗');
+
+    /// AI 修好之後使用者自己改的。
+    BookSource now({String at = url}) => source()
+      ..bookSourceUrl = at
+      ..bookSourceName = '改過的名稱'
+      ..searchUrl = '/ai?q={{key}}'
+      ..bookSourceGroup = '精選'
+      ..bookSourceComment = '自己寫的'
+      ..enabled = false
+      ..enabledExplore = false
+      ..customOrder = 7
+      ..weight = 3;
+
+    void expectOnlyRules(BookSource restored) {
+      expect(restored.searchUrl, '/old?q={{key}}');
+      expect(restored.bookSourceName, '改過的名稱');
+      expect(restored.enabled, isFalse);
+      expect(restored.enabledExplore, isFalse);
+      expect(restored.customOrder, 7);
+      expect(restored.weight, 3);
+      expect(restored.groupTags, contains('精選'));
+      expect(restored.groupTags, isNot(contains('小說')));
+      expect(restored.bookSourceComment, contains('自己寫的'));
+      // 校驗標記說的是規則：換回哪一份規則，就是那一份的標記。
+      expect(restored.hasGroupTag(searchBrokenSourceGroupTag), isTrue);
+      expect(restored.errorComment, '搜尋失敗');
+    }
+
+    test('with the same address', () async {
+      await dao.upsert(now());
+      final backups = AiRepairBackups();
+      await backups.put(url, before().toJson());
+      expect(await restoreAiRepair(url, backups: backups), isTrue);
+      expectOnlyRules((await dao.getAll()).single);
+    });
+
+    test('with the address the AI changed', () async {
+      const moved = 'https://b.example';
+      await dao.deleteByUrl(url);
+      await dao.upsert(now(at: moved));
+      final backups = AiRepairBackups();
+      await backups.put(moved, before().toJson());
+      expect(await restoreAiRepair(moved, backups: backups), isTrue);
+      final restored = (await dao.getAll()).single;
+      expect(restored.bookSourceUrl, url);
+      expectOnlyRules(restored);
+    });
+
+    test(
+      'and when the rules are the same, the marks stay as they are now',
+      () async {
+        await dao.upsert(source()..bookSourceGroup = '精選');
+        final backups = AiRepairBackups();
+        await backups.put(url, before().toJson());
+        expect(await restoreAiRepair(url, backups: backups), isTrue);
+        expect((await dao.getAll()).single.groupTags, {'精選'});
+      },
+    );
+
+    test('as they are at that moment, switched elsewhere meanwhile', () async {
+      final backups = AiRepairBackups();
+      await backups.put(url, source().toJson());
+      await dao.upsert(source()..searchUrl = '/ai?q={{key}}');
+      dao.onRead = () => db.customStatement(
+        'UPDATE book_sources SET enabled = 0, customOrder = 7',
+      );
+      expect(await restoreAiRepair(url, backups: backups), isTrue);
+      await dao.other;
+      final restored = (await dao.getAll()).single;
+      expect(restored.searchUrl, '/old?q={{key}}');
+      expect(restored.enabled, isFalse);
+      expect(restored.customOrder, 7);
+    });
+  });
+
   test('restoring does not bring back a source deleted meanwhile', () async {
     final backups = AiRepairBackups();
     await backups.put(url, source().toJson());

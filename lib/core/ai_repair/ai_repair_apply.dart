@@ -6,6 +6,7 @@ import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/source/source_site.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
+import 'package:night_reader/core/source_check/check_source_service.dart';
 
 import 'ai_repair_backups.dart';
 import 'ai_repair_prompt.dart';
@@ -103,7 +104,33 @@ class AiRepairConflict implements Exception {
   String toString() => message;
 }
 
-/// 把書源還原成 AI 改之前的那份，並刪掉留著的改前版本。AI 換過網址開頭
+/// 還原只換回規則：名稱、說明、分組、開關、排序與權重照現在的 [current]，
+/// 修好之後使用者改的留著。校驗標記說的是規則壞在哪，跟著換回的那份規則走。
+void _keepOwnSettings(BookSource previous, BookSource current) {
+  final marks = BookSource.fromJson(previous.toJson());
+  previous
+    ..bookSourceName = current.bookSourceName
+    ..bookSourceGroup = current.bookSourceGroup
+    ..bookSourceComment = current.bookSourceComment
+    ..enabled = current.enabled
+    ..enabledExplore = current.enabledExplore
+    ..customOrder = current.customOrder
+    ..weight = current.weight
+    ..respondTime = current.respondTime
+    ..lastCheckTime = current.lastCheckTime
+    ..lastUpdateTime = current.lastUpdateTime;
+  // 規則和現在一樣就都照現在的。換回改前的規則也是改了一版：記下時間，匯入
+  // 預覽才認得這是新的一版。
+  if (!rulesChanged(current, previous)) return;
+  CheckSourceService.withCheckMarks(
+    previous,
+    marks,
+    typeChanged: false,
+  ).lastUpdateTime = DateTime.now().millisecondsSinceEpoch;
+}
+
+/// 把書源的規則還原成 AI 改之前的那份，並刪掉留著的改前版本；使用者自己的
+/// 設定照現在的（[_keepOwnSettings]）。AI 換過網址開頭
 /// 的，網址也換回去，書架上的書跟著搬回去；登入資訊與變數照套用時搬不搬
 /// （[keepsLoginData]）：沒搬過去的，舊網址的本來就還在。
 ///
@@ -121,18 +148,14 @@ Future<bool> restoreAiRepair(
     await store.remove(sourceUrl);
     return false;
   }
-  // 換回改前的規則也是改了一版：記下時間，匯入預覽才認得這是新的一版；
-  // 規則和現在一樣就照現在的。
   final previous = BookSource.fromJson(json);
-  previous.lastUpdateTime = rulesChanged(current, previous)
-      ? DateTime.now().millisecondsSinceEpoch
-      : current.lastUpdateTime;
   try {
     await BookSourceService().saveEditedSource(
       previous,
       previousUrl: previous.bookSourceUrl == sourceUrl ? null : sourceUrl,
       editedFrom: sourceUrl,
       carryLoginData: keepsLoginData(previous, current),
+      reconcile: (current) async => _keepOwnSettings(previous, current),
     );
   } on SourceGoneException {
     // 讀完到寫進去之間才刪掉的也一樣。
