@@ -179,6 +179,7 @@ void main() {
         ..handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await readAloud(tester, runtime);
       await tester.pump(const Duration(minutes: 5));
+      expect(find.text(message), findsNothing);
       binding
         ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
         ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
