@@ -245,6 +245,10 @@ class SourceRepairBatch extends ChangeNotifier {
 
   bool get isPaused => _phase == WorkPhase.paused;
 
+  /// 正在用校驗服務重新校驗（含按了暫停或結束、校驗還沒停好）：這時書源管理
+  /// 狀態列上的校驗是這一批的。
+  bool get isRechecking => _activeRecheckService != null;
+
   /// 按了暫停或結束、還沒停好：做著的那一段看到就收手。
   bool get _halting => _phase.settling;
 
