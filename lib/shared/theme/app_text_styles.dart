@@ -30,8 +30,8 @@ class AppTextStyles {
   static const double _tightest = 1.15;
 
   /// 單行輸入框的提示字最多幾行：字放大後一行放不下時可以換到 [lines] 行，
-  /// 一般字級照舊一行（null）。輸入框要一起給 `maintainHintSize: false`，填了
-  /// 字以後提示字才不會繼續占高度。
+  /// 一般字級照舊一行（null）。可以換行時輸入框要一起給
+  /// `maintainHintSize: false`，填了字以後提示字才不會繼續占高度。
   static int? hintLines(BuildContext context, int lines) =>
       MediaQuery.textScalerOf(context).scale(1) > 1 ? lines : null;
 

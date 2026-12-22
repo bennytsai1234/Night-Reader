@@ -186,6 +186,7 @@ class GroupedTextFieldRow extends StatelessWidget
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final hintLines = _single ? AppTextStyles.hintLines(context, 6) : null;
     final decoration = InputDecoration(
       isDense: true,
       filled: false,
@@ -198,8 +199,8 @@ class GroupedTextFieldRow extends StatelessWidget
       contentPadding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
       hintText: UiLanguageText.convertNullable(context, hintText),
       // 字放大到一行放不下時換行，框跟著長高。
-      hintMaxLines: _single ? AppTextStyles.hintLines(context, 6) : null,
-      maintainHintSize: !_single,
+      hintMaxLines: hintLines,
+      maintainHintSize: hintLines == null,
       hintStyle: _hintStyle.copyWith(
         color: chrome.sectionText.withValues(alpha: 0.7),
       ),

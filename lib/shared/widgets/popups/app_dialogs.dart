@@ -678,6 +678,9 @@ class AlertTextField extends StatelessWidget {
       borderRadius: AppRadius.cardMd,
       borderSide: BorderSide.none,
     );
+    final hintLines = maxLines == 1
+        ? AppTextStyles.hintLines(context, 3)
+        : null;
     // 框高 40，可點的範圍上下補到 44。
     return HitSlop.toMinSize(
       const Size(0, AppGlass.buttonSize),
@@ -700,10 +703,8 @@ class AlertTextField extends StatelessWidget {
           fillColor: chrome.groupedBackground,
           hintText: UiLanguageText.convertNullable(context, hintText),
           // 字放大到一行放不下時換行，框跟著長高。
-          hintMaxLines: maxLines == 1
-              ? AppTextStyles.hintLines(context, 3)
-              : null,
-          maintainHintSize: maxLines != 1,
+          hintMaxLines: hintLines,
+          maintainHintSize: hintLines == null,
           errorText: UiLanguageText.convertNullable(context, errorText),
           hintStyle: AppTextStyles.bodyBase.copyWith(
             height: 1.3,

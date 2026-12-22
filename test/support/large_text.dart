@@ -6,7 +6,7 @@
 // 要看圖或查問題時給 LARGE_TEXT_SHOTS 一個資料夾：改用真的字型，淺色、深色各
 // 拍一張，問題寫進 `faults.txt` 而不讓測試失敗。LARGE_TEXT_ONLY 是逗號分隔的
 // 情境名開頭，只跑那幾個；名字後面加 `=` 是只跑名字完全一樣的。LARGE_TEXT_LOOKS
-// 是逗號分隔的看法名，換掉平常那幾種（[_comparisonLooks] 也選得到）。
+// 是逗號分隔的看法名，照順序看，換掉平常那幾種（[_comparisonLooks] 也選得到）。
 //
 //   LARGE_TEXT_SHOTS=C:/tmp/shots LARGE_TEXT_ONLY=about \
 //     tool/flutter_test.sh test/shared/layout/large_text
@@ -47,8 +47,8 @@ class _Look {
 /// 拉長的那一種讓整頁一次露出來，不用一段一段捲。
 final _looks = switch (Platform.environment['LARGE_TEXT_LOOKS']?.split(',')) {
   final names? => [
-    for (final look in [..._usualLooks, ..._comparisonLooks])
-      if (names.contains(look.name)) look,
+    for (final name in names)
+      [..._usualLooks, ..._comparisonLooks].firstWhere((l) => l.name == name),
   ],
   null => _usualLooks,
 };

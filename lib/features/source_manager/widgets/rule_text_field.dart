@@ -88,6 +88,9 @@ class RuleTextField extends StatelessWidget implements GroupedSkeletonItem {
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
     final scheme = Theme.of(context).colorScheme;
+    final hintLines = maxLines == 1
+        ? AppTextStyles.hintLines(context, 3)
+        : null;
     return Padding(
       padding: const EdgeInsets.only(left: AppGrouped.rowPadding),
       child: Column(
@@ -115,10 +118,8 @@ class RuleTextField extends StatelessWidget implements GroupedSkeletonItem {
             decoration: InputDecoration(
               hintText: UiLanguageText.convert(context, hint),
               // 字放大到一行放不下時換行，框跟著長高。
-              hintMaxLines: maxLines == 1
-                  ? AppTextStyles.hintLines(context, 3)
-                  : null,
-              maintainHintSize: maxLines != 1,
+              hintMaxLines: hintLines,
+              maintainHintSize: hintLines == null,
               hintStyle: _hintStyle.copyWith(
                 color: chrome.sectionText.withValues(alpha: 0.7),
               ),
