@@ -175,6 +175,7 @@ class ReaderMenuStyle {
           textPrimary: foreground,
           textSecondary: mutedForeground,
           border: cards ? cardOutline : outline,
+          noticeTone: StylePalette.ofTheme(base).noticeTones?.menu,
           contrast: StylePalette.ofTheme(base).contrast,
           glassStrength:
               base.extension<AppChrome>()?.glassStrength ??
@@ -187,9 +188,10 @@ class ReaderMenuStyle {
 
 /// 閱讀器、漫畫閱讀器的底部提示配色，包在頁面的 [Scaffold] 外面。淺色浮在
 /// 紙上時比實際的紙暗一階（同閱讀選單和紙的差距乘對比），字色照閱讀選單：
-/// 一般風格和閱讀選單同色；牛皮、紙墨淺色的選單是不照紙推算的定色，提示改把
-/// 紙往字色暗一階，換正文風格也分得出來。目錄或上下選單在畫面上（[menus] 有一個是 true）時，比選單和
-/// 紙裡較暗的那一個再暗一階。深色照 App 的提示。
+/// 一般風格和閱讀選單同色；紙墨淺色的選單是不照紙推算的定色，提示改把紙往
+/// 字色暗一階，換正文風格也分得出來。目錄或上下選單在畫面上（[menus] 有一個
+/// 是 true）時，比選單和紙裡較暗的那一個再暗一階。牛皮淺色用定好的暖棕
+/// （[StylePalette.noticeTones]）。深色照 App 的提示。
 class ReaderNoticeSurface extends StatelessWidget {
   const ReaderNoticeSurface({
     super.key,
@@ -200,6 +202,9 @@ class ReaderNoticeSurface extends StatelessWidget {
   final List<ValueListenable<bool>> menus;
   final Widget child;
 
+  /// 牛皮淺色的提示浮在紙上時和紙至少差多少明度；差不到就換下一個暖棕。
+  static const double minToneGap = 6.5;
+
   static NoticeColors? colorsOf(ThemeData theme, {required bool overMenu}) {
     final palette = StylePalette.ofTheme(theme);
     if (palette.brightness == Brightness.dark) return null;
@@ -207,6 +212,21 @@ class ReaderNoticeSurface extends StatelessWidget {
     final gap = AppLayers.readerMenuGap(Brightness.light) * palette.contrast;
     final paper = l(palette.readerBackground);
     final foreground = palette.fixedMenu?.text ?? palette.text;
+    if (palette.noticeTones case final tones?) {
+      // 牛皮紙上用和選單同色的淺米；正文換成別的風格、和紙太接近時改用
+      // 深一點的。
+      final background = overMenu
+          ? tones.menu
+          : [tones.paper, tones.page].firstWhere(
+              (tone) => (l(tone) - paper).abs() >= minToneGap,
+              orElse: () => tones.menu,
+            );
+      return (
+        background: background,
+        foreground: foreground,
+        action: AppLayers.noticeAction(palette.primary, foreground, background),
+      );
+    }
     if (overMenu) {
       final menu = palette.readerMenu;
       // 選單比紙亮（定色配上較暗的紙）時多暗一些，也和露出的紙分得開。

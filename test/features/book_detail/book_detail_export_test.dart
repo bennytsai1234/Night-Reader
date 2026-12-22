@@ -260,7 +260,7 @@ void main() {
       find.byWidgetPredicate(
         (widget) =>
             widget is Text &&
-            widget.data?.replaceAll('\n', '') == '目前只快取 1/2 章，仍缺 1 章正文。',
+            widget.data?.replaceAll('\n', '') == '共 2 章，還缺 1 章正文。',
       ),
       findsOneWidget,
     );

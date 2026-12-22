@@ -454,7 +454,7 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
       message: (count) => count > 1
           ? '已刪除 $count 個任務'
           : shelfNote
-          ? '已刪除，重開會再下載，可改按暫停'
+          ? '已刪除，重開會再下載，可改暫停'
           : '已刪除任務',
       undo: () => service.restoreTask(removal),
     );
