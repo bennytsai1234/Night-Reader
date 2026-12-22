@@ -918,6 +918,8 @@ class BookshelfEditToolbar extends StatelessWidget {
     super.key,
     required this.actions,
     this.progressLabel,
+    this.showEnd = false,
+    this.onEnd,
   });
 
   static double get height => TabBarLook.current.value.barHeight;
@@ -926,6 +928,10 @@ class BookshelfEditToolbar extends StatelessWidget {
 
   /// 不為 null 時表示批次作業進行中。
   final String? progressLabel;
+
+  /// 進度右邊有沒有「結束」；[onEnd] 是 null 時（正在結束）灰掉。
+  final bool showEnd;
+  final VoidCallback? onEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -989,8 +995,7 @@ class BookshelfEditToolbar extends StatelessWidget {
       ],
     );
 
-    final progress = Row(
-      key: const ValueKey('progress'),
+    final progressText = Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         LoadingSpinner(size: 16, strokeWidth: 2, color: scheme.primary),
@@ -1004,6 +1009,40 @@ class BookshelfEditToolbar extends StatelessWidget {
             ),
           ),
         ),
+      ],
+    );
+    // 「結束」的樣子同書源校驗狀態列。
+    final progress = Row(
+      key: const ValueKey('progress'),
+      children: [
+        Expanded(child: progressText),
+        if (showEnd) ...[
+          Container(
+            width: 0.5,
+            height: 16,
+            color: AppChrome.of(context).sectionText,
+          ),
+          Semantics(
+            button: true,
+            enabled: onEnd != null,
+            child: PressScale(
+              onTap: onEnd,
+              child: Container(
+                height: double.infinity,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+                child: UiText(
+                  '結束',
+                  maxLines: 1,
+                  style: AppTextStyles.uiSm.copyWith(
+                    color: context.actionColor(danger, enabled: onEnd != null),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ],
     );
 

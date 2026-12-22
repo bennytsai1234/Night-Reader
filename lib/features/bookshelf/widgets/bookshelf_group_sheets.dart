@@ -214,8 +214,11 @@ Future<void> _deleteGroup(
     confirmLabel: '刪除',
   );
   if (!confirmed || !context.mounted) return;
+  // [context] 是這個分組的那一列，刪掉後就不在畫面上了，先取好提示。
+  final notices = AppNotice.of(context);
   try {
     await provider.deleteGroup(group);
+    notices.show('已刪除分組');
   } catch (error) {
     if (context.mounted) _showFailure(context, '刪除分組', error);
   }
