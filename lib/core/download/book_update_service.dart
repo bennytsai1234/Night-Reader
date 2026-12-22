@@ -25,11 +25,19 @@ class BookUpdateCheckResult {
     required this.bookUrl,
     required this.newChapterCount,
     this.error,
-  });
+  }) : skipped = false;
+
+  /// 檢查途中書被移出書架或換了書源，查到的沒有寫入：不算失敗，也不能當成
+  /// 沒有新章節。
+  const BookUpdateCheckResult.skipped({required this.bookUrl})
+    : newChapterCount = 0,
+      error = null,
+      skipped = true;
 
   final String bookUrl;
   final int newChapterCount;
   final Object? error;
+  final bool skipped;
 
   bool get hasUpdate => newChapterCount > 0;
   bool get failed => error != null;
@@ -75,7 +83,7 @@ class BookUpdateService {
       );
       if (refreshed == null ||
           await _bookDao.revisionOf(book.bookUrl) != revision) {
-        return BookUpdateCheckResult(bookUrl: book.bookUrl, newChapterCount: 0);
+        return BookUpdateCheckResult.skipped(bookUrl: book.bookUrl);
       }
       final (:newCount, :moved) = refreshed;
       // 換了網址的章：開著的閱讀器存進度照它找到同一章。

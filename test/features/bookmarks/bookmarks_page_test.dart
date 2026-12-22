@@ -1,7 +1,10 @@
+import 'dart:io';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -9,6 +12,7 @@ import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/read_record_dao.dart';
+import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/reading/bookmark.dart';
 import 'package:night_reader/core/models/reading/highlight.dart';
 import 'package:night_reader/core/models/reading/read_record.dart';
@@ -444,6 +448,27 @@ void main() {
     await settle(tester);
     expect((await tester.runAsync(highlightDao.getAll))!.single.id, 10);
     expect(await tester.runAsync(dao.getAll), isEmpty);
+    await closePage(tester);
+  });
+
+  testWidgets('匯出失敗時提示原因，不是沒有反應', (tester) async {
+    // 匯出資料夾的位置被一個檔案占住，寫不出匯出檔。
+    final temporary = await PathProviderPlatform.instance.getTemporaryPath();
+    final blocker = File('$temporary/exports')..writeAsStringSync('');
+    addTearDown(blocker.deleteSync);
+    await pumpPage(tester, [mark(1, '夜雨聽書', excerpt: '燈下的字句')]);
+    final logged = <String>[];
+    AppLog.delegate = (message, _, _, isError) {
+      if (isError) logged.add(message);
+    };
+    addTearDown(() => AppLog.delegate = null);
+
+    await tester.tap(find.byTooltip('匯出書籤與標註'));
+    await settle(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('匯出失敗：讀寫檔案失敗'), findsOneWidget);
+    expect(logged, [startsWith('匯出失敗')]);
     await closePage(tester);
   });
 }

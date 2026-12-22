@@ -90,12 +90,18 @@ class ParsedSourceImportResult {
 typedef SourceImportCount = ({int imported, int merged});
 
 /// 匯入完的一句話，書源管理與從外部打開的匯入共用。
-String sourceImportMessage(SourceImportCount count, {int unsupported = 0}) {
-  if (count.imported == 0) return '沒有匯入書源';
+String sourceImportMessage(
+  SourceImportCount count, {
+  int unsupported = 0,
+  int outdated = 0,
+}) {
+  final kept = outdated > 0 ? '保留這台更新過的 $outdated 個' : null;
+  if (count.imported == 0) return kept ?? '沒有匯入書源';
   return [
     '已匯入 ${count.imported} 個書源',
     if (unsupported > 0) '其中 $unsupported 個已標記為不支援並停用',
     if (count.merged > 0) '合併 ${count.merged} 個重複的',
+    ?kept,
   ].join('，');
 }
 

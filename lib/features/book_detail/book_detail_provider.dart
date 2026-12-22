@@ -1272,6 +1272,15 @@ class BookDetailProvider extends ChangeNotifier {
       // 負責，這裡從資料庫重新讀出來顯示。
       final epoch = _bookEpoch;
       final result = await _updates.check(_book.copyWith());
+      // 沒有寫入：頁面照舊，原本的錯誤提示也留著。
+      if (result.skipped) {
+        return BookDetailUpdateResult(
+          success: false,
+          newChapterCount: 0,
+          totalChapterCount: _allChapters.length,
+          message: '書已移出或換了書源，沒有更新',
+        );
+      }
       final saved = await _bookDao.getByUrl(_book.bookUrl);
       // 查的途中換了源：讀到的可能是舊的那本，不拿它蓋掉換好的書。
       if (saved != null && epoch == _bookEpoch) _book = saved;

@@ -1550,6 +1550,8 @@ class _BookshelfPageState extends State<BookshelfPage>
       progress.finish(
         result.failed
             ? failureMessage('《$name》檢查更新', result.error!)
+            : result.skipped
+            ? '《$name》已移出或換了書源，沒有更新'
             : result.hasUpdate
             ? '《$name》有 ${result.newChapterCount} 個新章節'
             : '《$name》沒有新章節',
