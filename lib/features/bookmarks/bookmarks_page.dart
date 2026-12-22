@@ -460,15 +460,17 @@ class _BookmarksPageState extends State<BookmarksPage> {
         _MarksPhase.failed => Padding(
           padding: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
           child: AppStateView(
-            icon: Icons.error_outline,
+            icon: Icons.error_outline_rounded,
             title: '書籤與標註載入失敗',
             description: userErrorReason(_marksError!),
             tone: AppStateTone.error,
-            primaryAction: AppStateAction(
-              label: _retrying ? '重新載入中…' : '重試',
-              icon: Icons.refresh,
-              onPressed: _retrying ? null : _retryMarks,
-            ),
+            actions: [
+              AppStateAction(
+                label: _retrying ? '重新載入中…' : '重試',
+                icon: Icons.refresh_rounded,
+                onPressed: _retrying ? null : _retryMarks,
+              ),
+            ],
           ),
         ),
         _MarksPhase.loaded => build(context),

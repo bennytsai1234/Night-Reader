@@ -18,12 +18,7 @@ void main() {
 
   testWidgets('無法閱讀時立即帶出原因', (tester) async {
     await tester.pumpWidget(
-      const MaterialApp(
-        home: ReaderUnavailableMessage(
-          message: '匯入失敗',
-          textColor: Colors.black,
-        ),
-      ),
+      const MaterialApp(home: ReaderUnavailableMessage(message: '匯入失敗')),
     );
     expect(
       readerTextReady,

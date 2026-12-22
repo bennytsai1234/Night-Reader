@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
+import 'package:night_reader/features/source_login/remedy_or_retry.dart';
+import 'package:night_reader/features/source_login/source_failure_remedy.dart';
+import 'package:night_reader/shared/widgets/action_tiles.dart';
+import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
-import 'package:night_reader/shared/theme/app_tokens.dart';
-import 'package:night_reader/shared/widgets/hit_slop.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/shared/widgets/loading_spinner.dart';
 
@@ -53,8 +55,8 @@ class ComicTransitionContent {
 /// 載好時在最下面顯示載入中或原因與「重試」。
 ///
 /// 高度由 [extentOf] 照同樣的版面算出來，條漫在排版前就知道每一塊多高。
-/// 失敗是要登入或驗證時，[remedyLabel] 與 [onRemedy] 另給一顆「登入」或
-/// 「前往驗證」，排在「重試」前面。
+/// 失敗是要登入或驗證時（[remedy]），「重試」那一格換成「登入」或「前往
+/// 驗證」。
 class ComicChapterTransition extends StatelessWidget {
   const ComicChapterTransition({
     super.key,
@@ -62,8 +64,7 @@ class ComicChapterTransition extends StatelessWidget {
     required this.foreground,
     required this.accent,
     this.onRetry,
-    this.remedyLabel,
-    this.onRemedy,
+    this.remedy,
   });
 
   final ComicTransitionContent content;
@@ -71,9 +72,8 @@ class ComicChapterTransition extends StatelessWidget {
   final Color accent;
   final VoidCallback? onRetry;
 
-  /// 解決失敗的那一顆按鈕的字；沒有時是 null。
-  final String? remedyLabel;
-  final VoidCallback? onRemedy;
+  /// 能解決這次失敗的那一步；沒有時是 null。
+  final SourceFailureRemedy? remedy;
 
   static const double paddingVertical = 128;
   static const double paddingHorizontal = 32;
@@ -86,8 +86,7 @@ class ComicChapterTransition extends StatelessWidget {
   static const double _noticeIcon = 24;
   static const double _noticeIconGap = 16;
   static const double _progressSize = 24;
-  static const double _retryHeight = 40;
-  static const double _messageGap = 8;
+  static const double _messageGap = 12;
   static const int _maxMessageLines = 3;
 
   static const TextStyle _labelStyle = AppTextStyles.titleMd;
@@ -159,7 +158,7 @@ class ComicChapterTransition extends StatelessWidget {
             _sectionGap +
             text(message, _messageStyle, maxLines: _maxMessageLines) +
             _messageGap +
-            _retryHeight;
+            ActionTile.heightFor(textScaler);
     }
     return height;
   }
@@ -287,41 +286,14 @@ class ComicChapterTransition extends StatelessWidget {
         ),
       ),
       const SizedBox(height: _messageGap),
-      // 按鈕高 40，往上面的間隔補到 44 的點擊範圍；下面就是這一塊的邊。
-      HitSlop(
-        inflate: const EdgeInsets.only(top: AppGlass.buttonSize - _retryHeight),
-        child: Center(
-          child: SizedBox(height: _retryHeight, child: _failedActions()),
+      DerivedTheme(
+        derive: ReaderMenuStyle.paperThemeOf,
+        child: RemedyOrRetry(
+          remedy: remedy,
+          onRetry: onRetry,
+          builder: (_, first) => ActionTileRow(actions: [first]),
         ),
       ),
     ],
   };
-
-  Widget _failedActions() {
-    final remedy = remedyLabel;
-    final retry = PressScaleButton(
-      builder: (_, states) => TextButton(
-        statesController: states,
-        style: PressScaleButton.style,
-        onPressed: onRetry,
-        child: const UiText('重試'),
-      ),
-    );
-    if (remedy == null) return retry;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        PressScaleButton(
-          builder: (_, states) => FilledButton(
-            statesController: states,
-            style: PressScaleButton.style,
-            onPressed: onRemedy,
-            child: UiText(remedy),
-          ),
-        ),
-        const SizedBox(width: _messageGap),
-        retry,
-      ],
-    );
-  }
 }

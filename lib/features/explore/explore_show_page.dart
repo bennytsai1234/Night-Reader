@@ -5,7 +5,6 @@ import 'package:night_reader/shared/layout/readable_width.dart';
 import 'package:night_reader/shared/navigation/transition_settled.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
-import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -136,21 +135,17 @@ class _ExploreShowViewState extends State<ExploreShowView> {
     if (provider.errorMessage != null && provider.books.isEmpty) {
       return padState(
         AppStateView(
-          icon: Icons.error_outline,
+          icon: Icons.error_outline_rounded,
           title: '分類載入失敗',
           description: provider.errorMessage,
           tone: AppStateTone.error,
-          primaryAction: AppStateAction(
-            label: '重試',
-            icon: Icons.refresh,
-            onPressed: provider.refresh,
-          ),
-          secondaryAction: AppStateAction(
-            label: '查看錯誤',
-            icon: Icons.info_outline,
-            onPressed: () =>
-                _showErrorDialog(context, provider.errorMessage ?? ''),
-          ),
+          actions: [
+            AppStateAction(
+              label: '重試',
+              icon: Icons.refresh_rounded,
+              onPressed: provider.refresh,
+            ),
+          ],
         ),
       );
     }
@@ -160,11 +155,13 @@ class _ExploreShowViewState extends State<ExploreShowView> {
         AppStateView(
           icon: Icons.inbox_outlined,
           title: '這個分類目前沒有內容',
-          primaryAction: AppStateAction(
-            label: '重新整理',
-            icon: Icons.refresh,
-            onPressed: provider.refresh,
-          ),
+          actions: [
+            AppStateAction(
+              label: '重新整理',
+              icon: Icons.refresh_rounded,
+              onPressed: provider.refresh,
+            ),
+          ],
         ),
       );
     }
@@ -253,15 +250,6 @@ class _ExploreShowViewState extends State<ExploreShowView> {
               ),
             )
           : const Center(child: LoadingSpinner()),
-    );
-  }
-
-  void _showErrorDialog(BuildContext context, String message) {
-    showAppAlert<void>(
-      context: context,
-      title: '錯誤原因',
-      content: SelectableText(message),
-      actions: const [AppAlertAction(label: '關閉', value: null)],
     );
   }
 }

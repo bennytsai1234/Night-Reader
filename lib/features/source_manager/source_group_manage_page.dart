@@ -46,13 +46,15 @@ class SourceGroupManagePage extends StatelessWidget {
               child: AppStateView(
                 icon: Icons.folder_outlined,
                 title: '尚未建立自訂分組',
-                primaryAction: AppStateAction(
-                  label: '新增分組',
-                  icon: Icons.add,
-                  onPressed: mutationEnabled
-                      ? () => _showEditDialog(context)
-                      : null,
-                ),
+                actions: [
+                  AppStateAction(
+                    label: '新增分組',
+                    icon: Icons.add_rounded,
+                    onPressed: mutationEnabled
+                        ? () => _showEditDialog(context)
+                        : null,
+                  ),
+                ],
               ),
             );
           }

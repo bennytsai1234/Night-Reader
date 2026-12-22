@@ -56,6 +56,29 @@ class ReaderMenuStyle {
       ReaderMenuStyle.fromPalette(StylePalette.ofTheme(base))
           .toSheetTheme(base, cards: true);
 
+  /// 直接放在紙上的失敗畫面用的主題：字照正文的顏色，動作方塊和選單的圓鈕
+  /// 同一階，深淺每種紙上都分得出來。
+  static ThemeData paperThemeOf(ThemeData base) {
+    final palette = StylePalette.ofTheme(base);
+    final style = ReaderMenuStyle.fromPalette(palette);
+    final theme = style.toSheetTheme(base);
+    final text = palette.readerText;
+    return theme.copyWith(
+      colorScheme: theme.colorScheme.copyWith(
+        onSurface: text,
+        onSurfaceVariant: text.withValues(alpha: 0.72),
+      ),
+      extensions: [
+        for (final extension in theme.extensions.values)
+          extension is AppChrome
+              ? extension.copyWith(
+                  groupedSurface: style.background.withValues(alpha: 1),
+                )
+              : extension,
+      ],
+    );
+  }
+
   factory ReaderMenuStyle.fromPalette(StylePalette palette) {
     // 牛皮、紙墨淺色用共用的定色：選單底、面板卡片、字、次要文字與分隔線
     // 都取 [FixedMenuColors]，不照紙推算；次要文字與分隔線仍照 App 的規則

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/widgets/action_tiles.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
 
 void main() {
@@ -19,7 +20,13 @@ void main() {
                 icon: Icons.history,
                 title: '尚無閱讀紀錄',
                 description: description,
-                primaryAction: AppStateAction(label: '重試', onPressed: () {}),
+                actions: [
+                  AppStateAction(
+                    label: '重試',
+                    icon: Icons.refresh_rounded,
+                    onPressed: () {},
+                  ),
+                ],
               ),
             ),
           ),
@@ -48,22 +55,79 @@ void main() {
     expect(widths.first, greaterThanOrEqualTo(widths.last - 14));
   });
 
-  testWidgets('the primary action is a filled button in every tone', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: AppStateView(
-            icon: Icons.explore,
-            title: '沒有書源',
-            primaryAction: AppStateAction(label: '匯入', onPressed: () {}),
-            secondaryAction: AppStateAction(label: '說明', onPressed: () {}),
+  Future<void> pumpActions(
+    WidgetTester tester,
+    List<String> labels, {
+    double width = 360,
+    double textScale = 1,
+  }) => tester.pumpWidget(
+    MaterialApp(
+      home: MediaQuery(
+        data: MediaQueryData(textScaler: TextScaler.linear(textScale)),
+        child: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: width,
+              child: AppStateView(
+                icon: Icons.explore,
+                title: '沒有書源',
+                actions: [
+                  for (final label in labels)
+                    AppStateAction(
+                      label: label,
+                      icon: Icons.add_rounded,
+                      onPressed: () {},
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
       ),
+    ),
+  );
+
+  List<Size> tileSizes(WidgetTester tester) => [
+    for (final tile in find.byType(ActionTile).evaluate()) tile.size!,
+  ];
+
+  testWidgets('一個、兩個、三個動作的方塊都一樣大', (tester) async {
+    await pumpActions(tester, ['重試', '換源', '單章借源']);
+    final three = tileSizes(tester);
+    expect(three.toSet(), hasLength(1));
+    for (final labels in [
+      ['重試'],
+      ['重試', '用網頁開啟'],
+    ]) {
+      await pumpActions(tester, labels);
+      expect(tileSizes(tester), everyElement(three.first));
+    }
+  });
+
+  testWidgets('字放大、字太長時整排一起加寬或換行，按鈕上的字看得完', (tester) async {
+    await pumpActions(
+      tester,
+      ['關閉精準搜尋並重試', '切換至全部書源'],
+      textScale: 2,
+      width: 320,
     );
-    expect(find.widgetWithText(FilledButton, '匯入'), findsOneWidget);
-    expect(find.widgetWithText(TextButton, '說明'), findsOneWidget);
+    final sizes = tileSizes(tester);
+    expect(sizes, hasLength(2));
+    expect(sizes.toSet(), hasLength(1));
+    expect(tester.takeException(), isNull);
+    // 沒有換成要拖才看得完的那一種。
+    for (final label in ['關閉精準搜尋並重試', '切換至全部書源']) {
+      final text = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text(label), matching: find.byType(RichText)),
+      );
+      expect(text.didExceedMaxLines, isFalse);
+    }
+  });
+
+  testWidgets('一排裡有的一行、有的兩行時，圖示照樣對齊', (tester) async {
+    await pumpActions(tester, ['關閉精準搜尋並重試', '重試'], textScale: 2, width: 320);
+    final icons = find.byIcon(Icons.add_rounded);
+    expect(icons, findsNWidgets(2));
+    expect(tester.getTopLeft(icons.first).dy, tester.getTopLeft(icons.last).dy);
   });
 }

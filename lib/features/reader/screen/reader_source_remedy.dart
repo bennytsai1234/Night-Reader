@@ -17,15 +17,17 @@ import 'package:night_reader/features/reader/screen/reader_controller_host.dart'
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/session/reader_state.dart';
+import 'package:night_reader/features/reader/text_view/overlay/reader_unavailable_message.dart';
+import 'package:night_reader/features/source_login/remedy_or_retry.dart';
 import 'package:night_reader/features/source_login/source_browser_page.dart';
+import 'package:night_reader/features/source_login/source_failure_remedy.dart';
 import 'package:night_reader/features/source_login/source_login_page.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
-import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
-import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
-/// 讀不到正文時的補救（ADR 0038）：開書失敗時正文底下的按鈕列（前往驗證、
-/// 登入、重試、換源、單章借源、返回），閱讀中提示旁的「登入」「前往驗證」
+/// 讀不到正文時的補救（ADR 0038）：開書失敗時紙中間的原因與動作（重試、
+/// 換源、單章借源，需要時重試換成登入或前往驗證），閱讀中提示旁的「登入」「前往驗證」
 /// 「借源」，查這本書有登入的書源，登入或驗證回來後重開、跳到取不到的那一
 /// 章或重抓這一章；借源（ADR 0080）借好後同樣重開、跳過去或重排這一章。
 final class ReaderSourceRemedy {
@@ -40,7 +42,6 @@ final class ReaderSourceRemedy {
     required this._showNotice,
     required this._jumpToChapter,
     required this._jumpToChapterAndWait,
-    required this._exit,
     required this._restoreMenuWhenUncovered,
   });
 
@@ -59,122 +60,70 @@ final class ReaderSourceRemedy {
   /// 跳到別章、等跳完（借來取不到的那一章之後）。
   final Future<void> Function(int index) _jumpToChapterAndWait;
 
-  /// 離開閱讀器（按鈕列的「返回」）。
-  final VoidCallback _exit;
-
   /// 推上去的頁關掉後滑回選單（從選單開的登入）。
   final VoidCallback _restoreMenuWhenUncovered;
 
-  Widget errorActions(ReaderRuntime runtime) {
+  /// 開書取不到正文時的原因與動作。
+  Widget failure(ReaderRuntime runtime) {
     final message = runtime.state.unavailableMessage ?? '';
     if (_verificationFor(message) case final request?) {
-      // 書源要在網頁上驗證：「前往驗證」排第一，關掉就重開（ADR 0038）。
-      return _readerErrorActions(
+      // 書源要在網頁上驗證：「前往驗證」取代「重試」，關掉就重開（ADR 0038）。
+      return _failureWith(
         runtime,
-        first: (
+        SourceFailureRemedy(
           label: '前往驗證',
           icon: Icons.open_in_browser_rounded,
-          onPressed: () => unawaited(_verify(request)),
-        ),
-      );
-    }
-    if (LoginCheckException.describes(message)) {
-      // 要登入才讀得到：「登入」排第一，登入完自動重開（ADR 0038）。
-      return FutureBuilder<BookSource?>(
-        future: loginSource(),
-        builder: (_, snapshot) => _readerErrorActions(
-          runtime,
-          first: switch (snapshot.data) {
-            final source? => (
-              label: '登入',
-              icon: Icons.login_rounded,
-              onPressed: () => unawaited(login(source)),
-            ),
-            null => null,
+          run: (_) async {
+            await _openVerification(request);
+            return true;
           },
         ),
       );
     }
-    return _readerErrorActions(runtime);
+    if (LoginCheckException.describes(message)) {
+      // 要登入才讀得到：「登入」取代「重試」，登入完自動重開（ADR 0038）。
+      return FutureBuilder<BookSource?>(
+        future: loginSource(),
+        builder: (_, snapshot) => _failureWith(runtime, switch (snapshot.data) {
+          final source? => SourceFailureRemedy(
+            label: '登入',
+            icon: Icons.login_rounded,
+            run: (_) => openSourceLogin(_context(), source),
+          ),
+          null => null,
+        }),
+      );
+    }
+    return _failureWith(runtime, null);
   }
 
-  /// 開書失敗的按鈕列；[first] 是能解決這次失敗的那一顆（登入、前往驗證），
-  /// 有的話排第一、重試退成次要。
-  Widget _readerErrorActions(
-    ReaderRuntime runtime, {
-    ({String label, IconData icon, VoidCallback onPressed})? first,
-  }) {
-    void retry() => unawaited(_retryReader(runtime));
-    return Wrap(
-      alignment: WrapAlignment.center,
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        if (first != null) ...[
-          PressScaleButton(
-            builder: (_, states) => FilledButton.icon(
-              statesController: states,
-              style: PressScaleButton.style,
-              onPressed: first.onPressed,
-              icon: Icon(first.icon),
-              label: UiText(first.label),
+  /// 三格固定（ADR 0059）：重試（或 [remedy]）、換源、單章借源；返回在左上角。
+  Widget _failureWith(ReaderRuntime runtime, SourceFailureRemedy? remedy) =>
+      RemedyOrRetry(
+        remedy: remedy,
+        onRetry: () => unawaited(_retryReader(runtime)),
+        builder: (_, first) => ReaderUnavailableMessage(
+          actions: [
+            first,
+            // 本地書沒有換源，灰著留在原位。
+            AppStateAction(
+              label: '換源',
+              icon: Icons.swap_horiz_rounded,
+              onPressed: _book.isLocal ? null : _changeSource.show,
             ),
-          ),
-          PressScaleButton(
-            builder: (_, states) => OutlinedButton.icon(
-              statesController: states,
-              style: PressScaleButton.style,
-              onPressed: retry,
-              icon: const Icon(Icons.refresh),
-              label: const UiText('重試'),
+            // 開不起來的那一章（ADR 0080）；本地書、還沒有目錄、付費章節灰著。
+            AppStateAction(
+              label: '單章借源',
+              icon: Icons.content_paste_go_rounded,
+              onPressed: switch (runtime.unavailableLocation) {
+                final failed? when _canBorrow(runtime, failed.chapterIndex) =>
+                  () => unawaited(_borrowUnavailable(runtime, failed)),
+                _ => null,
+              },
             ),
-          ),
-        ] else
-          PressScaleButton(
-            builder: (_, states) => FilledButton.icon(
-              statesController: states,
-              style: PressScaleButton.style,
-              onPressed: retry,
-              icon: const Icon(Icons.refresh),
-              label: const UiText('重試'),
-            ),
-          ),
-        // 本地書沒有換源，灰著留在原位（ADR 0059）。
-        PressScaleButton(
-          builder: (_, states) => OutlinedButton.icon(
-            statesController: states,
-            style: PressScaleButton.style,
-            onPressed: _book.isLocal ? null : _changeSource.show,
-            icon: const Icon(Icons.swap_horiz),
-            label: const UiText('換源'),
-          ),
+          ],
         ),
-        // 開不起來的那一章（ADR 0080）；本地書、還沒有目錄、付費章節灰著。
-        PressScaleButton(
-          builder: (_, states) => OutlinedButton.icon(
-            statesController: states,
-            style: PressScaleButton.style,
-            onPressed: switch (runtime.unavailableLocation) {
-              final failed? when _canBorrow(runtime, failed.chapterIndex) =>
-                () => unawaited(_borrowUnavailable(runtime, failed)),
-              _ => null,
-            },
-            icon: const Icon(Icons.content_paste_go_rounded),
-            label: const UiText('單章借源'),
-          ),
-        ),
-        PressScaleButton(
-          builder: (_, states) => TextButton.icon(
-            statesController: states,
-            style: PressScaleButton.style,
-            onPressed: _exit,
-            icon: const Icon(Icons.arrow_back),
-            label: const UiText('返回'),
-          ),
-        ),
-      ],
-    );
-  }
+      );
 
   bool _canBorrow(ReaderRuntime runtime, int chapterIndex) {
     if (_book.isLocal) return false;
@@ -387,14 +336,17 @@ final class ReaderSourceRemedy {
     SourceBrowseRequest request, {
     int? failedChapter,
   }) async {
-    await openSourceVerification(
-      _context(),
-      sourceUrl: _book.origin,
-      sourceName: _book.originName,
-      request: request,
-    );
+    await _openVerification(request);
     if (_mounted()) await _refetchFailed(failedChapter);
   }
+
+  Future<void> _openVerification(SourceBrowseRequest request) =>
+      openSourceVerification(
+        _context(),
+        sourceUrl: _book.origin,
+        sourceName: _book.originName,
+        request: request,
+      );
 
   /// 登入或驗證回來之後重抓：開書失敗的重開；取不到的是別章
   /// （[failedChapter]，例如跳章或捲到下一章時）就跳過去；否則重抓這一章、

@@ -217,20 +217,22 @@ class _ReadingStatsViewState extends State<ReadingStatsView> {
       return _state(
         context,
         AppStateView(
-          icon: Icons.error_outline,
+          icon: Icons.error_outline_rounded,
           title: '閱讀統計載入失敗',
           description: userErrorReason(error),
           tone: AppStateTone.error,
-          primaryAction: AppStateAction(
-            label: _retrying ? '重新載入中…' : '重試',
-            icon: Icons.refresh,
-            onPressed: _retrying
-                ? null
-                : () {
-                    setState(() => _retrying = true);
-                    unawaited(_reload());
-                  },
-          ),
+          actions: [
+            AppStateAction(
+              label: _retrying ? '重新載入中…' : '重試',
+              icon: Icons.refresh_rounded,
+              onPressed: _retrying
+                  ? null
+                  : () {
+                      setState(() => _retrying = true);
+                      unawaited(_reload());
+                    },
+            ),
+          ],
         ),
       );
     }

@@ -1,22 +1,13 @@
 import 'package:flutter/material.dart';
-import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/action_tiles.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 
+export 'package:night_reader/shared/widgets/action_tiles.dart'
+    show AppStateAction;
+
 enum AppStateTone { neutral, error }
-
-class AppStateAction {
-  const AppStateAction({
-    required this.label,
-    required this.onPressed,
-    this.icon,
-  });
-
-  final String label;
-  final VoidCallback? onPressed;
-  final IconData? icon;
-}
 
 /// Shared full-page state for empty, filtered-empty, and recoverable error views.
 class AppStateView extends StatelessWidget {
@@ -25,16 +16,17 @@ class AppStateView extends StatelessWidget {
     required this.icon,
     required this.title,
     this.description,
-    this.primaryAction,
-    this.secondaryAction,
+    this.actions = const [],
     this.tone = AppStateTone.neutral,
   });
 
   final IconData icon;
   final String title;
   final String? description;
-  final AppStateAction? primaryAction;
-  final AppStateAction? secondaryAction;
+
+  /// 一排同樣大小、同樣顏色的方塊，最該按的排第一；最多三個。返回不放這裡，
+  /// 在頁首左上角。
+  final List<AppStateAction> actions;
   final AppStateTone tone;
 
   @override
@@ -61,7 +53,9 @@ class AppStateView extends StatelessWidget {
             constraints: BoxConstraints(minHeight: minHeight),
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 360),
+                constraints: const BoxConstraints(
+                  maxWidth: ActionTileRow.maxWidth,
+                ),
                 child: Semantics(
                   container: true,
                   liveRegion: tone == AppStateTone.error,
@@ -70,13 +64,12 @@ class AppStateView extends StatelessWidget {
                     children: [
                       Icon(icon, size: 40, color: accent),
                       const SizedBox(height: AppSpacing.lg),
-                      UiText(
+                      _BalancedText(
                         title,
                         style: theme.textTheme.titleMedium?.copyWith(
                           color: scheme.onSurface,
                           fontWeight: FontWeight.w600,
                         ),
-                        textAlign: TextAlign.center,
                       ),
                       if (descriptionText != null &&
                           descriptionText.isNotEmpty) ...[
@@ -89,25 +82,9 @@ class AppStateView extends StatelessWidget {
                           ),
                         ),
                       ],
-                      if (primaryAction != null || secondaryAction != null) ...[
+                      if (actions.isNotEmpty) ...[
                         const SizedBox(height: AppSpacing.xl),
-                        Wrap(
-                          alignment: WrapAlignment.center,
-                          spacing: AppSpacing.sm,
-                          runSpacing: AppSpacing.sm,
-                          children: [
-                            if (primaryAction != null)
-                              _StateActionButton(
-                                action: primaryAction!,
-                                emphasis: _ActionEmphasis.filled,
-                              ),
-                            if (secondaryAction != null)
-                              _StateActionButton(
-                                action: secondaryAction!,
-                                emphasis: _ActionEmphasis.text,
-                              ),
-                          ],
-                        ),
+                        ActionTileRow(actions: actions),
                       ],
                     ],
                   ),
@@ -121,7 +98,7 @@ class AppStateView extends StatelessWidget {
   }
 }
 
-/// 置中的多行說明：每行排得一樣寬，最後一行不會只剩一兩個字（中文沒有
+/// 置中的多行標題與說明：每行排得一樣寬，最後一行不會只剩一兩個字（中文沒有
 /// 空白可斷，照最大寬度排常把最後一個字擠到下一行）。行數維持照最大寬度
 /// 排的行數，只把寬度收到不多出一行的最窄值。
 class _BalancedText extends StatelessWidget {
@@ -177,53 +154,5 @@ class _BalancedText extends StatelessWidget {
         );
       },
     );
-  }
-}
-
-enum _ActionEmphasis { filled, text }
-
-class _StateActionButton extends StatelessWidget {
-  const _StateActionButton({required this.action, required this.emphasis});
-
-  final AppStateAction action;
-  final _ActionEmphasis emphasis;
-
-  @override
-  Widget build(BuildContext context) =>
-      PressScaleButton(builder: (_, states) => _button(states));
-
-  Widget _button(WidgetStatesController states) {
-    switch (emphasis) {
-      case _ActionEmphasis.filled:
-        return action.icon == null
-            ? FilledButton(
-                statesController: states,
-                style: PressScaleButton.style,
-                onPressed: action.onPressed,
-                child: UiText(action.label),
-              )
-            : FilledButton.icon(
-                statesController: states,
-                style: PressScaleButton.style,
-                onPressed: action.onPressed,
-                icon: Icon(action.icon),
-                label: UiText(action.label),
-              );
-      case _ActionEmphasis.text:
-        return action.icon == null
-            ? TextButton(
-                statesController: states,
-                style: PressScaleButton.style,
-                onPressed: action.onPressed,
-                child: UiText(action.label),
-              )
-            : TextButton.icon(
-                statesController: states,
-                style: PressScaleButton.style,
-                onPressed: action.onPressed,
-                icon: Icon(action.icon),
-                label: UiText(action.label),
-              );
-    }
   }
 }

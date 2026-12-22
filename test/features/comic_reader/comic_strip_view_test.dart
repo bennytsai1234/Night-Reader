@@ -244,12 +244,12 @@ void main() {
     expect(harness.last, const ComicLocation(0, 0));
   });
 
-  testWidgets('單張需要驗證時讓驗證排第一，完成後重試', (tester) async {
+  testWidgets('單張需要驗證時「重試」換成驗證，完成後重抓', (tester) async {
     final source = FakeComicSource()..failingPages.add((0, 0));
     final harness = _Harness(source);
     await harness.pump(
       tester,
-      webUrlOpener: (_) => fail('不應開網頁'),
+      webUrlOpener: (_) {},
       remedyFor: (_) => SourceFailureRemedy(
         label: '前往驗證',
         icon: Icons.lock,
@@ -259,11 +259,8 @@ void main() {
         },
       ),
     );
-    expect(find.text('用網頁開啟'), findsNothing);
-    expect(
-      tester.getCenter(find.text('前往驗證')).dx,
-      lessThan(tester.getCenter(find.text('重試')).dx),
-    );
+    expect(find.text('用網頁開啟'), findsOneWidget);
+    expect(find.text('重試'), findsNothing);
     await tester.tap(find.text('前往驗證'));
     await harness.settle(tester);
     expect(find.text('這張圖載不到'), findsNothing);
@@ -282,7 +279,7 @@ void main() {
     expect(harness.last, const ComicLocation(0, 0));
   });
 
-  testWidgets('要登入才讀得到的一話：給「登入」排在「重試」前面，登入後重抓', (tester) async {
+  testWidgets('要登入才讀得到的一話：「重試」換成「登入」，登入後重抓', (tester) async {
     final source = _LockedSource();
     var runs = 0;
     final harness = _Harness(source);
@@ -299,11 +296,7 @@ void main() {
       ),
     );
     expect(find.text('登入'), findsOneWidget);
-    expect(find.text('重試'), findsOneWidget);
-    expect(
-      tester.getCenter(find.text('登入')).dx,
-      lessThan(tester.getCenter(find.text('重試')).dx),
-    );
+    expect(find.text('重試'), findsNothing);
 
     await tester.tap(find.text('登入'));
     await harness.settle(tester);
@@ -311,6 +304,29 @@ void main() {
     // 重抓錨點那一話，放上去後先拿後面兩話。
     expect(source.requestedChapters, [0, 0, 1, 2]);
     expect(harness.last, const ComicLocation(0, 0));
+  });
+
+  testWidgets('登入頁回來什麼都沒變：不自己重抓，給「重試」；重抓又失敗再給「登入」', (tester) async {
+    final source = _LockedSource();
+    final harness = _Harness(source);
+    await harness.pump(
+      tester,
+      remedyFor: (error) => SourceFailureRemedy(
+        label: '登入',
+        icon: Icons.login_rounded,
+        run: (context) async => false,
+      ),
+    );
+    await tester.tap(find.text('登入'));
+    await harness.settle(tester);
+    expect(source.requestedChapters, [0]);
+    expect(find.text('登入'), findsNothing);
+
+    await tester.tap(find.text('重試'));
+    await harness.settle(tester);
+    expect(source.requestedChapters, [0, 0]);
+    expect(find.text('登入'), findsOneWidget);
+    expect(find.text('重試'), findsNothing);
   });
 
   testWidgets('點一下回報點在九格的哪一格；慣性滑動中按下去只停下來', (tester) async {

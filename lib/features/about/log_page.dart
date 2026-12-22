@@ -170,15 +170,17 @@ class _LogPageState extends State<LogPage> {
       case _LogStatus.error:
         return AppStateView(
           key: const ValueKey('error'),
-          icon: Icons.error_outline,
+          icon: Icons.error_outline_rounded,
           title: '${widget.title}載入失敗',
           description: userErrorReason(_loadError!),
           tone: AppStateTone.error,
-          primaryAction: AppStateAction(
-            label: '重試',
-            icon: Icons.refresh,
-            onPressed: _loadLogs,
-          ),
+          actions: [
+            AppStateAction(
+              label: '重試',
+              icon: Icons.refresh_rounded,
+              onPressed: _loadLogs,
+            ),
+          ],
         );
       case _LogStatus.loaded:
         if (!_hasLogs) {

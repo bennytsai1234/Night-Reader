@@ -71,14 +71,17 @@ class _LicensesPageState extends State<LicensesPage> {
         icon: Icons.description_outlined,
         title: '開源許可證載入失敗',
         description: userErrorReason(error),
-        primaryAction: AppStateAction(
-          label: '重試',
-          onPressed: () {
-            if (_error == null) return;
-            setState(() => _error = null);
-            _load();
-          },
-        ),
+        actions: [
+          AppStateAction(
+            label: '重試',
+            icon: Icons.refresh_rounded,
+            onPressed: () {
+              if (_error == null) return;
+              setState(() => _error = null);
+              _load();
+            },
+          ),
+        ],
         tone: AppStateTone.error,
       );
     }

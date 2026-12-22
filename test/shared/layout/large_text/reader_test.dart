@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/bookmark_dao.dart';
 import 'package:night_reader/core/database/dao/highlight_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
@@ -17,6 +18,7 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 
 import '../../../support/app_harness.dart';
 import '../../../support/large_text.dart';
+import '../../../support/login_wall_seeds.dart';
 
 final _rules = [
   ReplaceRule(
@@ -62,7 +64,21 @@ Future<void> _seed() async {
       totalChapterNum: 12,
       durChapterTime: DateTime(2026, 12, 1).millisecondsSinceEpoch,
     ),
+    lockedBook('上鎖的書'),
+    // 檔案已經不在的本地書。
+    Book(
+      bookUrl: 'local:///gone/搬走的書.txt',
+      origin: 'loc_book',
+      originName: '搬走的書.txt',
+      name: '搬走的書',
+      author: '佚名',
+      type: 256,
+      isInBookshelf: true,
+      totalChapterNum: 12,
+      durChapterTime: DateTime(2026, 12, 1).millisecondsSinceEpoch,
+    ),
   ]);
+  await getIt<BookSourceDao>().upsert(lockedSource());
   await getIt<ReplaceRuleDao>().upsertAll(_rules);
   await getIt<BookmarkDao>().upsertAll([
     Bookmark(
@@ -151,6 +167,17 @@ void main() {
           ),
         ),
         'reader_unavailable': tapping(['失落的書']),
+        'reader_unavailable_login': (tester) async {
+          await tester.runAsync(installLoginWall);
+          await tapOn(tester, '上鎖的書');
+        },
+        'reader_unavailable_local': tapping(['搬走的書']),
+        'reader_unavailable_menu': (tester) async {
+          await tapOn(tester, '失落的書');
+          // 失敗畫面的留白處點一下叫出選單。
+          await tester.tapAt(const Offset(300, 110));
+          await settleScreen(tester);
+        },
         // 會清掉書籤與標註，放最後。
         'reader_toc_bookmarks_empty': (tester) async {
           await reopenAppAfter(tester, () async {
