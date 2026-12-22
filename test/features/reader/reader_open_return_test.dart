@@ -1,14 +1,22 @@
 // 開書與返回書架的動畫幀只畫已經建好的東西（ADR 0037 策略一）：開書的
 // 換頁只建頁首頁尾、紙與骨架，上下選單等正文掀開、畫面停下才建；返回時
 // 畫面上這一頁在返回動畫開始前就記好，拆閱讀頁的那一幀不再量。
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/core/database/dao/book_dao.dart';
+import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/features/reader/features/menu/reader_bottom_menu.dart';
 import 'package:night_reader/features/reader/features/menu/reader_top_menu.dart';
 import 'package:night_reader/features/reader/screen/reader_page.dart';
 import 'package:night_reader/features/reader/screen/reader_page_shell.dart';
 import 'package:night_reader/features/reader/text_view/overlay/reader_skeleton_page.dart';
+import 'package:night_reader/features/reader/text_view/overlay/reader_unavailable_message.dart';
+import 'package:night_reader/features/reader/text_view/reader_text_view.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -16,11 +24,22 @@ import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
 
 void main() {
-  Future<void> openApp(WidgetTester tester) async {
+  Future<void> openApp(
+    WidgetTester tester, {
+    Map<String, Object> prefs = const {},
+    bool withContent = true,
+    bool onlyReadBook = false,
+  }) async {
     setUpPhone(tester);
     await tester.runAsync(() async {
-      await setUpApp();
-      await seedLibrary();
+      await setUpApp(prefs: prefs);
+      await seedLibrary(withContent: withContent);
+      if (onlyReadBook) {
+        final books = getIt<BookDao>();
+        for (final book in await books.getInBookshelf()) {
+          if (book.bookUrl != kBookUrl) await books.deleteByUrl(book.bookUrl);
+        }
+      }
     });
     await pumpApp(tester);
     await rest(tester);
@@ -101,6 +120,90 @@ void main() {
     expect(shown(), allOf(greaterThan(0), lessThan(1)), reason: '接著照常滑入');
 
     await waitForText(tester);
+    expect(find.byType(ReaderBottomMenu), findsOneWidget);
+    await tearDownApp(tester);
+  });
+
+  /// 只畫 App 自己排的幀，直到連續 [quiet] 沒有要畫的：多推一幀，本來
+  /// 等不到下一幀的檢查就被推過去了。
+  Future<void> drawOwnFrames(
+    WidgetTester tester, {
+    bool Function()? until,
+    Duration quiet = const Duration(seconds: 1),
+  }) async {
+    const step = Duration(milliseconds: 16);
+    var idle = Duration.zero;
+    for (var i = 0; idle < quiet && !(until?.call() ?? false); i++) {
+      expect(i, lessThan(2000), reason: '畫面一直沒有停下');
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      if (tester.binding.hasScheduledFrame) {
+        idle = Duration.zero;
+        await tester.pump(step);
+      } else {
+        idle += step;
+        await tester.binding.delayed(step);
+      }
+    }
+  }
+
+  testWidgets('頁首頁尾都不顯示、掀紙時重抓這一章又失敗：畫面停下後選單照樣建好', (tester) async {
+    await openApp(
+      tester,
+      // 別的書沒有正文，書架自動下載會替它們重畫，補上這裡要等的那一幀。
+      onlyReadBook: true,
+      prefs: {
+        PreferKey.readerHeaderInfo: '0,0',
+        PreferKey.readerFooterInfo: '0,0',
+      },
+    );
+    await tapBook(tester);
+    await drawOwnFrames(
+      tester,
+      until: () => visibleVeil()?.isRevealing ?? false,
+    );
+    expect(find.byType(ReaderTopMenu), findsNothing);
+
+    // 書源五秒後才回覆找不到這一章。
+    await tester.runAsync(() async {
+      await getIt<BookSourceDao>().upsertAll([
+        BookSource.fromJson({
+          'bookSourceUrl': kOrigin,
+          'bookSourceName': '範例書閣',
+          'ruleContent': {'content': 'id.content@html'},
+        }),
+      ]);
+      await installFakeSite(latency: const Duration(seconds: 5));
+    });
+    // 重抓期間舊正文留在畫面上，紙照常掀完、畫面停下；這時才知道抓不到，
+    // 之後沒有東西要動。
+    final runtime = tester
+        .widget<ReaderTextView>(find.byType(ReaderTextView))
+        .runtime;
+    final failed = Completer<bool>();
+    final reload = runtime.reloadContentPreservingLocation(
+      refetch: true,
+      onUnavailable: (_, _) {},
+    );
+    unawaited(reload.then(failed.complete));
+    await drawOwnFrames(tester);
+    expect(visibleVeil(), isNull);
+    expect(failed.isCompleted, isFalse, reason: '畫面停下時還沒回覆');
+    expect(find.byType(ReaderTopMenu), findsNothing);
+    await drawOwnFrames(tester, quiet: const Duration(seconds: 6));
+    expect(failed.isCompleted, isTrue);
+    expect(await failed.future, isFalse, reason: '抓不到');
+    expect(visibleVeil(), isNull);
+    expect(find.byType(ReaderTopMenu), findsOneWidget);
+    expect(find.byType(ReaderBottomMenu), findsOneWidget);
+    await tearDownApp(tester);
+  });
+
+  testWidgets('開書取不到正文：停在錯誤畫面後選單自己建好', (tester) async {
+    await openApp(tester, withContent: false);
+    await tapBook(tester);
+    await drawOwnFrames(tester);
+    expect(find.byType(ReaderUnavailableMessage), findsOneWidget);
+    expect(find.byType(ReaderTopMenu), findsOneWidget);
     expect(find.byType(ReaderBottomMenu), findsOneWidget);
     await tearDownApp(tester);
   });
