@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -67,13 +68,18 @@ class _SourceKind extends SyncKind {
 class _MemoryBases extends SyncBaseStorage {
   final Map<String, Map<String, Object?>> files = {};
 
+  /// 寫不進去（例如手機空間滿了）。
+  Object? writeError;
+
   @override
   Future<Map<String, Object?>> readJson(String name) async =>
       Map.of(files[name] ?? const {});
 
   @override
-  Future<void> writeJson(String name, Map<String, Object?> json) async =>
-      files[name] = Map.of(json);
+  Future<void> writeJson(String name, Map<String, Object?> json) async {
+    if (writeError case final error?) throw error;
+    files[name] = Map.of(json);
+  }
 
   @override
   Future<void> clear() async => files.clear();
@@ -87,11 +93,12 @@ void main() {
     _Store store, {
     List<SyncKind> Function(SyncService)? kinds,
     bool inSpace = false,
+    _MemoryBases? bases,
   }) async {
     final sync = SyncService(
       runner: runSyncWorkInline,
       storeFactory: (space, _, _) => space == SyncSpace.none ? null : store,
-      bases: _MemoryBases(),
+      bases: bases ?? _MemoryBases(),
       kinds: kinds,
     );
     await tester.pumpWidget(
@@ -136,6 +143,20 @@ void main() {
 
     expect(find.text('連線 WebDAV 失敗：帳號或密碼不對'), findsOneWidget);
     expect(await SyncSettings().space(), SyncSpace.none);
+  });
+
+  testWidgets('連得上、但紀錄寫不進手機：說明原因，還能再按', (tester) async {
+    final bases = _MemoryBases()
+      ..writeError = const FileSystemException('disk');
+    await pump(tester, _Store(), bases: bases);
+    await tester.enterText(find.byType(TextField).at(0), 'https://dav.example');
+    await tester.tap(find.text('連線並開始全面同步'));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('連線 WebDAV 失敗：讀寫檔案失敗'), findsOneWidget);
+    expect(find.text('連線中…'), findsNothing);
   });
 
   testWidgets('連線中在密碼欄按鍵盤的完成，不會再送出一次', (tester) async {
