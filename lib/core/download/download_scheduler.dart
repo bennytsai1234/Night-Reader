@@ -18,6 +18,14 @@ import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 mixin DownloadScheduler on DownloadBase {
   final Set<String> _addingTaskUrls = <String>{};
 
+  /// 正在排進佇列、還沒排好就被讀者從佇列刪掉的書：那次排入作廢。
+  final Set<String> _removedWhileAdding = <String>{};
+
+  /// 讀者從佇列刪掉 [bookUrl]：同時正在排進來的那一次也不要了。
+  void cancelAdding(String bookUrl) {
+    if (_addingTaskUrls.contains(bookUrl)) _removedWhileAdding.add(bookUrl);
+  }
+
   /// 暫停全部時等到繼續；這本書退役或這一輪被停下（[cancelToken]，例如
   /// 讀者從佇列刪掉它）時不再等，回傳 false。
   Future<bool> waitUntilTaskRunnable(
@@ -230,7 +238,8 @@ mixin DownloadScheduler on DownloadBase {
           final stored = await bookDao.getByUrl(bookUrl);
           if (stored == null ||
               !stored.isInBookshelf ||
-              isTaskRetiring(bookUrl)) {
+              isTaskRetiring(bookUrl) ||
+              _removedWhileAdding.contains(bookUrl)) {
             return false;
           }
           await downloadDao.upsert(task);
@@ -241,6 +250,8 @@ mixin DownloadScheduler on DownloadBase {
         await downloadDao.upsert(task);
       }
       await rememberKind(bookUrl);
+      // 寫進資料庫之後才刪的，那一列已由刪除清掉，這裡不放回清單。
+      if (_removedWhileAdding.contains(bookUrl)) return dropped;
 
       existingIndex = tasks.indexWhere((t) => t.bookUrl == bookUrl);
       if (existingIndex != -1) {
@@ -255,6 +266,7 @@ mixin DownloadScheduler on DownloadBase {
       return DownloadRequestOutcome.queued;
     } finally {
       _addingTaskUrls.remove(bookUrl);
+      _removedWhileAdding.remove(bookUrl);
       completeTaskActivity(bookUrl);
     }
   }

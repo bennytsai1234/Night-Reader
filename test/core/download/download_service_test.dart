@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
@@ -937,6 +938,69 @@ void main() {
       final stored = await db.downloadDao.getAll();
       expect(stored.map((t) => t.bookName), ['甲', '乙', '丙']);
       expect(stored.last.lastErrorMessage, '逾時');
+    });
+
+    test('自動下載正要把舊任務排回去時刪掉它，不會又出現；仍可復原', () async {
+      const url = 'https://undo.example/丙';
+      await db.bookDao.upsert(
+        Book(
+          bookUrl: url,
+          origin: 'https://undo.example',
+          name: '丙',
+          isInBookshelf: true,
+        ),
+      );
+      addTearDown(() => db.bookDao.deleteByUrl(url));
+      final revision = await db.bookDao.revisionOf(url);
+
+      final adding = service.queueShelfDownload(
+        revision: revision,
+        bookName: '丙',
+        totalCount: 10,
+      );
+      final removal = service.removeTask(url)!;
+
+      expect(await adding, isFalse);
+      expect(service.tasks.map((t) => t.bookName), ['甲', '乙']);
+      expect(
+        (await db.downloadDao.getAll()).map((t) => t.bookName),
+        isNot(contains('丙')),
+      );
+
+      await service.restoreTask(removal);
+      expect(service.tasks.map((t) => t.bookName), ['甲', '乙', '丙']);
+    });
+
+    test('自動下載已寫進資料庫、還沒放上清單時刪掉，也不會又出現', () async {
+      const url = 'https://undo.example/丙';
+      await db.bookDao.upsert(
+        Book(
+          bookUrl: url,
+          origin: 'https://undo.example',
+          name: '丙',
+          isInBookshelf: true,
+        ),
+      );
+      addTearDown(() => db.bookDao.deleteByUrl(url));
+      final revision = await db.bookDao.revisionOf(url);
+      final stored = db
+          .tableUpdates(TableUpdateQuery.onTable(db.downloadTasks))
+          .first
+          .then((_) => service.removeTask(url));
+
+      final added = await service.queueShelfDownload(
+        revision: revision,
+        bookName: '丙',
+        totalCount: 10,
+      );
+      await stored;
+
+      expect(added, isFalse);
+      expect(service.tasks.map((t) => t.bookName), ['甲', '乙']);
+      expect(
+        (await db.downloadDao.getAll()).map((t) => t.bookName),
+        isNot(contains('丙')),
+      );
     });
 
     test('刪掉時正在下載的，放回來排隊重抓；暫停的照舊暫停', () async {
