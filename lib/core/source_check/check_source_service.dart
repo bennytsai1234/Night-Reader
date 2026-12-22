@@ -349,19 +349,17 @@ class _SourceCheckExecutionPool {
   final Future<SourceCheckEntry?> Function(String sourceUrl) checkSource;
   final Future<SourceCheckEntry?> Function(String sourceUrl, Object error)
   recordFailure;
-  final void Function() onTaskDone;
   final bool Function() shouldContinue;
 
-  /// 一個書源校驗完、而且當時還沒被停下（停下時被打斷的不算，接著做時重校）。
-  final SourceCheckFinished? onFinished;
+  /// 一個書源校驗完（停下時被打斷的不算，接著做時重校）。
+  final SourceCheckFinished onFinished;
 
   _SourceCheckExecutionPool({
     required this.workerCount,
     required this.checkSource,
     required this.recordFailure,
-    required this.onTaskDone,
     required this.shouldContinue,
-    this.onFinished,
+    required this.onFinished,
   });
 
   Future<List<SourceCheckEntry?>> run(List<String> sourceUrls) async {
@@ -386,10 +384,10 @@ class _SourceCheckExecutionPool {
           );
           results[task.index] = await recordFailure(task.sourceUrl, error);
         } finally {
-          if (shouldContinue()) {
-            onFinished?.call(task.sourceUrl, results[task.index]);
+          // 停下的那一刻剛好有結果的也算校驗完；沒有結果的是被打斷了。
+          if (shouldContinue() || results[task.index] != null) {
+            onFinished(task.sourceUrl, results[task.index]);
           }
-          onTaskDone();
         }
       }
     }
@@ -592,12 +590,12 @@ class CheckSourceService extends ChangeNotifier {
         checkSource: (url) =>
             _checkSingleSourceWithBudget(url, config, onResult),
         recordFailure: _recordUnexpectedSourceFailure,
-        onTaskDone: () {
+        shouldContinue: () => isChecking,
+        onFinished: (url, entry) {
           _currentCount++;
           _notifyIfAlive();
+          onFinished?.call(url, entry);
         },
-        shouldContinue: () => isChecking,
-        onFinished: onFinished,
       ).run(normalizedUrls);
     } catch (_) {
       // 夜讀自己的校驗流程出錯（記錄錯誤時又讀不到書源）：這一輪沒有結果，
