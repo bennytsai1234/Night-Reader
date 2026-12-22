@@ -1526,6 +1526,253 @@ void main() {
     await timed.stop();
   });
 
+  group('定時快到時漸漸變小聲', () {
+    late DateTime now;
+    late AudiobookPlayer timed;
+
+    /// 設過的音量（不含停妥）。
+    List<double> volumes() => engine.volumeLog.nonNulls.toList();
+
+    /// 播了 [elapsed]，引擎照常回報位置。
+    void listen(Duration elapsed) {
+      now = now.add(elapsed);
+      engine.advance(engine.position + elapsed);
+    }
+
+    /// 播到定時剩 [left]。
+    void listenUntilLeft(Duration left) =>
+        listen(timed.sleepTimer.remaining! - left);
+
+    /// 時間到：倒數接著走時已經沒有剩。
+    Future<void> expire() async {
+      now = now.add(timed.sleepTimer.remaining!);
+      engine
+        ..buffer(true)
+        ..buffer(false);
+      await pumpEventQueue();
+    }
+
+    setUp(() async {
+      SharedPreferences.setMockInitialValues({PreferKey.ttsTimer: 15});
+      now = DateTime(2026, 12, 22, 22);
+      timed = AudiobookPlayer(
+        engine: () => engine,
+        bookDao: bookDao,
+        chapterDao: ChapterDao(db),
+        sourceDao: sourceDao,
+        sourceService: source,
+        sync: sync,
+        playback: playback,
+        audioFocus: focus,
+        random: Random(1),
+        now: () => now,
+      );
+      await timed.open(book);
+    });
+
+    tearDown(() async {
+      await pumpEventQueue();
+      timed.dispose();
+    });
+
+    test('剩 30 秒以上不動音量，最後 30 秒一路變小、不跳階', () {
+      listen(const Duration(minutes: 10));
+      listenUntilLeft(const Duration(seconds: 30));
+      expect(volumes(), isEmpty);
+
+      while (timed.sleepTimer.remaining! > Duration.zero) {
+        listen(const Duration(milliseconds: 500));
+      }
+      final faded = volumes();
+      expect(faded, hasLength(60));
+      var last = 1.0;
+      for (final volume in faded) {
+        expect(last - volume, closeTo(1 / 60, 1e-9));
+        last = volume;
+      }
+      expect(last, 0);
+    });
+
+    test('時間到先停妥，才回到原本的音量；再播是原本的音量、重新倒數', () async {
+      listenUntilLeft(const Duration(seconds: 3));
+      expect(engine.volume, closeTo(0.1, 1e-9));
+      engine.silenceGate = Completer<void>();
+      await expire();
+      expect(timed.playing, isFalse);
+      expect(engine.volume, 0, reason: '還沒停妥，不能變大聲');
+
+      engine.silenceGate!.complete();
+      await pumpEventQueue();
+      expect(engine.volumeLog.sublist(engine.volumeLog.length - 3), [
+        0,
+        null,
+        1,
+      ]);
+
+      await timed.play();
+      expect(timed.playing, isTrue);
+      expect(engine.volume, 1);
+      expect(timed.sleepTimer.remaining, const Duration(minutes: 15));
+    });
+
+    test('時間到、還沒停妥就又按播放：照新的倒數，原本的音量', () async {
+      listenUntilLeft(const Duration(seconds: 3));
+      engine.silenceGate = Completer<void>();
+      await expire();
+      await timed.play();
+      expect(engine.volume, 1);
+
+      listenUntilLeft(const Duration(seconds: 15));
+      engine.silenceGate!.complete();
+      await pumpEventQueue();
+      expect(engine.volume, 0.5, reason: '晚到的停妥不動新的倒數');
+    });
+
+    test('最後 30 秒內換定時或關掉定時，馬上回到原本的音量', () async {
+      listenUntilLeft(const Duration(seconds: 15));
+      expect(engine.volume, 0.5);
+      var choosing = timed.sleepTimer.choose(SleepTimerOption.minutes30);
+      expect(engine.volume, 1);
+      await choosing;
+
+      listenUntilLeft(const Duration(seconds: 6));
+      expect(engine.volume, 0.2);
+      choosing = timed.sleepTimer.choose(SleepTimerOption.off);
+      expect(engine.volume, 1);
+      await choosing;
+      listen(const Duration(minutes: 5));
+      expect(engine.volume, 1);
+      expect(timed.playing, isTrue);
+    });
+
+    test('最後 30 秒內暫停、緩衝時音量停住，再播從剩下的時間接著變小', () async {
+      listenUntilLeft(const Duration(seconds: 15));
+      await timed.pause();
+      now = now.add(const Duration(minutes: 5));
+      await timed.play();
+      expect(engine.volume, 0.5);
+
+      engine.buffer(true);
+      now = now.add(const Duration(minutes: 5));
+      engine.advance(engine.position);
+      expect(engine.volume, 0.5);
+      engine.buffer(false);
+      expect(engine.volume, 0.5);
+
+      listen(const Duration(seconds: 6));
+      expect(engine.volume, closeTo(0.3, 1e-9));
+      expect(volumes(), isNot(contains(1)));
+    });
+
+    test('最後 30 秒內自動接下一集、換集：照剩下的時間接著變小', () async {
+      await timed.playChapter(1);
+      listenUntilLeft(const Duration(seconds: 15));
+      final opened = engine.nextOpen;
+      engine.finish();
+      await opened;
+      await pumpEventQueue();
+      expect(timed.chapterIndex, 2);
+      expect(timed.playing, isTrue);
+      expect(engine.volume, 0.5);
+
+      listen(const Duration(seconds: 6));
+      await timed.next();
+      expect(timed.chapterIndex, 3);
+      expect(timed.playing, isTrue);
+      listen(const Duration(seconds: 6));
+      expect(engine.volume, closeTo(0.1, 1e-9));
+      expect(volumes(), isNot(contains(1)));
+    });
+
+    test('變小聲途中停止：停妥才還原，再開的書是原本的音量', () async {
+      listenUntilLeft(const Duration(seconds: 15));
+      engine.stopGate = Completer<void>();
+      final stopping = timed.stop();
+      await pumpEventQueue();
+      expect(engine.volume, 0.5);
+      engine.stopGate!.complete();
+      await stopping;
+      expect(engine.volume, 1);
+
+      await timed.open(await stored());
+      expect(timed.playing, isTrue);
+      expect(engine.volume, 1);
+      expect(timed.sleepTimer.remaining, const Duration(minutes: 15));
+    });
+
+    test('變小聲途中開別本：新的一本是原本的音量', () async {
+      final other = Book(
+        bookUrl: 'https://audio.test/book/2',
+        origin: 'https://audio.test',
+        name: '夜航',
+        type: SourceType.audio,
+      );
+      await bookDao.upsert(other);
+      await ChapterDao(db).insertChapters([
+        BookChapter(
+          url: 'https://audio.test/other1',
+          title: '第 1 集',
+          bookUrl: other.bookUrl,
+          index: 0,
+        ),
+      ]);
+      listenUntilLeft(const Duration(seconds: 15));
+      await timed.open(other);
+
+      expect(timed.book!.bookUrl, other.bookUrl);
+      expect(timed.playing, isTrue);
+      expect(engine.volume, 1);
+    });
+
+    test('定時最短 1 分鐘：前 30 秒是原本的音量', () async {
+      await timed.sleepTimer.setCustomMinutes(0);
+      await timed.sleepTimer.choose(SleepTimerOption.custom);
+      listen(const Duration(seconds: 30));
+      expect(volumes(), isEmpty);
+      listen(const Duration(seconds: 15));
+      expect(engine.volume, 0.5);
+    });
+
+    test('設不了音量：照樣播，時間到照樣停；設得了時回到原本的音量', () async {
+      engine.failVolume = true;
+      listenUntilLeft(const Duration(seconds: 15));
+      await pumpEventQueue();
+      expect(timed.playing, isTrue);
+      expect(timed.error, isNull);
+
+      engine.failVolume = false;
+      listen(const Duration(seconds: 9));
+      expect(engine.volume, 0.2);
+      engine.failVolume = true;
+      await expire();
+      expect(timed.playing, isFalse);
+      expect(engine.playing, isFalse);
+
+      engine.failVolume = false;
+      await timed.play();
+      expect(engine.volume, 1);
+    });
+
+    test('沒在變小聲時不設音量，系統壓低的聲音不被蓋掉', () async {
+      focusSession.interruptionEvents.add(
+        AudioInterruptionEvent(true, AudioInterruptionType.duck),
+      );
+      await pumpEventQueue();
+      listen(const Duration(minutes: 1));
+      await timed.pause();
+      await timed.play();
+      await timed.next();
+      focusSession.interruptionEvents.add(
+        AudioInterruptionEvent(false, AudioInterruptionType.duck),
+      );
+      await pumpEventQueue();
+      listen(const Duration(minutes: 1));
+
+      expect(timed.playing, isTrue);
+      expect(volumes(), isEmpty);
+    });
+  });
+
   test('暫停時把位置以毫秒存進閱讀進度', () async {
     await player.open(book);
     engine.advance(const Duration(minutes: 3, seconds: 7));

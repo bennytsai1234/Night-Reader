@@ -141,7 +141,10 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
        _audioFocus = audioFocus ?? AudioFocus.instance,
        _random = random ?? Random(),
        _now = now ?? DateTime.now {
-    sleepTimer = SleepTimer(onExpired: () => unawaited(pause()), now: now);
+    sleepTimer = SleepTimer(
+      onExpired: () => unawaited(_pauseForSleep()),
+      now: now,
+    )..addListener(_followSleepTimer);
     _moves = AppEventBus()
         .onName(AppEventBus.sourceMoved)
         .listen((event) => _followMove(event.data as SourceMovedEvent));
@@ -179,6 +182,9 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   static const double minSpeed = 0.5;
   static const double maxSpeed = 3;
   static const double defaultSpeed = 1;
+
+  /// 定時剩這麼久時開始漸漸變小聲，時間到剛好沒有聲音。
+  static const Duration sleepFade = Duration(seconds: 30);
 
   /// 開書時同步的閱讀進度還沒做完，最多等這麼久再照這台的位置開。
   static const Duration openGrace = Duration(milliseconds: 500);
@@ -268,6 +274,9 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 播不出來的這一集按播放會重新開，引擎再回報什麼也不算。
   bool _engineHolds = false;
   double _speed = defaultSpeed;
+
+  /// 交給引擎的音量；上次沒設成時是 null，下次照樣再設。
+  double? _volume = 1;
 
   /// 建立播放器時讀上次的倍速與 [_listener]；開書先等它。
   late final Future<void> _prefsLoaded;
@@ -983,6 +992,44 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     if (_book != null) _sync.requestSyncProgressFirst();
   }
 
+  /// 定時到了：先停再回到原本的音量，停妥之前不會突然變大聲。等的時候又
+  /// 開始播的照新的倒數。
+  Future<void> _pauseForSleep() async {
+    try {
+      await pause();
+    } finally {
+      if (sleepTimer.remaining == null) _setVolume(1);
+    }
+  }
+
+  /// 音量照定時剩下的時間：最後 [sleepFade] 漸漸變小，其他時候是原本的音量。
+  /// 倒數停住（暫停、緩衝、換集）時音量跟著停住，加時或關掉定時馬上回來。
+  /// 播著時跟著播放位置更新，倒數有變時也叫。
+  void _followSleepTimer() {
+    final left = sleepTimer.remaining;
+    if (left != null) {
+      _setVolume(min(1, left.inMicroseconds / sleepFade.inMicroseconds));
+    } else if (_book == null || sleepTimer.duration == null) {
+      _setVolume(1);
+    }
+    // 其餘是定時剛到、引擎還沒停妥：音量留在最小，停好了才還原
+    // （[_pauseForSleep]）。
+  }
+
+  /// 只在音量要變時才設，系統壓低音量時不會把它蓋掉。設不成只記下來：不停
+  /// 播放，也不擋定時到了要停。
+  void _setVolume(double volume) {
+    final engine = _engine;
+    if (engine == null || volume == _volume) return;
+    _volume = volume;
+    unawaited(
+      engine.setVolume(volume).catchError((Object error) {
+        _volume = null;
+        AppLog.d('設有聲書音量失敗：$error');
+      }),
+    );
+  }
+
   Future<void> toggle() => playing ? pause() : play();
 
   Future<void> seek(Duration to) async {
@@ -1230,6 +1277,7 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
 
   void _onPosition(Duration at) {
     if (!_engineHolds || _phase == AudiobookPhase.loading) return;
+    _followSleepTimer();
     position.value = at;
     if (_sounding) {
       _heardAt = _now();
