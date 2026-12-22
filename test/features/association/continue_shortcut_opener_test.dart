@@ -229,6 +229,40 @@ void main() {
     await tearDownApp(tester);
   });
 
+  testWidgets('點捷徑時已經開著「加入書架？」：等使用者回答，不替人選不加入', (tester) async {
+    const unshelved = 'https://www.example.com/book/9000/';
+    final book = Book(bookUrl: unshelved, origin: kOrigin, name: '試讀的書');
+    await open(tester);
+    // 開 App 會清掉上次留下的未上架書，之後才放進去。
+    await settle(tester);
+    await tester.runAsync(() => getIt<BookDao>().upsert(book));
+    unawaited(rootNavigatorKey.currentState!.push(BookOpenRoute(book: book)));
+    await settle(tester);
+    final question = find.text('把《試讀的書》加入書架？');
+    unawaited(rootNavigatorKey.currentState!.maybePop());
+    await until(tester, () => question.evaluate().isNotEmpty);
+    await settle(tester);
+
+    platform.tap(kBookUrl);
+    await settle(tester);
+    await settle(tester);
+    expect(question, findsOneWidget);
+    expect(readingUrl(), unshelved);
+    final kept = await tester.runAsync(
+      () => getIt<BookDao>().getByUrl(unshelved),
+    );
+    expect(kept, isNotNull);
+
+    await tester.tap(find.text('加入書架').last);
+    await until(tester, () => readingUrl() == kBookUrl);
+    final added = await tester.runAsync(
+      () => getIt<BookDao>().getByUrl(unshelved),
+    );
+    expect(added!.isInBookshelf, isTrue);
+    await settle(tester);
+    await tearDownApp(tester);
+  });
+
   testWidgets('指著已經移出書架的書：提示，不換頁', (tester) async {
     await open(tester);
     platform.tap('https://www.example.com/book/gone/');

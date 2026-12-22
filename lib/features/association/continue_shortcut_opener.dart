@@ -145,6 +145,8 @@ class ContinueShortcutOpener {
   /// 由使用者回答，取消就留在那裡。
   Future<bool> _back() async {
     final page = _routes.top!;
+    // 點捷徑之前就開著的提示框：按返回等於替使用者回答，一樣等他選。
+    if (page is RawDialogRoute) return _agreed(page);
     for (var i = 0; i < _maxBacks; i++) {
       final navigator = _navigator();
       if (_disposed || navigator == null) return false;
@@ -153,14 +155,19 @@ class ContinueShortcutOpener {
       if (!_routes.contains(page)) return true;
       final question = _routes.top!;
       if (question == page) continue;
-      final answer = await question.popped;
-      if (answer == null || answer == false) return false;
+      if (!await _agreed(question)) return false;
       if (_routes.contains(page)) await _changed(_leaveLimit);
       return !_routes.contains(page);
     }
     // 存進度或清檔比平常久：離開的動作還在做，等它做完。
     await _changed(_leaveLimit);
     return !_routes.contains(page);
+  }
+
+  /// 等使用者回答；取消、點框外都是留在原處。
+  Future<bool> _agreed(Route<dynamic> question) async {
+    final answer = await question.popped;
+    return answer != null && answer != false;
   }
 
   /// 頁面有增減，或過了 [limit]。
