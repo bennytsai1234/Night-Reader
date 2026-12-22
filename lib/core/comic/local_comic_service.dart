@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:pool/pool.dart';
 
 import 'comic_chapter_files.dart';
 import 'local_comic_library.dart';
@@ -61,23 +62,29 @@ class LocalComicService {
     final prints = await _fingerprintsOn(run, [
       for (final source in sources) source.path,
     ]);
-    final existing = await _bookWithAnyOf({...prints, ...related});
-    final book = existing ?? await _newBook(name ?? _nameOf(path));
-    try {
-      return await _storeInto(
-        book,
-        existing: existing,
-        sources: sources,
-        prints: prints,
-        titles: titles,
-        fingerprint: fingerprint,
-        onProgress: onProgress,
-      );
-    } catch (_) {
-      await _discardUnfinished(book.bookUrl, prints);
-      rethrow;
-    }
+    return _shelfTurn.withResource(() async {
+      final existing = await _bookWithAnyOf({...prints, ...related});
+      final book = existing ?? await _newBook(name ?? _nameOf(path));
+      try {
+        return await _storeInto(
+          book,
+          existing: existing,
+          sources: sources,
+          prints: prints,
+          titles: titles,
+          fingerprint: fingerprint,
+          onProgress: onProgress,
+        );
+      } catch (_) {
+        await _discardUnfinished(book.bookUrl, prints);
+        rethrow;
+      }
+    });
   }
+
+  /// 一次只匯入一本：書架上有沒有同一本、資料夾名有沒有人用，都是先看再
+  /// 寫，同時匯入同一個資料夾會變成兩本。
+  static final _shelfTurn = Pool(1);
 
   /// 匯入中途失敗：新書存好的話整個資料夾刪掉，不佔著書名；併進書架上那本
   /// 的，只刪目錄裡沒有的那幾話。

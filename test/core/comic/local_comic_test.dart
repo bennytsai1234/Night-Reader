@@ -328,6 +328,17 @@ void main() {
       expect(await ChapterDao(db).getByBook(book.bookUrl), hasLength(1));
     });
 
+    test('同一個資料夾同時匯入兩次：書架上只有一本', () async {
+      imageFolder('第1話', [5]);
+
+      await Future.wait([
+        service.importPath(picked.path),
+        service.importPath(picked.path),
+      ]);
+
+      expect(await BookDao(db).getInBookshelf(), hasLength(1));
+    });
+
     test('單一個 CBZ 是只有一話的書；沒有圖的不匯入', () async {
       cbz('短篇.cbz', [5]);
       final book = await service.importPath(p.join(picked.path, '短篇.cbz'));
