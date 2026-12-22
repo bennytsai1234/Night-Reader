@@ -35,8 +35,8 @@ class _SingleScriptSites extends BookSourceService with ChapterListSites {
     searchedKeys.add(key);
     final origin = source.bookSourceUrl;
     final (name, author) = origin == _twSite
-        ? ('劍來', '烽火戲諸侯')
-        : ('剑来', '烽火戏诸侯');
+        ? ('長歌', '青燈說書人')
+        : ('长歌', '青灯说书人');
     if (key != name || filter != null && !filter(name, author)) return [];
     return [
       SearchBook(
@@ -62,18 +62,18 @@ class _TwoAuthors extends BookSourceService with ChapterListSites {
     CancelToken? cancelToken,
   }) async {
     final origin = source.bookSourceUrl;
-    if (origin != _twSite || key != '劍來') return [];
+    if (origin != _twSite || key != '長歌') return [];
     final results = [
       SearchBook(
         bookUrl: '$origin/book',
-        name: '劍來',
-        author: '烽火戲諸侯',
+        name: '長歌',
+        author: '青燈說書人',
         origin: origin,
         originName: origin,
       ),
       SearchBook(
         bookUrl: '$origin/other',
-        name: '劍來',
+        name: '長歌',
         author: '別人',
         origin: origin,
         originName: origin,
@@ -97,7 +97,7 @@ class _HangsOnTraditionalName extends _SingleScriptSites {
     bool Function(int size)? shouldBreak,
     CancelToken? cancelToken,
   }) {
-    if (key == '劍來') return Completer<List<SearchBook>>().future;
+    if (key == '長歌') return Completer<List<SearchBook>>().future;
     return super.searchBooks(
       source,
       key,
@@ -186,14 +186,14 @@ void main() {
       Book(
         bookUrl: '$_twSite/book',
         origin: _twSite,
-        name: '劍來',
-        author: '烽火戲諸侯',
+        name: '長歌',
+        author: '青燈說書人',
       ),
       service,
     );
 
     expect(provider.allResults.map((r) => r.origin), [_cnSite]);
-    expect(service.searchedKeys, containsAll(['劍來', '剑来']));
+    expect(service.searchedKeys, containsAll(['長歌', '长歌']));
   });
 
   test('校驗作者預設關，打開才只列作者相同的', () async {
@@ -201,8 +201,8 @@ void main() {
       Book(
         bookUrl: 'https://mine.example/book',
         origin: 'https://mine.example',
-        name: '劍來',
-        author: '烽火戲諸侯',
+        name: '長歌',
+        author: '青燈說書人',
       ),
       _TwoAuthors(),
     );
@@ -210,12 +210,12 @@ void main() {
     expect(provider.checkAuthor, isFalse);
     expect(
       provider.allResults.map((r) => r.author),
-      containsAll(['烽火戲諸侯', '別人']),
+      containsAll(['青燈說書人', '別人']),
     );
 
     provider.checkAuthor = true;
     await provider.startSearch();
-    expect(provider.allResults.map((r) => r.author), ['烽火戲諸侯']);
+    expect(provider.allResults.map((r) => r.author), ['青燈說書人']);
   });
 
   test('a book opened from a simplified site finds the traditional-site '
@@ -224,8 +224,8 @@ void main() {
       Book(
         bookUrl: '$_cnSite/book',
         origin: _cnSite,
-        name: '剑来',
-        author: '烽火戏诸侯',
+        name: '长歌',
+        author: '青灯说书人',
       ),
       _SingleScriptSites(),
     );
@@ -240,8 +240,8 @@ void main() {
         Book(
           bookUrl: '$_twSite/book',
           origin: _twSite,
-          name: '劍來',
-          author: '烽火戲諸侯',
+          name: '長歌',
+          author: '青燈說書人',
         ),
         service: _SingleScriptSites(),
         sourceDao: sourceDao,
@@ -263,8 +263,8 @@ void main() {
       Book(
         bookUrl: 'https://mine.example/book',
         origin: 'https://mine.example',
-        name: '劍來',
-        author: '烽火戲諸侯',
+        name: '長歌',
+        author: '青燈說書人',
       ),
       service: service,
       sourceDao: sourceDao,
@@ -298,8 +298,8 @@ void main() {
       Book(
         bookUrl: '$_twSite/book',
         origin: _twSite,
-        name: '劍來',
-        author: '烽火戲諸侯',
+        name: '長歌',
+        author: '青燈說書人',
       ),
       service: _HangsOnTraditionalName(),
       sourceDao: sourceDao,
@@ -336,14 +336,14 @@ void main() {
     await searchBookDao.insertList([
       SearchBook(
         bookUrl: '$_cnSite/book',
-        name: '剑来',
-        author: '烽火戏诸侯',
+        name: '长歌',
+        author: '青灯说书人',
         origin: _cnSite,
         originName: _cnSite,
       ),
       SearchBook(
         bookUrl: '$_cnSite/other',
-        name: '剑来',
+        name: '长歌',
         author: '别人',
         origin: _cnSite,
         originName: _cnSite,
@@ -353,8 +353,8 @@ void main() {
       Book(
         bookUrl: '$_twSite/book',
         origin: _twSite,
-        name: '劍來',
-        author: '烽火戲諸侯',
+        name: '長歌',
+        author: '青燈說書人',
       ),
       service: _SingleScriptSites(),
       sourceDao: sourceDao,

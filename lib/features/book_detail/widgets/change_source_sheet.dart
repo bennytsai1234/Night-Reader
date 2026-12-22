@@ -425,7 +425,7 @@ class _ChangeSourceContentState extends State<_ChangeSourceContent> {
     final primary = Theme.of(context).colorScheme.primary;
     return SheetHeader(
       title: widget.borrow == null ? '更換來源' : '單章借源',
-      // 左右各一顆（docs/design/components.md）：兩個篩選收進一顆選單，
+      // 左右各一顆：兩個篩選收進一顆選單，
       // 有一項開著時圖示用強調色。
       leading: GlassMenuButton<_SourceFilter>(
         icon: Icons.filter_list_rounded,

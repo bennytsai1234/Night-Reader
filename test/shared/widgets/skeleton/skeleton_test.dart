@@ -980,7 +980,7 @@ void main() {
   });
 
   // 骨架每一幀重用同一支畫筆（_breathingPaint）：上一筆留下的半透明顏色會
-  // 乘到漸層上，讓呼吸的骨架變淡（PR #150 審查時 Codex 重現的）。
+  // 乘到漸層上，讓呼吸的骨架變淡（PR #150 審查時重現的）。
   group('the reused brush', () {
     for (final dark in [false, true]) {
       final label = dark ? 'dark' : 'light';

@@ -97,11 +97,11 @@ void main() {
     test('作者 · 字數 · 分類', () {
       expect(
         formatSearchResultMetadata(
-          author: '愛潛水的烏賊',
+          author: '愛看海的鯨',
           kind: '玄幻,2024-05-01',
           wordCount: '4456789',
         ),
-        '愛潛水的烏賊 · 445.7萬字 · 玄幻',
+        '愛看海的鯨 · 445.7萬字 · 玄幻',
       );
       expect(formatSearchResultMetadata(kind: '2024-05-01'), '資訊未提供');
     });

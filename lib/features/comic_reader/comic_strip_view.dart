@@ -60,7 +60,7 @@ class ComicStripController {
   void checkScreenReady() => _state?._scheduleReadyCheck();
 }
 
-/// 漫畫閱讀器的條漫（ADR 0052、`docs/design/comics.md`）：一話的圖由上往下
+/// 漫畫閱讀器的條漫：一話的圖由上往下
 /// 接成一長條，撐滿寬度、圖與圖之間不留縫，換章分隔夾在兩話之間；只直向
 /// 捲動，雙指 0.5–3 倍縮放，點兩下在原本大小時以點的位置放大到 2 倍、其他
 /// 大小時回到原本大小（200ms）。手感照 Mihon 的 `WebtoonRecyclerView`。

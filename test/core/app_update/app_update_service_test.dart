@@ -207,13 +207,13 @@ void main() {
           release(
             'v0.3.4-beta.5',
             '- 書源相容性：\n'
-                '  - 番茄小說的簽章解析修正。\n'
+                '  - 示範小說的簽章解析修正。\n'
                 '  - 其他具名書源的目錄修正。',
           ),
           release('v0.3.3', '- 上一版', prerelease: false),
         ], '0.3.3');
         expect(log, contains('- 書源相容性：相關功能已改善。'));
-        expect(log, isNot(contains('番茄小說')));
+        expect(log, isNot(contains('示範小說')));
         expect(log, contains('完整內容請見「更新紀錄」。'));
       },
     );

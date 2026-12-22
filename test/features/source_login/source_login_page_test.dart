@@ -266,7 +266,7 @@ void main() {
 
   group('log in on the website', () {
     // 頁首右邊只有打勾，「在網站登入」在表單最下面的卡片
-    // （docs/design/components.md「左右各一顆」）。
+    //
     Future<void> showActions(WidgetTester tester) async {
       await tester.ensureVisible(find.text('在網站登入'));
       await tester.pumpAndSettle();

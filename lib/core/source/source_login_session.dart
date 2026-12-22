@@ -72,7 +72,7 @@ Future<void> saveLoginForm(BookSource source, Map<String, String> form) async {
   await source.putLoginInfo(jsonEncode({...saved, ...form}));
 }
 
-// ── 在書源 isolate 執行的工作：只捕捉書源與字串（CODING_STANDARDS.md） ──
+// ── 在書源 isolate 執行的工作：只捕捉書源與字串 ──
 
 Future<Object?> Function(CancelToken) _scriptFormTask(
   BookSource source,

@@ -1,9 +1,6 @@
 import 'dart:io';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -14,21 +11,12 @@ import 'package:night_reader/core/source/source_interaction.dart';
 
 import '../../../test_helper.dart';
 
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() {
-    return _instance ??= _MinimalServicesBinding();
-  }
-}
-
 /// 閱讀中書源要使用者在網頁上驗證（`java.startBrowserAwait`，多半是網站刁難
 /// 時才走到的備援）：立刻失敗、說清楚是要驗證，並記下要開的網頁給閱讀器的
 /// 「前往驗證」（ADR 0038）。
 void main() {
   setupTestDI();
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
   final skip = quickJsUnavailableReason();
 
   late HttpServer server;
@@ -69,7 +57,7 @@ void main() {
   BookChapter chapter(String path) =>
       BookChapter(url: '$baseUrl$path', title: '第一章');
 
-  // 照源倉庫書源的寫法：看到驗證頁就開網頁等使用者，再拿網頁內容。
+  // 照書源分享站書源的寫法：看到驗證頁就開網頁等使用者，再拿網頁內容。
   const verifyOnChallenge =
       '<js>if (result.match(/Just a moment/)) {'
       ' result = java.startBrowserAwait(baseUrl, "真人驗證").body();'

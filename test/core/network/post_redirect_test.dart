@@ -2,9 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
@@ -13,18 +10,9 @@ import 'package:night_reader/core/network/network_service.dart';
 
 import '../../test_helper.dart';
 
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() {
-    return _instance ??= _MinimalServicesBinding();
-  }
-}
-
 void main() {
   setupTestDI();
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
 
   late HttpServer server;
   late String baseUrl;
@@ -50,7 +38,7 @@ void main() {
 
   test('the cookie the source sends follows a GET redirect to another site, '
       'like Legado', () async {
-    // 2026-11-13 美亿言情：書源帶 Cookie __sc_clearance=1 過網站的檢查頁，
+    // 2026-11-13 一個書源：書源帶 Cookie __sc_clearance=1 過網站的檢查頁，
     // http 轉到 https 時 Cookie 被丟掉，照樣被擋。Legado（OkHttp）轉址只拿掉
     // Authorization。這裡用另一個連接埠當成換了網址的開頭。
     final other = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

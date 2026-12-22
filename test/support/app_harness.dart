@@ -200,28 +200,17 @@ Map<String, Object> _harnessPrefs(Map<String, Object> values) => {
 void _mockPlatformChannels() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  for (final name in [
-    'dev.fluttercommunity.plus/battery',
-    'dev.fluttercommunity.plus/package_info',
-    'night_reader/device',
-    'flutter_tts',
-    'wakelock_plus',
-  ]) {
-    messenger.setMockMethodCallHandler(MethodChannel(name), (call) async {
-      switch (call.method) {
-        case 'getAll':
-          return <String, Object>{
+  messenger.setMockMethodCallHandler(
+    const MethodChannel('dev.fluttercommunity.plus/package_info'),
+    (call) async => call.method == 'getAll'
+        ? <String, Object>{
             'appName': '夜讀',
             'packageName': 'com.night.reader',
             'version': '0.3.5',
             'buildNumber': '700',
-          };
-        case 'getBatteryLevel':
-          return 82;
-      }
-      return null;
-    });
-  }
+          }
+        : null,
+  );
   // 閱讀器頁首的電量：和手機上一樣，一訂閱就送出目前的電量。
   messenger.setMockStreamHandler(
     const EventChannel('night_reader/battery'),
@@ -230,11 +219,11 @@ void _mockPlatformChannels() {
           events.success({'percent': 82, 'charging': false}),
     ),
   );
-  // 外部連結與分享進 App 的事件串流。
+  // 朗讀和外部連結、分享的事件串流。
   for (final name in [
+    'flutter_tts',
     'com.llfbandit.app_links/events',
     'receive_sharing_intent/events-media',
-    'receive_sharing_intent/events-text',
   ]) {
     messenger.setMockMethodCallHandler(
       MethodChannel(name),
@@ -286,10 +275,10 @@ void _startChineseDisplay(SharedPreferences prefs) {
 /// 書源、書架與一本有內容的書。
 Future<void> seedLibrary({bool withContent = true}) async {
   await getIt<BookSourceDao>().upsertAll([
-    BookSource(bookSourceUrl: kOrigin, bookSourceName: '筆趣閣'),
+    BookSource(bookSourceUrl: kOrigin, bookSourceName: '範例書閣'),
     BookSource(
-      bookSourceUrl: 'https://www.sample.org',
-      bookSourceName: '書海閣',
+      bookSourceUrl: 'https://www.sample.example',
+      bookSourceName: '範例文庫',
       bookSourceGroup: '常用',
     ),
   ]);
@@ -298,7 +287,7 @@ Future<void> seedLibrary({bool withContent = true}) async {
     Book(
       bookUrl: kBookUrl,
       origin: kOrigin,
-      originName: '筆趣閣',
+      originName: '範例書閣',
       name: '夜雨聽書',
       author: '沈知秋',
       kind: '仙俠,連載',
@@ -321,7 +310,7 @@ Future<void> seedLibrary({bool withContent = true}) async {
       Book(
         bookUrl: 'https://www.example.com/book/${2000 + i}/',
         origin: kOrigin,
-        originName: '筆趣閣',
+        originName: '範例書閣',
         name: name,
         author: author,
         latestChapterTitle: '第${300 + i}章 終章',
@@ -369,7 +358,7 @@ Future<void> seedMoreBooks(int count) async {
       Book(
         bookUrl: 'https://www.example.com/book/${3000 + i}/',
         origin: kOrigin,
-        originName: '筆趣閣',
+        originName: '範例書閣',
         name: '書架上的第${i + 7}本書${'長' * (i % 5)}',
         author: '作者${String.fromCharCode(0x7532 + i)}',
         latestChapterTitle: '第${100 + i}章',

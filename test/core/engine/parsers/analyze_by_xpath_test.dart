@@ -6,7 +6,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 
 /// XPath 規則照 Legado 用的 JsoupXpath。
 void main() {
-  // 思兔阅读的目錄 `//dd[a]`、第一版主 banzhu 的 `//a[@class]`：條件只寫
+  // 示范阅读站的目錄 `//dd[a]`、示范版主 banzhu 的 `//a[@class]`：條件只寫
   // 子節點或屬性名稱，有就成立。
   group('只寫名稱的條件：有那個子節點或屬性就成立', () {
     const html = '''
@@ -39,7 +39,7 @@ void main() {
       expect(xpath.getStringList('//li//a[not(@class)]/text()'), ['乙']);
     });
   });
-  // novelnext 這類英文小說站：搜尋結果每一列用 `@XPath:div[2]/div/h3/a/@title`
+  // novel-demo 這類英文小說站：搜尋結果每一列用 `@XPath:div[2]/div/h3/a/@title`
   // 從那一列往下找（JsoupXpath 從 JXNode 起算）。
   // JsoupXpath 的 `=` 是整個屬性值相等：class 多一個字、多一個類別名稱、
   // 順序不同都不算。
@@ -154,7 +154,7 @@ void main() {
     });
   });
 
-  // 轻文库小说（app.wenku8.com）回的是 XML：`<page/>` 自己結束，書是
+  // 示范轻小说（app.wenku-demo.test）回的是 XML：`<page/>` 自己結束，書是
   // `<item>`，搜尋規則是 `@XPath:item`、`//data[@name='Title']/text()`。
   group('XML 照 Legado 用 XML 解析器讀', () {
     const xml = '''<?xml version="1.0" encoding="utf-8"?>

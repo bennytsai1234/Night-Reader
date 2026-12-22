@@ -8,7 +8,6 @@
 # 當時在跑的那一項。
 #
 #   tool/flutter_test.sh [flutter test 的參數…]   例：tool/flutter_test.sh test/features/bookmarks
-#                                                   tool/flutter_test.sh --run-skipped -t screens test/screens/x_test.dart
 #                                                   FLUTTER_TEST_WALL=60m tool/flutter_test.sh test/frame_budget
 # 結束碼照 flutter test；超過時間是 124。
 #
@@ -23,9 +22,6 @@ if [[ $OSTYPE == linux* ]]; then
 fi
 wall="${FLUTTER_TEST_WALL:-20m}"
 runner=(flutter test -r expanded "$@")
-if [ "$wall" != "0" ]; then
-  runner=(timeout -k 10s "$wall" "${runner[@]}")
-fi
 filter_output() {
   awk -v wall="$wall" '
   /available\)$/ { next }
@@ -46,7 +42,24 @@ filter_output() {
 '
 }
 if [[ $OSTYPE == linux* ]]; then
-  # 讓 timeout 直接收到取消訊號，連同測試子程序一起結束。
-  exec "${runner[@]}" > >(filter_output 9>&-) 2>&1
+  # timeout 在最外層，整批取消時測試與日誌同屬一個程序群組。
+  # 正常逾時只停測試，讓過濾器讀完最後的進度。部分 awk 在磁碟滿時仍
+  # 傳回成功，交給 cat 做最後的寫入檢查。兩邊都失敗時優先保留測試碼。
+  export -f filter_output
+  export wall
+  # 有的 timeout 收到 0 會直接執行子命令，不再轉送取消訊號。
+  limit=$wall
+  if [[ $limit == 0 ]]; then limit=infinity; fi
+  exec timeout -k 10s "$limit" bash -c '
+    set -o pipefail
+    trap : TERM
+    "$@" 2>&1 | (trap "" TERM; exec 9>&-; filter_output | cat)
+    result=("${PIPESTATUS[@]}")
+    if ((result[0] != 0)); then exit "${result[0]}"; fi
+    exit "${result[1]}"
+  ' "$0" "${runner[@]}"
+fi
+if [ "$wall" != "0" ]; then
+  runner=(timeout -k 10s "$wall" "${runner[@]}")
 fi
 "${runner[@]}" 2>&1 | filter_output

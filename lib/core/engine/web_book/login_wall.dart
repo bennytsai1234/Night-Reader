@@ -16,7 +16,7 @@ import 'package:night_reader/core/utils/network_utils.dart';
 ///
 /// 登入檢查之後還是 4xx、5xx 的頁面不解析，照錯誤碼丟出。這裡和 Legado
 /// 不同：Legado 照樣解析，錯誤頁的標題會變成一本叫「403 Forbidden」的書；
-/// 2026-11-01 用源倉庫 799 個書源實跑，照 Legado 解析錯誤頁沒有讓任何一個
+/// 2026-11-01 用書源分享站 799 個書源實跑，照 Legado 解析錯誤頁沒有讓任何一個
 /// 書源因此讀得到，反而有 4 個把錯誤頁當成搜尋結果。規則 JS 自己發的請求
 /// （`java.ajax` 這類）照 Legado 拿到錯誤碼的頁面，由規則決定怎麼處理。
 StrResponse runLoginCheckJs(AnalyzeUrl request, StrResponse response) {

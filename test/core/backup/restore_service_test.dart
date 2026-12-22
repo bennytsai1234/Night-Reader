@@ -538,7 +538,7 @@ void main() {
         {
           'id': 1,
           'time': 1758000000000,
-          'bookName': '夜雨聽書',
+          'bookName': '夜雨書館',
           'bookAuthor': '沈知秋',
           'chapterIndex': 2,
           'chapterPos': 88,
@@ -550,7 +550,7 @@ void main() {
         // 現在的欄位。
         {
           'id': 1790000000000,
-          'bookName': '夜雨聽書',
+          'bookName': '夜雨書館',
           'bookAuthor': '沈知秋',
           'chapterIndex': 4,
           'chapterTitle': '第五章',
@@ -627,7 +627,7 @@ void main() {
       'highlight.json': jsonEncode([
         {
           'id': 1790000000000123,
-          'bookName': '夜雨聽書',
+          'bookName': '夜雨書館',
           'bookAuthor': '沈知秋',
           'chapterIndex': 4,
           'chapterTitle': '第五章',
@@ -638,7 +638,7 @@ void main() {
           'note': '窗外的雨',
         },
         // 沒有畫到字的不還原。
-        {'id': 2, 'bookName': '夜雨聽書', 'quote': ''},
+        {'id': 2, 'bookName': '夜雨書館', 'quote': ''},
       ]),
     });
 
@@ -901,8 +901,8 @@ void main() {
         {
           'bookUrl': 'https://lg.example/b/1',
           'origin': 'https://lg.example',
-          'name': '雪中悍刀行',
-          'author': '烽火戏诸侯',
+          'name': '雪夜行舟',
+          'author': '青灯说书人',
           'type': 8,
           'durChapterIndex': 12,
           'durChapterPos': 345,
@@ -922,8 +922,8 @@ void main() {
       'bookmark.json': jsonEncode([
         {
           'time': 1700000000123,
-          'bookName': '雪中悍刀行',
-          'bookAuthor': '烽火戏诸侯',
+          'bookName': '雪夜行舟',
+          'bookAuthor': '青灯说书人',
           'chapterIndex': 3,
           'chapterPos': 20,
           'chapterName': '第四章',
@@ -932,8 +932,8 @@ void main() {
         },
         {
           'time': 1700000000456,
-          'bookName': '雪中悍刀行',
-          'bookAuthor': '烽火戏诸侯',
+          'bookName': '雪夜行舟',
+          'bookAuthor': '青灯说书人',
           'chapterIndex': 5,
           'chapterPos': 0,
           'chapterName': '第六章',
@@ -944,13 +944,13 @@ void main() {
       'readRecord.json': jsonEncode([
         {
           'deviceId': 'phone',
-          'bookName': '雪中悍刀行',
+          'bookName': '雪夜行舟',
           'readTime': 3600000,
           'lastRead': 1700000000000,
         },
         {
           'deviceId': 'tablet',
-          'bookName': '雪中悍刀行',
+          'bookName': '雪夜行舟',
           'readTime': 1800000,
           'lastRead': 1700000500000,
         },
@@ -987,15 +987,15 @@ void main() {
       await RestoreService().restoreFromZip(await legadoZip('legado-mark.zip'));
       final bookmarks = (await BookmarkDao(
         db,
-      ).getAll()).where((b) => b.bookName == '雪中悍刀行').toList();
+      ).getAll()).where((b) => b.bookName == '雪夜行舟').toList();
       expect(bookmarks.map((b) => b.excerpt), ['開頭']);
       expect(bookmarks.single.chapterTitle, '第六章');
       // Legado 書籤的附註（`content`）在夜讀是標註的備忘（ADR 0044）。
       final noted = (await HighlightDao(
         db,
-      ).getAll()).where((h) => h.bookName == '雪中悍刀行').single;
+      ).getAll()).where((h) => h.bookName == '雪夜行舟').single;
       expect(noted.id, 1700000000123 * 1000);
-      expect(noted.bookAuthor, '烽火戏诸侯');
+      expect(noted.bookAuthor, '青灯说书人');
       expect(noted.chapterIndex, 3);
       expect(noted.chapterTitle, '第四章');
       expect(noted.charOffset, 20);
@@ -1005,7 +1005,7 @@ void main() {
 
     test('閱讀時長從毫秒換成秒，同一本書各台的時間加起來', () async {
       await RestoreService().restoreFromZip(await legadoZip('legado-time.zip'));
-      final record = await ReadRecordDao(db).getByBookName('雪中悍刀行');
+      final record = await ReadRecordDao(db).getByBookName('雪夜行舟');
       expect(record?.readTime, 5400);
       expect(record?.lastRead, 1700000500000);
     });

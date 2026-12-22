@@ -4,9 +4,6 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:drift/isolate.dart';
 import 'package:drift/native.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/app_database.dart';
@@ -20,14 +17,7 @@ import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/core/network/concurrent_rate_limiter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() {
-    return _instance ??= _MinimalServicesBinding();
-  }
-}
+import '../../test_helper.dart';
 
 const _webViewUserAgent = 'NightReaderTestWebView/1.0';
 
@@ -60,7 +50,7 @@ Future<void> Function(CancelToken) _holdRateSlot(String key) =>
       BookSource(bookSourceUrl: key, concurrentRate: '10'),
     ).withLimit(() => Completer<void>().future);
 
-/// 在 worker 裡抓網頁；只捕捉網址（`CODING_STANDARDS.md`）。
+/// 在 worker 裡抓網頁；只捕捉網址。
 Future<String> Function(CancelToken) _fetchTask(String url) =>
     (_) async =>
         (await NetworkService().dio.get<String>(
@@ -70,7 +60,7 @@ Future<String> Function(CancelToken) _fetchTask(String url) =>
         '';
 
 void main() {
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
 
   late HttpServer server;
   late String baseUrl;

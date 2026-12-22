@@ -17,8 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/tap_reach.dart';
 
-/// 搜尋頁頂端的返回、✦ 與下一排膠囊的點擊範圍（docs/design/components.md：
-/// 搜尋頁返回與 ✦ 按得到的範圍照一般鈕 44 高）。
+/// 搜尋頁頂端的返回、✦ 與下一排膠囊的點擊範圍。
 void main() {
   late AppDatabase db;
 

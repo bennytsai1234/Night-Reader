@@ -7,7 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../theme/app_tokens.dart';
 
 /// 主頁底部分頁列（島）與右邊搜尋鈕的樣子，使用者在「外觀與主題」選
-/// （DESIGN.md 設計原則 6 的例外，ADR 0074）。分頁列、搜尋鈕、疊在搜尋鈕
+/// 分頁列、搜尋鈕、疊在搜尋鈕
 /// 上方的收聽圓鈕與書架編輯工具列都照它畫。
 enum TabBarLook {
   /// 分頁列和卡片左右切齊，52 高；搜尋鈕一樣高。

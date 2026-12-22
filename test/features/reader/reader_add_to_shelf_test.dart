@@ -5,9 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/book_toc_replacer.dart';
+import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:night_reader/core/storage/moved_chapters.dart';
 import 'package:night_reader/features/reader/chapter/reader_content.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
@@ -64,6 +66,70 @@ void main() {
       contentHash: 'after',
     );
   }
+
+  test('寫入失敗後不把書和進度當成已存，重試才加入書架', () async {
+    final book = unshelvedBook()
+      ..charOffset = 17
+      ..syncTime = 0
+      ..progressTime = 100;
+    await bookDao.upsert(book);
+    final before = book.toJson();
+    await db.customStatement("""
+      CREATE TEMP TRIGGER reject_shelf BEFORE UPDATE OF isInBookshelf ON books
+      WHEN NEW.isInBookshelf=1
+      BEGIN SELECT RAISE(ABORT,'reject_shelf'); END
+    """);
+    await expectLater(
+      addToShelf(book, reading),
+      throwsA(predicate((e) => e.toString().contains('reject_shelf'))),
+    );
+    expect(book.toJson(), before);
+    expect((await bookDao.getByUrl(book.bookUrl))!.isInBookshelf, isFalse);
+    await db.customStatement('DROP TRIGGER reject_shelf');
+    final saved = await addToShelf(book, reading);
+    expect(book.isInBookshelf, isTrue);
+    expect(book.charOffset, saved.charOffset);
+    expect(book.syncTime, saved.syncTime);
+    expect(book.progressTime, saved.progressTime);
+  });
+
+  test('同一本書已還原，舊閱讀頁加入書架不能蓋掉還原的進度', () async {
+    getIt.registerSingleton<AppDatabase>(db);
+    addTearDown(() => getIt.unregister<AppDatabase>());
+    final book = unshelvedBook();
+    await bookDao.upsert(book);
+    final held = BooksInUse.hold(book.bookUrl);
+    addTearDown(held.release);
+    await held.revision;
+    await bookDao.deleteByUrl(book.bookUrl);
+    await bookDao.upsert(book.copyWith(charOffset: 51));
+
+    await expectLater(
+      const ReaderSessionFacade().addCurrentBookToBookshelf(
+        inUse: held,
+        book: book,
+        chapters: const [],
+        location: reading,
+        chapterTitle: '第一章',
+        bookDao: bookDao,
+        chapterDao: chapterDao,
+      ),
+      throwsStateError,
+    );
+    expect(book.isInBookshelf, isFalse);
+    final saved = (await bookDao.getByUrl(book.bookUrl))!;
+    expect(saved.isInBookshelf, isFalse);
+    expect(saved.charOffset, 51);
+  });
+
+  test('開書後資料庫已收到較快手機的進度，加入書架的時間仍往後走', () async {
+    final book = unshelvedBook();
+    final ahead = DateTime.now().millisecondsSinceEpoch + 60000;
+    await bookDao.upsert(book.copyWith(progressTime: ahead, syncTime: 77));
+    final saved = await addToShelf(book, reading);
+    expect(saved.progressTime, greaterThan(ahead));
+    expect(saved.syncTime, 77);
+  });
 
   test(
     'the sentence saved on exit survives adding the book to the shelf',

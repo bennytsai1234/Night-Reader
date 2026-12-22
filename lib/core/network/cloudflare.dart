@@ -60,7 +60,7 @@ const List<String> _cloudflareBlockMarkers = [
   'cf-error-details',
 ];
 
-/// 網站自己的防火牆寫明依 IP 或地區擋下（例如一流小說網）。
+/// 網站自己的防火牆寫明依 IP 或地區擋下。
 const List<String> _firewallBlockMarkers = ['IP归属地不受信任', 'IP歸屬地不受信任'];
 
 /// 通過 Cloudflare 檢查的結果，可以跨 isolate 傳。

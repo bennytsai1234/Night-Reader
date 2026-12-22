@@ -7,11 +7,11 @@ String keepImg(String html, {String? redirectUrl}) =>
 void main() {
   group('formatKeepImg 挑圖片網址', () {
     const real =
-        'https://www.zhangzs.com/wp-content/uploads/2026/11/d4b01eccgy1iiysbisyddj210o27o7uh.jpg';
+        'https://www.novel-a.test/wp-content/uploads/2026/11/cover-a.jpg';
     const placeholder =
-        'http://www.zhangzs.com/wp-content/themes/justnews.bak/themer/assets/images/lazy.png';
+        'http://www.novel-a.test/wp-content/themes/justnews.bak/themer/assets/images/lazy.png';
 
-    test('懶載入的圖取 data-original，不取 src 的佔位圖（涨姿势）', () {
+    test('懶載入的圖取 data-original，不取 src 的佔位圖', () {
       expect(
         keepImg(
           '<figure class="wp-block-image"><img class="j-lazy" '
@@ -59,9 +59,9 @@ void main() {
       expect(
         keepImg(
           '<img data-original="/b.jpg,{}" src="a.jpg">',
-          redirectUrl: 'https://site.com/book/1.html',
+          redirectUrl: 'https://site.test/book/1.html',
         ),
-        '<img src="https://site.com/b.jpg,{}">',
+        '<img src="https://site.test/b.jpg,{}">',
       );
     });
 
@@ -86,9 +86,9 @@ void main() {
         keepImg(
           '<img src="/a.jpg,{\'headers\':{\'Referer\':\'x\'}}" '
           'data-original="b.jpg">',
-          redirectUrl: 'https://site.com/book/1.html',
+          redirectUrl: 'https://site.test/book/1.html',
         ),
-        '<img src="https://site.com/a.jpg,{\'headers\':{\'Referer\':\'x\'}}">',
+        '<img src="https://site.test/a.jpg,{\'headers\':{\'Referer\':\'x\'}}">',
       );
     });
 
@@ -96,10 +96,10 @@ void main() {
       expect(
         keepImg(
           '<img class="j-lazy" src="$placeholder" '
-          'data-original="//www.zhangzs.com/a@2x.jpg">',
-          redirectUrl: 'http://120.25.175.92/551908.html',
+          'data-original="//www.novel-a.test/a@2x.jpg">',
+          redirectUrl: 'http://192.0.2.10/551908.html',
         ),
-        '<img src="http://www.zhangzs.com/a@2x.jpg">',
+        '<img src="http://www.novel-a.test/a@2x.jpg">',
       );
     });
   });

@@ -1,8 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
@@ -14,23 +11,14 @@ import 'package:night_reader/core/network/network_service.dart';
 
 import '../../test_helper.dart';
 
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() {
-    return _instance ??= _MinimalServicesBinding();
-  }
-}
-
 /// 網站回的 Cookie 只在書源開了 Cookie 罐時才存下來、下次帶上（同 Legado：
 /// `AnalyzeUrl.setCookie` 開了才加 CookieJar 標頭，`HttpHelper` 的網路攔截器
 /// 看到這個標頭才 `CookieManager.saveResponse`）。沒開的書源每次都像第一次
-/// 來：靠 Cookie 記上次搜尋時間的網站（神话之后的「搜索时间间隔 30 秒」）
+/// 來：靠 Cookie 記上次搜尋時間的網站（例如「搜索时间间隔 30 秒」）
 /// 不會擋第二次搜尋。
 void main() {
   setupTestDI();
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
 
   late HttpServer server;
   late String baseUrl;

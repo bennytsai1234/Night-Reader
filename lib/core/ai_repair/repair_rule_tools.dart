@@ -46,11 +46,11 @@ Future<String> parseRepairPage(
 /// 跑程式：在 [source] 的規則 JS 環境跑 [code]，`page(頁碼)` 傳回 [pages]
 /// 裡那一頁的原文。傳回值寫成文字（不是字串的轉成 JSON），最多
 /// [_jsResultLength] 字；出錯時是錯誤訊息。程式送出的請求接在後面：實際送出
-/// 的標頭與回應的開頭（2026-11-13 酷匠阅读的 AI 兩次把標頭包在 `headers`
+/// 的標頭與回應的開頭（曾有一次 AI 兩次把標頭包在 `headers`
 /// 裡傳給 `java.connect`，看不到送出了什麼，以為整套介面失效）。
 ///
 /// 請求一邊跑一邊交回來（[RequestLog.live]）：規則 JS 同步等網路、超過時間
-/// 時，已經送出的請求和網站回了什麼照樣附上（2026-11-14 Codex 審查用本機
+/// 時，已經送出的請求和網站回了什麼照樣附上（2026-11-14 程式審查用本機
 /// 伺服器重現：超時就只剩「超過時間，沒做完」）。
 ///
 /// 傳回值與請求在截短前先遮掉 [secrets]（同 [parseRepairPage]）。
@@ -90,7 +90,7 @@ Future<String> runRepairJs(
 
 /// 跑程式的結果後面附的一句：程式給 `java.ajax` 傳了第二個參數。同 Legado，
 /// `java.ajax` 只收網址一個參數，第二個參數沒有送出；AI 看不到時會以為網站
-/// 不認它給的標頭（酷匠阅读把標頭當第二個參數，判成網站要登入）。
+/// 不認它給的標頭（曾有 AI 把標頭當第二個參數，判成網站要登入）。
 const String aiRepairAjaxSecondArgument =
     'java.ajax 只收網址一個參數，這段程式給的第二個參數沒有送出：方法、內文、'
     '標頭寫在網址後面（網址,{"headers":{"名稱":"值"}}），或改用 '
@@ -167,7 +167,7 @@ Future<String> _inWorker(
   }
 }
 
-/// 只捕捉資料（`CODING_STANDARDS.md` 背景執行）。
+/// 只捕捉資料。
 Future<String> Function(CancelToken) _parseTask(
   Map<String, dynamic> sourceJson,
   String stage,
@@ -259,7 +259,7 @@ bool _usesBook(Map<String, dynamic>? rule) =>
     rule.values.any((value) => value is String && value.contains('book.'));
 
 /// 解析只拿一頁、沒有書：規則用到書的變數時寫明，不然 AI 看到 0 章會以為規則
-/// 錯了（2026-11-12 涨姿势的章名是 `{{book.name}}`，解析成 0 章，AI 改了兩輪
+/// 錯了（曾有書源的章名是 `{{book.name}}`，解析成 0 章，AI 改了兩輪
 /// 規則才想到）。
 const String _noBook =
     '（規則用到 book 的變數：解析只拿這一頁，沒有書，book.name 這類都是空的，'

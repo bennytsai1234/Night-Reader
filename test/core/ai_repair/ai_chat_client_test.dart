@@ -525,7 +525,7 @@ void main() {
       final service = _Service(200, {
         'data': [
           {'id': 'deepseek-v4.1-flash'},
-          {'id': 'kimi-k3'},
+          {'id': 'other-model'},
           {'object': 'model'},
         ],
       });
@@ -533,7 +533,7 @@ void main() {
         service,
         baseUrl: 'https://ai.example/v1/chat/completions',
       ).listModels();
-      expect(models, ['deepseek-v4.1-flash', 'kimi-k3']);
+      expect(models, ['deepseek-v4.1-flash', 'other-model']);
       expect(service.request!.uri.toString(), 'https://ai.example/v1/models');
       expect(service.request!.headers['Authorization'], 'Bearer sk-1');
     },

@@ -2,7 +2,7 @@ import 'package:night_reader/core/models/source/source_site.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/ai_repair/site_check.dart';
 
-const _origin = 'https://www.site.com';
+const _origin = 'https://www.sample-site.test';
 
 SiteCheck _judge(SitePage home, {SitePage? missing}) =>
     judgeSite(origin: _origin, home: home, missing: missing);
@@ -44,7 +44,7 @@ void main() {
   test('parked and for-sale domains are gone even though they answer 200', () {
     for (final body in [
       '<script>window.LANDER_SYSTEM="PW"</script>',
-      '<script>fetch("https://router.parklogic.com/")</script>',
+      '<script>fetch("https://router.parklogic.test/")</script>',
       '<h1>域名轉讓 一口价 CNY 3897.00</h1>',
     ]) {
       expect(_judge(_page(body)).verdict, SiteVerdict.gone, reason: body);
@@ -68,14 +68,14 @@ void main() {
   });
 
   test('a home page that lands on another site means the site moved', () {
-    final check = _judge(_page(_bookSite, url: 'https://m.newsite.net/'));
+    final check = _judge(_page(_bookSite, url: 'https://m.newdemo.test/'));
     expect(check.verdict, SiteVerdict.moved);
-    expect(check.movedTo, 'https://m.newsite.net');
+    expect(check.movedTo, 'https://m.newdemo.test');
   });
 
   test('moving between www, m and https of the same site is not a move', () {
     expect(
-      _judge(_page(_bookSite, url: 'https://m.site.com/')).verdict,
+      _judge(_page(_bookSite, url: 'https://m.sample-site.test/')).verdict,
       SiteVerdict.alive,
     );
   });
@@ -131,11 +131,14 @@ void main() {
   });
 
   test('the site address is the part before the path and markers', () {
-    expect(siteOrigin('https://www.a.cc/#🎃'), 'https://www.a.cc');
     expect(
-      siteOrigin('http://a.cc:8080,{"method":"POST"}'),
-      'http://a.cc:8080',
+      siteOrigin('https://www.alpha-site.test/#🎃'),
+      'https://www.alpha-site.test',
     );
-    expect(siteOrigin('a.cc'), isNull);
+    expect(
+      siteOrigin('http://alpha-site.test:8080,{"method":"POST"}'),
+      'http://alpha-site.test:8080',
+    );
+    expect(siteOrigin('alpha-site.test'), isNull);
   });
 }

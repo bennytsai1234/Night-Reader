@@ -11,7 +11,6 @@ import 'package:night_reader/core/network/request_log.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
-import 'package:night_reader/core/utils/html_formatter.dart';
 
 class DebugLog {
   final int state; // 1: info, 10: search, 20: detail, 30: toc, 40: content, 1000: success, -1: error
@@ -23,13 +22,6 @@ class DebugLog {
   String get formattedTime => DateFormat('[mm:ss.SSS]').format(time);
   @override
   String toString() => '$formattedTime $message';
-
-  Map<String, dynamic> toJson() => {
-    'state': state,
-    'message': message,
-    'time': time.millisecondsSinceEpoch,
-    'formattedTime': formattedTime,
-  };
 }
 
 class SourceDebugService {
@@ -49,16 +41,11 @@ class SourceDebugService {
   static const Symbol _runKey = #sourceDebugRun;
   static const Symbol _onLogKey = #sourceDebugOnLog;
 
-  void log(String msg, {int state = 1, bool isHtml = false}) {
+  void log(String msg, {int state = 1}) {
     if (Zone.current[_runKey] != _runId) return;
     if (state == -1) _runFailed = true;
 
-    var printMsg = msg;
-    if (isHtml) {
-      printMsg = HtmlFormatter.format(msg);
-    }
-
-    final debugLog = DebugLog(state, printMsg, DateTime.now());
+    final debugLog = DebugLog(state, msg, DateTime.now());
     (Zone.current[_onLogKey] as void Function(DebugLog log)?)?.call(debugLog);
     _logController.add(debugLog);
   }

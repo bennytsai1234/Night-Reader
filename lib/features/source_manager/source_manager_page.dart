@@ -1116,7 +1116,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       case 'login':
         final full = await p.getFullSource(s.bookSourceUrl);
         if (full != null && mounted) {
-          // 登入完校驗一次，看標記就知道有沒有登入成功（docs/design/screens.md「書源登入」）。
+          // 登入完校驗一次，看標記就知道有沒有登入成功。
           await openSourceLogin(
             context,
             full,
@@ -1169,7 +1169,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     if (mounted) await p.loadSources(showLoading: false);
   }
 
-  /// 整批修復 [urls] 這些書源（docs/design/screens.md「修復異常書源」）。
+  /// 整批修復 [urls] 這些書源。
   Future<void> _repairBatch(
     SourceManagerProvider p,
     List<String> urls, {

@@ -20,15 +20,11 @@ enum _DebugAction { copy, restart }
 class SourceDebugPage extends StatefulWidget {
   final BookSource source;
   final String debugKey;
-  final SourceDebugService? debugService;
-  final Future<void> Function(ClipboardData data)? writeClipboard;
 
   const SourceDebugPage({
     super.key,
     required this.source,
     required this.debugKey,
-    this.debugService,
-    this.writeClipboard,
   });
 
   @override
@@ -50,11 +46,10 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
     }
   }
 
-  Future<void> _copyFullLog(List<dynamic> logs) async {
-    final fullLog = logs.map((l) => l.toString()).join('\n');
+  Future<void> _copyFullLog(List<DebugLog> logs) async {
+    final fullLog = logs.join('\n');
     try {
-      final writeClipboard = widget.writeClipboard ?? Clipboard.setData;
-      await writeClipboard(ClipboardData(text: fullLog));
+      await Clipboard.setData(ClipboardData(text: fullLog));
       if (!mounted) return;
       AppNotice.of(context).show('已複製完整日誌');
     } catch (error) {
@@ -67,13 +62,9 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
   Widget build(BuildContext context) {
     return ChangeNotifierProvider(
       create: (_) {
-        final provider = SourceDebugProvider(
-          widget.source,
-          widget.debugKey,
-          debugService: widget.debugService,
-        );
+        final provider = SourceDebugProvider(widget.source, widget.debugKey);
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!provider.isDisposed) provider.startDebug();
+          provider.startDebug();
         });
         return provider;
       },
@@ -81,8 +72,9 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
         builder: (context, provider, child) {
           // 只在有新日誌、而且使用者原本就停在底部附近（不到約兩行）時才跟到
           // 最底；往上捲著看前面的日誌時不打斷。
-          final grew = provider.logs.length > _followedLogCount;
-          _followedLogCount = provider.logs.length;
+          final logs = provider.logs;
+          final grew = logs.length > _followedLogCount;
+          _followedLogCount = logs.length;
           final atBottom =
               !_scrollController.hasClients ||
               _scrollController.position.extentAfter < 48;
@@ -99,12 +91,11 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
               readable: false,
               title: '${context.ui('除錯：')}${widget.source.bookSourceName}',
               translateTitle: false,
-              // 頁首右邊只有一顆，動作都收進「更多」（docs/design/components.md
-              // 「左右各一顆」）；除錯中由頁首下緣的進度線表示。
+              // 頁首右邊只有一顆，動作都收進「更多」；除錯中由頁首下緣的進度線表示。
               actions: [
                 GlassMenuButton<_DebugAction>(
                   // 兩項都不能按時整顆停用（ADR 0059）。
-                  enabled: provider.logs.isNotEmpty || !busy,
+                  enabled: logs.isNotEmpty || !busy,
                   entriesBuilder: (_) => [
                     GlassMenuItem(
                       value: _DebugAction.copy,
@@ -139,7 +130,7 @@ class _SourceDebugPageState extends State<SourceDebugPage> {
                         AppGrouped.margin,
                       ),
                       child: _DebugConsole(
-                        logs: provider.logs,
+                        logs: logs,
                         isFinished: provider.isFinished,
                         controller: _scrollController,
                       ),

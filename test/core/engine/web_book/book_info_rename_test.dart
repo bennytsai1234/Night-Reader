@@ -11,7 +11,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setupTestDI();
 
-  const body = '<h1>《雪中悍刀行》最新章節</h1><p class="a">作者：烽火戲諸侯 著</p>';
+  const body = '<h1>《雪夜行舟》最新章節</h1><p class="a">作者：青燈說書人 著</p>';
 
   BookSource source({String? canReName}) => BookSource.fromJson({
     'bookSourceName': '詳情',
@@ -34,34 +34,34 @@ void main() {
     final book = await parse(
       Book(
         bookUrl: 'https://d.test/b/1',
-        name: '雪中悍刀行',
-        author: '烽火戲諸侯',
+        name: '雪夜行舟',
+        author: '青燈說書人',
         origin: 'https://d.test',
       ),
     );
-    expect(book.name, '雪中悍刀行');
-    expect(book.author, '烽火戲諸侯');
+    expect(book.name, '雪夜行舟');
+    expect(book.author, '青燈說書人');
   });
 
   test('寫了 canReName 就換成詳情頁的', () async {
     final book = await parse(
       Book(
         bookUrl: 'https://d.test/b/1',
-        name: '雪中悍刀行',
+        name: '雪夜行舟',
         author: '某人',
         origin: 'https://d.test',
       ),
       canReName: '1',
     );
-    expect(book.name, '《雪中悍刀行》最新章節');
-    expect(book.author, '烽火戲諸侯');
+    expect(book.name, '《雪夜行舟》最新章節');
+    expect(book.author, '青燈說書人');
   });
 
   test('手上沒有書名、作者時用詳情頁的', () async {
     final book = await parse(
       Book(bookUrl: 'https://d.test/b/1', origin: 'https://d.test'),
     );
-    expect(book.name, '《雪中悍刀行》最新章節');
-    expect(book.author, '烽火戲諸侯');
+    expect(book.name, '《雪夜行舟》最新章節');
+    expect(book.author, '青燈說書人');
   });
 }

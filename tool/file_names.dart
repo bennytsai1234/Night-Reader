@@ -1,5 +1,5 @@
 // 找出檔名和裡面的公開型別對不上的檔：檔名該是主要類別名稱的小寫寫法
-// （CODING_STANDARDS.md「命名」）。
+//
 //
 //   dart run tool/file_names.dart            看 lib/ 底下
 //   dart run tool/file_names.dart lib/core   只看某個資料夾
@@ -51,8 +51,6 @@ const _reviewed = {
   'lib/features/reader/text_view/core/text_view_types.dart': '正文層共用的小型別',
   'lib/features/replace_rule/replace_rule_exchange.dart':
       '主角是替換規則匯出、匯入的 JSON 讀寫與匯入預覽的函式',
-  'lib/features/settings/provider/settings_base.dart':
-      '在 provider/ 底下，SettingsProviderBase',
   'lib/features/settings/sync_status_text.dart': '同步的狀態文字與進度框',
   'lib/features/source_login/source_login_form.dart': '登入表單的欄位與按鈕',
   'lib/features/source_manager/widgets/import_preview_sheet.dart':

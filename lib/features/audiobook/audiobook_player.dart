@@ -47,7 +47,7 @@ enum AudiobookPlayMode {
   AudiobookPlayMode get next => values[(index + 1) % values.length];
 }
 
-/// 播放器在哪個階段（`docs/state-machines.md`「有聲書播放器」的階段表）。
+/// 播放器在哪個階段。
 /// 播放器頁、收聽圓鈕與系統播放資訊都照它畫。
 enum AudiobookPhase {
   /// 沒有書：還沒開，或已經停止。

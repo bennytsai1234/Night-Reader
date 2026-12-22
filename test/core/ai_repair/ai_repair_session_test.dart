@@ -231,8 +231,8 @@ void main() {
 
   test('the same request answering now and then is said so after the '
       'result', () async {
-    // 2026-11-14 白光小说：同一個搜尋一下 200、一下 502，AI 每次成功就接著
-    // 修別段，36 輪用完；思怡、读客书库同樣。程式把這件修復裡同一個請求
+    // 2026-11-14 白河小说：同一個搜尋一下 200、一下 502，AI 每次成功就接著
+    // 修別段，36 輪用完；思悦、阅客书库同樣。程式把這件修復裡同一個請求
     // 回過的狀態碼列在結果後面，AI 不用自己記。
     final statuses = ['200', '502', '502'];
     var call = 0;
@@ -271,7 +271,7 @@ void main() {
   });
 
   test('two different requests to one address are not called flaky', () async {
-    // 2026-11-14 白光小说：POST /search/ 只帶 keyword 回 502，多帶 submit 就
+    // 2026-11-14 白河小说：POST /search/ 只帶 keyword 回 502，多帶 submit 就
     // 301 到結果頁。原本只看網址，把兩個不同的請求標成時好時壞，誤導 AI 放棄
     // 一個修得好的書源。
     final statuses = ['502', '301', '502'];
@@ -332,7 +332,7 @@ void main() {
   );
 
   test('a redirected request keeps its method and body', () async {
-    // Codex 審查：轉址的請求行網址後面有「（轉址）」，對不上回應的網址，
+    // 程式審查：轉址的請求行網址後面有「（轉址）」，對不上回應的網址，
     // 就退回只看網址，送出內容不同的兩個 POST 又被標成時好時壞。
     final answers = {
       'a': [
@@ -364,7 +364,7 @@ void main() {
   });
 
   test('a hand-in that changes no rule is not called fixed', () async {
-    // 2026-11-13 品书楼：AI 查過每一段都沒問題，原本照樣寫「修好了」。
+    // 2026-11-13 品墨楼：AI 查過每一段都沒問題，原本照樣寫「修好了」。
     final s = session(
       [_source('https://site.example', content: 'class.txt@text')],
       replies: [
@@ -413,7 +413,7 @@ void main() {
 
   test('an unchanged hand-in after the opening check timed out is called '
       'unstable', () async {
-    // Codex 審查改派子代理審：開場校驗整個超過時間（null）原本不算。
+    // 程式審查：開場校驗整個超過時間（null）原本不算。
     final s = session(
       [_source('https://site.example', content: 'class.txt@text')],
       checkTimeouts: 1,
@@ -526,16 +526,16 @@ void main() {
   test(
     'a test whose search name differs from the detail page says so',
     () async {
-      // 2026-11-13 肉肉屋#3：20 本都叫「目录」，試抓與校驗都過，AI 沒有下一輪。
+      // 2026-11-13 示范屋#3：20 本都叫「目录」，試抓與校驗都過，AI 沒有下一輪。
       final s = session(
         [_source('https://site.example')],
         replies: [_command('test'), _submitTested],
         probe: (_) => const SourceProbeReport(
           logs: [
             (10, '︽搜尋頁解析完成，獲取到 20 本書籍'),
-            (10, '  [0] 目录 - 连山会'),
+            (10, '  [0] 目录 - 连海会'),
             (20, '︽詳情頁解析完成: 《救命！》'),
-            (20, '  作者: 连山会, 目錄: https://site.example/index/1'),
+            (20, '  作者: 连海会, 目錄: https://site.example/index/1'),
             (40, '︽正文頁解析完成 (內容長度: 3214)'),
             (1000, '︽解析完成'),
           ],
@@ -1043,7 +1043,7 @@ void main() {
   });
 
   test('giving up after looking at the site is taken at once', () async {
-    // 2026-11-13 蜘蛛小说网：搜尋每 30 秒只准一次，連續觸發會拉長；限流到不能用
+    // 2026-11-13 范例小说网：搜尋每 30 秒只准一次，連續觸發會拉長；限流到不能用
     // 是網站壞掉的一種（使用者定）。
     final s = session(
       [_source('https://a.example')],
@@ -1065,7 +1065,7 @@ void main() {
   });
 
   test('a site whose own search is broken can be given up on', () async {
-    // 2026-11-12 蜘蛛小说网：網站的搜尋 GET、POST 都回空的搜尋頁，原因只能選
+    // 2026-11-12 范例小说网：網站的搜尋 GET、POST 都回空的搜尋頁，原因只能選
     // 「擋下所有請求」。
     final giveUp = jsonEncode({
       'action': 'give_up',

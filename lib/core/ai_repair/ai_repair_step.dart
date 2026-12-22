@@ -13,7 +13,7 @@ const String aiCreateVerifyStage = '校驗寫好的書源';
 
 /// 一步是哪一種：固定的一段（校驗、抓網頁）、AI 的一輪，或換一段新的對話
 /// 重新開始。修復頁把後兩種併成「AI 修改規則」一段，過程收在「經過」裡
-/// （docs/design/screens.md「AI 修書源」）。
+///
 enum AiRepairStepKind { stage, round, restart }
 
 /// 修復過程的一步。

@@ -27,8 +27,7 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 
 /// 從書源管理開始 AI 修一個書源：這個書源正在修、或修完還沒看過結果時推回
 /// 那一頁（ADR 0058）；有 AI 服務就開始修、推修復頁，返回時照修；沒有時問要
-/// 不要去設定，設定頁最下面可改用複製給 AI（docs/design/screens.md「AI 修書
-/// 源」）。書源管理在修完、頁面關掉時重讀。一批書源用 [openSourceRepair]。
+/// 不要去設定，設定頁最下面可改用複製給 AI。書源管理在修完、頁面關掉時重讀。一批書源用 [openSourceRepair]。
 ///
 /// [clipboardSession] 建改用複製給 AI 的那一件，沒給時用預設的
 /// [AiRepairSession]（測試換掉它）。
@@ -97,8 +96,7 @@ Future<void> openAiRepair(
   await navigator.push(run.pageRoute());
 }
 
-/// 修復頁：固定四段，AI 做過的步收在「經過」（docs/design/screens.md
-/// 「AI 修書源」）。
+/// 修復頁：固定四段，AI 做過的步收在「經過」。
 class AiRepairPage extends StatefulWidget {
   const AiRepairPage({
     super.key,

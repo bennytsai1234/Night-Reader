@@ -290,7 +290,7 @@ typedef AgentRoundRecord = ({
 }
 
 /// JSON 壞在哪：第幾個字與那一段原文。只寫「Unexpected character」時，AI
-/// 看不出自己寫錯什麼，同樣的錯再送一次（2026-11-14 读客书库，模型把內建的
+/// 看不出自己寫錯什麼，同樣的錯再送一次（2026-11-14 修一個書源時，模型把內建的
 /// 工具標記寫進參數，連續三次讀不懂）。
 String _badJsonSpot(String text, int? offset) {
   if (offset == null) return '';
@@ -720,7 +720,7 @@ Future<_AttemptEnd> _attempt<C>(
               : task.maxToolCallsPerReply)
         : reply.toolCalls.length;
     // 參數寫壞的回覆不接進對話，同一段對話重送：留著的話模型下一輪照抄
-    // 自己寫壞的開頭（2026-11-14 读客书库連續三次一字不差）。超過上限的
+    // 自己寫壞的開頭（2026-11-14 一個書源連續三次一字不差）。超過上限的
     // 呼叫不執行，不讓它把整則回覆一起丟掉。
     if (parsed
         .take(allowed)
@@ -746,7 +746,7 @@ Future<_AttemptEnd> _attempt<C>(
     // 一輪要好幾分鐘，2026-11-15 AI 找書實跑）：照呼叫的順序切段，相鄰、
     // 可以一起跑的那段輪到時一起開始，同時最多 task.maxParallelTools 個；
     // 交出這類要照順序的是段的界線，前面那段都回來才做它，後面那段等它做完
-    // 才開始（Codex 審查：排在交出後面的詳情先開始，交出就照「已經看過詳情」
+    // 才開始（程式審查：排在交出後面的詳情先開始，交出就照「已經看過詳情」
     // 收了）。同樣的參數到上限的那個和它後面的不算進來，照順序那段會在那裡
     // 停下。
     final alongside = <int>{};

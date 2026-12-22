@@ -398,7 +398,7 @@ class _PressScaleState extends State<PressScale> {
 
 /// 面板頁首裡的玻璃鈕（圓鈕、文字鈕、選單鈕）照這一層畫：看得到的大小 32、
 /// 觸控範圍維持 44；面板不透明，所以不取樣背景、底色不透明。面板頁首包這一層，呼叫的地方照
-/// 平常的寫法放按鈕，不各自傳大小（docs/design/components.md「面板頁首」）。
+/// 平常的寫法放按鈕，不各自傳大小。
 class PanelButtons extends InheritedWidget {
   const PanelButtons({super.key, required super.child});
 
@@ -926,7 +926,7 @@ class EdgeFade extends StatelessWidget {
   }) : _chrome = false;
 
   /// 分頁列後方：沒有實色段，整條一段漸層，從螢幕邊緣的實色等速淡到透明，
-  /// 內容透到分頁列底下（docs/design/components.md「主框架：浮動分頁列」）。
+  /// 內容透到分頁列底下。
   const EdgeFade.chrome({
     super.key,
     required this.edge,

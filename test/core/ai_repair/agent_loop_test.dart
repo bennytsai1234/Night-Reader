@@ -174,7 +174,7 @@ void main() {
 
   test('a reply whose arguments are not JSON is dropped and the same '
       'conversation is sent again', () async {
-    // 2026-11-14 读客书库：寫壞的回覆留在對話裡，模型下一輪照抄自己寫壞的
+    // 2026-11-14 一個書源：寫壞的回覆留在對話裡，模型下一輪照抄自己寫壞的
     // 開頭，連續三次一字不差。丟掉它重送，模型從還沒寫壞的地方重寫。
     final sent = <int>[];
     final script = ['tool:a', 'broken', 'broken', 'submit:ok'];

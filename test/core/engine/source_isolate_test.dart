@@ -1532,7 +1532,7 @@ void main() {
     });
 
     // 同 Legado（JsExtensions.get/post/head）：書源開了 Cookie 罐時，送出前帶上
-    // 網站存著的 Cookie。2026-11-12 AI 修下书网：寫入 search_pass
+    // 網站存著的 Cookie。2026-11-12 AI 修一個書源：寫入 search_pass
     // 之後 java.ajax 過得了防搜刮驗證，java.get 過不了，AI 為此繞了 4 輪。
     for (final (method, call) in [
       ('get', 'java.get(url, {})'),
@@ -1669,7 +1669,7 @@ void main() {
 
     test('cookie.getCookie and removeCookie see the cookies the site set, '
         'like Legado', () async {
-      // 2026-11-13 手机小说：網站搜尋後寫入 ss_search_delay，書源每次搜尋前
+      // 2026-11-13 一個書源：網站搜尋後寫入 ss_search_delay，書源每次搜尋前
       // cookie.removeCookie(source.key) 清掉它（Legado 的 CookieStore 就是
       // Cookie 罐）。夜讀原本只清規則寫的那份，網站寫的照樣送出，被擋 120 秒。
       final [got, sentAfter] = (await _siteCookieRoundTrip(baseUrl)).split('|');
@@ -1949,7 +1949,7 @@ void main() {
     });
 
     // 書單是空的、照詳情頁解析時寫出來（Legado BookList.kt），詳情頁的規則
-    // 接著出錯也要寫：紀錄當下送回來，不跟著結果（2026-11-13 酷匠阅读）。
+    // 接著出錯也要寫：紀錄當下送回來，不跟著結果（2026-11-13 示范阅读）。
     test('what the engine notes comes back even when the task fails', () async {
       source.searchUrl = '$baseUrl/empty';
       source.ruleBookInfo!.name = '@js:JSON.parse(result).name';

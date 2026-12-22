@@ -103,7 +103,7 @@ void main() {
   });
 
   // 整區載入用骨架、不放置中轉圈；封面載入中鋪骨架底色、到了淡入
-  // （docs/design/components.md「狀態視圖」「封面」）。
+  //
   testWidgets('換封面面板先畫格子，候選封面照共用封面元件載入，都不轉圈', (tester) async {
     await tester.pumpWidget(
       MaterialApp(

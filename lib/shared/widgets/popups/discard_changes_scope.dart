@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 
 /// 改到一半的表單（頁面或底部面板）的離開守門：改過就先問一次「放棄這次的
-/// 修改？」，沒改過直接離開（docs/design/components.md「選單與提示」）。
+/// 修改？」，沒改過直接離開。
 ///
 /// 返回鍵、返回手勢、左上叉叉、點面板外面與往下拉都走 [Navigator.maybePop]，
 /// 所以守一處就四條路一致。問的框是按返回跳出來的：再按一次返回就是放棄。

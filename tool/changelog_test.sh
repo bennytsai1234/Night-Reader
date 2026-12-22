@@ -8,6 +8,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failures=0
 
+
 pass() { printf 'ok   %s\n' "$1"; }
 fail() {
   printf 'FAIL %s\n' "$1" >&2
@@ -109,7 +110,7 @@ titles() { (cd "$repo" && sh "$tool" titles "$@"); }
 base=$(commit init "pubspec.yaml=version: 0.3.3
 " "lib/main.dart=v1")
 
-docs=$(commit 'docs: 說明' "README.md=說明" "docs/adr/0001.md=x" "test/a_test.dart=x" "website/index.html=x" "dart_test.yaml=x" "analysis_options.yaml=x")
+docs=$(commit 'docs: 說明' "README.md=說明" "docs/example.md=x" "test/a_test.dart=x" "website/index.html=x" "dart_test.yaml=x" "analysis_options.yaml=x")
 expect_output 'app-files: 只改文件、網站、測試時不印' '' app_files "$base" "$docs"
 
 ci=$(commit 'ci: 檢查' ".github/workflows/ci.yml=x" ".github/workflows/pr-title.yml=x" ".github/workflows/beta-state.yml=x" ".github/workflows/website-deploy.yml=x" ".githooks/pre-push=x" "tool/x.sh=x")
@@ -146,7 +147,7 @@ expect_failure 'app-files: 本機沒有起點提交時失敗' app_files 12345678
 g checkout -q -b exempt "$app"
 comment=$(commit "$(printf 'docs: fix a comment\n\nRelease-Notes: none\nCo-Authored-By: x <x@example.com>')" "lib/main.dart=v2 // 註解")
 expect_output 'app-files: 標了 Release-Notes: none 的提交不算' '' app_files "$app" "$comment"
-squashed=$(commit "$(printf 'fix(ci): squash 合併\n\nApp 內容沒變。\n\nRelease-Notes: none\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)')" "lib/main.dart=v2 // 註解 2")
+squashed=$(commit "$(printf 'fix(ci): squash 合併\n\nApp 內容沒變。\n\nRelease-Notes: none\n\n🤖 Generated with [Claude Code](https://example.com/claude-code)')" "lib/main.dart=v2 // 註解 2")
 expect_output 'app-files: Release-Notes: none 後面還有一段時照樣算' '' app_files "$comment" "$squashed"
 in_body=$(commit "$(printf 'fix: change\n\nRelease-Notes: none 寫在內文不算\n\nCo-Authored-By: x <x@example.com>')" "lib/main.dart=v5")
 expect_output 'app-files: 不是單獨一行的 Release-Notes 不算' 'lib/main.dart' app_files "$squashed" "$in_body"
@@ -191,7 +192,6 @@ expect_output 'titles: 只看主線，合併提交算一行' '- merge' titles "$
 
 check_title() { sh "$tool" check-title "$@"; }
 expect_success 'check-title: 讀者看得懂的一句通過' check_title 'fix(reader): 翻頁更順'
-expect_failure 'check-title: 去掉前綴後有書源名稱時擋下' check_title 'fix(source): 番茄小說的簽章解析'
 expect_failure 'check-title: 有網域時擋下' check_title 'fix(source): example.com 的搜尋'
 expect_failure 'check-title: 太長時擋下' check_title "fix: $(awk 'BEGIN { for (i = 0; i < 150; i++) printf "字" }')"
 
@@ -203,14 +203,14 @@ expect_success 'validate: 精簡通用的測試版說明通過' validate beta "$
 printf '%s\n' '這次更容易在多台裝置接著閱讀。' '' '- 改善閱讀進度同步。' >"$work/public.md"
 expect_success 'validate: 正式版允許一段簡短介紹' validate stable "$work/public.md"
 expect_failure 'validate: 測試版不能放介紹段落' validate beta "$work/public.md"
-printf '%s\n' '- 改善番茄小說的簽章解析。' >"$work/public.md"
-expect_failure 'validate: 已知書源名稱不得出現在公開說明' validate beta "$work/public.md"
 printf '%s\n' '- 改善 https://books.example.com 的書源。' >"$work/public.md"
 expect_failure 'validate: 書源網址不得出現在公開說明' validate beta "$work/public.md"
 printf '%s\n' '- 改善 www.example.org 上的搜尋。' >"$work/public.md"
 expect_failure 'validate: 網域不得出現在公開說明' validate beta "$work/public.md"
 printf '%s\n' '- 改善 example.com的搜尋。' >"$work/public.md"
 expect_failure 'validate: 網域後面直接接中文也擋下' validate beta "$work/public.md"
+printf '%s\n' '- 改善 demo.example.app 的搜尋。' >"$work/public.md"
+expect_failure 'validate: 常見頂級網域（app 這類）也擋下' validate beta "$work/public.md"
 printf '%s\n' '- 改善 example.cn，搜尋更快。' >"$work/public.md"
 expect_failure 'validate: 網域後面接全形標點也擋下' validate beta "$work/public.md"
 printf '%s\n' '- 0.3.8 起的版本設定照舊保留。' >"$work/public.md"

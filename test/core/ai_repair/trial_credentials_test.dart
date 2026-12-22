@@ -3,9 +3,6 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:drift/isolate.dart';
 import 'package:drift/native.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/ai_repair/repair_rule_tools.dart';
@@ -24,14 +21,6 @@ import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../test_helper.dart';
-
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() =>
-      _instance ??= _MinimalServicesBinding();
-}
 
 /// 網站收到的一個請求：主機、路徑與這裡看的兩個標頭。
 typedef _Seen = ({String host, String path, String? token, String? cookie});
@@ -53,7 +42,7 @@ Future<String> Function(CancelToken) _evaluate(
 /// 檔案只動得到該動的；不是試跑時照舊。原本用到的網站是 127.0.0.1，別的
 /// 網站是 127.0.0.2（同一台的另一個位址，IP 照位址比）。
 void main() {
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
   late HttpServer home;
   late HttpServer other;
   late String site;

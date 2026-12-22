@@ -60,7 +60,7 @@ Future<int> fillLocalBookFingerprints(
   return prints.length;
 }
 
-// 閉包在頂層函式裡建立，只捕捉 [paths]（CODING_STANDARDS.md）。
+// 閉包在頂層函式裡建立，只捕捉 [paths]。
 Future<Map<String, String>> _fingerprintsOn(
   LocalBookWorkRunner run,
   Map<String, String> paths,

@@ -24,23 +24,23 @@ void main() {
     await BookSourceDao(current).insertOrUpdateAll([
       BookSource(
         bookSourceUrl: 'https://comic.test',
-        bookSourceName: '包子漫画',
+        bookSourceName: '示范漫画',
         bookSourceGroup: '精選,$nonNovelSourceGroupTag',
         enabled: false,
         enabledExplore: false,
       ),
       BookSource(
         bookSourceUrl: 'https://audio.test',
-        bookSourceName: '懒人听书',
+        bookSourceName: '示范听书',
         enabled: false,
       ),
       BookSource(
         bookSourceUrl: 'https://film.test',
-        bookSourceName: '电影天堂',
+        bookSourceName: '示范影视',
         bookSourceGroup: nonNovelSourceGroupTag,
         enabled: false,
       ),
-      BookSource(bookSourceUrl: 'https://novel.test', bookSourceName: '番茄小说'),
+      BookSource(bookSourceUrl: 'https://novel.test', bookSourceName: '示范小说'),
     ]);
     // 用補判成漫畫的書源加的書跟著換類別；影視源的書不動。
     await BookDao(current).upsert(
@@ -111,12 +111,12 @@ void main() {
       )..ruleToc = toc,
       BookSource(
         bookSourceUrl: 'https://disabled.test',
-        bookSourceName: '大灰狼聚合',
+        bookSourceName: '示范聚合',
         bookSourceGroup: nonNovelSourceGroupTag,
         enabled: false,
         enabledExplore: false,
       )..ruleToc = toc,
-      BookSource(bookSourceUrl: 'https://film.test', bookSourceName: '电影天堂'),
+      BookSource(bookSourceUrl: 'https://film.test', bookSourceName: '示范影视'),
     ]);
     // 聚合源規則寫的漫畫書（Legado 的位元）。
     await BookDao(current).upsert(

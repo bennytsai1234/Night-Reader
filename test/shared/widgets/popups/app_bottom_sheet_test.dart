@@ -84,7 +84,7 @@ void main() {
                   scrub: menu.scrub,
                   titleFor: (_) => '第一章 開始',
                 ),
-                originName: '🔥 筆趣閣（優+發現）[2024.05 更新] 精品書源合集',
+                originName: '🔥 範例書閣（優+發現）[2024.05 更新] 精品書源合集',
                 showReadTitleAddition: true,
                 onBack: () {},
                 onMore: () {},
@@ -120,7 +120,7 @@ void main() {
                   scrub: menu.scrub,
                   titleFor: (_) => '第一章 開始',
                 ),
-                originName: '七猫小说 · API',
+                originName: '示范猫小说 · API',
                 showReadTitleAddition: true,
                 onBack: () {},
                 onMore: () {},
@@ -133,12 +133,12 @@ void main() {
     );
 
     await pump(() => opened++);
-    await tester.tap(find.text('七猫小说 · API'));
+    await tester.tap(find.text('示范猫小说 · API'));
     await tester.pumpAndSettle();
     expect(opened, 1);
     expect(
       find.ancestor(
-        of: find.text('七猫小说 · API'),
+        of: find.text('示范猫小说 · API'),
         matching: find.byType(PressScale),
       ),
       findsOneWidget,
@@ -147,7 +147,7 @@ void main() {
     await pump(null);
     expect(
       find.ancestor(
-        of: find.text('七猫小说 · API'),
+        of: find.text('示范猫小说 · API'),
         matching: find.byType(PressScale),
       ),
       findsNothing,

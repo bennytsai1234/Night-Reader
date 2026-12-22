@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:night_reader/shared/navigation/app_page_transition.dart';
 
-/// 從閱讀選單開面板（`docs/design/reader.md`「面板」）：開著時上下選單與
+/// 從閱讀選單開面板：開著時上下選單與
 /// 亮度條收起（[hideMenu]），正文整頁露出來；面板關掉、閱讀器仍是最上面
 /// 那一頁時回到選單打開的樣子（[showMenu]）。文字閱讀器與漫畫閱讀器共用。
 ///

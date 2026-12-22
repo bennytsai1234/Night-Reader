@@ -88,7 +88,7 @@ class StartupFailurePanel extends StatelessWidget {
       title: '錯誤詳情',
       content: SelectableText(
         details,
-        // 提示框裡的字一律 15（docs/design/components.md「選單與提示」）。
+        // 提示框裡的字一律 15。
         style: const TextStyle(height: 1.45, fontFamily: 'monospace'),
       ),
       actions: const [AppAlertAction(label: '關閉', value: null)],

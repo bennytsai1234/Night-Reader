@@ -9,11 +9,10 @@
 //
 // App 裡每一處骨架換場都經過 [SkeletonRevealLayer]（閱讀器頁首頁尾、
 // [SkeletonSwitcher]），所以不必知道是哪個畫面：一個骨架層和它旁邊的內容層
-// 算一處換場。用法見 `test/polish/`。
+// 算一處換場。
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -249,7 +248,7 @@ class SkeletonHandoffWatch {
     return out;
   }
 
-  /// 給 `tool/polish_viewer/` 的資料：每處換場的每種骨架樣子、換上來的內容
+  /// 給 檢視工具 的資料：每處換場的每種骨架樣子、換上來的內容
   /// 與對不上的地方，座標是手機邏輯像素。骨架、內容與問題的方框都相對那一
   /// 層的左上角，加上 `origin`（骨架那一格）或 `contentOrigin`（換場後那一
   /// 格）就是畫面上的位置。
@@ -556,16 +555,4 @@ bool _sameBars(List<Rect> a, List<Rect> b) {
     }
   }
   return true;
-}
-
-/// 手機回報電量：和手機上一樣，閱讀器一訂閱就送出目前的電量。
-void mockBattery({int percent = 82, bool charging = false}) {
-  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-      .setMockStreamHandler(
-        const EventChannel('night_reader/battery'),
-        MockStreamHandler.inline(
-          onListen: (arguments, events) =>
-              events.success({'percent': percent, 'charging': charging}),
-        ),
-      );
 }

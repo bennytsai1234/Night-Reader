@@ -101,15 +101,49 @@ class ChapterDao extends DatabaseAccessor<AppDatabase> with _$ChapterDaoMixin {
     return getByBook(bookUrl);
   });
 
+  // Drift 的批次會在呼叫端逐列產生 SQL。完整章節的欄位固定，沿用表定義
+  // 產生一次，衝突時取新列的值，包含要清空的 nullable 欄位。
+  late final _chapterColumns = chapters.$columns.map((c) => c.$name).toList();
+  late final String _chapterUpsert = _buildChapterUpsert();
+
+  String _buildChapterUpsert() {
+    final keys = chapters.$primaryKey.map((c) => c.$name).toSet();
+    final fields = _chapterColumns.map((name) => '"$name"').join(', ');
+    final target = keys.map((name) => '"$name"').join(', ');
+    final values = List.filled(_chapterColumns.length, '?').join(', ');
+    final updates = [
+      for (final name in _chapterColumns)
+        if (!keys.contains(name)) '"$name" = excluded."$name"',
+    ].join(', ');
+    return 'INSERT INTO "${chapters.actualTableName}" ($fields) VALUES ($values) '
+        'ON CONFLICT ($target) DO UPDATE SET $updates';
+  }
+
+  /// 每批只準備有限筆參數，等資料庫接手後再準備下一批。
+  /// 同一本目錄共用一個交易，寫到一半失敗時連同前面的批次一起還原。
   Future<void> insertChapters(List<BookChapter> chapterList) async {
-    await batch(
-      (b) => b.insertAllOnConflictUpdate(
-        chapters,
-        chapterList
-            .map((e) => BookChapterToInsertable(e).toInsertable())
-            .toList(),
-      ),
-    );
+    if (chapterList.isEmpty) return;
+    // 呼叫端可能在等待交易時重用清單或修改章節。各批都寫入呼叫當下的值。
+    final snapshot = [for (final chapter in chapterList) chapter.copyWith()];
+    const writeBatch = 200;
+    final context = GenerationContext.fromDb(this);
+    final updates = [TableUpdate.onTable(chapters, kind: UpdateKind.insert)];
+    await transaction(() async {
+      for (var start = 0; start < snapshot.length; start += writeBatch) {
+        final end = (start + writeBatch).clamp(0, snapshot.length);
+        await batch((b) {
+          for (var i = start; i < end; i++) {
+            final row = BookChapterToInsertable(snapshot[i])
+                .toInsertable()
+                .toColumns(false);
+            b.customStatement(_chapterUpsert, [
+              for (final name in _chapterColumns)
+                (row[name] as Variable).mapToSimpleValue(context),
+            ], updates);
+          }
+        });
+      }
+    });
   }
 
   /// 抓正文時書源規則可能改了章節的欄位（例如 `variable`），寫回目錄裡

@@ -1234,7 +1234,7 @@ LocalBookTask _remoteTask(
 }
 
 // 下面幾個在背景 isolate 跑：解析與比對小紀錄、壓縮與解開原檔。閉包在頂層
-// 函式裡建立，只捕捉參數（CODING_STANDARDS.md）。
+// 函式裡建立，只捕捉參數。
 
 /// 雲端小紀錄解出來的每一筆（書指紋 → 紀錄）與丟掉的筆數。
 typedef LocalBookRecords = ({Map<String, SyncRecord> records, int dropped});

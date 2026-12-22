@@ -53,7 +53,7 @@ final class ReaderScrollPosition extends ScrollPositionWithSingleContext {
   ///
   /// 進行中改目標時不在點下去的當下換，留到下一幀開頭、原本的動畫走完這一幀
   /// 才換：當下就換的話新動畫的第一幀還沒有時間差，正文停住一幀才又起步
-  /// （`docs/research/motion-audit.md`「連點翻頁」）。換之前又點的只留最後
+  /// 換之前又點的只留最後
   /// 一個目標。
   Future<void> animatePageTo(
     double to, {

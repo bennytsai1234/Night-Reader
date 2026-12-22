@@ -10,7 +10,7 @@ import 'package:night_reader/core/source/chapter_content_kind.dart';
 
 BookSource _source() => BookSource(
   bookSourceUrl: 'https://site.example',
-  bookSourceName: '筆趣閣',
+  bookSourceName: '範例書閣',
   bookSourceGroup: '常用',
   customOrder: 7,
   enabled: false,
@@ -57,7 +57,7 @@ void main() {
   test(
     'the opening says why the source was sent: what the last check found',
     () {
-      // 2026-11-13 品书楼：開場重新校驗沒問題，AI 不知道為什麼送來，每段都查。
+      // 2026-11-13 品墨楼：開場重新校驗沒問題，AI 不知道為什麼送來，每段都查。
       const probe = SourceProbeReport(logs: [], requests: []);
       String opening(BookSource source) => aiRepairOpening(
         source: source,
@@ -150,7 +150,7 @@ void main() {
         readAiRepairCall(call('fetch', '{"url":')).fact,
         contains('參數不是合法的 JSON'),
       );
-      // 2026-11-14 读客书库：模型把內建的工具標記寫進參數，只回「Unexpected
+      // 2026-11-14 阅客书库：模型把內建的工具標記寫進參數，只回「Unexpected
       // character」時它看不出壞在哪，照樣再送兩次，三次讀不懂就停下。
       final broken = readAiRepairCall(
         call('test', '{"note">試抓</parameter>, "patch": {}}'),
@@ -193,7 +193,7 @@ void main() {
     test(
       'the AI is told how fetched content counts, with the check numbers',
       () {
-        // 2026-11-13 涨姿势：AI 不知道正文怎樣算抓到，花四輪猜門檻。
+        // 2026-11-13 示范站：AI 不知道正文怎樣算抓到，花四輪猜門檻。
         expect(
           aiRepairSystemPrompt,
           allOf(
@@ -220,7 +220,7 @@ void main() {
     });
 
     test('the AI is told a failed connect is not the site answering 500', () {
-      // 2026-11-14 實跑：望书阁、大白、色情小说、趣书网、饿狼小说兩件，AI 把
+      // 2026-11-14 實跑：望山阁、大青、示范成人小说、示范书网、示范狼小说兩件，AI 把
       // java.connect 連不上時夜讀填的 500 當成網站回的，多花一兩輪。
       expect(
         aiRepairSystemPrompt,
@@ -232,7 +232,7 @@ void main() {
       'before saying a site is gone, the AI tries each opening of it once',
       () {
         // 2026-11-14 實跑：躺着看只看裸網域就判網站不在了（www 還是小說站）；
-        // 色情小说、趣书网同樣的逾時試了 9、7 輪。
+        // 示范成人小说、示范书网同樣的逾時試了 9、7 輪。
         expect(
           aiRepairSystemPrompt,
           allOf(
@@ -244,9 +244,9 @@ void main() {
     );
 
     test('unstable websites are explicitly unfixable and removable', () {
-      // 2026-11-14 白光、读客书库、思怡小说的網站一下 200、一下 429 或 502，
-      // 86读书時快時慢，AI 一直重試、換主機、先修別段，各花二三十輪。還原
-      // 读客书库的對話問 AI：「再送一次」沒寫上限、跟「不再等第二次」打架，
+      // 2026-11-14 白河、阅客书库、思悦小说的網站一下 200、一下 429 或 502，
+      // 86阅书時快時慢，AI 一直重試、換主機、先修別段，各花二三十輪。還原
+      // 阅客书库的對話問 AI：「再送一次」沒寫上限、跟「不再等第二次」打架，
       // 換網域與查其他段它當成診斷。開場或工具結果後面列出「同一個請求這次
       // 回過不同的結果」、或網站要隔一段時間再來時，只看一輪別的網域與版本
       // 就放棄，蓋過其他每一條；不等間隔重送（使用者 2026-11-16：網站不穩定
@@ -275,7 +275,7 @@ void main() {
     test('the AI sends every variant of one question at once, stops trying '
         'one site after a database error, and may use domains from the '
         'source comment', () {
-      // 2026-11-14 新御书屋 18 輪：還原對話問 AI，它說「互不相依的一起送」
+      // 2026-11-14 新范例书屋 18 輪：還原對話問 AI，它說「互不相依的一起送」
       // 沒說同一個問題的各種寫法要一次送完、36 輪讓它覺得輪數很寬裕；SQL
       // 逾時還換關鍵字與搜尋類型再試；三九書屋只寫在書源註解裡，不確定能不能
       // 用，先把主站試到無話可說；拿另一本書把已確認的失敗再驗一次。
@@ -292,7 +292,7 @@ void main() {
     });
 
     test('the AI is told how ## and @css: split a rule, as Legado does', () {
-      // 2026-11-14 虫虫书屋接了兩組 ##、第一版主在 || 後面又寫 @css:，各繞
+      // 2026-11-14 示范虫书屋接了兩組 ##、示范版主在 || 後面又寫 @css:，各繞
       // 好幾輪（Legado AnalyzeRule.splitRegex、AnalyzeByJSoup.SourceRule）。
       expect(
         aiRepairSystemPrompt,
@@ -302,7 +302,7 @@ void main() {
 
     test('a page that asks a person to answer is given up, even when its '
         'pass cookie would let the source through', () {
-      // 2026-11-14 秋田书屋「6 + 6 = ?」、西瓜书屋「安全人机验证」：答案在網頁
+      // 2026-11-14 秋野书屋「6 + 6 = ?」、南瓜书屋「安全人机验证」：答案在網頁
       // 上檢查，伺服器只認答對後寫的 Cookie，AI 直接寫入那個 Cookie 就過。
       // 使用者定 B：那是替讀者偽造已經回答，跟 ADR 0033 不替使用者勾真人
       // 勾選框同一類，判要真人驗證放棄；網頁程式自己跑完的檢查照常通過。
@@ -436,7 +436,7 @@ void main() {
   });
 
   test('a header that is not a JSON object is turned back', () {
-    // 2026-11-14 腐书网：AI 把 header 寫成「User-Agent: …」，夜讀與 Legado 都
+    // 2026-11-14 雅书网：AI 把 header 寫成「User-Agent: …」，夜讀與 Legado 都
     // 只認 JSON 物件（BaseSource.getHeaderMap），讀不出來就整個不送；它看不出
     // 為什麼，第 5～16 輪都在試 header 有沒有生效。
     String? problem(String header) =>
@@ -453,7 +453,7 @@ void main() {
 
   test('a change naming a field the source does not have is turned back, '
       'with the fields it can use', () {
-    // 2026-11-12 涨姿势：AI 把詳情規則寫成 ruleInfo，照收的話什麼都沒改。
+    // 2026-11-12 示范站：AI 把詳情規則寫成 ruleInfo，照收的話什麼都沒改。
     final wrongRule = aiChangeProblem((
       source: null,
       patch: {
@@ -486,12 +486,24 @@ void main() {
 
   test('the site address may only change at its start', () {
     expect(
-      siteMovedUrl('http://www.a.cc/#🎃', 'https://a.cc/whatever'),
-      'https://a.cc/#🎃',
+      siteMovedUrl(
+        'http://www.alpha-site.test/#🎃',
+        'https://alpha-site.test/whatever',
+      ),
+      'https://alpha-site.test/#🎃',
     );
-    expect(siteMovedUrl('https://a.cc#x', 'https://A.cc'), 'https://a.cc#x');
-    expect(siteMovedUrl('https://a.cc', '不是網址'), 'https://a.cc');
-    expect(siteMovedUrl('https://a.cc', null), 'https://a.cc');
+    expect(
+      siteMovedUrl('https://alpha-site.test#x', 'https://Alpha-Site.test'),
+      'https://alpha-site.test#x',
+    );
+    expect(
+      siteMovedUrl('https://alpha-site.test', '不是網址'),
+      'https://alpha-site.test',
+    );
+    expect(
+      siteMovedUrl('https://alpha-site.test', null),
+      'https://alpha-site.test',
+    );
   });
 
   test('the AI fixes rules; identity and the user settings stay', () {
@@ -507,7 +519,7 @@ void main() {
     });
 
     expect(candidate.bookSourceUrl, original.bookSourceUrl);
-    expect(candidate.bookSourceName, '筆趣閣');
+    expect(candidate.bookSourceName, '範例書閣');
     expect(candidate.bookSourceGroup, '常用');
     expect(candidate.customOrder, 7);
     expect(candidate.enabled, isFalse);

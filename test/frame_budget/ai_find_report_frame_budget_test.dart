@@ -24,7 +24,7 @@ const _pickCount = 30;
 
 AiFindRecord _record() => AiFindRecord(
   id: 'x',
-  description: '爽文、穿越，我在看鏈鋸人和咒術迴戰，想要更刺激的',
+  description: '爽文、穿越，我在看鐵鋸人和符術迴響，想要更刺激的',
   depth: 'deep',
   createdAt: 0,
   outcome: AiFindOutcome.found,
@@ -34,7 +34,7 @@ AiFindRecord _record() => AiFindRecord(
       (
         book: SearchBook(
           bookUrl: 'https://a.test/$i',
-          name: '第 $i 本：穿越到鏈鋸人的世界當惡魔獵人',
+          name: '第 $i 本：穿越到鐵鋸人的世界當惡魔獵人',
           author: '作者 $i',
           origin: 'https://a.test',
           originName: 'A 站',
@@ -42,7 +42,7 @@ AiFindRecord _record() => AiFindRecord(
           kind: i.isEven ? '同人 · 都市' : '玄幻',
         ),
         reason:
-            '穿越到鏈鋸人的世界當惡魔獵人，一路變強，節奏快、打鬥多。'
+            '穿越到鐵鋸人的世界當惡魔獵人，一路變強，節奏快、打鬥多。'
             '${'最後一章是斷更公告，可能太監。' * (i % 3)}',
       ),
   ],

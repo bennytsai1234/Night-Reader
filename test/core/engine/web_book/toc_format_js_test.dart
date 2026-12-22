@@ -10,7 +10,7 @@ import '../../../test_helper.dart';
 /// 是整份目錄共用、從 0 起的計數。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setupTestDI();
+  setupTocTestDI();
 
   const tocUrl = 'https://novels.test/book/1/';
   const html = '''

@@ -26,7 +26,7 @@ import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 
 /// 閱讀紀錄頁的「統計」（`BookmarksPage`）：頂端今天、本週、總計三格，下面
-/// 各書讀了多久，含有聲書的收聽時間（docs/design/screens.md）。
+/// 各書讀了多久，含有聲書的收聽時間。
 class ReadingStatsView extends StatefulWidget {
   const ReadingStatsView({super.key, required this.memory});
 

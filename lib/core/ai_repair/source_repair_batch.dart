@@ -942,7 +942,7 @@ Future<void> markSiteGone(BookSource source, String detail) async {
   await dao.upsert(current);
 }
 
-/// 網站搬到 [movedTo]（`https://www.new.com`）：書源網址換開頭，規則裡寫死的
+/// 網站搬到 [movedTo]（`https://www.new.example`）：書源網址換開頭，規則裡寫死的
 /// 舊網域也換成新的，規則改了就記下時間。名稱、分組與註解照舊。
 BookSource movedSource(BookSource source, String movedTo) {
   final from = Uri.parse(siteOrigin(source.bookSourceUrl)!).host;
@@ -970,8 +970,8 @@ BookSource movedSource(BookSource source, String movedTo) {
     ..lastUpdateTime = DateTime.now().millisecondsSinceEpoch;
 }
 
-/// [text] 裡完整的網域 [from] 換成 [to]：前後不能接著網域的字，`old.com`
-/// 不會改到 `ebook.com` 或 `old.com.cn`。
+/// [text] 裡完整的網域 [from] 換成 [to]：前後不能接著網域的字，`old.example`
+/// 不會改到 `bold.example` 或 `old.example.org`。
 String _replaceDomain(String text, String from, String to) => text.replaceAll(
   RegExp(
     '(?<![A-Za-z0-9-])${RegExp.escape(from)}(?![A-Za-z0-9-]|\\.[A-Za-z0-9])',

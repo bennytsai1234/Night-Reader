@@ -72,7 +72,7 @@ void main() {
     final provider = SearchProvider(entrance: Future<void>.value());
     addTearDown(provider.dispose);
 
-    final searching = provider.search('斗羅');
+    final searching = provider.search('斗數');
     // 存歷史、讀書源清單的空檔裡不能被當成「沒有結果」。
     expect(provider.isSearching, isTrue);
     expect(provider.results, isEmpty);

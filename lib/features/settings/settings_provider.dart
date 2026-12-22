@@ -1,102 +1,42 @@
 import 'dart:async';
 
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/material.dart';
 import 'package:night_reader/core/config/app_config.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/sync/settings_sync.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
-import 'provider/settings_base.dart';
-
-export 'provider/settings_base.dart';
-
-const String _systemTtsSourceKey = 'system';
-
-/// SettingsProvider - 設置提供者 (重構後)
-/// (原 Android help/config/AppConfig.kt)
-class SettingsProvider extends SettingsProviderBase {
-  bool appCrash = false;
-  int lastBackup = 0;
-  int lastVersionCode = 0;
-  bool privacyAgreed = false;
-
-  // 封面進階設定
-  int coverSearchPriority = 0;
-  int coverTimeout = 5000;
-  String globalCoverRule = '';
-
-  // --- 主題與顯示 ---
-  bool transparentStatusBar = true;
-  bool immNavigationBar = true;
-
-  // --- 閱讀設定 ---
-  bool hideStatusBar = false;
-
-  // --- 朗讀設定 ---
-  bool ignoreAudioFocusAloud = false;
-  bool pauseReadAloudWhilePhoneCalls = false;
-  bool systemMediaControlCompatibilityChange = false;
-  bool mediaButtonPerNext = false;
-  bool readAloudByPage = false;
-  bool streamReadAloudAudio = false;
-  String ttsSourceKey = _systemTtsSourceKey;
-
-  // 其他
-  bool recordLog = false;
-
-  // --- 缺失屬性補全 ---
-  bool autoRefresh = true;
-  bool defaultToRead = false;
-  String userAgent = '';
-  bool antiAlias = true;
-  bool replaceEnableDefault = true;
-  bool enableCronet = false;
-  String bookStorageDir = '';
-  bool ignoreAudioFocus = false;
-  bool autoClearExpired = true;
-  bool mediaButtonOnExit = true;
-  bool readAloudByMediaButton = false;
-  bool showMangaUi = true;
-
-  /// 介面語言和閱讀正文的繁簡轉換彼此獨立。
-  void setUiLanguage(String choice) {
-    final next = parseLocale(choice);
-    if (locale == next) return;
-    locale = next;
-    save(PreferKey.language, choice);
-    update();
-  }
-
-  void setUserAgent(String v) {
-    userAgent = v;
-    save(PreferKey.userAgent, v);
-    update();
-  }
-
-  void setReplaceEnableDefault(bool v) {
-    replaceEnableDefault = v;
-    AppConfig.replaceEnableDefault = v;
-    save(PreferKey.replaceEnableDefault, v);
-    update();
-  }
-
-  void setAutoRefresh(bool v) {
-    autoRefresh = v;
-    AppConfig.autoRefresh = v;
-    save(PreferKey.autoRefresh, v);
-    update();
-  }
-
+/// 全 App 共用的深淺模式、介面語言、書架更新與新書替換規則。
+class SettingsProvider extends ChangeNotifier {
   SettingsProvider() {
-    _loadFromPrefs(getIt<SharedPreferences>());
-    unawaited(_migrateLegacySettings());
+    _load();
+    unawaited(_migrateTtsSource());
     SettingsSync.applied.addListener(_reload);
   }
 
-  /// 同步套用了另一台的設定（深淺模式等）。
+  static const ThemeMode defaultThemeMode = ThemeMode.dark;
+
+  late ThemeMode themeMode;
+  Locale? locale;
+  late bool autoRefresh;
+  late bool replaceEnableDefault;
+
+  // 第一幀前同步讀完。還原與多台同步後也從同一份偏好重讀。
+  void _load() {
+    final prefs = getIt<SharedPreferences>();
+    themeMode = parseThemeMode(prefs.get(PreferKey.themeMode));
+    locale = _parseLocale(prefs.getString(PreferKey.language) ?? 'system');
+    autoRefresh = prefs.getBool(PreferKey.autoRefresh) ?? true;
+    replaceEnableDefault =
+        prefs.getBool(PreferKey.replaceEnableDefault) ?? true;
+    AppConfig.autoRefresh = autoRefresh;
+    AppConfig.replaceEnableDefault = replaceEnableDefault;
+  }
+
   void _reload() {
-    _loadFromPrefs(getIt<SharedPreferences>());
-    update();
+    _load();
+    notifyListeners();
   }
 
   @override
@@ -105,61 +45,64 @@ class SettingsProvider extends SettingsProviderBase {
     super.dispose();
   }
 
-  /// 從已預載的 SharedPreferences 同步讀取所有設定，在建構子第一幀前完成，消除啟動閃爍。
-  void _loadFromPrefs(SharedPreferences prefs) {
-    // --- 核心設定 ---
-    themeMode = parseThemeMode(prefs.get(PreferKey.themeMode));
-    locale = parseLocale(prefs.getString(PreferKey.language) ?? 'system');
-    userAgent = prefs.getString(PreferKey.userAgent) ?? '';
-    recordLog = prefs.getBool(PreferKey.recordLog) ?? false;
-    appCrash = prefs.getBool(PreferKey.appCrash) ?? false;
-    lastVersionCode = prefs.getInt(PreferKey.lastVersionCode) ?? 0;
-    privacyAgreed = prefs.getBool(PreferKey.privacyAgreed) ?? false;
+  ThemeMode parseThemeMode(Object? mode) => switch (mode) {
+    'light' => ThemeMode.light,
+    'dark' => ThemeMode.dark,
+    String() => ThemeMode.system,
+    _ => defaultThemeMode,
+  };
 
-    // --- 封面進階設定 ---
-    coverSearchPriority = prefs.getInt(PreferKey.coverSearchPriority) ?? 0;
-    coverTimeout = prefs.getInt(PreferKey.coverTimeout) ?? 5000;
-    globalCoverRule = prefs.getString(PreferKey.globalCoverRule) ?? '';
-
-    lastBackup = prefs.getInt(PreferKey.lastBackup) ?? 0;
-
-    // --- 主題與顯示 ---
-    transparentStatusBar =
-        prefs.getBool(PreferKey.transparentStatusBar) ?? true;
-    immNavigationBar = prefs.getBool(PreferKey.immNavigationBar) ?? true;
-
-    // --- 閱讀設定 ---
-    hideStatusBar = prefs.getBool(PreferKey.hideStatusBar) ?? false;
-    autoRefresh = prefs.getBool(PreferKey.autoRefresh) ?? true;
-    AppConfig.autoRefresh = autoRefresh;
-    defaultToRead = prefs.getBool(PreferKey.defaultToRead) ?? false;
-    replaceEnableDefault =
-        prefs.getBool(PreferKey.replaceEnableDefault) ?? true;
-    AppConfig.replaceEnableDefault = replaceEnableDefault;
-    autoClearExpired = prefs.getBool(PreferKey.autoClearExpired) ?? true;
-    showMangaUi = prefs.getBool(PreferKey.showMangaUi) ?? true;
-    antiAlias = prefs.getBool(PreferKey.antiAlias) ?? true;
-
-    // --- 朗讀設定 ---
-    ignoreAudioFocus = prefs.getBool(PreferKey.ignoreAudioFocus) ?? false;
-    ignoreAudioFocusAloud =
-        prefs.getBool(PreferKey.ignoreAudioFocusAloud) ?? false;
-    pauseReadAloudWhilePhoneCalls =
-        prefs.getBool(PreferKey.pauseReadAloudWhilePhoneCalls) ?? false;
-    readAloudByPage = prefs.getBool(PreferKey.readAloudByPage) ?? false;
-    streamReadAloudAudio =
-        prefs.getBool(PreferKey.streamReadAloudAudio) ?? false;
-    readAloudByMediaButton =
-        prefs.getBool(PreferKey.readAloudByMediaButton) ?? false;
-    ttsSourceKey = _systemTtsSourceKey;
+  Locale? _parseLocale(String lang) {
+    if (lang == 'system') return null;
+    final parts = lang.split('_');
+    return parts.length == 2 ? Locale(parts[0], parts[1]) : Locale(lang);
   }
 
-  /// 僅用於清理舊版非 system TTS 書源設定（migration），在建構後非同步執行，不影響 UI 渲染。
-  Future<void> _migrateLegacySettings() async {
+  void setThemeMode(ThemeMode mode) {
+    if (themeMode == mode) return;
+    themeMode = mode;
+    unawaited(_save(PreferKey.themeMode, mode.name));
+    notifyListeners();
+  }
+
+  /// 介面語言和閱讀正文的繁簡轉換彼此獨立。
+  void setUiLanguage(String choice) {
+    final next = _parseLocale(choice);
+    if (locale == next) return;
+    locale = next;
+    unawaited(_save(PreferKey.language, choice));
+    notifyListeners();
+  }
+
+  void setReplaceEnableDefault(bool value) {
+    replaceEnableDefault = value;
+    AppConfig.replaceEnableDefault = value;
+    unawaited(_save(PreferKey.replaceEnableDefault, value));
+    notifyListeners();
+  }
+
+  void setAutoRefresh(bool value) {
+    autoRefresh = value;
+    AppConfig.autoRefresh = value;
+    unawaited(_save(PreferKey.autoRefresh, value));
+    notifyListeners();
+  }
+
+  Future<void> _save(String key, Object value) async {
     final prefs = await SharedPreferences.getInstance();
-    final savedTtsSource = prefs.getString(PreferKey.ttsSource);
-    if (savedTtsSource != null && savedTtsSource != _systemTtsSourceKey) {
-      await prefs.setString(PreferKey.ttsSource, _systemTtsSourceKey);
+    if (value is bool) {
+      await prefs.setBool(key, value);
+    } else if (value is String) {
+      await prefs.setString(key, value);
+    }
+  }
+
+  /// 舊版選了其他朗讀來源時，改回目前支援的系統朗讀。
+  Future<void> _migrateTtsSource() async {
+    final prefs = await SharedPreferences.getInstance();
+    final source = prefs.getString(PreferKey.ttsSource);
+    if (source != null && source != 'system') {
+      await prefs.setString(PreferKey.ttsSource, 'system');
     }
   }
 }

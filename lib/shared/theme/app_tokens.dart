@@ -51,7 +51,7 @@ class AppSpacing {
   static const double xxxl = 40.0;
 }
 
-/// 不能按的鈕、選單項目與清單列（DESIGN.md 原則 5「選單只有一種樣子」）：
+/// 不能按的鈕、選單項目與清單列：
 /// 不管原本是強調色、危險色還是一般字色，文字與圖示一律換成一般字色，再降到
 /// [opacity]。顏色用 `context.disabledForeground`；整個元件灰掉時包
 /// [DisabledDim]，裡面的強調色、危險色同樣先換成一般字色。
@@ -135,8 +135,7 @@ class AppGrouped {
   static const double rowTallMinHeight = 60.0;
 
   /// 分組之間的垂直間距，也是捲到底時最後一組到底部的距離；和頁首的
-  /// [AppGlass.headerGap] 同一段，一頁只有一種間距（docs/design/appearance.md
-  /// 「間距與圓角」）。
+  /// [AppGlass.headerGap] 同一段，一頁只有一種間距。
   static const double sectionGap = AppGlass.headerGap;
 
   /// 分組卡片圓角。
@@ -170,7 +169,7 @@ class AppGlass {
   /// 圓形玻璃按鈕。
   static const double buttonSize = 44.0;
 
-  /// 導航頁首的節奏（docs/design/components.md「導航頁首」）：圓鈕到狀態列
+  /// 導航頁首的節奏：圓鈕到狀態列
   /// 的字、圓鈕到第一個內容都是這一段。頁首遮罩在圓鈕下緣以下的這一段淡出，
   /// 第一個內容接在淡出的下面。
   static const double headerGap = AppSpacing.lg;
@@ -221,8 +220,8 @@ class AppGlass {
 }
 
 /// 動畫節奏表：全 App 的動畫時長、動畫曲線與預留停頓都在這裡，每一種動作
-/// 一個名字；每一處動畫只引用這裡的名字，不自己寫數字或曲線（ADR 0095，
-/// `docs/design/rhythm.md`）。新動畫先從這裡挑，沒有合用的先在這裡加。
+/// 一個名字；每一處動畫只引用這裡的名字，不自己寫數字或曲線。
+/// 新動畫先從這裡挑，沒有合用的先在這裡加。
 ///
 /// 按用途分七類（換頁、骨架、等資料、動畫中不回收記憶體、換場、面板、捲動）
 /// 加按下回饋。兩段動作串在一起、靠長短關係成立的，在各自的說明寫誰要比誰長、
@@ -283,8 +282,7 @@ class AppMotion {
   static const Duration readerVeilRest = Duration(milliseconds: 500);
 
   // ─── 閱讀器開書與跳章（乙） ─────────────────────────────────────────
-  // 書架開書與閱讀器裡跳章用同一套做法，全部在這一格（使用者 2026-12-09
-  // 在開書比較台 `docs/workbench/open-book.html` 挑定「乙」，ADR 0097）。
+  // 書架開書與閱讀器裡跳章用同一套做法，全部在這一格。
 
   /// 閱讀器開書與跳章的做法，見 [ReaderOpening]。
   static const ReaderOpening readerOpening = ReaderOpening(
@@ -508,7 +506,7 @@ abstract final class AppCurves {
 /// 和 Flutter 的 [Cubic] 是同一條曲線，只差在求值：[Cubic] 對時間二分到
 /// 誤差小於 0.001 就停，取到的點忽前忽後，整頁的位移每一點最多偏一兩個
 /// 像素，120Hz 時相鄰兩幀的步幅差到一成，減速曲線中途忽快忽慢
-/// （`docs/research/motion-audit.md`「曲線本身」）。這裡固定二分
+/// 這裡固定二分
 /// [_steps] 次、解到浮點精度；步數固定，輸入越大結果一定不會變小。
 @immutable
 class AppCubic extends Curve {

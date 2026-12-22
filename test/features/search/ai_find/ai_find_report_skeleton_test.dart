@@ -32,14 +32,14 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final record = AiFindRecord(
       id: 'x',
-      description: '爽文、穿越，我在看鏈鋸人和咒術迴戰，想要更刺激的',
+      description: '爽文、穿越，我在看鐵鋸人和符術迴響，想要更刺激的',
       depth: 'normal',
       createdAt: 0,
       outcome: AiFindOutcome.found,
       summary: '先查了兩部作品的各地譯名，再搜書名帶作品名與角色名的同人。',
       picks: [
-        (book: _book('鏈鋸人之惡魔獵人', '同人'), reason: '穿越到鏈鋸人的世界當惡魔獵人，一路變強，節奏快、打鬥多。'),
-        (book: _book('咒術迴戰：最強的我', '同人 · 都市'), reason: '短'),
+        (book: _book('鐵鋸人之惡魔獵人', '同人'), reason: '穿越到鐵鋸人的世界當惡魔獵人，一路變強，節奏快、打鬥多。'),
+        (book: _book('符術迴響：最強的我', '同人 · 都市'), reason: '短'),
       ],
       passed: [(book: _book('東京喰種同人', '同人'), reason: '看過，但節奏太慢，和描述要的刺激不合。')],
       rounds: 9,

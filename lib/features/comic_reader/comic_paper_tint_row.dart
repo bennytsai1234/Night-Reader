@@ -11,7 +11,7 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 /// 漫畫偏好的「深色時的紙色」：一排色票，紙色上一個黑色的「漫」，就是漫畫
-/// 染完的樣子（`docs/design/comics.md`「紙色」）。淺色時漫畫照原色，整排
+/// 染完的樣子。淺色時漫畫照原色，整排
 /// 灰掉、不能按。
 class ComicPaperTintRow extends StatelessWidget implements GroupedSkeletonItem {
   const ComicPaperTintRow({super.key, required this.settings});

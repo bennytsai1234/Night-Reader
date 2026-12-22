@@ -1,6 +1,6 @@
 import 'package:flutter/painting.dart';
 
-/// 漫畫閱讀器深色時的紙色（`docs/design/comics.md`「紙色」）：漫畫圖的每個點
+/// 漫畫閱讀器深色時的紙色：漫畫圖的每個點
 /// 乘上這個顏色，白底變成它、黑線條照樣黑。淺色時一律照原色。
 enum ComicPaperTint {
   original('原色', null),

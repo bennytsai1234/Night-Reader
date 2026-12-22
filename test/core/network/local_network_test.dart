@@ -2,9 +2,6 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
-import 'package:flutter/foundation.dart';
-import 'package:flutter/scheduler.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/engine/analyze_url.dart';
 import 'package:night_reader/core/exception/user_error.dart';
@@ -16,21 +13,12 @@ import 'package:night_reader/core/network/source_webview_guard.dart';
 
 import '../../test_helper.dart';
 
-class _MinimalServicesBinding extends BindingBase
-    with SchedulerBinding, ServicesBinding {
-  static _MinimalServicesBinding? _instance;
-
-  static _MinimalServicesBinding ensureInitialized() {
-    return _instance ??= _MinimalServicesBinding();
-  }
-}
-
 /// 書源只有網址本身在本機或區域網路的，才連得到本機與區域網路（ADR 0089）。
 /// 測試的網站在本機（127.0.0.1）：網址在外面的書源連它都會被擋；查 DNS 換成
 /// 假的（[lookupHost]），查到的位址照樣經過檢查。
 void main() {
   setupTestDI();
-  _MinimalServicesBinding.ensureInitialized();
+  NetworkTestBinding.ensureInitialized();
 
   late HttpServer server;
   late String home;
@@ -164,7 +152,7 @@ void main() {
     // 只看網址寫的，不查 DNS：指到家裡的網域洗不成區域網路的書源。
     for (final url in [
       'https://www.example.com',
-      'http://192.168.1.5.nip.io',
+      'http://192.168.1.5.example.com',
       'https://home.test',
       '',
     ]) {
@@ -337,12 +325,12 @@ void main() {
       lookups.clear();
       expect(
         await backgroundPageBlocked(
-          'https://中文.tw/',
+          'https://例子.tw/',
           policy: SourceNetPolicy.publicOnly,
         ),
         isNull,
       );
-      expect(lookups, ['xn--fiq228c.tw']);
+      expect(lookups, ['xn--fsqu00a.tw']);
       // 查不到位址的也不開：WebView 自己再查時可能查到家裡。
       lookupHost = (_) async => throw const SocketException('查不到');
       expect(

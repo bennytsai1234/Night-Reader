@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/exception/user_error.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 
 /// 「加入書架？」的選擇；按取消、點框外是 null，留在閱讀器。這個框是按返回
@@ -55,7 +57,13 @@ class ReaderPageExitCoordinator {
       if (!context.mounted) return;
       switch (choice) {
         case ReaderExitChoice.addToBookshelf:
-          await provider.addCurrentBookToBookshelf();
+          try {
+            await provider.addCurrentBookToBookshelf();
+          } catch (error, stackTrace) {
+            final message = failureMessage('加入書架', error, stackTrace);
+            if (context.mounted) AppNotice.maybeOf(context)?.show(message);
+            return;
+          }
         case ReaderExitChoice.leave:
           if (!provider.book.isInBookshelf) await _discardStorage(provider);
       }

@@ -16,7 +16,7 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton_text.dart';
 /// 照上次記下的本數（[bookCount]）畫書卡（超出畫面的不畫）；沒有紀錄時不
 /// 畫。[titles] 有記下的那幾本，書名與作者的長條照真正的文字換行與寬度畫，
 /// 骨架換場時每一條剛好換成那一行字；沒記下書名的只畫封面與進度線，字留白
-/// （docs/design/loading.md「記住上次的版面」）。
+///
 class BookshelfSkeleton extends StatelessWidget {
   const BookshelfSkeleton({
     super.key,

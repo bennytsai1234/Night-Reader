@@ -12,7 +12,7 @@ void main() {
   setupTestDI();
 
   test('目錄網址的規則讀得到這一頁剛算出來的簡介與書名', () async {
-    // 蓝海搜书：簡介裡寫「当前来源【0】」，目錄網址從 book.intro 取序號。
+    // 示范搜书：簡介裡寫「当前来源【0】」，目錄網址從 book.intro 取序號。
     final source = BookSource.fromJson({
       'bookSourceName': '順序',
       'bookSourceUrl': 'https://order.test',

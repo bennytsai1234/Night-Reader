@@ -79,7 +79,7 @@ class SourceRowLook {
 
 /// 書源管理的載入骨架：只畫上次記下的那幾列（[SourceRowLook]），列數不超
 /// 過上次的書源數（[count]）；沒有紀錄或紀錄外的列不知道寫什麼，留白
-/// （docs/design/loading.md「記住上次的版面」）。
+///
 class SourceListSkeleton extends StatelessWidget {
   const SourceListSkeleton({
     super.key,

@@ -1,9 +1,9 @@
 import 'public_suffix_rules.dart';
 
 /// [host] 在公共字尾表上的可註冊網域：公共字尾再往左一段，同 OkHttp
-/// `PublicSuffixDatabase.getEffectiveTldPlusOne`。`www.abc.com.cn` →
-/// `abc.com.cn`、`foo.github.io` → `foo.github.io`；[host] 本身就是公共字尾
-/// （`com.cn`、`localhost`）時傳回 null。不判斷 IP 位址，呼叫的地方先擋。
+/// `PublicSuffixDatabase.getEffectiveTldPlusOne`。`www.example.com.cn` →
+/// `example.com.cn`、`foo.github.io` → `foo.github.io`；[host] 本身就是公共字尾
+/// （`github.io`、`localhost`）時傳回 null。不判斷 IP 位址，呼叫的地方先擋。
 ///
 /// 規則照公共字尾表的說明：例外規則（`!`）優先，其次是最長的規則（含萬用的
 /// `*.`），都不符合時當作最後一段是公共字尾。

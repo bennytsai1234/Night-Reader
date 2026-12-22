@@ -183,7 +183,7 @@ void main() {
       expect(utf8.decode(bytes), '夜讀');
     });
 
-    // 晉江的目錄網址 `data:chapterList;base64,…`、七貓的 `{"type":""}`：
+    // 示範站的目錄網址 `data:chapterList;base64,…`、示範貓的 `{"type":""}`：
     // Legado 只要寫了 type（空字串也算）就把 data: 解成十六進位，網址不是
     // http(s) 的回應，請求網址是 http://localhost/。
     test('寫了 type 的 data: 網址交出十六進位，回應交得給規則 JS', () async {
@@ -245,9 +245,9 @@ void main() {
       expect(
         AnalyzeUrl(
           ',{"method":"POST","body":"q=1"}',
-          source: BookSource(bookSourceUrl: 'http://www.picdg.co '),
+          source: BookSource(bookSourceUrl: 'http://www.pic-demo.test '),
         ).url,
-        'http://www.picdg.co',
+        'http://www.pic-demo.test',
       );
     });
 

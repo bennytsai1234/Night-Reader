@@ -20,7 +20,7 @@ import '../../support/app_harness.dart';
 import '../../support/picture_bytes.dart';
 
 /// 正文區變矮（狀態列、頁首頁尾的設定改了）：比正文區高的插圖照新的高度
-/// 縮，一屏看得到整張（docs/design/reader.md「插圖」）。
+/// 縮，一屏看得到整張。
 void main() {
   testWidgets('正文區變矮後，很高的插圖照新的正文區高縮', (tester) async {
     setUpPhone(tester);

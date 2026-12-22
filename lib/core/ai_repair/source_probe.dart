@@ -118,7 +118,7 @@ class SourceProbeReport {
 
   /// 開場用的：同 [fullText]，但每個回應只寫頁碼、網址與大小，不附網頁開頭，
   /// 內容讓 AI 用讀頁、找字自己看（`agent-harness` 技能：開場只給位置）。
-  /// 2026-11-12 比過：话本、涨姿势兩種都修好，要付全價的送出量少一半。
+  /// 2026-11-12 拿兩個書源比過：兩種都修好，要付全價的送出量少一半。
   String get indexText => _text(excerpts: false);
 
   String _text({required bool excerpts}) {
@@ -187,7 +187,7 @@ Future<SourceProbeReport> probeSource(
   }
 
   // 除錯紀錄與請求一邊跑一邊交回來（[reportSourceProgress]），外層結束
-  // worker 時交回已經走到的這些（2026-11-13 肉肉屋⑥試抓四次超過時間，每次
+  // worker 時交回已經走到的這些（曾有書源試抓四次超過時間，每次
   // 紀錄都是空的，AI 不知道停在哪一步）。
   final logs = <(int, String)>[];
   final requests = <String>[];
@@ -265,7 +265,7 @@ typedef _ProbeOutcome = ({
   String? contentAmount,
 });
 
-/// 在 worker 裡跑的試抓；只捕捉書源與關鍵字的資料（`CODING_STANDARDS.md`）。
+/// 在 worker 裡跑的試抓；只捕捉書源與關鍵字的資料。
 /// 除錯紀錄（[DebugLog]）與請求（[LoggedRequestLine]）一邊跑一邊交回；到
 /// [timeout] 還沒抓完就停下。
 Future<_ProbeOutcome> Function(CancelToken) _probeTask(
@@ -462,8 +462,8 @@ String? probeStart(
 
 /// 試抓從搜尋走進詳情時，搜尋結果第一本的書名、作者和詳情頁抓到的不一樣：
 /// 寫成一句告訴 AI 的事實；一樣或沒走到詳情是 null。書名加作者是夜讀認一本
-/// 書的依據（搜尋結果合併、換源、書籤）。2026-11-13 肉肉屋#3 的搜尋書名規則
-/// 抓到每一列的「目录」連結，20 本都叫「目录」，詳情頁卻是「《救命！…》」。
+/// 書的依據（搜尋結果合併、換源、書籤）。曾有書源的搜尋書名規則抓到每一列
+/// 的「目录」連結，20 本都叫「目录」，詳情頁卻是真正的書名。
 String? searchInfoMismatch(SourceProbeReport probe) {
   String? searchName, searchAuthor, infoName, infoAuthor;
   var listed = false;

@@ -681,7 +681,6 @@ class AiRepairSession extends ChangeNotifier {
   }
 
   /// 這一件的統計寫進紀錄最後；完整紀錄另寫一行 JSON 給評估表
-  /// （`tool/ai_repair_table.dart`）。
   void _logStats(AgentEnd end) {
     final stats = end.stats;
     String time(Duration value) =>
@@ -839,7 +838,7 @@ class AiRepairSession extends ChangeNotifier {
       }
     }
     _finish(step, checkText);
-    // 交出的規則和原本一樣（2026-11-13 品书楼：AI 查過每一段都沒問題）：照樣
+    // 交出的規則和原本一樣（2026-11-13 一個書源：AI 查過每一段都沒問題）：照樣
     // 存回去拿掉舊的標記，但不說修好了。
     final unchanged =
         job.create == null && changedParts(job.original, candidate).isEmpty;

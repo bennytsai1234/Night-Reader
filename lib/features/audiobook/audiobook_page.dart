@@ -44,7 +44,7 @@ import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 
-/// 有聲書播放器（`docs/design/audiobook.md`「播放器」）：集數清單是主體，
+/// 有聲書播放器：集數清單是主體，
 /// 控制在底部的浮動玻璃膠囊，膠囊上方是倍速、定時、播放模式三顆圓鈕。
 /// 畫面只看 [AudiobookPlayer]，離開這頁照樣在播。
 class AudiobookPage extends StatefulWidget {

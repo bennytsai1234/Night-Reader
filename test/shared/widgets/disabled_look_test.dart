@@ -84,7 +84,7 @@ void main() {
     );
   });
 
-  // DESIGN.md 原則 5「選單只有一種樣子」：不能按的東西不管原本是危險色、
+  // 「選單只有一種樣子」：不能按的東西不管原本是危險色、
   // 強調色還是一般字色，都和選單裡不能用的項目是同一種中性灰。
   for (final brightness in Brightness.values) {
     testWidgets('disabled actions share the disabled menu item grey '

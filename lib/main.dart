@@ -266,7 +266,7 @@ class _StartupFailureApp extends StatelessWidget {
         AppMaterialLocalizations.delegate,
         AppCupertinoLocalizations.delegate,
       ],
-      themeMode: SettingsProviderBase.defaultThemeMode,
+      themeMode: SettingsProvider.defaultThemeMode,
       theme: buildAppTheme(
         ThemeSettingsProvider.defaultLightStyle,
         Brightness.light,

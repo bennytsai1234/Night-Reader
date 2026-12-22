@@ -12,7 +12,7 @@ import 'package:night_reader/core/models/book/book.dart';
 import '../../support/app_harness.dart';
 
 void main() {
-  const longTitle = '三體之後：一部很長很長很長的書名測試，還有更多更多更多更多更多的字';
+  const longTitle = '霧港之後：一部很長很長很長的書名測試，還有更多更多更多更多更多的字';
 
   /// 手機上清單與 PageView 用裝置的觸控門檻（Android 約 8）。
   void useDeviceTouchSlop(WidgetTester tester) {
@@ -34,7 +34,7 @@ void main() {
         Book(
           bookUrl: '${kBookUrl}long-title/',
           origin: kOrigin,
-          originName: '筆趣閣',
+          originName: '範例書閣',
           name: longTitle,
           author: '測試',
           latestChapterTitle: '第1章',

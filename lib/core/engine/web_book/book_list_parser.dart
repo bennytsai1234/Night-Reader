@@ -79,7 +79,7 @@ class BookListParser {
       if (elements.isEmpty &&
           (source.bookUrlPattern == null || source.bookUrlPattern!.isEmpty)) {
         // 照 Legado 寫出來：詳情頁的規則接著出錯時，看得出是照詳情頁解析
-        // 了一頁搜尋結果（2026-11-13 酷匠阅读的搜尋回空白，除錯只報詳情頁
+        // 了一頁搜尋結果（曾有書源的搜尋回空白，除錯只報詳情頁
         // 的 JS 解析失敗）。
         reportSourceProgress(const SourceDebugNote('└列表為空,按詳情頁解析'));
         final searchBook = await _getInfoItem(

@@ -24,7 +24,7 @@ void main() {
     baseUrl: 'https://put.test/b',
   );
 
-  test('鍵和值沒加引號（七猫小说的 @put:{bid:id}）也存得到', () async {
+  test('鍵和值沒加引號（示范猫小说的 @put:{bid:id}）也存得到', () async {
     final book = await detail('title@put:{bid:id}');
     expect(book.name, '書名');
     expect(book.getVariable('bid'), '1885648');

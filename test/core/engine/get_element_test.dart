@@ -39,7 +39,7 @@ void main() {
   }
 
   test('java.getElement 交回一整組，讀得到 length', () async {
-    // 哔哩轻小说的寫法：先看有沒有找到，沒有才改用別的方法。
+    // 有的書源的寫法：先看有沒有找到，沒有才改用別的方法。
     expect(
       await names(
         "@js:var c = java.getElement('class.list@tag.li');\n"

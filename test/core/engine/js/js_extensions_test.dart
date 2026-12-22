@@ -101,7 +101,7 @@ void main() {
         'RcIthmJ4naPxIEkdIjawBlLrfws=',
       );
 
-      // 豆瓣閱讀的正文解密：金鑰是 cookie 的 SHA-256（十六進位轉成位元組），
+      // 示範閱讀的正文解密：金鑰是 cookie 的 SHA-256（十六進位轉成位元組），
       // IV 從密文尾巴切出來，對位元組陣列解密。
       expect(
         eval('''
@@ -886,7 +886,7 @@ void main() {
           var prefix = '{"book":[';
           var suffix = '],"ok":true}';
           var filler = "章节内容".repeat(20000);
-          var plainText = prefix + JSON.stringify({ title: "深空彼岸", body: filler }) + suffix;
+          var plainText = prefix + JSON.stringify({ title: "遠空回聲", body: filler }) + suffix;
           var keyBytes = String("12345678901234561234567890123456").getBytes();
           var ivBytes = String("6543210987654321").getBytes();
 
@@ -954,7 +954,7 @@ void main() {
             ivBytes[j] = (md5Bytes[j] ^ suffixBytes[j]) ^ (-1);
           }
 
-          var plain = '{"book":[{"title":"深空彼岸"}],"ok":true}';
+          var plain = '{"book":[{"title":"遠空回聲"}],"ok":true}';
           var encrypted = java.base64DecodeToByteArray(
             java.createSymmetricCrypto("AES/CBC/PKCS5Padding", keyBytes, ivBytes)
               .encryptBase64(plain)
@@ -966,7 +966,7 @@ void main() {
         }
       ''');
 
-      expect(result.stringResult, '{"book":[{"title":"深空彼岸"}],"ok":true}');
+      expect(result.stringResult, '{"book":[{"title":"遠空回聲"}],"ok":true}');
     });
 
     test('java.toNumChapter 同 Legado：只換第一個「第…章」中間那段', () {
@@ -1004,7 +1004,7 @@ void main() {
         'java.ajax = function() { '
         '  return \'<style>gone</style><p>正文</p>\'; '
         '}; '
-        'var baseUrl = "https://fqbook.cc/read-61918.html"; '
+        'var baseUrl = "https://demo-book.test/read-61918.html"; '
         'var result = \'<script>var url="_getcontent.php?id=61918&v=test-token"</script>\';',
       );
 
@@ -1030,7 +1030,7 @@ java.ajax(baseUrl.replace('read-', '_getcontent.php?id=').replace('.html','&v=' 
           return {
             body: 'OK',
             url: 'https://canonical.example/e/search/result/index.php?searchid=42',
-            requestUrl: 'http://m.666biquge.com',
+            requestUrl: 'http://m.shuge-demo.test',
             code: 200,
             message: 'OK',
             headers: {},
@@ -1040,7 +1040,7 @@ java.ajax(baseUrl.replace('read-', '_getcontent.php?id=').replace('.html','&v=' 
       ''');
 
       final evalResult = runtime!.evaluate(r'''
-        var res = java.connect("http://m.666biquge.com");
+        var res = java.connect("http://m.shuge-demo.test");
         [
           res.raw().request().url(),
           res.url(),
@@ -1072,8 +1072,8 @@ java.ajax(baseUrl.replace('read-', '_getcontent.php?id=').replace('.html','&v=' 
           }
           return {
             body: '',
-            url: 'http://m.666biquge.com',
-            requestUrl: 'http://m.666biquge.com',
+            url: 'http://m.shuge-demo.test',
+            requestUrl: 'http://m.shuge-demo.test',
             code: 200,
             message: 'OK',
             headers: {},
@@ -1083,12 +1083,12 @@ java.ajax(baseUrl.replace('read-', '_getcontent.php?id=').replace('.html','&v=' 
       ''');
 
       final evalResult = runtime!.evaluate(r'''
-        java.connect("http://m.666biquge.com").raw().request().url() + "modules/article/waps.php"
+        java.connect("http://m.shuge-demo.test").raw().request().url() + "modules/article/waps.php"
       ''');
       expect(evalResult.isError, isFalse, reason: evalResult.stringResult);
       expect(
         evalResult.stringResult,
-        'http://m.666biquge.com/modules/article/waps.php',
+        'http://m.shuge-demo.test/modules/article/waps.php',
       );
     });
   }, skip: quickJsSkip);

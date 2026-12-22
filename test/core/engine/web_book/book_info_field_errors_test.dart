@@ -8,7 +8,7 @@ import '../../../test_helper.dart';
 
 const _page = '''
 <div class="info">
-  <h1>我的世界</h1><p class="author">wangyouchen</p>
+  <h1>我的世界</h1><p class="author">demo-writer</p>
   <p class="type">其他小说</p><span class="status">连载中••</span>
   <a class="toc" href="/list/11475/">目录</a>
 </div>
@@ -20,7 +20,7 @@ void main() {
 
   Future<Book> parse(Map<String, dynamic> infoRule) => BookInfoParser.parse(
     source: BookSource.fromJson({
-      'bookSourceName': '九一版主',
+      'bookSourceName': '示範版主',
       'bookSourceUrl': 'https://m.site.test',
       'ruleBookInfo': {
         'name': 'h1@text',
@@ -38,7 +38,7 @@ void main() {
     baseUrl: 'https://m.site.test/list/11475.html',
   );
 
-  // 九一版主的分類規則：前一步拿到兩筆文字（列表），JS 卻當成一段文字呼叫
+  // 示範版主的分類規則：前一步拿到兩筆文字（列表），JS 卻當成一段文字呼叫
   // replace。Legado 也在這裡出錯，但只空掉分類，詳情頁照常讀完。
   test(
     'a failing kind rule keeps the old kind and the rest of the page',
@@ -49,7 +49,7 @@ void main() {
       });
 
       expect(book.name, '我的世界');
-      expect(book.author, 'wangyouchen');
+      expect(book.author, 'demo-writer');
       expect(book.tocUrl, 'https://m.site.test/list/11475/');
       expect(book.intro, '连载中••');
       expect(book.kind, '搜尋時的分類');

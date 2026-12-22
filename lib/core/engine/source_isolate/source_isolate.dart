@@ -240,7 +240,7 @@ abstract final class SourceIo {
 }
 
 /// 送一次 [task] 給自己，看它連同捕捉的變數能不能跨 isolate；不能時丟出
-/// 錯誤，指出要改在只捕捉資料的頂層函式裡建立（`CODING_STANDARDS.md`）。
+/// 錯誤，指出要改在只捕捉資料的頂層函式裡建立。
 bool _sendable(Object task) {
   final port = RawReceivePort();
   try {
@@ -249,7 +249,7 @@ bool _sendable(Object task) {
   } on ArgumentError catch (e) {
     throw ArgumentError(
       '送進書源 isolate 的工作捕捉了不能跨 isolate 的東西，要在只捕捉資料的'
-      '頂層函式裡建立（CODING_STANDARDS.md 背景執行）：$e',
+      '頂層函式裡建立：$e',
     );
   } finally {
     port.close();
@@ -568,6 +568,7 @@ final class SourceWorker {
     CancelToken? cancelToken,
     void Function(Object entry)? onProgress,
   }) async {
+    if (cancelToken?.cancelError case final error?) throw error;
     final id = _nextTaskId++;
     // 在草稿裡送出的工作，到了 worker 也在同一份草稿裡跑（AI 修書源的試抓、
     // 解析、校驗，[BaseSource.inDraftVariables]）。
@@ -590,18 +591,10 @@ final class SourceWorker {
     } on ArgumentError catch (e) {
       throw _TaskNotSendable(e);
     }
-    if (_bound(onProgress) case final progress?) _progress[id] = progress;
-    unawaited(
-      cancelToken?.whenCancel.then((_) {
-        if (_killed) return;
-        _channel.notify(_CancelTask(id));
-        // 停住的 worker 收不到取消，替它把等的那一次也取消；它醒來後同一個
-        // 工作再發的也直接以取消結束（[_serveBlock]）。
-        _cancelledTasks.add(id);
-        final blocked = _blocked;
-        if (blocked != null && blocked.taskId == id) blocked.cancel();
-      }),
-    );
+    _running[id] = (token: cancelToken, progress: _bound(onProgress));
+    final cancellation = cancelToken == null
+        ? null
+        : _listenForCancel(id, cancelToken);
     try {
       return await result as R;
     } on SourceWorkerExited {
@@ -610,8 +603,8 @@ final class SourceWorker {
       }
       rethrow;
     } finally {
-      _cancelledTasks.remove(id);
-      _progress.remove(id);
+      _running.remove(id);
+      unawaited(cancellation?.cancel());
     }
   }
 
@@ -631,12 +624,26 @@ final class SourceWorker {
     kill(SourceWorkerExited('書源程式執行太久，書源 isolate 已換掉'));
   }
 
-  /// 還在跑、要一邊交回紀錄的工作的 `onProgress`。
-  final Map<int, void Function(Object entry)> _progress = {};
+  /// 工作完成就移除。停在同步呼叫裡的 worker 收不到取消通知，主 isolate
+  /// 直接看這一輪的 token，醒來後再發的請求也不會送出。
+  final _running =
+      <int, ({CancelToken? token, void Function(Object)? progress})>{};
 
-  /// 已經取消、還沒跑完的工作。worker 從停住醒來時還沒收到取消的通知
-  /// （它在停住時排在後面），接著同步再發的要等的呼叫由這裡擋下。
-  final Set<int> _cancelledTasks = {};
+  // 搜尋會把同一個取消訊號交給很多工作。每個訊號只等一次 Future，
+  // 各工作只在執行中訂閱，才不會把已結束的工作一路留到搜尋取消。
+  final _cancellations = Expando<Stream<DioException>>();
+
+  StreamSubscription<DioException> _listenForCancel(int id, CancelToken token) {
+    final events = _cancellations[token] ??= token.whenCancel
+        .asStream()
+        .asBroadcastStream();
+    return events.listen((_) {
+      if (_killed) return;
+      _channel.notify(_CancelTask(id));
+      final blocked = _blocked;
+      if (blocked != null && blocked.taskId == id) blocked.cancel();
+    });
+  }
 
   /// 結束 worker：還在等的工作立刻以 [error] 結束，isolate 等它手上這段
   /// 同步的程式（規則 JS）跑完才真的結束。
@@ -662,7 +669,7 @@ final class SourceWorker {
     }
     _tickets.clear();
     _blocked?.cancel();
-    _progress.clear();
+    _running.clear();
     // 停在原生的等待裡時 isolate 結束不了；關掉信箱叫醒它。
     _replies.close();
     _channel.close(error);
@@ -693,10 +700,13 @@ final class SourceWorker {
           });
     Uint8List outcome;
     try {
-      if (_cancelledTasks.contains(block.taskId)) throw _cancelled();
+      final running = _running[block.taskId];
+      if (running?.token?.isCancelled ?? false) throw _cancelled();
       final io = await SourceIo.worker;
       // 開網路 isolate 的這段時間裡被取消了。
-      if (call.cancelled) throw _cancelled();
+      if (call.cancelled || (running?.token?.isCancelled ?? false)) {
+        throw _cancelled();
+      }
       call.io = io;
       final reply = await io._channel.request(
         _Perform(
@@ -705,8 +715,7 @@ final class SourceWorker {
           netPolicy: block.netPolicy,
           requestLog: block.requestLog,
           progress:
-              (block.requestLog?.live ?? false) &&
-              _progress.containsKey(block.taskId),
+              (block.requestLog?.live ?? false) && running?.progress != null,
         ),
       );
       outcome = (reply as TransferableTypedData).materialize().asUint8List();
@@ -835,13 +844,13 @@ final class SourceWorker {
       case final _Block block:
         unawaited(from._serveBlock(block));
       case _Progress(:final taskId, :final entry):
-        from._progress[taskId]?.call(entry);
+        from._running[taskId]?.progress?.call(entry);
       case _PerformProgress(:final callId, :final entry):
         // 網路 isolate 替停住的 worker 做事時記下的：交給停住的那個工作。
         for (final worker in _live) {
           final blocked = worker._blocked;
           if (blocked == null || blocked.id != callId) continue;
-          worker._progress[blocked.taskId]?.call(entry);
+          worker._running[blocked.taskId]?.progress?.call(entry);
           return;
         }
       case _Log(
@@ -963,6 +972,7 @@ Future<R> _runCancellable<R>(
   void Function(Object entry)? progress,
 }) {
   final token = cancelToken ?? currentSourceCancelToken ?? CancelToken();
+  if (token.cancelError case final error?) throw error;
   return runZoned(
     () => task(token),
     zoneValues: {
