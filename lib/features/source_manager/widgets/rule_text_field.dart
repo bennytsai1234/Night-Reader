@@ -42,6 +42,10 @@ class RuleTextField extends StatelessWidget implements GroupedSkeletonItem {
   static const Size _helperSize = Size(AppGrouped.rowMinHeight, 36);
   static const double _helperIconSize = 18;
 
+  /// 一般字級的單行輸入框高 29，往上補到 44。不蓋住整段標籤：在標籤上左右滑
+  /// 是切換分頁，滑在輸入框上是捲字。
+  static const double _fieldSlop = 15;
+
   int? _hintLines(BuildContext context) =>
       maxLines == 1 ? AppTextStyles.hintLines(context, 3) : null;
 
@@ -101,10 +105,10 @@ class RuleTextField extends StatelessWidget implements GroupedSkeletonItem {
         mainAxisSize: MainAxisSize.min,
         verticalDirection: VerticalDirection.up,
         children: [
-          // 小幫手 36 高，補到 44，這一列放不下的往下補；輸入框往上接到標籤，點標籤也是要填這
-          // 一格。上面那一列排在後面，兩者重疊的地方先給小幫手。
+          // 小幫手 36 高，補到 44，這一列放不下的往下補。上面那一列排在後面，
+          // 和輸入框重疊的地方先給小幫手。
           HitSlop(
-            inflate: EdgeInsets.only(top: _helperSize.height),
+            inflate: const EdgeInsets.only(top: _fieldSlop),
             child: TextField(
               controller: controller,
               maxLines: maxLines,
