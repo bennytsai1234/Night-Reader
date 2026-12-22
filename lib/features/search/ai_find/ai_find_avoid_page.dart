@@ -33,7 +33,7 @@ class _AiFindAvoidPageState extends State<AiFindAvoidPage> {
     await AiFindAvoid.write(widget.prefs, items);
   }
 
-  /// 往左滑刪掉第 [index] 項，提示可「復原」。
+  /// 刪掉第 [index] 項（往左滑，或修改時清空），提示可「復原」。
   Future<void> _remove(int index) async {
     final item = _items[index];
     await _save([..._items]..removeAt(index));
@@ -76,7 +76,8 @@ class _AiFindAvoidPageState extends State<AiFindAvoidPage> {
       if (added.isNotEmpty) await _save([..._items, ...added]);
       return;
     }
-    // 修改成空的就是刪掉那一項。
+    // 修改成空的、或改成清單裡已經有的，就是刪掉那一項。
+    if (added.isEmpty) return _remove(index);
     await _save([...others.take(index), ...added, ...others.skip(index)]);
   }
 
