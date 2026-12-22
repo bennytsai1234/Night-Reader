@@ -325,8 +325,9 @@ class SourceRepairBatch extends ChangeNotifier {
       for (final item in items) {
         item.priorCheck = null;
       }
-      if (_phase == WorkPhase.pausing) {
-        // 暫停：沒結果的留著，接著做時再處理。
+      if (_phase == WorkPhase.pausing && _pending().isNotEmpty) {
+        // 暫停：沒結果的留著，接著做時再處理。按下去時正在收尾的剛好是最後
+        // 一個，沒有剩的了，就是做完。
         _phase = WorkPhase.paused;
         CrashTrail.action('修復異常書源暫停了');
         _notify();

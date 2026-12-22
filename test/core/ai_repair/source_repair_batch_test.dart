@@ -137,6 +137,7 @@ void main() {
     DateTime Function()? now,
     int aiConcurrency = SourceRepairBatch.defaultAiConcurrency,
     Future<void> Function()? beforeAsk,
+    void Function()? onSaved,
     Map<String, RepairDone> done = const {},
     Set<String> reusedAlready = const {},
   }) {
@@ -188,6 +189,7 @@ void main() {
           apply: (repaired, original) async {
             originals.add(original);
             saved.add(repaired);
+            onSaved?.call();
           },
           secrets: (_) async => const {},
           backups: backups,
@@ -834,6 +836,17 @@ void main() {
         reason: '正在修與還沒輪到的不定案，繼續時重修',
       );
       expect(saved, isEmpty, reason: '暫停時書源不改');
+    });
+
+    test('pausing while the last source is finishing leaves nothing to '
+        'continue, so the batch is done', () async {
+      late SourceRepairBatch b;
+      b = batch([_source('https://bad1.example')], onSaved: () => b.pause());
+      await b.start();
+
+      expect(b.items.single.outcome, RepairOutcome.aiFixed);
+      expect(b.isPaused, isFalse);
+      expect(b.isFinished, isTrue);
     });
 
     test('continuing with those results repairs only the rest', () async {
