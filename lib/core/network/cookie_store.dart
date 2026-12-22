@@ -16,6 +16,10 @@ class CookieStore {
       getIt.isRegistered<CookieDao>() ? getIt<CookieDao>() : null;
   final Map<String, String> _memoryCache = {};
 
+  /// 記憶體層寫入或刪除過幾次：[getCookie] 等資料庫時有人寫過，讀到的就
+  /// 可能是舊的。
+  int _writes = 0;
+
   /// 設定後，記憶體層的每次寫入也交給它：[cookie] 為 null 是刪除，[domain]
   /// 也為 null 是全部清除。主 isolate 與書源 isolate 各有一份記憶體快取，
   /// 讀取時先看記憶體，所以兩邊互相轉送寫入（ADR 0028）。
@@ -23,6 +27,7 @@ class CookieStore {
 
   /// 套用另一個 isolate 轉送來的寫入，不再轉送回去。
   void applyMirroredWrite(String? domain, String? cookie) {
+    _writes++;
     if (domain == null) {
       _memoryCache.clear();
     } else if (cookie == null) {
@@ -36,6 +41,7 @@ class CookieStore {
   Future<void> setCookie(String url, String? cookie) async {
     if (cookie == null || cookie.isEmpty) return;
     final domain = NetworkUtils.getSubDomain(url);
+    _writes++;
     _memoryCache[domain] = cookie;
     onMemoryWrite?.call(domain, cookie);
     await _cookieDao?.upsert(Cookie(url: domain, cookie: cookie));
@@ -45,6 +51,7 @@ class CookieStore {
   Future<void> restoreAll(List<Cookie> cookies) async {
     for (final entry in cookies) {
       if (entry.url.isEmpty || entry.cookie.isEmpty) continue;
+      _writes++;
       _memoryCache[entry.url] = entry.cookie;
       onMemoryWrite?.call(entry.url, entry.cookie);
       await _cookieDao?.upsert(entry);
@@ -59,17 +66,18 @@ class CookieStore {
   Future<String> getCookie(String url) async {
     final domain = NetworkUtils.getSubDomain(url);
 
-    // 優先從記憶體快取獲取
-    if (_memoryCache.containsKey(domain)) {
-      return _memoryCache[domain]!;
-    }
+    while (true) {
+      // 優先從記憶體快取獲取
+      final cached = _memoryCache[domain];
+      if (cached != null) return cached;
 
-    final cookieBean = await _cookieDao?.getByUrl(domain);
-    if (cookieBean != null) {
-      _memoryCache[domain] = cookieBean.cookie;
-      return cookieBean.cookie;
+      final writes = _writes;
+      final cookieBean = await _cookieDao?.getByUrl(domain);
+      // 等資料庫的時候剛登入或剛清除：讀到的是舊的，從頭再看一次。
+      if (writes != _writes) continue;
+      if (cookieBean == null) return '';
+      return _memoryCache[domain] = cookieBean.cookie;
     }
-    return '';
   }
 
   /// 替換/合併 Cookie
@@ -88,6 +96,7 @@ class CookieStore {
   /// 移除 Cookie
   Future<void> removeCookie(String url) async {
     final domain = NetworkUtils.getSubDomain(url);
+    _writes++;
     _memoryCache.remove(domain);
     onMemoryWrite?.call(domain, null);
     await _cookieDao?.deleteByUrl(domain);
@@ -95,6 +104,7 @@ class CookieStore {
 
   /// 清除所有由 App 自行保存的 Cookie
   Future<void> clearAll() async {
+    _writes++;
     _memoryCache.clear();
     onMemoryWrite?.call(null, null);
     await _cookieDao?.clearAll();
