@@ -1628,6 +1628,33 @@ void main() {
       expect(engine.volume, 0.5, reason: '晚到的停妥不動新的倒數');
     });
 
+    test('App 在背景、時間到了計時器還沒響：留在沒有聲音，響了照樣停', () async {
+      listen(timed.sleepTimer.remaining! + const Duration(seconds: 10));
+      expect(engine.volume, 0);
+      expect(timed.playing, isTrue);
+      listen(const Duration(seconds: 5));
+      expect(volumes(), [0]);
+
+      await expire();
+      expect(timed.playing, isFalse);
+      expect(engine.volumeLog, [0, null, 1]);
+    });
+
+    test('朗讀的定時快到時不動有聲書的音量', () async {
+      await timed.pause();
+      final reading = SleepTimer(onExpired: () {}, now: () => now);
+      addTearDown(reading.dispose);
+      await reading.load();
+      reading.sync(active: true, running: true);
+      now = now.add(const Duration(minutes: 14, seconds: 50));
+      reading.sync(active: true, running: false);
+      expect(reading.remaining, const Duration(seconds: 10));
+
+      await timed.play();
+      expect(engine.volume, 1);
+      expect(volumes(), isEmpty);
+    });
+
     test('最後 30 秒內換定時或關掉定時，馬上回到原本的音量', () async {
       listenUntilLeft(const Duration(seconds: 15));
       expect(engine.volume, 0.5);
