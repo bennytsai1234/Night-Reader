@@ -354,23 +354,8 @@ class PressScaleButton extends StatefulWidget {
   State<PressScaleButton> createState() => _PressScaleButtonState();
 }
 
-class _PressScaleButtonState extends State<PressScaleButton>
-    with _PressRelease {
+class _PressScaleButtonState extends State<PressScaleButton> {
   final WidgetStatesController _states = WidgetStatesController();
-  bool _down = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _states.addListener(_sync);
-  }
-
-  void _sync() {
-    final down = _states.value.contains(WidgetState.pressed);
-    if (down == _down) return;
-    _down = down;
-    down ? _set(true) : _releaseAfterTapFrame();
-  }
 
   @override
   void dispose() {
@@ -380,7 +365,44 @@ class _PressScaleButtonState extends State<PressScaleButton>
 
   @override
   Widget build(BuildContext context) =>
-      _scaled(0.92, widget.builder(context, _states));
+      _PressScaled(states: _states, child: widget.builder(context, _states));
+}
+
+/// 聽 [states] 縮放：按下與回彈只更新這一層，按鈕本身不重建。
+class _PressScaled extends StatefulWidget {
+  const _PressScaled({required this.states, required this.child});
+
+  final WidgetStatesController states;
+  final Widget child;
+
+  @override
+  State<_PressScaled> createState() => _PressScaledState();
+}
+
+class _PressScaledState extends State<_PressScaled> with _PressRelease {
+  bool _down = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.states.addListener(_sync);
+  }
+
+  void _sync() {
+    final down = widget.states.value.contains(WidgetState.pressed);
+    if (down == _down) return;
+    _down = down;
+    down ? _set(true) : _releaseAfterTapFrame();
+  }
+
+  @override
+  void dispose() {
+    widget.states.removeListener(_sync);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _scaled(0.92, widget.child);
 }
 
 /// 按下縮小、放開後等點擊那一幀做完才回彈。

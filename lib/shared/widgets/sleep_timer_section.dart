@@ -100,10 +100,7 @@ class _SleepTimerSectionState extends State<SleepTimerSection> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.timer,
     builder: (context, _) => HitSlop(
-      // 固定選項下面緊接著自訂那一列，補到 44 的都從上面來。
-      inflate: const EdgeInsets.only(
-        top: AppGlass.buttonSize - GlassSegmented.trackHeight,
-      ),
+      inflate: const EdgeInsets.only(top: 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
