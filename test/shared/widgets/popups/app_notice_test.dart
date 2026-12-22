@@ -396,6 +396,120 @@ void main() {
     });
   }
 
+  group('做完打勾', () {
+    final tick = find.byIcon(Icons.check_rounded);
+
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('字級 $scale 倍：同一條換字打勾，不變高不移位，一秒後收起', (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(393, 852);
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+        await open(
+          tester,
+          theme: buildAppTheme(AppStyle.kraft, Brightness.light),
+        );
+        final progress = notices.progress('正在檢查更新…');
+        await tester.pumpAndSettle();
+        final original = tester.element(bar);
+        final box = tester.getRect(surface());
+        final text = tester.getRect(find.text('正在檢查更新…'));
+        expect(tick, findsNothing);
+
+        progress.done('更新完成');
+        await tester.pump();
+        for (var ms = 0; ms < 900; ms += 50) {
+          expect(tester.element(bar), same(original));
+          expect(tester.getRect(surface()), box, reason: '$ms ms');
+          final done = tester.getRect(find.text('更新完成'));
+          expect(done.topLeft, text.topLeft, reason: '$ms ms');
+          expect(done.height, text.height, reason: '$ms ms');
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        expect(find.text('正在檢查更新…'), findsNothing);
+        expect(tester.getRect(tick).right, box.right - 16);
+        expect(tester.getCenter(tick).dy, box.center.dy);
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
+        expect(bar, findsNothing);
+      });
+    }
+
+    testWidgets('勾照提示的底色取成功的綠，淺底深綠、深底淺綠', (tester) async {
+      for (final (brightness, color) in [
+        (Brightness.light, AppPalette.moss),
+        (Brightness.dark, AppPalette.mossDark),
+      ]) {
+        await open(tester, theme: buildAppTheme(AppStyle.kraft, brightness));
+        notices.progress('正在檢查更新…').done('更新完成');
+        await tester.pumpAndSettle();
+        expect(tester.widget<Icon>(tick).color, color);
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    });
+
+    final gone = <String, Future<void> Function(WidgetTester)>{
+      '往下滑': (tester) =>
+          tester.drag(find.text('正在檢查更新…'), const Offset(0, 140)),
+      '點別處': (tester) => tester.tapAt(const Offset(200, 100)),
+      '到了三十秒': (tester) => tester.pump(const Duration(seconds: 30)),
+    };
+    for (final MapEntry(key: how, value: dismiss) in gone.entries) {
+      testWidgets('進行中$how收掉後，做完不再跳出來', (tester) async {
+        await open(tester);
+        final progress = notices.progress('正在檢查更新…');
+        await tester.pumpAndSettle();
+        await dismiss(tester);
+        await tester.pumpAndSettle();
+        expect(bar, findsNothing);
+        progress.done('更新完成');
+        await tester.pumpAndSettle();
+        expect(bar, findsNothing);
+      });
+    }
+
+    testWidgets('被別則取代或還在等復原時做完：不蓋掉、也不留下進行中', (tester) async {
+      await open(tester);
+      final replaced = notices.progress('正在檢查更新…');
+      await tester.pumpAndSettle();
+      UndoNotice().show(context, message: (_) => '已刪除', undo: () {});
+      final waiting = notices.progress('正在檢查更新…');
+      await tester.pumpAndSettle();
+      replaced.done('更新完成');
+      waiting.done('更新完成');
+      await tester.pumpAndSettle();
+      expect(find.text('已刪除'), findsOneWidget);
+      await tester.tap(find.text('復原'));
+      await tester.pumpAndSettle();
+      expect(bar, findsNothing);
+    });
+
+    testWidgets('讀屏念得出做完；系統關閉動畫時照樣換字、收起', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(
+            accessibleNavigation: true,
+            disableAnimations: true,
+          );
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      final semantics = tester.ensureSemantics();
+      await open(tester);
+      final progress = notices.progress('正在檢查更新…');
+      await tester.pumpAndSettle();
+      progress.done('更新完成');
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('更新完成'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(bar, findsNothing);
+      semantics.dispose();
+    });
+  });
+
   testWidgets('小螢幕放大字級，結果按鈕與長訊息都只排一行，位置仍避開鍵盤', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(320, 780);
