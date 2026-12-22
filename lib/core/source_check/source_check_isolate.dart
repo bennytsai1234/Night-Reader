@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
 
 import 'source_checker.dart';
 
@@ -97,6 +98,8 @@ class SourceCheckIsolateResult {
 }
 
 class SourceCheckIsolateHandle {
+  /// 逾時或取消是 null；校驗的背景環境自己出錯（worker 開不起來、跑到一半
+  /// 壞掉）時以那個錯誤結束。
   final Future<SourceCheckIsolateResult?> result;
   final void Function() abort;
 
@@ -110,45 +113,50 @@ class SourceCheckIsolateHandle {
 /// 開一個書源 worker（[SourceWorker]）校驗 [source]：和閱讀時一樣的環境，
 /// 網頁渲染、Cloudflare 檢查、Cookie 與資料庫都交給主 isolate。到了
 /// [timeout] 還沒做完就結束 worker，結果不再等它（[SourceWorker.kill]）。
-/// 逾時、取消或開不起來時結果是 null，呼叫端當成逾時或異常。
+/// 結果見 [SourceCheckIsolateHandle.result]。
 ///
 /// 立刻交回 handle：還沒真的結束的臨時 worker 太多時，worker 要等名額才開
 /// （[SourceWorker.maxTemporaryWorkers]），等的時候也能 abort；[timeout] 從
 /// worker 開好才算。
 ///
 /// [secrets] 是校驗紀錄的回應開頭截短前先遮掉的值（AI 修書源的開場校驗，
-/// [SourceChecker]）。
+/// [SourceChecker]）。[openWorker] 給測試換掉。
 Future<SourceCheckIsolateHandle> spawnSourceCheck(
   BookSource source,
   IsolateCheckConfig config,
   Duration timeout, {
   Set<String> secrets = const {},
+  Future<SourceWorker> Function(CancelToken stop) openWorker = _openWorker,
 }) async {
   final completer = Completer<SourceCheckIsolateResult?>();
   final stop = CancelToken();
   SourceWorker? worker;
   Timer? timer;
+  // 呼叫端可能已經不等結果了（停止校驗）。
+  completer.future.ignore();
 
-  void finish(SourceCheckIsolateResult? result) {
+  void end(void Function() complete) {
     if (completer.isCompleted) return;
     timer?.cancel();
     worker?.kill(StateError('書源校驗已結束'));
     stop.cancel();
-    completer.complete(result);
+    complete();
   }
+
+  void finish(SourceCheckIsolateResult? result) =>
+      end(() => completer.complete(result));
+
+  void fail(Object error, StackTrace stack) =>
+      end(() => completer.completeError(error, stack));
 
   Future<void> run() async {
     try {
-      worker = await SourceWorker.spawn(
-        debugName: 'SourceCheck',
-        withDictionaries: false,
-        cancelToken: stop,
-      );
+      worker = await openWorker(stop);
     } catch (e, stack) {
       if (!stop.isCancelled) {
         AppLog.e('書源校驗 worker 開不起來: $e', error: e, stackTrace: stack);
       }
-      finish(null);
+      fail(e, stack);
       return;
     }
     if (completer.isCompleted) {
@@ -161,10 +169,13 @@ Future<SourceCheckIsolateHandle> spawnSourceCheck(
         _checkTask(source.toJson(), config.toMap(), secrets),
       );
       finish(SourceCheckIsolateResult.fromMap(map));
+    } on RuleJsResourceLimitException {
+      // 書源的程式停不下來，worker 被換掉（[SourceWorker.run]）：是這個書源
+      // 太久，和 [timeout] 到了一樣。
+      finish(null);
     } catch (error, stack) {
-      // 先把真實錯誤記成錯誤（App 日誌；App 沒有閃退，不寫崩潰日誌），
-      // 再以 null 收尾，避免被誤判為「整體校驗超時」；結束 worker 的那一次
-      // 不算。
+      // 記成錯誤（App 日誌；App 沒有閃退，不寫崩潰日誌）；結束 worker 的那
+      // 一次不算。
       if (!completer.isCompleted) {
         AppLog.e(
           '書源校驗失敗 [${source.bookSourceName}] '
@@ -173,7 +184,7 @@ Future<SourceCheckIsolateHandle> spawnSourceCheck(
           stackTrace: stack,
         );
       }
-      finish(null);
+      fail(error, stack);
     }
   }
 
@@ -183,6 +194,12 @@ Future<SourceCheckIsolateHandle> spawnSourceCheck(
     abort: () => finish(null),
   );
 }
+
+Future<SourceWorker> _openWorker(CancelToken stop) => SourceWorker.spawn(
+  debugName: 'SourceCheck',
+  withDictionaries: false,
+  cancelToken: stop,
+);
 
 /// 在 worker 裡跑的校驗；只捕捉書源與設定的資料。
 Future<Map<String, dynamic>> Function(CancelToken) _checkTask(

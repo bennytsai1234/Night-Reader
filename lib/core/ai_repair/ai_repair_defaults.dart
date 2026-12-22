@@ -62,7 +62,13 @@ abstract final class AiRepairDefaults {
       secrets: currentAiRepairSecrets,
     );
     unawaited(cancelToken.whenCancel.then((_) => handle.abort()));
-    return handle.result;
+    try {
+      return await handle.result;
+    } catch (_) {
+      // 背景環境出錯（[spawnSourceCheck] 記過了）和逾時一樣當成沒有結果：
+      // 修復照樣往下走。
+      return null;
+    }
   }
 
   static Future<SourceProbeReport> probe(

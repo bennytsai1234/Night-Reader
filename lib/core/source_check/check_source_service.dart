@@ -697,7 +697,13 @@ class CheckSourceService extends ChangeNotifier {
 
     _activeTasks[url] = handle;
     try {
-      final result = await handle.result;
+      final SourceCheckIsolateResult? result;
+      try {
+        result = await handle.result;
+      } catch (e) {
+        // 錯誤在發生的地方記過了（[spawnSourceCheck]）。
+        return await _recordUnexpectedSourceFailure(url, e);
+      }
       final entry = result == null
           ? await _recordSourceTimeout(url, config)
           : await _applyIsolateResult(url, result, started: source);
