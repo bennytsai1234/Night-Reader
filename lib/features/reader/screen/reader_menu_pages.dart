@@ -128,13 +128,13 @@ final class ReaderMenuPages {
           enabled: !isLocal,
           selected: _host.book.getReverseToc(),
         ),
-        // 只有本地 TXT 有編碼可改；EPUB 與網路書沒有這一項。
-        if (_isLocalTxt)
-          const AppSheetAction(
-            label: '設定編碼',
-            icon: Icons.text_fields_rounded,
-            value: _ReaderMoreAction.charset,
-          ),
+        // 只有本地 TXT 有編碼可改；EPUB 與網路書灰掉。
+        AppSheetAction(
+          label: '設定編碼',
+          icon: Icons.text_fields_rounded,
+          value: _ReaderMoreAction.charset,
+          enabled: _isLocalTxt,
+        ),
         AppSheetAction(
           label: '登入',
           icon: Icons.login_rounded,
