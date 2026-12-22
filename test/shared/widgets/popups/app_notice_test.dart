@@ -1225,6 +1225,22 @@ void main() {
       await expectFullLife(tester, progress, AppNotice.duration);
     });
 
+    testWidgets('進行中提示被提示框蓋住時做完，關掉後才看到打勾，再留一秒', (tester) async {
+      tester_ = tester;
+      await host(tester);
+      final progress = AppNotice.of(context).progress('正在檢查更新…');
+      final dialog = await openDialog(tester);
+      await tester.pumpAndSettle();
+      progress.done('更新完成');
+      await tester.pump(const Duration(seconds: 10));
+      expect(painted(), isEmpty, reason: '提示框開著');
+      Navigator.pop(dialog);
+      await tester.pump();
+      expect(find.text('更新完成'), findsOneWidget);
+      expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+      await expectFullLife(tester, progress, const Duration(seconds: 1));
+    });
+
     const long = '已加入書架：這是一段很長很長的書名，在手機寬度一定放不下，要往左拖才看得完全部的字';
 
     testWidgets('拖動長訊息時不計時，放手後再完整顯示四秒', (tester) async {
