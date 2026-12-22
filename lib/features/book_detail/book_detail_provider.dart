@@ -536,19 +536,9 @@ class BookDetailProvider extends ChangeNotifier {
       notifyListeners();
     }
     try {
-      // 本地書可能在點進來的途中換到新檔案（手上的還是舊網址）：找它現在的
-      // 那一列。查與新增在同一個交易裡，不把換走的舊位置又加回一筆。
-      final existing = await _bookDao.transaction(() async {
-        final url = await _bookDao.currentUrlOf(_book.bookUrl);
-        final stored = await _bookDao.getByUrl(url);
-        if (stored == null) {
-          _book.isInBookshelf = false;
-          await _bookDao.upsert(_book);
-        } else if (url != _book.bookUrl) {
-          _inUse.bookUrl = url;
-        }
-        return stored;
-      });
+      final existing = _book.isLocal
+          ? await _bookDao.transaction(_storedOrAdded)
+          : await _storedOrAdded();
       if (existing != null) {
         // 資料庫不存搜尋時那一頁：這次帶進來的詳情頁與目錄頁要留著，不然
         // 詳情頁就是搜尋結果的網站會再抓一次，POST 搜尋換成 GET 可能拿到
@@ -601,6 +591,23 @@ class BookDetailProvider extends ChangeNotifier {
       _reloadSourceAfterInit = false;
       await reloadSource();
     }
+  }
+
+  /// 資料庫裡的這本書；沒有就先存一筆（不在書架上）、傳回 null。本地書可能
+  /// 在點進來的途中換到新檔案，手上的還是舊網址：找它現在的那一列。查與新增
+  /// 要在同一個交易裡，不把換走的舊位置又加回一筆。
+  Future<Book?> _storedOrAdded() async {
+    final url = _book.isLocal
+        ? await _bookDao.currentUrlOf(_book.bookUrl)
+        : _book.bookUrl;
+    final stored = await _bookDao.getByUrl(url);
+    if (stored == null) {
+      _book.isInBookshelf = false;
+      await _bookDao.upsert(_book);
+    } else if (url != _book.bookUrl) {
+      _inUse.bookUrl = url;
+    }
+    return stored;
   }
 
   /// 從書源編輯或除錯頁回來、或別處換了書源網址（[_followMove]）時重讀這本書
