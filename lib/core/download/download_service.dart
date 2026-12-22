@@ -329,6 +329,7 @@ class DownloadService extends DownloadBase
       task.status = DownloadTask.statusPaused;
     }
     tasks.removeWhere((t) => t.bookUrl == bookUrl);
+    noteRemoval(bookUrl);
     cancelRun(bookUrl);
     downloadDao.deleteByUrl(bookUrl);
     update();
@@ -373,6 +374,7 @@ class DownloadService extends DownloadBase
     bool hasNewChapters = false,
   }) async {
     try {
+      final removals = removalsOf(bookUrl);
       final revision = await bookDao.revisionOf(bookUrl);
       await _initialization;
       if (isTaskRetiring(bookUrl)) return;
@@ -399,6 +401,7 @@ class DownloadService extends DownloadBase
             bookName: need.bookName,
             totalCount: need.totalCount,
             revision: revision,
+            removals: removals,
           );
         case ShelfDownloadDecision.afterCurrentRun:
           if (task != null) {

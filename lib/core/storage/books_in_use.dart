@@ -58,21 +58,22 @@ final class BookInUse {
   /// 清理用的網址跟著換源，已經開始的讀寫仍屬於開書時的那一本。
   final Future<BookRevision>? revision;
 
-  /// 在寫入的交易中檢查。關閉後仍要讓最後一筆進度寫完。
-  Future<bool> isCurrent(BookDao books) async {
+  /// 開書時的那本書現在的網址，在寫入的交易中問。本地書換到新檔案還是同一
+  /// 本，是新的網址；移出、換源或還原成另一本之後是 null，不能再寫。關閉後
+  /// 仍要讓最後一筆進度寫完。
+  Future<String?> currentUrl(BookDao books) async {
     final opened = await revision;
-    return opened == null || await books.revisionOf(opened.url) == opened;
+    return opened == null ? bookUrl : (await books.locate(opened))?.url;
   }
 
-  /// 從設定回到閱讀器時，已還原的書要用還原後的進度重新開啟。本地書不能換源，
-  /// 網址換了只是原檔換了位置，不重開。
-  Future<Book?> replacement(BookDao books) async {
-    if (await isCurrent(books)) return null;
-    final opened = await revision;
-    final book = await books.getByUrl(bookUrl);
-    if (book != null && book.isLocal && opened?.url != bookUrl) return null;
-    return book;
-  }
+  /// 手上的書還能不能寫（[currentUrl]）。
+  Future<bool> isCurrent(BookDao books) async =>
+      await currentUrl(books) != null;
+
+  /// 從設定回到閱讀器時，已還原的書要用還原後的進度重新開啟。本地書換了檔案
+  /// 還是同一本，不重開。
+  Future<Book?> replacement(BookDao books) async =>
+      await isCurrent(books) ? null : books.getByUrl(bookUrl);
 
   void release() {
     if (!BooksInUse._held.remove(this)) return;

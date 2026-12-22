@@ -50,6 +50,53 @@ extension BookWrites on BookDao {
     [url],
   );
 
+  /// 本地書換到新檔案：[from] 那一版的書現在是 [toUrl]。舊的一列刪掉、新的
+  /// 一列寫好之後，在同一個交易裡呼叫，換檔退回時一起退回。
+  Future<void> recordMove(BookRevision from, String toUrl) async {
+    final to = await revisionOf(toUrl);
+    await customStatement(
+      'INSERT OR REPLACE INTO temp.book_moves '
+      '(url, revision, to_url, to_revision) VALUES (?, ?, ?, ?)',
+      [from.url, from.revision, to.url, to.revision],
+    );
+  }
+
+  /// [opened] 那本書現在在哪裡：沒動過就是它自己，換了檔案就是新的位置
+  /// （換過幾次都跟得到）。移出、換源或還原成另一本之後是 null。
+  Future<BookRevision?> locate(BookRevision opened) async {
+    var at = opened;
+    while (await revisionOf(at.url) != at) {
+      final move = await customSelect(
+        'SELECT to_url, to_revision FROM temp.book_moves '
+        'WHERE url = ? AND revision = ?',
+        variables: [Variable.withString(at.url), Variable.withInt(at.revision)],
+      ).getSingleOrNull();
+      if (move == null) return null;
+      at = (
+        url: move.read<String>('to_url'),
+        revision: move.read<int>('to_revision'),
+      );
+    }
+    return at;
+  }
+
+  /// 只有網址、沒記版本的（畫面手上的書）：[url] 已經沒有書、是換了檔案的，
+  /// 傳回現在的網址；其他照原樣。
+  Future<String> currentUrlOf(String url) async =>
+      url.startsWith('local://') ? transaction(() => _movedUrlOf(url)) : url;
+
+  Future<String> _movedUrlOf(String url) async {
+    if (await getByUrl(url) != null) return url;
+    final move = await customSelect(
+      'SELECT revision FROM temp.book_moves WHERE url = ? '
+      'ORDER BY revision DESC LIMIT 1',
+      variables: [Variable.withString(url)],
+    ).getSingleOrNull();
+    if (move == null) return url;
+    final at = await locate((url: url, revision: move.read<int>('revision')));
+    return at?.url ?? url;
+  }
+
   /// 檢查與寫入是同一個交易，等網路或搬檔都放在外面。
   Future<T?> writeIfCurrent<T>(
     BookRevision revision,
@@ -188,9 +235,21 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   /// 存這本書自己的閱讀設定（替換規則、重新分段這類開關）。閱讀器開著時書
   /// 被移出書架了（移出要等下載停下來，這時還能打開它）就不寫。
   Future<void> saveReadConfig(Book book) => transaction(() async {
-    if (await isRemoved(book)) return;
-    await writeFields(book, BooksCompanion(readConfig: Value(book.readConfig)));
+    final current = await _relocated(book);
+    if (await isRemoved(current)) return;
+    await writeFields(
+      current,
+      BooksCompanion(readConfig: Value(book.readConfig)),
+    );
   });
+
+  /// 手上的 [book] 換了檔案、換檔的通知還沒送到時，照現在的位置寫。不然
+  /// [writeFields] 找不到舊的那一列，會照舊位置把它整筆加回書架。在寫入的
+  /// 交易裡呼叫。
+  Future<Book> _relocated(Book book) async {
+    final url = await currentUrlOf(book.bookUrl);
+    return url == book.bookUrl ? book : book.copyWith(bookUrl: url);
+  }
 
   /// 手上的 [book] 記著在書架上，資料庫卻沒有這本：拿到它之後被移出書架了，
   /// [writeFields] 會把它整筆寫回去。從搜尋打開、還沒存過的不算。在寫入的
@@ -320,7 +379,7 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   Future<void> upsertEditedBookInfo(Book previous, Book next) {
     return transaction(() async {
       await writeFields(
-        next,
+        await _relocated(next),
         BooksCompanion(
           name: Value(next.name),
           author: Value(next.author),
@@ -330,7 +389,10 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
           originName: Value(next.originName),
           tocUrl: Value(next.tocUrl),
           customCoverUrl: Value(next.customCoverUrl),
-          customCoverLocalPath: Value(next.customCoverLocalPath),
+          // 封面沒換就不寫檔案位置：資料庫裡的可能剛跟著換檔搬到新位置。
+          customCoverLocalPath: next.customCoverUrl == previous.customCoverUrl
+              ? const Value.absent()
+              : Value(next.customCoverLocalPath),
         ),
       );
       await _moveMarks(previous, next);
@@ -393,25 +455,32 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
 
   /// 書的分組歸屬換成 [groupId] 位元遮罩（一個位元一組，同 Legado）。
   /// 只寫這一欄，閱讀進度、封面這些不動；一次寫好幾本。
-  Future<void> setBookGroups(Iterable<String> bookUrls, int groupId) {
-    final urls = bookUrls.toList();
-    if (urls.isEmpty) return Future<void>.value();
-    return batch((batch) {
-      for (final url in urls) {
-        batch.update(
-          books,
-          BooksCompanion(group: Value(groupId)),
-          where: (t) => t.bookUrl.equals(url),
-        );
-      }
+  Future<void> setBookGroups(Iterable<String> bookUrls, int groupId) async {
+    if (bookUrls.isEmpty) return;
+    await transaction(() async {
+      final urls = await _currentUrlsOf(bookUrls);
+      await batch((batch) {
+        for (final url in urls) {
+          batch.update(
+            books,
+            BooksCompanion(group: Value(groupId)),
+            where: (t) => t.bookUrl.equals(url),
+          );
+        }
+      });
     });
   }
+
+  /// 分組的面板開著時本地書可能換了檔案，照現在的網址寫（[currentUrlOf]）。
+  Future<Set<String>> _currentUrlsOf(Iterable<String> bookUrls) async => {
+    for (final url in bookUrls) await currentUrlOf(url),
+  };
 
   /// 把這幾本書加進 [groupMask] 這幾組，每一本原來的其他分組留著（同 Legado
   /// 多選的「加入分組」）。
   Future<void> addGroupToBooks(Iterable<String> bookUrls, int groupMask) async {
-    final urls = bookUrls.toSet();
-    if (urls.isEmpty) return;
+    if (bookUrls.isEmpty) return;
+    final urls = await _currentUrlsOf(bookUrls);
     final rows = await (select(
       books,
     )..where((t) => t.bookUrl.isIn(urls))).get();

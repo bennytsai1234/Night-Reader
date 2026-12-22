@@ -37,9 +37,11 @@ class ReaderSessionFacade {
         ? location
         : ReaderOpenTarget.resume(entry).location;
     final saved = await bookDao.transaction(() async {
-      if (await inUse?.isCurrent(bookDao) == false) {
-        throw StateError('書籍已變更，請重新開啟');
-      }
+      final bookUrl = inUse == null
+          ? entry.bookUrl
+          : await inUse.currentUrl(bookDao);
+      if (bookUrl == null) throw StateError('書籍已變更，請重新開啟');
+      entry.bookUrl = bookUrl;
       // 閱讀中在書籍詳情檢查過更新時，資料庫已經是新目錄：照它，閱讀位置照
       // 章節網址對到新目錄的序號；還沒有目錄才存閱讀器手上這份。
       final storedChapters = await chapterDao.insertChaptersIfNone(
