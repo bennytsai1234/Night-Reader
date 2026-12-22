@@ -1130,8 +1130,9 @@ class LocalBookService {
   /// 照原本在檔案裡的位元組位置對到新的目錄與章內位置，留在同一章；正文
   /// 換了，錨點（閱讀位置綁定的舊原文）不再適用，一起清掉。
   ///
-  /// 原檔不存在、不是 TXT、書不在資料庫裡或分不出章時回傳 null，資料庫與
-  /// 原檔都不動。解不開時往外丟錯，呼叫端提示。
+  /// 原檔不存在、不是 TXT、書不在資料庫裡（包含重新分章的途中才移出書架、
+  /// 換到別的位置）或分不出章時回傳 null，資料庫與原檔都不動。解不開時往外
+  /// 丟錯，呼叫端提示。
   Future<Book?> changeCharset(
     Book book,
     String charset, {
@@ -1149,6 +1150,7 @@ class LocalBookService {
       path,
       message: (limit) => '檔案太大（超過 ${limit ~/ (1024 * 1024)} MiB），沒有更換編碼',
     );
+    final revision = await bookDao.revisionOf(book.bookUrl);
     final current = await bookDao.getByUrl(book.bookUrl);
     if (current == null) return null;
 
@@ -1220,7 +1222,7 @@ class LocalBookService {
       );
     }
 
-    await _replaceTxtChapters(
+    final replaced = await _replaceTxtChapters(
       current,
       oldChapters: oldChapters,
       chapters: chapters,
@@ -1228,14 +1230,20 @@ class LocalBookService {
       intro: parsed.intro,
       mapPosition: mapPosition,
       readNow: true,
+      unchanged: () async =>
+          await bookDao.revisionOf(current.bookUrl) == revision,
       bookDao: bookDao,
       chapterDao: chapterDao,
       bookmarkDao: bookmarkDao,
       highlightDao: highlightDao,
       contentDao: contentDao,
     );
+    if (!replaced) return null;
     await _recordTxtChapters(current, chapters);
-    return bookDao.getByUrl(current.bookUrl);
+    final updated = await bookDao.getByUrl(current.bookUrl);
+    // 寫好之後才移出書架：上面剛記下的分章版本不留。
+    if (updated == null) await _discardRemoved(current, path, bookDao);
+    return updated;
   }
 
   /// 這本 TXT 的目錄換成 [chapters]（同一個原檔重新分章：改編碼、分章規則

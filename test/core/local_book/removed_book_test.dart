@@ -169,6 +169,38 @@ void main() {
     return (await books.getByUrl(url))!;
   }
 
+  /// 一章的 EPUB；[cover] 是封面圖的檔名與內容。
+  Future<String> epub(String text, {(String, List<int>)? cover}) async {
+    final archive = Archive();
+    void put(String path, String content) =>
+        archive.addFile(ArchiveFile.bytes(path, utf8.encode(content)));
+    put(
+      'META-INF/container.xml',
+      '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles>'
+          '</container>',
+    );
+    put(
+      'book.opf',
+      '<package><metadata><title>夜航</title></metadata><manifest>'
+          '<item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>'
+          '${cover == null ? '' : '<item id="c" href="${cover.$1}" '
+                    'media-type="image/png" properties="cover-image"/>'}'
+          '</manifest><spine><itemref idref="a"/></spine></package>',
+    );
+    put(
+      'a.xhtml',
+      '<html><body>${text.isEmpty ? '' : '<h1>第一章</h1><p>$text</p>'}'
+          '</body></html>',
+    );
+    if (cover != null) {
+      archive.addFile(ArchiveFile.bytes(cover.$1, cover.$2));
+    }
+    final file = File(p.join(root.path, 'picked', '夜航.epub'));
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes(ZipEncoder().encodeBytes(archive));
+    return file.path;
+  }
+
   group('書指著這台沒有的原檔，再選一次同一個檔', () {
     test('複製途中移出書架：不把書寫回去，複製的檔清掉', () async {
       final lost = await lostBook();
@@ -304,29 +336,6 @@ void main() {
     }
 
     test('EPUB 換檔途中移出書架：轉好的文字也不留', () async {
-      Future<String> epub(String text) async {
-        final archive = Archive();
-        void put(String path, String content) =>
-            archive.addFile(ArchiveFile.bytes(path, utf8.encode(content)));
-        put(
-          'META-INF/container.xml',
-          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles>'
-              '</container>',
-        );
-        put(
-          'book.opf',
-          '<package><metadata><title>夜航</title></metadata><manifest>'
-              '<item id="a" href="a.xhtml" '
-              'media-type="application/xhtml+xml"/></manifest>'
-              '<spine><itemref idref="a"/></spine></package>',
-        );
-        put('a.xhtml', '<html><body><h1>第一章</h1><p>$text</p></body></html>');
-        final file = File(p.join(root.path, 'picked', '夜航.epub'));
-        await file.parent.create(recursive: true);
-        await file.writeAsBytes(ZipEncoder().encodeBytes(archive));
-        return file.path;
-      }
-
       final book = (await add(await epub('舊版')))!;
       LocalBookService.debugUpdateStep = (at) async {
         if (at == 'prepared') await discard(book.bookUrl);
@@ -373,5 +382,20 @@ void main() {
 
       await expectNothingLeft(book);
     });
+  });
+
+  test('換編碼的途中書被移出書架：不把書寫回去', () async {
+    final book = (await add(await pick('夜航.txt', v1)))!;
+
+    final changed = await LocalBookService().changeCharset(
+      book,
+      'gbk',
+      bookDao: books,
+      chapterDao: _ChaptersReadOnce(db, () => discard(book.bookUrl)),
+    );
+
+    expect(changed, isNull);
+    await expectNothingLeft(book);
+    expect(await chapters.getByBook(book.bookUrl), isEmpty);
   });
 }
