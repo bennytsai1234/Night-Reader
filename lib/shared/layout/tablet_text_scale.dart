@@ -16,13 +16,15 @@ class TabletTextScale extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (MediaQuery.sizeOf(context).shortestSide < minShortestSide) {
-      return child;
-    }
-    final base = MediaQuery.textScalerOf(context);
+    final data = MediaQuery.of(context);
+    // 手機上也包一層：整個 App 都在這底下，摺疊機展開跨過界線時多一層或少
+    // 一層，會讓開著的頁面全部重掛。
     return MediaQuery(
-      data: MediaQuery.of(context)
-          .copyWith(textScaler: _ScaledTextScaler(base, factor)),
+      data: data.size.shortestSide < minShortestSide
+          ? data
+          : data.copyWith(
+              textScaler: _ScaledTextScaler(data.textScaler, factor),
+            ),
       child: child,
     );
   }
