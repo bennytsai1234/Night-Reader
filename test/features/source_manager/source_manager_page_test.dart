@@ -443,6 +443,28 @@ void main() {
       expect(await saved(tester), ['書源0', '書源1', '書源2']);
     });
 
+    testWidgets('選取中讀屏照樣能移動書源', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pumpPage(tester);
+      await tester.tap(find.text('全選'));
+      await tester.pumpAndSettle();
+      final action = CustomSemanticsAction.getIdentifier(
+        CustomSemanticsAction(
+          label: WidgetsLocalizations.of(tester.element(find.text('書源0')))
+              .reorderItemDown,
+        ),
+      );
+      var node = tester.getSemantics(find.text('書源0'));
+      while (!(node.getSemanticsData().customSemanticsActionIds ?? const [])
+          .contains(action)) {
+        node = node.parent!;
+      }
+      node.owner!.performAction(node.id, SemanticsAction.customAction, action);
+      await tester.pumpAndSettle();
+      expect(await saved(tester), ['書源1', '書源0', '書源2']);
+      semantics.dispose();
+    });
+
     testWidgets('左右滑的動作照舊', (tester) async {
       await pumpPage(tester);
       final before = rowOf(tester, '書源1');

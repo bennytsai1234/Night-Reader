@@ -785,7 +785,8 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         child: DragReorder(
           ids: ids,
           // 只有手動排序能拖；編輯模式改用列尾的把手，長按照舊不接。
-          enabled: canReorder && !editing,
+          enabled: canReorder,
+          holdToDrag: !editing,
           look: const DragReorderLook.slices(),
           onReorder: (move) =>
               _runAction(() => p.reorderSource(move), actionName: '調整書源排序'),

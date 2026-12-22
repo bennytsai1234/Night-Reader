@@ -156,6 +156,7 @@ class DragReorder extends StatefulWidget {
     required this.ids,
     required this.onReorder,
     this.enabled = true,
+    this.holdToDrag = true,
     this.grid,
     this.look = const DragReorderLook.card(),
     required this.child,
@@ -166,9 +167,11 @@ class DragReorder extends StatefulWidget {
 
   final FutureOr<void> Function(ReorderMove move) onReorder;
 
-  /// 能不能長按拿起（多選時給 false）；把手自己有開關
-  /// （[DragReorderHandle.enabled]）。
+  /// 現在能不能換順序；false 時把手與讀屏的移動動作也一起停用。
   final bool enabled;
+
+  /// 能不能長按整列拿起。只留把手能拖時（書源多選）給 false，讀屏照樣能移。
+  final bool holdToDrag;
 
   /// 網格的排法；null 是由上而下一項一列，每列高度可以不同。
   final DragReorderGrid? grid;
@@ -359,6 +362,8 @@ class _DragReorderState extends State<DragReorder>
   int? _recognizingPointer;
   Size? _screen;
 
+  static bool _holds(DragReorder widget) => widget.enabled && widget.holdToDrag;
+
   bool get _dragging => _lifted != null && _lifted!.drop == null;
 
   /// 有項目不在原位、或有一項浮著。
@@ -402,7 +407,7 @@ class _DragReorderState extends State<DragReorder>
   void didUpdateWidget(DragReorder oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.grid != widget.grid) _abandon();
-    if (_dragging && oldWidget.enabled && !widget.enabled) _cancel();
+    if (_dragging && _holds(oldWidget) && !_holds(widget)) _cancel();
     final reordered = !listEquals(oldWidget.ids, widget.ids);
     if (reordered) _idsChanged(oldWidget.ids);
     if (reordered || oldWidget.look != widget.look) _repaintItems();
@@ -620,7 +625,7 @@ class _DragReorderState extends State<DragReorder>
     _RenderItem item, {
     bool handle = false,
   }) {
-    if (_dragging || (!handle && !widget.enabled)) return;
+    if (_dragging || !(handle ? widget.enabled : _holds(widget))) return;
     if (!_indexes.containsKey(item.id)) return;
     // 又按下另一根手指：前一根還沒拿起來的不算了。
     if (_recognizingPointer != event.pointer) {
