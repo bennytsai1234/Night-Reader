@@ -21,6 +21,7 @@ final class AppNotice {
   static const duration = Duration(seconds: 4);
   static const _progressLimit = Duration(seconds: 30);
   static const _syncDuration = Duration(seconds: 6);
+  static const _doneDuration = Duration(seconds: 1);
 
   static AppNotice of(BuildContext context) =>
       _for(ScaffoldMessenger.of(context));
@@ -446,9 +447,8 @@ final class UndoNotice {
 
 final class ProgressNotice extends NoticeHandle {
   ProgressNotice._(super.owner, super.message) : super._();
-  final _result = ValueNotifier<({String message, NoticeAction? action})?>(
-    null,
-  );
+  final _result =
+      ValueNotifier<({String message, NoticeAction? action, bool done})?>(null);
 
   NoticeHandle? _replacement;
 
@@ -460,16 +460,33 @@ final class ProgressNotice extends NoticeHandle {
 
   void finish(String message, {NoticeAction? action}) {
     if (_result.value != null) return;
-    _result.value = (message: message, action: action);
-    // 結果在原處換字，從這時起再留一段完整時間。
-    _life = AppNotice.duration;
+    _settle(message, action: action, life: AppNotice.duration);
+    if (visible) return;
+    if (_owner._waiting == this) _owner._waiting = null;
+    _replacement = _owner.show(message, action: action);
+  }
+
+  /// 做完了，沒有別的要交代：原處換成 [message]、右邊打勾，停一下就收起。
+  /// 提示已經收掉（往下滑、點別處、到了時限）或被別則取代時不再跳出來。
+  void done(String message) {
+    if (_result.value != null) return;
+    if (!visible) return close();
+    _settle(message, done: true, life: AppNotice._doneDuration);
+  }
+
+  // 結果在原處換字，從這時起再留一段完整時間。
+  void _settle(
+    String message, {
+    NoticeAction? action,
+    bool done = false,
+    required Duration life,
+  }) {
+    _result.value = (message: message, action: action, done: done);
+    _life = life;
     if (_clock != null) {
       _stopClock();
       _owner._tick(this);
     }
-    if (visible) return;
-    if (_owner._waiting == this) _owner._waiting = null;
-    _replacement = _owner.show(message, action: action);
   }
 }
 
@@ -490,6 +507,7 @@ class _ProgressText extends StatelessWidget {
           notice,
           result?.message ?? notice.message,
           result?.action,
+          done: result?.done ?? false,
           key: ValueKey(result),
         ),
       ),
@@ -499,11 +517,20 @@ class _ProgressText extends StatelessWidget {
 
 /// 一般、進行中與結果共用同一種長條。動作和訊息一起換，只有帶動作才畫分隔線。
 class _NoticeContent extends StatelessWidget {
-  const _NoticeContent(this.notice, this.message, this.action, {super.key});
+  const _NoticeContent(
+    this.notice,
+    this.message,
+    this.action, {
+    super.key,
+    this.done = false,
+  });
 
   final NoticeHandle notice;
   final String message;
   final NoticeAction? action;
+
+  /// 右邊打勾，見 [ProgressNotice.done]。
+  final bool done;
 
   static final _latin = RegExp(r'[A-Za-z]+');
   static final _han = RegExp(r'[㐀-鿿]');
@@ -578,6 +605,25 @@ class _NoticeContent extends StatelessWidget {
     );
   }
 
+  // 勾比一行字矮，提示條不會因為它變高。綠色照提示的底色挑深淺：提示也會
+  // 浮在和 App 明暗不同的紙上。
+  Widget _withCheck(BuildContext context, Widget body) {
+    final background = NoticeSurface.of(context).background;
+    final dark =
+        ThemeData.estimateBrightnessForColor(background) == Brightness.dark;
+    return Row(
+      children: [
+        Expanded(child: body),
+        const SizedBox(width: AppSpacing.md),
+        Icon(
+          Icons.check_rounded,
+          size: 20,
+          color: dark ? AppPalette.mossDark : AppPalette.moss,
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final body = Padding(
@@ -592,7 +638,11 @@ class _NoticeContent extends StatelessWidget {
         start: AppGrouped.margin,
         end: button == null ? AppGrouped.margin : AppSpacing.sm,
       ),
-      child: button == null ? body : _withAction(context, body, button),
+      child: button != null
+          ? _withAction(context, body, button)
+          : done
+          ? _withCheck(context, body)
+          : body,
     );
   }
 }

@@ -127,6 +127,7 @@ typedef _DetailHeaderShape = ({
   String bookUrl,
   BookSourceKind kind,
   bool inShelf,
+  bool updatingShelf,
   bool local,
   bool loading,
 });
@@ -342,6 +343,7 @@ class _BookDetailPageState extends State<BookDetailPage>
         bookUrl: provider.book.bookUrl,
         kind: provider.book.bookKind,
         inShelf: provider.isInBookshelf,
+        updatingShelf: provider.isRunning(BookDetailAction.updateBookshelf),
         local: provider.book.isLocal,
         loading: provider.isLoading,
       ),
@@ -375,7 +377,8 @@ class _BookDetailPageState extends State<BookDetailPage>
                   provider: provider,
                   loading: shape.loading,
                   showPhotoView: _showPhotoView,
-                  onToggleBookshelf: widget.fromReader
+                  // 加入或移出還在寫時灰掉，做完才能再按。
+                  onToggleBookshelf: widget.fromReader || shape.updatingShelf
                       ? null
                       : () => _handleBookshelfToggle(context, provider),
                   onChangeSource: shape.local || widget.fromReader

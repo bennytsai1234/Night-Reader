@@ -194,7 +194,7 @@ void main() {
     await tester.pump(AppMotion.fade ~/ 2);
     // 淡換途中新舊標題都在，玻璃不在淡入裡，寬度在半路。
     expect(find.text('書架'), findsOneWidget);
-    expect(find.text('已選 0 本'), findsOneWidget);
+    expect(find.text('選取書籍'), findsOneWidget);
     expectNoGlassUnderFade(tester);
     final midway = leadingWidth();
     expect(midway, greaterThan(iconWidth));
