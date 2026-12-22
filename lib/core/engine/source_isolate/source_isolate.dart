@@ -298,6 +298,10 @@ final class SourceWorker {
   int _nextTaskId = 0;
   bool _killed = false;
 
+  /// 結束了（被 [kill]、看門狗換掉或自己當掉）：再 [run] 只會失敗，要用就
+  /// 另開一個。
+  bool get exited => _killed;
+
   /// 停住的 worker 從這裡拿回結果。由主 isolate 建立與擁有：worker 被結束
   /// 時網路 isolate 可能還在做它的事，信箱的記憶體不能跟著 worker 釋放。
   final Mailbox _replies;
