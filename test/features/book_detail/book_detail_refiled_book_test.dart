@@ -96,6 +96,7 @@ void main() {
 
   test('換檔後改書籍資訊：寫進新位置，自訂封面還在', () async {
     final provider = await openDetail();
+    provider.beginInfoEdit();
     await lost.refile();
     final result = await provider.updateBookInfo(
       '夜航船',
@@ -131,6 +132,28 @@ void main() {
     expect(File(stored.customCoverLocalPath!).existsSync(), isTrue);
   });
 
+  test('換檔後被移出書架，再改書籍資訊：新舊位置都不加回來', () async {
+    final before = await lost.held();
+    final provider = await openDetail();
+    provider.beginInfoEdit();
+    await lost.refile();
+    await pumpEventQueue();
+    await BookStorageService(
+      bookDao: lost.db.bookDao,
+      chapterDao: lost.db.chapterDao,
+    ).discardBook(await lost.onlyBook());
+
+    final result = await provider.updateBookInfo('夜航船', '佚名', '', '');
+    // 換檔的通知還沒送到的編輯，手上還是舊位置。
+    await lost.db.bookDao.upsertEditedBookInfo(
+      before,
+      before.copyWith(name: '夜航船'),
+    );
+
+    expect(result.success, isFalse);
+    expect(await lost.db.bookDao.getAll(), isEmpty);
+  });
+
   test('一邊換檔一邊改資訊：兩邊都留著', () async {
     final provider = await openDetail();
     final refiling = lost.refile();
@@ -138,6 +161,7 @@ void main() {
     var edits = 0;
     while (!done) {
       edits += 1;
+      provider.beginInfoEdit();
       final result = await provider.updateBookInfo(
         '夜航 $edits',
         '佚名',

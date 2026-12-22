@@ -80,15 +80,23 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
     AppNotice.of(context).show(message);
   }
 
+  /// 剛選好同步空間：開進度框全面同步一次（ADR 0046）。連線要等，等的時候
+  /// 使用者可能已經離開這一頁（返回的動畫還在播也算），那就不跳框，等下次按
+  /// 「立即全面同步」。上面還開著 WebDAV 那一頁或確認框時，這一頁還在。
+  Future<void> _syncAfterPicked() async {
+    if (!mounted || !(ModalRoute.of(context)?.isActive ?? false)) return;
+    await runFullSync(context, _sync);
+  }
+
   Future<void> _useGoogleDrive() async {
     setState(() => _connecting = true);
     try {
-      await _sync.useGoogleDrive();
+      final picked = await _sync.useGoogleDrive();
       await _load();
-      if (!mounted) return;
+      if (!picked || !mounted) return;
       // 登入好了就收起「登入中…」，接著開進度框全面同步。
       setState(() => _connecting = false);
-      await runFullSync(context, _sync);
+      await _syncAfterPicked();
     } catch (error, stackTrace) {
       final message =
           error is SyncStoreException && error.message == '沒有登入 Google 帳號'
@@ -104,7 +112,11 @@ class _SyncSpacePageState extends State<SyncSpacePage> {
     await Navigator.push(
       context,
       MaterialPageRoute<void>(
-        builder: (_) => WebDavSettingsPage(settings: _settings, sync: _sync),
+        builder: (_) => WebDavSettingsPage(
+          settings: _settings,
+          sync: _sync,
+          onConnected: _syncAfterPicked,
+        ),
       ),
     );
     await _load();

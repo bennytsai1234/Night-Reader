@@ -1408,9 +1408,11 @@ class _BookDetailPageState extends State<BookDetailPage>
   /// 編輯書籍資訊：底部面板裡三組欄位，頁首右邊「儲存」。沒改任何欄位時
   /// 返回、叉叉、點面板外面、往下拉都直接收起；改過就先問「放棄這次的
   /// 修改？」（[DiscardChangesScope]）；儲存中連返回也擋住。儲存失敗的
-  /// 原因用提示框說，捲到哪裡都看得到。
+  /// 原因用提示框說，捲到哪裡都看得到；書已在別台移出書架時用底部提示說，
+  /// 面板與打的字留著。
   void _showEditBookInfoDialog(BuildContext context, BookDetailProvider p) {
     var saving = false;
+    p.beginInfoEdit();
     final initialTexts = [
       p.book.name,
       p.book.author,
@@ -1456,6 +1458,10 @@ class _BookDetailPageState extends State<BookDetailPage>
                 return;
               }
               setSheetState(() => saving = false);
+              if (result.bookRemoved) {
+                AppNotice.of(ctx).show(result.message);
+                return;
+              }
               await showAppAlert<void>(
                 context: ctx,
                 title: result.message,

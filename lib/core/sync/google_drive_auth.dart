@@ -38,8 +38,18 @@ class GoogleSignInDriveAuth implements GoogleDriveAuth {
 
   Future<void>? _initialized;
 
-  Future<void> _ensureInitialized() => _initialized ??= GoogleSignIn.instance
-      .initialize(serverClientId: serverClientId);
+  /// 整個 App 只準備一次；失敗的不留著，下次再按重新準備，不用重開 App。
+  Future<void> _ensureInitialized() async {
+    final initializing = _initialized ??= GoogleSignIn.instance.initialize(
+      serverClientId: serverClientId,
+    );
+    try {
+      await initializing;
+    } catch (_) {
+      if (identical(_initialized, initializing)) _initialized = null;
+      rethrow;
+    }
+  }
 
   @override
   Future<String> signIn() async {

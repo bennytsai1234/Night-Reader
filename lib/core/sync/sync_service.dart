@@ -486,47 +486,69 @@ class SyncService {
   /// 改用 [account] 的 WebDAV：先試連，連得上才存起來。換了空間照從沒同步過
   /// 合併；同一個空間（只改了密碼）留著上次同步的紀錄。接著由畫面開進度框
   /// 全面同步一次（`runFullSync`；使用者 2026-11-03 定的：選好就全面同步）。
-  Future<void> useWebDav(WebDavAccount account) async {
+  /// 連線的途中又選了別的或停用了，這次就不算，傳回 false。
+  Future<bool> useWebDav(WebDavAccount account) async {
+    final choice = ++_spaceChoice;
     final store = _storeFactory(SyncSpace.webdav, account, null);
     await store!.check();
-    final changed = await _lock.synchronized(() async {
-      await _settings.useWebDav(account);
-      return _claimBases();
-    });
-    await _showSpace(SyncSpace.webdav, changed: changed);
+    return _pickSpace(
+      SyncSpace.webdav,
+      choice,
+      () => _settings.useWebDav(account),
+    );
   }
+
+  /// 使用者第幾次選同步空間（停用也算）。連線要等，途中可以離開去改選或
+  /// 停用：只認最後一次，晚連上的不蓋掉它。
+  int _spaceChoice = 0;
+
+  /// 連上了：第 [choice] 次還是最後一次選的，才用 [save] 存起來。
+  Future<bool> _pickSpace(
+    SyncSpace space,
+    int choice,
+    Future<void> Function() save,
+  ) => _lock.synchronized(() async {
+    if (choice != _spaceChoice) return false;
+    await save();
+    await _showSpace(space, changed: await _claimBases());
+    return true;
+  });
 
   /// 改用這個 Google 帳號的雲端硬碟：跳出 Google 登入與授權，連得上才存起來；
   /// 接著由畫面開進度框全面同步一次（同 [useWebDav]）。只在使用者按了按鈕時
   /// 呼叫；授權失效後重新登入同一個帳號也走這裡，留著上次同步的紀錄。
-  Future<void> useGoogleDrive() async {
+  Future<bool> useGoogleDrive() async {
+    final choice = ++_spaceChoice;
     _authorizingGoogleDrive = true;
     try {
       final account = await _googleAuth.signIn();
       final store = _storeFactory(SyncSpace.googleDrive, null, account);
       await store!.check();
-      final changed = await _lock.synchronized(() async {
-        await _settings.useGoogleDrive(account);
-        return _claimBases();
-      });
-      await _showSpace(SyncSpace.googleDrive, changed: changed);
+      return await _pickSpace(
+        SyncSpace.googleDrive,
+        choice,
+        () => _settings.useGoogleDrive(account),
+      );
     } finally {
       _authorizingGoogleDrive = false;
     }
   }
 
   Future<void> disable() async {
-    final wasGoogle = await _settings.space() == SyncSpace.googleDrive;
-    await _lock.synchronized(() async {
+    _spaceChoice++;
+    // 一按就排隊、在裡面做完：接著馬上選的新空間排在後面，不會被清掉。
+    final wasGoogle = await _lock.synchronized(() async {
+      final wasGoogle = await _settings.space() == SyncSpace.googleDrive;
       _generation++;
       _settled.clear();
       await _settings.disable();
       await _bases.clear();
       _cachedStore = null;
       _cachedStoreIdentity = null;
+      _fullSyncError = null;
+      status.value = const SyncStatus();
+      return wasGoogle;
     });
-    _fullSyncError = null;
-    status.value = const SyncStatus();
     if (wasGoogle) {
       try {
         await _googleAuth.signOut();
