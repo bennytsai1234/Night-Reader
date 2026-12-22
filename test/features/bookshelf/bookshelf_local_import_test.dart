@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -12,6 +13,12 @@ import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/core/models/book/book.dart';
+import 'package:night_reader/core/models/book/book_chapter.dart';
+import 'package:night_reader/core/models/search/search_book.dart';
+import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/core/source_switch/source_switch_service.dart';
+import 'package:night_reader/core/storage/app_storage_paths.dart';
+import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/features/bookshelf/local_book_update_prompt.dart';
 import 'package:path/path.dart' as p;
@@ -278,6 +285,74 @@ void main() {
         [elsewhere('moved.txt')],
       );
     });
+
+    for (final coverFails in [false, true]) {
+      test('換源剛寫好、封面還在搬${coverFails ? '，後來搬失敗' : ''}：'
+          '這時按確認也移出，不留封面檔', () async {
+        const from = 'https://old.example/book/1';
+        final covers = BookCoverStorageService();
+        final old = Book(
+          bookUrl: from,
+          origin: 'https://old.example',
+          name: '夜航',
+          author: '某人',
+          customCoverUrl: 'https://img.example/a.jpg',
+          isInBookshelf: true,
+        );
+        Future<Directory> assetsOf(Book book) => AppStoragePaths.bookAssetDir(
+          BookCoverStorageService.bookStorageKey(book),
+        );
+        final cover = File(p.join((await assetsOf(old)).path, 'custom.jpg'));
+        await cover.create(recursive: true);
+        old.customCoverLocalPath = cover.path;
+        await bookDao.upsert(old);
+        await provider.loadBooks();
+        final next = old.copyWith(
+          bookUrl: 'https://new.example/book/9',
+          origin: 'https://new.example',
+        );
+        final chapter = BookChapter(
+          url: 'https://new.example/book/9/1',
+          title: '第一章',
+          bookUrl: next.bookUrl,
+        );
+        final moving = Completer<void>();
+        final finish = Completer<void>();
+        final switching =
+            SourceSwitchService(
+              assetRetirer: (previous, migrated) async {
+                moving.complete();
+                await finish.future;
+                if (coverFails) throw const FileSystemException('搬不動');
+                await covers.handoffSourceSwitchAssets(previous, migrated);
+              },
+            ).commitSwitch(
+              old,
+              PreparedSourceSwitch(
+                searchBook: SearchBook(
+                  bookUrl: next.bookUrl,
+                  name: next.name,
+                  origin: next.origin,
+                ),
+                migratedBook: next,
+                source: BookSource(bookSourceUrl: next.origin),
+                chapters: [chapter],
+                targetChapterIndex: 0,
+                validatedContent: '船在夜裡出港，霧從海上來，燈塔的燈還亮著。' * 5,
+              ),
+              bookDao: bookDao,
+            );
+        await moving.future;
+
+        await provider.deleteBook(from);
+
+        expect(await bookDao.getAll(), isEmpty);
+        finish.complete();
+        expect(await switching, isTrue);
+        expect(await bookDao.getAll(), isEmpty);
+        expect(await (await assetsOf(next)).exists(), isFalse);
+      });
+    }
 
     test('書早就不在書架上：什麼都不做，也不算失敗', () async {
       final lost = await importLost('甲.txt');
