@@ -218,8 +218,10 @@ class SourceCheckJob implements BackgroundJob {
   bool get isEnding => _phase == WorkPhase.ending;
 
   BackgroundWorkStatus get status {
-    final total = _total();
-    final done = _done();
+    // 還沒開始校驗時，校驗服務留著的是上一次的數字。
+    final ready = _phase == WorkPhase.ready;
+    final total = ready ? plan.urls.length : _total();
+    final done = ready ? plan.finished.length : _done();
     final progress = total > 0 ? done / total : 0.0;
     if (_phase.settling) {
       return BackgroundWorkStatus.settling(

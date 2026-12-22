@@ -462,6 +462,29 @@ void main() {
       expect(plan.finished, {'a'});
     });
 
+    test('the first notification counts this check, not the one before it, '
+        'whose numbers the check service still holds', () async {
+      final job = SourceCheckJob(
+        plan: SourceCheckPlan(['a', 'b', 'c', 'd'], finished: {'a'}),
+        changes: ValueNotifier<int>(0),
+        // 上一次校驗做完的數字：開始校驗才換成這一次的。
+        done: () => 9,
+        total: () => 9,
+        cancel: () {},
+        check: (
+          urls, {
+          required doneBefore,
+          required earlier,
+          required onFinished,
+        }) async {},
+        file: _MemoryFile(),
+        paused: PausedSourceCheck(file: _MemoryFile.new),
+        work: work,
+      );
+      await job.run();
+      expect(platform.calls.first, '第 1／4 個｜250');
+    });
+
     test('pause keeps what is left; continue checks only that, counting on '
         'from what was done', () async {
       final file = _MemoryFile();
