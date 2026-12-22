@@ -50,7 +50,9 @@ class TrailingSwap extends StatelessWidget {
   /// （列的右內距裡）等於點在右緣，貼著右緣的開關左右都補到 44。[HitSlop]
   /// 收不到上層範圍外的點擊，這一截要由整排接；整列可點時，旁邊沒有開關的
   /// 地方照舊是整列的點擊。
+  /// 一排只有一兩行小字、不到 44 高時，上下不足的也由整排接。
   static Widget rowEnd({required Widget child}) => HitSlop(
+    minSize: const Size(0, AppGlass.buttonSize),
     inflate: const EdgeInsets.only(right: _rowEndSlop),
     child: child,
   );

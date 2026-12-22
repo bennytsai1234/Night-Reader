@@ -525,18 +525,19 @@ class _Collector {
     const least = minTapTarget - 0.5;
     if (rect.width >= least && rect.height >= least) return null;
     final clip = (_ownerClips[target.owner] ?? _screen).intersect(_screen);
-    // 捲到一半只露出一截的，露出來的那一截本來就小。
-    if (rect.left <= clip.left ||
-        rect.top <= clip.top ||
-        rect.right >= clip.right ||
-        rect.bottom >= clip.bottom) {
-      return null;
-    }
     final object = target.owner.renderObject;
     if (object is! RenderBox) return null;
     final whole = _rect(object);
-    if (whole != null &&
-        (whole.width - rect.width > 0.5 || whole.height - rect.height > 0.5) &&
+    // 捲到一半只露出一截的，露出來的那一截本來就小；剛好貼著邊的照量。
+    final seen = clip.inflate(0.5);
+    if (whole == null ||
+        whole.left < seen.left ||
+        whole.top < seen.top ||
+        whole.right > seen.right ||
+        whole.bottom > seen.bottom) {
+      return null;
+    }
+    if ((whole.width - rect.width > 0.5 || whole.height - rect.height > 0.5) &&
         whole.width >= least &&
         whole.height >= least) {
       return null;
@@ -546,16 +547,18 @@ class _Collector {
     // 分頁列這類由外層照位置判斷點到誰的，看是不是同一個手勢偵測接到。
     final listener = tapListenerAt(tester, rect.center);
     // 從中心往兩邊各走多遠還點得到；出了看得到的範圍當作點得到。
+    // 走得夠細，按鈕落在半個像素上時才不會少算到不足 44。
+    const pace = 0.25;
     double along(Offset step) {
       var far = 0.0;
       while (far < minTapTarget) {
-        final at = rect.center + step * (far + 0.5);
+        final at = rect.center + step * (far + pace);
         if (clip.contains(at) &&
             !tapReachesObject(tester, at, object) &&
             (listener == null || tapListenerAt(tester, at) != listener)) {
           break;
         }
-        far += 0.5;
+        far += pace;
       }
       return far;
     }

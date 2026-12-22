@@ -15,6 +15,9 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 /// 登入表單的按鈕間距。
 const double kSourceLoginButtonGap = AppSpacing.sm;
 
+/// 按鈕列與列的間距：膠囊 34 高，加上這段正好 44，相鄰兩列都點得準。
+const double _kButtonLineGap = AppGlass.buttonSize - GlassCapsule.height;
+
 /// 一顆按鈕在一列裡的位置。
 typedef SourceLoginButtonSlot = ({int index, double width});
 
@@ -136,12 +139,9 @@ class SourceLoginButtons extends StatelessWidget
         );
         x += slot.width + kSourceLoginButtonGap;
       }
-      y += height + kSourceLoginButtonGap;
+      y += height + _kButtonLineGap;
     }
-    return GroupedItemShape(
-      math.max(0, y - kSourceLoginButtonGap),
-      marks: marks,
-    );
+    return GroupedItemShape(math.max(0, y - _kButtonLineGap), marks: marks);
   }
 
   @override
@@ -158,13 +158,11 @@ class SourceLoginButtons extends StatelessWidget
               for (final (lineIndex, line) in lines.indexed)
                 Padding(
                   padding: EdgeInsets.only(
-                    top: lineIndex == 0 ? 0 : kSourceLoginButtonGap,
+                    top: lineIndex == 0 ? 0 : _kButtonLineGap,
                   ),
-                  // 膠囊 34 高：列與列之間的空白上下各管一半。
+                  // 膠囊 34 高：上面那段空白算這一列的，補到 44；第一列由呼叫端補。
                   child: HitSlop(
-                    inflate: const EdgeInsets.symmetric(
-                      vertical: kSourceLoginButtonGap / 2,
-                    ),
+                    inflate: const EdgeInsets.only(top: _kButtonLineGap),
                     child: Row(
                       children: [
                         for (final (slotIndex, slot) in line.indexed) ...[

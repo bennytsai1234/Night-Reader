@@ -75,6 +75,17 @@ class GroupedTextFieldRow extends StatelessWidget
     height: 1.3,
   );
 
+  double _lineHeight(BuildContext context) => groupedTextFieldShape(
+    context,
+    style: _textStyle(context),
+    width: 0,
+    text: '',
+    maxLines: 1,
+  ).height;
+
+  int? _hintLines(BuildContext context) =>
+      _single ? AppTextStyles.hintLines(context, 6) : null;
+
   /// 標籤照字排在左欄，輸入框見 [groupedTextFieldShape]。
   @override
   GroupedItemShape skeletonShape(
@@ -96,22 +107,27 @@ class GroupedTextFieldRow extends StatelessWidget
       hintStyle: _hintStyle,
       maxLines: _maxLines,
       minLines: minLines,
+      hintMaxLines: _hintLines(context),
     );
-    final layout = _layout(context, field.height);
+    // 同 build：標籤照單行框置中，提示字換行時框從原本的上緣往下長。
+    final layout = _layout(
+      context,
+      _single ? _lineHeight(context) : field.height,
+    );
     final label = layout.label;
+    final box = math.max(layout.box, field.height + AppSpacing.md * 2);
     return GroupedItemShape(
-      layout.height,
+      math.max(layout.height, layout.boxTop + box),
       marks: [
         ...?label?.marksAt(Offset(AppGrouped.rowPadding, layout.labelTop)),
         ...field.marksAt(
-          Offset(AppGrouped.rowPadding + labelWidth, layout.textTop),
+          Offset(
+            AppGrouped.rowPadding + labelWidth,
+            layout.boxTop + (box - field.height) / 2,
+          ),
         ),
         if (suffix case final suffix?)
-          ...groupedInputSuffixShape(
-            context,
-            suffix,
-            height: layout.box,
-          ).marksAt(
+          ...groupedInputSuffixShape(context, suffix, height: box).marksAt(
             Offset(
               AppGrouped.rowPadding + labelWidth + fieldWidth - suffixWidth,
               layout.boxTop,
@@ -151,7 +167,6 @@ class GroupedTextFieldRow extends StatelessWidget
         labelTop: 0,
         box: box,
         boxTop: 0,
-        textTop: AppSpacing.md,
       );
     }
     final height = math.max(
@@ -165,7 +180,6 @@ class GroupedTextFieldRow extends StatelessWidget
       labelTop: (height - labelHeight) / 2,
       box: box,
       boxTop: boxTop,
-      textTop: boxTop + (box - fieldHeight) / 2,
     );
   }
 
@@ -188,7 +202,7 @@ class GroupedTextFieldRow extends StatelessWidget
   Widget build(BuildContext context) {
     final chrome = AppChrome.of(context);
     final scheme = Theme.of(context).colorScheme;
-    final hintLines = _single ? AppTextStyles.hintLines(context, 6) : null;
+    final hintLines = _hintLines(context);
     final decoration = InputDecoration(
       isDense: true,
       filled: false,
@@ -251,16 +265,7 @@ class GroupedTextFieldRow extends StatelessWidget
             decoration: decoration,
           );
     // 單行框裡字的高度只看行高，不用等量到寬度（對話框會先問最小寬度）。
-    final layout = _layout(
-      context,
-      groupedTextFieldShape(
-        context,
-        style: effectiveStyle,
-        width: 0,
-        text: '',
-        maxLines: 1,
-      ).height,
-    );
+    final layout = _layout(context, _lineHeight(context));
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: layout.height),
       child: Padding(
@@ -307,7 +312,6 @@ class _RowLayout {
     required this.labelTop,
     required this.box,
     required this.boxTop,
-    required this.textTop,
   });
 
   /// 沒有錯誤訊息時的列高。
@@ -318,9 +322,6 @@ class _RowLayout {
   /// 輸入框（含上下內距與右側按鈕）的高度與上緣。
   final double box;
   final double boxTop;
-
-  /// 框裡字的上緣。
-  final double textTop;
 }
 
 /// [TextField] 實際用的字樣：先合併 Material 的輸入字體再套 [style]；骨架
@@ -347,6 +348,7 @@ GroupedItemShape groupedTextFieldShape(
   TextStyle? hintStyle,
   int? maxLines,
   int? minLines,
+  int? hintMaxLines,
 }) {
   final scaler = MediaQuery.textScalerOf(context);
   final fixed = maxLines != null && (minLines ?? 1) == maxLines;
@@ -394,17 +396,22 @@ GroupedItemShape groupedTextFieldShape(
         hint,
         style: style.merge(hintStyle),
         width: width,
-        maxLines: maxLines,
+        maxLines: hintMaxLines ?? maxLines,
         ellipsized: true,
       );
+      // 換了行的提示字比輸入的那一行高，把框撐高。
+      final tall = hintMaxLines == null ? line : math.max(line, shape.height);
       return GroupedItemShape(
-        shape.height,
-        marks: shape.marksAt(Offset(0, (line - shape.height) / 2)),
+        math.max(height, tall),
+        marks: shape.marksAt(Offset(0, (tall - shape.height) / 2)),
       );
     }(),
     _ => null,
   };
-  return GroupedItemShape(height, marks: shown?.marks ?? const []);
+  return GroupedItemShape(
+    text.isEmpty ? shown?.height ?? height : height,
+    marks: shown?.marks ?? const [],
+  );
 }
 
 /// 輸入框右側的 [suffix]（[InputDecoration.suffixIcon]）佔的見方：至少
