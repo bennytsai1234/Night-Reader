@@ -504,9 +504,9 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
             () => _repairBatch(
               provider,
               provider.abnormalSourceUrls,
-              title: '修復異常書源',
+              title: abnormalRepairTitle,
             ),
-            actionName: '修復異常書源',
+            actionName: abnormalRepairTitle,
           ),
           onAiRepairSettings: () => nav.push(
             MaterialPageRoute<void>(
