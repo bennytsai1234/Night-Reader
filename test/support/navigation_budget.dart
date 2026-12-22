@@ -234,11 +234,9 @@ class _FakeSite implements HttpClientAdapter {
   ) async {
     await Future<void>.delayed(latency);
     final uri = options.uri;
-    // 「更新紀錄」一次讀 100 筆、不帶 page；檢查更新一頁頁讀（帶 page），照舊
-    // 找不到，開 App 後的自動檢查不會跳出更新視窗。
-    if (uri.host == 'api.github.com' &&
-        uri.path.endsWith('/releases') &&
-        !uri.queryParameters.containsKey('page')) {
+    // 「更新紀錄」和檢查更新讀同一個網址：版本都比測試裡的 App 舊，開 App 後的
+    // 自動檢查不會跳出更新視窗。
+    if (uri.host == 'api.github.com' && uri.path.endsWith('/releases')) {
       return ResponseBody.fromBytes(
         utf8.encode(jsonEncode(_releases)),
         200,
