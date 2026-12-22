@@ -1424,7 +1424,10 @@ class _BookshelfPageState extends State<BookshelfPage>
     required bool grid,
     bool alreadyLifted = false,
   }) async {
-    final busy = _batchAction != null;
+    // 這本正在移出，或整批在處理時，跟它搶的項目先灰掉。
+    final removing =
+        _batchAction != null || _removingBooks.contains(book.bookUrl);
+    final checking = _checkingBooks.contains(book.bookUrl);
     final preview = grid
         ? BookCoverWidget(
             bookName: context.zh(book.name),
@@ -1466,7 +1469,7 @@ class _BookshelfPageState extends State<BookshelfPage>
           value: _BookMenuAction.checkUpdate,
           label: '檢查更新',
           icon: Icons.update,
-          enabled: !book.isLocal && !busy,
+          enabled: !book.isLocal && !removing && !checking,
         ),
         GlassMenuItem(
           value: _BookMenuAction.autoUpdate,
@@ -1474,14 +1477,15 @@ class _BookshelfPageState extends State<BookshelfPage>
           icon: Icons.autorenew_rounded,
           checked: !book.isLocal && book.canUpdate,
           toggle: true,
-          enabled: !book.isLocal,
+          enabled: !book.isLocal && !removing,
         ),
         const GlassMenuDivider(),
-        const GlassMenuItem(
+        GlassMenuItem(
           value: _BookMenuAction.remove,
           label: '移出書架',
           icon: Icons.delete_outline,
           destructive: true,
+          enabled: !removing,
         ),
       ],
     );
@@ -1517,11 +1521,13 @@ class _BookshelfPageState extends State<BookshelfPage>
     progress.finish(failureMessage('檢查更新', failure));
   }
 
-  /// 正在單獨檢查更新的書；同一本進行中時忽略重複觸發。
-  final Set<String> _singleBookBusy = <String>{};
+  /// 正在單獨檢查更新的書、正在單獨移出的書：選單上那一項灰著，做完才能
+  /// 再按。
+  final Set<String> _checkingBooks = <String>{};
+  final Set<String> _removingBooks = <String>{};
 
   Future<void> _checkUpdateOne(BookshelfProvider provider, Book book) async {
-    if (_batchAction != null || !_singleBookBusy.add(book.bookUrl)) return;
+    if (_batchAction != null || !_checkingBooks.add(book.bookUrl)) return;
     final notices = AppNotice.of(context);
     final name = context.zh(book.name);
     final progress = notices.progress('正在檢查《$name》…');
@@ -1542,7 +1548,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     } catch (e) {
       progress.finish(failureMessage('檢查更新', e));
     } finally {
-      _singleBookBusy.remove(book.bookUrl);
+      _checkingBooks.remove(book.bookUrl);
     }
   }
 
@@ -1563,6 +1569,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     if (!confirmed || !mounted) return;
     final notices = AppNotice.of(context);
     final name = context.zh(book.name);
+    if (!_removingBooks.add(book.bookUrl)) return;
     try {
       await provider.deleteBook(book.bookUrl);
       if (!mounted) return;
@@ -1570,6 +1577,8 @@ class _BookshelfPageState extends State<BookshelfPage>
       notices.show('《$name》已移出書架');
     } catch (e) {
       notices.show(failureMessage('移出書架', e));
+    } finally {
+      _removingBooks.remove(book.bookUrl);
     }
   }
 

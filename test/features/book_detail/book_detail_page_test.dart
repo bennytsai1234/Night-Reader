@@ -1,8 +1,15 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
+import 'dart:io';
 
+import 'package:drift/drift.dart'
+    show QueryRow, ResultSetImplementation, Selectable, Variable;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/database/app_database.dart';
+import 'package:night_reader/core/exception/app_exception.dart';
+import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/constant/book_type.dart';
 
 import '../../support/alert_action.dart';
@@ -16,6 +23,7 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
+import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/book_detail/widgets/book_cover_ambience.dart';
 import 'package:night_reader/features/book_detail/widgets/book_info_header.dart';
@@ -68,8 +76,54 @@ class _FakeChapterDao extends Fake implements ChapterDao {
 }
 
 class _FakeSourceDao extends Fake implements BookSourceDao {
+  /// 換源停在這裡（進行中）。
+  Completer<void>? hold;
+
   @override
   Future<BookSource?> getByUrl(String url) async => null;
+
+  @override
+  AppDatabase get attachedDatabase => _HeldDatabase(hold!);
+}
+
+/// 換源第一件事是讀兩本書的版本，停在 [hold]。
+class _HeldDatabase extends Fake implements AppDatabase {
+  _HeldDatabase(this.hold);
+
+  final Completer<void> hold;
+
+  @override
+  BookDao get bookDao => _HeldBookDao(hold);
+}
+
+class _HeldBookDao extends Fake implements BookDao {
+  _HeldBookDao(this.hold);
+
+  final Completer<void> hold;
+
+  @override
+  Selectable<QueryRow> customSelect(
+    String query, {
+    List<Variable> variables = const [],
+    Set<ResultSetImplementation> readsFrom = const {},
+  }) => _HeldRows(hold);
+}
+
+class _HeldRows extends Fake implements Selectable<QueryRow> {
+  _HeldRows(this.hold);
+
+  final Completer<void> hold;
+
+  Future<Never> _fail() async {
+    await hold.future;
+    throw SourceException('換不過去');
+  }
+
+  @override
+  Future<QueryRow> getSingle() => _fail();
+
+  @override
+  Future<QueryRow?> getSingleOrNull() => _fail();
 }
 
 void main() {
@@ -84,6 +138,7 @@ void main() {
   )..isInBookshelf = true;
 
   late _FakeBookDao bookDao;
+  late _FakeSourceDao sourceDao;
 
   // 這組的書都在書架上；除了專門測統一封面的那項，都看書源的封面。
   setUp(() => UnifiedCovers.enabled.value = false);
@@ -122,7 +177,8 @@ void main() {
             ],
       ),
     );
-    register<BookSourceDao>(_FakeSourceDao());
+    sourceDao = _FakeSourceDao();
+    register<BookSourceDao>(sourceDao);
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(AppStyle.paper, brightness),
@@ -569,6 +625,91 @@ void main() {
     expect(find.text('加入書架'), findsOneWidget);
     expect(toggle(), isNotNull);
     await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('換源還在進行時「換源」與「檢查更新」灰掉，做完才能再按', (tester) async {
+    await pumpDetail(tester, bookWith());
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+    BookInfoHeader header() =>
+        tester.widget<BookInfoHeader>(find.byType(BookInfoHeader));
+    Future<bool> checkUpdateEnabled() async {
+      await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+      await tester.pumpAndSettle();
+      final state = tester
+          .getSemantics(find.text('檢查更新').last)
+          .flagsCollection
+          .isEnabled;
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      return state != Tristate.isFalse;
+    }
+
+    expect(header().onChangeSource, isNotNull);
+    expect(await checkUpdateEnabled(), isTrue);
+
+    sourceDao.hold = Completer<void>();
+    unawaited(
+      header().provider.changeSource(
+        SearchBook(
+          bookUrl: 'https://new.example/book',
+          origin: 'https://new.example',
+          name: '夜讀測試書',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(header().onChangeSource, isNull);
+    expect(await checkUpdateEnabled(), isFalse);
+
+    sourceDao.hold!.complete();
+    await tester.pumpAndSettle();
+    expect(header().onChangeSource, isNotNull);
+    expect(await checkUpdateEnabled(), isTrue);
+  });
+
+  testWidgets('清除已下載還在進行時那一項灰掉', (tester) async {
+    await pumpDetail(tester, bookWith()..type = BookType.audio);
+    bookDao.gate.complete();
+    await tester.pumpAndSettle();
+    final provider = tester
+        .widget<BookInfoHeader>(find.byType(BookInfoHeader))
+        .provider;
+    final root = await tester.runAsync(
+      () => Directory.systemTemp.createTemp('book_detail_page'),
+    );
+    AppStoragePaths.useRoots((
+      documents: root!.path,
+      support: root.path,
+      temporary: root.path,
+    ));
+    addTearDown(() => root.delete(recursive: true));
+
+    // 刪檔要真的讀寫，在這裡一直停在進行中。
+    final clearing = provider.clearStoredContent();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byIcon(Icons.more_horiz_rounded));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSemantics(find.text('清除已下載的音訊')).flagsCollection.isEnabled,
+      Tristate.isFalse,
+    );
+    final again = await provider.clearStoredContent();
+    expect(again.message, '正在清除，請稍候');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    for (
+      var i = 0;
+      i < 100 && provider.isRunning(BookDetailAction.clearContent);
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    expect((await clearing).message, isNotEmpty);
     await tester.pumpAndSettle();
   });
 
