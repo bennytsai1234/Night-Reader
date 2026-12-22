@@ -11,7 +11,6 @@ import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/features/settings/sync_status_text.dart';
 import 'package:path/path.dart' as p;
 import 'package:flutter/foundation.dart';
-import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_haptics.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
@@ -33,6 +32,7 @@ import 'package:night_reader/features/bookshelf/widgets/bookshelf_book_tiles.dar
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_group_sheets.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_menu_shortcuts.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_motion.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/features/bookshelf/widgets/bookshelf_skeleton.dart';
 import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/reader/session/reader_open_target.dart';
@@ -209,12 +209,15 @@ class _BookshelfPageState extends State<BookshelfPage>
   /// 這次檢查更新按了「結束」，等正在查的那本查完。
   bool _endingCheck = false;
 
-  // 自訂排序的列表：長按拿起一本書，放開時手指沒移動就開選單、有拖動才換位置。
-  // 拖曳的起點只在拿起與放下時通知，手指移動了多遠自己從按下開始量。
-  Book? _pickedBook;
-  Offset? _pressOrigin;
-  Rect? _pressRect;
-  double _pressTravel = 0;
+  /// 拖動而改成自訂排序之前的排序方式；null 是沒有拖動過，或之後又換過。
+  /// 清單照它當作沒換排序（[_shownSort]）：書已經放在定位，不整頁交叉淡
+  /// 化、捲動位置也留著；復原時那幾本滑回去。
+  BookshelfSortMode? _draggedFrom;
+
+  Object _shownSort(BookshelfProvider provider) {
+    if (provider.sortMode != BookshelfSortMode.custom) _draggedFrom = null;
+    return _draggedFrom ?? provider.sortMode;
+  }
 
   /// 書移到最前面這類順序改變時書卡平滑換位（換排序方式整頁交叉淡化），新加入的書淡入。
   /// 移出的書淡完時重建一次，清單才真的拿掉它們、其他書卡補位。
@@ -752,12 +755,13 @@ class _BookshelfPageState extends State<BookshelfPage>
     _contentShown = true;
     final grid = provider.isGridView;
     final animate = !MediaQuery.disableAnimationsOf(context);
+    final sort = _shownSort(provider);
     // 移出的書淡出期間仍在清單裡（已不在書架上，取上次畫的那一本）。
     final shelfBooks = provider.shownBooks;
     final shownUrls = _motion.update(
       [for (final book in shelfBooks) book.bookUrl],
       grid: grid,
-      sort: provider.sortMode,
+      sort: sort,
       animate: animate,
     );
     final known = {
@@ -897,7 +901,7 @@ class _BookshelfPageState extends State<BookshelfPage>
         transitionBuilder: (child, animation) =>
             FadeTransition(opacity: animation, child: child),
         child: KeyedSubtree(
-          key: ValueKey((grid, provider.sortMode)),
+          key: ValueKey((grid, sort)),
           // 清單本身另外排一塊：一幀建一塊時（[CoverReveal.paced]），外層與
           // 清單（捲動、每一格的位置）分在不同幀建，之後才一張張建書卡。
           child: CoverRevealSlot(
@@ -1088,10 +1092,10 @@ class _BookshelfPageState extends State<BookshelfPage>
   }
 
   Future<void> _handleBookshelfImport(BuildContext context) async {
-    final path = await AppFileSelectionService.instance
-        .pickBookshelfImportPath();
-    if (path == null || !context.mounted) return;
     try {
+      final path = await AppFileSelectionService.instance
+          .pickBookshelfImportPath();
+      if (path == null || !context.mounted) return;
       final file = await BookshelfExchangeService.parse(
         await readImportTextFile(path),
       );
@@ -1191,137 +1195,92 @@ class _BookshelfPageState extends State<BookshelfPage>
   ) {
     final padding = ReadableWidth.cardInsetOf(context)
         .copyWith(top: topInset, bottom: bottomInset);
-    // 自訂排序時長按拿起一本書：放開時沒移動開情境選單，有拖動就換位置。
-    // 多選時仍是同一個清單、只關掉拖曳：換成另一種清單會丟掉捲動位置，書卡
-    // 也會重建，勾選圈直接冒出來而不是滑進來。
-    if (provider.sortMode == BookshelfSortMode.custom) {
-      return ReorderableListView.builder(
+    final merged = ShelfLook.mergedList.value;
+    return _dragToReorder(
+      provider,
+      books,
+      look: merged
+          ? const DragReorderLook.slices(inset: EdgeInsets.zero)
+          : const DragReorderLook.card(
+              inset: EdgeInsets.only(bottom: AppSpacing.sm),
+            ),
+      builder: (ids) => ListView.builder(
         padding: padding,
         itemCount: books.length,
-        // 拖曳的起點自己包（見下面），多選時關掉；預設的會依開關換外層
-        // 元件，書卡跟著重建。
-        buildDefaultDragHandles: false,
-        onReorderStart: (index) {
-          _pickedBook = books[index];
-          AppHaptics.lift();
-        },
-        onReorderEnd: (_) => _finishBookDrag(provider),
-        onReorderItem: (oldIndex, newIndex) {
-          // 清單裡可能還有淡出中的書（已不在書架上）：照書換算成書架上的
-          // 位置。
-          // 照「拖到哪一本前面」換算成整個書架的位置：篩選中只畫了一部分的
-          // 書，淡出中的書也不在書架上。
-          final shown = [...books];
-          final moved = shown.removeAt(oldIndex);
-          final from = provider.books.indexWhere(
-            (book) => book.bookUrl == moved.bookUrl,
-          );
-          if (from < 0) return;
-          final rest = [...provider.books]..removeAt(from);
-          int indexInRest(Book book) =>
-              rest.indexWhere((other) => other.bookUrl == book.bookUrl);
-          final next = shown
-              .skip(newIndex)
-              .where((book) => indexInRest(book) >= 0)
-              .firstOrNull;
-          final previous = shown
-              .take(newIndex)
-              .where((book) => indexInRest(book) >= 0)
-              .lastOrNull;
-          final to = next != null
-              ? indexInRest(next)
-              : previous == null
-              ? 0
-              : indexInRest(previous) + 1;
-          // reorderBooks 在第一個 await 之前就換好清單順序；清單本身已經把
-          // 書卡放到定位，採用新順序，不再播換位動畫。
-          unawaited(provider.reorderBooks(from, to));
-          _motion.accept([
-            for (final book in provider.shownBooks) book.bookUrl,
-          ]);
-        },
-        // 預設的拖曳外觀會在卡片外距外畫出方形陰影，改成只微微放大。
-        proxyDecorator: (child, _, animation) => ScaleTransition(
-          scale: Tween<double>(begin: 1, end: 1.03).animate(
-            CurvedAnimation(parent: animation, curve: AppMotion.menuCurve),
-          ),
-          child: Material(type: MaterialType.transparency, child: child),
-        ),
-        itemBuilder: (context, index) => ReorderableDelayedDragStartListener(
-          key: ValueKey(books[index].bookUrl),
+        // 每張書卡外面的 BookshelfMotionItem 已經自成一個繪製層，清單不再
+        // 多包一層：少一層要合成，開 App 建清單那一格也少建一些。
+        addRepaintBoundaries: false,
+        findChildIndexCallback: DragReorder.indexFinder(ids),
+        itemBuilder: (context, index) => _buildListCard(
+          provider,
+          books[index],
           index: index,
-          enabled: !_isMultiSelect,
-          child: _buildListCard(
-            provider,
-            books[index],
-            reorderable: true,
-            index: index,
-            count: books.length,
-          ),
+          count: books.length,
+        ),
+      ),
+    );
+  }
+
+  /// 長按拿起一本書，拖到新位置放下；沒移動就放開開情境選單。哪一種排序都
+  /// 能拖，不是自訂的放下後改成自訂。多選時不能拖。
+  Widget _dragToReorder(
+    BookshelfProvider provider,
+    List<Book> books, {
+    required DragReorderLook look,
+    DragReorderGrid? grid,
+    required Widget Function(List<String> ids) builder,
+  }) {
+    final ids = [for (final book in books) book.bookUrl];
+    return DragReorder(
+      ids: ids,
+      holdToDrag: !_isMultiSelect,
+      look: look,
+      grid: grid,
+      onReorder: (move) => _moveBook(provider, move),
+      child: builder(ids),
+    );
+  }
+
+  Future<void> _moveBook(BookshelfProvider provider, ReorderMove move) async {
+    final notices = AppNotice.of(context);
+    final before = provider.arrangement;
+    final becomesCustom = before.sortMode != BookshelfSortMode.custom;
+    if (becomesCustom) _draggedFrom = before.sortMode;
+    // moveBook 在第一個 await 之前就換好清單順序；書卡已經放在定位，採用新
+    // 順序，不再播換位動畫。
+    final moved = provider.moveBook(move);
+    _motion.accept([for (final book in provider.shownBooks) book.bookUrl]);
+    if (becomesCustom) {
+      notices.show(
+        '已改成自訂排序',
+        action: (
+          label: '復原',
+          onPressed: () => unawaited(_restoreShelf(provider, before)),
         ),
       );
     }
-    return ListView.builder(
-      padding: padding,
-      itemCount: books.length,
-      // 每張書卡外面的 BookshelfMotionItem 已經自成一個繪製層，清單不再
-      // 多包一層：少一層要合成，開 App 建清單那一格也少建一些。
-      addRepaintBoundaries: false,
-      itemBuilder: (context, index) => _buildListCard(
-        provider,
-        books[index],
-        index: index,
-        count: books.length,
-      ),
-    );
-  }
-
-  /// 放開被拿起的書時，手指從按下到現在沒有移動超過觸控容差：當成長按，開
-  /// 情境選單。
-  void _finishBookDrag(BookshelfProvider provider) {
-    final book = _pickedBook;
-    final rect = _pressRect;
-    _pickedBook = null;
-    if (book == null || rect == null) return;
-    final slop =
-        MediaQuery.maybeGestureSettingsOf(context)?.touchSlop ?? kTouchSlop;
-    if (_pressTravel > slop) {
-      AppHaptics.snap();
-      return;
+    try {
+      await moved;
+    } catch (e) {
+      notices.show(failureMessage('調整順序', e));
     }
-    unawaited(
-      _showBookMenu(
-        provider,
-        provider.current(book),
-        rect,
-        grid: false,
-        alreadyLifted: true,
-      ),
-    );
   }
 
-  /// 自訂排序的書卡：記下手指按下的位置與書卡的範圍，放開時判斷有沒有拖動。
-  Widget _trackPress(Widget card) => Builder(
-    builder: (context) => Listener(
-      onPointerDown: (event) {
-        _pressOrigin = event.position;
-        _pressTravel = 0;
-        _pressRect = globalRectOf(context);
-      },
-      onPointerMove: (event) {
-        final origin = _pressOrigin;
-        if (origin == null) return;
-        final travel = (event.position - origin).distance;
-        if (travel > _pressTravel) _pressTravel = travel;
-      },
-      child: card,
-    ),
-  );
+  Future<void> _restoreShelf(
+    BookshelfProvider provider,
+    ShelfArrangement before,
+  ) async {
+    final notices = AppNotice.of(context);
+    try {
+      await provider.restoreArrangement(before);
+    } catch (e) {
+      notices.show(failureMessage('復原', e));
+    }
+  }
 
   Widget _buildListCard(
     BookshelfProvider provider,
     Book shown, {
-    bool reorderable = false,
     required int index,
     required int count,
   }) {
@@ -1339,30 +1298,26 @@ class _BookshelfPageState extends State<BookshelfPage>
         builder: (context, book, _) => _UpdateBadgeOf(
           badges: provider.updateBadges,
           bookUrl: book.bookUrl,
-          builder: (badge) {
-            final listCard = BookshelfListCard(
-              book: book,
-              radius: merged
-                  ? BookshelfListCard.mergedRadius(index: index, count: count)
-                  : null,
-              updateBadge: selecting ? null : badge,
-              selecting: selecting,
-              selected: _selectedUrls.contains(book.bookUrl),
-              onTap: () => selecting
-                  ? _toggleSelected(book)
-                  : _openBook(provider.current(book)),
-              // 自訂排序的長按交給拖曳的起點：放開沒動才開選單。
-              onLongPress: selecting || reorderable
-                  ? null
-                  : (rect) => _showBookMenu(
-                      provider,
-                      provider.current(book),
-                      rect,
-                      grid: false,
-                    ),
-            );
-            return reorderable ? _trackPress(listCard) : listCard;
-          },
+          builder: (badge) => BookshelfListCard(
+            book: book,
+            radius: merged
+                ? BookshelfListCard.mergedRadius(index: index, count: count)
+                : null,
+            updateBadge: selecting ? null : badge,
+            selecting: selecting,
+            selected: _selectedUrls.contains(book.bookUrl),
+            onTap: () => selecting
+                ? _toggleSelected(book)
+                : _openBook(provider.current(book)),
+            onLongPress: selecting
+                ? null
+                : (rect) => _showBookMenu(
+                    provider,
+                    provider.current(book),
+                    rect,
+                    grid: false,
+                  ),
+          ),
         ),
       ),
     );
@@ -1370,19 +1325,34 @@ class _BookshelfPageState extends State<BookshelfPage>
     // 建一塊時（[CoverReveal.paced]）建清單那一格每一列只建佔位，跟書卡一起
     // 輪到時才建。
     return CoverRevealSlot(
+      key: ValueKey(shown.bookUrl),
       placeholder: SizedBox(
         height:
             BookshelfListCard.coverHeight +
             AppSpacing.md * 2 +
             (merged ? 0 : AppSpacing.sm),
       ),
-      child: BookshelfMotionItem(
-        id: shown.bookUrl,
-        motion: _motion,
-        child: card,
-      ),
+      child: _draggableBook(provider, shown, card, grid: false),
     );
   }
+
+  Widget _draggableBook(
+    BookshelfProvider provider,
+    Book shown,
+    Widget card, {
+    required bool grid,
+  }) => DragReorderItem(
+    id: shown.bookUrl,
+    onHold: (rect) => _showBookMenu(
+      provider,
+      provider.current(shown),
+      rect,
+      grid: grid,
+      alreadyLifted: true,
+    ),
+    lifted: card,
+    child: BookshelfMotionItem(id: shown.bookUrl, motion: _motion, child: card),
+  );
 
   Widget _buildGridView(
     BookshelfProvider provider,
@@ -1395,63 +1365,81 @@ class _BookshelfPageState extends State<BookshelfPage>
     final width = MediaQuery.sizeOf(context).width - side.horizontal;
     final columns = BookshelfGridTile.columnsFor(width);
     final cellWidth = BookshelfGridTile.cellWidthFor(width, columns);
-    return GridView.builder(
-      padding: side.copyWith(top: topInset, bottom: bottomInset),
-      // 每格外面的 BookshelfMotionItem 已經自成一個繪製層，不再多包一層；
-      // 格狀書卡沒有要捲出畫面也留著的狀態（按壓回饋是 PressScale，不是
-      // InkWell），不包保留狀態的那一層。開 App 建清單那一格少建一些。
-      addRepaintBoundaries: false,
-      addAutomaticKeepAlives: false,
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: columns,
-        // 列高依格寬與系統字級算出，兩行書名放大時也放得下。
-        mainAxisExtent: BookshelfGridTile.heightFor(
-          cellWidth,
-          MediaQuery.textScalerOf(context),
+    // 列高依格寬與系統字級算出，兩行書名放大時也放得下。
+    final cellHeight = BookshelfGridTile.heightFor(
+      cellWidth,
+      MediaQuery.textScalerOf(context),
+    );
+    return _dragToReorder(
+      provider,
+      books,
+      grid: DragReorderGrid(
+        columns: columns,
+        stride: Offset(
+          cellWidth + BookshelfGridTile.columnGap,
+          cellHeight + AppSpacing.md,
         ),
-        crossAxisSpacing: BookshelfGridTile.columnGap,
-        mainAxisSpacing: AppSpacing.md,
       ),
-      itemCount: books.length,
-      itemBuilder: (context, index) {
-        final shown = books[index];
-        // 換位動畫的那一層也包在這一塊裡：書卡在骨架底下準備時不會移動，
-        // 一幀建一塊時（[CoverReveal.paced]）建清單那一格每一格只建佔位，
-        // 跟書卡一起輪到時才建。
-        return CoverRevealSlot(
-          child: BookshelfMotionItem(
-            id: shown.bookUrl,
-            motion: _motion,
-            // 書架重讀時只有這本書看得到的內容變了才重建這張書卡；點開、
-            // 長按在按下時才讀書架上現在的那本（閱讀位置這些看不到的欄位
-            // 可能已經換過）。
-            child: ValueListenableBuilder<Book>(
-              valueListenable: provider.bookListenable(shown),
-              builder: (context, book, _) => _UpdateBadgeOf(
-                badges: provider.updateBadges,
-                bookUrl: book.bookUrl,
-                builder: (badge) => BookshelfGridTile(
-                  book: book,
-                  updateBadge: badge,
-                  selecting: _isMultiSelect,
-                  selected: _selectedUrls.contains(book.bookUrl),
-                  onTap: () => _isMultiSelect
-                      ? _toggleSelected(book)
-                      : _openBook(provider.current(book)),
-                  onLongPress: _isMultiSelect
-                      ? null
-                      : (rect) => _showBookMenu(
-                          provider,
-                          provider.current(book),
-                          rect,
-                          grid: true,
-                        ),
+      // 浮起的陰影與長按選單照封面，不含書名。
+      look: DragReorderLook.card(
+        inset: EdgeInsets.only(
+          bottom: cellHeight - cellWidth / BookshelfGridTile.coverAspectRatio,
+        ),
+        radius: AppRadius.cardXs,
+      ),
+      builder: (ids) => GridView.builder(
+        padding: side.copyWith(top: topInset, bottom: bottomInset),
+        // 每格外面的 BookshelfMotionItem 已經自成一個繪製層，不再多包一層；
+        // 格狀書卡沒有要捲出畫面也留著的狀態（按壓回饋是 PressScale，不是
+        // InkWell），不包保留狀態的那一層。開 App 建清單那一格少建一些。
+        addRepaintBoundaries: false,
+        addAutomaticKeepAlives: false,
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: columns,
+          mainAxisExtent: cellHeight,
+          crossAxisSpacing: BookshelfGridTile.columnGap,
+          mainAxisSpacing: AppSpacing.md,
+        ),
+        itemCount: books.length,
+        findChildIndexCallback: DragReorder.indexFinder(ids),
+        itemBuilder: (context, index) => _buildGridCard(provider, books[index]),
+      ),
+    );
+  }
+
+  Widget _buildGridCard(BookshelfProvider provider, Book shown) {
+    // 書架重讀時只有這本書看得到的內容變了才重建這張書卡；點開、長按在按下
+    // 時才讀書架上現在的那本（閱讀位置這些看不到的欄位可能已經換過）。
+    final card = ValueListenableBuilder<Book>(
+      valueListenable: provider.bookListenable(shown),
+      builder: (context, book, _) => _UpdateBadgeOf(
+        badges: provider.updateBadges,
+        bookUrl: book.bookUrl,
+        builder: (badge) => BookshelfGridTile(
+          book: book,
+          updateBadge: badge,
+          selecting: _isMultiSelect,
+          selected: _selectedUrls.contains(book.bookUrl),
+          onTap: () => _isMultiSelect
+              ? _toggleSelected(book)
+              : _openBook(provider.current(book)),
+          onLongPress: _isMultiSelect
+              ? null
+              : (rect) => _showBookMenu(
+                  provider,
+                  provider.current(book),
+                  rect,
+                  grid: true,
                 ),
-              ),
-            ),
-          ),
-        );
-      },
+        ),
+      ),
+    );
+    // 換位動畫的那一層也包在這一塊裡：書卡在骨架底下準備時不會移動，一幀
+    // 建一塊時（[CoverReveal.paced]）建清單那一格每一格只建佔位，跟書卡一
+    // 起輪到時才建。
+    return CoverRevealSlot(
+      key: ValueKey(shown.bookUrl),
+      child: _draggableBook(provider, shown, card, grid: true),
     );
   }
 
@@ -1620,8 +1608,13 @@ class _BookshelfPageState extends State<BookshelfPage>
   }
 
   Future<void> _pickLocalBook(BookshelfProvider provider) async {
-    final selection = await AppFileSelectionService.instance
-        .pickLocalBookPaths();
+    final ({List<String> paths, List<String> rejected}) selection;
+    try {
+      selection = await AppFileSelectionService.instance.pickLocalBookPaths();
+    } catch (e) {
+      if (mounted) AppNotice.of(context).show(failureMessage('匯入', e));
+      return;
+    }
     if (!mounted) return;
     if (selection.paths.isEmpty && selection.rejected.isEmpty) return;
     await _importLocalBooks(

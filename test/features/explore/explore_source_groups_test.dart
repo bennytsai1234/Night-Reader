@@ -12,12 +12,15 @@ import 'package:night_reader/features/explore/explore_provider.dart';
 import 'package:night_reader/features/source_manager/widgets/source_group_dialogs.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/drag_reorder.dart';
 
 class _BusyCheck extends CheckSourceService {
   @override
@@ -499,6 +502,40 @@ void main() {
       tester.getCenter(find.text('異常')).dy,
       greaterThan(tester.getCenter(handles.last).dy),
     );
+  });
+
+  testWidgets('a long press on a group drags it; without moving it opens the '
+      'member editor', (tester) async {
+    final provider = await openPage(tester, [
+      source('a', '甲書源', group: 'A,B,C,異常'),
+    ]);
+    await openGroupSheet(tester);
+    Offset rowOf(String name) => tester.getCenter(
+      find.ancestor(of: find.text(name), matching: find.byType(GroupedRow)),
+    );
+    await dragToReorder(tester, rowOf('A'), rowOf('C') + const Offset(0, 8));
+    await tester.pumpAndSettle();
+    expect(provider.orderedUserGroups, ['B', 'C', 'A']);
+    // 拖過固定的「全部」與狀態分組，仍留在自己的分組裡。
+    await dragToReorder(
+      tester,
+      rowOf('A'),
+      rowOf('全部・小說源') - const Offset(0, 20),
+    );
+    await tester.pumpAndSettle();
+    expect(provider.orderedUserGroups, ['A', 'B', 'C']);
+    await dragToReorder(tester, rowOf('B'), rowOf('異常'));
+    await tester.pumpAndSettle();
+    expect(provider.orderedUserGroups, ['A', 'C', 'B']);
+    expect(rowOf('全部・小說源').dy, lessThan(rowOf('A').dy));
+    expect(rowOf('異常').dy, greaterThan(rowOf('B').dy));
+    expect(find.text('編輯「A」'), findsNothing);
+
+    final hold = await pickUp(tester, rowOf('C'));
+    await hold.up();
+    await tester.pumpAndSettle();
+    expect(find.text('編輯「C」'), findsOneWidget);
+    expect(provider.orderedUserGroups, ['A', 'C', 'B']);
   });
 
   testWidgets('dragging groups updates the saved order', (tester) async {

@@ -36,6 +36,7 @@ import 'package:night_reader/shared/widgets/app_state_view.dart';
 import 'package:night_reader/shared/widgets/skeleton/cover_reveal.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/lists/search_field.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
@@ -725,6 +726,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         groupByHost && (i == 0 || hostLabels[i - 1] != hostLabels[i]);
 
     final canReorder = shape.manualOrder;
+    final ids = [for (final source in list) source.bookSourceUrl];
     final editing = shape.editing;
     Widget itemAt(int i) {
       final source = list[i];
@@ -757,7 +759,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
               showSeparator: !isLastInGroup,
               exploreDot: _buildExploreDot(source),
               tags: _buildTags(source),
-              trailing: _buildTrailing(p, source, editing: editing, index: i),
+              trailing: _buildTrailing(p, source, editing: editing),
             );
             final tile = _buildItem(
               p,
@@ -787,73 +789,56 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     return ColoredBox(
       color: chrome.groupedBackground,
       child: SwipeActionsGroup(
-        child: CustomScrollView(
-          slivers: [
-            SliverPadding(padding: EdgeInsets.only(top: padding.top)),
-            SliverPadding(
-              padding: ReadableWidth.insetOf(context),
-              sliver: SliverMainAxisGroup(
-                slivers: [
-                  if (shape.loadError != null && shape.totalCount > 0)
-                    SliverToBoxAdapter(
-                      child: GroupedSection(
-                        topGap: AppSpacing.sm,
-                        children: [
-                          GroupedRow(
-                            title: shape.loadError!,
-                            destructive: true,
-                            showChevron: false,
-                            trailing: UiText(
-                              '重試',
-                              style: AppTextStyles.bodyBase.copyWith(
-                                color: Theme.of(context).colorScheme.primary,
+        child: DragReorder(
+          ids: ids,
+          // 只有手動排序能拖；編輯模式改用列尾的把手，長按照舊不接。
+          enabled: canReorder,
+          holdToDrag: !editing,
+          look: const DragReorderLook.slices(),
+          onReorder: (move) =>
+              _runAction(() => p.reorderSource(move), actionName: '調整書源排序'),
+          child: CustomScrollView(
+            slivers: [
+              SliverPadding(padding: EdgeInsets.only(top: padding.top)),
+              SliverPadding(
+                padding: ReadableWidth.insetOf(context),
+                sliver: SliverMainAxisGroup(
+                  slivers: [
+                    if (shape.loadError != null && shape.totalCount > 0)
+                      SliverToBoxAdapter(
+                        child: GroupedSection(
+                          topGap: AppSpacing.sm,
+                          children: [
+                            GroupedRow(
+                              title: shape.loadError!,
+                              destructive: true,
+                              showChevron: false,
+                              trailing: UiText(
+                                '重試',
+                                style: AppTextStyles.bodyBase.copyWith(
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
                               ),
+                              onTap: p.loadSources,
                             ),
-                            onTap: p.loadSources,
-                          ),
-                        ],
+                          ],
+                        ),
+                      ),
+                    SliverPadding(
+                      padding: EdgeInsets.only(
+                        bottom: padding.bottom + AppGrouped.sectionGap,
+                      ),
+                      sliver: SliverList.builder(
+                        itemCount: list.length,
+                        findChildIndexCallback: DragReorder.indexFinder(ids),
+                        itemBuilder: (ctx, i) => itemAt(i),
                       ),
                     ),
-                  SliverPadding(
-                    padding: EdgeInsets.only(
-                      bottom: padding.bottom + AppGrouped.sectionGap,
-                    ),
-                    sliver: canReorder
-                        ? SliverReorderableList(
-                            itemCount: list.length,
-                            onReorderStart: (_) => AppHaptics.lift(),
-                            onReorderEnd: (_) => AppHaptics.snap(),
-                            onReorderItem: (oldIndex, newIndex) => _runAction(
-                              () => p.reorderSource(oldIndex, newIndex),
-                              actionName: '調整書源排序',
-                            ),
-                            proxyDecorator: (child, _, _) => DecoratedBox(
-                              decoration: BoxDecoration(
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: AppChrome.liftShadowOf(context),
-                                    blurRadius: 16,
-                                    offset: const Offset(0, 4),
-                                  ),
-                                ],
-                              ),
-                              // 拖曳中的列在 Overlay 裡，沿用這一頁的書源狀態。
-                              child: ChangeNotifierProvider.value(
-                                value: p,
-                                child: child,
-                              ),
-                            ),
-                            itemBuilder: (ctx, i) => itemAt(i),
-                          )
-                        : SliverList.builder(
-                            itemCount: list.length,
-                            itemBuilder: (ctx, i) => itemAt(i),
-                          ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -885,7 +870,6 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     SourceManagerProvider p,
     BookSource source, {
     required bool editing,
-    required int index,
   }) {
     final url = source.bookSourceUrl;
     return Selector<
@@ -903,7 +887,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       builder: (context, shape, _) => SourceRowTrailing(
         editing: editing,
         child: editing
-            ? (shape.canDrag ? _buildDragHandle(context, source, index) : null)
+            ? (shape.canDrag ? _buildDragHandle(context, source) : null)
             : SourceEnabledSwitch(
                 sourceName: source.bookSourceName,
                 value: shape.enabled,
@@ -919,9 +903,8 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   }
 
   /// 編輯模式的排序把手：拖曳調整順序，讀屏念「拖曳調整 <書源> 順序」。
-  Widget _buildDragHandle(BuildContext context, BookSource source, int index) {
-    return ReorderableDragStartListener(
-      index: index,
+  Widget _buildDragHandle(BuildContext context, BookSource source) {
+    return DragReorderHandle(
       child: Semantics(
         label:
             '${context.ui('拖曳調整')} '
@@ -972,7 +955,28 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
   }) {
     // 鎖住時 AbsorbPointer 已經擋掉手指；讀屏的自訂動作不經手勢，這裡再擋一次。
     bool locked() => _isImporting || p.isSourceLocked(s.bookSourceUrl);
-    return SourceItemTile(
+    Widget previewContent(BuildContext context) => SourceRowContent(
+      source: s,
+      checkService: p.checkService,
+      isSelected: false,
+      editing: false,
+      showSeparator: false,
+      exploreDot: s.hasExploreUrl
+          ? SourceExploreDot(enabled: s.enabledExplore)
+          : const SizedBox.shrink(),
+      tags: SourceFunctionTags(tags: sourceFunctionTags(s)),
+      // 預覽不接收觸控，開關保持一般外觀而非停用的淡色。
+      trailing: SourceRowTrailing(
+        editing: false,
+        child: SourceEnabledSwitch(
+          sourceName: s.bookSourceName,
+          value: s.enabled,
+          onChanged: (_) =>
+              _runAction(() => p.toggleEnabled(s), actionName: '更新書源狀態'),
+        ),
+      ),
+    );
+    final tile = SourceItemTile(
       key: ValueKey(s.bookSourceUrl),
       source: s,
       index: index,
@@ -982,27 +986,7 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
       firstInGroup: firstInGroup,
       showSeparator: showSeparator,
       content: content,
-      previewBuilder: (context) => SourceRowContent(
-        source: s,
-        checkService: p.checkService,
-        isSelected: false,
-        editing: false,
-        showSeparator: false,
-        exploreDot: s.hasExploreUrl
-            ? SourceExploreDot(enabled: s.enabledExplore)
-            : const SizedBox.shrink(),
-        tags: SourceFunctionTags(tags: sourceFunctionTags(s)),
-        // 預覽不接收觸控，開關保持一般外觀而非停用的淡色。
-        trailing: SourceRowTrailing(
-          editing: false,
-          child: SourceEnabledSwitch(
-            sourceName: s.bookSourceName,
-            value: s.enabled,
-            onChanged: (_) =>
-                _runAction(() => p.toggleEnabled(s), actionName: '更新書源狀態'),
-          ),
-        ),
-      ),
+      previewBuilder: previewContent,
       onTap: () async {
         if (locked()) return;
         if (_isEditing(p)) {
@@ -1029,6 +1013,25 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         _confirmDeleteSource(p, s);
       },
     );
+    return DragReorderItem(
+      id: s.bookSourceUrl,
+      onHold: (rect) {
+        if (locked()) return;
+        _showSourceMenu(
+          p,
+          s,
+          rect,
+          Builder(
+            builder: (context) => Material(
+              color: AppChrome.of(context).groupedSurface,
+              child: previewContent(context),
+            ),
+          ),
+          alreadyLifted: true,
+        );
+      },
+      child: tile,
+    );
   }
 
   /// 長按書源：列浮起預覽，旁邊列出單一書源的動作。
@@ -1036,12 +1039,14 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
     SourceManagerProvider p,
     BookSource s,
     Rect sourceRect,
-    Widget preview,
-  ) async {
+    Widget preview, {
+    bool alreadyLifted = false,
+  }) async {
     final nav = Navigator.of(context);
     final action = await showContextPreviewMenu<String>(
       context: context,
       sourceRect: sourceRect,
+      alreadyLifted: alreadyLifted,
       preview: preview,
       previewRadius: AppRadius.cardLg,
       entries: [

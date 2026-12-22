@@ -15,6 +15,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
+import '../../../../support/drag_reorder.dart';
 import '../../../../support/haptics.dart';
 import '../../../../support/tap_reach.dart';
 
@@ -88,6 +89,122 @@ void main() {
     await tester.tap(find.text('置底'));
     await settle(tester);
     expect(await namesInOrder(tester), ['去空白', '修標點', '去廣告']);
+  });
+
+  group('長按直接拖著排', () {
+    Offset rowOf(WidgetTester tester, String name) =>
+        tester.getCenter(find.text(name));
+
+    testWidgets('拖到後面、拖到前面，寫回整份順序', (tester) async {
+      await addRules(tester);
+      await openPage(tester);
+      await settle(tester);
+      await dragToReorder(
+        tester,
+        rowOf(tester, '去廣告'),
+        rowOf(tester, '去空白') + const Offset(0, 8),
+      );
+      await tester.pump(AppMotion.spring);
+      await settle(tester);
+      expect(await namesInOrder(tester), ['修標點', '去空白', '去廣告']);
+      await dragToReorder(
+        tester,
+        rowOf(tester, '去空白'),
+        rowOf(tester, '修標點') - const Offset(0, 8),
+      );
+      await tester.pump(AppMotion.spring);
+      await settle(tester);
+      expect(await namesInOrder(tester), ['去空白', '修標點', '去廣告']);
+      expect(rowOf(tester, '去空白').dy, lessThan(rowOf(tester, '修標點').dy));
+      final rules = (await tester.runAsync(dao.getAll))!;
+      expect([for (final rule in rules) rule.order], [0, 1, 2]);
+    });
+
+    testWidgets('搜尋中只看到一部分時，沒列出來的留在原位', (tester) async {
+      await addRules(tester);
+      await tester.runAsync(
+        () =>
+            dao.upsert(ReplaceRule(id: 4, name: '去換行', pattern: 'n', order: 3)),
+      );
+      await openPage(tester);
+      await settle(tester);
+      await tester.enterText(find.byType(TextField), '去');
+      await tester.pumpAndSettle();
+      expect(find.text('修標點'), findsNothing);
+      await dragToReorder(
+        tester,
+        rowOf(tester, '去換行'),
+        rowOf(tester, '去空白') - const Offset(0, 8),
+      );
+      await settle(tester);
+      expect(await namesInOrder(tester), ['去廣告', '修標點', '去換行', '去空白']);
+    });
+
+    testWidgets('沒移動就放開，開和書源一樣的浮起預覽選單', (tester) async {
+      await addRules(tester);
+      await openPage(tester);
+      await settle(tester);
+      final gesture = await pickUp(tester, rowOf(tester, '修標點'));
+      expect(find.text('置頂'), findsNothing, reason: '還按著');
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.text('置頂'), findsOneWidget);
+      expect(find.text('修標點'), findsNWidgets(2), reason: '清單一份、預覽一份');
+    });
+
+    testWidgets('多選時不能拖，讀屏照樣能移', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await addRules(tester);
+      await openPage(tester);
+      await settle(tester);
+      await tester.longPress(find.text('修標點'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('選取'));
+      await tester.pumpAndSettle();
+      await dragToReorder(
+        tester,
+        rowOf(tester, '去廣告'),
+        rowOf(tester, '去空白') + const Offset(0, 8),
+      );
+      await settle(tester);
+      expect(await namesInOrder(tester), ['去廣告', '修標點', '去空白']);
+
+      moveDownBySemantics(tester, find.text('去廣告'));
+      await settle(tester);
+      expect(await namesInOrder(tester), ['修標點', '去廣告', '去空白']);
+      semantics.dispose();
+    });
+
+    testWidgets('左滑刪除照舊', (tester) async {
+      await addRules(tester);
+      await openPage(tester);
+      await settle(tester);
+      final before = rowOf(tester, '修標點');
+      await tester.drag(find.text('修標點'), const Offset(-120, 0));
+      await tester.pumpAndSettle();
+      expect(rowOf(tester, '修標點').dx, lessThan(before.dx - 40));
+    });
+
+    testWidgets('規則很多時拖到下緣會自動捲', (tester) async {
+      await tester.runAsync(
+        () => dao.upsertAll([
+          for (var i = 0; i < 60; i++)
+            ReplaceRule(id: i + 1, name: '規則$i', pattern: '$i', order: i),
+        ]),
+      );
+      await openPage(tester);
+      await settle(tester);
+      final from = rowOf(tester, '規則0');
+      final gesture = await pickUp(tester, from);
+      await moveFinger(tester, gesture, from, const Offset(180, 780));
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      await tester.pump(AppMotion.spring);
+      await settle(tester);
+      expect((await namesInOrder(tester)).indexOf('規則0'), greaterThan(12));
+    });
   });
 
   testWidgets('規則列尾的開關左右都多 2 點得到（列尾外面那 2 也算），補到 44 寬', (tester) async {

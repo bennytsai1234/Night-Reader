@@ -77,6 +77,7 @@ void main() {
   testWidgets('替換規則的頁面與面板在最大字級下看得完、按得到', (tester) async {
     await checkLargeText(
       tester,
+      reopen: const {'rules_menu'},
       seed: () => getIt<ReplaceRuleDao>().upsertAll(_rules),
       prefs: {
         AiRepairSettings.serviceKey:

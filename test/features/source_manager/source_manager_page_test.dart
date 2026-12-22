@@ -34,8 +34,10 @@ import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:provider/provider.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/drag_reorder.dart';
 import '../../support/glass_motion.dart';
 import '../../support/haptics.dart';
 import '../../support/tap_reach.dart';
@@ -370,6 +372,105 @@ void main() {
       'HapticFeedbackType.mediumImpact',
       'HapticFeedbackType.lightImpact',
     ]);
+  });
+
+  group('長按直接拖著排', () {
+    Future<List<String>> saved(WidgetTester tester) async {
+      await settleQueries(tester);
+      await tester.pumpAndSettle();
+      final sources = (await tester.runAsync(gatedDao.getAllPart))!
+        ..sort((a, b) => a.customOrder.compareTo(b.customOrder));
+      return [for (final source in sources) source.bookSourceName];
+    }
+
+    Offset rowOf(WidgetTester tester, String name) =>
+        tester.getCenter(find.text(name));
+
+    testWidgets('拖到後面、拖到前面，存下來', (tester) async {
+      await pumpPage(tester);
+      await dragToReorder(
+        tester,
+        rowOf(tester, '書源0'),
+        rowOf(tester, '書源2') + const Offset(0, 8),
+      );
+      expect(await saved(tester), ['書源1', '書源2', '書源0']);
+      await dragToReorder(
+        tester,
+        rowOf(tester, '書源0'),
+        rowOf(tester, '書源1') - const Offset(0, 8),
+      );
+      expect(await saved(tester), ['書源0', '書源1', '書源2']);
+      expect(rowOf(tester, '書源0').dy, lessThan(rowOf(tester, '書源1').dy));
+    });
+
+    testWidgets('沒移動就放開，開長按選單', (tester) async {
+      await pumpPage(tester);
+      final gesture = await pickUp(tester, rowOf(tester, '書源1'));
+      expect(find.text('置頂'), findsNothing, reason: '還按著');
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(find.text('在此書源中搜尋'), findsOneWidget);
+      expect(await saved(tester), ['書源0', '書源1', '書源2']);
+    });
+
+    testWidgets('照名稱排時不能拖，長按開選單', (tester) async {
+      await pumpPage(tester);
+      final provider = tester
+          .element(find.text('書源0'))
+          .read<SourceManagerProvider>();
+      provider.setSortMode(2);
+      await tester.pumpAndSettle();
+      expect(provider.showsManualOrder, isFalse);
+      final before = await saved(tester);
+      final from = rowOf(tester, '書源0');
+      final gesture = await pickUp(tester, from);
+      await tester.pumpAndSettle();
+      expect(find.text('在此書源中搜尋'), findsOneWidget, reason: '長按到就開');
+      await moveFinger(tester, gesture, from, from + const Offset(0, 200));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(await saved(tester), before);
+    });
+
+    testWidgets('選取中按著列不能拖，只有把手能', (tester) async {
+      await pumpPage(tester);
+      await tester.tap(find.text('全選'));
+      await tester.pumpAndSettle();
+      await dragToReorder(
+        tester,
+        rowOf(tester, '書源0'),
+        rowOf(tester, '書源2') + const Offset(0, 8),
+      );
+      expect(await saved(tester), ['書源0', '書源1', '書源2']);
+
+      final handle = tester.getCenter(find.byType(DragReorderHandle).first);
+      final gesture = await tester.startGesture(handle);
+      await moveFinger(tester, gesture, handle, handle + const Offset(0, 160));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(await saved(tester), ['書源1', '書源2', '書源0']);
+    });
+
+    testWidgets('選取中讀屏照樣能移動書源', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pumpPage(tester);
+      await tester.tap(find.text('全選'));
+      await tester.pumpAndSettle();
+      moveDownBySemantics(tester, find.text('書源0'));
+      await tester.pumpAndSettle();
+      expect(await saved(tester), ['書源1', '書源0', '書源2']);
+      semantics.dispose();
+    });
+
+    testWidgets('左右滑的動作照舊', (tester) async {
+      await pumpPage(tester);
+      final before = rowOf(tester, '書源1');
+      await tester.drag(find.text('書源1'), const Offset(-160, 0));
+      await tester.pumpAndSettle();
+      expect(rowOf(tester, '書源1').dx, lessThan(before.dx - 60));
+      expect(rowOf(tester, '書源0').dx, before.dx);
+      expect(await saved(tester), ['書源0', '書源1', '書源2']);
+    });
   });
 
   testWidgets('rows stay laid out in selection mode', (tester) async {
