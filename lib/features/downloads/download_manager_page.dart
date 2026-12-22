@@ -169,9 +169,15 @@ class _DownloadManagerPageState extends State<DownloadManagerPage> {
                     service.retryTask(task.bookUrl);
                   }
                 case _QueueAction.clearCompleted:
-                  for (final task in current.where((t) => t.isCompleted)) {
+                  final completed = [
+                    for (final task in current)
+                      if (task.isCompleted) task,
+                  ];
+                  if (completed.isEmpty) return;
+                  for (final task in completed) {
                     service.removeTask(task.bookUrl);
                   }
+                  AppNotice.of(context).show('已清除 ${completed.length} 本');
               }
             },
           ),

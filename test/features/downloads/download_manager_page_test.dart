@@ -220,6 +220,42 @@ void main() {
     });
   });
 
+  testWidgets('清除已完成後說清掉幾本', (tester) async {
+    setUpScreenshot(tester);
+    final service = await loadService(tester);
+    for (var i = 1; i <= 3; i++) {
+      service.tasks.add(
+        DownloadTask(
+          bookUrl: 'https://books.example/$i',
+          bookName: '任務$i',
+          totalCount: 10,
+          successCount: i < 3 ? 10 : 2,
+          status: i < 3
+              ? DownloadTask.statusCompleted
+              : DownloadTask.statusPaused,
+        ),
+      );
+    }
+    addTearDown(service.tasks.clear);
+    service.update();
+    await tester.pumpWidget(
+      ChangeNotifierProvider<DownloadService>.value(
+        value: service,
+        child: MaterialApp(
+          theme: buildAppTheme(AppStyle.paper, Brightness.light),
+          home: const DownloadManagerPage(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('更多'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清除已完成'));
+    await tester.pumpAndSettle();
+    expect([for (final task in service.tasks) task.bookName], ['任務3']);
+    expect(find.text('已清除 2 本'), findsOneWidget);
+  });
+
   testWidgets('進度與短原因同列，批次重試略過已移除的書，刪除任務可復原', (tester) async {
     setUpScreenshot(tester);
     final service = await loadService(tester);
