@@ -1,7 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
+// ignore: implementation_imports
+import 'package:file_picker/src/platform/file_picker_platform_interface.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -40,6 +44,25 @@ class _FakeBookSourceDao extends Fake implements BookSourceDao {
 }
 
 class _FakeChapterDao extends Fake implements ChapterDao {}
+
+/// 系統選檔器打不開。
+class _BrokenPicker extends FilePickerPlatform {
+  @override
+  Future<FilePickerResult?> pickFiles({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    bool allowMultiple = false,
+    bool withData = false,
+    bool withReadStream = false,
+    bool lockParentWindow = false,
+    bool readSequential = false,
+    bool cancelUploadOnWindowBlur = true,
+  }) async => throw PlatformException(code: 'no_activity');
+}
 
 void main() {
   // 最近閱讀：甲、乙、丙；依書名（Unicode）：丙、乙、甲。
@@ -276,6 +299,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(scrollable.position.pixels, offset);
   });
+
+  for (final label in ['加入本地書籍', '從檔案匯入書架']) {
+    testWidgets('「$label」的選檔器打不開時說明原因', (tester) async {
+      final previous = FilePickerPlatform.instance;
+      FilePickerPlatform.instance = _BrokenPicker();
+      addTearDown(() => FilePickerPlatform.instance = previous);
+      await pumpShelf(tester);
+      await tester.tap(find.byTooltip('加入書籍'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('匯入失敗'), findsOneWidget);
+    });
+  }
 
   testWidgets('全新安裝的空書架等查到書源才換場，不先畫搜尋書籍', (tester) async {
     reshelve([]);

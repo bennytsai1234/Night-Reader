@@ -1084,10 +1084,10 @@ class _BookshelfPageState extends State<BookshelfPage>
   }
 
   Future<void> _handleBookshelfImport(BuildContext context) async {
-    final path = await AppFileSelectionService.instance
-        .pickBookshelfImportPath();
-    if (path == null || !context.mounted) return;
     try {
+      final path = await AppFileSelectionService.instance
+          .pickBookshelfImportPath();
+      if (path == null || !context.mounted) return;
       final file = await BookshelfExchangeService.parse(
         await readImportTextFile(path),
       );
@@ -1600,8 +1600,13 @@ class _BookshelfPageState extends State<BookshelfPage>
   }
 
   Future<void> _pickLocalBook(BookshelfProvider provider) async {
-    final selection = await AppFileSelectionService.instance
-        .pickLocalBookPaths();
+    final ({List<String> paths, List<String> rejected}) selection;
+    try {
+      selection = await AppFileSelectionService.instance.pickLocalBookPaths();
+    } catch (e) {
+      if (mounted) AppNotice.of(context).show(failureMessage('匯入', e));
+      return;
+    }
     if (!mounted) return;
     if (selection.paths.isEmpty && selection.rejected.isEmpty) return;
     await _importLocalBooks(
