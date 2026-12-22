@@ -8,6 +8,7 @@ import 'package:night_reader/shared/theme/app_chrome.dart';
 import 'package:night_reader/shared/theme/context_ext.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
+import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 隱私說明：App 在本機與網路上處理哪些資料。從「關於夜讀」進來。
 class PrivacyNoticePage extends StatelessWidget {
@@ -91,6 +92,7 @@ class _PermissionsPageState extends State<PermissionsPage>
   late final AppPermissionService _permissionService =
       widget.service ?? AppPermissionService();
   late Future<AppPermissionSnapshot> _permissionSnapshot;
+  bool _requesting = false;
 
   @override
   void initState() {
@@ -237,10 +239,24 @@ class _PermissionsPageState extends State<PermissionsPage>
         // 回到 App 時由 didChangeAppLifecycleState 重新讀取。
         await _permissionService.openSystemSettings();
       case AppPermissionAction.request:
-        await _permissionService.request(item.target!);
-        _refreshPermissionSnapshot();
+        await _requestPermission(item.target!);
       case null:
         return;
+    }
+  }
+
+  /// 系統一次只問一個：還在問的時候再按不理。
+  Future<void> _requestPermission(AppPermissionTarget target) async {
+    if (_requesting) return;
+    _requesting = true;
+    try {
+      await _permissionService.request(target);
+    } catch (error, stackTrace) {
+      final message = failureMessage('要求權限', error, stackTrace);
+      if (mounted) AppNotice.of(context).show(message);
+    } finally {
+      _requesting = false;
+      _refreshPermissionSnapshot();
     }
   }
 

@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/sync_store_blobs.dart';
@@ -17,14 +19,15 @@ import 'package:night_reader/features/settings/sync_space_page.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Store with SyncStoreBlobs implements SyncStore {
-  _Store({this.beforeRead, this.readError});
+  _Store({this.beforeRead, this.beforeCheck, this.readError});
 
   final Future<void>? beforeRead;
+  final Future<void>? beforeCheck;
   final String? readError;
   int reads = 0;
 
   @override
-  Future<void> check() async {}
+  Future<void> check() async => beforeCheck;
 
   @override
   Future<SyncFile?> read(String name) async {
@@ -60,9 +63,12 @@ class _SourceKind extends SyncKind {
 }
 
 class _Auth implements GoogleDriveAuth {
-  _Auth({this.fail, this.signInGate});
+  _Auth({this.fail, this.error, this.signInGate});
 
   final String? fail;
+
+  /// 平台自己丟的錯（例如 Google 登入還沒準備好）。
+  final Object? error;
   final Future<void>? signInGate;
   bool signedOut = false;
   int signIns = 0;
@@ -73,6 +79,7 @@ class _Auth implements GoogleDriveAuth {
   @override
   Future<String> signIn() async {
     if (fail != null) throw SyncStoreException(fail!);
+    if (error case final error?) throw error;
     signIns++;
     if (signInGate != null) await signInGate;
     return account;
@@ -92,6 +99,9 @@ class _Auth implements GoogleDriveAuth {
 class _MemoryBases extends SyncBaseStorage {
   final Map<String, Map<String, Object?>> files = {};
 
+  /// 清不掉（例如手機空間滿了）。
+  Object? clearError;
+
   @override
   Future<Map<String, Object?>> readJson(String name) async =>
       Map.of(files[name] ?? const {});
@@ -101,7 +111,10 @@ class _MemoryBases extends SyncBaseStorage {
       files[name] = Map.of(json);
 
   @override
-  Future<void> clear() async => files.clear();
+  Future<void> clear() async {
+    if (clearError case final error?) throw error;
+    files.clear();
+  }
 }
 
 void main() {
@@ -264,6 +277,79 @@ void main() {
 
     expect(find.text('沒有登入 Google 帳號'), findsOneWidget);
     expect(await SyncSettings().space(), SyncSpace.none);
+  });
+
+  testWidgets('登入丟出別的錯：照樣說明原因，還能再按', (tester) async {
+    await pump(tester, _Auth(error: PlatformException(code: 'init')));
+    await tester.tap(find.text('Google 雲端硬碟'));
+    await settle(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('連線同步空間失敗：系統功能呼叫失敗'), findsOneWidget);
+    expect(find.text('登入中…'), findsNothing);
+    expect(await SyncSettings().space(), SyncSpace.none);
+  });
+
+  testWidgets('停用時讀寫檔案失敗：說明原因', (tester) async {
+    final bases = _MemoryBases();
+    await pump(tester, _Auth(), bases: bases);
+    await tester.tap(find.text('Google 雲端硬碟'));
+    await settle(tester);
+
+    bases.clearError = const FileSystemException('disk');
+    await tester.tap(find.text('停用同步'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('停用'));
+    await settle(tester);
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('停用同步失敗：讀寫檔案失敗'), findsOneWidget);
+    expect(find.text('已停用同步'), findsNothing);
+  });
+
+  // WebDAV 連線中先按返回回到這一頁，之後才連上、存成 WebDAV。
+  testWidgets('回到這一頁之後才連上的 WebDAV，這裡跟著顯示已選', (tester) async {
+    final gate = Completer<void>();
+    await pump(tester, _Auth(), store: _Store(beforeCheck: gate.future));
+    await tester.tap(find.text('WebDAV'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), 'https://dav.example');
+    await tester.tap(find.text('連線並開始全面同步'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pumpAndSettle();
+    expect(find.text('停用同步'), findsNothing);
+
+    gate.complete();
+    await settle(tester);
+    expect(await SyncSettings().space(), SyncSpace.webdav);
+    expect(find.text('停用同步'), findsOneWidget);
+    expect(find.text('https://dav.example'), findsOneWidget);
+  });
+
+  // 返回的動畫還在播時連上：不能把底下的「同步空間」也關掉。
+  testWidgets('返回途中連上 WebDAV：不會多退一頁，照樣全面同步', (tester) async {
+    final gate = Completer<void>();
+    await pump(tester, _Auth(), store: _Store(beforeCheck: gate.future));
+    await tester.tap(find.text('WebDAV'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).at(0), 'https://dav.example');
+    await tester.tap(find.text('連線並開始全面同步'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('返回'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    gate.complete();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('失敗'), findsNothing);
+    await tester.pumpAndSettle();
+    expect(find.byType(SyncSpacePage), findsOneWidget);
+    expect(find.text('停用同步'), findsOneWidget);
+    // 剛選好的空間照樣先全面同步一次（ADR 0046）。
+    expect(find.textContaining('上次全面同步：'), findsOneWidget);
   });
 
   testWidgets('WebDAV opens its own page', (tester) async {

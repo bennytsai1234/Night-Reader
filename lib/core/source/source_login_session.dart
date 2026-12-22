@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
+import 'package:drift/isolate.dart';
 import 'package:night_reader/core/engine/analyze_rule.dart';
 import 'package:night_reader/core/engine/js/js_extensions.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
@@ -18,22 +19,34 @@ import 'package:night_reader/core/source/source_interaction.dart';
 ///
 /// 這裡執行的書源程式可以要使用者操作（[SourceInteraction.runInteractive]）。
 final class SourceLoginSession {
-  SourceLoginSession._(this.source, this._worker);
+  SourceLoginSession._(this.source, this._worker, this._database);
 
   final BookSource source;
 
   /// 沒開書源 isolate 時（測試）是 null，原地執行。
-  final SourceWorker? _worker;
+  SourceWorker? _worker;
+  final Future<DriftIsolate>? _database;
+  bool _closed = false;
 
-  /// 開一段工作階段；開不起來時丟出錯誤。
-  static Future<SourceLoginSession> open(BookSource source) async {
-    if (!SourceIsolate.enabled) return SourceLoginSession._(source, null);
-    final worker = await SourceWorker.spawn(
-      debugName: 'SourceLogin',
-      withDictionaries: false,
-    );
-    return SourceLoginSession._(source, worker);
-  }
+  /// 開一段工作階段；開不起來時丟出錯誤。[database] 同 [SourceWorker.spawn]。
+  static Future<SourceLoginSession> open(
+    BookSource source, {
+    Future<DriftIsolate>? database,
+  }) async => SourceLoginSession._(
+    source,
+    SourceIsolate.enabled ? await _spawn(database) : null,
+    database,
+  );
+
+  static Future<SourceWorker> _spawn(
+    Future<DriftIsolate>? database, [
+    CancelToken? cancelToken,
+  ]) => SourceWorker.spawn(
+    debugName: 'SourceLogin',
+    withDictionaries: false,
+    database: database,
+    cancelToken: cancelToken,
+  );
 
   /// 執行用程式產生的表單（`loginUi` 寫成 `@js:`），傳回表單的每一列。
   Future<List<SourceLoginRow>> loadScriptForm(String script) async =>
@@ -53,14 +66,30 @@ final class SourceLoginSession {
       _run(_submitTask(source, form), cancelToken: cancelToken);
 
   /// 結束工作階段；正在等使用者或網路的程式跟著停。
-  void close() => _worker?.kill(StateError('登入頁已關閉'));
+  void close() {
+    _closed = true;
+    _worker?.kill(_closedError);
+  }
+
+  static final StateError _closedError = StateError('登入頁已關閉');
 
   Future<R> _run<R>(
     Future<R> Function(CancelToken cancelToken) task, {
     CancelToken? cancelToken,
-  }) {
-    final worker = _worker;
+  }) async {
+    var worker = _worker;
     if (worker == null) return task(cancelToken ?? CancelToken());
+    if (_closed) throw _closedError;
+    if (worker.exited) {
+      // 前一次的登入程式停不下來，書源 isolate 被結束了：另開一條，這一頁的
+      // 按鈕才還能用。登入頁一次只跑一個動作，不會同時開兩條。
+      worker = await _spawn(_database, cancelToken);
+      if (_closed) {
+        worker.kill(_closedError);
+        throw _closedError;
+      }
+      _worker = worker;
+    }
     return worker.run(task, cancelToken: cancelToken);
   }
 }

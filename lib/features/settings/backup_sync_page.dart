@@ -36,6 +36,9 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
   /// 正在建立備份或還原；那一列的列尾轉圈，兩列都暫時不能按。
   _ArchiveAction? _running;
   bool get _isProcessing => _running != null;
+
+  /// 正在選備份檔、確認要不要還原：這時再按不會多開一個選檔器。
+  bool _choosing = false;
   bool _loaded = false;
 
   final SyncService _sync = SyncService.instance;
@@ -211,12 +214,20 @@ class _BackupSyncPageState extends State<BackupSyncPage> {
   }
 
   Future<void> _handleManualRestore() async {
-    final path = await AppFileSelectionService.instance.pickBackupArchivePath();
-    if (!mounted) return;
-
-    if (path == null) return;
-
-    final choice = await confirmRestore(context);
+    if (_choosing) return;
+    _choosing = true;
+    final String? path;
+    final ({bool restoreSettings})? choice;
+    try {
+      path = await AppFileSelectionService.instance.pickBackupArchivePath();
+      if (path == null || !mounted) return;
+      choice = await confirmRestore(context);
+    } catch (e) {
+      if (mounted) AppNotice.of(context).show(failureMessage('還原', e));
+      return;
+    } finally {
+      _choosing = false;
+    }
     if (choice == null || !mounted) return;
 
     final file = File(path);
