@@ -131,6 +131,26 @@ void main() {
     expect(records[PreferKey.lightStyle]!.deleted, isTrue);
   });
 
+  test('the reader clock follows the other phone, back to following the '
+      'phone too', () async {
+    const key = PreferKey.readerUse24HourClock;
+    final a = await prefsOf({key: false});
+    final onA = phone('a', [SettingsSync(prefs: a)]);
+    await onA.syncAll();
+
+    final b = await prefsOf({});
+    final onB = phone('b', [SettingsSync(prefs: b)]);
+    await onB.syncAll();
+    expect(b.getBool(key), isFalse);
+
+    // B 改回跟隨手機（存檔拿掉），A 也跟著改回。
+    await b.remove(key);
+    await onB.syncAll();
+    final again = await prefsOf({key: false});
+    await phone('a', [SettingsSync(prefs: again)]).syncAll();
+    expect(again.containsKey(key), isFalse);
+  });
+
   group('reading stats', () {
     final start = DateTime(2026, 11, 2, 10);
     const today = '2026-11-02';

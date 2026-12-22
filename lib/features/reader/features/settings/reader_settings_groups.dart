@@ -9,6 +9,7 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/fonts/app_font.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness.dart';
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
+import 'package:night_reader/features/reader/features/settings/reader_clock_format.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
 import 'package:night_reader/features/reader/features/settings/reader_page_turn_speed.dart';
@@ -453,19 +454,19 @@ class ReaderSettingsGroups {
               ),
             ),
           ),
-          _Watch<bool>(
+          _Watch<ReaderClockFormat>(
             listenable: settings,
-            select: () => settings.use24HourClock,
-            builder: (context, use24) => GroupedLabeledRow(
+            select: () => settings.clockFormat,
+            builder: (context, format) => GroupedLabeledRow(
               label: '時間',
-              child: GlassSegmented<bool>(
+              child: GlassSegmented<ReaderClockFormat>(
                 expand: false,
-                segments: const [
-                  GlassSegment(true, '24 小時制'),
-                  GlassSegment(false, '12 小時制'),
+                segments: [
+                  for (final option in ReaderClockFormat.values)
+                    GlassSegment(option, option.label),
                 ],
-                selected: use24,
-                onChanged: settings.setUse24HourClock,
+                selected: format,
+                onChanged: settings.setClockFormat,
               ),
             ),
           ),

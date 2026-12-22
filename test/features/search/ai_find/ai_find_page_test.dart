@@ -203,6 +203,7 @@ void main() {
     final settings = await prefs();
     await show(tester, AiFindPage(prefs: settings));
     await tester.enterText(find.byType(TextField), '爽文、穿越');
+    await tester.pump();
     await tester.tap(find.text('深入'));
     await tester.pumpAndSettle();
 
@@ -258,6 +259,7 @@ void main() {
       ),
     );
     await tester.enterText(find.byType(TextField), '穿越');
+    await tester.pump();
     await tester.tap(find.text('深入'));
     await tester.pumpAndSettle();
     expect(settings.getString(aiFindDescriptionKey), '穿越');
@@ -380,6 +382,7 @@ void main() {
     expect(started, isNull, reason: '沒打字時按不了');
 
     await tester.enterText(find.byType(TextField), '爽文、穿越');
+    await tester.pump();
     await tester.tap(find.text('深入'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('開始找書'));
@@ -547,10 +550,12 @@ void main() {
     await tester.tap(find.text('本數'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, '31');
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
     expect(find.text('請輸入 1 到 30'), findsOneWidget);
     await tester.enterText(find.byType(TextField).last, '5');
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
     expect(find.text('5 本'), findsOneWidget);
@@ -559,6 +564,7 @@ void main() {
       await tester.tap(find.text('新增'));
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField), text);
+      await tester.pump();
       await tester.tap(find.text('確定'));
       await tester.pumpAndSettle();
     }
@@ -576,6 +582,7 @@ void main() {
     await tester.tap(find.text('無限流'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '系統文');
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
     expect(AiFindAvoid.read(settings), ['女頻', '後宮', '系統文']);

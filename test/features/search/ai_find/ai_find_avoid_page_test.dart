@@ -46,6 +46,35 @@ void main() {
     expect(find.text('後宮'), findsOneWidget);
   });
 
+  testWidgets('修改時清空等於刪除，一樣可「復原」放回原位', (tester) async {
+    await pumpPage(tester, ['女頻', '後宮', '穿越']);
+
+    await tester.tap(find.text('後宮'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '');
+    await tester.tap(find.text('確定'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(AiFindAvoid.read(prefs), ['女頻', '穿越']);
+    expect(find.text('已刪除'), findsOneWidget);
+
+    await tester.tap(find.text('復原'));
+    await tester.pumpAndSettle();
+    expect(AiFindAvoid.read(prefs), ['女頻', '後宮', '穿越']);
+  });
+
+  testWidgets('修改成別的字不是刪除，不提示', (tester) async {
+    await pumpPage(tester, ['女頻', '後宮']);
+    await tester.tap(find.text('後宮'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '穿越');
+    await tester.tap(find.text('確定'));
+    await tester.pumpAndSettle();
+    expect(AiFindAvoid.read(prefs), ['女頻', '穿越']);
+    expect(find.text('復原'), findsNothing);
+  });
+
   testWidgets('連刪兩項，一次「復原」兩項都回來', (tester) async {
     await pumpPage(tester, ['女頻', '後宮', '穿越']);
 

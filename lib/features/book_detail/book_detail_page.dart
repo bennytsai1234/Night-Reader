@@ -116,6 +116,8 @@ typedef _NavHeaderShape = ({
   bool canUpdate,
   BookSourceKind kind,
   bool checkingUpdate,
+  bool changingSource,
+  bool clearingContent,
 });
 
 /// 大頁首（書名、作者、封面、動作按鈕）看的書。
@@ -128,6 +130,7 @@ typedef _DetailHeaderShape = ({
   BookSourceKind kind,
   bool inShelf,
   bool updatingShelf,
+  bool changingSource,
   bool local,
   bool loading,
 });
@@ -344,6 +347,7 @@ class _BookDetailPageState extends State<BookDetailPage>
         kind: provider.book.bookKind,
         inShelf: provider.isInBookshelf,
         updatingShelf: provider.isRunning(BookDetailAction.updateBookshelf),
+        changingSource: provider.isRunning(BookDetailAction.changeSource),
         local: provider.book.isLocal,
         loading: provider.isLoading,
       ),
@@ -381,7 +385,9 @@ class _BookDetailPageState extends State<BookDetailPage>
                   onToggleBookshelf: widget.fromReader || shape.updatingShelf
                       ? null
                       : () => _handleBookshelfToggle(context, provider),
-                  onChangeSource: shape.local || widget.fromReader
+                  // 換源清單收掉後可能還在換，換完才能再開。
+                  onChangeSource:
+                      shape.local || widget.fromReader || shape.changingSource
                       ? null
                       : () => _showChangeSourceDialog(context, provider),
                   onShowToc: _scrollToToc,
@@ -761,6 +767,8 @@ class _BookDetailPageState extends State<BookDetailPage>
           canUpdate: provider.book.canUpdate,
           kind: provider.book.bookKind,
           checkingUpdate: provider.isRunning(BookDetailAction.checkUpdate),
+          changingSource: provider.isRunning(BookDetailAction.changeSource),
+          clearingContent: provider.isRunning(BookDetailAction.clearContent),
         ),
         builder: (context, shape, _) => _buildNavHeader(context, shape),
       ),
@@ -794,7 +802,11 @@ class _BookDetailPageState extends State<BookDetailPage>
                 value: _MenuAction.checkUpdate,
                 label: shape.checkingUpdate ? '正在檢查更新…' : '檢查更新',
                 icon: Icons.update_rounded,
-                enabled: !shape.local && !shape.checkingUpdate,
+                // 換源途中查的是換掉的那本，查了也不算。
+                enabled:
+                    !shape.local &&
+                    !shape.checkingUpdate &&
+                    !shape.changingSource,
               ),
               GlassMenuItem(
                 value: _MenuAction.autoUpdate,
@@ -840,7 +852,7 @@ class _BookDetailPageState extends State<BookDetailPage>
                     : '清除已下載的正文',
                 icon: Icons.delete_sweep_outlined,
                 destructive: true,
-                enabled: onlineShelfBook,
+                enabled: onlineShelfBook && !shape.clearingContent,
               ),
             ],
           ),
@@ -1109,6 +1121,7 @@ class _BookDetailPageState extends State<BookDetailPage>
       ],
       builder: (ctx, setDialogState, fields) {
         void confirm() {
+          if (!fields.every((field) => field.isFilled)) return;
           final startValue = int.tryParse(fields[0].text.trim());
           final endValue = int.tryParse(fields[1].text.trim());
           if (startValue == null ||
@@ -1125,33 +1138,36 @@ class _BookDetailPageState extends State<BookDetailPage>
           );
         }
 
-        return AppAlert<bool>(
-          title: '指定下載範圍',
-          // 錯誤寫在對話框裡；頁面的 SnackBar 會被對話框的遮罩蓋住。
-          message: errorMessage,
-          // 第一格的完成鍵跳到下一格，最後一格的完成鍵就是「加入佇列」。
-          content: AlertGroupedCard(
-            rows: [
-              GroupedTextFieldRow(
-                label: '從第幾集',
-                controller: fields[0],
-                keyboardType: TextInputType.number,
-                textInputAction: TextInputAction.next,
-              ),
-              GroupedTextFieldRow(
-                label: '到第幾集',
-                controller: fields[1],
-                keyboardType: TextInputType.number,
-                textInputAction: TextInputAction.done,
-                onSubmitted: (_) => confirm(),
-              ),
+        return FilledTextBuilder.all(
+          controllers: fields,
+          builder: (context, filled) => AppAlert<bool>(
+            title: '指定下載範圍',
+            // 錯誤寫在對話框裡；頁面的 SnackBar 會被對話框的遮罩蓋住。
+            message: errorMessage,
+            // 第一格的完成鍵跳到下一格，最後一格的完成鍵就是「加入佇列」。
+            content: AlertGroupedCard(
+              rows: [
+                GroupedTextFieldRow(
+                  label: '從第幾集',
+                  controller: fields[0],
+                  keyboardType: TextInputType.number,
+                  textInputAction: TextInputAction.next,
+                ),
+                GroupedTextFieldRow(
+                  label: '到第幾集',
+                  controller: fields[1],
+                  keyboardType: TextInputType.number,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => confirm(),
+                ),
+              ],
+            ),
+            actions: [
+              const AppAlertAction(label: '取消', value: false),
+              AppAlertAction(label: '加入佇列', value: true, enabled: filled),
             ],
+            onAction: (confirmed) => confirmed ? confirm() : Navigator.pop(ctx),
           ),
-          actions: const [
-            AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '加入佇列', value: true),
-          ],
-          onAction: (confirmed) => confirmed ? confirm() : Navigator.pop(ctx),
         );
       },
     );

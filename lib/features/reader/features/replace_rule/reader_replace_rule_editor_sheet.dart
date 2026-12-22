@@ -16,6 +16,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 
 class ReaderReplaceRuleEditorSheet extends StatefulWidget {
   const ReaderReplaceRuleEditorSheet({
@@ -66,7 +67,6 @@ class ReaderReplaceRuleEditorSheet extends StatefulWidget {
 
 class _ReaderReplaceRuleEditorSheetState
     extends State<ReaderReplaceRuleEditorSheet> {
-  final _formKey = GlobalKey<FormState>();
   late final TextEditingController _nameCtrl;
   late final TextEditingController _groupCtrl;
   late final TextEditingController _timeoutCtrl;
@@ -236,7 +236,6 @@ class _ReaderReplaceRuleEditorSheetState
 
   Future<void> _save() async {
     if (_saving) return;
-    if (!_formKey.currentState!.validate()) return;
     final rule = _ruleFromForm();
     if (!rule.isValid()) {
       AppNotice.of(context).show('規則格式不對，請檢查正則');
@@ -306,81 +305,85 @@ class _ReaderReplaceRuleEditorSheetState
     return AppBottomSheet(
       title: (widget.rule?.id ?? 0) == 0 ? '新增規則' : '編輯規則',
       icon: Icons.rule_rounded,
-      trailing: GlassTextButton(
-        label: _saving ? '儲存中…' : '儲存',
-        emphasized: true,
-        onPressed: _saving ? null : _save,
+      // 名稱或替換內容沒有字時存不了，按鈕先灰著。替換內容只有空白（含全形
+      // 空格）也是合法的規則，不去空白。
+      trailing: ListenableBuilder(
+        listenable: Listenable.merge([_nameCtrl, _patternCtrl]),
+        builder: (context, _) => GlassTextButton(
+          label: _saving ? '儲存中…' : '儲存',
+          emphasized: true,
+          onPressed: _saving || !_nameCtrl.isFilled || _patternCtrl.text.isEmpty
+              ? null
+              : _save,
+        ),
       ),
       children: [
-        Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ReplaceEditForm(
-                margin: EdgeInsets.zero,
-                nameCtrl: _nameCtrl,
-                groupCtrl: _groupCtrl,
-                timeoutCtrl: _timeoutCtrl,
-                patternCtrl: _patternCtrl,
-                replacementCtrl: _replacementCtrl,
-              ),
-              GroupedSection(
-                margin: EdgeInsets.zero,
-                children: [
-                  GroupedTextFieldRow(
-                    controller: _scopeCtrl,
-                    label: '作用範圍',
-                    hintText: '書名/書源URL',
-                  ),
-                  GroupedTextFieldRow(
-                    controller: _excludeScopeCtrl,
-                    label: '排除範圍',
-                    hintText: '書名/書源URL',
-                  ),
-                ],
-              ),
-              ReplaceEditOptions(
-                margin: EdgeInsets.zero,
-                isEnabled: _isEnabled,
-                isRegex: _isRegex,
-                scopeTitle: _scopeTitle,
-                scopeContent: _scopeContent,
-                onEnabledChanged: (value) => setState(() => _isEnabled = value),
-                onRegexChanged: (value) {
-                  setState(() => _isRegex = value);
-                  _runTest();
-                },
-                onTitleChanged: (value) => setState(() => _scopeTitle = value),
-                onContentChanged: (value) =>
-                    setState(() => _scopeContent = value),
-              ),
-              ReplaceEditTestPanel(
-                margin: EdgeInsets.zero,
-                testInputCtrl: _testInputCtrl,
-                testResult: _testResult,
-              ),
-              // 頁首右邊只放「儲存」，複製、貼上放最下面（同書源編輯頁的
-              // 「除錯書源」）。
-              GroupedSection(
-                margin: EdgeInsets.zero,
-                children: [
-                  GroupedRow(
-                    title: '複製規則',
-                    accent: true,
-                    showChevron: false,
-                    onTap: _copyRule,
-                  ),
-                  GroupedRow(
-                    title: '貼上規則',
-                    accent: true,
-                    showChevron: false,
-                    onTap: _pasteRule,
-                  ),
-                ],
-              ),
-            ],
-          ),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ReplaceEditForm(
+              margin: EdgeInsets.zero,
+              nameCtrl: _nameCtrl,
+              groupCtrl: _groupCtrl,
+              timeoutCtrl: _timeoutCtrl,
+              patternCtrl: _patternCtrl,
+              replacementCtrl: _replacementCtrl,
+            ),
+            GroupedSection(
+              margin: EdgeInsets.zero,
+              children: [
+                GroupedTextFieldRow(
+                  controller: _scopeCtrl,
+                  label: '作用範圍',
+                  hintText: '書名/書源URL',
+                ),
+                GroupedTextFieldRow(
+                  controller: _excludeScopeCtrl,
+                  label: '排除範圍',
+                  hintText: '書名/書源URL',
+                ),
+              ],
+            ),
+            ReplaceEditOptions(
+              margin: EdgeInsets.zero,
+              isEnabled: _isEnabled,
+              isRegex: _isRegex,
+              scopeTitle: _scopeTitle,
+              scopeContent: _scopeContent,
+              onEnabledChanged: (value) => setState(() => _isEnabled = value),
+              onRegexChanged: (value) {
+                setState(() => _isRegex = value);
+                _runTest();
+              },
+              onTitleChanged: (value) => setState(() => _scopeTitle = value),
+              onContentChanged: (value) =>
+                  setState(() => _scopeContent = value),
+            ),
+            ReplaceEditTestPanel(
+              margin: EdgeInsets.zero,
+              testInputCtrl: _testInputCtrl,
+              testResult: _testResult,
+            ),
+            // 頁首右邊只放「儲存」，複製、貼上放最下面（同書源編輯頁的
+            // 「除錯書源」）。
+            GroupedSection(
+              margin: EdgeInsets.zero,
+              children: [
+                GroupedRow(
+                  title: '複製規則',
+                  accent: true,
+                  showChevron: false,
+                  onTap: _copyRule,
+                ),
+                GroupedRow(
+                  title: '貼上規則',
+                  accent: true,
+                  showChevron: false,
+                  onTap: _pasteRule,
+                ),
+              ],
+            ),
+          ],
         ),
       ],
     );

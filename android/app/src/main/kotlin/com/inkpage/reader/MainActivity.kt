@@ -12,6 +12,7 @@ import android.net.ConnectivityManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.text.format.DateFormat
 import android.view.KeyEvent
 import android.view.RoundedCorner
 import android.view.WindowInsets
@@ -21,6 +22,8 @@ import android.webkit.WebSettings
 import androidx.core.content.FileProvider
 import android.content.IntentSender
 import com.ryanheise.audioservice.AudioServiceFragmentActivity
+import io.flutter.embedding.android.FlutterFragment
+import io.flutter.embedding.android.FlutterView
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -35,6 +38,9 @@ class MainActivity : AudioServiceFragmentActivity() {
     private var volumeKeyPaging = false
     private val privacyWindow = AppPrivacyWindow(this)
     private var readerDevice: MethodChannel? = null
+
+    // 上次回到前景或取得焦點時手機是不是 24 小時制；null 是還沒記過。
+    private var phoneUses24Hour: Boolean? = null
 
     // 本地漫畫的作品資料夾（ComicFolderCopy）：等系統的選資料夾畫面回來。
     private var comicFolder: MethodChannel? = null
@@ -69,7 +75,28 @@ class MainActivity : AudioServiceFragmentActivity() {
 
     override fun onResume() {
         privacyWindow.onResume()
+        // 要比「回到前景」先送到 Dart，閱讀頁的時間才會照新的重寫。
+        resendSettingsIfClockFormatChanged()
         super.onResume()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        // 分割畫面並排開著設定時，夜讀一直算在前景，切回來只會重新取得焦點。
+        if (hasFocus) resendSettingsIfClockFormatChanged()
+        super.onWindowFocusChanged(hasFocus)
+    }
+
+    /**
+     * 手機的 12／24 小時制在離開 App 時改了：引擎只在字級、深淺色這類設定
+     * 變動時才把手機的設定送進 Dart，這一項改了不會送，請它照設定變動重送。
+     */
+    private fun resendSettingsIfClockFormatChanged() {
+        val now = DateFormat.is24HourFormat(this)
+        val before = phoneUses24Hour
+        phoneUses24Hour = now
+        if (before == null || before == now) return
+        findViewById<FlutterView>(FlutterFragment.FLUTTER_VIEW_ID)
+            ?.dispatchConfigurationChanged(resources.configuration)
     }
 
     override fun onStop() {

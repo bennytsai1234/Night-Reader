@@ -354,43 +354,20 @@ class _AiFindPageState extends State<AiFindPage> {
 
   /// 本數：輸入 1 到 [aiFindMaxCount] 的整數，其他的不收、提示框留著。
   Future<void> _pickCount() async {
-    String? error;
-    final typed = await showStatefulAppAlert<int>(
+    final typed = await showAppPrompt(
       context: context,
-      fieldTexts: ['$_count'],
-      builder: (dialogContext, setDialogState, fields) {
-        void confirm() {
-          final count = int.tryParse(fields.single.text.trim());
-          if (count == null || count < 1 || count > aiFindMaxCount) {
-            setDialogState(() => error = '請輸入 1 到 $aiFindMaxCount');
-            return;
-          }
-          Navigator.of(dialogContext).pop(count);
-        }
-
-        return AppAlert<bool>(
-          title: '要找幾本',
-          content: AlertTextField(
-            controller: fields.single,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            errorText: error,
-            onChanged: (_) {
-              if (error != null) setDialogState(() => error = null);
-            },
-            onSubmitted: (_) => confirm(),
-          ),
-          actions: const [
-            AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '確定', value: true),
-          ],
-          onAction: (confirmed) =>
-              confirmed ? confirm() : Navigator.of(dialogContext).pop(),
-        );
+      title: '要找幾本',
+      initialText: '$_count',
+      keyboardType: TextInputType.number,
+      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+      errorOf: (text) {
+        final count = int.tryParse(text);
+        return count == null || count < 1 || count > aiFindMaxCount
+            ? '請輸入 1 到 $aiFindMaxCount'
+            : null;
       },
     );
-    if (typed != null && mounted) setState(() => _count = typed);
+    if (typed != null && mounted) setState(() => _count = int.parse(typed));
   }
 
   /// 「不想看的」清單頁；回來時照改過的清單更新那一列。

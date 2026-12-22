@@ -186,7 +186,12 @@ enum BookDetailWorldState { initializing, ready, unavailable }
 
 /// 檢查更新、換源、加入或移出書架：三件可以同時進行，各自進行中再按一次
 /// 只回「正在…」，不重複開始（[BookDetailProvider.isRunning]）。
-enum BookDetailAction { checkUpdate, changeSource, updateBookshelf }
+enum BookDetailAction {
+  checkUpdate,
+  changeSource,
+  updateBookshelf,
+  clearContent,
+}
 
 /// 這一輪向書源抓書籍資訊與目錄的結果；書源問題那一列照它寫，書源本身
 /// 不能讀時改寫書源的健康狀態（[BookDetailProvider.sourceIssueMessage]）。
@@ -1354,7 +1359,13 @@ class BookDetailProvider extends ChangeNotifier {
   }
 
   /// 清掉已下載的正文與插圖，再排書架自動下載重抓（ADR 0008、0050）。
-  Future<BookDetailOperationResult> clearStoredContent() async {
+  Future<BookDetailOperationResult> clearStoredContent() => _runOnce(
+    BookDetailAction.clearContent,
+    BookDetailOperationResult.failure('正在清除，請稍候'),
+    _clearContentAndRefresh,
+  );
+
+  Future<BookDetailOperationResult> _clearContentAndRefresh() async {
     try {
       await _clearStoredContent();
     } catch (e) {

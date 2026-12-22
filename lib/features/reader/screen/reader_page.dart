@@ -486,7 +486,7 @@ class _ReaderPageState extends State<ReaderPage>
           : _chapterInfo.infoTargetOf(runtime),
       autoPaging: _host.autoPage?.isRunning ?? false,
       fontFamily: settings.readerFontFamily,
-      use24HourClock: settings.use24HourClock,
+      clockFormat: settings.clockFormat,
       progressFractionDigits: settings.progressFractionDigits,
     );
   }

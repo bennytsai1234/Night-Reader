@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show Tristate;
 
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
@@ -17,6 +18,7 @@ import 'package:night_reader/features/book_detail/source/book_detail_change_sour
 import 'package:night_reader/features/book_detail/widgets/book_detail_change_source_item.dart';
 import 'package:night_reader/features/book_detail/widgets/change_source_sheet.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 
 import 'change_source_sites.dart';
@@ -202,6 +204,57 @@ void main() {
     );
     expect(find.text('已在書架上'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('換源進行中清單各列一起變灰、點不動，沒換成就恢復', (tester) async {
+    final provider = (await tester.runAsync(search))!;
+    ChangeSourceSheet.createProvider = (_) => provider;
+    addTearDown(() => ChangeSourceSheet.createProvider = null);
+    final switching = Completer<ChangeSourceOutcome>();
+    var picked = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
+        home: Scaffold(
+          body: ChangeSourceSheet(
+            book: book,
+            onSelectSource: (_, _) {
+              picked++;
+              return switching.future;
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    final rows = find.byWidgetPredicate(
+      (w) => w is BookDetailChangeSourceItem && !w.isCurrent,
+    );
+    List<bool> dimmed() => [
+      for (final row in rows.evaluate())
+        row.findAncestorWidgetOfExactType<DisabledDim>()?.disabled ?? false,
+    ];
+    expect(dimmed(), [false, false]);
+
+    final freeRow = find.byWidgetPredicate(
+      (w) => w is BookDetailChangeSourceItem && w.searchBook.origin == free,
+    );
+    Tristate enabled() =>
+        tester.getSemantics(freeRow).flagsCollection.isEnabled;
+    expect(enabled(), Tristate.isTrue);
+    await tester.tap(freeRow);
+    await tester.pump();
+    expect(find.text('正在切換來源…'), findsOneWidget);
+    expect(dimmed(), [true, true]);
+    expect(enabled(), Tristate.isFalse);
+    await tester.tap(freeRow, warnIfMissed: false);
+    expect(picked, 1);
+
+    switching.complete((success: false, message: '換不過去'));
+    await tester.pump();
+    await tester.pump();
+    expect(dimmed(), [false, false]);
+    expect(enabled(), Tristate.isTrue);
   });
 
   for (final borrow in [false, true]) {

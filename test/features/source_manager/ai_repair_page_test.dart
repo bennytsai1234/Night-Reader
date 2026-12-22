@@ -216,10 +216,18 @@ void main() {
 
     expect(find.text('已複製給 AI'), findsOneWidget);
     expect(copied, hasLength(1));
+    expect(
+      tester
+          .widget<GroupedRow>(find.widgetWithText(GroupedRow, '校驗並套用'))
+          .enabled,
+      isFalse,
+      reason: '還沒貼上時灰著',
+    );
     await tester.enterText(
       find.byType(TextField),
       '{"bookSourceUrl":"x","ruleContent":{"content":"class.txt@text"}}',
     );
+    await tester.pump();
     await tester.tap(find.text('校驗並套用'));
     await _settle(tester);
 

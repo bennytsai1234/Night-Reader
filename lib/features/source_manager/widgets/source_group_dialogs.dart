@@ -12,43 +12,12 @@ Future<String?> showSourceGroupNameDialog(
   BuildContext context, {
   required String title,
   String? initial,
-}) {
-  String? inputError;
-  return showStatefulAppAlert<String>(
-    context: context,
-    fieldTexts: [initial ?? ''],
-    builder: (dialogContext, setDialogState, fields) {
-      void confirm() {
-        final name = fields.single.text.trim();
-        final error = sourceGroupNameError(name);
-        if (error != null) {
-          setDialogState(() => inputError = error);
-          return;
-        }
-        Navigator.pop(dialogContext, name);
-      }
-
-      return AppAlert<bool>(
-        title: title,
-        onAction: (confirmed) =>
-            confirmed ? confirm() : Navigator.pop(dialogContext),
-        content: AlertTextField(
-          controller: fields.single,
-          autofocus: true,
-          errorText: inputError,
-          onChanged: (_) {
-            if (inputError != null) setDialogState(() => inputError = null);
-          },
-          onSubmitted: (_) => confirm(),
-        ),
-        actions: const [
-          AppAlertAction(label: '取消', value: false),
-          AppAlertAction(label: '確定', value: true),
-        ],
-      );
-    },
-  );
-}
+}) => showAppPrompt(
+  context: context,
+  title: title,
+  initialText: initial ?? '',
+  errorOf: sourceGroupNameError,
+);
 
 Future<Set<String>?> showSourceGroupMemberPicker(
   BuildContext context, {

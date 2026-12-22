@@ -6,6 +6,8 @@ import 'package:night_reader/core/chinese/ui_language.dart';
 import 'package:night_reader/shared/widgets/lists/number_stepper_row.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 
+import '../../../support/alert_action.dart';
+
 void main() {
   group('NumberStepperRow.snap', () {
     test('aligns to step grid without floating point drift', () {
@@ -115,6 +117,7 @@ void main() {
     await tester.tap(find.text('18'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '24');
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
     expect(changes, [24]);
@@ -128,10 +131,28 @@ void main() {
     await tester.tap(find.text('18'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '99');
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
     expect(changes, isEmpty);
     expect(find.text('超出範圍 14–40'), findsOneWidget);
+  });
+
+  testWidgets('an empty field greys the confirm button and the keyboard done '
+      'key', (tester) async {
+    final changes = await pumpRow(tester, value: 18);
+    await tester.tap(find.text('18'));
+    await tester.pumpAndSettle();
+    expect(alertActionEnabled(tester, '確定'), isTrue);
+
+    await tester.enterText(find.byType(TextField), '');
+    await tester.pump();
+    expect(alertActionEnabled(tester, '確定'), isFalse);
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('請輸入數字'), findsNothing);
+    expect(changes, isEmpty);
   });
 
   group('簡體介面', () {
@@ -146,16 +167,24 @@ void main() {
     setUp(UiLanguageText.clearCache);
 
     testWidgets('輸入框的錯誤跟著介面轉成簡體', (tester) async {
-      final changes = await pumpRow(tester, value: 18, simplified: true);
+      final changes = await pumpRow(
+        tester,
+        value: 18,
+        fractionDigits: 1,
+        trimZeroFraction: true,
+        simplified: true,
+      );
       await tester.tap(find.text('18').last);
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), '');
+      await tester.enterText(find.byType(TextField), '.');
+      await tester.pump();
       // 簡體介面的按鈕字是一個 UiText 包著轉好的 Text，同一個字找得到兩個。
       await tester.tap(find.text('確定').last);
       await tester.pumpAndSettle();
       expect(find.text('请输入数字'), findsOneWidget);
 
       await tester.enterText(find.byType(TextField), '99');
+      await tester.pump();
       await tester.tap(find.text('確定').last);
       await tester.pumpAndSettle();
       expect(find.text('超出范围 14–40'), findsOneWidget);
@@ -179,6 +208,7 @@ void main() {
     await tester.tap(find.text('12%'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '45');
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
     expect(changes, [0.45]);

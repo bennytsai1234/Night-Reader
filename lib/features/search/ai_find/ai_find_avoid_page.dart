@@ -33,7 +33,7 @@ class _AiFindAvoidPageState extends State<AiFindAvoidPage> {
     await AiFindAvoid.write(widget.prefs, items);
   }
 
-  /// 往左滑刪掉第 [index] 項，提示可「復原」。
+  /// 刪掉第 [index] 項（往左滑，或修改時清空），提示可「復原」。
   Future<void> _remove(int index) async {
     final item = _items[index];
     await _save([..._items]..removeAt(index));
@@ -58,27 +58,13 @@ class _AiFindAvoidPageState extends State<AiFindAvoidPage> {
   /// 新增時 [index] 是 null；一次打「女頻、後宮」是兩項。修改成好幾項時
   /// 第一項換掉原本那項，其餘接在它後面。
   Future<void> _edit({int? index}) async {
-    final typed = await showStatefulAppAlert<String>(
+    final typed = await showAppPrompt(
       context: context,
-      fieldTexts: [if (index != null) _items[index] else ''],
-      builder: (dialogContext, _, fields) {
-        void submit() => Navigator.of(dialogContext).pop(fields.single.text);
-        return AppAlert<bool>(
-          title: index == null ? '新增不想看的' : '修改',
-          content: AlertTextField(
-            controller: fields.single,
-            autofocus: true,
-            hintText: '例如：女頻、後宮',
-            onSubmitted: (_) => submit(),
-          ),
-          actions: const [
-            AppAlertAction(label: '取消', value: false),
-            AppAlertAction(label: '確定', value: true),
-          ],
-          onAction: (confirmed) =>
-              confirmed ? submit() : Navigator.of(dialogContext).pop(),
-        );
-      },
+      title: index == null ? '新增不想看的' : '修改',
+      initialText: index == null ? '' : _items[index],
+      hintText: '例如：女頻、後宮',
+      // 修改時清空等於刪掉那一項。
+      allowEmpty: index != null,
     );
     if (typed == null || !mounted) return;
     final others = [
@@ -90,7 +76,8 @@ class _AiFindAvoidPageState extends State<AiFindAvoidPage> {
       if (added.isNotEmpty) await _save([..._items, ...added]);
       return;
     }
-    // 修改成空的就是刪掉那一項。
+    // 修改成空的、或改成清單裡已經有的，就是刪掉那一項。
+    if (added.isEmpty) return _remove(index);
     await _save([...others.take(index), ...added, ...others.skip(index)]);
   }
 

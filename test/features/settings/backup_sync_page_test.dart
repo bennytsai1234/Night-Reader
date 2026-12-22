@@ -419,7 +419,7 @@ void main() {
     await settle(tester);
     await tester.tap(find.text('取消'));
     await tester.pump();
-    expect(find.text('正在停下…'), findsOneWidget);
+    expect(find.text('正在結束…'), findsOneWidget);
 
     store.gate.complete();
     await settle(tester);

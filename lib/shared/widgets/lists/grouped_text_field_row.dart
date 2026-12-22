@@ -33,7 +33,6 @@ class GroupedTextFieldRow extends StatelessWidget
     this.textInputAction,
     this.onSubmitted,
     this.labelWidth = 96,
-    this.validator,
     this.errorText,
   }) : assert(
          label == null || maxLines == 1 || obscureText,
@@ -47,11 +46,7 @@ class GroupedTextFieldRow extends StatelessWidget
   /// 標籤欄寬度。
   final double labelWidth;
 
-  /// 放在 [Form] 內時的驗證；提供時改用 [TextFormField]，錯誤文字顯示在
-  /// 輸入框下方。
-  final FormFieldValidator<String>? validator;
-
-  /// 外部指定的錯誤文字（不經 [Form] 驗證時使用）。
+  /// 顯示在輸入框下方的錯誤文字。
   final String? errorText;
   final TextEditingController? controller;
   final String? hintText;
@@ -230,40 +225,21 @@ class GroupedTextFieldRow extends StatelessWidget
     final effectiveStyle = _textStyle(context);
     final effectiveMaxLines = _maxLines;
     final verticalAlign = _single ? TextAlignVertical.center : null;
-    final field = validator == null
-        ? TextField(
-            controller: controller,
-            focusNode: focusNode,
-            onChanged: onChanged,
-            onSubmitted: onSubmitted,
-            keyboardType: keyboardType,
-            textInputAction: textInputAction,
-            maxLines: effectiveMaxLines,
-            minLines: minLines,
-            autofocus: autofocus,
-            obscureText: obscureText,
-            style: effectiveStyle,
-            textAlignVertical: verticalAlign,
-            decoration: decoration,
-          )
-        : TextFormField(
-            controller: controller,
-            focusNode: focusNode,
-            // 驗證器回的錯誤是介面字，照介面語言轉（ADR 0066）。
-            validator: (value) =>
-                UiLanguageText.convertNullable(context, validator!(value)),
-            onChanged: onChanged,
-            onFieldSubmitted: onSubmitted,
-            keyboardType: keyboardType,
-            textInputAction: textInputAction,
-            maxLines: effectiveMaxLines,
-            minLines: minLines,
-            autofocus: autofocus,
-            obscureText: obscureText,
-            style: effectiveStyle,
-            textAlignVertical: verticalAlign,
-            decoration: decoration,
-          );
+    final field = TextField(
+      controller: controller,
+      focusNode: focusNode,
+      onChanged: onChanged,
+      onSubmitted: onSubmitted,
+      keyboardType: keyboardType,
+      textInputAction: textInputAction,
+      maxLines: effectiveMaxLines,
+      minLines: minLines,
+      autofocus: autofocus,
+      obscureText: obscureText,
+      style: effectiveStyle,
+      textAlignVertical: verticalAlign,
+      decoration: decoration,
+    );
     // 單行框裡字的高度只看行高，不用等量到寬度（對話框會先問最小寬度）。
     final layout = _layout(context, _lineHeight(context));
     return ConstrainedBox(

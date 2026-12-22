@@ -129,6 +129,8 @@ void main() {
     );
     final config = jsonDecode(entry('config.json')) as Map<String, dynamic>;
     expect(config['reader.fontSize'], 20);
+    // 沒有值是「跟隨手機」，要明寫出來，還原到固定了的手機才會改回來。
+    expect(config, containsPair(PreferKey.readerUse24HourClock, null));
     expect(config.keys, isNot(contains(PreferKey.appLockMode)));
     expect(config.keys, isNot(contains(PreferKey.appCoverOnLeave)));
     for (final key in SyncSettings.spaceKeys) {

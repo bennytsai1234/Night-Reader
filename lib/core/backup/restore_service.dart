@@ -784,7 +784,11 @@ class RestoreService {
     for (final entry in values.entries) {
       if (BackupService.deviceOnlyKeys.contains(entry.key)) continue;
       final val = entry.value;
-      if (val is String) {
+      if (val == null) {
+        if (BackupService.unsetIsChoiceKeys.contains(entry.key)) {
+          restoredAny = await prefs.remove(entry.key) || restoredAny;
+        }
+      } else if (val is String) {
         restoredAny = await prefs.setString(entry.key, val) || restoredAny;
       } else if (val is int) {
         restoredAny = await prefs.setInt(entry.key, val) || restoredAny;

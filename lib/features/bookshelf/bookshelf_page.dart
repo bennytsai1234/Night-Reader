@@ -14,7 +14,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/theme/app_haptics.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
-import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -1019,54 +1018,25 @@ class _BookshelfPageState extends State<BookshelfPage>
     notices.show(message);
   }
 
-  /// 問一個網址的提示框：框裡沒有字時送出鈕灰著、鍵盤完成鍵不送出。傳回
-  /// 填的網址；取消或點框外是 null。
+  /// 問一個網址的提示框。傳回填的網址；取消或點框外是 null。
   Future<String?> _askUrl(
     BuildContext context, {
     required String title,
     required String submitLabel,
-  }) {
-    // 確認時把網址作為結果帶回；輸入框控制器由提示框擁有。
-    return showStatefulAppAlert<String>(
-      context: context,
-      fieldTexts: const [''],
-      builder: (dialogContext, _, fields) {
-        final field = fields.single;
-        void submit() {
-          if (field.isFilled) Navigator.of(dialogContext).pop(field.text);
-        }
-
-        return FilledTextBuilder(
-          controller: field,
-          builder: (context, filled) => AppAlert<bool>(
-            title: title,
-            content: AlertTextField(
-              controller: field,
-              autofocus: true,
-              hintText: 'https://',
-              keyboardType: TextInputType.url,
-              textInputAction: TextInputAction.done,
-              onSubmitted: (_) => submit(),
-            ),
-            actions: [
-              const AppAlertAction(label: '取消', value: false),
-              AppAlertAction(label: submitLabel, value: true, enabled: filled),
-            ],
-            onAction: (confirmed) =>
-                confirmed ? submit() : Navigator.of(dialogContext).pop(),
-          ),
-        );
-      },
-    );
-  }
+  }) => showAppPrompt(
+    context: context,
+    title: title,
+    submitLabel: submitLabel,
+    hintText: 'https://',
+    keyboardType: TextInputType.url,
+  );
 
   /// 貼一本書的詳情頁網址：夜讀用對得上這個網站的書源抓詳情，找到後打開
   /// 書籍詳情，加不加入由讀者在詳情頁決定（同外部連結，ADR 0086、0090）。
   Future<void> _showAddBookUrlDialog(BuildContext context) async {
     final url = await _askUrl(context, title: '貼上書的網址', submitLabel: '加入');
-    final link = url?.trim() ?? '';
-    if (link.isEmpty || !context.mounted) return;
-    await AssociationHandlerService().addBookFromPaste(context, link);
+    if (url == null || !context.mounted) return;
+    await AssociationHandlerService().addBookFromPaste(context, url);
   }
 
   Future<void> _showImportBookshelfUrlDialog(
@@ -1074,11 +1044,10 @@ class _BookshelfPageState extends State<BookshelfPage>
     BookshelfProvider provider,
   ) async {
     final url = await _askUrl(context, title: '從網址匯入書架', submitLabel: '匯入');
-    final trimmed = url?.trim() ?? '';
-    if (trimmed.isEmpty || !context.mounted) return;
+    if (url == null || !context.mounted) return;
     try {
       final file = await BookshelfExchangeService.parse(
-        await BookshelfExchangeService().fetchText(trimmed),
+        await BookshelfExchangeService().fetchText(url),
       );
       if (!context.mounted) return;
       final message = await importBookshelfFile(context, file);
@@ -1451,7 +1420,10 @@ class _BookshelfPageState extends State<BookshelfPage>
     required bool grid,
     bool alreadyLifted = false,
   }) async {
-    final busy = _batchAction != null;
+    // 這本正在移出，或整批在處理時，跟它搶的項目先灰掉。
+    final removing =
+        _batchAction != null || _removingBooks.contains(book.bookUrl);
+    final checking = _checkingBooks.contains(book.bookUrl);
     final preview = grid
         ? BookCoverWidget(
             bookName: context.zh(book.name),
@@ -1493,7 +1465,7 @@ class _BookshelfPageState extends State<BookshelfPage>
           value: _BookMenuAction.checkUpdate,
           label: '檢查更新',
           icon: Icons.update,
-          enabled: !book.isLocal && !busy,
+          enabled: !book.isLocal && !removing && !checking,
         ),
         GlassMenuItem(
           value: _BookMenuAction.autoUpdate,
@@ -1501,14 +1473,15 @@ class _BookshelfPageState extends State<BookshelfPage>
           icon: Icons.autorenew_rounded,
           checked: !book.isLocal && book.canUpdate,
           toggle: true,
-          enabled: !book.isLocal,
+          enabled: !book.isLocal && !removing,
         ),
         const GlassMenuDivider(),
-        const GlassMenuItem(
+        GlassMenuItem(
           value: _BookMenuAction.remove,
           label: '移出書架',
           icon: Icons.delete_outline,
           destructive: true,
+          enabled: !removing,
         ),
       ],
     );
@@ -1544,11 +1517,13 @@ class _BookshelfPageState extends State<BookshelfPage>
     progress.finish(failureMessage('檢查更新', failure));
   }
 
-  /// 正在單獨檢查更新的書；同一本進行中時忽略重複觸發。
-  final Set<String> _singleBookBusy = <String>{};
+  /// 正在單獨檢查更新的書、正在單獨移出的書：選單上那一項灰著，做完才能
+  /// 再按。
+  final Set<String> _checkingBooks = <String>{};
+  final Set<String> _removingBooks = <String>{};
 
   Future<void> _checkUpdateOne(BookshelfProvider provider, Book book) async {
-    if (_batchAction != null || !_singleBookBusy.add(book.bookUrl)) return;
+    if (_batchAction != null || !_checkingBooks.add(book.bookUrl)) return;
     final notices = AppNotice.of(context);
     final name = context.zh(book.name);
     final progress = notices.progress('正在檢查《$name》…');
@@ -1569,7 +1544,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     } catch (e) {
       progress.finish(failureMessage('檢查更新', e));
     } finally {
-      _singleBookBusy.remove(book.bookUrl);
+      _checkingBooks.remove(book.bookUrl);
     }
   }
 
@@ -1590,6 +1565,7 @@ class _BookshelfPageState extends State<BookshelfPage>
     if (!confirmed || !mounted) return;
     final notices = AppNotice.of(context);
     final name = context.zh(book.name);
+    if (!_removingBooks.add(book.bookUrl)) return;
     try {
       await provider.deleteBook(book.bookUrl);
       if (!mounted) return;
@@ -1597,6 +1573,8 @@ class _BookshelfPageState extends State<BookshelfPage>
       notices.show('《$name》已移出書架');
     } catch (e) {
       notices.show(failureMessage('移出書架', e));
+    } finally {
+      _removingBooks.remove(book.bookUrl);
     }
   }
 

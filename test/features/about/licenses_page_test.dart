@@ -50,13 +50,15 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: LicensesPage(
-          licenses: () =>
-              ++attempts == 1 ? Stream.error(Exception('讀取失敗')) : retry.stream,
+          licenses: () => ++attempts == 1
+              ? Stream.error(const FormatException('broken'))
+              : retry.stream,
         ),
       ),
     );
     await tester.pumpAndSettle();
     expect(find.text('開源許可證載入失敗'), findsOneWidget);
+    expect(find.text('資料格式不對'), findsOneWidget, reason: '寫出失敗的原因');
     await tester.tap(find.text('重試'));
     await tester.tap(find.text('重試'));
     await tester.pump();

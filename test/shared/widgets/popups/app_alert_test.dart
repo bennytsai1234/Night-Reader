@@ -9,6 +9,8 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/text/clause_text.dart';
 
+import '../../../support/alert_action.dart';
+
 Future<void> _open(
   WidgetTester tester,
   void Function(BuildContext context) open, {
@@ -264,6 +266,100 @@ void main() {
     final multi = tester.widget<TextField>(find.byType(TextField).last);
     expect(multi.onSubmitted, isNull);
     expect(multi.maxLines, 5);
+  });
+
+  group('只問一格字的提示框', () {
+    /// 開一個框，傳回的清單收它最後的答案。
+    Future<List<String?>> ask(
+      WidgetTester tester, {
+      String initial = '',
+      bool allowEmpty = false,
+      String? Function(String text)? errorOf,
+    }) async {
+      final answers = <String?>[];
+      await _open(
+        tester,
+        (context) => showAppPrompt(
+          context: context,
+          title: '名稱',
+          initialText: initial,
+          allowEmpty: allowEmpty,
+          errorOf: errorOf,
+        ).then(answers.add),
+      );
+      return answers;
+    }
+
+    testWidgets('沒有字或只有空格時送出鈕灰著，按了與完成鍵都不送；打了字就亮', (tester) async {
+      final answers = await ask(tester);
+      expect(alertActionEnabled(tester, '確定'), isFalse);
+      expect(alertActionEnabled(tester, '取消'), isTrue);
+
+      await tester.enterText(find.byType(TextField), '  　 ');
+      await tester.pump();
+      expect(alertActionEnabled(tester, '確定'), isFalse);
+      await tester.tap(find.text('確定'));
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(answers, isEmpty);
+      expect(find.byType(TextField), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), ' 甲 ');
+      await tester.pump();
+      expect(alertActionEnabled(tester, '確定'), isTrue);
+      await tester.tap(find.text('確定'));
+      await tester.pumpAndSettle();
+      expect(answers, ['甲']);
+    });
+
+    testWidgets('程式直接填進框裡的字也會讓送出鈕亮起來，清掉又灰', (tester) async {
+      await ask(tester, initial: '乙');
+      expect(alertActionEnabled(tester, '確定'), isTrue);
+      final field = tester
+          .widget<TextField>(find.byType(TextField))
+          .controller!;
+      field.text = '';
+      await tester.pump();
+      expect(alertActionEnabled(tester, '確定'), isFalse);
+      field.text = '丙';
+      await tester.pump();
+      expect(alertActionEnabled(tester, '確定'), isTrue);
+    });
+
+    testWidgets('格式不對才寫紅字，框留著；改了字紅字就收掉', (tester) async {
+      final answers = await ask(
+        tester,
+        errorOf: (text) => text == '壞' ? '不能用這個字' : null,
+      );
+      await tester.enterText(find.byType(TextField), '壞');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(find.text('不能用這個字'), findsOneWidget);
+      expect(answers, isEmpty);
+
+      await tester.enterText(find.byType(TextField), '好');
+      await tester.pumpAndSettle();
+      expect(find.text('不能用這個字'), findsNothing);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(answers, ['好']);
+    });
+
+    testWidgets('空著也有意思的框不灰，空的照樣送出；取消不算送出空的', (tester) async {
+      final answers = await ask(tester, initial: '丁', allowEmpty: true);
+      await tester.enterText(find.byType(TextField), '');
+      await tester.pump();
+      expect(alertActionEnabled(tester, '確定'), isTrue);
+      await tester.tap(find.text('確定'));
+      await tester.pumpAndSettle();
+      expect(answers, ['']);
+
+      await tester.tap(find.text('開'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(answers, ['', null]);
+    });
   });
 
   testWidgets('不是無法復原的提示不畫那一行', (tester) async {

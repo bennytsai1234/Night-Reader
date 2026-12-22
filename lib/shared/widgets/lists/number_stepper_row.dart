@@ -14,6 +14,7 @@ import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart'
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
+import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
 
 /// 數值設定列：`標籤 [−] 數值 [+]`。
@@ -591,6 +592,7 @@ class _NumberInputDialogState extends State<_NumberInputDialog> {
   );
 
   void _submit() {
+    if (!_controller.isFilled) return;
     final parsed = double.tryParse(_controller.text.trim());
     if (parsed == null) {
       setState(() => _errorText = '請輸入數字');
@@ -609,51 +611,54 @@ class _NumberInputDialogState extends State<_NumberInputDialog> {
   @override
   Widget build(BuildContext context) {
     final allowDecimal = widget.fractionDigits > 0;
-    return AppAlert<bool>(
-      title: widget.label,
-      message: '範圍 $_rangeText',
-      onAction: (confirmed) => confirmed ? _submit() : Navigator.pop(context),
-      actions: const [
-        AppAlertAction(label: '取消', value: false),
-        AppAlertAction(label: '確定', value: true),
-      ],
-      content: TextField(
-        controller: _controller,
-        autofocus: true,
-        keyboardType: TextInputType.numberWithOptions(decimal: allowDecimal),
-        inputFormatters: [
-          FilteringTextInputFormatter.allow(
-            allowDecimal ? RegExp(r'[0-9.]') : RegExp(r'[0-9]'),
-          ),
+    return FilledTextBuilder(
+      controller: _controller,
+      builder: (context, filled) => AppAlert<bool>(
+        title: widget.label,
+        message: '範圍 $_rangeText',
+        onAction: (confirmed) => confirmed ? _submit() : Navigator.pop(context),
+        actions: [
+          const AppAlertAction(label: '取消', value: false),
+          AppAlertAction(label: '確定', value: true, enabled: filled),
         ],
-        textInputAction: TextInputAction.done,
-        onChanged: (_) {
-          if (_errorText != null) setState(() => _errorText = null);
-        },
-        onSubmitted: (_) => _submit(),
-        textAlign: TextAlign.center,
-        // 提示框裡只有 17 與 15 兩種字級；輸入框預設是 17、錯誤訊息 13。
-        style: AppTextStyles.bodyBase.copyWith(
-          color: Theme.of(context).colorScheme.onSurface,
-        ),
-        // 和 AlertTextField 一樣用分組底色當欄位底：預設的表面色和提示框
-        // 幾乎同色，看不出欄位範圍。
-        decoration: InputDecoration(
-          isDense: true,
-          filled: true,
-          fillColor: AppChrome.of(context).groupedBackground,
-          border: const OutlineInputBorder(
-            borderRadius: AppRadius.cardMd,
-            borderSide: BorderSide.none,
+        content: TextField(
+          controller: _controller,
+          autofocus: true,
+          keyboardType: TextInputType.numberWithOptions(decimal: allowDecimal),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(
+              allowDecimal ? RegExp(r'[0-9.]') : RegExp(r'[0-9]'),
+            ),
+          ],
+          textInputAction: TextInputAction.done,
+          onChanged: (_) {
+            if (_errorText != null) setState(() => _errorText = null);
+          },
+          onSubmitted: (_) => _submit(),
+          textAlign: TextAlign.center,
+          // 提示框裡只有 17 與 15 兩種字級；輸入框預設是 17、錯誤訊息 13。
+          style: AppTextStyles.bodyBase.copyWith(
+            color: Theme.of(context).colorScheme.onSurface,
           ),
-          errorText: UiLanguageText.convertNullable(context, _errorText),
-          errorStyle: AppTextStyles.bodyBase.copyWith(
-            color: Theme.of(context).colorScheme.error,
-          ),
-          errorMaxLines: 3,
-          suffixText: widget.unit.isEmpty ? null : widget.unit,
-          suffixStyle: AppTextStyles.bodyBase.copyWith(
-            color: AppChrome.of(context).sectionText,
+          // 和 AlertTextField 一樣用分組底色當欄位底：預設的表面色和提示框
+          // 幾乎同色，看不出欄位範圍。
+          decoration: InputDecoration(
+            isDense: true,
+            filled: true,
+            fillColor: AppChrome.of(context).groupedBackground,
+            border: const OutlineInputBorder(
+              borderRadius: AppRadius.cardMd,
+              borderSide: BorderSide.none,
+            ),
+            errorText: UiLanguageText.convertNullable(context, _errorText),
+            errorStyle: AppTextStyles.bodyBase.copyWith(
+              color: Theme.of(context).colorScheme.error,
+            ),
+            errorMaxLines: 3,
+            suffixText: widget.unit.isEmpty ? null : widget.unit,
+            suffixStyle: AppTextStyles.bodyBase.copyWith(
+              color: AppChrome.of(context).sectionText,
+            ),
           ),
         ),
       ),

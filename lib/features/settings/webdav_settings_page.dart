@@ -8,6 +8,7 @@ import 'package:night_reader/core/sync/sync_settings.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
+import 'package:night_reader/shared/widgets/text/filled_text_builder.dart';
 
 /// 用 WebDAV 當同步空間（ADR 0039）：填網址、帳號、密碼，連得上才存起來。
 class WebDavSettingsPage extends StatefulWidget {
@@ -80,11 +81,8 @@ class _WebDavSettingsPageState extends State<WebDavSettingsPage> {
     // 按鈕連線中會停用，密碼欄按鍵盤的完成也走這裡：一次只連一個，晚回來的
     // 舊連線才不會把剛選好的同步空間改回去。
     if (_connecting) return;
+    if (!_url.isFilled) return;
     final url = _url.text.trim();
-    if (url.isEmpty) {
-      _say('先填 WebDAV 的網址');
-      return;
-    }
     FocusScope.of(context).unfocus();
     final onConnected = widget.onConnected;
     setState(() => _connecting = true);
@@ -161,16 +159,20 @@ class _WebDavSettingsPageState extends State<WebDavSettingsPage> {
           ),
           GroupedSection(
             children: [
-              GroupedRow(
-                title: _connecting
-                    ? '連線中…'
-                    : _usingWebDav
-                    ? '重新連線並全面同步'
-                    : '連線並開始全面同步',
-                accent: true,
-                showChevron: false,
-                enabled: !_connecting,
-                onTap: _connecting ? null : () => unawaited(_connect()),
+              // 帳號、密碼有的空間不用填，只看網址。
+              ValueListenableBuilder(
+                valueListenable: _url,
+                builder: (context, _, _) => GroupedRow(
+                  title: _connecting
+                      ? '連線中…'
+                      : _usingWebDav
+                      ? '重新連線並全面同步'
+                      : '連線並開始全面同步',
+                  accent: true,
+                  showChevron: false,
+                  enabled: _url.isFilled && !_connecting,
+                  onTap: () => unawaited(_connect()),
+                ),
               ),
             ],
           ),

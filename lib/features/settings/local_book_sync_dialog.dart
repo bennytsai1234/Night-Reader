@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/sync/local_book_sync.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
@@ -77,7 +78,7 @@ Future<void> runLocalBookSync(BuildContext context, SyncService sync) async {
         ),
         actions: [
           AppAlertAction(
-            label: cancelled ? '正在停下…' : '取消',
+            label: cancelled ? backgroundWorkEnding : '取消',
             value: true,
             enabled: !cancelled,
           ),

@@ -1,6 +1,7 @@
 // 書架頁的底部提示：手動下拉檢查更新從進行中到打勾，單本移出寫出書名。
 
 import 'dart:async';
+import 'dart:ui' show Tristate;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -58,8 +59,14 @@ class _GatedShelf extends BookshelfProvider {
     );
   }
 
+  /// 移出要等它才做完；沒給就馬上做完。
+  Completer<void>? removing;
+
   @override
-  Future<void> deleteBook(String bookUrl) async => removed.add(bookUrl);
+  Future<void> deleteBook(String bookUrl) async {
+    await removing?.future;
+    removed.add(bookUrl);
+  }
 }
 
 Book _book(String name, {bool local = false}) => Book(
@@ -261,6 +268,64 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
     expect(bar, findsNothing);
+    await close(tester);
+  });
+
+  /// 長按 [name] 打開選單，看 [labels] 各按不按得下去，再收掉選單。
+  Future<List<bool>> menuEnabled(
+    WidgetTester tester,
+    String name,
+    List<String> labels,
+  ) async {
+    await tester.longPress(find.text(name).first);
+    await tester.pumpAndSettle();
+    final enabled = [
+      for (final label in labels)
+        tester.getSemantics(find.text(label).last).flagsCollection.isEnabled !=
+            Tristate.isFalse,
+    ];
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    return enabled;
+  }
+
+  testWidgets('單本檢查更新進行中，那一本的「檢查更新」灰掉，別本照樣能按', (tester) async {
+    final shelf = await pumpShelf(tester, [_book('甲'), _book('乙')]);
+    await tester.longPress(find.text('甲'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('檢查更新'));
+    await tester.pumpAndSettle();
+
+    expect(await menuEnabled(tester, '甲', ['檢查更新', '移出書架']), [false, true]);
+    expect(await menuEnabled(tester, '乙', ['檢查更新']), [true]);
+
+    shelf.gate.complete();
+    await tester.pumpAndSettle();
+    expect(await menuEnabled(tester, '甲', ['檢查更新']), [true]);
+    expect(shelf.checked, ['甲']);
+    await close(tester);
+  });
+
+  testWidgets('單本移出進行中，那一本的「移出書架」與「檢查更新」灰掉', (tester) async {
+    final shelf = await pumpShelf(tester, [_book('甲'), _book('乙')]);
+    shelf.removing = Completer<void>();
+    await tester.longPress(find.text('乙'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移出書架'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('移出'));
+    await tester.pumpAndSettle();
+
+    expect(await menuEnabled(tester, '乙', ['移出書架', '檢查更新', '自動檢查更新']), [
+      false,
+      false,
+      false,
+    ]);
+    expect(await menuEnabled(tester, '甲', ['移出書架', '檢查更新']), [true, true]);
+
+    shelf.removing!.complete();
+    await tester.pumpAndSettle();
+    expect(shelf.removed, ['https://a.example/乙']);
     await close(tester);
   });
 

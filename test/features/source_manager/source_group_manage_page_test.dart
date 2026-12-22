@@ -15,6 +15,8 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/alert_action.dart';
+
 /// 可以把讀清單卡住的 DAO，用來讓清單一直忙著。
 class _GatedSourceDao extends BookSourceDao {
   _GatedSourceDao(super.db);
@@ -89,10 +91,10 @@ void main() {
 
     await tester.tap(find.bySemanticsLabel('新增分組').first);
     await tester.pumpAndSettle();
-    // 空的完成鍵照「確定」：提示、框留著。
+    // 空的時候「確定」灰著，完成鍵也不送出、框留著。
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
-    expect(find.text('請輸入分組名稱'), findsOneWidget);
+    expect(alertActionEnabled(tester, '確定'), isFalse);
     await tester.enterText(find.byType(TextField), '🔥 精選');
     await tester.testTextInput.receiveAction(TextInputAction.done);
     await tester.pumpAndSettle();
@@ -135,6 +137,7 @@ void main() {
     await tester.tap(find.bySemanticsLabel('新增分組').first);
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'ZZ組');
+    await tester.pump();
     await tester.tap(find.text('確定'));
     await tester.pumpAndSettle();
     expect(find.text('加入「ZZ組」'), findsOneWidget);

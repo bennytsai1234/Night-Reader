@@ -109,6 +109,7 @@ void main() {
     );
     await tester.enterText(fields.at(0), '新規則');
     await tester.enterText(fields.at(3), 'x');
+    await tester.pump();
     await tester.tap(find.text('儲存'));
     await settle(tester);
     await tester.pumpAndSettle();

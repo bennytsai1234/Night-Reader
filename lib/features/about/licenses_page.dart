@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/diagnostics/app_log_service.dart';
+import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
@@ -24,7 +25,9 @@ class LicensesPage extends StatefulWidget {
 class _LicensesPageState extends State<LicensesPage> {
   /// 套件名稱照字母排，各自的授權照收集的順序。null 是還在讀。
   Map<String, List<LicenseEntry>>? _packages;
-  bool _failed = false;
+
+  /// 讀取失敗的錯誤；null 是沒有失敗。
+  Object? _error;
 
   @override
   void initState() {
@@ -49,7 +52,7 @@ class _LicensesPageState extends State<LicensesPage> {
       );
     } catch (error, stackTrace) {
       AppLog.e('讀取開源許可證失敗', error: error, stackTrace: stackTrace);
-      if (mounted) setState(() => _failed = true);
+      if (mounted) setState(() => _error = error);
     }
   }
 
@@ -63,17 +66,18 @@ class _LicensesPageState extends State<LicensesPage> {
   }
 
   Widget _buildBody(BuildContext context) {
-    if (_failed) {
+    if (_error case final error?) {
       return AppStateView(
         icon: Icons.description_outlined,
         title: '開源許可證載入失敗',
+        description: userErrorReason(error),
         actions: [
           AppStateAction(
             label: '重試',
             icon: Icons.refresh_rounded,
             onPressed: () {
-              if (!_failed) return;
-              setState(() => _failed = false);
+              if (_error == null) return;
+              setState(() => _error = null);
               _load();
             },
           ),

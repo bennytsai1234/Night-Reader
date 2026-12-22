@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/features/source_manager/ai_repair/ai_repair_settings_page.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
@@ -66,6 +67,54 @@ void main() {
     );
     await tester.tap(find.text('改用複製給 AI'));
     expect(copied, 1);
+    await leave(tester);
+  });
+
+  testWidgets('the test row stays grey without an address or a model', (
+    tester,
+  ) async {
+    Future<bool> enabled(String saved) async {
+      await open(tester, saved);
+      final row = tester
+          .widget<GroupedRow>(
+            find.widgetWithText(GroupedRow, '測試連線', skipOffstage: false),
+          )
+          .enabled;
+      await leave(tester);
+      return row;
+    }
+
+    expect(await enabled(''), isFalse);
+    expect(await enabled('{"baseUrl":"https://ai.example/v1"}'), isFalse);
+    expect(
+      await enabled('{"baseUrl":"https://ai.example/v1","model":"repair"}'),
+      isTrue,
+    );
+    expect(
+      await enabled('{"baseUrl":"https://ai.example/v1","findModel":"finder"}'),
+      isTrue,
+    );
+  });
+
+  testWidgets('the test row follows the address while it is typed', (
+    tester,
+  ) async {
+    await open(tester, '{"model":"repair"}');
+    bool enabled() => tester
+        .widget<GroupedRow>(
+          find.widgetWithText(GroupedRow, '測試連線', skipOffstage: false),
+        )
+        .enabled;
+    expect(enabled(), isFalse);
+
+    final address = find.byType(TextField).first;
+    await tester.enterText(address, 'https://ai.example/v1');
+    await tester.pump();
+    expect(enabled(), isTrue);
+
+    await tester.enterText(address, ' ');
+    await tester.pump();
+    expect(enabled(), isFalse);
     await leave(tester);
   });
 

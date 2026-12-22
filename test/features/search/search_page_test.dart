@@ -28,6 +28,7 @@ import 'package:night_reader/features/search/widgets/search_result_item.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
+import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -822,6 +823,34 @@ void main() {
     await tester.tapAt(above);
     await tester.pumpAndSettle();
     expect(find.text('失敗書源'), findsOneWidget);
+  });
+
+  testWidgets('失敗書源面板：重試後沒有失敗的書源時「重試」留在原位灰著', (tester) async {
+    final results = <String, List<SearchBook>?>{'https://a.example': null};
+    await searchWith(tester, results);
+    await tester.tap(find.widgetWithText(PlainTextAction, '查看'));
+    await tester.pumpAndSettle();
+    final header = find.ancestor(
+      of: find.text('失敗書源'),
+      matching: find.byType(SheetHeader),
+    );
+    final retry = find.descendant(
+      of: header,
+      matching: find.widgetWithText(PlainTextAction, '重試'),
+    );
+    expect(tester.widget<PlainTextAction>(retry).onPressed, isNotNull);
+
+    results['https://a.example'] = const [];
+    await tester.tap(retry);
+    for (var i = 0; i < 20; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('沒有可查看的失敗明細'), findsOneWidget);
+    expect(retry, findsOneWidget);
+    expect(tester.widget<PlainTextAction>(retry).onPressed, isNull);
   });
 
   testWidgets('提示條只排一行：字放不下時那一行可以拖，不出現刪節號', (tester) async {

@@ -10,6 +10,7 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/features/reader/features/brightness/reader_brightness.dart';
 import 'package:night_reader/features/reader/features/settings/comic_paper_tint.dart';
+import 'package:night_reader/features/reader/features/settings/reader_clock_format.dart';
 import 'package:night_reader/features/reader/features/settings/reader_highlight_style.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/features/settings/reader_orientation.dart';
@@ -51,7 +52,7 @@ typedef _PageLayoutValues = ({
   bool hideNavigationBar,
   ReaderInfoSlots headerInfo,
   ReaderInfoSlots footerInfo,
-  bool use24HourClock,
+  ReaderClockFormat clockFormat,
   int progressFractionDigits,
   double infoFontSize,
 });
@@ -138,7 +139,7 @@ class ReaderSettingsController extends ChangeNotifier {
   int pageTurnOverlap = ReaderPrefsSnapshot.defaults().pageTurnOverlap;
   ReaderPageTurnSpeed pageTurnSpeed =
       ReaderPrefsSnapshot.defaults().pageTurnSpeed;
-  bool use24HourClock = ReaderPrefsSnapshot.defaults().use24HourClock;
+  ReaderClockFormat clockFormat = ReaderPrefsSnapshot.defaults().clockFormat;
   int progressFractionDigits =
       ReaderPrefsSnapshot.defaults().progressFractionDigits;
   double maxDim = ReaderPrefsSnapshot.defaults().maxDim;
@@ -219,7 +220,7 @@ class ReaderSettingsController extends ChangeNotifier {
     hideNavigationBar = snapshot.hideNavigationBar;
     pageTurnOverlap = snapshot.pageTurnOverlap;
     pageTurnSpeed = snapshot.pageTurnSpeed;
-    use24HourClock = snapshot.use24HourClock;
+    clockFormat = snapshot.clockFormat;
     progressFractionDigits = snapshot.progressFractionDigits;
     maxDim = snapshot.maxDim;
     edgeFade = snapshot.edgeFade;
@@ -727,11 +728,11 @@ class ReaderSettingsController extends ChangeNotifier {
     put: (v) => pageTurnSpeed = v,
   );
 
-  void setUse24HourClock(bool value, {bool force = false}) => _set(
-    ReaderSettings.use24HourClock,
+  void setClockFormat(ReaderClockFormat value, {bool force = false}) => _set(
+    ReaderSettings.clockFormat,
     value,
-    current: use24HourClock,
-    put: (v) => use24HourClock = v,
+    current: clockFormat,
+    put: (v) => clockFormat = v,
     force: force,
   );
 
@@ -916,7 +917,7 @@ class ReaderSettingsController extends ChangeNotifier {
     hideNavigationBar: hideNavigationBar,
     headerInfo: headerInfo,
     footerInfo: footerInfo,
-    use24HourClock: use24HourClock,
+    clockFormat: clockFormat,
     progressFractionDigits: progressFractionDigits,
     infoFontSize: infoFontSize,
   );
@@ -935,7 +936,7 @@ class ReaderSettingsController extends ChangeNotifier {
       hideNavigationBar: defaults.hideNavigationBar,
       headerInfo: defaults.headerInfo,
       footerInfo: defaults.footerInfo,
-      use24HourClock: defaults.use24HourClock,
+      clockFormat: defaults.clockFormat,
       progressFractionDigits: defaults.progressFractionDigits,
       infoFontSize: defaults.infoFontSize,
     );
@@ -959,7 +960,7 @@ class ReaderSettingsController extends ChangeNotifier {
     setHideNavigationBar(values.hideNavigationBar, force: true);
     setHeaderInfo(values.headerInfo, force: true);
     setFooterInfo(values.footerInfo, force: true);
-    setUse24HourClock(values.use24HourClock, force: true);
+    setClockFormat(values.clockFormat, force: true);
     setProgressFractionDigits(values.progressFractionDigits, force: true);
     setInfoFontSize(values.infoFontSize, force: true);
   }

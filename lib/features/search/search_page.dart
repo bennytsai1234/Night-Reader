@@ -940,12 +940,13 @@ class _SearchViewState extends State<SearchView> {
                 children: [
                   SheetHeader(
                     title: '失敗書源',
-                    trailing: failures.isNotEmpty
-                        ? PlainTextAction(
-                            label: '重試',
-                            onPressed: provider.retryFailedSources,
-                          )
-                        : null,
+                    // 沒有可重試的、或還在搜尋時留在原位灰著（ADR 0059）。
+                    trailing: PlainTextAction(
+                      label: '重試',
+                      onPressed: failures.isEmpty || provider.isSearching
+                          ? null
+                          : provider.retryFailedSources,
+                    ),
                   ),
                   if (failures.isEmpty)
                     Padding(

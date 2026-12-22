@@ -5,6 +5,7 @@ import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_style.dart';
 import 'package:night_reader/features/reader/features/menu/reader_tap_action.dart';
+import 'package:night_reader/features/reader/features/settings/reader_clock_format.dart';
 import 'package:night_reader/features/reader/features/settings/reader_info_item.dart';
 import 'package:night_reader/features/reader/features/settings/reader_prefs_repository.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
@@ -109,7 +110,7 @@ void main() {
       settings
         ..setLineChars(40)
         ..setJustifyText(!settings.justifyText)
-        ..setUse24HourClock(!settings.use24HourClock)
+        ..setClockFormat(ReaderClockFormat.hour12)
         ..setHeaderInfo(
           const ReaderInfoSlots(
             left: ReaderInfoItem.none,
@@ -120,7 +121,7 @@ void main() {
       final changed = (
         lineChars: settings.lineChars,
         justify: settings.justifyText,
-        clock: settings.use24HourClock,
+        clock: settings.clockFormat,
         header: settings.headerInfo,
       );
       expect(settings.isPageLayoutDefault, isFalse);
@@ -133,7 +134,7 @@ void main() {
       await pumpEventQueue();
       expect(settings.lineChars, changed.lineChars);
       expect(settings.justifyText, changed.justify);
-      expect(settings.use24HourClock, changed.clock);
+      expect(settings.clockFormat, changed.clock);
       expect(settings.headerInfo, changed.header);
       expect(settings.isPageLayoutDefault, isFalse);
     });
