@@ -3226,6 +3226,28 @@ void main() {
       expect(player.phase, AudiobookPhase.paused);
     });
 
+    test('接晚到的雲端進度、上一集還沒停聲時按了暫停：換過去也停著', () async {
+      final gate = Completer<void>();
+      sync
+        ..pullGate = gate
+        ..pulled = cloudAt(3, 1000);
+      await player.open(book);
+      await pumpEventQueue();
+      final pauseGate = engine.pauseGate = Completer<void>();
+      final opening = engine.nextOpen;
+      gate.complete();
+      await pumpEventQueue();
+      final paused = player.pause();
+      await pumpEventQueue();
+      pauseGate.complete();
+      await paused;
+      await opening.timeout(const Duration(seconds: 5));
+      await pumpEventQueue();
+
+      expect(engine.playing, isFalse);
+      expect(player.phase, AudiobookPhase.paused);
+    });
+
     test('有聲書還在開時開始朗讀：開好後停著，不把朗讀搶停', () async {
       final other = OtherPlaybackOwner();
       source.gate = Completer<void>();

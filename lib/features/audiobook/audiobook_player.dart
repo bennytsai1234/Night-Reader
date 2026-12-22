@@ -789,9 +789,8 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
   /// 換到第 [index] 集、停在 [start]。[play] 是這次要不要出聲（使用者換集、
   /// 重播是要，回到前景接另一台的進度是不要，開書後接上晚到的進度照當下有沒有
   /// 在播）；null 照使用者現在的意思（開書、播完接下一集）。載入途中按的播放或
-  /// 暫停蓋過它，
-  /// 載好照最後的意思播不播。傳回這一集有沒有開好：播不出來、被之後的開書、
-  /// 換集、停止取代都是 false。[heardAt] 是 [start] 上次在這台聽到的時間
+  /// 暫停蓋過它，載好照最後的意思播不播。傳回這一集有沒有開好：播不出來、被
+  /// 之後的開書、換集、停止取代都是 false。[heardAt] 是 [start] 上次在這台聽到的時間
   /// （[_heardAt]），接著聽時才有。
   Future<bool> _load(
     int index, {
@@ -812,11 +811,12 @@ class AudiobookPlayer extends ChangeNotifier implements PlaybackOwner {
     // 舊集，舊集的位置也不會記到新集上。
     // 等上一集停聲的這段時間停止了、開了別本或又換了集：不再往下做，這時的
     // 書與目錄已經不是按下去時的那一份。
+    // 要不要出聲先記下：等的時候按了暫停，照後按的。
+    if (play != null) _wantPlay = play;
     final entry = _generation;
     final previous = _engine;
     if (previous != null && previous.playing) await previous.pause();
     if (entry != _generation) return false;
-    if (play != null) _wantPlay = play;
     final generation = ++_generation;
     // 載入途中被之後的開書、換集、停止取代：這次載入不再往下做。
     bool stale() => generation != _generation;
