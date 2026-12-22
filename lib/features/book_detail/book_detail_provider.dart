@@ -1278,7 +1278,7 @@ class BookDetailProvider extends ChangeNotifier {
           success: false,
           newChapterCount: 0,
           totalChapterCount: _allChapters.length,
-          message: '檢查途中移出書架或換了書源，這次沒有更新',
+          message: '書已移出或換了書源，沒有更新',
         );
       }
       final saved = await _bookDao.getByUrl(_book.bookUrl);

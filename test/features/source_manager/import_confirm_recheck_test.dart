@@ -99,7 +99,7 @@ void main() {
 
     expect(await nameOf(tester, a), '這台剛改過');
     expect(await nameOf(tester, b), '新增');
-    expect(find.text('成功匯入 1 個書源，1 個這台已更新過，沒有覆蓋'), findsOneWidget);
+    expect(find.text('成功匯入 1 個書源，保留這台更新過的 1 個'), findsOneWidget);
   });
 
   testWidgets('預覽時還沒有、確認前這台已有較新的，也不蓋掉', (tester) async {
@@ -111,7 +111,7 @@ void main() {
 
     expect(await nameOf(tester, b), '這台剛加的');
     expect(imports, isEmpty);
-    expect(find.text('1 個這台已更新過，沒有覆蓋'), findsOneWidget);
+    expect(find.text('保留這台更新過的 1 個'), findsOneWidget);
   });
 
   testWidgets('明確勾了換成較舊的，照樣匯入', (tester) async {

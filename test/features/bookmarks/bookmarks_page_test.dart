@@ -1,8 +1,10 @@
+import 'dart:io';
+
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -450,14 +452,10 @@ void main() {
   });
 
   testWidgets('匯出失敗時提示原因，不是沒有反應', (tester) async {
-    const share = MethodChannel('dev.fluttercommunity.plus/share');
-    final messenger = tester.binding.defaultBinaryMessenger;
-    var calls = 0;
-    messenger.setMockMethodCallHandler(share, (_) async {
-      calls++;
-      throw PlatformException(code: 'unavailable');
-    });
-    addTearDown(() => messenger.setMockMethodCallHandler(share, null));
+    // 匯出資料夾的位置被一個檔案占住，寫不出匯出檔。
+    final temporary = await PathProviderPlatform.instance.getTemporaryPath();
+    final blocker = File('$temporary/exports')..writeAsStringSync('');
+    addTearDown(blocker.deleteSync);
     await pumpPage(tester, [mark(1, '夜雨聽書', excerpt: '燈下的字句')]);
     final logged = <String>[];
     AppLog.delegate = (message, _, _, isError) {
@@ -468,9 +466,8 @@ void main() {
     await tester.tap(find.byTooltip('匯出書籤與標註'));
     await settle(tester);
 
-    expect(calls, 1);
     expect(tester.takeException(), isNull);
-    expect(find.text('匯出失敗：系統功能呼叫失敗'), findsOneWidget);
+    expect(find.text('匯出失敗：讀寫檔案失敗'), findsOneWidget);
     expect(logged, [startsWith('匯出失敗')]);
     await closePage(tester);
   });

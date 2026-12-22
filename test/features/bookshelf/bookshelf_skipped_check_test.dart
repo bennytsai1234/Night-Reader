@@ -88,21 +88,22 @@ void main() {
     expect(shelf.updateBadgeOf('https://a.example/丙')?.failed, isTrue);
   });
 
-  testWidgets('多選檢查：略過的書不算失敗也不算有更新，後面的書照查', (tester) async {
-    Future<void> settle() async {
-      for (var i = 0; i < 8; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 5)),
-        );
-        await tester.pump(const Duration(milliseconds: 100));
-      }
+  Future<void> settle(WidgetTester tester) async {
+    for (var i = 0; i < 8; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
     }
+  }
 
-    Future<void> tap(String label) async {
-      await tester.tap(find.text(label).last);
-      await settle();
-    }
+  Future<void> tap(WidgetTester tester, String label) async {
+    await tester.tap(find.text(label).last);
+    await settle(tester);
+  }
 
+  /// 打開書架，長按甲叫出選單。
+  Future<void> openMenu(WidgetTester tester) async {
     await tester.runAsync(prepare);
     await tester.pumpWidget(
       MaterialApp(
@@ -113,16 +114,33 @@ void main() {
         ),
       ),
     );
-    await settle();
+    await settle(tester);
     await tester.longPress(find.text('甲').first);
-    await settle();
-    await tap('選取');
-    if (find.text('全選').evaluate().isNotEmpty) await tap('全選');
-    await tap('檢查更新');
+    await settle(tester);
+  }
+
+  Future<void> closePage(WidgetTester tester) async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 10));
+  }
+
+  testWidgets('單本檢查：略過的書照實說，不說沒有新章節', (tester) async {
+    await openMenu(tester);
+    await tap(tester, '檢查更新');
+
+    expect(shelf.checked, ['甲']);
+    expect(find.text('《甲》已移出或換了書源，沒有更新'), findsOneWidget);
+    await closePage(tester);
+  });
+
+  testWidgets('多選檢查：略過的書不算失敗也不算有更新，後面的書照查', (tester) async {
+    await openMenu(tester);
+    await tap(tester, '選取');
+    if (find.text('全選').evaluate().isNotEmpty) await tap(tester, '全選');
+    await tap(tester, '檢查更新');
 
     expect(shelf.checked, unorderedEquals(['甲', '乙', '丙']));
     expect(find.text('1 本有更新、2 個新章節、1 本失敗'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(seconds: 10));
+    await closePage(tester);
   });
 }

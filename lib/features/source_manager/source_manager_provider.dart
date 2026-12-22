@@ -95,13 +95,13 @@ String sourceImportMessage(
   int unsupported = 0,
   int outdated = 0,
 }) {
-  final notReplaced = outdated > 0 ? '$outdated 個這台已更新過，沒有覆蓋' : null;
-  if (count.imported == 0) return notReplaced ?? '未匯入有效書源';
+  final kept = outdated > 0 ? '保留這台更新過的 $outdated 個' : null;
+  if (count.imported == 0) return kept ?? '未匯入有效書源';
   return [
     '成功匯入 ${count.imported} 個書源',
     if (unsupported > 0) '其中 $unsupported 個已標記為不支援並停用',
     if (count.merged > 0) '合併了 ${count.merged} 個同網站重複的書源',
-    ?notReplaced,
+    ?kept,
   ].join('，');
 }
 

@@ -407,7 +407,7 @@ void main() {
       final result = await provider.checkForUpdates();
       expect(result.success, isFalse);
       expect(result.hasUpdate, isFalse);
-      expect(result.message, '檢查途中移出書架或換了書源，這次沒有更新');
+      expect(result.message, '書已移出或換了書源，沒有更新');
       expect(row(provider), (_staleInfo, false));
       expect(provider.totalChapterCount, chapters);
     });
