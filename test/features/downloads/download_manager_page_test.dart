@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:night_reader/core/database/dao/download_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/download/download_failure.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/download/download_service.dart';
@@ -15,6 +17,7 @@ import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 import 'package:provider/provider.dart';
 
 import '../../support/app_harness.dart';
+import '../../support/drag_reorder.dart';
 import '../../support/screenshot.dart';
 
 /// 下載服務是單例，整個檔只載入一次（第二次不會再通知載入完成）。
@@ -103,6 +106,118 @@ void main() {
     expect(find.byTooltip('重試'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     service.tasks.clear();
+  });
+
+  group('長按直接拖著排', () {
+    /// 佇列裡有任務一、任務二……，打開佇列頁。
+    Future<DownloadService> open(WidgetTester tester, int count) async {
+      setUpScreenshot(tester);
+      final service = await loadService(tester);
+      service.isDownloading = true;
+      service.tasks.addAll([
+        for (var i = 1; i <= count; i++)
+          DownloadTask(
+            bookUrl: 'https://books.example/$i',
+            bookName: '任務$i',
+            totalCount: 100,
+            status: DownloadTask.statusPaused,
+            sortOrder: i - 1,
+          ),
+      ]);
+      await tester.runAsync(() async {
+        for (final task in service.tasks) {
+          await getIt<DownloadDao>().upsert(task);
+        }
+      });
+      service.update();
+      await tester.pumpWidget(
+        ChangeNotifierProvider<DownloadService>.value(
+          value: service,
+          child: MaterialApp(
+            theme: buildAppTheme(AppStyle.paper, Brightness.light),
+            home: const DownloadManagerPage(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      addTearDown(() {
+        service
+          ..tasks.clear()
+          ..isDownloading = false;
+      });
+      return service;
+    }
+
+    Offset rowOf(WidgetTester tester, String name) =>
+        tester.getCenter(find.text(name));
+    List<String> names(DownloadService service) => [
+      for (final task in service.tasks) task.bookName,
+    ];
+
+    testWidgets('拖到後面、拖到前面，順序存進資料庫', (tester) async {
+      final service = await open(tester, 4);
+      await dragToReorder(
+        tester,
+        rowOf(tester, '任務1'),
+        rowOf(tester, '任務3') + const Offset(0, 8),
+      );
+      expect(names(service), ['任務2', '任務3', '任務1', '任務4']);
+      await tester.pumpAndSettle();
+      await dragToReorder(
+        tester,
+        rowOf(tester, '任務4'),
+        rowOf(tester, '任務2') - const Offset(0, 8),
+      );
+      await tester.pumpAndSettle();
+      expect(names(service), ['任務4', '任務2', '任務3', '任務1']);
+      expect(rowOf(tester, '任務4').dy, lessThan(rowOf(tester, '任務2').dy));
+      final stored = (await tester.runAsync(() async {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        return getIt<DownloadDao>().getAll();
+      }))!..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+      expect([for (final task in stored) task.bookName], names(service));
+    });
+
+    testWidgets('拖到一半有任務下載完被清掉，照鄰居放', (tester) async {
+      final service = await open(tester, 5);
+      final from = rowOf(tester, '任務1');
+      final gesture = await pickUp(tester, from);
+      await moveFinger(tester, gesture, from, rowOf(tester, '任務4'));
+      service.tasks.removeWhere((task) => task.bookName == '任務2');
+      service.update();
+      await tester.pump();
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(names(service), ['任務3', '任務4', '任務1', '任務5']);
+    });
+
+    testWidgets('沒移動就放開，開那個任務的選單；左滑刪除照舊', (tester) async {
+      final service = await open(tester, 3);
+      final gesture = await pickUp(tester, rowOf(tester, '任務2'));
+      expect(find.text('上移'), findsNothing, reason: '還按著');
+      await gesture.up();
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('下移'));
+      await tester.pumpAndSettle();
+      expect(names(service), ['任務1', '任務3', '任務2']);
+      final before = rowOf(tester, '任務3');
+      await tester.drag(find.text('任務3'), const Offset(-120, 0));
+      await tester.pumpAndSettle();
+      expect(rowOf(tester, '任務3').dx, lessThan(before.dx - 40));
+    });
+
+    testWidgets('任務很多時拖到下緣會自動捲', (tester) async {
+      final service = await open(tester, 30);
+      final from = rowOf(tester, '任務1');
+      final gesture = await pickUp(tester, from);
+      await moveFinger(tester, gesture, from, const Offset(180, 830));
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(names(service).indexOf('任務1'), greaterThan(12));
+    });
   });
 
   testWidgets('進度與短原因同列，批次重試略過已移除的書，刪除任務可復原', (tester) async {
