@@ -284,6 +284,44 @@ void main() {
     expect(await dao.getByUrl('https://a.example#copy'), isNull);
   });
 
+  test('duplicates that came in while a batch job held the list merge once '
+      'it lets go', () async {
+    final merge = _GatedMerge(dao)..gate.complete();
+    final provider = await loaded(mergeDuplicates: merge.call);
+    // 批次作業開始前，同步剛帶進一個重複的書源。
+    await dao.upsert(_source('https://a.example#copy', order: 3));
+    await provider.deleteSourcesByUrls(['https://c.example']);
+
+    await _until(() => !provider.isMutationBusy);
+    await _until(() => provider.totalSourceCount == 2);
+    expect(await dao.getByUrl('https://a.example#copy'), isNull);
+  });
+
+  test('duplicates read while one row was being changed merge once that '
+      'change is done', () async {
+    final merge = _GatedMerge(dao)..gate.complete();
+    final provider = await loaded(mergeDuplicates: merge.call);
+    await dao.upsert(_source('https://a.example#copy', order: 3));
+    dao.updating = Completer<void>();
+    final toggling = provider.toggleEnabled(
+      provider.allSources.firstWhere(
+        (source) => source.bookSourceUrl == 'https://b.example',
+      ),
+    );
+    await provider.loadSources(showLoading: false);
+    expect(await dao.getByUrl('https://a.example#copy'), isNotNull);
+
+    dao.updating!.complete();
+    await toggling;
+    await _until(() => provider.totalSourceCount == 3);
+    expect(await dao.getByUrl('https://a.example#copy'), isNull);
+    expect(
+      (await dao.getByUrl('https://b.example'))!.enabled,
+      isFalse,
+      reason: '改的那一列照存',
+    );
+  });
+
   group('a batch repair', () {
     /// 重新校驗卡在 [gate] 的一批，正在跑。
     Future<(BatchRepairRun, BackgroundWork)> running(

@@ -533,6 +533,19 @@ class SourceManagerProvider with ChangeNotifier {
         ? _ListWork.idle
         : _ListWork.reloading;
     notifyListeners();
+    _mergeSkipped();
+  }
+
+  /// 最新讀到的清單有重複書源、卻因為 [_canMerge] 沒併。
+  bool _skippedMerge = false;
+
+  /// 書源管理改完書源了：改的期間讀清單沒併的重複書源，重讀一次併掉。
+  /// 清單還在讀的由那一次併；校驗做完、編輯頁關掉各自會重讀。
+  void _mergeSkipped() {
+    if (_disposed || !_skippedMerge || !_canMerge || _work != _ListWork.idle) {
+      return;
+    }
+    unawaited(loadSources(showLoading: false));
   }
 
   /// 讀清單時能不能併重複書源：書源管理自己在改書源（匯入、批次作業、
@@ -872,7 +885,9 @@ class SourceManagerProvider with ChangeNotifier {
       // 重複書源每次讀清單都併（ADR 0062），書源管理自己在改書源時除外
       // （[_canMerge]）；校驗、修復這類批次工作在跑時由
       // [mergeDuplicateSources] 擋下，等它們做完重讀時再併。
-      if (_canMerge && duplicateSourceGroups(loadedSources).isNotEmpty) {
+      final duplicated = duplicateSourceGroups(loadedSources).isNotEmpty;
+      _skippedMerge = duplicated && !_canMerge;
+      if (duplicated && _canMerge) {
         final int merged;
         try {
           merged = await _merge(loadedSources);
@@ -1693,7 +1708,9 @@ class SourceManagerProvider with ChangeNotifier {
   }
 
   void _endSourceMutation(String url) {
-    if (_pendingSourceMutations.remove(url)) notifyListeners();
+    if (!_pendingSourceMutations.remove(url)) return;
+    notifyListeners();
+    _mergeSkipped();
   }
 
   Set<String> sourceUrlsInGroup(String group) {
