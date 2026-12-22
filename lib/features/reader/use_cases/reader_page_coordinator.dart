@@ -463,7 +463,7 @@ class ReaderPageCoordinator {
       return null;
     }
     if (!book.getUseReplaceRule()) {
-      _showNotice('這本書沒有套用替換規則，打開後才能$action');
+      _showNotice('這本書沒開替換規則，不能$action');
       return null;
     }
     try {

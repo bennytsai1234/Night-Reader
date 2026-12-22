@@ -293,7 +293,7 @@ void main() {
 
     await provider.deleteSourcesByUrls(['https://c.example']);
     expect(await dao.getByUrl('https://c.example'), isNotNull);
-    // 預覽面板開著時才忙起來的：說書源管理在忙，不是「未匯入有效書源」。
+    // 預覽面板開著時才忙起來的：說書源管理在忙，不是「沒有匯入書源」。
     Object? refused;
     try {
       await provider.importSources([_source('https://new.example')]);

@@ -318,10 +318,9 @@ void main() {
       expect(FixedMenuColors.menuCard, const Color(0xFFF9F4E6));
       expect(FixedMenuColors.warm.capsuleFill, const Color(0xFF7A5230));
       expect(FixedMenuColors.warm.capsuleText, const Color(0xFFF9F4E6));
-      expect(FixedMenuColors.warm.brightnessUnreached, const Color(0xFFD8D3C8));
       expect(kraft.brightnessColors, (
         reached: const Color(0xFFF9F4E6),
-        unreached: const Color(0xFFD8D3C8),
+        unreached: null,
       ));
       expect(paper.brightnessColors, (
         reached: const Color(0xFFEFE3C7),
@@ -342,6 +341,7 @@ void main() {
           if (style != AppStyle.kraft || brightness == Brightness.dark) {
             expect(palette.selectedPill, isNull, reason: reason);
             expect(palette.progressTrack, isNull, reason: reason);
+            expect(palette.noticeTones, isNull, reason: reason);
           }
         }
       }

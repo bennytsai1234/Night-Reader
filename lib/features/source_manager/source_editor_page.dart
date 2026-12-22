@@ -314,7 +314,7 @@ class _SourceEditorPageState extends State<SourceEditorPage>
           final overwrite = await showAppConfirm(
             context: context,
             title: '覆蓋「${existing.bookSourceName}」？',
-            message: '它用的是同一個網址，儲存後換成這次的內容。',
+            message: '同網址的書源會換成這次的內容。',
             confirmLabel: '覆蓋',
             irreversible: true,
           );
