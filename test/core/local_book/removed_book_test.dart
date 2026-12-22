@@ -310,6 +310,32 @@ void main() {
       );
     });
 
+    test('原本沒有資料夾、準備好新位置之後封面才存好：封面跟著書走', () async {
+      final lost = await lostBook();
+      final assets = await assetsOf(lost);
+      await assets.delete(recursive: true);
+      final cover = File(p.join(assets.path, 'custom.png'));
+      await books.writeFields(
+        lost,
+        BooksCompanion(customCoverLocalPath: Value(cover.path)),
+      );
+      // 第一次讀目錄是在找新位置，第二次才是準備好之後要寫入。
+      late final _ChaptersReadOnce reads;
+      reads = _ChaptersReadOnce(db, () async {
+        reads.onRead = () async {
+          await cover.create(recursive: true);
+          await cover.writeAsBytes([1, 2, 3]);
+        };
+      });
+
+      await add(await pick('夜航.txt', v1), chapterDao: reads);
+
+      final stored = (await books.getAll()).single;
+      expect(stored.bookUrl, isNot(lost.bookUrl));
+      expect(await assets.exists(), isFalse);
+      expect(await File(stored.customCoverLocalPath!).readAsBytes(), [1, 2, 3]);
+    });
+
     test('兩本同一個檔、移出其中一本：另一本照換，只留它的檔', () async {
       final first = await lostBook();
       final second = first.copyWith(
@@ -527,6 +553,20 @@ void main() {
       // 照新位置再存一次就存得進去。
       final again = await storeCover(moved, () async {});
       expect(await File(again.customCoverLocalPath!).readAsBytes(), [4, 5, 6]);
+    });
+
+    test('本地書換到新檔案，原本還沒有資料夾', () async {
+      final lost = await lostBook();
+      await (await assetsOf(lost)).delete(recursive: true);
+
+      final covered = await storeCover(
+        lost,
+        () async => add(await pick('夜航.txt', v1)),
+      );
+
+      expect((await books.getAll()).single.bookUrl, isNot(lost.bookUrl));
+      expect(covered.customCoverLocalPath, isNull);
+      expect(await (await assetsOf(lost)).exists(), isFalse);
     });
 
     test('移出書架', () async {

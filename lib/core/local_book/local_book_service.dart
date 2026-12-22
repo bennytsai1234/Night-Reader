@@ -731,7 +731,7 @@ class LocalBookService {
     final sourceUsable =
         books.isNotEmpty &&
         await _destinationFree(source, books.first.book, bookDao, chapterDao);
-    final moved = <({Book from, Book to, Directory? oldAssets})>[];
+    final moved = <({Book from, Book to, Directory oldAssets})>[];
     try {
       for (final (book: oldBook, :revision) in books) {
         final useSource = sourceUsable && !sourceTaken;
@@ -748,20 +748,19 @@ class LocalBookService {
         final oldAssets = await AppStoragePaths.bookAssetDir(
           BookCoverStorageService.bookStorageKey(oldBook),
         );
-        Directory? newAssets;
+        final newAssets = await AppStoragePaths.bookAssetDir(
+          BookCoverStorageService.bookStorageKey(
+            oldBook.copyWith(bookUrl: newUrl),
+          ),
+        );
         if (await oldAssets.exists()) {
-          newAssets = await AppStoragePaths.bookAssetDir(
-            BookCoverStorageService.bookStorageKey(
-              oldBook.copyWith(bookUrl: newUrl),
-            ),
-          );
           createdDirs.add((bookUrl: newUrl, dir: newAssets));
           await _copyDirectory(oldAssets, newAssets);
         }
         prepared.add((
           revision: revision,
           newUrl: newUrl,
-          assets: newAssets == null ? null : (from: oldAssets, to: newAssets),
+          assets: (from: oldAssets, to: newAssets),
         ));
       }
 
@@ -771,10 +770,12 @@ class LocalBookService {
             final stored = await bookDao.getByUrl(revision.url);
             if (stored == null || !stored.isInBookshelf) return;
             final chapters = await chapterDao.getByBook(revision.url);
-            var book = stored.copyWith(bookUrl: newUrl);
-            if (assets != null) {
-              book = _repointAssets(stored, book, assets.from, assets.to);
-            }
+            final book = _repointAssets(
+              stored,
+              stored.copyWith(bookUrl: newUrl),
+              assets.from,
+              assets.to,
+            );
             // 書的身分是網址：先刪舊的一列再寫新的一列，不能只 upsert，不然會
             // 留下原本那一列指著不存在的原檔。
             await bookDao.deleteByUrl(revision.url);
@@ -791,7 +792,7 @@ class LocalBookService {
                   ),
               ]);
             }
-            moved.add((from: stored, to: book, oldAssets: assets?.from));
+            moved.add((from: stored, to: book, oldAssets: assets.from));
           });
         }
       });
@@ -823,7 +824,7 @@ class LocalBookService {
     }
 
     for (final (:from, :to, :oldAssets) in moved) {
-      if (oldAssets == null) continue;
+      // 原本沒有資料夾的也要收：封面可能還在下載，下載完會把它建出來。
       await _copyLateCover(from.coverLocalPath, to.coverLocalPath);
       await _copyLateCover(from.customCoverLocalPath, to.customCoverLocalPath);
       BookCoverStorageService.retireAssets(from);
@@ -844,6 +845,7 @@ class LocalBookService {
     if (from == null || to == null || from == to) return;
     try {
       if (await File(to).exists() || !await File(from).exists()) return;
+      await File(to).parent.create(recursive: true);
       await File(from).copy(to);
     } on FileSystemException catch (error) {
       AppLog.e('搬移本地書封面失敗: $error', error: error);
@@ -2058,7 +2060,7 @@ typedef _ShelfBook = ({Book book, BookRevision revision});
 typedef _PreparedMove = ({
   BookRevision revision,
   String newUrl,
-  ({Directory from, Directory to})? assets,
+  ({Directory from, Directory to}) assets,
 });
 
 /// [LocalBookService._resplitTxt] 的結果。
