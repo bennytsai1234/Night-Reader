@@ -5,17 +5,25 @@ import 'package:night_reader/core/diagnostics/app_log_service.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
-import 'package:night_reader/features/settings/full_sync_dialog.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_notice.dart';
 
 /// 用 WebDAV 當同步空間（ADR 0039）：填網址、帳號、密碼，連得上才存起來。
 class WebDavSettingsPage extends StatefulWidget {
-  const WebDavSettingsPage({super.key, this.settings, this.sync});
+  const WebDavSettingsPage({
+    super.key,
+    this.settings,
+    this.sync,
+    this.onConnected,
+  });
 
   final SyncSettings? settings;
   final SyncService? sync;
+
+  /// 連上、存好之後做的事：打開這一頁的「同步空間」接著全面同步。這一頁
+  /// 在連線中先關掉了也照樣呼叫。
+  final Future<void> Function()? onConnected;
 
   @override
   State<WebDavSettingsPage> createState() => _WebDavSettingsPageState();
@@ -78,6 +86,7 @@ class _WebDavSettingsPageState extends State<WebDavSettingsPage> {
       return;
     }
     FocusScope.of(context).unfocus();
+    final onConnected = widget.onConnected;
     setState(() => _connecting = true);
     try {
       await _sync.useWebDav((
@@ -85,17 +94,16 @@ class _WebDavSettingsPageState extends State<WebDavSettingsPage> {
         user: _user.text.trim(),
         password: _password.text,
       ));
-      if (!mounted) return;
-      setState(() => _usingWebDav = true);
-      // 先回到「同步空間」，那裡看得到選了哪個；全面同步的進度框開在導覽
-      // 的圖層上，這一頁離開了照樣在。
-      // 立刻返回（maybePop 要等一下才返回，那時關掉的會是剛開的進度框）。
-      final navigator = Navigator.of(context);
-      final host = navigator.overlay!.context;
-      // 使用者已經按了返回、動畫還在播：再返回一次會把「同步空間」也關掉。
-      if (ModalRoute.of(context)?.isCurrent ?? false) navigator.pop();
-      if (!host.mounted) return;
-      await runFullSync(host, _sync);
+      if (mounted) {
+        setState(() => _usingWebDav = true);
+        // 先回到「同步空間」，那裡看得到選了哪個，也由它開進度框。
+        // 立刻返回（maybePop 要等一下才返回，那時關掉的會是剛開的進度框）。
+        // 使用者已經按了返回、動畫還在播：再返回一次會把「同步空間」也關掉。
+        if (ModalRoute.of(context)?.isCurrent ?? false) {
+          Navigator.of(context).pop();
+        }
+      }
+      await onConnected?.call();
     } catch (error, stackTrace) {
       if (mounted) _say(failureMessage('連線 WebDAV ', error, stackTrace));
     } finally {
