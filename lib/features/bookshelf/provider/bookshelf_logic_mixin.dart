@@ -252,20 +252,33 @@ mixin BookshelfLogicMixin on BookshelfProviderBase {
 
   /// 分組往上或往下移一格（[delta] 是 -1 或 1）。
   Future<void> moveGroup(BookGroup group, int delta) async {
-    final dao = groupDao;
-    if (dao == null) return;
     final index = groups.indexWhere((item) => item.groupId == group.groupId);
     final target = index + delta;
     if (index < 0 || target < 0 || target >= groups.length) return;
     final reordered = [...groups];
     reordered.insert(target, reordered.removeAt(index));
-    await dao.updateOrder(reordered);
+    await _arrangeGroups(reordered);
+  }
+
+  /// 拖動一個分組，把整份順序寫回去。第一個 await 之前就換好 [groups]。
+  Future<void> reorderGroup(ReorderMove move) =>
+      _arrangeGroups(move.applyTo(groups, (group) => group.groupId));
+
+  Future<void> _arrangeGroups(List<BookGroup> arranged) async {
+    final dao = groupDao;
+    if (dao == null) return;
     // 記憶體裡的順序也跟著換，不然下次整頁重畫還照舊的 order 排。
-    for (var i = 0; i < reordered.length; i++) {
-      reordered[i].order = i;
+    for (final (index, group) in arranged.indexed) {
+      group.order = index;
     }
-    groups = reordered;
+    groups = arranged;
     notifyListeners();
+    try {
+      await dao.updateOrder(arranged);
+    } finally {
+      // 寫好之前已經開始的書架重讀會帶回舊的順序；沒寫成也照資料庫的排。
+      await loadBooks();
+    }
   }
 
   /// [groupIds] 裡現在還在的分組合成的位元。選分組的途中同步可能刪掉其中

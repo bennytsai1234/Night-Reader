@@ -5,8 +5,10 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
+import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
+import 'package:night_reader/shared/widgets/lists/drag_reorder.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
@@ -55,21 +57,36 @@ class _ShelfGroupsSheet extends StatelessWidget {
     return ListenableBuilder(
       listenable: provider,
       builder: (context, _) {
-        return AppBottomSheet(
-          title: '書架分組',
-          children: [
-            GroupedSection(
-              children: [
-                for (final (index, group) in provider.groups.indexed)
-                  _ShelfGroupRow(
-                    provider: provider,
-                    group: group,
-                    index: index,
-                  ),
-                _addRow(context, provider),
-              ],
-            ),
-          ],
+        return DragReorder(
+          ids: [for (final group in provider.groups) group.groupId],
+          onReorder: (move) =>
+              _reorderGroups(context, () => provider.reorderGroup(move)),
+          look: const DragReorderLook.section(
+            separatorIndent: AppGrouped.separatorIndentWithIcon,
+          ),
+          child: AppBottomSheet(
+            title: '書架分組',
+            children: [
+              GroupedSection(
+                separatorIndent: DragReorderLook.sectionSeparator,
+                children: [
+                  for (final (index, group) in provider.groups.indexed)
+                    DragReorderItem(
+                      key: ValueKey(group.groupId),
+                      id: group.groupId,
+                      onHold: (rect) =>
+                          _showGroupMenu(context, rect, provider, group, index),
+                      child: _ShelfGroupRow(
+                        provider: provider,
+                        group: group,
+                        index: index,
+                      ),
+                    ),
+                  DragReorderItem(id: 'add', child: _addRow(context, provider)),
+                ],
+              ),
+            ],
+          ),
         );
       },
     );
@@ -93,6 +110,8 @@ class _ShelfGroupRow extends StatelessWidget implements GroupedRowLike {
 
   @override
   Widget build(BuildContext context) {
+    void showMenu() =>
+        _showGroupMenu(context, globalRectOf(context), provider, group, index);
     return GroupedRow(
       translateTitle: false,
       title: group.groupName,
@@ -103,8 +122,8 @@ class _ShelfGroupRow extends StatelessWidget implements GroupedRowLike {
         color: AppChrome.of(context).sectionText,
       ),
       showChevron: false,
-      onTap: () => _showGroupMenu(context, provider, group, index),
-      onLongPress: () => _showGroupMenu(context, provider, group, index),
+      onTap: showMenu,
+      onLongPress: showMenu,
     );
   }
 }
@@ -119,15 +138,28 @@ GroupedRow _addRow(BuildContext context, BookshelfProvider provider) {
   );
 }
 
+Future<void> _reorderGroups(
+  BuildContext context,
+  Future<void> Function() reorder,
+) async {
+  try {
+    await reorder();
+  } catch (error) {
+    if (context.mounted) _showFailure(context, '調整分組順序', error);
+  }
+}
+
+/// [anchor] 是那一列在螢幕上的範圍。
 Future<void> _showGroupMenu(
-  BuildContext rowContext,
+  BuildContext context,
+  Rect anchor,
   BookshelfProvider provider,
   BookGroup group,
   int index,
 ) async {
   final action = await showGlassMenu<String>(
-    context: rowContext,
-    anchor: globalRectOf(rowContext),
+    context: context,
+    anchor: anchor,
     entries: [
       const GlassMenuItem(
         value: 'rename',
@@ -155,16 +187,16 @@ Future<void> _showGroupMenu(
       ),
     ],
   );
-  if (action == null || !rowContext.mounted) return;
+  if (action == null || !context.mounted) return;
   switch (action) {
     case 'rename':
-      await _renameGroup(rowContext, provider, group);
+      await _renameGroup(context, provider, group);
     case 'up':
-      await provider.moveGroup(group, -1);
+      await _reorderGroups(context, () => provider.moveGroup(group, -1));
     case 'down':
-      await provider.moveGroup(group, 1);
+      await _reorderGroups(context, () => provider.moveGroup(group, 1));
     case 'delete':
-      await _deleteGroup(rowContext, provider, group);
+      await _deleteGroup(context, provider, group);
   }
 }
 
