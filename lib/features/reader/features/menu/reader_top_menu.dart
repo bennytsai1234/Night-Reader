@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
@@ -209,12 +211,20 @@ class ReaderTopMenu extends StatelessWidget {
               if (originName.isNotEmpty) ...[
                 const SizedBox(width: AppSpacing.md),
                 // 書源名稱可能很長；膠囊限寬（360 寬的畫面約四成），章節名稱
-                // 才不會被擠掉。
+                // 才不會被擠掉。字放大時跟著放寬，最多不到一半。
                 // 字放大後膠囊比旁邊的章名矮，差的那一截也算點到膠囊。
                 HitSlop.toMinSize(
                   const Size(0, AppGlass.buttonSize),
                   child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 140),
+                    constraints: BoxConstraints(
+                      maxWidth: math.max(
+                        140,
+                        math.min(
+                          140 * MediaQuery.textScalerOf(context).scale(1),
+                          MediaQuery.widthOf(context) * 0.45,
+                        ),
+                      ),
+                    ),
                     child: _originTap(
                       context,
                       child: Container(
@@ -227,8 +237,8 @@ class ReaderTopMenu extends StatelessWidget {
                           borderRadius: AppRadius.pillShape,
                         ),
                         child: DragOverflowText(
-                          // 字放大後常常只差幾點放不下：收到最後一個完整的
-                          // 字，不把它切掉一截（同 [GlassCapsule]）。
+                          // 放寬後仍放不下的長名稱：收到最後一個完整的字，
+                          // 不把它切掉一截（同 [GlassCapsule]）。
                           wholeGlyphEdge:
                               MediaQuery.textScalerOf(context).scale(1) > 1,
                           child: UiText(
