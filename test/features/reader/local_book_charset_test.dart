@@ -109,9 +109,9 @@ void main() {
 
     await tester.tap(find.text('Big5'));
     await settle(tester, const Duration(milliseconds: 900));
-    await waitForText(tester);
 
-    // 換編碼在背景解碼、分章，好了才會重開閱讀器；機器忙時比假時鐘慢。
+    // 換編碼在背景解碼、分章，好了才會重開閱讀器；機器忙時比假時鐘慢。不先等
+    // 紙掀開：那時可能還是舊的閱讀器，重開的紙隨後才蓋上。
     Book? saved;
     for (var i = 0; i < 200; i++) {
       saved = await tester.runAsync<Book?>(
