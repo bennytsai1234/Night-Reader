@@ -7,6 +7,7 @@ import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:path/path.dart' as p;
 
 import '../../support/archive_fixtures.dart';
+import '../../support/heavy.dart';
 
 Uint8List noise(int length, int seed) => Uint8List.fromList([
   for (var i = 0; i < length; i += 1) (i * 31 + seed * 7 + (i >> 3)) & 0xff,
@@ -20,6 +21,36 @@ Uint8List encodeZip(Map<String, List<int>> files, {bool stored = false}) {
     archive.addFile(file);
   });
   return Uint8List.fromList(ZipEncoder().encode(archive));
+}
+
+/// 把一般 ZIP 的結尾改成 Zip64：項目數、目錄大小與位置搬到 Zip64 結尾記錄，
+/// 原本的結尾只留「看那一筆」的記號。
+Uint8List _asZip64(List<int> zip) {
+  final end = zip.length - 22;
+  final old = ByteData.sublistView(Uint8List.fromList(zip), end);
+  assert(old.getUint32(0, Endian.little) == 0x06054b50);
+  final count = old.getUint16(10, Endian.little);
+  final tail = ByteData(56 + 20 + 22)
+    ..setUint32(0, 0x06064b50, Endian.little)
+    ..setUint64(4, 44, Endian.little)
+    ..setUint16(12, 45, Endian.little)
+    ..setUint16(14, 45, Endian.little)
+    ..setUint64(24, count, Endian.little)
+    ..setUint64(32, count, Endian.little)
+    ..setUint64(40, old.getUint32(12, Endian.little), Endian.little)
+    ..setUint64(48, old.getUint32(16, Endian.little), Endian.little)
+    ..setUint32(56, 0x07064b50, Endian.little)
+    ..setUint64(64, end, Endian.little)
+    ..setUint32(72, 1, Endian.little)
+    ..setUint32(76, 0x06054b50, Endian.little)
+    ..setUint16(84, 0xffff, Endian.little)
+    ..setUint16(86, 0xffff, Endian.little)
+    ..setUint32(88, 0xffffffff, Endian.little)
+    ..setUint32(92, 0xffffffff, Endian.little);
+  return Uint8List.fromList([
+    ...zip.sublist(0, end),
+    ...tail.buffer.asUint8List(),
+  ]);
 }
 
 void main() {
@@ -185,9 +216,18 @@ void main() {
     );
   });
 
-  test('十萬個項目先看結尾宣告的數量就擋，不先讀整個目錄', () {
+  // 完整範圍用真的上限與十萬個項目，超過 65535 個時是 Zip64 檔。
+  test('項目太多時先看結尾宣告的數量就擋，不先讀整個目錄', () {
+    final count = heavyTests ? 100000 : 2000;
+    final limits = heavyTests
+        ? ArchiveLimits.backup
+        : const ArchiveLimit(
+            maxTotalBytes: 1 << 30,
+            maxEntryBytes: 1 << 20,
+            maxEntries: 1000,
+          );
     final source = Archive();
-    for (var i = 0; i < 100000; i += 1) {
+    for (var i = 0; i < count; i += 1) {
       source.addFile(ArchiveFile.bytes('f$i', const []));
     }
     final path = write(
@@ -196,28 +236,56 @@ void main() {
     );
 
     expect(
-      () => BoundedZipArchive.open(path, limits: ArchiveLimits.backup),
+      () => BoundedZipArchive.open(path, limits: limits),
       throwsA(
         isA<ArchiveLimitException>().having(
           (error) => error.message,
           'message',
-          allOf(contains('50000'), contains('上限')),
+          allOf(contains('${limits.maxEntries}'), contains('上限')),
         ),
       ),
     );
 
-    // 同一個 Zip64 檔放寬項目數上限後照常開；確認宣告的數量讀得對。
+    // 同一個檔放寬項目數上限後照常開；確認宣告的數量讀得對。
     final archive = BoundedZipArchive.open(
       path,
-      limits: const ArchiveLimit(
+      limits: ArchiveLimit(
         maxTotalBytes: 1 << 30,
         maxEntryBytes: 1 << 20,
-        maxEntries: 100000,
+        maxEntries: count,
       ),
     );
     addTearDown(archive.close);
-    expect(archive.files, hasLength(100000));
-    expect(archive.read('f99999'), isEmpty);
+    expect(archive.files, hasLength(count));
+    expect(archive.read('f${count - 1}'), isEmpty);
+  });
+
+  test('Zip64 檔的項目數寫在另一筆記錄裡：照那一筆擋，也照常開', () {
+    final source = Archive();
+    for (var i = 0; i < 3; i += 1) {
+      source.addFile(ArchiveFile.bytes('f$i', [i]));
+    }
+    final path = write('zip64.zip', _asZip64(ZipEncoder().encode(source)));
+    ArchiveLimit entries(int count) => ArchiveLimit(
+      maxTotalBytes: 1 << 20,
+      maxEntryBytes: 1 << 20,
+      maxEntries: count,
+    );
+
+    expect(
+      () => BoundedZipArchive.open(path, limits: entries(2)),
+      throwsA(
+        isA<ArchiveLimitException>().having(
+          (error) => error.message,
+          'message',
+          contains('宣告 3 個'),
+        ),
+      ),
+    );
+    final archive = BoundedZipArchive.open(path, limits: entries(3));
+    addTearDown(archive.close);
+    expect(archive.files, hasLength(3));
+    expect(archive.read('f2'), [2]);
   });
 
   test('同一個工作跨好幾次解壓縮一起算總量；同一項目不算兩次', () {

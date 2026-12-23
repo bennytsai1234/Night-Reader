@@ -12,7 +12,7 @@ void main() {
       ),
     );
     await expectLater(
-      () => openReader(tester, '未開啟'),
+      () => openReader(tester, '未開啟', 5),
       throwsA(
         isA<StateError>().having((e) => e.message, "原因", contains("閱讀頁仍未就緒")),
       ),

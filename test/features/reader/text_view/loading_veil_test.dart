@@ -131,7 +131,10 @@ void main() {
     makeVeil(tester, skeleton: false);
     await pumpVeil(tester);
     try {
-      await expectLater(() => waitForText(tester), throwsA(isA<StateError>()));
+      await expectLater(
+        () => waitForText(tester, rounds: 8),
+        throwsA(isA<StateError>()),
+      );
     } finally {
       await finish(tester);
     }
