@@ -946,6 +946,42 @@ void main() {
           TxtParser.tocVersion,
         );
 
+    test('第一章以前叫「前言」的：換成章名，讀到的位置還是同一段字', () async {
+      final book = await seedOld();
+      final split = text.indexOf('第２章');
+      final cut = utf8.encode(text.substring(0, split)).length;
+      await chapterDao.replaceByBook(book.bookUrl, [
+        for (final (i, (title, start, end)) in [
+          ('前言', 0, cut),
+          ('第２章 中間', cut, utf8.encode(text).length),
+        ].indexed)
+          BookChapter(
+            url: '${book.bookUrl}#$i',
+            title: title,
+            bookUrl: book.bookUrl,
+            index: i,
+            start: start,
+            end: end,
+          ),
+      ]);
+      final at = text.indexOf('甲') + 40;
+      await bookDao.updateProgress(book.bookUrl, 0, '前言', at);
+      final ranges = await LocalBookService.txtChaptersPath(book);
+      await File(ranges).parent.create(recursive: true);
+      final end = utf8.encode(text).length;
+      writeChapterRanges(ranges, 1, [
+        (title: '前言', start: 0, end: cut, isVolume: false),
+        (title: '第２章 中間', start: cut, end: end, isVolume: false),
+      ]);
+
+      await ensure((await bookDao.getByUrl(book.bookUrl))!);
+
+      final saved = (await bookDao.getByUrl(book.bookUrl))!;
+      expect(saved.chapterIndex, 0);
+      expect(saved.durChapterTitle, '第１章 開始');
+      expect(saved.charOffset, closeTo(at, 2));
+    });
+
     test('重新分章途中書被移出書架：不把書加回來、不記版本', () async {
       final book = await seedOld();
       LocalBookService.debugTxtResplitDone = () async {
@@ -1033,7 +1069,11 @@ void main() {
       final result = await ensure(stored);
 
       expect(result.remap, isNotNull);
-      expect(result.chapters.map((c) => c.title).skip(1), ['第２章 中間', '第３章 結尾']);
+      expect(result.chapters.map((c) => c.title), [
+        '第１章 開始',
+        '第２章 中間',
+        '第３章 結尾',
+      ]);
       final saved = (await bookDao.getByUrl(book.bookUrl))!;
       expect(saved.chapterIndex, 2);
       expect(saved.durChapterTitle, '第３章 結尾');
