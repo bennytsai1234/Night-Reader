@@ -616,6 +616,74 @@ void main() {
     });
   });
 
+  test('上次更新的舊檔沒刪掉，這次更新到一半被關掉：退回現在這份，不是更早的', () async {
+    final book = (await add(await pick('夜航.txt', v1)))!;
+    final target = LocalBookService.filePathOf(book);
+    await File('$target.old').writeAsString('更早的舊檔');
+    LocalBookService.debugUpdateStep = (at) async {
+      if (at == 'copied') throw LocalBookUpdateInterrupted();
+    };
+    await expectLater(
+      add(await pick('夜航.txt', v2), askUpdate: (_) async => true),
+      throwsA(isA<LocalBookUpdateInterrupted>()),
+    );
+
+    await LocalBookService.recoverInterruptedUpdates(books);
+
+    expect(await File(target).readAsString(), v1);
+    expect(await library(), [p.basename(target)]);
+  });
+
+  test('上次更新換到一半、還沒收就再更新，又失敗：退回原本的檔', () async {
+    final book = (await add(await pick('夜航.txt', v1)))!;
+    final target = LocalBookService.filePathOf(book);
+    LocalBookService.debugUpdateStep = (at) async {
+      if (at == 'swapped') throw LocalBookUpdateInterrupted();
+    };
+    await expectLater(
+      add(await pick('夜航.txt', v2), askUpdate: (_) async => true),
+      throwsA(isA<LocalBookUpdateInterrupted>()),
+    );
+    LocalBookService.debugUpdateStep = (at) async {
+      if (at == 'prepared') throw const FileSystemException('空間不足');
+    };
+    await expectLater(
+      add(await pick('夜航.txt', '$v2第五章\n完。\n'), askUpdate: (_) async => true),
+      throwsA(isA<FileSystemException>()),
+    );
+
+    expect(await File(target).readAsString(), v1);
+    expect(await library(), [p.basename(target)]);
+  });
+
+  for (final (step, kept) in [('prepared', 9), ('committed', 7)]) {
+    test('更新 EPUB 做到 $step 被關掉：只留書在用的封面', () async {
+      final book = (await add(await epub('舊版', cover: ('a.png', [9]))))!;
+      LocalBookService.debugUpdateStep = (at) async {
+        if (at == step) throw LocalBookUpdateInterrupted();
+      };
+      await expectLater(
+        add(
+          await epub('新版', cover: ('a.png', [7])),
+          askUpdate: (_) async => true,
+        ),
+        throwsA(isA<LocalBookUpdateInterrupted>()),
+      );
+
+      await LocalBookService.recoverInterruptedUpdates(books);
+
+      final covers = [
+        for (final file in (await assetsOf(book)).listSync())
+          if (p.basename(file.path).startsWith('cover')) file.path,
+      ];
+      expect(await File(covers.single).readAsBytes(), [kept]);
+      expect(
+        (await books.getByUrl(book.bookUrl))!.coverLocalPath,
+        covers.single,
+      );
+    });
+  }
+
   for (final (name, before, after) in [
     ('舊版沒有封面', null, ('new.png', [1, 2, 3])),
     ('封面換了格式', ('old.jpg', [9, 9]), ('new.png', [1, 2, 3])),

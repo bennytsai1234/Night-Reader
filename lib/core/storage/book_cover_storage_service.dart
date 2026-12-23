@@ -51,6 +51,8 @@ class BookCoverStorageService {
     }
   }
 
+  static const embeddedPrefix = 'cover-embedded-';
+
   /// 書檔裡自帶的封面（EPUB）。存不下時照樣匯入，書架畫預設封面。檔名照
   /// 內容取：更新原檔換了封面時路徑跟著變，畫面才不會沿用舊圖。
   Future<void> storeEmbeddedCover(
@@ -61,7 +63,7 @@ class BookCoverStorageService {
     try {
       book.coverLocalPath = await _writeCover(
         book,
-        'cover-embedded-${sha1.convert(bytes)}$extension',
+        '$embeddedPrefix${sha1.convert(bytes)}$extension',
         bytes,
       );
     } catch (e, stack) {

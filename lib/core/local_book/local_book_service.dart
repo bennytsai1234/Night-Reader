@@ -430,10 +430,13 @@ class LocalBookService {
     // 新檔自帶的封面存好的路徑，和換掉的舊路徑；新檔沒有封面時照舊。
     String? newCover;
     String? oldCover;
+    // 上一次沒收乾淨的先收完，不然這次退回時會放回更早的舊檔。
+    if (await journal.exists()) await _recoverUpdate(journal, bookDao);
+    if (!await journal.exists()) await _finish(target, assets);
+    if (await _existsAnything('$target.old')) {
+      throw FileSystemException('上次更新留下的檔收不掉', '$target.old');
+    }
     try {
-      await _removeQuietly(journal.path);
-      await _removeQuietly('$target.new');
-      if (assets != null) await _removeQuietly(p.join(assets, _stagingName));
       // 先留紀錄再準備新檔：準備到一半被關掉，下次才找得到要清的檔。還沒有
       // 指紋，退回時不會動 [target]。
       await _writeJournal(journal, {
@@ -766,34 +769,52 @@ class LocalBookService {
         if (entity is File && entity.path.endsWith('.update.json')) entity,
     ];
     for (final journal in journals) {
-      final target = journal.path.substring(
-        0,
-        journal.path.length - '.update.json'.length,
+      await _recoverUpdate(journal, bookDao);
+    }
+  }
+
+  static Future<void> _recoverUpdate(File journal, BookDao bookDao) async {
+    final target = journal.path.substring(
+      0,
+      journal.path.length - '.update.json'.length,
+    );
+    try {
+      final entry = _lastEntry(
+        utf8.decode(await journal.readAsBytes(), allowMalformed: true),
       );
-      try {
-        final entry = _lastEntry(
-          utf8.decode(await journal.readAsBytes(), allowMalformed: true),
+      final bookUrl = entry['bookUrl'] as String?;
+      final fingerprint = entry['fingerprint'] as String?;
+      final assets = entry['assets'] as String?;
+      final added = [...?(entry['added'] as List?)?.whereType<String>()];
+      final book = bookUrl == null ? null : await bookDao.getByUrl(bookUrl);
+      if (fingerprint != null && book?.fileFingerprint == fingerprint) {
+        await _finish(target, assets);
+      } else {
+        await _rollBack(target, assets, fingerprint, added);
+      }
+      if (book != null) {
+        await _removeUnusedCovers(assets, book.coverLocalPath);
+      } else if (bookUrl != null) {
+        await _discardRemoved(
+          Book(bookUrl: bookUrl, origin: BookType.localOrigin),
+          target,
+          bookDao,
         );
-        final bookUrl = entry['bookUrl'] as String?;
-        final fingerprint = entry['fingerprint'] as String?;
-        final assets = entry['assets'] as String?;
-        final added = [...?(entry['added'] as List?)?.whereType<String>()];
-        final book = bookUrl == null ? null : await bookDao.getByUrl(bookUrl);
-        if (fingerprint != null && book?.fileFingerprint == fingerprint) {
-          await _finish(target, assets);
-        } else {
-          await _rollBack(target, assets, fingerprint, added);
-        }
-        if (bookUrl != null && book == null) {
-          await _discardRemoved(
-            Book(bookUrl: bookUrl, origin: BookType.localOrigin),
-            target,
-            bookDao,
-          );
-        }
-        await _removeQuietly(journal.path);
-      } catch (error, stackTrace) {
-        AppLog.e('復原沒做完的本地書更新失敗', error: error, stackTrace: stackTrace);
+      }
+      await _removeQuietly(journal.path);
+    } catch (error, stackTrace) {
+      AppLog.e('復原沒做完的本地書更新失敗', error: error, stackTrace: stackTrace);
+    }
+  }
+
+  /// 更新到一半留下的內嵌封面，書沒有在用的都拿掉。
+  static Future<void> _removeUnusedCovers(String? assets, String? used) async {
+    if (assets == null || !await Directory(assets).exists()) return;
+    await for (final file in Directory(assets).list()) {
+      final name = p.basename(file.path);
+      if (name.startsWith(BookCoverStorageService.embeddedPrefix) &&
+          (used == null || name != p.basename(used))) {
+        await _removeQuietly(file.path);
       }
     }
   }
