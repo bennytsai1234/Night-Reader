@@ -15,7 +15,16 @@ on:
         description: 要檢查的 APK 所在的 artifact；先裝選定的前版進入書架，再蓋上這份
         type: string
         required: true
+      heavy:
+        description: 發正式版前的重型檢查：從上一個正式版帶著書架升級、隨機亂點
+        type: boolean
+        default: false
   workflow_dispatch:
+    inputs:
+      heavy:
+        description: 跑重型檢查，從上一個正式版升到最新已發布的那一版
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -66,6 +75,22 @@ jobs:
             echo "PREVIOUS_APK=" >> "$GITHUB_ENV"
           fi
 
+      # 讀者多半從上一個正式版升上來；要檢查的那一版自己已經發布時跳過它。
+      - name: Download the last stable APK
+        if: inputs.heavy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for tag in $(gh release list --exclude-drafts --exclude-pre-releases --limit 3 --json tagName --jq '.[].tagName'); do
+            gh release download "$tag" --pattern '*arm64-v8a*.apk' --output "$RUNNER_TEMP/stable.apk" --clobber
+            cmp -s "$RUNNER_TEMP/stable.apk" "$RUNNER_TEMP/app.apk" && continue
+            echo "從正式版升級：$tag"
+            exit 0
+          done
+          echo "::error::找不到上一個正式版"
+          exit 1
+
       - name: Set up Java
         uses: actions/setup-java@v5
         with:
@@ -98,7 +123,10 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: bash tool/android_smoke.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/smoke" "$PREVIOUS_APK"
+          # 每一行各自執行，前一行失敗就停。重型先跑，之後移除夜讀，一般檢查照舊從頭來。
+          script: |
+            if [ "${{ inputs.heavy }}" = true ]; then bash tool/android_heavy.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/smoke" "$RUNNER_TEMP/stable.apk" && adb uninstall com.inkpage.reader; fi
+            bash tool/android_smoke.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/smoke" "$PREVIOUS_APK"
 
       - name: Upload screenshots and logs
         if: always()

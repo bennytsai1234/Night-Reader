@@ -1,0 +1,22 @@
+appId: com.inkpage.reader
+---
+# 蓋上這一版（或強制關掉）之後：書還在書架，打得開，翻得動。
+- launchApp
+- extendedWaitUntil:
+    visible: ".*山中月.*"
+    timeout: 90000
+- waitForAnimationToEnd
+- assertNotVisible: "這部分無法顯示"
+- takeScreenshot: check-1-shelf
+- tapOn: ".*山中月.*"
+- waitForAnimationToEnd:
+    timeout: 15000
+- assertNotVisible: "這部分無法顯示"
+- takeScreenshot: check-2-reader
+- swipe:
+    direction: UP
+- waitForAnimationToEnd
+- takeScreenshot: check-3-read
+- back
+- waitForAnimationToEnd
+- assertNotVisible: "這部分無法顯示"

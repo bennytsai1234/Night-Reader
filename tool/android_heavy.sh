@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# 發正式版前的重型模擬器檢查：從上一個正式版帶著書架與閱讀進度升級、強制關掉再開，
+# 最後斷網隨機亂點，確認書還在、沒有崩潰日誌。每一段印出過或沒過。
+#
+#   tool/android_heavy.sh <apk> <輸出資料夾> <上一個正式版的 apk>
+#
+# 亂點的種子印在紀錄裡，HEAVY_SEED 設成同一個數字就能重跑。
+set -uo pipefail
+
+apk=$1
+out=$2
+previous=$3
+root=$(cd "$(dirname "$0")/.." && pwd)
+package=com.inkpage.reader
+files="/sdcard/Android/data/$package/files"
+seed=${HEAVY_SEED:-$RANDOM}
+mkdir -p "$out"
+
+fail() {
+  echo "::error::$1"
+  adb exec-out screencap -p > "$out/heavy-last.png" || true
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 &&
+    adb pull /sdcard/ui.xml "$out/heavy-ui.xml" >/dev/null 2>&1
+  adb logcat -d -t 2000 > "$out/heavy-logcat.txt" || true
+  exit 1
+}
+
+walk() {
+  (cd "$out" && maestro test "$root/.maestro/$1.yaml") || fail "$2"
+  echo "== 過：$3"
+}
+
+no_crash() {
+  local listing name crashed=0
+  listing=$(adb shell "ls -1 $files") || fail "無法檢查崩潰日誌"
+  while IFS= read -r name; do
+    name=${name%$'\r'}
+    [[ $name == crash-*.log ]] || continue
+    adb pull "$files/$name" "$out/" >/dev/null || true
+    crashed=1
+  done <<< "$listing"
+  (( ! crashed )) || fail "$1留下了崩潰日誌"
+  echo "== 過：$1沒有崩潰日誌"
+}
+
+adb install "$previous" || fail "上一個正式版裝不上"
+walk bookshelf "上一個正式版未能進入書架" "上一個正式版裝好、開過一次"
+
+# 一本三章的書，用「以夜讀開啟」交給它。書名用簡繁同形的字。
+book="$out/山中月.txt"
+: > "$book"
+for title in '第一章 入山' '第二章 月出' '第三章 下山'; do
+  printf '%s\n' "$title" >> "$book"
+  for line in $(seq 40); do
+    printf '　　%s，第 %s 段。山路在月光下一直往前，走的人不急著回家。\n' "$title" "$line" >> "$book"
+  done
+done
+adb push "$book" "$files/山中月.txt" || fail "書放不進模擬器"
+adb shell am start -a android.intent.action.VIEW -t text/plain \
+  -d "file://$files/%E5%B1%B1%E4%B8%AD%E6%9C%88.txt" -n "$package/.MainActivity" ||
+  fail "書交不給夜讀"
+walk heavy-seed "上一個正式版加不進書、或讀不了" "上一個正式版加入一本書、讀了幾頁"
+
+adb shell am force-stop "$package"
+adb install -r "$apk" || fail "這一版蓋不上去"
+walk heavy-check "升級之後書不見了或打不開" "升級之後書還在、打得開"
+
+adb shell am force-stop "$package"
+walk heavy-check "強制關掉再開，書不見了或打不開" "強制關掉再開，書還在、打得開"
+no_crash "升級與重開"
+
+# 斷網亂點：不連到外面，也順便走過沒有網路的樣子。
+adb shell svc wifi disable
+adb shell svc data disable
+echo "== 亂點的種子：$seed"
+adb shell monkey -p "$package" -s "$seed" --throttle 150 \
+  --pct-touch 60 --pct-motion 25 --pct-nav 5 --pct-majornav 5 --pct-appswitch 5 \
+  --pct-syskeys 0 --pct-anyevent 0 -v "${HEAVY_EVENTS:-3000}" > "$out/monkey.txt" 2>&1
+code=$?
+adb shell svc wifi enable
+adb shell svc data enable
+(( code == 0 )) || fail "隨機亂點時閃退或沒有回應（種子 $seed）"
+grep -q 'Monkey finished' "$out/monkey.txt" || fail "隨機亂點沒有做完（種子 $seed）"
+no_crash "隨機亂點之後"

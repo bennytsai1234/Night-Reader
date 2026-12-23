@@ -1,0 +1,22 @@
+appId: com.inkpage.reader
+---
+# 上一個正式版：tool/android_heavy.sh 已經把書交給夜讀，等它出現在書架，打開讀到第二章。
+- extendedWaitUntil:
+    visible: ".*山中月.*"
+    timeout: 60000
+- waitForAnimationToEnd
+- takeScreenshot: seed-1-shelf
+- tapOn: ".*山中月.*"
+- waitForAnimationToEnd:
+    timeout: 15000
+- takeScreenshot: seed-2-reader
+- repeat:
+    times: 6
+    commands:
+      - swipe:
+          direction: UP
+      - waitForAnimationToEnd
+- takeScreenshot: seed-3-read
+- back
+- waitForAnimationToEnd
+- takeScreenshot: seed-4-back
