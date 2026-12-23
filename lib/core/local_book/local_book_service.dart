@@ -1379,8 +1379,8 @@ class LocalBookService {
 
   /// 這本 TXT 的目錄換成 [chapters]（同一個原檔重新分章：改編碼、分章規則
   /// 改了）。閱讀進度、書籤與標註照 [mapPosition] 從舊目錄 [oldChapters] 對到
-  /// 新目錄，錨點清掉，編碼與「前言」當成的簡介跟著換，存著的正文清掉，都在
-  /// 同一個交易裡。[readNow] 是讀者自己要換的（改編碼），位置移動的時間記成
+  /// 新目錄，錨點清掉；編碼、章名與範圍都沒變的那幾章裡的照舊不動。編碼與
+  /// 「前言」當成的簡介跟著換，存著的正文清掉，都在同一個交易裡。[readNow] 是讀者自己要換的（改編碼），位置移動的時間記成
   /// 現在、書排到書架前面；不是的（分章規則改了）不動時間，不當成讀者讀了、
   /// 也不當成比另一台新的進度。
   ///
@@ -1412,10 +1412,25 @@ class LocalBookService {
         await highlightDao?.watchByBook(current.name, current.author).first ??
         const <Highlight>[];
 
-    final progress = await mapPosition(
-      current.chapterIndex,
-      current.charOffset,
-    );
+    // 第幾章在新目錄裡一模一樣，裡面的位置不必換算。
+    bool same(int index) {
+      if (charset != current.charset ||
+          index < 0 ||
+          index >= oldChapters.length ||
+          index >= chapters.length) {
+        return false;
+      }
+      final (old, now) = (oldChapters[index], chapters[index]);
+      return old.title == now.title &&
+          old.start == now.start &&
+          old.end == now.end &&
+          old.isVolume == now.isVolume;
+    }
+
+    final stays = same(current.chapterIndex);
+    final progress = stays
+        ? (index: current.chapterIndex, charOffset: current.charOffset)
+        : await mapPosition(current.chapterIndex, current.charOffset);
     // 書籤與標註記的是顯示的章名（可能套過繁簡轉換與標題規則），用照章名
     // 找章的同一套對回舊目錄；對不到的（別的書留下的）不動。
     final movedBookmarks = <Bookmark>[];
@@ -1426,7 +1441,7 @@ class LocalBookService {
         oldTotalCount: 0,
         newChapters: oldChapters,
       );
-      if (!found.matched) continue;
+      if (!found.matched || same(found.index)) continue;
       final mapped = await mapPosition(found.index, item.charOffset);
       movedBookmarks.add(
         Bookmark(
@@ -1448,7 +1463,7 @@ class LocalBookService {
         oldTotalCount: 0,
         newChapters: oldChapters,
       );
-      if (!found.matched) continue;
+      if (!found.matched || same(found.index)) continue;
       final mapped = await mapPosition(found.index, item.charOffset);
       movedHighlights.add(
         Highlight(
@@ -1477,8 +1492,8 @@ class LocalBookService {
           chapterIndex: Value(progress.index),
           durChapterTitle: Value(chapters[progress.index].title),
           charOffset: Value(progress.charOffset),
-          visualOffsetPx: const Value(0.0),
-          readerAnchorJson: const Value(null),
+          visualOffsetPx: stays ? const Value.absent() : const Value(0.0),
+          readerAnchorJson: stays ? const Value.absent() : const Value(null),
           durChapterTime: readNow
               ? Value(DateTime.now().millisecondsSinceEpoch)
               : const Value.absent(),
