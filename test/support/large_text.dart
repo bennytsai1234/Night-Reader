@@ -65,10 +65,10 @@ final _looks = switch (Platform.environment['LARGE_TEXT_LOOKS']?.split(',')) {
   null => _usualLooks,
 };
 
-/// 日常只看最容易放不下的一種；其他大小、深色與一般字級在完整範圍看。
+/// 日常只看最容易放不下的窄手機：真的高度看固定在上下的列擠不擠得下，拉長的
+/// 看整頁；其他大小、深色與一般字級在完整範圍看。
 final _usualLooks = [
-  if (heavyTests || _shotsPath != null)
-    const _Look('窄手機', Size(360, 640), largestTextScale),
+  const _Look('窄手機', Size(360, 640), largestTextScale),
   _Look('窄手機整頁', const Size(360, 4000), largestTextScale, dark: heavyTests),
   if (heavyTests || _shotsPath != null) ...const [
     _Look('手機', Size(412, 915), largestTextScale),
