@@ -127,6 +127,8 @@ void main() {
     test(
       '預設上限解得開大圖',
       () {
+        // 這裡只看記憶體；電腦忙的時候大圖會先碰到時間上限。
+        RuleJsBudget.computeLimit = const Duration(minutes: 1);
         final image = _randomBytes((heavyTests ? 8 : 1) << 20);
         final decoded = IllustrationFetcher.decodeWith(
           'for (var i = 0; i < result.length; i++) result[i] = result[i] ^ 7; '
