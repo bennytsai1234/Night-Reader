@@ -118,7 +118,10 @@ class _Storage implements BookStorageService {
   final List<String> discarded;
 
   @override
-  Future<bool> discardBook(Book book) async {
+  Future<bool> discardBook(
+    Book book, {
+    bool Function(Book stored)? keepIf,
+  }) async {
     discarded.add(book.bookUrl);
     await books.deleteByUrl(book.bookUrl);
     return true;

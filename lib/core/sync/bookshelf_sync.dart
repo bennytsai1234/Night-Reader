@@ -267,6 +267,17 @@ class BookshelfSync extends SyncKind {
   @override
   Future<Map<String, SyncRecord>> apply(Map<String, SyncRecord> remote) async {
     final before = _networkBooks;
+    final compared = {
+      for (final books in before.values)
+        for (final book in books) book.bookUrl: book,
+    };
+    // 決定要套用之後讀者又改過、或移出又加回來的：留著，下次同步再比。
+    bool edited(Book book) => switch (compared[book.bookUrl]) {
+      final then? =>
+        then.syncTime != book.syncTime ||
+            _fingerprintOf(recordOf(then)) != _fingerprintOf(recordOf(book)),
+      null => true,
+    };
     final shelf = await _shelf();
     final added = <String>[];
     final applied = <String, SyncRecord>{};
@@ -280,7 +291,7 @@ class BookshelfSync extends SyncKind {
       if (record.deleted) {
         final storage = _storage ?? BookStorageService();
         for (final book in books) {
-          await storage.discardBook(book);
+          await storage.discardBook(book, keepIf: edited);
         }
         applied[key] = record;
         continue;
@@ -293,10 +304,19 @@ class BookshelfSync extends SyncKind {
         continue;
       }
       if (books.isNotEmpty) {
-        for (final book in books) {
-          await _writeUserFields(from: incoming, to: book);
-        }
-        applied[key] = recordOf(_latest(books));
+        final written = await _bookDao.transaction(() async {
+          final now = <Book>[];
+          for (final book in books) {
+            final stored = await _bookDao.getByUrl(book.bookUrl);
+            if (stored == null || edited(stored)) return null;
+            now.add(stored);
+          }
+          for (final book in now) {
+            await _writeUserFields(from: incoming, to: book);
+          }
+          return now;
+        });
+        if (written != null) applied[key] = recordOf(_latest(written));
         continue;
       }
       // 決定要套用時還在書架上，現在不在了：剛被移出（移出要等下載停下來，
@@ -304,43 +324,51 @@ class BookshelfSync extends SyncKind {
       // 同步送出移出。
       if (before.containsKey(key)) continue;
       if (incoming.bookUrl.isEmpty) continue;
-      // 這台曾經看過、沒加進書架的同一本（同一個網址）：留著它的目錄與進度。
-      final existing = await _bookDao.getByUrl(incoming.bookUrl);
-      // 同一本書在這台書架上用另一個書名或作者（開同步之前、停用同步期間
-      // 改過名，沒有改名紀錄）：兩台各留各的名字，這一筆留在雲端不動。記成
-      // 套用了的話，這台沒有這個鍵的書，下次同步會被當成這台移出書架、送出
-      // 刪除，刪掉另一台的書。
-      if (existing != null && existing.isInBookshelf) continue;
-      // 這台開著它（播放器聽著沒加進書架的有聲書）：不在背景改名、加進書架。
-      if (existing != null && _isOpen(ProgressSync.keyOf(existing))) continue;
-      if (existing != null) {
-        // 另一台把這本書改過名：跟著用新名字，鍵才和雲端這筆對得上。
-        if (ProgressSync.keyOf(existing) != key &&
-            ProgressSync.keyOf(incoming) == key &&
-            !existing.isInBookshelf) {
-          await _bookDao.renameBook(
-            existing.bookUrl,
-            name: incoming.name,
-            author: incoming.author,
-            type: incoming.type,
-          );
-          existing
-            ..name = incoming.name
-            ..author = incoming.author
-            ..type = incoming.type;
+      final joined = await _bookDao.transaction(() async {
+        // 讀完書架之後讀者自己剛加了同一本（用這台的書源）：不再加一本。這筆
+        // 不記成套用過，下次同步和那本合併。
+        if (await _onShelf(incoming)) return null;
+        // 這台曾經看過、沒加進書架的同一本（同一個網址）：留著它的目錄與進度。
+        final existing = await _bookDao.getByUrl(incoming.bookUrl);
+        // 同一本書在這台書架上用另一個書名或作者（開同步之前、停用同步期間
+        // 改過名，沒有改名紀錄）：兩台各留各的名字，這一筆留在雲端不動。記成
+        // 套用了的話，這台沒有這個鍵的書，下次同步會被當成這台移出書架、送出
+        // 刪除，刪掉另一台的書。
+        if (existing != null && existing.isInBookshelf) return null;
+        // 這台開著它（播放器聽著沒加進書架的有聲書）：不在背景改名、加進書架。
+        if (existing != null && _isOpen(ProgressSync.keyOf(existing))) {
+          return null;
         }
-        await _writeUserFields(from: incoming, to: existing);
-        await _bookDao.updateInBookshelf(existing.bookUrl, true);
-        existing.isInBookshelf = true;
-        _reportIfHeld(applied, key, existing);
-      } else {
+        if (existing != null) {
+          // 另一台把這本書改過名：跟著用新名字，鍵才和雲端這筆對得上。
+          if (ProgressSync.keyOf(existing) != key &&
+              ProgressSync.keyOf(incoming) == key &&
+              !existing.isInBookshelf) {
+            await _bookDao.renameBook(
+              existing.bookUrl,
+              name: incoming.name,
+              author: incoming.author,
+              type: incoming.type,
+            );
+            existing
+              ..name = incoming.name
+              ..author = incoming.author
+              ..type = incoming.type;
+          }
+          await _writeUserFields(from: incoming, to: existing);
+          await _bookDao.updateInBookshelf(existing.bookUrl, true);
+          existing.isInBookshelf = true;
+          return existing;
+        }
         if (incoming.syncTime == 0) {
           incoming.syncTime = DateTime.now().millisecondsSinceEpoch;
         }
         incoming.isInBookshelf = true;
         await _bookDao.upsert(incoming);
-        _reportIfHeld(applied, key, incoming);
-      }
+        return incoming;
+      });
+      if (joined == null) continue;
+      _reportIfHeld(applied, key, joined);
       added.add(incoming.bookUrl);
     }
     // 沒有加入或套用任何一本就不通知：書架與開著的頁面不必為了沒變的資料
@@ -350,6 +378,16 @@ class BookshelfSync extends SyncKind {
     }
     added.forEach(_download);
     return applied;
+  }
+
+  Future<bool> _onShelf(Book incoming) async {
+    final key = ProgressSync.nameKeyOf(incoming);
+    return (await _bookDao.getByRecordName(incoming.recordName)).any(
+      (book) =>
+          book.isInBookshelf &&
+          !book.isLocal &&
+          ProgressSync.nameKeyOf(book) == key,
+    );
   }
 
   /// 加進書架的書鍵和雲端這筆相同才回報成套用了。不同的（舊版沒帶類別的
