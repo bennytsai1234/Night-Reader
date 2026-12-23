@@ -14,6 +14,8 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/popups/popup_routes.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../support/heavy.dart';
+
 const _size = Size(400, 800);
 
 /// 彈出層開著時系統切換深淺：切換後的配色要和一開始就在那個深淺打開的
@@ -230,12 +232,18 @@ void main() {
     ),
   };
 
-  for (final MapEntry(key: name, value: open) in popups.entries) {
+  for (final (i, MapEntry(key: name, value: open)) in popups.entries.indexed) {
     for (final host in _Host.values) {
       for (final (start, end) in [
         (Brightness.light, Brightness.dark),
         (Brightness.dark, Brightness.light),
       ]) {
+        // 日常輪流搭配：每種彈出層一次，每種開法兩個方向都有；完整範圍才跑
+        // 全部組合。
+        final turn =
+            i % _Host.values.length == host.index &&
+            (i + i ~/ _Host.values.length).isEven == (end == Brightness.dark);
+        if (!turn && !heavyTests) continue;
         testWidgets('$name（${host.label}）：${start.name} 開著切到 ${end.name}，'
             '和直接在 ${end.name} 打開一樣', (tester) async {
           final expected = await render(
