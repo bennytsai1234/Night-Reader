@@ -63,21 +63,30 @@ class LocalComicService {
       for (final source in sources) source.path,
     ]);
     return _shelfTurn.withResource(() async {
-      final existing = await _bookWithAnyOf({...prints, ...related});
-      final book = existing ?? await _newBook(name ?? _nameOf(path));
       try {
-        return await _storeInto(
-          book,
-          existing: existing,
-          sources: sources,
-          prints: prints,
-          titles: titles,
-          fingerprint: fingerprint,
-          onProgress: onProgress,
-        );
-      } catch (_) {
-        await _discardUnfinished(book.bookUrl, prints);
-        rethrow;
+        final known = {...prints, ...related};
+        // 正在移出的那本等它移完再看，不往馬上要被刪掉的資料夾裡存。
+        if (await _bookWithAnyOf(known) case final leaving?) {
+          await LocalBookService.discardingDone(
+            LocalBookService.filePathOf(leaving),
+          );
+        }
+        final existing = await _bookWithAnyOf(known);
+        final book = existing ?? await _newBook(name ?? _nameOf(path));
+        try {
+          return await _storeInto(
+            book,
+            existing: existing,
+            sources: sources,
+            prints: prints,
+            titles: titles,
+            fingerprint: fingerprint,
+            onProgress: onProgress,
+          );
+        } catch (_) {
+          await _discardUnfinished(book.bookUrl, prints);
+          rethrow;
+        }
       } finally {
         LocalBookService.releasePlaces(_shelfTurn);
       }

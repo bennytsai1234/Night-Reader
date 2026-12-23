@@ -227,12 +227,20 @@ class LocalBookService {
     required ChapterDao chapterDao,
     required bool isTemporary,
   }) async {
-    final same = await bookDao.transaction(
+    Future<List<_ShelfBook>> find() => bookDao.transaction(
       () async => [
         for (final book in await bookDao.getInBookshelfByFingerprint(print))
           (book: book, revision: await bookDao.revisionOf(book.bookUrl)),
       ],
     );
+    var same = await find();
+    // 正在移出的那本等它移完再看一次：先說已經在書架上，書接著就不見了。
+    while (same.any((entry) => _isDiscarding(filePathOf(entry.book)))) {
+      for (final entry in same) {
+        await discardingDone(filePathOf(entry.book));
+      }
+      same = await find();
+    }
     if (same.isEmpty) return null;
     await _restoreMissingOriginal(
       [for (final entry in same) entry.book],
@@ -412,7 +420,7 @@ class LocalBookService {
     final isEpub = localBookExtensionFromPath(target) == 'epub';
     final assets = isEpub ? p.dirname(await epubTextPath(existing)) : null;
     final journal = File(_journalPathOf(target));
-    final wasMissing = !await _existsAnything(target);
+    var swapping = false;
     var committed = false;
     // 換好的 TXT 目錄：資料庫寫好、舊檔收掉之後才記下分章版本。
     List<BookChapter>? txtChapters;
@@ -461,13 +469,13 @@ class LocalBookService {
           'bookUrl': existing.bookUrl,
           'fingerprint': fingerprint,
           'assets': ?assets,
-          'wasMissing': wasMissing,
         }),
         flush: true,
       );
       await debugUpdateStep?.call('prepared');
       // 讀章時開著的舊檔要先關掉，Windows 上才換得掉。
       await closeOpenFile();
+      swapping = true;
       await _swapIn(target, assets);
       await debugUpdateStep?.call('swapped');
 
@@ -521,7 +529,7 @@ class LocalBookService {
     } catch (error) {
       if (!committed) {
         await closeOpenFile();
-        await _rollBack(target, assets, wasMissing: wasMissing);
+        await _rollBack(target, assets, swapping ? fingerprint : null);
         final stored = await bookDao.getByUrl(existing.bookUrl);
         if (stored == null) {
           await _discardRemoved(existing, target, bookDao);
@@ -623,17 +631,19 @@ class LocalBookService {
   }
 
   /// 這次換檔不算數：放回 `.old` 留著的舊檔與舊資料，丟掉準備好的新的。
-  /// [wasMissing]：換檔前原檔就不見了，沒有舊檔可放回，換上去的新檔也要拿掉，
-  /// 不然會照舊目錄讀到新檔。
+  /// 換檔前原檔就不見了的沒有舊檔可放回，換上去的新檔（指紋是 [fingerprint]）
+  /// 也要拿掉，不然會照舊目錄讀到新檔。`.new` 還在或 [fingerprint] 是 null 時
+  /// 還沒換上去，[target] 是讀者原本的檔，不動。
   static Future<void> _rollBack(
     String target,
-    String? assets, {
-    required bool wasMissing,
-  }) async {
+    String? assets,
+    String? fingerprint,
+  ) async {
     if (await _existsAnything('$target.old')) {
       await _removeQuietly(target);
       await _renameAny('$target.old', target);
-    } else if (wasMissing) {
+    } else if (!await _existsAnything('$target.new') &&
+        await _isFileOf(target, fingerprint)) {
       await _removeQuietly(target);
     }
     await _removeQuietly('$target.new');
@@ -645,6 +655,16 @@ class LocalBookService {
       await _renameAny('$live.old', live);
     }
     await _removeQuietly(p.join(assets, _stagingName));
+  }
+
+  /// [path] 是一個指紋為 [fingerprint] 的檔。讀不出來時當成不是，不刪。
+  static Future<bool> _isFileOf(String path, String? fingerprint) async {
+    if (fingerprint == null || !await File(path).exists()) return false;
+    try {
+      return await localBookFingerprint(path) == fingerprint;
+    } on FileSystemException {
+      return false;
+    }
   }
 
   /// 這次換檔算數：刪掉留著的舊檔、舊資料與暫存處。
@@ -716,14 +736,12 @@ class LocalBookService {
         String? bookUrl;
         String? fingerprint;
         String? assets;
-        var wasMissing = false;
         try {
           final json = jsonDecode(await journal.readAsString());
           if (json is Map) {
             bookUrl = json['bookUrl'] as String?;
             fingerprint = json['fingerprint'] as String?;
             assets = json['assets'] as String?;
-            wasMissing = json['wasMissing'] == true;
           }
         } on FormatException {
           // 紀錄沒寫完：資料庫一定還沒寫，退回。
@@ -732,7 +750,7 @@ class LocalBookService {
         if (fingerprint != null && book?.fileFingerprint == fingerprint) {
           await _finish(target, assets);
         } else {
-          await _rollBack(target, assets, wasMissing: wasMissing);
+          await _rollBack(target, assets, fingerprint);
         }
         if (bookUrl != null && book == null) {
           await _discardRemoved(
@@ -1072,6 +1090,7 @@ class LocalBookService {
   }) async {
     final dir = await AppStoragePaths.localBooksDir(ensureExists: true);
     if (p.equals(p.dirname(path), dir.path)) {
+      await claimPlace(path, _shelfTurn);
       return (path: path, created: false);
     }
 
@@ -1118,8 +1137,8 @@ class LocalBookService {
   /// 正在移出的本地書：原檔（漫畫是資料夾）的位置，與每一次刪完的時候。
   static final _discarding = <String, Set<Future<void>>>{};
 
-  /// 正在匯入的書選定的位置，與是哪一條匯入佔的。
-  static final _claimed = <String, Object>{};
+  /// 正在匯入的書選定的位置，與是哪幾條匯入佔的（本地書與漫畫各自排隊）。
+  static final _claimed = <String, Set<Object>>{};
 
   static String _placeKey(String path) => p.canonicalize(path);
 
@@ -1150,15 +1169,25 @@ class LocalBookService {
   /// 書。[owner] 這次匯入結束時用 [releasePlaces] 放開。佔住的期間，移出一本
   /// 早就不在的書（按了兩次）不會把剛放進來的檔刪掉（[isPlaceClaimed]）。
   static Future<void> claimPlace(String path, Object owner) async {
+    await discardingDone(path);
+    (_claimed[_placeKey(path)] ??= {}).add(owner);
+  }
+
+  static void releasePlaces(Object owner) => _claimed.removeWhere((_, owners) {
+    owners.remove(owner);
+    return owners.isEmpty;
+  });
+
+  /// 等 [path] 原本那本書移出、檔案刪完；沒有在移出就馬上好。
+  static Future<void> discardingDone(String path) async {
     final key = _placeKey(path);
     while (_discarding.containsKey(key)) {
       await Future.wait(_discarding[key]!.toList());
     }
-    _claimed[key] = owner;
   }
 
-  static void releasePlaces(Object owner) =>
-      _claimed.removeWhere((_, by) => identical(by, owner));
+  static bool _isDiscarding(String path) =>
+      _discarding.containsKey(_placeKey(path));
 
   /// 有別的匯入正要把書放在 [book] 的位置。
   static bool isPlaceClaimed(Book book) =>

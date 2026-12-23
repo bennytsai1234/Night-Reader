@@ -250,6 +250,39 @@ void main() {
     );
   });
 
+  test('正在移出、還沒從書架拿掉時又加入同一個檔：等移完再加入，書還在', () async {
+    final path = await pick('夜航.txt', v1);
+    final old = (await add(path))!;
+
+    final done = LocalBookService.markDiscarding([old]);
+    final again = add(path);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await books.deleteByUrl(old.bookUrl);
+    await chapters.deleteByBook(old.bookUrl);
+    await File(LocalBookService.filePathOf(old)).delete();
+    done();
+
+    final book = (await again)!;
+    expect((await books.getAll()).single.bookUrl, book.bookUrl);
+    expect(await File(LocalBookService.filePathOf(book)).exists(), isTrue);
+  });
+
+  test('原檔已經和選的檔一樣、換上去之前就失敗：原檔不能刪', () async {
+    final old = (await add(await pick('夜航.txt', v1)))!;
+    final target = File(LocalBookService.filePathOf(old));
+    await target.writeAsString(v2);
+    LocalBookService.debugUpdateStep = (at) async {
+      if (at == 'prepared') throw const FileSystemException('空間不足');
+    };
+
+    await expectLater(
+      add(await pick('夜航.txt', v2), askUpdate: (_) async => true),
+      throwsA(isA<FileSystemException>()),
+    );
+
+    expect(await target.readAsString(), v2);
+  });
+
   test('書換到新位置、畫面還沒收到通知就移出：照現在的位置移出', () async {
     final lost = await lostBook();
     final moved = (await add(await pick('夜航.txt', v1)))!;
