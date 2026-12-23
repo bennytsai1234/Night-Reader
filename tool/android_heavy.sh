@@ -4,7 +4,7 @@
 #
 #   tool/android_heavy.sh <apk> <輸出資料夾> <上一個正式版的 apk>
 #
-# 亂點的種子印在紀錄裡，HEAVY_SEED 設成同一個數字就能重跑。
+# 亂點的種子印在紀錄裡，HEAVY_SEED 設成第一輪的數字就能重跑。
 set -uo pipefail
 
 apk=$1
@@ -99,12 +99,18 @@ no_crash "升級與重開"
 
 # 斷網亂點：不連到外面，也順便走過沒有網路的樣子。
 go_offline
-echo "== 亂點的種子：$seed"
-adb shell monkey -p "$package" -s "$seed" --throttle 150 \
-  --pct-touch 60 --pct-motion 25 --pct-nav 5 --pct-majornav 5 --pct-appswitch 5 \
-  --pct-syskeys 0 --pct-anyevent 0 -v "${HEAVY_EVENTS:-3000}" > "$out/monkey.txt" 2>&1
-code=$?
+# 系統的下拉面板會蓋住夜讀，接著全點在面板上，所以先鎖住。分三輪，每輪都重新回到夜讀。
+adb shell cmd statusbar send-disable-flag statusbar-expansion || fail "鎖不住下拉面板"
+for round in 0 1 2; do
+  echo "== 亂點第 $((round + 1)) 輪，種子：$((seed + round))"
+  adb shell monkey -p "$package" -s "$((seed + round))" --throttle 150 \
+    --pct-touch 60 --pct-motion 25 --pct-nav 5 --pct-majornav 5 --pct-appswitch 5 \
+    --pct-syskeys 0 --pct-anyevent 0 -v "${HEAVY_EVENTS:-1000}" > "$out/monkey-$round.txt" 2>&1 ||
+    fail "隨機亂點時閃退或沒有回應（種子 $((seed + round))）"
+  grep -q 'Monkey finished' "$out/monkey-$round.txt" || fail "隨機亂點沒有做完（種子 $((seed + round))）"
+  adb exec-out screencap -p > "$out/monkey-$round.png" || true
+  adb shell dumpsys window | grep -m1 mCurrentFocus || true
+done
+adb shell cmd statusbar send-disable-flag none
 network enable
-(( code == 0 )) || fail "隨機亂點時閃退或沒有回應（種子 $seed）"
-grep -q 'Monkey finished' "$out/monkey.txt" || fail "隨機亂點沒有做完（種子 $seed）"
 no_crash "隨機亂點之後"

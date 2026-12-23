@@ -128,10 +128,10 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          # 每一行各自執行，前一行失敗就停。重型先跑，之後移除夜讀，一般檢查照舊從頭來。
+          # 每一行各自執行，前一行失敗就停。重型最後跑：它以亂點收尾，畫面停在哪裡不一定。
           script: |
-            if [ "${{ inputs.heavy }}" = true ]; then bash tool/android_heavy.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/smoke" "$RUNNER_TEMP/stable.apk" && adb uninstall com.inkpage.reader; fi
             bash tool/android_smoke.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/smoke" "$PREVIOUS_APK"
+            if [ "${{ inputs.heavy }}" = true ]; then adb uninstall com.inkpage.reader && bash tool/android_heavy.sh "$RUNNER_TEMP/app.apk" "$RUNNER_TEMP/smoke" "$RUNNER_TEMP/stable.apk"; fi
 
       - name: Upload screenshots and logs
         if: always()
