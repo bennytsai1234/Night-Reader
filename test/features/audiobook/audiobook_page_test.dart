@@ -32,6 +32,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/heavy.dart';
 import 'audiobook_test_doubles.dart';
 
 const _sourceUrl = 'https://audio.test';
@@ -218,10 +219,29 @@ void main() {
 
   // 淺色的 App 玻璃和清單卡片可以同色（紙墨都是白的）：控制區照閱讀選單的
   // 配色，才不會和底下的清單連成一片。
+  test('閱讀選單的底色和清單分得開：每種介面風格、深淺', () {
+    for (final style in AppStyle.values) {
+      for (final brightness in Brightness.values) {
+        final palette = style.of(brightness);
+        final menu = ReaderMenuStyle.fromPalette(palette);
+        expect(
+          (AppLayers.lightness(menu.background.withValues(alpha: 1)) -
+                  AppLayers.lightness(palette.surface))
+              .abs(),
+          greaterThan(5),
+          reason: '${style.name}、${brightness.name}',
+        );
+      }
+    }
+  });
+
+  // 控制區真的用上選單的配色：日常每種介面風格輪流配深淺，完整範圍才開全部
+  // 組合的頁面。
   for (final style in AppStyle.values) {
     for (final brightness in Brightness.values) {
-      testWidgets('the controls use the reader menu colours and stand out from '
-          'the list (${style.name}, ${brightness.name})', (tester) async {
+      if (!heavyTests && style.index % 2 != brightness.index) continue;
+      testWidgets('the controls use the reader menu colours '
+          '(${style.name}, ${brightness.name})', (tester) async {
         final book = _book();
         world = _World(AppDatabase.forTesting(NativeDatabase.memory()));
         await tester.runAsync(() async {
@@ -248,12 +268,6 @@ void main() {
             opaque(menu.background),
           );
         }
-        expect(
-          (AppLayers.lightness(opaque(menu.background)) -
-                  AppLayers.lightness(palette.surface))
-              .abs(),
-          greaterThan(5),
-        );
         expect(
           Theme.of(tester.element(find.byType(Slider))).colorScheme.onSurface,
           menu.foreground,
