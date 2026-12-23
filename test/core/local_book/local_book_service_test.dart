@@ -312,6 +312,7 @@ void main() {
 
     test('換到一半 App 被關掉：資料庫還沒寫的退回舊檔，寫好了的收尾成新檔', () async {
       for (final (step, committed) in [
+        ('copied', false),
         ('prepared', false),
         ('swapped', false),
         ('committed', true),

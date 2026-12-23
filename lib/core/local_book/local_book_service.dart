@@ -422,6 +422,8 @@ class LocalBookService {
     final journal = File(_journalPathOf(target));
     var swapping = false;
     var committed = false;
+    // 舊檔沒有、新檔才有的資料（例如新版才加了插圖），退回時直接拿掉。
+    final added = <String>[];
     // 換好的 TXT 目錄：資料庫寫好、舊檔收掉之後才記下分章版本。
     List<BookChapter>? txtChapters;
     final ({List<BookChapter> chapters, String charset}) parsed;
@@ -429,9 +431,17 @@ class LocalBookService {
     String? newCover;
     String? oldCover;
     try {
+      await _removeQuietly(journal.path);
       await _removeQuietly('$target.new');
       if (assets != null) await _removeQuietly(p.join(assets, _stagingName));
+      // 先留紀錄再準備新檔：準備到一半被關掉，下次才找得到要清的檔。還沒有
+      // 指紋，退回時不會動 [target]。
+      await _writeJournal(journal, {
+        'bookUrl': existing.bookUrl,
+        'assets': ?assets,
+      });
       await File(path).copy('$target.new');
+      await debugUpdateStep?.call('copied');
       if (isEpub) {
         final info = await EpubParser.convert(
           '$target.new',
@@ -464,14 +474,17 @@ class LocalBookService {
         }
       }
       if (parsed.chapters.isEmpty) throw LocalBookContentException('分不出章節');
-      await journal.writeAsString(
-        jsonEncode({
-          'bookUrl': existing.bookUrl,
-          'fingerprint': fingerprint,
-          'assets': ?assets,
-        }),
-        flush: true,
-      );
+      if (assets != null) {
+        for (final name in _epubAssets) {
+          if (!await _existsAnything(p.join(assets, name))) added.add(name);
+        }
+      }
+      await _writeJournal(journal, {
+        'bookUrl': existing.bookUrl,
+        'fingerprint': fingerprint,
+        'assets': ?assets,
+        'added': added,
+      });
       await debugUpdateStep?.call('prepared');
       // 讀章時開著的舊檔要先關掉，Windows 上才換得掉。
       await closeOpenFile();
@@ -529,7 +542,7 @@ class LocalBookService {
     } catch (error) {
       if (!committed) {
         await closeOpenFile();
-        await _rollBack(target, assets, swapping ? fingerprint : null);
+        await _rollBack(target, assets, swapping ? fingerprint : null, added);
         final stored = await bookDao.getByUrl(existing.bookUrl);
         if (stored == null) {
           await _discardRemoved(existing, target, bookDao);
@@ -617,6 +630,27 @@ class LocalBookService {
 
   static String _journalPathOf(String target) => '$target.update.json';
 
+  /// 一行一筆往後加，以最後一筆完整的為準：寫到一半被關掉時，前一筆還在。
+  static Future<void> _writeJournal(File journal, Map<String, Object> entry) =>
+      journal.writeAsString(
+        '${jsonEncode(entry)}\n',
+        mode: FileMode.append,
+        flush: true,
+      );
+
+  static Map<String, dynamic> _lastEntry(String journal) {
+    for (final line in LineSplitter.split(journal).toList().reversed) {
+      try {
+        if (jsonDecode(line) case final Map<String, dynamic> entry) {
+          return entry;
+        }
+      } on FormatException {
+        // 這一筆沒寫完。
+      }
+    }
+    return const {};
+  }
+
   /// 換上準備好的新檔與轉好的資料，舊的改名成 `.old` 留著。
   static Future<void> _swapIn(String target, String? assets) async {
     if (await _existsAnything(target)) await _renameAny(target, '$target.old');
@@ -633,11 +667,12 @@ class LocalBookService {
   /// 這次換檔不算數：放回 `.old` 留著的舊檔與舊資料，丟掉準備好的新的。
   /// 換檔前原檔就不見了的沒有舊檔可放回，換上去的新檔（指紋是 [fingerprint]）
   /// 也要拿掉，不然會照舊目錄讀到新檔。`.new` 還在或 [fingerprint] 是 null 時
-  /// 還沒換上去，[target] 是讀者原本的檔，不動。
+  /// 還沒換上去，[target] 是讀者原本的檔，不動。[added] 是換檔前沒有的資料。
   static Future<void> _rollBack(
     String target,
     String? assets,
     String? fingerprint,
+    List<String> added,
   ) async {
     if (await _existsAnything('$target.old')) {
       await _removeQuietly(target);
@@ -650,9 +685,12 @@ class LocalBookService {
     if (assets == null) return;
     for (final name in _epubAssets) {
       final live = p.join(assets, name);
-      if (!await _existsAnything('$live.old')) continue;
-      await _removeQuietly(live);
-      await _renameAny('$live.old', live);
+      if (await _existsAnything('$live.old')) {
+        await _removeQuietly(live);
+        await _renameAny('$live.old', live);
+      } else if (added.contains(name)) {
+        await _removeQuietly(live);
+      }
     }
     await _removeQuietly(p.join(assets, _stagingName));
   }
@@ -733,24 +771,18 @@ class LocalBookService {
         journal.path.length - '.update.json'.length,
       );
       try {
-        String? bookUrl;
-        String? fingerprint;
-        String? assets;
-        try {
-          final json = jsonDecode(await journal.readAsString());
-          if (json is Map) {
-            bookUrl = json['bookUrl'] as String?;
-            fingerprint = json['fingerprint'] as String?;
-            assets = json['assets'] as String?;
-          }
-        } on FormatException {
-          // 紀錄沒寫完：資料庫一定還沒寫，退回。
-        }
+        final entry = _lastEntry(
+          utf8.decode(await journal.readAsBytes(), allowMalformed: true),
+        );
+        final bookUrl = entry['bookUrl'] as String?;
+        final fingerprint = entry['fingerprint'] as String?;
+        final assets = entry['assets'] as String?;
+        final added = [...?(entry['added'] as List?)?.whereType<String>()];
         final book = bookUrl == null ? null : await bookDao.getByUrl(bookUrl);
         if (fingerprint != null && book?.fileFingerprint == fingerprint) {
           await _finish(target, assets);
         } else {
-          await _rollBack(target, assets, fingerprint);
+          await _rollBack(target, assets, fingerprint, added);
         }
         if (bookUrl != null && book == null) {
           await _discardRemoved(

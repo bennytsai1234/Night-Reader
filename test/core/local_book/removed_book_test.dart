@@ -319,7 +319,7 @@ void main() {
     ),
     ('指著別台裝置的位置', () => lostBook()),
   ]) {
-    for (final step in ['prepared', 'swapped']) {
+    for (final step in ['copied', 'prepared', 'swapped']) {
       test('原檔不見（$where）時更新，做到 $step 被關掉：不會照舊目錄讀到新檔', () async {
         final lost = await lose();
         final path = await pick('夜航.txt', v2);
