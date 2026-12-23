@@ -239,10 +239,14 @@ void main() {
         (Brightness.dark, Brightness.light),
       ]) {
         // 日常輪流搭配：每種彈出層一次，每種開法兩個方向都有；完整範圍才跑
-        // 全部組合。
+        // 全部組合。長按預覽另外配閱讀選單：它自己帶主題過去，和面板不同路。
         final turn =
             i % _Host.values.length == host.index &&
-            (i + i ~/ _Host.values.length).isEven == (end == Brightness.dark);
+                (i + i ~/ _Host.values.length).isEven ==
+                    (end == Brightness.dark) ||
+            name == '長按預覽選單' &&
+                host == _Host.readerMenu &&
+                end == Brightness.dark;
         if (!turn && !heavyTests) continue;
         testWidgets('$name（${host.label}）：${start.name} 開著切到 ${end.name}，'
             '和直接在 ${end.name} 打開一樣', (tester) async {
