@@ -67,16 +67,22 @@ class BookStorageService {
 
   /// 刪掉 [book] 與它的目錄、正文、下載任務和檔案。資料庫裡已經沒有這本、
   /// 或等的途中換了一本時傳回 false。
-  Future<bool> discardBook(Book book) async {
+  Future<bool> discardBook(
+    Book book, {
+    bool Function(Book stored)? keepIf,
+  }) async {
     final done = LocalBookService.markDiscarding([book]);
     try {
-      return await _discardBook(book);
+      return await _discardBook(book, keepIf);
     } finally {
       done();
     }
   }
 
-  Future<bool> _discardBook(Book book) async {
+  Future<bool> _discardBook(
+    Book book,
+    bool Function(Book stored)? keepIf,
+  ) async {
     final url = book.bookUrl;
     final revision = await _bookDao.revisionOf(url);
     // 下載收尾可能還要寫資料庫，先在交易外等。等到刪書提交才放行新任務。
@@ -87,7 +93,8 @@ class BookStorageService {
         final stored = await _bookDao.getByUrl(url);
         if (stored != null &&
             (stored.origin != book.origin ||
-                stored.isInBookshelf && !book.isInBookshelf)) {
+                stored.isInBookshelf && !book.isInBookshelf ||
+                (keepIf?.call(stored) ?? false))) {
           return false;
         }
         found = stored != null;

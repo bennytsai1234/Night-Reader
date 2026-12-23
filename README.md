@@ -58,11 +58,11 @@ flutter run                            # 接上手機或模擬器；開發版套
 
 `lib/**/*.g.dart`（Drift 產生的程式）已進版控，不手改；改了資料表或 DAO 用 `dart run build_runner build` 重新產生，CI 會檢查產生的結果和提交一致。
 
-**測試與檢查**：`tool/flutter_test.sh <測試檔或資料夾>` 只跑受影響的測試；`flutter analyze` 與 `dart format` 要乾淨。PR 和推送至 `beta` 時由 CI 跑全套測試，僅改 Markdown 或 `docs/` 時略過。
+**測試與檢查**：`tool/flutter_test.sh <測試檔或資料夾>` 只跑受影響的測試；`flutter analyze` 與 `dart format` 要乾淨。CI 在 PR 上跑受影響的測試、推上 `beta` 時跑全部，僅改 Markdown 或 `docs/` 時略過；發正式版前跑完整範圍，加上大量隨機操作與模擬器升級檢查。
 
 **本機建 APK（只做驗證，不是發布）**：`flutter build apk --release --split-per-abi --target-platform android-arm64`。沒有簽章金鑰時，release 會退回用 debug 金鑰簽，不能當正式版發。
 
-**分支**：日常改動從 `beta`（預設分支）開分支、開 PR 回 `beta`，PR 標題用 Conventional Commits（`fix(reader): …`）；`main` 只快轉到 `beta` 上用過沒問題的提交，用來發正式版。
+**分支**：日常改動從 `beta`（預設分支）開分支、開 PR 回 `beta`，PR 標題用 Conventional Commits（`fix(reader): …`）；`main` 只快轉到 `beta` 上通過發版前完整檢查的提交，用來發正式版。
 
 正式版本與測試版都可從 [GitHub Releases](https://github.com/bennytsai1234/Night-Reader/releases) 下載。建置設定見 [Android 與 iOS 發布流程](.github/workflows/android-release.yml)。
 

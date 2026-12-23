@@ -230,6 +230,26 @@ void main() {
     },
   );
 
+  test('在書籍詳情移出又加回來，加入書架的時間重新算', () async {
+    final book = bookAt(oldUrl, 'https://old.example', inShelf: true)
+      ..syncTime = 77;
+    await db.bookDao.upsert(book);
+    final provider = await openDetail(
+      book: book,
+      storage: BookStorageService(
+        bookDao: db.bookDao,
+        chapterDao: db.chapterDao,
+      ),
+    );
+    expect((await provider.setInBookshelf(false)).success, isTrue);
+    final before = DateTime.now().millisecondsSinceEpoch;
+    expect((await provider.setInBookshelf(true)).success, isTrue);
+    expect(
+      (await db.bookDao.getByUrl(oldUrl))!.syncTime,
+      greaterThanOrEqualTo(before),
+    );
+  });
+
   group('編輯資訊時書已移出書架', () {
     BookStorageService storage() => BookStorageService(
       bookDao: db.bookDao,

@@ -313,14 +313,25 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
       false;
 
   /// 加入書架：加入的記號，與手上的書整理好的章名（[Book.fillChapterTitle]）。
-  Future<void> saveJoinedShelf(Book book) => writeFields(
-    book,
-    BooksCompanion(
-      isInBookshelf: Value(book.isInBookshelf),
-      syncTime: Value(book.syncTime),
-      durChapterTitle: Value(book.durChapterTitle),
-    ),
-  );
+  Future<void> saveJoinedShelf(Book book) => transaction(() async {
+    book.syncTime = _joinedTime(await getByUrl(book.bookUrl));
+    await writeFields(
+      book,
+      BooksCompanion(
+        isInBookshelf: Value(book.isInBookshelf),
+        syncTime: Value(book.syncTime),
+        durChapterTitle: Value(book.durChapterTitle),
+      ),
+    );
+  });
+
+  /// 加入書架的時間：已經在書架上的不變，其餘是現在。移出又加回來的也算重新
+  /// 加入，不沿用頁面手上那份的舊時間：同步靠它分出雲端的刪除是在加入之前
+  /// 還是之後（ADR 0039）。
+  static int _joinedTime(Book? stored) =>
+      stored != null && stored.isInBookshelf && stored.syncTime != 0
+      ? stored.syncTime
+      : DateTime.now().millisecondsSinceEpoch;
 
   /// 從閱讀器加入書架：閱讀位置與加入書架的記號；[withChapterCount] 時連目錄
   /// 章數（這次才存進閱讀器手上的目錄時）。
@@ -329,16 +340,13 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
         // 開書後可能又收到別台的進度。和翻頁一樣，位置移動的時間只往後走。
         final stored = await getByUrl(entry.bookUrl);
         final now = DateTime.now().millisecondsSinceEpoch;
-        final syncTime = stored?.syncTime ?? 0;
         final book = entry.copyWith(
           progressTime: _later(
             now,
             max(entry.progressTime, stored?.progressTime ?? 0),
           ),
           durChapterTime: now,
-          syncTime: syncTime != 0
-              ? syncTime
-              : (entry.syncTime != 0 ? entry.syncTime : now),
+          syncTime: _joinedTime(stored),
         );
         await writeFields(
           book,

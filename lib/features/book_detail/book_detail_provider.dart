@@ -898,9 +898,6 @@ class BookDetailProvider extends ChangeNotifier {
   /// 範圍之後觸發（[_queueStorageDownload]）。
   Future<void> _joinShelfForDownload() async {
     _book.isInBookshelf = true;
-    if (_book.syncTime == 0) {
-      _book.syncTime = DateTime.now().millisecondsSinceEpoch;
-    }
     _book.fillChapterTitle(_allChapters);
     await _bookDao.saveJoinedShelf(_book);
     AppEventBus().fire(AppEventBus.upBookshelf);
@@ -1139,9 +1136,6 @@ class BookDetailProvider extends ChangeNotifier {
         // 換好的那本可能是按下之前就照還不在書架上的書準備的：存之前照這次
         // 的要求記上。
         _book.isInBookshelf = true;
-        if (_book.syncTime == 0) {
-          _book.syncTime = DateTime.now().millisecondsSinceEpoch;
-        }
         _book.fillChapterTitle(_allChapters);
         await _bookDao.saveJoinedShelf(_book);
         await _saveChapterMetadataIfPossible();

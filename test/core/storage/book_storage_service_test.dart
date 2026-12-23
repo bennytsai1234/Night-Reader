@@ -249,9 +249,12 @@ class _BeforeDiscard extends BookStorageService {
   final Future<void> Function() before;
 
   @override
-  Future<bool> discardBook(Book book) async {
+  Future<bool> discardBook(
+    Book book, {
+    bool Function(Book stored)? keepIf,
+  }) async {
     await before();
-    return super.discardBook(book);
+    return super.discardBook(book, keepIf: keepIf);
   }
 }
 
@@ -261,5 +264,8 @@ class _NeverDiscards extends BookStorageService {
     : super(bookDao: books, chapterDao: chapters);
 
   @override
-  Future<bool> discardBook(Book book) async => false;
+  Future<bool> discardBook(
+    Book book, {
+    bool Function(Book stored)? keepIf,
+  }) async => false;
 }
