@@ -78,7 +78,7 @@ bool _followed(String file) =>
     (file.startsWith('lib/') || file.startsWith('test/')) &&
     !file.endsWith('flutter_test_config.dart');
 
-/// 條件匯入（`if (dart.library.io) '…'`）的每一個檔都算。
+/// 條件匯入（依平台挑檔）的每一個檔都算。
 Iterable<String> _imports(String package, String file, String text) sync* {
   for (final directive in _directive.allMatches(text)) {
     for (final quoted in _quoted.allMatches(directive[1]!)) {
