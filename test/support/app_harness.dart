@@ -617,9 +617,14 @@ bool readerSettled() {
 }
 
 /// 點書架上的書開閱讀器，等正文排好、載入的紙掀開。
-Future<void> openReader(WidgetTester tester, [String name = '夜雨聽書']) async {
+/// 最多等 [rounds] 輪；確認「等不到就失敗」的測試給小的數字，不用等滿。
+Future<void> openReader(
+  WidgetTester tester, [
+  String name = '夜雨聽書',
+  int rounds = 300,
+]) async {
   await tester.tap(find.text(name).first);
-  for (var i = 0; i < 300; i++) {
+  for (var i = 0; i < rounds; i++) {
     await settleRound(tester, i, const Duration(milliseconds: 50));
     if (!readerSettled() || visibleVeil() != null) continue;
     await waitForText(tester);
@@ -635,7 +640,7 @@ Future<void> openReader(WidgetTester tester, [String name = '夜雨聽書']) asy
     }
     throw StateError('《$name》掀開載入畫面後沒有可閱讀的內容');
   }
-  throw StateError('《$name》推進 300 格後閱讀頁仍未就緒');
+  throw StateError('《$name》推進 $rounds 格後閱讀頁仍未就緒');
 }
 
 /// 掀到一半仍遮著正文，直到完全掀開才算沒有紙。
@@ -648,23 +653,26 @@ LoadingVeilController? visibleVeil() {
 }
 
 /// 換章、重排時會再蓋上，連續五輪沒遮住才算排好。
-Future<void> waitForVeilClear(Future<void> Function() advance) async {
+Future<void> waitForVeilClear(
+  Future<void> Function() advance, {
+  int rounds = 300,
+}) async {
   // 掀開的那一輪不算，掀完後仍要觀察完整五輪的進度條。
   var wasClear = visibleVeil() == null;
   var clear = 0;
-  for (var i = 0; i < 300; i++) {
+  for (var i = 0; i < rounds; i++) {
     await advance();
     final isClear = visibleVeil() == null;
     clear = wasClear && isClear ? clear + 1 : 0;
     wasClear = isClear;
     if (clear == 5) return;
   }
-  throw StateError('等待正文 300 輪後載入的紙仍未連續五輪掀開');
+  throw StateError('等待正文 $rounds 輪後載入的紙仍未連續五輪掀開');
 }
 
-Future<void> waitForText(WidgetTester tester) async {
+Future<void> waitForText(WidgetTester tester, {int rounds = 300}) async {
   var round = 0;
-  await waitForVeilClear(() => settleRound(tester, round++));
+  await waitForVeilClear(() => settleRound(tester, round++), rounds: rounds);
   await settle(tester, const Duration(milliseconds: 600));
   if (visibleVeil() != null) throw StateError('等待正文結束時載入的紙又蓋上了');
 }

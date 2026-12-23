@@ -52,6 +52,7 @@ import 'package:night_reader/features/search/search_model.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:night_reader/core/storage/moved_chapters.dart';
 
+import '../../support/heavy.dart';
 import '../../test_helper.dart';
 
 // 送進書源 isolate 的工作都在頂層函式裡建立，只捕捉參數（見
@@ -1590,14 +1591,19 @@ void main() {
       );
     });
 
-    test('java.get stops when the site never answers', () async {
-      final watch = Stopwatch()..start();
-      final code = await _evaluateJs(
-        'String(java.get("$baseUrl/hang", {}).statusCode())',
-      );
-      expect(code, '500');
-      expect(watch.elapsed, lessThan(const Duration(seconds: 40)));
-    }, timeout: const Timeout(Duration(seconds: 60)));
+    test(
+      'java.get stops when the site never answers',
+      () async {
+        final watch = Stopwatch()..start();
+        final code = await _evaluateJs(
+          'String(java.get("$baseUrl/hang", {}).statusCode())',
+        );
+        expect(code, '500');
+        expect(watch.elapsed, lessThan(const Duration(seconds: 40)));
+      },
+      skip: dailySkip,
+      timeout: const Timeout(Duration(seconds: 60)),
+    );
 
     // 同 Legado：cacheFile、importScript 與網址的 queryTTF 照書源的請求抓
     // （書源標頭、登入、網址選項）。

@@ -312,6 +312,8 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ needs.plan-release.outputs.target_sha }}
+      # 正式版多跑重型測試，測試版跑日常範圍。
+      heavy: ${{ github.ref == 'refs/heads/main' }}
 
   # 建置不等程式驗證，和驗證同時跑；發出去（打 tag、建 Release）在下面的 publish-apk，
   # 要驗證也通過才做。

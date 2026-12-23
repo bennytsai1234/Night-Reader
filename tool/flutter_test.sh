@@ -9,11 +9,23 @@
 #
 #   tool/flutter_test.sh [flutter test 的參數…]   例：tool/flutter_test.sh test/features/bookmarks
 #                                                   FLUTTER_TEST_WALL=60m tool/flutter_test.sh test/frame_budget
+#   tool/flutter_test.sh --affected                 只跑受改動影響的檔（tool/affected_tests.dart）
+#   HEAVY_TESTS=1 tool/flutter_test.sh …            完整範圍（test/support/heavy.dart）
 # 結束碼照 flutter test；超過時間是 124。
 #
 # 只在同一工作區排隊，等待不計入測試時限。
 set -o pipefail
 source "$(dirname "$0")/test_resources.sh" || exit 1
+if [[ ${1:-} == --affected ]]; then
+  shift
+  affected=$(dart "$(dirname "$0")/affected_tests.dart") || exit 1
+  if [[ -z $affected ]]; then exit 0; fi
+  # Git Bash 在 Windows 讀到的行尾是 CRLF。
+  mapfile -t affected <<< "${affected//$'\r'/}"
+  # Windows 的命令列放不下幾百個檔名；影響這麼廣就跑全部。
+  if (( ${#affected[@]} > 200 )); then affected=(); fi
+  set -- "$@" "${affected[@]}"
+fi
 nr_test_slot || exit 1
 if [[ $OSTYPE == linux* ]]; then
   nr_args=()

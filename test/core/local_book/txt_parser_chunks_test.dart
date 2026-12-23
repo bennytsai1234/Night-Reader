@@ -7,7 +7,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/core/utils/encoding_detect.dart';
 
+import '../../support/heavy.dart';
 import '../../support/txt_split_reference.dart';
+
+/// 每份內容預設試的塊大小。
+final _chunks = heavyTests
+    ? const [16, 17, 31, 64, 97, 256, 1000, 4096]
+    : const [31, 97, 1000];
 
 /// 一塊一塊讀的分章（[TxtParser.splitChapters]）和整份讀進來的切法
 /// （[TxtSplitReference]）比：章名、位元組範圍、分卷、簡介與編碼都要一樣。
@@ -27,7 +33,7 @@ void main() {
     Uint8List bytes, {
     String? charset,
     RegExp? pattern,
-    List<int> chunks = const [16, 17, 31, 64, 97, 256, 1000, 4096],
+    List<int>? chunks,
     String? reason,
   }) async {
     final file = File('${dir.path}/${serial++}.txt');
@@ -37,7 +43,11 @@ void main() {
       customPattern: pattern,
       charset: charset,
     );
-    for (final size in [...chunks, TxtParser.defaultChunkBytes]) {
+    for (final size in [
+      ...?chunks,
+      if (chunks == null) ..._chunks,
+      TxtParser.defaultChunkBytes,
+    ]) {
       final actual = await TxtParser(
         file,
         chunkBytes: size,
@@ -174,7 +184,7 @@ void main() {
         await same(
           encode(text, charset, bom: bom),
           reason: charset,
-          chunks: [17, 97, 4096],
+          chunks: heavyTests ? const [17, 97, 4096] : const [97],
         );
       }
     });
@@ -185,7 +195,7 @@ void main() {
         await same(
           encode(text, charset, bom: bom),
           reason: charset,
-          chunks: [17, 97, 4096],
+          chunks: heavyTests ? const [17, 97, 4096] : const [97],
         );
       }
     });
@@ -250,7 +260,7 @@ void main() {
 
   // 用很小的塊讀幾萬次檔，Windows 上會超過預設的 30 秒。
   test('隨機內容、隨機塊大小都和整份切的一樣', () async {
-    final random = Random(20261203);
+    final random = Random(testSeed);
     const pieces = [
       '字',
       '他說',
@@ -281,7 +291,7 @@ void main() {
       4 => '第${random.nextInt(9)}卷',
       _ => '第\n${random.nextInt(9)}章 跨行',
     };
-    for (var round = 0; round < 24; round++) {
+    for (var round = 0; round < (heavyTests ? 60 : 4); round++) {
       final buffer = StringBuffer();
       final target = 20000 + random.nextInt(160000);
       while (buffer.length < target) {
@@ -310,10 +320,10 @@ void main() {
         bytes,
         charset: random.nextBool() ? charset : null,
         chunks: [16 + random.nextInt(300), 300 + random.nextInt(5000)],
-        reason: 'round $round $charset',
+        reason: '種子 $testSeed round $round $charset',
       );
     }
-  }, timeout: const Timeout(Duration(minutes: 3)));
+  }, timeout: const Timeout(Duration(minutes: 8)));
 
   test('一章的字數一塊一塊算，和整段解碼的長度一樣', () async {
     for (final (charset, bom) in encodings) {

@@ -7,6 +7,7 @@ import 'package:night_reader/core/storage/bounded_zip_archive.dart';
 import 'package:path/path.dart' as p;
 
 import '../../support/archive_fixtures.dart';
+import '../../support/heavy.dart';
 
 Uint8List noise(int length, int seed) => Uint8List.fromList([
   for (var i = 0; i < length; i += 1) (i * 31 + seed * 7 + (i >> 3)) & 0xff,
@@ -185,9 +186,18 @@ void main() {
     );
   });
 
-  test('十萬個項目先看結尾宣告的數量就擋，不先讀整個目錄', () {
+  // 完整範圍用真的上限與十萬個項目，超過 65535 個時是 Zip64 檔。
+  test('項目太多時先看結尾宣告的數量就擋，不先讀整個目錄', () {
+    final count = heavyTests ? 100000 : 2000;
+    final limits = heavyTests
+        ? ArchiveLimits.backup
+        : const ArchiveLimit(
+            maxTotalBytes: 1 << 30,
+            maxEntryBytes: 1 << 20,
+            maxEntries: 1000,
+          );
     final source = Archive();
-    for (var i = 0; i < 100000; i += 1) {
+    for (var i = 0; i < count; i += 1) {
       source.addFile(ArchiveFile.bytes('f$i', const []));
     }
     final path = write(
@@ -196,28 +206,28 @@ void main() {
     );
 
     expect(
-      () => BoundedZipArchive.open(path, limits: ArchiveLimits.backup),
+      () => BoundedZipArchive.open(path, limits: limits),
       throwsA(
         isA<ArchiveLimitException>().having(
           (error) => error.message,
           'message',
-          allOf(contains('50000'), contains('上限')),
+          allOf(contains('${limits.maxEntries}'), contains('上限')),
         ),
       ),
     );
 
-    // 同一個 Zip64 檔放寬項目數上限後照常開；確認宣告的數量讀得對。
+    // 同一個檔放寬項目數上限後照常開；確認宣告的數量讀得對。
     final archive = BoundedZipArchive.open(
       path,
-      limits: const ArchiveLimit(
+      limits: ArchiveLimit(
         maxTotalBytes: 1 << 30,
         maxEntryBytes: 1 << 20,
-        maxEntries: 100000,
+        maxEntries: count,
       ),
     );
     addTearDown(archive.close);
-    expect(archive.files, hasLength(100000));
-    expect(archive.read('f99999'), isEmpty);
+    expect(archive.files, hasLength(count));
+    expect(archive.read('f${count - 1}'), isEmpty);
   });
 
   test('同一個工作跨好幾次解壓縮一起算總量；同一項目不算兩次', () {
