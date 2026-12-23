@@ -63,21 +63,33 @@ class LocalComicService {
       for (final source in sources) source.path,
     ]);
     return _shelfTurn.withResource(() async {
-      final existing = await _bookWithAnyOf({...prints, ...related});
-      final book = existing ?? await _newBook(name ?? _nameOf(path));
       try {
-        return await _storeInto(
-          book,
-          existing: existing,
-          sources: sources,
-          prints: prints,
-          titles: titles,
-          fingerprint: fingerprint,
-          onProgress: onProgress,
-        );
-      } catch (_) {
-        await _discardUnfinished(book.bookUrl, prints);
-        rethrow;
+        final known = {...prints, ...related};
+        // 正在移出的那本等它移完再看，不往馬上要被刪掉的資料夾裡存。
+        var existing = await _bookWithAnyOf(known);
+        while (existing != null) {
+          final place = LocalBookService.filePathOf(existing);
+          if (!LocalBookService.isDiscarding(place)) break;
+          await LocalBookService.discardingDone(place);
+          existing = await _bookWithAnyOf(known);
+        }
+        final book = existing ?? await _newBook(name ?? _nameOf(path));
+        try {
+          return await _storeInto(
+            book,
+            existing: existing,
+            sources: sources,
+            prints: prints,
+            titles: titles,
+            fingerprint: fingerprint,
+            onProgress: onProgress,
+          );
+        } catch (_) {
+          await _discardUnfinished(book.bookUrl, prints);
+          rethrow;
+        }
+      } finally {
+        LocalBookService.releasePlaces(_shelfTurn);
       }
     });
   }
@@ -284,6 +296,7 @@ class LocalComicService {
     final base = safe.isEmpty ? '本地漫畫' : safe;
     for (var copy = 1; ; copy++) {
       final path = p.join(root.path, copy == 1 ? base : '$base ($copy)');
+      await LocalBookService.claimPlace(path, _shelfTurn);
       if (await FileSystemEntity.type(path) != FileSystemEntityType.notFound) {
         continue;
       }

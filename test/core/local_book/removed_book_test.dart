@@ -22,6 +22,8 @@ import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
+import '../../support/held_discard.dart';
+
 class _Paths extends PathProviderPlatform {
   _Paths(this.root);
 
@@ -229,6 +231,154 @@ void main() {
     await file.writeAsBytes(ZipEncoder().encodeBytes(archive));
     return file.path;
   }
+
+  test('移出的檔案還沒刪完就再加入同一個檔：等刪完才放，書打得開', () async {
+    final path = await pick('夜航.txt', v1);
+    final old = (await add(path))!;
+    final done = LocalBookService.markDiscarding([old]);
+    await books.deleteByUrl(old.bookUrl);
+    await chapters.deleteByBook(old.bookUrl);
+    final again = add(path);
+    // 給它時間走到挑檔名，這時舊檔還在。
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    await File(LocalBookService.filePathOf(old)).delete();
+    done();
+
+    final book = (await again)!;
+    expect(
+      await File(LocalBookService.filePathOf(book)).readAsString(),
+      v1,
+      reason: '書架上的書要有原檔',
+    );
+  });
+
+  test('正在移出、還沒從書架拿掉時又加入同一個檔：等移完再加入，書還在', () async {
+    final path = await pick('夜航.txt', v1);
+    final old = (await add(path))!;
+
+    final book = (await duringDiscard(db, old, () => add(path)))!;
+
+    expect((await books.getAll()).single.bookUrl, book.bookUrl);
+    expect(await File(LocalBookService.filePathOf(book)).exists(), isTrue);
+  });
+
+  test('原檔已經和選的檔一樣、換上去之前就失敗：原檔不能刪', () async {
+    final old = (await add(await pick('夜航.txt', v1)))!;
+    final target = File(LocalBookService.filePathOf(old));
+    await target.writeAsString(v2);
+    LocalBookService.debugUpdateStep = (at) async {
+      if (at == 'prepared') throw const FileSystemException('空間不足');
+    };
+
+    await expectLater(
+      add(await pick('夜航.txt', v2), askUpdate: (_) async => true),
+      throwsA(isA<FileSystemException>()),
+    );
+
+    expect(await target.readAsString(), v2);
+  });
+
+  test('書換到新位置、畫面還沒收到通知就移出：照現在的位置移出', () async {
+    final lost = await lostBook();
+    final moved = (await add(await pick('夜航.txt', v1)))!;
+    expect(moved.bookUrl, isNot(lost.bookUrl));
+
+    await BookStorageService(
+      bookDao: books,
+      chapterDao: chapters,
+    ).removeFromShelf(() => lost.bookUrl);
+
+    await expectNothingLeft(moved);
+  });
+
+  test('同一本又移出一次、同一個檔正在加入：剛放進來的檔不能刪', () async {
+    final old = (await add(await pick('夜航.txt', v1)))!;
+    await discard(old.bookUrl);
+    final target = LocalBookService.filePathOf(old);
+
+    final owner = Object();
+    await LocalBookService.claimPlace(target, owner);
+    await File(target).writeAsString(v1);
+    await BookStorageService(
+      bookDao: books,
+      chapterDao: chapters,
+    ).discardBook(old);
+    LocalBookService.releasePlaces(owner);
+
+    expect(await File(target).exists(), isTrue);
+  });
+
+  for (final (where, lose) in [
+    (
+      '資料夾還沒建',
+      () async {
+        final book = (await add(await pick('夜航.txt', v1)))!;
+        await (await AppStoragePaths.localBooksDir()).delete(recursive: true);
+        return book;
+      },
+    ),
+    ('指著別台裝置的位置', () => lostBook()),
+  ]) {
+    for (final step in ['copied', 'prepared', 'swapped']) {
+      test('原檔不見（$where）時更新，做到 $step 被關掉：不會照舊目錄讀到新檔', () async {
+        final lost = await lose();
+        final path = await pick('夜航.txt', v2);
+        LocalBookService.debugUpdateStep = (at) async {
+          if (at == step) throw LocalBookUpdateInterrupted();
+        };
+        await expectLater(
+          add(path, askUpdate: (_) async => true),
+          throwsA(isA<LocalBookUpdateInterrupted>()),
+        );
+        LocalBookService.debugUpdateStep = null;
+
+        await LocalBookService.recoverInterruptedUpdates(books);
+
+        final stored = (await books.getAll()).single;
+        expect(stored.fileFingerprint, lost.fileFingerprint);
+        expect(await library(), isEmpty, reason: '仍是原檔不見，不留新檔');
+
+        final book = (await add(path, askUpdate: (_) async => true))!;
+        expect(
+          await File(LocalBookService.filePathOf(book)).readAsString(),
+          v2,
+        );
+        expect(await chapters.getByBook(book.bookUrl), hasLength(4));
+      });
+    }
+  }
+
+  test('還原備份後原檔的資料夾還沒建，加入新版選更新：換成新檔', () async {
+    final old = (await add(await pick('夜航.txt', v1)))!;
+    await (await AppStoragePaths.localBooksDir()).delete(recursive: true);
+
+    final book = (await add(
+      await pick('夜航.txt', v2),
+      askUpdate: (_) async => true,
+    ))!;
+
+    expect(book.bookUrl, old.bookUrl);
+    expect(await File(LocalBookService.filePathOf(book)).readAsString(), v2);
+    expect(await chapters.getByBook(book.bookUrl), hasLength(4));
+  });
+
+  test('書指著別台裝置的位置，加入新版選更新：換到這台並換成新檔', () async {
+    final lost = await lostBook();
+    await books.updateProgress(lost.bookUrl, 2, '第三章 燈塔', 3);
+
+    final book = (await add(
+      await pick('夜航.txt', v2),
+      askUpdate: (_) async => true,
+    ))!;
+
+    final stored = (await books.getAll()).single;
+    expect(stored.bookUrl, book.bookUrl);
+    expect(stored.bookUrl, isNot(lost.bookUrl));
+    expect(stored.durChapterTitle, '第三章 燈塔');
+    expect(stored.charOffset, 3);
+    expect(await File(LocalBookService.filePathOf(stored)).readAsString(), v2);
+    expect(await chapters.getByBook(stored.bookUrl), hasLength(4));
+  });
 
   group('書指著這台沒有的原檔，再選一次同一個檔', () {
     test('複製途中移出書架：不把書寫回去，複製的檔清掉', () async {
@@ -465,6 +615,74 @@ void main() {
       await expectNothingLeft(book);
     });
   });
+
+  test('上次更新的舊檔沒刪掉，這次更新到一半被關掉：退回現在這份，不是更早的', () async {
+    final book = (await add(await pick('夜航.txt', v1)))!;
+    final target = LocalBookService.filePathOf(book);
+    await File('$target.old').writeAsString('更早的舊檔');
+    LocalBookService.debugUpdateStep = (at) async {
+      if (at == 'copied') throw LocalBookUpdateInterrupted();
+    };
+    await expectLater(
+      add(await pick('夜航.txt', v2), askUpdate: (_) async => true),
+      throwsA(isA<LocalBookUpdateInterrupted>()),
+    );
+
+    await LocalBookService.recoverInterruptedUpdates(books);
+
+    expect(await File(target).readAsString(), v1);
+    expect(await library(), [p.basename(target)]);
+  });
+
+  test('上次更新換到一半、還沒收就再更新，又失敗：退回原本的檔', () async {
+    final book = (await add(await pick('夜航.txt', v1)))!;
+    final target = LocalBookService.filePathOf(book);
+    LocalBookService.debugUpdateStep = (at) async {
+      if (at == 'swapped') throw LocalBookUpdateInterrupted();
+    };
+    await expectLater(
+      add(await pick('夜航.txt', v2), askUpdate: (_) async => true),
+      throwsA(isA<LocalBookUpdateInterrupted>()),
+    );
+    LocalBookService.debugUpdateStep = (at) async {
+      if (at == 'prepared') throw const FileSystemException('空間不足');
+    };
+    await expectLater(
+      add(await pick('夜航.txt', '$v2第五章\n完。\n'), askUpdate: (_) async => true),
+      throwsA(isA<FileSystemException>()),
+    );
+
+    expect(await File(target).readAsString(), v1);
+    expect(await library(), [p.basename(target)]);
+  });
+
+  for (final (step, kept) in [('prepared', 9), ('committed', 7)]) {
+    test('更新 EPUB 做到 $step 被關掉：只留書在用的封面', () async {
+      final book = (await add(await epub('舊版', cover: ('a.png', [9]))))!;
+      LocalBookService.debugUpdateStep = (at) async {
+        if (at == step) throw LocalBookUpdateInterrupted();
+      };
+      await expectLater(
+        add(
+          await epub('新版', cover: ('a.png', [7])),
+          askUpdate: (_) async => true,
+        ),
+        throwsA(isA<LocalBookUpdateInterrupted>()),
+      );
+
+      await LocalBookService.recoverInterruptedUpdates(books);
+
+      final covers = [
+        for (final file in (await assetsOf(book)).listSync())
+          if (p.basename(file.path).startsWith('cover')) file.path,
+      ];
+      expect(await File(covers.single).readAsBytes(), [kept]);
+      expect(
+        (await books.getByUrl(book.bookUrl))!.coverLocalPath,
+        covers.single,
+      );
+    });
+  }
 
   for (final (name, before, after) in [
     ('舊版沒有封面', null, ('new.png', [1, 2, 3])),

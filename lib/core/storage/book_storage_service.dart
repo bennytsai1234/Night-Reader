@@ -51,15 +51,16 @@ class BookStorageService {
   /// [BookNotRemovedException]，不能當成移出了。
   Future<void> removeFromShelf(String Function() currentUrl) async {
     for (var attempt = 0; attempt < 5; attempt++) {
-      final url = currentUrl();
+      // 本地書換到新檔案和這筆紀錄一起寫進資料庫，不必等通知送到。
+      final url = await _bookDao.currentUrlOf(currentUrl());
       final book = await _bookDao.getByUrl(url);
       if (book != null) {
         if (await discardBook(book)) return;
         continue;
       }
-      // 換網址的通知在資料庫寫好之後才送出，等它送到再看是不是換走了。
+      // 換源的通知在資料庫寫好之後才送出，等它送到再看是不是換走了。
       await Future<void>.delayed(Duration.zero);
-      if (currentUrl() == url) return;
+      if (await _bookDao.currentUrlOf(currentUrl()) == url) return;
     }
     throw BookNotRemovedException();
   }
@@ -67,6 +68,15 @@ class BookStorageService {
   /// 刪掉 [book] 與它的目錄、正文、下載任務和檔案。資料庫裡已經沒有這本、
   /// 或等的途中換了一本時傳回 false。
   Future<bool> discardBook(Book book) async {
+    final done = LocalBookService.markDiscarding([book]);
+    try {
+      return await _discardBook(book);
+    } finally {
+      done();
+    }
+  }
+
+  Future<bool> _discardBook(Book book) async {
     final url = book.bookUrl;
     final revision = await _bookDao.revisionOf(url);
     // 下載收尾可能還要寫資料庫，先在交易外等。等到刪書提交才放行新任務。
@@ -100,6 +110,8 @@ class BookStorageService {
       lease?.rolledBack();
       rethrow;
     }
+    // 書早就不在了、別的匯入正要放進同一個位置：那裡的檔案是它的。
+    if (!found && LocalBookService.isPlaceClaimed(book)) return false;
     await _discardFiles(book);
     return found;
   }
@@ -119,6 +131,18 @@ class BookStorageService {
       }
       await _retireDownload(task.bookUrl);
     }
+    void Function()? done;
+    try {
+      await _discardUnshelved((books) {
+        done = LocalBookService.markDiscarding(books);
+      });
+    } finally {
+      done?.call();
+    }
+  }
+
+  /// 決定好要刪哪些、還沒動資料庫時呼叫 [onChosen]。
+  Future<void> _discardUnshelved(void Function(List<Book>) onChosen) async {
     // 刪哪些照交易裡讀到的：清理途中加入書架、或剛打開的書都留著。
     final discarded = await _bookDao.appDatabase.transaction(() async {
       final inUse = BooksInUse.bookUrls;
@@ -126,6 +150,7 @@ class BookStorageService {
         for (final book in await _bookDao.getAll())
           if (!book.isInBookshelf && !inUse.contains(book.bookUrl)) book,
       ];
+      onChosen(books);
       for (final book in books) {
         await _bookDao.deleteByUrl(book.bookUrl);
       }

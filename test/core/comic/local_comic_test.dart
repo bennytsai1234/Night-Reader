@@ -17,6 +17,7 @@ import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:path/path.dart' as p;
 
 import '../../features/comic_reader/comic_test_pages.dart';
+import '../../support/held_discard.dart';
 
 Future<R> _direct<R>(FutureOr<R> Function() work) async => work();
 
@@ -396,6 +397,25 @@ void main() {
       expect(book.charOffset, 4);
       expect(book.progressTime, 9000);
       expect(book.totalChapterNum, 4);
+    });
+
+    test('正在移出、還沒從書架拿掉時又匯入：等移完再加入，書與每一話都在', () async {
+      imageFolder('第1話', [5]);
+      final old = (await service.importPath(picked.path))!;
+
+      final book = (await duringDiscard(
+        db,
+        old,
+        () => service.importPath(picked.path),
+      ))!;
+
+      expect((await BookDao(db).getAll()).single.bookUrl, book.bookUrl);
+      final chapters = await ChapterDao(db).getByBook(book.bookUrl);
+      expect(
+        File(LocalComicService.chapterPathOf(book, chapters.single)!)
+            .existsSync(),
+        isTrue,
+      );
     });
 
     test('重新匯入的途中書被移出書架：不加回來，存好的話也不留', () async {

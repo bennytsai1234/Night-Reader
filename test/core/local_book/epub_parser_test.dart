@@ -1027,6 +1027,70 @@ void main() {
     expect(await firstChapter(), contains('新版'));
   });
 
+  for (final closed in [true, false]) {
+    final how = closed ? '被關掉' : '失敗';
+    test('舊版沒有插圖、更新到一半$how：新版的插圖不留', () async {
+      final db = AppDatabase.forTesting(NativeDatabase.memory());
+      addTearDown(db.close);
+      addTearDown(() => LocalBookService.debugUpdateStep = null);
+      Future<Book?> add(String name, String image) async {
+        final picked = File(p.join(dir.path, name, '插圖.epub'));
+        await picked.parent.create();
+        final archive = Archive();
+        final entries = _simple(
+          {'Text/one.xhtml': _xhtml('<h1>第一章</h1><p>$name</p>$image')},
+          [('第一章', 'Text/one.xhtml')],
+        );
+        if (image.isNotEmpty) entries['OEBPS/Images/a.png'] = _png;
+        entries.forEach((path, content) {
+          archive.addFile(
+            ArchiveFile.bytes(
+              path,
+              content is String ? utf8.encode(content) : content as List<int>,
+            ),
+          );
+        });
+        await picked.writeAsBytes(ZipEncoder().encodeBytes(archive));
+        return LocalBookService().addToShelf(
+          picked.path,
+          bookDao: db.bookDao,
+          chapterDao: db.chapterDao,
+          askUpdate: (_) async => true,
+        );
+      }
+
+      final book = (await add('舊版', ''))!;
+      final assets = Directory(
+        p.dirname(await LocalBookService.epubTextPath(book)),
+      );
+      List<String> files() =>
+          [for (final file in assets.listSync()) p.basename(file.path)]..sort();
+      final before = files();
+      LocalBookService.debugUpdateStep = (step) async {
+        if (step != 'swapped') return;
+        expect(files(), contains(BookIllustrationStorage.folderName));
+        throw closed
+            ? LocalBookUpdateInterrupted()
+            : const FileSystemException('空間不足');
+      };
+      await expectLater(
+        add('新版', '<p><img src="../Images/a.png"/></p>'),
+        throwsA(anything),
+      );
+      LocalBookService.debugUpdateStep = null;
+      await LocalBookService.recoverInterruptedUpdates(db.bookDao);
+
+      expect(files(), before);
+      expect(
+        await LocalBookService().getContent(
+          book,
+          (await db.chapterDao.getByBook(book.bookUrl)).first,
+        ),
+        contains('舊版'),
+      );
+    });
+  }
+
   test('LocalBookService 匯入 EPUB 後依章節索引讀出正文', () async {
     final path = await write('service.epub', _epub3());
     final result = await LocalBookService().importBook(path);
