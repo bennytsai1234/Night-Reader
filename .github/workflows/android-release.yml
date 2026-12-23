@@ -316,8 +316,8 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ needs.plan-release.outputs.target_sha }}
-      # 正式版多跑重型測試，測試版跑日常範圍。
-      heavy: ${{ github.ref == 'refs/heads/main' || inputs.heavy }}
+      # 正式版多跑重型測試，不論由 main 或 tag 觸發；測試版跑日常範圍，要時手動打開。
+      heavy: ${{ (needs.plan-release.outputs.publish == 'true' && needs.plan-release.outputs.prerelease != 'true') || inputs.heavy == true }}
 
   # 建置不等程式驗證，和驗證同時跑；發出去（打 tag、建 Release）在下面的 publish-apk，
   # 要驗證也通過才做。
@@ -503,7 +503,7 @@ jobs:
     with:
       apk-artifact: release-apk
       previous-tag: ${{ needs.plan-release.outputs.previous_tag }}
-      heavy: ${{ github.ref == 'refs/heads/main' || inputs.heavy }}
+      heavy: ${{ (needs.plan-release.outputs.publish == 'true' && needs.plan-release.outputs.prerelease != 'true') || inputs.heavy == true }}
 
   # iPhone 版的最小自動檢查（ADR 0003）：在 iPhone 模擬器上打開夜讀，走一遍進書架、
   # 匯入 TXT、確認正文、進「閱讀偏好」，另驗 JavaScriptCore 逾時後能續跑。沒過就不附
