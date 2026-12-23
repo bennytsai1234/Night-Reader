@@ -11,8 +11,8 @@ class ShuffledDatabase extends QueryInterceptor {
 
   Random random;
 
-  /// 交易寫好之後也停。測「寫好就馬上通知」的要關掉：手機上資料庫的回覆照
-  /// 順序送到，寫好的那一方一定先通知，別人才查得到寫好的結果。
+  /// 交易寫好之後也停。測「寫好就馬上通知」的要關掉：不在寫好和通知之間多塞
+  /// 一段等待，讓別人先查到寫好的結果。
   final bool pauseAfterCommit;
 
   /// 準備資料、檢查結果時關掉。

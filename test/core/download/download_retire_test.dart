@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -15,6 +16,7 @@ import 'package:night_reader/core/database/dao/download_dao.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
+import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/engine/source_isolate/source_isolate.dart';
 import 'package:night_reader/core/models/book/book.dart';
@@ -337,6 +339,8 @@ void main() {
 
   group('換源等下載停下來，最後沒換成', () {
     Future<(Book, List<BookChapter>)> shelfBook(String name) async {
+      // 等它讀完上次的清單，不然這裡放的任務會被清掉。
+      await DownloadService().resumeRestoredDownloads();
       final book = Book(
         bookUrl: '$base/book/$name',
         origin: '$base/source/$name',
@@ -396,6 +400,103 @@ void main() {
       lease.rolledBack();
       await Future<void>.delayed(const Duration(milliseconds: 100));
       expect(service.tasks.where((t) => t.bookUrl == book.bookUrl), isEmpty);
+    });
+
+    test('自動下載還在查的時候讀者就刪掉的，放行後也不排', () async {
+      final (book, _) = await shelfBook('removed-while-checking');
+      final service = DownloadService();
+      final lease = await service.quiesceForSourceSwitch(book);
+      final keeping = service.keepShelfBookDownloaded(book.bookUrl);
+      service.removeTask(book.bookUrl);
+      await keeping;
+
+      lease.rolledBack();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(service.tasks.where((t) => t.bookUrl == book.bookUrl), isEmpty);
+    });
+
+    test('下載途中要的另一段範圍，放行後照樣下載', () async {
+      final (book, chapters) = await shelfBook('range');
+      final second = BookChapter(
+        url: '$base/stall/range',
+        title: '二章',
+        index: 1,
+        bookUrl: book.bookUrl,
+      );
+      final third = BookChapter(
+        url: '$base/outer/range-3',
+        title: '三章',
+        index: 2,
+        bookUrl: book.bookUrl,
+      );
+      await getIt<ChapterDao>().insertChapters([second, third]);
+      final service = DownloadService();
+      final task = DownloadTask(
+        bookUrl: book.bookUrl,
+        bookName: book.name,
+        startChapterUrl: second.url,
+        endChapterUrl: second.url,
+        totalCount: 1,
+      );
+      service.tasks.add(task);
+      unawaited(service.startDownloads());
+      await until(() => arrived.contains('/stall/range'), '卡住的請求');
+      expect(
+        await service.addDownloadTask(book, [third], from: third, to: third),
+        DownloadRequestOutcome.afterCurrentRun,
+      );
+
+      final lease = await service.quiesceForSourceSwitch(book);
+      // 重新開的那一輪抓得到第二章。
+      await getIt<ReaderChapterContentDao>().saveContent(
+        contentKey: ReaderChapterContentDao.contentKey(
+          origin: book.origin,
+          bookUrl: book.bookUrl,
+          chapterUrl: second.url,
+        ),
+        origin: book.origin,
+        bookUrl: book.bookUrl,
+        chapterUrl: second.url,
+        chapterIndex: 1,
+        content: '二章的正文',
+        updatedAt: 1,
+      );
+      lease.rolledBack();
+
+      await until(() => arrived.contains('/outer/range-3'), '另一段範圍');
+    });
+
+    test('停著的書不佔同時下載的名額', () async {
+      final (waiting, _) = await shelfBook('waiting');
+      final service = DownloadService();
+      final held = [
+        for (var i = 0; i < service.maxConcurrent; i++) '$base/book/held-$i',
+      ];
+      for (final url in held) {
+        service.tasks.add(
+          DownloadTask(
+            bookUrl: url,
+            bookName: '停著的',
+            totalCount: 1,
+            status: DownloadTask.statusDownloading,
+          ),
+        );
+      }
+      addTearDown(
+        () => service.tasks.removeWhere((t) => held.contains(t.bookUrl)),
+      );
+      final release = await service.holdBooks(held);
+      service.tasks.add(
+        DownloadTask(
+          bookUrl: waiting.bookUrl,
+          bookName: waiting.name,
+          totalCount: 1,
+        ),
+      );
+      unawaited(service.startDownloads());
+      await downloaded(waiting);
+      service.tasks.removeWhere((t) => held.contains(t.bookUrl));
+      release();
     });
 
     test('開始等的時候正在排進佇列的，放行後會開始下載', () async {

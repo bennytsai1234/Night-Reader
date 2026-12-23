@@ -341,9 +341,12 @@ class DownloadService extends DownloadBase
   /// 有沒有抓到新章節。
   final Map<String, bool> _keepAfterHold = {};
 
-  void _keepLater(String bookUrl, bool hasNewChapters) =>
-      _keepAfterHold[bookUrl] =
-          (_keepAfterHold[bookUrl] ?? false) || hasNewChapters;
+  /// [removals] 是開始排的時候的 [removalsOf]：之後被讀者從佇列刪掉就不排。
+  void _keepLater(String bookUrl, bool hasNewChapters, int removals) {
+    if (removalsOf(bookUrl) != removals) return;
+    _keepAfterHold[bookUrl] =
+        (_keepAfterHold[bookUrl] ?? false) || hasNewChapters;
+  }
 
   @override
   void clearTaskRetiring(String bookUrl) {
@@ -367,12 +370,16 @@ class DownloadService extends DownloadBase
       final removals = removalsOf(bookUrl);
       final revision = await bookDao.revisionOf(bookUrl);
       await _initialization;
-      if (isTaskRetiring(bookUrl)) return _keepLater(bookUrl, hasNewChapters);
+      if (isTaskRetiring(bookUrl)) {
+        return _keepLater(bookUrl, hasNewChapters, removals);
+      }
       final need = await _shelfDownloadNeedInSourceIsolate(bookUrl);
       if (need == null || await bookDao.revisionOf(bookUrl) != revision) {
         return;
       }
-      if (isTaskRetiring(bookUrl)) return _keepLater(bookUrl, hasNewChapters);
+      if (isTaskRetiring(bookUrl)) {
+        return _keepLater(bookUrl, hasNewChapters, removals);
+      }
 
       final task = tasks.cast<DownloadTask?>().firstWhere(
         (candidate) => candidate?.bookUrl == bookUrl,
@@ -393,7 +400,7 @@ class DownloadService extends DownloadBase
             removals: removals,
           );
           if (!queued && isTaskRetiring(bookUrl)) {
-            _keepLater(bookUrl, hasNewChapters);
+            _keepLater(bookUrl, hasNewChapters, removals);
           }
         case ShelfDownloadDecision.afterCurrentRun:
           if (task != null) {

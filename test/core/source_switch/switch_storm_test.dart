@@ -416,16 +416,20 @@ Future<void> _storm(
         book,
         await db.chapterDao.getByBook(book.bookUrl),
       );
-      await idle();
     }
-    expect(
-      {
+    // 換好、放行之後才排的下載要先查資料庫，剛才可能還沒開始：等到齊了為止。
+    final whole = {for (final c in toc) c.url: _textOf(site, c.title)};
+    final clock = Stopwatch()..start();
+    Map<String, String?> saved;
+    do {
+      await idle();
+      saved = {
         for (final c in await db.select(db.readerChapterContents).get())
           c.chapterUrl: c.content?.trim(),
-      },
-      {for (final c in toc) c.url: _textOf(site, c.title)},
-      reason: '整本都下載好，內容是這個站的',
-    );
+      };
+    } while (saved.length < whole.length &&
+        clock.elapsed < const Duration(seconds: 5));
+    expect(saved, whole, reason: '整本都下載好，內容是這個站的');
   }
   final saved = await db.bookmarkDao.getAll();
   expect([for (final mark in saved) mark.chapterTitle], marks, reason: '書籤');
