@@ -51,15 +51,16 @@ class BookStorageService {
   /// [BookNotRemovedException]，不能當成移出了。
   Future<void> removeFromShelf(String Function() currentUrl) async {
     for (var attempt = 0; attempt < 5; attempt++) {
-      final url = currentUrl();
+      // 本地書換到新檔案和這筆紀錄一起寫進資料庫，不必等通知送到。
+      final url = await _bookDao.currentUrlOf(currentUrl());
       final book = await _bookDao.getByUrl(url);
       if (book != null) {
         if (await discardBook(book)) return;
         continue;
       }
-      // 換網址的通知在資料庫寫好之後才送出，等它送到再看是不是換走了。
+      // 換源的通知在資料庫寫好之後才送出，等它送到再看是不是換走了。
       await Future<void>.delayed(Duration.zero);
-      if (currentUrl() == url) return;
+      if (await _bookDao.currentUrlOf(currentUrl()) == url) return;
     }
     throw BookNotRemovedException();
   }

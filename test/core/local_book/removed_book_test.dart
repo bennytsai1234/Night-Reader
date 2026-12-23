@@ -250,6 +250,19 @@ void main() {
     );
   });
 
+  test('書換到新位置、畫面還沒收到通知就移出：照現在的位置移出', () async {
+    final lost = await lostBook();
+    final moved = (await add(await pick('夜航.txt', v1)))!;
+    expect(moved.bookUrl, isNot(lost.bookUrl));
+
+    await BookStorageService(
+      bookDao: books,
+      chapterDao: chapters,
+    ).removeFromShelf(() => lost.bookUrl);
+
+    await expectNothingLeft(moved);
+  });
+
   test('同一本又移出一次、同一個檔正在加入：剛放進來的檔不能刪', () async {
     final old = (await add(await pick('夜航.txt', v1)))!;
     await discard(old.bookUrl);
