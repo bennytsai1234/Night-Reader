@@ -26,10 +26,10 @@ void main() {
       watch.address,
       onExit: exited.sendPort,
     );
-    // 至少讀半秒；電腦忙、兩種都還沒讀到時多等。
+    // 至少讀一秒；電腦忙、兩種都還沒讀到時多等。
     final seen = <int?>{};
     final clock = Stopwatch()..start();
-    while (clock.elapsedMilliseconds < 500 ||
+    while (clock.elapsedMilliseconds < 1000 ||
         seen.length < 2 && clock.elapsed < const Duration(seconds: 20)) {
       for (var i = 0; i < 100000; i++) {
         seen.add(watch.stopBy);
@@ -37,6 +37,7 @@ void main() {
     }
     writer.kill(priority: Isolate.immediate);
     await exited.first;
+    exited.close();
 
     expect(seen, {null, 7});
   });
