@@ -293,6 +293,8 @@ class BookshelfSync extends SyncKind {
         for (final book in books) {
           await storage.discardBook(book, keepIf: edited);
         }
+        // 留下的也記成看過這筆刪除：讀者是在那之後改的，下次同步把書送回
+        // 雲端。不記的話，下次會拿加入時間和刪除時間比，這台時鐘慢就又刪掉。
         applied[key] = record;
         continue;
       }

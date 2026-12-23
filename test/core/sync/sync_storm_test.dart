@@ -163,23 +163,24 @@ class _Phone {
   };
 
   /// 書架上已經有同一本（同步剛加進來的）就不加，同讀者看到的。
-  Future<void> addBook(String title) => db.transaction(() async {
-    if ((await shelf()).containsKey(title)) return;
-    // 兩台各用各的書源。
-    final url = '$name/$title';
-    await db.bookDao.upsert(
-      Book(
-        bookUrl: url,
-        origin: '$name 的書源',
-        name: title,
-        author: '某人',
-        isInBookshelf: true,
-        durChapterTitle: _toc.first,
-        syncTime: DateTime.now().millisecondsSinceEpoch,
-      ),
-    );
-    await _saveToc(url);
-  });
+  /// 兩台各用各的書源，[site] 是另外指定用哪一台的。
+  Future<void> addBook(String title, {String? site}) =>
+      db.transaction(() async {
+        if ((await shelf()).containsKey(title)) return;
+        final url = '${site ?? name}/$title';
+        await db.bookDao.upsert(
+          Book(
+            bookUrl: url,
+            origin: '${site ?? name} 的書源',
+            name: title,
+            author: '某人',
+            isInBookshelf: true,
+            durChapterTitle: _toc.first,
+            syncTime: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
+        await _saveToc(url);
+      });
 
   Future<void> removeBook(String title) async {
     final url = (await shelf())[title]?.bookUrl;
@@ -282,7 +283,15 @@ void main() {
     test('同步正要照另一台移出，讀者第 $after 次讀書架後移出又加回：留著', () async {
       await open(() async {
         await phone.removeBook('夜航');
-        await phone.addBook('夜航');
+        // 書是從另一台同步來的，加回的是同一個書源的同一本。
+        await phone.addBook('夜航', site: other.name);
+        // 比對完才加回的不看時鐘：這台慢很多也留著。之前加回的照加入和刪除
+        // 的時間比。
+        if (after > 2) {
+          await phone.db
+              .update(phone.db.books)
+              .write(const BooksCompanion(syncTime: Value(1)));
+        }
       });
       await phone.sync.syncAll();
       await other.removeBook('夜航');
