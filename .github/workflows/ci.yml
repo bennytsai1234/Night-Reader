@@ -110,7 +110,16 @@ jobs:
           fi
           # 保留 Dart 原本的並行數，讓各分片依執行機的邏輯核心數分配。
           jobs=$(( $(getconf _NPROCESSORS_ONLN) / 2 ))
-          flutter test --no-pub --reporter compact -j "$(( jobs > 0 ? jobs : 1 ))" "${shard[@]}"
+          flutter test --no-pub --reporter compact -j "$(( jobs > 0 ? jobs : 1 ))" \
+            --file-reporter "json:$RUNNER_TEMP/test-times.json" "${shard[@]}"
+      # 每個測試檔載入與執行各花多久，用來平均分組、找變慢的檔。
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-times-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-times.json
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Verify tests did not modify tracked source
         if: always()
         run: git diff --exit-code
