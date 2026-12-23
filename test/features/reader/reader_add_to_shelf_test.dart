@@ -125,10 +125,20 @@ void main() {
   test('開書後資料庫已收到較快手機的進度，加入書架的時間仍往後走', () async {
     final book = unshelvedBook();
     final ahead = DateTime.now().millisecondsSinceEpoch + 60000;
-    await bookDao.upsert(book.copyWith(progressTime: ahead, syncTime: 77));
+    await bookDao.upsert(book.copyWith(progressTime: ahead));
     final saved = await addToShelf(book, reading);
     expect(saved.progressTime, greaterThan(ahead));
-    expect(saved.syncTime, 77);
+  });
+
+  test('加入書架的時間：已經在書架上的不變，移出又加回來的重新算', () async {
+    final book = unshelvedBook()..syncTime = 77;
+    await bookDao.upsert(book.copyWith(isInBookshelf: true));
+    expect((await addToShelf(book, reading)).syncTime, 77);
+
+    await bookDao.deleteByUrl(book.bookUrl);
+    final before = DateTime.now().millisecondsSinceEpoch;
+    final again = await addToShelf(book, reading);
+    expect(again.syncTime, greaterThanOrEqualTo(before));
   });
 
   test(

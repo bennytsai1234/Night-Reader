@@ -164,21 +164,22 @@ class _Phone {
 
   /// 書架上已經有同一本（同步剛加進來的）就不加，同讀者看到的。
   /// 兩台各用各的書源，[site] 是另外指定用哪一台的。
+  final _pages = <String, Book>{};
+
   Future<void> addBook(String title, {String? site}) =>
       db.transaction(() async {
         if ((await shelf()).containsKey(title)) return;
         final url = '${site ?? name}/$title';
-        await db.bookDao.upsert(
-          Book(
-            bookUrl: url,
-            origin: '${site ?? name} 的書源',
-            name: title,
-            author: '某人',
-            isInBookshelf: true,
-            durChapterTitle: _toc.first,
-            syncTime: DateTime.now().millisecondsSinceEpoch,
-          ),
+        // 同一頁移出又加回來，手上是同一份書（書籍詳情）。
+        final page = _pages[url] ??= Book(
+          bookUrl: url,
+          origin: '${site ?? name} 的書源',
+          name: title,
+          author: '某人',
+          isInBookshelf: true,
+          durChapterTitle: _toc.first,
         );
+        await db.bookDao.saveJoinedShelf(page);
         await _saveToc(url);
       });
 
