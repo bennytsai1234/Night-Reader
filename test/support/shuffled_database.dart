@@ -7,9 +7,13 @@ import 'package:drift/drift.dart';
 /// 只停在做完之後：資料庫照送出的順序排隊，送出前就停會讓後送的先做，造出
 /// 實際不會發生的順序（交易等一個更早送出的查詢，就會互等到卡死）。
 class ShuffledDatabase extends QueryInterceptor {
-  ShuffledDatabase(this.random);
+  ShuffledDatabase(this.random, {this.pauseAfterCommit = true});
 
-  final Random random;
+  Random random;
+
+  /// 交易寫好之後也停。測「寫好就馬上通知」的要關掉：不在寫好和通知之間多塞
+  /// 一段等待，讓別人先查到寫好的結果。
+  final bool pauseAfterCommit;
 
   /// 準備資料、檢查結果時關掉。
   bool on = false;
@@ -28,7 +32,7 @@ class ShuffledDatabase extends QueryInterceptor {
 
   @override
   Future<void> commitTransaction(TransactionExecutor inner) =>
-      _then(inner.send());
+      pauseAfterCommit ? _then(inner.send()) : inner.send();
 
   @override
   Future<void> runBatched(

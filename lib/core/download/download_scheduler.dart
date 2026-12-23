@@ -121,8 +121,9 @@ mixin DownloadScheduler on DownloadBase {
     super.onTaskFinished(task);
     final requests = _requestsAfterRun[task];
     if (requests == null) return;
-    // 讀者按了暫停的：照讀者的意思停著，等繼續後這輪真的結束再排。
-    if (task.isPaused) return;
+    // 讀者按了暫停的：照讀者的意思停著，等繼續後這輪真的結束再排。換源、移出
+    // 停下的也一樣：沒換成時同一筆任務會重新開一輪。
+    if (task.isPaused || isTaskRetiring(task.bookUrl)) return;
     _requestsAfterRun[task] = null;
     // 這輪結束前讀者從佇列刪掉、移出書架或換源的，不再排回去。
     if (!tasks.contains(task)) return;
@@ -287,14 +288,14 @@ mixin DownloadScheduler on DownloadBase {
       isDownloading = true;
       update();
       while (tasks.any((t) => t.isWaiting || t.isDownloading)) {
-        final activeTasks = tasks
-            .where((t) => t.isDownloading || activeTaskUrls.contains(t.bookUrl))
-            .toList();
+        // 只算真的在跑的：換源、移出停下的還是「下載中」，不佔名額；從佇列
+        // 刪掉、還在收尾的不在清單上，照樣佔著。
+        final active = activeTaskUrls.length;
         // 暫停全部時不開新任務：還沒開跑的任務連目錄都不抓（開跑後抓目錄
         // 在 [processTask] 裡、逐章才看暫停）；跑著的會停在下一章之前。
         if (isPaused) {
-          if (activeTasks.isEmpty) break;
-        } else if (activeTasks.length < maxConcurrent) {
+          if (active == 0) break;
+        } else if (active < maxConcurrent) {
           final nextTask = tasks.cast<DownloadTask?>().firstWhere((t) {
             if (t == null || !t.isWaiting) return false;
             return !activeTaskUrls.contains(t.bookUrl) &&
@@ -302,7 +303,7 @@ mixin DownloadScheduler on DownloadBase {
           }, orElse: () => null);
           if (nextTask != null) {
             unawaited(processTask(nextTask));
-          } else if (activeTasks.isEmpty) {
+          } else if (active == 0) {
             break;
           }
         }

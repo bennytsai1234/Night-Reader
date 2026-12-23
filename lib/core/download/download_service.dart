@@ -134,29 +134,17 @@ class DownloadService extends DownloadBase
     _initialization = _loadTasks();
   }
 
+  /// 換源與移出書架前停下這本書的下載（[holdBooks]）；沒換成、沒移出就放行
+  /// 照常下載，換好、移出了就拿掉任務。
   Future<SourceSwitchOperationLease> quiesceForSourceSwitch(
     Book oldBook,
   ) async {
-    await _initialization;
     final bookUrl = oldBook.bookUrl;
-    markTaskRetiring(bookUrl);
-
-    final task = tasks.cast<DownloadTask?>().firstWhere(
-      (candidate) => candidate?.bookUrl == bookUrl,
-      orElse: () => null,
-    );
-    final previousStatus = task?.status;
-    if (task != null) {
-      task.status = DownloadTask.statusPaused;
-      update();
-    }
-
-    await waitForTaskIdle(bookUrl);
+    final release = await holdBooks([bookUrl]);
     return _DownloadSourceSwitchLease(
       owner: this,
       bookUrl: bookUrl,
-      task: task,
-      previousStatus: previousStatus,
+      release: release,
     );
   }
 
@@ -164,25 +152,6 @@ class DownloadService extends DownloadBase
     tasks.removeWhere((task) => task.bookUrl == bookUrl);
     clearTaskRetiring(bookUrl);
     update();
-  }
-
-  void _rollbackSourceSwitchRetirement(
-    String bookUrl,
-    DownloadTask? task,
-    int? previousStatus,
-  ) {
-    // 等的這段時間使用者移除了這本的下載，就不加回來。
-    final restored = task != null && tasks.contains(task);
-    if (restored && previousStatus != null) {
-      task.status = previousStatus == DownloadTask.statusDownloading
-          ? DownloadTask.statusWaiting
-          : previousStatus;
-    }
-    clearTaskRetiring(bookUrl);
-    update();
-    if (restored && task.isWaiting && !isDownloading) {
-      startDownloads();
-    }
   }
 
   /// 從資料庫恢復任務：上次關 App 時還在下載的改回排隊，先不開跑
@@ -205,8 +174,8 @@ class DownloadService extends DownloadBase
     update();
   }
 
-  /// 書的來源身分在別處改變時（書源改了網址），先停下 [bookUrls] 進行中的
-  /// 下載並等它們停住，改的途中也不開新的一輪；改完呼叫回傳的函式放行。
+  /// 書的來源身分在別處改變時（書源改了網址、換源、移出），先停下 [bookUrls]
+  /// 進行中的下載並等它們停住，改的途中也不開新的一輪；改完呼叫回傳的函式放行。
   /// 任務狀態不在這裡拍快照、事後還原：被停下的那一輪（還是「下載中」）改回
   /// 排隊重新開一輪，用的是新的書源網址；期間使用者暫停、移除或新加入的任務
   /// 照當下的樣子（使用者暫停的不碰，ADR 0008）。
@@ -330,6 +299,7 @@ class DownloadService extends DownloadBase
     }
     tasks.removeWhere((t) => t.bookUrl == bookUrl);
     noteRemoval(bookUrl);
+    _keepAfterHold.remove(bookUrl);
     cancelRun(bookUrl);
     downloadDao.deleteByUrl(bookUrl);
     update();
@@ -366,6 +336,29 @@ class DownloadService extends DownloadBase
   /// 抓到新章節，結束後照樣交給重試規則判斷。
   final _keepAfterRun = Expando<bool>();
 
+  /// 換源、移出或書源改網址停著這本書時要排的自動下載：放行後再看一次。書
+  /// 已經不在、或換到別的書源時，那時就不用排（[_shelfDownloadNeed]）。值是
+  /// 有沒有抓到新章節。
+  final Map<String, bool> _keepAfterHold = {};
+
+  /// [removals] 是開始排的時候的 [removalsOf]：之後被讀者從佇列刪掉就不排。
+  void _keepLater(String bookUrl, bool hasNewChapters, int removals) {
+    if (removalsOf(bookUrl) != removals) return;
+    _keepAfterHold[bookUrl] =
+        (_keepAfterHold[bookUrl] ?? false) || hasNewChapters;
+  }
+
+  @override
+  void clearTaskRetiring(String bookUrl) {
+    super.clearTaskRetiring(bookUrl);
+    if (isTaskRetiring(bookUrl)) return;
+    if (_keepAfterHold.remove(bookUrl) case final hasNewChapters?) {
+      unawaited(
+        keepShelfBookDownloaded(bookUrl, hasNewChapters: hasNewChapters),
+      );
+    }
+  }
+
   /// 書架上的網路書整本下載好（ADR 0008）：把目錄裡還沒有正文的章節排進
   /// 背景下載。[hasNewChapters] 表示剛從書源抓到新章節，書源此刻是好的，
   /// 失敗過的任務可以馬上再試。
@@ -377,12 +370,15 @@ class DownloadService extends DownloadBase
       final removals = removalsOf(bookUrl);
       final revision = await bookDao.revisionOf(bookUrl);
       await _initialization;
-      if (isTaskRetiring(bookUrl)) return;
+      if (isTaskRetiring(bookUrl)) {
+        return _keepLater(bookUrl, hasNewChapters, removals);
+      }
       final need = await _shelfDownloadNeedInSourceIsolate(bookUrl);
-      if (need == null ||
-          isTaskRetiring(bookUrl) ||
-          await bookDao.revisionOf(bookUrl) != revision) {
+      if (need == null || await bookDao.revisionOf(bookUrl) != revision) {
         return;
+      }
+      if (isTaskRetiring(bookUrl)) {
+        return _keepLater(bookUrl, hasNewChapters, removals);
       }
 
       final task = tasks.cast<DownloadTask?>().firstWhere(
@@ -397,12 +393,15 @@ class DownloadService extends DownloadBase
       );
       switch (decision) {
         case ShelfDownloadDecision.queue:
-          await queueShelfDownload(
+          final queued = await queueShelfDownload(
             bookName: need.bookName,
             totalCount: need.totalCount,
             revision: revision,
             removals: removals,
           );
+          if (!queued && isTaskRetiring(bookUrl)) {
+            _keepLater(bookUrl, hasNewChapters, removals);
+          }
         case ShelfDownloadDecision.afterCurrentRun:
           if (task != null) {
             _keepAfterRun[task] =
@@ -522,14 +521,12 @@ class _DownloadSourceSwitchLease implements SourceSwitchOperationLease {
   _DownloadSourceSwitchLease({
     required this.owner,
     required this.bookUrl,
-    required this.task,
-    required this.previousStatus,
+    required this.release,
   });
 
   final DownloadService owner;
   final String bookUrl;
-  final DownloadTask? task;
-  final int? previousStatus;
+  final void Function() release;
   bool _finalized = false;
 
   @override
@@ -548,6 +545,6 @@ class _DownloadSourceSwitchLease implements SourceSwitchOperationLease {
   void rolledBack() {
     if (_finalized) return;
     _finalized = true;
-    owner._rollbackSourceSwitchRetirement(bookUrl, task, previousStatus);
+    release();
   }
 }
