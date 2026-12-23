@@ -1,22 +1,38 @@
 appId: com.inkpage.reader
 ---
 # 上一個正式版：tool/android_heavy.sh 已經把書交給夜讀，等它出現在書架，打開讀到第二章。
+#
+# 閱讀器先畫灰色骨架，骨架不動也沒有文字，「等畫面靜止」會把它當成開好了。章名要等正文
+# 出來才讀得到，所以一律等章名。
 - extendedWaitUntil:
     visible: ".*山中月.*"
     timeout: 60000
 - waitForAnimationToEnd
 - takeScreenshot: seed-1-shelf
 - tapOn: ".*山中月.*"
-- waitForAnimationToEnd:
-    timeout: 15000
+- extendedWaitUntil:
+    visible: ".*第一章 入山.*"
+    timeout: 60000
 - takeScreenshot: seed-2-reader
 - repeat:
-    times: 6
+    times: 20
+    while:
+      notVisible: ".*第二章 月出.*"
     commands:
       - swipe:
           direction: UP
       - waitForAnimationToEnd
+# 第二章的章名捲到畫面底時就看得到，再往下讀，位置才真的在第二章裡。
+- repeat:
+    times: 3
+    commands:
+      - swipe:
+          direction: UP
+      - waitForAnimationToEnd
+- assertVisible: ".*第二章 月出.*"
 - takeScreenshot: seed-3-read
 - back
-- waitForAnimationToEnd
+- extendedWaitUntil:
+    visible: ".*山中月.*"
+    timeout: 15000
 - takeScreenshot: seed-4-back

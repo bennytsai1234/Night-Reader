@@ -46,15 +46,16 @@ no_crash() {
 adb install "$previous" || fail "上一個正式版裝不上"
 walk bookshelf "上一個正式版未能進入書架" "上一個正式版裝好、開過一次"
 
-# 一本三章的書，用「以夜讀開啟」交給它。書名用簡繁同形的字。
+# 一本三章的書，用「以夜讀開啟」交給它。書名與章名用簡繁同形的字；第一章短，幾下就讀到
+# 第二章，第二章夠長，多翻幾下也還在裡面。
 book="$out/山中月.txt"
-: > "$book"
-for title in '第一章 入山' '第二章 月出' '第三章 下山'; do
-  printf '%s\n' "$title" >> "$book"
-  for line in $(seq 40); do
-    printf '　　%s，第 %s 段。山路在月光下一直往前，走的人不急著回家。\n' "$title" "$line" >> "$book"
+chapter() {
+  printf '%s\n' "$1"
+  for line in $(seq "$2"); do
+    printf '　　山路在月光下一直往前，走的人不急著回家，這是他走的 %s 里路。\n' "$line"
   done
-done
+}
+{ echo; chapter '第一章 入山' 8; chapter '第二章 月出' 80; chapter '第三章 下山' 8; } > "$book"
 adb push "$book" "$files/山中月.txt" || fail "書放不進模擬器"
 adb shell am start -a android.intent.action.VIEW -t text/plain \
   -d "file://$files/%E5%B1%B1%E4%B8%AD%E6%9C%88.txt" -n "$package/.MainActivity" ||
