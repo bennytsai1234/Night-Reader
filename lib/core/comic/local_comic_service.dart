@@ -78,6 +78,8 @@ class LocalComicService {
       } catch (_) {
         await _discardUnfinished(book.bookUrl, prints);
         rethrow;
+      } finally {
+        LocalBookService.releasePlaces(_shelfTurn);
       }
     });
   }
@@ -284,13 +286,13 @@ class LocalComicService {
     final base = safe.isEmpty ? '本地漫畫' : safe;
     for (var copy = 1; ; copy++) {
       final path = p.join(root.path, copy == 1 ? base : '$base ($copy)');
+      await LocalBookService.claimPlace(path, _shelfTurn);
       if (await FileSystemEntity.type(path) != FileSystemEntityType.notFound) {
         continue;
       }
       if ((await bookDao.getByUrl('local://$path'))?.isInBookshelf ?? false) {
         continue;
       }
-      await LocalBookService.discardingDone(path);
       return path;
     }
   }

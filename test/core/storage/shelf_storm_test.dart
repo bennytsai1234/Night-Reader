@@ -232,10 +232,19 @@ Future<void> _run(
       });
     }
   }
+  if (random.nextInt(3) == 0) {
+    log.add('清理');
+    jobs.add(storage.discardUnshelvedBooks);
+  }
   if (url case final from?) {
     if (random.nextBool()) {
       log.add('移出');
       jobs.add(() => remove(from));
+      // 按了兩次。
+      if (random.nextInt(4) == 0) {
+        log.add('再移出');
+        jobs.add(() => remove(from));
+      }
     }
     if (random.nextBool()) {
       final pages = [
