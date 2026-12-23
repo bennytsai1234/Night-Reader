@@ -287,7 +287,7 @@ void main() {
         await phone.addBook('夜航', site: other.name);
         // 比對完才加回的不看時鐘：這台慢很多也留著。之前加回的照加入和刪除
         // 的時間比。
-        if (after > 2) {
+        if (after > 1) {
           await phone.db
               .update(phone.db.books)
               .write(const BooksCompanion(syncTime: Value(1)));

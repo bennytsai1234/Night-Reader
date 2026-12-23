@@ -191,6 +191,10 @@ class BookshelfSync extends SyncKind {
   /// 不會出現在 [apply] 拿到的那批裡，改名要看整份才知道舊鍵是不是被刪了。
   Map<String, SyncRecord> _cloud = const {};
 
+  /// 比對時這台書架上的網路書。之後讀者把同一本移出又加回的，內容一樣、只有
+  /// 加入的時間不同，套用前要和這時的比才看得出來。
+  Map<String, List<Book>>? _planned;
+
   @override
   Future<Map<String, SyncRecord>> reconcile(
     Map<String, SyncRecord> local,
@@ -198,6 +202,7 @@ class BookshelfSync extends SyncKind {
     Map<String, SyncBaseEntry> base,
   ) async {
     _cloud = remote;
+    _planned = _networkBooks;
     // 舊版把本地書也送進了書架同步，上次同步的紀錄還記著它。這台不再送
     // 本地書，照常比的話會被當成移出書架、送出刪除紀錄，刪掉另一台同名同
     // 作者的網路書。這種紀錄作廢，照這台從沒同步過這一筆合併：雲端那筆是
@@ -268,10 +273,10 @@ class BookshelfSync extends SyncKind {
   Future<Map<String, SyncRecord>> apply(Map<String, SyncRecord> remote) async {
     final before = _networkBooks;
     final compared = {
-      for (final books in before.values)
+      for (final books in (_planned ?? before).values)
         for (final book in books) book.bookUrl: book,
     };
-    // 決定要套用之後讀者又改過、或移出又加回來的：留著，下次同步再比。
+    // 比對之後讀者又改過、或移出又加回來的：留著，下次同步再比。
     bool edited(Book book) => switch (compared[book.bookUrl]) {
       final then? =>
         then.syncTime != book.syncTime ||
