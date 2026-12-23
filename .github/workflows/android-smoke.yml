@@ -83,7 +83,12 @@ jobs:
         run: |
           set -euo pipefail
           for tag in $(gh release list --exclude-drafts --exclude-pre-releases --limit 3 --json tagName --jq '.[].tagName'); do
-            gh release download "$tag" --pattern '*arm64-v8a*.apk' --output "$RUNNER_TEMP/stable.apk" --clobber
+            # 重跑同一版的發布會先刪掉舊的 APK 再上傳，剛好撞上時等一下再下載。
+            for attempt in 1 2 3 4; do
+              gh release download "$tag" --pattern '*arm64-v8a*.apk' --output "$RUNNER_TEMP/stable.apk" --clobber && break
+              (( attempt < 4 )) || exit 1
+              sleep 20
+            done
             cmp -s "$RUNNER_TEMP/stable.apk" "$RUNNER_TEMP/app.apk" && continue
             echo "從正式版升級：$tag"
             exit 0

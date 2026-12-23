@@ -30,8 +30,34 @@ walk() {
   echo "== 過：$3"
 }
 
+# 真的停下來才算：沒停的話，接下來的開啟只是把還在跑的 App 帶回前景。
+force_stop() {
+  adb shell am force-stop "$package" || fail "停不掉夜讀"
+  for _ in $(seq 10); do
+    [[ -z $(adb shell pidof "$package") ]] && return
+    sleep 1
+  done
+  fail "停不掉夜讀"
+}
+
+network() {
+  adb shell svc wifi "$1" && adb shell svc data "$1" || fail "切換不了模擬器的網路"
+}
+
+go_offline() {
+  network disable
+  for _ in $(seq 20); do
+    adb shell dumpsys connectivity | grep -q 'Active default network: none' && return
+    sleep 1
+  done
+  fail "模擬器的網路關不掉"
+}
+
+# 夜讀自己寫的崩潰日誌，加上系統的崩潰紀錄（原生程式崩潰時 App 來不及寫日誌）。
 no_crash() {
   local listing name crashed=0
+  adb logcat -b crash -d > "$out/heavy-crash.txt" || fail "讀不到系統的崩潰紀錄"
+  if grep -q "$package" "$out/heavy-crash.txt"; then crashed=1; fi
   listing=$(adb shell "ls -1 $files") || fail "無法檢查崩潰日誌"
   while IFS= read -r name; do
     name=${name%$'\r'}
@@ -39,10 +65,11 @@ no_crash() {
     adb pull "$files/$name" "$out/" >/dev/null || true
     crashed=1
   done <<< "$listing"
-  (( ! crashed )) || fail "$1留下了崩潰日誌"
-  echo "== 過：$1沒有崩潰日誌"
+  (( ! crashed )) || fail "$1有崩潰紀錄"
+  echo "== 過：$1沒有崩潰紀錄"
 }
 
+adb logcat -b crash -c || fail "清不掉系統的崩潰紀錄"
 adb install "$previous" || fail "上一個正式版裝不上"
 walk bookshelf "上一個正式版未能進入書架" "上一個正式版裝好、開過一次"
 
@@ -62,24 +89,22 @@ adb shell am start -a android.intent.action.VIEW -t text/plain \
   fail "書交不給夜讀"
 walk heavy-seed "上一個正式版加不進書、或讀不了" "上一個正式版加入一本書、讀了幾頁"
 
-adb shell am force-stop "$package"
+force_stop
 adb install -r "$apk" || fail "這一版蓋不上去"
 walk heavy-check "升級之後書不見了或打不開" "升級之後書還在、打得開"
 
-adb shell am force-stop "$package"
+force_stop
 walk heavy-check "強制關掉再開，書不見了或打不開" "強制關掉再開，書還在、打得開"
 no_crash "升級與重開"
 
 # 斷網亂點：不連到外面，也順便走過沒有網路的樣子。
-adb shell svc wifi disable
-adb shell svc data disable
+go_offline
 echo "== 亂點的種子：$seed"
 adb shell monkey -p "$package" -s "$seed" --throttle 150 \
   --pct-touch 60 --pct-motion 25 --pct-nav 5 --pct-majornav 5 --pct-appswitch 5 \
   --pct-syskeys 0 --pct-anyevent 0 -v "${HEAVY_EVENTS:-3000}" > "$out/monkey.txt" 2>&1
 code=$?
-adb shell svc wifi enable
-adb shell svc data enable
+network enable
 (( code == 0 )) || fail "隨機亂點時閃退或沒有回應（種子 $seed）"
 grep -q 'Monkey finished' "$out/monkey.txt" || fail "隨機亂點沒有做完（種子 $seed）"
 no_crash "隨機亂點之後"
