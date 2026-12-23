@@ -382,6 +382,11 @@ Future<void> _storm(
     for (final task in await db.downloadDao.getAll()) task.bookUrl,
     for (final task in downloads.tasks) task.bookUrl,
   };
+  expect(
+    [for (final task in downloads.tasks) task.bookUrl],
+    unorderedEquals({for (final task in downloads.tasks) task.bookUrl}),
+    reason: '同一本書只有一個下載任務',
+  );
   if (!onShelf) {
     expect(stored, isEmpty, reason: '移出了');
     expect(toc, isEmpty, reason: '移出的目錄');

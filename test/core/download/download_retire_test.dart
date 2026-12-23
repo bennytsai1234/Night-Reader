@@ -499,6 +499,28 @@ void main() {
       release();
     });
 
+    test('從佇列刪掉、還在收尾的照樣佔名額，收完才開下一本', () async {
+      final (waiting, _) = await shelfBook('after-removed');
+      final service = DownloadService();
+      final ending = {
+        for (var i = 0; i < service.maxConcurrent; i++) '$base/book/ending-$i',
+      };
+      service.activeTaskUrls.addAll(ending);
+      addTearDown(() => service.activeTaskUrls.removeAll(ending));
+      final task = DownloadTask(
+        bookUrl: waiting.bookUrl,
+        bookName: waiting.name,
+        totalCount: 1,
+      );
+      service.tasks.add(task);
+      unawaited(service.startDownloads());
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(task.isWaiting, isTrue);
+
+      service.activeTaskUrls.removeAll(ending);
+      await downloaded(waiting);
+    });
+
     test('開始等的時候正在排進佇列的，放行後會開始下載', () async {
       final (book, chapters) = await shelfBook('admitting');
       final service = DownloadService();
