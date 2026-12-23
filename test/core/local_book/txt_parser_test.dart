@@ -101,6 +101,16 @@ void main() {
       expect(spans.first.start, 0);
     });
 
+    test('檔案第一行就是章名：第一章照章名，不叫「前言」', () {
+      for (final (first, second) in [
+        ('第一章 开始', '第二章 结束'),
+        ('【第一章】开始', '【第二章】结束'),
+      ]) {
+        final content = '$first\n${_body('a')}$second\n${_body('b')}';
+        expect(_titles(content), [first, second]);
+      }
+    });
+
     test('有字時叫「前言」', () {
       final content = '书名\n作者：某某\n\n第一章 开始\n${_body('a')}第二章 结束\n${_body('b')}';
       expect(_titles(content).first, '前言');

@@ -946,6 +946,106 @@ void main() {
           TxtParser.tocVersion,
         );
 
+    /// 舊版把第一行就是章名的第一章叫「前言」，後面的章名照舊。
+    Future<Book> seedPreface() async {
+      final book = await seedOld();
+      final second = utf8.encode(text.substring(0, text.indexOf('第２章'))).length;
+      final third = utf8.encode(text.substring(0, text.indexOf('第３章'))).length;
+      final old = [
+        (title: '前言', start: 0, end: second, isVolume: false),
+        (title: '第２章 中間', start: second, end: third, isVolume: false),
+        (
+          title: '第３章 結尾',
+          start: third,
+          end: utf8.encode(text).length,
+          isVolume: false,
+        ),
+      ];
+      await chapterDao.replaceByBook(book.bookUrl, [
+        for (final (i, range) in old.indexed)
+          BookChapter(
+            url: '${book.bookUrl}#$i',
+            title: range.title,
+            bookUrl: book.bookUrl,
+            index: i,
+            start: range.start,
+            end: range.end,
+          ),
+      ]);
+      final ranges = await LocalBookService.txtChaptersPath(book);
+      await File(ranges).parent.create(recursive: true);
+      writeChapterRanges(ranges, 1, old);
+      return book;
+    }
+
+    test('第一章以前叫「前言」的：換成章名，讀到的位置還是同一段字', () async {
+      final book = await seedPreface();
+      final at = text.indexOf('甲') + 40;
+      await bookDao.updateProgress(book.bookUrl, 0, '前言', at);
+
+      await ensure((await bookDao.getByUrl(book.bookUrl))!);
+
+      final saved = (await bookDao.getByUrl(book.bookUrl))!;
+      expect(saved.chapterIndex, 0);
+      expect(saved.durChapterTitle, '第１章 開始');
+      expect(saved.charOffset, closeTo(at, 2));
+    });
+
+    test('只有第一章換了名字：別章的進度、書籤與標註連同前後原文照舊不動', () async {
+      final book = await seedPreface();
+      await bookDao.updateProgress(
+        book.bookUrl,
+        1,
+        '第２章 中間',
+        37,
+        readerAnchorJson: '{"chapterIndex":1}',
+      );
+      await bookmarkDao.add(
+        Bookmark(
+          id: 0,
+          bookName: book.name,
+          bookAuthor: book.author,
+          chapterIndex: 2,
+          chapterTitle: '第３章 結尾',
+          charOffset: 41,
+          anchor: '{"chapterIndex":2}',
+        ),
+      );
+      await highlightDao.add(
+        Highlight(
+          id: 0,
+          bookName: book.name,
+          bookAuthor: book.author,
+          chapterIndex: 1,
+          chapterTitle: '第２章 中間',
+          charOffset: 43,
+          quote: '正文',
+          anchor: '{"chapterIndex":1}',
+        ),
+      );
+
+      final result = await ensure((await bookDao.getByUrl(book.bookUrl))!);
+
+      expect(result.chapters.first.title, '第１章 開始');
+      final saved = (await bookDao.getByUrl(book.bookUrl))!;
+      expect(
+        (saved.chapterIndex, saved.charOffset, saved.readerAnchorJson),
+        (1, 37, '{"chapterIndex":1}'),
+      );
+      final mark =
+          (await bookmarkDao.watchByBook(book.name, book.author).first).single;
+      expect(
+        (mark.chapterIndex, mark.charOffset, mark.anchor),
+        (2, 41, '{"chapterIndex":2}'),
+      );
+      final note =
+          (await highlightDao.watchByBook(book.name, book.author).first).single;
+      expect(
+        (note.chapterIndex, note.charOffset, note.anchor),
+        (1, 43, '{"chapterIndex":1}'),
+      );
+    });
+
     test('重新分章途中書被移出書架：不把書加回來、不記版本', () async {
       final book = await seedOld();
       LocalBookService.debugTxtResplitDone = () async {
@@ -1033,7 +1133,11 @@ void main() {
       final result = await ensure(stored);
 
       expect(result.remap, isNotNull);
-      expect(result.chapters.map((c) => c.title).skip(1), ['第２章 中間', '第３章 結尾']);
+      expect(result.chapters.map((c) => c.title), [
+        '第１章 開始',
+        '第２章 中間',
+        '第３章 結尾',
+      ]);
       final saved = (await bookDao.getByUrl(book.bookUrl))!;
       expect(saved.chapterIndex, 2);
       expect(saved.durChapterTitle, '第３章 結尾');
