@@ -66,12 +66,13 @@ class LocalComicService {
       try {
         final known = {...prints, ...related};
         // 正在移出的那本等它移完再看，不往馬上要被刪掉的資料夾裡存。
-        if (await _bookWithAnyOf(known) case final leaving?) {
-          await LocalBookService.discardingDone(
-            LocalBookService.filePathOf(leaving),
-          );
+        var existing = await _bookWithAnyOf(known);
+        while (existing != null) {
+          final place = LocalBookService.filePathOf(existing);
+          if (!LocalBookService.isDiscarding(place)) break;
+          await LocalBookService.discardingDone(place);
+          existing = await _bookWithAnyOf(known);
         }
-        final existing = await _bookWithAnyOf(known);
         final book = existing ?? await _newBook(name ?? _nameOf(path));
         try {
           return await _storeInto(

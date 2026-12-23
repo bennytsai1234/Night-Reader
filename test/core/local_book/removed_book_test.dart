@@ -22,6 +22,8 @@ import 'package:night_reader/core/storage/books_in_use.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
+import '../../support/held_discard.dart';
+
 class _Paths extends PathProviderPlatform {
   _Paths(this.root);
 
@@ -254,15 +256,8 @@ void main() {
     final path = await pick('夜航.txt', v1);
     final old = (await add(path))!;
 
-    final done = LocalBookService.markDiscarding([old]);
-    final again = add(path);
-    await Future<void>.delayed(const Duration(milliseconds: 100));
-    await books.deleteByUrl(old.bookUrl);
-    await chapters.deleteByBook(old.bookUrl);
-    await File(LocalBookService.filePathOf(old)).delete();
-    done();
+    final book = (await duringDiscard(db, old, () => add(path)))!;
 
-    final book = (await again)!;
     expect((await books.getAll()).single.bookUrl, book.bookUrl);
     expect(await File(LocalBookService.filePathOf(book)).exists(), isTrue);
   });

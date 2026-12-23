@@ -235,7 +235,7 @@ class LocalBookService {
     );
     var same = await find();
     // 正在移出的那本等它移完再看一次：先說已經在書架上，書接著就不見了。
-    while (same.any((entry) => _isDiscarding(filePathOf(entry.book)))) {
+    while (same.any((entry) => isDiscarding(filePathOf(entry.book)))) {
       for (final entry in same) {
         await discardingDone(filePathOf(entry.book));
       }
@@ -1186,7 +1186,8 @@ class LocalBookService {
     }
   }
 
-  static bool _isDiscarding(String path) =>
+  /// [path] 的書正在移出。
+  static bool isDiscarding(String path) =>
       _discarding.containsKey(_placeKey(path));
 
   /// 有別的匯入正要把書放在 [book] 的位置。
