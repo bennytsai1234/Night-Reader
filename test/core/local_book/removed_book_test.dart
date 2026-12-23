@@ -230,6 +230,60 @@ void main() {
     return file.path;
   }
 
+  test('移出的檔案還沒刪完就再加入同一個檔：等刪完才放，書打得開', () async {
+    final path = await pick('夜航.txt', v1);
+    final old = (await add(path))!;
+    late final Future<Book?> again;
+
+    await LocalBookService.whileDiscarding(old, () async {
+      await books.deleteByUrl(old.bookUrl);
+      await chapters.deleteByBook(old.bookUrl);
+      again = add(path);
+      // 給它時間走到挑檔名，這時舊檔還在。
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await File(LocalBookService.filePathOf(old)).delete();
+    });
+
+    final book = (await again)!;
+    expect(
+      await File(LocalBookService.filePathOf(book)).readAsString(),
+      v1,
+      reason: '書架上的書要有原檔',
+    );
+  });
+
+  test('還原備份後原檔的資料夾還沒建，加入新版選更新：換成新檔', () async {
+    final old = (await add(await pick('夜航.txt', v1)))!;
+    await (await AppStoragePaths.localBooksDir()).delete(recursive: true);
+
+    final book = (await add(
+      await pick('夜航.txt', v2),
+      askUpdate: (_) async => true,
+    ))!;
+
+    expect(book.bookUrl, old.bookUrl);
+    expect(await File(LocalBookService.filePathOf(book)).readAsString(), v2);
+    expect(await chapters.getByBook(book.bookUrl), hasLength(4));
+  });
+
+  test('書指著別台裝置的位置，加入新版選更新：換到這台並換成新檔', () async {
+    final lost = await lostBook();
+    await books.updateProgress(lost.bookUrl, 2, '第三章 燈塔', 3);
+
+    final book = (await add(
+      await pick('夜航.txt', v2),
+      askUpdate: (_) async => true,
+    ))!;
+
+    final stored = (await books.getAll()).single;
+    expect(stored.bookUrl, book.bookUrl);
+    expect(stored.bookUrl, isNot(lost.bookUrl));
+    expect(stored.durChapterTitle, '第三章 燈塔');
+    expect(stored.charOffset, 3);
+    expect(await File(LocalBookService.filePathOf(stored)).readAsString(), v2);
+    expect(await chapters.getByBook(stored.bookUrl), hasLength(4));
+  });
+
   group('書指著這台沒有的原檔，再選一次同一個檔', () {
     test('複製途中移出書架：不把書寫回去，複製的檔清掉', () async {
       final lost = await lostBook();

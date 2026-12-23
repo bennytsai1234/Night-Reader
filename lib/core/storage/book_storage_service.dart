@@ -66,7 +66,10 @@ class BookStorageService {
 
   /// 刪掉 [book] 與它的目錄、正文、下載任務和檔案。資料庫裡已經沒有這本、
   /// 或等的途中換了一本時傳回 false。
-  Future<bool> discardBook(Book book) async {
+  Future<bool> discardBook(Book book) =>
+      LocalBookService.whileDiscarding(book, () => _discardBook(book));
+
+  Future<bool> _discardBook(Book book) async {
     final url = book.bookUrl;
     final revision = await _bookDao.revisionOf(url);
     // 下載收尾可能還要寫資料庫，先在交易外等。等到刪書提交才放行新任務。

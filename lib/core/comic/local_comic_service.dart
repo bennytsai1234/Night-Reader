@@ -290,6 +290,7 @@ class LocalComicService {
       if ((await bookDao.getByUrl('local://$path'))?.isInBookshelf ?? false) {
         continue;
       }
+      await LocalBookService.discardingDone(path);
       return path;
     }
   }

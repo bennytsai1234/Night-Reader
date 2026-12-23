@@ -165,11 +165,19 @@ class LocalBookService {
             );
           }
           _ensureNotOpen(updating);
+          final placed = await _ensurePlace(
+            (book: updating, revision: revision),
+            path,
+            bookDao: bookDao,
+            chapterDao: chapterDao,
+            isTemporary: libraryName != null,
+          );
+          if (placed == null) return null;
           return _updateOriginal(
-            updating,
+            placed.book,
             path,
             print,
-            revision: revision,
+            revision: placed.revision,
             bookDao: bookDao,
             chapterDao: chapterDao,
             contentDao: contentDao,
@@ -241,6 +249,37 @@ class LocalBookService {
     // 放回原檔的這段時間書可能被移出書架，照現在的書架回答。
     final kept = await bookDao.getInBookshelfByFingerprint(print);
     return kept.firstOrNull ?? (throw LocalBookRemovedException());
+  }
+
+  /// 更新原檔前，書的位置要寫得進去：還原備份帶回來的書，原檔的資料夾可能
+  /// 還沒建，或在別台裝置才有的位置，後者先把書換到這台的本地書資料夾。書在
+  /// 途中換成別本時傳回 null；移出書架時丟出 [LocalBookRemovedException]。
+  Future<_ShelfBook?> _ensurePlace(
+    _ShelfBook entry,
+    String path, {
+    required BookDao bookDao,
+    required ChapterDao chapterDao,
+    required bool isTemporary,
+  }) async {
+    final target = File(filePathOf(entry.book));
+    if (await target.exists()) return entry;
+    try {
+      await target.parent.create(recursive: true);
+      return entry;
+    } on FileSystemException {
+      final moved = await _moveMissingBooks(
+        [entry],
+        path,
+        bookDao: bookDao,
+        chapterDao: chapterDao,
+        isTemporary: isTemporary,
+      );
+      if (moved != null) {
+        return (book: moved, revision: await bookDao.revisionOf(moved.bookUrl));
+      }
+      if (await bookDao.getByUrl(entry.book.bookUrl) != null) return null;
+      throw LocalBookRemovedException();
+    }
   }
 
   /// 放進本地書資料夾、解析、連同章節寫進資料庫；解析不了傳回 null。
@@ -827,6 +866,12 @@ class LocalBookService {
       // 書架馬上改拿新位置的書：同步會接著處理別本，等到最後才重讀的話，
       // 這段時間從書架點開的還是舊位置。
       if (moved.isNotEmpty) AppEventBus().fire(AppEventBus.upBookshelf);
+    } on FileSystemException {
+      // 書在複製途中被移出，附件跟著刪掉：說書移出了，不是檔案壞了。
+      for (final (:book, revision: _) in books) {
+        if (await bookDao.getByUrl(book.bookUrl) != null) rethrow;
+      }
+      throw LocalBookRemovedException();
     } finally {
       // 沒有書指著的都是這次準備了卻沒用到的：失敗、書移出了、或每一本都
       // 另外複製了一份。
@@ -1012,8 +1057,10 @@ class LocalBookService {
     final extension = p.extension(path);
     for (var copy = 1; ; copy++) {
       final target = File(p.join(dir.path, _copyName(name, extension, copy)));
+      await discardingDone(target.path);
       if (!await target.exists()) {
         if (await _shelfBookAt(target.path, bookDao)) continue;
+        await discardingDone(target.path);
         await source.copy(target.path);
         return (path: target.path, created: true);
       }
@@ -1040,10 +1087,40 @@ class LocalBookService {
       final target = p.join(dir.path, _copyName(base, extension, copy));
       if (await _existsAnything(target)) continue;
       if (await _shelfBookAt(target, bookDao)) continue;
+      await discardingDone(target);
       await File(path).rename(target);
       return target;
     }
   }
+
+  /// 正在移出的本地書：原檔（漫畫是資料夾）的位置，與刪完的時候。
+  static final _discarding = <String, Future<void>>{};
+
+  /// 移出 [book]：刪資料庫與刪檔案都包在 [work] 裡。書一從資料庫刪掉，同一
+  /// 個檔就能再加入；檔案還沒刪完時，匯入會沿用那個馬上要被刪掉的檔，書在
+  /// 書架上卻打不開，所以挑位置時先等 [discardingDone]。
+  static Future<T> whileDiscarding<T>(
+    Book book,
+    Future<T> Function() work,
+  ) async {
+    if (!book.isLocal) return work();
+    final path = p.canonicalize(filePathOf(book));
+    while (_discarding[path] != null) {
+      await _discarding[path];
+    }
+    final done = Completer<void>();
+    _discarding[path] = done.future;
+    try {
+      return await work();
+    } finally {
+      unawaited(_discarding.remove(path));
+      done.complete();
+    }
+  }
+
+  /// 等 [path] 原本那本書的檔案刪完；沒有在刪就馬上好。
+  static Future<void> discardingDone(String path) async =>
+      _discarding[p.canonicalize(path)];
 
   /// 書架上有書指著 [path]：原檔不見了（例如還原備份沒帶回原檔）也還是
   /// 那本書的位置，別的檔不能放進來，不然那本書會讀到另一本的內容。
