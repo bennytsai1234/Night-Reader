@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/painting.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/comic/comic_chapter_files.dart';
 import 'package:night_reader/features/comic_reader/comic_page_images.dart';
@@ -45,10 +46,15 @@ class _GatedSource implements ComicPageSource {
 
 ComicImageKey _key(String name) => ComicImageKey(0, ComicPage(name: name), 20);
 
-/// 解碼在引擎的執行緒，等真的時間。
-Future<void> _settle(WidgetTester tester) => tester.runAsync(
-  () => Future<void>.delayed(const Duration(milliseconds: 50)),
-);
+/// 解碼在引擎的執行緒，要等真的時間。引擎照順序解，之後才送出的幾張都解好了，
+/// 前面的也就好了，電腦忙的時候不會等不夠。
+Future<void> _settle(WidgetTester tester) => tester.runAsync(() async {
+  final png = stripedPng(20, 40, 0x336699, 0x112233);
+  for (var i = 0; i < 3; i++) {
+    (await decodeImageFromList(png)).dispose();
+  }
+  await Future<void>.delayed(const Duration(milliseconds: 10));
+});
 
 void main() {
   testWidgets('照範圍的順序讀，同時最多幾張；範圍外的放掉', (tester) async {
