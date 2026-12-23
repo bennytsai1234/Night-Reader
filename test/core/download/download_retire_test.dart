@@ -335,6 +335,109 @@ void main() {
     expect(service.isTaskRetiring(book.bookUrl), isFalse);
   });
 
+  group('換源等下載停下來，最後沒換成', () {
+    Future<(Book, List<BookChapter>)> shelfBook(String name) async {
+      final book = Book(
+        bookUrl: '$base/book/$name',
+        origin: '$base/source/$name',
+        name: name,
+        isInBookshelf: true,
+      );
+      final chapters = [
+        BookChapter(
+          url: '$base/outer/$name',
+          title: '一章',
+          index: 0,
+          bookUrl: book.bookUrl,
+        ),
+      ];
+      await getIt<BookSourceDao>().upsert(
+        BookSource.fromJson({
+          'bookSourceName': name,
+          'bookSourceUrl': book.origin,
+          'ruleContent': {'content': 'tag.p@text'},
+        }),
+      );
+      await getIt<BookDao>().upsert(book);
+      await getIt<ChapterDao>().insertChapters(chapters);
+      addTearDown(
+        () => DownloadService().tasks.removeWhere(
+          (t) => t.bookUrl == book.bookUrl,
+        ),
+      );
+      return (book, chapters);
+    }
+
+    Future<void> downloaded(Book book) => until(
+      () => DownloadService().tasks.any(
+        (t) => t.bookUrl == book.bookUrl && t.isCompleted,
+      ),
+      '下載完',
+    );
+
+    test('等的時候才要排的自動下載，放行後照排', () async {
+      final (book, _) = await shelfBook('auto');
+      final service = DownloadService();
+      final lease = await service.quiesceForSourceSwitch(book);
+      await service.keepShelfBookDownloaded(book.bookUrl);
+      expect(service.tasks.where((t) => t.bookUrl == book.bookUrl), isEmpty);
+
+      lease.rolledBack();
+      await downloaded(book);
+    });
+
+    test('等的時候讀者從佇列刪掉的，放行後不自動排回去', () async {
+      final (book, _) = await shelfBook('auto-removed');
+      final service = DownloadService();
+      final lease = await service.quiesceForSourceSwitch(book);
+      await service.keepShelfBookDownloaded(book.bookUrl);
+      service.removeTask(book.bookUrl);
+
+      lease.rolledBack();
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      expect(service.tasks.where((t) => t.bookUrl == book.bookUrl), isEmpty);
+    });
+
+    test('開始等的時候正在排進佇列的，放行後會開始下載', () async {
+      final (book, chapters) = await shelfBook('admitting');
+      final service = DownloadService();
+      final adding = service.addDownloadTask(book, chapters);
+      final lease = await service.quiesceForSourceSwitch(book);
+      expect(await adding, DownloadRequestOutcome.queued);
+
+      lease.rolledBack();
+      await downloaded(book);
+    });
+
+    test('兩次換源重疊、都沒換成，下載照常繼續', () async {
+      final (book, _) = await shelfBook('twice');
+      final service = DownloadService();
+      service.tasks.add(
+        DownloadTask(bookUrl: book.bookUrl, bookName: book.name, totalCount: 1),
+      );
+      final first = await service.quiesceForSourceSwitch(book);
+      final second = await service.quiesceForSourceSwitch(book);
+      first.rolledBack();
+      second.rolledBack();
+      await downloaded(book);
+    });
+
+    test('等的時候讀者按的暫停留著', () async {
+      final (book, _) = await shelfBook('paused-meanwhile');
+      final service = DownloadService();
+      final task = DownloadTask(
+        bookUrl: book.bookUrl,
+        bookName: book.name,
+        totalCount: 1,
+      );
+      service.tasks.add(task);
+      final lease = await service.quiesceForSourceSwitch(book);
+      service.pauseTask(book.bookUrl);
+      lease.rolledBack();
+      expect(task.isPaused, isTrue);
+    });
+  });
+
   // 暫停全部時正在跑的那一輪停在下一章之前等「繼續全部」；讀者這時從佇列
   // 刪掉它，那一輪要跟著結束，同一本書才加得回佇列。
   test('removing a download parked by pause-all ends its run so the book can '
