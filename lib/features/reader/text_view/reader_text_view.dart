@@ -1252,14 +1252,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     final unmoved = _unmovedRestoredLocation(offset);
     if (unmoved != null) return unmoved;
     final worldY = offset + anchorLine;
-    final anchorHit = _documentIndex.hitTest(worldY);
-    final scrollTopHit = _documentIndex.hitTest(offset);
-    final preserved = _preserveShortChapterAtBoundary(
-      anchorHit: anchorHit,
-      scrollOffset: offset,
-    );
-    if (preserved != null) return preserved;
-    final hit = anchorHit ?? scrollTopHit;
+    final hit =
+        _documentIndex.hitTest(worldY) ?? _documentIndex.hitTest(offset);
     if (hit == null) return null;
     return _pipeline.geometry.locationAt(
       hit,
@@ -1268,7 +1262,8 @@ class _ReaderTextViewState extends State<ReaderTextView>
     );
   }
 
-  /// 還原後畫面沒動過，就回傳還原到的位置。從畫面量位置記的是錨線上那一行
+  /// 還原後畫面沒動過，就保留原位，包含短到錨線落在下一章的前言。
+  /// 捲動後一律照當下畫面量，不沿用上一章的位置。量到的是錨線上那一行
   /// 的行首；還原的位置常在行中間（朗讀的句首、另一台手機或換字級前存的
   /// 進度），沒捲動就重新量會變成行首，進度小幅往回跳，每換一次排版就再
   /// 往回退一點。捲動位置等於還原到它會停的位置，就是沒動過；上方補進
@@ -1287,21 +1282,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
       return null;
     }
     return restored;
-  }
-
-  ReaderLocation? _preserveShortChapterAtBoundary({
-    required DocumentOffsetHit? anchorHit,
-    required double scrollOffset,
-  }) {
-    final previous = _lastReportedLocation;
-    if (previous == null ||
-        anchorHit == null ||
-        anchorHit.key.chapterIndex != previous.chapterIndex + 1) {
-      return null;
-    }
-    final range = _documentIndex.chapterRange(previous.chapterIndex);
-    if (range == null || scrollOffset > range.bottom + 0.5) return null;
-    return previous;
   }
 
   /// 還原到 [location]。有操作時屬於那個操作；沒有操作時（重新還原穩定
