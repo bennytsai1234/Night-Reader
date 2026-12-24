@@ -166,6 +166,60 @@ double _firstParagraphGlyphTop(WidgetTester tester, int paragraphOffset) {
 void main() {
   setUpAll(_loadPunctuationFont);
 
+  for (final approach in [-180.0, 180.0]) {
+    testWidgets('從${approach < 0 ? '上一章往下' : '本章往上'}停在章界，重開回到原位', (
+      tester,
+    ) async {
+      final reader = ReaderInteractionHarness();
+      await _open(tester, reader);
+      final position = reader.scrollPosition(tester);
+      final origin = position.pixels;
+      position.jumpTo(origin + approach);
+      await tester.pumpAndSettle(_step);
+      expect(
+        reader.runtime.state.visibleLocation.chapterIndex,
+        approach < 0 ? 0 : 1,
+      );
+      position.jumpTo(origin + 40);
+      await tester.pumpAndSettle(_step);
+      final before = _worldTops(tester);
+      expect(before.keys.map((key) => key.chapterIndex), containsAll([0, 1]));
+      await reader.viewport.settleScroll!();
+      final saved = ReaderLocation.fromJson(
+        jsonDecode(reader.runtime.book.readerAnchorJson!)
+            as Map<String, dynamic>,
+      );
+      await _open(tester, reader, at: saved);
+      _expectSamePlace(before, _worldTops(tester));
+      expect(saved.chapterIndex, 1);
+    });
+  }
+
+  testWidgets('一行前言短到錨線落在下一章，開書未捲動仍存前言', (tester) async {
+    final reader = ReaderInteractionHarness();
+    await reader.pumpReader(
+      tester,
+      customRuntime: makeReaderRuntime(
+        contentLoader: (index, chapter) =>
+            Future.value(index == 0 ? '序' : chapter.content),
+      ),
+    );
+    await reader.settle(tester);
+    await tester.pumpAndSettle(_step);
+    final next = _worldTops(tester).entries
+        .firstWhere((e) => e.key.chapterIndex == 1 && e.key.blockIndex == 0);
+    final viewport = tester.getRect(find.byType(ReaderPixelAlignment));
+    expect(
+      next.value - viewport.top,
+      lessThan(AnchorManager.anchorOffsetInViewport(viewport.height)),
+    );
+    await reader.viewport.settleScroll!();
+    final saved = ReaderLocation.fromJson(
+      jsonDecode(reader.runtime.book.readerAnchorJson!) as Map<String, dynamic>,
+    );
+    expect(saved.chapterIndex, 0);
+  });
+
   testWidgets('停在段首縮排那一行離開，重開回到同一行同一高度', (tester) async {
     final reader = ReaderInteractionHarness();
     await _open(tester, reader);
