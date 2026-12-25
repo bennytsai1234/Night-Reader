@@ -44,7 +44,7 @@ class ReaderHighlights extends ValueNotifier<List<Highlight>> {
 
   /// 目錄讀出來或換過時重算標註落在哪一章。
   void refreshMarks() {
-    final chapters = _chapters();
+    late final toc = ChapterMatcher(_chapters());
     marks.value = [
       for (final highlight in value)
         if (highlight.quote.isNotEmpty)
@@ -52,9 +52,9 @@ class ReaderHighlights extends ValueNotifier<List<Highlight>> {
             id: highlight.id,
             location: locationOf(
               highlight,
-              chapterIndex: chapterIndexIn(
+              chapterIndex: chapterIndexWith(
                 highlight,
-                chapters,
+                toc,
                 reversed: _book.getReverseToc(),
               ),
             ),
@@ -116,12 +116,19 @@ class ReaderHighlights extends ValueNotifier<List<Highlight>> {
     Highlight highlight,
     List<BookChapter> chapters, {
     required bool reversed,
-  }) => chapterIndexByTitle(
+  }) =>
+      chapterIndexWith(highlight, ChapterMatcher(chapters), reversed: reversed);
+
+  /// 同 [chapterIndexIn]：要對好幾個時共用這份目錄的索引 [toc]。
+  static int chapterIndexWith(
+    Highlight highlight,
+    ChapterMatcher toc, {
+    required bool reversed,
+  }) => toc.recordedIndex(
     chapterIndex: highlight.chapterIndex,
     chapterTitle: highlight.chapterTitle,
     countedReversed: highlight.tocReversed,
     reversed: reversed,
-    chapters: chapters,
   );
 
   /// 標註開頭的位置：記下的錨點，章節序號換成這台目錄裡的（同書籤）。

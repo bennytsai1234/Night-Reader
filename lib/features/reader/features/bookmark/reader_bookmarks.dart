@@ -41,16 +41,16 @@ class ReaderBookmarks extends ValueNotifier<List<Bookmark>> {
 
   /// 目錄讀出來或換過時重算記號落在哪一章。
   void refreshMarks() {
-    final chapters = _chapters();
+    late final toc = ChapterMatcher(_chapters());
     marks.value = [
       for (final bookmark in value)
         (
           id: bookmark.id,
           location: locationOf(
             bookmark,
-            chapterIndex: chapterIndexIn(
+            chapterIndex: chapterIndexWith(
               bookmark,
-              chapters,
+              toc,
               reversed: _book.getReverseToc(),
             ),
           ),
@@ -63,11 +63,11 @@ class ReaderBookmarks extends ValueNotifier<List<Bookmark>> {
   /// 已經留在 [location] 這一句的書籤（同一章、同一個章內位置），沒有就是
   /// null。
   Bookmark? existingAt(ReaderLocation location) {
-    final chapters = _chapters();
+    late final toc = ChapterMatcher(_chapters());
     final reversed = _book.getReverseToc();
     for (final bookmark in value) {
       if (bookmark.charOffset == location.charOffset &&
-          chapterIndexIn(bookmark, chapters, reversed: reversed) ==
+          chapterIndexWith(bookmark, toc, reversed: reversed) ==
               location.chapterIndex) {
         return bookmark;
       }
@@ -110,12 +110,19 @@ class ReaderBookmarks extends ValueNotifier<List<Bookmark>> {
     Bookmark bookmark,
     List<BookChapter> chapters, {
     required bool reversed,
-  }) => chapterIndexByTitle(
+  }) =>
+      chapterIndexWith(bookmark, ChapterMatcher(chapters), reversed: reversed);
+
+  /// 同 [chapterIndexIn]：要對好幾個時共用這份目錄的索引 [toc]。
+  static int chapterIndexWith(
+    Bookmark bookmark,
+    ChapterMatcher toc, {
+    required bool reversed,
+  }) => toc.recordedIndex(
     chapterIndex: bookmark.chapterIndex,
     chapterTitle: bookmark.chapterTitle,
     countedReversed: bookmark.tocReversed,
     reversed: reversed,
-    chapters: chapters,
   );
 
   /// 跳回書籤要去的位置：記下的錨點（含前後原文，正文變了照它找回同一

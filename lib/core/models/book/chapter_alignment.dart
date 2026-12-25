@@ -46,20 +46,9 @@ int chapterIndexByTitle({
   required String? oldTitle,
   required int oldTotalCount,
   required List<BookChapter> newChapters,
-}) {
-  if (newChapters.isEmpty) return (index: oldIndex, matched: false);
-  final matcher = ChapterMatcher(newChapters);
-  final found = matcher.sameChapter(
-    oldIndex: oldIndex,
-    oldTitle: oldTitle,
-    oldTotalCount: oldTotalCount,
-  );
-  if (found != null) return (index: found, matched: true);
-  return (
-    index: matcher.estimate(oldIndex: oldIndex, oldTotalCount: oldTotalCount),
-    matched: false,
-  );
-}
+}) => ChapterMatcher(
+  newChapters,
+).align(oldIndex: oldIndex, oldTitle: oldTitle, oldTotalCount: oldTotalCount);
 
 /// 在一份目錄 [chapters] 裡找舊目錄的某一章。一份目錄要找很多章時（檢查
 /// 更新對每個書源換掉網址的章節）共用一個，章名的比對用字只算一次。
@@ -107,20 +96,49 @@ class ChapterMatcher {
         estimate(oldIndex: index, oldTotalCount: 0);
   }
 
+  /// 舊目錄的一章在這份目錄裡是第幾章（同 [alignChapter]）：要對很多章時
+  /// 用這個，同一份目錄的索引只建一次。
+  ({int index, bool matched}) align({
+    required int oldIndex,
+    required String? oldTitle,
+    required int oldTotalCount,
+  }) {
+    final found = sameChapter(
+      oldIndex: oldIndex,
+      oldTitle: oldTitle,
+      oldTotalCount: oldTotalCount,
+    );
+    return (
+      index:
+          found ?? estimate(oldIndex: oldIndex, oldTotalCount: oldTotalCount),
+      matched: found != null,
+    );
+  }
+
   /// 可以被認成同一章的序號，由小到大。
   final List<int> _candidates;
 
   late final Set<int> _candidateSet = _candidates.toSet();
   late final Map<String, List<int>> _byTitle = _group(_titleAt);
-  late final Map<String, List<int>> _byKey = _group(
-    (i) => _titleKey(_titleAt(i)),
-  );
-  late final Map<String, List<int>> _byFullKey = _group(
-    (i) => _fullChapterKey(_titleAt(i)),
-  );
   late final Map<int, List<int>> _byNumber = _group(_numberAt);
   final Map<int, int?> _numbers = {};
-  final Map<int, String> _pureNames = {};
+
+  /// 轉過繁簡的比對用字。字典載入前轉換是原樣返回，載入前後的字不同，換了
+  /// 就重算；沿用很久的索引（閱讀器的目錄面板、書籤頁）不會拿到舊的。
+  _ConvertedTitles _convertedTitles = _ConvertedTitles(
+    ChineseUtils.isInitialized,
+  );
+  _ConvertedTitles get _converted {
+    final ready = ChineseUtils.isInitialized;
+    return _convertedTitles.dictionaryReady == ready
+        ? _convertedTitles
+        : _convertedTitles = _ConvertedTitles(ready);
+  }
+
+  Map<String, List<int>> get _byKey =>
+      _converted.byKey ??= _group((i) => _titleKey(_titleAt(i)));
+  Map<String, List<int>> get _byFullKey =>
+      _converted.byFullKey ??= _group((i) => _fullChapterKey(_titleAt(i)));
 
   Map<K, List<int>> _group<K>(K? Function(int index) keyOf) {
     final groups = <K, List<int>>{};
@@ -136,7 +154,7 @@ class ChapterMatcher {
       : _numbers[index] = _extractChapterNumber(_titleAt(index));
 
   String _pureAt(int index) =>
-      _pureNames[index] ??= _pureChapterName(_titleAt(index));
+      _converted.pureNames[index] ??= _pureChapterName(_titleAt(index));
 
   /// 照章數比例估的位置。
   int estimate({required int oldIndex, required int oldTotalCount}) {
@@ -238,6 +256,17 @@ class ChapterMatcher {
     }
     return null;
   }
+}
+
+/// [ChapterMatcher] 裡轉過繁簡的比對用字，用到才算。
+class _ConvertedTitles {
+  _ConvertedTitles(this.dictionaryReady);
+
+  /// 算的時候繁簡字典載入了沒。
+  final bool dictionaryReady;
+  Map<String, List<int>>? byKey;
+  Map<String, List<int>>? byFullKey;
+  final Map<int, String> pureNames = {};
 }
 
 /// 兩個章名算不算同一章：繁簡不同（繁體站換簡體站）、空白不同也算。
