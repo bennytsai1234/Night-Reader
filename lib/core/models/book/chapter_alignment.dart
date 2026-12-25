@@ -46,20 +46,9 @@ int chapterIndexByTitle({
   required String? oldTitle,
   required int oldTotalCount,
   required List<BookChapter> newChapters,
-}) {
-  if (newChapters.isEmpty) return (index: oldIndex, matched: false);
-  final matcher = ChapterMatcher(newChapters);
-  final found = matcher.sameChapter(
-    oldIndex: oldIndex,
-    oldTitle: oldTitle,
-    oldTotalCount: oldTotalCount,
-  );
-  if (found != null) return (index: found, matched: true);
-  return (
-    index: matcher.estimate(oldIndex: oldIndex, oldTotalCount: oldTotalCount),
-    matched: false,
-  );
-}
+}) => ChapterMatcher(
+  newChapters,
+).align(oldIndex: oldIndex, oldTitle: oldTitle, oldTotalCount: oldTotalCount);
 
 /// 在一份目錄 [chapters] 裡找舊目錄的某一章。一份目錄要找很多章時（檢查
 /// 更新對每個書源換掉網址的章節）共用一個，章名的比對用字只算一次。
@@ -105,6 +94,25 @@ class ChapterMatcher {
           oldTotalCount: 0,
         ) ??
         estimate(oldIndex: index, oldTotalCount: 0);
+  }
+
+  /// 舊目錄的一章在這份目錄裡是第幾章（同 [alignChapter]）：要對很多章時
+  /// 用這個，同一份目錄的索引只建一次。
+  ({int index, bool matched}) align({
+    required int oldIndex,
+    required String? oldTitle,
+    required int oldTotalCount,
+  }) {
+    final found = sameChapter(
+      oldIndex: oldIndex,
+      oldTitle: oldTitle,
+      oldTotalCount: oldTotalCount,
+    );
+    return (
+      index:
+          found ?? estimate(oldIndex: oldIndex, oldTotalCount: oldTotalCount),
+      matched: found != null,
+    );
   }
 
   /// 可以被認成同一章的序號，由小到大。

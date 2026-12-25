@@ -44,20 +44,17 @@ class ReaderHighlights extends ValueNotifier<List<Highlight>> {
 
   /// 目錄讀出來或換過時重算標註落在哪一章。
   void refreshMarks() {
-    final chapters = _chapters();
+    final indexes = chapterIndexesIn(
+      value,
+      _chapters(),
+      reversed: _book.getReverseToc(),
+    );
     marks.value = [
-      for (final highlight in value)
+      for (final (i, highlight) in value.indexed)
         if (highlight.quote.isNotEmpty)
           (
             id: highlight.id,
-            location: locationOf(
-              highlight,
-              chapterIndex: chapterIndexIn(
-                highlight,
-                chapters,
-                reversed: _book.getReverseToc(),
-              ),
-            ),
+            location: locationOf(highlight, chapterIndex: indexes[i]),
             // 段落分隔不算：分段和畫的時候不同也畫到同一段字的結尾。
             length: highlight.quote.replaceAll('\n', '').length,
             // 沒有錨點的位置照 Legado 的算法記，原文也可能在 Legado 改過：
@@ -123,6 +120,25 @@ class ReaderHighlights extends ValueNotifier<List<Highlight>> {
     reversed: reversed,
     chapters: chapters,
   );
+
+  /// 同 [chapterIndexIn]，一次對好幾個，照 [highlights] 的順序：章名索引要讀過整份
+  /// 目錄，這次共用一份。算完就丟，抓正文時書源規則改了章名也不會用到舊的。
+  static List<int> chapterIndexesIn(
+    List<Highlight> highlights,
+    List<BookChapter> chapters, {
+    required bool reversed,
+  }) {
+    late final toc = ChapterMatcher(chapters);
+    return [
+      for (final highlight in highlights)
+        toc.recordedIndex(
+          chapterIndex: highlight.chapterIndex,
+          chapterTitle: highlight.chapterTitle,
+          countedReversed: highlight.tocReversed,
+          reversed: reversed,
+        ),
+    ];
+  }
 
   /// 標註開頭的位置：記下的錨點，章節序號換成這台目錄裡的（同書籤）。
   static ReaderLocation locationOf(

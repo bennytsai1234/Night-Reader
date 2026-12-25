@@ -30,12 +30,15 @@ class BookTocReplacer {
   replace(Book book, List<BookChapter> fetched) async {
     if (fetched.isEmpty) throw StateError('書源回傳的目錄是空的');
     final oldToc = await chapterDao.getByBook(book.bookUrl);
-    final storedUrls =
-        await contentDao?.getStoredChapterUrls(
-          origin: book.origin,
-          bookUrl: book.bookUrl,
-        ) ??
-        const <String>{};
+    // 只有書源拿掉了章節，才要知道哪些已下載；一般檢查更新不必查。
+    final fetchedUrls = {for (final chapter in fetched) chapter.url};
+    final storedUrls = oldToc.every((c) => fetchedUrls.contains(c.url))
+        ? const <String>{}
+        : await contentDao?.getStoredChapterUrls(
+                origin: book.origin,
+                bookUrl: book.bookUrl,
+              ) ??
+              const <String>{};
     final (:chapters, :moved) = mergeFetchedToc(
       oldToc: oldToc,
       fetched: fetched,

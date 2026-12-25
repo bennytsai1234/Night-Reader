@@ -138,6 +138,7 @@ class BookmarkDao extends DatabaseAccessor<AppDatabase>
             index < oldTotalCount
         ? oldTotalCount - 1 - index
         : index;
+    late final matcher = ChapterMatcher(chapters);
     final moved = <Bookmark>[];
     for (final item in items) {
       var next = item.copyWith(
@@ -146,11 +147,10 @@ class BookmarkDao extends DatabaseAccessor<AppDatabase>
         tocReversed: item.tocReversed ?? fromReversed,
       );
       if (chapters.isNotEmpty) {
-        final index = alignChapterIndex(
+        final (:index, matched: _) = matcher.align(
           oldIndex: oldTocIndex(item.chapterIndex, item.tocReversed),
           oldTitle: item.chapterTitle,
           oldTotalCount: oldTotalCount,
-          newChapters: chapters,
         );
         next = next.copyWith(
           chapterIndex: index,
