@@ -17,7 +17,6 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
 import '../../../../support/drag_reorder.dart';
 import '../../../../support/haptics.dart';
-import '../../../../support/real_work.dart';
 import '../../../../support/tap_reach.dart';
 
 void main() {
@@ -38,7 +37,9 @@ void main() {
 
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 5; i++) {
-      await turnEventLoop(tester);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
       await tester.pump();
     }
   }

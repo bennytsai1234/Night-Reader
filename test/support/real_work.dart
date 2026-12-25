@@ -27,15 +27,6 @@ Future<void> waitForRealWork(
 bool noPendingImages() =>
     PaintingBinding.instance.imageCache.pendingImageCount == 0;
 
-/// 讓排著的事件輪過 [turns] 次，不睡。資料庫在記憶體裡、跑在測試自己的
-/// isolate 時，查詢只排在事件迴圈上，和機器快慢無關。
-Future<void> turnEventLoop(WidgetTester tester, {int turns = 10}) =>
-    tester.runAsync(() async {
-      for (var i = 0; i < turns; i++) {
-        await Future<void>.delayed(Duration.zero);
-      }
-    });
-
 /// 等目前為止要拍的圖（`toImage`）都交回。拍圖在同一條執行緒上照順序做，排在
 /// 後面的這一張交回時，前面的都做完了；沒有東西在拍也不會誤等。
 Future<void> finishSnapshots(WidgetTester tester) => tester.runAsync(() async {

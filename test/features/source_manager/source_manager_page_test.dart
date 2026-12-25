@@ -40,7 +40,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../support/drag_reorder.dart';
 import '../../support/glass_motion.dart';
 import '../../support/haptics.dart';
-import '../../support/real_work.dart';
 import '../../support/tap_reach.dart';
 
 class _OwnPathProvider extends PathProviderPlatform {
@@ -87,7 +86,9 @@ void main() {
   /// 讓 DAO 查詢在真實事件迴圈上完成，再把結果畫出來。
   Future<void> settleQueries(WidgetTester tester) async {
     for (var i = 0; i < 5; i++) {
-      await turnEventLoop(tester);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
       await tester.pump();
     }
   }
@@ -897,7 +898,9 @@ void main() {
     // 提示框蓋在工作列上，它的「刪除」是最後一個。
     await tester.tap(find.text('刪除').last);
     for (var i = 0; i < 5; i++) {
-      await turnEventLoop(tester);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
       await tester.pump();
     }
 

@@ -9,14 +9,11 @@ import 'package:night_reader/features/comic_reader/comic_page_view.dart';
 
 /// 畫面建好的每一張圖都讀完了（解碼好或載不到）。圖被擋著時不成立，等的人照
 /// 自己的上限走。
-bool comicImagesSettled() => _pageViews.evaluate().every((element) {
-  final view = element.widget as ComicPageView;
-  return view.images.isSettled(view.imageKey);
-});
-
-bool comicPagesBuilt() => _pageViews.evaluate().isNotEmpty;
-
-final _pageViews = find.byType(ComicPageView, skipOffstage: false);
+bool comicImagesSettled() => find
+    .byType(ComicPageView, skipOffstage: false)
+    .evaluate()
+    .map((element) => element.widget as ComicPageView)
+    .every((view) => view.images.isSettled(view.imageKey));
 
 /// 一張 [width]×[height] 的 PNG：上下兩半兩種顏色，看得出圖的上下緣。
 Uint8List stripedPng(int width, int height, int top, int bottom) {

@@ -22,8 +22,6 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
-import '../../support/real_work.dart';
-
 /// 數有沒有人來讀、也能讓讀取失敗的書籤資料。
 class _ProbeBookmarkDao extends BookmarkDao {
   _ProbeBookmarkDao(super.db);
@@ -110,7 +108,9 @@ void main() {
   /// `pumpAndSettle` 等不完）。
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 20; i++) {
-      await turnEventLoop(tester);
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 5)),
+      );
       await tester.pump(const Duration(milliseconds: 50));
     }
   }
