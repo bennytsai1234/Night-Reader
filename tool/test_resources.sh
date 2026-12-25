@@ -82,6 +82,102 @@ nr_wait_memory() {
   done
 }
 
+# 新工作區第一次測試，時間大多花在編譯外部套件。編好只含外部套件的快取，讓同一台
+# 電腦的工作區共用。編譯器載入快取時會逐檔比對內容，並核對 SDK 與套件位置，不合的
+# 就重編，拿到舊的只會變慢。不能放專案與 third_party 的程式：路徑隨工作區不同，
+# 混進一個，編譯器在別的工作區就整份不用。
+nr_seed_compile_cache() {
+  [[ $OSTYPE == linux* ]] || return 0
+  local root=$nr_test_root cache=$nr_test_root/build/test_cache/build
+  local flutter stamp key shared seed name dill
+  [[ -f $root/pubspec.yaml && -f $root/pubspec.lock ]] || return 0
+  flutter=$(readlink -f "$(command -v flutter)") || return 0
+  stamp=${flutter%/*}/cache/flutter_tools.stamp
+  [[ -f $stamp ]] || return 0
+  key=$({ echo "$flutter"; cat "$stamp" "$root/pubspec.yaml" "$root/pubspec.lock"; } | sha256sum) || return 0
+  shared=${XDG_CACHE_HOME:-$HOME/.cache}/night-reader-test
+  seed=$shared/${key%% *}
+  if ! compgen -G "$seed/*.dill" >/dev/null; then
+    # 已經有快取的工作區用自己的，不為它另外編一份。
+    if compgen -G "$cache/*.dill" >/dev/null || [[ -e $seed/failed ]]; then return 0; fi
+    nr_build_seed || return $?
+  fi
+  for dill in "$seed"/*.dill; do
+    name=${dill##*/}
+    if [[ ! -f $dill || -e $cache/$name ]]; then continue; fi
+    mkdir -p "$cache" && cp --reflink=auto "$dill" "$cache/$name.new" &&
+      mv "$cache/$name.new" "$cache/$name" || rm -f "$cache/$name.new"
+    touch "$seed"
+  done
+  return 0
+}
+
+# 沿用 nr_seed_compile_cache 的變數。編不成不影響測試，只有取消才往外傳。
+nr_build_seed() {
+  local work=$root/.dart_tool/test_seed available lock status=0 pid
+  available=$(nr_available_mib)
+  [[ $available =~ ^[0-9]+$ ]] && (( available >= 8192 )) || return 0
+  mkdir -p "$shared" "$work" || return 0
+  exec {lock}>>"$shared/lock" || return 0
+  # 別的工作區正在編同一份時不等，這次照原本的方式從頭編。
+  if ! flock -n "$lock"; then exec {lock}>&-; return 0; fi
+  echo '這個套件版本第一次測試，先編好外部套件給各工作區共用，約半分鐘。' >&2
+  # 取消時連同編譯一起停，不留下還在寫建置目錄的程序。
+  trap 'kill "$pid" 2>/dev/null; wait "$pid"; exit 143' TERM INT
+  (
+    trap - TERM INT
+    exec {lock}>&-
+    cd "$root" || exit 1
+    if [[ ! .dart_tool/package_graph.json -nt pubspec.lock ]]; then
+      timeout 2m flutter pub get --offline --enforce-lockfile || exit 124
+    fi
+    nr_seed_test > "$work/seed_test.dart" || exit 1
+    exec timeout -k 10s 5m flutter test --no-pub "$work/seed_test.dart"
+  ) >"$work/log" 2>&1 &
+  pid=$!
+  wait "$pid" || status=$?
+  trap - TERM INT
+  if (( status == 0 )); then
+    mkdir -p "$seed"
+    for dill in "$cache"/*.dill; do
+      cp --reflink=auto "$dill" "$seed/new" && mv "$seed/new" "$seed/${dill##*/}" || rm -f "$seed/new"
+    done
+    # 每份一百多 MB，只留最近用過的三份。
+    ls -1dt "$shared"/*/ | tail -n +4 | while IFS= read -r dill; do rm -rf "$dill"; done
+  elif (( status != 124 && status < 128 )); then
+    # 編不過的內容重試也一樣，等套件或 Flutter 換版再編。
+    mkdir -p "$seed" && cp "$work/log" "$seed/failed"
+  fi
+  exec {lock}>&-
+}
+
+# 印出匯入所有外部套件的測試檔。直接或間接用到工作區內套件的不算外部。
+nr_seed_test() {
+  local own
+  own=$(awk '
+    FNR == 1 { part++ }
+    /"name":/ { split($0, a, "\""); name = a[4]; next }
+    part == 1 && /"rootUri": "\.\.?\// { own[name] = 1 }
+    part == 2 && /ependencies": \[/ { reading = /"dependencies": \[$/; next }
+    part == 2 && /\]/ { reading = 0 }
+    part == 2 && reading { split($0, a, "\""); user[++n] = name; used[n] = a[2] }
+    END {
+      do {
+        more = 0
+        for (i = 1; i <= n; i++) if (used[i] in own && !(user[i] in own)) { own[user[i]] = 1; more = 1 }
+      } while (more)
+      for (name in own) printf "%s ", name
+    }
+  ' .dart_tool/package_config.json .dart_tool/package_graph.json) || return 1
+  [[ $own ]] || return 1
+  git grep -hoE "^(import|export) 'package:[^']+'" -- lib test | awk -F"[:/']" -v own="$own" '
+    BEGIN { split(own, a, " "); for (i in a) skip[a[i]] = 1; skip["flutter_test"] = 1 }
+    !($3 in skip) { sub(/^export/, "import"); if (!seen[$0]++) print $0 ";" }
+  '
+  echo "import 'package:flutter_test/flutter_test.dart' as t;"
+  echo "void main() => t.test('seed', () {});"
+}
+
 # 允許呼叫端少開，合併成一個 -j，避免後面的參數蓋掉上限。
 nr_test_args() {
   local workload=ordinary
