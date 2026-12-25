@@ -98,15 +98,13 @@ extension AnalyzeByCssHelper on AnalyzeByCssBase {
     final nodeBaseUri = nodeBaseUriOf(el);
     if (nodeBaseUri.isNotEmpty) {
       final base = Uri.tryParse(nodeBaseUri);
-      if (base == null || !base.hasScheme) return null;
-      try {
-        return base.resolve(value).toString();
-      } on FormatException {
-        return null;
-      }
+      return base != null && base.hasScheme ? _resolve(base, value) : null;
     }
     final base = _documentBase(el);
-    if (base == null) return null;
+    return base == null ? null : _resolve(base, value);
+  }
+
+  static String? _resolve(Uri base, String value) {
     try {
       return base.resolve(value).toString();
     } on FormatException {

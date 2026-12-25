@@ -11,6 +11,7 @@ import 'package:night_reader/core/utils/network_utils.dart';
 mixin AnalyzeRuleString on AnalyzeRuleBase, AnalyzeRuleRegexHelper {
   /// 獲取單個字串。[mContent] 有給時解析它，不給時解析目前內容（同 Legado
   /// `getString(rule, mContent, isUrl)`）。
+  @override
   String getString(
     String ruleStr, {
     dynamic mContent,
@@ -30,14 +31,7 @@ mixin AnalyzeRuleString on AnalyzeRuleBase, AnalyzeRuleRegexHelper {
     if (input != null && ruleList.isNotEmpty) {
       result = input;
       for (final sourceRule in ruleList) {
-        // 同 Legado `putRule`：先存這一段的 @put（取到空的也存，蓋掉上一次
-        // 存的值），再看上一段有沒有結果。
-        if (sourceRule.putMap.isNotEmpty) {
-          sourceRule.putMap.forEach(
-            (key, valueRule) => put(key, getString(valueRule)),
-          );
-        }
-        result = coerceNullInterimResult(result, sourceRule);
+        result = enterRuleStep(result, sourceRule);
         if (result == null) {
           break;
         }
@@ -145,14 +139,7 @@ mixin AnalyzeRuleString on AnalyzeRuleBase, AnalyzeRuleRegexHelper {
     if (input != null && ruleList.isNotEmpty) {
       result = input;
       for (final sourceRule in ruleList) {
-        // 同 Legado `putRule`：先存這一段的 @put（取到空的也存，蓋掉上一次
-        // 存的值），再看上一段有沒有結果。
-        if (sourceRule.putMap.isNotEmpty) {
-          sourceRule.putMap.forEach(
-            (key, valueRule) => put(key, getString(valueRule)),
-          );
-        }
-        result = coerceNullInterimResult(result, sourceRule);
+        result = enterRuleStep(result, sourceRule);
         if (result == null) {
           break;
         }

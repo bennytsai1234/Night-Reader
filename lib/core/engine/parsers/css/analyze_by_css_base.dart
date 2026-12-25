@@ -11,7 +11,7 @@ abstract class AnalyzeByCssBase {
   late Element element;
 
   void setContent(dynamic doc) {
-    final htmlLike = _extractHtmlLikeContent(doc);
+    final htmlLike = htmlLikeContentOf(doc);
     if (doc is Element) {
       element = doc;
     } else if (doc is Document && doc.documentElement != null) {
@@ -33,17 +33,6 @@ abstract class AnalyzeByCssBase {
     } else {
       element = _parseRootElement(doc.toString());
     }
-  }
-
-  String? _extractHtmlLikeContent(dynamic doc) {
-    if (doc is! Map) return null;
-    for (final key in const <String>['__html', 'outerHtml', 'html']) {
-      final candidate = doc[key];
-      if (candidate is String && candidate.trim().isNotEmpty) {
-        return candidate;
-      }
-    }
-    return null;
   }
 
   Element _parseRootElement(String html) {

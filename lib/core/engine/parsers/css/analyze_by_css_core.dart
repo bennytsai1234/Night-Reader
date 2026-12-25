@@ -1,4 +1,5 @@
 import 'package:html/dom.dart';
+import 'package:night_reader/core/engine/parsers/elements_list.dart';
 import 'package:night_reader/core/engine/rule_analyzer.dart';
 
 import 'analyze_by_css_base.dart';
@@ -53,22 +54,7 @@ extension AnalyzeByCssCore on AnalyzeByCssBase {
       }
     }
 
-    if (elementsList.isEmpty) return [];
-
-    final result = <Element>[];
-    if (ruleAnalyzes.elementsType == '%%') {
-      final firstListSize = elementsList[0].length;
-      for (var i = 0; i < firstListSize; i++) {
-        for (final es in elementsList) {
-          if (i < es.length) result.add(es[i]);
-        }
-      }
-    } else {
-      for (final es in elementsList) {
-        result.addAll(es);
-      }
-    }
-    return result;
+    return mergeRuleResults(elementsList, ruleAnalyzes.elementsType);
   }
 
   /// 獲取所有內容列表
@@ -112,22 +98,7 @@ extension AnalyzeByCssCore on AnalyzeByCssBase {
       }
     }
 
-    if (results.isEmpty) return [];
-
-    final textS = <String>[];
-    if (ruleAnalyzes.elementsType == '%%') {
-      final firstListSize = results[0].length;
-      for (var i = 0; i < firstListSize; i++) {
-        for (final temp in results) {
-          if (i < temp.length) textS.add(temp[i]);
-        }
-      }
-    } else {
-      for (final temp in results) {
-        textS.addAll(temp);
-      }
-    }
-    return textS;
+    return mergeRuleResults(results, ruleAnalyzes.elementsType);
   }
 
   String? getString(String ruleStr) {

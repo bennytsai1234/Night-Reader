@@ -19,3 +19,27 @@ Element? elementsListSingle(List<dynamic> items) =>
 String elementsListHtml(List<dynamic> items) =>
     [for (final item in items) _elementOf(item)?.outerHtml ?? '${item ?? ''}']
         .join('\n');
+
+/// 規則 JS 交來的物件帶著 HTML 時（`__html`、`outerHtml`、`html`）的那段 HTML。
+String? htmlLikeContentOf(Object? doc) {
+  if (doc is! Map) return null;
+  for (final key in const <String>['__html', 'outerHtml', 'html']) {
+    final candidate = doc[key];
+    if (candidate is String && candidate.trim().isNotEmpty) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+/// 組合規則各段的結果合成一份：`%%` 照第一段的筆數一段一筆輪流取，其餘照
+/// 順序接起來。
+List<T> mergeRuleResults<T>(List<List<T>> results, String elementsType) {
+  if (elementsType != '%%') return [for (final list in results) ...list];
+  return [
+    if (results.isNotEmpty)
+      for (var i = 0; i < results.first.length; i++)
+        for (final list in results)
+          if (i < list.length) list[i],
+  ];
+}

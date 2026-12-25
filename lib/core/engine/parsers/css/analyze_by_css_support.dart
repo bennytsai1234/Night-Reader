@@ -62,8 +62,6 @@ List<Element> _querySelectorAllCompat(Element root, String selector) {
       return [root, ...matches];
     }
     return matches;
-  } on UnimplementedError {
-    return _querySelectorAllUnsupportedCompat(root, normalizedSelector);
   } catch (_) {
     return _querySelectorAllUnsupportedCompat(root, normalizedSelector);
   }
@@ -420,11 +418,6 @@ List<Element> _querySelectorAllFromContainer(Node? container, String selector) {
     final normalizedSelector = normalizeCssSelectorCompat(selector);
     try {
       return container.querySelectorAll(normalizedSelector);
-    } on UnimplementedError {
-      return _querySelectorAllUnsupportedCompat(
-        container.documentElement!,
-        normalizedSelector,
-      );
     } catch (_) {
       if (_needsCompatSelector(normalizedSelector)) {
         return _querySelectorAllUnsupportedCompat(
@@ -459,10 +452,8 @@ _ParsedCompoundSelector _parsedCompoundSelectorFor(String compound) {
 List<_SelectorSegment> _parseSelectorSegments(String selector) {
   final segments = <_SelectorSegment>[];
   final current = StringBuffer();
+  final nesting = _SelectorNesting();
   String? combinator;
-  var parenDepth = 0;
-  var bracketDepth = 0;
-  String? quote;
 
   void flushCurrent() {
     final compound = current.toString().trim();
@@ -474,39 +465,11 @@ List<_SelectorSegment> _parseSelectorSegments(String selector) {
 
   for (var i = 0; i < selector.length; i++) {
     final char = selector[i];
-    if (quote != null) {
-      current.write(char);
-      if (char == quote && !_isEscaped(selector, i)) {
-        quote = null;
-      }
-      continue;
-    }
-    if (char == '"' || char == "'") {
-      quote = char;
+    if (nesting.takes(selector, i)) {
       current.write(char);
       continue;
     }
-    if (char == '[') {
-      bracketDepth++;
-      current.write(char);
-      continue;
-    }
-    if (char == ']') {
-      if (bracketDepth > 0) bracketDepth--;
-      current.write(char);
-      continue;
-    }
-    if (char == '(') {
-      parenDepth++;
-      current.write(char);
-      continue;
-    }
-    if (char == ')') {
-      if (parenDepth > 0) parenDepth--;
-      current.write(char);
-      continue;
-    }
-    if (parenDepth == 0 && bracketDepth == 0) {
+    if (nesting.isTopLevel) {
       if (char == '>' || char == '+' || char == '~') {
         flushCurrent();
         combinator = char;
@@ -686,47 +649,15 @@ int _findMatchingParen(String input, int openParenIndex) {
 List<String> _splitSelectorAtTopLevel(String input, String delimiter) {
   final parts = <String>[];
   final current = StringBuffer();
-  var parenDepth = 0;
-  var bracketDepth = 0;
-  String? quote;
+  final nesting = _SelectorNesting();
 
   for (var i = 0; i < input.length; i++) {
     final char = input[i];
-    if (quote != null) {
-      current.write(char);
-      if (char == quote && !_isEscaped(input, i)) {
-        quote = null;
-      }
-      continue;
-    }
-    if (char == '"' || char == "'") {
-      quote = char;
+    if (nesting.takes(input, i)) {
       current.write(char);
       continue;
     }
-    if (char == '[') {
-      bracketDepth++;
-      current.write(char);
-      continue;
-    }
-    if (char == ']') {
-      if (bracketDepth > 0) bracketDepth--;
-      current.write(char);
-      continue;
-    }
-    if (char == '(') {
-      parenDepth++;
-      current.write(char);
-      continue;
-    }
-    if (char == ')') {
-      if (parenDepth > 0) parenDepth--;
-      current.write(char);
-      continue;
-    }
-    if (parenDepth == 0 &&
-        bracketDepth == 0 &&
-        input.startsWith(delimiter, i)) {
+    if (nesting.isTopLevel && input.startsWith(delimiter, i)) {
       parts.add(current.toString());
       current.clear();
       i += delimiter.length - 1;
@@ -737,6 +668,39 @@ List<String> _splitSelectorAtTopLevel(String input, String delimiter) {
 
   parts.add(current.toString());
   return parts;
+}
+
+/// 掃一段選擇器時目前在不在引號、方括號或小括號裡。
+class _SelectorNesting {
+  int _parens = 0;
+  int _brackets = 0;
+  String? _quote;
+
+  bool get isTopLevel => _parens == 0 && _brackets == 0;
+
+  /// 第 [i] 個字是引號裡的字、引號或括號：記下來，這個字照原樣留著。
+  bool takes(String input, int i) {
+    final char = input[i];
+    if (_quote != null) {
+      if (char == _quote && !_isEscaped(input, i)) _quote = null;
+      return true;
+    }
+    switch (char) {
+      case '"' || "'":
+        _quote = char;
+      case '[':
+        _brackets++;
+      case ']':
+        if (_brackets > 0) _brackets--;
+      case '(':
+        _parens++;
+      case ')':
+        if (_parens > 0) _parens--;
+      default:
+        return false;
+    }
+    return true;
+  }
 }
 
 String? _findNextNonWhitespace(String input, int start) {
