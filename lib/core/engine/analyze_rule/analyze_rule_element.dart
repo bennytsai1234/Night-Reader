@@ -27,8 +27,8 @@ mixin AnalyzeRuleElement on AnalyzeRuleBase, AnalyzeRuleRegexHelper {
     return [result];
   }
 
-  /// 一段接一段跑完規則，上一段的結果是下一段的內容。[single] 只影響正則與
-  /// JSON 那兩種段：交回第一筆（JSON 是值本身），不是一組。
+  /// 一段接一段跑完規則，上一段的結果是下一段的內容。[single] 時正則交回
+  /// 第一筆、JSON 交回值本身，不是一組；`##取代` 對整個結果做一次，不逐項做。
   dynamic _runSteps(String ruleStr, {required bool single}) {
     if (ruleStr.isEmpty) return null;
 
