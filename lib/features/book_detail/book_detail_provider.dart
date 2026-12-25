@@ -323,6 +323,7 @@ class BookDetailProvider extends ChangeNotifier {
               SourceHealthCategory.healthy);
 
   String _searchQuery = '';
+  final TocSearch _tocSearch = TocSearch();
   bool _isReversed = false;
   bool _disposed = false;
   bool get isReversed => _isReversed;
@@ -1003,10 +1004,7 @@ class BookDetailProvider extends ChangeNotifier {
     _shownCurrent = current;
     var positions = groupsVolumes
         ? _volumes.rows(_collapsedVolumes)
-        : [
-            for (var i = 0; i < _allChapters.length; i++)
-              if (tocTitleMatches(_allChapters[i].title, _searchQuery)) i,
-          ];
+        : _tocSearch.matches(_allChapters, _searchQuery);
     if (_isReversed) positions = positions.reversed.toList();
     // 位置、目錄或分卷的樣子沒變就沿用手上的清單：閱讀進度之後的通知不會
     // 讓目錄的列重建（ADR 0037）。
@@ -1592,6 +1590,7 @@ class BookDetailProvider extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _debounce?.cancel();
+    _tocSearch.clear();
     _switchSub?.cancel();
     _moveSub?.cancel();
     _inUse.release();

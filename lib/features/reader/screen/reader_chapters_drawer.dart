@@ -129,15 +129,13 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   late List<int> _rows;
 
   /// 目錄搜尋（「搜尋目錄」，同書籍詳情）；空的是沒在搜。搜尋時只列章名
-  /// 對得到的（[tocTitleMatches]），不照卷收起。每次打開清掉。
+  /// 對得到的（[TocSearch]），不照卷收起。每次打開清掉。
   String _query = '';
+  final TocSearch _search = TocSearch();
 
   List<int> _rowsFor() => _query.isEmpty
       ? _volumes.rows(_collapsed)
-      : [
-          for (var i = 0; i < widget.chapters.length; i++)
-            if (tocTitleMatches(widget.chapters[i].title, _query)) i,
-        ];
+      : _search.matches(widget.chapters, _query);
 
   /// 換了搜尋字：照新的結果排列、捲回頂端；清掉搜尋時捲回目前這章。
   void _setQuery(String query) {
@@ -167,7 +165,11 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   }
 
   void _handleShown() {
-    if (!mounted || !_isShown) return;
+    if (!mounted) return;
+    if (!_isShown) {
+      _search.clear();
+      return;
+    }
     setState(() => _resetPending = true);
   }
 
@@ -218,8 +220,9 @@ class _ReaderChaptersDrawerState extends State<ReaderChaptersDrawer> {
   void didUpdateWidget(covariant ReaderChaptersDrawer oldWidget) {
     super.didUpdateWidget(oldWidget);
     // 執行階段每次給一份新的清單；分卷的位置沒變（例如只多了新章）就
-    // 沿用收起的卷，列照新的目錄重排。
-    if (!identical(oldWidget.chapters, widget.chapters)) {
+    // 沿用收起的卷，列照新的目錄重排。剛打開時接著就會整個重設，不必照上次
+    // 的搜尋再找一次。
+    if (!_resetPending && !identical(oldWidget.chapters, widget.chapters)) {
       final volumes = TocVolumes(widget.chapters);
       if (volumes.sameVolumes(_volumes)) {
         _volumes = volumes;
