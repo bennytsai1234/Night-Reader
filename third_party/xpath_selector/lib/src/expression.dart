@@ -741,6 +741,14 @@ XValue evaluatePath(String path, XPathNode node) {
   if (RegExp(r'(?:^|/)text\(\)$').hasMatch(trimmed)) {
     return XString(result.attrs.whereType<String>().join());
   }
+  // JsoupXpath: `node()` is the child elements, and the own text when any.
+  if (RegExp(r'(?:^|/)node\(\)$').hasMatch(trimmed)) {
+    if (result.nodes.isNotEmpty) return XNodes(result.nodes);
+    return evaluatePath(
+      '${trimmed.substring(0, trimmed.length - 'node()'.length)}text()',
+      node,
+    );
+  }
   final endsInValue = RegExp(r'(?:^|/)@[^/]*$|\)\s*$').hasMatch(trimmed);
   if (endsInValue) {
     return XList(result.attrs.whereType<String>().toList());

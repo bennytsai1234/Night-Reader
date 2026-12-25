@@ -515,6 +515,11 @@ extension JsJavaClasses on JsExtensionsBase {
   BigInteger.TEN = wrap('10');
   named('BigInteger', BigInteger);
 
+  /// Java 的 indexOf：照 equals 比，找不到是 -1。
+  function indexIn(list, v) {
+    for (var i = 0; i < list.length; i++) if (global.__lrJavaEquals(list[i], v)) return i;
+    return -1;
+  }
   /// java.util.ArrayList／LinkedList：JS 陣列加上 Java List 的方法。
   function ArrayList(init) {
     var list = [];
@@ -533,10 +538,8 @@ extension JsJavaClasses on JsExtensionsBase {
     hide(list, 'set', function(i, v) { var old = list[i]; list[i] = v; return old; });
     hide(list, 'size', function() { return list.length; });
     hide(list, 'isEmpty', function() { return list.length === 0; });
-    hide(list, 'contains', function(v) {
-      for (var i = 0; i < list.length; i++) if (global.__lrJavaEquals(list[i], v)) return true;
-      return false;
-    });
+    hide(list, 'indexOf', function(v) { return indexIn(list, v); });
+    hide(list, 'contains', function(v) { return indexIn(list, v) >= 0; });
     hide(list, 'remove', function(v) {
       if (typeof v === 'number') return list.splice(v, 1)[0];
       var i = list.indexOf(v);

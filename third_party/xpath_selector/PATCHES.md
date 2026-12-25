@@ -57,6 +57,9 @@ uses (`cn.wanghaomiao:JsoupXpath`, its `Xpath.g4` grammar and the
   gave the text of the element and all its descendants. The HTML model of
   `xpath_selector_html_parser` exposes element children only, so the app
   sets `XPathNode.textNodesOf` to read text nodes from its DOM.
+- `lib/src/expression.dart` `evaluatePath`: `node()` in an expression is the
+  child elements, or the own text when there are none, so `li[node()]` holds
+  for an element with any content (JsoupXpath `core/node/Node`).
 - `lib/src/parser.dart` `_parseSelector`: the predicates are split off
   before the axis, so a predicate may hold one (`li[following-sibling::li]`).
   A node test may hold any non-ASCII letter (XML tags such as `章`).

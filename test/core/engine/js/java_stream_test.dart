@@ -250,6 +250,21 @@ void main() {
     });
   });
 
+  test('HashSet、ArrayList 照內容比：同樣的文字只算一個，找得到也刪得掉', () {
+    expect(
+      eval(r'''
+        var set = new Packages.java.util.HashSet();
+        var list = new Packages.java.util.ArrayList();
+        list.add(java.md5Encode("a"));
+        [set.add(java.md5Encode("a")), set.add(java.md5Encode("a")), set.size(),
+         set.remove(java.md5Encode("a")), set.size(),
+         list.indexOf(java.md5Encode("a")), list.indexOf("b"),
+         list.remove(java.md5Encode("a")), list.size()].join("|")
+      '''),
+      'true|false|1|true|0|0|-1|true|0',
+    );
+  }, skip: skip);
+
   test('📖 示范搜书的目錄規則：result.stream().map().filter().toList()', () async {
     // 夜讀交給目錄規則的 result 是 Jsoup Elements，stream() 交回的清單再
     // 交給 chapterName、chapterUrl 解析。
