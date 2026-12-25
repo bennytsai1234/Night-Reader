@@ -12,6 +12,7 @@
 """
 
 import json
+import math
 import re
 import statistics
 import sys
@@ -21,12 +22,15 @@ SECONDS = Path(__file__).with_name("test_seconds.json")
 DEFAULT = 0.5  # 沒記到的檔平均執行幾秒
 KEEP = 2.0  # 執行超過幾秒才記
 LOAD = 1.9  # 每個檔固定要的編譯與載入，換算成執行秒數
+# 檔少時每份湊到這麼多再開下一份，其餘的份沒有檔、立刻讓出機器。這個量比 Analyze
+# 早跑完，不會拖慢整次。
+AT_LEAST = 20
 
 
 def split(files: list[str], total: int, seconds: dict[str, float]) -> list[list[str]]:
     """每次把剩下最久的檔放進目前最輕的一份。"""
     shards: list[list[str]] = [[] for _ in range(total)]
-    loads = [0.0] * total
+    loads = [0.0] * min(total, math.ceil(len(files) / AT_LEAST))
     cost = {name: LOAD + seconds.get(name, DEFAULT) for name in files}
     for name in sorted(cost, key=lambda name: (-cost[name], name)):
         lightest = loads.index(min(loads))

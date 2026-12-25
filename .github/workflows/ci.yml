@@ -72,8 +72,8 @@ jobs:
       # 一份失敗時其他份照樣跑完，一次看到所有失敗。
       fail-fast: false
       matrix:
-        # 帳號同時最多 20 台，一次 CI 用 18 台：另一次同時跑時會等前一次放出來，算進
-        # 排隊仍比 8 份快。要增減份數只改這一行。
+        # 帳號同時最多 20 台，一次 CI 用 18 台，兩次同時跑會排隊。用 30 天的觸發時間
+        # 模擬 8 到 16 份，算進排隊仍是 16 份最快。要增減份數只改這一行。
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     concurrency:
       group: ci-${{ github.workflow }}-${{ github.ref }}-${{ inputs.heavy && 'heavy-' || '' }}test-${{ matrix.shard }}
@@ -127,7 +127,7 @@ jobs:
             python3 .github/scripts/test_shards.py "$SHARD" "$SHARDS" > "$RUNNER_TEMP/shard"
           mapfile -d '' -t shard < "$RUNNER_TEMP/shard"
           echo "${#shard[@]} of ${#files[@]} test files"
-          # 測試檔少於份數時這一份可能分不到；不帶檔名的 flutter test 會跑全套。
+          # 要跑的檔少時只用前幾份，這一份可能分不到；不帶檔名的 flutter test 會跑全套。
           if [ ${#shard[@]} -eq 0 ]; then
             exit 0
           fi
