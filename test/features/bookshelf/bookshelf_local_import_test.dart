@@ -39,6 +39,13 @@ class _DirPathProvider extends PathProviderPlatform {
   Future<String?> getApplicationSupportPath() async => p.join(path, 'support');
 }
 
+class _UnreadableShelf extends BookDao {
+  _UnreadableShelf(super.db);
+
+  @override
+  Future<List<Book>> getInBookshelf() async => throw StateError('讀不到書架');
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -125,6 +132,23 @@ void main() {
     expect(mixed.added, 1);
     expect(mixed.existing, ['甲']);
     expect(await bookDao.getInBookshelf(), hasLength(2));
+  });
+
+  test('書架讀不出來時說明失敗，不會一直停在載入中', () async {
+    GetIt.instance.unregister<BookDao>();
+    GetIt.instance.registerSingleton<BookDao>(_UnreadableShelf(db));
+    addTearDown(() {
+      GetIt.instance.unregister<BookDao>();
+      GetIt.instance.registerSingleton<BookDao>(bookDao);
+    });
+    final broken = BookshelfProvider();
+    addTearDown(broken.dispose);
+
+    await expectLater(
+      broken.importLocalBookPaths([await pick('甲.txt', '第一章 開始\n內容')]),
+      throwsStateError,
+    );
+    expect(broken.isLoading, isFalse);
   });
 
   test('多選匯入失敗的檔名後面帶原因', () async {

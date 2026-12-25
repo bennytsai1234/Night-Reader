@@ -51,14 +51,14 @@ mixin BookshelfImportMixin on BookshelfProviderBase {
     var done = 0;
     final failed = <String>[];
     final existing = <String>[];
-    // 匯入前書架上每本書的原檔指紋：傳回的書本來就在、指紋沒變，就是同一個
-    // 檔（更新同名的那本時指紋會換）。
-    final shelfFingerprints = {
-      for (final book in await bookDao.getInBookshelf())
-        book.bookUrl: book.fileFingerprint,
-    };
-    onProgress?.call(done, paths.length);
     try {
+      // 匯入前書架上每本書的原檔指紋：傳回的書本來就在、指紋沒變，就是同一個
+      // 檔（更新同名的那本時指紋會換）。
+      final shelfFingerprints = {
+        for (final book in await bookDao.getInBookshelf())
+          book.bookUrl: book.fileFingerprint,
+      };
+      onProgress?.call(done, paths.length);
       for (final path in paths) {
         try {
           final book = await _importOne(path, askUpdate);
