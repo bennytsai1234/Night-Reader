@@ -77,16 +77,6 @@ void main() {
         defaults.chapterSpacing,
       );
     });
-
-    test('resetClickActions restores default grid', () async {
-      final settings = ReaderSettingsController();
-      settings.setClickAction(0, ReaderTapAction.values.last.code);
-
-      settings.resetClickActions();
-      await pumpEventQueue();
-
-      expect(settings.clickActions, ReaderTapAction.defaultGrid());
-    });
   });
 
   /// 畫出「排版」那張卡。

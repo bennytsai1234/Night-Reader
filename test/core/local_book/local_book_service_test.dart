@@ -846,9 +846,9 @@ void main() {
     final text = '第１章 開始\n${body('甲')}第２章 中間\n${body('乙')}第３章 結尾\n${body('丙')}';
 
     /// 舊版匯入的書：資料庫裡整本只有一章，沒有記分章版本的檔。
-    Future<Book> seedOld({String content = '', String name = '全形'}) async {
+    Future<Book> seedOld({String name = '全形'}) async {
       final file = File(p.join(picked.path, '$name.txt'));
-      await file.writeAsString(content.isEmpty ? text : content);
+      await file.writeAsString(text);
       final book = Book(
         bookUrl: 'local://${file.path}',
         origin: 'local',

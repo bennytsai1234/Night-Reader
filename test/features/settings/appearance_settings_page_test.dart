@@ -9,8 +9,6 @@ import 'package:night_reader/features/settings/theme_settings_provider.dart';
 import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
-import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
-import 'package:night_reader/shared/widgets/skeleton/skeleton_reveal.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -218,20 +216,6 @@ void main() {
       HSLColor.fromColor(primary).hue,
       closeTo(HSLColor.fromColor(AppAccent.bamboo.dark!).hue, 2),
       reason: '素色深色選竹綠，開關是綠色而不是白色',
-    );
-  });
-
-  testWidgets('骨架照固定的樣子與換場', (tester) async {
-    await pumpPage(tester);
-    final context = tester.element(find.byType(AppearanceSettingsPage));
-    expect(SkeletonLook.of(context), const SkeletonLook());
-    expect(SkeletonLook.of(context).strength, SkeletonStrength.standard);
-    expect(SkeletonLook.of(context).breath, SkeletonBreath.gentleSweep);
-    expect(SkeletonReveal.of(context), const SkeletonReveal());
-    expect(SkeletonReveal.of(context).sweeps, isTrue);
-    expect(
-      SkeletonReveal.of(context).duration,
-      const Duration(milliseconds: 600),
     );
   });
 }

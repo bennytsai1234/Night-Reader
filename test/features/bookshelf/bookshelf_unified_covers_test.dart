@@ -20,8 +20,15 @@ class _FakeChapterDao extends Fake implements ChapterDao {}
 
 void main() {
   const cover = 'https://s.example/cover.jpg';
-  final books = [Book(bookUrl: 'u1', origin: 'o', name: '甲', coverUrl: cover)]
-    ..forEach((book) => book.isInBookshelf = true);
+  final books = [
+    Book(
+      bookUrl: 'u1',
+      origin: 'o',
+      name: '甲',
+      coverUrl: cover,
+      isInBookshelf: true,
+    ),
+  ];
 
   late BookshelfProvider provider;
 
@@ -119,9 +126,21 @@ void main() {
 
   testWidgets('同名、作者不同的兩本書，預設封面各照自己在書架上的位置', (tester) async {
     final sameName = [
-      Book(bookUrl: 'a', origin: 'o', name: '同名書', author: '甲'),
-      Book(bookUrl: 'b', origin: 'o', name: '同名書', author: '乙'),
-    ]..forEach((book) => book.isInBookshelf = true);
+      Book(
+        bookUrl: 'a',
+        origin: 'o',
+        name: '同名書',
+        author: '甲',
+        isInBookshelf: true,
+      ),
+      Book(
+        bookUrl: 'b',
+        origin: 'o',
+        name: '同名書',
+        author: '乙',
+        isInBookshelf: true,
+      ),
+    ];
     await setUpShelf({}, shelf: sameName);
     await pumpShelf(tester);
 

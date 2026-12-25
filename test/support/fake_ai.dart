@@ -23,18 +23,9 @@ AiReply fakeAiReply(String text) {
           arguments: text,
         ),
       ],
-      reasoning: '',
-      usage: null,
-      firstData: Duration.zero,
     );
   }
-  return AiReply(
-    content: text,
-    toolCalls: const [],
-    reasoning: '',
-    usage: null,
-    firstData: Duration.zero,
-  );
+  return AiReply(content: text);
 }
 
 var _calls = 0;

@@ -62,13 +62,11 @@ void main() {
       // 每一段都按畫面上的按鈕，跟讀者一樣：點下去那一下算進按鈕本身的處理，
       // 錄影也看得到按在哪裡。叫出選單（長按、「⋯」、子選單）不量，量的是
       // 點選單裡那一項。
-      Future<void> openMenus(Finder button, [String? submenu]) async {
+      Future<void> openMenus(Finder button, String submenu) async {
         await tester.tap(button);
         await rest(tester);
-        if (submenu != null) {
-          await tester.tap(find.text(submenu).last);
-          await rest(tester);
-        }
+        await tester.tap(find.text(submenu).last);
+        await rest(tester);
       }
 
       await tester.longPress(find.byType(SourceItemTile).first);

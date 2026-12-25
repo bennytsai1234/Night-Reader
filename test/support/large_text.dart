@@ -170,7 +170,6 @@ Future<void> checkLargeText(
   Set<String> reopen = const {},
   Map<String, Object> prefs = const {},
   Future<void> Function()? seed,
-  Future<void> Function()? ready,
 }) async {
   setUpScreenshot(tester);
   appWrapper = _withScaler;
@@ -210,7 +209,6 @@ Future<void> checkLargeText(
   try {
     at = '開 App';
     await pumpApp(tester);
-    await ready?.call();
     for (final MapEntry(key: name, value: open) in screens.entries) {
       if (!_wanted(name)) continue;
       at = '$name 打開';

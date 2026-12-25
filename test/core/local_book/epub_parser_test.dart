@@ -245,28 +245,26 @@ ${[for (final (title, href) in toc) '<navPoint><navLabel><text>$title</text></na
 }
 
 /// 接近實測最大值的大書：長章節加多張高雜訊的圖（圖才壓不小）。
-Map<String, Object> _largeEpub({
-  int chapters = 100,
-  int images = 40,
-  int imageBytes = 1 << 20,
-}) {
+Map<String, Object> _largeEpub() {
+  const count = 100;
+  const imageBytes = 2 << 20;
   final manifest = StringBuffer();
   final spine = StringBuffer();
   final entries = <String, Object>{
     'mimetype': 'application/epub+zip',
     'META-INF/container.xml': _container,
   };
-  for (var i = 0; i < chapters; i += 1) {
+  for (var i = 0; i < count; i += 1) {
     manifest.write(
       '<item id="c$i" href="Text/$i.xhtml" media-type="application/xhtml+xml"/>',
     );
     spine.write('<itemref idref="c$i"/>');
     entries['OEBPS/Text/$i.xhtml'] = _xhtml(
       '<p>${'字' * 30000}</p>'
-      '${images == 0 ? '' : '<p><img src="../images/${i % images}.png"/></p>'}',
+      '<p><img src="../images/$i.png"/></p>',
     );
   }
-  for (var i = 0; i < images; i += 1) {
+  for (var i = 0; i < count; i += 1) {
     manifest.write(
       '<item id="i$i" href="images/$i.png" media-type="image/png"/>',
     );
@@ -948,7 +946,7 @@ void main() {
 
   test('接近實測最大值的大書照常轉檔', () async {
     final (info, _) = await convertWithLimits(
-      await write('large.epub', _largeEpub(images: 100, imageBytes: 2 << 20)),
+      await write('large.epub', _largeEpub()),
       ArchiveLimits.epub,
       folder: 'large',
     );

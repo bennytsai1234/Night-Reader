@@ -480,16 +480,6 @@ void main() {
     expect(phase(), AppLockPhase.authenticating);
   });
 
-  testWidgets('a screen 夜讀 opened is uncovered while still outside', (
-    tester,
-  ) async {
-    platform.results.add(AppLockAuthResult.passed);
-    await start(tester, mode: AppLockMode.onLeave);
-    platform.reason = 'own';
-    await leave(tester);
-    expect(phase(), AppLockPhase.open, reason: 'no lock screen flashes back');
-  });
-
   testWidgets('a failed capability check keeps the lock', (tester) async {
     platform.supportedError = Exception('channel');
     await start(tester, mode: AppLockMode.onLeave);

@@ -44,8 +44,8 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  BookSource sampleSource({String url = 'https://a.example'}) => BookSource(
-    bookSourceUrl: url,
+  BookSource sampleSource() => BookSource(
+    bookSourceUrl: 'https://a.example',
     bookSourceName: '甲書源',
     ruleToc: TocRule(chapterList: '.list li', formatJs: 'formatJs()'),
     ruleContent: ContentRule(content: '#content', webJs: 'webJs()'),

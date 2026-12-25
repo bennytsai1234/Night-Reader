@@ -34,11 +34,7 @@ void main() {
       ),
     );
     var settled = false;
-    unawaited(
-      reveal.settle().then((_) {
-        settled = true;
-      }),
-    );
+    unawaited(reveal.settle().then((_) => settled = true));
 
     expect(find.textContaining('書'), findsNothing, reason: '第一幀只佔位置');
     for (var built = 1; built <= 3; built++) {
@@ -59,11 +55,7 @@ void main() {
     final reveal = CoverReveal(CoverWait.onDevice);
     // 和換場一樣，外層排進來的那一幀就開始等。
     var settled = false;
-    unawaited(
-      reveal.settle().then((_) {
-        settled = true;
-      }),
-    );
+    unawaited(reveal.settle().then((_) => settled = true));
     await pumpUnder(
       tester,
       reveal,
@@ -152,11 +144,7 @@ void main() {
       ),
     );
     var settled = false;
-    unawaited(
-      reveal.settle().then((_) {
-        settled = true;
-      }),
-    );
+    unawaited(reveal.settle().then((_) => settled = true));
     for (var i = 0; i < 5; i++) {
       await tester.pump();
     }

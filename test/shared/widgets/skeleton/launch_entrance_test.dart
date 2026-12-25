@@ -129,22 +129,18 @@ void main() {
     await tester.pump(const Duration(milliseconds: 16));
   }
 
-  /// 一格一格推進，直到換場開始（最多 [frames] 格）；回傳推進了幾格。
-  Future<int> pumpUntilCrossfading(WidgetTester tester, {int? frames}) async {
-    frames ??= untilCrossfade;
-    for (var i = 0; i < frames; i++) {
+  /// 一格一格推進，直到換場開始（最多 [untilCrossfade] 格）；回傳推進了幾格。
+  Future<int> pumpUntilCrossfading(WidgetTester tester) async {
+    for (var i = 0; i < untilCrossfade; i++) {
       if (crossfading(tester)) return i;
       await frame(tester);
     }
-    return frames;
+    return untilCrossfade;
   }
 
-  /// 一格一格推進到進場結束（最多 [frames] 格）。
-  Future<void> pumpUntilFinished(
-    WidgetTester tester, {
-    int frames = 300,
-  }) async {
-    for (var i = 0; i < frames && finished == 0; i++) {
+  /// 一格一格推進到進場結束（最多 300 格）。
+  Future<void> pumpUntilFinished(WidgetTester tester) async {
+    for (var i = 0; i < 300 && finished == 0; i++) {
       await frame(tester);
     }
     await tester.pump();

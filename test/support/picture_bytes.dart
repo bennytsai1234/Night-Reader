@@ -19,26 +19,21 @@ Future<Uint8List> imageBytesAndDispose(
 Future<Uint8List> pictureBytes(
   ui.PictureRecorder recorder,
   int width,
-  int height, {
-  ui.ImageByteFormat format = ui.ImageByteFormat.png,
-}) async {
+  int height,
+) async {
   final picture = recorder.endRecording();
   try {
     return await imageBytesAndDispose(
       await picture.toImage(width, height),
-      format: format,
+      format: ui.ImageByteFormat.png,
     );
   } finally {
     picture.dispose();
   }
 }
 
-Future<Uint8List> solidPng(
-  int width,
-  int height, {
-  ui.Color color = const ui.Color(0xFF336699),
-}) {
+Future<Uint8List> solidPng(int width, int height) {
   final recorder = ui.PictureRecorder();
-  ui.Canvas(recorder).drawColor(color, ui.BlendMode.src);
+  ui.Canvas(recorder).drawColor(const ui.Color(0xFF336699), ui.BlendMode.src);
   return pictureBytes(recorder, width, height);
 }

@@ -34,14 +34,12 @@ class _FakeCacheCleaner extends CacheCleaner {
 
 class _FakeLockPlatform implements AppLockPlatform {
   final List<AppLockAuthResult> results = [];
-  int prompts = 0;
 
   @override
   Future<bool> supported() async => true;
 
   @override
   Future<AppLockAuthResult> authenticate() async {
-    prompts++;
     return results.isEmpty ? AppLockAuthResult.failed : results.removeAt(0);
   }
 
@@ -87,8 +85,7 @@ void main() {
     AppConfig.autoRefresh = true;
   });
 
-  Future<AppLock> startLock(
-    WidgetTester tester, {
+  Future<AppLock> startLock({
     AppLockMode mode = AppLockMode.off,
     bool cover = false,
   }) async {
@@ -147,7 +144,7 @@ void main() {
   testWidgets(
     'privacy, permissions, the leave behaviour and clearing data live here',
     (tester) async {
-      final lock = await startLock(tester);
+      final lock = await startLock();
       await pumpPage(tester, lock: lock);
       for (final title in ['隱私說明', '權限', '離開時', '清除網頁資料', '清除快取']) {
         await tester.ensureVisible(find.text(title));
@@ -248,7 +245,7 @@ void main() {
       (AppLockMode.afterFiveMinutes, false, '蓋住，離開 5 分鐘後要解鎖'),
       (AppLockMode.afterFiveMinutes, true, '蓋住，離開 5 分鐘後要解鎖'),
     ]) {
-      final lock = await startLock(tester, mode: mode, cover: cover);
+      final lock = await startLock(mode: mode, cover: cover);
       await pumpPage(tester, lock: lock);
       expect(find.text('離開時'), findsOneWidget);
       expect(find.text(label), findsOneWidget, reason: '$mode $cover');
@@ -260,7 +257,7 @@ void main() {
   testWidgets('the four leave options write the two stored values', (
     tester,
   ) async {
-    final lock = await startLock(tester);
+    final lock = await startLock();
     await pumpPage(tester, lock: lock);
     final prefs = await SharedPreferences.getInstance();
 
