@@ -193,24 +193,6 @@ void main() {
     expect(result?['body'], '<html>內容</html>');
   });
 
-  testWidgets('a script that keeps failing ends with its own error', (
-    tester,
-  ) async {
-    webView.scriptError = Exception('ReferenceError: load is not defined');
-    Object? error;
-    unawaited(
-      BackstageWebView(
-        url: 'https://site.test/book',
-        javaScript: 'load()',
-      ).getStrResponse().then((_) {}, onError: (Object e) => error = e),
-    );
-    await tester.pump();
-
-    webView.pageFinished('https://site.test/book');
-    await tester.pump(const Duration(seconds: 35));
-    expect('$error', contains('ReferenceError: load is not defined'));
-  });
-
   // ADR 0089：書源在背景開的網頁不開本機與區域網路的網址。
   group('a source on the internet', () {
     setUp(
@@ -362,9 +344,6 @@ class _RecordingWebView extends WebViewPlatform {
   /// 網頁內容（`outerHTML`）。
   String page = '<html>內容</html>';
 
-  /// 書源的 JS 每次都丟的錯誤。
-  Exception? scriptError;
-
   /// 網頁載入過的資源網址（Resource Timing）。
   List<String> resources = [];
 
@@ -436,7 +415,6 @@ class _Controller extends PlatformWebViewController {
       return jsonEncode(jsonEncode(_web.resources));
     }
     _web.evaluated.add(javaScript);
-    if (_web.scriptError case final error?) throw error;
     if (javaScript == 'load()') return 'null';
     return jsonEncode(_web.page);
   }

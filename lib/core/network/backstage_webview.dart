@@ -276,8 +276,6 @@ class BackstageWebView {
             // 時交回。
             String? pageContent;
             var scriptAttempted = false;
-            // 最近一次跑 JS 的錯誤，逾時的時候一起說出來。
-            Object? scriptError;
 
             void evaluateAndCheck() async {
               if (stale()) return;
@@ -299,7 +297,6 @@ class BackstageWebView {
                 final result = await controller.runJavaScriptReturningResult(
                   firstRun ? jsToRun : 'document.documentElement.outerHTML',
                 );
-                scriptError = null;
                 if (stale()) return;
                 if (result.toString().isNotEmpty &&
                     result.toString() != 'null') {
@@ -323,19 +320,12 @@ class BackstageWebView {
                   return;
                 }
               } catch (e) {
-                // 網頁可能還沒準備好，下一輪再試。
-                scriptError = e;
+                // ignore JS execution error, retry
               }
 
               if (stale()) return;
               if (retryCount > 30) {
-                finishError(
-                  Exception(
-                    scriptError == null
-                        ? 'JS execution timeout'
-                        : 'JS execution timeout: $scriptError',
-                  ),
-                );
+                finishError(Exception('JS execution timeout'));
                 return;
               }
               retryCount++;
