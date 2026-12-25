@@ -32,6 +32,7 @@ if [[ $OSTYPE == linux* ]]; then
   nr_test_args "$@" || exit $?
   set -- "${nr_args[@]}"
 fi
+nr_seed_compile_cache || exit $?
 wall="${FLUTTER_TEST_WALL:-20m}"
 runner=(flutter test -r expanded "$@")
 filter_output() {
