@@ -95,7 +95,7 @@ class GroupedSection extends StatelessWidget {
 
   /// 攤開成清單的項目：上方間距與段落標題一項（都沒有就不佔一項），接著一列
   /// 一項的 [GroupedSliceItem]。每一項的 key 帶著組的 key，同一份清單裡幾組
-  /// 的列不會撞在一起。
+  /// 的列不會撞在一起；組沒有 key 時，列的 key 要在整份清單裡唯一。
   ({Widget? lead, List<Widget> rows}) slices() {
     final indent = _indent;
     Key? keyOf(Object? part) =>

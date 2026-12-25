@@ -299,6 +299,41 @@ void main() {
         });
       }
 
+      // 上一項略過浮起的列周圍，第一列讓位後補的分隔線剛好在裡面，另外看。
+      testWidgets('第一列讓位到後面，上緣補上分隔線 $ratio', (tester) async {
+        setView(tester, ratio);
+        final lines = <double>[];
+        for (final sliced in [false, true]) {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pumpWidget(
+            _app(
+              _Draggable(ids: [for (var i = 0; i < 6; i++) i], sliced: sliced),
+            ),
+          );
+          final gesture = await drag(tester, 3, 0);
+          final pixels = await _pixels(tester);
+          final width = tester.view.physicalSize.width.toInt();
+          // 文字與箭頭之間的空白處，最靠近文字、比上下都暗的那一排。
+          int light(double y) => pixels.getUint8(
+            ((y * ratio).round() * width + (250 * ratio).round()) * 4 + 2,
+          );
+          final top = tester.getTopLeft(find.text('第 0 列')).dy;
+          lines.add(
+            [
+                  for (var y = top - 24; y < top; y += 1 / ratio)
+                    if (light(y) < light(y - 2) - 5 &&
+                        light(y) < light(y + 2) - 5)
+                      y,
+                ].lastOrNull ??
+                -1,
+          );
+          await gesture.cancel();
+          await tester.pumpAndSettle();
+        }
+        expect(lines.first, isNot(-1), reason: '整組一張卡片時有這條線');
+        expect(lines.last, closeTo(lines.first, 1));
+      });
+
       for (final (from, to) in [(0, 2), (3, 0), (2, 5), (5, 3)]) {
         testWidgets('拖動放下後 $ratio：$from 到 $to', (tester) async {
           setView(tester, ratio);
@@ -424,6 +459,27 @@ void main() {
           .toList();
       expect([for (final s in slices) (s.index, s.count)], [(0, 2), (1, 2)]);
       expect(identical(tester.element(find.text('第 1 列')), kept), isTrue);
+    });
+
+    testWidgets('推入的頁面進場後刪掉第一列，其他列不重建', (tester) async {
+      setView(tester, 1);
+      final ids = ValueNotifier([for (var i = 0; i < 200; i++) i]);
+      addTearDown(ids.dispose);
+      await open(
+        tester,
+        ValueListenableBuilder(
+          valueListenable: ids,
+          builder: (context, ids, _) =>
+              GroupedListView(children: [_section(ids, sliced: true)]),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(GroupedListSkeleton), findsNothing);
+      final kept = tester.element(find.text('第 5 列'));
+      ids.value = ids.value.sublist(1);
+      await tester.pumpAndSettle();
+      expect(find.text('第 0 列'), findsNothing);
+      expect(identical(tester.element(find.text('第 5 列')), kept), isTrue);
     });
 
     testWidgets('拿起的列拖到畫面外很遠的地方放得下', (tester) async {
