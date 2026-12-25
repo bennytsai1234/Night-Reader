@@ -586,16 +586,16 @@ class _ReaderPageState extends State<ReaderPage>
       listenable: runtime,
       onChapterTap: _jumpToChapterFromDrawer,
       bookmarks: _host.bookmarks.available ? _host.bookmarks : null,
-      bookmarkChapter: (bookmark) => ReaderBookmarks.chapterIndexIn(
-        bookmark,
+      bookmarkChapters: (bookmarks) => ReaderBookmarks.chapterIndexesIn(
+        bookmarks,
         chapters,
         reversed: widget.book.getReverseToc(),
       ),
       onBookmarkTap: _jumpToBookmarkFromDrawer,
       onBookmarkDelete: _deleteBookmark,
       highlights: _host.highlights.available ? _host.highlights : null,
-      highlightChapter: (highlight) => ReaderHighlights.chapterIndexIn(
-        highlight,
+      highlightChapters: (highlights) => ReaderHighlights.chapterIndexesIn(
+        highlights,
         chapters,
         reversed: widget.book.getReverseToc(),
       ),

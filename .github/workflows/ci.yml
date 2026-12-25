@@ -51,18 +51,51 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
+      # 產生結果只由輸入決定：輸入與提交的 *.g.dart 都和驗過的一次完全相同，就不必
+      # 重新產生，連 Flutter 也不用裝。輸入怎麼算見 .github/scripts/drift_inputs.py，
+      # 算不出來就照跑。發版（帶 ref）與手動執行一律重新產生。紀錄只在通過之後寫，
+      # PR 寫的只有它自己讀得到，beta 只認 beta 上驗過的。
+      - name: Hash Drift inputs
+        id: inputs
+        run: |
+          if hash=$(python3 .github/scripts/drift_inputs.py); then
+            echo "$hash" > "$RUNNER_TEMP/drift-current"
+            echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: verified
+        if: steps.inputs.outputs.hash && !inputs.ref && github.event_name != 'workflow_dispatch'
+        with:
+          path: ${{ runner.temp }}/drift-current
+          key: drift-current-${{ steps.inputs.outputs.hash }}
+          lookup-only: true
       - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        if: steps.verified.outputs.cache-hit != 'true'
         with:
           flutter-version: '3.47.2'
           channel: stable
           cache: true
       - run: flutter pub get
+        if: steps.verified.outputs.cache-hit != 'true'
+      # 只存編譯好的產生器（約 30 秒），產生過程每次從頭跑。build_runner 會核對編譯時
+      # 讀到的每個檔的雜湊，不符就重編；鍵帶上 ci.yml，換 Flutter 版本時不沿用。
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.verified.outputs.cache-hit != 'true'
+        with:
+          path: .dart_tool/build/entrypoint
+          key: build-runner-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.lock', '.github/workflows/ci.yml') }}
       - name: Regenerate Drift code
+        if: steps.verified.outputs.cache-hit != 'true'
         # 提交的 *.g.dart 過時時，最後的 git diff 會擋下來。
         run: dart run build_runner build
       - name: Verify generated code matches the commit
         if: always()
         run: git diff --exit-code
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.inputs.outputs.hash && steps.verified.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/drift-current
+          key: drift-current-${{ steps.inputs.outputs.hash }}
 
   test:
     name: Test (${{ matrix.shard }}/8)
