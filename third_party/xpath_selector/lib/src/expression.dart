@@ -741,7 +741,8 @@ XValue evaluatePath(String path, XPathNode node) {
   if (RegExp(r'(?:^|/)text\(\)$').hasMatch(trimmed)) {
     return XString(result.attrs.whereType<String>().join());
   }
-  // JsoupXpath: `node()` is the child elements, and the own text when any.
+  // `node()` is the child elements, or the own text when there are none
+  // (JsoupXpath throws on an element with own text).
   if (RegExp(r'(?:^|/)node\(\)$').hasMatch(trimmed)) {
     if (result.nodes.isNotEmpty) return XNodes(result.nodes);
     return evaluatePath(

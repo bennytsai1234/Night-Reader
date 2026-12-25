@@ -41,6 +41,7 @@ extension JsJavaClasses on JsExtensionsBase {
   var buildHttpResponse = global.buildHttpResponse;
   var JsDate = global.Date;
   var JsMap = global.Map;
+  var JsSet = global.Set;
   var send = global.sendMessage;
 
   function named(name, value) {
@@ -166,6 +167,14 @@ extension JsJavaClasses on JsExtensionsBase {
   }
   /// Java 的 String 照內容比：JavaString 當鍵時換成一般文字，和 "abc" 是同一個鍵。
   function mapKey(k) { return k instanceof JavaString ? String(k) : k; }
+  /// 值一樣就一樣的代號：文字、數字、布林照值（分型別，1 和 "1" 不同），其他
+  /// 物件是它自己。
+  function valueId(v) {
+    if (v == null) return 'null';
+    if (typeof v === 'string' || v instanceof JavaString) return 's:' + String(v);
+    return typeof v === 'object' || typeof v === 'function' ? v : typeof v + ':' + String(v);
+  }
+  global.__lrValueId = valueId;
   function npe() { return javaError('java.lang.NullPointerException'); }
   JavaMap.prototype.__lrMap = true;
   /// `_m`、`_cmp` 這類內部欄位（不列舉的自有屬性）：同名的鍵不放上屬性，免得
@@ -515,11 +524,6 @@ extension JsJavaClasses on JsExtensionsBase {
   BigInteger.TEN = wrap('10');
   named('BigInteger', BigInteger);
 
-  /// Java 的 indexOf：照 equals 比，找不到是 -1。
-  function indexIn(list, v) {
-    for (var i = 0; i < list.length; i++) if (global.__lrJavaEquals(list[i], v)) return i;
-    return -1;
-  }
   /// java.util.ArrayList／LinkedList：JS 陣列加上 Java List 的方法。
   function ArrayList(init) {
     var list = [];
@@ -538,8 +542,9 @@ extension JsJavaClasses on JsExtensionsBase {
     hide(list, 'set', function(i, v) { var old = list[i]; list[i] = v; return old; });
     hide(list, 'size', function() { return list.length; });
     hide(list, 'isEmpty', function() { return list.length === 0; });
-    hide(list, 'indexOf', function(v) { return indexIn(list, v); });
-    hide(list, 'contains', function(v) { return indexIn(list, v) >= 0; });
+    hide(list, 'indexOf', function(v) { return global.__lrJavaIndexOf(list, v); });
+    hide(list, 'lastIndexOf', function(v) { return global.__lrJavaLastIndexOf(list, v); });
+    hide(list, 'contains', function(v) { return global.__lrJavaIndexOf(list, v) >= 0; });
     hide(list, 'remove', function(v) {
       if (typeof v === 'number') return list.splice(v, 1)[0];
       var i = list.indexOf(v);
@@ -564,10 +569,26 @@ extension JsJavaClasses on JsExtensionsBase {
   /// java.util.HashSet：remove 照值刪除、傳回有沒有刪。
   function HashSet(init) {
     var set = new ArrayList();
-    hide(set, 'add', function(v) { if (set.indexOf(v) >= 0) return false; set.push(v); return true; });
+    // 已經有的值另外記一份，幾千章的目錄去重時不必每加一筆就從頭比；清單
+    // 被別的方法改過（長度對不上）就重記。
+    var seen = new JsSet();
+    function has(v) {
+      if (seen.size !== set.length) seen = new JsSet(set.map(valueId));
+      if (seen.has(valueId(v))) return true;
+      // 有 equals 的物件（BigInteger）要一個個比。
+      return v != null && typeof v === 'object' && typeof v.equals === 'function' && set.indexOf(v) >= 0;
+    }
+    hide(set, 'contains', has);
+    hide(set, 'add', function(v) {
+      if (has(v)) return false;
+      set.push(v);
+      seen.add(valueId(v));
+      return true;
+    });
     hide(set, 'remove', function(v) {
-      var i = set.indexOf(v);
+      var i = has(v) ? set.indexOf(v) : -1;
       if (i < 0) return false;
+      seen.delete(valueId(set[i]));
       set.splice(i, 1);
       return true;
     });

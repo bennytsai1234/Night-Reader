@@ -25,7 +25,7 @@ void main() {
       expect(list('//li[-1]/a/text()'), ['第3章 雲湧']);
     });
 
-    test('node()：有子元素或自己的文字才算', () {
+    test('node()：有子元素或自己的文字才算（JsoupXpath 遇到自己的文字會出錯，夜讀放寬）', () {
       const page = '<ul><li><b>甲</b></li><li>乙</li><li></li></ul>';
       final rule = AnalyzeByXPath(page);
       expect(rule.getStringList('count(//li[node()])'), ['2']);
