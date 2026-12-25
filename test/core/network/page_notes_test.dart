@@ -79,6 +79,25 @@ void main() {
     }
   });
 
+  test('名稱以 location 結尾的變數與別的物件的 location 不是轉址', () {
+    for (final body in [
+      '<script>var relocation = "/logout";</script>',
+      '<script>my_location = "/logout";</script>',
+      r'<script>$location = "/logout";</script>',
+      '<script>item.location = "/logout";</script>',
+      '<script>item.location.replace("/logout");</script>',
+    ]) {
+      expect(scriptRedirectOf(body), isNull, reason: body);
+    }
+    for (final body in [
+      '<script>location = "/new/";</script>',
+      '<script>window.top.location.href = "/new/";</script>',
+      '<script>self.location.assign("/new/");</script>',
+    ]) {
+      expect(scriptRedirectOf(body), '/new/', reason: body);
+    }
+  });
+
   // 註解裡的程式與轉址都不會執行；網站檢查跟過去會把讀者帶到登出之類的網址。
   test('a redirect written in an HTML comment is not a redirect', () {
     for (final body in [

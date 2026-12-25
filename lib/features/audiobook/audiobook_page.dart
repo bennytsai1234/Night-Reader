@@ -243,12 +243,13 @@ class _AudiobookPageState extends State<AudiobookPage> {
     if (await remedy.run(context) && mounted) _retry();
   }
 
-  /// 重試：打不開就重開這本書；不然重播，[AudiobookPlayer.play] 會重載
-  /// 失敗的那一集。播放器已經換成別本書時不動它。
+  /// 重試：打不開就照原本的方式重開這本書，本來就不出聲的（從桌面捷徑進來）
+  /// 開好停著；不然重播，[AudiobookPlayer.play] 會重載失敗的那一集。播放器
+  /// 已經換成別本書時不動它。
   void _retry() {
     if (!_player.isCurrent(widget.book)) return;
     if (_player.phase == AudiobookPhase.openFailed) {
-      unawaited(_player.open(widget.book, chapterIndex: widget.chapterIndex));
+      unawaited(_player.retryFailed(resume: true));
     } else {
       unawaited(_player.play());
     }

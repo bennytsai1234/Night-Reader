@@ -123,6 +123,24 @@ void main() {
     );
   }, skip: skip);
 
+  test('Cookie 與標頭叫 size、get、constructor 時照樣讀得到', () async {
+    expect(
+      await run(
+        "var r = org.jsoup.Jsoup.connect('$baseUrl/plain')"
+        ".cookie('size', '1').cookie('get', '2').cookie('sid', '3')"
+        ".header('constructor', 'c').request();"
+        'var cookies = r.cookies();'
+        "[cookies.size(), cookies.get('size'), cookies.get('get'), "
+        "cookies.sid, cookies.containsKey('size'), cookies.containsKey('values'), "
+        "r.headers().get('constructor'), "
+        "r.multiHeaders().get('constructor').get(0), "
+        "org.jsoup.Jsoup.connect('$baseUrl/plain').cookies(cookies)"
+        ".request().cookie('size')].join('|')",
+      ),
+      '3|1|2|3|true|false|c|c|1',
+    );
+  }, skip: skip);
+
   test('DELETE with the cookie and headers the source gives (Aff)', () async {
     // Jsoup 送兩個 Cookie 標頭（b=2、a=1），這裡併成一個，伺服器看到的一樣。
     expect(

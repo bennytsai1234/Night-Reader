@@ -250,6 +250,47 @@ void main() {
     });
   });
 
+  test('HashSet、ArrayList 照內容比：同樣的文字只算一個，找得到也刪得掉', () {
+    expect(
+      eval(r'''
+        var set = new Packages.java.util.HashSet();
+        var list = new Packages.java.util.ArrayList();
+        list.add(java.md5Encode("a"));
+        [set.add(java.md5Encode("a")), set.add(java.md5Encode("a")), set.size(),
+         set.remove(java.md5Encode("a")), set.size(),
+         list.indexOf(java.md5Encode("a")), list.indexOf("b"),
+         list.remove(java.md5Encode("a")), list.size()].join("|")
+      '''),
+      'true|false|1|true|0|0|-1|true|0',
+    );
+  }, skip: skip);
+
+  test('HashSet 分型別、照 equals 比，清空後重新算', () {
+    expect(
+      eval(r'''
+        var util = Packages.java.util, Big = Packages.java.math.BigInteger;
+        var set = new util.HashSet(["1", 1, new Big("7")]);
+        var before = [set.add(1), set.add("1"),
+          set.add(new Big("7")), set.add(new Big("8")), set.contains("7"), set.size()];
+        set.clear();
+        before.concat([set.add("1"), set.add("1"), set.size()]).join("|")
+      '''),
+      'false|false|false|true|false|4|true|false|1',
+    );
+  }, skip: skip);
+
+  test('清單的 indexOf、lastIndexOf 照內容比，subList 也是', () {
+    expect(
+      eval(r'''
+        var list = new Packages.java.util.ArrayList(["b", java.md5Encode("a"), "c", java.md5Encode("a")]);
+        var hit = java.md5Encode("a");
+        [list.indexOf(hit), list.lastIndexOf(hit), list.lastIndexOf(String(hit)),
+         list.subList(2, 4).indexOf(hit), list.subList(0, 1).lastIndexOf(hit)].join("|")
+      '''),
+      '1|3|3|1|-1',
+    );
+  }, skip: skip);
+
   test('📖 示范搜书的目錄規則：result.stream().map().filter().toList()', () async {
     // 夜讀交給目錄規則的 result 是 Jsoup Elements，stream() 交回的清單再
     // 交給 chapterName、chapterUrl 解析。
