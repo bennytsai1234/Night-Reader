@@ -35,6 +35,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/reader_menu.dart';
+import '../../support/real_work.dart';
 import 'comic_test_pages.dart';
 import '../../support/volume_keys.dart';
 
@@ -85,8 +86,10 @@ void main() {
 
   Future<void> settle(WidgetTester tester) async {
     for (var i = 0; i < 8; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      await waitForRealWork(
+        tester,
+        comicImagesSettled,
+        limit: const Duration(milliseconds: 30),
       );
       await tester.pump(const Duration(milliseconds: 300));
     }
@@ -148,8 +151,10 @@ void main() {
         gate.complete();
       }
       for (var i = 0; i < 6; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        await waitForRealWork(
+          tester,
+          comicImagesSettled,
+          limit: const Duration(milliseconds: 30),
         );
         await tester.pump(const Duration(milliseconds: 16));
         expect(fadingInStrip(), findsNothing, reason: '紙底下的圖直接畫');
@@ -245,9 +250,6 @@ void main() {
   Future<Book> scrollAndSave(WidgetTester tester) async {
     await tester.drag(find.byType(ComicStripView), const Offset(0, -700));
     await settle(tester);
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 600)),
-    );
     await tester.pump(const Duration(milliseconds: 500));
     await settle(tester);
     return (await tester.runAsync(

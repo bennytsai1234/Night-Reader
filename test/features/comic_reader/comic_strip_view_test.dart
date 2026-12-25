@@ -10,6 +10,7 @@ import 'package:night_reader/features/comic_reader/comic_strip_view.dart';
 import 'package:night_reader/features/source_login/source_failure_remedy.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
+import '../../support/real_work.dart';
 import 'comic_test_pages.dart';
 
 const _screen = Size(400, 800);
@@ -68,8 +69,10 @@ class _Harness {
 /// 等假來源的非同步工作（讀圖、解碼）與畫面。
 Future<void> _settle(WidgetTester tester) async {
   for (var i = 0; i < 4; i++) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 30)),
+    await waitForRealWork(
+      tester,
+      comicImagesSettled,
+      limit: const Duration(milliseconds: 30),
     );
     await tester.pump(const Duration(milliseconds: 300));
   }
@@ -372,8 +375,10 @@ void main() {
     final harness = _Harness(FakeComicSource(), chapters: 1);
     // 本地漫畫讀檔很快，第一幀之前就讀好了。
     harness.model.start();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 30)),
+    await waitForRealWork(
+      tester,
+      () => harness.model.pageCountOf(0) == 4,
+      limit: const Duration(seconds: 1),
     );
     expect(harness.model.pageCountOf(0), 4);
 

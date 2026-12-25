@@ -13,6 +13,7 @@ import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/playback/system_playback.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/features/audiobook/audio_engine.dart';
+import 'package:night_reader/features/audiobook/audiobook_player.dart';
 
 /// 假的播放引擎：記下開了哪一集、停在哪裡，測試自己推進播放。
 class FakeAudioEngine implements AudioEngine {
@@ -349,3 +350,11 @@ class FakeSync extends Fake implements SyncService {
     return pulled;
   }
 }
+
+/// 開書、載入這一集的讀檔與資料庫都做完了，不論成敗。
+bool openedOrFailed(AudiobookPlayer player) => switch (player.phase) {
+  AudiobookPhase.idle ||
+  AudiobookPhase.opening ||
+  AudiobookPhase.loading => false,
+  _ => true,
+};
