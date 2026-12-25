@@ -506,11 +506,12 @@ void main() {
           var out = mac.doFinal(java.strToBytes("The quick brown fox jumps over the lazy dog", "UTF-8"));
           var hex = out.map(function(b) { return ((b & 0xFF) + 0x100).toString(16).substring(1); }).join("");
           var random = new Packages.java.security.SecureRandom();
-          var buf = [0, 0, 0];
+          var buf = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
           random.nextBytes(buf);
-          [hex, random.generateSeed(5).length, buf.length].join("|")
+          var filled = buf.some(function(b) { return b !== 0; });
+          [hex, random.generateSeed(5).length, buf.length, filled].join("|")
         '''),
-        'f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8|5|3',
+        'f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8|5|16|true',
       );
     }, skip: skip);
 

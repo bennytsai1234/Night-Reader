@@ -9,7 +9,6 @@ Uint8List patchZipEntry(
   Uint8List bytes,
   String fileName, {
   int? uncompressedSize,
-  int? compressedSize,
   bool symlink = false,
 }) {
   final data = Uint8List.fromList(bytes);
@@ -17,9 +16,6 @@ Uint8List patchZipEntry(
   final offset = _centralOffset(data, view, fileName);
   if (uncompressedSize != null) {
     view.setUint32(offset + 24, uncompressedSize, Endian.little);
-  }
-  if (compressedSize != null) {
-    view.setUint32(offset + 20, compressedSize, Endian.little);
   }
   if (symlink) {
     // version made by：高 byte 3 是 Unix；external attributes 的高 16 位

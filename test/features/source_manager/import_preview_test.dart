@@ -63,12 +63,22 @@ void main() {
   });
 
   test('a file with the same source twice keeps its latest', () async {
-    final preview = await service.previewImport([
+    for (final times in [
+      [3000, 1000],
+      [1000, 3000],
+    ]) {
+      final preview = await service.previewImport([
+        for (final time in times) incoming('https://a.example', time),
+      ]);
+      expect(preview.updatedSources.map((s) => s.lastUpdateTime), [3000]);
+      expect(preview.olderSources, isEmpty);
+      expect(preview.total, 1);
+    }
+
+    final tied = await service.previewImport([
       incoming('https://a.example', 3000),
-      incoming('https://a.example', 1000),
+      incoming('https://a.example', 3000)..bookSourceName = '後面那筆',
     ]);
-    expect(preview.updatedSources.map((s) => s.lastUpdateTime), [3000]);
-    expect(preview.olderSources, isEmpty);
-    expect(preview.total, 1);
+    expect(tied.updatedSources.map((s) => s.bookSourceName), ['後面那筆']);
   });
 }

@@ -26,7 +26,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakePlatform implements BackgroundWorkPlatform {
   final List<BackgroundWorkStatus> shown = [];
-  int hides = 0;
 
   @override
   Future<bool> show(BackgroundWorkStatus status) async {
@@ -35,7 +34,7 @@ class _FakePlatform implements BackgroundWorkPlatform {
   }
 
   @override
-  Future<void> hide() async => hides++;
+  Future<void> hide() async {}
 
   @override
   set onAction(void Function(String action)? handler) {}

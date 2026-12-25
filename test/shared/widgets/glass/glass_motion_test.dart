@@ -390,6 +390,11 @@ void main() {
     await tester.pump();
     await tester.pump(AppMotion.menu ~/ 2);
     expectNoGlassUnderFade(tester);
+    // 第一塊是蓋滿畫面的模糊。
+    final midway = blursOf(tester).first;
+
+    await tester.pumpAndSettle();
+    expect(blursOf(tester).first, isNot(midway));
   });
 
   testWidgets('the floating tab bar sinks away without fading', (tester) async {

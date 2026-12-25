@@ -320,6 +320,9 @@ class _Phone {
     for (final group in await groups.getAll()) group.groupName: group,
   };
 
+  Future<Iterable<BookGroup>> groupsNamed(String name) async =>
+      (await groups.getAll()).where((group) => group.groupName == name);
+
   Future<Book> book(String url) async => (await books.getByUrl(url))!;
 }
 
@@ -2672,12 +2675,11 @@ void main() {
       await a.sync.syncAll();
       await b.sync.syncAll();
 
+      expect(await b.groupsNamed('待讀'), hasLength(1));
       final groups = await b.groupsByName();
-      expect(groups.keys.where((name) => name == '待讀'), hasLength(1));
       expect(groups['待讀']!.syncId, 'g-a');
       expect((await b.book('b-src')).group, groups['待讀']!.groupId);
-      final onA2 = await a.groupsByName();
-      expect(onA2.keys.where((name) => name == '待讀'), hasLength(1));
+      expect(await a.groupsNamed('待讀'), hasLength(1));
     });
 
     test('the first sync keeps both phones\' groups on the same book, and '

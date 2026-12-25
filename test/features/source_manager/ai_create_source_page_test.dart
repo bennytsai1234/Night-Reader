@@ -69,11 +69,10 @@ void main() {
     await pumpPage(tester, withService: false);
 
     expect(find.text('AI 建立書源'), findsOneWidget);
-    final start = tester.widget<Widget>(find.text('開始建立'));
-    expect(start, isNotNull);
     await tester.tap(find.text('開始建立'));
     await tester.pumpAndSettle();
-    expect(find.text('還沒設定 AI 服務。'), findsNothing, reason: '沒填網址時不能按');
+    expect(find.textContaining('讀不出網址'), findsNothing, reason: '沒填網址時不能按');
+    expect(find.text('還沒設定 AI 服務。'), findsNothing);
 
     await tester.enterText(find.byType(TextField).first, 'site.example');
     await tester.pump();

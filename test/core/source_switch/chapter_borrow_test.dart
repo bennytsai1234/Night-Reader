@@ -237,6 +237,7 @@ void main() {
       borrow(_LenderService()),
       throwsA(isA<SourceException>()),
     );
+    expect(await stored(), isNull);
   });
 
   test('抓完之前取消（關掉面板）就不存', () async {

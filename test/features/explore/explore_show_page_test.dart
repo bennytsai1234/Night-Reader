@@ -196,6 +196,7 @@ void main() {
     await tester.pump();
     calls['$_origin/book/0']!.complete((coverUrl: '', wordCount: ''));
     await tester.pumpAndSettle();
+    expect(calls.length, greaterThan(ExploreBookDetails.maxConcurrent));
     for (final url in calls.keys.skip(ExploreBookDetails.maxConcurrent)) {
       final i = int.parse(url.split('/').last);
       expect(

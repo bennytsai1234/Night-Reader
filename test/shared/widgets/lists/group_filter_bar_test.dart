@@ -120,7 +120,6 @@ void main() {
   Future<void> pumpControlledBar(
     WidgetTester tester, {
     String? selected,
-    int count = 20,
   }) async {
     await tester.binding.setSurfaceSize(const Size(360, 640));
     addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -130,7 +129,7 @@ void main() {
         home: Scaffold(
           body: Padding(
             padding: const EdgeInsets.all(16),
-            child: _ControlledBar(selected: selected, count: count),
+            child: _ControlledBar(selected: selected),
           ),
         ),
       ),
@@ -202,10 +201,9 @@ void main() {
 }
 
 class _ControlledBar extends StatefulWidget {
-  const _ControlledBar({required this.selected, required this.count});
+  const _ControlledBar({required this.selected});
 
   final String? selected;
-  final int count;
 
   @override
   State<_ControlledBar> createState() => _ControlledBarState();
@@ -219,7 +217,7 @@ class _ControlledBarState extends State<_ControlledBar> {
     return GroupFilterBar<String?>(
       all: const GroupFilterOption<String?>(null, '全部', count: 20),
       groups: [
-        for (var i = 0; i < widget.count; i++)
+        for (var i = 0; i < 20; i++)
           GroupFilterOption<String?>('分組$i', '分組$i', count: i + 1),
       ],
       selected: _selected,

@@ -173,13 +173,13 @@ void main() {
   }
 
   /// 還原另一台的備份：書指著這台寫不進去的位置，原檔不在這台。
-  Future<Book> lostBook({String name = '夜航'}) async {
+  Future<Book> lostBook() async {
     final book = (await add(await pick('夜航.txt', v1)))!;
     final blocked = File(p.join(root.path, 'blocked'));
     await blocked.writeAsString('不是資料夾');
-    final url = 'local://${p.join(blocked.path, '$name.txt')}';
+    final url = 'local://${p.join(blocked.path, '夜航.txt')}';
     final toc = await chapters.getByBook(book.bookUrl);
-    final lost = book.copyWith(bookUrl: url, name: name);
+    final lost = book.copyWith(bookUrl: url, name: '夜航');
     final from = await assetsOf(book);
     final to = await assetsOf(lost);
     await to.create(recursive: true);

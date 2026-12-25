@@ -145,7 +145,9 @@ void main() {
 
       testWidgets('霧面有模糊，$name照舊半透明（${brightness.name}）', (tester) async {
         await _pump(tester, brightness, GlassStrength.frosted, open);
-        expect(_glassAlphas(tester), everyElement(lessThan(1.0)));
+        final alphas = _glassAlphas(tester);
+        expect(alphas.length, greaterThan(1), reason: '$name應該畫在玻璃上');
+        expect(alphas, everyElement(lessThan(1.0)));
       });
     }
 
