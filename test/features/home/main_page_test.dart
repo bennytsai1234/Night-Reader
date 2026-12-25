@@ -10,6 +10,8 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/floating_tab_bar.dart';
 
+import '../../support/real_work.dart';
+
 const _firstBackground = Color(0xFFEEDDCC);
 const _secondBackground = Color(0xFF223344);
 
@@ -68,6 +70,7 @@ void main() {
   int selectedTab(WidgetTester tester) =>
       tester.widget<FloatingTabBar>(find.byType(FloatingTabBar)).currentIndex;
 
+  /// 一幀一幀播到換頁收掉快照的那一幀。
   Future<void> finishSwitch(WidgetTester tester) async {
     var frames = 0;
     while (switching(tester)) {
@@ -570,7 +573,6 @@ void main() {
       expect(find.text('丙0'), findsOneWidget);
     });
 
-    /// 一幀一幀播到換頁收掉快照的那一幀。
     testWidgets('a tab tapped right after a switch ends goes there', (
       tester,
     ) async {
@@ -750,7 +752,6 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    /// 一幀一幀播到換頁收掉快照的那一幀。
     testWidgets('a tab tapped right after a committed gesture goes there', (
       tester,
     ) async {
@@ -936,9 +937,7 @@ void main() {
     /// 拍，要真的等一下才拿得到。
     Future<void> pumpToPrebuild(WidgetTester tester) async {
       for (var i = 0; i < 60 && page(tester) != 1; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
-        );
+        await finishSnapshots(tester);
         if (page(tester) == 1) break;
         await tester.pump(const Duration(milliseconds: 16));
       }
@@ -1055,9 +1054,7 @@ void main() {
       navigator.pop();
       var transitionFrames = 0;
       while (find.text('蓋著').evaluate().isNotEmpty) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 5)),
-        );
+        await finishSnapshots(tester);
         await tester.pump(const Duration(milliseconds: 16));
         expect(find.text('乙0', skipOffstage: false), findsNothing);
         transitionFrames++;
@@ -1065,9 +1062,7 @@ void main() {
       expect(transitionFrames, greaterThan(10));
       await tester.pumpAndSettle();
       for (var i = 0; i < 40; i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
-        );
+        await finishSnapshots(tester);
         await tester.pump(const Duration(milliseconds: 100));
       }
       await tester.pumpAndSettle();
@@ -1097,7 +1092,8 @@ void main() {
 
     const step = Duration(milliseconds: 10);
 
-    /// 時間過去 [duration]，只畫 App 自己排的幀，傳回畫了幾幀。
+    /// 時間過去 [duration]，只畫 App 自己排的幀，傳回畫了幾幀。預先建分頁要先
+    /// 拍目前的畫面；每一步都等拍好的圖交回，不該建的時候誤拍了也看得到。
     Future<int> pass(
       WidgetTester tester,
       Duration duration, {
@@ -1109,7 +1105,7 @@ void main() {
         t < duration && !(until?.call() ?? false);
         t += step
       ) {
-        await tester.runAsync(() => Future<void>.delayed(step));
+        await finishSnapshots(tester);
         if (tester.binding.hasScheduledFrame) {
           frames++;
           await tester.pump(step);
@@ -1149,8 +1145,7 @@ void main() {
         () => pass(tester, const Duration(seconds: 5)),
         zoneSpecification: ZoneSpecification(
           createTimer: (self, parent, zone, duration, callback) {
-            // [step] 是測試自己推進時間用的。
-            if (duration != step) timers.add(duration);
+            timers.add(duration);
             return parent.createTimer(zone, duration, callback);
           },
         ),

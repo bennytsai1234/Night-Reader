@@ -2526,10 +2526,26 @@ void main() {
   test('系統一直不建好播放工作階段：等一下就照樣出聲', () async {
     playback.startGate = Completer<void>();
 
-    unawaited(player.open(book, chapterIndex: 2));
-    await Future<void>.delayed(
-      SystemPlayback.launchWait + const Duration(milliseconds: 500),
+    // 收下最多等多久的那個計時器，由測試讓它到期，不真的等。
+    void Function()? expire;
+    runZoned(
+      () => unawaited(player.open(book, chapterIndex: 2)),
+      zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, duration, callback) {
+          if (duration != SystemPlayback.launchWait) {
+            return parent.createTimer(zone, duration, callback);
+          }
+          expire = callback;
+          return parent.createTimer(zone, duration, () {});
+        },
+      ),
     );
+    for (var i = 0; i < 100 && expire == null; i++) {
+      await pumpEventQueue();
+    }
+    expect(expire, isNotNull);
+    expect(engine.playing, isFalse, reason: '還在等系統');
+    expire!();
     await pumpEventQueue();
 
     expect(engine.playing, isTrue);

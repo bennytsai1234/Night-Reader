@@ -1408,7 +1408,7 @@ void main() {
       await pumpLayer(tester, to: '長街');
       await tester.tap(find.text('複製'));
       await tester.pump();
-      expect(clipboard.text, '城門即將關閉。\n他快步走過長街');
+      expect(clipboard.copied, ['城門即將關閉。\n他快步走過長街']);
     });
 
     testWidgets('分享時段落之間只換一行', (tester) async {
@@ -1713,7 +1713,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.text('複製'));
       await tester.pump();
-      expect(clipboard.text, '長街。\n入夜後，');
+      expect(clipboard.copied, ['長街。\n入夜後，']);
     });
   });
 }
