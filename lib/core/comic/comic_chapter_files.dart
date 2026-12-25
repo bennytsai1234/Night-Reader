@@ -147,14 +147,7 @@ final class ComicChapterContents {
         '${archiveSizeLabel(_limits.maxEntryBytes)} 上限',
       );
     }
-    final bytes = await _readRange(file, entry.offset, entry.compressedSize);
-    if (bytes != null && bytes.length > _limits.maxEntryBytes) {
-      throw ArchiveLimitException(
-        '壓縮檔裡的「$name」解開後超過 '
-        '${archiveSizeLabel(_limits.maxEntryBytes)} 上限',
-      );
-    }
-    return bytes;
+    return _readRange(file, entry.offset, entry.compressedSize);
   }
 
   static Future<Uint8List?> _readRange(
@@ -205,12 +198,6 @@ final class ComicChapterContents {
       handle.closeSync();
     }
     if (raw.length != entry.compressedSize) return null;
-    if (raw.length > limits.maxEntryBytes) {
-      throw ArchiveLimitException(
-        '壓縮檔裡的「$name」解開後超過 '
-        '${archiveSizeLabel(limits.maxEntryBytes)} 上限',
-      );
-    }
     final bytes = inflateBounded(raw, limit: limits, name: name);
     return bytes.length == entry.size ? bytes : null;
   }
@@ -297,7 +284,7 @@ abstract final class ComicChapterFiles {
     ArchiveLimit limits = ArchiveLimits.comic,
     ArchiveReadBudget? budget,
   }) => isArchive(path)
-      ? _archivePages(path, limits, budget)
+      ? _archiveIndex(path, limits, budget).$1
       : _directoryPages(path);
 
   static List<ComicPage> _directoryPages(String path) {
@@ -316,12 +303,6 @@ abstract final class ComicChapterFiles {
         _pageWithSize(name, ImageSize.ofFile(p.join(path, name))),
     ];
   }
-
-  static List<ComicPage> _archivePages(
-    String path,
-    ArchiveLimit limits,
-    ArchiveReadBudget? budget,
-  ) => _archiveIndex(path, limits, budget).$1;
 
   /// CBZ 依序的每一張圖，以及每張圖的資料在檔案裡的哪一段（讀不了那一段的
   /// 不列：加密的、不是「不壓縮」或 Deflate 的）。

@@ -1240,22 +1240,13 @@ extension JsJavaObject on JsExtensionsBase {
         return this._value.replace(pattern, replacement);
       };
       JavaString.prototype.replaceAll = function(pattern, replacement) {
-        if (typeof globalThis.__lrJavaReplaceAll === 'function') {
-          return globalThis.__lrJavaReplaceAll(this._value, pattern, replacement);
-        }
-        return this._value.replace(pattern, replacement);
+        return globalThis.__lrJavaReplaceAll(this._value, pattern, replacement);
       };
       JavaString.prototype.replaceFirst = function(pattern, replacement) {
-        if (typeof globalThis.__lrJavaReplaceFirst === 'function') {
-          return globalThis.__lrJavaReplaceFirst(this._value, pattern, replacement);
-        }
-        return this._value.replace(pattern, replacement);
+        return globalThis.__lrJavaReplaceFirst(this._value, pattern, replacement);
       };
       JavaString.prototype.match = function(pattern) {
-        if (typeof globalThis.__lrJavaMatch === 'function') {
-          return globalThis.__lrJavaMatch(this._value, pattern);
-        }
-        return this._value.match(pattern);
+        return globalThis.__lrJavaMatch(this._value, pattern);
       };
       JavaString.prototype.contains = function(value) {
         return this._value.indexOf(value) !== -1;

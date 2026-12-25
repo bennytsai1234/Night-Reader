@@ -83,11 +83,6 @@ class ReplaceRuleImportPreview {
 
   /// 空的或正則寫錯的規則（`ReplaceRule.isValid`），不列、不匯入。
   final int invalidCount;
-
-  List<ReplaceRule> get defaultSelection => [
-    for (final item in items)
-      if (item.selectedByDefault) item.rule,
-  ];
 }
 
 /// 解析 [text]、和這台的規則對編號，給匯入預覽用。格式不對時丟出

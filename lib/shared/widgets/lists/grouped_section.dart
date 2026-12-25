@@ -137,14 +137,12 @@ class GroupedSliceItem extends StatelessWidget {
     required this.index,
     required this.count,
     required this.child,
-    this.separatorIndent = AppGrouped.rowPadding,
     this.separated = true,
   });
 
   final int index;
   final int count;
   final Widget child;
-  final double separatorIndent;
   final bool separated;
 
   @override
@@ -166,7 +164,8 @@ class GroupedSliceItem extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (!first && separated) InsetSeparator(indent: separatorIndent),
+              if (!first && separated)
+                const InsetSeparator(indent: AppGrouped.rowPadding),
               child,
             ],
           ),

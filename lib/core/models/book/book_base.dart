@@ -1,14 +1,6 @@
 /// Book - 基礎書籍模型
 /// (原 Android data/entities/Book.kt)
 class BookBase {
-  // --- Constants from Book.kt companion object ---
-  static const int hTag = 2;
-  static const int rubyTag = 4;
-  static const String imgStyleDefault = 'DEFAULT';
-  static const String imgStyleFull = 'FULL';
-  static const String imgStyleText = 'TEXT';
-  static const String imgStyleSingle = 'SINGLE';
-
   String bookUrl; // 書籍 URL (唯一識別)
   String tocUrl; // 目錄 URL
   String origin; // 書源 URL 或 localTag

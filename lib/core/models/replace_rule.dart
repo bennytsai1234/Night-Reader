@@ -87,10 +87,6 @@ class ReplaceRule {
         matchesScope(bookName: bookName, bookOrigin: bookOrigin);
   }
 
-  String getDisplayNameGroup() {
-    return (group == null || group!.isEmpty) ? name : '$name ($group)';
-  }
-
   /// 套用這一條規則：正文、標題與試跑都用它。正則照 Java 預設（同
   /// Legado）：`.` 不跨段、`^`／`$` 不逐行，開頭寫 `(?s)`、`(?m)` 才開
   /// （[javaRegExp]）。

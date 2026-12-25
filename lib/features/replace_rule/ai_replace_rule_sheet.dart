@@ -26,11 +26,8 @@ import 'package:night_reader/shared/widgets/text/ui_text.dart';
 
 import 'replace_rule_preview.dart';
 
-Future<AiService?> aiReplaceRuleService(
-  BuildContext context, {
-  AiRepairSettings? settings,
-}) async {
-  final service = await (settings ?? AiRepairSettings()).service();
+Future<AiService?> aiReplaceRuleService(BuildContext context) async {
+  final service = await AiRepairSettings().service();
   if (service != null || !context.mounted) return service;
   final goToSettings = await showAppConfirm(
     context: context,

@@ -31,19 +31,11 @@ class DownloadDao extends DatabaseAccessor<AppDatabase>
     });
   }
 
-  Stream<List<DownloadTask>> watchAll() => select(downloadTasks).watch();
-
   Future<void> upsert(DownloadTask task) => into(downloadTasks)
       .insertOnConflictUpdate(DownloadTaskToInsertable(task).toInsertable());
 
   Future<void> deleteByUrl(String bookUrl) =>
       (delete(downloadTasks)..where((t) => t.bookUrl.equals(bookUrl))).go();
-
-  Future<List<DownloadTask>> getUnfinishedTasks() {
-    return (select(
-      downloadTasks,
-    )..where((t) => t.status.equals(0) | t.status.equals(1))).get();
-  }
 
   /// 只寫有給的欄位。給 [failureOf] 時也寫回它當下的失敗類型、訊息與章節
   /// （記錄失敗或清掉失敗之後）。

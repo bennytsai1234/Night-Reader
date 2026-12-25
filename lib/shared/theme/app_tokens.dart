@@ -23,8 +23,6 @@ class AppPalette {
   // Paper (Light mode surfaces)
   static const Color paper50 = Color(0xFFFFFBF2);
   static const Color paper100 = Color(0xFFFAF5E9);
-  static const Color paper200 = Color(0xFFF4EFE3);
-  static const Color paper300 = Color(0xFFECE5D4);
   static const Color paper400 = Color(0xFFDCD2BD);
 
   // Ink (Dark mode surfaces & text)
@@ -32,11 +30,9 @@ class AppPalette {
   static const Color ink100 = Color(0xFFC8C0AC);
   static const Color ink200 = Color(0xFF8A8473);
   static const Color ink300 = Color(0xFF5F5A4D);
-  static const Color ink400 = Color(0xFF3D392F);
   static const Color ink500 = Color(0xFF2A271E);
   static const Color ink600 = Color(0xFF1A1612);
   static const Color ink700 = Color(0xFF100D0A);
-  static const Color ink900 = Color(0xFF060403);
 }
 
 /// Spacing scale (logical pixels).

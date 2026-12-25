@@ -157,7 +157,6 @@ class SearchBook implements RuleDataInterface {
 
   // 核心業務方法
   String getRealAuthor() => BookHelp.formatBookAuthor(author ?? '');
-  String get latestChapter => latestChapterTitle ?? '無最新章節';
 
   @override
   Map<String, String> get variableMap {

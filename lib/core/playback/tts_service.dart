@@ -98,7 +98,6 @@ class TTSService extends ChangeNotifier {
   double get pitch => _pitch;
   double get rate => _rate;
   String? get language => _language;
-  List<dynamic> get languages => _languages;
   List<String> get engines => List<String>.unmodifiable(_engines);
 
   /// 引擎的顯示名稱；系統沒提供時退回套件名稱。
@@ -125,10 +124,6 @@ class TTSService extends ChangeNotifier {
   String? get selectedEngine => _selectedEngine;
   String? get selectedVoiceKey =>
       _selectedVoice == null ? null : voiceKeyOf(_selectedVoice!);
-
-  String currentSpokenText = '';
-  int currentWordStart = 0;
-  int currentWordEnd = 0;
 
   TTSService._internal() {
     _useAudioFocus(AudioFocus.instance);
@@ -313,9 +308,6 @@ class TTSService extends ChangeNotifier {
       if (speechId == null) return;
       _currentSpeech = null;
       _isPlaying = false;
-      currentSpokenText = '';
-      currentWordStart = -1;
-      currentWordEnd = -1;
       _completions.add(speechId);
       notifyListeners();
     });
@@ -325,18 +317,9 @@ class TTSService extends ChangeNotifier {
       _reportFailure(TtsFailure.engine);
     });
 
-    _flutterTts.setProgressHandler((
-      String text,
-      int start,
-      int end,
-      String word,
-    ) {
-      if (start == currentWordStart && end == currentWordEnd) return;
-      currentSpokenText = text;
-      currentWordStart = start;
-      currentWordEnd = end;
-      notifyListeners();
-    });
+    // 念到下一個字也通知：手指拖著正文時換句，跟隨會被拒，放手後靠這裡
+    // 補跟上（ReaderTtsHighlightFollower）。引擎不回報進度時等下一句。
+    _flutterTts.setProgressHandler((_, _, _, _) => notifyListeners());
 
     _languages = await _flutterTts.getLanguages;
     // 優先繁中 → 簡中 → 第一個可用語言
@@ -385,10 +368,6 @@ class TTSService extends ChangeNotifier {
         return true;
       },
       speak: () async {
-        currentSpokenText = text;
-        // 重置進度位置，防止 startHandler 的 notifyListeners 用舊值觸發錯誤高亮
-        currentWordStart = -1;
-        currentWordEnd = -1;
         _isPlaying = true;
         // 送出之前就記下：很短的一句可能在 speak 回來之前就念完。
         final request = _SpeechRequest(speechId);
@@ -431,9 +410,6 @@ class TTSService extends ChangeNotifier {
         }
       },
     );
-    currentSpokenText = '';
-    currentWordStart = -1;
-    currentWordEnd = -1;
     _isPlaying = false;
     notifyListeners();
   }
@@ -664,9 +640,6 @@ class TTSService extends ChangeNotifier {
   void _reportFailure(TtsFailure reason) {
     _currentSpeech = null;
     _isPlaying = false;
-    currentSpokenText = '';
-    currentWordStart = -1;
-    currentWordEnd = -1;
     _failures.add(reason);
     notifyListeners();
   }

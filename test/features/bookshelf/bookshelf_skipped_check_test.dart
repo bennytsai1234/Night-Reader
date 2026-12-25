@@ -83,9 +83,9 @@ void main() {
     await shelf.refreshBookshelf(userInitiated: true);
 
     expect(shelf.checked, unorderedEquals(['甲', '乙', '丙']));
-    expect(shelf.updateBadgeOf('https://a.example/甲'), isNull);
-    expect(shelf.updateBadgeOf('https://a.example/乙')?.newChapterCount, 2);
-    expect(shelf.updateBadgeOf('https://a.example/丙')?.failed, isTrue);
+    expect(shelf.updateBadges.value['https://a.example/甲'], isNull);
+    expect(shelf.updateBadges.value['https://a.example/乙']?.newChapterCount, 2);
+    expect(shelf.updateBadges.value['https://a.example/丙']?.failed, isTrue);
   });
 
   Future<void> settle(WidgetTester tester) async {

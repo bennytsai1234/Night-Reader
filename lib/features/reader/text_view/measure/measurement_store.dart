@@ -1,7 +1,5 @@
 import 'package:night_reader/features/reader/text_view/core/text_view_types.dart';
 
-enum MetricsInvalidationCause { style, viewportWidth, content, platformFont }
-
 final class MeasurementStore {
   final Map<MeasurementNamespace, Map<BlockKey, BlockMetrics>> _metrics =
       <MeasurementNamespace, Map<BlockKey, BlockMetrics>>{};
@@ -30,21 +28,6 @@ final class MeasurementStore {
   void invalidateChapter(int chapterIndex) {
     for (final namespace in _metrics.values) {
       namespace.removeWhere((key, _) => key.chapterIndex == chapterIndex);
-    }
-  }
-
-  void invalidateFor({
-    required MetricsInvalidationCause cause,
-    int? chapterIndex,
-  }) {
-    switch (cause) {
-      case MetricsInvalidationCause.content:
-        assert(chapterIndex != null);
-        if (chapterIndex != null) invalidateChapter(chapterIndex);
-      case MetricsInvalidationCause.style:
-      case MetricsInvalidationCause.viewportWidth:
-      case MetricsInvalidationCause.platformFont:
-        _metrics.clear();
     }
   }
 

@@ -72,7 +72,7 @@ void main() {
                 service: _SyncParse(dao),
                 importer: (sources) async {
                   imports.add([for (final s in sources) s.bookSourceUrl]);
-                  await dao.insertOrUpdateAll(sources);
+                  await dao.upsertAll(sources);
                   return (imported: sources.length, merged: 0);
                 },
               ),

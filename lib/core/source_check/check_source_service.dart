@@ -125,18 +125,6 @@ class SourceCheckReport {
   int get affectedCount => total - healthyCount;
   int get cleanupCandidateCount =>
       entries.where((entry) => entry.cleanupCandidate).length;
-  int get quarantinedCount =>
-      entries.where((entry) => entry.health.quarantined).length;
-
-  List<SourceCheckEntry> get affectedEntries =>
-      entries.where((entry) => !entry.isHealthy).toList();
-
-  List<SourceCheckEntry> get cleanupCandidates =>
-      entries.where((entry) => entry.cleanupCandidate).toList();
-
-  List<String> get cleanupCandidateUrls =>
-      cleanupCandidates.map((entry) => entry.sourceUrl).toList();
-
   bool get hasEntries => entries.isNotEmpty;
 
   /// 有這次校驗的結果可看：校驗了至少一個，或一個都還沒校驗完就停止（摘要

@@ -4,7 +4,6 @@ import 'dart:convert';
 import 'package:convert/convert.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/storage/bounded_zip_archive.dart';
-import 'package:uuid/uuid.dart';
 
 import '../js_extensions.dart';
 import '../js_encode_utils.dart';
@@ -199,7 +198,6 @@ extension JsCryptoExtensions on JsExtensions {
       '_hexDecodeToBytes',
       (dynamic args) => jsonEncode(hex.decode(args.toString())),
     );
-    runtime.onMessage('_randomUUID', (dynamic args) => const Uuid().v4());
     // java.security.MessageDigest：位元組進、位元組出。
     runtime.onMessage('_digestBytes', (dynamic args) {
       final payload = args as List;

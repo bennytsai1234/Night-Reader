@@ -40,31 +40,11 @@ class ReaderChapterContentStore {
   final ReaderChapterContentDao contentDao;
   final DateTime Function() _now;
 
-  Future<String?> getRawContent({
-    required Book book,
-    required BookChapter chapter,
-  }) async {
-    final entry = await getContentEntry(book: book, chapter: chapter);
-    final storedContent = entry?.content;
-    return storedContent == null || storedContent.isEmpty
-        ? null
-        : storedContent;
-  }
-
   Future<ReaderChapterContentEntry?> getContentEntry({
     required Book book,
     required BookChapter chapter,
   }) {
     return contentDao.getEntry(
-      contentKey: contentKeyFor(book: book, chapter: chapter),
-    );
-  }
-
-  Future<bool> hasReadyContent({
-    required Book book,
-    required BookChapter chapter,
-  }) {
-    return contentDao.hasReadyContent(
       contentKey: contentKeyFor(book: book, chapter: chapter),
     );
   }

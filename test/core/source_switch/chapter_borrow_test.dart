@@ -154,10 +154,10 @@ void main() {
     cancelToken: cancelToken,
   );
 
-  Future<String?> stored() => ReaderChapterContentStore(
+  Future<String?> stored() async => (await ReaderChapterContentStore(
     chapterDao: chapterDao,
     contentDao: contentDao,
-  ).getRawContent(book: book, chapter: mainChapter());
+  ).getContentEntry(book: book, chapter: mainChapter()))?.content;
 
   void useTemporaryRoots() {
     final root = Directory.systemTemp.createTempSync('borrow_images_');

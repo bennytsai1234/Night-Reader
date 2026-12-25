@@ -137,7 +137,6 @@ void main() {
           lifecycle: lifecycle ?? ValueNotifier(ReaderLifecycle.ready),
           failure: (_) => const ReaderUnavailableMessage(message: '取不到正文'),
           menusReady: menusReady,
-          showReadTitleAddition: true,
           info: info,
           originName: '本地',
           navigation: ReaderChapterNavigationState(

@@ -49,21 +49,6 @@ abstract class BookSourceBase extends BaseSource {
   ContentRule? ruleContent;
   ReviewRule? ruleReview;
 
-  // --- 規則別名補全 ---
-  SearchRule? get ruleSearchV2 => ruleSearch;
-  ExploreRule? get ruleExploreV2 => ruleExplore;
-  BookInfoRule? get ruleBookInfoV2 => ruleBookInfo;
-  TocRule? get ruleTocV2 => ruleToc;
-  ContentRule? get ruleContentV2 => ruleContent;
-
-  String? get ruleBookName => ruleSearch?.name;
-  String? get ruleBookAuthor => ruleSearch?.author;
-  String? get ruleBookKind => ruleSearch?.kind;
-  String? get ruleBookLastChapter => ruleSearch?.lastChapter;
-  String? get ruleBookCoverUrl => ruleSearch?.coverUrl;
-  String? get ruleBookIntro => ruleSearch?.intro;
-  String? get ruleBookUrl => ruleSearch?.bookUrl;
-
   @override
   String getTag() => bookSourceName;
   @override

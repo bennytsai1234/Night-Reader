@@ -53,7 +53,6 @@ class ReaderTopMenu extends StatelessWidget {
     required this.bookName,
     required this.navigation,
     required this.originName,
-    required this.showReadTitleAddition,
     required this.onBack,
     required this.onMore,
     this.onOpenOrigin,
@@ -74,7 +73,6 @@ class ReaderTopMenu extends StatelessWidget {
   /// 章節卡的章名照它的目前章。
   final ReaderChapterNavigationState navigation;
   final String originName;
-  final bool showReadTitleAddition;
   final VoidCallback onBack;
   final VoidCallback onMore;
 
@@ -105,10 +103,8 @@ class ReaderTopMenu extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               _buildAppBar(context, menuStyle),
-              if (showReadTitleAddition) ...[
-                const SizedBox(height: AppSpacing.sm),
-                _buildAdditionInfo(context, menuStyle),
-              ],
+              const SizedBox(height: AppSpacing.sm),
+              _buildAdditionInfo(context, menuStyle),
             ],
           ),
         ),

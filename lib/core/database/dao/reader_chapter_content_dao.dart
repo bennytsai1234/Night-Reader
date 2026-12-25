@@ -93,10 +93,6 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
-  Future<bool> hasContent({required String contentKey}) async {
-    return hasReadyContent(contentKey: contentKey);
-  }
-
   Future<bool> hasReadyContent({required String contentKey}) async {
     final row = await customSelect(
       '''
@@ -346,18 +342,5 @@ class ReaderChapterContentDao extends DatabaseAccessor<AppDatabase>
     return (delete(
       readerChapterContents,
     )..where((t) => notExistsQuery(owner) & t.bookUrl.isNotIn(except))).go();
-  }
-
-  Future<void> clearAllContent() {
-    return delete(readerChapterContents).go();
-  }
-
-  Future<int> getTotalContentSize() async {
-    final rows = await customSelect(
-      'SELECT COALESCE(SUM(LENGTH(content)), 0) AS total FROM reader_chapter_contents WHERE status = 1 AND content IS NOT NULL AND content != ""',
-      readsFrom: {readerChapterContents},
-    ).get();
-    if (rows.isEmpty) return 0;
-    return rows.first.read<int>('total');
   }
 }

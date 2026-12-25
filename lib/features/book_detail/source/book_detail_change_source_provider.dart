@@ -86,7 +86,9 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
 
     final counts = <String, int>{};
     for (final source in sources) {
-      for (final group in _splitGroups(source.bookSourceGroup ?? '').toSet()) {
+      for (final group in splitSourceGroups(
+        source.bookSourceGroup ?? '',
+      ).toSet()) {
         counts[group] = (counts[group] ?? 0) + 1;
       }
     }
@@ -389,7 +391,7 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     enabledSources = enabledSources
         .where(
           (source) =>
-              _splitGroups(source.bookSourceGroup ?? '').contains(group),
+              splitSourceGroups(source.bookSourceGroup ?? '').contains(group),
         )
         .toList();
     return enabledSources;
@@ -579,8 +581,6 @@ class BookDetailChangeSourceProvider extends ChangeNotifier {
     if (mine == null || theirs == null) return true;
     return theirs * 2 >= mine && theirs <= mine * 2;
   }
-
-  Set<String> _splitGroups(String value) => splitSourceGroups(value);
 
   void _notifySafely() {
     if (!_disposed) {

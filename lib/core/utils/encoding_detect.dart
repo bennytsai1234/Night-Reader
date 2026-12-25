@@ -155,12 +155,6 @@ class EncodingDetect {
     return Uint8List.fromList(utf8.encode(text));
   }
 
-  static int bomLength(Uint8List bytes) {
-    if (_hasUtf8Bom(bytes)) return 3;
-    if (_hasUtf16LeBom(bytes) || _hasUtf16BeBom(bytes)) return 2;
-    return 0;
-  }
-
   /// 照 [charset] 解碼時要跳過的 BOM 長度：只跳過這個編碼認得的 BOM；
   /// 選錯編碼時 BOM 位元組照常解碼，章節位移才對得上正文。
   static int bomLengthFor(Uint8List bytes, String charset) {
@@ -214,11 +208,7 @@ class EncodingDetect {
 
       // 2. 尋找 <meta http-equiv="Content-Type" content="...charset=...">
       final contentTypeMatch = RegExp(
-        r'content=["'
-        "'"
-        r']?text/html;\s*charset=([a-zA-Z0-9_-]+)["'
-        "'"
-        r']?',
+        r'''content=["']?text/html;\s*charset=([a-zA-Z0-9_-]+)["']?''',
         caseSensitive: false,
       ).firstMatch(content);
       if (contentTypeMatch != null) {

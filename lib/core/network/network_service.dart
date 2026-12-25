@@ -121,24 +121,6 @@ class NetworkService {
     }
   }
 
-  /// 快速 GET 請求
-  Future<Response> get(
-    String url, {
-    Map<String, dynamic>? queryParameters,
-    Options? options,
-  }) async {
-    return await _dio.get(
-      url,
-      queryParameters: queryParameters,
-      options: options,
-    );
-  }
-
-  /// 快速 POST 請求
-  Future<Response> post(String url, {dynamic data, Options? options}) async {
-    return await _dio.post(url, data: data, options: options);
-  }
-
   /// 手動保存 Cookie (用於 WebView 同步等場景)
   Future<void> saveCookies(String url, String cookieStr) async {
     final uri = Uri.parse(url);

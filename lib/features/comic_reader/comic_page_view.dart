@@ -41,7 +41,7 @@ class ComicPageView extends StatefulWidget {
   /// 載入失敗或重試時呼叫：失敗那一張要佔約八成螢幕高。
   final ValueChanged<bool> onFailed;
 
-  /// 「用網頁開啟」；沒有網址時不顯示這個鈕。
+  /// 「用網頁開啟」；沒有網址時是 null，鈕灰著。
   final VoidCallback? onOpenWeb;
 
   /// 載入失敗時能解決它的那一步（登入、前往驗證）；沒有時是 null。有的話

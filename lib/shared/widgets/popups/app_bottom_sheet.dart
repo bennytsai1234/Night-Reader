@@ -19,9 +19,6 @@ import 'package:night_reader/shared/widgets/text/drag_overflow_text.dart';
 class AppBottomSheet extends StatelessWidget {
   final String title;
   final bool translateTitle;
-
-  /// 舊版標題旁的圖示；新版面板只顯示置中標題，保留參數讓既有呼叫端相容。
-  final IconData? icon;
   final List<Widget> children;
   final Widget? scrollableContent;
 
@@ -48,7 +45,6 @@ class AppBottomSheet extends StatelessWidget {
     super.key,
     required this.title,
     this.translateTitle = true,
-    this.icon,
     required this.children,
     this.scrollableContent,
     this.skeletonEntrance = false,
@@ -206,19 +202,14 @@ class AppBottomSheet extends StatelessWidget {
   static Future<T?> show<T>({
     required BuildContext context,
     required String title,
-    IconData? icon,
     required List<Widget> children,
     Widget? trailing,
   }) {
     return showCustom<T>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => AppBottomSheet(
-        title: title,
-        icon: icon,
-        trailing: trailing,
-        children: children,
-      ),
+      builder: (ctx) =>
+          AppBottomSheet(title: title, trailing: trailing, children: children),
     );
   }
 

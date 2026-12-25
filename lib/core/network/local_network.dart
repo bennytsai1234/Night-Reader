@@ -363,7 +363,6 @@ int? _parseIpv4Part(String part) {
     radix = 8;
     digits = part.substring(1);
   }
-  if (digits.isEmpty) return null;
   for (final code in digits.codeUnits) {
     final digit = switch (radix) {
       8 => code >= 0x30 && code <= 0x37,

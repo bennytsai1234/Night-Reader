@@ -47,27 +47,6 @@ class AppTextStyles {
   /// 不變。
   static const String punctuationFontFamily = 'NightReaderPunct';
 
-  static const TextStyle display = TextStyle(
-    fontSize: 88,
-    height: 1.15,
-    fontWeight: FontWeight.bold,
-  );
-  static const TextStyle title4Xl = TextStyle(
-    fontSize: 64,
-    height: 1.15,
-    fontWeight: FontWeight.bold,
-  );
-  static const TextStyle title3Xl = TextStyle(
-    fontSize: 44,
-    height: 1.2,
-    fontWeight: FontWeight.bold,
-  );
-  static const TextStyle title2Xl = TextStyle(
-    fontSize: 32,
-    height: 1.25,
-    fontWeight: FontWeight.bold,
-  );
-
   static const TextStyle titleXl = TextStyle(
     fontSize: 24,
     height: 1.3,

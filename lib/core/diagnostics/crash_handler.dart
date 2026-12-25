@@ -74,12 +74,8 @@ class CrashHandler {
     unawaited(_saveLog(error.toString(), stack));
   }
 
-  static bool _shouldRecordError(
-    Object error,
-    StackTrace? stack, {
-    DateTime? now,
-  }) {
-    final timestamp = now ?? DateTime.now();
+  static bool _shouldRecordError(Object error, StackTrace? stack) {
+    final timestamp = DateTime.now();
     final fingerprint = _errorFingerprint(error, stack);
     final previous = _recentErrorFingerprints[fingerprint];
     if (previous != null &&

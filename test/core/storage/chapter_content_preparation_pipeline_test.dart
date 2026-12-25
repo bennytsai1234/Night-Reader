@@ -259,7 +259,10 @@ void main() {
     test('重抓空卷首不蓋掉已儲存的卷首語', () async {
       await store.saveRawContent(book: book, chapter: volume, content: '原文');
       await readEmpty(volume, refresh: true);
-      expect(await store.getRawContent(book: book, chapter: volume), '原文');
+      expect(
+        (await store.getContentEntry(book: book, chapter: volume))?.content,
+        '原文',
+      );
     });
 
     test('缺規則或普通章節仍回報空正文', () async {
@@ -304,7 +307,10 @@ void main() {
 
       expect(result.isReady, isTrue);
       expect(result.content, '借來的正文');
-      expect(await store.getRawContent(book: book, chapter: chapter), '借來的正文');
+      expect(
+        (await store.getContentEntry(book: book, chapter: chapter))?.content,
+        '借來的正文',
+      );
     });
 
     test('when the main source fails', () async {
@@ -321,7 +327,7 @@ void main() {
 
       expect(result.content, '主書源修好的正文');
       expect(
-        await store.getRawContent(book: book, chapter: chapter),
+        (await store.getContentEntry(book: book, chapter: chapter))?.content,
         '主書源修好的正文',
       );
     });

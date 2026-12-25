@@ -88,9 +88,6 @@ class Highlight {
   /// 備忘：標註旁附的一段自己的話；沒寫是空字串。
   final String note;
 
-  /// 標註結尾（不含）是章內第幾個字。
-  int get endOffset => charOffset + quote.length;
-
   Highlight copyWith({
     int? id,
     String? bookName,

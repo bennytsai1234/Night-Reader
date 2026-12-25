@@ -16,16 +16,8 @@ class BufferReader {
     _position = index;
   }
 
-  int get currentPosition => _position;
-
   int readUInt32() {
     final val = byteData.getUint32(_position, Endian.big);
-    _position += 4;
-    return val;
-  }
-
-  int readInt32() {
-    final val = byteData.getInt32(_position, Endian.big);
     _position += 4;
     return val;
   }

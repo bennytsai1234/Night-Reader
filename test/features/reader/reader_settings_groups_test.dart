@@ -444,7 +444,8 @@ void main() {
     // 閱讀偏好頁用自己的控制器寫入；閱讀器的設定等那一頁整個關掉才重讀，
     // 不在被蓋住時排版、拖到返回動畫裡。
     final before = settings.fontSize;
-    final pageSettings = ReaderSettingsController()..setFontSize(before + 1);
+    final pageSettings = ReaderSettingsController()
+      ..setTypography(fontSize: before + 1);
     await tester.pump(const Duration(milliseconds: 200));
     pageSettings.dispose();
     expect(settings.fontSize, before, reason: '蓋著時不換');

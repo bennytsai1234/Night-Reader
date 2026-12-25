@@ -32,34 +32,8 @@ class EncoderUtils {
     return tmp.toString();
   }
 
-  /// Base64 編碼
-  static String base64Encode(dynamic data) {
-    if (data is String) {
-      return base64.encode(utf8.encode(data));
-    } else if (data is List<int>) {
-      return base64.encode(data);
-    }
-    return '';
-  }
-
-  /// Base64 解碼
-  static String base64Decode(String str) {
-    return utf8.decode(base64.decode(str));
-  }
-
-  /// Base64 解碼為位元組
-  static List<int> base64DecodeToBytes(String str) {
-    return base64.decode(str);
-  }
-
   /// MD5 編碼 (32位元)
   static String md5Encode(String str) {
     return md5.convert(utf8.encode(str)).toString();
-  }
-
-  /// MD5 編碼 (16位元)
-  static String md5Encode16(String str) {
-    final full = md5Encode(str);
-    return full.substring(8, 24);
   }
 }

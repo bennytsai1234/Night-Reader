@@ -625,8 +625,6 @@ class SearchRun extends ChangeNotifier implements SearchModelCallback {
     _progress.publish();
   }
 
-  bool get isDisposed => _disposed;
-
   @override
   void dispose() {
     _disposed = true;

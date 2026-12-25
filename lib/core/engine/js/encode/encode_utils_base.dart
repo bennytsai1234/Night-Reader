@@ -7,7 +7,6 @@ import 'package:pointycastle/export.dart' as pc;
 /// JsEncodeUtils 的基礎常數與底層轉換
 class EncodeUtilsBase {
   // --- Android Base64 Flags ---
-  static const int base64Default = 0;
   static const int base64NoPadding = 1;
   static const int base64NoWrap = 2;
   static const int base64Crlf = 4;

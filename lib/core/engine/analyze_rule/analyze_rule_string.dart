@@ -73,7 +73,7 @@ mixin AnalyzeRuleString on AnalyzeRuleBase, AnalyzeRuleRegexHelper {
                 tempResult = isUrl
                     ? sourceRule
                           .getAnalyzeByJSoup(this, result)
-                          .getString0(rule, isUrl: true)
+                          .getString0(rule)
                     : sourceRule
                           .getAnalyzeByJSoup(this, result)
                           .getString(rule);

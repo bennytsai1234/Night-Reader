@@ -4,7 +4,6 @@ import 'dart:math' show max;
 import 'package:drift/drift.dart';
 
 import '../../models/book/book.dart';
-import '../../models/book/book_group.dart';
 import '../../models/source/book_source_logic.dart';
 import '../tables/app_tables.dart';
 import '../app_database.dart';
@@ -114,18 +113,6 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
   AppDatabase get appDatabase => attachedDatabase;
 
   Future<List<Book>> getAll() => select(books).get();
-
-  Stream<List<Book>> watchInBookshelf() {
-    return (select(books)
-          ..where((t) => t.isInBookshelf.equals(true))
-          ..orderBy([
-            (t) => OrderingTerm(
-              expression: t.durChapterTime,
-              mode: OrderingMode.desc,
-            ),
-          ]))
-        .watch();
-  }
 
   Future<List<Book>> getInBookshelf() {
     return (select(books)
@@ -464,21 +451,6 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
     await invalidateWrites(url);
     await (delete(books)..where((t) => t.bookUrl.equals(url))).go();
   });
-
-  Future<List<Book>> getInGroup(int groupId) {
-    if (groupId == BookGroup.idAll) return getInBookshelf();
-    if (groupId == 0) {
-      return (select(
-        books,
-      )..where((t) => t.isInBookshelf.equals(true) & t.group.equals(0))).get();
-    }
-    return (select(books)..where(
-          (t) =>
-              t.isInBookshelf.equals(true) &
-              t.group.bitwiseAnd(Variable<int>(groupId)).equals(0).not(),
-        ))
-        .get();
-  }
 
   /// 書的分組歸屬換成 [groupId] 位元遮罩（一個位元一組，同 Legado）。
   /// 只寫這一欄，閱讀進度、封面這些不動；一次寫好幾本。

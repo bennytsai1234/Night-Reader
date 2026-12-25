@@ -445,12 +445,10 @@ class _SourceManagerPageContentState extends State<_SourceManagerPageContent> {
         AppGlass.headerGap +
         SourceCheckStatusBar.heightOf(context) +
         (_isImporting ? 2.0 : 0.0);
-    final bottom = bottomChildren.isEmpty
-        ? null
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: bottomChildren,
-          );
+    final bottom = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: bottomChildren,
+    );
 
     if (editing) {
       final busy = shape.busy || _isImporting;

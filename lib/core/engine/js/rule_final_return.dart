@@ -23,10 +23,8 @@ abstract final class RuleFinalReturn {
       end--;
     }
     // 若尾端是 `;`，一併 trim（避免 `return <expr>;;` 但也防止空統計）
-    var trailingSemi = false;
     if (end > stmtStart && code.codeUnitAt(end - 1) == _semi) {
       end--;
-      trailingSemi = true;
       while (end > stmtStart && _isWhitespace(code.codeUnitAt(end - 1))) {
         end--;
       }
@@ -38,7 +36,6 @@ abstract final class RuleFinalReturn {
     while (tailStart < end && _isWhitespace(code.codeUnitAt(tailStart))) {
       tailStart++;
     }
-    if (tailStart == end) return code;
 
     final tail = code.substring(tailStart, end);
     final transformedTail = _injectReturnIntoStatement(tail);
@@ -46,9 +43,6 @@ abstract final class RuleFinalReturn {
 
     final head = code.substring(0, tailStart);
     final rest = code.substring(end);
-    if (transformedTail == tail && !trailingSemi) {
-      return '$head$transformedTail$rest';
-    }
     return '$head$transformedTail$rest';
   }
 

@@ -25,12 +25,4 @@ void main() {
     expect(StringUtils.chineseNumToInt('一亿'), 100000000);
     expect(StringUtils.chineseNumToInt('一零二五'), 1025);
   });
-
-  test('a run of Chinese digits is found whole', () {
-    expect(StringUtils.chineseNumberRun.firstMatch('第两百章')?.group(0), '两百');
-    expect(
-      StringUtils.chineseNumberRun.firstMatch('第十二万三千章')?.group(0),
-      '十二万三千',
-    );
-  });
 }

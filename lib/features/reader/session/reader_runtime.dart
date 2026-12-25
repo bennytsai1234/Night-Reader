@@ -712,24 +712,8 @@ class ReaderRuntime extends ChangeNotifier {
     stateMachine.commitLocation(location);
   }
 
-  void notifySessionChanged() {
-    if (disposed) return;
-    notifyListeners();
-  }
-
   Future<void> ensureChapters() {
     return repository.ensureChapters();
-  }
-
-  Future<String> textFromVisibleLocation() async {
-    final location = state.visibleLocation.normalized(
-      chapterCount: repository.chapterCount,
-    );
-    final content = await loadContentForTts(location);
-    final safeOffset = location.charOffset
-        .clamp(0, content.displayText.length)
-        .toInt();
-    return content.displayText.substring(safeOffset).trim();
   }
 
   Future<ReaderContent> loadContentForTts(ReaderLocation location) {
@@ -823,7 +807,7 @@ class ReaderRuntime extends ChangeNotifier {
       );
       if (!positioned) return false;
       if (immediateSave) {
-        await viewportBridge.saveProgressLocation(state.visibleLocation);
+        await viewportBridge.saveProgress(location: state.visibleLocation);
       }
       return true;
     } on ReaderContentUnavailableException catch (error) {
@@ -850,7 +834,7 @@ class ReaderRuntime extends ChangeNotifier {
             .normalized(chapterCount: repository.chapterCount);
     if (state.visibleLocation.chapterIndex != target.chapterIndex) return false;
     if (immediateSave) {
-      await viewportBridge.saveProgressLocation(state.visibleLocation);
+      await viewportBridge.saveProgress(location: state.visibleLocation);
     }
     return true;
   }

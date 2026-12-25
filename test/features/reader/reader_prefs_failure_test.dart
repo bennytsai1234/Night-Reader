@@ -72,7 +72,7 @@ void main() {
       store
         ..failWrites = true
         ..throwOnFail = throws;
-      settings.setFontSize(20);
+      settings.setTypography(fontSize: 20);
       await pumpEventQueue();
       expect(settings.fontSize, 18, reason: '提示「已恢復原本的值」');
 
@@ -91,9 +91,9 @@ void main() {
     await settings.loadSettings();
 
     store.failWrites = true;
-    settings.setFontSize(20);
+    settings.setTypography(fontSize: 20);
     store.failWrites = false;
-    settings.setFontSize(22);
+    settings.setTypography(fontSize: 22);
     await pumpEventQueue();
 
     expect(settings.fontSize, 22);

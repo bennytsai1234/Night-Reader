@@ -404,7 +404,6 @@ String _normalizePairedQuotes(String input) {
           quote: 0x22,
           openReplacement: '「',
           closeReplacement: '」',
-          skipAt: (runes, index) => false,
         ),
       )
       .join('\n');
@@ -448,7 +447,7 @@ String _convertAlternatingQuotesLine(
   required int quote,
   required String openReplacement,
   required String closeReplacement,
-  required bool Function(List<int> runes, int index) skipAt,
+  bool Function(List<int> runes, int index)? skipAt,
 }) {
   final runes = line.runes.toList(growable: false);
   if (!runes.any(_isCjkContextRune)) return line;
@@ -457,7 +456,7 @@ String _convertAlternatingQuotesLine(
   for (var index = 0; index < runes.length; index += 1) {
     if (runes[index] == quote &&
         !_isEscaped(runes, index) &&
-        !skipAt(runes, index)) {
+        !(skipAt?.call(runes, index) ?? false)) {
       positions.add(index);
     }
   }
@@ -516,7 +515,6 @@ bool _isQuoteClosingFollower(int rune) {
 /// 半形括號在 CJK 脈絡下成對轉全形：`()`→`（）`、`[]`→`【】`
 /// （`【】` 隨後由 [_mapCjkOnlyPunctuation] 統一轉 `「」`）。
 /// 同行成對＋逐對 CJK 脈絡判定；純西文（`f(x)`、`[1]`）不動。
-@visibleForTesting
 String normalizeBracketRunes(List<int> runes) {
   final cjkBefore = _cjkContextCounts(runes);
   final output = List<String>.generate(
@@ -699,14 +697,13 @@ class ReaderContentTransformer {
   static final RegExp _illustrationPlaceholder = RegExp(r'[-]');
   static final RegExp _leadingIllustrations = RegExp(r'^[\s-]*');
 
-  static RegExp _getOrCreateRegex(String pattern, {bool unicode = false}) {
-    final key = '$pattern|$unicode';
+  static RegExp _getOrCreateRegex(String pattern) {
     if (_regexCache.length > 500) {
       _regexCache.clear();
     }
     return _regexCache.putIfAbsent(
-      key,
-      () => RegExp(pattern, unicode: unicode),
+      pattern,
+      () => RegExp(pattern, unicode: true),
     );
   }
 
@@ -1074,7 +1071,6 @@ class ReaderContentTransformer {
     final duplicateTitlePattern = _getOrCreateRegex(
       '^(\\s|\\p{P}|$nameRegex)*$titleRegex'
       '$_duplicateTitleBoundary(\\s)*',
-      unicode: true,
     );
     final duplicateTitleMatch = duplicateTitlePattern.firstMatch(content);
     if (duplicateTitleMatch != null) {
@@ -1096,7 +1092,6 @@ class ReaderContentTransformer {
         final displayDuplicateTitlePattern = _getOrCreateRegex(
           '^(\\s|\\p{P}|$nameRegex)*$displayTitleRegex'
           '$_duplicateTitleBoundary(\\s)*',
-          unicode: true,
         );
         final displayDuplicateTitleMatch = displayDuplicateTitlePattern
             .firstMatch(content);

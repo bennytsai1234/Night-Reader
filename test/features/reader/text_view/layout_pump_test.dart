@@ -20,6 +20,8 @@ import 'package:night_reader/features/reader/text_view/paragraph/paragraph_cache
 import 'package:night_reader/features/reader/text_view/pump/layout_pump.dart';
 import 'package:night_reader/features/reader/text_view/overlay/selection_service.dart';
 
+import '../../../support/text_layout.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -1467,10 +1469,7 @@ void main() {
       store
         ..put(ns, key0, const BlockMetrics(height: 10, lineCount: 1))
         ..put(ns, key1, const BlockMetrics(height: 20, lineCount: 1))
-        ..invalidateFor(
-          cause: MetricsInvalidationCause.content,
-          chapterIndex: 0,
-        );
+        ..invalidateChapter(0);
 
       expect(store.get(ns, key0), isNull);
       expect(store.get(ns, key1), isNotNull);

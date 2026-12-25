@@ -365,7 +365,7 @@ final class ViewportCommands {
     required bool Function() isCurrent,
   }) async {
     final controller = _scroll();
-    if (!isCurrent() || distance <= 0 || !(controller?.hasClients ?? false)) {
+    if (distance <= 0 || !(controller?.hasClients ?? false)) {
       return false;
     }
     final geometryRevision = _documentIndex.revisionNumber;
@@ -407,7 +407,6 @@ final class ViewportCommands {
     required bool forward,
     required bool Function() isCurrent,
   }) async {
-    if (!isCurrent()) return false;
     final distance = _pageTurnDistance();
     if (distance == null) return false;
     final controller = _scroll();

@@ -48,7 +48,7 @@ void main() {
     addTearDown(() => dir.delete(recursive: true));
     final file = File('${dir.path}/app.db');
     final current = AppDatabase.forTesting(NativeDatabase(file));
-    await BookSourceDao(current).insertOrUpdateAll([
+    await BookSourceDao(current).upsertAll([
       BookSource(bookSourceUrl: url, bookSourceName: 'Legado'),
       BookSource(bookSourceUrl: plain, bookSourceName: '網址不是網址'),
     ]);

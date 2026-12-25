@@ -22,8 +22,6 @@ class BookGroupDao extends DatabaseAccessor<AppDatabase>
         .get();
   }
 
-  Stream<List<BookGroup>> watchAll() => select(bookGroups).watch();
-
   Future<BookGroup?> getById(int groupId) => (select(
     bookGroups,
   )..where((t) => t.groupId.equals(groupId))).getSingleOrNull();

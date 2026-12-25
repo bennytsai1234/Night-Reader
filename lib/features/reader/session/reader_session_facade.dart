@@ -21,7 +21,6 @@ class ReaderSessionFacade {
     required BookDao bookDao,
     required ChapterDao chapterDao,
     BookInUse? inUse,
-    void Function()? onCompleted,
   }) async {
     // 寫入失敗仍留在原頁，原書的收藏狀態和進度要能原樣重試。
     final entry = book.copyWith(
@@ -84,6 +83,5 @@ class ReaderSessionFacade {
       ..syncTime = saved.syncTime
       ..isInBookshelf = saved.isInBookshelf;
     AppEventBus().fire(AppEventBus.upBookshelf, data: book.bookUrl);
-    onCompleted?.call();
   }
 }

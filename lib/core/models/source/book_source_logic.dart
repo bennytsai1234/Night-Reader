@@ -764,8 +764,4 @@ extension BookSourceLogic on BookSourceBase {
   /// 有沒有擋下。
   bool get isReadingEnabledByRuntime =>
       isOpenableSource && runtimeHealth.allowsReading;
-
-  bool get isCleanupCandidate => runtimeHealth.cleanupCandidate;
-
-  bool get isQuarantined => runtimeHealth.quarantined;
 }

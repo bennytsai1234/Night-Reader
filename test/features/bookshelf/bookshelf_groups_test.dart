@@ -133,9 +133,12 @@ void main() {
     expect(last.groupName, '第六十四組');
 
     await provider.setBookGroups({book('甲').bookUrl}, {last.groupId});
+    expect(
+      (await bookDao.getByUrl(book('甲').bookUrl))!.group,
+      BookGroup.idHighestBit,
+    );
     provider.setGroupFilter(last.groupId);
     expect(provider.shownBooks.map((b) => b.name), ['甲']);
-    expect(await bookDao.getInGroup(last.groupId), hasLength(1));
 
     await provider.deleteGroup(last);
     expect((await bookDao.getByUrl(book('甲').bookUrl))!.group, 0);

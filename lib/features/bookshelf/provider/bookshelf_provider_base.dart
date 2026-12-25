@@ -3,13 +3,11 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/database/dao/book_group_dao.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/models/book/book_reading_state.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
-import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/core/download/book_update_service.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/di/injection.dart';
@@ -66,8 +64,6 @@ abstract class BookshelfProviderBase extends ChangeNotifier {
   Future<void> get loaded;
 
   final BookDao bookDao = getIt<BookDao>();
-  final BookSourceDao sourceDao = getIt<BookSourceDao>();
-  final BookSourceService service = BookSourceService();
   final ChapterDao chapterDao = getIt<ChapterDao>();
 
   /// 書架分組的資料存取；沒有註冊時（部分只驗書架的測試）當成沒有分組。

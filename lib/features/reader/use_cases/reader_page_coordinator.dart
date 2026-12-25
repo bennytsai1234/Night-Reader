@@ -97,10 +97,10 @@ class ReaderPageCoordinator {
         _host.menu.showControls();
         return;
       case ReaderTapAction.nextPage:
-        unawaited(_movePage(forward: true));
+        unawaited(movePage(forward: true));
         return;
       case ReaderTapAction.prevPage:
-        unawaited(_movePage(forward: false));
+        unawaited(movePage(forward: false));
         return;
       case ReaderTapAction.nextChapter:
         unawaited(jumpRelativeChapter(1));
@@ -760,9 +760,7 @@ class ReaderPageCoordinator {
   }
 
   /// 音量鍵翻頁：音量下是下一頁、音量上是上一頁。
-  Future<void> movePage({required bool forward}) => _movePage(forward: forward);
-
-  Future<void> _movePage({required bool forward}) async {
+  Future<void> movePage({required bool forward}) async {
     final command = forward
         ? _host.viewportController.moveToNextPage
         : _host.viewportController.moveToPrevPage;

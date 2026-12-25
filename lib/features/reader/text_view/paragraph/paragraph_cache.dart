@@ -113,9 +113,6 @@ final class ParagraphCache {
     if (consumers?.isEmpty ?? false) _consumers.remove(lease._key);
   }
 
-  ui.Paragraph? acquire(BlockKey key, LayoutEpoch epoch) =>
-      acquireEntry(key, epoch)?.paragraph;
-
   /// Borrow for a synchronous geometry query. Asynchronous consumers and
   /// render objects must hold a lease instead.
   ParagraphEntry? acquireEntry(BlockKey key, LayoutEpoch epoch) {
@@ -127,13 +124,6 @@ final class ParagraphCache {
     }
     return _consumers[cacheKey]?.firstOrNull?.entry;
   }
-
-  void put(
-    BlockKey key,
-    LayoutEpoch epoch,
-    ui.Paragraph paragraph, {
-    ui.Color bakedColor = const ui.Color(0xFF000000),
-  }) => putGroup([key], const [0.0], epoch, paragraph, bakedColor: bakedColor);
 
   void putGroup(
     List<BlockKey> keys,

@@ -166,26 +166,15 @@ class _FakeTtsEngine extends ReaderTtsEngine {
 
   /// 有值時，下一次停止等第一個完成才停好（引擎回覆得慢）。
   final List<Completer<void>> stopGates = <Completer<void>>[];
-  bool _playing = false;
-  String _text = '';
 
   /// 最近送來的那一句的序號。
   int _speechId = 0;
 
   @override
-  bool get isPlaying => _playing;
-
-  @override
   double get rate => 1;
 
   @override
-  double get pitch => 1;
-
-  @override
   String? get language => null;
-
-  @override
-  String get currentSpokenText => _text;
 
   @override
   Stream<int> get completions => _completions.stream;
@@ -200,23 +189,17 @@ class _FakeTtsEngine extends ReaderTtsEngine {
   Future<void> speak(String text, {required int speechId}) async {
     spoken.add(text);
     _speechId = speechId;
-    _text = text;
-    _playing = true;
     notifyListeners();
   }
 
   @override
   Future<void> stop() async {
     if (stopGates.isNotEmpty) await stopGates.removeAt(0).future;
-    _text = '';
-    _playing = false;
     notifyListeners();
   }
 
   /// 引擎念完目前這句。
   void complete() {
-    _text = '';
-    _playing = false;
     _completions.add(_speechId);
   }
 
@@ -227,8 +210,6 @@ class _FakeTtsEngine extends ReaderTtsEngine {
 
   /// 引擎沒念出目前這句（出錯、不收；[reason] 是要不到音訊焦點時不念）。
   void fail([TtsFailure reason = TtsFailure.engine]) {
-    _text = '';
-    _playing = false;
     _failures.add(reason);
   }
 
@@ -237,9 +218,6 @@ class _FakeTtsEngine extends ReaderTtsEngine {
 
   @override
   Future<void> setRate(double value) async {}
-
-  @override
-  Future<void> setPitch(double value) async {}
 
   @override
   Future<void> setLanguage(String value) async {}

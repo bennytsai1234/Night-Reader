@@ -300,7 +300,6 @@ class AppChrome extends ThemeExtension<AppChrome> {
   }
 }
 
-/// 列首上色圖示方塊的顏料色；淺深色模式都用飽和的原色，圖示一律紙白。
 /// 玻璃材質強度（外觀設定中由使用者選擇）：模糊越強、色調越透明，
 /// 背後內容透出越多，繪製成本也越高。
 enum GlassStrength {
@@ -347,6 +346,7 @@ enum GlassStrength {
       .firstWhere((s) => s.name == value, orElse: () => defaultStrength);
 }
 
+/// 列首上色圖示方塊的顏料色；淺深色模式都用飽和的原色，圖示一律紙白。
 enum AppTint {
   cinnabar(AppPalette.cinnabar),
   azurite(AppPalette.azurite),

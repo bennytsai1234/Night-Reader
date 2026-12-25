@@ -33,19 +33,14 @@ class ThemeRevealScope extends StatefulWidget {
 
 /// 以墨暈轉場套用一次外觀變更。
 abstract interface class ThemeReveal {
-  /// 執行 [change]（例如 `setThemeMode`），新配色從 [origin]（螢幕座標）暈開。
-  ///
-  /// [origin] 為 null 時用觸發這次切換的那一下點擊位置，沒有點擊時用螢幕
-  /// 中心。沒在暈開時 [change] 同步執行；暈開中又切換時不打斷正在暈開的
-  /// 圓，只記下最後一次，這段播完才執行並暈開（和分頁列連點一樣）。
+  /// 執行 [change]（例如 `setThemeMode`），新配色從觸發這次切換的那一下點擊
+  /// 位置暈開，沒有點擊時從螢幕中心。沒在暈開時 [change] 同步執行；暈開中又
+  /// 切換時不打斷正在暈開的圓，只記下最後一次，這段播完才執行並暈開（和分頁列
+  /// 連點一樣）。
   ///
   /// [current] 表示要換成的就是現在的設定：不換，暈開中則取消記下的那一次
   /// （例如換到 B、又點 C、再點回 B，停在 B）。
-  void run({
-    Offset? origin,
-    required VoidCallback change,
-    bool current = false,
-  });
+  void run({required VoidCallback change, bool current = false});
 
   /// 不暈開、直接存的外觀變更（例如改另一個深淺的風格）也算一次操作：
   /// 暈開中記下的那一次比它舊，作廢，暈完不會把這次存的蓋回去。
@@ -56,11 +51,7 @@ class _ImmediateThemeReveal implements ThemeReveal {
   const _ImmediateThemeReveal();
 
   @override
-  void run({
-    Offset? origin,
-    required VoidCallback change,
-    bool current = false,
-  }) {
+  void run({required VoidCallback change, bool current = false}) {
     if (!current) change();
   }
 

@@ -230,7 +230,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     flush: _flush,
     titles: () => [for (final chapter in _chapters) chapter.title],
     ids: () => [for (final chapter in _chapters) chapter.url],
-    jumpTo: _jumpToSynced,
+    jumpTo: _jumpToLanding,
     onProgressSuggestion: _showSyncHint,
     resumes: widget.startChapter == null,
     busy: () => _autoScrolling.value,
@@ -645,8 +645,7 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     _menu.dismissControls();
   }
 
-  void _jumpTo(int chapterIndex, {int pageIndex = 0}) =>
-      unawaited(_jumpToLanding(chapterIndex, pageIndex));
+  void _jumpTo(int chapterIndex) => unawaited(_jumpToLanding(chapterIndex, 0));
 
   /// 紙蓋滿後跳到第 [chapterIndex] 話第 [pageIndex] 張，傳回錨點有沒有落在
   /// 那一話那一張；紙蓋著時又跳了別處、或那一話載不下來是 false。
@@ -678,10 +677,6 @@ class _ComicReaderPageState extends State<ComicReaderPage>
     _stopAutoScroll();
     unawaited(_jumpModel(_currentChapter.value, page));
   }
-
-  /// 跳到另一台的位置，傳回錨點有沒有落在那一話那一張。
-  Future<bool> _jumpToSynced(int chapterIndex, int pageIndex) =>
-      _jumpToLanding(chapterIndex, pageIndex);
 
   /// 上一話、下一話：跳過分卷標題與付費章節（[BookChapter.isSkippedWhenReading]）。
   /// 這一側沒有能讀的話時，還有付費章節就是都要付費（ADR 0057），不然就是
@@ -1373,7 +1368,6 @@ class _ComicReaderPageState extends State<ComicReaderPage>
                 // 本地漫畫同本地書寫「本地」（ADR 0059），不能點。
                 originName: _book.isLocal ? '本地' : _book.originName,
                 onOpenOrigin: _book.isLocal ? null : _openChapterWeb,
-                showReadTitleAddition: true,
                 onBack: () => unawaited(_exit()),
                 onMore: () => unawaited(_showMore()),
               ),

@@ -155,7 +155,6 @@ class CoverRevealSlot extends StatefulWidget {
     super.key,
     this.placeholder = const SizedBox.shrink(),
     this.placeholderBuilder,
-    this.wait = true,
     required this.child,
   });
 
@@ -166,9 +165,6 @@ class CoverRevealSlot extends StatefulWidget {
   /// 整頁重建時都不用再算一次（ADR 0018）。
   final WidgetBuilder? placeholderBuilder;
 
-  /// false 時不排隊、直接建，換場也不等它（畫面外的列）。只看建立當下的
-  /// 值；同一個位置之後改了也不會換掉已經建好的內容。
-  final bool wait;
   final Widget child;
 
   @override
@@ -183,7 +179,7 @@ class _CoverRevealSlotState extends State<CoverRevealSlot> {
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_granted) return;
-    final reveal = widget.wait ? CoverRevealScope.waitingOf(context) : null;
+    final reveal = CoverRevealScope.waitingOf(context);
     if (reveal != null && identical(_queuedOn, reveal)) return;
     // 換了一輪等待（重新載入）或等待結束：舊的那一輪不再等這一塊，它排著的
     // 這一塊一律作廢（建之前都核對還是不是這一輪的）。

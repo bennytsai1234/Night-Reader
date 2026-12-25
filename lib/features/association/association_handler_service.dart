@@ -35,12 +35,7 @@ class AssociationHandlerService extends AssociationBase
   final Set<String> _pendingBeforeLaunch = {};
 
   @override
-  void init(
-    BuildContext context, {
-    Future<void>? launchSettled,
-    Function(BuildContext, Uri)? onUri,
-    Function(BuildContext, List<dynamic>)? onMedia,
-  }) {
+  void init(BuildContext context, {Future<void>? launchSettled}) {
     // 同一個頁面重複 init（例如外層重建）不重訂閱，外面來的內容才不會
     // 處理兩次；換了頁面才重新接。
     if (_initialized && identical(_context, context)) return;

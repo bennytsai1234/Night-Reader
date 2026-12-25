@@ -57,7 +57,7 @@ List<Element> _querySelectorAllCompat(Element root, String selector) {
   }
   try {
     final matches = root.querySelectorAll(normalizedSelector);
-    if (_shouldIncludeRootMatch(root, normalizedSelector) &&
+    if (_matchesSelectorAgainstElement(root, normalizedSelector) &&
         !matches.contains(root)) {
       return [root, ...matches];
     }
@@ -114,15 +114,12 @@ List<Element> _querySelectorAllUnsupportedCompat(
     }
   }
   final ordered = <Element>[];
-  if (_shouldIncludeRootMatch(root, selector) && matches.contains(root)) {
+  if (_matchesSelectorAgainstElement(root, selector) &&
+      matches.contains(root)) {
     ordered.add(root);
   }
   ordered.addAll(root.querySelectorAll('*').where(matches.contains));
   return ordered;
-}
-
-bool _shouldIncludeRootMatch(Element root, String selector) {
-  return _matchesSelectorAgainstElement(root, selector);
 }
 
 bool _needsCompatSelector(String selector) {
@@ -301,7 +298,6 @@ bool _matchesCompoundSelector(Element element, String compound) {
     }
   }
   for (final hasSelector in parsed.hasSelectors) {
-    if (hasSelector.trim().isEmpty) return false;
     // 逗號分開的幾組，有一組成立就算。
     final groups = _splitSelectorList(hasSelector)
         .map((group) => group.trim())
@@ -1415,7 +1411,6 @@ class ElementsSingle {
           }
           l = '';
           curMinus = false;
-          head = false; // reset head if rule is complex
         }
         len--;
       }

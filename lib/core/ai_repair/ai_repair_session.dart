@@ -136,10 +136,6 @@ typedef AiRepairFetcher = Future<AiPage> Function(
   CancelToken cancelToken,
 );
 
-/// 問 AI 一次（測試用的假 AI）；真的服務用 [AiChatClient]，帶著
-/// [aiRepairTools]。
-typedef AiRepairAsker = AgentAsk;
-
 /// 檢查一個網站（[checkSite]）。
 typedef AiSiteChecker = Future<SiteCheck> Function(
   BookSource source,
@@ -161,7 +157,7 @@ class AiRepairSession extends ChangeNotifier {
     required this.service,
     AiRepairChecker? check,
     AiRepairProber? probe,
-    AiRepairAsker? ask,
+    AgentAsk? ask,
     AiRepairFetcher? fetchPage,
     AiRepairPageParser? parsePage,
     AiRepairJsRunner? runJs,

@@ -32,7 +32,6 @@ class GroupedTextFieldRow extends StatelessWidget
     this.focusNode,
     this.textInputAction,
     this.onSubmitted,
-    this.labelWidth = 96,
     this.errorText,
   }) : assert(
          label == null || maxLines == 1 || obscureText,
@@ -44,7 +43,7 @@ class GroupedTextFieldRow extends StatelessWidget
   final String? label;
 
   /// 標籤欄寬度。
-  final double labelWidth;
+  static const double _labelWidth = 96;
 
   /// 顯示在輸入框下方的錯誤文字。
   final String? errorText;
@@ -87,7 +86,7 @@ class GroupedTextFieldRow extends StatelessWidget
     BuildContext context, {
     required double width,
   }) {
-    final labelWidth = this.label == null ? 0.0 : this.labelWidth;
+    final labelWidth = this.label == null ? 0.0 : _labelWidth;
     final fieldWidth = width - AppGrouped.rowPadding * 2 - labelWidth;
     final suffixWidth = switch (suffix) {
       final suffix? => groupedInputSuffixExtent(suffix),
@@ -145,7 +144,7 @@ class GroupedTextFieldRow extends StatelessWidget
         context,
         text,
         style: _labelStyle,
-        width: labelWidth,
+        width: _labelWidth,
       ),
       null => null,
     };
@@ -253,7 +252,7 @@ class GroupedTextFieldRow extends StatelessWidget
               Padding(
                 padding: EdgeInsets.only(top: layout.labelTop),
                 child: SizedBox(
-                  width: labelWidth,
+                  width: _labelWidth,
                   child: UiText(
                     label,
                     style: _labelStyle.copyWith(color: scheme.onSurface),

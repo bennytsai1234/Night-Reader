@@ -261,12 +261,6 @@ class AiChatClient {
   // 同一次 AI 修復共用，讓 OpenCode 將多輪對話路由到同一個 session。
   final String _opencodeSession = 'ses_${const Uuid().v4()}';
 
-  /// 走 OpenAI 的 `responses`：部分模型在 `chat/completions`
-  /// 不能用工具（OpenAI 官方文件），`responses` 也把加密的思考交回來、下一輪
-  /// 原樣送回。只有 OpenAI 官方：其他相容服務多半只有 `chat/completions`。
-  static bool usesResponses(String baseUrl) =>
-      wireOf(baseUrl) == AiWire.responses;
-
   /// 這個服務網址用哪一種格式：OpenAI 官方走 `responses`；Anthropic 官方走
   /// Claude 原生的 `messages`（它的 OpenAI 相容層官方定位是測試用，不交回
   /// 思考、不打快取）；其他都是 `chat/completions`。

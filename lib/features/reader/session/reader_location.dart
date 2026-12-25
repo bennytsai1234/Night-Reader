@@ -33,7 +33,7 @@ class ReaderLocation {
       contentHash != null && contentHash!.isNotEmpty && contentLength != null;
 
   static double normalizeVisualOffsetPx(double value) {
-    if (!value.isFinite || value.isNaN) return 0.0;
+    if (!value.isFinite) return 0.0;
     return value.clamp(minVisualOffsetPx, maxVisualOffsetPx).toDouble();
   }
 

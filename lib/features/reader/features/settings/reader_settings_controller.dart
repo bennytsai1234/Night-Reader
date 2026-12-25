@@ -163,7 +163,6 @@ class ReaderSettingsController extends ChangeNotifier {
   Stream<String> get saveFailures => _saveFailures.stream;
 
   int get contentSettingsGeneration => _contentSettingsGeneration;
-  bool get showReadTitleAddition => true;
 
   /// 重新讀一次設定，接上別處（例如「閱讀偏好」頁）寫入的改動。
   Future<void> loadSettings() async {
@@ -415,12 +414,6 @@ class ReaderSettingsController extends ChangeNotifier {
       titleSpacing: titleSpacing,
     );
   }
-
-  void setFontSize(double value) => setTypography(fontSize: value);
-  void setLineHeight(double value) => setTypography(lineHeight: value);
-  void setParagraphSpacing(double value) =>
-      setTypography(paragraphSpacing: value);
-  void setLetterSpacing(double value) => setTypography(letterSpacing: value);
 
   void setTypography({
     double? fontSize,
