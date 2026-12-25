@@ -986,11 +986,7 @@ void main() {
       final label = dark ? 'dark' : 'light';
       final background = dark ? Colors.black : Colors.white;
 
-      Future<List<int>> redAt(
-        WidgetTester tester,
-        GlobalKey boundary,
-        List<Offset> points,
-      ) async {
+      Future<List<int>> redAt(List<Offset> points) async {
         return [
           for (final p in points)
             skeletonRed(p.dx.toInt(), p.dy.toInt(), background: background),
@@ -1002,7 +998,6 @@ void main() {
         tester.view.physicalSize = const Size(200, 200);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final boundary = GlobalKey();
         Widget page({required bool still, required Key key}) => MaterialApp(
           theme: ThemeData(
             brightness: dark ? Brightness.dark : Brightness.light,
@@ -1013,7 +1008,6 @@ void main() {
               disableAnimations: still,
             ),
             child: RepaintBoundary(
-              key: boundary,
               child: ColoredBox(
                 color: background,
                 child: Align(
@@ -1030,9 +1024,9 @@ void main() {
         // 減少動態時畫的是半透明的單色，接著換回呼吸。
         await tester.pumpWidget(page(still: true, key: const ValueKey(1)));
         await tester.pumpWidget(page(still: false, key: const ValueKey(1)));
-        final reused = await redAt(tester, boundary, const [Offset(10, 10)]);
+        final reused = await redAt(const [Offset(10, 10)]);
         await tester.pumpWidget(page(still: false, key: const ValueKey(2)));
-        final fresh = await redAt(tester, boundary, const [Offset(10, 10)]);
+        final fresh = await redAt(const [Offset(10, 10)]);
         expect(reused, fresh);
       });
 
@@ -1041,14 +1035,12 @@ void main() {
         tester.view.physicalSize = const Size(200, 200);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final boundary = GlobalKey();
         await tester.pumpWidget(
           MaterialApp(
             theme: ThemeData(
               brightness: dark ? Brightness.dark : Brightness.light,
             ),
             home: RepaintBoundary(
-              key: boundary,
               child: ColoredBox(
                 color: background,
                 child: Skeleton(
@@ -1074,7 +1066,7 @@ void main() {
             ),
           ),
         );
-        final [shape, reference] = await redAt(tester, boundary, const [
+        final [shape, reference] = await redAt(const [
           Offset(10, 30),
           Offset(10, 50),
         ]);

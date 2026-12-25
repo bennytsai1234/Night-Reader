@@ -216,11 +216,8 @@ class _SitesBookSourceService extends BookSourceService {
   }
 }
 
-/// 第 1 到 [count] 章的章名，[extra] 接在最後。
-List<String> _titles(int count, [List<String> extra = const []]) => [
-  for (var i = 1; i <= count; i++) '第$i章',
-  ...extra,
-];
+/// 第 1 到 [count] 章的章名。
+List<String> _titles(int count) => [for (var i = 1; i <= count; i++) '第$i章'];
 
 class _EnabledBookSourceDao extends Fake implements BookSourceDao {
   _EnabledBookSourceDao(this.sources);

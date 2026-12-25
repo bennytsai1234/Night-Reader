@@ -194,7 +194,7 @@ void main() {
         'java.setContent(org.jsoup.Jsoup.parse($page)); '
         "java.getString('\$1', java.getElement(':<p>(.+?)</p>'))",
       ),
-      contains('正文'),
+      '正文',
     );
   }, skip: skip);
 

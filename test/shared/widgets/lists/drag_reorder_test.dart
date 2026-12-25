@@ -583,6 +583,7 @@ void main() {
       testWidgets('系統關閉動畫時直接到位', (tester) async {
         final host = await pump(tester, layout, still: true);
         final slot = tester.getCenter(row('i3'));
+        final vacated = tester.getCenter(row('i1'));
         final gesture = await lift(tester, 'i1');
         await dragTo(tester, gesture, slot + const Offset(0, 10));
         await gesture.up();
@@ -590,7 +591,7 @@ void main() {
         await tester.pump();
         expect(host.all, ['i0', 'i2', 'i3', 'i1', 'i4']);
         expect(_paintedCenter(tester, 'i1'), slot);
-        expect(_paintedCenter(tester, 'i2').dy, lessThan(slot.dy + 1));
+        expect(_paintedCenter(tester, 'i2'), vacated);
       });
 
       testWidgets('只有一項時拿得起來、放回原位', (tester) async {

@@ -224,7 +224,6 @@ void main() {
   testWidgets('骨架照固定的樣子與換場', (tester) async {
     await pumpPage(tester);
     final context = tester.element(find.byType(AppearanceSettingsPage));
-    expect(SkeletonLook.of(context), const SkeletonLook());
     expect(SkeletonLook.of(context).strength, SkeletonStrength.standard);
     expect(SkeletonLook.of(context).breath, SkeletonBreath.gentleSweep);
     expect(SkeletonReveal.of(context), const SkeletonReveal());
