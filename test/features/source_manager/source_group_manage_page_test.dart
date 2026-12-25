@@ -16,23 +16,11 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/alert_action.dart';
-
-/// 可以把讀清單卡住的 DAO，用來讓清單一直忙著。
-class _GatedSourceDao extends BookSourceDao {
-  _GatedSourceDao(super.db);
-
-  Completer<void>? gate;
-
-  @override
-  Future<List<BookSource>> getAllPart() async {
-    await gate?.future;
-    return super.getAllPart();
-  }
-}
+import '../../support/source_daos.dart';
 
 void main() {
   late AppDatabase db;
-  late _GatedSourceDao dao;
+  late GatedSourceDao dao;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
@@ -41,7 +29,7 @@ void main() {
       await SharedPreferences.getInstance(),
     );
     db = AppDatabase.forTesting(NativeDatabase.memory());
-    dao = _GatedSourceDao(db);
+    dao = GatedSourceDao(db);
     GetIt.instance.registerSingleton<BookSourceDao>(dao);
     GetIt.instance.registerLazySingleton<CheckSourceService>(
       CheckSourceService.new,

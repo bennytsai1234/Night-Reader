@@ -8,14 +8,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/core/database/dao/book_dao.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
-import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
 import 'package:night_reader/features/reader/layout/reader_layout_spec.dart';
-import 'package:night_reader/features/reader/layout/reader_style_preferences.dart';
 import 'package:night_reader/features/reader/session/reader_location.dart';
 import 'package:night_reader/features/reader/session/reader_progress_controller.dart';
 import 'package:night_reader/features/reader/session/reader_runtime.dart';
@@ -25,47 +21,9 @@ import 'package:night_reader/features/reader/text_view/text/chapter_text_window.
 import 'package:night_reader/features/reader/text_view/text/text_preprocessor.dart';
 import 'package:night_reader/features/reader/viewport/reader_viewport_controller.dart';
 
-class _FakeBookDao extends Fake implements BookDao {
-  @override
-  Future<int?> updateProgress(
-    String bookUrl,
-    int chapterIndex,
-    String chapterTitle,
-    int pos, {
-    double visualOffsetPx = 0.0,
-    String? readerAnchorJson,
-  }) async => null;
-}
-
-class _FakeChapterDao extends Fake implements ChapterDao {
-  @override
-  Future<int?> indexOfUrl(String bookUrl, String url) async => null;
-
-  @override
-  Future<List<BookChapter>> getByBook(String bookUrl) async => const [];
-
-  @override
-  Future<T> transaction<T>(
-    Future<T> Function() action, {
-    bool requireNew = false,
-  }) => action();
-}
-
-class _FakeSourceDao extends Fake implements BookSourceDao {}
+import '../../../support/reader_interaction.dart';
 
 const Size _viewport = Size(400, 800);
-
-const ReaderStylePreferences _style = ReaderStylePreferences(
-  fontSize: 18,
-  lineHeight: 1.5,
-  letterSpacing: 0,
-  paragraphSpacing: 0.8,
-  paddingTop: 12,
-  paddingBottom: 12,
-  paddingLeft: 12,
-  paddingRight: 12,
-  textIndent: 2,
-);
 
 /// 目標章沒有正文，其他章都正常。章數和視窗半徑（前後各 2 章）讓目標
 /// 和開書的位置隔好幾章，跳章開始時的 demand 會先把原本那幾章的文字放掉。
@@ -100,7 +58,7 @@ void main() {
       origin: 'local',
       originName: '本地',
     );
-    final bookDao = _FakeBookDao();
+    final bookDao = FakeReaderBookDao();
     final repository = ReaderChapterRepository(
       book: book,
       initialChapters: List<BookChapter>.generate(_chapterCount, _chapter),
@@ -111,8 +69,8 @@ void main() {
         return _chapterText(index);
       },
       bookDao: bookDao,
-      chapterDao: _FakeChapterDao(),
-      sourceDao: _FakeSourceDao(),
+      chapterDao: FakeReaderChapterDao(),
+      sourceDao: FakeReaderSourceDao(),
     );
     final runtime = ReaderRuntime(
       book: book,
@@ -125,15 +83,15 @@ void main() {
       initialLayoutSpec: ReaderLayoutSpec.fromViewport(
         viewportSize: _viewport,
         style: ReaderLayoutStyle(
-          fontSize: _style.fontSize,
-          lineHeight: _style.lineHeight,
-          letterSpacing: _style.letterSpacing,
-          paragraphSpacing: _style.paragraphSpacing,
-          paddingTop: _style.paddingTop,
-          paddingBottom: _style.paddingBottom,
-          paddingLeft: _style.paddingLeft,
-          paddingRight: _style.paddingRight,
-          textIndent: _style.textIndent,
+          fontSize: readerTestStyle.fontSize,
+          lineHeight: readerTestStyle.lineHeight,
+          letterSpacing: readerTestStyle.letterSpacing,
+          paragraphSpacing: readerTestStyle.paragraphSpacing,
+          paddingTop: readerTestStyle.paddingTop,
+          paddingBottom: readerTestStyle.paddingBottom,
+          paddingLeft: readerTestStyle.paddingLeft,
+          paddingRight: readerTestStyle.paddingRight,
+          textIndent: readerTestStyle.textIndent,
         ),
       ),
       initialLocation: const ReaderLocation(
@@ -148,7 +106,7 @@ void main() {
           runtime: runtime,
           backgroundColor: Colors.white,
           textColor: Colors.black,
-          style: _style,
+          style: readerTestStyle,
           viewportController: ReaderViewportController(),
           enableDiskCache: false,
           preprocessor: const TextPreprocessor(useIsolate: false),

@@ -12,16 +12,9 @@ import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _Job implements BackgroundJob {
-  @override
-  void pauseFromSystem() {}
-
-  @override
-  void endFromSystem() {}
-
-  @override
-  void openFromNotification() {}
-}
+import '../../support/background_jobs.dart';
+import '../../support/source_daos.dart';
+import '../../support/source_manager_fixture.dart';
 
 /// 讀出書源之後、寫回之前，別處（同步、書源編輯）剛好也來寫。
 class _RacingDao extends BookSourceDao {
@@ -87,15 +80,6 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<SourceManagerProvider> loadedProvider() async {
-    final provider = SourceManagerProvider(entrance: Future<void>.value());
-    addTearDown(provider.dispose);
-    while (provider.isLoading || provider.totalSourceCount == 0) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    return provider;
-  }
-
   test('counts as loading while the page is still sliding in', () async {
     final entrance = Completer<void>();
     final provider = SourceManagerProvider(entrance: entrance.future);
@@ -114,7 +98,7 @@ void main() {
   test(
     'clearing every mark restores marked sources and keeps user data',
     () async {
-      final provider = await loadedProvider();
+      final provider = await loadedSourceManager();
 
       expect(await provider.clearCheckMarks(), 2);
 
@@ -153,7 +137,7 @@ void main() {
       expect(marked.bookSourceComment, contains('作者的說明'));
       expect(marked.hasGroupTag(searchBrokenSourceGroupTag), isFalse);
 
-      final provider = await loadedProvider();
+      final provider = await loadedSourceManager();
       expect(await provider.clearCheckMarks({source.bookSourceUrl}), 1);
       final cleared = (await dao.getByUrl(source.bookSourceUrl))!;
       expect(cleared.runtimeHealth.cleanupCandidate, isFalse);
@@ -165,7 +149,7 @@ void main() {
 
   test('clearing marks neither writes over rules changed elsewhere meanwhile '
       'nor brings back a source deleted meanwhile', () async {
-    final provider = await loadedProvider();
+    final provider = await loadedSourceManager();
     dao.onRead = () async {
       await db.customStatement(
         "UPDATE book_sources SET searchUrl = '/new?q={{key}}' "
@@ -186,7 +170,7 @@ void main() {
   });
 
   test('clearing the selected sources leaves the others marked', () async {
-    final provider = await loadedProvider();
+    final provider = await loadedSourceManager();
 
     expect(await provider.clearCheckMarks({'https://login.example'}), 1);
 
@@ -198,7 +182,7 @@ void main() {
 
   test('clearing marks also forgets when the source was checked, so a batch '
       'repair checks it again', () async {
-    final provider = await loadedProvider();
+    final provider = await loadedSourceManager();
 
     await provider.clearCheckMarks();
 
@@ -212,8 +196,8 @@ void main() {
 
   test('a check after logging in waits out a repair running in the '
       'background', () async {
-    final provider = await loadedProvider();
-    final job = _Job();
+    final provider = await loadedSourceManager();
+    final job = IdleBackgroundJob();
     BackgroundWork.instance.begin(
       job,
       const BackgroundWorkStatus(title: '修書源', text: '', progress: 0),
@@ -258,7 +242,7 @@ void main() {
           bookSourceComment: '作者說明\n// Error: 舊錯誤',
         ),
       ]);
-      final provider = await loadedProvider();
+      final provider = await loadedSourceManager();
 
       await provider.clearCheckMarks({
         'https://error-first.example',
@@ -279,7 +263,7 @@ void main() {
   test(
     'a background reload that overtakes the first load finishes it',
     () async {
-      final gated = _GatedSourceDao(db)..gate = Completer<void>();
+      final gated = GatedSourceDao(db)..gate = Completer<void>();
       GetIt.instance.unregister<BookSourceDao>();
       GetIt.instance.registerSingleton<BookSourceDao>(gated);
 
@@ -301,16 +285,4 @@ void main() {
       expect(countsSeen.last, 3);
     },
   );
-}
-
-class _GatedSourceDao extends BookSourceDao {
-  _GatedSourceDao(super.db);
-
-  Completer<void>? gate;
-
-  @override
-  Future<List<BookSource>> getAllPart() async {
-    await gate?.future;
-    return super.getAllPart();
-  }
 }

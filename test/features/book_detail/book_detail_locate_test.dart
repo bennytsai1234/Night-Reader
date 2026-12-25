@@ -1,118 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:get_it/get_it.dart';
-import 'package:night_reader/core/database/dao/book_dao.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
-import 'package:night_reader/core/database/dao/chapter_dao.dart';
-import 'package:night_reader/core/models/book/book.dart';
-import 'package:night_reader/core/models/book/book_chapter.dart';
-import 'package:night_reader/core/models/source/book_source.dart';
-import 'package:night_reader/features/book_detail/book_detail_page.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
 import 'package:night_reader/features/book_detail/widgets/book_info_toc_bar.dart';
 import 'package:night_reader/features/book_detail/widgets/page_color_cover.dart';
-import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
-import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/skeleton/painted_when.dart';
 import 'package:provider/provider.dart';
 
-class _FakeBookDao extends Fake implements BookDao {
-  _FakeBookDao(this.book);
-
-  final Book book;
-
-  @override
-  Future<Book?> getByUrl(String url) async => book;
-
-  @override
-  Future<void> upsert(Book book) async {}
-
-  @override
-  Future<bool> saveCover(Book book, {required BookRevision revision}) async =>
-      true;
-}
-
-class _FakeChapterDao extends Fake implements ChapterDao {
-  _FakeChapterDao(this._chapters);
-
-  final List<BookChapter> _chapters;
-
-  @override
-  Future<List<BookChapter>> getByBook(String bookUrl) async => _chapters;
-}
-
-class _FakeSourceDao extends Fake implements BookSourceDao {
-  @override
-  Future<BookSource?> getByUrl(String url) async => null;
-}
-
-const _bookUrl = 'https://s.example/book/1';
+import '../../support/book_detail_fakes.dart';
 
 void main() {
-  void register<T extends Object>(T instance) {
-    final getIt = GetIt.instance;
-    if (getIt.isRegistered<T>()) getIt.unregister<T>();
-    getIt.registerSingleton<T>(instance);
-  }
-
-  /// 開一本三百章、讀到第 [current] 個（章名「第 current+1 章」）的書，
-  /// 捲到目錄：目錄組標題停在頁首下方，畫面上是開頭那十幾章。
-  Future<void> openAtToc(WidgetTester tester, {required int current}) async {
-    tester.view.physicalSize = const Size(1080, 2340);
-    tester.view.devicePixelRatio = 3;
-    addTearDown(tester.view.reset);
-    final book = Book(
-      bookUrl: _bookUrl,
-      origin: 'https://s.example',
-      name: '夜讀測試書',
-      author: '某作者',
-      chapterIndex: current,
-    )..isInBookshelf = true;
-    register<BookDao>(_FakeBookDao(book));
-    register<ChapterDao>(
-      _FakeChapterDao([
-        for (var i = 0; i < 300; i++)
-          BookChapter(
-            url: '$_bookUrl/$i',
-            title: '第${i + 1}章',
-            bookUrl: _bookUrl,
-            index: i,
-          ),
-      ]),
-    );
-    register<BookSourceDao>(_FakeSourceDao());
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: BookDetailPage(book: book),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('目錄'));
-    await tester.pumpAndSettle();
-  }
-
   BookDetailProvider provider(WidgetTester tester) =>
       Provider.of<BookDetailProvider>(
         tester.element(find.byType(BookInfoTocBar)),
         listen: false,
       );
 
-  ScrollPosition position(WidgetTester tester) => tester
-      .state<ScrollableState>(
-        find
-            .descendant(
-              of: find.byType(CustomScrollView),
-              matching: find.byType(Scrollable),
-            )
-            .first,
-      )
-      .position;
-
   /// 捲回頁頂再點「目錄」：定位鈕在目錄組標題上，跟著清單捲走。
   Future<void> backToToc(WidgetTester tester) async {
-    position(tester).jumpTo(0);
+    detailPosition(tester).jumpTo(0);
     await tester.pumpAndSettle();
     await tester.tap(find.text('目錄'));
     await tester.pumpAndSettle();
@@ -135,7 +41,7 @@ void main() {
       )
       .shown;
 
-  double scrollOffset(WidgetTester tester) => position(tester).pixels;
+  double scrollOffset(WidgetTester tester) => detailPosition(tester).pixels;
 
   /// 目前這章停在玻璃頁首下方、整列在畫面裡，標著「目前」。
   void expectLandedOn(WidgetTester tester, String title) {
@@ -153,7 +59,7 @@ void main() {
     await tester.pumpAndSettle();
     final thumb = find.bySemanticsLabel('快速捲動目錄');
     final before = tester.getRect(thumb).top;
-    position(tester).jumpTo(position(tester).pixels + 1);
+    detailPosition(tester).jumpTo(detailPosition(tester).pixels + 1);
     await tester.pump();
     await tester.pump();
     expect(tester.getRect(thumb).top, moreOrLessEquals(before, epsilon: 2));
@@ -174,7 +80,7 @@ void main() {
       'under it, then the cover lifts with the row already in place', (
     tester,
   ) async {
-    await openAtToc(tester, current: 200);
+    await openDetailAtToc(tester, current: 200);
     final before = scrollOffset(tester);
 
     await tester.tap(locateButton());
@@ -211,7 +117,7 @@ void main() {
 
   testWidgets('pressing again while covering is ignored, and locate works '
       'again after a run finishes or a scroll cancels it', (tester) async {
-    await openAtToc(tester, current: 200);
+    await openDetailAtToc(tester, current: 200);
 
     await tester.tap(locateButton());
     await tester.pump();
@@ -263,7 +169,7 @@ void main() {
 
   testWidgets('while a search has no match, locating clears it and lands on '
       'the chapter', (tester) async {
-    await openAtToc(tester, current: 200);
+    await openDetailAtToc(tester, current: 200);
     final detail = provider(tester);
     detail.setSearchQuery('沒有這一章');
     await tester.pump(const Duration(milliseconds: 400));
@@ -279,7 +185,7 @@ void main() {
 
   testWidgets('a chapter outside the list says so without covering, and the '
       'list stays tappable', (tester) async {
-    await openAtToc(tester, current: 999);
+    await openDetailAtToc(tester, current: 999);
 
     await tester.tap(locateButton());
     final values = await pumpThrough(tester);
@@ -294,7 +200,7 @@ void main() {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
-    await openAtToc(tester, current: 200);
+    await openDetailAtToc(tester, current: 200);
 
     await tester.tap(locateButton());
     await tester.pump();
@@ -306,7 +212,7 @@ void main() {
 
   testWidgets('a chapter within a screen still scrolls there without '
       'covering', (tester) async {
-    await openAtToc(tester, current: 20);
+    await openDetailAtToc(tester, current: 20);
     final before = scrollOffset(tester);
 
     await tester.tap(locateButton());

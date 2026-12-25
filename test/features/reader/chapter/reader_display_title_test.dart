@@ -3,7 +3,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
@@ -13,6 +12,8 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
+
+import '../../../support/source_daos.dart';
 
 class _Site extends BookSourceService {
   @override
@@ -26,15 +27,6 @@ class _Site extends BookSourceService {
   }) async {
     return '正文。';
   }
-}
-
-class _SourceDao extends Fake implements BookSourceDao {
-  _SourceDao(this.source);
-
-  final BookSource source;
-
-  @override
-  Future<BookSource?> getByUrl(String url) async => source;
 }
 
 /// 標題規則改的章名用在頁首頁尾與選單（同 Legado 用排好的章名），目錄照
@@ -83,7 +75,7 @@ void main() {
       bookDao: BookDao(db),
       chapterDao: chapterDao,
       replaceDao: replaceDao,
-      sourceDao: _SourceDao(source),
+      sourceDao: SingleSourceDao(source),
       contentDao: ReaderChapterContentDao(db),
       service: _Site(),
     );

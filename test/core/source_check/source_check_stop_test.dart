@@ -11,6 +11,8 @@ import 'package:night_reader/core/source_check/check_source_service.dart';
 import 'package:night_reader/core/source_check/source_check_isolate.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/settle_io.dart';
+
 /// 寫校驗結果要等 [gate]。
 class _SlowWriteDao extends BookSourceDao {
   _SlowWriteDao(super.db, this.gate);
@@ -100,13 +102,6 @@ void main() {
     return service;
   }
 
-  Future<void> until(bool Function() done) async {
-    for (var i = 0; i < 400 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 5));
-    }
-    expect(done(), isTrue, reason: '等不到');
-  }
-
   test('a source counts as checked only once its marks are stored, so a '
       'check the system kills never skips a source that has none', () async {
     final urls = await store(20);
@@ -129,7 +124,7 @@ void main() {
         );
       },
     );
-    await until(() => service.currentCount == 19);
+    await waitUntil(() => service.currentCount == 19);
     await Future.wait(reads);
     expect(unmarked, isEmpty);
 
@@ -154,7 +149,7 @@ void main() {
     expect(service.workPhase, isNull);
 
     final run = service.check(urls);
-    await until(() => (dao as _SlowWriteDao).writing);
+    await waitUntil(() => (dao as _SlowWriteDao).writing);
     expect(service.isChecking, isFalse);
     expect(service.workPhase, WorkPhase.running);
     gate.complete();
@@ -163,7 +158,7 @@ void main() {
 
     final stuck = serviceWith((_) => true);
     final stopped = stuck.check(urls);
-    await until(() => stuck.progressOf(urls.single) != null);
+    await waitUntil(() => stuck.progressOf(urls.single) != null);
     stuck.cancel();
     expect(stuck.workPhase, WorkPhase.ending);
     await stopped;
@@ -177,7 +172,7 @@ void main() {
     dao = _SlowWriteDao(db, gate);
     final service = serviceWith((_) => false);
     final run = service.check(urls);
-    await until(() => (dao as _SlowWriteDao).writing);
+    await waitUntil(() => (dao as _SlowWriteDao).writing);
 
     var notified = 0;
     service.addListener(() => notified++);
@@ -197,7 +192,7 @@ void main() {
     final service = serviceWith((url) => url != urls.first);
 
     final run = service.check(urls);
-    await until(() => service.currentCount == 1);
+    await waitUntil(() => service.currentCount == 1);
     service.cancel();
     await run;
 

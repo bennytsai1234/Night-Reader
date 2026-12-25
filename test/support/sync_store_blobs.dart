@@ -1,3 +1,6 @@
+import 'package:night_reader/core/sync/sync_kind.dart';
+import 'package:night_reader/core/sync/sync_records.dart';
+
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -37,4 +40,40 @@ mixin SyncStoreBlobs {
     if (failingBlobs[name] case final error?) throw error;
     blobs.remove(name);
   }
+}
+
+/// 記在記憶體裡的假同步空間，沒有版本檢查。
+class MemorySyncStore with SyncStoreBlobs implements SyncStore {
+  final Map<String, String> files = {};
+
+  @override
+  Future<void> check() async {}
+
+  @override
+  Future<SyncFile?> read(String name) async =>
+      files[name] == null ? null : SyncFile(files[name]!);
+
+  @override
+  Future<String?> version(String name) async => null;
+
+  @override
+  Future<void> write(
+    String name,
+    String content, {
+    String? ifVersion,
+    bool ifAbsent = false,
+  }) async => files[name] = content;
+}
+
+/// 沒有任何資料的「書源」同步項目。
+class EmptySourceKind extends SyncKind {
+  @override
+  String get name => 'sources';
+
+  @override
+  Future<Map<String, SyncRecord>> local() async => {};
+
+  @override
+  Future<Map<String, SyncRecord>> apply(Map<String, SyncRecord> remote) async =>
+      {};
 }

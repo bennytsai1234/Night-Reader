@@ -22,13 +22,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/fake_ai.dart';
 
-const _service = (
-  baseUrl: 'https://ai.example/v1',
-  apiKey: 'k',
-  model: 'm',
-  effort: '',
-);
-
 SourceCheckIsolateResult _checked(BookSource source) {
   final healthy = source.ruleContent?.content == 'class.txt@text';
   return SourceCheckIsolateResult(
@@ -72,7 +65,7 @@ void main() {
         bookSourceName: '範例書閣',
         ruleContent: ContentRule(content: 'id.old@text'),
       ),
-      service: _service,
+      service: testAiService,
       check: (source, _) async => _checked(source),
       probe: (_, _, {start}) async => _probe,
       ask: (_, _) => reply.future,
@@ -134,7 +127,7 @@ void main() {
         bookSourceName: '範例書閣',
         ruleContent: ContentRule(content: 'id.old@text'),
       ),
-      service: _service,
+      service: testAiService,
       check: (source, _) async => _checked(source),
       probe: (_, _, {start}) async => _probe,
       ask: (_, _) => replies[asked++].future,
@@ -241,7 +234,7 @@ void main() {
     final session = AiRepairSession(
       source: aiCreateBlankSource(url)!,
       create: (url: url, sampleTitle: ''),
-      service: _service,
+      service: testAiService,
       siteCheck: (_, _) async => const SiteCheck(SiteVerdict.alive, '網站正常回應'),
       fetchPage: (_, _, _) async => (
         lines: const ['  ← $url 200：<form>'],

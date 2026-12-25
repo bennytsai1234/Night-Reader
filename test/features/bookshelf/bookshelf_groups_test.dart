@@ -18,16 +18,14 @@ import 'package:night_reader/core/models/book/book_group.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
-import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/app_tokens.dart';
-import 'package:night_reader/shared/theme/custom_app_theme.dart';
-import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/drag_reorder.dart';
 import '../../support/haptics.dart';
 import '../../test_helper.dart';
 import '../../support/alert_action.dart';
+import '../../support/shelf_fakes.dart';
 
 /// 書架分組：自己建分組、把書分進去，書架照分組切換（同 Legado 的位元
 /// 分組，一本書可以同時在好幾組）。
@@ -72,18 +70,8 @@ void main() {
     await provider.loadBooks();
   }
 
-  Future<void> pumpShelf(WidgetTester tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: ChangeNotifierProvider<BookshelfProvider>.value(
-          value: provider,
-          child: const BookshelfPage(),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-  }
+  Future<void> pumpShelf(WidgetTester tester) =>
+      pumpBookshelf(tester, provider);
 
   Future<void> openArrange(WidgetTester tester) async {
     await tester.tap(find.byTooltip('整理書架'));

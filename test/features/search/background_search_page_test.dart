@@ -25,14 +25,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _OtherJob implements BackgroundJob {
-  @override
-  void pauseFromSystem() {}
-  @override
-  void endFromSystem() {}
-  @override
-  void openFromNotification() {}
-}
+import '../../support/background_jobs.dart';
 
 void main() {
   late AppDatabase db;
@@ -119,7 +112,7 @@ void main() {
     expect(find.text('放到背景'), findsOneWidget);
 
     // 別的背景工作在跑時灰掉。
-    final other = _OtherJob();
+    final other = IdleBackgroundJob();
     work.begin(other, const BackgroundWorkStatus(title: '校驗書源', text: ''));
     await tester.pump();
     expect(action(tester, '放到背景').onPressed, isNull);

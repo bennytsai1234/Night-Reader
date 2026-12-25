@@ -11,14 +11,7 @@ import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 
 import '../../support/app_harness.dart';
 import '../../support/navigation_budget.dart';
-
-Future<void> _openMore(WidgetTester tester) async {
-  final more = find.byTooltip('更多');
-  await tester.tap(
-    more.evaluate().isNotEmpty ? more.last : find.bySemanticsLabel('更多').last,
-  );
-  await settle(tester, const Duration(milliseconds: 600));
-}
+import '../../support/reader_menu.dart';
 
 /// 「更多」裡那一列：能不能點、右側有沒有打勾。
 ({bool enabled, bool selected}) _row(WidgetTester tester, String label) {
@@ -43,7 +36,7 @@ void main() {
     await openReader(tester);
     await showReaderMenu(tester);
 
-    await _openMore(tester);
+    await openReaderMore(tester);
     expect(_row(tester, '反轉目錄').selected, isFalse);
     expect(_row(tester, '反轉目錄').enabled, isTrue);
     await tester.tap(find.text('反轉目錄'));
@@ -71,7 +64,7 @@ void main() {
     );
 
     await showReaderMenu(tester);
-    await _openMore(tester);
+    await openReaderMore(tester);
     expect(_row(tester, '反轉目錄').selected, isTrue);
     await tearDownApp(tester);
   });
@@ -100,7 +93,7 @@ void main() {
       await openReader(tester, name);
       await showReaderMenu(tester);
 
-      await _openMore(tester);
+      await openReaderMore(tester);
       expect(_row(tester, '反轉目錄').enabled, isFalse);
       await tearDownApp(tester);
     } finally {

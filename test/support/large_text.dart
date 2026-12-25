@@ -17,6 +17,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
+import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/theme/app_chrome.dart';
 
@@ -418,3 +419,24 @@ Future<Offset> _reveal(WidgetTester tester, String label) async {
     '${find.byType(RichText).hitTestable().evaluate().map((e) => (e.widget as RichText).text.toPlainText()).join('｜')}',
   );
 }
+
+/// 名字很長、分組與範圍都有填的替換規則，和一條停用的。
+final sampleReplaceRules = [
+  ReplaceRule(
+    id: 1,
+    name: '移除每一章結尾的作者閒話與活動公告',
+    group: '廣告',
+    pattern: r'(?m)^【(?:閒話區|作者閒話區)】[^\r\n]*$',
+    scope: '夜雨聽書',
+    order: 1,
+  ),
+  ReplaceRule(
+    id: 2,
+    name: '錯字',
+    pattern: '夜語',
+    replacement: '夜雨',
+    isRegex: false,
+    isEnabled: false,
+    order: 2,
+  ),
+];

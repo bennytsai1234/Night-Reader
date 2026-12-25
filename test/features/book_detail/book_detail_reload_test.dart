@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
-import 'package:night_reader/core/download/download_service.dart';
 import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
@@ -13,6 +12,8 @@ import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
 import 'package:night_reader/features/book_detail/book_detail_provider.dart';
+
+import '../../support/book_detail_fakes.dart';
 
 /// 從詳情開的閱讀器換了源，回到詳情時（[BookDetailProvider.reloadAfterReading]）
 /// 詳情改顯示換源後的書。閱讀器的部分照它寫進資料庫的結果模擬。
@@ -39,16 +40,6 @@ void main() {
     intro: intro,
   )..isInBookshelf = inShelf;
 
-  List<BookChapter> chaptersOf(String bookUrl, int count) => [
-    for (var i = 0; i < count; i++)
-      BookChapter(
-        url: '$bookUrl/c$i',
-        title: '第${i + 1}章',
-        bookUrl: bookUrl,
-        index: i,
-      ),
-  ];
-
   Future<BookDetailProvider> openDetail({
     String? intro,
     Book? book,
@@ -58,7 +49,7 @@ void main() {
     final source =
         book ??
         bookAt(oldUrl, 'https://old.example', inShelf: false, intro: intro);
-    await db.chapterDao.insertChapters(chaptersOf(source.bookUrl, 3));
+    await db.chapterDao.insertChapters(numberedChapters(source.bookUrl, 3));
     final provider = BookDetailProvider(
       AggregatedSearchBook(book: source, sources: []),
       entrance: Future<void>.value(),
@@ -66,7 +57,7 @@ void main() {
       chapterDao: db.chapterDao,
       sourceDao: db.bookSourceDao,
       chapterContentDao: db.readerChapterContentDao,
-      downloadService: _Downloads(),
+      downloadService: IdleDownloads(),
       coverStorage: coverStorage,
       bookStorageService: storage,
     );
@@ -86,7 +77,7 @@ void main() {
       await db.bookDao.upsert(
         bookAt(newUrl, 'https://new.example', inShelf: true),
       );
-      await db.chapterDao.insertChapters(chaptersOf(newUrl, 5));
+      await db.chapterDao.insertChapters(numberedChapters(newUrl, 5));
     }
     AppEventBus().fire(
       AppEventBus.bookSwitched,
@@ -434,7 +425,7 @@ void main() {
     );
     final entrance = Completer<void>();
     final book = bookAt(oldUrl, 'https://old.example', inShelf: false);
-    await db.chapterDao.insertChapters(chaptersOf(oldUrl, 3));
+    await db.chapterDao.insertChapters(numberedChapters(oldUrl, 3));
     final provider = BookDetailProvider(
       AggregatedSearchBook(book: book, sources: []),
       entrance: entrance.future,
@@ -442,7 +433,7 @@ void main() {
       chapterDao: db.chapterDao,
       sourceDao: db.bookSourceDao,
       chapterContentDao: db.readerChapterContentDao,
-      downloadService: _Downloads(),
+      downloadService: IdleDownloads(),
     );
     addTearDown(provider.dispose);
 
@@ -592,18 +583,6 @@ class _Covers implements BookCoverStorageService {
   @override
   Future<void> ensureDisplayCoverStored(Book book) =>
       (_pending[book.customCoverUrl!] = Completer<void>()).future;
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
-/// 加入書架時排的整本下載：這裡不下載。
-class _Downloads implements DownloadService {
-  @override
-  Future<void> keepShelfBookDownloaded(
-    String bookUrl, {
-    bool hasNewChapters = false,
-  }) async {}
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

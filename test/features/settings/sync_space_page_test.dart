@@ -9,7 +9,6 @@ import '../../support/sync_store_blobs.dart';
 
 import 'package:night_reader/core/sync/google_drive_auth.dart';
 import 'package:night_reader/core/sync/sync_kind.dart';
-import 'package:night_reader/core/sync/sync_records.dart';
 import 'package:night_reader/core/sync/sync_base_storage.dart';
 import 'package:night_reader/core/sync/sync_merge.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
@@ -47,19 +46,6 @@ class _Store with SyncStoreBlobs implements SyncStore {
     String? ifVersion,
     bool ifAbsent = false,
   }) async {}
-}
-
-class _SourceKind extends SyncKind {
-  @override
-  String get name => 'sources';
-
-  @override
-  Future<Map<String, SyncRecord>> local() async => {};
-
-  @override
-  Future<Map<String, SyncRecord>> apply(Map<String, SyncRecord> remote) async {
-    return {};
-  }
 }
 
 class _Auth implements GoogleDriveAuth {
@@ -198,7 +184,7 @@ void main() {
       tester,
       _Auth(),
       store: _Store(beforeRead: gate.future),
-      kinds: (_) => [_SourceKind()],
+      kinds: (_) => [EmptySourceKind()],
     );
 
     await tester.tap(find.text('Google 雲端硬碟'));
@@ -226,7 +212,7 @@ void main() {
       tester,
       _Auth(),
       store: _Store(beforeRead: gate.future, readError: '書源暫時不可用'),
-      kinds: (_) => [_SourceKind()],
+      kinds: (_) => [EmptySourceKind()],
     );
 
     await tester.tap(find.text('Google 雲端硬碟'));
@@ -252,7 +238,7 @@ void main() {
       tester,
       auth,
       store: store,
-      kinds: (_) => [_SourceKind()],
+      kinds: (_) => [EmptySourceKind()],
     );
 
     await tester.tap(find.text('Google 雲端硬碟'));
@@ -312,7 +298,12 @@ void main() {
     final gate = Completer<void>();
     final read = Completer<void>();
     final store = _Store(beforeCheck: gate.future, beforeRead: read.future);
-    await pump(tester, _Auth(), store: store, kinds: (_) => [_SourceKind()]);
+    await pump(
+      tester,
+      _Auth(),
+      store: store,
+      kinds: (_) => [EmptySourceKind()],
+    );
     await tester.tap(find.text('WebDAV'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).at(0), 'https://dav.example');
@@ -348,7 +339,7 @@ void main() {
         storeFactory: (space, _, _) => space == SyncSpace.none ? null : store,
         bases: _MemoryBases(),
         googleAuth: auth ?? _Auth(),
-        kinds: (_) => [_SourceKind()],
+        kinds: (_) => [EmptySourceKind()],
       );
       await tester.pumpWidget(
         MaterialApp(
@@ -448,7 +439,7 @@ void main() {
         },
         bases: _MemoryBases(),
         googleAuth: _Auth(),
-        kinds: (_) => [_SourceKind()],
+        kinds: (_) => [EmptySourceKind()],
       );
       await tester.pumpWidget(MaterialApp(home: SyncSpacePage(sync: sync)));
       await tester.pumpAndSettle();

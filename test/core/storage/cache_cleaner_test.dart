@@ -18,36 +18,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _Paths extends PathProviderPlatform {
-  _Paths(this.root);
-
-  final String root;
-
-  @override
-  Future<String?> getApplicationDocumentsPath() async => p.join(root, 'docs');
-
-  @override
-  Future<String?> getApplicationSupportPath() async => p.join(root, 'support');
-
-  @override
-  Future<String?> getTemporaryPath() async => p.join(root, 'temp');
-
-  @override
-  Future<String?> getApplicationCachePath() async => p.join(root, 'cache');
-}
-
-StyleFingerprint _style(double fontSize) => StyleFingerprint(
-  contentWidth: 288,
-  fontSize: fontSize,
-  lineHeight: 1.5,
-  letterSpacing: 0,
-  paragraphSpacing: 1,
-  textIndent: 2,
-  bold: false,
-  textScaleFactor: 1,
-  fontFamilySignature: 'system',
-  platformFontSignature: 'test',
-);
+import '../../support/path_providers.dart';
+import '../../support/text_layout.dart';
 
 final _blocks = ChapterBlocks(
   chapterIndex: 0,
@@ -89,7 +61,7 @@ void main() {
     support = Directory(p.join(root.path, 'support'))
       ..createSync(recursive: true);
     Directory(p.join(root.path, 'docs')).createSync(recursive: true);
-    PathProviderPlatform.instance = _Paths(root.path);
+    PathProviderPlatform.instance = RootPaths(root.path);
     SharedPreferences.setMockInitialValues({'reader.font_size': '21'});
     db = AppDatabase.forTesting(NativeDatabase.memory());
     books = BookDao(db);
@@ -273,7 +245,7 @@ void main() {
     expect(await explore.getAsString('kind'), '小說');
 
     const bookUrl = 'https://source.example/book';
-    final style = _style(18);
+    final style = styleOfSize(18);
     await MetricsDiskCache(baseDirectory: support).write(
       bookUrl: bookUrl,
       fingerprint: style,

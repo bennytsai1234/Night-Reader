@@ -14,33 +14,10 @@ import 'package:night_reader/core/sync/sync_records.dart';
 import 'package:night_reader/core/sync/sync_base_storage.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
-import 'package:night_reader/core/sync/sync_store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _MemoryStore with SyncStoreBlobs implements SyncStore {
-  final Map<String, String> files = {};
-
-  @override
-  Future<void> check() async {}
-
-  @override
-  Future<SyncFile?> read(String name) async =>
-      files[name] == null ? null : SyncFile(files[name]!);
-
-  @override
-  Future<String?> version(String name) async => null;
-
-  @override
-  Future<void> write(
-    String name,
-    String content, {
-    String? ifVersion,
-    bool ifAbsent = false,
-  }) async => files[name] = content;
-}
-
 void main() {
-  late _MemoryStore store;
+  late MemorySyncStore store;
   late Directory temp;
 
   // 兩台手機各一個資料庫，是刻意的。
@@ -48,7 +25,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    store = _MemoryStore();
+    store = MemorySyncStore();
     temp = await Directory.systemTemp.createTemp('nr-sync-highlights');
     addTearDown(() => temp.delete(recursive: true));
   });

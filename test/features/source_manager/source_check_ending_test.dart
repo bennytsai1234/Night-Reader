@@ -23,19 +23,7 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _OwnPathProvider extends PathProviderPlatform {
-  _OwnPathProvider(this.path);
-  final String path;
-
-  @override
-  Future<String?> getApplicationSupportPath() async => path;
-  @override
-  Future<String?> getTemporaryPath() async => path;
-  @override
-  Future<String?> getApplicationDocumentsPath() async => path;
-  @override
-  Future<String?> getApplicationCachePath() async => path;
-}
+import '../../support/path_providers.dart';
 
 /// 存在記憶體裡的暫停存檔。
 class _MemoryFile extends PausedWorkFile {
@@ -76,7 +64,7 @@ void main() {
     );
     final previous = PathProviderPlatform.instance;
     final dir = io.Directory.systemTemp.createTempSync('source-check-ending-');
-    PathProviderPlatform.instance = _OwnPathProvider(dir.path);
+    PathProviderPlatform.instance = SinglePath(dir.path);
     addTearDown(() {
       PathProviderPlatform.instance = previous;
       dir.deleteSync(recursive: true);

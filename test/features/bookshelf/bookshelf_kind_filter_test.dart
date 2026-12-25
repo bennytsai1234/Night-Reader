@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
@@ -6,22 +5,11 @@ import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/source/book_source_logic.dart';
-import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
-import 'package:night_reader/shared/theme/app_style.dart';
-import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
-import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _FakeBookDao extends Fake implements BookDao {
-  _FakeBookDao(this.shelf);
-
-  final List<Book> shelf;
-
-  @override
-  Future<List<Book>> getInBookshelf() async => List.of(shelf);
-}
+import '../../support/shelf_fakes.dart';
 
 class _FakeBookSourceDao extends Fake implements BookSourceDao {}
 
@@ -41,7 +29,7 @@ void main() {
       ..registerSingleton<SharedPreferences>(
         await SharedPreferences.getInstance(),
       )
-      ..registerSingleton<BookDao>(_FakeBookDao(shelf))
+      ..registerSingleton<BookDao>(ShelfBookDao(shelf))
       ..registerSingleton<BookSourceDao>(_FakeBookSourceDao())
       ..registerSingleton<ChapterDao>(_FakeChapterDao());
     provider = BookshelfProvider(
@@ -51,16 +39,7 @@ void main() {
       provider.dispose();
       await GetIt.instance.reset();
     });
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: ChangeNotifierProvider<BookshelfProvider>.value(
-          value: provider,
-          child: const BookshelfPage(),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
+    await pumpBookshelf(tester, provider);
   }
 
   /// 篩選在「整理」的第二層「排序與篩選」裡。

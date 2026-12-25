@@ -14,7 +14,6 @@ import 'package:night_reader/core/engine/app_event_bus.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
 import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/models/book/book.dart';
-import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 import 'package:night_reader/core/storage/book_cover_storage_service.dart';
 import 'package:night_reader/core/storage/book_storage_service.dart';
@@ -23,37 +22,8 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
 import '../../support/held_discard.dart';
-
-class _Paths extends PathProviderPlatform {
-  _Paths(this.root);
-
-  final String root;
-
-  @override
-  Future<String?> getApplicationDocumentsPath() async => p.join(root, 'docs');
-
-  @override
-  Future<String?> getApplicationSupportPath() async => p.join(root, 'support');
-
-  @override
-  Future<String?> getTemporaryPath() async => p.join(root, 'temp');
-}
-
-/// 第一次讀目錄時先做 [onRead]：搬書會在交易外讀目錄，正好是
-/// 「還在準備」的時候。
-class _ChaptersReadOnce extends ChapterDao {
-  _ChaptersReadOnce(super.db, this.onRead);
-
-  Future<void> Function()? onRead;
-
-  @override
-  Future<List<BookChapter>> getByBook(String bookUrl) async {
-    final hook = onRead;
-    onRead = null;
-    await hook?.call();
-    return super.getByBook(bookUrl);
-  }
-}
+import '../../support/chapters_read_once.dart';
+import '../../support/path_providers.dart';
 
 /// 照指紋找到書之後做 [onFound]。
 class _BooksFoundOnce extends BookDao {
@@ -117,7 +87,7 @@ void main() {
     books = db.bookDao;
     chapters = db.chapterDao;
     final previous = PathProviderPlatform.instance;
-    PathProviderPlatform.instance = _Paths(root.path);
+    PathProviderPlatform.instance = RootPaths(root.path);
     addTearDown(() async {
       LocalBookService.debugUpdateStep = null;
       await LocalBookService().closeOpenFile();
@@ -387,7 +357,7 @@ void main() {
       await expectLater(
         add(
           await pick('夜航.txt', v1),
-          chapterDao: _ChaptersReadOnce(db, () => discard(lost.bookUrl)),
+          chapterDao: ChaptersReadOnce(db, () => discard(lost.bookUrl)),
         ),
         saysRemoved(),
       );
@@ -433,7 +403,7 @@ void main() {
 
       final moved = (await add(
         await pick('夜航.txt', v1),
-        chapterDao: _ChaptersReadOnce(db, () async {
+        chapterDao: ChaptersReadOnce(db, () async {
           await books.updateProgress(lost.bookUrl, 2, '第三章 燈塔', 3);
           await cover.writeAsBytes([1, 2, 3]);
           await books.writeFields(
@@ -470,8 +440,8 @@ void main() {
         BooksCompanion(customCoverLocalPath: Value(cover.path)),
       );
       // 第一次讀目錄是在找新位置，第二次才是準備好之後要寫入。
-      late final _ChaptersReadOnce reads;
-      reads = _ChaptersReadOnce(db, () async {
+      late final ChaptersReadOnce reads;
+      reads = ChaptersReadOnce(db, () async {
         reads.onRead = () async {
           await cover.create(recursive: true);
           await cover.writeAsBytes([1, 2, 3]);
@@ -494,8 +464,8 @@ void main() {
         lost,
         BooksCompanion(customCoverLocalPath: Value(cover.path)),
       );
-      late final _ChaptersReadOnce reads;
-      reads = _ChaptersReadOnce(db, () async {
+      late final ChaptersReadOnce reads;
+      reads = ChaptersReadOnce(db, () async {
         // 新位置同名的地方被資料夾佔住，封面複製不過去。
         await Directory(cover.path).create(recursive: true);
         reads.onRead = () async {
@@ -523,7 +493,7 @@ void main() {
 
       final kept = (await add(
         await pick('夜航.txt', v1),
-        chapterDao: _ChaptersReadOnce(db, () => discard(first.bookUrl)),
+        chapterDao: ChaptersReadOnce(db, () => discard(first.bookUrl)),
       ))!;
 
       final stored = (await books.getAll()).single;
@@ -848,7 +818,7 @@ void main() {
       book,
       'gbk',
       bookDao: books,
-      chapterDao: _ChaptersReadOnce(db, () => discard(book.bookUrl)),
+      chapterDao: ChaptersReadOnce(db, () => discard(book.bookUrl)),
     );
 
     expect(changed, isNull);

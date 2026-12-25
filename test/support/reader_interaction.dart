@@ -67,7 +67,8 @@ Future<void> pumpReaderReveal(WidgetTester tester) async {
 /// 最後一次寫進資料庫的閱讀進度（章、字）。
 ({int chapter, int pos})? savedReaderProgress;
 
-class _FakeBookDao extends Fake implements BookDao {
+/// 只收閱讀進度，記在 [savedReaderProgress]。
+class FakeReaderBookDao extends Fake implements BookDao {
   @override
   Future<int?> updateProgress(
     String bookUrl,
@@ -82,7 +83,8 @@ class _FakeBookDao extends Fake implements BookDao {
   }
 }
 
-class _FakeChapterDao extends Fake implements ChapterDao {
+/// 沒有存目錄的書。
+class FakeReaderChapterDao extends Fake implements ChapterDao {
   @override
   Future<int?> indexOfUrl(String bookUrl, String url) async => null;
 
@@ -96,7 +98,7 @@ class _FakeChapterDao extends Fake implements ChapterDao {
   }) => action();
 }
 
-class _FakeSourceDao extends Fake implements BookSourceDao {}
+class FakeReaderSourceDao extends Fake implements BookSourceDao {}
 
 /// 釋放 [runtime]；已經釋放過就不再釋放。
 void disposeReaderRuntime(ReaderRuntime runtime) {
@@ -173,7 +175,7 @@ ReaderRuntime makeReaderRuntime({
     origin: 'local',
     originName: '本地',
   );
-  final bookDao = _FakeBookDao();
+  final bookDao = FakeReaderBookDao();
   final repository = ReaderChapterRepository(
     book: book,
     initialChapters: List<BookChapter>.generate(
@@ -185,8 +187,8 @@ ReaderRuntime makeReaderRuntime({
     contentLoader:
         contentLoader ?? (_, chapter) => Future<String?>.value(chapter.content),
     bookDao: bookDao,
-    chapterDao: _FakeChapterDao(),
-    sourceDao: _FakeSourceDao(),
+    chapterDao: FakeReaderChapterDao(),
+    sourceDao: FakeReaderSourceDao(),
   );
   return ReaderRuntime(
     book: book,

@@ -2,10 +2,11 @@ import 'dart:io';
 
 import 'package:audio_service_platform_interface/audio_service_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:night_reader/core/models/source/book_source_logic.dart';
-import 'package:night_reader/core/playback/now_playing_artwork.dart';
 import 'package:night_reader/core/playback/system_playback.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
+
+import '../../support/path_providers.dart';
+import '../../support/playback_fakes.dart';
 
 /// 換掉 audio_service 的平台：記下送給系統的播放狀態，留著系統按鍵交回來的
 /// 入口。
@@ -38,18 +39,6 @@ class _RecordingAudioPlatform extends AudioServicePlatform {
   Future<void> stopService(StopServiceRequest request) async {}
 }
 
-class _TempPaths extends PathProviderPlatform {
-  _TempPaths(this.path);
-
-  final String path;
-
-  @override
-  Future<String?> getTemporaryPath() async => path;
-
-  @override
-  Future<String?> getApplicationSupportPath() async => path;
-}
-
 class _Owner implements PlaybackOwner {
   int plays = 0;
   int pauses = 0;
@@ -72,19 +61,6 @@ class _Owner implements PlaybackOwner {
   void onSeek(Duration position) {}
 }
 
-/// 不畫封面：給絕對路徑的 file 網址，audio_service 直接讀檔、不連網。
-class _NoArtwork extends NowPlayingArtwork {
-  @override
-  Future<Uri> resolve(
-    String? coverSource,
-    String bookName, {
-    BookSourceKind kind = BookSourceKind.novel,
-    String? origin,
-  }) async => Uri.file(
-    '${Directory.systemTemp.path}${Platform.pathSeparator}cover.png',
-  );
-}
-
 void main() {
   // audio_service 把通知上「播放」鈕的動作送成 KEYCODE_MUTE；Android 14 起它
   // 不在 KeyEvent.isMediaSessionKey 裡，MediaController 直接丟掉，夜讀什麼
@@ -93,11 +69,11 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
     final tempDir = Directory.systemTemp.createTempSync('playback_play_');
     addTearDown(() => tempDir.deleteSync(recursive: true));
-    PathProviderPlatform.instance = _TempPaths(tempDir.path);
+    PathProviderPlatform.instance = SinglePath(tempDir.path);
     final platform = _RecordingAudioPlatform();
     AudioServicePlatform.instance = platform;
 
-    final playback = SystemPlayback(artwork: _NoArtwork());
+    final playback = SystemPlayback(artwork: NoArtwork());
     await playback.start();
     final owner = _Owner();
     const item = NowPlaying(

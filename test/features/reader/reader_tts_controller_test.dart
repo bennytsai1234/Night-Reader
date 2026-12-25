@@ -8,8 +8,6 @@ import 'package:night_reader/core/chinese/chinese_display.dart';
 import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
 import 'package:night_reader/core/exception/app_exception.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
-import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/playback/audio_focus.dart';
@@ -29,6 +27,9 @@ import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/path_providers.dart';
+import '../../support/reader_interaction.dart';
+
 class _FakeBookDao extends Fake implements BookDao {
   /// 最後寫進資料庫的閱讀進度：第幾章、章內第幾個字。
   (int, int)? progress;
@@ -46,22 +47,6 @@ class _FakeBookDao extends Fake implements BookDao {
     return null;
   }
 }
-
-class _FakeChapterDao extends Fake implements ChapterDao {
-  @override
-  Future<int?> indexOfUrl(String bookUrl, String url) async => null;
-
-  @override
-  Future<List<BookChapter>> getByBook(String bookUrl) async => const [];
-
-  @override
-  Future<T> transaction<T>(
-    Future<T> Function() action, {
-    bool requireNew = false,
-  }) => action();
-}
-
-class _FakeSourceDao extends Fake implements BookSourceDao {}
 
 /// 換掉 audio_service 的平台：記下系統實際收到的系統播放資訊。收掉時
 /// 各欄是 null。
@@ -112,19 +97,6 @@ class _FakeAudioPlatform extends AudioServicePlatform {
 
   @override
   Future<void> stopService(StopServiceRequest request) async {}
-}
-
-/// 系統播放資訊開工作階段時建的圖片快取放在這裡。
-class _TempPaths extends PathProviderPlatform {
-  _TempPaths(this.path);
-
-  final String path;
-
-  @override
-  Future<String?> getTemporaryPath() async => path;
-
-  @override
-  Future<String?> getApplicationSupportPath() async => path;
 }
 
 /// 另一個在播的（例如之後的有聲書播放器）。
@@ -238,7 +210,7 @@ void main() {
   setUpAll(() async {
     TestWidgetsFlutterBinding.ensureInitialized();
     tempDir = Directory.systemTemp.createTempSync('tts_playback_');
-    PathProviderPlatform.instance = _TempPaths(tempDir.path);
+    PathProviderPlatform.instance = SinglePath(tempDir.path);
     AudioServicePlatform.instance = system;
     playback = SystemPlayback(
       artwork: NowPlayingArtwork(directory: () async => tempDir),
@@ -289,8 +261,8 @@ void main() {
         return content;
       },
       bookDao: bookDao,
-      chapterDao: _FakeChapterDao(),
-      sourceDao: _FakeSourceDao(),
+      chapterDao: FakeReaderChapterDao(),
+      sourceDao: FakeReaderSourceDao(),
     );
     runtime = ReaderRuntime(
       book: book,

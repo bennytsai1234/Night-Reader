@@ -1,10 +1,7 @@
-import 'dart:io';
-
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
-import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/search_book_dao.dart';
@@ -17,6 +14,8 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../support/chinese_dictionary.dart';
 
 const _source = 'https://cover.example';
 
@@ -42,12 +41,7 @@ class _DeniedGateway implements AppPermissionGateway {
 void main() {
   late AppDatabase db;
 
-  setUpAll(() {
-    ChineseUtils.initializeFromDictionaryData([
-      for (final path in ChineseUtils.dictionaryAssetPaths)
-        File(path).readAsStringSync(),
-    ]);
-  });
+  setUpAll(loadChineseDictionary);
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});

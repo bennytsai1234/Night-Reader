@@ -1,6 +1,8 @@
+import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
+import 'package:night_reader/features/source_manager/source_manager_provider.dart';
 
 const sampleSourceCount = 300;
 
@@ -28,3 +30,13 @@ BookSource _sampleSource(int i) => BookSource.fromJson({
 Future<void> seedManagerSources() => getIt<BookSourceDao>().upsertAll([
   for (var i = 0; i < sampleSourceCount; i++) _sampleSource(i),
 ]);
+
+/// 書源都讀好的書源管理，測試結束時一起釋放。
+Future<SourceManagerProvider> loadedSourceManager() async {
+  final provider = SourceManagerProvider(entrance: Future<void>.value());
+  addTearDown(provider.dispose);
+  while (provider.isLoading || provider.totalSourceCount == 0) {
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+  }
+  return provider;
+}

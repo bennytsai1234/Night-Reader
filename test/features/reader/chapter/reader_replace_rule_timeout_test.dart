@@ -5,7 +5,6 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_dao.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
 import 'package:night_reader/core/database/dao/replace_rule_dao.dart';
@@ -15,6 +14,8 @@ import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/replace_rule.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
 import 'package:night_reader/features/reader/chapter/reader_chapter_repository.dart';
+
+import '../../../support/source_daos.dart';
 
 /// 每一章都是一行 30 個 a 接一個「!」，回溯規則遇到就跑不完。
 class _Site extends BookSourceService {
@@ -42,15 +43,6 @@ class _Site extends BookSourceService {
         ? '${chapter.title}的廣告。'
         : '${chapter.title}的廣告。\n${'a' * 30}!';
   }
-}
-
-class _SourceDao extends Fake implements BookSourceDao {
-  _SourceDao(this.source);
-
-  final BookSource source;
-
-  @override
-  Future<BookSource?> getByUrl(String url) async => source;
 }
 
 void main() {
@@ -110,7 +102,7 @@ void main() {
       bookDao: BookDao(db),
       chapterDao: chapterDao,
       replaceDao: replaceDao,
-      sourceDao: _SourceDao(source),
+      sourceDao: SingleSourceDao(source),
       contentDao: ReaderChapterContentDao(db),
       service: site,
       onReplaceRuleDisabled: disabled.add,
@@ -165,7 +157,7 @@ void main() {
       bookDao: BookDao(db),
       chapterDao: ChapterDao(db),
       replaceDao: replaceDao,
-      sourceDao: _SourceDao(source),
+      sourceDao: SingleSourceDao(source),
       contentDao: ReaderChapterContentDao(db),
       service: _Site(),
       onReplaceRuleDisabled: other.add,

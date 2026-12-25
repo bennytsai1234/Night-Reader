@@ -38,3 +38,11 @@ AiReply fakeAiReply(String text) {
 }
 
 var _calls = 0;
+
+/// 填好的假 AI 服務設定。
+const testAiService = (
+  baseUrl: 'https://ai.example/v1',
+  apiKey: 'k',
+  model: 'm',
+  effort: '',
+);

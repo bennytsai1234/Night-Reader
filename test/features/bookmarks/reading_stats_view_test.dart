@@ -17,6 +17,8 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/settle_io.dart';
+
 class _OwnPathProvider extends PathProviderPlatform {
   _OwnPathProvider(this.path);
 
@@ -58,16 +60,6 @@ void main() {
     appDir.deleteSync(recursive: true);
   });
 
-  /// 讓檔案與資料庫的讀取在真實事件迴圈上完成，再把結果畫出來。
-  Future<void> settle(WidgetTester tester) async {
-    for (var i = 0; i < 5; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 20)),
-      );
-      await tester.pump();
-    }
-  }
-
   Future<void> pumpPage(WidgetTester tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -75,7 +67,7 @@ void main() {
         home: Scaffold(body: ReadingStatsView(memory: ReadingStatsMemory())),
       ),
     );
-    await settle(tester);
+    await settleIo(tester);
   }
 
   SyncRecord otherPhone(int seconds, {String book = '夜雨聽書'}) => SyncRecord(
@@ -98,7 +90,7 @@ void main() {
     expect(find.text('10 分鐘'), findsWidgets);
 
     await tester.runAsync(() => sync.apply({'phone-b': otherPhone(1200)}));
-    await settle(tester);
+    await settleIo(tester);
     expect(find.text('30 分鐘'), findsWidgets);
 
     // 別台再讀了、又多一本書。
@@ -108,7 +100,7 @@ void main() {
         'phone-c': otherPhone(60, book: '山海經'),
       }),
     );
-    await settle(tester);
+    await settleIo(tester);
     expect(find.text('40 分鐘'), findsWidgets);
     expect(find.text('山海經'), findsOneWidget);
   });
@@ -154,7 +146,7 @@ void main() {
     );
     await pumpPage(tester);
     await tester.runAsync(() => sync.apply({'phone-b': otherPhone(1200)}));
-    // 照 settle 的步驟一格一格看，每一格都不該是轉圈。
+    // 照 settleIo 的步驟一格一格看，每一格都不該是轉圈。
     for (var i = 0; i < 5; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 20)),
@@ -179,7 +171,7 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: SizedBox()));
 
     await tester.runAsync(() => sync.apply({'phone-b': otherPhone(60)}));
-    await settle(tester);
+    await settleIo(tester);
 
     expect(tester.takeException(), isNull);
   });

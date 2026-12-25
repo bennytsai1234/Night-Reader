@@ -9,7 +9,6 @@ import '../../support/sync_store_blobs.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/core/sync/sync_base_storage.dart';
 import 'package:night_reader/core/sync/sync_kind.dart';
-import 'package:night_reader/core/sync/sync_records.dart';
 import 'package:night_reader/core/sync/sync_merge.dart';
 import 'package:night_reader/core/sync/sync_service.dart';
 import 'package:night_reader/core/sync/sync_settings.dart';
@@ -51,19 +50,6 @@ class _Store with SyncStoreBlobs implements SyncStore {
     String? ifVersion,
     bool ifAbsent = false,
   }) async {}
-}
-
-class _SourceKind extends SyncKind {
-  @override
-  String get name => 'sources';
-
-  @override
-  Future<Map<String, SyncRecord>> local() async => {};
-
-  @override
-  Future<Map<String, SyncRecord>> apply(Map<String, SyncRecord> remote) async {
-    return {};
-  }
 }
 
 class _MemoryBases extends SyncBaseStorage {
@@ -190,7 +176,7 @@ void main() {
     final sync = await pump(
       tester,
       _Store(beforeRead: gate.future),
-      kinds: (_) => [_SourceKind()],
+      kinds: (_) => [EmptySourceKind()],
       inSpace: true,
     );
 
@@ -229,7 +215,7 @@ void main() {
       final sync = await pump(
         tester,
         _Store(beforeRead: gate.future, readError: 'WebDAV 讀取失敗'),
-        kinds: (_) => [_SourceKind()],
+        kinds: (_) => [EmptySourceKind()],
         inSpace: true,
       );
 

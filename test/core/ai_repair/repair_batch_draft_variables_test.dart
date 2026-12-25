@@ -19,12 +19,6 @@ import '../../support/fake_ai.dart';
 /// 變數寫在候選自己那一份；候選通過、存好了才寫回，沒採用就丟掉。和 AI
 /// 修書源的草稿同一套（#557）。
 void main() {
-  const service = (
-    baseUrl: 'https://ai.example/v1',
-    apiKey: 'k',
-    model: 'm',
-    effort: '',
-  );
   const broken = SourceRuntimeHealth(
     category: SourceHealthCategory.contentBroken,
     label: '正文失效',
@@ -117,7 +111,7 @@ void main() {
     Future<void> Function(BookSource candidate)? draft,
   }) => SourceRepairBatch(
     sources: [for (final url in urls) sourceAt(url)],
-    service: service,
+    service: testAiService,
     recheck: (urls, _, _) async => [
       for (final url in urls)
         SourceCheckEntry(
@@ -137,7 +131,7 @@ void main() {
     markUnfixable: (_, _) async {},
     session: (s, item) => AiRepairSession(
       source: s,
-      service: service,
+      service: testAiService,
       priorCheck: item.priorCheck,
       check: (candidate, _) async => SourceCheckIsolateResult(
         stage: 'done',

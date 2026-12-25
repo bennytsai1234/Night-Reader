@@ -1,4 +1,3 @@
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
@@ -9,22 +8,11 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/sync/settings_sync.dart';
 import 'package:night_reader/shared/widgets/book/book_cover_widget.dart';
 import 'package:night_reader/shared/widgets/book/default_book_cover.dart';
-import 'package:night_reader/features/bookshelf/bookshelf_page.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_provider.dart';
 import 'package:night_reader/shared/shelf_look.dart';
-import 'package:night_reader/shared/theme/app_style.dart';
-import 'package:night_reader/shared/theme/custom_app_theme.dart';
-import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _FakeBookDao extends Fake implements BookDao {
-  _FakeBookDao(this.shelf);
-
-  final List<Book> shelf;
-
-  @override
-  Future<List<Book>> getInBookshelf() async => List.of(shelf);
-}
+import '../../support/shelf_fakes.dart';
 
 class _FakeBookSourceDao extends Fake implements BookSourceDao {}
 
@@ -47,7 +35,7 @@ void main() {
       ..registerSingleton<SharedPreferences>(
         await SharedPreferences.getInstance(),
       )
-      ..registerSingleton<BookDao>(_FakeBookDao(shelf ?? books))
+      ..registerSingleton<BookDao>(ShelfBookDao(shelf ?? books))
       ..registerSingleton<BookSourceDao>(_FakeBookSourceDao())
       ..registerSingleton<ChapterDao>(_FakeChapterDao());
     provider = BookshelfProvider(
@@ -62,18 +50,8 @@ void main() {
     await GetIt.instance.reset();
   });
 
-  Future<void> pumpShelf(WidgetTester tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: ChangeNotifierProvider<BookshelfProvider>.value(
-          value: provider,
-          child: const BookshelfPage(),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-  }
+  Future<void> pumpShelf(WidgetTester tester) =>
+      pumpBookshelf(tester, provider);
 
   String? tileCover(WidgetTester tester) =>
       tester.widget<BookCoverWidget>(find.byType(BookCoverWidget)).coverUrl;

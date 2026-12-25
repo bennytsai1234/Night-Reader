@@ -24,33 +24,7 @@ import 'package:night_reader/features/reader/session/reader_runtime.dart';
 import 'package:night_reader/features/reader/session/reader_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-class _FakeBookDao extends Fake implements BookDao {
-  @override
-  Future<int?> updateProgress(
-    String bookUrl,
-    int chapterIndex,
-    String chapterTitle,
-    int pos, {
-    double visualOffsetPx = 0.0,
-    String? readerAnchorJson,
-  }) async => null;
-}
-
-class _FakeChapterDao extends Fake implements ChapterDao {
-  @override
-  Future<int?> indexOfUrl(String bookUrl, String url) async => null;
-
-  @override
-  Future<List<BookChapter>> getByBook(String bookUrl) async => const [];
-
-  @override
-  Future<T> transaction<T>(
-    Future<T> Function() action, {
-    bool requireNew = false,
-  }) => action();
-}
-
-class _FakeSourceDao extends Fake implements BookSourceDao {}
+import '../../support/reader_interaction.dart';
 
 /// 這本書的書源還在。
 class _OneSourceDao extends Fake implements BookSourceDao {
@@ -120,14 +94,14 @@ void main() {
       origin: origin,
       originName: '本地',
     );
-    final bookDao = _FakeBookDao();
+    final bookDao = FakeReaderBookDao();
     final repository = ReaderChapterRepository(
       book: book,
       initialChapters: chapters,
       contentLoader: contentLoader,
       bookDao: bookDao,
-      chapterDao: _FakeChapterDao(),
-      sourceDao: _FakeSourceDao(),
+      chapterDao: FakeReaderChapterDao(),
+      sourceDao: FakeReaderSourceDao(),
     );
     return ReaderRuntime(
       book: book,
@@ -808,11 +782,11 @@ void main() {
       origin: 'http://source.test',
       originName: '測試',
     );
-    final bookDao = _FakeBookDao();
+    final bookDao = FakeReaderBookDao();
     final repository = ReaderChapterRepository(
       book: book,
       bookDao: bookDao,
-      chapterDao: _FakeChapterDao(),
+      chapterDao: FakeReaderChapterDao(),
       sourceDao: _OneSourceDao(),
       service: _SlowTocSite(),
     );
@@ -1236,9 +1210,9 @@ void main() {
     getIt.registerSingleton<SharedPreferences>(
       await SharedPreferences.getInstance(),
     );
-    getIt.registerSingleton<BookDao>(_FakeBookDao());
-    getIt.registerSingleton<ChapterDao>(_FakeChapterDao());
-    getIt.registerSingleton<BookSourceDao>(_FakeSourceDao());
+    getIt.registerSingleton<BookDao>(FakeReaderBookDao());
+    getIt.registerSingleton<ChapterDao>(FakeReaderChapterDao());
+    getIt.registerSingleton<BookSourceDao>(FakeReaderSourceDao());
 
     final entrance = Completer<void>();
     final host = ReaderControllerHost(
@@ -1302,9 +1276,9 @@ void main() {
     getIt.registerSingleton<SharedPreferences>(
       await SharedPreferences.getInstance(),
     );
-    getIt.registerSingleton<BookDao>(_FakeBookDao());
-    getIt.registerSingleton<ChapterDao>(_FakeChapterDao());
-    getIt.registerSingleton<BookSourceDao>(_FakeSourceDao());
+    getIt.registerSingleton<BookDao>(FakeReaderBookDao());
+    getIt.registerSingleton<ChapterDao>(FakeReaderChapterDao());
+    getIt.registerSingleton<BookSourceDao>(FakeReaderSourceDao());
 
     final host = ReaderControllerHost(
       book: Book(
@@ -1382,9 +1356,9 @@ void main() {
       getIt.registerSingleton<SharedPreferences>(
         await SharedPreferences.getInstance(),
       );
-      getIt.registerSingleton<BookDao>(_FakeBookDao());
-      getIt.registerSingleton<ChapterDao>(_FakeChapterDao());
-      getIt.registerSingleton<BookSourceDao>(_FakeSourceDao());
+      getIt.registerSingleton<BookDao>(FakeReaderBookDao());
+      getIt.registerSingleton<ChapterDao>(FakeReaderChapterDao());
+      getIt.registerSingleton<BookSourceDao>(FakeReaderSourceDao());
 
       final book = Book(
         bookUrl: 'http://host.test',
@@ -1510,9 +1484,9 @@ void main() {
       getIt.registerSingleton<SharedPreferences>(
         await SharedPreferences.getInstance(),
       );
-      getIt.registerSingleton<BookDao>(_FakeBookDao());
-      getIt.registerSingleton<ChapterDao>(_FakeChapterDao());
-      getIt.registerSingleton<BookSourceDao>(_FakeSourceDao());
+      getIt.registerSingleton<BookDao>(FakeReaderBookDao());
+      getIt.registerSingleton<ChapterDao>(FakeReaderChapterDao());
+      getIt.registerSingleton<BookSourceDao>(FakeReaderSourceDao());
 
       final book = Book(
         bookUrl: 'http://content-settings.test',

@@ -49,6 +49,7 @@ import 'package:night_reader/features/reader/features/settings/reader_prefs_repo
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/archive_fixtures.dart';
+import '../../support/settle_io.dart';
 
 /// 書源一寫進資料庫就執行一次 [run]，下一個檔還沒開始讀。
 class _AfterSourceInsert extends QueryInterceptor {
@@ -120,14 +121,6 @@ void main() {
     final encoded = Uint8List.fromList(ZipEncoder().encode(archive));
     await file.writeAsBytes(patch == null ? encoded : patch(encoded));
     return file;
-  }
-
-  Future<void> until(bool Function() condition) async {
-    for (var i = 0; i < 500; i += 1) {
-      if (condition()) return;
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-    fail('等不到條件成立');
   }
 
   // 書源網址不是 `http://` 這類寫法時，書源變數要靠這份備份裡的書源認出；
@@ -844,7 +837,7 @@ void main() {
   });
 
   test('restored text with illustrations (not in the backup) is queued for '
-      'the shelf download until every illustration was tried', () async {
+      'the shelf download waitUntil every illustration was tried', () async {
     AppStoragePaths.useRoots((
       documents: tempDir.path,
       support: tempDir.path,
@@ -1783,7 +1776,7 @@ void main() {
       throwsA(isA<FileSystemException>()),
     );
     // 下載任務檔先讀、正在下載的書先停下；這時把備份檔移走。
-    await until(() => service.isTaskRetiring(bookUrl));
+    await waitUntil(() => service.isTaskRetiring(bookUrl));
     await zip.delete();
     service.completeTaskActivity(bookUrl);
 

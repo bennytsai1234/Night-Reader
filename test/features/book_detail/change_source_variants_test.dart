@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:drift/native.dart';
@@ -14,10 +13,10 @@ import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/source/book_source_service.dart';
-import 'package:night_reader/core/chinese/chinese_utils.dart';
 import 'package:night_reader/features/book_detail/source/book_detail_change_source_provider.dart';
 
 import 'change_source_sites.dart';
+import '../../support/chinese_dictionary.dart';
 
 /// 繁體站與簡體站各只認得自己那種寫法，都只回這本書。
 class _SingleScriptSites extends BookSourceService with ChapterListSites {
@@ -152,12 +151,7 @@ void main() {
   late BookSourceDao sourceDao;
   late SearchBookDao searchBookDao;
 
-  setUpAll(() {
-    ChineseUtils.initializeFromDictionaryData([
-      for (final path in ChineseUtils.dictionaryAssetPaths)
-        File(path).readAsStringSync(),
-    ]);
-  });
+  setUpAll(loadChineseDictionary);
 
   setUp(() async {
     db = AppDatabase.forTesting(NativeDatabase.memory());

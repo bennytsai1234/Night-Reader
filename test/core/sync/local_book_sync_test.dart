@@ -29,6 +29,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../features/comic_reader/comic_test_pages.dart';
 import '../../support/sync_store_blobs.dart';
+import '../../support/path_providers.dart';
 
 /// 記在記憶體裡的同步空間；版本是寫入次數。
 class _MemoryStore with SyncStoreBlobs implements SyncStore {
@@ -104,26 +105,10 @@ class _MemoryStore with SyncStoreBlobs implements SyncStore {
       : SyncDocument.decode(files[LocalBookSync.fileName]!.$1).records;
 }
 
-/// 一台手機自己的 App 資料夾（本地書、封面、上次同步的紀錄）。
-class _Paths extends PathProviderPlatform {
-  _Paths(this.root);
-
-  final String root;
-
-  @override
-  Future<String?> getApplicationDocumentsPath() async => p.join(root, 'docs');
-
-  @override
-  Future<String?> getApplicationSupportPath() async => p.join(root, 'support');
-
-  @override
-  Future<String?> getTemporaryPath() async => p.join(root, 'temp');
-}
-
 class _Phone {
   _Phone(this.store, this.root)
     : db = AppDatabase.forTesting(NativeDatabase.memory()),
-      paths = _Paths(root.path) {
+      paths = RootPaths(root.path) {
     books = BookDao(db);
     chapters = ChapterDao(db);
     bases = SyncBaseStorage(
@@ -149,7 +134,7 @@ class _Phone {
   final _MemoryStore store;
   final Directory root;
   final AppDatabase db;
-  final _Paths paths;
+  final RootPaths paths;
   late final BookDao books;
   late final ChapterDao chapters;
   late final SyncBaseStorage bases;

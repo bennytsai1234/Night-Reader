@@ -24,6 +24,8 @@ import 'package:night_reader/features/search/models/search_scope.dart';
 import 'package:night_reader/features/search/search_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/background_jobs.dart';
+
 class _FakePlatform implements BackgroundWorkPlatform {
   final List<BackgroundWorkStatus> shown = [];
   int hides = 0;
@@ -39,15 +41,6 @@ class _FakePlatform implements BackgroundWorkPlatform {
 
   @override
   set onAction(void Function(String action)? handler) {}
-}
-
-class _OtherJob implements BackgroundJob {
-  @override
-  void pauseFromSystem() {}
-  @override
-  void endFromSystem() {}
-  @override
-  void openFromNotification() {}
 }
 
 /// 存搜尋紀錄要等 [gate]：新的一次搜尋停在開始前那段空檔。
@@ -356,7 +349,7 @@ void main() {
     unawaited(provider.search('night'));
     await until(() => loader.sent.isNotEmpty);
     work.begin(
-      _OtherJob(),
+      IdleBackgroundJob(),
       const BackgroundWorkStatus(title: '校驗書源', text: ''),
     );
     expect(provider.canMoveToBackground, isFalse);
