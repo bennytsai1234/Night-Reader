@@ -452,12 +452,12 @@ class _ComicStripViewState extends State<ComicStripView>
   /// 上面沒有內容時，落在上面的位置算第 0 塊。
   (int, double) _itemAt(double pixels) {
     if (pixels >= 0 || _model.before.isEmpty) {
-      final i = _upperBound(_afterTops, pixels) - 1;
+      final i = _countBelow(_afterTops, pixels, orEqual: true) - 1;
       final index = i.clamp(0, math.max(0, _model.after.length - 1)).toInt();
       return (index, pixels - _afterTops[index]);
     }
     final distance = -pixels;
-    final k = (_lowerBound(_beforeEnds, distance) - 1)
+    final k = (_countBelow(_beforeEnds, distance) - 1)
         .clamp(0, math.max(0, _model.before.length - 1))
         .toInt();
     return (-k - 1, _beforeEnds[k + 1] - distance);
@@ -638,16 +638,14 @@ class _ComicStripViewState extends State<ComicStripView>
 
   /// 捲動位置換到 [anchor]（照現在的高度表），畫面還沒照新尺寸排之前呼叫。
   void _keepAnchor(({ComicStripItem item, double fraction}) anchor) {
-    final a = _model.after.indexOf(anchor.item);
-    final b = _model.before.indexOf(anchor.item);
-    final g = a >= 0 ? a : (b >= 0 ? -b - 1 : null);
+    final g = _indexOf(anchor.item);
     if (g == null) return;
     _scroll.position.correctPixels(
       _topOf(g) + anchor.fraction * _extentOf(anchor.item),
     );
   }
 
-  int? _indexOf(ComicPageItem item) {
+  int? _indexOf(ComicStripItem item) {
     final a = _model.after.indexOf(item);
     if (a >= 0) return a;
     final b = _model.before.indexOf(item);
@@ -761,19 +759,10 @@ class _ComicStripViewState extends State<ComicStripView>
         vsync: this,
         duration: const Duration(milliseconds: 400),
       );
-      final curve = CurvedAnimation(
-        parent: animation,
-        curve: Curves.decelerate,
+      _decelerate(
+        animation,
+        (t) => setState(() => _tx = from + (to - from) * t),
       );
-      void tick() => setState(() => _tx = from + (to - from) * curve.value);
-      animation
-        ..stop()
-        ..value = 0;
-      animation.addListener(tick);
-      animation.forward().whenCompleteOrCancel(() {
-        animation.removeListener(tick);
-        curve.dispose();
-      });
     }
     _pointers = 0;
   }
@@ -804,15 +793,25 @@ class _ComicStripViewState extends State<ComicStripView>
       vsync: this,
       duration: ComicStripView.zoomDuration,
     );
+    _decelerate(
+      animation,
+      (t) => _zoomTo(from + (target - from) * t, focal, content),
+    );
+  }
+
+  /// [animation] 從頭減速播一次，每一幀把進度交給 [tick]。
+  static void _decelerate(
+    AnimationController animation,
+    void Function(double t) tick,
+  ) {
     final curve = CurvedAnimation(parent: animation, curve: Curves.decelerate);
-    void tick() =>
-        _zoomTo(from + (target - from) * curve.value, focal, content);
+    void onTick() => tick(curve.value);
     animation
       ..stop()
       ..value = 0;
-    animation.addListener(tick);
+    animation.addListener(onTick);
     animation.forward().whenCompleteOrCancel(() {
-      animation.removeListener(tick);
+      animation.removeListener(onTick);
       curve.dispose();
     });
   }
@@ -1081,26 +1080,17 @@ class _ComicStripViewState extends State<ComicStripView>
     }
   }
 
-  static int _upperBound(List<double> values, double target) {
+  /// 由小到大的 [values] 裡有幾個比 [target] 小（[orEqual] 時一樣大的也算）。
+  static int _countBelow(
+    List<double> values,
+    double target, {
+    bool orEqual = false,
+  }) {
     var lo = 0;
     var hi = values.length;
     while (lo < hi) {
       final mid = (lo + hi) >> 1;
-      if (values[mid] <= target) {
-        lo = mid + 1;
-      } else {
-        hi = mid;
-      }
-    }
-    return lo;
-  }
-
-  static int _lowerBound(List<double> values, double target) {
-    var lo = 0;
-    var hi = values.length;
-    while (lo < hi) {
-      final mid = (lo + hi) >> 1;
-      if (values[mid] < target) {
+      if (values[mid] < target || (orEqual && values[mid] == target)) {
         lo = mid + 1;
       } else {
         hi = mid;

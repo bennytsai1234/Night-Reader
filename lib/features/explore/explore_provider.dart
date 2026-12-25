@@ -357,8 +357,7 @@ class ExploreProvider extends ChangeNotifier {
         }
       } else {
         _invalidateKindsRequest();
-        _expandedIndex = -1;
-        _expandedKinds = [];
+        _clearExpanded();
       }
     }
     notifyListeners();
@@ -407,8 +406,7 @@ class ExploreProvider extends ChangeNotifier {
   void _switchKind() {
     _searchQuery = '';
     _invalidateKindsRequest();
-    _expandedIndex = -1;
-    _expandedKinds = [];
+    _clearExpanded();
     if (_isLoadingSources && _discoverable.isEmpty) {
       // 還沒讀到書源，類型鈕是照上次的紀錄先出現的：記下的分組屬於上一類，
       // 拿掉；骨架照這一類記下的書源數。版面等讀到書源才記。
@@ -438,8 +436,7 @@ class ExploreProvider extends ChangeNotifier {
     if (_searchQuery == normalized) return;
     _searchQuery = normalized;
     _invalidateKindsRequest();
-    _expandedIndex = -1;
-    _expandedKinds = [];
+    _clearExpanded();
     _applyFilter();
     notifyListeners();
   }
@@ -451,8 +448,7 @@ class ExploreProvider extends ChangeNotifier {
     if (_selectedGroup == group) return;
     _selectedGroup = group;
     _invalidateKindsRequest();
-    _expandedIndex = -1;
-    _expandedKinds = [];
+    _clearExpanded();
     _applyFilter();
     notifyListeners();
   }
@@ -496,13 +492,17 @@ class ExploreProvider extends ChangeNotifier {
       _searchQuery = '';
       _selectedGroup = group;
       _invalidateKindsRequest();
-      _expandedIndex = -1;
-      _expandedKinds = [];
+      _clearExpanded();
       _applyFilter();
     } finally {
       _groupMutationInProgress = false;
       if (!_disposed) notifyListeners();
     }
+  }
+
+  void _clearExpanded() {
+    _expandedIndex = -1;
+    _expandedKinds = [];
   }
 
   void _applyFilter() {
@@ -523,8 +523,7 @@ class ExploreProvider extends ChangeNotifier {
   Future<void> toggleExpand(int index) async {
     if (_expandedIndex == index) {
       _invalidateKindsRequest();
-      _expandedIndex = -1;
-      _expandedKinds = [];
+      _clearExpanded();
       notifyListeners();
       return;
     }
@@ -637,8 +636,7 @@ class ExploreProvider extends ChangeNotifier {
   }
 
   Future<void> refresh() async {
-    _expandedIndex = -1;
-    _expandedKinds = [];
+    _clearExpanded();
     await _loadSources();
   }
 

@@ -21,6 +21,7 @@ import 'package:uuid/uuid.dart';
 
 import 'ai_find_library.dart';
 import 'ai_find_prompt.dart';
+import '../models/json_read.dart';
 
 /// 完整紀錄裡統計那一行的開頭，後面接 JSON（同 AI 修復的評估表）。
 const String aiFindStatsMarker = 'NR-AI-FIND-STATS ';
@@ -1217,12 +1218,10 @@ final class _FindAgent implements AgentTask<AiFindCommand> {
       if (card.origins.contains(origin)) continue;
       card.addOrigin(origin, name: labels[i] == origin ? null : labels[i]);
     }
-    String? filled(String? value) =>
-        (value ?? '').trim().isEmpty ? null : value;
-    card.author = filled(card.author) ?? other.author;
-    card.kind = filled(card.kind) ?? other.kind;
-    card.wordCount = filled(card.wordCount) ?? other.wordCount;
-    card.coverUrl = filled(card.coverUrl) ?? other.coverUrl;
+    card.author = filledOrNull(card.author) ?? other.author;
+    card.kind = filledOrNull(card.kind) ?? other.kind;
+    card.wordCount = filledOrNull(card.wordCount) ?? other.wordCount;
+    card.coverUrl = filledOrNull(card.coverUrl) ?? other.coverUrl;
     if ((other.intro ?? '').trim().length > (card.intro ?? '').trim().length) {
       card.intro = other.intro;
     }

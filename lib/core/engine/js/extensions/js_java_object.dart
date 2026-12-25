@@ -250,6 +250,15 @@ extension JsJavaObject on JsExtensionsBase {
           }
           return normalized;
         }
+        function splitUrl(rawUrl) {
+          var match = String(rawUrl).match(/^(https?:\/\/[^\/]+)(\/[^?#]*)?(\?[^#]*)?/i);
+          if (!match) return null;
+          return {
+            origin: match[1],
+            path: match[2] || '/',
+            query: match[3] || ''
+          };
+        }
         function getHeader(name) {
           if (!res || !name) return '';
           var target = String(name).toLowerCase();
@@ -259,15 +268,6 @@ extension JsJavaObject on JsExtensionsBase {
               var redirectValue = String(lastRedirect);
               if (/^https?:\/\//i.test(redirectValue) && res.requestUrl) {
                 try {
-                  function splitUrl(rawUrl) {
-                    var match = String(rawUrl).match(/^(https?:\/\/[^\/]+)(\/[^?#]*)?(\?[^#]*)?/i);
-                    if (!match) return null;
-                    return {
-                      origin: match[1],
-                      path: match[2] || '/',
-                      query: match[3] || ''
-                    };
-                  }
                   var requestUrl = splitUrl(res.requestUrl);
                   var redirectUrl = splitUrl(redirectValue);
                   if (requestUrl && redirectUrl && requestUrl.origin === redirectUrl.origin) {
@@ -301,15 +301,6 @@ extension JsJavaObject on JsExtensionsBase {
           }
           if (target === 'location' && res.url && res.requestUrl && res.url !== res.requestUrl) {
             try {
-              function splitUrl(rawUrl) {
-                var match = String(rawUrl).match(/^(https?:\/\/[^\/]+)(\/[^?#]*)?(\?[^#]*)?/i);
-                if (!match) return null;
-                return {
-                  origin: match[1],
-                  path: match[2] || '/',
-                  query: match[3] || ''
-                };
-              }
               var requestUrl = splitUrl(res.requestUrl);
               var finalUrl = splitUrl(res.url);
               if (requestUrl && finalUrl && requestUrl.origin === finalUrl.origin) {

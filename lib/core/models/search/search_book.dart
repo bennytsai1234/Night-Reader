@@ -7,9 +7,11 @@ import 'package:night_reader/core/models/source/book_source_logic.dart';
 import 'package:night_reader/core/engine/book/book_help.dart';
 import 'package:night_reader/core/utils/string_utils.dart';
 
+import '../json_read.dart';
+
 /// SearchBook - 搜尋結果模型
 /// (原 Android data/entities/SearchBook.kt)
-class SearchBook implements RuleDataInterface {
+class SearchBook with StoredRuleVariables {
   String bookUrl; // 書籍 URL
   String name; // 書名
   String? author; // 作者
@@ -23,6 +25,7 @@ class SearchBook implements RuleDataInterface {
   int originOrder; // 書源排序
   int type; // 書源類型
   int addTime; // 添加時間
+  @override
   String? variable; // 暫存變數
   String? tocUrl; // 目錄 URL
   int respondTime; // 回應時間
@@ -73,19 +76,16 @@ class SearchBook implements RuleDataInterface {
       card.addOrigin(book.origin, name: book.originName);
       // 缺作者的來源被選成代表時，作者也從其他來源補：卡片的身分（書名＋
       // 作者，見 searchResultIdentity）跟著分組，不會因為換代表就變成另一本。
-      card.author = _filled(card.author) ?? book.author;
-      card.coverUrl = _filled(card.coverUrl) ?? book.coverUrl;
+      card.author = filledOrNull(card.author) ?? book.author;
+      card.coverUrl = filledOrNull(card.coverUrl) ?? book.coverUrl;
       if ((book.intro ?? '').trim().length > (card.intro ?? '').trim().length) {
         card.intro = book.intro;
       }
-      card.kind = _filled(card.kind) ?? book.kind;
-      card.wordCount = _filled(card.wordCount) ?? book.wordCount;
+      card.kind = filledOrNull(card.kind) ?? book.kind;
+      card.wordCount = filledOrNull(card.wordCount) ?? book.wordCount;
     }
     return card;
   }
-
-  static String? _filled(String? value) =>
-      (value ?? '').trim().isEmpty ? null : value;
 
   /// 最新章節最新的來源（章節編號較大；讀不出編號的排在後面）；一樣新時
   /// 取這次搜尋回得最快的，再一樣就照書源順序。
@@ -169,20 +169,6 @@ class SearchBook implements RuleDataInterface {
     } catch (_) {}
     return {};
   }
-
-  @override
-  void putVariable(String key, String? value) {
-    final map = variableMap;
-    if (value == null) {
-      map.remove(key);
-    } else {
-      map[key] = value;
-    }
-    variable = map.isEmpty ? null : jsonEncode(map);
-  }
-
-  @override
-  String getVariable(String key) => variableMap[key] ?? '';
 
   SearchBook({
     required this.bookUrl,

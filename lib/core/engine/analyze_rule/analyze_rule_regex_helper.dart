@@ -1,3 +1,5 @@
+import 'package:night_reader/core/engine/parsers/elements_list.dart';
+
 import '../parsers/java_regexp.dart';
 import 'analyze_rule_base.dart';
 import 'analyze_rule_support.dart';
@@ -17,7 +19,7 @@ mixin AnalyzeRuleRegexHelper on AnalyzeRuleBase {
     }
     final isJson =
         isJsonContent(content) ||
-        (mContent is Map && extractHtmlLikeRuleInput(mContent) == null);
+        (mContent is Map && htmlLikeContentOf(mContent) == null);
     final wholeRegex = allInOne && ruleStr.startsWith(':');
     final key =
         '${isJson ? '\u0000json:' : ''}'

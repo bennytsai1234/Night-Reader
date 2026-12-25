@@ -351,16 +351,7 @@ class BookshelfSync extends SyncKind {
           if (ProgressSync.keyOf(existing) != key &&
               ProgressSync.keyOf(incoming) == key &&
               !existing.isInBookshelf) {
-            await _bookDao.renameBook(
-              existing.bookUrl,
-              name: incoming.name,
-              author: incoming.author,
-              type: incoming.type,
-            );
-            existing
-              ..name = incoming.name
-              ..author = incoming.author
-              ..type = incoming.type;
+            await _renameTo(existing, incoming);
           }
           await _writeUserFields(from: incoming, to: existing);
           await _bookDao.updateInBookshelf(existing.bookUrl, true);
@@ -451,16 +442,7 @@ class BookshelfSync extends SyncKind {
         final fromKind = books.first.bookKind;
         final fromName = books.first.recordName;
         for (final book in books) {
-          await _bookDao.renameBook(
-            book.bookUrl,
-            name: incoming.name,
-            author: incoming.author,
-            type: incoming.type,
-          );
-          book
-            ..name = incoming.name
-            ..author = incoming.author
-            ..type = incoming.type;
+          await _renameTo(book, incoming);
         }
         (shelf[key] ??= []).addAll(books);
         shelf.remove(old);
@@ -486,6 +468,20 @@ class BookshelfSync extends SyncKind {
       }
     }
     return deferred;
+  }
+
+  /// [book] 改成 [renamed] 的書名、作者與類別。
+  Future<void> _renameTo(Book book, Book renamed) async {
+    await _bookDao.renameBook(
+      book.bookUrl,
+      name: renamed.name,
+      author: renamed.author,
+      type: renamed.type,
+    );
+    book
+      ..name = renamed.name
+      ..author = renamed.author
+      ..type = renamed.type;
   }
 
   /// 只寫使用者改的欄位，[to] 也跟著改成寫進去的樣子。

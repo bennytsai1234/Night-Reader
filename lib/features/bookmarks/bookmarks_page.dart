@@ -481,116 +481,104 @@ class _BookmarksPageState extends State<BookmarksPage> {
     child: AppStateView(icon: icon, title: title),
   );
 
-  Widget _buildBookmarks(BuildContext context) {
-    if (_items.isEmpty) {
-      return _empty(context, Icons.bookmark_border_rounded, '沒有書籤');
-    }
-    return SwipeActionsGroup(
-      key: const ValueKey(_Tab.bookmarks),
-      child: GroupedListView(
-        children: [
-          for (final group in _groups(_items, _bookmarkEntry))
-            GroupedSection(
-              children: [
-                GroupedRow(
-                  title: context.zh(
-                    BookSourceKind.splitRecordName(group.first.bookName).name,
-                  ),
-                  heading: true,
-                  translateTitle: false,
-                ),
-                for (final bookmark in group)
-                  SwipeActions(
-                    key: ValueKey(bookmark.id),
-                    trailing: [
-                      SwipeAction(
-                        label: '刪除',
-                        icon: Icons.delete_outline_rounded,
-                        color: AppTint.rust.color,
-                        destructive: true,
-                        onPressed: () => _delete(bookmark),
-                      ),
-                    ],
-                    child: GroupedRow(
-                      translateTitle: false,
-                      title: context.zh(withSingleLineBreaks(bookmark.excerpt)),
-                      maxTitleLines: 2,
-                      translateSubtitle: false,
-                      subtitle: context.zh(bookmark.chapterTitle),
-                      maxSubtitleLines: 1,
-                      showChevron: false,
-                      onTap: () => unawaited(
-                        _open(
-                          _bookmarkEntry(bookmark),
-                          (chapterIndex) => ReaderBookmarks.locationOf(
-                            bookmark,
-                            chapterIndex: chapterIndex,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-        ],
+  Widget _buildBookmarks(BuildContext context) => _buildMarks(
+    context,
+    tab: _Tab.bookmarks,
+    empty: (Icons.bookmark_border_rounded, '沒有書籤'),
+    items: _items,
+    entryOf: _bookmarkEntry,
+    delete: _delete,
+    rowOf: (bookmark) => GroupedRow(
+      translateTitle: false,
+      title: context.zh(withSingleLineBreaks(bookmark.excerpt)),
+      maxTitleLines: 2,
+      translateSubtitle: false,
+      subtitle: context.zh(bookmark.chapterTitle),
+      maxSubtitleLines: 1,
+      showChevron: false,
+      onTap: () => unawaited(
+        _open(
+          _bookmarkEntry(bookmark),
+          (chapterIndex) =>
+              ReaderBookmarks.locationOf(bookmark, chapterIndex: chapterIndex),
+        ),
       ),
-    );
-  }
+    ),
+  );
 
-  Widget _buildHighlights(BuildContext context) {
-    if (_highlights.isEmpty) {
-      return _empty(context, Icons.border_color_outlined, '沒有標註');
-    }
+  Widget _buildHighlights(BuildContext context) => _buildMarks(
+    context,
+    tab: _Tab.highlights,
+    empty: (Icons.border_color_outlined, '沒有標註'),
+    items: _highlights,
+    entryOf: _highlightEntry,
+    delete: _deleteHighlight,
+    rowOf: (highlight) => GroupedRow(
+      leading: HighlightColorBar(color: highlight.color),
+      translateTitle: false,
+      title: context.zh(withSingleLineBreaks(highlight.quote)),
+      maxTitleLines: 3,
+      // 章名一行，有備忘時接在下面（最多兩行）。備忘是自己寫的，不做繁簡
+      // 轉換。
+      translateSubtitle: false,
+      subtitle: [
+        context.zh(highlight.chapterTitle),
+        if (highlight.note.isNotEmpty) highlight.note,
+      ].join('\n'),
+      maxSubtitleLines: highlight.note.isEmpty ? 1 : 3,
+      showChevron: false,
+      onTap: () => unawaited(
+        _open(
+          _highlightEntry(highlight),
+          (chapterIndex) => ReaderHighlights.locationOf(
+            highlight,
+            chapterIndex: chapterIndex,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  /// 一本書一張卡片，每一列往左滑可以刪除。
+  Widget _buildMarks<T>(
+    BuildContext context, {
+    required _Tab tab,
+    required (IconData, String) empty,
+    required List<T> items,
+    required _Entry Function(T item) entryOf,
+    required void Function(T item) delete,
+    required GroupedRow Function(T item) rowOf,
+  }) {
+    if (items.isEmpty) return _empty(context, empty.$1, empty.$2);
     return SwipeActionsGroup(
-      key: const ValueKey(_Tab.highlights),
+      key: ValueKey(tab),
       child: GroupedListView(
         children: [
-          for (final group in _groups(_highlights, _highlightEntry))
+          for (final group in _groups(items, entryOf))
             GroupedSection(
               children: [
                 GroupedRow(
                   title: context.zh(
-                    BookSourceKind.splitRecordName(group.first.bookName).name,
+                    BookSourceKind.splitRecordName(
+                      entryOf(group.first).bookName,
+                    ).name,
                   ),
                   heading: true,
                   translateTitle: false,
                 ),
-                for (final highlight in group)
+                for (final item in group)
                   SwipeActions(
-                    key: ValueKey(highlight.id),
+                    key: ValueKey(entryOf(item).id),
                     trailing: [
                       SwipeAction(
                         label: '刪除',
                         icon: Icons.delete_outline_rounded,
                         color: AppTint.rust.color,
                         destructive: true,
-                        onPressed: () => _deleteHighlight(highlight),
+                        onPressed: () => delete(item),
                       ),
                     ],
-                    child: GroupedRow(
-                      leading: HighlightColorBar(color: highlight.color),
-                      translateTitle: false,
-                      title: context.zh(withSingleLineBreaks(highlight.quote)),
-                      maxTitleLines: 3,
-                      // 章名一行，有備忘時接在下面（最多兩行）。備忘是
-                      // 自己寫的，不做繁簡轉換。
-                      translateSubtitle: false,
-                      subtitle: [
-                        context.zh(highlight.chapterTitle),
-                        if (highlight.note.isNotEmpty) highlight.note,
-                      ].join('\n'),
-                      maxSubtitleLines: highlight.note.isEmpty ? 1 : 3,
-                      showChevron: false,
-                      onTap: () => unawaited(
-                        _open(
-                          _highlightEntry(highlight),
-                          (chapterIndex) => ReaderHighlights.locationOf(
-                            highlight,
-                            chapterIndex: chapterIndex,
-                          ),
-                        ),
-                      ),
-                    ),
+                    child: rowOf(item),
                   ),
               ],
             ),

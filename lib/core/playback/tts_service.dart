@@ -329,10 +329,7 @@ class TTSService extends ChangeNotifier {
         ? 'zh-CN'
         : (_languages.isNotEmpty ? _languages.first.toString() : 'zh-CN');
 
-    await _flutterTts.setLanguage(_language!);
-    await _flutterTts.setSpeechRate(_engineRate);
-    await _flutterTts.setPitch(_pitch);
-    await _flutterTts.setVolume(_engineVolume);
+    await _applyCurrentTtsSettings();
     await _loadSystemVoiceOptions();
   }
 
@@ -572,10 +569,7 @@ class TTSService extends ChangeNotifier {
       return;
     }
 
-    final matched = _voices.cast<Map<String, String>?>().firstWhere(
-      (voice) => voice != null && voiceKeyOf(voice) == voiceKey,
-      orElse: () => null,
-    );
+    final matched = _findVoiceByKey(voiceKey);
     if (matched == null) return;
 
     try {
@@ -669,11 +663,7 @@ class TTSService extends ChangeNotifier {
           final savedVoice = decoded.map(
             (key, value) => MapEntry(key.toString(), value.toString()),
           );
-          final matched = _voices.cast<Map<String, String>?>().firstWhere(
-            (voice) =>
-                voice != null && voiceKeyOf(voice) == voiceKeyOf(savedVoice),
-            orElse: () => null,
-          );
+          final matched = _findVoiceByKey(voiceKeyOf(savedVoice));
           if (matched != null) {
             try {
               await _applyVoice(matched);

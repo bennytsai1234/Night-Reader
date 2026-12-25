@@ -163,27 +163,12 @@ final class StyleFingerprint {
   /// 標題 block 的量測高度含標題間距，必須進入快取鍵。
   final double titleSpacing;
 
-  int get stableHash => Object.hash(
-    contentWidth,
-    cellWidth,
-    fontSize,
-    lineHeight,
-    letterSpacing,
-    paragraphSpacing,
-    chapterSpacing,
-    textIndent,
-    bold,
-    titleBold,
-    titleCenter,
-    textScaleFactor,
-    fontFamilySignature,
-    platformFontSignature,
-    typographyFeatureSignature,
-    titleFontSize,
-    titleSpacing,
-  );
+  int get stableHash => Object.hashAll(_fields);
 
-  String get stableKey => jsonEncode(<Object?>[
+  String get stableKey => jsonEncode(_fields);
+
+  /// 排版快取的鍵寫進磁碟，欄位與順序改了舊快取就對不上。
+  List<Object?> get _fields => [
     contentWidth,
     cellWidth,
     fontSize,
@@ -201,7 +186,7 @@ final class StyleFingerprint {
     typographyFeatureSignature,
     titleFontSize,
     titleSpacing,
-  ]);
+  ];
 
   @override
   bool operator ==(Object other) {
@@ -992,4 +977,21 @@ final class LineBox {
   final double top;
   final double right;
   final double bottom;
+}
+
+/// 兩份框的位置完全一樣。
+bool sameLineBoxes(List<LineBox> a, List<LineBox> b) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i += 1) {
+    final x = a[i];
+    final y = b[i];
+    if (x.left != y.left ||
+        x.top != y.top ||
+        x.right != y.right ||
+        x.bottom != y.bottom) {
+      return false;
+    }
+  }
+  return true;
 }

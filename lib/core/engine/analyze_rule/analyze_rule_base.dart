@@ -52,6 +52,24 @@ abstract class AnalyzeRuleBase {
     maxSize: 200,
   );
 
+  String getString(
+    String ruleStr, {
+    dynamic mContent,
+    bool isUrl = false,
+    bool unescape = true,
+  });
+
+  /// 每一段規則開始前，同 Legado `putRule`：先存這一段的 @put（取到空的也
+  /// 存，蓋掉上一次存的值），再看上一段有沒有結果；傳回 null 是沒有，後面
+  /// 的段都不跑。
+  dynamic enterRuleStep(dynamic result, SourceRule sourceRule) {
+    sourceRule.putMap.forEach(
+      (key, valueRule) => put(key, getString(valueRule)),
+    );
+    if (result != null) return result;
+    return sourceRule.mode == Mode.js || sourceRule.isDynamic ? '' : null;
+  }
+
   void put(String key, String? value) {
     if (value == null) return;
 

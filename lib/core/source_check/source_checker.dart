@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:night_reader/core/storage/reader_chapter_content_store.dart';
 import 'package:night_reader/core/constant/source_type.dart';
 import 'package:night_reader/core/engine/explore_url_parser.dart';
 import 'package:night_reader/core/engine/js/rule_js_budget.dart';
@@ -663,7 +664,10 @@ class SourceChecker {
     required CheckMode mode,
     required List<CheckIssue> issues,
   }) async {
-    final nextChapterUrl = _nextReadableChapterUrl(chapters, chapter);
+    final index = chapters.indexOf(chapter);
+    final nextChapterUrl = index < 0
+        ? null
+        : nextReadableChapterUrl(chapters, index);
     // 這一章抓取時的請求，每個回應帶整頁；重試時換一份，只看最後一次。
     var pages = <LoggedPage>[];
     try {
@@ -856,8 +860,8 @@ class SourceChecker {
   /// 查不到（網路是通的）、網站擋下夜讀、要登入或驗證。
   bool _neverRetried(Object error) =>
       error is TimeoutException ||
-      _ruleJsError(error) is RuleJsResourceLimitException ||
-      _responseLimitError(error) != null ||
+      _wrapped<RuleJsException>(error) is RuleJsResourceLimitException ||
+      _wrapped<ResourceLimitException>(error) != null ||
       (hostNotFound(error) && _networkDown != true) ||
       error is SourceVerificationException ||
       error is LoginCheckException ||
@@ -898,7 +902,7 @@ class SourceChecker {
     final buffer = StringBuffer()
       ..writeln('[${checkStageLabel(issue.stage)}] ${issue.message}');
     if (error != null) buffer.writeln('錯誤: $error');
-    if (_ruleJsError(error)?.code case final code?) {
+    if (_wrapped<RuleJsException>(error)?.code case final code?) {
       buffer
         ..writeln('實際執行的 JS:')
         ..writeln(_clip(code, _diagnosisCodeLimit));
@@ -932,20 +936,6 @@ class SourceChecker {
       _source.addErrorComment(message.trim());
     }
   }
-
-  String? _nextReadableChapterUrl(
-    List<BookChapter> chapters,
-    BookChapter current,
-  ) {
-    final startIndex = chapters.indexOf(current);
-    if (startIndex < 0) return null;
-    for (var i = startIndex + 1; i < chapters.length; i++) {
-      if (!chapters[i].isVolume && chapters[i].url.isNotEmpty) {
-        return chapters[i].url;
-      }
-    }
-    return null;
-  }
 }
 
 /// 網路本身通不通：查兩個大網站的網域，一個查得到就算通。網域查不到時用來
@@ -975,28 +965,11 @@ bool _looksTransient(Object error) => switch (error) {
   _ => false,
 };
 
-/// 錯誤裡包著的規則 JS 錯誤（解析錯誤、網路錯誤會把它包在裡面）。
-RuleJsException? _ruleJsError(Object? error) {
+/// 錯誤裡包著的 [T]（解析錯誤、網路錯誤會把它包在裡面）。
+T? _wrapped<T extends Object>(Object? error) {
   for (var depth = 0; depth < 6 && error != null; depth++) {
     switch (error) {
-      case RuleJsException():
-        return error;
-      case ParsingException(originalError: final Object? inner):
-        error = inner;
-      case DioException(error: final inner):
-        error = inner;
-      default:
-        return null;
-    }
-  }
-  return null;
-}
-
-/// 錯誤裡包著的網路大小上限（解析錯誤、網路錯誤會把它包在裡面，#693）。
-ResourceLimitException? _responseLimitError(Object? error) {
-  for (var depth = 0; depth < 6 && error != null; depth++) {
-    switch (error) {
-      case ResourceLimitException():
+      case T():
         return error;
       case ParsingException(originalError: final Object? inner):
         error = inner;

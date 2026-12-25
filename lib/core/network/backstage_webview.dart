@@ -231,6 +231,16 @@ class BackstageWebView {
             // 另外的一條路），先到的為準。
             final regex = sourceRegex;
             final waitsForResource = regex != null && regex.isNotEmpty;
+            // 網頁載入了符合的資源就交回那個網址；這一輪到此為止時是 true。
+            Future<bool> gaveResource() async {
+              final found = await _loadedResource(controller, regex!);
+              if (found == null) return false;
+              if (!stale()) {
+                finish({'body': found, 'url': currentUrl, 'code': 200});
+              }
+              return true;
+            }
+
             if (overrideUrlRegex?.isNotEmpty ?? false) {
               final js = javaScript;
               if (js != null && js.isNotEmpty) {
@@ -251,14 +261,7 @@ class BackstageWebView {
                   // 網頁還在換頁、讀不到內容：照樣等跳轉。
                 }
                 void pollResources() async {
-                  if (stale()) return;
-                  if (await _loadedResource(controller, regex)
-                      case final found?) {
-                    if (stale()) return;
-                    finish({'body': found, 'url': currentUrl, 'code': 200});
-                    return;
-                  }
-                  if (stale()) return;
+                  if (stale() || await gaveResource() || stale()) return;
                   poll = Timer(const Duration(seconds: 1), pollResources);
                 }
 
@@ -282,14 +285,7 @@ class BackstageWebView {
               try {
                 // 同 Legado：等網頁載入整段符合 sourceRegex 的資源，回應的
                 // 內容就是那個網址。
-                if (waitsForResource) {
-                  if (await _loadedResource(controller, regex)
-                      case final found?) {
-                    if (stale()) return;
-                    finish({'body': found, 'url': currentUrl, 'code': 200});
-                    return;
-                  }
-                }
+                if (waitsForResource && await gaveResource()) return;
                 if (stale()) return;
                 // 點擊、捲動可能沒有回傳值，不能用結果判斷是否已經執行。
                 final firstRun = !waitsForResource || !scriptAttempted;

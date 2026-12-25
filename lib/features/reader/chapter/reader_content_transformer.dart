@@ -1066,13 +1066,16 @@ class ReaderContentTransformer {
     var content = rawContent.substring(leadingIllustrations.length);
 
     final nameRegex = RegExp.escape(bookName);
-    final titleRegex = RegExp.escape(chapterTitle)
-        .replaceAll(AppPattern.spaceRegex, r'\s*');
-    final duplicateTitlePattern = _getOrCreateRegex(
-      '^(\\s|\\p{P}|$nameRegex)*$titleRegex'
-      '$_duplicateTitleBoundary(\\s)*',
-    );
-    final duplicateTitleMatch = duplicateTitlePattern.firstMatch(content);
+    Match? leadingTitle(String title) {
+      final titleRegex = RegExp.escape(title)
+          .replaceAll(AppPattern.spaceRegex, r'\s*');
+      return _getOrCreateRegex(
+        '^(\\s|\\p{P}|$nameRegex)*$titleRegex'
+        '$_duplicateTitleBoundary(\\s)*',
+      ).firstMatch(content);
+    }
+
+    final duplicateTitleMatch = leadingTitle(chapterTitle);
     if (duplicateTitleMatch != null) {
       content = content.substring(duplicateTitleMatch.end);
     } else if (useReplaceRules && titleRules.isNotEmpty) {
@@ -1087,14 +1090,7 @@ class ReaderContentTransformer {
         onRule: onRule,
       );
       if (displayTitle.trim().isNotEmpty && displayTitle != chapterTitle) {
-        final displayTitleRegex = RegExp.escape(displayTitle)
-            .replaceAll(AppPattern.spaceRegex, r'\s*');
-        final displayDuplicateTitlePattern = _getOrCreateRegex(
-          '^(\\s|\\p{P}|$nameRegex)*$displayTitleRegex'
-          '$_duplicateTitleBoundary(\\s)*',
-        );
-        final displayDuplicateTitleMatch = displayDuplicateTitlePattern
-            .firstMatch(content);
+        final displayDuplicateTitleMatch = leadingTitle(displayTitle);
         if (displayDuplicateTitleMatch != null) {
           content = content.substring(displayDuplicateTitleMatch.end);
         }
@@ -1111,13 +1107,7 @@ class ReaderContentTransformer {
     );
 
     if (useReplaceRules) {
-      final buffer = StringBuffer();
-      final lines = content.split('\n');
-      for (var i = 0; i < lines.length; i++) {
-        if (i > 0) buffer.write('\n');
-        buffer.write(lines[i].trim());
-      }
-      content = buffer.toString();
+      content = content.split('\n').map((line) => line.trim()).join('\n');
       trace?.input = content;
       content = _applyEach(
         content,

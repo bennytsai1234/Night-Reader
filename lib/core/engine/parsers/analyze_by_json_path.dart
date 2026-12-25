@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:json_path/json_path.dart';
+import 'package:night_reader/core/engine/parsers/elements_list.dart';
 import 'package:night_reader/core/engine/rule_analyzer.dart';
 
 /// AnalyzeByJsonPath - JsonPath 解析器
@@ -154,24 +155,7 @@ class AnalyzeByJsonPath {
         }
       }
 
-      if (results.isEmpty) return [];
-
-      final result = <dynamic>[];
-      if (ruleAnalyzer.elementsType == '%%') {
-        final firstListSize = results[0].length;
-        for (var i = 0; i < firstListSize; i++) {
-          for (final temp in results) {
-            if (i < temp.length) {
-              result.add(temp[i]);
-            }
-          }
-        }
-      } else {
-        for (final temp in results) {
-          result.addAll(temp);
-        }
-      }
-      return result;
+      return mergeRuleResults(results, ruleAnalyzer.elementsType);
     }
   }
 

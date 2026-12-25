@@ -41,17 +41,14 @@ class DESEngine extends DesBase implements pc.BlockCipher {
 
   @override
   void init(bool forEncryption, covariant pc.CipherParameters? params) {
-    if (params is pc.KeyParameter) {
-      this.forEncryption = forEncryption;
-      final key = params.key;
-      if (key.length != 8) throw ArgumentError('DES key size must be 8 bytes.');
-      workingKey = generateWorkingKey(forEncryption, key);
-    } else if (params is pc.ParametersWithIV) {
-      this.forEncryption = forEncryption;
-      final key = (params.parameters as pc.KeyParameter).key;
-      if (key.length != 8) throw ArgumentError('DES key size must be 8 bytes.');
-      workingKey = generateWorkingKey(forEncryption, key);
-    }
+    final keyParams = params is pc.ParametersWithIV
+        ? params.parameters
+        : params;
+    if (params is! pc.ParametersWithIV && params is! pc.KeyParameter) return;
+    this.forEncryption = forEncryption;
+    final key = (keyParams as pc.KeyParameter).key;
+    if (key.length != 8) throw ArgumentError('DES key size must be 8 bytes.');
+    workingKey = generateWorkingKey(forEncryption, key);
   }
 
   @override

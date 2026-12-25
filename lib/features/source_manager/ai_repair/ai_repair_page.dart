@@ -10,7 +10,6 @@ import 'package:night_reader/core/ai_repair/ai_repair_session.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_step.dart';
 import 'package:night_reader/core/ai_repair/ai_repair_settings.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
-import 'package:night_reader/core/background_work/background_work.dart';
 import 'package:night_reader/shared/theme/app_text_styles.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
@@ -276,44 +275,11 @@ class _AiRepairPageState extends State<AiRepairPage> {
         ),
       ];
     }
-    // 背景跑的照頁面那層的階段；剪貼簿的修復沒有背景工作，照修復本身。
-    final phase = run?.phase ?? _session.phase;
-    final ending = phase == WorkPhase.ending;
-    final end = GroupedRow(
-      title: ending ? backgroundWorkEnding : '結束',
-      destructive: true,
-      showChevron: false,
-      // 「正在結束…」不能再按，和停用的動作同一種灰。
-      enabled: !ending,
-      onTap: ending
-          ? null
-          : run == null
-          ? _session.stop
-          : () => unawaited(run.end()),
-    );
-    if (run == null) return [end];
-    if (run.isPaused) {
-      return [
-        GroupedRow(
-          title: '繼續',
-          accent: true,
-          showChevron: false,
-          enabled: run.canResume,
-          onTap: run.canResume ? () => unawaited(_resume(run)) : null,
-        ),
-        end,
-      ];
+    if (run != null) {
+      return repairRunControls(run, onResume: () => _resume(run));
     }
-    final pausing = phase == WorkPhase.pausing;
-    return [
-      GroupedRow(
-        title: pausing ? backgroundWorkPausing : '暫停',
-        showChevron: false,
-        enabled: !pausing && !ending,
-        onTap: pausing || ending ? null : run.pauseNow,
-      ),
-      end,
-    ];
+    // 剪貼簿的修復沒有背景工作，照修復本身的階段。
+    return [repairEndRow(_session.phase, _session.stop)];
   }
 
   @override
@@ -348,25 +314,8 @@ class _AiRepairPageState extends State<AiRepairPage> {
               translateTitle: false,
               actions: [
                 GlassMenuButton<String>(
-                  entriesBuilder: (_) => [
-                    const GlassMenuItem(
-                      value: 'settings',
-                      icon: Icons.tune_rounded,
-                      label: 'AI 服務設定',
-                    ),
-                    GlassMenuItem(
-                      value: 'copy',
-                      icon: Icons.copy_rounded,
-                      label: '複製摘要',
-                      enabled: _session.hasLog,
-                    ),
-                    GlassMenuItem(
-                      value: 'share',
-                      icon: Icons.ios_share_rounded,
-                      label: '分享完整紀錄',
-                      enabled: _session.hasLog,
-                    ),
-                  ],
+                  entriesBuilder: (_) =>
+                      aiRunMenuItems(hasLog: _session.hasLog),
                   onSelected: (value) {
                     switch (value) {
                       case 'settings':

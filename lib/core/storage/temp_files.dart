@@ -7,7 +7,7 @@ import 'package:path/path.dart' as p;
 
 /// 暫存資料夾裡用完就該丟的檔案：開 App 進場播完後，刪掉放超過一天的。
 ///
-/// 只動下面 [_sweepDirs] 這幾個資料夾，資料夾本身留著。暫存根目錄的其他
+/// 只動下面 [directories] 這幾個資料夾，資料夾本身留著。暫存根目錄的其他
 /// 東西各有用途或由別人管：`libCachedImageData` 是封面快取（照上限自己
 /// 淘汰）、`updates` 是下載好的安裝檔、`explore`、`now_playing_art` 與
 /// WebView 的資料夾由各自的功能在用；`source_files` 裡的零散檔案是書源
@@ -28,7 +28,7 @@ class TempFiles {
   /// - `source_file_drafts`：AI 試跑書源時規則寫的檔案
   ///   （[AppStoragePaths.sourceFileDraftsDirName]），試跑做到一半 App 被
   ///   關掉時留下的。
-  static const List<String> _sweepDirs = [
+  static const List<String> directories = [
     'file_picker',
     'share_plus',
     'exports',
@@ -40,7 +40,7 @@ class TempFiles {
     AppStoragePaths.sourceFileDraftsDirName,
   ];
 
-  /// 刪掉 [root] 底下 [_sweepDirs] 裡，修改時間比 `now - maxAge` 舊的項目。
+  /// 刪掉 [root] 底下 [directories] 裡，修改時間比 `now - maxAge` 舊的項目。
   ///
   /// 走訪與刪除交給 [Isolate.run]，不佔開 App 後的主執行緒。[root] 與
   /// [now] 只給測試指定；平常問平台拿暫存資料夾、用現在的時間。
@@ -67,7 +67,7 @@ class TempFiles {
     final cutoff = DateTime.fromMillisecondsSinceEpoch(cutoffMs);
     var removed = 0;
     var bytes = 0;
-    for (final name in _sweepDirs) {
+    for (final name in directories) {
       final dir = Directory(p.joinAll([rootPath, ...name.split('/')]));
       if (!dir.existsSync()) continue;
       List<FileSystemEntity> children;

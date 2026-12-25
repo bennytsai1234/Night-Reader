@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
+import 'package:night_reader/features/reader/features/settings/swatch_row_shape.dart';
 import 'package:night_reader/features/reader/features/settings/reader_settings_groups.dart';
 import 'package:night_reader/features/settings/reading_settings_page.dart';
 import 'package:night_reader/features/settings/theme_settings_provider.dart';
@@ -13,7 +14,6 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
-import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:night_reader/shared/theme/theme_reveal_scope.dart';
 import 'package:provider/provider.dart';
 import 'package:night_reader/core/chinese/ui_language.dart';
@@ -130,34 +130,11 @@ class _ReaderStyleSelector extends StatelessWidget
       content + (columns.length - 1) * AppSpacing.sm,
     );
     final gap = (rowWidth - content) / (columns.length - 1);
-    final marks = <SkeletonShape>[];
-    var left = 0.0;
-    for (var i = 0; i < labels.length; i++) {
-      final column = columns[i];
-      marks.add(
-        SkeletonShape(
-          Rect.fromLTWH(
-            left + (column - _swatchSize) / 2,
-            0,
-            _swatchSize,
-            _swatchSize,
-          ),
-          radius: AppRadius.pillShape,
-        ),
-      );
-      marks.addAll(
-        labels[i].marksAt(
-          Offset(
-            left + (column - labels[i].width!) / 2,
-            _swatchSize + AppSpacing.xs,
-          ),
-        ),
-      );
-      left += column + gap;
-    }
-    return GroupedItemShape(
-      _swatchSize + AppSpacing.xs + labels.first.height,
-      marks: marks,
+    return swatchRowShape(
+      labels: labels,
+      columns: columns,
+      gap: gap,
+      swatchSize: _swatchSize,
     );
   }
 

@@ -8,6 +8,8 @@ import 'package:dio_cookie_manager/dio_cookie_manager.dart' as dio_cookie;
 import 'package:night_reader/core/network/local_network.dart';
 import 'package:night_reader/core/network/redirects.dart';
 
+import '../cookie_store.dart';
+
 final _setCookieReg = RegExp('(?<=)(,)(?=[^;]+?=)');
 
 /// Cookie manager variant that tolerates malformed session-cookie markers such
@@ -78,21 +80,7 @@ class LenientCookieManager extends Interceptor {
       await saveCookies(response);
       handler.next(response);
     } catch (e, s) {
-      handler.reject(
-        DioException(
-          requestOptions: response.requestOptions,
-          response: response,
-          type: DioExceptionType.unknown,
-          error: dio_cookie.CookieManagerSaveException(
-            response: response,
-            error: e,
-            stackTrace: s,
-            dioException: null,
-          ),
-          stackTrace: s,
-        ),
-        true,
-      );
+      handler.reject(_saveFailure(response, e, s), true);
     }
   }
 
@@ -111,22 +99,27 @@ class LenientCookieManager extends Interceptor {
       await saveCookies(response);
       handler.next(err);
     } catch (e, s) {
-      handler.next(
-        DioException(
-          requestOptions: response.requestOptions,
-          response: response,
-          type: DioExceptionType.unknown,
-          error: dio_cookie.CookieManagerSaveException(
-            response: response,
-            error: e,
-            stackTrace: s,
-            dioException: err,
-          ),
-          stackTrace: s,
-        ),
-      );
+      handler.next(_saveFailure(response, e, s, err));
     }
   }
+
+  static DioException _saveFailure(
+    Response response,
+    Object error,
+    StackTrace stackTrace, [
+    DioException? dioException,
+  ]) => DioException(
+    requestOptions: response.requestOptions,
+    response: response,
+    type: DioExceptionType.unknown,
+    error: dio_cookie.CookieManagerSaveException(
+      response: response,
+      error: error,
+      stackTrace: stackTrace,
+      dioException: dioException,
+    ),
+    stackTrace: stackTrace,
+  );
 
   Cookie? _fromSetCookieValue(String value) {
     return parseSetCookieValueLenient(
@@ -145,21 +138,13 @@ class LenientCookieManager extends Interceptor {
         SourceNetPolicy.of(options).sendsCredentialsTo(options.uri.toString())
         ? await cookieJar.loadForRequest(options.uri)
         : const <Cookie>[];
-    // 同 Legado `CookieStore.cookieToMap`：照字串切 `;` 與第一個 `=`，只略過
-    // 空值；空白、逗號、雙引號（`a={"k":1}`）照原樣，不經 dart:io Cookie 的
-    // 字元檢查。中文這種值留著，但 dart:io 的標頭送不出去，[getCookies] 會
-    // 略過那一條。
-    final given = <String, String>{};
-    for (final header in _cookieHeaderValues(options.headers)) {
-      for (final pair in header.split(';')) {
-        final index = pair.indexOf('=');
-        if (index <= 0) continue;
-        final name = pair.substring(0, index).trim();
-        final value = pair.substring(index + 1).trim();
-        if (name.isEmpty || value.isEmpty) continue;
-        given[name] = value;
-      }
-    }
+    // 照 [CookieStore.cookieToMap] 切字串，空白、逗號、雙引號（`a={"k":1}`）
+    // 照原樣，不經 dart:io Cookie 的字元檢查；沒有名字的不送。中文這種值
+    // 留著，但 dart:io 的標頭送不出去，[getCookies] 會略過那一條。
+    final given = {
+      for (final header in _cookieHeaderValues(options.headers))
+        ...CookieStore().cookieToMap(header),
+    }..remove('');
     final givenNames = given.keys.toSet();
     return getCookies([
       for (final entry in given.entries) _LenientCookie(entry.key, entry.value),

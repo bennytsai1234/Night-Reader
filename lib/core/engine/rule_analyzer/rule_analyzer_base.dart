@@ -15,8 +15,7 @@ abstract class RuleAnalyzerBase {
   RuleAnalyzerBase(this.queue, {this.isCode = false});
 
   void trim() {
-    if (pos < queue.length &&
-        (queue[pos] == '@' || queue.codeUnitAt(pos) < 33)) {
+    if (_isTrimmable()) {
       pos++;
       while (_isTrimmable()) {
         pos++;

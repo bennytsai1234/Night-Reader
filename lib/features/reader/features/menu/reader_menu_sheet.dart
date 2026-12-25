@@ -69,8 +69,7 @@ class ReaderMenuSheet {
         child: ListenableBuilder(
           listenable: settings,
           builder: (context, _) {
-            final theme = ReaderMenuStyle.of(context)
-                .toSheetTheme(Theme.of(context), cards: true);
+            final theme = ReaderMenuStyle.cardsMenuThemeOf(Theme.of(context));
             return Align(
               alignment: Alignment.bottomCenter,
               heightFactor: 1,

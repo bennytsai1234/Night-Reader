@@ -5,6 +5,7 @@ import 'package:night_reader/core/models/reading/highlight.dart';
 
 import 'sync_kind.dart';
 import 'sync_records.dart';
+import 'bookmark_sync.dart';
 
 /// 標註的同步：一個標註一筆，用編號對上，刪除也同步（同書籤，ADR 0044）。
 class HighlightSync extends SyncKind {
@@ -29,15 +30,8 @@ class HighlightSync extends SyncKind {
   static String _fingerprintOf(SyncRecord record) {
     if (record.deleted) return record.fingerprint;
     final data = record.data;
-    final title = data['chapterTitle'];
-    final hasTitle = title is String && title.trim().isNotEmpty;
     return SyncRecord.fingerprintOf({
-      'bookName': data['bookName'],
-      'bookAuthor': data['bookAuthor'],
-      if (hasTitle) 'chapterTitle': title.trim(),
-      if (!hasTitle) 'chapterIndex': data['chapterIndex'],
-      'tocReversed': ?data['tocReversed'],
-      'charOffset': data['charOffset'],
+      ...BookmarkSync.placeOf(data),
       'quote': data['quote'],
       'color': data['color'],
       'style': data['style'],

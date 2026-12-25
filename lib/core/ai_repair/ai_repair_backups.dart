@@ -63,15 +63,15 @@ class AiRepairBackups {
       final changed = edit(all);
       _cache = all;
       if (!changed) return;
-      final file = await _file();
+      final stored = await file();
       if (all.isEmpty) {
-        if (await file.exists()) await file.delete();
+        if (await stored.exists()) await stored.delete();
         return;
       }
       // 先寫到暫存檔再改名：寫到一半被收掉也留著上一份完整的。
-      final temp = File('${file.path}.tmp');
+      final temp = File('${stored.path}.tmp');
       await temp.writeAsString(jsonEncode(all), flush: true);
-      await temp.rename(file.path);
+      await temp.rename(stored.path);
     });
     _queue = next.catchError((Object error, StackTrace stack) {
       AppLog.e('寫 AI 修書源的改前版本失敗', error: error, stackTrace: stack);
@@ -81,9 +81,9 @@ class AiRepairBackups {
 
   Future<Map<String, Map<String, dynamic>>> _read() async {
     try {
-      final file = await _file();
-      if (!await file.exists()) return {};
-      final decoded = jsonDecode(await file.readAsString());
+      final stored = await file();
+      if (!await stored.exists()) return {};
+      final decoded = jsonDecode(await stored.readAsString());
       if (decoded is! Map<String, dynamic>) return {};
       return {
         for (final MapEntry(:key, :value) in decoded.entries)
@@ -94,6 +94,4 @@ class AiRepairBackups {
       return {};
     }
   }
-
-  Future<File> _file() => file();
 }

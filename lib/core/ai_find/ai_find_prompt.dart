@@ -139,10 +139,7 @@ sealed class AiFindCommand {
         for (final item in books) {
           if (item is! Map) return null;
           final book = id(item['book'], 'b');
-          final reason = switch (item['reason']) {
-            final String value when value.trim().isNotEmpty => value.trim(),
-            _ => null,
-          };
+          final reason = _reasonOf(item);
           if (book == null || reason == null) return null;
           picks.add((book: book, reason: reason));
         }
@@ -153,10 +150,7 @@ sealed class AiFindCommand {
           for (final item in items) {
             if (item is! Map) continue;
             final book = id(item['book'], 'b');
-            final reason = switch (item['reason']) {
-              final String value when value.trim().isNotEmpty => value.trim(),
-              _ => null,
-            };
+            final reason = _reasonOf(item);
             if (book == null || reason == null) continue;
             passed.add((book: book, reason: reason));
           }
@@ -165,6 +159,13 @@ sealed class AiFindCommand {
     }
     return null;
   }
+
+  /// 選這本或不選這本的理由；沒寫是 null。
+  static String? _reasonOf(Map<dynamic, dynamic> item) =>
+      switch (item['reason']) {
+        final String value when value.trim().isNotEmpty => value.trim(),
+        _ => null,
+      };
 
   static const Map<String, BookSourceKind> _kinds = {
     'novel': BookSourceKind.novel,

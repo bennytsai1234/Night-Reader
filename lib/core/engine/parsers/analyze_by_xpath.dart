@@ -44,7 +44,7 @@ class AnalyzeByXPath {
 
   AnalyzeByXPath(dynamic doc) {
     XPathNode.textNodesOf ??= _textNodesOf;
-    final htmlLike = _extractHtmlLikeContent(doc);
+    final htmlLike = htmlLikeContentOf(doc);
     if (doc is XPathNode) {
       final node = doc.node;
       if (node is Element) {
@@ -68,9 +68,6 @@ class AnalyzeByXPath {
       }
     } else if (htmlLike != null) {
       final prepared = _prepareHtml(htmlLike);
-      _initFromHtml(prepared);
-    } else if (doc is String) {
-      final prepared = _prepareHtml(doc);
       _initFromHtml(prepared);
     } else {
       final prepared = _prepareHtml(doc.toString());
@@ -172,17 +169,6 @@ class AnalyzeByXPath {
     return h;
   }
 
-  String? _extractHtmlLikeContent(dynamic doc) {
-    if (doc is! Map) return null;
-    for (final key in const <String>['__html', 'outerHtml', 'html']) {
-      final candidate = doc[key];
-      if (candidate is String && candidate.trim().isNotEmpty) {
-        return candidate;
-      }
-    }
-    return null;
-  }
-
   /// 獲取列表
   List<dynamic> getElements(String xPathRule) {
     if (xPathRule.isEmpty) return [];
@@ -202,24 +188,7 @@ class AnalyzeByXPath {
         }
       }
 
-      if (results.isEmpty) return [];
-
-      final result = <dynamic>[];
-      if (ruleAnalyzes.elementsType == '%%') {
-        final firstListSize = results[0].length;
-        for (var i = 0; i < firstListSize; i++) {
-          for (final temp in results) {
-            if (i < temp.length) {
-              result.add(temp[i]);
-            }
-          }
-        }
-      } else {
-        for (final temp in results) {
-          result.addAll(temp);
-        }
-      }
-      return result;
+      return mergeRuleResults(results, ruleAnalyzes.elementsType);
     }
   }
 
@@ -298,24 +267,7 @@ class AnalyzeByXPath {
         }
       }
 
-      if (results.isEmpty) return [];
-
-      final result = <String>[];
-      if (ruleAnalyzes.elementsType == '%%') {
-        final firstListSize = results[0].length;
-        for (var i = 0; i < firstListSize; i++) {
-          for (final temp in results) {
-            if (i < temp.length) {
-              result.add(temp[i]);
-            }
-          }
-        }
-      } else {
-        for (final temp in results) {
-          result.addAll(temp);
-        }
-      }
-      return result;
+      return mergeRuleResults(results, ruleAnalyzes.elementsType);
     }
   }
 
@@ -395,21 +347,12 @@ class AnalyzeByXPath {
           }
           break;
         case 'textNodes':
-          final text = element.nodes
-              .where((n) => n.nodeType == Node.TEXT_NODE)
-              .map((n) => n.text?.trim() ?? '')
-              .where((t) => t.isNotEmpty)
-              .join('\n');
-          if (text.isNotEmpty) {
-            results.add(text);
-          }
-          break;
         case 'ownText':
           final text = element.nodes
               .where((n) => n.nodeType == Node.TEXT_NODE)
               .map((n) => n.text?.trim() ?? '')
               .where((t) => t.isNotEmpty)
-              .join(' ');
+              .join(functionName == 'textNodes' ? '\n' : ' ');
           if (text.isNotEmpty) {
             results.add(text);
           }

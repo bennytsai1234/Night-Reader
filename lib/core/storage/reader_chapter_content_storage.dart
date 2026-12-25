@@ -95,23 +95,18 @@ class ReaderChapterContentStorage {
       saveChapterMetadata: saveChapterMetadata,
       maxAttempts: maxAttempts,
     );
-    final existing = _inFlight[key];
-    if (existing != null) return existing;
-
-    final request = _materializeAndRead(
-      chapterIndex: chapterIndex,
-      chapter: chapter,
-      sourceOverride: sourceOverride,
-      forceRefresh: forceRefresh,
-      saveChapterMetadata: saveChapterMetadata,
-      maxAttempts: maxAttempts,
+    return ReaderChapterContentStore.joinInFlight(
+      _inFlight,
+      key,
+      () => _materializeAndRead(
+        chapterIndex: chapterIndex,
+        chapter: chapter,
+        sourceOverride: sourceOverride,
+        forceRefresh: forceRefresh,
+        saveChapterMetadata: saveChapterMetadata,
+        maxAttempts: maxAttempts,
+      ),
     );
-    _inFlight[key] = request;
-    return request.whenComplete(() {
-      if (identical(_inFlight[key], request)) {
-        _inFlight.remove(key);
-      }
-    });
   }
 
   Future<ChapterContentPreparationResult> _materializeAndRead({

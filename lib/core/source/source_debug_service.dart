@@ -8,6 +8,7 @@ import 'book_source_service.dart';
 import 'package:night_reader/core/exception/user_error.dart';
 import 'package:night_reader/core/network/redirects.dart';
 import 'package:night_reader/core/network/request_log.dart';
+import 'package:night_reader/core/models/search/search_book.dart';
 import 'package:night_reader/core/models/source/book_source.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
@@ -124,42 +125,44 @@ class SourceDebugService {
     }
   }
 
-  Future<void> _searchDebug(BookSource source, String key) async {
+  Future<void> _searchDebug(BookSource source, String key) {
     log('︾開始解析搜尋頁', state: 10);
     log('  搜尋 URL: ${source.searchUrl}');
-
-    final books = await _bookSourceService.searchBooks(source, key, page: 1);
-    if (books.isNotEmpty) {
-      log('︽搜尋頁解析完成，獲取到 ${books.length} 本書籍', state: 10);
-      for (var i = 0; i < books.length && i < 5; i++) {
-        log('  [$i] ${books[i].name} - ${books[i].author ?? "未知"}');
-      }
-      // 同 Legado `searchBooks[0].toBook()`：書單規則存的變數、目錄網址與
-      // 其他欄位跟著帶進詳情。
-      final firstBook = books.first.toBook();
-      await _infoDebug(source, firstBook.bookUrl, book: firstBook);
-    } else {
-      log('︽未獲取到書籍', state: -1);
-    }
+    return _booksDebug(
+      source,
+      '搜尋頁',
+      _bookSourceService.searchBooks(source, key, page: 1),
+    );
   }
 
-  Future<void> _exploreDebug(BookSource source, String url) async {
+  Future<void> _exploreDebug(BookSource source, String url) {
     log('︾開始解析發現頁', state: 10);
     log('  發現 URL: $url');
+    return _booksDebug(
+      source,
+      '發現頁',
+      _bookSourceService.exploreBooks(source, url, page: 1),
+    );
+  }
 
-    final books = await _bookSourceService.exploreBooks(source, url, page: 1);
-    if (books.isNotEmpty) {
-      log('︽發現頁解析完成，獲取到 ${books.length} 本書籍', state: 10);
-      for (var i = 0; i < books.length && i < 5; i++) {
-        log('  [$i] ${books[i].name} - ${books[i].author ?? "未知"}');
-      }
-      // 同 Legado `searchBooks[0].toBook()`：書單規則存的變數、目錄網址與
-      // 其他欄位跟著帶進詳情。
-      final firstBook = books.first.toBook();
-      await _infoDebug(source, firstBook.bookUrl, book: firstBook);
-    } else {
+  Future<void> _booksDebug(
+    BookSource source,
+    String page,
+    Future<List<SearchBook>> loading,
+  ) async {
+    final books = await loading;
+    if (books.isEmpty) {
       log('︽未獲取到書籍', state: -1);
+      return;
     }
+    log('︽$page解析完成，獲取到 ${books.length} 本書籍', state: 10);
+    for (var i = 0; i < books.length && i < 5; i++) {
+      log('  [$i] ${books[i].name} - ${books[i].author ?? "未知"}');
+    }
+    // 同 Legado `searchBooks[0].toBook()`：書單規則存的變數、目錄網址與
+    // 其他欄位跟著帶進詳情。
+    final firstBook = books.first.toBook();
+    await _infoDebug(source, firstBook.bookUrl, book: firstBook);
   }
 
   Future<void> _infoDebug(BookSource source, String url, {Book? book}) async {

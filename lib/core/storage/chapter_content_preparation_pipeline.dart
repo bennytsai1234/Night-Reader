@@ -119,24 +119,19 @@ class ChapterContentPreparationPipeline {
       saveChapterMetadata: saveChapterMetadata,
       maxAttempts: maxAttempts,
     );
-    final existing = _inFlight[key];
-    if (existing != null) return existing;
-
-    final fetch = _fetchAndStore(
-      chapterIndex: chapterIndex,
-      chapter: chapter,
-      sourceOverride: sourceOverride,
-      replaceStored: forceRefresh,
-      saveChapterMetadata: saveChapterMetadata,
-      maxAttempts: maxAttempts,
-      cancelToken: cancelToken,
+    return ReaderChapterContentStore.joinInFlight(
+      _inFlight,
+      key,
+      () => _fetchAndStore(
+        chapterIndex: chapterIndex,
+        chapter: chapter,
+        sourceOverride: sourceOverride,
+        replaceStored: forceRefresh,
+        saveChapterMetadata: saveChapterMetadata,
+        maxAttempts: maxAttempts,
+        cancelToken: cancelToken,
+      ),
     );
-    _inFlight[key] = fetch;
-    return fetch.whenComplete(() {
-      if (identical(_inFlight[key], fetch)) {
-        _inFlight.remove(key);
-      }
-    });
   }
 
   /// 已存的網路書正文 [content] 裡還沒試過的插圖抓下來，例如還原備份後

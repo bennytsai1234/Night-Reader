@@ -166,18 +166,7 @@ Future<void> _showGroupMenu(
         label: '重新命名',
         icon: Icons.edit_outlined,
       ),
-      GlassMenuItem(
-        value: 'up',
-        label: '上移',
-        icon: Icons.arrow_upward_rounded,
-        enabled: index > 0,
-      ),
-      GlassMenuItem(
-        value: 'down',
-        label: '下移',
-        icon: Icons.arrow_downward_rounded,
-        enabled: index < provider.groups.length - 1,
-      ),
+      ...moveMenuItems(index, provider.groups.length),
       const GlassMenuDivider(),
       const GlassMenuItem(
         value: 'delete',
@@ -202,14 +191,18 @@ Future<void> _showGroupMenu(
 
 Future<void> _createGroup(
   BuildContext context,
-  BookshelfProvider provider,
-) async {
+  BookshelfProvider provider, {
+  void Function(BookGroup group)? onCreated,
+}) async {
   final name = await _askGroupName(context, title: '新增分組');
   if (name == null || !context.mounted) return;
   try {
     final group = await provider.createGroup(name);
-    if (group == null && context.mounted) {
+    if (!context.mounted) return;
+    if (group == null) {
       AppNotice.of(context).show('分組已達上限');
+    } else {
+      onCreated?.call(group);
     }
   } catch (error) {
     if (context.mounted) _showFailure(context, '建立分組', error);
@@ -312,22 +305,6 @@ class _BookGroupsSheetState extends State<_BookGroupsSheet> {
     }
   }
 
-  Future<void> _createGroup() async {
-    final name = await _askGroupName(context, title: '新增分組');
-    if (name == null || !mounted) return;
-    try {
-      final group = await widget.provider.createGroup(name);
-      if (group == null) {
-        if (mounted) AppNotice.of(context).show('分組已達上限');
-        return;
-      }
-      if (!mounted) return;
-      setState(() => _selected.add(group.groupId));
-    } catch (error) {
-      if (mounted) _showFailure(context, '建立分組', error);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -365,7 +342,12 @@ class _BookGroupsSheetState extends State<_BookGroupsSheet> {
                 ),
                 showChevron: false,
                 enabled: !_saving,
-                onTap: _createGroup,
+                onTap: () => _createGroup(
+                  this.context,
+                  widget.provider,
+                  onCreated: (group) =>
+                      setState(() => _selected.add(group.groupId)),
+                ),
               ),
             ],
           ),

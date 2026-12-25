@@ -26,13 +26,17 @@ abstract final class MovedChapters {
     // 目錄換過了：之前查不到這一章的結果不算，再照章名找一次。
     _missing.remove(bookUrl);
     if (moved.isEmpty) return;
+    _link(bookUrl, moved);
+    _recorded.add(bookUrl);
+  }
+
+  static void _link(String bookUrl, Map<String, String> moved) {
     final book = _byBook.putIfAbsent(bookUrl, () => {});
     for (final entry in book.entries) {
       final next = moved[entry.value];
       if (next != null) book[entry.key] = next;
     }
     book.addAll(moved);
-    _recorded.add(bookUrl);
   }
 
   /// 記下新的對應時傳出那本書的網址：開著的閱讀器收到後把目前位置重存
@@ -81,18 +85,9 @@ abstract final class MovedChapters {
       _missing.putIfAbsent(bookUrl, () => {}).add(url);
       return null;
     }
-    _remember(bookUrl, url, chapters[found.index].url);
+    // 存進度的人自己正用著這個結果，不必像 [record] 那樣通知重存。
+    _link(bookUrl, {url: chapters[found.index].url});
     return found.index;
-  }
-
-  /// 照章名認出的對應記進 [_byBook]，和 [record] 一樣把之前指著 [url] 的舊
-  /// 網址接到新的。存進度的人自己正用著這個結果，不必再通知重存。
-  static void _remember(String bookUrl, String url, String movedTo) {
-    final book = _byBook.putIfAbsent(bookUrl, () => {});
-    for (final entry in book.entries.toList()) {
-      if (entry.value == url) book[entry.key] = movedTo;
-    }
-    book[url] = movedTo;
   }
 
   @visibleForTesting

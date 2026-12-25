@@ -214,29 +214,33 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
     }
   }
 
-  Future<void> _toggleEnabled(ReplaceRule rule, bool enabled) async {
+  /// 寫入後重讀清單；沒寫成時說「[action]失敗」。
+  Future<void> _writeAndRefresh(
+    String action,
+    Future<void> Function() write,
+  ) async {
     try {
-      await _replaceDao.updateEnabled(rule.id, enabled);
+      await write();
       await _refreshRules();
     } catch (error) {
       if (!mounted) return;
-      AppNotice.of(context).show(failureMessage('更新規則狀態', error));
+      AppNotice.of(context).show(failureMessage(action, error));
     }
   }
 
-  Future<void> _moveRule(ReplaceRule rule, {required bool toTop}) async {
-    try {
-      if (toTop) {
-        await _replaceDao.moveToTop(rule.id);
-      } else {
-        await _replaceDao.moveToBottom(rule.id);
-      }
-      await _refreshRules();
-    } catch (error) {
-      if (!mounted) return;
-      AppNotice.of(context).show(failureMessage('移動規則', error));
-    }
-  }
+  Future<void> _toggleEnabled(ReplaceRule rule, bool enabled) =>
+      _writeAndRefresh(
+        '更新規則狀態',
+        () => _replaceDao.updateEnabled(rule.id, enabled),
+      );
+
+  Future<void> _moveRule(ReplaceRule rule, {required bool toTop}) =>
+      _writeAndRefresh(
+        '移動規則',
+        () => toTop
+            ? _replaceDao.moveToTop(rule.id)
+            : _replaceDao.moveToBottom(rule.id),
+      );
 
   /// 拖動一條規則：以整份規則存順序，搜尋中沒列出來的留在原位。先換好清單
   /// 再寫，寫完重讀；沒寫成時重讀會換回原本的順序。
@@ -256,14 +260,10 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
   Future<void> _setSelectedEnabled(bool enabled) async {
     final ids = _selectedIds.toList(growable: false);
     if (ids.isEmpty) return;
-    try {
-      await _replaceDao.updateEnabledByIds(ids, enabled);
-      await _refreshRules();
-    } catch (error) {
-      if (!mounted) return;
-      AppNotice.of(context)
-          .show(failureMessage(enabled ? '啟用規則' : '停用規則', error));
-    }
+    await _writeAndRefresh(
+      enabled ? '啟用規則' : '停用規則',
+      () => _replaceDao.updateEnabledByIds(ids, enabled),
+    );
   }
 
   /// 選中的規則，照套用的順序。
@@ -364,16 +364,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       duration: duration,
       switchInCurve: AppMotion.menuCurve,
       switchOutCurve: AppMotion.exitCurve,
-      transitionBuilder: (child, animation) => AnimatedBuilder(
-        animation: animation,
-        child: child,
-        builder: (context, child) => GlassSlide(
-          shown: animation.value,
-          edge: AxisDirection.down,
-          gap: gap,
-          child: child!,
-        ),
-      ),
+      transitionBuilder: GlassSlide.fromBottom(gap),
       child: _editing
           ? ReaderReplaceRuleSelectBar(
               key: const ValueKey('replace-rule-select-bar'),

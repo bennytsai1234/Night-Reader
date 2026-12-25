@@ -116,19 +116,9 @@ class BookCoverStorageService {
           );
           final source = migratedBook.customCoverUrl!.trim();
           final sourceHash = sha1.convert(utf8.encode(source)).toString();
-          final extension = p.extension(oldCustomFile.path).toLowerCase();
-          final safeExtension =
-              const {
-                '.jpg',
-                '.jpeg',
-                '.png',
-                '.webp',
-                '.gif',
-              }.contains(extension)
-              ? extension
-              : '.jpg';
+          final extension = _imageExtension(oldCustomFile.path);
           final newCustomFile = File(
-            p.join(newDir.path, 'custom-cover-$sourceHash$safeExtension'),
+            p.join(newDir.path, 'custom-cover-$sourceHash$extension'),
           );
           await oldCustomFile.copy(newCustomFile.path);
           migratedBook.customCoverLocalPath = newCustomFile.path;
@@ -298,10 +288,13 @@ class BookCoverStorageService {
   String _extensionForSource(String source) {
     final uri = Uri.tryParse(source);
     final rawPath = uri?.path.isNotEmpty == true ? uri!.path : source;
-    final ext = p.extension(rawPath).toLowerCase();
-    if (const {'.jpg', '.jpeg', '.png', '.webp', '.gif'}.contains(ext)) {
-      return ext;
-    }
-    return '.jpg';
+    return _imageExtension(rawPath);
+  }
+
+  /// 存封面用的副檔名；認不得的當成 `.jpg`。
+  static String _imageExtension(String path) {
+    final extension = p.extension(path).toLowerCase();
+    const known = {'.jpg', '.jpeg', '.png', '.webp', '.gif'};
+    return known.contains(extension) ? extension : '.jpg';
   }
 }
