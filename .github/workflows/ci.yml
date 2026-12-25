@@ -89,11 +89,6 @@ jobs:
           channel: stable
           cache: true
       - run: flutter pub get
-      # 各組共用同一份原生檔。sqlite3 的建置程序會核對完整 SHA-256。
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .dart_tool/hooks_runner/shared/sqlite3/build/download-*/libsqlite3.so
-          key: sqlite3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.lock') }}
       # 每台第一次編譯都要把整個 App 與套件編一遍（約 17 秒），從存好的結果接著編約 4 秒。
       # 編譯器會逐檔比對原始碼內容，改過、刪掉的都重編，檔案壞了就從頭編，和本機連續
       # 跑 flutter test 一樣。只有 beta 存，每週換一份，免得和現在的程式越差越多；PR 只讀，
@@ -108,6 +103,11 @@ jobs:
           path: build/test_cache
           key: ${{ steps.compiled.outputs.key }}
           restore-keys: test-compile-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.lock', '.github/workflows/ci.yml') }}-
+      # 各組共用同一份原生檔。sqlite3 的建置程序會核對完整 SHA-256。
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .dart_tool/hooks_runner/shared/sqlite3/build/download-*/libsqlite3.so
+          key: sqlite3-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pubspec.lock') }}
       - name: Run tests (shard ${{ matrix.shard }} of 8)
         env:
           SHARD: ${{ matrix.shard }}
@@ -145,11 +145,6 @@ jobs:
           fi
           flutter test --no-pub --reporter compact \
             --file-reporter "json:$RUNNER_TEMP/test-times.json" "${shard[@]}"
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.event_name == 'push' && github.ref == 'refs/heads/beta' && !inputs.ref && matrix.shard == 1 && steps.restored.outputs.cache-hit != 'true'
-        with:
-          path: build/test_cache
-          key: ${{ steps.compiled.outputs.key }}
       # 每個測試檔載入與執行各花多久，用來平均分組、找變慢的檔。
       - uses: actions/upload-artifact@v7
         if: always()
@@ -158,6 +153,11 @@ jobs:
           path: ${{ runner.temp }}/test-times.json
           if-no-files-found: ignore
           retention-days: 7
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/beta' && !inputs.ref && matrix.shard == 1 && steps.restored.outputs.cache-hit != 'true'
+        with:
+          path: build/test_cache
+          key: ${{ steps.compiled.outputs.key }}
       - name: Verify tests did not modify tracked source
         if: always()
         run: git diff --exit-code
