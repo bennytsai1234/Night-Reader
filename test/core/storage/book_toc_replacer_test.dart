@@ -7,6 +7,22 @@ import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/models/book/book_chapter.dart';
 import 'package:night_reader/core/storage/book_toc_replacer.dart';
 
+/// 數查了幾次已下載的章節。
+class _CountingContentDao extends ReaderChapterContentDao {
+  _CountingContentDao(super.db);
+
+  int reads = 0;
+
+  @override
+  Future<Set<String>> getStoredChapterUrls({
+    required String origin,
+    required String bookUrl,
+  }) {
+    reads++;
+    return super.getStoredChapterUrls(origin: origin, bookUrl: bookUrl);
+  }
+}
+
 void main() {
   late AppDatabase db;
   late ChapterDao chapterDao;
@@ -103,6 +119,46 @@ void main() {
     expect(urls, containsAll([old[60].url, old[120].url]));
     expect(urls, hasLength(102));
     expect(result.chapters[book.chapterIndex].url, old[120].url);
+  });
+
+  test('書源拿掉了章節才查已下載的：下載好的留下；沒拿掉時不查，結果是新目錄', () async {
+    final book = reading(0, '第1章');
+    final old = toc('s.example', ['第1章', '第2章', '第3章', '第4章']);
+    await chapterDao.replaceByBook(book.bookUrl, old);
+    final contentDao = _CountingContentDao(db);
+    for (final (chapter, content) in [(old[1], '已下載'), (old[2], '')]) {
+      await contentDao.saveContent(
+        contentKey: chapter.url,
+        origin: book.origin,
+        bookUrl: book.bookUrl,
+        chapterUrl: chapter.url,
+        chapterIndex: chapter.index,
+        content: content,
+        updatedAt: 1,
+      );
+    }
+    final replacer = BookTocReplacer(
+      chapterDao: chapterDao,
+      contentDao: contentDao,
+    );
+    Future<List<String>> replace(List<BookChapter> fetched) async {
+      final result = await db.transaction(
+        () => replacer.replace(book, [for (final c in fetched) c.copyWith()]),
+      );
+      final titles = result.chapters.map((c) => c.title).toList();
+      final stored = await chapterDao.getByBook(book.bookUrl);
+      expect(stored.map((c) => c.title), titles);
+      return titles;
+    }
+
+    expect(await replace(old), ['第1章', '第2章', '第3章', '第4章']);
+    final added = toc('s.example', ['第1章', '第2章', '第3章', '第4章', '第5章']);
+    expect(await replace(added), ['第1章', '第2章', '第3章', '第4章', '第5章']);
+    expect(contentDao.reads, 0);
+
+    // 第2章下載好了留著，第3章存的是空的、第4章沒下載，跟著書源拿掉。
+    expect(await replace([added[0], added[4]]), ['第1章', '第2章', '第5章']);
+    expect(contentDao.reads, 1);
   });
 
   test('沒有章名的「第3章」改寫成「第三章」、網址全換：判成同一章，進度對過去', () async {
