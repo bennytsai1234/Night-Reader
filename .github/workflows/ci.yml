@@ -122,10 +122,20 @@ jobs:
             echo "::error::No test files found."
             exit 1
           fi
-          # 先寫成檔案：分組程式出錯時這一步要失敗，不能當成沒分到檔。
-          printf '%s\0' "${files[@]}" |
-            python3 .github/scripts/test_shards.py "$SHARD" "$SHARDS" > "$RUNNER_TEMP/shard"
-          mapfile -d '' -t shard < "$RUNNER_TEMP/shard"
+          shard=()
+          if [ -f .github/scripts/test_shards.py ]; then
+            # 先寫成檔案：分組程式出錯時這一步要失敗，不能當成沒分到檔。
+            printf '%s\0' "${files[@]}" |
+              python3 .github/scripts/test_shards.py "$SHARD" "$SHARDS" > "$RUNNER_TEMP/shard"
+            mapfile -d '' -t shard < "$RUNNER_TEMP/shard"
+          else
+            # 補發舊版時流程是新的、內容是舊提交，還沒有分組程式，就照檔名輪流分。
+            for i in "${!files[@]}"; do
+              if [ $(( i % SHARDS + 1 )) -eq "$SHARD" ]; then
+                shard+=("${files[$i]}")
+              fi
+            done
+          fi
           echo "${#shard[@]} of ${#files[@]} test files"
           # 要跑的檔少時只用前幾份，這一份可能分不到；不帶檔名的 flutter test 會跑全套。
           if [ ${#shard[@]} -eq 0 ]; then
