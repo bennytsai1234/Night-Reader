@@ -204,12 +204,7 @@ class ComicProgressSync {
     if (pulled == null || !pulled.isCurrent || _disposed) return;
     final now = current();
     if (now == null || !sameSpot(now, since)) return;
-    final index = pulled.progress.chapterIndexIn(
-      titles(),
-      ids: ids(),
-      reversed: book.getReverseToc(),
-    );
-    final page = pulled.progress.charOffset;
+    final (index, page) = _targetOf(pulled);
     if (shouldJump(now, index, page)) {
       final suggestion = ++_suggestions;
       final all = titles();
@@ -223,18 +218,23 @@ class ComicProgressSync {
     await _jumpIfStill(pulled, since);
   }
 
+  /// 另一台讀到這本書的第幾話、第幾張。
+  (int, int) _targetOf(PulledProgress pulled) => (
+    pulled.progress.chapterIndexIn(
+      titles(),
+      ids: ids(),
+      reversed: book.getReverseToc(),
+    ),
+    pulled.progress.charOffset,
+  );
+
   /// 按了「跳過去」：讀者從 [since] 之後沒捲過、還是同一筆、同一個同步
   /// 空間，就跳到那一話那一張，存好、記成同步過。
   Future<void> _jumpIfStill(PulledProgress? pulled, ComicLocation since) async {
     if (pulled == null || !pulled.isCurrent || _disposed) return;
     final now = current();
     if (now == null || !sameSpot(now, since)) return;
-    final index = pulled.progress.chapterIndexIn(
-      titles(),
-      ids: ids(),
-      reversed: book.getReverseToc(),
-    );
-    final page = pulled.progress.charOffset;
+    final (index, page) = _targetOf(pulled);
     if (shouldJump(now, index, page)) {
       // 那一話載不下來、不能讀而換到別話、張數不夠：沒接上，不記成同步過，
       // 下次回到前景再抓。

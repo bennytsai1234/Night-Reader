@@ -8,7 +8,7 @@ import '../../theme/app_tokens.dart';
 /// 選取時填色與外框一起淡入，勾號在選取的第一幀就出現。淡的是填色那一層
 /// 的透明度，圓本身畫在獨立的繪製層裡：一幀同時有好幾個圓圈在動時，每一幀
 /// 只換圖層的透明度，不重建、不重畫圓（ADR 0037 策略二）。
-class SelectionCircle extends StatefulWidget {
+class SelectionCircle extends StatelessWidget {
   const SelectionCircle({super.key, required this.selected});
 
   static const double size = 22;
@@ -16,10 +16,55 @@ class SelectionCircle extends StatefulWidget {
   final bool selected;
 
   @override
-  State<SelectionCircle> createState() => _SelectionCircleState();
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final chrome = AppChrome.of(context);
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: SizedBox.square(
+        dimension: size,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            // 未選取的外框一直在，選取的填色與外框疊在上面淡入。
+            DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: chrome.sectionText, width: 1.5),
+              ),
+            ),
+            SelectionFill(
+              selected: selected,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: scheme.primary,
+                  border: Border.all(color: scheme.primary, width: 1.5),
+                ),
+              ),
+            ),
+            if (selected)
+              Icon(Icons.check_rounded, size: 16, color: scheme.onPrimary),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
-class _SelectionCircleState extends State<SelectionCircle>
+/// 選取時淡入、取消時淡出的那一層：[child] 畫在獨立的繪製層裡，只換圖層的
+/// 透明度。系統關閉動畫時直接到位。
+class SelectionFill extends StatefulWidget {
+  const SelectionFill({super.key, required this.selected, required this.child});
+
+  final bool selected;
+  final Widget child;
+
+  @override
+  State<SelectionFill> createState() => _SelectionFillState();
+}
+
+class _SelectionFillState extends State<SelectionFill>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller = AnimationController(
     vsync: this,
@@ -32,7 +77,7 @@ class _SelectionCircleState extends State<SelectionCircle>
   );
 
   @override
-  void didUpdateWidget(SelectionCircle oldWidget) {
+  void didUpdateWidget(SelectionFill oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.selected == oldWidget.selected) return;
     if (MediaQuery.disableAnimationsOf(context)) {
@@ -51,40 +96,8 @@ class _SelectionCircleState extends State<SelectionCircle>
   }
 
   @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final chrome = AppChrome.of(context);
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: SizedBox.square(
-        dimension: SelectionCircle.size,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            // 未選取的外框一直在，選取的填色與外框疊在上面淡入。
-            DecoratedBox(
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: chrome.sectionText, width: 1.5),
-              ),
-            ),
-            FadeTransition(
-              opacity: _fill,
-              child: RepaintBoundary(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: scheme.primary,
-                    border: Border.all(color: scheme.primary, width: 1.5),
-                  ),
-                ),
-              ),
-            ),
-            if (widget.selected)
-              Icon(Icons.check_rounded, size: 16, color: scheme.onPrimary),
-          ],
-        ),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => FadeTransition(
+    opacity: _fill,
+    child: RepaintBoundary(child: widget.child),
+  );
 }

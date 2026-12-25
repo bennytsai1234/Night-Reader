@@ -17,6 +17,7 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:night_reader/shared/widgets/app_state_view.dart';
+import 'package:night_reader/shared/widgets/fade_switch.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
@@ -152,7 +153,7 @@ class _LogPageState extends State<LogPage> {
           ),
         ],
       ),
-      body: _LogFadeSwitch(child: _buildBody(context)),
+      body: FadeSwitch(child: _buildBody(context)),
     );
   }
 
@@ -273,26 +274,6 @@ class _LogPageState extends State<LogPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
-  }
-}
-
-/// 轉圈、內容與錯誤之間的切換整片淡入淡出（ADR 0025）：讀檔完成時內容一格
-/// 冒出來會像是跳變；系統關閉動畫時直接到位（`motion.md`「時長與曲線」）。
-class _LogFadeSwitch extends StatelessWidget {
-  const _LogFadeSwitch({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedSwitcher(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : AppMotion.fade,
-      switchInCurve: AppMotion.fadeCurve,
-      switchOutCurve: AppMotion.fadeCurve,
-      child: child,
-    );
   }
 }
 

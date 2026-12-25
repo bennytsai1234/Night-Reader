@@ -364,16 +364,7 @@ class _ReaderReplaceRulePageState extends State<ReaderReplaceRulePage> {
       duration: duration,
       switchInCurve: AppMotion.menuCurve,
       switchOutCurve: AppMotion.exitCurve,
-      transitionBuilder: (child, animation) => AnimatedBuilder(
-        animation: animation,
-        child: child,
-        builder: (context, child) => GlassSlide(
-          shown: animation.value,
-          edge: AxisDirection.down,
-          gap: gap,
-          child: child!,
-        ),
-      ),
+      transitionBuilder: GlassSlide.fromBottom(gap),
       child: _editing
           ? ReaderReplaceRuleSelectBar(
               key: const ValueKey('replace-rule-select-bar'),

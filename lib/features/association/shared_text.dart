@@ -17,3 +17,11 @@ const int sharedSearchMaxChars = 100;
 /// `MainActivity` 把選字 intent 換成帶這個類型的文字分享，Dart 端看到它
 /// 一定帶進搜尋頁，即使選到的是一條網址（[sharedSearchQuery] 後再搜）。
 const String processTextMimeType = 'text/x-night-reader-search';
+
+/// [text] 是不是有主機的 http(s) 網址。
+bool isWebLink(String text) {
+  final uri = Uri.tryParse(text);
+  return uri != null &&
+      (uri.scheme == 'http' || uri.scheme == 'https') &&
+      uri.host.isNotEmpty;
+}

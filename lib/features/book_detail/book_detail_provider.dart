@@ -737,8 +737,7 @@ class BookDetailProvider extends ChangeNotifier {
         _allChapters = chapters;
       } catch (e) {
         if (epoch != _bookEpoch) return;
-        final needsLogin =
-            e is LoginCheckException || LoginCheckException.describes('$e');
+        final needsLogin = LoginCheckException.describes('$e');
         _fetchIssue = needsLogin
             ? _FetchIssue.tocNeedsLogin
             : _FetchIssue.tocFailed;

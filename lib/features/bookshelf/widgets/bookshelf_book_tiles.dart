@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:night_reader/shared/widgets/glass/tab_bar_look.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
+import 'package:night_reader/shared/widgets/lists/selection_circle.dart';
 import 'package:night_reader/shared/widgets/text/ui_text.dart';
 import 'package:night_reader/core/models/book/book.dart';
 import 'package:night_reader/core/download/book_update_service.dart';
@@ -47,7 +48,7 @@ String bookshelfTitleText(BuildContext context, String name) =>
 /// 選取時填色與勾號一起淡入（同書源管理的勾選圈）：畫在獨立繪製層裡的
 /// 填色只換圖層透明度，一幀同時有好幾張書卡在動時每一幀不重建、不重畫圓
 /// （ADR 0037 策略二）。
-class BookshelfCheckMark extends StatefulWidget {
+class BookshelfCheckMark extends StatelessWidget {
   const BookshelfCheckMark({
     super.key,
     required this.selected,
@@ -62,47 +63,11 @@ class BookshelfCheckMark extends StatefulWidget {
   final bool onCover;
 
   @override
-  State<BookshelfCheckMark> createState() => _BookshelfCheckMarkState();
-}
-
-class _BookshelfCheckMarkState extends State<BookshelfCheckMark>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller = AnimationController(
-    vsync: this,
-    duration: AppMotion.menu,
-    value: widget.selected ? 1 : 0,
-  );
-  late final Animation<double> _fill = CurvedAnimation(
-    parent: _controller,
-    curve: AppMotion.menuCurve,
-  );
-
-  @override
-  void didUpdateWidget(BookshelfCheckMark oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.selected == oldWidget.selected) return;
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _controller.value = widget.selected ? 1 : 0;
-    } else if (widget.selected) {
-      _controller.forward();
-    } else {
-      _controller.reverse();
-    }
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final chrome = AppChrome.of(context);
-    final onCover = widget.onCover;
     return SizedBox.square(
-      dimension: BookshelfCheckMark.size,
+      dimension: size,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -121,25 +86,23 @@ class _BookshelfCheckMarkState extends State<BookshelfCheckMark>
               ),
             ),
           ),
-          FadeTransition(
-            opacity: _fill,
-            child: RepaintBoundary(
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: scheme.primary,
-                      border: Border.all(
-                        color: onCover ? AppPalette.paper50 : scheme.primary,
-                        width: 1.5,
-                      ),
+          SelectionFill(
+            selected: selected,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: scheme.primary,
+                    border: Border.all(
+                      color: onCover ? AppPalette.paper50 : scheme.primary,
+                      width: 1.5,
                     ),
                   ),
-                  Icon(Icons.check_rounded, size: 16, color: scheme.onPrimary),
-                ],
-              ),
+                ),
+                Icon(Icons.check_rounded, size: 16, color: scheme.onPrimary),
+              ],
             ),
           ),
         ],

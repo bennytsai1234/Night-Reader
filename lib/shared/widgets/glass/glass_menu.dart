@@ -76,6 +76,23 @@ class GlassMenuDivider<T> extends GlassMenuEntry<T> {
   const GlassMenuDivider();
 }
 
+/// 清單第 [index] 項（共 [count] 項）的「上移」「下移」，值是 `up`、`down`；
+/// 已經在頭尾的那一個不能按。
+List<GlassMenuItem<String>> moveMenuItems(int index, int count) => [
+  GlassMenuItem(
+    value: 'up',
+    label: '上移',
+    icon: Icons.arrow_upward_rounded,
+    enabled: index > 0,
+  ),
+  GlassMenuItem(
+    value: 'down',
+    label: '下移',
+    icon: Icons.arrow_downward_rounded,
+    enabled: index < count - 1,
+  ),
+];
+
 /// 從 [anchor]（全域座標）旁邊彈出玻璃選單，取代 [PopupMenuButton]。
 Future<T?> showGlassMenu<T>({
   required BuildContext context,

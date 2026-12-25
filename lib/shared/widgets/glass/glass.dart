@@ -241,6 +241,19 @@ class GlassSlide extends StatefulWidget {
     required this.child,
   });
 
+  /// [AnimatedSwitcher] 換上的內容從畫面下方滑進來、滑出去。
+  static AnimatedSwitcherTransitionBuilder fromBottom(double gap) =>
+      (child, animation) => AnimatedBuilder(
+        animation: animation,
+        child: child,
+        builder: (context, child) => GlassSlide(
+          shown: animation.value,
+          edge: AxisDirection.down,
+          gap: gap,
+          child: child!,
+        ),
+      );
+
   final double shown;
   final AxisDirection edge;
   final double gap;
