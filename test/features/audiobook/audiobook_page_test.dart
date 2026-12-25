@@ -33,6 +33,7 @@ import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/heavy.dart';
+import '../../support/real_work.dart';
 import 'audiobook_test_doubles.dart';
 
 const _sourceUrl = 'https://audio.test';
@@ -122,8 +123,10 @@ void main() {
 
   /// 讓播放器讀完資料庫，再把骨架換場播完。
   Future<void> settle(WidgetTester tester) async {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 300)),
+    await waitForRealWork(
+      tester,
+      () => openedOrFailed(world.player),
+      limit: const Duration(milliseconds: 300),
     );
     for (var i = 0; i < 20; i++) {
       await tester.pump(const Duration(milliseconds: 50));

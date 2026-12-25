@@ -534,16 +534,21 @@ Future<void> settle(
 
 /// 等讀檔、背景解碼與分章時的一輪：推進 [duration]，等超過 [_quickRounds]
 /// 輪還沒好就多讓出一點真實時間。畫面一輪只花幾毫秒，機器忙時背景的工作
-/// 要好幾秒，只數輪數會在它做完前就放棄。
+/// 要好幾秒，只數輪數會在它做完前就放棄。正文排版每一幀只做一點，讓出的這段
+/// 時間也接著畫，不睡著等。
 Future<void> settleRound(
   WidgetTester tester,
   int round, [
   Duration duration = const Duration(milliseconds: 100),
 ]) async {
   if (round >= _quickRounds) {
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(milliseconds: 100)),
-    );
+    final waited = Stopwatch()..start();
+    while (waited.elapsed < const Duration(milliseconds: 100)) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 1)),
+      );
+      await tester.pump();
+    }
   }
   await settle(tester, duration);
 }
