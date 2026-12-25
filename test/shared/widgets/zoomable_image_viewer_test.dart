@@ -7,6 +7,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/zoomable_image_viewer.dart';
 
+import '../../support/opener.dart';
+
 final _pixel = MemoryImage(
   base64Decode(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA'
@@ -15,17 +17,12 @@ final _pixel = MemoryImage(
 );
 
 Future<void> open(WidgetTester tester, {bool showBackButton = false}) async {
-  await tester.pumpWidget(
-    MaterialApp(
-      home: Builder(
-        builder: (context) => TextButton(
-          onPressed: () => Navigator.of(context).push(
-            ZoomableImageViewer.route(_pixel, showBackButton: showBackButton),
-          ),
-          child: const Text('開'),
-        ),
-      ),
-    ),
+  await pumpOpener(
+    tester,
+    (context) => Navigator.of(
+      context,
+    ).push(ZoomableImageViewer.route(_pixel, showBackButton: showBackButton)),
+    label: '開',
   );
   await tester.tap(find.text('開'));
   await tester.pumpAndSettle();

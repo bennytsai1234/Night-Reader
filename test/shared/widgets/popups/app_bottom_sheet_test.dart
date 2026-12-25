@@ -8,6 +8,8 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 
+import '../../../support/opener.dart';
+
 void main() {
   testWidgets('a bottom sheet sits above the keyboard', (tester) async {
     tester.view.physicalSize = const Size(400, 800);
@@ -15,25 +17,18 @@ void main() {
     tester.view.viewInsets = const FakeViewPadding(bottom: 320);
     addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => AppBottomSheet.show<void>(
-                context: context,
-                title: '面板',
-                children: [
-                  for (var i = 0; i < 12; i++)
-                    TextField(key: ValueKey(i), decoration: null),
-                ],
-              ),
-              child: const Text('開啟'),
-            ),
-          ),
-        ),
+    await pumpOpener(
+      tester,
+      (context) => AppBottomSheet.show<void>(
+        context: context,
+        title: '面板',
+        children: [
+          for (var i = 0; i < 12; i++)
+            TextField(key: ValueKey(i), decoration: null),
+        ],
       ),
+      label: '開啟',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('開啟'));
     await tester.pumpAndSettle();

@@ -6,6 +6,8 @@ import 'package:night_reader/features/reader/features/menu/reader_menu_sheet.dar
 import 'package:night_reader/features/reader/features/settings/reader_settings_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/opener.dart';
+
 /// 閱讀選單與面板跟著每行字數對齊正文的左右邊。
 void main() {
   Future<ReaderSettingsController> settingsWith(int lineChars) async {
@@ -94,24 +96,16 @@ void main() {
       tester.view.physicalSize = const Size(1280, 880);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) => Center(
-              child: TextButton(
-                onPressed: () => ReaderMenuSheet.show<void>(
-                  context,
-                  settings: settings,
-                  // 裡面放一層接得到點擊的底，點面板時點到的是面板本身。
-                  builder: (_) => const SizedBox(
-                    key: Key('panel'),
-                    height: 200,
-                    child: ColoredBox(color: Colors.transparent),
-                  ),
-                ),
-                child: const Text('open'),
-              ),
-            ),
+      await pumpOpener(
+        tester,
+        (context) => ReaderMenuSheet.show<void>(
+          context,
+          settings: settings,
+          // 裡面放一層接得到點擊的底，點面板時點到的是面板本身。
+          builder: (_) => const SizedBox(
+            key: Key('panel'),
+            height: 200,
+            child: ColoredBox(color: Colors.transparent),
           ),
         ),
       );

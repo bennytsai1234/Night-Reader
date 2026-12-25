@@ -56,43 +56,28 @@ void main() {
     );
   });
 
-  test('詳情頁 init 找到多個元素時，後面的規則看得到全部', () async {
-    final source = BookSource.fromJson({
-      'bookSourceName': '一組元素',
-      'bookSourceUrl': 'https://ge.test',
-      'ruleBookInfo': {
-        'init': 'class.list@tag.li',
-        'name': 'class.t.1@text',
-        'author': 'class.t.0@text',
-      },
+  for (final (what, init, author) in [
+    ('找到多個元素時，後面的規則看得到全部', 'class.list@tag.li', 'class.t.0@text'),
+    ('用 XPath 找到多個節點時照網頁讀，不當成 JSON', '//ol/li', '//li[1]/a/text()'),
+  ]) {
+    test('詳情頁 init $what', () async {
+      final source = BookSource.fromJson({
+        'bookSourceName': '一組元素',
+        'bookSourceUrl': 'https://ge.test',
+        'ruleBookInfo': {
+          'init': init,
+          'name': 'class.t.1@text',
+          'author': author,
+        },
+      });
+      final book = await BookInfoParser.parse(
+        source: source,
+        book: Book(bookUrl: 'https://ge.test/b/1', origin: 'https://ge.test'),
+        body: html,
+        baseUrl: 'https://ge.test/b/1',
+      );
+      expect(book.name, '乙書');
+      expect(book.author, '甲書');
     });
-    final book = await BookInfoParser.parse(
-      source: source,
-      book: Book(bookUrl: 'https://ge.test/b/1', origin: 'https://ge.test'),
-      body: html,
-      baseUrl: 'https://ge.test/b/1',
-    );
-    expect(book.name, '乙書');
-    expect(book.author, '甲書');
-  });
-
-  test('詳情頁 init 用 XPath 找到多個節點時照網頁讀，不當成 JSON', () async {
-    final source = BookSource.fromJson({
-      'bookSourceName': '一組元素',
-      'bookSourceUrl': 'https://ge.test',
-      'ruleBookInfo': {
-        'init': '//ol/li',
-        'name': 'class.t.1@text',
-        'author': '//li[1]/a/text()',
-      },
-    });
-    final book = await BookInfoParser.parse(
-      source: source,
-      book: Book(bookUrl: 'https://ge.test/b/1', origin: 'https://ge.test'),
-      body: html,
-      baseUrl: 'https://ge.test/b/1',
-    );
-    expect(book.name, '乙書');
-    expect(book.author, '甲書');
-  });
+  }
 }

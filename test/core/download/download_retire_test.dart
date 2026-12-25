@@ -51,6 +51,14 @@ class _EmptyContentService extends BookSourceService {
   }
 }
 
+/// [book] 的書源。正文規則空白時不抓網頁（同 Legado），要有規則才會發出請求。
+BookSource _sourceOf(Book book, {String content = 'tag.body@text'}) =>
+    BookSource.fromJson({
+      'bookSourceName': '書源',
+      'bookSourceUrl': book.origin,
+      'ruleContent': {'content': content},
+    });
+
 Future<(bool?, bool?)> _workerWrites(
   SendPort port,
   BookRevision old,
@@ -192,12 +200,7 @@ void main() {
 
     final elapsed = await retireWhileStalled(
       book: book,
-      source: BookSource.fromJson({
-        'bookSourceName': '慢',
-        'bookSourceUrl': book.origin,
-        // 正文規則空白時不抓網頁（同 Legado），要有規則才會發出請求。
-        'ruleContent': {'content': 'tag.body@text'},
-      }),
+      source: _sourceOf(book),
       chapters: [
         for (var i = 0; i < 3; i++)
           BookChapter(
@@ -235,11 +238,7 @@ void main() {
       // 外層頁面立刻回來，規則 JS 再用 java.ajax 抓真正的正文，卡住。
       final elapsed = await retireWhileStalled(
         book: book,
-        source: BookSource.fromJson({
-          'bookSourceName': '規則 JS',
-          'bookSourceUrl': book.origin,
-          'ruleContent': {'content': "@js:java.ajax('$base/ajax/js')"},
-        }),
+        source: _sourceOf(book, content: "@js:java.ajax('$base/ajax/js')"),
         chapters: [
           BookChapter(
             url: '$base/outer/js',
@@ -266,14 +265,7 @@ void main() {
         name: '改網址時還在下載的書',
         isInBookshelf: true,
       );
-      await getIt<BookSourceDao>().upsert(
-        BookSource.fromJson({
-          'bookSourceName': '改',
-          'bookSourceUrl': book.origin,
-          // 正文規則空白時不抓網頁（同 Legado），要有規則才會發出請求。
-          'ruleContent': {'content': 'tag.body@text'},
-        }),
-      );
+      await getIt<BookSourceDao>().upsert(_sourceOf(book));
       await getIt<BookDao>().upsert(book);
       await getIt<ChapterDao>().insertChapters([
         BookChapter(
@@ -356,11 +348,7 @@ void main() {
         ),
       ];
       await getIt<BookSourceDao>().upsert(
-        BookSource.fromJson({
-          'bookSourceName': name,
-          'bookSourceUrl': book.origin,
-          'ruleContent': {'content': 'tag.p@text'},
-        }),
+        _sourceOf(book, content: 'tag.p@text'),
       );
       await getIt<BookDao>().upsert(book);
       await getIt<ChapterDao>().insertChapters(chapters);
@@ -580,14 +568,7 @@ void main() {
           bookUrl: book.bookUrl,
         ),
     ];
-    await getIt<BookSourceDao>().upsert(
-      BookSource.fromJson({
-        'bookSourceName': '暫停',
-        'bookSourceUrl': book.origin,
-        // 正文規則空白時不抓網頁（同 Legado），要有規則才會發出請求。
-        'ruleContent': {'content': 'tag.body@text'},
-      }),
-    );
+    await getIt<BookSourceDao>().upsert(_sourceOf(book));
     await getIt<BookDao>().upsert(book);
     await getIt<ChapterDao>().insertChapters(chapters);
     final service = DownloadService();
@@ -690,14 +671,7 @@ void main() {
               bookUrl: book.bookUrl,
             ),
         ];
-        await getIt<BookSourceDao>().upsert(
-          BookSource.fromJson({
-            'bookSourceName': '還原',
-            'bookSourceUrl': book.origin,
-            // 正文規則空白時不抓網頁（同 Legado），要有規則才會發出請求。
-            'ruleContent': {'content': 'tag.body@text'},
-          }),
-        );
+        await getIt<BookSourceDao>().upsert(_sourceOf(book));
         await getIt<BookDao>().upsert(book);
         await getIt<ChapterDao>().insertChapters(chapters);
         final service = DownloadService();

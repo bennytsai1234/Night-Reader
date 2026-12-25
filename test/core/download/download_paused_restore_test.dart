@@ -6,11 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:get_it/get_it.dart';
 import 'package:night_reader/core/constant/prefer_key.dart';
 import 'package:night_reader/core/database/app_database.dart';
-import 'package:night_reader/core/database/dao/book_dao.dart';
-import 'package:night_reader/core/database/dao/book_source_dao.dart';
-import 'package:night_reader/core/database/dao/chapter_dao.dart';
 import 'package:night_reader/core/database/dao/download_dao.dart';
-import 'package:night_reader/core/database/dao/reader_chapter_content_dao.dart';
+import 'package:night_reader/core/di/injection.dart';
 import 'package:night_reader/core/models/download_task.dart';
 import 'package:night_reader/core/download/download_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -23,15 +20,9 @@ void main() {
     SharedPreferences.setMockInitialValues({
       PreferKey.downloadsPausedAll: true,
     });
-    final getIt = GetIt.instance;
-    await getIt.reset();
+    await GetIt.instance.reset();
     db = AppDatabase.forTesting(NativeDatabase.memory());
-    getIt
-      ..registerSingleton<BookDao>(BookDao(db))
-      ..registerSingleton<BookSourceDao>(BookSourceDao(db))
-      ..registerSingleton<ChapterDao>(ChapterDao(db))
-      ..registerSingleton<ReaderChapterContentDao>(ReaderChapterContentDao(db))
-      ..registerSingleton<DownloadDao>(DownloadDao(db));
+    registerDatabase(db);
   });
 
   tearDownAll(() async {

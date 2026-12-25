@@ -8,15 +8,20 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setupTestDI();
 
-  String read(dynamic content, String rule, {Map<String, String>? vars}) {
-    final analyzer = AnalyzeRule().setContent(content);
-    vars?.forEach(analyzer.put);
+  T withRule<T>(dynamic content, T Function(AnalyzeRule rule) run) {
+    final rule = AnalyzeRule().setContent(content);
     try {
-      return analyzer.getString(rule);
+      return run(rule);
     } finally {
-      analyzer.dispose();
+      rule.dispose();
     }
   }
+
+  String read(dynamic content, String rule, {Map<String, String>? vars}) =>
+      withRule(content, (analyzer) {
+        vars?.forEach(analyzer.put);
+        return analyzer.getString(rule);
+      });
 
   group('JSON 內容', () {
     const json = '{"title":"第一章","links":{"reader":"/c/1"},"第一章":"錯誤"}';
@@ -44,23 +49,11 @@ void main() {
   // 的規則第一個字是 `:` 時去掉冒號、整段是正則；正則照 Java `Pattern` 的
   // 預設，`.` 不跨行、`^`／`$` 不逐行，寫了 `(?s)`、`(?m)` 才開。
   group('冒號開頭的整份內容正則', () {
-    List<dynamic> elements(dynamic content, String rule) {
-      final analyzer = AnalyzeRule().setContent(content);
-      try {
-        return analyzer.getElements(rule);
-      } finally {
-        analyzer.dispose();
-      }
-    }
+    List<dynamic> elements(dynamic content, String rule) =>
+        withRule(content, (analyzer) => analyzer.getElements(rule));
 
-    dynamic element(dynamic content, String rule) {
-      final analyzer = AnalyzeRule().setContent(content);
-      try {
-        return analyzer.getElement(rule);
-      } finally {
-        analyzer.dispose();
-      }
-    }
+    dynamic element(dynamic content, String rule) =>
+        withRule(content, (analyzer) => analyzer.getElement(rule));
 
     test('getElements 取出每一筆的分組', () {
       expect(elements('第1章\n第2章', r':第(\d+)章'), [

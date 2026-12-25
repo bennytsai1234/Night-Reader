@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/sync_store_blobs.dart';
+import '../../support/opener.dart';
 
 import 'package:night_reader/core/sync/google_drive_auth.dart';
 import 'package:night_reader/core/sync/sync_kind.dart';
@@ -341,20 +342,13 @@ void main() {
         googleAuth: auth ?? _Auth(),
         kinds: (_) => [EmptySourceKind()],
       );
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Builder(
-            builder: (context) => TextButton(
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute<void>(
-                  builder: (_) => SyncSpacePage(sync: sync),
-                ),
-              ),
-              child: const Text('上一頁'),
-            ),
-          ),
+      await pumpOpener(
+        tester,
+        (context) => Navigator.push(
+          context,
+          MaterialPageRoute<void>(builder: (_) => SyncSpacePage(sync: sync)),
         ),
+        label: '上一頁',
       );
       await tester.tap(find.text('上一頁'));
       await tester.pumpAndSettle();

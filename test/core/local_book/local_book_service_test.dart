@@ -22,6 +22,8 @@ import 'package:night_reader/core/utils/encoding_detect.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
+import '../../support/temp_roots.dart';
+
 class _DirPathProvider extends PathProviderPlatform {
   _DirPathProvider(this.path);
 
@@ -30,6 +32,44 @@ class _DirPathProvider extends PathProviderPlatform {
   @override
   Future<String?> getApplicationDocumentsPath() async => path;
 }
+
+const _chapterLength = 7500;
+
+/// 章名加上填滿 [_chapterLength] 個字的正文。
+String _chapter(String title) {
+  final bodyLength = _chapterLength - title.length - 2;
+  return '$title\n${'字' * bodyLength}\n';
+}
+
+/// 分章結果換成 [LocalBookService.chaptersOf] 要的範圍。
+List<({String title, int start, int end, bool isVolume})> _spansOf(
+  TxtSplitResult split,
+) => [
+  for (final chapter in split.chapters)
+    (
+      title: chapter['title'] as String,
+      start: chapter['start'] as int,
+      end: chapter['end'] as int,
+      isVolume: chapter['isVolume'] == true,
+    ),
+];
+
+/// 書架上的本地書，原檔是 [file]。
+Book _bookOf(
+  File file, {
+  required String name,
+  String? charset,
+  String? intro,
+}) => Book(
+  bookUrl: 'local://${file.path}',
+  origin: 'local',
+  originName: '本地',
+  name: name,
+  author: '本地',
+  isInBookshelf: true,
+  charset: charset,
+  intro: intro,
+);
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -515,11 +555,7 @@ void main() {
   });
 
   test('手動改編碼：重新解碼分章，閱讀進度、書籤與標註留在同一章', () async {
-    final dir = await Directory.systemTemp.createTemp('local_book_charset');
-    addTearDown(() async {
-      await LocalBookService().closeOpenFile();
-      await dir.delete(recursive: true);
-    });
+    final dir = await localBookFolder();
     final file = File(p.join(dir.path, '書.txt'));
     String body(String marker) => '　　$marker${'正文內容。' * 4000}\n';
     final text =
@@ -531,24 +567,8 @@ void main() {
     // 模擬認錯編碼的書：整本照大端序解、分不出章，只照字數切。
     final wrong = await TxtParser(file).splitChapters(charset: 'UTF-16BE');
     expect(wrong.chapters.length, greaterThan(1));
-    final book = Book(
-      bookUrl: 'local://${file.path}',
-      origin: 'local',
-      originName: '本地',
-      name: '書',
-      author: '本地',
-      isInBookshelf: true,
-      charset: 'UTF-16BE',
-    );
-    final wrongChapters = LocalBookService().chaptersOf(book, [
-      for (final chapter in wrong.chapters)
-        (
-          title: chapter['title'] as String,
-          start: chapter['start'] as int,
-          end: chapter['end'] as int,
-          isVolume: false,
-        ),
-    ]);
+    final book = _bookOf(file, name: '書', charset: 'UTF-16BE');
+    final wrongChapters = LocalBookService().chaptersOf(book, _spansOf(wrong));
     await bookDao.upsert(book);
     await chapterDao.insertChapters(wrongChapters);
 
@@ -664,27 +684,15 @@ void main() {
       ),
     );
     final wrong = await TxtParser(file).splitChapters(charset: 'UTF-16BE');
-    final book = Book(
-      bookUrl: 'local://${file.path}',
-      origin: 'local',
-      originName: '本地',
+    final book = _bookOf(
+      file,
       name: '簡介',
-      author: '本地',
-      isInBookshelf: true,
       charset: 'UTF-16BE',
       intro: wrong.intro,
     );
     await bookDao.upsert(book);
     await chapterDao.insertChapters(
-      LocalBookService().chaptersOf(book, [
-        for (final chapter in wrong.chapters)
-          (
-            title: chapter['title'] as String,
-            start: chapter['start'] as int,
-            end: chapter['end'] as int,
-            isVolume: false,
-          ),
-      ]),
+      LocalBookService().chaptersOf(book, _spansOf(wrong)),
     );
 
     final updated = await LocalBookService().changeCharset(
@@ -698,27 +706,15 @@ void main() {
   });
 
   test('改編碼後章內位置照新章裡的位元組位置重算，不會用舊章的比例跳到一半', () async {
-    final dir = await Directory.systemTemp.createTemp(
-      'local_book_charset_ratio',
-    );
-    addTearDown(() async {
-      await LocalBookService().closeOpenFile();
-      await dir.delete(recursive: true);
-    });
+    final dir = await localBookFolder();
     final file = File(p.join(dir.path, '書.txt'));
-    const chapterLength = 7500;
-    String chapter(String title) {
-      final bodyLength = chapterLength - title.length - 2;
-      return '$title\n${'字' * bodyLength}\n';
-    }
-
     final text = [
-      chapter('第一章 開始'),
-      chapter('第二章 中間'),
-      chapter('第三章 轉折'),
-      chapter('第四章 結束'),
+      _chapter('第一章 開始'),
+      _chapter('第二章 中間'),
+      _chapter('第三章 轉折'),
+      _chapter('第四章 結束'),
     ].join();
-    expect(text.length, chapterLength * 4);
+    expect(text.length, _chapterLength * 4);
     await file.writeAsBytes(EncodingDetect.encodeWithCharset(text, 'UTF-16LE'));
 
     // 正確編碼的新目錄：四章，每章 7500 個字（UTF-16 一個字 2 位元組）。
@@ -730,35 +726,20 @@ void main() {
       '第四章 結束',
     ]);
     final thirdStart = correct.chapters[2]['start'] as int;
-    expect(thirdStart, chapterLength * 2 * 2);
+    expect(thirdStart, _chapterLength * 2 * 2);
 
     // 模擬認錯編碼：整本照大端序解成一個 3 萬字的「正文」。
     final wrong = await TxtParser(file).splitChapters(charset: 'UTF-16BE');
     expect(wrong.chapters, hasLength(1));
     expect(wrong.chapters.single['title'], '正文');
-    final book = Book(
-      bookUrl: 'local://${file.path}',
-      origin: 'local',
-      originName: '本地',
-      name: '書',
-      author: '本地',
-      isInBookshelf: true,
-      charset: 'UTF-16BE',
-    );
-    final wrongChapters = LocalBookService().chaptersOf(book, [
-      (
-        title: wrong.chapters.single['title'] as String,
-        start: wrong.chapters.single['start'] as int,
-        end: wrong.chapters.single['end'] as int,
-        isVolume: false,
-      ),
-    ]);
+    final book = _bookOf(file, name: '書', charset: 'UTF-16BE');
+    final wrongChapters = LocalBookService().chaptersOf(book, _spansOf(wrong));
     await bookDao.upsert(book);
     await chapterDao.insertChapters(wrongChapters);
 
     // 讀到舊章（整本）的一半：位元組位置剛好是新目錄第三章的開頭。
     final oldOffset = thirdStart ~/ 2;
-    expect(oldOffset, chapterLength * 2);
+    expect(oldOffset, _chapterLength * 2);
     await bookDao.updateProgress(book.bookUrl, 0, '正文', oldOffset);
     final bookmark = await bookmarkDao.add(
       Bookmark(
@@ -794,46 +775,18 @@ void main() {
   });
 
   test('書籤與標註記的是顯示章名（繁簡轉換後）時，照章名對回舊目錄再換算', () async {
-    final dir = await Directory.systemTemp.createTemp(
-      'local_book_charset_titles',
-    );
-    addTearDown(() async {
-      await LocalBookService().closeOpenFile();
-      await dir.delete(recursive: true);
-    });
+    final dir = await localBookFolder();
     final file = File(p.join(dir.path, '書.txt'));
-    const chapterLength = 7500;
-    String chapter(String title) {
-      final bodyLength = chapterLength - title.length - 2;
-      return '$title\n${'字' * bodyLength}\n';
-    }
-
     final text = [
-      chapter('第一章 开始'),
-      chapter('第二章 中间'),
-      chapter('第三章 后来'),
-      chapter('第四章 结束'),
+      _chapter('第一章 开始'),
+      _chapter('第二章 中间'),
+      _chapter('第三章 后来'),
+      _chapter('第四章 结束'),
     ].join();
     await file.writeAsBytes(EncodingDetect.encodeWithCharset(text, 'UTF-16LE'));
-    final book = Book(
-      bookUrl: 'local://${file.path}',
-      origin: 'local',
-      originName: '本地',
-      name: '書',
-      author: '本地',
-      isInBookshelf: true,
-      charset: 'UTF-16LE',
-    );
+    final book = _bookOf(file, name: '書', charset: 'UTF-16LE');
     final parsed = await TxtParser(file).splitChapters(charset: 'UTF-16LE');
-    final chapters = LocalBookService().chaptersOf(book, [
-      for (final chapter in parsed.chapters)
-        (
-          title: chapter['title'] as String,
-          start: chapter['start'] as int,
-          end: chapter['end'] as int,
-          isVolume: false,
-        ),
-    ]);
+    final chapters = LocalBookService().chaptersOf(book, _spansOf(parsed));
     await bookDao.upsert(book);
     await chapterDao.insertChapters(chapters);
 
@@ -1188,15 +1141,7 @@ void main() {
         chapterIndex: 1,
         charOffset: 7,
       );
-      final chapters = LocalBookService().chaptersOf(book, [
-        for (final chapter in split.chapters)
-          (
-            title: chapter['title'] as String,
-            start: chapter['start'] as int,
-            end: chapter['end'] as int,
-            isVolume: chapter['isVolume'] == true,
-          ),
-      ]);
+      final chapters = LocalBookService().chaptersOf(book, _spansOf(split));
       await bookDao.upsert(book);
       await chapterDao.insertChapters(chapters);
 

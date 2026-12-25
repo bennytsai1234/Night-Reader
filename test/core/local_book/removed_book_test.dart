@@ -136,6 +136,11 @@ void main() {
     BookCoverStorageService.bookStorageKey(book),
   );
 
+  Future<List<String>> coversOf(Book book) async => [
+    for (final file in (await assetsOf(book)).listSync())
+      if (p.basename(file.path).startsWith('cover')) file.path,
+  ];
+
   Future<void> expectNothingLeft(Book book) async {
     expect(await books.getAll(), isEmpty, reason: '書不能回來');
     expect(await library(), isEmpty, reason: '新檔、舊檔與紀錄都不留');
@@ -642,10 +647,7 @@ void main() {
 
       await LocalBookService.recoverInterruptedUpdates(books);
 
-      final covers = [
-        for (final file in (await assetsOf(book)).listSync())
-          if (p.basename(file.path).startsWith('cover')) file.path,
-      ];
+      final covers = await coversOf(book);
       expect(await File(covers.single).readAsBytes(), [kept]);
       expect(
         (await books.getByUrl(book.bookUrl))!.coverLocalPath,
@@ -671,14 +673,7 @@ void main() {
       final cover = (await books.getByUrl(book.bookUrl))!.coverLocalPath;
       expect(cover, isNotNull, reason: '新檔的封面要記進書裡');
       expect(await File(cover!).readAsBytes(), after.$2);
-      expect(
-        [
-          for (final file in (await assetsOf(book)).listSync())
-            if (p.basename(file.path).startsWith('cover')) file.path,
-        ],
-        [cover],
-        reason: '舊封面不留',
-      );
+      expect(await coversOf(book), [cover], reason: '舊封面不留');
     });
   }
 
@@ -698,13 +693,7 @@ void main() {
 
     final cover = (await books.getByUrl(book.bookUrl))!.coverLocalPath!;
     expect(await File(cover).readAsBytes(), [9, 9]);
-    expect(
-      [
-        for (final file in (await assetsOf(book)).listSync())
-          if (p.basename(file.path).startsWith('cover')) file.path,
-      ],
-      [cover],
-    );
+    expect(await coversOf(book), [cover]);
   });
 
   test('EPUB 裡沒有文字、匯入失敗：不留下轉到一半的資料', () async {

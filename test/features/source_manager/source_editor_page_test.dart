@@ -21,6 +21,8 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/press_ink.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/opener.dart';
+
 void main() {
   late AppDatabase db;
   late BookSourceDao dao;
@@ -55,24 +57,16 @@ void main() {
     BookSource? source, {
     ValueChanged<String>? onSaved,
   }) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) =>
-                      SourceEditorPage(source: source, onSaved: onSaved),
-                ),
-              ),
-              child: const Text('開啟'),
-            ),
-          ),
+    await pumpOpener(
+      tester,
+      (context) => Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => SourceEditorPage(source: source, onSaved: onSaved),
         ),
       ),
+      label: '開啟',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('開啟'));
     await tester.pumpAndSettle();

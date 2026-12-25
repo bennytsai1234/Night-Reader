@@ -7,30 +7,25 @@ import 'package:night_reader/shared/theme/app_tokens.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass_menu.dart';
 
+import '../../../support/opener.dart';
+
 void main() {
   testWidgets('labels stay put whether a toggle item is on or off', (
     tester,
   ) async {
     Future<double> labelLeft({required bool on}) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: TextButton(
-                onPressed: () => showGlassMenu<String>(
-                  context: context,
-                  anchor: const Rect.fromLTWH(20, 20, 40, 40),
-                  entries: [
-                    const GlassMenuItem(value: '檢查更新', label: '檢查更新'),
-                    GlassMenuItem(value: '自動', label: '自動檢查更新', checked: on),
-                  ],
-                ),
-                child: const Text('開'),
-              ),
-            ),
-          ),
+      await pumpOpener(
+        tester,
+        (context) => showGlassMenu<String>(
+          context: context,
+          anchor: const Rect.fromLTWH(20, 20, 40, 40),
+          entries: [
+            const GlassMenuItem(value: '檢查更新', label: '檢查更新'),
+            GlassMenuItem(value: '自動', label: '自動檢查更新', checked: on),
+          ],
         ),
+        label: '開',
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
       );
       await tester.tap(find.text('開'));
       await tester.pumpAndSettle();
@@ -47,32 +42,25 @@ void main() {
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => showGlassMenu<String>(
-                context: context,
-                anchor: const Rect.fromLTWH(20, 20, 40, 40),
-                entries: const [
-                  GlassMenuItem(value: '網格', label: '網格', checked: true),
-                  GlassMenuItem(value: '列表', label: '列表', checked: false),
-                  GlassMenuItem(
-                    value: '統一封面',
-                    label: '統一封面',
-                    checked: true,
-                    toggle: true,
-                  ),
-                  GlassMenuItem(value: '選取', label: '選取'),
-                ],
-              ),
-              child: const Text('開'),
-            ),
+    await pumpOpener(
+      tester,
+      (context) => showGlassMenu<String>(
+        context: context,
+        anchor: const Rect.fromLTWH(20, 20, 40, 40),
+        entries: const [
+          GlassMenuItem(value: '網格', label: '網格', checked: true),
+          GlassMenuItem(value: '列表', label: '列表', checked: false),
+          GlassMenuItem(
+            value: '統一封面',
+            label: '統一封面',
+            checked: true,
+            toggle: true,
           ),
-        ),
+          GlassMenuItem(value: '選取', label: '選取'),
+        ],
       ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('開'));
     await tester.pumpAndSettle();
@@ -100,30 +88,23 @@ void main() {
     addTearDown(tester.view.reset);
     String? picked;
 
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () async {
-                picked = await showContextPreviewMenu<String>(
-                  context: context,
-                  sourceRect: const Rect.fromLTWH(40, 40, 100, 140),
-                  preview: const ColoredBox(color: Colors.brown),
-                  entries: [
-                    for (var i = 0; i < 6; i++)
-                      GlassMenuItem(value: '項目$i', label: '項目$i'),
-                    const GlassMenuDivider(),
-                    const GlassMenuItem(value: '移出書架', label: '移出書架'),
-                  ],
-                );
-              },
-              child: const Text('長按'),
-            ),
-          ),
-        ),
-      ),
+    await pumpOpener(
+      tester,
+      (context) async {
+        picked = await showContextPreviewMenu<String>(
+          context: context,
+          sourceRect: const Rect.fromLTWH(40, 40, 100, 140),
+          preview: const ColoredBox(color: Colors.brown),
+          entries: [
+            for (var i = 0; i < 6; i++)
+              GlassMenuItem(value: '項目$i', label: '項目$i'),
+            const GlassMenuDivider(),
+            const GlassMenuItem(value: '移出書架', label: '移出書架'),
+          ],
+        );
+      },
+      label: '長按',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('長按'));
     await tester.pumpAndSettle();
@@ -212,23 +193,16 @@ void main() {
   testWidgets('the lifted preview shadow grows and shrinks with the lift', (
     tester,
   ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => showContextPreviewMenu<String>(
-                context: context,
-                sourceRect: const Rect.fromLTWH(40, 200, 100, 140),
-                preview: const ColoredBox(color: Colors.brown),
-                entries: const [GlassMenuItem(value: '刪除', label: '刪除')],
-              ),
-              child: const Text('長按'),
-            ),
-          ),
-        ),
+    await pumpOpener(
+      tester,
+      (context) => showContextPreviewMenu<String>(
+        context: context,
+        sourceRect: const Rect.fromLTWH(40, 200, 100, 140),
+        preview: const ColoredBox(color: Colors.brown),
+        entries: const [GlassMenuItem(value: '刪除', label: '刪除')],
       ),
+      label: '長按',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     BoxShadow shadow() {
       final box = tester.widget<DecoratedBox>(
@@ -285,23 +259,16 @@ void main() {
     addTearDown(tester.view.reset);
     // 靠近畫面底部：預覽要往上推才放得下選單，途中位置一直在變。
     const source = Rect.fromLTWH(40.3, 700.7, 100, 140);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => showContextPreviewMenu<String>(
-                context: context,
-                sourceRect: source,
-                preview: const Text('預覽'),
-                entries: const [GlassMenuItem(value: '刪除', label: '刪除')],
-              ),
-              child: const Text('長按'),
-            ),
-          ),
-        ),
+    await pumpOpener(
+      tester,
+      (context) => showContextPreviewMenu<String>(
+        context: context,
+        sourceRect: source,
+        preview: const Text('預覽'),
+        entries: const [GlassMenuItem(value: '刪除', label: '刪除')],
       ),
+      label: '長按',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     // 預覽不縮放（字不必每一幀重建），位置落在整數個實體像素上；
     // getRect 經過所有的變形，量到的是畫面上的大小。回傳這一幀的上緣。

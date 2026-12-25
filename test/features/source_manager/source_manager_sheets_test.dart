@@ -13,6 +13,8 @@ import 'package:night_reader/shared/theme/app_style.dart';
 import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../support/opener.dart';
+
 /// 書源管理裡原本塞在提示框的表單，改成底部面板之後的行為。
 void main() {
   late AppDatabase db;
@@ -67,18 +69,11 @@ void main() {
     WidgetTester tester,
     Future<void> Function(BuildContext context) show,
   ) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.kraft, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => show(context),
-              child: const Text('開'),
-            ),
-          ),
-        ),
-      ),
+    await pumpOpener(
+      tester,
+      (context) => show(context),
+      label: '開',
+      theme: buildAppTheme(AppStyle.kraft, Brightness.light),
     );
     await tester.tap(find.text('開'));
     await tester.pumpAndSettle();

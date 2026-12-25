@@ -14,6 +14,8 @@ import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../support/opener.dart';
+
 class _NoSources extends Fake implements BookSourceDao {
   @override
   Future<List<BookSource>> getAll() async => const [];
@@ -78,51 +80,41 @@ void main() {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () {
-                if (reader) {
-                  ReaderMenuSheet.show<void>(
-                    context,
-                    settings: readerSettings,
-                    builder: (_) => PopScope(
-                      canPop: canPop,
-                      child: ReaderSheetScaffold(
-                        title: '面板',
-                        children: rows(rowCount),
-                      ),
-                    ),
-                  );
-                } else {
-                  AppBottomSheet.showCustom<void>(
-                    context: context,
-                    isScrollControlled: true,
-                    isDismissible: isDismissible,
-                    builder: (_) => PopScope(
-                      canPop: canPop,
-                      child: AppBottomSheet(
-                        title: '面板',
-                        children: [
-                          ...rows(rowCount),
-                          if (withField)
-                            const GroupedSection(
-                              children: [GroupedTextFieldRow(hintText: '輸入')],
-                            ),
-                        ],
-                      ),
-                    ),
-                  );
-                }
-              },
-              child: const Text('開'),
+    await pumpOpener(
+      tester,
+      (context) {
+        if (reader) {
+          ReaderMenuSheet.show<void>(
+            context,
+            settings: readerSettings,
+            builder: (_) => PopScope(
+              canPop: canPop,
+              child: ReaderSheetScaffold(title: '面板', children: rows(rowCount)),
             ),
-          ),
-        ),
-      ),
+          );
+        } else {
+          AppBottomSheet.showCustom<void>(
+            context: context,
+            isScrollControlled: true,
+            isDismissible: isDismissible,
+            builder: (_) => PopScope(
+              canPop: canPop,
+              child: AppBottomSheet(
+                title: '面板',
+                children: [
+                  ...rows(rowCount),
+                  if (withField)
+                    const GroupedSection(
+                      children: [GroupedTextFieldRow(hintText: '輸入')],
+                    ),
+                ],
+              ),
+            ),
+          );
+        }
+      },
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('開'));
     await tester.pumpAndSettle();
@@ -406,22 +398,15 @@ void main() {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => showAppActionSheet<String>(
-                context: context,
-                title: '字型',
-                actions: const [AppSheetAction(label: '系統字型', value: 'a')],
-              ),
-              child: const Text('開'),
-            ),
-          ),
-        ),
+    await pumpOpener(
+      tester,
+      (context) => showAppActionSheet<String>(
+        context: context,
+        title: '字型',
+        actions: const [AppSheetAction(label: '系統字型', value: 'a')],
       ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('開'));
     await tester.pumpAndSettle();
@@ -442,23 +427,16 @@ void main() {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => SearchScopeSheet.show(
-                context,
-                currentScope: SearchScope(),
-                groups: const ['常用'],
-                onScopeChanged: (_) {},
-              ),
-              child: const Text('開'),
-            ),
-          ),
-        ),
+    await pumpOpener(
+      tester,
+      (context) => SearchScopeSheet.show(
+        context,
+        currentScope: SearchScope(),
+        groups: const ['常用'],
+        onScopeChanged: (_) {},
       ),
+      label: '開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('開'));
     await tester.pumpAndSettle();

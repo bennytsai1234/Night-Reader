@@ -35,6 +35,19 @@ class _FailingGroupOrderPrefs extends Fake implements SharedPreferences {
   }
 }
 
+BookSource exploreSource(
+  String url,
+  String name, {
+  String? group,
+  int type = 0,
+}) => BookSource(
+  bookSourceUrl: url,
+  bookSourceName: name,
+  bookSourceGroup: group,
+  bookSourceType: type,
+  exploreUrl: '/explore',
+);
+
 void main() {
   late AppDatabase db;
   late BookSourceDao dao;
@@ -92,25 +105,9 @@ void main() {
 
   test('search and group filters intersect and preserve each other', () async {
     await dao.upsertAll([
-      BookSource(
-        bookSourceUrl: 'https://a.example',
-        bookSourceName: '常用小說',
-        bookSourceGroup: '甲,共用,Common',
-        exploreUrl: '/explore',
-      ),
-      BookSource(
-        bookSourceUrl: 'https://b.example',
-        bookSourceName: '別的小說',
-        bookSourceGroup: '乙,共用',
-        exploreUrl: '/explore',
-      ),
-      BookSource(
-        bookSourceUrl: 'https://c.example',
-        bookSourceName: '漫畫書源',
-        bookSourceGroup: '共用',
-        bookSourceType: 2,
-        exploreUrl: '/explore',
-      ),
+      exploreSource('https://a.example', '常用小說', group: '甲,共用,Common'),
+      exploreSource('https://b.example', '別的小說', group: '乙,共用'),
+      exploreSource('https://c.example', '漫畫書源', group: '共用', type: 2),
     ]);
     final provider = ExploreProvider(sourceDao: dao);
     addTearDown(provider.dispose);
@@ -155,19 +152,8 @@ void main() {
     'switching kind clears search and keeps a group present in that kind',
     () async {
       await dao.upsertAll([
-        BookSource(
-          bookSourceUrl: 'https://novel.example',
-          bookSourceName: '小說',
-          bookSourceGroup: '共用',
-          exploreUrl: '/explore',
-        ),
-        BookSource(
-          bookSourceUrl: 'https://comic.example',
-          bookSourceName: '漫畫',
-          bookSourceGroup: '共用',
-          bookSourceType: 2,
-          exploreUrl: '/explore',
-        ),
+        exploreSource('https://novel.example', '小說', group: '共用'),
+        exploreSource('https://comic.example', '漫畫', group: '共用', type: 2),
       ]);
       final provider = ExploreProvider(sourceDao: dao);
       addTearDown(provider.dispose);
@@ -192,32 +178,10 @@ void main() {
     'group order is alphabetical initially and persists independently by kind',
     () async {
       await dao.upsertAll([
-        BookSource(
-          bookSourceUrl: 'https://novel-a.example',
-          bookSourceName: '小說甲',
-          bookSourceGroup: '乙組',
-          exploreUrl: '/explore',
-        ),
-        BookSource(
-          bookSourceUrl: 'https://novel-b.example',
-          bookSourceName: '小說乙',
-          bookSourceGroup: '甲組',
-          exploreUrl: '/explore',
-        ),
-        BookSource(
-          bookSourceUrl: 'https://comic-a.example',
-          bookSourceName: '漫畫甲',
-          bookSourceGroup: '漫畫乙',
-          bookSourceType: 2,
-          exploreUrl: '/explore',
-        ),
-        BookSource(
-          bookSourceUrl: 'https://comic-b.example',
-          bookSourceName: '漫畫乙',
-          bookSourceGroup: '漫畫甲',
-          bookSourceType: 2,
-          exploreUrl: '/explore',
-        ),
+        exploreSource('https://novel-a.example', '小說甲', group: '乙組'),
+        exploreSource('https://novel-b.example', '小說乙', group: '甲組'),
+        exploreSource('https://comic-a.example', '漫畫甲', group: '漫畫乙', type: 2),
+        exploreSource('https://comic-b.example', '漫畫乙', group: '漫畫甲', type: 2),
       ]);
       final provider = ExploreProvider(sourceDao: dao);
       await provider.firstSources;
@@ -279,24 +243,9 @@ void main() {
     'local group rename keeps its position and newly added groups append',
     () async {
       await dao.upsertAll([
-        BookSource(
-          bookSourceUrl: 'https://a.example',
-          bookSourceName: '書源甲',
-          bookSourceGroup: '甲組',
-          exploreUrl: '/explore',
-        ),
-        BookSource(
-          bookSourceUrl: 'https://b.example',
-          bookSourceName: '書源乙',
-          bookSourceGroup: '乙組',
-          exploreUrl: '/explore',
-        ),
-        BookSource(
-          bookSourceUrl: 'https://c.example',
-          bookSourceName: '書源丙',
-          bookSourceGroup: '丙組',
-          exploreUrl: '/explore',
-        ),
+        exploreSource('https://a.example', '書源甲', group: '甲組'),
+        exploreSource('https://b.example', '書源乙', group: '乙組'),
+        exploreSource('https://c.example', '書源丙', group: '丙組'),
       ]);
       final provider = ExploreProvider(sourceDao: dao);
       addTearDown(provider.dispose);
@@ -321,17 +270,11 @@ void main() {
   test(
     'an empty source snapshot keeps the saved group order for reload',
     () async {
-      final first = BookSource(
-        bookSourceUrl: 'https://first.example',
-        bookSourceName: '第一個',
-        bookSourceGroup: '甲組',
-        exploreUrl: '/explore',
-      );
-      final second = BookSource(
-        bookSourceUrl: 'https://second.example',
-        bookSourceName: '第二個',
-        bookSourceGroup: '乙組',
-        exploreUrl: '/explore',
+      final first = exploreSource('https://first.example', '第一個', group: '甲組');
+      final second = exploreSource(
+        'https://second.example',
+        '第二個',
+        group: '乙組',
       );
       await dao.upsertAll([first, second]);
       final provider = ExploreProvider(sourceDao: dao);
@@ -362,18 +305,8 @@ void main() {
       final prefs = _FailingGroupOrderPrefs();
       GetIt.instance.registerSingleton<SharedPreferences>(prefs);
       await dao.upsertAll([
-        BookSource(
-          bookSourceUrl: 'https://a.example',
-          bookSourceName: 'A',
-          bookSourceGroup: 'A',
-          exploreUrl: '/explore',
-        ),
-        BookSource(
-          bookSourceUrl: 'https://b.example',
-          bookSourceName: 'B',
-          bookSourceGroup: 'B',
-          exploreUrl: '/explore',
-        ),
+        exploreSource('https://a.example', 'A', group: 'A'),
+        exploreSource('https://b.example', 'B', group: 'B'),
       ]);
       final provider = ExploreProvider(sourceDao: dao);
       addTearDown(provider.dispose);
@@ -392,18 +325,8 @@ void main() {
     final prefs = GetIt.instance<SharedPreferences>();
     await prefs.setString('explore_group_order_novel', 'not json');
     await dao.upsertAll([
-      BookSource(
-        bookSourceUrl: 'https://b.example',
-        bookSourceName: 'B',
-        bookSourceGroup: 'B',
-        exploreUrl: '/explore',
-      ),
-      BookSource(
-        bookSourceUrl: 'https://a.example',
-        bookSourceName: 'A',
-        bookSourceGroup: 'A',
-        exploreUrl: '/explore',
-      ),
+      exploreSource('https://b.example', 'B', group: 'B'),
+      exploreSource('https://a.example', 'A', group: 'A'),
     ]);
     final provider = ExploreProvider(sourceDao: dao);
     addTearDown(provider.dispose);

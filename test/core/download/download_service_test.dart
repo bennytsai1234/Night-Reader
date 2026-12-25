@@ -59,6 +59,15 @@ class _FailsFirstProgressWrite extends DownloadDao {
 /// 規則才會發出請求。
 const _contentRule = {'content': 'tag.body@text'};
 
+Future<void> _addSource(String origin) =>
+    GetIt.instance<BookSourceDao>().upsert(
+      BookSource.fromJson({
+        'bookSourceName': '書源',
+        'bookSourceUrl': origin,
+        'ruleContent': _contentRule,
+      }),
+    );
+
 void main() {
   late AppDatabase db;
   late Directory root;
@@ -359,13 +368,7 @@ void main() {
       name: '壞掉的書',
       isInBookshelf: true,
     );
-    await GetIt.instance<BookSourceDao>().upsert(
-      BookSource.fromJson({
-        'bookSourceName': '壞',
-        'bookSourceUrl': origin,
-        'ruleContent': _contentRule,
-      }),
-    );
+    await _addSource(origin);
     await GetIt.instance<BookDao>().upsert(book);
     // 測試裡沒有初始化網路服務：每章都立刻失敗，不會真的連網。
     await GetIt.instance<ChapterDao>().insertChapters([
@@ -471,13 +474,7 @@ void main() {
         origin: origin,
         name: '插章後的整本',
       );
-      await GetIt.instance<BookSourceDao>().upsert(
-        BookSource.fromJson({
-          'bookSourceName': '數',
-          'bookSourceUrl': origin,
-          'ruleContent': _contentRule,
-        }),
-      );
+      await _addSource(origin);
       await GetIt.instance<BookDao>().upsert(book);
       final store = ReaderChapterContentStore(
         chapterDao: GetIt.instance<ChapterDao>(),
@@ -527,13 +524,7 @@ void main() {
         origin: origin,
         name: '刪了起點',
       );
-      await GetIt.instance<BookSourceDao>().upsert(
-        BookSource.fromJson({
-          'bookSourceName': '刪',
-          'bookSourceUrl': origin,
-          'ruleContent': _contentRule,
-        }),
-      );
+      await _addSource(origin);
       await GetIt.instance<BookDao>().upsert(book);
       await GetIt.instance<ChapterDao>().insertChapters([
         BookChapter(url: '$origin/c/2', index: 0, bookUrl: book.bookUrl),
@@ -575,13 +566,7 @@ void main() {
         name: '晚到的目錄',
         isInBookshelf: true,
       );
-      await GetIt.instance<BookSourceDao>().upsert(
-        BookSource.fromJson({
-          'bookSourceName': '晚',
-          'bookSourceUrl': origin,
-          'ruleContent': _contentRule,
-        }),
-      );
+      await _addSource(origin);
       await GetIt.instance<BookDao>().upsert(book);
       // 任務排進來時還沒有目錄；開跑前目錄已被別處（例如閱讀器）抓好。
       await GetIt.instance<ChapterDao>().insertChapters([
@@ -621,13 +606,7 @@ void main() {
       name: '刪掉的任務',
       isInBookshelf: true,
     );
-    await GetIt.instance<BookSourceDao>().upsert(
-      BookSource.fromJson({
-        'bookSourceName': '刪',
-        'bookSourceUrl': origin,
-        'ruleContent': _contentRule,
-      }),
-    );
+    await _addSource(origin);
     await GetIt.instance<BookDao>().upsert(book);
     await GetIt.instance<ChapterDao>().insertChapters([
       for (var i = 0; i < 3; i++)
@@ -669,13 +648,7 @@ void main() {
         name: path,
         isInBookshelf: inShelf,
       );
-      await GetIt.instance<BookSourceDao>().upsert(
-        BookSource.fromJson({
-          'bookSourceName': '架',
-          'bookSourceUrl': origin,
-          'ruleContent': _contentRule,
-        }),
-      );
+      await _addSource(origin);
       await GetIt.instance<BookDao>().upsert(book);
       await GetIt.instance<ChapterDao>().insertChapters([
         for (var i = 0; i < 3; i++)
@@ -831,13 +804,7 @@ void main() {
         name: '沒有目錄',
         isInBookshelf: true,
       );
-      await GetIt.instance<BookSourceDao>().upsert(
-        BookSource.fromJson({
-          'bookSourceName': '架',
-          'bookSourceUrl': origin,
-          'ruleContent': _contentRule,
-        }),
-      );
+      await _addSource(origin);
       await GetIt.instance<BookDao>().upsert(book);
       final service = DownloadService();
       addTearDown(() async {

@@ -8,6 +8,17 @@ import 'legacy_books_table.dart';
 import 'legacy_chapters_table.dart';
 import 'legacy_download_tasks_table.dart';
 
+Future<void> _read(
+  ReadRecordDao dao,
+  String book,
+  DateTime start,
+  int minutes,
+) => dao.recordReadActivity(
+  bookName: book,
+  startedAt: start,
+  stoppedAt: start.add(Duration(minutes: minutes)),
+);
+
 void main() {
   test('a session past midnight is split between the two days', () {
     final days = ReadRecordDao.secondsByDay(
@@ -34,17 +45,11 @@ void main() {
     final dao = ReadRecordDao(db);
     // 2026-10-15 是週四；週一是 10-12，上週日是 10-11。
     final now = DateTime(2026, 10, 15, 21);
-    Future<void> read(String book, DateTime start, int minutes) =>
-        dao.recordReadActivity(
-          bookName: book,
-          startedAt: start,
-          stoppedAt: start.add(Duration(minutes: minutes)),
-        );
 
-    await read('甲', DateTime(2026, 10, 15, 8), 30);
-    await read('乙', DateTime(2026, 10, 15, 20), 10);
-    await read('甲', DateTime(2026, 10, 12, 9), 60);
-    await read('甲', DateTime(2026, 10, 11, 9), 120);
+    await _read(dao, '甲', DateTime(2026, 10, 15, 8), 30);
+    await _read(dao, '乙', DateTime(2026, 10, 15, 20), 10);
+    await _read(dao, '甲', DateTime(2026, 10, 12, 9), 60);
+    await _read(dao, '甲', DateTime(2026, 10, 11, 9), 120);
 
     final totals = await dao.recentTotals(now);
     expect(totals.today, 40 * 60);
@@ -57,16 +62,10 @@ void main() {
     final db = AppDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     final dao = ReadRecordDao(db);
-    Future<void> read(String book, DateTime start, int minutes) =>
-        dao.recordReadActivity(
-          bookName: book,
-          startedAt: start,
-          stoppedAt: start.add(Duration(minutes: minutes)),
-        );
-    await read('舊書名', DateTime(2026, 10, 14, 21), 10);
-    await read('舊書名', DateTime(2026, 10, 15, 21), 20);
+    await _read(dao, '舊書名', DateTime(2026, 10, 14, 21), 10);
+    await _read(dao, '舊書名', DateTime(2026, 10, 15, 21), 20);
     // 新書名本來就有紀錄（例如改回以前用過的名字）：兩邊加起來。
-    await read('新書名', DateTime(2026, 10, 15, 22), 5);
+    await _read(dao, '新書名', DateTime(2026, 10, 15, 22), 5);
 
     await dao.renameBook(from: '舊書名', to: '新書名');
 

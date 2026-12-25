@@ -71,6 +71,27 @@ class _AfterSourceInsert extends QueryInterceptor {
   }
 }
 
+/// 備份檔裡一章下載好的正文；沒給 [bookUrl] 時是 `[origin]/b`。
+Map<String, Object> _downloaded(
+  String origin,
+  String content, {
+  String? bookUrl,
+  String chapterUrl = 'c1',
+}) => {
+  'contentKey': ReaderChapterContentDao.contentKey(
+    origin: origin,
+    bookUrl: bookUrl ?? '$origin/b',
+    chapterUrl: chapterUrl,
+  ),
+  'origin': origin,
+  'bookUrl': bookUrl ?? '$origin/b',
+  'chapterUrl': chapterUrl,
+  'chapterIndex': 0,
+  'status': 1,
+  'content': content,
+  'updatedAt': 1,
+};
+
 void main() {
   final afterSourceInsert = _AfterSourceInsert();
   late AppDatabase db;
@@ -174,16 +195,7 @@ void main() {
           {'bookSourceUrl': 'https://limit.example', 'bookSourceName': '甲'},
         ]),
         'readerChapterContents.json': jsonEncode([
-          {
-            'contentKey': 'big',
-            'origin': 'https://limit.example',
-            'bookUrl': 'https://limit.example/b',
-            'chapterUrl': 'c1',
-            'chapterIndex': 0,
-            'status': 1,
-            'content': 'x' * 5000,
-            'updatedAt': 1,
-          },
+          _downloaded('https://limit.example', 'x' * 5000),
         ]),
       });
 
@@ -208,16 +220,7 @@ void main() {
       {
         'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
         'readerChapterContents.json': jsonEncode([
-          {
-            'contentKey': 'total',
-            'origin': 'https://total.example',
-            'bookUrl': 'https://total.example/b',
-            'chapterUrl': 'c1',
-            'chapterIndex': 0,
-            'status': 1,
-            'content': 'x' * 3000,
-            'updatedAt': 1,
-          },
+          _downloaded('https://total.example', 'x' * 3000),
         ]),
         'bookSources.json': jsonEncode([
           {'bookSourceUrl': 'https://total.example', 'bookSourceName': '丁'},
@@ -253,16 +256,7 @@ void main() {
         },
       ]),
       'readerChapterContents.json': jsonEncode([
-        {
-          'contentKey': 'declared-total',
-          'origin': 'https://declared-total.example',
-          'bookUrl': 'https://declared-total.example/b',
-          'chapterUrl': 'c1',
-          'chapterIndex': 0,
-          'status': 1,
-          'content': 'x' * 3000,
-          'updatedAt': 1,
-        },
+        _downloaded('https://declared-total.example', 'x' * 3000),
       ]),
     });
 
@@ -289,16 +283,7 @@ void main() {
           {'bookSourceUrl': 'https://lying.example', 'bookSourceName': '乙'},
         ]),
         'readerChapterContents.json': jsonEncode([
-          {
-            'contentKey': 'lying',
-            'origin': 'https://lying.example',
-            'bookUrl': 'https://lying.example/b',
-            'chapterUrl': 'c1',
-            'chapterIndex': 0,
-            'status': 1,
-            'content': 'x' * 5000,
-            'updatedAt': 1,
-          },
+          _downloaded('https://lying.example', 'x' * 5000),
         ]),
       },
       patch: (bytes) => patchZipEntry(
@@ -330,16 +315,7 @@ void main() {
           {'bookSourceUrl': 'https://link.example', 'bookSourceName': '丙'},
         ]),
         'readerChapterContents.json': jsonEncode([
-          {
-            'contentKey': 'link',
-            'origin': 'https://link.example',
-            'bookUrl': 'https://link.example/b',
-            'chapterUrl': 'c1',
-            'chapterIndex': 0,
-            'status': 1,
-            'content': 'x' * 5000,
-            'updatedAt': 1,
-          },
+          _downloaded('https://link.example', 'x' * 5000),
         ]),
       },
       patch: (bytes) => patchZipEntry(
@@ -364,16 +340,7 @@ void main() {
     final zip = await writeZip('ratio.zip', {
       'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
       'readerChapterContents.json': jsonEncode([
-        {
-          'contentKey': 'ratio',
-          'origin': 'https://ratio.example',
-          'bookUrl': 'https://ratio.example/b',
-          'chapterUrl': 'c1',
-          'chapterIndex': 0,
-          'status': 1,
-          'content': 'x' * 200000,
-          'updatedAt': 1,
-        },
+        _downloaded('https://ratio.example', 'x' * 200000),
       ]),
     });
 
@@ -410,16 +377,7 @@ void main() {
         },
       ]),
       'readerChapterContents.json': jsonEncode([
-        {
-          'contentKey': 'large',
-          'origin': 'https://large.example',
-          'bookUrl': 'https://large.example/b',
-          'chapterUrl': 'c1',
-          'chapterIndex': 0,
-          'status': 1,
-          'content': content,
-          'updatedAt': 1,
-        },
+        _downloaded('https://large.example', content),
       ]),
     });
 
@@ -746,20 +704,8 @@ void main() {
       'name': url,
       'isInBookshelf': onShelf ? 1 : 0,
     };
-    Map<String, Object> content(String bookUrl) => {
-      'contentKey': ReaderChapterContentDao.contentKey(
-        origin: origin,
-        bookUrl: bookUrl,
-        chapterUrl: 'c1',
-      ),
-      'origin': origin,
-      'bookUrl': bookUrl,
-      'chapterUrl': 'c1',
-      'chapterIndex': 0,
-      'status': 1,
-      'content': '正文',
-      'updatedAt': 1,
-    };
+    Map<String, Object> content(String bookUrl) =>
+        _downloaded(origin, '正文', bookUrl: bookUrl);
     final zip = await writeZip('old_backup.zip', {
       'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
       // 正文與下載任務排在書前面：結果不該受 ZIP 裡的檔案順序影響。
@@ -850,20 +796,12 @@ void main() {
       name: '有圖',
       isInBookshelf: true,
     );
-    Map<String, Object> content(String chapterUrl, String text) => {
-      'contentKey': ReaderChapterContentDao.contentKey(
-        origin: origin,
-        bookUrl: book.bookUrl,
-        chapterUrl: chapterUrl,
-      ),
-      'origin': origin,
-      'bookUrl': book.bookUrl,
-      'chapterUrl': chapterUrl,
-      'chapterIndex': 0,
-      'status': 1,
-      'content': text,
-      'updatedAt': 1,
-    };
+    Map<String, Object> content(String chapterUrl, String text) => _downloaded(
+      origin,
+      text,
+      bookUrl: book.bookUrl,
+      chapterUrl: chapterUrl,
+    );
     final zip = await writeZip('illustrated_backup.zip', {
       'manifest.json': jsonEncode({'schemaVersion': db.schemaVersion}),
       'bookshelf.json': jsonEncode([book.toJson()]),

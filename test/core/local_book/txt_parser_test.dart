@@ -7,6 +7,8 @@ import 'package:night_reader/core/local_book/txt_parser.dart';
 import 'package:night_reader/core/utils/big5.dart';
 import 'package:night_reader/core/utils/gb18030.dart';
 
+import '../../support/temp_roots.dart';
+
 /// 段落之間夠遠（Legado 挑規則時，相隔不到 1000 字的只算一處）。
 String _body(String marker) => '　　$marker${'正文內容。' * 300}\n';
 
@@ -117,8 +119,7 @@ void main() {
     });
 
     test('「前言」的前 500 字當成簡介，匯入後是這本書的簡介', () async {
-      final dir = await Directory.systemTemp.createTemp('txt_intro_');
-      addTearDown(() => dir.delete(recursive: true));
+      final dir = await tempFolder();
       Future<String?> introOf(String content) async {
         final file = File('${dir.path}/${content.hashCode}.txt');
         await file.writeAsString(content);
@@ -189,8 +190,7 @@ void main() {
     });
 
     test('匯入後分卷的章節記成分卷', () async {
-      final dir = await Directory.systemTemp.createTemp('txt_volume_');
-      addTearDown(() => dir.delete(recursive: true));
+      final dir = await tempFolder();
       final file = File('${dir.path}/书.txt');
       await file.writeAsString(
         '书名\n第一卷 起\n第一章 开始\n${_body('a')}第二章 继续\n${_body('b')}',
@@ -205,8 +205,7 @@ void main() {
 
   group('從檔名取書名與作者（照 Legado）', () {
     Future<({String name, String author})> importNamed(String fileName) async {
-      final dir = await Directory.systemTemp.createTemp('txt_name_');
-      addTearDown(() => dir.delete(recursive: true));
+      final dir = await tempFolder();
       final file = File('${dir.path}/$fileName');
       await file.writeAsBytes(utf8.encode('第一章 开始\n${_body('a')}'));
       final result = await LocalBookService().importBook(file.path);
@@ -277,11 +276,7 @@ void main() {
     });
 
     test('繁體與全形的章名匯入後也分得出章', () async {
-      final dir = await Directory.systemTemp.createTemp('txt_traditional_');
-      addTearDown(() async {
-        await LocalBookService().closeOpenFile();
-        await dir.delete(recursive: true);
-      });
+      final dir = await localBookFolder();
       final file = File('${dir.path}/書.txt');
       await file.writeAsString(
         '第一節 開端\n${_body('a')}第兩百章 遠遠的路\n${_body('b')}第１章 全形\n${_body('c')}',
@@ -297,15 +292,10 @@ void main() {
 
   group('手動指定編碼（L6）', () {
     test('照指定的編碼重新解碼，同一份檔案用不同編碼分出的章不一樣', () async {
-      final dir = await Directory.systemTemp.createTemp('txt_forced_charset_');
-      addTearDown(() async {
-        await LocalBookService().closeOpenFile();
-        await dir.delete(recursive: true);
-      });
+      final dir = await localBookFolder();
       final file = File('${dir.path}/書.txt');
-      String body(String marker) => '　　$marker${'正文內容。' * 300}\n';
       await file.writeAsBytes(
-        Big5.encode('第一章 開始\n${body('甲')}第二章 結束\n${body('乙')}'),
+        Big5.encode('第一章 開始\n${_body('甲')}第二章 結束\n${_body('乙')}'),
       );
 
       final big5 = await TxtParser(file).splitChapters(charset: 'Big5');
@@ -322,16 +312,13 @@ void main() {
     });
   });
 
+  String talk(String marker) => '　　$marker他說：「我們走吧。」她點了點頭，沒有說話。\n' * 40;
+
   test('Big5 的 TXT 認得出編碼，章名與正文都不是亂碼（L5）', () async {
-    final dir = await Directory.systemTemp.createTemp('txt_big5_');
-    addTearDown(() async {
-      await LocalBookService().closeOpenFile();
-      await dir.delete(recursive: true);
-    });
+    final dir = await localBookFolder();
     final file = File('${dir.path}/書.txt');
-    String body(String marker) => '　　$marker他說：「我們走吧。」她點了點頭，沒有說話。\n' * 40;
     await file.writeAsBytes(
-      Big5.encode('第一章 開始\n${body('甲')}第二章 結束\n${body('乙')}'),
+      Big5.encode('第一章 開始\n${talk('甲')}第二章 結束\n${talk('乙')}'),
     );
     final service = LocalBookService();
     final result = (await service.importBook(file.path))!;
@@ -342,17 +329,12 @@ void main() {
   });
 
   test('Big5 的 TXT 有表裡沒有的字（造字）時，後面的章照樣從對的地方讀', () async {
-    final dir = await Directory.systemTemp.createTemp('txt_big5_pua_');
-    addTearDown(() async {
-      await LocalBookService().closeOpenFile();
-      await dir.delete(recursive: true);
-    });
+    final dir = await localBookFolder();
     final file = File('${dir.path}/書.txt');
-    String body(String marker) => '　　$marker他說：「我們走吧。」她點了點頭，沒有說話。\n' * 40;
     await file.writeAsBytes([
-      ...Big5.encode('第一章 開始\n${body('甲')}'),
+      ...Big5.encode('第一章 開始\n${talk('甲')}'),
       0xC7, 0xFD, 0x0A, // 造字區一格，解成替代字元
-      ...Big5.encode('第二章 結束\n${body('乙')}'),
+      ...Big5.encode('第二章 結束\n${talk('乙')}'),
     ]);
     final service = LocalBookService();
     final result = (await service.importBook(file.path))!;
@@ -364,11 +346,7 @@ void main() {
   // GB18030 的 TXT 有 GBK 沒有的字（emoji、擴充區漢字）時是四位元組，照
   // Legado 認成 GB18030；分章照四位元組數，後面的章從對的地方讀。
   test('GB18030 的 TXT 有四位元組的字時，章名與正文不是亂碼、分章位置對', () async {
-    final dir = await Directory.systemTemp.createTemp('txt_gb18030_');
-    addTearDown(() async {
-      await LocalBookService().closeOpenFile();
-      await dir.delete(recursive: true);
-    });
+    final dir = await localBookFolder();
     final file = File('${dir.path}/書.txt');
     String body(String marker) =>
         '　　$marker他笑了😀，走向𠀀村，价格¥5。她点了点头，没有说话。\n' * 40;

@@ -15,6 +15,7 @@ import 'package:night_reader/core/network/network_service.dart';
 import 'package:night_reader/features/bookshelf/bookshelf_import_flow.dart';
 
 import '../../support/alert_action.dart';
+import '../../support/opener.dart';
 
 /// 搜尋要等：第一本找完就停住，等讀者按取消。
 class _Waiting extends BookshelfExchangeService {
@@ -65,27 +66,32 @@ void main() {
     await GetIt.instance.reset();
   });
 
+  /// 一顆「匯入」：按下去匯入 [books] 這份書架檔。
+  Future<void> pumpImport(
+    WidgetTester tester,
+    List<Object?> books, {
+    required BookshelfExchangeService service,
+    void Function(String? message)? onDone,
+  }) => pumpOpener(tester, (context) async {
+    final message = await importBookshelfFile(
+      context,
+      BookshelfFile.parse(jsonEncode(books)),
+      service: service,
+    );
+    onDone?.call(message);
+  }, label: '匯入');
+
   testWidgets('Legado 的書架開進度框寫找到第幾本，取消後找到的留著', (tester) async {
     final service = _Waiting();
     String? message;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async => message = await importBookshelfFile(
-              context,
-              BookshelfFile.parse(
-                jsonEncode([
-                  {'name': '一', 'author': ''},
-                  {'name': '二', 'author': ''},
-                ]),
-              ),
-              service: service,
-            ),
-            child: const Text('匯入'),
-          ),
-        ),
-      ),
+    await pumpImport(
+      tester,
+      [
+        {'name': '一', 'author': ''},
+        {'name': '二', 'author': ''},
+      ],
+      service: service,
+      onDone: (m) => message = m,
     );
 
     await tester.tap(find.text('匯入'));
@@ -104,24 +110,14 @@ void main() {
   testWidgets('按系統返回等於按「取消」：停下、找到的留著', (tester) async {
     final service = _Waiting(holdAfterCancel: Completer<void>());
     String? message;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async => message = await importBookshelfFile(
-              context,
-              BookshelfFile.parse(
-                jsonEncode([
-                  {'name': '一', 'author': ''},
-                  {'name': '二', 'author': ''},
-                ]),
-              ),
-              service: service,
-            ),
-            child: const Text('匯入'),
-          ),
-        ),
-      ),
+    await pumpImport(
+      tester,
+      [
+        {'name': '一', 'author': ''},
+        {'name': '二', 'author': ''},
+      ],
+      service: service,
+      onDone: (m) => message = m,
     );
     await tester.tap(find.text('匯入'));
     await tester.runAsync(() => service.started.future);
@@ -145,25 +141,10 @@ void main() {
 
   testWidgets('進度的分母是實際要找的本數，不算已在書架上的', (tester) async {
     final service = _Waiting(total: 1);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => importBookshelfFile(
-              context,
-              BookshelfFile.parse(
-                jsonEncode([
-                  {'name': '已在書架', 'author': ''},
-                  {'name': '一', 'author': ''},
-                ]),
-              ),
-              service: service,
-            ),
-            child: const Text('匯入'),
-          ),
-        ),
-      ),
-    );
+    await pumpImport(tester, [
+      {'name': '已在書架', 'author': ''},
+      {'name': '一', 'author': ''},
+    ], service: service);
 
     await tester.tap(find.text('匯入'));
     await tester.runAsync(() => service.started.future);
@@ -223,19 +204,11 @@ void main() {
 
   testWidgets('不用在書源裡找時不開進度框，頁面留著', (tester) async {
     String? message;
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () async => message = await importBookshelfFile(
-              context,
-              BookshelfFile.parse('[]'),
-              service: _Nothing(),
-            ),
-            child: const Text('匯入'),
-          ),
-        ),
-      ),
+    await pumpImport(
+      tester,
+      const [],
+      service: _Nothing(),
+      onDone: (m) => message = m,
     );
 
     await tester.tap(find.text('匯入'));

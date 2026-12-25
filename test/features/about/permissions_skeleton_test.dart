@@ -10,6 +10,8 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
+import '../../support/opener.dart';
+
 class _DelayedGateway implements AppPermissionGateway {
   final Completer<AppPermissionState> notification = Completer();
 
@@ -37,24 +39,15 @@ void main() {
       isAndroid: () => true,
       isIOS: () => false,
     );
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: Center(
-              child: TextButton(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => PermissionsPage(service: service),
-                  ),
-                ),
-                child: const Text('開啟'),
-              ),
-            ),
-          ),
+    await pumpOpener(
+      tester,
+      (context) => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PermissionsPage(service: service),
         ),
       ),
+      label: '開啟',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('開啟'));
     await tester.pump();

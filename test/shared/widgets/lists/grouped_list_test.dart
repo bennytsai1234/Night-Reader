@@ -9,6 +9,8 @@ import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/lists/grouped_list.dart';
 import 'package:night_reader/shared/widgets/skeleton/grouped_list_skeleton.dart';
 
+import '../../../support/opener.dart';
+
 void main() {
   setUpAll(
     () =>
@@ -83,24 +85,13 @@ void main() {
     });
 
     testWidgets('推入的頁面進場中只畫骨架、不建任何一列；進場播完才換成內容，之後骨架拿掉', (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: TextButton(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => Scaffold(body: list()),
-                    ),
-                  ),
-                  child: const Text('開啟'),
-                ),
-              ),
-            ),
-          ),
-        ),
+      await pumpOpener(
+        tester,
+        (context) => Navigator.of(
+          context,
+        ).push(MaterialPageRoute<void>(builder: (_) => Scaffold(body: list()))),
+        label: '開啟',
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
       );
       await tester.tap(find.text('開啟'));
       await tester.pump();
@@ -151,22 +142,13 @@ void main() {
         .length;
 
     Future<void> open(WidgetTester tester, {required Widget page}) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: TextButton(
-                  onPressed: () =>
-                      Navigator.of(context)
-                          .push(MaterialPageRoute<void>(builder: (_) => page)),
-                  child: const Text('開啟'),
-                ),
-              ),
-            ),
-          ),
-        ),
+      await pumpOpener(
+        tester,
+        (context) =>
+            Navigator.of(context)
+                .push(MaterialPageRoute<void>(builder: (_) => page)),
+        label: '開啟',
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
       );
       await tester.tap(find.text('開啟'));
       await tester.pump();

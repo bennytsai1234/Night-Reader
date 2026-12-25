@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:drift/native.dart';
 import 'package:get_it/get_it.dart';
+import 'package:night_reader/core/ai_repair/agent_loop.dart';
 import 'package:night_reader/core/database/app_database.dart';
 import 'package:night_reader/core/database/dao/book_source_dao.dart';
 import 'package:night_reader/core/models/source/source_site.dart';
@@ -96,6 +97,20 @@ final _giveUp = jsonEncode({
   'why': 'site_gone',
   'reason': '網站關了',
 });
+
+AiRepairSession _session(
+  BookSource source,
+  AiRepairBackups backups,
+  AgentAsk ask,
+) => AiRepairSession(
+  source: source,
+  service: testAiService,
+  check: (source, _) async => _checked(source),
+  probe: (source, _, {start}) async => _probe(source),
+  ask: ask,
+  secrets: (_) async => const {},
+  backups: backups,
+);
 
 void main() {
   late List<BookSource> saved;
@@ -485,15 +500,8 @@ void main() {
       save: (_, _) async {},
       markGone: (source, _) async => gone.add(source.bookSourceUrl),
       markUnfixable: (_, _) async {},
-      session: (source, _) => AiRepairSession(
-        source: source,
-        service: testAiService,
-        check: (s, _) async => _checked(s),
-        probe: (s, _, {start}) async => _probe(s),
-        ask: (_, _) async => fakeAiReply(_giveUp),
-        secrets: (_) async => const {},
-        backups: backups,
-      ),
+      session: (source, _) =>
+          _session(source, backups, (_, _) async => fakeAiReply(_giveUp)),
     );
 
     await b.start();
@@ -520,18 +528,10 @@ void main() {
       save: (_, _) async {},
       markGone: (_, _) async {},
       markUnfixable: (_, _) async {},
-      session: (source, _) => AiRepairSession(
-        source: source,
-        service: testAiService,
-        check: (s, _) async => _checked(s),
-        probe: (s, _, {start}) async => _probe(s),
-        ask: (_, _) async {
-          asked++;
-          return fakeAiReply(_giveUp);
-        },
-        secrets: (_) async => const {},
-        backups: backups,
-      ),
+      session: (source, _) => _session(source, backups, (_, _) async {
+        asked++;
+        return fakeAiReply(_giveUp);
+      }),
     );
 
     await b.start();
@@ -662,14 +662,10 @@ void main() {
       },
       checkSite: (_) async => const SiteCheck(SiteVerdict.alive, '網站正常'),
       markUnfixable: (source, _) async => unfixable.add(source.bookSourceUrl),
-      session: (source, item) => AiRepairSession(
-        source: source,
-        service: testAiService,
-        check: (source, _) async => _checked(source),
-        probe: (source, _, {start}) async => _probe(source),
-        ask: (_, _) async => throw StateError('AI 服務無法回應'),
-        secrets: (_) async => const {},
-        backups: backups,
+      session: (source, item) => _session(
+        source,
+        backups,
+        (_, _) async => throw StateError('AI 服務無法回應'),
       ),
     );
 

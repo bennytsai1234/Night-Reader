@@ -16,6 +16,7 @@ import 'package:night_reader/shared/widgets/popups/app_bottom_sheet.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../support/chinese_dictionary.dart';
+import '../../support/opener.dart';
 
 const _source = 'https://cover.example';
 
@@ -72,23 +73,15 @@ void main() {
   });
 
   testWidgets('手動填封面網址後按關閉先問，取消保留網址，改回空白可直接離開', (tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () => AppBottomSheet.showCustom<void>(
-                context: context,
-                isScrollControlled: true,
-                builder: (_) =>
-                    const ChangeCoverSheet(bookName: '甲書', author: '乙作者'),
-              ),
-              child: const Text('選封面'),
-            ),
-          ),
-        ),
+    await pumpOpener(
+      tester,
+      (context) => AppBottomSheet.showCustom<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (_) => const ChangeCoverSheet(bookName: '甲書', author: '乙作者'),
       ),
+      label: '選封面',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('選封面'));
     await tester.pump();

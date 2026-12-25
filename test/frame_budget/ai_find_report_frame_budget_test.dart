@@ -18,6 +18,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../support/app_harness.dart';
 import '../support/navigation_budget.dart';
 import '../support/screenshot.dart';
+import '../support/opener.dart';
 
 /// 最多能要的本數（開始前的「本數」收 1 到 30）。
 const _pickCount = 30;
@@ -63,24 +64,15 @@ void main() {
     final record = _record();
 
     for (final round in ['第一輪', '第二輪']) {
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: buildAppTheme(AppStyle.paper, Brightness.light),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: TextButton(
-                  onPressed: () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) => AiFindPage(prefs: prefs, record: record),
-                    ),
-                  ),
-                  child: const Text('打開過去的找書'),
-                ),
-              ),
-            ),
+      await pumpOpener(
+        tester,
+        (context) => Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => AiFindPage(prefs: prefs, record: record),
           ),
         ),
+        label: '打開過去的找書',
+        theme: buildAppTheme(AppStyle.paper, Brightness.light),
       );
       await tester.pump();
       await measureNavigation(

@@ -22,6 +22,8 @@ import 'package:night_reader/shared/theme/custom_app_theme.dart';
 import 'package:night_reader/shared/widgets/glass/glass.dart';
 import 'package:night_reader/shared/widgets/skeleton/skeleton.dart';
 
+import '../../support/opener.dart';
+
 /// 數有沒有人來讀、也能讓讀取失敗的書籤資料。
 class _ProbeBookmarkDao extends BookmarkDao {
   _ProbeBookmarkDao(super.db);
@@ -295,17 +297,12 @@ void main() {
   });
 
   /// 從「我的」點進來那樣：一個按鈕推 [BookmarksPage.open]。
-  Future<void> pumpOpener(WidgetTester tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(AppStyle.paper, Brightness.light),
-        home: Builder(
-          builder: (context) => TextButton(
-            onPressed: () => BookmarksPage.open(context),
-            child: const Text('打開'),
-          ),
-        ),
-      ),
+  Future<void> openBookmarks(WidgetTester tester) async {
+    await pumpOpener(
+      tester,
+      (context) => BookmarksPage.open(context),
+      label: '打開',
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
     );
     await tester.tap(find.text('打開'));
   }
@@ -331,7 +328,7 @@ void main() {
   }
 
   testWidgets('點下去下一幀頁面就推上來，先畫骨架，不轉圈', (tester) async {
-    await pumpOpener(tester);
+    await openBookmarks(tester);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
 
@@ -355,7 +352,7 @@ void main() {
         ),
       ),
     );
-    await pumpOpener(tester);
+    await openBookmarks(tester);
     // 換頁動畫還在播：資料庫沒人讀，畫面是骨架。
     for (var i = 0; i < 4; i++) {
       await step(tester, 50);
@@ -374,7 +371,7 @@ void main() {
   });
 
   testWidgets('什麼紀錄都沒有時，骨架換成「沒有閱讀紀錄」，不停在骨架', (tester) async {
-    await pumpOpener(tester);
+    await openBookmarks(tester);
     await untilShown(tester, find.text('沒有閱讀紀錄'));
 
     expect(find.text('沒有閱讀紀錄'), findsOneWidget);
@@ -394,7 +391,7 @@ void main() {
       ),
     );
     readRecordDao.failure = StateError('壞了');
-    await pumpOpener(tester);
+    await openBookmarks(tester);
     await untilShown(tester, find.text('閱讀統計載入失敗'));
 
     expect(find.text('閱讀統計載入失敗'), findsOneWidget);
@@ -413,7 +410,7 @@ void main() {
       () => dao.upsertAll([mark(1, '夜雨聽書', excerpt: '燈下的字句')]),
     );
     dao.failure = StateError('壞了');
-    await pumpOpener(tester);
+    await openBookmarks(tester);
     await settle(tester);
     await tester.tap(find.text('書籤'));
     await settle(tester);
