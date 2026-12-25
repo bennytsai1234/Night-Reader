@@ -783,7 +783,7 @@ void main() {
   });
 
   test('restored text with illustrations (not in the backup) is queued for '
-      'the shelf download waitUntil every illustration was tried', () async {
+      'the shelf download until every illustration was tried', () async {
     AppStoragePaths.useRoots((
       documents: tempDir.path,
       support: tempDir.path,

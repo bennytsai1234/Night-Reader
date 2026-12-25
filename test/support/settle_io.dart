@@ -13,13 +13,9 @@ Future<void> settleIo(
   }
 }
 
-/// 每 5 毫秒看一次，等到 [done] 成立；[limit] 內沒等到 [what] 就算失敗。
-Future<void> waitUntil(
-  bool Function() done, {
-  Duration limit = const Duration(seconds: 5),
-  String what = '預期的狀態',
-}) async {
-  final deadline = DateTime.now().add(limit);
+/// 每 5 毫秒看一次，等到 [done] 成立；5 秒內沒等到 [what] 就算失敗。
+Future<void> waitUntil(bool Function() done, [String what = '預期的狀態']) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 5));
   while (!done()) {
     if (DateTime.now().isAfter(deadline)) fail('等不到$what');
     await Future<void>.delayed(const Duration(milliseconds: 5));

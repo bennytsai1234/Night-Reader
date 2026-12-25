@@ -5,8 +5,8 @@ import 'package:night_reader/core/local_book/local_book_service.dart';
 import 'package:night_reader/core/storage/app_storage_paths.dart';
 
 /// 建一個暫存資料夾，測試結束時刪掉。
-Future<Directory> tempFolder([String prefix = 'nr_test']) async {
-  final folder = await Directory.systemTemp.createTemp(prefix);
+Future<Directory> tempFolder() async {
+  final folder = await Directory.systemTemp.createTemp('nr_test');
   addTearDown(() => folder.delete(recursive: true));
   return folder;
 }

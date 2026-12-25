@@ -68,6 +68,7 @@ void main() {
   int selectedTab(WidgetTester tester) =>
       tester.widget<FloatingTabBar>(find.byType(FloatingTabBar)).currentIndex;
 
+  /// 一幀一幀播到換頁收掉快照的那一幀。
   Future<void> finishSwitch(WidgetTester tester) async {
     var frames = 0;
     while (switching(tester)) {
@@ -570,7 +571,6 @@ void main() {
       expect(find.text('丙0'), findsOneWidget);
     });
 
-    /// 一幀一幀播到換頁收掉快照的那一幀。
     testWidgets('a tab tapped right after a switch ends goes there', (
       tester,
     ) async {
@@ -750,7 +750,6 @@ void main() {
       await tester.pumpAndSettle();
     });
 
-    /// 一幀一幀播到換頁收掉快照的那一幀。
     testWidgets('a tab tapped right after a committed gesture goes there', (
       tester,
     ) async {

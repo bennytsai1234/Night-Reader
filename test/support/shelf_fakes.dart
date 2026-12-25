@@ -51,14 +51,12 @@ void useDeviceTouchSlop(WidgetTester tester) {
 /// 開 App 進書架（網格），等開 App 之後的背景工作跑完。
 Future<BookshelfProvider> launchBookshelf(
   WidgetTester tester, {
-  Future<void> Function()? seed,
   bool withContent = false,
 }) async {
   setUpPhone(tester);
   await tester.runAsync(() async {
     await setUpApp(prefs: const {'bookshelf_is_grid': true});
     await seedLibrary(withContent: withContent);
-    await seed?.call();
   });
   await pumpApp(tester);
   await settle(tester, const Duration(seconds: 3));

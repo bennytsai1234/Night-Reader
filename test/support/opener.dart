@@ -29,11 +29,11 @@ Future<void> pumpOpener(
 );
 
 /// 畫一頁空白的，交回那一頁的 [BuildContext]。
-Future<BuildContext> pumpHost(WidgetTester tester, {ThemeData? theme}) async {
+Future<BuildContext> pumpHost(WidgetTester tester) async {
   final host = GlobalKey();
   await tester.pumpWidget(
     MaterialApp(
-      theme: theme ?? buildAppTheme(AppStyle.paper, Brightness.light),
+      theme: buildAppTheme(AppStyle.paper, Brightness.light),
       home: Scaffold(body: SizedBox(key: host)),
     ),
   );
