@@ -14,6 +14,9 @@ class _FakeAdapter implements HttpClientAdapter {
 
   final List<int> bytes;
   final gate = Completer<void>();
+
+  /// 第一個請求送到時完成。
+  final requested = Completer<void>();
   int requests = 0;
 
   @override
@@ -23,6 +26,7 @@ class _FakeAdapter implements HttpClientAdapter {
     Future<void>? cancelFuture,
   ) async {
     requests++;
+    if (!requested.isCompleted) requested.complete();
     await gate.future;
     return ResponseBody(
       Stream.value(Uint8List.fromList(bytes)),
@@ -85,7 +89,8 @@ void main() {
 
     final first = fonts.ensure(AppFont.wenkaiTc);
     final second = fonts.ensure(AppFont.wenkaiTc);
-    await pumpEventQueue();
+    // 送出請求前要先查真的檔案，花多久看機器，所以等請求送到，不固定等幾輪。
+    await adapter.requested.future;
     expect(fonts.status(AppFont.wenkaiTc).value, isA<FontDownloading>());
     adapter.gate.complete();
     expect(await first, isTrue);
