@@ -18,8 +18,6 @@ class ReaderReadTimeController {
   Future<void> _writeTail = Future<void>.value();
   bool _closed = false;
 
-  bool get isRunning => _startedAt != null;
-
   void start() {
     if (_closed || _startedAt != null) return;
     _startedAt = _now();

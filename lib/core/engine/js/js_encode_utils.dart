@@ -36,9 +36,6 @@ class JsEncodeUtils extends EncodeUtilsBase {
   static Uint8List base64DecodeToBytes(String str, {int? flags}) =>
       EncodeUtilsBase64.base64DecodeToBytes(str, flags: flags);
 
-  /// CRC32 校驗
-  static String crc32(dynamic data) => EncodeUtilsHash.crc32(data);
-
   /// 十六進位解碼為位元組陣列
   static Uint8List hexDecodeToByteArray(String hexStr) =>
       EncodeUtilsBase64.hexDecodeToByteArray(hexStr);

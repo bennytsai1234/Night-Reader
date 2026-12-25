@@ -87,9 +87,8 @@ abstract final class ResponseLimits {
 final class ResponseLimit {
   const ResponseLimit({required this.maxBytes, required this.message});
 
-  /// 請求選項 `extra` 裡放 [ResponseLimit] 的鍵（`SourceProxyAdapter`、
-  /// [LimitedHttpClientAdapter] 與封面用的 [LimitedHttpClient] 都看它）。
-  /// 轉址與 Cloudflare 重試照樣帶著。
+  /// 請求選項 `extra` 裡放 [ResponseLimit] 的鍵（`SourceProxyAdapter` 與
+  /// [LimitedHttpClientAdapter] 都看它）。轉址與 Cloudflare 重試照樣帶著。
   static const String extraKey = 'sourceResponseLimit';
 
   final int maxBytes;

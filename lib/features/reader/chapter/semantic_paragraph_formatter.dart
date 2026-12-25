@@ -40,7 +40,6 @@ abstract final class SemanticParagraphFormatter {
   }
 
   static List<({String repaired, String source})> _repair(String content) {
-    if (content.isEmpty) return const [(repaired: '', source: '')];
     final lines = content
         .replaceAll('\r\n', '\n')
         .replaceAll('\r', '\n')

@@ -3,7 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// App 更新的使用者選擇：在更新視窗按「取消」（稍後提醒）的時間、
 /// 是否接收測試版、是否自動檢查，以及是否在不計流量的網路下先下載好新版。
 class UpdatePreferences {
-  UpdatePreferences({this._prefs, DateTime Function()? clock})
+  UpdatePreferences({DateTime Function()? clock})
     : _clock = clock ?? DateTime.now;
 
   static const _betaKey = 'update.beta_channel';

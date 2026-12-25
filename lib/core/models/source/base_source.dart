@@ -319,12 +319,6 @@ abstract class BaseSource {
     await Future.wait([cookies, header]);
   }
 
-  /// 這個書源存過任何登入資料：表單內容、登入標頭或網站的 Cookie。
-  Future<bool> hasLoginData() async =>
-      (await getLoginInfo() ?? '').isNotEmpty ||
-      (await getLoginHeader() ?? '').isNotEmpty ||
-      (await CookieStore().getCookie(getKey())).isNotEmpty;
-
   /// 清掉夜讀自己存的網站 Cookie 與 Cookie 罐裡這個網域的 Cookie（網站寫
   /// 的）；表單內容與登入標頭不動。草稿裡不碰網站真的 Cookie：候選書源沒
   /// 採用時不能清掉讀者的登入狀態。

@@ -285,7 +285,7 @@ class SearchModel {
           ];
     // 等書源清單時又送出了新的搜尋或被取消，這次就不開始。
     if (generation != _generation) return;
-    await _searchSources(
+    await searchSources(
       key: key,
       sources: sources,
       precisionSearch: precisionSearch,
@@ -298,22 +298,6 @@ class SearchModel {
   /// [pages] 是各書源（網址）這次搜第幾頁，沒列的搜第 1 頁（接著搜下一頁，
   /// 同 Legado `SearchModel.searchPage`）。
   Future<void> searchSources({
-    required String key,
-    required List<BookSource> sources,
-    required bool precisionSearch,
-    List<SearchBook> initialResults = const [],
-    Map<String, int> pages = const {},
-  }) async {
-    await _searchSources(
-      key: key,
-      sources: sources,
-      precisionSearch: precisionSearch,
-      initialResults: initialResults,
-      pages: pages,
-    );
-  }
-
-  Future<void> _searchSources({
     required String key,
     required List<BookSource> sources,
     required bool precisionSearch,

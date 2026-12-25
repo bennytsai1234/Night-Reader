@@ -93,7 +93,7 @@ class DefaultData {
       final sources = jsonList
           .map((j) => BookSource.fromJson(jsonAt(j)))
           .toList();
-      await getIt<BookSourceDao>().insertOrUpdateAll(sources);
+      await getIt<BookSourceDao>().upsertAll(sources);
     } catch (e) {
       AppLog.e('Error loading default sources: $e', error: e);
     }

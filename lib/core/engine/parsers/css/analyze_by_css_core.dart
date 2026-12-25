@@ -40,12 +40,12 @@ extension AnalyzeByCssCore on AnalyzeByCssBase {
             if (rl.isEmpty) continue;
             final es = <Element>[];
             for (final et in el) {
-              es.addAll(getElementsSingle(et, rl));
+              es.addAll(ElementsSingle().getElementsSingle(et, rl));
             }
             el = es;
           }
         } else {
-          el = getElementsSingle(element, ruleStr);
+          el = ElementsSingle().getElementsSingle(element, ruleStr);
         }
 
         elementsList.add(el);
@@ -77,7 +77,7 @@ extension AnalyzeByCssCore on AnalyzeByCssBase {
 
     final sourceRule = SourceRule(ruleStr);
     if (sourceRule.elementsRule.isEmpty) {
-      final data = getElementData(element);
+      final data = element.innerHtml;
       return data.isEmpty ? [] : [data];
     }
 
@@ -134,11 +134,10 @@ extension AnalyzeByCssCore on AnalyzeByCssBase {
     if (ruleStr.isEmpty) return null;
     final list = getStringList(ruleStr);
     if (list.isEmpty) return null;
-    if (list.length == 1) return list.first;
     return list.join('\n');
   }
 
-  String getString0(String ruleStr, {bool isUrl = false}) {
+  String getString0(String ruleStr) {
     final list = getStringList(ruleStr);
     if (list.isEmpty) return '';
     return list.first;
@@ -156,7 +155,7 @@ extension AnalyzeByCssCore on AnalyzeByCssBase {
     for (var i = 0; i < last; i++) {
       final es = <Element>[];
       for (final elt in elements) {
-        es.addAll(getElementsSingle(elt, rules[i]));
+        es.addAll(ElementsSingle().getElementsSingle(elt, rules[i]));
       }
       elements = es;
     }

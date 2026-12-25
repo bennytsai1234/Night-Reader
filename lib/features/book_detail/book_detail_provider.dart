@@ -1104,10 +1104,6 @@ class BookDetailProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> toggleInBookshelf() async {
-    await setInBookshelf(!isInBookshelf);
-  }
-
   /// 加入或移出書架進行中（加入時可能要先抓目錄、移出時要刪正文與封面）時
   /// 不接受反向操作，兩者才不會交錯寫入。
   Future<BookDetailOperationResult> setInBookshelf(bool value) => _runOnce(

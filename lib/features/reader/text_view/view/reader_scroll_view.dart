@@ -142,7 +142,6 @@ final class ReaderScrollView extends StatelessWidget {
     this.horizontalPadding = EdgeInsets.zero,
     this.physics = const ReaderScrollPhysics(),
     this.textColor = const Color(0xFF000000),
-    this.clipBehavior = Clip.hardEdge,
   });
 
   /// center sliver 的 key。必須由呼叫端持有並跨 rebuild 穩定——
@@ -162,10 +161,6 @@ final class ReaderScrollView extends StatelessWidget {
   final ScrollPhysics physics;
   final Color textColor;
 
-  /// [Clip.none] 讓跨在上下緣的段落整段畫出視窗外，由外層決定露出多少
-  /// （閱讀頁在正文與頁首頁尾之間的空隙做漸隱）。
-  final Clip clipBehavior;
-
   @override
   Widget build(BuildContext context) {
     // D4：原生 Scrollbar 停用；無回彈由 ReaderScrollPhysics（Clamping 基底）保證。
@@ -176,7 +171,9 @@ final class ReaderScrollView extends StatelessWidget {
         controller: controller,
         center: centerKey,
         physics: physics,
-        clipBehavior: clipBehavior,
+        // 跨在上下緣的段落整段畫出視窗外，閱讀頁框架只露出正文與頁首頁尾
+        // 之間那段空隙，並在那裡漸隱（ReaderPageShell）。
+        clipBehavior: Clip.none,
         scrollCacheExtent: cacheExtent == null
             ? null
             : ScrollCacheExtent.pixels(cacheExtent!),

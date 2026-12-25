@@ -42,7 +42,7 @@ class FakeCacheDao extends Fake implements CacheDao {
   Future<void> upsert(Cache cache) async {}
 
   @override
-  Future<void> deleteByKey(String key) async {}
+  Future<void> deleteKey(String key) async {}
 }
 
 String? _quickJsUnavailableReasonCache;

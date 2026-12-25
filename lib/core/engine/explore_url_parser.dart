@@ -191,23 +191,18 @@ class ExploreUrlParser {
   static List<ExploreKind> _parseStatic(String exploreUrl) {
     final kinds = <ExploreKind>[];
 
-    try {
-      final items = exploreUrl.split(RegExp(r'(&&|\n)+'));
-      for (final item in items) {
-        final trimmed = item.trim();
-        if (trimmed.isEmpty) continue;
+    final items = exploreUrl.split(RegExp(r'(&&|\n)+'));
+    for (final item in items) {
+      final trimmed = item.trim();
+      if (trimmed.isEmpty) continue;
 
-        final parts = trimmed.split('::');
-        kinds.add(
-          ExploreKind(
-            title: parts.first.trim(),
-            url: parts.length >= 2 ? parts.sublist(1).join('::').trim() : null,
-          ),
-        );
-      }
-    } catch (e) {
-      AppLog.e('ExploreUrl 解析失敗: $e', error: e);
-      kinds.add(ExploreKind(title: 'ERROR:${e.toString()}', url: e.toString()));
+      final parts = trimmed.split('::');
+      kinds.add(
+        ExploreKind(
+          title: parts.first.trim(),
+          url: parts.length >= 2 ? parts.sublist(1).join('::').trim() : null,
+        ),
+      );
     }
 
     return kinds;

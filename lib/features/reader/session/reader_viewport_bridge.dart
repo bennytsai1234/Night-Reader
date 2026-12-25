@@ -75,11 +75,6 @@ class ReaderViewportBridge {
     return saved;
   }
 
-  Future<ReaderLocation?> saveProgressLocation(
-    ReaderLocation location, {
-    bool immediate = true,
-  }) => _saveProgressLocation(location, immediate: immediate);
-
   Future<ReaderLocation?> _saveProgressLocation(
     ReaderLocation location, {
     bool immediate = true,
@@ -113,7 +108,7 @@ class ReaderViewportBridge {
   ReaderLocation? _normalizeCapturedLocation(ReaderLocation? location) {
     if (location == null) return null;
     final visualOffset = location.visualOffsetPx;
-    if (!visualOffset.isFinite || visualOffset.isNaN) return null;
+    if (!visualOffset.isFinite) return null;
     if (visualOffset < ReaderLocation.minVisualOffsetPx ||
         visualOffset > ReaderLocation.maxVisualOffsetPx) {
       return null;

@@ -141,7 +141,6 @@ class _SearchHistoryViewState extends State<SearchHistoryView> {
 
   /// 長按一筆：直接刪，提示可「復原」（連使用次數與時間一起放回）。
   void _deleteKeyword(BuildContext context, SearchKeyword keyword) {
-    final provider = this.provider;
     unawaited(provider.deleteHistoryKeyword(keyword));
     _undoNotice.show(
       context,

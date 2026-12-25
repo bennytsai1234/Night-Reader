@@ -40,10 +40,6 @@ class CacheDao extends DatabaseAccessor<AppDatabase> with _$CacheDaoMixin {
   Future<void> deleteKey(String key) =>
       (delete(cacheTable)..where((t) => t.key.equals(key))).go();
 
-  Future<void> clearAll() => delete(cacheTable).go();
-
-  Future<void> deleteByKey(String key) => deleteKey(key);
-
   Future<void> clearDeadline(int now) {
     return (delete(cacheTable)..where(
           (t) =>

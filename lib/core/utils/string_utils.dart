@@ -41,22 +41,6 @@ class StringUtils {
     '億': 100000000,
   };
 
-  /// 將半角字元轉為全角
-  static String halfToFull(String input) {
-    final buffer = StringBuffer();
-    for (var i = 0; i < input.length; i++) {
-      final code = input.codeUnitAt(i);
-      if (code == 32) {
-        buffer.writeCharCode(12288);
-      } else if (code >= 33 && code <= 126) {
-        buffer.writeCharCode(code + 65248);
-      } else {
-        buffer.writeCharCode(code);
-      }
-    }
-    return buffer.toString();
-  }
-
   /// 將全角字元轉為半角
   static String fullToHalf(String input) {
     final buffer = StringBuffer();
@@ -104,36 +88,32 @@ class StringUtils {
     }
 
     // 處理 "一千零二十五"、"一千五" 形式
-    try {
-      for (var i = 0; i < chNum.length; i++) {
-        final val = _chnMap[chNum[i]];
-        if (val == null) return -1;
+    for (var i = 0; i < chNum.length; i++) {
+      final val = _chnMap[chNum[i]];
+      if (val == null) return -1;
 
-        if (val == 100000000) {
-          result += tmp;
-          result *= val;
-          billion = billion * 100000000 + result;
-          result = 0;
-          tmp = 0;
-        } else if (val == 10000) {
-          result += tmp;
-          result *= val;
-          tmp = 0;
-        } else if (val >= 10) {
-          if (tmp == 0) tmp = 1;
-          result += val * tmp;
-          tmp = 0;
-        } else {
-          final previous = i >= 1 ? _chnMap[chNum[i - 1]] ?? 0 : 0;
-          tmp = i >= 2 && i == chNum.length - 1 && previous > 10
-              ? val * previous ~/ 10
-              : tmp * 10 + val;
-        }
+      if (val == 100000000) {
+        result += tmp;
+        result *= val;
+        billion = billion * 100000000 + result;
+        result = 0;
+        tmp = 0;
+      } else if (val == 10000) {
+        result += tmp;
+        result *= val;
+        tmp = 0;
+      } else if (val >= 10) {
+        if (tmp == 0) tmp = 1;
+        result += val * tmp;
+        tmp = 0;
+      } else {
+        final previous = i >= 1 ? _chnMap[chNum[i - 1]] ?? 0 : 0;
+        tmp = i >= 2 && i == chNum.length - 1 && previous > 10
+            ? val * previous ~/ 10
+            : tmp * 10 + val;
       }
-      return result + tmp + billion;
-    } catch (_) {
-      return -1;
     }
+    return result + tmp + billion;
   }
 
   /// 字符串轉數字 (支援全半角與中文數字)
@@ -143,26 +123,6 @@ class StringUtils {
     final direct = int.tryParse(numStr);
     if (direct != null) return direct;
     return chineseNumToInt(numStr);
-  }
-
-  /// 高效 Trim (包含全角空格)
-  static String trim(String s) {
-    if (s.isEmpty) return '';
-    var start = 0;
-    final len = s.length;
-    var end = len - 1;
-    while (start < end && (s.codeUnitAt(start) <= 0x20 || s[start] == '　')) {
-      start++;
-    }
-    while (start < end && (s.codeUnitAt(end) <= 0x20 || s[end] == '　')) {
-      end--;
-    }
-    return (start > 0 || end < len - 1) ? s.substring(start, end + 1) : s;
-  }
-
-  /// 重複字串
-  static String repeat(String str, int n) {
-    return List.filled(n, str).join();
   }
 
   /// 格式化字數 (對標 wordCountFormat)。

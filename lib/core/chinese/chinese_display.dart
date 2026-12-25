@@ -60,14 +60,8 @@ abstract final class ChineseDisplay {
   /// 目前的模式下，書籍資訊能不能照轉換後的樣子顯示：不轉換、字典已載入，
   /// 或字典載入失敗（顯示原文）。登記字典載入完成時重建。
   static bool readyOf(BuildContext context) {
-    final notifier =
-        context
-            .dependOnInheritedWidgetOfExactType<ChineseDisplayScope>()
-            ?.notifier ??
-        mode;
-    return notifier.value == 0 ||
-        ChineseUtils.isInitialized ||
-        _dictionaryFailed;
+    context.dependOnInheritedWidgetOfExactType<ChineseDisplayScope>();
+    return mode.value == 0 || ChineseUtils.isInitialized || _dictionaryFailed;
   }
 
   static String convert(String text, {int? convertType}) {
@@ -111,11 +105,7 @@ class ChineseDisplayScope extends InheritedNotifier<ValueNotifier<int>> {
 extension ChineseDisplayContext on BuildContext {
   /// 以目前的繁簡轉換模式顯示書籍資訊文字，並登記模式變更時重建。
   String zh(String text) {
-    final notifier =
-        dependOnInheritedWidgetOfExactType<ChineseDisplayScope>()?.notifier;
-    return ChineseDisplay.convert(
-      text,
-      convertType: notifier?.value ?? ChineseDisplay.mode.value,
-    );
+    dependOnInheritedWidgetOfExactType<ChineseDisplayScope>();
+    return ChineseDisplay.convert(text);
   }
 }

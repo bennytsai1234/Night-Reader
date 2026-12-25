@@ -90,17 +90,6 @@ class ChangeCoverProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  void clear() {
-    _searchRound++;
-    _covers = [];
-    _isInitialized = false;
-    _isSearching = false;
-    _errorMessage = null;
-    _searchCount = 0;
-    _totalSources = 0;
-    notifyListeners();
-  }
-
   /// 先載入資料庫中既有封面，再視需要發起搜尋。
   Future<void> init(String name, String author) async {
     _isInitialized = false;

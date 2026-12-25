@@ -22,7 +22,6 @@ class ReaderChapterContentStorage {
     required this.book,
     required this.contentStore,
     required this._materialize,
-    this._resetMaterializer,
   });
 
   factory ReaderChapterContentStorage.withMaterializer({
@@ -64,14 +63,12 @@ class ReaderChapterContentStorage {
             saveChapterMetadata: saveChapterMetadata,
             maxAttempts: maxAttempts,
           ),
-      resetMaterializer: pipeline.reset,
     );
   }
 
   final Book book;
   final ReaderChapterContentStore contentStore;
   final ChapterContentMaterializer _materialize;
-  final void Function()? _resetMaterializer;
 
   static final Map<String, Future<ChapterContentPreparationResult>> _inFlight =
       <String, Future<ChapterContentPreparationResult>>{};
@@ -115,10 +112,6 @@ class ReaderChapterContentStorage {
         _inFlight.remove(key);
       }
     });
-  }
-
-  void reset() {
-    _resetMaterializer?.call();
   }
 
   Future<ChapterContentPreparationResult> _materializeAndRead({

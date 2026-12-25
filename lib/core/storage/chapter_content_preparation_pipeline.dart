@@ -195,10 +195,6 @@ class ChapterContentPreparationPipeline {
     return (await BookIllustrationStorage.untriedSources(dir, content)).isEmpty;
   }
 
-  void reset() {
-    _inFlight.clear();
-  }
-
   /// [replaceStored]：使用者明確要重抓（[prepare] 的 forceRefresh），抓到
   /// 就換掉存著的正文；否則是自動補抓，抓的期間這一章已經存好正文（例如
   /// 使用者借來的，ADR 0080）就不蓋。
@@ -212,7 +208,7 @@ class ChapterContentPreparationPipeline {
     required CancelToken? cancelToken,
   }) async {
     final attempts = maxAttempts < 1 ? 1 : maxAttempts;
-    for (var attempt = 0; attempt < attempts; attempt++) {
+    for (var attempt = 0; ; attempt++) {
       final result = await _fetchOnce(
         chapterIndex: chapterIndex,
         chapter: chapter,
@@ -237,15 +233,6 @@ class ChapterContentPreparationPipeline {
       ]);
       if (cancelToken?.cancelError case final cancelled?) throw cancelled;
     }
-
-    final result = ChapterContentPreparationResult.failed('加載正文失敗');
-    await _storeResult(
-      chapter: chapter,
-      result: result,
-      replaceStored: replaceStored,
-      saveChapterMetadata: saveChapterMetadata,
-    );
-    return await _keptResult(chapter, result, replaceStored);
   }
 
   /// 自動補抓交出的是最後存著的那一份：抓的期間這一章已經存好正文（使用者

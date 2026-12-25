@@ -71,4 +71,3 @@ class CoverManualInput extends StatelessWidget {
     );
   }
 }
-// AI_PORT: GAP-COVER-01 extracted from ChangeCoverSheet

@@ -235,8 +235,6 @@ AiMessage agentMessageFromJson(Object? json) {
 /// 回報的；沒回完就斷了的是估的（[AiServiceException.usage]），[estimated]
 /// 是 true。
 typedef AgentRoundRecord = ({
-  int attempt,
-  int round,
   int sentMessages,
   int sentChars,
   AiReply? reply,
@@ -662,8 +660,6 @@ Future<_AttemptEnd> _attempt<C>(
       final usage = reply?.usage ?? failure?.usage;
       if (usage != null) stats.add(usage);
       task.roundEnded((
-        attempt: attempt,
-        round: stats.rounds,
         sentMessages: messages.length,
         sentChars: sentChars,
         reply: reply,

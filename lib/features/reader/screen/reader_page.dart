@@ -559,7 +559,7 @@ class _ReaderPageState extends State<ReaderPage>
         mediaPadding,
         viewportWidth: width,
         topInfoReservedExternally: true,
-        bottomInfoReservedExternally: settings.showReadTitleAddition,
+        bottomInfoReservedExternally: true,
       ),
       builder: (context, style, _) => _Select<_ContentSignals>(
         listenable: Listenable.merge([settings, _host.tts, _host.autoPage]),
@@ -629,7 +629,6 @@ class _ReaderPageState extends State<ReaderPage>
         textColor: palette.readerText,
         controlsVisible: menu.controlsVisible,
         menusReady: _menusReady,
-        showReadTitleAddition: settings.showReadTitleAddition,
         info: _info,
         originName: widget.book.originName,
         onOpenOrigin: widget.book.isLocal ? null : _openChapterWeb,

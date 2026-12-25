@@ -167,7 +167,6 @@ void main() {
 
       final field = find.byType(SearchField);
       expect(field, findsOneWidget);
-      expect(tester.widget<SearchField>(field).autofocus, isFalse);
       expect(tester.testTextInput.isVisible, isFalse);
 
       await tester.enterText(find.byType(TextField).first, '  COMMON  ');

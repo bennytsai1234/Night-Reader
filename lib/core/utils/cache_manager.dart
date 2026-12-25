@@ -159,6 +159,6 @@ class CacheManager {
   /// 刪除快取 (記憶體 + 資料庫)
   Future<void> delete(String key) async {
     deleteMemory(key);
-    await _cacheDao?.deleteByKey(key);
+    await _cacheDao?.deleteKey(key);
   }
 }

@@ -104,13 +104,6 @@ final class ReaderTextLayoutFrame {
     // layout from float accumulation without allowing the frame to escape the
     // physical content box.
     final cells = _cellCount(contentWidth, cellWidth);
-    if (cells < 1) {
-      return ReaderTextLayoutFrame(
-        width: contentWidth,
-        leftInset: 0,
-        rightInset: 0,
-      );
-    }
 
     final width = (cells * cellWidth + _paragraphSlack)
         .clamp(1.0, contentWidth)

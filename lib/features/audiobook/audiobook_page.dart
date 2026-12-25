@@ -523,11 +523,7 @@ class _AudiobookPageState extends State<AudiobookPage> {
         rows: SliverFixedExtentList(
           itemExtent: _rowExtentOf(context),
           delegate: SliverChildBuilderDelegate(
-            (context, i) => _SkeletonSlice(
-              index: i,
-              count: count,
-              child: const SizedBox.shrink(),
-            ),
+            (context, i) => _SkeletonSlice(index: i, count: count),
             childCount: book.totalChapterNum.clamp(0, count),
             addRepaintBoundaries: false,
           ),
@@ -839,15 +835,10 @@ class _BookHeader extends StatelessWidget {
 /// `Material` 與圓角裁切——骨架在換頁途中呼吸，每一列各一層會讓每一幀
 /// 都超過上限。
 class _SkeletonSlice extends StatelessWidget {
-  const _SkeletonSlice({
-    required this.index,
-    required this.count,
-    required this.child,
-  });
+  const _SkeletonSlice({required this.index, required this.count});
 
   final int index;
   final int count;
-  final Widget child;
 
   @override
   Widget build(BuildContext context) {
@@ -870,7 +861,7 @@ class _SkeletonSlice extends StatelessWidget {
               const SizedBox(height: AppGlass.hairline)
             else
               const InsetSeparator(indent: AppGrouped.rowPadding),
-            Expanded(child: child),
+            const Expanded(child: SizedBox.shrink()),
           ],
         ),
       ),

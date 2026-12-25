@@ -21,7 +21,7 @@ void main() {
 
     final current = AppDatabase.forTesting(NativeDatabase(file));
     // schema 14 的夜讀匯入時把非小說書源停用、加上「非小說源」。
-    await BookSourceDao(current).insertOrUpdateAll([
+    await BookSourceDao(current).upsertAll([
       BookSource(
         bookSourceUrl: 'https://comic.test',
         bookSourceName: '示范漫画',
@@ -103,7 +103,7 @@ void main() {
     final current = AppDatabase.forTesting(NativeDatabase(file));
     // schema 15 的夜讀照名稱把聚合源改成有聲、照說明當成影視停用。
     final toc = TocRule(chapterList: '<js>book.type = 64; result</js>');
-    await BookSourceDao(current).insertOrUpdateAll([
+    await BookSourceDao(current).upsertAll([
       BookSource(
         bookSourceUrl: 'https://aggregate.test',
         bookSourceName: '小说，漫画，听书',

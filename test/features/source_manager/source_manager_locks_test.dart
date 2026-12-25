@@ -60,7 +60,7 @@ class _GatedImport extends SourceImportService {
   Future<SourceImportCount> importSources(List<BookSource> sources) async {
     await gate.future;
     if (!mergeSkipped) return super.importSources(sources);
-    await _dao.insertOrUpdateAll(sources);
+    await _dao.upsertAll(sources);
     return (imported: sources.length, merged: 0);
   }
 }

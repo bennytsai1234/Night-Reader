@@ -9,11 +9,6 @@ import 'package:night_reader/shared/widgets/popups/app_dialogs.dart';
 /// 跳出來的，框開著時再按一次返回就是不加入直接離開。
 enum ReaderExitChoice { addToBookshelf, leave }
 
-typedef ReaderExitPrompt = Future<ReaderExitChoice?> Function(
-  BuildContext context,
-  Book book,
-);
-
 abstract class ReaderExitFlowDelegate {
   Book get book;
 
@@ -27,10 +22,6 @@ abstract class ReaderExitFlowDelegate {
 }
 
 class ReaderPageExitCoordinator {
-  ReaderPageExitCoordinator({ReaderExitPrompt? promptAddToBookshelf})
-    : _promptAddToBookshelf = promptAddToBookshelf ?? _showAddToBookshelfDialog;
-
-  final ReaderExitPrompt _promptAddToBookshelf;
   bool _isHandlingExit = false;
 
   /// 這次閱讀已經回過一次「不加入」（按取消或點框外）：之後再按返回不再
@@ -49,7 +40,7 @@ class ReaderPageExitCoordinator {
       final shouldPrompt =
           !_declinedPrompt && provider.shouldPromptAddToBookshelfOnExit();
       final choice = shouldPrompt
-          ? await _promptAddToBookshelf(context, provider.book)
+          ? await _showAddToBookshelfDialog(context, provider.book)
           : ReaderExitChoice.leave;
       if (choice == null) _declinedPrompt = true;
       if (choice == null || !context.mounted) return;

@@ -471,10 +471,10 @@ extension JsJsoupExtensions on JsExtensionsBase {
         function Comment(data) { return create('comment', data); }
         function Document(baseUri) { return create('document', '', baseUri); }
         Document.createShell = function(baseUri) { return Jsoup.parse('', baseUri); };
-        var FilterResult = {};
-        ['CONTINUE', 'SKIP_CHILDREN', 'SKIP_ENTIRELY', 'REMOVE', 'STOP'].forEach(function(name) {
-          FilterResult[name] = name;
-        });
+        var FilterResult = {
+          CONTINUE: 'CONTINUE', SKIP_CHILDREN: 'SKIP_CHILDREN',
+          SKIP_ENTIRELY: 'SKIP_ENTIRELY', REMOVE: 'REMOVE', STOP: 'STOP'
+        };
         // new NodeVisitor({head: …, tail: …})：Rhino 實作 Java 介面的寫法。
         function NodeVisitor(impl) { return impl; }
         function NodeFilter(impl) { return impl; }

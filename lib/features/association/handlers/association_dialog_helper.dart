@@ -327,7 +327,6 @@ mixin AssociationDialogHelper on AssociationBase {
     }
   }
 }
-// AI_PORT: GAP-INTENT-01 extracted from AssociationHandlerService
 
 /// 打開 [book] 的書籍詳情。
 Future<void> openBookDetailPage(BuildContext context, Book book) =>

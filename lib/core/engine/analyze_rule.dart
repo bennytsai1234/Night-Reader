@@ -34,11 +34,6 @@ class AnalyzeRule extends AnalyzeRuleBase
     return this;
   }
 
-  AnalyzeRule setPage(int page) {
-    this.page = page;
-    return this;
-  }
-
   AnalyzeRule setRedirectUrl(String? url) {
     if (url != null && url.isNotEmpty) {
       redirectUrl = url;
@@ -105,10 +100,5 @@ class AnalyzeRule extends AnalyzeRuleBase
       throw StateError('java.refreshTocUrl() 只能在目錄的預整理 JS（preUpdateJs）裡呼叫');
     }
     _tocUrlRefreshRequested = true;
-  }
-
-  // 靜態輔助方法
-  static String getUtilsJs() {
-    return '';
   }
 }

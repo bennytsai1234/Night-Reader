@@ -1,7 +1,6 @@
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:convert/convert.dart';
 import 'package:pointycastle/asn1.dart';
 import 'package:pointycastle/export.dart' as pc;
 
@@ -266,8 +265,6 @@ abstract final class EncodeUtilsRsa {
       (values[1] as ASN1Integer).integer!,
     );
   }
-
-  static String toHex(List<int> bytes) => hex.encode(bytes);
 
   static pc.SecureRandom _secureRandom() {
     final random = Random.secure();

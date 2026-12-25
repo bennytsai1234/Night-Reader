@@ -11,14 +11,6 @@ class SearchKeywordDao extends DatabaseAccessor<AppDatabase>
     with _$SearchKeywordDaoMixin {
   SearchKeywordDao(super.db);
 
-  /// 按使用頻率降序取得全部 (對標 Legado flowByUsage)
-  Future<List<SearchKeyword>> getAll() {
-    return (select(searchKeywords)..orderBy([
-          (t) => OrderingTerm(expression: t.usage, mode: OrderingMode.desc),
-        ]))
-        .get();
-  }
-
   /// 最近一次 [getByTime] 讀到的清單；存、刪過紀錄之後是 null，直到再讀一次。
   /// 搜尋頁推入的第一幀照它畫搜尋紀錄（只有搜尋頁改紀錄，紀錄也不同步）。
   List<SearchKeyword>? get latestByTime => _latestByTime;
@@ -38,16 +30,6 @@ class SearchKeywordDao extends DatabaseAccessor<AppDatabase>
             .get();
     _latestByTime = List.unmodifiable(result);
     return result;
-  }
-
-  /// 搜尋包含關鍵字的歷史記錄 (對標 Legado flowSearch)
-  Future<List<SearchKeyword>> search(String key) {
-    return (select(searchKeywords)
-          ..where((t) => t.word.like('%$key%'))
-          ..orderBy([
-            (t) => OrderingTerm(expression: t.usage, mode: OrderingMode.desc),
-          ]))
-        .get();
   }
 
   /// 取得單一關鍵字 (對標 Legado get)

@@ -113,9 +113,6 @@ final class ParagraphCache {
     if (consumers?.isEmpty ?? false) _consumers.remove(lease._key);
   }
 
-  ui.Paragraph? acquire(BlockKey key, LayoutEpoch epoch) =>
-      acquireEntry(key, epoch)?.paragraph;
-
   /// Borrow for a synchronous geometry query. Asynchronous consumers and
   /// render objects must hold a lease instead.
   ParagraphEntry? acquireEntry(BlockKey key, LayoutEpoch epoch) {

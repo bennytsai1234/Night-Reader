@@ -136,7 +136,6 @@ final class ReaderParagraphLayout {
     required double fontSize,
     required double? cellWidth,
   }) {
-    if (indentChars <= 0) return 0.0;
     final cell = cellWidth != null && cellWidth.isFinite && cellWidth > 0
         ? cellWidth
         : fontSize;

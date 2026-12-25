@@ -63,7 +63,6 @@ final class VisualLineBreakPolicy {
   }
 
   bool _isLatinWordSpan(String text, int start, int end) {
-    if (start < 0 || end > text.length || start >= end) return false;
     var sawLetterOrDigit = false;
     for (final rune in text.substring(start, end).runes) {
       if (_isLatinLetter(rune) || _isAsciiDigit(rune)) {

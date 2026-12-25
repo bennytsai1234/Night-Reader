@@ -21,7 +21,7 @@ void main() {
       final file = File('${dir.path}/app.db');
 
       final current = AppDatabase.forTesting(NativeDatabase(file));
-      await BookSourceDao(current).insertOrUpdateAll([
+      await BookSourceDao(current).upsertAll([
         BookSource(bookSourceUrl: 'https://a.test', bookSourceName: '甲'),
       ]);
       await current.close();

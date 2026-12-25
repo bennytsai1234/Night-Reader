@@ -115,18 +115,6 @@ class BookDao extends DatabaseAccessor<AppDatabase> with _$BookDaoMixin {
 
   Future<List<Book>> getAll() => select(books).get();
 
-  Stream<List<Book>> watchInBookshelf() {
-    return (select(books)
-          ..where((t) => t.isInBookshelf.equals(true))
-          ..orderBy([
-            (t) => OrderingTerm(
-              expression: t.durChapterTime,
-              mode: OrderingMode.desc,
-            ),
-          ]))
-        .watch();
-  }
-
   Future<List<Book>> getInBookshelf() {
     return (select(books)
           ..where((t) => t.isInBookshelf.equals(true))

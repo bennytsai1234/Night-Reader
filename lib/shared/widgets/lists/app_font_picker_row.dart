@@ -16,17 +16,13 @@ class AppFontPickerRow extends StatelessWidget implements GroupedSkeletonItem {
     required this.title,
     required this.value,
     required this.onChanged,
-    this.library,
   });
 
   final String title;
   final AppFont value;
   final ValueChanged<AppFont> onChanged;
 
-  /// null 時用 [FontLibrary.instance]。
-  final FontLibrary? library;
-
-  FontLibrary get _library => library ?? FontLibrary.instance;
+  FontLibrary get _library => FontLibrary.instance;
 
   GroupedRow _row(BuildContext context, FontStatus status) => GroupedRow(
     title: title,

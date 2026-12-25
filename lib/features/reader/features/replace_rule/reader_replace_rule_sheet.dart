@@ -253,7 +253,6 @@ class _ReaderReplaceRuleSheetState extends State<ReaderReplaceRuleSheet> {
   Widget build(BuildContext context) {
     return AppBottomSheet(
       title: '替換規則',
-      icon: Icons.rule_rounded,
       skeletonEntrance: true,
       children: [
         GroupedSection(

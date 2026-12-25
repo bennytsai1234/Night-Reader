@@ -60,15 +60,6 @@ class ReaderChapterContentStore {
     );
   }
 
-  Future<bool> hasReadyContent({
-    required Book book,
-    required BookChapter chapter,
-  }) {
-    return contentDao.hasReadyContent(
-      contentKey: contentKeyFor(book: book, chapter: chapter),
-    );
-  }
-
   /// 存這一章的正文，存了是 true。[replaceStored] 是使用者明確要換掉的
   /// （重新取得本章、單章借源）；其他是自動補抓，這一章已經有存好的正文
   /// 時不蓋（[ReaderChapterContentDao.fillContent]，ADR 0080）。

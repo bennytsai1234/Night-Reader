@@ -42,12 +42,6 @@ class PopupOrigin {
     final derive = this.derive;
     return derive == null ? child : DerivedTheme(derive: derive, child: child);
   }
-
-  /// [context] 底下的位置在打開處會看到的主題。
-  ThemeData themeOf(BuildContext context) {
-    final theme = Theme.of(context);
-    return derive?.call(theme) ?? theme;
-  }
 }
 
 /// 照外層當下的主題算出這一層的主題（[derive]），系統切換深淺時跟著換；

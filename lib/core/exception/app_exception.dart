@@ -15,12 +15,6 @@ class SourceGoneException extends AppException {
   SourceGoneException() : super('這個書源已經被刪掉，或併進同網站的另一個書源，沒有存');
 }
 
-/// ConcurrentException - 併發限制例外 (對標 ConcurrentException.kt)
-class ConcurrentException extends AppException {
-  final int waitTime;
-  ConcurrentException(super.message, this.waitTime);
-}
-
 /// ContentEmptyException - 正文解析為空 (對標 ContentEmptyException.kt)
 class ContentEmptyException extends AppException {
   ContentEmptyException(super.message);
@@ -29,16 +23,6 @@ class ContentEmptyException extends AppException {
 /// TocEmptyException - 目錄解析為空 (對標 TocEmptyException.kt)
 class TocEmptyException extends AppException {
   TocEmptyException(super.message);
-}
-
-/// RegexTimeoutException - 正規表達式執行超時 (對標 RegexTimeoutException.kt)
-class RegexTimeoutException extends AppException {
-  RegexTimeoutException(super.message);
-}
-
-/// EmptyFileException - 本地文件為空 (對標 EmptyFileException.kt)
-class EmptyFileException extends AppException {
-  EmptyFileException(super.message);
 }
 
 /// EpubFormatException - EPUB 讀不出書名、章節或文字
@@ -50,21 +34,6 @@ class EpubFormatException extends AppException {
 /// 不對）：[message] 是給讀者看的原因，閱讀器照它顯示、匯出全書照它失敗。
 class LocalBookContentException extends AppException {
   LocalBookContentException(super.message);
-}
-
-/// NoBooksDirException - 找不到書籍目錄 (對標 NoBooksDirException.kt)
-class NoBooksDirException extends AppException {
-  NoBooksDirException(super.message);
-}
-
-/// InvalidBooksDirException - 書籍目錄無效 (對標 InvalidBooksDirException.kt)
-class InvalidBooksDirException extends AppException {
-  InvalidBooksDirException(super.message);
-}
-
-/// NoStackTraceException - 傳統 Legacy 命名對位
-class NoStackTraceException extends AppException {
-  NoStackTraceException(super.message);
 }
 
 /// NetworkException - 網路請求失敗
@@ -156,18 +125,6 @@ class LoginCheckException extends AppException {
 class SourceException extends AppException {
   final String? sourceUrl;
   SourceException(super.message, {this.sourceUrl});
-}
-
-/// AdultContentException - 18+ 內容限制
-class AdultContentException extends AppException {
-  AdultContentException(super.message);
-}
-
-/// DownloadException - 下載過程中的錯誤
-class DownloadException extends AppException {
-  final String? bookUrl;
-  final int? chapterIndex;
-  DownloadException(super.message, {this.bookUrl, this.chapterIndex});
 }
 
 /// 檔案或資料超過夜讀一次讀進記憶體的大小（#693）：[message] 是給讀者看的

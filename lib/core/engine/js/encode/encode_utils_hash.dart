@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
 import 'package:convert/convert.dart';
 import 'package:pointycastle/export.dart' as pc;
 
@@ -13,11 +12,6 @@ extension EncodeUtilsHash on EncodeUtilsBase {
   static String md5Encode(String str) =>
       hex.encode(digestBytes(utf8.encode(str), 'MD5'));
   static String md5Encode16(String str) => md5Encode(str).substring(8, 24);
-
-  static String crc32(dynamic data) {
-    final bytes = EncodeUtilsBase.toBytes(data);
-    return getCrc32(bytes).toRadixString(16);
-  }
 
   static Uint8List digestBytes(List<int> data, String algorithm) =>
       pc.Digest(_digestName(algorithm)).process(Uint8List.fromList(data));

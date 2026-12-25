@@ -259,8 +259,6 @@ class SourceRule {
     return buffer.toString();
   }
 
-  int get paramSize => ruleParam.length;
-
   // 延遲載入解析器
   AnalyzeByXPath getAnalyzeByXPath(AnalyzeRuleBase analyzer, dynamic o) {
     if (o != analyzer.content) return AnalyzeByXPath(o);

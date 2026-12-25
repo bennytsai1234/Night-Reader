@@ -830,14 +830,6 @@ class _StagedEdits<F extends Enum> extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 丟掉還沒提交的步進，顯示回到設定裡的值。
-  void discard() {
-    _timer?.cancel();
-    _timer = null;
-    _dirty.clear();
-    _sync();
-  }
-
   void _sync() {
     for (final MapEntry(key: field, value: notifier) in _values.entries) {
       if (!_dirty.contains(field)) notifier.value = _read(field);

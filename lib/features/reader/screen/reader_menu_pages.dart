@@ -322,8 +322,6 @@ final class ReaderMenuPages {
     if (_mounted()) _showNotice(enabled ? '已打開重新分段' : '已關閉重新分段');
   }
 
-  /// 「更多」的「設定編碼」（L6，只有本地 TXT）：照選的編碼重新解碼、重新
-  /// 分章，閱讀進度與書籤留在同一章，再用新的章節重開這本書。
   /// 「更多」的「反轉目錄」：這本書存著的目錄整個翻過來、之後抓的也照翻
   /// （[BookTocReverser]，同 Legado 的「反轉目錄」）。進度、書籤、標註跟著
   /// 同一章；照翻過來的目錄重開閱讀器，停在同一個位置（同「設定編碼」）。
@@ -365,6 +363,8 @@ final class ReaderMenuPages {
     );
   }
 
+  /// 「更多」的「設定編碼」（L6，只有本地 TXT）：照選的編碼重新解碼、重新
+  /// 分章，閱讀進度與書籤留在同一章，再用新的章節重開這本書。
   Future<void> _changeCharset() async {
     final picked = await showAppActionSheet<String>(
       context: _context(),

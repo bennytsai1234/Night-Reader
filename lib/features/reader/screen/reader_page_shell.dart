@@ -220,7 +220,6 @@ class ReaderPageShell extends StatelessWidget {
     required this.textColor,
     required this.controlsVisible,
     required this.menusReady,
-    required this.showReadTitleAddition,
     required this.info,
     required this.originName,
     this.onOpenOrigin,
@@ -292,7 +291,6 @@ class ReaderPageShell extends StatelessWidget {
   /// 正文掀開、畫面停下才建（ADR 0037 策略一）。這之前叫出選單時當下就
   /// 建，建好的下一幀才開始滑入。
   final ValueListenable<bool> menusReady;
-  final bool showReadTitleAddition;
 
   /// 頁首頁尾資訊列的狀態與樣子；只有它變了，資訊列才重建。
   final ValueListenable<ReaderInfoSnapshot> info;
@@ -387,8 +385,8 @@ class ReaderPageShell extends StatelessWidget {
       mediaPadding: mediaPadding,
       topCutoutExtent: topCutoutExtent,
       hideStatusBar: hideStatusBar,
-      showHeaderInfo: showReadTitleAddition && !headerInfo.isEmpty,
-      showFooterInfo: showReadTitleAddition && !footerInfo.isEmpty,
+      showHeaderInfo: !headerInfo.isEmpty,
+      showFooterInfo: !footerInfo.isEmpty,
       paddingTop: paddingTop,
       paddingBottom: paddingBottom,
       footerOffset: footerOffset,
@@ -620,7 +618,6 @@ class ReaderPageShell extends StatelessWidget {
             navigation: navigation,
             originName: originName,
             onOpenOrigin: onOpenOrigin,
-            showReadTitleAddition: showReadTitleAddition,
             onBack: onExitIntent,
             onMore: onMore,
           ),

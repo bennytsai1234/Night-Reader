@@ -55,7 +55,7 @@ Future<T?> showAppAlert<T>({
   bool translateMessage = true,
   T? backValue,
 }) {
-  return _showAlertRoute<T>(
+  return _pushAlertRoute<T>(
     context: context,
     // 有 [backValue] 時點框外由 [_BackAnswers] 自己收：遮罩的點擊和返回一樣
     // 走 maybePop，分不出是哪一個。
@@ -77,7 +77,7 @@ Future<T?> showAppAlert<T>({
         child: alert,
       );
     },
-  );
+  ).$2;
 }
 
 /// 返回鍵或手勢傳回 [value]；點框外（[dismissible] 時）只收起、傳回 null。
@@ -138,7 +138,7 @@ Future<T?> showStatefulAppAlert<T>({
   List<String> fieldTexts = const [],
   bool barrierDismissible = true,
 }) {
-  return _showAlertRoute<T>(
+  return _pushAlertRoute<T>(
     context: context,
     barrierDismissible: barrierDismissible,
     builder: (context) => TextControllersScope(
@@ -147,7 +147,7 @@ Future<T?> showStatefulAppAlert<T>({
         builder: (context, setState) => builder(context, setState, fields),
       ),
     ),
-  );
+  ).$2;
 }
 
 /// 只問一格字的提示框：左「取消」、右 [submitLabel]，單行框按鍵盤的完成鍵
@@ -263,16 +263,6 @@ class AppAlertHandle<T> {
     }
   }
 }
-
-Future<T?> _showAlertRoute<T>({
-  required BuildContext context,
-  required WidgetBuilder builder,
-  required bool barrierDismissible,
-}) => _pushAlertRoute<T>(
-  context: context,
-  builder: builder,
-  barrierDismissible: barrierDismissible,
-).$2;
 
 /// 推出提示框的路由，傳回路由本身與它收掉時完成的 Future。
 (Route<T>, Future<T?>) _pushAlertRoute<T>({
@@ -728,19 +718,16 @@ class AlertTextField extends StatelessWidget {
     required this.controller,
     this.hintText,
     this.errorText,
-    this.onChanged,
     this.onSubmitted,
     this.autofocus = false,
     this.maxLines = 1,
     this.keyboardType,
-    this.textInputAction,
     this.inputFormatters,
   });
 
   final TextEditingController controller;
   final String? hintText;
   final String? errorText;
-  final ValueChanged<String>? onChanged;
 
   /// 單行框按鍵盤的完成鍵：等於按提示框的預設按鈕，各呼叫處把那顆按鈕的
   /// 做法傳進來。多行框（[maxLines] 不是 1）完成鍵是換行，不傳。
@@ -748,7 +735,6 @@ class AlertTextField extends StatelessWidget {
   final bool autofocus;
   final int maxLines;
   final TextInputType? keyboardType;
-  final TextInputAction? textInputAction;
   final List<TextInputFormatter>? inputFormatters;
 
   @override
@@ -770,9 +756,7 @@ class AlertTextField extends StatelessWidget {
         autofocus: autofocus,
         maxLines: maxLines,
         keyboardType: keyboardType,
-        textInputAction: textInputAction,
         inputFormatters: inputFormatters,
-        onChanged: onChanged,
         onSubmitted: onSubmitted,
         style: AppTextStyles.bodyBase.copyWith(
           height: 1.3,

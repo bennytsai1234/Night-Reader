@@ -23,14 +23,8 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
 
   Future<List<BookSource>> getAll() => select(bookSources).get();
 
-  Stream<List<BookSource>> watchAll() => select(bookSources).watch();
-
   Future<List<BookSource>> getAllPart() {
     return _partQuery().map(_readPartSource).get();
-  }
-
-  Stream<List<BookSource>> watchAllPart() {
-    return _partQuery().map(_readPartSource).watch();
   }
 
   Future<List<BookSource>> getDiscoveryPart() {
@@ -249,11 +243,6 @@ class BookSourceDao extends DatabaseAccessor<AppDatabase>
   Future<void> _deleteRows(List<String> urls) async {
     await (delete(bookSources)..where((t) => t.bookSourceUrl.isIn(urls))).go();
   }
-
-  Future<List<BookSource>> getAllFull() => getAll();
-
-  Future<void> insertOrUpdateAll(List<BookSource> sources) =>
-      upsertAll(sources);
 
   Future<void> updateCustomOrderByUrl(String url, int customOrder) {
     return (update(bookSources)..where((t) => t.bookSourceUrl.equals(url)))

@@ -190,9 +190,6 @@ extension JsJavaStream on JsExtensionsBase {
     while ((v = pull()) !== END) out.push(v);
     return out;
   }
-  function iteratorPull(it) {
-    return function() { return it.hasNext() ? it.next() : END; };
-  }
   /// 基本型別 Stream 的元素轉成 Java 的型別（int 溢位、long 取整）。
   function coerce(kind, v) {
     if (kind === 'int') return Number(v) | 0;
@@ -696,7 +693,6 @@ extension JsJavaStream on JsExtensionsBase {
     DoubleStream: DoubleStream,
     Collectors: Collectors
   };
-  global.__lrJavaStream = fromArray;
 })(globalThis);
 ''');
   }

@@ -9,8 +9,4 @@ class Cookie {
   Map<String, dynamic> toJson() {
     return {'url': url, 'cookie': cookie};
   }
-
-  factory Cookie.fromJson(Map<String, dynamic> json) {
-    return Cookie(url: json['url'] ?? '', cookie: json['cookie'] ?? '');
-  }
 }

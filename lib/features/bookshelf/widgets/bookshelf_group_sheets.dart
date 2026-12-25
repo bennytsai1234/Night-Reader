@@ -209,7 +209,7 @@ Future<void> _createGroup(
   try {
     final group = await provider.createGroup(name);
     if (group == null && context.mounted) {
-      _showMessage(context, '分組已達上限');
+      AppNotice.of(context).show('分組已達上限');
     }
   } catch (error) {
     if (context.mounted) _showFailure(context, '建立分組', error);
@@ -318,7 +318,7 @@ class _BookGroupsSheetState extends State<_BookGroupsSheet> {
     try {
       final group = await widget.provider.createGroup(name);
       if (group == null) {
-        if (mounted) _showMessage(context, '分組已達上限');
+        if (mounted) AppNotice.of(context).show('分組已達上限');
         return;
       }
       setState(() => _selected.add(group.groupId));
@@ -374,10 +374,6 @@ class _BookGroupsSheetState extends State<_BookGroupsSheet> {
   }
 }
 
-void _showMessage(BuildContext context, String message) {
-  AppNotice.of(context).show(message);
-}
-
 void _showFailure(BuildContext context, String action, Object error) {
-  _showMessage(context, failureMessage(action, error));
+  AppNotice.of(context).show(failureMessage(action, error));
 }

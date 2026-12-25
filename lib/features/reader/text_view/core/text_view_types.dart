@@ -68,11 +68,6 @@ final class LayoutEpoch {
   /// alone: equal geometry with different text is still a different document.
   final int contentGeneration;
 
-  LayoutEpoch next() =>
-      LayoutEpoch(value + 1, contentGeneration: contentGeneration);
-
-  bool isCurrent(LayoutEpoch current) => this == current;
-
   @override
   bool operator ==(Object other) {
     return other is LayoutEpoch &&
@@ -301,15 +296,6 @@ final class ChapterTextRange {
   int get hashCode => Object.hash(start, end);
 }
 
-final class BlockRange {
-  const BlockRange({required this.first, required this.last});
-
-  final BlockKey first;
-  final BlockKey last;
-
-  bool contains(BlockKey key) => first <= key && key <= last;
-}
-
 /// 視覺行內的補白：英數字段補到半格時，插在 [offset] 那個字之前、寬
 /// [width] 的空白。[offset] 是來源文字內的 UTF-16 位置，不會落在行首或
 /// 行尾（行首不補左側、行尾不補右側）。
@@ -533,15 +519,6 @@ final class ChapterBlocks {
     return blocks.lastWhere(
       (block) => !block.isIllustration,
       orElse: () => blocks.last,
-    );
-  }
-
-  ScrollAnchor anchorForCharOffset(int charOffset) {
-    final block = blockForCharOffset(charOffset);
-    return ScrollAnchor(
-      chapterIndex: chapterIndex,
-      blockIndex: block.blockIndex,
-      charOffsetInChapter: charOffset.clamp(0, displayText.length).toInt(),
     );
   }
 
@@ -828,14 +805,6 @@ final class ScrollAnchor {
 
   BlockKey get blockKey {
     return BlockKey(chapterIndex: chapterIndex, blockIndex: blockIndex);
-  }
-
-  ReaderLocation toLocation({int? chapterLength}) {
-    return ReaderLocation(
-      chapterIndex: chapterIndex,
-      charOffset: charOffsetInChapter,
-      visualOffsetPx: visualOffsetPx,
-    ).normalized(chapterLength: chapterLength);
   }
 }
 

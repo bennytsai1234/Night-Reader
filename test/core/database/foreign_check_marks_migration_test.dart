@@ -19,7 +19,7 @@ void main() {
     final file = File('${dir.path}/app.db');
 
     final current = AppDatabase.forTesting(NativeDatabase(file));
-    await BookSourceDao(current).insertOrUpdateAll([
+    await BookSourceDao(current).upsertAll([
       BookSource(
         bookSourceUrl: 'https://legado.test',
         bookSourceName: 'Legado 校驗過',

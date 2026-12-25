@@ -30,7 +30,6 @@ void main() {
                   titleFor: (_) => '第一章 開始',
                 ),
                 originName: '示范猫小说 · API',
-                showReadTitleAddition: true,
                 onBack: () {},
                 onMore: () {},
                 onOpenOrigin: () => opened++,

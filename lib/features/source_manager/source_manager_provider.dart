@@ -116,11 +116,6 @@ class SourceImportService {
 
   NetworkService get _network => _networkService ??= getIt<NetworkService>();
 
-  /// 解析 JSON 字串為書源列表 (不匯入)
-  List<BookSource> parseSources(String jsonStr) {
-    return parseSourcesDetailed(jsonStr).allSources;
-  }
-
   /// 解析匯入的內容，同 Legado `ImportBookSourceViewModel.importSource`：
   /// 一個物件裡列著 `sourceUrls`（書源檔的網址）時逐一下載，每一份照書源
   /// 陣列解析後接起來。
@@ -240,7 +235,7 @@ class SourceImportService {
   Future<SourceImportCount> importSources(List<BookSource> sources) async {
     if (sources.isEmpty) return (imported: 0, merged: 0);
     final preparedSources = await _prepareImportSources(sources);
-    await _dao.insertOrUpdateAll(preparedSources);
+    await _dao.upsertAll(preparedSources);
     final merged = await mergeDuplicateSources();
     return (imported: preparedSources.length, merged: merged);
   }
@@ -330,19 +325,15 @@ class SourceImportService {
   String _importPayloadToText(dynamic data) {
     if (data == null) return '';
     if (data is String) {
-      return _stripBom(data);
+      return normalizeImportJson(data);
     }
     if (data is Uint8List) {
-      return _stripBom(utf8.decode(data, allowMalformed: true));
+      return normalizeImportJson(utf8.decode(data, allowMalformed: true));
     }
     if (data is List<int>) {
-      return _stripBom(utf8.decode(data, allowMalformed: true));
+      return normalizeImportJson(utf8.decode(data, allowMalformed: true));
     }
     return jsonEncode(data);
-  }
-
-  String _stripBom(String value) {
-    return normalizeImportJson(value);
   }
 }
 
@@ -1059,18 +1050,6 @@ class SourceManagerProvider with ChangeNotifier {
   /// 「按域名分組」的組：和重複書源同一個分法（[siteHost]，ADR 0062）。
   String getSourceHost(String url) => siteHost(url) ?? '其他';
 
-  bool shouldShowHostHeaderAt(int index) {
-    final visible = sources;
-    if (!groupByDomain || index < 0 || index >= visible.length) {
-      return false;
-    }
-    if (index == 0) {
-      return true;
-    }
-    return getSourceHost(visible[index - 1].bookSourceUrl) !=
-        getSourceHost(visible[index].bookSourceUrl);
-  }
-
   void toggleSelect(String url) {
     if (_selectedUrls.contains(url)) {
       _selectedUrls.remove(url);
@@ -1402,9 +1381,7 @@ class SourceManagerProvider with ChangeNotifier {
       if (full != null) selectedFullSources.add(full);
     }
     final json = encodeBookSources(selectedFullSources);
-    // Android Binder IPC 上限約 1 MB；超過時改走檔案分享。
-    const clipboardSafeBytes = 512 * 1024;
-    if (_shouldShareExportPayload(json, limitBytes: clipboardSafeBytes)) {
+    if (_shouldShareExportPayload(json)) {
       final fileName = selectedFullSources.length == 1
           ? selectedFullSources.first.bookSourceName
           : 'export_${selectedFullSources.length}_sources';
@@ -1415,10 +1392,9 @@ class SourceManagerProvider with ChangeNotifier {
     return true; // true = 已複製至剪貼簿
   }
 
-  static bool _shouldShareExportPayload(
-    String value, {
-    int limitBytes = 512 * 1024,
-  }) => utf8.encode(value).length > limitBytes;
+  /// Android Binder IPC 上限約 1 MB；超過 512 KB 就改走檔案分享。
+  static bool _shouldShareExportPayload(String value) =>
+      utf8.encode(value).length > 512 * 1024;
 
   /// 拖動一個書源，把整份順序寫回去；讀回新的清單才完成。
   Future<void> reorderSource(ReorderMove move) async {
@@ -1656,10 +1632,6 @@ class SourceManagerProvider with ChangeNotifier {
       _endBatchOperation();
     }
   }
-
-  /// 解析 JSON 字串為書源列表 (不匯入)
-  List<BookSource> parseSources(String jsonStr) =>
-      _importService.parseSources(jsonStr);
 
   Future<ParsedSourceImportResult> parseSourcesDetailedAsync(String jsonStr) =>
       _importService.parseSourcesDetailedAsync(jsonStr);

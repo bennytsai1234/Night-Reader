@@ -19,7 +19,6 @@ class ReaderProgressController {
     required this.book,
     required this.repository,
     required this.bookDao,
-    this.debounce = const Duration(milliseconds: 400),
   }) : _bookUrl = book.bookUrl {
     _moves = MovedChapters.recorded
         .where((bookUrl) => bookUrl == book.bookUrl)
@@ -40,12 +39,8 @@ class ReaderProgressController {
   final Book book;
   final ReaderChapterRepository repository;
   final BookDao bookDao;
-  final Duration debounce;
 
-  late final _queue = ProgressWriteQueue<ReaderLocation>(
-    write: _write,
-    debounce: debounce,
-  );
+  late final _queue = ProgressWriteQueue<ReaderLocation>(write: _write);
   bool _disposed = false;
   bool _retired = false;
   ReaderLocation? _lastWritten;

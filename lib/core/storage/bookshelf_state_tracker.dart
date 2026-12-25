@@ -47,30 +47,10 @@ class BookshelfStateTracker {
   List<String> get bookNames => List.unmodifiable(_bookNames);
   final List<String> _bookNames = [];
 
-  bool containsSearchBook(SearchBook book) {
-    return contains(
-      name: book.name,
-      author: book.author,
-      bookUrl: book.bookUrl,
-      origin: book.origin,
-    );
-  }
+  bool containsSearchBook(SearchBook book) =>
+      contains(bookUrl: book.bookUrl, origin: book.origin);
 
-  bool containsBook(Book book) {
-    return contains(
-      name: book.name,
-      author: book.author,
-      bookUrl: book.bookUrl,
-      origin: book.origin,
-    );
-  }
-
-  bool contains({
-    required String name,
-    required String? author,
-    required String bookUrl,
-    String? origin,
-  }) {
+  bool contains({required String bookUrl, String? origin}) {
     final exactKey = makeBookshelfKey(bookUrl: bookUrl, origin: origin);
     return _bookshelfKeys.contains(exactKey);
   }

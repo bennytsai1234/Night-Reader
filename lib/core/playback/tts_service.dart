@@ -98,7 +98,6 @@ class TTSService extends ChangeNotifier {
   double get pitch => _pitch;
   double get rate => _rate;
   String? get language => _language;
-  List<dynamic> get languages => _languages;
   List<String> get engines => List<String>.unmodifiable(_engines);
 
   /// 引擎的顯示名稱；系統沒提供時退回套件名稱。

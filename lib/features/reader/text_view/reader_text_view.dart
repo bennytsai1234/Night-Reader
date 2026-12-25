@@ -1689,9 +1689,6 @@ class _ReaderTextViewState extends State<ReaderTextView>
               right: textSpec.textPaddingRight,
             ),
             physics: _physics,
-            // 跨在上下緣的段落畫到正文區外，閱讀頁框架只露出正文與頁首頁尾
-            // 之間那段空隙，並在那裡漸隱（ReaderPageShell）。
-            clipBehavior: Clip.none,
           ),
         );
         final readerStack = Stack(

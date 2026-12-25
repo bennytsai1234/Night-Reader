@@ -55,14 +55,5 @@ class SearchBookDao extends DatabaseAccessor<AppDatabase>
     );
   }
 
-  Future<void> deleteByUrl(String url) =>
-      (delete(searchBooks)..where((t) => t.bookUrl.equals(url))).go();
-
   Future<void> clearAll() => delete(searchBooks).go();
-
-  Future<void> clear(String name, String author) {
-    return (delete(
-      searchBooks,
-    )..where((t) => t.name.equals(name) & t.author.equals(author))).go();
-  }
 }

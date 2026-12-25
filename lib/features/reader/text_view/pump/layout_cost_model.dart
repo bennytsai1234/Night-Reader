@@ -6,8 +6,6 @@ final class LayoutCostModel {
 
   double _msPerChar;
 
-  double get msPerChar => _msPerChar;
-
   Duration predict(LayoutTask task) {
     final millis = task.layoutText.length * _msPerChar;
     return Duration(microseconds: (millis * 1000).round());

@@ -567,7 +567,6 @@ class RestoreService {
     _DecodedFile file, {
     required bool fromLegado,
   }) {
-    if (!_bookFiles.contains(file.fileName)) return;
     final decoded = file.decoded;
     if (decoded is! List<dynamic>) return;
     for (final item in decoded.whereType<Map<String, dynamic>>()) {

@@ -304,7 +304,6 @@ class _ReaderReplaceRuleEditorSheetState
   Widget build(BuildContext context) {
     return AppBottomSheet(
       title: (widget.rule?.id ?? 0) == 0 ? '新增規則' : '編輯規則',
-      icon: Icons.rule_rounded,
       // 名稱或替換內容沒有字時存不了，按鈕先灰著。替換內容只有空白（含全形
       // 空格）也是合法的規則，不去空白。
       trailing: ListenableBuilder(

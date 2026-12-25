@@ -11,11 +11,7 @@ abstract class AssociationBase {
   StreamSubscription? linkSubscription;
   StreamSubscription? sharedMediaSubscription;
 
-  void init(
-    BuildContext context, {
-    required Function(BuildContext, Uri) onUri,
-    required Function(BuildContext, List<dynamic>) onMedia,
-  });
+  void init(BuildContext context);
 
   /// 連結已經寫明類型（`legado://import/bookSource`、
   /// `yuedu://booksource/importonline`）時直接問要不要匯入，按下才下載。

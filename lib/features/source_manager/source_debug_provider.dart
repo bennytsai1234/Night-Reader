@@ -33,9 +33,6 @@ class SourceDebugProvider extends ChangeNotifier {
     _subscription = _debugService.logStream.listen((log) {
       if (_isDisposed) return;
       _logs.add(log);
-      if (log.state == 1000 || log.state == -1) {
-        _isFinished = true;
-      }
       notifyListeners();
     });
 

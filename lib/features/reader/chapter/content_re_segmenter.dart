@@ -171,9 +171,7 @@ abstract final class ContentReSegmenter {
     var dialogue = 0;
     for (var i = 0; i < l; i++) {
       if (b[i]) {
-        if (dialogue < 0) {
-          dialogue = 1;
-        } else if (dialogue < 2) {
+        if (dialogue < 2) {
           dialogue++;
         }
       } else {
@@ -199,12 +197,12 @@ abstract final class ContentReSegmenter {
     final length = str.length;
     if (length < 3) return str;
     if (_match(_quotation, str.codeUnitAt(0))) {
-      final i = _seekIndex(str, _quotation, 1, length - 2, true) + 1;
+      final i = _seekIndex(str, _quotation, length - 2, true) + 1;
       if (i > 1 && !_match(_quotationBefore, str.codeUnitAt(i - 1))) {
         return '${str.substring(0, i)}\n${str.substring(i)}';
       }
     } else if (_match(_quotation, str.codeUnitAt(length - 1))) {
-      final i = length - 1 - _seekIndex(str, _quotation, 1, length - 2, false);
+      final i = length - 1 - _seekIndex(str, _quotation, length - 2, false);
       if (i > 1 && !_match(_quotationBefore, str.codeUnitAt(i - 1))) {
         return '${str.substring(0, i)}\n${str.substring(i)}';
       }
@@ -224,8 +222,8 @@ abstract final class ContentReSegmenter {
     int trigger,
   ) {
     final result = <int>[];
-    final arrayEnd = _seekIndexes(str, _sentencesEndP, 0, str.length - 2);
-    final arrayMid = _seekIndexes(str, _sentencesMid, 0, str.length - 2);
+    final arrayEnd = _seekIndexes(str, _sentencesEndP, str.length - 2);
+    final arrayMid = _seekIndexes(str, _sentencesMid, str.length - 2);
     if (arrayEnd.length < trigger && arrayMid.length < trigger * 3) {
       return result;
     }
@@ -512,10 +510,9 @@ abstract final class ContentReSegmenter {
   }
 
   /// [str] 裡符合 [key] 的每個字的位置（連續的只記最後一個）。
-  static List<int> _seekIndexes(String str, String key, int from, int to) {
+  static List<int> _seekIndexes(String str, String key, int to) {
     final list = <int>[];
-    if (str.length - from < 1) return list;
-    var i = from > 0 ? from : 0;
+    var i = 0;
     var t = str.length;
     if (to > 0 && to < t) t = to;
     while (i < t) {
@@ -544,17 +541,10 @@ abstract final class ContentReSegmenter {
     return -1;
   }
 
-  /// 到最近一個符合 [key] 的字的距離（不是下標）；[inOrder] 為 false 時從
-  /// 尾端往前算。
-  static int _seekIndex(
-    String str,
-    String key,
-    int from,
-    int to,
-    bool inOrder,
-  ) {
-    if (str.length - from < 1) return -1;
-    var i = from > 0 ? from : 0;
+  /// 到最近一個符合 [key] 的字的距離（不是下標），第一個字不算；[inOrder]
+  /// 為 false 時從尾端往前算。
+  static int _seekIndex(String str, String key, int to, bool inOrder) {
+    var i = 1;
     var t = str.length;
     if (to > 0 && to < t) t = to;
     while (i < t) {
