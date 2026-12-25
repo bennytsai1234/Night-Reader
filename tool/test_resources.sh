@@ -100,6 +100,9 @@ nr_seed_compile_cache() {
   if ! compgen -G "$seed/*.dill" >/dev/null; then
     # 已經有快取的工作區用自己的，不為它另外編一份。
     if compgen -G "$cache/*.dill" >/dev/null || [[ -e $seed/failed ]]; then return 0; fi
+    # 要編哪些套件照 Git 追蹤的檔案找。沒有 Git 紀錄的執行副本找不到，會留下一份空的
+    # 給所有工作區用，所以只沿用、不編。
+    git -C "$root" ls-files --error-unmatch pubspec.yaml >/dev/null 2>&1 || return 0
     nr_build_seed || return $?
   fi
   for dill in "$seed"/*.dill; do

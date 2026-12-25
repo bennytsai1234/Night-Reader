@@ -176,15 +176,20 @@ EOF
 EOF
   printf "import 'package:%s';\n" app/a.dart patched/a.dart wrapper/a.dart outside/a.dart > "$work/$1/lib/a.dart"
   git -C "$work/$1" init -q
-  git -C "$work/$1" add lib
+  git -C "$work/$1" add lib pubspec.yaml
 }
 seed_run() { (cd "$work/$1" && bash tool/flutter_test.sh test/result) >"$work/seed.log" 2>&1; }
-seeds() { find "$shared" -name '*.dill' | wc -l; }
+seeds() { find "$shared" -name '*.dill' 2>/dev/null | wc -l; }
 nr_available_mib_real=$(awk '/^MemAvailable:/ {print int($2 / 1024)}' /proc/meminfo)
 if (( nr_available_mib_real < 8192 )); then
   echo '略過 編譯快取：可用記憶體不到 8 GiB，工具本身也不會編'
 else
-  for copy in first second changed failed hung; do seed_project $copy one; done
+  for copy in first second untracked changed failed hung; do seed_project $copy one; done
+  git -C "$work/untracked" rm -rq --cached .
+  seed_run untracked
+  if grep -q seed_test "$work/untracked/started" || [[ $(seeds) != 0 ]]; then exit 1; fi
+  echo 'ok   沒有 Git 紀錄的執行副本不編共用快取，不留下空的給別人用'
+
   seed_run first
   [[ $(grep -c seed_test "$work/first/started") == 1 && $(seeds) == 1 ]]
   grep -q 'package:outside/a.dart' "$work/first/seed.dart"
@@ -195,6 +200,8 @@ else
   echo own > "$work/second/build/test_cache/build/key.dill"
   seed_run second
   grep -qx own "$work/second/build/test_cache/build/key.dill"
+  seed_run untracked
+  grep -qx external "$work/untracked/build/test_cache/build/key.dill"
   echo 'ok   新工作區沿用共用的編譯快取，不含工作區內的套件，已有的不覆蓋'
 
   echo two > "$work/changed/pubspec.lock"
